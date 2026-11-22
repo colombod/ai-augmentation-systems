@@ -462,15 +462,19 @@ function setUpBeads({ projectRoot, prefix, env, dryRun, w, say, skipPublish = fa
   const published = !hasDb && run('git', ['ls-remote', 'origin', 'refs/dolt/data'], { cwd: projectRoot, env, timeout: 30000 }).out.trim() !== '';
   if (!hasBeads && !published) {
     say(`  beads: ${w}run bd init --prefix ${prefix}`);
-    if (dryRun) { say(`  beads: ${w}set the project repo's origin as the sync remote and publish the issues (bd dolt push)`); return; }
+    // a dry run with no usable origin goes on to the check below, which says the issues stay local
+    const syncable = () => { const o = run('git', ['remote', 'get-url', 'origin'], { cwd: projectRoot, env }); return o.ok && Boolean(doltUrlOf(o.out)); };
+    if (dryRun && syncable()) { say(`  beads: ${w}set the project repo's origin as the sync remote and publish the issues (bd dolt push)`); return; }
     // --skip-agents: without it bd init also writes and commits AGENTS.md, CLAUDE.md,
     // .claude/settings.json, .codex/ and .agents/skills/ into the customer's project repo (bd 1.1.2),
     // over their own files; the plugin brings its own role instructions.
-    const gitignoreWasClean = run('git', ['status', '--porcelain', '--', '.gitignore'], { cwd: projectRoot, env }).out === '';
-    const b = bd(['init', '--prefix', prefix, '--non-interactive', '-q', '--skip-agents']);
-    if (!b.ok) { say(`  beads: bd init failed: ${(b.err || b.out).slice(0, 300)}`); return; }
-    commitBeadsFiles({ projectRoot, env, say, paths: gitignoreWasClean ? ['.beads', '.gitignore'] : ['.beads'], message: 'beads: initialise issue tracking (start.js, bd init)' });
-    untrackBeadsLog({ projectRoot, env, say });
+    if (!dryRun) {
+      const gitignoreWasClean = run('git', ['status', '--porcelain', '--', '.gitignore'], { cwd: projectRoot, env }).out === '';
+      const b = bd(['init', '--prefix', prefix, '--non-interactive', '-q', '--skip-agents']);
+      if (!b.ok) { say(`  beads: bd init failed: ${(b.err || b.out).slice(0, 300)}`); return; }
+      commitBeadsFiles({ projectRoot, env, say, paths: gitignoreWasClean ? ['.beads', '.gitignore'] : ['.beads'], message: 'beads: initialise issue tracking (start.js, bd init)' });
+      untrackBeadsLog({ projectRoot, env, say });
+    }
   } else if (!hasDb) {
     say(`  beads: ${hasBeads ? '.beads is here but this machine has no database (a fresh clone)' : 'the project repo already holds the team\'s issues'}; ${w}run bd bootstrap to fetch them from the project repo`);
     if (dryRun) return;
@@ -482,7 +486,8 @@ function setUpBeads({ projectRoot, prefix, env, dryRun, w, say, skipPublish = fa
   } else {
     say('  beads: database present');
   }
-  const remotes = bd(['dolt', 'remote', 'list', '--json'], 30000);
+  // a dry run on a new project has no database to ask, and must not make one
+  const remotes = dryRun && !hasBeads ? { ok: false } : bd(['dolt', 'remote', 'list', '--json'], 30000);
   let list = [];
   try { list = remotes.ok ? JSON.parse(remotes.out || '[]') : []; } catch (e) { list = []; }
   if (!list.length) {

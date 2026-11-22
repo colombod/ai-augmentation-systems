@@ -533,6 +533,28 @@ test('start: a new project with no origin keeps beads local and says so; nothing
   assert.equal(fakeCfg(root).pushes, undefined);
 });
 
+test('start: the dry run on a new project says what the real run will do about syncing, with and without an origin', () => {
+  const syncLines = (out) => out.split('\n').filter((l) => /beads: .*(sync remote|publish)/.test(l));
+  const bare = productRepo();
+  const dryNone = start(['--project', bare, '--host', 'laptop', '--dry-run']);
+  assert.equal(dryNone.status, 0, dryNone.out);
+  assert.match(dryNone.out, /beads: would run bd init/);
+  assert.match(dryNone.out, /has no origin to sync through/);
+  assert.doesNotMatch(dryNone.out, /would set|would publish|and publish the issues/, 'no origin: nothing is promised');
+  assert.equal(fs.existsSync(path.join(bare, '.beads')), false, 'the dry run made no database');
+  const realNone = scaffold(bare);
+  assert.deepEqual(syncLines(dryNone.out), syncLines(realNone.out), 'the dry run and the real run say the same');
+
+  const { root } = projectWithOrigin();
+  const dryOrigin = start(['--project', root, '--host', 'laptop', '--dry-run']);
+  assert.match(dryOrigin.out, /beads: would set .*and publish the issues/);
+  assert.doesNotMatch(dryOrigin.out, /has no origin to sync through/);
+  assert.equal(fs.existsSync(path.join(root, '.beads')), false, 'the dry run made no database');
+  const realOrigin = scaffold(root);
+  assert.equal(realOrigin.status, 0, realOrigin.out);
+  assert.equal(fakeCfg(root).pushes, 1, 'the real run does publish what its dry run promised');
+});
+
 test('start: a fresh clone (.beads without a database) is bootstrapped, never re-initialised', () => {
   const root = productRepo();
   fs.mkdirSync(path.join(root, '.beads'));
