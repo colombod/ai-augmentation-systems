@@ -201,6 +201,45 @@ test('run-tests: the seal is a private /tmp tmpfs, capped, gone with its parent,
   assert.deepEqual(R.caps({ DELIVERY_TEST_TMP_MB: '64', DELIVERY_TEST_TMP_INODES: '500' }), { bytes: 64 * 1024 * 1024, inodes: 500 });
 });
 
+// whu.2: a private /tmp left the real home writable and the user's sockets in reach. seal-check.js proves
+// the mounts from outside a seal (CI step); these pin which paths get which treatment.
+test('run-tests: the seal makes the home read-only with the run\'s directories writable, and hides the runtime directory', () => {
+  const fs = require('fs');
+  const R = require('./run-tests.js');
+  const base = fs.realpathSync(fs.mkdtempSync(path.join('/tmp', 'rt-shield-')));
+  try {
+    const home = path.join(base, 'home');
+    const co = path.join(home, 'work', 'co');
+    const other = path.join(base, 'elsewhere');
+    fs.mkdirSync(path.join(co, 'plugin'), { recursive: true });
+    fs.mkdirSync(other);
+    // a home under /tmp is the seal's own private space, and is never shielded
+    assert.deepEqual(R.shieldPaths([co], {}, { home, uid: 999999 }), { readOnly: [], writable: [], hide: [] });
+    const realHome = fs.realpathSync(require('os').userInfo().homedir);
+    if (realHome !== '/' && !/^\/tmp(\/|$)/.test(realHome)) {
+      const s = R.shieldPaths([realHome, other], { HOME: '/nonexistent' }, { home: realHome, uid: 999999 });
+      assert.deepEqual(s.readOnly, [realHome], 'the password database home, with HOME naming nothing');
+      assert.deepEqual(s.writable, [], 'the home itself is never bound back, and a directory outside it needs no bind');
+      const kept = R.shieldPaths([__dirname, path.dirname(__dirname)], {}, { home: realHome, uid: 999999 });
+      if (__dirname.startsWith(`${realHome}/`)) assert.deepEqual(kept.writable, [fs.realpathSync(path.dirname(__dirname))], 'a directory inside another kept one is not bound twice');
+      const net = R.shieldPaths([__dirname], {}, { home: realHome, uid: 999999, keepNetwork: true });
+      assert.deepEqual([net.readOnly, net.writable], [[], []], 'a product command under review keeps its home');
+    }
+    assert.deepEqual(R.shieldPaths([], { XDG_RUNTIME_DIR: '/usr' }, { home: '/', uid: 999999 }).hide, [], 'only a directory under /run is ever covered');
+  } finally { fs.rmSync(base, { recursive: true, force: true }); }
+  const shield = { readOnly: ['/home/u'], writable: ['/home/u/co'], hide: ['/run/user/7'] };
+  const args = R.sealArgs('/usr/bin/bwrap', { bytes: 1024, inodes: 10 }, ['node'], [], true, { shield })[1];
+  const at = (flag, p) => args.findIndex((a, i) => a === flag && args[i + 1] === p);
+  assert.ok(at('--tmpfs', '/tmp') < at('--dir', R.SEAL_HOME), 'the private home is made inside the fresh /tmp');
+  assert.ok(at('--ro-bind', '/home/u') >= 0 && at('--ro-bind', '/home/u') < at('--bind', '/home/u/co'), 'the checkout is bound back after the read-only home, so it shows through writable');
+  assert.ok(at('--tmpfs', '/run/user/7') > 0);
+  assert.ok(args.indexOf('--tmpfs', args.indexOf('--ro-bind')) < args.indexOf('--'));
+  const env = R.shieldEnv({ HOME: '/home/u', XDG_RUNTIME_DIR: '/run/user/7', DBUS_SESSION_BUS_ADDRESS: 'x', XDG_CONFIG_HOME: '/home/u/.config', PATH: '/bin' }, shield);
+  assert.deepEqual(env, { HOME: R.SEAL_HOME, PATH: '/bin' });
+  const kept = R.shieldEnv({ HOME: '/home/u', XDG_RUNTIME_DIR: '/run/user/7', XDG_CACHE_HOME: '/home/u/.cache' }, { readOnly: [], writable: [], hide: ['/run/user/7'] });
+  assert.deepEqual(kept, { HOME: '/home/u', XDG_CACHE_HOME: '/home/u/.cache' }, 'a product command keeps its home, never the sockets');
+});
+
 test('run-tests: a run that passes its inode cap is stopped and says why', () => {
   const fs = require('fs');
   const os = require('os');

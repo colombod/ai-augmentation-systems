@@ -140,6 +140,7 @@ module.exports = { cleanEnv, testFiles, splitArgs, clockEnv, shellLine };
 // there, so runs nested in it are held to the token as usual (review of #125).
 const MB = 1024 * 1024;
 const SEAL_FILE = '.delivery-seal';
+const SEAL_HOME = '/tmp/.delivery-home';
 // the mount over a path in /proc/self/mountinfo, { id, fstype }, or null (no /proc: macOS); the last
 // line for that mount point wins, as a later mount covers an earlier one
 function mountAt(dir, mountinfo) {
@@ -226,11 +227,44 @@ function bwrapPath(env) {
 // `keep` are host directories under /tmp bound back over the fresh tmpfs (after it, so they show
 // through): the run's own checkout and this runner, when they live there (Copilot on #117). With
 // `tokenFromStdin`, bubblewrap writes what it reads on stdin to /tmp/.delivery-seal in the fresh tmpfs.
-function sealArgs(bwrap, cap, argv, keep = [], tokenFromStdin = false, { keepNetwork = false, isolate = null } = {}) {
+// `shield` (shieldPaths) closes what a private /tmp leaves open on the default path: the home goes read-only
+// with the run's own directories bound back writable, and the user's runtime directory, which holds the
+// systemd, D-Bus and session sockets a private network does not cover, is replaced by an empty one. An
+// isolated run (another product's code under review) shows no home at all, so it needs no shield.
+function sealArgs(bwrap, cap, argv, keep = [], tokenFromStdin = false, { keepNetwork = false, isolate = null, shield = null } = {}) {
   const binds = keep.flatMap((p) => ['--bind', p, p]);
   const token = tokenFromStdin ? ['--file', '0', `/tmp/${SEAL_FILE}`] : [];
+  const guard = shield && !isolate ? [
+    ...(shield.readOnly.length ? ['--dir', SEAL_HOME] : []),
+    ...shield.readOnly.flatMap((p) => ['--ro-bind', p, p]),
+    ...shield.writable.flatMap((p) => ['--bind', p, p]),
+    ...shield.hide.flatMap((p) => ['--tmpfs', p]),
+  ] : [];
   const mounts = isolate ? isolatedMounts(cap, isolate) : ['--dev-bind', '/', '/', '--size', String(cap.bytes), '--tmpfs', '/tmp', ...binds];
-  return [bwrap, [...mounts, ...token, '--proc', '/proc', '--die-with-parent', '--unshare-pid', ...(keepNetwork ? [] : ['--unshare-net']), '--', ...argv]];
+  return [bwrap, [...mounts, ...token, ...guard, '--proc', '/proc', '--die-with-parent', '--unshare-pid', ...(keepNetwork ? [] : ['--unshare-net']), '--', ...argv]];
+}
+// what the seal shields. The home comes from the password database as well as HOME, because a child with
+// a scrubbed environment resolves it from there. A run that keeps the network is another product's test
+// command under review: its toolchain may live in and write to the home, so only the sockets are hidden.
+function shieldPaths(dirs, env = process.env, { home = require('os').userInfo().homedir, uid = process.getuid(), keepNetwork = false } = {}) {
+  const real = (d) => { try { return d ? fs.realpathSync(d) : null; } catch (e) { return null; } };
+  const unique = (list) => [...new Set(list)];
+  const homes = unique([home, env.HOME].map(real).filter((d) => d && d !== '/' && !/^\/tmp(\/|$)/.test(d)));
+  const hide = unique([`/run/user/${uid}`, env.XDG_RUNTIME_DIR].map(real).filter((d) => d && /^\/run\/./.test(d)));
+  if (keepNetwork) return { readOnly: [], writable: [], hide };
+  const inHome = dirs.map(real).filter((d) => d && homes.some((h) => d.startsWith(`${h}/`)));
+  const writable = unique(inHome).filter((d, _, all) => !all.some((o) => o !== d && d.startsWith(`${o}/`)));
+  return { readOnly: homes, writable, hide };
+}
+// the environment of a sealed run: nothing names the sockets, and a shielded run's home is its own
+function shieldEnv(env, shield) {
+  const out = { ...env };
+  for (const k of ['XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS']) delete out[k];
+  if (shield.readOnly.length) {
+    out.HOME = SEAL_HOME;
+    for (const k of ['XDG_CONFIG_HOME', 'XDG_STATE_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME']) delete out[k];
+  }
+  return out;
 }
 // Only what is listed is there at all: a host's sockets (some with administrator rights), data and
 // other users' files are absent, not merely read-only, since a read-only socket still accepts a
@@ -294,6 +328,9 @@ function guardCount(dir, sealed, limit) {
 }
 module.exports.guardCount = guardCount;
 module.exports.sealArgs = sealArgs;
+module.exports.shieldPaths = shieldPaths;
+module.exports.shieldEnv = shieldEnv;
+module.exports.SEAL_HOME = SEAL_HOME;
 module.exports.networkProblem = networkProblem;
 module.exports.HOST_NET_FILE = HOST_NET_FILE;
 module.exports.netInterfaces = netInterfaces;
@@ -384,9 +421,11 @@ if (require.main === module) {
       const at = own.indexOf(KEEP_NETWORK);
       if (keepNetwork) own.splice(at, 1);
       let sealedAs;
-      try { sealedAs = sealArgs(bwrap, cap, [process.execPath, __filename, ...own], keepPaths([process.cwd(), root]), true, { keepNetwork: Boolean(keepNetwork), isolate }); } catch (e) { refuse(e.message); }
+      // the default path shields the real home and the user's sockets; an isolated run shows neither
+      const shield = isolate ? null : shieldPaths([process.cwd(), root], process.env, { keepNetwork: Boolean(keepNetwork) });
+      try { sealedAs = sealArgs(bwrap, cap, [process.execPath, __filename, ...own], keepPaths([process.cwd(), root]), true, { keepNetwork: Boolean(keepNetwork), isolate, shield }); } catch (e) { refuse(e.message); }
       const [cmd, args] = sealedAs;
-      const childEnv = { ...process.env, DELIVERY_SEALED_RUN: `host-tmp:${host ? host.id : 'none'}:${nonce}`, DELIVERY_SEAL_HOST_NET: netNamespace() || '' };
+      const childEnv = { ...(shield ? shieldEnv(process.env, shield) : process.env), DELIVERY_SEALED_RUN: `host-tmp:${host ? host.id : 'none'}:${nonce}`, DELIVERY_SEAL_HOST_NET: netNamespace() || '' };
       delete childEnv.DELIVERY_SEAL_ACTIVE;
       const r = spawnSync(cmd, args, { env: childEnv, input: nonce, stdio: ['pipe', 'inherit', 'inherit'] });
       if (r.error) { process.stderr.write(`run-tests: could not start the sealed run (${r.error.message})\n`); process.exit(1); }

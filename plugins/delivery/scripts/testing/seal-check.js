@@ -44,7 +44,7 @@ function checkoutVisible() {
     // checkout and the plugin itself when it lives under /tmp too (Copilot on #117); nothing else
     const expected = [...new Set(R.keepPaths([dir, path.join(__dirname, '..', '..')]).map((p) => p.split('/')[2]))].sort();
     // the runner's own seal token lives on the private tmpfs, not the host's /tmp
-    const seen = lines.slice(1).filter((f) => f && f !== R.SEAL_FILE && f !== R.HOST_NET_FILE).sort();
+    const seen = lines.slice(1).filter((f) => f && f !== R.SEAL_FILE && f !== R.HOST_NET_FILE && f !== path.basename(R.SEAL_HOME)).sort();
     if (seen.join(' ') !== expected.join(' ')) { console.error(`seal-check: FAILED, the seal shows ${seen.join(' ') || 'nothing'} of the host's /tmp, not just ${expected.join(' ')}`); return 1; }
     console.log('seal-check: a checkout under /tmp is visible in a fresh seal, and nothing else of the host\'s /tmp is');
     return 0;
@@ -278,6 +278,46 @@ function unsealedMarkCheck() {
   return null;
 }
 
+// A process in a seal, even with an empty environment (which resolves the real home from the password
+// database), cannot write to the real home or see the user's sockets, and can still write to its own
+// checkout. It asks with access(2) and a directory listing: if the seal were broken, this check must not
+// be what writes to the owner's home or connects to a live service.
+function homeCheck() {
+  const home = os.userInfo().homedir;
+  const runtime = `/run/user/${process.getuid()}`;
+  try { fs.accessSync(home, fs.constants.W_OK); } catch (e) { return `the real home ${home} is not writable outside a seal (${e.code}), so a refusal inside one proves nothing`; }
+  const dir = fs.mkdtempSync(path.join(__dirname, '.seal-check-'));
+  try {
+    const probe = path.join(dir, 'probe.js');
+    fs.writeFileSync(probe, `const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const [home, runtime, own] = process.argv.slice(2);
+const can = (p) => { try { fs.accessSync(p, fs.constants.W_OK); return 'writable'; } catch (e) { return e.code; } };
+let entries = [];
+try { entries = fs.readdirSync(runtime); } catch (e) { /* absent */ }
+let wrote = false;
+try { fs.writeFileSync(path.join(own, 'wrote'), 'x'); wrote = true; } catch (e) { /* reported */ }
+console.log(JSON.stringify({ homedir: os.homedir(), home: can(home), entries, wrote }));
+`);
+    const line = `${JSON.stringify(process.execPath)} ${JSON.stringify(probe)} ${JSON.stringify(home)} ${JSON.stringify(runtime)} ${JSON.stringify(dir)}`;
+    const env = { ...process.env };
+    delete env.DELIVERY_SEAL_ACTIVE;
+    for (const [name, cmd] of [['its environment', line], ['an empty environment', `env -i ${line}`]]) {
+      const r = spawnSync(process.execPath, [path.join(__dirname, 'run-tests.js'), '--', cmd], { cwd: dir, env, encoding: 'utf8', timeout: 30000 });
+      let o = null;
+      try { o = JSON.parse(String(r.stdout).trim().split('\n').pop()); } catch (e) { /* reported */ }
+      if (!o) return `the home probe with ${name} never reported (exit ${r.status}: ${String(r.stderr).trim().slice(-200)})`;
+      if (o.home !== 'EROFS') return `a process with ${name} in a seal found the real home ${o.home}, not read-only`;
+      if (o.entries.length) return `a process with ${name} in a seal can see ${o.entries.join(' ')} in the user's runtime directory`;
+      if (!o.wrote) return `a process with ${name} in a seal could not write to its own checkout`;
+      if (name === 'its environment' && o.homedir !== R.SEAL_HOME) return `a sealed run's home is ${o.homedir}, not its private ${R.SEAL_HOME}`;
+    }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  console.log('seal-check: a process in a seal, with or without its environment, cannot write to the real home or see the user\'s sockets, and can write to its checkout');
+  return null;
+}
+
 async function main() {
   if (process.env.DELIVERY_SEAL_ACTIVE && process.env.DELIVERY_SEAL_ACTIVE !== '0') { console.error('seal-check: run it outside a sealed run'); return 2; }
   if (!R.bwrapPath(process.env)) { console.error('seal-check: bubblewrap (bwrap) not found: a run cannot be sealed on this host'); return 2; }
@@ -285,7 +325,7 @@ async function main() {
   if (killed !== 0) return killed;
   const visible = checkoutVisible();
   if (visible !== 0) return visible;
-  for (const check of [sizeCapCheck, inodeCapCheck, olderSealCheck, networkCheck, noSealCheck, keepNetworkCheck, unsealedMarkCheck]) {
+  for (const check of [homeCheck, sizeCapCheck, inodeCapCheck, olderSealCheck, networkCheck, noSealCheck, keepNetworkCheck, unsealedMarkCheck]) {
     const problem = await check();
     if (problem) { console.error(`seal-check: FAILED, ${problem}`); return 1; }
   }
