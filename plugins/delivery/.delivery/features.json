@@ -45,7 +45,9 @@
       "anchors": [
         "plugins/delivery/skills/map/SKILL.md",
         "plugins/delivery/scripts/map.js",
-        "plugins/delivery/scripts/plan-sync.js"
+        "plugins/delivery/scripts/plan-sync.js",
+        "plugins/delivery/skills/catalogue/SKILL.md",
+        "plugins/delivery/scripts/catalogue.js"
       ]
     },
     {
