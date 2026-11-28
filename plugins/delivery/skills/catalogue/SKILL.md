@@ -1,5 +1,5 @@
 ---
-description: Review the whole feature catalogue to decide what is still worth keeping. Reads the code to show, for every feature, the code only it reaches, the code and sub-features it shares, when it went in and when it last changed, with features that stand alone first. Use every so often, when a change reaches a large share of the product, or when asked what could be pruned.
+description: Review the whole feature catalogue to decide what is still worth keeping. Reads the code to show, for every feature, the code only it reaches, the code and sub-features it shares, when it went in and when it last changed, with the features for which no link was found first. Use every so often, when a change reaches a large share of the product, or when asked what could be pruned.
 argument-hint: "[--repo <dir>] [--at <ref>]"
 ---
 
@@ -27,7 +27,9 @@ them, and say that this is how they were found.
 
 ## Review
 
-1. Take the features marked `ALONE` first, then the least connected. For each, say what the output
+1. Take the features marked `NO LINK FOUND` first, then those marked `UNCLEAR`, then the least
+   connected. `NO LINK FOUND` means the checks found nothing, not that nothing exists; for `UNCLEAR`
+   the script names what it could not check, so find that out before proposing anything. For each, say what the output
    shows: what only it reaches, why it went in (the commit that added it), when it last changed.
 2. Look for evidence of use in the product's own logs. The map shows structure, never use. With no
    logs, say use is unknown; do not read a quiet history as non-use.

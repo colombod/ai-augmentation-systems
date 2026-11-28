@@ -24,7 +24,8 @@ usually suspicious".
 
 1. `scripts/catalogue.js` lists every feature with code at a commit: the code only it reaches, what it
    shares and with whom, features tied by name, when it was added and last changed.
-2. A feature with no shared code, no sub-feature and no use by name is listed first, marked `ALONE`.
+2. A feature with no shared code, no sub-feature and no use by name found is listed first, marked
+   `NO LINK FOUND`; where its links cannot all be read it is marked `UNCLEAR`, with why.
 3. The output says its links come from text patterns and show structure, never use; nothing is deleted.
 4. `/delivery:catalogue` takes the candidates to the owner, who decides.
 
