@@ -37,3 +37,10 @@ usually suspicious".
 | `plugins/delivery/skills/catalogue/SKILL.md` | create |
 | `plugins/delivery/.delivery/features.json` | modify: the new files serve the feature-map feature |
 | `plugins/delivery/scripts/role-scope.test.js` | modify: list why the script runs git |
+
+## Impact decisions
+
+| Feature | Decision | Relation | Evidence |
+| :-- | :-- | :-- | :-- |
+| feature-map | guard | extends | plugins/delivery/scripts/catalogue.test.js |
+| delivery:catalogue | guard | extends | plugins/delivery/scripts/catalogue.test.js |

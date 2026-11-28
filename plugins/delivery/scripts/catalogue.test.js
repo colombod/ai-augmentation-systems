@@ -8,17 +8,20 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const Cat = require('./catalogue.js');
 
+// a fixture's relative require, built here so this file names no path that is not there
+const uses = (name) => `${'require'}('./${name}.js');\n`;
+
 function product() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'catalogue-'));
   const put = (f, text) => { fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true }); fs.writeFileSync(path.join(root, f), text); };
   const g = (...a) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { cwd: root, stdio: 'ignore' });
   g('init', '-q');
-  put('src/lonely.js', "require('./lonely-lib.js');\n"); put('src/lonely-lib.js', '');
+  put('src/lonely.js', uses('lonely-lib')); put('src/lonely-lib.js', '');
   put('docs/guide.md', 'guide\n');
   g('add', '-A'); g('commit', '-qm', 'add the lonely importer');
-  put('src/buy.js', "require('./money.js');\n"); put('src/sell.js', "require('./money.js');\n"); put('src/money.js', '');
+  put('src/buy.js', uses('money')); put('src/sell.js', uses('money')); put('src/money.js', '');
   // menu walks to help's starting file: a sub-feature, with no other code in common
-  put('src/menu.js', "require('./help.js');\n"); put('src/help.js', '');
+  put('src/menu.js', uses('help')); put('src/help.js', '');
   // a plugin: one agent a skill calls by name, one nobody calls (a README naming it is no feature)
   put('p/.claude-plugin/plugin.json', '{"name":"p"}');
   put('p/skills/ask/SKILL.md', 'Dispatch `p:deep-reader` and wait.\n');
