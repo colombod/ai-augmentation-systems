@@ -33,11 +33,11 @@ test('catalogue: says what each feature shares, and lists those with no link fir
     'src/menu.js': uses('help'), 'src/help.js': '',
     // two features whose documents name one document: a document is not shared code
     'docs/a.md': '[g](guide.md)\n', 'docs/b.md': '[g](guide.md)\n', 'docs/guide.md': 'guide\n',
-    '.delivery/features.json': declare([['lonely', ['src/lonely.js']], ['later', ['src/later.js']], ['buy', ['src/buy.js']], ['sell', ['src/sell.js']], ['menu', ['src/menu.js']], ['help', ['src/help.js']], ['doc-a', ['docs/a.md']], ['gone', ['src/gone.js']]]),
+    '.delivery/features.json': declare([['lonely', ['src/lonely.js']], ['later', ['src/later.js']], ['buy', ['src/buy.js']], ['sell', ['src/sell.js']], ['menu', ['src/menu.js']], ['help', ['src/help.js']], ['doc-a', ['docs/a.md']], ['doc-b', ['docs/b.md']], ['gone', ['src/gone.js']]]),
   });
   const r = read(p.root);
   const none = r.features.filter((f) => f.noLinkFound).map((f) => f.id);
-  assert.deepEqual(none, ['lonely', 'later', 'doc-a'], 'suspects first, the longest unchanged first');
+  assert.deepEqual(none, ['lonely', 'later', 'doc-a', 'doc-b'], 'suspects first, the longest unchanged first; a shared document ties nothing');
   assert.deepEqual(r.by.lonely.ownCode, ['src/lonely-lib.js', 'src/lonely.js']);
   assert.deepEqual(r.by.buy.sharesWith, [{ id: 'sell', files: 1 }]);
   assert.deepEqual([r.by.buy.ownCode, r.by.buy.sharedCode], [['src/buy.js'], 1]);
