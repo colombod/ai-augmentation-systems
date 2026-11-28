@@ -56,6 +56,7 @@ const PROCESS_FILES = {
   'hooks/scripts/leak.js': 'git, to list the staged files it checks',
   'hooks/scripts/role-context.js': 'bd, to read the session\'s claim for its context line',
   'scripts/amplifier.js': 'the amplifier command line it hands a machine problem to',
+  'scripts/catalogue.js': 'git, to read when a feature was added and last changed',
   'scripts/goal.js': 'operator.js ask, through node',
   'scripts/host-manager.js': 'systemctl and which; it reads the sessions through the watchdog',
   'scripts/lib/andon.js': 'gh, to read CI runs',
