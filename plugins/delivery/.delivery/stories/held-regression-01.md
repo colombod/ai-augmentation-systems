@@ -27,8 +27,9 @@ and if the blocker can be worked iwth or aronf, this needs very explicit approav
 2. A row lacking the blocker, why it is not shippable, the impact across the product, or a way with or
    around it, is refused naming what is missing.
 3. A complete row without approval is refused with those facts, for the discussion with the owner.
-4. It merges only with the owner's record whose quoted words name the feature and the pull request, and
-   the merge check says it ships a known regression.
+4. It merges only with the owner's record holding a message of theirs that is the sentence "I approve
+   shipping the <feature> regression in PR <n>" and nothing else, and the merge check says it ships a
+   known regression.
 
 ## Files and modules
 
@@ -39,6 +40,7 @@ and if the blocker can be worked iwth or aronf, this needs very explicit approav
 | `plugins/delivery/agents/pr-reviewer.md` | modify |
 | `plugins/delivery/roles/builder.md` | modify |
 | `plugins/delivery/roles/delivery-lead.md` | modify |
+| `plugins/delivery/scripts/review.js` | modify: the reviewer brief |
 | `plugins/delivery/scripts/merge-gate.test.js` | modify |
 
 ## Impact decisions

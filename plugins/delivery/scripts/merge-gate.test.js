@@ -257,12 +257,15 @@ test('merge-gate: a regression that cannot be fixed is held until the owner appr
   hold(row('dec-chief-of-staff-99'));
   assert.match(gate('ship the import regression in PR 478').why, /dec-chief-of-staff-99 does not verify/);
   hold(row('dec-chief-of-staff-60'));
-  for (const said of ['ship it', 'ship the import regression', 'merge PR 478', 'ship the import regression in PR 4780', 'ship the importer regression in #478']) {
+  // only the sentence, as a whole message, approves: a refusal holds the same words
+  for (const said of ['ship it', 'Do not ship the import regression in PR 478', 'Do not think I approve shipping the import regression in PR 478', 'I will never approve shipping the import regression in PR 478',
+    'I approve shipping the import regression in PR 478. Not yet', 'I approve shipping the import regression in PR 478\nactually, wait', 'search for a better fix before import and PR 478 merge',
+    'I approve shipping the import regression in PR 4780', 'I approve shipping the importer regression in PR 478', 'I approve shipping the import regression in other-org/other-repo#478']) {
     const g = gate(said);
     assert.equal(g.ok, false, said);
-    assert.match(g.why, /does not name import and PR 478 in the owner's quoted words/);
+    assert.match(g.why, /holds no message of theirs reading "I approve shipping the import regression in PR 478"/);
   }
-  for (const said of ['ship the import regression in PR 478', 'import: approved to merge #478 knowing quotes are lost']) {
+  for (const said of ['I approve shipping the import regression in PR 478', 'i approve shipping the `import` regression in #478.', 'I approve shipping the export regression in PR 478\nI approve shipping the import regression in pull request 478']) {
     const g = gate(said);
     assert.equal(g.ok, true, `${said}: ${g.why}`);
     assert.match(g.warnings.map((w) => w.detail).join(), /ships a known regression the owner approved: import \(dec-chief-of-staff-60; blocker: the parser drops quotes/);

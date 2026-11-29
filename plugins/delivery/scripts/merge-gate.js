@@ -138,7 +138,13 @@ function featureStep(pr, view, head, review, rows, { root, team, roleDir, bd, ve
   if (missing.length) {
     // a check that does not pass either gets fixed, or is held for the owner (lib/held.js)
     const rows_ = storiesOn(rows, root, bd).texts.flatMap((t) => HELD.parseHeld(t));
-    const at = missing.map((id) => ({ id, ...HELD.standing(id, rows_, { pr, ownerRecord }) }));
+    // the verified record, with the owner's own messages it rests on
+    const ownerWords = (rid) => {
+      let raw = null;
+      const verdict = require('./lib/gate-context.js').ownerRecord(root, rid, (r, i) => { raw = (verifyRecord || require('./lib/operator-records.js').verifyRecord)(r, i); return raw; });
+      return { ...verdict, inputs: verdict.ok ? (raw.chain || []).filter((h) => h && h.kind === 'input' && h.source === 'human').map((h) => String(h.text || '')) : [] };
+    };
+    const at = missing.map((id) => ({ id, ...HELD.standing(id, rows_, { pr, ownerRecord: ownerWords }) }));
     const open = at.filter((x) => x.state === 'none').map((x) => x.id);
     if (open.length) {
       return { refuse: { why: `PR ${pr} affects ${open.join(', ')}, and review ${review.id} does not record ${open.length === 1 ? 'its check' : 'their checks'} passing on ${R.short(head)}${need.all ? ` (every check is required: ${need.all})` : ''}`,
@@ -152,7 +158,7 @@ function featureStep(pr, view, head, review, rows, { root, team, roleDir, bd, ve
     const waiting = at.filter((x) => x.state === 'waiting');
     if (waiting.length) {
       return { refuse: { why: `PR ${pr} is held: ${waiting.map((x) => `${x.id} cannot be fixed (${HELD.facts(x.row)}) and waits for the owner's very explicit approval: ${x.why}`).join('; ')}`,
-        fix: `Mark the story blocked and have the Chief of Staff put these facts to the owner, to discuss whether to proceed. It merges only when their record, quoting words that name the feature and PR ${pr}, is in the row's Approval cell. Otherwise it is not shipped.` } };
+        fix: `Mark the story blocked and have the Chief of Staff put these facts to the owner, to discuss whether to proceed. It merges only when the owner sends, as a message of its own, ${waiting.map((x) => `"${HELD.sentence(x.id, pr)}"`).join(' and ')}, and that record is in the row's Approval cell. Otherwise it is not shipped.` } };
     }
     shipped.push(...at.map((x) => `${x.id} (${x.record}; ${HELD.facts(x.row)})`));
   }
