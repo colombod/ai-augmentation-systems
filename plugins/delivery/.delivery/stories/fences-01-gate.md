@@ -28,6 +28,8 @@ merge, this is soemthign we want to capture ealry on and before merge is the acc
 2. The merge gate refuses a pull request that leaves an affected feature with no check, unless the
    story cites the owner's verified record.
 3. A product that declares no feature behaves as before.
+4. The merge gate refuses code that no feature claims, and a waiver counts only when the owner's words
+   name what it waives.
 
 ## Files and modules
 
@@ -44,6 +46,8 @@ merge, this is soemthign we want to capture ealry on and before merge is the acc
 | `plugins/delivery/scripts/gates-cli.test.js` | modify |
 | `plugins/delivery/scripts/merge-gate.test.js` | modify |
 | `plugins/delivery/scripts/impact-decisions.test.js` | modify |
+| `plugins/delivery/roles/builder.md` | modify: add the fenced checks in the pull request |
+| `plugins/delivery/scripts/testing/gate-fixture.js` | modify: a record with the owner's words |
 
 ## Owner decision on the large impact
 

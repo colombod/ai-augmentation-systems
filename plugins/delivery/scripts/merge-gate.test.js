@@ -106,7 +106,7 @@ test('merge-gate check warns when the pull request reaches a feature its story d
   const product = path.join(h.roleDir('delivery-lead'), 'product');
   const git = (...x) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...x], { cwd: product, encoding: 'utf8' }).trim();
   for (const f of ['src/import.js', 'src/export.js', '.delivery/features.json']) { fs.mkdirSync(path.dirname(path.join(product, f)), { recursive: true }); fs.writeFileSync(path.join(product, f), ''); }
-  fs.writeFileSync(path.join(product, '.delivery', 'features.json'), JSON.stringify({ features: ['import', 'export'].map((id) => ({ id, name: id, anchors: [`src/${id}.js`], check: 'true' })) }));
+  fs.writeFileSync(path.join(product, '.delivery', 'features.json'), JSON.stringify({ features: ['import', 'export'].map((id) => ({ id, name: id, anchors: [`src/${id}.js`, ...(id === 'export' ? ['src/other.js'] : [])], check: 'true' })) }));
   const story = path.join(h.root, '.delivery', 'stories', 'vault-0n9-3.md');
   fs.appendFileSync(story, '\n## Impact decisions\n\n| Feature | Decision | Relation | Evidence |\n| - | - | - | - |\n| import | accept | extends | src/import.js:1 read |\n');
   git('add', '-A'); git('commit', '-qm', 'x');
@@ -179,7 +179,7 @@ test('the merge is refused until the review records the check of every affected 
   const story = path.join(h.root, '.delivery', 'stories', 'vault-0n9-3.md');
   const before = fs.readFileSync(story, 'utf8');
   fs.appendFileSync(story, '\n## Fences\n\n| Feature | Check | Covers |\n| - | - | - |\n| export | dec-chief-of-staff-50 | cannot be checked |\n');
-  const inProcess = (rec) => mergeGate.gate(h.root, '478', { gh: () => h.gh()[478], repo: 'example/example', team: loadManifest(h.root).team, roleDir: h.roleDir('delivery-lead'), planDrift: () => [], bd: { show: () => ({ metadata: { story_file: 'vault-0n9-3.md' } }) }, verifyRecord: require('./testing/gate-fixture.js').ownerVerify(rec) });
+  const inProcess = (rec) => mergeGate.gate(h.root, '478', { gh: () => h.gh()[478], repo: 'example/example', team: loadManifest(h.root).team, roleDir: h.roleDir('delivery-lead'), planDrift: () => [], bd: { show: () => ({ metadata: { story_file: 'vault-0n9-3.md' } }) }, verifyRecord: require('./testing/gate-fixture.js').ownerSaid(rec, 'ship export without a check') });
   const waived = inProcess('dec-chief-of-staff-50');
   assert.equal(waived.ok, true, waived.why);
   assert.match(waived.warnings.map((w) => w.detail).join(), /the owner's record waives from a check.*export|waives from a check, so nothing tested them: export/);
@@ -202,6 +202,28 @@ test('the merge is refused until the review records the check of every affected 
   }
   // checks are declared and the commit cannot be read: refused, never passed unchecked
   assert.match(at(H2).out, /refused: PR 478: the checks of the features it affects could not be told: commit b2c3d4e5f607 is not in/);
+});
+
+test('a product that declares features and no check at all is held too, and so is code no feature claims', () => {
+  const h = setup();
+  const { execFileSync } = require('child_process');
+  const product = path.join(h.roleDir('delivery-lead'), 'product');
+  const git = (...x) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...x], { cwd: product, encoding: 'utf8' }).trim();
+  const put = (f, body) => { fs.mkdirSync(path.dirname(path.join(product, f)), { recursive: true }); fs.writeFileSync(path.join(product, f), body); };
+  put('src/import.js', '');
+  put('.delivery/features.json', JSON.stringify({ features: [{ id: 'import', name: 'import', anchors: ['src/import.js'] }] }));
+  git('add', '-A'); git('commit', '-qm', 'x');
+  const base = git('branch', '--show-current');
+  const at = (name, files) => {
+    git('checkout', '-q', '-b', name, base); for (const [f, body] of Object.entries(files)) put(f, body); git('add', '-A'); git('commit', '-qm', name); const sha = git('rev-parse', 'HEAD'); git('checkout', '-q', base);
+    h.setPr(478, (p) => { Object.assign(p, { headRefOid: sha, baseRefName: base, files: Object.keys(files).map((f) => ({ path: f, additions: 1, deletions: 0 })), body: `Refs ${BEAD}\nDoc-impact: none (a test fixture)` }); });
+    h.review('delivery-lead', 'request 478 --reviewer builder-2');
+    h.pass('builder-2', sha);
+    return h.gate('delivery-lead', 'check 478').out;
+  };
+  assert.match(at('edit', { 'src/import.js': 'process.title = 1;\n' }), /refused: PR 478 affects features with no check: import\./);
+  assert.match(at('loose', { 'src/loose.js': 'process.title = 2;\n' }), /refused: PR 478 has code no feature claims: src\/loose\.js\./);
+  assert.match(at('assets', { 'art/logo.png': 'x', 'notes.md': 'x' }), /passes at/);
 });
 
 test('merge-gate check says the impact was not checked when no story file is recorded', () => {

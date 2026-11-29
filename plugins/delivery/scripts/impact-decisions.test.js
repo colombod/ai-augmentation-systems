@@ -113,7 +113,8 @@ test('impact: fences: a row per unfenced feature with a check and what it covers
   const text = '## Fences\n\n| Feature | Check | Covers |\n| - | - | - |\n| `User login`, billing | `make t | tee log` | the totals |\n| tax | dec-1 | cannot be checked |\n';
   const rows = ID.parseFences(text, ['User login', 'billing']);
   assert.deepEqual([rows[0].ids, rows[0].check], [['User login', 'billing'], 'make t | tee log']);
-  const r = ID.fences({ texts: [text], unfenced: ['User login', 'billing', 'tax', 'new'], ownerRecord: (id) => ({ ok: id === 'dec-1' }) });
+  const r = ID.fences({ texts: [text], unfenced: ['User login', 'billing', 'tax', 'new'], ownerRecord: (id) => ({ ok: id === 'dec-1', text: 'ship Tax without a check' }) });
+  assert.deepEqual(ID.fences({ texts: [text], unfenced: ['tax'], ownerRecord: () => ({ ok: true, text: 'use the blue theme' }) }).missing, ['tax'], 'a record about something else waives nothing');
   assert.deepEqual([r.missing, r.waived], [['new'], ['tax']]);
   assert.deepEqual(ID.fences({ texts: [text], unfenced: ['tax'] }).missing, ['tax'], 'no verifier, no waiver');
 });

@@ -101,7 +101,8 @@ this story adds for it (a `|` inside it goes in backticks); Covers is the behavi
 affect, and the check covers that and nothing wider: a test of it, or an anti-corruption layer with its
 own test where new code only sits beside old. Do not backfill checks for behaviour the story cannot
 affect. Several features may share one row and one command. Where a feature cannot be checked, only the
-owner waives it: put the question to them and write their record (`dec-...`) in the Check cell.
+owner waives it: put the question to them, naming the feature, and write their record (`dec-...`) in
+the Check cell; the record counts only when their words name that feature.
 `ready.js` blocks the story without these, and the merge gate refuses a pull request that leaves an
 affected feature with neither.
 

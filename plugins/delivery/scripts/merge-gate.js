@@ -136,12 +136,18 @@ function featureStep(pr, view, head, review, rows, { root, team, roleDir, bd, ve
     return { refuse: { why: `PR ${pr} affects ${missing.join(', ')}, and review ${review.id} does not record ${missing.length === 1 ? 'its check' : 'their checks'} passing on ${R.short(head)}${need.all ? ` (every check is required: ${need.all})` : ''}`,
       fix: `The reviewer runs \`review-run.js test ${pr}\` and the pass is recorded with \`--checked ${ids.join(',')}\`; a failing check is sent back. Ask again: ${ask}` } };
   }
-  if (!need.unchecked.length) return {};
+  const unplaced = need.unplaced || [];
+  if (!need.unchecked.length && !unplaced.length) return {};
   // before merge is the acceptance: an affected feature still without a check is fenced in this pull
   // request, or the owner's record, cited by its story, waives it
   const ownerRecord = (rid) => require('./lib/gate-context.js').ownerRecord(root, rid, verifyRecord);
-  const { waived } = ID.fences({ texts: storiesOn(rows, root, bd).texts, unfenced: need.unchecked, ownerRecord });
+  const { waived } = ID.fences({ texts: storiesOn(rows, root, bd).texts, unfenced: [...need.unchecked, ...unplaced], ownerRecord });
   const open = need.unchecked.filter((id) => !waived.includes(id));
+  const loose = unplaced.filter((p) => !waived.includes(p));
+  if (loose.length) {
+    return { refuse: { why: `PR ${pr} has code no feature claims: ${loose.slice(0, 8).join(', ')}${loose.length > 8 ? ` and ${loose.length - 8} more` : ''}. Nothing says what would test it`,
+      fix: `Its owner claims each in a feature's "anchors" in .delivery/features.json (that feature needs a "check"), or the story's "## Fences" table names the file with the owner's record that waives it. Send it back: ${R.cmd('review.js', `send-back ${pr} --reason changes --note 'claim the unclaimed files'`)}` } };
+  }
   if (open.length) {
     return { refuse: { why: `PR ${pr} affects features with no check: ${open.join(', ')}. Nothing would test them`,
       fix: `Its owner adds a narrow "check" for each to .delivery/features.json, covering what this change can affect, or the story's "## Fences" table cites the owner's record that waives it. Send it back: ${R.cmd('review.js', `send-back ${pr} --reason changes --note 'fence ${open.join(', ')}'`)}` } };

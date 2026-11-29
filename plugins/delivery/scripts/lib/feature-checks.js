@@ -16,6 +16,9 @@ const isRegister = (f) => f === F.REGISTER || f.endsWith(`/${F.REGISTER}`);
 // files whose change cannot break a feature's check, or that the checks themselves are
 const HARMLESS = /(?:^|\/)(?:tests?|testing|__tests__|spec)\/|[._-](?:test|spec)\.[^/]+$|(?:^|\/)test_[^/]+$|(?:^|\/)\.delivery\//;
 
+// files that carry no behaviour of their own: nothing to claim in a feature
+const ASSET = /\.(?:png|jpe?g|gif|svg|ico|webp|pdf|woff2?|ttf|eot|zip|gz|lock|map|txt|ndjson|log|csv)$|(?:^|\/)(?:LICENSE[^/]*|NOTICE|\.gitignore|\.gitattributes|\.editorconfig)$/i;
+
 // feature id -> its check commands at `ref`, from every register there: a second register never hides
 // another's checks
 function declaredChecks(dir, ref, env) {
@@ -133,7 +136,10 @@ function required(dir, base, head, opts = {}) {
   const all = registers.length ? `the change edits ${registers.join(', ')}`
     : unknown.length ? `no feature accounts for ${unknown.slice(0, 5).join(', ')}${unknown.length > 5 ? ` and ${unknown.length - 5} more` : ''}, so what they affect is not known` : null;
   const wanted = all ? [...new Set([...hit, ...Object.keys(checks)])] : [...hit];
-  return { checks: wanted.filter((id) => checks[id]).flatMap((id) => checks[id].map((command) => ({ id, command }))), unchecked: [...hit].filter((id) => !checks[id]), all };
+  // code that exists after the change and that no feature claims: nothing can say what would test it
+  const gone = new Set(changed.filter(([s_]) => s_ === 'D').map(([, f]) => f));
+  const unplaced = unknown.filter((p) => !gone.has(p) && !isRegister(p) && C.langOf(p) !== 'conf' && !ASSET.test(p));
+  return { checks: wanted.filter((id) => checks[id]).flatMap((id) => checks[id].map((command) => ({ id, command }))), unchecked: [...hit].filter((id) => !checks[id]), unplaced, all };
 }
 
 module.exports = { declaredChecks, union, start, reachBetween, required };

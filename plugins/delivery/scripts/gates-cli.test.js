@@ -249,7 +249,9 @@ test('ready.js blocks a story that affects a feature with no check until it is f
   assert.equal(fenced.code, 0, fenced.out);
   const unverified = await check('| alpha | dec-x-1 | cannot be checked |', { verifyRecord: require('./testing/gate-fixture.js').ownerVerify('dec-chief-of-staff-50') });
   assert.match(unverified.out, /fence-missing: alpha has no check, and the waiver is not verified/);
-  const waived = await check('| alpha | dec-chief-of-staff-50 | cannot be checked |', { verifyRecord: require('./testing/gate-fixture.js').ownerVerify('dec-chief-of-staff-50') });
+  const unrelated = await check('| alpha | dec-chief-of-staff-50 | cannot be checked |', { verifyRecord: require('./testing/gate-fixture.js').ownerSaid('dec-chief-of-staff-50', 'use the blue theme') });
+  assert.match(unrelated.out, /does not name alpha in the owner's words/);
+  const waived = await check('| alpha | dec-chief-of-staff-50 | cannot be checked |', { verifyRecord: require('./testing/gate-fixture.js').ownerSaid('dec-chief-of-staff-50', 'ship alpha without a check') });
   assert.equal(waived.code, 0, waived.out);
 });
 

@@ -93,7 +93,9 @@ function fences({ texts, unfenced, ownerRecord }) {
   for (const id of unfenced) {
     const mine = rows.filter((r) => r.ids.includes(id));
     const record = mine.map((r) => /^(dec-[\w.-]+)$/.exec(r.check)).find(Boolean);
-    const verdict = record && ownerRecord ? ownerRecord(record[1]) : null;
+    let verdict = record && ownerRecord ? ownerRecord(record[1]) : null;
+    // the owner's own words must name what they waive: another decision of theirs waives nothing
+    if (verdict && verdict.ok && !String(verdict.text || '').toLowerCase().includes(String(id).toLowerCase())) verdict = { ok: false, why: `${record[1]} does not name ${id} in the owner's words` };
     if (verdict && verdict.ok) { waived.push(id); continue; }
     const planned = mine.find((r) => r.check && !/^dec-/.test(r.check) && !/^(?:-|none|n\/a|tbd|todo)$/i.test(r.check) && r.covers);
     if (planned) continue;
