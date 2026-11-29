@@ -208,3 +208,64 @@ test('review-run asks to keep the network for a product command, says when it do
   assert.deepEqual(runs[1].slice(1), ['--', 'node x/run-tests.js']);
   assert.match(own.lines.join('\n'), /the network is not kept for this run: its command names this plugin's test runner/);
 });
+
+test('review-run test runs the check of every feature the head affects, the base\'s own check, and says which have none', () => {
+  const { src, roleDir, team } = setup('test:\n\t@true\n');
+  const put = (f, body) => { fs.mkdirSync(path.dirname(path.join(src, f)), { recursive: true }); fs.writeFileSync(path.join(src, f), body); };
+  const register = (checks) => put('.delivery/features.json', JSON.stringify({ features: Object.entries(checks).map(([id, check]) => ({ id, name: id, anchors: [`src/${id}.js`], ...(check ? { check } : {}) })) }));
+  for (const f of ['good', 'bad', 'bare', 'idle']) put(`src/${f}.js`, '');
+  register({ good: 'test -f src/good.js', bad: 'exit 7', bare: null, idle: 'exit 9' });
+  G(src, 'add', '-A'); G(src, 'commit', '-qm', 'features');
+  const change = (name, files) => { G(src, 'checkout', '-q', '-b', name, 'main'); for (const [f, body] of Object.entries(files)) put(f, body); G(src, 'add', '-A'); G(src, 'commit', '-qm', name); const sha = G(src, 'rev-parse', 'HEAD'); G(src, 'checkout', '-q', 'main'); return sha; };
+  const run = (sha) => {
+    const c = capture();
+    assert.equal(main(['checkout', '8', sha], { env: process.env, cwd: roleDir, roleDir, team, ...capture() }), 0);
+    const code = main(['test', '8'], { env: process.env, cwd: roleDir, roleDir, team, ...c });
+    return { code, text: c.lines.join('\n') };
+  };
+  const some = run(change('some', { 'src/good.js': '// changed\n', 'src/bare.js': '// changed\n' }));
+  assert.equal(some.code, 0, some.text);
+  assert.match(some.text, /\nfeature-check: good: test -f src\/good\.js\nfeature-check: good pass\nfeature-checks: passed good; failed none; affected without a check bare$/);
+  // a change cannot weaken its own check: the one the base declares is run
+  const weakened = run(change('weakened', { 'src/bad.js': '// changed\n', '.delivery/features.json': JSON.stringify({ features: [{ id: 'bad', name: 'bad', anchors: ['src/bad.js'], check: 'true' }] }) }));
+  assert.equal(weakened.code, 1, weakened.text);
+  assert.match(weakened.text, /feature-check: bad: exit 7\nfeature-check: bad fail \(exit 7\)\n/);
+  assert.match(weakened.text, /feature-checks: passed [^;]*; failed bad[,;]/);
+});
+
+test('review-run test: every check when the change cannot be placed; later and second registers count; the head\'s tests cannot steer the choice', () => {
+  const { src, roleDir, team } = setup('test:\n\t@true\n');
+  const put = (f, body) => { fs.mkdirSync(path.dirname(path.join(src, f)), { recursive: true }); fs.writeFileSync(path.join(src, f), body); };
+  const register = (list, file = '.delivery/features.json') => put(file, JSON.stringify({ features: list.map(([id, anchor, check]) => ({ id, name: id, anchors: [anchor], ...(check ? { check } : {}) })) }));
+  put('cs/App.cs', 'x\n'); put('cs/Helper.cs', 'x\n'); put('src/other.js', '');
+  register([['app', 'cs/App.cs', 'true'], ['other', 'src/other.js', null]]);
+  register([], '+a/.delivery/features.json'); // listed before the one that declares the checks
+  G(src, 'add', '-A'); G(src, 'commit', '-qm', 'features');
+  const change = (name, edit) => { G(src, 'checkout', '-q', '-b', name, 'main'); edit(); G(src, 'add', '-A'); G(src, 'commit', '-qm', name); const sha = G(src, 'rev-parse', 'HEAD'); G(src, 'checkout', '-q', 'main'); return sha; };
+  const helper = change('helper', () => put('cs/Helper.cs', 'y\n'));
+  const second = change('second', () => { register([], '+b/.delivery/features.json'); put('cs/App.cs', 'z\n'); });
+  const direct = change('direct', () => put('cs/App.cs', 'w\n'));
+  const narrowed = change('narrowed', () => register([['app', 'src/other.js', 'exit 1']]));
+  const late = change('late', () => put('src/other.js', '// changed\n'));
+  register([['app', 'cs/App.cs', 'true'], ['other', 'src/other.js', 'exit 5']]);
+  G(src, 'commit', '-qam', 'a check added on the base');
+  const run = (sha, more = {}) => {
+    assert.equal(main(['checkout', '9', sha], { env: process.env, cwd: roleDir, roleDir, team, ...capture() }), 0);
+    const c = capture();
+    return { code: main(['test', '9'], { env: process.env, cwd: roleDir, roleDir, team: { ...team, ...more }, ...c }), text: c.lines.join('\n') };
+  };
+  assert.match(run(helper).text, /every declared check is run: no feature accounts for cs\/Helper\.cs[^\n]*\nfeature-check: app: true/);
+  assert.match(run(second).text, /feature-check: app: true/);
+  const one = run(direct).text;
+  assert.match(one, /feature-check: app: true/);
+  assert.doesNotMatch(one, /every declared check/, 'the feature of the second register accounts for it');
+  assert.match(run(narrowed).text, /every declared check is run: the change edits \.delivery\/features\.json\nfeature-check: app: true/);
+  assert.match(run(late).text, /feature-check: other: exit 5\nfeature-check: other fail/);
+  // a test that rewrites the clone's git settings gets nothing run outside the seal by them
+  const marker = path.join(roleDir, 'ran-outside');
+  const steer = `git config core.sshCommand 'touch ${marker}' && git config remote.origin.url ssh://nowhere/x`;
+  run(helper, { test_command: steer });
+  const c = capture();
+  main(['test', '9'], { env: process.env, cwd: roleDir, roleDir, team: { ...team, test_command: 'true' }, ...c });
+  assert.ok(!fs.existsSync(marker), c.lines.join('\n'));
+});

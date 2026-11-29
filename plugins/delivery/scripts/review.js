@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // scripts/review.js — review records for pull requests (R-32, R-24).
 //   review.js request <pr> --reviewer <session or subagent id> [--bead <id>]... [--head <sha> --branch <head branch> --lines <n>]
-//   review.js record <pr> --head <sha> --result pass|changes [--by <subagent id>] --summary '<one line>' [--findings <file>] [--advisory]
+//   review.js record <pr> --head <sha> --result pass|changes [--by <subagent id>] --summary '<one line>' [--checked <feature ids>] [--findings <file>] [--advisory]
 //   review.js ci <pr> --head <sha> --result pass|fail --run <run id or URL>        where gh cannot read the checks
 //   review.js send-back <pr> --reason conflict|changes|ci|'<text>' [--note '<what to fix>']
 //   review.js show <pr> | review.js list [--plain] [--json]                         read only
@@ -21,8 +21,8 @@ const G = require('./lib/gates.js');
 const { whoAmI, writerProblem } = require('./lib/gate-context.js');
 const { viewPr, productRepoOf, UNKNOWN } = require('./lib/gh-pr.js');
 
-const USAGE = 'usage: review.js request <pr> --reviewer <id> [--bead <id>] | record <pr> --head <sha> --result pass|changes [--by <id>] --summary <text> [--advisory] | ci <pr> --head <sha> --result pass|fail --run <ref> | send-back <pr> --reason <why> [--note <text>] | show <pr> | list [--plain] [--json]';
-const VALUE = ['--reviewer', '--head', '--branch', '--lines', '--result', '--by', '--summary', '--findings', '--run', '--reason', '--note', '--project'];
+const USAGE = 'usage: review.js request <pr> --reviewer <id> [--bead <id>] | record <pr> --head <sha> --result pass|changes [--by <id>] --summary <text> [--checked <feature ids>] [--advisory] | ci <pr> --head <sha> --result pass|fail --run <ref> | send-back <pr> --reason <why> [--note <text>] | show <pr> | list [--plain] [--json]';
+const VALUE = ['--reviewer', '--head', '--branch', '--lines', '--result', '--by', '--summary', '--checked', '--findings', '--run', '--reason', '--note', '--project'];
 const DM = 'delivery-lead';
 
 function parse(argv) {
@@ -105,8 +105,10 @@ function reviewerBrief(pr, head, req) {
     'Reviewer brief (give it to the reviewer as written):',
     `  Review pull request ${pr} of ${req.repo} at head ${head} only (\`gh pr diff ${pr} -R ${req.repo}\`; check it out and test it with \`node \${CLAUDE_PLUGIN_ROOT}/scripts/review-run.js checkout ${pr} ${head}\` and \`... review-run.js test ${pr}\`), against ${req.beads.join(', ')} and its story's acceptance criteria.`,
     '  Run the product\'s tests on that head and quote their real output. Do not modify code, push, approve on GitHub or merge.',
+    '  `review-run.js test` also runs the checks of the features the change affects: a failed one is `changes`; quote its `feature-checks:` line.',
     '  Report `pass` or `changes` on the first line, then each finding: file:line, what is wrong, why it matters.',
     `Record the outcome: ${R.cmd('review.js', `record ${pr} --head ${head} --result pass|changes${req.session ? '' : ` --by ${req.reviewer}`} --summary '<one line>'`)}`,
+    '  With a pass, add `--checked <ids>`: the features whose checks passed, as the `feature-checks:` line names them.',
   ];
 }
 
@@ -194,7 +196,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, gh, now, who: 
     let note = '';
     const view = repo ? ghFor(who, gh, repo)(pr) : null;
     if (view && view.headRefOid && !G.shaMatch(view.headRefOid, a.head)) note = `\nnote: PR ${pr} is now at ${R.short(view.headRefOid)}, so this review of ${R.short(a.head)} will not count for the merge: review ${R.short(view.headRefOid)}`;
-    const row = R.append(who.root, pr, { type: 'review', head: a.head, result: a.result, reviewer: by, kind, summary: String(a.summary).slice(0, 500), ...(a.findings ? { findings: a.findings } : {}), recorded_by: who.instance, ...base }, who.instance);
+    const row = R.append(who.root, pr, { type: 'review', head: a.head, result: a.result, reviewer: by, kind, summary: String(a.summary).slice(0, 500), ...(a.findings ? { findings: a.findings } : {}), ...(a.checked && a.result === 'pass' ? { checked: String(a.checked).split(',').map((x) => x.trim()).filter(Boolean) } : {}), recorded_by: who.instance, ...base }, who.instance);
     const next = a.result === 'pass' ? `Next: ${R.cmd('merge-gate.js', `check ${pr}`)}` : `Next: ${R.cmd('review.js', `send-back ${pr} --reason changes --note '<the findings>'`)}`;
     return { code: 0, row, out: `${row.id}: ${a.result} by ${by} on ${R.short(a.head)} (${kind}${kind === 'advisory' ? ': does not satisfy the gate alone' : ''})${note}\n${next}${published(row)}` };
   }
