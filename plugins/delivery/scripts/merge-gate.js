@@ -133,6 +133,12 @@ function featureStep(pr, view, head, review, rows, { root, team, roleDir, repo, 
     return { refuse: { why: `PR ${pr}: there is no checkout of ${repo} to read here, so the features it affects and their checks cannot be told`,
       fix: `Prepare this role's product checkout (\`start.js\` with --product-repo, or an absolute "product_url" in team.json), then check again: ${R.cmd('merge-gate.js', `check ${pr}`)}` } };
   }
+  // a checkout with a remote that cannot reach this head is the wrong repository or a stale one: it
+  // would say the pull request owes nothing
+  const at = hasOrigin(dir) ? FC.start(dir, String(view.baseRefName || 'main'), head) : null;
+  if (at && at.missing) {
+    return { refuse: { why: `PR ${pr}: the checks of the features it affects could not be told: ${at.missing}`, fix: `Make ${dir} a current checkout of ${repo}, then check again: ${R.cmd('merge-gate.js', `check ${pr}`)}` } };
+  }
   try { need = FC.required(dir, String(view.baseRefName || 'main'), head); } catch (err) { need = { error: String(err.message).split('\n')[0], declared: true }; }
   if (need.none) return {};
   if (need.error) return { refuse: { why: `PR ${pr}: the checks of the features it affects could not be told: ${need.error}`, fix: `Make that commit and its base readable in the product checkout, then check again: ${R.cmd('merge-gate.js', `check ${pr}`)}` } };
@@ -188,6 +194,8 @@ function featureStep(pr, view, head, review, rows, { root, team, roleDir, repo, 
   return { warning: [`PR ${pr} affects features the owner's record waives from a check, so nothing tested them: ${waived.join(', ')}`, known].filter(Boolean).join('. ') };
 }
 
+const hasOrigin = (dir) => spawnSync('git', ['-C', dir, 'remote', 'get-url', 'origin'], { encoding: 'utf8', timeout: 5000 }).status === 0;
+
 function isCheckoutOf(dir, repo) {
   const r = spawnSync('git', ['-C', dir, 'remote', 'get-url', 'origin'], { encoding: 'utf8', timeout: 5000 });
   return r.status === 0 && Boolean(repo) && sameRepo(repoOf(r.stdout.trim()), repo);
@@ -204,7 +212,8 @@ function refreshProduct(roleDir) {
   if (status.status !== 0 || status.stdout.trim()) return;
   if (git('fetch', '--quiet', 'origin').status !== 0) return;
   const at = git('symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD');
-  if (at.status === 0) git('checkout', '--quiet', '--detach', at.stdout.trim());
+  // forward only, so no commit made here is left behind, and no ignored file is written over
+  if (at.status === 0 && git('merge-base', '--is-ancestor', 'HEAD', at.stdout.trim()).status === 0) git('checkout', '--quiet', '--no-overwrite-ignore', '--detach', at.stdout.trim());
 }
 
 // the story files of the beads the review request names: { texts, notes }
@@ -398,7 +407,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, gh, now, who: 
   if (!who.root) return { code: 2, out: 'merge-gate.js: no project found; pass --project <root>' };
   const repo = productRepoOf(who.team, { roleDir: who.roleDir });
   if (!repo && (sub === 'check' || sub === 'merged')) return { code: 1, out: `merge-gate.js: ${UNKNOWN(pr)}` };
-  if (sub === 'check' || sub === 'merged') refreshProduct(who.roleDir);
+  if ((sub === 'check' || sub === 'merged') && who.roleId === 'delivery-lead') refreshProduct(who.roleDir);
   if (sub === 'check') return check(who.root, pr, { head: a.head, gh, team: who.team, repo, planDrift, bd, roleDir: who.roleDir });
   if (sub !== 'merged') return { code: 2, out: USAGE };
   const wp = writerProblem(who, ['delivery-lead']);

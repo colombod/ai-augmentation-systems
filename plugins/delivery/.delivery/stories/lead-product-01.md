@@ -40,6 +40,8 @@ it" to fixing it.
 | `plugins/delivery/scripts/merge-gate.test.js` | modify |
 | `plugins/delivery/scripts/review-publish.test.js` | modify |
 | `plugins/delivery/scripts/role-scope.test.js` | modify |
+| `plugins/delivery/scripts/start.test.js` | modify |
+| `plugins/delivery/docs/quickstart.md` | modify: the delivery lead needs the product too |
 
 ## Impact decisions
 

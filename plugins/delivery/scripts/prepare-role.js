@@ -186,12 +186,19 @@ function prepareRole({ projectRoot, instance, teamDir, pluginRoot, productRepo, 
   // Detached at the product's default branch, never a branch of its own; the merge gate refreshes it.
   if (role.id === 'delivery-lead') {
     const productDir = path.join(roleDir, 'product');
-    if (productRepo && !fs.existsSync(productDir)) {
-      try { git(productRepo, 'fetch', '--quiet', 'origin'); } catch (err) { /* no remote, or offline: the local head */ }
-      let at = 'HEAD';
-      try { at = git(productRepo, 'symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'); } catch (err) { at = 'HEAD'; }
-      git(productRepo, 'worktree', 'add', '--detach', productDir, at);
-      files.push(productDir);
+    // only for a product with a remote: a local one has no pull requests, and a second checkout of it
+    // would only go stale beside the live one the gates already read
+    if (productRepo && !fs.existsSync(productDir) && remoteOf(productRepo)) {
+      try {
+        try { git(productRepo, 'fetch', '--quiet', 'origin'); } catch (err) { /* offline: what was last fetched */ }
+        let at = 'HEAD';
+        try { at = git(productRepo, 'rev-parse', '--verify', '--quiet', 'refs/remotes/origin/HEAD^{commit}'); } catch (err) { at = 'HEAD'; }
+        git(productRepo, 'worktree', 'add', '--detach', productDir, at);
+        files.push(productDir);
+      } catch (err) {
+        // an empty repository, or a directory git still has registered: said, and the rest is prepared
+        files.push(`warning: no product checkout for the Delivery Manager (${String(err.stderr || err.message).trim().split('\n')[0]}): the merge gate refuses until it has one`);
+      }
     }
     if (!productRepo && !fs.existsSync(productDir)) files.push('warning: no product checkout for the Delivery Manager (pass --product-repo): the merge gate refuses until it has one');
   }

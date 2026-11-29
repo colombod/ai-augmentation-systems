@@ -233,7 +233,7 @@ Run once per instance. It is safe to run again.
 ```
 node <plugin-root>/scripts/prepare-role.js --project <project-root> --instance chief-of-staff
 node <plugin-root>/scripts/prepare-role.js --project <project-root> --instance product-manager
-node <plugin-root>/scripts/prepare-role.js --project <project-root> --instance delivery-lead
+node <plugin-root>/scripts/prepare-role.js --project <project-root> --instance delivery-lead --product-repo <product-checkout>
 node <plugin-root>/scripts/prepare-role.js --project <project-root> --instance builder --product-repo <product-checkout>
 ```
 

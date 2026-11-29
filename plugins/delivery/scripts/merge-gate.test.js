@@ -306,8 +306,21 @@ test('merge-gate: with no checkout of the product it refuses, never reading the 
   h.gate('delivery-lead', 'check 478');
   assert.notEqual(at(product, 'rev-parse', 'HEAD'), at(remote, 'rev-parse', 'HEAD'), 'on a branch: left');
   at(product, 'checkout', '-q', '--detach', branch);
+  fs.writeFileSync(path.join(product, 'notes.txt'), 'mine');
   h.gate('delivery-lead', 'check 478');
-  assert.equal(at(product, 'rev-parse', 'HEAD'), at(remote, 'rev-parse', 'HEAD'), 'detached: brought to the base');
+  assert.notEqual(at(product, 'rev-parse', 'HEAD'), at(remote, 'rev-parse', 'HEAD'), 'with changes: left');
+  fs.rmSync(path.join(product, 'notes.txt'));
+  // a commit made on the detached head is never left behind
+  at(product, 'commit', '-q', '--allow-empty', '-m', 'made here');
+  const here = at(product, 'rev-parse', 'HEAD');
+  h.gate('delivery-lead', 'check 478');
+  assert.equal(at(product, 'rev-parse', 'HEAD'), here, 'ahead: left');
+  at(product, 'checkout', '-q', '--detach', branch);
+  h.gate('delivery-lead', 'check 478');
+  assert.equal(at(product, 'rev-parse', 'HEAD'), at(remote, 'rev-parse', 'HEAD'), 'detached and behind: brought to the base');
+  // a checkout with a remote that cannot reach the head is the wrong or a stale one: refused
+  h.setPr(478, (p) => { p.baseRefName = at(remote, 'branch', '--show-current'); });
+  assert.match(h.gate('delivery-lead', 'check 478').out, /refused: PR 478: the checks of the features it affects could not be told: commit a1b2c3d4e5f6 is not in/);
 });
 
 test('merge-gate check says the impact was not checked when no story file is recorded', () => {

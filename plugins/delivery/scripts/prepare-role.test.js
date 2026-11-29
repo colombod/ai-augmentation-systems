@@ -96,6 +96,13 @@ test('prepareRole gives the Delivery Manager a detached product checkout at the 
   const { roleDir } = prepareRole({ projectRoot, instance: 'delivery-lead', teamDir, pluginRoot: PLUGIN_ROOT, productRepo, user: 'tester' });
   assert.ok(fs.existsSync(path.join(roleDir, 'product', 'LATER.md')));
   assert.equal(git(path.join(roleDir, 'product'), 'branch', '--show-current').trim(), '', 'no branch of its own');
+  // a local product with no remote gets none: it would only go stale; an empty one is said, not fatal
+  const local = prepareRole({ projectRoot, instance: 'delivery-lead', teamDir: fs.mkdtempSync(path.join(os.tmpdir(), 'team-')), pluginRoot: PLUGIN_ROOT, productRepo: scratchProductRepo(), user: 'tester' });
+  assert.ok(!fs.existsSync(path.join(local.roleDir, 'product')));
+  const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'prep-empty-'));
+  git(empty, 'init', '-q'); git(empty, 'remote', 'add', 'origin', remote + '-none');
+  const none = prepareRole({ projectRoot, instance: 'delivery-lead', teamDir: fs.mkdtempSync(path.join(os.tmpdir(), 'team-')), pluginRoot: PLUGIN_ROOT, productRepo: empty, user: 'tester' });
+  assert.ok(none.files.some((f) => /^warning: no product checkout for the Delivery Manager \(/.test(f)), none.files.join('\n'));
   const bare = prepareRole({ projectRoot, instance: 'delivery-lead', teamDir: fs.mkdtempSync(path.join(os.tmpdir(), 'team-')), pluginRoot: PLUGIN_ROOT, user: 'tester' });
   assert.ok(bare.files.some((f) => /no product checkout for the Delivery Manager/.test(f)), bare.files.join('\n'));
 });
