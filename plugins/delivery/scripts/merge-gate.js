@@ -14,8 +14,8 @@
 // Size, scope and a widened impact (features reached that the stories never listed) are warnings only. Exit codes: 0 passes / done; 1 refused; 2 usage.
 const fs = require('fs');
 const path = require('path');
-const { spawnSync } = require('child_process');
 const ID = require('./lib/impact-decisions.js');
+const FC = require('./lib/feature-checks.js');
 const R = require('./lib/reviews.js');
 const G = require('./lib/gates.js');
 const DI = require('./lib/doc-impact.js');
@@ -40,7 +40,7 @@ const restMergeCmd = (pr, repo, head) => `\`gh api -X PUT repos/${repo}/pulls/${
 const mergeCmdFor = (view) => (view && view.via === 'rest' ? restMergeCmd : mergeCmd);
 
 // { ok, why, fix, head, review, warnings, view }
-function gate(root, pr, { head: named, gh, team, repo, planDrift, readFile } = {}) {
+function gate(root, pr, { head: named, gh, team, repo, planDrift, readFile, roleDir } = {}) {
   const view = ghFor(root, gh, repo)(pr) || { unavailable: 'no answer' };
   const { rows, problem } = R.read(root, pr);
   const seen = view.headRefOid || null;
@@ -69,6 +69,9 @@ function gate(root, pr, { head: named, gh, team, repo, planDrift, readFile } = {
   if (v.ok) {
     const ver = versionStep(pr, view, head, { repo, root, readFile });
     if (ver) return { ...v, ok: false, why: ver.why, fix: ver.fix, head, warnings, view, rows };
+    const fc = featureStep(pr, view, head, v.review, { root, team, roleDir, repo });
+    if (fc.refuse) return { ...v, ok: false, ...fc.refuse, head, warnings, view, rows };
+    if (fc.warning) warnings.push({ kind: 'feature-unchecked', detail: fc.warning });
     const d = (planDrift || defaultPlanDrift)(root);
     if (d.length) return { ...v, ok: false, why: `the plan is behind what shipped: ${d[0].detail}${d.length > 1 ? ` (and ${d.length - 1} more)` : ''}`, fix: `Bring it up to date: ${R.cmd('plan-sync.js', 'apply')}, then check again`, head, warnings, view, rows };
   }
@@ -105,40 +108,19 @@ function impactStep(pr, view, head, rows, { root, team, roleDir, bd }) {
       try { texts.push(fs.readFileSync(path.join(root, '.delivery', 'stories', String(file)), 'utf8')); } catch (err) { notes.push(`Story file ${file} was not read.`); }
     }
     if (!texts.length) return skipped(['no story file is recorded for it', ...notes].join('. '));
-    const Ready = require('./ready.js');
-    const dir = Ready.productRepo({ root, team, roleDir });
-    const git = (...a) => spawnSync('git', ['-C', dir, ...a], { encoding: 'utf8', timeout: 20000, maxBuffer: 1 << 26 });
-    // the base is fetched each time (a stale one would count others' changes), the head when it is missing;
-    // objects and remote refs only, never the checkout
+    const dir = require('./ready.js').productRepo({ root, team, roleDir });
     const base = String(view.baseRefName || 'main');
-    const named = /^(?!-)[\w./-]+$/.test(base);
-    const remote = git('remote', 'get-url', 'origin').status === 0;
-    const fetched = named && git('fetch', '--quiet', '--no-write-fetch-head', 'origin', base).status === 0;
-    const has = () => git('cat-file', '-e', `${head}^{commit}`).status === 0;
-    if (!has()) git('fetch', '--quiet', '--no-write-fetch-head', 'origin', head);
-    if (!has()) return skipped(`commit ${R.short(head)} is not in ${dir}; fetch it there and check again`);
-    // from the common commit, with renames as a delete and an add: a removed file is mapped where it
-    // still exists, or the feature that loses it would not show
-    let from = null;
-    for (const ref of named ? [`refs/remotes/origin/${base}`, `refs/heads/${base}`] : []) {
-      const m = git('merge-base', ref, head);
-      if (m.status === 0) { from = m.stdout.trim(); break; }
-    }
-    const diff = from ? git('diff', '--name-status', '--no-renames', '-z', from, head) : null;
+    const at = FC.start(dir, base, head);
+    if (at.missing) return skipped(at.missing);
     let reach;
-    if (diff && diff.status === 0) {
-      // with no remote the local base is the base; with one, an unrefreshed copy may be stale
-      if (remote && !fetched) notes.push(`The base ${base} could not be refreshed.`);
-      const parts = diff.stdout.split('\0').filter(Boolean);
-      const gone = [];
-      const kept = [];
-      for (let i = 0; i + 1 < parts.length; i += 2) (parts[i] === 'D' ? gone : kept).push(parts[i + 1]);
-      reach = bothSides(kept.length ? Ready.reachOf(dir, kept, head) : null, gone.length ? Ready.reachOf(dir, gone, from) : null);
+    if (at.from) {
+      if (at.stale) notes.push(`The base ${base} could not be refreshed.`);
+      reach = FC.reachBetween(dir, at.from, head);
     } else {
       notes.push(`The base ${base} was not found, so deleted and renamed files were not checked.`);
       // gh pr view lists at most 100 files
       if (view.files.length === 100) notes.push('Only the first 100 changed files were read.');
-      reach = Ready.reachOf(dir, view.files.map((f) => f.path), head);
+      reach = require('./ready.js').reachOf(dir, view.files.map((f) => f.path), head);
     }
     const found = reach && ID.widened({ pr, reach, texts });
     if (!notes.length) return found || null;
@@ -146,14 +128,22 @@ function impactStep(pr, view, head, rows, { root, team, roleDir, bd }) {
   } catch (err) { return skipped(String(err.message).split('\n')[0]); }
 }
 
-// one reach from what the changed files reach at the head and what the removed files reached before
-function bothSides(a, b) {
-  const sides = [a, b].filter(Boolean);
-  const bad = sides.find((x) => x.error);
-  if (bad || sides.length < 2) return bad || sides[0] || null;
-  const all = (f) => [...new Set(sides.flatMap(f))];
-  const ids = all((x) => x.live.ids);
-  return { features: all((x) => x.features.map((y) => y.id)).map((id) => ({ id })), live: { reached: all((x) => x.live.reached), ids, total: ids.length, uncounted: all((x) => x.live.uncounted) } };
+// The features this change affects that declare a check must have it recorded passing on this head by
+// the review (lib/feature-checks.js). Where that cannot be told and checks are declared, it refuses:
+// missing evidence is never a pass. { refuse: { why, fix } } or { warning } or {}
+function featureStep(pr, view, head, review, { root, team, roleDir, repo }) {
+  const ask = R.cmd('review.js', `request ${pr} --reviewer ${review.reviewer}`);
+  let need;
+  try { need = FC.required(require('./ready.js').productRepo({ root, team, roleDir }), String(view.baseRefName || 'main'), head); } catch (err) { need = { error: String(err.message).split('\n')[0], declared: true }; }
+  if (need.none) return {};
+  if (need.error) return { refuse: { why: `PR ${pr}: the checks of the features it affects could not be told: ${need.error}`, fix: `Make that commit and its base readable in the product checkout, then check again: ${R.cmd('merge-gate.js', `check ${pr}`)}` } };
+  const done = new Set(review.checked || []);
+  const missing = need.checks.filter((c) => !done.has(c.id)).map((c) => c.id);
+  if (missing.length) {
+    return { refuse: { why: `PR ${pr} affects ${missing.join(', ')}, and review ${review.id} does not record ${missing.length === 1 ? 'its check' : 'their checks'} passing on ${R.short(head)}`,
+      fix: `The reviewer runs \`review-run.js test ${pr}\` and the pass is recorded with \`--checked ${need.checks.map((c) => c.id).join(',')}\`; a failing check is sent back. Ask again: ${ask}` } };
+  }
+  return need.unchecked.length ? { warning: `PR ${pr} affects features with no check declared, so nothing tested them: ${need.unchecked.join(', ')}` } : {};
 }
 
 function defaultPlanDrift(root) {
@@ -220,7 +210,7 @@ const hasFlag = (flags, long, letter) => flags.some((f) => f === long || (letter
 // The lane's check for the Delivery Manager's gh: null to allow, or the two-line reason
 function mergeCommandProblem(command, { root, team, gh, roleDir } = {}) {
   const product = productRepoOf(team, { roleDir });
-  const rest = restMergeProblem(command, { root, team, gh, product });
+  const rest = restMergeProblem(command, { root, team, gh, product, roleDir });
   if (rest) return rest;
   for (const c of ghPrCalls(command)) {
     if (c.sub === 'review' && hasFlag(c.flags, '--approve', 'a')) return `approvals are review rows, not GitHub approvals: the gate reads the review record.\nRecord the reviewer's outcome: ${R.cmd('review.js', `record ${c.pr || '<pr>'} --head <sha> --result pass --by <subagent id> --summary '<one line>'`)}`;
@@ -233,7 +223,7 @@ function mergeCommandProblem(command, { root, team, gh, roleDir } = {}) {
     if (!c.repo || c.repoConflict) return `merge of PR ${c.pr} refused: name the product repository, so the reviewed pull request is the one merged.\nRun: ${mergeCmd(c.pr, product, c.head && R.FULL_SHA.test(c.head) ? c.head : null)}`;
     if (!sameRepo(c.repo, product)) return `merge of PR ${c.pr} refused: ${c.repo} is not the product repository (${product}), and its reviews are recorded only for that one.\nRun: ${mergeCmd(c.pr, product)}`;
     let g;
-    try { g = gate(root, c.pr, { head: c.head, gh, team, repo: product }); } catch (err) { return `the merge gate could not run (${String(err.message).split('\n')[0]}), so the merge is refused.\nRun: ${R.cmd('merge-gate.js', `check ${c.pr}`)}`; }
+    try { g = gate(root, c.pr, { head: c.head, gh, team, repo: product, roleDir }); } catch (err) { return `the merge gate could not run (${String(err.message).split('\n')[0]}), so the merge is refused.\nRun: ${R.cmd('merge-gate.js', `check ${c.pr}`)}`; }
     if (!g.ok) return `merge of PR ${c.pr} refused: ${g.why}.\n${g.fix}`;
     const full = R.FULL_SHA.test(g.head || '') ? g.head : null;
     if (!c.head) return `merge of PR ${c.pr} refused: name the reviewed head, so GitHub merges exactly that commit.\nRun: ${mergeCmd(c.pr, product, full)}`;
@@ -243,7 +233,7 @@ function mergeCommandProblem(command, { root, team, gh, roleDir } = {}) {
 }
 
 // `gh api` calls on a pull request's merge endpoint get the same gate as `gh pr merge`.
-function restMergeProblem(command, { root, team, gh, product }) {
+function restMergeProblem(command, { root, team, gh, product, roleDir }) {
   const L = require('../hooks/scripts/lane.js');
   for (const seg of L.splitCommand(command)) {
     const c = L.ghApiCall(L.tokens(seg));
@@ -255,7 +245,7 @@ function restMergeProblem(command, { root, team, gh, product }) {
     if (!product) return `merge of PR ${pr} refused: ${UNKNOWN(pr).replace('\n', '.\n')}`;
     if (!sameRepo(m[1], product)) return `merge of PR ${pr} refused: ${m[1]} is not the product repository (${product}), and its reviews are recorded only for that one.\nRun: ${restMergeCmd(pr, product)}`;
     let g;
-    try { g = gate(root, pr, { head: sha, gh, team, repo: product }); } catch (err) { return `the merge gate could not run (${String(err.message).split('\n')[0]}), so the merge is refused.\nRun: ${R.cmd('merge-gate.js', `check ${pr}`)}`; }
+    try { g = gate(root, pr, { head: sha, gh, team, repo: product, roleDir }); } catch (err) { return `the merge gate could not run (${String(err.message).split('\n')[0]}), so the merge is refused.\nRun: ${R.cmd('merge-gate.js', `check ${pr}`)}`; }
     if (!g.ok) return `merge of PR ${pr} refused: ${g.why}.\n${g.fix}`;
     const full = R.FULL_SHA.test(g.head || '') ? g.head : null;
     if (!sha || !R.FULL_SHA.test(sha)) return `merge of PR ${pr} refused: name the reviewed head in full (\`-f sha=<40 characters>\`), so GitHub merges exactly that commit.\nRun: ${restMergeCmd(pr, product, full)}`;

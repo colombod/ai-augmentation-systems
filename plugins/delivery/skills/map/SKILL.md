@@ -26,6 +26,9 @@ view before hitting the code". Every answer comes from `scripts/map.js`, read fr
 - **Declared**: what the team names in `.delivery/features.json`, for any project in any language:
   `{"features": [{"id": "checkout", "name": "Checkout", "anchors": ["src/checkout/**", "api/pay.py"]}]}`.
   An anchor is the file a user's path starts from. One that matches nothing is listed as dangling.
+- A declared feature may name its **check**, any command run from the repository root:
+  `"check": "npm run test:checkout"`. When a change affects the feature, the reviewer's test run runs it
+  and the merge gate refuses until the review records it passing. Affected features without one are named.
 
 If `features` lists no declared features for a product whose users do not start from a plugin or a
 bin, declare them first: a map with no features reaches nothing. The Product Manager owns the

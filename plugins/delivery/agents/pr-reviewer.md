@@ -18,7 +18,7 @@ The delivery plugin's lane hook gives you a review lane of your own when the Del
 
 1. Read the story's acceptance criteria (the bead names the story file) and the pull request body.
 2. Check out exactly the head you were given (`review-run.js checkout`). If the pull request has moved past it, say so and stop: a review of another head does not count.
-3. Run the whole suite (`review-run.js test`) and quote its first line (the command), the runner's summary lines and its exit line verbatim. A run that executed no tests ("no test files", zero tests collected) is not a pass, whatever its exit code. A failing test is a `changes` finding unless you show the same failure on the base branch, with that output too.
+3. Run the whole suite (`review-run.js test`) and quote its first line (the command), the runner's summary lines and its exit line verbatim. A run that executed no tests ("no test files", zero tests collected) is not a pass, whatever its exit code. A failing test is a `changes` finding unless you show the same failure on the base branch, with that output too. The same command then runs the check of every feature the change affects (`feature-check:` lines): quote the `feature-checks:` summary; a failed check is `changes`, and so is one that could not be told. Name the features it lists as affected without a check.
 4. Read the diff against each criterion: say for each one where it is implemented and which test proves it. Look for what is missing: an error path without a test, a guard tested in one direction only, a test that would still pass with the feature removed (break the line it covers in your clone, run the suite, check out the head again to undo it, and report what happened).
 5. Report, in this shape:
 
@@ -26,6 +26,7 @@ The delivery plugin's lane hook gives you a review lane of your own when the Del
 result: pass | changes
 head: <full sha>
 suite: <the quoted summary lines>
+checked: <the ids in `feature-checks: passed ...`, or none>
 criteria: <one line each: criterion, where, which test>
 findings: <one line each, most serious first; none when there are none>
 ```

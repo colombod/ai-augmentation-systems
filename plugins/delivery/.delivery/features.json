@@ -42,6 +42,7 @@
     {
       "id": "feature-map",
       "name": "Feature trail and map to code: features, impact, blind spots, retire",
+      "check": "node plugins/delivery/scripts/testing/run-tests.js --test-name-pattern 'impact|catalogue|^map'",
       "anchors": [
         "plugins/delivery/skills/map/SKILL.md",
         "plugins/delivery/scripts/map.js",

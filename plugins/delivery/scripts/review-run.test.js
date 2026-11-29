@@ -208,3 +208,26 @@ test('review-run asks to keep the network for a product command, says when it do
   assert.deepEqual(runs[1].slice(1), ['--', 'node x/run-tests.js']);
   assert.match(own.lines.join('\n'), /the network is not kept for this run: its command names this plugin's test runner/);
 });
+
+test('review-run test runs the check of every feature the head affects, the base\'s own check, and says which have none', () => {
+  const { src, roleDir, team } = setup('test:\n\t@true\n');
+  const put = (f, body) => { fs.mkdirSync(path.dirname(path.join(src, f)), { recursive: true }); fs.writeFileSync(path.join(src, f), body); };
+  const register = (checks) => put('.delivery/features.json', JSON.stringify({ features: Object.entries(checks).map(([id, check]) => ({ id, name: id, anchors: [`src/${id}.js`], ...(check ? { check } : {}) })) }));
+  for (const f of ['good', 'bad', 'bare', 'idle']) put(`src/${f}.js`, '');
+  register({ good: 'test -f src/good.js', bad: 'exit 7', bare: null, idle: 'exit 9' });
+  G(src, 'add', '-A'); G(src, 'commit', '-qm', 'features');
+  const change = (name, files) => { G(src, 'checkout', '-q', '-b', name, 'main'); for (const [f, body] of Object.entries(files)) put(f, body); G(src, 'add', '-A'); G(src, 'commit', '-qm', name); const sha = G(src, 'rev-parse', 'HEAD'); G(src, 'checkout', '-q', 'main'); return sha; };
+  const run = (sha) => {
+    const c = capture();
+    assert.equal(main(['checkout', '8', sha], { env: process.env, cwd: roleDir, roleDir, team, ...capture() }), 0);
+    const code = main(['test', '8'], { env: process.env, cwd: roleDir, roleDir, team, ...c });
+    return { code, text: c.lines.join('\n') };
+  };
+  const some = run(change('some', { 'src/good.js': '// changed\n', 'src/bare.js': '// changed\n' }));
+  assert.equal(some.code, 0, some.text);
+  assert.match(some.text, /\nfeature-check: good: test -f src\/good\.js\nfeature-check: good pass\nfeature-checks: passed good; failed none; affected without a check bare$/);
+  // a change cannot weaken its own check: the one the base declares is run
+  const weakened = run(change('weakened', { 'src/bad.js': '// changed\n', '.delivery/features.json': JSON.stringify({ features: [{ id: 'bad', name: 'bad', anchors: ['src/bad.js'], check: 'true' }] }) }));
+  assert.equal(weakened.code, 1, weakened.text);
+  assert.match(weakened.text, /feature-check: bad: exit 7\nfeature-check: bad fail \(exit 7\)\nfeature-checks: passed none; failed bad;/);
+});

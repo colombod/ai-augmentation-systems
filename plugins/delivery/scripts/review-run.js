@@ -126,15 +126,41 @@ function test(pr, { roleDir, team, env, spawn, out, err, platform }) {
   if (!win && !keepsNetwork(t.command)) out('review-run: the network is not kept for this run: its command names this plugin\'s test runner, which runs only in a private network');
   // elsewhere through the sealed runner: the product's suite gets a capped private /tmp the OS destroys,
   // as every test run does (Copilot on #117); the runner keeps this directory and runs the line in sh
-  const shell = win ? { cmd: env.ComSpec || 'cmd.exe', args: ['/d', '/s', '/c', `"${t.command}"`] }
-    : { cmd: process.execPath, args: [path.join(__dirname, 'testing', 'run-tests.js'), ...(keepsNetwork(t.command) ? ['--keep-network-for-review'] : []), '--', t.command] };
+  const shellFor = (command) => (win ? { cmd: env.ComSpec || 'cmd.exe', args: ['/d', '/s', '/c', `"${command}"`] }
+    : { cmd: process.execPath, args: [path.join(__dirname, 'testing', 'run-tests.js'), ...(keepsNetwork(command) ? ['--keep-network-for-review'] : []), '--', command] });
+  const shell = shellFor(t.command);
   // windowsVerbatimArguments: cmd.exe does not read Node's \" escaping (node's own shell: true sets it)
   const r = spawn(shell.cmd, shell.args, { cwd: c.dir, env: cleanEnv(env), stdio: 'inherit', timeout: minutes * 60e3, windowsVerbatimArguments: win });
   const secs = Math.round((Date.now() - started) / 1000);
   if (r.error && r.error.code === 'ETIMEDOUT') { out(`review-run: stopped after ${minutes} minutes (team.json test_timeout_minutes)`); return 1; }
   const code = r.status === null ? 1 : r.status;
   out(`review-run: exit ${code} after ${secs}s`);
-  return code;
+  const checks = featureChecks(c.dir, sha, (command) => {
+    const run = shellFor(command);
+    const x = spawn(run.cmd, run.args, { cwd: c.dir, env: cleanEnv(env), stdio: 'inherit', timeout: minutes * 60e3, windowsVerbatimArguments: win });
+    return x.status === null ? 1 : x.status;
+  }, out);
+  return code || checks;
+}
+
+// The checks of the features the checked-out head affects (lib/feature-checks.js), one line each and a
+// summary the review quotes. 0, or 1 when one failed or they could not be told.
+function featureChecks(dir, head, run, out) {
+  const FC = require('./lib/feature-checks.js');
+  const base = spawnSync('git', ['-C', dir, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], { encoding: 'utf8', timeout: 5000 });
+  const need = FC.required(dir, base.status === 0 ? base.stdout.trim().replace(/^origin\//, '') : 'main', head);
+  if (need.none) return 0;
+  if (need.error) { out(`feature-checks: could not tell which features are affected: ${need.error}`); return 1; }
+  const passed = []; const failed = [];
+  for (const c of need.checks) {
+    out(`feature-check: ${c.id}: ${c.command}`);
+    const code = run(c.command);
+    (code === 0 ? passed : failed).push(c.id);
+    out(`feature-check: ${c.id} ${code === 0 ? 'pass' : `fail (exit ${code})`}`);
+  }
+  const list = (x) => x.join(',') || 'none';
+  out(`feature-checks: passed ${list(passed)}; failed ${list(failed)}; affected without a check ${list(need.unchecked)}`);
+  return failed.length ? 1 : 0;
 }
 
 function main(argv, { env = process.env, cwd = process.cwd(), team, roleDir, spawn = spawnSync, out = console.log, err = console.error, platform = process.platform } = {}) {

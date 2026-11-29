@@ -145,6 +145,42 @@ test('merge-gate check warns when the pull request reaches a feature its story d
   assert.match(checkAt(only), /do not list: export\./);
 });
 
+test('the merge is refused until the review records the check of every affected feature passing', () => {
+  const h = setup();
+  const { execFileSync } = require('child_process');
+  const product = path.join(h.roleDir('delivery-lead'), 'product');
+  const git = (...x) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...x], { cwd: product, encoding: 'utf8' }).trim();
+  const put = (f, body) => { fs.mkdirSync(path.dirname(path.join(product, f)), { recursive: true }); fs.writeFileSync(path.join(product, f), body); };
+  const register = (list) => put('.delivery/features.json', JSON.stringify({ features: list.map(([id, check]) => ({ id, name: id, anchors: [`src/${id}.js`], ...(check ? { check } : {}) })) }));
+  for (const f of ['import', 'export']) put(`src/${f}.js`, '');
+  register([['import', 'true'], ['export', null]]);
+  git('add', '-A'); git('commit', '-qm', 'x');
+  const base = git('branch', '--show-current');
+  const branch = (name, change) => { git('checkout', '-q', '-b', name, base); change(); git('add', '-A'); git('commit', '-qm', name); const sha = git('rev-parse', 'HEAD'); git('checkout', '-q', base); return sha; };
+  const at = (sha, checked) => {
+    h.setPr(478, (p) => { Object.assign(p, { headRefOid: sha, baseRefName: base, files: [{ path: 'src/import.js', additions: 1, deletions: 0 }], body: `Refs ${BEAD}\nDoc-impact: none (a test fixture)` }); });
+    h.review('delivery-lead', 'request 478 --reviewer builder-2');
+    assert.equal(h.review('builder-2', `record 478 --head ${sha} --result pass --summary 'ok'${checked ? ` --checked ${checked}` : ''}`).code, 0);
+    return h.gate('delivery-lead', 'check 478');
+  };
+  const both = branch('both', () => { put('src/import.js', 'process.title = 1;\n'); put('src/export.js', 'process.title = 2;\n'); });
+  const refused = at(both);
+  assert.equal(refused.code, 1, refused.out);
+  assert.match(refused.out, /refused: PR 478 affects import, and review \S+ does not record its check passing on [0-9a-f]{12}\./);
+  assert.match(refused.out, /--checked import/);
+  assert.match(h.merge('delivery-lead', `478 --match-head-commit ${both}`).deny || '', /does not record its check passing/, 'the lane refuses the merge too');
+  const ok = at(both, 'import');
+  assert.equal(ok.code, 0, ok.out);
+  assert.match(ok.out, /warning: PR 478 affects features with no check declared, so nothing tested them: export/);
+  // dropping the check, or the whole feature, in the same change does not drop what the base requires
+  for (const sha of [branch('nocheck', () => { put('src/import.js', 'process.title = 3;\n'); register([['import', null], ['export', null]]); }),
+    branch('nofeature', () => { put('src/import.js', 'process.title = 4;\n'); register([['export', null]]); })]) {
+    assert.match(at(sha).out, /refused: PR 478 affects import/);
+  }
+  // checks are declared and the commit cannot be read: refused, never passed unchecked
+  assert.match(at(H2).out, /refused: PR 478: the checks of the features it affects could not be told: commit b2c3d4e5f607 is not in/);
+});
+
 test('merge-gate check says the impact was not checked when no story file is recorded', () => {
   const h = setup();
   fs.rmSync(path.join(h.root, '.delivery', 'stories', 'vault-0n9-3.md'));
