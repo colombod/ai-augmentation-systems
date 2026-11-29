@@ -677,3 +677,27 @@ test('the suite runs only in a private network: the namespace on record decides,
     assert.equal(asked, 0, 'no request is started');
   } finally { cp.spawnSync = real; }
 });
+
+test('isolated review seal: only system programs, an empty home and the checkout; its .git read-only', () => {
+  const fs = require('fs');
+  const os = require('os');
+  const R = require('./run-tests.js');
+  const co = fs.mkdtempSync(path.join(os.tmpdir(), 'iso-'));
+  fs.mkdirSync(path.join(co, '.git'));
+  const real = fs.realpathSync(co);
+  const at = { checkout: co, home: '/base/u', account: '/base/u', node: '/base/u/.nvm/v22/bin/node', plugin: co, read: [], exists: () => true, resolv: '/nowhere', link: (p) => (p === '/bin' ? 'usr/bin' : null) };
+  const line = R.isolatedMounts({ bytes: 1024 }, at).join(' ');
+  assert.match(line, /^--ro-bind \/usr \/usr --ro-bind \/etc \/etc --symlink usr\/bin \/bin /);
+  assert.doesNotMatch(line, /--ro-bind \/ \/ |--dev-bind| --ro-bind \/var| --ro-bind \/mnt| --ro-bind \/run/);
+  assert.match(line, /--dev \/dev --size 1024 --tmpfs \/tmp --tmpfs \/var\/tmp --tmpfs \/base\/u --setenv TMPDIR \/tmp --new-session /);
+  assert.match(line, /--ro-bind \/base\/u\/\.nvm\/v22 \/base\/u\/\.nvm\/v22 /, 'a node under home is shown, not the home');
+  assert.ok(line.endsWith(`--bind ${real} ${real} --ro-bind ${real}/.git ${real}/.git --chdir ${real}`), line);
+  // a HOME pointed elsewhere does not open the account's own home
+  for (const bad of ['/', '/base', '/base/u', '/base/real', '/run', '/run/user/1', '/var', '/tmp']) assert.throws(() => R.isolatedMounts({ bytes: 1 }, { ...at, account: '/base/real', read: [bad] }), /would show a home directory/, bad);
+  const args = R.sealArgs('/usr/bin/bwrap', { bytes: 1024, inodes: 10 }, ['node', 'x.js'], [], false, { isolate: { checkout: co } })[1];
+  assert.deepEqual(args.slice(0, 3), ['--ro-bind', '/usr', '/usr']);
+  assert.deepEqual(R.splitArgs(['--isolate-review=/c', '--read-path=/opt/x', '--', 'make']).isolate, { checkout: '/c', read: ['/opt/x'] });
+  assert.equal(R.splitArgs(['--', '--isolate-review=/c']).isolate, undefined, 'after -- it is the command\'s word');
+  assert.throws(() => R.splitArgs(['--isolate-review=/c']), /goes with -- <command>/);
+  assert.throws(() => R.splitArgs(['--read-path=/x', '--', 'make']), /goes with/);
+});

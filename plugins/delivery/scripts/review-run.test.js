@@ -201,11 +201,11 @@ test('review-run asks to keep the network for a product command, says when it do
   const spawn = (cmd, args, o) => (cmd === 'git' ? require('child_process').spawnSync(cmd, args, o) : (runs.push(args), { status: 0 }));
   const product = capture();
   assert.equal(main(['test', '7'], { env: process.env, cwd: roleDir, roleDir, team: { ...team, test_command: 'npm test' }, spawn, ...product, platform: 'linux' }), 0);
-  assert.deepEqual(runs[0].slice(1), ['--keep-network-for-review', '--', 'npm test']);
+  assert.deepEqual(runs[0].slice(1), [`--isolate-review=${path.join(fs.realpathSync(roleDir), 'review', 'pr-7')}`, '--keep-network-for-review', '--', 'npm test']);
   assert.doesNotMatch(product.lines.join('\n'), /network is not kept/);
   const own = capture();
   assert.equal(main(['test', '7'], { env: { ...process.env, DELIVERY_TEST_KEEP_NETWORK: '1' }, cwd: roleDir, roleDir, team: { ...team, keep_network: true, test_command: 'node x/run-tests.js' }, spawn, ...own, platform: 'linux' }), 0);
-  assert.deepEqual(runs[1].slice(1), ['--', 'node x/run-tests.js']);
+  assert.deepEqual(runs[1].slice(2), ['--', 'node x/run-tests.js']);
   assert.match(own.lines.join('\n'), /the network is not kept for this run: its command names this plugin's test runner/);
 });
 
@@ -268,4 +268,12 @@ test('review-run test: every check when the change cannot be placed; later and s
   const c = capture();
   main(['test', '9'], { env: process.env, cwd: roleDir, roleDir, team: { ...team, test_command: 'true' }, ...c });
   assert.ok(!fs.existsSync(marker), c.lines.join('\n'));
+});
+
+test('review-run: the head\'s code gets only ordinary variables, and the toolchain paths the owner names', () => {
+  const { sealedEnv, readPaths } = require('./review-run.js');
+  const env = { PATH: '/bin', HOME: '/h', LANG: 'C', JAVA_HOME: '/opt/j', DELIVERY_ROLE: 'x', GH_TOKEN: 'a', NPM_CONFIG__AUTH: 'b', OPENAI_KEY: 'c', DATABASE_URL: 'd', MYSQL_PWD: 'e', GITHUB_PAT: 'f', PGPASSFILE: 'g', SSH_AUTH_SOCK: '/s', XDG_RUNTIME_DIR: '/run/user/1', TMPDIR: '/mnt/t', ANYTHING_NEW: 'z' };
+  assert.deepEqual(Object.keys(sealedEnv(env, null)).sort(), ['HOME', 'JAVA_HOME', 'LANG', 'PATH']);
+  assert.equal(sealedEnv(env, { review_keep_env: ['DATABASE_URL'] }).DATABASE_URL, 'd');
+  assert.deepEqual(readPaths({ review_read_paths: ['~/.cargo', '/opt/sdk', 'relative', 7] }, env), ['/h/.cargo', '/opt/sdk']);
 });

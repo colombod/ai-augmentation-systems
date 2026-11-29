@@ -15,7 +15,9 @@
 // test: run the project's test command there (team.json test_command, or detected from the clone's
 //   build files; any language), with the role's DELIVERY_* and beads variables cleared, bounded by
 //   test_timeout_minutes (default 60), sealed by scripts/testing/run-tests.js -- <command> (a private,
-//   capped /tmp the OS destroys) everywhere but Windows. No extra arguments: a runner's own options can point it
+//   capped /tmp the OS destroys) everywhere but Windows, and isolated: it writes only to the clone and
+//   temporary space, sees an empty home directory and gets no credential variable (team.json
+//   review_read_paths and review_keep_env name what a toolchain needs). No extra arguments: a runner's own options can point it
 //   outside the clone, and the whole suite is what a review quotes.
 const fs = require('fs');
 const path = require('path');
@@ -48,6 +50,21 @@ function roleOf({ cwd, roleDir, team }) {
     if (v) return { roleDir: roleDir || v.roleDir, team: team || v.team };
   } catch (e) { /* no role: refused by the caller */ }
   return { roleDir: roleDir || null, team: team || null };
+}
+
+// What the head's code is given: only these, which carry no credential, so a variable nobody thought of
+// is not passed. Locale, terminal and where common toolchains live.
+const PASSED = /^(?:PATH|HOME|USER|LOGNAME|SHELL|LANG|LANGUAGE|LC_[A-Z_]+|TERM|TZ|CI|FORCE_COLOR|NO_COLOR|NODE_ENV|JAVA_HOME|GOPATH|GOROOT|CARGO_HOME|RUSTUP_HOME|DOTNET_ROOT|ANDROID_HOME|ANDROID_SDK_ROOT|VIRTUAL_ENV|NVM_DIR|PYENV_ROOT|DELIVERY_SEAL_ACTIVE)$/;
+// the environment the head's code runs in, plus what team.json "review_keep_env" names for its tests
+function sealedEnv(env, team) {
+  const keep = new Set(Array.isArray(team && team.review_keep_env) ? team.review_keep_env : []);
+  return Object.fromEntries(Object.entries(cleanEnv(env)).filter(([k]) => keep.has(k) || PASSED.test(k)));
+}
+// team.json "review_read_paths": directories the product's toolchain needs, shown read-only ("~/" is the home)
+function readPaths(team, env) {
+  const home = env.HOME || require('os').homedir();
+  return (Array.isArray(team && team.review_read_paths) ? team.review_read_paths : [])
+    .filter((p) => typeof p === 'string' && p).map((p) => (p.startsWith('~/') ? path.join(home, p.slice(2)) : p)).filter((p) => path.isAbsolute(p));
 }
 
 // review/pr-<n> under the real role directory, refused when it (or review/) is not a plain
@@ -131,17 +148,19 @@ function test(pr, { roleDir, team, env, spawn, out, err, platform }) {
   // elsewhere through the sealed runner: the product's suite gets a capped private /tmp the OS destroys,
   // as every test run does (Copilot on #117); the runner keeps this directory and runs the line in sh
   const shellFor = (command) => (win ? { cmd: env.ComSpec || 'cmd.exe', args: ['/d', '/s', '/c', `"${command}"`] }
-    : { cmd: process.execPath, args: [path.join(__dirname, 'testing', 'run-tests.js'), ...(keepsNetwork(command) ? ['--keep-network-for-review'] : []), '--', command] });
+    : { cmd: process.execPath, args: [path.join(__dirname, 'testing', 'run-tests.js'), `--isolate-review=${c.dir}`, ...readPaths(team, env).map((p) => `--read-path=${p}`), ...(keepsNetwork(command) ? ['--keep-network-for-review'] : []), '--', command] });
+  // the head's code gets no credential the reviewer's session holds
+  const testEnv = sealedEnv(env, team);
   const shell = shellFor(t.command);
   // windowsVerbatimArguments: cmd.exe does not read Node's \" escaping (node's own shell: true sets it)
-  const r = spawn(shell.cmd, shell.args, { cwd: c.dir, env: cleanEnv(env), stdio: 'inherit', timeout: minutes * 60e3, windowsVerbatimArguments: win });
+  const r = spawn(shell.cmd, shell.args, { cwd: c.dir, env: testEnv, stdio: 'inherit', timeout: minutes * 60e3, windowsVerbatimArguments: win });
   const secs = Math.round((Date.now() - started) / 1000);
   if (r.error && r.error.code === 'ETIMEDOUT') { out(`review-run: stopped after ${minutes} minutes (team.json test_timeout_minutes)`); return 1; }
   const code = r.status === null ? 1 : r.status;
   out(`review-run: exit ${code} after ${secs}s`);
   const checks = featureChecks(plan, (command) => {
     const run = shellFor(command);
-    const x = spawn(run.cmd, run.args, { cwd: c.dir, env: cleanEnv(env), stdio: 'inherit', timeout: minutes * 60e3, windowsVerbatimArguments: win });
+    const x = spawn(run.cmd, run.args, { cwd: c.dir, env: testEnv, stdio: 'inherit', timeout: minutes * 60e3, windowsVerbatimArguments: win });
     return x.status === null ? 1 : x.status;
   }, out);
   return code || checks;
@@ -183,5 +202,5 @@ function main(argv, { env = process.env, cwd = process.cwd(), team, roleDir, spa
   return cmd === 'checkout' ? checkout(pr, head, ctx) : test(pr, ctx);
 }
 
-module.exports = { main, keepsNetwork, cleanEnv, ROLE_VARS, productUrl, GIT_PINS: ['-c', 'safe.bareRepository=explicit', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'] };
+module.exports = { main, keepsNetwork, cleanEnv, sealedEnv, readPaths, ROLE_VARS, productUrl, GIT_PINS: ['-c', 'safe.bareRepository=explicit', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'] };
 if (require.main === module) process.exit(main(process.argv.slice(2)));
