@@ -181,6 +181,21 @@ function prepareRole({ projectRoot, instance, teamDir, pluginRoot, productRepo, 
 
   if (brief.meta.touches_code && !productRepo) files.push('warning: no product worktree (pass --product-repo)');
 
+  // The Delivery Manager's gates read the product: what a story affects, which checks a pull request
+  // owes. Without a checkout of its own they would read the planning repository and find no feature.
+  // Detached at the product's default branch, never a branch of its own; the merge gate refreshes it.
+  if (role.id === 'delivery-lead') {
+    const productDir = path.join(roleDir, 'product');
+    if (productRepo && !fs.existsSync(productDir)) {
+      try { git(productRepo, 'fetch', '--quiet', 'origin'); } catch (err) { /* no remote, or offline: the local head */ }
+      let at = 'HEAD';
+      try { at = git(productRepo, 'symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'); } catch (err) { at = 'HEAD'; }
+      git(productRepo, 'worktree', 'add', '--detach', productDir, at);
+      files.push(productDir);
+    }
+    if (!productRepo && !fs.existsSync(productDir)) files.push('warning: no product checkout for the Delivery Manager (pass --product-repo): the merge gate refuses until it has one');
+  }
+
   fs.mkdirSync(path.join(roleDir, '.claude'), { recursive: true });
   const settingsFile = path.join(roleDir, '.claude', 'settings.local.json');
   let settings = {};

@@ -85,6 +85,21 @@ test('prepareRole creates a product worktree for a builder on branch team/<insta
   assert.equal(JSON.parse(fs.readFileSync(path.join(roleDir, '.claude', 'settings.local.json'), 'utf8')).env.DELIVERY_RUNNER, 'superpowers');
 });
 
+test('prepareRole gives the Delivery Manager a detached product checkout at the default branch, and says so without a product', () => {
+  const projectRoot = scratchProjectRepo();
+  const remote = scratchProductRepo();
+  const productRepo = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'prep-clone-')), 'product');
+  git(os.tmpdir(), 'clone', '-q', remote, productRepo);
+  // the remote has moved since the clone: the checkout is at what the remote has now
+  fs.writeFileSync(path.join(remote, 'LATER.md'), 'later\n'); git(remote, 'add', '-A'); git(remote, 'commit', '-q', '-m', 'later');
+  const teamDir = fs.mkdtempSync(path.join(os.tmpdir(), 'team-'));
+  const { roleDir } = prepareRole({ projectRoot, instance: 'delivery-lead', teamDir, pluginRoot: PLUGIN_ROOT, productRepo, user: 'tester' });
+  assert.ok(fs.existsSync(path.join(roleDir, 'product', 'LATER.md')));
+  assert.equal(git(path.join(roleDir, 'product'), 'branch', '--show-current').trim(), '', 'no branch of its own');
+  const bare = prepareRole({ projectRoot, instance: 'delivery-lead', teamDir: fs.mkdtempSync(path.join(os.tmpdir(), 'team-')), pluginRoot: PLUGIN_ROOT, user: 'tester' });
+  assert.ok(bare.files.some((f) => /no product checkout for the Delivery Manager/.test(f)), bare.files.join('\n'));
+});
+
 test('prepareRole is idempotent: second run rewrites settings and brief, keeps the clone', () => {
   const projectRoot = scratchProjectRepo();
   const teamDir = fs.mkdtempSync(path.join(os.tmpdir(), 'team-'));

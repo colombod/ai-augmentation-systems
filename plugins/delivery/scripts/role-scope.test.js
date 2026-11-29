@@ -79,6 +79,7 @@ const PROCESS_FILES = {
   'scripts/lib/watch.js': 'git, to name a worktree\'s branch',
   'scripts/lib/watchdog.js': 'git and bd reads for the watchdog\'s plan',
   'scripts/map.js': 'git, for the files a change touches',
+  'scripts/merge-gate.js': 'git, to check which repository a directory is and to refresh the Delivery Manager\'s product checkout',
   'scripts/materialise.js': 'git and bd, to write the bead graph',
   'scripts/outage-drill.js': 'sudo -n nmcli, systemd-run and systemctl stop for the drill\'s cut, restore and restart timers, and ps to find a leftover headless claude child in its pre-flight; it starts no session',
   'scripts/prepare-role.js': 'git, to prepare role worktrees',

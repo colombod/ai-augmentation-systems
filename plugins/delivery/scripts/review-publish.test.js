@@ -74,7 +74,9 @@ test('publish 2: a second clone of origin reads the same rows and the gate finds
   record(who);
   const other = cloneOf(bare);
   assert.deepEqual(R.read(other, 478).rows.map((r) => r.type), ['request', 'review']);
-  const check = mergeGate.check(other, '478', { head: H1, gh: () => VIEW, team: whoOf(other).team, repo: 'example/example' });
+  const product = fs.mkdtempSync(path.join(os.tmpdir(), 'rp-product-'));
+  git(product, 'init', '-q');
+  const check = mergeGate.check(other, '478', { head: H1, gh: () => VIEW, team: { ...whoOf(other).team, product_url: product }, repo: 'example/example' });
   assert.doesNotMatch(check.out, /no independent review/);
   assert.equal(check.code, 0, check.out);
 });

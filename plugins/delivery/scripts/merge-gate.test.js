@@ -14,6 +14,13 @@ const R = require('./lib/reviews.js');
 const review = require('./review.js');
 const mergeGate = require('./merge-gate.js');
 
+// a product checkout the team names, for the tests that run the gate outside a role's directory
+const productCheckout = () => {
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'gate-product-'));
+  require('child_process').execFileSync('git', ['init', '-q'], { cwd: dir });
+  return dir;
+};
+
 const BEAD = 'ex-vault-0n9-3';
 const H1 = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
 const H2 = 'b2c3d4e5f60718293a4b5c6d7e8f901234567890';
@@ -272,6 +279,37 @@ test('merge-gate: a regression that cannot be fixed is held until the owner appr
   }
 });
 
+test('merge-gate: with no checkout of the product it refuses, never reading the planning repository as the product', () => {
+  const h = setup();
+  const { execFileSync } = require('child_process');
+  h.review('delivery-lead', 'request 478 --reviewer builder-2');
+  h.pass('builder-2');
+  const product = path.join(h.roleDir('delivery-lead'), 'product');
+  fs.renameSync(product, `${product}.gone`);
+  const refused = h.gate('delivery-lead', 'check 478');
+  assert.equal(refused.code, 1, refused.out);
+  assert.match(refused.out, /refused: PR 478: there is no checkout of example\/example to read here/);
+  assert.match(h.merge('delivery-lead', `478 --match-head-commit ${H1}`).deny || '', /there is no checkout of example\/example/);
+  // a team whose one repository is the product too reads it
+  execFileSync('git', ['init', '-q'], { cwd: h.root });
+  execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/example/example.git'], { cwd: h.root });
+  assert.doesNotMatch(h.gate('delivery-lead', 'check 478').out, /there is no checkout/);
+  // the detached checkout follows the base; one on a branch is left alone
+  fs.renameSync(`${product}.gone`, product);
+  const remote = fs.mkdtempSync(path.join(require('os').tmpdir(), 'dm-origin-'));
+  const at = (dir, ...a) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', '-C', dir, ...a], { encoding: 'utf8' }).trim();
+  execFileSync('git', ['clone', '-q', product, remote]);
+  at(product, 'remote', 'add', 'origin', remote);
+  at(product, 'fetch', '-q', 'origin'); at(product, 'remote', 'set-head', 'origin', at(remote, 'branch', '--show-current'));
+  at(remote, 'commit', '-q', '--allow-empty', '-m', 'moved on');
+  const branch = at(product, 'branch', '--show-current');
+  h.gate('delivery-lead', 'check 478');
+  assert.notEqual(at(product, 'rev-parse', 'HEAD'), at(remote, 'rev-parse', 'HEAD'), 'on a branch: left');
+  at(product, 'checkout', '-q', '--detach', branch);
+  h.gate('delivery-lead', 'check 478');
+  assert.equal(at(product, 'rev-parse', 'HEAD'), at(remote, 'rev-parse', 'HEAD'), 'detached: brought to the base');
+});
+
 test('merge-gate check says the impact was not checked when no story file is recorded', () => {
   const h = setup();
   fs.rmSync(path.join(h.root, '.delivery', 'stories', 'vault-0n9-3.md'));
@@ -494,7 +532,7 @@ test('R-32 through REST only: no other role reaches the merge through gh api in 
 test('R-32 without gh: the head comes from the merge command and CI from the Delivery Manager\'s recorded run', () => {
   const root = makeProject();
   const bd = memBd([storyBead({ metadata: { authors: [{ actor: 'dev@pc/builder-1', role: 'builder' }] } })]);
-  const team = { ...loadManifest(root).team, product_github: 'example/example' };
+  const team = { ...loadManifest(root).team, product_github: 'example/example', product_url: productCheckout() };
   const who = (instance) => ({ root, team, instance, roleId: instance.replace(/-\d+$/, ''), actor: `dev@pc/${instance}` });
   const gh = () => ({ unavailable: 'gh is not installed' });
   const call = (mod, inst, argv) => mod.main(argv, { bd, gh, who: who(inst) });
@@ -615,7 +653,7 @@ test('r7w: the merge gate refuses a plugin change whose version is not above mai
 test('r7w: the version step is skipped, without a read, when the pull request or its file list cannot be read', () => {
   const root = makeProject();
   const bd = memBd([storyBead({ metadata: { authors: [{ actor: 'dev@pc/builder-1', role: 'builder' }] } })]);
-  const team = { ...loadManifest(root).team, product_github: 'example/example' };
+  const team = { ...loadManifest(root).team, product_github: 'example/example', product_url: productCheckout() };
   const who = (instance) => ({ root, team, instance, roleId: instance.replace(/-\d+$/, ''), actor: `dev@pc/${instance}` });
   const down = () => ({ unavailable: 'gh is not installed' });
   const call = (inst, argv) => review.main(argv, { bd, gh: down, who: who(inst) });
@@ -642,7 +680,7 @@ test('r7w: the version step is skipped, without a read, when the pull request or
 test('the doc-impact check is a warning, never a silent pass, when GitHub cannot read the pull request', () => {
   const root = makeProject();
   const bd = memBd([storyBead({ metadata: { authors: [{ actor: 'dev@pc/builder-1', role: 'builder' }] } })]);
-  const team = { ...loadManifest(root).team, product_github: 'example/example' };
+  const team = { ...loadManifest(root).team, product_github: 'example/example', product_url: productCheckout() };
   const who = (instance) => ({ root, team, instance, roleId: instance.replace(/-\d+$/, ''), actor: `dev@pc/${instance}` });
   const down = () => ({ unavailable: 'gh is not installed' });
   const call = (inst, argv) => review.main(argv, { bd, gh: down, who: who(inst) });
