@@ -106,7 +106,7 @@ test('merge-gate check warns when the pull request reaches a feature its story d
   const product = path.join(h.roleDir('delivery-lead'), 'product');
   const git = (...x) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...x], { cwd: product, encoding: 'utf8' }).trim();
   for (const f of ['src/import.js', 'src/export.js', '.delivery/features.json']) { fs.mkdirSync(path.dirname(path.join(product, f)), { recursive: true }); fs.writeFileSync(path.join(product, f), ''); }
-  fs.writeFileSync(path.join(product, '.delivery', 'features.json'), JSON.stringify({ features: ['import', 'export'].map((id) => ({ id, name: id, anchors: [`src/${id}.js`] })) }));
+  fs.writeFileSync(path.join(product, '.delivery', 'features.json'), JSON.stringify({ features: ['import', 'export'].map((id) => ({ id, name: id, anchors: [`src/${id}.js`], check: 'true' })) }));
   const story = path.join(h.root, '.delivery', 'stories', 'vault-0n9-3.md');
   fs.appendFileSync(story, '\n## Impact decisions\n\n| Feature | Decision | Relation | Evidence |\n| - | - | - | - |\n| import | accept | extends | src/import.js:1 read |\n');
   git('add', '-A'); git('commit', '-qm', 'x');
@@ -117,7 +117,7 @@ test('merge-gate check warns when the pull request reaches a feature its story d
   const checkAt = (sha, over = {}) => {
     h.setPr(478, (p) => { Object.assign(p, { headRefOid: sha, baseRefName: base, files: [{ path: 'src/import.js', additions: 1, deletions: 0 }], body: `Refs ${BEAD}\nDoc-impact: none (a test fixture)`, ...over }); });
     h.review('delivery-lead', 'request 478 --reviewer builder-2');
-    assert.equal(h.pass('builder-2', sha).code, 0);
+    assert.equal(h.review('builder-2', `record 478 --head ${sha} --result pass --summary 'ok' --checked import,export`).code, 0);
     const g = h.gate('delivery-lead', 'check 478');
     assert.equal(g.code, 0, g.out);
     return g.out;
@@ -129,9 +129,11 @@ test('merge-gate check warns when the pull request reaches a feature its story d
   for (const sha of [branch('removes', () => git('rm', '-q', 'src/export.js')), branch('renames', () => git('mv', 'src/export.js', 'src/other.js'))]) {
     assert.match(checkAt(sha), /do not list: export\. Live features affected: 1\/2; its stories list 0 of those\./);
   }
-  assert.match(checkAt(H2), /warning: impact of PR 478 not checked: commit b2c3d4e5f607 is not in /);
+  // what cannot be compared is said (the refusal for the checks is tested with them)
+  const said = (sha, view) => mergeGate.impactStep('478', view, sha, R.read(h.root, '478').rows, { root: h.root, roleDir: h.roleDir('delivery-lead'), bd: { show: () => ({ metadata: { story_file: 'vault-0n9-3.md' } }) } });
+  assert.match(said(H2, { files: [], baseRefName: base }), /impact of PR 478 not checked: commit b2c3d4e5f607 is not in /);
   // without the base, the listed files are read, and what that misses is said
-  const lost = checkAt(branch('nobase', edit('src/export.js')), { baseRefName: 'gone', files: Array.from({ length: 100 }, () => ({ path: 'src/export.js', additions: 1, deletions: 0 })) });
+  const lost = said(branch('nobase', edit('src/export.js')), { baseRefName: 'gone', files: Array.from({ length: 100 }, () => ({ path: 'src/export.js', additions: 1, deletions: 0 })) });
   assert.match(lost, /do not list: export\..*The base gone was not found, so deleted and renamed files were not checked\. Only the first 100 changed files were read\./);
   // a head only the product's remote has is fetched
   const remote = fs.mkdtempSync(path.join(require('os').tmpdir(), 'impact-origin-'));
@@ -169,13 +171,30 @@ test('the merge is refused until the review records the check of every affected 
   assert.match(refused.out, /refused: PR 478 affects import, and review \S+ does not record its check passing on [0-9a-f]{12}\./);
   assert.match(refused.out, /--checked import/);
   assert.match(h.merge('delivery-lead', `478 --match-head-commit ${both}`).deny || '', /does not record its check passing/, 'the lane refuses the merge too');
-  const ok = at(both, 'import');
+  const unfenced = at(both, 'import');
+  assert.equal(unfenced.code, 1, unfenced.out);
+  assert.match(unfenced.out, /refused: PR 478 affects features with no check: export\. Nothing would test them\./);
+  assert.match(h.merge('delivery-lead', `478 --match-head-commit ${both}`).deny || '', /affects features with no check: export/);
+  // the owner's record, cited by the story, waives it; a record that does not verify waives nothing
+  const story = path.join(h.root, '.delivery', 'stories', 'vault-0n9-3.md');
+  const before = fs.readFileSync(story, 'utf8');
+  fs.appendFileSync(story, '\n## Fences\n\n| Feature | Check | Covers |\n| - | - | - |\n| export | dec-chief-of-staff-50 | cannot be checked |\n');
+  const inProcess = (rec) => mergeGate.gate(h.root, '478', { gh: () => h.gh()[478], repo: 'example/example', team: loadManifest(h.root).team, roleDir: h.roleDir('delivery-lead'), planDrift: () => [], bd: { show: () => ({ metadata: { story_file: 'vault-0n9-3.md' } }) }, verifyRecord: require('./testing/gate-fixture.js').ownerVerify(rec) });
+  const waived = inProcess('dec-chief-of-staff-50');
+  assert.equal(waived.ok, true, waived.why);
+  assert.match(waived.warnings.map((w) => w.detail).join(), /the owner's record waives from a check.*export|waives from a check, so nothing tested them: export/);
+  assert.match(inProcess('dec-chief-of-staff-99').why, /affects features with no check: export/);
+  fs.writeFileSync(story, before);
+  // fenced in the pull request itself: the new check is required too
+  const fenced = branch('fenced', () => { put('src/import.js', 'process.title = 5;\n'); put('src/export.js', 'process.title = 6;\n'); register([['import', 'true'], ['export', 'true']]); });
+  assert.match(at(fenced, 'import').out, /affects export, and review \S+ does not record its check passing/);
+  const ok = at(fenced, 'import,export');
   assert.equal(ok.code, 0, ok.out);
-  assert.match(ok.out, /warning: PR 478 affects features with no check declared, so nothing tested them: export/);
+  at(both, 'import');
   // a later pass that names none undoes nothing
   h.review('delivery-lead', 'request 478 --reviewer agent-late');
   assert.equal(h.pass('delivery-lead', both, 'agent-late').code, 0);
-  assert.equal(h.gate('delivery-lead', 'check 478').code, 0);
+  assert.doesNotMatch(h.gate('delivery-lead', 'check 478').out, /does not record its check/);
   // dropping the check, or the whole feature, in the same change does not drop what the base requires
   for (const sha of [branch('nocheck', () => { put('src/import.js', 'process.title = 3;\n'); register([['import', null], ['export', null]]); }),
     branch('nofeature', () => { put('src/import.js', 'process.title = 4;\n'); register([['export', null]]); })]) {

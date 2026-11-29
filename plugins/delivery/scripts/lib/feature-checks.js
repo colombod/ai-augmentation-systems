@@ -23,17 +23,18 @@ function declaredChecks(dir, ref, env) {
   const tree = git('ls-tree', '-r', '--full-tree', '--name-only', ref);
   if (tree.status !== 0) return { checks: {}, registers: [] };
   const registers = tree.stdout.split('\n').filter(isRegister);
-  const checks = {}; let unreadable;
+  const checks = {}; let unreadable; let declares = false;
   for (const file of registers) {
     let list;
     try { list = JSON.parse(git('show', `${ref}:${file}`).stdout).features || []; if (!Array.isArray(list)) throw new Error('not a list'); } catch (err) { unreadable = file; continue; }
     for (const x of list) {
+      if (x && x.id) declares = true;
       if (!x || !x.id || typeof x.check !== 'string' || !x.check.trim()) continue;
       if (!checks[x.id]) checks[x.id] = [];
       if (!checks[x.id].includes(x.check.trim())) checks[x.id].push(x.check.trim());
     }
   }
-  return { checks, registers, ...(unreadable ? { unreadable } : {}) };
+  return { checks, registers, declares, ...(unreadable ? { unreadable } : {}) };
 }
 
 // one reach from several sides
@@ -101,7 +102,7 @@ function affectedAt(dir, ref, paths, hit, accounted) {
   }
 }
 
-// The checks a pull request must pass: { none } when the product declares none; { error, declared }
+// The checks a pull request must pass: { none } when the product declares no feature; { error, declared }
 // when it cannot be told; else { checks: [{ id, command }], unchecked: [ids], all: why or null }. The
 // check the base declares is the one run, so a change cannot weaken its own. Where what a change
 // affects cannot be told (a file no feature accounts for, an edited register), every check is required.
@@ -110,7 +111,7 @@ function required(dir, base, head, opts = {}) {
   const s = start(dir, base, head, opts);
   if (s.missing) {
     const here = declaredChecks(dir, 'HEAD', env);
-    return Object.keys(here.checks).length || here.unreadable ? { error: s.missing, declared: true } : { none: true };
+    return here.declares || here.unreadable ? { error: s.missing, declared: true } : { none: true };
   }
   // the base as it stands, then where the change started, then the change itself
   const refs = [s.tip, s.from, head].filter(Boolean);
@@ -118,7 +119,7 @@ function required(dir, base, head, opts = {}) {
   const checks = {};
   for (const side of sides) for (const [id, commands] of Object.entries(side.checks)) if (!checks[id]) checks[id] = commands;
   const unreadable = sides.map((x) => x.unreadable).find(Boolean);
-  if (!Object.keys(checks).length && !unreadable) return { none: true };
+  if (!sides.some((x) => x.declares) && !unreadable) return { none: true };
   if (unreadable) return { error: `${unreadable} cannot be read, so the checks are not known`, declared: true };
   if (!s.from) return { error: `the base ${base} was not found in ${dir}`, declared: true };
   if (s.stale) return { error: `the base ${base} could not be refreshed, so what changed is not certain`, declared: true };

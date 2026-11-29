@@ -108,3 +108,12 @@ test('impact: a known conflict is never accepted; a missing reach blocks a table
   assert.deepEqual(codes(table('| billing | accept | none | a.js:1 |', '| tax | accept | none | a.js:1 |', '| gone | accept | none | a.js:1 |')), ['warn:impact-unreached']);
   assert.deepEqual(codes(table('| billing | maybe | none | a.js:1 |', '| tax | accept | none | a.js:1 |')), ['block:impact-decision']);
 });
+
+test('impact: fences: a row per unfenced feature with a check and what it covers, or a verified owner record', () => {
+  const text = '## Fences\n\n| Feature | Check | Covers |\n| - | - | - |\n| `User login`, billing | `make t | tee log` | the totals |\n| tax | dec-1 | cannot be checked |\n';
+  const rows = ID.parseFences(text, ['User login', 'billing']);
+  assert.deepEqual([rows[0].ids, rows[0].check], [['User login', 'billing'], 'make t | tee log']);
+  const r = ID.fences({ texts: [text], unfenced: ['User login', 'billing', 'tax', 'new'], ownerRecord: (id) => ({ ok: id === 'dec-1' }) });
+  assert.deepEqual([r.missing, r.waived], [['new'], ['tax']]);
+  assert.deepEqual(ID.fences({ texts: [text], unfenced: ['tax'] }).missing, ['tax'], 'no verifier, no waiver');
+});

@@ -95,6 +95,16 @@ Each story carries: the owner's ask (quoted, with its `dec-` record id when ther
 
 Then add an `## Impact decisions` table, one row for every reached feature (features past 2 hops, or reached only through a hub, may share one `accept` row listing each id): `| Feature | Decision | Relation | Evidence |`. Decision is `guard` (behaviour must hold; evidence is a `.delivery/properties.json` id or a test path), `decommission` (conflicting behaviour should go; evidence is the owner's `dec-` record, and the story only proposes it) or `accept` (reached, no behaviour change; evidence is what you read, as `file:line`). Relation is `extends`, `conflicts`, `duplicates`, `supersedes` or `none`. A known conflict is never `accept`: it is `decommission` or `guard`, and the owner decides before the sprint is declared, so the sprint itself runs without interruption. Name a feature the map did not reach if you know the story conflicts with it. `ready.js` blocks a story that reaches a feature and has no table, one with a reached feature undecided, and evidence that does not resolve; where the reach is not known, a missing table is a warning.
 
+**3b. Fence what has no check.** For every affected feature without a `check` in
+`.delivery/features.json`, add a `## Fences` table: `| Feature | Check | Covers |`. Check is the command
+this story adds for it (a `|` inside it goes in backticks); Covers is the behaviour this change can
+affect, and the check covers that and nothing wider: a test of it, or an anti-corruption layer with its
+own test where new code only sits beside old. Do not backfill checks for behaviour the story cannot
+affect. Several features may share one row and one command. Where a feature cannot be checked, only the
+owner waives it: put the question to them and write their record (`dec-...`) in the Check cell.
+`ready.js` blocks the story without these, and the merge gate refuses a pull request that leaves an
+affected feature with neither.
+
 **4. QA Strategist sets the test approach** per story — the level, the negative and boundary cases, and how it is verified.
 
 **5. Readiness check.** Run `node ${CLAUDE_PLUGIN_ROOT}/scripts/ready.js --story <file> --initiative <slug>` on each story and fix what it reports: a missing section or a mechanism-worded criterion is a warning (the impact table is the exception, 3a), an undeclared surface is a block. After `/delivery:materialise`, the Delivery Manager records each ready story with `node ${CLAUDE_PLUGIN_ROOT}/scripts/ready.js <bead> --record`; that stamps the criteria hash the claim check compares, so criteria changed later need an owner record. Then confirm: acceptance criteria falsifiable, file paths verified, dependencies stated, test approach present, nothing missing. Stories passing get status `ready`; stories failing stay `draft` with the missing element named. Do not mark a story ready under schedule pressure — that is exactly when it costs the most.

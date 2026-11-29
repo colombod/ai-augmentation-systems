@@ -28,7 +28,8 @@ view before hitting the code". Every answer comes from `scripts/map.js`, read fr
   An anchor is the file a user's path starts from. One that matches nothing is listed as dangling.
 - A declared feature may name its **check**, any command run from the repository root:
   `"check": "npm run test:checkout"`. When a change affects the feature, the reviewer's test run runs it
-  and the merge gate refuses until the review records it passing. Affected features without one are named.
+  and the merge gate refuses until the review records it passing. A pull request that leaves an affected feature without a check is
+  refused unless the owner's record waives it (`/delivery:stories` step 3b).
   Every check is run when the change edits the register or has a file no feature accounts for.
 
 If `features` lists no declared features for a product whose users do not start from a plugin or a

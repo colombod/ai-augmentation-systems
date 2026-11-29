@@ -67,6 +67,42 @@ function evidenceProblem(row, { root, storyText, ownerRecord }) {
   return `a guard needs a property id or a test path present or named by this story (${p} is neither)`;
 }
 
+// "## Fences": | feature(s) | check | covers |. A story that affects a feature with no check says which
+// narrow check it adds (a command for the register), covering what the change can affect, or cites the
+// owner's record that waives it. The owner: fence first, without piling up work that was not due.
+function parseFences(text, known = []) {
+  const m = /^##\s+Fences\s*$/im.exec(String(text || ''));
+  if (!m) return [];
+  const rows = [];
+  for (const line of String(text).slice(m.index + m[0].length).split(/^##\s/m)[0].split('\n')) {
+    if (!/^\s*\|/.test(line)) continue;
+    // a "|" inside a command is written inside backticks
+    const cells = line.trim().replace(/^\||\|$/g, '').match(/(?:`[^`]*`|[^|])+/g) || [];
+    const [features = '', check = '', ...rest] = cells.map((c) => c.trim());
+    if (!features || /^:?-+:?$/.test(features) || /^`?check`?$/i.test(check)) continue;
+    const ids = features.split(',').flatMap((part) => { const whole = part.replace(/`/g, '').trim(); return known.includes(whole) || /^\s*`[^`]+`\s*$/.test(part) ? [whole] : whole.split(/\s+/); }).filter(Boolean);
+    rows.push({ ids, check: check.replace(/^`|`$/g, '').trim(), covers: rest.join('|').trim() });
+  }
+  return rows;
+}
+
+// unfenced: the affected features with no check. { missing, waived, findings }
+function fences({ texts, unfenced, ownerRecord }) {
+  const rows = texts.flatMap((t) => parseFences(t, unfenced));
+  const findings = []; const missing = []; const waived = [];
+  for (const id of unfenced) {
+    const mine = rows.filter((r) => r.ids.includes(id));
+    const record = mine.map((r) => /^(dec-[\w.-]+)$/.exec(r.check)).find(Boolean);
+    const verdict = record && ownerRecord ? ownerRecord(record[1]) : null;
+    if (verdict && verdict.ok) { waived.push(id); continue; }
+    const planned = mine.find((r) => r.check && !/^dec-/.test(r.check) && !/^(?:-|none|n\/a|tbd|todo)$/i.test(r.check) && r.covers);
+    if (planned) continue;
+    missing.push(id);
+    findings.push({ level: 'block', rule: 'R-35', code: 'fence-missing', detail: record ? `${id} has no check, and the waiver is not verified: ${(verdict && verdict.why) || 'no verifier'}` : `${id} is affected and has no check: add a "## Fences" row naming the narrow check this story adds and what it covers, or the owner's record (dec-...) that waives it` });
+  }
+  return { missing, waived, findings };
+}
+
 // What a sprint asks the owner, once, at its declaration. stories: [{ name, reach }]; a story whose
 // share is unknown is never counted as small. { lines, decide: [names], unknown: [names] }
 function sprint(stories) {
@@ -140,4 +176,4 @@ function check({ text, reach, root, ownerRecord }) {
   return out;
 }
 
-module.exports = { parseTable, check, share, sprint, widened, DECISIONS, RELATIONS, LARGE };
+module.exports = { parseTable, parseFences, fences, check, share, sprint, widened, DECISIONS, RELATIONS, LARGE };

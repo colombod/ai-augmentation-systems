@@ -2,6 +2,7 @@
   "features": [
     {
       "id": "plan-an-intent",
+      "check": "node plugins/delivery/scripts/testing/run-tests.js --test-name-pattern '^ready.js|^impact: '",
       "name": "Plan an intent: brief, research, personas, PRD, design, architecture, roadmap, stories",
       "anchors": [
         "plugins/delivery/skills/brief/SKILL.md",
@@ -22,6 +23,7 @@
     },
     {
       "id": "run-a-sprint",
+      "check": "node plugins/delivery/scripts/testing/run-tests.js --test-name-pattern 'ready.js --sprint|^impact: a sprint'",
       "name": "Declare a closed sprint, hand it off to a runner, review it",
       "anchors": [
         "plugins/delivery/skills/sprint/SKILL.md",
@@ -53,6 +55,7 @@
     },
     {
       "id": "independent-review",
+      "check": "node plugins/delivery/scripts/testing/run-tests.js --test-name-pattern '^review-run'",
       "name": "Independent review of a change by a separate reviewer",
       "anchors": [
         "plugins/delivery/agents/pr-reviewer.md"
@@ -76,6 +79,7 @@
     },
     {
       "id": "standing-team-runtime",
+      "check": "node plugins/delivery/scripts/testing/run-tests.js --test-name-pattern '^merge-gate|merge is refused|^R-32'",
       "name": "The standing team: role sessions, watchdog, host manager, self-update, revive",
       "anchors": [
         "plugins/delivery/roles/*.md",

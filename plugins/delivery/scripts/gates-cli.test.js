@@ -142,7 +142,7 @@ test('ready.js says how many live features a story affects, warns at half, and r
   const { root, bd } = setup({ story });
   fs.mkdirSync(path.join(root, 'src'), { recursive: true });
   for (const n of ['a', 'b', 'c']) fs.writeFileSync(path.join(root, 'src', `${n}.js`), '');
-  const declare = (ids) => fs.writeFileSync(path.join(root, '.delivery', 'features.json'), JSON.stringify({ features: ids.map(([id, n]) => ({ id, name: id, anchors: [`src/${n}.js`] })) }));
+  const declare = (ids) => fs.writeFileSync(path.join(root, '.delivery', 'features.json'), JSON.stringify({ features: ids.map(([id, n]) => ({ id, name: id, anchors: [`src/${n}.js`], check: 'true' })) }));
   const g = (...x) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...x], { cwd: root, stdio: 'ignore' });
   // a declared feature whose code is gone is not live: it is not counted
   declare([['alpha', 'a'], ['beta', 'b'], ['gone', 'zz']]);
@@ -227,6 +227,30 @@ test('ready.js --sprint prints each story\'s share for the one question at decla
   assert.match(apart.out, /1\/1 live features affected: solo/);
   assert.equal((await ready.main(['--sprint', path.join(root, 'none.md'), '--project', root], { cwd: root, env })).code, 1);
   assert.equal((await ready.main(['--sprint', '--project', root], { cwd: root, env })).code, 2);
+});
+
+test('ready.js blocks a story that affects a feature with no check until it is fenced or the owner waives it', async () => {
+  const base = `${STORY}\n## Files and modules\n\n| Path | What to do |\n| :-- | :-- |\n| \`src/a.js\` | modify |\n\n## Impact decisions\n\n| Feature | Decision | Relation | Evidence |\n| - | - | - | - |\n| alpha, beta | accept | none | src/a.js:1 read |\n`;
+  const root = makeProject({ story: base });
+  fs.mkdirSync(path.join(root, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'src', 'a.js'), '');
+  // beta reaches a.js too and has a check, so only alpha needs a fence
+  fs.writeFileSync(path.join(root, '.delivery', 'features.json'), JSON.stringify({ features: [{ id: 'alpha', name: 'alpha', anchors: ['src/a.js'] }, { id: 'beta', name: 'beta', anchors: ['src/a.js'], check: 'true' }] }));
+  const g = (...x) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...x], { cwd: root, stdio: 'ignore' });
+  g('init', '-q'); g('add', '-A'); g('commit', '-qm', 'x');
+  const file = path.join(root, '.delivery', 'stories', 'vault-0n9-3.md');
+  const check = async (row, extra = {}) => { fs.writeFileSync(file, row ? `${base}\n## Fences\n\n| Feature | Check | Covers |\n| - | - | - |\n${row}\n` : base); return ready.main(['--story', file, '--initiative', 'vault', '--project', root], { cwd: root, env, ...extra }); };
+  const none = await check(null);
+  assert.equal(none.code, 1, none.out);
+  assert.match(none.out, /block R-35 fence-missing: alpha is affected and has no check/);
+  assert.doesNotMatch(none.out, /fence-missing: beta/);
+  for (const row of ['| alpha | | the sum |', '| alpha | npm test | |', '| alpha | none | the sum |', '| beta | npm test | the sum |']) assert.equal((await check(row)).code, 1, row);
+  const fenced = await check('| alpha | `npm test | tail` | what a changed line of a.js prints |');
+  assert.equal(fenced.code, 0, fenced.out);
+  const unverified = await check('| alpha | dec-x-1 | cannot be checked |', { verifyRecord: require('./testing/gate-fixture.js').ownerVerify('dec-chief-of-staff-50') });
+  assert.match(unverified.out, /fence-missing: alpha has no check, and the waiver is not verified/);
+  const waived = await check('| alpha | dec-chief-of-staff-50 | cannot be checked |', { verifyRecord: require('./testing/gate-fixture.js').ownerVerify('dec-chief-of-staff-50') });
+  assert.equal(waived.code, 0, waived.out);
 });
 
 // a team whose code lives apart from the planning repository: the role's product checkout is mapped
