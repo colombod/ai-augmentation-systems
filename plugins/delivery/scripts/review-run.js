@@ -52,13 +52,13 @@ function roleOf({ cwd, roleDir, team }) {
   return { roleDir: roleDir || null, team: team || null };
 }
 
-// variables that carry a credential, or the way to an agent that holds one
-const SECRET = /TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|^SSH_AUTH_SOCK$|^SSH_AGENT_PID$|^GPG_AGENT_INFO$|^DBUS_SESSION_BUS_ADDRESS$/i;
-// the environment the head's code runs in: cleaned, and without credentials unless team.json
-// "review_keep_env" names one the product's tests need
+// What the head's code is given: only these, which carry no credential, so a variable nobody thought of
+// is not passed. Locale, terminal and where common toolchains live.
+const PASSED = /^(?:PATH|HOME|USER|LOGNAME|SHELL|LANG|LANGUAGE|LC_[A-Z_]+|TERM|TZ|CI|FORCE_COLOR|NO_COLOR|NODE_ENV|JAVA_HOME|GOPATH|GOROOT|CARGO_HOME|RUSTUP_HOME|DOTNET_ROOT|ANDROID_HOME|ANDROID_SDK_ROOT|VIRTUAL_ENV|NVM_DIR|PYENV_ROOT|DELIVERY_SEAL_ACTIVE)$/;
+// the environment the head's code runs in, plus what team.json "review_keep_env" names for its tests
 function sealedEnv(env, team) {
   const keep = new Set(Array.isArray(team && team.review_keep_env) ? team.review_keep_env : []);
-  return Object.fromEntries(Object.entries(cleanEnv(env)).filter(([k]) => keep.has(k) || !SECRET.test(k)));
+  return Object.fromEntries(Object.entries(cleanEnv(env)).filter(([k]) => keep.has(k) || PASSED.test(k)));
 }
 // team.json "review_read_paths": directories the product's toolchain needs, shown read-only ("~/" is the home)
 function readPaths(team, env) {

@@ -44,8 +44,8 @@ function testFiles(root) {
 // product setting can turn it on, and a command after the -- that holds it is only that command's word.
 const KEEP_NETWORK = '--keep-network-for-review';
 // Another product's code, run for a review: it may write only to its own checkout and temporary space.
-// The rest of the host is read-only, the home directory and /run (agents' sockets, credentials) are
-// empty, and the checkout's .git is read-only, so nothing a head's tests do reaches a later git call.
+// It sees the system's program directories read-only, an empty home and nothing else of the host, and the
+// checkout's .git is read-only, so nothing a head's tests do reaches a later git call.
 // --read-path adds a directory the product's toolchain needs, read-only. Asking for less access is not
 // guarded: any caller may.
 const ISOLATE = '--isolate-review=';
@@ -232,22 +232,31 @@ function sealArgs(bwrap, cap, argv, keep = [], tokenFromStdin = false, { keepNet
   const mounts = isolate ? isolatedMounts(cap, isolate) : ['--dev-bind', '/', '/', '--size', String(cap.bytes), '--tmpfs', '/tmp', ...binds];
   return [bwrap, [...mounts, ...token, '--proc', '/proc', '--die-with-parent', '--unshare-pid', ...(keepNetwork ? [] : ['--unshare-net']), '--', ...argv]];
 }
-// the order matters: the empty directories first, then what shows through them, the checkout last
-function isolatedMounts(cap, { checkout, read = [], home = require('os').homedir(), node = process.execPath, plugin = path.join(__dirname, '..', '..'), exists = fs.existsSync, resolv = '/etc/resolv.conf' }) {
+// Only what is listed is there at all: a host's sockets (some with administrator rights), data and
+// other users' files are absent, not merely read-only, since a read-only socket still accepts a
+// connection. The system's program directories are shown read-only; --chdir and the checkout come last.
+const SYSTEM = ['/usr', '/etc', '/bin', '/sbin', '/lib', '/lib32', '/lib64', '/libx32', '/opt', '/sys'];
+function isolatedMounts(cap, { checkout, read = [], home = require('os').homedir(), account = accountHome(), node = process.execPath, plugin = path.join(__dirname, '..', '..'), exists = fs.existsSync, resolv = '/etc/resolv.conf', link = linkOf }) {
   const real = (p) => { try { return fs.realpathSync(p); } catch (e) { return p; } };
-  // a node installed under the home directory is shown: its install directory, never the home itself
+  if (!home || home === '/') throw new Error('the home directory is not known, so it cannot be left out');
+  // a node installed under a home directory is shown: its install directory, never a home itself
+  const homes = [...new Set([home, account].filter(Boolean))];
+  const holdsHome = (p) => p === '/' || homes.some((h) => h === p || h.startsWith(`${p}/`));
   const bin = path.dirname(real(node));
-  const nodeDir = path.basename(bin) === 'bin' && ![home, path.join(home, '.local'), '/'].includes(path.dirname(bin)) ? path.dirname(bin) : bin;
+  const nodeDir = path.basename(bin) === 'bin' && !homes.some((h) => holdsHome(path.dirname(bin)) || path.dirname(bin) === path.join(h, '.local')) ? path.dirname(bin) : bin;
   const dns = real(resolv).startsWith('/run/') ? [path.dirname(real(resolv))] : [];
+  const wanted = read.map(real).find((p) => holdsHome(p) || p === '/run' || p.startsWith('/run/') || p === '/var' || p === '/tmp');
+  if (wanted) throw new Error(`${READ_PATH}${wanted} would show a home directory, running programs' sockets or the whole host`);
+  const system = SYSTEM.filter((p) => exists(p)).flatMap((p) => { const to = link(p); return to ? ['--symlink', to, p] : ['--ro-bind', p, p]; });
   const shown = [...new Set([...dns, nodeDir, real(plugin), ...read.map(real)])].filter((p) => exists(p));
-  const wanted = read.map(real).find((p) => p === '/' || p === '/run' || p === home || home.startsWith(`${p}/`));
-  if (wanted) throw new Error(`${READ_PATH}${wanted} would show the home directory or the whole host`);
-  if (!home || home === '/') throw new Error('the home directory is not known, so it cannot be hidden');
   const co = real(checkout);
   const git = path.join(co, '.git');
-  return ['--ro-bind', '/', '/', '--dev', '/dev', '--tmpfs', home, '--tmpfs', '/run', '--size', String(cap.bytes), '--tmpfs', '/tmp',
+  return [...system, '--dev', '/dev', '--size', String(cap.bytes), '--tmpfs', '/tmp', '--tmpfs', '/var/tmp', '--tmpfs', home, '--setenv', 'TMPDIR', '/tmp', '--new-session',
     ...shown.flatMap((p) => ['--ro-bind', p, p]), '--bind', co, co, ...(exists(git) ? ['--ro-bind', git, git] : []), '--chdir', co];
 }
+function linkOf(p) { try { return fs.lstatSync(p).isSymbolicLink() ? fs.readlinkSync(p) : null; } catch (e) { return null; } }
+// the home the account database names, whatever HOME says
+function accountHome() { try { return require('os').userInfo().homedir; } catch (e) { return null; } }
 // the directories a sealed run needs that the private /tmp would hide: the directory it runs in and
 // the plugin it runs from, each when it lies under /tmp (never /tmp itself, which is the seal)
 function keepPaths(dirs) {

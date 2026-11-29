@@ -270,10 +270,10 @@ test('review-run test: every check when the change cannot be placed; later and s
   assert.ok(!fs.existsSync(marker), c.lines.join('\n'));
 });
 
-test('review-run: the head\'s code gets no credential variable, and the toolchain paths the owner names', () => {
+test('review-run: the head\'s code gets only ordinary variables, and the toolchain paths the owner names', () => {
   const { sealedEnv, readPaths } = require('./review-run.js');
-  const env = { PATH: '/bin', HOME: '/h', GH_TOKEN: 'a', NPM_API_KEY: 'b', SSH_AUTH_SOCK: '/s', AWS_SECRET_ACCESS_KEY: 'c', PGPASSWORD: 'd', DBUS_SESSION_BUS_ADDRESS: 'e', NODE_OPTIONS: 'kept' };
-  assert.deepEqual(Object.keys(sealedEnv(env, null)).sort(), ['HOME', 'NODE_OPTIONS', 'PATH']);
-  assert.equal(sealedEnv(env, { review_keep_env: ['NPM_API_KEY'] }).NPM_API_KEY, 'b');
+  const env = { PATH: '/bin', HOME: '/h', LANG: 'C', JAVA_HOME: '/opt/j', DELIVERY_ROLE: 'x', GH_TOKEN: 'a', NPM_CONFIG__AUTH: 'b', OPENAI_KEY: 'c', DATABASE_URL: 'd', MYSQL_PWD: 'e', GITHUB_PAT: 'f', PGPASSFILE: 'g', SSH_AUTH_SOCK: '/s', XDG_RUNTIME_DIR: '/run/user/1', TMPDIR: '/mnt/t', ANYTHING_NEW: 'z' };
+  assert.deepEqual(Object.keys(sealedEnv(env, null)).sort(), ['HOME', 'JAVA_HOME', 'LANG', 'PATH']);
+  assert.equal(sealedEnv(env, { review_keep_env: ['DATABASE_URL'] }).DATABASE_URL, 'd');
   assert.deepEqual(readPaths({ review_read_paths: ['~/.cargo', '/opt/sdk', 'relative', 7] }, env), ['/h/.cargo', '/opt/sdk']);
 });

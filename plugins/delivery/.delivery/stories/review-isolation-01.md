@@ -24,7 +24,8 @@ until given access.
 
 1. In a review test run on Linux, a command can write its checkout and temporary space, and nothing else
    on the host; the checkout's `.git` is read-only.
-2. The home directory and `/run` are empty inside it, and credential variables are not passed.
+2. Only the system's program directories, the paths listed and an empty home are present: other files and
+   sockets of the host are absent. Only ordinary variables are passed.
 3. The owner can give a toolchain read-only paths (`review_read_paths`) and named variables
    (`review_keep_env`).
 4. This plugin's own suite passes inside it.
