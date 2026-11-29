@@ -879,6 +879,21 @@ test('import: the product repo\'s own beads message names the flag', () => {
   assert.match(r.out, /not imported and nothing waits on it.*--import-beads <file>/);
 });
 
+test('start: a delivery lead prepared without a product checkout is prepared again once the product is known', () => {
+  const project = productRepo();
+  const product = productRepo();
+  const remote = productRepo();
+  require('child_process').execFileSync('git', ['-C', product, 'remote', 'add', 'origin', remote]);
+  const args = ['--project', project, '--host', 'laptop', '--product-repo', product];
+  assert.equal(start(args).status, 0);
+  const dir = path.join(path.resolve(project, '..'), `${JSON.parse(fs.readFileSync(path.join(project, '.delivery', 'team', 'team.json'), 'utf8')).project}-team`, 'delivery-lead', 'product');
+  assert.ok(fs.existsSync(dir), 'prepared with one');
+  require('child_process').execFileSync('git', ['-C', product, 'worktree', 'remove', '--force', dir]);
+  const again = start(args);
+  assert.match(again.out, /delivery-lead: re-prepared for a product checkout/);
+  assert.ok(fs.existsSync(dir));
+});
+
 // Copilot on #112: an owner who changes the team's permission mode changes it for every existing role,
 // not only new ones; the role's saved default follows team.json (kk5).
 test('start: changing --permission-mode re-prepares existing roles so their saved default follows', () => {

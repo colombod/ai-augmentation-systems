@@ -14,6 +14,7 @@
 // Size, scope and a widened impact (features reached that the stories never listed) are warnings only. Exit codes: 0 passes / done; 1 refused; 2 usage.
 const fs = require('fs');
 const path = require('path');
+const { spawnSync } = require('child_process');
 const ID = require('./lib/impact-decisions.js');
 const FC = require('./lib/feature-checks.js');
 const HELD = require('./lib/held.js');
@@ -70,7 +71,7 @@ function gate(root, pr, { head: named, gh, team, repo, planDrift, readFile, role
   if (v.ok) {
     const ver = versionStep(pr, view, head, { repo, root, readFile });
     if (ver) return { ...v, ok: false, why: ver.why, fix: ver.fix, head, warnings, view, rows };
-    const fc = featureStep(pr, view, head, v.review, rows, { root, team, roleDir, bd, verifyRecord });
+    const fc = featureStep(pr, view, head, v.review, rows, { root, team, roleDir, repo, bd, verifyRecord });
     if (fc.refuse) return { ...v, ok: false, ...fc.refuse, head, warnings, view, rows };
     if (fc.warning) warnings.push({ kind: 'feature-unchecked', detail: fc.warning });
     const d = (planDrift || defaultPlanDrift)(root);
@@ -123,10 +124,22 @@ function impactStep(pr, view, head, rows, { root, team, roleDir, bd }) {
 // The features this change affects that declare a check must have it recorded passing on this head by
 // the review (lib/feature-checks.js). Where that cannot be told and checks are declared, it refuses:
 // missing evidence is never a pass. { refuse: { why, fix } } or { warning } or {}
-function featureStep(pr, view, head, review, rows, { root, team, roleDir, bd, verifyRecord }) {
+function featureStep(pr, view, head, review, rows, { root, team, roleDir, repo, bd, verifyRecord }) {
   const ask = R.cmd('review.js', `request ${pr} --reviewer ${review.reviewer}`);
   let need;
-  try { need = FC.required(require('./ready.js').productRepo({ root, team, roleDir }), String(view.baseRefName || 'main'), head); } catch (err) { need = { error: String(err.message).split('\n')[0], declared: true }; }
+  const dir = require('./ready.js').productRepo({ root, team, roleDir });
+  // read from the planning repository, a product has no feature and every pull request would owe nothing
+  if (path.resolve(dir) === path.resolve(root) && !isCheckoutOf(root, repo)) {
+    return { refuse: { why: `PR ${pr}: there is no checkout of ${repo} to read here, so the features it affects and their checks cannot be told`,
+      fix: `Prepare this role's product checkout (\`start.js\` with --product-repo, or an absolute "product_url" in team.json), then check again: ${R.cmd('merge-gate.js', `check ${pr}`)}` } };
+  }
+  // a checkout with a remote that cannot reach this head is the wrong repository or a stale one: it
+  // would say the pull request owes nothing
+  const at = hasOrigin(dir) ? FC.start(dir, String(view.baseRefName || 'main'), head) : null;
+  if (at && at.missing) {
+    return { refuse: { why: `PR ${pr}: the checks of the features it affects could not be told: ${at.missing}`, fix: `Make ${dir} a current checkout of ${repo}, then check again: ${R.cmd('merge-gate.js', `check ${pr}`)}` } };
+  }
+  try { need = FC.required(dir, String(view.baseRefName || 'main'), head); } catch (err) { need = { error: String(err.message).split('\n')[0], declared: true }; }
   if (need.none) return {};
   if (need.error) return { refuse: { why: `PR ${pr}: the checks of the features it affects could not be told: ${need.error}`, fix: `Make that commit and its base readable in the product checkout, then check again: ${R.cmd('merge-gate.js', `check ${pr}`)}` } };
   // every passing independent review of this head counts: a later one that names none undoes nothing
@@ -179,6 +192,28 @@ function featureStep(pr, view, head, review, rows, { root, team, roleDir, bd, ve
       fix: `Its owner adds a narrow "check" for each to .delivery/features.json, covering what this change can affect, or the story's "## Fences" table cites the owner's record that waives it. Send it back: ${R.cmd('review.js', `send-back ${pr} --reason changes --note 'fence ${open.join(', ')}'`)}` } };
   }
   return { warning: [`PR ${pr} affects features the owner's record waives from a check, so nothing tested them: ${waived.join(', ')}`, known].filter(Boolean).join('. ') };
+}
+
+const hasOrigin = (dir) => spawnSync('git', ['-C', dir, 'remote', 'get-url', 'origin'], { encoding: 'utf8', timeout: 5000 }).status === 0;
+
+function isCheckoutOf(dir, repo) {
+  const r = spawnSync('git', ['-C', dir, 'remote', 'get-url', 'origin'], { encoding: 'utf8', timeout: 5000 });
+  return r.status === 0 && Boolean(repo) && sameRepo(repoOf(r.stdout.trim()), repo);
+}
+
+// The Delivery Manager's detached product checkout is brought to the base, so readiness reads the
+// features and checks as they stand. A checkout on a branch, or with changes, is someone's work: left.
+function refreshProduct(roleDir) {
+  const dir = roleDir && path.join(roleDir, 'product');
+  if (!dir || !fs.existsSync(dir)) return;
+  const git = (...a) => spawnSync('git', ['-C', dir, ...a], { encoding: 'utf8', timeout: 20000 });
+  if (git('symbolic-ref', '--quiet', 'HEAD').status === 0) return;
+  const status = git('status', '--porcelain');
+  if (status.status !== 0 || status.stdout.trim()) return;
+  if (git('fetch', '--quiet', 'origin').status !== 0) return;
+  const at = git('symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD');
+  // forward only, so no commit made here is left behind, and no ignored file is written over
+  if (at.status === 0 && git('merge-base', '--is-ancestor', 'HEAD', at.stdout.trim()).status === 0) git('checkout', '--quiet', '--no-overwrite-ignore', '--detach', at.stdout.trim());
 }
 
 // the story files of the beads the review request names: { texts, notes }
@@ -372,6 +407,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, gh, now, who: 
   if (!who.root) return { code: 2, out: 'merge-gate.js: no project found; pass --project <root>' };
   const repo = productRepoOf(who.team, { roleDir: who.roleDir });
   if (!repo && (sub === 'check' || sub === 'merged')) return { code: 1, out: `merge-gate.js: ${UNKNOWN(pr)}` };
+  if ((sub === 'check' || sub === 'merged') && who.roleId === 'delivery-lead') refreshProduct(who.roleDir);
   if (sub === 'check') return check(who.root, pr, { head: a.head, gh, team: who.team, repo, planDrift, bd, roleDir: who.roleDir });
   if (sub !== 'merged') return { code: 2, out: USAGE };
   const wp = writerProblem(who, ['delivery-lead']);
