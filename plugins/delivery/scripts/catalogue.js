@@ -168,7 +168,7 @@ function report(r) {
   }
   if (r.withoutCode.length) out.push('', `No code at this commit: ${r.withoutCode.join(', ')}`);
   out.push('', `Blind spots: ${r.blind} of ${r.files} files are read by no rule (map.js blind), and ${r.notFollowed} local import(s) were not followed. Links are found by text patterns, not by parsing code: one can be missed or false.`,
-    'This shows structure, not use: no link found is a question to put to the owner, never a reason to delete. Before retiring: map.js retire <id>, evidence of use, and the owner\'s recorded decision.');
+    'This shows structure, not use: no link found is a question to put to the owner, a reason to delete. Before retiring: map.js retire <id>, evidence of use, and the owner\'s recorded decision.');
   return out.join('\n');
 }
 
