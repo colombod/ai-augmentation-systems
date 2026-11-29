@@ -124,8 +124,8 @@ function test(pr, { roleDir, team, env, spawn, out, err, platform }) {
   const started = Date.now();
   const minutes = team && Number.isFinite(Number(team.test_timeout_minutes)) && Number(team.test_timeout_minutes) > 0 ? Number(team.test_timeout_minutes) : 60;
   const win = platform === 'win32';
-  // which checks the head needs is read before any of its code runs, and without a fetch: a test can
-  // rewrite this clone's git config, so nothing here may use it to reach out after the suite
+  // which checks the head needs is read before this run's suite, without a fetch. That is not a
+  // boundary: the seal isolates /tmp and processes only, so an earlier run could have written anything
   const plan = checkPlan(c, sha, env);
   if (!win && !keepsNetwork(t.command)) out('review-run: the network is not kept for this run: its command names this plugin\'s test runner, which runs only in a private network');
   // elsewhere through the sealed runner: the product's suite gets a capped private /tmp the OS destroys,

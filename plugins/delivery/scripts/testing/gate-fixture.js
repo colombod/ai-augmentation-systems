@@ -105,4 +105,9 @@ const ownerVerify = (...ids) => (root, id) => (ids.includes(id)
   ? { ok: true, chain: [{ kind: 'decision', scope: { beads: [], labels: [] } }, { kind: 'input', source: 'human', text: '' }], notes: [] }
   : { ok: false, error: 'not found' });
 
-module.exports = { SURFACES, STORY, makeProject, planCheck, storyBead, memBd, addRow, ownerVerify };
+// a verifier whose record `id` holds the owner saying `text`
+const ownerSaid = (id, text) => (root, asked) => (asked === id
+  ? { ok: true, chain: [{ kind: 'decision', scope: { beads: [], labels: [] }, quote: text }, { kind: 'input', source: 'human', text }], notes: [] }
+  : { ok: false, error: 'not found' });
+
+module.exports = { SURFACES, STORY, makeProject, planCheck, storyBead, memBd, addRow, ownerVerify, ownerSaid };

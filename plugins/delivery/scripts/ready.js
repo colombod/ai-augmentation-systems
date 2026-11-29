@@ -22,7 +22,7 @@ const A = require('./lib/assumptions.js');
 const ID = require('./lib/impact-decisions.js');
 
 // the warnings a ready check raises; --record resolves the ones it no longer finds
-const READY_KINDS = ['owners-ask', 'surface-missing', 'surface-unnamed', 'placeholder', 'no-criteria', 'mechanism', 'probe', 'reality-check-required', 'measurement-plan', 'shippable-unit', 'shippable-judge', 'not-ready', 'child-scope', 'assumption-unobserved', 'spike-unacked', 'assumption-refuted', 'assumption-unverified', 'impact-undecided', 'impact-large'];
+const READY_KINDS = ['owners-ask', 'surface-missing', 'surface-unnamed', 'placeholder', 'no-criteria', 'mechanism', 'probe', 'reality-check-required', 'measurement-plan', 'shippable-unit', 'shippable-judge', 'not-ready', 'child-scope', 'assumption-unobserved', 'spike-unacked', 'assumption-refuted', 'assumption-unverified', 'impact-undecided', 'impact-large', 'fence-missing'];
 
 const USAGE = 'usage: ready.js <bead> [--record [--owner-record dec-...]] [--json] | ready.js --story <file> [--initiative <slug>] | ready.js --sprint <file>...';
 
@@ -100,6 +100,13 @@ function unreadRows(text) {
   return rows.filter((l) => { const cell = l.split('|')[1].trim(); return !/^`[^`]+`$/.test(cell) || !/^\|/.test(l); }).length;
 }
 
+// the affected live features that declare no check at the product's HEAD must be fenced by the story
+function fenceFindings(repo, reach, text, ownerRecord) {
+  if (reach.error || !reach.live || !reach.live.reached.length) return [];
+  const { checks } = require('./lib/feature-checks.js').declaredChecks(repo, 'HEAD');
+  return ID.fences({ texts: [text], unfenced: reach.live.reached.filter((id) => !checks[id]), ownerRecord }).findings;
+}
+
 function reachLines(r) {
   if (r.error) return `Reach: reach-not-computed (${r.error})`;
   const lines = [`Reach at ${r.sha.slice(0, 12)}: ${r.features.length ? r.features.map((f) => `${f.id} (${f.hops} hop${f.hops === 1 ? '' : 's'})`).join(', ') : 'no feature'} (map.js impact --story for the chains)`];
@@ -148,7 +155,8 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
     // decided (R-35); a fault in the map reads reach-not-computed
     const storyText = fs.readFileSync(path.resolve(cwd, a.story), 'utf8');
     const reach = storyReach(productRepo(who), storyText);
-    findings.push(...ID.check({ text: storyText, reach, root: who.root, ownerRecord: (rid) => require('./lib/gate-context.js').ownerRecord(who.root, rid, verifyRecord) }), ...ID.share(reach).findings);
+    const ownerRecord = (rid) => require('./lib/gate-context.js').ownerRecord(who.root, rid, verifyRecord);
+    findings.push(...ID.check({ text: storyText, reach, root: who.root, ownerRecord }), ...ID.share(reach).findings, ...fenceFindings(productRepo(who), reach, storyText, ownerRecord));
     const out = render(path.basename(a.story), findings, { hash: G.storyHash(story) }, a.flags.has('json'));
     return { code: findings.some((f) => f.level === 'block') ? 1 : 0, out: a.flags.has('json') ? JSON.stringify({ ...JSON.parse(out), reach }) : `${out}\n${reachLines(reach)}` };
   }
@@ -173,7 +181,8 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
   try { storyText = fs.readFileSync(path.join(who.root, '.delivery', 'stories', String(sf)), 'utf8'); } catch (err) { storyText = ''; }
   const reach = storyReach(productRepo(who), storyText);
   const impact = ID.share(reach);
-  findings.push(...ID.check({ text: storyText, reach, root: who.root, ownerRecord: (rid) => require('./lib/gate-context.js').ownerRecord(who.root, rid, verifyRecord) }), ...impact.findings);
+  const ownerRecord = (rid) => require('./lib/gate-context.js').ownerRecord(who.root, rid, verifyRecord);
+  findings.push(...ID.check({ text: storyText, reach, root: who.root, ownerRecord }), ...impact.findings, ...fenceFindings(productRepo(who), reach, storyText, ownerRecord));
   const extra = impact.line ? { impact: impact.line } : {};
   if (record && !findings.some((f) => f.level === 'block')) {
     const wp = writerProblem(who);

@@ -40,7 +40,7 @@ const restMergeCmd = (pr, repo, head) => `\`gh api -X PUT repos/${repo}/pulls/${
 const mergeCmdFor = (view) => (view && view.via === 'rest' ? restMergeCmd : mergeCmd);
 
 // { ok, why, fix, head, review, warnings, view }
-function gate(root, pr, { head: named, gh, team, repo, planDrift, readFile, roleDir } = {}) {
+function gate(root, pr, { head: named, gh, team, repo, planDrift, readFile, roleDir, bd, verifyRecord } = {}) {
   const view = ghFor(root, gh, repo)(pr) || { unavailable: 'no answer' };
   const { rows, problem } = R.read(root, pr);
   const seen = view.headRefOid || null;
@@ -69,7 +69,7 @@ function gate(root, pr, { head: named, gh, team, repo, planDrift, readFile, role
   if (v.ok) {
     const ver = versionStep(pr, view, head, { repo, root, readFile });
     if (ver) return { ...v, ok: false, why: ver.why, fix: ver.fix, head, warnings, view, rows };
-    const fc = featureStep(pr, view, head, v.review, rows, { root, team, roleDir });
+    const fc = featureStep(pr, view, head, v.review, rows, { root, team, roleDir, bd, verifyRecord });
     if (fc.refuse) return { ...v, ok: false, ...fc.refuse, head, warnings, view, rows };
     if (fc.warning) warnings.push({ kind: 'feature-unchecked', detail: fc.warning });
     const d = (planDrift || defaultPlanDrift)(root);
@@ -97,16 +97,7 @@ function impactStep(pr, view, head, rows, { root, team, roleDir, bd }) {
   const skipped = (why) => `impact of PR ${pr} not checked: ${why}`;
   try {
     if (view.unavailable || !Array.isArray(view.files) || !R.FULL_SHA.test(String(head))) return skipped('gh cannot read its changed files and full head');
-    const req = R.lastRequest(rows) || {};
-    const store = bd || require('./lib/bd.js').makeBd({ cwd: root, timeoutMs: 10000 });
-    const texts = [];
-    const notes = [];
-    for (const id of new Set([...(req.stories || []), ...(req.beads || [])])) {
-      let file = null;
-      try { file = ((store.show(id) || {}).metadata || {}).story_file; } catch (err) { notes.push(`Bead ${id} was not read.`); }
-      if (!file || path.basename(String(file)) !== String(file)) continue;
-      try { texts.push(fs.readFileSync(path.join(root, '.delivery', 'stories', String(file)), 'utf8')); } catch (err) { notes.push(`Story file ${file} was not read.`); }
-    }
+    const { texts, notes } = storiesOn(rows, root, bd);
     if (!texts.length) return skipped(['no story file is recorded for it', ...notes].join('. '));
     const dir = require('./ready.js').productRepo({ root, team, roleDir });
     const base = String(view.baseRefName || 'main');
@@ -131,7 +122,7 @@ function impactStep(pr, view, head, rows, { root, team, roleDir, bd }) {
 // The features this change affects that declare a check must have it recorded passing on this head by
 // the review (lib/feature-checks.js). Where that cannot be told and checks are declared, it refuses:
 // missing evidence is never a pass. { refuse: { why, fix } } or { warning } or {}
-function featureStep(pr, view, head, review, rows, { root, team, roleDir }) {
+function featureStep(pr, view, head, review, rows, { root, team, roleDir, bd, verifyRecord }) {
   const ask = R.cmd('review.js', `request ${pr} --reviewer ${review.reviewer}`);
   let need;
   try { need = FC.required(require('./ready.js').productRepo({ root, team, roleDir }), String(view.baseRefName || 'main'), head); } catch (err) { need = { error: String(err.message).split('\n')[0], declared: true }; }
@@ -145,7 +136,37 @@ function featureStep(pr, view, head, review, rows, { root, team, roleDir }) {
     return { refuse: { why: `PR ${pr} affects ${missing.join(', ')}, and review ${review.id} does not record ${missing.length === 1 ? 'its check' : 'their checks'} passing on ${R.short(head)}${need.all ? ` (every check is required: ${need.all})` : ''}`,
       fix: `The reviewer runs \`review-run.js test ${pr}\` and the pass is recorded with \`--checked ${ids.join(',')}\`; a failing check is sent back. Ask again: ${ask}` } };
   }
-  return need.unchecked.length ? { warning: `PR ${pr} affects features with no check declared, so nothing tested them: ${need.unchecked.join(', ')}` } : {};
+  const unplaced = need.unplaced || [];
+  if (!need.unchecked.length && !unplaced.length) return {};
+  // before merge is the acceptance: an affected feature still without a check is fenced in this pull
+  // request, or the owner's record, cited by its story, waives it
+  const ownerRecord = (rid) => require('./lib/gate-context.js').ownerRecord(root, rid, verifyRecord);
+  const { waived } = ID.fences({ texts: storiesOn(rows, root, bd).texts, unfenced: [...need.unchecked, ...unplaced], ownerRecord });
+  const open = need.unchecked.filter((id) => !waived.includes(id));
+  const loose = unplaced.filter((p) => !waived.includes(p));
+  if (loose.length) {
+    return { refuse: { why: `PR ${pr} has code no feature claims: ${loose.slice(0, 8).join(', ')}${loose.length > 8 ? ` and ${loose.length - 8} more` : ''}. Nothing says what would test it`,
+      fix: `Its owner claims each in a feature's "anchors" in .delivery/features.json (that feature needs a "check"), or the story's "## Fences" table names the file with the owner's record that waives it. Send it back: ${R.cmd('review.js', `send-back ${pr} --reason changes --note 'claim the unclaimed files'`)}` } };
+  }
+  if (open.length) {
+    return { refuse: { why: `PR ${pr} affects features with no check: ${open.join(', ')}. Nothing would test them`,
+      fix: `Its owner adds a narrow "check" for each to .delivery/features.json, covering what this change can affect, or the story's "## Fences" table cites the owner's record that waives it. Send it back: ${R.cmd('review.js', `send-back ${pr} --reason changes --note 'fence ${open.join(', ')}'`)}` } };
+  }
+  return { warning: `PR ${pr} affects features the owner's record waives from a check, so nothing tested them: ${waived.join(', ')}` };
+}
+
+// the story files of the beads the review request names: { texts, notes }
+function storiesOn(rows, root, bd) {
+  const req = R.lastRequest(rows) || {};
+  const texts = []; const notes = [];
+  let store = bd;
+  for (const id of new Set([...(req.stories || []), ...(req.beads || [])])) {
+    let file = null;
+    try { store = store || require('./lib/bd.js').makeBd({ cwd: root, timeoutMs: 10000 }); file = ((store.show(id) || {}).metadata || {}).story_file; } catch (err) { notes.push(`Bead ${id} was not read.`); }
+    if (!file || path.basename(String(file)) !== String(file)) continue;
+    try { texts.push(fs.readFileSync(path.join(root, '.delivery', 'stories', String(file)), 'utf8')); } catch (err) { notes.push(`Story file ${file} was not read.`); }
+  }
+  return { texts, notes };
 }
 
 function defaultPlanDrift(root) {
