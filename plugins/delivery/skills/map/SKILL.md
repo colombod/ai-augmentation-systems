@@ -29,6 +29,7 @@ view before hitting the code". Every answer comes from `scripts/map.js`, read fr
 - A declared feature may name its **check**, any command run from the repository root:
   `"check": "npm run test:checkout"`. When a change affects the feature, the reviewer's test run runs it
   and the merge gate refuses until the review records it passing. Affected features without one are named.
+  Every check is run when the change edits the register or has a file no feature accounts for.
 
 If `features` lists no declared features for a product whose users do not start from a plugin or a
 bin, declare them first: a map with no features reaches nothing. The Product Manager owns the

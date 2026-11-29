@@ -7,20 +7,33 @@
 const { spawnSync } = require('child_process');
 const F = require('./features.js');
 
-const PINS = ['-c', 'safe.bareRepository=explicit', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
-const gitIn = (dir) => (...a) => spawnSync('git', [...PINS, '-C', dir, ...a], { encoding: 'utf8', timeout: 20000, maxBuffer: 1 << 26 });
-const short = (s) => String(s).slice(0, 12);
+const C = require('./codemap.js');
 
-// feature id -> check command, from the register at `ref` (the one the map reads: the first)
-function declaredChecks(dir, ref) {
-  const git = gitIn(dir);
+const PINS = ['-c', 'safe.bareRepository=explicit', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
+const gitIn = (dir, env) => (...a) => spawnSync('git', [...PINS, '-C', dir, ...a], { encoding: 'utf8', timeout: 20000, maxBuffer: 1 << 26, ...(env ? { env } : {}) });
+const short = (s) => String(s).slice(0, 12);
+const isRegister = (f) => f === F.REGISTER || f.endsWith(`/${F.REGISTER}`);
+// files whose change cannot break a feature's check, or that the checks themselves are
+const HARMLESS = /(?:^|\/)(?:tests?|testing|__tests__|spec)\/|[._-](?:test|spec)\.[^/]+$|(?:^|\/)test_[^/]+$|(?:^|\/)\.delivery\//;
+
+// feature id -> its check commands at `ref`, from every register there: a second register never hides
+// another's checks
+function declaredChecks(dir, ref, env) {
+  const git = gitIn(dir, env);
   const tree = git('ls-tree', '-r', '--full-tree', '--name-only', ref);
-  if (tree.status !== 0) return { checks: {} };
-  const file = tree.stdout.split('\n').find((x) => x === F.REGISTER || x.endsWith(`/${F.REGISTER}`));
-  if (!file) return { checks: {} };
-  let list;
-  try { list = JSON.parse(git('show', `${ref}:${file}`).stdout).features || []; } catch (err) { return { checks: {}, unreadable: file }; }
-  return { checks: Object.fromEntries(list.filter((x) => x && x.id && typeof x.check === 'string' && x.check.trim()).map((x) => [x.id, x.check.trim()])) };
+  if (tree.status !== 0) return { checks: {}, registers: [] };
+  const registers = tree.stdout.split('\n').filter(isRegister);
+  const checks = {}; let unreadable;
+  for (const file of registers) {
+    let list;
+    try { list = JSON.parse(git('show', `${ref}:${file}`).stdout).features || []; if (!Array.isArray(list)) throw new Error('not a list'); } catch (err) { unreadable = file; continue; }
+    for (const x of list) {
+      if (!x || !x.id || typeof x.check !== 'string' || !x.check.trim()) continue;
+      if (!checks[x.id]) checks[x.id] = [];
+      if (!checks[x.id].includes(x.check.trim())) checks[x.id].push(x.check.trim());
+    }
+  }
+  return { checks, registers, ...(unreadable ? { unreadable } : {}) };
 }
 
 // one reach from several sides
@@ -32,63 +45,94 @@ function union(sides) {
   return { features: all((x) => x.features.map((y) => y.id)).map((id) => ({ id })), live: { reached: all((x) => x.live.reached), ids, total: ids.length, uncounted: all((x) => x.live.uncounted) } };
 }
 
-// Fetches what is missing (objects and remote refs only, never the checkout) and returns where the
-// change starts: { from } or { from: null }, with whether the base could be refreshed
-function start(dir, base, head) {
-  const git = gitIn(dir);
+// Fetches what is missing (objects and remote refs only, never the checkout; not at all with
+// `fetch: false`) and returns where the change starts and the base as it stands: { from, tip, stale }
+function start(dir, base, head, { env, fetch = true } = {}) {
+  const git = gitIn(dir, env);
   const named = /^(?!-)[\w./-]+$/.test(base);
   const remote = git('remote', 'get-url', 'origin').status === 0;
-  const fetched = named && git('fetch', '--quiet', '--no-write-fetch-head', 'origin', base).status === 0;
+  const fetched = !fetch || (named && git('fetch', '--quiet', '--no-write-fetch-head', 'origin', base).status === 0);
   const has = () => git('cat-file', '-e', `${head}^{commit}`).status === 0;
-  if (!has()) git('fetch', '--quiet', '--no-write-fetch-head', 'origin', head);
+  if (fetch && !has()) git('fetch', '--quiet', '--no-write-fetch-head', 'origin', head);
   if (!has()) return { missing: `commit ${short(head)} is not in ${dir}; fetch it there and check again` };
-  let from = null;
+  let from = null; let tip = null;
   for (const ref of named ? [`refs/remotes/origin/${base}`, `refs/heads/${base}`] : []) {
     const m = git('merge-base', ref, head);
-    if (m.status === 0) { from = m.stdout.trim(); break; }
+    if (m.status === 0) { from = m.stdout.trim(); tip = ref; break; }
   }
   // with no remote the local base is the base; with one, an unrefreshed copy may be stale
-  return { from, stale: Boolean(from && remote && !fetched) };
+  return { from, tip, stale: Boolean(from && remote && !fetched) };
+}
+
+// [status, path] of every file the commits changed; renames read as a removal and an addition
+function changedBetween(dir, from, head, env) {
+  const diff = gitIn(dir, env)('diff', '--name-status', '--no-renames', '-z', from, head);
+  if (diff.status !== 0) return null;
+  const parts = diff.stdout.split('\0').filter(Boolean);
+  const out = [];
+  for (let i = 0; i + 1 < parts.length; i += 2) out.push([parts[i], parts[i + 1]]);
+  return out;
 }
 
 // What the commits from `from` to `head` reach: changed files at the head, and the files they changed
 // or removed also where they stood before, so a change that drops a feature or its link still counts it.
-// Renames read as a removal and an addition.
 function reachBetween(dir, from, head) {
-  const diff = gitIn(dir)('diff', '--name-status', '--no-renames', '-z', from, head);
-  if (diff.status !== 0) return { error: `git could not compare ${short(from)} and ${short(head)}` };
-  const parts = diff.stdout.split('\0').filter(Boolean);
-  const kept = []; const before = [];
-  for (let i = 0; i + 1 < parts.length; i += 2) {
-    if (parts[i] !== 'D') kept.push(parts[i + 1]);
-    if (parts[i] !== 'A') before.push(parts[i + 1]);
-  }
+  const changed = changedBetween(dir, from, head);
+  if (!changed) return { error: `git could not compare ${short(from)} and ${short(head)}` };
+  const kept = changed.filter(([s]) => s !== 'D').map(([, f]) => f);
+  const before = changed.filter(([s]) => s !== 'A').map(([, f]) => f);
   const { reachOf } = require('../ready.js');
   return union([kept.length ? reachOf(dir, kept, head) : null, before.length ? reachOf(dir, before, from) : null].filter(Boolean));
 }
 
+// the declared features any register at `ref` says `paths` reach, and the paths some feature accounts for
+function affectedAt(dir, ref, paths, hit, accounted) {
+  const map = C.buildMap(dir, ref);
+  const present = new Set(map.files);
+  for (const register of map.files.filter(isRegister)) {
+    // the map reads the first register it lists: put each first in turn
+    const view = { ...map, files: [register, ...map.files.filter((f) => f !== register)] };
+    const feats = F.featuresOf(view).filter((f) => f.kind === 'declared');
+    for (const f of feats.filter((x) => x.anchors.length)) {
+      const files = C.reach(view, f.anchors);
+      for (const p of paths) if (files.has(p)) { hit.add(f.id); accounted.add(p); }
+    }
+    for (const p of F.plannedFor(feats, paths.filter((x) => !present.has(x)))) { p.features.forEach((f) => hit.add(f.id)); accounted.add(p.path); }
+  }
+}
+
 // The checks a pull request must pass: { none } when the product declares none; { error, declared }
-// when it cannot be told; else { checks: [{ id, command }], unchecked: [ids] }. A check the base
-// declares is the one run, so a change cannot weaken its own.
-function required(dir, base, head) {
-  const s = start(dir, base, head);
+// when it cannot be told; else { checks: [{ id, command }], unchecked: [ids], all: why or null }. The
+// check the base declares is the one run, so a change cannot weaken its own. Where what a change
+// affects cannot be told (a file no feature accounts for, an edited register), every check is required.
+function required(dir, base, head, opts = {}) {
+  const { env } = opts;
+  const s = start(dir, base, head, opts);
   if (s.missing) {
-    const here = declaredChecks(dir, 'HEAD');
+    const here = declaredChecks(dir, 'HEAD', env);
     return Object.keys(here.checks).length || here.unreadable ? { error: s.missing, declared: true } : { none: true };
   }
-  const now = declaredChecks(dir, head);
-  const was = s.from ? declaredChecks(dir, s.from) : { checks: {} };
-  const checks = { ...now.checks, ...was.checks };
-  const unreadable = now.unreadable || was.unreadable;
+  // the base as it stands, then where the change started, then the change itself
+  const refs = [s.tip, s.from, head].filter(Boolean);
+  const sides = refs.map((ref) => declaredChecks(dir, ref, env));
+  const checks = {};
+  for (const side of sides) for (const [id, commands] of Object.entries(side.checks)) if (!checks[id]) checks[id] = commands;
+  const unreadable = sides.map((x) => x.unreadable).find(Boolean);
   if (!Object.keys(checks).length && !unreadable) return { none: true };
   if (unreadable) return { error: `${unreadable} cannot be read, so the checks are not known`, declared: true };
   if (!s.from) return { error: `the base ${base} was not found in ${dir}`, declared: true };
   if (s.stale) return { error: `the base ${base} could not be refreshed, so what changed is not certain`, declared: true };
-  const reach = reachBetween(dir, s.from, head);
-  if (!reach) return { checks: [], unchecked: [] };
-  if (reach.error) return { error: reach.error, declared: true };
-  const hit = reach.live.reached;
-  return { checks: hit.filter((id) => checks[id]).map((id) => ({ id, command: checks[id] })), unchecked: hit.filter((id) => !checks[id]) };
+  const changed = changedBetween(dir, s.from, head, env);
+  if (!changed) return { error: `git could not compare ${short(s.from)} and ${short(head)}`, declared: true };
+  const paths = changed.map(([, f]) => f);
+  const hit = new Set(); const accounted = new Set();
+  for (const ref of refs) affectedAt(dir, ref, paths, hit, accounted);
+  const registers = paths.filter(isRegister);
+  const unknown = paths.filter((p) => !accounted.has(p) && !HARMLESS.test(p) && C.langOf(p) !== 'doc');
+  const all = registers.length ? `the change edits ${registers.join(', ')}`
+    : unknown.length ? `no feature accounts for ${unknown.slice(0, 5).join(', ')}${unknown.length > 5 ? ` and ${unknown.length - 5} more` : ''}, so what they affect is not known` : null;
+  const wanted = all ? [...new Set([...hit, ...Object.keys(checks)])] : [...hit];
+  return { checks: wanted.filter((id) => checks[id]).flatMap((id) => checks[id].map((command) => ({ id, command }))), unchecked: [...hit].filter((id) => !checks[id]), all };
 }
 
 module.exports = { declaredChecks, union, start, reachBetween, required };

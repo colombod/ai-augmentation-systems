@@ -21,7 +21,7 @@ const G = require('./lib/gates.js');
 const { whoAmI, writerProblem } = require('./lib/gate-context.js');
 const { viewPr, productRepoOf, UNKNOWN } = require('./lib/gh-pr.js');
 
-const USAGE = 'usage: review.js request <pr> --reviewer <id> [--bead <id>] | record <pr> --head <sha> --result pass|changes [--by <id>] --summary <text> [--advisory] | ci <pr> --head <sha> --result pass|fail --run <ref> | send-back <pr> --reason <why> [--note <text>] | show <pr> | list [--plain] [--json]';
+const USAGE = 'usage: review.js request <pr> --reviewer <id> [--bead <id>] | record <pr> --head <sha> --result pass|changes [--by <id>] --summary <text> [--checked <feature ids>] [--advisory] | ci <pr> --head <sha> --result pass|fail --run <ref> | send-back <pr> --reason <why> [--note <text>] | show <pr> | list [--plain] [--json]';
 const VALUE = ['--reviewer', '--head', '--branch', '--lines', '--result', '--by', '--summary', '--checked', '--findings', '--run', '--reason', '--note', '--project'];
 const DM = 'delivery-lead';
 

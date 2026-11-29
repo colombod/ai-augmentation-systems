@@ -97,6 +97,7 @@ function checkout(pr, head, { roleDir, team, env, spawn, out, err }) {
   let f = git([...pinned, 'fetch', '--quiet', 'origin', head]);
   if (f.status !== 0) f = git([...pinned, 'fetch', '--quiet', 'origin', `+refs/pull/${pr}/head:refs/remotes/origin/pr-${pr}`]);
   if (!step(`fetch of ${head}`, f)) return 1;
+  git([...pinned, 'fetch', '--quiet', 'origin']); // the base as it stands, for the checks; a failure leaves it as cloned
   if (!step(`checkout of ${head}`, git([...pinned, 'checkout', '--quiet', '--force', '--detach', `${head}^{commit}`]))) return 1;
   if (!step('clean', git([...pinned, 'clean', '-ffdxq']))) return 1;
   const at = String(git([...pinned, 'rev-parse', 'HEAD']).stdout || '').trim();
@@ -123,6 +124,9 @@ function test(pr, { roleDir, team, env, spawn, out, err, platform }) {
   const started = Date.now();
   const minutes = team && Number.isFinite(Number(team.test_timeout_minutes)) && Number(team.test_timeout_minutes) > 0 ? Number(team.test_timeout_minutes) : 60;
   const win = platform === 'win32';
+  // which checks the head needs is read before any of its code runs, and without a fetch: a test can
+  // rewrite this clone's git config, so nothing here may use it to reach out after the suite
+  const plan = checkPlan(c, sha, env);
   if (!win && !keepsNetwork(t.command)) out('review-run: the network is not kept for this run: its command names this plugin\'s test runner, which runs only in a private network');
   // elsewhere through the sealed runner: the product's suite gets a capped private /tmp the OS destroys,
   // as every test run does (Copilot on #117); the runner keeps this directory and runs the line in sh
@@ -135,7 +139,7 @@ function test(pr, { roleDir, team, env, spawn, out, err, platform }) {
   if (r.error && r.error.code === 'ETIMEDOUT') { out(`review-run: stopped after ${minutes} minutes (team.json test_timeout_minutes)`); return 1; }
   const code = r.status === null ? 1 : r.status;
   out(`review-run: exit ${code} after ${secs}s`);
-  const checks = featureChecks(c.dir, sha, (command) => {
+  const checks = featureChecks(plan, (command) => {
     const run = shellFor(command);
     const x = spawn(run.cmd, run.args, { cwd: c.dir, env: cleanEnv(env), stdio: 'inherit', timeout: minutes * 60e3, windowsVerbatimArguments: win });
     return x.status === null ? 1 : x.status;
@@ -143,24 +147,30 @@ function test(pr, { roleDir, team, env, spawn, out, err, platform }) {
   return code || checks;
 }
 
-// The checks of the features the checked-out head affects (lib/feature-checks.js), one line each and a
-// summary the review quotes. 0, or 1 when one failed or they could not be told.
-function featureChecks(dir, head, run, out) {
-  const FC = require('./lib/feature-checks.js');
-  const base = spawnSync('git', ['-C', dir, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], { encoding: 'utf8', timeout: 5000 });
-  const need = FC.required(dir, base.status === 0 ? base.stdout.trim().replace(/^origin\//, '') : 'main', head);
+// What lib/feature-checks.js says the checked-out head must pass, against the product's default branch
+function checkPlan(c, head, env) {
+  const genv = { ...cleanEnv(env), GIT_CEILING_DIRECTORIES: c.scratch, GIT_TERMINAL_PROMPT: '0' };
+  const base = spawnSync('git', ['-c', 'safe.bareRepository=explicit', `--git-dir=${path.join(c.dir, '.git')}`, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], { encoding: 'utf8', timeout: 5000, env: genv });
+  try { return require('./lib/feature-checks.js').required(c.dir, base.status === 0 ? base.stdout.trim().replace(/^origin\//, '') : 'main', head, { env: genv, fetch: false }); } catch (err) { return { error: String(err.message).split('\n')[0] }; }
+}
+
+// Each check on its own line, then the summary the review quotes. 0, or 1 when one failed or they could
+// not be told.
+function featureChecks(need, run, out) {
   if (need.none) return 0;
   if (need.error) { out(`feature-checks: could not tell which features are affected: ${need.error}`); return 1; }
-  const passed = []; const failed = [];
+  if (need.all) out(`feature-checks: every declared check is run: ${need.all}`);
+  const ran = new Set(); const failed = new Set();
   for (const c of need.checks) {
     out(`feature-check: ${c.id}: ${c.command}`);
     const code = run(c.command);
-    (code === 0 ? passed : failed).push(c.id);
+    ran.add(c.id);
+    if (code !== 0) failed.add(c.id);
     out(`feature-check: ${c.id} ${code === 0 ? 'pass' : `fail (exit ${code})`}`);
   }
   const list = (x) => x.join(',') || 'none';
-  out(`feature-checks: passed ${list(passed)}; failed ${list(failed)}; affected without a check ${list(need.unchecked)}`);
-  return failed.length ? 1 : 0;
+  out(`feature-checks: passed ${list([...ran].filter((id) => !failed.has(id)))}; failed ${list([...failed])}; affected without a check ${list(need.unchecked)}`);
+  return failed.size ? 1 : 0;
 }
 
 function main(argv, { env = process.env, cwd = process.cwd(), team, roleDir, spawn = spawnSync, out = console.log, err = console.error, platform = process.platform } = {}) {

@@ -28,6 +28,9 @@ regression", and "before merge is the acceptance".
    where that cannot be told and checks are declared, it refuses.
 3. The check the base declares is the one required, so a change cannot weaken or drop its own.
 4. A product that declares no check behaves as before.
+5. Every check is required when the change edits a register or has a file no feature accounts for, a
+   check added to the base since the branch point counts, and no code of the head can steer the step that
+   chooses the checks.
 
 ## Files and modules
 

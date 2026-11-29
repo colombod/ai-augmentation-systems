@@ -172,6 +172,10 @@ test('the merge is refused until the review records the check of every affected 
   const ok = at(both, 'import');
   assert.equal(ok.code, 0, ok.out);
   assert.match(ok.out, /warning: PR 478 affects features with no check declared, so nothing tested them: export/);
+  // a later pass that names none undoes nothing
+  h.review('delivery-lead', 'request 478 --reviewer agent-late');
+  assert.equal(h.pass('delivery-lead', both, 'agent-late').code, 0);
+  assert.equal(h.gate('delivery-lead', 'check 478').code, 0);
   // dropping the check, or the whole feature, in the same change does not drop what the base requires
   for (const sha of [branch('nocheck', () => { put('src/import.js', 'process.title = 3;\n'); register([['import', null], ['export', null]]); }),
     branch('nofeature', () => { put('src/import.js', 'process.title = 4;\n'); register([['export', null]]); })]) {

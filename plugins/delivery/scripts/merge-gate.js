@@ -69,7 +69,7 @@ function gate(root, pr, { head: named, gh, team, repo, planDrift, readFile, role
   if (v.ok) {
     const ver = versionStep(pr, view, head, { repo, root, readFile });
     if (ver) return { ...v, ok: false, why: ver.why, fix: ver.fix, head, warnings, view, rows };
-    const fc = featureStep(pr, view, head, v.review, { root, team, roleDir, repo });
+    const fc = featureStep(pr, view, head, v.review, rows, { root, team, roleDir });
     if (fc.refuse) return { ...v, ok: false, ...fc.refuse, head, warnings, view, rows };
     if (fc.warning) warnings.push({ kind: 'feature-unchecked', detail: fc.warning });
     const d = (planDrift || defaultPlanDrift)(root);
@@ -131,17 +131,19 @@ function impactStep(pr, view, head, rows, { root, team, roleDir, bd }) {
 // The features this change affects that declare a check must have it recorded passing on this head by
 // the review (lib/feature-checks.js). Where that cannot be told and checks are declared, it refuses:
 // missing evidence is never a pass. { refuse: { why, fix } } or { warning } or {}
-function featureStep(pr, view, head, review, { root, team, roleDir, repo }) {
+function featureStep(pr, view, head, review, rows, { root, team, roleDir }) {
   const ask = R.cmd('review.js', `request ${pr} --reviewer ${review.reviewer}`);
   let need;
   try { need = FC.required(require('./ready.js').productRepo({ root, team, roleDir }), String(view.baseRefName || 'main'), head); } catch (err) { need = { error: String(err.message).split('\n')[0], declared: true }; }
   if (need.none) return {};
   if (need.error) return { refuse: { why: `PR ${pr}: the checks of the features it affects could not be told: ${need.error}`, fix: `Make that commit and its base readable in the product checkout, then check again: ${R.cmd('merge-gate.js', `check ${pr}`)}` } };
-  const done = new Set(review.checked || []);
-  const missing = need.checks.filter((c) => !done.has(c.id)).map((c) => c.id);
+  // every passing independent review of this head counts: a later one that names none undoes nothing
+  const done = new Set([review, ...rows.filter((r) => r.type === 'review' && r.result === 'pass' && r.kind !== 'advisory' && G.shaMatch(r.head, head))].flatMap((r) => r.checked || []));
+  const ids = [...new Set(need.checks.map((c) => c.id))];
+  const missing = ids.filter((id) => !done.has(id));
   if (missing.length) {
-    return { refuse: { why: `PR ${pr} affects ${missing.join(', ')}, and review ${review.id} does not record ${missing.length === 1 ? 'its check' : 'their checks'} passing on ${R.short(head)}`,
-      fix: `The reviewer runs \`review-run.js test ${pr}\` and the pass is recorded with \`--checked ${need.checks.map((c) => c.id).join(',')}\`; a failing check is sent back. Ask again: ${ask}` } };
+    return { refuse: { why: `PR ${pr} affects ${missing.join(', ')}, and review ${review.id} does not record ${missing.length === 1 ? 'its check' : 'their checks'} passing on ${R.short(head)}${need.all ? ` (every check is required: ${need.all})` : ''}`,
+      fix: `The reviewer runs \`review-run.js test ${pr}\` and the pass is recorded with \`--checked ${ids.join(',')}\`; a failing check is sent back. Ask again: ${ask}` } };
   }
   return need.unchecked.length ? { warning: `PR ${pr} affects features with no check declared, so nothing tested them: ${need.unchecked.join(', ')}` } : {};
 }
