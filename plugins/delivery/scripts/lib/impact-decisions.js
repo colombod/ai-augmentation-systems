@@ -22,7 +22,7 @@ function share(reach) {
   if (uncounted.length && !counted) return { line: `Impact: share not known${left}`, findings: [] };
   const said = `${uncounted.length ? 'at least ' : ''}${reached.length}/${total} live features affected${reached.length ? `: ${reached.join(', ')}` : ''}${left}`;
   const large = reached.length / total >= LARGE;
-  return { line: `Impact: ${said}`, findings: large ? [{ level: 'warn', rule: 'R-35', code: 'impact-large', detail: `${said}. That is ${LARGE * 100}% or more: the owner decides whether to take on all that work or prune first` }] : [] };
+  return { line: `Impact: ${said}`, findings: large ? [{ level: 'warn', rule: 'R-35', code: 'impact-large', detail: `${said}. That is ${LARGE * 100}% or more: the owner decides, once, when the sprint is declared, whether to take on all that work or prune first` }] : [] };
 }
 
 // rows of the table under "## Impact decisions": | feature(s) | decision | relation | evidence |
@@ -67,6 +67,31 @@ function evidenceProblem(row, { root, storyText, ownerRecord }) {
   return `a guard needs a property id or a test path present or named by this story (${p} is neither)`;
 }
 
+// What a sprint asks the owner, once, at its declaration. stories: [{ name, reach }]; a story whose
+// share is unknown is never counted as small. { lines, decide: [names], unknown: [names] }
+function sprint(stories) {
+  const lines = ['Impact for this sprint, put to the owner once, at declaration:'];
+  const decide = []; const unknown = []; const all = new Set(); let total = 0;
+  for (const { name, reach } of stories) {
+    const { line, findings } = share(reach);
+    const live = (reach && !reach.error && reach.live) || {};
+    const known = live.total && !(live.uncounted || []).length;
+    lines.push(`  ${name}: ${line ? line.replace(/^Impact: /, '') : `share not known (${(reach && reach.error) || 'no reach'})`}`);
+    if (findings.length) decide.push(name);
+    if (!known) unknown.push(name); // large and partly counted is both: the total is then a lower bound
+    for (const id of live.reached || []) all.add(id);
+    total = Math.max(total, live.total || 0);
+  }
+  if (total) lines.push(`Sprint altogether: ${unknown.length ? 'at least ' : ''}${all.size}/${total} live features${all.size ? `: ${[...all].join(', ')}` : ''}`);
+  lines.push(decide.length ? `Decide now, take on all that work or prune first (${LARGE * 100}% or more): ${decide.join(', ')}` : `No story is known to reach ${LARGE * 100}% of live features`);
+  if (total && !decide.length && all.size / total >= LARGE) lines.push(`Together the sprint reaches ${LARGE * 100}% or more: put that to the owner too`);
+  if (unknown.length) lines.push(`Not fully known, so say so to the owner or fix the story's file table first: ${unknown.join(', ')}`);
+  // one last line says whether there is anything to ask, so no instruction has to work it out
+  const ask = Boolean(decide.length || unknown.length || (total && all.size / total >= LARGE));
+  lines.push(ask ? 'ASK THE OWNER before declaring the sprint, with the lines above.' : 'Nothing to ask the owner about impact.');
+  return { lines, decide, unknown, ask };
+}
+
 // What a pull request reaches that its stories never decided, as one warning line, or null. reach:
 // what its changed files reach at its head; texts: its stories. A widened impact is told, not refused.
 function widened({ pr, reach, texts }) {
@@ -79,7 +104,7 @@ function widened({ pr, reach, texts }) {
   const left = uncounted.length ? ` Not counted: ${uncounted.join(', ')}.` : '';
   if (!added.length) return left ? `impact of PR ${pr} only partly checked.${left}` : null;
   const share = total ? ` Live features affected: ${uncounted.length ? 'at least ' : ''}${live.length}/${total}; its stories list ${live.filter((id) => listed.has(id)).length} of those.` : '';
-  const large = total && live.length / total >= LARGE ? ` That is ${LARGE * 100}% or more: the owner decides before this merge.` : '';
+  const large = total && live.length / total >= LARGE ? ` That is ${LARGE * 100}% or more. Work goes on within what the sprint approved; hold it only for a regression that cannot be fixed.` : '';
   return `PR ${pr} reaches ${added.length} feature${added.length === 1 ? '' : 's'} its stories do not list: ${added.join(', ')}.${share}${large} Tell the owner, and decide each in the story.${left}`;
 }
 
@@ -115,4 +140,4 @@ function check({ text, reach, root, ownerRecord }) {
   return out;
 }
 
-module.exports = { parseTable, check, share, widened, DECISIONS, RELATIONS, LARGE };
+module.exports = { parseTable, check, share, sprint, widened, DECISIONS, RELATIONS, LARGE };

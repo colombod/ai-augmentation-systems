@@ -124,7 +124,7 @@ test('merge-gate check warns when the pull request reaches a feature its story d
   };
   assert.doesNotMatch(checkAt(branch('listed', edit('src/import.js'))), /do not list|impact of PR/);
   // the changed files are read from git, whatever gh lists
-  assert.match(checkAt(branch('wider', edit('src/import.js', 'src/export.js'))), /warning: PR 478 reaches 1 feature its stories do not list: export\. Live features affected: 2\/2; its stories list 1 of those\. That is 50% or more: the owner decides before this merge/);
+  assert.match(checkAt(branch('wider', edit('src/import.js', 'src/export.js'))), /warning: PR 478 reaches 1 feature its stories do not list: export\. Live features affected: 2\/2; its stories list 1 of those\. That is 50% or more\. Work goes on within what the sprint approved/);
   // removed and renamed files are mapped where they still exist
   for (const sha of [branch('removes', () => git('rm', '-q', 'src/export.js')), branch('renames', () => git('mv', 'src/export.js', 'src/other.js'))]) {
     assert.match(checkAt(sha), /do not list: export\. Live features affected: 1\/2; its stories list 0 of those\./);

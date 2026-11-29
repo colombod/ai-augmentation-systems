@@ -37,6 +37,11 @@ it serves. `/delivery:sprint-review` checks the result against exactly this.
 | Story / feature | Why excluded |
 | :-- | :-- |
 
+## Impact decided at declaration
+
+What `ready.js --sprint` printed, and, when its last line said to ask, the owner's answer verbatim
+with its record.
+
 ## Pre-flight (verified before hand-off)
 
 - [ ] Every story in scope is `ready`
