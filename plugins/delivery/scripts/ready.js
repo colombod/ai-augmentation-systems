@@ -92,6 +92,14 @@ function reachOf(root, paths, ref = 'HEAD') {
   }
 }
 
+// rows of "Files and modules" that name no single `path`: map.js storyPaths skips or half reads them
+function unreadRows(text) {
+  const sec = /^##\s+Files and modules\s*$([\s\S]*?)(?=^##\s|(?![\s\S]))/m.exec(text);
+  if (!sec) return 0;
+  const rows = sec[1].split('\n').filter((l) => /^\s*\|/.test(l) && !/^\s*\|[\s:|-]*$/.test(l)).slice(1); // after the header
+  return rows.filter((l) => { const cell = l.split('|')[1].trim(); return !/^`[^`]+`$/.test(cell) || !/^\|/.test(l); }).length;
+}
+
 function reachLines(r) {
   if (r.error) return `Reach: reach-not-computed (${r.error})`;
   const lines = [`Reach at ${r.sha.slice(0, 12)}: ${r.features.length ? r.features.map((f) => `${f.id} (${f.hops} hop${f.hops === 1 ? '' : 's'})`).join(', ') : 'no feature'} (map.js impact --story for the chains)`];
@@ -113,9 +121,15 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
     for (const file of a._) {
       let text;
       try { text = fs.readFileSync(path.resolve(cwd, file), 'utf8'); } catch (err) { return { code: 1, out: `ready.js: cannot read ${file}: a sprint is not declared on a story that cannot be read` }; }
-      stories.push({ name: path.basename(file), reach: storyReach(productRepo(who), text) });
+      const reach = storyReach(productRepo(who), text);
+      // a row of the file table nobody could read would make the story look smaller than it is
+      const unread = unreadRows(text);
+      if (unread && reach.live) reach.live.uncounted = [...reach.live.uncounted, `${unread} row(s) of its file table`];
+      stories.push({ name: path.relative(cwd, path.resolve(cwd, file)) || file, reach });
     }
     const r = ID.sprint(stories);
+    const at = stories.map((x) => x.reach.sha).find(Boolean);
+    if (at) r.lines.splice(1, 0, `Read at ${at.slice(0, 12)} of ${productRepo(who)}`);
     return { code: 0, out: a.flags.has('json') ? JSON.stringify(r) : r.lines.join('\n') };
   }
   if (a.story) {

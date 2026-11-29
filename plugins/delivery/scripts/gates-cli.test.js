@@ -191,6 +191,7 @@ test('a long warning still found stays open', () => {
   assert.deepEqual(W.resolve(root, { bead: ID, kinds: ['impact-large'], still: [detail], by: 'delivery-lead', instance: 'delivery-lead', reason: 'fixed' }), []);
 });
 
+const g2 = (cwd) => { for (const a of [['add', '-A'], ['commit', '-qm', 'x']]) execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { cwd, stdio: 'ignore' }); };
 test('ready.js --sprint prints each story\'s share for the one question at declaration', async () => {
   const story = `${STORY}\n## Files and modules\n\n| Path | What to do |\n| :-- | :-- |\n| \`src/a.js\` | modify |\n`;
   const root = makeProject({ story });
@@ -199,10 +200,31 @@ test('ready.js --sprint prints each story\'s share for the one question at decla
   const g = (...x) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...x], { cwd: root, stdio: 'ignore' });
   g('init', '-q'); g('add', '-A'); g('commit', '-qm', 'x');
   const file = path.join(root, '.delivery', 'stories', 'vault-0n9-3.md');
-  const r = await ready.main(['--sprint', file, file, '--project', root], { cwd: root, env });
+  const other = path.join(root, '.delivery', 'stories', 'other.md');
+  fs.writeFileSync(other, `${STORY}\n## Files and modules\n\n| Path | What to do |\n| :-- | :-- |\n| \`src/b.js\` | modify |\n| src/a.js | modify |\n`);
+  const r = await ready.main(['--sprint', file, other, '--project', root], { cwd: root, env });
   assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /Read at [0-9a-f]{12} of /);
   assert.match(r.out, /vault-0n9-3\.md: 1\/2 live features affected: a\n/);
-  assert.match(r.out, /Decide now, take on all that work or prune first \(50% or more\): vault-0n9-3\.md/);
+  assert.match(r.out, /other\.md: at least 1\/2 live features affected: b \(not counted: 1 row\(s\) of its file table\)/);
+  assert.match(r.out, /Sprint altogether: at least 2\/2/);
+  assert.match(r.out, /Decide now, take on all that work or prune first \(50% or more\): .*vault-0n9-3\.md, .*other\.md/);
+  assert.match(r.out, /\nASK THE OWNER/);
+  const json = JSON.parse((await ready.main(['--sprint', file, '--json', '--project', root], { cwd: root, env })).out);
+  assert.equal(json.ask, true);
+  assert.equal((await ready.main(['--sprint', file, '--story', other, '--project', root], { cwd: root, env })).code, 2);
+  assert.equal((await ready.main(['--sprint', file, '--record', '--project', root], { cwd: root, env })).code, 2);
+  // a team whose code is apart from the planning project: the product checkout is the one read
+  const roleDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sprint-role-'));
+  const product = path.join(roleDir, 'product');
+  fs.mkdirSync(path.join(product, 'src'), { recursive: true });
+  fs.mkdirSync(path.join(product, '.delivery'), { recursive: true });
+  fs.writeFileSync(path.join(product, 'src', 'a.js'), '');
+  fs.writeFileSync(path.join(product, '.delivery', 'features.json'), JSON.stringify({ features: [{ id: 'solo', name: 'solo', anchors: ['src/a.js'] }] }));
+  execFileSync('git', ['init', '-q'], { cwd: product });
+  g2(product);
+  const apart = await ready.main(['--sprint', file], { cwd: root, env, who: { ...whoFor(root, 'delivery-lead'), roleDir } });
+  assert.match(apart.out, /1\/1 live features affected: solo/);
   assert.equal((await ready.main(['--sprint', path.join(root, 'none.md'), '--project', root], { cwd: root, env })).code, 1);
   assert.equal((await ready.main(['--sprint', '--project', root], { cwd: root, env })).code, 2);
 });

@@ -77,7 +77,8 @@ function sprint(stories) {
     const live = (reach && !reach.error && reach.live) || {};
     const known = live.total && !(live.uncounted || []).length;
     lines.push(`  ${name}: ${line ? line.replace(/^Impact: /, '') : `share not known (${(reach && reach.error) || 'no reach'})`}`);
-    if (findings.length) decide.push(name); else if (!known) unknown.push(name);
+    if (findings.length) decide.push(name);
+    if (!known) unknown.push(name); // large and partly counted is both: the total is then a lower bound
     for (const id of live.reached || []) all.add(id);
     total = Math.max(total, live.total || 0);
   }
@@ -85,7 +86,10 @@ function sprint(stories) {
   lines.push(decide.length ? `Decide now, take on all that work or prune first (${LARGE * 100}% or more): ${decide.join(', ')}` : `No story is known to reach ${LARGE * 100}% of live features`);
   if (total && !decide.length && all.size / total >= LARGE) lines.push(`Together the sprint reaches ${LARGE * 100}% or more: put that to the owner too`);
   if (unknown.length) lines.push(`Not fully known, so say so to the owner or fix the story's file table first: ${unknown.join(', ')}`);
-  return { lines, decide, unknown };
+  // one last line says whether there is anything to ask, so no instruction has to work it out
+  const ask = Boolean(decide.length || unknown.length || (total && all.size / total >= LARGE));
+  lines.push(ask ? 'ASK THE OWNER before declaring the sprint, with the lines above.' : 'Nothing to ask the owner about impact.');
+  return { lines, decide, unknown, ask };
 }
 
 // What a pull request reaches that its stories never decided, as one warning line, or null. reach:

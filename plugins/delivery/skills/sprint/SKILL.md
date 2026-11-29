@@ -42,12 +42,12 @@ defect into the implementation run, where it is far more expensive:
 ## Ask the owner about impact, once
 
 Before the package is declared, run `node ${CLAUDE_PLUGIN_ROOT}/scripts/ready.js --sprint <each story file in scope>`.
-Put what it prints to the owner in one question: each story's share of live features, the sprint's
-altogether, and for every story at 50% or more, whether to take on all that work or prune first
-(`/delivery:catalogue` shows what could be pruned). Where a share is not known, say so. Record the
-answer verbatim (`/delivery:decision`) in the package under "Impact decided at declaration". The
-sprint is not declared until it is answered; if no share is 50% or more, say that in the package and
-ask nothing.
+Follow its last line. `Nothing to ask the owner about impact`: copy what it printed into the package
+and go on. `ASK THE OWNER`: put what it printed to the owner in one question: each story's share of
+live features, the sprint's altogether, whether to take on all that work or prune first for every story
+or sprint at 50% or more (`/delivery:catalogue` shows what could be pruned), and which shares are not
+known and why. Record the answer verbatim (`/delivery:decision`) in the package under "Impact decided
+at declaration". The sprint is not declared until it is answered.
 
 Once declared, the sprint runs without further impact questions: a change that widens is told to the
 owner and goes on within what was approved. Only a regression that cannot be fixed stops its story,

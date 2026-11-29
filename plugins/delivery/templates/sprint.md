@@ -39,8 +39,8 @@ it serves. `/delivery:sprint-review` checks the result against exactly this.
 
 ## Impact decided at declaration
 
-What `ready.js --sprint` printed, and the owner's answer verbatim with its record. With no story at
-50% or more of live features, say so; nothing was asked.
+What `ready.js --sprint` printed, and, when its last line said to ask, the owner's answer verbatim
+with its record.
 
 ## Pre-flight (verified before hand-off)
 

@@ -54,7 +54,13 @@ test('impact: a pull request that reaches more than its stories list is told, wi
 test('impact: a sprint asks once: large stories to decide, unknown ones said, and the sprint altogether', () => {
   const s = (name, reached, uncounted = []) => ({ name, reach: { features: [], live: { reached, total: 4, counted: 1, uncounted } } });
   const r = ID.sprint([s('big.md', ['a', 'b']), s('small.md', ['c']), s('part.md', ['a'], ['x.js']), { name: 'blank.md', reach: { error: 'the story names no files' } }]);
-  assert.deepEqual([r.decide, r.unknown], [['big.md'], ['part.md', 'blank.md']]);
+  assert.deepEqual([r.decide, r.unknown, r.ask], [['big.md'], ['part.md', 'blank.md'], true]);
+  const partly = ID.sprint([s('big.md', ['a', 'b'], ['x.js'])]);
+  assert.deepEqual([partly.decide, partly.unknown], [['big.md'], ['big.md']]);
+  assert.match(partly.lines.join('\n'), /Sprint altogether: at least 2\/4/);
+  assert.equal(ID.sprint([s('small.md', ['a'])]).ask, false);
+  assert.match(ID.sprint([s('small.md', ['a'])]).lines.at(-1), /^Nothing to ask the owner/);
+  assert.equal(ID.sprint([{ name: 'none.md', reach: { features: [], live: { reached: [], total: 0, uncounted: [] } } }]).ask, true, 'no declared feature: not known');
   const text = r.lines.join('\n');
   assert.match(text, /big\.md: 2\/4 live features affected: a, b/);
   assert.match(text, /blank\.md: share not known \(the story names no files\)/);
@@ -63,7 +69,8 @@ test('impact: a sprint asks once: large stories to decide, unknown ones said, an
   assert.doesNotMatch(text, /Together the sprint/);
   const apart = ID.sprint([s('one.md', ['a']), s('two.md', ['b'])]);
   assert.deepEqual(apart.decide, []);
-  assert.match(apart.lines.join('\n'), /No story is known to reach 50%.*\nTogether the sprint reaches 50% or more: put that to the owner too/);
+  assert.equal(apart.ask, true);
+  assert.match(apart.lines.join('\n'), /No story is known to reach 50%.*\nTogether the sprint reaches 50% or more: put that to the owner too\nASK THE OWNER/);
 });
 
 test('impact: every reached feature needs one decision with evidence', () => {
