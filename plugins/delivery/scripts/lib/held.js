@@ -1,0 +1,53 @@
+// scripts/lib/held.js — a regression that cannot be fixed is held until the owner approves shipping it,
+// very explicitly. The owner: "that needs a deepr discussion and then udnerstaind if worth proceed and
+// see how much that would imapct changes across teh product and why is no shippable, what is teh blocker,
+// and if the blocker can be worked iwth or aronf, this needs very explicit approavl". The story states
+// those facts in a "## Held regressions" table, and the owner's record, in their own quoted words, names
+// the feature and the pull request.
+//   | Feature | Blocker | Why not shippable | Impact across the product | With or around it | Approval |
+const FACTS = [['blocker', 'the blocker'], ['why', 'why it is not shippable'], ['impact', 'the impact across the product'], ['around', 'how it can be worked with or around']];
+const EMPTY = /^(?:|-+|\?+|none|n\/a|na|tbd|todo|unknown|pending)\.?$/i;
+
+function parseHeld(text) {
+  const m = /^##\s+Held regressions\s*$/im.exec(String(text || ''));
+  if (!m) return [];
+  const rows = [];
+  for (const line of String(text).slice(m.index + m[0].length).split(/^##\s/m)[0].split('\n')) {
+    if (!/^\s*\|/.test(line)) continue;
+    // a "|" inside a cell is written inside backticks
+    const [id = '', blocker = '', why = '', impact = '', around = '', approval = ''] = (line.trim().replace(/^\||\|$/g, '').match(/(?:`[^`]*`|[^|])+/g) || []).map((c) => c.trim());
+    if (!id || /^:?-+:?$/.test(id) || /^blocker$/i.test(blocker)) continue;
+    rows.push({ id: id.replace(/`/g, ''), blocker, why, impact, around, approval: approval.replace(/`/g, '') });
+  }
+  return rows;
+}
+
+const word = (s) => new RegExp(`(?<![\\w-])${s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`, 'i');
+
+// Where one feature's held regression stands: { state: 'none' | 'incomplete' | 'waiting' | 'approved',
+// row, lacks, why, record }
+function standing(id, rows, { pr, ownerRecord }) {
+  const mine = rows.filter((r) => r.id === id);
+  if (!mine.length) return { state: 'none' };
+  let best = null;
+  for (const row of mine) {
+    const lacks = FACTS.filter(([k]) => EMPTY.test(row[k])).map(([, said]) => said);
+    if (lacks.length) { best = best || { state: 'incomplete', row, lacks }; continue; }
+    const record = (/^(dec-[\w.-]+)$/.exec(row.approval) || [])[1];
+    if (!record) { best = { state: 'waiting', row, why: 'no approval is recorded' }; continue; }
+    const v = ownerRecord ? ownerRecord(record) : null;
+    if (!v || !v.ok) { best = { state: 'waiting', row, why: (v && v.why) || 'no verifier' }; continue; }
+    // their quoted words alone: not the agent's summary, and not another pull request's approval
+    const quote = String(v.quote || '');
+    if (!word(id).test(quote) || !new RegExp(`(?:#|\\bPR\\s*|\\bpull request\\s*)${pr}(?!\\d)`, 'i').test(quote)) {
+      best = { state: 'waiting', row, why: `${record} does not name ${id} and PR ${pr} in the owner's quoted words` };
+      continue;
+    }
+    return { state: 'approved', row, record };
+  }
+  return best;
+}
+
+const facts = (r) => `blocker: ${r.blocker}; not shippable because: ${r.why}; impact: ${r.impact}; with or around: ${r.around}`;
+
+module.exports = { parseHeld, standing, facts };

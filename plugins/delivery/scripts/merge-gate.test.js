@@ -226,6 +226,49 @@ test('a product that declares features and no check at all is held too, and so i
   assert.match(at('assets', { 'art/logo.png': 'x', 'notes.md': 'x' }), /passes at/);
 });
 
+test('merge-gate: a regression that cannot be fixed is held until the owner approves it, naming the feature and the pull request', () => {
+  const h = setup();
+  const { execFileSync } = require('child_process');
+  const product = path.join(h.roleDir('delivery-lead'), 'product');
+  const git = (...x) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...x], { cwd: product, encoding: 'utf8' }).trim();
+  const put = (f, body) => { fs.mkdirSync(path.dirname(path.join(product, f)), { recursive: true }); fs.writeFileSync(path.join(product, f), body); };
+  put('src/import.js', '');
+  put('.delivery/features.json', JSON.stringify({ features: [{ id: 'import', name: 'import', anchors: ['src/import.js'], check: 'false' }] }));
+  git('add', '-A'); git('commit', '-qm', 'x');
+  const base = git('branch', '--show-current');
+  git('checkout', '-q', '-b', 'breaks'); put('src/import.js', 'process.title = 1;\n'); git('commit', '-qam', 'breaks'); const sha = git('rev-parse', 'HEAD'); git('checkout', '-q', base);
+  h.setPr(478, (p) => { Object.assign(p, { headRefOid: sha, baseRefName: base, files: [{ path: 'src/import.js', additions: 1, deletions: 0 }], body: `Refs ${BEAD}\nDoc-impact: none (a test fixture)` }); });
+  h.review('delivery-lead', 'request 478 --reviewer builder-2');
+  h.pass('builder-2', sha);
+  const story = path.join(h.root, '.delivery', 'stories', 'vault-0n9-3.md');
+  const before = fs.readFileSync(story, 'utf8');
+  const hold = (row) => fs.writeFileSync(story, `${before}\n## Held regressions\n\n| Feature | Blocker | Why not shippable | Impact across the product | With or around it | Approval |\n| - | - | - | - | - | - |\n${row}\n`);
+  const check = () => h.gate('delivery-lead', 'check 478');
+  assert.match(check().out, /does not record its check passing.*held in the story's "## Held regressions" table/s);
+  hold('| import | the parser drops quotes | | | |');
+  assert.match(check().out, /refused: PR 478 is held on a regression the owner cannot yet judge: import lacks why it is not shippable, the impact across the product, how it can be worked with or around\./);
+  const row = (approval) => `| import | the parser drops quotes | quoted fields are lost | only the import screen | export to CSV first | ${approval} |`;
+  hold(row(''));
+  const waiting = check();
+  assert.equal(waiting.code, 1, waiting.out);
+  assert.match(waiting.out, /PR 478 is held: import cannot be fixed \(blocker: the parser drops quotes; not shippable because: quoted fields are lost; impact: only the import screen; with or around: export to CSV first\) and waits for the owner's very explicit approval: no approval is recorded/);
+  assert.match(h.merge('delivery-lead', `478 --match-head-commit ${sha}`).deny || '', /PR 478 is held/);
+  const gate = (said) => mergeGate.gate(h.root, '478', { gh: () => h.gh()[478], repo: 'example/example', team: loadManifest(h.root).team, roleDir: h.roleDir('delivery-lead'), planDrift: () => [], bd: { show: () => ({ metadata: { story_file: 'vault-0n9-3.md' } }) }, verifyRecord: require('./testing/gate-fixture.js').ownerSaid('dec-chief-of-staff-60', said) });
+  hold(row('dec-chief-of-staff-99'));
+  assert.match(gate('ship the import regression in PR 478').why, /dec-chief-of-staff-99 does not verify/);
+  hold(row('dec-chief-of-staff-60'));
+  for (const said of ['ship it', 'ship the import regression', 'merge PR 478', 'ship the import regression in PR 4780', 'ship the importer regression in #478']) {
+    const g = gate(said);
+    assert.equal(g.ok, false, said);
+    assert.match(g.why, /does not name import and PR 478 in the owner's quoted words/);
+  }
+  for (const said of ['ship the import regression in PR 478', 'import: approved to merge #478 knowing quotes are lost']) {
+    const g = gate(said);
+    assert.equal(g.ok, true, `${said}: ${g.why}`);
+    assert.match(g.warnings.map((w) => w.detail).join(), /ships a known regression the owner approved: import \(dec-chief-of-staff-60; blocker: the parser drops quotes/);
+  }
+});
+
 test('merge-gate check says the impact was not checked when no story file is recorded', () => {
   const h = setup();
   fs.rmSync(path.join(h.root, '.delivery', 'stories', 'vault-0n9-3.md'));
