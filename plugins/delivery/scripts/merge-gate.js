@@ -16,6 +16,7 @@ const fs = require('fs');
 const path = require('path');
 const ID = require('./lib/impact-decisions.js');
 const FC = require('./lib/feature-checks.js');
+const HELD = require('./lib/held.js');
 const R = require('./lib/reviews.js');
 const G = require('./lib/gates.js');
 const DI = require('./lib/doc-impact.js');
@@ -132,15 +133,40 @@ function featureStep(pr, view, head, review, rows, { root, team, roleDir, bd, ve
   const done = new Set([review, ...rows.filter((r) => r.type === 'review' && r.result === 'pass' && r.kind !== 'advisory' && G.shaMatch(r.head, head))].flatMap((r) => r.checked || []));
   const ids = [...new Set(need.checks.map((c) => c.id))];
   const missing = ids.filter((id) => !done.has(id));
+  const ownerRecord = (rid) => require('./lib/gate-context.js').ownerRecord(root, rid, verifyRecord);
+  const shipped = []; // known regressions the owner approved
   if (missing.length) {
-    return { refuse: { why: `PR ${pr} affects ${missing.join(', ')}, and review ${review.id} does not record ${missing.length === 1 ? 'its check' : 'their checks'} passing on ${R.short(head)}${need.all ? ` (every check is required: ${need.all})` : ''}`,
-      fix: `The reviewer runs \`review-run.js test ${pr}\` and the pass is recorded with \`--checked ${ids.join(',')}\`; a failing check is sent back. Ask again: ${ask}` } };
+    // a check that does not pass either gets fixed, or is held for the owner (lib/held.js)
+    const rows_ = storiesOn(rows, root, bd).texts.flatMap((t) => HELD.parseHeld(t));
+    // the verified record, with the owner's own messages it rests on
+    const ownerWords = (rid) => {
+      let raw = null;
+      const verdict = require('./lib/gate-context.js').ownerRecord(root, rid, (r, i) => { raw = (verifyRecord || require('./lib/operator-records.js').verifyRecord)(r, i); return raw; });
+      return { ...verdict, inputs: verdict.ok ? (raw.chain || []).filter((h) => h && h.kind === 'input' && h.source === 'human').map((h) => String(h.text || '')) : [] };
+    };
+    const at = missing.map((id) => ({ id, ...HELD.standing(id, rows_, { pr, ownerRecord: ownerWords }) }));
+    const open = at.filter((x) => x.state === 'none').map((x) => x.id);
+    if (open.length) {
+      return { refuse: { why: `PR ${pr} affects ${open.join(', ')}, and review ${review.id} does not record ${open.length === 1 ? 'its check' : 'their checks'} passing on ${R.short(head)}${need.all ? ` (every check is required: ${need.all})` : ''}`,
+        fix: `The reviewer runs \`review-run.js test ${pr}\` and the pass is recorded with \`--checked ${ids.join(',')}\`; a failing check is sent back. One that cannot be fixed is held in the story's "## Held regressions" table until the owner approves it. Ask again: ${ask}` } };
+    }
+    const short_ = at.filter((x) => x.state === 'incomplete');
+    if (short_.length) {
+      return { refuse: { why: `PR ${pr} is held on a regression the owner cannot yet judge: ${short_.map((x) => `${x.id} lacks ${x.lacks.join(', ')}`).join('; ')}`,
+        fix: `Its owner completes the "## Held regressions" row in the story. Send it back: ${R.cmd('review.js', `send-back ${pr} --reason changes --note 'complete the held regression'`)}` } };
+    }
+    const waiting = at.filter((x) => x.state === 'waiting');
+    if (waiting.length) {
+      return { refuse: { why: `PR ${pr} is held: ${waiting.map((x) => `${x.id} cannot be fixed (${HELD.facts(x.row)}) and waits for the owner's very explicit approval: ${x.why}`).join('; ')}`,
+        fix: `Mark the story blocked and have the Chief of Staff put these facts to the owner, to discuss whether to proceed. It merges only when the owner sends, as a message of its own, ${waiting.map((x) => `"${HELD.sentence(x.id, pr)}"`).join(' and ')}, and that record is in the row's Approval cell. Otherwise it is not shipped.` } };
+    }
+    shipped.push(...at.map((x) => `${x.id} (${x.record}; ${HELD.facts(x.row)})`));
   }
+  const known = shipped.length ? `PR ${pr} ships a known regression the owner approved: ${shipped.join('; ')}` : '';
   const unplaced = need.unplaced || [];
-  if (!need.unchecked.length && !unplaced.length) return {};
+  if (!need.unchecked.length && !unplaced.length) return known ? { warning: known } : {};
   // before merge is the acceptance: an affected feature still without a check is fenced in this pull
   // request, or the owner's record, cited by its story, waives it
-  const ownerRecord = (rid) => require('./lib/gate-context.js').ownerRecord(root, rid, verifyRecord);
   const { waived } = ID.fences({ texts: storiesOn(rows, root, bd).texts, unfenced: [...need.unchecked, ...unplaced], ownerRecord });
   const open = need.unchecked.filter((id) => !waived.includes(id));
   const loose = unplaced.filter((p) => !waived.includes(p));
@@ -152,7 +178,7 @@ function featureStep(pr, view, head, review, rows, { root, team, roleDir, bd, ve
     return { refuse: { why: `PR ${pr} affects features with no check: ${open.join(', ')}. Nothing would test them`,
       fix: `Its owner adds a narrow "check" for each to .delivery/features.json, covering what this change can affect, or the story's "## Fences" table cites the owner's record that waives it. Send it back: ${R.cmd('review.js', `send-back ${pr} --reason changes --note 'fence ${open.join(', ')}'`)}` } };
   }
-  return { warning: `PR ${pr} affects features the owner's record waives from a check, so nothing tested them: ${waived.join(', ')}` };
+  return { warning: [`PR ${pr} affects features the owner's record waives from a check, so nothing tested them: ${waived.join(', ')}`, known].filter(Boolean).join('. ') };
 }
 
 // the story files of the beads the review request names: { texts, notes }
