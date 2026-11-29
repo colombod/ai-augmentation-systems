@@ -25,7 +25,7 @@ test('impact: the share of live features is said, and 50% or more is a warning f
   assert.deepEqual(of(1, 3).findings, []);
   assert.equal(of(0, 2).line, 'Impact: 0/2 live features affected');
   for (const [n, total] of [[1, 2], [2, 3], [3, 3]]) assert.deepEqual(of(n, total).findings.map((f) => `${f.level}:${f.code}`), ['warn:impact-large'], `${n}/${total}`);
-  assert.match(of(1, 2).findings[0].detail, /1\/2 live features affected: a\. That is 50% or more: the owner decides/);
+  assert.match(of(1, 2).findings[0].detail, /1\/2 live features affected: a\. That is 50% or more: the owner decides, once, when the sprint is declared/);
   assert.match(of(0, 0).line, /no live feature found/);
   const partly = (counted) => ID.share({ live: { reached: counted ? ['a'] : [], total: 3, counted, uncounted: ['x/new.js'] } });
   assert.equal(partly(1).line, 'Impact: at least 1/3 live features affected: a (not counted: x/new.js)');
@@ -42,13 +42,28 @@ test('impact: a pull request that reaches more than its stories list is told, wi
   const one = ID.widened({ pr: 7, reach: r(['a', 'x:y'], ['a']), texts: [story] });
   assert.match(one, /^PR 7 reaches 1 feature its stories do not list: x:y\. Live features affected: 1\/4; its stories list 1 of those\./);
   assert.doesNotMatch(one, /50%/);
-  assert.match(ID.widened({ pr: 7, reach: r(['a', 'b'], ['a', 'b']), texts: [story] }), /2\/4; its stories list 1 of those\. That is 50% or more: the owner decides before this merge/);
+  assert.match(ID.widened({ pr: 7, reach: r(['a', 'b'], ['a', 'b']), texts: [story] }), /2\/4; its stories list 1 of those\. That is 50% or more\. Work goes on within what the sprint approved; hold it only for a regression that cannot be fixed/);
   // a live feature that only claims a new file is told too
   assert.match(ID.widened({ pr: 7, reach: r(['a'], ['a', 'c']), texts: [story] }), /do not list: c\./);
   // any story on the pull request can list a feature
   assert.equal(ID.widened({ pr: 7, reach: r(['a', 'b'], ['a', 'b']), texts: [story, table('| b | accept | none | x.js:1 |')] }), null);
   assert.match(ID.widened({ pr: 7, reach: r(['a'], ['a'], { uncounted: ['gone.js'] }), texts: [story] }), /only partly checked\. Not counted: gone\.js/);
   assert.match(ID.widened({ pr: 7, reach: { error: 'no map' }, texts: [story] }), /not checked: no map/);
+});
+
+test('impact: a sprint asks once: large stories to decide, unknown ones said, and the sprint altogether', () => {
+  const s = (name, reached, uncounted = []) => ({ name, reach: { features: [], live: { reached, total: 4, counted: 1, uncounted } } });
+  const r = ID.sprint([s('big.md', ['a', 'b']), s('small.md', ['c']), s('part.md', ['a'], ['x.js']), { name: 'blank.md', reach: { error: 'the story names no files' } }]);
+  assert.deepEqual([r.decide, r.unknown], [['big.md'], ['part.md', 'blank.md']]);
+  const text = r.lines.join('\n');
+  assert.match(text, /big\.md: 2\/4 live features affected: a, b/);
+  assert.match(text, /blank\.md: share not known \(the story names no files\)/);
+  assert.match(text, /Sprint altogether: at least 3\/4 live features: a, b, c/);
+  assert.match(text, /Decide now, take on all that work or prune first \(50% or more\): big\.md/);
+  assert.doesNotMatch(text, /Together the sprint/);
+  const apart = ID.sprint([s('one.md', ['a']), s('two.md', ['b'])]);
+  assert.deepEqual(apart.decide, []);
+  assert.match(apart.lines.join('\n'), /No story is known to reach 50%.*\nTogether the sprint reaches 50% or more: put that to the owner too/);
 });
 
 test('impact: every reached feature needs one decision with evidence', () => {

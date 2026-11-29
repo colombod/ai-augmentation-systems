@@ -2,6 +2,7 @@
 // scripts/ready.js — the ready gate (R-10, R-19, R-35) on one story.
 //   ready.js <bead> [--record [--owner-record dec-...]] [--json] [--project <root>]
 //   ready.js --story <story file> [--initiative <slug>] [--json] [--project <root>]
+//   ready.js --sprint <story file>... [--project <root>]   the impact a sprint declaration puts to the owner
 // Missing sections (but for Impact decisions, R-35) and mechanism-worded criteria are warnings, a divergence (D1, D2, D4) is a block:
 // criteria resting on an external-host assumption still assumed, or on a spike result its decision
 // owner has not acknowledged, or on a refuted assumption (the register, lib/assumptions.js).
@@ -23,13 +24,13 @@ const ID = require('./lib/impact-decisions.js');
 // the warnings a ready check raises; --record resolves the ones it no longer finds
 const READY_KINDS = ['owners-ask', 'surface-missing', 'surface-unnamed', 'placeholder', 'no-criteria', 'mechanism', 'probe', 'reality-check-required', 'measurement-plan', 'shippable-unit', 'shippable-judge', 'not-ready', 'child-scope', 'assumption-unobserved', 'spike-unacked', 'assumption-refuted', 'assumption-unverified', 'impact-undecided', 'impact-large'];
 
-const USAGE = 'usage: ready.js <bead> [--record [--owner-record dec-...]] [--json] | ready.js --story <file> [--initiative <slug>]';
+const USAGE = 'usage: ready.js <bead> [--record [--owner-record dec-...]] [--json] | ready.js --story <file> [--initiative <slug>] | ready.js --sprint <file>...';
 
 function parse(argv) {
   const out = { _: [], flags: new Set() };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--record' || a === '--json') out.flags.add(a.slice(2));
+    if (a === '--record' || a === '--json' || a === '--sprint') out.flags.add(a.slice(2));
     else if (['--owner-record', '--story', '--initiative', '--project'].includes(a)) { if (argv[i + 1] === undefined) throw new Error(`${a} needs a value`); out[a.slice(2).replace('-', '_')] = argv[++i]; }
     else if (a.startsWith('--')) throw new Error(`unknown option ${a}`);
     else out._.push(a);
@@ -106,6 +107,17 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
   const who = given || whoAmI({ cwd, env, project: a.project });
   if (!who.root) return { code: 2, out: 'ready.js: no project found; pass --project <root>' };
   const deps = { ask };
+  if (a.flags.has('sprint')) {
+    if (!a._.length || a.story || a.flags.has('record')) return { code: 2, out: USAGE };
+    const stories = [];
+    for (const file of a._) {
+      let text;
+      try { text = fs.readFileSync(path.resolve(cwd, file), 'utf8'); } catch (err) { return { code: 1, out: `ready.js: cannot read ${file}: a sprint is not declared on a story that cannot be read` }; }
+      stories.push({ name: path.basename(file), reach: storyReach(productRepo(who), text) });
+    }
+    const r = ID.sprint(stories);
+    return { code: 0, out: a.flags.has('json') ? JSON.stringify(r) : r.lines.join('\n') };
+  }
   if (a.story) {
     const story = G.parseStory(fs.readFileSync(path.resolve(cwd, a.story), 'utf8'));
     const s = a.initiative ? loadSurface(who.root, a.initiative) : { surfaces: [], missing: true, problems: [] };
