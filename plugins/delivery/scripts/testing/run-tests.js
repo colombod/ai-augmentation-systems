@@ -43,14 +43,25 @@ function testFiles(root) {
 // network. It is a word on this runner's own command line, before the --: no environment variable and no
 // product setting can turn it on, and a command after the -- that holds it is only that command's word.
 const KEEP_NETWORK = '--keep-network-for-review';
+// Another product's code, run for a review: it may write only to its own checkout and temporary space.
+// The rest of the host is read-only, the home directory and /run (agents' sockets, credentials) are
+// empty, and the checkout's .git is read-only, so nothing a head's tests do reaches a later git call.
+// --read-path adds a directory the product's toolchain needs, read-only. Asking for less access is not
+// guarded: any caller may.
+const ISOLATE = '--isolate-review=';
+const READ_PATH = '--read-path=';
 function splitArgs(argv) {
   const rest = [];
+  let isolate = null;
+  const read = [];
   let clock = null;
   let command = null;
   let keepNetwork = false;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--') { command = argv.slice(i + 1); break; }
     if (argv[i] === KEEP_NETWORK) keepNetwork = true;
+    else if (argv[i].startsWith(ISOLATE)) isolate = argv[i].slice(ISOLATE.length);
+    else if (argv[i].startsWith(READ_PATH)) read.push(argv[i].slice(READ_PATH.length));
     else if (argv[i] === '--clock') clock = argv[++i];
     else if (argv[i].startsWith('--clock=')) clock = argv[i].slice('--clock='.length);
     else rest.push(argv[i]);
@@ -59,7 +70,9 @@ function splitArgs(argv) {
   if (command !== null && !command.length) throw new Error('-- needs the command to run after it');
   if (command !== null && rest.length) throw new Error(`only --clock goes before -- <command>; ${rest.join(' ')} is for node --test`);
   if (keepNetwork && command === null) throw new Error(`${KEEP_NETWORK} goes with -- <command>`);
-  const kept = keepNetwork ? { keepNetwork: true } : {};
+  if (isolate !== null && (command === null || !path.isAbsolute(isolate))) throw new Error(`${ISOLATE}<absolute checkout> goes with -- <command>`);
+  if (read.length && isolate === null) throw new Error(`${READ_PATH} goes with ${ISOLATE}`);
+  const kept = { ...(keepNetwork ? { keepNetwork: true } : {}), ...(isolate !== null ? { isolate: { checkout: isolate, read } } : {}) };
   return command === null ? { clock, rest } : { clock, rest, command, ...kept };
 }
 
@@ -213,10 +226,27 @@ function bwrapPath(env) {
 // `keep` are host directories under /tmp bound back over the fresh tmpfs (after it, so they show
 // through): the run's own checkout and this runner, when they live there (Copilot on #117). With
 // `tokenFromStdin`, bubblewrap writes what it reads on stdin to /tmp/.delivery-seal in the fresh tmpfs.
-function sealArgs(bwrap, cap, argv, keep = [], tokenFromStdin = false, { keepNetwork = false } = {}) {
+function sealArgs(bwrap, cap, argv, keep = [], tokenFromStdin = false, { keepNetwork = false, isolate = null } = {}) {
   const binds = keep.flatMap((p) => ['--bind', p, p]);
   const token = tokenFromStdin ? ['--file', '0', `/tmp/${SEAL_FILE}`] : [];
-  return [bwrap, ['--dev-bind', '/', '/', '--size', String(cap.bytes), '--tmpfs', '/tmp', ...binds, ...token, '--proc', '/proc', '--die-with-parent', '--unshare-pid', ...(keepNetwork ? [] : ['--unshare-net']), '--', ...argv]];
+  const mounts = isolate ? isolatedMounts(cap, isolate) : ['--dev-bind', '/', '/', '--size', String(cap.bytes), '--tmpfs', '/tmp', ...binds];
+  return [bwrap, [...mounts, ...token, '--proc', '/proc', '--die-with-parent', '--unshare-pid', ...(keepNetwork ? [] : ['--unshare-net']), '--', ...argv]];
+}
+// the order matters: the empty directories first, then what shows through them, the checkout last
+function isolatedMounts(cap, { checkout, read = [], home = require('os').homedir(), node = process.execPath, plugin = path.join(__dirname, '..', '..'), exists = fs.existsSync, resolv = '/etc/resolv.conf' }) {
+  const real = (p) => { try { return fs.realpathSync(p); } catch (e) { return p; } };
+  // a node installed under the home directory is shown: its install directory, never the home itself
+  const bin = path.dirname(real(node));
+  const nodeDir = path.basename(bin) === 'bin' && ![home, path.join(home, '.local'), '/'].includes(path.dirname(bin)) ? path.dirname(bin) : bin;
+  const dns = real(resolv).startsWith('/run/') ? [path.dirname(real(resolv))] : [];
+  const shown = [...new Set([...dns, nodeDir, real(plugin), ...read.map(real)])].filter((p) => exists(p));
+  const wanted = read.map(real).find((p) => p === '/' || p === '/run' || p === home || home.startsWith(`${p}/`));
+  if (wanted) throw new Error(`${READ_PATH}${wanted} would show the home directory or the whole host`);
+  if (!home || home === '/') throw new Error('the home directory is not known, so it cannot be hidden');
+  const co = real(checkout);
+  const git = path.join(co, '.git');
+  return ['--ro-bind', '/', '/', '--dev', '/dev', '--tmpfs', home, '--tmpfs', '/run', '--size', String(cap.bytes), '--tmpfs', '/tmp',
+    ...shown.flatMap((p) => ['--ro-bind', p, p]), '--bind', co, co, ...(exists(git) ? ['--ro-bind', git, git] : []), '--chdir', co];
 }
 // the directories a sealed run needs that the private /tmp would hide: the directory it runs in and
 // the plugin it runs from, each when it lies under /tmp (never /tmp itself, which is the seal)
@@ -263,6 +293,7 @@ module.exports.KEEP_NETWORK = KEEP_NETWORK;
 module.exports.parentScript = parentScript;
 module.exports.keepNetworkProblem = keepNetworkProblem;
 module.exports.keepPaths = keepPaths;
+module.exports.isolatedMounts = isolatedMounts;
 module.exports.caps = caps;
 module.exports.bwrapPath = bwrapPath;
 module.exports.inodesUsed = inodesUsed;
@@ -300,7 +331,7 @@ if (require.main === module) {
   // repositories in them each run, which filled a 39 GB disk over a day of runs. The suite gets a
   // temporary directory of its own, removed when it ends.
   const os = require('os');
-  const { clock, rest, command, keepNetwork } = splitArgs(process.argv.slice(2));
+  const { clock, rest, command, keepNetwork, isolate } = splitArgs(process.argv.slice(2));
   const cap = caps(process.env);
   const files = command ? [] : process.env.DELIVERY_TEST_FILES ? process.env.DELIVERY_TEST_FILES.split(path.delimiter) : testFiles(root);
   // already inside a seal (the suite's own tests run this runner): no nested sandbox, which the host
@@ -321,6 +352,8 @@ if (require.main === module) {
     const p = sealProblem({ sealActive });
     if (p) refuse(`DELIVERY_SEAL_ACTIVE is set, but this run is not in a seal (${p}); unset it, or run inside a sealed run`);
     inSeal = true;
+    // a nested run cannot narrow the seal it is already in
+    if (isolate) process.stderr.write('run-tests: this run is already inside a seal, so it is NOT further isolated\n');
   }
   if (!sealed && !inSeal) {
     const optedOut = process.env.DELIVERY_TEST_UNSEALED === '1';
@@ -337,16 +370,20 @@ if (require.main === module) {
         process.stderr.write('run-tests: the network is KEPT for this run: review-run.js asked for it, for a product test command that is not this plugin\'s runner\n');
       }
       // the sealed child is not review-run's child: the word stays out of its command line
-      const own = process.argv.slice(2);
+      // nor are the isolation words: the sealed child is already inside what they ask for
+      const own = process.argv.slice(2).filter((a, i, all) => { const dash = all.indexOf('--'); return (dash >= 0 && i > dash) || !(a.startsWith(ISOLATE) || a.startsWith(READ_PATH)); });
       const at = own.indexOf(KEEP_NETWORK);
       if (keepNetwork) own.splice(at, 1);
-      const [cmd, args] = sealArgs(bwrap, cap, [process.execPath, __filename, ...own], keepPaths([process.cwd(), root]), true, { keepNetwork: Boolean(keepNetwork) });
+      let sealedAs;
+      try { sealedAs = sealArgs(bwrap, cap, [process.execPath, __filename, ...own], keepPaths([process.cwd(), root]), true, { keepNetwork: Boolean(keepNetwork), isolate }); } catch (e) { refuse(e.message); }
+      const [cmd, args] = sealedAs;
       const childEnv = { ...process.env, DELIVERY_SEALED_RUN: `host-tmp:${host ? host.id : 'none'}:${nonce}`, DELIVERY_SEAL_HOST_NET: netNamespace() || '' };
       delete childEnv.DELIVERY_SEAL_ACTIVE;
       const r = spawnSync(cmd, args, { env: childEnv, input: nonce, stdio: ['pipe', 'inherit', 'inherit'] });
       if (r.error) { process.stderr.write(`run-tests: could not start the sealed run (${r.error.message})\n`); process.exit(1); }
       process.exit(r.status !== null ? r.status : 1);
     }
+    if (isolate) refuse('another product\'s code runs for a review only isolated, and that needs bubblewrap');
     const why = optedOut ? 'DELIVERY_TEST_UNSEALED is set' : 'bubblewrap (bwrap) is not installed';
     const p = ownerOptOut(process.env.DELIVERY_TEST_UNSEALED_RECORD);
     if (p) refuse(`${why}, so this run would not be sealed, and a run that is not sealed can leave files in the host's /tmp; ${p}. ${optedOut ? 'Unset DELIVERY_TEST_UNSEALED' : 'Install bubblewrap'}`);

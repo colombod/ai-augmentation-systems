@@ -677,3 +677,25 @@ test('the suite runs only in a private network: the namespace on record decides,
     assert.equal(asked, 0, 'no request is started');
   } finally { cp.spawnSync = real; }
 });
+
+test('isolated review seal: the host read-only, home and /run empty, only the checkout writable and never its .git', () => {
+  const fs = require('fs');
+  const os = require('os');
+  const R = require('./run-tests.js');
+  const co = fs.mkdtempSync(path.join(os.tmpdir(), 'iso-'));
+  fs.mkdirSync(path.join(co, '.git'));
+  const real = fs.realpathSync(co);
+  const m = R.isolatedMounts({ bytes: 1024 }, { checkout: co, home: '/base/u', node: '/base/u/.nvm/v22/bin/node', plugin: co, read: [], exists: () => true, resolv: '/nowhere' });
+  const line = m.join(' ');
+  assert.match(line, /^--ro-bind \/ \/ --dev \/dev --tmpfs \/base\/u --tmpfs \/run --size 1024 --tmpfs \/tmp /);
+  assert.match(line, /--ro-bind \/base\/u\/\.nvm\/v22 \/base\/u\/\.nvm\/v22 /, 'a node under home is shown, not the home');
+  assert.ok(line.endsWith(`--bind ${real} ${real} --ro-bind ${real}/.git ${real}/.git --chdir ${real}`), line);
+  assert.doesNotMatch(line, /--dev-bind/);
+  for (const bad of ['/', '/base', '/base/u', '/run']) assert.throws(() => R.isolatedMounts({ bytes: 1 }, { checkout: co, home: '/base/u', read: [bad], exists: () => true }), /would show the home directory or the whole host/, bad);
+  const args = R.sealArgs('/usr/bin/bwrap', { bytes: 1024, inodes: 10 }, ['node', 'x.js'], [], false, { isolate: { checkout: co } })[1];
+  assert.deepEqual(args.slice(0, 3), ['--ro-bind', '/', '/']);
+  assert.deepEqual(R.splitArgs(['--isolate-review=/c', '--read-path=/opt/x', '--', 'make']).isolate, { checkout: '/c', read: ['/opt/x'] });
+  assert.equal(R.splitArgs(['--', '--isolate-review=/c']).isolate, undefined, 'after -- it is the command\'s word');
+  assert.throws(() => R.splitArgs(['--isolate-review=/c']), /goes with -- <command>/);
+  assert.throws(() => R.splitArgs(['--read-path=/x', '--', 'make']), /goes with/);
+});
