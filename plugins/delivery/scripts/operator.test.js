@@ -154,7 +154,9 @@ test('decision-record: a session id that is not a plain one finds no file, and t
   const T = require('./lib/transcript.js');
   const config = mk('opcli-config-');
   const at = (d, name, when) => { const f = path.join(config, 'projects', d, `${name}.jsonl`); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, ''); fs.utimesSync(f, when, when); return f; };
-  at('a', SID, 1000); const newer = at('b', SID, 2000);
+  // times near now: under the suite's shifted clock a time near the epoch would be before it
+  const now = Math.floor(Date.now() / 1000);
+  at('a', SID, now - 2000); const newer = at('b', SID, now - 1000);
   fs.writeFileSync(path.join(config, 'secret.jsonl'), '');
   const env = (id) => ({ CLAUDE_CONFIG_DIR: config, CLAUDE_CODE_SESSION_ID: id });
   assert.strictEqual(T.ownTranscript(env(SID)), newer);
