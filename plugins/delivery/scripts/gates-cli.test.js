@@ -32,7 +32,7 @@ const setup = ({ story, over, dm = 'delivery-lead' } = {}) => {
 };
 
 test('ready.js: what a customer sees is asked only of a story with a customer surface, named or declared', async () => {
-  const bare = STORY.replace(/^surface:.*\n/m, '').replace(/## Measurement plan[\s\S]*$/, '').replace(/^(\d+\. ).*$/m, '$1The export script writes the file.');
+  const bare = STORY.replace(/^surface:.*\n/m, '').replace(/## Measurement plan[\s\S]*$/, '').replace(/^(\d+\. ).*$/m, '$1The export script writes the file.').replace(/^\s*(?:[-*]\s*)?Probe:.*\n/gm, '');
   const { root, bd } = setup({ story: bare });
   const dm = whoFor(root, 'delivery-lead');
   const file = path.join(root, '.delivery', 'stories', 'vault-0n9-3.md');
@@ -41,7 +41,7 @@ test('ready.js: what a customer sees is asked only of a story with a customer su
   const customer = /warn \S+ (surface-missing|mechanism|probe|measurement-plan|shippable-unit)/g;
   const said = async (argv) => [...new Set([...(await ready.main(argv, { cwd: root, env, bd, now: NOW, who: dm })).out.matchAll(customer)].map((m) => m[1]))].sort();
   const declared = await said([ID]);
-  assert.ok(['mechanism', 'measurement-plan', 'shippable-unit'].every((k) => declared.includes(k)), `declared: ${declared}`);
+  assert.ok(['mechanism', 'probe', 'measurement-plan', 'shippable-unit'].every((k) => declared.includes(k)), `declared: ${declared}`);
   assert.ok((await said(['--story', file, '--initiative', initiative])).includes('measurement-plan'));
   // a broken declaration is still reported
   const valid = fs.readFileSync(surface, 'utf8');

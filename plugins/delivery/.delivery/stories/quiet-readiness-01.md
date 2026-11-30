@@ -21,7 +21,7 @@ customer surface it has none of. The owner answered "Take it" to removing them t
 
 ## Acceptance criteria
 
-1. A story and work item that name no surface, in an initiative with no `surface.json`, is not warned about a missing
+1. A story and work item that name no surface, in an initiative with no `surface.json`, is not warned by `ready.js` about a missing
    surface, mechanism wording, probe lines, a measurement plan or a shippable unit.
 2. A story that names a surface, or whose initiative has a `surface.json`, valid or not, is warned as
    before, and every other readiness finding is unchanged.
