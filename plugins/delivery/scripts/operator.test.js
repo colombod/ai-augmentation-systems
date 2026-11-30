@@ -82,6 +82,87 @@ function cosFixture() {
 }
 const ID1 = 'dec-chief-of-staff-000001';
 
+// no hook is registered: the session's own transcript is found by the id Claude Code gives its commands
+function liveSession(sid, records, { stale } = {}) {
+  const root = project();
+  const cos = roleDir(root, 'chief-of-staff', 'chief-of-staff', 'pc', 'sess-old', stale || []);
+  if (!stale) { fs.rmSync(path.join(cos.dir, '.delivery-transcript')); fs.rmSync(path.join(cos.dir, '.delivery-session')); }
+  const config = mk('opcli-config-');
+  const dir = path.join(config, 'projects', '-some-directory');
+  fs.mkdirSync(dir, { recursive: true });
+  if (records) fs.writeFileSync(path.join(dir, `${sid}.jsonl`), records.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  return { root, cos, env: { CLAUDE_CODE_SESSION_ID: sid, CLAUDE_CONFIG_DIR: config } };
+}
+const SID = '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0';
+
+test('decision-record: with no hook, pending reads the owner\'s words from the session\'s own transcript and a record cites them', () => {
+  const said = 'I approve shipping the import regression in PR 478';
+  const { cos, env } = liveSession(SID, [human(said, 1, SID), peer(2, SID)]);
+  const p = run(cos, ['pending'], { env });
+  assert.strictEqual(p.status, 0, p.err + p.out);
+  assert.match(p.out, /in-pc-000001.*I approve shipping the import regression/s);
+  assert.doesNotMatch(p.out, /use mysql|not read/);
+  const r = run(cos, ['record', '--cite', 'in-pc-000001', '--quote', said, '--statement', 'The import regression ships'], { env });
+  assert.strictEqual(r.status, 0, r.err + r.out);
+  const rec = JSON.parse(fs.readFileSync(path.join(cos.root, '.delivery/operator/records/chief-of-staff.ndjson'), 'utf8').split('\n')[0]);
+  assert.strictEqual(rec.by.session_id, SID);
+  assert.strictEqual(run(cos, ['verify', ID1], { env }).status, 0);
+});
+
+test('decision-record: an earlier session\'s registration is never read beside this session\'s id', () => {
+  const stale = [human('Ship the old thing.', 1, 'sess-old')];
+  const live = liveSession(SID, [human('Ship the new thing.', 1, SID)], { stale });
+  const p = run(live.cos, ['pending'], { env: live.env });
+  assert.match(p.out, /Ship the new thing/);
+  assert.doesNotMatch(p.out, /Ship the old thing/);
+  const gone = liveSession(SID, null, { stale });
+  const q = run(gone.cos, ['pending'], { env: gone.env });
+  assert.match(q.out, /warning: this session's latest words are not read: this session's transcript was not found/);
+  assert.doesNotMatch(q.out, /Ship the old thing/);
+  assert.strictEqual(run(gone.cos, ['sync'], { env: gone.env }).lines[0], 'added 0 (ok)');
+  const other = run(live.cos, ['sync', '--transcript', live.cos.tr], { env: live.env });
+  assert.strictEqual(other.status, 1);
+  assert.match(other.out + other.err, /is not this session's own transcript/);
+});
+
+// Claude Code starts a resumed or continued session's file with the earlier history, re-stamped
+test('decision-record: history copied into a resumed session is never listed as the owner\'s new words', () => {
+  const said = (text, n, at) => ({ ...human(text, n, SID), timestamp: new Date(at).toISOString() });
+  const { root, cos, env } = liveSession(SID, [said('Ship the old thing.', 1, Date.now() - 120000), said('Just typed, before the file.', 2, Date.now() - 5000), human('Typed in this session.', 3, SID)]);
+  const p = run(cos, ['pending'], { env });
+  assert.match(p.out, /Just typed, before the file/);
+  assert.match(p.out, /Typed in this session/);
+  assert.doesNotMatch(p.out, /Ship the old thing/);
+  // a later read leaves out the same, and keeps what is new
+  const file = path.join(env.CLAUDE_CONFIG_DIR, 'projects', '-some-directory', `${SID}.jsonl`);
+  fs.appendFileSync(file, `${JSON.stringify(said('Said after the first read.', 4, Date.now()))}\n`);
+  const q = run(cos, ['pending'], { env });
+  assert.match(q.out, /Said after the first read/);
+  assert.doesNotMatch(q.out, /Ship the old thing/);
+  // kept, as an earlier word of theirs, and marked so
+  const old = require('./lib/operator-log.js').getInput(root, 'in-pc-000001');
+  assert.deepStrictEqual([old.text, old.pre_role], ['Ship the old thing.', true]);
+});
+
+test('decision-record: pending says when the session\'s words cannot be understood', () => {
+  const odd = [1, 2, 3, 4].map((n) => ({ type: 'user', uuid: `o${n}`, timestamp: '2099-10-13T10:00:00.000Z', sessionId: SID, message: { role: 'user', content: `hi ${n}` } }));
+  const { cos, env } = liveSession(SID, odd);
+  assert.match(run(cos, ['pending'], { env }).out, /warning: this session's latest words are not read: the transcript format was not recognised/);
+});
+
+test('decision-record: a session id that is not a plain one finds no file, and the newest of two is read', () => {
+  const T = require('./lib/transcript.js');
+  const config = mk('opcli-config-');
+  const at = (d, name, when) => { const f = path.join(config, 'projects', d, `${name}.jsonl`); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, ''); fs.utimesSync(f, when, when); return f; };
+  // times near now: under the suite's shifted clock a time near the epoch would be before it
+  const now = Math.floor(Date.now() / 1000);
+  at('a', SID, now - 2000); const newer = at('b', SID, now - 1000);
+  fs.writeFileSync(path.join(config, 'secret.jsonl'), '');
+  const env = (id) => ({ CLAUDE_CONFIG_DIR: config, CLAUDE_CODE_SESSION_ID: id });
+  assert.strictEqual(T.ownTranscript(env(SID)), newer);
+  for (const id of ['../../secret', '..%2Fsecret', 'short', '', undefined]) assert.strictEqual(T.ownTranscript(env(id)), null, String(id));
+});
+
 test('sync prints added N (status); a second sync adds nothing; --json', () => {
   const { cos } = cosFixture();
   const r = run(cos, ['sync']);

@@ -304,12 +304,12 @@ To give the team work, plan with the pipeline skills (the Product Manager writes
 
 Talk to the Chief of Staff in its session, in your own words. For each thing you say, in the same turn, it:
 
-1. **sees** your words, which the hooks capture from the session transcript, with `operator.js pending`;
+1. **sees** your words with `operator.js pending`, which reads them from the session's own transcript;
 2. **records** a decision with your exact words (`operator.js record`) or **acknowledges** anything else (`operator.js ack`; `ack --pending --reason 'conversational'` for chat); a standing preference is a delegation ([operator-reference.md](operator-reference.md));
 3. **delegates** the work: it turns your ask into a bead, or finds the bead that holds it, and routes it to a role;
 4. **sends the record id** with `SendMessage` to every session that needs it. That session runs `operator.js verify <id>` and acts.
 
-For an input still without a record or an ack, its Stop hook reminds the Chief of Staff once per turn and blocks the first stop; it fails open if the transcript format is unrecognised. `/delivery:decision` holds the full loop.
+`/delivery:decision` holds the full loop.
 
 To see every question the team asked you and how each was answered, ask for the ledger, or run it yourself:
 

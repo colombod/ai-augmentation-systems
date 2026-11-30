@@ -1094,7 +1094,10 @@ The owner runs the enterprise; the Chief of Staff runs the team for the owner (R
     the team's work now?", "Set the weekly budget to 5 units?", "Add billing to the scope?", "Resume
     the team's work now?"), records it with `operator.js ask`, and prints the AskUserQuestion input to
     use: that question, the options Yes and No, single choice;
-  - the capture hooks read the session's transcript, which the harness writes: the AskUserQuestion
+  - `operator.js` reads the session's own transcript, which the harness writes. No hook is registered:
+    the file is found by the session id Claude Code gives every command (`CLAUDE_CODE_SESSION_ID`),
+    under `projects/` of its configuration directory, and `pending`, `record` and `sync` read it first.
+    A session could write such a file itself, so a record is as trustworthy as the session. The AskUserQuestion
     answer (the harness's tool_result) becomes an owner input whose `asked` is a
     `delivery.confirmation/1` record: the question, `choices` and `multi_select` as the tool_use put
     them, the `answer` chosen, `event_id` (`claude:<result uuid>#q<n>`), `asked_at` and `answered_at`

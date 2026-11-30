@@ -124,8 +124,8 @@ function buildContext(flags) {
   if (!projectRoot) projectRoot = (valid && valid.marker.project_root) || findProjectRoot(cwd);
   if (!projectRoot) throw new UsageError('no delivery project found: run from a role session or pass --project <root>');
   if (!fs.existsSync(projectRoot) || !fs.statSync(projectRoot).isDirectory()) throw new UsageError(`project root ${projectRoot} does not exist`);
-  let sessionId = 'unknown';
-  if (valid) {
+  let sessionId = (valid && transcript.ownSessionId()) || 'unknown';
+  if (valid && sessionId === 'unknown') {
     try { sessionId = fs.readFileSync(require('./lib/roster.js').sessionLocator(valid.roleDir).session, 'utf8').trim() || 'unknown'; } catch (e) { /* none yet */ }
   }
   const ctx = {
@@ -256,10 +256,12 @@ function cursorStatus(projectRoot, sessionId) {
   } catch (e) { return 'ok'; }
 }
 
-// The transcript the capture hook registered for this session: <roleDir>/.delivery-transcript, else the
-// roster entry of this instance.
+// This session's own transcript: found by its session id; without one, the one a capture hook
+// registered in <roleDir>/.delivery-transcript, else the roster entry of this instance. A registration is
+// never used beside a session id: it may be an earlier session's.
 function registeredTranscript(ctx) {
   if (!ctx.roleDir) return null;
+  if (transcript.ownSessionId()) return transcript.ownTranscript();
   const loc = require('./lib/roster.js').sessionLocator(ctx.roleDir);
   try {
     const t = fs.readFileSync(loc.transcript, 'utf8').trim();
@@ -276,7 +278,7 @@ function registeredTranscript(ctx) {
 // Inputs are captured from the calling session's own transcript only (spec 8.6): --transcript must be
 // the transcript registered for this session, and --session this session's own id.
 function checkOwnSyncFlags(ctx, flags) {
-  const how = 'run operator.js sync without --transcript or --session: the capture hook registers this session\'s transcript, and sync reads it';
+  const how = 'run operator.js sync without --transcript or --session: it finds this session\'s own transcript';
   if (flags.transcript !== undefined) {
     const mine = registeredTranscript(ctx);
     if (!mine || real(path.resolve(String(flags.transcript))) !== real(mine)) {
@@ -308,7 +310,13 @@ function syncCurrent(ctx, flags, cite) {
   const sid = flags.session || (ctx.by.session_id !== 'unknown' ? ctx.by.session_id : (tr ? path.basename(tr).replace(/\.jsonl$/, '') : 'unknown'));
   const doSync = () => {
     if (!tr || !fs.existsSync(tr)) return;
-    const r = syncOne(ctx, { transcriptPath: tr, sessionId: sid, instance: ctx.by.instance, role: ctx.by.role, roleSince: (() => { const b = log.roleBoundary(ctx.roleDir, sid, { projectRoot: ctx.projectRoot, instance: ctx.by.instance }); return b.created ? null : b.since; })() });
+    const r = syncOne(ctx, { transcriptPath: tr, sessionId: sid, instance: ctx.by.instance, role: ctx.by.role, roleSince: (() => {
+      const b = log.roleBoundary(ctx.roleDir, sid, { projectRoot: ctx.projectRoot, instance: ctx.by.instance });
+      // the session's own transcript, found without a hook: earlier history copied into it is left out;
+      // with no creation time to tell by, only what is said after the first read counts
+      if (tr === transcript.ownTranscript()) return transcript.startedAt(tr) || b.since;
+      return b.created ? null : b.since;
+    })() });
     res = { added: res.added + r.added, status: r.status };
   };
   doSync();
@@ -607,11 +615,20 @@ const handlers = {
   pending(ctx, flags) {
     const since = parseSince(flags.since);
     ctx.refreshOnce();
+    // nothing else reads this session's words, so reading them comes first
+    let unread = null;
+    if (ctx.by) {
+      try {
+        const read = syncCurrent(ctx, flags, null);
+        if (read.status === 'format_unrecognised') unread = 'the transcript format was not recognised';
+        else if (transcript.ownSessionId() && !transcript.ownTranscript()) unread = "this session's transcript was not found";
+      } catch (e) { unread = String(e.message).split('\n')[0]; }
+    }
     const p = R.pending(ctx.projectRoot, { since, all: !!flags.all, refresh: ctx.refreshOnce, noLedger: true });
     const dv = divergedOwn(ctx);
     for (const d of dv) p.problems.push(divergedProblem(ctx, d));
     const warnings = readWarnings(ctx, p.problems);
-    const lines = [];
+    const lines = unread ? [`warning: this session's latest words are not read: ${unread}`] : [];
     // ids handed out must be visible to other hosts: say so when this host cannot push
     let unpub = { count: 0 };
     if (ctx.by) {
