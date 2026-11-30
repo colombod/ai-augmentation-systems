@@ -277,6 +277,43 @@ test('merge-gate: a regression that cannot be fixed is held until the owner appr
     assert.equal(g.ok, true, `${said}: ${g.why}`);
     assert.match(g.warnings.map((w) => w.detail).join(), /ships a known regression the owner approved: import \(dec-chief-of-staff-60; blocker: the parser drops quotes/);
   }
+
+  // CI runs the broken test too: red passes only for the runs the review laid on that held regression
+  const failing = (run, name = 'tests') => ({ __typename: 'CheckRun', name, status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: `https://ci.example/${run}` });
+  const rollup = (...entries) => h.setPr(478, (p) => { p.statusCheckRollup = entries; });
+  const approved = () => gate('I approve shipping the import regression in PR 478');
+  const record = (flags, result = 'pass') => h.review('builder-2', `record 478 --head ${sha} --result ${result} --summary 'import is held' ${flags}`);
+  rollup(failing('run/1'));
+  assert.match(approved().why, /CI is red/, 'no attribution: red as ever');
+  rollup({ __typename: 'CheckRun', name: 'tests', status: 'IN_PROGRESS' }, failing('run/1'));
+  assert.equal(record('--ci-held import').code, 1, 'a check still running: nothing to bind');
+  rollup(...GREEN);
+  assert.equal(record('--ci-held import').code, 1, 'nothing failing');
+  rollup(failing('run/1'));
+  assert.equal(record('--ci-held import', 'changes').code, 2);
+  assert.equal(record('--ci-held import --checked import').code, 2);
+  const recorded = record('--ci-held import');
+  assert.equal(recorded.code, 0, recorded.out);
+  // before the approval the gate shows the hold and the sentence, not "CI is red"
+  hold(row(''));
+  assert.match(check().out, /PR 478 is held: import cannot be fixed.*I approve shipping the import regression in PR 478/s);
+  hold(row('dec-chief-of-staff-60'));
+  assert.match(gate('ship it').why, /PR 478 is held/);
+  const passes = approved();
+  assert.equal(passes.ok, true, passes.why);
+  assert.equal(passes.ci.state, 'red');
+  // another failing run, a further failing check, or a check running again: red as ever
+  for (const entries of [[failing('run/2')], [failing('run/1'), failing('run/3', 'lint')], [failing('run/1'), { __typename: 'CheckRun', name: 'e2e', status: 'QUEUED' }]]) {
+    rollup(...entries);
+    assert.match(approved().why, /CI is red/, JSON.stringify(entries));
+  }
+  rollup(failing('run/1'));
+  // the review lays it on a feature that is not an approved held regression
+  assert.equal(record('--ci-held export').code, 0);
+  assert.match(approved().why, /CI is red on .* the review lays it on export, which is not a held regression the owner approved/);
+  // a later pass without the attribution takes it back
+  assert.equal(record('').code, 0);
+  assert.match(approved().why, /CI is red/);
 });
 
 test('merge-gate: with no checkout of the product it refuses, never reading the planning repository as the product', () => {
