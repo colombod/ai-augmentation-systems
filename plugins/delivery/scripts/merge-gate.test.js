@@ -311,6 +311,16 @@ test('merge-gate: a regression that cannot be fixed is held until the owner appr
   // the review lays it on a feature that is not an approved held regression
   assert.equal(record('--ci-held export').code, 0);
   assert.match(approved().why, /CI is red on .* the review lays it on export, which is not a held regression the owner approved/);
+  // a row that names no feature, or is not the shape review.js writes, never passes red CI
+  rollup(failing('run/1'));
+  const Rv = require('./lib/reviews.js');
+  const run = require('./lib/held.js').redRuns([failing('run/1')])[0];
+  for (const bad of [{ ids: [], runs: [run] }, { runs: [run] }, { ids: 'import', runs: [run] }, { ids: [''], runs: [run] }, { ids: ['import'], runs: run }, { ids: ['import'] }]) {
+    Rv.append(h.root, 478, { type: 'review', head: sha, result: 'pass', reviewer: 'builder-2', kind: 'independent', summary: 'hand-shaped', repo: 'example/example', ci_held: bad }, 'builder-2');
+    assert.match(approved().why, /CI is red/, JSON.stringify(bad));
+  }
+  assert.equal(record('--ci-held import').code, 0);
+  assert.equal(approved().ok, true, 'and the real record passes again');
   // a later pass without the attribution takes it back
   assert.equal(record('').code, 0);
   assert.match(approved().why, /CI is red/);

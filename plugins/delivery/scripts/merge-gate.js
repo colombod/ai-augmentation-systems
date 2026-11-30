@@ -58,7 +58,9 @@ function gate(root, pr, { head: named, gh, team, repo, planDrift, readFile, role
   let redCi = null;
   if (!v.ok && ci && ci.state === 'red') {
     const green = judge({ state: 'green', names: [] });
-    const said = green.ok && green.review.ci_held;
+    // a row naming no feature would leave nothing to check against the owner's approvals
+    const names = (list) => Array.isArray(list) && list.length > 0 && list.every((x) => typeof x === 'string' && x);
+    const said = green.ok && green.review.ci_held && names(green.review.ci_held.ids) && names(green.review.ci_held.runs) ? green.review.ci_held : null;
     const runs = said && HELD.redRuns(view.statusCheckRollup);
     if (runs && runs.every((run) => said.runs.includes(run))) { v = { ...green, ci }; redCi = said.ids; }
   }
