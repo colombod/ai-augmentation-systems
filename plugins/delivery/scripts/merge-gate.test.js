@@ -322,6 +322,20 @@ test('merge-gate: a regression that cannot be fixed is held until the owner appr
   assert.match(check().out, /passes at/);
 });
 
+test('review-run: the review request carries the held-regression rules only when a story holds one, or cannot be read', () => {
+  const h = setup();
+  const story = path.join(h.root, '.delivery', 'stories', 'vault-0n9-3.md');
+  const ask = () => h.review('delivery-lead', 'request 478 --reviewer builder-2').out;
+  const plain = ask();
+  assert.match(plain, /a failed one is `changes`, and so is a suite failure that is not also on the base branch\. Quote its `feature-checks:` line\./);
+  assert.doesNotMatch(plain, /Held regressions|held feature|Once approved/);
+  const before = fs.readFileSync(story, 'utf8');
+  fs.writeFileSync(story, `${before}\n## Held regressions\n\n| Feature | Blocker | Why not shippable | Impact across the product | With or around it | Approval |\n| - | - | - | - | - | - |\n| import (PR 478) | a | b | c | d | |\n`);
+  assert.match(ask(), /unless the story's `## Held regressions` table holds that feature[\s\S]*Once approved[\s\S]*Quote its `feature-checks:` line\./);
+  fs.rmSync(story);
+  assert.match(ask(), /Held regressions/);
+});
+
 test('merge-gate: with no checkout of the product it refuses, never reading the planning repository as the product', () => {
   const h = setup();
   const { execFileSync } = require('child_process');
