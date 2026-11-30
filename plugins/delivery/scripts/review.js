@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // scripts/review.js — review records for pull requests (R-32, R-24).
 //   review.js request <pr> --reviewer <session or subagent id> [--bead <id>]... [--head <sha> --branch <head branch> --lines <n>]
-//   review.js record <pr> --head <sha> --result pass|changes [--by <subagent id>] --summary '<one line>' [--checked <feature ids>] [--findings <file>] [--advisory]
+//   review.js record <pr> --head <sha> --result pass|changes [--by <subagent id>] --summary '<one line>' [--checked <feature ids>] [--ci-held <feature ids>] [--findings <file>] [--advisory]
 //   review.js ci <pr> --head <sha> --result pass|fail --run <run id or URL>        where gh cannot read the checks
 //   review.js send-back <pr> --reason conflict|changes|ci|'<text>' [--note '<what to fix>']
 //   review.js show <pr> | review.js list [--plain] [--json]                         read only
@@ -21,8 +21,8 @@ const G = require('./lib/gates.js');
 const { whoAmI, writerProblem } = require('./lib/gate-context.js');
 const { viewPr, productRepoOf, UNKNOWN } = require('./lib/gh-pr.js');
 
-const USAGE = 'usage: review.js request <pr> --reviewer <id> [--bead <id>] | record <pr> --head <sha> --result pass|changes [--by <id>] --summary <text> [--checked <feature ids>] [--advisory] | ci <pr> --head <sha> --result pass|fail --run <ref> | send-back <pr> --reason <why> [--note <text>] | show <pr> | list [--plain] [--json]';
-const VALUE = ['--reviewer', '--head', '--branch', '--lines', '--result', '--by', '--summary', '--checked', '--findings', '--run', '--reason', '--note', '--project'];
+const USAGE = 'usage: review.js request <pr> --reviewer <id> [--bead <id>] | record <pr> --head <sha> --result pass|changes [--by <id>] --summary <text> [--checked <feature ids>] [--ci-held <feature ids>] [--advisory] | ci <pr> --head <sha> --result pass|fail --run <ref> | send-back <pr> --reason <why> [--note <text>] | show <pr> | list [--plain] [--json]';
+const VALUE = ['--reviewer', '--head', '--branch', '--lines', '--result', '--by', '--summary', '--checked', '--ci-held', '--findings', '--run', '--reason', '--note', '--project'];
 const DM = 'delivery-lead';
 
 function parse(argv) {
@@ -51,6 +51,7 @@ function flagProblem(a, checks) {
   }
   return null;
 }
+const idList = (v) => String(v || '').split(',').map((x) => x.trim()).filter(Boolean);
 const HEAD_FLAG = ['--head', (v) => R.SHA.test(v || ''), 'be a commit sha, 7 to 40 hexadecimal characters'];
 
 // The pull request as gh sees it in the product repository (or { unavailable })
@@ -109,6 +110,7 @@ function reviewerBrief(pr, head, req) {
     '  Report `pass` or `changes` on the first line, then each finding: file:line, what is wrong, why it matters.',
     `Record the outcome: ${R.cmd('review.js', `record ${pr} --head ${head} --result pass|changes${req.session ? '' : ` --by ${req.reviewer}`} --summary '<one line>'`)}`,
     '  With a pass, add `--checked <ids>`: the features whose checks passed, as the `feature-checks:` line names them.',
+    '  If CI on this head fails (`gh pr checks`, `gh run view <run id> --log-failed`), a pass is possible only when every CI failure is a test you matched to a held regression: report `ci_held: <ids>` and record it with `--ci-held <ids>`. Any other CI failure, or one you cannot read, is `changes`.',
   ];
 }
 
@@ -196,7 +198,17 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, gh, now, who: 
     let note = '';
     const view = repo ? ghFor(who, gh, repo)(pr) : null;
     if (view && view.headRefOid && !G.shaMatch(view.headRefOid, a.head)) note = `\nnote: PR ${pr} is now at ${R.short(view.headRefOid)}, so this review of ${R.short(a.head)} will not count for the merge: review ${R.short(view.headRefOid)}`;
-    const row = R.append(who.root, pr, { type: 'review', head: a.head, result: a.result, reviewer: by, kind, summary: String(a.summary).slice(0, 500), ...(a.findings ? { findings: a.findings } : {}), ...(a.checked && a.result === 'pass' ? { checked: String(a.checked).split(',').map((x) => x.trim()).filter(Boolean) } : {}), recorded_by: who.instance, ...base }, who.instance);
+    // red CI the reviewer lays entirely on held regressions: bound to the failing runs as they stand now
+    let ciHeld = null;
+    if (a['ci-held'] !== undefined) {
+      const ids = idList(a['ci-held']);
+      if (a.result !== 'pass' || !ids.length) return badFlag('--ci-held goes with --result pass and names the held feature ids');
+      if (ids.some((id) => idList(a.checked).includes(id))) return badFlag('--ci-held names a held regression, which --checked may not name too');
+      const runs = view && view.headRefOid && G.shaMatch(view.headRefOid, a.head) ? require('./lib/held.js').redRuns(view.statusCheckRollup) : null;
+      if (!runs) return refuse(`--ci-held needs finished, failing CI that gh shows on ${R.short(a.head)}, and there is none to bind it to`, 'Wait for every check to finish, then record again.');
+      ciHeld = { ids, runs };
+    }
+    const row = R.append(who.root, pr, { type: 'review', head: a.head, result: a.result, reviewer: by, kind, summary: String(a.summary).slice(0, 500), ...(a.findings ? { findings: a.findings } : {}), ...(a.checked && a.result === 'pass' ? { checked: idList(a.checked) } : {}), ...(ciHeld ? { ci_held: ciHeld } : {}), recorded_by: who.instance, ...base }, who.instance);
     const next = a.result === 'pass' ? `Next: ${R.cmd('merge-gate.js', `check ${pr}`)}` : `Next: ${R.cmd('review.js', `send-back ${pr} --reason changes --note '<the findings>'`)}`;
     return { code: 0, row, out: `${row.id}: ${a.result} by ${by} on ${R.short(a.head)} (${kind}${kind === 'advisory' ? ': does not satisfy the gate alone' : ''})${note}\n${next}${published(row)}` };
   }
