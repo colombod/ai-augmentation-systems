@@ -21,8 +21,9 @@ the reviewer passes only a green suite. The owner answered "Ship it" to fixing i
 
 ## Acceptance criteria
 
-1. The reviewer's instructions and the review request let a pass carry a suite failure only when the same
-   test fails in a held feature's own check output; any other failure is `changes`.
+1. The reviewer's instructions and the review request let a pass carry a held suite failure only when
+   the same test fails in the held feature's own check output and the row's Blocker explains it; any
+   failure that is neither that nor on the base branch is `changes`.
 2. The held feature stays out of `--checked`, so the merge check still waits for the owner's approval.
 
 ## Files and modules

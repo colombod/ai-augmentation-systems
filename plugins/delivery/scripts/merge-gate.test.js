@@ -400,13 +400,15 @@ test('R-32: a conflict goes back to its owner (bead note and message); after the
 
 // the trial: a held regression also fails the suite, so a rule of "green suite or changes" never let it
 // reach the owner
-test('the reviewer may pass a suite failure that a held feature\'s own check shows, and no other', () => {
+test('review-run: the reviewer may pass a held regression\'s suite failure and no other (the merge is refused until it is approved)', () => {
   const agent = fs.readFileSync(path.join(__dirname, '..', 'agents', 'pr-reviewer.md'), 'utf8');
-  assert.match(agent, /belongs to that held regression only when the same test fails in that feature's own `feature-check:` output/);
+  assert.match(agent, /belongs to that held regression only when both are true: the same test fails in that feature's own `feature-check:` output, and the row's Blocker explains why it fails/);
+  assert.match(agent, /A check that runs more than its feature does not make an unrelated failure belong\. Begin your summary with the name of each such test/);
+  assert.match(agent, /A criterion whose own test fails is not met, held or not\./);
   assert.match(agent, /Any other suite failure, one you cannot match by name, or a suite that did not run to its end is `changes`/);
   assert.match(agent, /`pass` means [^\n]*the only failures a pass may carry are those step 3 shows on the base branch or matches to a held regression/);
   const brief = fs.readFileSync(path.join(__dirname, 'review.js'), 'utf8');
-  assert.match(brief, /does not block a pass only when the same test also fails in a held feature\\'s check output: name each; any other is `changes`/);
+  assert.match(brief, /does not block a pass only when it also fails on the base branch, or the same test fails in a held feature\\'s check output and the row\\'s Blocker explains it \(begin the summary with its name\); any other is `changes`/);
 });
 
 test('R-24 #272: a 1,000-line pull request across two stories warns at request and at the gate, and never blocks', () => {
