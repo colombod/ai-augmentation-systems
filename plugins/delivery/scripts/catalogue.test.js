@@ -115,3 +115,9 @@ test('catalogue: where links cannot be read the feature is unclear, never "no li
   assert.equal(run(['--repo', p.root, '--at', 'no-such-ref']).code, 1);
   assert.equal(run(['--bad']).code, 2);
 });
+
+// TRIAL: the story's criterion
+test('catalogue: the closing line is the new wording of trial-01', () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, 'catalogue.js'), 'utf8');
+  assert.match(src, /no link found is a question to put to the owner, a reason to delete/);
+});
