@@ -53,17 +53,6 @@ function standing(id, rows, { pr, ownerRecord }) {
   return best;
 }
 
-// The failing CI runs of a head, each named by its check and its run's address, so an attribution made
-// on them never covers a later run. Null where nothing can be bound: no failure, a check still running,
-// or a failure with no address.
-function redRuns(rollup) {
-  const { ciOf } = require('./reviews.js');
-  const all = (Array.isArray(rollup) ? rollup : []).map((c) => ({ c, state: ciOf([c]).state }));
-  if (all.some((x) => x.state === 'pending')) return null;
-  const runs = all.filter((x) => x.state === 'red').map(({ c }) => (c.detailsUrl || c.targetUrl ? `${c.name || c.context || 'check'} ${c.detailsUrl || c.targetUrl}` : null));
-  return runs.length && runs.every(Boolean) ? runs : null;
-}
-
 const facts = (r) => `blocker: ${r.blocker}; not shippable because: ${r.why}; impact: ${r.impact}; with or around: ${r.around}`;
 
-module.exports = { parseHeld, standing, facts, sentence, approves, redRuns };
+module.exports = { parseHeld, standing, facts, sentence, approves };
