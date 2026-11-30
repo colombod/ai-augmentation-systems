@@ -277,7 +277,8 @@ test('merge-gate: a regression that cannot be fixed is held until the owner appr
     const g = gate(said);
     assert.equal(g.ok, false, said);
     assert.match(g.why, /does not record its check passing/);
-    assert.match(g.fix, /approved shipping the import regression\. Its owner updates the broken tests to the new behaviour in this pull request.*send-back 478 --reason changes/);
+    assert.match(g.fix, /^The owner approved shipping the import regression\. Its owner updates the broken tests to the new behaviour in this pull request.*send-back 478 --reason changes/);
+    assert.doesNotMatch(g.fix, /For the others/);
   }
   const approved = () => gate('I approve shipping the import regression in PR 478');
   // CI runs the broken test too: before the approval the hold is shown, after it CI is red as ever
@@ -302,6 +303,21 @@ test('merge-gate: a regression that cannot be fixed is held until the owner appr
   assert.match(check().out, /PR 478 is held: import/);
   hold('| import | the parser drops quotes | | | |');
   assert.match(check().out, /the owner cannot yet judge/);
+  // a row naming another pull request holds only that one; one naming this one holds it
+  hold(row('').replace('| import |', '| import (PR 480) |'));
+  assert.match(check().out, /passes at/);
+  hold(row('').replace('| import |', '| import (PR 478) |'));
+  assert.match(check().out, /PR 478 is held: import/);
+  hold(row('dec-chief-of-staff-60').replace('| import |', '| `import` (PR #478) |'));
+  assert.equal(approved().ok, true);
+  // an unnamed row for a feature this pull request does not reach holds nothing
+  hold(row('').replace('| import |', '| export |'));
+  assert.match(check().out, /passes at/);
+  // stories that cannot be read are never taken as holding nothing
+  hold(row(''));
+  const gateWith = (bd) => mergeGate.gate(h.root, '478', { gh: () => h.gh()[478], repo: 'example/example', team: loadManifest(h.root).team, roleDir: h.roleDir('delivery-lead'), planDrift: () => [], bd });
+  assert.match(gateWith({ show: () => { throw new Error('bd is down'); } }).why, /whether a regression is held cannot be told\. Bead .* was not read/);
+  assert.match(gateWith({ show: () => ({ metadata: { story_file: 'gone.md' } }) }).why, /cannot be told\. Story file gone\.md was not read/);
   hold('');
   assert.match(check().out, /passes at/);
 });
@@ -430,6 +446,9 @@ test('R-32: a conflict goes back to its owner (bead note and message); after the
 test('review-run: the reviewer may pass a held regression\'s suite failure and no other (the merge is refused until it is approved)', () => {
   const agent = fs.readFileSync(path.join(__dirname, '..', 'agents', 'pr-reviewer.md'), 'utf8');
   assert.match(agent, /Once the Approval cell is filled, this pull request updates those tests to the new behaviour/);
+  assert.match(agent, /One exception, while the row's Approval cell is empty/);
+  assert.match(agent, /holds that feature for this pull request/);
+  assert.match(fs.readFileSync(path.join(__dirname, 'review.js'), 'utf8'), /with its Approval empty.*Once approved, the held tests are updated in this pull request/);
   assert.match(agent, /belongs to that held regression only when both are true: the same test fails in that feature's own `feature-check:` output, and the row's Blocker explains why it fails/);
   assert.match(agent, /A check that runs more than its feature does not make an unrelated failure belong\. Begin your summary with the name of each such test/);
   assert.match(agent, /A criterion whose own test fails is not met, held or not\./);

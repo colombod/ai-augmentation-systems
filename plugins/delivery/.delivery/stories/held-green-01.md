@@ -27,6 +27,9 @@ same pull request to update that test, and removing the red CI allowance of 0.55
 3. After the approval it asks for the broken tests to be updated in the pull request, and merges only with
    CI green and every owed check recorded passing.
 4. A held row without the owner's approval holds the pull request even when its check passes.
+5. A row naming a pull request, `<feature> (PR <n>)`, holds that one alone; a row naming none holds any
+   that affects the feature.
+6. Where the stories cannot be read, the merge check refuses.
 
 ## Files and modules
 
@@ -34,7 +37,7 @@ same pull request to update that test, and removing the red CI allowance of 0.55
 | :-- | :-- |
 | `plugins/delivery/scripts/merge-gate.js` | modify |
 | `plugins/delivery/scripts/review.js` | modify |
-| `plugins/delivery/scripts/lib/held.js` | modify: the failing-run helper goes |
+| `plugins/delivery/scripts/lib/held.js` | modify: the failing-run helper goes; a row may name its pull request |
 | `plugins/delivery/agents/pr-reviewer.md` | modify |
 | `plugins/delivery/roles/delivery-lead.md` | modify |
 | `plugins/delivery/scripts/merge-gate.test.js` | modify |
