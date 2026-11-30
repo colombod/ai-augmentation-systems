@@ -472,7 +472,9 @@ Materialise stamps `surface` (the story's `surface:`, else the only one declared
 story's `area:`, else its epic) on each story bead, along with `story_file`, which marks the bead as
 a story whatever its labels. A story with no declared surface (no `surface.json`, or several and none
 named) is not locked out: its evidence counts without the surface check and the close records a
-`no-surface` warning.
+`no-surface` warning. The ready check asks what a customer sees (missing surface, mechanism wording,
+probe lines, measurement plan, shippable unit) only of a story with a customer surface: one it or its
+bead names, or its initiative's `surface.json`, a broken one included.
 
 **The ready gate.** The story template has `Owner's ask` (quoted, with the `dec-` id when there is
 one), `Customer surface`, `Acceptance criteria` as outcomes the customer sees on the surface, each

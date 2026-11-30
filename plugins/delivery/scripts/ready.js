@@ -24,6 +24,14 @@ const ID = require('./lib/impact-decisions.js');
 // the warnings a ready check raises; --record resolves the ones it no longer finds
 const READY_KINDS = ['owners-ask', 'surface-missing', 'surface-unnamed', 'placeholder', 'no-criteria', 'mechanism', 'probe', 'reality-check-required', 'measurement-plan', 'shippable-unit', 'shippable-judge', 'not-ready', 'child-scope', 'assumption-unobserved', 'spike-unacked', 'assumption-refuted', 'assumption-unverified', 'impact-undecided', 'impact-large', 'fence-missing'];
 
+// What a customer sees is asked only of a story with a customer surface: one it names, or its
+// initiative's surface.json (a broken one still counts, so it is still reported)
+const CUSTOMER_KINDS = ['surface-missing', 'mechanism', 'probe', 'measurement-plan', 'shippable-unit'];
+function forSurface(findings, { root, initiative, story, bead }) {
+  const declared = G.storySurface(story, bead, []).id || (initiative && fs.existsSync(require('./lib/surface.js').surfaceFile(root, initiative)));
+  return declared ? findings : findings.filter((f) => !CUSTOMER_KINDS.includes(f.code));
+}
+
 const USAGE = 'usage: ready.js <bead> [--record [--owner-record dec-...]] [--json] | ready.js --story <file> [--initiative <slug>] | ready.js --sprint <file>...';
 
 function parse(argv) {
@@ -144,7 +152,7 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
     const s = a.initiative ? loadSurface(who.root, a.initiative) : { surfaces: [], missing: true, problems: [] };
     const { surface } = G.storySurface(story, null, s.surfaces);
     const judged = await judgeShippable(story, surface, who, deps).catch(() => null);
-    const findings = G.readyFindings({ story, surfaces: s.surfaces, surfaceMissing: s.missing || s.problems.length > 0, judged });
+    const findings = forSurface(G.readyFindings({ story, surfaces: s.surfaces, surfaceMissing: s.missing || s.problems.length > 0, judged }), { root: who.root, initiative: a.initiative, story });
     // the register too (D4): the story by its frontmatter id, in the named initiative (Copilot 964)
     const sid = String(story.meta.id || '');
     if (a.initiative && sid) {
@@ -171,7 +179,7 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
   const judged = await judgeShippable(inp.story, inp.surface, who, deps).catch(() => null);
   const record = a.flags.has('record');
   // the pre-check reports only; nothing was claimed, so not-ready and scope drift are not findings here
-  const findings = [...G.readyFindings({ story: inp.story, surfaces: inp.surfaces, surfaceMissing: inp.surfaceMissing, bead, judged, checkScript: inp.checkScript }),
+  const findings = [...forSurface(G.readyFindings({ story: inp.story, surfaces: inp.surfaces, surfaceMissing: inp.surfaceMissing, bead, judged, checkScript: inp.checkScript }), { root: who.root, initiative: inp.initiative, story: inp.story, bead }),
     ...G.claimDivergence({ story: inp.story, bead, parent: inp.parent, parentStory: inp.parentStory }).filter((f) => f.code !== 'not-ready' && f.code !== 'criteria-changed')];
   const asm = A.forStory(who.root, bead, { bd: store, team: who.team, verifyRecord, storyId: (bead.metadata || {}).story || String(inp.story.meta.id || '') });
   findings.push(...asm.findings);

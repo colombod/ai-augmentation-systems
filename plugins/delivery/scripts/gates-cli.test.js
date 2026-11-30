@@ -31,6 +31,39 @@ const setup = ({ story, over, dm = 'delivery-lead' } = {}) => {
   return { root, bd, ev, run, add, bead: () => bd.show(ID) };
 };
 
+test('ready.js: what a customer sees is asked only of a story with a customer surface, named or declared', async () => {
+  const bare = STORY.replace(/^surface:.*\n/m, '').replace(/## Measurement plan[\s\S]*$/, '').replace(/^(\d+\. ).*$/m, '$1The export script writes the file.').replace(/^\s*(?:[-*]\s*)?Probe:.*\n/gm, '');
+  const { root, bd } = setup({ story: bare });
+  const dm = whoFor(root, 'delivery-lead');
+  const file = path.join(root, '.delivery', 'stories', 'vault-0n9-3.md');
+  const initiative = G.initiativeOf(bd.show(ID));
+  const surface = require('./lib/surface.js').surfaceFile(root, initiative);
+  const customer = /warn \S+ (surface-missing|mechanism|probe|measurement-plan|shippable-unit)/g;
+  const said = async (argv) => [...new Set([...(await ready.main(argv, { cwd: root, env, bd, now: NOW, who: dm })).out.matchAll(customer)].map((m) => m[1]))].sort();
+  const declared = await said([ID]);
+  assert.ok(['mechanism', 'probe', 'measurement-plan', 'shippable-unit'].every((k) => declared.includes(k)), `declared: ${declared}`);
+  assert.ok((await said(['--story', file, '--initiative', initiative])).includes('measurement-plan'));
+  // a broken declaration is still reported
+  const valid = fs.readFileSync(surface, 'utf8');
+  fs.writeFileSync(surface, '{}');
+  assert.ok((await said([ID])).includes('surface-missing'));
+  fs.rmSync(surface);
+  // the bead may name one too, and then it is still asked
+  assert.ok(bd.show(ID).metadata.surface);
+  assert.ok((await said([ID])).includes('surface-missing'));
+  bd.update(ID, { metadata: { ...bd.show(ID).metadata, surface: '' } });
+  assert.deepEqual(await said([ID]), []);
+  // the initiative's surface.json alone is enough, for a work item that names none
+  fs.writeFileSync(surface, valid);
+  assert.ok((await said([ID])).includes('measurement-plan'));
+  fs.rmSync(surface);
+  assert.deepEqual(await said(['--story', file]), []);
+  assert.match((await ready.main([ID], { cwd: root, env, bd, now: NOW, who: dm })).out, /warn R-35 impact-undecided/, 'the rest is asked as before');
+  // a story that names a surface asks, file or none
+  fs.writeFileSync(file, bare.replace(/^---\n/, '---\nsurface: S1\n'));
+  assert.ok((await said([ID])).includes('surface-missing'));
+});
+
 test('ready.js, vault-0n9.3 without a measurement plan: the pre-check only reports; --record stamps the hash and records what is still wrong', async () => {
   const { root, bd, bead } = setup({ story: STORY.replace(/## Measurement plan[\s\S]*?(?=## Shippable)/, '') });
   const dm = whoFor(root, 'delivery-lead');
