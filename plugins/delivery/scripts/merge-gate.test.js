@@ -398,6 +398,17 @@ test('R-32: a conflict goes back to its owner (bead note and message); after the
   assert.match(h.gate('delivery-lead', 'check 478').out, /Merge: `gh pr merge 478 -R example\/example --match-head-commit b2c3d4e5f60718293a4b5c6d7e8f901234567890 --squash`/);
 });
 
+// the trial: a held regression also fails the suite, so a rule of "green suite or changes" never let it
+// reach the owner
+test('the reviewer may pass a suite failure that a held feature\'s own check shows, and no other', () => {
+  const agent = fs.readFileSync(path.join(__dirname, '..', 'agents', 'pr-reviewer.md'), 'utf8');
+  assert.match(agent, /belongs to that held regression only when the same test fails in that feature's own `feature-check:` output/);
+  assert.match(agent, /Any other suite failure, one you cannot match by name, or a suite that did not run to its end is `changes`/);
+  assert.match(agent, /`pass` means [^\n]*the only failures a pass may carry are those step 3 shows on the base branch or matches to a held regression/);
+  const brief = fs.readFileSync(path.join(__dirname, 'review.js'), 'utf8');
+  assert.match(brief, /does not block a pass only when the same test also fails in a held feature\\'s check output: name each; any other is `changes`/);
+});
+
 test('R-24 #272: a 1,000-line pull request across two stories warns at request and at the gate, and never blocks', () => {
   const two = storyBead({ id: 'ex-vault-0n9-4', metadata: { authors: [{ actor: 'dev@pc/builder-1', role: 'builder' }] } });
   const h = setup({ 272: pr478({ files: [{ path: 'src/a.js', additions: 700, deletions: 300 }, { path: 'package-lock.json', additions: 2790, deletions: 0 }], body: `Refs ${BEAD}\nRefs ex-vault-0n9-4\nDoc-impact: none (a test fixture)` }) });

@@ -105,7 +105,7 @@ function reviewerBrief(pr, head, req) {
     'Reviewer brief (give it to the reviewer as written):',
     `  Review pull request ${pr} of ${req.repo} at head ${head} only (\`gh pr diff ${pr} -R ${req.repo}\`; check it out and test it with \`node \${CLAUDE_PLUGIN_ROOT}/scripts/review-run.js checkout ${pr} ${head}\` and \`... review-run.js test ${pr}\`), against ${req.beads.join(', ')} and its story's acceptance criteria.`,
     '  Run the product\'s tests on that head and quote their real output. Do not modify code, push, approve on GitHub or merge.',
-    '  `review-run.js test` also runs the checks of the features the change affects: a failed one is `changes` unless the story\'s `## Held regressions` table holds that feature (then judge the rest, name the failure, leave it out of `--checked`; the merge check holds it for the owner). Quote its `feature-checks:` line.',
+    '  `review-run.js test` also runs the checks of the features the change affects: a failed one is `changes` unless the story\'s `## Held regressions` table holds that feature (then judge the rest, name the failure, leave it out of `--checked`; the merge check holds it for the owner). A suite failure does not block a pass only when the same test also fails in a held feature\'s check output: name each; any other is `changes`. Quote its `feature-checks:` line.',
     '  Report `pass` or `changes` on the first line, then each finding: file:line, what is wrong, why it matters.',
     `Record the outcome: ${R.cmd('review.js', `record ${pr} --head ${head} --result pass|changes${req.session ? '' : ` --by ${req.reviewer}`} --summary '<one line>'`)}`,
     '  With a pass, add `--checked <ids>`: the features whose checks passed, as the `feature-checks:` line names them.',
