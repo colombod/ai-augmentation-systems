@@ -51,18 +51,13 @@ function gate(root, pr, { head: named, gh, team, repo, planDrift, readFile, role
   }
   const head = seen || named || null;
   const ci = view.unavailable ? null : R.ciOf(view.statusCheckRollup);
-  const judge = (state) => R.evaluate(pr, rows, { head, ci: state, mergeable: view.mergeable, botsCount: botsCountOf(team), problem, repo });
-  let v = judge(ci);
-  // Red CI passes only as a held regression's own: the passing review names the held features for exactly
-  // the runs that are failing, and below each of them must be one the owner approved shipping.
-  let redCi = null;
-  if (!v.ok && ci && ci.state === 'red') {
-    const green = judge({ state: 'green', names: [] });
-    // a row naming no feature would leave nothing to check against the owner's approvals
-    const names = (list) => Array.isArray(list) && list.length > 0 && list.every((x) => typeof x === 'string' && x);
-    const said = green.ok && green.review.ci_held && names(green.review.ci_held.ids) && names(green.review.ci_held.runs) ? green.review.ci_held : null;
-    const runs = said && HELD.redRuns(view.statusCheckRollup);
-    if (runs && runs.every((run) => said.runs.includes(run))) { v = { ...green, ci }; redCi = said.ids; }
+  let v = R.evaluate(pr, rows, { head, ci, mergeable: view.mergeable, botsCount: botsCountOf(team), problem, repo });
+  // A held regression's own tests turn CI red. It is put to the owner as it stands; once approved it
+  // still merges only green, with those tests updated in the pull request, so main never goes red.
+  if (!v.ok && /^CI is red/.test(v.why)) {
+    const held = heldOf(pr, rows, { root, bd, verifyRecord });
+    if (held.refuse) v = { ...v, ...held.refuse };
+    else if (held.approved.length) v = { ...v, fix: updateTests(pr, held.approved, 'ci') };
   }
   const req = R.lastRequest(rows);
   const lines = view.unavailable ? (req ? req.lines : null) : R.changedLines(view);
@@ -85,10 +80,6 @@ function gate(root, pr, { head: named, gh, team, repo, planDrift, readFile, role
     if (ver) return { ...v, ok: false, why: ver.why, fix: ver.fix, head, warnings, view, rows };
     const fc = featureStep(pr, view, head, v.review, rows, { root, team, roleDir, repo, bd, verifyRecord });
     if (fc.refuse) return { ...v, ok: false, ...fc.refuse, head, warnings, view, rows };
-    const unheld = (redCi || []).filter((id) => !(fc.approved || []).includes(id));
-    if (unheld.length) {
-      return { ...v, ok: false, why: `CI is red on ${R.short(head)} (${ci.names.slice(0, 3).join(', ')}) and the review lays it on ${unheld.join(', ')}, which ${unheld.length === 1 ? 'is' : 'are'} not a held regression the owner approved for this pull request`, fix: `Send it back to its owner: ${R.cmd('review.js', `send-back ${pr} --reason ci`)}`, head, warnings, view, rows };
-    }
     if (fc.warning) warnings.push({ kind: 'feature-unchecked', detail: fc.warning });
     const d = (planDrift || defaultPlanDrift)(root);
     if (d.length) return { ...v, ok: false, why: `the plan is behind what shipped: ${d[0].detail}${d.length > 1 ? ` (and ${d.length - 1} more)` : ''}`, fix: `Bring it up to date: ${R.cmd('plan-sync.js', 'apply')}, then check again`, head, warnings, view, rows };
@@ -156,46 +147,33 @@ function featureStep(pr, view, head, review, rows, { root, team, roleDir, repo, 
     return { refuse: { why: `PR ${pr}: the checks of the features it affects could not be told: ${at.missing}`, fix: `Make ${dir} a current checkout of ${repo}, then check again: ${R.cmd('merge-gate.js', `check ${pr}`)}` } };
   }
   try { need = FC.required(dir, String(view.baseRefName || 'main'), head); } catch (err) { need = { error: String(err.message).split('\n')[0], declared: true }; }
-  if (need.none) return {};
   if (need.error) return { refuse: { why: `PR ${pr}: the checks of the features it affects could not be told: ${need.error}`, fix: `Make that commit and its base readable in the product checkout, then check again: ${R.cmd('merge-gate.js', `check ${pr}`)}` } };
+  if (need.none) {
+    // no check is declared: a row naming this pull request still waits for the owner
+    const own = heldOf(pr, rows, { root, bd, verifyRecord, affected: [] });
+    if (own.refuse) return { refuse: own.refuse };
+    return own.approved.length ? { warning: shipping(pr, own.approved), approved: own.approved.map((x) => x.id) } : {};
+  }
   // every passing independent review of this head counts: a later one that names none undoes nothing
   const done = new Set([review, ...rows.filter((r) => r.type === 'review' && r.result === 'pass' && r.kind !== 'advisory' && G.shaMatch(r.head, head))].flatMap((r) => r.checked || []));
   const ids = [...new Set(need.checks.map((c) => c.id))];
   const missing = ids.filter((id) => !done.has(id));
   const ownerRecord = (rid) => require('./lib/gate-context.js').ownerRecord(root, rid, verifyRecord);
-  const shipped = []; // known regressions the owner approved
-  const approved = [];
+  // every held row of these stories waits for the owner, its check passing or not: a test rewritten to
+  // pass is no approval
+  const held = heldOf(pr, rows, { root, bd, verifyRecord, affected: [...ids, ...need.unchecked] });
+  if (held.refuse) return { refuse: held.refuse };
   if (missing.length) {
-    // a check that does not pass either gets fixed, or is held for the owner (lib/held.js)
-    const rows_ = storiesOn(rows, root, bd).texts.flatMap((t) => HELD.parseHeld(t));
-    // the verified record, with the owner's own messages it rests on
-    const ownerWords = (rid) => {
-      let raw = null;
-      const verdict = require('./lib/gate-context.js').ownerRecord(root, rid, (r, i) => { raw = (verifyRecord || require('./lib/operator-records.js').verifyRecord)(r, i); return raw; });
-      return { ...verdict, inputs: verdict.ok ? (raw.chain || []).filter((h) => h && h.kind === 'input' && h.source === 'human').map((h) => String(h.text || '')) : [] };
-    };
-    const at = missing.map((id) => ({ id, ...HELD.standing(id, rows_, { pr, ownerRecord: ownerWords }) }));
-    const open = at.filter((x) => x.state === 'none').map((x) => x.id);
-    if (open.length) {
-      return { refuse: { why: `PR ${pr} affects ${open.join(', ')}, and review ${review.id} does not record ${open.length === 1 ? 'its check' : 'their checks'} passing on ${R.short(head)}${need.all ? ` (every check is required: ${need.all})` : ''}`,
-        fix: `The reviewer runs \`review-run.js test ${pr}\` and the pass is recorded with \`--checked ${ids.join(',')}\`; a failing check is sent back. One that cannot be fixed is held in the story's "## Held regressions" table until the owner approves it. Ask again: ${ask}` } };
-    }
-    const short_ = at.filter((x) => x.state === 'incomplete');
-    if (short_.length) {
-      return { refuse: { why: `PR ${pr} is held on a regression the owner cannot yet judge: ${short_.map((x) => `${x.id} lacks ${x.lacks.join(', ')}`).join('; ')}`,
-        fix: `Its owner completes the "## Held regressions" row in the story. Send it back: ${R.cmd('review.js', `send-back ${pr} --reason changes --note 'complete the held regression'`)}` } };
-    }
-    const waiting = at.filter((x) => x.state === 'waiting');
-    if (waiting.length) {
-      return { refuse: { why: `PR ${pr} is held: ${waiting.map((x) => `${x.id} cannot be fixed (${HELD.facts(x.row)}) and waits for the owner's very explicit approval: ${x.why}`).join('; ')}`,
-        fix: `Mark the story blocked and have the Chief of Staff put these facts to the owner, to discuss whether to proceed. It merges only when the owner sends, as a message of its own, ${waiting.map((x) => `"${HELD.sentence(x.id, pr)}"`).join(' and ')}, and that record is in the row's Approval cell. Otherwise it is not shipped.` } };
-    }
-    shipped.push(...at.map((x) => `${x.id} (${x.record}; ${HELD.facts(x.row)})`));
-    approved.push(...at.map((x) => x.id));
+    // a check that does not pass gets fixed, or its regression is held for the owner (lib/held.js)
+    const approved = held.approved.filter((x) => missing.includes(x.id));
+    const others = missing.length > approved.length;
+    return { refuse: { why: `PR ${pr} affects ${missing.join(', ')}, and review ${review.id} does not record ${missing.length === 1 ? 'its check' : 'their checks'} passing on ${R.short(head)}${need.all ? ` (every check is required: ${need.all})` : ''}`,
+      fix: approved.length && !others ? updateTests(pr, approved, 'changes')
+        : `${approved.length ? `${updateTests(pr, approved, 'changes')}. For the others: ` : ''}The reviewer runs \`review-run.js test ${pr}\` and the pass is recorded with \`--checked ${ids.join(',')}\`; a failing check is sent back. One that cannot be fixed is held in the story's "## Held regressions" table until the owner approves it. Ask again: ${ask}` } };
   }
-  const known = shipped.length ? `PR ${pr} ships a known regression the owner approved: ${shipped.join('; ')}` : '';
+  const known = held.approved.length ? shipping(pr, held.approved) : ''; // known regressions the owner approved
   const unplaced = need.unplaced || [];
-  if (!need.unchecked.length && !unplaced.length) return known ? { warning: known, approved } : {};
+  if (!need.unchecked.length && !unplaced.length) return known ? { warning: known } : {};
   // before merge is the acceptance: an affected feature still without a check is fenced in this pull
   // request, or the owner's record, cited by its story, waives it
   const { waived } = ID.fences({ texts: storiesOn(rows, root, bd).texts, unfenced: [...need.unchecked, ...unplaced], ownerRecord });
@@ -209,7 +187,45 @@ function featureStep(pr, view, head, review, rows, { root, team, roleDir, repo, 
     return { refuse: { why: `PR ${pr} affects features with no check: ${open.join(', ')}. Nothing would test them`,
       fix: `Its owner adds a narrow "check" for each to .delivery/features.json, covering what this change can affect, or the story's "## Fences" table cites the owner's record that waives it. Send it back: ${R.cmd('review.js', `send-back ${pr} --reason changes --note 'fence ${open.join(', ')}'`)}` } };
   }
-  return { warning: [`PR ${pr} affects features the owner's record waives from a check, so nothing tested them: ${waived.join(', ')}`, known].filter(Boolean).join('. '), approved };
+  return { warning: [`PR ${pr} affects features the owner's record waives from a check, so nothing tested them: ${waived.join(', ')}`, known].filter(Boolean).join('. ') };
+}
+
+// Where the regressions these stories hold stand with the owner: { refuse } while one lacks its facts or
+// the approval, else { approved: [{ id, record, row }] }
+// affected: the features this pull request reaches, or null where that is not yet known
+function heldOf(pr, rows, { root, bd, verifyRecord, affected = null }) {
+  const { texts, notes } = storiesOn(rows, root, bd);
+  // a story that cannot be read may hold a regression: never taken as holding none
+  if (notes.length) {
+    return { refuse: { why: `PR ${pr}: whether a regression is held cannot be told. ${notes.join(' ')}`, fix: `Make the pull request's beads and story files readable, then check again: ${R.cmd('merge-gate.js', `check ${pr}`)}` } };
+  }
+  const held = texts.flatMap((t) => HELD.parseHeld(t))
+    .filter((r) => (r.pr ? r.pr === String(pr) : affected === null || affected.includes(r.id)));
+  // the verified record, with the owner's own messages it rests on
+  const ownerWords = (rid) => {
+    let raw = null;
+    const verdict = require('./lib/gate-context.js').ownerRecord(root, rid, (r, i) => { raw = (verifyRecord || require('./lib/operator-records.js').verifyRecord)(r, i); return raw; });
+    return { ...verdict, inputs: verdict.ok ? (raw.chain || []).filter((h) => h && h.kind === 'input' && h.source === 'human').map((h) => String(h.text || '')) : [] };
+  };
+  const at = [...new Set(held.map((r) => r.id))].map((id) => ({ id, ...HELD.standing(id, held, { pr, ownerRecord: ownerWords }) }));
+  const short_ = at.filter((x) => x.state === 'incomplete');
+  if (short_.length) {
+    return { refuse: { why: `PR ${pr} is held on a regression the owner cannot yet judge: ${short_.map((x) => `${x.id} lacks ${x.lacks.join(', ')}`).join('; ')}`,
+      fix: `Its owner completes the "## Held regressions" row in the story. Send it back: ${R.cmd('review.js', `send-back ${pr} --reason changes --note 'complete the held regression'`)}` } };
+  }
+  const waiting = at.filter((x) => x.state === 'waiting');
+  if (waiting.length) {
+    return { refuse: { why: `PR ${pr} is held: ${waiting.map((x) => `${x.id} cannot be fixed (${HELD.facts(x.row)}) and waits for the owner's very explicit approval: ${x.why}`).join('; ')}`,
+      fix: `Mark the story blocked and have the Chief of Staff put these facts to the owner, to discuss whether to proceed. It goes on only when the owner sends, as a message of its own, ${waiting.map((x) => `"${HELD.sentence(x.id, pr)}"`).join(' and ')}, and that record is in the row's Approval cell; then its tests are updated in this pull request, so it merges green. Otherwise it is not shipped. Only a regression that is fixed has its row removed.` } };
+  }
+  return { approved: at.filter((x) => x.state === 'approved') };
+}
+
+const shipping = (pr, approved) => `PR ${pr} ships a known regression the owner approved: ${approved.map((x) => `${x.id} (${x.record}; ${HELD.facts(x.row)})`).join('; ')}`;
+
+function updateTests(pr, approved, reason) {
+  const ids = approved.map((x) => x.id).join(', ');
+  return `The owner approved shipping the ${ids} regression${approved.length === 1 ? '' : 's'}. Its owner updates the broken tests to the new behaviour in this pull request, so CI and every check pass and main stays green: ${R.cmd('review.js', `send-back ${pr} --reason ${reason} --note 'update the tests of the approved ${ids} regression'`)}`;
 }
 
 const hasOrigin = (dir) => spawnSync('git', ['-C', dir, 'remote', 'get-url', 'origin'], { encoding: 'utf8', timeout: 5000 }).status === 0;
@@ -261,7 +277,7 @@ function check(root, pr, opts) {
   const warn = [...(g.warnings || []).map((w) => w.detail), ...(impact ? [impact] : [])].map((d) => `warning: ${d}`);
   if (!g.ok) return { code: 1, out: [`merge-gate: refused: ${g.why}.`, g.fix, ...warn].join('\n'), gate: g };
   const via = g.view.unavailable ? ` (gh: ${g.view.unavailable}; head and CI from the record)` : '';
-  return { code: 0, out: [`merge-gate: PR ${pr} passes at ${R.short(g.head)}: review ${g.review.id} by ${g.review.reviewer}, ${g.ci && g.ci.state === 'red' ? `CI red only from the held regression(s) ${g.review.ci_held.ids.join(', ')}, as the review records` : 'CI green'}${via}.`,
+  return { code: 0, out: [`merge-gate: PR ${pr} passes at ${R.short(g.head)}: review ${g.review.id} by ${g.review.reviewer}, CI green${via}.`,
     `Merge: ${mergeCmdFor(g.view)(pr, opts.repo, R.FULL_SHA.test(g.head) ? g.head : null)}, then ${R.cmd('merge-gate.js', `merged ${pr}`)}`, ...warn].join('\n'), gate: g };
 }
 

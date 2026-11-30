@@ -18,7 +18,9 @@ function parseHeld(text) {
     // a "|" inside a cell is written inside backticks
     const [id = '', blocker = '', why = '', impact = '', around = '', approval = ''] = (line.trim().replace(/^\||\|$/g, '').match(/(?:`[^`]*`|[^|])+/g) || []).map((c) => c.trim());
     if (!id || /^:?-+:?$/.test(id) || /^blocker$/i.test(blocker)) continue;
-    rows.push({ id: id.replace(/`/g, ''), blocker, why, impact, around, approval: approval.replace(/`/g, '') });
+    // "import (PR 478)" holds that pull request alone; a row naming none holds any that affects the feature
+    const [, name, pr = null] = /^(.*?)(?:\s*\(PR\s*#?(\d+)\))?$/i.exec(id.replace(/`/g, ''));
+    rows.push({ id: name, pr, blocker, why, impact, around, approval: approval.replace(/`/g, '') });
   }
   return rows;
 }
@@ -53,17 +55,6 @@ function standing(id, rows, { pr, ownerRecord }) {
   return best;
 }
 
-// The failing CI runs of a head, each named by its check and its run's address, so an attribution made
-// on them never covers a later run. Null where nothing can be bound: no failure, a check still running,
-// or a failure with no address.
-function redRuns(rollup) {
-  const { ciOf } = require('./reviews.js');
-  const all = (Array.isArray(rollup) ? rollup : []).map((c) => ({ c, state: ciOf([c]).state }));
-  if (all.some((x) => x.state === 'pending')) return null;
-  const runs = all.filter((x) => x.state === 'red').map(({ c }) => (c.detailsUrl || c.targetUrl ? `${c.name || c.context || 'check'} ${c.detailsUrl || c.targetUrl}` : null));
-  return runs.length && runs.every(Boolean) ? runs : null;
-}
-
 const facts = (r) => `blocker: ${r.blocker}; not shippable because: ${r.why}; impact: ${r.impact}; with or around: ${r.around}`;
 
-module.exports = { parseHeld, standing, facts, sentence, approves, redRuns };
+module.exports = { parseHeld, standing, facts, sentence, approves };

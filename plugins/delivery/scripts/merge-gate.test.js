@@ -273,57 +273,53 @@ test('merge-gate: a regression that cannot be fixed is held until the owner appr
     assert.match(g.why, /holds no message of theirs reading "I approve shipping the import regression in PR 478"/);
   }
   for (const said of ['I approve shipping the import regression in PR 478', 'i approve shipping the `import` regression in #478.', 'I approve shipping the export regression in PR 478\nI approve shipping the import regression in pull request 478']) {
+    // approved, and the check still fails: its tests are updated in the pull request before it merges
     const g = gate(said);
-    assert.equal(g.ok, true, `${said}: ${g.why}`);
-    assert.match(g.warnings.map((w) => w.detail).join(), /ships a known regression the owner approved: import \(dec-chief-of-staff-60; blocker: the parser drops quotes/);
+    assert.equal(g.ok, false, said);
+    assert.match(g.why, /does not record its check passing/);
+    assert.match(g.fix, /^The owner approved shipping the import regression\. Its owner updates the broken tests to the new behaviour in this pull request.*send-back 478 --reason changes/);
+    assert.doesNotMatch(g.fix, /For the others/);
   }
-
-  // CI runs the broken test too: red passes only for the runs the review laid on that held regression
-  const failing = (run, name = 'tests') => ({ __typename: 'CheckRun', name, status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: `https://ci.example/${run}` });
-  const rollup = (...entries) => h.setPr(478, (p) => { p.statusCheckRollup = entries; });
   const approved = () => gate('I approve shipping the import regression in PR 478');
-  const record = (flags, result = 'pass') => h.review('builder-2', `record 478 --head ${sha} --result ${result} --summary 'import is held' ${flags}`);
-  rollup(failing('run/1'));
-  assert.match(approved().why, /CI is red/, 'no attribution: red as ever');
-  rollup({ __typename: 'CheckRun', name: 'tests', status: 'IN_PROGRESS' }, failing('run/1'));
-  assert.equal(record('--ci-held import').code, 1, 'a check still running: nothing to bind');
-  rollup(...GREEN);
-  assert.equal(record('--ci-held import').code, 1, 'nothing failing');
-  rollup(failing('run/1'));
-  assert.equal(record('--ci-held import', 'changes').code, 2);
-  assert.equal(record('--ci-held import --checked import').code, 2);
-  const recorded = record('--ci-held import');
-  assert.equal(recorded.code, 0, recorded.out);
-  // before the approval the gate shows the hold and the sentence, not "CI is red"
+  // CI runs the broken test too: before the approval the hold is shown, after it CI is red as ever
+  const ci = (conclusion) => h.setPr(478, (p) => { p.statusCheckRollup = [{ __typename: 'CheckRun', name: 'tests', status: 'COMPLETED', conclusion }]; });
+  ci('FAILURE');
   hold(row(''));
-  assert.match(check().out, /PR 478 is held: import cannot be fixed.*I approve shipping the import regression in PR 478/s);
+  assert.match(check().out, /PR 478 is held: import cannot be fixed.*I approve shipping the import regression in PR 478.*merges green/s);
+  assert.doesNotMatch(check().out, /CI is red/);
   hold(row('dec-chief-of-staff-60'));
-  assert.match(gate('ship it').why, /PR 478 is held/);
-  const passes = approved();
-  assert.equal(passes.ok, true, passes.why);
-  assert.equal(passes.ci.state, 'red');
-  // another failing run, a further failing check, or a check running again: red as ever
-  for (const entries of [[failing('run/2')], [failing('run/1'), failing('run/3', 'lint')], [failing('run/1'), { __typename: 'CheckRun', name: 'e2e', status: 'QUEUED' }]]) {
-    rollup(...entries);
-    assert.match(approved().why, /CI is red/, JSON.stringify(entries));
-  }
-  rollup(failing('run/1'));
-  // the review lays it on a feature that is not an approved held regression
-  assert.equal(record('--ci-held export').code, 0);
-  assert.match(approved().why, /CI is red on .* the review lays it on export, which is not a held regression the owner approved/);
-  // a row that names no feature, or is not the shape review.js writes, never passes red CI
-  rollup(failing('run/1'));
-  const Rv = require('./lib/reviews.js');
-  const run = require('./lib/held.js').redRuns([failing('run/1')])[0];
-  for (const bad of [{ ids: [], runs: [run] }, { runs: [run] }, { ids: 'import', runs: [run] }, { ids: [''], runs: [run] }, { ids: ['import'], runs: run }, { ids: ['import'] }]) {
-    Rv.append(h.root, 478, { type: 'review', head: sha, result: 'pass', reviewer: 'builder-2', kind: 'independent', summary: 'hand-shaped', repo: 'example/example', ci_held: bad }, 'builder-2');
-    assert.match(approved().why, /CI is red/, JSON.stringify(bad));
-  }
-  assert.equal(record('--ci-held import').code, 0);
-  assert.equal(approved().ok, true, 'and the real record passes again');
-  // a later pass without the attribution takes it back
-  assert.equal(record('').code, 0);
-  assert.match(approved().why, /CI is red/);
+  const still = approved();
+  assert.equal(still.ok, false);
+  assert.match(still.why, /^CI is red/);
+  assert.match(still.fix, /updates the broken tests.*send-back 478 --reason ci/);
+  // updated: green, the check recorded passing, and the approval still asked for
+  ci('SUCCESS');
+  assert.equal(h.review('builder-2', `record 478 --head ${sha} --result pass --summary 'tests updated' --checked import`).code, 0);
+  const merges = approved();
+  assert.equal(merges.ok, true, merges.why);
+  assert.match(merges.warnings.map((w) => w.detail).join(), /ships a known regression the owner approved: import \(dec-chief-of-staff-60; blocker: the parser drops quotes/);
+  // a test rewritten to pass is no approval
+  hold(row(''));
+  assert.match(check().out, /PR 478 is held: import/);
+  hold('| import | the parser drops quotes | | | |');
+  assert.match(check().out, /the owner cannot yet judge/);
+  // a row naming another pull request holds only that one; one naming this one holds it
+  hold(row('').replace('| import |', '| import (PR 480) |'));
+  assert.match(check().out, /passes at/);
+  hold(row('').replace('| import |', '| import (PR 478) |'));
+  assert.match(check().out, /PR 478 is held: import/);
+  hold(row('dec-chief-of-staff-60').replace('| import |', '| `import` (PR #478) |'));
+  assert.equal(approved().ok, true);
+  // an unnamed row for a feature this pull request does not reach holds nothing
+  hold(row('').replace('| import |', '| export |'));
+  assert.match(check().out, /passes at/);
+  // stories that cannot be read are never taken as holding nothing
+  hold(row(''));
+  const gateWith = (bd) => mergeGate.gate(h.root, '478', { gh: () => h.gh()[478], repo: 'example/example', team: loadManifest(h.root).team, roleDir: h.roleDir('delivery-lead'), planDrift: () => [], bd });
+  assert.match(gateWith({ show: () => { throw new Error('bd is down'); } }).why, /whether a regression is held cannot be told\. Bead .* was not read/);
+  assert.match(gateWith({ show: () => ({ metadata: { story_file: 'gone.md' } }) }).why, /cannot be told\. Story file gone\.md was not read/);
+  hold('');
+  assert.match(check().out, /passes at/);
 });
 
 test('merge-gate: with no checkout of the product it refuses, never reading the planning repository as the product', () => {
@@ -449,6 +445,10 @@ test('R-32: a conflict goes back to its owner (bead note and message); after the
 // reach the owner
 test('review-run: the reviewer may pass a held regression\'s suite failure and no other (the merge is refused until it is approved)', () => {
   const agent = fs.readFileSync(path.join(__dirname, '..', 'agents', 'pr-reviewer.md'), 'utf8');
+  assert.match(agent, /Once the Approval cell is filled, this pull request updates those tests to the new behaviour/);
+  assert.match(agent, /One exception, while the row's Approval cell is empty/);
+  assert.match(agent, /holds that feature for this pull request/);
+  assert.match(fs.readFileSync(path.join(__dirname, 'review.js'), 'utf8'), /with its Approval empty.*Once approved, the held tests are updated in this pull request/);
   assert.match(agent, /belongs to that held regression only when both are true: the same test fails in that feature's own `feature-check:` output, and the row's Blocker explains why it fails/);
   assert.match(agent, /A check that runs more than its feature does not make an unrelated failure belong\. Begin your summary with the name of each such test/);
   assert.match(agent, /A criterion whose own test fails is not met, held or not\./);
