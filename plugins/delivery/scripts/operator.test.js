@@ -125,6 +125,31 @@ test('decision-record: an earlier session\'s registration is never read beside t
   assert.match(other.out + other.err, /is not this session's own transcript/);
 });
 
+// Claude Code starts a resumed or continued session's file with the earlier history, re-stamped
+test('decision-record: history copied into a resumed session is never listed as the owner\'s new words', () => {
+  const said = (text, n, at) => ({ ...human(text, n, SID), timestamp: new Date(at).toISOString() });
+  const { root, cos, env } = liveSession(SID, [said('Ship the old thing.', 1, Date.now() - 120000), said('Just typed, before the file.', 2, Date.now() - 5000), human('Typed in this session.', 3, SID)]);
+  const p = run(cos, ['pending'], { env });
+  assert.match(p.out, /Just typed, before the file/);
+  assert.match(p.out, /Typed in this session/);
+  assert.doesNotMatch(p.out, /Ship the old thing/);
+  // a later read leaves out the same, and keeps what is new
+  const file = path.join(env.CLAUDE_CONFIG_DIR, 'projects', '-some-directory', `${SID}.jsonl`);
+  fs.appendFileSync(file, `${JSON.stringify(said('Said after the first read.', 4, Date.now()))}\n`);
+  const q = run(cos, ['pending'], { env });
+  assert.match(q.out, /Said after the first read/);
+  assert.doesNotMatch(q.out, /Ship the old thing/);
+  // kept, as an earlier word of theirs, and marked so
+  const old = require('./lib/operator-log.js').getInput(root, 'in-pc-000001');
+  assert.deepStrictEqual([old.text, old.pre_role], ['Ship the old thing.', true]);
+});
+
+test('decision-record: pending says when the session\'s words cannot be understood', () => {
+  const odd = [1, 2, 3, 4].map((n) => ({ type: 'user', uuid: `o${n}`, timestamp: '2099-10-13T10:00:00.000Z', sessionId: SID, message: { role: 'user', content: `hi ${n}` } }));
+  const { cos, env } = liveSession(SID, odd);
+  assert.match(run(cos, ['pending'], { env }).out, /warning: this session's latest words are not read: the transcript format was not recognised/);
+});
+
 test('decision-record: a session id that is not a plain one finds no file, and the newest of two is read', () => {
   const T = require('./lib/transcript.js');
   const config = mk('opcli-config-');

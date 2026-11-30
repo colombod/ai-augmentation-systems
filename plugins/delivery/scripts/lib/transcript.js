@@ -141,6 +141,19 @@ function ownTranscript(env = process.env) {
   return found.length ? found.sort((a, b) => b.at - a.at)[0].file : null;
 }
 
+// Claude Code begins a resumed, continued or forked session's file with a copy of the earlier history,
+// re-stamped as this session's and still typed by a person, keeping the old times. Only what is dated
+// from the file's creation on was said in this session. A new session's first prompt can be dated a
+// little before its file (11 s the most seen on 2.1.3xx); copied prompts were over a minute older.
+// Null where the file system gives no creation time.
+const BIRTH_LEEWAY_MS = 30000;
+function startedAt(file) {
+  try {
+    const born = fs.statSync(file).birthtimeMs;
+    return born > 0 ? new Date(born - BIRTH_LEEWAY_MS).toISOString() : null;
+  } catch (err) { return null; }
+}
+
 // Read complete lines. `fromOffset` (bytes already consumed, with `fromLine` the line count at that
 // offset) lets a caller resume without rereading; without it, `fromLine` lines are skipped from the
 // top. A final line without a newline is left for the next read (the harness may still be writing).
@@ -290,4 +303,4 @@ function turnIn(file, size, maxBytes) {
   return out;
 }
 
-module.exports = { ownSessionId, ownTranscript, classifyRecord, readHumanInputs, formatStatus, currentTurn, WAKE_OPENING, RELAY_MARKER, TEST_MARKER, marked };
+module.exports = { ownSessionId, ownTranscript, startedAt, classifyRecord, readHumanInputs, formatStatus, currentTurn, WAKE_OPENING, RELAY_MARKER, TEST_MARKER, marked };
