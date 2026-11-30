@@ -15,6 +15,8 @@
 // Delivery Manager records the subagent or bot it asked, by id, and never in a session's name. Bots
 // are advisory. Identities are compared normalised (case, user@host/ and @host forms). Size and scope
 // are warnings, never a refusal. Exit codes: 0 done; 1 refused; 2 usage.
+const fs = require('fs');
+const path = require('path');
 const R = require('./lib/reviews.js');
 const W = require('./lib/warnings.js');
 const G = require('./lib/gates.js');
@@ -72,6 +74,15 @@ function beadsOf(store, ids) {
   return { beads: out };
 }
 
+// whether these beads' stories hold a regression; a story that cannot be read counts as one that may
+function holdsAny(root, beads) {
+  return beads.some((b) => {
+    const file = (b.metadata || {}).story_file;
+    if (!file) return false;
+    try { return require('./lib/held.js').parseHeld(fs.readFileSync(path.join(root, '.delivery', 'stories', path.basename(String(file))), 'utf8')).length > 0; } catch (err) { return true; }
+  });
+}
+
 function sizeThreshold(root) {
   try { return require('./lib/goal.js').value(root, 'pr_size_lines', { warn: false }) || R.DEFAULT_SIZE; } catch (err) { return R.DEFAULT_SIZE; }
 }
@@ -100,12 +111,17 @@ function instancesOf(who) {
 // the Delivery Manager under any of its names: its instance, its role, the delivery-manager alias, its actor
 const isManager = (who, id) => R.norm(id) === DM || [who.instance, who.actor].filter(Boolean).some((x) => R.norm(x) === R.norm(id));
 
-function reviewerBrief(pr, head, req) {
+function reviewerBrief(pr, head, req, held) {
   return [
     'Reviewer brief (give it to the reviewer as written):',
     `  Review pull request ${pr} of ${req.repo} at head ${head} only (\`gh pr diff ${pr} -R ${req.repo}\`; check it out and test it with \`node \${CLAUDE_PLUGIN_ROOT}/scripts/review-run.js checkout ${pr} ${head}\` and \`... review-run.js test ${pr}\`), against ${req.beads.join(', ')} and its story's acceptance criteria.`,
     '  Run the product\'s tests on that head and quote their real output. Do not modify code, push, approve on GitHub or merge.',
-    '  `review-run.js test` also runs the checks of the features the change affects: a failed one is `changes` unless the story\'s `## Held regressions` table holds that feature for this pull request with its Approval empty (then judge the rest, name the failure, leave it out of `--checked`; the merge check holds it for the owner). A suite failure does not block a pass only when it also fails on the base branch, or the same test fails in a held feature\'s check output and the row\'s Blocker explains it (begin the summary with its name); any other is `changes`. Once approved, the held tests are updated in this pull request: one still failing, or another expectation changed or removed, is `changes`. Quote its `feature-checks:` line.',
+    ...(held ? [
+      '  `review-run.js test` also runs the checks of the features the change affects: a failed one is `changes` unless the story\'s `## Held regressions` table holds that feature for this pull request with its Approval empty (then judge the rest, name the failure, leave it out of `--checked`; the merge check holds it for the owner). A suite failure does not block a pass only when it also fails on the base branch, or the same test fails in a held feature\'s check output and the row\'s Blocker explains it (begin the summary with its name); any other is `changes`. Once approved, the held tests are updated in this pull request: one still failing, or another expectation changed or removed, is `changes`.',
+      '  Quote its `feature-checks:` line.',
+    ] : [
+      '  `review-run.js test` also runs the checks of the features the change affects: a failed one is `changes`, and so is a suite failure that is not also on the base branch. Quote its `feature-checks:` line.',
+    ]),
     '  Report `pass` or `changes` on the first line, then each finding: file:line, what is wrong, why it matters.',
     `Record the outcome: ${R.cmd('review.js', `record ${pr} --head ${head} --result pass|changes${req.session ? '' : ` --by ${req.reviewer}`} --summary '<one line>'`)}`,
     '  With a pass, add `--checked <ids>`: the features whose checks passed, as the `feature-checks:` line names them.',
@@ -172,7 +188,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, gh, now, who: 
     const session = team.some((i) => R.norm(i.instance) === R.norm(a.reviewer));
     const row = R.append(who.root, pr, { type: 'request', head, branch: branch || null, owner: bound.owner, reviewer: a.reviewer, session, beads: ids, stories, authors, title: (story && story.title) || view.title || null, lines: Number.isFinite(lines) ? lines : null, ...base }, who.instance);
     const warned = warnings.map((w) => { const x = W.record(who.root, { ...w, bead: stories[0], raisedBy: who.instance, instance: who.instance }); return `warning ${x ? x.id : 'unrecorded'}: ${w.detail}`; });
-    return { code: 0, row, out: [`${row.id}: review of PR ${pr} at ${R.short(head)} requested from ${a.reviewer}`, ...warned, ...reviewerBrief(pr, head, row)].join('\n') + published(row) };
+    return { code: 0, row, out: [`${row.id}: review of PR ${pr} at ${R.short(head)} requested from ${a.reviewer}`, ...warned, ...reviewerBrief(pr, head, row, holdsAny(who.root, got.beads))].join('\n') + published(row) };
   }
 
   if (sub === 'record') {
