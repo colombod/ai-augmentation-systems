@@ -36,6 +36,8 @@ function clearRoleEnv(env = process.env) {
   // the process, so the scope fails and the test's fake session never runs. A test that means a manager
   // gives one of its own (a runtime directory and a fake systemd-run).
   delete env.XDG_RUNTIME_DIR;
+  // nor reads the transcript of the session running it
+  delete env.CLAUDE_CODE_SESSION_ID;
   const fs = require('fs');
   env.CLAUDE_CONFIG_DIR = fs.mkdtempSync(require('path').join(require('os').tmpdir(), 'claude-config-'));
   made.add(env.CLAUDE_CONFIG_DIR);

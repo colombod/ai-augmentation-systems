@@ -121,6 +121,26 @@ function classifyRecord(record) {
   };
 }
 
+// Where this session's own transcript is. No hook is registered to hand it over, and none is needed:
+// Claude Code gives every command its session id (CLAUDE_CODE_SESSION_ID) and names the transcript after
+// it, under projects/<directory>/ of its configuration directory. Null where the id is not a plain one
+// or no such file exists; the newest where a session left one under two directories.
+const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9-]{7,63}$/;
+const ownSessionId = (env = process.env) => (SESSION_ID.test(env.CLAUDE_CODE_SESSION_ID || '') ? env.CLAUDE_CODE_SESSION_ID : null);
+function ownTranscript(env = process.env) {
+  const id = ownSessionId(env);
+  if (!id) return null;
+  const projects = path.join(env.CLAUDE_CONFIG_DIR || path.join(require('os').homedir(), '.claude'), 'projects');
+  const found = [];
+  try {
+    for (const dir of fs.readdirSync(projects)) {
+      const file = path.join(projects, dir, `${id}.jsonl`);
+      try { found.push({ file, at: fs.statSync(file).mtimeMs }); } catch (err) { /* not in this one */ }
+    }
+  } catch (err) { return null; }
+  return found.length ? found.sort((a, b) => b.at - a.at)[0].file : null;
+}
+
 // Read complete lines. `fromOffset` (bytes already consumed, with `fromLine` the line count at that
 // offset) lets a caller resume without rereading; without it, `fromLine` lines are skipped from the
 // top. A final line without a newline is left for the next read (the harness may still be writing).
@@ -270,4 +290,4 @@ function turnIn(file, size, maxBytes) {
   return out;
 }
 
-module.exports = { classifyRecord, readHumanInputs, formatStatus, currentTurn, WAKE_OPENING, RELAY_MARKER, TEST_MARKER, marked };
+module.exports = { ownSessionId, ownTranscript, classifyRecord, readHumanInputs, formatStatus, currentTurn, WAKE_OPENING, RELAY_MARKER, TEST_MARKER, marked };

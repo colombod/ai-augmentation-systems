@@ -33,6 +33,7 @@
     },
     {
       "id": "verified-shipping",
+      "check": "node plugins/delivery/scripts/testing/run-tests.js --test-name-pattern '^evidence.js'",
       "name": "Verified shipping: evidence rows, the invocation ledger, the status report",
       "anchors": [
         "plugins/delivery/skills/status/SKILL.md",
@@ -63,6 +64,7 @@
     },
     {
       "id": "decision-record",
+      "check": "node plugins/delivery/scripts/testing/run-tests.js --test-name-pattern '^decision-record: |^record syncs first|^sync prints added'",
       "name": "Record an owner decision with the owner's exact words",
       "anchors": [
         "plugins/delivery/skills/decision/SKILL.md",
@@ -71,6 +73,7 @@
     },
     {
       "id": "beads-work-queue",
+      "check": "node plugins/delivery/scripts/testing/run-tests.js --test-name-pattern '^applyPlan |^CLI materialises|^reconcile |^loadInputs '",
       "name": "Turn stories into a beads work queue",
       "anchors": [
         "plugins/delivery/skills/materialise/SKILL.md",
