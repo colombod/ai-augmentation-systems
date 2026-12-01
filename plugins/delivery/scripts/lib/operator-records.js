@@ -92,7 +92,11 @@ function hasNegation(segment, { before }) {
 // legitimate answer, not a dropped negation). Terminal punctuation and whitespace are ignored.
 const wholeForm = (s) => s.replace(/[\s.!?,;:]+$/u, '').trim();
 
-function quoteCheck(inputText, quote) {
+function quoteCheck(said, quoted) {
+  // both without home folders, addresses or keys, so an input captured before they were left out still
+  // matches, and the excerpt a record keeps holds none
+  const inputText = require('./pii.js').scrub(said);
+  const quote = require('./pii.js').scrub(quoted);
   const q = normMap(quote).norm;
   const whole = wholeForm(normMap(inputText).norm);
   if (whole && wholeForm(q) === whole) {

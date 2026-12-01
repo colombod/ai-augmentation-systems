@@ -5,10 +5,10 @@
 // so they are left as they are.
 const MADE_UP_HOMES = 'runner|user|you|name|me|x|u|alice|bob';
 const RULES = [
-  ['home folder', new RegExp(String.raw`(?:/(?:home|Users)/|\b[A-Za-z]:\\{1,2}Users\\{1,2})(?!(?:${MADE_UP_HOMES})(?![\w.-]))[A-Za-z_][\w-]*(?:\.[\w-]+)*`, 'gi'), '~'],
-  // not git@host (a remote's address), a no-reply address, a reserved example domain, a name ending in a
+  ['home folder', new RegExp(String.raw`(?<![\w.-])(?:/(?:home|Users)/|\b[A-Za-z]:\\{1,2}Users\\{1,2})(?!(?:${MADE_UP_HOMES})(?![\w.-]))[A-Za-z_][\w-]*(?:\.[\w-]+)*`, 'gi'), '~'],
+  // not git@host (a remote's address), a no-reply address, the placeholder t@t.com, a reserved example domain, a name ending in a
   // file or unit extension, or an escaped line break before a decorator (\n@app.get)
-  ['email address', /(?<![\\\w.%+-])(?!git@)[A-Za-z0-9._%+-]+@(?!(?:users\.noreply\.github\.com|anthropic\.com)(?![\w-]))(?!(?:[\w-]+\.)*(?:(?:example)(?:\.(?:com|org|net))?|test|invalid|localhost|local)(?![\w.-]))(?:[A-Za-z0-9-]+\.)+(?!(?:md|js|ts|py|json|yaml|yml|sh|service|scope|timer|png|get|post)\b)[A-Za-z]{2,}\b/g, '<email>'],
+  ['email address', /(?<![\\\w.%+-])(?!git@|noreply@anthropic\.com(?![\w-])|t@t\.com(?![\w-]))[A-Za-z0-9._%+-]+@(?!users\.noreply\.github\.com(?![\w-]))(?!(?:[\w-]+\.)*(?:(?:example)(?:\.(?:com|org|net))?|test|invalid|localhost|local)(?![\w.-]))(?:[A-Za-z0-9-]+\.)+(?!(?:md|js|ts|py|json|yaml|yml|sh|service|scope|timer|png|get|post)\b)[A-Za-z]{2,}\b/g, '<email>'],
   ['access key', /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{32,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,})\b|-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, '<key>'],
 ];
 

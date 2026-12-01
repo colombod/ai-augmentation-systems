@@ -21,9 +21,11 @@ test('decision-record: what names a person or a key is replaced, and identifiers
   assert.deepEqual(P.findings(SAID), ['home folder', 'email address', 'access key']);
   assert.equal(P.scrub(`C:\\\\${'Users'}\\\\zed\\\\x`), '~\\\\x');
   for (const left of ['dev@trial/builder-9', 'git@github.com:o/r.git', 't@example.test', 'a@example.com', 'x@users.noreply.github.com',
-    'noreply@anthropic.com', 'see spec@attractor-spec.md', 'user@1000.service', '"x\\n@app.get"', 'C:\\\\Users\\\\Alice', 'pc.local', 'dev@pc.local/builder', ['', 'home', 'runner', 'work'].join('/'), ['', 'home', 'u', 'x'].join('/'), 'react@18.2.0', 'sk-short', 'in the home/ folder']) {
+    'noreply@anthropic.com', 't@t.com', ['https://docs.example.com/docs', 'home', 'observability'].join('/'), ['docs', 'Users', 'guide'].join('/'), 'see spec@attractor-spec.md', 'user@1000.service', '"x\\n@app.get"', 'C:\\\\Users\\\\Alice', 'pc.local', 'dev@pc.local/builder', ['', 'home', 'runner', 'work'].join('/'), ['', 'home', 'u', 'x'].join('/'), 'react@18.2.0', 'sk-short', 'in the home/ folder']) {
     assert.equal(P.scrub(left), left, left);
   }
+  assert.equal(P.scrub(`file://${HOME} HOME=${HOME} (${HOME})`), 'file://~/work/notes.md HOME=~/work/notes.md (~/work/notes.md)');
+  assert.equal(P.scrub(['someone', 'anthropic.com'].join('@')), '<email>');
   assert.deepEqual(P.scrubDeep({ a: [SAID, 3, null], [MAIL]: { b: SAID } }), { a: [CLEAN, 3, null], [MAIL]: { b: CLEAN } });
 });
 
@@ -76,6 +78,25 @@ test('decision-record: a question box answer is captured without them', () => {
   const kept = JSON.stringify(log.getInput(root, 'in-pc-000001'));
   assert.match(kept, /Ship ~\/work\/notes\.md\?/);
   assert.ok(!kept.includes(MAIL) && !kept.includes(HOME), kept);
+  // and the redacted record still verifies against the transcript, which holds the words as said
+  const C = require('./lib/confirmation.js');
+  const checked = C.check(root, log.getInput(root, 'in-pc-000001'));
+  assert.equal(checked.verdict, 'verified', checked.reason);
+  // a typed answer keeps the message it answered without them too
+  const typed = [
+    { type: 'assistant', uuid: 'a9', timestamp: '2099-10-13T11:00:00.000Z', message: { role: 'assistant', content: [{ type: 'text', text: `Shall I ask ${MAIL}?` }] } },
+    { type: 'user', origin: { kind: 'human' }, promptId: 'p9', uuid: 'u9', timestamp: '2099-10-13T11:00:01.000Z', sessionId: 's2', message: { role: 'user', content: 'yes' } },
+  ];
+  const second = path.join(mk('pii-tr-'), 't2.jsonl');
+  fs.writeFileSync(second, typed.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  log.syncTranscript({ projectRoot: root, transcriptPath: second, sessionId: 's2', instance: 'chief-of-staff', role: 'chief-of-staff', host: 'pc' });
+  assert.equal(log.getInput(root, 'in-pc-000002').after_assistant.tail, 'Shall I ask <email>?');
+  // an input captured raw, before this, is quoted either way, and the excerpt holds none of it
+  const quote = require('./lib/operator-records.js').quoteCheck;
+  for (const q of [SAID, CLEAN]) {
+    const r = quote(SAID, q);
+    assert.ok(r.ok && !r.excerpt.includes(MAIL) && !r.excerpt.includes(HOME), JSON.stringify(r));
+  }
 });
 
 test('decision-record: the committed files of this repository name no home folder or email address, and hold no key', (t) => {

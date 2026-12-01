@@ -7,6 +7,7 @@
 // exactly one of verified, refused (the evidence contradicts itself) or unresolved (this session cannot
 // check it: an unknown contract major, an unknown provider, a transcript not readable here). Only
 // verified may set a goal field. The operator log is a hash chain, so a stored record is never upgraded.
+const { scrub, scrubDeep } = require('./pii.js');
 const fs = require('fs');
 const path = require('path');
 
@@ -129,11 +130,14 @@ function claudeAdapter(root, input, asked) {
   if (!result || !tur || typeof tur !== 'object' || !tur.answers) return refused(`its native_ref does not resolve in ${tref.file}: no answer ${ref.result_uuid} to ${ref.tool_use_id}`);
   if (!(res.line > ask.line)) return refused(`in ${tref.file} the answer (line ${res.line}) does not follow the question (line ${ask.line})`);
   const shown = ((use.input && use.input.questions) || [])[Number(m[2])];
-  if (!shown || shown.question !== asked.question) return refused(`its question differs from the transcript's (${JSON.stringify(shown ? shown.question : null)})`);
+  // the record is written without home folders, addresses or keys (pii.js): both sides are read that way
+  const same = (a, b) => scrub(a) === scrub(b);
+  if (!shown || !same(shown.question, asked.question)) return refused(`its question differs from the transcript's (${JSON.stringify(shown ? shown.question : null)})`);
   const labels = (shown.options || []).map((o) => o && o.label);
-  if (!sameList(labels, asked.choices)) return refused(`its choices differ from the transcript's (${JSON.stringify(labels)})`);
+  if (!sameList(labels.map(scrub), scrubDeep(asked.choices))) return refused(`its choices differ from the transcript's (${JSON.stringify(labels)})`);
   if ((shown.multiSelect === true) !== asked.multi_select) return refused('its multi_select differs from the transcript\'s');
-  if (tur.answers[asked.question] !== asked.answer) return refused(`its answer differs from the transcript's (${JSON.stringify(tur.answers[asked.question] === undefined ? null : tur.answers[asked.question])})`);
+  const given = tur.answers[shown.question];
+  if (!same(given, asked.answer)) return refused(`its answer differs from the transcript's (${JSON.stringify(given === undefined ? null : scrub(given))})`);
   if (asked.asked_at !== (ask.rec.timestamp || null) || asked.answered_at !== (res.rec.timestamp || null)) return refused('its asked_at or answered_at differs from the transcript\'s');
   if (input.session_id && res.rec.sessionId && input.session_id !== res.rec.sessionId) return refused(`its session ${input.session_id} is not the transcript's (${res.rec.sessionId})`);
   return { verdict: 'verified' };

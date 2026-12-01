@@ -77,7 +77,7 @@ for (const file of dotFiles) {
       if (needsGitRepoCwd(dotPath)) {
         cwd = mkdtempSync(join(tmpdir(), `attractorify-example-${name}-cwd-`))
         execFileSync('git', ['init', '-q'], { cwd })
-        execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init'], {
+        execFileSync('git', ['-c', 'user.email=t@t.com', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init'], {
           cwd,
         })
       }

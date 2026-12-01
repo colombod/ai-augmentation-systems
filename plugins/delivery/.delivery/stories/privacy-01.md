@@ -47,6 +47,9 @@ machine.
 | `plugins/delivery/scripts/start.js` | modify: say that the default host name is the machine's |
 | `plugins/delivery/scripts/privacy.test.js` | create: the rules, and the check of the committed files |
 | `plugins/delivery/scripts/operator.test.js` | modify |
+| `plugins/delivery/scripts/lib/confirmation.js` | modify: a redacted question record still verifies |
+| `plugins/delivery/scripts/lib/operator-records.js` | modify: quoting an input captured before |
+| `plugins/delivery/scripts/start.test.js` | modify |
 | `plugins/delivery/scripts/prepare-role.test.js` | modify |
 | `plugins/delivery/docs/reference.md` | modify: what is replaced |
 
