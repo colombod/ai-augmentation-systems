@@ -5,12 +5,12 @@
     "url": "https://github.com/colombod"
   },
   "version": "1.1.0",
-  "description": "Private marketplace of AI augmentation systems. Each plugin is self-contained under plugins/<name>/ and versioned independently of this registry.",
+  "description": "Marketplace of AI augmentation systems. Each plugin is self-contained under plugins/<name>/ and versioned independently of this registry.",
   "plugins": [
     {
       "name": "delivery",
       "source": "./plugins/delivery",
-      "version": "0.57.3",
+      "version": "0.57.4",
       "description": "Intent-to-implementation planning pipeline: research, evidence-graded personas, journey simulation, PRD, MVP staging, design system, architecture, roadmap, stories, sprint scoping, handoff to an external runner (e.g. superpowers), independent acceptance review and plan re-alignment. Adversarial challenge at every gate; a shipping team of role sessions (Chief of Staff, Product Manager, Delivery Manager, builders) carries it to shipped product.",
       "keywords": [
         "product",

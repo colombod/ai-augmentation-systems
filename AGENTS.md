@@ -8,7 +8,7 @@ Read this file, then the AGENTS.md of the plugin you are working on.
 
 ## What this repository is
 
-A private Claude Code **plugin marketplace**. Each plugin is a self-contained capability
+A public Claude Code **plugin marketplace**: everything committed or pushed here, beads data included, can be read by anyone. Each plugin is a self-contained capability
 installed via `/plugin install <name>@ai-augmentation-systems`.
 
 ```

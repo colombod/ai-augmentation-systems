@@ -9,7 +9,7 @@ Delivery takes an idea to a shipped, verified product in small, closed steps. Yo
 /plugin install delivery@ai-augmentation-systems
 ```
 
-You need Claude Code, Node 18 or later, and git. The repository is private, so the marketplace step clones with your existing git credentials. The plugin registers no hooks that can block anything, writes nothing into your Claude settings, and starts no background sessions.
+You need Claude Code, Node 18 or later, and git. The repository is public, so the marketplace step needs no access grant. The plugin registers no hooks that can block anything, writes nothing into your Claude settings, and starts no background sessions.
 
 ## Quick start
 
