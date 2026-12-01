@@ -163,6 +163,20 @@ test('decision-record: a session id that is not a plain one finds no file, and t
   for (const id of ['../../secret', '..%2Fsecret', 'short', '', undefined]) assert.strictEqual(T.ownTranscript(env(id)), null, String(id));
 });
 
+test('decision-record: a decision\'s own words are written without a home folder or an address', () => {
+  const home = ['', 'home', 'zed', 'notes.md'].join('/');
+  const mail = ['zed.q', 'corp-mail.com'].join('@');
+  const said = `Keep ${home} out of it.`;
+  const { root, cos, env } = liveSession(SID, [human(said, 1, SID)]);
+  run(cos, ['pending'], { env });
+  // the owner's words are quoted as they were said, and match what was captured
+  const r = run(cos, ['record', '--cite', 'in-pc-000001', '--quote', said, '--statement', `Ask ${mail} about ${home}`], { env });
+  assert.strictEqual(r.status, 0, r.err + r.out);
+  const kept = fs.readFileSync(path.join(root, '.delivery/operator/records/chief-of-staff.ndjson'), 'utf8');
+  assert.match(kept, /Ask <email> about ~\/notes\.md/);
+  assert.ok(!kept.includes(mail) && !kept.includes(home), kept);
+});
+
 test('sync prints added N (status); a second sync adds nothing; --json', () => {
   const { cos } = cosFixture();
   const r = run(cos, ['sync']);

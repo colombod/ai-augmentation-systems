@@ -1,11 +1,11 @@
 # Spike results: beads topology for a team on several hosts
 
-**Why:** the Vault's beads run on one Dolt server on Wintermute, reached from the owner's PC by a
+**Why:** the Vault's beads run on one Dolt server on devbox, reached from the owner's PC by a
 wrapper over Tailscale (the-vault `AGENTS.md:187-190`), and the plugin's own design copied that
-shape (`.superpowers/specs/2026-10-12-shipping-team-design.md` section 5: `bd_host: wintermute`,
-`dolt_server: true`). On 2026-10-24 that server refused every `bd` command from a Wintermute
+shape (`.superpowers/specs/2026-10-12-shipping-team-design.md` section 5: `bd_host: devbox`,
+`dolt_server: true`). On 2026-10-24 that server refused every `bd` command from a devbox
 session ("Error 1045 (28000): Access denied for user 'root'", the-vault-planning
-`day-one-wintermute.md` at `48d13ca`), and a power cut then took the host down. The owner:
+`day-one-devbox.md` at `48d13ca`), and a power cut then took the host down. The owner:
 "this sounds something not sustainable and working only on this project ... that is something I
 need YOu to generalise when customer use the delivery plugin".
 
@@ -19,10 +19,10 @@ need YOu to generalise when customer use the delivery plugin".
   (`architecture/dolt.md`, Modes of Operation).
 - Server mode authenticates with `BEADS_DOLT_PASSWORD` or `~/.config/beads/credentials`; shared
   server mode puts one server for all projects at `~/.beads/shared-server/`, port 3308
-  (`architecture/dolt.md`, Configuration Reference, Shared Server Mode). Wintermute's server is
-  that one (pid on 127.0.0.1:3308, cwd `~/.beads/shared-server/dolt`, per `day-one-wintermute.md`).
+  (`architecture/dolt.md`, Configuration Reference, Shared Server Mode). devbox's server is
+  that one (pid on 127.0.0.1:3308, cwd `~/.beads/shared-server/dolt`, per `day-one-devbox.md`).
 
-**Run:** `spikes/beads-topology-spike.sh` with bd 1.1.2 (the version on Wintermute; release
+**Run:** `spikes/beads-topology-spike.sh` with bd 1.1.2 (the version on devbox; release
 archive checksum verified against `checksums.txt`), git 2.43.0, cloud host, 2026-10-24 19:5x UTC.
 Two hosts are two clones with separate `HOME`; the remote is a bare git repository. Raw output:
 
@@ -79,4 +79,4 @@ PC, the-vault `AGENTS.md:187`) and bd in WSL.
 
 **Found while checking:** no repository of the Vault holds beads data: `git ls-remote` finds no
 `refs/dolt/data` on `the-vault`, `the-vault-planning` or `mtg-toolkits` (2026-10-24 ~19:50 UTC).
-The Vault's whole issue history is on one disk on Wintermute, with no copy off that machine.
+The Vault's whole issue history is on one disk on devbox, with no copy off that machine.

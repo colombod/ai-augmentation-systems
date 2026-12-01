@@ -88,7 +88,7 @@ test('decideLane refuses with the sanctioned path and allows within lane', () =>
 
 test('decideLane denies browser and computer tools on a headless host, even in a reach lane', () => {
   const policy = { roleId: 'reality-checker', writes: [], bash: ['read'], reach: true };
-  const d = decideLane({ toolName: 'mcp__Claude_Browser__navigate', toolInput: {}, policy, ...ctx({ hostHeadless: true, hostName: 'wintermute', desktopHosts: ['alien51'] }) });
+  const d = decideLane({ toolName: 'mcp__Claude_Browser__navigate', toolInput: {}, policy, ...ctx({ hostHeadless: true, hostName: 'devbox', desktopHosts: ['alien51'] }) });
   assert.equal(d.allow, false);
   assert.match(d.reason, /alien51/);
   assert.equal(decideLane({ toolName: 'mcp__Claude_Browser__navigate', toolInput: {}, policy, ...ctx() }).allow, true);

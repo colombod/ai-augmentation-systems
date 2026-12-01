@@ -814,6 +814,8 @@ function main(argv) {
   let ctx = { json: argv.includes('--json') };
   try {
     const { flags, pos } = parseArgs(argv.slice(1));
+    // free text goes into records that are pushed: it names no person or key, as the captured words do not
+    for (const k of ['quote', 'statement', 'question', 'answer', 'rationale', 'reason', 'grant', 'text', 'recommendation', 'options']) if (typeof flags[k] === 'string') flags[k] = require('./lib/pii.js').scrub(flags[k]);
     ctx.json = !!flags.json;
     ctx = buildContext(flags);
     return handlers[cmd](ctx, flags, pos);

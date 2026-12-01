@@ -53,7 +53,7 @@ Gitea issue API (`/api/v1/repos/owner/umbrella/...`), same run:
 | :-- | :-- |
 | create label `claimed`; create issues 1 and 2 | ok (label id 1; issues 1, 2) |
 | add label to issue 1 | ok |
-| comment "claimed by builder-1@wintermute (refs/claims/1)" | ok, body returned |
+| comment "claimed by builder-1@devbox (refs/claims/1)" | ok, body returned |
 | set assignee | ok (`owner`; the same account for every session) |
 | `POST issues/2/dependencies` with issue 1 | 201 |
 | `GET issues/2/dependencies` / `GET issues/1/blocks` | "story: login" / "story: logout" |
@@ -66,5 +66,5 @@ Gitea issue API (`/api/v1/repos/owner/umbrella/...`), same run:
 
 **Not measured:** GitHub (custom refs under `refs/claims/*`, and its issue dependencies API);
 branch or ref protection rules on either forge; Forgejo; a forge on a private network reached by
-cloud sessions (it cannot be, the same limit as Wintermute: a forge the cloud must use has to be
+cloud sessions (it cannot be, the same limit as devbox: a forge the cloud must use has to be
 reachable from the internet, with a token); API rate limits shared by all sessions on one account.

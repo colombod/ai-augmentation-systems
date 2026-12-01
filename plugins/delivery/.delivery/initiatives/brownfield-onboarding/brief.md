@@ -19,7 +19,7 @@
 
 > "For question 1 yes I confirm the umbrella for both repos, the vault ai agents should be coming now from the delivery plush in but since there are special thing to this system ther should be the “bespoke” infra manager” for the vault, remember that to simplify and focus work the delivery plugin should have the handful of subagents definiton that live in the product repos (or the umbrella ? That is usually private and might be a better place) to handle the specific of the product requirements in infra security and scalability for example"
 
-> "for how the bd logs in the database what do you mean this sounds something not sustainable and working only on this project , the session decided to put beads on Wintermute that is something I need YOu to generalise when customer use the delivery plugin"
+> "for how the bd logs in the database what do you mean this sounds something not sustainable and working only on this project , the session decided to put beads on devbox that is something I need YOu to generalise when customer use the delivery plugin"
 
 No operator record exists; defaults are labelled **default**.
 

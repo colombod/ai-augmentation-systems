@@ -142,7 +142,8 @@ function prepareRole({ projectRoot, instance, teamDir, pluginRoot, productRepo, 
   if (env.DELIVERY_ROLE && user && savedUser && user !== savedUser) {
     throw new Error(`--user ${user} differs from the actor saved for ${instance} (${savedUser}): a role session never changes another role's actor; leave out --user`);
   }
-  const actor = `${user || savedUser || os.userInfo().username}@${role.host}/${instance}`;
+  // not the login name by default: the actor is committed with the records
+  const actor = `${user || savedUser || 'dev'}@${role.host}/${instance}`;
   const marker = {
     instance,
     role: role.id,

@@ -391,7 +391,7 @@ test('a wake whose row is in the rotated log still holds the install', () => {
 
 
 // Claude Code's marketplace clone is shallow: it held only main's tip, never the installed sha, so every
-// gated update was refused with "the installed sha is not known" (wintermute, 0.43.36 to 0.43.37)
+// gated update was refused with "the installed sha is not known" (devbox, 0.43.36 to 0.43.37)
 test('a shallow marketplace clone is deepened until it holds the installed sha, then the gated version installs', () => {
   const f = fixture({ shallow: true, padding: 60 });
   const clone = path.join(f.config, 'plugins', 'marketplaces', 'm');
@@ -410,7 +410,7 @@ test('a shallow clone deepened to the installed sha still refuses an ungated mer
 });
 
 
-// 07407bd on wintermute: a squash merge whose subject ends "(Refs <bead>)", not "(#141)", was refused
+// 07407bd on devbox: a squash merge whose subject ends "(Refs <bead>)", not "(#141)", was refused
 // as naming no pull request though the gate merged it; GitHub names the pull request it merged
 const NO_PR = [{ version: '0.43.31', subject: 'delivery 0.43.31: x (Refs delivery-plugin-planning-0ba)', key: 'm' }];
 const pullsOf = (sha, over = {}) => [{ number: 141, merged_at: T0, merge_commit_sha: sha, ...over }];

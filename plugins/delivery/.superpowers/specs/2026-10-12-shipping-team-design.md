@@ -119,7 +119,7 @@ briefs live in the project repo under `briefs/` and are referenced as `project/<
 project: the-vault
 product_repo: git@github.com:colombod-personal/the-vault.git
 prefix: vault
-bd_host: wintermute
+bd_host: devbox
 budget:
   max_roles: 12
   builders_cap: 3
@@ -145,7 +145,7 @@ roles:
     model: sonnet
   - id: progress-observer
     brief: delivery/qa-strategist
-    host: wintermute
+    host: devbox
     model: haiku
     steward: true
   - id: infra-vercel
@@ -172,7 +172,7 @@ Stored as JSON with the same keys.
 ```yaml
 hosts:
   alien51:   { kind: pc,    bd: wrapper, headless: false, desktop_apps: true }
-  wintermute:{ kind: ssh,   bd: native,  headless: true,  desktop_apps: false, dolt_server: true,
+  devbox:{ kind: ssh,   bd: native,  headless: true,  desktop_apps: false, dolt_server: true,
                lanes: [a, b, c, d], check: vault-check }
   cloud:     { kind: cloud, bd: remote,  headless: true,  desktop_apps: false }
 ```
@@ -729,7 +729,7 @@ Each phase gets its own implementation plan.
 - Join and materialise: run against a scratch pair of repos; assert the role directory contents,
   settings, actor, and the bead graph for a fixture roadmap; idempotency by running twice.
 - Reconcile: fixtures with each drift class, assert one bead per class.
-- Provision: dry-run mode that prints every command and check; a live test on wintermute by hand,
+- Provision: dry-run mode that prints every command and check; a live test on devbox by hand,
   recorded in the provisioning bead.
 - Hire: fixture repos per platform, assert the proposed roster and reasons.
 

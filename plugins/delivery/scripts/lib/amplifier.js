@@ -2,7 +2,7 @@
 // The owner's ruling (2026-10-28): a session on a machine where Amplifier is installed leans on it
 // first. Amplifier owns that machine's own setup there (the amplifier-work-tracker service, its Dolt
 // server and the login it uses), so a Claude session hands a host problem to one `amplifier run` call
-// instead of improvising administration: on Wintermute a session tried to edit the work-tracker's
+// instead of improvising administration: on devbox a session tried to edit the work-tracker's
 // service and to read its credential file, and Claude Code refused both, as it should.
 // Detection reads PATH only (no process is started), so the SessionStart hook can afford it; the
 // version and the work-tracker's health are read by `amplifier.js detect`, on request.
@@ -64,7 +64,7 @@ function detect({ env = process.env, platform = process.platform, run } = {}) {
 }
 
 // bd puts the cause last ("... on server 127.0.0.1:3308: Error 1045 (28000): Access denied for user
-// 'root'"): a long line keeps its end, where the cause is (found running it on Wintermute)
+// 'root'"): a long line keeps its end, where the cause is (found running it on devbox)
 const tail = (s, n) => (s.length > n ? `...${s.slice(-n)}` : s);
 
 // start.js --check rows: none where Amplifier is absent (it is not a prerequisite)

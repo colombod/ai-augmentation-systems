@@ -620,6 +620,7 @@ function scaffold(opts) {
   const say = (s) => out.push(s);
   const projectRoot = path.resolve(project);
   const host = slug(hostFlag || os.hostname().split('.')[0], 'host');
+  if (!hostFlag) say(`delivery start: the host name "${host}" comes from this machine and is committed with the team's files; --host chooses another`);
   const gitEnv = { ...env };
   // --import-beads is checked whole before anything is written, so a refusal changes nothing
   let parsedImport = null;

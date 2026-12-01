@@ -47,7 +47,7 @@ The role's settings (`.claude/settings.local.json`) hold the same `DELIVERY_PROJ
 allow rules for the roles that query the map, written by `prepare-role.js` and covered by a test.
 
 **Still needed:** the same run with the plugin installed (plugin-scoped tool name, the lane hook),
-on pc, wintermute and cloud, in a session where installing the plugin is allowed.
+on pc, devbox and cloud, in a session where installing the plugin is allowed.
 
 ## Spikes 2 and 6: cloud host, from Vault onboarding day one
 
@@ -73,13 +73,13 @@ stayed `2f01eab`. "Shipped" keys on `commit` only; the deployment id is not a st
 
 **Not measured:** fetch p90 (three samples give a max, not a p90); spike 1 with the plugin installed
 (the plugin install and its scripts were refused by that session's permission checks); every
-Wintermute and PC row. The Wintermute steps are in the-vault-planning
-`.delivery/initiatives/onboarding/day-one-wintermute-runbook.md` (`cb149fd`).
+devbox and PC row. The devbox steps are in the-vault-planning
+`.delivery/initiatives/onboarding/day-one-devbox-runbook.md` (`cb149fd`).
 
-## Spikes 2 and 6: wintermute host, from Vault onboarding day one
+## Spikes 2 and 6: devbox host, from Vault onboarding day one
 
 **Source:** `colombod-personal/the-vault-planning` at `48d13ca`,
-`.delivery/initiatives/onboarding/day-one-wintermute.md` (a Remote Control session on Wintermute,
+`.delivery/initiatives/onboarding/day-one-devbox.md` (a Remote Control session on devbox,
 2026-10-24 about 16:00 UTC; Ubuntu 26.04.1, Node v22.23.3, git 2.53.0, bd 1.1.2, gh signed in).
 `/api/health` re-checked here after the run: `commit` `2f01eab`, deployment `the-vault-532iolc5s`.
 
@@ -98,5 +98,5 @@ records for the same commit were made by the owner's account under a different e
 14:05. So a deployments-API reader must accept both environment names, must not count a redeploy of
 the same commit as a new release, and `/api/health` `commit` stays the primary record (ADR-019 point 7).
 
-**Not measured on wintermute:** spike 1 and every plugin step. The auto-mode check refused
+**Not measured on devbox:** spike 1 and every plugin step. The auto-mode check refused
 `claude plugin marketplace add` for the local clone, as on the cloud host's first pass.

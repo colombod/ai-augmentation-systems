@@ -1096,6 +1096,10 @@ The owner runs the enterprise; the Chief of Staff runs the team for the owner (R
     the team's work now?", "Set the weekly budget to 5 units?", "Add billing to the scope?", "Resume
     the team's work now?"), records it with `operator.js ask`, and prints the AskUserQuestion input to
     use: that question, the options Yes and No, single choice;
+  - Records, review rows, warnings, evidence and invocation rows may be pushed to a public repository,
+    so a home folder is written as `~`, an email address as `<email>` and an access key as `<key>`
+    (`scripts/lib/pii.js`). Role actors and host names are identifiers and stay: choose them with
+    `--user` and `--host`. Names of people and other private facts written as plain words are not seen.
   - `operator.js` reads the session's own transcript, which the harness writes. No hook is registered:
     the file is found by the session id Claude Code gives every command (`CLAUDE_CODE_SESSION_ID`),
     under `projects/` of its configuration directory, and `pending`, `record` and `sync` read it first.

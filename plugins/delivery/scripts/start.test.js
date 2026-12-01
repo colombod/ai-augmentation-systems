@@ -894,6 +894,11 @@ test('start: a delivery lead prepared without a product checkout is prepared aga
   assert.ok(fs.existsSync(dir));
 });
 
+test('start: says when the host name it commits comes from this machine, and not when one is chosen', () => {
+  assert.match(start(['--project', productRepo(), '--dry-run']).out, /delivery start: the host name "[^"]+" comes from this machine and is committed/);
+  assert.doesNotMatch(start(['--project', productRepo(), '--host', 'laptop', '--dry-run']).out, /comes from this machine/);
+});
+
 // Copilot on #112: an owner who changes the team's permission mode changes it for every existing role,
 // not only new ones; the role's saved default follows team.json (kk5).
 test('start: changing --permission-mode re-prepares existing roles so their saved default follows', () => {

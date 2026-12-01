@@ -2,7 +2,7 @@
 // sessions, and the check that reads each delivery service's limit against the team size.
 //
 // A systemd service's cgroup has a TasksMax: every thread of every process in it counts. A Claude session
-// is on the order of 100+ tasks (2026-11-08 on wintermute: a Chief of Staff service at TasksMax 300 held
+// is on the order of 100+ tasks (2026-11-08 on devbox: a Chief of Staff service at TasksMax 300 held
 // 182 tasks and started only two or three roles; the watchdog's at 600 held eight roles and aborted them
 // all at their start). Role sessions now start in scopes of their own (lib/team-revive.js scopedCommand),
 // but what a service starts inside itself (the watchdog's wakes, a session the owner started from a unit)
