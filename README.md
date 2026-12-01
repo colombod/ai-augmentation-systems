@@ -1,6 +1,6 @@
 # ai-augmentation-systems
 
-A private Claude Code plugin marketplace for AI augmentation systems — role personas
+A Claude Code plugin marketplace for AI augmentation systems — role personas
 and phase-gated workflows that carry work from a feature idea through to delivered code.
 
 ## Install
@@ -11,9 +11,8 @@ and phase-gated workflows that carry work from a feature idea through to deliver
 /plugin install delivery@ai-augmentation-systems
 ```
 
-The repository is private, so `/plugin marketplace add` clones over your existing
-git credentials. Anyone installing needs read access to this repo and a working
-`gh` or SSH setup.
+The repository is public: installing needs git and no access grant. Everything
+committed or pushed here, beads data included, can be read by anyone.
 
 To enable it automatically for everyone working in a given project, commit this
 to that project's `.claude/settings.json`:
