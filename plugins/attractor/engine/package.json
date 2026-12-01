@@ -14,9 +14,12 @@
     "build": "esbuild src/cli.ts --bundle --platform=node --format=esm --outfile=../dist/attractor.js --banner:js='#!/usr/bin/env node'"
   },
   "dependencies": {
-    "@ts-graphviz/ast": "^3.0.6"
+    "@ts-graphviz/ast": "3.0.6"
   },
   "devDependencies": {
-    "esbuild": "^0.25.0"
+    "esbuild": "0.25.12"
+  },
+  "overrides": {
+    "@ts-graphviz/common": "3.0.5"
   }
 }
