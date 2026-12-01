@@ -18,7 +18,7 @@ Phase, dependency and coverage tables are data.
 
 No operator record exists (no team session has run): the owner's words are cited; each **default** stands in for a decision.
 
-**Team (default):** the owner plus role sessions (Product Manager, Delivery Manager, one builder) on pc, wintermute and cloud; build work runs serially on the one builder.
+**Team (default):** the owner plus role sessions (Product Manager, Delivery Manager, one builder) on pc, devbox and cloud; build work runs serially on the one builder.
 **Fixed dates:** none.
 **Fixed variable (default):** scope, set by the owner: "Yes keep the server in this release", read through "That inventory MUST always be up to date, fresh and real" (`brief.md`). No cut drops the freshness rule or the server's tools; a cut dropping a `must` is taken only with the Product Owner's record.
 
@@ -52,7 +52,7 @@ Release 1 then follows the owner's first ask, blast radius: provenance, then `im
 | Work item | Size | Confidence | Depends on |
 | :-- | :-- | :-- | :-- |
 | Spike 1: minimal real stdio server (`spikes/mcp-spike.js`, one tool, `.mcp.json`): server start, `settings.env`, tool names, frames recorded into fx-mcp-frames (owner decides) | S (2 h) | medium | none: day one, host session |
-| Spike 6: `node:sqlite` on pc, wintermute, cloud; CI Node 24 from the Setup matrix | S (2 h) | high | none: day one, host session |
+| Spike 6: `node:sqlite` on pc, devbox, cloud; CI Node 24 from the Setup matrix | S (2 h) | high | none: day one, host session |
 | Spike 2: mirrors, fetch p90, deployment records, per host | S (4 h) | low | none: day one, host session |
 | `feature-map-01` the map at a 40-hex commit: linear reader, plugin, JS and markdown rules with line evidence, blind and dangling lists, SQLite store refusing any other commit; a call without a 40-hex SHA refused until `feature-map-05` | M | medium | Setup, spike 6 |
 | `feature-map-02` the map tool server: stdio subset, `show_shipped`, `.mcp.json`, lane admission, to spike 1's recorded names | M | medium | spike 1 decision, `feature-map-01` |
@@ -262,8 +262,8 @@ No calendar date is set, so "needed by" is a phase exit or a story.
 | Dependency | Owner | Needed by | Status | If it slips |
 | :-- | :-- | :-- | :-- | :-- |
 | Claude Code starts plugin stdio servers in role sessions, passes `settings.env`, names tools `mcp__plugin_delivery_map__*` (A-1, A-16) | Anthropic (Claude Code); observed by the owner | `feature-map-02` | assumed; spike 1 day one | owner told before any map story; design change or CLI by owner's choice |
-| One owner-started role session per host (pc, wintermute, cloud) for spikes 1, 2, 6; one per release for the L5 file | owner | day one; each release's exit | none run yet | 01 and 02 wait; a release without its L5 file reads "cannot independently confirm" on S6 |
-| Node 22.13+ with `node:sqlite` on pc, wintermute, cloud (A-3) | owner | `feature-map-01` | 22.22.0 here only | map answers refuse on that host; gates warn |
+| One owner-started role session per host (pc, devbox, cloud) for spikes 1, 2, 6; one per release for the L5 file | owner | day one; each release's exit | none run yet | 01 and 02 wait; a release without its L5 file reads "cannot independently confirm" on S6 |
+| Node 22.13+ with `node:sqlite` on pc, devbox, cloud (A-3) | owner | `feature-map-01` | 22.22.0 here only | map answers refuse on that host; gates warn |
 | Owner records: surface (for `surface.json`), one per new area, one per feature batch labelled `feature:<id>` (A-8) | owner | Phase 1 entry (surface); `feature-map-10` (features) | none exist; asked at Phase 1 entry | `surface.json` cannot pass; cut 4 |
 | PRD criteria re-pinned to `df0c0a5` and S-17 reworded | Product Owner | Phase 1 entry | proposed in architecture.md | Phase 1 counts have no accepted criterion |
 | Private mirror access to `the-vault` and `mtg-toolkits` from planner hosts (A-4) | owner | `feature-map-05` | spike 2 | that host maps this repository only, said so |
@@ -321,7 +321,7 @@ Time boxes are hard: a stop rule removes scope, never adds time. The cut lists, 
 | :-- | :-- | :-- |
 | 1 | Is release 1 fixed in what it holds, with the date free to move? | yes |
 | 2 | Is `https://mtgvault.cards` the Vault's production address? At 12:4x UTC today it said it serves `2f01eab`. | yes |
-| 3 | On day one, can you start one role session on each of pc, wintermute and cloud? Three short checks run there (up to 8 hours in all), and no map work starts until they answer. | as soon as you can; the map waits |
+| 3 | On day one, can you start one role session on each of pc, devbox and cloud? Three short checks run there (up to 8 hours in all), and no map work starts until they answer. | as soon as you can; the map waits |
 | 4 | At the first team session, will you record three things: that the map's tools in role sessions are where you use it, one decision opening each area above, and one decision per batch of features naming each feature (for example "the invocation ledger")? | release 1 ships without named features |
 | 5 | Once you have seen "what this story touches" working on this repository, go on to the Vault in release 1, or ship release 1 for this repository and bring the Vault in release 2? | go on |
 | 6 | May a full copy of `mtg-toolkits` be made on one of your machines? The copy here holds only the file list, and the map refuses it. | yes, on cloud |

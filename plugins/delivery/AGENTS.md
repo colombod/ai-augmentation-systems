@@ -87,7 +87,7 @@ broken many times; the owner must never have to check that they are followed.
    server and the logins they use): a session hands a host problem to one `amplifier run` call
    first (`skills/amplifier`). Credentials and services are wired by whatever set the machine up,
    never by an agent at run time: no agent reads a credential file, and the owner is never asked
-   for a password (owner ruling 2026-10-28, after a session on Wintermute was refused editing the
+   for a password (owner ruling 2026-10-28, after a session on devbox was refused editing the
    work-tracker's service and reading its credential file).
 
 ## How the owner works with agents (standing preferences, with the reason for each)

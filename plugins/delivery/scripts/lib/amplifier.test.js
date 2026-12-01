@@ -54,7 +54,7 @@ test('with Amplifier: every session starts knowing to lean on it, and names the 
   assert.equal(hint.split('\n').filter(Boolean).length, 1, 'one line: it is in every session\'s context');
 });
 
-// the state found on Wintermute: the work-tracker's own doctor refused by its Dolt server
+// the state found on devbox: the work-tracker's own doctor refused by its Dolt server
 test('a failing work-tracker doctor is a warning whose fix is Amplifier, not a hand repair; a passing one is a pass', () => {
   const failing = envWith(fakeBin({
     amplifier: 'echo amplifier 2026.10.1',
@@ -87,7 +87,7 @@ test('detect never starts an Amplifier agent: only --version and the work-tracke
   assert.deepEqual(calls, ['amplifier --version', 'systemctl --user is-active amplifier-work-tracker.service', 'amplifier-work-tracker doctor --quick']);
 });
 
-// the hook runs in every session, role or not: Wintermute's own session is not a role
+// the hook runs in every session, role or not: devbox's own session is not a role
 test('the SessionStart hook gives a non-role session the hint where Amplifier is installed, and nothing where it is not', () => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'amp-cwd-'));
   const hook = (env) => execFileSync(process.execPath, [HOOK], { input: JSON.stringify({ cwd, hook_event_name: 'SessionStart', source: 'startup' }), env: { ...env, HOME: cwd }, encoding: 'utf8' });

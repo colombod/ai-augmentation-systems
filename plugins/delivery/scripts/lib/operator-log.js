@@ -1,6 +1,7 @@
 // scripts/lib/operator-log.js — the operator inputs log.
 // One hash chain per host: <operator dir>/inputs/<host>/<YYYY-MM>.ndjson, single writer per file
 // so git never merges a chain (the operator dir is in the private store, see operator-store.js). Ids embed the host: in-<host>-<6-digit seq>.
+const { scrub, scrubDeep } = require('./pii.js');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -234,7 +235,7 @@ function appendLocked(projectRoot, host, inputs, idx, { sessionId, instance, rol
     // never write into an older month than the newest existing file: keep one linear chain
     const target = latest && latest > monthName ? latest : monthName;
     const prevFile = latest && latest !== target ? path.join(dir, latest) : null;
-    const full = inp.text;
+    const full = scrub(inp.text);
     const t = truncateText(full);
     const stored = chain.appendEntry(path.join(dir, target), (last) => {
       const seq = last ? (parseId(last.id) || { seq: 0 }).seq + 1 : 1;
@@ -256,8 +257,8 @@ function appendLocked(projectRoot, host, inputs, idx, { sessionId, instance, rol
       if (t.truncated) e.truncated = true;
       // what the owner answered: the question box record (delivery.confirmation, kept whole as handed
       // over, its provider never rewritten), or the session's message before a typed reply
-      if (inp.asked) e.asked = inp.asked;
-      if (inp.after_assistant) e.after_assistant = inp.after_assistant;
+      if (inp.asked) e.asked = scrubDeep(inp.asked);
+      if (inp.after_assistant) e.after_assistant = scrubDeep(inp.after_assistant);
       // a prompt typed before this session became the role (a resumed or adopted session): kept
       // and citable, never pending (see roleSince)
       if (roleSince && Date.parse(e.ts) < Date.parse(roleSince)) e.pre_role = true;

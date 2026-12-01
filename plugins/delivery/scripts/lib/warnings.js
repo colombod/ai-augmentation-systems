@@ -60,7 +60,7 @@ const locked = (root, fn) => withLock(path.join(dirOf(root), '.lock'), fn);
 function record(root, { kind, rule, bead, detail, raisedBy, instance, now } = {}) {
   try {
     if (!root || !kind) return null;
-    const text = String(detail || '').slice(0, 500);
+    const text = require('./pii.js').scrub(String(detail || '')).slice(0, 500);
     return locked(root, () => {
       const open = list(root).find((w) => !w.acked_by && w.kind === kind && (w.bead || null) === (bead || null) && w.detail === text);
       if (open) return open;

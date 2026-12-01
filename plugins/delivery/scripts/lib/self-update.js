@@ -15,12 +15,12 @@
 //     the clone, or the range cannot be read: refused, never guessed;
 //   - no wake is running (its session loaded the old plugin; installing under it is the run in
 //     progress the bead forbids): held, tried again next cycle, for every install. A held pass says so
-//     (`held`), and the job starts no new wake while it is: wakes ran back to back on wintermute, so some
+//     (`held`), and the job starts no new wake while it is: wakes ran back to back on devbox, so some
 //     wake was always running when the job looked and merged releases sat uninstalled for hours
 //     (delivery-plugin-planning-0ba.6). The running wakes end (the wake timeout bounds them) and the
 //     next look installs.
 // Each install (the job's own and each role directory's) is decided on its own range and goes when it
-// passes: an old role install refused over its range never blocks the others (seen on wintermute: role
+// passes: an old role install refused over its range never blocks the others (seen on devbox: role
 // installs at 0.41.2 held every install back at 0.43.39). A role install is always checked over its own
 // range, never the job's: what the job's install carries proves nothing about the commits below it (a
 // hand push under a later gated install would ride into an older role install).
@@ -103,7 +103,7 @@ function readMain(clone, name, base) {
 }
 
 // Claude Code keeps the marketplace clone shallow (depth 1): after an install it holds main's tip and
-// nothing behind it, so the installed sha was never in it and every update was refused (seen on wintermute,
+// nothing behind it, so the installed sha was never in it and every update was refused (seen on devbox,
 // 0.43.36 to 0.43.37). A shallow clone is deepened, in bounded steps, until it holds `base`; a sha that is
 // still missing after the last step stays unknown, and decide refuses as before.
 const DEEPEN_STEPS = [50, 200, 1000];

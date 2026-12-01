@@ -107,6 +107,12 @@ test('prepareRole gives the Delivery Manager a detached product checkout at the 
   assert.ok(bare.files.some((f) => /no product checkout for the Delivery Manager/.test(f)), bare.files.join('\n'));
 });
 
+test('decision-record: a role prepared with no --user is not named after the login, which is committed with its records', () => {
+  const projectRoot = scratchProjectRepo();
+  const made = prepareRole({ projectRoot, instance: 'chief-of-staff', teamDir: fs.mkdtempSync(path.join(os.tmpdir(), 'team-')), pluginRoot: PLUGIN_ROOT });
+  assert.match(JSON.parse(fs.readFileSync(path.join(made.roleDir, '.delivery-role.json'), 'utf8')).actor, /^dev@[\w-]+\/chief-of-staff$/);
+});
+
 test('prepareRole is idempotent: second run rewrites settings and brief, keeps the clone', () => {
   const projectRoot = scratchProjectRepo();
   const teamDir = fs.mkdtempSync(path.join(os.tmpdir(), 'team-'));

@@ -296,7 +296,7 @@ test('a large answer reaches a pipe whole, and a reader that stops early is not 
   assert.doesNotMatch(early.stderr, /EPIPE/);
 });
 
-// Found putting a real story (team-runtime-01) through the map with the team on Wintermute, 2026-10-31
+// Found putting a real story (team-runtime-01) through the map with the team on devbox, 2026-10-31
 test('real story: a route or tool written in a comment is not an entry point; real ones still are', () => {
   const fx = fixture({
     'lib/scan.js': '// detects web routes like @app.get("/x") and MCP tools like Tool("name", ...)\n/* router.post("/y") */\nconst re = 1;\n',

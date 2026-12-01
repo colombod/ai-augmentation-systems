@@ -436,7 +436,7 @@ test('a process list that cannot be read is not a running server: the instance i
   assert.equal(j.running, null);
 });
 
-// `claude remote-control --help` on claude 2.1.318 (wintermute, 2026-11-07), the flags team-revive uses, verbatim
+// `claude remote-control --help` on claude 2.1.318 (devbox, 2026-11-07), the flags team-revive uses, verbatim
 const RC_HELP_2_1_318 = `
   --session-id <id>                Reattach to a specific session by ID (cannot be
                                    used with spawn flags or --continue)

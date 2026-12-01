@@ -114,7 +114,7 @@ module.exports = { cleanEnv, testFiles, splitArgs, clockEnv, shellLine };
 // ---- the sealed run (hjx, dec-chief-of-staff-000014) ----
 // A run leaves nothing in the host's /tmp, whatever happens to it. The suite runs inside bubblewrap
 // with a private /tmp (a fresh tmpfs capped in size) that the kernel destroys when the run ends, also
-// when it is killed or crashes (--die-with-parent): leftover fixtures filled wintermute's /tmp on
+// when it is killed or crashes (--die-with-parent): leftover fixtures filled devbox's /tmp on
 // 2026-11-01 when runs were killed before their cleanup ran. Temp files are not relocated anywhere.
 // tmpfs inodes cannot be capped from an unprivileged sandbox, so the sealed run polls its own /tmp and
 // stops the suite past the inode cap. Without bubblewrap (macOS, a host without it), or with

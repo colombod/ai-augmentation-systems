@@ -1343,4 +1343,4 @@ git push -u origin delivery-shipping-team-2a
 - 8.1 denylist generation: Task 3 and 4. The hooks that consume it are phase 2b.
 - Runner contract and builder loop: Task 5. Spec 2 names the three runners.
 - 13 testing: every script tested against the fake bd and scratch repos; CLI exit codes tested.
-- Known limitation to carry into 2b/3: the fake bd's JSON shapes for `show`, `dep list` and `list` are assumptions about the real `bd` 1.2 output; `bd.js` normalises array-or-object replies, and a one-time manual run of `materialise.js --dry-run` against the Vault's real Dolt beads on wintermute must confirm the field names (`labels`, `metadata`, `parent`, `status`, `blocked_by`/`depends_on_id`) before phase 3 relies on them.
+- Known limitation to carry into 2b/3: the fake bd's JSON shapes for `show`, `dep list` and `list` are assumptions about the real `bd` 1.2 output; `bd.js` normalises array-or-object replies, and a one-time manual run of `materialise.js --dry-run` against the Vault's real Dolt beads on devbox must confirm the field names (`labels`, `metadata`, `parent`, `status`, `blocked_by`/`depends_on_id`) before phase 3 relies on them.

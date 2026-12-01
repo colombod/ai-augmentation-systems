@@ -23,7 +23,7 @@ const TEMP_DEC = { id: 'dec-chief-of-staff-000014', kind: 'decision', statement:
 const RULE_DEC = { id: 'dec-chief-of-staff-000155', kind: 'decision', statement: 'Any session must check recorded operator decisions before changing machine settings or where files go.' };
 const PROXY_DEC = { id: 'dec-chief-of-staff-000300', kind: 'decision', statement: 'Sessions on this host use HTTPS_PROXY as set by the machine setup; it is not changed per session.' };
 const PERM_DEC = { id: 'dec-chief-of-staff-000301', kind: 'decision', statement: 'The permissions settings of role sessions are never edited by hand; prepare-role writes them.' };
-const REBOOT_DEC = { id: 'dec-chief-of-staff-000211', kind: 'decision', statement: 'Wintermute is a server: never rely on a restart to clear team leftovers.' };
+const REBOOT_DEC = { id: 'dec-chief-of-staff-000211', kind: 'decision', statement: 'devbox is a server: never rely on a restart to clear team leftovers.' };
 const RECORDS = [TEMP_DEC, RULE_DEC, PROXY_DEC, PERM_DEC, REBOOT_DEC];
 
 const ROLE_SETTINGS = '/hm/u/team/builder/.claude/settings.local.json';

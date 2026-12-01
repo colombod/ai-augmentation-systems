@@ -154,7 +154,7 @@ function buildRecord(payload) {
     capture_action: captureAction,
     tool_use_id: payload.tool_use_id || null,
     outcome,
-    cwd: payload.cwd || null,
+    cwd: require('../../scripts/lib/pii.js').scrub(payload.cwd) || null,
   };
 }
 
@@ -204,7 +204,7 @@ function recordArtifactWrite(payload) {
     content_hash: contentHash,
     tool_use_id: payload.tool_use_id || null,
     outcome: 'success',
-    cwd: payload.cwd || null,
+    cwd: require('../../scripts/lib/pii.js').scrub(payload.cwd) || null,
   };
 
   const ledgerDir = path.join(deliveryRoot, 'invocations');

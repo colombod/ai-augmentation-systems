@@ -98,7 +98,7 @@ function append(root, pr, row, writer) {
     let lines = [];
     try { lines = fs.readFileSync(file, 'utf8').split('\n').filter((l) => l.trim()); } catch (err) { lines = []; }
     const n = lines.length + 1;
-    const full = { id: `rv-${pr}-${writerOf(writer)}-${n}`, pr: Number(pr), n, prev: lines.length ? sha12(lines[lines.length - 1]) : 'start', ...row };
+    const full = { id: `rv-${pr}-${writerOf(writer)}-${n}`, pr: Number(pr), n, prev: lines.length ? sha12(lines[lines.length - 1]) : 'start', ...require('./pii.js').scrubDeep(row) };
     fs.appendFileSync(file, `${JSON.stringify(full)}\n`);
     return full;
   }, { strict: true, waitMs: 2000 });

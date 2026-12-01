@@ -9,7 +9,7 @@
 ## Context
 
 The owner, verbatim: "this sounds something not sustainable and working only on this project, the
-session decided to put beads on Wintermute that is something I need YOu to generalise when
+session decided to put beads on devbox that is something I need YOu to generalise when
 customer use the delivery plugin".
 
 The plugin's manifest names one `bd_host` and per-host `bd: native | wrapper | remote`; its design

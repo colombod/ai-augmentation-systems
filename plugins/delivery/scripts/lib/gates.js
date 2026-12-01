@@ -363,7 +363,7 @@ function appendEvidence(root, bead, row) {
     let lines = [];
     try { lines = fs.readFileSync(file, 'utf8').split('\n').filter((l) => l.trim()); } catch (err) { lines = []; }
     const seq = lines.length + 1;
-    const full = { id: `ev-${bead}-${seq}`, bead, seq, prev: lines.length ? sha12(lines[lines.length - 1]) : 'start', ...row };
+    const full = { id: `ev-${bead}-${seq}`, bead, seq, prev: lines.length ? sha12(lines[lines.length - 1]) : 'start', ...require('./pii.js').scrubDeep(row) };
     const line = JSON.stringify(full);
     fs.appendFileSync(file, `${line}\n`);
     // the new head travels with the row, not in it
