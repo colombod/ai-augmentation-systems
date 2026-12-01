@@ -50,6 +50,7 @@ machine.
 | `plugins/delivery/scripts/lib/confirmation.js` | modify: a redacted question record still verifies |
 | `plugins/delivery/scripts/lib/operator-records.js` | modify: quoting an input captured before |
 | `plugins/delivery/scripts/start.test.js` | modify |
+| `plugins/attractor/.claude-plugin/plugin.json` | modify: version, its records are redacted |
 | `plugins/delivery/scripts/prepare-role.test.js` | modify |
 | `plugins/delivery/docs/reference.md` | modify: what is replaced |
 
