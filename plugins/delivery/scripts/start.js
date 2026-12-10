@@ -843,7 +843,7 @@ const BOOLEAN = new Set(['check', 'migrate', 'dry-run', 'help', 'reality-checker
 // --migrate: the read-only report of what a new plugin version left stale or not installed (lib/migrate.js).
 // One section per --project given, and every project the host manager already knows. Changes nothing.
 // deps (a test): sd (systemctl exec), live, home.
-function migrate({ projects = [], env = process.env, sd, live, home } = {}) {
+function migrate({ projects = [], env = process.env, sd, live, home, systemDirs } = {}) {
   const HMS = require('./lib/host-manager.js');
   const h = home || env.HOME || os.homedir();
   const known = HMS.readHostTeams(HMS.hostFile(env, h));
@@ -859,7 +859,7 @@ function migrate({ projects = [], env = process.env, sd, live, home } = {}) {
     try { const j = l.ok ? JSON.parse(l.out) : null; live = Array.isArray(j) ? j : null; } catch (err) { live = null; }
   }
   const pr = pluginRow(env);
-  const report = require('./lib/migrate.js').migrateReport(roots, { env, home: h, sd: exec, hasSystemctl: has, live, pluginRoot: PLUGIN_ROOT, installed: pr.version || null, userEnabled: pr.enabled === true, pluginRow: pr });
+  const report = require('./lib/migrate.js').migrateReport(roots, { env, home: h, sd: exec, hasSystemctl: has, live, pluginRoot: PLUGIN_ROOT, installed: pr.version || null, userEnabled: pr.enabled === true, pluginRow: pr, systemDirs });
   return [...out, report.text];
 }
 
