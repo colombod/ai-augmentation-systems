@@ -100,7 +100,7 @@ session its role and keep it:
   the role marker, role directory, plugin version, `joined_at`, `last_seen`), so the row is `live` within
   the staleness window; running it again only moves `last_seen` and the session id; a directory with no
   `.delivery-role.json`, an instance not in `team.json`, a `DELIVERY_ROLE` that names another instance or
-  a missing session id is refused with one line and nothing is written. Under `DELIVERY_WAKE=fork` it
+  a missing session id is refused with one line and nothing is written. It also records the session's own transcript path (derived from the session id), and `team-status.js` and the watchdog read the transcript's modification time as activity as well as `last_seen`, which nothing else refreshes: a session that stays quiet past the staleness window shows `stale` unless it runs `register` again. Under `DELIVERY_WAKE=fork` it
   records a fork beside the open session, as below. Claude Code loads the role's `CLAUDE.local.md` by
   itself.
 - **Hooks** (as of 0.44.0 `hooks/hooks.json` registers none but the ledger recorder; what follows is what the scripts under `hooks/scripts/` do when something runs them, none of which the plugin runs; each is inert outside a role session unless noted):

@@ -125,6 +125,64 @@ test('a registered role is a known, recently active session for the watchdog, no
   assert.equal(teamStatus(root).drift.stale.length, 0);
 });
 
+// a scratch Claude config directory holding one session's transcript, as Claude Code names it
+function transcriptFor(id, mtimeMs) {
+  const cfg = fs.mkdtempSync(path.join(os.tmpdir(), 'team-join-cfg-'));
+  const dir = path.join(cfg, 'projects', '-some-role-dir');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${id}.jsonl`);
+  fs.writeFileSync(file, '{}\n');
+  if (mtimeMs) fs.utimesSync(file, mtimeMs / 1000, mtimeMs / 1000);
+  return { cfg, file };
+}
+const AGED = '2026-10-12T08:00:00.000Z'; // 3 h before NOW below
+const NOW = '2026-10-12T11:00:00Z';
+function ageEntry(root, instance, extra = {}) {
+  const roster = readRoster(root);
+  roster.instances[instance] = { ...roster.instances[instance], last_seen: AGED, joined_at: AGED, ...extra };
+  fs.writeFileSync(path.join(root, ROSTER_REL), JSON.stringify(roster));
+}
+
+test('register records the session\'s own transcript path', () => {
+  const root = scratch();
+  const t = transcriptFor('11111111-aaaa-bbbb-cccc-222222222222');
+  const r = run(roleDir(root, 'builder-1'), { CLAUDE_CODE_SESSION_ID: '11111111-aaaa-bbbb-cccc-222222222222', CLAUDE_CONFIG_DIR: t.cfg });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(readRoster(root).instances['builder-1'].transcript_path, t.file);
+});
+
+test('last_seen 3 h old with a fresh transcript stays live; without one it is stale (documented)', () => {
+  const root = scratch();
+  const t = transcriptFor('11111111-aaaa-bbbb-cccc-222222222222', Date.parse(NOW) - 5 * 60e3);
+  run(roleDir(root, 'builder-1'), { CLAUDE_CODE_SESSION_ID: '11111111-aaaa-bbbb-cccc-222222222222', CLAUDE_CONFIG_DIR: t.cfg });
+  run(roleDir(root, 'builder-2'), { CLAUDE_CODE_SESSION_ID: 'short' });
+  ageEntry(root, 'builder-1');
+  ageEntry(root, 'builder-2');
+  const rows = Object.fromEntries(teamStatus(root, { now: NOW, staleHours: 2 }).rows.map((x) => [x.instance, x.state]));
+  assert.equal(rows['builder-1'], 'live');
+  assert.equal(rows['builder-2'], 'stale', 'no transcript: last_seen alone decides');
+  // a transcript path that is gone falls back to last_seen
+  ageEntry(root, 'builder-1', { transcript_path: path.join(root, 'gone.jsonl') });
+  assert.equal(teamStatus(root, { now: NOW, staleHours: 2 }).rows.find((x) => x.instance === 'builder-1').state, 'stale');
+});
+
+test('the watchdog does not nudge a working session whose transcript is fresh, though last_seen is old', () => {
+  const root = scratch();
+  const now = Date.parse(NOW);
+  const t = transcriptFor('11111111-aaaa-bbbb-cccc-222222222222', now - 5 * 60e3);
+  run(roleDir(root, 'builder-1'), { CLAUDE_CODE_SESSION_ID: '11111111-aaaa-bbbb-cccc-222222222222', CLAUDE_CONFIG_DIR: t.cfg });
+  ageEntry(root, 'builder-1');
+  const WD = require('./lib/watchdog.js');
+  const list = WD.sessions(root, { rows: () => [] });
+  const beads = [{ id: 'ex-1', status: 'in_progress', assignee: 'dev@pc/builder-1', updated_at: new Date(now - 3 * 3600e3).toISOString() }];
+  assert.ok(now - list.find((x) => x.instance === 'builder-1').lastActive < 10 * 60e3);
+  assert.deepEqual(WD.stalls({ beads, ready: beads, now: NOW, sessions: list }).stalls, []);
+  // the same session with no transcript is the stalled one the watchdog should name
+  ageEntry(root, 'builder-1', { transcript_path: undefined });
+  const quiet = WD.stalls({ beads, ready: beads, now: NOW, sessions: WD.sessions(root, { rows: () => [] }) }).stalls;
+  assert.ok(quiet.length > 0);
+});
+
 test('no argument or an unknown one prints usage and writes nothing', () => {
   const root = scratch();
   const dir = roleDir(root, 'builder-1');

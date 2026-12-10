@@ -149,7 +149,13 @@ function teamStatus(projectRoot, { now, staleHours, bdCheck, host, operatorDeps,
       rows.push({ instance, role: role.id, host: role.host, model: role.model, session_id: '', last_seen: '', state: 'missing' });
       continue;
     }
-    const age = nowMs - Date.parse(entry.last_seen);
+    // no hook refreshes last_seen, so a session's own transcript, which Claude Code writes every turn, counts
+    // as its activity too; without a transcript_path (or a file) last_seen alone decides
+    let seen = Date.parse(entry.last_seen);
+    try {
+      if (typeof entry.transcript_path === 'string' && entry.transcript_path) seen = Math.max(seen, fs.statSync(entry.transcript_path).mtimeMs);
+    } catch (err) { /* no such file: last_seen alone */ }
+    const age = nowMs - seen;
     const state = age <= staleMs ? 'live' : 'stale';
     if (state === 'stale') drift.stale.push(instance);
     if (entry.model !== role.model) {

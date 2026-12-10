@@ -6,12 +6,13 @@
 // session runs this itself at its first step (skills/team, step 4) and then reads `team-status.js`, where
 // its row shows `live` while last_seen is within the staleness window. It writes only the running
 // session's own entry, through lib/roster.js and its lock, and changes nothing from a directory that is
-// not a role directory. Running it again only moves last_seen and the session id.
+// not a role directory. Running it again only moves last_seen and the session id (and is the cheap way for a long session to refresh them).
 const fs = require('fs');
 const path = require('path');
 const { loadManifest, expandInstances } = require('./lib/manifest.js');
 const { registerInstance, recordFork } = require('./lib/roster.js');
 const PV = require('./lib/plugin-version.js');
+const { ownTranscript } = require('./lib/transcript.js');
 
 function fail(msg, code = 1) {
   console.error(`team-join: ${msg}`);
@@ -60,6 +61,9 @@ function register({ cwd = process.cwd(), env = process.env } = {}) {
       model: marker.model,
       role_dir: dir,
       now,
+      // the session's own transcript: its modification time keeps the watchdog's and team-status's reading of
+      // this session's activity fresh with no hook to refresh last_seen (null before the file exists)
+      transcript_path: ownTranscript(env) || undefined,
       plugin_version: PV.runningVersion() || undefined,
     });
   }
