@@ -20,7 +20,7 @@ const L = require('./launcher.js');
 const first = (err) => String((err && err.message) || err).split('\n')[0];
 // run a read; a failure is an unknown row's reason
 const attempt = (fn) => { try { return { value: fn() }; } catch (err) { return { unknown: first(err) }; } };
-const row = (item, state, detail, fix) => ({ item, state, detail, ...(fix ? { fix } : {}) });
+const row = (item, state, detail, fix, act) => ({ item, state, detail, ...(fix ? { fix } : {}), ...(act ? { act } : {}) });
 // out of date, older session, not registered, unknown and hand-written ask the owner to look; "not installed"
 // is reported but is not out of date
 const ATTENTION = new Set(['out of date', 'older session', 'not registered', 'unknown', 'hand-written', 'skipped']);
@@ -209,7 +209,7 @@ function productRows(root, deps) {
     const fix = g.state === 'out of date'
       ? (n === 1 ? cmd('prepare-role.js', `--project ${root} --instance ${g.instances[0]}${td}`) : `for i in ${g.instances.join(' ')}; do ${cmd('prepare-role.js', `--project ${root} --instance "$i"${td}`)}; done`)
       : null;
-    rows.push(row(`role settings (${n})`, g.state, g.state === 'current' ? names : `${names}: ${g.detail}`, fix));
+    rows.push(row(`role settings (${n})`, g.state, g.state === 'current' ? names : `${names}: ${g.detail}`, fix, g.state === 'out of date' ? { kind: 'settings', instances: g.instances, dirs: g.dirs, detail: g.detail } : null));
   }
 
   // 2. sessions on an older plugin, or never registered
@@ -223,8 +223,9 @@ function productRows(root, deps) {
         const served = attempt(() => R.remoteControlUnitFor(dirOf(instance), { home })).value;
         const restart = served ? `by you, from your own shell, when ${instance} is idle: systemctl --user restart ${served}` : `by you, when ${instance} is idle: end that session (type /exit in its terminal, or close it in your Claude app), then run start.js --project ${root} --launch, which opens a fresh one`;
         const state = lives.map((s) => s.status).filter(Boolean).join(', ');
-        if (!e || !e.session_id) rows.push(row(`role session ${instance}`, 'not registered', `it is running${state ? ` (${state})` : ''} but is not on the roster: it started before the plugin registered sessions`, restart));
-        else if (installed && PV.compare(e.plugin_version || '0.0.0', installed) === -1) rows.push(row(`role session ${instance}`, 'older session', `it runs plugin ${e.plugin_version || 'unknown'}, installed is ${installed}${state ? ` (${state})` : ''}`, restart));
+        const idle = lives.every((s) => s.status === 'idle');
+        if (!e || !e.session_id) rows.push(row(`role session ${instance}`, 'not registered', `it is running${state ? ` (${state})` : ''} but is not on the roster: it started before the plugin registered sessions`, restart, { kind: 'unregistered', instance, state }));
+        else if (installed && PV.compare(e.plugin_version || '0.0.0', installed) === -1) rows.push(row(`role session ${instance}`, 'older session', `it runs plugin ${e.plugin_version || 'unknown'}, installed is ${installed}${state ? ` (${state})` : ''}`, restart, { kind: 'session', instance, idle, state, served }));
       }
     }
   }
