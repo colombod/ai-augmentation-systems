@@ -119,6 +119,9 @@ function settingsDiff(roleDir, wanted, { pluginRoot, userEnabled }) {
   return diffs.length ? diffs.join('; ') : null;
 }
 
+// a recorded plugin path, as the owner reads it: one outside the plugin cache is said so (a checkout is a path an
+// owner chose; the text is the plugin's, but a person should see where it points)
+const recordedPath = (p) => (typeof p !== 'string' ? 'none' : /\/plugins\/cache\//.test(p) ? p : `${p}, which points outside the plugin cache`);
 function shimRow(file, body, fix, root) {
   let disk;
   try { disk = fs.readFileSync(file, 'utf8'); } catch (err) {
@@ -136,7 +139,7 @@ function shimRow(file, body, fix, root) {
   const was = at.exec(disk);
   const now = at.exec(body);
   if (was && now && disk.replace(at, '') === body.replace(at, '')) {
-    return row('watchdog job shim', 'current', `it differs only in the plugin path it recorded when written (${JSON.parse(was[1])}); the job finds the installed plugin at each run`);
+    return row('watchdog job shim', 'current', `it differs only in the plugin path it recorded when written (${recordedPath(JSON.parse(was[1]))}); the job finds the installed plugin at each run`);
   }
   return row('watchdog job shim', 'out of date', 'its text differs from what this version writes beyond the recorded plugin path', fix);
 }
@@ -172,7 +175,9 @@ function productRows(root, deps) {
     } else if (lb.value !== cur && PROOF.mask(lb.value, root) === PROOF.mask(cur, root)) {
       // as for the shim: only the plugin path it recorded when written differs, and it finds the installed plugin at each run
       const at = /^const AT_INSTALL = (.*);$/m.exec(lb.value);
-      rows.push(row('launcher', 'current', `it differs only in the plugin path it recorded when written (${at ? at[1] : 'not recorded'}); it finds the installed plugin at each run`));
+      let rec = null;
+      try { rec = at ? JSON.parse(at[1]) : null; } catch (err) { rec = null; }
+      rows.push(row('launcher', 'current', `it differs only in the plugin path it recorded when written (${recordedPath(rec)}); it finds the installed plugin at each run`));
     } else if (lb.value !== cur) rows.push(row('launcher', 'out of date', `${lf} differs from the text this version writes; a re-prepare of any role (prepare-role.js) or an install of a unit (host-manager.js) rewrites it`));
   }
   let roster = {};

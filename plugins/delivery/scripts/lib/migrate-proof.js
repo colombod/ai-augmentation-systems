@@ -38,8 +38,24 @@ const LOGS = ['Service.StandardOutput', 'Service.StandardError'];
 // an Environment name whose value depends on the shell that installed the unit takes any clean absolute path
 const FREE_PATH_ENV = new Set(['CLAUDE_CONFIG_DIR', 'XDG_STATE_HOME', 'XDG_CONFIG_HOME']);
 const ID = /^[a-z0-9][a-z0-9-]*$/;
-// a program on the unit's PATH may come from an absolute directory, never one a user shares
-const SHARED = /^\/(tmp|var\/tmp|dev\/shm)(\/|$)/;
+// The directories a unit's PATH may name, because `/usr/bin/env node` finds node through them: those the plugin's
+// builders write (watchdog.js jobPath: every version since the unit existed wrote these, and this machine's own
+// ~/.local/bin), the system directories a login shell puts in PATH, and a bin directory under this machine's home
+// (a shell's PATH is copied into the unit, with ~/.cargo/bin, ~/.nvm/.../bin and the like). Nothing else: not
+// /opt/other, not another user's home, not a directory under the home that is not a bin directory.
+const PATH_FIXED = new Set(['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin',
+  '/usr/sbin', '/sbin', '/usr/local/sbin', '/usr/games', '/usr/local/games', '/snap/bin', '/usr/local/go/bin']);
+const PLAIN_REL = /^[A-Za-z0-9._+@-]+(?:\/[A-Za-z0-9._+@-]+)*$/;
+// how the builders write a value inside a unit's quotes (watchdog.js sdPct, sdq)
+const esc = (x) => String(x).replace(/%/g, '%%').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+// a path under this machine's home, in the unit's own spelling: -> the part below the home, or null
+const underHome = (val, home) => {
+  if (!home) return null;
+  const h = esc(home);
+  if (!val.startsWith(`${h}/`)) return null;
+  const rest = val.slice(h.length + 1);
+  return PLAIN_REL.test(rest) && !rest.split('/').some((x) => x === '.' || x === '..') ? rest : null;
+};
 
 // the words of an ExecStart as systemd reads them: double quotes group a word, \\ and \" escape inside one;
 // words are split on a space or a tab only (no other white space splits one)
@@ -129,10 +145,13 @@ function unitProblem(text, ctx = {}) {
   for (const key of LOGS) {
     const [sec, k] = key.split('.');
     for (const v of (u[sec] && u[sec][k]) || []) {
-      const file = v.slice('append:'.length).replace(/%%/g, '%');
+      const file = v.slice('append:'.length);
       const own = exp && exp[sec] && exp[sec][k] && exp[sec][k][0] === v;
-      const jobLog = (ctx.roots || []).some((r) => file === path.join(path.resolve(r), '.delivery', 'watchdog', 'job.log'));
-      if (!own && !jobLog && !(clean(file) && file.endsWith('/tick.log'))) return `its ${k} is not a log the plugin writes`;
+      const jobLog = (ctx.roots || []).some((r) => file === esc(path.join(path.resolve(r), '.delivery', 'watchdog', 'job.log')));
+      // the host manager's tick log sits under the state directory: this machine's own, or the one the unit sets
+      const state = ((u.Service.Environment || []).filter((e) => envName(e) === 'XDG_STATE_HOME').map(envValue)[0]) || (ctx.home ? `${esc(ctx.home)}/.local/state` : null);
+      const tickLog = state !== null && file === `${state}/delivery/host-manager/tick.log`;
+      if (!own && !jobLog && !tickLog) return `its ${k} is not a log the plugin writes`;
     }
   }
   const seen = new Set();
@@ -143,17 +162,22 @@ function unitProblem(text, ctx = {}) {
     seen.add(name);
     const val = envValue(v);
     if (name === 'PATH') {
-      // an entry this version writes for this unit is the plugin's whatever the characters in it; any other
-      // entry must be a plain absolute directory nobody else shares
-      const mine = new Set((expEnv.find((e) => envName(e) === 'PATH') ? envValue(expEnv.find((e) => envName(e) === 'PATH')) : '').split(':'));
-      for (const d of val.split(':')) if (!mine.has(d) && (!clean(d) || (SHARED.test(d) && !(ctx.home && (d === ctx.home || d.startsWith(`${ctx.home}/`)))))) return 'its PATH names a directory the plugin does not put there';
+      // this machine's home may hold any characters, and may hold a colon: it is set aside before the split
+      const h = ctx.home ? esc(ctx.home) : null;
+      for (const d of (h ? val.split(h).join('\u0000') : val).split(':')) {
+        const ok = PATH_FIXED.has(d) || (h !== null && d.startsWith('\u0000/') && (d === '\u0000/.local/bin' || /\/s?bin$/.test(d)) && underHome(`${h}${d.slice(1)}`, ctx.home) !== null);
+        if (!ok) return 'its PATH has a directory the plugin does not write';
+      }
     } else if (name === 'DELIVERY_ROLE') {
       const want = expEnv.find((e) => envName(e) === name);
       if (!want || envValue(want) !== val) return `its ${name} is not the one this version writes for this project`;
     } else if (name === 'DELIVERY_HOST') {
       if (!/^[A-Za-z0-9._-]+$/.test(val)) return 'its DELIVERY_HOST is not a host name';
     } else if (FREE_PATH_ENV.has(name)) {
-      if (!clean(val.replace(/%%/g, '%'))) return `its ${name} is not a plain absolute path`;
+      // the value this version writes for this machine, or a plain path inside this machine's home (a unit written
+      // under another shell's environment); never /tmp, /etc or another user's folder
+      const want = expEnv.find((e) => envName(e) === name);
+      if (!(want && envValue(want) === val) && underHome(val, ctx.home) === null) return `its ${name} is not a place the plugin writes`;
     }
   }
   for (const v of (u.Service && u.Service.ExecStart) || []) { const why = execProblem(v, ctx); if (why) return why; }
@@ -209,7 +233,9 @@ function dropinNames(name) {
 function dropinProblem(file, { systemDirs = SYSTEM_DIRS, env = process.env, home } = {}) {
   const name = path.basename(file);
   const own = path.dirname(file);
-  const dirs = [own, ...systemDirs, ...(home ? [path.join(home, '.local', 'share', 'systemd', 'user')] : []), ...(env.XDG_RUNTIME_DIR ? [path.join(env.XDG_RUNTIME_DIR, 'systemd', 'user')] : [])];
+  const base = [own, ...systemDirs, ...(home ? [path.join(home, '.local', 'share', 'systemd', 'user')] : []), ...(env.XDG_RUNTIME_DIR ? [path.join(env.XDG_RUNTIME_DIR, 'systemd', 'user')] : [])];
+  // systemd also reads <dir>.control and <dir>.attach (runtime changes made with systemctl --runtime and set-property)
+  const dirs = base.flatMap((d) => [d, `${d}.control`, `${d}.attach`]);
   for (const d of dirs) {
     for (const n of dropinNames(name)) if (fs.existsSync(path.join(d, n))) return 'it has a drop-in override';
     if (d !== own && fs.existsSync(path.join(d, name))) return `a unit of the same name is also in ${d}`;

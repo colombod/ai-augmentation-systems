@@ -392,7 +392,7 @@ test('migrate: an out-of-date unit whose home or project folder holds odd charac
 
 test('migrate: a unit written under another configuration directory or host name than the reporting shell\'s is not hand-written', () => {
   const m = machine();
-  const edited = m.roleUnit.body.replace(/TasksMax=\d+/, 'TasksMax=7').replace(/CLAUDE_CONFIG_DIR=[^"]*/, 'CLAUDE_CONFIG_DIR=/elsewhere/claude').replace('DELIVERY_HOST=pc', 'DELIVERY_HOST=other-host');
+  const edited = m.roleUnit.body.replace(/TasksMax=\d+/, 'TasksMax=7').replace(/CLAUDE_CONFIG_DIR=[^"]*/, `CLAUDE_CONFIG_DIR=${m.home}/other-claude`).replace('DELIVERY_HOST=pc', 'DELIVERY_HOST=other-host');
   assert.notEqual(edited, m.roleUnit.body);
   fs.writeFileSync(m.roleUnit.file, edited);
   assert.match(line(readOnly(m), 'role unit chief-of-staff'), /out of date/);
@@ -455,4 +455,82 @@ test('migrate: the proof pins what the builders write: each log, the kick direct
   const tick = (dir) => `[Unit]\nDescription=delivery tick\n\n[Service]\nType=oneshot\nExecStart=/usr/bin/env "node" "${dir}/scripts/host-manager.js" "tick"\n`;
   assert.equal(PROOF.unitProblem(tick(PLUGIN_ROOT), { expected: '', roots: [m.root], pluginDirs: [PLUGIN_ROOT] }), null);
   for (const dir of [`${PLUGIN_ROOT}-evil`, '/tmp/x', `${PLUGIN_ROOT}/../x`]) assert.notEqual(PROOF.unitProblem(tick(dir), { expected: '', roots: [m.root], pluginDirs: [PLUGIN_ROOT] }), null, dir);
+});
+
+// the rules for what a unit's PATH, environment and logs may name: foreign places make it hand-written
+test('migrate: a PATH, config directory or log the plugin does not write makes a unit hand-written; the ones shells and older versions carry do not', () => {
+  const m = machine();
+  const H = m.home;
+  const ctx = { expected: m.roleUnit.body, roots: [m.root], pluginDirs: [PLUGIN_ROOT], home: H };
+  const withPath = (extra) => m.roleUnit.body.replace(/^Environment="PATH=/m, `Environment="PATH=${extra}`);
+  const withEnv = (name, value) => (new RegExp(`^Environment="${name}=`, 'm').test(m.roleUnit.body) ? m.roleUnit.body.replace(new RegExp(`^Environment="${name}=.*$`, 'm'), `Environment="${name}=${value}"`) : m.roleUnit.body.replace(/^ExecStart=/m, `Environment="${name}=${value}"\nExecStart=`));
+  const problem = (body) => PROOF.unitProblem(body, ctx);
+  // a PATH with a directory the plugin does not write: foreign code, since env finds node through it
+  for (const d of ['/opt/evil', '/home/other/bin', `${H}/tmp/e`, '/x\\"y', '/tmp/bin', `${H}/../x/bin`, '', 'bin', `${H}/tmp/e/`, `${H}x/bin`, '/usr/bin/../../tmp/x', '/usr/bin/', '/Usr/bin', `${H}/a b/bin`, '/usr/local/bin/x', `${H}/.cargo/bin/../../x/bin`, '/var/tmp/bin', '/run/user/1000/bin', `${H}/bin; touch x`]) {
+    assert.match(problem(withPath(`${d}:`)) || '', /PATH has a directory the plugin does not write/, `PATH ${JSON.stringify(d)}`);
+  }
+  // the directories builders and login shells write
+  const shellish = ['/usr/sbin', '/snap/bin', `${H}/.cargo/bin`, `${H}/.nvm/versions/node/v20.1.0/bin`, `${H}/bin`, `${H}/.local/bin`, '/opt/homebrew/bin', '/usr/local/games'];
+  assert.equal(problem(withPath(`${shellish.join(':')}:`)), null);
+  // an env place: this machine's value or a plain path inside the home; never /tmp, /etc or another folder
+  for (const name of ['CLAUDE_CONFIG_DIR', 'XDG_CONFIG_HOME', 'XDG_STATE_HOME']) {
+    for (const v of ['/tmp/x', '/etc', '/var/tmp/x', '/dev/shm/x', '/home/other/.claude', `${H}/../x`, `${H}`, `${H}x/.claude`, 'relative', `${H}/a b`]) {
+      assert.match(problem(withEnv(name, v)) || '', /is not a place the plugin writes/, `${name}=${v}`);
+    }
+    for (const v of [`${H}/.claude`, `${H}/.config`, `${H}/.local/state`]) assert.equal(problem(withEnv(name, v)), null, `${name}=${v}`);
+  }
+  // logs: this version's, a project's job.log, the host manager's tick.log under the state directory
+  const svc = m.job.files.find((f) => f.file.endsWith('.service'));
+  const svcCtx = { ...ctx, expected: svc.body };
+  for (const l of ['/etc/cron.d/tick.log', '/tmp/job.log', `${H}/.local/state/delivery/host-manager/other.log`, `${H}/.local/state/delivery/tick.log`, '/other/.delivery/watchdog/job.log', `${m.root}/.delivery/watchdog/../x.log`, `${m.root}/.delivery/watchdog/other.log`]) {
+    for (const key of ['StandardOutput', 'StandardError']) assert.match(PROOF.unitProblem(svc.body.replace(new RegExp(`^${key}=.*$`, 'm'), `${key}=append:${l}`), svcCtx) || '', /is not a log the plugin writes/, `${key} ${l}`);
+  }
+  const tick = OLD.units.find((u) => /^Description=delivery host manager: the unattended pass/m.test(u));
+  const tctx = { expected: tick, roots: ['/ROOT/alpha'], pluginDirs: [], home: '/HOME' };
+  assert.equal(PROOF.unitProblem(tick, tctx), null);
+  assert.notEqual(PROOF.unitProblem(tick.replace(/tick\.log/g, 'x.log'), tctx), null);
+  assert.equal(PROOF.unitProblem(tick.replace('/HOME/.local/state', '/HOME/state2').replace(/^(Environment="PATH)/m, 'Environment="XDG_STATE_HOME=/HOME/state2"\n$1'), { ...tctx, expected: tick.replace(/^(Environment="PATH)/m, 'Environment="XDG_STATE_HOME=/HOME/state2"\n$1').replace('/HOME/.local/state', '/HOME/state2') }), null);
+  assert.notEqual(PROOF.unitProblem(tick.replace('/HOME/.local/state', '/etc/state'), tctx), null);
+});
+
+test('migrate: a unit with a PATH, config directory or log outside the rules is hand-written in the report and no fix is offered', () => {
+  const m = machine();
+  fs.writeFileSync(m.roleUnit.file, m.roleUnit.body.replace(/^Environment="PATH=/m, 'Environment="PATH=/opt/evil:').replace(/TasksMax=\d+/, 'TasksMax=7'));
+  const text = readOnly(m);
+  assert.match(line(text, 'role unit chief-of-staff'), /hand-written.*PATH has a directory the plugin does not write/);
+  assert.doesNotMatch(text, /install-role --project/);
+  fs.writeFileSync(m.roleUnit.file, m.roleUnit.body.replace(/CLAUDE_CONFIG_DIR=[^"]*/, 'CLAUDE_CONFIG_DIR=/tmp/x'));
+  assert.match(line(readOnly(m), 'role unit chief-of-staff'), /hand-written.*CLAUDE_CONFIG_DIR/);
+  const svc = m.job.files.find((f) => f.file.endsWith('.service'));
+  fs.writeFileSync(m.roleUnit.file, m.roleUnit.body);
+  fs.writeFileSync(svc.file, svc.body.replace(/^StandardOutput=.*$/m, 'StandardOutput=append:/etc/cron.d/tick.log'));
+  assert.match(line(readOnly(m), 'watchdog timer'), /hand-written.*StandardOutput/);
+});
+
+test('migrate: a recorded plugin path outside the plugin cache is current but says where it points; one in the cache does not', () => {
+  const m = machine();
+  const lf = L.launcherPath(m.root);
+  fs.mkdirSync(path.dirname(lf), { recursive: true });
+  for (const [rec, outside] of [['/tmp/evil', true], [`${m.config}/plugins/cache/ai-augmentation-systems/delivery/0.1.0`, false]]) {
+    fs.writeFileSync(m.job.shim, m.job.shimBody.replace(/^const AT_INSTALL = .*;$/m, `const AT_INSTALL = ${JSON.stringify(rec)};`));
+    fs.writeFileSync(lf, L.launcherBody(m.root, PLUGIN_ROOT, m.env.CLAUDE_CONFIG_DIR).replace(/^const AT_INSTALL = .*;$/m, `const AT_INSTALL = ${JSON.stringify(rec)};`));
+    const text = readOnly(m);
+    for (const item of ['watchdog job shim', 'launcher']) {
+      assert.match(line(text, item), new RegExp(`current.*${rec.replace(/[./]/g, '\\$&')}`), item);
+      assert.equal(/points outside the plugin cache/.test(line(text, item)), outside, `${item} ${rec}`);
+    }
+  }
+});
+
+test('migrate: a drop-in or same-name unit in a .control or .attach directory is hand-written', () => {
+  for (const suffix of ['.control', '.attach']) {
+    for (const what of ['unit', 'dropin']) {
+      const m = machine();
+      const dir = `${path.dirname(m.roleUnit.file)}${suffix}`;
+      fs.mkdirSync(dir);
+      if (what === 'unit') fs.writeFileSync(path.join(dir, path.basename(m.roleUnit.file)), '[Unit]\nDescription=delivery x\n');
+      else fs.mkdirSync(path.join(dir, `${path.basename(m.roleUnit.file)}.d`));
+      assert.match(line(readOnly(m), 'role unit chief-of-staff'), /hand-written/, `${suffix} ${what}`);
+    }
+  }
 });
