@@ -95,6 +95,7 @@
         "plugins/delivery/scripts/start.js",
         "plugins/delivery/scripts/lib/migrate.js",
         "plugins/delivery/scripts/lib/migrate-proof.js",
+        "plugins/delivery/scripts/lib/migrate-bodies.json",
         "plugins/delivery/scripts/prepare-role.js",
         "plugins/delivery/scripts/watchdog.js",
         "plugins/delivery/scripts/host-manager.js",

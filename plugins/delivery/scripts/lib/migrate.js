@@ -68,7 +68,7 @@ function unitRows(item, files, unit, sd, fix, why, ctx = {}) {
     const foreign = files.map((f) => {
       let t = null;
       try { t = fs.readFileSync(f.file, 'utf8'); } catch (err) { t = null; }
-      return { f, t, why: PROOF.linkProblem(f.file) || PROOF.dropinProblem(f.file, { systemDirs: ctx.systemDirs, env: ctx.env }) || (t !== null && t !== f.body ? PROOF.unitProblem(t, { expected: f.body, roots: ctx.roots, pluginDirs: ctx.pluginDirs, home: ctx.home }) : null) };
+      return { f, t, why: PROOF.linkProblem(f.file) || PROOF.dropinProblem(f.file, { systemDirs: ctx.systemDirs, env: ctx.env, home: ctx.home }) || (t !== null && t !== f.body ? PROOF.unitProblem(t, { expected: f.body, roots: ctx.roots, pluginDirs: ctx.pluginDirs, home: ctx.home }) : null) };
     }).filter((x) => x.why);
     if (foreign.length) return row(item, 'hand-written', `${foreign.map((x) => path.basename(x.f.file)).join(', ')} is not the plugin's own (${foreign[0].why}): it is left alone`);
   }
@@ -126,6 +126,7 @@ function shimRow(file, body, fix, root) {
   }
   if (disk === body) return null;
   const hp = PROOF.linkProblem(file) || PROOF.bodyProblem(disk, { kind: 'shim', root, current: body });
+  if (hp === PROOF.UNREADABLE) return row('watchdog job shim', 'unknown', `${hp}, so the shim was not compared`);
   if (hp) {
     // only the recorded-path line differs, and not as a plain path: not read, not trusted
     if (!PROOF.linkProblem(file) && PROOF.pathLineOnly(disk, body, root)) return row('watchdog job shim', 'unknown', `the plugin path it recorded when written cannot be read as a path (the line is malformed or was edited): it is left alone`);
@@ -164,9 +165,14 @@ function productRows(root, deps) {
   else if (lb.value !== null) {
     const cur = L.launcherBody(root, pluginRoot, env.CLAUDE_CONFIG_DIR);
     const hp = PROOF.linkProblem(lf) || (lb.value !== cur ? PROOF.bodyProblem(lb.value, { kind: 'launcher', root, current: cur }) : null);
-    if (hp) {
+    if (hp === PROOF.UNREADABLE) rows.push(row('launcher', 'unknown', `${hp}, so the launcher was not compared`));
+    else if (hp) {
       if (!PROOF.linkProblem(lf) && PROOF.pathLineOnly(lb.value, cur, root)) rows.push(row('launcher', 'unknown', `${lf}: the paths it recorded cannot be read as paths (a line is malformed or was edited): it is left alone`));
       else rows.push(row('launcher', 'hand-written', `${lf} is not the plugin's own text (${hp}): it is left alone`));
+    } else if (lb.value !== cur && PROOF.mask(lb.value, root) === PROOF.mask(cur, root)) {
+      // as for the shim: only the plugin path it recorded when written differs, and it finds the installed plugin at each run
+      const at = /^const AT_INSTALL = (.*);$/m.exec(lb.value);
+      rows.push(row('launcher', 'current', `it differs only in the plugin path it recorded when written (${at ? at[1] : 'not recorded'}); it finds the installed plugin at each run`));
     } else if (lb.value !== cur) rows.push(row('launcher', 'out of date', `${lf} differs from the text this version writes; a re-prepare of any role (prepare-role.js) or an install of a unit (host-manager.js) rewrites it`));
   }
   let roster = {};

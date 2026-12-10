@@ -31,8 +31,12 @@ const SHAPES = {
   Install: { WantedBy: /^(default|timers|paths)\.target$/ },
 };
 // keys whose value is a place: it must be the one this version writes for this unit (the expected text)
-const PINNED = ['Service.WorkingDirectory', 'Service.StandardOutput', 'Service.StandardError', 'Path.DirectoryNotEmpty'];
-const PINNED_ENV = new Set(['DELIVERY_ROLE', 'DELIVERY_HOST', 'CLAUDE_CONFIG_DIR', 'XDG_STATE_HOME', 'XDG_CONFIG_HOME']);
+const PINNED = ['Service.WorkingDirectory', 'Path.DirectoryNotEmpty'];
+// the log a unit appends to: this version's, or a project's job.log, or the host manager's tick.log (which sits
+// under the shell's state directory, so it cannot be pinned to the shell now reporting)
+const LOGS = ['Service.StandardOutput', 'Service.StandardError'];
+// an Environment name whose value depends on the shell that installed the unit takes any clean absolute path
+const FREE_PATH_ENV = new Set(['CLAUDE_CONFIG_DIR', 'XDG_STATE_HOME', 'XDG_CONFIG_HOME']);
 const ID = /^[a-z0-9][a-z0-9-]*$/;
 // a program on the unit's PATH may come from an absolute directory, never one a user shares
 const SHARED = /^\/(tmp|var\/tmp|dev\/shm)(\/|$)/;
@@ -47,8 +51,8 @@ function words(text) {
   while ((m = re.exec(text))) { out.push(m[1] !== undefined ? m[1].replace(/\\(.)/g, '$1') : m[2]); at = re.lastIndex; }
   return at === text.length ? out : null;
 }
-const BAD = /[;&|<>`$\n\\%]|[^\x20-\x7e]/;
-const clean = (w) => typeof w === 'string' && w.startsWith('/') && !w.split('/').includes('..') && !w.split('/').includes('.') && !BAD.test(w);
+// an absolute path with no . or .. segment and no control character; any other character is a path's own
+const clean = (w) => typeof w === 'string' && w.startsWith('/') && !w.split('/').includes('..') && !w.split('/').includes('.') && !/[\x00\n]/.test(w);
 
 // parse a unit into { Section: { Key: [values] } }, or a reason
 function parseUnit(text) {
@@ -69,6 +73,7 @@ function parseUnit(text) {
     if (!section) return { why: 'it has a line before any section' };
     const kv = /^([A-Za-z]+)=(.*)$/.exec(l);
     if (!kv) return { why: 'it holds a line that is not a key, as a comment is' };
+    if (l.endsWith('\\')) return { why: 'a line ends in a backslash, which systemd joins to the next one' };
     const [, k, v] = kv;
     if (!SHAPES[section][k]) return { why: `it sets ${k} in [${section}], which the plugin never writes` };
     if (!SHAPES[section][k].test(v)) return { why: `its ${k} is not a value the plugin writes` };
@@ -86,11 +91,12 @@ const envValue = (v) => v.slice(1, -1).slice(envName(v).length + 1);
 function execProblem(value, ctx) {
   const w = words(value);
   if (!w || w[0] !== '/usr/bin/env' || w[1] !== 'node') return 'its ExecStart is not the plugin\'s command';
-  const rest = w.slice(2);
-  if (rest.some((x) => !x || /[;&|<>`$\n%]/.test(x))) return 'its ExecStart holds a shell word';
+  // %% is how the builders write a % in a path
+  const rest = w.slice(2).map((x) => x.replace(/%%/g, '%'));
+  if (rest.some((x) => !x || /[\x00\n]/.test(x))) return 'its ExecStart holds a word the plugin never writes';
   const roots = (ctx.roots || []).map((r) => path.resolve(r));
-  const launcher = (x) => clean(x) && roots.some((r) => x === path.join(r, '.delivery', 'bin', 'delivery.js'));
-  const shim = (x) => clean(x) && roots.some((r) => x === path.join(r, '.delivery', 'watchdog', 'job.js'));
+  const launcher = (x) => roots.some((r) => x === path.join(r, '.delivery', 'bin', 'delivery.js'));
+  const shim = (x) => roots.some((r) => x === path.join(r, '.delivery', 'watchdog', 'job.js'));
   const hm = (x) => clean(x) && x.endsWith('/scripts/host-manager.js') && (ctx.pluginDirs || []).some((d) => x.startsWith(`${path.resolve(d)}/`));
   if (rest.length === 1 && shim(rest[0])) return null;
   const launched = launcher(rest[0]);
@@ -120,17 +126,34 @@ function unitProblem(text, ctx = {}) {
       if (want !== v) return `its ${k} is not the one this version writes for this project`;
     }
   }
+  for (const key of LOGS) {
+    const [sec, k] = key.split('.');
+    for (const v of (u[sec] && u[sec][k]) || []) {
+      const file = v.slice('append:'.length).replace(/%%/g, '%');
+      const own = exp && exp[sec] && exp[sec][k] && exp[sec][k][0] === v;
+      const jobLog = (ctx.roots || []).some((r) => file === path.join(path.resolve(r), '.delivery', 'watchdog', 'job.log'));
+      if (!own && !jobLog && !(clean(file) && file.endsWith('/tick.log'))) return `its ${k} is not a log the plugin writes`;
+    }
+  }
   const seen = new Set();
+  const expEnv = exp ? ((exp.Service && exp.Service.Environment) || []) : [];
   for (const v of (u.Service && u.Service.Environment) || []) {
     const name = envName(v);
     if (seen.has(name)) return `it sets ${name} twice`;
     seen.add(name);
     const val = envValue(v);
     if (name === 'PATH') {
-      for (const d of val.split(':')) if (!clean(d) || (SHARED.test(d) && !(ctx.home && (d === ctx.home || d.startsWith(`${ctx.home}/`))))) return 'its PATH names a directory the plugin does not put there';
-    } else if (PINNED_ENV.has(name)) {
-      const want = exp && ((exp.Service && exp.Service.Environment) || []).find((e) => envName(e) === name);
+      // an entry this version writes for this unit is the plugin's whatever the characters in it; any other
+      // entry must be a plain absolute directory nobody else shares
+      const mine = new Set((expEnv.find((e) => envName(e) === 'PATH') ? envValue(expEnv.find((e) => envName(e) === 'PATH')) : '').split(':'));
+      for (const d of val.split(':')) if (!mine.has(d) && (!clean(d) || (SHARED.test(d) && !(ctx.home && (d === ctx.home || d.startsWith(`${ctx.home}/`)))))) return 'its PATH names a directory the plugin does not put there';
+    } else if (name === 'DELIVERY_ROLE') {
+      const want = expEnv.find((e) => envName(e) === name);
       if (!want || envValue(want) !== val) return `its ${name} is not the one this version writes for this project`;
+    } else if (name === 'DELIVERY_HOST') {
+      if (!/^[A-Za-z0-9._-]+$/.test(val)) return 'its DELIVERY_HOST is not a host name';
+    } else if (FREE_PATH_ENV.has(name)) {
+      if (!clean(val.replace(/%%/g, '%'))) return `its ${name} is not a plain absolute path`;
     }
   }
   for (const v of (u.Service && u.Service.ExecStart) || []) { const why = execProblem(v, ctx); if (why) return why; }
@@ -147,14 +170,20 @@ function mask(text, root) {
   return t.replace(MASKED, 'const $1 = <MASKED>;');
 }
 const hashOf = (t) => crypto.createHash('sha256').update(t).digest('hex');
+let BODIES = path.join(__dirname, 'migrate-bodies.json');
+const useBodies = (file) => { BODIES = file || path.join(__dirname, 'migrate-bodies.json'); }; // a test's
+const UNREADABLE = 'the plugin\'s file of earlier texts (migrate-bodies.json) cannot be read';
+// the hashes of the texts earlier versions wrote, or null when the file cannot be read
 function known(kind) {
-  try { return new Set(JSON.parse(fs.readFileSync(path.join(__dirname, 'migrate-bodies.json'), 'utf8'))[kind] || []); } catch (err) { return new Set(); }
+  try { return new Set(JSON.parse(fs.readFileSync(BODIES, 'utf8'))[kind] || []); } catch (err) { return null; }
 }
 // kind: 'shim' or 'launcher'; current: the body this version writes for this project
 function bodyProblem(text, { kind, root, current }) {
   const m = mask(text, root);
   if (m === mask(current, root)) return null;
-  if (known(kind).has(hashOf(m))) return null;
+  const k = known(kind);
+  if (k === null) return UNREADABLE;
+  if (k.has(hashOf(m))) return null;
   return 'it is not a text the plugin has written (it was edited, or written by hand)';
 }
 // the text is a plugin text in every line but the recorded-path ones, whose value is not a plain string
@@ -165,18 +194,27 @@ function pathLineOnly(text, current, root) {
 function linkProblem(file) {
   try { return fs.lstatSync(file).isSymbolicLink() ? 'it is a symlink' : null; } catch (err) { return null; }
 }
-// A drop-in override beside a unit (<unit>.d/), or a unit of the same name in a directory systemd also
-// reads, changes what the unit does: the unit is then not the whole of it.
+// A drop-in override for a unit, or a unit of the same name in a directory systemd also reads, changes what the
+// unit does: the unit is then not the whole of it. systemd reads <unit>.d/, the dash-truncated prefixes of the
+// name (a-.service.d, a-b-.service.d) and the type's own (service.d) in each directory it reads.
 const SYSTEM_DIRS = ['/etc/systemd/user', '/usr/lib/systemd/user', '/usr/local/lib/systemd/user', '/lib/systemd/user'];
-function dropinProblem(file, { systemDirs = SYSTEM_DIRS, env = process.env } = {}) {
+function dropinNames(name) {
+  const m = /^(.*)\.([a-z]+)$/.exec(name);
+  if (!m) return [`${name}.d`];
+  const [, base, type] = m;
+  const out = [`${name}.d`, `${type}.d`];
+  for (let i = base.indexOf('-'); i >= 0; i = base.indexOf('-', i + 1)) out.push(`${base.slice(0, i + 1)}.${type}.d`);
+  return out;
+}
+function dropinProblem(file, { systemDirs = SYSTEM_DIRS, env = process.env, home } = {}) {
   const name = path.basename(file);
   const own = path.dirname(file);
-  const dirs = [own, ...systemDirs, ...(env.XDG_RUNTIME_DIR ? [path.join(env.XDG_RUNTIME_DIR, 'systemd', 'user')] : [])];
+  const dirs = [own, ...systemDirs, ...(home ? [path.join(home, '.local', 'share', 'systemd', 'user')] : []), ...(env.XDG_RUNTIME_DIR ? [path.join(env.XDG_RUNTIME_DIR, 'systemd', 'user')] : [])];
   for (const d of dirs) {
-    if (fs.existsSync(path.join(d, `${name}.d`))) return 'it has a drop-in override';
+    for (const n of dropinNames(name)) if (fs.existsSync(path.join(d, n))) return 'it has a drop-in override';
     if (d !== own && fs.existsSync(path.join(d, name))) return `a unit of the same name is also in ${d}`;
   }
   return null;
 }
 
-module.exports = { unitProblem, bodyProblem, linkProblem, dropinProblem, pathLineOnly, mask, hashOf, execProblem, words };
+module.exports = { UNREADABLE, useBodies, unitProblem, bodyProblem, linkProblem, dropinProblem, pathLineOnly, mask, hashOf, execProblem, words };
