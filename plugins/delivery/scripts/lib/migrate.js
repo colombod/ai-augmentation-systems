@@ -5,7 +5,8 @@
 // compared with the text this version would write (the builders behind `host-manager.js install-role`,
 // `host-manager.js install` and `watchdog.js install`); a unit the plugin did not write is reported and
 // never touched; a unit that is not there is "not installed", the owner's choice per product, not a fault.
-// The apply half (--migrate --apply) is a later change: each row names the existing command that fixes it.
+// Each row names the existing command that fixes it. A file at one of the plugin's own names that is not whole
+// plugin text (lib/migrate-proof.js) is reported as hand-written and left alone.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -22,7 +23,12 @@ const attempt = (fn) => { try { return { value: fn() }; } catch (err) { return {
 const row = (item, state, detail, fix) => ({ item, state, detail, ...(fix ? { fix } : {}) });
 // out of date, older session, not registered, unknown and hand-written ask the owner to look; "not installed"
 // is reported but is not out of date
-const ATTENTION = new Set(['out of date', 'older session', 'not registered', 'unknown', 'hand-written']);
+const ATTENTION = new Set(['out of date', 'older session', 'not registered', 'unknown', 'hand-written', 'skipped']);
+// An instance id becomes a directory name, a unit name and a word in a command: only a plain name is used
+// anywhere; any other is skipped with a note and never printed bare.
+const ID = /^[a-z0-9][a-z0-9-]*$/;
+
+const PROOF = require('./migrate-proof.js');
 
 // systemctl --user show for one unit: { loaded, enabled, active } or { unknown }
 function unitNow(sd, unit) {
@@ -50,12 +56,22 @@ function compareFiles(files) {
 }
 
 // One plugin-written unit set: the files compared, then the state of the unit that matters.
-function unitRows(item, files, unit, sd, fix, why) {
+function unitRows(item, files, unit, sd, fix, why, ctx = {}) {
   const c = compareFiles(files);
   const now = unit && sd ? unitNow(sd, unit) : null;
   const st = now && !now.unknown && now.loaded ? ` (${now.enabled}, ${now.active})` : '';
   if (c.state === 'not installed') return row(item, 'not installed', `${unit || 'it'} is not installed; installing it is your choice for this product${why ? ` (${why})` : ''}`, fix);
   if (c.state === 'unknown') return row(item, 'unknown', c.detail);
+  if (c.state === 'out of date' || c.state === 'current') {
+    // a file at the plugin's own name is the plugin's only when it is whole: a symlink, a drop-in, or text outside
+    // the whitelist is somebody's own, and left alone
+    const foreign = files.map((f) => {
+      let t = null;
+      try { t = fs.readFileSync(f.file, 'utf8'); } catch (err) { t = null; }
+      return { f, t, why: PROOF.linkProblem(f.file) || PROOF.dropinProblem(f.file, { systemDirs: ctx.systemDirs, env: ctx.env }) || (t !== null && t !== f.body ? PROOF.unitProblem(t, { expected: f.body, roots: ctx.roots, pluginDirs: ctx.pluginDirs, home: ctx.home }) : null) };
+    }).filter((x) => x.why);
+    if (foreign.length) return row(item, 'hand-written', `${foreign.map((x) => path.basename(x.f.file)).join(', ')} is not the plugin's own (${foreign[0].why}): it is left alone`);
+  }
   if (now && now.unknown) return row(item, 'unknown', `${c.state === 'out of date' ? `${c.detail}; ` : ''}systemctl could not be read (${now.unknown})`, c.state === 'out of date' ? fix : undefined);
   if (c.state === 'out of date') return row(item, 'out of date', `${c.detail}${st}`, fix);
   return row(item, 'current', `${unit || 'unit'} matches this version${st}`);
@@ -103,16 +119,24 @@ function settingsDiff(roleDir, wanted, { pluginRoot, userEnabled }) {
   return diffs.length ? diffs.join('; ') : null;
 }
 
-function shimRow(file, body, fix) {
+function shimRow(file, body, fix, root) {
   let disk;
   try { disk = fs.readFileSync(file, 'utf8'); } catch (err) {
     return err.code === 'ENOENT' ? null : row('watchdog job shim', 'unknown', `${file} cannot be read (${first(err)})`);
   }
   if (disk === body) return null;
+  const hp = PROOF.linkProblem(file) || PROOF.bodyProblem(disk, { kind: 'shim', root, current: body });
+  if (hp) {
+    // only the recorded-path line differs, and not as a plain path: not read, not trusted
+    if (!PROOF.linkProblem(file) && PROOF.pathLineOnly(disk, body, root)) return row('watchdog job shim', 'unknown', `the plugin path it recorded when written cannot be read as a path (the line is malformed or was edited): it is left alone`);
+    return row('watchdog job shim', 'hand-written', `${file} is not the plugin's own text (${hp}): it is left alone`);
+  }
   const at = /^const AT_INSTALL = (".*");$/m;
   const was = at.exec(disk);
   const now = at.exec(body);
-  if (was && now && disk.replace(at, '') === body.replace(at, '')) return row('watchdog job shim', 'current', `it differs only in the plugin path it recorded when written (${JSON.parse(was[1])}); the job finds the installed plugin at each run`);
+  if (was && now && disk.replace(at, '') === body.replace(at, '')) {
+    return row('watchdog job shim', 'current', `it differs only in the plugin path it recorded when written (${JSON.parse(was[1])}); the job finds the installed plugin at each run`);
+  }
   return row('watchdog job shim', 'out of date', 'its text differs from what this version writes beyond the recorded plugin path', fix);
 }
 
@@ -122,6 +146,7 @@ function productRows(root, deps) {
   const { env, home, sd, hasSystemctl, live, installed, userEnabled } = deps;
   const pluginRoot = path.resolve(deps.pluginRoot);
   const rows = [];
+  const proofCtx = { roots: (deps.roots || [root]).map((r) => path.resolve(r)), pluginDirs: [pluginRoot, path.join(env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), 'plugins', 'cache')], systemDirs: deps.systemDirs, env, home };
   const launcher = L.launcherPath(root);
   const cmd = (script, args) => `node ${launcher} ${script} ${args}`;
   let team;
@@ -129,7 +154,21 @@ function productRows(root, deps) {
     return { name: path.basename(root), rows: [row('team', 'unknown', `the team at ${root} cannot be read (${first(err)}); nothing else was checked`)] };
   }
   const here = R.hostOf(env);
-  const mine = M.expandInstances(team).filter((i) => !(i.role && i.role.retired) && i.role.host === here);
+  const onHost = M.expandInstances(team).filter((i) => !(i.role && i.role.retired) && i.role.host === here);
+  const mine = onHost.filter((i) => ID.test(String(i.instance)));
+  for (const i of onHost.filter((x) => !ID.test(String(x.instance)))) rows.push(row(`role ${JSON.stringify(String(i.instance))}`, 'skipped', 'its id is not a plain name (lowercase letters, digits and dashes): it is not checked and nothing is changed for it'));
+  // the project launcher: rewritten only when its text differs; a missing one is the start pass's to write
+  const lf = L.launcherPath(root);
+  const lb = attempt(() => { try { return fs.readFileSync(lf, 'utf8'); } catch (err) { if (err.code === 'ENOENT') return null; throw err; } });
+  if (lb.unknown) rows.push(row('launcher', 'unknown', `${lf} cannot be read (${lb.unknown})`));
+  else if (lb.value !== null) {
+    const cur = L.launcherBody(root, pluginRoot, env.CLAUDE_CONFIG_DIR);
+    const hp = PROOF.linkProblem(lf) || (lb.value !== cur ? PROOF.bodyProblem(lb.value, { kind: 'launcher', root, current: cur }) : null);
+    if (hp) {
+      if (!PROOF.linkProblem(lf) && PROOF.pathLineOnly(lb.value, cur, root)) rows.push(row('launcher', 'unknown', `${lf}: the paths it recorded cannot be read as paths (a line is malformed or was edited): it is left alone`));
+      else rows.push(row('launcher', 'hand-written', `${lf} is not the plugin's own text (${hp}): it is left alone`));
+    } else if (lb.value !== cur) rows.push(row('launcher', 'out of date', `${lf} differs from the text this version writes; a re-prepare of any role (prepare-role.js) or an install of a unit (host-manager.js) rewrites it`));
+  }
   let roster = {};
   const rr = attempt(() => { try { return JSON.parse(fs.readFileSync(path.join(root, '.delivery', 'team', 'roster.json'), 'utf8')).instances || {}; } catch (err) { if (err.code === 'ENOENT') return {}; throw err; } });
   if (rr.unknown) rows.push(row('roster', 'unknown', `the roster cannot be read (${rr.unknown}), so sessions are not compared`));
@@ -171,7 +210,7 @@ function productRows(root, deps) {
         if (!lives.length) continue;
         const e = roster[instance];
         const served = attempt(() => R.remoteControlUnitFor(dirOf(instance), { home })).value;
-        const restart = served ? `systemctl --user restart ${served} (when ${instance} is idle)` : `end the ${instance} session when it is idle; the start pass (start.js --project ${root} --launch) opens a fresh one`;
+        const restart = served ? `by you, from your own shell, when ${instance} is idle: systemctl --user restart ${served}` : `by you, when ${instance} is idle: end that session (type /exit in its terminal, or close it in your Claude app), then run start.js --project ${root} --launch, which opens a fresh one`;
         const state = lives.map((s) => s.status).filter(Boolean).join(', ');
         if (!e || !e.session_id) rows.push(row(`role session ${instance}`, 'not registered', `it is running${state ? ` (${state})` : ''} but is not on the roster: it started before the plugin registered sessions`, restart));
         else if (installed && PV.compare(e.plugin_version || '0.0.0', installed) === -1) rows.push(row(`role session ${instance}`, 'older session', `it runs plugin ${e.plugin_version || 'unknown'}, installed is ${installed}${state ? ` (${state})` : ''}`, restart));
@@ -193,7 +232,7 @@ function productRows(root, deps) {
         const u = attempt(() => require('../host-manager.js').roleUnitFiles(root, team, cos.instance, { env, home, host: here, roleDir }));
         if (u.unknown) rows.push(row(`role unit ${cos.instance}`, 'unknown', `the unit text cannot be worked out (${u.unknown})`));
         else if (!(hand.length && compareFiles([{ file: u.value.file, body: u.value.body }]).state === 'not installed')) {
-          rows.push(unitRows(`role unit ${cos.instance}`, [{ file: u.value.file, body: u.value.body }], u.value.unit, sd, cmd('host-manager.js', `install-role --project ${root}`), 'the Chief of Staff session is kept up by the start pass without it'));
+          rows.push(unitRows(`role unit ${cos.instance}`, [{ file: u.value.file, body: u.value.body }], u.value.unit, sd, cmd('host-manager.js', `install-role --project ${root}`), 'the Chief of Staff session is kept up by the start pass without it', proofCtx));
         }
       }
       // the watchdog: its timer, service and path unit, and the job shim the timer runs
@@ -204,10 +243,10 @@ function productRows(root, deps) {
       if (j.unknown) rows.push(row('watchdog timer', 'unknown', `the unit text cannot be worked out (${j.unknown})`));
       else {
         const name = `delivery-watchdog-${W.tagOf(root)}.timer`;
-        rows.push(unitRows('watchdog timer', j.value.files, name, sd, cmd('watchdog.js', `install --apply --project ${root}`), 'without it a role session that stopped stays stopped'));
+        rows.push(unitRows('watchdog timer', j.value.files, name, sd, cmd('watchdog.js', `install --apply --project ${root}`), 'without it a role session that stopped stays stopped', proofCtx));
         // the shim records the plugin path of the copy that wrote it (AT_INSTALL) as a fallback and finds the
         // installed plugin each run: a difference in that path alone is not an old shim
-        const sh = shimRow(j.value.shim, j.value.shimBody, cmd('watchdog.js', `install --apply --project ${root}`));
+        const sh = shimRow(j.value.shim, j.value.shimBody, cmd('watchdog.js', `install --apply --project ${root}`), root);
         if (sh) rows.push(sh);
       }
       // the host manager's own unit and tick timer
@@ -218,7 +257,7 @@ function productRows(root, deps) {
       else if (t.value.hm) {
         const f = attempt(() => HS.unitFiles(root, t.value.team, t.value.hm.instance, { env, home, host: t.value.host, roleDir: t.value.roleDir }));
         if (f.unknown) rows.push(row('host manager units', 'unknown', `the unit text cannot be worked out (${f.unknown})`));
-        else rows.push(unitRows('host manager units', f.value.files, HM.UNIT, sd, cmd('host-manager.js', `install --project ${root}`), 'the host manager is one per machine'));
+        else rows.push(unitRows('host manager units', f.value.files, HM.UNIT, sd, cmd('host-manager.js', `install --project ${root}`), 'the host manager is one per machine', proofCtx));
       }
     }
   }
@@ -233,7 +272,7 @@ function migrateReport(roots, deps) {
     ? `delivery plugin: ${deps.pluginRow.status === 'pass' ? 'current' : deps.pluginRow.status}: ${deps.pluginRow.detail}${deps.pluginRow.fix ? ` (fix: ${deps.pluginRow.fix})` : ''}`
     : 'delivery plugin: unknown');
   for (const root of roots) {
-    const p = productRows(root, deps);
+    const p = productRows(root, { ...deps, roots });
     products.push({ ...p, root });
     out.push('', `${p.name} (${root})`);
     const w = Math.max(...p.rows.map((r) => r.item.length), 4);
@@ -252,4 +291,4 @@ function migrateReport(roots, deps) {
   return { text: out.join('\n'), products };
 }
 
-module.exports = { migrateReport, productRows, compareFiles, ATTENTION };
+module.exports = { migrateReport, productRows, compareFiles, ATTENTION, ID };
