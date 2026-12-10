@@ -10,7 +10,6 @@
 // released and the run exits 130, 143 or 129; end of input ends the run with nothing further applied.
 const fs = require('fs');
 const path = require('path');
-const M = require('./manifest.js');
 const L = require('./launcher.js');
 const MG = require('./migrate.js');
 const PROOF = require('./migrate-proof.js');
@@ -23,6 +22,7 @@ const plain = (s) => MG.ID.test(String(s));
 const q = (s) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(String(s)) ? String(s) : `'${String(s).replace(/'/g, `'\\''`)}'`);
 const readOrNull = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch (err) { return null; } };
 class Ended extends Error {}
+const gitOut = (dir, ...args) => { try { return require('child_process').execFileSync('git', ['-C', dir, ...args], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 20000 }).toString().trim(); } catch (err) { return null; } };
 
 // <file>.bak-<date>, or -2, -3 ... : the copy is made under a temporary name and published with a hard link,
 // which fails when the name exists, so a backup is never overwritten and a half-written one is never named.
@@ -98,7 +98,7 @@ function snapshot(roleDir, root) {
 const isBak = (f) => /\.bak-\d{4}-\d{2}-\d{2}(-\d+)?$/.test(f);
 
 // deps: the report's (env, home, sd, hasSystemctl, live, pluginRoot, installed, userEnabled, pluginRow, systemDirs)
-// plus revive (a test's: (root, team) -> lines), migrateReport, applyRun, fsx. io: ask(question) -> Promise of the
+// plus migrateReport, applyRun, fsx. io: ask(question) -> Promise of the
 // typed line or null at end of input, say(line), now (a Date, in a test), onLock(lock) / offLock(lock).
 async function applyMigrate(roots, deps, io) {
   const say = (...ls) => ls.flat().forEach((l) => io.say(l));
@@ -118,17 +118,17 @@ async function applyMigrate(roots, deps, io) {
       const settings = p.rows.filter((r) => r.state === 'out of date' && r.act && r.act.kind === 'settings');
       const sessions = p.rows.filter((r) => r.state === 'older session' && r.act && r.act.kind === 'session');
       const unregistered = p.rows.filter((r) => r.state === 'not registered' && r.act);
-      const reportOnly = p.rows.filter((r) => r.fix && (r.state === 'out of date' || r.state === 'not installed') && !(r.act && (r.act.kind === 'settings' || r.act.kind === 'session')));
+      const reportOnly = p.rows.filter((r) => r.fix && (r.state === 'out of date' || r.state === 'not installed') && !(r.act && r.act.kind === 'settings'));
       say('', `== ${p.name} (${p.root}) ==`);
       for (const r of reportOnly) say(`  ${r.item} (${r.state}): reported only: applying this comes in a later release; the fix command above stays`);
-      if (!settings.length && !sessions.length && !unregistered.length) { say('  Nothing here this release applies.'); continue; }
+      for (const r of sessions) say(`  ${r.item}: reported only: restarting it comes in a later release; restart it yourself ${r.fix}`);
+      for (const r of unregistered) say(`  ${r.item}: not on the roster, so no restart rule reaches it; it must be restarted ${r.fix}`);
+      if (!settings.length) { say('  Nothing here this release applies.'); continue; }
       const root = p.root;
       const lock = lockOf(root, { applyRun: deps.applyRun, fsx });
       if (lock.held) { say(`  another --migrate --apply is running for it (pid ${lock.held}, lock ${lock.file}); skipped. If that process is not an apply run, remove ${q(lock.file)} and run again`); continue; }
       if (io.onLock) io.onLock(lock);
       try {
-        let team = null;
-        try { team = M.loadManifest(root).team; } catch (err) { team = null; }
 
         // 3. role settings: the roles with one difference are shown together, each confirmed on its own
         for (const r of settings) {
@@ -141,15 +141,22 @@ async function applyMigrate(roots, deps, io) {
             if (path.basename(roleDir) !== instance) { refused(`${instance}: its recorded directory ${q(roleDir)} is not named for it, so it is left alone`); continue; }
             const launcher = L.launcherPath(root);
             const files = [path.join(roleDir, '.claude', 'settings.local.json'), path.join(roleDir, 'CLAUDE.local.md'), path.join(roleDir, '.delivery-role.json'), launcher];
-            const linked = [roleDir, path.join(roleDir, '.claude'), ...files].map((f) => PROOF.linkProblem(f)).find(Boolean);
-            if (linked) { refused(`${instance}: ${linked}, so it is left alone`); continue; }
+            const link = [roleDir, path.join(roleDir, '.claude'), ...files].find((f) => PROOF.linkProblem(f));
+            if (link) { refused(`${instance}: ${q(link)} is a symlink, so it is left alone`); continue; }
+            // the role's project clone: a re-prepare resets its origin to the project's own remote, and makes the clone when it is missing
+            const clone = path.join(roleDir, 'project');
+            const hasClone = fs.existsSync(path.join(clone, '.git'));
+            const projectRemote = gitOut(root, 'remote', 'get-url', 'origin');
+            const origin = hasClone ? gitOut(clone, 'remote', 'get-url', 'origin') : null;
+            if (hasClone && projectRemote && origin !== projectRemote && ![root, path.resolve(root)].includes(origin)) { refused(`${instance}: clone has its own remote (${origin === null ? 'no origin' : q(origin)}, the project's is ${q(projectRemote)}): left alone, and the role with it`); continue; }
+            const cloneNote = !hasClone ? `the project clone ${q(clone)} is missing and will be made from ${q(root)}` : projectRemote && origin !== projectRemote ? `the project clone's origin changes from ${q(origin)} to ${q(projectRemote)}` : `the project clone ${q(clone)} is not changed`;
             // a re-prepare also rewrites the project launcher when its text differs: only the plugin's own text
             const lt = readOrNull(launcher);
             const want = L.launcherBody(root, pluginRoot);
             const foreign = lt !== null && lt !== want ? PROOF.bodyProblem(lt, { kind: 'launcher', root, current: want }) : null;
             if (foreign) { refused(`${instance}: ${q(launcher)} is not the plugin's own text (${foreign}) and a re-prepare would replace it, so it is left alone`); continue; }
             say(`    ${instance}: it will call prepareRole({ projectRoot: ${q(root)}, instance: ${q(instance)}, teamDir: ${q(path.dirname(roleDir))} }) (the code behind prepare-role.js --project ${q(root)} --instance ${q(instance)}); no command is run`,
-              `      it rewrites ${q(path.join(roleDir, '.claude', 'settings.local.json'))}, CLAUDE.local.md and .delivery-role.json, and where they differ the .delivery-managed-* files, the project launcher ${q(launcher)} and the team directory's .gitignore; each file it changes is first kept as <file>.bak-${date}; in the role's project clone it only resets the origin address to the project's own, and a missing clone is made; the product checkout is not touched`);
+              `      it rewrites ${q(path.join(roleDir, '.claude', 'settings.local.json'))}, CLAUDE.local.md and .delivery-role.json, and where they differ the .delivery-managed-* files, the experts it installed earlier and has since retired (removed), the project launcher ${q(launcher)} and the team directory's .gitignore; each file it changes is first kept as <file>.bak-${date}; ${cloneNote}; the product checkout is not touched`);
             if (!await confirm(`    Re-prepare ${instance}?`)) { refused(`${instance} left as it was`); continue; }
             // the three files it always rewrites are kept first; one copy that fails ends the step with nothing changed
             const before = snapshot(roleDir, root);
@@ -159,12 +166,15 @@ async function applyMigrate(roots, deps, io) {
               for (const b of Object.values(kept)) { try { fs.unlinkSync(b); } catch (e) { /* stays */ } }
               refused(`${instance}: a backup could not be made (${first(err)}); nothing was changed`); continue;
             }
+            if (always.length) say(`    backups made before any write: ${Object.values(kept).map(q).join(', ')}`);
             let failure = null;
             try { prepareRole({ projectRoot: root, instance, teamDir: path.dirname(roleDir), pluginRoot, env }); } catch (err) { failure = err; }
             const after = snapshot(roleDir, root);
             const undo = [];
             const created = [];
             let lost = null;
+            const removedFiles = [];
+            let createdClone = null;
             for (const f of Object.keys(after)) {
               if (isBak(f)) continue;
               if (!(f in before)) { created.push(f); continue; }
@@ -172,28 +182,19 @@ async function applyMigrate(roots, deps, io) {
               if (kept[f]) { undo.push(`cp ${q(kept[f])} ${q(f)}`); continue; }
               try { undo.push(`cp ${q(backupBytes(f, before[f], date, fsx))} ${q(f)}`); } catch (err) { lost = `${f} changed and its backup failed (${first(err)})`; }
             }
-            const changed = [...undo.map((u) => `undo: ${u}`), ...created.map((c) => `created: ${c} (undo: rm ${q(c)})`), ...(lost ? [`warning: ${lost}`] : [])];
+            // a file the re-prepare removed (a retired expert): kept from the bytes read before
+            for (const f of Object.keys(before)) {
+              if (f in after || isBak(f)) continue;
+              try { undo.push(`cp ${q(backupBytes(f, before[f], date, fsx))} ${q(f)}`); } catch (err) { lost = `${f} was removed and its backup failed (${first(err)})`; }
+              created.push(null);
+              removedFiles.push(f);
+            }
+            if (hasClone && origin !== null) { const now = gitOut(clone, 'remote', 'get-url', 'origin'); if (now !== origin) undo.push(`git -C ${q(clone)} remote set-url origin ${q(origin)}`); }
+            if (!hasClone && fs.existsSync(path.join(clone, '.git'))) createdClone = clone;
+            const changed = [...undo.map((u) => `undo: ${u}`), ...created.filter(Boolean).map((c) => `created: ${c} (undo: rm ${q(c)})`), ...removedFiles.map((f) => `removed: ${f} (kept as a backup above)`), ...(createdClone ? [`created: ${createdClone} (undo: rm -r ${q(createdClone)})`] : []), ...(lost ? [`warning: ${lost}`] : [])];
             if (failure) { refused(`${instance}: ${first(failure)}`); if (changed.length) ok(['it had already changed:', ...changed]); continue; }
             ok([`changed: ${instance} re-prepared`, ...changed]);
             done.push(`settings ${instance}`);
-          }
-        }
-
-        // 6. sessions on an older plugin: the idle ones through the existing idle-only restart; the rest named
-        for (const r of sessions.filter((x) => !x.act.idle)) say(`  ${r.item}: left running: it is not idle (${r.act.state || 'status not known'}); restart it later ${r.fix}`);
-        for (const r of unregistered) say(`  ${r.item}: left running: it is not on the roster, so no restart rule reaches it; it must be restarted ${r.fix}`);
-        const idle = sessions.filter((r) => r.act.idle && plain(r.act.instance));
-        for (const r of sessions.filter((x) => x.act.idle && !plain(x.act.instance))) say(`  ${JSON.stringify(String(r.act.instance))} is not a plain instance id, so its session is skipped`);
-        if (idle.length) {
-          const names = idle.map((r) => r.act.instance);
-          say(`  restart the idle session${names.length > 1 ? 's' : ''} of ${names.map(q).join(', ')} onto the installed plugin: it will call the watchdog's idle-only restart for ${q(root)} (defaultRevive with only: [], so no missing role is started); it reads the open sessions again just before each stop and skips one that became busy, and a session a user unit serves is restarted with systemctl --user restart <that unit>; it restarts every idle session of this team on an older plugin`);
-          if (!await confirm('  Restart them?')) refused('sessions left as they were');
-          else {
-            try {
-              const lines = await (deps.revive || ((rt, tm) => require('../watchdog.js').defaultRevive(rt, { team: tm, env, dryRun: false, live: deps.live, exec: deps.sd, deps: { only: [], ...(deps.reviveDeps || {}) } })))(root, team);
-              ok([...(lines || []), 'undo: none needed; a restarted session resumes from its roster entry and the beads record']);
-              done.push('sessions');
-            } catch (err) { refused(`restart: ${first(err)}`); }
           }
         }
       } finally { lock.release(); if (io.offLock) io.offLock(lock); }
@@ -216,7 +217,7 @@ async function runApply(roots, deps, { stdin = process.stdin, stdout = process.s
   let waiting = null;
   rl.on('close', () => { closed = true; if (waiting) { const w = waiting; waiting = null; w(null); } });
   const locks = new Set();
-  const say = (l) => stdout.write(`${l}\n`);
+  const say = (l) => { try { stdout.write(`${l}\n`); } catch (err) { /* the terminal is gone */ } };
   const bye = (code, why) => () => {
     for (const l of locks) { try { l.release(); } catch (err) { /* gone */ } }
     locks.clear();
@@ -224,14 +225,29 @@ async function runApply(roots, deps, { stdin = process.stdin, stdout = process.s
     try { rl.close(); } catch (err) { /* closed */ }
     exit(code);
   };
+  const quietSay = (l) => { try { stdout.write(`${l}\n`); } catch (err) { /* the terminal is gone */ } };
+  const gone = (why) => () => {
+    for (const l of locks) { try { l.release(); } catch (err) { /* gone */ } }
+    locks.clear();
+    quietSay(`\n${why}; nothing further was applied.`);
+    exit(129);
+  };
   const handlers = { SIGINT: bye(130, 'Interrupted'), SIGTERM: bye(143, 'Terminated'), SIGHUP: bye(129, 'The terminal closed') };
   for (const [s, h] of Object.entries(handlers)) proc.on(s, h);
   rl.on('SIGINT', handlers.SIGINT);
+  // a closed terminal: reading or the raw-mode switch fails with EIO; the lock goes and the run ends without a stack trace
+  const closedTerminal = gone('The terminal closed');
+  for (const x of [rl, stdin, stdout]) x.on('error', closedTerminal);
+  const onUncaught = (err) => { if (err && (err.code === 'EIO' || /setRawMode/.test(String(err.message)))) closedTerminal(); else { for (const l of locks) { try { l.release(); } catch (e) { /* gone */ } } throw err; } };
+  proc.on('uncaughtException', onUncaught);
+  const onExit = () => { for (const l of locks) { try { l.release(); } catch (err) { /* gone */ } } };
+  proc.on('exit', onExit);
   const ask = (qn) => new Promise((resolve) => { if (closed) { resolve(null); return; } waiting = resolve; rl.question(qn, (a) => { waiting = null; resolve(a); }); });
   try {
     return await applyMigrate(roots, deps, { ask, say, now, onLock: (l) => locks.add(l), offLock: (l) => locks.delete(l) });
   } finally {
     for (const [s, h] of Object.entries(handlers)) proc.removeListener(s, h);
+    proc.removeListener('uncaughtException', onUncaught); proc.removeListener('exit', onExit);
     for (const l of locks) l.release();
     if (!closed) rl.close();
   }

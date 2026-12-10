@@ -447,22 +447,7 @@ Every product the host manager already knows is listed as well. Run it from your
 
 With nothing out of date it says `Nothing is out of date.`
 
-### Applying part of it: `--migrate --apply`
-
-Run it in your own terminal; it refuses a pipe, a script and a role session (exit 2):
-
-```
-node <project>/.delivery/bin/delivery.js start.js --migrate --apply --project <project>
-```
-
-It prints the same report, then offers two steps, each on its own and each applied only when you type `y` or `yes` (case and surrounding spaces do not matter; `yes please`, an empty line and end of input apply nothing). There is no `--yes` or `-y`, and no variable answers for you.
-
-- **Re-prepare a role directory** whose settings differ from what `prepare-role.js` writes now. Roles with one difference are shown together and confirmed one by one. The prompt names the exact call. `.claude/settings.local.json`, `CLAUDE.local.md` and `.delivery-role.json` are copied to `<file>.bak-<date>` first (never over an earlier backup: `-2`, `-3`); if a copy fails nothing is changed. Any other file the re-prepare changes (the project launcher in `.delivery/bin`, a sidecar, a `.gitignore`) is backed up too, and after the step it prints what changed with one undo line per file (`cp <backup> <file>`, `rm <file>` for a file it created). A file that is a symlink, or a project launcher that is not the plugin's own text, is left alone and the role is not offered.
-- **Restart idle sessions on an older plugin** through the watchdog's existing idle-only restart: it reads the open sessions again just before each stop and skips one that has become busy; no missing role is started. A session that is not idle is listed and left running. A session that never registered (for example a Chief of Staff started before sessions registered) is named, with how to restart it: you end it, then run `start.js --launch`.
-
-Still reported only, with the fix commands unchanged: the launcher and job shim, the unit and timer rewrites and a missing unit install. Applying these comes in a later release. Anything the report calls hand-written or unknown is never offered.
-
-One apply runs at a time per product, guarded by `.delivery/watchdog/migrate-apply.lock`, which a second run names when it skips the product. A lock left by a process that is gone, or whose pid now belongs to another program, is taken over. Ctrl-C, SIGTERM and SIGHUP end the run at the prompt, release the lock and apply nothing further (exit 130, 143, 129); so does end of input.
+One more command applies part of this after you confirm each role: `start.js --migrate --apply --project <project>`, run in your own terminal. It re-prepares a role directory whose settings are out of date, one role per typed `yes`, with a backup and an undo line for every file it changes. Units, timers, the launcher, the job shim and session restarts are still yours to run from the printed commands. What it does and does not touch, the lock, the signals and the project clone are in the reference's "After an update".
 
 ## What is not automated yet
 
