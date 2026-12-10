@@ -1,0 +1,180 @@
+// scripts/migrate.test.js — start.js --migrate, the read-only report: a scratch product in a temporary
+// directory with fake unit files, a fake systemctl and fake installed records, never the real host. Every
+// case also asserts the report changed nothing: the file tree is the same and systemctl was only asked to
+// show a unit or report its version.
+require('./testing/role-env.js').clearRoleEnv();
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+const START = require('./start.js');
+const HMS = require('./host-manager.js');
+const W = require('./watchdog.js');
+const HM = require('./lib/host-manager.js');
+const { wantedSettings } = require('./prepare-role.js');
+const L = require('./lib/launcher.js');
+
+const PLUGIN_ROOT = path.join(__dirname, '..');
+const VERSION = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, '.claude-plugin', 'plugin.json'), 'utf8')).version;
+
+// a scratch machine: a home, a Claude config naming the installed plugin, one product with a Chief of
+// Staff and a builder prepared on host "pc", and its plugin-written role unit and watchdog timer on disk
+function machine({ roleUnit = true, watchdog = true, installedVersion = VERSION } = {}) {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'migrate-'));
+  const home = path.join(base, 'home');
+  const config = path.join(base, 'claude');
+  const root = path.join(base, 'alpha');
+  const roles = [{ id: 'chief-of-staff', brief: 'delivery/chief-of-staff', model: 'opus', host: 'pc' }, { id: 'builder', brief: 'delivery/builder', model: 'sonnet', host: 'pc' }];
+  fs.mkdirSync(path.join(root, '.delivery', 'team'), { recursive: true });
+  fs.writeFileSync(path.join(root, '.delivery', 'team', 'team.json'), JSON.stringify({ project: 'alpha', prefix: 'alpha', bd_host: 'pc', roles }));
+  fs.writeFileSync(path.join(root, '.delivery', 'team', 'hosts.json'), JSON.stringify({ hosts: { pc: { kind: 'pc' } } }));
+  fs.mkdirSync(path.join(config, 'plugins'), { recursive: true });
+  fs.writeFileSync(path.join(config, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'delivery@ai-augmentation-systems': [{ version: installedVersion }] } }));
+  const env = { HOME: home, DELIVERY_HOST: 'pc', CLAUDE_CONFIG_DIR: config, PATH: '/usr/bin' };
+  const dir = (i) => path.join(base, 'alpha-team', i);
+  for (const r of roles) {
+    fs.mkdirSync(path.join(dir(r.id), '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(dir(r.id), '.delivery-role.json'), JSON.stringify({ role: r.id, instance: r.id }));
+    const w = wantedSettings({ projectRoot: root, instance: r.id, pluginRoot: PLUGIN_ROOT, roleDir: dir(r.id) });
+    fs.writeFileSync(path.join(dir(r.id), '.claude', 'settings.local.json'), JSON.stringify({ env: { ...w.env, BEADS_DIR: 'x', PATH: 'y' }, enabledPlugins: w.enabledPlugins, permissions: { allow: w.allow, defaultMode: w.defaultMode } }, null, 2));
+  }
+  const m = { base, home, config, root, env, dir, units: {}, calls: [] };
+  const unitDir = HM.unitDir(home);
+  fs.mkdirSync(unitDir, { recursive: true });
+  const team = JSON.parse(fs.readFileSync(path.join(root, '.delivery', 'team', 'team.json'), 'utf8'));
+  m.roleUnit = HMS.roleUnitFiles(root, team, 'chief-of-staff', { env, home, host: 'pc', roleDir: dir('chief-of-staff') });
+  m.job = W.jobFiles(root, { platform: 'linux', home, sec: 900, env, has: (c) => c === 'systemctl' });
+  m.timer = `delivery-watchdog-${W.tagOf(root)}.timer`;
+  if (roleUnit) { fs.writeFileSync(m.roleUnit.file, m.roleUnit.body); m.units[m.roleUnit.unit] = { LoadState: 'loaded', ActiveState: 'active', UnitFileState: 'enabled' }; }
+  if (watchdog) {
+    for (const f of m.job.files) { fs.mkdirSync(path.dirname(f.file), { recursive: true }); fs.writeFileSync(f.file, f.body); }
+    fs.mkdirSync(path.dirname(m.job.shim), { recursive: true });
+    fs.writeFileSync(m.job.shim, m.job.shimBody);
+    m.units[m.timer] = { LoadState: 'loaded', ActiveState: 'active', UnitFileState: 'enabled' };
+  }
+  // fake systemctl: records every call, answers `show` from m.units, refuses anything else
+  m.sd = (cmd, args) => {
+    m.calls.push([cmd, ...args].join(' '));
+    if (cmd !== 'systemctl') throw new Error(`${cmd} not faked`);
+    if (args.includes('is-enabled') || args.includes('is-active')) {
+      const u = m.units[args[args.length - 1]];
+      if (args.includes('is-enabled')) return u && u.UnitFileState === 'enabled' ? 'enabled\n' : 'disabled\n';
+      return u && u.ActiveState === 'active' ? 'active\n' : 'inactive\n';
+    }
+    if (args.includes('show')) { const u = m.units[args[args.length - 1]] || { LoadState: 'not-found', ActiveState: 'inactive' }; return Object.entries(u).map(([k, v]) => `${k}=${v}`).join('\n'); }
+    throw new Error(`systemctl ${args.join(' ')}: not faked`);
+  };
+  m.report = (more = {}) => START.migrate({ projects: [root], env, sd: m.sd, live: [], home, ...more }).join('\n');
+  return m;
+}
+
+// every file under dir with its hash: the tree a read-only run must leave as it was
+function tree(dir) {
+  const out = {};
+  const walk = (d) => { for (const n of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, n.name); if (n.isDirectory()) walk(p); else out[p] = crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex'); } };
+  walk(dir);
+  return out;
+}
+// run a report and prove it wrote nothing and asked systemctl only to show units
+function readOnly(m, more) {
+  const before = tree(m.base);
+  const text = m.report(more);
+  assert.deepEqual(tree(m.base), before, 'migrate changed the file tree');
+  for (const c of m.calls) assert.match(c, /^systemctl --user (show|is-enabled|is-active) /, `a systemctl call that is not a read: ${c}`);
+  return text;
+}
+const line = (text, item) => text.split('\n').find((l) => l.trim().startsWith(item)) || '';
+
+test('migrate: nothing stale says so, and a plain report changes no file and calls systemctl only to show', () => {
+  const m = machine();
+  const text = readOnly(m);
+  assert.match(text, /Nothing is out of date\./);
+  assert.match(line(text, 'role settings (2)'), /current/);
+  assert.match(line(text, 'role unit chief-of-staff'), /current.*enabled, active/);
+  assert.match(line(text, 'watchdog timer'), /current/);
+  assert.ok(m.calls.length > 0, 'the unit states were read');
+});
+
+test('migrate: a role directory lacking the team-join register rule is out of date, with the key named and the prepare-role command', () => {
+  const m = machine();
+  const f = path.join(m.dir('chief-of-staff'), '.claude', 'settings.local.json');
+  const s = JSON.parse(fs.readFileSync(f, 'utf8'));
+  const rule = s.permissions.allow.find((r) => /team-join\.js register/.test(r));
+  assert.ok(rule, 'the lane has a team-join register rule');
+  s.permissions.allow = s.permissions.allow.filter((r) => r !== rule);
+  s.env.DELIVERY_RUNNER = 'secret-value-never-shown';
+  fs.writeFileSync(f, JSON.stringify(s));
+  const text = readOnly(m);
+  const l = line(text, 'role settings chief-of-staff');
+  assert.match(l, /out of date/);
+  assert.match(l, /lane rules missing: 1 \(including team-join\.js register\)/);
+  assert.match(l, /env keys differ: DELIVERY_RUNNER/);
+  assert.doesNotMatch(text, /secret-value-never-shown/);
+  assert.match(text, new RegExp(`prepare-role\\.js --project ${m.root} --instance chief-of-staff`));
+  assert.match(line(text, 'role settings (1)'), /builder/);
+});
+
+test('migrate: a missing watchdog timer and a missing role unit are "not installed", the owner\'s choice, never a fault', () => {
+  const m = machine({ roleUnit: false, watchdog: false });
+  const text = readOnly(m);
+  assert.match(line(text, 'watchdog timer'), /not installed.*your choice/);
+  assert.match(line(text, 'role unit chief-of-staff'), /not installed/);
+  assert.match(text, /Nothing is out of date\. What is not installed is your choice/);
+  assert.match(text, /watchdog\.js install --apply --project/);
+  assert.match(text, /host-manager\.js install-role --project/);
+});
+
+test('migrate: a unit whose text differs from what this version writes is out of date, with its enabled and active state and the fix', () => {
+  const m = machine();
+  fs.writeFileSync(m.roleUnit.file, m.roleUnit.body.replace(/TasksMax=\d+/, 'TasksMax=7'));
+  const text = readOnly(m);
+  const l = line(text, 'role unit chief-of-staff');
+  assert.match(l, /out of date.*differ.*enabled, active/);
+  assert.match(text, /install-role --project/);
+  assert.doesNotMatch(text, /Nothing is out of date\./);
+  // a stale job shim is named too
+  fs.writeFileSync(m.job.shim, '// an older shim\n');
+  assert.match(line(readOnly(m), 'watchdog job shim'), /out of date/);
+});
+
+test('migrate: a hand-written unit serving a role directory is reported and never touched, and the plugin\'s own is not asked for beside it', () => {
+  const m = machine({ roleUnit: false });
+  const hand = path.join(HM.unitDir(m.home), 'my-chief.service');
+  fs.writeFileSync(hand, `[Service]\nWorkingDirectory=${m.dir('chief-of-staff')}\nExecStart=/usr/bin/claude remote-control --name x\n`);
+  m.units['my-chief.service'] = { LoadState: 'loaded', ActiveState: 'active', UnitFileState: 'enabled' };
+  const text = readOnly(m, { });
+  assert.match(line(text, 'role unit chief-of-staff'), /hand-written.*my-chief\.service.*left alone/);
+  assert.doesNotMatch(text, /role unit chief-of-staff +not installed/);
+  assert.equal(fs.readFileSync(hand, 'utf8').includes('remote-control'), true);
+});
+
+test('migrate: a source that cannot be read is unknown, never fine', () => {
+  const m = machine();
+  fs.writeFileSync(path.join(m.dir('builder'), '.claude', 'settings.local.json'), '{ not json');
+  const text = readOnly(m);
+  assert.match(line(text, 'role settings builder'), /unknown.*cannot be read/);
+  // systemctl failing: the files are compared, the state is unknown
+  const bad = machine();
+  bad.sd = (cmd, args) => { bad.calls.push([cmd, ...args].join(' ')); throw new Error('Failed to connect to bus'); };
+  const t = START.migrate({ projects: [bad.root], env: bad.env, sd: bad.sd, live: [], home: bad.home }).join('\n');
+  assert.match(line(t, 'watchdog timer'), /unknown.*systemctl could not be read/);
+  // the open sessions cannot be listed: said, not skipped
+  assert.match(machine().report({ live: null }), /role sessions +unknown/);
+  // a team that cannot be read
+  const gone = machine();
+  fs.writeFileSync(path.join(gone.root, '.delivery', 'team', 'team.json'), '{');
+  assert.match(gone.report(), /team +unknown/);
+});
+
+test('migrate: a session on an older plugin, and one never registered, are listed with how to restart them', () => {
+  const m = machine();
+  fs.mkdirSync(path.join(m.root, '.delivery', 'team'), { recursive: true });
+  fs.writeFileSync(path.join(m.root, '.delivery', 'team', 'roster.json'), JSON.stringify({ instances: { builder: { session_id: 's1', plugin_version: '0.1.0' } } }));
+  const live = [{ sessionId: 's1', cwd: m.dir('builder'), status: 'idle' }, { sessionId: 's2', cwd: m.dir('chief-of-staff'), status: 'idle' }];
+  const text = readOnly(m, { live });
+  assert.match(line(text, 'role session builder'), /older session.*0\.1\.0/);
+  assert.match(line(text, 'role session chief-of-staff'), /not registered/);
+  assert.match(text, /systemctl --user restart delivery-role-chief-of-staff-/);
+});
