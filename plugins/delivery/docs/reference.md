@@ -93,8 +93,18 @@ session its role and keep it:
   host, model or prepared_at, naming the field. The marker and `.claude/settings.json` or
   `settings.local.json` of a role directory are written only by `prepare-role`: the lane refuses a
   Write, Edit or shell write to them for every role, `any` lanes included.
-- **Hooks** (as of 0.44.0 `hooks/hooks.json` registers none; what follows is what the scripts under `hooks/scripts/` do when something runs them; each is inert outside a role session unless noted):
-  - SessionStart rewrites `CLAUDE.local.md` from the manifest, registers the session in the
+- **Registering a session on the roster.** The plugin registers no hook, so a role session registers
+  itself: `node <plugin>/scripts/team-join.js register`, run in its role directory (the `team` and `join`
+  skills run it as step 4, then read `team-status.js`). It writes only that session's own entry through
+  `lib/roster.js` and its lock (instance, session id from `CLAUDE_CODE_SESSION_ID`, host and model from
+  the role marker, role directory, plugin version, `joined_at`, `last_seen`), so the row is `live` within
+  the staleness window; running it again only moves `last_seen` and the session id; a directory with no
+  `.delivery-role.json`, an instance not in `team.json`, a `DELIVERY_ROLE` that names another instance or
+  a missing session id is refused with one line and nothing is written. Under `DELIVERY_WAKE=fork` it
+  records a fork beside the open session, as below. Claude Code loads the role's `CLAUDE.local.md` by
+  itself.
+- **Hooks** (as of 0.44.0 `hooks/hooks.json` registers none but the ledger recorder; what follows is what the scripts under `hooks/scripts/` do when something runs them, none of which the plugin runs; each is inert outside a role session unless noted):
+  - SessionStart (not run; `team-join.js register` above does the registration) rewrites `CLAUDE.local.md` from the manifest, registers the session in the
     roster and captures operator input. On clear and compact it restates the role; on startup
     and resume it restates it only when `CLAUDE.local.md` changed in this run (otherwise the
     natively loaded copy is current) and adds the claim line. A role holding work is told to continue
@@ -1460,7 +1470,7 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
 - **After a plugin install.** Each installed version lives in its own directory, and the lane judges a
   script path against the plugin root it runs from, so a conversation that ran an older version
   remembers paths the new lane refuses. The roster keeps the plugin version each session started or
-  resumed under (`plugin_version`, written by the SessionStart hook; for a session started before
+  resumed under (`plugin_version`, written by `team-join.js register`; for a session started before
   that, the last plugin path its own commands named). A session not open whose last version is older
   than the one the watchdog runs (the installed one) is woken fresh instead of resumed, told which
   version it ran and which is installed. A running wake is never stopped, and an open idle session is
@@ -1538,7 +1548,7 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   usage-limit wake starts within the 5-minute grace plus one job interval of the reset (at most 20 minutes at
   the default `--every 15m`; `--every 5m` keeps it within 10). `run`
   takes a lock (`.delivery/watchdog/run.lock`), so concurrent runs wake once.
-- **Forks.** A fork's SessionStart (with `DELIVERY_WAKE=fork`) is recorded in the roster entry's
+- **Forks.** A fork's `team-join.js register` (with `DELIVERY_WAKE=fork`) is recorded in the roster entry's
   `forks` list, never in place of the owner's open session, which stays the one the watchdog reads;
   operator capture leaves the roster alone for a fork, and a fork keeps its own session id and
   transcript locator (`.delivery-session.fork-<wake id>`), so `operator.js` records, syncs and acks as the
@@ -1643,7 +1653,7 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   `claude remote-control` takes no prompt, so a session it starts comes up with no turn. The watchdog
   reads these rows: the newest start (or restart onto the installed plugin) of an instance, from two
   minutes to six hours old, whose session has taken no turn since (no reply in its transcript after the
-  start; its own SessionStart hook moving `last_seen` or touching the transcript does not count), wakes
+  start; its own registration moving `last_seen` or touching the transcript does not count), wakes
   that session once (keyed on the start) with the first turn, not held by the hourly stall gate
   (hjx.1.6.12, hjx.1.6.12.2).
   The host job runs `start` at each `run`, after the wakes and never while a plugin install is held or
