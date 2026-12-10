@@ -439,7 +439,7 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
     const h = list.find((s) => s && s.instance === r.instance);
     if (!h || limited.has(h.instance)) continue;
     // judged by a turn taken since the start, never by last_seen or the transcript's mtime: the start's
-    // own SessionStart hook moves both past it before any turn (hjx.1.6.12.2). A session listed without
+    // own registration (team-join.js register) moves both past it before any turn (hjx.1.6.12.2). A session listed without
     // a turn reading (lastTurn undefined) falls back to its last activity, as before.
     const turned = h.lastTurn !== undefined ? h.lastTurn : h.lastActive;
     if (Number.isFinite(turned) && turned >= at) continue;

@@ -93,7 +93,7 @@ function registerInstance(projectRoot, { instance, session_id, host, model, role
 
 // Record where this instance's session transcript lives (operator.js sync --all reads it).
 // Writes only when something changed. An instance not registered yet is left to registerInstance
-// (SessionStart), which records the transcript with the full entry; returns false then.
+// (team-join.js register), which records the transcript with the full entry; returns false then.
 function setTranscriptPath(projectRoot, { instance, session_id, transcript_path }) {
   const cur = readRoster(projectRoot).instances[instance];
   if (!cur) return false;
