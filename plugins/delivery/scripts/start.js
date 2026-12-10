@@ -190,13 +190,13 @@ function pluginRow(env) {
   if (!entry) return { name: 'delivery plugin', status: 'warn', detail: 'not listed as installed', fix: `run /plugin install ${PLUGIN_ID}`, hard: false };
   const settings = readJsonFile(path.join(configDir, 'settings.json'));
   const enabled = settings && settings.enabledPlugins ? settings.enabledPlugins[PLUGIN_ID] : undefined;
-  if (enabled === false) return { name: 'delivery plugin', status: 'warn', detail: `installed (${entry.version || 'version unknown'}) but disabled in settings.json`, fix: 'enable it with /plugin', hard: false, version: entry.version };
+  if (enabled === false) return { name: 'delivery plugin', status: 'warn', detail: `installed (${entry.version || 'version unknown'}) but disabled in settings.json`, fix: 'enable it with /plugin', hard: false, version: entry.version, enabled };
   const mine = (readJsonFile(path.join(PLUGIN_ROOT, '.claude-plugin', 'plugin.json')) || {}).version;
   const older = mine && entry.version && /^\d+\.\d+\.\d+$/.test(entry.version)
     && !versionAtLeast(entry.version.split('.').map(Number), mine.split('.').map(Number));
   return older
-    ? { name: 'delivery plugin', status: 'warn', detail: `installed ${entry.version} is older than this copy (${mine}); the installed hooks may lack the shipping team`, fix: 'update it with /plugin', hard: false, version: entry.version }
-    : { name: 'delivery plugin', status: 'pass', detail: `installed (${entry.version || 'version unknown'}${enabled === true ? ', enabled' : ''})`, hard: false, version: entry.version };
+    ? { name: 'delivery plugin', status: 'warn', detail: `installed ${entry.version} is older than this copy (${mine}); the installed hooks may lack the shipping team`, fix: 'update it with /plugin', hard: false, version: entry.version, enabled }
+    : { name: 'delivery plugin', status: 'pass', detail: `installed (${entry.version || 'version unknown'}${enabled === true ? ', enabled' : ''})`, hard: false, version: entry.version, enabled };
 }
 
 const SETUP_DOC = 'docs/quickstart.md, "Setting up beads"';
@@ -859,7 +859,7 @@ function migrate({ projects = [], env = process.env, sd, live, home } = {}) {
     try { const j = l.ok ? JSON.parse(l.out) : null; live = Array.isArray(j) ? j : null; } catch (err) { live = null; }
   }
   const pr = pluginRow(env);
-  const report = require('./lib/migrate.js').migrateReport(roots, { env, home: h, sd: exec, hasSystemctl: has, live, pluginRoot: PLUGIN_ROOT, installed: pr.version || null, pluginRow: pr });
+  const report = require('./lib/migrate.js').migrateReport(roots, { env, home: h, sd: exec, hasSystemctl: has, live, pluginRoot: PLUGIN_ROOT, installed: pr.version || null, userEnabled: pr.enabled === true, pluginRow: pr });
   return [...out, report.text];
 }
 

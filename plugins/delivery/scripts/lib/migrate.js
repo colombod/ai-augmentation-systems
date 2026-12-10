@@ -61,32 +61,66 @@ function unitRows(item, files, unit, sd, fix, why) {
   return row(item, 'current', `${unit || 'unit'} matches this version${st}`);
 }
 
-function settingsRow(instance, roleDir, wanted) {
-  const marker = path.join(roleDir, '.delivery-role.json');
-  if (!fs.existsSync(marker)) return null;
+// The wanted lane rules the settings lack, split: a rule present under another plugin root (it names the
+// old plugin path, and is rewritten by a re-prepare) against one that is really new. -> { old: [roots], fresh: [names] }
+function splitRules(lacking, have, pluginRoot) {
+  const old = new Set();
+  const fresh = [];
+  for (const r of lacking) {
+    const i = r.indexOf(pluginRoot);
+    if (i >= 0) {
+      const head = r.slice(0, i);
+      const tail = r.slice(i + pluginRoot.length);
+      const hit = have.find((h) => h !== r && h.length > head.length + tail.length && h.startsWith(head) && h.endsWith(tail));
+      if (hit) { old.add(hit.slice(head.length, hit.length - tail.length)); continue; }
+    }
+    fresh.push(r.replace(/^Bash\(/, '').replace(/:\*\)$/, '').replace(`${pluginRoot}/scripts/`, ''));
+  }
+  return { old: [...old].sort(), fresh };
+}
+
+// What differs in one prepared role directory's settings, as text (null: nothing), or { unknown }.
+function settingsDiff(roleDir, wanted, { pluginRoot, userEnabled }) {
   let have;
   try { have = JSON.parse(fs.readFileSync(path.join(roleDir, '.claude', 'settings.local.json'), 'utf8')); } catch (err) {
-    return row(`role settings ${instance}`, err.code === 'ENOENT' ? 'out of date' : 'unknown', err.code === 'ENOENT' ? 'no .claude/settings.local.json' : `settings cannot be read (${first(err)})`, null);
+    return err.code === 'ENOENT' ? 'no .claude/settings.local.json' : { unknown: `settings cannot be read (${first(err)})` };
   }
   const diffs = [];
   const allow = Array.isArray(have.permissions && have.permissions.allow) ? have.permissions.allow : [];
   const lacking = wanted.allow.filter((r) => !allow.includes(r));
   if (lacking.length) {
-    const names = [...new Set(lacking.map((r) => (/team-join\.js[^)]*register/.test(r) ? 'team-join.js register' : null)).filter(Boolean))];
-    diffs.push(`lane rules missing: ${lacking.length}${names.length ? ` (including ${names.join(', ')})` : ''}`);
+    const { old, fresh } = splitRules(lacking, allow, pluginRoot);
+    if (old.length) diffs.push(`lane rules name the old plugin path ${old.join(', ')}`);
+    if (fresh.length) diffs.push(`new lane rules: ${fresh.slice(0, 4).join(', ')}${fresh.length > 4 ? `, and ${fresh.length - 4} more` : ''}`);
+    else diffs.push('no lane rule is new');
   }
   const env = have.env || {};
   const envKeys = Object.keys(wanted.env).filter((k) => env[k] !== wanted.env[k]);
   if (envKeys.length) diffs.push(`env keys differ: ${envKeys.join(', ')}`);
-  if (!(have.enabledPlugins && have.enabledPlugins['delivery@ai-augmentation-systems'] === true)) diffs.push('enabledPlugins: delivery not enabled');
+  // the plugin enabled at user scope serves every directory; a role's own entry matters only without it
+  if (!userEnabled && !(have.enabledPlugins && have.enabledPlugins['delivery@ai-augmentation-systems'] === true)) diffs.push('the delivery plugin is enabled neither in this role\'s settings nor at user scope');
   if (((have.permissions || {}).defaultMode) !== wanted.defaultMode) diffs.push('permission mode');
-  return diffs.length ? row(`role settings ${instance}`, 'out of date', diffs.join('; ')) : row(`role settings ${instance}`, 'current', '');
+  return diffs.length ? diffs.join('; ') : null;
+}
+
+function shimRow(file, body, fix) {
+  let disk;
+  try { disk = fs.readFileSync(file, 'utf8'); } catch (err) {
+    return err.code === 'ENOENT' ? null : row('watchdog job shim', 'unknown', `${file} cannot be read (${first(err)})`);
+  }
+  if (disk === body) return null;
+  const at = /^const AT_INSTALL = (".*");$/m;
+  const was = at.exec(disk);
+  const now = at.exec(body);
+  if (was && now && disk.replace(at, '') === body.replace(at, '')) return row('watchdog job shim', 'current', `it differs only in the plugin path it recorded when written (${JSON.parse(was[1])}); the job finds the installed plugin at each run`);
+  return row('watchdog job shim', 'out of date', 'its text differs from what this version writes beyond the recorded plugin path', fix);
 }
 
 // One product. deps: env, home, sd (exec for systemctl: (cmd, args) -> text, throws), hasSystemctl, live
 // (the open sessions, or null when they cannot be listed), pluginRoot, installed (the installed version).
 function productRows(root, deps) {
-  const { env, home, sd, hasSystemctl, live, pluginRoot, installed } = deps;
+  const { env, home, sd, hasSystemctl, live, installed, userEnabled } = deps;
+  const pluginRoot = path.resolve(deps.pluginRoot);
   const rows = [];
   const launcher = L.launcherPath(root);
   const cmd = (script, args) => `node ${launcher} ${script} ${args}`;
@@ -104,19 +138,29 @@ function productRows(root, deps) {
   const prepared = mine.filter((i) => fs.existsSync(path.join(dirOf(i.instance), '.delivery-role.json')));
   const { wantedSettings } = require('../prepare-role.js');
 
-  // 1. role settings: what prepare-role.js would write now
-  const current = [];
+  // 1. role settings: what prepare-role.js would write now; roles with the same difference share one row
+  const groups = new Map();
   for (const { instance } of prepared) {
     const roleDir = dirOf(instance);
     const w = attempt(() => wantedSettings({ projectRoot: root, instance, pluginRoot, roleDir }));
-    if (w.unknown) { rows.push(row(`role settings ${instance}`, 'unknown', `what this version would write cannot be worked out (${w.unknown})`)); continue; }
-    const r = settingsRow(instance, roleDir, w.value);
-    if (!r) continue;
-    if (r.state === 'current') { current.push(instance); continue; }
-    const dflt = path.join(root, '..', `${team.project}-team`);
-    rows.push({ ...r, ...(r.state === 'out of date' ? { fix: cmd('prepare-role.js', `--project ${root} --instance ${instance}${path.dirname(roleDir) !== dflt ? ` --team-dir ${path.dirname(roleDir)}` : ''}`) } : {}) });
+    const d = w.unknown ? { unknown: `what this version would write cannot be worked out (${w.unknown})` } : settingsDiff(roleDir, w.value, { pluginRoot, userEnabled });
+    const state = d === null ? 'current' : d && d.unknown ? 'unknown' : 'out of date';
+    const detail = d === null ? '' : d.unknown || d;
+    const key = `${state}|${detail}`;
+    if (!groups.has(key)) groups.set(key, { state, detail, instances: [], dirs: [] });
+    groups.get(key).instances.push(instance);
+    groups.get(key).dirs.push(roleDir);
   }
-  if (current.length) rows.push(row(`role settings (${current.length})`, 'current', current.join(', ')));
+  const defaultDir = path.join(root, '..', `${team.project}-team`);
+  for (const g of [...groups.values()].sort((x, y) => (x.state === 'current') - (y.state === 'current'))) {
+    const names = g.instances.join(', ');
+    const n = g.instances.length;
+    const td = path.dirname(g.dirs[0]) !== defaultDir ? ` --team-dir ${path.dirname(g.dirs[0])}` : '';
+    const fix = g.state === 'out of date'
+      ? (n === 1 ? cmd('prepare-role.js', `--project ${root} --instance ${g.instances[0]}${td}`) : `for i in ${g.instances.join(' ')}; do ${cmd('prepare-role.js', `--project ${root} --instance "$i"${td}`)}; done`)
+      : null;
+    rows.push(row(`role settings (${n})`, g.state, g.state === 'current' ? names : `${names}: ${g.detail}`, fix));
+  }
 
   // 2. sessions on an older plugin, or never registered
   if (prepared.length) {
@@ -161,9 +205,10 @@ function productRows(root, deps) {
       else {
         const name = `delivery-watchdog-${W.tagOf(root)}.timer`;
         rows.push(unitRows('watchdog timer', j.value.files, name, sd, cmd('watchdog.js', `install --apply --project ${root}`), 'without it a role session that stopped stays stopped'));
-        const shim = compareFiles([{ file: j.value.shim, body: j.value.shimBody }]);
-        if (shim.state === 'out of date') rows.push(row('watchdog job shim', 'out of date', `${path.basename(j.value.shim)} differs from the text this version writes`, cmd('watchdog.js', `install --apply --project ${root}`)));
-        else if (shim.state === 'unknown') rows.push(row('watchdog job shim', 'unknown', shim.detail));
+        // the shim records the plugin path of the copy that wrote it (AT_INSTALL) as a fallback and finds the
+        // installed plugin each run: a difference in that path alone is not an old shim
+        const sh = shimRow(j.value.shim, j.value.shimBody, cmd('watchdog.js', `install --apply --project ${root}`));
+        if (sh) rows.push(sh);
       }
       // the host manager's own unit and tick timer
       const HS = require('../host-manager.js');

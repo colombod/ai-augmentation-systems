@@ -32,6 +32,7 @@ function machine({ roleUnit = true, watchdog = true, installedVersion = VERSION 
   fs.writeFileSync(path.join(root, '.delivery', 'team', 'hosts.json'), JSON.stringify({ hosts: { pc: { kind: 'pc' } } }));
   fs.mkdirSync(path.join(config, 'plugins'), { recursive: true });
   fs.writeFileSync(path.join(config, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'delivery@ai-augmentation-systems': [{ version: installedVersion }] } }));
+  fs.writeFileSync(path.join(config, 'settings.json'), JSON.stringify({ enabledPlugins: { 'delivery@ai-augmentation-systems': true } }));
   const env = { HOME: home, DELIVERY_HOST: 'pc', CLAUDE_CONFIG_DIR: config, PATH: '/usr/bin' };
   const dir = (i) => path.join(base, 'alpha-team', i);
   for (const r of roles) {
@@ -107,13 +108,61 @@ test('migrate: a role directory lacking the team-join register rule is out of da
   s.env.DELIVERY_RUNNER = 'secret-value-never-shown';
   fs.writeFileSync(f, JSON.stringify(s));
   const text = readOnly(m);
-  const l = line(text, 'role settings chief-of-staff');
+  const l = line(text, 'role settings (1)');
   assert.match(l, /out of date/);
-  assert.match(l, /lane rules missing: 1 \(including team-join\.js register\)/);
+  assert.match(l, /new lane rules: node team-join\.js register/);
+  assert.doesNotMatch(l, /old plugin path/);
   assert.match(l, /env keys differ: DELIVERY_RUNNER/);
   assert.doesNotMatch(text, /secret-value-never-shown/);
   assert.match(text, new RegExp(`prepare-role\\.js --project ${m.root} --instance chief-of-staff`));
-  assert.match(line(text, 'role settings (1)'), /builder/);
+  assert.match(text, /role settings \(1\) +current +builder/);
+});
+
+test('migrate: a role prepared from another plugin copy says its rules name the old path, and names only the really new rules', () => {
+  const m = machine();
+  const f = path.join(m.dir('chief-of-staff'), '.claude', 'settings.local.json');
+  const s = JSON.parse(fs.readFileSync(f, 'utf8'));
+  const pr = path.resolve(PLUGIN_ROOT);
+  const old = '/old/cache/delivery/0.1.0';
+  s.permissions.allow = s.permissions.allow.filter((r) => !/team-join\.js register/.test(r)).map((r) => r.split(pr).join(old));
+  assert.ok(s.permissions.allow.some((r) => r.includes(old)), 'the fixture holds rules under the old root');
+  fs.writeFileSync(f, JSON.stringify(s));
+  const l = line(readOnly(m), 'role settings (1)');
+  assert.match(l, new RegExp(`out of date.*chief-of-staff: lane rules name the old plugin path ${old}; new lane rules: node team-join\\.js register`));
+  // the same rules with no new one: the old path alone
+  const w = wantedSettings({ projectRoot: m.root, instance: 'chief-of-staff', pluginRoot: PLUGIN_ROOT, roleDir: m.dir('chief-of-staff') });
+  s.permissions.allow = w.allow.map((r) => r.split(pr).join(old));
+  fs.writeFileSync(f, JSON.stringify(s));
+  assert.match(line(readOnly(m), 'role settings (1)'), /old plugin path .*no lane rule is new/);
+  // prepared from this copy and compared from it: current (the base case of every other test)
+  fs.writeFileSync(f, JSON.stringify({ ...s, permissions: { allow: w.allow, defaultMode: w.defaultMode } }));
+  assert.match(line(readOnly(m), 'role settings (2)'), /current/);
+});
+
+test('migrate: roles with the same difference share one row and one fix, and enabledPlugins counts only when the plugin is not enabled at user scope', () => {
+  const m = machine();
+  for (const i of ['chief-of-staff', 'builder']) {
+    const f = path.join(m.dir(i), '.claude', 'settings.local.json');
+    const s = JSON.parse(fs.readFileSync(f, 'utf8'));
+    s.enabledPlugins = {};
+    fs.writeFileSync(f, JSON.stringify(s));
+  }
+  assert.match(readOnly(m), /Nothing is out of date\./, 'enabled at user scope: the role entry does not matter');
+  fs.writeFileSync(path.join(m.config, 'settings.json'), '{}');
+  const text = readOnly(m);
+  assert.equal(text.split('\n').filter((l) => /^ {2}role settings/.test(l)).length, 1, text);
+  assert.match(line(text, 'role settings (2)'), /chief-of-staff, builder: .*enabled neither/);
+  assert.equal(text.split('\n').filter((l) => /prepare-role\.js/.test(l)).length, 1, 'one fix line for both');
+  assert.match(text, /for i in chief-of-staff builder; do node .* prepare-role\.js --project .* --instance "\$i"; done/);
+});
+
+test('migrate: a job shim that differs only in the recorded plugin path is current; one that differs otherwise is out of date', () => {
+  const m = machine();
+  fs.writeFileSync(m.job.shim, m.job.shimBody.replace(/^const AT_INSTALL = .*$/m, 'const AT_INSTALL = "/old/cache/delivery/0.1.0";'));
+  const l = line(readOnly(m), 'watchdog job shim');
+  assert.match(l, /current.*only in the plugin path.*\/old\/cache\/delivery\/0\.1\.0/);
+  fs.writeFileSync(m.job.shim, `${m.job.shimBody}// stale\n`);
+  assert.match(line(readOnly(m), 'watchdog job shim'), /out of date.*beyond the recorded plugin path/);
 });
 
 test('migrate: a missing watchdog timer and a missing role unit are "not installed", the owner\'s choice, never a fault', () => {
@@ -154,7 +203,7 @@ test('migrate: a source that cannot be read is unknown, never fine', () => {
   const m = machine();
   fs.writeFileSync(path.join(m.dir('builder'), '.claude', 'settings.local.json'), '{ not json');
   const text = readOnly(m);
-  assert.match(line(text, 'role settings builder'), /unknown.*cannot be read/);
+  assert.match(line(text, 'role settings (1)'), /unknown.*cannot be read/);
   // systemctl failing: the files are compared, the state is unknown
   const bad = machine();
   bad.sd = (cmd, args) => { bad.calls.push([cmd, ...args].join(' ')); throw new Error('Failed to connect to bus'); };
