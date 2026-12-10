@@ -82,7 +82,7 @@
     },
     {
       "id": "standing-team-runtime",
-      "check": "node plugins/delivery/scripts/testing/run-tests.js --test-name-pattern '^merge-gate|merge is refused|^R-32'",
+      "check": "node plugins/delivery/scripts/testing/run-tests.js --test-name-pattern '^merge-gate|merge is refused|^R-32|^migrate: '",
       "name": "The standing team: role sessions, watchdog, host manager, self-update, revive",
       "anchors": [
         "plugins/delivery/roles/*.md",
@@ -93,6 +93,7 @@
         "plugins/delivery/skills/start/SKILL.md",
         "plugins/delivery/skills/amplifier/SKILL.md",
         "plugins/delivery/scripts/start.js",
+        "plugins/delivery/scripts/lib/migrate.js",
         "plugins/delivery/scripts/prepare-role.js",
         "plugins/delivery/scripts/watchdog.js",
         "plugins/delivery/scripts/host-manager.js",

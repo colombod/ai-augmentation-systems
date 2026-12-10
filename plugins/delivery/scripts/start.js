@@ -148,31 +148,7 @@ function checkPrerequisites({ env = process.env, project, platform = process.pla
       fix: platform === 'win32' ? `run the team inside WSL2 (${SETUP_DOC}, Windows)` : 'run the team on macOS or Linux', hard: false });
   }
 
-  const configDir = claudeConfigDir(env);
-  const installed = readJsonFile(path.join(configDir, 'plugins', 'installed_plugins.json'));
-  if (installed === undefined) {
-    rows.push({ name: 'delivery plugin', status: 'unknown', detail: 'no readable plugins/installed_plugins.json in the Claude config directory',
-      fix: `verify with /plugin that ${PLUGIN_ID} is installed`, hard: false });
-  } else {
-    const entries = installed && installed.plugins && installed.plugins[PLUGIN_ID];
-    const entry = Array.isArray(entries) ? entries[0] : entries;
-    if (!entry) {
-      rows.push({ name: 'delivery plugin', status: 'warn', detail: 'not listed as installed', fix: `run /plugin install ${PLUGIN_ID}`, hard: false });
-    } else {
-      const settings = readJsonFile(path.join(configDir, 'settings.json'));
-      const enabled = settings && settings.enabledPlugins ? settings.enabledPlugins[PLUGIN_ID] : undefined;
-      if (enabled === false) {
-        rows.push({ name: 'delivery plugin', status: 'warn', detail: `installed (${entry.version || 'version unknown'}) but disabled in settings.json`, fix: 'enable it with /plugin', hard: false });
-      } else {
-        const mine = (readJsonFile(path.join(PLUGIN_ROOT, '.claude-plugin', 'plugin.json')) || {}).version;
-        const older = mine && entry.version && /^\d+\.\d+\.\d+$/.test(entry.version)
-          && !versionAtLeast(entry.version.split('.').map(Number), mine.split('.').map(Number));
-        rows.push(older
-          ? { name: 'delivery plugin', status: 'warn', detail: `installed ${entry.version} is older than this copy (${mine}); the installed hooks may lack the shipping team`, fix: 'update it with /plugin', hard: false }
-          : { name: 'delivery plugin', status: 'pass', detail: `installed (${entry.version || 'version unknown'}${enabled === true ? ', enabled' : ''})`, hard: false });
-      }
-    }
-  }
+  rows.push(pluginRow(env));
 
   if (project) {
     const root = path.resolve(project);
@@ -199,6 +175,28 @@ function checkPrerequisites({ env = process.env, project, platform = process.pla
   const A = require('./lib/amplifier.js');
   rows.push(...A.checkRows(A.detect({ env: runEnv, platform, run: (c, a) => run(c, a, { env: runEnv, timeout: 60000 }) })));
   return rows;
+}
+
+// The installed plugin against the copy running: one --check row, and the installed version for --migrate.
+function pluginRow(env) {
+  const configDir = claudeConfigDir(env);
+  const installed = readJsonFile(path.join(configDir, 'plugins', 'installed_plugins.json'));
+  if (installed === undefined) {
+    return { name: 'delivery plugin', status: 'unknown', detail: 'no readable plugins/installed_plugins.json in the Claude config directory',
+      fix: `verify with /plugin that ${PLUGIN_ID} is installed`, hard: false };
+  }
+  const entries = installed && installed.plugins && installed.plugins[PLUGIN_ID];
+  const entry = Array.isArray(entries) ? entries[0] : entries;
+  if (!entry) return { name: 'delivery plugin', status: 'warn', detail: 'not listed as installed', fix: `run /plugin install ${PLUGIN_ID}`, hard: false };
+  const settings = readJsonFile(path.join(configDir, 'settings.json'));
+  const enabled = settings && settings.enabledPlugins ? settings.enabledPlugins[PLUGIN_ID] : undefined;
+  if (enabled === false) return { name: 'delivery plugin', status: 'warn', detail: `installed (${entry.version || 'version unknown'}) but disabled in settings.json`, fix: 'enable it with /plugin', hard: false, version: entry.version, enabled };
+  const mine = (readJsonFile(path.join(PLUGIN_ROOT, '.claude-plugin', 'plugin.json')) || {}).version;
+  const older = mine && entry.version && /^\d+\.\d+\.\d+$/.test(entry.version)
+    && !versionAtLeast(entry.version.split('.').map(Number), mine.split('.').map(Number));
+  return older
+    ? { name: 'delivery plugin', status: 'warn', detail: `installed ${entry.version} is older than this copy (${mine}); the installed hooks may lack the shipping team`, fix: 'update it with /plugin', hard: false, version: entry.version, enabled }
+    : { name: 'delivery plugin', status: 'pass', detail: `installed (${entry.version || 'version unknown'}${enabled === true ? ', enabled' : ''})`, hard: false, version: entry.version, enabled };
 }
 
 const SETUP_DOC = 'docs/quickstart.md, "Setting up beads"';
@@ -841,7 +839,30 @@ function scaffold(opts) {
 
 // ---- CLI ----
 
-const BOOLEAN = new Set(['check', 'dry-run', 'help', 'reality-checker', 'launch', 'keep-alive']);
+const BOOLEAN = new Set(['check', 'migrate', 'dry-run', 'help', 'reality-checker', 'launch', 'keep-alive']);
+// --migrate: the read-only report of what a new plugin version left stale or not installed (lib/migrate.js).
+// One section per --project given, and every project the host manager already knows. Changes nothing.
+// deps (a test): sd (systemctl exec), live, home.
+function migrate({ projects = [], env = process.env, sd, live, home } = {}) {
+  const HMS = require('./lib/host-manager.js');
+  const h = home || env.HOME || os.homedir();
+  const known = HMS.readHostTeams(HMS.hostFile(env, h));
+  const roots = HMS.teamRoots([...projects.map((p) => path.resolve(p)), ...known.teams], HMS.unitRoots(HMS.unitDir(h)));
+  const out = [];
+  if (known.unreadable) out.push(`the host manager's project list cannot be read (${known.unreadable}); only the projects named are reported`);
+  if (!roots.length) throw new UsageError('--migrate needs --project <root> (the host manager knows no project yet)');
+  const exec = sd || ((c, a) => spawnSync(c, a, { encoding: 'utf8', timeout: 20000 }).stdout || '');
+  const has = sd ? true : run('systemctl', ['--version'], { env }).ok;
+  if (live === undefined) {
+    const bin = env.DELIVERY_CLAUDE_BIN || 'claude';
+    const l = run(bin, ['agents', '--json'], { env, timeout: 15000 });
+    try { const j = l.ok ? JSON.parse(l.out) : null; live = Array.isArray(j) ? j : null; } catch (err) { live = null; }
+  }
+  const pr = pluginRow(env);
+  const report = require('./lib/migrate.js').migrateReport(roots, { env, home: h, sd: exec, hasSystemctl: has, live, pluginRoot: PLUGIN_ROOT, installed: pr.version || null, userEnabled: pr.enabled === true, pluginRow: pr });
+  return [...out, report.text];
+}
+
 function parseArgs(argv) {
   const flags = {};
   for (let i = 0; i < argv.length; i++) {
@@ -856,10 +877,11 @@ function parseArgs(argv) {
 }
 
 const USAGE = `usage: start.js --check [--project <root>]
+       start.js --migrate [--project <root>]...   (read-only: what a new plugin version left stale or not installed, per product)
        start.js --project <root> [--host <name>] [--preset minimal|full] [--models quality|balanced|economy] [--reality-checker] [--product-repo <path|url>] [--prefix <bd prefix>]
                 [--runner superpowers|attractor|plain] [--permission-mode <mode>] [--team-dir <dir>] [--user <name>] [--launch [--keep-alive]] [--import-beads <file>] [--dry-run]`;
 
-const KNOWN = new Set(['check', 'dry-run', 'help', 'reality-checker', 'launch', 'keep-alive', 'project', 'host', 'preset', 'models', 'product-repo', 'prefix', 'runner', 'permission-mode', 'team-dir', 'user', 'import-beads']);
+const KNOWN = new Set(['check', 'migrate', 'dry-run', 'help', 'reality-checker', 'launch', 'keep-alive', 'project', 'host', 'preset', 'models', 'product-repo', 'prefix', 'runner', 'permission-mode', 'team-dir', 'user', 'import-beads']);
 
 function main(argv, { env = process.env, write = (s) => process.stdout.write(s) } = {}) {
   let flags;
@@ -871,6 +893,16 @@ function main(argv, { env = process.env, write = (s) => process.stdout.write(s) 
     return 2;
   }
   if (flags.help) { write(`${USAGE}\n`); return 0; }
+  if (flags.migrate) {
+    try {
+      const projects = argv.flatMap((a, i) => (a === '--project' && argv[i + 1] ? [argv[i + 1]] : []));
+      write(`${migrate({ projects, env }).join('\n')}\n`);
+      return 0;
+    } catch (err) {
+      write(`${err instanceof UsageError ? `${err.message}\n${USAGE}` : `start.js: ${err.message}`}\n`);
+      return err instanceof UsageError ? 2 : 1;
+    }
+  }
   if (flags.check) {
     const rows = checkPrerequisites({ env, project: flags.project });
     write(`${formatCheck(rows)}\n`);
@@ -890,6 +922,6 @@ function main(argv, { env = process.env, write = (s) => process.stdout.write(s) 
   }
 }
 
-module.exports = { sealRow, serviceLimitRows, doltUrlOf, githubOf, presetRoles, unscriptableSurfaces, MODEL_PRESETS, main, checkPrerequisites, formatCheck, scaffold, buildManifest, PRESETS, MIN_CLAUDE, MIN_NODE_MAJOR };
+module.exports = { migrate, pluginRow, sealRow, serviceLimitRows, doltUrlOf, githubOf, presetRoles, unscriptableSurfaces, MODEL_PRESETS, main, checkPrerequisites, formatCheck, scaffold, buildManifest, PRESETS, MIN_CLAUDE, MIN_NODE_MAJOR };
 
 if (require.main === module) process.exitCode = main(process.argv.slice(2));

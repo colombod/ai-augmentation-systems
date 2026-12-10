@@ -427,6 +427,25 @@ In the fixture each write also printed `unpublished (no remote)`, because the th
 
 What `verify` proves and what it does not is listed under **Limits** in the README's "Operator decisions" section. In short: this is tamper-evidence for cooperative sessions, not a security boundary.
 
+## After an update
+
+A new plugin version can leave a host with role directories prepared by the old one, units and timers written by the old one, and sessions still running it. One read-only command lists them, per product:
+
+```
+node <project>/.delivery/bin/delivery.js start.js --migrate --project <project> [--project <other product>]
+```
+
+Every product the host manager already knows is listed as well. Run it from your own shell. It changes nothing: no file, unit, timer, settings entry or session. Its only calls are reads: it reads files, runs `systemctl --version`, `systemctl --user show` (and `is-enabled`, `is-active` for a unit serving a role directory), and `claude agents --json` to list the open sessions. Per product it prints a short table, then the exact commands that fix each item, which you run yourself:
+
+- **role settings**: each prepared role directory against what `prepare-role.js` would write now (the lane's allow rules, the permission mode, the env keys, and `enabledPlugins` only when the plugin is not enabled at user scope). Roles with the same difference share one row and one fix. Lane rules that exist under another plugin path are reported as naming the old plugin path (a re-prepare rewrites them); only rules that are really new are named. Only the names of differing keys are shown, never values. Fix: `prepare-role.js --project <project> --instance <role>`.
+- **role sessions**: a session still running an older plugin, or one never registered on the roster, with how to restart it when it is idle.
+- **role unit, watchdog timer, job shim, host manager units**: the plugin-written files compared with the text this version would write, plus whether the unit is enabled and active. A job shim that differs only in the plugin path it recorded when written is current: it finds the installed plugin at each run. Fix: `host-manager.js install-role`, `watchdog.js install --apply`, `host-manager.js install`.
+- **not installed**: a product with prepared roles and no Chief of Staff unit, no watchdog timer or no host manager units is listed as `not installed`, not as a fault. Installing either is your choice for each product; the command is printed for when you want it.
+- **hand-written**: a unit you wrote that serves a role directory is listed and never touched.
+- **unknown**: a source that could not be read (a settings file, a unit, `systemctl`, the open sessions) is named `unknown`, never counted as fine.
+
+With nothing out of date it says `Nothing is out of date.` The command that applies the fixes after you confirm each one is a later addition; for now run the printed commands.
+
 ## What is not automated yet
 
 - **Other hosts are started on those hosts.** `start.js --launch` starts the roles whose host is this machine and names the ones that are elsewhere: run it on each of those hosts. Adding a role later means `scripts/team-role.js add <role-id>` (Staffing runs it) or editing `team.json`, then `start.js` (or `prepare-role`) again.

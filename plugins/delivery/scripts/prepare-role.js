@@ -380,6 +380,33 @@ function prepareRole({ projectRoot, instance, teamDir, pluginRoot, productRepo, 
   return { roleDir, files };
 }
 
+// What prepareRole would write into a role's settings.local.json now, read-only: the lane's allow rules,
+// the enabled plugin, the permission mode and the env keys it sets. start.js --migrate compares a prepared
+// role directory with this, so a rule a newer plugin adds is seen before anyone re-prepares. -> { allow,
+// enabledPlugins, defaultMode (undefined when none is written), env }.
+function wantedSettings({ projectRoot, instance, pluginRoot, roleDir }) {
+  projectRoot = path.resolve(projectRoot);
+  const { team } = loadManifest(projectRoot);
+  const found = expandInstances(team).find((i) => i.instance === canonicalRoleId(instance));
+  if (!found) throw new Error(`unknown instance "${instance}" (not in team.json)`);
+  const { role } = found;
+  const brief = loadRoleBrief(pluginRoot, projectRoot, role.brief);
+  const { loadPolicy, laneAllowRules } = require('../hooks/scripts/lane.js');
+  const groups = JSON.parse(fs.readFileSync(path.join(pluginRoot, 'hooks', 'lane-groups.json'), 'utf8'));
+  const allow = laneAllowRules(loadPolicy({ pluginRoot, projectRoot, briefRef: role.brief }), groups, pluginRoot);
+  const mode = team.permission_mode || 'auto';
+  return {
+    allow,
+    enabledPlugins: { 'delivery@ai-augmentation-systems': true },
+    defaultMode: mode === 'default' || mode === 'manual' ? undefined : mode,
+    env: {
+      DELIVERY_ROLE: found.instance, DELIVERY_ROLE_ID: role.id, DELIVERY_HOST: role.host, DELIVERY_PROJECT_ROOT: projectRoot, DELIVERY_ROLE_DIR: roleDir,
+      DELIVERY_RUNNER: role.runner || 'plain', DELIVERY_MODE: role.mode || brief.meta.mode || 'default',
+      ...(brief.meta.touches_code ? { DELIVERY_LARGE_MODEL: role.large_model || 'opus' } : {}),
+    },
+  };
+}
+
 function parseArgs(argv) {
   const out = {};
   for (let i = 0; i < argv.length; i++) {
@@ -390,7 +417,7 @@ function parseArgs(argv) {
 }
 
 // exported before the CLI runs: prepareRole calls ownerApproved through module.exports (a test seam)
-module.exports = { rolePath, reachDeny, REACH_DENY, OPERATOR_CHANNEL_TOOLS, LANE_BACKSTOP_DENY, MERGE_DENY, prepareRole, markerProblem, callerProblem, ownerApproved, permissionLabel };
+module.exports = { wantedSettings, rolePath, reachDeny, REACH_DENY, OPERATOR_CHANNEL_TOOLS, LANE_BACKSTOP_DENY, MERGE_DENY, prepareRole, markerProblem, callerProblem, ownerApproved, permissionLabel };
 
 if (require.main === module) {
   const args = parseArgs(process.argv.slice(2));
