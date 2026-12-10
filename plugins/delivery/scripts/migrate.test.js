@@ -466,7 +466,7 @@ test('migrate: a PATH, config directory or log the plugin does not write makes a
   const withEnv = (name, value) => (new RegExp(`^Environment="${name}=`, 'm').test(m.roleUnit.body) ? m.roleUnit.body.replace(new RegExp(`^Environment="${name}=.*$`, 'm'), `Environment="${name}=${value}"`) : m.roleUnit.body.replace(/^ExecStart=/m, `Environment="${name}=${value}"\nExecStart=`));
   const problem = (body) => PROOF.unitProblem(body, ctx);
   // a PATH with a directory the plugin does not write: foreign code, since env finds node through it
-  for (const d of ['/opt/evil', '/home/other/bin', `${H}/tmp/e`, '/x\\"y', '/tmp/bin', `${H}/../x/bin`, '', 'bin', `${H}/tmp/e/`, `${H}x/bin`, '/usr/bin/../../tmp/x', '/usr/bin/', '/Usr/bin', `${H}/a b/bin`, '/usr/local/bin/x', `${H}/.cargo/bin/../../x/bin`, '/var/tmp/bin', '/run/user/1000/bin', `${H}/bin; touch x`]) {
+  for (const d of ['/opt/evil', '/srv/other/bin', `${H}/tmp/e`, '/x\\"y', '/tmp/bin', `${H}/../x/bin`, '', 'bin', `${H}/tmp/e/`, `${H}x/bin`, '/usr/bin/../../tmp/x', '/usr/bin/', '/Usr/bin', `${H}/a b/bin`, '/usr/local/bin/x', `${H}/.cargo/bin/../../x/bin`, '/var/tmp/bin', '/run/user/1000/bin', `${H}/bin; touch x`]) {
     assert.match(problem(withPath(`${d}:`)) || '', /PATH has a directory the plugin does not write/, `PATH ${JSON.stringify(d)}`);
   }
   // the directories builders and login shells write
@@ -474,7 +474,7 @@ test('migrate: a PATH, config directory or log the plugin does not write makes a
   assert.equal(problem(withPath(`${shellish.join(':')}:`)), null);
   // an env place: this machine's value or a plain path inside the home; never /tmp, /etc or another folder
   for (const name of ['CLAUDE_CONFIG_DIR', 'XDG_CONFIG_HOME', 'XDG_STATE_HOME']) {
-    for (const v of ['/tmp/x', '/etc', '/var/tmp/x', '/dev/shm/x', '/home/other/.claude', `${H}/../x`, `${H}`, `${H}x/.claude`, 'relative', `${H}/a b`]) {
+    for (const v of ['/tmp/x', '/etc', '/var/tmp/x', '/dev/shm/x', '/srv/other/.claude', `${H}/../x`, `${H}`, `${H}x/.claude`, 'relative', `${H}/a b`]) {
       assert.match(problem(withEnv(name, v)) || '', /is not a place the plugin writes/, `${name}=${v}`);
     }
     for (const v of [`${H}/.claude`, `${H}/.config`, `${H}/.local/state`]) assert.equal(problem(withEnv(name, v)), null, `${name}=${v}`);
@@ -489,7 +489,7 @@ test('migrate: a PATH, config directory or log the plugin does not write makes a
   const tctx = { expected: tick, roots: ['/ROOT/alpha'], pluginDirs: [], home: '/HOME' };
   assert.equal(PROOF.unitProblem(tick, tctx), null);
   assert.notEqual(PROOF.unitProblem(tick.replace(/tick\.log/g, 'x.log'), tctx), null);
-  assert.equal(PROOF.unitProblem(tick.replace('/HOME/.local/state', '/HOME/state2').replace(/^(Environment="PATH)/m, 'Environment="XDG_STATE_HOME=/HOME/state2"\n$1'), { ...tctx, expected: tick.replace(/^(Environment="PATH)/m, 'Environment="XDG_STATE_HOME=/HOME/state2"\n$1').replace('/HOME/.local/state', '/HOME/state2') }), null);
+  assert.equal(PROOF.unitProblem(tick.replace('/HOME/.local/state', '/HOME/.state2').replace(/^(Environment="PATH)/m, 'Environment="XDG_STATE_HOME=/HOME/.state2"\n$1'), { ...tctx, expected: tick.replace(/^(Environment="PATH)/m, 'Environment="XDG_STATE_HOME=/HOME/.state2"\n$1').replace('/HOME/.local/state', '/HOME/.state2') }), null);
   assert.notEqual(PROOF.unitProblem(tick.replace('/HOME/.local/state', '/etc/state'), tctx), null);
 });
 
@@ -511,7 +511,7 @@ test('migrate: a recorded plugin path outside the plugin cache is current but sa
   const m = machine();
   const lf = L.launcherPath(m.root);
   fs.mkdirSync(path.dirname(lf), { recursive: true });
-  for (const [rec, outside] of [['/tmp/evil', true], [`${m.config}/plugins/cache/ai-augmentation-systems/delivery/0.1.0`, false]]) {
+  for (const [rec, outside] of [['/tmp/evil', true], [`${m.config}/plugins/cache/mkt/delivery/0.1.0`, false]]) {
     fs.writeFileSync(m.job.shim, m.job.shimBody.replace(/^const AT_INSTALL = .*;$/m, `const AT_INSTALL = ${JSON.stringify(rec)};`));
     fs.writeFileSync(lf, L.launcherBody(m.root, PLUGIN_ROOT, m.env.CLAUDE_CONFIG_DIR).replace(/^const AT_INSTALL = .*;$/m, `const AT_INSTALL = ${JSON.stringify(rec)};`));
     const text = readOnly(m);
