@@ -3,8 +3,8 @@
 //
 // Why: the harness substitutes ${CLAUDE_PLUGIN_ROOT} for hook commands, but a role session's own Bash
 // does not have it set, so a brief that says `node ${CLAUDE_PLUGIN_ROOT}/scripts/operator.js verify`
-// runs `node /scripts/operator.js` and fails. Every SessionStart re-renders the brief with the
-// plugin root of the running hook, so a plugin-cache version move is picked up.
+// runs `node /scripts/operator.js` and fails. Every prepare-role run and every session start
+// re-renders the brief with the plugin root it runs from, so a plugin-cache version move is picked up.
 const path = require('path');
 
 // A shell word for an absolute path: bare when it is plainly safe, else single-quoted ('\'' for a ').

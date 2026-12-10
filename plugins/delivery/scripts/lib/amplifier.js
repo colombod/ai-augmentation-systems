@@ -4,7 +4,7 @@
 // server and the login it uses), so a Claude session hands a host problem to one `amplifier run` call
 // instead of improvising administration: on devbox a session tried to edit the work-tracker's
 // service and to read its credential file, and Claude Code refused both, as it should.
-// Detection reads PATH only (no process is started), so the SessionStart hook can afford it; the
+// Detection reads PATH only (no process is started), so a session start can afford it; the
 // version and the work-tracker's health are read by `amplifier.js detect`, on request.
 const fs = require('fs');
 const path = require('path');

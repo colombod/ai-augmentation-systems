@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // scripts/prepare-role.js — create one role instance directory from the manifest.
 // Run by start.js, a steward or by hand: the session is then started IN that
-// directory and the SessionStart hook does the rest. Idempotent.
+// directory; Claude Code loads its CLAUDE.local.md by itself, and the session registers itself on the roster
+// with `team-join.js register` (the plugin registers no hook). Idempotent.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');

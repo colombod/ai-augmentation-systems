@@ -97,6 +97,7 @@
         "plugins/delivery/scripts/watchdog.js",
         "plugins/delivery/scripts/host-manager.js",
         "plugins/delivery/scripts/team-status.js",
+        "plugins/delivery/scripts/team-join.js",
         "plugins/delivery/.claude-plugin/plugin.json",
         ".claude-plugin/marketplace.json"
       ]

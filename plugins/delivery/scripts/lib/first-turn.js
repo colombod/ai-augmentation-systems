@@ -3,7 +3,7 @@
 // hjx.1.6.12 (dec-chief-of-staff-000383): after a restart every role session came up and sat idle with
 // ready work. Its start told a role holding nothing to "say what you could take", and each wake named
 // only the one stall that caused it, so no path told a role to read its whole backlog and take the next
-// item. One text, used by the session start (hooks/scripts/role-context.js) and by every watchdog wake
+// item. One text, used by the session start (hooks/scripts/role-context.js, not run by the plugin) and by every watchdog wake
 // (lib/watchdog.js wakePrompt), so the two can never drift apart again.
 const FIRST_TURN = 'Read your work before anything else: your own in-progress beads (bd list --assignee "$BEADS_ACTOR" --status in_progress) and their notes, then bd ready, then the messages waiting for you.'
   + ' Continue what you hold. Holding nothing, take the next ready item your brief gives your role now (a builder claims it: bd update <id> --claim; the Delivery Manager assigns it to a live builder),'
