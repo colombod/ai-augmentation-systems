@@ -194,16 +194,102 @@ test('migrate: apply never offers a hand-written or unknown row, and a hand-writ
   assert.deepEqual(hashTree(moved), t4);
 });
 
-test('migrate: apply says units, timers, shims and launchers are reported only in this release and calls no systemctl write', async () => {
+// steps 2, 4 and 5: the plugin's own writer runs on a typed yes, each file it writes kept first
+const dogFiles = (m) => require('./watchdog.js').jobFiles(m.root, { platform: 'linux', home: m.home, sec: 900, env: m.env, has: (c) => c === 'systemctl' });
+function oldDog(m) { const w = dogFiles(m); for (const f of w.files) { fs.mkdirSync(path.dirname(f.file), { recursive: true }); fs.writeFileSync(f.file, f.body.replace(/TasksMax=\d+/, 'TasksMax=600')); } return w; }
+const fixes = () => { const calls = []; const fn = (root, script, args) => calls.push([script, ...args].join(' ')); fn.calls = calls; return fn; };
+
+test('migrate: apply asks once for an out-of-date watchdog timer, keeps its files, and runs only the fix it names', async () => {
   const m = machine({ ids: ['chief-of-staff'], stale: [] });
-  const r = await m.run(() => { throw new Error('asked'); });
-  assert.match(r.text, /Nothing here this release applies\./);
-  const m2 = machine({ ids: ['chief-of-staff'], stale: [] });
-  const w = require('./watchdog.js').jobFiles(m2.root, { platform: 'linux', home: m2.home, sec: 900, env: m2.env, has: (c) => c === 'systemctl' });
-  for (const f of w.files) { fs.mkdirSync(path.dirname(f.file), { recursive: true }); fs.writeFileSync(f.file, `${f.body}\n[Unit]\n`); }
-  const r2 = await m2.run(() => { throw new Error('asked'); });
-  assert.match(r2.text, /reported only: applying this comes in a later release/);
-  assert.ok(m2.calls.every((c) => / show /.test(c)));
+  const w = oldDog(m);
+  const before = w.files.map((f) => bytes(f.file));
+  const no = fixes();
+  const r0 = await m.run(['n'], { runFix: no });
+  assert.deepEqual(r0.asked.filter((x) => /watchdog timer/.test(x)), ['    Rewrite watchdog timer for alpha? [y/N] ']);
+  assert.equal(no.calls.length, 0);
+  assert.deepEqual(w.files.map((f) => bytes(f.file)), before, 'a no writes nothing');
+  assert.match(r0.text, /Nothing was changed\./);
+  const yes = fixes();
+  const r = await m.run(['yes'], { runFix: yes });
+  assert.deepEqual(yes.calls, [`watchdog.js install --apply --project ${m.root}`]);
+  assert.match(r.text, /it will run: node .*delivery\.js watchdog\.js install --apply --project /);
+  for (const f of w.files) assert.ok(fs.existsSync(`${f.file}.bak-${DATE}`), `${f.file} kept`);
+  assert.match(r.text, /changed: watchdog timer rewritten/);
+  assert.match(r.text, /Changed: watchdog timer\./);
+  assert.ok(m.calls.every((c) => / show /.test(c)), 'the unit was not disabled before, so no systemctl write');
+  assert.ok(!fs.existsSync(lockFile(m)));
+});
+
+test('migrate: apply offers a missing unit only for a product named with --install, still on a yes', async () => {
+  const m = machine({ ids: ['chief-of-staff'], stale: [] });
+  const f0 = fixes();
+  const r0 = await m.run(() => { throw new Error('asked'); }, { runFix: f0 });
+  assert.match(r0.text, /watchdog timer \(not installed\): not offered: installing it is your choice; to be asked, run again with --install alpha/);
+  assert.equal(f0.calls.length, 0);
+  const other = await m.run(() => { throw new Error('asked'); }, { runFix: f0, install: ['beta'] });
+  assert.match(other.text, /not offered/);
+  const f = fixes();
+  const r = await m.run((qn) => (/Install watchdog timer for alpha\?/.test(qn) ? 'y' : 'n'), { runFix: f, install: ['alpha'] });
+  assert.ok(f.calls.includes(`watchdog.js install --apply --project ${m.root}`), r.text);
+  assert.match(r.text, /changed: watchdog timer installed/);
+});
+
+test('migrate: apply disables again a unit that was disabled before its rewrite, and a failed fix is not done', async () => {
+  const m = machine({ ids: ['chief-of-staff'], stale: [] });
+  oldDog(m);
+  const writes = [];
+  const sd = (cmd, args) => { if (args.includes('show')) return 'LoadState=loaded\nActiveState=inactive\nUnitFileState=disabled\n'; writes.push(args.join(' ')); return ''; };
+  const r = await m.run(['y'], { runFix: fixes(), sd });
+  assert.deepEqual(writes, ['--user disable delivery-watchdog-' + require('./watchdog.js').tagOf(m.root) + '.timer']);
+  assert.match(r.text, /disabled again, as it was/);
+  const bad = await m.run(['y'], { runFix: () => { throw new Error('systemctl failed'); }, sd: (c, a) => (a.includes('show') ? 'LoadState=loaded\nUnitFileState=enabled\n' : '') });
+  assert.match(bad.text, /not done: watchdog timer: systemctl failed/);
+  assert.match(bad.text, /Nothing was completed\. Not done, but changed in part \(see above\): watchdog timer\./);
+});
+
+test('migrate: apply rewrites an old shim alone (step 2) when its timer is current, and an old launcher with its own writer', async () => {
+  const m = machine({ ids: ['chief-of-staff'], stale: [] });
+  const w = dogFiles(m);
+  for (const f of w.files) { fs.mkdirSync(path.dirname(f.file), { recursive: true }); fs.writeFileSync(f.file, f.body); }
+  fs.mkdirSync(path.dirname(w.shim), { recursive: true });
+  const OLD = require('./testing/old-unit-bodies.json');
+  const PROOF = require('./lib/migrate-proof.js');
+  const rooted = (b) => b.split('/ROOT/alpha').join(m.root).split('/HOME').join(m.home).split('/CFG').join(m.config);
+  const older = (list, cur) => list.map(rooted).find((b) => PROOF.mask(b, m.root) !== PROOF.mask(cur, m.root));
+  fs.writeFileSync(w.shim, older(OLD.shim, w.shimBody));
+  const L = require('./lib/launcher.js');
+  const lf = L.launcherPath(m.root);
+  const cur = L.launcherBody(m.root, PLUGIN_ROOT, m.env.CLAUDE_CONFIG_DIR);
+  fs.mkdirSync(path.dirname(lf), { recursive: true });
+  fs.writeFileSync(lf, older(OLD.launcher, cur));
+  const rows = MG.migrateReport([m.root], m.deps()).products[0].rows;
+  const st = (item) => (rows.find((x) => x.item === item) || {}).state;
+  assert.equal(st('watchdog job shim'), 'out of date');
+  assert.equal(st('launcher'), 'out of date');
+  const f = fixes();
+  const r = await m.run(['y', 'y'], { runFix: f });
+  assert.deepEqual(r.asked, ['    Rewrite launcher for alpha? [y/N] ', '    Rewrite watchdog job shim for alpha? [y/N] ']);
+  assert.equal(fs.readFileSync(lf, 'utf8'), cur, 'the launcher is this version\'s text');
+  assert.ok(fs.existsSync(`${lf}.bak-${DATE}`));
+  assert.deepEqual(f.calls, [`watchdog.js install --apply --project ${m.root}`]);
+});
+
+test('migrate: apply asks once for a timer and its shim that one command fixes, and rewrites the launcher before any re-prepare', async () => {
+  const m = machine({ ids: ['chief-of-staff'] });
+  const w = oldDog(m);
+  const OLD = require('./testing/old-unit-bodies.json');
+  const PROOF = require('./lib/migrate-proof.js');
+  const rooted = (b) => b.split('/ROOT/alpha').join(m.root).split('/HOME').join(m.home).split('/CFG').join(m.config);
+  const older = (list, cur) => list.map(rooted).find((b) => PROOF.mask(b, m.root) !== PROOF.mask(cur, m.root));
+  fs.mkdirSync(path.dirname(w.shim), { recursive: true });
+  fs.writeFileSync(w.shim, older(OLD.shim, w.shimBody));
+  const L = require('./lib/launcher.js');
+  const lf = L.launcherPath(m.root);
+  fs.mkdirSync(path.dirname(lf), { recursive: true });
+  fs.writeFileSync(lf, older(OLD.launcher, L.launcherBody(m.root, PLUGIN_ROOT, m.env.CLAUDE_CONFIG_DIR)));
+  const f = fixes();
+  const r = await m.run(() => 'n', { runFix: f });
+  assert.deepEqual(r.asked, ['    Rewrite launcher for alpha? [y/N] ', '    Re-prepare chief-of-staff? [y/N] ', '    Rewrite watchdog timer and watchdog job shim for alpha? [y/N] ']);
 });
 
 // a fake revive pass: records each call; the dry run plans the restart (or holds it), the real one restarts
@@ -468,6 +554,23 @@ test('migrate: a plain --migrate and --help change nothing and do not mention a 
   START.main(['--help'], { write: (s) => out.push(s) });
   assert.match(out.join(''), /--migrate --apply/);
   assert.ok(!/--yes|-y\b/.test(out.join('')));
+});
+
+test('migrate: --install names the product whose missing units apply offers; it goes only with --migrate --apply', async () => {
+  const m = machine({ ids: ['chief-of-staff'], stale: [] });
+  const out = [];
+  assert.equal(await START.main(['--migrate', '--install', 'alpha', '--project', m.root], { env: m.env, write: (s) => out.push(s) }), 2);
+  assert.match(out.join(''), /--install goes with --migrate --apply/);
+  const { PassThrough } = require('stream');
+  const run = async (extra) => {
+    const stdin = new PassThrough(); const stdout = new PassThrough(); let text = '';
+    stdout.on('data', (d) => { text += d; });
+    stdin.end();
+    await START.main(['--migrate', '--apply', '--project', m.root, ...extra], { env: m.env, write: (s) => { text += s; }, apply: { isTty: () => true, stdin, stdout, sd: m.sd, live: [], home: m.home, cwd: m.base, applyDeps: { runFix: () => { throw new Error('ran'); } } } });
+    return text;
+  };
+  assert.match(await run(['--install', 'alpha']), /Install role unit chief-of-staff for alpha\? \[y\/N\]/);
+  assert.doesNotMatch(await run([]), /Install /);
 });
 
 // ---- a real child process at the prompt, and real signals ----

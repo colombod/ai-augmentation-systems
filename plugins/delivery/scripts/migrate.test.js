@@ -182,6 +182,17 @@ test('migrate: a missing watchdog timer and a missing role unit are "not install
   assert.match(text, /host-manager\.js install-role --project/);
 });
 
+test('migrate: an old job shim with no watchdog timer is "not used" and gets no fix, which would install the timer', () => {
+  const m = machine({ watchdog: false });
+  fs.mkdirSync(path.dirname(m.job.shim), { recursive: true });
+  fs.writeFileSync(m.job.shim, oldShim(m));
+  const text = readOnly(m);
+  assert.match(line(text, 'watchdog job shim'), /not used.*timer that runs it is not installed/);
+  assert.doesNotMatch(text, /^ {4}watchdog job shim:/m, 'no fix line for it');
+  assert.match(text, /^ {4}watchdog timer \(only if you want it\): .*watchdog\.js install --apply/m);
+  assert.match(text, /Nothing is out of date\./);
+});
+
 test('migrate: a unit whose text differs from what this version writes is out of date, with its enabled and active state and the fix', () => {
   const m = machine();
   fs.writeFileSync(m.roleUnit.file, m.roleUnit.body.replace(/TasksMax=\d+/, 'TasksMax=7'));

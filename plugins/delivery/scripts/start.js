@@ -874,7 +874,7 @@ async function migrateApply({ projects = [], env = process.env, write, cwd = pro
   if (!isTty(stdin) || !isTty(stdout)) { write('start.js: --apply asks you to type yes or no for each step, so it needs a terminal for both input and output; it is not run from a script or a pipe\n'); return 2; }
   const { roots, out, deps } = migrateSetup({ projects, env, ...more });
   if (out.length) write(`${out.join('\n')}\n`);
-  const r = await require('./lib/migrate-apply.js').runApply(roots, { ...deps, ...(more.applyDeps || {}) }, { stdin, stdout, ...runOpts });
+  const r = await require('./lib/migrate-apply.js').runApply(roots, { ...deps, install: more.install || [], ...(more.applyDeps || {}) }, { stdin, stdout, ...runOpts });
   return r.code;
 }
 
@@ -893,11 +893,11 @@ function parseArgs(argv) {
 
 const USAGE = `usage: start.js --check [--project <root>]
        start.js --migrate [--project <root>]...   (read-only: what a new plugin version left stale or not installed, per product)
-       start.js --migrate --apply [--project <root>]...   (at a terminal: re-prepares out-of-date role directories, each role on a typed yes)
+       start.js --migrate --apply [--project <root>]... [--install <product>]...   (at a terminal: rewrites what is out of date, restarts idle older sessions, and installs a missing unit only for a product named with --install; each step on a typed yes)
        start.js --project <root> [--host <name>] [--preset minimal|full] [--models quality|balanced|economy] [--reality-checker] [--product-repo <path|url>] [--prefix <bd prefix>]
                 [--runner superpowers|attractor|plain] [--permission-mode <mode>] [--team-dir <dir>] [--user <name>] [--launch [--keep-alive]] [--import-beads <file>] [--dry-run]`;
 
-const KNOWN = new Set(['check', 'migrate', 'apply', 'dry-run', 'help', 'reality-checker', 'launch', 'keep-alive', 'project', 'host', 'preset', 'models', 'product-repo', 'prefix', 'runner', 'permission-mode', 'team-dir', 'user', 'import-beads']);
+const KNOWN = new Set(['check', 'migrate', 'apply', 'install', 'dry-run', 'help', 'reality-checker', 'launch', 'keep-alive', 'project', 'host', 'preset', 'models', 'product-repo', 'prefix', 'runner', 'permission-mode', 'team-dir', 'user', 'import-beads']);
 
 function main(argv, { env = process.env, write = (s) => process.stdout.write(s), apply = {} } = {}) {
   let flags;
@@ -910,9 +910,11 @@ function main(argv, { env = process.env, write = (s) => process.stdout.write(s),
   }
   if (flags.help) { write(`${USAGE}\n`); return 0; }
   if (flags.apply && !flags.migrate) { write(`--apply goes with --migrate\n${USAGE}\n`); return 2; }
+  if (flags.install && !flags.apply) { write(`--install goes with --migrate --apply\n${USAGE}\n`); return 2; }
   if (flags.apply) {
     const projects = argv.flatMap((a, i) => (a === '--project' && argv[i + 1] ? [argv[i + 1]] : []));
-    return migrateApply({ projects, env, write, ...apply }).catch((err) => { write(`${err instanceof UsageError ? `${err.message}\n${USAGE}` : `start.js: ${err.message}`}\n`); return err instanceof UsageError ? 2 : 1; });
+    const install = argv.flatMap((a, i) => (a === '--install' && argv[i + 1] ? [argv[i + 1]] : []));
+    return migrateApply({ projects, env, write, install, ...apply }).catch((err) => { write(`${err instanceof UsageError ? `${err.message}\n${USAGE}` : `start.js: ${err.message}`}\n`); return err instanceof UsageError ? 2 : 1; });
   }
   if (flags.migrate) {
     try {

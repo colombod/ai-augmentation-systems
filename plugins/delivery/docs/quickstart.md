@@ -448,7 +448,7 @@ Every product the host manager already knows is listed as well. Run it from your
 
 With nothing out of date it says `Nothing is out of date.`
 
-One more command applies part of this after you confirm each role: `start.js --migrate --apply --project <project>`, run in your own terminal. It re-prepares a role directory whose settings are out of date, one role per typed `yes`, with a backup and an undo line for every file it changes, then restarts each idle session still on an older plugin, one per typed `yes`. Units, timers, the launcher and the job shim are still yours to run from the printed commands. What it does and does not touch, the lock, the signals and the project clone are in the reference's "After an update".
+One more command applies part of this after you confirm each role: `start.js --migrate --apply --project <project>`, run in your own terminal. It re-prepares a role directory whose settings are out of date, one role per typed `yes`, with a backup and an undo line for every file it changes, then restarts each idle session still on an older plugin, one per typed `yes`. It also rewrites an out-of-date launcher, job shim, unit or timer on a typed `yes`, keeping each file first; a unit or timer that is not installed is offered only for a product you name with `--install <product>`. What it does and does not touch, the lock, the signals and the project clone are in the reference's "After an update".
 
 ## What is not automated yet
 
