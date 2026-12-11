@@ -41,7 +41,8 @@ function machine({ ids = ['chief-of-staff', 'builder', 'builder-2'], stale = ids
   const m = { base, home, config, root, env, dir, calls: [], ids };
   for (const id of ids) {
     fs.mkdirSync(path.join(dir(id), '.claude'), { recursive: true });
-    fs.mkdirSync(path.join(dir(id), 'project', '.git'), { recursive: true }); // a clone is already there
+    fs.mkdirSync(path.join(dir(id), 'project'), { recursive: true });
+    execSync('git init -q', { cwd: path.join(dir(id), 'project') }); // a clone is already there
     fs.writeFileSync(path.join(dir(id), '.delivery-role.json'), JSON.stringify({ role: id.replace(/-\d+$/, ''), instance: id }));
     const w = wantedSettings({ projectRoot: root, instance: id, pluginRoot: PLUGIN_ROOT, roleDir: dir(id) });
     const allow = w.allow;
@@ -558,4 +559,53 @@ test('migrate: apply a project clone that is a symlink, or resolves outside the 
   fs.rmSync(path.join(m2.dir('builder'), 'project'), { recursive: true, force: true });
   fs.symlinkSync(outside, path.join(m2.dir('builder'), 'project'));
   assert.match((await m2.run(() => 'y')).text, /is a symlink, so it is left alone/);
+});
+
+// a clone whose .git is not its own directory: the repository it points at is another one, and is never written
+test('migrate: apply a clone whose .git is a symlink, a gitfile, a worktree or a shared repository is refused and the foreign repository is not written', async () => {
+  const cases = {
+    'a symlink': [(clone, foreign) => fs.symlinkSync(path.join(foreign, '.git'), path.join(clone, '.git')), 'a symlink pointing elsewhere'],
+    'a dangling symlink': [(clone) => fs.symlinkSync(path.join(clone, 'nowhere'), path.join(clone, '.git')), 'a symlink pointing elsewhere'],
+    'a gitfile': [(clone, foreign) => fs.writeFileSync(path.join(clone, '.git'), `gitdir: ${path.join(foreign, '.git')}\n`), 'a file pointing elsewhere'],
+    'a submodule gitfile': [(clone, foreign) => fs.writeFileSync(path.join(clone, '.git'), `gitdir: ${path.join(foreign, '.git', 'modules', 'sub')}\n`), 'a file pointing elsewhere'],
+    'a commondir': [(clone, foreign) => { git(clone, 'init', '-q'); fs.writeFileSync(path.join(clone, '.git', 'commondir'), `${path.join(foreign, '.git')}\n`); }, 'a repository that shares another one'],
+    'a core.worktree elsewhere': [(clone, foreign) => { git(clone, 'init', '-q'); git(clone, 'config', 'core.worktree', foreign); }, "not this directory's own repository"],
+    'a config symlink': [(clone, foreign) => { git(clone, 'init', '-q'); fs.rmSync(path.join(clone, '.git', 'config')); fs.symlinkSync(path.join(foreign, '.git', 'config'), path.join(clone, '.git', 'config')); }, 'a repository whose config is a symlink'],
+  };
+  for (const [name, [plant, words]] of Object.entries(cases)) {
+    const m = machine({ ids: ['builder'] });
+    git(m.root, 'init', '-q');
+    git(m.root, 'remote', 'add', 'origin', 'https://example.invalid/alpha.git');
+    const foreign = path.join(m.base, 'foreign');
+    fs.mkdirSync(path.join(foreign, '.git', 'modules', 'sub'), { recursive: true });
+    git(foreign, 'init', '-q');
+    git(foreign, 'remote', 'add', 'origin', m.root); // the origin a re-prepare would reset
+    const clone = path.join(m.dir('builder'), 'project');
+    fs.rmSync(clone, { recursive: true, force: true });
+    fs.mkdirSync(clone);
+    plant(clone, foreign);
+    const cfg = bytes(path.join(foreign, '.git', 'config'));
+    const b = bytes(m.settings('builder'));
+    const r = await m.run(() => 'y');
+    assert.ok(r.text.includes(`project/.git is ${words}`) && /: left alone, nothing is written for it/.test(r.text), `${name}: ${r.text}`);
+    assert.doesNotMatch(r.text, /own remote/, name);
+    assert.equal(r.asked.length, 0, name);
+    assert.deepEqual(bytes(path.join(foreign, '.git', 'config')), cfg, `${name}: the foreign repository is not written`);
+    assert.deepEqual(bytes(m.settings('builder')), b, `${name}: nothing is written for the role`);
+  }
+});
+test('migrate: apply a GIT_DIR in the owner\'s environment does not make the clone look foreign', async () => {
+  const m = machine({ ids: ['builder'] });
+  const prev = process.env.GIT_DIR;
+  process.env.GIT_DIR = path.join(m.base, 'elsewhere.git');
+  try { assert.equal((await m.run(() => 'n')).asked.length, 1); } finally { if (prev === undefined) delete process.env.GIT_DIR; else process.env.GIT_DIR = prev; }
+});
+test('migrate: apply a clone that is its own repository is still offered, and a nested repository inside it is not its .git', async () => {
+  const m = machine({ ids: ['builder'] });
+  const clone = path.join(m.dir('builder'), 'project');
+  git(clone, 'init', '-q');
+  git(path.join(m.base), 'init', '-q'); // a repository above the role directory changes nothing
+  const r = await m.run(() => 'y');
+  assert.equal(r.asked.length, 1);
+  assert.ok(!wantsRepreparing(m, 'builder'));
 });

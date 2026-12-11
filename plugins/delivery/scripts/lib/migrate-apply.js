@@ -22,7 +22,25 @@ const plain = (s) => MG.ID.test(String(s));
 const q = (s) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(String(s)) ? String(s) : `'${String(s).replace(/'/g, `'\\''`)}'`);
 const readOrNull = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch (err) { return null; } };
 class Ended extends Error {}
-const gitOut = (dir, ...args) => { try { return require('child_process').execFileSync('git', ['-C', dir, ...args], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 20000 }).toString().trim(); } catch (err) { return null; } };
+const gitEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/.test(k)));
+const gitOut = (dir, ...args) => { try { return require('child_process').execFileSync('git', ['-C', dir, ...args], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 20000, env: gitEnv() }).toString().trim(); } catch (err) { return null; } };
+// A role's project clone is the role's own only when <clone>/.git is a real directory that git itself resolves to
+// that same place: a symlink, a gitfile (also a submodule's or a worktree's), a commondir or a config link points at
+// a repository elsewhere, whose origin a re-prepare would then rewrite. -> null (no clone, or its own), or the words
+// that say why it is left alone.
+function cloneProblem(clone) {
+  const g = path.join(clone, '.git');
+  let st;
+  try { st = fs.lstatSync(g); } catch (err) { return null; }
+  const left = (what) => `${g} is ${what}: left alone, nothing is written for it`;
+  if (st.isSymbolicLink()) return left('a symlink pointing elsewhere');
+  if (!st.isDirectory()) return left('a file pointing elsewhere');
+  for (const x of ['commondir', 'config']) { let l = null; try { l = fs.lstatSync(path.join(g, x)); } catch (err) { l = null; } if (x === 'commondir' && l) return left('a repository that shares another one (commondir)'); if (x === 'config' && l && l.isSymbolicLink()) return left('a repository whose config is a symlink pointing elsewhere'); }
+  let real;
+  try { real = fs.realpathSync(clone); } catch (err) { return left('not readable'); }
+  if (gitOut(clone, 'rev-parse', '--absolute-git-dir') !== path.join(real, '.git') || gitOut(clone, 'rev-parse', '--show-toplevel') !== real) return left('not this directory\'s own repository');
+  return null;
+}
 
 // <file>.bak-<date>, or -2, -3 ... : the copy is made under a temporary name and published with a hard link,
 // which fails when the name exists, so a backup is never overwritten and a half-written one is never named.
@@ -145,10 +163,9 @@ async function applyMigrate(roots, deps, io) {
             const clone = path.join(roleDir, 'project');
             const link = [roleDir, path.join(roleDir, '.claude'), clone, ...files].find((f) => PROOF.linkProblem(f));
             if (link) { refused(`${instance}: ${q(link)} is a symlink, so it is left alone and nothing is written for it`); continue; }
-            let outside = false;
-            try { const rr = fs.realpathSync(roleDir); const rc = fs.existsSync(clone) ? fs.realpathSync(clone) : null; outside = rc !== null && rc !== path.join(rr, 'project'); } catch (err) { outside = true; }
-            if (outside) { refused(`${instance}: its project clone ${q(clone)} resolves outside the role directory, so it is left alone and nothing is written for it`); continue; }
-            const hasClone = fs.existsSync(path.join(clone, '.git'));
+            const bad = cloneProblem(clone);
+            if (bad) { refused(`${instance}: ${bad}`); continue; }
+            const hasClone = (() => { try { fs.lstatSync(path.join(clone, '.git')); return true; } catch (err) { return false; } })();
             const projectRemote = gitOut(root, 'remote', 'get-url', 'origin');
             const origin = hasClone ? gitOut(clone, 'remote', 'get-url', 'origin') : null;
             if (hasClone && projectRemote && origin !== projectRemote && ![root, path.resolve(root)].includes(origin)) { refused(`${instance}: clone has its own remote (${origin === null ? 'no origin' : q(origin)}, the project's is ${q(projectRemote)}): left alone, and the role with it`); continue; }
@@ -192,8 +209,8 @@ async function applyMigrate(roots, deps, io) {
               created.push(null);
               removedFiles.push(f);
             }
-            if (hasClone && origin !== null) { const now = gitOut(clone, 'remote', 'get-url', 'origin'); if (now !== origin) undo.push(`git -C ${q(clone)} remote set-url origin ${q(origin)}`); }
-            if (!hasClone && fs.existsSync(path.join(clone, '.git'))) createdClone = clone;
+            if (hasClone && origin !== null && !cloneProblem(clone)) { const now = gitOut(clone, 'remote', 'get-url', 'origin'); if (now !== origin) undo.push(`git -C ${q(clone)} remote set-url origin ${q(origin)}`); }
+            if (!hasClone && !cloneProblem(clone) && fs.existsSync(path.join(clone, '.git'))) createdClone = clone;
             const changed = [...undo.map((u) => `undo: ${u}`), ...created.filter(Boolean).map((c) => `created: ${c} (undo: rm ${q(c)})`), ...removedFiles.map((f) => `removed: ${f} (kept as a backup above)`), ...(createdClone ? [`created: ${createdClone} (undo: rm -r ${q(createdClone)})`] : []), ...(lost ? [`warning: ${lost}`] : [])];
             if (failure) { refused(`${instance}: ${first(failure)}`); if (changed.length) ok(['it had already changed:', ...changed]); continue; }
             ok([`changed: ${instance} re-prepared`, ...changed]);
