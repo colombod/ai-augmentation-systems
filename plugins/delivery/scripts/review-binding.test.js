@@ -197,6 +197,12 @@ test('a task\'s parent counts toward the authors only when it is a story: a mana
   const who2 = { ...who, root: root2, team: { ...loadManifest(root2).team, product_github: 'example/example' } };
   const bd2 = memBd([authored(BEAD, 'builder-2'), child(BEAD)]);
   assert.match(review.main(['request', '478', '--reviewer', 'builder-2'], { who: who2, bd: bd2, gh }).out, /builder-2 is an author of PR 478/);
+  // a story mapped from another bead (a bug with a story file, no story label) is a story too
+  const root3 = makeProject();
+  const who3 = { ...who, root: root3, team: { ...loadManifest(root3).team, product_github: 'example/example' } };
+  const mapped = { ...authored('ex-vault-bug', 'builder-2'), labels: ['bug'], metadata: { ...authored('ex-vault-bug', 'builder-2').metadata, story_file: 'x.md' } };
+  const bd3 = memBd([mapped, child('ex-vault-bug')]);
+  assert.match(review.main(['request', '478', '--reviewer', 'builder-2'], { who: who3, bd: bd3, gh }).out, /builder-2 is an author of PR 478/);
 });
 
 test('re-check: only the exact team/<instance> branch binds; no session pushes to another builder\'s branch', () => {
