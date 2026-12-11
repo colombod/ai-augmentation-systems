@@ -406,10 +406,13 @@ function tellTwice(root, team, a, { now, queue = (r, m) => require('./lib/inbox.
 // force: the running instances the owner's restart restarts onto the installed plugin even when they run
 // it already (lib/team-revive.js assess), through restartStale and its safeties; unset, only stale ones.
 // restartUnit(unit): how a role a user unit serves is restarted (the host manager's systemctl)
+// restartOnly: [instance] the owner confirmed one by one (start.js --migrate --apply): the pass restarts
+// those and nothing else: no missing role is started, no other stale session restarted, no roster or
+// Staffing note written, so a yes for one session changes only that session.
 // A start pass spawns every missing instance, then waits SETTLE_MS (settle) for any that exit at once: those
 // get a 'failed' row, are named Failed, and the next pass retries them (lib/team-revive.js assess). settle is
 // the real wait only with the real spawn; a test that injects spawn injects settle too, or gets none.
-function revivePass(root, team, { start = false, dryRun = false, env = process.env, spawn = spawnRemote, stop = stopServer, relist, settle, systemdRun, only = null, force = null, restartUnit = null, startUnit = null, unitSettle = null, touchLock = null, clock, ...deps } = {}) {
+function revivePass(root, team, { start = false, dryRun = false, env = process.env, spawn = spawnRemote, stop = stopServer, relist, settle, systemdRun, only = null, force = null, restartOnly = null, restartUnit = null, startUnit = null, unitSettle = null, touchLock = null, clock, ...deps } = {}) {
   // a restart's time: the clock itself. A caller that fixes the time runs from it, by what its clock has
   // moved since before the reads below, which can take seconds; with no clock its time has stopped
   const tick = clock || Date.now;
@@ -422,12 +425,12 @@ function revivePass(root, team, { start = false, dryRun = false, env = process.e
   const bin = env.DELIVERY_CLAUDE_BIN || 'claude';
   const started = {};
   const sdRun = systemdRun !== undefined ? systemdRun : systemdRunOf(env);
-  if (start && !dryRun) {
+  if (start && !dryRun && !restartOnly) {
     const RO = require('./lib/roster.js');
     for (const i of a.instances) if (i.remoteId && f.roster[i.instance] && f.roster[i.instance].remote_session_id !== i.remoteId) { try { RO.setRemoteSession(root, { instance: i.instance, remote_session_id: i.remoteId }); } catch (err) { /* the next pass records it */ } }
   }
   const again = relist || (() => (deps.live !== undefined ? deps.live : require('./watchdog.js').liveSessions(bin, env)));
-  if (start && !dryRun && a.go) {
+  if (start && !dryRun && a.go && !restartOnly) {
     for (const i of a.missing.filter((x) => !x.skip && !x.held && (!only || only.includes(x.instance)))) {
       const at = f.now;
       // a role the plugin's own unit serves is started through that unit, never in a scope beside it
@@ -492,10 +495,11 @@ function revivePass(root, team, { start = false, dryRun = false, env = process.e
     }
   }
   // a role found running twice is told to Staffing on a start pass, never on a check or a dry run
-  if (start && !dryRun) { try { tellTwice(root, team, a, { now: f.now }); } catch (err) { /* the next pass tells it */ } }
+  if (start && !dryRun && !restartOnly) { try { tellTwice(root, team, a, { now: f.now }); } catch (err) { /* the next pass tells it */ } }
   let restarted = {};
   if (start && !dryRun && a.restart && a.stale.length) {
-    restarted = restartStale(root, f, a, { env, bin, spawn, stop, relist: again, systemdRun: sdRun, restartUnit, unitSettle, touchLock, sdFetch: deps.sdFetch, stamp });
+    const targets = restartOnly ? { ...a, stale: a.stale.filter((x) => restartOnly.includes(x.instance)) } : a;
+    restarted = restartStale(root, f, targets, { env, bin, spawn, stop, relist: again, systemdRun: sdRun, restartUnit, unitSettle, touchLock, sdFetch: deps.sdFetch, stamp });
   }
   return { a, started, restarted, lines: R.lines(a, { bin, started, restarted, dryRun: start && dryRun }) };
 }

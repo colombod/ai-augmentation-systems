@@ -1,8 +1,10 @@
-// scripts/lib/migrate-apply.js — start.js --migrate --apply, first half. It runs the same report as --migrate
-// (lib/migrate.js), then offers one step, each role on its own and each only on a typed yes: (3) re-prepare a
-// role directory whose settings differ from what prepare-role.js writes now. A session on an older plugin is
-// named (one that never registered, with how and by whom it is restarted) but not restarted; the launcher, shim,
-// unit and timer rewrites (2, 4, 5) and the session restart (6) are only reported: a later release applies them.
+// scripts/lib/migrate-apply.js — start.js --migrate --apply. It runs the same report as --migrate (lib/migrate.js),
+// then offers two steps, each role or session on its own and each only on a typed yes: (3) re-prepare a role
+// directory whose settings differ from what prepare-role.js writes now; (6) restart an idle session that runs an
+// older plugin, through the start pass's own stale-session restart (team-revive.js, restartOnly: that session
+// and nothing else), after showing what that pass would do for it. A busy session is listed and left; one that
+// never registered is named with how and by whom it is restarted. The launcher, shim, unit and timer rewrites
+// (2, 4, 5) are only reported: a later release applies them.
 // A row the report calls hand-written or unknown is never offered. The only source of an answer is the owner's
 // typed line (`ask`): no flag or variable answers for them, and a terminal is required. The prompt is
 // asynchronous (readline), so Ctrl-C, SIGTERM and SIGHUP are handled while it waits: the lock is released and the
@@ -114,6 +116,14 @@ function snapshot(roleDir, root) {
   take(roleDir, true); take(path.join(root, '.delivery', 'team'), false); take(path.join(root, '.delivery', 'bin'), false);
   return out;
 }
+// the systemctl the restart of a unit-served session uses, after the service directory is read (team-revive.js unitOps)
+function realOps(root) {
+  const TR = require('../team-revive.js');
+  const exec = (c, a) => require('child_process').execFileSync(c, a, { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] });
+  return { ...TR.unitOps(root, { exec, now: new Date().toISOString() }), unitSettle: TR.unitSettleOf(exec) };
+}
+// the revive pass's line for one instance (its Stale:, Restart: or Restarted: line)
+const lineFor = (res, instance) => ((res && res.lines) || []).find((l) => l.startsWith(`Stale: ${instance} `) || l.startsWith(`Restart: ${instance},`) || l.startsWith(`Restarted: ${instance} `)) || null;
 const isBak = (f) => /\.bak-\d{4}-\d{2}-\d{2}(-\d+)?$/.test(f);
 
 // deps: the report's (env, home, sd, hasSystemctl, live, pluginRoot, installed, userEnabled, pluginRow, systemDirs)
@@ -128,6 +138,7 @@ async function applyMigrate(roots, deps, io) {
   const report = (deps.migrateReport || MG.migrateReport)(roots, deps);
   say(report.text);
   const done = [];
+  const touched = [];
   const confirm = async (qn) => { const a = await io.ask(`${qn} [y/N] `); if (a === null) throw new Ended(); return yes(a); };
   const refused = (what) => say(`    not done: ${what}`);
   const ok = (lines) => { for (const l of lines) say(`    ${l}`); };
@@ -140,9 +151,8 @@ async function applyMigrate(roots, deps, io) {
       const reportOnly = p.rows.filter((r) => r.fix && (r.state === 'out of date' || r.state === 'not installed') && !(r.act && r.act.kind === 'settings'));
       say('', `== ${p.name} (${p.root}) ==`);
       for (const r of reportOnly) say(`  ${r.item} (${r.state}): reported only: applying this comes in a later release; the fix command above stays`);
-      for (const r of sessions) say(`  ${r.item}: reported only: restarting it comes in a later release; restart it yourself ${r.fix}`);
       for (const r of unregistered) say(`  ${r.item}: not on the roster, so no restart rule reaches it; it must be restarted ${r.fix}`);
-      if (!settings.length) { say('  Nothing here this release applies.'); continue; }
+      if (!settings.length && !sessions.length) { say('  Nothing here this release applies.'); continue; }
       const root = p.root;
       const lock = lockOf(root, { applyRun: deps.applyRun, fsx });
       if (lock.held) { say(`  another --migrate --apply is running for it (pid ${lock.held}, lock ${lock.file}); skipped. If that process is not an apply run, remove ${q(lock.file)} and run again`); continue; }
@@ -220,19 +230,51 @@ async function applyMigrate(roots, deps, io) {
             if (hasClone && origin !== null && !cloneProblem(clone)) { const now = gitOut(clone, 'remote', 'get-url', 'origin'); if (now !== origin) undo.push(`git -C ${q(clone)} remote set-url origin ${q(origin)}`); }
             if (!hasClone && !cloneProblem(clone) && fs.existsSync(path.join(clone, '.git'))) createdClone = clone;
             const changed = [...undo.map((u) => `undo: ${u}`), ...created.filter(Boolean).map((c) => `created: ${c} (undo: rm ${q(c)})`), ...removedFiles.map((f) => `removed: ${f} (kept as a backup above)`), ...(createdClone ? [`created: ${createdClone} (undo: rm -r ${q(createdClone)})`] : []), ...(lost ? [`warning: ${lost}`] : [])];
-            if (failure) { refused(`${instance}: ${first(failure)}`); if (changed.length) ok(['it had already changed:', ...changed]); continue; }
+            if (failure) { refused(`${instance}: ${first(failure)}`); if (changed.length) { ok(['it had already changed:', ...changed]); touched.push(`settings ${instance}`); } continue; }
             ok([`changed: ${instance} re-prepared`, ...changed]);
             done.push(`settings ${instance}`);
+          }
+        }
+
+        // 6. sessions on an older plugin: each idle one is shown with what the start pass's restart would do for
+        // it (a dry run of that pass), and restarted by that pass on a typed yes, for that instance only
+        if (sessions.length) {
+          const revive = deps.revive || require('../team-revive.js').revive;
+          let team = null;
+          try { team = require('./manifest.js').loadManifest(root).team; } catch (err) { team = null; }
+          for (const r of sessions) {
+            const instance = r.act.instance;
+            if (!plain(instance)) { refused(`${JSON.stringify(String(instance))} is not a plain instance id, so it is skipped`); continue; }
+            if (!team) { refused(`${instance}: the team manifest could not be read, so no restart is offered; restart it yourself ${r.fix}`); continue; }
+            if (!r.act.idle) { say(`  ${r.item}: it is ${r.act.state || 'busy'}; a session is restarted only when idle between turns, so it is left; run --migrate --apply again when it is idle`); continue; }
+            const ops = deps.reviveOps ? deps.reviveOps(root) : realOps(root);
+            let plan;
+            try { plan = revive(root, team, { start: true, dryRun: true, force: [instance], env, home: deps.home, ...ops }); } catch (err) { refused(`${instance}: what a restart would do could not be read (${first(err)}); restart it yourself ${r.fix}`); continue; }
+            const it = ((plan.a && plan.a.stale) || []).find((x) => x.instance === instance);
+            const line = lineFor(plan, instance);
+            if (!it || it.stale.skip || it.stale.held || !plan.a.restart) { say(`  ${r.item}: not offered: ${line || 'the start pass does not list it as a session to restart'}; restart it yourself ${r.fix}`); continue; }
+            say(`  ${r.item}: ${line}`, `    there is no undo: the old session ends and a new one starts on the installed plugin; nothing else is started or restarted`);
+            if (!await confirm(`    Restart ${instance}?`)) { refused(`${instance} left running as it was`); continue; }
+            let res;
+            try { res = revive(root, team, { start: true, force: [instance], restartOnly: [instance], env, home: deps.home, cwd: root, ...ops }); } catch (err) { refused(`${instance}: ${first(err)}`); continue; }
+            const x = res.restarted && res.restarted[instance];
+            if (res.a && res.a.locked) refused(`${instance}: another start pass holds the start lock; not restarted now, run --migrate --apply again`);
+            else if (x && x.failed) { refused(`${instance}: restarted, then ${x.why}`); touched.push(`session ${instance}`); }
+            else if (x && x.why) refused(`${instance}: ${x.why}`);
+            else if (x && x.unit) { ok([`changed: ${instance} restarted through ${x.unit}`]); done.push(`session ${instance}`); }
+            else if (x && x.pid) { ok([`changed: ${instance} restarted (pid ${x.pid}, log ${x.log})`]); done.push(`session ${instance}`); }
+            else refused(`${instance}: ${lineFor(res, instance) || 'the start pass did not restart it'}`);
           }
         }
       } finally { lock.release(); if (io.offLock) io.offLock(lock); }
     }
   } catch (err) {
     if (!(err instanceof Ended)) throw err;
-    say('', `Input ended; nothing further was applied.${done.length ? ` Changed so far: ${done.join('; ')}.` : ''}`);
+    say('', `Input ended; nothing further was applied.${done.length ? ` Changed so far: ${done.join('; ')}.` : ''}${touched.length ? ` Not done, but changed in part: ${touched.join('; ')}.` : ''}`);
     return { code: 0, done };
   }
-  say('', done.length ? `Changed: ${done.join('; ')}. Run start.js --migrate again to read the result.` : 'Nothing was changed.');
+  const partly = touched.length ? ` Not done, but changed in part (see above): ${touched.join('; ')}.` : '';
+  say('', done.length ? `Changed: ${done.join('; ')}.${partly} Run start.js --migrate again to read the result.` : touched.length ? `Nothing was completed.${partly}` : 'Nothing was changed.');
   return { code: 0, done };
 }
 
