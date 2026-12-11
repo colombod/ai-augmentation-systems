@@ -69,7 +69,10 @@ function beadsOf(store, ids) {
     if (!found.bead) return { missing: id };
     const b = found.bead;
     out.push(b);
-    if (b.parent && !(b.labels || []).includes('story')) { try { const p = store.show(b.parent); if (p) out.push(p); } catch (err) { /* the bead alone */ } }
+    // a task's parent is read for its story: its assignee and stamped authors count as authors only when it
+    // is a story (labelled, or mapped to a story file: lib/gates.js isStoryBead), never a parent that is some other bead (a Delivery Manager's decision task above a builder's
+    // task made the manager an author of a pull request it did not build: dec-chief-of-staff-000010)
+    if (b.parent && !(b.labels || []).includes('story')) { try { const p = store.show(b.parent); if (p && G.isStoryBead(p)) out.push(p); } catch (err) { /* the bead alone */ } }
   }
   return { beads: out };
 }
