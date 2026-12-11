@@ -1578,6 +1578,15 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   the installed sha is not the one checked, the row says `ungated-install` and an `install-ungated`
   warning is recorded. After an install the pass wakes no one and kicks the next run, which runs the new
   plugin and wakes an old-version session fresh.
+- **A team that only uses the plugin follows the owner's install.** When team.json's `product_github` is
+  not the marketplace's repository, the team never gates the plugin's merges, so the job does not read
+  main or ask the gate, and refuses nothing. The owner updates the plugin (`claude plugin update`, or the
+  plugin's own team's job on the same host); each pass then brings the team's role-directory installs to
+  the version of the job's own install with `claude plugin update --scope <scope>` in that directory,
+  logged as a `self-update` row with `follows: "owner"`. It does so only while the marketplace catalog
+  still carries that install unchanged, since the update installs the catalog's version; otherwise it
+  logs once that the role installs wait for the owner. A running wake holds it, and a failure is retried
+  once an hour, as above. A team whose team.json names no `product_github` is gated as before.
 - **The host job: installed by the owner, once per host.** `watchdog.js install [--every 15m]` prints
   what it would write and how to remove it; `--apply` writes it; `watchdog.js uninstall` removes it in
   every form (running it again says "Nothing to remove"). Nothing installs it for you. `wake`, `run`,
