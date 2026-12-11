@@ -255,11 +255,19 @@ async function applyMigrate(roots, deps, io) {
             if (!it || it.stale.skip || it.stale.held || !plan.a.restart) { say(`  ${r.item}: not offered: ${line || 'the start pass does not list it as a session to restart'}; restart it yourself ${r.fix}`); continue; }
             say(`  ${r.item}: ${line}`, `    there is no undo: the old session ends and a new one starts on the installed plugin; nothing else is started or restarted`);
             if (!await confirm(`    Restart ${instance}?`)) { refused(`${instance} left running as it was`); continue; }
+            // the prompt can wait for hours: the plan is read again, and a session that is no longer on an older
+            // plugin (another pass restarted it meanwhile) or is now held or skipped is not restarted on that yes
+            let again;
+            try { again = revive(root, team, { start: true, dryRun: true, force: [instance], env, home: deps.home, ...ops }); } catch (err) { refused(`${instance}: what a restart would do could not be read again (${first(err)}); nothing was changed`); continue; }
+            const now = ((again.a && again.a.stale) || []).find((x) => x.instance === instance);
+            const PV = require('./plugin-version.js');
+            if (!now || now.stale.skip || now.stale.held || !again.a.restart || !now.stale.version || !now.stale.installed || PV.compare(now.stale.version, now.stale.installed) !== -1) { refused(`${instance}: it changed while the question was open (${lineFor(again, instance) || 'no longer a session to restart'}); nothing was changed`); continue; }
             let res;
             try { res = revive(root, team, { start: true, force: [instance], restartOnly: [instance], env, home: deps.home, cwd: root, ...ops }); } catch (err) { refused(`${instance}: ${first(err)}`); continue; }
             const x = res.restarted && res.restarted[instance];
             if (res.a && res.a.locked) refused(`${instance}: another start pass holds the start lock; not restarted now, run --migrate --apply again`);
             else if (x && x.failed) { refused(`${instance}: restarted, then ${x.why}`); touched.push(`session ${instance}`); }
+            else if (x && x.why && x.stopped) { refused(`${instance}: ${x.why}`); ok([`changed: ${instance}'s old session ${x.stopped === true ? 'was stopped and no new one runs' : 'may have been stopped'}; the next start pass starts it, or run start.js --project ${q(root)} --launch`]); touched.push(`session ${instance}`); }
             else if (x && x.why) refused(`${instance}: ${x.why}`);
             else if (x && x.unit) { ok([`changed: ${instance} restarted through ${x.unit}`]); done.push(`session ${instance}`); }
             else if (x && x.pid) { ok([`changed: ${instance} restarted (pid ${x.pid}, log ${x.log})`]); done.push(`session ${instance}`); }

@@ -339,7 +339,8 @@ function restartStale(root, f, a, { env, bin, spawn, stop, relist, systemdRun = 
         }
         const why = String(err.message || err).trim().split('\n')[0].slice(0, 200);
         R.record(root, { type: 'restart-failed', at, instance: i.instance, unit: st.unit, from: st.version, to: st.installed, error: why, ...forced });
-        out[i.instance] = { why: `systemctl --user restart ${st.unit} failed: ${why}` };
+        // a restart that failed may have stopped the unit's session first: said so, never as nothing changed
+        out[i.instance] = { why: `systemctl --user restart ${st.unit} failed: ${why}`, stopped: 'maybe' };
         continue;
       }
       at = stamp();
@@ -370,7 +371,7 @@ function restartStale(root, f, a, { env, bin, spawn, stop, relist, systemdRun = 
     try { pid = spawn(cmd.bin, cmd.args, { cwd: i.roleDir, env: startEnv(env, i.instance), logPath }); } catch (err) {
       // its server is already stopped: the row says so, the caps count it, and the next pass starts the missing session
       R.record(root, { type: 'restart-failed', at, instance: i.instance, server: st.server, stopped: st.server, from: st.version, to: st.installed, error: err.message, ...forced });
-      out[i.instance] = { why: `its Remote Control server stopped, and the new one did not start: ${err.message}` };
+      out[i.instance] = { why: `its Remote Control server stopped, and the new one did not start: ${err.message}`, stopped: true };
       continue;
     }
     R.record(root, { type: 'restart', at, instance: i.instance, pid, args: st.args, ...(cmd.unit ? { unit: cmd.unit } : {}), session_id: st.remoteId, mode: st.mode, from: st.version, to: st.installed, stopped: st.server, log: path.relative(root, logPath), ...forced });

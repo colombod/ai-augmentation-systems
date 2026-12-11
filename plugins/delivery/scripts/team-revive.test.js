@@ -658,6 +658,10 @@ test('a restart whose new server does not start leaves a restart-failed row, and
   assert.ok(row, r.out);
   assert.equal(row.stopped, 5000);
   assert.equal(row.error, 'spawn EAGAIN');
+  // the result says the old session was stopped (migrate --apply reports it as changed in part)
+  const fresh = staleTeam();
+  const j = JSON.parse(restartRun(fresh.p, ['start', '--json'], { live: fresh.live, spawnThrows: 'spawn EAGAIN' }).out);
+  assert.equal(j.restarted['chief-of-staff'].stopped, true);
   const again = restartRun(p, ['start'], { live: [] });
   assert.ok(!again.calls.some((c) => c.env.DELIVERY_ROLE === 'chief-of-staff'), again.out);
   assert.match(again.out, /chief-of-staff \(no session in [^)]*\); held: started .* \(one start an hour\)/);
@@ -1043,6 +1047,17 @@ test('restartOnly (migrate --apply): only the confirmed session is restarted; an
   assert.deepEqual(miss.calls.map((c) => c.args[2]), ['builder@ex'], 'the missing chief is not started');
   assert.deepEqual(miss.r.started, {});
   assert.equal(fs.readFileSync(path.join(p.root, '.delivery', 'team', 'roster.json'), 'utf8'), rosterBefore);
+});
+
+test('restartOnly writes no running-twice note: a role found twice is told on a start pass, not on a confirmed single restart', () => {
+  const twice = (extra) => {
+    const { p, live } = staleTeam();
+    const both = [...live, { cwd: p.dir('builder'), sessionId: 'sess-builder-2nd', pid: 5400, name: 'builder@ex', status: 'idle' }];
+    TR.revive(p.root, p.team, { start: true, env: { DELIVERY_HOST: 'pc' }, now: T0, bd: store(BUSY), live: both, prs: [], alive: () => false, configDir: p.config, spawn: spawner().fn, installed: '0.43.74', server: RC_OF_CHIEF, stop: () => true, sdFetch: fakeDirectory().fetch, ...extra });
+    return R.ledger(p.root).filter((x) => x.type === 'twice');
+  };
+  assert.equal(twice({}).length, 1, 'a start pass tells it');
+  assert.equal(twice({ restartOnly: ['chief-of-staff'] }).length, 0);
 });
 
 // A stale session outside a user unit is stopped only after the directory is read: unreadable, or its
