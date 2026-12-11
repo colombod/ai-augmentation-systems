@@ -23,7 +23,7 @@ const q = (s) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(String(s)) ? String(s) : `'${S
 const readOrNull = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch (err) { return null; } };
 class Ended extends Error {}
 const gitEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/.test(k)));
-const gitOut = (dir, ...args) => { try { return require('child_process').execFileSync('git', ['-C', dir, ...args], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 20000, env: gitEnv() }).toString().trim(); } catch (err) { return null; } };
+const gitOut = (dir, ...args) => { try { return require('child_process').execFileSync('git', ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-C', dir, ...args], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 20000, env: gitEnv() }).toString().trim(); } catch (err) { return null; } };
 // A role's project clone is the role's own only when <clone>/.git is a real directory that git itself resolves to
 // that same place: a symlink, a gitfile (also a submodule's or a worktree's), a commondir or a config link points at
 // a repository elsewhere, whose origin a re-prepare would then rewrite. -> null (no clone, or its own), or the words
@@ -38,7 +38,7 @@ function cloneProblem(clone) {
   for (const x of ['commondir', 'config']) { let l = null; try { l = fs.lstatSync(path.join(g, x)); } catch (err) { l = null; } if (x === 'commondir' && l) return left('a repository that shares another one (commondir)'); if (x === 'config' && l && l.isSymbolicLink()) return left('a repository whose config is a symlink pointing elsewhere'); }
   let real;
   try { real = fs.realpathSync(clone); } catch (err) { return left('not readable'); }
-  if (gitOut(clone, 'rev-parse', '--absolute-git-dir') !== path.join(real, '.git') || gitOut(clone, 'rev-parse', '--show-toplevel') !== real) return left('not this directory\'s own repository');
+  if (gitOut(clone, 'rev-parse', '--show-toplevel') !== real) return left('not this directory\'s own repository');
   return null;
 }
 
@@ -178,6 +178,10 @@ async function applyMigrate(roots, deps, io) {
             say(`    ${instance}: it will call prepareRole({ projectRoot: ${q(root)}, instance: ${q(instance)}, teamDir: ${q(path.dirname(roleDir))} }) (the code behind prepare-role.js --project ${q(root)} --instance ${q(instance)}); no command is run`,
               `      it rewrites ${q(path.join(roleDir, '.claude', 'settings.local.json'))}, CLAUDE.local.md and .delivery-role.json, and where they differ the .delivery-managed-* files, the experts it installed earlier and has since retired (removed), the project launcher ${q(launcher)} and the team directory's .gitignore; each file it changes is first kept as <file>.bak-${date}; ${cloneNote}; the product checkout is not touched`);
             if (!await confirm(`    Re-prepare ${instance}?`)) { refused(`${instance} left as it was`); continue; }
+            // the prompt can wait for hours: the clone is checked again now, before any backup or write
+            const nowLink = [roleDir, path.join(roleDir, '.claude'), clone, ...files].find((f) => PROOF.linkProblem(f));
+            const nowBad = nowLink ? `${q(nowLink)} is a symlink` : cloneProblem(clone);
+            if (nowBad) { refused(`${instance}: ${nowBad}: it changed while the question was open; nothing was changed`); continue; }
             // the three files it always rewrites are kept first; one copy that fails ends the step with nothing changed
             const before = snapshot(roleDir, root);
             const always = files.slice(0, 3).filter((f) => f in before);
@@ -188,7 +192,7 @@ async function applyMigrate(roots, deps, io) {
             }
             if (always.length) say(`    backups made before any write: ${Object.values(kept).map(q).join(', ')}`);
             let failure = null;
-            try { prepareRole({ projectRoot: root, instance, teamDir: path.dirname(roleDir), pluginRoot, env }); } catch (err) { failure = err; }
+            try { prepareRole({ projectRoot: root, instance, teamDir: path.dirname(roleDir), pluginRoot, env, guard: (dir) => { const why = PROOF.linkProblem(dir) ? `${dir} is a symlink` : cloneProblem(dir); if (why) throw new Error(`${why}: it changed after the question; left alone`); } }); } catch (err) { failure = err; }
             const after = snapshot(roleDir, root);
             const undo = [];
             const created = [];

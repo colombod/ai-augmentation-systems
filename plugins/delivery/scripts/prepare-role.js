@@ -11,8 +11,12 @@ const { loadManifest, validateManifest, manifestWarnings, expandInstances, canon
 const { loadRoleBrief, composeBrief } = require('./lib/compose-brief.js');
 const { installExperts } = require('./lib/experts.js');
 
+// git runs without the variables that redirect it to another repository or configuration: a GIT_DIR in the
+// environment of whoever runs a re-preparation would otherwise make these calls act on that repository
+const REDIRECTS = /^GIT_(DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|NAMESPACE|CONFIG\w*|SHALLOW_FILE|REPLACE_REF_BASE|NO_REPLACE_OBJECTS|PREFIX|CEILING_DIRECTORIES|DISCOVERY_ACROSS_FILESYSTEM)$/;
+const gitEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !REDIRECTS.test(k)));
 function git(cwd, ...args) {
-  return execFileSync('git', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
+  return execFileSync('git', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], env: gitEnv() }).toString().trim();
 }
 
 function remoteOf(repo) {
@@ -115,7 +119,11 @@ function callerProblem(team, target, env) {
   return `role ${caller} may not prepare ${target.instance}: only Staffing, the steward of host ${target.role.host}, or start.js run outside a role session prepares a role directory; message Staffing`;
 }
 
-function prepareRole({ projectRoot, instance, teamDir, pluginRoot, productRepo, user, now, verifyRecord, env = process.env }) {
+// guard (--migrate --apply): called with the clone's path immediately before the clone is made and before its origin
+// is reset; it throws to refuse. The origin is then set through the git and work-tree directories read at that moment,
+// so a directory swapped in afterwards cannot redirect the call (a swap in the microseconds between the check and git
+// starting cannot be excluded by text checks alone).
+function prepareRole({ projectRoot, instance, teamDir, pluginRoot, productRepo, user, now, verifyRecord, env = process.env, guard = null }) {
   instance = canonicalRoleId(instance); // --instance delivery-manager means delivery-lead
   projectRoot = path.resolve(projectRoot);
   const { team, hosts } = loadManifest(projectRoot);
@@ -162,12 +170,19 @@ function prepareRole({ projectRoot, instance, teamDir, pluginRoot, productRepo, 
 
   const projectDir = path.join(roleDir, 'project');
   if (!fs.existsSync(path.join(projectDir, '.git'))) {
+    if (guard) guard(projectDir);
     git(roleDir, 'clone', '--quiet', projectRoot, 'project');
     files.push(projectDir);
   }
   // Reconcile origin every run so a half-failed earlier run self-heals.
   const realRemote = remoteOf(projectRoot);
-  if (realRemote) git(projectDir, 'remote', 'set-url', 'origin', realRemote);
+  if (realRemote) {
+    if (guard) {
+      guard(projectDir);
+      const real = fs.realpathSync(projectDir);
+      git(real, `--git-dir=${path.join(real, '.git')}`, `--work-tree=${real}`, 'remote', 'set-url', 'origin', realRemote);
+    } else git(projectDir, 'remote', 'set-url', 'origin', realRemote);
+  }
 
   if (brief.meta.touches_code && productRepo) {
     const productDir = path.join(roleDir, 'product');
