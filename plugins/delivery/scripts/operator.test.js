@@ -927,6 +927,26 @@ test('ruling 4: operator.js ask --asker delivery-manager records the delivery-le
   assert.deepStrictEqual(json(r).record.asker, { instance: 'delivery-lead', role: 'delivery-lead', bead: null });
 });
 
+// 9cp.11: the owner answers questions from several products; each one names the product it belongs to
+test('ask prints the question to put to the owner prefixed with its product, and pending lists it so', () => {
+  const { root, cos } = cosFixture();
+  const r = run(cos, ['ask', '--text', 'Ship it friday?', '--asker', 'chief-of-staff']);
+  assert.strictEqual(r.status, 0, r.out + r.err);
+  assert.match(r.out, /^put it to the owner as: example: Ship it friday\?$/m);
+  const j = json(run(cos, ['ask', '--text', 'Which phase first?', '--asker', 'chief-of-staff', '--json']));
+  assert.strictEqual(j.product, 'example');
+  assert.strictEqual(j.record.text, 'Which phase first?', 'the record keeps the question as asked');
+  const pend = run(cos, ['pending']).out;
+  assert.match(pend, /^  q-chief-of-staff-\d+  example: Ship it friday\?$/m);
+  assert.match(pend, /^  q-chief-of-staff-\d+  example: Which phase first\?$/m);
+  // a project whose team.json names no product falls back to its directory name
+  const tj = path.join(root, '.delivery', 'team', 'team.json');
+  const t = JSON.parse(fs.readFileSync(tj, 'utf8')); delete t.project; fs.writeFileSync(tj, JSON.stringify(t));
+  const r2 = run(cos, ['ask', '--text', 'Keep it?', '--asker', 'chief-of-staff', '--json']);
+  assert.strictEqual(r2.status, 0, r2.out + r2.err);
+  assert.strictEqual(json(r2).product, path.basename(root));
+});
+
 // chief-of-staff-11: a marked test input the Reality Checker types is kept apart from the operator's words,
 // a record made from it carries the test mark, and verify never accepts it as the operator's word.
 const MARK = '[reality-check test input]';

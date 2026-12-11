@@ -2174,6 +2174,8 @@ marked `pre_role`; they never count as pending or block a Stop.
 A reversible, low-stakes step that extends a recorded decision: `--confidence inferred --rationale
 '...'`, listed in the next briefing for ratification. Money, security, irreversible changes and new
 scope always go to the operator, once, in the briefing, logged with `operator.js ask`.
+Each question, and each briefing item, starts with the product it belongs to (team.json `project`):
+`ask` prints the line to put to the owner with that prefix, and `pending` lists open questions with it.
 
 **Enforcement.**
 - Only the Chief of Staff and the Product Manager may use `AskUserQuestion`, `PushNotification` and `SendUserFile`.
