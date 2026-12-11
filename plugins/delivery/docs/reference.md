@@ -1764,6 +1764,9 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   versions, the server stopped) and counts against the same one-an-hour, six-a-day caps; a restart onto
   a version whose session still records the older one afterwards is not tried again. The owner's pause
   holds restarts; work in flight is not needed.
+  A session whose process started after the install that serves its role directory recorded the installed version
+  (`installed_plugins.json` `lastUpdated`) loaded that version's hooks, so it is not stale even when its roster
+  `plugin_version` is older: a restart does not rewrite it, only `team-join.js register` does.
 - **The host manager: one session per machine.** `host-manager.js` serves every product team on the
   machine. Its team list is the union of `${XDG_CONFIG_HOME:-~/.config}/delivery/host-teams.json`
   (`{"teams": [<project root>, ...]}`, to which `watchdog.js install --apply` and `host-manager.js
