@@ -658,6 +658,10 @@ test('a restart whose new server does not start leaves a restart-failed row, and
   assert.ok(row, r.out);
   assert.equal(row.stopped, 5000);
   assert.equal(row.error, 'spawn EAGAIN');
+  // the result says the old session was stopped (migrate --apply reports it as changed in part)
+  const fresh = staleTeam();
+  const j = JSON.parse(restartRun(fresh.p, ['start', '--json'], { live: fresh.live, spawnThrows: 'spawn EAGAIN' }).out);
+  assert.equal(j.restarted['chief-of-staff'].stopped, true);
   const again = restartRun(p, ['start'], { live: [] });
   assert.ok(!again.calls.some((c) => c.env.DELIVERY_ROLE === 'chief-of-staff'), again.out);
   assert.match(again.out, /chief-of-staff \(no session in [^)]*\); held: started .* \(one start an hour\)/);
@@ -1012,6 +1016,56 @@ test('force: a running role on the installed plugin is restarted through the sta
   const row = R.ledger(p.root).find((x) => x.type === 'restart');
   assert.equal(row.forced, true);
   assert.equal(row.session_id, 'session_b');
+});
+
+test('restartOnly (migrate --apply): only the confirmed session is restarted; another stale idle one is not stopped, a missing role is not started, no roster or twice note is written', () => {
+  const { p, live } = staleTeam();
+  register(p, 'builder', { plugin_version: '0.43.55' });
+  bridgeFile(p, { pid: 5200, sessionId: 'sess-builder', cwd: p.dir('builder'), bridgeSessionId: 'session_b' });
+  const server = (pid) => (pid === 5200 ? { pid: 5300, self: false } : RC_OF_CHIEF(pid));
+  const go = (liveNow, extra) => {
+    const spawn = spawner();
+    const stops = [];
+    const r = TR.revive(p.root, p.team, { start: true, env: { DELIVERY_HOST: 'pc' }, now: T0, bd: store(BUSY), live: liveNow, prs: [], alive: () => false, configDir: p.config, spawn: spawn.fn, installed: '0.43.74', server, stop: (s, c) => { stops.push([s, c]); return true; }, force: ['builder'], sdFetch: fakeDirectory().fetch, ...extra });
+    return { r, stops, calls: spawn.calls };
+  };
+  // the chief runs 0.43.55 and is idle: a plain start pass would restart it too
+  const all = go(live, {});
+  assert.deepEqual(all.stops.sort(), [[5000, 5100], [5300, 5200]]);
+  fs.rmSync(path.join(p.root, '.delivery', 'watchdog'), { recursive: true, force: true });
+  const rosterFile = path.join(p.root, '.delivery', 'team', 'roster.json');
+  fs.writeFileSync(rosterFile, JSON.stringify({ instances: Object.fromEntries(Object.entries(JSON.parse(fs.readFileSync(rosterFile, 'utf8')).instances).map(([k, v]) => [k, { ...v, remote_session_id: null }])) }));
+  const rosterOne = fs.readFileSync(rosterFile, 'utf8');
+  const one = go(live, { restartOnly: ['builder'] });
+  assert.equal(fs.readFileSync(rosterFile, 'utf8'), rosterOne, 'no roster write');
+  assert.deepEqual(one.stops, [[5300, 5200]], 'only the confirmed session is stopped');
+  assert.deepEqual(one.calls.map((c) => c.args[2]), ['builder@ex']);
+  assert.deepEqual(Object.keys(one.r.restarted), ['builder']);
+  // the chief is missing and holds work: a start pass would start it; restartOnly starts nothing but the restart
+  fs.rmSync(path.join(p.root, '.delivery', 'watchdog'), { recursive: true, force: true });
+  const rosterBefore = fs.readFileSync(path.join(p.root, '.delivery', 'team', 'roster.json'), 'utf8');
+  const miss = go(live.filter((s) => s.cwd !== COS_DIR(p)), { restartOnly: ['builder'] });
+  assert.deepEqual(miss.calls.map((c) => c.args[2]), ['builder@ex'], 'the missing chief is not started');
+  assert.deepEqual(miss.r.started, {});
+  assert.equal(fs.readFileSync(path.join(p.root, '.delivery', 'team', 'roster.json'), 'utf8'), rosterBefore);
+  // another pass restarted it onto the installed plugin while the question was open: forced or not, it is left
+  fs.rmSync(path.join(p.root, '.delivery', 'watchdog'), { recursive: true, force: true });
+  register(p, 'builder', { plugin_version: '0.43.74' });
+  const cur = go(live, { restartOnly: ['builder'] });
+  assert.deepEqual(cur.stops, []);
+  assert.deepEqual(cur.calls, []);
+  assert.match(cur.r.restarted.builder.why, /already runs the installed plugin/);
+});
+
+test('restartOnly writes no running-twice note: a role found twice is told on a start pass, not on a confirmed single restart', () => {
+  const twice = (extra) => {
+    const { p, live } = staleTeam();
+    const both = [...live, { cwd: p.dir('builder'), sessionId: 'sess-builder-2nd', pid: 5400, name: 'builder@ex', status: 'idle' }];
+    TR.revive(p.root, p.team, { start: true, env: { DELIVERY_HOST: 'pc' }, now: T0, bd: store(BUSY), live: both, prs: [], alive: () => false, configDir: p.config, spawn: spawner().fn, installed: '0.43.74', server: RC_OF_CHIEF, stop: () => true, sdFetch: fakeDirectory().fetch, ...extra });
+    return R.ledger(p.root).filter((x) => x.type === 'twice');
+  };
+  assert.equal(twice({}).length, 1, 'a start pass tells it');
+  assert.equal(twice({ restartOnly: ['chief-of-staff'] }).length, 0);
 });
 
 // A stale session outside a user unit is stopped only after the directory is read: unreadable, or its

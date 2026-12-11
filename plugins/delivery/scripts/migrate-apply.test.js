@@ -206,22 +206,116 @@ test('migrate: apply says units, timers, shims and launchers are reported only i
   assert.ok(m2.calls.every((c) => / show /.test(c)));
 });
 
-test('migrate: apply restarts no session in this release: an older session is reported only and one that never registered is named', async () => {
+// a fake revive pass: records each call; the dry run plans the restart (or holds it), the real one restarts
+// skip: the pass would skip it; later: the version the plan read again after the yes finds (another pass restarted it)
+function fakeRevive({ held = null, skip = null, later = null, result = { pid: 4001, log: 'logs/revive-builder.log' }, locked = false } = {}) {
+  const calls = [];
+  const fn = (root, team, o) => {
+    calls.push(o);
+    const dry = calls.filter((c) => c.dryRun).length;
+    const st = { version: later && dry > 1 ? later : '0.0.1', installed: VERSION, ...(held ? { held } : {}), ...(skip ? { skip } : {}) };
+    const a = { stale: [{ instance: 'builder', stale: st }], restart: true, ...(locked ? { locked: { pid: 9 } } : {}) };
+    if (o.dryRun && skip) return { a, lines: [`Stale: builder runs the delivery plugin 0.0.1 and ${VERSION} is installed; not restarted: ${skip}.`] };
+    if (o.dryRun) return { a, lines: [held ? `Stale: builder runs the delivery plugin 0.0.1 and ${VERSION} is installed; held: ${held}.` : `Stale: builder runs the delivery plugin 0.0.1 and ${VERSION} is installed; would restart: stop its Remote Control server (pid 5000), then claude remote-control in /x.`] };
+    return { a, restarted: locked ? {} : { builder: result }, lines: [] };
+  };
+  return { calls, fn };
+}
+
+test('migrate: apply restarts an idle older session only on a yes, through the start pass for that session alone, and says what happened', async () => {
+  const live = (m) => [{ sessionId: 's1', cwd: m.dir('builder'), status: 'idle' }, { sessionId: 's2', cwd: m.dir('builder-2'), status: 'busy' }, { sessionId: 's3', cwd: m.dir('chief-of-staff'), status: 'idle' }];
+  const roster = (m) => m.roster({ builder: { session_id: 's1', plugin_version: '0.0.1', role_dir: m.dir('builder') }, 'builder-2': { session_id: 's2', plugin_version: '0.0.1', role_dir: m.dir('builder-2') } });
+  // yes: the dry run is shown, then one real pass restarts builder alone
   const m = machine({ stale: [] });
-  m.roster({ builder: { session_id: 's1', plugin_version: '0.0.1', role_dir: m.dir('builder') } });
-  const live = [{ sessionId: 's1', cwd: m.dir('builder'), status: 'idle' }, { sessionId: 's3', cwd: m.dir('chief-of-staff'), status: 'idle' }];
-  const prev = W.defaultRevive;
-  let called = 0;
-  W.defaultRevive = () => { called++; return []; };
-  try {
-    const r = await m.run(() => { throw new Error('asked'); }, { live });
-    assert.equal(called, 0);
-    assert.equal(r.asked.length, 0);
-    assert.match(r.text, /role session builder: reported only: restarting it comes in a later release; restart it yourself by you, when builder is idle/);
-    assert.match(r.text, /role session chief-of-staff: not on the roster, so no restart rule reaches it; it must be restarted by you, when chief-of-staff is idle/);
-    assert.match(r.text, /type \/exit in its terminal/);
-    assert.doesNotMatch(r.text, /Changed: sessions|undo: none needed/);
-  } finally { W.defaultRevive = prev; }
+  roster(m);
+  const rv = fakeRevive();
+  const r = await m.run((qn) => (/Restart builder\?/.test(qn) ? 'yes' : (() => { throw new Error(`asked ${qn}`); })()), { live: live(m), revive: rv.fn, reviveOps: () => ({ spawn: 'fake' }) });
+  assert.deepEqual(r.asked.map((x) => x.trim()), ['Restart builder? [y/N]'], 'the busy one and the unregistered one are not asked');
+  assert.match(r.text, /role session builder: Stale: builder runs the delivery plugin 0\.0\.1 .*would restart: stop its Remote Control server/);
+  assert.match(r.text, /there is no undo: the old session ends/);
+  assert.equal(rv.calls.length, 3, 'the plan, the plan read again after the yes, the restart');
+  assert.deepEqual([rv.calls[0].dryRun, rv.calls[0].force, rv.calls[0].restartOnly], [true, ['builder'], undefined]);
+  assert.deepEqual([rv.calls[1].dryRun, rv.calls[1].restartOnly], [true, undefined]);
+  assert.deepEqual([rv.calls[2].dryRun, rv.calls[2].force, rv.calls[2].restartOnly, rv.calls[2].spawn], [undefined, ['builder'], ['builder'], 'fake']);
+  assert.match(r.text, /changed: builder restarted \(pid 4001, log logs\/revive-builder\.log\)/);
+  assert.match(r.text, /Changed: session builder\./);
+  assert.match(r.text, /role session builder-2: it is busy; a session is restarted only when idle between turns, so it is left/);
+  assert.match(r.text, /role session chief-of-staff: not on the roster, so no restart rule reaches it; it must be restarted by you, when chief-of-staff is idle/);
+  // no: only the dry run is made
+  const m2 = machine({ stale: [] });
+  roster(m2);
+  const rv2 = fakeRevive();
+  const r2 = await m2.run(['n'], { live: live(m2), revive: rv2.fn, reviveOps: () => ({}) });
+  assert.deepEqual(rv2.calls.map((c) => Boolean(c.dryRun)), [true]);
+  assert.match(r2.text, /not done: builder left running as it was/);
+  assert.match(r2.text, /Nothing was changed\./);
+});
+
+test('migrate: apply restart step runs end to end through the real team-revive.js: the confirmed older session is stopped and started again, nothing else', async () => {
+  const m = machine({ stale: [] });
+  const RO = require('./lib/roster.js');
+  for (const [id, v] of [['builder', '0.0.1'], ['builder-2', '0.0.1'], ['chief-of-staff', VERSION]]) RO.registerInstance(m.root, { instance: id, session_id: `s-${id}`, host: 'pc', model: 'opus', role_dir: m.dir(id), now: '2026-03-04T09:00:00Z', plugin_version: v });
+  fs.mkdirSync(path.join(m.config, 'sessions'), { recursive: true });
+  const live = [];
+  ['builder', 'builder-2', 'chief-of-staff'].forEach((id, k) => {
+    fs.writeFileSync(path.join(m.config, 'sessions', `${6100 + k}.json`), JSON.stringify({ pid: 6100 + k, sessionId: `s-${id}`, cwd: m.dir(id), bridgeSessionId: `session_${id}` }));
+    live.push({ sessionId: `s-${id}`, cwd: m.dir(id), pid: 6100 + k, status: 'idle', name: `${id}@alpha` });
+  });
+  const stops = [];
+  const spawned = [];
+  const { fakeDirectory } = require('./testing/fake-service-directory.js');
+  const ops = () => ({ live, relist: () => live, bd: { list: () => [] }, prs: [], alive: () => false, installed: VERSION, server: (pid) => ({ pid: pid - 1000, self: false }), stop: (s, c) => { stops.push([s, c]); return true; }, spawn: (bin, args, o) => { spawned.push({ args, cwd: o.cwd }); return 7001; }, systemdRun: null, sdFetch: fakeDirectory().fetch, home: m.home });
+  // the start guard reads the process's own directory: run from one that is no role directory
+  const cwd = process.cwd();
+  process.chdir(m.base);
+  let r;
+  try { r = await m.run((qn) => (/Restart builder\?/.test(qn) ? 'y' : 'n'), { live, reviveOps: ops }); } finally { process.chdir(cwd); }
+  assert.deepEqual(stops, [[5100, 6100]], r.text);
+  assert.equal(spawned.length, 1);
+  assert.equal(spawned[0].cwd, m.dir('builder'));
+  assert.ok(spawned[0].args.includes('session_builder'), 'it reattaches the same link');
+  assert.match(r.text, /changed: builder restarted \(pid 7001/);
+  assert.match(r.text, /not done: builder-2 left running as it was/);
+  assert.doesNotMatch(r.text, /role session chief-of-staff/, 'a current session is not listed');
+  const rows = require('./lib/team-revive.js').ledger(m.root);
+  assert.deepEqual(rows.filter((x) => /start|restart/.test(x.type)).map((x) => `${x.type} ${x.instance}`), ['restart builder']);
+});
+
+test('migrate: apply offers no restart the start pass would hold or skip, and a held lock or a failed unit start is not reported as done', async () => {
+  const setup = () => { const m = machine({ ids: ['builder'], stale: [] }); m.roster({ builder: { session_id: 's1', plugin_version: '0.0.1', role_dir: m.dir('builder') } }); return m; };
+  const live = (m) => [{ sessionId: 's1', cwd: m.dir('builder'), status: 'idle' }];
+  const m = setup();
+  const rv = fakeRevive({ held: 'restarted 10:00 onto x, and its session still records 0.0.1; not tried again' });
+  const r = await m.run(() => { throw new Error('asked'); }, { live: live(m), revive: rv.fn, reviveOps: () => ({}) });
+  assert.equal(r.asked.length, 0);
+  assert.equal(rv.calls.length, 1, 'only the dry run');
+  assert.match(r.text, /role session builder: not offered: Stale: builder .*held: restarted 10:00/);
+  // one the pass would skip is not offered either
+  const ms = setup();
+  const rs = await ms.run(() => { throw new Error('asked'); }, { live: live(ms), revive: fakeRevive({ skip: 'served by cos.service, which the plugin did not write' }).fn, reviveOps: () => ({}) });
+  assert.equal(rs.asked.length, 0);
+  assert.match(rs.text, /role session builder: not offered: Stale: builder .*not restarted: served by cos\.service/);
+  // restarted by another pass while the question was open: the yes restarts nothing
+  const ml = setup();
+  const rvl = fakeRevive({ later: VERSION });
+  const rl = await ml.run(['y'], { live: live(ml), revive: rvl.fn, reviveOps: () => ({}) });
+  assert.deepEqual(rvl.calls.map((c) => Boolean(c.dryRun)), [true, true], 'no real pass');
+  assert.match(rl.text, /not done: builder: it changed while the question was open .*; nothing was changed/);
+  // stopped, and the new one did not start (or a unit restart failed): changed in part, never 'Nothing was changed'
+  for (const [res, said] of [[{ why: 'its Remote Control server stopped, and the new one did not start: spawn EACCES', stopped: true }, /changed: builder's old session was stopped and no new one runs/], [{ why: 'systemctl --user restart u.service failed: x', stopped: 'maybe' }, /changed: builder's old session may have been stopped/]]) {
+    const mm = setup();
+    const out = await mm.run(['y'], { live: live(mm), revive: fakeRevive({ result: res }).fn, reviveOps: () => ({}) });
+    assert.match(out.text, said);
+    assert.match(out.text, /Nothing was completed\. Not done, but changed in part \(see above\): session builder\./);
+    assert.doesNotMatch(out.text, /Nothing was changed\./);
+  }
+  for (const [o, want, partial] of [[{ locked: true }, /not done: builder: another start pass holds the start lock/, false], [{ result: { unit: 'u.service', failed: true, why: 'u.service was not active' } }, /not done: builder: restarted, then u\.service was not active/, true], [{ result: { why: 'it became busy just before the stop' } }, /not done: builder: it became busy just before the stop/, false]]) {
+    const mm = setup();
+    const out = await mm.run(['y'], { live: live(mm), revive: fakeRevive(o).fn, reviveOps: () => ({}) });
+    assert.match(out.text, want);
+    assert.doesNotMatch(out.text, /Changed: session/);
+    assert.match(out.text, partial ? /Nothing was completed\. Not done, but changed in part \(see above\): session builder\./ : /Nothing was changed\./);
+  }
 });
 
 test('migrate: apply backs up a file the re-prepare removes (a retired expert) and prints its undo line', async () => {
@@ -530,7 +624,9 @@ test('migrate: apply a re-prepare that throws is said not done, is not counted a
     assert.match(r.text, /undo: cp /);
     assert.doesNotMatch(r.text, /changed: builder re-prepared/);
     assert.doesNotMatch(r.text, /Changed: settings/);
-    assert.match(r.text, /Nothing was changed\./);
+    // files did change: the last line says so, never 'Nothing was changed'
+    assert.match(r.text, /Nothing was completed\. Not done, but changed in part \(see above\): settings builder\./);
+    assert.doesNotMatch(r.text, /Nothing was changed/);
     assert.ok(!fs.existsSync(lockFile(m)));
   } finally { PR.prepareRole = prev; }
 });

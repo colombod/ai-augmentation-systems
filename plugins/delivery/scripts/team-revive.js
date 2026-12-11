@@ -339,7 +339,8 @@ function restartStale(root, f, a, { env, bin, spawn, stop, relist, systemdRun = 
         }
         const why = String(err.message || err).trim().split('\n')[0].slice(0, 200);
         R.record(root, { type: 'restart-failed', at, instance: i.instance, unit: st.unit, from: st.version, to: st.installed, error: why, ...forced });
-        out[i.instance] = { why: `systemctl --user restart ${st.unit} failed: ${why}` };
+        // a restart that failed may have stopped the unit's session first: said so, never as nothing changed
+        out[i.instance] = { why: `systemctl --user restart ${st.unit} failed: ${why}`, stopped: 'maybe' };
         continue;
       }
       at = stamp();
@@ -370,7 +371,7 @@ function restartStale(root, f, a, { env, bin, spawn, stop, relist, systemdRun = 
     try { pid = spawn(cmd.bin, cmd.args, { cwd: i.roleDir, env: startEnv(env, i.instance), logPath }); } catch (err) {
       // its server is already stopped: the row says so, the caps count it, and the next pass starts the missing session
       R.record(root, { type: 'restart-failed', at, instance: i.instance, server: st.server, stopped: st.server, from: st.version, to: st.installed, error: err.message, ...forced });
-      out[i.instance] = { why: `its Remote Control server stopped, and the new one did not start: ${err.message}` };
+      out[i.instance] = { why: `its Remote Control server stopped, and the new one did not start: ${err.message}`, stopped: true };
       continue;
     }
     R.record(root, { type: 'restart', at, instance: i.instance, pid, args: st.args, ...(cmd.unit ? { unit: cmd.unit } : {}), session_id: st.remoteId, mode: st.mode, from: st.version, to: st.installed, stopped: st.server, log: path.relative(root, logPath), ...forced });
@@ -406,10 +407,13 @@ function tellTwice(root, team, a, { now, queue = (r, m) => require('./lib/inbox.
 // force: the running instances the owner's restart restarts onto the installed plugin even when they run
 // it already (lib/team-revive.js assess), through restartStale and its safeties; unset, only stale ones.
 // restartUnit(unit): how a role a user unit serves is restarted (the host manager's systemctl)
+// restartOnly: [instance] the owner confirmed one by one (start.js --migrate --apply): the pass restarts
+// those and nothing else: no missing role is started, no other stale session restarted, no roster or
+// Staffing note written, so a yes for one session changes only that session.
 // A start pass spawns every missing instance, then waits SETTLE_MS (settle) for any that exit at once: those
 // get a 'failed' row, are named Failed, and the next pass retries them (lib/team-revive.js assess). settle is
 // the real wait only with the real spawn; a test that injects spawn injects settle too, or gets none.
-function revivePass(root, team, { start = false, dryRun = false, env = process.env, spawn = spawnRemote, stop = stopServer, relist, settle, systemdRun, only = null, force = null, restartUnit = null, startUnit = null, unitSettle = null, touchLock = null, clock, ...deps } = {}) {
+function revivePass(root, team, { start = false, dryRun = false, env = process.env, spawn = spawnRemote, stop = stopServer, relist, settle, systemdRun, only = null, force = null, restartOnly = null, restartUnit = null, startUnit = null, unitSettle = null, touchLock = null, clock, ...deps } = {}) {
   // a restart's time: the clock itself. A caller that fixes the time runs from it, by what its clock has
   // moved since before the reads below, which can take seconds; with no clock its time has stopped
   const tick = clock || Date.now;
@@ -422,12 +426,12 @@ function revivePass(root, team, { start = false, dryRun = false, env = process.e
   const bin = env.DELIVERY_CLAUDE_BIN || 'claude';
   const started = {};
   const sdRun = systemdRun !== undefined ? systemdRun : systemdRunOf(env);
-  if (start && !dryRun) {
+  if (start && !dryRun && !restartOnly) {
     const RO = require('./lib/roster.js');
     for (const i of a.instances) if (i.remoteId && f.roster[i.instance] && f.roster[i.instance].remote_session_id !== i.remoteId) { try { RO.setRemoteSession(root, { instance: i.instance, remote_session_id: i.remoteId }); } catch (err) { /* the next pass records it */ } }
   }
   const again = relist || (() => (deps.live !== undefined ? deps.live : require('./watchdog.js').liveSessions(bin, env)));
-  if (start && !dryRun && a.go) {
+  if (start && !dryRun && a.go && !restartOnly) {
     for (const i of a.missing.filter((x) => !x.skip && !x.held && (!only || only.includes(x.instance)))) {
       const at = f.now;
       // a role the plugin's own unit serves is started through that unit, never in a scope beside it
@@ -492,10 +496,17 @@ function revivePass(root, team, { start = false, dryRun = false, env = process.e
     }
   }
   // a role found running twice is told to Staffing on a start pass, never on a check or a dry run
-  if (start && !dryRun) { try { tellTwice(root, team, a, { now: f.now }); } catch (err) { /* the next pass tells it */ } }
+  if (start && !dryRun && !restartOnly) { try { tellTwice(root, team, a, { now: f.now }); } catch (err) { /* the next pass tells it */ } }
   let restarted = {};
   if (start && !dryRun && a.restart && a.stale.length) {
-    restarted = restartStale(root, f, a, { env, bin, spawn, stop, relist: again, systemdRun: sdRun, restartUnit, unitSettle, touchLock, sdFetch: deps.sdFetch, stamp });
+    // restartOnly is the owner's yes for a session on an older plugin: read again here, under the start lock,
+    // one that already runs the installed plugin (another pass restarted it meanwhile) is not restarted, force or not
+    const PV = require('./lib/plugin-version.js');
+    const older = (st) => Boolean(st.version && st.installed && PV.compare(st.version, st.installed) === -1);
+    const current = restartOnly ? a.stale.filter((x) => restartOnly.includes(x.instance) && !older(x.stale)) : [];
+    const targets = restartOnly ? { ...a, stale: a.stale.filter((x) => restartOnly.includes(x.instance) && older(x.stale)) } : a;
+    restarted = restartStale(root, f, targets, { env, bin, spawn, stop, relist: again, systemdRun: sdRun, restartUnit, unitSettle, touchLock, sdFetch: deps.sdFetch, stamp });
+    for (const x of current) restarted[x.instance] = { why: `it already runs the installed plugin ${x.stale.installed || ''} (${x.stale.version || 'version not recorded'}); not restarted` };
   }
   return { a, started, restarted, lines: R.lines(a, { bin, started, restarted, dryRun: start && dryRun }) };
 }
