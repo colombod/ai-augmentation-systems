@@ -1,13 +1,13 @@
 // scripts/lib/migrate-apply.js — start.js --migrate --apply, first half. It runs the same report as --migrate
-// (lib/migrate.js), then offers two steps, each on its own, each only on a typed yes: (3) re-prepare each role
-// directory whose settings differ from what prepare-role.js writes now, and (6) restart the idle sessions that
-// run an older plugin through the existing idle-only restart (watchdog.js defaultRevive: it starts no missing
-// role). A session that is not idle is listed and left; one that never registered is named, with how and by
-// whom it is restarted. Launcher, shim, unit and timer rewrites (2, 4, 5) are only reported here: a later
-// release applies them. A row the report calls hand-written or unknown is never offered. The only source of an
-// answer is the owner's typed line (`ask`): no flag or variable answers for them, and a terminal is required.
-// The prompt is asynchronous (readline), so Ctrl-C, SIGTERM and SIGHUP are handled while it waits: the lock is
-// released and the run exits 130, 143 or 129; end of input ends the run with nothing further applied.
+// (lib/migrate.js), then offers one step, each role on its own and each only on a typed yes: (3) re-prepare a
+// role directory whose settings differ from what prepare-role.js writes now. A session on an older plugin is
+// named (one that never registered, with how and by whom it is restarted) but not restarted; the launcher, shim,
+// unit and timer rewrites (2, 4, 5) and the session restart (6) are only reported: a later release applies them.
+// A row the report calls hand-written or unknown is never offered. The only source of an answer is the owner's
+// typed line (`ask`): no flag or variable answers for them, and a terminal is required. The prompt is
+// asynchronous (readline), so Ctrl-C, SIGTERM and SIGHUP are handled while it waits: the lock is released and the
+// run exits 130, 143 or 129; a closed terminal exits 129 and end of input ends the run, both with nothing further
+// applied.
 const fs = require('fs');
 const path = require('path');
 const L = require('./launcher.js');
@@ -141,10 +141,13 @@ async function applyMigrate(roots, deps, io) {
             if (path.basename(roleDir) !== instance) { refused(`${instance}: its recorded directory ${q(roleDir)} is not named for it, so it is left alone`); continue; }
             const launcher = L.launcherPath(root);
             const files = [path.join(roleDir, '.claude', 'settings.local.json'), path.join(roleDir, 'CLAUDE.local.md'), path.join(roleDir, '.delivery-role.json'), launcher];
-            const link = [roleDir, path.join(roleDir, '.claude'), ...files].find((f) => PROOF.linkProblem(f));
-            if (link) { refused(`${instance}: ${q(link)} is a symlink, so it is left alone`); continue; }
             // the role's project clone: a re-prepare resets its origin to the project's own remote, and makes the clone when it is missing
             const clone = path.join(roleDir, 'project');
+            const link = [roleDir, path.join(roleDir, '.claude'), clone, ...files].find((f) => PROOF.linkProblem(f));
+            if (link) { refused(`${instance}: ${q(link)} is a symlink, so it is left alone and nothing is written for it`); continue; }
+            let outside = false;
+            try { const rr = fs.realpathSync(roleDir); const rc = fs.existsSync(clone) ? fs.realpathSync(clone) : null; outside = rc !== null && rc !== path.join(rr, 'project'); } catch (err) { outside = true; }
+            if (outside) { refused(`${instance}: its project clone ${q(clone)} resolves outside the role directory, so it is left alone and nothing is written for it`); continue; }
             const hasClone = fs.existsSync(path.join(clone, '.git'));
             const projectRemote = gitOut(root, 'remote', 'get-url', 'origin');
             const origin = hasClone ? gitOut(clone, 'remote', 'get-url', 'origin') : null;
@@ -210,9 +213,8 @@ async function applyMigrate(roots, deps, io) {
 
 // The terminal side: readline for the typed lines, and the signals. `ask` is the one source of an answer.
 // opts: stdin, stdout, exit (process.exit, in a test a recorder), signals (the process, in a test an emitter).
-async function runApply(roots, deps, { stdin = process.stdin, stdout = process.stdout, exit = (c) => process.exit(c), proc = process, now } = {}) {
-  const readline = require('readline');
-  const rl = readline.createInterface({ input: stdin, output: stdout });
+async function runApply(roots, deps, { stdin = process.stdin, stdout = process.stdout, exit = (c) => process.exit(c), proc = process, now, createInterface = require('readline').createInterface } = {}) {
+  const rl = createInterface({ input: stdin, output: stdout });
   let closed = false;
   let waiting = null;
   rl.on('close', () => { closed = true; if (waiting) { const w = waiting; waiting = null; w(null); } });
@@ -226,7 +228,10 @@ async function runApply(roots, deps, { stdin = process.stdin, stdout = process.s
     exit(code);
   };
   const quietSay = (l) => { try { stdout.write(`${l}\n`); } catch (err) { /* the terminal is gone */ } };
+  let leaving = false;
   const gone = (why) => () => {
+    if (leaving) return;
+    leaving = true;
     for (const l of locks) { try { l.release(); } catch (err) { /* gone */ } }
     locks.clear();
     quietSay(`\n${why}; nothing further was applied.`);
@@ -238,7 +243,7 @@ async function runApply(roots, deps, { stdin = process.stdin, stdout = process.s
   // a closed terminal: reading or the raw-mode switch fails with EIO; the lock goes and the run ends without a stack trace
   const closedTerminal = gone('The terminal closed');
   for (const x of [rl, stdin, stdout]) x.on('error', closedTerminal);
-  const onUncaught = (err) => { if (err && (err.code === 'EIO' || /setRawMode/.test(String(err.message)))) closedTerminal(); else { for (const l of locks) { try { l.release(); } catch (e) { /* gone */ } } throw err; } };
+  const onUncaught = (err) => { if (err && err.code === 'EIO' && (err.syscall === 'read' || err.syscall === 'setRawMode')) closedTerminal(); else { for (const l of locks) { try { l.release(); } catch (e) { /* gone */ } } throw err; } };
   proc.on('uncaughtException', onUncaught);
   const onExit = () => { for (const l of locks) { try { l.release(); } catch (err) { /* gone */ } } };
   proc.on('exit', onExit);

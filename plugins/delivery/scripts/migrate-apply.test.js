@@ -460,7 +460,102 @@ print(json.dumps({'rc': rc, 'err': err, 'prompt': b'Re-prepare' in buf, 'lock_he
   const r = JSON.parse(out.trim().split('\n').pop());
   assert.ok(r.prompt && r.lock_held, 'it was waiting at the prompt holding the lock');
   assert.notEqual(r.rc, 'hung');
-  assert.notEqual(r.rc, 0);
+  assert.equal(r.rc, 129);
   assert.doesNotMatch(r.err, /\n\s+at |setRawMode|Error:/, `no stack trace: ${r.err}`);
   assert.ok(!fs.existsSync(lockFile(m)), 'the lock is released');
+});
+
+// ---- the terminal handlers, driven directly: fake streams, a fake process, a recorded exit ----
+const { PassThrough } = require('stream');
+const { EventEmitter } = require('events');
+function waiting(m) {
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  const proc = new EventEmitter();
+  const exits = [];
+  let rl = null;
+  const createInterface = (o) => { rl = require('readline').createInterface(o); return rl; };
+  const done = AP.runApply([m.root], m.deps(), { stdin, stdout, proc, exit: (c) => exits.push(c), createInterface });
+  const ready = new Promise((res) => { let out = ''; stdout.on('data', (d) => { out += d; if (/Re-prepare builder\? \[y\/N\]/.test(out)) res(); }); });
+  return { stdin, stdout, proc, exits, rl: () => rl, done, ready };
+}
+const eio = (syscall) => Object.assign(new Error(`${syscall} EIO`), { code: 'EIO', syscall });
+for (const [name, fire] of [['readline', (w) => w.rl().emit('error', eio('read'))], ['stdin', (w) => w.stdin.emit('error', eio('read'))], ['stdout', (w) => w.stdout.emit('error', eio('write'))], ['a setRawMode failure of the process', (w) => w.proc.emit('uncaughtException', eio('setRawMode'))], ['a read EIO of the process', (w) => w.proc.emit('uncaughtException', eio('read'))]]) {
+  test(`migrate: apply an error from ${name} at the prompt exits 129 with the lock released and nothing changed`, async () => {
+    const m = machine({ ids: ['builder'] });
+    const t = hashTree(m.base);
+    const w = waiting(m);
+    await w.ready;
+    assert.ok(fs.existsSync(lockFile(m)));
+    fire(w);
+    assert.deepEqual(w.exits, [129]);
+    assert.ok(!fs.existsSync(lockFile(m)), 'the lock is released');
+    w.stdin.end();
+    await w.done;
+    assert.deepEqual(hashTree(m.base), t);
+  });
+}
+test('migrate: apply a signal or an error that is not a closed terminal is not swallowed, and the lock is still released', async () => {
+  for (const err of [new TypeError('x is not a function'), Object.assign(new Error('disk'), { code: 'EIO', syscall: 'write' }), Object.assign(new Error('disk'), { code: 'EIO', syscall: 'open' }), Object.assign(new Error('nope'), { code: 'EACCES', syscall: 'read' })]) {
+    const m = machine({ ids: ['builder'] });
+    const w = waiting(m);
+    await w.ready;
+    assert.throws(() => w.proc.emit('uncaughtException', err), (e) => e === err);
+    assert.deepEqual(w.exits, [], 'it is not taken for a closed terminal');
+    assert.ok(!fs.existsSync(lockFile(m)), 'the lock is released on the rethrow path');
+    w.stdin.end();
+    await w.done;
+  }
+});
+test('migrate: apply the process exit hook releases the lock when the run is ended without a handler running', async () => {
+  const m = machine({ ids: ['builder'] });
+  const w = waiting(m);
+  await w.ready;
+  assert.ok(fs.existsSync(lockFile(m)));
+  w.proc.emit('exit', 1);
+  assert.ok(!fs.existsSync(lockFile(m)));
+  w.stdin.end();
+  await w.done;
+});
+test('migrate: apply a re-prepare that throws is said not done, is not counted as applied and releases the lock', async () => {
+  const m = machine({ ids: ['builder'] });
+  const PR = require('./prepare-role.js');
+  const prev = PR.prepareRole;
+  PR.prepareRole = () => { fs.writeFileSync(m.settings('builder'), '{"half":true}'); throw new Error('prepare broke halfway'); };
+  try {
+    const r = await m.run(['y']);
+    assert.match(r.text, /not done: builder: prepare broke halfway/);
+    assert.match(r.text, /it had already changed:/);
+    assert.match(r.text, /undo: cp /);
+    assert.doesNotMatch(r.text, /changed: builder re-prepared/);
+    assert.doesNotMatch(r.text, /Changed: settings/);
+    assert.match(r.text, /Nothing was changed\./);
+    assert.ok(!fs.existsSync(lockFile(m)));
+  } finally { PR.prepareRole = prev; }
+});
+test('migrate: apply a project clone that is a symlink, or resolves outside the role directory, is refused and its repository is not written', async () => {
+  const m = machine({ ids: ['builder'] });
+  git(m.root, 'init', '-q');
+  git(m.root, 'remote', 'add', 'origin', 'https://example.invalid/alpha.git');
+  const real = path.join(m.base, 'someone-elses-repo');
+  fs.mkdirSync(real);
+  git(real, 'init', '-q');
+  git(real, 'remote', 'add', 'origin', m.root);
+  fs.rmSync(path.join(m.dir('builder'), 'project'), { recursive: true, force: true });
+  fs.symlinkSync(real, path.join(m.dir('builder'), 'project'));
+  const t = hashTree(real);
+  const b = bytes(m.settings('builder'));
+  const r = await m.run(() => 'y');
+  assert.match(r.text, /builder: .*builder\/project is a symlink, so it is left alone and nothing is written for it/);
+  assert.equal(r.asked.length, 0);
+  assert.equal(git(real, 'remote', 'get-url', 'origin'), m.root);
+  assert.deepEqual(hashTree(real), t);
+  assert.deepEqual(bytes(m.settings('builder')), b);
+  // a clone directory that is real but whose parent path resolves elsewhere: the role directory itself is a link
+  const m2 = machine({ ids: ['builder'] });
+  const outside = path.join(m2.base, 'outside');
+  fs.mkdirSync(path.join(outside, '.git'), { recursive: true });
+  fs.rmSync(path.join(m2.dir('builder'), 'project'), { recursive: true, force: true });
+  fs.symlinkSync(outside, path.join(m2.dir('builder'), 'project'));
+  assert.match((await m2.run(() => 'y')).text, /is a symlink, so it is left alone/);
 });
