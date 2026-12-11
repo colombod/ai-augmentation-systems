@@ -549,6 +549,38 @@ function staleTeam({ version = '0.43.55', status = 'idle', rosterSession = 'sess
   ];
   return { p, live };
 }
+// a restart does not rewrite the roster's plugin_version (only team-join.js register does), so a session
+// restarted on the installed plugin kept reading as older and was restarted again each pass
+test('a session whose process started after the installed version was installed for it is not stale, whatever its roster records', () => {
+  const { p, live } = staleTeam();
+  const r = restartRun(p, ['start'], { live, installed: '0.43.74' });
+  assert.equal(r.stops.length, 1, 'without the evidence it is restarted');
+  const q = staleTeam();
+  const again = TR.main(['check'], { cwd: q.p.root, env: { DELIVERY_HOST: 'pc' }, now: T0, bd: store(BUSY), live: q.live, prs: [], alive: () => false, configDir: q.p.config, installed: '0.43.74', server: RC_OF_CHIEF, loaded: (dir, pid) => dir === COS_DIR(q.p) && pid === 5100, who: { root: q.p.root, team: q.p.team, roleId: null } });
+  assert.doesNotMatch(again.out, /Stale: chief-of-staff/, again.out);
+  assert.match(again.out, /All 2 role sessions of ex on pc are running/, again.out);
+});
+
+test('loadedInstalled: true only when the process began after the install of the installed version that serves its directory', () => {
+  const cfg = fs.mkdtempSync(path.join(os.tmpdir(), 'li-'));
+  fs.mkdirSync(path.join(cfg, 'plugins'));
+  const write = (...rows) => fs.writeFileSync(path.join(cfg, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'delivery@ai-augmentation-systems': rows } }));
+  const past = '2000-01-01T00:00:00.000Z';
+  const future = '2999-01-01T00:00:00.000Z';
+  const dir = '/some/role';
+  write({ scope: 'user', version: '1.2.3', lastUpdated: past });
+  assert.equal(TR.loadedInstalled(cfg, '1.2.3', dir, process.pid), true, 'started after the install');
+  assert.equal(TR.loadedInstalled(cfg, '1.2.4', dir, process.pid), false, 'a different version is installed');
+  write({ scope: 'user', version: '1.2.3', lastUpdated: future });
+  assert.equal(TR.loadedInstalled(cfg, '1.2.3', dir, process.pid), false, 'installed after the process began');
+  write({ scope: 'user', version: '1.2.3', lastUpdated: past }, { scope: 'local', projectPath: dir, version: '1.2.2', lastUpdated: past });
+  assert.equal(TR.loadedInstalled(cfg, '1.2.3', dir, process.pid), false, 'its own local install is older');
+  assert.equal(TR.loadedInstalled(cfg, '1.2.3', '/other', process.pid), true, 'another directory uses the user install');
+  assert.equal(TR.loadedInstalled(cfg, '1.2.3', dir, 0), false, 'no process');
+  assert.equal(TR.loadedInstalled(path.join(cfg, 'none'), '1.2.3', dir, process.pid), false, 'no record');
+  fs.rmSync(cfg, { recursive: true, force: true });
+});
+
 const RC_OF_CHIEF = (pid) => (pid === 5100 ? { pid: 5000, self: false } : null);
 function restartRun(p, argv, { live, server = RC_OF_CHIEF, stop = () => true, relist, pause, installed = '0.43.74', spawnThrows, dir = fakeDirectory() } = {}) {
   const spawn = spawner();

@@ -143,8 +143,24 @@ function openPrs(team, env) {
   return Array.isArray(j) ? j : { unreadable: 'gh pr list gave no list' };
 }
 
+// Whether a running session loaded the installed version: its process started after the install that its
+// role directory resolves to (a local install for the directory, else the user one) recorded that version.
+// The roster's plugin_version is written only when the session runs team-join.js register, so a session
+// restarted or resumed on the installed plugin without joining again still records the older one; the
+// process start is what a restart actually changes. Unknown (no record, no process time) is false.
+function loadedInstalled(config, installed, dir, pid) {
+  if (!installed || !pid) return false;
+  try {
+    const list = (JSON.parse(fs.readFileSync(path.join(config, 'plugins', 'installed_plugins.json'), 'utf8')).plugins || {})['delivery@ai-augmentation-systems'] || [];
+    const own = list.find((r) => r.scope === 'local' && dir && r.projectPath === dir) || list.find((r) => r.scope === 'user');
+    const out = require('child_process').execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' }, timeout: 5000 });
+    const began = Date.parse(out.trim());
+    return Boolean(own && own.version === installed && Number.isFinite(began) && began > Date.parse(own.lastUpdated));
+  } catch (err) { return false; }
+}
+
 // The facts the rules read, each from its own source; deps replace any of them in a test.
-function gather(root, team, { env = process.env, now, bd, live, prs, alive, hostname, home, configDir, pause, installed, server, unitOf } = {}) {
+function gather(root, team, { env = process.env, now, bd, live, prs, alive, hostname, home, configDir, pause, installed, server, unitOf, loaded } = {}) {
   const config = configDir || R.configDirOf(env, home);
   const bin = env.DELIVERY_CLAUDE_BIN || 'claude';
   const store = bd || require('./lib/bd.js').makeBd({ cwd: root, env, timeoutMs: 15000 });
@@ -175,6 +191,7 @@ function gather(root, team, { env = process.env, now, bd, live, prs, alive, host
     // the installed plugin: the host job runs it (watchdog.js self-update installs before a pass wakes anyone)
     installed: installed !== undefined ? installed : require('./lib/plugin-version.js').runningVersion(),
     serverOf: server || serverOf,
+    loadedInstalled: loaded || ((dir, pid) => loadedInstalled(config, installed !== undefined ? installed : require('./lib/plugin-version.js').runningVersion(), dir, pid)),
     // the user unit that serves a role directory (lib/team-revive.js remoteControlUnitFor), under home
     // and whether it is the plugin's own (lib/team-revive.js unitServing)
     unitOf: unitOf || ((dir) => R.unitServing(dir, { home })),
@@ -556,7 +573,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, ...deps } = {}) {
   return { code: 0, out: r.lines.join('\n') };
 }
 
-module.exports = { spawnRemote, startOwnUnit, unitOps, unitSettleOf, tellTwice, main, revive, gather, startEnv, refusal, callerRefusal, serverAlive, serverOf, stopServer, systemdRunOf, settleStarts, exited, systemdRunRefused };
+module.exports = { loadedInstalled, spawnRemote, startOwnUnit, unitOps, unitSettleOf, tellTwice, main, revive, gather, startEnv, refusal, callerRefusal, serverAlive, serverOf, stopServer, systemdRunOf, settleStarts, exited, systemdRunRefused };
 
 if (require.main === module) {
   let r;

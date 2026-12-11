@@ -333,8 +333,9 @@ function modeOf(team) {
 // or started, and with both on one directory neither is restarted.
 // anyPass: the plugin's own unit may be restarted by any start pass, not only the owner's (the host
 // manager on an older plugin: its unit is the one way it moves onto the installed one).
-function staleOf(f, { e, open, starts, last, t, team, name, same, forced = false, unit = null, served = null, role = null, anyPass = false }) {
-  const older = Boolean(f.installed && e.session_id && e.session_id === open.sessionId && PV.compare(e.plugin_version, f.installed) === -1);
+function staleOf(f, { e, open, starts, last, t, team, name, same, forced = false, unit = null, served = null, role = null, anyPass = false, roleDir = null }) {
+  // the roster's version is what the session registered; a process started after the install loaded the installed hooks
+  const older = Boolean(f.installed && e.session_id && e.session_id === open.sessionId && PV.compare(e.plugin_version, f.installed) === -1 && !(f.loadedInstalled && f.loadedInstalled(roleDir, open.pid)));
   if (!older && !forced) return null;
   const version = e.session_id && e.session_id === open.sessionId ? e.plugin_version || null : null;
   const hand = served && typeof served === 'object' ? served.hand || [] : unit ? [unit] : [];
