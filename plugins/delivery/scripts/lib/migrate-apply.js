@@ -23,12 +23,13 @@ const q = (s) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(String(s)) ? String(s) : `'${S
 const readOrNull = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch (err) { return null; } };
 class Ended extends Error {}
 const gitEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/.test(k)));
-const gitOut = (dir, ...args) => { try { return require('child_process').execFileSync('git', ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-C', dir, ...args], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 20000, env: gitEnv() }).toString().trim(); } catch (err) { return null; } };
+const gitOut = (dir, ...args) => { try { return require('child_process').execFileSync('git', ['-C', dir, ...args], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 20000, env: gitEnv() }).toString().trim(); } catch (err) { return null; } };
 // A role's project clone is the role's own only when <clone>/.git is a real directory that git itself resolves to
 // that same place: a symlink, a gitfile (also a submodule's or a worktree's), a commondir or a config link points at
 // a repository elsewhere, whose origin a re-prepare would then rewrite. -> null (no clone, or its own), or the words
 // that say why it is left alone.
 function cloneProblem(clone) {
+  if (PROOF.linkProblem(clone)) return `${clone} is a symlink pointing elsewhere: left alone, nothing is written for it`;
   const g = path.join(clone, '.git');
   let st;
   try { st = fs.lstatSync(g); } catch (err) { return null; }
@@ -193,6 +194,9 @@ async function applyMigrate(roots, deps, io) {
             if (always.length) say(`    backups made before any write: ${Object.values(kept).map(q).join(', ')}`);
             let failure = null;
             try { prepareRole({ projectRoot: root, instance, teamDir: path.dirname(roleDir), pluginRoot, env, guard: (dir) => { const why = PROOF.linkProblem(dir) ? `${dir} is a symlink` : cloneProblem(dir); if (why) throw new Error(`${why}: it changed after the question; left alone`); } }); } catch (err) { failure = err; }
+            // the clone is read once more: one that changed during the step is not this run's to describe or undo
+            const postClone = failure ? null : cloneProblem(clone);
+            if (postClone) failure = new Error(`it changed during the step (${postClone}); not done`);
             const after = snapshot(roleDir, root);
             const undo = [];
             const created = [];

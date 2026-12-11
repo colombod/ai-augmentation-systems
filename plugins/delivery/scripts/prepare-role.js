@@ -12,8 +12,10 @@ const { loadRoleBrief, composeBrief } = require('./lib/compose-brief.js');
 const { installExperts } = require('./lib/experts.js');
 
 // git runs without the variables that redirect it to another repository or configuration: a GIT_DIR in the
-// environment of whoever runs a re-preparation would otherwise make these calls act on that repository
-const REDIRECTS = /^GIT_(DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|NAMESPACE|CONFIG\w*|SHALLOW_FILE|REPLACE_REF_BASE|NO_REPLACE_OBJECTS|PREFIX|CEILING_DIRECTORIES|DISCOVERY_ACROSS_FILESYSTEM)$/;
+// environment of whoever runs a re-preparation would otherwise make these calls act on that repository, and
+// GIT_EXEC_PATH and GIT_TEMPLATE_DIR would run another git's programs or hooks. GIT_SSH_COMMAND, GIT_SSH and
+// GIT_ASKPASS stay: they are the owner's own transport settings.
+const REDIRECTS = /^GIT_(DIR|WORK_TREE|COMMON_DIR|EXEC_PATH|TEMPLATE_DIR|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|NAMESPACE|CONFIG\w*|SHALLOW_FILE|REPLACE_REF_BASE|NO_REPLACE_OBJECTS|PREFIX|CEILING_DIRECTORIES|DISCOVERY_ACROSS_FILESYSTEM)$/;
 const gitEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !REDIRECTS.test(k)));
 function git(cwd, ...args) {
   return execFileSync('git', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], env: gitEnv() }).toString().trim();

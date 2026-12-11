@@ -680,24 +680,53 @@ test('migrate: apply with GIT_DIR, GIT_WORK_TREE, GIT_COMMON_DIR or GIT_CONFIG_*
   assert.deepEqual(clean, { b1: 'https://example.invalid/alpha.git', b2: 'https://example.invalid/alpha.git', undo: true, created: true, changed: 2 });
   assert.deepEqual(await run(true), clean);
 });
-test('migrate: apply a clone that turns foreign during the re-prepare gets no origin undo line and is not reported as created', async () => {
+test('migrate: apply a clone directory swapped for a link to a foreign clone during the re-prepare is not done, with no undo line naming it', async () => {
   const PR = require('./prepare-role.js');
   const prev = PR.prepareRole;
   for (const missing of [false, true]) {
     const m = machine({ ids: ['builder'] });
     withRemote(m);
     const foreign = foreignRepo(m, 'https://example.invalid/other.git');
+    const cfg = bytes(path.join(foreign, '.git', 'config'));
     const clone = path.join(m.dir('builder'), 'project');
     if (missing) fs.rmSync(clone, { recursive: true, force: true }); else git(clone, 'remote', 'add', 'origin', m.root);
-    PR.prepareRole = (o) => { const out = prev(o); fs.rmSync(path.join(clone, '.git'), { recursive: true, force: true }); fs.symlinkSync(path.join(foreign, '.git'), path.join(clone, '.git')); return out; };
+    PR.prepareRole = (o) => { const out = prev(o); fs.rmSync(clone, { recursive: true, force: true }); fs.symlinkSync(foreign, clone); return out; };
     try {
       const r = await m.run(['y']);
-      assert.doesNotMatch(r.text, /set-url origin/, `missing=${missing}`);
-      assert.doesNotMatch(r.text, /created: .*project/, `missing=${missing}`);
+      assert.match(r.text, /not done: builder: it changed during the step/, `missing=${missing}`);
+      assert.doesNotMatch(r.text, /set-url origin|created: .*project|changed: builder re-prepared/, `missing=${missing}`);
+      assert.deepEqual(bytes(path.join(foreign, '.git', 'config')), cfg);
+      assert.match(r.text, /undo: cp /, 'the files it did change still have their undo lines');
     } finally { PR.prepareRole = prev; }
   }
+  // a clone whose .git alone was swapped during the step
+  const m2 = machine({ ids: ['builder'] });
+  withRemote(m2);
+  const f2 = foreignRepo(m2, 'https://example.invalid/other.git');
+  const c2 = path.join(m2.dir('builder'), 'project');
+  git(c2, 'remote', 'add', 'origin', m2.root);
+  PR.prepareRole = (o) => { const out = prev(o); fs.rmSync(path.join(c2, '.git'), { recursive: true, force: true }); fs.symlinkSync(path.join(f2, '.git'), path.join(c2, '.git')); return out; };
+  try { assert.doesNotMatch((await m2.run(['y'])).text, /set-url origin/); } finally { PR.prepareRole = prev; }
 });
-
+test('migrate: apply git is run without GIT_EXEC_PATH, GIT_TEMPLATE_DIR and the redirecting variables, and keeps the transport settings', async () => {
+  const m = machine({ ids: ['builder'] });
+  withRemote(m);
+  fs.rmSync(path.join(m.dir('builder'), 'project'), { recursive: true, force: true });
+  const bin = path.join(m.base, 'bin');
+  fs.mkdirSync(bin);
+  const log = path.join(m.base, 'env.log');
+  const realGit = execSync('command -v git', { shell: '/bin/sh' }).toString().trim();
+  fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\necho "$1|$GIT_EXEC_PATH|$GIT_TEMPLATE_DIR|$GIT_DIR|$GIT_CONFIG_COUNT|$GIT_SSH_COMMAND" >> ${log}\nexec ${realGit} "$@"\n`, { mode: 0o755 });
+  const saved = { PATH: process.env.PATH };
+  Object.assign(process.env, { PATH: `${bin}:${process.env.PATH}`, GIT_EXEC_PATH: path.join(m.base, 'no-exec'), GIT_TEMPLATE_DIR: path.join(m.base, 'no-tpl'), GIT_DIR: path.join(m.base, 'no-dir'), GIT_CONFIG_COUNT: '0', GIT_SSH_COMMAND: 'my-ssh' });
+  try { await m.run(['y']); } finally { for (const k of ['GIT_EXEC_PATH', 'GIT_TEMPLATE_DIR', 'GIT_DIR', 'GIT_CONFIG_COUNT', 'GIT_SSH_COMMAND']) delete process.env[k]; process.env.PATH = saved.PATH; }
+  const lines = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean);
+  assert.ok(lines.some((l) => /^(-C|clone|--git-dir|remote)/.test(l)), 'git was called through the shim');
+  const prepare = lines.filter((l) => /^(clone|--git-dir|remote)/.test(l));
+  assert.ok(prepare.length >= 1);
+  for (const l of prepare) assert.equal(l.split('|').slice(1, 5).join('|'), '|||', `a redirect reached git: ${l}`);
+  assert.ok(prepare.every((l) => l.endsWith('|my-ssh')), 'the owner\'s transport setting is kept');
+});
 test('migrate: apply a missing clone replaced by a link to a foreign directory after the checks is not cloned into it', async () => {
   const m = machine({ ids: ['builder'] });
   withRemote(m);
