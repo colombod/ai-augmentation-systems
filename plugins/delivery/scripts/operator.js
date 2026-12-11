@@ -352,6 +352,12 @@ function out(ctx, jsonObj, lines) {
 
 function quoted(s) { return `"${s}"`; }
 
+// the product a question belongs to, so the owner can tell which team asks (team.json "project")
+function productName(projectRoot) {
+  try { const t = loadManifest(projectRoot).team; if (t && typeof t.project === 'string' && t.project.trim()) return t.project.trim(); } catch (e) { /* no manifest */ }
+  return path.basename(projectRoot);
+}
+
 function afterWrite(ctx, rec, extra = {}, lines = []) {
   // LEDGER.md is derived: regenerate it only on current state (a refresh in this command worked) and clean chains
   const ledgerNotes = [];
@@ -369,7 +375,7 @@ function afterWrite(ctx, rec, extra = {}, lines = []) {
   if (r && r.diverged && r.diverged.length) warnings.push(`diverged: ${r.diverged.join(', ')} differ from the remote copy; another writer appended to a file only one writer should (a forked instance), or the remote copy was rewritten (operator.js problems)`);
   const human = [rec.id, ...lines, ...warnings.map((w) => `warning: ${w}`),
     published ? 'published' : `unpublished (${pub.reason || 'not pushed'})`];
-  out(ctx, { ok: true, id: rec.id, record: rec, published, unpublished_reason: published ? undefined : (pub.reason || 'not pushed'), warnings }, human);
+  out(ctx, { ok: true, id: rec.id, record: rec, ...(extra.product ? { product: extra.product } : {}), published, unpublished_reason: published ? undefined : (pub.reason || 'not pushed'), warnings }, human);
   return 0;
 }
 
@@ -547,7 +553,7 @@ const handlers = {
     const rec = R.recordQuestion({ projectRoot: ctx.projectRoot, text: flags.text, asker: { instance: flags.asker, role, bead: flags.bead || null },
       scope, options: flags.options ? flags.options.split('|').map((s) => s.trim()).filter(Boolean) : [],
       recommendation: flags.recommendation || null, by: ctx.by, noLedger: true });
-    return afterWrite(ctx, rec);
+    return afterWrite(ctx, rec, { product: productName(ctx.projectRoot) }, [`put it to the owner as: ${productName(ctx.projectRoot)}: ${rec.text}`]);
   },
 
   withdraw(ctx, flags) {
@@ -639,7 +645,8 @@ const handlers = {
     }
     if (p.open_questions.length) {
       lines.push(`Open questions (${p.open_questions.length}):`);
-      for (const q of p.open_questions) lines.push(`  ${q.id}  ${q.text}${q.asker && q.asker.bead ? ` (bead ${q.asker.bead})` : ''}${q.recommendation ? ` [recommended: ${q.recommendation}]` : ''}`);
+      const product = productName(ctx.projectRoot);
+      for (const q of p.open_questions) lines.push(`  ${q.id}  ${product}: ${q.text}${q.asker && q.asker.bead ? ` (bead ${q.asker.bead})` : ''}${q.recommendation ? ` [recommended: ${q.recommendation}]` : ''}`);
     }
     if (p.unratified_answers.length) {
       lines.push(`Inferred answers awaiting ratification (${p.unratified_answers.length}):`);

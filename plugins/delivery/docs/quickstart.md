@@ -379,6 +379,7 @@ You were not asked anything.
 nothing found
 [chief-of-staff]$ operator.js ask --text 'Should the CSV export include cancelled orders?' --asker builder --bead acme-12 --options 'A: leave them out|B: include them, flagged' --recommendation 'B'
 q-chief-of-staff-000003
+put it to the owner as: acme: Should the CSV export include cancelled orders?
 [chief-of-staff]$ operator.js ledger --status open
 ...
 | Question id | Question | Asker | Bead | Asked | Status | Answer | Record | Operator's words | Confidence |
