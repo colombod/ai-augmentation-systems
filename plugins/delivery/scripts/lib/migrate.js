@@ -60,7 +60,9 @@ function unitRows(item, files, unit, sd, fix, why, ctx = {}) {
   const c = compareFiles(files);
   const now = unit && sd ? unitNow(sd, unit) : null;
   const st = now && !now.unknown && now.loaded ? ` (${now.enabled}, ${now.active})` : '';
-  if (c.state === 'not installed') return row(item, 'not installed', `${unit || 'it'} is not installed; installing it is your choice for this product${why ? ` (${why})` : ''}`, fix);
+  // what --migrate --apply runs for this row: the fix command, the files it writes (kept first) and the unit's state
+  const act = ctx.act ? { ...ctx.act, files: files.map((f) => f.file), unit: unit || null, enabled: now && !now.unknown && now.loaded ? now.enabled : null, active: now && !now.unknown && now.loaded ? now.active : null } : null;
+  if (c.state === 'not installed') return row(item, 'not installed', `${unit || 'it'} is not installed; installing it is your choice for this product${why ? ` (${why})` : ''}`, fix, act);
   if (c.state === 'unknown') return row(item, 'unknown', c.detail);
   if (c.state === 'out of date' || c.state === 'current') {
     // a file at the plugin's own name is the plugin's only when it is whole: a symlink, a drop-in, or text outside
@@ -73,7 +75,7 @@ function unitRows(item, files, unit, sd, fix, why, ctx = {}) {
     if (foreign.length) return row(item, 'hand-written', `${foreign.map((x) => path.basename(x.f.file)).join(', ')} is not the plugin's own (${foreign[0].why}): it is left alone`);
   }
   if (now && now.unknown) return row(item, 'unknown', `${c.state === 'out of date' ? `${c.detail}; ` : ''}systemctl could not be read (${now.unknown})`, c.state === 'out of date' ? fix : undefined);
-  if (c.state === 'out of date') return row(item, 'out of date', `${c.detail}${st}`, fix);
+  if (c.state === 'out of date') return row(item, 'out of date', `${c.detail}${st}`, fix, act);
   return row(item, 'current', `${unit || 'unit'} matches this version${st}`);
 }
 
@@ -122,7 +124,7 @@ function settingsDiff(roleDir, wanted, { pluginRoot, userEnabled }) {
 // a recorded plugin path, as the owner reads it: one outside the plugin cache is said so (a checkout is a path an
 // owner chose; the text is the plugin's, but a person should see where it points)
 const recordedPath = (p) => (typeof p !== 'string' ? 'none' : /\/plugins\/cache\//.test(p) ? p : `${p}, which points outside the plugin cache`);
-function shimRow(file, body, fix, root) {
+function shimRow(file, body, fix, root, act) {
   let disk;
   try { disk = fs.readFileSync(file, 'utf8'); } catch (err) {
     return err.code === 'ENOENT' ? null : row('watchdog job shim', 'unknown', `${file} cannot be read (${first(err)})`);
@@ -141,7 +143,7 @@ function shimRow(file, body, fix, root) {
   if (was && now && disk.replace(at, '') === body.replace(at, '')) {
     return row('watchdog job shim', 'current', `it differs only in the plugin path it recorded when written (${recordedPath(JSON.parse(was[1]))}); the job finds the installed plugin at each run`);
   }
-  return row('watchdog job shim', 'out of date', 'its text differs from what this version writes beyond the recorded plugin path', fix);
+  return row('watchdog job shim', 'out of date', 'its text differs from what this version writes beyond the recorded plugin path', fix, act ? { ...act, files: [file], unit: null, enabled: null, active: null } : null);
 }
 
 // One product. deps: env, home, sd (exec for systemctl: (cmd, args) -> text, throws), hasSystemctl, live
@@ -178,7 +180,7 @@ function productRows(root, deps) {
       let rec = null;
       try { rec = at ? JSON.parse(at[1]) : null; } catch (err) { rec = null; }
       rows.push(row('launcher', 'current', `it differs only in the plugin path it recorded when written (${recordedPath(rec)}); it finds the installed plugin at each run`));
-    } else if (lb.value !== cur) rows.push(row('launcher', 'out of date', `${lf} differs from the text this version writes; a re-prepare of any role (prepare-role.js) or an install of a unit (host-manager.js) rewrites it`));
+    } else if (lb.value !== cur) rows.push(row('launcher', 'out of date', `${lf} differs from the text this version writes; a re-prepare of any role (prepare-role.js) or an install of a unit (host-manager.js) rewrites it`, null, { kind: 'launcher', files: [lf] }));
   }
   let roster = {};
   const rr = attempt(() => { try { return JSON.parse(fs.readFileSync(path.join(root, '.delivery', 'team', 'roster.json'), 'utf8')).instances || {}; } catch (err) { if (err.code === 'ENOENT') return {}; throw err; } });
@@ -244,7 +246,7 @@ function productRows(root, deps) {
         const u = attempt(() => require('../host-manager.js').roleUnitFiles(root, team, cos.instance, { env, home, host: here, roleDir }));
         if (u.unknown) rows.push(row(`role unit ${cos.instance}`, 'unknown', `the unit text cannot be worked out (${u.unknown})`));
         else if (!(hand.length && compareFiles([{ file: u.value.file, body: u.value.body }]).state === 'not installed')) {
-          rows.push(unitRows(`role unit ${cos.instance}`, [{ file: u.value.file, body: u.value.body }], u.value.unit, sd, cmd('host-manager.js', `install-role --project ${root}`), 'the Chief of Staff session is kept up by the start pass without it', proofCtx));
+          rows.push(unitRows(`role unit ${cos.instance}`, [{ file: u.value.file, body: u.value.body }], u.value.unit, sd, cmd('host-manager.js', `install-role --project ${root}`), 'the Chief of Staff session is kept up by the start pass without it', { ...proofCtx, act: { kind: 'command', script: 'host-manager.js', args: ['install-role', '--project', root] } }));
         }
       }
       // the watchdog: its timer, service and path unit, and the job shim the timer runs
@@ -255,11 +257,16 @@ function productRows(root, deps) {
       if (j.unknown) rows.push(row('watchdog timer', 'unknown', `the unit text cannot be worked out (${j.unknown})`));
       else {
         const name = `delivery-watchdog-${W.tagOf(root)}.timer`;
-        rows.push(unitRows('watchdog timer', j.value.files, name, sd, cmd('watchdog.js', `install --apply --project ${root}`), 'without it a role session that stopped stays stopped', proofCtx));
+        const dogAct = { kind: 'command', script: 'watchdog.js', args: ['install', '--apply', '--project', root] };
+        const timer = unitRows('watchdog timer', j.value.files, name, sd, cmd('watchdog.js', `install --apply --project ${root}`), 'without it a role session that stopped stays stopped', { ...proofCtx, act: dogAct });
+        rows.push(timer);
         // the shim records the plugin path of the copy that wrote it (AT_INSTALL) as a fallback and finds the
         // installed plugin each run: a difference in that path alone is not an old shim
-        const sh = shimRow(j.value.shim, j.value.shimBody, cmd('watchdog.js', `install --apply --project ${root}`), root);
-        if (sh) rows.push(sh);
+        const sh = shimRow(j.value.shim, j.value.shimBody, cmd('watchdog.js', `install --apply --project ${root}`), root, dogAct);
+        // only the timer runs the shim, and its fix installs the timer too: with no timer an old shim is
+        // not used, and following its fix would install a timer the owner did not choose
+        if (sh && sh.state === 'out of date' && timer.state === 'not installed') rows.push(row('watchdog job shim', 'not used', 'the watchdog timer that runs it is not installed; installing the timer rewrites it'));
+        else if (sh) rows.push(sh);
       }
       // the host manager's own unit and tick timer
       const HS = require('../host-manager.js');
@@ -269,7 +276,7 @@ function productRows(root, deps) {
       else if (t.value.hm) {
         const f = attempt(() => HS.unitFiles(root, t.value.team, t.value.hm.instance, { env, home, host: t.value.host, roleDir: t.value.roleDir }));
         if (f.unknown) rows.push(row('host manager units', 'unknown', `the unit text cannot be worked out (${f.unknown})`));
-        else rows.push(unitRows('host manager units', f.value.files, HM.UNIT, sd, cmd('host-manager.js', `install --project ${root}`), 'the host manager is one per machine', proofCtx));
+        else rows.push(unitRows('host manager units', f.value.files, HM.UNIT, sd, cmd('host-manager.js', `install --project ${root}`), 'the host manager is one per machine', { ...proofCtx, act: { kind: 'command', script: 'host-manager.js', args: ['install', '--project', root] } }));
       }
     }
   }

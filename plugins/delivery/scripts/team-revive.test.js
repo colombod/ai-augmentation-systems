@@ -1054,7 +1054,15 @@ test('restartOnly (migrate --apply): only the confirmed session is restarted; an
   const cur = go(live, { restartOnly: ['builder'] });
   assert.deepEqual(cur.stops, []);
   assert.deepEqual(cur.calls, []);
-  assert.match(cur.r.restarted.builder.why, /already runs the installed plugin/);
+  assert.match(cur.r.restarted.builder.why, /already runs the installed plugin 0\.43\.74 \(0\.43\.74\)/);
+  // a session whose version was never recorded is not said to run the installed plugin
+  fs.rmSync(path.join(p.root, '.delivery', 'watchdog'), { recursive: true, force: true });
+  const rf = JSON.parse(fs.readFileSync(rosterFile, 'utf8'));
+  delete rf.instances.builder.plugin_version;
+  fs.writeFileSync(rosterFile, JSON.stringify(rf));
+  const none = go(live, { restartOnly: ['builder'] });
+  assert.deepEqual(none.stops, []);
+  assert.match(none.r.restarted.builder.why, /its plugin version is not recorded, so it is not known to be older; not restarted/);
 });
 
 test('restartOnly writes no running-twice note: a role found twice is told on a start pass, not on a confirmed single restart', () => {

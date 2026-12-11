@@ -506,7 +506,7 @@ function revivePass(root, team, { start = false, dryRun = false, env = process.e
     const current = restartOnly ? a.stale.filter((x) => restartOnly.includes(x.instance) && !older(x.stale)) : [];
     const targets = restartOnly ? { ...a, stale: a.stale.filter((x) => restartOnly.includes(x.instance) && older(x.stale)) } : a;
     restarted = restartStale(root, f, targets, { env, bin, spawn, stop, relist: again, systemdRun: sdRun, restartUnit, unitSettle, touchLock, sdFetch: deps.sdFetch, stamp });
-    for (const x of current) restarted[x.instance] = { why: `it already runs the installed plugin ${x.stale.installed || ''} (${x.stale.version || 'version not recorded'}); not restarted` };
+    for (const x of current) restarted[x.instance] = { why: !x.stale.version ? 'its plugin version is not recorded, so it is not known to be older; not restarted' : !x.stale.installed ? 'the installed plugin version cannot be read, so it is not known to be older; not restarted' : `it already runs the installed plugin ${x.stale.installed} (${x.stale.version}); not restarted` };
   }
   return { a, started, restarted, lines: R.lines(a, { bin, started, restarted, dryRun: start && dryRun }) };
 }

@@ -3,8 +3,12 @@
 // directory whose settings differ from what prepare-role.js writes now; (6) restart an idle session that runs an
 // older plugin, through the start pass's own stale-session restart (team-revive.js, restartOnly: that session
 // and nothing else), after showing what that pass would do for it. A busy session is listed and left; one that
-// never registered is named with how and by whom it is restarted. The launcher, shim, unit and timer rewrites
-// (2, 4, 5) are only reported: a later release applies them.
+// never registered is named with how and by whom it is restarted. (2) the launcher and the watchdog job shim, and
+// (4) a plugin-written unit or timer, out of date, are rewritten on a typed yes by the plugin's own writer (the
+// fix command the report names; the launcher by lib/launcher.js), each file it writes kept first as
+// <file>.bak-<date>, and a unit that was disabled before is disabled again; (5) a unit or timer that is not
+// installed is offered only for a product the owner named with --install <product>, still on a typed yes. One
+// command that fixes several rows (the watchdog timer and its shim) is asked once.
 // A row the report calls hand-written or unknown is never offered. The only source of an answer is the owner's
 // typed line (`ask`): no flag or variable answers for them, and a terminal is required. The prompt is
 // asynchronous (readline), so Ctrl-C, SIGTERM and SIGHUP are handled while it waits: the lock is released and the
@@ -122,6 +126,10 @@ function realOps(root) {
   const exec = (c, a) => require('child_process').execFileSync(c, a, { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] });
   return { ...TR.unitOps(root, { exec, now: new Date().toISOString() }), unitSettle: TR.unitSettleOf(exec) };
 }
+// a fix command the report names, run through the project launcher in this shell (its output shown); throws on failure
+function runFix(root, script, args, env) {
+  require('child_process').execFileSync(process.execPath, [L.launcherPath(root), script, ...args], { stdio: ['ignore', 'inherit', 'inherit'], env, timeout: 120000 });
+}
 // the revive pass's line for one instance (its Stale:, Restart: or Restarted: line)
 const lineFor = (res, instance) => ((res && res.lines) || []).find((l) => l.startsWith(`Stale: ${instance} `) || l.startsWith(`Restart: ${instance},`) || l.startsWith(`Restarted: ${instance} `)) || null;
 const isBak = (f) => /\.bak-\d{4}-\d{2}-\d{2}(-\d+)?$/.test(f);
@@ -148,16 +156,84 @@ async function applyMigrate(roots, deps, io) {
       const settings = p.rows.filter((r) => r.state === 'out of date' && r.act && r.act.kind === 'settings');
       const sessions = p.rows.filter((r) => r.state === 'older session' && r.act && r.act.kind === 'session');
       const unregistered = p.rows.filter((r) => r.state === 'not registered' && r.act);
-      const reportOnly = p.rows.filter((r) => r.fix && (r.state === 'out of date' || r.state === 'not installed') && !(r.act && r.act.kind === 'settings'));
+      const named = (deps.install || []).includes(p.name);
+      const writes = p.rows.filter((r) => r.act && (r.act.kind === 'command' || r.act.kind === 'launcher') && (r.state === 'out of date' || (r.state === 'not installed' && named)));
+      const reportOnly = p.rows.filter((r) => r.fix && (r.state === 'out of date' || r.state === 'not installed') && !(r.act && r.act.kind === 'settings') && !writes.includes(r));
       say('', `== ${p.name} (${p.root}) ==`);
-      for (const r of reportOnly) say(`  ${r.item} (${r.state}): reported only: applying this comes in a later release; the fix command above stays`);
+      for (const r of reportOnly) say(`  ${r.item} (${r.state}): ${r.state === 'not installed' && r.act ? `not offered: installing it is your choice; to be asked, run again with --install ${q(p.name)}` : 'reported only; the fix command above stays'}`);
       for (const r of unregistered) say(`  ${r.item}: not on the roster, so no restart rule reaches it; it must be restarted ${r.fix}`);
-      if (!settings.length && !sessions.length) { say('  Nothing here this release applies.'); continue; }
+      if (!settings.length && !sessions.length && !writes.length) { say('  Nothing here this release applies.'); continue; }
       const root = p.root;
       const lock = lockOf(root, { applyRun: deps.applyRun, fsx });
       if (lock.held) { say(`  another --migrate --apply is running for it (pid ${lock.held}, lock ${lock.file}); skipped. If that process is not an apply run, remove ${q(lock.file)} and run again`); continue; }
       if (io.onLock) io.onLock(lock);
       try {
+
+        // one fix, once: the rows it covers are asked about together (the watchdog timer and its job shim run one command)
+        const groups = new Map();
+        for (const r of writes) {
+          const key = r.act.kind === 'launcher' ? 'launcher' : `${r.act.script} ${r.act.args.join(' ')}`;
+          if (!groups.has(key)) groups.set(key, []);
+          groups.get(key).push(r);
+        }
+        const step = async (rs) => {
+          const items = rs.map((r) => r.item).join(' and ');
+          const files = [...new Set(rs.flatMap((r) => r.act.files || []))];
+          const a = rs[0].act;
+          // every fix command rewrites the project launcher when its text differs (ensureLauncher): it is kept and
+          // named like the files the command writes, and one that is not the plugin's own stops the step
+          let alsoLauncher = '';
+          if (a.kind === 'command') {
+            const lf = L.launcherPath(root);
+            const lt = readOrNull(lf);
+            const want = L.launcherBody(root, pluginRoot, env.CLAUDE_CONFIG_DIR);
+            if (lt !== null && lt !== want) {
+              const foreign = PROOF.linkProblem(lf) ? 'a symlink' : PROOF.bodyProblem(lt, { kind: 'launcher', root, current: want });
+              if (foreign) { refused(`${items}: the command also rewrites the project launcher ${q(lf)}, which is not the plugin's own text (${foreign}), so it is left alone and nothing is written`); return; }
+              if (!files.includes(lf)) files.push(lf);
+              alsoLauncher = `; it also rewrites the project launcher ${q(lf)}, which differs from this version's text`;
+            }
+          }
+          const link = files.find((f) => PROOF.linkProblem(f));
+          if (link) { refused(`${items}: ${q(link)} is a symlink, so it is left alone and nothing is written for it`); return; }
+          const install = rs.some((r) => r.state === 'not installed');
+          const what = a.kind === 'launcher' ? `it will rewrite ${q(files[0])} with this version's text (the code behind a re-prepare); no command is run` : `it will run: node ${q(L.launcherPath(root))} ${a.script} ${a.args.map(q).join(' ')}${alsoLauncher}`;
+          const offBefore = rs.filter((r) => r.act.unit && r.act.enabled && r.act.enabled !== 'enabled');
+          const stillBefore = rs.filter((r) => r.act.unit && r.act.active && r.act.active !== 'active');
+          say(`  ${items} (${rs.map((r) => r.state).join(', ')}): ${rs.map((r) => r.detail).join('; ')}`, `    ${what}`,
+            `    undo: each file it writes is first kept as <file>.bak-${date}${install ? '; an installed unit is removed by its uninstall command' : ''}${offBefore.length ? '; a unit that is not enabled now is disabled again after' : ''}${stillBefore.length ? '; a unit that is not running now is stopped again after' : ''}`);
+          if (!await confirm(`    ${install ? 'Install' : 'Rewrite'} ${items} for ${p.name}?`)) { refused(`${items} ${install ? 'not installed' : 'left as it was'}`); return; }
+          // the prompt can wait for hours: a file that became a symlink meanwhile is not written
+          const nowLink = files.find((f) => PROOF.linkProblem(f));
+          if (nowLink) { refused(`${items}: ${q(nowLink)} is a symlink: it changed while the question was open; nothing was changed`); return; }
+          const kept = [];
+          try { for (const f of files) { const b = backup(f, date, fsx); if (b) kept.push(b); } } catch (err) {
+            for (const b of kept) { try { fs.unlinkSync(b); } catch (e) { /* stays */ } }
+            refused(`${items}: a backup could not be made (${first(err)}); nothing was changed`); return;
+          }
+          if (kept.length) say(`    backups made before any write: ${kept.map(q).join(', ')}`);
+          let failure = null;
+          try {
+            if (a.kind === 'launcher') { const why = (deps.ensureLauncher || L.ensureLauncher)(root, pluginRoot, env.CLAUDE_CONFIG_DIR); if (typeof why === 'string') throw new Error(why); }
+            else (deps.runFix || runFix)(root, a.script, a.args, env);
+          } catch (err) { failure = err; }
+          // a unit that was installed and not enabled, or not running, before stays so: the writer enables and
+          // starts what it writes
+          const restore = [];
+          for (const r of offBefore) {
+            try { deps.sd('systemctl', ['--user', 'disable', r.act.unit]); restore.push(`${r.act.unit} disabled again, as it was`); } catch (err) { restore.push(`warning: ${r.act.unit} could not be disabled again (${first(err)}): systemctl --user disable ${q(r.act.unit)}`); }
+          }
+          for (const r of stillBefore) {
+            try { deps.sd('systemctl', ['--user', 'stop', r.act.unit]); restore.push(`${r.act.unit} stopped again, as it was (${r.act.active})`); } catch (err) { restore.push(`warning: ${r.act.unit} could not be stopped again (${first(err)}): systemctl --user stop ${q(r.act.unit)}`); }
+          }
+          const undo = kept.map((b) => `undo: cp ${q(b)} ${q(b.replace(/\.bak-\d{4}-\d{2}-\d{2}(-\d+)?$/, ''))}`);
+          if (failure) { refused(`${items}: ${first(failure)}`); if (kept.length || restore.length) { ok(['it may have changed:', ...undo, ...restore]); touched.push(items); } return; }
+          ok([`changed: ${items} ${install ? 'installed' : 'rewritten'}`, ...undo, ...restore]);
+          done.push(items);
+        };
+
+        // 2. the launcher and the watchdog job shim
+        for (const [key, rs] of groups) if (rs.every((r) => r.act.kind === 'launcher' || r.item === 'watchdog job shim')) { await step(rs); groups.delete(key); }
 
         // 3. role settings: the roles with one difference are shown together, each confirmed on its own
         for (const r of settings) {
@@ -235,6 +311,10 @@ async function applyMigrate(roots, deps, io) {
             done.push(`settings ${instance}`);
           }
         }
+
+        // 4. a plugin-written unit or timer out of date, then 5. one not installed (only on the product's name)
+        for (const [key, rs] of groups) if (!rs.some((r) => r.state === 'not installed')) { await step(rs); groups.delete(key); }
+        for (const rs of groups.values()) await step(rs);
 
         // 6. sessions on an older plugin: each idle one is shown with what the start pass's restart would do for
         // it (a dry run of that pass), and restarted by that pass on a typed yes, for that instance only
