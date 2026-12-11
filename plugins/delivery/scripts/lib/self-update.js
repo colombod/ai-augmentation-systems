@@ -186,6 +186,54 @@ function decide({ installed, main, gatedOf, running, prOf = () => null }) {
 const defaultExec = (bin, args, { cwd, timeout = EXEC_TIMEOUT_MS }) => execFileSync(bin, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout });
 const brief = (err) => String((err && (err.stderr || err.message)) || err).trim().split('\n').pop().slice(0, 200);
 
+// The product repository the team builds (team.json product_github), or null when it names none.
+function productRepo(root) {
+  try { const t = require('./manifest.js').loadManifest(root).team; return (t && typeof t.product_github === 'string' && t.product_github.trim()) || null; } catch (err) { return null; }
+}
+
+// dbx: a team that only uses the plugin. The owner updates the plugin (`claude plugin update`, or the
+// plugin's own team's job on this host); the role installs in this team's role directories then follow
+// that install's version, so a role never stays on the old plugin after a restart. Nothing is refused,
+// so no stall is raised. They are updated only while the marketplace catalog still carries exactly the
+// owner's install (the plugin unchanged between its sha and the catalog's), since `claude plugin update`
+// installs the catalog's version: a newer catalog would put a version the owner never chose in a role.
+function followOwner(root, own, { configDir, env, exec, at, dryRun, running, roleDirs }) {
+  const target = own.entry.version;
+  const others = entriesOf(readJson(path.join(pluginsDir(configDir), 'installed_plugins.json')), own.key)
+    .filter((e) => e !== own.entry && e.projectPath && e.scope && e.scope !== 'user' && roleDirs.some((r) => same(r, e.projectPath)) && compare(target, e.version) === 1);
+  if (!others.length) return { lines: [], installed: false };
+  const label = `plugin ${own.name} ${target}`;
+  const where = others.map((e) => `${e.scope} ${e.projectPath}`);
+  const rows = WD.logRows(root).filter((r) => r.type === 'self-update' && r.version === target && r.follows === 'owner');
+  let src = `plugins/${own.name}`;
+  try { const p = (JSON.parse(fs.readFileSync(path.join(own.clone, '.claude-plugin', 'marketplace.json'), 'utf8')).plugins || []).find((x) => x.name === own.name); if (p && typeof p.source === 'string') src = p.source.replace(/^\.\//, '').replace(/\/$/, ''); } catch (err) { /* the conventional layout */ }
+  let matches = false;
+  try { matches = holdsBase(own.clone, own.entry.gitCommitSha) && git(own.clone, ['diff', '--name-only', own.entry.gitCommitSha, 'HEAD', '--', src]) === ''; } catch (err) { matches = false; }
+  if (!matches) {
+    const why = `the marketplace catalog no longer carries the owner's install ${target}; run \`claude plugin update ${own.key}\` to choose the catalog's version, and the role installs follow it`;
+    if (!dryRun && !rows.some((r) => r.result === 'waiting')) WD.log(root, { type: 'self-update', follows: 'owner', version: target, at, result: 'waiting', targets: where, why });
+    return { lines: [`self-update: role installs wait for the owner: ${why}.`], installed: false };
+  }
+  if (running.length) return { lines: [`self-update: role installs held at the owner's ${label}: a wake is running (its session loaded the old plugin); tried again next cycle.`], installed: false };
+  const failed = rows.filter((r) => r.result === 'failed').pop();
+  if (failed && Date.parse(at) - Date.parse(failed.at) < RETRY_MS) return { lines: [`self-update: role installs to the owner's ${label} failed at ${failed.at}; tried again an hour after.`], installed: false };
+  if (dryRun) return { lines: [`self-update: would update role installs to the owner's ${label} for ${where.join(', ')}.`], installed: false };
+  const bin = env.DELIVERY_CLAUDE_BIN || 'claude';
+  let detail = '';
+  try { for (const e of others) exec(bin, ['plugin', 'update', own.key, '--scope', e.scope], { cwd: e.projectPath }); } catch (err) { detail = brief(err); }
+  const after = entriesOf(readJson(path.join(pluginsDir(configDir), 'installed_plugins.json')), own.key);
+  const behind = others.filter((o) => !after.some((e) => same(e.projectPath, o.projectPath) && e.scope === o.scope && e.version === target)).map((o) => o.projectPath);
+  if (!detail && behind.length) detail = `still not on ${target}: ${behind.join(', ')}`;
+  const row = { type: 'self-update', follows: 'owner', from: others[0].version, version: target, sha: own.entry.gitCommitSha || null, at };
+  if (detail) {
+    WD.log(root, { ...row, result: 'failed', detail });
+    return { lines: [`self-update: role installs to the owner's ${label} failed: ${detail}.`], installed: false };
+  }
+  // the installs it covers by name: a refusal standing for one of them ends here (watchdog.js refusedInstalls)
+  WD.log(root, { ...row, result: 'installed', targets: where, detail: `followed the owner's install; ${where.length} install(s)` });
+  return { lines: [`self-update: role installs follow the owner's ${label}: ${where.join(', ')}.`], installed: true, version: target };
+}
+
 // One pass: returns { lines, installed } and never throws. `roleDirs` are the team's role directories:
 // a local or project install there is what that role's session loads, so it is updated too, or the role
 // would stay on the old version after its fresh wake (criterion c).
@@ -194,8 +242,6 @@ function selfUpdate(root, { pluginRoot, configDir, env = process.env, exec = def
   try {
     const own = findInstall(pluginRoot, root, configDir || env.CLAUDE_CONFIG_DIR);
     if (!own || !own.clone) return { lines: [], installed: false };
-    const main = readMain(own.clone, own.name, own.entry.gitCommitSha);
-    const rows = WD.logRows(root).filter((r) => r.type === 'self-update' && r.version === main.version);
     // logRows reads the current log and the one rotation kept; a wake older than both (over 2 MB of
     // rows ago) is not seen, which the wake timeout makes moot: such a wake has long been stopped
     // each pid is asked about with its own row's time, so a pid the system gave to another program
@@ -204,6 +250,12 @@ function selfUpdate(root, { pluginRoot, configDir, env = process.env, exec = def
     const newest = new Map();
     for (const r of WD.logRows(root)) if (r.type === 'wake' && r.pid) newest.set(r.pid, r.at);
     const running = [...newest].filter(([pid, at]) => alive(pid, at)).map(([pid]) => pid);
+    // a team whose product is not the plugin never gates the plugin's merges, so the gate could only
+    // refuse there (dbx): its role installs follow the install the owner chose instead
+    const product = productRepo(root);
+    if (product && own.repo && !sameRepo(product, own.repo)) return followOwner(root, own, { configDir: configDir || env.CLAUDE_CONFIG_DIR, env, exec, at, dryRun, running, roleDirs });
+    const main = readMain(own.clone, own.name, own.entry.gitCommitSha);
+    const rows = WD.logRows(root).filter((r) => r.type === 'self-update' && r.version === main.version);
     const mergeCommitOf = ghMergeCommit(exec, own.repo, root);
     const prOf = ghPrOfCommit(exec, own.repo, root);
     // a pull request found by its merge commit was matched to `sha` by GitHub already; a recorded
@@ -300,4 +352,4 @@ function selfUpdate(root, { pluginRoot, configDir, env = process.env, exec = def
   }
 }
 
-module.exports = { RETRY_MS, HOLD_BOUND_MS, installTargets, findInstall, readMain, gatedMerge, decide, selfUpdate };
+module.exports = { RETRY_MS, HOLD_BOUND_MS, installTargets, findInstall, readMain, gatedMerge, decide, selfUpdate, productRepo };

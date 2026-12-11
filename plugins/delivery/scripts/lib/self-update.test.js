@@ -934,3 +934,64 @@ test('a hold past the bound is no longer reported once a newer version installs'
   WD.log(h.root, { type: 'self-update', version: '0.43.32', at: later(60e3), result: 'installed' });
   assert.equal(DP.installHoldOf(h.root), null);
 });
+
+// dbx: a team whose product is not the plugin never gates the plugin's merges, so the gate could only
+// refuse there; its role installs follow the install the owner chose, and nothing is refused
+function usesPlugin(f, product = 'example/other') {
+  fs.mkdirSync(path.join(f.project, '.delivery', 'team'), { recursive: true });
+  for (const n of ['team.json', 'hosts.json']) fs.copyFileSync(path.join(__dirname, '..', 'testing', 'manifest', n), path.join(f.project, '.delivery', 'team', n));
+  const tj = path.join(f.project, '.delivery', 'team', 'team.json');
+  fs.writeFileSync(tj, JSON.stringify({ ...JSON.parse(fs.readFileSync(tj, 'utf8')), product_github: product }));
+}
+const roleAt = (version) => { const role = fs.mkdtempSync(path.join(os.tmpdir(), 'self-update-role-')); return { role, extra: [{ scope: 'local', projectPath: role, version }] }; };
+
+test('dbx: a team that only uses the plugin brings its role installs to the owner\'s install, never asks the gate, refuses nothing', () => {
+  const { role, extra } = roleAt('0.43.29');
+  const f = fixture({ extra });
+  const j = JSON.parse(fs.readFileSync(f.ipFile, 'utf8')); j.plugins['delivery@m'][1].version = '0.43.29'; fs.writeFileSync(f.ipFile, JSON.stringify(j));
+  usesPlugin(f);
+  assert.equal(SU.productRepo(f.project), 'example/other');
+  const exec = claude(f, { to: '0.43.30', sha: f.installedSha });
+  const r = run(f, exec, { roleDirs: [role] });
+  assert.equal(r.installed, true, r.lines.join('\n'));
+  assert.deepEqual(exec.calls, [{ args: 'plugin update delivery@m --scope local', cwd: role }], 'no catalog refresh, no gh, the user install untouched');
+  assert.match(r.lines[0], /role installs follow the owner's plugin delivery 0\.43\.30: local /);
+  assert.deepEqual(rows(f).map((x) => [x.result, x.version, x.follows]), [['installed', '0.43.30', 'owner']]);
+  assert.deepEqual(rows(f)[0].targets, [`local ${role}`], 'names the install, so a refusal standing for it ends');
+  // the next pass finds nothing behind, and main moving on is not this team's to install
+  assert.deepEqual(run(f, exec, { roleDirs: [role], now: later(15 * 60e3) }).lines, []);
+  assert.equal(exec.calls.length, 1);
+  assert.equal(rows(f).filter((x) => x.result === 'refused').length, 0);
+});
+
+test('dbx: role installs wait, logged once, when the catalog no longer carries the owner\'s install', () => {
+  const { role, extra } = roleAt('0.43.29');
+  const f = fixture({ extra });
+  const j = JSON.parse(fs.readFileSync(f.ipFile, 'utf8')); j.plugins['delivery@m'][1].version = '0.43.29'; fs.writeFileSync(f.ipFile, JSON.stringify(j));
+  usesPlugin(f);
+  const clone = path.join(f.config, 'plugins', 'marketplaces', 'm');
+  git(clone, 'pull', '-q', 'origin', 'main');
+  const exec = claude(f);
+  const a = run(f, exec, { roleDirs: [role] });
+  run(f, exec, { roleDirs: [role], now: later(15 * 60e3) });
+  assert.equal(a.installed, false);
+  assert.match(a.lines[0], /role installs wait for the owner: the marketplace catalog no longer carries the owner's install 0\.43\.30; run `claude plugin update delivery@m`/);
+  assert.equal(exec.calls.length, 0);
+  assert.deepEqual(rows(f).map((x) => x.result), ['waiting']);
+});
+
+test('dbx: a running wake holds the role installs; a dry run says what it would do; a team that builds the plugin is still gated', () => {
+  const { role, extra } = roleAt('0.43.29');
+  const f = fixture({ extra });
+  const j = JSON.parse(fs.readFileSync(f.ipFile, 'utf8')); j.plugins['delivery@m'][1].version = '0.43.29'; fs.writeFileSync(f.ipFile, JSON.stringify(j));
+  usesPlugin(f);
+  WD.log(f.project, { type: 'wake', pid: 4242, at: T0 });
+  const exec = claude(f, { to: '0.43.30' });
+  assert.match(run(f, exec, { roleDirs: [role], alive: () => true }).lines[0], /role installs held at the owner's plugin delivery 0\.43\.30: a wake is running/);
+  assert.match(run(f, exec, { roleDirs: [role], dryRun: true }).lines[0], /would update role installs to the owner's plugin delivery 0\.43\.30 for local /);
+  assert.equal(exec.calls.length, 0);
+  assert.deepEqual(rows(f), []);
+  const g = fixture();
+  usesPlugin(g, 'example/product');
+  assert.match(run(g, claude(g)).lines[0], /refused: PR 140 has no merged row by the Delivery Manager/);
+});
