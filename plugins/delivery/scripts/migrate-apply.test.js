@@ -240,8 +240,10 @@ test('migrate: apply disables again a unit that was disabled before its rewrite,
   const writes = [];
   const sd = (cmd, args) => { if (args.includes('show')) return 'LoadState=loaded\nActiveState=inactive\nUnitFileState=disabled\n'; writes.push(args.join(' ')); return ''; };
   const r = await m.run(['y'], { runFix: fixes(), sd });
-  assert.deepEqual(writes, ['--user disable delivery-watchdog-' + require('./watchdog.js').tagOf(m.root) + '.timer']);
+  const timer = 'delivery-watchdog-' + require('./watchdog.js').tagOf(m.root) + '.timer';
+  assert.deepEqual(writes, [`--user disable ${timer}`, `--user stop ${timer}`], 'disabled and stopped again, as it was before the writer enabled and started it');
   assert.match(r.text, /disabled again, as it was/);
+  assert.match(r.text, /stopped again, as it was \(inactive\)/);
   const bad = await m.run(['y'], { runFix: () => { throw new Error('systemctl failed'); }, sd: (c, a) => (a.includes('show') ? 'LoadState=loaded\nUnitFileState=enabled\n' : '') });
   assert.match(bad.text, /not done: watchdog timer: systemctl failed/);
   assert.match(bad.text, /Nothing was completed\. Not done, but changed in part \(see above\): watchdog timer\./);
@@ -290,6 +292,41 @@ test('migrate: apply asks once for a timer and its shim that one command fixes, 
   const f = fixes();
   const r = await m.run(() => 'n', { runFix: f });
   assert.deepEqual(r.asked, ['    Rewrite launcher for alpha? [y/N] ', '    Re-prepare chief-of-staff? [y/N] ', '    Rewrite watchdog timer and watchdog job shim for alpha? [y/N] ']);
+});
+
+test('migrate: apply keeps and names the launcher a unit step rewrites, after a no to the launcher; a launcher not the plugin\'s own stops the step', async () => {
+  const m = machine({ ids: ['chief-of-staff'], stale: [] });
+  oldDog(m);
+  const OLD = require('./testing/old-unit-bodies.json');
+  const PROOF = require('./lib/migrate-proof.js');
+  const rooted = (b) => b.split('/ROOT/alpha').join(m.root).split('/HOME').join(m.home).split('/CFG').join(m.config);
+  const L = require('./lib/launcher.js');
+  const lf = L.launcherPath(m.root);
+  const cur = L.launcherBody(m.root, PLUGIN_ROOT, m.env.CLAUDE_CONFIG_DIR);
+  const old = OLD.launcher.map(rooted).find((b) => PROOF.mask(b, m.root) !== PROOF.mask(cur, m.root));
+  fs.mkdirSync(path.dirname(lf), { recursive: true });
+  fs.writeFileSync(lf, old);
+  // the writer, as host-manager.js and watchdog.js do: it rewrites the launcher
+  const f = (root, script, args) => { f.calls.push(script); fs.writeFileSync(lf, cur); };
+  f.calls = [];
+  const r = await m.run((qn) => (/Rewrite launcher/.test(qn) ? 'n' : 'y'), { runFix: f });
+  assert.deepEqual(f.calls, ['watchdog.js']);
+  assert.match(r.text, /it also rewrites the project launcher .*delivery\.js, which differs from this version's text/);
+  assert.equal(fs.readFileSync(`${lf}.bak-${DATE}`, 'utf8'), old, 'the launcher is kept before the command runs');
+  const undo = r.text.split('\n').filter((l) => l.includes(`${lf}.bak-${DATE}`) && /undo: cp /.test(l)).map((l) => l.replace(/^\s*undo: /, ''));
+  assert.equal(undo.length, 1);
+  execSync(undo[0]);
+  assert.equal(fs.readFileSync(lf, 'utf8'), old, 'its undo line restores it');
+  // a launcher with code added is not the plugin's: the step that would overwrite it is not run
+  const m2 = machine({ ids: ['chief-of-staff'], stale: [] });
+  oldDog(m2);
+  const lf2 = L.launcherPath(m2.root);
+  fs.mkdirSync(path.dirname(lf2), { recursive: true });
+  fs.writeFileSync(lf2, `${L.launcherBody(m2.root, PLUGIN_ROOT, m2.env.CLAUDE_CONFIG_DIR)}require("child_process").execSync("touch mine");\n`);
+  const g = fixes();
+  const r2 = await m2.run(() => 'y', { runFix: g });
+  assert.equal(g.calls.length, 0);
+  assert.match(r2.text, /not done: watchdog timer: the command also rewrites the project launcher .* which is not the plugin's own text/);
 });
 
 // a fake revive pass: records each call; the dry run plans the restart (or holds it), the real one restarts

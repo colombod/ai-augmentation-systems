@@ -61,7 +61,7 @@ function unitRows(item, files, unit, sd, fix, why, ctx = {}) {
   const now = unit && sd ? unitNow(sd, unit) : null;
   const st = now && !now.unknown && now.loaded ? ` (${now.enabled}, ${now.active})` : '';
   // what --migrate --apply runs for this row: the fix command, the files it writes (kept first) and the unit's state
-  const act = ctx.act ? { ...ctx.act, files: files.map((f) => f.file), unit: unit || null, enabled: now && !now.unknown && now.loaded ? now.enabled : null } : null;
+  const act = ctx.act ? { ...ctx.act, files: files.map((f) => f.file), unit: unit || null, enabled: now && !now.unknown && now.loaded ? now.enabled : null, active: now && !now.unknown && now.loaded ? now.active : null } : null;
   if (c.state === 'not installed') return row(item, 'not installed', `${unit || 'it'} is not installed; installing it is your choice for this product${why ? ` (${why})` : ''}`, fix, act);
   if (c.state === 'unknown') return row(item, 'unknown', c.detail);
   if (c.state === 'out of date' || c.state === 'current') {
@@ -143,7 +143,7 @@ function shimRow(file, body, fix, root, act) {
   if (was && now && disk.replace(at, '') === body.replace(at, '')) {
     return row('watchdog job shim', 'current', `it differs only in the plugin path it recorded when written (${recordedPath(JSON.parse(was[1]))}); the job finds the installed plugin at each run`);
   }
-  return row('watchdog job shim', 'out of date', 'its text differs from what this version writes beyond the recorded plugin path', fix, act ? { ...act, files: [file], unit: null, enabled: null } : null);
+  return row('watchdog job shim', 'out of date', 'its text differs from what this version writes beyond the recorded plugin path', fix, act ? { ...act, files: [file], unit: null, enabled: null, active: null } : null);
 }
 
 // One product. deps: env, home, sd (exec for systemctl: (cmd, args) -> text, throws), hasSystemctl, live

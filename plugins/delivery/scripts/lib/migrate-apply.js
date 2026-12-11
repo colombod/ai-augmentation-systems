@@ -179,13 +179,29 @@ async function applyMigrate(roots, deps, io) {
         const step = async (rs) => {
           const items = rs.map((r) => r.item).join(' and ');
           const files = [...new Set(rs.flatMap((r) => r.act.files || []))];
+          const a = rs[0].act;
+          // every fix command rewrites the project launcher when its text differs (ensureLauncher): it is kept and
+          // named like the files the command writes, and one that is not the plugin's own stops the step
+          let alsoLauncher = '';
+          if (a.kind === 'command') {
+            const lf = L.launcherPath(root);
+            const lt = readOrNull(lf);
+            const want = L.launcherBody(root, pluginRoot, env.CLAUDE_CONFIG_DIR);
+            if (lt !== null && lt !== want) {
+              const foreign = PROOF.linkProblem(lf) ? 'a symlink' : PROOF.bodyProblem(lt, { kind: 'launcher', root, current: want });
+              if (foreign) { refused(`${items}: the command also rewrites the project launcher ${q(lf)}, which is not the plugin's own text (${foreign}), so it is left alone and nothing is written`); return; }
+              if (!files.includes(lf)) files.push(lf);
+              alsoLauncher = `; it also rewrites the project launcher ${q(lf)}, which differs from this version's text`;
+            }
+          }
           const link = files.find((f) => PROOF.linkProblem(f));
           if (link) { refused(`${items}: ${q(link)} is a symlink, so it is left alone and nothing is written for it`); return; }
           const install = rs.some((r) => r.state === 'not installed');
-          const a = rs[0].act;
-          const what = a.kind === 'launcher' ? `it will rewrite ${q(files[0])} with this version's text (the code behind a re-prepare); no command is run` : `it will run: node ${q(L.launcherPath(root))} ${a.script} ${a.args.map(q).join(' ')}`;
+          const what = a.kind === 'launcher' ? `it will rewrite ${q(files[0])} with this version's text (the code behind a re-prepare); no command is run` : `it will run: node ${q(L.launcherPath(root))} ${a.script} ${a.args.map(q).join(' ')}${alsoLauncher}`;
+          const offBefore = rs.filter((r) => r.act.unit && r.act.enabled && r.act.enabled !== 'enabled');
+          const stillBefore = rs.filter((r) => r.act.unit && r.act.active && r.act.active !== 'active');
           say(`  ${items} (${rs.map((r) => r.state).join(', ')}): ${rs.map((r) => r.detail).join('; ')}`, `    ${what}`,
-            `    undo: each file it writes is first kept as <file>.bak-${date}${install ? '; an installed unit is removed by its uninstall command' : ''}${rs.some((r) => r.act.enabled && r.act.enabled !== 'enabled') ? '; a unit that is not enabled now is disabled again after' : ''}`);
+            `    undo: each file it writes is first kept as <file>.bak-${date}${install ? '; an installed unit is removed by its uninstall command' : ''}${offBefore.length ? '; a unit that is not enabled now is disabled again after' : ''}${stillBefore.length ? '; a unit that is not running now is stopped again after' : ''}`);
           if (!await confirm(`    ${install ? 'Install' : 'Rewrite'} ${items} for ${p.name}?`)) { refused(`${items} ${install ? 'not installed' : 'left as it was'}`); return; }
           // the prompt can wait for hours: a file that became a symlink meanwhile is not written
           const nowLink = files.find((f) => PROOF.linkProblem(f));
@@ -201,10 +217,14 @@ async function applyMigrate(roots, deps, io) {
             if (a.kind === 'launcher') { const why = (deps.ensureLauncher || L.ensureLauncher)(root, pluginRoot, env.CLAUDE_CONFIG_DIR); if (typeof why === 'string') throw new Error(why); }
             else (deps.runFix || runFix)(root, a.script, a.args, env);
           } catch (err) { failure = err; }
-          // a unit that was installed and not enabled before stays so: the writer enables what it installs
+          // a unit that was installed and not enabled, or not running, before stays so: the writer enables and
+          // starts what it writes
           const restore = [];
-          for (const r of rs.filter((x) => x.act.unit && x.act.enabled && x.act.enabled !== 'enabled')) {
+          for (const r of offBefore) {
             try { deps.sd('systemctl', ['--user', 'disable', r.act.unit]); restore.push(`${r.act.unit} disabled again, as it was`); } catch (err) { restore.push(`warning: ${r.act.unit} could not be disabled again (${first(err)}): systemctl --user disable ${q(r.act.unit)}`); }
+          }
+          for (const r of stillBefore) {
+            try { deps.sd('systemctl', ['--user', 'stop', r.act.unit]); restore.push(`${r.act.unit} stopped again, as it was (${r.act.active})`); } catch (err) { restore.push(`warning: ${r.act.unit} could not be stopped again (${first(err)}): systemctl --user stop ${q(r.act.unit)}`); }
           }
           const undo = kept.map((b) => `undo: cp ${q(b)} ${q(b.replace(/\.bak-\d{4}-\d{2}-\d{2}(-\d+)?$/, ''))}`);
           if (failure) { refused(`${items}: ${first(failure)}`); if (kept.length || restore.length) { ok(['it may have changed:', ...undo, ...restore]); touched.push(items); } return; }
