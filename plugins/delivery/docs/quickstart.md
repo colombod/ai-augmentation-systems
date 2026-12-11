@@ -445,7 +445,9 @@ Every product the host manager already knows is listed as well. Run it from your
 - **skipped**: an instance id that is not a plain name (lowercase letters, digits, dashes) is not checked, and is shown quoted.
 - **unknown**: a source that could not be read (a settings file, a unit, `systemctl`, the open sessions) is named `unknown`, never counted as fine.
 
-With nothing out of date it says `Nothing is out of date.` The command that applies the fixes after you confirm each one is a later addition; for now run the printed commands.
+With nothing out of date it says `Nothing is out of date.`
+
+One more command applies part of this after you confirm each role: `start.js --migrate --apply --project <project>`, run in your own terminal. It re-prepares a role directory whose settings are out of date, one role per typed `yes`, with a backup and an undo line for every file it changes. Units, timers, the launcher, the job shim and session restarts are still yours to run from the printed commands. What it does and does not touch, the lock, the signals and the project clone are in the reference's "After an update".
 
 ## What is not automated yet
 

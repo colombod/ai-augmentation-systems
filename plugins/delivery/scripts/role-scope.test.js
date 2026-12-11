@@ -66,6 +66,7 @@ const PROCESS_FILES = {
   'scripts/lib/gate-context.js': 'git, to find the project root',
   'scripts/lib/gh-pr.js': 'gh, to read pull requests',
   'scripts/lib/launcher.js': 'the installed plugin script it launches, through node',
+  'scripts/lib/migrate-apply.js': 'git, to read a role clone\'s and the project\'s origin address (a read); it starts no session',
   'scripts/lib/operator-store.js': 'git, for the operator records',
   'scripts/lib/plan-sync.js': 'git, to sync the plan',
   'scripts/lib/product-view.js': 'git and gh, to read the product repository',

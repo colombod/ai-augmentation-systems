@@ -2102,7 +2102,24 @@ Every product the host manager already knows is listed as well. Run it from your
 - **skipped**: an instance id that is not a plain name (lowercase letters, digits, dashes) is not checked, and is shown quoted.
 - **unknown**: a source that could not be read (a settings file, a unit, `systemctl`, the open sessions) is named `unknown`, never counted as fine.
 
-With nothing out of date it says `Nothing is out of date.` The command that applies the fixes after you confirm each one is a later addition; for now run the printed commands.
+With nothing out of date it says `Nothing is out of date.`
+
+### Applying part of it: `--migrate --apply`
+
+Run it in your own terminal; it refuses a pipe, a script and a role session (exit 2):
+
+```
+node <project>/.delivery/bin/delivery.js start.js --migrate --apply --project <project>
+```
+
+It prints the same report, then offers one step: re-prepare a role directory whose settings differ from what `prepare-role.js` writes now. Roles with one difference are shown together and each is confirmed on its own; a role is changed only when you type `y` or `yes` (case and surrounding spaces do not matter; `yes please`, an empty line and end of input apply nothing). There is no `--yes` or `-y`, and no variable answers for you.
+
+- **What the prompt says:** the exact call it will make, the files it rewrites, and what happens to the role's project clone: its origin address is reset to the project's own remote (the prompt shows the current and the new address), and a missing clone is made. A clone whose origin is neither the project's remote nor the local project path has its own remote: the role is left alone and said so.
+- **Backups and undo:** `.claude/settings.local.json`, `CLAUDE.local.md` and `.delivery-role.json` are copied to `<file>.bak-<date>` before anything is written (never over an earlier backup: `-2`, `-3`), and their names are printed before the writes begin. If a copy fails, nothing is changed. Every other file the re-prepare changes or removes (the project launcher in `.delivery/bin`, a sidecar, a `.gitignore`, a retired expert's agent file) is kept from the bytes read before. After the step it prints one undo line per file (`cp <backup> <file>`), `rm <file>` or `rm -r <dir>` for what it created, and `git -C <clone> remote set-url origin <old>` for the clone origin.
+- **Left alone:** a role directory, its `.claude` directory, its project clone or a file the re-prepare writes that is a symlink, and a clone whose `.git` is not its own directory (a symlink, a gitfile, a worktree or shared `commondir`, a linked config, or a repository git resolves elsewhere), because the repository it points at would be written (the path is named and nothing is written for that role), and a project launcher that is not the plugin's own text. Anything the report calls hand-written or unknown is never offered.
+- **Checks around git:** the clone is checked again after you type yes and immediately before the origin is reset, the reset runs against the git and work-tree directories read at that moment, and git runs without `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_EXEC_PATH`, `GIT_TEMPLATE_DIR` and `GIT_CONFIG_*`. The clone is read once more afterwards, and one that changed during the step is reported as not done with no undo line for it. This narrows the window and cannot close it: a process that can already write into the role directory can swap the clone in the instant between the last check and git starting, and it would have the owner's access to that repository anyway.
+- **Reported only in this release, with the fix commands unchanged:** the launcher and job shim, the unit and timer rewrites, a missing unit install, and restarting sessions that run an older plugin. A session that never registered is named, with how it is restarted (you end it, then run `start.js --launch`). Applying these comes in a later release.
+- **One at a time, and signals:** one apply runs per product, guarded by `.delivery/watchdog/migrate-apply.lock`, which a second run names when it skips the product. A lock left by a process that is gone, or whose pid now belongs to another program, is taken over. Ctrl-C, SIGTERM, SIGHUP, a closed terminal and end of input end the run at the prompt, release the lock and apply nothing further (exit 130, 143, 129, 129, 0). A signal that arrives while a role is being re-prepared is handled when that role is done, and a kill (SIGKILL) or a crash in the middle leaves the backups made but the undo lines unprinted, because `prepare-role.js` writes its files in place: the backup names printed before the writes tell you where they are.
 
 ## Operator decisions in detail
 

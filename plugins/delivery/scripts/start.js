@@ -839,11 +839,11 @@ function scaffold(opts) {
 
 // ---- CLI ----
 
-const BOOLEAN = new Set(['check', 'migrate', 'dry-run', 'help', 'reality-checker', 'launch', 'keep-alive']);
+const BOOLEAN = new Set(['check', 'migrate', 'apply', 'dry-run', 'help', 'reality-checker', 'launch', 'keep-alive']);
 // --migrate: the read-only report of what a new plugin version left stale or not installed (lib/migrate.js).
 // One section per --project given, and every project the host manager already knows. Changes nothing.
 // deps (a test): sd (systemctl exec), live, home.
-function migrate({ projects = [], env = process.env, sd, live, home, systemDirs } = {}) {
+function migrateSetup({ projects = [], env = process.env, sd, live, home, systemDirs } = {}) {
   const HMS = require('./lib/host-manager.js');
   const h = home || env.HOME || os.homedir();
   const known = HMS.readHostTeams(HMS.hostFile(env, h));
@@ -859,8 +859,23 @@ function migrate({ projects = [], env = process.env, sd, live, home, systemDirs 
     try { const j = l.ok ? JSON.parse(l.out) : null; live = Array.isArray(j) ? j : null; } catch (err) { live = null; }
   }
   const pr = pluginRow(env);
-  const report = require('./lib/migrate.js').migrateReport(roots, { env, home: h, sd: exec, hasSystemctl: has, live, pluginRoot: PLUGIN_ROOT, installed: pr.version || null, userEnabled: pr.enabled === true, pluginRow: pr, systemDirs });
-  return [...out, report.text];
+  return { roots, out, deps: { env, home: h, sd: exec, hasSystemctl: has, live, pluginRoot: PLUGIN_ROOT, installed: pr.version || null, userEnabled: pr.enabled === true, pluginRow: pr, systemDirs } };
+}
+function migrate(opts = {}) {
+  const { roots, out, deps } = migrateSetup(opts);
+  return [...out, require('./lib/migrate.js').migrateReport(roots, deps).text];
+}
+// --migrate --apply: the report, then the steps this release applies, each on a typed yes (lib/migrate-apply.js).
+// It needs a person at a terminal: a piped stdin, a script and a role session are refused. No option or variable
+// answers for the owner; the only answers are the lines typed at the prompt.
+async function migrateApply({ projects = [], env = process.env, write, cwd = process.cwd(), isTty = (s) => Boolean(s && s.isTTY), stdin = process.stdin, stdout = process.stdout, runOpts = {}, ...more } = {}) {
+  const role = require('./watchdog.js').roleContext(cwd, env);
+  if (role) { write(`start.js: --apply is the owner's, typed at a terminal outside any role session (${role})\n`); return 2; }
+  if (!isTty(stdin) || !isTty(stdout)) { write('start.js: --apply asks you to type yes or no for each step, so it needs a terminal for both input and output; it is not run from a script or a pipe\n'); return 2; }
+  const { roots, out, deps } = migrateSetup({ projects, env, ...more });
+  if (out.length) write(`${out.join('\n')}\n`);
+  const r = await require('./lib/migrate-apply.js').runApply(roots, { ...deps, ...(more.applyDeps || {}) }, { stdin, stdout, ...runOpts });
+  return r.code;
 }
 
 function parseArgs(argv) {
@@ -878,12 +893,13 @@ function parseArgs(argv) {
 
 const USAGE = `usage: start.js --check [--project <root>]
        start.js --migrate [--project <root>]...   (read-only: what a new plugin version left stale or not installed, per product)
+       start.js --migrate --apply [--project <root>]...   (at a terminal: re-prepares out-of-date role directories, each role on a typed yes)
        start.js --project <root> [--host <name>] [--preset minimal|full] [--models quality|balanced|economy] [--reality-checker] [--product-repo <path|url>] [--prefix <bd prefix>]
                 [--runner superpowers|attractor|plain] [--permission-mode <mode>] [--team-dir <dir>] [--user <name>] [--launch [--keep-alive]] [--import-beads <file>] [--dry-run]`;
 
-const KNOWN = new Set(['check', 'migrate', 'dry-run', 'help', 'reality-checker', 'launch', 'keep-alive', 'project', 'host', 'preset', 'models', 'product-repo', 'prefix', 'runner', 'permission-mode', 'team-dir', 'user', 'import-beads']);
+const KNOWN = new Set(['check', 'migrate', 'apply', 'dry-run', 'help', 'reality-checker', 'launch', 'keep-alive', 'project', 'host', 'preset', 'models', 'product-repo', 'prefix', 'runner', 'permission-mode', 'team-dir', 'user', 'import-beads']);
 
-function main(argv, { env = process.env, write = (s) => process.stdout.write(s) } = {}) {
+function main(argv, { env = process.env, write = (s) => process.stdout.write(s), apply = {} } = {}) {
   let flags;
   try {
     flags = parseArgs(argv);
@@ -893,6 +909,11 @@ function main(argv, { env = process.env, write = (s) => process.stdout.write(s) 
     return 2;
   }
   if (flags.help) { write(`${USAGE}\n`); return 0; }
+  if (flags.apply && !flags.migrate) { write(`--apply goes with --migrate\n${USAGE}\n`); return 2; }
+  if (flags.apply) {
+    const projects = argv.flatMap((a, i) => (a === '--project' && argv[i + 1] ? [argv[i + 1]] : []));
+    return migrateApply({ projects, env, write, ...apply }).catch((err) => { write(`${err instanceof UsageError ? `${err.message}\n${USAGE}` : `start.js: ${err.message}`}\n`); return err instanceof UsageError ? 2 : 1; });
+  }
   if (flags.migrate) {
     try {
       const projects = argv.flatMap((a, i) => (a === '--project' && argv[i + 1] ? [argv[i + 1]] : []));
@@ -922,6 +943,6 @@ function main(argv, { env = process.env, write = (s) => process.stdout.write(s) 
   }
 }
 
-module.exports = { migrate, pluginRow, sealRow, serviceLimitRows, doltUrlOf, githubOf, presetRoles, unscriptableSurfaces, MODEL_PRESETS, main, checkPrerequisites, formatCheck, scaffold, buildManifest, PRESETS, MIN_CLAUDE, MIN_NODE_MAJOR };
+module.exports = { migrate, migrateApply, pluginRow, sealRow, serviceLimitRows, doltUrlOf, githubOf, presetRoles, unscriptableSurfaces, MODEL_PRESETS, main, checkPrerequisites, formatCheck, scaffold, buildManifest, PRESETS, MIN_CLAUDE, MIN_NODE_MAJOR };
 
-if (require.main === module) process.exitCode = main(process.argv.slice(2));
+if (require.main === module) Promise.resolve(main(process.argv.slice(2))).then((c) => { process.exitCode = c; });

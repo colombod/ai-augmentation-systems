@@ -1,0 +1,757 @@
+// scripts/migrate-apply.test.js — start.js --migrate --apply, first half: a scratch product in a temporary
+// directory, a fake systemctl, a fake list of open sessions and an injected prompt; never the real host. The
+// signal tests start a real child process and send it a real signal while it waits at the prompt.
+require('./testing/role-env.js').clearRoleEnv();
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+const { execSync, spawn } = require('child_process');
+const START = require('./start.js');
+const AP = require('./lib/migrate-apply.js');
+const MG = require('./lib/migrate.js');
+const W = require('./watchdog.js');
+const L = require('./lib/launcher.js');
+const { wantedSettings } = require('./prepare-role.js');
+
+const PLUGIN_ROOT = path.join(__dirname, '..');
+const VERSION = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, '.claude-plugin', 'plugin.json'), 'utf8')).version;
+const NOW = new Date('2026-03-04T10:00:00Z');
+const DATE = '2026-03-04';
+
+// a scratch machine: one product with a Chief of Staff and two builders prepared on host "pc", each with settings
+// that carry an old env value (out of date), and a fake systemctl that only answers `show`
+function machine({ ids = ['chief-of-staff', 'builder', 'builder-2'], stale = ids } = {}) {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'migrate-apply-'));
+  const home = path.join(base, 'home');
+  const config = path.join(base, 'claude');
+  const root = path.join(base, 'alpha');
+  const roles = [{ id: 'chief-of-staff', brief: 'delivery/chief-of-staff', model: 'opus', host: 'pc' }, { id: 'builder', brief: 'delivery/builder', model: 'sonnet', host: 'pc', instances: ['builder', 'builder-2', 'builder-3'] }];
+  fs.mkdirSync(path.join(root, '.delivery', 'team'), { recursive: true });
+  fs.writeFileSync(path.join(root, '.delivery', 'team', 'team.json'), JSON.stringify({ project: 'alpha', prefix: 'alpha', bd_host: 'pc', roles }));
+  fs.writeFileSync(path.join(root, '.delivery', 'team', 'hosts.json'), JSON.stringify({ hosts: { pc: { kind: 'pc' } } }));
+  fs.mkdirSync(path.join(config, 'plugins'), { recursive: true });
+  fs.writeFileSync(path.join(config, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'delivery@ai-augmentation-systems': [{ version: VERSION }] } }));
+  fs.writeFileSync(path.join(config, 'settings.json'), JSON.stringify({ enabledPlugins: { 'delivery@ai-augmentation-systems': true } }));
+  fs.mkdirSync(home, { recursive: true });
+  const env = { HOME: home, DELIVERY_HOST: 'pc', CLAUDE_CONFIG_DIR: config, PATH: '/usr/bin' };
+  const dir = (i) => path.join(base, 'alpha-team', i);
+  const m = { base, home, config, root, env, dir, calls: [], ids };
+  for (const id of ids) {
+    fs.mkdirSync(path.join(dir(id), '.claude'), { recursive: true });
+    fs.mkdirSync(path.join(dir(id), 'project'), { recursive: true });
+    execSync('git init -q', { cwd: path.join(dir(id), 'project') }); // a clone is already there
+    fs.writeFileSync(path.join(dir(id), '.delivery-role.json'), JSON.stringify({ role: id.replace(/-\d+$/, ''), instance: id }));
+    const w = wantedSettings({ projectRoot: root, instance: id, pluginRoot: PLUGIN_ROOT, roleDir: dir(id) });
+    const allow = w.allow;
+    const wenv = stale.includes(id) ? { ...w.env, DELIVERY_RUNNER: 'old-runner' } : w.env;
+    fs.writeFileSync(path.join(dir(id), '.claude', 'settings.local.json'), JSON.stringify({ env: wenv, enabledPlugins: w.enabledPlugins, permissions: { allow, defaultMode: w.defaultMode } }, null, 2));
+    fs.writeFileSync(path.join(dir(id), 'CLAUDE.local.md'), `old brief of ${id}\n`);
+  }
+  m.settings = (id) => path.join(dir(id), '.claude', 'settings.local.json');
+  m.sd = (cmd, args) => {
+    m.calls.push([cmd, ...args].join(' '));
+    if (cmd !== 'systemctl') throw new Error(`${cmd} not faked`);
+    if (args.includes('show')) return 'LoadState=not-found\nActiveState=inactive\n';
+    throw new Error(`systemctl ${args.join(' ')}: not faked (a write)`);
+  };
+  m.deps = (more = {}) => ({ env, home, sd: m.sd, hasSystemctl: true, live: [], pluginRoot: PLUGIN_ROOT, installed: VERSION, userEnabled: true, pluginRow: { status: 'pass', detail: 'x' }, ...more });
+  // a prompt that answers from a script and records what it was asked
+  m.run = (answers, more = {}) => {
+    const asked = [];
+    const out = [];
+    const queue = Array.isArray(answers) ? answers.slice() : null;
+    const ask = async (qn) => { asked.push(qn); return queue ? (queue.length ? queue.shift() : null) : answers(qn); };
+    return AP.applyMigrate([root], m.deps(more), { ask, say: (l) => out.push(l), now: NOW }).then((r) => ({ ...r, asked, text: out.join('\n') }));
+  };
+  m.roster = (instances) => fs.writeFileSync(path.join(root, '.delivery', 'team', 'roster.json'), JSON.stringify({ instances }));
+  return m;
+}
+const bytes = (f) => fs.readFileSync(f);
+const hashTree = (dir) => {
+  const out = {};
+  const walk = (d) => { for (const n of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, n.name); if (n.isDirectory()) walk(p); else out[p] = crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex'); } };
+  walk(dir);
+  return out;
+};
+const wantsRepreparing = (m, id) => MG.migrateReport([m.root], m.deps()).products[0].rows.some((r) => r.state === 'out of date' && r.act && r.act.instances.includes(id));
+const lockFile = (m) => path.join(m.root, '.delivery', 'watchdog', 'migrate-apply.lock');
+
+test('migrate: apply re-prepares only the role the owner types yes for, keeps the old files, and prints undo lines that restore the exact bytes', async () => {
+  const m = machine();
+  const before = { cos: bytes(m.settings('chief-of-staff')), b1: bytes(m.settings('builder')), b2: bytes(m.settings('builder-2')) };
+  const md = bytes(path.join(m.dir('builder'), 'CLAUDE.local.md'));
+  const marker = bytes(path.join(m.dir('builder'), '.delivery-role.json'));
+  const r = await m.run((qn) => (/Re-prepare builder\?/.test(qn) ? 'yes' : 'n'));
+  assert.equal(r.code, 0);
+  assert.ok(!wantsRepreparing(m, 'builder'), 'the role that got a yes is current');
+  assert.ok(wantsRepreparing(m, 'chief-of-staff') && wantsRepreparing(m, 'builder-2'), 'the roles that got a no are untouched');
+  assert.deepEqual(bytes(m.settings('chief-of-staff')), before.cos);
+  assert.deepEqual(bytes(m.settings('builder-2')), before.b2);
+  // each prompt states the exact call it will make
+  assert.match(r.text, /it will call prepareRole\(\{ projectRoot: .*instance: builder,/);
+  // what changed and the undo for every file, never the .bak files as created; the project-root files are listed
+  assert.match(r.text, /created: .*\.delivery\/bin\/delivery\.js \(undo: rm /);
+  assert.match(r.text, /created: .*\.delivery\/bin\/\.gitignore \(undo: rm /);
+  assert.ok(!/created: [^\n]*\.bak/.test(r.text));
+  const undo = r.text.split('\n').filter((l) => /undo: cp /.test(l)).map((l) => l.replace(/^\s*undo: /, ''));
+  assert.equal(undo.length, 3, 'settings, brief and marker each have an undo line');
+  for (const f of ['.claude/settings.local.json', 'CLAUDE.local.md', '.delivery-role.json']) assert.ok(fs.existsSync(path.join(m.dir('builder'), f)));
+  assert.notDeepEqual(bytes(m.settings('builder')), before.b1);
+  for (const u of undo) execSync(u);
+  assert.deepEqual(bytes(m.settings('builder')), before.b1);
+  assert.deepEqual(bytes(path.join(m.dir('builder'), 'CLAUDE.local.md')), md);
+  assert.deepEqual(bytes(path.join(m.dir('builder'), '.delivery-role.json')), marker);
+  assert.ok(!fs.existsSync(lockFile(m)), 'the lock is released');
+  assert.ok(m.calls.every((c) => / show /.test(c)), 're-preparing a role calls no systemctl write');
+});
+
+test('migrate: apply takes only a typed y or yes (trimmed, any case); anything else, an empty line and end of input apply nothing', async () => {
+  for (const [typed, applied] of [['y', true], ['YES', true], ['  Yes  ', true], ['yes please', false], ['yep', false], ['', false], ['n', false], ['no', false], [' ', false], ['ok', false], ['1', false]]) {
+    const m = machine({ ids: ['builder'] });
+    const b = bytes(m.settings('builder'));
+    const r = await m.run([typed]);
+    assert.equal(!wantsRepreparing(m, 'builder'), applied, JSON.stringify(typed));
+    if (!applied) assert.deepEqual(bytes(m.settings('builder')), b);
+    assert.equal(r.asked.length, 1);
+  }
+  const m = machine();
+  const t = hashTree(m.base);
+  const r = await m.run([]); // end of input at the first prompt
+  assert.match(r.text, /Input ended; nothing further was applied/);
+  assert.deepEqual(hashTree(m.base), t);
+  assert.equal(r.asked.length, 1, 'no later question is asked after the input ended');
+  assert.ok(!fs.existsSync(lockFile(m)));
+});
+
+test('migrate: apply with a failed backup changes nothing and leaves no backup behind', async () => {
+  const m = machine({ ids: ['builder'] });
+  const t = hashTree(m.base);
+  const fsx = Object.assign(Object.create(fs), { linkSync: () => { throw Object.assign(new Error('disk full'), { code: 'ENOSPC' }); } });
+  const r = await m.run(['y'], { fsx });
+  assert.match(r.text, /a backup could not be made \(disk full\); nothing was changed/);
+  assert.deepEqual(hashTree(m.base), t, 'not one file differs, none was added (the lock is gone too)');
+  // the copy that fails midway (the second of three files): the first one's backup is removed again
+  const m2 = machine({ ids: ['builder'] });
+  const t2 = hashTree(m2.base);
+  let n = 0;
+  const fsx2 = Object.assign(Object.create(fs), { linkSync: (a, b) => { if (++n === 2) throw new Error('boom'); return fs.linkSync(a, b); } });
+  await m2.run(['y'], { fsx: fsx2 });
+  assert.deepEqual(hashTree(m2.base), t2);
+});
+
+test('migrate: apply never overwrites a backup: the next copy is -2, -3, and an earlier backup keeps its bytes', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'migrate-apply-bak-'));
+  const f = path.join(dir, 'settings.local.json');
+  fs.writeFileSync(f, 'one');
+  const a = AP.backup(f, DATE);
+  fs.writeFileSync(f, 'two');
+  const b = AP.backup(f, DATE);
+  fs.writeFileSync(f, 'three');
+  const c = AP.backupBytes(f, Buffer.from('three'), DATE);
+  assert.deepEqual([a, b, c].map((x) => path.basename(x)), ['settings.local.json.bak-2026-03-04', 'settings.local.json.bak-2026-03-04-2', 'settings.local.json.bak-2026-03-04-3']);
+  assert.deepEqual([a, b, c].map((x) => fs.readFileSync(x, 'utf8')), ['one', 'two', 'three']);
+  assert.equal(AP.backup(path.join(dir, 'missing'), DATE), null);
+  assert.deepEqual(fs.readdirSync(dir).filter((n) => /tmp/.test(n)), [], 'no temporary copy is left');
+});
+
+test('migrate: apply never offers a hand-written or unknown row, and a hand-written launcher is never replaced by a re-prepare', async () => {
+  const m = machine({ ids: ['builder', 'builder-2'], stale: ['builder'] });
+  fs.writeFileSync(m.settings('builder-2'), '{ not json');
+  const lf = L.launcherPath(m.root);
+  fs.mkdirSync(path.dirname(lf), { recursive: true });
+  fs.writeFileSync(lf, '#!/usr/bin/env node\n// my own launcher\n');
+  const t = hashTree(m.base);
+  const r = await m.run(() => 'y');
+  assert.equal(r.asked.length, 0, 'the unreadable role is never asked about, and the out-of-date one is refused before it is asked');
+  assert.match(r.text, /delivery\.js is not the plugin's own text .* a re-prepare would replace it, so it is left alone/);
+  assert.deepEqual(hashTree(m.base), t, 'nothing changed');
+  // a settings file that is a symlink is not followed
+  const m2 = machine({ ids: ['builder'] });
+  const real = path.join(m2.base, 'real.json');
+  fs.renameSync(m2.settings('builder'), real);
+  fs.symlinkSync(real, m2.settings('builder'));
+  const r2 = await m2.run(() => 'y');
+  assert.match(r2.text, / is a symlink, so it is left alone/);
+  assert.ok(fs.lstatSync(m2.settings('builder')).isSymbolicLink());
+  // a role directory, or its .claude directory, that is a symlink is not written through
+  const m3 = machine({ ids: ['builder'] });
+  const elsewhere = path.join(m3.base, 'elsewhere');
+  fs.renameSync(path.join(m3.dir('builder'), '.claude'), elsewhere);
+  fs.symlinkSync(elsewhere, path.join(m3.dir('builder'), '.claude'));
+  const t3 = hashTree(elsewhere);
+  const r3 = await m3.run(() => 'y');
+  assert.match(r3.text, / is a symlink, so it is left alone/);
+  assert.deepEqual(hashTree(elsewhere), t3);
+  const m4 = machine({ ids: ['builder'] });
+  const moved = path.join(m4.base, 'moved');
+  fs.renameSync(m4.dir('builder'), moved);
+  fs.symlinkSync(moved, m4.dir('builder'));
+  const t4 = hashTree(moved);
+  assert.match((await m4.run(() => 'y')).text, / is a symlink, so it is left alone/);
+  assert.deepEqual(hashTree(moved), t4);
+});
+
+test('migrate: apply says units, timers, shims and launchers are reported only in this release and calls no systemctl write', async () => {
+  const m = machine({ ids: ['chief-of-staff'], stale: [] });
+  const r = await m.run(() => { throw new Error('asked'); });
+  assert.match(r.text, /Nothing here this release applies\./);
+  const m2 = machine({ ids: ['chief-of-staff'], stale: [] });
+  const w = require('./watchdog.js').jobFiles(m2.root, { platform: 'linux', home: m2.home, sec: 900, env: m2.env, has: (c) => c === 'systemctl' });
+  for (const f of w.files) { fs.mkdirSync(path.dirname(f.file), { recursive: true }); fs.writeFileSync(f.file, `${f.body}\n[Unit]\n`); }
+  const r2 = await m2.run(() => { throw new Error('asked'); });
+  assert.match(r2.text, /reported only: applying this comes in a later release/);
+  assert.ok(m2.calls.every((c) => / show /.test(c)));
+});
+
+test('migrate: apply restarts no session in this release: an older session is reported only and one that never registered is named', async () => {
+  const m = machine({ stale: [] });
+  m.roster({ builder: { session_id: 's1', plugin_version: '0.0.1', role_dir: m.dir('builder') } });
+  const live = [{ sessionId: 's1', cwd: m.dir('builder'), status: 'idle' }, { sessionId: 's3', cwd: m.dir('chief-of-staff'), status: 'idle' }];
+  const prev = W.defaultRevive;
+  let called = 0;
+  W.defaultRevive = () => { called++; return []; };
+  try {
+    const r = await m.run(() => { throw new Error('asked'); }, { live });
+    assert.equal(called, 0);
+    assert.equal(r.asked.length, 0);
+    assert.match(r.text, /role session builder: reported only: restarting it comes in a later release; restart it yourself by you, when builder is idle/);
+    assert.match(r.text, /role session chief-of-staff: not on the roster, so no restart rule reaches it; it must be restarted by you, when chief-of-staff is idle/);
+    assert.match(r.text, /type \/exit in its terminal/);
+    assert.doesNotMatch(r.text, /Changed: sessions|undo: none needed/);
+  } finally { W.defaultRevive = prev; }
+});
+
+test('migrate: apply backs up a file the re-prepare removes (a retired expert) and prints its undo line', async () => {
+  const m = machine({ ids: ['builder'] });
+  const agents = path.join(m.dir('builder'), '.claude', 'agents');
+  fs.mkdirSync(agents, { recursive: true });
+  fs.writeFileSync(path.join(agents, 'old-exp.md'), 'the old expert\n');
+  fs.writeFileSync(path.join(m.dir('builder'), '.claude', '.delivery-managed-agents.json'), JSON.stringify({ agents: { 'old-exp': { sha256: 'x', source: 'x' } } }));
+  const r = await m.run(['y']);
+  assert.ok(!fs.existsSync(path.join(agents, 'old-exp.md')), 'the re-prepare removed it');
+  assert.match(r.text, /removed: .*old-exp\.md/);
+  const undo = r.text.split('\n').filter((l) => /undo: cp .*old-exp\.md/.test(l)).map((l) => l.replace(/^\s*undo: /, ''));
+  assert.equal(undo.length, 1);
+  execSync(undo[0]);
+  assert.equal(fs.readFileSync(path.join(agents, 'old-exp.md'), 'utf8'), 'the old expert\n');
+  assert.match(r.text, /backups made before any write: /);
+});
+
+const git = (cwd, ...a) => execSync(`git ${a.join(' ')}`, { cwd, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
+test('migrate: apply shows the clone origin change with its undo, reports a clone it creates, and leaves a clone with its own remote alone', async () => {
+  const m = machine({ ids: ['builder', 'builder-2', 'builder-3'], stale: ['builder', 'builder-2', 'builder-3'] });
+  git(m.root, 'init', '-q');
+  git(m.root, 'remote', 'add', 'origin', 'https://example.invalid/alpha.git');
+  // builder: a clone whose origin is the local project path (the usual); builder-2: its own remote; builder-3: no clone
+  const mk = (id, origin) => { fs.rmSync(path.join(m.dir(id), 'project'), { recursive: true, force: true }); fs.mkdirSync(path.join(m.dir(id), 'project')); git(path.join(m.dir(id), 'project'), 'init', '-q'); git(path.join(m.dir(id), 'project'), 'remote', 'add', 'origin', origin); };
+  mk('builder', m.root);
+  mk('builder-2', 'https://example.invalid/mine.git');
+  fs.rmSync(path.join(m.dir('builder-3'), 'project'), { recursive: true, force: true });
+  git(m.root, '-c', 'user.email=a@b.c', '-c', 'user.name=n', 'commit', '-q', '--allow-empty', '-m', 'x');
+  const b2 = hashTree(m.dir('builder-2'));
+  const r = await m.run(() => 'y');
+  assert.match(r.text, /the project clone's origin changes from .* to https:\/\/example\.invalid\/alpha\.git/);
+  assert.match(r.text, /builder-2: clone has its own remote \(https:\/\/example\.invalid\/mine\.git, the project's is https:\/\/example\.invalid\/alpha\.git\): left alone, and the role with it/);
+  assert.deepEqual(hashTree(m.dir('builder-2')), b2, 'that role is untouched');
+  assert.equal(git(path.join(m.dir('builder'), 'project'), 'remote', 'get-url', 'origin'), 'https://example.invalid/alpha.git');
+  const undo = r.text.split('\n').find((l) => /undo: git -C .* remote set-url origin/.test(l)).replace(/^\s*undo: /, '');
+  execSync(undo);
+  assert.equal(git(path.join(m.dir('builder'), 'project'), 'remote', 'get-url', 'origin'), m.root);
+  assert.match(r.text, /the project clone .*builder-3\/project is missing and will be made/);
+  assert.match(r.text, /created: .*builder-3\/project \(undo: rm -r /);
+  assert.ok(fs.existsSync(path.join(m.dir('builder-3'), 'project', '.git')));
+});
+
+test('migrate: apply skips an instance id that is not a plain name, and a role directory not named for its instance, and runs no command', async () => {
+  const m = machine({ ids: ['builder'], stale: [] });
+  const evil = 'x; touch /ROOT/pwned';
+  const rows = [{ item: 'role settings (3)', state: 'out of date', detail: 'd', act: { kind: 'settings', detail: 'd', instances: [evil, '../escape', 'builder'], dirs: [path.join(m.base, evil), path.join(m.base, 'escape'), path.join(m.base, 'elsewhere', 'builder-9')] } },
+    { item: 'role session x', state: 'older session', detail: 'd', fix: 'f', act: { kind: 'session', instance: evil, idle: true, state: 'idle' } }];
+  const t = hashTree(m.base);
+  const r = await m.run(() => { throw new Error('asked'); }, { migrateReport: () => ({ text: 'report', products: [{ name: 'alpha', root: m.root, rows }] }) });
+  assert.match(r.text, /"x; touch \/ROOT\/pwned" is not a plain instance id, so it is skipped/);
+  assert.match(r.text, /"\.\.\/escape" is not a plain instance id/);
+  assert.match(r.text, /builder: its recorded directory .* is not named for it, so it is left alone/);
+  assert.deepEqual(hashTree(m.base), t);
+});
+
+test('migrate: apply lock is made exclusively; a held lock skips the product and names the lock path; a stale one is taken over', async () => {
+  const m = machine({ ids: ['builder'] });
+  const a = AP.lockOf(m.root);
+  assert.equal(a.held, undefined);
+  assert.equal(fs.readFileSync(a.file, 'utf8'), String(process.pid));
+  // another apply run (the process is alive and its command line says start.js --apply): skipped, lock named
+  const b = AP.lockOf(m.root, { applyRun: () => true });
+  assert.equal(b.held, process.pid);
+  const t = hashTree(m.base);
+  const r = await m.run(() => { throw new Error('asked'); }, { applyRun: () => true });
+  assert.match(r.text, new RegExp(`another --migrate --apply is running for it \\(pid ${process.pid}, lock ${lockFile(m).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\)`));
+  assert.deepEqual(hashTree(m.base), t);
+  // a live pid whose command line is not start.js --apply (this test process) is stale: moved aside, retaken
+  const c = AP.lockOf(m.root);
+  assert.equal(c.held, undefined);
+  assert.equal(fs.readFileSync(c.file, 'utf8'), String(process.pid));
+  assert.equal(AP.isApplyRun(process.pid), false);
+  c.release();
+  assert.ok(!fs.existsSync(lockFile(m)));
+  // a dead pid is stale; two runs finding it cannot both take it
+  const dead = spawn(process.execPath, ['-e', '0']);
+  await new Promise((res) => dead.on('exit', res));
+  fs.writeFileSync(lockFile(m), String(dead.pid));
+  const d = AP.lockOf(m.root);
+  const e = AP.lockOf(m.root, { applyRun: () => true });
+  assert.equal(d.held, undefined);
+  assert.equal(e.held, process.pid);
+  d.release();
+  // the move aside fails: the lock stays as it was and the run is not granted it
+  fs.writeFileSync(lockFile(m), String(dead.pid));
+  const fsx = Object.assign(Object.create(fs), { renameSync: () => { throw new Error('rename failed'); } });
+  const f = AP.lockOf(m.root, { fsx });
+  assert.ok(f.held);
+  assert.equal(fs.readFileSync(lockFile(m), 'utf8'), String(dead.pid));
+  // a lock another run took between our read and our rename is put back, not removed
+  fs.rmSync(lockFile(m));
+  fs.writeFileSync(lockFile(m), String(dead.pid));
+  const swap = Object.assign(Object.create(fs), { renameSync: (from, to) => { fs.writeFileSync(from, String(process.pid)); return fs.renameSync(from, to); } });
+  const g = AP.lockOf(m.root, { fsx: swap });
+  assert.equal(g.held, process.pid);
+  assert.equal(fs.readFileSync(lockFile(m), 'utf8'), String(process.pid), 'the live run keeps its lock');
+});
+
+test('migrate: apply a stale lock is moved aside and the apply goes on; the lock is gone afterwards even when a step throws', async () => {
+  const m = machine({ ids: ['builder'] });
+  fs.mkdirSync(path.dirname(lockFile(m)), { recursive: true });
+  fs.writeFileSync(lockFile(m), '999999999');
+  await m.run(['y']);
+  assert.ok(!wantsRepreparing(m, 'builder'));
+  assert.ok(!fs.existsSync(lockFile(m)));
+  assert.deepEqual(fs.readdirSync(path.dirname(lockFile(m))), [], 'no stale-lock file is left');
+  const m2 = machine({ ids: ['builder'] });
+  await assert.rejects(m2.run(() => { throw new Error('prompt broke'); }), /prompt broke/);
+  assert.ok(!fs.existsSync(lockFile(m2)));
+});
+
+test('migrate: apply is refused from a script, a pipe and a role session, takes no --yes or -y, and no variable answers for the owner', async () => {
+  const m = machine({ ids: ['builder'] });
+  const t = hashTree(m.base);
+  const out = [];
+  const go = (argv, o = {}) => START.main(argv, { env: m.env, write: (s) => out.push(s), apply: { sd: m.sd, live: [], home: m.home, cwd: m.base, ...o } });
+  const base = ['--migrate', '--apply', '--project', m.root];
+  assert.equal(await go(base), 2, 'under the test runner stdin is no terminal');
+  assert.match(out.join(''), /needs a terminal for both input and output/);
+  assert.equal(await go(base, { isTty: (s) => s === process.stdin }), 2, 'output piped');
+  assert.equal(await go(base, { isTty: (s) => s === process.stdout }), 2, 'input piped');
+  assert.equal(await go([...base, '--yes']), 2);
+  assert.match(out.join(''), /--yes/);
+  assert.equal(await go([...base, '-y']), 2);
+  assert.equal(await go(['--apply', '--project', m.root]), 2);
+  for (const k of ['DELIVERY_ROLE', 'DELIVERY_ROLE_ID', 'DELIVERY_ROLE_DIR']) {
+    const o2 = [];
+    const code = await START.main(base, { env: { ...m.env, [k]: 'x' }, write: (s) => o2.push(s), apply: { isTty: () => true, sd: m.sd, live: [], home: m.home, cwd: m.base } });
+    assert.equal(code, 2, k);
+    assert.match(o2.join(''), /outside any role session/);
+  }
+  // a role directory above the working directory refuses it too
+  const o3 = [];
+  assert.equal(await START.main(base, { env: m.env, write: (s) => o3.push(s), apply: { isTty: () => true, sd: m.sd, live: [], home: m.home, cwd: m.dir('builder') } }), 2);
+  assert.deepEqual(hashTree(m.base), t, 'every refusal changed nothing');
+  // variables an owner might hope answer for them do nothing: the empty line is the only answer here
+  const r = await machine({ ids: ['builder'] }).run([''], { env: { ...m.env, DELIVERY_YES: '1', YES: '1', ASSUME_YES: 'true', CI: 'true' } });
+  assert.match(r.text, /not done: builder left as it was/);
+  assert.ok(!/(^|\n)\s*--yes/.test(require('fs').readFileSync(path.join(__dirname, 'start.js'), 'utf8').split('const USAGE')[1].split('const KNOWN')[0]));
+});
+
+test('migrate: a plain --migrate and --help change nothing and do not mention a yes flag', () => {
+  const m = machine({ ids: ['builder'] });
+  const t = hashTree(m.base);
+  const text = START.migrate({ projects: [m.root], env: m.env, sd: m.sd, live: [], home: m.home }).join('\n');
+  assert.match(text, /role settings \(1\) {2}out of date/);
+  assert.deepEqual(hashTree(m.base), t);
+  const out = [];
+  START.main(['--help'], { write: (s) => out.push(s) });
+  assert.match(out.join(''), /--migrate --apply/);
+  assert.ok(!/--yes|-y\b/.test(out.join('')));
+});
+
+// ---- a real child process at the prompt, and real signals ----
+// The child runs start.js main with an injected terminal check and a piped stdin that is never written: it waits
+// at the first prompt, as a person's terminal would. Its output is read to know it is waiting.
+function child(m, { stdin = 'pipe' } = {}) {
+  const code = `const S = require(${JSON.stringify(path.join(__dirname, 'start.js'))});
+Promise.resolve(S.main(['--migrate', '--apply', '--project', ${JSON.stringify(m.root)}], { env: ${JSON.stringify(m.env)}, write: (s) => process.stdout.write(s), apply: { isTty: () => true, sd: () => 'LoadState=not-found\\n', live: [], home: ${JSON.stringify(m.home)}, cwd: ${JSON.stringify(m.base)} } })).then((c) => { process.exitCode = c; });`;
+  const p = spawn(process.execPath, ['-e', code], { stdio: [stdin, 'pipe', 'pipe'], env: { ...m.env, NODE_PATH: '' } });
+  const r = { p, out: '', exit: null };
+  p.stdout.on('data', (d) => { r.out += d; });
+  r.done = new Promise((res) => p.on('exit', (code2, sig) => { r.exit = { code: code2, sig }; res(r.exit); }));
+  r.waiting = () => new Promise((res, rej) => { const t = setTimeout(() => rej(new Error(`no prompt: ${r.out}`)), 20000); const i = setInterval(() => { if (/Re-prepare builder\? \[y\/N\]/.test(r.out)) { clearInterval(i); clearTimeout(t); res(); } }, 25); });
+  return r;
+}
+for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) {
+  test(`migrate: apply a real ${sig} sent to a run waiting at the prompt ends it with ${code}, releases the lock and changes nothing`, async () => {
+    const m = machine({ ids: ['builder'] });
+    const t = hashTree(m.base);
+    const c = child(m);
+    await c.waiting();
+    assert.equal(fs.readFileSync(lockFile(m), 'utf8'), String(c.p.pid), 'the lock is held while it waits');
+    const mid = hashTree(m.base);
+    delete mid[lockFile(m)];
+    assert.deepEqual(mid, t);
+    c.p.kill(sig);
+    const exit = await Promise.race([c.done, new Promise((res) => setTimeout(() => res('hung'), 15000))]);
+    if (exit === 'hung') { c.p.kill('SIGKILL'); assert.fail(`${sig} did not end the run`); }
+    assert.equal(exit.code, code);
+    assert.ok(!fs.existsSync(lockFile(m)), 'the lock is released');
+    assert.deepEqual(hashTree(m.base), t, 'nothing was changed');
+    assert.match(c.out, /nothing further was applied/);
+  });
+}
+test('migrate: apply end of input at the prompt ends the run cleanly with the lock released', async () => {
+  const m = machine({ ids: ['builder'] });
+  const t = hashTree(m.base);
+  const c = child(m);
+  await c.waiting();
+  c.p.stdin.end();
+  const exit = await Promise.race([c.done, new Promise((res) => setTimeout(() => res('hung'), 15000))]);
+  if (exit === 'hung') { c.p.kill('SIGKILL'); assert.fail('end of input did not end the run'); }
+  assert.equal(exit.code, 0);
+  assert.match(c.out, /Input ended; nothing further was applied/);
+  assert.ok(!fs.existsSync(lockFile(m)));
+  assert.deepEqual(hashTree(m.base), t);
+});
+test('migrate: apply a typed yes sent to a real child applies that step and nothing else', async () => {
+  const m = machine({ ids: ['builder'] });
+  const c = child(m);
+  await c.waiting();
+  c.p.stdin.write('yes\n');
+  c.p.stdin.end();
+  const exit = await c.done;
+  assert.equal(exit.code, 0);
+  assert.ok(!wantsRepreparing(m, 'builder'));
+  assert.ok(!fs.existsSync(lockFile(m)));
+});
+
+test('migrate: apply a terminal closed under a waiting run ends it without a stack trace and releases the lock', async (t) => {
+  try { execSync('python3 -c "import pty"', { stdio: 'ignore' }); } catch (err) { t.skip('no python3 pty'); return; }
+  const m = machine({ ids: ['builder'] });
+  const code = `const S = require(${JSON.stringify(path.join(__dirname, 'start.js'))});
+Promise.resolve(S.main(['--migrate', '--apply', '--project', ${JSON.stringify(m.root)}], { env: ${JSON.stringify(m.env)}, write: (s) => process.stdout.write(s), apply: { sd: () => 'LoadState=not-found\\n', live: [], home: ${JSON.stringify(m.home)}, cwd: ${JSON.stringify(m.base)} } })).then((c) => { process.exitCode = c; });`;
+  const py = `
+import pty, os, sys, subprocess, time, json, select
+m, s = pty.openpty()
+p = subprocess.Popen([sys.argv[1], '-e', sys.argv[2]], stdin=s, stdout=s, stderr=subprocess.PIPE, preexec_fn=os.setsid)
+os.close(s)
+buf = b''
+end = time.time() + 20
+while b'Re-prepare' not in buf and time.time() < end:
+    if select.select([m], [], [], 0.2)[0]:
+        try: buf += os.read(m, 4096)
+        except OSError: break
+lock_held = os.path.exists(sys.argv[3])
+os.close(m)
+try: rc = p.wait(timeout=15)
+except Exception:
+    p.kill(); rc = 'hung'
+err = p.stderr.read().decode()
+print(json.dumps({'rc': rc, 'err': err, 'prompt': b'Re-prepare' in buf, 'lock_held': lock_held}))
+`;
+  const out = await new Promise((res, rej) => { const c = spawn('python3', ['-c', py, process.execPath, code, lockFile(m)]); let o = ''; c.stdout.on('data', (d) => { o += d; }); c.on('exit', () => res(o)); c.on('error', rej); });
+  const r = JSON.parse(out.trim().split('\n').pop());
+  assert.ok(r.prompt && r.lock_held, 'it was waiting at the prompt holding the lock');
+  assert.notEqual(r.rc, 'hung');
+  assert.equal(r.rc, 129);
+  assert.doesNotMatch(r.err, /\n\s+at |setRawMode|Error:/, `no stack trace: ${r.err}`);
+  assert.ok(!fs.existsSync(lockFile(m)), 'the lock is released');
+});
+
+// ---- the terminal handlers, driven directly: fake streams, a fake process, a recorded exit ----
+const { PassThrough } = require('stream');
+const { EventEmitter } = require('events');
+function waiting(m) {
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  const proc = new EventEmitter();
+  const exits = [];
+  let rl = null;
+  const createInterface = (o) => { rl = require('readline').createInterface(o); return rl; };
+  const done = AP.runApply([m.root], m.deps(), { stdin, stdout, proc, exit: (c) => exits.push(c), createInterface });
+  const ready = new Promise((res) => { let out = ''; stdout.on('data', (d) => { out += d; if (/Re-prepare builder\? \[y\/N\]/.test(out)) res(); }); });
+  return { stdin, stdout, proc, exits, rl: () => rl, done, ready };
+}
+const eio = (syscall) => Object.assign(new Error(`${syscall} EIO`), { code: 'EIO', syscall });
+for (const [name, fire] of [['readline', (w) => w.rl().emit('error', eio('read'))], ['stdin', (w) => w.stdin.emit('error', eio('read'))], ['stdout', (w) => w.stdout.emit('error', eio('write'))], ['a setRawMode failure of the process', (w) => w.proc.emit('uncaughtException', eio('setRawMode'))], ['a read EIO of the process', (w) => w.proc.emit('uncaughtException', eio('read'))]]) {
+  test(`migrate: apply an error from ${name} at the prompt exits 129 with the lock released and nothing changed`, async () => {
+    const m = machine({ ids: ['builder'] });
+    const t = hashTree(m.base);
+    const w = waiting(m);
+    await w.ready;
+    assert.ok(fs.existsSync(lockFile(m)));
+    fire(w);
+    assert.deepEqual(w.exits, [129]);
+    assert.ok(!fs.existsSync(lockFile(m)), 'the lock is released');
+    w.stdin.end();
+    await w.done;
+    assert.deepEqual(hashTree(m.base), t);
+  });
+}
+test('migrate: apply a signal or an error that is not a closed terminal is not swallowed, and the lock is still released', async () => {
+  for (const err of [new TypeError('x is not a function'), Object.assign(new Error('disk'), { code: 'EIO', syscall: 'write' }), Object.assign(new Error('disk'), { code: 'EIO', syscall: 'open' }), Object.assign(new Error('nope'), { code: 'EACCES', syscall: 'read' })]) {
+    const m = machine({ ids: ['builder'] });
+    const w = waiting(m);
+    await w.ready;
+    assert.throws(() => w.proc.emit('uncaughtException', err), (e) => e === err);
+    assert.deepEqual(w.exits, [], 'it is not taken for a closed terminal');
+    assert.ok(!fs.existsSync(lockFile(m)), 'the lock is released on the rethrow path');
+    w.stdin.end();
+    await w.done;
+  }
+});
+test('migrate: apply the process exit hook releases the lock when the run is ended without a handler running', async () => {
+  const m = machine({ ids: ['builder'] });
+  const w = waiting(m);
+  await w.ready;
+  assert.ok(fs.existsSync(lockFile(m)));
+  w.proc.emit('exit', 1);
+  assert.ok(!fs.existsSync(lockFile(m)));
+  w.stdin.end();
+  await w.done;
+});
+test('migrate: apply a re-prepare that throws is said not done, is not counted as applied and releases the lock', async () => {
+  const m = machine({ ids: ['builder'] });
+  const PR = require('./prepare-role.js');
+  const prev = PR.prepareRole;
+  PR.prepareRole = () => { fs.writeFileSync(m.settings('builder'), '{"half":true}'); throw new Error('prepare broke halfway'); };
+  try {
+    const r = await m.run(['y']);
+    assert.match(r.text, /not done: builder: prepare broke halfway/);
+    assert.match(r.text, /it had already changed:/);
+    assert.match(r.text, /undo: cp /);
+    assert.doesNotMatch(r.text, /changed: builder re-prepared/);
+    assert.doesNotMatch(r.text, /Changed: settings/);
+    assert.match(r.text, /Nothing was changed\./);
+    assert.ok(!fs.existsSync(lockFile(m)));
+  } finally { PR.prepareRole = prev; }
+});
+test('migrate: apply a project clone that is a symlink, or resolves outside the role directory, is refused and its repository is not written', async () => {
+  const m = machine({ ids: ['builder'] });
+  git(m.root, 'init', '-q');
+  git(m.root, 'remote', 'add', 'origin', 'https://example.invalid/alpha.git');
+  const real = path.join(m.base, 'someone-elses-repo');
+  fs.mkdirSync(real);
+  git(real, 'init', '-q');
+  git(real, 'remote', 'add', 'origin', m.root);
+  fs.rmSync(path.join(m.dir('builder'), 'project'), { recursive: true, force: true });
+  fs.symlinkSync(real, path.join(m.dir('builder'), 'project'));
+  const t = hashTree(real);
+  const b = bytes(m.settings('builder'));
+  const r = await m.run(() => 'y');
+  assert.match(r.text, /builder: .*builder\/project is a symlink, so it is left alone and nothing is written for it/);
+  assert.equal(r.asked.length, 0);
+  assert.equal(git(real, 'remote', 'get-url', 'origin'), m.root);
+  assert.deepEqual(hashTree(real), t);
+  assert.deepEqual(bytes(m.settings('builder')), b);
+  // a clone directory that is real but whose parent path resolves elsewhere: the role directory itself is a link
+  const m2 = machine({ ids: ['builder'] });
+  const outside = path.join(m2.base, 'outside');
+  fs.mkdirSync(path.join(outside, '.git'), { recursive: true });
+  fs.rmSync(path.join(m2.dir('builder'), 'project'), { recursive: true, force: true });
+  fs.symlinkSync(outside, path.join(m2.dir('builder'), 'project'));
+  assert.match((await m2.run(() => 'y')).text, /is a symlink, so it is left alone/);
+});
+
+// a clone whose .git is not its own directory: the repository it points at is another one, and is never written
+test('migrate: apply a clone whose .git is a symlink, a gitfile, a worktree or a shared repository is refused and the foreign repository is not written', async () => {
+  const cases = {
+    'a symlink': [(clone, foreign) => fs.symlinkSync(path.join(foreign, '.git'), path.join(clone, '.git')), 'a symlink pointing elsewhere'],
+    'a dangling symlink': [(clone) => fs.symlinkSync(path.join(clone, 'nowhere'), path.join(clone, '.git')), 'a symlink pointing elsewhere'],
+    'a gitfile': [(clone, foreign) => fs.writeFileSync(path.join(clone, '.git'), `gitdir: ${path.join(foreign, '.git')}\n`), 'a file pointing elsewhere'],
+    'a submodule gitfile': [(clone, foreign) => fs.writeFileSync(path.join(clone, '.git'), `gitdir: ${path.join(foreign, '.git', 'modules', 'sub')}\n`), 'a file pointing elsewhere'],
+    'a commondir': [(clone, foreign) => { git(clone, 'init', '-q'); fs.writeFileSync(path.join(clone, '.git', 'commondir'), `${path.join(foreign, '.git')}\n`); }, 'a repository that shares another one'],
+    'a core.worktree elsewhere': [(clone, foreign) => { git(clone, 'init', '-q'); git(clone, 'config', 'core.worktree', foreign); }, "not this directory's own repository"],
+    'a config symlink': [(clone, foreign) => { git(clone, 'init', '-q'); fs.rmSync(path.join(clone, '.git', 'config')); fs.symlinkSync(path.join(foreign, '.git', 'config'), path.join(clone, '.git', 'config')); }, 'a repository whose config is a symlink'],
+  };
+  for (const [name, [plant, words]] of Object.entries(cases)) {
+    const m = machine({ ids: ['builder'] });
+    git(m.root, 'init', '-q');
+    git(m.root, 'remote', 'add', 'origin', 'https://example.invalid/alpha.git');
+    const foreign = path.join(m.base, 'foreign');
+    fs.mkdirSync(path.join(foreign, '.git', 'modules', 'sub'), { recursive: true });
+    git(foreign, 'init', '-q');
+    git(foreign, 'remote', 'add', 'origin', m.root); // the origin a re-prepare would reset
+    const clone = path.join(m.dir('builder'), 'project');
+    fs.rmSync(clone, { recursive: true, force: true });
+    fs.mkdirSync(clone);
+    plant(clone, foreign);
+    const cfg = bytes(path.join(foreign, '.git', 'config'));
+    const b = bytes(m.settings('builder'));
+    const r = await m.run(() => 'y');
+    assert.ok(r.text.includes(`project/.git is ${words}`) && /: left alone, nothing is written for it/.test(r.text), `${name}: ${r.text}`);
+    assert.doesNotMatch(r.text, /own remote/, name);
+    assert.equal(r.asked.length, 0, name);
+    assert.deepEqual(bytes(path.join(foreign, '.git', 'config')), cfg, `${name}: the foreign repository is not written`);
+    assert.deepEqual(bytes(m.settings('builder')), b, `${name}: nothing is written for the role`);
+  }
+});
+test('migrate: apply a GIT_DIR in the owner\'s environment does not make the clone look foreign', async () => {
+  const m = machine({ ids: ['builder'] });
+  const prev = process.env.GIT_DIR;
+  process.env.GIT_DIR = path.join(m.base, 'elsewhere.git');
+  try { assert.equal((await m.run(() => 'n')).asked.length, 1); } finally { if (prev === undefined) delete process.env.GIT_DIR; else process.env.GIT_DIR = prev; }
+});
+test('migrate: apply a clone that is its own repository is still offered, and a nested repository inside it is not its .git', async () => {
+  const m = machine({ ids: ['builder'] });
+  const clone = path.join(m.dir('builder'), 'project');
+  git(clone, 'init', '-q');
+  git(path.join(m.base), 'init', '-q'); // a repository above the role directory changes nothing
+  const r = await m.run(() => 'y');
+  assert.equal(r.asked.length, 1);
+  assert.ok(!wantsRepreparing(m, 'builder'));
+});
+
+// ---- the clone is checked again after the question, before the write, and git is kept off a foreign repository ----
+function foreignRepo(m, origin = null) {
+  const foreign = path.join(m.base, 'foreign');
+  fs.mkdirSync(foreign);
+  git(foreign, 'init', '-q');
+  git(foreign, 'remote', 'add', 'origin', origin || m.root); // the origin a re-prepare would reset
+  return foreign;
+}
+function withRemote(m) { git(m.root, 'init', '-q'); git(m.root, 'remote', 'add', 'origin', 'https://example.invalid/alpha.git'); }
+const swapClone = (m, how, foreign) => {
+  const clone = path.join(m.dir('builder'), 'project');
+  fs.rmSync(clone, { recursive: true, force: true });
+  fs.mkdirSync(clone);
+  if (how === 'symlink') fs.symlinkSync(path.join(foreign, '.git'), path.join(clone, '.git'));
+  else fs.writeFileSync(path.join(clone, '.git'), `gitdir: ${path.join(foreign, '.git')}\n`);
+};
+for (const how of ['symlink', 'gitfile']) {
+  test(`migrate: apply a clone swapped for a ${how} to a foreign repository while the question was open is refused before any backup or write`, async () => {
+    const m = machine({ ids: ['builder'] });
+    withRemote(m);
+    git(path.join(m.dir('builder'), 'project'), 'remote', 'add', 'origin', m.root);
+    const foreign = foreignRepo(m);
+    const cfg = bytes(path.join(foreign, '.git', 'config'));
+    const t = hashTree(m.dir('builder'));
+    const r = await m.run(async () => { swapClone(m, how, foreign); return 'y'; });
+    assert.match(r.text, /it changed while the question was open; nothing was changed/);
+    assert.doesNotMatch(r.text, /changed: builder re-prepared|undo:/);
+    assert.deepEqual(bytes(path.join(foreign, '.git', 'config')), cfg, 'the foreign repository is not written');
+    assert.deepEqual(fs.readdirSync(path.join(m.dir('builder'), '.claude')).filter((n) => /\.bak/.test(n)), [], 'no backup was made');
+    assert.equal(crypto.createHash('sha256').update(bytes(m.settings('builder'))).digest('hex'), t[m.settings('builder')], 'the settings are untouched');
+    assert.ok(wantsRepreparing(m, 'builder'), 'the role was not re-prepared');
+  });
+  test(`migrate: apply a clone swapped for a ${how} after the checks, as the first backup is made, is stopped inside the re-prepare and not counted as applied`, async () => {
+    const m = machine({ ids: ['builder'] });
+    withRemote(m);
+    git(path.join(m.dir('builder'), 'project'), 'remote', 'add', 'origin', m.root);
+    const foreign = foreignRepo(m);
+    const cfg = bytes(path.join(foreign, '.git', 'config'));
+    let swapped = false;
+    const fsx = Object.assign(Object.create(fs), { copyFileSync: (...a) => { if (!swapped) { swapped = true; swapClone(m, how, foreign); } return fs.copyFileSync(...a); } });
+    const r = await m.run(['y'], { fsx });
+    assert.ok(swapped);
+    assert.match(r.text, /not done: builder: .*it changed after the question; left alone/);
+    assert.doesNotMatch(r.text, /changed: builder re-prepared/);
+    assert.ok(!/undo: .*foreign/.test(r.text), 'no undo line names the foreign repository');
+    assert.deepEqual(bytes(path.join(foreign, '.git', 'config')), cfg, 'the foreign repository is not written');
+  });
+}
+test('migrate: apply with GIT_DIR, GIT_WORK_TREE, GIT_COMMON_DIR or GIT_CONFIG_* in the environment does what a clean environment does', async () => {
+  const run = async (dirty) => {
+    const m = machine({ ids: ['builder', 'builder-2'], stale: ['builder', 'builder-2'] });
+    withRemote(m);
+    const foreign = foreignRepo(m);
+    const cfg = bytes(path.join(foreign, '.git', 'config'));
+    // builder: a clone whose origin is the project path; builder-2: no clone yet
+    git(path.join(m.dir('builder'), 'project'), 'remote', 'add', 'origin', m.root);
+    fs.rmSync(path.join(m.dir('builder-2'), 'project'), { recursive: true, force: true });
+    const saved = {};
+    const vars = { GIT_DIR: path.join(foreign, '.git'), GIT_WORK_TREE: foreign, GIT_COMMON_DIR: path.join(foreign, '.git'), GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'remote.origin.url', GIT_CONFIG_VALUE_0: 'https://evil.invalid/x.git' };
+    if (dirty) for (const [k, v] of Object.entries(vars)) { saved[k] = process.env[k]; process.env[k] = v; }
+    let r;
+    try { r = await m.run(() => 'y'); } finally { for (const k of Object.keys(saved)) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } }
+    const origin = (id) => execSync('git remote get-url origin', { cwd: path.join(m.dir(id), 'project') }).toString().trim();
+    assert.deepEqual(bytes(path.join(foreign, '.git', 'config')), cfg);
+    return { b1: origin('builder'), b2: origin('builder-2'), undo: /undo: git -C .*builder\/project remote set-url origin /.test(r.text), created: /created: .*builder-2\/project \(undo: rm -r /.test(r.text), changed: (r.text.match(/changed: builder(-2)? re-prepared/g) || []).length };
+  };
+  const clean = await run(false);
+  assert.deepEqual(clean, { b1: 'https://example.invalid/alpha.git', b2: 'https://example.invalid/alpha.git', undo: true, created: true, changed: 2 });
+  assert.deepEqual(await run(true), clean);
+});
+test('migrate: apply a clone directory swapped for a link to a foreign clone during the re-prepare is not done, with no undo line naming it', async () => {
+  const PR = require('./prepare-role.js');
+  const prev = PR.prepareRole;
+  for (const missing of [false, true]) {
+    const m = machine({ ids: ['builder'] });
+    withRemote(m);
+    const foreign = foreignRepo(m, 'https://example.invalid/other.git');
+    const cfg = bytes(path.join(foreign, '.git', 'config'));
+    const clone = path.join(m.dir('builder'), 'project');
+    if (missing) fs.rmSync(clone, { recursive: true, force: true }); else git(clone, 'remote', 'add', 'origin', m.root);
+    PR.prepareRole = (o) => { const out = prev(o); fs.rmSync(clone, { recursive: true, force: true }); fs.symlinkSync(foreign, clone); return out; };
+    try {
+      const r = await m.run(['y']);
+      assert.match(r.text, /not done: builder: it changed during the step/, `missing=${missing}`);
+      assert.doesNotMatch(r.text, /set-url origin|created: .*project|changed: builder re-prepared/, `missing=${missing}`);
+      assert.deepEqual(bytes(path.join(foreign, '.git', 'config')), cfg);
+      assert.match(r.text, /undo: cp /, 'the files it did change still have their undo lines');
+    } finally { PR.prepareRole = prev; }
+  }
+  // a clone whose .git alone was swapped during the step
+  const m2 = machine({ ids: ['builder'] });
+  withRemote(m2);
+  const f2 = foreignRepo(m2, 'https://example.invalid/other.git');
+  const c2 = path.join(m2.dir('builder'), 'project');
+  git(c2, 'remote', 'add', 'origin', m2.root);
+  PR.prepareRole = (o) => { const out = prev(o); fs.rmSync(path.join(c2, '.git'), { recursive: true, force: true }); fs.symlinkSync(path.join(f2, '.git'), path.join(c2, '.git')); return out; };
+  try { assert.doesNotMatch((await m2.run(['y'])).text, /set-url origin/); } finally { PR.prepareRole = prev; }
+});
+test('migrate: apply git is run without GIT_EXEC_PATH, GIT_TEMPLATE_DIR and the redirecting variables, and keeps the transport settings', async () => {
+  const m = machine({ ids: ['builder'] });
+  withRemote(m);
+  fs.rmSync(path.join(m.dir('builder'), 'project'), { recursive: true, force: true });
+  const bin = path.join(m.base, 'bin');
+  fs.mkdirSync(bin);
+  const log = path.join(m.base, 'env.log');
+  const realGit = execSync('command -v git', { shell: '/bin/sh' }).toString().trim();
+  fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\necho "$1|$GIT_EXEC_PATH|$GIT_TEMPLATE_DIR|$GIT_DIR|$GIT_CONFIG_COUNT|$GIT_SSH_COMMAND" >> ${log}\nexec ${realGit} "$@"\n`, { mode: 0o755 });
+  const saved = { PATH: process.env.PATH };
+  Object.assign(process.env, { PATH: `${bin}:${process.env.PATH}`, GIT_EXEC_PATH: path.join(m.base, 'no-exec'), GIT_TEMPLATE_DIR: path.join(m.base, 'no-tpl'), GIT_DIR: path.join(m.base, 'no-dir'), GIT_CONFIG_COUNT: '0', GIT_SSH_COMMAND: 'my-ssh' });
+  try { await m.run(['y']); } finally { for (const k of ['GIT_EXEC_PATH', 'GIT_TEMPLATE_DIR', 'GIT_DIR', 'GIT_CONFIG_COUNT', 'GIT_SSH_COMMAND']) delete process.env[k]; process.env.PATH = saved.PATH; }
+  const lines = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean);
+  assert.ok(lines.some((l) => /^(-C|clone|--git-dir|remote)/.test(l)), 'git was called through the shim');
+  const prepare = lines.filter((l) => /^(clone|--git-dir|remote)/.test(l));
+  assert.ok(prepare.length >= 1);
+  for (const l of prepare) assert.equal(l.split('|').slice(1, 5).join('|'), '|||', `a redirect reached git: ${l}`);
+  assert.ok(prepare.every((l) => l.endsWith('|my-ssh')), 'the owner\'s transport setting is kept');
+});
+test('migrate: apply a missing clone replaced by a link to a foreign directory after the checks is not cloned into it', async () => {
+  const m = machine({ ids: ['builder'] });
+  withRemote(m);
+  const foreign = path.join(m.base, 'foreign-dir');
+  fs.mkdirSync(foreign);
+  const clone = path.join(m.dir('builder'), 'project');
+  fs.rmSync(clone, { recursive: true, force: true });
+  const fsx = Object.assign(Object.create(fs), { copyFileSync: (...a) => { try { fs.symlinkSync(foreign, clone); } catch (err) { /* once */ } return fs.copyFileSync(...a); } });
+  const r = await m.run(['y'], { fsx });
+  assert.match(r.text, /not done: builder: .*is a symlink: it changed after the question; left alone/);
+  assert.deepEqual(fs.readdirSync(foreign), [], 'nothing was cloned into the foreign directory');
+});
+test('migrate: apply sets the clone origin through the git and work-tree directories it just verified', async () => {
+  const m = machine({ ids: ['builder'] });
+  withRemote(m);
+  git(path.join(m.dir('builder'), 'project'), 'remote', 'add', 'origin', m.root);
+  const bin = path.join(m.base, 'bin');
+  fs.mkdirSync(bin);
+  const log = path.join(m.base, 'git.log');
+  const realGit = execSync('command -v git', { shell: '/bin/sh' }).toString().trim();
+  fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\necho "$@" >> ${log}\nexec ${realGit} "$@"\n`, { mode: 0o755 });
+  const prev = process.env.PATH;
+  process.env.PATH = `${bin}:${prev}`;
+  try { await m.run(['y']); } finally { process.env.PATH = prev; }
+  const setUrl = fs.readFileSync(log, 'utf8').split('\n').filter((l) => /remote set-url origin/.test(l));
+  assert.equal(setUrl.length, 1);
+  assert.match(setUrl[0], /^--git-dir=\S+\/project\/\.git --work-tree=\S+\/project remote set-url origin /);
+});
