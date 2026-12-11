@@ -179,6 +179,26 @@ test('B1: state-merged lands only on a story whose author opened the pull reques
   assert.equal(bd.show(BEAD).labels.includes('state-merged'), false);
 });
 
+test('a task\'s parent counts toward the authors only when it is a story: a manager\'s decision task above a builder\'s task does not make the manager an author', () => {
+  const root = makeProject();
+  const who = { root, team: { ...loadManifest(root).team, product_github: 'example/example' }, instance: 'delivery-lead', roleId: 'delivery-lead', actor: 'dev@pc/delivery-lead' };
+  const child = (parent) => ({ ...authored('ex-vault-0n9-3-1', 'builder-1'), parent, labels: ['task'] });
+  // the parent is a task assigned to the Delivery Manager: a request by the manager is recorded
+  const decision = { id: 'ex-vault-dec', title: 'decide on PR 3', status: 'in_progress', labels: ['task'], assignee: 'dev@pc/delivery-lead', metadata: {} };
+  const bd = memBd([decision, child('ex-vault-dec')]);
+  const gh = () => view({ body: 'Refs ex-vault-0n9-3-1' });
+  assert.equal(review.main(['request', '478', '--reviewer', 'agent-1'], { who, bd, gh }).code, 0);
+  const req = R.read(root, '478').rows.find((r) => r.type === 'request');
+  assert.ok(!req.authors.some((a) => /delivery-lead/.test(a)), JSON.stringify(req.authors));
+  const rec = review.main(['record', '478', '--head', H1, '--result', 'pass', '--by', 'agent-1', '--summary', 'ok'], { who, bd, gh });
+  assert.equal(rec.code, 0, rec.out);
+  // the parent is a story assigned to builder-2: builder-2 is an author, so it cannot review
+  const root2 = makeProject();
+  const who2 = { ...who, root: root2, team: { ...loadManifest(root2).team, product_github: 'example/example' } };
+  const bd2 = memBd([authored(BEAD, 'builder-2'), child(BEAD)]);
+  assert.match(review.main(['request', '478', '--reviewer', 'builder-2'], { who: who2, bd: bd2, gh }).out, /builder-2 is an author of PR 478/);
+});
+
 test('re-check: only the exact team/<instance> branch binds; no session pushes to another builder\'s branch', () => {
   const h = setup({ 478: view({ headRefName: 'team/builder-2/sneak', body: `Refs ${OTHER}` }) });
   assert.match(h.review('delivery-lead', 'request 478 --reviewer agent-r1').out, /PR 478 is not on a builder's branch \(team\/builder-2\/sneak\)/);
