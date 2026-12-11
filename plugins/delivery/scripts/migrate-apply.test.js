@@ -251,6 +251,36 @@ test('migrate: apply restarts an idle older session only on a yes, through the s
   assert.match(r2.text, /Nothing was changed\./);
 });
 
+test('migrate: apply restart step runs end to end through the real team-revive.js: the confirmed older session is stopped and started again, nothing else', async () => {
+  const m = machine({ stale: [] });
+  const RO = require('./lib/roster.js');
+  for (const [id, v] of [['builder', '0.0.1'], ['builder-2', '0.0.1'], ['chief-of-staff', VERSION]]) RO.registerInstance(m.root, { instance: id, session_id: `s-${id}`, host: 'pc', model: 'opus', role_dir: m.dir(id), now: '2026-03-04T09:00:00Z', plugin_version: v });
+  fs.mkdirSync(path.join(m.config, 'sessions'), { recursive: true });
+  const live = [];
+  ['builder', 'builder-2', 'chief-of-staff'].forEach((id, k) => {
+    fs.writeFileSync(path.join(m.config, 'sessions', `${6100 + k}.json`), JSON.stringify({ pid: 6100 + k, sessionId: `s-${id}`, cwd: m.dir(id), bridgeSessionId: `session_${id}` }));
+    live.push({ sessionId: `s-${id}`, cwd: m.dir(id), pid: 6100 + k, status: 'idle', name: `${id}@alpha` });
+  });
+  const stops = [];
+  const spawned = [];
+  const { fakeDirectory } = require('./testing/fake-service-directory.js');
+  const ops = () => ({ live, relist: () => live, bd: { list: () => [] }, prs: [], alive: () => false, installed: VERSION, server: (pid) => ({ pid: pid - 1000, self: false }), stop: (s, c) => { stops.push([s, c]); return true; }, spawn: (bin, args, o) => { spawned.push({ args, cwd: o.cwd }); return 7001; }, systemdRun: null, sdFetch: fakeDirectory().fetch, home: m.home });
+  // the start guard reads the process's own directory: run from one that is no role directory
+  const cwd = process.cwd();
+  process.chdir(m.base);
+  let r;
+  try { r = await m.run((qn) => (/Restart builder\?/.test(qn) ? 'y' : 'n'), { live, reviveOps: ops }); } finally { process.chdir(cwd); }
+  assert.deepEqual(stops, [[5100, 6100]], r.text);
+  assert.equal(spawned.length, 1);
+  assert.equal(spawned[0].cwd, m.dir('builder'));
+  assert.ok(spawned[0].args.includes('session_builder'), 'it reattaches the same link');
+  assert.match(r.text, /changed: builder restarted \(pid 7001/);
+  assert.match(r.text, /not done: builder-2 left running as it was/);
+  assert.doesNotMatch(r.text, /role session chief-of-staff/, 'a current session is not listed');
+  const rows = require('./lib/team-revive.js').ledger(m.root);
+  assert.deepEqual(rows.filter((x) => /start|restart/.test(x.type)).map((x) => `${x.type} ${x.instance}`), ['restart builder']);
+});
+
 test('migrate: apply offers no restart the start pass would hold or skip, and a held lock or a failed unit start is not reported as done', async () => {
   const setup = () => { const m = machine({ ids: ['builder'], stale: [] }); m.roster({ builder: { session_id: 's1', plugin_version: '0.0.1', role_dir: m.dir('builder') } }); return m; };
   const live = (m) => [{ sessionId: 's1', cwd: m.dir('builder'), status: 'idle' }];

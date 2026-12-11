@@ -1020,6 +1020,7 @@ test('force: a running role on the installed plugin is restarted through the sta
 
 test('restartOnly (migrate --apply): only the confirmed session is restarted; another stale idle one is not stopped, a missing role is not started, no roster or twice note is written', () => {
   const { p, live } = staleTeam();
+  register(p, 'builder', { plugin_version: '0.43.55' });
   bridgeFile(p, { pid: 5200, sessionId: 'sess-builder', cwd: p.dir('builder'), bridgeSessionId: 'session_b' });
   const server = (pid) => (pid === 5200 ? { pid: 5300, self: false } : RC_OF_CHIEF(pid));
   const go = (liveNow, extra) => {
@@ -1047,6 +1048,13 @@ test('restartOnly (migrate --apply): only the confirmed session is restarted; an
   assert.deepEqual(miss.calls.map((c) => c.args[2]), ['builder@ex'], 'the missing chief is not started');
   assert.deepEqual(miss.r.started, {});
   assert.equal(fs.readFileSync(path.join(p.root, '.delivery', 'team', 'roster.json'), 'utf8'), rosterBefore);
+  // another pass restarted it onto the installed plugin while the question was open: forced or not, it is left
+  fs.rmSync(path.join(p.root, '.delivery', 'watchdog'), { recursive: true, force: true });
+  register(p, 'builder', { plugin_version: '0.43.74' });
+  const cur = go(live, { restartOnly: ['builder'] });
+  assert.deepEqual(cur.stops, []);
+  assert.deepEqual(cur.calls, []);
+  assert.match(cur.r.restarted.builder.why, /already runs the installed plugin/);
 });
 
 test('restartOnly writes no running-twice note: a role found twice is told on a start pass, not on a confirmed single restart', () => {
