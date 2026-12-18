@@ -91,6 +91,7 @@ const PROCESS_FILES = {
   'scripts/team-role.js': 'git, for a role\'s worktree',
   'scripts/team-status.js': 'bd and git, for the roster',
   'scripts/testing/fake-bd.js': 'git, as the stand-in bd reads its origin',
+  'scripts/testing/goal-fixture.js': 'git init, so a test project is a git repository whose operator store is under .git',
   'scripts/testing/role-harness.js': 'the hook scripts under test, through node',
   'scripts/testing/run-tests.js': 'bwrap and node --test, the sealed runner',
   'scripts/testing/seal-check.js': 'run-tests.js, to check the seal',
