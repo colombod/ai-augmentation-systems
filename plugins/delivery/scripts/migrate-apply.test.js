@@ -348,7 +348,8 @@ function fakeRevive({ held = null, skip = null, later = null, result = { pid: 40
 }
 
 test('migrate: apply restarts an idle older session only on a yes, through the start pass for that session alone, and says what happened', async () => {
-  const live = (m) => [{ sessionId: 's1', cwd: m.dir('builder'), status: 'idle' }, { sessionId: 's2', cwd: m.dir('builder-2'), status: 'busy' }, { sessionId: 's3', cwd: m.dir('chief-of-staff'), status: 'idle' }];
+  // the unregistered Chief of Staff busy: idle, with no roster entry, it would be a stale holder (its own step)
+  const live = (m) => [{ sessionId: 's1', cwd: m.dir('builder'), status: 'idle' }, { sessionId: 's2', cwd: m.dir('builder-2'), status: 'busy' }, { sessionId: 's3', cwd: m.dir('chief-of-staff'), status: 'busy' }];
   const roster = (m) => m.roster({ builder: { session_id: 's1', plugin_version: '0.0.1', role_dir: m.dir('builder') }, 'builder-2': { session_id: 's2', plugin_version: '0.0.1', role_dir: m.dir('builder-2') } });
   // yes: the dry run is shown, then one real pass restarts builder alone
   const m = machine({ stale: [] });
@@ -412,6 +413,18 @@ test('stale holder step asks and defaults to no', async () => {
   assert.deepEqual(rv.calls.map((c) => [Boolean(c.dryRun), c.force, c.replaceOnly, c.restartOnly]), [[true, ['builder'], undefined, undefined], [false, ['builder'], ['builder'], undefined]]);
   assert.match(r.text, /changed: builder replaced \(pid 4002, log logs\/revive-builder\.log\)/);
   assert.match(r.text, /Changed: stale holder builder\./);
+  // an idle session with no roster entry, or an entry naming no session: offered and replaced the same way
+  for (const [label, instances] of [['no entry', () => ({})], ['no session id', (mm) => ({ builder: { plugin_version: VERSION, role_dir: mm.dir('builder') } })]]) {
+    const m3 = machine({ ids: ['builder'], stale: [] });
+    m3.roster(instances(m3));
+    const rv3 = staleRevive();
+    const r3 = await m3.run(['y'], { live: holder(m3), relist: () => holder(m3), revive: rv3.fn, reviveOps: () => ({}) });
+    assert.deepEqual(r3.asked.map((x) => x.trim()), ['Replace builder? [y/N]'], label);
+    assert.ok(r3.text.includes(LOST), label);
+    assert.doesNotMatch(r3.text, /not on the roster, so no restart rule reaches it/, label);
+    assert.deepEqual(rv3.calls.map((c) => [Boolean(c.dryRun), c.replaceOnly]), [[true, undefined], [false, ['builder']]], label);
+    assert.match(r3.text, /changed: builder replaced/, label);
+  }
   // y, but by then it is busy, or live on the roster again: nothing is replaced
   for (const [label, relist, seen] of [['busy now', (mm) => [{ ...holder(mm)[0], status: 'busy' }], false], ['live on the roster now', holder, true]]) {
     const m2 = setup();

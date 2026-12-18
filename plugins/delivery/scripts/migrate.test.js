@@ -239,7 +239,8 @@ test('migrate: a session on an older plugin, and one never registered, are liste
   const m = machine();
   fs.mkdirSync(path.join(m.root, '.delivery', 'team'), { recursive: true });
   fs.writeFileSync(path.join(m.root, '.delivery', 'team', 'roster.json'), JSON.stringify({ instances: { builder: { session_id: 's1', plugin_version: '0.1.0', last_seen: new Date().toISOString() } } }));
-  const live = [{ sessionId: 's1', cwd: m.dir('builder'), status: 'idle' }, { sessionId: 's2', cwd: m.dir('chief-of-staff'), status: 'idle' }];
+  // the unregistered one busy: idle, with no roster entry, it would be a stale holder (team-runtime-25)
+  const live = [{ sessionId: 's1', cwd: m.dir('builder'), status: 'idle' }, { sessionId: 's2', cwd: m.dir('chief-of-staff'), status: 'busy' }];
   const text = readOnly(m, { live });
   assert.match(line(text, 'role session builder'), /older session.*0\.1\.0/);
   assert.match(line(text, 'role session chief-of-staff'), /not registered/);
@@ -268,6 +269,18 @@ test('idle session with a stale roster entry is a stale holder row', () => {
   // the roster names another session: the open one is not live there
   roster({ builder: { session_id: 's0', plugin_version: VERSION, last_seen: hoursAgo(0) } });
   assert.match(line(readOnly(m, { live }), 'role session builder'), /stale holder/);
+  // not on the roster at all, or an entry that names no session: no live entry either, the same session
+  // run-session replaces, so a stale holder row with the step and the warning, never "not registered"
+  for (const [label, instances, why] of [['no entry', {}, 'it is not on the roster'], ['no session id', { builder: { plugin_version: VERSION, last_seen: hoursAgo(0) } }, 'its roster entry names no session']]) {
+    roster(instances);
+    const t = readOnly(m, { live });
+    const l2 = line(t, 'role session builder');
+    assert.match(l2, /stale holder/, `${label}: ${t}`);
+    assert.ok(l2.includes(why), `${label}: ${l2}`);
+    assert.ok(l2.includes('Messages sent to builder that it has not read yet are lost'), label);
+    assert.doesNotMatch(t, /not registered/, label);
+    assert.match(t, /role session builder: by you: start\.js --project .* --migrate --apply replaces it on your typed yes/, label);
+  }
   // live on the roster, or busy: no stale holder row
   roster({ builder: { session_id: 's1', plugin_version: VERSION, last_seen: hoursAgo(1) } });
   assert.doesNotMatch(readOnly(m, { live }), /stale holder/);

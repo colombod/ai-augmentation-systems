@@ -702,7 +702,7 @@ function roleTarget(root, o, { env, hostname }) {
 // that session is gone. A user unit someone else wrote that serves the same directory (a hand-written
 // Remote Control service) refuses the install: two start paths would serve one directory. That unit is
 // the owner's, so it is named with the fix and never edited, stopped or disabled here.
-function installRole(root, o = {}, { env = process.env, home = os.homedir(), exec, has, hostname, cwd, who, live, writeFile = fs.writeFileSync, sdFetch, now } = {}) {
+function installRole(root, o = {}, { env = process.env, home = os.homedir(), exec, has, hostname, cwd, who, live, writeFile = fs.writeFileSync, sdFetch, now, warn = (l) => process.stderr.write(`${l}\n`) } = {}) {
   const no = guard('install-role', { cwd, env, who });
   if (no) return { code: 1, out: no, wrote: [] };
   if (!whichOf(has)('systemctl')) return { code: 1, out: 'host-manager.js: this host has no systemctl, so the Chief of Staff\'s unit cannot be installed here; nothing was installed.', wrote: [] };
@@ -733,7 +733,9 @@ function installRole(root, o = {}, { env = process.env, home = os.homedir(), exe
     lines.push('Nothing was written.');
     return { code: 0, out: lines.join('\n'), wrote: [] };
   }
-  const lines = replacing ? [replacing] : [];
+  // the owner is told what a replace loses before anything starts it, not in the result afterwards
+  if (replacing) warn(`host-manager.js: ${replacing}`);
+  const lines = [];
   const wrote = [];
   try {
     const lp = require('./lib/launcher.js').ensureLauncher(root, PLUGIN_ROOT, env.CLAUDE_CONFIG_DIR);

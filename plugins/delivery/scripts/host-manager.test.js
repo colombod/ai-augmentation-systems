@@ -2472,11 +2472,15 @@ test('install-role starts the unit past a stale holder and says what is lost', (
   cosMarker(m);
   const holder = [{ sessionId: 'c-old', cwd: m.alpha.dir('chief-of-staff'), name: 'chief-of-staff@alpha', status: 'idle' }];
   require('./lib/roster.js').registerInstance(m.alpha.root, { instance: 'chief-of-staff', session_id: 'c-old', host: 'pc', role_dir: m.alpha.dir('chief-of-staff'), now: new Date(Date.parse(T0) - 3 * 3600 * 1000).toISOString() });
-  const r = m.run(['install-role', '--project', m.alpha.root], { live: holder, now: T0 });
+  // the warning is said before the unit is started, never only in the result afterwards
+  const warned = [];
+  const r = m.run(['install-role', '--project', m.alpha.root], { live: holder, now: T0, warn: (l) => warned.push({ line: l, calls: m.sd.calls.slice() }) });
   assert.equal(r.code, 0, r.out);
   assert.ok(m.sd.calls.includes(`systemctl --user enable --now ${cosUnit(m)}`), m.sd.calls.join(' | '));
-  assert.match(r.out, /is a stale holder \(idle, not live on the roster\), so .* starts now and its run-session replaces it/);
-  assert.ok(r.out.includes(LOST), r.out);
+  assert.equal(warned.length, 1, 'warned once');
+  assert.match(warned[0].line, /is a stale holder \(idle, not live on the roster\), so .* starts now and its run-session replaces it/);
+  assert.ok(warned[0].line.includes(LOST), warned[0].line);
+  assert.ok(!warned[0].calls.some((c) => / enable /.test(` ${c} `) || / start /.test(` ${c} `)), `warned after a start: ${warned[0].calls.join(' | ')}`);
   assert.doesNotMatch(r.out, /Not started now/);
 });
 
