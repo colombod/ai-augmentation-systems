@@ -16,8 +16,10 @@ const COS = { instance: 'chief-of-staff', role: 'chief-of-staff', session_id: SI
 // A project and the Chief of Staff's session transcript. Owner inputs are captured the way the hooks
 // capture them (operator-log syncTranscript), timestamped a minute after now so that a question
 // recorded now comes before them, one second apart.
-function goalProject({ freeText = false } = {}) {
+function goalProject({ freeText = false, git = false } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'goal-'));
+  // a project in a git repository keeps its operator store (and the capture cursors) under the git directory
+  if (git) require('child_process').execFileSync('git', ['init', '-q'], { cwd: root });
   fs.mkdirSync(path.join(root, '.delivery', 'team'), { recursive: true });
   fs.writeFileSync(path.join(root, '.delivery', 'team', 'team.json'), JSON.stringify({ project: 'x', prefix: 'x', bd_host: 'pc', roles: [
     { id: 'chief-of-staff', brief: 'delivery/chief-of-staff', host: 'pc', model: 'opus' }, { id: 'product-manager', brief: 'delivery/product-manager', host: 'pc', model: 'opus' }],
