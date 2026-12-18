@@ -1126,7 +1126,9 @@ The owner runs the enterprise; the Chief of Staff runs the team for the owner (R
     of verified, refused (the record contradicts the provider's transcript: a `native_ref` that does
     not resolve, a different question, choices, answer or time) or unresolved (this plugin cannot check
     it: an unknown contract major, a provider with no adapter here, a transcript not readable from this
-    host). Only verified sets a field. Refused or unresolved holds the field at its last verified value,
+    host: the Claude Code adapter finds the transcript through the capture cursors in the operator store,
+    which for a project in a git repository is under the git directory, and in the project's own
+    `.delivery/operator` for one that predates the store). Only verified sets a field. Refused or unresolved holds the field at its last verified value,
     and `goal.js show` prints `held: <value> (confirmation <in-id> unresolved: <reason>)`, or
     `(confirmation <in-id> refused: <reason>)` when the adapter refused it or its scope names another
     change. A record handed to the writer must be `/1` or later:

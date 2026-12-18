@@ -640,6 +640,17 @@ test('portable-confirmations-03 c4: a claude-code confirmation whose native_ref 
   assert.match(pauseLine(c), new RegExp(`^pause: held: paused \\(confirmation ${ic} refused: its question differs from the transcript's`));
 });
 
+test('portable-confirmations-03: a Yes captured in a git project, whose cursors live in the operator store under .git, resolves and sets the pause', () => {
+  const t = project({ git: true });
+  const dec = ownerSet(t, 'pause', 'paused');
+  const store = require('./lib/operator-store.js').operatorDir(t.root);
+  assert.ok(store.startsWith(path.join(t.root, '.git')), `the store is under .git: ${store}`);
+  assert.equal(fs.existsSync(path.join(t.root, '.delivery', 'operator', 'cursors')), false, 'no cursor in the legacy folder');
+  assert.ok(fs.readdirSync(path.join(store, 'cursors')).some((n) => n === `${SID}.json`), 'the cursor is in the store');
+  assert.match(pauseLine(t), new RegExp(`^pause: paused \\(${dec}, `));
+  assert.equal(Goal.activePause(t.root, { warn: false }).paused, true);
+});
+
 test('portable-confirmations-03 c5: one event captured twice is one operator input, and a second decision citing it changes nothing', () => {
   const t = project();
   const dec = ownerSet(t, 'pause', 'paused');

@@ -70,17 +70,28 @@ function check(root, input, { adapters = ADAPTERS } = {}) {
 // ---- the Claude Code adapter ----
 
 // The session transcript named by transcript_ref, found through this project's capture cursors, which
-// record each captured transcript's full path. null when no cursor here names it or it is not readable.
+// record each captured transcript's full path. The cursors are in the operator store (lib/operator-store.js:
+// under the git directory for a project in a git repository), and a project that predates the store may
+// still hold them in <project>/.delivery/operator, so both are read, the store first. null when no cursor
+// here names it or it is not readable.
+function cursorDirs(root) {
+  const dirs = [];
+  try { dirs.push(path.join(require('./operator-store.js').operatorDir(root), 'cursors')); } catch (err) { /* the legacy folder below */ }
+  const legacy = path.join(root, '.delivery', 'operator', 'cursors');
+  if (!dirs.includes(legacy)) dirs.push(legacy);
+  return dirs;
+}
 function findTranscript(root, file) {
   if (typeof file !== 'string' || !file || path.basename(file) !== file) return null;
-  const cursors = path.join(root, '.delivery', 'operator', 'cursors');
-  let names = [];
-  try { names = fs.readdirSync(cursors); } catch (err) { names = []; }
-  for (const n of names) {
-    let c = null;
-    try { c = JSON.parse(fs.readFileSync(path.join(cursors, n), 'utf8')); } catch (err) { continue; }
-    if (!c || typeof c.transcript !== 'string' || path.basename(c.transcript) !== file) continue;
-    try { if (fs.statSync(c.transcript).isFile()) return c.transcript; } catch (err) { /* next */ }
+  for (const cursors of cursorDirs(root)) {
+    let names = [];
+    try { names = fs.readdirSync(cursors); } catch (err) { names = []; }
+    for (const n of names) {
+      let c = null;
+      try { c = JSON.parse(fs.readFileSync(path.join(cursors, n), 'utf8')); } catch (err) { continue; }
+      if (!c || typeof c.transcript !== 'string' || path.basename(c.transcript) !== file) continue;
+      try { if (fs.statSync(c.transcript).isFile()) return c.transcript; } catch (err) { /* next */ }
+    }
   }
   return null;
 }
