@@ -66,7 +66,9 @@ function machine({ ids = ['chief-of-staff', 'builder', 'builder-2'], stale = ids
     const ask = async (qn) => { asked.push(qn); return queue ? (queue.length ? queue.shift() : null) : answers(qn); };
     return AP.applyMigrate([root], m.deps(more), { ask, say: (l) => out.push(l), now: NOW }).then((r) => ({ ...r, asked, text: out.join('\n') }));
   };
-  m.roster = (instances) => fs.writeFileSync(path.join(root, '.delivery', 'team', 'roster.json'), JSON.stringify({ instances }));
+  // an entry is seen now unless the test says otherwise: an older session live on the roster is an older
+  // session; one last seen longer ago than the quiet time is a stale holder (team-runtime-25)
+  m.roster = (instances) => fs.writeFileSync(path.join(root, '.delivery', 'team', 'roster.json'), JSON.stringify({ instances: Object.fromEntries(Object.entries(instances).map(([k, v]) => [k, { last_seen: new Date().toISOString(), ...v }])) }));
   return m;
 }
 const bytes = (f) => fs.readFileSync(f);
@@ -374,10 +376,56 @@ test('migrate: apply restarts an idle older session only on a yes, through the s
   assert.match(r2.text, /Nothing was changed\./);
 });
 
+// team-runtime-25: a stale holder (idle, not live on the roster within the quiet time) is offered as its own
+// step, on the installed plugin or not, with what a replace loses; replaced only on a typed y or yes, and
+// only when a fresh read still finds it the stale holder it was.
+function staleRevive() {
+  const calls = [];
+  const fn = (root, team, o) => {
+    calls.push(o);
+    const a = { stale: [{ instance: 'builder', stale: { version: VERSION, installed: VERSION, forced: true } }], restart: true };
+    if (o.dryRun) return { a, lines: [`Restart: builder, restart asked by the owner, runs the delivery plugin ${VERSION} and ${VERSION} is installed; would restart: stop its Remote Control server (pid 5000), then claude remote-control in /x.`] };
+    return { a, restarted: { builder: { pid: 4002, log: 'logs/revive-builder.log' } }, lines: [] };
+  };
+  return { calls, fn };
+}
+test('stale holder step asks and defaults to no', async () => {
+  const holder = (m) => [{ sessionId: 's1', cwd: m.dir('builder'), status: 'idle' }];
+  const setup = () => { const m = machine({ ids: ['builder'], stale: [] }); m.roster({ builder: { session_id: 's1', plugin_version: VERSION, role_dir: m.dir('builder'), last_seen: new Date(Date.now() - 3 * 3600 * 1000).toISOString() } }); return m; };
+  const LOST = 'Messages sent to builder that it has not read yet are lost when it is replaced; the new session starts without them.';
+  // an empty line, "yes please", "no": only the plan is read, nothing is replaced
+  for (const answer of ['', 'yes please', 'no']) {
+    const m = setup();
+    const rv = staleRevive();
+    const r = await m.run([answer], { live: holder(m), relist: () => holder(m), revive: rv.fn, reviveOps: () => ({}) });
+    assert.deepEqual(r.asked.map((x) => x.trim()), ['Replace builder? [y/N]'], `${JSON.stringify(answer)}: asked once, default no`);
+    assert.ok(r.text.includes(LOST), r.text);
+    assert.deepEqual(rv.calls.map((c) => Boolean(c.dryRun)), [true], `${JSON.stringify(answer)}: only the plan`);
+    assert.match(r.text, /not done: builder left running as it was/);
+    assert.match(r.text, /Nothing was changed\./);
+  }
+  // y: read again, still the stale holder, replaced by the start pass for builder alone
+  const m = setup();
+  const rv = staleRevive();
+  const r = await m.run(['y'], { live: holder(m), relist: () => holder(m), revive: rv.fn, reviveOps: () => ({ spawn: 'fake' }) });
+  assert.match(r.text, /role session builder: stale holder: Restart: builder/);
+  assert.deepEqual(rv.calls.map((c) => [Boolean(c.dryRun), c.force, c.replaceOnly, c.restartOnly]), [[true, ['builder'], undefined, undefined], [false, ['builder'], ['builder'], undefined]]);
+  assert.match(r.text, /changed: builder replaced \(pid 4002, log logs\/revive-builder\.log\)/);
+  assert.match(r.text, /Changed: stale holder builder\./);
+  // y, but by then it is busy, or live on the roster again: nothing is replaced
+  for (const [label, relist, seen] of [['busy now', (mm) => [{ ...holder(mm)[0], status: 'busy' }], false], ['live on the roster now', holder, true]]) {
+    const m2 = setup();
+    const rv2 = staleRevive();
+    const r2 = await m2.run(['yes'], { live: holder(m2), relist: () => { if (seen) m2.roster({ builder: { session_id: 's1', plugin_version: VERSION, role_dir: m2.dir('builder') } }); return relist(m2); }, revive: rv2.fn, reviveOps: () => ({}) });
+    assert.deepEqual(rv2.calls.map((c) => Boolean(c.dryRun)), [true], label);
+    assert.match(r2.text, /not done: builder: it changed while the question was open \(it is no longer a stale holder\); nothing was changed/, label);
+  }
+});
+
 test('migrate: apply restart step runs end to end through the real team-revive.js: the confirmed older session is stopped and started again, nothing else', async () => {
   const m = machine({ stale: [] });
   const RO = require('./lib/roster.js');
-  for (const [id, v] of [['builder', '0.0.1'], ['builder-2', '0.0.1'], ['chief-of-staff', VERSION]]) RO.registerInstance(m.root, { instance: id, session_id: `s-${id}`, host: 'pc', model: 'opus', role_dir: m.dir(id), now: '2026-03-04T09:00:00Z', plugin_version: v });
+  for (const [id, v] of [['builder', '0.0.1'], ['builder-2', '0.0.1'], ['chief-of-staff', VERSION]]) RO.registerInstance(m.root, { instance: id, session_id: `s-${id}`, host: 'pc', model: 'opus', role_dir: m.dir(id), now: new Date().toISOString(), plugin_version: v });
   fs.mkdirSync(path.join(m.config, 'sessions'), { recursive: true });
   const live = [];
   ['builder', 'builder-2', 'chief-of-staff'].forEach((id, k) => {

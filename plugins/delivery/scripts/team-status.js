@@ -3,7 +3,7 @@
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { findProjectRoot, loadManifest, expandInstances, manifestWarnings, roleRetired } = require('./lib/manifest.js');
-const { readRoster } = require('./lib/roster.js');
+const { readRoster, isLive } = require('./lib/roster.js');
 const fs = require('fs');
 
 // Can bd find a database from the project root? Role directories need BEADS_DIR (prepare-role
@@ -149,14 +149,8 @@ function teamStatus(projectRoot, { now, staleHours, bdCheck, host, operatorDeps,
       rows.push({ instance, role: role.id, host: role.host, model: role.model, session_id: '', last_seen: '', state: 'missing' });
       continue;
     }
-    // no hook refreshes last_seen, so a session's own transcript, which Claude Code writes every turn, counts
-    // as its activity too; without a transcript_path (or a file) last_seen alone decides
-    let seen = Date.parse(entry.last_seen);
-    try {
-      if (typeof entry.transcript_path === 'string' && entry.transcript_path) seen = Math.max(seen, fs.statSync(entry.transcript_path).mtimeMs);
-    } catch (err) { /* no such file: last_seen alone */ }
-    const age = nowMs - seen;
-    const state = age <= staleMs ? 'live' : 'stale';
+    // last_seen or the session's own transcript within the window (lib/roster.js isLive)
+    const state = isLive(entry, { now: nowMs, staleMs }) ? 'live' : 'stale';
     if (state === 'stale') drift.stale.push(instance);
     if (entry.model !== role.model) {
       // the roster keeps the model the session started with, which stays true until it restarts;

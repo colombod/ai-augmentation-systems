@@ -156,13 +156,14 @@ async function applyMigrate(roots, deps, io) {
       const settings = p.rows.filter((r) => r.state === 'out of date' && r.act && r.act.kind === 'settings');
       const sessions = p.rows.filter((r) => r.state === 'older session' && r.act && r.act.kind === 'session');
       const unregistered = p.rows.filter((r) => r.state === 'not registered' && r.act);
+      const holders = p.rows.filter((r) => r.state === 'stale holder' && r.act && r.act.kind === 'stale');
       const named = (deps.install || []).includes(p.name);
       const writes = p.rows.filter((r) => r.act && (r.act.kind === 'command' || r.act.kind === 'launcher') && (r.state === 'out of date' || (r.state === 'not installed' && named)));
       const reportOnly = p.rows.filter((r) => r.fix && (r.state === 'out of date' || r.state === 'not installed') && !(r.act && r.act.kind === 'settings') && !writes.includes(r));
       say('', `== ${p.name} (${p.root}) ==`);
       for (const r of reportOnly) say(`  ${r.item} (${r.state}): ${r.state === 'not installed' && r.act ? `not offered: installing it is your choice; to be asked, run again with --install ${q(p.name)}` : 'reported only; the fix command above stays'}`);
       for (const r of unregistered) say(`  ${r.item}: not on the roster, so no restart rule reaches it; it must be restarted ${r.fix}`);
-      if (!settings.length && !sessions.length && !writes.length) { say('  Nothing here this release applies.'); continue; }
+      if (!settings.length && !sessions.length && !holders.length && !writes.length) { say('  Nothing here this release applies.'); continue; }
       const root = p.root;
       const lock = lockOf(root, { applyRun: deps.applyRun, fsx });
       if (lock.held) { say(`  another --migrate --apply is running for it (pid ${lock.held}, lock ${lock.file}); skipped. If that process is not an apply run, remove ${q(lock.file)} and run again`); continue; }
@@ -352,6 +353,47 @@ async function applyMigrate(roots, deps, io) {
             else if (x && x.unit) { ok([`changed: ${instance} restarted through ${x.unit}`]); done.push(`session ${instance}`); }
             else if (x && x.pid) { ok([`changed: ${instance} restarted (pid ${x.pid}, log ${x.log})`]); done.push(`session ${instance}`); }
             else refused(`${instance}: ${lineFor(res, instance) || 'the start pass did not restart it'}`);
+          }
+        }
+        // 7. a stale holder (team-runtime-25): an idle session not live on the roster that holds its role's one
+        // place, whatever plugin it runs. Shown with what the start pass would do for it and the lost-messages
+        // warning, replaced on a typed yes (default no) by that pass for that instance alone, and only when a
+        // fresh read of the sessions and the roster still finds it a stale holder.
+        if (holders.length) {
+          const revive = deps.revive || require('../team-revive.js').revive;
+          const OS = require('./one-session.js');
+          let team = null;
+          try { team = require('./manifest.js').loadManifest(root).team; } catch (err) { team = null; }
+          for (const r of holders) {
+            const instance = r.act.instance;
+            if (!plain(instance)) { refused(`${JSON.stringify(String(instance))} is not a plain instance id, so it is skipped`); continue; }
+            if (!team) { refused(`${instance}: the team manifest could not be read, so no replace is offered`); continue; }
+            const ops = deps.reviveOps ? deps.reviveOps(root) : realOps(root);
+            let plan;
+            try { plan = revive(root, team, { start: true, dryRun: true, force: [instance], env, home: deps.home, ...ops }); } catch (err) { refused(`${instance}: what a replace would do could not be read (${first(err)})`); continue; }
+            const it = ((plan.a && plan.a.stale) || []).find((x) => x.instance === instance);
+            const line = lineFor(plan, instance);
+            if (!it || it.stale.skip || it.stale.held || !plan.a.restart) { say(`  ${r.item}: stale holder, not offered: ${line || 'the start pass does not list it as a session to restart'}`); continue; }
+            say(`  ${r.item}: stale holder: ${line}`, `    ${OS.lostWarning(instance)}`, '    there is no undo: the old session ends and a new one starts; nothing else is started or restarted');
+            if (!await confirm(`    Replace ${instance}?`)) { refused(`${instance} left running as it was`); continue; }
+            // the prompt can wait for hours: replaced only if it is still the stale holder it was
+            let live = null;
+            try { live = deps.relist ? deps.relist() : require('../host-manager.js').sessionsNow({ env }); } catch (err) { live = null; }
+            let roster = null;
+            try { const rr = require('./roster.js').readRoster(root); roster = rr.recovered_from ? null : rr.instances; } catch (err) { roster = null; }
+            const roleDir = (roster && roster[instance] && roster[instance].role_dir) || path.join(root, '..', `${team.project}-team`, instance);
+            const still = roster ? OS.staleHolder(instance, { roleDir, live, prefix: team.prefix, roster, staleMs: OS.staleMsOf(root), now: deps.now ? Date.parse(deps.now) : Date.now() }) : null;
+            if (!still || still.sessionId !== r.act.session) { refused(`${instance}: it changed while the question was open (${live === null ? 'the open sessions could not be listed again' : roster === null ? 'the roster could not be read again' : 'it is no longer a stale holder'}); nothing was changed`); continue; }
+            let res;
+            try { res = revive(root, team, { start: true, force: [instance], replaceOnly: [instance], env, home: deps.home, cwd: root, ...ops }); } catch (err) { refused(`${instance}: ${first(err)}`); continue; }
+            const x = res.restarted && res.restarted[instance];
+            if (res.a && res.a.locked) refused(`${instance}: another start pass holds the start lock; not replaced now, run --migrate --apply again`);
+            else if (x && x.failed) { refused(`${instance}: replaced, then ${x.why}`); touched.push(`stale holder ${instance}`); }
+            else if (x && x.why && x.stopped) { refused(`${instance}: ${x.why}`); ok([`changed: ${instance}'s old session ${x.stopped === true ? 'was stopped and no new one runs' : 'may have been stopped'}; the next start pass starts it, or run start.js --project ${q(root)} --launch`]); touched.push(`stale holder ${instance}`); }
+            else if (x && x.why) refused(`${instance}: ${x.why}`);
+            else if (x && x.unit) { ok([`changed: ${instance} replaced through ${x.unit}`]); done.push(`stale holder ${instance}`); }
+            else if (x && x.pid) { ok([`changed: ${instance} replaced (pid ${x.pid}, log ${x.log})`]); done.push(`stale holder ${instance}`); }
+            else refused(`${instance}: ${lineFor(res, instance) || 'the start pass did not replace it'}`);
           }
         }
       } finally { lock.release(); if (io.offLock) io.offLock(lock); }

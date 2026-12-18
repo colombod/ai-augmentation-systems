@@ -74,3 +74,26 @@ test('deliver writes the frame to a live socket and reports it; a missing or dea
   assert.equal(SM.socketOf(4242, { XDG_RUNTIME_DIR: '/run/user/7' }), '/run/user/7/cc-socks/4242.sock');
   assert.equal(SM.socketOf(NaN, {}), null);
 });
+
+// team-runtime-25: which open session of an instance is a stale holder (idle, not live on the roster).
+test('holders: busy, live and stale sessions of an instance; a stale holder is the only open one, idle and not live', () => {
+  const H = 3600 * 1000;
+  const now = Date.parse('2026-12-18T12:00:00Z');
+  const at = (h) => new Date(now - h * H).toISOString();
+  const roleDir = '/teams/alpha-team/builder';
+  const s = (id, status, cwd = roleDir) => ({ sessionId: id, cwd, status });
+  const o = (live, roster) => ({ roleDir, live, roster, staleMs: 2 * H, now });
+  assert.deepEqual(OS.holders('builder', o([s('a', 'busy'), s('b', 'idle'), s('x', 'idle', '/elsewhere')], { builder: { session_id: 'b', last_seen: at(1) } })).map((h) => [h.session.sessionId, h.kind]), [['a', 'busy'], ['b', 'live']]);
+  assert.equal(OS.holders('builder', o(null, {})), null, 'a list that could not be read');
+  // the only open session, idle: stale when the roster entry is old, names another session, or is missing
+  assert.equal(OS.staleHolder('builder', o([s('b', 'idle')], { builder: { session_id: 'b', last_seen: at(3) } })).sessionId, 'b');
+  assert.equal(OS.staleHolder('builder', o([s('b', 'idle')], { builder: { session_id: 'z', last_seen: at(0) } })).sessionId, 'b');
+  assert.equal(OS.staleHolder('builder', o([s('b', 'idle')], {})).sessionId, 'b');
+  // never: live on the roster, busy, two open sessions, or an unreadable list
+  assert.equal(OS.staleHolder('builder', o([s('b', 'idle')], { builder: { session_id: 'b', last_seen: at(1) } })), null);
+  assert.equal(OS.staleHolder('builder', o([s('b', 'busy')], { builder: { session_id: 'b', last_seen: at(3) } })), null);
+  assert.equal(OS.staleHolder('builder', o([s('b', 'idle'), s('c', 'idle')], {})), null);
+  assert.equal(OS.staleHolder('builder', o(null, {})), null);
+  // the window is the team's quiet time, stall_hours, 2 h when the goal does not set it
+  assert.equal(OS.staleMsOf(fs.mkdtempSync(path.join(os.tmpdir(), 'stale-ms-'))), 2 * H);
+});

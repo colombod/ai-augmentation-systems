@@ -717,17 +717,23 @@ function installRole(root, o = {}, { env = process.env, home = os.homedir(), exe
   const listed = sessionsNow({ env, live });
   const OS = require('./lib/one-session.js');
   const lives = Array.isArray(listed) ? listed.filter(hostManagerMatch([t.roleDir], [name])) : null;
-  const startNow = Array.isArray(lives) && !lives.length;
+  // a stale holder (idle, the only open session, not live on the roster) does not hold the start back: the
+  // unit starts now and its run-session replaces that session (team-runtime-25), the owner told first
+  let roster = null;
+  try { const r = require('./lib/roster.js').readRoster(root); roster = r.recovered_from ? null : r.instances; } catch (err) { roster = null; }
+  const holder = Array.isArray(lives) && lives.length && roster ? OS.staleHolder(t.x.instance, { sessions: lives, roster, staleMs: OS.staleMsOf(root), now: now ? Date.parse(now) : Date.now() }) : null;
+  const startNow = Array.isArray(lives) && (!lives.length || Boolean(holder));
   const commands = [['systemctl', ['--user', 'daemon-reload']], ['systemctl', ['--user', 'enable', ...(startNow ? ['--now'] : []), u.unit]]];
+  const replacing = holder ? `${t.x.instance}'s only open session ${OS.described([holder])} is a stale holder (idle, not live on the roster), so ${u.unit} starts now and its run-session replaces it. ${OS.lostWarning(t.x.instance)}` : null;
   const notNow = startNow ? null : lives ? `${t.x.instance} already runs as ${OS.described(lives)}, so ${u.unit} is enabled and starts it once that session is gone (the start pass starts it through the unit)` : `the open sessions could not be listed, so ${u.unit} is enabled and the start pass starts it`;
   const head = `${t.x.instance} runs as ${u.unit} in ${t.roleDir} (run-session, Restart=always with bounded restarts, started at boot).`;
   if (o.dryRun) {
-    const lines = [`Dry run. ${head}`, `Would write ${u.file}:`, u.body.trimEnd(), ...commands.map(([c, a]) => `Would run: ${c} ${a.join(' ')}`)];
+    const lines = [`Dry run. ${head}`, ...(replacing ? [`Would replace: ${replacing}`] : []), `Would write ${u.file}:`, u.body.trimEnd(), ...commands.map(([c, a]) => `Would run: ${c} ${a.join(' ')}`)];
     if (notNow) lines.push(`Would not start it now: ${notNow}.`);
     lines.push('Nothing was written.');
     return { code: 0, out: lines.join('\n'), wrote: [] };
   }
-  const lines = [];
+  const lines = replacing ? [replacing] : [];
   const wrote = [];
   try {
     const lp = require('./lib/launcher.js').ensureLauncher(root, PLUGIN_ROOT, env.CLAUDE_CONFIG_DIR);
@@ -844,8 +850,61 @@ function outsideUnit(running, { server, cgroupOf, roleDir, home, unitOf, exec } 
   if (served && (served.hand || []).length) return null;
   return { session: s, server: srv.pid, leftover };
 }
-// deps (tests): server (team-revive's serverOf), cgroupOf(pid), stop (team-revive's stopServer), exec (systemctl, for the unit's MainPID).
-function runSession(root, o, { env = process.env, home = os.homedir(), hostname, execve, resolveBin, now, live, server, cgroupOf, stop, exec, sdFetch } = {}) {
+// The services a /proc cgroup text places a process in, other than the user manager's own user@<uid>.service:
+// a Set (empty for a scope or a slice alone), or null when it cannot be read.
+function servicesIn(text) {
+  if (typeof text !== 'string' || !text.trim()) return null;
+  const out = new Set();
+  for (const l of text.split('\n').filter((x) => x.trim())) for (const seg of l.split(':').slice(2).join(':').trim().split('/')) if (/\.service$/.test(seg) && !/^user@\d+\.service$/.test(seg)) out.add(seg);
+  return out;
+}
+// run-session beside a stale holder (lib/one-session.js staleHolder): the instance's only open session, idle,
+// with no live roster entry (the roster names another session, or its entry is older than the quiet time,
+// stall_hours). It is replaced only when, on a fresh second read of the sessions and the roster, it is still
+// that; its Remote Control server is known and runs in no unit or in this run's own unit; no unit the
+// plugin did not write serves the directory; and this run can start claude in its place. The owner is told
+// what is lost before the stop. A busy or live session, or any doubt, keeps exit 3 as before.
+// -> null (not a stale holder: the caller's rules apply), { result } (stop here), or { replaced } (go on).
+function staleReplace(root, { hm, a, running, match, already, name, row, env, live, now, server, cgroupOf, stop, home, sdFetch, warn, canStart }) {
+  const OS = require('./lib/one-session.js');
+  const RO = require('./lib/roster.js');
+  const nowMs = now ? Date.parse(now) : Date.now();
+  const staleMs = OS.staleMsOf(root);
+  const rosterNow = () => { const r = RO.readRoster(root); return r.recovered_from ? null : r.instances; };
+  let roster = null;
+  try { roster = rosterNow(); } catch (err) { roster = null; }
+  if (!roster) return null;
+  const s = OS.staleHolder(hm.instance, { sessions: running, roster, staleMs, now: nowMs });
+  if (!s) return null;
+  const keep = (why) => ({ result: { code: ALREADY_RUNNING, out: `${already.out} It is a stale holder (idle, not live on the roster for ${Math.round(staleMs / 360000) / 10} h), but it is not replaced: ${why}.` } });
+  if (!canStart()) return null;
+  const srv = (server || require('./team-revive.js').serverOf)(s.pid);
+  if (!srv || srv.unreadable || !srv.pid || srv.self) return keep(srv && srv.unreadable ? `the process list could not be read (${srv.unreadable})` : srv && srv.self ? 'this run is inside it' : 'its Remote Control server is not known');
+  const unit = row === SESSION_ROW ? HM.UNIT : roleUnitName(root, hm.instance);
+  const read = cgroupOf || readCgroup;
+  const own = servicesIn(read('self'));
+  if (!own || !own.has(unit)) return keep(`this run is not ${unit}'s own, and only the role's unit replaces it`);
+  const theirs = servicesIn(read(srv.pid));
+  if (theirs === null) return keep(`the cgroup of its server (pid ${srv.pid}) could not be read`);
+  if (theirs.size) return keep(`its server runs in ${[...theirs].join(', ')}, and the plugin never stops what a unit runs`);
+  const served = R.unitServing(a.roleDir, { home });
+  if (served && (served.hand || []).length) return keep(`${served.hand.join(', ')} serves ${a.roleDir} and the plugin did not write it`);
+  const again = sessionsNow({ env, live });
+  if (!Array.isArray(again)) return keep('the open sessions could not be listed again just before the stop');
+  let rosterAgain = null;
+  try { rosterAgain = rosterNow(); } catch (err) { rosterAgain = null; }
+  if (!rosterAgain) return keep('the roster could not be read again just before the stop');
+  const still = OS.staleHolder(hm.instance, { sessions: again.filter(match), roster: rosterAgain, staleMs, now: nowMs });
+  if (!still || still.sessionId !== s.sessionId) return keep('on a fresh read it is no longer the only open session idle and not live on the roster');
+  const sdg = require('./lib/service-directory.js').beforeChange(unit, { action: 'replace', running: true, fetch: sdFetch });
+  if (!sdg.ok) return keep(sdg.why);
+  warn(`host-manager.js: ${OS.lostWarning(hm.instance)}`);
+  if (!(stop || require('./team-revive.js').stopServer)(srv.pid, s.pid)) return { result: { code: 1, out: `host-manager.js: the stale holder ${s.sessionId} of ${hm.instance} was not replaced: its Remote Control server (pid ${srv.pid}) did not stop; no session started.` } };
+  R.record(root, { type: 'role-session-replaced', at: now || new Date().toISOString(), instance: hm.instance, server: srv.pid, pid: s.pid || null, session: s.sessionId, why: 'stale holder' });
+  return { replaced: `host-manager.js: replaced ${hm.instance}'s stale holder ${s.sessionId} (idle, not live on the roster; Remote Control server pid ${srv.pid} stopped), and ${name} starts in its place.` };
+}
+// deps (tests): server (team-revive's serverOf), cgroupOf(pid), stop (team-revive's stopServer), exec (systemctl, for the unit's MainPID). warn(line): the lost-messages warning, said before a stale holder's stop.
+function runSession(root, o, { env = process.env, home = os.homedir(), hostname, execve, resolveBin, now, live, server, cgroupOf, stop, exec, sdFetch, warn = (l) => process.stderr.write(`${l}\n`) } = {}) {
   let team;
   try { team = M.loadManifest(root).team; } catch (err) { return { code: 1, out: `host-manager.js: the team at ${root} could not be read (${firstLine(err)}); no session started.` }; }
   const host = R.hostOf(env, hostname !== undefined ? hostname : os.hostname());
@@ -861,7 +920,7 @@ function runSession(root, o, { env = process.env, home = os.homedir(), hostname,
   // restart (ALREADY_RUNNING); a list that cannot be read is a failure Restart= tries again.
   const OS = require('./lib/one-session.js');
   const listed = sessionsNow({ env, live });
-  if (!Array.isArray(listed)) return { code: 1, out: 'host-manager.js: the open sessions could not be listed (claude agents --json), so a start could put a second host manager beside a live one; no session started.' };
+  if (!Array.isArray(listed)) return { code: 1, out: `host-manager.js: the open sessions could not be listed (claude agents --json), so a start could put a second ${M.canonicalRoleId(hm.role.id) === HM.ROLE ? 'host manager' : `session of ${hm.instance}`} beside a live one; nothing was replaced and no session started.` };
   const match = hostManagerMatch([a.roleDir], [name]);
   const running = listed.filter(match);
   const already = { code: ALREADY_RUNNING, out: `host-manager.js: ${hm.instance} already runs as ${OS.described(running)}; no second session started.` };
@@ -871,24 +930,32 @@ function runSession(root, o, { env = process.env, home = os.homedir(), hostname,
   const fileOf = () => (resolveBin || ((b) => resolveOnPath(b, env)))(bin);
   const noBin = { code: 1, out: `host-manager.js: ${bin} is not on PATH (${env.PATH || 'unset'}); no session started.` };
   let replaced = '';
-  // only a run inside the host manager's own unit replaces anything (outsideUnit reads this process's
-  // cgroup): the Chief of Staff's unit, which runs run-session too, keeps exit 3 beside a live session
+  // only a run inside the host manager's own unit replaces a session running outside it (outsideUnit reads
+  // this process's cgroup); otherwise a stale holder (lib/one-session.js: idle, the instance's only open
+  // session, not live on the roster) is replaced by the role's own unit, the owner told first what is lost
+  // (team-runtime-25). A busy or live session keeps exit 3.
   if (running.length) {
-    // the one live host-manager session runs outside this unit: replaced only when idle on a fresh read,
-    // and only once this run can start claude in its place; anything else is the live host manager left alone
     const out = outsideUnit(running, { server, cgroupOf, roleDir: a.roleDir, home, exec });
-    if (!out || !ex || !fileOf()) return already;
-    const again = sessionsNow({ env, live });
-    if (!Array.isArray(again)) return already;
-    const fresh = again.find((s) => s && s.sessionId === out.session.sessionId);
-    const others = again.filter((s) => match(s) && s.sessionId !== out.session.sessionId);
-    if (!fresh || fresh.status !== 'idle' || others.length) return already;
-    // a replace stops a running session: read the unit's directory entry first; unreadable, it is not made
-    const sdg = require('./lib/service-directory.js').beforeChange(HM.UNIT, { action: 'replace', running: true, fetch: sdFetch });
-    if (!sdg.ok) return { code: ALREADY_RUNNING, out: `${already.out} It is not replaced: ${sdg.why}.` };
-    if (!(stop || require('./team-revive.js').stopServer)(out.server, out.session.pid)) return { code: 1, out: `host-manager.js: the host-manager session ${out.session.sessionId} runs outside ${HM.UNIT}, and its Remote Control server (pid ${out.server}) did not stop; no session started.` };
-    R.record(root, { type: 'host-manager-replaced', at: now || new Date().toISOString(), instance: hm.instance, server: out.server, pid: out.session.pid || null, session: out.session.sessionId, ...(out.leftover ? { leftover: true } : {}) });
-    replaced = `host-manager.js: replaced the host-manager session ${out.session.sessionId}, whose Remote Control server (pid ${out.server}) ${out.leftover ? `ran in ${HM.UNIT}'s cgroup as a leftover, not its main process` : 'ran in no unit'}: stopped while idle, and the unit's own session starts.`;
+    if (!out || !ex || !fileOf()) {
+      const holder = staleReplace(root, { hm, a, running, match, already, name, row, env, live, now, server, cgroupOf, stop, home, sdFetch, warn, canStart: () => Boolean(ex && fileOf()) });
+      if (!holder) return already;
+      if (holder.result) return holder.result;
+      replaced = holder.replaced;
+    } else {
+      // the one live host-manager session runs outside this unit: replaced only when idle on a fresh read,
+      // and only once this run can start claude in its place; anything else is the live host manager left alone
+      const again = sessionsNow({ env, live });
+      if (!Array.isArray(again)) return already;
+      const fresh = again.find((s) => s && s.sessionId === out.session.sessionId);
+      const others = again.filter((s) => match(s) && s.sessionId !== out.session.sessionId);
+      if (!fresh || fresh.status !== 'idle' || others.length) return already;
+      // a replace stops a running session: read the unit's directory entry first; unreadable, it is not made
+      const sdg = require('./lib/service-directory.js').beforeChange(HM.UNIT, { action: 'replace', running: true, fetch: sdFetch });
+      if (!sdg.ok) return { code: ALREADY_RUNNING, out: `${already.out} It is not replaced: ${sdg.why}.` };
+      if (!(stop || require('./team-revive.js').stopServer)(out.server, out.session.pid)) return { code: 1, out: `host-manager.js: the host-manager session ${out.session.sessionId} runs outside ${HM.UNIT}, and its Remote Control server (pid ${out.server}) did not stop; no session started.` };
+      R.record(root, { type: 'host-manager-replaced', at: now || new Date().toISOString(), instance: hm.instance, server: out.server, pid: out.session.pid || null, session: out.session.sessionId, ...(out.leftover ? { leftover: true } : {}) });
+      replaced = `host-manager.js: replaced the host-manager session ${out.session.sessionId}, whose Remote Control server (pid ${out.server}) ${out.leftover ? `ran in ${HM.UNIT}'s cgroup as a leftover, not its main process` : 'ran in no unit'}: stopped while idle, and the unit's own session starts.`;
+    }
   }
   if (!ex) return noExec;
   const file = fileOf();

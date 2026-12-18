@@ -93,3 +93,19 @@ test('setTranscriptPath records the transcript, writes only on change, never cre
   registerInstance(root, { instance: 'builder-1', session_id: 's2', host: 'pc', model: 'sonnet', role_dir: '/x', now });
   assert.equal(readRoster(root).instances['builder-1'].transcript_path, undefined, 'a new session drops the old transcript');
 });
+
+// team-runtime-25: one liveness rule for team-status.js and a stale holder.
+test('isLive: last_seen or the transcript file within the window; neither readable is not live', () => {
+  const { isLive } = require('./roster.js');
+  const H = 3600 * 1000;
+  const now = Date.parse('2026-12-18T12:00:00Z');
+  assert.equal(isLive({ last_seen: new Date(now - H).toISOString() }, { now, staleMs: 2 * H }), true);
+  assert.equal(isLive({ last_seen: new Date(now - 3 * H).toISOString() }, { now, staleMs: 2 * H }), false);
+  assert.equal(isLive({}, { now, staleMs: 2 * H }), false);
+  assert.equal(isLive(null, { now, staleMs: 2 * H }), false);
+  const t = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'islive-')), 's.jsonl');
+  fs.writeFileSync(t, '{}\n');
+  fs.utimesSync(t, new Date(now - H / 2), new Date(now - H / 2));
+  assert.equal(isLive({ last_seen: new Date(now - 3 * H).toISOString(), transcript_path: t }, { now, staleMs: 2 * H }), true, 'a transcript written lately keeps it live');
+  assert.equal(isLive({ transcript_path: t }, { now, staleMs: 2 * H }), true);
+});

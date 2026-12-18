@@ -238,12 +238,43 @@ test('migrate: a source that cannot be read is unknown, never fine', () => {
 test('migrate: a session on an older plugin, and one never registered, are listed with how to restart them', () => {
   const m = machine();
   fs.mkdirSync(path.join(m.root, '.delivery', 'team'), { recursive: true });
-  fs.writeFileSync(path.join(m.root, '.delivery', 'team', 'roster.json'), JSON.stringify({ instances: { builder: { session_id: 's1', plugin_version: '0.1.0' } } }));
+  fs.writeFileSync(path.join(m.root, '.delivery', 'team', 'roster.json'), JSON.stringify({ instances: { builder: { session_id: 's1', plugin_version: '0.1.0', last_seen: new Date().toISOString() } } }));
   const live = [{ sessionId: 's1', cwd: m.dir('builder'), status: 'idle' }, { sessionId: 's2', cwd: m.dir('chief-of-staff'), status: 'idle' }];
   const text = readOnly(m, { live });
   assert.match(line(text, 'role session builder'), /older session.*0\.1\.0/);
   assert.match(line(text, 'role session chief-of-staff'), /not registered/);
   assert.match(text, /systemctl --user restart delivery-role-chief-of-staff-/);
+});
+
+// team-runtime-25: an idle session whose roster entry was last seen longer ago than the quiet time (stall_hours,
+// 2 h by default) holds its role's one place doing nothing: a stale holder row of its own, on the installed
+// plugin or not, with the replace step and what a replace loses. A busy one, or one live on the roster, is not.
+test('idle session with a stale roster entry is a stale holder row', () => {
+  const m = machine();
+  const hoursAgo = (h) => new Date(Date.now() - h * 3600 * 1000).toISOString();
+  const roster = (instances) => { fs.mkdirSync(path.join(m.root, '.delivery', 'team'), { recursive: true }); fs.writeFileSync(path.join(m.root, '.delivery', 'team', 'roster.json'), JSON.stringify({ instances })); };
+  roster({ builder: { session_id: 's1', plugin_version: VERSION, last_seen: hoursAgo(3) } });
+  const live = [{ sessionId: 's1', name: 'builder@alpha', cwd: m.dir('builder'), status: 'idle' }];
+  const text = readOnly(m, { live });
+  const l = line(text, 'role session builder');
+  assert.match(l, /stale holder/, text);
+  assert.doesNotMatch(l, /already runs/);
+  assert.match(l, /builder@alpha \(idle\) .* is idle and not live on the roster \(nothing it wrote in the last 2 h\)/);
+  assert.ok(l.includes('Messages sent to builder that it has not read yet are lost when it is replaced; the new session starts without them.'), l);
+  assert.match(text, /role session builder: by you: start\.js --project .* --migrate --apply replaces it on your typed yes/, 'the replace step is named');
+  // on an older plugin it is still a stale holder, not an older session
+  roster({ builder: { session_id: 's1', plugin_version: '0.1.0', last_seen: hoursAgo(3) } });
+  assert.match(line(readOnly(m, { live }), 'role session builder'), /stale holder/);
+  // the roster names another session: the open one is not live there
+  roster({ builder: { session_id: 's0', plugin_version: VERSION, last_seen: hoursAgo(0) } });
+  assert.match(line(readOnly(m, { live }), 'role session builder'), /stale holder/);
+  // live on the roster, or busy: no stale holder row
+  roster({ builder: { session_id: 's1', plugin_version: VERSION, last_seen: hoursAgo(1) } });
+  assert.doesNotMatch(readOnly(m, { live }), /stale holder/);
+  roster({ builder: { session_id: 's1', plugin_version: VERSION, last_seen: hoursAgo(3) } });
+  assert.doesNotMatch(readOnly(m, { live: [{ ...live[0], status: 'busy' }] }), /stale holder/);
+  // two open sessions of the role: not the one holder a replace would free
+  assert.doesNotMatch(readOnly(m, { live: [...live, { sessionId: 's9', cwd: m.dir('builder'), status: 'idle' }] }), /stale holder/);
 });
 
 // ---- the proof: a file at one of the plugin's own names is the plugin's only when it is whole ----
