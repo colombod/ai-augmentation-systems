@@ -640,7 +640,7 @@ test('--launch skips a role already on the roster, starts nothing for other host
 // pass budget.role_servers_cap starts none of its roles and names the setting; a dry run prints the count
 const psBin = (n) => {
   const dir = bin();
-  const lines = Array.from({ length: n }, (_, i) => `${400 + i} /home/u/.local/bin/claude remote-control --name other${i}@beta --spawn same-dir --capacity 1`).concat(['1 /sbin/init']).join('\\n');
+  const lines = Array.from({ length: n }, (_, i) => `${400 + i} /opt/tools/bin/claude remote-control --name other${i}@beta --spawn same-dir --capacity 1`).concat(['1 /sbin/init']).join('\\n');
   fs.writeFileSync(path.join(dir, 'ps'), `#!/bin/sh\nprintf '${lines}\\n'\n`, { mode: 0o755 });
   return dir;
 };

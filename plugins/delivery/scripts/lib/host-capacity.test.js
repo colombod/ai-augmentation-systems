@@ -8,7 +8,7 @@ const HC = require('./host-capacity.js');
 // a process list with n role servers, each under the bash -c a Claude Code session wraps a command in
 const psWith = (n, more = []) => () => [
   '      1 /sbin/init',
-  ...Array.from({ length: n }, (_, i) => [`  ${200 + i} /bin/bash -c source x.sh && claude remote-control --name r${i}@alpha --spawn same-dir --capacity 1`, `  ${300 + i} /home/u/.local/bin/claude remote-control --name r${i}@alpha --spawn same-dir --capacity 1`]).flat(),
+  ...Array.from({ length: n }, (_, i) => [`  ${200 + i} /bin/bash -c source x.sh && claude remote-control --name r${i}@alpha --spawn same-dir --capacity 1`, `  ${300 + i} /opt/tools/bin/claude remote-control --name r${i}@alpha --spawn same-dir --capacity 1`]).flat(),
   ...more,
 ].join('\n');
 const team = (cap) => ({ project: 'alpha', budget: { builders_cap: 1, ...(cap === undefined ? {} : { role_servers_cap: cap }) } });
