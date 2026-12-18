@@ -276,7 +276,7 @@ function sealRow({ env = process.env, bwrap, freeBytes } = {}) {
 const JOIN_PROMPT = '/delivery:team join';
 // Each session is named `<instance>@<team>` (lib/session-name.js): names are machine-wide, and a bare
 // "chief-of-staff" reached another team's Chief of Staff on the same host.
-function launchTeam({ projectRoot, prepared, host, permissionMode, prefix, env, dryRun, w, say }) {
+function launchTeam({ projectRoot, prepared, host, permissionMode, prefix, env, dryRun, w, say, team = null }) {
   const bin = env.DELIVERY_CLAUDE_BIN || 'claude';
   const here = prepared.filter((p) => p.host === host);
   const elsewhere = prepared.filter((p) => p.host !== host).map((p) => `${p.instance} (${p.host})`);
@@ -292,6 +292,7 @@ function launchTeam({ projectRoot, prepared, host, permissionMode, prefix, env, 
   try { const j = listed.ok ? JSON.parse(listed.out) : null; live = Array.isArray(j) ? j : null; } catch (err) { live = null; }
   const R = require('./lib/team-revive.js');
   const home = env.HOME || os.homedir();
+  const starts = [];
   for (const { instance, roleDir } of here) {
     // a role a user unit serves is started by that unit alone: a session here would be a second beside it
     const unit = R.remoteControlUnitFor(roleDir, { home });
@@ -302,6 +303,19 @@ function launchTeam({ projectRoot, prepared, host, permissionMode, prefix, env, 
     const known = roster[instance] && roster[instance].session_id;
     if (known) { say(`    ${instance}: already started (session ${known}); the watchdog resumes it when work is due`); continue; }
     const args = ['-p', JOIN_PROMPT, ...(permissionMode && permissionMode !== 'default' ? ['--permission-mode', permissionMode] : []), '--name', sessionName(instance, prefix)];
+    starts.push({ instance, roleDir, args });
+  }
+  // the host's role-session limit (lib/host-capacity.js, team-runtime-26): the role servers this host runs,
+  // across all teams, are counted once, and a launch that would pass the limit starts none of its roles
+  const HC = require('./lib/host-capacity.js');
+  const running = HC.serversRunning();
+  say(`    ${HC.countLine({ team, running })}`);
+  const cap = starts.length ? HC.check({ team, running, starting: starts.length, what: starts.map((x) => x.instance).join(', ') }) : { ok: true };
+  if (!cap.ok) {
+    say(`    ${dryRun ? 'would not start: ' : ''}${cap.line}`);
+    if (!dryRun) return { code: 1 };
+  }
+  for (const { instance, roleDir, args } of starts) {
     if (dryRun) { say(`    ${instance}: would start in ${roleDir}: ${bin} ${args.map((a) => (/\s/.test(a) ? JSON.stringify(a) : a)).join(' ')}`); continue; }
     const logPath = path.join(projectRoot, '.delivery', 'watchdog', 'logs', `launch-${instance}-${at}.log`);
     // in a scope of its own, never in the cgroup of the shell or service running start.js; a refused scope
@@ -578,7 +592,7 @@ function buildManifest({ project, prefix, host, preset, runner, models = 'balanc
     if (id === 'builder') { r.runner = runner; r.large_model = m.large_model; }
     return r;
   });
-  const team = { project, prefix, bd_host: host, budget: { builders_cap: 1, staleness_hours: 2 }, roles };
+  const team = { project, prefix, bd_host: host, budget: { builders_cap: 1, staleness_hours: 2, role_servers_cap: 8 }, roles };
   const hosts = { hosts: { [host]: { kind: 'pc', bd: 'native', headless: false, desktop_apps: true } } };
   return { team, hosts };
 }
@@ -812,7 +826,7 @@ function scaffold(opts) {
 
   if (launch) {
     if (keepAlive) installRoleUnit({ projectRoot, env, dryRun, w, say });
-    const launched = launchTeam({ projectRoot, prepared, host, permissionMode, prefix: team.prefix, env, dryRun, w, say });
+    const launched = launchTeam({ projectRoot, prepared, host, permissionMode, prefix: team.prefix, env, dryRun, w, say, team });
     if (keepAlive) keepTeamAlive({ projectRoot, env, dryRun, w, say });
     if (launched.code) return { code: launched.code, out };
     say('');

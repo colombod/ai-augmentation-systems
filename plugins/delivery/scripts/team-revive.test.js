@@ -87,6 +87,35 @@ test('a missing role session with work in flight is started on a new Remote Cont
   assert.doesNotMatch(r.out, /tech-writer/);
 });
 
+// team-runtime-26: the start pass counts the role servers this host runs, across all teams, adds each start
+// it makes, and holds a start that would pass budget.role_servers_cap with the line and a held: capacity row
+test('the start pass holds a role at the host role-session limit, and starts nothing without a count', () => {
+  const capped = (cap, ps) => {
+    const p = project();
+    const team = { ...p.team, budget: { role_servers_cap: cap } };
+    fs.writeFileSync(path.join(p.root, '.delivery', 'team', 'team.json'), JSON.stringify(team));
+    const spawn = spawner();
+    const r = TR.main(['start'], { cwd: p.root, env: { DELIVERY_HOST: 'pc' }, now: T0, bd: store(BUSY), live: [], prs: [], alive: () => false, configDir: p.config, spawn: spawn.fn, ps, who: { root: p.root, team, roleId: null } });
+    return { p, r, calls: spawn.calls, held: R.ledger(p.root).filter((x) => x.type === 'held' && x.held === 'capacity') };
+  };
+  // one other team's server runs and the limit is 2: the first missing role starts, the second is held
+  const one = capped(2, () => '  1 /sbin/init\n  77 /usr/bin/claude remote-control --name x@other --spawn same-dir --capacity 1\n');
+  assert.equal(one.r.code, 0, one.r.out);
+  assert.deepEqual(one.calls.map((c) => c.cwd), [one.p.dir('chief-of-staff')], one.r.out);
+  assert.deepEqual(one.held.map((x) => [x.instance, x.count, x.cap, x.from]), [['builder', 2, 2, 'team.json']]);
+  assert.match(one.r.out, /Missing: builder \(no session in \S+\); held: Not started: this host runs 2 role servers and the limit is 2 \(budget\.role_servers_cap in team\.json, set there\); starting builder would make 3\. Stop one, or raise the limit\./);
+  assert.match(one.r.out, /Started: chief-of-staff \(pid 4001\)/);
+  // a process list that cannot be read: nothing starts, both are held and say why
+  const none = capped(8, () => { throw new Error('ps: not found'); });
+  assert.deepEqual(none.calls, []);
+  assert.deepEqual(none.held.map((x) => x.instance), ['chief-of-staff', 'builder']);
+  assert.match(none.r.out, /held: Not started: the role servers this host runs could not be counted \(the process list could not be read \(ps: not found\)\)/);
+  // under the limit every missing role starts as before, with no held row
+  const room = capped(8, () => '  1 /sbin/init\n');
+  assert.equal(room.calls.length, 2);
+  assert.deepEqual(room.held, []);
+});
+
 test('a role session with a recorded Remote Control session is reattached to it with --session-id; claude\'s own pointer wins over the roster and is copied into it', () => {
   const p = project();
   register(p, 'builder', { remote_session_id: 'session_roster' });

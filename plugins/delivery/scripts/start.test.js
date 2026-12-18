@@ -636,6 +636,50 @@ test('--launch skips a role already on the roster, starts nothing for other host
   assert.match(other.out, /nothing to start: no role of this team runs on host "elsewhere"/);
 });
 
+// team-runtime-26: a launch counts the role servers the host runs (across all teams) first, and one that would
+// pass budget.role_servers_cap starts none of its roles and names the setting; a dry run prints the count
+const psBin = (n) => {
+  const dir = bin();
+  const lines = Array.from({ length: n }, (_, i) => `${400 + i} /home/u/.local/bin/claude remote-control --name other${i}@beta --spawn same-dir --capacity 1`).concat(['1 /sbin/init']).join('\\n');
+  fs.writeFileSync(path.join(dir, 'ps'), `#!/bin/sh\nprintf '${lines}\\n'\n`, { mode: 0o755 });
+  return dir;
+};
+const setCap = (project, cap) => {
+  const f = path.join(project, '.delivery', 'team', 'team.json');
+  const t = readJson(f);
+  t.budget = { ...(t.budget || {}), role_servers_cap: cap };
+  fs.writeFileSync(f, JSON.stringify(t, null, 2));
+};
+test('--launch over the limit starts nothing', () => {
+  const project = path.join(mk('start-cap-'), 'acme');
+  const rec = recordingClaude();
+  assert.equal(start(['--project', project, '--host', 'laptop'], { env: { DELIVERY_CLAUDE_BIN: rec.bin } }).status, 0);
+  assert.equal(readJson(path.join(project, '.delivery', 'team', 'team.json')).budget.role_servers_cap, 8, 'a new manifest records the default');
+  setCap(project, 3);
+  const r = start(['--project', project, '--host', 'laptop', '--launch'], { path: psBin(3), env: { DELIVERY_CLAUDE_BIN: rec.bin } });
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /role servers on this host: 3 running; the limit is 3 \(budget\.role_servers_cap in team\.json, set there\)/);
+  assert.match(r.out, /Not started: this host runs 3 role servers and the limit is 3 \(budget\.role_servers_cap in team\.json, set there\); starting chief-of-staff, product-manager, delivery-lead, builder would make 7\. Stop one, or raise the limit\./);
+  assert.doesNotMatch(r.out, /: started \(pid/);
+  cp.spawnSync('sleep', ['0.5']);
+  assert.deepEqual(fs.readdirSync(rec.dir).filter((f) => f.endsWith('.json')), [], 'no role was started');
+  // the dry run prints the count line naming the setting, and what it would refuse; it starts nothing
+  const dry = start(['--project', project, '--host', 'laptop', '--launch', '--dry-run'], { path: psBin(3), env: { DELIVERY_CLAUDE_BIN: rec.bin } });
+  assert.match(dry.out, /role servers on this host: 3 running; the limit is 3 \(budget\.role_servers_cap in team\.json, set there\)/);
+  assert.match(dry.out, /would not start: Not started: this host runs 3 role servers/);
+  // a process list that cannot be read starts nothing either
+  const noPs = bin();
+  fs.writeFileSync(path.join(noPs, 'ps'), '#!/bin/sh\necho "ps: permission denied" >&2\nexit 1\n', { mode: 0o755 });
+  const u = start(['--project', project, '--host', 'laptop', '--launch'], { path: noPs, env: { DELIVERY_CLAUDE_BIN: rec.bin } });
+  assert.equal(u.status, 1, u.out);
+  assert.match(u.out, /Not started: the role servers this host runs could not be counted/);
+  // under the limit (7: 3 running, 4 to start) the launch starts every role as before
+  setCap(project, 7);
+  const ok = start(['--project', project, '--host', 'laptop', '--launch'], { path: psBin(3), env: { DELIVERY_CLAUDE_BIN: rec.bin } });
+  assert.equal(ok.status, 0, ok.out);
+  assert.ok(waitFor(['chief-of-staff', 'product-manager', 'delivery-lead', 'builder'].map((i) => path.join(rec.dir, `${i}.json`))), ok.out);
+});
+
 // hjx.1.6.17 (rv-198): --launch skipped a role only when the roster had a session id, so it could start a
 // second session beside one running under another id
 test('--launch starts no role that already has a live session, by its role directory or its name, and none when the sessions cannot be listed', () => {

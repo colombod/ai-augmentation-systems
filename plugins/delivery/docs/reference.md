@@ -1184,8 +1184,8 @@ The owner runs the enterprise; the Chief of Staff runs the team for the owner (R
   history.
 - **No default budget.** A budget field is unset until the owner sets it, and every budget check only
   warns until then. A usage figure written into `team.json` (`budget.weekly_units`,
-  `usage_envelope`, `lean_at`) is ignored with a warning. `budget.builders_cap`, `staleness_hours` and
-  `max_unverified` are team settings, not budget figures.
+  `usage_envelope`, `lean_at`) is ignored with a warning. `budget.builders_cap`, `staleness_hours`,
+  `budget.role_servers_cap` and `max_unverified` are team settings, not budget figures.
 - **Idle is a defect.** With ready beads, nothing in progress, the last bead activity older than
   `idle_minutes` and no pause that still holds (its record verifies or its andon is open),
   `team-status.js` (and so `/delivery:team`) shows "Idle: ..." first and records one `idle` warning
@@ -1870,6 +1870,23 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   starts it through the unit once that session is gone), or when its only open session is a stale
   holder (below), which the unit's run-session then replaces; install-role then prints the lost-messages
   warning.
+- **The host's role-session limit.** Every path that starts a role session (`start.js --launch`,
+  `host-manager.js run-session` and `install-role`, and the start pass of `team-revive.js` that the watchdog
+  and the host manager run) first counts the Remote Control servers this machine already runs, across
+  every team on it: processes whose program is `claude` with `remote-control` among their arguments (the
+  shell a command was started from is not counted again). The limit is `budget.role_servers_cap` in
+  `team.json`, a whole number of at least 1 (any other value is a manifest problem naming the key); unset,
+  it is 8, and new manifests record 8. At the limit nothing starts, and the output says
+  `Not started: this host runs <n> role servers and the limit is <cap> (budget.role_servers_cap in
+  team.json, <set there|default>); starting <instance> would make <n+1>. Stop one, or raise the limit.`
+  A process list that cannot be read is never counted as none: nothing starts and the output says why.
+  `--launch` counts once for all the roles it would start and starts none of them when they would pass
+  the limit (exit 1); `--launch --dry-run` prints `role servers on this host: <n> running; the limit is
+  <cap> (budget.role_servers_cap in team.json, ...)` and what it would refuse. `run-session` exits 1 with
+  the line (a session that replaces one it stopped adds no server and is not held); `install-role`
+  enables the unit and leaves it stopped with the line; the start pass holds that role with the line and
+  a `held` row (`held: capacity`) in `revive.ndjson`, and starts it at a later pass once the host is
+  under the limit. The front door is not a role server and is not counted.
 - **A stale holder does not keep a role's place.** A role session is a stale holder when it is the
   role's only open session, it is idle between turns, and the roster has no live entry for it: the role
   is not on the roster at all, its entry names no session or another session, or its `last_seen` and its

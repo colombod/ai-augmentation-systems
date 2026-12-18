@@ -223,3 +223,18 @@ test('team-runtime-08 c1: instances are names or objects; a retired one is retir
   const clash = { ...withBuilders(['builder', 'builder-2']), roles: [...withBuilders(['builder', 'builder-2']).roles, { id: 'builder-2', brief: 'delivery/builder', host: 'pc', model: 'sonnet' }] };
   assert.ok(validateManifest(clash, hosts).some((p) => /instance id "builder-2" is used by both "builder" and "builder-2"/.test(p)));
 });
+
+// team-runtime-26: the most role sessions a host runs at once is a whole number of at least 1, or unset (8)
+test('role_servers_cap must be a whole number of at least 1', () => {
+  const { team, hosts } = loadManifest(scratchProject());
+  const withCap = (v) => ({ ...team, budget: { ...(team.budget || {}), role_servers_cap: v } });
+  for (const bad of [0, -1, 'many', 2.5, null, '8']) {
+    const p = validateManifest(withCap(bad), hosts).filter((x) => /role_servers_cap/.test(x));
+    assert.equal(p.length, 1, `${JSON.stringify(bad)}: ${validateManifest(withCap(bad), hosts).join(' | ')}`);
+    assert.match(p[0], /budget\.role_servers_cap must be a whole number of at least 1/, JSON.stringify(bad));
+    assert.ok(p[0].includes(JSON.stringify(bad)), `${JSON.stringify(bad)}: the value is named: ${p[0]}`);
+  }
+  for (const good of [1, 3, 8, 40]) assert.deepEqual(validateManifest(withCap(good), hosts).filter((x) => /role_servers_cap/.test(x)), [], String(good));
+  const { budget, ...noBudget } = team;
+  assert.deepEqual(validateManifest({ ...noBudget, budget: { builders_cap: 9 } }, hosts).filter((x) => /role_servers_cap/.test(x)), [], 'unset is not a problem');
+});

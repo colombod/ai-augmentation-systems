@@ -73,6 +73,9 @@ function parentOf(pid, exec) {
   return m ? { ppid: Number(m[1]), command: m[2] } : null;
 }
 const RC_SERVER = /(^|[\s/])claude(\s|$)[\s\S]*\bremote-control\b/;
+// every process's pid and command line (ps -eo pid=,args=): the one read lib/host-capacity.js counts role
+// servers from
+const psAll = () => require('child_process').execFileSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 5000, maxBuffer: 16 * 1024 * 1024 });
 function serverOf(pid, { exec = psRow, self = process.pid } = {}) {
   if (!Number.isInteger(pid) || pid <= 0) return null;
   try {
@@ -454,8 +457,21 @@ function revivePass(root, team, { start = false, dryRun = false, env = process.e
   }
   const again = relist || (() => (deps.live !== undefined ? deps.live : require('./watchdog.js').liveSessions(bin, env)));
   if (start && !dryRun && a.go && !restartOnly) {
+    // the host's role-session limit (lib/host-capacity.js, team-runtime-26): the role servers this host runs
+    // are counted once, each start of this pass adds one, and a start that would pass the limit (or one with
+    // no count) is held with the line and a `held: capacity` row
+    const HC = require('./lib/host-capacity.js');
+    const counted = HC.serversRunning({ ps: deps.ps });
+    let added = 0;
     for (const i of a.missing.filter((x) => !x.skip && !x.held && (!only || only.includes(x.instance)))) {
       const at = f.now;
+      const cap = HC.check({ team, running: Number.isInteger(counted.count) ? { count: counted.count + added } : counted, what: i.instance });
+      if (!cap.ok) {
+        R.record(root, { type: 'held', held: 'capacity', at, instance: i.instance, count: cap.count, cap: cap.cap, from: cap.from, why: cap.line });
+        started[i.instance] = { why: cap.line, held: 'capacity' };
+        continue;
+      }
+      added++;
       // a role the plugin's own unit serves is started through that unit, never in a scope beside it
       if (i.viaUnit) {
         // with no start the caller made (team-revive.js start, or any pass that gave none), the start still
@@ -503,7 +519,7 @@ function revivePass(root, team, { start = false, dryRun = false, env = process.e
     // a scoped start whose log shows systemd-run's own refusal (no user manager, a refused property) never
     // reached claude: it is started again at once as a plain detached child, which the next start of the
     // pass waits for in turn, so a host where systemd-run fails still starts its team
-    for (const n of failStarts(Object.keys(started).filter((x) => !started[x].unitStart)).filter((x) => started[x].unit && systemdRunRefused(path.join(root, started[x].log)))) {
+    for (const n of failStarts(Object.keys(started).filter((x) => !started[x].unitStart && !started[x].held)).filter((x) => started[x].unit && systemdRunRefused(path.join(root, started[x].log)))) {
       const was = started[n];
       // the plain start is a second start: the sessions are listed again first, and one that is live
       // now (it came up another way meanwhile) is left alone, as a start would leave it
@@ -578,7 +594,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, ...deps } = {}) {
   return { code: 0, out: r.lines.join('\n') };
 }
 
-module.exports = { loadedInstalled, spawnRemote, startOwnUnit, unitOps, unitSettleOf, tellTwice, main, revive, gather, startEnv, refusal, callerRefusal, serverAlive, serverOf, stopServer, systemdRunOf, settleStarts, exited, systemdRunRefused };
+module.exports = { psAll, loadedInstalled, spawnRemote, startOwnUnit, unitOps, unitSettleOf, tellTwice, main, revive, gather, startEnv, refusal, callerRefusal, serverAlive, serverOf, stopServer, systemdRunOf, settleStarts, exited, systemdRunRefused };
 
 if (require.main === module) {
   let r;
