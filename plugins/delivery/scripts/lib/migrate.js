@@ -23,7 +23,7 @@ const attempt = (fn) => { try { return { value: fn() }; } catch (err) { return {
 const row = (item, state, detail, fix, act) => ({ item, state, detail, ...(fix ? { fix } : {}), ...(act ? { act } : {}) });
 // out of date, older session, not registered, unknown and hand-written ask the owner to look; "not installed"
 // is reported but is not out of date
-const ATTENTION = new Set(['out of date', 'older session', 'not registered', 'unknown', 'hand-written', 'skipped']);
+const ATTENTION = new Set(['out of date', 'older session', 'stale holder', 'not registered', 'unknown', 'hand-written', 'skipped']);
 // An instance id becomes a directory name, a unit name and a word in a command: only a plain name is used
 // anywhere; any other is skipped with a note and never printed bare.
 const ID = /^[a-z0-9][a-z0-9-]*$/;
@@ -214,7 +214,9 @@ function productRows(root, deps) {
     rows.push(row(`role settings (${n})`, g.state, g.state === 'current' ? names : `${names}: ${g.detail}`, fix, g.state === 'out of date' ? { kind: 'settings', instances: g.instances, dirs: g.dirs, detail: g.detail } : null));
   }
 
-  // 2. sessions on an older plugin, or never registered
+  // 2. sessions on an older plugin, never registered, or a stale holder
+  const staleMs = OS.staleMsOf(root);
+  const nowMs = deps.now ? Date.parse(deps.now) : Date.now();
   if (prepared.length) {
     if (live === null || live === undefined) rows.push(row('role sessions', 'unknown', 'the open sessions could not be listed (claude agents --json), so none was compared'));
     else {
@@ -226,7 +228,12 @@ function productRows(root, deps) {
         const restart = served ? `by you, from your own shell, when ${instance} is idle: systemctl --user restart ${served}` : `by you, when ${instance} is idle: end that session (type /exit in its terminal, or close it in your Claude app), then run start.js --project ${root} --launch, which opens a fresh one`;
         const state = lives.map((s) => s.status).filter(Boolean).join(', ');
         const idle = lives.every((s) => s.status === 'idle');
-        if (!e || !e.session_id) rows.push(row(`role session ${instance}`, 'not registered', `it is running${state ? ` (${state})` : ''} but is not on the roster: it started before the plugin registered sessions`, restart, { kind: 'unregistered', instance, state }));
+        // a stale holder (team-runtime-25): its one session idle and not live on the roster, so it holds the
+        // role's one place doing nothing; its own row, whatever plugin it runs, offered by --apply on a yes
+        // no roster entry, or one with no session id, is no live entry either: the same session run-session replaces
+        const holder = !rr.unknown ? OS.staleHolder(instance, { sessions: lives, roster, staleMs, now: nowMs }) : null;
+        if (holder) rows.push(row(`role session ${instance}`, 'stale holder', `${OS.described([holder])} is idle and not live on the roster (${!e ? 'it is not on the roster' : !e.session_id ? 'its roster entry names no session' : e.session_id !== holder.sessionId ? 'the roster names another session' : `nothing it wrote in the last ${staleMs / 3600000} h`}), so it holds ${instance}'s one place doing no work. ${OS.lostWarning(instance)}`, `by you: start.js --project ${root} --migrate --apply replaces it on your typed yes${served ? ` (through ${served})` : ''}`, { kind: 'stale', instance, session: holder.sessionId, served }));
+        else if (!e || !e.session_id) rows.push(row(`role session ${instance}`, 'not registered', `it is running${state ? ` (${state})` : ''} but is not on the roster: it started before the plugin registered sessions`, restart, { kind: 'unregistered', instance, state }));
         else if (installed && PV.compare(e.plugin_version || '0.0.0', installed) === -1) rows.push(row(`role session ${instance}`, 'older session', `it runs plugin ${e.plugin_version || 'unknown'}, installed is ${installed}${state ? ` (${state})` : ''}`, restart, { kind: 'session', instance, idle, state, served }));
       }
     }

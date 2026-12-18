@@ -160,4 +160,18 @@ function touchInstance(projectRoot, { instance, now }) {
   });
 }
 
-module.exports = { setRemoteSession, sessionLocator, recordFork, readRoster, writeRoster, registerInstance, touchInstance, setTranscriptPath, withRosterLock, ROSTER_REL };
+// Whether a roster entry is live: its last_seen, or its session's transcript file (which Claude Code writes
+// every turn, while no hook refreshes last_seen), is within staleMs of now. One rule for team-status.js's
+// live/stale column and for a stale holder (lib/one-session.js holders): an entry with neither readable
+// is not live.
+function isLive(entry, { now = Date.now(), staleMs } = {}) {
+  if (!entry || typeof entry !== 'object') return false;
+  let seen = Date.parse(entry.last_seen);
+  try {
+    if (typeof entry.transcript_path === 'string' && entry.transcript_path) seen = Math.max(Number.isFinite(seen) ? seen : -Infinity, fs.statSync(entry.transcript_path).mtimeMs);
+  } catch (err) { /* no such file: last_seen alone */ }
+  const at = typeof now === 'number' ? now : Date.parse(now);
+  return Number.isFinite(seen) && at - seen <= staleMs;
+}
+
+module.exports = { isLive, setRemoteSession, sessionLocator, recordFork, readRoster, writeRoster, registerInstance, touchInstance, setTranscriptPath, withRosterLock, ROSTER_REL };

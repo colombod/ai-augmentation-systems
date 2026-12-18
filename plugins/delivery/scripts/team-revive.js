@@ -424,17 +424,22 @@ function tellTwice(root, team, a, { now, queue = (r, m) => require('./lib/inbox.
 // force: the running instances the owner's restart restarts onto the installed plugin even when they run
 // it already (lib/team-revive.js assess), through restartStale and its safeties; unset, only stale ones.
 // restartUnit(unit): how a role a user unit serves is restarted (the host manager's systemctl)
+// replaceOnly: [instance] as restartOnly, for a stale holder the owner confirmed: restarted whatever plugin it runs.
 // restartOnly: [instance] the owner confirmed one by one (start.js --migrate --apply): the pass restarts
 // those and nothing else: no missing role is started, no other stale session restarted, no roster or
 // Staffing note written, so a yes for one session changes only that session.
 // A start pass spawns every missing instance, then waits SETTLE_MS (settle) for any that exit at once: those
 // get a 'failed' row, are named Failed, and the next pass retries them (lib/team-revive.js assess). settle is
 // the real wait only with the real spawn; a test that injects spawn injects settle too, or gets none.
-function revivePass(root, team, { start = false, dryRun = false, env = process.env, spawn = spawnRemote, stop = stopServer, relist, settle, systemdRun, only = null, force = null, restartOnly = null, restartUnit = null, startUnit = null, unitSettle = null, touchLock = null, clock, ...deps } = {}) {
+function revivePass(root, team, { start = false, dryRun = false, env = process.env, spawn = spawnRemote, stop = stopServer, relist, settle, systemdRun, only = null, force = null, restartOnly: olderOnly = null, replaceOnly = null, restartUnit = null, startUnit = null, unitSettle = null, touchLock = null, clock, ...deps } = {}) {
   // a restart's time: the clock itself. A caller that fixes the time runs from it, by what its clock has
   // moved since before the reads below, which can take seconds; with no clock its time has stopped
   const tick = clock || Date.now;
   const began = tick();
+  // replaceOnly: [instance] a stale holder the owner confirmed (start.js --migrate --apply step 7): as
+  // restartOnly, the pass touches that session alone, but whatever plugin it runs; the caller read that it
+  // is still a stale holder just before
+  const restartOnly = olderOnly || replaceOnly;
   const f = gather(root, team, { env, ...deps });
   if (force) f.force = force;
   const a = R.assess(f);
@@ -520,8 +525,8 @@ function revivePass(root, team, { start = false, dryRun = false, env = process.e
     // one that already runs the installed plugin (another pass restarted it meanwhile) is not restarted, force or not
     const PV = require('./lib/plugin-version.js');
     const older = (st) => Boolean(st.version && st.installed && PV.compare(st.version, st.installed) === -1);
-    const current = restartOnly ? a.stale.filter((x) => restartOnly.includes(x.instance) && !older(x.stale)) : [];
-    const targets = restartOnly ? { ...a, stale: a.stale.filter((x) => restartOnly.includes(x.instance) && older(x.stale)) } : a;
+    const current = replaceOnly ? [] : olderOnly ? a.stale.filter((x) => olderOnly.includes(x.instance) && !older(x.stale)) : [];
+    const targets = replaceOnly ? { ...a, stale: a.stale.filter((x) => replaceOnly.includes(x.instance)) } : olderOnly ? { ...a, stale: a.stale.filter((x) => olderOnly.includes(x.instance) && older(x.stale)) } : a;
     restarted = restartStale(root, f, targets, { env, bin, spawn, stop, relist: again, systemdRun: sdRun, restartUnit, unitSettle, touchLock, sdFetch: deps.sdFetch, stamp });
     for (const x of current) restarted[x.instance] = { why: !x.stale.version ? 'its plugin version is not recorded, so it is not known to be older; not restarted' : !x.stale.installed ? 'the installed plugin version cannot be read, so it is not known to be older; not restarted' : `it already runs the installed plugin ${x.stale.installed} (${x.stale.version}); not restarted` };
   }

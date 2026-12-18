@@ -2338,7 +2338,9 @@ test('install-role writes the Chief of Staff\'s own unit: run-session in its rol
   for (const c of ['systemctl --user daemon-reload', `systemctl --user enable --now ${cosUnit(m)}`]) assert.ok(m.sd.calls.includes(c), `${c}: ${m.sd.calls.join(' | ')}`);
   // the shared helper takes it as the plugin's own start path for that directory
   assert.deepEqual(R.servingUnits(m.alpha.dir('chief-of-staff'), { home: m.home }), [{ unit: cosUnit(m), written: true }]);
-  // with its session live, it is enabled only: started now it would be a second session
+  // with its session live (live on the roster too: a stale holder does not hold the start back), it is
+  // enabled only: started now it would be a second session
+  require('./lib/roster.js').registerInstance(m.alpha.root, { instance: 'chief-of-staff', session_id: 'c1', host: 'pc', role_dir: m.alpha.dir('chief-of-staff'), now: T0 });
   const calls = m.sd.calls.length;
   const again = m.run(['install-role', '--project', m.alpha.root], { live: [{ sessionId: 'c1', cwd: m.alpha.dir('chief-of-staff'), name: 'chief-of-staff@alpha', status: 'idle' }] });
   assert.equal(again.code, 0, again.out);
@@ -2379,6 +2381,8 @@ test('run-session starts the Chief of Staff by the same rules as the host manage
   assert.equal(r.code, 0, r.out);
   assert.deepEqual(calls[0].argv, ['claude', 'remote-control', '--name', 'chief-of-staff@alpha', '--spawn', 'same-dir', '--capacity', '1', '--permission-mode', 'auto']);
   assert.deepEqual(R.ledger(m.alpha.root).filter((x) => x.type === 'role-unit-session').map((x) => x.instance), ['chief-of-staff']);
+  // c1 live on the roster: a session doing the team's work, never a stale holder
+  require('./lib/roster.js').registerInstance(m.alpha.root, { instance: 'chief-of-staff', session_id: 'c1', host: 'pc', role_dir: m.alpha.dir('chief-of-staff'), now: T0 });
   const live = run({ live: [{ sessionId: 'c1', cwd: m.alpha.dir('chief-of-staff'), name: 'x', status: 'idle' }] });
   assert.equal(live.code, 3, live.out);
   assert.equal(calls.length, 1);
@@ -2392,6 +2396,92 @@ test('run-session starts the Chief of Staff by the same rules as the host manage
   const no = m.run(['run-session', '--project', m.alpha.root, '--instance', 'builder'], { env: { ...env, DELIVERY_ROLE: 'builder' }, who: { roleId: 'builder' }, execve, resolveBin: (b) => `/opt/bin/${b}` });
   assert.equal(no.code, 1);
   assert.equal(calls.length, 1);
+});
+
+// team-runtime-25: a stale holder (the role's only open session, idle, not live on the roster within the quiet
+// time, stall_hours, 2 h by default) no longer holds the Chief of Staff's unit back: its run-session replaces
+// it, the owner told first that unread messages are lost. A busy or live session keeps exit 3 as before.
+function staleHolderRun({ status = 'idle', seen = 'old', again, list, serverCg = '0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-term-1.scope\n' } = {}) {
+  const m = machine();
+  const env = { DELIVERY_HOST: 'pc', PATH: '/usr/bin', USER: 'dev', CLAUDE_CONFIG_DIR: m.config, DELIVERY_ROLE: 'chief-of-staff' };
+  const old = { sessionId: 'c-old', pid: 7100, cwd: m.alpha.dir('chief-of-staff'), name: 'chief-of-staff@alpha', status };
+  // its roster entry: last seen three hours before now (older than the 2 h window), or now
+  if (seen) require('./lib/roster.js').registerInstance(m.alpha.root, { instance: 'chief-of-staff', session_id: 'c-old', host: 'pc', role_dir: m.alpha.dir('chief-of-staff'), now: seen === 'old' ? new Date(Date.parse(T0) - 3 * 3600 * 1000).toISOString() : T0 });
+  const reads = list !== undefined ? [list] : [[old], again === undefined ? [old] : again];
+  let k = 0;
+  const order = [];
+  const r = m.run(['run-session', '--project', m.alpha.root, '--instance', 'chief-of-staff'], {
+    env, who: { roleId: 'chief-of-staff' }, resolveBin: (b) => `/opt/bin/${b}`, now: T0,
+    live: () => reads[Math.min(k++, reads.length - 1)],
+    execve: (file, argv) => order.push(['exec', argv[2], argv[3]]),
+    server: (pid) => (pid === old.pid ? { pid: 7000, self: false } : null),
+    cgroupOf: (pid) => (pid === 'self' ? `0::/user.slice/user-1000.slice/user@1000.service/app.slice/${cosUnit(m)}\n` : pid === 7000 ? serverCg : null),
+    stop: (srv, pid) => { order.push(['stop', srv, pid]); return true; },
+    warn: (l) => order.push(['warn', l]),
+  });
+  return { m, r, order, reads: k, replaced: R.ledger(m.alpha.root).filter((x) => x.type === 'role-session-replaced') };
+}
+const LOST = 'Messages sent to chief-of-staff that it has not read yet are lost when it is replaced; the new session starts without them.';
+
+test('run-session replaces an idle stale holder and warns first', () => {
+  const t = staleHolderRun();
+  assert.equal(t.r.code, 0, t.r.out);
+  assert.deepEqual(t.order.map((x) => x[0]), ['warn', 'stop', 'exec'], 'the warning, then the stop, then the unit\'s own session');
+  assert.ok(t.order[0][1].includes(LOST), t.order[0][1]);
+  assert.deepEqual(t.order[1], ['stop', 7000, 7100]);
+  assert.deepEqual(t.order[2], ['exec', '--name', 'chief-of-staff@alpha']);
+  assert.equal(t.reads, 2, 'a fresh second read before the stop');
+  assert.deepEqual(t.replaced.map((x) => [x.instance, x.session, x.server, x.pid]), [['chief-of-staff', 'c-old', 7000, 7100]]);
+  // a roster entry that names another session leaves the open one a stale holder too
+  const other = staleHolderRun({ seen: false });
+  assert.equal(other.r.code, 0, other.r.out);
+  assert.deepEqual(other.order.map((x) => x[0]), ['warn', 'stop', 'exec']);
+  // its server in a unit's cgroup (one the plugin may not have written), or the fresh read finding a second
+  // session, or the holder gone busy: never stopped, exit 3
+  for (const [label, o] of [['server in a unit', { serverCg: '0::/user.slice/user-1000.slice/user@1000.service/app.slice/claude-rc-x.service\n' }], ['server cgroup unreadable', { serverCg: null }], ['busy on the fresh read', { again: [{ sessionId: 'c-old', pid: 7100, cwd: '/x', name: 'chief-of-staff@alpha', status: 'busy' }] }], ['fresh read unreadable', { again: null }]]) {
+    const c = staleHolderRun(o);
+    assert.equal(c.r.code, 3, `${label}: ${c.r.out}`);
+    assert.match(c.r.out, /already runs as/, label);
+    assert.deepEqual([c.order, c.replaced], [[], []], label);
+  }
+});
+
+test('run-session keeps a busy session', () => {
+  const t = staleHolderRun({ status: 'busy' });
+  assert.equal(t.r.code, 3, t.r.out);
+  assert.match(t.r.out, /chief-of-staff already runs as chief-of-staff@alpha \(busy\)/);
+  assert.deepEqual([t.order, t.replaced], [[], []], 'no warning, no stop, no start');
+});
+
+test('run-session keeps an idle session live on the roster', () => {
+  const t = staleHolderRun({ seen: 'now' });
+  assert.equal(t.r.code, 3, t.r.out);
+  assert.match(t.r.out, /chief-of-staff already runs as chief-of-staff@alpha \(idle\)/);
+  assert.deepEqual([t.order, t.replaced], [[], []], 'no warning, no stop, no start');
+});
+
+test('unreadable session list replaces nothing', () => {
+  const t = staleHolderRun({ list: null });
+  assert.equal(t.r.code, 1, t.r.out);
+  assert.match(t.r.out, /open sessions could not be listed .*nothing was replaced and no session started/);
+  assert.deepEqual([t.order, t.replaced], [[], []]);
+});
+
+test('install-role starts the unit past a stale holder and says what is lost', () => {
+  const m = machine();
+  cosMarker(m);
+  const holder = [{ sessionId: 'c-old', cwd: m.alpha.dir('chief-of-staff'), name: 'chief-of-staff@alpha', status: 'idle' }];
+  require('./lib/roster.js').registerInstance(m.alpha.root, { instance: 'chief-of-staff', session_id: 'c-old', host: 'pc', role_dir: m.alpha.dir('chief-of-staff'), now: new Date(Date.parse(T0) - 3 * 3600 * 1000).toISOString() });
+  // the warning is said before the unit is started, never only in the result afterwards
+  const warned = [];
+  const r = m.run(['install-role', '--project', m.alpha.root], { live: holder, now: T0, warn: (l) => warned.push({ line: l, calls: m.sd.calls.slice() }) });
+  assert.equal(r.code, 0, r.out);
+  assert.ok(m.sd.calls.includes(`systemctl --user enable --now ${cosUnit(m)}`), m.sd.calls.join(' | '));
+  assert.equal(warned.length, 1, 'warned once');
+  assert.match(warned[0].line, /is a stale holder \(idle, not live on the roster\), so .* starts now and its run-session replaces it/);
+  assert.ok(warned[0].line.includes(LOST), warned[0].line);
+  assert.ok(!warned[0].calls.some((c) => / enable /.test(` ${c} `) || / start /.test(` ${c} `)), `warned after a start: ${warned[0].calls.join(' | ')}`);
+  assert.doesNotMatch(r.out, /Not started now/);
 });
 
 // The guard: two start paths never serve one role directory. For a unit the plugin wrote and for one it
