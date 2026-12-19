@@ -1136,3 +1136,48 @@ s.listen(8085, '127.0.0.1', () => fs.writeFileSync(process.argv[1] + '.state', '
     if (saved !== undefined) process.env.DELIVERY_SEAL_ACTIVE = saved;
   }
 });
+
+// 5e9x: start.js --launcher rewrites a project's launcher with the running plugin's text, on its own, and
+// names the plugin it runs after: a launcher written from a stale checkout runs the installed plugin
+test('launcher rewrite runs the installed plugin', () => {
+  const S = require('./start.js');
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'start-launcher-')));
+  const cfg = path.join(tmp, 'cfg');
+  const plugin = (dir, v) => {
+    fs.mkdirSync(path.join(dir, 'scripts'), { recursive: true });
+    fs.mkdirSync(path.join(dir, '.claude-plugin'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'delivery', version: v }));
+    fs.writeFileSync(path.join(dir, 'scripts', 'watchdog.js'), '');
+    fs.writeFileSync(path.join(dir, 'scripts', 'echo.js'), `console.log(${JSON.stringify(v)});\n`);
+    return dir;
+  };
+  const installed = plugin(path.join(cfg, 'plugins', 'cache', 'm', 'delivery', '0.65.1'), '0.65.1');
+  fs.writeFileSync(path.join(cfg, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'delivery@m': [{ scope: 'user', installPath: installed, version: '0.65.1' }] } }));
+  const stale = plugin(path.join(tmp, 'wt-req', 'plugins', 'delivery'), '0.58.0');
+  const proj = path.join(tmp, 'proj');
+  fs.mkdirSync(path.join(proj, '.delivery', 'bin'), { recursive: true });
+  // the launcher as an old plugin wrote it from the checkout: it embeds the checkout and always runs it
+  const file = path.join(proj, '.delivery', 'bin', 'delivery.js');
+  fs.writeFileSync(file, `const path = require('path');\nrequire('child_process').spawnSync(process.execPath, [path.join(${JSON.stringify(stale)}, 'scripts', process.argv[2])], { stdio: 'inherit' });\n`);
+  const env = { ...process.env, CLAUDE_CONFIG_DIR: cfg };
+  const runIt = () => cp.spawnSync(process.execPath, [file, 'echo.js'], { encoding: 'utf8', env }).stdout.trim();
+  assert.equal(runIt(), '0.58.0', 'before: the stale checkout runs');
+  let out = '';
+  const code = S.main(['--launcher', '--project', proj], { env, write: (s) => { out += s; }, pluginRoot: installed });
+  assert.equal(code, 0, out);
+  assert.equal(out, `Rewrote ${file}; it runs the delivery plugin at ${installed} (0.65.1)\n`);
+  assert.equal(runIt(), '0.65.1', 'after: the installed plugin runs');
+  assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /wt-req/);
+  // again: nothing to change, and it says so
+  out = '';
+  assert.equal(S.main(['--launcher', '--project', proj], { env, write: (s) => { out += s; }, pluginRoot: installed }), 0);
+  assert.match(out, /^Unchanged: /);
+  // no --project, or a directory that is not a delivery project: nothing written
+  out = '';
+  assert.equal(S.main(['--launcher'], { env, write: (s) => { out += s; }, pluginRoot: installed }), 2);
+  assert.match(out, /--launcher needs --project <root>/);
+  out = '';
+  assert.equal(S.main(['--launcher', '--project', path.join(tmp, 'cfg')], { env, write: (s) => { out += s; }, pluginRoot: installed }), 1);
+  assert.match(out, /is not a delivery project; no launcher was written/);
+  assert.ok(!fs.existsSync(path.join(cfg, '.delivery')));
+});

@@ -853,7 +853,7 @@ function scaffold(opts) {
 
 // ---- CLI ----
 
-const BOOLEAN = new Set(['check', 'migrate', 'apply', 'dry-run', 'help', 'reality-checker', 'launch', 'keep-alive']);
+const BOOLEAN = new Set(['check', 'launcher', 'migrate', 'apply', 'dry-run', 'help', 'reality-checker', 'launch', 'keep-alive']);
 // --migrate: the read-only report of what a new plugin version left stale or not installed (lib/migrate.js).
 // One section per --project given, and every project the host manager already knows. Changes nothing.
 // deps (a test): sd (systemctl exec), live, home.
@@ -908,12 +908,13 @@ function parseArgs(argv) {
 const USAGE = `usage: start.js --check [--project <root>]
        start.js --migrate [--project <root>]...   (read-only: what a new plugin version left stale or not installed, per product)
        start.js --migrate --apply [--project <root>]... [--install <product>|front-door]...   (at a terminal: rewrites what is out of date, restarts idle older sessions, and installs a missing unit only for a product named with --install, or the host's front door with --install front-door; each step on a typed yes)
+       start.js --launcher --project <root>   (rewrites the project's script launcher, .delivery/bin/delivery.js, with this plugin's text and names the plugin it runs)
        start.js --project <root> [--host <name>] [--preset minimal|full] [--models quality|balanced|economy] [--reality-checker] [--product-repo <path|url>] [--prefix <bd prefix>]
                 [--runner superpowers|attractor|plain] [--permission-mode <mode>] [--team-dir <dir>] [--user <name>] [--launch [--keep-alive]] [--import-beads <file>] [--dry-run]`;
 
-const KNOWN = new Set(['check', 'migrate', 'apply', 'install', 'dry-run', 'help', 'reality-checker', 'launch', 'keep-alive', 'project', 'host', 'preset', 'models', 'product-repo', 'prefix', 'runner', 'permission-mode', 'team-dir', 'user', 'import-beads']);
+const KNOWN = new Set(['check', 'launcher', 'migrate', 'apply', 'install', 'dry-run', 'help', 'reality-checker', 'launch', 'keep-alive', 'project', 'host', 'preset', 'models', 'product-repo', 'prefix', 'runner', 'permission-mode', 'team-dir', 'user', 'import-beads']);
 
-function main(argv, { env = process.env, write = (s) => process.stdout.write(s), apply = {} } = {}) {
+function main(argv, { env = process.env, write = (s) => process.stdout.write(s), apply = {}, pluginRoot = PLUGIN_ROOT } = {}) {
   let flags;
   try {
     flags = parseArgs(argv);
@@ -939,6 +940,24 @@ function main(argv, { env = process.env, write = (s) => process.stdout.write(s),
       write(`${err instanceof UsageError ? `${err.message}\n${USAGE}` : `start.js: ${err.message}`}\n`);
       return err instanceof UsageError ? 2 : 1;
     }
+  }
+  // the project launcher, rewritten on its own: one written from a checkout that has since fallen behind
+  // runs this plugin's text after, and the reply names the plugin it now runs, read through it
+  if (flags.launcher) {
+    if (!flags.project || flags.project === true) { write(`--launcher needs --project <root>\n${USAGE}\n`); return 2; }
+    const root = path.resolve(flags.project);
+    if (!fs.existsSync(path.join(root, '.delivery'))) { write(`start.js: ${root} has no .delivery directory, so it is not a delivery project; no launcher was written\n`); return 1; }
+    const L = require('./lib/launcher.js');
+    const file = L.launcherPath(root);
+    let before = null;
+    try { before = fs.readFileSync(file, 'utf8'); } catch (err) { before = null; }
+    const why = L.ensureLauncher(root, pluginRoot, env.CLAUDE_CONFIG_DIR);
+    if (why) { write(`start.js: ${why}\n`); return 1; }
+    const runs = L.resolveLauncher(root, pluginRoot, env.CLAUDE_CONFIG_DIR);
+    const v = runs ? (readJsonFile(path.join(runs, '.claude-plugin', 'plugin.json')) || {}).version : null;
+    const changed = before !== fs.readFileSync(file, 'utf8');
+    write(`${changed ? 'Rewrote' : 'Unchanged:'} ${file}; it runs ${runs ? `the delivery plugin at ${runs}${v ? ` (${v})` : ''}` : 'no delivery plugin: none is installed'}\n`);
+    return runs ? 0 : 1;
   }
   if (flags.check) {
     const rows = checkPrerequisites({ env, project: flags.project });

@@ -1623,7 +1623,7 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   (`DELIVERY_ROLE`, `DELIVERY_ROLE_ID`, `DELIVERY_ROLE_DIR`). Only `check` runs in a role session. What
   `--apply` writes:
   - `.delivery/watchdog/job.js`, a shim the job runs with `/usr/bin/env node`: it finds the plugin each
-    run (a checkout stays where it is; a plugin installed by Claude Code is looked up in
+    run (a checkout stays where it is, unless the installed plugin is a newer version than it; a plugin installed by Claude Code is looked up in
     `~/.claude/plugins/installed_plugins.json`, so an update is picked up), then runs
     `watchdog.js run --project <root>`. No node or plugin version is pinned in the job.
   - macOS: `~/Library/LaunchAgents/com.delivery-plugin.watchdog.<hash>.plist`, a launchd agent every 15
@@ -2227,6 +2227,20 @@ Every product the host manager already knows is listed as well. Run it from your
 - **unknown**: a source that could not be read (a settings file, a unit, `systemctl`, the open sessions) is named `unknown`, never counted as fine.
 
 With nothing out of date it says `Nothing is out of date.`
+
+### The project launcher on its own: `--launcher`
+
+```
+node <plugin>/scripts/start.js --launcher --project <project>
+```
+
+Rewrites `<project>/.delivery/bin/delivery.js` with this plugin's text, nothing else, and prints
+`Rewrote <file>; it runs the delivery plugin at <root> (<version>)` (`Unchanged: ...` when it already
+was this text). Run it with the installed plugin's path when the launcher runs an old plugin: a
+launcher written from a checkout records that checkout and runs it. A launcher written by this version
+passes over a recorded checkout that is older than the installed plugin, so it runs the installed one;
+a checkout at or above the installed version, or one whose version cannot be read, still runs. A
+directory with no `.delivery` is refused (exit 1) and nothing is written.
 
 ### Applying part of it: `--migrate --apply`
 
