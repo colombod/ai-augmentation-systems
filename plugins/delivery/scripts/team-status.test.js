@@ -330,7 +330,9 @@ test('no free place prints the plain sentence', () => {
   assert.match(text, /^Places on pc \(where a session can start from the Claude app\):$/m);
   for (const n of ['a@t', 'b@t', 'c@t']) assert.match(text, new RegExp(`^\\| ${n} \\| /w/\\d+ \\| role \\| 1 of 1 \\|$`, 'm'));
   assert.ok(!text.includes('| 14 |'), 'a wrapper shell is not a server');
-  assert.match(text, /^pc: 3 of 3 places used, 0 free$/m);
+  assert.match(text, /^pc: 3 of 3 places used, 0 free for sessions started from the Claude app$/m);
+  // the role sessions against the owner's limit, on a line of its own (the wrapper shell is not counted)
+  assert.match(text, /^Role sessions on pc: 3 running; the limit is 8 \(budget\.role_servers_cap in team\.json, default\)$/m);
   assert.ok(text.includes('No place is free on pc: every session place is in use, so a session cannot be started from the Claude app there. Stop an idle role session (start.js --migrate shows which), or install the front door (start.js --migrate --apply).'), text);
   // the other host of the team is named, never counted from here
   assert.match(text, /^Places on buildbox: not read from here/m);
@@ -343,7 +345,9 @@ test('front door places count as free', () => {
   const text = renderStatus(s);
   assert.match(text, /^\| front-door@pc \| \/w\/31 \| front-door \| 2 of 32 \|$/m);
   assert.match(text, /^\| a@t \| \/w\/32 \| role \| 1 of 1 \|$/m);
-  assert.match(text, /^pc: 3 of 33 places used, 30 free$/m);
+  assert.match(text, /^pc: 3 of 33 places used, 30 free for sessions started from the Claude app$/m);
+  // 30 free places is not room for 30 role sessions: the limit stands beside it, labelled apart
+  assert.match(text, /^Role sessions on pc: 2 running; the limit is 8 \(budget\.role_servers_cap in team\.json, default\)$/m);
   assert.ok(!text.includes('No place is free'), text);
   // a server started without --capacity takes remote-control's own 32, and is neither role nor front door
   const plain = HC.hostPlaces({ host: 'pc', ps: () => `51 ${CLAUDE} remote-control --name x@t`, live: [], serverOf: () => null, cwdOf: () => '/w' });
@@ -365,4 +369,34 @@ test('unreadable host read is not zero free', () => {
   }
   // nor does the briefing count it
   assert.deepEqual(HC.briefLines([{ host: 'pc', unreadable: 'x' }]), ['pc: the free places could not be read.']);
+});
+
+// jpqb.3.1: free places count sessions started from the Claude app; the role sessions that may still start
+// are bounded by the owner's limit, which is shown beside them and read from the same process list
+test('the role-session limit is shown apart from the free places', () => {
+  const root = scratchProject();
+  const file = path.join(root, '.delivery', 'team', 'team.json');
+  const team = JSON.parse(fs.readFileSync(file, 'utf8'));
+  team.budget = { ...(team.budget || {}), role_servers_cap: 3 };
+  fs.writeFileSync(file, JSON.stringify(team));
+  const ps = [`31 ${CLAUDE} remote-control --name front-door@pc --capacity 32`, roleServer(11, 'a@t'), roleServer(12, 'b@t')];
+  const text = renderStatus(teamStatus(root, { now: NOW, staleHours: 2, host: 'pc', places: placesOn(ps, [[41, 11], [42, 12]]) }));
+  const lines = text.split('\n');
+  const at = lines.findIndex((l) => l.startsWith('pc: '));
+  assert.equal(lines[at], 'pc: 2 of 34 places used, 32 free for sessions started from the Claude app');
+  assert.equal(lines[at + 1], 'Role sessions on pc: 3 running; the limit is 3 (budget.role_servers_cap in team.json, set there); at the limit, no other role session can start');
+});
+
+test('an unreadable role count prints could not be read, never a number', () => {
+  const root = scratchProject();
+  for (const ps of [() => { throw new Error('ps: not found'); }, () => '']) {
+    const text = renderStatus(teamStatus(root, { now: NOW, staleHours: 2, host: 'pc', places: (team) => HC.teamPlaces(team, { host: 'pc', ps, live: [] }) }));
+    const line = text.split('\n').find((l) => l.startsWith('Role sessions on pc: '));
+    assert.match(line, /^Role sessions on pc: could not be read \(.+\); the limit is set by budget\.role_servers_cap in team\.json$/);
+    assert.ok(!/running|\b\d+ running|the limit is \d/.test(line), line);
+  }
+  // the places read can fail on the session list while the role count still reads: each says its own
+  const text = renderStatus(teamStatus(root, { now: NOW, staleHours: 2, host: 'pc', places: (team) => HC.teamPlaces(team, { host: 'pc', ps: () => roleServer(11, 'a@t'), live: null }) }));
+  assert.match(text, /^Places on pc: could not be read \(.+\)$/m);
+  assert.match(text, /^Role sessions on pc: 1 running; the limit is 8 /m);
 });
