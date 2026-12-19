@@ -54,3 +54,25 @@ test('unreadable process list refuses', () => {
     assert.match(HC.countLine({ team: team(8), running }), /role servers on this host: not known/, label);
   }
 });
+
+// team-runtime-28 c5 (and the PR 299 review): the front door is told by its own directory, and is not a role
+// server: it is not counted against budget.role_servers_cap, so a start at the limit's edge is not refused
+// for it; any other server is counted as before, and a directory that cannot be read is not taken for it
+test('front door is not a role server', () => {
+  const C = '/opt/tools/bin/claude';
+  const ps = () => [`11 ${C} remote-control --name a@t --capacity 1`, `12 ${C} remote-control --name b@t --capacity 1`, `31 ${C} remote-control --name pc --spawn worktree --capacity 4`].join('\n');
+  const cwdOf = (pid) => ({ 11: '/w/a', 12: '/w/b', 31: '/state/delivery/front-door' }[pid] || null);
+  const running = HC.serversRunning({ ps, cwdOf, frontDoorDir: '/state/delivery/front-door' });
+  assert.deepEqual(running, { count: 2, pids: [11, 12] });
+  const team = { budget: { role_servers_cap: 3 } };
+  assert.equal(HC.check({ team, running, what: 'c' }).ok, true, 'the third role starts: the front door holds no role place');
+  assert.match(HC.countLine({ team, running }), /^role servers on this host: 2 running; the limit is 3/);
+  // without the front door's directory it would have counted, and refused
+  const all = HC.serversRunning({ ps, cwdOf, frontDoorDir: null });
+  assert.equal(all.count, 3);
+  assert.equal(HC.check({ team, running: all, what: 'c' }).ok, false);
+  // a server whose directory cannot be read counts as a role server
+  assert.equal(HC.serversRunning({ ps, cwdOf: () => null, frontDoorDir: '/state/delivery/front-door' }).count, 3);
+  // the role line in team status and the briefing reads the same
+  assert.equal(HC.hostPlaces({ host: 'pc', team, ps, live: [], serverOf: () => null, cwdOf, frontDoorDir: '/state/delivery/front-door' }).roles.line, 'Role sessions on pc: 2 running; the limit is 3 (budget.role_servers_cap in team.json, set there)');
+});

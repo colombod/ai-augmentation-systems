@@ -37,11 +37,13 @@ const HM_UNITS = ['delivery-host-manager.service', 'delivery-host-manager-tick.s
 const ROLE_UNIT = /^delivery-role-[a-z0-9][a-z0-9-]*\.(service|scope)$/;
 // the watchdog's host job (watchdog.js jobFiles): delivery-watchdog-<tag of the project>.service|.timer|.path
 const WATCHDOG_UNIT = /^delivery-watchdog-[0-9a-f]+\.(service|timer|path)$/;
+// the host's front door (lib/front-door.js, team-runtime-28)
+const FRONT_DOOR_UNIT = 'delivery-front-door.service';
 
 // A unit the plugin writes: the host manager's three, a role's own unit (install-role), the role scopes
-// (lib/team-revive.js scopedCommand) and the watchdog's job units. Anything else is not the plugin's to
+// (lib/team-revive.js scopedCommand), the watchdog's job units and the front door. Anything else is not the plugin's to
 // register, start or stop.
-const isPluginUnit = (name) => HM_UNITS.includes(String(name)) || ROLE_UNIT.test(String(name)) || WATCHDOG_UNIT.test(String(name));
+const isPluginUnit = (name) => HM_UNITS.includes(String(name)) || String(name) === FRONT_DOOR_UNIT || ROLE_UNIT.test(String(name)) || WATCHDOG_UNIT.test(String(name));
 // systemd-run --scope --unit <name> names the unit without its suffix; systemctl lists it as <name>.scope
 const scopeName = (unit) => (/\.(scope|service|timer)$/.test(String(unit)) ? String(unit) : `${unit}.scope`);
 
@@ -49,6 +51,7 @@ function describe(unit) {
   if (unit === HM_UNITS[0]) return 'delivery plugin: the host manager\'s Remote Control session (systemd user unit)';
   if (unit === HM_UNITS[1]) return 'delivery plugin: the host manager\'s unattended pass (systemd user unit)';
   if (unit === HM_UNITS[2]) return 'delivery plugin: the timer of the host manager\'s pass, every 5 minutes (systemd user unit)';
+  if (unit === FRONT_DOOR_UNIT) return 'delivery plugin: the host\'s front door, the Remote Control server for new sessions from the Claude app (systemd user unit)';
   if (WATCHDOG_UNIT.test(unit)) return `delivery plugin: the watchdog's host job, its ${unit.split('.').pop()} unit (systemd user unit)`;
   if (/\.scope$/.test(unit)) return 'delivery plugin: a role session started in a scope of its own (systemd user scope)';
   return 'delivery plugin: a role\'s own Remote Control session (systemd user unit)';

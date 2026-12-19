@@ -907,7 +907,7 @@ function parseArgs(argv) {
 
 const USAGE = `usage: start.js --check [--project <root>]
        start.js --migrate [--project <root>]...   (read-only: what a new plugin version left stale or not installed, per product)
-       start.js --migrate --apply [--project <root>]... [--install <product>]...   (at a terminal: rewrites what is out of date, restarts idle older sessions, and installs a missing unit only for a product named with --install; each step on a typed yes)
+       start.js --migrate --apply [--project <root>]... [--install <product>|front-door]...   (at a terminal: rewrites what is out of date, restarts idle older sessions, and installs a missing unit only for a product named with --install, or the host's front door with --install front-door; each step on a typed yes)
        start.js --project <root> [--host <name>] [--preset minimal|full] [--models quality|balanced|economy] [--reality-checker] [--product-repo <path|url>] [--prefix <bd prefix>]
                 [--runner superpowers|attractor|plain] [--permission-mode <mode>] [--team-dir <dir>] [--user <name>] [--launch [--keep-alive]] [--import-beads <file>] [--dry-run]`;
 
