@@ -1052,3 +1052,110 @@ test('migrate: apply sets the clone origin through the git and work-tree directo
   assert.equal(setUrl.length, 1);
   assert.match(setUrl[0], /^--git-dir=\S+\/project\/\.git --work-tree=\S+\/project remote set-url origin /);
 });
+
+// team-runtime-28: the front door step. A fake systemctl that answers show and is-active and records
+// every write; git runs for real in the scratch home; the service directory is a fake.
+const FD = require('./lib/front-door.js');
+const HMS = require('./host-manager.js');
+const { fakeDirectory } = require('./testing/fake-service-directory.js');
+function frontDoorMachine() {
+  const m = machine({ ids: ['builder'], stale: [] });
+  m.writes = [];
+  m.sd = (cmd, args) => {
+    m.calls.push([cmd, ...args].join(' '));
+    if (cmd !== 'systemctl') throw new Error(`${cmd} not faked`);
+    if (args.includes('show')) return 'LoadState=not-found\nActiveState=inactive\n';
+    if (args.includes('is-active')) return 'inactive\n';
+    if (args.includes('daemon-reload') || args.includes('enable') || args.includes('disable')) { m.writes.push(args.join(' ')); return ''; }
+    throw new Error(`systemctl ${args.join(' ')}: not faked`);
+  };
+  m.dirFake = fakeDirectory();
+  m.fd = () => FD.plan({ env: m.env, home: m.home });
+  // the writer also checks the process's own directory: run from the scratch machine, not the test runner's
+  m.front = async (answers, more = {}) => {
+    const was = process.cwd();
+    process.chdir(m.base);
+    try { return await m.run(answers, { install: ['front-door'], has: () => true, sdFetch: m.dirFake.fetch, ...more }); } finally { process.chdir(was); }
+  };
+  return m;
+}
+
+test('front door step shows undo and defaults to no', async () => {
+  const m = frontDoorMachine();
+  const p = m.fd();
+  // not named with --install: reported, not asked
+  const quiet = await m.run(['']);
+  assert.match(quiet.text, /front door \(absent\): not offered: installing it is your choice; to be asked, run again with --install front-door/);
+  assert.ok(!quiet.asked.some((x) => /front door/.test(x)));
+  for (const a of ['', 'no', 'yes please', 'n', null]) {
+    const r = await m.front(a === null ? [] : [a, '']);
+    assert.match(r.asked[0] || '', /Install the front door delivery-front-door\.service on pc\? \[y\/N\]/, JSON.stringify(a));
+    // before the question: the command line, the directory outside every role directory, the unit and the undo
+    assert.match(r.text, /it will run: claude remote-control --name pc --spawn worktree --capacity 4/);
+    assert.ok(r.text.includes(`in ${p.s.dir}, outside every role directory`));
+    assert.ok(!p.s.dir.startsWith(path.join(m.base, 'alpha-team')), 'not under any role directory');
+    assert.ok(r.text.includes(`it will write ${p.s.file}:`) && r.text.includes('      ExecStart=/usr/bin/env "claude" "remote-control" "--name" "pc" "--spawn" "worktree" "--capacity" "4"'));
+    assert.ok(r.text.includes(`      systemctl --user disable --now delivery-front-door.service\n      rm -f ${p.s.file}\n      systemctl --user daemon-reload\n      rm -rf ${p.s.dir}`), r.text);
+    assert.equal(fs.existsSync(p.s.file), false, `${JSON.stringify(a)} installs nothing`);
+    assert.equal(fs.existsSync(p.s.dir), false);
+    assert.deepEqual(m.writes, []);
+  }
+  for (const a of ['y', ' YES ']) {
+    const n = frontDoorMachine();
+    const r = await n.front([a, '']);
+    assert.match(r.text, /changed: front door installed \(delivery-front-door\.service\)/, r.text);
+    assert.equal(fs.readFileSync(n.fd().s.file, 'utf8'), n.fd().body);
+    assert.ok(fs.existsSync(path.join(n.fd().s.dir, '.git')), 'a git repository for worktree mode');
+    assert.deepEqual(n.writes, ['--user daemon-reload', '--user enable --now delivery-front-door.service']);
+  }
+});
+
+test('front door step refuses a pipe and a role session', async () => {
+  const m = frontDoorMachine();
+  const p = m.fd();
+  const go = (env, o) => START.main(['--migrate', '--apply', '--project', m.root, '--install', 'front-door'], { env, write: () => {}, apply: { sd: m.sd, live: [], home: m.home, cwd: m.base, applyDeps: { has: () => true, sdFetch: m.dirFake.fetch }, ...o } });
+  assert.equal(await go(m.env, {}), 2, 'no terminal');
+  assert.equal(await go(m.env, { isTty: (s) => s === process.stdin }), 2, 'output piped');
+  for (const k of ['DELIVERY_ROLE', 'DELIVERY_ROLE_ID', 'DELIVERY_ROLE_DIR']) assert.equal(await go({ ...m.env, [k]: 'x' }, { isTty: () => true }), 2, k);
+  assert.equal(await go(m.env, { isTty: () => true, cwd: m.dir('builder') }), 2, 'a role directory');
+  // the writer refuses a role session itself, and its dry run writes nothing anywhere
+  const inRole = HMS.installFrontDoor(m.root, {}, { env: { ...m.env, DELIVERY_ROLE: 'builder' }, home: m.home, exec: m.sd, has: () => true, cwd: m.dir('builder') });
+  assert.equal(inRole.code, 1);
+  assert.match(inRole.out, /install-front-door writes this machine's user units and runs from a shell outside any role session/);
+  assert.equal(fs.existsSync(p.s.file) || fs.existsSync(p.s.dir), false);
+  assert.deepEqual(m.writes, []);
+});
+
+test('hand-written listener is not edited', async () => {
+  const m = frontDoorMachine();
+  const units = path.join(m.home, '.config', 'systemd', 'user');
+  fs.mkdirSync(units, { recursive: true });
+  const file = path.join(units, 'claude-rc.service');
+  fs.writeFileSync(file, '[Unit]\nDescription=Claude Code Remote Control listener (pc)\n\n[Service]\nWorkingDirectory=%h/workspaces\nExecStart=/opt/tools/bin/claude remote-control --name pc\n\n[Install]\nWantedBy=default.target\n');
+  const before = bytes(file);
+  const r = await m.front(['y', '']);
+  assert.match(r.text, /left alone: claude-rc\.service \(a listener unit the plugin did not write; not edited, stopped or disabled\)/);
+  assert.match(r.text, /changed: front door installed/);
+  assert.deepEqual(bytes(file), before, 'its bytes');
+  assert.ok(!m.calls.some((c) => /claude-rc/.test(c)), 'never enabled, disabled, stopped or started');
+  assert.deepEqual(fs.readdirSync(units).sort(), ['claude-rc.service', 'delivery-front-door.service']);
+});
+
+test('undo leaves nothing behind', async () => {
+  const m = frontDoorMachine();
+  const p = m.fd();
+  const unitsBefore = fs.existsSync(path.dirname(p.s.file)) ? fs.readdirSync(path.dirname(p.s.file)) : [];
+  const r = await m.front(['yes', '']);
+  assert.match(r.text, /changed: front door installed/);
+  // the undo the step printed, run in order: systemctl through the fake, rm for real
+  const printed = r.text.split('\n').filter((l) => l.startsWith('    undo: ')).map((l) => l.slice('    undo: '.length));
+  assert.deepEqual(printed, FD.undo(p.s).map(FD.commandLine));
+  for (const [cmd, args] of FD.undo(p.s)) {
+    if (cmd === 'systemctl') m.sd(cmd, args);
+    else fs.rmSync(args[args.length - 1], { recursive: args[0] === '-rf', force: true });
+  }
+  assert.equal(fs.existsSync(p.s.file), false, 'no unit file');
+  assert.equal(fs.existsSync(p.s.dir), false, 'no directory');
+  assert.deepEqual(fs.existsSync(path.dirname(p.s.file)) ? fs.readdirSync(path.dirname(p.s.file)) : [], unitsBefore);
+  assert.deepEqual(m.writes.slice(-2), ['--user disable --now delivery-front-door.service', '--user daemon-reload']);
+});

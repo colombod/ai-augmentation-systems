@@ -400,3 +400,16 @@ test('an unreadable role count prints could not be read, never a number', () => 
   assert.match(text, /^Places on pc: could not be read \(.+\)$/m);
   assert.match(text, /^Role sessions on pc: 1 running; the limit is 8 /m);
 });
+
+// team-runtime-28 c5: the front door shows in the places table with its capacity and free places, told by its
+// directory (its --name is the host's), and is not in the role count beside it
+test('front door shows in places', () => {
+  const root = scratchProject();
+  const ps = [`31 ${CLAUDE} remote-control --name pc --spawn worktree --capacity 4`, roleServer(11, 'a@t')];
+  const places = (team) => HC.teamPlaces(team, { host: 'pc', ps: () => ps.join('\n'), live: [{ sessionId: 's1', pid: 41 }, { sessionId: 's2', pid: 42 }], serverOf: (pid) => ({ 41: { pid: 31 }, 42: { pid: 11 } }[pid] || null), cwdOf: (pid) => `/w/${pid}`, frontDoorDir: '/w/31' });
+  const text = renderStatus(teamStatus(root, { now: NOW, staleHours: 2, host: 'pc', places }));
+  assert.match(text, /^\| pc \| \/w\/31 \| front-door \| 1 of 4 \|$/m);
+  assert.match(text, /^\| a@t \| \/w\/11 \| role \| 1 of 1 \|$/m);
+  assert.match(text, /^pc: 2 of 5 places used, 3 free for sessions started from the Claude app$/m);
+  assert.match(text, /^Role sessions on pc: 1 running; the limit is 8 /m);
+});

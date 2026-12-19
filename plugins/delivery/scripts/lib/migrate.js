@@ -290,13 +290,33 @@ function productRows(root, deps) {
   return { name: team.project || path.basename(root), rows };
 }
 
-// -> { text, products: [{ name, root, rows }] }
+// The front door of this host (lib/front-door.js): absent, installed, out of date, or a hand-written listener
+// left alone, with the command that installs it. -> { state, label, hand, plan, line }
+function frontDoorRow(deps = {}) {
+  const FD = require('./front-door.js');
+  if (deps.hasSystemctl === false) return { state: 'unavailable', line: 'front door: not available here (this host has no systemctl)' };
+  const r = attempt(() => FD.plan({ env: deps.env || process.env, home: deps.home, hostname: deps.hostname }));
+  if (r.unknown) return { state: 'unknown', line: `front door: unknown (${r.unknown})` };
+  const plan = r.value;
+  const st = FD.state(plan.s, plan.body, { home: deps.home });
+  if (plan.handUnreadable) return { state: 'unknown', plan, line: `front door: unknown (${plan.handUnreadable})` };
+  const label = FD.label(st);
+  const kept = st.hand.length && st.state !== 'absent' ? `; left alone: ${st.hand.join(', ')} (hand-written)` : '';
+  const how = st.state === 'installed' ? `${plan.s.unit}, ${plan.s.args.slice(1).join(' ')}, in ${plan.s.dir}${kept}`
+    : `${st.state === 'out of date' ? `${plan.s.unit} differs from the text this version writes; ` : ''}install it (it asks first): start.js --migrate --apply${st.state === 'absent' ? ' --install front-door' : ''}; to see it without writing: host-manager.js install-front-door --dry-run --project <root>${kept}`;
+  return { state: st.state, label, hand: st.hand, plan, line: `front door: ${label}${st.detail ? ` (${st.detail})` : ''}: ${how}` };
+}
+
+// -> { text, products: [{ name, root, rows }], frontDoor }
 function migrateReport(roots, deps) {
   const out = [];
   const products = [];
   out.push(deps.pluginRow
     ? `delivery plugin: ${deps.pluginRow.status === 'pass' ? 'current' : deps.pluginRow.status}: ${deps.pluginRow.detail}${deps.pluginRow.fix ? ` (fix: ${deps.pluginRow.fix})` : ''}`
     : 'delivery plugin: unknown');
+  // the front door is the host's, not a product's (team-runtime-28): one line, read here
+  const frontDoor = frontDoorRow(deps);
+  out.push(frontDoor.line);
   for (const root of roots) {
     const p = productRows(root, { ...deps, roots });
     products.push({ ...p, root });
@@ -314,7 +334,7 @@ function migrateReport(roots, deps) {
       for (const r of fixes) out.push(`    ${r.item}${r.state === 'not installed' ? ' (only if you want it)' : ''}: ${r.fix}`);
     }
   }
-  return { text: out.join('\n'), products };
+  return { text: out.join('\n'), products, frontDoor };
 }
 
-module.exports = { migrateReport, productRows, compareFiles, ATTENTION, ID };
+module.exports = { frontDoorRow, migrateReport, productRows, compareFiles, ATTENTION, ID };

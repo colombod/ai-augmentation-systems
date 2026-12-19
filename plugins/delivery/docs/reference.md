@@ -1907,6 +1907,28 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   enables the unit and leaves it stopped with the line; the start pass holds that role with the line and
   a `held` row (`held: capacity`) in `revive.ndjson`, and starts it at a later pass once the host is
   under the limit. The front door is not a role server and is not counted.
+- **The front door.** One Remote Control server per host that belongs to no role and takes the new
+  sessions the owner starts from the Claude app, each in a worktree of its own, so a host whose role
+  servers are all full still has a place to start one from the phone. It runs as the user unit
+  `delivery-front-door.service`: `claude remote-control --name <host> --spawn worktree --capacity 4` (the
+  owner's 4), in `<state dir>/delivery/front-door` (`$XDG_STATE_HOME`, else `~/.local/state`), outside every
+  role directory, which the install makes a git repository with one empty commit (worktree mode needs
+  one); `Restart=always`, its restarts bounded as the host manager's. `start.js --migrate` lists it on a
+  line of its own: `front door: absent`, `installed`, `out of date`, or `a hand-written listener (<unit>),
+  left alone` (a user unit the plugin did not write whose `ExecStart` runs `claude remote-control`, such as
+  `claude-rc.service`), with the command that installs it. Installing it is the owner's choice, as for any
+  missing unit: `start.js --migrate --apply --install front-door`, at a terminal and outside every role
+  session, shows the command line, the directory, the unit file and the undo, then asks; it installs only
+  on a typed `y` or `yes` (default no). The writer is `host-manager.js install-front-door --project <root>`;
+  with `--dry-run` it prints the unit and the undo, writes nothing and runs anywhere, a role session
+  included. A hand-written listener is never edited, stopped or disabled. The undo, printed before the
+  question and after the install: `systemctl --user disable --now delivery-front-door.service`, `rm -f`
+  the unit file, `systemctl --user daemon-reload`, `rm -rf` the directory. Once installed, the watchdog's
+  pass starts it again when it is down or failed (after its service-directory entry is read; a
+  `front-door-start` row in the revive ledger); it never installs it. The front door is told by its
+  directory, not its name: it is not counted against `budget.role_servers_cap` (the limit check, the dry
+  run's count and the `Role sessions on <host>` line), and the places table shows it as `front-door` with
+  its capacity and free places.
 - **Free session places per host.** A place is room for one session on a Remote Control server; the
   Claude app refuses a new session on a machine ("Max sessions started") when every server there is
   full. `team-status.js` (and so `/delivery:team`) prints `Places on <host>` for the host it runs on: one

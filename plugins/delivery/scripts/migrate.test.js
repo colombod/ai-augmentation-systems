@@ -589,3 +589,27 @@ test('migrate: a drop-in or same-name unit in a .control or .attach directory is
     }
   }
 });
+
+// team-runtime-28 c1: the front door is the host's one line in the report: absent (with the command that
+// installs it, which asks first), installed, or a hand-written listener named and left alone
+test('front door row states absent, installed and hand-written', () => {
+  const MG = require('./lib/migrate.js');
+  const FD = require('./lib/front-door.js');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'front-door-row-'));
+  const env = { HOME: home, DELIVERY_HOST: 'pc', PATH: '/usr/bin' };
+  const deps = { env, home, sd: () => 'LoadState=not-found\n', hasSystemctl: true, live: [], pluginRow: { status: 'pass', detail: 'x' } };
+  const line = () => MG.migrateReport([], deps).text.split('\n').find((l) => l.startsWith('front door: '));
+  assert.equal(line(), 'front door: absent: install it (it asks first): start.js --migrate --apply --install front-door; to see it without writing: host-manager.js install-front-door --dry-run --project <root>');
+  const units = HM.unitDir(home);
+  fs.mkdirSync(units, { recursive: true });
+  const hand = '[Service]\nExecStart=/usr/local/bin/claude remote-control --name pc\n';
+  fs.writeFileSync(path.join(units, 'claude-rc.service'), hand);
+  assert.match(line(), /^front door: a hand-written listener \(claude-rc\.service\), left alone: install it \(it asks first\): start\.js --migrate --apply --install front-door;/);
+  const p = FD.plan({ env, home });
+  fs.writeFileSync(p.s.file, p.body);
+  assert.equal(line(), `front door: installed: delivery-front-door.service, --name pc --spawn worktree --capacity 4, in ${p.s.dir}; left alone: claude-rc.service (hand-written)`);
+  fs.writeFileSync(p.s.file, `${p.body}# edited\n`);
+  assert.match(line(), /^front door: out of date: delivery-front-door\.service differs from the text this version writes; install it/);
+  assert.equal(fs.readFileSync(path.join(units, 'claude-rc.service'), 'utf8'), hand, 'the report reads only');
+  assert.equal(MG.migrateReport([], { ...deps, hasSystemctl: false }).text.split('\n')[1], 'front door: not available here (this host has no systemctl)');
+});

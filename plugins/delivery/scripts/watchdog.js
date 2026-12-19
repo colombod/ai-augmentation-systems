@@ -649,6 +649,31 @@ function startHostManager(root, { home, exec, now, env = process.env, live, sdFe
   return error ? `host manager: ${HM.UNIT} was ${state} and did not start (${error})` : `host manager: ${HM.UNIT} was ${state}; ${how}`;
 }
 
+// The front door (lib/front-door.js, team-runtime-28), once the owner installed it, is kept up as the host
+// manager is: a unit down or failed (its restarts are bounded) is started again, after its entry in the
+// service directory is read. It is never installed here: that is the owner's typed yes (start.js
+// --migrate --apply --install front-door). -> a line, or null when there is nothing to say
+function ensureFrontDoor(root, { home, exec, now, sdFetch }) {
+  const FD = require('./lib/front-door.js');
+  if (!fs.existsSync(path.join(require('./lib/host-manager.js').unitDir(home), FD.UNIT))) return null;
+  const run = runner(exec);
+  let state = '';
+  try { state = String(run('systemctl', ['--user', 'is-active', FD.UNIT])).trim(); } catch (err) {
+    if (err && err.code === 'ENOENT') return 'front door: its state could not be read (no systemctl)';
+    state = String((err && err.stdout) || '').trim() || 'unknown';
+  }
+  if (state === 'active' || state === 'activating' || state === 'reloading') return null;
+  const SD = require('./lib/service-directory.js');
+  const g = SD.beforeChange(FD.UNIT, { action: 'start', running: false, fetch: sdFetch, onUnreachable: SD.unreachableRecorder(root, { now }) });
+  if (!g.ok) return `front door: ${FD.UNIT} is ${state} and is not started: ${g.why}`;
+  const reset = state === 'failed';
+  if (reset) { try { run('systemctl', ['--user', 'reset-failed', FD.UNIT]); } catch (err) { /* the start below says whether it took */ } }
+  let error = null;
+  try { run('systemctl', ['--user', 'start', FD.UNIT]); } catch (err) { error = String((err && (err.stderr || err.message)) || err).trim().split('\n')[0].slice(0, 200); }
+  require('./lib/team-revive.js').record(root, { type: 'front-door-start', at: now || new Date().toISOString(), unit: FD.UNIT, was: state, ...(reset ? { reset: true } : {}), ...(error ? { error } : {}) });
+  return error ? `front door: ${FD.UNIT} was ${state} and did not start (${error})` : `front door: ${FD.UNIT} was ${state}; ${reset ? 'reset its failed state and started it' : 'started it'}`;
+}
+
 // Removes the job this project installed on this host, in every form it may have taken; running it
 // again finds nothing and says so.
 function uninstall(root, { platform = process.platform, home = os.homedir(), env = process.env, exec, has } = {}) {
@@ -839,6 +864,8 @@ function main(argv, { cwd = process.cwd(), env = process.env, now, bd, rows, liv
       const sealed = env.DELIVERY_SEAL_ACTIVE || env.DELIVERY_SEALED_RUN;
       const hm = o.dryRun || hostUnit === false || (!hostUnit && sealed) ? null : ensureHostManager(who.root, { home, exec, now, env, has, ...(live !== undefined ? { live } : {}), ...(hostUnit || {}), sdFetch: passSd });
       if (hm) swept.push(hm);
+      const fd = o.dryRun || hostUnit === false || (!hostUnit && sealed) ? null : ensureFrontDoor(who.root, { home, exec, now, ...(hostUnit || {}), sdFetch: passSd });
+      if (fd) swept.push(fd);
       // the plugin's units in the owner's service directory: registered, refreshed while active, removed when gone
       const sd = o.dryRun || hostUnit === false || (!hostUnit && sealed) ? null : directoryPass(who.root, { home, exec, ...(hostUnit || {}), sdFetch: passSd });
       if (sd) swept.push(sd);
@@ -865,7 +892,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, now, bd, rows, liv
   return r || { code: 0, out: 'Another watchdog run holds the lock; this one does nothing.' };
 }
 
-module.exports = { spawnWake, main, defaultRevive, liveSessions, wakeAlive, checkLines, jobFiles, shimBody, everySeconds, roleContext, kickWatchUnit, tagOf, sdq, sdPct, jobPath, ensureHostManager, hostManagerSetup, teamSessionsHere, directoryPass };
+module.exports = { ensureFrontDoor, spawnWake, main, defaultRevive, liveSessions, wakeAlive, checkLines, jobFiles, shimBody, everySeconds, roleContext, kickWatchUnit, tagOf, sdq, sdPct, jobPath, ensureHostManager, hostManagerSetup, teamSessionsHere, directoryPass };
 
 if (require.main === module) {
   let r;

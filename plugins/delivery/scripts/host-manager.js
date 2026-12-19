@@ -50,7 +50,7 @@ const HM = require('./lib/host-manager.js');
 const R = require('./lib/team-revive.js');
 const M = require('./lib/manifest.js');
 
-const USAGE = 'usage: host-manager.js status [--json] | host-manager.js directory [--json] | host-manager.js restart [--down-only] [--json] | host-manager.js tick | host-manager.js install [--dry-run] --project <root> [--instance <id>] | host-manager.js install-role [--dry-run] --project <root> [--instance <id>] | host-manager.js run-session --project <root> --instance <id>';
+const USAGE = 'usage: host-manager.js status [--json] | host-manager.js directory [--json] | host-manager.js restart [--down-only] [--json] | host-manager.js tick | host-manager.js install [--dry-run] --project <root> [--instance <id>] | host-manager.js install-role [--dry-run] --project <root> [--instance <id>] | host-manager.js install-front-door [--dry-run] --project <root> | host-manager.js run-session --project <root> --instance <id>';
 const PLUGIN_ROOT = path.resolve(__dirname, '..');
 const RESTART_SEC = 30;
 // A session that exits at once (an expired sign-in, a refused flag) must not restart every 30 seconds
@@ -660,6 +660,40 @@ function install(root, o = {}, { env = process.env, home = os.homedir(), exec, h
   return { code: 0, out: lines.join('\n'), wrote, kept, attempted: true };
 }
 
+// The front door (lib/front-door.js, team-runtime-28): this host's one Remote Control server that belongs to
+// no role and takes new sessions from the Claude app, each in its own worktree. It writes only its own unit
+// and directory; a listener unit someone else wrote is named and left as it is. The owner's typed yes is
+// asked by start.js --migrate --apply, which runs this; the dry run prints the unit and the undo and writes
+// nothing. -> { code, out, wrote }
+const frontDoorPlan = (o) => require('./lib/front-door.js').plan(o);
+function installFrontDoor(root, o = {}, { env = process.env, home = os.homedir(), exec, has, hostname, cwd, who, writeFile = fs.writeFileSync, sdFetch, now, git } = {}) {
+  const no = o.dryRun ? null : guard('install-front-door', { cwd, env, who });
+  if (no) return { code: 1, out: no, wrote: [] };
+  if (!whichOf(has)('systemctl')) return { code: 1, out: 'host-manager.js: this host has no systemctl, so the front door\'s unit cannot be installed here; nothing was installed.', wrote: [] };
+  const p = frontDoorPlan({ env, home, hostname });
+  const { FD, s, body } = p;
+  const commands = [['systemctl', ['--user', 'daemon-reload']], ['systemctl', ['--user', 'enable', '--now', s.unit]]];
+  const head = `The front door of ${s.host} runs as ${s.unit}: ${p.command}, in ${s.dir} (a git repository of its own, outside every role directory; Restart=always, started at boot). It belongs to no role and is not counted against budget.role_servers_cap.`;
+  const left = p.hand.length ? [`Left alone: ${p.hand.join(', ')} (a listener unit the plugin did not write; it is not edited, stopped or disabled).`] : [];
+  const undoLines = ['Undo, in order:', ...p.undo.map((c) => `  ${c}`)];
+  if (o.dryRun) {
+    const lines = [`Dry run. ${head}`, ...left, `Would make ${s.dir} a git repository with one empty commit (if it is not one).`, `Would write ${s.file}:`, body.trimEnd(), ...commands.map(([c, a]) => `Would run: ${c} ${a.join(' ')}`), ...undoLines, 'Nothing was written.'];
+    return { code: 0, out: lines.join('\n'), wrote: [] };
+  }
+  const run = runner(exec);
+  const lines = [...left];
+  const wrote = [];
+  try {
+    if (FD.ensureDir(s.dir, { run: git }).made) lines.push(`Made ${s.dir} (a git repository with one empty commit)`);
+    fs.mkdirSync(path.dirname(s.file), { recursive: true }); writeFile(s.file, body); wrote.push(s.file); lines.push(`Wrote ${s.file}`);
+    lines.push(...registerUnits([s.unit], sdFetch, { env, home }));
+    const gated = gateStarts(root, commands, { run, sdFetch, now });
+    for (const [cmd, args] of gated.commands) { run(cmd, args); lines.push(`Ran: ${cmd} ${args.join(' ')}`); }
+    lines.push(...gated.lines);
+  } catch (err) { return { code: 1, out: `${[...lines, ...undoLines].join('\n')}\nhost-manager.js: the front door was not installed (${firstLine(err)})`.trim(), wrote, attempted: true }; }
+  return { code: 0, out: [...lines, `Installed. ${head}`, ...undoLines].join('\n'), wrote, attempted: true };
+}
+
 // The Chief of Staff's own unit (installRole): the host manager's session unit, for one team's role. It
 // runs run-session, so the session is read when the unit starts (the recorded one reattached once, else a
 // server that stays up), its restarts are bounded the same way, KillMode=process keeps what the session
@@ -992,6 +1026,7 @@ function refusal(cmd, cwd, env, who, instance) {
   const role = WD().roleContext(cwd, env);
   if (!role) return null;
   if (cmd === 'install-role') return `host-manager.js: install-role writes this machine's user units and runs from a shell outside any role session (${role}); start.js --launch --keep-alive runs it.`;
+  if (cmd === 'install-front-door') return `host-manager.js: install-front-door writes this machine's user units and runs from a shell outside any role session (${role}); the owner installs it with start.js --migrate --apply.`;
   if (cmd === 'install') return `host-manager.js: install writes this machine's user units and runs from a shell outside any role session (${role}); watchdog.js install --apply runs it too, and so does each run of the watchdog's host job when the units are missing.`;
   const id = (who && who.roleId) || env.DELIVERY_ROLE_ID || M.canonicalRoleId(env.DELIVERY_ROLE) || null;
   if (id === HM.ROLE) return null;
@@ -1004,8 +1039,10 @@ function main(argv, { cwd = process.cwd(), env = process.env, who, ...deps } = {
   let o;
   try { o = parse(argv); } catch (err) { return { code: 2, out: `host-manager.js: ${err.message}\n${USAGE}` }; }
   const [cmd] = o._;
-  if (!['status', 'directory', 'restart', 'tick', 'install', 'install-role', 'run-session'].includes(cmd) || o._.length > 1) return { code: 2, out: USAGE };
-  if (cmd !== 'status' && cmd !== 'directory') {
+  if (!['status', 'directory', 'restart', 'tick', 'install', 'install-role', 'install-front-door', 'run-session'].includes(cmd) || o._.length > 1) return { code: 2, out: USAGE };
+  // the front door's dry run reads and prints only, so it runs anywhere (the Reality Checker's check);
+  // the install itself is refused in a role session
+  if (cmd !== 'status' && cmd !== 'directory' && !(cmd === 'install-front-door' && o.dryRun)) {
     const me = who || (() => { try { return require('./lib/gate-context.js').whoAmI({ cwd, env }); } catch (err) { return {}; } })();
     const no = refusal(cmd, cwd, env, me, o.instance);
     if (no) return { code: 1, out: no };
@@ -1018,6 +1055,10 @@ function main(argv, { cwd = process.cwd(), env = process.env, who, ...deps } = {
   if (cmd === 'install-role') {
     if (!o.project) return { code: 2, out: `host-manager.js: install-role needs --project <root> (the team whose Chief of Staff it serves)\n${USAGE}` };
     return installRole(path.resolve(o.project), o, d);
+  }
+  if (cmd === 'install-front-door') {
+    if (!o.project) return { code: 2, out: `host-manager.js: install-front-door needs --project <root> (the team whose ledger records a directory that cannot be reached)\n${USAGE}` };
+    return installFrontDoor(path.resolve(o.project), o, d);
   }
   if (cmd === 'install') {
     if (!o.project) return { code: 2, out: `host-manager.js: install needs --project <root> (the team whose manifest holds the host manager)\n${USAGE}` };
@@ -1037,7 +1078,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, who, ...deps } = {
   return tick(d);
 }
 
-module.exports = { UNIT_ROLES, registerUnits, roleUnitName, roleUnitFiles, installRole, liveHostManager, main, read, status, restart, tick, install, installTarget, runSession, sessionArgs, unitFiles, refusal, deliverAlert, lastPassOf, factsOf, sessionsNow, POLL_EVERY_MS, POLL_MAX_MS };
+module.exports = { UNIT_ROLES, registerUnits, installFrontDoor, frontDoorPlan, roleUnitName, roleUnitFiles, installRole, liveHostManager, main, read, status, restart, tick, install, installTarget, runSession, sessionArgs, unitFiles, refusal, deliverAlert, lastPassOf, factsOf, sessionsNow, POLL_EVERY_MS, POLL_MAX_MS };
 
 if (require.main === module) {
   let r;

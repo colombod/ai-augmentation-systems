@@ -152,6 +152,9 @@ async function applyMigrate(roots, deps, io) {
   const ok = (lines) => { for (const l of lines) say(`    ${l}`); };
 
   try {
+    // 1. the host's front door (team-runtime-28): offered when it is absent or not this version's text, after
+    // the unit, its command line and directory, and the undo are shown; installed only on a typed yes
+    await frontDoorStep(report.frontDoor, { roots, deps, say, confirm, refused, ok, done, touched, date, fsx });
     for (const p of report.products) {
       const settings = p.rows.filter((r) => r.state === 'out of date' && r.act && r.act.kind === 'settings');
       const sessions = p.rows.filter((r) => r.state === 'older session' && r.act && r.act.kind === 'session');
@@ -408,6 +411,34 @@ async function applyMigrate(roots, deps, io) {
   return { code: 0, done };
 }
 
+const FRONT_DOOR = 'front-door';
+// The front door's step. A hand-written listener is named and never touched; the writer is host-manager.js
+// install-front-door (deps.installFrontDoor in a test), which writes only its own unit and directory.
+async function frontDoorStep(fd, { roots, deps, say, confirm, refused, ok, done, touched, date, fsx }) {
+  if (!fd || !fd.plan || !['absent', 'out of date'].includes(fd.state)) return;
+  const { s, body, undo } = fd.plan;
+  const install = fd.state === 'absent';
+  // installing it is the owner's choice, as for any missing unit (step 5): asked only when named
+  if (install && !(deps.install || []).includes(FRONT_DOOR)) { say('', `  front door (${fd.label}): not offered: installing it is your choice; to be asked, run again with --install ${FRONT_DOOR}`); return; }
+  say('', '== front door ==',
+    `  front door (${fd.label}): ${install ? 'not installed' : `${s.unit} differs from the text this version writes`}. It is ${s.host}'s one Remote Control server that belongs to no role and takes new sessions from the Claude app, each in its own worktree; it is not counted against budget.role_servers_cap.`,
+    `    it will run: ${fd.plan.command}`,
+    `    in ${q(s.dir)}, outside every role directory (made a git repository with one empty commit)`,
+    ...(fd.hand && fd.hand.length ? [`    left alone: ${fd.hand.join(', ')} (a listener unit the plugin did not write; not edited, stopped or disabled)`] : []),
+    `    it will write ${q(s.file)}:`, ...body.trimEnd().split('\n').map((l) => `      ${l}`),
+    '    then: systemctl --user daemon-reload; systemctl --user enable --now ' + s.unit,
+    `    undo, in order:${install ? '' : ` (the old unit is first kept as ${q(s.file)}.bak-${date})`}`, ...undo.map((c) => `      ${c}`));
+  if (!await confirm(`    ${install ? 'Install' : 'Rewrite'} the front door ${s.unit} on ${s.host}?`)) { refused(`front door ${install ? 'not installed' : 'left as it was'}`); return; }
+  if (PROOF.linkProblem(s.file)) { refused(`front door: ${q(s.file)} is a symlink, so it is left alone and nothing is written`); return; }
+  let kept = null;
+  if (!install) { try { kept = backup(s.file, date, fsx); } catch (err) { refused(`front door: a backup could not be made (${first(err)}); nothing was changed`); return; } }
+  let r;
+  try { r = (deps.installFrontDoor || require('../host-manager.js').installFrontDoor)(path.resolve(roots[0] || '.'), {}, { env: deps.env, home: deps.home, hostname: deps.hostname, exec: deps.sd, has: deps.has, sdFetch: deps.sdFetch, git: deps.git }); } catch (err) { r = { code: 1, out: first(err), wrote: [] }; }
+  if (r.code !== 0) { refused(`front door: ${String(r.out).split('\n').pop()}`); if (r.attempted) { ok(['it may have changed:', ...undo.map((c) => `undo: ${c}`)]); touched.push('front door'); } return; }
+  ok([`changed: front door ${install ? 'installed' : 'rewritten'} (${s.unit})`, ...(kept ? [`undo: cp ${q(kept)} ${q(s.file)}`] : undo.map((c) => `undo: ${c}`))]);
+  done.push('front door');
+}
+
 // The terminal side: readline for the typed lines, and the signals. `ask` is the one source of an answer.
 // opts: stdin, stdout, exit (process.exit, in a test a recorder), signals (the process, in a test an emitter).
 async function runApply(roots, deps, { stdin = process.stdin, stdout = process.stdout, exit = (c) => process.exit(c), proc = process, now, createInterface = require('readline').createInterface } = {}) {
@@ -455,4 +486,4 @@ async function runApply(roots, deps, { stdin = process.stdin, stdout = process.s
   }
 }
 
-module.exports = { applyMigrate, runApply, backup, backupBytes, lockOf, isApplyRun, yes };
+module.exports = { FRONT_DOOR, applyMigrate, runApply, backup, backupBytes, lockOf, isApplyRun, yes };

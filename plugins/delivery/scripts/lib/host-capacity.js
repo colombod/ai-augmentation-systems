@@ -24,9 +24,24 @@ const isServer = (args) => {
   return base(words[prog]) === 'claude' && words.slice(prog + 1).includes('remote-control');
 };
 
+// The front door (lib/front-door.js, team-runtime-28) is told by the directory it runs in, its own: its
+// --name is the host's. A server whose directory cannot be read is not taken for it.
+const readCwd = (pid) => { try { return require('fs').readlinkSync(`/proc/${pid}/cwd`); } catch (err) { return null; } };
+function frontDoorTest({ cwdOf, frontDoorDir } = {}) {
+  let dir = frontDoorDir;
+  if (dir === undefined) { try { dir = require('./front-door.js').spec({ env: process.env }).dir; } catch (err) { dir = null; } }
+  if (!dir) return () => false;
+  const real = (p) => { try { return require('fs').realpathSync(p); } catch (err) { return require('path').resolve(p); } };
+  const want = real(dir);
+  const of = cwdOf || readCwd;
+  return (pid) => { const c = of(pid); return Boolean(c) && real(c) === want; };
+}
+
 // The role servers running on this host: { count, pids } from one process list, or { unreadable } with why.
-// ps(): the `pid args` lines (team-revive.js psAll).
-function serversRunning({ ps } = {}) {
+// ps(): the `pid args` lines (team-revive.js psAll). The front door is not a role server and is not counted
+// (cwdOf(pid) and frontDoorDir tell it; by default /proc/<pid>/cwd and its directory on this host).
+function serversRunning({ ps, cwdOf, frontDoorDir } = {}) {
+  const isFrontDoor = frontDoorTest({ cwdOf, frontDoorDir });
   const TR = require('../team-revive.js');
   let text;
   try { text = String((ps || TR.psAll)()); } catch (err) { return { unreadable: `the process list could not be read (${String((err && err.message) || err).split('\n')[0].slice(0, 120)})` }; }
@@ -34,7 +49,7 @@ function serversRunning({ ps } = {}) {
   const pids = [];
   for (const l of text.split('\n')) {
     const m = /^\s*(\d+)\s+(.*)$/.exec(l);
-    if (m && isServer(m[2]) && !pids.includes(Number(m[1]))) pids.push(Number(m[1]));
+    if (m && isServer(m[2]) && !pids.includes(Number(m[1])) && !isFrontDoor(Number(m[1]))) pids.push(Number(m[1]));
   }
   return { count: pids.length, pids };
 }
@@ -85,7 +100,8 @@ const DEFAULT_SERVER_CAPACITY = 32;
 const argOf = (words, flag) => { const i = words.indexOf(flag); return i >= 0 && i + 1 < words.length ? words[i + 1] : null; };
 
 // The servers in one process list: { servers: [{ pid, name, capacity, kind }] }, or { unreadable }.
-function servers({ ps } = {}) {
+function servers({ ps, cwdOf, frontDoorDir } = {}) {
+  const isFrontDoor = frontDoorTest({ cwdOf, frontDoorDir });
   const TR = require('../team-revive.js');
   let text;
   try { text = String((ps || TR.psAll)()); } catch (err) { return { unreadable: `the process list could not be read (${String((err && err.message) || err).split('\n')[0].slice(0, 120)})` }; }
@@ -100,7 +116,7 @@ function servers({ ps } = {}) {
     const name = argOf(words, '--name');
     // a role server holds one session (team-revive's STAY_UP); the front door (team-runtime-28) is named
     // so; any other server (one started by hand) is counted all the same
-    const kind = capacity === 1 ? 'role' : name && /front-door/.test(name) ? 'front-door' : 'other';
+    const kind = isFrontDoor(Number(m[1])) || (name && /front-door/.test(name)) ? 'front-door' : capacity === 1 ? 'role' : 'other';
     out.push({ pid: Number(m[1]), name, capacity, kind });
   }
   return { servers: out };
@@ -155,14 +171,14 @@ function roleSessions({ team, running, host }) {
 // This host's places and role sessions, read now from one process list: { host, rows, summary, roles } or
 // { host, unreadable, roles }. deps: team (for the limit), ps, live (a list, null, or a function), serverOf,
 // cwdOf, env (for the session list when live is not given).
-function hostPlaces({ host, team, ps, live, serverOf, cwdOf, env = process.env } = {}) {
+function hostPlaces({ host, team, ps, live, serverOf, cwdOf, frontDoorDir, env = process.env } = {}) {
   // one read of the process list serves both counts, so they never disagree on which servers run
   let text; let failed = null;
   try { text = String((ps || require('../team-revive.js').psAll)()); } catch (err) { failed = err; }
   const once = () => { if (failed) throw failed; return text; };
-  const roles = roleSessions({ team, running: serversRunning({ ps: once }), host });
+  const roles = roleSessions({ team, running: serversRunning({ ps: once, cwdOf, frontDoorDir }), host });
   // the servers first: with none readable the open sessions are not asked for at all
-  const list = servers({ ps: once });
+  const list = servers({ ps: once, cwdOf, frontDoorDir });
   let sessions = null;
   if (!list.unreadable) {
     try { sessions = typeof live === 'function' ? live() : live !== undefined ? live : require('../host-manager.js').sessionsNow({ env }); } catch (err) { sessions = null; }
