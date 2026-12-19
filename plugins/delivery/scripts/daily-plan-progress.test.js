@@ -134,7 +134,8 @@ test('2ys (1, 2): on a busy day what shipped gives way to a count, so the line o
   const beads = Array.from({ length: 6 }, (_, i) => storyOf(`vault-s${i}`, `Build vault-s${i}: Story number ${i}`));
   const d = await sinceYesterday(root, beads, Object.fromEntries(beads.map((b) => [b.id, [G.STATE.merged]])));
   require('./lib/owner-queue.js').add(root, { kind: 'signin', what: 'Sign in to the provider', where: 'the browser', steps: 'open the page and sign in' }, { instance: COS });
-  const f = DP.facts(root, { bd: d.bd, team: teamOf(root), budget: { set: false }, now: '2026-10-19T08:00:00Z' });
+  // no host's places: these count the briefing's lines, which must not hang on the machine running them
+  const f = DP.facts(root, { bd: d.bd, team: teamOf(root), budget: { set: false }, now: '2026-10-19T08:00:00Z', places: [] });
   const lines = DP.brief(f, { prev: DP.previous(root, '2026-10-19'), limit: 5 });
   assert.deepEqual(lines, [
     "Since yesterday: 6 changes merged, 0 live, 0 checked on the customer's app.",
@@ -150,7 +151,8 @@ test('2ys (1, 2): with room for one change line and several changes, the count l
   const beads = Array.from({ length: 6 }, (_, i) => storyOf(`vault-s${i}`, `Build vault-s${i}: Story number ${i}`));
   const d = await sinceYesterday(root, beads, Object.fromEntries(beads.map((b) => [b.id, [G.STATE.merged]])));
   require('./lib/owner-queue.js').add(root, { kind: 'signin', what: 'Sign in to the provider', where: 'the browser', steps: 'open the page and sign in' }, { instance: COS });
-  const f = DP.facts(root, { bd: d.bd, team: teamOf(root), budget: { set: false }, now: '2026-10-19T08:00:00Z' });
+  // no host's places: these count the briefing's lines, which must not hang on the machine running them
+  const f = DP.facts(root, { bd: d.bd, team: teamOf(root), budget: { set: false }, now: '2026-10-19T08:00:00Z', places: [] });
   const lines = DP.brief(f, { prev: DP.previous(root, '2026-10-19'), limit: 4 });
   assert.deepEqual(lines, [
     "Since yesterday: 6 changes merged, 0 live, 0 checked on the customer's app.",

@@ -308,3 +308,61 @@ test('1a: warnings over 24 h head the status; counts and story states use merged
   assert.match(text, /Stories: merged 3, deployed 1, verified 1/);
   assert.match(text, /area collection has 4 merged-but-unverified stories \(cap 2\)/);
 });
+
+// team-runtime-27: the free session places on this host. A process list with role servers (capacity 1),
+// a front door (capacity 32), a wrapper shell that only names a server, and the open sessions with the
+// server each runs under; nothing here is read from the machine.
+const HC = require('./lib/host-capacity.js');
+const CLAUDE = '/opt/tools/bin/claude';
+const roleServer = (pid, name) => `${pid} ${CLAUDE} remote-control --name ${name} --spawn same-dir --capacity 1`;
+function placesOn(lines, open, { host = 'pc' } = {}) {
+  const ps = () => lines.join('\n');
+  const live = open.map(([sid, server]) => ({ sessionId: sid, pid: sid }));
+  const serverOf = (pid) => { const o = open.find(([sid]) => sid === pid); return o ? { pid: o[1] } : null; };
+  return (team) => HC.teamPlaces(team, { host, ps, live, serverOf, cwdOf: (pid) => `/w/${pid}` });
+}
+
+test('no free place prints the plain sentence', () => {
+  const root = scratchProject();
+  const ps = [roleServer(11, 'a@t'), roleServer(12, 'b@t'), roleServer(13, 'c@t'), `14 bash -c exec ${CLAUDE} remote-control --capacity 1`];
+  const s = teamStatus(root, { now: NOW, staleHours: 2, host: 'pc', places: placesOn(ps, [[21, 11], [22, 12], [23, 13]]) });
+  const text = renderStatus(s);
+  assert.match(text, /^Places on pc \(where a session can start from the Claude app\):$/m);
+  for (const n of ['a@t', 'b@t', 'c@t']) assert.match(text, new RegExp(`^\\| ${n} \\| /w/\\d+ \\| role \\| 1 of 1 \\|$`, 'm'));
+  assert.ok(!text.includes('| 14 |'), 'a wrapper shell is not a server');
+  assert.match(text, /^pc: 3 of 3 places used, 0 free$/m);
+  assert.ok(text.includes('No place is free on pc: every session place is in use, so a session cannot be started from the Claude app there. Stop an idle role session (start.js --migrate shows which), or install the front door (start.js --migrate --apply).'), text);
+  // the other host of the team is named, never counted from here
+  assert.match(text, /^Places on buildbox: not read from here/m);
+});
+
+test('front door places count as free', () => {
+  const root = scratchProject();
+  const ps = [`31 ${CLAUDE} remote-control --name front-door@pc --spawn worktree --capacity 32`, roleServer(32, 'a@t')];
+  const s = teamStatus(root, { now: NOW, staleHours: 2, host: 'pc', places: placesOn(ps, [[41, 31], [42, 31], [43, 32]]) });
+  const text = renderStatus(s);
+  assert.match(text, /^\| front-door@pc \| \/w\/31 \| front-door \| 2 of 32 \|$/m);
+  assert.match(text, /^\| a@t \| \/w\/32 \| role \| 1 of 1 \|$/m);
+  assert.match(text, /^pc: 3 of 33 places used, 30 free$/m);
+  assert.ok(!text.includes('No place is free'), text);
+  // a server started without --capacity takes remote-control's own 32, and is neither role nor front door
+  const plain = HC.hostPlaces({ host: 'pc', ps: () => `51 ${CLAUDE} remote-control --name x@t`, live: [], serverOf: () => null, cwdOf: () => '/w' });
+  assert.deepEqual(plain.rows.map((r) => [r.kind, r.used, r.allowed]), [['other', 0, 32]]);
+});
+
+test('unreadable host read is not zero free', () => {
+  const root = scratchProject();
+  const cases = {
+    'ps fails': (team) => HC.teamPlaces(team, { host: 'pc', ps: () => { throw new Error('ps: not found'); }, live: [] }),
+    'ps empty': (team) => HC.teamPlaces(team, { host: 'pc', ps: () => '', live: [] }),
+    'sessions unreadable': (team) => HC.teamPlaces(team, { host: 'pc', ps: () => roleServer(11, 'a@t'), live: null }),
+    'a session server unreadable': (team) => HC.teamPlaces(team, { host: 'pc', ps: () => roleServer(11, 'a@t'), live: [{ sessionId: 's', pid: 9 }], serverOf: () => ({ unreadable: 'no /proc' }) }),
+  };
+  for (const [why, places] of Object.entries(cases)) {
+    const text = renderStatus(teamStatus(root, { now: NOW, staleHours: 2, host: 'pc', places }));
+    assert.match(text, /^Places on pc: could not be read \(.+\)$/m, why);
+    assert.ok(!/0 free|of \d+ places used/.test(text), `${why}: ${text}`);
+  }
+  // nor does the briefing count it
+  assert.deepEqual(HC.briefLines([{ host: 'pc', unreadable: 'x' }]), ['pc: the free places could not be read.']);
+});

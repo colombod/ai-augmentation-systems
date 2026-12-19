@@ -240,3 +240,26 @@ test('briefs: the Chief of Staff\'s loop names the commands its lane runs; the D
   assert.match(brief, /Send that output as it is; do not write your own summary/);
   for (const role of ['delivery-lead', 'product-manager']) assert.match(fs.readFileSync(path.join(__dirname, '..', 'roles', `${role}.md`), 'utf8'), /items of its day's plan that are yours/);
 });
+
+// team-runtime-27: the briefing says, for each host of the team, how many session places are free, and
+// says plainly when none is, so the owner hears it before the Claude app refuses a start
+test('brief names places per host', () => {
+  const h = vault();
+  const team = JSON.parse(fs.readFileSync(path.join(h.root, '.delivery', 'team', 'team.json'), 'utf8'));
+  const hosts = [...new Set(team.roles.filter((r) => r.host && !r.retired).map((r) => r.host))];
+  const here = hosts[0];
+  const ps = (cap, used) => ({ host: here, ps: () => `7 /opt/tools/bin/claude remote-control --name front-door@x --capacity ${cap}`, live: Array.from({ length: used }, (_, i) => ({ sessionId: `s${i}`, pid: 100 + i })), serverOf: () => ({ pid: 7 }), cwdOf: () => '/w' });
+  const facts = (places) => DP.facts(h.root, { bd: memBd(Object.values(h.db().issues)), team, budget: { set: false }, places });
+  const HC = require('./lib/host-capacity.js');
+  const some = DP.brief(facts(HC.teamPlaces(team, ps(32, 2))), { limit: 20 });
+  assert.ok(some.includes(`${here}: 2 of 32 places used, 30 free.`), some.join('\n'));
+  for (const other of hosts.slice(1)) assert.ok(some.includes(`${other}: places not read from this host.`), some.join('\n'));
+  assert.equal(some.filter((l) => hosts.some((x) => l.startsWith(`${x}: `))).length, hosts.length, 'one line per host');
+  const none = DP.brief(facts(HC.teamPlaces(team, ps(2, 2))), { limit: 20 });
+  assert.ok(none.includes(`${here}: no place is free to start a session from your phone, until the team stops an idle role session or installs the front door.`), none.join('\n'));
+  // it tells the owner what is true and what the team does, never an order outside the owner queue
+  assert.deepEqual(MC.messageFindings({ message: none.filter((l) => l.startsWith(`${here}: `)).join('\n'), role: COS, commands: [], prefix: 'ex' }).warnings.filter((w) => w.kind === 'orders-owner'), []);
+  // within the owner's usual limit, the place lines are not cut
+  const usual = DP.brief(facts(HC.teamPlaces(team, ps(2, 2))));
+  assert.ok(usual.some((l) => l.startsWith(`${here}: no place is free`)), usual.join('\n'));
+});

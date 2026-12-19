@@ -75,4 +75,115 @@ function capProblem(team) {
   return Number.isInteger(v) && v >= 1 ? null : `team.json: ${KEY} must be a whole number of at least 1 (the most role sessions this host runs at once, across all teams; ${DEFAULT_CAP} when unset), got ${JSON.stringify(v)}`;
 }
 
-module.exports = { DEFAULT_CAP, KEY, isServer, serversRunning, capOf, check, countLine, capProblem };
+// ---- places (team-runtime-27): where a session can start on this host, and how many are free ----
+//
+// A place is room for one session on a Remote Control server of this host: a role server holds one
+// (--capacity 1), a front door more. The Claude app says "Max sessions started" for the device when every
+// server on it is full; this is the read that says so first, in the status and the briefing.
+// A server started without --capacity takes claude remote-control's own default, 32.
+const DEFAULT_SERVER_CAPACITY = 32;
+const argOf = (words, flag) => { const i = words.indexOf(flag); return i >= 0 && i + 1 < words.length ? words[i + 1] : null; };
+
+// The servers in one process list: { servers: [{ pid, name, capacity, kind }] }, or { unreadable }.
+function servers({ ps } = {}) {
+  const TR = require('../team-revive.js');
+  let text;
+  try { text = String((ps || TR.psAll)()); } catch (err) { return { unreadable: `the process list could not be read (${String((err && err.message) || err).split('\n')[0].slice(0, 120)})` }; }
+  if (!text.trim()) return { unreadable: 'the process list was empty' };
+  const out = [];
+  for (const l of text.split('\n')) {
+    const m = /^\s*(\d+)\s+(.*)$/.exec(l);
+    if (!m || !isServer(m[2]) || out.some((x) => x.pid === Number(m[1]))) continue;
+    const words = m[2].trim().split(/\s+/);
+    const c = Number(argOf(words, '--capacity'));
+    const capacity = Number.isInteger(c) && c >= 1 ? c : DEFAULT_SERVER_CAPACITY;
+    const name = argOf(words, '--name');
+    // a role server holds one session (team-revive's STAY_UP); the front door (team-runtime-28) is named
+    // so; any other server (one started by hand) is counted all the same
+    const kind = capacity === 1 ? 'role' : name && /front-door/.test(name) ? 'front-door' : 'other';
+    out.push({ pid: Number(m[1]), name, capacity, kind });
+  }
+  return { servers: out };
+}
+
+// Each server as a place row: { server, name, dir, kind, used, allowed }, or { unreadable } when the open
+// sessions or a session's server cannot be read (never read as none used). live: the open sessions
+// (claude agents --json; null when unreadable); serverOf(pid): team-revive's, the server a session runs
+// under; cwdOf(pid): the server's directory, or null.
+function places({ live, servers: list, serverOf, cwdOf } = {}) {
+  if (!list || list.unreadable) return { unreadable: (list && list.unreadable) || 'the servers could not be read' };
+  if (!Array.isArray(live)) return { unreadable: 'the open sessions could not be listed (claude agents --json)' };
+  const of = serverOf || ((pid) => require('../team-revive.js').serverOf(pid));
+  const used = new Map();
+  for (const s of live) {
+    if (!s || !s.pid) continue;
+    const srv = of(s.pid);
+    if (srv && srv.unreadable) return { unreadable: `the server of session ${s.sessionId || s.pid} could not be read (${srv.unreadable})` };
+    if (srv && srv.pid) used.set(srv.pid, (used.get(srv.pid) || 0) + 1);
+  }
+  const dir = (pid) => { try { return cwdOf ? cwdOf(pid) : require('fs').readlinkSync(`/proc/${pid}/cwd`); } catch (err) { return null; } };
+  return { rows: list.servers.map((x) => ({ server: x.pid, name: x.name, dir: dir(x.pid), kind: x.kind, used: Math.min(used.get(x.pid) || 0, x.capacity), allowed: x.capacity })) };
+}
+
+// { used, allowed, free, none, line, noneLine } for a host's place rows.
+function summary(rows, host) {
+  const used = rows.reduce((n, r) => n + r.used, 0);
+  const allowed = rows.reduce((n, r) => n + r.allowed, 0);
+  const free = allowed - used;
+  const none = free <= 0;
+  return {
+    used, allowed, free, none,
+    line: `${host}: ${used} of ${allowed} places used, ${free} free`,
+    noneLine: none ? `No place is free on ${host}: every session place is in use, so a session cannot be started from the Claude app there. Stop an idle role session (start.js --migrate shows which), or install the front door (start.js --migrate --apply).` : null,
+  };
+}
+
+// This host's places, read now: { host, rows, summary } or { host, unreadable }. deps: ps, live (a list,
+// null, or a function), serverOf, cwdOf, env (for the session list when live is not given).
+function hostPlaces({ host, ps, live, serverOf, cwdOf, env = process.env } = {}) {
+  // the servers first: with none readable the open sessions are not asked for at all
+  const list = servers({ ps });
+  let sessions = null;
+  if (!list.unreadable) {
+    try { sessions = typeof live === 'function' ? live() : live !== undefined ? live : require('../host-manager.js').sessionsNow({ env }); } catch (err) { sessions = null; }
+  }
+  const p = places({ live: sessions, servers: list, serverOf, cwdOf });
+  if (p.unreadable) return { host, unreadable: p.unreadable };
+  return { host, rows: p.rows, summary: summary(p.rows, host) };
+}
+
+// Every host the team runs on, this one read now and the others { host, elsewhere: true }: a process list
+// is only readable on its own machine. deps: host (this host's name), and hostPlaces's.
+function teamPlaces(team, { host, env = process.env, ...deps } = {}) {
+  const here = host || require('./team-revive.js').hostOf(env);
+  const hosts = [here];
+  for (const r of ((team && team.roles) || [])) if (r && r.host && !r.retired && !hosts.includes(r.host)) hosts.push(r.host);
+  return hosts.map((h) => (h === here ? hostPlaces({ host: h, env, ...deps }) : { host: h, elsewhere: true }));
+}
+
+// The table and lines team-status prints for each host. An unreadable read says so and never a count.
+function placeLines(list) {
+  const out = [];
+  for (const p of list || []) {
+    if (p.elsewhere) { out.push(`Places on ${p.host}: not read from here (run team-status on ${p.host})`); continue; }
+    if (p.unreadable) { out.push(`Places on ${p.host}: could not be read (${p.unreadable})`); continue; }
+    out.push(`Places on ${p.host} (where a session can start from the Claude app):`, '| Server | Directory | Kind | Places used |', '|---|---|---|---|');
+    for (const r of p.rows) out.push(`| ${r.name || r.server} | ${r.dir || '-'} | ${r.kind} | ${r.used} of ${r.allowed} |`);
+    if (!p.rows.length) out.push('| (no Remote Control server runs here) | - | - | 0 of 0 |');
+    out.push(p.summary.line);
+    if (p.summary.noneLine) out.push(p.summary.noneLine);
+  }
+  return out;
+}
+
+// One plain line per host for the owner's briefing.
+function briefLines(list) {
+  return (list || []).map((p) => {
+    if (p.elsewhere) return `${p.host}: places not read from this host.`;
+    if (p.unreadable) return `${p.host}: the free places could not be read.`;
+    if (p.summary.none) return `${p.host}: no place is free to start a session from your phone, until the team stops an idle role session or installs the front door.`;
+    return `${p.summary.line}.`;
+  });
+}
+
+module.exports = { DEFAULT_CAP, DEFAULT_SERVER_CAPACITY, servers, places, summary, hostPlaces, teamPlaces, placeLines, briefLines, KEY, isServer, serversRunning, capOf, check, countLine, capProblem };

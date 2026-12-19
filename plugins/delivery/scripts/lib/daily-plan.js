@@ -136,7 +136,7 @@ function claimAdmission(root, { bd, team, now, stories, beadOf, ctx, ci, verifyR
 // Everything the sheet, the plan and the brief read. deps: bd (lib/bd.js store), team, now, gh (for
 // pull requests), ci (the main build state), budget, verifyRecord. Throws a ReadError when bd, the owner
 // queue, the operator records or the review records cannot be read, so no view stands on a guess.
-function facts(root, { bd, team, now, gh, ci, budget, budgetOpts, verifyRecord, pending } = {}) {
+function facts(root, { bd, team, now, gh, ci, budget, budgetOpts, verifyRecord, pending, places } = {}) {
   const W = require('./waves.js');
   const A = require('./assumptions.js');
   const AN = require('./andon.js');
@@ -201,7 +201,9 @@ function facts(root, { bd, team, now, gh, ci, budget, budgetOpts, verifyRecord, 
   // installed: the install the team runs on is stuck, which the owner hears (0ba.5)
   const installHold = safe(() => installHoldOf(root), null);
   const unreadableStalls = watch && (watch.unreadable || (watch.unreadableParts || []).join('; '));
-  return { root, now, team, stalls: (watch && watch.stalls) || [], stalls_paused: (watch && watch.paused) || null, stalls_unreadable: unreadableStalls || null, restarts, installHold, stories, fixes: fixBeads.filter((b) => !known.has(b.id)), titles, spikes: openSpikes, checks, andon, unknowns, queue, questions, budget: ctx.budget, areas: W.areas(stories), next, known, prs, storyOf: ctx.storyOf, checked };
+  // the free session places per host (team-runtime-27): a list, or read here; never throws
+  const hostPlaces = Array.isArray(places) ? places : safe(() => require('./host-capacity.js').teamPlaces(team), []);
+  return { root, now, team, places: hostPlaces, stalls: (watch && watch.stalls) || [], stalls_paused: (watch && watch.paused) || null, stalls_unreadable: unreadableStalls || null, restarts, installHold, stories, fixes: fixBeads.filter((b) => !known.has(b.id)), titles, spikes: openSpikes, checks, andon, unknowns, queue, questions, budget: ctx.budget, areas: W.areas(stories), next, known, prs, storyOf: ctx.storyOf, checked };
 }
 
 // the last self-update hold past its bound with no install since: a newer version installed ends it too
@@ -455,6 +457,9 @@ function brief(f, { prev, limit = 12 } = {}) {
   problems.push(...AN.plainLines(f.andon).slice(0, 2));
   // the plan's blocking unknowns in the owner's words: assumptions and open technical spikes (Copilot 509)
   for (const p of items(f).filter((x) => x.section === 3).map((x) => x.plain).slice(0, 2)) problems.push(`${p}.`);
+  // one line per host on its free session places (team-runtime-27), before what waits on the owner so
+  // the limit never drops it
+  problems.push(...require('./host-capacity.js').briefLines(f.places));
   const waits = [];
   if (f.queue.length) waits.push(`${plural(f.queue.length, 'step')} only you can take, in one list`);
   if (f.questions.length) waits.push(`${plural(f.questions.length, 'decision')} for you`);
