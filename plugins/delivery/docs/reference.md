@@ -604,7 +604,13 @@ root (a relative path counts only after a `cd` that says where it runs; otherwis
 `${DELIVERY_PLUGIN_ROOT}/...`); with `--from`, one refused command keeps every other one in the file from
 being applied, and `--unchecked '<why>'` saves it anyway and keeps the reason on the steps that had the
 problem. A command that ends in a pipe is a warning: its exit is then the last command's alone, so a pass
-rests on the match. `verify-run.js run` checks the same paths before it runs the step, and after it, a
+rests on the match. So is a command that hands a plugin script's exit to `&&` at top level (`node
+.../team-status.js ... && echo MARK`, or `node delivery.js ... && ...`): a step passes only on exit 0 with
+its match found, so any non-zero exit of the script (`team-status.js` exits 1 on roster drift) skips what
+follows and fails the step before the match is looked for. The warning names the script and the safe
+form, which captures the output and its exit and decides on the match:
+`R=$(node "${DELIVERY_PLUGIN_ROOT}/scripts/team-status.js" <root> 2>&1); RC=$?; echo "$R"`. A pipeline
+ending in another command, `;` and `||` are not warned. `verify-run.js run` checks the same paths before it runs the step, and after it, a
 run of the sealed runner or of `node --test` that reports no test (`# tests 0`, or no test file found):
 either way the command checks nothing, so nothing is recorded and no andon is raised, and the Reality
 Checker is told to have the Delivery Manager refine it. Plan writes steps with actions only, so on a command-line surface a story is neither ready
@@ -1023,7 +1029,10 @@ asked to verify (R-22, R-23, R-24; D3).
     criterion's current wording) on the sha deployed now, a later build than the one that failed.
     The criterion is read as the done gate reads it: from the story, or for a bead with no story file
     (a bug, a fix) from the criteria it states itself, pinned at deploy; a pinned list changed since
-    then is refused;
+    then is refused. A pass on the build that failed is refused too, unless the check itself was at
+    fault: the bead's reality-check script was refined (`reality-check.js refine`) after the failed row
+    and before the pass. Then the pass on that same build closes it, with the fix bead (the guard
+    against that kind of script fault) linked and merged as above;
   - for `ci:main`, any required workflow still red (every one that went red must be green again), or a
     proof that is not a green run of main newer than its workflow's last red run, read through gh
     (where gh cannot read CI, the Delivery Manager's `ci green --workflow <w>` row after that

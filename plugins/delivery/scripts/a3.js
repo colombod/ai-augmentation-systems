@@ -76,7 +76,15 @@ function andonProof(who, store, f, proof) {
   const pass = m && m[1] === f.beadId ? G.readEvidence(who.root, m[1]).find((r) => r.id === proof) : null;
   const again = 'Prove it on the customer\'s app: the Reality Checker runs the check on the deploy of the fix (reality-check.js run-record), then close with that row';
   if (!pass || pass.type !== 'row' || pass.result !== 'pass' || Number(pass.criterion) !== Number(f.row.criterion) || pass.seq <= f.row.seq) return [`${proof} is not a pass of criterion ${f.row.criterion} of ${f.beadId} after ${f.row.id}`, again];
-  if (G.shaMatch(pass.sha, f.row.sha)) return [`${proof} ran on ${String(pass.sha).slice(0, 12)}, the build that failed: deploy the fix, then check it again`, again];
+  // a pass on the build that failed proves nothing was fixed in the product, unless the check itself was
+  // at fault (a3-reality-checker-28): its script refined after the failure and before the pass, so the
+  // fix is the script, the build is the same, and the row is the first honest reading of the criterion
+  if (G.shaMatch(pass.sha, f.row.sha)) {
+    const script = require('./reality-check.js').readScript(who.root, f.beadId);
+    const at = script && script.refined_at ? String(script.refined_at) : '';
+    const refinedBetween = at && at > String(f.row.at || '') && (!pass.at || at <= String(pass.at));
+    if (!refinedBetween) return [`${proof} ran on ${String(pass.sha).slice(0, 12)}, the build that failed: deploy the fix, then check it again (or, when the check script was at fault, refine it with reality-check.js refine ${f.beadId} and check again on this build)`, again];
+  }
   const inp = C.gateInputs(who.root, f.bead || { id: f.beadId }, { bd: store(), team: who.team });
   // the done gate's own check: rows past the head evidence.js recorded do not count
   if (inp.evidenceProblem) return [`the evidence of ${f.beadId} does not match what evidence.js wrote: ${inp.evidenceProblem}`, `Restore .delivery/evidence/${f.beadId}.ndjson to its last evidence.js write, then close`];

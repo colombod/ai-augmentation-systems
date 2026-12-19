@@ -460,6 +460,8 @@ function checkCommands(items, a, { pluginRoot = path.join(__dirname, '..') } = {
     if (mine.length) flagged.push(i);
     for (const p of mine) problems.push(`${label}: ${p}`);
     if (CC.endsInPipe(step.command)) lines.push(`warning: ${label}: ${CC.PIPE_WARNING}`);
+    const chained = CC.exitChained(step.command);
+    if (chained.length) lines.push(`warning: ${label}: ${CC.chainWarning(chained)}`);
   });
   if (problems.length && a.unchecked === undefined) {
     return { refusal: refuse(`${problems.join('; ')}; nothing is saved.\nFix the command, or save it as it is with --unchecked '<why it cannot be checked here>'`) };

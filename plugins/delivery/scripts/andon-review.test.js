@@ -379,3 +379,32 @@ test('Copilot round 2: the Reality Checker, Progress Observer and Staffing may r
     assert.match(r.out, /unconfirmed until the Delivery Manager confirms it/, inst);
   }
 });
+
+// a3-reality-checker-28: the check script was at fault, not the product. Its fix is the script refined and
+// the guard bead merged; the pass that proves it can only be on the same build, which closes the A3 once
+// the script was refined after the failure. Without that refine the same-build pass is still refused.
+test('an A3 caused by the check script closes on the merged guard and a pass on the same build after a refine', () => {
+  const failed = () => {
+    const h = intake();
+    const { a3 } = h.fail();
+    h.bash('delivery-lead', `bd create --id ex-guard --title 'Refine warns on a chained exit' --labels bug --metadata '{"a3":"${a3}"}'`);
+    h.merged('ex-guard', 601);
+    h.close = (proof) => h.a3('delivery-lead', `close ${a3} --fix ex-guard --proof ${proof} ${SECTIONS}`);
+    return { h, a3 };
+  };
+  // a pass on the same build with the script as it was: nothing was fixed
+  const before = failed().h;
+  const refused = before.close(evIdOf(before.run(1, 'pass', 'v1.4.2').out));
+  assert.notEqual(refused.code, 0);
+  assert.match(refused.out, /the build that failed: deploy the fix, then check it again \(or, when the check script was at fault, refine it with reality-check\.js refine ex-vault-0n9-3 and check again on this build\)/);
+  // the script refined after the failure, then checked again on the same build: the A3 closes
+  const { h, a3 } = failed();
+  const r = h.bash('delivery-lead', `${h.script('reality-check.js')} refine ${ID} --criterion 1 --step 1 --expect 'The import summary shows the card count of the dropped file'`);
+  assert.equal(r.code, 0, r.out);
+  const second = h.run(1, 'pass', 'v1.4.2');
+  const pass = evIdOf(second.out);
+  assert.ok(pass, second.out);
+  const done = h.close(pass);
+  assert.equal(done.code, 0, done.out);
+  assert.match(done.out, new RegExp(`${a3}: closed .*fixes ex-guard, proved by ${pass}`));
+});

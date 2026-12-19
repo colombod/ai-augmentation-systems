@@ -86,6 +86,44 @@ const runsTests = (command) => RUNS_TESTS.test(String(command));
 const NONE_FOUND = /^#\s*tests\s+0\s*$|Could not find\b|\bno test files\b/im;
 const zeroTests = (command, text) => runsTests(command) && NONE_FOUND.test(String(text));
 
+// The plugin scripts whose exit a top-level && hands to what follows (a3-reality-checker-28, -29): a step
+// passes only on exit 0 with its match found, so `node team-status.js ... && grep ...` fails on any
+// non-zero exit of the script (team-status.js exits 1 on roster drift) before the match is looked for, and
+// the criterion is never observed. A plugin script is node running a .js file, or delivery.js. Commands
+// inside quotes or $( ) are not top level. -> [script name]
+const PLUGIN_SCRIPT = /(?:^|\s)node\s+(?:-\S+\s+)*["']?(?:[^\s"']*\/)?([\w.-]+\.js)\b|(?:^|[\s/])(delivery\.js)\b/;
+function exitChained(command) {
+  const t = String(command);
+  const segs = [];
+  let q = null;
+  let depth = 0;
+  let start = 0;
+  const cut = (i, sep) => { segs.push({ text: t.slice(start, i), sep }); };
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (q) { if (c === '\\' && q === '"') i++; else if (c === q) q = null; continue; }
+    if (c === "'" || c === '"') { q = c; continue; }
+    if (c === '\\') { i++; continue; }
+    if (c === '(') { depth++; continue; }
+    if (c === ')') { depth = Math.max(0, depth - 1); continue; }
+    if (depth) continue;
+    if ((c === '&' || c === '|') && t[i + 1] === c) { cut(i, c + c); i++; start = i + 1; continue; }
+    if (c === ';' || c === '\n') { cut(i, c); start = i + 1; }
+  }
+  segs.push({ text: t.slice(start), sep: null });
+  const out = [];
+  for (const sg of segs) {
+    if (sg.sep !== '&&') continue;
+    // the exit of a pipeline is its last command's
+    const stages = sg.text.split(/(?<!\|)\|(?!\|)/);
+    const m = PLUGIN_SCRIPT.exec(stages[stages.length - 1]);
+    if (m && !/^\s*\w+=\$\(/.test(sg.text)) out.push(m[1] || m[2]);
+  }
+  return [...new Set(out)];
+}
+const SAFE_FORM = 'R=$(<the script> 2>&1); RC=$?; echo "$R"';
+const chainWarning = (names) => `${names.join(', ')} exit${names.length === 1 ? 's' : ''} into &&, so a non-zero exit there skips what follows and fails the step before its match is looked for; capture it and decide on the match: ${SAFE_FORM}`;
+
 const PIPE_WARNING = 'the command ends in a pipe, so its exit is the last command\'s alone and a pass rests on the match';
 
-module.exports = { testFileProblems, endsInPipe, zeroTests, runsTests, PIPE_WARNING, ROOT_ENV };
+module.exports = { testFileProblems, endsInPipe, exitChained, chainWarning, SAFE_FORM, zeroTests, runsTests, PIPE_WARNING, ROOT_ENV };
