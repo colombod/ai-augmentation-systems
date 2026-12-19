@@ -1906,7 +1906,13 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   the line (a session that replaces one it stopped adds no server and is not held); `install-role`
   enables the unit and leaves it stopped with the line; the start pass holds that role with the line and
   a `held` row (`held: capacity`) in `revive.ndjson`, and starts it at a later pass once the host is
-  under the limit. The front door is not a role server and is not counted.
+  under the limit. A stale holder's replace and a restart the owner confirmed in `start.js --migrate
+  --apply` stop one server and start one, so the limit never holds them. A role whose own server still
+  runs in its role directory with no open session is one of the servers counted; held at the limit, the
+  line goes on `One of them is <instance>'s own Remote Control server (pid <pid>), running in its role
+  directory with no open session, so it counts against its own start: stop it (kill <pid>) and
+  <instance> starts in its place; or stop another, or raise the limit.` The front door is not a role
+  server and is not counted.
 - **The front door.** One Remote Control server per host that belongs to no role and takes the new
   sessions the owner starts from the Claude app, each in a worktree of its own, so a host whose role
   servers are all full still has a place to start one from the phone. It runs as the user unit

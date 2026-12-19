@@ -63,16 +63,31 @@ function capOf(team) {
 
 const where = (c) => `${KEY} in team.json, ${c.from === 'default' ? 'default' : 'set there'}`;
 
+// The counted servers that run in `dir` (a role's own directory): pids, from running.pids and cwdOf(pid)
+// (/proc/<pid>/cwd by default). A role whose own server runs there with no open session is one of the
+// servers its start is counted against; the held line names it, since stopping it frees the place.
+function ownServers(running, { dir, cwdOf } = {}) {
+  if (!dir || !running || !Array.isArray(running.pids)) return [];
+  const real = (p) => { try { return require('fs').realpathSync(p); } catch (err) { return require('path').resolve(p); } };
+  const want = real(dir);
+  const of = cwdOf || readCwd;
+  return running.pids.filter((pid) => { const c = of(pid); return Boolean(c) && real(c) === want; });
+}
+
 // Whether `starting` more role servers may start now. running: serversRunning's result. starting: how many,
-// named by `what` (an instance, or a list). -> { ok, line, cap, from, count }.
-function check({ team, running, starting = 1, what = 'a role session' } = {}) {
+// named by `what` (an instance, or a list). own: ownServers' pids, the role's own server among those counted.
+// -> { ok, line, cap, from, count }.
+function check({ team, running, starting = 1, what = 'a role session', own = [] } = {}) {
   const c = capOf(team);
   if (!running || running.unreadable !== undefined || !Number.isInteger(running.count)) {
     return { ok: false, ...c, count: null, line: `Not started: the role servers this host runs could not be counted (${(running && running.unreadable) || 'no count'}), so the limit (${c.cap}, ${where(c)}) cannot be checked; nothing was started.` };
   }
   const n = running.count;
   if (n + starting <= c.cap) return { ok: true, ...c, count: n, line: null };
-  return { ok: false, ...c, count: n, line: `Not started: this host runs ${n} role server${n === 1 ? '' : 's'} and the limit is ${c.cap} (${where(c)}); starting ${what} would make ${n + starting}. Stop one, or raise the limit.` };
+  const base = `Not started: this host runs ${n} role server${n === 1 ? '' : 's'} and the limit is ${c.cap} (${where(c)}); starting ${what} would make ${n + starting}.`;
+  if (!own.length) return { ok: false, ...c, count: n, line: `${base} Stop one, or raise the limit.` };
+  const pids = own.join(', ');
+  return { ok: false, ...c, count: n, own, line: `${base} ${own.length === 1 ? 'One of them is' : `${own.length} of them are`} ${what}'s own Remote Control server${own.length === 1 ? '' : 's'} (pid ${pids}), running in its role directory with no open session, so it counts against its own start: stop it (kill ${pids}) and ${what} starts in its place; or stop another, or raise the limit.` };
 }
 
 // The count line a dry run prints, whether or not a start would pass.
@@ -229,4 +244,4 @@ function briefLines(list) {
   return out;
 }
 
-module.exports = { DEFAULT_CAP, DEFAULT_SERVER_CAPACITY, servers, places, summary, roleSessions, hostPlaces, teamPlaces, placeLines, briefLines, KEY, isServer, serversRunning, capOf, check, countLine, capProblem };
+module.exports = { DEFAULT_CAP, DEFAULT_SERVER_CAPACITY, servers, places, summary, roleSessions, hostPlaces, teamPlaces, placeLines, briefLines, KEY, isServer, serversRunning, ownServers, capOf, check, countLine, capProblem };

@@ -461,11 +461,13 @@ function revivePass(root, team, { start = false, dryRun = false, env = process.e
     // are counted once, each start of this pass adds one, and a start that would pass the limit (or one with
     // no count) is held with the line and a `held: capacity` row
     const HC = require('./lib/host-capacity.js');
-    const counted = HC.serversRunning({ ps: deps.ps });
+    const counted = HC.serversRunning({ ps: deps.ps, cwdOf: deps.cwdOf });
     let added = 0;
     for (const i of a.missing.filter((x) => !x.skip && !x.held && (!only || only.includes(x.instance)))) {
       const at = f.now;
-      const cap = HC.check({ team, running: Number.isInteger(counted.count) ? { count: counted.count + added } : counted, what: i.instance });
+      // a role whose own server still runs in its directory with no open session is counted against itself:
+      // the held line names that server, whose stop frees the place
+      const cap = HC.check({ team, running: Number.isInteger(counted.count) ? { count: counted.count + added } : counted, what: i.instance, own: HC.ownServers(counted, { dir: i.roleDir, cwdOf: deps.cwdOf }) });
       if (!cap.ok) {
         R.record(root, { type: 'held', held: 'capacity', at, instance: i.instance, count: cap.count, cap: cap.cap, from: cap.from, why: cap.line });
         started[i.instance] = { why: cap.line, held: 'capacity' };

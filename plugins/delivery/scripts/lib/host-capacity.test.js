@@ -76,3 +76,16 @@ test('front door is not a role server', () => {
   // the role line in team status and the briefing reads the same
   assert.equal(HC.hostPlaces({ host: 'pc', team, ps, live: [], serverOf: () => null, cwdOf, frontDoorDir: '/state/delivery/front-door' }).roles.line, 'Role sessions on pc: 2 running; the limit is 3 (budget.role_servers_cap in team.json, set there)');
 });
+
+test('ownServers names the counted servers in a role directory', () => {
+  const running = { count: 3, pids: [11, 12, 13] };
+  const cwdOf = (pid) => ({ 11: '/r/builder', 12: '/r/other', 13: null })[pid];
+  assert.deepEqual(HC.ownServers(running, { dir: '/r/builder', cwdOf }), [11]);
+  assert.deepEqual(HC.ownServers(running, { dir: '/r/none', cwdOf }), []);
+  assert.deepEqual(HC.ownServers({ unreadable: 'x' }, { dir: '/r/builder', cwdOf }), []);
+  const held = HC.check({ team: { budget: { role_servers_cap: 3 } }, running, what: 'builder', own: [11] });
+  assert.equal(held.ok, false);
+  assert.match(held.line, /One of them is builder's own Remote Control server \(pid 11\)/);
+  // under the limit, its own server changes nothing
+  assert.equal(HC.check({ team: { budget: { role_servers_cap: 4 } }, running, what: 'builder', own: [11] }).ok, true);
+});

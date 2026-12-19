@@ -116,6 +116,23 @@ test('the start pass holds a role at the host role-session limit, and starts not
   assert.deepEqual(room.held, []);
 });
 
+// jpqb.2.1: a role whose own server still runs in its role directory with no open session counts against
+// its own start; held at the limit, the line names that server and says its stop frees the place
+test('own server named when the start pass holds', () => {
+  const p = project();
+  const team = { ...p.team, budget: { role_servers_cap: 2 } };
+  fs.writeFileSync(path.join(p.root, '.delivery', 'team', 'team.json'), JSON.stringify(team));
+  const spawn = spawner();
+  const ps = () => '  1 /sbin/init\n  77 /usr/bin/claude remote-control --name x@other --spawn same-dir --capacity 1\n  88 /usr/bin/claude remote-control --name builder@ex --spawn same-dir --capacity 1\n';
+  const cwdOf = (pid) => (pid === 88 ? p.dir('builder') : '/elsewhere');
+  const r = TR.main(['start'], { cwd: p.root, env: { DELIVERY_HOST: 'pc' }, now: T0, bd: store(BUSY), live: [], prs: [], alive: () => false, configDir: p.config, spawn: spawn.fn, ps, cwdOf, who: { root: p.root, team, roleId: null } });
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(spawn.calls, [], r.out);
+  assert.match(r.out, /Missing: builder \(no session in \S+\); held: Not started: this host runs 2 role servers and the limit is 2 \(budget\.role_servers_cap in team\.json, set there\); starting builder would make 3\. One of them is builder's own Remote Control server \(pid 88\), running in its role directory with no open session, so it counts against its own start: stop it \(kill 88\) and builder starts in its place; or stop another, or raise the limit\./, r.out);
+  // the chief has no server of its own among them: its held line names none
+  assert.match(r.out, /Missing: chief-of-staff \(no session in \S+\); held: Not started: [^\n]*would make 3\. Stop one, or raise the limit\./, r.out);
+});
+
 test('a role session with a recorded Remote Control session is reattached to it with --session-id; claude\'s own pointer wins over the roster and is copied into it', () => {
   const p = project();
   register(p, 'builder', { remote_session_id: 'session_roster' });
@@ -1124,6 +1141,24 @@ test('restartOnly (migrate --apply): only the confirmed session is restarted; an
   const none = go(live, { restartOnly: ['builder'] });
   assert.deepEqual(none.stops, []);
   assert.match(none.r.restarted.builder.why, /its plugin version is not recorded, so it is not known to be older; not restarted/);
+});
+
+// jpqb.2.1: a confirmed restart stops one server and starts one, so the host's limit never holds it, even full
+test('restartOnly at the limit', () => {
+  const { p, live } = staleTeam();
+  register(p, 'builder', { plugin_version: '0.43.55' });
+  bridgeFile(p, { pid: 5200, sessionId: 'sess-builder', cwd: p.dir('builder'), bridgeSessionId: 'session_b' });
+  const server = (pid) => (pid === 5200 ? { pid: 5300, self: false } : RC_OF_CHIEF(pid));
+  const team = { ...p.team, budget: { role_servers_cap: 2 } };
+  const ps = () => '  1 /sbin/init\n  5000 /usr/bin/claude remote-control --name chief-of-staff@ex --spawn same-dir --capacity 1\n  5300 /usr/bin/claude remote-control --name builder@ex --spawn same-dir --capacity 1\n';
+  const spawn = spawner();
+  const stops = [];
+  const r = TR.revive(p.root, team, { start: true, env: { DELIVERY_HOST: 'pc' }, now: T0, bd: store(BUSY), live, prs: [], alive: () => false, configDir: p.config, spawn: spawn.fn, installed: '0.43.74', server, stop: (s, c) => { stops.push([s, c]); return true; }, force: ['builder'], sdFetch: fakeDirectory().fetch, restartOnly: ['builder'], ps });
+  assert.deepEqual(stops, [[5300, 5200]], 'one server stopped');
+  assert.deepEqual(spawn.calls.map((c) => c.args[2]), ['builder@ex'], 'one server started: the count stays 2');
+  assert.deepEqual(Object.keys(r.restarted), ['builder']);
+  assert.doesNotMatch(r.lines.join('\n'), /Not started|limit/);
+  assert.deepEqual(R.ledger(p.root).filter((x) => x.type === 'held'), []);
 });
 
 test('restartOnly writes no running-twice note: a role found twice is told on a start pass, not on a confirmed single restart', () => {
