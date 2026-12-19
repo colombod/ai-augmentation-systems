@@ -119,13 +119,20 @@ function stepChange(root, a, b) {
   if (a.step_hash && b.step_hash) return { changed: a.step_hash !== b.step_hash, from: 'step_hash' };
   const ca = capturedStep(root, a); const cb = capturedStep(root, b);
   if (ca.why || cb.why) return { why: ca.why || cb.why };
-  return { changed: ca.step !== cb.step || ca.command !== cb.command, from: 'capture' };
+  const norm = require('./reality-check.js').normCommand;
+  return { changed: ca.step !== cb.step || norm(ca.command) !== norm(cb.command), from: 'capture' };
 }
 function capturedStep(root, row) {
   const cap = row.capture || {};
   if (!cap.path || !cap.sha256) return { why: `${row.id} has no step stamp and no capture to read it from` };
+  // a capture is a file under the evidence artifacts, nowhere else, however its path is written
+  const base = path.join(root, '.delivery', 'evidence', 'artifacts');
+  const real = (p) => { try { return fs.realpathSync(p); } catch (err) { return null; } };
+  const file = real(path.resolve(root, '.delivery', 'evidence', String(cap.path)));
+  const top = real(base);
+  if (!file || !top || !file.startsWith(top + path.sep)) return { why: `the capture of ${row.id} (${cap.path}) is not a file under .delivery/evidence/artifacts` };
   let buf;
-  try { buf = fs.readFileSync(path.join(root, '.delivery', 'evidence', cap.path)); } catch (err) { return { why: `the capture of ${row.id} (${cap.path}) cannot be read` }; }
+  try { buf = fs.readFileSync(file); } catch (err) { return { why: `the capture of ${row.id} (${cap.path}) cannot be read` }; }
   if (!require('crypto').createHash('sha256').update(buf).digest('hex').startsWith(String(cap.sha256))) return { why: `the capture of ${row.id} does not match the sha256 its row recorded` };
   const text = buf.toString('utf8');
   const cmd = /^\$ ([\s\S]*?)\nsha: /.exec(text);

@@ -300,12 +300,15 @@ function publish(root, id, cap) {
   return { path: `artifacts/${id}/${rel.split(path.sep).join('/')}`, sha256: cap.sha256 };
 }
 
-// What a criterion's check is, as run: its steps (command, action, expect, match and how it is read,
-// whether it runs as the role) and its pass rule, hashed. run-record stamps it on each row, so a3.js close
-// can tell whether the step of a failed criterion changed between the fail and a later pass on the same
-// build (a3-reality-checker-28): a refine of another criterion leaves it as it was.
+// What a criterion's check runs and decides on: each step's command (whitespace runs read as one space),
+// its match and how the match is read, whether it runs as the role, in step order, and the pass rule,
+// hashed. Prose (action, expect) is left out: rewording it changes nothing that is run, so it must not
+// read as a changed check. run-record stamps it on each row, so a3.js close can tell whether the failed
+// criterion's check changed between a fail and a later pass on the same build (a3-reality-checker-28).
+// A row does not say which step failed, so the hash covers the criterion's steps.
+const normCommand = (c) => (c ? String(c).trim().replace(/\s+/g, ' ') : null);
 function stepHash(group) {
-  const steps = ((group && group.steps) || []).map((x) => [x.n, x.command || null, x.action || null, x.expect || null, x.match || null, x.match_mode || null, x.as_role === true]);
+  const steps = ((group && group.steps) || []).map((x) => [x.n, normCommand(x.command), x.match || null, x.match_mode || null, x.as_role === true]);
   return crypto.createHash('sha256').update(JSON.stringify([steps, (group && group.pass_rule) || null])).digest('hex').slice(0, 12);
 }
 
@@ -559,7 +562,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyRec
   return runRecord(who, store, id, a, { cwd, env, now: at, verifyRecord });
 }
 
-module.exports = { main, stepHash, buildScript, readScript, writeScript, dispatch, pending, scriptRel, artifactsRel, asRoleProblem, versionedSteps, DEFAULT_CAP, LABEL };
+module.exports = { main, stepHash, normCommand, buildScript, readScript, writeScript, dispatch, pending, scriptRel, artifactsRel, asRoleProblem, versionedSteps, DEFAULT_CAP, LABEL };
 
 if (require.main === module) {
   let r;

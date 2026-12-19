@@ -390,7 +390,7 @@ test('an A3 caused by the check script closes on the merged guard and a pass on 
     h.bash('delivery-lead', `bd create --id ex-guard --title 'Refine warns on a chained exit' --labels bug --metadata '{"a3":"${a3}"}'`);
     h.merged('ex-guard', 601);
     h.close = (proof) => h.a3('delivery-lead', `close ${a3} --fix ex-guard --proof ${proof} ${SECTIONS}`);
-    h.refine = (n) => { const r = h.bash('delivery-lead', `${h.script('reality-check.js')} refine ${ID} --criterion ${n} --step 1 --expect 'The summary shows what the dropped file held, criterion ${n}'`); assert.equal(r.code, 0, r.out); };
+    h.refine = (n, args) => { const r = h.bash('delivery-lead', `${h.script('reality-check.js')} refine ${ID} --criterion ${n} --step 1 ${args}`); assert.equal(r.code, 0, r.out); };
     h.pass = () => { const out = h.run(1, 'pass', 'v1.4.2').out; const ev = evIdOf(out); assert.ok(ev, out); return ev; };
     return { h, a3 };
   };
@@ -400,15 +400,21 @@ test('an A3 caused by the check script closes on the merged guard and a pass on 
   const refused = as.close(as.pass());
   assert.notEqual(refused.code, 0);
   assert.match(refused.out, route);
-  // another criterion refined between the fail and the pass: still the same step for the failed one
+  // only the prose of the failed criterion's step reworded: nothing that runs changed (rv-300-5)
+  const prose = failed().h;
+  prose.refine(1, "--action 'Drop the CSV in plain chat and read the reply' --expect 'The reply names the card count of the dropped file'");
+  const reworded = prose.close(prose.pass());
+  assert.notEqual(reworded.code, 0, reworded.out);
+  assert.match(reworded.out, route);
+  // another criterion's command refined between the fail and the pass: still the same step for the failed one
   const other = failed().h;
-  other.refine(2);
+  other.refine(2, "--command 'node check-skipped.js' --match 'SKIPPED-OK'");
   const still = other.close(other.pass());
   assert.notEqual(still.code, 0, still.out);
   assert.match(still.out, route);
   // the failed criterion's own step refined, then checked again on the same build: the A3 closes
   const { h, a3 } = failed();
-  h.refine(1);
+  h.refine(1, "--command 'node check-import.js' --match 'IMPORT-OK'");
   const pass = h.pass();
   const done = h.close(pass);
   assert.equal(done.code, 0, done.out);
@@ -444,6 +450,19 @@ test('a same-build pass reads the step from the stamp, or from pinned captures, 
   assert.deepEqual(A3.stepChange(root, { ...fail, step_hash: 'aaa' }, { ...same, step_hash: 'aaa' }), { changed: false, from: 'step_hash' });
   assert.deepEqual(A3.stepChange(root, { ...fail, step_hash: 'aaa' }, { ...same, step_hash: 'bbb' }), { changed: true, from: 'step_hash' });
   assert.match(A3.sameBuildProblem(root, fail, { id: 'ev-b-9', criterion: 2, sha: '05332eb8', at: '2026-12-18T15:12:00Z' }, 'ex-b'), /has no step stamp and no capture/);
+  // only what runs counts: the command with its whitespace read as one space, never the prose
+  const RC = require('./reality-check.js');
+  const g = (cmd, extra = {}) => ({ steps: [{ n: 1, command: cmd, match: 'M', match_mode: 'literal', action: 'Run it', expect: 'It says M', ...extra }] });
+  assert.equal(RC.stepHash(g('node  x.js   --a')), RC.stepHash(g(' node x.js --a ')), 'whitespace');
+  assert.equal(RC.stepHash(g('node x.js')), RC.stepHash(g('node x.js', { action: 'Other words', expect: 'Other words' })), 'prose');
+  for (const change of [{ command: 'node y.js' }, { match: 'N' }, { match_mode: 'regex' }, { as_role: true }]) assert.notEqual(RC.stepHash(g('node x.js')), RC.stepHash(g('node x.js', change)), JSON.stringify(change));
+  assert.notEqual(RC.stepHash({ ...g('node x.js'), pass_rule: 'all' }), RC.stepHash(g('node x.js')), 'pass rule');
+  assert.equal(A3.sameBuildProblem(root, fail, row('ev-b-11', '2026-12-18T15:20:00Z', { capture: cap('w', 'A=$(S)  &&  R=$(node "$X/scripts/start.js" --migrate) && B=$(S) &&   echo M') }), 'ex-b').includes('with the same step'), true, 'a capture differing in whitespace only');
+  // a capture path outside the evidence artifacts is not read, however it is written
+  fs.writeFileSync(path.join(root, 'outside.txt'), fs.readFileSync(path.join(root, '.delivery', 'evidence', pass.capture.path.replace('p.txt', 'o.txt'))));
+  for (const p of ['../../outside.txt', path.join(root, 'outside.txt'), 'ex-b.ndjson']) {
+    assert.match(A3.sameBuildProblem(root, fail, { ...elsewhere, criterion: 2, capture: { path: p, sha256: '0' } }, 'ex-b'), /is not a file under \.delivery\/evidence\/artifacts/, p);
+  }
   // times are dates: a pass without one, or not after the fail, proves nothing
   const fresh = row('ev-b-10', undefined, { capture: cap('n', 'node y.js') });
   assert.match(A3.sameBuildProblem(root, fail, fresh, 'ex-b'), /has no time after the failed row ev-b-2/);

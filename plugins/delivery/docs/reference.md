@@ -1033,10 +1033,15 @@ asked to verify (R-22, R-23, R-24; D3).
     (a bug, a fix) from the criteria it states itself, pinned at deploy; a pinned list changed since
     then is refused. A pass on the build that failed is refused too, unless the check itself was at
     fault: the failed criterion's own step changed between the failed row and the pass (a refine of
-    another criterion does not count). `run-record` stamps each row with `step_hash`, a hash of the
-    criterion's steps and pass rule as run; rows from before the stamp are read from their captures,
-    which `verify-run.js` opens with the command it ran and the criterion and step, pinned by the
-    row's `capture.sha256` (a capture changed since is not read). The pass needs a time later than the
+    another criterion does not count). `run-record` stamps each row with `step_hash`, a hash of only
+    what the criterion's check runs and decides on: each step's command (whitespace runs read as one
+    space), match, match mode and whether it runs as the role, in step order, and the pass rule.
+    Rewording an action or expect, or spacing a command differently, changes nothing that runs and
+    does not count. A row does not say which step failed, so the hash covers all of the criterion's
+    steps. Rows from before the stamp are read from their captures, which `verify-run.js` opens with
+    the command it ran and the criterion and step, pinned by the row's `capture.sha256`: a capture
+    changed since, or one whose path resolves outside `.delivery/evidence/artifacts/`, is not read,
+    and the commands are compared with whitespace read the same way. The pass needs a time later than the
     failed row's, read as dates. Then the pass on that same build closes it, with the fix bead (the
     guard against that kind of script fault) linked and merged as above;
   - for `ci:main`, any required workflow still red (every one that went red must be green again), or a
