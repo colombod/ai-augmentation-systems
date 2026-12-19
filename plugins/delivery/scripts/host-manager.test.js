@@ -2484,6 +2484,44 @@ test('install-role starts the unit past a stale holder and says what is lost', (
   assert.doesNotMatch(r.out, /Not started now/);
 });
 
+// team-runtime-26: run-session and install-role count the host's role servers before a start that adds one
+test('run-session and install-role start nothing at the host role-session limit, or without a count', () => {
+  const env = { DELIVERY_HOST: 'pc', PATH: '/usr/bin', USER: 'dev', DELIVERY_ROLE: 'chief-of-staff' };
+  const servers = (n) => () => ['  1 /sbin/init', ...Array.from({ length: n }, (_, i) => `  ${50 + i} /usr/bin/claude remote-control --name r${i}@other --spawn same-dir --capacity 1`)].join('\n');
+  const capTo = (m, cap) => { const f = path.join(m.alpha.root, '.delivery', 'team', 'team.json'); const t = JSON.parse(fs.readFileSync(f, 'utf8')); t.budget = { ...(t.budget || {}), role_servers_cap: cap }; fs.writeFileSync(f, JSON.stringify(t)); };
+  const session = (m, ps) => {
+    const calls = [];
+    const r = m.run(['run-session', '--project', m.alpha.root, '--instance', 'chief-of-staff'], { env: { ...env, CLAUDE_CONFIG_DIR: m.config }, who: { roleId: 'chief-of-staff' }, execve: (file, argv) => calls.push(argv), resolveBin: (b) => `/opt/bin/${b}`, now: T0, live: [], ps });
+    return { r, calls };
+  };
+  // the limit 3 reached by other teams' servers: exit 1, the line, no session
+  const m = machine();
+  capTo(m, 3);
+  const over = session(m, servers(3));
+  assert.equal(over.r.code, 1, over.r.out);
+  assert.equal(over.r.out, 'host-manager.js: Not started: this host runs 3 role servers and the limit is 3 (budget.role_servers_cap in team.json, set there); starting chief-of-staff would make 4. Stop one, or raise the limit.');
+  assert.deepEqual(over.calls, []);
+  assert.deepEqual(R.ledger(m.alpha.root).filter((x) => x.type === 'role-unit-session'), []);
+  // no count: exit 1, no session
+  const blind = session(m, () => { throw new Error('ps: not found'); });
+  assert.equal(blind.r.code, 1, blind.r.out);
+  assert.match(blind.r.out, /could not be counted .* nothing was started/);
+  assert.deepEqual(blind.calls, []);
+  // under it: the session starts as before
+  const under = session(m, servers(2));
+  assert.equal(under.r.code, 0, under.r.out);
+  assert.equal(under.calls.length, 1);
+  // install-role at the limit: the unit is enabled and not started now, with the line
+  const i = machine();
+  cosMarker(i);
+  capTo(i, 3);
+  const inst = i.run(['install-role', '--project', i.alpha.root], { live: [], now: T0, ps: servers(3) });
+  assert.equal(inst.code, 0, inst.out);
+  assert.ok(i.sd.calls.includes(`systemctl --user enable ${cosUnit(i)}`), i.sd.calls.join(' | '));
+  assert.ok(!i.sd.calls.some((c) => /--now/.test(c)), i.sd.calls.join(' | '));
+  assert.match(inst.out, /^Not started now: this host runs 3 role servers and the limit is 3 \(budget\.role_servers_cap in team\.json, set there\); starting chief-of-staff would make 4\. Stop one, or raise the limit\. delivery-role-chief-of-staff-\S+ is enabled and starts it once the host is under the limit/m);
+});
+
 // The guard: two start paths never serve one role directory. For a unit the plugin wrote and for one it
 // did not, every path that starts or restarts a role (the owner's restart of a down role and of a running
 // one, the unattended tick, team-revive's start pass with its stale-session restart, the watchdog's wake)

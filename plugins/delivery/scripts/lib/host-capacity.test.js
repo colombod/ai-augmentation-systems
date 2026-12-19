@@ -1,0 +1,56 @@
+// scripts/lib/host-capacity.test.js — team-runtime-26: a start counts the role servers this host runs and
+// refuses at the limit, naming budget.role_servers_cap; unset, the limit is 8; an unreadable count is never 0.
+require('../testing/role-env.js').clearRoleEnv();
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const HC = require('./host-capacity.js');
+
+// a process list with n role servers, each under the bash -c a Claude Code session wraps a command in
+const psWith = (n, more = []) => () => [
+  '      1 /sbin/init',
+  ...Array.from({ length: n }, (_, i) => [`  ${200 + i} /bin/bash -c source x.sh && claude remote-control --name r${i}@alpha --spawn same-dir --capacity 1`, `  ${300 + i} /opt/tools/bin/claude remote-control --name r${i}@alpha --spawn same-dir --capacity 1`]).flat(),
+  ...more,
+].join('\n');
+const team = (cap) => ({ project: 'alpha', budget: { builders_cap: 1, ...(cap === undefined ? {} : { role_servers_cap: cap }) } });
+
+test('over the limit refuses and names it', () => {
+  const running = HC.serversRunning({ ps: psWith(3) });
+  assert.deepEqual(running, { count: 3, pids: [300, 301, 302] }, 'the wrapping shells are not servers');
+  const r = HC.check({ team: team(3), running, what: 'builder' });
+  assert.equal(r.ok, false);
+  assert.equal(r.line, 'Not started: this host runs 3 role servers and the limit is 3 (budget.role_servers_cap in team.json, set there); starting builder would make 4. Stop one, or raise the limit.');
+  // two at once past it, named together
+  const two = HC.check({ team: team(4), running, starting: 2, what: 'builder, delivery-lead' });
+  assert.equal(two.ok, false);
+  assert.match(two.line, /runs 3 role servers and the limit is 4 .*starting builder, delivery-lead would make 5/);
+});
+
+test('unset key uses 8 and says default', () => {
+  assert.deepEqual(HC.capOf(team()), { cap: 8, from: 'default' });
+  assert.deepEqual(HC.capOf({}), { cap: 8, from: 'default' });
+  assert.equal(HC.check({ team: team(), running: HC.serversRunning({ ps: psWith(7) }) }).ok, true, '7 running, the 8th starts');
+  const r = HC.check({ team: team(), running: HC.serversRunning({ ps: psWith(8) }), what: 'builder' });
+  assert.equal(r.ok, false);
+  assert.match(r.line, /runs 8 role servers and the limit is 8 \(budget\.role_servers_cap in team\.json, default\); starting builder would make 9/);
+  assert.match(HC.countLine({ team: team(), running: HC.serversRunning({ ps: psWith(2) }) }), /^role servers on this host: 2 running; the limit is 8 \(budget\.role_servers_cap in team\.json, default\)$/);
+});
+
+test('under the limit starts as before', () => {
+  const running = HC.serversRunning({ ps: psWith(2, ['  900 /usr/bin/claude --version', '  901 node /x/claude agents --json', '  902 vim remote-control.md']) });
+  assert.equal(running.count, 2, 'only claude remote-control servers count');
+  const r = HC.check({ team: team(3), running });
+  assert.deepEqual([r.ok, r.line, r.count, r.cap], [true, null, 2, 3]);
+  // node running a claude script counts as claude
+  assert.equal(HC.serversRunning({ ps: () => '  5 /usr/bin/node /opt/claude/bin/claude remote-control --name x' }).count, 1);
+});
+
+test('unreadable process list refuses', () => {
+  for (const [label, ps] of [['ps fails', () => { throw new Error('ps: not found'); }], ['empty list', () => '']]) {
+    const running = HC.serversRunning({ ps });
+    assert.ok(running.unreadable, label);
+    const r = HC.check({ team: team(8), running, what: 'builder' });
+    assert.equal(r.ok, false, `${label}: never counted as zero`);
+    assert.match(r.line, /^Not started: the role servers this host runs could not be counted \(.+\), so the limit \(8, budget\.role_servers_cap in team\.json, set there\) cannot be checked; nothing was started\.$/, label);
+    assert.match(HC.countLine({ team: team(8), running }), /role servers on this host: not known/, label);
+  }
+});

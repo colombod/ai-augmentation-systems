@@ -702,7 +702,7 @@ function roleTarget(root, o, { env, hostname }) {
 // that session is gone. A user unit someone else wrote that serves the same directory (a hand-written
 // Remote Control service) refuses the install: two start paths would serve one directory. That unit is
 // the owner's, so it is named with the fix and never edited, stopped or disabled here.
-function installRole(root, o = {}, { env = process.env, home = os.homedir(), exec, has, hostname, cwd, who, live, writeFile = fs.writeFileSync, sdFetch, now, warn = (l) => process.stderr.write(`${l}\n`) } = {}) {
+function installRole(root, o = {}, { env = process.env, home = os.homedir(), exec, has, hostname, cwd, who, live, writeFile = fs.writeFileSync, sdFetch, now, ps, warn = (l) => process.stderr.write(`${l}\n`) } = {}) {
   const no = guard('install-role', { cwd, env, who });
   if (no) return { code: 1, out: no, wrote: [] };
   if (!whichOf(has)('systemctl')) return { code: 1, out: 'host-manager.js: this host has no systemctl, so the Chief of Staff\'s unit cannot be installed here; nothing was installed.', wrote: [] };
@@ -722,10 +722,18 @@ function installRole(root, o = {}, { env = process.env, home = os.homedir(), exe
   let roster = null;
   try { const r = require('./lib/roster.js').readRoster(root); roster = r.recovered_from ? null : r.instances; } catch (err) { roster = null; }
   const holder = Array.isArray(lives) && lives.length && roster ? OS.staleHolder(t.x.instance, { sessions: lives, roster, staleMs: OS.staleMsOf(root), now: now ? Date.parse(now) : Date.now() }) : null;
-  const startNow = Array.isArray(lives) && (!lives.length || Boolean(holder));
+  // a start that adds a server (no session of it open) is counted against the host's role-session limit
+  // first (lib/host-capacity.js): over it, or with no count, the unit is enabled and not started now
+  let capLine = null;
+  if (Array.isArray(lives) && !lives.length) {
+    const HC = require('./lib/host-capacity.js');
+    const cap = HC.check({ team: t.team, running: HC.serversRunning({ ps }), what: t.x.instance });
+    if (!cap.ok) capLine = cap.line;
+  }
+  const startNow = Array.isArray(lives) && (!lives.length || Boolean(holder)) && !capLine;
   const commands = [['systemctl', ['--user', 'daemon-reload']], ['systemctl', ['--user', 'enable', ...(startNow ? ['--now'] : []), u.unit]]];
   const replacing = holder ? `${t.x.instance}'s only open session ${OS.described([holder])} is a stale holder (idle, not live on the roster), so ${u.unit} starts now and its run-session replaces it. ${OS.lostWarning(t.x.instance)}` : null;
-  const notNow = startNow ? null : lives ? `${t.x.instance} already runs as ${OS.described(lives)}, so ${u.unit} is enabled and starts it once that session is gone (the start pass starts it through the unit)` : `the open sessions could not be listed, so ${u.unit} is enabled and the start pass starts it`;
+  const notNow = startNow ? null : capLine ? `${capLine.replace(/^Not started: /, '')} ${u.unit} is enabled and starts it once the host is under the limit (the start pass starts it through the unit)` : lives ? `${t.x.instance} already runs as ${OS.described(lives)}, so ${u.unit} is enabled and starts it once that session is gone (the start pass starts it through the unit)` : `the open sessions could not be listed, so ${u.unit} is enabled and the start pass starts it`;
   const head = `${t.x.instance} runs as ${u.unit} in ${t.roleDir} (run-session, Restart=always with bounded restarts, started at boot).`;
   if (o.dryRun) {
     const lines = [`Dry run. ${head}`, ...(replacing ? [`Would replace: ${replacing}`] : []), `Would write ${u.file}:`, u.body.trimEnd(), ...commands.map(([c, a]) => `Would run: ${c} ${a.join(' ')}`)];
@@ -906,7 +914,7 @@ function staleReplace(root, { hm, a, running, match, already, name, row, env, li
   return { replaced: `host-manager.js: replaced ${hm.instance}'s stale holder ${s.sessionId} (idle, not live on the roster; Remote Control server pid ${srv.pid} stopped), and ${name} starts in its place.` };
 }
 // deps (tests): server (team-revive's serverOf), cgroupOf(pid), stop (team-revive's stopServer), exec (systemctl, for the unit's MainPID). warn(line): the lost-messages warning, said before a stale holder's stop.
-function runSession(root, o, { env = process.env, home = os.homedir(), hostname, execve, resolveBin, now, live, server, cgroupOf, stop, exec, sdFetch, warn = (l) => process.stderr.write(`${l}\n`) } = {}) {
+function runSession(root, o, { env = process.env, home = os.homedir(), hostname, execve, resolveBin, now, live, server, cgroupOf, stop, exec, sdFetch, ps, warn = (l) => process.stderr.write(`${l}\n`) } = {}) {
   let team;
   try { team = M.loadManifest(root).team; } catch (err) { return { code: 1, out: `host-manager.js: the team at ${root} could not be read (${firstLine(err)}); no session started.` }; }
   const host = R.hostOf(env, hostname !== undefined ? hostname : os.hostname());
@@ -958,6 +966,13 @@ function runSession(root, o, { env = process.env, home = os.homedir(), hostname,
       R.record(root, { type: 'host-manager-replaced', at: now || new Date().toISOString(), instance: hm.instance, server: out.server, pid: out.session.pid || null, session: out.session.sessionId, ...(out.leftover ? { leftover: true } : {}) });
       replaced = `host-manager.js: replaced the host-manager session ${out.session.sessionId}, whose Remote Control server (pid ${out.server}) ${out.leftover ? `ran in ${HM.UNIT}'s cgroup as a leftover, not its main process` : 'ran in no unit'}: stopped while idle, and the unit's own session starts.`;
     }
+  }
+  // the host's role-session limit (lib/host-capacity.js, team-runtime-26): a session that replaces one it
+  // stopped adds no server; a fresh start is counted first, and over the limit, or with no count, none starts
+  if (!replaced) {
+    const HC = require('./lib/host-capacity.js');
+    const cap = HC.check({ team, running: HC.serversRunning({ ps }), what: hm.instance });
+    if (!cap.ok) return { code: 1, out: `host-manager.js: ${cap.line}` };
   }
   if (!ex) return noExec;
   const file = fileOf();

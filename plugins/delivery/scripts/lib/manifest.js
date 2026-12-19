@@ -218,6 +218,9 @@ function validateManifest(team, hosts) {
     const builders = team.roles.filter((r) => r.id === 'builder').reduce((n, r) => n + liveInstanceNames(r).length, 0);
     if (builders > team.budget.builders_cap) problems.push(`team.json: ${builders} builders exceed builders_cap ${team.budget.builders_cap}`);
   }
+  // the most role sessions this host runs at once, across all teams (lib/host-capacity.js, team-runtime-26)
+  const capWrong = require('./host-capacity.js').capProblem(team);
+  if (capWrong) problems.push(capWrong);
   // a steward converges a host's sessions; a team whose active roles are on one host needs none. The
   // count is of every active host, cloud included (a PC-plus-cloud team needs the PC steward); a cloud
   // host itself has no steward, and a retired role does not run, so its host does not count
