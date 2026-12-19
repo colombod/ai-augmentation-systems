@@ -315,11 +315,11 @@ test('1a: warnings over 24 h head the status; counts and story states use merged
 const HC = require('./lib/host-capacity.js');
 const CLAUDE = '/opt/tools/bin/claude';
 const roleServer = (pid, name) => `${pid} ${CLAUDE} remote-control --name ${name} --spawn same-dir --capacity 1`;
-function placesOn(lines, open, { host = 'pc' } = {}) {
+function placesOn(lines, open, { host = 'pc', frontDoorDir = null } = {}) {
   const ps = () => lines.join('\n');
   const live = open.map(([sid, server]) => ({ sessionId: sid, pid: sid }));
   const serverOf = (pid) => { const o = open.find(([sid]) => sid === pid); return o ? { pid: o[1] } : null; };
-  return (team) => HC.teamPlaces(team, { host, ps, live, serverOf, cwdOf: (pid) => `/w/${pid}` });
+  return (team) => HC.teamPlaces(team, { host, ps, live, serverOf, cwdOf: (pid) => `/w/${pid}`, frontDoorDir });
 }
 
 test('no free place prints the plain sentence', () => {
@@ -341,13 +341,14 @@ test('no free place prints the plain sentence', () => {
 test('front door places count as free', () => {
   const root = scratchProject();
   const ps = [`31 ${CLAUDE} remote-control --name front-door@pc --spawn worktree --capacity 32`, roleServer(32, 'a@t')];
-  const s = teamStatus(root, { now: NOW, staleHours: 2, host: 'pc', places: placesOn(ps, [[41, 31], [42, 31], [43, 32]]) });
+  const s = teamStatus(root, { now: NOW, staleHours: 2, host: 'pc', places: placesOn(ps, [[41, 31], [42, 31], [43, 32]], { frontDoorDir: '/w/31' }) });
   const text = renderStatus(s);
   assert.match(text, /^\| front-door@pc \| \/w\/31 \| front-door \| 2 of 32 \|$/m);
   assert.match(text, /^\| a@t \| \/w\/32 \| role \| 1 of 1 \|$/m);
   assert.match(text, /^pc: 3 of 33 places used, 30 free for sessions started from the Claude app$/m);
-  // 30 free places is not room for 30 role sessions: the limit stands beside it, labelled apart
-  assert.match(text, /^Role sessions on pc: 2 running; the limit is 8 \(budget\.role_servers_cap in team\.json, default\)$/m);
+  // 30 free places is not room for 30 role sessions: the limit stands beside it, labelled apart, and the
+  // front door is not one of the role sessions it counts
+  assert.match(text, /^Role sessions on pc: 1 running; the limit is 8 \(budget\.role_servers_cap in team\.json, default\)$/m);
   assert.ok(!text.includes('No place is free'), text);
   // a server started without --capacity takes remote-control's own 32, and is neither role nor front door
   const plain = HC.hostPlaces({ host: 'pc', ps: () => `51 ${CLAUDE} remote-control --name x@t`, live: [], serverOf: () => null, cwdOf: () => '/w' });

@@ -89,3 +89,18 @@ test('ownServers names the counted servers in a role directory', () => {
   // under the limit, its own server changes nothing
   assert.equal(HC.check({ team: { budget: { role_servers_cap: 4 } }, running, what: 'builder', own: [11] }).ok, true);
 });
+
+// kgyq: the places table and the count read one classification, the front door's directory; a server
+// started by hand under the name front-door in another directory is no front door in either
+test('a server named front-door elsewhere is counted', () => {
+  const C = '/opt/tools/bin/claude';
+  const ps = () => [`11 ${C} remote-control --name a@t --capacity 1`, `21 ${C} remote-control --name front-door@x --capacity 4`, `31 ${C} remote-control --name pc --spawn worktree --capacity 4`].join('\n');
+  const cwdOf = (pid) => ({ 11: '/w/a', 21: '/w/elsewhere', 31: '/state/delivery/front-door' }[pid] || null);
+  const o = { ps, cwdOf, frontDoorDir: '/state/delivery/front-door' };
+  assert.deepEqual(HC.servers(o).servers.map((x) => [x.pid, x.kind]), [[11, 'role'], [21, 'other'], [31, 'front-door']]);
+  assert.deepEqual(HC.serversRunning(o), { count: 2, pids: [11, 21] });
+  // with no front door directory known, no server is the front door, by name or otherwise
+  assert.deepEqual(HC.servers({ ...o, frontDoorDir: null }).servers.map((x) => x.kind), ['role', 'other', 'other']);
+  assert.equal(HC.serversRunning({ ...o, frontDoorDir: null }).count, 3);
+  assert.deepEqual(HC.serversRunning({ ps: () => { throw new Error('ps: not found'); } }), { unreadable: 'the process list could not be read (ps: not found)' });
+});
