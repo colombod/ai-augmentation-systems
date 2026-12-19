@@ -300,6 +300,18 @@ function publish(root, id, cap) {
   return { path: `artifacts/${id}/${rel.split(path.sep).join('/')}`, sha256: cap.sha256 };
 }
 
+// What a criterion's check runs and decides on: each step's command (whitespace runs read as one space),
+// its match and how the match is read, whether it runs as the role, in step order, and the pass rule,
+// hashed. Prose (action, expect) is left out: rewording it changes nothing that is run, so it must not
+// read as a changed check. run-record stamps it on each row, so a3.js close can tell whether the failed
+// criterion's check changed between a fail and a later pass on the same build (a3-reality-checker-28).
+// A row does not say which step failed, so the hash covers the criterion's steps.
+const normCommand = (c) => (c ? String(c).trim().replace(/\s+/g, ' ') : null);
+function stepHash(group) {
+  const steps = ((group && group.steps) || []).map((x) => [x.n, normCommand(x.command), x.match || null, x.match_mode || null, x.as_role === true]);
+  return crypto.createHash('sha256').update(JSON.stringify([steps, (group && group.pass_rule) || null])).digest('hex').slice(0, 12);
+}
+
 // A row elsewhere that already cites these bytes: another bead, another criterion, or another deploy.
 function citedElsewhere(root, hash, { bead, criterion, sha }) {
   let files = [];
@@ -351,7 +363,7 @@ function runRecord(who, store, id, a, { cwd, env, now, verifyRecord }) {
   const argv = ['add', id, '--criterion', String(n), '--result', a.result, '--surface', script.surface.id, '--sha', m.deployed_sha, '--run', `${script.id}#${capture.path}`];
   // the tuple observed is the script's (what was set up), overridden by what the checker saw
   for (const k of TUPLE) { const v = a[k] !== undefined ? a[k] : script.surface[k]; if (v !== undefined) argv.push(`--${k.replace('_', '-')}`, v); }
-  const r = require('./evidence.js').main(argv, { cwd, env, bd: store, now, verifyRecord, who, via: { by: LABEL, capture, observed_version: seen } });
+  const r = require('./evidence.js').main(argv, { cwd, env, bd: store, now, verifyRecord, who, via: { by: LABEL, capture, observed_version: seen, step_hash: stepHash(group) } });
   const out = [r.out.replace(/^evidence\.js: /, 'reality-check.js: ')];
   if (retry && r.row) {
     const w = W.record(who.root, { kind: 'reality-retry', rule: 'R-33', bead: id, detail: `criterion ${n} run again on ${String(m.deployed_sha).slice(0, 12)} after a fail, with no new deploy`, raisedBy: who.instance, instance: who.instance, now });
@@ -460,6 +472,8 @@ function checkCommands(items, a, { pluginRoot = path.join(__dirname, '..') } = {
     if (mine.length) flagged.push(i);
     for (const p of mine) problems.push(`${label}: ${p}`);
     if (CC.endsInPipe(step.command)) lines.push(`warning: ${label}: ${CC.PIPE_WARNING}`);
+    const chained = CC.exitChained(step.command);
+    if (chained.length) lines.push(`warning: ${label}: ${CC.chainWarning(chained)}`);
   });
   if (problems.length && a.unchecked === undefined) {
     return { refusal: refuse(`${problems.join('; ')}; nothing is saved.\nFix the command, or save it as it is with --unchecked '<why it cannot be checked here>'`) };
@@ -548,7 +562,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyRec
   return runRecord(who, store, id, a, { cwd, env, now: at, verifyRecord });
 }
 
-module.exports = { main, buildScript, readScript, writeScript, dispatch, pending, scriptRel, artifactsRel, asRoleProblem, versionedSteps, DEFAULT_CAP, LABEL };
+module.exports = { main, stepHash, normCommand, buildScript, readScript, writeScript, dispatch, pending, scriptRel, artifactsRel, asRoleProblem, versionedSteps, DEFAULT_CAP, LABEL };
 
 if (require.main === module) {
   let r;

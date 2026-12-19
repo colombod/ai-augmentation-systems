@@ -191,3 +191,29 @@ test('refine --from: match_mode says how each match is read; a match with regex 
   assert.match(ok.out, /criterion 1 step 1 match \(literal\): Kicked: 1 \(a message\)/);
   assert.deepEqual([step().match, step().match_mode], [KICKED, 'literal']);
 });
+
+// a3-reality-checker-28, -29: a step that hands a plugin script's exit to && fails on any non-zero exit of
+// the script (team-status.js exits 1 on roster drift) before its match is looked for; refine warns and
+// shows the safe form, and the safe form, a pipe's own exit and a quoted inner command are not warned
+test('refine warns when a step chains a plugin script\'s exit into && before its match, with the safe form', () => {
+  const { dm, step } = setup();
+  const chained = `node ${under('scripts/team-status.js')} /p && echo PLACES-OK`;
+  const r = dm('refine', ID, '--criterion', '1', '--step', '1', '--command', chained, '--match', 'PLACES-OK');
+  assert.equal(r.code, 0, r.out);
+  assert.equal(step().command, chained, 'a warning, not a refusal: the command is saved');
+  assert.ok(r.out.includes('warning: criterion 1 step 1: team-status.js exits into &&, so a non-zero exit there skips what follows and fails the step before its match is looked for; capture it and decide on the match: R=$(<the script> 2>&1); RC=$?; echo "$R"'), r.out);
+  // the same through --from, and the delivery.js launcher form
+  assert.deepEqual(CC.exitChained('node delivery.js evidence.js list b && echo M'), ['delivery.js']);
+  assert.deepEqual(CC.exitChained(`cd /x && node ${under('scripts/a.js')} && node ${under('scripts/b.js')} | grep q && echo M`), ['a.js']);
+  // not warned: the safe form, a pipeline whose exit is the last command's, ; and ||, quoted or inner commands
+  const safe = `R=$(node ${under('scripts/team-status.js')} /p 2>&1); RC=$?; echo "$R" | grep -q Places && echo PLACES-OK`;
+  const ok = dm('refine', ID, '--criterion', '1', '--step', '1', '--command', safe, '--match', 'PLACES-OK');
+  assert.doesNotMatch(ok.out, /exits into &&/, ok.out);
+  // the exact form a3-reality-checker-28 failed on: the script's exit through assignments, and the
+  // subshell and group forms; each exits as the script did
+  const failedForm = `S(){ find "$HOME/.config/systemd/user" -maxdepth 2 | sort; sha256sum "$HOME/.claude/settings.json"; }; A=$(S) && R=$(node "$DELIVERY_PLUGIN_ROOT/scripts/team-status.js" /p) && B=$(S) && [ "$A" = "$B" ] && echo "$R" | grep -qF 'Places' && echo PLACES-OK`;
+  assert.match(dm('refine', ID, '--criterion', '1', '--step', '1', '--command', failedForm, '--match', 'PLACES-OK').out, /warning: criterion 1 step 1: team-status\.js exits into &&/);
+  for (const c of ['R=$(node x.js) && echo M', 'R="$(node x.js 2>&1)" && echo M', '(node x.js) && echo M', '{ node x.js; } && echo M', 'FOO=1 node x.js && echo M']) assert.deepEqual(CC.exitChained(c), ['x.js'], c);
+  assert.deepEqual(CC.exitChained('A=$(sha256sum x) && echo M'), [], 'a substitution of another command');
+  for (const c of ['node scripts/a.js | grep x && echo M', 'node scripts/a.js; echo M', 'node scripts/a.js || echo M', 'bash -c "node a.js && echo M"', 'echo $(node a.js && true) | grep q', 'sha256sum x && echo M']) assert.deepEqual(CC.exitChained(c), [], c);
+});

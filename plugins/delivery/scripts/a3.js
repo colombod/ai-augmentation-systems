@@ -76,7 +76,13 @@ function andonProof(who, store, f, proof) {
   const pass = m && m[1] === f.beadId ? G.readEvidence(who.root, m[1]).find((r) => r.id === proof) : null;
   const again = 'Prove it on the customer\'s app: the Reality Checker runs the check on the deploy of the fix (reality-check.js run-record), then close with that row';
   if (!pass || pass.type !== 'row' || pass.result !== 'pass' || Number(pass.criterion) !== Number(f.row.criterion) || pass.seq <= f.row.seq) return [`${proof} is not a pass of criterion ${f.row.criterion} of ${f.beadId} after ${f.row.id}`, again];
-  if (G.shaMatch(pass.sha, f.row.sha)) return [`${proof} ran on ${String(pass.sha).slice(0, 12)}, the build that failed: deploy the fix, then check it again`, again];
+  // a pass on the build that failed proves nothing was fixed in the product, unless the check itself was
+  // at fault (a3-reality-checker-28): the failed criterion's own step changed between the fail and the
+  // pass, so the fix is the script, the build is the same, and the row is the first honest reading
+  if (G.shaMatch(pass.sha, f.row.sha)) {
+    const why = sameBuildProblem(who.root, f.row, pass, f.beadId);
+    if (why) return [why, again];
+  }
   const inp = C.gateInputs(who.root, f.bead || { id: f.beadId }, { bd: store(), team: who.team });
   // the done gate's own check: rows past the head evidence.js recorded do not count
   if (inp.evidenceProblem) return [`the evidence of ${f.beadId} does not match what evidence.js wrote: ${inp.evidenceProblem}`, `Restore .delivery/evidence/${f.beadId}.ndjson to its last evidence.js write, then close`];
@@ -89,6 +95,50 @@ function andonProof(who, store, f, proof) {
   const bm = (f.bead && f.bead.metadata) || {};
   const why = G.rowProblem(pass, { c, surface: inp.surface, noSurface: inp.noSurface, sha: bm.deployed_sha, deployedAt: bm.deployed_at, repinnedAt: bm.criteria_restamped_at || null, repinnedBy: bm.criteria_record || null, authors: G.authorsOf(f.bead || {}, inp.instances), recordOk: C.recordChecker(who.root) });
   return why ? [why, again] : null;
+}
+
+// Why a pass on the build that failed does not prove a fix, or null when the failed criterion's own step
+// changed between the two rows (the check was at fault). The times are read as dates; a pass without one
+// proves nothing.
+function sameBuildProblem(root, fail, pass, bead) {
+  const route = `(or, when the check script was at fault, refine criterion ${fail.criterion} with reality-check.js refine ${bead} and check it again on this build)`;
+  const at = String(pass.sha).slice(0, 12);
+  const t0 = Date.parse(fail.at); const t1 = Date.parse(pass.at);
+  if (!Number.isFinite(t1) || !Number.isFinite(t0) || t1 <= t0) return `${pass.id} ran on ${at}, the build that failed, and has no time after the failed row ${fail.id}, so it cannot show the check changed in between`;
+  const ch = stepChange(root, fail, pass);
+  if (ch.why) return `${pass.id} ran on ${at}, the build that failed, and ${ch.why}: deploy the fix, then check it again ${route}`;
+  if (!ch.changed) return `${pass.id} ran on ${at}, the build that failed, with the same step for criterion ${fail.criterion}: deploy the fix, then check it again ${route}`;
+  return null;
+}
+
+// Whether the step of a criterion differs between two of its rows: { changed, from } or { why }. Rows that
+// run-record stamped carry step_hash. A row from before the stamp is read from its capture: verify-run
+// writes the command it ran and the criterion and step first, and the row pins the capture's bytes by
+// its sha256, so a capture changed since does not count. Both rows are read the same way, or not at all.
+function stepChange(root, a, b) {
+  if (a.step_hash && b.step_hash) return { changed: a.step_hash !== b.step_hash, from: 'step_hash' };
+  const ca = capturedStep(root, a); const cb = capturedStep(root, b);
+  if (ca.why || cb.why) return { why: ca.why || cb.why };
+  const norm = require('./reality-check.js').normCommand;
+  return { changed: ca.step !== cb.step || norm(ca.command) !== norm(cb.command), from: 'capture' };
+}
+function capturedStep(root, row) {
+  const cap = row.capture || {};
+  if (!cap.path || !cap.sha256) return { why: `${row.id} has no step stamp and no capture to read it from` };
+  // a capture is a file under the evidence artifacts, nowhere else, however its path is written
+  const base = path.join(root, '.delivery', 'evidence', 'artifacts');
+  const real = (p) => { try { return fs.realpathSync(p); } catch (err) { return null; } };
+  const file = real(path.resolve(root, '.delivery', 'evidence', String(cap.path)));
+  const top = real(base);
+  if (!file || !top || !file.startsWith(top + path.sep)) return { why: `the capture of ${row.id} (${cap.path}) is not a file under .delivery/evidence/artifacts` };
+  let buf;
+  try { buf = fs.readFileSync(file); } catch (err) { return { why: `the capture of ${row.id} (${cap.path}) cannot be read` }; }
+  if (!require('crypto').createHash('sha256').update(buf).digest('hex').startsWith(String(cap.sha256))) return { why: `the capture of ${row.id} does not match the sha256 its row recorded` };
+  const text = buf.toString('utf8');
+  const cmd = /^\$ ([\s\S]*?)\nsha: /.exec(text);
+  const step = /^criterion: (\d+) step (\d+)$/m.exec(text);
+  if (!cmd || !step || Number(step[1]) !== Number(row.criterion)) return { why: `the capture of ${row.id} does not name the command it ran for criterion ${row.criterion}` };
+  return { command: cmd[1], step: Number(step[2]) };
 }
 
 // the runs gh lists for the product's main: { runs, repo, branch } or { unavailable }
@@ -242,7 +292,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, now, who: give
   return { code: 2, out: USAGE };
 }
 
-module.exports = { main };
+module.exports = { main, stepChange, sameBuildProblem };
 
 if (require.main === module) {
   let r;

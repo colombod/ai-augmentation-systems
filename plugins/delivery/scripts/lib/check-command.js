@@ -86,6 +86,74 @@ const runsTests = (command) => RUNS_TESTS.test(String(command));
 const NONE_FOUND = /^#\s*tests\s+0\s*$|Could not find\b|\bno test files\b/im;
 const zeroTests = (command, text) => runsTests(command) && NONE_FOUND.test(String(text));
 
+// The plugin scripts whose exit a top-level && hands to what follows (a3-reality-checker-28, -29): a step
+// passes only on exit 0 with its match found, so `node team-status.js ... && grep ...` fails on any
+// non-zero exit of the script (team-status.js exits 1 on roster drift) before the match is looked for, and
+// the criterion is never observed. A plugin script is node running a .js file, or delivery.js. The exit a
+// segment hands on is its last command's: through a pipeline's last stage, a ( ) subshell or { } group's
+// last command, and an assignment's command substitution (`R=$(node x.js) && ...` exits as node did).
+// A command inside quotes for another shell (bash -c "...") is not read. -> [script name]
+const PLUGIN_SCRIPT = /^(?:\w+=\S*\s+)*node\s+(?:-\S+\s+)*["']?(?:[^\s"']*\/)?([\w.-]+\.js)\b|^(?:\w+=\S*\s+)*(?:\S*\/)?(delivery\.js)\b/;
+// split text at its top-level separators: [{ text, sep }]; quotes and ( ) $( ) { } nesting are kept whole
+function split(t, seps) {
+  const out = [];
+  let q = null; let depth = 0; let start = 0;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (q) { if (c === '\\' && q === '"') i++; else if (c === q) q = null; continue; }
+    if (c === "'" || c === '"') { q = c; continue; }
+    if (c === '\\') { i++; continue; }
+    if (c === '(' || (c === '{' && /(^|[\s;&|()])$/.test(t.slice(0, i)) && /\s/.test(t[i + 1] || ''))) { depth++; continue; }
+    if (c === ')' || (c === '}' && depth)) { depth = Math.max(0, depth - 1); continue; }
+    if (depth) continue;
+    const two = t.slice(i, i + 2);
+    if (seps.includes(two)) { out.push({ text: t.slice(start, i), sep: two }); i++; start = i + 1; continue; }
+    if (seps.includes(c) && !(c === '|' && (t[i + 1] === '|' || t[i - 1] === '|')) && !(c === '&' && (t[i + 1] === '&' || t[i - 1] === '&'))) { out.push({ text: t.slice(start, i), sep: c }); start = i + 1; }
+  }
+  out.push({ text: t.slice(start), sep: null });
+  return out;
+}
+// the contents of the last $( ) in text, quotes around it allowed: null when there is none
+function lastSubstitution(t) {
+  let found = null;
+  for (let i = t.indexOf('$('); i >= 0; i = t.indexOf('$(', i + 1)) {
+    let depth = 0; let q = null; let j = i + 1;
+    for (; j < t.length; j++) {
+      const c = t[j];
+      if (q) { if (c === '\\' && q === '"') j++; else if (c === q) q = null; continue; }
+      if (c === "'") { q = c; continue; }
+      if (c === '(') depth++;
+      else if (c === ')' && --depth === 0) break;
+    }
+    if (j < t.length) { found = t.slice(i + 2, j); i = j; }
+  }
+  return found;
+}
+// the command whose exit a piece of shell text ends with, unwrapped; '' when it has none
+function exitCommand(text, depth = 0) {
+  const segs = split(String(text), ['&&', '||', ';', '\n']).filter((x) => x.text.trim());
+  if (!segs.length || depth > 8) return '';
+  const stages = split(segs[segs.length - 1].text, ['|']);
+  let c = stages[stages.length - 1].text.trim();
+  if (/^\(/.test(c) && /\)$/.test(c)) return exitCommand(c.slice(1, -1), depth + 1);
+  if (/^\{\s/.test(c) && /\}$/.test(c)) return exitCommand(c.slice(1, -1), depth + 1);
+  // only assignments: the exit is the last command substitution's
+  const bare = c.replace(/\$\((?:[^()]|\([^()]*\))*\)/g, 'X').replace(/"[^"]*"|'[^']*'/g, 'X');
+  if (/^(?:\w+=\S*\s*)+$/.test(bare)) { const sub = lastSubstitution(c); return sub === null ? '' : exitCommand(sub, depth + 1); }
+  return c;
+}
+function exitChained(command) {
+  const out = [];
+  for (const sg of split(String(command), ['&&', '||', ';', '\n'])) {
+    if (sg.sep !== '&&') continue;
+    const m = PLUGIN_SCRIPT.exec(exitCommand(sg.text));
+    if (m) out.push(m[1] || m[2]);
+  }
+  return [...new Set(out)];
+}
+const SAFE_FORM = 'R=$(<the script> 2>&1); RC=$?; echo "$R"';
+const chainWarning = (names) => `${names.join(', ')} exit${names.length === 1 ? 's' : ''} into &&, so a non-zero exit there skips what follows and fails the step before its match is looked for; capture it and decide on the match: ${SAFE_FORM}`;
+
 const PIPE_WARNING = 'the command ends in a pipe, so its exit is the last command\'s alone and a pass rests on the match';
 
-module.exports = { testFileProblems, endsInPipe, zeroTests, runsTests, PIPE_WARNING, ROOT_ENV };
+module.exports = { testFileProblems, endsInPipe, exitChained, chainWarning, SAFE_FORM, zeroTests, runsTests, PIPE_WARNING, ROOT_ENV };
