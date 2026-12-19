@@ -52,6 +52,38 @@ test('resolveInstalledRoot: a checkout wins; else the project-local install, the
   assert.equal(r(null), null);
 });
 
+// 5e9x: a launcher written from a checkout (a worktree) kept running that checkout after it fell behind:
+// the project's gates ran 0.58.0 while 0.65.1 was installed. A checkout older than the installed plugin
+// is passed over; one at or above it, or one whose version cannot be read, still runs.
+test('stale checkout runs the installed plugin', () => {
+  const f = fakeConfig();
+  const proj = project();
+  const checkout = (v) => {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'launcher-checkout-'));
+    fs.mkdirSync(path.join(d, 'scripts'));
+    fs.writeFileSync(path.join(d, 'scripts', 'watchdog.js'), '');
+    fs.writeFileSync(path.join(d, 'scripts', 'echo.js'), 'console.log(JSON.stringify({ v: "checkout" }));\n');
+    if (v) { fs.mkdirSync(path.join(d, '.claude-plugin')); fs.writeFileSync(path.join(d, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'delivery', version: v })); }
+    return d;
+  };
+  f.list([['0.65.1', { scope: 'user' }]]);
+  const r = (atInstall) => L.resolveInstalledRoot({ project: proj, atInstall, configDir: f.cfg });
+  const old = checkout('0.58.0');
+  assert.equal(r(old), path.join(f.cache, '0.65.1'), 'an older checkout gives way to the install');
+  const same = checkout('0.65.1');
+  assert.equal(r(same), same, 'the same version: the checkout');
+  const ahead = checkout('0.66.0');
+  assert.equal(r(ahead), ahead, 'a checkout ahead of the install is a developer\'s, and runs');
+  const unknown = checkout(null);
+  assert.equal(r(unknown), unknown, 'no version to compare: the checkout asked for');
+  // the launcher written from the stale checkout runs the installed plugin's script
+  assert.equal(L.ensureLauncher(proj, old, f.cfg), null);
+  assert.ok(fs.readFileSync(L.launcherPath(proj), 'utf8').includes(JSON.stringify(old)), 'the checkout is embedded');
+  const run = spawnSync(process.execPath, [L.launcherPath(proj), 'echo.js'], { encoding: 'utf8', env: { ...process.env, CLAUDE_CONFIG_DIR: f.cfg } });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(JSON.parse(run.stdout).v, '0.65.1');
+});
+
 test('the launcher\'s bytes do not depend on the cache version; a checkout is embedded', () => {
   const f = fakeConfig();
   const proj = project();

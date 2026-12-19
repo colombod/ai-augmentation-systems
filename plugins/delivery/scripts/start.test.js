@@ -1136,3 +1136,121 @@ s.listen(8085, '127.0.0.1', () => fs.writeFileSync(process.argv[1] + '.state', '
     if (saved !== undefined) process.env.DELIVERY_SEAL_ACTIVE = saved;
   }
 });
+
+// 5e9x: the resolver a launcher written by 0.65.10 and earlier embeds: a recorded checkout always ran
+const OLD_RESOLVE = `function resolveInstalledRoot({ project, atInstall, configDir }) {
+  const ok = (p) => !!p && fs.existsSync(path.join(p, 'scripts', 'watchdog.js'));
+  const cache = path.join(configDir || path.join(os.homedir(), '.claude'), 'plugins');
+  if (ok(atInstall) && !atInstall.startsWith(cache + path.sep)) return atInstall;
+  try {
+    const j = JSON.parse(fs.readFileSync(path.join(cache, 'installed_plugins.json'), 'utf8'));
+    for (const [k, v] of Object.entries(j.plugins || j)) {
+      if (!/^delivery@/.test(k)) continue;
+      const rank = (e) => (e.projectPath && project && path.resolve(e.projectPath) === path.resolve(project) ? 0 : e.scope === 'user' ? 1 : 2);
+      const ver = (e) => String(e.version || '').split('.').map((n) => parseInt(n, 10) || 0);
+      const newer = (a, b) => { const x = ver(a), y = ver(b); for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (y[i] || 0) - (x[i] || 0); return 0; };
+      const found = (Array.isArray(v) ? v : [v]).filter((e) => e && ok(e.installPath)).sort((a, b) => rank(a) - rank(b) || newer(a, b));
+      if (found.length) return found[0].installPath;
+    }
+  } catch (err) { /* fall back below */ }
+  return ok(atInstall) ? atInstall : null;
+}`;
+
+// a project at 0.65.1 installed, a 0.58.0 checkout, and a launcher; run(): what the launcher runs
+function launcherCase() {
+  const L = require('./lib/launcher.js');
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'start-launcher-')));
+  const cfg = path.join(tmp, 'cfg');
+  const plugin = (dir, v) => {
+    fs.mkdirSync(path.join(dir, 'scripts'), { recursive: true });
+    fs.mkdirSync(path.join(dir, '.claude-plugin'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'delivery', version: v }));
+    fs.writeFileSync(path.join(dir, 'scripts', 'watchdog.js'), '');
+    fs.writeFileSync(path.join(dir, 'scripts', 'echo.js'), `console.log(${JSON.stringify(v)});\n`);
+    return dir;
+  };
+  const installed = plugin(path.join(cfg, 'plugins', 'cache', 'm', 'delivery', '0.65.1'), '0.65.1');
+  fs.writeFileSync(path.join(cfg, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'delivery@m': [{ scope: 'user', installPath: installed, version: '0.65.1' }] } }));
+  const stale = plugin(path.join(tmp, 'wt-req', 'plugins', 'delivery'), '0.58.0');
+  const proj = path.join(tmp, 'proj');
+  fs.mkdirSync(path.join(proj, '.delivery'), { recursive: true });
+  const file = L.launcherPath(proj);
+  const env = { ...process.env, CLAUDE_CONFIG_DIR: cfg };
+  for (const k of ['DELIVERY_ROLE', 'DELIVERY_ROLE_ID', 'DELIVERY_ROLE_DIR']) delete env[k];
+  // the launcher as 0.65.10 wrote it from the checkout: the same text but the resolver it embedded
+  const oldText = () => L.launcherBody(proj, stale, cfg).replace(L.resolveInstalledRoot.toString(), OLD_RESOLVE);
+  const writeOld = () => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, oldText()); };
+  const run = () => cp.spawnSync(process.execPath, [file, 'echo.js'], { encoding: 'utf8', env }).stdout.trim();
+  const go = (args, extra = {}) => { let out = ''; const code = require('./start.js').main(['--launcher', '--project', proj, ...args], { env, write: (x) => { out += x; }, pluginRoot: installed, cwd: tmp, ...extra }); return { code, out }; };
+  return { tmp, cfg, installed, stale, proj, file, env, oldText, writeOld, run, go };
+}
+
+// start.js --launcher rewrites a project's plugin-written launcher with the running plugin's text, on its
+// own, and names the plugin it runs after: one written from a stale checkout runs the installed plugin
+test('launcher rewrite runs the installed plugin', () => {
+  const c = launcherCase();
+  c.writeOld();
+  assert.equal(require('./lib/migrate-proof.js').bodyProblem(c.oldText(), { kind: 'launcher', root: c.proj, current: 'x' }), null, 'the old text is one --migrate knows as the plugin\'s');
+  assert.equal(c.run(), '0.58.0', 'before: the stale checkout runs');
+  const r = c.go([]);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(r.out, `Rewrote ${c.file}; it runs the delivery plugin at ${c.installed} (0.65.1)\n`);
+  assert.equal(c.run(), '0.65.1', 'after: the installed plugin runs');
+  assert.doesNotMatch(fs.readFileSync(c.file, 'utf8'), /wt-req/);
+  const again = c.go([]);
+  assert.equal(again.code, 0);
+  assert.match(again.out, /^Unchanged: /);
+  assert.equal(c.go([], { cwd: c.tmp, env: { ...c.env, DELIVERY_ROLE: 'delivery-lead' } }).code, 0, 'a role session may rewrite a plugin-written launcher');
+  let out = '';
+  assert.equal(require('./start.js').main(['--launcher'], { env: c.env, write: (x) => { out += x; }, pluginRoot: c.installed }), 2);
+  assert.match(out, /--launcher needs --project <root>/);
+  out = '';
+  assert.equal(require('./start.js').main(['--launcher', '--project', c.cfg], { env: c.env, write: (x) => { out += x; }, pluginRoot: c.installed }), 1);
+  assert.match(out, /is not a delivery project; no launcher was written/);
+  assert.ok(!fs.existsSync(path.join(c.cfg, '.delivery')));
+});
+
+test('launcher rewrite refuses a missing launcher', () => {
+  const c = launcherCase();
+  const r = c.go([]);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /has no launcher at .*so there is none to rewrite; the start pass .* writes it\. Nothing was written/);
+  assert.ok(!fs.existsSync(path.join(c.proj, '.delivery', 'bin')), 'no bin directory, no .gitignore, no launcher');
+});
+
+test('launcher rewrite leaves a hand-written launcher', () => {
+  const c = launcherCase();
+  c.writeOld();
+  fs.appendFileSync(c.file, '// mine\n');
+  const edited = fs.readFileSync(c.file, 'utf8');
+  const r = c.go([]);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /is not the plugin's own text \(it is not a text the plugin has written .*\), so it is left alone; nothing was written\. To replace it .* --force, from a shell outside any role session/);
+  assert.equal(fs.readFileSync(c.file, 'utf8'), edited);
+  // the owner's --force replaces it
+  const f = c.go(['--force']);
+  assert.equal(f.code, 0, f.out);
+  assert.match(f.out, /^Rewrote /);
+  assert.equal(c.run(), '0.65.1');
+  // --force alone is a usage error
+  let out = '';
+  assert.equal(require('./start.js').main(['--force'], { env: c.env, write: (x) => { out += x; } }), 2);
+  assert.match(out, /--force goes with --launcher/);
+});
+
+test('launcher force is refused in a role session', () => {
+  const c = launcherCase();
+  c.writeOld();
+  fs.appendFileSync(c.file, '// mine\n');
+  const edited = fs.readFileSync(c.file, 'utf8');
+  const byEnv = c.go(['--force'], { env: { ...c.env, DELIVERY_ROLE: 'delivery-lead' } });
+  assert.equal(byEnv.code, 2, byEnv.out);
+  assert.match(byEnv.out, /--force replaces a launcher that is not the plugin's own text, which is the owner's, typed outside any role session \(DELIVERY_ROLE is set\); nothing was written/);
+  const roleDir = path.join(c.tmp, 'role');
+  fs.mkdirSync(roleDir);
+  fs.writeFileSync(path.join(roleDir, '.delivery-role.json'), '{}');
+  const byDir = c.go(['--force'], { cwd: roleDir });
+  assert.equal(byDir.code, 2, byDir.out);
+  assert.match(byDir.out, /is a role directory\); nothing was written/);
+  assert.equal(fs.readFileSync(c.file, 'utf8'), edited);
+});
