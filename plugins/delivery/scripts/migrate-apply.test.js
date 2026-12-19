@@ -1159,3 +1159,144 @@ test('undo leaves nothing behind', async () => {
   assert.deepEqual(fs.existsSync(path.dirname(p.s.file)) ? fs.readdirSync(path.dirname(p.s.file)) : [], unitsBefore);
   assert.deepEqual(m.writes.slice(-2), ['--user disable --now delivery-front-door.service', '--user daemon-reload']);
 });
+
+// ---- the owner's record in place of the typed yes (--owner-record) ----
+// A fake verifyRecord stands for operator-records.js: it answers only for the store it was made for, as the real
+// one does (a record id is unique within one store), and returns the chain shape verify returns.
+const QUOTE = 'yes install the front door when ready';
+function recordStore(m, { id = 'dec-chief-of-staff-000045', quote = QUOTE, host = 'pc', source = 'human', ok = true } = {}) {
+  const store = path.join(m.base, 'home-store');
+  fs.mkdirSync(path.join(store, '.delivery'), { recursive: true });
+  const calls = [];
+  const verifyRecord = (root, rid) => {
+    calls.push([root, rid]);
+    if (path.resolve(root) !== store || rid !== id) return { ok: false, code: 'not_found', error: `record ${rid} was not found`, chain: [] };
+    if (!ok) return { ok: false, code: 'history_rewritten', error: 'records/chief-of-staff: history rewritten', chain: [] };
+    return { ok: true, id, chain: [
+      { id, kind: 'decision', by: { instance: 'chief-of-staff', role: 'chief-of-staff', host }, scope: { beads: [], labels: [], initiatives: [] }, statement: 'The owner approves installing the front door.', quote },
+      { id: 'in-pc-000088', kind: 'input', source, text: quote },
+    ] };
+  };
+  return { store, id, verifyRecord, calls };
+}
+// start.js main with no terminal at all: stdin and stdout are not TTYs (isTty false), as in the host manager's shell
+async function onRecord(m, argv, { env = m.env, verifyRecord, cwd = m.base } = {}) {
+  let text = '';
+  const { PassThrough } = require('stream');
+  const stdout = new PassThrough(); stdout.on('data', (d) => { text += d; });
+  const was = process.cwd();
+  process.chdir(m.base);
+  try {
+    const code = await START.main(['--migrate', '--apply', '--project', m.root, '--install', 'front-door', ...argv], { env, write: (s) => { text += s; }, apply: { isTty: () => false, stdin: new PassThrough(), stdout, sd: m.sd, live: [], home: m.home, cwd, verifyRecord, applyDeps: { has: () => true, sdFetch: m.dirFake.fetch } } });
+    return { code, text };
+  } finally { process.chdir(was); }
+}
+
+test('owner record: a verified record naming the front door installs it with no terminal, says so, and keeps the undo', async () => {
+  const m = frontDoorMachine();
+  const p = m.fd();
+  const s = recordStore(m);
+  const r = await onRecord(m, ['--owner-record', s.id, '--record-project', s.store], { verifyRecord: s.verifyRecord });
+  assert.equal(r.code, 0, r.text);
+  assert.deepEqual(s.calls, [[s.store, s.id]], 'read from the named store only');
+  assert.match(r.text, /it will run: claude remote-control --name pc --spawn worktree --capacity 4/);
+  assert.match(r.text, new RegExp(`Install the front door delivery-front-door\\.service on pc\\? yes, on the owner's record ${s.id} \\(${s.store.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}\\): the owner said "${QUOTE}"`));
+  assert.match(r.text, new RegExp(`changed: front door installed \\(delivery-front-door\\.service\\) on the owner's record ${s.id}`));
+  assert.ok(r.text.includes(`undo: rm -f ${p.s.file}`), r.text);
+  assert.equal(fs.readFileSync(p.s.file, 'utf8'), p.body);
+  assert.deepEqual(m.writes, ['--user daemon-reload', '--user enable --now delivery-front-door.service']);
+});
+
+test('owner record: the host manager\'s session may run it; any other role session is refused and nothing is written', async () => {
+  const ok = frontDoorMachine();
+  const s = recordStore(ok);
+  const r = await onRecord(ok, ['--owner-record', s.id, '--record-project', s.store], { env: { ...ok.env, DELIVERY_ROLE: 'host-manager' }, verifyRecord: s.verifyRecord });
+  assert.equal(r.code, 0, r.text);
+  assert.match(r.text, /changed: front door installed/);
+  for (const role of ['builder', 'chief-of-staff', 'delivery-lead']) {
+    const m = frontDoorMachine();
+    const t = recordStore(m);
+    const before = hashTree(m.base);
+    const x = await onRecord(m, ['--owner-record', t.id, '--record-project', t.store], { env: { ...m.env, DELIVERY_ROLE: role }, verifyRecord: t.verifyRecord });
+    assert.equal(x.code, 2, role);
+    assert.match(x.text, /run by the host manager or at a terminal outside any role session/);
+    assert.deepEqual(t.calls, [], 'the record is not even read');
+    assert.deepEqual(hashTree(m.base), before, role);
+    assert.deepEqual(m.writes, []);
+  }
+  // the writer itself: on a record it lets the host manager's session through and still refuses another role
+  const w = frontDoorMachine();
+  const inRole = HMS.installFrontDoor(w.root, { ownerRecord: 'dec-x-1' }, { env: { ...w.env, DELIVERY_ROLE: 'builder' }, home: w.home, exec: w.sd, has: () => true, cwd: w.base });
+  assert.equal(inRole.code, 1);
+  assert.match(inRole.out, /installing the front door on the owner's record is the host manager's/);
+});
+
+test('owner record: one that does not verify, rests on no owner words, is in another store, or names no front door install installs nothing and says why', async () => {
+  const cases = [
+    [{ ok: false }, [], /the owner record is not taken, so nothing was applied: dec-chief-of-staff-000045 does not verify \(records\/chief-of-staff: history rewritten\)/],
+    [{ source: 'agent' }, [], /rests on a agent message, not the owner's words/],
+    [{ quote: 'yes restart the idle sessions' }, [], /names no step this run takes on a record \(it must name installing the front door\)/],
+    [{ quote: 'the front door looks fine' }, [], /names no step this run takes on a record/],
+    [{ quote: 'do not install the front door yet' }, [], /carries a negation/],
+    [{}, ['wrong-store'], /dec-chief-of-staff-000045 does not verify \(record dec-chief-of-staff-000045 was not found\)/],
+    [{}, ['no-store'], /name the project whose operator records hold it \(--record-project <root>\)/],
+  ];
+  for (const [rec, how, want] of cases) {
+    const m = frontDoorMachine();
+    const s = recordStore(m, rec);
+    const other = path.join(m.base, 'plugin-store');
+    fs.mkdirSync(path.join(other, '.delivery'), { recursive: true });
+    const argv = ['--owner-record', s.id];
+    // no store named and two projects: which store holds the id is not guessed
+    if (how.includes('no-store')) argv.push('--project', other);
+    else argv.push('--record-project', how.includes('wrong-store') ? other : s.store);
+    const before = hashTree(m.base);
+    const r = await onRecord(m, argv, { verifyRecord: s.verifyRecord });
+    assert.equal(r.code, 2, `${JSON.stringify(rec)} ${how}: ${r.text}`);
+    assert.match(r.text, want);
+    assert.deepEqual(hashTree(m.base), before, 'nothing written');
+    assert.deepEqual(m.writes, []);
+  }
+});
+
+test('owner record: one made on another host does not install this host\'s front door, and it answers no other step', async () => {
+  const m = frontDoorMachine();
+  const s = recordStore(m, { host: 'laptop' });
+  const r = await onRecord(m, ['--owner-record', s.id, '--record-project', s.store], { verifyRecord: s.verifyRecord });
+  assert.equal(r.code, 0, r.text);
+  assert.match(r.text, /Install the front door delivery-front-door\.service on pc\? no: the owner record dec-chief-of-staff-000045 was made on laptop, not pc/);
+  assert.match(r.text, /not done: front door not installed/);
+  assert.equal(fs.existsSync(m.fd().s.file), false);
+  assert.deepEqual(m.writes, []);
+  // an out-of-date role setting is a re-prepare step: on a record it is answered no, never asked
+  const n = machine({ ids: ['builder'] });
+  const t = recordStore(n);
+  const rec = AP.ownerRecordFor(t.id, t.store, { verifyRecord: t.verifyRecord });
+  assert.deepEqual(rec.steps, ['front-door']);
+  const before = hashTree(n.base);
+  const x = await n.run(() => { throw new Error('asked'); }, { ownerRecord: rec });
+  assert.deepEqual(x.asked, [], 'no one is asked on a record');
+  assert.match(x.text, /Re-prepare builder\? no: the owner record dec-chief-of-staff-000045 does not name this step; it is asked only at a terminal, on a typed yes/);
+  assert.match(x.text, /not done: builder left as it was/);
+  const after = hashTree(n.base);
+  delete after[lockFile(n)];
+  assert.deepEqual(after, before);
+});
+
+test('owner record: without it the typed yes is still the only answer, at a terminal, and the flags go only with --migrate --apply', async () => {
+  const m = frontDoorMachine();
+  const s = recordStore(m);
+  // no record: a run with no terminal is refused as before, and the record is never read
+  const r = await onRecord(m, [], { verifyRecord: s.verifyRecord });
+  assert.equal(r.code, 2);
+  assert.match(r.text, /needs a terminal for both input and output/);
+  assert.deepEqual(s.calls, []);
+  const yesRun = await frontDoorMachine().front(['y', '']);
+  assert.match(yesRun.asked[0], /Install the front door delivery-front-door\.service on pc\? \[y\/N\]/);
+  assert.match(yesRun.text, /changed: front door installed \(delivery-front-door\.service\)\n/);
+  const out = [];
+  assert.equal(await START.main(['--migrate', '--owner-record', s.id, '--project', m.root], { env: m.env, write: (x) => out.push(x) }), 2);
+  assert.equal(await START.main(['--migrate', '--apply', '--record-project', s.store, '--project', m.root], { env: m.env, write: (x) => out.push(x) }), 2);
+  assert.match(out.join(''), /--owner-record and --record-project go with --migrate --apply/);
+  assert.match(out.join(''), /--record-project names where --owner-record is read/);
+});

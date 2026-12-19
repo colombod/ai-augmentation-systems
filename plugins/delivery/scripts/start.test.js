@@ -1254,3 +1254,26 @@ test('launcher force is refused in a role session', () => {
   assert.match(byDir.out, /is a role directory\); nothing was written/);
   assert.equal(fs.readFileSync(c.file, 'utf8'), edited);
 });
+
+// --owner-record: the owner's verified record answers the front door step in place of a typed yes (the cases on
+// a scratch machine are in migrate-apply.test.js). Here the real command line: no terminal, a store with no
+// such record, and the help that names the form.
+test('start.js --migrate --apply --owner-record with a record that does not verify in the named store installs nothing and says why', () => {
+  const dir = mk('owner-record-');
+  const store = path.join(dir, 'store');
+  fs.mkdirSync(path.join(store, '.delivery'), { recursive: true });
+  const home = path.join(dir, 'home');
+  fs.mkdirSync(home, { recursive: true });
+  const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, '.config'), XDG_STATE_HOME: path.join(home, '.state') };
+  for (const k of ['DELIVERY_ROLE', 'DELIVERY_ROLE_ID', 'DELIVERY_ROLE_DIR']) delete env[k];
+  const r = cp.spawnSync(process.execPath, [START, '--migrate', '--apply', '--install', 'front-door', '--owner-record', 'dec-chief-of-staff-000045', '--record-project', store], { encoding: 'utf8', env, cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stdout, /the owner record is not taken, so nothing was applied: dec-chief-of-staff-000045 does not verify/);
+  assert.doesNotMatch(r.stdout, /needs a terminal/, 'on a record no terminal is asked for');
+  assert.equal(fs.existsSync(path.join(home, '.config', 'systemd')), false, 'no unit written');
+  const help = cp.spawnSync(process.execPath, [START, '--help'], { encoding: 'utf8', env });
+  assert.match(help.stdout, /--migrate --apply --install front-door --owner-record <dec-\.\.\.> \[--record-project <root>\]/);
+  const lone = cp.spawnSync(process.execPath, [START, '--owner-record', 'dec-x-1'], { encoding: 'utf8', env });
+  assert.equal(lone.status, 2);
+  assert.match(lone.stdout, /--owner-record and --record-project go with --migrate --apply/);
+});

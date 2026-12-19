@@ -667,7 +667,9 @@ function install(root, o = {}, { env = process.env, home = os.homedir(), exec, h
 // nothing. -> { code, out, wrote }
 const frontDoorPlan = (o) => require('./lib/front-door.js').plan(o);
 function installFrontDoor(root, o = {}, { env = process.env, home = os.homedir(), exec, has, hostname, cwd, who, writeFile = fs.writeFileSync, sdFetch, now, git } = {}) {
-  const no = o.dryRun ? null : guard('install-front-door', { cwd, env, who });
+  // on the owner's record (o.ownerRecord, verified and scoped by start.js --migrate --apply --owner-record)
+  // the host manager's own session may install it: the owner said yes from a phone, with no terminal
+  const no = o.dryRun ? null : guard(o.ownerRecord ? 'install-front-door-on-record' : 'install-front-door', { cwd, env, who });
   if (no) return { code: 1, out: no, wrote: [] };
   if (!whichOf(has)('systemctl')) return { code: 1, out: 'host-manager.js: this host has no systemctl, so the front door\'s unit cannot be installed here; nothing was installed.', wrote: [] };
   const p = frontDoorPlan({ env, home, hostname });
@@ -1031,6 +1033,7 @@ function refusal(cmd, cwd, env, who, instance) {
   if (cmd === 'install') return `host-manager.js: install writes this machine's user units and runs from a shell outside any role session (${role}); watchdog.js install --apply runs it too, and so does each run of the watchdog's host job when the units are missing.`;
   const id = (who && who.roleId) || env.DELIVERY_ROLE_ID || M.canonicalRoleId(env.DELIVERY_ROLE) || null;
   if (id === HM.ROLE) return null;
+  if (cmd === 'install-front-door-on-record') return `host-manager.js: installing the front door on the owner's record is the host manager's (${role}${id ? `, role ${id}` : ''}); message the host manager with the record id.`;
   // the Chief of Staff's own unit runs run-session in its role directory, for that role alone
   if (cmd === 'run-session' && id && id !== HM.ROLE && UNIT_ROLES.includes(id) && instance && M.canonicalRoleId(instance) === id) return null;
   return `host-manager.js: ${cmd} is the host manager's (${role}${id ? `, role ${id}` : ''}); message the host manager with what is down.`;

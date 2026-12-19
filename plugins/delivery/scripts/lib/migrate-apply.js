@@ -10,7 +10,8 @@
 // installed is offered only for a product the owner named with --install <product>, still on a typed yes. One
 // command that fixes several rows (the watchdog timer and its shim) is asked once.
 // A row the report calls hand-written or unknown is never offered. The only source of an answer is the owner's
-// typed line (`ask`): no flag or variable answers for them, and a terminal is required. The prompt is
+// typed line (`ask`): no flag or variable answers for them, and a terminal is required. The one exception is the
+// owner's own recorded yes (--owner-record, ownerRecordFor below), which answers only the step it names. The prompt is
 // asynchronous (readline), so Ctrl-C, SIGTERM and SIGHUP are handled while it waits: the lock is released and the
 // run exits 130, 143 or 129; a closed terminal exits 129 and end of input ends the run, both with nothing further
 // applied.
@@ -134,6 +135,31 @@ function runFix(root, script, args, env) {
 const lineFor = (res, instance) => ((res && res.lines) || []).find((l) => l.startsWith(`Stale: ${instance} `) || l.startsWith(`Restart: ${instance},`) || l.startsWith(`Restarted: ${instance} `)) || null;
 const isBak = (f) => /\.bak-\d{4}-\d{2}-\d{2}(-\d+)?$/.test(f);
 
+// The owner's record in place of the typed yes (--owner-record): an owner on a phone cannot type at the host's
+// terminal, so the host manager runs the step on the record the Chief of Staff made of the owner's words. The
+// record is read from the one store named (ids are per store: the same id means another decision in another
+// project), must verify and rest on the owner's own captured input (gate-context ownerRecord), and answers only
+// the steps its quote names: the owner's verified words, never the statement the recording agent wrote, and
+// never a quote that carries a negation. This release lets a record answer one step, installing or rewriting the
+// host's front door; every other step is answered no and stays the owner's typed yes at a terminal.
+// -> { ok, why } | { ok, id, store, quote, host, steps }
+const FRONT_DOOR = 'front-door';
+const STEP_WORDS = { [FRONT_DOOR]: [/\bfront[\s-]*door\b/i, /\binstall/i] };
+function ownerRecordFor(id, store, { verifyRecord } = {}) {
+  if (!store) return { ok: false, why: `${id}: name the project whose operator records hold it (--record-project <root>); a record id is only unique within one store` };
+  const root = path.resolve(store);
+  if (!fs.existsSync(path.join(root, '.delivery'))) return { ok: false, why: `${id}: ${root} holds no .delivery directory, so it is no record store` };
+  const v = require('./gate-context.js').ownerRecord(root, String(id), verifyRecord);
+  if (!v.ok) return { ok: false, why: v.why };
+  const quote = String(v.quote || '').normalize('NFKC').replace(/[\u2018\u2019\u02BC]/g, "'");
+  let negated = true;
+  try { negated = require('./operator-records.js').hasNegation(quote.toLowerCase(), { before: false }); } catch (err) { negated = true; }
+  const steps = negated ? [] : Object.keys(STEP_WORDS).filter((k) => STEP_WORDS[k].every((re) => re.test(quote)));
+  const why = negated ? `the owner's quote in ${id} carries a negation ("${quote}")` : `the owner's quote in ${id} ("${quote}") names no step this run takes on a record (it must name installing the front door)`;
+  if (!steps.length) return { ok: false, why };
+  return { ok: true, id: String(id), store: root, quote, host: (v.head && v.head.by && v.head.by.host) || null, steps };
+}
+
 // deps: the report's (env, home, sd, hasSystemctl, live, pluginRoot, installed, userEnabled, pluginRow, systemDirs)
 // plus migrateReport, applyRun, fsx. io: ask(question) -> Promise of the
 // typed line or null at end of input, say(line), now (a Date, in a test), onLock(lock) / offLock(lock).
@@ -147,10 +173,20 @@ async function applyMigrate(roots, deps, io) {
   say(report.text);
   const done = [];
   const touched = [];
-  const confirm = async (qn) => { const a = await io.ask(`${qn} [y/N] `); if (a === null) throw new Ended(); return yes(a); };
+  const rec = deps.ownerRecord || null;
+  // with an owner record no one is asked: the step the record names is a yes on it, any other is a no
+  const confirm = async (qn, step = null, problem = null) => {
+    if (rec) {
+      const why = problem || (step && rec.steps.includes(step) ? null : `the owner record ${rec.id} does not name this step; it is asked only at a terminal, on a typed yes`);
+      say(`${qn} ${why ? `no: ${why}` : `yes, on the owner's record ${rec.id} (${rec.store}): the owner said "${rec.quote}"`}`);
+      return !why;
+    }
+    const a = await io.ask(`${qn} [y/N] `); if (a === null) throw new Ended(); return yes(a);
+  };
   const refused = (what) => say(`    not done: ${what}`);
   const ok = (lines) => { for (const l of lines) say(`    ${l}`); };
 
+  if (rec) say('', `On the owner's record ${rec.id} from ${rec.store}: it answers ${rec.steps.join(', ')}; every other step is answered no.`);
   try {
     // 1. the host's front door (team-runtime-28): offered when it is absent or not this version's text, after
     // the unit, its command line and directory, and the undo are shown; installed only on a typed yes
@@ -411,7 +447,6 @@ async function applyMigrate(roots, deps, io) {
   return { code: 0, done };
 }
 
-const FRONT_DOOR = 'front-door';
 // The front door's step. A hand-written listener is named and never touched; the writer is host-manager.js
 // install-front-door (deps.installFrontDoor in a test), which writes only its own unit and directory.
 async function frontDoorStep(fd, { roots, deps, say, confirm, refused, ok, done, touched, date, fsx }) {
@@ -428,20 +463,41 @@ async function frontDoorStep(fd, { roots, deps, say, confirm, refused, ok, done,
     `    it will write ${q(s.file)}:`, ...body.trimEnd().split('\n').map((l) => `      ${l}`),
     '    then: systemctl --user daemon-reload; systemctl --user enable --now ' + s.unit,
     `    undo, in order:${install ? '' : ` (the old unit is first kept as ${q(s.file)}.bak-${date})`}`, ...undo.map((c) => `      ${c}`));
-  if (!await confirm(`    ${install ? 'Install' : 'Rewrite'} the front door ${s.unit} on ${s.host}?`)) { refused(`front door ${install ? 'not installed' : 'left as it was'}`); return; }
+  // a record made on another host approves that host's front door, not this one's
+  const rec = deps.ownerRecord;
+  const elsewhere = rec && rec.host !== s.host ? `the owner record ${rec.id} was made on ${rec.host || 'an unknown host'}, not ${s.host}` : null;
+  if (!await confirm(`    ${install ? 'Install' : 'Rewrite'} the front door ${s.unit} on ${s.host}?`, FRONT_DOOR, elsewhere)) { refused(`front door ${install ? 'not installed' : 'left as it was'}`); return; }
   if (PROOF.linkProblem(s.file)) { refused(`front door: ${q(s.file)} is a symlink, so it is left alone and nothing is written`); return; }
   let kept = null;
   if (!install) { try { kept = backup(s.file, date, fsx); } catch (err) { refused(`front door: a backup could not be made (${first(err)}); nothing was changed`); return; } }
   let r;
-  try { r = (deps.installFrontDoor || require('../host-manager.js').installFrontDoor)(path.resolve(roots[0] || '.'), {}, { env: deps.env, home: deps.home, hostname: deps.hostname, exec: deps.sd, has: deps.has, sdFetch: deps.sdFetch, git: deps.git }); } catch (err) { r = { code: 1, out: first(err), wrote: [] }; }
+  try { r = (deps.installFrontDoor || require('../host-manager.js').installFrontDoor)(path.resolve(roots[0] || '.'), rec ? { ownerRecord: rec.id } : {}, { env: deps.env, home: deps.home, hostname: deps.hostname, exec: deps.sd, has: deps.has, sdFetch: deps.sdFetch, git: deps.git }); } catch (err) { r = { code: 1, out: first(err), wrote: [] }; }
   if (r.code !== 0) { refused(`front door: ${String(r.out).split('\n').pop()}`); if (r.attempted) { ok(['it may have changed:', ...undo.map((c) => `undo: ${c}`)]); touched.push('front door'); } return; }
-  ok([`changed: front door ${install ? 'installed' : 'rewritten'} (${s.unit})`, ...(kept ? [`undo: cp ${q(kept)} ${q(s.file)}`] : undo.map((c) => `undo: ${c}`))]);
+  ok([`changed: front door ${install ? 'installed' : 'rewritten'} (${s.unit})${rec ? ` on the owner's record ${rec.id}` : ''}`, ...(kept ? [`undo: cp ${q(kept)} ${q(s.file)}`] : undo.map((c) => `undo: ${c}`))]);
   done.push('front door');
 }
 
 // The terminal side: readline for the typed lines, and the signals. `ask` is the one source of an answer.
 // opts: stdin, stdout, exit (process.exit, in a test a recorder), signals (the process, in a test an emitter).
 async function runApply(roots, deps, { stdin = process.stdin, stdout = process.stdout, exit = (c) => process.exit(c), proc = process, now, createInterface = require('readline').createInterface } = {}) {
+  // on the owner's record nothing is read from a terminal (there may be none): the run says what it does, a
+  // signal still releases the locks and ends it with nothing further applied
+  if (deps.ownerRecord) {
+    const held = new Set();
+    const out = (l) => { try { stdout.write(`${l}\n`); } catch (err) { /* the output is gone */ } };
+    const release = () => { for (const l of held) { try { l.release(); } catch (err) { /* gone */ } } held.clear(); };
+    const sig = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 };
+    const hs = Object.fromEntries(Object.entries(sig).map(([n, c]) => [n, () => { release(); out(`\n${n}; nothing further was applied.`); exit(c); }]));
+    for (const [n, h] of Object.entries(hs)) proc.on(n, h);
+    proc.on('exit', release);
+    try {
+      return await applyMigrate(roots, deps, { ask: async () => null, say: out, now, onLock: (l) => held.add(l), offLock: (l) => held.delete(l) });
+    } finally {
+      for (const [n, h] of Object.entries(hs)) proc.removeListener(n, h);
+      proc.removeListener('exit', release);
+      release();
+    }
+  }
   const rl = createInterface({ input: stdin, output: stdout });
   let closed = false;
   let waiting = null;
@@ -486,4 +542,4 @@ async function runApply(roots, deps, { stdin = process.stdin, stdout = process.s
   }
 }
 
-module.exports = { FRONT_DOOR, applyMigrate, runApply, backup, backupBytes, lockOf, isApplyRun, yes };
+module.exports = { FRONT_DOOR, applyMigrate, runApply, ownerRecordFor, backup, backupBytes, lockOf, isApplyRun, yes };
