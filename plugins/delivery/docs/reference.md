@@ -1925,7 +1925,16 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   `claude-rc.service`), with the command that installs it. Installing it is the owner's choice, as for any
   missing unit: `start.js --migrate --apply --install front-door`, at a terminal and outside every role
   session, shows the command line, the directory, the unit file and the undo, then asks; it installs only
-  on a typed `y` or `yes` (default no). The writer is `host-manager.js install-front-door --project <root>`;
+  on a typed `y` or `yes` (default no). An owner who is not at the host's terminal (on the phone) says yes
+  to the Chief of Staff instead, which records it; the host manager then runs `start.js --migrate --apply
+  --install front-door --owner-record <dec-...> --record-project <the store that holds it>`, with no
+  terminal. The record must verify in that store (`operator.js verify`; a record id is unique only within
+  one store), rest on the owner's own captured words, and the owner's quote must name installing the front
+  door with no negation; a record made on another host does not install this one's. Any other record, or
+  none that verifies, installs nothing and says why. The run prints the same command line, unit and undo,
+  names the record and the owner's words at the step, and answers every other step no (those stay a typed
+  yes at a terminal). Only the host manager's role session may run it; the typed-yes path is unchanged.
+  The writer is `host-manager.js install-front-door --project <root>`;
   with `--dry-run` it prints the unit and the undo, writes nothing and runs anywhere, a role session
   included. A hand-written listener is never edited, stopped or disabled. The undo, printed before the
   question and after the install: `systemctl --user disable --now delivery-front-door.service`, `rm -f`

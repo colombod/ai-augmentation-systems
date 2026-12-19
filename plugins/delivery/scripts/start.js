@@ -882,9 +882,32 @@ function migrate(opts = {}) {
 // --migrate --apply: the report, then the steps this release applies, each on a typed yes (lib/migrate-apply.js).
 // It needs a person at a terminal: a piped stdin, a script and a role session are refused. No option or variable
 // answers for the owner; the only answers are the lines typed at the prompt.
-async function migrateApply({ projects = [], env = process.env, write, cwd = process.cwd(), isTty = (s) => Boolean(s && s.isTTY), stdin = process.stdin, stdout = process.stdout, runOpts = {}, ...more } = {}) {
+// --owner-record <id> takes the place of the typed yes for the one step the owner's record names (this release:
+// installing the front door), so an owner on a phone is not sent to the host's terminal. The record is read from
+// the store --record-project names (or the one --project, when only one is given) and must verify there; a record
+// that does not, or names no such step, installs nothing and says why. On a record the run needs no terminal, and
+// the one role session that may run it is the host manager's.
+async function migrateApply({ projects = [], env = process.env, write, cwd = process.cwd(), isTty = (s) => Boolean(s && s.isTTY), stdin = process.stdin, stdout = process.stdout, runOpts = {}, ownerRecord = null, recordProject = null, ...more } = {}) {
   const role = require('./watchdog.js').roleContext(cwd, env);
-  if (role) { write(`start.js: --apply is the owner's, typed at a terminal outside any role session (${role})\n`); return 2; }
+  let rec = null;
+  if (ownerRecord) {
+    if (role) {
+      let id = null;
+      // the role as host-manager.js reads it: the marker above the directory, else the session's variables
+      try { id = require('./lib/gate-context.js').whoAmI({ cwd, env }).roleId; } catch (err) { id = null; }
+      if (!id) { try { id = env.DELIVERY_ROLE_ID || require('./lib/manifest.js').canonicalRoleId(env.DELIVERY_ROLE) || null; } catch (err) { id = null; } }
+      if (id !== 'host-manager') { write(`start.js: --apply on an owner record is run by the host manager or at a terminal outside any role session (${role}); message the host manager with ${ownerRecord}\n`); return 2; }
+    }
+    const store = recordProject || (projects.length === 1 ? projects[0] : null);
+    rec = require('./lib/migrate-apply.js').ownerRecordFor(ownerRecord, store, { verifyRecord: more.verifyRecord });
+    if (!rec.ok) { write(`start.js: the owner record is not taken, so nothing was applied: ${rec.why}\n`); return 2; }
+  } else if (role) { write(`start.js: --apply is the owner's, typed at a terminal outside any role session (${role})\n`); return 2; }
+  if (rec) {
+    const { roots, out, deps } = migrateSetup({ projects, env, ...more });
+    if (out.length) write(`${out.join('\n')}\n`);
+    const r = await require('./lib/migrate-apply.js').runApply(roots, { ...deps, install: more.install || [], ownerRecord: rec, ...(more.applyDeps || {}) }, { stdin, stdout, ...runOpts });
+    return r.code;
+  }
   if (!isTty(stdin) || !isTty(stdout)) { write('start.js: --apply asks you to type yes or no for each step, so it needs a terminal for both input and output; it is not run from a script or a pipe\n'); return 2; }
   const { roots, out, deps } = migrateSetup({ projects, env, ...more });
   if (out.length) write(`${out.join('\n')}\n`);
@@ -908,11 +931,12 @@ function parseArgs(argv) {
 const USAGE = `usage: start.js --check [--project <root>]
        start.js --migrate [--project <root>]...   (read-only: what a new plugin version left stale or not installed, per product)
        start.js --migrate --apply [--project <root>]... [--install <product>|front-door]...   (at a terminal: rewrites what is out of date, restarts idle older sessions, and installs a missing unit only for a product named with --install, or the host's front door with --install front-door; each step on a typed yes)
+       start.js --migrate --apply --install front-door --owner-record <dec-...> [--record-project <root>] [--project <root>]...   (the owner's verified record answers the front door step in place of a typed yes, with no terminal; the host manager runs it; every other step is answered no)
        start.js --launcher --project <root> [--force]   (rewrites the project's script launcher, .delivery/bin/delivery.js, when it is the plugin's own text, with this plugin's text, and names the plugin it runs; --force, outside any role session, replaces one that is not)
        start.js --project <root> [--host <name>] [--preset minimal|full] [--models quality|balanced|economy] [--reality-checker] [--product-repo <path|url>] [--prefix <bd prefix>]
                 [--runner superpowers|attractor|plain] [--permission-mode <mode>] [--team-dir <dir>] [--user <name>] [--launch [--keep-alive]] [--import-beads <file>] [--dry-run]`;
 
-const KNOWN = new Set(['check', 'launcher', 'force', 'migrate', 'apply', 'install', 'dry-run', 'help', 'reality-checker', 'launch', 'keep-alive', 'project', 'host', 'preset', 'models', 'product-repo', 'prefix', 'runner', 'permission-mode', 'team-dir', 'user', 'import-beads']);
+const KNOWN = new Set(['check', 'launcher', 'force', 'migrate', 'apply', 'install', 'owner-record', 'record-project', 'dry-run', 'help', 'reality-checker', 'launch', 'keep-alive', 'project', 'host', 'preset', 'models', 'product-repo', 'prefix', 'runner', 'permission-mode', 'team-dir', 'user', 'import-beads']);
 
 function main(argv, { env = process.env, write = (s) => process.stdout.write(s), apply = {}, pluginRoot = PLUGIN_ROOT, cwd = process.cwd() } = {}) {
   let flags;
@@ -926,10 +950,12 @@ function main(argv, { env = process.env, write = (s) => process.stdout.write(s),
   if (flags.help) { write(`${USAGE}\n`); return 0; }
   if (flags.apply && !flags.migrate) { write(`--apply goes with --migrate\n${USAGE}\n`); return 2; }
   if (flags.install && !flags.apply) { write(`--install goes with --migrate --apply\n${USAGE}\n`); return 2; }
+  if ((flags['owner-record'] || flags['record-project']) && !flags.apply) { write(`--owner-record and --record-project go with --migrate --apply\n${USAGE}\n`); return 2; }
+  if (flags['record-project'] && !flags['owner-record']) { write(`--record-project names where --owner-record is read\n${USAGE}\n`); return 2; }
   if (flags.apply) {
     const projects = argv.flatMap((a, i) => (a === '--project' && argv[i + 1] ? [argv[i + 1]] : []));
     const install = argv.flatMap((a, i) => (a === '--install' && argv[i + 1] ? [argv[i + 1]] : []));
-    return migrateApply({ projects, env, write, install, ...apply }).catch((err) => { write(`${err instanceof UsageError ? `${err.message}\n${USAGE}` : `start.js: ${err.message}`}\n`); return err instanceof UsageError ? 2 : 1; });
+    return migrateApply({ projects, env, write, install, ownerRecord: flags['owner-record'] || null, recordProject: flags['record-project'] || null, ...apply }).catch((err) => { write(`${err instanceof UsageError ? `${err.message}\n${USAGE}` : `start.js: ${err.message}`}\n`); return err instanceof UsageError ? 2 : 1; });
   }
   if (flags.migrate) {
     try {
