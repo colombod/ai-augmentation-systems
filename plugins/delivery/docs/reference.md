@@ -1892,16 +1892,24 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   full. `team-status.js` (and so `/delivery:team`) prints `Places on <host>` for the host it runs on: one
   row per server with its name, directory, kind (`role` for a server with `--capacity 1`, `front-door` for
   the server named so, `other` for any other) and `<used> of <allowed>` (a server started without
-  `--capacity` holds 32), then `<host>: <used> of <allowed> places used, <free> free`. A used place is
-  an open session (`claude agents`) running under that server. When none is free it adds: `No place is
+  `--capacity` holds 32), then `<host>: <used> of <allowed> places used, <free> free for sessions started
+  from the Claude app`. A used place is an open session (`claude agents`) running under that server.
+  Free places are not room for role sessions: beside them, labelled apart, `Role sessions on <host>: <n>
+  running; the limit is <cap> (budget.role_servers_cap in team.json, <set there|default>)` gives the count
+  and limit every role start checks (above), with `; at the limit, no other role session can start` when
+  it is reached. Both come from one read of the process list; a role count that cannot be read prints
+  `Role sessions on <host>: could not be read (<why>); the limit is set by budget.role_servers_cap in
+  team.json`, never a number. When none is free it adds: `No place is
   free on <host>: every session place is in use, so a session cannot be started from the Claude app
   there. Stop an idle role session (start.js --migrate shows which), or install the front door (start.js
   --migrate --apply).` A process list or session list that cannot be read prints `Places on <host>:
   could not be read (<why>)`, never a count. Another host of the team prints `not read from here`: run
   `team-status.js` there. Reading the places changes nothing. The owner's briefing (`plan.js brief`)
-  carries one line per host: `<host>: <used> of <allowed> places used, <free> free.`, or `<host>: no
-  place is free to start a session from your phone, until the team stops an idle role session or
-  installs the front door.`
+  carries one line per host: `<host>: <used> of <allowed> places used, <free> free for sessions started
+  from the Claude app.`, or `<host>: no place is free to start a session from your phone, until the team
+  stops an idle role session or installs the front door.`; for the host it is read on, a line of its own
+  follows: `Role sessions on <host>: <n> running; the limit is <cap>.` (`, so no other role session can
+  start` at the limit), or `Role sessions on <host>: could not be read.`
 - **A stale holder does not keep a role's place.** A role session is a stale holder when it is the
   role's only open session, it is idle between turns, and the roster has no live entry for it: the role
   is not on the roster at all, its entry names no session or another session, or its `last_seen` and its

@@ -252,7 +252,7 @@ test('brief names places per host', () => {
   const facts = (places) => DP.facts(h.root, { bd: memBd(Object.values(h.db().issues)), team, budget: { set: false }, places });
   const HC = require('./lib/host-capacity.js');
   const some = DP.brief(facts(HC.teamPlaces(team, ps(32, 2))), { limit: 20 });
-  assert.ok(some.includes(`${here}: 2 of 32 places used, 30 free.`), some.join('\n'));
+  assert.ok(some.includes(`${here}: 2 of 32 places used, 30 free for sessions started from the Claude app.`), some.join('\n'));
   for (const other of hosts.slice(1)) assert.ok(some.includes(`${other}: places not read from this host.`), some.join('\n'));
   assert.equal(some.filter((l) => hosts.some((x) => l.startsWith(`${x}: `))).length, hosts.length, 'one line per host');
   const none = DP.brief(facts(HC.teamPlaces(team, ps(2, 2))), { limit: 20 });
@@ -262,4 +262,26 @@ test('brief names places per host', () => {
   // within the owner's usual limit, the place lines are not cut
   const usual = DP.brief(facts(HC.teamPlaces(team, ps(2, 2))));
   assert.ok(usual.some((l) => l.startsWith(`${here}: no place is free`)), usual.join('\n'));
+});
+
+// jpqb.3.1: the briefing names the role sessions against the owner's limit beside the free places, and an
+// unreadable count is said, never guessed
+test('brief shows role sessions apart from free places', () => {
+  const h = vault();
+  const team = JSON.parse(fs.readFileSync(path.join(h.root, '.delivery', 'team', 'team.json'), 'utf8'));
+  const here = team.roles.find((r) => r.host && !r.retired).host;
+  const HC = require('./lib/host-capacity.js');
+  const role = (pid) => `${pid} /opt/tools/bin/claude remote-control --name r${pid}@t --capacity 1`;
+  const brief = (ps, t = team) => DP.brief(DP.facts(h.root, { bd: memBd(Object.values(h.db().issues)), team: t, budget: { set: false }, places: HC.teamPlaces(t, { host: here, ps, live: [], serverOf: () => null, cwdOf: () => '/w' }) }), { limit: 20 });
+  const four = brief(() => [`7 /opt/tools/bin/claude remote-control --name front-door@x --capacity 32`, role(11), role(12), role(13)].join('\n'));
+  const at = four.indexOf(`${here}: 0 of 35 places used, 35 free for sessions started from the Claude app.`);
+  assert.ok(at >= 0, four.join('\n'));
+  assert.equal(four[at + 1], `Role sessions on ${here}: 4 running; the limit is 8.`);
+  const full = brief(() => [role(11), role(12)].join('\n'), { ...team, budget: { ...(team.budget || {}), role_servers_cap: 2 } });
+  assert.ok(full.includes(`Role sessions on ${here}: 2 running; the limit is 2, so no other role session can start.`), full.join('\n'));
+  const lost = brief(() => { throw new Error('ps: not found'); });
+  assert.ok(lost.includes(`Role sessions on ${here}: could not be read.`), lost.join('\n'));
+  assert.ok(!lost.some((l) => l.startsWith('Role sessions') && /\d/.test(l)), lost.join('\n'));
+  // it is said to the owner without an order
+  assert.deepEqual(MC.messageFindings({ message: full.filter((l) => l.includes(here)).join('\n'), role: COS, commands: [], prefix: 'ex' }).warnings.filter((w) => w.kind === 'orders-owner'), []);
 });
