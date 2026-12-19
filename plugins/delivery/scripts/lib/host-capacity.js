@@ -41,16 +41,11 @@ function frontDoorTest({ cwdOf, frontDoorDir } = {}) {
 // ps(): the `pid args` lines (team-revive.js psAll). The front door is not a role server and is not counted
 // (cwdOf(pid) and frontDoorDir tell it; by default /proc/<pid>/cwd and its directory on this host).
 function serversRunning({ ps, cwdOf, frontDoorDir } = {}) {
-  const isFrontDoor = frontDoorTest({ cwdOf, frontDoorDir });
-  const TR = require('../team-revive.js');
-  let text;
-  try { text = String((ps || TR.psAll)()); } catch (err) { return { unreadable: `the process list could not be read (${String((err && err.message) || err).split('\n')[0].slice(0, 120)})` }; }
-  if (!text.trim()) return { unreadable: 'the process list was empty' };
-  const pids = [];
-  for (const l of text.split('\n')) {
-    const m = /^\s*(\d+)\s+(.*)$/.exec(l);
-    if (m && isServer(m[2]) && !pids.includes(Number(m[1])) && !isFrontDoor(Number(m[1]))) pids.push(Number(m[1]));
-  }
+  // one classification for the count and the places table (servers()): the front door is told by its
+  // directory alone, so a server merely named front-door elsewhere is counted like any other
+  const list = servers({ ps, cwdOf, frontDoorDir });
+  if (list.unreadable !== undefined) return { unreadable: list.unreadable };
+  const pids = list.servers.filter((x) => x.kind !== 'front-door').map((x) => x.pid);
   return { count: pids.length, pids };
 }
 
@@ -129,9 +124,10 @@ function servers({ ps, cwdOf, frontDoorDir } = {}) {
     const c = Number(argOf(words, '--capacity'));
     const capacity = Number.isInteger(c) && c >= 1 ? c : DEFAULT_SERVER_CAPACITY;
     const name = argOf(words, '--name');
-    // a role server holds one session (team-revive's STAY_UP); the front door (team-runtime-28) is named
-    // so; any other server (one started by hand) is counted all the same
-    const kind = isFrontDoor(Number(m[1])) || (name && /front-door/.test(name)) ? 'front-door' : capacity === 1 ? 'role' : 'other';
+    // a role server holds one session (team-revive's STAY_UP); the front door (team-runtime-28) is the
+    // server in its own directory, never one told by its name; any other server (one started by hand) is
+    // counted all the same
+    const kind = isFrontDoor(Number(m[1])) ? 'front-door' : capacity === 1 ? 'role' : 'other';
     out.push({ pid: Number(m[1]), name, capacity, kind });
   }
   return { servers: out };

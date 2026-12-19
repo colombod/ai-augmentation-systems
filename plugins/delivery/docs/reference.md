@@ -1939,7 +1939,7 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   Claude app refuses a new session on a machine ("Max sessions started") when every server there is
   full. `team-status.js` (and so `/delivery:team`) prints `Places on <host>` for the host it runs on: one
   row per server with its name, directory, kind (`role` for a server with `--capacity 1`, `front-door` for
-  the server named so, `other` for any other) and `<used> of <allowed>` (a server started without
+  the server in the front door's own directory, whatever its name, `other` for any other) and `<used> of <allowed>` (a server started without
   `--capacity` holds 32), then `<host>: <used> of <allowed> places used, <free> free for sessions started
   from the Claude app`. A used place is an open session (`claude agents`) running under that server.
   Free places are not room for role sessions: beside them, labelled apart, `Role sessions on <host>: <n>
