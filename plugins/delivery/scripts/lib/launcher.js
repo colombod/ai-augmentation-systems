@@ -31,15 +31,16 @@ const SCRIPT_NAME = /^[a-z0-9][a-z0-9-]*\.js$/;
 function resolveInstalledRoot({ project, atInstall, configDir }) {
   const ok = (p) => !!p && fs.existsSync(path.join(p, 'scripts', 'watchdog.js'));
   const cache = path.join(configDir || path.join(os.homedir(), '.claude'), 'plugins');
+  // newestFirst(a, b) > 0 when b is the newer: a sort comparator that puts the newest first
   const ver = (v) => String(v || '').split('.').map((n) => parseInt(n, 10) || 0);
-  const newer = (a, b) => { const x = ver(a), y = ver(b); for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (y[i] || 0) - (x[i] || 0); return 0; };
+  const newestFirst = (a, b) => { const x = ver(a), y = ver(b); for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (y[i] || 0) - (x[i] || 0); return 0; };
   let best = null;
   try {
     const j = JSON.parse(fs.readFileSync(path.join(cache, 'installed_plugins.json'), 'utf8'));
     for (const [k, v] of Object.entries(j.plugins || j)) {
       if (!/^delivery@/.test(k)) continue;
       const rank = (e) => (e.projectPath && project && path.resolve(e.projectPath) === path.resolve(project) ? 0 : e.scope === 'user' ? 1 : 2);
-      const found = (Array.isArray(v) ? v : [v]).filter((e) => e && ok(e.installPath)).sort((a, b) => rank(a) - rank(b) || newer(a.version, b.version));
+      const found = (Array.isArray(v) ? v : [v]).filter((e) => e && ok(e.installPath)).sort((a, b) => rank(a) - rank(b) || newestFirst(a.version, b.version));
       if (found.length) { best = found[0]; break; }
     }
   } catch (err) { /* fall back below */ }
@@ -47,7 +48,7 @@ function resolveInstalledRoot({ project, atInstall, configDir }) {
     let own = null;
     try { own = JSON.parse(fs.readFileSync(path.join(atInstall, '.claude-plugin', 'plugin.json'), 'utf8')).version || null; } catch (err) { own = null; }
     // a checkout whose version cannot be read, or one not older than the install, is the one asked for
-    return best && own && newer(own, best.version) > 0 ? best.installPath : atInstall;
+    return best && own && newestFirst(own, best.version) > 0 ? best.installPath : atInstall;
   }
   if (best) return best.installPath;
   return ok(atInstall) ? atInstall : null;

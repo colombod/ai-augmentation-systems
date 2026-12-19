@@ -2231,16 +2231,27 @@ With nothing out of date it says `Nothing is out of date.`
 ### The project launcher on its own: `--launcher`
 
 ```
-node <plugin>/scripts/start.js --launcher --project <project>
+node <plugin>/scripts/start.js --launcher --project <project> [--force]
 ```
 
-Rewrites `<project>/.delivery/bin/delivery.js` with this plugin's text, nothing else, and prints
-`Rewrote <file>; it runs the delivery plugin at <root> (<version>)` (`Unchanged: ...` when it already
-was this text). Run it with the installed plugin's path when the launcher runs an old plugin: a
+Rewrites `<project>/.delivery/bin/delivery.js` with this plugin's text, and writes nothing else. It prints
+`Rewrote <file>; it runs the delivery plugin at <root> (<version>)`, or `Unchanged: ...` when the file
+already holds this text. Run it with the installed plugin's path when the launcher runs an old plugin: a
 launcher written from a checkout records that checkout and runs it. A launcher written by this version
-passes over a recorded checkout that is older than the installed plugin, so it runs the installed one;
-a checkout at or above the installed version, or one whose version cannot be read, still runs. A
-directory with no `.delivery` is refused (exit 1) and nothing is written.
+passes over a recorded checkout that is older than the installed plugin, so it runs the installed one; a
+checkout at or above the installed version, or one whose version cannot be read, still runs.
+
+It rewrites only a launcher that is there and is the plugin's own text, as `--migrate` reads it (this
+version's or an earlier one's). It refuses (exit 1, nothing written):
+
+- a project with no launcher: the start pass (a role's start, the watchdog's run) writes it;
+- a directory with no `.delivery`;
+- a launcher that is not the plugin's own text (edited, written by hand, or a symlink). The reply names
+  why. `--force` replaces it with this plugin's text; it is the owner's, and is refused in a role session
+  (exit 2).
+
+A role session may run it without `--force`: it writes only the plugin's own text over the plugin's own
+text, as the watchdog does at each run.
 
 ### Applying part of it: `--migrate --apply`
 
