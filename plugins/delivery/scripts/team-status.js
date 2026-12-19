@@ -126,7 +126,7 @@ function andonStatus(projectRoot, team, { bd, gh, ciGh, now, reachable } = {}) {
   return { ...s, flow, plain: AN.plainLines(s) };
 }
 
-function teamStatus(projectRoot, { now, staleHours, bdCheck, host, operatorDeps, storyBeads, checkBeads, idleBd, budget, budgetOpts, bd, gh, ciGh } = {}) {
+function teamStatus(projectRoot, { now, staleHours, bdCheck, host, operatorDeps, storyBeads, checkBeads, idleBd, budget, budgetOpts, bd, gh, ciGh, places } = {}) {
   const { team, hosts } = loadManifest(projectRoot);
   const roster = readRoster(projectRoot);
   const nowMs = Date.parse(now || new Date().toISOString());
@@ -191,7 +191,11 @@ function teamStatus(projectRoot, { now, staleHours, bdCheck, host, operatorDeps,
   try { reviews = reviewStatus(projectRoot, { team, gh }); } catch (err) { reviews = null; }
   let andon = null;
   try { andon = andonStatus(projectRoot, team, { bd, gh, ciGh, now, reachable: bd_reachable }); } catch (err) { andon = null; }
-  return { rows, drift, recovered_from: roster.recovered_from, bd_reachable, operator, gates, idle, stalls, reviews, andon, warnings: [...manifestWarnings(team), ...placement, ...unverifiable] };
+  // where a session can start from the Claude app on this host, and how many are free (team-runtime-27);
+  // places: a list (tests) or a function of the team; read here, it changes nothing
+  let hostPlaces = null;
+  try { hostPlaces = Array.isArray(places) ? places : (typeof places === 'function' ? places : (t) => require('./lib/host-capacity.js').teamPlaces(t, { host }))(team); } catch (err) { hostPlaces = [{ host: host || 'this host', unreadable: String((err && err.message) || err).split('\n')[0] }]; }
+  return { rows, drift, recovered_from: roster.recovered_from, bd_reachable, operator, gates, idle, stalls, reviews, andon, places: hostPlaces, warnings: [...manifestWarnings(team), ...placement, ...unverifiable] };
 }
 
 // The model a role directory's marker names now, or undefined when there is none to read. Every hook
@@ -220,7 +224,7 @@ function manifestRev(projectRoot) {
 
 const firstIds = (ids) => (ids.length ? ` (${ids.slice(0, 3).join(', ')}${ids.length > 3 ? ', ...' : ''})` : '');
 
-function renderStatus({ rows, drift, recovered_from, bd_reachable, operator, gates, idle, stalls, reviews, andon, warnings }, projectRoot) {
+function renderStatus({ rows, drift, recovered_from, bd_reachable, operator, gates, idle, stalls, reviews, andon, places, warnings }, projectRoot) {
   const lines = [];
   // idle with ready work is the first line: nothing else matters while nobody works
   if (idle && idle.idle) { lines.push(...require('./lib/idle.js').idleLine(idle).split('\n')); lines.push(''); }
@@ -249,6 +253,7 @@ function renderStatus({ rows, drift, recovered_from, bd_reachable, operator, gat
   lines.push('| Instance | Role | Host | Model | Session | State |', '|---|---|---|---|---|---|');
   for (const r of rows) lines.push(`| ${r.instance} | ${r.role} | ${r.host} | ${r.model} | ${r.session_id} | ${r.state} |`);
   lines.push('');
+  if (places && places.length) lines.push(...require('./lib/host-capacity.js').placeLines(places), '');
   if (projectRoot) { lines.push(`Manifest: ${projectRoot} at ${manifestRev(projectRoot)}`); lines.push(''); }
   if (operator) {
     const why = operator.no_remote ? ' (no remote: the operator store is local only)'
