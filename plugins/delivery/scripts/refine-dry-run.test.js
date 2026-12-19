@@ -209,5 +209,11 @@ test('refine warns when a step chains a plugin script\'s exit into && before its
   const safe = `R=$(node ${under('scripts/team-status.js')} /p 2>&1); RC=$?; echo "$R" | grep -q Places && echo PLACES-OK`;
   const ok = dm('refine', ID, '--criterion', '1', '--step', '1', '--command', safe, '--match', 'PLACES-OK');
   assert.doesNotMatch(ok.out, /exits into &&/, ok.out);
+  // the exact form a3-reality-checker-28 failed on: the script's exit through assignments, and the
+  // subshell and group forms; each exits as the script did
+  const failedForm = `S(){ find "$HOME/.config/systemd/user" -maxdepth 2 | sort; sha256sum "$HOME/.claude/settings.json"; }; A=$(S) && R=$(node "$DELIVERY_PLUGIN_ROOT/scripts/team-status.js" /p) && B=$(S) && [ "$A" = "$B" ] && echo "$R" | grep -qF 'Places' && echo PLACES-OK`;
+  assert.match(dm('refine', ID, '--criterion', '1', '--step', '1', '--command', failedForm, '--match', 'PLACES-OK').out, /warning: criterion 1 step 1: team-status\.js exits into &&/);
+  for (const c of ['R=$(node x.js) && echo M', 'R="$(node x.js 2>&1)" && echo M', '(node x.js) && echo M', '{ node x.js; } && echo M', 'FOO=1 node x.js && echo M']) assert.deepEqual(CC.exitChained(c), ['x.js'], c);
+  assert.deepEqual(CC.exitChained('A=$(sha256sum x) && echo M'), [], 'a substitution of another command');
   for (const c of ['node scripts/a.js | grep x && echo M', 'node scripts/a.js; echo M', 'node scripts/a.js || echo M', 'bash -c "node a.js && echo M"', 'echo $(node a.js && true) | grep q', 'sha256sum x && echo M']) assert.deepEqual(CC.exitChained(c), [], c);
 });

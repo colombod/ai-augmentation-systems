@@ -87,7 +87,7 @@ function unverifiedRecord(who, record, verifyRecord) {
   return r.ok ? null : `${r.why}: cite the owner's record`;
 }
 
-// via: { by: 'reality-check', capture, observed_version } when reality-check.js run-record writes the row
+// via: { by: 'reality-check', capture, observed_version, step_hash } when reality-check.js run-record writes the row
 function main(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyRecord, who: given, via } = {}) {
   const a = parse(argv);
   const [cmd, id, word] = a._;
@@ -224,7 +224,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyRec
   // R-33: a criterion verified on the surface counts from the Reality Checker's run, or on the owner's record
   if (a.record) { const bad = unverifiedRecord(who, a.record, verifyRecord); if (bad) return refuse(bad); }
   if (!why && !via && !a.record && G.byRealityCheck(c, inp.surface)) { why = `criterion ${c.n} is verified by a reality check (R-33): reality-check.js plan ${id}, then the Reality Checker runs it; or cite the owner's record (--record dec-...)`; gate = 'R-33'; }
-  const row = record(store, who.root, id, { type: 'row', criterion: c.n, criterion_hash: G.criterionHash(c), result: a.result, surface: a.surface, tuple: observed, sha: a.sha, run: a.run || null, by, actor, at, arm: why ? 'side' : 'main', ...(why ? { why } : {}), ...(a.record ? { record: a.record } : {}), ...(via ? { via: via.by, capture: via.capture, observed_version: via.observed_version } : {}) });
+  const row = record(store, who.root, id, { type: 'row', criterion: c.n, criterion_hash: G.criterionHash(c), result: a.result, surface: a.surface, tuple: observed, sha: a.sha, run: a.run || null, by, actor, at, arm: why ? 'side' : 'main', ...(why ? { why } : {}), ...(a.record ? { record: a.record } : {}), ...(via ? { via: via.by, capture: via.capture, observed_version: via.observed_version, ...(via.step_hash ? { step_hash: via.step_hash } : {}) } : {}) });
   if (why) return { ...refuse(`not verification of ${id} (${gate}): ${why}. Kept as side arm ${row.id}.`), row };
   const d = syncVerified(store, bead, { ...inp, rows: [...inp.rows, row] });
   const note = inp.noSurface ? '\nwarning: the story declares no customer surface, so the surface was not checked (R-09)' : '';

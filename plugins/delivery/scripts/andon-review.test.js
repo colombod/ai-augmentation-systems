@@ -116,7 +116,7 @@ test('I3 I4: an A3 closes only on substance: real sections, linked and merged fi
   const rerun = evIdOf(h.run(1, 'pass', 'v1.4.2').out);
   h.bash('delivery-lead', `bd create --id ex-fix-intake --title 'Files do not arrive' --labels bug --metadata '{"fixes":"${ev}","area":"collection"}'`);
   h.merged('ex-fix-intake', 501);
-  assert.match(close(['ex-fix-intake'], rerun), /ran on d478aa11, the build that failed: deploy the fix, then check it again/);
+  assert.match(close(['ex-fix-intake'], rerun), /ran on d478aa11, the build that failed, with the same step for criterion 1: deploy the fix, then check it again/);
   h.deploy('e5550000', 'v1.4.3');
   const pass = evIdOf(h.run(1, 'pass', 'v1.4.3').out);
   assert.match(close(['ex-fix-intake'], pass, "--cause 'TBD' --class 'Every tool that takes a file assumed an https link.' --countermeasure 'n/a' --check 'The reality check on the deploy of the fix passed for criterion 1.'"), /Root cause, Fix across the class are placeholders or under 8 words/);
@@ -380,9 +380,9 @@ test('Copilot round 2: the Reality Checker, Progress Observer and Staffing may r
   }
 });
 
-// a3-reality-checker-28: the check script was at fault, not the product. Its fix is the script refined and
-// the guard bead merged; the pass that proves it can only be on the same build, which closes the A3 once
-// the script was refined after the failure. Without that refine the same-build pass is still refused.
+// a3-reality-checker-28: the check script was at fault, not the product. Its fix is the failed criterion's
+// step refined and the guard bead merged; the pass that proves it can only be on the same build. A pass
+// on that build with the step as it was, or after a refine of another criterion only, is still refused.
 test('an A3 caused by the check script closes on the merged guard and a pass on the same build after a refine', () => {
   const failed = () => {
     const h = intake();
@@ -390,21 +390,63 @@ test('an A3 caused by the check script closes on the merged guard and a pass on 
     h.bash('delivery-lead', `bd create --id ex-guard --title 'Refine warns on a chained exit' --labels bug --metadata '{"a3":"${a3}"}'`);
     h.merged('ex-guard', 601);
     h.close = (proof) => h.a3('delivery-lead', `close ${a3} --fix ex-guard --proof ${proof} ${SECTIONS}`);
+    h.refine = (n) => { const r = h.bash('delivery-lead', `${h.script('reality-check.js')} refine ${ID} --criterion ${n} --step 1 --expect 'The summary shows what the dropped file held, criterion ${n}'`); assert.equal(r.code, 0, r.out); };
+    h.pass = () => { const out = h.run(1, 'pass', 'v1.4.2').out; const ev = evIdOf(out); assert.ok(ev, out); return ev; };
     return { h, a3 };
   };
-  // a pass on the same build with the script as it was: nothing was fixed
-  const before = failed().h;
-  const refused = before.close(evIdOf(before.run(1, 'pass', 'v1.4.2').out));
+  const route = /the build that failed, with the same step for criterion 1: deploy the fix, then check it again \(or, when the check script was at fault, refine criterion 1 with reality-check\.js refine ex-vault-0n9-3 and check it again on this build\)/;
+  // the step as it was: nothing was fixed
+  const as = failed().h;
+  const refused = as.close(as.pass());
   assert.notEqual(refused.code, 0);
-  assert.match(refused.out, /the build that failed: deploy the fix, then check it again \(or, when the check script was at fault, refine it with reality-check\.js refine ex-vault-0n9-3 and check again on this build\)/);
-  // the script refined after the failure, then checked again on the same build: the A3 closes
+  assert.match(refused.out, route);
+  // another criterion refined between the fail and the pass: still the same step for the failed one
+  const other = failed().h;
+  other.refine(2);
+  const still = other.close(other.pass());
+  assert.notEqual(still.code, 0, still.out);
+  assert.match(still.out, route);
+  // the failed criterion's own step refined, then checked again on the same build: the A3 closes
   const { h, a3 } = failed();
-  const r = h.bash('delivery-lead', `${h.script('reality-check.js')} refine ${ID} --criterion 1 --step 1 --expect 'The import summary shows the card count of the dropped file'`);
-  assert.equal(r.code, 0, r.out);
-  const second = h.run(1, 'pass', 'v1.4.2');
-  const pass = evIdOf(second.out);
-  assert.ok(pass, second.out);
+  h.refine(1);
+  const pass = h.pass();
   const done = h.close(pass);
   assert.equal(done.code, 0, done.out);
   assert.match(done.out, new RegExp(`${a3}: closed .*fixes ex-guard, proved by ${pass}`));
+});
+
+// rows recorded before run-record stamped the step (a3-reality-checker-28's own) are read from their
+// captures, which name the command run and are pinned by the row's sha256; a pass needs a time after the fail
+test('a same-build pass reads the step from the stamp, or from pinned captures, and needs a later time', () => {
+  const root = require('./testing/gate-fixture.js').makeProject();
+  const A3 = require('./a3.js');
+  const crypto = require('crypto');
+  const cap = (name, command, n = 2) => {
+    const rel = `artifacts/ex-b/${name}.txt`;
+    const file = path.join(root, '.delivery', 'evidence', rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `$ ${command}\nsha: 05332eb8\nrepo: r\nat: x\ncriterion: ${n} step 1\nmatch (literal): M\n`);
+    return { path: rel, sha256: crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex').slice(0, 16) };
+  };
+  const row = (id, at, extra) => ({ id, criterion: 2, sha: '05332eb8', at, ...extra });
+  const fail = row('ev-b-2', '2026-12-18T14:59:25.674Z', { capture: cap('f', 'A=$(S) && R=$(node "$X/scripts/start.js" --migrate) && B=$(S) && echo M') });
+  const pass = row('ev-b-6', '2026-12-18T15:03:09.551Z', { capture: cap('p', 'A=$(S) && R=$(node "$X/scripts/start.js" --migrate) && B=$(S) && if [ "$A" = "$B" ]; then echo M; fi') });
+  assert.deepEqual(A3.stepChange(root, fail, pass), { changed: true, from: 'capture' });
+  assert.equal(A3.sameBuildProblem(root, fail, pass, 'ex-b'), null);
+  const same = row('ev-b-7', '2026-12-18T15:10:00Z', { capture: cap('s', 'A=$(S) && R=$(node "$X/scripts/start.js" --migrate) && B=$(S) && echo M') });
+  assert.match(A3.sameBuildProblem(root, fail, same, 'ex-b'), /with the same step for criterion 2/);
+  // a capture changed since its row was written, or one for another criterion, is not read
+  fs.appendFileSync(path.join(root, '.delivery', 'evidence', pass.capture.path), 'edited\n');
+  assert.match(A3.sameBuildProblem(root, fail, pass, 'ex-b'), /does not match the sha256 its row recorded/);
+  const elsewhere = row('ev-b-8', '2026-12-18T15:11:00Z', { capture: cap('o', 'node x.js', 3) });
+  assert.match(A3.sameBuildProblem(root, fail, elsewhere, 'ex-b'), /does not name the command it ran for criterion 2/);
+  // stamped rows compare their stamps; a stamp on one side only falls back to both captures
+  assert.deepEqual(A3.stepChange(root, { ...fail, step_hash: 'aaa' }, { ...same, step_hash: 'aaa' }), { changed: false, from: 'step_hash' });
+  assert.deepEqual(A3.stepChange(root, { ...fail, step_hash: 'aaa' }, { ...same, step_hash: 'bbb' }), { changed: true, from: 'step_hash' });
+  assert.match(A3.sameBuildProblem(root, fail, { id: 'ev-b-9', criterion: 2, sha: '05332eb8', at: '2026-12-18T15:12:00Z' }, 'ex-b'), /has no step stamp and no capture/);
+  // times are dates: a pass without one, or not after the fail, proves nothing
+  const fresh = row('ev-b-10', undefined, { capture: cap('n', 'node y.js') });
+  assert.match(A3.sameBuildProblem(root, fail, fresh, 'ex-b'), /has no time after the failed row ev-b-2/);
+  assert.match(A3.sameBuildProblem(root, fail, { ...fresh, at: '2026-12-18T14:59:25.674+00:00' }, 'ex-b'), /has no time after the failed row/);
+  assert.equal(A3.sameBuildProblem(root, fail, { ...fresh, at: '2026-12-18T16:00:00+01:00' }, 'ex-b'), null, '15:00Z, after the fail, written in another zone');
 });
