@@ -2398,11 +2398,16 @@ test('run-session starts the Chief of Staff by the same rules as the host manage
   assert.equal(calls.length, 1);
 });
 
+// the host's role-session limit in the team's manifest, and a process list of n other teams' role servers
+const capServers = (m, cap) => { const f = path.join(m.alpha.root, '.delivery', 'team', 'team.json'); const t = JSON.parse(fs.readFileSync(f, 'utf8')); t.budget = { ...(t.budget || {}), role_servers_cap: cap }; fs.writeFileSync(f, JSON.stringify(t)); };
+const otherServers = (n, extra = []) => () => ['  1 /sbin/init', ...Array.from({ length: n }, (_, i) => `  ${50 + i} /usr/bin/claude remote-control --name r${i}@other --spawn same-dir --capacity 1`), ...extra].join('\n');
+
 // team-runtime-25: a stale holder (the role's only open session, idle, not live on the roster within the quiet
 // time, stall_hours, 2 h by default) no longer holds the Chief of Staff's unit back: its run-session replaces
 // it, the owner told first that unread messages are lost. A busy or live session keeps exit 3 as before.
-function staleHolderRun({ status = 'idle', seen = 'old', again, list, serverCg = '0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-term-1.scope\n' } = {}) {
+function staleHolderRun({ status = 'idle', seen = 'old', again, list, serverCg = '0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-term-1.scope\n', cap, ps } = {}) {
   const m = machine();
+  if (cap) capServers(m, cap);
   const env = { DELIVERY_HOST: 'pc', PATH: '/usr/bin', USER: 'dev', CLAUDE_CONFIG_DIR: m.config, DELIVERY_ROLE: 'chief-of-staff' };
   const old = { sessionId: 'c-old', pid: 7100, cwd: m.alpha.dir('chief-of-staff'), name: 'chief-of-staff@alpha', status };
   // its roster entry: last seen three hours before now (older than the 2 h window), or now
@@ -2418,6 +2423,7 @@ function staleHolderRun({ status = 'idle', seen = 'old', again, list, serverCg =
     cgroupOf: (pid) => (pid === 'self' ? `0::/user.slice/user-1000.slice/user@1000.service/app.slice/${cosUnit(m)}\n` : pid === 7000 ? serverCg : null),
     stop: (srv, pid) => { order.push(['stop', srv, pid]); return true; },
     warn: (l) => order.push(['warn', l]),
+    ...(ps ? { ps } : {}),
   });
   return { m, r, order, reads: k, replaced: R.ledger(m.alpha.root).filter((x) => x.type === 'role-session-replaced') };
 }
@@ -2520,6 +2526,48 @@ test('run-session and install-role start nothing at the host role-session limit,
   assert.ok(i.sd.calls.includes(`systemctl --user enable ${cosUnit(i)}`), i.sd.calls.join(' | '));
   assert.ok(!i.sd.calls.some((c) => /--now/.test(c)), i.sd.calls.join(' | '));
   assert.match(inst.out, /^Not started now: this host runs 3 role servers and the limit is 3 \(budget\.role_servers_cap in team\.json, set there\); starting chief-of-staff would make 4\. Stop one, or raise the limit\. delivery-role-chief-of-staff-\S+ is enabled and starts it once the host is under the limit/m);
+});
+
+// jpqb.2.1: a stale holder's replace stops one server and starts one, so the limit never holds it back,
+// even with the host full; the server count it leaves is the one it found
+test('stale replace at the limit', () => {
+  // run-session: the host is at its limit of 3, counting the holder's own server; the replace goes ahead
+  const t = staleHolderRun({ cap: 3, ps: otherServers(2, ['  7000 /usr/bin/claude remote-control --name chief-of-staff@alpha --spawn same-dir --capacity 1']) });
+  assert.equal(t.r.code, 0, t.r.out);
+  assert.doesNotMatch(t.r.out, /Not started/);
+  assert.deepEqual(t.order.map((x) => x[0]), ['warn', 'stop', 'exec'], 'one server stopped, one started: the count stays 3');
+  assert.deepEqual(t.order[1], ['stop', 7000, 7100]);
+  // install-role: past a stale holder at the limit, the unit is enabled and started now, with no limit line
+  const m = machine();
+  cosMarker(m);
+  capServers(m, 3);
+  const holder = [{ sessionId: 'c-old', cwd: m.alpha.dir('chief-of-staff'), name: 'chief-of-staff@alpha', status: 'idle' }];
+  require('./lib/roster.js').registerInstance(m.alpha.root, { instance: 'chief-of-staff', session_id: 'c-old', host: 'pc', role_dir: m.alpha.dir('chief-of-staff'), now: new Date(Date.parse(T0) - 3 * 3600 * 1000).toISOString() });
+  const r = m.run(['install-role', '--project', m.alpha.root], { live: holder, now: T0, ps: otherServers(3), warn: () => {} });
+  assert.equal(r.code, 0, r.out);
+  assert.ok(m.sd.calls.includes(`systemctl --user enable --now ${cosUnit(m)}`), m.sd.calls.join(' | '));
+  assert.doesNotMatch(r.out, /Not started now|limit/);
+});
+
+// jpqb.2.1: a role whose own server still runs in its directory with no open session is one of the servers
+// its start is counted against; held at the limit, the line names that server and that stopping it frees the place
+test('own server named at the limit', () => {
+  const m = machine();
+  cosMarker(m);
+  capServers(m, 3);
+  const dir = m.alpha.dir('chief-of-staff');
+  const cwdOf = (pid) => (pid === 52 ? dir : '/elsewhere');
+  const r = m.run(['install-role', '--project', m.alpha.root], { live: [], now: T0, ps: otherServers(3), cwdOf });
+  assert.equal(r.code, 0, r.out);
+  assert.ok(!m.sd.calls.some((c) => /--now/.test(c)), m.sd.calls.join(' | '));
+  assert.match(r.out, /^Not started now: this host runs 3 role servers and the limit is 3 \(budget\.role_servers_cap in team\.json, set there\); starting chief-of-staff would make 4\. One of them is chief-of-staff's own Remote Control server \(pid 52\), running in its role directory with no open session, so it counts against its own start: stop it \(kill 52\) and chief-of-staff starts in its place; or stop another, or raise the limit\./m);
+  // no server of its own among those counted: the plain line, which names none
+  const o = machine();
+  cosMarker(o);
+  capServers(o, 3);
+  const plain = o.run(['install-role', '--project', o.alpha.root], { live: [], now: T0, ps: otherServers(3), cwdOf: () => '/elsewhere' });
+  assert.match(plain.out, /would make 4\. Stop one, or raise the limit\./);
+  assert.doesNotMatch(plain.out, /own Remote Control server/);
 });
 
 // The guard: two start paths never serve one role directory. For a unit the plugin wrote and for one it
