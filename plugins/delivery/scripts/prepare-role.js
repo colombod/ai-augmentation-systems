@@ -38,23 +38,14 @@ const REACH_DENY = REACH_PREFIXES.map((p) => p.replace(/__$/, ''));
 // in a reach lane: never credentials, the clipboard or full control (sign-in is an owner-queue step);
 // a builder's local reach also never gets the owner's own Chrome or desktop
 const REACH_TOOL_DENY = ['mcp__claude-in-chrome__request_credentials', 'mcp__computer-use__read_clipboard', 'mcp__computer-use__write_clipboard', 'mcp__computer-use__request_full_control', 'mcp__computer-use__request_teach_access'];
-// No role session installs or updates this plugin for the user or for all projects. Native deny rules
-// are prefix or `*`-wildcard patterns; deny beats allow, and a pattern cannot say "no --scope flag". So:
-//  - every install/update/enable that names --scope user (or -s user, --scope=user) is denied, in either
-//    argument order, whatever the plugin;
-//  - the forms that carry no scope at all (user scope is the default) are denied only when they end
-//    right after the delivery plugin's name (exact patterns, no wildcard); the same command with any
-//    other trailing flag is NOT blocked;
-//  - `--scope local` (and `-s local`) matches none of these and stays allowed.
-const PLUGIN_VERBS = ['install', 'update', 'enable'];
-const PLUGIN_NAMES = ['delivery', 'delivery@ai-augmentation-systems'];
+// No role session installs, updates or enables a plugin itself: every `claude plugin install|i|update|enable`
+// form and every `claude plugins ...` form is denied outright, whatever the scope flag says. The one
+// sanctioned way is `node scripts/plugin-local.js install|update`, which always passes --scope local and
+// refuses any other scope. Not blocked: a role that reaches claude through another program (a script, an
+// interpreter, `env`, a shell it starts), and other `claude plugin` verbs (list, marketplace, disable ...).
 const PLUGIN_SCOPE_DENY = [];
-for (const v of PLUGIN_VERBS) {
-  for (const flag of ['--scope user', '--scope=user', '-s user']) {
-    PLUGIN_SCOPE_DENY.push(`Bash(claude plugin ${v} ${flag}*)`, `Bash(claude plugin ${v} * ${flag}*)`);
-  }
-  for (const n of PLUGIN_NAMES) PLUGIN_SCOPE_DENY.push(`Bash(claude plugin ${v} ${n})`);
-}
+for (const v of ['install', 'i', 'update', 'enable']) PLUGIN_SCOPE_DENY.push(`Bash(claude plugin ${v}:*)`);
+PLUGIN_SCOPE_DENY.push('Bash(claude plugins:*)');
 // An allow rule that names this plugin's versioned cache directory (.../plugins/cache/<m>/delivery/<v>/)
 // goes stale at the next version. -> true when the rule names another version than `current`.
 const CACHE_VERSION = /plugins\/cache\/[^/\s)]+\/delivery\/([^/\s)]+)(?=\/|[\s)*:]|$)/g;
@@ -280,7 +271,7 @@ function prepareRole({ projectRoot, instance, teamDir, pluginRoot, productRepo, 
     DELIVERY_RUNNER: role.runner || 'plain',
     DELIVERY_MODE: role.mode || brief.meta.mode || 'default',
     // the model a builder gives its implementer and reviewer subagents on a size-L bead
-    ...(brief.meta.touches_code ? { DELIVERY_LARGE_MODEL: role.large_model || 'opus' } : {}),
+    ...(brief.meta.touches_code ? { DELIVERY_LARGE_MODEL: role.large_model || 'sonnet' } : {}),
   });
   // Hooks and bd run from the role directory, where bd cannot find the project database on its own.
   // A value this script wrote earlier (remembered in the marker) follows the project when it moves;
@@ -456,7 +447,7 @@ function wantedSettings({ projectRoot, instance, pluginRoot, roleDir }) {
     env: {
       DELIVERY_ROLE: found.instance, DELIVERY_ROLE_ID: role.id, DELIVERY_HOST: role.host, DELIVERY_PROJECT_ROOT: projectRoot, DELIVERY_ROLE_DIR: roleDir,
       DELIVERY_RUNNER: role.runner || 'plain', DELIVERY_MODE: role.mode || brief.meta.mode || 'default',
-      ...(brief.meta.touches_code ? { DELIVERY_LARGE_MODEL: role.large_model || 'opus' } : {}),
+      ...(brief.meta.touches_code ? { DELIVERY_LARGE_MODEL: role.large_model || 'sonnet' } : {}),
     },
   };
 }

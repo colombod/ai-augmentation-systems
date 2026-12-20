@@ -33,12 +33,12 @@ function table(root, opts = {}) {
 
 const sizeOf = (b) => { const l = ((b && b.labels) || []).find((x) => /^size-[SML]$/.test(x)); return l ? l.slice(5) : null; };
 // the model the builder dispatches: the bead's override, else size-L on the large model (the builder
-// brief's DELIVERY_LARGE_MODEL, which prepare-role sets from large_model, opus by default), else its own
+// brief's DELIVERY_LARGE_MODEL, which prepare-role sets from large_model, sonnet by default), else its own
 function modelOf(b, team) {
   const m = b && b.metadata && b.metadata.model;
   if (m) return U.modelKind(m);
   const builder = ((team && team.roles) || []).find((r) => r.id === 'builder');
-  if (sizeOf(b) === 'L') return U.modelKind((builder && builder.large_model) || 'opus');
+  if (sizeOf(b) === 'L') return U.modelKind((builder && builder.large_model) || 'sonnet');
   return U.modelKind(builder && builder.model);
 }
 

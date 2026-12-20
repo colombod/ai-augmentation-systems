@@ -172,6 +172,9 @@
   "team-revive": [
     { "first": "node", "arg_prefix": "${CLAUDE_PLUGIN_ROOT}/scripts/team-revive.js", "sub": ["check", "start"] }
   ],
+  "plugin-local": [
+    { "first": "node", "arg_prefix": "${CLAUDE_PLUGIN_ROOT}/scripts/plugin-local.js", "sub": ["install", "update"] }
+  ],
   "onboard": [
     { "first": "node", "arg_prefix": "${CLAUDE_PLUGIN_ROOT}/scripts/start.js", "flags_any": ["--owner-record"], "flags_none": ["--launch", "--keep-alive", "--migrate", "--apply", "--install", "--launcher", "--force", "--check", "--import-beads"] }
   ],

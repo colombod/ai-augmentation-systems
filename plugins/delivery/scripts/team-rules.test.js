@@ -266,26 +266,62 @@ test('rule 0: every role brief carries "the operator is never the messenger", ah
   assert.doesNotMatch(RULES, /is one request with the exact steps/);
 });
 
-test('B: no brief, rule file or skill states a guard or hook as fact unless hooks/hooks.json registers a script for it', () => {
+test('B: no brief, rule file, agent, template, skill or doc states a guard or hook as fact unless hooks/hooks.json registers it', () => {
   const hooks = JSON.parse(read('hooks', 'hooks.json')).hooks || {};
-  const registered = JSON.stringify(hooks).toLowerCase();
-  const CLAIM = /Stop hook|enforced by a hook|lane hook|bd guard|leak guard|send guard|relay guard|claim[- ]stop hook/gi;
-  // a claim is allowed only when a registered event is named Stop, or a registered script's path names the
-  // guard ("enforced by a hook" needs the lane script)
-  const commands = JSON.stringify(hooks).toLowerCase();
-  const allowed = (m) => {
-    const w = m.toLowerCase();
-    if (w === 'stop hook') return Object.keys(hooks).includes('Stop');
-    const key = w.startsWith('enforced') ? 'lane' : w.split(/[ -]/)[0];
-    return commands.includes(key);
-  };
+  const events = new Set(Object.keys(hooks));
+  const scripts = new Set();
+  for (const groups of Object.values(hooks)) for (const g of groups) for (const h of g.hooks || []) for (const a of h.args || []) scripts.add(path.basename(String(a)));
+  // each claim names the registered thing that would make it true: an event, or a script basename
+  const CLAIMS = [
+    [/Stop hook/i, { event: 'Stop' }],
+    [/claim[- ]stop hook/i, { event: 'Stop' }],
+    [/enforced by a hook|lane hook|\blanes? (?:refuses?|runs?|blocks?)/i, { script: 'lane.js' }],
+    [/bd[- ]guard|bd guard/i, { script: 'bd-guard.js' }],
+    [/leak guard/i, { script: 'leak-guard.js' }],
+    [/send guard/i, { script: 'send-guard.js' }],
+    [/relay guard/i, { script: 'relay-guard.js' }],
+    [/\bhooks? (?:refuses?|blocks?|checks?|reminds?|runs?)\b/i, { script: 'lane.js' }],
+    [/\b(?:bd|lane|send|relay|leak|claim|ask|stop|merge|push|git|bash|write) guard\b/i, { script: 'guard.js' }],
+    [/gate refuses/i, { script: 'lane.js' }],
+  ];
+  const registered = (need) => (need.event ? events.has(need.event) : scripts.has(need.script));
+  // True statements, each tied to the mechanism that makes it true. A sentence matching `re` is allowed
+  // only while `holds()` is true.
+  const exists = (...p) => fs.existsSync(path.join(PLUGIN_ROOT, ...p));
+  const PR = require('./prepare-role.js');
+  const ALLOW = [
+    { re: /merge gate (?:\(`merge-gate\.js`\) )?refuses/i, why: 'scripts/merge-gate.js refuses when run', holds: () => exists('scripts', 'merge-gate.js') },
+    { re: /gate refuses/i, why: 'scripts/merge-gate.js refuses when run', holds: () => exists('scripts', 'merge-gate.js') },
+    { re: /hook[^.]*record-invocation|record-invocation[^.]*hook/i, why: 'hooks.json registers record-invocation.js', holds: () => scripts.has('record-invocation.js') },
+    { re: /\bhooks? (?:runs?|checks?)\b[^.]*record/i, why: 'hooks.json registers record-invocation.js', holds: () => scripts.has('record-invocation.js') },
+  ];
   const sources = renderAll().map((r) => [`brief ${r.instance}`, r.text]);
   sources.push(['templates/team-rules.md', RULES]);
-  for (const d of fs.readdirSync(path.join(PLUGIN_ROOT, 'skills'))) {
-    const f = path.join(PLUGIN_ROOT, 'skills', d, 'SKILL.md');
-    if (fs.existsSync(f)) sources.push([`skills/${d}/SKILL.md`, fs.readFileSync(f, 'utf8')]);
-  }
+  const addDir = (dir, filter) => { for (const f of fs.readdirSync(path.join(PLUGIN_ROOT, dir)).filter(filter)) sources.push([`${dir}/${f}`, read(dir, f)]); };
+  addDir('roles', (f) => f.endsWith('.md'));
+  addDir('agents', (f) => f.endsWith('.md'));
+  addDir('templates', (f) => f.endsWith('.md'));
+  for (const d of fs.readdirSync(path.join(PLUGIN_ROOT, 'skills'))) if (exists('skills', d, 'SKILL.md')) sources.push([`skills/${d}/SKILL.md`, read('skills', d, 'SKILL.md')]);
+  sources.push(['docs/quickstart.md', read('docs', 'quickstart.md')], ['README.md', read('README.md')]);
+  assert.ok(PR.PLUGIN_SCOPE_DENY.length && PR.MERGE_DENY.length && PR.REACH_DENY.length, 'the deny-rule constants that make the allowed statements true exist');
   const found = [];
-  for (const [name, text] of sources) for (const m of text.match(CLAIM) || []) if (!allowed(m)) found.push(`${name}: ${m}`);
+  for (const [name, text] of sources) {
+    for (const sentence of text.split(/(?<=[.;:!?])\s+|\n/)) {
+      for (const [re, need] of CLAIMS) {
+        if (!re.test(sentence) || registered(need)) continue;
+        if (ALLOW.some((a) => a.re.test(sentence) && a.holds())) continue;
+        found.push(`${name}: ${sentence.trim().slice(0, 140)}`);
+        break;
+      }
+    }
+  }
   assert.deepEqual([...new Set(found)], []);
+});
+
+test('B: the registered set is derived exactly: only record-invocation.js and no Stop event', () => {
+  const hooks = JSON.parse(read('hooks', 'hooks.json')).hooks;
+  assert.ok(!Object.keys(hooks).includes('Stop'));
+  const names = new Set();
+  for (const groups of Object.values(hooks)) for (const g of groups) for (const h of g.hooks) for (const a of h.args || []) names.add(path.basename(a));
+  assert.deepEqual([...names], ['record-invocation.js']);
 });

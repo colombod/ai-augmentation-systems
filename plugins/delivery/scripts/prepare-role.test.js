@@ -296,17 +296,17 @@ test('hardening a/b: native deny rules per role, idempotent, keeping the user\'s
   assert.deepEqual(deny('chief-of-staff'), again);
 });
 
-test('A5: a builder gets DELIVERY_LARGE_MODEL from its manifest large_model (default opus); a manager does not', () => {
+test('A5: a builder gets DELIVERY_LARGE_MODEL from its manifest large_model (default sonnet); a manager does not', () => {
   const projectRoot = scratchProjectRepo();
   const teamDir = fs.mkdtempSync(path.join(os.tmpdir(), 'team-'));
   const envOf = (instance) => JSON.parse(fs.readFileSync(path.join(prepareRole({ projectRoot, instance, teamDir, pluginRoot: PLUGIN_ROOT, user: 't' }).roleDir, '.claude', 'settings.local.json'), 'utf8')).env;
-  assert.equal(envOf('builder-1').DELIVERY_LARGE_MODEL, 'opus');
+  assert.equal(envOf('builder-1').DELIVERY_LARGE_MODEL, 'sonnet');
   assert.equal(envOf('chief-of-staff').DELIVERY_LARGE_MODEL, undefined);
   const file = path.join(projectRoot, '.delivery', 'team', 'team.json');
   const team = JSON.parse(fs.readFileSync(file, 'utf8'));
-  team.roles.find((r) => r.id === 'builder').large_model = 'sonnet';
+  team.roles.find((r) => r.id === 'builder').large_model = 'opus';
   fs.writeFileSync(file, JSON.stringify(team));
-  assert.equal(envOf('builder-1').DELIVERY_LARGE_MODEL, 'sonnet');
+  assert.equal(envOf('builder-1').DELIVERY_LARGE_MODEL, 'opus');
 });
 
 test('ruling 4: prepare-role --instance delivery-manager prepares the delivery-lead instance', () => {
@@ -798,34 +798,21 @@ test('04ho: the Chief of Staff prepares on the owner\'s record to onboard this p
   assert.ok(fs.existsSync(path.join(roleDir, '.claude', 'settings.local.json')));
 });
 
-test('E: every role denies user-scope and bare plugin install/update/enable; --scope local is matched by none of the rules', () => {
+test('E: every role denies every claude plugin install|i|update|enable and claude plugins form; plugin-local.js is not matched', () => {
   const projectRoot = scratchProjectRepo();
   const teamDir = fs.mkdtempSync(path.join(os.tmpdir(), 'team-'));
   const PD = require('./prepare-role.js').PLUGIN_SCOPE_DENY;
+  assert.deepEqual(PD, ['Bash(claude plugin install:*)', 'Bash(claude plugin i:*)', 'Bash(claude plugin update:*)', 'Bash(claude plugin enable:*)', 'Bash(claude plugins:*)']);
   for (const instance of ['chief-of-staff', 'product-manager', 'delivery-lead', 'builder-1', 'staffing']) {
     const { roleDir } = prepareRole({ projectRoot, instance, teamDir, pluginRoot: PLUGIN_ROOT, user: 'tester' });
     const s = JSON.parse(fs.readFileSync(path.join(roleDir, '.claude', 'settings.local.json'), 'utf8'));
     for (const r of PD) assert.ok(s.permissions.deny.includes(r), `${instance}: ${r}`);
   }
-  // Claude Code matching: `Bash(x)` is exact, `*` matches any run of characters (spaces included)
-  const matches = (rule, cmd) => {
-    const body = /^Bash\((.*)\)$/.exec(rule)[1];
-    return new RegExp(`^${body.split('*').map((x) => x.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`).test(cmd);
-  };
-  const blocked = (cmd) => PD.some((r) => matches(r, cmd));
-  for (const v of ['install', 'update', 'enable']) {
-    for (const cmd of [
-      `claude plugin ${v} delivery@ai-augmentation-systems --scope user`, `claude plugin ${v} delivery@ai-augmentation-systems -s user`,
-      `claude plugin ${v} --scope user delivery@ai-augmentation-systems`, `claude plugin ${v} delivery@ai-augmentation-systems --scope=user`,
-      `claude plugin ${v} delivery@ai-augmentation-systems`, `claude plugin ${v} delivery`,
-    ]) assert.ok(blocked(cmd), `blocked: ${cmd}`);
-    for (const cmd of [
-      `claude plugin ${v} delivery@ai-augmentation-systems --scope local`, `claude plugin ${v} delivery@ai-augmentation-systems -s local`,
-      `claude plugin ${v} --scope local delivery@ai-augmentation-systems`,
-    ]) assert.ok(!blocked(cmd), `allowed: ${cmd}`);
-  }
-  // known gap, stated: a bare form with another trailing flag is not matched by any pattern
-  assert.ok(!blocked('claude plugin install delivery@ai-augmentation-systems --yes'));
+  // `Bash(x:*)` matches a command that starts with x
+  const blocked = (cmd) => PD.some((r) => cmd === r.slice(5, -3) || cmd.startsWith(`${r.slice(5, -3)} `));
+  for (const cmd of ['claude plugin install delivery@ai-augmentation-systems', 'claude plugin install delivery@x --scope local', 'claude plugin i delivery', 'claude plugin update delivery --scope user', 'claude plugin enable delivery -s user', 'claude plugins install x']) assert.ok(blocked(cmd), cmd);
+  assert.ok(!blocked('node /p/scripts/plugin-local.js install'));
+  assert.ok(!blocked('claude plugin list'));
 });
 
 test('E: prepare-role drops allow rules that name another version of the delivery plugin cache, keeps the current one and the user\'s own', () => {
