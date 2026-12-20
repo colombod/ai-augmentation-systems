@@ -99,6 +99,7 @@ const PROCESS_FILES = {
   'scripts/verify-property.js': 'elan, to build and audit a property\'s Lean proof where Lean is installed',
   'scripts/verify-run.js':'git and the story\'s check script',
   'scripts/lib/owner-stop.js': 'systemctl --user stop of a role unit the plugin wrote, on the owner\'s stop order; it starts nothing',
+  'scripts/plugin-local.js': 'claude plugin install|update|enable, always --scope local, in a role folder of this team',
   'scripts/watch.js': 'gh and the command it waits on',
   'scripts/watchdog.js': 'claude agents (a read), and the wake through startRole',
 };
@@ -106,6 +107,7 @@ const SESSION_FILES = {
   'hooks/scripts/lane.js': 'names claude and remote-control to judge a command; it runs only git',
   'scripts/host-manager.js': 'reads the sessions (claude agents) through the watchdog; runs systemctl',
   'scripts/lib/self-update.js': 'runs `claude plugin` to update the install; no session',
+  'scripts/plugin-local.js': 'runs `claude plugin` at local scope in a role folder; no session',
   'scripts/lib/front-door.js': 'names claude remote-control in the front door unit\'s ExecStart; it runs only git',
   'scripts/start.js': '--launch starts each role through startRole',
   'scripts/team-revive.js': 'starts Remote Control sessions through roleCommand',
