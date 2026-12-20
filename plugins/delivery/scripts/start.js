@@ -621,7 +621,7 @@ function scaffold(opts) {
   const {
     project, host: hostFlag, preset = 'minimal', models = 'balanced', productRepo, prefix: prefixFlag, runner = 'plain', permissionMode: modeFlag,
     teamDir: teamDirFlag, user, dryRun = false, env = process.env, pluginRoot = PLUGIN_ROOT, realityChecker = false, launch = false, keepAlive = false, importBeads: importFile,
-    onboard = null, roleEnv = process.env, installPlugin = null,
+    onboard = null, roleEnv = process.env, installPlugin = null, servedBy = null,
   } = opts;
   if (!project) throw new UsageError('--project <root> is required');
   if (!PRESETS[preset]) throw new UsageError(`--preset must be one of ${Object.keys(PRESETS).join(', ')}`);
@@ -684,6 +684,12 @@ function scaffold(opts) {
     const unscriptable = unscriptableSurfaces(projectRoot);
     const roleIds = presetRoles(preset, { realityChecker, unscriptable });
     ({ team, hosts } = buildManifest({ project, prefix, host, preset, runner, models, roleIds }));
+    // onboarded by a Chief of Staff: its own Chief of Staff role is retired and names the project whose Chief
+    // of Staff answers for it (chief-of-staff-16), so nothing reports it missing and none is ever started
+    if (servedBy) {
+      team.roles = team.roles.map((r) => (r.id === 'chief-of-staff' ? { ...r, retired: true, served_by: servedBy } : r));
+      say(`  manifest: the Chief of Staff role is retired and served by ${servedBy} (the Chief of Staff that onboarded it answers for it)`);
+    }
     say(`  manifest: ${w}write ${TEAM_REL} and ${HOSTS_REL}: preset ${preset}, models ${models}, host "${host}", prefix "${prefix}", roles ${roleIds.join(', ')}`);
     if (unscriptable.length && !PRESETS[preset].includes('reality-checker')) say(`  manifest: the Reality Checker is added: ${unscriptable.join(', ')} ${unscriptable.length > 1 ? 'are' : 'is'} not scriptable or a command line, so its checks run on the real surface`);
     if (!dryRun) {
@@ -965,6 +971,11 @@ function onboardOnRecord(flags, { env = process.env, cwd = process.cwd(), verify
   if (roleId !== 'chief-of-staff') return refuse(`onboarding a product on the owner's record is the Chief of Staff's (this session: ${roleId || role}); message the Chief of Staff`);
   for (const k of ['launch', 'keep-alive']) if (flags[k]) return refuse(`--${k} starts sessions; onboarding on a record starts none (the Chief of Staff starts them afterwards)`);
   if (!flags.project) return refuse('--project <dir> names the product\'s project repo to set up');
+  // the project whose Chief of Staff runs this session: its role marker, else the session's own variable
+  let home = null;
+  try { const who = require('./lib/gate-context.js').whoAmI({ cwd, env }); home = who.roleId ? who.root : null; } catch (err) { home = null; }
+  home = home || env.DELIVERY_PROJECT_ROOT || null;
+  if (!home || !path.isAbsolute(home)) return refuse('this session\'s own project root cannot be read (no role marker and no DELIVERY_PROJECT_ROOT), so the product could not name the Chief of Staff that answers for it');
   const rec = require('./lib/owner-words.js').onboardRecordFor(id, flags['record-project'], { project: flags.project, productRepo: flags['product-repo'], verifyRecord, home: env.HOME || os.homedir() });
   if (!rec.ok) return refuse(`the owner record is not taken: ${rec.why}`);
   for (const k of ['preset', 'models']) if (rec[k] && flags[k] && flags[k] !== rec[k]) return refuse(`the owner record ${rec.id} says the ${rec[k]} ${k}, and --${k} ${flags[k]} was given`);
@@ -975,7 +986,7 @@ function onboardOnRecord(flags, { env = process.env, cwd = process.cwd(), verify
   const res = scaffold({
     project: flags.project, host: flags.host, preset: rec.preset || flags.preset, models: rec.models || flags.models, productRepo: flags['product-repo'], prefix: flags.prefix,
     runner: flags.runner, permissionMode: flags['permission-mode'], teamDir: flags['team-dir'], user: flags.user, dryRun: !!flags['dry-run'], env: clean, realityChecker: !!flags['reality-checker'],
-    onboard: { ...rec, verifyRecord }, roleEnv, installPlugin: (dir) => installForFolder(dir, { env: clean, exec }),
+    onboard: { ...rec, verifyRecord }, roleEnv, installPlugin: (dir) => installForFolder(dir, { env: clean, exec }), servedBy: path.resolve(home),
   });
   return { code: res.code, out: [`delivery start: on the owner's record ${rec.id} (${rec.store}): the owner said "${rec.quote}"${said.length ? `; the record sets ${said.join(', ')}` : ''}; no terminal, no typed answer`, ...res.out] };
 }

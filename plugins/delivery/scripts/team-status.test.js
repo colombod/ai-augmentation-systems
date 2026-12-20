@@ -414,3 +414,43 @@ test('front door shows in places', () => {
   assert.match(text, /^pc: 2 of 5 places used, 3 free for sessions started from the Claude app$/m);
   assert.match(text, /^Role sessions on pc: 1 running; the limit is 8 /m);
 });
+
+// chief-of-staff-16: a product onboarded by a Chief of Staff has its own Chief of Staff role retired with
+// served_by naming the project whose Chief of Staff answers for it. Status names that project, never
+// reports the role missing, and warns when nothing there answers.
+test('chief-of-staff-16: a retired Chief of Staff with served_by reads "served by <project>"; a home with none warns', () => {
+  const home = scratchProject();
+  const homeTeamFile = path.join(home, '.delivery', 'team', 'team.json');
+  const homeTeam = JSON.parse(fs.readFileSync(homeTeamFile, 'utf8'));
+  homeTeam.project = 'home-intelligence';
+  fs.writeFileSync(homeTeamFile, JSON.stringify(homeTeam));
+  const product = (servedBy) => {
+    const root = scratchProject();
+    const file = path.join(root, '.delivery', 'team', 'team.json');
+    const team = JSON.parse(fs.readFileSync(file, 'utf8'));
+    team.roles = team.roles.map((r) => (r.id === 'chief-of-staff' ? { ...r, retired: true, ...(servedBy ? { served_by: servedBy } : {}) } : r));
+    fs.writeFileSync(file, JSON.stringify(team));
+    return root;
+  };
+  const cosRow = (s) => s.rows.find((r) => r.instance === 'chief-of-staff');
+  // served by a home whose Chief of Staff runs: named, nothing missing on its account, no warning
+  const ok = teamStatus(product(home), { now: NOW, staleHours: 2, bdCheck: () => true });
+  assert.equal(cosRow(ok).state, 'served by home-intelligence');
+  assert.ok(!ok.drift.missing.includes('chief-of-staff'));
+  assert.ok(!ok.warnings.some((w) => /served by/.test(w)), ok.warnings.join('\n'));
+  assert.ok(renderStatus(ok).includes('| chief-of-staff | chief-of-staff | pc | opus |  | served by home-intelligence |'), renderStatus(ok));
+  // served by a folder with no manifest: a warning that names it
+  const gone = path.join(os.tmpdir(), `no-such-home-${process.pid}`);
+  const g = teamStatus(product(gone), { now: NOW, staleHours: 2, bdCheck: () => true });
+  assert.ok(!g.drift.missing.includes('chief-of-staff'));
+  assert.ok(g.warnings.some((w) => w.startsWith(`chief-of-staff is served by ${gone}, which has no readable team manifest`) && /no Chief of Staff answers for this product/.test(w)), g.warnings.join('\n'));
+  assert.match(renderStatus(g), /Warning: chief-of-staff is served by \S+, which has no readable team manifest/);
+  // served by a home whose own Chief of Staff is retired: a warning that names it
+  const retiredHome = product(null);
+  const r = teamStatus(product(retiredHome), { now: NOW, staleHours: 2, bdCheck: () => true });
+  assert.ok(r.warnings.some((w) => /served by \S+ \(\S+\), whose Chief of Staff is retired or absent: no Chief of Staff answers for this product/.test(w)), r.warnings.join('\n'));
+  // retired with no served_by: as before
+  const plain = teamStatus(product(null), { now: NOW, staleHours: 2, bdCheck: () => true });
+  assert.equal(cosRow(plain).state, 'retired');
+  assert.ok(!plain.warnings.some((w) => /served by/.test(w)));
+});

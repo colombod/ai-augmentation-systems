@@ -1282,7 +1282,7 @@ test('start.js --migrate --apply --owner-record with a record that does not veri
 // In process, so the record store can be a fake that answers only for the store it was made for, as the real
 // one does. The environment is the Chief of Staff's: its role variables, its own beads database and project.
 const S = require('./start.js');
-function onboardCase({ quote = 'please onboard garden for me', statement = null, by = 'chief-of-staff', source = 'human', ok = true, role = 'chief-of-staff', marker = false } = {}) {
+function onboardCase({ quote = 'please onboard garden for me', statement = null, by = 'chief-of-staff', source = 'human', ok = true, role = 'chief-of-staff', marker = false, home = 'home' } = {}) {
   const base = mk('onboard-');
   const project = path.join(base, 'garden');
   const store = path.join(base, 'home-store');
@@ -1299,7 +1299,7 @@ function onboardCase({ quote = 'please onboard garden for me', statement = null,
     PATH: `${binDir}${path.delimiter}/bin`, HOME: base, CLAUDE_CONFIG_DIR: config, BD_FAKE_STORE: path.join(base, 'bd-store.json'),
     GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0',
     GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test',
-    ...(role ? { DELIVERY_ROLE: role, DELIVERY_ROLE_ID: role, BEADS_DIR: cosBeads, DELIVERY_PROJECT_ROOT: path.join(base, 'home'), DELIVERY_HOST: 'laptop' } : {}),
+    ...(role ? { DELIVERY_ROLE: role, DELIVERY_ROLE_ID: role, BEADS_DIR: cosBeads, ...(home ? { DELIVERY_PROJECT_ROOT: path.join(base, home) } : {}), DELIVERY_HOST: 'laptop' } : {}),
   };
   const id = 'dec-chief-of-staff-000200';
   const calls = [];
@@ -1343,9 +1343,14 @@ test('onboard: from the Chief of Staff\'s session, a verified record naming the 
     assert.equal(readJson(path.join(dir, '.claude', 'settings.local.json')).env.BEADS_DIR, path.join(c.project, '.beads'));
     assert.ok(r.out.includes(`cd ${dir} && claude --permission-mode auto --name ${i}@garden`), r.out);
   }
-  // one Chief of Staff for all the owner's products: none is prepared for this one
+  // one Chief of Staff for all the owner's products: none is prepared for this one, and its manifest names the
+  // project whose Chief of Staff answers for it (chief-of-staff-16)
   assert.equal(fs.existsSync(path.join(teamDir, 'chief-of-staff')), false);
-  assert.match(r.out, /chief-of-staff: not prepared: the Chief of Staff that onboarded the product answers for it/);
+  const cos = team.roles.find((x) => x.id === 'chief-of-staff');
+  assert.equal(cos.retired, true);
+  assert.equal(cos.served_by, path.join(c.base, 'home'), 'the onboarding session\'s own project root');
+  assert.match(r.out, /manifest: the Chief of Staff role is retired and served by \S+home \(the Chief of Staff that onboarded it answers for it\)/);
+  assert.doesNotMatch(r.out, /cd \S+chief-of-staff && claude/, 'no start command for a Chief of Staff');
   // the plugin for each role folder only, never for every project
   assert.deepEqual(c.installs.map((x) => [x.cmd, x.args.join(' '), x.cwd]), ['product-manager', 'delivery-lead', 'builder'].map((i) => ['claude', 'plugin install delivery@ai-augmentation-systems --scope local', path.join(teamDir, i)]));
   assert.match(r.out, /plugin: delivery@ai-augmentation-systems installed for this folder only \(local scope\)/);
@@ -1401,6 +1406,7 @@ test('onboard: each refusal writes nothing and names its reason', () => {
     [{ role: null }, [], /--owner-record is the Chief of Staff's, run in its session; in your own session run start\.js without it/],
     [{}, ['--launch'], /--launch starts sessions; onboarding on a record starts none/],
     [{}, ['--keep-alive'], /--keep-alive starts sessions/],
+    [{ home: null }, [], /this session's own project root cannot be read/],
   ];
   for (const [o, extra, want] of cases) {
     const c = onboardCase(o);
@@ -1434,5 +1440,8 @@ test('onboard: a plugin install that fails stops the run and says so; the plain 
   const r = start(['--project', project, '--host', 'laptop']);
   assert.equal(r.status, 0, r.out);
   assert.ok(fs.existsSync(path.join(base, 'acme-team', 'chief-of-staff', '.delivery-role.json')));
+  // its own Chief of Staff, active, served by no other project
+  const own = manifestOf(project).team.roles.find((x) => x.id === 'chief-of-staff');
+  assert.ok(!own.retired && own.served_by === undefined, JSON.stringify(own));
   assert.doesNotMatch(r.out, /plugin: |owner's record/);
 });

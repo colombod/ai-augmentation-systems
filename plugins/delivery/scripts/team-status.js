@@ -126,6 +126,19 @@ function andonStatus(projectRoot, team, { bd, gh, ciGh, now, reachable } = {}) {
   return { ...s, flow, plain: AN.plainLines(s) };
 }
 
+// The product a retired role's served_by names: { name } (its project name), with a warning when it has no
+// readable manifest or no Chief of Staff that runs. Read only.
+function servedBy(root, instance) {
+  let team;
+  try { ({ team } = loadManifest(root)); } catch (err) {
+    return { name: root, warning: `${instance} is served by ${root}, which has no readable team manifest (${String((err && err.message) || err).split('\n')[0]}): no Chief of Staff answers for this product` };
+  }
+  const name = (team && team.project) || root;
+  const cos = expandInstances(team).filter((i) => i.role.id === 'chief-of-staff' && !i.role.retired);
+  if (!cos.length) return { name, warning: `${instance} is served by ${name} (${root}), whose Chief of Staff is retired or absent: no Chief of Staff answers for this product` };
+  return { name };
+}
+
 function teamStatus(projectRoot, { now, staleHours, bdCheck, host, operatorDeps, storyBeads, checkBeads, idleBd, budget, budgetOpts, bd, gh, ciGh, places } = {}) {
   const { team, hosts } = loadManifest(projectRoot);
   const roster = readRoster(projectRoot);
@@ -135,13 +148,18 @@ function teamStatus(projectRoot, { now, staleHours, bdCheck, host, operatorDeps,
   const rows = [];
   const expected = expandInstances(team);
   const expectedIds = new Set(expected.map((i) => i.instance));
+  const served = [];
 
   for (const { instance, role } of expected) {
     const entry = roster.instances[instance];
     // a retired role stays listed so its operator records keep verifying on every host; it is not
     // expected to run, so it is never missing, stale or drift
     if (role.retired) {
-      rows.push({ instance, role: role.id, host: role.host, model: role.model, session_id: entry ? entry.session_id : '', last_seen: entry ? entry.last_seen : '', state: 'retired' });
+      // retired because another product's Chief of Staff answers for this one (served_by): named, and a
+      // warning when no working Chief of Staff is there to answer
+      const by = role.served_by ? servedBy(role.served_by, instance) : null;
+      if (by && by.warning) served.push(by.warning);
+      rows.push({ instance, role: role.id, host: role.host, model: role.model, session_id: entry ? entry.session_id : '', last_seen: entry ? entry.last_seen : '', state: by ? `served by ${by.name}` : 'retired' });
       continue;
     }
     if (!entry) {
@@ -195,7 +213,7 @@ function teamStatus(projectRoot, { now, staleHours, bdCheck, host, operatorDeps,
   // places: a list (tests) or a function of the team; read here, it changes nothing
   let hostPlaces = null;
   try { hostPlaces = Array.isArray(places) ? places : (typeof places === 'function' ? places : (t) => require('./lib/host-capacity.js').teamPlaces(t, { host }))(team); } catch (err) { hostPlaces = [{ host: host || 'this host', unreadable: String((err && err.message) || err).split('\n')[0] }]; }
-  return { rows, drift, recovered_from: roster.recovered_from, bd_reachable, operator, gates, idle, stalls, reviews, andon, places: hostPlaces, warnings: [...manifestWarnings(team), ...placement, ...unverifiable] };
+  return { rows, drift, recovered_from: roster.recovered_from, bd_reachable, operator, gates, idle, stalls, reviews, andon, places: hostPlaces, warnings: [...manifestWarnings(team), ...served, ...placement, ...unverifiable] };
 }
 
 // The model a role directory's marker names now, or undefined when there is none to read. Every hook

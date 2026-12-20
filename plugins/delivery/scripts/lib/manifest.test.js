@@ -238,3 +238,16 @@ test('role_servers_cap must be a whole number of at least 1', () => {
   const { budget, ...noBudget } = team;
   assert.deepEqual(validateManifest({ ...noBudget, budget: { builders_cap: 9 } }, hosts).filter((x) => /role_servers_cap/.test(x)), [], 'unset is not a problem');
 });
+
+// chief-of-staff-16: served_by names the project whose Chief of Staff answers for this one, by its root
+test('served_by on a role is the absolute path of a project; any other shape is refused with the reason', () => {
+  const team = JSON.parse(fs.readFileSync(path.join(MANIFEST_FIXTURE, 'team.json'), 'utf8'));
+  const hosts = JSON.parse(fs.readFileSync(path.join(MANIFEST_FIXTURE, 'hosts.json'), 'utf8'));
+  const withServed = (v) => ({ ...team, roles: team.roles.map((r) => (r.id === 'chief-of-staff' ? { ...r, retired: true, served_by: v } : r)) });
+  assert.deepEqual(validateManifest(withServed('/srv/planning/home-planning'), hosts), []);
+  for (const bad of ['home-planning', '~/workspaces/home', '', 42, null, ['/a'], { root: '/a' }]) {
+    assert.ok(validateManifest(withServed(bad), hosts).some((p) => p === 'team.json: role "chief-of-staff" has invalid "served_by": the absolute path of the project whose Chief of Staff answers for this one'), JSON.stringify(bad));
+  }
+  // a manifest without it is unchanged
+  assert.deepEqual(validateManifest(team, hosts), []);
+});
