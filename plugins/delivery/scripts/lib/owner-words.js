@@ -15,7 +15,7 @@ const os = require('os');
 const path = require('path');
 
 // -> { ok: false, why } | { ok: true, id, store, quote, statement, host }
-function ownerWords(id, store, { verifyRecord } = {}) {
+function ownerWords(id, store, { verifyRecord, negation = true } = {}) {
   if (!store) return { ok: false, why: `${id}: name the project whose operator records hold it (--record-project <root>); a record id is only unique within one store` };
   const root = path.resolve(store);
   if (!fs.existsSync(path.join(root, '.delivery'))) return { ok: false, why: `${id}: ${root} holds no .delivery directory, so it is no record store` };
@@ -23,8 +23,8 @@ function ownerWords(id, store, { verifyRecord } = {}) {
   if (!v.ok) return { ok: false, why: v.why };
   const norm = (s) => String(s || '').normalize('NFKC').replace(/[‘’ʼ]/g, "'");
   const quote = norm(v.quote);
-  let negated = true;
-  try { negated = require('./operator-records.js').hasNegation(quote.toLowerCase(), { before: false }); } catch (err) { negated = true; }
+  let negated = negation;
+  if (negation) try { negated = require('./operator-records.js').hasNegation(quote.toLowerCase(), { before: false }); } catch (err) { negated = true; }
   if (negated) return { ok: false, why: `the owner's quote in ${id} carries a negation ("${quote}")` };
   return { ok: true, id: String(id), store: root, quote, statement: norm(v.head && v.head.statement), host: (v.head && v.head.by && v.head.by.host) || null };
 }
@@ -37,6 +37,26 @@ const PICK = {
   preset: /\b(minimal|full)\s+preset\b|\bpreset\s+(minimal|full)\b/i,
   models: /\b(quality|balanced|economy)\s+models?\b|\bmodels?\s+(quality|balanced|economy)\b/i,
 };
+// An owner's order to stop or pause the work, read from the verified quote alone. Unlike onboarding it needs no
+// product named (the store holding the record is the product asked, or every product when the words say so);
+// the verbs themselves are in the negation lexicon, so they are taken out before the rest is checked: "do not
+// stop", "never stop", "don't pause" carry a negation and order nothing, and a question or a condition is no order.
+const STOP_VERB = /\b(?:stop(?!\s+waiting)|pause|halt|freeze|suspend|shut\s*(?:it\s*)?down)\b/gi;
+const STOP_NOT_ORDER = /\?|\b(?:if|unless|whenever|should|shall|would|could)\b/i;
+const STOP_ALL = /\b(?:everything|everywhere|all|every\s+(?:product|project|team))\b/i;
+// -> { ok: false, why } | { ok: true, ...ownerWords, value: 'stopped' | 'paused', all: whether the words say everything }
+function stopRecordFor(id, store, { verifyRecord } = {}) {
+  const w = ownerWords(id, store, { verifyRecord, negation: false });
+  if (!w.ok) return w;
+  const q = w.quote;
+  if (!new RegExp(STOP_VERB.source, 'i').test(q)) return { ok: false, why: `the owner's quote in ${id} ("${q}") does not ask to stop or pause` };
+  if (STOP_NOT_ORDER.test(q)) return { ok: false, why: `the owner's quote in ${id} ("${q}") is a question or a condition, not an order to stop` };
+  let negated = true;
+  try { negated = require('./operator-records.js').hasNegation(q.replace(STOP_VERB, ' ').toLowerCase(), { before: false }); } catch (err) { negated = true; }
+  if (negated) return { ok: false, why: `the owner's quote in ${id} carries a negation ("${q}")` };
+  return { ...w, value: /\b(?:stop|halt|shut\s*(?:it\s*)?down)\b/i.test(q) ? 'stopped' : 'paused', all: STOP_ALL.test(q) };
+}
+
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const wordIn = (text, w) => new RegExp(`(^|[^A-Za-z0-9_])${esc(w)}($|[^A-Za-z0-9_])`, 'i').test(text);
 const expand = (p, home) => (p.startsWith('~/') ? path.join(home, p.slice(2)) : p);
@@ -70,4 +90,4 @@ function onboardRecordFor(id, store, { project, productRepo, verifyRecord, home 
   return { ...w, ok: true, step: 'onboard', project: projectRoot, names, preset: pick('preset'), models: pick('models') };
 }
 
-module.exports = { ownerWords, onboardRecordFor };
+module.exports = { ownerWords, onboardRecordFor, stopRecordFor };

@@ -283,6 +283,10 @@ function launchTeam({ projectRoot, prepared, host, permissionMode, prefix, env, 
   const here = prepared.filter((p) => p.host === host);
   const elsewhere = prepared.filter((p) => p.host !== host).map((p) => `${p.instance} (${p.host})`);
   say(`  launch (on host "${host}"):`);
+  // the owner's pause holds here too: no role session starts while it does (goal.js stop)
+  let pausedBy = null;
+  try { const p = require('./lib/goal.js').activePause(projectRoot, { warn: false }); if (p.paused) pausedBy = p.by || 'the owner'; } catch (err) { pausedBy = null; }
+  if (pausedBy) { say(`    not started: the owner has paused the work (${pausedBy}); resume it with the owner's Yes (goal.js ask pause off) first`); return { code: 1 }; }
   if (!here.length) { say(`    nothing to start: no role of this team runs on host "${host}" (pass --host with this machine's name in hosts.json)`); return { code: 1 }; }
   const roster = require('./lib/roster.js').readRoster(projectRoot).instances || {};
   const at = new Date().toISOString().replace(/[:.]/g, '-');

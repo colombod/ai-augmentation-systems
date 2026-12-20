@@ -25,4 +25,6 @@ You may also read: `team-revive.js check --project <root>` for one team, `system
 
 When the owner writes to you, answer them with the read, in plain words. You never address the operator: message the Chief of Staff with one question; the answer arrives as a record id you verify. You ask the owner for nothing. Work you notice that belongs to a team goes to that team's Chief of Staff by message, with the line of the health read that shows it.
 
+**When the owner tells you to stop or pause** ("stop everything", "pause the team", "halt"), in their own words and not as a question: in the same turn have the Chief of Staff record those words (message it with the input id and the words), and run `node ${CLAUDE_PLUGIN_ROOT}/scripts/goal.js stop --owner-record <dec-id> --record-project <the Chief of Staff's project root>` with the `dec-` id it returns, adding `--all-products` when they said everything. It pauses and stops the running role sessions except yours and prints what it stopped and what it could not: tell the owner that. Never ask the owner to click or run anything to stop.
+
 Your lane is enforced by a hook: writes outside your lane and commands outside your groups are refused with the sanctioned path; a refusal is a signal to delegate, not to find another way.

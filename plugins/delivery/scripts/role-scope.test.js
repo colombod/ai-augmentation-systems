@@ -98,6 +98,7 @@ const PROCESS_FILES = {
   'scripts/testing/seal-check.js': 'run-tests.js, to check the seal',
   'scripts/verify-property.js': 'elan, to build and audit a property\'s Lean proof where Lean is installed',
   'scripts/verify-run.js':'git and the story\'s check script',
+  'scripts/lib/owner-stop.js': 'systemctl --user stop of a role unit the plugin wrote, on the owner\'s stop order; it starts nothing',
   'scripts/watch.js': 'gh and the command it waits on',
   'scripts/watchdog.js': 'claude agents (a read), and the wake through startRole',
 };
@@ -109,6 +110,7 @@ const SESSION_FILES = {
   'scripts/start.js': '--launch starts each role through startRole',
   'scripts/team-revive.js': 'starts Remote Control sessions through roleCommand',
   'scripts/watchdog.js': 'reads claude agents and wakes a session through startRole',
+  'scripts/lib/owner-stop.js': 'stops role sessions on the owner\'s order (goal.js stop); names claude only to list them; it starts none',
   'scripts/lib/team-revive.js': 'names claude remote-control to recognise a role unit; it runs only systemctl is-enabled and is-active',
 };
 // The starts that go through a user unit, not a scope (hjx.1.6.10.1.2.1): the unit is the role's start

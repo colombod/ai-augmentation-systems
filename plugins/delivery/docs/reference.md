@@ -1182,6 +1182,16 @@ The owner runs the enterprise; the Chief of Staff runs the team for the owner (R
   Other roles, and sessions without a role, are refused. Every read checks the record again: a revoked
   record, or a value written by hand, falls back to unset (or the default) with a `goal-unverified`
   warning. `goal.js show` prints each field with its record, and whether work is paused.
+- **The owner's stop order.** Stopping is the safe direction, so it needs no click:
+  `goal.js stop --owner-record <dec-id> [--record-project <root>] [--all-products] [--include-self]`
+  (Chief of Staff or host manager) reads the owner's recorded words (a human input that verifies, in
+  `lib/owner-words.js stopRecordFor`: "stop everything", "stop", "pause the team", "halt"; a negation, a question or a
+  condition, "do not stop", is refused and nothing is written). It sets `pause` to stopped or paused under that
+  record, then stops the product's running role sessions and wakes (a Remote Control session by its server, a session a
+  unit the plugin wrote by that unit; a unit the plugin did not write is named, never changed), keeping the calling session
+  unless `--include-self`. `--all-products` needs words that say everything and covers every product on the host. It prints
+  what it stopped and what it could not, and exits 1 if anything asked for still runs. The start pass, its restarts and
+  the watchdog's wakes read the pause, so nothing comes back; resuming still takes the Yes in goal.js's question box.
 - **The mechanical pause.** `goal.js pause --trigger andon:<ev-row-id>` (Delivery Manager, Chief of
   Staff, or the Reality Checker, whose `run-record` raises it on a counting fail) cites a failed check row that `evidence.js add` wrote (by the Delivery Manager or a Reality
   Checker); the Delivery Manager may pause on a fail row it recorded itself. At pause time the bead's
