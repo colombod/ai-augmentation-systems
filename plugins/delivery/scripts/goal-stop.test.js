@@ -218,10 +218,10 @@ test('stop words: the phrase table (imperatives accepted; negation within the st
   const accepted = ['stop', 'Stop', 'stop it', 'stop everything', 'please halt everything', 'pause the team', 'freeze everything', 'shut it down',
     'Stop everything stop fucking everything', 'I said fucking stop everything RIGhT now', 'FUCKING GRT ALL AGENT STOPPED NOW', 'So stop do nothing',
     'stop everything, do not start anything', 'stop all the agents and do not restart them',
-    'can you stop everything', 'could you pause the team?', 'please can you stop everything', 'stop all agents until I say', 'stop unless I say otherwise', 'stop everything until I tell you'];
+    'can you stop everything', 'could you pause the team?', 'please can you stop everything', 'stop all agents until I say', 'stop unless I say otherwise', 'stop everything until I tell you', 'will you stop everything', 'can you stop everything?', 'I want all agents stopped', 'get everything stopped'];
   const refused = ['do not stop', "don't ever stop", 'never stop', "I don't want you to stop", 'unstoppable', 'stop waiting and start the team', 'why did you stop',
     'stop asking me', 'stop telling me what to do', 'stop talking about the vault', 'stop the build when it is red', 'stop everything and keep working',
-    'how did you stop', 'did you stop the builders', 'when did the team stop', 'stop once the PR merges', 'stop unless the build is green', 'stop until tomorrow', 'stop apologising', 'why did you stop?', 'so why did you stop everything', 'has the team stopped', 'should we stop everything?'];
+    'how did you stop', 'did you stop the builders', 'when did the team stop', 'stop once the PR merges', 'stop unless the build is green', 'stop until tomorrow', 'stop apologising', 'why did you stop?', 'so why did you stop everything', 'has the team stopped', 'should we stop everything?', 'you stopped everything?', 'everything stopped?', 'you stopped everything', 'everything stopped', 'can you tell me why you stopped', 'can you explain why it stopped', 'i wonder why you stopped', 'I asked why you stopped', 'hows come you stopped', 'how come you stopped'];
   for (const q of accepted) assert.equal(OW.stopRecordFor('dec-a-000001', store, { verifyRecord: verifyAs(q) }).ok, true, `accept: ${q}`);
   for (const q of refused) assert.equal(OW.stopRecordFor('dec-a-000001', store, { verifyRecord: verifyAs(q) }).ok, false, `refuse: ${q}`);
   // only a decision record
@@ -504,4 +504,16 @@ test('goal.js show --project shows a product the caller serves, says which proje
   const bad = show(['--project', stray.root]);
   assert.equal(bad.code, 1);
   assert.match(bad.out, /is not a product .* serves/);
+});
+
+test('run-session: an off entry that does not verify does not release an include-self hold', () => {
+  const t = project();
+  assert.equal(run(t, ['--owner-record', ordered(t, 'stop everything'), '--include-self'], machine(t).deps).code, 0);
+  const g = Goal.read(t.root);
+  const off = { value: 'off', record: 'dec-chief-of-staff-999999', by: 'chief-of-staff', at: new Date(Date.now() + 1000).toISOString() };
+  g.fields.pause = off;
+  g.history.push({ field: 'pause', ...off });
+  fs.writeFileSync(path.join(t.root, '.delivery', 'goal.json'), JSON.stringify(g));
+  assert.equal(Goal.activePause(t.root, { warn: false }).paused, true);
+  assert.ok(HM.heldByStop(t.root, 'chief-of-staff'));
 });

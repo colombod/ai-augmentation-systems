@@ -534,4 +534,6 @@ function showLines(root, opts = {}) {
   return lines;
 }
 
-module.exports = { stopEntryProblem: (e, verifyRecord) => stopProblem(e, verifyRecord), stopOnOwnerWords, STOP_WRITERS, commitOnce, bindingOf, questionText, affirmative, FIELDS, GOAL_REL, read, set, pauseOnTrigger, value, resolve, activePause, covers, quoteProblem, showLines, triggerState, recordedGoal, recordQuote, writersOf, TRIGGER_WRITERS, JUDGE_MIN };
+// whether a history entry that sets the pause to off verifies, as it must to lift anything
+const offHolds = (root, h) => { try { return Boolean(h.record) && !recordProblem(root, 'pause', 'off', h.record, undefined, h.judge || null, h.window_hours); } catch (err) { return false; } };
+module.exports = { offHolds, stopEntryProblem: (e, verifyRecord) => stopProblem(e, verifyRecord), stopOnOwnerWords, STOP_WRITERS, commitOnce, bindingOf, questionText, affirmative, FIELDS, GOAL_REL, read, set, pauseOnTrigger, value, resolve, activePause, covers, quoteProblem, showLines, triggerState, recordedGoal, recordQuote, writersOf, TRIGGER_WRITERS, JUDGE_MIN };

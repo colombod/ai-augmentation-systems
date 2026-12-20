@@ -70,6 +70,13 @@ function stopRecordFor(id, store, { verifyRecord, fresh } = {}) {
   if (!STOP_ASKS.test(lower)) return { ok: false, why: `the owner's quote in ${id} ("${q}") does not ask to stop or pause` };
   const not = (what) => ({ ok: false, why: `the owner's quote in ${id} ("${q}") is ${what}, not an order to stop` });
   if (STOP_TALK.test(lower)) return not('about what a role says, not about the team');
+  // a question mark makes it a question unless it is a polite request ("can you stop everything?"); a reason asked
+  // for ("why", "how come") is never an order
+  const polite = new RegExp(`^(?:${FILLER.source.replace(/^\^/, '')})?(?:can|could|would|will)\\s+you\\s+(?:please\\s+)?${STOP_VERB_SRC}`, 'i');
+  if (/\?/.test(lower) && !polite.test(lower)) return not('a question');
+  if (/\bwhy\b|\bhow'?s?\s+come\b|\bhows\s+come\b/.test(lower)) return not('asking a reason');
+  // "you stopped everything", "everything stopped": a statement about the past, unless it is put as an order
+  if (!/\b(?:stop|halt|pause|freeze|suspend|shut\s*(?:it\s*|them\s*|everything\s*)?down)\b/.test(lower) && !/\bget\b[^.]*\b(?:stopped|halted|paused)\b|\b(?:stopped|halted|paused)\s+now\b|\bi\s+want\b[^.]*\b(?:stopped|halted|paused)\b/.test(lower)) return not('about what already happened');
   const stops = clausesOf(lower).filter((c) => STOP_ASKS.test(c));
   if (stops.some((c) => STOP_QUESTION.test(c.replace(FILLER, '')))) return not('a question');
   if (stops.some((c) => STOP_CONDITION.test(c.replace(/\b(?:until|unless)\s+(?:i|we)\s+(?:say|tell)\b/g, ' ')))) return not('a condition');

@@ -965,7 +965,9 @@ function heldByStop(root, role, { Goal = require('./lib/goal.js') } = {}) {
       // held only when a stop in force was made with --include-self: any of them, not only the latest
       const g = Goal.read(root);
       const pauses = g.history.filter((h) => h.field === 'pause');
-      const inForce = pauses.slice(pauses.map((h) => h.value).lastIndexOf('off') + 1).some((h) => h.owner_stop && h.include_self && !Goal.stopEntryProblem(h));
+      // only an `off` that verifies lifts the pause, so only that one ends the hold
+      const lifts = pauses.map((h, i) => (h.value === 'off' && Goal.offHolds(root, h) ? i : -1));
+      const inForce = pauses.slice(Math.max(-1, ...lifts) + 1).some((h) => h.owner_stop && h.include_self && !Goal.stopEntryProblem(h));
       return inForce ? (p.by || 'the owner') : null;
     }
     return p.by || 'the owner';
