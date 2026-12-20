@@ -100,6 +100,12 @@ test('start: with no uv, plain setup stops naming uv before anything is written;
   assert.equal(r.status, 1, r.out);
   assert.match(r.out, /delivery start: refused: uv is missing \(not found on PATH\), and the delivery plugin needs it\. Nothing was written\. Fix: install uv: curl -LsSf https:\/\/astral\.sh\/uv\/install\.sh \| sh/);
   assert.deepEqual(fs.readdirSync(base), [], 'no project folder, team.json, .beads or role folder');
+  // a dry run writes nothing anyway: it is not refused, it says a real run would stop
+  const dry = start(['--project', path.join(base, 'acme'), '--host', 'laptop', '--dry-run'], { path: bin({ uv: null }) });
+  assert.equal(dry.status, 0, dry.out);
+  assert.match(dry.out, /uv is missing \(not found on PATH\): a real run would stop here and write nothing\. Fix: install uv/);
+  assert.match(dry.out, /would run bd init/);
+  assert.deepEqual(fs.readdirSync(base), []);
   const again = start(['--project', path.join(base, 'acme'), '--host', 'laptop']);
   assert.equal(again.status, 0, again.out);
   assert.ok(fs.existsSync(path.join(base, 'acme', '.delivery', 'team', 'team.json')));

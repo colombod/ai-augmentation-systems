@@ -643,12 +643,14 @@ function scaffold(opts) {
   const out = [];
   const say = (s) => out.push(s);
   // uv is a hard prerequisite: refused here, before the first write, for plain setup and for
-  // onboarding on the owner's record alike (both come through scaffold)
+  // onboarding on the owner's record alike (both come through scaffold). A dry run writes nothing,
+  // so it is not refused: it says a real run would stop here and shows the rest of the plan
   const uv = uvRow(env);
-  if (uv.status !== 'pass') {
+  if (uv.status !== 'pass' && !dryRun) {
     say(`delivery start: refused: uv is missing (${uv.detail}), and the delivery plugin needs it. Nothing was written. Fix: ${uv.fix}, then run start.js again`);
     return { code: 1, out };
   }
+  if (uv.status !== 'pass') say(`delivery start: uv is missing (${uv.detail}): a real run would stop here and write nothing. Fix: ${uv.fix}`);
   const projectRoot = path.resolve(project);
   const host = slug(hostFlag || os.hostname().split('.')[0], 'host');
   if (!hostFlag) say(`delivery start: the host name "${host}" comes from this machine and is committed with the team's files; --host chooses another`);
