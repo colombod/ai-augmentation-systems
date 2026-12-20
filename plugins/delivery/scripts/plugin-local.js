@@ -66,5 +66,5 @@ function main(args, { run = spawnSync, env = process.env, bin = testBin(env), cw
   return r.status === 0 ? 0 : (r.status || 1);
 }
 
-if (require.main === module) process.exit(main(process.argv.slice(2)));
 module.exports = { plan, main, dirProblem, testBin, PLUGIN_ID };
+if (require.main === module) process.exit(main(process.argv.slice(2)));
