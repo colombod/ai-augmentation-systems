@@ -187,7 +187,7 @@ function pluginRow(env) {
   }
   const entries = installed && installed.plugins && installed.plugins[PLUGIN_ID];
   const entry = Array.isArray(entries) ? entries[0] : entries;
-  if (!entry) return { name: 'delivery plugin', status: 'warn', detail: 'not listed as installed', fix: `run /plugin install ${PLUGIN_ID}`, hard: false };
+  if (!entry) return { name: 'delivery plugin', status: 'warn', detail: 'not listed as installed', fix: `install it for this folder only: claude plugin install ${PLUGIN_ID} --scope project (--scope user installs it for every project on this machine)`, hard: false };
   const settings = readJsonFile(path.join(configDir, 'settings.json'));
   const enabled = settings && settings.enabledPlugins ? settings.enabledPlugins[PLUGIN_ID] : undefined;
   if (enabled === false) return { name: 'delivery plugin', status: 'warn', detail: `installed (${entry.version || 'version unknown'}) but disabled in settings.json`, fix: 'enable it with /plugin', hard: false, version: entry.version, enabled };

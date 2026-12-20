@@ -4,10 +4,20 @@ Delivery takes an idea to a shipped, verified product in small, closed steps. Yo
 
 ## Install
 
+Run these in a terminal, in the project folder you want the plugin in:
+
 ```
-/plugin marketplace add colombod/ai-augmentation-systems
-/plugin install delivery@ai-augmentation-systems
+claude plugin marketplace add colombod/ai-augmentation-systems   # makes the marketplace known to your Claude Code; installs nothing
+claude plugin install delivery@ai-augmentation-systems --scope project   # this folder only (recommended)
 ```
+
+This installs the plugin for this folder only: Claude Code records it in the folder's
+`.claude/settings.json`, so it is on in this project and nowhere else. Other choices, each said plainly:
+
+- `claude plugin install delivery@ai-augmentation-systems --scope local`: this folder only, and only for you
+  (kept out of the folder's shared settings).
+- `claude plugin install delivery@ai-augmentation-systems --scope user`: every project on this machine.
+- `/plugin install delivery@ai-augmentation-systems`, typed in a Claude Code session: every project on this machine, unless you pick another scope when it asks.
 
 You need Claude Code, Node 18 or later, and git. The repository is public, so the marketplace step needs no access grant. The plugin registers no hooks that can block anything, writes nothing into your Claude settings, and starts no background sessions.
 
