@@ -19,18 +19,20 @@ The planning pipeline (`/delivery:brief` and the rest) works on its own without 
 - Claude Code v2.1.224 or later, on macOS or Linux (on Windows, inside WSL2): the role sessions message each other.
 - Node 18 or later, and git.
 - `bd` (beads) on the PATH. `bd version` should answer. On Windows read [Setting up beads](#setting-up-beads) first.
+- `uv` on the PATH. `uv --version` should answer. Install it with `curl -LsSf https://astral.sh/uv/install.sh | sh`, or another way from [uv's installation page](https://docs.astral.sh/uv/getting-started/installation/). The plugin does not install it. Without it, `start.js` sets up no team and onboards no product, and it says so before writing anything.
 - The delivery plugin installed for this folder only, from a terminal in the folder where you run `/delivery:start`: `claude plugin install delivery@ai-augmentation-systems --scope local` (this folder only, and only for you; the README's Install section has the marketplace step). `--scope project` also installs it for this folder, shared with everyone who uses the folder (it goes into the folder's committed settings); `--scope user` installs it for every project on this machine. Choose those only if you want them. The role folders the team prepares each get their own per-folder install. In the commands below, `<plugin-root>` is the plugin's directory: the `installPath` listed for `delivery@ai-augmentation-systems` in `~/.claude/plugins/installed_plugins.json`.
 - To run the plugin's own test suite (builders and reviewers of the plugin): bubblewrap (`bwrap`), on Linux. `run-tests.js` runs every suite sealed in a private `/tmp` of its own, a RAM-backed tmpfs capped at `DELIVERY_TEST_TMP_MB` (2048 by default), and refuses to run without it unless an owner record allows it (`DELIVERY_TEST_UNSEALED_RECORD=<id>`). The per-host limit is how many capped runs fit in the memory available: `start.js --check` reports it (`sealed test runs`) and warns below two. Keep the suites running at once on one host under that figure.
 - A **private project repo**, `<project-root>`. It holds strategy: the plan under `.delivery/`, the team manifest, and your recorded decisions. `start.js` creates it (`git init`) when it does not exist; add a private remote so plans and records are pushed.
 - For an existing product, a **product repo**: a local checkout at `<product-checkout>`, or a clone URL that `start.js` clones next to the project repo as `<project>-product`. It holds code only. Builders get their own worktree of it.
 
-`node <plugin-root>/scripts/start.js --check` checks these and prints the fix for each one missing. It exits 1 when a hard prerequisite (node, git, bd, claude and its version) is missing; the plugin's install state, the project remote, the sealed test runs and Amplifier are rows that warn or inform without failing the run. With `--project <project-root>` it also reports the project repo's remote and the beads database. The rows look like this (versions, paths and memory figures are placeholders; the row text is what `start.js` prints):
+`node <plugin-root>/scripts/start.js --check` checks these and prints the fix for each one missing. It exits 1 when a hard prerequisite (node, git, bd, uv, claude and its version) is missing; the plugin's install state, the project remote, the sealed test runs and Amplifier are rows that warn or inform without failing the run. With `--project <project-root>` it also reports the project repo's remote and the beads database. The rows look like this (versions, paths and memory figures are placeholders; the row text is what `start.js` prints):
 
 ```
 delivery prerequisites
   [pass] node: <version> (need 18 or later)
   [pass] git: git version <version>
   [pass] bd (beads): bd version <version>
+  [pass] uv: uv <version>
   [pass] claude (Claude Code): <version> (cross-session messaging needs 2.1.224 or later)
   [pass] delivery plugin: installed (<version>, enabled)
   [pass] sealed test runs: bwrap at <path>; each run may take 2048 MB of memory, <n> MB available: at most <k> at once on this host

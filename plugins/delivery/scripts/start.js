@@ -127,6 +127,8 @@ function checkPrerequisites({ env = process.env, project, platform = process.pla
       fix: `install beads so \`bd\` is on PATH (${SETUP_DOC})`, hard: true });
   }
 
+  rows.push(uvRow(runEnv));
+
   const claude = run('claude', ['--version'], { env: runEnv });
   const need = MIN_CLAUDE.join('.');
   if (claude.missing) {
@@ -560,6 +562,15 @@ function beadsSyncRow(r) {
   return { name: 'beads sync', status: 'pass', detail: remotes.map((x) => `${x.name} ${x.url}`).join(', '), hard: false };
 }
 
+// uv is a prerequisite on the owner's word (dec-chief-of-staff-000219): the plugin never installs it,
+// so its row carries the install line from uv's own documentation
+const UV_FIX = `install uv: curl -LsSf https://astral.sh/uv/install.sh | sh (other ways: ${'https://docs.astral.sh/uv/getting-started/installation/'})`;
+function uvRow(env) {
+  const uv = run('uv', ['--version'], { env });
+  if (uv.ok) return { name: 'uv', status: 'pass', detail: uv.out.split('\n')[0], hard: true };
+  return { name: 'uv', status: 'fail', detail: uv.missing ? 'not found on PATH' : `\`uv --version\` failed: ${(uv.err || uv.out).slice(0, 120)}`, fix: UV_FIX, hard: true };
+}
+
 function formatCheck(rows) {
   const tag = { pass: 'pass', fail: 'FAIL', warn: 'warn', unknown: '????' };
   const lines = ['delivery prerequisites'];
@@ -631,6 +642,15 @@ function scaffold(opts) {
   const w = dryRun ? 'would ' : '';
   const out = [];
   const say = (s) => out.push(s);
+  // uv is a hard prerequisite: refused here, before the first write, for plain setup and for
+  // onboarding on the owner's record alike (both come through scaffold). A dry run writes nothing,
+  // so it is not refused: it says a real run would stop here and shows the rest of the plan
+  const uv = uvRow(env);
+  if (uv.status !== 'pass' && !dryRun) {
+    say(`delivery start: refused: uv is missing (${uv.detail}), and the delivery plugin needs it. Nothing was written. Fix: ${uv.fix}, then run start.js again`);
+    return { code: 1, out };
+  }
+  if (uv.status !== 'pass') say(`delivery start: uv is missing (${uv.detail}): a real run would stop here and write nothing. Fix: ${uv.fix}`);
   const projectRoot = path.resolve(project);
   const host = slug(hostFlag || os.hostname().split('.')[0], 'host');
   if (!hostFlag) say(`delivery start: the host name "${host}" comes from this machine and is committed with the team's files; --host chooses another`);

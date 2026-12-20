@@ -80,11 +80,16 @@ test('I3: start.js writes product_github from the product checkout\'s origin', (
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'start-gh-'));
   const product = path.join(base, 'shop');
   fs.mkdirSync(product);
-  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test' };
+  // uv is a prerequisite of start.js: a fake one, so the case never depends on the host having uv
+  const fakeBin = path.join(base, 'bin');
+  fs.mkdirSync(fakeBin);
+  fs.writeFileSync(path.join(fakeBin, 'uv'), '#!/bin/sh\necho "uv 0.14.0 (fake)"\n', { mode: 0o755 });
+  const env = { ...process.env, PATH: `${fakeBin}${path.delimiter}${process.env.PATH}`, GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test' };
   for (const a of [['init', '-q', '-b', 'main'], ['commit', '-q', '--allow-empty', '-m', 'init'], ['remote', 'add', 'origin', 'git@github.com:acme/shop.git']]) cp.execFileSync('git', a, { cwd: product, env });
   const project = path.join(base, 'acme');
   const r = cp.spawnSync('node', [path.join(__dirname, 'start.js'), '--project', project, '--host', 'laptop', '--product-repo', product, '--dry-run'], { encoding: 'utf8', env });
   assert.match(`${r.stdout}${r.stderr}`, /product repo: GitHub acme\/shop/);
+  assert.doesNotMatch(`${r.stdout}${r.stderr}`, /uv is missing/);
   assert.equal(require('./start.js').githubOf(product), 'acme/shop');
 });
 
