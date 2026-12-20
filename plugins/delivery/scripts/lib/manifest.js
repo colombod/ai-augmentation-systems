@@ -184,6 +184,9 @@ function validateManifest(team, hosts) {
       }
     }
     if (role.retired !== undefined && typeof role.retired !== 'boolean') problems.push(`team.json: role "${role.id}" has non-boolean "retired"`);
+    // served_by: the project whose Chief of Staff answers for this one (an onboarded product, chief-of-staff-16):
+    // its project root, an absolute path
+    if (role.served_by !== undefined && (typeof role.served_by !== 'string' || !require('path').isAbsolute(role.served_by))) problems.push(`team.json: role "${role.id}" has invalid "served_by": the absolute path of the project whose Chief of Staff answers for this one`);
     // reach: browser, desktop and computer-use tools for a role whose brief does not have them (R-05).
     // Managers never drive the owner's apps; real-surface runs are the Reality Checker's.
     if (role.reach !== undefined && typeof role.reach !== 'boolean') problems.push(`team.json: role "${role.id}" has non-boolean "reach"`);

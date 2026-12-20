@@ -1928,7 +1928,11 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   variables are left out) and the role directories, and installs the plugin for each role folder only
   (`claude plugin install delivery@ai-augmentation-systems --scope local`, run in that folder; one already
   installed for it is left). It prepares no Chief of Staff directory, since the Chief of Staff that
-  onboarded the product answers for it, and starts no session: it prints the start commands. Anything
+  onboarded the product answers for it: the new manifest's `chief-of-staff` role is written
+  `"retired": true` with `"served_by": "<that session's project root>"` (an absolute path; any other
+  shape is refused by the manifest check). Team status then shows the row as `served by <that project>`,
+  never missing, and warns when that project has no readable manifest or no Chief of Staff that runs. It
+  starts no session: it prints the start commands. Anything
   refused writes nothing and names its reason. `prepare-role.js` admits the Chief of Staff on such a record,
   read again for the project it prepares.
 - **The front door.** One Remote Control server per host that belongs to no role and takes the new
