@@ -127,7 +127,7 @@ test('front-door docs carry no local paths or personal data', () => {
 
 test('README "Install": the marketplace commands and what is needed', () => {
   const body = section(README, '## Install');
-  for (const need of ['claude plugin marketplace add colombod/ai-augmentation-systems', 'claude plugin install delivery@ai-augmentation-systems --scope project', 'Node 18', 'git']) assert.ok(body.includes(need), `Install names ${need}`);
+  for (const need of ['claude plugin marketplace add colombod/ai-augmentation-systems', 'claude plugin install delivery@ai-augmentation-systems --scope local', 'Node 18', 'git']) assert.ok(body.includes(need), `Install names ${need}`);
 });
 
 // 04ho.2: an install for every project on the machine was shown with no word of its scope, and the owner
@@ -135,19 +135,26 @@ test('README "Install": the marketplace commands and what is needed', () => {
 // and the one shown first, the recommended one, installs for one folder only.
 const ROOT_README = fs.readFileSync(path.join(PLUGIN_ROOT, '..', '..', 'README.md'), 'utf8');
 const SCOPE_WORDS = /this folder only|for this folder|one folder|every project on this machine/i;
-const installLines = (text) => text.split('\n').filter((l) => /plugin install delivery@ai-augmentation-systems/.test(l));
+// any spelling of the install: claude plugin install, plugin i, /plugin install, with or without @marketplace
+const installLines = (text) => text.split('\n').filter((l) => /plugin\s+(install|i)\s+(--\S+\s+)*delivery(@ai-augmentation-systems)?\b/.test(l));
 test('04ho.2: every install line in the READMEs and the quick start names its scope; the first installs for one folder', () => {
   for (const [name, text] of [['README.md', README], ['../../README.md', ROOT_README], ['docs/quickstart.md', QUICKSTART]]) {
     const lines = installLines(text);
     assert.ok(lines.length, `${name} shows an install line`);
     for (const l of lines) assert.match(l, SCOPE_WORDS, `${name}: "${l.trim()}" names its scope`);
-    assert.match(lines[0], /--scope project/, `${name}: the first install line is the per-folder one`);
+    // local scope: this folder, kept out of its shared settings, as onboarding installs each role folder
+    assert.match(lines[0], /--scope local/, `${name}: the first install line is the per-folder (local) one`);
     assert.match(lines[0], /this folder only/i, `${name}: and says so`);
-    for (const l of lines.filter((x) => /--scope user|^\s*\/plugin install/.test(x))) assert.match(l, /every project on this machine/i, `${name}: "${l.trim()}" says it is for every project`);
+    for (const l of lines.filter((x) => /--scope user|^\s*-?\s*`?\/plugin install/.test(x))) assert.match(l, /every project on this machine/i, `${name}: "${l.trim()}" says it is for every project`);
+    for (const l of lines.filter((x) => /--scope project/.test(x))) assert.match(l, /shared with everyone who uses the folder/i, `${name}: "${l.trim()}" says project scope is shared`);
   }
-  // the start skill recommends the same
-  assert.match(START_SKILL, /claude plugin install delivery@ai-augmentation-systems --scope project/);
+  // the start skill and start.js --check recommend the same
+  assert.match(START_SKILL, /claude plugin install delivery@ai-augmentation-systems --scope local/);
+  assert.doesNotMatch(START_SKILL, /--scope project/);
   assert.match(START_SKILL, /this folder only/i);
+  assert.match(read('scripts', 'start.js'), /fix: `install it for this folder only: claude plugin install \$\{PLUGIN_ID\} --scope local/);
+  // installing does record the plugin in Claude Code's settings: no line says it writes nothing there
+  for (const t of [README, ROOT_README]) assert.doesNotMatch(t, /writes nothing into your Claude settings/);
 });
 
 test('start.js: every flag the docs and the start skill name is one start.js accepts, and the check minimums match', () => {

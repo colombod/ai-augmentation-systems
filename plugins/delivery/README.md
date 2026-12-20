@@ -8,18 +8,19 @@ Run these in a terminal, in the project folder you want the plugin in:
 
 ```
 claude plugin marketplace add colombod/ai-augmentation-systems   # makes the marketplace known to your Claude Code; installs nothing
-claude plugin install delivery@ai-augmentation-systems --scope project   # this folder only (recommended)
+claude plugin install delivery@ai-augmentation-systems --scope local   # this folder only (recommended)
 ```
 
-This installs the plugin for this folder only: Claude Code records it in the folder's
-`.claude/settings.json`, so it is on in this project and nowhere else. Other choices, each said plainly:
+This installs the plugin for this folder only, and only for you: Claude Code records it with the folder's
+path in your own plugin list and the folder's `.claude/settings.local.json`, which is not committed, so it is
+on in this project and nowhere else. It is the same install the team gives each role folder. Other choices,
+each said plainly:
 
-- `claude plugin install delivery@ai-augmentation-systems --scope local`: this folder only, and only for you
-  (kept out of the folder's shared settings).
+- `claude plugin install delivery@ai-augmentation-systems --scope project`: for this folder, shared with everyone who uses the folder (it is written into the folder's committed `.claude/settings.json`, so whoever clones it gets the plugin too).
 - `claude plugin install delivery@ai-augmentation-systems --scope user`: every project on this machine.
 - `/plugin install delivery@ai-augmentation-systems`, typed in a Claude Code session: every project on this machine, unless you pick another scope when it asks.
 
-You need Claude Code, Node 18 or later, and git. The repository is public, so the marketplace step needs no access grant. The plugin registers no hooks that can block anything, writes nothing into your Claude settings, and starts no background sessions.
+You need Claude Code, Node 18 or later, and git. The repository is public, so the marketplace step needs no access grant. The plugin registers no hooks that can block anything and starts no background sessions; installing it records it in Claude Code's settings for the scope you choose, and the plugin itself writes nothing else there.
 
 ## Quick start
 
