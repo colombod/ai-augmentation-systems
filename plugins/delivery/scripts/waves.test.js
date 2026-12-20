@@ -330,7 +330,7 @@ test('PR 54 I-5, Copilot 599: select offers exactly what the claim check lets st
 test('PR 54 Copilot 608 and 620: a size-L story is estimated on the large model; lean mode reads the weekly allowance, not the envelope', () => {
   const team = { roles: [{ id: 'builder', model: 'sonnet' }] };
   const L = { id: 'x', labels: ['story', 'size-L'], metadata: {} };
-  assert.equal(B.estimate(L, { team }).model, 'sonnet', 'the builder dispatches size-L on its large model (DELIVERY_LARGE_MODEL), sonnet by default (law rule 7)');
+  assert.equal(B.estimate(L, { team }).model, 'opus', 'the builder dispatches size-L on its large model (DELIVERY_LARGE_MODEL), opus by default');
   assert.equal(B.estimate(L, { team: { roles: [{ id: 'builder', model: 'sonnet', large_model: 'haiku' }] } }).model, 'haiku');
   assert.equal(B.estimate({ ...L, labels: ['story', 'size-M'] }, { team }).model, 'sonnet');
   assert.equal(B.estimate({ ...L, metadata: { model: 'sonnet' } }, { team }).model, 'sonnet', 'a story model override wins');
@@ -456,8 +456,8 @@ test('Copilot 947 and m-a: a fix merged but not verified keeps its reserve, in p
   assert.match((await plan.main(['budget'], { who, bd, budgetOpts: used })).out, /so 47\.6 units free/);
   assert.match(wave.main(['plan'], { who, bd, budgetOpts: used }).out, /47\.6 units free/);
   const s = renderStatus(teamStatus(t.root, { bdCheck: () => true, bd, storyBeads: () => beads, checkBeads: () => [], idleBd: { list: () => [], ready: () => [] }, budgetOpts: used, now: NOW }));
-  // team-status reads the project's own team.json, which has no builder: size-L costs on the default (sonnet) there
-  assert.match(s, /47\.6 units free/);
+  // team-status reads the project's own team.json, which has no builder: size-L costs on opus there
+  assert.match(s, /45\.9 units free/);
 });
 
 test('m-b: a partial spend reading is flagged in the claim warnings and in team-status', async () => {

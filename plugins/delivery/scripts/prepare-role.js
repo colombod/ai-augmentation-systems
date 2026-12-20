@@ -271,7 +271,7 @@ function prepareRole({ projectRoot, instance, teamDir, pluginRoot, productRepo, 
     DELIVERY_RUNNER: role.runner || 'plain',
     DELIVERY_MODE: role.mode || brief.meta.mode || 'default',
     // the model a builder gives its implementer and reviewer subagents on a size-L bead
-    ...(brief.meta.touches_code ? { DELIVERY_LARGE_MODEL: role.large_model || 'sonnet' } : {}),
+    ...(brief.meta.touches_code ? { DELIVERY_LARGE_MODEL: role.large_model || 'opus' } : {}),
   });
   // Hooks and bd run from the role directory, where bd cannot find the project database on its own.
   // A value this script wrote earlier (remembered in the marker) follows the project when it moves;
@@ -447,7 +447,7 @@ function wantedSettings({ projectRoot, instance, pluginRoot, roleDir }) {
     env: {
       DELIVERY_ROLE: found.instance, DELIVERY_ROLE_ID: role.id, DELIVERY_HOST: role.host, DELIVERY_PROJECT_ROOT: projectRoot, DELIVERY_ROLE_DIR: roleDir,
       DELIVERY_RUNNER: role.runner || 'plain', DELIVERY_MODE: role.mode || brief.meta.mode || 'default',
-      ...(brief.meta.touches_code ? { DELIVERY_LARGE_MODEL: role.large_model || 'sonnet' } : {}),
+      ...(brief.meta.touches_code ? { DELIVERY_LARGE_MODEL: role.large_model || 'opus' } : {}),
     },
   };
 }

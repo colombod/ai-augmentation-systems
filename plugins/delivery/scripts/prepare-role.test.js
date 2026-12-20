@@ -296,11 +296,11 @@ test('hardening a/b: native deny rules per role, idempotent, keeping the user\'s
   assert.deepEqual(deny('chief-of-staff'), again);
 });
 
-test('A5: a builder gets DELIVERY_LARGE_MODEL from its manifest large_model (default sonnet); a manager does not', () => {
+test('A5: a builder gets DELIVERY_LARGE_MODEL from its manifest large_model (default opus); a manager does not', () => {
   const projectRoot = scratchProjectRepo();
   const teamDir = fs.mkdtempSync(path.join(os.tmpdir(), 'team-'));
   const envOf = (instance) => JSON.parse(fs.readFileSync(path.join(prepareRole({ projectRoot, instance, teamDir, pluginRoot: PLUGIN_ROOT, user: 't' }).roleDir, '.claude', 'settings.local.json'), 'utf8')).env;
-  assert.equal(envOf('builder-1').DELIVERY_LARGE_MODEL, 'sonnet');
+  assert.equal(envOf('builder-1').DELIVERY_LARGE_MODEL, 'opus');
   assert.equal(envOf('chief-of-staff').DELIVERY_LARGE_MODEL, undefined);
   const file = path.join(projectRoot, '.delivery', 'team', 'team.json');
   const team = JSON.parse(fs.readFileSync(file, 'utf8'));
