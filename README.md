@@ -5,11 +5,21 @@ and phase-gated workflows that carry work from a feature idea through to deliver
 
 ## Install
 
+Run these in a terminal, in the project folder you want the plugin in:
+
 ```bash
-# In Claude Code
-/plugin marketplace add colombod/ai-augmentation-systems
-/plugin install delivery@ai-augmentation-systems
+claude plugin marketplace add colombod/ai-augmentation-systems   # makes the marketplace known to your Claude Code; installs nothing
+claude plugin install delivery@ai-augmentation-systems --scope local   # this folder only (recommended)
 ```
+
+This installs the plugin for this folder only, and only for you: Claude Code records it with the folder's
+path in your own plugin list and the folder's `.claude/settings.local.json`, which is not committed, so it is
+on in this project and nowhere else. It is the same install the team gives each role folder. Other choices,
+each said plainly:
+
+- `claude plugin install delivery@ai-augmentation-systems --scope project`: for this folder, shared with everyone who uses the folder (it is written into the folder's committed `.claude/settings.json`, so whoever clones it gets the plugin too).
+- `claude plugin install delivery@ai-augmentation-systems --scope user`: every project on this machine.
+- `/plugin install delivery@ai-augmentation-systems`, typed in a Claude Code session: every project on this machine, unless you pick another scope when it asks.
 
 The repository is public: installing needs git and no access grant. Everything
 committed or pushed here, beads data included, can be read by anyone.

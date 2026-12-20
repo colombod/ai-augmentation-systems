@@ -15,6 +15,8 @@ You are helping the human (the operator) start a team of role sessions for a pro
 
 2. **Prerequisites.** Run `node ${CLAUDE_PLUGIN_ROOT}/scripts/start.js --check` and show its output verbatim. If it exits 1, list each `FAIL` line with its fix and stop until the human has fixed them. `warn` and `????` lines do not stop you; mention them in one line each.
 
+   **Plugin scope.** When the check says the plugin is not installed, recommend the install for this folder only: `claude plugin install delivery@ai-augmentation-systems --scope local`, run in a terminal in this folder (the same install each role folder gets). Name the other scopes only as the human's choice: project scope shares it with everyone who uses the folder, and `--scope user` installs it for every project on this machine.
+
 3. **Ask.** Use `AskUserQuestion` (one call, several questions) for:
    - **Project repo:** where the private project repo is, or should be created. It holds the plan, the team manifest and the operator's decisions; it should be private. Default: `$ARGUMENTS` if given, otherwise the current directory when it is a git repo.
    - **New or existing:** a new project with no code yet, or an existing product. For an existing one, ask for the product repo as a local checkout path or a clone URL; builders get their own worktree of it. For a new one, say the team can be started now without a product repo and a builder prepared later.

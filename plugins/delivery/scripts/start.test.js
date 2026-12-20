@@ -92,7 +92,7 @@ test('--check: claude missing fails; an unreadable claude version and an unknown
 });
 
 test('--check: plugin not installed, disabled or older is a warning; --project without a remote warns', () => {
-  assert.match(start(['--check'], { config: claudeConfig({ installed: false }) }).out, /\[warn\] delivery plugin: not listed as installed\. Fix: run \/plugin install delivery@ai-augmentation-systems/);
+  assert.match(start(['--check'], { config: claudeConfig({ installed: false }) }).out, /\[warn\] delivery plugin: not listed as installed\. Fix: install it for this folder only: claude plugin install delivery@ai-augmentation-systems --scope local \(--scope project shares it with everyone who uses the folder; --scope user installs it for every project on this machine\)/);
   assert.match(start(['--check'], { config: claudeConfig({ enabled: false }) }).out, /\[warn\] delivery plugin: installed \(99\.0\.0\) but disabled/);
   assert.match(start(['--check'], { config: claudeConfig({ version: '0.0.1' }) }).out, /\[warn\] delivery plugin: installed 0\.0\.1 is older than this copy/);
   const r = start(['--check', '--project', productRepo()]);
