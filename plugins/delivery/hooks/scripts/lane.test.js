@@ -557,7 +557,12 @@ test('H.1: missing or empty lane_bash defaults to read, bd-read, git-read, opera
 });
 
 // Final wave H.5: the harness's own plan and memory files are writable for every role.
-test('H.5: Write/Edit/NotebookEdit/MultiEdit are allowed under ~/.claude/plans and ~/.claude/projects/*/memory', () => {
+test('H.5: Write/Edit/NotebookEdit/MultiEdit are allowed under ~/.claude/plans and ~/.claude/projects/*/memory', (t) => {
+  // a home outside /tmp, as a real one is: in the test seal HOME is a private directory under /tmp, where
+  // a role's scratch writes are allowed anyway, which would hide what the home rule itself decides
+  const saved = process.env.HOME;
+  process.env.HOME = '/srv/lane-h5';
+  t.after(() => { if (saved === undefined) delete process.env.HOME; else process.env.HOME = saved; });
   const home = os.homedir();
   const allow = (toolName, file_path, role = COS) => decideLane({ toolName, toolInput: toolName === 'NotebookEdit' ? { notebook_path: file_path } : { file_path }, policy: POLICIES[role], ...ctx() }).allow;
   for (const tool of ['Write', 'Edit', 'NotebookEdit', 'MultiEdit']) {

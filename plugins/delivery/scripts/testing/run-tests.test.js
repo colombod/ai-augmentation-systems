@@ -227,17 +227,17 @@ test('run-tests: the seal makes the home read-only with the run\'s directories w
     }
     assert.deepEqual(R.shieldPaths([], { XDG_RUNTIME_DIR: '/usr' }, { home: '/', uid: 999999 }).hide, [], 'only a directory under /run is ever covered');
   } finally { fs.rmSync(base, { recursive: true, force: true }); }
-  const shield = { readOnly: ['/home/u'], writable: ['/home/u/co'], hide: ['/run/user/7'] };
+  const shield = { readOnly: ['/srv/acct'], writable: ['/srv/acct/co'], hide: ['/run/user/7'] };
   const args = R.sealArgs('/usr/bin/bwrap', { bytes: 1024, inodes: 10 }, ['node'], [], true, { shield })[1];
   const at = (flag, p) => args.findIndex((a, i) => a === flag && args[i + 1] === p);
   assert.ok(at('--tmpfs', '/tmp') < at('--dir', R.SEAL_HOME), 'the private home is made inside the fresh /tmp');
-  assert.ok(at('--ro-bind', '/home/u') >= 0 && at('--ro-bind', '/home/u') < at('--bind', '/home/u/co'), 'the checkout is bound back after the read-only home, so it shows through writable');
+  assert.ok(at('--ro-bind', '/srv/acct') >= 0 && at('--ro-bind', '/srv/acct') < at('--bind', '/srv/acct/co'), 'the checkout is bound back after the read-only home, so it shows through writable');
   assert.ok(at('--tmpfs', '/run/user/7') > 0);
   assert.ok(args.indexOf('--tmpfs', args.indexOf('--ro-bind')) < args.indexOf('--'));
-  const env = R.shieldEnv({ HOME: '/home/u', XDG_RUNTIME_DIR: '/run/user/7', DBUS_SESSION_BUS_ADDRESS: 'x', XDG_CONFIG_HOME: '/home/u/.config', PATH: '/bin' }, shield);
+  const env = R.shieldEnv({ HOME: '/srv/acct', XDG_RUNTIME_DIR: '/run/user/7', DBUS_SESSION_BUS_ADDRESS: 'x', XDG_CONFIG_HOME: '/srv/acct/.config', PATH: '/bin' }, shield);
   assert.deepEqual(env, { HOME: R.SEAL_HOME, PATH: '/bin' });
-  const kept = R.shieldEnv({ HOME: '/home/u', XDG_RUNTIME_DIR: '/run/user/7', XDG_CACHE_HOME: '/home/u/.cache' }, { readOnly: [], writable: [], hide: ['/run/user/7'] });
-  assert.deepEqual(kept, { HOME: '/home/u', XDG_CACHE_HOME: '/home/u/.cache' }, 'a product command keeps its home, never the sockets');
+  const kept = R.shieldEnv({ HOME: '/srv/acct', XDG_RUNTIME_DIR: '/run/user/7', XDG_CACHE_HOME: '/srv/acct/.cache' }, { readOnly: [], writable: [], hide: ['/run/user/7'] });
+  assert.deepEqual(kept, { HOME: '/srv/acct', XDG_CACHE_HOME: '/srv/acct/.cache' }, 'a product command keeps its home, never the sockets');
 });
 
 test('run-tests: a run that passes its inode cap is stopped and says why', () => {
