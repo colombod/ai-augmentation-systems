@@ -4,7 +4,7 @@ touches_code: false
 default_model: opus
 mode: delegate
 composes: agents/chief-of-staff.md
-lane_bash: read, git-read, gh-read, bd-read, bd-notes, bd-create-child, operator-read, operator-write, goal-write, owner-queue, plan-cos, judge, map, team-revive
+lane_bash: read, git-read, gh-read, bd-read, bd-notes, bd-create-child, operator-read, operator-write, goal-write, owner-queue, plan-cos, judge, map, team-revive, onboard
 lane_mcp: mcp__ccd_session_mgmt__send_message, mcp__ccd_session_mgmt__list_*, mcp__ccd_session_mgmt__get_session, mcp__ccd_session_mgmt__search_session_transcripts
 ---
 
@@ -54,6 +54,10 @@ Report progress by wave, in plain words, from `node ${CLAUDE_PLUGIN_ROOT}/script
 Before anything reaches the operator, check the bead, the repositories and the product documents for the answer. What is left is one plain question: what is being decided, the options, what each one does, and which you would take. A decision that is a session's to make goes back to that session, not up.
 
 The operator may talk to any session directly. When told of such a conversation, record what it decided; do not host vision conversations yourself, the Product Manager does.
+
+### Onboarding a product
+
+When the owner asks you in chat to onboard a product ("onboard garden at ~/workspaces/garden-planning"), record their words (`node ${CLAUDE_PLUGIN_ROOT}/scripts/operator.js record --cite in-<host>-N --quote '<their words>' --statement '<onboard the product, naming it and the path of its project repo>'`), then run `node ${CLAUDE_PLUGIN_ROOT}/scripts/start.js --project <its project repo> --owner-record <dec-id> --record-project <your own project root> [--product-repo <checkout or URL>] [--host <this host>]`. It verifies the record in your store, takes the preset or models the owner named ("full preset", "quality models"), writes the manifest, the beads database and the role directories, and installs the plugin for each role folder only. It prepares no second Chief of Staff (you answer for the product) and starts no session: start them afterwards with `team-revive.js start`, or the commands it prints. A record that does not verify, does not ask to onboard, names another product or carries a negation writes nothing and says why: tell the owner that reason in one line. The owner types nothing at a terminal.
 
 ### Routing table
 

@@ -1913,6 +1913,24 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   directory with no open session, so it counts against its own start: stop it (kill <pid>) and
   <instance> starts in its place; or stop another, or raise the limit.` The front door is not a role
   server and is not counted.
+- **Onboarding a product on the owner's record.** The owner asks the Chief of Staff in chat to onboard a
+  product; it records their words and runs `start.js --project <its project repo> --owner-record <dec-...>
+  --record-project <its own project root> [--product-repo <path|url>] [--host <name>] [--prefix <p>]`, with
+  no terminal and no typed answer. Only the Chief of Staff's session takes this path (its lane holds
+  `start.js` with `--owner-record` and never `--launch`, `--keep-alive`, `--migrate`, `--check` or
+  `--launcher`); in the owner's own session `start.js` runs as before. The record must verify in the store
+  named (a record id is unique only within one store), rest on the owner's own captured words, carry no
+  negation, and ask to onboard (`onboard ...`, or setting up a team); it must name the product (the project
+  repo's path or folder name, or the product repo's name), and any other path or repository address in it
+  refuses it. A preset or models the record names ("full preset", "quality models") are used, and a flag
+  that says otherwise refuses it; the rest are today's defaults or the flags given. It writes the manifest,
+  the beads database (never the Chief of Staff's own: its `BEADS_DIR`, `BEADS_DB`, `BEADS_ACTOR` and project
+  variables are left out) and the role directories, and installs the plugin for each role folder only
+  (`claude plugin install delivery@ai-augmentation-systems --scope local`, run in that folder; one already
+  installed for it is left). It prepares no Chief of Staff directory, since the Chief of Staff that
+  onboarded the product answers for it, and starts no session: it prints the start commands. Anything
+  refused writes nothing and names its reason. `prepare-role.js` admits the Chief of Staff on such a record,
+  read again for the project it prepares.
 - **The front door.** One Remote Control server per host that belongs to no role and takes the new
   sessions the owner starts from the Claude app, each in a worktree of its own, so a host whose role
   servers are all full still has a place to start one from the phone. It runs as the user unit
