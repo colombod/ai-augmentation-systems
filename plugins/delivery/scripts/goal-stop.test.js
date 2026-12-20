@@ -216,7 +216,7 @@ const emptyStore = () => { const d = fs.mkdtempSync(path.join(require('os').tmpd
 test('stop words: the phrase table (imperatives accepted; negation within the stop clause, questions, conditions, talk and keep-going refused)', () => {
   const store = emptyStore();
   const accepted = ['stop', 'Stop', 'stop it', 'stop everything', 'please halt everything', 'pause the team', 'freeze everything', 'shut it down',
-    'Stop everything stop fucking everything', 'I said fucking stop everything RIGhT now', 'FUCKING GRT ALL AGENT STOPPED NOW', 'So stop do nothing',
+    'Stop everything stop absolutely everything', 'I said stop everything RIGhT now', 'GRT ALL AGENT STOPPED NOW', 'So stop do nothing',
     'stop everything, do not start anything', 'stop all the agents and do not restart them',
     'can you stop everything', 'could you pause the team?', 'please can you stop everything', 'stop all agents until I say', 'stop unless I say otherwise', 'stop everything until I tell you', 'will you stop everything', 'can you stop everything?', 'I want all agents stopped', 'get everything stopped'];
   const refused = ['do not stop', "don't ever stop", 'never stop', "I don't want you to stop", 'unstoppable', 'stop waiting and start the team', 'why did you stop',
