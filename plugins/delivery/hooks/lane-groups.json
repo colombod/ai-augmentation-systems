@@ -158,7 +158,7 @@
     { "first": "node", "arg_prefix": "${CLAUDE_PLUGIN_ROOT}/scripts/review.js", "sub": ["record"] }
   ],
   "goal-write": [
-    { "first": "node", "arg_prefix": "${CLAUDE_PLUGIN_ROOT}/scripts/goal.js", "sub": ["ask", "set", "pause"] }
+    { "first": "node", "arg_prefix": "${CLAUDE_PLUGIN_ROOT}/scripts/goal.js", "sub": ["ask", "set", "pause", "stop"] }
   ],
   "plan-cos": [
     { "first": "node", "arg_prefix": "${CLAUDE_PLUGIN_ROOT}/scripts/plan.js", "sub": ["today", "brief", "routed"] }
@@ -182,6 +182,7 @@
     { "first": "node", "arg_prefix": "${CLAUDE_PLUGIN_ROOT}/scripts/outage-drill.js", "sub": ["plan", "run", "stop"] }
   ],
   "host-manager": [
+    { "first": "node", "arg_prefix": "${CLAUDE_PLUGIN_ROOT}/scripts/goal.js", "sub": ["stop"] },
     { "first": "node", "arg_prefix": "${CLAUDE_PLUGIN_ROOT}/scripts/host-manager.js", "sub": ["status", "directory", "restart", "tick"] },
     { "first": "node", "arg_prefix": "${CLAUDE_PLUGIN_ROOT}/scripts/team-revive.js", "sub": ["check", "start"] },
     { "first": "systemctl", "sub": ["--user status", "--user is-active", "--user show"], "positional_match": ["delivery-watchdog-*.service", "delivery-watchdog-*.timer", "delivery-watchdog-*.path", "delivery-host-manager.service", "delivery-host-manager-tick.service", "delivery-host-manager-tick.timer"], "positional_required": true, "value_flags": ["-p", "--property", "-t", "--type", "--state", "-n", "--lines", "-o", "--output"], "flags_none": ["-H", "--host", "-M", "--machine", "--root", "--system", "--global", "--image", "--force", "-f"] },

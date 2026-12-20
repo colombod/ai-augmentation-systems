@@ -428,7 +428,7 @@ function resolve(root, field, { g = read(root), verifyRecord, warn = true } = {}
   let why = e.record ? null : 'no owner record';
   if (!why && (!latest || latest.record !== e.record || latest.at !== e.at)) why = `${e.record} is not the latest change to ${field}`;
   const genuine = !why;
-  if (!why) why = recordProblem(root, field, e.value, e.record, verifyRecord, e.judge || null, e.window_hours);
+  if (!why) why = entryProblem(root, field, e, verifyRecord);
   if (!why) return { value: e.value, from: e.record };
   if (warn) warnUnverified(root, field, why);
   // A latest change whose confirmation this session cannot accept leaves the field where the newest
@@ -451,11 +451,43 @@ function heldEntry(root, g, field, latest, verifyRecord) {
     if (h.field !== field || !h.record || h.value === undefined) continue;
     const keys = keysOf(h);
     if (g.history.slice(0, i).some((o) => keysOf(o).some((k) => keys.includes(k)))) continue;
-    if (!recordProblem(root, field, h.value, h.record, verifyRecord, h.judge || null, h.window_hours)) return h;
+    if (!entryProblem(root, field, h, verifyRecord)) return h;
   }
   return null;
 }
 const value = (root, field, opts = {}) => resolve(root, field, opts).value;
+
+// ---- the owner's stop order ----
+// Stopping is the safe direction, so the owner's recorded words (a human input whose words ask to stop or pause,
+// lib/owner-words.js stopRecordFor) set the pause without a click; resuming is not an order and still needs
+// goal.js's Yes/No box. The entry names the store that holds the record (a product's own store need not hold it),
+// and is read again from that record each time, so a record that stops verifying lifts nothing it did not set.
+const STOP_WRITERS = ['chief-of-staff', 'host-manager'];
+function stopProblem(e, verifyRecord) {
+  if (!e.record || !e.store) return 'no record or store';
+  if (!['paused', 'stopped'].includes(e.value)) return `${e.record} is an owner stop order, which only pauses or stops`;
+  const r = require('./owner-words.js').stopRecordFor(e.record, e.store, { verifyRecord });
+  return r.ok ? null : r.why;
+}
+const entryProblem = (root, field, e, verifyRecord) => (e.owner_stop && field === 'pause' ? stopProblem(e, verifyRecord) : recordProblem(root, field, e.value, e.record, verifyRecord, e.judge || null, e.window_hours));
+
+// { ok, entry, already?, words } or { ok: false, error }. store: the project whose operator records hold `record`.
+function stopOnOwnerWords({ root, who, record, store, verifyRecord, now, includeSelf = false }) {
+  if (!who || !STOP_WRITERS.includes(who.roleId)) return { ok: false, error: 'an owner stop order is carried out by the Chief of Staff or the host manager', notWriter: true };
+  const w = require('./owner-words.js').stopRecordFor(record, store, { verifyRecord });
+  if (!w.ok) return { ok: false, error: w.why };
+  const prior = read(root).history.find((h) => h.field === 'pause' && h.owner_stop && h.record === record && h.store === w.store);
+  if (prior) {
+    const cur = resolve(root, 'pause', { verifyRecord, warn: false });
+    return cur.from === record && ['paused', 'stopped'].includes(cur.value) ? { ok: true, already: true, entry: prior, words: w } : { ok: false, error: `${record} already stopped this product, and the pause was lifted since; the owner's new words need a new record` };
+  }
+  // a new order must rest on words said lately; one already taken is read again without that (it holds until the Yes)
+  const f = require('./owner-words.js').stopRecordFor(record, store, { verifyRecord, fresh: { now } });
+  if (!f.ok) return { ok: false, error: f.why };
+  const entry = { value: w.value, record, ...bindingOf(w.store, record, verifyRecord), owner_stop: true, ...(includeSelf ? { include_self: true } : {}), store: w.store, by: who.instance, at: now || new Date().toISOString() };
+  const r = commitOnce(root, 'pause', entry);
+  return r.ok ? { ok: true, entry: r.entry, words: w } : { ok: false, error: r.error };
+}
 
 // { paused, by, stops } — an owner pause while its record holds. An open andon stops only its area (R-22),
 // never the whole team: it is listed in stops ({ trigger, area }) and does not pause.
@@ -502,4 +534,6 @@ function showLines(root, opts = {}) {
   return lines;
 }
 
-module.exports = { commitOnce, bindingOf, questionText, affirmative, FIELDS, GOAL_REL, read, set, pauseOnTrigger, value, resolve, activePause, covers, quoteProblem, showLines, triggerState, recordedGoal, recordQuote, writersOf, TRIGGER_WRITERS, JUDGE_MIN };
+// whether a history entry that sets the pause to off verifies, as it must to lift anything
+const offHolds = (root, h) => { try { return Boolean(h.record) && !recordProblem(root, 'pause', 'off', h.record, undefined, h.judge || null, h.window_hours); } catch (err) { return false; } };
+module.exports = { offHolds, stopEntryProblem: (e, verifyRecord) => stopProblem(e, verifyRecord), stopOnOwnerWords, STOP_WRITERS, commitOnce, bindingOf, questionText, affirmative, FIELDS, GOAL_REL, read, set, pauseOnTrigger, value, resolve, activePause, covers, quoteProblem, showLines, triggerState, recordedGoal, recordQuote, writersOf, TRIGGER_WRITERS, JUDGE_MIN };

@@ -1501,3 +1501,17 @@ test('the plugin row: outside a role session the fix names claude plugin install
   assert.match(inRole, /plugin-local\.js install --dir \/x\/p-team\/chief-of-staff/);
   assert.doesNotMatch(inRole, /claude plugin install/);
 });
+
+test('--launch --keep-alive installs and starts nothing while the owner has stopped the team', () => {
+  const { goalProject } = require('./testing/goal-fixture.js');
+  const t = goalProject({ git: true });
+  const rec = recordingClaude();
+  const id = t.decide(t.say('stop everything'), 'stop everything', null);
+  const s = require('./lib/goal.js').stopOnOwnerWords({ root: t.root, who: { root: t.root, roleId: 'chief-of-staff', instance: 'chief-of-staff' }, record: id, store: t.root });
+  assert.equal(s.ok, true, JSON.stringify(s));
+  const r = start(['--project', t.root, '--host', 'pc', '--launch', '--keep-alive', '--dry-run'], { env: { DELIVERY_CLAUDE_BIN: rec.bin, SYSTEMCTL_LOG: path.join(rec.dir, 'systemctl.log') } });
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /launch: not started and no unit installed: the owner has paused the work/);
+  assert.doesNotMatch(r.out, /would start in|role unit|would install/);
+  assert.ok(!fs.existsSync(path.join(rec.dir, 'systemctl.log')));
+});
