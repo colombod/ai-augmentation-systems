@@ -464,6 +464,7 @@ const value = (root, field, opts = {}) => resolve(root, field, opts).value;
 // and is read again from that record each time, so a record that stops verifying lifts nothing it did not set.
 const STOP_WRITERS = ['chief-of-staff', 'host-manager'];
 function stopProblem(e, verifyRecord) {
+  if (!e.record || !e.store) return 'no record or store';
   if (!['paused', 'stopped'].includes(e.value)) return `${e.record} is an owner stop order, which only pauses or stops`;
   const r = require('./owner-words.js').stopRecordFor(e.record, e.store, { verifyRecord });
   return r.ok ? null : r.why;
@@ -533,4 +534,4 @@ function showLines(root, opts = {}) {
   return lines;
 }
 
-module.exports = { stopOnOwnerWords, STOP_WRITERS, commitOnce, bindingOf, questionText, affirmative, FIELDS, GOAL_REL, read, set, pauseOnTrigger, value, resolve, activePause, covers, quoteProblem, showLines, triggerState, recordedGoal, recordQuote, writersOf, TRIGGER_WRITERS, JUDGE_MIN };
+module.exports = { stopEntryProblem: (e, verifyRecord) => stopProblem(e, verifyRecord), stopOnOwnerWords, STOP_WRITERS, commitOnce, bindingOf, questionText, affirmative, FIELDS, GOAL_REL, read, set, pauseOnTrigger, value, resolve, activePause, covers, quoteProblem, showLines, triggerState, recordedGoal, recordQuote, writersOf, TRIGGER_WRITERS, JUDGE_MIN };

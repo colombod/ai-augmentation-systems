@@ -166,11 +166,13 @@ function quoteCheck(said, quoted) {
 }
 
 // an owner's whole input that is only an order to stop ("stop", "halt now", "stop everything") needs no question
-// beside it: stopping is the safe direction (lib/owner-words.js stopRecordFor)
+// beside it when the record says so itself: its statement is exactly STOP_STATEMENT, the one marker (goal.js stop
+// requires it of a record resting on a short quote). A bare short quote with any other statement is refused as before.
+const STOP_STATEMENT = 'stop';
+const stopOrder = (quote, statement) => String(statement || '').trim().toLowerCase() === STOP_STATEMENT && STOP_ONLY.test(normMap(quote).norm.replace(/[\s.!]+$/u, ''));
 const STOP_ONLY = /^(?:please\s+)?(?:stop|halt|pause|freeze)(?:\s+(?:it|now|everything|all))*$/i;
 function isShortQuote(quote) {
   const q = normMap(quote).norm;
-  if (STOP_ONLY.test(q.replace(/[\s.!]+$/u, ''))) return false;
   return q.split(' ').filter(Boolean).length < MIN_QUOTE_WORDS && q.length < MIN_QUOTE_CHARS;
 }
 
@@ -475,6 +477,7 @@ function validateCore(st, rec, view, mode) {
   // a bare short answer ("yes", "B") only means something next to the question it answers
   const shortNeedsQuestion = (r) => {
     if (!r.qc || !r.qc.whole || !isShortQuote(rec.quote)) return null;
+    if (stopOrder(rec.quote, rec.statement)) return null;
     if (Array.isArray(rec.answers) && rec.answers.length) return null;
     return bad('quote_mismatch', `"${String(rec.quote).trim()}" is the whole of ${r.input.id} but shorter than ${MIN_QUOTE_WORDS} words or ${MIN_QUOTE_CHARS} characters; a bare short answer only means something next to its question: pass --answers q-... (operator.js ask logs the question first)`);
   };
@@ -1791,7 +1794,7 @@ function writeLedger(projectRoot) {
 }
 
 module.exports = {
-  OperatorError, normalizeWs, quoteCheck, hasNegation, excerptFor, highStakesLabels, machineId,
+  OperatorError, normalizeWs, quoteCheck, hasNegation, isShortQuote, STOP_STATEMENT, excerptFor, highStakesLabels, machineId,
   recordDecision, recordAnswer, ratify, recordDelegation, decideUnder, revoke, recordQuestion, withdraw, ack, recordRehost,
   quarantine, repairChain,
   verifyRecord, verifyRecordsFile, find, pending, ledger, renderLedger, writeLedger, listRecords, getRecord, viewProblems,

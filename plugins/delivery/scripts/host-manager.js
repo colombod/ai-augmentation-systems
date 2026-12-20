@@ -954,17 +954,25 @@ function staleReplace(root, { hm, a, running, match, already, name, row, env, li
 // The owner's stop (goal.js stop) holds a plugin role unit down across a reboot, a manual start and a restart
 // backoff: while the pause holds, or cannot be read (fail closed), run-session starts no session and exits in the
 // way the unit does not restart. The host manager's own unit is exempt, and so is the Chief of Staff's unless the
-// owner's stop included it (goal.js stop --include-self): the owner's way to say resume must stay reachable.
-function heldByStop(root, role) {
+// owner's stop included it (goal.js stop --include-self): the owner's way to say resume must stay reachable, so
+// an unreadable pause never holds the host manager or the Chief of Staff, and holds any other role unit.
+function heldByStop(root, role, { Goal = require('./lib/goal.js') } = {}) {
   if (role === HM.ROLE) return null;
   try {
-    const Goal = require('./lib/goal.js');
     const p = Goal.activePause(root, { warn: false });
     if (!p.paused) return null;
-    const e = Goal.read(root).history.filter((h) => h.field === 'pause').pop();
-    if (role === 'chief-of-staff' && !(e && e.owner_stop && e.include_self)) return null;
+    if (role === 'chief-of-staff') {
+      // held only when a stop in force was made with --include-self: any of them, not only the latest
+      const g = Goal.read(root);
+      const pauses = g.history.filter((h) => h.field === 'pause');
+      const inForce = pauses.slice(pauses.map((h) => h.value).lastIndexOf('off') + 1).some((h) => h.owner_stop && h.include_self && !Goal.stopEntryProblem(h));
+      return inForce ? (p.by || 'the owner') : null;
+    }
     return p.by || 'the owner';
-  } catch (err) { return `its pause could not be read (${firstLine(err)})`; }
+  } catch (err) {
+    // the owner's channel fails open (an unreadable pause never keeps the Chief of Staff down); a product role unit fails closed
+    return role === 'chief-of-staff' ? null : `its pause could not be read (${firstLine(err)})`;
+  }
 }
 
 function runSession(root, o, { env = process.env, home = os.homedir(), hostname, execve, resolveBin, now, live, server, cgroupOf, stop, exec, sdFetch, ps, warn = (l) => process.stderr.write(`${l}\n`) } = {}) {

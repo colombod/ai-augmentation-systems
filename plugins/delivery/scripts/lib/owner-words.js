@@ -48,7 +48,9 @@ const PICK = {
 const STOP_VERB_SRC = String.raw`\b(?:stop(?:ped)?|halt(?:ed)?|pause[d]?|freeze|frozen|suspend(?:ed)?|shut\s*(?:it\s*|them\s*|everything\s*)?down)\b`;
 const STOP_MAX_AGE_MIN = 60;
 const STOP_ASKS = new RegExp(STOP_VERB_SRC, 'i');
-const STOP_QUESTION = /^(?:why|how|what|when|where|who|which|did|do you|does|have you|has|is|are you|was|were|can you|could you|would you|should|shall)\b/i;
+// a question about the past or a reason is no order; a polite request ("can you stop everything") is one
+const STOP_QUESTION = /^(?:why|how|what|when|where|who|which|did|do you|does|have|has|is|are|was|were|should|shall)\b/i;
+const FILLER = /^(?:(?:so|ok|okay|well|hey|and|but|then|please)\s+)+/i;
 const STOP_CONDITION = /\b(?:when|once|after|unless|until|if|whenever|as soon as)\b/i;
 const STOP_TALK = /\bstop(?:ped)?\s+(?:\w+\s+)?(?:asking|telling|talking|saying|explaining|apologi[sz]ing|waiting|repeating|nagging|pinging|messaging|reporting|answering|complaining|lecturing|bothering|writing|emailing|showing|giving)\b/i;
 const STOP_KEEP_GOING = /\b(?:keep|keeps|continue|carry\s+on|go\s+on)\s+(?:working|going|on|building|running|the work)\b|\bcontinue\b/i;
@@ -63,13 +65,14 @@ function stopRecordFor(id, store, { verifyRecord, fresh } = {}) {
   if (!w.ok) return w;
   const q = w.quote;
   const lower = q.toLowerCase();
+  const OR = require('./operator-records.js');
+  if (OR.isShortQuote(q) && w.statement.trim().toLowerCase() !== OR.STOP_STATEMENT) return { ok: false, why: `the owner's quote in ${id} ("${q}") is a bare short word; a stop on it is recorded with the statement "${OR.STOP_STATEMENT}" (operator.js record --statement ${OR.STOP_STATEMENT})` };
   if (!STOP_ASKS.test(lower)) return { ok: false, why: `the owner's quote in ${id} ("${q}") does not ask to stop or pause` };
   const not = (what) => ({ ok: false, why: `the owner's quote in ${id} ("${q}") is ${what}, not an order to stop` });
-  if (/\?/.test(lower)) return not('a question');
   if (STOP_TALK.test(lower)) return not('about what a role says, not about the team');
   const stops = clausesOf(lower).filter((c) => STOP_ASKS.test(c));
-  if (stops.some((c) => STOP_QUESTION.test(c))) return not('a question');
-  if (stops.some((c) => STOP_CONDITION.test(c))) return not('a condition');
+  if (stops.some((c) => STOP_QUESTION.test(c.replace(FILLER, '')))) return not('a question');
+  if (stops.some((c) => STOP_CONDITION.test(c.replace(/\b(?:until|unless)\s+(?:i|we)\s+(?:say|tell)\b/g, ' ')))) return not('a condition');
   if (STOP_KEEP_GOING.test(lower)) return not('an order that keeps the work going');
   const hasNegation = require('./operator-records.js').hasNegation;
   let negated = true;

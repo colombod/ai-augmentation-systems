@@ -42,16 +42,26 @@ function parse(argv) {
 // judge is on (see judgeFor); undefined means the judge is off and the rule alone decides.
 function main(argv, { cwd = process.cwd(), env = process.env, now, who: given, verifyRecord, bd, judged, recordQuestion, gh, ci, budget, pending, stopDeps } = {}) {
   const a = parse(argv);
-  const who = given || whoAmI({ cwd, env, project: a.project });
+  let who = given || whoAmI({ cwd, env, project: a.project });
   if (!who.root) return { code: 2, out: 'goal.js: no project found; pass --project <root>' };
+  // a read-only view of a product the caller's project serves: --project is honoured (the marker names the caller's own)
+  const asked = a.project ? require('path').resolve(cwd, a.project) : null;
+  const viewing = asked && (a._[0] === 'show' || a._[0] === 'sheet') && asked !== require('path').resolve(who.root);
+  if (viewing) {
+    const sv = require('./lib/owner-stop.js').servedBy(asked, who.root, stopDeps || {});
+    if (!sv.ok) return { code: 1, out: `goal.js: ${asked} is not a product ${who.root} serves: ${sv.why}.\nShowing nothing.` };
+    let team = null;
+    try { team = require('./lib/manifest.js').loadManifest(asked).team; } catch (err) { team = null; }
+    who = { ...who, root: asked, team };
+  }
   const [cmd, field, value] = a._;
   if (cmd === 'show') {
     if (a.json) {
       const g = Goal.read(who.root);
       const values = Object.fromEntries([...Object.keys(Goal.FIELDS).filter((f) => !Goal.FIELDS[f].op), 'scope', 'areas'].map((f) => [f, Goal.value(who.root, f, { g, verifyRecord, warn: false })]));
-      return { code: 0, out: JSON.stringify({ values, fields: g.fields, pause: Goal.activePause(who.root, { verifyRecord, beadOf: beadReader(who, bd) }) }, null, 2) };
+      return { code: 0, out: JSON.stringify({ project: who.root, values, fields: g.fields, pause: Goal.activePause(who.root, { verifyRecord, beadOf: beadReader(who, bd) }) }, null, 2) };
     }
-    return { code: 0, out: Goal.showLines(who.root, { verifyRecord, beadOf: beadReader(who, bd) }).join('\n') };
+    return { code: 0, out: [`showing project ${who.root}`, ...Goal.showLines(who.root, { verifyRecord, beadOf: beadReader(who, bd) })].join('\n') };
   }
   if (cmd === 'sheet') {
     const DP = require('./lib/daily-plan.js');
@@ -89,6 +99,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, now, who: given, v
     return { code: 0, out: `${field} = ${Array.isArray(r.entry.value) ? r.entry.value.join(', ') : r.entry.value} under ${a.record}` };
   }
   if (cmd === 'stop' && a['owner-record']) {
+    if (a.project && a['all-products']) return { code: 2, out: `goal.js: --project and --all-products together: name one product, or all of them.\n${USAGE}` };
     return require('./lib/owner-stop.js').ownerStop({ record: a['owner-record'], store: a['record-project'] ? require('path').resolve(cwd, a['record-project']) : who.root, project: a.project && who.root && require('path').resolve(cwd, a.project) !== require('path').resolve(who.root) ? require('path').resolve(cwd, a.project) : null, all: a['all-products'], includeSelf: a['include-self'] }, who, { env, now, verifyRecord, ...(stopDeps || {}) });
   }
   if (cmd === 'pause' && a.trigger) {

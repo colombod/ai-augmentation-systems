@@ -17,7 +17,9 @@ const dirOf = (t, instance) => path.join(t.root, '..', `${JSON.parse(fs.readFile
 const session = (t, instance, pid, status = 'idle') => ({ sessionId: `sess-${instance}`, cwd: dirOf(t, instance), name: `${instance}@x`, status, pid });
 
 // the owner says `words`; the record cites that input, as operator.js record does
-const ordered = (t, words, o) => t.decide(t.say(words, o), words, null);
+// the record carries the one marker a bare short quote needs: statement "stop"
+const ordered = (t, words, o) => require('./lib/operator-records.js').recordDecision({ projectRoot: t.root, cite: t.say(words, o), quote: words, statement: 'stop', scope: { beads: [], labels: [], initiatives: [] }, by: COS_BY }).id;
+const COS_BY = require('./testing/goal-fixture.js').COS;
 
 // a machine of fakes: two role sessions (the caller's and the product manager's under a Remote Control server),
 // one wake in flight; stopping removes what was stopped from the list the next read gives
@@ -30,6 +32,7 @@ function machine(t, { stopFails = false, units = {} } = {}) {
     serverOf: (pid) => (pid === 4001 ? { pid: 5000, self: false } : null),
     stop: (server, pid) => { m.stopped.push([server, pid]); if (stopFails) return false; m.live = m.live.filter((s) => s.pid !== pid); return true; },
     settleMs: 0,
+    gitShow: (root) => fs.readFileSync(path.join(root, '.delivery', 'team', 'team.json'), 'utf8'),
     exec: (c, a) => {
       m.systemctl.push([c, ...a]);
       if (a[1] === 'is-active') { if (m.downUnits.has(a[2])) throw Object.assign(new Error('inactive'), { status: 3 }); return 'active\n'; }
@@ -207,17 +210,18 @@ test('stop: while the pause holds, the start pass, its restarts and the watchdog
 // ---- the second round: the phrase table, served products, units, hosts, replay ----
 const OW = require('./lib/owner-words.js');
 const HM = require('./host-manager.js');
-const verifyAs = (quote, ts = new Date().toISOString()) => () => ({ ok: true, chain: [{ kind: 'decision', quote }, { kind: 'input', source: 'human', text: quote, ts }] });
+const verifyAs = (quote, ts = new Date().toISOString()) => () => ({ ok: true, chain: [{ kind: 'decision', quote, statement: 'stop' }, { kind: 'input', source: 'human', text: quote, ts }] });
 const emptyStore = () => { const d = fs.mkdtempSync(path.join(require('os').tmpdir(), 'ow-')); fs.mkdirSync(path.join(d, '.delivery')); return d; };
 
 test('stop words: the phrase table (imperatives accepted; negation within the stop clause, questions, conditions, talk and keep-going refused)', () => {
   const store = emptyStore();
   const accepted = ['stop', 'Stop', 'stop it', 'stop everything', 'please halt everything', 'pause the team', 'freeze everything', 'shut it down',
     'Stop everything stop fucking everything', 'I said fucking stop everything RIGhT now', 'FUCKING GRT ALL AGENT STOPPED NOW', 'So stop do nothing',
-    'stop everything, do not start anything', 'stop all the agents and do not restart them'];
+    'stop everything, do not start anything', 'stop all the agents and do not restart them',
+    'can you stop everything', 'could you pause the team?', 'please can you stop everything', 'stop all agents until I say', 'stop unless I say otherwise', 'stop everything until I tell you'];
   const refused = ['do not stop', "don't ever stop", 'never stop', "I don't want you to stop", 'unstoppable', 'stop waiting and start the team', 'why did you stop',
     'stop asking me', 'stop telling me what to do', 'stop talking about the vault', 'stop the build when it is red', 'stop everything and keep working',
-    'how did you stop', 'did you stop the builders', 'when did the team stop', 'stop once the PR merges', 'stop unless I say otherwise', 'stop until tomorrow', 'stop apologising'];
+    'how did you stop', 'did you stop the builders', 'when did the team stop', 'stop once the PR merges', 'stop unless the build is green', 'stop until tomorrow', 'stop apologising', 'why did you stop?', 'so why did you stop everything', 'has the team stopped', 'should we stop everything?'];
   for (const q of accepted) assert.equal(OW.stopRecordFor('dec-a-000001', store, { verifyRecord: verifyAs(q) }).ok, true, `accept: ${q}`);
   for (const q of refused) assert.equal(OW.stopRecordFor('dec-a-000001', store, { verifyRecord: verifyAs(q) }).ok, false, `refuse: ${q}`);
   // only a decision record
@@ -333,9 +337,9 @@ test('stop: with several products another product\'s Chief of Staff is not "this
   const m = machine(home);
   const deps = { ...m.deps, live: () => live.slice(), roots: [other.root], wakeRows: () => [], stop: (srv, pid) => { live.splice(live.findIndex((s) => s.pid === pid), 1); return true; } };
   const r = run(home, ['--owner-record', ordered(home, 'stop everything'), '--all-products'], deps);
-  assert.deepEqual(live.map((s) => s.pid), [4000], 'the caller stays, the other product\'s Chief of Staff is stopped');
+  assert.deepEqual(live.map((s) => s.pid), [4000, 4300], 'every Chief of Staff stays up: the caller\'s, and the other product\'s');
   assert.match(r.out, new RegExp(`\\[${path.basename(home.root)}\\] kept chief-of-staff: it is this session`));
-  assert.match(r.out, new RegExp(`\\[${path.basename(other.root)}\\] stopped chief-of-staff`));
+  assert.match(r.out, new RegExp(`\\[${path.basename(other.root)}\\] kept chief-of-staff: this product's Chief of Staff stays up so the owner can lift its pause`));
   assert.match(r.out, /delivery-lead: not stopped here: on host mac/);
   assert.equal(r.code, 1, 'something asked for is not confirmed stopped');
 });
@@ -348,7 +352,7 @@ test('stop: a host manager caller leaves the Chief of Staff up for the owner\'s 
   let r = run(t, ['--owner-record', ordered(t, 'stop everything')], m.deps, hmWho);
   assert.equal(r.code, 0, r.out);
   assert.deepEqual(m.live.map((s) => s.pid), [4000]);
-  assert.match(r.out, /kept chief-of-staff: someone must take the owner's word to resume/);
+  assert.match(r.out, /kept chief-of-staff: this product's Chief of Staff stays up/);
   const t2 = project();
   m = machine(t2);
   m.deps.ancestors = new Set();
@@ -402,4 +406,102 @@ test('stop: start.js --launch refuses, installs and starts nothing, while the pa
   assert.equal(start.pausedBy(t.root), null);
   assert.equal(run(t, ['--owner-record', ordered(t, 'stop everything')], machine(t).deps).code, 0);
   assert.match(start.pausedBy(t.root), /paused the work/);
+});
+
+test('stop: a bare short quote is recorded as a stop only with the statement "stop", and goal.js stop requires that marker', () => {
+  const t = project();
+  const R = require('./lib/operator-records.js');
+  const rec = (statement) => R.recordDecision({ projectRoot: t.root, cite: t.say('Stop'), quote: 'Stop', statement, scope: { beads: [], labels: [], initiatives: [] }, by: COS_BY });
+  assert.throws(() => rec('owner decision'), /shorter than/);
+  assert.throws(() => rec('stop everything now'), /shorter than/);
+  assert.doesNotThrow(() => rec('stop'));
+  // a record that rests on a short quote under another statement (made with a question beside it) is not a stop order
+  const q = t.ask('pause', 'stopped').q;
+  const withQuestion = R.recordDecision({ projectRoot: t.root, cite: t.say('halt'), quote: 'halt', statement: 'owner decision', scope: { beads: [], labels: [], initiatives: [] }, by: COS_BY, answers: [q] }).id;
+  const r = run(t, ['--owner-record', withQuestion], machine(t).deps);
+  assert.equal(r.code, 1);
+  assert.match(r.out, /bare short word.*statement "stop"/);
+  untouched(t);
+});
+
+test('stop: served_by is read from the committed manifest; --project with --all-products is a usage error; an unreadable host list is said and fails the exit', () => {
+  const home = project();
+  const served = product(home);
+  const id = ordered(home, 'stop everything now');
+  // the working file says served, the committed one does not
+  const lying = { ...machine(home).deps, gitShow: () => JSON.stringify({ roles: [{ id: 'chief-of-staff', retired: true }] }) };
+  const r = run(home, ['--owner-record', id, '--project', served.root], lying);
+  assert.equal(r.code, 1);
+  assert.match(r.out, /committed team\.json names no served_by/);
+  untouched(served);
+  // no committed manifest at all
+  const none = run(home, ['--owner-record', id, '--project', served.root], { ...machine(home).deps, gitShow: () => { throw new Error('fatal: not a git repository'); } });
+  assert.match(none.out, /committed .*team\.json cannot be read/);
+  untouched(served);
+  // both flags
+  const both = run(home, ['--owner-record', id, '--project', served.root, '--all-products'], machine(home).deps);
+  assert.equal(both.code, 2);
+  assert.match(both.out, /--project and --all-products together/);
+  untouched(served);
+  untouched(home);
+  // the words say everything and the host's team list is not JSON
+  const cfg = fs.mkdtempSync(path.join(require('os').tmpdir(), 'cfg-'));
+  fs.mkdirSync(path.join(cfg, 'delivery'));
+  fs.writeFileSync(path.join(cfg, 'delivery', 'host-teams.json'), '{ nope');
+  const deps = { ...machine(home).deps, env: { DELIVERY_HOST: 'pc', XDG_CONFIG_HOME: cfg }, home: cfg };
+  const u = run(home, ['--owner-record', id], deps);
+  assert.equal(u.code, 1, u.out);
+  assert.match(u.out, /COULD NOT CHECK the host's team list could not be read/);
+  assert.equal(Goal.activePause(home.root, { warn: false }).paused, true, 'its own project is still stopped');
+});
+
+test('stop: under everything words no product\'s Chief of Staff session or unit is stopped without --include-self', () => {
+  const home = project();
+  const other = product(home, { servedBy: null, withCos: true });
+  const unit = (t) => `delivery-role-chief-of-staff-${path.basename(t.root)}.service`;
+  const byDir = { [dirOf(other, 'chief-of-staff')]: { unit: unit(other), written: true, own: [unit(other)], hand: [] } };
+  const live = [{ ...session(other, 'chief-of-staff', 4300), name: 'chief-of-staff@x' }];
+  const m = machine(home, { units: { byDir } });
+  const r = run(home, ['--owner-record', ordered(home, 'stop everything'), '--all-products'], { ...m.deps, roots: [other.root], live: () => live.slice() });
+  assert.deepEqual(m.systemctl.filter((c) => c[2] === 'stop'), []);
+  assert.match(r.out, new RegExp(`\\[${path.basename(other.root)}\\] kept chief-of-staff`));
+  const again = run(home, ['--owner-record', ordered(home, 'stop everything'), '--all-products', '--include-self'], { ...m.deps, roots: [other.root], live: () => live.slice(), ancestors: new Set() });
+  assert.equal(m.systemctl.filter((c) => c[2] === 'stop').length >= 1, true, again.out);
+});
+
+test('run-session: the Chief of Staff unit is held by any include-self stop in force, and an unreadable pause fails open for it and for the host manager, closed for other role units', () => {
+  const t = project();
+  assert.equal(run(t, ['--owner-record', ordered(t, 'stop everything'), '--include-self'], machine(t).deps).code, 0);
+  // a later plain stop does not release the hold
+  const g = Goal.read(t.root);
+  const plain = { ...g.fields.pause, include_self: undefined, at: new Date(Date.now() + 1000).toISOString() };
+  delete plain.include_self;
+  g.fields.pause = plain;
+  g.history.push({ field: 'pause', ...plain });
+  fs.writeFileSync(path.join(t.root, '.delivery', 'goal.json'), JSON.stringify(g));
+  assert.ok(HM.heldByStop(t.root, 'chief-of-staff'));
+  const boom = { activePause: () => { throw new Error('goal.json unreadable'); } };
+  assert.equal(HM.heldByStop(t.root, 'chief-of-staff', { Goal: boom }), null);
+  assert.equal(HM.heldByStop(t.root, 'host-manager', { Goal: boom }), null);
+  assert.match(HM.heldByStop(t.root, 'builder', { Goal: boom }), /pause could not be read/);
+});
+
+test('goal.js show --project shows a product the caller serves, says which project in its first line, and refuses one it does not serve', () => {
+  const home = project();
+  const served = product(home);
+  const stray = product(home, { servedBy: null, withCos: true });
+  const deps = machine(home).deps;
+  const show = (argv) => goal.main(['show', ...argv], { who: { root: home.root, ...COS }, stopDeps: deps });
+  assert.equal(show([]).out.split('\n')[0], `showing project ${home.root}`);
+  assert.equal(Goal.activePause(served.root, { warn: false }).paused, false);
+  assert.equal(run(home, ['--owner-record', ordered(home, 'stop everything now'), '--project', served.root], machine(home).deps).code, 0);
+  const r = show(['--project', served.root]);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(r.out.split('\n')[0], `showing project ${served.root}`);
+  assert.match(r.out, /work: paused|work: stopped|work: paused \(dec-/);
+  assert.match(show([]).out, /work: not paused/);
+  assert.equal(JSON.parse(goal.main(['show', '--json', '--project', served.root], { who: { root: home.root, ...COS }, stopDeps: deps }).out).project, served.root);
+  const bad = show(['--project', stray.root]);
+  assert.equal(bad.code, 1);
+  assert.match(bad.out, /is not a product .* serves/);
 });

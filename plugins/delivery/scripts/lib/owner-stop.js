@@ -54,9 +54,10 @@ function stopProduct(root, { who, includeSelf, own, deps }) {
   for (const i of all.filter((x) => x.role.host !== host)) left.push(`${i.instance}: not stopped here: on host ${i.role.host}; stop it from that host`);
   const instances = all.filter((i) => i.role.host === host)
     .map(({ instance, role }) => ({ instance, role: M.canonicalRoleId(role.id), roleDir: (roster[instance] && roster[instance].role_dir) || path.join(root, '..', `${team.project}-team`, instance) }));
-  // the caller's own session, and the Chief of Staff when the host manager calls: someone must take the owner's resume
-  const kept = (i) => (own && who.instance && i.instance === who.instance) || (who.roleId === 'host-manager' && i.role === 'chief-of-staff');
-  const keepWhy = (i) => (own && who.instance && i.instance === who.instance ? 'it is this session' : 'someone must take the owner\'s word to resume');
+  // the caller's own session, and every product's Chief of Staff: its owner channel stays up so the pause can be lifted
+  const isCaller = (i) => Boolean(own && who.instance && i.instance === who.instance);
+  const kept = (i) => isCaller(i) || i.role === 'chief-of-staff';
+  const keepWhy = (i) => (isCaller(i) ? 'it is this session' : 'this product\'s Chief of Staff stays up so the owner can lift its pause');
 
   // the wakes in flight: the newest row of each supervisor still running, each checked again after its stop
   const alive = deps.wakeAlive || ((r) => WD.pidAlive(r.pid, { since: r.at }));
@@ -85,7 +86,7 @@ function stopProduct(root, { who, includeSelf, own, deps }) {
   const order = [...instances].sort((a, b) => Number(Boolean(kept(a))) - Number(Boolean(kept(b))));
   for (const i of order) {
     const sessions = sessionsKnown ? (OS.liveOf(i.instance, { roleDir: i.roleDir, live: before, prefix: team.prefix }) || []) : [];
-    const isSelf = (s) => Boolean(kept(i) && own && who.instance === i.instance) || Boolean(s.pid && self.has(s.pid));
+    const isSelf = (s) => isCaller(i) || Boolean(s.pid && self.has(s.pid));
     if (kept(i) && !includeSelf) { lines.push(`kept ${i.instance}: ${keepWhy(i)} (--include-self stops it too)`); continue; }
     // every unit the plugin wrote for this role, running or backing off to restart, is stopped; the session list does not show it
     const served = deps.unitOf ? deps.unitOf(i.roleDir) : R.unitServing(i.roleDir, { home: deps.home });
@@ -125,31 +126,43 @@ function stopProduct(root, { who, includeSelf, own, deps }) {
   return { lines, asked, left };
 }
 
-// The projects an owner stop covers. Its own; --project: a product its Chief of Staff serves (its manifest's
-// chief-of-staff role names this project in served_by); the words saying everything: its own and every product it
-// serves; --all-products: every product on the host. -> { roots } | { refused }
-function targetsOf(o, own, w, deps) {
+// Whether root is a product `own` serves: its Chief of Staff role names own in served_by, read from the committed
+// manifest (git show HEAD:...), never the working file, so an edit nobody committed cannot make a product served.
+// -> { ok: true } | { why }
+const TEAM_FILE = '.delivery/team/team.json';
+function servedBy(root, own, deps = {}) {
   const M = require('./manifest.js');
-  const servedBy = (root) => {
-    let team;
-    try { team = M.loadManifest(root).team; } catch (err) { return { why: `its team.json cannot be read (${firstLine(err)})` }; }
-    const cos = (team.roles || []).find((r) => M.canonicalRoleId(r.id) === 'chief-of-staff');
-    if (!cos || !cos.served_by) return { why: 'its team.json names no served_by on its chief-of-staff role, so it has its own Chief of Staff' };
-    return same_(cos.served_by, own) ? { ok: true } : { why: `its Chief of Staff is served by ${cos.served_by}, not by ${own}` };
-  };
+  const show = deps.gitShow || ((r) => require('child_process').execFileSync('git', ['-C', r, 'show', `HEAD:${TEAM_FILE}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 10000 }));
+  let team;
+  try { team = JSON.parse(show(root)); } catch (err) { return { why: `its committed ${TEAM_FILE} cannot be read (${firstLine(err)})` }; }
+  const cos = ((team && team.roles) || []).find((r) => M.canonicalRoleId(r.id) === 'chief-of-staff');
+  if (!cos || !cos.served_by) return { why: 'its committed team.json names no served_by on its chief-of-staff role, so it has its own Chief of Staff' };
+  return same_(cos.served_by, own) ? { ok: true } : { why: `its Chief of Staff is served by ${cos.served_by}, not by ${own}` };
+}
+
+// The projects an owner stop covers. Its own; --project: a product its Chief of Staff serves; the words saying
+// everything: its own and every product it serves; --all-products: every product on the host.
+// -> { roots, left? } | { refused }. left: what could not be read, which makes the exit non-zero.
+function targetsOf(o, own, w, deps) {
   const host = () => {
     const HM = require('./host-manager.js');
     const env = deps.env || process.env;
     const home = deps.home || os.homedir();
-    try { return deps.roots || HM.teamRoots(HM.readHostTeams(HM.hostFile(env, home)).teams, HM.unitRoots(HM.unitDir(home))); } catch (err) { return []; }
+    if (deps.roots) return { roots: deps.roots };
+    try {
+      const f = HM.readHostTeams(HM.hostFile(env, home));
+      return { roots: HM.teamRoots(f.teams, HM.unitRoots(HM.unitDir(home))), ...(f.unreadable ? { unreadable: f.unreadable } : {}) };
+    } catch (err) { return { roots: [], unreadable: firstLine(err) }; }
   };
   if (o.project && !same_(o.project, own)) {
-    const r = servedBy(o.project);
+    const r = servedBy(o.project, own, deps);
     return r.ok ? { roots: [path.resolve(o.project)] } : { refused: `${o.project} is not a product ${own} serves: ${r.why}` };
   }
-  if (o.all) return { roots: [...new Set([own, ...host()].map((r) => path.resolve(r)))].sort() };
-  if (w.all) return { roots: [path.resolve(own), ...[...new Set(host().map((r) => path.resolve(r)))].filter((r) => !same_(r, own) && servedBy(r).ok).sort()] };
-  return { roots: [path.resolve(own)] };
+  if (!o.all && !w.all) return { roots: [path.resolve(own)] };
+  const h = host();
+  const left = h.unreadable ? [`the host's team list could not be read (${h.unreadable}), so the products it names were not looked for`] : [];
+  const roots = [...new Set(h.roots.map((r) => path.resolve(r)))].filter((r) => !same_(r, own));
+  return { roots: [path.resolve(own), ...(o.all ? roots : roots.filter((r) => servedBy(r, own, deps).ok)).sort()], left };
 }
 
 // -> { code, out }. o: { record, store, project, all, includeSelf }; who: { root (the caller's own project), roleId, instance }
@@ -164,8 +177,9 @@ function ownerStop(o, who, deps = {}) {
   const t = targetsOf(o, who.root, w, deps);
   if (t.refused) return refuse(t.refused);
   const out = [`The owner's words in ${o.record}: "${w.quote}" -> ${w.value}${t.roots.length > 1 ? `, ${t.roots.length} products` : ''}.`];
-  const left = [];
+  const left = [...(t.left || [])];
   const summary = [];
+  for (const l of left) out.push(`COULD NOT CHECK ${l}`);
   for (const root of t.roots) {
     const tag = `[${path.basename(root)}]`;
     const r = Goal.stopOnOwnerWords({ root, who: { ...who, root }, record: o.record, store: w.store, verifyRecord: deps.verifyRecord, now: deps.now, includeSelf: o.includeSelf });
@@ -182,4 +196,4 @@ function ownerStop(o, who, deps = {}) {
   return { code: left.length ? 1 : 0, out: out.join('\n') };
 }
 
-module.exports = { ownerStop, stopProduct, targetsOf };
+module.exports = { ownerStop, stopProduct, targetsOf, servedBy };
