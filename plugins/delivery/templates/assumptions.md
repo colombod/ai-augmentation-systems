@@ -17,7 +17,7 @@ how many tools it shows, what a manifest accepts), `platform` (our runtime, fram
 
 **Criteria.** `<story id>#<criterion number>`, space separated; a bare story id means every criterion.
 A story whose criteria sit on an `external-host` assumption that is still `assumed` is not ready, and
-its claim is refused until the spike for it has a result in the real host and the decision owner has
+nobody claims it until the spike for it has a result in the real host and the decision owner has
 acknowledged it. A `refuted` one stops its stories and pauses their area until the design changes.
 
 **Decision owner.** `DM`, `PM`, or `owner` when the answer decides scope.

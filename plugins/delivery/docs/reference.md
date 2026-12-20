@@ -5,7 +5,7 @@ runs on, the operator-decision machinery, the artifacts, and why the pipeline is
 it is. The README is enough to start; read this when you need to know exactly what happens.
 
 - [Sessions you run vs reviewers they call](#sessions-you-run-vs-reviewers-they-call)
-- [The shipping team's mechanisms](#the-shipping-teams-mechanisms): roles, hooks, lanes, the leak guard, bead discipline, plan sync
+- [The shipping team's mechanisms](#the-shipping-teams-mechanisms): roles, hooks, bead discipline, plan sync
 - [Operator decisions in detail](#operator-decisions-in-detail)
 - [Using it with superpowers](#using-it-with-superpowers)
 - [The five ideas doing the real work](#the-five-ideas-doing-the-real-work)
@@ -32,7 +32,7 @@ the commands) and they stay up.
 | Progress Observer (optional, `full`) | `progress-observer` | haiku | the record stays true: re-checks merged/deployed/verified claims, liveness, stale claims |
 | Spike Researcher (optional, `full`) | `spike-researcher` | sonnet | answers `spike` beads from the architecture |
 | Reality Checker (optional, `full`) | `reality-checker` | sonnet | runs reality-check scripts on the real customer surface with browser control or computer use; writes evidence rows and captures only. On by default when a declared surface is not scriptable |
-| Technical Writer (optional, `full`) | `tech-writer` | sonnet | the product's documentation: README, quick start and reference kept true to the shipped version, and runnable quick-start steps, both for someone typing commands and for an agent following a brief, which the Reality Checker can execute; documentation only, in its own worktree (its git group, `git-write-docs`, takes path operands its lane writes and refuses checkout, reset, merge, pull, rebase, cherry-pick, stash and `restore --source`), and opens the pull request |
+| Technical Writer (optional, `full`) | `tech-writer` | sonnet | the product's documentation: README, quick start and reference kept true to the shipped version, and runnable quick-start steps, both for someone typing commands and for an agent following a brief, which the Reality Checker can execute; documentation only, in its own worktree (its git group, `git-write-docs`, takes path operands inside the documentation and never checkout, reset, merge, pull, rebase, cherry-pick, stash or `restore --source`: a rule the role keeps), and opens the pull request |
 | Host manager | `host-manager` | opus | optional, one per machine rather than per team, in no preset: opened from the Claude app, it reports what has stopped across every product team on the machine (host jobs and role sessions alike) and starts it again (`scripts/host-manager.js`); no product work, no bead claims, no repository writes |
 
 The role id `delivery-lead` is kept for compatibility (manifests, lanes, record ids); the role
@@ -61,7 +61,7 @@ why some names appear in both lists.
 | `chief-of-staff` | composed into the Chief of Staff role | does a real source already settle this question |
 | `pr-reviewer` (no edits) | the Delivery Manager, for every pull request before the merge gate | does this head meet its story's criteria, with the suite's output quoted |
 
-The `pr-reviewer` is the one lens with a lane of its own, when the Delivery Manager dispatches it (any other role's dispatch keeps that role's lane). A Delivery Manager's lane runs no product code, so a reviewer that inherited it could not run the tests it must quote; with one builder on the team, this subagent is the independent reviewer. Its lane: read everything; check out and test a head only through `review-run.js` (`checkout <pr> <full head sha>`, `test <pr>`), which keeps the clone at `review/pr-<pr>` of the role directory; edit files only in that clone (to break a covered line and see its test fail), never in its `.git/` nor a role marker or team manifest, in any letter case. Everything else is refused, the reviewer's own git writes and `mkdir` included: git run by the reviewer was once pointed outside `review/` through a fake bare repository, so `review-run.js` runs git itself, with the repository and work tree named and discovery, hooks and fsmonitor off.
+The `pr-reviewer` is the one lens with a lane of its own, when the Delivery Manager dispatches it (any other role's dispatch keeps that role's lane). A Delivery Manager runs no product code, so a reviewer that inherited its settings could not run the tests it must quote; with one builder on the team, this subagent is the independent reviewer. Its lane: read everything; check out and test a head only through `review-run.js` (`checkout <pr> <full head sha>`, `test <pr>`), which keeps the clone at `review/pr-<pr>` of the role directory; edit files only in that clone (to break a covered line and see its test fail), never in its `.git/` nor a role marker or team manifest, in any letter case. Everything else is refused, the reviewer's own git writes and `mkdir` included: git run by the reviewer was once pointed outside `review/` through a fake bare repository, so `review-run.js` runs git itself, with the repository and work tree named and discovery, hooks and fsmonitor off.
 
 **A sealed test run has a network of its own**, holding only a loopback, so no test can reach a service on the host, whatever environment its process was started with; a host that cannot create that namespace fails the run with bubblewrap's error and runs nothing. One exception: `review-run.js` keeps the network for another product's test command, whose install step may need it, and the run prints that it did. It is asked for with `--keep-network-for-review`, checked against the parent process being `review-run.js`: that check guards against a mistake and is no security boundary, since a process on the host that could fake it already has the network. No environment variable or `team.json` setting turns it on, and `review-run.js` says when it did not keep it and why. What keeps this plugin's own suite off the host is the runner: started as the suite (no `--` command), under any file name, it refuses to run outside a private network. That check does not see a kept-network command that calls `node --test` on the test files directly. A seal from an older runner records no host namespace and counts as private only with a lone loopback interface, which cannot tell a host that has nothing else. The one exception is an unsealed run the owner recorded (`DELIVERY_TEST_UNSEALED_RECORD`), which carries `DELIVERY_UNSEALED_TEST_RUN=1`: the service directory client then posts nothing, and no session or scope started from that run inherits the mark. `review-run.js test` runs the product's own test command, in whatever language the product is written: `test_command` in `team.json` when the owner sets it (one line of shell, the command CI runs from the repository root, for example `dotnet test`, `./gradlew check`, `cargo test`, `make ci`), otherwise the one the repository's build files name, with its install step where the toolchain needs one (`npm ci && npm test`, `bundle install && ...`): a Makefile `test` target first, else .NET, Rust, Go, Maven, Gradle, sbt, Python, Ruby, Elixir, PHP, Swift, Dart and Flutter, Haskell, Zig, CMake, Node.js and Deno, A repository with several of these and no `make test` is refused with the candidates named, never guessed; `start.js` says at setup which command it found. It runs only in `review/pr-<pr>`, with the role's `DELIVERY_*`, beads and repository-pointing git variables cleared, and takes no extra arguments (a runner's own options can point it outside the clone); `test_timeout_minutes` (default 60) bounds it. Everywhere but Windows it runs through the sealed runner (`scripts/testing/run-tests.js -- <test_command>`), so the product's suite gets a capped private /tmp the OS destroys, like every test run. The lane never lists runners itself: a list locks languages out, and a wildcard was got past with `timeout ... git push`.
 
@@ -76,7 +76,7 @@ session its role and keep it:
 - **Role briefs**: `roles/*.md`. Project-specific briefs go in the project repo under `.delivery/team/briefs/`.
 - **Experts**: the product's own specialists (infrastructure, security, scalability) as subagent definitions in the project repo under `.delivery/team/experts/<name>.md`, written by Staffing. `prepare-role` copies each into the role session's `.claude/agents/`, keeps a list of what it installed in `.claude/.delivery-managed-agents.json`, removes an expert the project no longer defines, never overwrites an agent the user wrote, and reports a malformed expert (no `name`, a `name` that is not the file name, no `description`) or more than five.
 - **The manifest**: `.delivery/team/team.json` and `hosts.json` in the private project repo (templates in `templates/`). [team-example.md](team-example.md) explains each field.
-- **Session names**: every role session is named `<instance>@<team>`, `<team>` being the manifest's `prefix` without a trailing `-` (`builder@acme`); `start.js` prints and launches with that name, the watchdog's fresh wakes use it, and each role brief lists every peer's under Session. Claude Code session names are shared by every session on the machine, so two teams on one host that both name a session `chief-of-staff` reach each other's: it happened, when a scratch team's join reports reached another team's Chief of Staff. The message routing (`lib/inbox.js`, the Chief of Staff's routing record) reads `<instance>@<team>` back to the instance and treats another team's prefix as no role here. The send guard (`hooks/scripts/send-guard.js`, PreToolUse on `SendMessage` and `mcp__ccd_session_mgmt__send_message`) refuses, in a role session, a send to a bare role or instance name (any role the plugin defines, `steward` and `delivery-manager` included) and to a role name qualified with another team's prefix. A name that is no role (`main`, a subagent id) and this team's qualified names pass; a trailing ` [ref]` is ignored. Outside a role session it does nothing. For the transition, while sessions started before qualified names still run under bare names, a bare name passes with a warning, which says the send is kept for that instance, when it is an instance in the sender's own manifest, running or not, unless a live session of that name (Claude Code's `~/.claude/sessions/<pid>.json` records whose pid still runs) runs anywhere but that instance's role directory of the sender's team, the directory holding that instance's role marker for the same project. A teammate that is not running is never a reason to refuse: the send fails as unreachable and is kept for that role, and the watchdog wakes it with it (`route-check.js`). A live session of that name elsewhere (another team's, or two teams' at once), or session records that cannot be read: refused. This fallback goes once every role has started fresh under its qualified name. A role session started by the team revive, a wake or by hand runs under a name Claude Code makes up (`builder-92`, `reality-checker-82`), which is what `ListAgents` shows, and Claude Code's `SendMessage` refuses any name with `@`, so a qualified name cannot be sent to at all. A name that exactly names a live session running in one of this team's role directories, the directory holding that instance's role marker for the same project, is therefore that session, and the send passes with nothing to say, whatever the session is called. The start of such a name is not enough, and a name that a live session outside this team also holds, or session records that cannot be read, are refused as before. Every refusal ends with how this team can be reached in a form `SendMessage` takes: its live sessions by the name `ListAgents` shows, or `uds:<socket>` for a session whose name holds `@`, each with its instance, leaving out a name a live session outside this team also holds; or, when none can be reached that way, that none can, and a bare instance name a send to passes now (one no live session outside this team holds, never the name just refused), which an unreachable send leaves kept for that role; or, with no such name, that nothing would be delivered and to write the message as a bead note (a refused send runs no PostToolUse, so nothing is kept for it). The team join step (`/delivery:team join`) reports to the Chief of Staff the same way. No refusal or warning advises an `<instance>@<team>` name. The generated `CLAUDE.local.md` says the same: message the listed name or the `uds:` address, the Session column only saying which session is which role (hjx.1.6.13).
+- **Session names**: every role session is named `<instance>@<team>`, `<team>` being the manifest's `prefix` without a trailing `-` (`builder@acme`); `start.js` prints and launches with that name, the watchdog's fresh wakes use it, and each role brief lists every peer's under Session. Claude Code session names are shared by every session on the machine, so two teams on one host that both name a session `chief-of-staff` reach each other's: it happened, when a scratch team's join reports reached another team's Chief of Staff. The message routing (`lib/inbox.js`, the Chief of Staff's routing record) reads `<instance>@<team>` back to the instance and treats another team's prefix as no role here. Send to the name `ListAgents` shows for the session, never a bare role name or another team's qualified name; `SendMessage` refuses some of these itself and lists this team's live sessions. The send-guard script under `hooks/scripts` is not registered and enforces nothing.
 - **`scripts/prepare-role.js --project <root> --instance <id>`** creates one directory per role
   instance with its own settings (model, env, actor), a composed `CLAUDE.local.md`, a clone of the
   project repo and, for builders, a worktree of the product repo. The env includes
@@ -91,8 +91,7 @@ session its role and keep it:
   non-zero with one line naming who may prepare, writing nothing; `start.js` outside a role prepares
   every instance. It refuses to write a marker missing any of instance, role, project_root, actor,
   host, model or prepared_at, naming the field. The marker and `.claude/settings.json` or
-  `settings.local.json` of a role directory are written only by `prepare-role`: the lane refuses a
-  Write, Edit or shell write to them for every role, `any` lanes included.
+  `settings.local.json` of a role directory are written only by `prepare-role`; no role writes them (a rule the role keeps; nothing checks it).
 - **Registering a session on the roster.** The plugin registers no hook, so a role session registers
   itself: `node <plugin>/scripts/team-join.js register`, run in its role directory (the `team` and `join`
   skills run it as step 4, then read `team-status.js`). It writes only that session's own entry through
@@ -103,88 +102,7 @@ session its role and keep it:
   a missing session id is refused with one line and nothing is written. It also records the session's own transcript path (derived from the session id), and `team-status.js` and the watchdog read the transcript's modification time as activity as well as `last_seen`, which nothing else refreshes: a session that stays quiet past the staleness window shows `stale` unless it runs `register` again. Under `DELIVERY_WAKE=fork` it
   records a fork beside the open session, as below. Claude Code loads the role's `CLAUDE.local.md` by
   itself.
-- **Hooks** (as of 0.44.0 `hooks/hooks.json` registers none but the ledger recorder; what follows is what the scripts under `hooks/scripts/` do when something runs them, none of which the plugin runs; each is inert outside a role session unless noted):
-  - SessionStart (not run; `team-join.js register` above does the registration) rewrites `CLAUDE.local.md` from the manifest, registers the session in the
-    roster and captures operator input. On clear and compact it restates the role; on startup
-    and resume it restates it only when `CLAUDE.local.md` changed in this run (otherwise the
-    natively loaded copy is current) and adds the claim line. A role holding work is told to continue
-    it, then read `bd ready` and its messages; a role holding nothing is given the first turn
-    (`scripts/lib/first-turn.js`): read its in-progress beads, then `bd ready`, then its messages, and
-    take the next ready item its brief gives it, or add a note that starts `Blocked:` with the reason.
-    The UserPromptSubmit line for a role with no claim says the same in short.
-  - UserPromptSubmit captures operator input, marks the turn and, when the claim changed, adds a
-    one-line reminder of it (and, once, a reminder that the last turn left no note on its claim).
-  - PreToolUse: the lane (writes, shell commands, MCP), the leak guard (product repo), the bd
-    guard (claims, structure, the ready and done gates) and the operator channel guard (`AskUserQuestion`,
-    `PushNotification`, `SendUserFile` for roles other than the Chief of Staff and the Product
-    Manager). The setup guard (`hooks/scripts/setup-guard.js`: decisions before the tool in
-    `setup.js`, the after-check in `setup-net.js`; on Write, Edit, MultiEdit, NotebookEdit, Bash,
-    Monitor and PowerShell, before and after the tool) is the exception to "inert outside a role
-    session": it binds every Claude Code session on the host, team role or not, because the session
-    that once moved the team's temp files into the home directory was not a role session. As of 0.44.0 `hooks/hooks.json` registers no hooks and no script installs a
-    user-level hook, so the scripts described under Hooks are not run by the plugin; they remain in the
-    tree until the standing-team runtime is retired (sprint 0b). An earlier version's user-level guard
-    stays on a host until it is removed by hand.
-
-    Before the tool it refuses any change of where temp files go (`TMPDIR`, `CLAUDE_CODE_TMPDIR`,
-    `TMP`, `TEMP`, `TEMPDIR` added or changed) in a Claude settings file (any `settings.json` or
-    `settings.local.json` under a `.claude` directory, `CLAUDE_CONFIG_DIR`, managed settings), a shell
-    or session environment file (`~/.bashrc`, `~/.bash_aliases`, `~/.bashrc.d/*`, `~/.profile`,
-    `~/.zshrc` and the like, any `.envrc`, `~/.config/fish/*`, `~/.config/environment.d`, systemd user
-    units, `/etc/environment`, `/etc/profile.d`, `$CLAUDE_ENV_FILE`), or by a command: one that
-    persists it (`systemctl --user set-environment`, `launchctl setenv`, `setx`,
-    `[Environment]::SetEnvironmentVariable`, `claude config set`, `claude --settings`), a redirect,
-    `tee` or `sed -i` onto one of those files, a `cp` or `mv` of a file whose content sets one, or a
-    heredoc or inline script (`python3 - <<EOF`, `node -e`, `bash -c`, ...) that names a temp
-    variable, whole or assembled from quoted parts, names one of those files and writes to one: the
-    target of each write call is judged, so a script that reads settings and writes `report.txt`
-    passes, while a target that cannot be resolved (a variable from a glob, an argument) counts as
-    guarded. That refusal stands even when no operator record can be read. Removing such a setting is
-    allowed (that is how a wrong one is reverted), and so are a one-off `TMPDIR=x cmd` (also beside a
-    `cp` or a redirect elsewhere), `export` inside one command, reading (`echo $TMPDIR`,
-    `grep TMPDIR ~/.bashrc`, a script that only loads a settings file), and fixtures: a project
-    settings file or `.envrc` under a `test`, `tests` or `fixtures` directory or in the host's temp
-    directory is not guarded unless it is a role directory's. It also refuses switching the guard off:
-    `claude plugin disable|uninstall|remove` of delivery, a delivery `enabledPlugins` entry set to
-    false (or removed from a user settings file), `disableAllHooks` or `allowManagedHooksOnly` set to
-    true in any settings file (they switch off every settings and plugin hook, both copies of this
-    guard included), by an edit, `jq`, a script or `claude config set`, and removing the user-level
-    guard hook or removing, moving, truncating or overwriting its launcher. Its own installer's write
-    adds the hook and passes. A change of another environment
-    variable (upper-case, matched case-sensitively), or of a settings key named beside "settings",
-    "env" or "config", is refused only when a recorded operator decision or settled answer forbids it:
-    the key and a prohibition (never, not, no, must not) in the same sentence, with no request for the
-    change ahead of the key ("Repair the PATH" asks for it). A host reboot is refused when a record says
-    never to rely on a restart.
-
-    After the tool, the after-check compares the guarded files (the user config dir's settings, managed
-    settings, the shell and environment files above, and the `.claude` settings of every role directory
-    of each project the host serves, from its roster and its default team directory) with a snapshot
-    taken before it: only the temp variable values, the delivery `enabledPlugins` values,
-    `disableAllHooks` and `allowManagedHooksOnly`, the guard hook entries, the launcher and the temp
-    assignment lines, kept in the plugin's state directory (`CLAUDE_PLUGIN_DATA`,
-    else `<config dir>/delivery/state`, never /tmp) and deleted after the check. A temp variable added
-    or changed, the plugin disabled, a hook switch turned on or the guard hook removed is put back in
-    place (those keys or lines only, the rest of the file as the tool left it; a removed or overwritten
-    launcher is written again by its installer, with its hook entries), and the result is blocked with the same reason,
-    saying what was reverted. So a `cp` from a variable, a script run from a file or a name built at run
-    time is caught too. Restoring is idempotent: the plugin hook and the user-level hook both running
-    after one tool is harmless. Known limit: a write made after the tool returns (a `run_in_background`
-    command, `nohup` or a `&` job) lands after the after-check and is not reverted; the host job's next
-    cycle reinstalls the user-level hook entries and launcher, but not a temp variable or a hook switch.
-
-    The records read are those of the session's role project, of every project the watchdog host job
-    serves on this host (its systemd units or launchd agents), and of `DELIVERY_PROJECTS`, and only when
-    a call is a candidate setup change (after the tool, only once a change was found). The reason names
-    the record ids, says the change is not a session's call, and points to the Chief of Staff; it never
-    asks the operator to approve or undo anything. On an internal error it allows, except an input that
-    plainly targets a settings file and names a temp variable.
-  - Stop: captures operator input, then the operator checks for the Chief of Staff and the Product
-    Manager (an unrecorded input, a relay request, asked of the [typed judge](#the-typed-judge) first
-    when it is on), at most two blocking stops per turn.
-  - PostToolUse and PostToolUseFailure: the invocation recorder, writing only with
-    `DELIVERY_LEDGER=1`; synchronous for a successful Write, Edit or NotebookEdit (it hashes the
-    file as the tool left it), async for everything else.
+- **Hooks.** `hooks/hooks.json` registers one script, `record-invocation.js` (the invocation recorder, non-blocking, writing only with `DELIVERY_LEDGER=1`). The other scripts under `hooks/scripts/` are not registered, are not run by the plugin and enforce nothing; the plugin installs no user-level hook. What does hold is the native permission settings `prepare-role` writes, and the checks the plugin's own scripts make when run.
 - **`/delivery:team`** compares the roster with the manifest (live, stale, missing, wrong model),
   warns when bd cannot find a database, and counts operator entries not yet pushed, inputs waiting
   for a record and inferred answers waiting for ratification. `/delivery:team join` confirms a
@@ -219,107 +137,11 @@ session its role and keep it:
 
 ### Lanes
 
-Each role file declares `lane_writes` (paths it may edit, relative to its role directory) and
-`lane_bash` (command groups from `hooks/lane-groups.json`). A PreToolUse hook refuses anything
-else and names the sanctioned path: managers route work to builder beads, builders never touch
-plans. Subagents go through the same hook. Refusals are logged to `.delivery-lane.log` in the role
-directory. A role file without `lane_bash` gets read-only groups; every role may write the
-harness's own plan and memory files under `~/.claude`.
+Each role file declares `lane_writes` and `lane_bash` (command groups from `hooks/lane-groups.json`). The lane script (`hooks/scripts/lane.js`) and its guards exist under `hooks/scripts`, but `hooks/hooks.json` registers only `record-invocation.js`, so they are not registered and enforce nothing. What does hold: the native deny and allow rules `prepare-role.js` writes into each role's `settings.local.json` (the permission settings), and the checks scripts make when they are run. Everything else a brief says about lanes is a rule the role keeps itself.
 
-The lane covers every shell channel and MCP: `Monitor` commands are judged like Bash,
-`PowerShell` is allowed only for roles with `any`, and any other tool carrying a `command` is
-treated as Bash when `hooks.json` routes it to the hook. For roles without `any`, MCP tools are
-read-verb only unless the role file's `lane_mcp` names them; the managers' `lane_mcp` allows
-session messaging and listing.
+### Plan text and the product repository
 
-Browser, desktop and computer-use tools reach the owner's apps and the customer surface. The reach
-servers are `Claude_Browser`, `claude-in-chrome`, `computer-use`, `Claude_Code_iOS_Simulator`,
-`playwright`, `chrome-devtools` and `puppeteer` (and, for the hook, their `plugin_<name>_` copies).
-Only a reach lane has them:
-
-- **The Reality Checker** (its role file says `lane_reach: true`) has all of them, except
-  `request_credentials`, the clipboard tools and `request_full_control` / teach access: a sign-in,
-  consent or payment step is an owner-queue step, never typed by an agent.
-- **A builder (or another non-manager) opted in** with `"reach": true` on its `team.json` entry gets
-  *local* reach (R-05): browser tools whose `url` is a local development host (`localhost`,
-  `127.0.0.1`, `::1`, `*.localhost`, `*.test`) and actions in those browsers, for its own UI work;
-  never the owner's own Chrome (`claude-in-chrome`) or desktop (`computer-use`). Re-run `prepare-role`
-  after changing it.
-- **Every other role** is refused by the hook ("real-surface runs belong to the Reality Checker, with
-  a script"). The manifest refuses `reach` for a manager by id or by brief (the Chief of Staff, the
-  Product Manager, the Delivery Manager, Staffing, or a custom id using one of their briefs), and the
-  hook ignores `reach` on a manager even when `team.json` was edited after `prepare-role`.
-
-`prepare-role` writes native deny rules for the seven server names above, so they hold where the hook
-cannot (a hook that fails open, a broken manifest). A browser or desktop MCP server with another
-name has no native rule: for a manager lane the hook's read-verb filter refuses its actions but lets
-read-shaped tools (`list_pages`, `get_page_text`) through, and for an `any` lane (builders, the Spike
-Researcher) only the hook stands, and shell routes (`osascript`, `open`, a test runner driving a
-browser) are cooperative trust, like the rest of an `any` lane.
-
-Merging is the Delivery Manager's: for every other role, `any` lanes included, the hook refuses
-`gh pr merge`, the merge endpoints through `gh api`, a push to the default branch (`main`,
-`master`, or what `origin/HEAD` names; a bare `git push` while on it), `git merge` while on it,
-and MCP merge tools; `prepare-role` adds a native `Bash(gh pr merge:*)` deny rule for those roles.
-A builder pushes its own branch and merges the default branch into it to resolve a conflict. The
-Delivery Manager requests an independent review (a reviewer subagent or another session, never the
-author) and merges only on a passing review of the pull request's current head; a conflict or new
-commits send the pull request back to its owner and to review again. Its own `gh pr merge` sits in
-the `gh-merge` group and passes only through the merge gate (below). Closing and reopening a pull
-request (`gh pr close`, `gh pr reopen`) is the Delivery Manager's alone too: the `gh-close` group, in no
-other role's lane, so a pull request replaced by another is closed by the role that merges.
-
-Where `gh pr create` (GraphQL) is refused, a role opens its pull request through REST:
-`gh api -X POST repos/<owner>/<repo>/pulls -f title='<the change>' -f head=team/<instance> -f base=main -f body='Refs <bead id> ...'`.
-The `gh-write` group and the leak guard accept exactly that shape (inline `title`, `head`, `base`, optionally
-`body`, `draft`), and scan the title and body like `gh pr create`; every other `gh api` write, a body read from
-a file, and any other endpoint stay refused.
-
-### The leak guard
-
-In a product worktree, commit, PR, issue and release text (through Bash, Monitor or PowerShell)
-is checked against `.delivery/team/denylist.txt`, plan files cannot be written, and
-`gh issue create` is refused. For roles that touch product, GitHub- and GitLab-style MCP tool
-inputs pass the same scan and MCP issue creation is refused. Builders use plain
-`git commit -m "text"`: command substitution, heredoc messages, `-F` files and `$VAR` in message
-or push-option arguments are refused so the text can be checked.
-
-**The strategy leak gate** extends the guard from headings to the whole private plan:
-
-- **What it catches.** Exact terms: the denylist, plus `.delivery/team/leak-extras.txt` (one per line: customer
-  names, codenames, prices; the Product Manager keeps it). Copied passages: any 8 consecutive words from a text
-  file under the project's `.delivery/`, whatever the case, punctuation or line breaks. Runs of fewer than five
-  real words (numbers, ids, paths) and fenced code in Markdown plans are not counted, so quoting the product's
-  own code back in a plan does not refuse the builder who changes it.
-- **Where.** Every channel above, plus: the added lines of the change a `git commit` records in the product
-  (`git diff --cached`, or against HEAD with `-a`); the text a Write, Edit or MultiEdit puts into a product file;
-  branch and tag names in `git push`, `checkout -b`, `switch -c`, `branch` and `tag` (deleting a name always
-  passes); and `gh` writes that name the product repository (`-R`, or `repos/<owner>/<repo>` in `gh api`) from
-  any directory, so the Delivery Manager's comments, merge subjects and REST merges are checked too. That last
-  one needs `product_github` in `team.json`, which `start.js` writes.
-- **Public by design.** `.delivery/team/leak-allow.txt` lists terms and sentences that are meant to be public
-  (the product's name, a public customer, a sentence written for the README). An allowed term leaves the term
-  list; an allowed sentence's passages leave the fingerprint. A refusal names the matched words and the private
-  file they came from, and says to rewrite in your own words or message the Product Manager.
-- **Only new text.** A line the product file already has, or one a commit moves or re-indents, is not checked:
-  what was public before the gate existed never locks out the next person to edit that file.
-- **The `Refs` line.** A `Refs <bead id>` line (ids with a hyphen and a digit, comma-separated) is not scanned:
-  story and spike ids contain the initiative's slug, which the denylist holds.
-- **Kept fresh without anyone running it.** The fingerprint (salted hashes, no plan text) lives in
-  `.delivery/cache/leak/`, git-ignored, and is rebuilt on the next check after any plan file changes
-  (about 75 ms for a 12,000-passage plan; a commit's check stays under 300 ms).
-- **What it does not promise.** Paraphrase, a summary in other words, and meaning are not caught. Seven
-  copied words are not caught. Text already public cannot be recalled: a leak in history stays in forks and
-  caches, so the gate's job is to stop it before it is written.
-
-Measured on a real private plan and its public product repository: the gate found a sentence of the private
-plan already copied into a public test file, and hit 3 of 595 public files in all, each a sentence the plan and
-the product share verbatim (the allowlist's job).
-
-The guard is the first line, not the last. It fails closed inside the product worktree, but it
-is not a boundary against a determined session with unrestricted Bash (file contents, git
-plumbing, persistent git configuration and pushes from other repositories are out of its reach).
-For the durable control, scan the denylist on the product remote, for example:
+The leak-guard script exists under `hooks/scripts` but is not registered and enforces nothing; keeping plan terms out of the product repository is a rule the Product Manager and every builder keep themselves. The one durable control is a scan on the product remote, for example a workflow that fails a push whose commit messages carry a plan phrase:
 
 ```yaml
 # .github/workflows/denylist.yml — fails a push whose commit messages carry a plan phrase.
@@ -365,14 +187,14 @@ The catalogue is `judge/questions.json`, versioned per question:
 
 | Question | Type | Used by | Mode |
 |---|---|---|---|
-| `relay_request` v1.2 | probability | the Chief of Staff's and Product Manager's Stop hook | confirms or overrules the regex (below) |
-| `divergence` v2 | none, minor, serious | the done gate (bd guard on close) | warn-only until re-measured on real gate summaries |
-| `shippable_unit` v2 | yes, partial, no | the ready gate (`ready.js`, bd guard on claim) | advisory: a warning at most |
+| `relay_request` v1.2 | probability | `judge.js ask`, run by the role | confirms or overrules the regex (below) |
+| `divergence` v2 | none, minor, serious | the done check (`evidence.js`) | warn-only until re-measured on real gate summaries |
+| `shippable_unit` v2 | yes, partial, no | the ready check (`ready.js`) | advisory: a warning at most |
 | `builds_on_verified` v2 | strongly, partly, new area | library and CLI only for now | advisory |
 | `is_fix` v1 | probability | library and CLI only for now | advisory (a probability, not the yes/no choice first planned) |
-| `orders_owner` v1 | probability | the Chief of Staff's and Product Manager's Stop hook | warns at 0.5; blocks once at 0.8 only with an out-of-queue order to the owner (below) |
-| `tone_violation` v1 | none, justifying, condescending, therapeutic | the same Stop hook | warn-only |
-| `jargon` v1 | probability | the same Stop hook, when the id rule finds nothing | warn-only, at 0.8 |
+| `orders_owner` v1 | probability | `judge.js ask`, run by the role | warns at 0.5; blocks once at 0.8 only with an out-of-queue order to the owner (below) |
+| `tone_violation` v1 | none, justifying, condescending, therapeutic | `judge.js ask` | warn-only |
+| `jargon` v1 | probability | `judge.js ask`, when the id rule finds nothing | warn-only, at 0.8 |
 | `goal_instruction` v1 | probability | `goal.js set`, free-text path only, off (`goal.free_text`) | not measured; the confirmed question is the only path until it is |
 
 - **Tool:** `node ${CLAUDE_PLUGIN_ROOT}/scripts/judge.js ask <question-id> --state <file|->` prints the
@@ -380,7 +202,7 @@ The catalogue is `judge/questions.json`, versioned per question:
   lists the catalogue; `judge.js stats` summarises the log. Every role's lane has the `judge` group, so
   once the judge is enabled any role can send up to 16,000 characters of filtered text to the provider
   through it; such calls are logged with gate `cli`.
-- **Relay guard:** with the judge on, the Stop hook asks `relay_request` about the final message
+- **Relay check:** with the judge on, a role asks `relay_request` of `judge.js ask` about its final message
   (code blocks, inline code, quoted lines and double-quoted spans removed first). When the regex
   detector also flags a clause, the block stands unless the judge is clearly negative: p ≥ the lower
   of `warn_threshold` and 0.5 blocks (the clause and p quoted); below it the stop passes and the overruled hit is
@@ -441,8 +263,8 @@ Gates keep work flowing. Each check has one of three levels:
   criterion a reality check verifies (its probe says `by: reality-check`, or its surface is not
   scriptable) counts only from the Reality Checker's row, or from a Delivery Manager row that cites a
   verified owner record (`evidence.js add ... --record dec-...`); any other row is a side arm. The scripts take the role from the
-  session's role marker and refuse every write without one (they fail closed). The bd guard refuses
-  anyone but the Delivery Manager: the `story` and `state-*` labels, `--set-labels`, the gate fields
+  session's role marker and refuse every write without one (they fail closed). Only the Delivery Manager sets
+  (nothing refuses a plain `bd` call by anyone else): the `story` and `state-*` labels, `--set-labels`, the gate fields
   (`ready_hash`, `deployed_sha`, `authors`, `story_file`, `surface`, `area`, `roadmap_ref` and the
   rest, judged on the parsed metadata keys; labels and metadata built by the shell, `$VAR` included,
   are refused; create-time `--labels` count), releasing or reassigning a claimed story (the Delivery
@@ -497,8 +319,8 @@ surface that is not scriptable (it needs a reality check, below); it
 writes nothing. `ready.js <bead> --record` stamps the hash of the criteria and the `requirements`,
 records what is still wrong as warnings and resolves the ready warnings it no longer finds;
 re-recording changed criteria needs `--owner-record <dec-...>` that `operator.js verify` accepts and
-drops an earlier `state-verified`. The bd guard runs the same check on a claim and records the
-claimer in `metadata.authors`. With the typed judge on, `shippable_unit` is asked too; a `partial` or
+drops an earlier `state-verified`. `ready.js` runs the same check on a claim; nothing runs it on a plain
+`bd update --claim`. With the typed judge on, `shippable_unit` is asked too; a `partial` or
 `no` is a warning, never a block.
 
 **Evidence and the done gate.** `node ${CLAUDE_PLUGIN_ROOT}/scripts/evidence.js add <bead> --criterion <n>
@@ -658,7 +480,7 @@ A story never made ready (one from before 0.22, or on the old checkbox template)
 `bd supersede`.
 
 **What is cooperative trust.** The gates are discipline aids for cooperative agents, not a security
-boundary. The bd guard unwraps the usual wrappers (`env`, `VAR=`, `command`, an absolute path, `nice`,
+boundary. The checks do not unwrap wrappers (`env`, `VAR=`, `command`, an absolute path, `nice`,
 `timeout`, `exec`, `sh -c` and `bash -c --`, `eval`, subshells, command substitutions) and, in a command
 that names bd, refuses to every role but the Delivery Manager and Product Manager what it cannot read: a
 command word built by the shell (`$(which bd)`, `${BD:-bd}`, `"b"d`, `b\d`, a variable), a shell
@@ -674,7 +496,7 @@ another role's directory with that role's `DELIVERY_ROLE` set; `BEADS_ACTOR` is 
 honest path the easy one, refuse the plain shortcuts the Vault took, and leave a record that an
 independent review can check.
 
-**The hook's budget.** The bd guard keeps to one 8 s budget inside the 15 s hook timeout: every bd
+**The check's budget.** The unregistered `bd` check script kept to one 8 s budget inside a 15 s timeout: every bd
 call checks the time left first and gets at most 4 s of it, bead reads are cached, and when the
 budget runs out the command is allowed with a `budget-spent` warning (fail open).
 
@@ -718,9 +540,9 @@ tight; block only on serious divergence, otherwise warn (R-34, R-36, R-41, R-23,
   `usage.js statusline` is wired as a role session's statusLine command (subscribers only). The CLI
   has no usage command and hooks see no usage figures. In-flight work, stories and fix beads alike,
   keeps its estimate plus reserve (only the reserve once merged). `lean_at` is a share of the weekly
-  allowance. Only the plugin's reader writes `.delivery/usage/`; the lanes refuse it to every role. `node ${CLAUDE_PLUGIN_ROOT}/scripts/plan.js budget` shows remaining
+  allowance. Only the plugin's reader writes `.delivery/usage/`; no role writes it (a rule; nothing checks it). `node ${CLAUDE_PLUGIN_ROOT}/scripts/plan.js budget` shows remaining
   against what each current wave still needs; `usage.js show` the raw readings.
-- **The claim check.** At `bd update --claim` on a story or a fix, the bd guard warns on: a story
+- **The claim check.** At `bd update --claim` on a story or a fix, a ready check (`ready.js`) warns on: a story
   outside its area's current wave (D5), overlapping files with a story in progress, WIP above the
   builders or, in lean mode, any second story (R-23, R-31), a new area (nothing built there while other
   areas hold work) with no recorded reason (R-41), and a story that does not fit inside a wave under
@@ -818,7 +640,7 @@ divergence, otherwise warn (R-14, R-15, R-16, R-18; D4).
   warning, and is never a result.
 - **D4 at ready and claim.** A story whose criteria sit on an `external-host` assumption that is
   (effectively) `assumed` is not ready (`ready.js`, by bead or with `--story <file> --initiative
-  <slug>`, reports a block and `--record` stamps nothing) and its claim is refused in two lines naming
+  <slug>`, reports a block and `--record` stamps nothing) and it is reported as not claimable in two lines naming
   the spike to run. A child bead of that story is refused too, for its `criterion`, or for all of them
   when it names none, and by its story's area pause unless the child or the story is a fix. Once observed, the claim waits for the decision owner's acknowledgement of that
   result. Every other kind, assumed, refuted or with an unacknowledged spike, is a warning.
@@ -839,8 +661,7 @@ divergence, otherwise warn (R-14, R-15, R-16, R-18; D4).
   assumption of another kind is a warning, with no area pause.
 - **Not yet.** Probe size and blind-retry warnings (R-17), the `assumption_source` judge question
   (it needs labelled cases first), and the R-01 goal sheet's blocking unknowns. A program that writes
-  the register or the evidence files outside a tool call is not seen by the lanes (cooperative trust,
-  as for the bd guard); the gates' re-verification is what still holds then.
+  the register or the evidence files outside a tool call is not seen by the lanes (cooperative trust); the gates' re-verification is what still holds then.
 
 ### The plan stays true to what shipped
 
@@ -953,7 +774,7 @@ owner and is reviewed again; gates block only on authority or serious divergence
   refusal names that command. A pull request created before the gate shipped (a fixed time in
   `lib/doc-impact.js`, the merge of the release that added it, so nothing on disk can reset or
   extend it) is warned at every check and never refused; one created after, or with no creation
-  time, is refused. Where gh cannot read the pull request, the check is a warning. The lane runs the same check before it allows the Delivery Manager's
+  time, is refused. Where gh cannot read the pull request, the check is a warning. The Delivery Manager runs the same check (`merge-gate.js`) before its
   `gh pr merge`, which must name the pull request by number with `-R <product>` (or by its URL in
   that repository) and the full 40-character head with `--match-head-commit`, so GitHub merges
   exactly what was reviewed; `--admin`, `--auto` and `-a`, in any form, are refused, and so is the
@@ -987,15 +808,15 @@ owner and is reviewed again; gates block only on authority or serious divergence
   older head never reads as ready. `review.js list --plain` is the Chief of Staff's wording ("The
   change "Import a collection" is reviewed and merged; checking it on the customer's app next"),
   with no pull request or bead ids.
-- **What rests on trust.** The lanes refuse a Write, Edit, redirect, `tee`, `cp`, `mv` or `sed -i`
-  onto `.delivery/reviews/prs/` for every role. An `any` lane (builders, the Spike Researcher) can
+- **What rests on trust.** No role writes, redirects, `tee`s, `cp`s, `mv`s or `sed -i`s
+  onto `.delivery/reviews/prs/` (a rule; nothing refuses it). An `any` lane (builders, the Spike Researcher) can
   still run a program that writes the file (`node -e`, `python3 -c`) and append a chained row the gate
   will count; that is cooperative trust, as for the rest of an `any` lane, and git history shows it.
   `git stash -u` (or a checkout) in the project checkout can also set aside uncommitted records, so
   the Delivery Manager commits them. Rows the Delivery Manager records for a subagent, a bot or a CI
   run rest on its word: the script checks who is named, not that the subagent ran. Only the exact
-  `team/<instance>` branch binds (nothing under it), and the lane refuses every session's push onto
-  another builder's `team/<instance>` branch, forced or not; a program run from an `any` lane is
+  `team/<instance>` branch binds (nothing under it), and no session pushes onto
+  another builder's `team/<instance>` branch, forced or not (a rule; nothing refuses it); a program run from an `any` lane is
   cooperative trust, as above.
 - **Not yet.** `state-merged` is set by `merge-gate.js merged`, not by a hook after the merge; the
   full-run receipt (lane, sha, passed count) R-32 names, 400-line caps on security paths, and a story's
@@ -1085,7 +906,7 @@ asked to verify (R-22, R-23, R-24; D3).
   `reality-check` that checks nothing, and other work under a shipped story. The watchdog's red-main
   rule for assigned work reads the same check, for work the Reality Checker holds.
 - **The ledger.** `.delivery/andon/<writer>.ndjson`, append-only and chained like the review records
-  (`n`, `prev`), written only by `a3.js`, `andon.js` and `merge-gate.js`. Every lane refuses a hand
+  (`n`, `prev`), written only by `a3.js`, `andon.js` and `merge-gate.js`. No role makes a hand
   write, and a deletion or move of the folder, of its parent, or by a glob that reaches it. A chain
   broken in the middle is reported, and its closes and acknowledgements stop counting. Not detected:
   rows cut off the end of a file, or a whole writer's file deleted by a program; git history shows
@@ -1242,7 +1063,7 @@ The owner runs the enterprise; the Chief of Staff runs the team for the owner (R
   runs only with 5 s left and must finish by 9.5 s, so the worst stop stays under 10 s (9.3 s measured).
 - **Short reasons.** Every block and warning reason from the hooks and these scripts is at most two
   lines and its last line names the exact command or the role to message; `hooks/scripts/reasons.test.js`
-  checks it over the guards' refusals.
+  checks it over the scripts' refusals.
 - **Limits.** The word rules are heuristics: an order phrased as a statement, or ids in an image, pass.
   The queue, like the warnings ledger, is tamper-evident by git history only (see the lane, above).
 
@@ -1306,7 +1127,7 @@ judgement in between (`scripts/lib/daily-plan.js`).
   the first line with the offer), the last words always "Ask for details on any item". The Chief of
   Staff sends it instead of its own summary; the owner-message checks still apply, and a live or checked
   claim is backed when `plan.js brief`, run on its own in a call, printed that same clause in this turn
-  (the Stop hook reads the command's output in the transcript). The sheet's wave lines count checked
+  (read the command's output in this turn's transcript). The sheet's wave lines count checked
   stories by the same rule.
 - **The lane.** `plan.js today|brief|routed` are in the Chief of Staff's `plan-cos` group; every role is
   refused a hand write to `.delivery/plans/`, by file tool and by shell, `any` lanes included. The Chief
@@ -1341,7 +1162,7 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
     `status` busy, waiting or idle (its field names are read as the 2.1.287 output shows them).
   - A message from another session wakes an idle open session, but only from inside a session: a host
     job cannot send one, and a closed session has no inbox.
-  - Hooks cannot wake anything later (a Stop hook only keeps the current turn going); `/loop` and
+  - Hooks cannot wake anything later; `/loop` and
     `CronCreate` run only inside a live session and stop with it; cloud routines run on a fresh clone in
     the cloud and cannot reach a local session; during a usage limit their runs are rejected too.
   - A usage limit is written to the transcript as an assistant row with `error: "rate_limit"`,
@@ -1445,13 +1266,13 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   its reason as a note on every bead the failing instance holds, once per change of action (a count in
   a reason may grow without a new note). It also carries out the team's action, once per change:
   `assign` sets each paired bead's assignee to its builder (in the recording `BEADS_ACTOR`'s form) and
-  queues each builder a message; `add-builder` queues Staffing the roster command (only Staffing's lane runs
+  queues each builder a message; `add-builder` queues Staffing the roster command (only Staffing runs
   `team-role.js`) and notes the bead, and the pass after the new builder is on the team assigns it;
   `raise-cap` queues the Chief of Staff one message and notes the bead. "Once per change" is against the
   last pass that carried a team action, so a pass with none in between does not queue it again.
   Data that cannot be read is one line saying so: no pass row, no note, never a healthy team. The lane
   lets any role run `pass`; `pass --record` assigns beads, so it needs `bd-structure`, and it is the
-  manager's alone: the lane refuses it to every other role (even one whose lane runs any command), and
+  manager's alone: no other role runs it, and
   `watchdog.js` refuses it in a role session of another instance.
 - **The wake.** `watchdog.js wake [--dry-run]` wakes, for each due stall, its session: the holder of a
   stalled bead or of a bead stopped by the usage limit, else the Delivery Manager. One run carries every
@@ -1487,11 +1308,11 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   resume), told that its earlier conversation is not loaded and to start from its in-progress beads:
   a resume reloads the whole conversation, and one day of wakes took a real Delivery Manager's turns to
   236k tokens. The fresh session is named like every role session, `<instance>@<team>` (`--name`), and the next wake resumes it (a
-  fresh role session starts near 53k tokens). The Stop guard's check for unrecorded operator input is
+  fresh role session starts near 53k tokens). The check for unrecorded operator input (`operator.js pending`) is
   per session, so a fresh Chief of Staff is told to run `operator.js pending` first.
 - **After a plugin install.** Each installed version lives in its own directory, and the lane judges a
   script path against the plugin root it runs from, so a conversation that ran an older version
-  remembers paths the new lane refuses. The roster keeps the plugin version each session started or
+  remembers paths of an older version. The roster keeps the plugin version each session started or
   resumed under (`plugin_version`, written by `team-join.js register`; for a session started before
   that, the last plugin path its own commands named). A session not open whose last version is older
   than the one the watchdog runs (the installed one) is woken fresh instead of resumed, told which
@@ -1502,9 +1323,8 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   only by a restart of its unit delivery-host-manager.service (when idle), never woken in place`), and
   the start pass's stale-session restart moves it through that unit. A host manager on the installed
   plugin gets its wake as a message, as every role does. A conversation resumed any other way is told at its start that the plugin moved
-  and where its scripts are now; and when the lane refuses a path to another installed version of
-  this plugin, its reason says so and gives the same command at the current plugin root (or says
-  that the lane would refuse it there too) (delivery-plugin-planning-8wz).
+  and where its scripts are now; and a script path from another installed version of
+  this plugin is to be run at the current plugin root (delivery-plugin-planning-8wz).
 - **Assigned work runs.** A role holding assigned or claimed work it can start (in progress, or open and ready) whose session has been quiet more than 10 minutes is woken to work it, message or not, never a busy, usage-limited or epic case. A wake for assigned work alone comes at least five minutes after the role's last wake, waits twice as long after each wake that carried the same bead (5, 10, 20 ... minutes), and has a day of its own: 12 such wakes (24 for the Delivery Manager), which never count toward the 48 that messages and handoffs have. Work its holder cannot move is not woken: a bead whose pull request waits for its review (any review state but changes asked or sent back), and an open bead queued behind another bead its holder has in progress. Past `stall_hours` a bead waiting for its review is the Delivery Manager's stall, not its builder's. Work an open owner-queue step names waits for the owner and is not woken. While main is red, open work is woken only when the claim check would let it start (a valid fix, or work of the open `ci:main` A3); work already in progress is still woken. In an area stopped on a failed check only the stop's recovery work is woken (the failed bead or its children, a fix linked through `metadata.fixes`, the stop's A3 work). Past `stall_hours` the in-progress stall wakes it instead, except recovery work in a stopped area, which the stall skips and so keeps its assigned wake. Assigned wakes do not count toward the stall wakes' hourly gate, daily cap or per-stall backoff, and a stall wake that goes out carries the holder's assigned work with it (hjx.1).
 - **Every wake gives the first turn.** A wake prompt names what woke the role, then gives the same
   first turn a session start gives (`scripts/lib/first-turn.js`): read your in-progress beads, then
@@ -1690,8 +1510,7 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   The host job runs `start` at each `run`, after the wakes and never while a plugin install is held or
   under way; the sealed test runner starts none. In a role session only the Chief of Staff may run
   `start` (lane group `team-revive`), and its brief runs `check` each turn; the host manager may too
-  (below). Any other role session is refused, by the script and by the lane, whatever its lane: a
-  builder's open lane refuses `team-revive.js start` with the way out. Each host's job covers the roles
+  (below). Any other role session is refused by the script (`team-revive.js`), with the way out. Each host's job covers the roles
   on that host. `--project <root>` names the team to check or start from anywhere, a role directory of
   another team included. An instance of the `host-manager` role is never started here: its session is
   its own user unit's.
@@ -1708,7 +1527,7 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   without a `.js`, `.cjs` or `.mjs` extension or through a glob that could expand to it, through the
   launcher, `sh -c`, `env -S`, a word the shell builds at run time, `node -e` code that names the script,
   behind `sudo`, `doas`, `nice` and the other wrappers, or fed its arguments through `xargs` (which cannot
-  be read, so any drill run behind it is refused). Those lanes are also refused a role variable
+  be read, so any drill run behind it is refused). Those roles also never set a role variable
   (`DELIVERY_ROLE`, `DELIVERY_ROLE_ID`, `DELIVERY_ROLE_DIR`) naming the Reality Checker, set before a
   command, through `env` or by `export`. `plan` and a mere mention of the run stay open. A copy of the
   script under another name, or code that loads it some other way, is not seen by the lane. The script
@@ -1930,7 +1749,7 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   installed for it is left). It prepares no Chief of Staff directory, since the Chief of Staff that
   onboarded the product answers for it: the new manifest's `chief-of-staff` role is written
   `"retired": true` with `"served_by": "<that session's project root>"` (an absolute path; any other
-  shape is refused by the manifest check). Team status then shows the row as `served by <that project>`,
+  shape is rejected by the manifest check). Team status then shows the row as `served by <that project>`,
   never missing, and warns when that project has no readable manifest or no Chief of Staff that runs. It
   starts no session: it prints the start commands. Anything
   refused writes nothing and names its reason. `prepare-role.js` admits the Chief of Staff on such a record,
@@ -2200,7 +2019,7 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   shell builds; the lanes without the `any` group run it through the `read` group. Every other
   `systemctl --user` command (`start`, `stop`, `restart`, `reload`, `enable`, `disable`, `kill`,
   `set-property`, `reset-failed`, `daemon-reload`, `mask`, `edit`, `revert` and the rest), and a read of
-  any other unit, stays the host manager's: every other lane, the `any` lanes included, is refused them,
+  any other unit, stays the host manager's: no other role runs them,
   `busctl --user`, `systemd-run --user` and `host-manager.js restart|tick|install|run-session`, with the way out (message
   the host manager); `team-revive.js start`, and `claude remote-control` with `--name`, `--spawn` or
   `--session-id` (a role session started by hand), are refused to every lane but the Chief of Staff's
@@ -2332,7 +2151,7 @@ ratification or answer); an ack, question, withdrawal or rehost is a valid recor
 operator decided, so `verify` refuses it with `not_operator_word` and `show` still calls it valid. A test record may lean only on test records, so it never revokes, supersedes or
 answers an operator decision (`test_scope`); the operator's own later input can still revoke a test
 record. `operator.js pending` lists test inputs and test records (delegations, inferred answers) under
-their own headings, apart from the operator's, so the Stop hook never waits on them, the team status
+their own headings, apart from the operator's, so nothing waits on them, the team status
 does not count them, and an ack of a test input never clears a delegation awaiting the operator's
 glance. `find` leaves test records out unless `--all`; `find --all`, `show` and the acknowledged list of
 `pending --all` mark them `[test]`. The question
@@ -2343,7 +2162,7 @@ see it (`operator.js pending`), record or acknowledge it, carry the record id wi
 Every operator input in the Chief of Staff's session (and the Product Manager's) gets a record or
 an ack. Each input is captured once, by the identity of its transcript record: resuming a session
 copies its earlier messages into the new transcript with the same record id but a new prompt id, and
-those copies are not captured again, while an input typed after the resume is. For an input left without one, the Stop hook reminds the Chief of Staff once per turn and blocks the first stop; it fails open if the transcript format is unrecognised. A short answer such as "yes", "B" or "No." is
+those copies are not captured again, while an input typed after the resume is. An input left without a record or ack is the Chief of Staff's to catch: nothing reminds it. A short answer such as "yes", "B" or "No." is
 quoted whole and recorded with `--answers q-<instance>-N`. `verify` checks that the input came
 after the question and does not answer another question, and prints the question beside the
 answer; whether the reply really answers it is still the Chief of Staff's claim, shown for a
@@ -2360,14 +2179,14 @@ Each question, and each briefing item, starts with the product it belongs to (te
 
 **Enforcement.**
 - Only the Chief of Staff and the Product Manager may use `AskUserQuestion`, `PushNotification` and `SendUserFile`.
-- Their Stop hook reminds once per turn, blocking the first stop, when a turn leaves an operator input unrecorded or asks the operator to relay (including "approve the permission prompt in X"); the relay check is a heuristic, and both checks fail open if the transcript format is unrecognised.
-- Every role, the unrestricted builder lane included, runs tests only through the sealed runner: a direct `node --test`, or a test file run with node, is refused, because a suite run that way leaves its fixtures in the host's shared /tmp. The refusal names the sealed form of the refused command, `node <plugin>/scripts/testing/run-tests.js -- '<command>'`: after `--` the runner runs any command (one word is a shell line as written, several are quoted one by one) through the shell in the current directory, in the same seal with the same caps, inode guard, signal handling and cleanup, and the same unsealed fallback; only `--clock <iso>` goes before `--`. So any product's test command runs sealed, `node --test` included. `run-tests.js` without `--` runs delivery's own suite (`DELIVERY_TEST_FILES` picks files). A run of delivery's own suite with a failure ends with `# failing tests (n):` and one `# not ok - <name> (<file>:<line>)` line per failing top-level test (a failing subtest is named through the top-level test that holds it), so a capture cut short still names what failed; a caller's own `--test-reporter` turns that summary off. Its standard output is TAP whenever it is not a terminal (a pipe or a file), and node's spec reporter on a terminal. The lane reads node's options as node does (options that take a value are read with it, `-i` takes none, redirections are the shell's, apart or attached), and behind that parse sits a fail-safe: the whole command, with backslash-newline continuations joined and every quote and backslash dropped, is refused when `node` or `nodejs` appears as a word followed anywhere by `--test` or a `.test.js`-style file, unless the whole command is exactly the sealed form: optionally `DELIVERY_TEST_FILES=<plain path characters>`, then `node` (or a path ending in `/node`), then the runner's path, each in plain characters or as one single-quoted literal (a plugin under a path with spaces; the reason quotes it so), optionally `--clock <iso>`, and optionally `-- '<command>'` in single quotes, inside which the outer shell expands nothing, so the command, substitutions and newlines included, runs inside the seal. A command that holds a single quote goes in a script file, run as `-- 'sh <file>'`; the refusal says so. The fail-safe has one other exact form: `node <plugin>/scripts/reality-check.js refine ...` (or the same through the project's launcher, `delivery.js reality-check.js refine ...`) whose every argument is made only of plain characters and single-quoted literals. `refine` stores `--command` and `--match` as text and runs neither, so a stored step that runs the test runner is not a test run; with no operator, redirect, substitution or double quote outside the single quotes, the outer shell runs nothing else either. It over-refuses on purpose (`node helper.js --test` is refused): a false refusal costs one retry with the sealed form the reason gives, a false allow fills the host's /tmp. A sealed run started from a directory under the host's /tmp (a review clone, a CI workspace) binds that directory, and the plugin when it lives there, back over the private /tmp, so the checkout stays visible and the rest of the host's /tmp stays hidden; `seal-check.js` proves it in a fresh seal.
+- Nothing reminds them when a turn leaves an operator input unrecorded or asks the operator to relay (including "approve the permission prompt in X"); the relay check (`judge.js`) is a heuristic, and both checks fail open if the transcript format is unrecognised.
+- Every role, the unrestricted builder included, runs tests only through the sealed runner (a rule the role keeps; nothing refuses a direct `node --test`, or a test file run with node), because a suite run that way leaves its fixtures in the host's shared /tmp. The sealed form is `node <plugin>/scripts/testing/run-tests.js -- '<command>'`: after `--` the runner runs any command (one word is a shell line as written, several are quoted one by one) through the shell in the current directory, in the same seal with the same caps, inode guard, signal handling and cleanup, and the same unsealed fallback; only `--clock <iso>` goes before `--`. So any product's test command runs sealed, `node --test` included. `run-tests.js` without `--` runs delivery's own suite (`DELIVERY_TEST_FILES` picks files). A run of delivery's own suite with a failure ends with `# failing tests (n):` and one `# not ok - <name> (<file>:<line>)` line per failing top-level test (a failing subtest is named through the top-level test that holds it), so a capture cut short still names what failed; a caller's own `--test-reporter` turns that summary off. Its standard output is TAP whenever it is not a terminal (a pipe or a file), and node's spec reporter on a terminal. The lane reads node's options as node does (options that take a value are read with it, `-i` takes none, redirections are the shell's, apart or attached), and behind that parse sits a fail-safe: the whole command, with backslash-newline continuations joined and every quote and backslash dropped, is refused when `node` or `nodejs` appears as a word followed anywhere by `--test` or a `.test.js`-style file, unless the whole command is exactly the sealed form: optionally `DELIVERY_TEST_FILES=<plain path characters>`, then `node` (or a path ending in `/node`), then the runner's path, each in plain characters or as one single-quoted literal (a plugin under a path with spaces; the reason quotes it so), optionally `--clock <iso>`, and optionally `-- '<command>'` in single quotes, inside which the outer shell expands nothing, so the command, substitutions and newlines included, runs inside the seal. A command that holds a single quote goes in a script file, run as `-- 'sh <file>'`; the refusal says so. The fail-safe has one other exact form: `node <plugin>/scripts/reality-check.js refine ...` (or the same through the project's launcher, `delivery.js reality-check.js refine ...`) whose every argument is made only of plain characters and single-quoted literals. `refine` stores `--command` and `--match` as text and runs neither, so a stored step that runs the test runner is not a test run; with no operator, redirect, substitution or double quote outside the single quotes, the outer shell runs nothing else either. It over-refuses on purpose (`node helper.js --test` is refused): a false refusal costs one retry with the sealed form the reason gives, a false allow fills the host's /tmp. A sealed run started from a directory under the host's /tmp (a review clone, a CI workspace) binds that directory, and the plugin when it lives there, back over the private /tmp, so the checkout stays visible and the rest of the host's /tmp stays hidden; `seal-check.js` proves it in a fresh seal.
 - **Tests and the clock.** `run-tests.js --clock <iso>` moves the clock of every node process in the run to that instant (`scripts/testing/fake-clock.js`); a clock outside node, such as `git`'s commit times or a process start time read from the kernel, does not move. CI runs the whole suite a second time with the clock 45 days ahead, and the merge gate refuses a pull request while that run, like any check, is red. In the normal suite, `scripts/testing/clock-guard.test.js` is a first line on the builder's machine: it picks the test files that call the calendar getters, cut a month or day key from a date, name a month boundary, read a clock the fake one cannot move (the kernel's boot or process start times), or carry a line `// clock-sensitive` (for a test whose dependence sits in the code it calls), runs them under that 45-day shift and under the last half minute of a year, and fails naming each test that breaks. A file that depends on the date some other way is not picked, so CI's month-ahead run of the whole suite stays the backstop.
 - The team leaves no files in the host's temporary directory: an unrestricted (`any`) lane's shell write whose target is under os.tmpdir(), `$TMPDIR` or `/tmp` (by real path) is refused, and the reason names the role's `scratch/` (or beside the file in its worktree). Judged are redirect targets (`>`, `>>`, `>|`, `&>`, `2>`; not `/dev/null` or `2>&1`), `tee`, `truncate`, `mkdir`, `touch`, the destination of `cp`, `mv`, `ln`, `install` and `rsync`, `dd of=`, `sort -o`, and `mktemp` unless it is given a directory (`-p`, `--tmpdir=`) or a template outside tmp, including inside `$(...)`. Reads from /tmp, `rm` there, writes inside the role directory (its lane patterns decide, even under tmp) and the sealed runner's `-- '<command>'`, which runs in its own private /tmp, are not affected. Best effort: a write inside `sh -c '...'` or through a variable other than `$TMPDIR` and `$HOME` is not followed.
 - Every watchdog run (`watchdog.js run`, the host job) first sweeps the test runs' leftovers from the host's /tmp with `scripts/testing/sweep.js`, and logs what it removed. Nothing is chosen by its name: a test run that is not sealed records the directory it makes, when it makes it, in `$XDG_STATE_HOME/delivery/tmp-created.ndjson` (under `~/.local/state` by default), and forgets it once it has removed it. The sweep removes only a recorded path directly in `/tmp` (whatever TMPDIR says) that is a real directory owned by the user running it, whose recording process is gone, with nothing changed inside for an hour; nothing else is ever touched. Run it by hand with `node scripts/testing/sweep.js [--dry-run] [--min-age <minutes>] [--json]`.
 - Lanes deny writes to the operator store (`.git/delivery-operator/`, in the project and in a role's clone, case-folded and through symlinks), to the legacy `.delivery/operator/`, and git commands that would write the store or push its branch; only the manager lanes include the writer commands. Workers with unrestricted Bash can record or acknowledge only inputs their own session captured; the check is cooperative (it compares a session id the session's own Bash can rewrite).
 - **Owner-approved permission rules.** A role's `team.json` entry may carry `"permissions": [{ "allow": "<permission rule>", "record": "<dec- or ans- record id>" }]`, for example `{ "allow": "Bash(gh pr close:*)", "record": "dec-chief-of-staff-000309" }` on the builder entry. No lane writes a role's settings file, so this is the one way a rule the owner approved reaches it. `prepare-role` writes each rule into `permissions.allow` of every instance of that role only while its record verifies, rests on the owner's own captured words, and is scoped to that role and that command: the record's scope carries the label `permission:<role>=<command>`, the command as the rule names it without `Bash(`, `)` or the trailing `:*` (for the example, `operator.js record ... --scope 'label:permission:builder=gh pr close'`; the operator store refuses a `*` in any scope entry, so the rule itself cannot be the label). The scope is written by the recording agent, so the command must also appear in the record's verified quote of the owner's words, and that quote must carry no negation (`never let builders run gh pr close` approves nothing); the rest of the captured input does not count. A verified record without that label, or whose quote does not name the command or negates it, authorises nothing. A rule must name one specific command, `Bash(<command> <subcommand>:*)` or an exact command. These are refused by the manifest and by prepare-role: a bare tool (`Bash`, `Write`); a wildcard (`Bash(*)`, `mcp__*`); a whole program (`Bash(git:*)`); shell operators, quotes, commas or `=`; a path as the program; a shell, interpreter or wrapper as the first word (`bash`, `sh`, `env`, `sudo`, `xargs`, `node`, `python3`, a versioned one such as `python3.12`, `pwsh`, `tmux`, `screen`, `systemd-run`, `uvx`, `tsx`, `ts-node`, `yarn` and the like, which would run anything); a subcommand that runs another program or a script (`npm`/`pnpm` `exec`, `run`, `dlx`, `x`, `test`, `start`; `uv run`, `pipx run`, `cargo run`, `go run`; `git config`, `git submodule`, `git bisect`; `gh extension`, `gh alias`); a flag as the second word (`Bash(rm -rf:*)`); and a command the role settings deny natively (`git push`, `rm`, `curl`, `wget`, `sudo`, `gh pr merge`), however it is spaced. A rule whose record does not verify, is out of scope, or cites none, is not written, and prepare-role's output names it with the reason. The rules it wrote are listed in `.claude/.delivery-managed-allow.json`, so a rule whose record stops verifying, or that leaves the manifest, is taken out on the next run (even when the role's lane cannot be loaded or the records cannot be read), and an allow rule the user wrote is never touched. The manifest refuses an entry without an `allow` string and a `dec-`/`ans-` record id. Re-run `prepare-role` for each instance after changing it.
-- `prepare-role` pre-allows each manager lane's own commands in `settings.local.json`, so a session does not stop on a prompt only the operator can clear. It also writes the team's permission mode (`team.json` `permission_mode`, auto when unset) as the role's `permissions.defaultMode`, so a session started any way (the owner's Claude app through Remote Control, a typed start command, a fresh wake) never comes up in manual-approve mode; an owner who sets `default` gets it. The allow rules name the plugin's path on the day the role was prepared, so after a plugin update they stop matching; the lane hook therefore approves the same commands itself, judged against the plugin root it runs from: a Bash command every segment of which a pre-allowable rule of the role's own groups matches, once every guard has let it through (never an unrestricted `any` lane, the reviewer lane, or a rule marked `native_allow: false`). When a role session's lane cannot be checked (manifest unreadable, internal error) it fails closed and allows only restoring the manifest and messaging. So does a session with `DELIVERY_ROLE` set whose marker is missing from `DELIVERY_ROLE_DIR`, has no instance or no absolute project_root, or names another instance, until Staffing or the host's steward re-prepares it; a session without `DELIVERY_ROLE` gets no lane check at all.
+- `prepare-role` pre-allows each manager lane's own commands in `settings.local.json`, so a session does not stop on a prompt only the operator can clear. It also writes the team's permission mode (`team.json` `permission_mode`, auto when unset) as the role's `permissions.defaultMode`, so a session started any way (the owner's Claude app through Remote Control, a typed start command, a fresh wake) never comes up in manual-approve mode; an owner who sets `default` gets it. The allow rules name the plugin's path on the day the role was prepared, so after a plugin update they stop matching: `prepare-role` drops allow rules that name another version's `plugins/cache/<marketplace>/delivery/<version>/` path each time it rewrites the settings, and re-preparing writes the current ones. Nothing else approves them in the meantime.
 
 **Artifacts**, in the `operator/` directory of the private operator store:
 `inputs/<host>/<YYYY-MM>.ndjson` (one hash-chained entry per operator prompt, from the session

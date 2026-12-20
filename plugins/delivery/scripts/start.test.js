@@ -1488,3 +1488,16 @@ test('onboard: a plugin install that fails stops the run and says so; the plain 
   assert.ok(!own.retired && own.served_by === undefined, JSON.stringify(own));
   assert.doesNotMatch(r.out, /plugin: |owner's record/);
 });
+
+test('the plugin row: outside a role session the fix names claude plugin install --scope local; inside one it names plugin-local.js', () => {
+  const fs = require('fs'); const os = require('os'); const path = require('path');
+  const cfg = fs.mkdtempSync(path.join(os.tmpdir(), 'cfg-'));
+  fs.mkdirSync(path.join(cfg, 'plugins'));
+  fs.writeFileSync(path.join(cfg, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: {} }));
+  const S = require('./start.js');
+  const row = (env) => S.pluginRow({ CLAUDE_CONFIG_DIR: cfg, ...env });
+  assert.match(row({}).fix, /claude plugin install delivery@ai-augmentation-systems --scope local/);
+  const inRole = row({ DELIVERY_ROLE: 'chief-of-staff', DELIVERY_ROLE_DIR: '/x/p-team/chief-of-staff' }).fix;
+  assert.match(inRole, /plugin-local\.js install --dir \/x\/p-team\/chief-of-staff/);
+  assert.doesNotMatch(inRole, /claude plugin install/);
+});

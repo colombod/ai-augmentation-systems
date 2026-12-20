@@ -152,7 +152,7 @@ test('04ho.2: every install line in the READMEs and the quick start names its sc
   assert.match(START_SKILL, /claude plugin install delivery@ai-augmentation-systems --scope local/);
   assert.doesNotMatch(START_SKILL, /--scope project/);
   assert.match(START_SKILL, /this folder only/i);
-  assert.match(read('scripts', 'start.js'), /fix: `install it for this folder only: claude plugin install \$\{PLUGIN_ID\} --scope local/);
+  assert.match(read('scripts', 'start.js'), /: `install it for this folder only: claude plugin install \$\{PLUGIN_ID\} --scope local/);
   // installing does record the plugin in Claude Code's settings: no line says it writes nothing there
   for (const t of [README, ROOT_README]) assert.doesNotMatch(t, /writes nothing into your Claude settings/);
 });

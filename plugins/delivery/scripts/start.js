@@ -189,7 +189,14 @@ function pluginRow(env) {
   }
   const entries = installed && installed.plugins && installed.plugins[PLUGIN_ID];
   const entry = Array.isArray(entries) ? entries[0] : entries;
-  if (!entry) return { name: 'delivery plugin', status: 'warn', detail: 'not listed as installed', fix: `install it for this folder only: claude plugin install ${PLUGIN_ID} --scope local (--scope project shares it with everyone who uses the folder; --scope user installs it for every project on this machine)`, hard: false };
+  if (!entry) {
+    // in a role session `claude plugin install` is denied: the sanctioned way is plugin-local.js (always --scope local)
+    const inRole = !!(env.DELIVERY_ROLE || env.DELIVERY_ROLE_DIR);
+    const fix = inRole
+      ? `install it for this folder only: node ${path.join(PLUGIN_ROOT, 'scripts', 'plugin-local.js')} install${env.DELIVERY_ROLE_DIR ? ` --dir ${env.DELIVERY_ROLE_DIR}` : ''} (always --scope local)`
+      : `install it for this folder only: claude plugin install ${PLUGIN_ID} --scope local (--scope project shares it with everyone who uses the folder; --scope user installs it for every project on this machine)`;
+    return { name: 'delivery plugin', status: 'warn', detail: 'not listed as installed', fix, hard: false };
+  }
   const settings = readJsonFile(path.join(configDir, 'settings.json'));
   const enabled = settings && settings.enabledPlugins ? settings.enabledPlugins[PLUGIN_ID] : undefined;
   if (enabled === false) return { name: 'delivery plugin', status: 'warn', detail: `installed (${entry.version || 'version unknown'}) but disabled in settings.json`, fix: 'enable it with /plugin', hard: false, version: entry.version, enabled };

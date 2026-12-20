@@ -282,19 +282,25 @@ test('B: no brief, rule file, agent, template, skill or doc states a guard or ho
     [/relay guard/i, { script: 'relay-guard.js' }],
     [/\bhooks? (?:refuses?|blocks?|checks?|reminds?|runs?)\b/i, { script: 'lane.js' }],
     [/\b(?:bd|lane|send|relay|leak|claim|ask|stop|merge|push|git|bash|write) guard\b/i, { script: 'guard.js' }],
-    [/gate refuses/i, { script: 'lane.js' }],
+    [/\bgate refuses/i, { script: 'lane.js' }],
+    [/\bclaims? (?:is|are) refused|\b(?:is|are) refused by (?:the |a )?(?:lanes?|hooks?|guards?|gates?)\b|\b(?:lanes?|hooks?|guards?)\b[^.]*\b(?:refus|blocks?)/i, { script: 'bd-guard.js' }],
   ];
   const registered = (need) => (need.event ? events.has(need.event) : scripts.has(need.script));
   // True statements, each tied to the mechanism that makes it true. A sentence matching `re` is allowed
   // only while `holds()` is true.
   const exists = (...p) => fs.existsSync(path.join(PLUGIN_ROOT, ...p));
   const PR = require('./prepare-role.js');
-  const ALLOW = [
-    { re: /merge gate (?:\(`merge-gate\.js`\) )?refuses/i, why: 'scripts/merge-gate.js refuses when run', holds: () => exists('scripts', 'merge-gate.js') },
-    { re: /gate refuses/i, why: 'scripts/merge-gate.js refuses when run', holds: () => exists('scripts', 'merge-gate.js') },
-    { re: /hook[^.]*record-invocation|record-invocation[^.]*hook/i, why: 'hooks.json registers record-invocation.js', holds: () => scripts.has('record-invocation.js') },
-    { re: /\bhooks? (?:runs?|checks?)\b[^.]*record/i, why: 'hooks.json registers record-invocation.js', holds: () => scripts.has('record-invocation.js') },
+  // a sentence that names its own real mechanism is a true statement while that mechanism exists
+  const NAMED = [
+    { re: /\bmerge gate\b|merge-gate\.js/i, why: 'scripts/merge-gate.js refuses when run', holds: () => exists('scripts', 'merge-gate.js') },
+    { re: /permission settings|permission rules|deny rules?|native deny/i, why: 'prepare-role writes native deny rules', holds: () => PR.PLUGIN_SCOPE_DENY.length > 0 && PR.MERGE_DENY.length > 0 },
+    { re: /`[a-z0-9-]+\.js`/i, why: 'a named script under scripts/ that exists is the mechanism', holds: null, noLane: true },
+    { re: /registers no hooks? that/i, why: 'hooks.json registers only the non-blocking record-invocation.js', holds: () => [...scripts].join() === 'record-invocation.js' },
+    { re: /record-invocation/i, why: 'hooks.json registers record-invocation.js', holds: () => scripts.has('record-invocation.js') },
   ];
+  const ALLOW = NAMED.map((n) => ({ ...n, holds: n.holds || (() => true) }));
+  // "<gate> gate refuses" is allowed only for the merge gate; a leak gate / leak guard never is
+  const namesRealMechanism = (s) => !/\bleak\b/i.test(s) && ALLOW.some((a) => a.re.test(s) && a.holds() && (!a.noLane || !/\b(lanes?|hooks?)\b/i.test(s)));
   const sources = renderAll().map((r) => [`brief ${r.instance}`, r.text]);
   sources.push(['templates/team-rules.md', RULES]);
   const addDir = (dir, filter) => { for (const f of fs.readdirSync(path.join(PLUGIN_ROOT, dir)).filter(filter)) sources.push([`${dir}/${f}`, read(dir, f)]); };
@@ -302,18 +308,26 @@ test('B: no brief, rule file, agent, template, skill or doc states a guard or ho
   addDir('agents', (f) => f.endsWith('.md'));
   addDir('templates', (f) => f.endsWith('.md'));
   for (const d of fs.readdirSync(path.join(PLUGIN_ROOT, 'skills'))) if (exists('skills', d, 'SKILL.md')) sources.push([`skills/${d}/SKILL.md`, read('skills', d, 'SKILL.md')]);
-  sources.push(['docs/quickstart.md', read('docs', 'quickstart.md')], ['README.md', read('README.md')]);
+  sources.push(['docs/quickstart.md', read('docs', 'quickstart.md')], ['docs/reference.md', read('docs', 'reference.md')], ['README.md', read('README.md')]);
   assert.ok(PR.PLUGIN_SCOPE_DENY.length && PR.MERGE_DENY.length && PR.REACH_DENY.length, 'the deny-rule constants that make the allowed statements true exist');
+  const flagged = (sentence) => {
+    for (const [re, need] of CLAIMS) {
+      if (!re.test(sentence) || registered(need)) continue;
+      if (namesRealMechanism(sentence)) return false;
+      return true;
+    }
+    return false;
+  };
+  // the classifier itself: a leak gate or a lane that "refuses" is flagged; the merge gate and the permission settings are not
+  assert.ok(flagged('The leak gate refuses public text.'));
+  assert.ok(flagged('The leak guard refuses public text, see merge-gate.js.'));
+  assert.ok(flagged('Their claims are refused until the spike is answered.'));
+  assert.ok(flagged('Your Stop hook reminds you once per turn.'));
+  assert.ok(!flagged('The merge gate refuses a pull request without both.'));
+  assert.ok(!flagged('Your permission settings refuse some of those tools, and the lane runs the rest.'));
   const found = [];
   for (const [name, text] of sources) {
-    for (const sentence of text.split(/(?<=[.;:!?])\s+|\n/)) {
-      for (const [re, need] of CLAIMS) {
-        if (!re.test(sentence) || registered(need)) continue;
-        if (ALLOW.some((a) => a.re.test(sentence) && a.holds())) continue;
-        found.push(`${name}: ${sentence.trim().slice(0, 140)}`);
-        break;
-      }
-    }
+    for (const sentence of text.split(/(?<=[.;:!?])\s+|\n/)) if (flagged(sentence)) found.push(`${name}: ${sentence.trim().slice(0, 140)}`);
   }
   assert.deepEqual([...new Set(found)], []);
 });

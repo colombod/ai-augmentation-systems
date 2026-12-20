@@ -1,30 +1,71 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { plan, main } = require('./plugin-local.js');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { plan, main, testBin } = require('./plugin-local.js');
+
+// a project, its <project>-team directory with one role folder, and a served product's
+const base = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-local-'));
+const mk = (name, served) => {
+  const root = path.join(base, name);
+  fs.mkdirSync(path.join(root, '.delivery', 'team'), { recursive: true });
+  fs.writeFileSync(path.join(root, '.delivery', 'team', 'team.json'), JSON.stringify({ project: name, prefix: `${name}-`, roles: [{ id: 'chief-of-staff', brief: 'delivery/chief-of-staff', host: 'h', model: 'opus', ...(served ? { retired: true, served_by: served } : {}) }] }));
+  fs.writeFileSync(path.join(root, '.delivery', 'team', 'hosts.json'), JSON.stringify({ h: { kind: 'linux', bd: 'native' } }));
+  const roleDir = path.join(base, `${name}-team`, 'builder-1');
+  fs.mkdirSync(roleDir, { recursive: true });
+  fs.writeFileSync(path.join(roleDir, '.delivery-role.json'), JSON.stringify({ instance: 'builder-1', project_root: root }));
+  return { root, roleDir };
+};
+const home = mk('home');
+const served = mk('garden', home.root);
+const other = mk('stranger');
+const env = { DELIVERY_PROJECT_ROOT: home.root, DELIVERY_ROLE_DIR: path.join(base, 'home-team', 'chief-of-staff') };
+fs.mkdirSync(env.DELIVERY_ROLE_DIR, { recursive: true });
+const ARGV = (v) => ['plugin', v, 'delivery@ai-augmentation-systems', '--scope', 'local'];
 
 test('plugin-local: install and update always carry --scope local for delivery@ai-augmentation-systems', () => {
   for (const verb of ['install', 'update']) {
-    assert.deepEqual(plan([verb], '/r').argv, ['plugin', verb, 'delivery@ai-augmentation-systems', '--scope', 'local']);
-    assert.equal(plan([verb], '/r').cwd, '/r');
-    assert.equal(plan([verb, '--dir', '/x/role', '--scope', 'local']).cwd, '/x/role');
-    assert.deepEqual(plan([verb, '-s', 'local'], '/r').argv.slice(-2), ['--scope', 'local']);
+    assert.deepEqual(plan([verb], env.DELIVERY_ROLE_DIR, env).argv, ARGV(verb));
+    assert.deepEqual(plan([verb, '--dir', home.roleDir, '--scope', 'local'], '/', env).argv, ARGV(verb));
+    assert.deepEqual(plan([verb, '-s', 'local', '--dir', served.roleDir], '/', env).argv, ARGV(verb));
   }
 });
 
 test('plugin-local: refuses every other scope, verb and argument', () => {
   for (const a of [['install', '--scope', 'user'], ['install', '-s', 'user'], ['update', '--scope=user'], ['install', '--scope', 'project'], ['install', '--scope'], ['enable'], ['install', 'other@m'], [], ['install', '--dir']]) {
-    assert.ok(plan(a, '/r').error, JSON.stringify(a));
+    assert.ok(plan(a, env.DELIVERY_ROLE_DIR, env).error, JSON.stringify(a));
   }
+});
+
+test('plugin-local: --dir is the caller\'s own folder, a role folder of its project, or of a product it serves; anything else is refused', () => {
+  assert.ok(!plan(['install', '--dir', env.DELIVERY_ROLE_DIR], '/', env).error);
+  assert.match(plan(['install', '--dir', other.roleDir], '/', env).error, /neither yours nor one you serve/);
+  assert.match(plan(['install', '--dir', os.homedir()], '/', env).error, /not a role folder/);
+  assert.match(plan(['install', '--dir', home.root], '/', env).error, /not a role folder/);
+  assert.match(plan(['install', '--dir', '/'], '/', env).error, /not a role folder/);
+  assert.match(plan(['install', '--dir', home.roleDir], '/', {}).error, /not in a delivery role session/);
+  // a marked folder that is not under a <project>-team directory
+  const loose = path.join(base, 'loose'); fs.mkdirSync(loose);
+  fs.writeFileSync(path.join(loose, '.delivery-role.json'), JSON.stringify({ project_root: home.root }));
+  assert.match(plan(['install', '--dir', loose], '/', env).error, /not under a <project>-team/);
+});
+
+test('plugin-local: the claude binary comes from DELIVERY_CLAUDE_BIN only under node --test; CLAUDE_BIN is ignored', () => {
+  assert.equal(testBin({ NODE_TEST_CONTEXT: 'child-v8', DELIVERY_CLAUDE_BIN: '/fake/claude' }), '/fake/claude');
+  assert.equal(testBin({ DELIVERY_CLAUDE_BIN: '/fake/claude' }), 'claude');
+  assert.equal(testBin({ NODE_TEST_CONTEXT: 'child-v8', CLAUDE_BIN: '/fake/claude' }), 'claude');
 });
 
 test('plugin-local: runs claude with the planned argv in the folder (fake claude), prints what it ran, refuses without running', () => {
   const calls = [];
   const lines = [];
-  const code = main(['install', '--dir', '/x/role'], { bin: 'fakeclaude', run: (b, a, o) => { calls.push([b, a, o.cwd]); return { status: 0 }; }, out: (s) => lines.push(s), err: (s) => lines.push(s) });
+  const code = main(['install', '--dir', home.roleDir], { env, bin: 'fakeclaude', run: (b, a, o) => { calls.push([b, a, o.cwd]); return { status: 0 }; }, out: (s) => lines.push(s), err: (s) => lines.push(s) });
   assert.equal(code, 0);
-  assert.deepEqual(calls, [['fakeclaude', ['plugin', 'install', 'delivery@ai-augmentation-systems', '--scope', 'local'], '/x/role']]);
+  assert.deepEqual(calls, [['fakeclaude', ARGV('install'), home.roleDir]]);
   assert.match(lines[0], /fakeclaude plugin install delivery@ai-augmentation-systems --scope local/);
-  const bad = main(['install', '--scope', 'user'], { run: () => { throw new Error('must not run'); }, err: (s) => lines.push(s) });
-  assert.equal(bad, 2);
+  for (const a of [['install', '--scope', 'user'], ['install', '--dir', other.roleDir]]) {
+    assert.equal(main(a, { env, run: () => { throw new Error('must not run'); }, err: (s) => lines.push(s) }), 2);
+  }
 });
