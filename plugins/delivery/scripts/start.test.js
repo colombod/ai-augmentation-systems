@@ -18,7 +18,7 @@ const GIT = cp.execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }
 // systemctl is always a fake: --check reads the user services' task limits (lib/service-limits.js), and
 // the host's own systemctl would make a case depend on the services of the machine it runs on. units:
 // { name: 'TasksMax=..\nTasksCurrent=..' }, none by default.
-function bin({ bd = true, claude = '2.1.300 (Claude Code)', git = true, units = {} } = {}) {
+function bin({ bd = true, claude = '2.1.300 (Claude Code)', git = true, uv = 'uv 0.14.0 (fake)', units = {} } = {}) {
   const dir = mk('start-bin-');
   // printf takes the properties as its format, so each \n in them is a line break
   const show = Object.entries(units).map(([u, props]) => `  *${u}) printf ${JSON.stringify(`${props}\\n`)} ;;`).join('\n');
@@ -26,6 +26,7 @@ function bin({ bd = true, claude = '2.1.300 (Claude Code)', git = true, units = 
   fs.symlinkSync(process.execPath, path.join(dir, 'node'));
   if (git) fs.symlinkSync(GIT, path.join(dir, 'git'));
   if (bd) fs.writeFileSync(path.join(dir, 'bd'), `#!/bin/sh\nexec "${process.execPath}" "${FAKE_BD}" "$@"\n`, { mode: 0o755 });
+  if (uv !== null) fs.writeFileSync(path.join(dir, 'uv'), `#!/bin/sh\necho "${uv}"\n`, { mode: 0o755 });
   if (claude !== null) fs.writeFileSync(path.join(dir, 'claude'), `#!/bin/sh\necho "${claude}"\n`, { mode: 0o755 });
   return dir;
 }
@@ -81,6 +82,29 @@ test('--check: missing bd and an old claude are hard failures with a fix; exit 1
   assert.match(r.out, /\[FAIL\] bd \(beads\): not found on PATH\. Fix: install beads/);
   assert.match(r.out, /\[FAIL\] claude \(Claude Code\): 2\.1\.100 is older than 2\.1\.224.*Fix: run `claude update`/);
   assert.match(r.out, /2 hard prerequisite\(s\) missing: bd \(beads\), claude \(Claude Code\)\./);
+});
+
+test('--check: uv is a hard prerequisite: present it passes with its version, missing it fails with the install line; exit 1', () => {
+  const ok = start(['--check']);
+  assert.equal(ok.status, 0, ok.out);
+  assert.match(ok.out, /\[pass\] uv: uv 0\.14\.0 \(fake\)\n/);
+  const r = start(['--check'], { path: bin({ uv: null }) });
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /\[FAIL\] uv: not found on PATH\. Fix: install uv: curl -LsSf https:\/\/astral\.sh\/uv\/install\.sh \| sh \(other ways: https:\/\/docs\.astral\.sh\/uv\/getting-started\/installation\/\)/);
+  assert.match(r.out, /1 hard prerequisite\(s\) missing: uv\./);
+});
+
+test('start: with no uv, plain setup stops naming uv before anything is written; with uv it sets up the team as before', () => {
+  const base = mk('start-uv-');
+  const r = start(['--project', path.join(base, 'acme'), '--host', 'laptop'], { path: bin({ uv: null }) });
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /delivery start: refused: uv is missing \(not found on PATH\), and the delivery plugin needs it\. Nothing was written\. Fix: install uv: curl -LsSf https:\/\/astral\.sh\/uv\/install\.sh \| sh/);
+  assert.deepEqual(fs.readdirSync(base), [], 'no project folder, team.json, .beads or role folder');
+  const again = start(['--project', path.join(base, 'acme'), '--host', 'laptop']);
+  assert.equal(again.status, 0, again.out);
+  assert.ok(fs.existsSync(path.join(base, 'acme', '.delivery', 'team', 'team.json')));
+  assert.ok(fs.existsSync(path.join(base, 'acme', '.beads')));
+  assert.ok(fs.existsSync(path.join(base, 'acme-team', 'chief-of-staff', '.delivery-role.json')));
 });
 
 test('--check: claude missing fails; an unreadable claude version and an unknown plugin state are not hard', () => {
@@ -1282,13 +1306,13 @@ test('start.js --migrate --apply --owner-record with a record that does not veri
 // In process, so the record store can be a fake that answers only for the store it was made for, as the real
 // one does. The environment is the Chief of Staff's: its role variables, its own beads database and project.
 const S = require('./start.js');
-function onboardCase({ quote = 'please onboard garden for me', statement = null, by = 'chief-of-staff', source = 'human', ok = true, role = 'chief-of-staff', marker = false, home = 'home' } = {}) {
+function onboardCase({ quote = 'please onboard garden for me', statement = null, by = 'chief-of-staff', source = 'human', ok = true, role = 'chief-of-staff', marker = false, home = 'home', uv = true } = {}) {
   const base = mk('onboard-');
   const project = path.join(base, 'garden');
   const store = path.join(base, 'home-store');
   fs.mkdirSync(path.join(store, '.delivery'), { recursive: true });
   const cosBeads = path.join(base, 'cos-own-beads');
-  const binDir = bin();
+  const binDir = bin(uv ? {} : { uv: null });
   const bdLog = path.join(base, 'bd-env.log');
   // the fake bd, logging the BEADS_DIR it was run with: the Chief of Staff's own database must never reach it
   fs.writeFileSync(path.join(binDir, 'bd'), `#!/bin/sh\necho "BEADS_DIR=$BEADS_DIR" >> "${bdLog}"\nexec "${process.execPath}" "${FAKE_BD}" "$@"\n`, { mode: 0o755 });
@@ -1356,6 +1380,19 @@ test('onboard: from the Chief of Staff\'s session, a verified record naming the 
   assert.match(r.out, /plugin: delivery@ai-augmentation-systems installed for this folder only \(local scope\)/);
   assert.match(r.out, /No session was started\. The Chief of Staff starts each one/);
   assert.doesNotMatch(r.out, /team is starting|launch/i);
+});
+
+test('onboard: no uv refuses before any write', () => {
+  const c = onboardCase({ uv: false });
+  const before = c.tree();
+  const r = c.go();
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /refused: uv is missing \(not found on PATH\), and the delivery plugin needs it\. Nothing was written/);
+  assert.deepEqual(c.tree(), before, 'no team.json, .beads or role folder');
+  assert.deepEqual(c.installs, []);
+  const ok = onboardCase();
+  assert.equal(ok.go().code, 0);
+  assert.ok(fs.existsSync(path.join(ok.project, '.delivery', 'team', 'team.json')));
 });
 
 test('onboard: a run again changes nothing, and a folder that already has the plugin is not installed again', () => {

@@ -5,6 +5,8 @@ and phase-gated workflows that carry work from a feature idea through to deliver
 
 ## Install
 
+The delivery plugin needs [uv](https://docs.astral.sh/uv/getting-started/installation/) on the PATH, next to Node 18 or later, git, `bd` (beads) and Claude Code; `uv --version` should answer ([all prerequisites](plugins/delivery/docs/quickstart.md#prerequisites)).
+
 Run these in a terminal, in the project folder you want the plugin in:
 
 ```bash
