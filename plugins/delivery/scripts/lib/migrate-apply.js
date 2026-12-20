@@ -146,18 +146,11 @@ const isBak = (f) => /\.bak-\d{4}-\d{2}-\d{2}(-\d+)?$/.test(f);
 const FRONT_DOOR = 'front-door';
 const STEP_WORDS = { [FRONT_DOOR]: [/\bfront[\s-]*door\b/i, /\binstall/i] };
 function ownerRecordFor(id, store, { verifyRecord } = {}) {
-  if (!store) return { ok: false, why: `${id}: name the project whose operator records hold it (--record-project <root>); a record id is only unique within one store` };
-  const root = path.resolve(store);
-  if (!fs.existsSync(path.join(root, '.delivery'))) return { ok: false, why: `${id}: ${root} holds no .delivery directory, so it is no record store` };
-  const v = require('./gate-context.js').ownerRecord(root, String(id), verifyRecord);
-  if (!v.ok) return { ok: false, why: v.why };
-  const quote = String(v.quote || '').normalize('NFKC').replace(/[\u2018\u2019\u02BC]/g, "'");
-  let negated = true;
-  try { negated = require('./operator-records.js').hasNegation(quote.toLowerCase(), { before: false }); } catch (err) { negated = true; }
-  const steps = negated ? [] : Object.keys(STEP_WORDS).filter((k) => STEP_WORDS[k].every((re) => re.test(quote)));
-  const why = negated ? `the owner's quote in ${id} carries a negation ("${quote}")` : `the owner's quote in ${id} ("${quote}") names no step this run takes on a record (it must name installing the front door)`;
-  if (!steps.length) return { ok: false, why };
-  return { ok: true, id: String(id), store: root, quote, host: (v.head && v.head.by && v.head.by.host) || null, steps };
+  const w = require('./owner-words.js').ownerWords(id, store, { verifyRecord });
+  if (!w.ok) return w;
+  const steps = Object.keys(STEP_WORDS).filter((k) => STEP_WORDS[k].every((re) => re.test(w.quote)));
+  if (!steps.length) return { ok: false, why: `the owner's quote in ${id} ("${w.quote}") names no step this run takes on a record (it must name installing the front door)` };
+  return { ok: true, id: w.id, store: w.store, quote: w.quote, host: w.host, steps };
 }
 
 // deps: the report's (env, home, sd, hasSystemctl, live, pluginRoot, installed, userEnabled, pluginRow, systemDirs)

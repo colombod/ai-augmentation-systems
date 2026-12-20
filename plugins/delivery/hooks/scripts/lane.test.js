@@ -2524,3 +2524,20 @@ test('host manager lane: operands after -- must match, value flags are not opera
     'systemctl --user status --force delivery-host-manager.service', 'systemctl --user list-units -t timer ssh.service',
   ]) assert.equal(sh(c), false, c);
 });
+
+// 04ho: the Chief of Staff runs start.js only to onboard a product on the owner's record, and never to start
+// sessions or change an installed setup; no other restricted lane gains it
+test('04ho: start.js --owner-record is in the Chief of Staff\'s lane, without --launch, --keep-alive or --migrate', () => {
+  const rd = fs.mkdtempSync(path.join(os.tmpdir(), 'onboard-lane-'));
+  const s = path.join(PLUGIN_ROOT, 'scripts', 'start.js');
+  const lane = (id, cmd) => decideLane({ toolName: 'Bash', toolInput: { command: cmd }, policy: loadPolicy({ pluginRoot: PLUGIN_ROOT, projectRoot: '/nonexistent', briefRef: `delivery/${id}` }), roleDir: rd, groups: GROUPS, pluginRoot: PLUGIN_ROOT, cwd: rd }).allow;
+  const onboard = `node ${s} --project /w/garden --owner-record dec-chief-of-staff-1 --record-project /w/home --host pc`;
+  assert.equal(lane('chief-of-staff', onboard), true);
+  for (const extra of ['--launch', '--keep-alive', '--migrate --apply', '--check', '--launcher --force', '--import-beads /x']) assert.equal(lane('chief-of-staff', `${onboard} ${extra}`), false, extra);
+  assert.equal(lane('chief-of-staff', `node ${s} --project /w/garden`), false, 'no record: the owner\'s own session runs it');
+  for (const file of fs.readdirSync(path.join(PLUGIN_ROOT, 'roles')).filter((f) => f.endsWith('.md'))) {
+    const id = file.slice(0, -3);
+    const policy = loadPolicy({ pluginRoot: PLUGIN_ROOT, projectRoot: '/nonexistent', briefRef: `delivery/${id}` });
+    if (id !== 'chief-of-staff' && !policy.bash.includes('any')) assert.equal(lane(id, onboard), false, id);
+  }
+});

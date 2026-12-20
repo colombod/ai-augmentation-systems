@@ -11,7 +11,7 @@ You are helping the human (the operator) start a team of role sessions for a pro
 
 **The script.** `node ${CLAUDE_PLUGIN_ROOT}/scripts/start.js`. If `${CLAUDE_PLUGIN_ROOT}` is empty in your shell, read `~/.claude/plugins/installed_plugins.json`, take the `installPath` of `delivery@ai-augmentation-systems`, and use `node <installPath>/scripts/start.js`; say which path you used.
 
-1. **Not in a role session.** If the environment variable `DELIVERY_ROLE` is set, or a `.delivery-role.json` exists in the working directory or above it, stop: "This is the role session <instance>. Run /delivery:start in your own ordinary session, outside any role directory." Do nothing else.
+1. **Not in a role session, except the Chief of Staff's.** If the environment variable `DELIVERY_ROLE` is set, or a `.delivery-role.json` exists in the working directory or above it, this is a role session. In the Chief of Staff's session (`DELIVERY_ROLE_ID` is `chief-of-staff`), the owner asked in chat to onboard a product: follow "Onboarding a product" in your brief (`start.js --project <dir> --owner-record <dec-id> --record-project <your project root>`), which asks no questions and starts no session, and skip the steps below. In any other role session, stop: "This is the role session <instance>. Run /delivery:start in your own ordinary session, outside any role directory." Do nothing else.
 
 2. **Prerequisites.** Run `node ${CLAUDE_PLUGIN_ROOT}/scripts/start.js --check` and show its output verbatim. If it exits 1, list each `FAIL` line with its fix and stop until the human has fixed them. `warn` and `????` lines do not stop you; mention them in one line each.
 

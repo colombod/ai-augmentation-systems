@@ -765,3 +765,34 @@ test('3k4.1.2.3 c3: a marker missing a required field is refused naming it, and 
   assert.throws(() => prepareRole({ projectRoot, instance: 'custom', teamDir, pluginRoot: PLUGIN_ROOT, user: 'tester', env: {} }), /"model"/);
   assert.ok(!fs.existsSync(path.join(teamDir, 'custom')), 'nothing written');
 });
+
+// 04ho: the Chief of Staff prepares a role directory when the owner's verified record asks it to onboard this
+// product; prepareRole reads the record again for the project it prepares, so a verdict made for another
+// product, an unverified record or a record in the wrong hands prepares nothing.
+test('04ho: the Chief of Staff prepares on the owner\'s record to onboard this product, and only then', () => {
+  const projectRoot = scratchProjectRepo();
+  teamWith(projectRoot);
+  const teamDir = fs.mkdtempSync(path.join(os.tmpdir(), 'team-'));
+  const store = fs.mkdtempSync(path.join(os.tmpdir(), 'store-'));
+  fs.mkdirSync(path.join(store, '.delivery'));
+  const name = path.basename(projectRoot);
+  const record = (quote, { ok = true } = {}) => (root, rid) => (ok && path.resolve(root) === store && rid === 'dec-chief-of-staff-1'
+    ? { ok: true, id: rid, chain: [{ id: rid, kind: 'decision', by: { host: 'pc' }, statement: 'The owner asks to onboard it.', quote }, { kind: 'input', source: 'human', text: quote }] }
+    : { ok: false, error: `record ${rid} was not found`, chain: [] });
+  const prep = (caller, verifyRecord, instance = 'reality-checker', storeOf = store) => prepareRole({ projectRoot, instance, teamDir, pluginRoot: PLUGIN_ROOT, user: 'tester', env: roleEnv(caller), onboardRecord: { id: 'dec-chief-of-staff-1', store: storeOf, verifyRecord } });
+  // refused: no record; a record for another product; one that does not verify; a negated one; the wrong store
+  assert.throws(() => prepareRole({ projectRoot, instance: 'reality-checker', teamDir, pluginRoot: PLUGIN_ROOT, user: 'tester', env: roleEnv('chief-of-staff') }), /role chief-of-staff may not prepare reality-checker: .*the Chief of Staff, on the owner's record to onboard the product/);
+  assert.throws(() => prep('chief-of-staff', record('onboard vault')), /may not prepare reality-checker/);
+  assert.throws(() => prep('chief-of-staff', record(`onboard ${name}`, { ok: false })), /may not prepare reality-checker/);
+  assert.throws(() => prep('chief-of-staff', record(`do not onboard ${name}`)), /may not prepare reality-checker/);
+  const other = fs.mkdtempSync(path.join(os.tmpdir(), 'store-'));
+  fs.mkdirSync(path.join(other, '.delivery'));
+  assert.throws(() => prep('chief-of-staff', record(`onboard ${name}`), 'reality-checker', other), /may not prepare reality-checker/);
+  // a role other than the Chief of Staff gains nothing from the record
+  assert.throws(() => prep('spike-researcher', record(`onboard ${name}`)), /role spike-researcher may not prepare reality-checker/);
+  assert.equal(fs.existsSync(path.join(teamDir, 'reality-checker')), false, 'every refusal wrote nothing');
+  // the record that names this product: prepared, marker and settings written
+  const { roleDir } = prep('chief-of-staff', record(`please onboard ${name}`));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(roleDir, '.delivery-role.json'), 'utf8')).instance, 'reality-checker');
+  assert.ok(fs.existsSync(path.join(roleDir, '.claude', 'settings.local.json')));
+});

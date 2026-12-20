@@ -1273,7 +1273,166 @@ test('start.js --migrate --apply --owner-record with a record that does not veri
   assert.equal(fs.existsSync(path.join(home, '.config', 'systemd')), false, 'no unit written');
   const help = cp.spawnSync(process.execPath, [START, '--help'], { encoding: 'utf8', env });
   assert.match(help.stdout, /--migrate --apply --install front-door --owner-record <dec-\.\.\.> \[--record-project <root>\]/);
-  const lone = cp.spawnSync(process.execPath, [START, '--owner-record', 'dec-x-1'], { encoding: 'utf8', env });
+  const lone = cp.spawnSync(process.execPath, [START, '--migrate', '--owner-record', 'dec-x-1'], { encoding: 'utf8', env });
   assert.equal(lone.status, 2);
-  assert.match(lone.stdout, /--owner-record and --record-project go with --migrate --apply/);
+  assert.match(lone.stdout, /--owner-record and --record-project go with --migrate --apply, or with --project to onboard a product/);
+});
+
+// ---- the Chief of Staff onboards a product on the owner's record (04ho) ----
+// In process, so the record store can be a fake that answers only for the store it was made for, as the real
+// one does. The environment is the Chief of Staff's: its role variables, its own beads database and project.
+const S = require('./start.js');
+function onboardCase({ quote = 'please onboard garden for me', statement = null, by = 'chief-of-staff', source = 'human', ok = true, role = 'chief-of-staff', marker = false } = {}) {
+  const base = mk('onboard-');
+  const project = path.join(base, 'garden');
+  const store = path.join(base, 'home-store');
+  fs.mkdirSync(path.join(store, '.delivery'), { recursive: true });
+  const cosBeads = path.join(base, 'cos-own-beads');
+  const binDir = bin();
+  const bdLog = path.join(base, 'bd-env.log');
+  // the fake bd, logging the BEADS_DIR it was run with: the Chief of Staff's own database must never reach it
+  fs.writeFileSync(path.join(binDir, 'bd'), `#!/bin/sh\necho "BEADS_DIR=$BEADS_DIR" >> "${bdLog}"\nexec "${process.execPath}" "${FAKE_BD}" "$@"\n`, { mode: 0o755 });
+  const config = claudeConfig({ installed: null });
+  const env = {
+    ...(process.env.DELIVERY_SEAL_ACTIVE ? { DELIVERY_SEAL_ACTIVE: process.env.DELIVERY_SEAL_ACTIVE } : {}),
+    ...(process.env.DELIVERY_UNSEALED_TEST_RUN ? { DELIVERY_UNSEALED_TEST_RUN: process.env.DELIVERY_UNSEALED_TEST_RUN } : {}),
+    PATH: `${binDir}${path.delimiter}/bin`, HOME: base, CLAUDE_CONFIG_DIR: config, BD_FAKE_STORE: path.join(base, 'bd-store.json'),
+    GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0',
+    GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test',
+    ...(role ? { DELIVERY_ROLE: role, DELIVERY_ROLE_ID: role, BEADS_DIR: cosBeads, DELIVERY_PROJECT_ROOT: path.join(base, 'home'), DELIVERY_HOST: 'laptop' } : {}),
+  };
+  const id = 'dec-chief-of-staff-000200';
+  const calls = [];
+  const verifyRecord = (root, rid) => {
+    calls.push([root, rid]);
+    if (path.resolve(root) !== store || rid !== id) return { ok: false, code: 'not_found', error: `record ${rid} was not found`, chain: [] };
+    if (!ok) return { ok: false, code: 'history_rewritten', error: 'records/chief-of-staff: history rewritten', chain: [] };
+    return { ok: true, id, chain: [
+      { id, kind: 'decision', by: { instance: by, role: by, host: 'laptop' }, scope: { beads: [], labels: [], initiatives: [] }, statement: statement || `The owner asks the chief of staff to onboard the product garden at ${project}.`, quote },
+      { id: 'in-laptop-000300', kind: 'input', source, text: quote },
+    ] };
+  };
+  const installs = [];
+  const exec = (cmd, args, o) => { installs.push({ cmd: path.basename(cmd), args, cwd: o.cwd }); return { ok: true, out: '', err: '' }; };
+  const go = (extra = []) => {
+    const out = [];
+    const code = S.main(['--project', project, '--host', 'laptop', '--owner-record', id, '--record-project', store, ...extra], { env, write: (x) => out.push(x), apply: { cwd: base, verifyRecord, exec } });
+    return { code, out: out.join('') };
+  };
+  const tree = () => { const all = []; const walk = (d) => { for (const n of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, n.name); all.push(p); if (n.isDirectory() && n.name !== 'node_modules') walk(p); } }; walk(base); return all.filter((p) => !p.startsWith(config) && !p.startsWith(binDir)).sort(); };
+  return { base, project, store, id, env, go, calls, installs, bdLog, cosBeads, tree };
+}
+
+test('onboard: from the Chief of Staff\'s session, a verified record naming the product puts a team in place with no terminal and starts no session', () => {
+  const c = onboardCase();
+  const r = c.go();
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(c.calls.map((x) => x[0]), c.calls.map(() => c.store), 'the record is read from the named store only');
+  assert.match(r.out, /on the owner's record dec-chief-of-staff-000200 \(\S+home-store\): the owner said "please onboard garden for me"; no terminal, no typed answer/);
+  const { team, hosts } = manifestOf(c.project);
+  assert.deepEqual(validateManifest(team, hosts), []);
+  assert.equal(team.prefix, 'garden');
+  assert.ok(fs.existsSync(path.join(c.project, '.beads', 'fake-config.json')), r.out);
+  // the Chief of Staff's own database and project never reached bd
+  assert.ok(fs.readFileSync(c.bdLog, 'utf8').split('\n').filter(Boolean).every((l) => l === 'BEADS_DIR='), fs.readFileSync(c.bdLog, 'utf8'));
+  assert.ok(!fs.existsSync(c.cosBeads));
+  const teamDir = path.join(c.base, 'garden-team');
+  for (const i of ['product-manager', 'delivery-lead', 'builder']) {
+    const dir = path.join(teamDir, i);
+    assert.equal(readJson(path.join(dir, '.delivery-role.json')).instance, i);
+    assert.equal(readJson(path.join(dir, '.claude', 'settings.local.json')).env.BEADS_DIR, path.join(c.project, '.beads'));
+    assert.ok(r.out.includes(`cd ${dir} && claude --permission-mode auto --name ${i}@garden`), r.out);
+  }
+  // one Chief of Staff for all the owner's products: none is prepared for this one
+  assert.equal(fs.existsSync(path.join(teamDir, 'chief-of-staff')), false);
+  assert.match(r.out, /chief-of-staff: not prepared: the Chief of Staff that onboarded the product answers for it/);
+  // the plugin for each role folder only, never for every project
+  assert.deepEqual(c.installs.map((x) => [x.cmd, x.args.join(' '), x.cwd]), ['product-manager', 'delivery-lead', 'builder'].map((i) => ['claude', 'plugin install delivery@ai-augmentation-systems --scope local', path.join(teamDir, i)]));
+  assert.match(r.out, /plugin: delivery@ai-augmentation-systems installed for this folder only \(local scope\)/);
+  assert.match(r.out, /No session was started\. The Chief of Staff starts each one/);
+  assert.doesNotMatch(r.out, /team is starting|launch/i);
+});
+
+test('onboard: a run again changes nothing, and a folder that already has the plugin is not installed again', () => {
+  const c = onboardCase();
+  assert.equal(c.go().code, 0);
+  const teamDir = path.join(c.base, 'garden-team');
+  fs.mkdirSync(path.join(c.env.CLAUDE_CONFIG_DIR, 'plugins'), { recursive: true });
+  fs.writeFileSync(path.join(c.env.CLAUDE_CONFIG_DIR, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'delivery@ai-augmentation-systems': ['product-manager', 'delivery-lead', 'builder'].map((i) => ({ scope: 'local', projectPath: path.join(teamDir, i) })) } }));
+  c.installs.length = 0;
+  const r = c.go();
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(c.installs, []);
+  assert.match(r.out, /product-manager: already prepared/);
+  assert.match(r.out, /already installed for this folder/);
+});
+
+test('onboard: the record sets the preset and models it names; a flag that says otherwise is refused', () => {
+  const c = onboardCase({ quote: 'onboard garden with the full preset and quality models' });
+  const r = c.go();
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /the record sets preset full, models quality/);
+  const { team } = manifestOf(c.project);
+  assert.ok(team.roles.some((x) => x.id === 'spike-researcher'), 'the full preset');
+  const d = onboardCase({ quote: 'onboard garden with the full preset' });
+  const before = d.tree();
+  const x = d.go(['--preset', 'minimal']);
+  assert.equal(x.code, 2);
+  assert.match(x.out, /says the full preset, and --preset minimal was given/);
+  assert.deepEqual(d.tree(), before);
+  // "a full team" is not the full preset
+  const e = onboardCase({ quote: 'onboard garden with a full team' });
+  assert.equal(e.go().code, 0);
+  assert.ok(!manifestOf(e.project).team.roles.some((x) => x.id === 'spike-researcher'));
+});
+
+test('onboard: each refusal writes nothing and names its reason', () => {
+  const cases = [
+    [{ ok: false }, [], /the owner record is not taken: dec-chief-of-staff-000200 does not verify \(records\/chief-of-staff: history rewritten\)/],
+    [{ source: 'agent' }, [], /rests on a agent message, not the owner's words/],
+    [{ quote: 'do not onboard garden yet' }, [], /carries a negation/],
+    [{ quote: 'yes install the front door' }, [], /does not ask to onboard a product/],
+    [{ quote: 'onboard vault', statement: 'The owner asks to onboard vault.' }, [], /does not name the product being set up \(it must name garden\)/],
+    [{ statement: 'The owner asks to onboard garden at /srv/other/garden.' }, [], /names \/srv\/other\/garden, another place than the product being set up/],
+    [{ statement: 'The owner asks to onboard garden from https://github.com/someone/vault.' }, ['--product-repo', 'https://github.com/someone/garden'], /names https:\/\/github\.com\/someone\/vault, which is not the product being set up/],
+    [{}, ['--record-project-wrong'], /does not verify \(record dec-chief-of-staff-000200 was not found\)/],
+    [{ role: 'delivery-lead' }, [], /onboarding a product on the owner's record is the Chief of Staff's \(this session: .*delivery-lead.*\); message the Chief of Staff/],
+    [{ role: 'builder' }, [], /is the Chief of Staff's/],
+    [{ role: null }, [], /--owner-record is the Chief of Staff's, run in its session; in your own session run start\.js without it/],
+    [{}, ['--launch'], /--launch starts sessions; onboarding on a record starts none/],
+    [{}, ['--keep-alive'], /--keep-alive starts sessions/],
+  ];
+  for (const [o, extra, want] of cases) {
+    const c = onboardCase(o);
+    const before = c.tree();
+    let argv = extra;
+    if (extra[0] === '--record-project-wrong') {
+      const other = path.join(c.base, 'plugin-store');
+      fs.mkdirSync(path.join(other, '.delivery'), { recursive: true });
+      argv = ['--record-project', other];
+      before.push(other, path.join(other, '.delivery'));
+      before.sort();
+    }
+    const r = c.go(argv);
+    assert.equal(r.code, 2, `${JSON.stringify(o)} ${extra}: ${r.out}`);
+    assert.match(r.out, want);
+    assert.match(r.out, /nothing was written/);
+    assert.deepEqual(c.tree(), before, `${JSON.stringify(o)}: nothing written`);
+    assert.deepEqual(c.installs, []);
+  }
+});
+
+test('onboard: a plugin install that fails stops the run and says so; the plain owner path is unchanged and installs nothing per folder', () => {
+  const c = onboardCase();
+  const out = [];
+  const code = S.main(['--project', c.project, '--host', 'laptop', '--owner-record', c.id, '--record-project', c.store], { env: c.env, write: (x) => out.push(x), apply: { cwd: c.base, verifyRecord: (root, rid) => c.go && require('./start.js') && (path.resolve(root) === c.store ? { ok: true, id: rid, chain: [{ id: rid, kind: 'decision', by: { host: 'laptop' }, statement: 'onboard garden', quote: 'onboard garden' }, { kind: 'input', source: 'human', text: 'onboard garden' }] } : { ok: false, error: 'no' }), exec: () => ({ ok: false, out: '', err: 'marketplace ai-augmentation-systems not found' }) } });
+  assert.equal(code, 1, out.join(''));
+  assert.match(out.join(''), /plugin: not installed: claude plugin install delivery@ai-augmentation-systems --scope local failed in \S+product-manager: marketplace ai-augmentation-systems not found/);
+  // the owner's own session: no record, the questions are asked by /delivery:start as before, the Chief of Staff is prepared
+  const base = mk('onboard-plain-');
+  const project = path.join(base, 'acme');
+  const r = start(['--project', project, '--host', 'laptop']);
+  assert.equal(r.status, 0, r.out);
+  assert.ok(fs.existsSync(path.join(base, 'acme-team', 'chief-of-staff', '.delivery-role.json')));
+  assert.doesNotMatch(r.out, /plugin: |owner's record/);
 });

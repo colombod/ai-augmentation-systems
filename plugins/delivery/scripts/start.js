@@ -621,6 +621,7 @@ function scaffold(opts) {
   const {
     project, host: hostFlag, preset = 'minimal', models = 'balanced', productRepo, prefix: prefixFlag, runner = 'plain', permissionMode: modeFlag,
     teamDir: teamDirFlag, user, dryRun = false, env = process.env, pluginRoot = PLUGIN_ROOT, realityChecker = false, launch = false, keepAlive = false, importBeads: importFile,
+    onboard = null, roleEnv = process.env, installPlugin = null,
   } = opts;
   if (!project) throw new UsageError('--project <root> is required');
   if (!PRESETS[preset]) throw new UsageError(`--preset must be one of ${Object.keys(PRESETS).join(', ')}`);
@@ -789,6 +790,9 @@ function scaffold(opts) {
   const { prepareRole } = require('./prepare-role.js');
   for (const { instance, role } of instances) {
     const roleDir = path.join(teamDir, instance);
+    // onboarded by the Chief of Staff: that Chief of Staff answers for the product, so no second one is
+    // prepared for it (one Chief of Staff for all the owner's products; attaching it is chief-of-staff-14)
+    if (onboard && role.id === 'chief-of-staff') { say(`    ${instance}: not prepared: the Chief of Staff that onboarded the product answers for it`); continue; }
     const beadsNow = fs.existsSync(path.join(projectRoot, '.beads'));
     const needsBeadsDir = beadsNow && fs.existsSync(path.join(roleDir, '.delivery-role.json')) && (() => {
       try { return !(JSON.parse(fs.readFileSync(path.join(roleDir, '.claude', 'settings.local.json'), 'utf8')).env || {}).BEADS_DIR; } catch (e) { return true; }
@@ -813,12 +817,21 @@ function scaffold(opts) {
       say(`    ${instance}: would ${needsBeadsDir || needsMode || needsPath || needsProduct ? `re-prepare for ${why}` : 'prepare'} (${role.model}${role.id === 'builder' && productCheckout ? ', product worktree on team/' + instance : ''})`);
     } else {
       try {
-        const { files } = prepareRole({ projectRoot, instance, teamDir, pluginRoot, productRepo: productCheckout || undefined, user });
+        const { files } = prepareRole({ projectRoot, instance, teamDir, pluginRoot, productRepo: productCheckout || undefined, user, ...(onboard ? { env: roleEnv, onboardRecord: { id: onboard.id, store: onboard.store, productRepo, verifyRecord: onboard.verifyRecord } } : {}) });
         say(`    ${instance}: ${needsBeadsDir || needsMode || needsPath || needsProduct ? `re-prepared for ${why}` : 'prepared'} (${role.model})`);
         for (const f of files) if (f.startsWith('warning:')) say(`      ${f}`);
       } catch (err) {
         say(`    ${instance}: prepare failed: ${err.message}`);
         return { code: 1, out };
+      }
+    }
+    // the plugin installed for this folder alone (Claude Code's local scope), never for every project
+    if (onboard && installPlugin) {
+      if (dryRun) say(`      plugin: would install ${PLUGIN_ID} for this folder only`);
+      else {
+        const p = installPlugin(roleDir);
+        say(`      plugin: ${p.ok ? p.out : `not installed: ${p.out}`}`);
+        if (!p.ok) return { code: 1, out };
       }
     }
     prepared.push({ instance, roleDir, host: role.host });
@@ -832,6 +845,12 @@ function scaffold(opts) {
     say('');
     say('The team is starting: each role on this machine runs its first turn in its own role directory and joins the team (/delivery:team join); /delivery:team shows when each is live.');
     say(`  Talk to the Chief of Staff: cd ${path.join(teamDir, 'chief-of-staff')} && claude --continue${permissionMode && permissionMode !== 'default' ? ` --permission-mode ${permissionMode}` : ''}`);
+    return { code: 0, out, teamDir, prepared, projectRoot };
+  }
+  if (onboard) {
+    say('');
+    say(`No session was started. ${dryRun ? 'After a real run, the' : 'The'} Chief of Staff starts each one (team-revive.js start, or these commands):`);
+    for (const { instance, roleDir } of prepared) say(`  ${startCommand(roleDir, instance, permissionMode, team.prefix)}`);
     return { code: 0, out, teamDir, prepared, projectRoot };
   }
   say('');
@@ -915,6 +934,52 @@ async function migrateApply({ projects = [], env = process.env, write, cwd = pro
   return r.code;
 }
 
+// The plugin installed for one role directory only (Claude Code's local scope, recorded with that folder's
+// path), never for every project on the machine. One already installed for the folder is left as it is.
+function installForFolder(roleDir, { env = process.env, exec } = {}) {
+  const listed = readJsonFile(path.join(claudeConfigDir(env), 'plugins', 'installed_plugins.json'));
+  const entries = (listed && listed.plugins && listed.plugins[PLUGIN_ID]) || [];
+  if (entries.some((e) => e && e.scope === 'local' && e.projectPath && path.resolve(e.projectPath) === path.resolve(roleDir))) return { ok: true, out: `${PLUGIN_ID} already installed for this folder` };
+  const bin = env.DELIVERY_CLAUDE_BIN || 'claude';
+  const r = (exec || run)(bin, ['plugin', 'install', PLUGIN_ID, '--scope', 'local'], { cwd: roleDir, env, timeout: 180000 });
+  return r.ok ? { ok: true, out: `${PLUGIN_ID} installed for this folder only (local scope)` } : { ok: false, out: `${bin} plugin install ${PLUGIN_ID} --scope local failed in ${roleDir}: ${String(r.err || r.out).split('\n')[0].slice(0, 300)}` };
+}
+
+// --owner-record <dec-...> --record-project <store> with --project <dir>: the Chief of Staff onboards a product on
+// the owner's recorded yes, with no terminal and no typed answer (owner requirement 04ho). Only the Chief of
+// Staff's session takes this path: in the owner's own session, start.js asks as it always has. The record must
+// verify in the store named, rest on the owner's own words, carry no negation, ask to onboard, and name this
+// product (lib/owner-words.js onboardRecordFor); a preset or models it names are used, and a flag that says
+// otherwise refuses it. It writes the manifest, the beads database and the role directories, installs the plugin
+// for each role folder only, prepares no second Chief of Staff, and starts no session. Anything refused writes
+// nothing and says why. deps: cwd, verifyRecord, exec (the plugin install), dryRun.
+const ROLE_ENV_KEYS = /^BEADS_(DIR|DB|ACTOR)$|^DELIVERY_(PROJECT_ROOT|ROLE_DIR|RUNNER|MODE|LARGE_MODEL|HOST)$/;
+function onboardOnRecord(flags, { env = process.env, cwd = process.cwd(), verifyRecord, exec } = {}) {
+  const id = flags['owner-record'];
+  const role = require('./watchdog.js').roleContext(cwd, env);
+  let roleId = null;
+  try { roleId = require('./lib/gate-context.js').whoAmI({ cwd, env }).roleId; } catch (err) { roleId = null; }
+  if (!roleId && role) { try { roleId = env.DELIVERY_ROLE_ID || require('./lib/manifest.js').canonicalRoleId(env.DELIVERY_ROLE) || null; } catch (err) { roleId = null; } }
+  const refuse = (why) => ({ code: 2, out: [`delivery start: nothing was written: ${why}`] });
+  if (!role) return refuse('--owner-record is the Chief of Staff\'s, run in its session; in your own session run start.js without it, as /delivery:start does');
+  if (roleId !== 'chief-of-staff') return refuse(`onboarding a product on the owner's record is the Chief of Staff's (this session: ${roleId || role}); message the Chief of Staff`);
+  for (const k of ['launch', 'keep-alive']) if (flags[k]) return refuse(`--${k} starts sessions; onboarding on a record starts none (the Chief of Staff starts them afterwards)`);
+  if (!flags.project) return refuse('--project <dir> names the product\'s project repo to set up');
+  const rec = require('./lib/owner-words.js').onboardRecordFor(id, flags['record-project'], { project: flags.project, productRepo: flags['product-repo'], verifyRecord, home: env.HOME || os.homedir() });
+  if (!rec.ok) return refuse(`the owner record is not taken: ${rec.why}`);
+  for (const k of ['preset', 'models']) if (rec[k] && flags[k] && flags[k] !== rec[k]) return refuse(`the owner record ${rec.id} says the ${rec[k]} ${k}, and --${k} ${flags[k]} was given`);
+  // the role session's own variables (its beads database, its project) never reach bd, git or a role it prepares
+  const clean = Object.fromEntries(Object.entries(env).filter(([k]) => !ROLE_ENV_KEYS.test(k)));
+  const roleEnv = Object.fromEntries(Object.entries(env).filter(([k]) => !ROLE_ENV_KEYS.test(k) || k === 'DELIVERY_ROLE' || k === 'DELIVERY_ROLE_ID'));
+  const said = [rec.preset && `preset ${rec.preset}`, rec.models && `models ${rec.models}`].filter(Boolean);
+  const res = scaffold({
+    project: flags.project, host: flags.host, preset: rec.preset || flags.preset, models: rec.models || flags.models, productRepo: flags['product-repo'], prefix: flags.prefix,
+    runner: flags.runner, permissionMode: flags['permission-mode'], teamDir: flags['team-dir'], user: flags.user, dryRun: !!flags['dry-run'], env: clean, realityChecker: !!flags['reality-checker'],
+    onboard: { ...rec, verifyRecord }, roleEnv, installPlugin: (dir) => installForFolder(dir, { env: clean, exec }),
+  });
+  return { code: res.code, out: [`delivery start: on the owner's record ${rec.id} (${rec.store}): the owner said "${rec.quote}"${said.length ? `; the record sets ${said.join(', ')}` : ''}; no terminal, no typed answer`, ...res.out] };
+}
+
 function parseArgs(argv) {
   const flags = {};
   for (let i = 0; i < argv.length; i++) {
@@ -931,6 +996,7 @@ function parseArgs(argv) {
 const USAGE = `usage: start.js --check [--project <root>]
        start.js --migrate [--project <root>]...   (read-only: what a new plugin version left stale or not installed, per product)
        start.js --migrate --apply [--project <root>]... [--install <product>|front-door]...   (at a terminal: rewrites what is out of date, restarts idle older sessions, and installs a missing unit only for a product named with --install, or the host's front door with --install front-door; each step on a typed yes)
+       start.js --project <dir> --owner-record <dec-...> --record-project <root> [--product-repo <path|url>] [--host <name>] [--prefix <bd prefix>] [--preset ...] [--models ...] [--dry-run]   (the Chief of Staff, on the owner's verified record: onboards the product with no terminal; prepares no second Chief of Staff, installs the plugin per role folder, starts no session)
        start.js --migrate --apply --install front-door --owner-record <dec-...> [--record-project <root>] [--project <root>]...   (the owner's verified record answers the front door step in place of a typed yes, with no terminal; the host manager runs it; every other step is answered no)
        start.js --launcher --project <root> [--force]   (rewrites the project's script launcher, .delivery/bin/delivery.js, when it is the plugin's own text, with this plugin's text, and names the plugin it runs; --force, outside any role session, replaces one that is not)
        start.js --project <root> [--host <name>] [--preset minimal|full] [--models quality|balanced|economy] [--reality-checker] [--product-repo <path|url>] [--prefix <bd prefix>]
@@ -950,7 +1016,7 @@ function main(argv, { env = process.env, write = (s) => process.stdout.write(s),
   if (flags.help) { write(`${USAGE}\n`); return 0; }
   if (flags.apply && !flags.migrate) { write(`--apply goes with --migrate\n${USAGE}\n`); return 2; }
   if (flags.install && !flags.apply) { write(`--install goes with --migrate --apply\n${USAGE}\n`); return 2; }
-  if ((flags['owner-record'] || flags['record-project']) && !flags.apply) { write(`--owner-record and --record-project go with --migrate --apply\n${USAGE}\n`); return 2; }
+  if ((flags['owner-record'] || flags['record-project']) && (flags.migrate ? !flags.apply : (flags.check || flags.launcher))) { write(`--owner-record and --record-project go with --migrate --apply, or with --project to onboard a product\n${USAGE}\n`); return 2; }
   if (flags['record-project'] && !flags['owner-record']) { write(`--record-project names where --owner-record is read\n${USAGE}\n`); return 2; }
   if (flags.apply) {
     const projects = argv.flatMap((a, i) => (a === '--project' && argv[i + 1] ? [argv[i + 1]] : []));
@@ -1005,6 +1071,17 @@ function main(argv, { env = process.env, write = (s) => process.stdout.write(s),
     write(`${formatCheck(rows)}\n`);
     return rows.some((r) => r.hard && r.status === 'fail') ? 1 : 0;
   }
+  if (flags['owner-record']) {
+    try {
+      const res = onboardOnRecord(flags, { env, cwd, ...apply });
+      write(`${res.out.join('\n')}\n`);
+      return res.code;
+    } catch (err) {
+      if (err instanceof UsageError) { write(`${err.message}\n${USAGE}\n`); return 2; }
+      write(`start.js: ${err.message}\n`);
+      return 1;
+    }
+  }
   try {
     const res = scaffold({
       project: flags.project, host: flags.host, preset: flags.preset, models: flags.models, productRepo: flags['product-repo'], prefix: flags.prefix,
@@ -1019,6 +1096,6 @@ function main(argv, { env = process.env, write = (s) => process.stdout.write(s),
   }
 }
 
-module.exports = { migrate, migrateApply, pluginRow, sealRow, serviceLimitRows, doltUrlOf, githubOf, presetRoles, unscriptableSurfaces, MODEL_PRESETS, main, checkPrerequisites, formatCheck, scaffold, buildManifest, PRESETS, MIN_CLAUDE, MIN_NODE_MAJOR };
+module.exports = { onboardOnRecord, installForFolder, migrate, migrateApply, pluginRow, sealRow, serviceLimitRows, doltUrlOf, githubOf, presetRoles, unscriptableSurfaces, MODEL_PRESETS, main, checkPrerequisites, formatCheck, scaffold, buildManifest, PRESETS, MIN_CLAUDE, MIN_NODE_MAJOR };
 
 if (require.main === module) Promise.resolve(main(process.argv.slice(2))).then((c) => { process.exitCode = c; });
