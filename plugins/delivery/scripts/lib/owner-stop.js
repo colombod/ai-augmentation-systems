@@ -11,7 +11,7 @@
 // unless includeSelf. Everything asked for that still runs afterwards is said and makes the exit non-zero.
 //
 // deps (tests): live (the open sessions: a list or a function), roots (the products for all), serverOf, stop,
-// exec (systemctl), unitOf(roleDir), wakeRows(root), wakeAlive(row), stopWake(pid), ancestors (pids that
+// exec (systemctl), unitOf(roleDir), settleMs (how long a stopped wake or unit is waited for), wakeRows(root), wakeAlive(row), stopWake(pid), ancestors (pids that
 // are this process or above it), verifyRecord, home, hostname, now, say(lines) before the caller stops itself.
 const fs = require('fs');
 const os = require('os');
@@ -30,8 +30,12 @@ const ancestorsNow = () => {
 const same = (a, b) => (a.sessionId && a.sessionId === b.sessionId) || (a.pid && a.pid === b.pid);
 const label = (s) => s.name || s.sessionId || `pid ${s.pid}`;
 
+const wait = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const same_ = (a, b) => path.resolve(a) === path.resolve(b);
+
 // One product: its pause is written by the caller; this stops what runs. -> { lines, asked, left }
-function stopProduct(root, { who, includeSelf, deps }) {
+// own: this product is the caller's own project (its Chief of Staff or host manager session is the caller's).
+function stopProduct(root, { who, includeSelf, own, deps }) {
   const M = require('./manifest.js');
   const R = require('./team-revive.js');
   const WD = require('./watchdog.js');
@@ -43,103 +47,139 @@ function stopProduct(root, { who, includeSelf, deps }) {
   let team;
   try { team = M.loadManifest(root).team; } catch (err) { return { lines: [`could not read the team (${firstLine(err)}); nothing of it was stopped`], asked, left: ['its team.json'] }; }
   const self = deps.ancestors || ancestorsNow();
-  const mine = (i) => who.instance && i === who.instance;
   const host = R.hostOf(env, deps.hostname !== undefined ? deps.hostname : os.hostname());
+  const settleMs = deps.settleMs !== undefined ? deps.settleMs : 3000;
   const roster = (() => { try { return require('./roster.js').readRoster(root).instances || {}; } catch (err) { return {}; } })();
-  const instances = M.expandInstances(team).filter((i) => !(i.role && i.role.retired) && i.role.host === host && M.canonicalRoleId(i.role.id) !== 'host-manager')
-    .map(({ instance }) => ({ instance, roleDir: (roster[instance] && roster[instance].role_dir) || path.join(root, '..', `${team.project}-team`, instance) }));
+  const all = M.expandInstances(team).filter((i) => !(i.role && i.role.retired) && M.canonicalRoleId(i.role.id) !== 'host-manager');
+  for (const i of all.filter((x) => x.role.host !== host)) left.push(`${i.instance}: not stopped here: on host ${i.role.host}; stop it from that host`);
+  const instances = all.filter((i) => i.role.host === host)
+    .map(({ instance, role }) => ({ instance, role: M.canonicalRoleId(role.id), roleDir: (roster[instance] && roster[instance].role_dir) || path.join(root, '..', `${team.project}-team`, instance) }));
+  // the caller's own session, and the Chief of Staff when the host manager calls: someone must take the owner's resume
+  const kept = (i) => (own && who.instance && i.instance === who.instance) || (who.roleId === 'host-manager' && i.role === 'chief-of-staff');
+  const keepWhy = (i) => (own && who.instance && i.instance === who.instance ? 'it is this session' : 'someone must take the owner\'s word to resume');
 
-  // the wakes in flight: the newest row of each supervisor still running
+  // the wakes in flight: the newest row of each supervisor still running, each checked again after its stop
   const alive = deps.wakeAlive || ((r) => WD.pidAlive(r.pid, { since: r.at }));
   const newest = new Map();
   for (const r of (deps.wakeRows ? deps.wakeRows(root) : WD.logRows(root))) if (r && r.type === 'wake' && Number.isInteger(r.pid) && r.pid > 0) newest.set(r.pid, r);
+  const stoppedWakes = [];
   for (const r of newest.values()) {
-    if (mine(r.instance) && !includeSelf) continue;
+    const inst = instances.find((i) => i.instance === r.instance);
+    if (inst && kept(inst) && !includeSelf) continue;
     if (!alive(r)) continue;
-    asked.push({ what: `wake of ${r.instance || 'a role'} (pid ${r.pid})`, match: (s) => s.pid === r.pid });
-    try { (deps.stopWake || WD.stopWake)(r.pid); lines.push(`stopped the wake of ${r.instance || 'a role'} (pid ${r.pid})`); } catch (err) { left.push(`wake of ${r.instance || 'a role'} (pid ${r.pid}): ${firstLine(err)}`); }
+    const what = `wake of ${r.instance || 'a role'} (pid ${r.pid})`;
+    try { (deps.stopWake || WD.stopWake)(r.pid); stoppedWakes.push({ r, what }); } catch (err) { left.push(`${what}: ${firstLine(err)}`); }
   }
+  for (let waited = 0; stoppedWakes.some((x) => alive(x.r)) && waited < settleMs; waited += 250) wait(250);
+  for (const { r, what } of stoppedWakes) { if (alive(r)) left.push(`${what}: still running after the stop`); else lines.push(`stopped the ${what}`); }
 
+  const exec = deps.exec || ((c, a) => require('child_process').execFileSync(c, a, { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] }));
+  const unitUp = (u) => { try { return /^active|activating|reloading/.test(String(exec('systemctl', ['--user', 'is-active', u])).trim()); } catch (err) { return false; } };
   const live = () => (typeof deps.live === 'function' ? deps.live() : deps.live !== undefined ? deps.live : require('../watchdog.js').liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env));
   const before = live();
-  if (!Array.isArray(before)) return { lines: [...lines, 'the open sessions could not be listed (claude agents --json), so no session was stopped'], asked, left: [...left, 'the open sessions (not listed)'] };
-  const exec = deps.exec || ((c, a) => require('child_process').execFileSync(c, a, { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] }));
+  const sessionsKnown = Array.isArray(before);
+  if (!sessionsKnown) left.push('the open sessions (claude agents --json could not list them), so which run is not known');
   const serverOf = deps.serverOf || R.serverOf;
   const stop = deps.stop || require('../team-revive.js').stopServer;
   const unitsDone = new Set();
-  const targets = [];
-  for (const { instance, roleDir } of instances) {
-    for (const s of OS.liveOf(instance, { roleDir, live: before, prefix: team.prefix }) || []) {
-      const it = { s, instance, roleDir, what: `${instance} (${label(s)})` };
-      if (mine(instance) || (s.pid && self.has(s.pid))) it.self = true;
-      targets.push(it);
+  const order = [...instances].sort((a, b) => Number(Boolean(kept(a))) - Number(Boolean(kept(b))));
+  for (const i of order) {
+    const sessions = sessionsKnown ? (OS.liveOf(i.instance, { roleDir: i.roleDir, live: before, prefix: team.prefix }) || []) : [];
+    const isSelf = (s) => Boolean(kept(i) && own && who.instance === i.instance) || Boolean(s.pid && self.has(s.pid));
+    if (kept(i) && !includeSelf) { lines.push(`kept ${i.instance}: ${keepWhy(i)} (--include-self stops it too)`); continue; }
+    // every unit the plugin wrote for this role, running or backing off to restart, is stopped; the session list does not show it
+    const served = deps.unitOf ? deps.unitOf(i.roleDir) : R.unitServing(i.roleDir, { home: deps.home });
+    const own_ = (served && (served.own || (served.written ? [served.unit] : []))) || [];
+    const hand = (served && (served.hand || (served.written ? [] : [served.unit]))) || [];
+    if (hand.length && sessions.length) left.push(`${i.instance}: served by ${hand.join(', ')}, a unit the plugin did not write and never changes; the owner stops it: systemctl --user stop ${hand.join(' ')}`);
+    const unitSessions = new Set();
+    for (const u of own_) {
+      if (unitsDone.has(u)) continue;
+      unitsDone.add(u);
+      const what = `${i.instance} unit ${u}`;
+      if (kept(i) && deps.say) deps.say([...lines, `stopping ${i.instance}, this session, now`]);
+      asked.push({ what, match: () => false });
+      try { exec('systemctl', ['--user', 'stop', u]); } catch (err) { left.push(`${what}: systemctl --user stop failed (${firstLine(err)})`); continue; }
+      for (let waited = 0; unitUp(u) && waited < settleMs; waited += 250) wait(250);
+      if (unitUp(u)) left.push(`${what}: still active after the stop`); else lines.push(`stopped ${what}`);
+      sessions.forEach((s) => unitSessions.add(s));
+    }
+    for (const s of sessions) {
+      if (unitSessions.has(s)) { asked.push({ what: `${i.instance} (${label(s)})`, match: (x) => same(x, s) }); continue; }
+      const what = `${i.instance} (${label(s)})`;
+      asked.push({ what, match: (x) => same(x, s) });
+      if (hand.length) continue;
+      if (isSelf(s) && deps.say) deps.say([...lines, `stopping ${what}, this session, now`]);
+      if (!s.pid) { left.push(`${what}: the session list gives no process to stop`); continue; }
+      const srv = serverOf(s.pid);
+      if (srv && srv.unreadable) { left.push(`${what}: its server could not be read (${srv.unreadable})`); continue; }
+      if (srv && srv.self && !isSelf(s)) { left.push(`${what}: it runs under the Remote Control server this command runs in`); continue; }
+      if (stop(srv ? srv.pid : s.pid, s.pid)) lines.push(`stopped ${what}${srv ? ` (Remote Control server pid ${srv.pid})` : ''}`);
+      else left.push(`${what}: did not stop (pid ${srv ? srv.pid : s.pid})`);
     }
   }
-  // the caller last, so what it did is said before it goes
-  targets.sort((a, b) => Number(Boolean(a.self)) - Number(Boolean(b.self)));
-  for (const t of targets) {
-    if (t.self && !includeSelf) { lines.push(`kept ${t.what}: it is this session (--include-self stops it; then nobody is left to take the owner's word to resume)`); continue; }
-    asked.push({ what: t.what, match: (s) => same(s, t.s) });
-    if (t.self && deps.say) deps.say([...lines, `stopping ${t.what}, this session, now`]);
-    const served = deps.unitOf ? deps.unitOf(t.roleDir) : R.unitServing(t.roleDir, { home: deps.home });
-    if (served && (served.unit || (served.own || []).length)) {
-      const own = served.own || (served.written ? [served.unit] : []);
-      const hand = served.hand || (served.written ? [] : [served.unit]);
-      if (hand.length) left.push(`${t.what}: served by ${hand.join(', ')}, a unit the plugin did not write and never changes; the owner stops it: systemctl --user stop ${hand.join(' ')}`);
-      for (const u of own) {
-        if (unitsDone.has(u)) continue;
-        unitsDone.add(u);
-        try { exec('systemctl', ['--user', 'stop', u]); lines.push(`stopped ${t.what} by stopping its unit ${u}`); } catch (err) { left.push(`${t.what}: systemctl --user stop ${u} failed (${firstLine(err)})`); }
-      }
-      continue;
-    }
-    if (!t.s.pid) { left.push(`${t.what}: the session list gives no process to stop`); continue; }
-    const srv = serverOf(t.s.pid);
-    if (srv && srv.unreadable) { left.push(`${t.what}: its server could not be read (${srv.unreadable})`); continue; }
-    if (srv && srv.self && !t.self) { left.push(`${t.what}: it runs under the Remote Control server this command runs in`); continue; }
-    if (stop(srv ? srv.pid : t.s.pid, t.s.pid)) lines.push(`stopped ${t.what}${srv ? ` (Remote Control server pid ${srv.pid})` : ''}`);
-    else left.push(`${t.what}: did not stop (pid ${srv ? srv.pid : t.s.pid})`);
-  }
-
-  // read again: anything asked for that is still listed, or whose wake still runs, is still running
+  // read again: anything asked for that is still listed is still running
   const after = live();
-  for (const a of asked) {
-    if (Array.isArray(after) ? after.some(a.match) : false) { if (!left.some((l) => l.startsWith(a.what))) left.push(`${a.what}: still running after the stop`); }
-  }
-  if (!Array.isArray(after)) left.push('the open sessions could not be listed again, so it is not known what still runs');
+  if (!Array.isArray(after)) { if (sessionsKnown) left.push('the open sessions could not be listed again, so it is not known what still runs'); }
+  else for (const a of asked) if (after.some(a.match) && !left.some((l) => l.startsWith(a.what))) left.push(`${a.what}: still running after the stop`);
   return { lines, asked, left };
 }
 
-// -> { code, out }. o: { record, store, all, includeSelf }; who: { root, roleId, instance }
+// The projects an owner stop covers. Its own; --project: a product its Chief of Staff serves (its manifest's
+// chief-of-staff role names this project in served_by); the words saying everything: its own and every product it
+// serves; --all-products: every product on the host. -> { roots } | { refused }
+function targetsOf(o, own, w, deps) {
+  const M = require('./manifest.js');
+  const servedBy = (root) => {
+    let team;
+    try { team = M.loadManifest(root).team; } catch (err) { return { why: `its team.json cannot be read (${firstLine(err)})` }; }
+    const cos = (team.roles || []).find((r) => M.canonicalRoleId(r.id) === 'chief-of-staff');
+    if (!cos || !cos.served_by) return { why: 'its team.json names no served_by on its chief-of-staff role, so it has its own Chief of Staff' };
+    return same_(cos.served_by, own) ? { ok: true } : { why: `its Chief of Staff is served by ${cos.served_by}, not by ${own}` };
+  };
+  const host = () => {
+    const HM = require('./host-manager.js');
+    const env = deps.env || process.env;
+    const home = deps.home || os.homedir();
+    try { return deps.roots || HM.teamRoots(HM.readHostTeams(HM.hostFile(env, home)).teams, HM.unitRoots(HM.unitDir(home))); } catch (err) { return []; }
+  };
+  if (o.project && !same_(o.project, own)) {
+    const r = servedBy(o.project);
+    return r.ok ? { roots: [path.resolve(o.project)] } : { refused: `${o.project} is not a product ${own} serves: ${r.why}` };
+  }
+  if (o.all) return { roots: [...new Set([own, ...host()].map((r) => path.resolve(r)))].sort() };
+  if (w.all) return { roots: [path.resolve(own), ...[...new Set(host().map((r) => path.resolve(r)))].filter((r) => !same_(r, own) && servedBy(r).ok).sort()] };
+  return { roots: [path.resolve(own)] };
+}
+
+// -> { code, out }. o: { record, store, project, all, includeSelf }; who: { root (the caller's own project), roleId, instance }
 function ownerStop(o, who, deps = {}) {
   const Goal = require('./goal.js');
   const OW = require('./owner-words.js');
-  const env = deps.env || process.env;
+  const refuse = (why) => ({ code: 1, out: `goal.js: refused: ${why}.\nNothing was written or stopped.` });
   const w = OW.stopRecordFor(o.record, o.store, { verifyRecord: deps.verifyRecord });
-  if (!w.ok) return { code: 1, out: `goal.js: refused: ${w.why}.\nNothing was written or stopped. A stop needs the owner's own words, recorded: operator.js record --cite <in-id> --quote '<their words>' --statement 'stop'` };
-  if (!Goal.STOP_WRITERS.includes(who.roleId)) return { code: 1, out: 'goal.js: an owner stop order is carried out by the Chief of Staff or the host manager.\nNothing was written or stopped.' };
-  if (o.all && !w.all) return { code: 1, out: `goal.js: refused: the owner's words in ${o.record} ("${w.quote}") do not say everything, so they stop this product only.\nNothing was written or stopped. Drop --all-products, or record the owner's words for everything.` };
-  let roots = [who.root];
-  if (o.all) {
-    const HM = require('./host-manager.js');
-    const home = deps.home || os.homedir();
-    try { roots = deps.roots || HM.teamRoots(HM.readHostTeams(HM.hostFile(env, home)).teams, HM.unitRoots(HM.unitDir(home))); } catch (err) { roots = []; }
-    roots = [...new Set([who.root, ...roots].map((r) => path.resolve(r)))].sort();
-  }
-  const out = [`The owner's words in ${o.record}: "${w.quote}" -> ${w.value}${o.all ? ', every product' : ''}.`];
+  if (!w.ok) return refuse(`${w.why}. A stop needs the owner's own words, recorded: operator.js record --cite <in-id> --quote '<their words>' --statement 'stop'`);
+  if (!Goal.STOP_WRITERS.includes(who.roleId)) return refuse('an owner stop order is carried out by the Chief of Staff or the host manager');
+  if (o.all && !w.all) return refuse(`the owner's words in ${o.record} ("${w.quote}") do not say everything, so they stop one product; drop --all-products, or record the owner's words for everything`);
+  const t = targetsOf(o, who.root, w, deps);
+  if (t.refused) return refuse(t.refused);
+  const out = [`The owner's words in ${o.record}: "${w.quote}" -> ${w.value}${t.roots.length > 1 ? `, ${t.roots.length} products` : ''}.`];
   const left = [];
-  for (const root of roots) {
+  const summary = [];
+  for (const root of t.roots) {
     const tag = `[${path.basename(root)}]`;
-    const r = Goal.stopOnOwnerWords({ root, who: { ...who, root }, record: o.record, store: w.store, verifyRecord: deps.verifyRecord, now: deps.now });
-    if (!r.ok) { out.push(`${tag} not paused: ${r.error}`); left.push(`${tag} not paused`); continue; }
+    const r = Goal.stopOnOwnerWords({ root, who: { ...who, root }, record: o.record, store: w.store, verifyRecord: deps.verifyRecord, now: deps.now, includeSelf: o.includeSelf });
+    if (!r.ok) { out.push(`${tag} not paused: ${r.error}`); left.push(`${tag} not paused`); summary.push(`${tag} NOT paused, nothing stopped`); continue; }
     out.push(`${tag} ${w.value}${r.already ? ' (already)' : ''} under ${o.record}: no role session or wake is started while it holds; resuming needs the owner's Yes in a question box`);
-    const s = stopProduct(root, { who, includeSelf: o.includeSelf, deps });
+    const s = stopProduct(root, { who, includeSelf: o.includeSelf, own: same_(root, who.root), deps });
     out.push(...s.lines.map((l) => `${tag} ${l}`));
     if (!s.asked.length && !s.left.length) out.push(`${tag} no role session or wake was running`);
     for (const l of s.left) { out.push(`${tag} COULD NOT STOP ${l}`); left.push(`${tag} ${l}`); }
+    summary.push(`${tag} ${w.value}; ${s.lines.filter((l) => /^stopped/.test(l)).length} stopped, ${s.left.length} not confirmed stopped`);
   }
-  out.push(left.length ? `NOT everything is stopped: ${left.length} thing${left.length === 1 ? '' : 's'} above still run${left.length === 1 ? 's' : ''} or could not be paused.` : 'Everything asked for is stopped.');
+  out.push(...summary);
+  out.push(left.length ? `NOT everything is stopped: ${left.length} thing${left.length === 1 ? '' : 's'} above still run${left.length === 1 ? 's' : ''}, could not be stopped or could not be checked.` : 'Everything asked for is stopped.');
   return { code: left.length ? 1 : 0, out: out.join('\n') };
 }
 
-module.exports = { ownerStop, stopProduct };
+module.exports = { ownerStop, stopProduct, targetsOf };

@@ -471,7 +471,7 @@ function stopProblem(e, verifyRecord) {
 const entryProblem = (root, field, e, verifyRecord) => (e.owner_stop && field === 'pause' ? stopProblem(e, verifyRecord) : recordProblem(root, field, e.value, e.record, verifyRecord, e.judge || null, e.window_hours));
 
 // { ok, entry, already?, words } or { ok: false, error }. store: the project whose operator records hold `record`.
-function stopOnOwnerWords({ root, who, record, store, verifyRecord, now }) {
+function stopOnOwnerWords({ root, who, record, store, verifyRecord, now, includeSelf = false }) {
   if (!who || !STOP_WRITERS.includes(who.roleId)) return { ok: false, error: 'an owner stop order is carried out by the Chief of Staff or the host manager', notWriter: true };
   const w = require('./owner-words.js').stopRecordFor(record, store, { verifyRecord });
   if (!w.ok) return { ok: false, error: w.why };
@@ -480,7 +480,10 @@ function stopOnOwnerWords({ root, who, record, store, verifyRecord, now }) {
     const cur = resolve(root, 'pause', { verifyRecord, warn: false });
     return cur.from === record && ['paused', 'stopped'].includes(cur.value) ? { ok: true, already: true, entry: prior, words: w } : { ok: false, error: `${record} already stopped this product, and the pause was lifted since; the owner's new words need a new record` };
   }
-  const entry = { value: w.value, record, ...bindingOf(w.store, record, verifyRecord), owner_stop: true, store: w.store, by: who.instance, at: now || new Date().toISOString() };
+  // a new order must rest on words said lately; one already taken is read again without that (it holds until the Yes)
+  const f = require('./owner-words.js').stopRecordFor(record, store, { verifyRecord, fresh: { now } });
+  if (!f.ok) return { ok: false, error: f.why };
+  const entry = { value: w.value, record, ...bindingOf(w.store, record, verifyRecord), owner_stop: true, ...(includeSelf ? { include_self: true } : {}), store: w.store, by: who.instance, at: now || new Date().toISOString() };
   const r = commitOnce(root, 'pause', entry);
   return r.ok ? { ok: true, entry: r.entry, words: w } : { ok: false, error: r.error };
 }

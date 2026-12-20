@@ -951,12 +951,30 @@ function staleReplace(root, { hm, a, running, match, already, name, row, env, li
   return { replaced: `host-manager.js: replaced ${hm.instance}'s stale holder ${s.sessionId} (idle, not live on the roster; Remote Control server pid ${srv.pid} stopped), and ${name} starts in its place.` };
 }
 // deps (tests): server (team-revive's serverOf), cgroupOf(pid), stop (team-revive's stopServer), exec (systemctl, for the unit's MainPID). warn(line): the lost-messages warning, said before a stale holder's stop.
+// The owner's stop (goal.js stop) holds a plugin role unit down across a reboot, a manual start and a restart
+// backoff: while the pause holds, or cannot be read (fail closed), run-session starts no session and exits in the
+// way the unit does not restart. The host manager's own unit is exempt, and so is the Chief of Staff's unless the
+// owner's stop included it (goal.js stop --include-self): the owner's way to say resume must stay reachable.
+function heldByStop(root, role) {
+  if (role === HM.ROLE) return null;
+  try {
+    const Goal = require('./lib/goal.js');
+    const p = Goal.activePause(root, { warn: false });
+    if (!p.paused) return null;
+    const e = Goal.read(root).history.filter((h) => h.field === 'pause').pop();
+    if (role === 'chief-of-staff' && !(e && e.owner_stop && e.include_self)) return null;
+    return p.by || 'the owner';
+  } catch (err) { return `its pause could not be read (${firstLine(err)})`; }
+}
+
 function runSession(root, o, { env = process.env, home = os.homedir(), hostname, execve, resolveBin, now, live, server, cgroupOf, stop, exec, sdFetch, ps, warn = (l) => process.stderr.write(`${l}\n`) } = {}) {
   let team;
   try { team = M.loadManifest(root).team; } catch (err) { return { code: 1, out: `host-manager.js: the team at ${root} could not be read (${firstLine(err)}); no session started.` }; }
   const host = R.hostOf(env, hostname !== undefined ? hostname : os.hostname());
   const hm = unitRoleOf(root, team, host, o.instance);
   if (!hm) return { code: 1, out: `host-manager.js: team.json of ${root} has no ${o.instance ? `instance ${o.instance} whose session a plugin unit serves (${UNIT_ROLES.join(', ')})` : `host manager on host "${host}"`}; no session started.` };
+  const heldBy = heldByStop(root, M.canonicalRoleId(hm.role.id));
+  if (heldBy) return { code: ALREADY_RUNNING, out: `host-manager.js: ${hm.instance} is not started: the owner stopped the team (${heldBy}); the unit does not restart it. The owner's Yes to goal.js's resume question lifts it.` };
   const name = unitSessionName(team, hm, host);
   const row = M.canonicalRoleId(hm.role.id) === HM.ROLE ? SESSION_ROW : ROLE_SESSION_ROW;
   const a = sessionArgs(root, team, hm.instance, { env, home, host, name, row });
@@ -1082,7 +1100,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, who, ...deps } = {
   return tick(d);
 }
 
-module.exports = { UNIT_ROLES, registerUnits, installFrontDoor, frontDoorPlan, roleUnitName, roleUnitFiles, installRole, liveHostManager, main, read, status, restart, tick, install, installTarget, runSession, sessionArgs, unitFiles, refusal, deliverAlert, lastPassOf, factsOf, sessionsNow, POLL_EVERY_MS, POLL_MAX_MS };
+module.exports = { heldByStop, UNIT_ROLES, registerUnits, installFrontDoor, frontDoorPlan, roleUnitName, roleUnitFiles, installRole, liveHostManager, main, read, status, restart, tick, install, installTarget, runSession, sessionArgs, unitFiles, refusal, deliverAlert, lastPassOf, factsOf, sessionsNow, POLL_EVERY_MS, POLL_MAX_MS };
 
 if (require.main === module) {
   let r;

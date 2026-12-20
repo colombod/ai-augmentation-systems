@@ -278,15 +278,21 @@ function sealRow({ env = process.env, bwrap, freeBytes } = {}) {
 const JOIN_PROMPT = '/delivery:team join';
 // Each session is named `<instance>@<team>` (lib/session-name.js): names are machine-wide, and a bare
 // "chief-of-staff" reached another team's Chief of Staff on the same host.
+// Why nothing may be installed or started now, or null: the owner's pause holds (goal.js stop), or cannot be
+// read, which counts as held (fail closed, as the start pass reads it).
+function pausedBy(projectRoot) {
+  try {
+    const p = require('./lib/goal.js').activePause(projectRoot, { warn: false });
+    return p.paused ? `the owner has paused the work (${p.by || 'the owner'}); resume it with the owner's Yes (goal.js ask pause off) first` : null;
+  } catch (err) { return `the owner's pause could not be read (${String(err.message || err).split('\n')[0].slice(0, 120)}), so nothing is started`; }
+}
 function launchTeam({ projectRoot, prepared, host, permissionMode, prefix, env, dryRun, w, say, team = null }) {
   const bin = env.DELIVERY_CLAUDE_BIN || 'claude';
   const here = prepared.filter((p) => p.host === host);
   const elsewhere = prepared.filter((p) => p.host !== host).map((p) => `${p.instance} (${p.host})`);
   say(`  launch (on host "${host}"):`);
-  // the owner's pause holds here too: no role session starts while it does (goal.js stop)
-  let pausedBy = null;
-  try { const p = require('./lib/goal.js').activePause(projectRoot, { warn: false }); if (p.paused) pausedBy = p.by || 'the owner'; } catch (err) { pausedBy = null; }
-  if (pausedBy) { say(`    not started: the owner has paused the work (${pausedBy}); resume it with the owner's Yes (goal.js ask pause off) first`); return { code: 1 }; }
+  const held = pausedBy(projectRoot);
+  if (held) { say(`    not started: ${held}`); return { code: 1 }; }
   if (!here.length) { say(`    nothing to start: no role of this team runs on host "${host}" (pass --host with this machine's name in hosts.json)`); return { code: 1 }; }
   const roster = require('./lib/roster.js').readRoster(projectRoot).instances || {};
   const at = new Date().toISOString().replace(/[:.]/g, '-');
@@ -868,6 +874,8 @@ function scaffold(opts) {
   }
 
   if (launch) {
+    const held = pausedBy(projectRoot);
+    if (held) { say(`  launch: not started and no unit installed: ${held}`); return { code: 1, out };  }
     if (keepAlive) installRoleUnit({ projectRoot, env, dryRun, w, say });
     const launched = launchTeam({ projectRoot, prepared, host, permissionMode, prefix: team.prefix, env, dryRun, w, say, team });
     if (keepAlive) keepTeamAlive({ projectRoot, env, dryRun, w, say });
@@ -1131,6 +1139,6 @@ function main(argv, { env = process.env, write = (s) => process.stdout.write(s),
   }
 }
 
-module.exports = { onboardOnRecord, installForFolder, migrate, migrateApply, pluginRow, sealRow, serviceLimitRows, doltUrlOf, githubOf, presetRoles, unscriptableSurfaces, MODEL_PRESETS, main, checkPrerequisites, formatCheck, scaffold, buildManifest, PRESETS, MIN_CLAUDE, MIN_NODE_MAJOR };
+module.exports = { pausedBy, onboardOnRecord, installForFolder, migrate, migrateApply, pluginRow, sealRow, serviceLimitRows, doltUrlOf, githubOf, presetRoles, unscriptableSurfaces, MODEL_PRESETS, main, checkPrerequisites, formatCheck, scaffold, buildManifest, PRESETS, MIN_CLAUDE, MIN_NODE_MAJOR };
 
 if (require.main === module) Promise.resolve(main(process.argv.slice(2))).then((c) => { process.exitCode = c; });

@@ -165,8 +165,12 @@ function quoteCheck(said, quoted) {
   return { ok: true, excerpt, attributed, question };
 }
 
+// an owner's whole input that is only an order to stop ("stop", "halt now", "stop everything") needs no question
+// beside it: stopping is the safe direction (lib/owner-words.js stopRecordFor)
+const STOP_ONLY = /^(?:please\s+)?(?:stop|halt|pause|freeze)(?:\s+(?:it|now|everything|all))*$/i;
 function isShortQuote(quote) {
   const q = normMap(quote).norm;
+  if (STOP_ONLY.test(q.replace(/[\s.!]+$/u, ''))) return false;
   return q.split(' ').filter(Boolean).length < MIN_QUOTE_WORDS && q.length < MIN_QUOTE_CHARS;
 }
 

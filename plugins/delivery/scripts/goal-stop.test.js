@@ -13,27 +13,31 @@ const { goalProject } = require('./testing/goal-fixture.js');
 
 const COS = { roleId: 'chief-of-staff', instance: 'chief-of-staff' };
 const BUILDER = { roleId: 'builder', instance: 'builder-1' };
-const dirOf = (t, instance) => path.join(t.root, '..', 'x-team', instance);
+const dirOf = (t, instance) => path.join(t.root, '..', `${JSON.parse(fs.readFileSync(path.join(t.root, '.delivery', 'team', 'team.json'), 'utf8')).project}-team`, instance);
 const session = (t, instance, pid, status = 'idle') => ({ sessionId: `sess-${instance}`, cwd: dirOf(t, instance), name: `${instance}@x`, status, pid });
 
 // the owner says `words`; the record cites that input, as operator.js record does
-// (a bare short word such as "stop" is only recordable beside the question it answers: operator.js ask first)
-const ordered = (t, words) => (words.length < 12 ? t.decide(t.say(words), words, null, [t.ask('pause', 'stopped').q]) : t.decide(t.say(words), words, null));
+const ordered = (t, words, o) => t.decide(t.say(words, o), words, null);
 
 // a machine of fakes: two role sessions (the caller's and the product manager's under a Remote Control server),
 // one wake in flight; stopping removes what was stopped from the list the next read gives
 function machine(t, { stopFails = false, units = {} } = {}) {
-  const m = { live: [session(t, 'chief-of-staff', 4000), session(t, 'product-manager', 4001)], stopped: [], units: [], wakes: [], systemctl: [], calls: 0 };
+  const m = { live: [session(t, 'chief-of-staff', 4000), session(t, 'product-manager', 4001)], stopped: [], units: [], wakes: [], systemctl: [], calls: 0, downUnits: new Set() };
   m.deps = {
     env: { DELIVERY_HOST: 'pc' },
     live: () => { m.calls++; return m.live.slice(); },
     ancestors: new Set([4000]),
     serverOf: (pid) => (pid === 4001 ? { pid: 5000, self: false } : null),
     stop: (server, pid) => { m.stopped.push([server, pid]); if (stopFails) return false; m.live = m.live.filter((s) => s.pid !== pid); return true; },
-    exec: (c, a) => { m.systemctl.push([c, ...a]); m.live = m.live.filter((s) => !(units[a[2]] && units[a[2]].includes(s.pid))); },
+    settleMs: 0,
+    exec: (c, a) => {
+      m.systemctl.push([c, ...a]);
+      if (a[1] === 'is-active') { if (m.downUnits.has(a[2])) throw Object.assign(new Error('inactive'), { status: 3 }); return 'active\n'; }
+      if (a[1] === 'stop') { m.downUnits.add(a[2]); m.live = m.live.filter((s) => !(units[a[2]] && units[a[2]].includes(s.pid))); }
+    },
     unitOf: (dir) => units.byDir && units.byDir[dir] || null,
     wakeRows: () => [{ type: 'wake', pid: 6001, at: new Date().toISOString(), instance: 'product-manager' }, { type: 'wake', pid: 6002, at: new Date().toISOString(), instance: 'chief-of-staff' }],
-    wakeAlive: () => true,
+    wakeAlive: (r) => !m.wakes.includes(r.pid),
     stopWake: (pid) => { m.wakes.push(pid); return [pid]; },
   };
   return m;
@@ -54,7 +58,7 @@ test('stop: words that do not ask for a stop, or negate it, or are not the owner
   }
   // a question the store would not record, read from a record all the same
   const asks = (quote) => () => ({ ok: true, chain: [{ kind: 'decision', quote }, { kind: 'input', source: 'human', text: quote }] });
-  assert.match(run(t, ['--owner-record', 'dec-x-000001'], { ...machine(t).deps, verifyRecord: asks('should we stop everything?') }).out, /question or a condition/);
+  assert.match(run(t, ['--owner-record', 'dec-x-000001'], { ...machine(t).deps, verifyRecord: asks('should we stop everything?') }).out, /is a question/);
   // an id that does not verify, and a record resting on an agent's message
   const m = machine(t);
   assert.equal(run(t, ['--owner-record', 'dec-chief-of-staff-999999'], m.deps).code, 1);
@@ -75,7 +79,7 @@ function project() {
   const t = goalProject();
   // a team of three on this host, the Chief of Staff and the product manager among them
   const f = path.join(t.root, '.delivery', 'team', 'team.json');
-  fs.writeFileSync(f, JSON.stringify({ project: 'x', prefix: 'x', bd_host: 'pc', roles: [{ id: 'chief-of-staff', brief: 'delivery/chief-of-staff', host: 'pc', model: 'opus' }, { id: 'product-manager', brief: 'delivery/product-manager', host: 'pc', model: 'opus' }] }));
+  fs.writeFileSync(f, JSON.stringify({ project: `p-${path.basename(t.root)}`, prefix: 'x', bd_host: 'pc', roles: [{ id: 'chief-of-staff', brief: 'delivery/chief-of-staff', host: 'pc', model: 'opus' }, { id: 'product-manager', brief: 'delivery/product-manager', host: 'pc', model: 'opus' }] }));
   return t;
 }
 
@@ -110,7 +114,7 @@ test('stop: running role sessions are stopped, the caller is kept, wakes are end
   assert.deepEqual(m.wakes, [6001], 'its wake; the caller\'s own wake is kept');
   assert.match(r.out, /stopped product-manager \(product-manager@x\) \(Remote Control server pid 5000\)/);
   assert.match(r.out, /stopped the wake of product-manager \(pid 6001\)/);
-  assert.match(r.out, /kept chief-of-staff \(chief-of-staff@x\): it is this session/);
+  assert.match(r.out, /kept chief-of-staff: it is this session/);
   assert.match(r.out, /Everything asked for is stopped\./);
   assert.deepEqual(m.live.map((s) => s.pid), [4000]);
   // a second run of the same words is the same stop: nothing new written, nothing left to stop
@@ -126,9 +130,9 @@ test('stop: --include-self stops the caller last, through its unit when a unit t
   const said = [];
   const r = run(t, ['--owner-record', ordered(t, 'pause the team'), '--include-self'], { ...m.deps, say: (l) => said.push(l.join('\n')) });
   assert.equal(r.code, 0, r.out);
-  assert.deepEqual(m.systemctl, [['systemctl', '--user', 'stop', unit]]);
+  assert.deepEqual(m.systemctl.filter((c) => c[2] === 'stop'), [['systemctl', '--user', 'stop', unit]]);
   assert.deepEqual(m.stopped, [[5000, 4001]]);
-  assert.match(said.join(''), /stopping chief-of-staff .* this session, now/);
+  assert.match(said.join(''), /stopping chief-of-staff, this session, now/);
   assert.match(said.join(''), /stopped product-manager/, 'what was stopped is said before the caller goes');
   assert.deepEqual(m.live, []);
 });
@@ -147,12 +151,12 @@ test('stop: anything asked for that still runs is named and the exit is non-zero
   r = run(t, ['--owner-record', Goal.read(t.root).fields.pause.record], m.deps);
   assert.equal(r.code, 1);
   assert.match(r.out, /mine\.service, a unit the plugin did not write and never changes/);
-  assert.deepEqual([m.stopped, m.systemctl], [[], []]);
+  assert.deepEqual([m.stopped, m.systemctl.filter((c) => c[2] === 'stop')], [[], []]);
   // sessions that cannot be listed: not known, so not claimed
   m = machine(t);
   r = run(t, ['--owner-record', Goal.read(t.root).fields.pause.record], { ...m.deps, live: () => null });
   assert.equal(r.code, 1);
-  assert.match(r.out, /could not be listed/);
+  assert.match(r.out, /could not list them/);
   // listed once, still listed after the stop: still running
   m = machine(t);
   m.deps.stop = () => true;
@@ -198,4 +202,204 @@ test('stop: while the pause holds, the start pass, its restarts and the watchdog
   assert.deepEqual([a.go, a.restart, a.inFlight], [false, false, true], 'work is in flight and roles are missing, and still nothing starts');
   const res = WD.stalls({ pause: Goal.activePause(t.root, { warn: false }), beads: [{ id: 'x-1', status: 'in_progress', assignee: 'product-manager', updated_at: '2020-01-01T00:00:00Z' }], now: '2026-01-01T00:00:00Z' });
   assert.deepEqual([res.paused, res.stalls], [Goal.activePause(t.root, { warn: false }).by, []]);
+});
+
+// ---- the second round: the phrase table, served products, units, hosts, replay ----
+const OW = require('./lib/owner-words.js');
+const HM = require('./host-manager.js');
+const verifyAs = (quote, ts = new Date().toISOString()) => () => ({ ok: true, chain: [{ kind: 'decision', quote }, { kind: 'input', source: 'human', text: quote, ts }] });
+const emptyStore = () => { const d = fs.mkdtempSync(path.join(require('os').tmpdir(), 'ow-')); fs.mkdirSync(path.join(d, '.delivery')); return d; };
+
+test('stop words: the phrase table (imperatives accepted; negation within the stop clause, questions, conditions, talk and keep-going refused)', () => {
+  const store = emptyStore();
+  const accepted = ['stop', 'Stop', 'stop it', 'stop everything', 'please halt everything', 'pause the team', 'freeze everything', 'shut it down',
+    'Stop everything stop fucking everything', 'I said fucking stop everything RIGhT now', 'FUCKING GRT ALL AGENT STOPPED NOW', 'So stop do nothing',
+    'stop everything, do not start anything', 'stop all the agents and do not restart them'];
+  const refused = ['do not stop', "don't ever stop", 'never stop', "I don't want you to stop", 'unstoppable', 'stop waiting and start the team', 'why did you stop',
+    'stop asking me', 'stop telling me what to do', 'stop talking about the vault', 'stop the build when it is red', 'stop everything and keep working',
+    'how did you stop', 'did you stop the builders', 'when did the team stop', 'stop once the PR merges', 'stop unless I say otherwise', 'stop until tomorrow', 'stop apologising'];
+  for (const q of accepted) assert.equal(OW.stopRecordFor('dec-a-000001', store, { verifyRecord: verifyAs(q) }).ok, true, `accept: ${q}`);
+  for (const q of refused) assert.equal(OW.stopRecordFor('dec-a-000001', store, { verifyRecord: verifyAs(q) }).ok, false, `refuse: ${q}`);
+  // only a decision record
+  for (const id of ['ans-a-000001', 'rev-a-000001', 'rat-a-000001', 'in-pc-000001']) assert.match(OW.stopRecordFor(id, store, { verifyRecord: verifyAs('stop') }).why, /not an owner decision record/);
+  assert.equal(OW.stopRecordFor('dec-a-000001', store, { verifyRecord: verifyAs('stop everything') }).all, true);
+  assert.equal(OW.stopRecordFor('dec-a-000001', store, { verifyRecord: verifyAs('pause the team') }).all, false);
+});
+
+test('stop words: a bare "Stop" typed by the owner records and works with no question beside it; other bare words still need one', () => {
+  const t = project();
+  for (const w of ['Stop', 'halt', 'pause', 'stop now']) assert.doesNotThrow(() => ordered(t, w), w);
+  assert.throws(() => ordered(t, 'no'), /shorter than/);
+  const r = run(t, ['--owner-record', ordered(t, 'stop')], machine(t).deps);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(Goal.activePause(t.root, { warn: false }).paused, true);
+});
+
+test('stop: an old order does not stop a team today (the cited input must be within 60 minutes), and a held pause does not lapse with age', () => {
+  const t = project();
+  const m = machine(t);
+  const old = run(t, ['--owner-record', ordered(t, 'stop everything', { laterMin: -180 })], m.deps);
+  assert.equal(old.code, 1);
+  assert.match(old.out, /older than 60 minutes/);
+  untouched(t);
+  assert.deepEqual([m.stopped, m.wakes, m.systemctl], [[], [], []]);
+  // fresh words set it; two hours on (a clock that moved) it still holds
+  assert.equal(run(t, ['--owner-record', ordered(t, 'stop everything')], m.deps).code, 0);
+  assert.equal(Goal.activePause(t.root, { warn: false }).paused, true);
+  assert.equal(OW.stopRecordFor(Goal.read(t.root).fields.pause.record, t.root).ok, true, 'read again without the age rule');
+});
+
+test('stop: a hand-written entry cannot resume, and one that is not a stop is ignored', () => {
+  const t = project();
+  const id = ordered(t, 'stop everything');
+  assert.equal(run(t, ['--owner-record', id], machine(t).deps).code, 0);
+  const g = Goal.read(t.root);
+  const forged = { ...g.fields.pause, value: 'off', at: new Date(Date.now() + 1000).toISOString() };
+  g.fields.pause = forged;
+  g.history.push({ field: 'pause', ...forged });
+  fs.writeFileSync(path.join(t.root, '.delivery', 'goal.json'), JSON.stringify(g));
+  assert.equal(Goal.activePause(t.root, { warn: false }).paused, true);
+});
+
+// a product a Chief of Staff serves: its own chief-of-staff role is retired and names the project that serves it
+function product(home, { servedBy = home.root, withCos = false } = {}) {
+  const t = project();
+  const f = path.join(t.root, '.delivery', 'team', 'team.json');
+  const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+  if (!withCos) j.roles = j.roles.map((r) => (r.id === 'chief-of-staff' ? { ...r, retired: true, ...(servedBy ? { served_by: servedBy } : {}) } : r));
+  fs.writeFileSync(f, JSON.stringify(j));
+  return t;
+}
+
+test('stop: the Chief of Staff stops a product it serves with --project, applies to its own project with none, and refuses a product it does not serve', () => {
+  const home = project();
+  const served = product(home);
+  const other = product(home, { servedBy: null, withCos: true });
+  const foreign = product(home, { servedBy: path.join(home.root, 'elsewhere') });
+  const live = [session(served, 'product-manager', 4201)];
+  const mk = () => ({ ...machine(home).deps, ancestors: new Set(), live: () => live.slice(), stop: (srv, pid) => { live.splice(live.findIndex((s) => s.pid === pid), 1); return true; }, wakeRows: () => [], serverOf: (pid) => ({ pid: pid + 1000, self: false }) });
+  const id = ordered(home, 'stop everything now');
+  // not served: refused, nothing written anywhere
+  for (const p of [other, foreign]) {
+    const r = run(home, ['--owner-record', id, '--project', p.root], mk());
+    assert.equal(r.code, 1);
+    assert.match(r.out, /is not a product .* serves/);
+    untouched(p);
+  }
+  untouched(home);
+  assert.match(run(home, ['--owner-record', id, '--project', other.root], mk()).out, /names no served_by/);
+  assert.match(run(home, ['--owner-record', id, '--project', foreign.root], mk()).out, /is served by .*elsewhere/);
+  // served: that product alone is stopped, and the home project is not
+  const r = run(home, ['--owner-record', id, '--project', served.root], mk());
+  assert.equal(r.code, 0, r.out);
+  assert.equal(Goal.activePause(served.root, { warn: false }).paused, true);
+  assert.equal(Goal.activePause(home.root, { warn: false }).paused, false);
+  assert.match(r.out, new RegExp(`\\[${path.basename(served.root)}\\] stopped product-manager`));
+  assert.doesNotMatch(r.out, new RegExp(`\\[${path.basename(home.root)}\\]`));
+  assert.deepEqual(live, []);
+});
+
+test('stop: words that say everything cover the caller\'s own project and every product it serves, with no flag; --all-products adds every product on the host', () => {
+  const home = project();
+  const served = product(home);
+  const other = product(home, { servedBy: null, withCos: true });
+  const m = machine(home);
+  const deps = { ...m.deps, roots: [served.root, other.root] };
+  const r = run(home, ['--owner-record', ordered(home, 'stop everything')], deps);
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual([home, served, other].map((x) => Goal.activePause(x.root, { warn: false }).paused), [true, true, false]);
+  assert.equal(r.out.split('\n').filter((l) => /^\[.*\] stopped; \d+ stopped/.test(l)).length, 2, 'one summary line per product');
+  // not everything said: own project only
+  const home2 = project();
+  const served2 = product(home2);
+  run(home2, ['--owner-record', ordered(home2, 'pause the team')], { ...machine(home2).deps, roots: [served2.root] });
+  assert.deepEqual([home2, served2].map((x) => Goal.activePause(x.root, { warn: false }).paused), [true, false]);
+  // the explicit form reaches the unserved product too
+  const r3 = run(home, ['--owner-record', ordered(home, 'stop everything'), '--all-products'], deps);
+  assert.equal(Goal.activePause(other.root, { warn: false }).paused, true, r3.out);
+});
+
+test('stop: with several products another product\'s Chief of Staff is not "this session", and a role on another host is not claimed stopped', () => {
+  const home = project();
+  const other = product(home, { servedBy: null, withCos: true });
+  // the other product also runs a role on host "mac"
+  const f = path.join(other.root, '.delivery', 'team', 'team.json');
+  const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+  j.prefix = 'y';
+  j.roles.push({ id: 'delivery-lead', brief: 'delivery/delivery-lead', host: 'mac', model: 'opus' });
+  fs.writeFileSync(f, JSON.stringify(j));
+  fs.writeFileSync(path.join(other.root, '.delivery', 'team', 'hosts.json'), JSON.stringify({ hosts: { pc: { kind: 'pc' }, mac: { kind: 'mac' } } }));
+  const live = [session(home, 'chief-of-staff', 4000), { ...session(other, 'chief-of-staff', 4300), name: 'chief-of-staff@y' }];
+  const m = machine(home);
+  const deps = { ...m.deps, live: () => live.slice(), roots: [other.root], wakeRows: () => [], stop: (srv, pid) => { live.splice(live.findIndex((s) => s.pid === pid), 1); return true; } };
+  const r = run(home, ['--owner-record', ordered(home, 'stop everything'), '--all-products'], deps);
+  assert.deepEqual(live.map((s) => s.pid), [4000], 'the caller stays, the other product\'s Chief of Staff is stopped');
+  assert.match(r.out, new RegExp(`\\[${path.basename(home.root)}\\] kept chief-of-staff: it is this session`));
+  assert.match(r.out, new RegExp(`\\[${path.basename(other.root)}\\] stopped chief-of-staff`));
+  assert.match(r.out, /delivery-lead: not stopped here: on host mac/);
+  assert.equal(r.code, 1, 'something asked for is not confirmed stopped');
+});
+
+test('stop: a host manager caller leaves the Chief of Staff up for the owner\'s resume unless --include-self', () => {
+  const t = project();
+  const hmWho = { roleId: 'host-manager', instance: 'host-manager' };
+  let m = machine(t);
+  m.deps.ancestors = new Set();
+  let r = run(t, ['--owner-record', ordered(t, 'stop everything')], m.deps, hmWho);
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(m.live.map((s) => s.pid), [4000]);
+  assert.match(r.out, /kept chief-of-staff: someone must take the owner's word to resume/);
+  const t2 = project();
+  m = machine(t2);
+  m.deps.ancestors = new Set();
+  r = run(t2, ['--owner-record', ordered(t2, 'stop everything'), '--include-self'], m.deps, hmWho);
+  assert.deepEqual(m.live, []);
+});
+
+test('stop: a wake that survives its stop is reported, and the exit is non-zero', () => {
+  const t = project();
+  const m = machine(t);
+  m.deps.wakeAlive = () => true;
+  const r = run(t, ['--owner-record', ordered(t, 'stop everything')], m.deps);
+  assert.equal(r.code, 1);
+  assert.match(r.out, /COULD NOT STOP wake of product-manager \(pid 6001\): still running after the stop/);
+});
+
+test('stop: every unit the plugin wrote for a role is stopped even with no live session, and run-session starts nothing while the stop holds', () => {
+  const t = project();
+  const unit = 'delivery-role-product-manager-x.service';
+  const m = machine(t, { units: { byDir: { [dirOf(t, 'product-manager')]: { unit, written: true, own: [unit], hand: [] } } } });
+  m.live = [session(t, 'chief-of-staff', 4000)];
+  const r = run(t, ['--owner-record', ordered(t, 'stop everything')], m.deps);
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(m.systemctl.filter((c) => c[2] === 'stop'), [['systemctl', '--user', 'stop', unit]]);
+  assert.match(r.out, /stopped product-manager unit delivery-role-product-manager-x\.service/);
+  // a unit that stays active is not claimed stopped
+  const t2 = project();
+  const m2 = machine(t2, { units: { byDir: { [dirOf(t2, 'product-manager')]: { unit, written: true, own: [unit], hand: [] } } } });
+  m2.deps.exec = (c, a) => (a[1] === 'is-active' ? 'active\n' : '');
+  const r2 = run(t2, ['--owner-record', ordered(t2, 'stop everything')], m2.deps);
+  assert.equal(r2.code, 1);
+  assert.match(r2.out, /still active after the stop/);
+  // run-session: a plain stop leaves the Chief of Staff's unit reachable, a stop that included it holds it down, a role other than the host manager's is held
+  assert.equal(HM.heldByStop(t.root, 'chief-of-staff'), null);
+  assert.ok(HM.heldByStop(t.root, 'builder'));
+  assert.equal(HM.heldByStop(t.root, 'host-manager'), null);
+  const t3 = project();
+  assert.equal(run(t3, ['--owner-record', ordered(t3, 'stop everything'), '--include-self'], machine(t3).deps).code, 0);
+  assert.ok(HM.heldByStop(t3.root, 'chief-of-staff'));
+  assert.equal(HM.heldByStop(t3.root, 'host-manager'), null);
+  const s = HM.runSession(t3.root, { instance: 'chief-of-staff' }, { env: { DELIVERY_HOST: 'pc' }, hostname: 'pc', live: [] });
+  assert.equal(s.code, 3, 'the non-restarting exit');
+  assert.match(s.out, /the owner stopped the team/);
+  const free = project();
+  assert.doesNotMatch(String(HM.runSession(free.root, { instance: 'chief-of-staff' }, { env: { DELIVERY_HOST: 'pc' }, hostname: 'pc', live: [] }).out), /the owner stopped the team/);
+});
+
+test('stop: start.js --launch refuses, installs and starts nothing, while the pause holds', () => {
+  const start = require('./start.js');
+  const t = project();
+  assert.equal(start.pausedBy(t.root), null);
+  assert.equal(run(t, ['--owner-record', ordered(t, 'stop everything')], machine(t).deps).code, 0);
+  assert.match(start.pausedBy(t.root), /paused the work/);
 });

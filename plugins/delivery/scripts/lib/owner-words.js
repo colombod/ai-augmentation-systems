@@ -26,7 +26,7 @@ function ownerWords(id, store, { verifyRecord, negation = true } = {}) {
   let negated = negation;
   if (negation) try { negated = require('./operator-records.js').hasNegation(quote.toLowerCase(), { before: false }); } catch (err) { negated = true; }
   if (negated) return { ok: false, why: `the owner's quote in ${id} carries a negation ("${quote}")` };
-  return { ok: true, id: String(id), store: root, quote, statement: norm(v.head && v.head.statement), host: (v.head && v.head.by && v.head.by.host) || null };
+  return { ok: true, id: String(id), store: root, inputs: v.inputs, quote, statement: norm(v.head && v.head.statement), host: (v.head && v.head.by && v.head.by.host) || null };
 }
 
 // what onboarding is, in the owner's words: "onboard ...", or setting up a team ("set up a delivery team for ...")
@@ -37,24 +37,50 @@ const PICK = {
   preset: /\b(minimal|full)\s+preset\b|\bpreset\s+(minimal|full)\b/i,
   models: /\b(quality|balanced|economy)\s+models?\b|\bmodels?\s+(quality|balanced|economy)\b/i,
 };
-// An owner's order to stop or pause the work, read from the verified quote alone. Unlike onboarding it needs no
-// product named (the store holding the record is the product asked, or every product when the words say so);
-// the verbs themselves are in the negation lexicon, so they are taken out before the rest is checked: "do not
-// stop", "never stop", "don't pause" carry a negation and order nothing, and a question or a condition is no order.
-const STOP_VERB = /\b(?:stop(?!\s+waiting)|pause|halt|freeze|suspend|shut\s*(?:it\s*)?down)\b/gi;
-const STOP_NOT_ORDER = /\?|\b(?:if|unless|whenever|should|shall|would|could)\b/i;
+// An owner's order to stop or pause the work, read from the verified quote alone. The gate is a safety net, not
+// the judge of intent (the Chief of Staff judges that): it accepts the imperative forms an owner types in a hurry
+// ("stop", "halt everything", "ALL AGENT STOPPED NOW", "get them stopped", "So stop do nothing") and refuses what
+// is plainly not an order to the team: a negation inside the clause holding the stop verb ("do not stop"),
+// a question (with or without its mark), a condition (when, once, after, unless, until, if), a stop about the
+// role's talk ("stop asking me", "stop talking about X"), and an order that keeps the work going.
+// The verbs are in the negation lexicon, so each clause is checked with them taken out. Negation is read within a
+// clause only ("stop everything, do not start anything" is an order), and "nothing" negates no stop.
+const STOP_VERB_SRC = String.raw`\b(?:stop(?:ped)?|halt(?:ed)?|pause[d]?|freeze|frozen|suspend(?:ed)?|shut\s*(?:it\s*|them\s*|everything\s*)?down)\b`;
+const STOP_MAX_AGE_MIN = 60;
+const STOP_ASKS = new RegExp(STOP_VERB_SRC, 'i');
+const STOP_QUESTION = /^(?:why|how|what|when|where|who|which|did|do you|does|have you|has|is|are you|was|were|can you|could you|would you|should|shall)\b/i;
+const STOP_CONDITION = /\b(?:when|once|after|unless|until|if|whenever|as soon as)\b/i;
+const STOP_TALK = /\bstop(?:ped)?\s+(?:\w+\s+)?(?:asking|telling|talking|saying|explaining|apologi[sz]ing|waiting|repeating|nagging|pinging|messaging|reporting|answering|complaining|lecturing|bothering|writing|emailing|showing|giving)\b/i;
+const STOP_KEEP_GOING = /\b(?:keep|keeps|continue|carry\s+on|go\s+on)\s+(?:working|going|on|building|running|the work)\b|\bcontinue\b/i;
 const STOP_ALL = /\b(?:everything|everywhere|all|every\s+(?:product|project|team))\b/i;
+const clausesOf = (q) => q.split(/[,;.!\n]+|\s+(?:and|but|then)\s+/i).map((c) => c.trim()).filter(Boolean);
 // -> { ok: false, why } | { ok: true, ...ownerWords, value: 'stopped' | 'paused', all: whether the words say everything }
-function stopRecordFor(id, store, { verifyRecord } = {}) {
+// fresh: { now } also requires the cited input to be recent (STOP_MAX_AGE_MIN): an old order never stops a team today;
+// left out when an order already taken is read again, so it holds until the owner's Yes lifts it.
+function stopRecordFor(id, store, { verifyRecord, fresh } = {}) {
+  if (!/^dec-/.test(String(id))) return { ok: false, why: `${id} is not an owner decision record (dec-...)` };
   const w = ownerWords(id, store, { verifyRecord, negation: false });
   if (!w.ok) return w;
   const q = w.quote;
-  if (!new RegExp(STOP_VERB.source, 'i').test(q)) return { ok: false, why: `the owner's quote in ${id} ("${q}") does not ask to stop or pause` };
-  if (STOP_NOT_ORDER.test(q)) return { ok: false, why: `the owner's quote in ${id} ("${q}") is a question or a condition, not an order to stop` };
+  const lower = q.toLowerCase();
+  if (!STOP_ASKS.test(lower)) return { ok: false, why: `the owner's quote in ${id} ("${q}") does not ask to stop or pause` };
+  const not = (what) => ({ ok: false, why: `the owner's quote in ${id} ("${q}") is ${what}, not an order to stop` });
+  if (/\?/.test(lower)) return not('a question');
+  if (STOP_TALK.test(lower)) return not('about what a role says, not about the team');
+  const stops = clausesOf(lower).filter((c) => STOP_ASKS.test(c));
+  if (stops.some((c) => STOP_QUESTION.test(c))) return not('a question');
+  if (stops.some((c) => STOP_CONDITION.test(c))) return not('a condition');
+  if (STOP_KEEP_GOING.test(lower)) return not('an order that keeps the work going');
+  const hasNegation = require('./operator-records.js').hasNegation;
   let negated = true;
-  try { negated = require('./operator-records.js').hasNegation(q.replace(STOP_VERB, ' ').toLowerCase(), { before: false }); } catch (err) { negated = true; }
+  try { negated = stops.some((c) => hasNegation(c.replace(new RegExp(STOP_VERB_SRC, 'gi'), ' ').replace(/\bnothing\b/g, ' '), { before: false })); } catch (err) { negated = true; }
   if (negated) return { ok: false, why: `the owner's quote in ${id} carries a negation ("${q}")` };
-  return { ...w, value: /\b(?:stop|halt|shut\s*(?:it\s*)?down)\b/i.test(q) ? 'stopped' : 'paused', all: STOP_ALL.test(q) };
+  if (fresh) {
+    const t = (w.inputs || []).map((h) => Date.parse(h.ts)).filter((x) => Number.isFinite(x));
+    const now = Date.parse(fresh.now || new Date().toISOString());
+    if (!t.length || now - Math.min(...t) > STOP_MAX_AGE_MIN * 60e3) return { ok: false, why: `the owner's words in ${id} are older than ${STOP_MAX_AGE_MIN} minutes; an old order does not stop the team now: record what the owner says now` };
+  }
+  return { ...w, value: /\b(?:stop(?:ped)?|halt(?:ed)?|shut)\b/.test(lower) ? 'stopped' : 'paused', all: STOP_ALL.test(lower) };
 }
 
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -90,4 +116,4 @@ function onboardRecordFor(id, store, { project, productRepo, verifyRecord, home 
   return { ...w, ok: true, step: 'onboard', project: projectRoot, names, preset: pick('preset'), models: pick('models') };
 }
 
-module.exports = { ownerWords, onboardRecordFor, stopRecordFor };
+module.exports = { ownerWords, onboardRecordFor, stopRecordFor, STOP_MAX_AGE_MIN };

@@ -1183,13 +1183,13 @@ The owner runs the enterprise; the Chief of Staff runs the team for the owner (R
   record, or a value written by hand, falls back to unset (or the default) with a `goal-unverified`
   warning. `goal.js show` prints each field with its record, and whether work is paused.
 - **The owner's stop order.** Stopping is the safe direction, so it needs no click:
-  `goal.js stop --owner-record <dec-id> [--record-project <root>] [--all-products] [--include-self]`
+  `goal.js stop --owner-record <dec-id> [--record-project <root>] [--project <served product>] [--all-products] [--include-self]`
   (Chief of Staff or host manager) reads the owner's recorded words (a human input that verifies, in
   `lib/owner-words.js stopRecordFor`: "stop everything", "stop", "pause the team", "halt"; a negation, a question or a
   condition, "do not stop", is refused and nothing is written). It sets `pause` to stopped or paused under that
   record, then stops the product's running role sessions and wakes (a Remote Control session by its server, a session a
   unit the plugin wrote by that unit; a unit the plugin did not write is named, never changed), keeping the calling session
-  unless `--include-self`. `--all-products` needs words that say everything and covers every product on the host. It prints
+  unless `--include-self`. `--project` names a product whose manifest says your project serves it (`served_by`); words that say everything cover your project and every product it serves, and `--all-products` every product on the host. The cited input must be under 60 minutes old. A unit the plugin wrote is stopped even with no live session, and `run-session` starts nothing for a stopped team (the Chief of Staff's unit only when the stop used `--include-self`); `start.js --launch` installs and starts nothing while stopped. It prints
   what it stopped and what it could not, and exits 1 if anything asked for still runs. The start pass, its restarts and
   the watchdog's wakes read the pause, so nothing comes back; resuming still takes the Yes in goal.js's question box.
 - **The mechanical pause.** `goal.js pause --trigger andon:<ev-row-id>` (Delivery Manager, Chief of

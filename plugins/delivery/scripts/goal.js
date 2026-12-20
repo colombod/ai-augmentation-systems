@@ -89,7 +89,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, now, who: given, v
     return { code: 0, out: `${field} = ${Array.isArray(r.entry.value) ? r.entry.value.join(', ') : r.entry.value} under ${a.record}` };
   }
   if (cmd === 'stop' && a['owner-record']) {
-    return require('./lib/owner-stop.js').ownerStop({ record: a['owner-record'], store: a['record-project'] ? require('path').resolve(cwd, a['record-project']) : who.root, all: a['all-products'], includeSelf: a['include-self'] }, who, { env, now, verifyRecord, ...(stopDeps || {}) });
+    return require('./lib/owner-stop.js').ownerStop({ record: a['owner-record'], store: a['record-project'] ? require('path').resolve(cwd, a['record-project']) : who.root, project: a.project && who.root && require('path').resolve(cwd, a.project) !== require('path').resolve(who.root) ? require('path').resolve(cwd, a.project) : null, all: a['all-products'], includeSelf: a['include-self'] }, who, { env, now, verifyRecord, ...(stopDeps || {}) });
   }
   if (cmd === 'pause' && a.trigger) {
     if (!Goal.TRIGGER_WRITERS.includes(who.roleId)) return { code: 1, out: 'goal.js: a trigger pause is the Delivery Manager\'s.\nMessage the Delivery Manager.' };
