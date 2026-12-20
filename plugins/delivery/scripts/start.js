@@ -884,10 +884,10 @@ function scaffold(opts) {
   for (const { instance, roleDir } of prepared) say(`  ${startCommand(roleDir, instance, permissionMode, team.prefix)}`);
   // auto by default: a team whose sessions ask the operator to approve each step puts the operator
   // to work as the team's approver, which is what the team exists to remove (team rule 0). The lane
-  // hook and the native deny rules still bound what each role can do in any mode.
+  // native deny rules still bound some commands in any mode.
   say(permissionMode === 'default'
     ? '  (--permission-mode default: each session uses your own Claude Code default and may ask you to approve its steps)'
-    : `  (--permission-mode ${permissionMode}: the sessions run without asking you to approve each step; the lane hook still limits what each role can do. Pass --permission-mode default to be asked instead)`);
+    : `  (--permission-mode ${permissionMode}: the sessions run without asking you to approve each step; the permission settings in each role folder refuse some commands; the rest is rules each role keeps itself. Pass --permission-mode default to be asked instead)`);
   say('');
   say('Then:');
   say('  1. In every session, run /delivery:team join.');

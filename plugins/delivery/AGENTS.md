@@ -27,7 +27,7 @@ broken many times; the owner must never have to check that they are followed.
 **The rules.**
 1. **Customer value is the goal.** Shipping nothing is a failure, worse if resources were used.
    Work is incremental toward the product vision. Useful beats nice-to-have. Always bring up what
-   to simplify or retire. Prefer work that later work builds on. Work must earn its place.
+   to simplify or retire. Prefer work that later work builds on: the owner's measure is "return on inference and compounding value", value shipped per unit of inference spent. Work must earn its place.
 2. **Work on what was agreed, nothing else.** Take work from the sprint's declared deliverables and
    the feature trail on the map. Work that connects to neither is not done, however easy: no new
    documents, initiatives, agents, workers or plans in place of delivery. Start no standing

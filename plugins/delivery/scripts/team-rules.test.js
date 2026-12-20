@@ -265,3 +265,27 @@ test('rule 0: every role brief carries "the operator is never the messenger", ah
   }
   assert.doesNotMatch(RULES, /is one request with the exact steps/);
 });
+
+test('B: no brief, rule file or skill states a guard or hook as fact unless hooks/hooks.json registers a script for it', () => {
+  const hooks = JSON.parse(read('hooks', 'hooks.json')).hooks || {};
+  const registered = JSON.stringify(hooks).toLowerCase();
+  const CLAIM = /Stop hook|enforced by a hook|lane hook|bd guard|leak guard|send guard|relay guard|claim[- ]stop hook/gi;
+  // a claim is allowed only when a registered event is named Stop, or a registered script's path names the
+  // guard ("enforced by a hook" needs the lane script)
+  const commands = JSON.stringify(hooks).toLowerCase();
+  const allowed = (m) => {
+    const w = m.toLowerCase();
+    if (w === 'stop hook') return Object.keys(hooks).includes('Stop');
+    const key = w.startsWith('enforced') ? 'lane' : w.split(/[ -]/)[0];
+    return commands.includes(key);
+  };
+  const sources = renderAll().map((r) => [`brief ${r.instance}`, r.text]);
+  sources.push(['templates/team-rules.md', RULES]);
+  for (const d of fs.readdirSync(path.join(PLUGIN_ROOT, 'skills'))) {
+    const f = path.join(PLUGIN_ROOT, 'skills', d, 'SKILL.md');
+    if (fs.existsSync(f)) sources.push([`skills/${d}/SKILL.md`, fs.readFileSync(f, 'utf8')]);
+  }
+  const found = [];
+  for (const [name, text] of sources) for (const m of text.match(CLAIM) || []) if (!allowed(m)) found.push(`${name}: ${m}`);
+  assert.deepEqual([...new Set(found)], []);
+});

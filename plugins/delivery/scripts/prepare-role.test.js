@@ -269,7 +269,8 @@ test('hardening a/b: native deny rules per role, idempotent, keeping the user\'s
   // no role here has a reach lane: browser, desktop and computer-use servers are denied to all (R-05)
   const R = require('./prepare-role.js').REACH_DENY;
   assert.deepEqual(R, ['mcp__Claude_Browser', 'mcp__claude-in-chrome', 'mcp__computer-use', 'mcp__Claude_Code_iOS_Simulator', 'mcp__playwright', 'mcp__chrome-devtools', 'mcp__puppeteer']);
-  const deny = (instance) => denyAll(instance).filter((r) => !R.includes(r));
+  const PD = require('./prepare-role.js').PLUGIN_SCOPE_DENY;
+  const deny = (instance) => denyAll(instance).filter((r) => !R.includes(r) && !PD.includes(r));
   for (const i of ['chief-of-staff', 'product-manager', 'delivery-lead', 'builder-1']) assert.deepEqual(denyAll(i).filter((r) => R.includes(r)), R.slice().sort(), i);
   assert.deepEqual(deny('chief-of-staff'), ['Bash(curl:*)', M, 'Bash(git push:*)', 'Bash(rm:*)', 'Bash(sudo:*)', 'Bash(wget:*)'].sort());
   // the product manager, delivery lead and staffing push plan documents (git-write-project)
@@ -795,4 +796,55 @@ test('04ho: the Chief of Staff prepares on the owner\'s record to onboard this p
   const { roleDir } = prep('chief-of-staff', record(`please onboard ${name}`));
   assert.equal(JSON.parse(fs.readFileSync(path.join(roleDir, '.delivery-role.json'), 'utf8')).instance, 'reality-checker');
   assert.ok(fs.existsSync(path.join(roleDir, '.claude', 'settings.local.json')));
+});
+
+test('E: every role denies user-scope and bare plugin install/update/enable; --scope local is matched by none of the rules', () => {
+  const projectRoot = scratchProjectRepo();
+  const teamDir = fs.mkdtempSync(path.join(os.tmpdir(), 'team-'));
+  const PD = require('./prepare-role.js').PLUGIN_SCOPE_DENY;
+  for (const instance of ['chief-of-staff', 'product-manager', 'delivery-lead', 'builder-1', 'staffing']) {
+    const { roleDir } = prepareRole({ projectRoot, instance, teamDir, pluginRoot: PLUGIN_ROOT, user: 'tester' });
+    const s = JSON.parse(fs.readFileSync(path.join(roleDir, '.claude', 'settings.local.json'), 'utf8'));
+    for (const r of PD) assert.ok(s.permissions.deny.includes(r), `${instance}: ${r}`);
+  }
+  // Claude Code matching: `Bash(x)` is exact, `*` matches any run of characters (spaces included)
+  const matches = (rule, cmd) => {
+    const body = /^Bash\((.*)\)$/.exec(rule)[1];
+    return new RegExp(`^${body.split('*').map((x) => x.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`).test(cmd);
+  };
+  const blocked = (cmd) => PD.some((r) => matches(r, cmd));
+  for (const v of ['install', 'update', 'enable']) {
+    for (const cmd of [
+      `claude plugin ${v} delivery@ai-augmentation-systems --scope user`, `claude plugin ${v} delivery@ai-augmentation-systems -s user`,
+      `claude plugin ${v} --scope user delivery@ai-augmentation-systems`, `claude plugin ${v} delivery@ai-augmentation-systems --scope=user`,
+      `claude plugin ${v} delivery@ai-augmentation-systems`, `claude plugin ${v} delivery`,
+    ]) assert.ok(blocked(cmd), `blocked: ${cmd}`);
+    for (const cmd of [
+      `claude plugin ${v} delivery@ai-augmentation-systems --scope local`, `claude plugin ${v} delivery@ai-augmentation-systems -s local`,
+      `claude plugin ${v} --scope local delivery@ai-augmentation-systems`,
+    ]) assert.ok(!blocked(cmd), `allowed: ${cmd}`);
+  }
+  // known gap, stated: a bare form with another trailing flag is not matched by any pattern
+  assert.ok(!blocked('claude plugin install delivery@ai-augmentation-systems --yes'));
+});
+
+test('E: prepare-role drops allow rules that name another version of the delivery plugin cache, keeps the current one and the user\'s own', () => {
+  const { staleVersionRule, currentPluginVersion } = require('./prepare-role.js');
+  const base = '/h/.claude/plugins/cache/m/delivery';
+  assert.equal(currentPluginVersion(`${base}/0.65.17`), '0.65.17');
+  assert.ok(staleVersionRule(`Bash(node ${base}/0.65.16/scripts/x.js:*)`, '0.65.17'));
+  assert.ok(!staleVersionRule(`Bash(node ${base}/0.65.17/scripts/x.js:*)`, '0.65.17'));
+  assert.ok(!staleVersionRule('Bash(npm test:*)', '0.65.17'));
+  const projectRoot = scratchProjectRepo();
+  const teamDir = fs.mkdtempSync(path.join(os.tmpdir(), 'team-'));
+  const first = prepareRole({ projectRoot, instance: 'chief-of-staff', teamDir, pluginRoot: PLUGIN_ROOT, user: 'tester' });
+  const file = path.join(first.roleDir, '.claude', 'settings.local.json');
+  const s = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const stale = `Bash(node ${base}/0.1.0/scripts/start.js:*)`;
+  s.permissions.allow = [...(s.permissions.allow || []), stale, 'Bash(npm test:*)'];
+  fs.writeFileSync(file, JSON.stringify(s));
+  prepareRole({ projectRoot, instance: 'chief-of-staff', teamDir, pluginRoot: PLUGIN_ROOT, user: 'tester' });
+  const allow = JSON.parse(fs.readFileSync(file, 'utf8')).permissions.allow;
+  assert.ok(!allow.includes(stale), 'stale version rule dropped');
+  assert.ok(allow.includes('Bash(npm test:*)'), 'user rule kept');
 });

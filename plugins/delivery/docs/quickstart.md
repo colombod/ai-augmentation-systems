@@ -153,7 +153,7 @@ Start each session in its own terminal, the Chief of Staff first:
   cd <team-dir>/product-manager && claude --permission-mode auto --name product-manager@acme
   cd <team-dir>/delivery-lead && claude --permission-mode auto --name delivery-lead@acme
   cd <team-dir>/builder && claude --permission-mode auto --name builder@acme
-  (--permission-mode auto: the sessions run without asking you to approve each step; the lane hook still limits what each role can do. Pass --permission-mode default to be asked instead)
+  (--permission-mode auto: the sessions run without asking you to approve each step; the permission settings in each role folder refuse some commands; the rest is rules each role keeps itself. Pass --permission-mode default to be asked instead)
 
 Then:
   1. In every session, run /delivery:team join.
