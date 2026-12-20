@@ -1498,7 +1498,7 @@ test('the plugin row: outside a role session the fix names claude plugin install
   const row = (env) => S.pluginRow({ CLAUDE_CONFIG_DIR: cfg, ...env });
   assert.match(row({}).fix, /claude plugin install delivery@ai-augmentation-systems --scope local/);
   const inRole = row({ DELIVERY_ROLE: 'chief-of-staff', DELIVERY_ROLE_DIR: '/x/p-team/chief-of-staff' }).fix;
-  assert.match(inRole, /plugin-local\.js install --dir \/x\/p-team\/chief-of-staff/);
+  assert.match(inRole, /plugin-local\.js install --dir '\/x\/p-team\/chief-of-staff'/);
   assert.doesNotMatch(inRole, /claude plugin install/);
 });
 

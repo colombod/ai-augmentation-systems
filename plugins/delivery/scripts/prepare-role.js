@@ -25,7 +25,7 @@ function remoteOf(repo) {
   try { return git(repo, 'remote', 'get-url', 'origin'); } catch (err) { return null; }
 }
 
-// operator channels only the operator-facing roles use (the ask-guard hook is the second layer)
+// operator channels only the operator-facing roles use (no hook guards them: hooks.json registers none that refuses)
 const OPERATOR_FACING_ROLES = new Set(['chief-of-staff', 'product-manager']);
 const OPERATOR_CHANNEL_TOOLS = ['AskUserQuestion', 'PushNotification', 'SendUserFile'];
 // merging belongs to the Delivery Manager; every other role gets the native backstop too

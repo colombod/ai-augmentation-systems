@@ -2,7 +2,9 @@
 // scripts/plugin-local.js — install or update the delivery plugin for ONE folder, never for all projects.
 // Role sessions may not run `claude plugin install|i|update|enable` themselves (prepare-role denies every
 // such form natively); this is the one sanctioned way. It always passes `--scope local`, runs in the given
-// role folder (default: the current one) and refuses any other scope.
+// role folder (default: the current one) and refuses any other scope. The scope is fixed in code. The folder
+// limit is a check against mistakes, not a barrier: it reads the session's environment and the role marker,
+// both of which a session can change; the worst it then does is a local-scope install in a folder it chose.
 //   plugin-local.js install|update [--dir <folder>] [--scope local]
 const fs = require('fs');
 const path = require('path');
@@ -19,7 +21,7 @@ const marker = (dir) => { try { return JSON.parse(fs.readFileSync(path.join(dir,
 function dirProblem(dir, env) {
   const target = real(dir);
   const own = env.DELIVERY_ROLE_DIR ? real(env.DELIVERY_ROLE_DIR) : null;
-  if (own && target === own) return null;
+  if (own && target === own && /-team$/.test(path.basename(path.dirname(target)))) return null;
   const callerProject = env.DELIVERY_PROJECT_ROOT ? real(env.DELIVERY_PROJECT_ROOT) : null;
   if (!callerProject) return 'refused: not in a delivery role session (no DELIVERY_PROJECT_ROOT); run it from your own role folder';
   const m = marker(target);

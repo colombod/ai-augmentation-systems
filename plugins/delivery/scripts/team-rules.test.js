@@ -300,7 +300,9 @@ test('B: no brief, rule file, agent, template, skill or doc states a guard or ho
   ];
   const ALLOW = NAMED.map((n) => ({ ...n, holds: n.holds || (() => true) }));
   // "<gate> gate refuses" is allowed only for the merge gate; a leak gate / leak guard never is
-  const namesRealMechanism = (s) => !/\bleak\b/i.test(s) && ALLOW.some((a) => a.re.test(s) && a.holds() && (!a.noLane || !/\b(lanes?|hooks?)\b/i.test(s)));
+  const scriptExists = (n) => exists('scripts', n) || exists('scripts', 'lib', n) || exists('hooks', 'scripts', n);
+  const namedScriptsExist = (s) => [...s.matchAll(/`([a-z0-9-]+\.js)`/gi)].every((m) => scriptExists(m[1]));
+  const namesRealMechanism = (s) => !/\bleak\b/i.test(s) && ALLOW.some((a) => a.re.test(s) && a.holds() && (!a.noLane || (!/\b(lanes?|hooks?|guards?)\b/i.test(s) && namedScriptsExist(s))));
   const sources = renderAll().map((r) => [`brief ${r.instance}`, r.text]);
   sources.push(['templates/team-rules.md', RULES]);
   const addDir = (dir, filter) => { for (const f of fs.readdirSync(path.join(PLUGIN_ROOT, dir)).filter(filter)) sources.push([`${dir}/${f}`, read(dir, f)]); };
@@ -323,6 +325,8 @@ test('B: no brief, rule file, agent, template, skill or doc states a guard or ho
   assert.ok(flagged('The leak guard refuses public text, see merge-gate.js.'));
   assert.ok(flagged('Their claims are refused until the spike is answered.'));
   assert.ok(flagged('Your Stop hook reminds you once per turn.'));
+  assert.ok(flagged('Their claims are refused by `no-such-script.js`.'));
+  assert.ok(flagged('In `plan.js` a guard blocks the push.'));
   assert.ok(!flagged('The merge gate refuses a pull request without both.'));
   assert.ok(!flagged('Your permission settings refuse some of those tools, and the lane runs the rest.'));
   const found = [];
