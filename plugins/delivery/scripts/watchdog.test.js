@@ -48,6 +48,14 @@ function withEnv(vars, fn) {
   try { return fn(); } finally { for (const [k, v] of Object.entries(old)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
 }
 // the host job as launchd runs it: no role, the project on the command line, the fakes on PATH
+// Tests that start watchdog.js as the host job in a child process: the child reads the real processes above it. Run
+// through the sealed runner (its process namespace hides whatever started the run) or in CI, none is a session.
+// Started by hand from a role session, the child is that session's command and `run` is refused, as it must be:
+// those tests are skipped there, with the reason.
+const hostJobSkip = (() => {
+  const S = require('./lib/session-identity.js');
+  return ['role', 'unclear'].includes(S.identify({ procs: S.realProcs() }).kind) ? 'a role session is above this test run, so the child process is that session\'s command: run it through scripts/testing/run-tests.js' : false;
+})();
 function hostJob(h, args, vars) {
   return spawnSync('node', [path.join(__dirname, 'watchdog.js'), ...args, '--project', h.root], { cwd: h.root, encoding: 'utf8',
     env: { ...process.env, DELIVERY_ROLE: '', BD_FAKE_STORE: h.store, PATH: `${path.join(__dirname, 'testing')}${path.delimiter}${process.env.PATH}`, TYPESAFE_API_KEY: 'fake', DELIVERY_JUDGE_ENDPOINT: 'http://127.0.0.1:9', ...vars } });
@@ -139,7 +147,7 @@ test('R-04 through the lane: the Chief of Staff\'s plan and the owner\'s brief l
   assert.match(withEnv({ DELIVERY_ROLE: DM }, () => watchdog.main(['wake'], { cwd: h.roleDir(DM), env: process.env })).out, /the host job's/);
 });
 
-test('R-04 (wxy.12 unclaimed 15.5 h overnight): a stall line within the hour and a wake of the Delivery Manager', () => {
+test('R-04 (wxy.12 unclaimed 15.5 h overnight): a stall line within the hour and a wake of the Delivery Manager', { skip: hostJobSkip }, () => {
   const now = Date.now();
   const raised = now - 15.5 * H;
   const h = harness({ beads: {
@@ -314,7 +322,7 @@ test('B1: no role, `any` lanes included, can run the wake, the job or a resume i
   const log = scratchLog();
   const fromRole = spawnSync('node', [path.join(__dirname, 'watchdog.js'), 'run', '--project', h.root], { cwd: h.roleDir('builder-1'), encoding: 'utf8', env: { ...fakeEnv(h, claudeEnv(log)), DELIVERY_ROLE: '' } });
   assert.equal(fromRole.status, 1);
-  assert.match(fromRole.stderr, /is a role directory/);
+  assert.match(fromRole.stderr, /is a role directory|the role session of /);
   const sub = path.join(h.roleDir('builder-1'), 'product');
   assert.equal(watchdog.main(['install', '--apply'], { cwd: sub, env: { ...process.env, DELIVERY_ROLE: '' } }).code, 1);
   assert.match(watchdog.main(['wake'], { cwd: h.root, env: { ...process.env, DELIVERY_ROLE: '', DELIVERY_ROLE_DIR: h.roleDir('builder-1') } }).out, /DELIVERY_ROLE_DIR is set/);
@@ -398,7 +406,7 @@ test('B2 and Copilot 416: a session on its own usage limit is woken for nothing 
   assert.match(spawn.list[0].args[5], /The usage limit has reset\..*Nothing is in progress although 1 item is ready/);
 });
 
-test('B2: a wake whose process still runs is not started again; concurrent host-job runs wake once', () => {
+test('B2: a wake whose process still runs is not started again; concurrent host-job runs wake once', { skip: hostJobSkip }, () => {
   const now = Date.now();
   const h = harness({ beads: { 'ex-p': { id: 'ex-p', status: 'open', priority: 0, created_at: iso(now - 3 * H) }, 'ex-b': { id: 'ex-b', status: 'in_progress', assignee: 'dev@pc/builder-1', updated_at: iso(now) } } });
   session(h, DM, { seen: iso(now - 2 * H) });
@@ -1795,7 +1803,7 @@ test('bqj: the first wake for the Delivery Manager\'s waiting merge goes at once
   assert.ok(Wn.list(root).some((w) => w.kind === 'stall' && w.bead === 'ex-pr-1'));
 });
 
-test('bqj TR-5: the Delivery Manager stopped while a merge waits on it is restarted by the next host-job run, and the owner\'s briefing reports the restart', () => {
+test('bqj TR-5: the Delivery Manager stopped while a merge waits on it is restarted by the next host-job run, and the owner\'s briefing reports the restart', { skip: hostJobSkip }, () => {
   const now = Date.now();
   const h = harness({ beads: { 'ex-pr-1': { id: 'ex-pr-1', status: 'in_progress', assignee: 'dev@pc/builder-1', labels: ['state-in-review'], updated_at: iso(now - 30 * 60e3) } } });
   session(h, DM, { seen: iso(now - 45 * 60e3) });
@@ -3242,8 +3250,7 @@ test('install reads whether lingering is on and says the fact; --apply turns it 
 // runner process 1 is bubblewrap and nothing above it can be seen; the stand-in is below it, so it is read. Not
 // run where a real role session is above the tests (a test file started by hand from one): that session and the
 // stand-in would be two sessions for two folders, which is refused by design.
-const aboveTests = SI.identify({ procs: SI.realProcs() });
-const realTree = process.platform !== 'linux' ? 'the processes are read from /proc' : ['role', 'unclear'].includes(aboveTests.kind) ? 'a role session is above this test run' : false;
+const realTree = process.platform !== 'linux' ? 'the processes are read from /proc' : hostJobSkip;
 function standIns() {
   const w = twoTeams();
   const bin = path.join(w.base, 'bin');
