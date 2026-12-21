@@ -711,45 +711,80 @@ function uninstall(root, { platform = process.platform, home = os.homedir(), env
 }
 
 // Owner rule, 2026-12-21: every team is upgraded when a release is out; mixed versions are never allowed. Each host
-// pass looks, once an hour, whether the marketplace carries a newer release (it is refreshed), and every pass reads the
-// whole host's role folders (lib/team-versions.js); when they are not all on the released version, upgrade-teams.js
-// runs with the same rules: installs and prepares go ahead, a session restarts only when idle, and none restarts
-// while the owner's pause holds. What it did is a row in the job's log (`upgrade`); a failure is an open warning
-// of kind `upgrade` (the plan and the owner's brief show open warnings) until a later pass succeeds. A run inside
-// a test run does nothing unless a test hands it fakes. deps (tests): refresh, upgrade, read, live.
+// pass reads the whole host's role folders (lib/team-versions.js), sessions included. The upgrade is whole-host, so its
+// state is the host's, not the project's (lib/auto-upgrade.js): at most once an hour it looks whether the marketplace
+// carries a newer release (it is refreshed); an attempt that needs installs runs at most once an hour and backs off
+// 1 h, 2 h, 4 h, up to 24 h after a failed one; one runs at a time on the host (a second pass, of this project or
+// another, finds the lock or the stamp and says so in one line); one attempt has a time budget. When only running
+// sessions are on an older version, every pass retries their restart alone (no refresh, install or prepare), which
+// restarts an idle one and never a busy one, and none while the owner's pause holds. A run of upgrade-teams.js by hand
+// is never throttled. What it did is a row in the job's log (`upgrade`); a failure is an open warning of kind
+// `upgrade` (the plan and the owner's brief show open warnings) until a later attempt succeeds. A run inside a test run
+// does nothing unless a test hands it fakes. deps (tests): refresh, upgrade, upgradeDeps, read, live, loadedOf.
 function autoUpgrade(root, { env, home, now, dryRun, deps = {} }) {
-  if (dryRun || (!deps.upgrade && require('./lib/service-directory.js').isTestRun(env))) return [];
+  const injected = Boolean(deps.upgrade || deps.upgradeDeps || deps.refresh || deps.read);
+  if (dryRun || (!injected && require('./lib/service-directory.js').isTestRun(env))) return [];
   const TV = require('./lib/team-versions.js');
   const R = require('./lib/team-revive.js');
+  const AU = require('./lib/auto-upgrade.js');
+  const W = require('./lib/warnings.js');
   const at = now || new Date().toISOString();
   const conf = R.configDirOf(env, home);
   const lines = [];
+  let lock = null;
   try {
-    const last = WD.logRows(root).filter((r) => r.type === 'upgrade' && r.result === 'looked').pop();
-    if (!last || Date.parse(at) - Date.parse(last.at) >= 3600e3) {
-      const rf = (deps.refresh || require('./plugin-local.js').refreshMarketplace)({ env });
-      WD.log(root, { type: 'upgrade', result: 'looked', at, refreshed: Boolean(rf.ok), ...(rf.ok ? {} : { why: rf.why }) });
-      if (!rf.ok) lines.push(`Upgrade: the marketplace was not refreshed (${rf.why}); a new release is not looked for until it is.`);
-    }
+    let state = AU.read(env, home);
     const t = TV.productRoots({ own: root, all: true, hostManager: true, deps: { env, home } });
     const live = deps.live !== undefined ? deps.live : liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env);
-    const snap = (deps.read || TV.snapshot)({ roots: t.roots, config: conf, live });
-    if (snap.ok) return lines;
+    const loadedOf = deps.loadedOf || TV.loadedVersion(conf, { loadedInstalled: R.loadedInstalled });
+    const readHost = () => (deps.read || TV.snapshot)({ roots: t.roots, config: conf, live, loadedOf });
+    let snap = readHost();
+    const lookDue = AU.due(state.lookedAt && AU.plus(state.lookedAt, AU.HOUR), at);
+    if (snap.ok && !lookDue) return lines;
     const paused = (() => { try { return Boolean(require('./lib/goal.js').activePause(root, { warn: false }).paused); } catch (err) { return true; } })();
-    const r = (deps.upgrade || require('./upgrade-teams.js').upgrade)({ project: null, dryRun: false, noRestart: paused }, { env: { ...env, DELIVERY_ROLE: '', DELIVERY_PROJECT_ROOT: '' }, cwd: root, home, who: { root, roleId: null }, config: conf, ...(deps.upgradeDeps || {}) });
-    const result = r.code === 0 ? 'upgraded' : r.code === 3 ? 'waiting' : 'failed';
-    WD.log(root, { type: 'upgrade', result, at, code: r.code, failed: (r.failed || []).map((f) => `${f.folder}: ${f.why}`).slice(0, 20), waiting: (r.waiting || []).length });
-    const W = require('./lib/warnings.js');
-    if (result === 'failed') {
-      const why = (r.failed || []).map((f) => `${f.folder}: ${f.why}`).slice(0, 5).join('; ') || 'see the watchdog log';
-      W.record(root, { kind: 'upgrade', rule: 'mixed versions are never allowed', detail: `the team upgrade failed: ${why}. Run upgrade-teams.js; versions.js lists what differs`, raisedBy: 'watchdog', now: at });
-      lines.push(`Upgrade FAILED (${(r.failed || []).length} folder${(r.failed || []).length === 1 ? '' : 's'}): ${why}`);
-    } else {
-      W.resolve(root, { bead: null, kinds: ['upgrade'], by: 'watchdog', reason: 'a later upgrade pass succeeded', now: at });
-      lines.push(`Upgrade: ${result === 'upgraded' ? 'every role folder is on the release' : `every role folder is on the release; ${(r.waiting || []).length} session(s) restart when idle`}${paused ? ' (paused: no session was restarted)' : ''}.`);
+    // sessions only: the retry is a restart pass, cheap, not subject to the hour
+    if (!snap.ok && snap.restartOnly && !lookDue) {
+      if (paused) return [`Upgrade: ${snap.sessionProblems.length} session(s) run an older version; none is restarted while the owner has paused the work.`];
+      const l = AU.take(env, home, { now: at });
+      if (l.held) return [`Upgrade: ${l.held}; not restarted here.`];
+      lock = l;
+      return runUpgrade({ restartOnly: true });
     }
-  } catch (err) { lines.push(`Upgrade: not checked (${String((err && err.message) || err).split('\n')[0].slice(0, 160)})`); }
-  return lines;
+    const l = AU.take(env, home, { now: at });
+    if (l.held) return [`Upgrade: ${l.held}; nothing done here.`];
+    lock = l;
+    state = AU.read(env, home); // another pass may have stamped while the lock was taken
+    if (AU.due(state.lookedAt && AU.plus(state.lookedAt, AU.HOUR), at)) {
+      const rf = (deps.refresh || require('./plugin-local.js').refreshMarketplace)({ env });
+      state = { ...state, lookedAt: at };
+      AU.write(env, home, state);
+      WD.log(root, { type: 'upgrade', result: 'looked', at, refreshed: Boolean(rf.ok), ...(rf.ok ? {} : { why: rf.why }) });
+      if (!rf.ok) { lines.push(`Upgrade: the marketplace was not refreshed (${rf.why}); a new release is not looked for until it is.`); return lines; }
+      snap = readHost();
+    }
+    if (snap.ok) { W.resolve(root, { bead: null, kinds: ['upgrade'], by: 'watchdog', reason: 'the team is on one version', now: at }); return lines; }
+    if (snap.restartOnly) return paused ? [`Upgrade: ${snap.sessionProblems.length} session(s) run an older version; none is restarted while the owner has paused the work.`] : runUpgrade({ restartOnly: true });
+    // installs are needed: once an hour, and after a failed attempt later and later
+    if (!AU.due(state.nextAt, at)) return [`Upgrade: the teams are not on one version; the next automatic attempt is after ${state.nextAt}${state.failures ? ` (${state.failures} earlier attempt${state.failures === 1 ? '' : 's'} failed)` : ''}.`];
+    return runUpgrade({});
+
+    function runUpgrade(opts) {
+      const budgetMs = deps.budgetMs || AU.BUDGET_MS;
+      const r = (deps.upgrade || require('./upgrade-teams.js').upgrade)({ project: null, dryRun: false, noRestart: paused, budgetMs, ...opts }, { env: { ...env, DELIVERY_ROLE: '', DELIVERY_PROJECT_ROOT: '' }, cwd: root, home, who: { root, roleId: null }, config: conf, ...(deps.upgradeDeps || {}) });
+      const result = r.code === 0 ? 'upgraded' : r.code === 3 ? 'waiting' : 'failed';
+      WD.log(root, { type: 'upgrade', result, at, code: r.code, restartOnly: Boolean(opts.restartOnly), failed: (r.failed || []).map((f) => `${f.folder}: ${f.why}`).slice(0, 20), waiting: (r.waiting || []).length });
+      if (!opts.restartOnly) AU.write(env, home, AU.afterAttempt(AU.read(env, home), { ok: result !== 'failed', now: at }));
+      if (result === 'failed') {
+        const why = (r.failed || []).map((f) => `${f.folder}: ${f.why}`).slice(0, 5).join('; ') || 'see the watchdog log';
+        W.record(root, { kind: 'upgrade', rule: 'mixed versions are never allowed', detail: `the team upgrade failed: ${why}. The next automatic attempt is later; the Chief of Staff or the host manager runs upgrade-teams.js now, and versions.js lists what differs`, raisedBy: 'watchdog', now: at });
+        lines.push(`Upgrade FAILED (${(r.failed || []).length} folder${(r.failed || []).length === 1 ? '' : 's'}): ${why}`);
+      } else {
+        W.resolve(root, { bead: null, kinds: ['upgrade'], by: 'watchdog', reason: 'a later upgrade pass succeeded', now: at });
+        lines.push(`Upgrade: ${result === 'upgraded' ? 'every role folder is on the release' : `every role folder this run reached is on the release; ${(r.waiting || []).length} session(s) restart when idle`}${paused ? ' (paused: no session was restarted)' : ''}.`);
+      }
+      return lines;
+    }
+  } catch (err) { lines.push(`Upgrade: not checked (${String((err && err.message) || err).split('\n')[0].slice(0, 160)})`); return lines; } finally { if (lock) lock.release(); }
 }
 
 // The team's missing role sessions on this host, started on the owner's Remote Control links while

@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 // scripts/upgrade-teams.js — one step that brings every role folder of every product to the released plugin
 // version, with no terminal and no typed yes.
-//   upgrade-teams.js [--project <root>] [--dry-run] [--json]
+//   upgrade-teams.js [--project <root>] [--dry-run] [--no-restart] [--json]
 // Owner rule, 2026-12-21: every team is upgraded when a release is out; mixed versions are never allowed. That is
 // standing policy, so this asks nobody; what only the owner can do (sign-in, consent, payment, a secret) is not in
-// it. It covers the caller's own project and the products it serves (--all-products: every product on the host,
-// the host manager's; --project: one). In order:
+// it. The read (versions.js) is the whole host. This run acts on the whole host when it is the host manager's or runs
+// outside a role session (the watchdog's host run, a terminal); from a Chief of Staff's session it acts on that
+// project and the products it serves, and names the folders of other products as left to that product's own Chief of
+// Staff or the watchdog's host run (exit 3, not 1). --project narrows to one product and says so. In order:
 //   1. refresh the marketplace (claude plugin marketplace update), then read the released version;
 //   2. for each role folder, install (no install yet) or update (an older one) the plugin for that folder alone,
 //      through plugin-local.js, which always passes --scope local and judges the folder: never another scope;
@@ -19,7 +21,11 @@
 // nothing a second time), an install that failed is tried again. If any folder fails, every one that failed is
 // named, the exit is 1, and versions.js keeps failing until it is fixed.
 // Exit codes: 0 every folder is on the release and no session waits; 1 a folder failed, or the release or a team
-// could not be read; 2 usage; 3 every folder is on the release and some sessions restart when idle (run it again).
+// could not be read; 2 usage; 3 nothing failed, and some sessions restart when idle or some folders of other products
+// are left to their own Chief of Staff or the host run (run it again, or that run does); 4 is the read's (versions.js).
+// Not throttled: a run by hand always goes ahead. The watchdog's automatic runs are throttled and backed off
+// (lib/auto-upgrade.js) and may pass o.restartOnly (no refresh, install or prepare: only the idle-session restarts) and
+// o.budgetMs (stop starting new folders after that long).
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -64,7 +70,7 @@ function selfRestart(dir, root, { home, unitOf }) {
 }
 
 // -> { code, lines, failed: [{ folder, why }], waiting: [line], selfRestart }
-function upgrade(o, { env = process.env, cwd = process.cwd(), home = os.homedir(), config, who = {}, run, bin, live, relist, prepare = preparerOf, revive, reviveDeps = {}, rootDeps = {} } = {}) {
+function upgrade(o, { clock = Date.now, env = process.env, cwd = process.cwd(), home = os.homedir(), config, who = {}, run, bin, live, relist, prepare = preparerOf, revive, reviveDeps = {}, rootDeps = {} } = {}) {
   const lines = [];
   const failed = [];
   const waiting = [];
@@ -85,6 +91,7 @@ function upgrade(o, { env = process.env, cwd = process.cwd(), home = os.homedir(
 
   // 1. the release
   if (o.dryRun) say('dry run: the marketplace is not refreshed and nothing is installed, prepared or restarted');
+  else if (o.restartOnly) say('restart pass: no refresh, install or prepare, only the sessions on an older version');
   else {
     const rf = PL.refreshMarketplace({ env, cwd, ...(run ? { run } : {}), ...(bin ? { bin } : {}) });
     if (!rf.ok) { say(`the marketplace was not refreshed: ${rf.why}; no folder was changed, so what is released is not known`); return { code: 1, lines, failed: [...failed, { folder: 'marketplace', why: rf.why }], waiting }; }
@@ -96,21 +103,39 @@ function upgrade(o, { env = process.env, cwd = process.cwd(), home = os.homedir(
 
   // 2. and 3. each role folder the host holds, the caller's own last: the manifests' and every one the install record lists
   const items = [];
+  const left = [];
   const found = TV.snapshot({ roots: t.roots, config: conf, live: [], narrow });
-  for (const u of found.unresolved || []) { failed.push({ folder: u.dir, why: `listed in the install record, and ${u.why}` }); say(`${u.dir}: listed in the install record, and ${u.why}`); }
+  // the host manager's run, and one outside a role session, act on everything; a Chief of Staff's on its own project
+  // and the products it serves: the rest is named and left to that product's own Chief of Staff or the host run
+  const actsOnAll = narrow || outside || who.roleId === 'host-manager';
+  const mine = actsOnAll ? null : new Set(TV.productRoots({ own, all: false, deps: { env, home, ...rootDeps } }).roots.map(real));
+  const leftTo = 'left to that product\'s own Chief of Staff or the watchdog\'s host run';
+  for (const u of found.unresolved || []) {
+    if (mine) { left.push(u.dir); say(`${u.dir}: listed in the install record, and ${u.why}; ${leftTo}`); continue; }
+    failed.push({ folder: u.dir, why: `listed in the install record, and ${u.why}` }); say(`${u.dir}: listed in the install record, and ${u.why}`);
+  }
   for (const pr of found.products) {
+    if (mine && !mine.has(real(pr.root))) {
+      const off = pr.folders.filter((x) => x.state !== 'current' || (x.kind !== 'project' && x.preparedWith !== x.installed));
+      if (off.length || pr.problem) { left.push(pr.name); say(`${pr.name}: ${off.length || 'its'} folder${off.length === 1 ? '' : 's'} not on ${rel.version}: ${leftTo}`); }
+      continue;
+    }
     if (pr.problem) { failed.push({ folder: pr.root, why: pr.problem }); say(`${pr.name}: ${pr.problem}`); continue; }
     for (const x of pr.folders) items.push({ instance: x.instance, role: x.role, dir: x.dir, root: pr.root, product: pr.name, project: x.kind === 'project' });
   }
+  for (const x of found.strays || []) say(`${x.dir}: the plugin ${x.version || ''} is installed there, outside any onboarded product; it is not changed here, and the host manager can remove it with: ${x.remove}, if the owner asks for it`);
   if (found.stale && found.stale.length) say(`stale records (listed in the install record, folder gone; not a failure): ${found.stale.join(', ')}`);
+  const began = clock();
   items.sort((a, b) => Number(same(a.dir, callerDir)) - Number(same(b.dir, callerDir)));
   const outLine = (s) => { say(`    ${s}`); };
-  for (const it of items) {
+  for (const it of o.restartOnly ? [] : items) {
     const tag = `${it.product}/${it.instance}`;
+    // one automatic attempt has an overall time budget: no new folder is started past it; the next attempt takes up the rest
+    if (o.budgetMs && clock() - began > o.budgetMs) { failed.push({ folder: tag, why: `the time budget of this attempt (${Math.round(o.budgetMs / 60000)} min) was used up before this folder` }); say(`${tag}: not reached: the time budget of this attempt was used up`); continue; }
     const i0 = TV.installs(conf);
     if (i0.unreadable) { failed.push({ folder: tag, why: i0.unreadable }); say(`${tag}: ${i0.unreadable}`); continue; }
     const rec = TV.folderInstall(i0.entries, it.dir);
-    const cmp = rec && rec.version ? PV.compare(rec.version, rel.version) : null;
+    const cmp = rec && rec.version ? TV.compareVersions(rec.version, rel.version) : null;
     const verb = !rec ? 'install' : cmp === 0 ? null : cmp === 1 ? null : 'update';
     if (rec && cmp === 1) { failed.push({ folder: tag, why: `installed ${rec.version}, which is newer than the released ${rel.version}; it is not downgraded` }); say(`${tag}: installed ${rec.version} is newer than the released ${rel.version}; left as it is`); continue; }
     if (o.dryRun) { say(`${tag}: ${verb ? `would ${verb} ${rel.version} (${rec ? `now ${rec.version}` : 'no install'})` : `already on ${rel.version}`}, then prepare again`); continue; }
@@ -136,7 +161,7 @@ function upgrade(o, { env = process.env, cwd = process.cwd(), home = os.homedir(
     } catch (err) { failed.push({ folder: tag, why: `prepare-role failed: ${first(err)}` }); say(`${tag}: prepare FAILED: ${first(err)}`); }
   }
 
-  if (o.dryRun) return { code: 0, lines, failed, waiting };
+  if (o.dryRun) return { code: 0, lines, failed, waiting, left };
   if (failed.length) {
     say('');
     say(`NOT upgraded: ${failed.length} failed`);
@@ -151,7 +176,7 @@ function upgrade(o, { env = process.env, cwd = process.cwd(), home = os.homedir(
   const snap = TV.snapshot({ roots: t.roots, config: conf, live: liveNow(), narrow, unitOf, loadedOf: reviveDeps.loadedOf || TV.loadedVersion(conf, { loadedInstalled: require('./team-revive.js').loadedInstalled }) });
   const pausedOf = reviveDeps.pausedOf || ((root) => { try { return Boolean(require('./lib/goal.js').activePause(root, { warn: false }).paused); } catch (err) { return true; } });
   let selfLine = null;
-  for (const p of snap.products) {
+  for (const p of snap.products.filter((x) => !mine || mine.has(real(x.root)))) {
     const old = p.folders.filter((x) => x.session && x.session.old);
     if (!old.length) continue;
     const mine = old.filter((x) => same(x.dir, callerDir));
@@ -174,21 +199,25 @@ function upgrade(o, { env = process.env, cwd = process.cwd(), home = os.homedir(
       else {
         const why = r ? r.why : 'not restarted';
         const unit = x.session && x.session.unit;
-        const how = unit ? `; restart it when idle with: systemctl --user restart ${unit}` : '';
+        const how = unit ? `; the host manager restarts it when idle with: systemctl --user restart ${unit}` : '';
         waiting.push(`${p.name}/${x.instance}: restarts when idle (${why})${how}`);
         say(`${p.name}/${x.instance}: restarts when idle: ${why}${how}`);
       }
     }
   }
-  if (selfLine) { waiting.push('this session restarts last'); say(`This session runs an older version. Restart it last, when it is idle, with: ${selfLine}`); }
+  if (selfLine) { waiting.push('this session restarts last'); say(`This session runs an older version. It is restarted last, when it is idle, by: ${selfLine}`); }
   if (waiting.length) {
     say('');
     say(`Every role folder is on ${rel.version}. ${waiting.length} session${waiting.length === 1 ? '' : 's'} still run${waiting.length === 1 ? 's' : ''} an older one and restart${waiting.length === 1 ? 's' : ''} when idle; versions.js reports it until done: run this command again later.`);
-    return { code: 3, lines, failed, waiting, selfRestart: selfLine };
+    return { code: 3, lines, failed, waiting, left, selfRestart: selfLine };
   }
   say('');
+  if (left.length) {
+    say(`This run's folders are on ${rel.version}. ${left.length} other product${left.length === 1 ? ' is' : 's are'} ${leftTo} (exit 3, not a failure): ${left.join(', ')}.`);
+    return { code: 3, lines, failed, waiting, left, selfRestart: selfLine };
+  }
   say(`Every role folder is on ${rel.version}.`);
-  return { code: 0, lines, failed, waiting, selfRestart: selfLine };
+  return { code: 0, lines, failed, waiting, left, selfRestart: selfLine };
 }
 
 function main(argv, { cwd = process.cwd(), env = process.env, who: given, ...deps } = {}) {

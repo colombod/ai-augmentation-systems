@@ -179,7 +179,7 @@ test('upgrade-teams: an idle session on an old version is restarted; a busy one 
   assert.match(r.out, /acme\/builder: restarted onto 0\.65\.19/);
   assert.match(r.out, /garden\/product-manager: restarts when idle: it is busy/);
   assert.match(r.out, /acme\/chief-of-staff: this session loaded 0\.65\.18; it is not restarted here/);
-  assert.match(r.out, /Restart it last, when it is idle, with: systemctl --user restart delivery-role-chief-of-staff-x\.service/);
+  assert.match(r.out, /It is restarted last, when it is idle, by: systemctl --user restart delivery-role-chief-of-staff-x\.service/);
   assert.match(r.out, /Every role folder is on 0\.65\.19\. 2 sessions still run an older one/);
 });
 
@@ -237,4 +237,57 @@ test('upgrade-teams: a prepare that leaves no version in the marker says the ins
   const r = go(h, [], fc, { prepare: (installPath) => ({ pluginRoot: installPath, prepareRole: () => {} }) });
   assert.equal(r.code, 1);
   assert.match(r.out, /the installed copy at \S+ did not record 0\.65\.19 \(it recorded 0\.65\.18\): an old copy of the same version\?/);
+});
+
+// a product this Chief of Staff neither is nor serves, with prepared role folders on an older version
+function elsewhere(h, version) {
+  const root = path.join(h.base, 'elsewhere');
+  fs.mkdirSync(path.join(root, '.delivery', 'team'), { recursive: true });
+  fs.writeFileSync(path.join(root, '.delivery', 'team', 'team.json'), JSON.stringify({ project: 'elsewhere', prefix: 'e', roles: [{ id: 'builder', brief: 'delivery/builder', host: 'pc', model: 'sonnet' }] }));
+  const dir = path.join(h.base, 'elsewhere-team', 'builder');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, '.delivery-role.json'), JSON.stringify({ instance: 'builder', role: 'builder', project_root: root, prepared_with: version }));
+  const rec = JSON.parse(fs.readFileSync(path.join(h.config, 'plugins', 'installed_plugins.json'), 'utf8'));
+  rec.plugins['delivery@ai-augmentation-systems'].push({ scope: 'local', projectPath: dir, version, installPath: `/cache/${version}`, lastUpdated: 'x' });
+  fs.writeFileSync(path.join(h.config, 'plugins', 'installed_plugins.json'), JSON.stringify(rec));
+  return { root, dir };
+}
+
+test('upgrade-teams: from a Chief of Staff it acts on its own project and the products it serves, names the others as left (exit 3, not 1); the host-manager and outside runs act on everything', () => {
+  const h = host({ released: '0.65.18' });
+  const e = elsewhere(h, '0.65.17');
+  const fc = fakeClaude(h, { next: '0.65.19' });
+  const r = go(h, [], fc);
+  assert.equal(r.code, 3, r.out);
+  assert.match(r.out, /elsewhere: 1 folder not on 0\.65\.19: left to that product's own Chief of Staff or the watchdog's host run/);
+  assert.match(r.out, /1 other product is left to that product's own Chief of Staff or the watchdog's host run \(exit 3, not a failure\): elsewhere/);
+  assert.doesNotMatch(r.out, /NOT upgraded/);
+  assert.ok(!fc.installs().some((c) => c.cwd === e.dir), 'nothing was run in the other product\'s folder');
+  assert.ok(fc.installs().some((c) => c.cwd === h.acme.dirs.builder) && fc.installs().some((c) => c.cwd === h.garden.dirs.builder));
+  // outside a role session the same host is upgraded whole
+  const prepare = (installPath) => ({ pluginRoot: installPath, prepareRole: (o) => h.prepared(path.join(o.teamDir, o.instance), path.basename(o.pluginRoot)) });
+  const out = U.main([], { env: {}, cwd: h.base, who: { root: null, roleId: null, instance: null, roleDir: null }, config: h.config, run: fc.run, bin: 'fakeclaude', home: h.base, live: [], prepare, rootDeps: h.rootDeps });
+  assert.equal(out.code, 0, out.out);
+  assert.ok(fc.installs().some((c) => c.cwd === e.dir));
+});
+
+test('upgrade-teams: a restart-only run refreshes nothing, installs nothing and prepares nothing; a time budget stops new folders and names them', () => {
+  const restarts = [];
+  const revive = (root, team, o) => { restarts.push(o.restartOnly); return { restarted: { builder: { pid: 9 } } }; };
+  const h3 = host({ released: '0.65.19' });
+  const fc3 = fakeClaude(h3, { next: '0.65.19' });
+  const prepared = [];
+  const x = U.upgrade({ project: null, dryRun: false, restartOnly: true }, { env: cosEnv(h3), cwd: h3.acme.dirs['chief-of-staff'], who: who(h3), config: h3.config, run: fc3.run, bin: 'fakeclaude', home: h3.base, live: [{ sessionId: 'b1', cwd: h3.acme.dirs.builder, status: 'idle', pid: 2 }], prepare: () => { prepared.push(1); throw new Error('no'); }, revive, reviveDeps: { loadedOf: () => '0.65.18' }, rootDeps: h3.rootDeps });
+  assert.equal(fc3.calls.length, 0, 'no claude command at all');
+  assert.equal(prepared.length, 0);
+  assert.match(x.lines.join('\n'), /restart pass: no refresh, install or prepare/);
+  assert.ok(restarts.some((r2) => r2.includes('builder')));
+  // the budget: the clock jumps past it after the first folder
+  const h4 = host({ released: '0.65.18' });
+  const fc4 = fakeClaude(h4, { next: '0.65.19' });
+  let t = 0;
+  const y = U.upgrade({ project: null, dryRun: false, budgetMs: 1000, noRestart: true }, { clock: () => (t += 600), env: cosEnv(h4), cwd: h4.acme.dirs['chief-of-staff'], who: who(h4), config: h4.config, run: fc4.run, bin: 'fakeclaude', home: h4.base, live: [], prepare: (ip) => ({ pluginRoot: ip, prepareRole: (o) => h4.prepared(path.join(o.teamDir, o.instance), path.basename(o.pluginRoot)) }), rootDeps: h4.rootDeps });
+  assert.equal(y.code, 1);
+  assert.ok(y.failed.some((f) => /time budget of this attempt/.test(f.why)));
+  assert.ok(fc4.installs().length < h4.all.length, 'not every folder was reached');
 });
