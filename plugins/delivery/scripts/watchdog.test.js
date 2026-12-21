@@ -635,6 +635,8 @@ test('Copilot 984 and 169: a project path with spaces runs from every scheduler,
   session(h, DM, { seen: iso(now - 2 * H) });
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'home-'));
   const cfg = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cfg-')), 'claude config');
+  // the installer's configuration records the plugin for the role folder, as the version gate reads it
+  require('./testing/installs.js').writeInstalls(cfg, [h.roleDir(DM)]);
   let tab = '';
   const exec = (cmd, args, input) => { if (cmd === 'crontab' && args[0] === '-l') return tab; if (cmd === 'crontab') tab = input; return ''; };
   const env = { ...fakeEnv(h), CLAUDE_CONFIG_DIR: cfg };
