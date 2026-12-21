@@ -456,6 +456,16 @@ function revivePass(root, team, { start = false, dryRun = false, env = process.e
     try { why = versionProblem(i.roleDir); } catch (err) { why = `its plugin version could not be read (${String((err && err.message) || err).split('\n')[0].slice(0, 120)}), so it is not started`; }
     if (why) i.held = why;
   }
+  // A pause hides nothing: the version problem of a folder is said beside it (the owner's pause holds the start, and
+  // the version stays a reason of its own, so it is not found only after the pause is lifted)
+  const pausedVersion = [];
+  if (a.paused) {
+    for (const i of a.instances || []) {
+      let why;
+      try { why = versionProblem(i.roleDir); } catch (err) { why = `its plugin version could not be read (${String((err && err.message) || err).split('\n')[0].slice(0, 120)})`; }
+      if (why) pausedVersion.push(`Version: ${i.instance} (paused as well): ${why}.`);
+    }
+  }
   const stamp = !deps.now ? () => new Date(tick()).toISOString()
     : clock ? () => new Date(Date.parse(deps.now) + (tick() - began)).toISOString() : () => f.now;
   const bin = env.DELIVERY_CLAUDE_BIN || 'claude';
@@ -558,7 +568,7 @@ function revivePass(root, team, { start = false, dryRun = false, env = process.e
     restarted = restartStale(root, f, targets, { env, bin, spawn, stop, relist: again, systemdRun: sdRun, restartUnit, unitSettle, touchLock, sdFetch: deps.sdFetch, stamp });
     for (const x of current) restarted[x.instance] = { why: !x.stale.version ? 'its plugin version is not recorded, so it is not known to be older; not restarted' : !x.stale.installed ? 'the installed plugin version cannot be read, so it is not known to be older; not restarted' : `it already runs the installed plugin ${x.stale.installed} (${x.stale.version}); not restarted` };
   }
-  return { a, started, restarted, lines: R.lines(a, { bin, started, restarted, dryRun: start && dryRun }) };
+  return { a, started, restarted, lines: [...R.lines(a, { bin, started, restarted, dryRun: start && dryRun }), ...pausedVersion] };
 }
 
 // A role session other than the Chief of Staff's or the host manager's never starts sessions; outside any role session (the

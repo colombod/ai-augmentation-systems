@@ -2529,3 +2529,42 @@ test('the watchdog does not start a wake from a role folder on another version t
   assert.match(ok.out, /^Woke builder-1 /m);
   assert.deepEqual(spawned.map((s) => s.role).sort(), ['builder-1', 'builder-2']);
 });
+
+// owner rule, 2026-12-21: every team is upgraded when a release is out; mixed versions are never allowed.
+test('autoUpgrade: skipped under a test run unless fakes are injected; upgrades once a pass when the read fails, logs it, and keeps a failure open until a pass succeeds', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'autoup-'));
+  fs.mkdirSync(path.join(root, '.delivery', 'team'), { recursive: true });
+  const at = '2026-12-21T10:00:00Z';
+  const env = { DELIVERY_SEALED_RUN: '1' };
+  const calls = [];
+  const deps = (code, extra = {}) => ({ refresh: () => ({ ok: true, said: '' }), live: [], read: () => ({ ok: false }), upgrade: (o) => { calls.push(o); return { code, failed: code === 1 ? [{ folder: 'garden/builder', why: 'install failed' }] : [], waiting: code === 3 ? ['x'] : [] }; }, ...extra });
+  // no fakes: a test run does nothing
+  assert.deepEqual(watchdog.autoUpgrade(root, { env, home: root, now: at, dryRun: false, deps: {} }), []);
+  // a dry run does nothing
+  assert.deepEqual(watchdog.autoUpgrade(root, { env, home: root, now: at, dryRun: true, deps: deps(0) }), []);
+  assert.equal(calls.length, 0);
+  // the read is fine: no upgrade
+  assert.deepEqual(watchdog.autoUpgrade(root, { env, home: root, now: at, dryRun: false, deps: deps(0, { read: () => ({ ok: true }) }) }), []);
+  assert.equal(calls.length, 0);
+  // failure: one upgrade, a stall line, an open warning
+  const bad = watchdog.autoUpgrade(root, { env, home: root, now: at, dryRun: false, deps: deps(1) });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].dryRun, false);
+  assert.match(bad.join('\n'), /Upgrade FAILED.*garden\/builder: install failed/);
+  assert.ok(Wn.list(root).some((w) => w.kind === 'upgrade' && !w.acked_by), 'the failure is an open warning the plan shows');
+  assert.ok(WD.logRows(root).some((r) => r.type === 'upgrade' && r.result === 'failed'));
+  // the next pass succeeds: the warning is resolved
+  const good = watchdog.autoUpgrade(root, { env, home: root, now: '2026-12-21T10:10:00Z', dryRun: false, deps: deps(0) });
+  assert.match(good.join('\n'), /every role folder is on the release/);
+  assert.ok(!Wn.list(root).some((w) => w.kind === 'upgrade' && !w.acked_by), 'the warning is resolved by the passing pass');
+});
+
+test('autoUpgrade: a refresh that fails is said, and a pause stops session restarts only', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'autoup-'));
+  fs.mkdirSync(path.join(root, '.delivery', 'team'), { recursive: true });
+  const calls = [];
+  const out = watchdog.autoUpgrade(root, { env: { DELIVERY_SEALED_RUN: '1' }, home: root, now: '2026-12-21T10:00:00Z', dryRun: false, deps: { refresh: () => ({ ok: false, why: 'network down' }), live: [], read: () => ({ ok: false }), upgrade: (o) => { calls.push(o); return { code: 0 }; } } });
+  assert.match(out.join('\n'), /marketplace was not refreshed \(network down\)/);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].noRestart, false);
+});

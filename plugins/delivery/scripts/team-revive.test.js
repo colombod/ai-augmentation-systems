@@ -1350,3 +1350,14 @@ test('team-revive.js start holds a missing role whose folder is on another versi
   const t = TR.revive(boom.root, boom.team, { start: true, cwd: boom.root, env: { DELIVERY_HOST: 'pc' }, now: T0, bd: store(BUSY), live: [], prs: [], alive: () => false, configDir: boom.config, spawn: () => { throw new Error('must not start'); }, versionProblem: () => { throw new Error('disk gone'); } });
   assert.match(t.lines.join('\n'), /held: its plugin version could not be read \(disk gone\)/);
 });
+
+test('team-revive.js check on a paused product with an old folder prints the pause and the version reason', () => {
+  const { writeInstalls } = require('./testing/installs.js');
+  const p = project();
+  writeInstalls(p.config, [p.dir('builder')], '0.65.17');
+  const r = run(p, ['check'], { pause: () => ({ paused: true }), live: [] });
+  assert.match(r.out, /Paused by the owner/);
+  assert.match(r.out, /Version: builder \(paused as well\): .*0\.65\.17/);
+  const clean = run(project(), ['check'], { pause: () => ({ paused: true }) });
+  assert.doesNotMatch(clean.out, /Version:/);
+});
