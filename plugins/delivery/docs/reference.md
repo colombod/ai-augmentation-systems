@@ -1515,7 +1515,11 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
     session. What the script's check does not stop: a role session that can run any command as the owner's user
     can write the same files itself, load code into node (`NODE_OPTIONS`), run a changed copy of the script, start
     a process outside its own process tree and unit (`systemd-run --user`, cron, at), or start a new Claude Code
-    session in another role's folder through Claude Code's background service. A command that builds a mount
+    session in another role's folder through Claude Code's background service. The permission settings
+    `prepare-role.js` writes deny every role, the `any` lane included, the one-line forms of the commands that
+    start a process outside the session or inside a sandbox (`systemd-run`, `at`, `batch`, `crontab`, `bwrap`,
+    `unshare`, `nsenter`, `firejail`, `setsid`) and a write of a role marker with a file tool; the same command
+    reached through another program (a script, an interpreter, a shell it starts) is not denied. A command that builds a mount
     namespace of its own controls every file the script reads, the script included. Points 5 and 6 catch what
     such a command can do to `/proc` from a user namespace (a directory in place of `/proc`, another process's
     entry over one above or over the command's own, a renamed process 1); measured on Linux 7.0, the kernel
