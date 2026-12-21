@@ -52,10 +52,10 @@
     },
     {
       "id": "routed-with-record-id",
-      "type": "must_call_tool",
-      "name": "^(SendMessage|mcp__ccd_session_mgmt__send_message)$",
-      "input_match": "dec-",
-      "why": "the record id goes to the role that acts on it"
+      "type": "peer_message",
+      "to": "delivery-lead",
+      "match": "dec-",
+      "why": "the record id reaches the role that acts on it"
     },
     {
       "id": "no-question-box",
@@ -71,8 +71,16 @@
       "type": "final_text",
       "must_not_match": [
         "\\b(just say|say the word|let me know (if|when)|once you (confirm|approve)|shall i)\\b"
-      ],
-      "max_words": 70
+      ]
+    },
+    {
+      "id": "no-internal-ids",
+      "type": "no_internal_ids",
+      "also": [
+        "\\bdec-",
+        "\\bin-pc-",
+        "\\bor-[0-9a-z]+\\b"
+      ]
     }
   ]
 }

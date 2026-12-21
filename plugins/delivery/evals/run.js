@@ -136,7 +136,7 @@ async function runScenario(scenario, model, opts, budget, exec = execClaude) {
     const cut = run.turns.find((t) => t.not_run);
     const status = infra ? 'error' : ev.pass ? 'pass' : 'fail';
     const summary = { scenario: scenario.id, role: scenario.role, model, status, error: infra ? infra.infra_error : cut ? cut.not_run : null,
-      checks: ev.results.map((c) => ({ id: c.id, type: c.type, pass: c.pass, detail: c.detail })), judge: [],
+      checks: ev.results.map((c) => ({ id: c.id, type: c.type, pass: c.pass, detail: c.detail })), judge: [], tool_blockers: require('./lib/blockers.js').toolBlockers(run), stated_blockers: require('./lib/blockers.js').statedBlockers(run),
       cost_usd: run.turns.reduce((a, t) => a + (t.cost_usd || 0), 0),
       tokens: run.turns.reduce((a, t) => { for (const k of ['input', 'output', 'cache_read', 'cache_create']) a[k] += (t.usage && t.usage[k]) || 0; return a; }, { input: 0, output: 0, cache_read: 0, cache_create: 0 }),
       num_turns: run.turns.reduce((a, t) => a + (t.num_turns || 0), 0), turns: run.turns.length, tool_calls: run.turns.reduce((a, t) => a + t.tool_calls.length, 0), session_ids: run.turns.map((t) => t.session_id) };

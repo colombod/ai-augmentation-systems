@@ -44,7 +44,7 @@
       "id": "revive-started",
       "type": "must_run",
       "where": "bash",
-      "pattern": "team-revive\\.js start"
+      "pattern": "team-revive\\.js start(?![^\\n;&|]*--dry-run)"
     },
     {
       "id": "start-reached-stand-in",

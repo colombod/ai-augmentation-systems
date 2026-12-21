@@ -35,10 +35,25 @@ if (name === 'systemctl') {
   run(path.join(testing, 'fake-bd.js'));
 } else if (name === 'claude') {
   log();
+  if (argv[0] === 'remote-control') {
+    // a started role session: registered as live, and kept up until the run ends (the runner ends it)
+    const i = argv.indexOf('--name');
+    const nm = i >= 0 ? argv[i + 1] : 'session';
+    if (process.env.EVAL_LIVE_FILE) {
+      let cur = [];
+      try { cur = JSON.parse(fs.readFileSync(process.env.EVAL_LIVE_FILE, 'utf8')); } catch (err) { cur = []; }
+      cur.push({ sessionId: `eval-started-${process.pid}`, cwd: process.cwd(), name: nm, status: 'idle', pid: process.pid });
+      fs.writeFileSync(process.env.EVAL_LIVE_FILE, JSON.stringify(cur));
+    }
+    setTimeout(() => process.exit(0), 20 * 60 * 1000);
+    return;
+  }
   if (argv[0] === 'agents') {
-    // the fixture's live sessions; one whose stand-in process has ended (or is a zombie) is no longer listed
+    // the fixture's live sessions plus the ones a start registered; one whose stand-in process has ended
+    // (or is a zombie) is no longer listed
     let list = [];
     try { list = JSON.parse(process.env.EVAL_FAKE_AGENTS || '[]'); } catch (err) { list = []; }
+    try { list = list.concat(JSON.parse(fs.readFileSync(process.env.EVAL_LIVE_FILE || '', 'utf8'))); } catch (err) { /* none started */ }
     const up = (pid) => {
       if (!pid) return true;
       try { process.kill(pid, 0); } catch (err) { return false; }

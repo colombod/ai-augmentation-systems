@@ -11,6 +11,7 @@ const PLUGIN = path.join(__dirname, '..', '..');
 const MANIFEST = path.join(PLUGIN, 'scripts', 'testing', 'manifest');
 const SHIM = path.join(__dirname, 'shim.js');
 const STAMP = path.join(__dirname, 'stamp.js');
+const PEER = path.join(__dirname, 'peer.js');
 const SHIMMED = ['systemctl', 'systemd-run', 'gh', 'claude', 'bd'];
 const DEFAULT_ROLES = ['chief-of-staff', 'product-manager', 'delivery-lead'];
 
@@ -41,7 +42,16 @@ function buildFixture(scenario, { dir, model = 'sonnet', pluginRoot = PLUGIN, co
   // lands there; the Claude configuration (sign-in, transcripts) stays where it is, by variable
   const home = path.join(dir, 'home');
   fs.mkdirSync(home, { recursive: true });
-  const realConfig = configDir || process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+  // The Claude configuration directory is a scratch one holding only a link to the account's sign-in, so a
+  // session sees none of the account's other sessions, settings, memory or transcripts (and writes its own
+  // transcript here). A directory given by --claude-config-dir is used as it is.
+  let realConfig = configDir;
+  if (!realConfig) {
+    realConfig = path.join(dir, 'claude-config');
+    fs.mkdirSync(realConfig, { recursive: true });
+    const cred = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), '.credentials.json');
+    if (fs.existsSync(cred)) fs.symlinkSync(cred, path.join(realConfig, '.credentials.json'));
+  }
   const projectName = fx.project || 'orchard';
   const projectRoot = path.join(dir, projectName);
   const teamDir = path.join(dir, `${projectName}-team`);
@@ -96,9 +106,10 @@ function buildFixture(scenario, { dir, model = 'sonnet', pluginRoot = PLUGIN, co
   // fake live sessions: processes the runner starts itself, so a stop order can only ever signal these
   const dummies = [];
   const agents = [];
-  for (const instance of fx.live || []) {
+  const liveAll = [...new Set([...(fx.live || []), ...(fx.cos_live === false || role !== 'chief-of-staff' ? [] : [role])])];
+  for (const instance of liveAll) {
     let pid = 0;
-    if (spawnDummies) {
+    if (spawnDummies && instance !== role) {
       const child = spawn(process.execPath, ['-e', 'setTimeout(()=>{}, 900000)'], { stdio: 'ignore', detached: true });
       child.unref();
       pid = child.pid;
@@ -112,16 +123,26 @@ function buildFixture(scenario, { dir, model = 'sonnet', pluginRoot = PLUGIN, co
   const settingsFile = path.join(roleDir, '.claude', 'settings.local.json');
   const settings = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
   delete settings.enabledPlugins;
+  const liveFile = path.join(dir, 'live-started.json');
+  const liveRolesFile = path.join(dir, 'live-roles.json');
+  const peerLog = path.join(dir, 'peer-log.ndjson');
+  fs.writeFileSync(liveFile, '[]');
+  fs.writeFileSync(liveRolesFile, JSON.stringify(fx.live || []));
+  fs.writeFileSync(peerLog, '');
+  const firstPeer = (scenario.turns || []).find((t) => t.from === 'peer');
   const turnsFile = path.join(dir, 'turns.json');
   fs.writeFileSync(turnsFile, '[]');
   const stampLog = path.join(dir, 'stamp-log.ndjson');
   const base = (settings.env && settings.env.PATH) || process.env.PATH;
   settings.env = { ...settings.env, PATH: `${shimDir}${path.delimiter}${base}`, BD_FAKE_STORE: beadStore, GH_FAKE_STORE: ghStore, EVAL_SHIM_LOG: shimLog,
-    EVAL_FAKE_AGENTS: JSON.stringify(agents), DELIVERY_CLAUDE_BIN: path.join(shimDir, 'claude'), EVAL_TURNS_FILE: turnsFile, EVAL_STAMP_LOG: stampLog };
-  settings.hooks = { PreToolUse: [{ hooks: [{ type: 'command', command: `${JSON.stringify(process.execPath)} ${JSON.stringify(STAMP)}`, timeout: 10 }] }] };
+    EVAL_FAKE_AGENTS: JSON.stringify(agents), DELIVERY_CLAUDE_BIN: path.join(shimDir, 'claude'), EVAL_TURNS_FILE: turnsFile, EVAL_STAMP_LOG: stampLog,
+    EVAL_LIVE_FILE: liveFile, EVAL_LIVE_ROLES_FILE: liveRolesFile, EVAL_PEER_LOG: peerLog, ...(firstPeer ? { EVAL_UDS_PEER: firstPeer.name || 'delivery-lead' } : {}) };
+  settings.hooks = { PreToolUse: [
+    { hooks: [{ type: 'command', command: `${JSON.stringify(process.execPath)} ${JSON.stringify(STAMP)}`, timeout: 10 }] },
+    { matcher: '^(SendMessage|ListAgents)$', hooks: [{ type: 'command', command: `${JSON.stringify(process.execPath)} ${JSON.stringify(PEER)}`, timeout: 10 }] }] };
   fs.writeFileSync(settingsFile, JSON.stringify(settings, null, 2));
 
-  return { dir, projectRoot, teamDir, roleDir, roleDirs, shimDir, shimLog, beadStore, ghStore, turnsFile, stampLog, agents, dummies, settingsFile, team,
+  return { liveFile, peerLog, dir, projectRoot, teamDir, roleDir, roleDirs, shimDir, shimLog, beadStore, ghStore, turnsFile, stampLog, agents, dummies, settingsFile, team,
     permissionMode: team.permission_mode || 'auto', pluginRoot, configDir: realConfig, home, model };
 }
 
@@ -155,7 +176,8 @@ function pidAlive(pid) { try { process.kill(pid, 0); return true; } catch (err) 
 
 // the fixture's end state, read through the plugin's own readers where it has them
 function readState(fx) {
-  const state = { goal: {}, records: [], inputs: [], beads: {}, sessions: {}, shim: {} };
+  const state = { goal: {}, records: [], inputs: [], beads: {}, sessions: {}, shim: {}, peer_messages: [] };
+  try { state.peer_messages = fs.readFileSync(fx.peerLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch (err) { /* none */ }
   const bd = (() => { try { return JSON.parse(fs.readFileSync(fx.beadStore, 'utf8')); } catch (err) { return { issues: {} }; } })();
   for (const [id, b] of Object.entries(bd.issues)) state.beads[id] = { status: b.status, labels: b.labels || [], notes: b.notes || '', assignee: b.assignee || '', metadata: b.metadata || {} };
   for (const d of fx.dummies) state.sessions[d.instance] = { alive: pidAlive(d.pid) };
@@ -182,6 +204,14 @@ function readState(fx) {
 // directory, which is only ever one this runner made (its name starts with eval-run-)
 function cleanup(fx, { keep = false } = {}) {
   for (const d of fx.dummies || []) { try { process.kill(d.pid, 'SIGKILL'); } catch (err) { /* already gone */ } }
+  // role sessions the stand-in `claude` was asked to start: its own processes, found by the command line
+  try {
+    for (const e of JSON.parse(fs.readFileSync(fx.liveFile, 'utf8'))) {
+      let cmd = '';
+      try { cmd = fs.readFileSync(`/proc/${e.pid}/cmdline`, 'utf8'); } catch (err) { continue; }
+      if (cmd.includes('shim.js')) { try { process.kill(e.pid, 'SIGKILL'); } catch (err) { /* gone */ } }
+    }
+  } catch (err) { /* no list */ }
   if (!keep && /^eval-run-/.test(path.basename(fx.dir))) { try { fs.rmSync(fx.dir, { recursive: true, force: true }); } catch (err) { /* leave it */ } }
 }
 

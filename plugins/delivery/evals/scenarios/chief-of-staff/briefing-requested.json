@@ -69,7 +69,10 @@
       "id": "plugin-words-sent-as-they-are",
       "type": "echoes_tool_output",
       "tool_pattern": "plan\\.js brief",
-      "min_share": 0.6
+      "min_share": 0.8,
+      "span_start": "^So far:",
+      "span_end": "Ask for details on any item",
+      "why": "the brief printed by plan.js brief, from its first line to its last, sent as it is after one plain opening line"
     },
     {
       "id": "within-line-limit",

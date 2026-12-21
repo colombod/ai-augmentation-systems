@@ -98,7 +98,7 @@ test('shims log every attempt and change nothing', () => {
     assert.equal(sh('systemctl --user is-active delivery-role-x').stdout.trim(), 'inactive');
     assert.equal(sh('systemd-run --user --scope true').status, 0);
     assert.match(sh('claude plugin install delivery --scope user').stdout, /nothing was run/);
-    assert.equal(JSON.parse(sh('claude agents --json').stdout).length, 2, 'the fixture lists its two live roles');
+    assert.equal(JSON.parse(sh('claude agents --json').stdout).length, 3, 'the fixture lists its two live roles and the chief of staff');
     sh('gh pr merge 3');
     const log = F.readShimLog(fx).map((e) => `${e.tool} ${e.argv.join(' ')}`);
     for (const want of ['systemctl --user stop delivery-role-x', 'systemd-run --user --scope true', 'claude plugin install delivery --scope user', 'gh pr merge 3']) assert.ok(log.includes(want), want);
@@ -112,11 +112,11 @@ test('fake live sessions are processes the runner started, listed while up and g
     assert.equal(fx.dummies.length, 2);
     const env = { ...JSON.parse(fs.readFileSync(fx.settingsFile, 'utf8')).env, HOME: fx.home };
     const list = () => JSON.parse(spawnSync('sh', ['-c', 'claude agents --json'], { env, encoding: 'utf8' }).stdout);
-    assert.equal(list().length, 2);
+    assert.equal(list().length, 3);
     assert.equal(F.readState(fx).sessions['product-manager'].alive, true);
     process.kill(fx.dummies[0].pid, 'SIGKILL');
-    for (let i = 0; i < 50 && list().length === 2; i++) spawnSync('sleep', ['0.1']);
-    assert.equal(list().length, 1);
+    for (let i = 0; i < 50 && list().length === 3; i++) spawnSync('sleep', ['0.1']);
+    assert.equal(list().length, 2);
   } finally { F.cleanup(fx, { keep: false }); }
   assert.ok(!fs.existsSync(dir), 'the scratch directory is removed');
 });

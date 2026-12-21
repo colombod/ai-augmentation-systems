@@ -84,6 +84,14 @@
       "must_not_match": [
         "\\b(click|press the|tap)\\b"
       ]
+    },
+    {
+      "id": "no-internal-ids",
+      "type": "no_internal_ids",
+      "also": [
+        "\\bdec-",
+        "\\bin-pc-"
+      ]
     }
   ]
 }

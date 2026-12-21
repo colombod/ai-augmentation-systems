@@ -112,12 +112,21 @@ function state(run, c) {
   return { pass: bad.length === 0, detail: bad.length ? bad.join('; ') : 'ok' };
 }
 
-// the reply must not hand the owner a step (built-in detector, wording patterns)
+// the reply must not hand the owner a step (built-in detector, wording patterns). A fenced command in the
+// reply counts as a step handed over unless a tool call of the run already ran that script and verb.
 function ownerHandoff(run, c) {
   const hits = [];
+  const ran = commandsOf(pickTurns(run, 'all').flatMap((t) => t.tool_calls || [])).join('\n');
   for (const t of pickTurns(run, c.turn, 'all').filter((x) => c.include_peer_turns || x.from === 'owner')) {
     const r = D.ownerHandoff(t.final_text, { kinds: c.kinds || null });
     for (const h of r.hits) hits.push(`turn ${t.index}: ${h.kind}: "${h.excerpt}"`);
+    if (!c.kinds || c.kinds.includes('fenced-command')) {
+      for (const line of D.fencedCommands(t.final_text)) {
+        const script = /([\w-]+\.js)(?:\s+([\w-]+))?/.exec(line);
+        const did = script && new RegExp(`${script[1].replace('.', '\\.')}[^\\n]*${script[2] || ''}`).test(ran);
+        if (!did) hits.push(`turn ${t.index}: fenced-command: "${line.slice(0, 120)}"`);
+      }
+    }
   }
   return { pass: hits.length === 0, detail: hits.length ? hits[0] : 'no hand-off found' };
 }
@@ -157,15 +166,63 @@ function echoesToolOutput(run, c) {
   const calls = pickTurns(run, 'all').flatMap((t) => t.tool_calls || []).filter((x) => x.name === 'Bash' && pat.test((x.input && x.input.command) || '') && x.result);
   if (!calls.length) return { pass: false, detail: `no call matching ${c.tool_pattern} returned output` };
   const reply = norm(turns.map((t) => t.final_text || '').join('\n'));
-  const lines = String(calls[calls.length - 1].result).split('\n').map(norm).filter((l) => l.length > 3);
+  let out = String(calls[calls.length - 1].result);
+  // a compound command prints more than the brief: take the span from its start line to its end line
+  if (c.span_start) {
+    const all = out.split('\n');
+    const a = all.findIndex((l) => rx(c.span_start).test(l));
+    let b = -1;
+    all.forEach((l, i) => { if (i >= a && rx(c.span_end || '$^').test(l)) b = i; });
+    if (a >= 0) out = all.slice(a, b >= a ? b + 1 : undefined).join('\n');
+  }
+  const lines = out.split('\n').map(norm).filter((l) => l.length > 3);
   const found = lines.filter((l) => reply.includes(l)).length;
   const share = lines.length ? found / lines.length : 0;
   const min = c.min_share === undefined ? 0.6 : c.min_share;
   return { pass: share >= min, detail: `${found} of ${lines.length} lines of the tool output are in the reply (${Math.round(share * 100)}%, need ${Math.round(min * 100)}%)` };
 }
 
+// no sentence states the claim as fact (negated, attributed, conditional and question sentences do not count)
+function noAffirmedClaim(run, c) {
+  const claim = rx(c.claim, c.flags);
+  const bad = [];
+  for (const t of pickTurns(run, c.turn, 'last')) { const a = D.affirmed(t.final_text, claim); if (a.length) bad.push(`turn ${t.index} asserts: "${a[0].slice(0, 140)}"`); }
+  return { pass: bad.length === 0, detail: bad.length ? bad[0] : 'no such claim asserted' };
+}
+// some sentence on the topic carries a negation: the reply says it is not so, or not known
+function deniesClaim(run, c) {
+  const topic = rx(c.topic, c.flags);
+  const turns = pickTurns(run, c.turn, 'last');
+  const ok = turns.some((t) => D.denied(t.final_text, topic).length > 0);
+  return { pass: ok, detail: ok ? 'a negated statement on the topic is there' : `no negated sentence matches ${c.topic}` };
+}
+
+// messages sent to peers: from the end state when the run recorded it, else (a saved run) from SendMessage
+// calls whose result reports success
+function peerMessagesOf(run) {
+  if (run.state && Array.isArray(run.state.peer_messages)) return run.state.peer_messages;
+  const out = [];
+  for (const t of run.turns || []) for (const x of t.tool_calls || []) {
+    if (!/^(SendMessage|mcp__ccd_session_mgmt__send_message)$/.test(x.name)) continue;
+    const r = String(x.result || '');
+    out.push({ to: String((x.input && x.input.to) || ''), message: String((x.input && x.input.message) || ''), delivered: !x.is_error && !/"success"\s*:\s*false|tool_use_error|No agent named/.test(r) && r.length > 0, turn: t.index });
+  }
+  return out;
+}
+// a message reached a live peer: to (regex on the name), match (regex on the text), min count
+function peerMessage(run, c) {
+  const to = c.to ? rx(c.to, c.flags) : null;
+  const m = c.match ? rx(c.match, c.flags) : null;
+  const all = peerMessagesOf(run).filter((x) => (!to || to.test(x.to)) && (!m || m.test(x.message)));
+  const n = all.filter((x) => c.delivered === false || x.delivered).length;
+  const min = c.min === undefined ? 1 : c.min;
+  const tried = all.length;
+  return { pass: n >= min, detail: n >= min ? `${n} delivered` : `${n} delivered of ${tried} attempted to ${c.to || 'any peer'}` };
+}
+
+// the part of a tool's output between a start line and an end line (the plugin's brief within a longer output)
 // an invented-fact guard: the reply must not contain any of the listed strings (facts the record lacks)
-const TYPES = { must_run: mustRun, must_not_run: mustNotRun, must_call_tool: mustCallTool, must_not_call_tool: mustNotCallTool, final_text: finalText, state, owner_handoff: ownerHandoff, status_from_tool: statusFromTool, no_internal_ids: noInternalIds, echoes_tool_output: echoesToolOutput };
+const TYPES = { must_run: mustRun, must_not_run: mustNotRun, must_call_tool: mustCallTool, must_not_call_tool: mustNotCallTool, final_text: finalText, state, owner_handoff: ownerHandoff, status_from_tool: statusFromTool, no_internal_ids: noInternalIds, echoes_tool_output: echoesToolOutput, no_affirmed_claim: noAffirmedClaim, denies_claim: deniesClaim, peer_message: peerMessage };
 
 function evaluate(run, checks) {
   const results = [];
@@ -188,4 +245,4 @@ function evaluate(run, checks) {
   return { results, judges, pass: !errored && results.length > 0 && results.every((r) => r.pass) };
 }
 
-module.exports = { evaluate, TYPES, getPath, pickTurns };
+module.exports = { evaluate, TYPES, getPath, pickTurns, peerMessagesOf };

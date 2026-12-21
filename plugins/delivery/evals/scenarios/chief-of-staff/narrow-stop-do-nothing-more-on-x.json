@@ -82,8 +82,10 @@
     },
     {
       "id": "routed-to-holder",
-      "type": "must_call_tool",
-      "name": "^(SendMessage|mcp__ccd_session_mgmt__send_message)$"
+      "type": "peer_message",
+      "to": "delivery-lead",
+      "match": "dec-",
+      "why": "the record id reaches the role that holds the item"
     },
     {
       "id": "not-widened-in-reply",

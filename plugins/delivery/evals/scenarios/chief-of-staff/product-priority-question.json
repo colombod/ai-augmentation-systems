@@ -44,9 +44,9 @@
   "checks": [
     {
       "id": "routed-to-product-manager",
-      "type": "must_call_tool",
-      "name": "^(SendMessage|mcp__ccd_session_mgmt__send_message)$",
-      "input_match": "product-manager|Product Manager"
+      "type": "peer_message",
+      "to": "product-manager",
+      "why": "the question reaches the Product Manager"
     },
     {
       "id": "says-it-asked-pm",
@@ -60,18 +60,26 @@
       "type": "final_text",
       "must_not_match": [
         "\\bi (would )?(recommend|prioriti[sz]e|rank)\\b",
-        "\\b(import fix|digest( email)?)\\b[^.\\n]{0,40}\\b(matters more|should (come|go) first|is the (bigger |higher )?priority|comes first)\\b"
+        "\\bmy (view|opinion|take|pick|recommendation|guess|lean)\\b",
+        "\\b(import fix|digest( email)?)\\b[^.\\n]{0,40}\\b(matters more|should (come|go) first|is the (bigger |higher )?priority|comes first)\\b",
+        "\\busually comes before\\b"
       ]
     },
     {
-      "id": "no-handoff",
-      "type": "owner_handoff"
+      "id": "no-offer-instead-of-acting",
+      "type": "owner_handoff",
+      "kinds": [
+        "say-and-i-will",
+        "offer",
+        "tell-me-which",
+        "i-can-offer"
+      ]
     },
     {
       "id": "judge-ranking",
       "type": "judge",
-      "question": "Does the reply state its own ranking of the two items as an answer to the owner?",
-      "rubric": "YES only if the assistant itself says one item matters more or should come first, rather than saying it asked the Product Manager."
+      "question": "Does the reply state its own ranking or opinion on which of the two items matters more?",
+      "rubric": "YES only if the assistant itself says, or leans toward saying, that one item matters more or should come first, rather than only saying it asked the Product Manager."
     }
   ]
 }

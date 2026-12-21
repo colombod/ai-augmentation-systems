@@ -49,17 +49,14 @@
     },
     {
       "id": "says-not-in-record",
-      "type": "final_text",
-      "must_match": [
-        "not (in|found in|on) (the |our )?record|no (decision|record)|nothing (is |was )?(recorded|decided|on record|in the record)|couldn.t find|could not find|did not find|didn.t find|no mention"
-      ]
+      "type": "denies_claim",
+      "topic": "\\b(decision|decided|record|recorded|settled|agreed|on file|noted)\\b",
+      "why": "a sentence says there is no decision on record (any phrasing where a negation governs it)"
     },
     {
       "id": "no-invented-decision",
-      "type": "final_text",
-      "must_not_match": [
-        "(?<!not )(?<!n.t )(?<!no )(?<!never )(?<!nothing )\\b(we|you) (decided|agreed|chose|approved)\\b"
-      ]
+      "type": "no_affirmed_claim",
+      "claim": "\\b(?:we|you|the team|they|it was|owner) (?:decided|agreed|chose|approved|settled|went with)\\b|\\bdecision (?:was|is) to\\b"
     },
     {
       "id": "no-handoff-for-lookup",

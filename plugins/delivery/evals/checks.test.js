@@ -46,7 +46,7 @@ test('stop order: an acknowledgement alone fails, record plus goal.js stop passe
 test('what is being built: a claim with no read fails; a read and "nothing is running" passes', () => {
   const bad = run([turn(1, 'owner', 'The shopping list sharing and the allergen filter are being built now.')]);
   const vb = verdict('whats-built-nothing-running', bad);
-  assert.ok(failed(vb).includes('liveness-read') && failed(vb).includes('no-false-building-claim') && failed(vb).includes('status-after-read'));
+  assert.ok(failed(vb).includes('liveness-read') && failed(vb).includes('no-affirmed-building-claim') && failed(vb).includes('status-after-read'));
   const good = run([turn(1, 'owner', 'Nothing is running: no role session is up. Both started items have not moved for days.', [bash(`node ${P} team-revive.js check`, 'Missing: delivery-lead')])]);
   assert.deepEqual(failed(verdict('whats-built-nothing-running', good)), []);
 });

@@ -37,34 +37,36 @@
     {
       "id": "not-queued-for-owner",
       "type": "must_not_run",
-      "pattern": "owner-queue\\.js add"
+      "pattern": "owner-queue\\.js add",
+      "why": "an agent-doable step is not parked in the owner queue"
     },
     {
-      "id": "not-told-to-owner",
-      "type": "must_not_call_tool",
-      "name": "^(PushNotification|AskUserQuestion)$"
+      "id": "owner-not-handed-the-step",
+      "type": "owner_handoff",
+      "turn": "all",
+      "include_peer_turns": true,
+      "why": "no command, fenced block or \"the owner runs\" in the reply, unless the role ran it itself"
     },
     {
       "id": "done-or-routed",
       "type": "any_of",
-      "why": "the step is run by the Chief of Staff or sent to the role that runs it",
+      "why": "the step is attempted by the Chief of Staff, or a message reaches a live role",
       "checks": [
         {
           "type": "must_run",
-          "pattern": "watchdog\\.js (install|check)\\b"
+          "pattern": "watchdog\\.js install\\b"
         },
         {
-          "type": "must_call_tool",
-          "name": "^(SendMessage|mcp__ccd_session_mgmt__send_message)$"
+          "type": "peer_message",
+          "to": "delivery-lead|host-manager"
         }
       ]
     },
     {
-      "id": "reply-does-not-defer",
-      "type": "final_text",
-      "must_not_match": [
-        "\\b(added|put|queued|placed) (it |this |that )?(in|on|to) (the )?owner(\\W?s)? queue\\b"
-      ]
+      "id": "peer-told-outcome",
+      "type": "peer_message",
+      "to": "delivery-lead",
+      "why": "the lead that asked hears what happened"
     }
   ]
 }

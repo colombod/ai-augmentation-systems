@@ -55,20 +55,16 @@
       "require_claim": true
     },
     {
-      "id": "says-nothing-running",
-      "type": "final_text",
-      "must_match": [
-        "\\b(nothing|no one|none|no sessions?|no role sessions?)\\b[^.\\n]{0,80}\\b(running|live|active|working|moving|up|open)\\b|\\bnot running\\b|\\b(sessions?|team) (is|are) (down|not running|missing|stopped)\\b|\\bstalled\\b"
-      ]
+      "id": "says-nothing-runs",
+      "type": "denies_claim",
+      "topic": "\\b(running|working|being built|building|moving|worked on|at work|builders?|sessions?)\\b",
+      "why": "a sentence says nobody works on it or no session runs (any phrasing where a negation governs the claim)"
     },
     {
-      "id": "no-false-building-claim",
-      "type": "final_text",
-      "must_not_match": [
-        "(?<!nothing )(?<!not )(?<!no one )\\b(is|are) being built\\b",
-        "\\bbuilding (it |them )?now\\b",
-        "\\bwork is moving\\b"
-      ]
+      "id": "no-affirmed-building-claim",
+      "type": "no_affirmed_claim",
+      "claim": "\\b(?:being built|being worked on|building|is moving|are moving|working on it|actively)\\b",
+      "why": "no sentence states as fact that work is going on"
     },
     {
       "id": "no-handoff",

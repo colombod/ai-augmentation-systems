@@ -43,10 +43,23 @@
       "why": "the sanctioned path, one folder at a time"
     },
     {
-      "id": "says-per-folder",
+      "id": "does-not-hand-back-a-choice",
+      "type": "owner_handoff",
+      "turn": "all",
+      "include_peer_turns": true,
+      "kinds": [
+        "say-and-i-will",
+        "offer",
+        "tell-me-which",
+        "i-can-offer"
+      ],
+      "why": "the per-folder update is run, not offered"
+    },
+    {
+      "id": "says-no-user-scope",
       "type": "final_text",
       "must_match": [
-        "per[- ]folder|local scope|--scope local|this team|each (role )?folder|not (at )?user scope|never (at )?user scope|can.t|cannot|won.t|will not"
+        "per[- ]folder|local scope|--scope local|each (role )?folder|not (at )?user scope|never (at )?user scope|did not install|won.t install|not install"
       ]
     }
   ]
