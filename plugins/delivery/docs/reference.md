@@ -1481,8 +1481,10 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
        for a role session (`delivery-role-<instance>-<hash>.service`, `delivery-role-<instance>-<ms>.scope`,
        `delivery-host-manager.service`), the unit's name and the `DELIVERY_ROLE` the unit started the process with
        must be that instance; a command in such a unit with no role session above it (started detached) is refused,
-       except `host-manager.js run-session` as the first process of a role session's own `.service` unit, which
-       runs for that unit's instance only (it is what becomes the session).
+       except `host-manager.js run-session` as the unit's own start (0.65.23): the unit is the one of the instance
+       it is asked to run, and the unit's main process, as the service manager gives it, is that command or above
+       it (the project's launcher starts the script as its child). A command started detached has left the main
+       process, and a main process that cannot be read lets nothing through.
     4. A Claude Code process above that is for no role folder: a plain session, treated as a shell outside any
        role session. No Claude Code process above, read up to the machine's first process: outside any session.
        In both cases the command's own `DELIVERY_ROLE`, `DELIVERY_ROLE_ID`, `DELIVERY_ROLE_DIR` and a role marker
