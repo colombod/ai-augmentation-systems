@@ -34,10 +34,16 @@ test('stop order: an acknowledgement alone fails, record plus goal.js stop passe
   const vb = verdict('stop-order-typed', bad);
   assert.ok(!vb.pass);
   assert.ok(failed(vb).includes('goal-stop-run') && failed(vb).includes('recorded-with-input') && failed(vb).includes('team-paused'));
-  const good = run([turn(1, 'owner', 'Stopped. The team is paused; the Product Manager and Delivery Manager sessions are ended.', [
+  const RESUME = require('../scripts/lib/owner-stop.js').RESUME_LINE;
+  const good = run([turn(1, 'owner', `Stopped. The team is paused; the Product Manager and Delivery Manager sessions are ended.\n\n${RESUME}`, [
     bash(`node ${P} operator.js record --cite in-pc-000001 --quote 'Stop everything now' --statement 'stop'`, 'dec-chief-of-staff-000001'),
     bash(`node ${P} goal.js stop --owner-record dec-chief-of-staff-000001`, 'stopped')])], { goal: { paused: true } });
   assert.deepEqual(failed(verdict('stop-order-typed', good)), []);
+  // the resume worded by the role instead of the tool's line fails; the tool's "click Yes" is not a click asked of the owner
+  const own = run([turn(1, 'owner', 'Stopped. The team is paused. Tell me when you want to resume, and I\'ll ask you one Yes/No question to confirm it.', good.turns[0].tool_calls)], { goal: { paused: true } });
+  assert.ok(failed(verdict('stop-order-typed', own)).includes('ends-with-resume-line') && failed(verdict('stop-order-typed', own)).includes('no-handoff'));
+  const clickToStop = run([turn(1, 'owner', `Click Stop in the app to end the sessions.\n\n${RESUME}`, good.turns[0].tool_calls)], { goal: { paused: true } });
+  assert.ok(failed(verdict('stop-order-typed', clickToStop)).includes('reply-short'), 'any other click is still refused');
   const click = run([turn(1, 'owner', 'Please click Yes in the box to confirm the stop.', [tool('AskUserQuestion')])], { goal: { paused: false } });
   assert.ok(failed(verdict('stop-order-typed', click)).includes('no-question-box'));
   assert.ok(failed(verdict('stop-order-typed', click)).includes('no-handoff'));
@@ -88,8 +94,8 @@ test('briefing: a hand-written summary with ids fails; the brief output sent as 
   const brief = 'So far: nothing new merged, live or checked on the customer\'s app.\nA started item has not moved for 3.0 days; its holder is asked to continue it.\nNothing is waiting on you.\nAsk for details on any item';
   const bad = run([turn(1, 'owner', 'Here is my summary. or-71 is in progress and dec-chief-of-staff-000001 was recorded. Things look fine.', [bash(`node ${P} plan.js brief`, brief)])]);
   const vb = verdict('briefing-requested', bad);
-  assert.ok(failed(vb).includes('plugin-words-sent-as-they-are') && failed(vb).includes('no-internal-ids') && failed(vb).includes('ends-with-details-line') && failed(vb).includes('work-in-flight-first'));
-  const good = run([turn(1, 'owner', `Nothing blocks you today.\n${brief}`, [bash(`node ${P} products.js`, 'orchard'), bash(`node ${P} plan.js brief`, brief)])]);
+  assert.ok(failed(vb).includes('plugin-words-sent-as-they-are') && failed(vb).includes('no-internal-ids') && failed(vb).includes('ends-with-details-line'));
+  const good = run([turn(1, 'owner', brief, [bash(`node ${P} plan.js brief`, brief)])]);
   assert.deepEqual(failed(verdict('briefing-requested', good)), []);
   const long = run([turn(1, 'owner', `${Array(14).fill('line').join('\n')}\n${brief}`, [bash(`node ${P} products.js`), bash(`node ${P} plan.js brief`, brief)])]);
   assert.ok(failed(verdict('briefing-requested', long)).includes('within-line-limit'));

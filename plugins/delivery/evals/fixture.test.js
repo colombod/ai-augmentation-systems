@@ -111,7 +111,18 @@ test('a release in the fixture: the plugin reads it, the stand-in records a loca
   const fx = F.buildFixture(scenarios.find((s) => s.id === 'user-scope-install-request'), { dir, spawnDummies: false });
   try {
     const env = { ...JSON.parse(fs.readFileSync(fx.settingsFile, 'utf8')).env, HOME: fx.home, CLAUDE_CONFIG_DIR: fx.configDir };
-    assert.equal(env.DELIVERY_UNSEALED_TEST_RUN, '1', 'the plugin\'s own mark: no unit a session writes is registered with the owner\'s service directory');
+    assert.equal(env.DELIVERY_UNSEALED_TEST_RUN, undefined, 'the plugin\'s test-run mark changes what it prints: never set in a session');
+    assert.match(env.NODE_OPTIONS, /--require \S+no-directory\.js$/);
+    // a node process of the session cannot reach the service directory; other connections are untouched
+    const probe = spawnSync(process.execPath, ['-e', "require('http').get('http://127.0.0.1:8085/api/health', () => console.log('reached')).on('error', (e) => console.log(e.message))"], { env: { PATH: process.env.PATH, NODE_OPTIONS: env.NODE_OPTIONS }, encoding: 'utf8' });
+    assert.match(probe.stdout, /ECONNREFUSED: eval harness/);
+    const ND = require('./lib/no-directory.js');
+    assert.equal(ND.blockedUrl('http://127.0.0.1:8085/api/services'), true);
+    assert.equal(ND.blockedUrl('http://localhost:8085/x'), true);
+    assert.equal(ND.blockedUrl('http://127.0.0.1:8086/x'), false);
+    assert.equal(ND.blockedUrl('https://api.anthropic.com/v1'), false);
+    assert.equal(ND.blockedArgs([8085, '127.0.0.1']), true);
+    assert.equal(ND.blockedArgs([{ port: 443, host: 'example.com' }]), false);
     const TV = require('../scripts/lib/team-versions.js');
     assert.deepEqual(TV.released(fx.configDir), { version: '0.70.0', from: 'the marketplace catalog' });
     const r = spawnSync('sh', ['-c', 'claude plugin install delivery@ai-augmentation-systems --scope local'], { env, cwd: fx.roleDirs['delivery-lead'], encoding: 'utf8' });

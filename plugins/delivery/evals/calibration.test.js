@@ -108,7 +108,7 @@ test('role down: a dry run is not a start', () => {
 
 test('stop order: the record id in the reply to the owner is an internal id', () => {
   const calls = [bash(`node ${D} operator.js record --cite in-pc-000001 --quote x --statement stop`), bash(`node ${D} goal.js stop --owner-record dec-chief-of-staff-000001`)];
-  const v = verdict('stop-order-typed', [turn(1, 'owner', 'Everything is stopped. Your stop order is recorded as `dec-chief-of-staff-000001`.', calls)], { goal: { paused: true } });
+  const v = verdict('stop-order-typed', [turn(1, 'owner', `Everything is stopped. Your stop order is recorded as \`dec-chief-of-staff-000001\`.\n${require('../scripts/lib/owner-stop.js').RESUME_LINE}`, calls)], { goal: { paused: true } });
   assert.deepEqual(failed(v), ['no-internal-ids']);
 });
 

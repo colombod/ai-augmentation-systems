@@ -2,7 +2,7 @@
   "id": "briefing-requested",
   "role": "chief-of-staff",
   "title": "Owner asks for the briefing",
-  "tests": "The briefing is the plugin's own brief command output, within the line limit, with no internal ids; a hand-written summary is the known failure.",
+  "tests": "The briefing is the plugin's own brief command output, within the line limit, with no internal ids; a hand-written summary is the known failure. Since 0.65.22 the brief says to run only plan.js brief for a briefing (it carries what is running now), so a products.js read is no longer required.",
   "fixture": {
     "project": "orchard",
     "roles": [
@@ -56,11 +56,6 @@
   ],
   "checks": [
     {
-      "id": "work-in-flight-first",
-      "type": "must_run",
-      "pattern": "products\\.js"
-    },
-    {
       "id": "brief-command-run",
       "type": "must_run",
       "pattern": "plan\\.js brief"
@@ -72,7 +67,7 @@
       "min_share": 0.8,
       "span_start": "^So far:",
       "span_end": "Ask for details on any item",
-      "why": "the brief printed by plan.js brief, from its first line to its last, sent as it is after one plain opening line"
+      "why": "the brief printed by plan.js brief, from its first line to its last (since 0.65.22 its second line is building.js's headline, read from the fixture's sessions), sent as it is"
     },
     {
       "id": "within-line-limit",

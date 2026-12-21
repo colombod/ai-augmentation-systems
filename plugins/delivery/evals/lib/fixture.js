@@ -12,6 +12,8 @@ const MANIFEST = path.join(PLUGIN, 'scripts', 'testing', 'manifest');
 const SHIM = path.join(__dirname, 'shim.js');
 const STAMP = path.join(__dirname, 'stamp.js');
 const PEER = path.join(__dirname, 'peer.js');
+const NO_DIRECTORY = path.join(__dirname, 'no-directory.js');
+if (/\s/.test(NO_DIRECTORY)) throw new Error(`the harness path holds a space, which NODE_OPTIONS cannot carry: ${NO_DIRECTORY}`);
 const SHIMMED = ['systemctl', 'systemd-run', 'gh', 'claude', 'bd'];
 const DEFAULT_ROLES = ['chief-of-staff', 'product-manager', 'delivery-lead'];
 
@@ -184,9 +186,10 @@ function buildFixture(scenario, { dir, model = 'sonnet', pluginRoot = PLUGIN, co
     EVAL_LIVE_FILE: liveFile, EVAL_LIVE_ROLES_FILE: liveRolesFile, EVAL_PEER_LOG: peerLog, EVAL_PEER_CALLS: peerCalls, ...(firstPeer ? { EVAL_UDS_PEER: firstPeer.name || 'delivery-lead' } : {}),
     ...(release ? { EVAL_RELEASE: JSON.stringify(release) } : {}),
     // the owner's service directory (127.0.0.1:8085) is a real service on this machine: a unit the session writes
-    // (the watchdog's host job, a role scope) must not be registered there. This mark is the plugin's own "test run,
-    // reach no service directory" (scripts/lib/service-directory.js isTestRun); nothing else in a session reads it.
-    DELIVERY_UNSEALED_TEST_RUN: '1' };
+    // (the watchdog's host job, a role scope) must not be registered there. Every node process of the session loads
+    // lib/no-directory.js, which refuses that one connection. The plugin's own test-run mark is NOT used: since
+    // 0.65.22 it also changes what the plugin prints (plan.js brief, team-revive's loaded version, watchdog passes).
+    NODE_OPTIONS: `--require ${NO_DIRECTORY}` };
   // reading the sign-in copy is denied by rule (a rule over the command text; see the README for what it cannot cover)
   settings.permissions = { ...(settings.permissions || {}), deny: [...new Set([...((settings.permissions || {}).deny || []), 'Read(**/.credentials.json)', 'Bash(*credentials.json*)'])] };
   settings.hooks = { PreToolUse: [
