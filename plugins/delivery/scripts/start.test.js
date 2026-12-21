@@ -1490,7 +1490,9 @@ test('onboard: a plugin install that fails stops the run and says so; the plain 
   const own = manifestOf(project).team.roles.find((x) => x.id === 'chief-of-staff');
   assert.ok(!own.retired && own.served_by === undefined, JSON.stringify(own));
   // plain setup installs the plugin for each prepared role folder, at local scope, as onboarding on a record does
+  // no owner record in a plain run (its line is the onboarding path's); the plugin lines are exactly these four
   assert.doesNotMatch(r.out, /owner's record/);
+  assert.deepEqual(r.out.split('\n').filter((l) => /plugin: /.test(l)).map((l) => l.trim()), Array(4).fill('plugin: delivery@ai-augmentation-systems installed for this folder only (local scope)'));
   assert.equal((r.out.match(/plugin: delivery@ai-augmentation-systems installed for this folder only \(local scope\)/g) || []).length, 4, r.out);
 });
 
@@ -1521,7 +1523,9 @@ test('--launch --keep-alive installs and starts nothing while the owner has stop
   assert.equal(r.status, 1, r.out);
   assert.match(r.out, /launch: not started and no unit installed: the owner has paused the work/);
   // (the plugin installed for each role folder is no unit, and the pause does not hold setup)
-  assert.doesNotMatch(r.out, /would start in|role unit|would install (?!delivery@)/);
+  assert.doesNotMatch(r.out, /would start in|role unit/);
+  // what is printed is the plugin install for each of the two role folders, and nothing else is to be installed
+  assert.deepEqual(r.out.match(/would install \S+/g), Array(2).fill('would install delivery@ai-augmentation-systems'));
   assert.ok(!fs.existsSync(path.join(rec.dir, 'systemctl.log')));
 });
 
@@ -1536,7 +1540,8 @@ test('plain setup installs the plugin for each prepared role folder at local sco
   const rows = fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   assert.equal(rows.length, 4);
   for (const x of rows) assert.deepEqual(x.argv, ['plugin', 'install', 'delivery@ai-augmentation-systems', '--scope', 'local']);
-  assert.deepEqual(rows.map((x) => path.basename(fs.realpathSync(x.cwd))).sort(), ['builder-1', 'chief-of-staff', 'delivery-lead', 'product-manager'].map((n) => (fs.existsSync(path.join(base, 'acme-team', n)) ? n : 'builder')).sort());
+  // the install ran in exactly these four role folders (no project root, no other folder)
+  assert.deepEqual(rows.map((x) => path.relative(base, fs.realpathSync(x.cwd))).sort(), ['acme-team/builder', 'acme-team/chief-of-staff', 'acme-team/delivery-lead', 'acme-team/product-manager']);
   const again = start(['--project', project, '--host', 'laptop'], { config, env });
   assert.equal(again.status, 0, again.out);
   assert.equal(fs.readFileSync(log, 'utf8').trim().split('\n').length, 4, 'folders that hold an install are left as they are');
@@ -1551,7 +1556,9 @@ test('--launch starts no role from a folder on another plugin version than the t
   const { writeInstalls } = require('./testing/installs.js');
   writeInstalls(config, [path.join(base, 'acme-team', 'chief-of-staff')], '100.0.0');
   const r = start(['--project', project, '--host', 'laptop', '--launch'], { config, env: { DELIVERY_CLAUDE_BIN: rec.bin } });
-  assert.match(r.out, /chief-of-staff: (already|not started)/);
+  // the Chief of Staff's folder holds the newest install, so it is the one that starts; the others are held
+  assert.match(r.out, /chief-of-staff: started \(pid \d+\)/);
+  assert.doesNotMatch(r.out, /chief-of-staff: not started/);
   assert.match(r.out, /product-manager: not started: .*has the delivery plugin 99\.0\.0 while the team's newest install is 100\.0\.0.*upgrade-teams\.js/);
   assert.ok(!fs.existsSync(path.join(rec.dir, 'product-manager.json')));
 });
