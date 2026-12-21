@@ -517,3 +517,19 @@ test('run-session: an off entry that does not verify does not release an include
   assert.equal(Goal.activePause(t.root, { warn: false }).paused, true);
   assert.ok(HM.heldByStop(t.root, 'chief-of-staff'));
 });
+
+// Found by stopping real sessions: a default the tests always replaced with a fake named a function its
+// module does not export, so the command crashed on a real host. Every `X.name` the stop code reads from a
+// module it requires must exist there.
+test('owner-stop: every function it takes from another module by default exists in that module', () => {
+  const src = fs.readFileSync(path.join(__dirname, 'lib', 'owner-stop.js'), 'utf8');
+  const missing = [];
+  const aliases = [...src.matchAll(/const (\w+) = require\('(\.[^']+)'\);/g)];
+  assert.ok(aliases.length >= 4, 'the module aliases were found');
+  for (const [, alias, rel] of aliases) {
+    const mod = require(path.join(__dirname, 'lib', rel));
+    for (const m of src.matchAll(new RegExp(`\\b${alias}\\.(\\w+)`, 'g'))) if (mod[m[1]] === undefined) missing.push(`${alias}.${m[1]} (${rel})`);
+  }
+  for (const m of src.matchAll(/require\('(\.[^']+)'\)\.(\w+)/g)) if (require(path.join(__dirname, 'lib', m[1]))[m[2]] === undefined) missing.push(`${m[1]}.${m[2]}`);
+  assert.deepEqual([...new Set(missing)], []);
+});

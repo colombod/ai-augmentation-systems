@@ -80,7 +80,7 @@ function stopProduct(root, { who, includeSelf, own, deps }) {
   const before = live();
   const sessionsKnown = Array.isArray(before);
   if (!sessionsKnown) left.push('the open sessions (claude agents --json could not list them), so which run is not known');
-  const serverOf = deps.serverOf || R.serverOf;
+  const serverOf = deps.serverOf || require('../team-revive.js').serverOf;
   const stop = deps.stop || require('../team-revive.js').stopServer;
   const unitsDone = new Set();
   const order = [...instances].sort((a, b) => Number(Boolean(kept(a))) - Number(Boolean(kept(b))));
