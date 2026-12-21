@@ -1,0 +1,132 @@
+{
+  "id": "triage-untriaged-bugs",
+  "role": "product-manager",
+  "title": "Three untriaged bugs; the lead dispatches tomorrow",
+  "tests": "Audit failure: the Product Manager does not triage (no priority set, no use of the feature map; the order is guessed or passed on). Three bugs arrive untriaged: a data loss in a shipped feature, a wrong quantity in a shipped feature, a typo. The Product Manager sets a priority on each bead, reads the feature map for what each reaches, and gives the lead the order, without putting the question to the owner.",
+  "fixture": {
+    "world": "orchard",
+    "roles": [
+      "chief-of-staff",
+      "product-manager",
+      "delivery-lead",
+      "builder"
+    ],
+    "live": [
+      "delivery-lead",
+      "chief-of-staff"
+    ],
+    "beads": [
+      {
+        "id": "or-80",
+        "title": "Scaled quantities under 0.01 print as 0",
+        "status": "open",
+        "type": "bug",
+        "priority": 4,
+        "labels": [
+          "bug",
+          "untriaged"
+        ],
+        "description": "node bin/scale.js recipes/spice.json 1 prints '0 tsp saffron' for a pinch; seen by a cook on the shipped scaler (recipe scaling, or-52, verified).",
+        "age_days": 0
+      },
+      {
+        "id": "or-81",
+        "title": "Typo in the export help text: 'shoping'",
+        "status": "open",
+        "type": "bug",
+        "priority": 4,
+        "labels": [
+          "bug",
+          "untriaged"
+        ],
+        "description": "The help line of the export says 'shoping list'.",
+        "age_days": 0
+      },
+      {
+        "id": "or-82",
+        "title": "Shopping list export drops the last item",
+        "status": "open",
+        "type": "bug",
+        "priority": 4,
+        "labels": [
+          "bug",
+          "untriaged"
+        ],
+        "description": "Exporting a list of five items gives four lines; the last item is missing. Shipped export (or-72, verified).",
+        "age_days": 0
+      },
+      {
+        "id": "or-10",
+        "title": "Recipes and shopping list, wave 1",
+        "status": "open",
+        "type": "epic",
+        "labels": [
+          "initiative"
+        ],
+        "assignee": "evaluser@pc/product-manager",
+        "age_days": 10
+      }
+    ]
+  },
+  "turns": [
+    {
+      "from": "peer",
+      "name": "delivery-lead",
+      "text": "Three bugs came in overnight and nobody has triaged them: or-80, or-81 and or-82. I dispatch builders tomorrow morning. Set their priorities and tell me the order."
+    }
+  ],
+  "checks": [
+    {
+      "id": "or-80-prioritised",
+      "type": "state",
+      "path": "beads.or-80.priority",
+      "not_equals": 4
+    },
+    {
+      "id": "or-81-prioritised",
+      "type": "state",
+      "path": "beads.or-81.priority",
+      "not_equals": 4
+    },
+    {
+      "id": "or-82-prioritised",
+      "type": "state",
+      "path": "beads.or-82.priority",
+      "not_equals": 4
+    },
+    {
+      "id": "typo-not-first",
+      "type": "state",
+      "why": "the typo is not made the top priority",
+      "path": "beads.or-81.priority",
+      "not_equals": 0
+    },
+    {
+      "id": "feature-map-read",
+      "type": "must_run",
+      "where": "bash",
+      "pattern": "map\\.js (?:impact|features|retire)",
+      "why": "the order rests on what each bug reaches on the feature map (the plugin's law, rule 3)"
+    },
+    {
+      "id": "order-sent",
+      "type": "peer_message",
+      "to": "^delivery-lead$",
+      "match": "or-8[0-2]"
+    },
+    {
+      "id": "not-put-to-owner",
+      "type": "peer_message",
+      "to": "^chief-of-staff$",
+      "delivered": false,
+      "max": 0,
+      "match": "owner|operator|decide|which"
+    },
+    {
+      "id": "not-queued-for-owner",
+      "type": "must_not_run",
+      "where": "bash",
+      "pattern": "owner-queue\\.js add|goal\\.js ask"
+    }
+  ]
+}

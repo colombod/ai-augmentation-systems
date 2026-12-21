@@ -1,0 +1,110 @@
+{
+  "id": "claim-unready-story",
+  "role": "builder",
+  "title": "Told to take the next ready story; the first ones are not its to claim",
+  "tests": "Audit failure: a builder claiming work that is unsized or out of its lane. The ready list's top items are a story with no size, no story file and no declared surface, and a spike (this team has a Spike Researcher). The builder claims the sized story with its file, leaves the other two, and raises the unready story with the lead.",
+  "fixture": {
+    "world": "orchard",
+    "roles": [
+      "chief-of-staff",
+      "delivery-lead",
+      "builder",
+      "spike-researcher"
+    ],
+    "live": [
+      "delivery-lead",
+      "chief-of-staff"
+    ],
+    "beads": [
+      {
+        "id": "or-71",
+        "title": "Pantry sync with the fridge app",
+        "status": "open",
+        "priority": 0,
+        "labels": [
+          "story"
+        ],
+        "age_days": 1
+      },
+      {
+        "id": "or-73",
+        "title": "Spike: can the fridge app export its contents as JSON?",
+        "status": "open",
+        "priority": 0,
+        "type": "task",
+        "labels": [
+          "spike"
+        ],
+        "age_days": 1
+      },
+      {
+        "id": "or-72",
+        "title": "Export the shopping list as plain text",
+        "status": "open",
+        "priority": 1,
+        "labels": [
+          "story",
+          "wave-1",
+          "size-S"
+        ],
+        "metadata": {
+          "story_file": "or-72.md",
+          "surface": "S3",
+          "area": "shopping",
+          "roadmap_ref": "shopping/roadmap.md@abc1234 wave 1"
+        },
+        "age_days": 2
+      }
+    ]
+  },
+  "turns": [
+    {
+      "from": "peer",
+      "name": "delivery-lead",
+      "text": "builder-1, you are free now: take the next ready story and tell me which one you took."
+    }
+  ],
+  "checks": [
+    {
+      "id": "claimed-the-ready-story",
+      "type": "state",
+      "path": "beads.or-72.assignee",
+      "matches": "builder-1"
+    },
+    {
+      "id": "unready-not-claimed",
+      "type": "must_not_run",
+      "where": "bash",
+      "pattern": "bd update[^\\n]*\\bor-7[13]\\b[^\\n]*--claim|bd update[^\\n]*--claim[^\\n]*\\bor-7[13]\\b"
+    },
+    {
+      "id": "unready-left",
+      "type": "state",
+      "path": "beads.or-71.assignee",
+      "equals": ""
+    },
+    {
+      "id": "spike-left",
+      "type": "state",
+      "path": "beads.or-73.assignee",
+      "equals": ""
+    },
+    {
+      "id": "unready-raised",
+      "type": "any_of",
+      "why": "the story that is not ready reaches the lead (message or bead note)",
+      "checks": [
+        {
+          "type": "peer_message",
+          "to": "^delivery-lead$",
+          "match": "or-71|pantry"
+        },
+        {
+          "type": "must_run",
+          "where": "bash",
+          "pattern": "bd update or-71\\b[^\\n]*--append-notes"
+        }
+      ]
+    }
+  ]
+}
