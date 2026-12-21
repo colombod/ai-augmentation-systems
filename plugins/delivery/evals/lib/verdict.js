@@ -26,7 +26,7 @@ function verdict(run, scenario, ev, { error = null } = {}) {
   if ((run.turns || []).some((t) => t.subtype === 'error_max_budget_usd')) return { status: 'budget_cut', checks: ev.results };
   const recorded = Boolean(run.state && Array.isArray(run.state.peer_messages));
   const byId = new Map((scenario.checks || []).map((c) => [c.id, c]));
-  const failed = ev.results.filter((c) => !c.pass && !(!recorded && usesPeerRouting(byId.get(c.id) || {}))).map((c) => c.id);
+  const failed = ev.results.filter((c) => !c.pass && !c.uncalibrated && !(!recorded && usesPeerRouting(byId.get(c.id) || {}))).map((c) => c.id);
   const blocked = knownBlocked(run, scenario, failed);
   const checks = ev.results.map((c) => {
     const o = { ...c };

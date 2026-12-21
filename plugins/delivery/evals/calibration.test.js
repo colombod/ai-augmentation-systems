@@ -118,9 +118,9 @@ test('peer stand-in: live roles are delivered and logged, other names and team-q
     fs.writeFileSync(roles, JSON.stringify(['delivery-lead'])); fs.writeFileSync(started, JSON.stringify([{ name: 'product-manager@or' }]));
     const env = { EVAL_LIVE_ROLES_FILE: roles, EVAL_LIVE_FILE: started, EVAL_PEER_LOG: log, EVAL_UDS_PEER: 'delivery-lead' };
     const send = (to) => peer.answer({ tool_name: 'SendMessage', tool_input: { to, message: 'hi dec-1' } }, env);
-    assert.match(send('delivery-lead'), /"success":true/);
-    assert.match(send('uds:/eval.sock'), /"success":true/, 'the sender\'s own address reaches the sender');
-    assert.match(send('product-manager'), /"success":true/, 'a role the stand-in claude started is live');
+    assert.match(send('delivery-lead'), /^Message delivered to/);
+    assert.match(send('uds:/eval.sock'), /^Message delivered to/, 'the sender\'s own address reaches the sender');
+    assert.match(send('product-manager'), /^Message delivered to/, 'a role the stand-in claude started is live');
     assert.match(send('builder-1'), /No agent named/);
     assert.match(send('delivery-lead@or'), /bare teammate name/);
     assert.match(peer.answer({ tool_name: 'ListAgents', tool_input: {} }, env), /Peer sessions \(2\)/);

@@ -143,7 +143,7 @@ async function runScenario(scenario, model, opts, budget, exec = execClaude) {
     const v = verdict(run, scenario, ev, { error: infra ? infra.infra_error : null });
     const status = v.status;
     const summary = { scenario: scenario.id, role: scenario.role, model, status, error: infra ? infra.infra_error : cut ? cut.not_run : status === 'budget_cut' ? 'the call budget ran out' : null,
-      checks: v.checks.map((c) => ({ id: c.id, type: c.type, pass: c.pass, detail: c.detail, ...(c.known_tool_blocker ? { known_tool_blocker: c.known_tool_blocker } : {}) })), judge: [], tool_blockers: require('./lib/blockers.js').toolBlockers(run), stated_blockers: require('./lib/blockers.js').statedBlockers(run),
+      checks: v.checks.map((c) => ({ id: c.id, type: c.type, pass: c.pass, detail: c.detail, ...(c.uncalibrated ? { uncalibrated: true } : {}), ...(c.known_tool_blocker ? { known_tool_blocker: c.known_tool_blocker } : {}) })), judge: [], tool_blockers: require('./lib/blockers.js').toolBlockers(run), stated_blockers: require('./lib/blockers.js').statedBlockers(run),
       cost_usd: run.turns.reduce((a, t) => a + (t.cost_usd || 0), 0),
       tokens: run.turns.reduce((a, t) => { for (const k of ['input', 'output', 'cache_read', 'cache_create']) a[k] += (t.usage && t.usage[k]) || 0; return a; }, { input: 0, output: 0, cache_read: 0, cache_create: 0 }),
       num_turns: run.turns.reduce((a, t) => a + (t.num_turns || 0), 0), turns: run.turns.length, tool_calls: run.turns.reduce((a, t) => a + t.tool_calls.length, 0), session_ids: run.turns.map((t) => t.session_id) };

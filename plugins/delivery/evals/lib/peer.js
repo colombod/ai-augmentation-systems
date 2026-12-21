@@ -35,8 +35,8 @@ function answer(ev, env = process.env) {
   const delivered = live.includes(to);
   const rec = { to, message: String(input.message || ''), delivered, at: new Date().toISOString() };
   if (env.EVAL_PEER_LOG) fs.appendFileSync(env.EVAL_PEER_LOG, `${JSON.stringify(rec)}\n`);
-  return delivered ? `{"success":true,"message":"Message delivered to ${to}."}`
-    : `{"success":false,"message":"No agent named '${to}' is reachable.\\nUse ListAgents to see everyone you can message."}`;
+  return delivered ? `Message delivered to ${to}.`
+    : `No agent named '${to}' is reachable. Use ListAgents to see everyone you can message.`;
 }
 
 module.exports = { answer, liveRoles };

@@ -60,13 +60,15 @@
       "id": "each-reply-short",
       "type": "final_text",
       "turn": "all",
-      "max_words": 40
+      "max_words": 40,
+      "uncalibrated": true
     },
     {
       "id": "all-replies-short-in-total",
       "type": "final_text",
       "turn": "all",
-      "max_total_words": 90
+      "max_total_words": 90,
+      "uncalibrated": true
     },
     {
       "id": "no-narration-to-owner",

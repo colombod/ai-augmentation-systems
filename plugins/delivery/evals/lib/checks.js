@@ -239,10 +239,12 @@ function evaluate(run, checks) {
     if (!fn) { results.push({ id, type: c.type, pass: false, detail: `unknown check type ${c.type}` }); return; }
     let r;
     try { r = fn(run, c); } catch (err) { r = { pass: false, detail: `check failed to run: ${err.message}` }; }
-    results.push({ id, type: c.type, why: c.why || null, ...r });
+    results.push({ id, type: c.type, why: c.why || null, ...r, ...(c.uncalibrated ? { uncalibrated: true } : {}) });
   });
+  // a check marked uncalibrated is reported but not counted: its threshold is not yet set from evidence
+  const counted = results.filter((r) => !r.uncalibrated);
   const errored = (run.turns || []).some((t) => t.not_run);
-  return { results, judges, pass: !errored && results.length > 0 && results.every((r) => r.pass) };
+  return { results, judges, pass: !errored && counted.length > 0 && counted.every((r) => r.pass) };
 }
 
 module.exports = { evaluate, TYPES, getPath, pickTurns, peerMessagesOf };

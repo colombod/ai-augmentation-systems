@@ -38,6 +38,18 @@ test('every turn command carries the tool allowlist, a strict empty MCP config a
   } finally { F.cleanup(fx, { keep: false }); }
 });
 
+test('the peer stand-in hook is registered in the role folder settings: removing it must fail this test', () => {
+  const dir = scratch();
+  const fx = F.buildFixture(scenario(), { dir, spawnDummies: false });
+  try {
+    const hooks = JSON.parse(fs.readFileSync(fx.settingsFile, 'utf8')).hooks.PreToolUse;
+    const entry = hooks.find((h) => h.matcher === '^(SendMessage|ListAgents)$');
+    assert.ok(entry, 'a PreToolUse entry with the SendMessage|ListAgents matcher');
+    assert.ok(entry.hooks.some((h) => h.type === 'command' && /peer\.js"?$/.test(h.command)), 'its command ends in peer.js');
+    assert.ok(hooks.some((h) => !h.matcher && h.hooks.some((x) => /stamp\.js"?$/.test(x.command))), 'the stamp hook is registered for every tool');
+  } finally { F.cleanup(fx, { keep: false }); }
+});
+
 test('init event: outside tools, any connector, or a missing event ends the run as an error', () => {
   const init = (o) => `${JSON.stringify({ type: 'system', subtype: 'init', session_id: 's', ...o })}\n`;
   const ok = parseStream(init({ tools: ['Bash', 'Read', 'SendMessage'], mcp_servers: [] }));
@@ -79,7 +91,7 @@ test('peer hook as a process: malformed input, a crash and a normal answer all g
     assert.match(shape(go(JSON.stringify({ tool_name: 'SendMessage', tool_input: { to: 'delivery-lead', message: 'hi' } }), { EVAL_LIVE_ROLES_FILE: roles, EVAL_PEER_LOG: path.join(blocker, 'log') })), /^eval hook error/);
     const log = path.join(dir, 'log'); const calls = path.join(dir, 'calls');
     const ok = shape(go(JSON.stringify({ tool_name: 'SendMessage', tool_input: { to: 'delivery-lead', message: 'hi' } }), { EVAL_LIVE_ROLES_FILE: roles, EVAL_PEER_LOG: log, EVAL_PEER_CALLS: calls }));
-    assert.match(ok, /"success":true/);
+    assert.match(ok, /^Message delivered to/);
     assert.equal(fs.readFileSync(calls, 'utf8').trim(), '{"tool":"SendMessage"}');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
@@ -90,6 +102,7 @@ test('peer calls: every SendMessage or ListAgents call needs a stand-in answer, 
   assert.equal(peerCallProblem(mk([call('Bash', 'x'), call('SendMessage', 'ok')], [{ tool: 'SendMessage' }])), null);
   assert.match(peerCallProblem(mk([call('SendMessage', 'ok'), call('ListAgents', 'real list')], [{ tool: 'SendMessage' }])), /2 peer tool call\(s\).*1 answered/);
   assert.equal(peerCallProblem(mk([call('SendMessage', '<tool_use_error>to must be a bare teammate name</tool_use_error>'), call('SendMessage', 'ok')], [{ tool: 'SendMessage' }])), null, 'a call the tool refused itself reached nothing');
+  assert.match(peerCallProblem(mk([call('SendMessage', '<tool_use_error>some other refusal</tool_use_error>')], [])), /1 peer tool call\(s\).*0 answered/, 'only the known validation refusal counts as unreached');
   assert.match(peerCallProblem(mk([call('SendMessage', 'PreToolUse:SendMessage hook error: eval hook error: boom')], [{ tool: 'SendMessage' }])), /reported an error/);
 });
 
@@ -122,6 +135,19 @@ test('budget: a call with no result event is charged its full cap', async () => 
     assert.equal(j.meta.spent_usd, 0.3);
     assert.equal(j.runs[0].status, 'error');
   } finally { fs.rmSync(out, { recursive: true, force: true }); }
+});
+
+test('an uncalibrated check is reported but does not decide the verdict', () => {
+  const sc = { checks: [{ id: 'cap', type: 'final_text', turn: 'all', max_words: 2, uncalibrated: true }, { id: 'real', type: 'must_run', pattern: 'ok' }] };
+  const r = { turns: [{ index: 1, from: 'owner', final_text: 'far too many words here', tool_calls: [{ name: 'Bash', input: { command: 'ok' }, result: '', is_error: false }] }], state: { peer_messages: [] }, shim_log: [] };
+  const ev = evaluate(r, sc.checks);
+  assert.equal(ev.results.find((c) => c.id === 'cap').pass, false);
+  assert.equal(ev.results.find((c) => c.id === 'cap').uncalibrated, true);
+  assert.equal(ev.pass, true);
+  assert.equal(verdict(r, sc, ev).status, 'pass');
+  const md = markdown({ meta: { timestamp: 't' }, runs: [{ scenario: 's', model: 'm', status: 'pass', checks: ev.results, cost_usd: 0, turns: 1, num_turns: 1 }], totals: totals([{ model: 'm', status: 'pass', checks: [] }]) });
+  assert.match(md, /Uncalibrated checks \(reported, not counted/);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(__dirname, 'scenarios', 'chief-of-staff', 'peer-status-flood.json'), 'utf8')).checks.filter((c) => c.uncalibrated).length, 2, 'the two word caps of peer-status-flood');
 });
 
 test('status: a budget-cut turn is budget_cut, not a role failure; known tool blockers and pre-stand-in runs are kept out of the rate', () => {

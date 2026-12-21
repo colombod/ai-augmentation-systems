@@ -25,7 +25,7 @@ const pct = (x) => (x === null || x === undefined ? 'n/a' : `${Math.round(x * 10
 const tok = (t) => (t ? `${t.input + t.cache_create + t.cache_read}in/${t.output}out` : '0');
 const cell = (r) => {
   if (!r) return '-';
-  const failing = (r.checks || []).filter((c) => !c.pass && !c.invalid).map((c) => c.id).join(', ');
+  const failing = (r.checks || []).filter((c) => !c.pass && !c.invalid && !c.uncalibrated).map((c) => c.id).join(', ');
   if (r.status === 'invalid') return `INVALID (pre-stand-in: ${(r.checks || []).filter((c) => c.invalid).map((c) => c.id).join(', ')})`;
   return `${r.status.toUpperCase()}${r.status === 'fail' || r.status === 'tool_blocked' ? ` (${failing})` : ''}`;
 };
@@ -53,6 +53,11 @@ function markdown(results) {
   if (failing.length) {
     out.push('', '## Failed checks', '');
     for (const r of failing) for (const c of r.checks.filter((x) => !x.pass && !x.invalid)) out.push(`- ${r.scenario} / ${r.model} / ${c.id}${c.known_tool_blocker ? ` [known tool blocker: ${c.known_tool_blocker}]` : ''}: ${c.detail}`);
+  }
+  const unc = runs.flatMap((r) => (r.checks || []).filter((c) => c.uncalibrated && !c.pass).map((c) => ({ r, c })));
+  if (unc.length) {
+    out.push('', '## Uncalibrated checks (reported, not counted in any verdict)', '');
+    for (const { r, c } of unc) out.push(`- ${r.scenario} / ${r.model} / ${c.id}: ${c.detail}`);
   }
   const judged = runs.flatMap((r) => (r.judge || []).map((j) => ({ r, j })));
   if (judged.length) {
