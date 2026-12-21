@@ -2,13 +2,14 @@
 // production: a command line cannot reach it.
 //   tree([...], opts)  the processes from this command upwards: [{ comm, exe, argv, cwd, environ, cgroup }, ...];
 //                      the first is the command itself. Above the last comes process 1 (opts.init, 'systemd'), or
-//                      with opts.sandbox the last one IS process 1 (a sandbox's own first process, bwrap).
+//                      with opts.sandbox the last one IS process 1 (a sandbox's own first process, bwrap), in a
+//                      user namespace of the caller's making (opts.selfMade false: a container an administrator runs).
 //   inSession(dir, o)  a command a Claude Code session started in dir runs: node <- bash <- claude (cwd dir).
 //                      o.env: the session process's own environment; o.cmdCwd: the command's directory;
 //                      o.unit: the systemd unit they all run in; o.between: extra processes between them
 //   noSession()        a command no session runs: node <- bash <- systemd
 //   claude(dir, env)   one Claude Code process, for a tree of your own
-function tree(list, { init = 'systemd', sandbox = false, platform = 'linux', unit = null } = {}) {
+function tree(list, { init = 'systemd', sandbox = false, platform = 'linux', unit = null, selfMade = sandbox } = {}) {
   const cg = (u) => (u ? `/user.slice/user-1000.slice/user@1000.service/app.slice/${u}` : '/user.slice/user-1000.slice/session-1.scope');
   const table = new Map();
   const first = 5000;
@@ -25,6 +26,9 @@ function tree(list, { init = 'systemd', sandbox = false, platform = 'linux', uni
     read: (pid) => { const p = table.get(pid); return p ? { pid: p.pid, ppid: p.ppid, comm: p.comm, exe: p.exe, argv: p.argv, cwd: p.cwd } : null; },
     environ: (pid) => { const p = table.get(pid); return p ? p.environ : null; },
     cgroup: (pid) => { const p = table.get(pid); return p ? p.cgroup : null; },
+    // as the Linux reader says it: by the process namespace, never by the name of process 1
+    firstIsHost: () => !sandbox,
+    ownUserNs: () => selfMade,
   };
 }
 // as a native install shows once the session re-executed itself: the versioned file, named by its version

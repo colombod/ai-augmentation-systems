@@ -1455,7 +1455,12 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
     caller sets (`cd <another role's folder>`, `DELIVERY_ROLE_DIR= ...`, `DELIVERY_ROLE=host-manager ...`). The
     script walks its parent processes up to the machine's first process (Linux: `/proc/<pid>/stat`, `exe`,
     `cmdline`, `cwd`, `environ`, `cgroup`; macOS: `ps -A -o pid=,ppid=,comm=`, `ps -o args= -p <pid>` and
-    `lsof -a -d cwd -p <pid> -Fn`). A process is Claude Code when the kernel names it `claude`, its program file
+    `lsof -a -d cwd -p <pid> -Fn`). On Linux a file is read only when it is on the kernel's own proc filesystem
+    (`statfs`), a process's `stat` must give that process's own number, the command's own entry is the one
+    `/proc/self` gives and must carry the number the command runs as, and process 1 is the machine's first
+    process only when the command is in the machine's first process namespace (`/proc/<pid>/ns/pid` is
+    `pid:[4026531836]`): the name of process 1 is not read, because a command can run any program as process 1
+    of a namespace of its own. A process is Claude Code when the kernel names it `claude`, its program file
     is `claude` or `.../claude/versions/<version>`, its first argument is `claude`, or it is node running
     `claude-code/.../cli.js`. Then:
     1. A Claude Code process above the command whose working directory is in a role folder (a `.delivery-role.json`
@@ -1475,15 +1480,25 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
        role session. No Claude Code process above, read up to the machine's first process: outside any session.
        In both cases the command's own `DELIVERY_ROLE`, `DELIVERY_ROLE_ID`, `DELIVERY_ROLE_DIR` and a role marker
        in or above its directory are still read, and can only refuse (they are judged as before); they never grant.
-    5. Where the processes cannot be read to the machine's first process (a sandbox or container whose process 1
-       is not `systemd`, `init`, `launchd` or another init; no `/proc`; `ps` failing; Windows) and the command names
-       a role (one of those variables set, or a role marker in or above its directory), `install` and `uninstall`
-       are refused with the reason and what works: run it as a command of the Chief of Staff's or the host
-       manager's own session outside any sandbox, or from a shell outside every role folder with no
+    5. Where the processes cannot be read to the machine's first process (a sandbox or container with a process
+       namespace of its own; a `/proc` that is missing or is not the kernel's; `ps` failing; Windows) and the
+       command names a role (one of those variables set, or a role marker in or above its directory), `install`
+       and `uninstall` are refused with the reason and what works: run it as a command of the Chief of Staff's or
+       the host manager's own session outside any sandbox, or from a shell outside every role folder with no
        `DELIVERY_ROLE` variable set. With nothing naming a role, the command runs as from outside and says that the
-       processes could not be read. On macOS a process's environment is not read, so point 3's `DELIVERY_ROLE`
-       comparison is not made there, and the reader is built to the documented output of `ps` and `lsof` and
+       processes could not be read, with one exception in point 6. On macOS a process's environment is not read,
+       so point 3's `DELIVERY_ROLE` comparison is not made there, the namespace checks do not exist there (process
+       1 is known by its name, `launchd`), and the reader is built to the documented output of `ps` and `lsof` and
        tested on canned output only.
+    6. A user namespace is a sandbox any session can make around a command (`bwrap`, `unshare`), and inside one a
+       command can hide the processes above it, or lay other processes' entries over them. The command is in one
+       unless `/proc/<pid>/ns/user` is `user:[4026531837]` and `/proc/<pid>/uid_map` maps every id. Inside one,
+       "no role session is above" is never concluded (the answer is "cannot be read"), and `install --apply`,
+       `uninstall` and `upgrade-teams.js` (other than `--dry-run`) are refused even when nothing names a role;
+       a dry run of `install` still runs and says so. A process namespace made by the machine's administrator
+       (a container in the machine's own user namespace) is not that: with nothing naming a role the command
+       installs there as a shell does. `watchdog.js wake` and `run`, `host-manager.js restart` and `tick` and
+       `team-revive.js start` are not refused inside such a sandbox when nothing names a role.
   - **The variables the job is written with** are the session's, not the command's. In a role session
     `CLAUDE_CONFIG_DIR`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `HOME` and `DELIVERY_HOST` are taken from the
     session process's own environment where it can be read (Linux), else from the `env` block `prepare-role.js`
@@ -1500,7 +1515,11 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
     session. What the script's check does not stop: a role session that can run any command as the owner's user
     can write the same files itself, load code into node (`NODE_OPTIONS`), run a changed copy of the script, start
     a process outside its own process tree and unit (`systemd-run --user`, cron, at), or start a new Claude Code
-    session in another role's folder through Claude Code's background service. Those are for the permission
+    session in another role's folder through Claude Code's background service. A command that builds a mount
+    namespace of its own controls every file the script reads, the script included; the checks in points 5 and 6
+    catch the plain forms (a directory in place of `/proc`, another process's entry over one above, a renamed
+    process 1), not one that also lays other entries over the command's own `ns` and `uid_map`, and not a
+    sandbox helper that needs no user namespace (a setuid `bwrap` or `firejail`). Those are for the permission
     settings to refuse; the check is not a sandbox.
   What `--apply` writes:
   - `.delivery/watchdog/job.js`, a shim the job runs with `/usr/bin/env node`: it finds the plugin each

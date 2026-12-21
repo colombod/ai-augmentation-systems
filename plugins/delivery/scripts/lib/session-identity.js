@@ -27,8 +27,9 @@
 //            (env: the session process's own environment, null where it cannot be read)
 //   plain    a Claude Code session that is no role session runs it
 //   none     no Claude Code process is above it, and the processes were read up to this machine's first process
-//   unknown  whether a session is above cannot be read: { why } (no /proc, a platform with no reader, or a sandbox
-//            or container whose first process is not the machine's: what is above it cannot be seen)
+//   unknown  whether a session is above cannot be read: { why, selfMade? } (no /proc, a platform with no reader, or
+//            a sandbox or container whose first process is not the machine's: what is above it cannot be seen;
+//            selfMade: the sandbox is a user namespace, which any session can make around a command)
 //   unclear  a session is above, or this command runs in a role session's unit, and which role it is cannot be
 //            established: { why }. Nothing that needs a role is granted.
 // What this does not do: it is not a sandbox. A session that can run any command as the owner's user can write the
@@ -37,7 +38,8 @@
 // cgroup (unclear); elsewhere those forms are for the session's permission rules to refuse, not for this check.
 //
 // procs (tests give a fake; scripts/testing/fake-procs.js): { platform, self, read(pid) -> { ppid, comm, exe,
-// argv, cwd } | null, environ(pid) -> object | null, cgroup(pid) -> string | null, unsupported?: why }.
+// argv, cwd } | null, environ(pid) -> object | null, cgroup(pid) -> string | null, unsupported?: why,
+// firstIsHost?() -> whether process 1 is the machine's first (left out: by its name), ownUserNs?() }.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -78,19 +80,41 @@ function isSession(p) {
 }
 
 // ---- reading the processes ----
-function linuxProcs({ pid = process.pid, root = '/proc', readFile = fs.readFileSync, readlink = fs.readlinkSync } = {}) {
-  const text = (f) => { try { return readFile(f, 'utf8'); } catch (err) { return null; } };
-  const link = (f) => { try { return String(readlink(f)).replace(/ \(deleted\)$/, ''); } catch (err) { return null; } };
+// Linux. Three things a command can arrange for itself without any right, through a user namespace (bubblewrap,
+// unshare), and what is read so that none of them is believed:
+//   - a directory of its own in place of /proc, or of one process's entry: every file read must be on the kernel's
+//     own proc filesystem (statfs says so), else it is not read;
+//   - a process namespace of its own, where the processes above cannot be seen and process 1 can be given any
+//     name (a program called systemd): the tree is the machine's whole tree only when this process is in the
+//     machine's first process namespace, which the kernel marks with a fixed number (PROC_PID_INIT_INO);
+//   - its own number in that namespace: the process is found through /proc/self, not by the number it sees.
+const PROC_FS = 0x9fa0;
+const FIRST_PID_NS = 'pid:[4026531836]';
+const FIRST_USER_NS = 'user:[4026531837]';
+const WHOLE_UID_MAP = ['0', '0', '4294967295'];
+function linuxProcs({ pid = null, me = process.pid, root = '/proc', readFile = fs.readFileSync, readlink = fs.readlinkSync, statfs = root === '/proc' ? (p) => fs.statfsSync(p).type : () => PROC_FS } = {}) {
+  const real = (p) => { try { return Number(statfs(p)) === PROC_FS; } catch (err) { return false; } };
+  const text = (f) => { if (!real(f)) return null; try { return readFile(f, 'utf8'); } catch (err) { return null; } };
+  // a link is read from a process's own entry, which must be the kernel's (the link's target is elsewhere)
+  const link = (dir, name) => { if (!real(dir)) return null; try { return String(readlink(`${dir}/${name}`)).replace(/ \(deleted\)$/, ''); } catch (err) { return null; } };
+  // pid (comm) state ppid ...: comm may hold spaces and brackets, so it is cut at the last ")". The number the
+  // file itself gives must be the entry's: another process's real entry laid over this one is not read.
+  const stat = (p) => { const m = /^(\d+) \(([\s\S]*)\) \S (\d+) /.exec(text(`${root}/${p}/stat`) || ''); return m && Number(m[1]) === Number(p) ? { comm: m[2], ppid: Number(m[3]) } : null; };
+  // this command's own entry is the one /proc/self gives, and the number in it must be this process's own
+  const seen = pid ? null : Number((/^(\d+) /.exec(text(`${root}/self/stat`) || '') || [])[1]) || null;
+  const own = pid || (seen === me ? seen : null);
+  const why = typeof fs.statfsSync !== 'function' && root === '/proc' ? 'this node cannot check that /proc is the kernel\'s own (fs.statfsSync is missing)'
+    : !pid && seen && seen !== me ? `${root} gives this command the number ${seen} and it runs as ${me}: it is in a process namespace of its own, or that /proc is not its own`
+      : !own || !stat(own) ? `${root} cannot be read here, or is not the kernel's own` : null;
   return {
     platform: 'linux',
-    self: pid,
-    ...(text(`${root}/${pid}/stat`) === null ? { unsupported: `${root} cannot be read here` } : {}),
+    self: own,
+    ...(why ? { unsupported: why } : {}),
     read(p) {
-      // pid (comm) state ppid ...: comm may hold spaces and brackets, so it is cut at the last ")"
-      const m = /^\d+ \(([\s\S]*)\) \S (\d+) /.exec(text(`${root}/${p}/stat`) || '');
+      const m = stat(p);
       if (!m) return null;
       const cmd = text(`${root}/${p}/cmdline`);
-      return { pid: p, ppid: Number(m[2]), comm: m[1], exe: link(`${root}/${p}/exe`), argv: cmd === null ? null : cmd.split('\0').filter(Boolean), cwd: link(`${root}/${p}/cwd`) };
+      return { pid: p, ppid: m.ppid, comm: m.comm, exe: link(`${root}/${p}`, 'exe'), argv: cmd === null ? null : cmd.split('\0').filter(Boolean), cwd: link(`${root}/${p}`, 'cwd') };
     },
     environ(p) {
       const t = text(`${root}/${p}/environ`);
@@ -105,6 +129,17 @@ function linuxProcs({ pid = process.pid, root = '/proc', readFile = fs.readFileS
       // cgroup v2: "0::/user.slice/.../unit"; v1: the name=systemd line
       const line = t.split('\n').find((l) => /^0::/.test(l)) || t.split('\n').find((l) => /name=systemd/.test(l)) || '';
       return line.split(':').slice(2).join(':') || null;
+    },
+    // whether process 1 here is the machine's first process: this process is in the machine's first process namespace
+    firstIsHost: () => Boolean(own) && link(`${root}/${own}/ns`, 'pid') === FIRST_PID_NS,
+    // whether this process is in a user namespace of its own (one anyone can make): false only when both the
+    // namespace is the machine's first and every id is mapped; null where neither can be read
+    ownUserNs: () => {
+      if (!own) return null;
+      const t = text(`${root}/${own}/uid_map`);
+      const ns = link(`${root}/${own}/ns`, 'user');
+      if (t === null && ns === null) return null;
+      return !(ns === FIRST_USER_NS && t !== null && t.trim().split(/\s+/).join(' ') === WHOLE_UID_MAP.join(' '));
     },
   };
 }
@@ -205,20 +240,25 @@ function placed(marker, roleDir) {
 
 // ---- who runs this command ----
 function identify({ procs = defaultProcs() } = {}) {
-  if (!procs || procs.unsupported) return { kind: 'unknown', why: (procs && procs.unsupported) || 'the processes above this command cannot be read' };
+  // selfMade: the processes cannot be read from inside a user namespace, which any session can make around a
+  // command (or whether this is one cannot be read): a session may have made it to hide itself. A container
+  // the machine's administrator runs, and a platform with no reader, are not that.
+  const unknown = (why) => ({ kind: 'unknown', why, ...(procs && typeof procs.ownUserNs === 'function' && procs.ownUserNs() !== false ? { selfMade: true } : {}) });
+  if (!procs || procs.unsupported) return unknown((procs && procs.unsupported) || 'the processes above this command cannot be read');
   const self = procs.read(procs.self);
-  if (!self) return { kind: 'unknown', why: 'this command\'s own process cannot be read' };
+  if (!self) return unknown('this command\'s own process cannot be read');
   const chain = [];
   let complete = false;
   let boundary = null;
   for (let pid = self.ppid, n = 0; ; n++) {
     if (!(pid > 0)) { boundary = `the process tree ends at ${chain.length ? `process ${chain[chain.length - 1].pid} (${chain[chain.length - 1].comm})` : 'this command'}, which is not this machine's first process`; break; }
-    if (n >= MAX_DEPTH) return { kind: 'unknown', why: `more than ${MAX_DEPTH} processes are above this command` };
+    if (n >= MAX_DEPTH) return unknown(`more than ${MAX_DEPTH} processes are above this command`);
     const p = procs.read(pid);
-    if (!p) return { kind: 'unknown', why: `process ${pid} above this command cannot be read` };
+    if (!p) return unknown(`process ${pid} above this command cannot be read`);
     chain.push(p);
     if (pid === 1) {
-      if (HOST_INITS.has(p.comm)) complete = true;
+      // Linux says it by the process namespace (a name can be given to any program); elsewhere, by the name
+      if (typeof procs.firstIsHost === 'function' ? procs.firstIsHost() === true : HOST_INITS.has(p.comm)) complete = true;
       else boundary = `process 1 here is ${p.comm || 'not named'}, not this machine's first process: this command runs in a sandbox or a container`;
       break;
     }
@@ -272,9 +312,13 @@ function identify({ procs = defaultProcs() } = {}) {
     return { kind: 'role', instance: c.marker.instance, roleId: p.roleId, roleDir: c.roleDir, projectRoot: c.marker.project_root, team: p.team, marker: c.marker, file: c.file, pid: c.pid, via: c.via, env: c.env || null, ...(unit ? { unit } : {}) };
   }
   if (inSessionUnit) return { kind: 'unclear', why: `this command runs in ${unit}, the unit of a role session, and no role session is above it: it was started detached from its session` };
+  if (!complete) return unknown(`${boundary}, so a session above it cannot be seen`);
+  // That no role session is above is what a session hiding itself would show. Inside a user namespace a command
+  // can lay other processes' entries over those above it and over its own unit (a mount namespace needs no right
+  // there), so there it is not concluded.
+  if (typeof procs.ownUserNs === 'function' && procs.ownUserNs() !== false) return unknown('this command runs in a user namespace of its own, where what /proc shows above it can be put there by the command, so that no role session is above it is not taken from it');
   if (sessions.length) return { kind: 'plain', pid: sessions[0].pid };
-  if (complete) return { kind: 'none' };
-  return { kind: 'unknown', why: `${boundary}, so a session above it cannot be seen` };
+  return { kind: 'none' };
 }
 
 // { root, team, roleId, instance, actor, roleDir } as lib/gate-context.js whoAmI gives it, from a role identity

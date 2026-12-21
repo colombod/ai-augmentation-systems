@@ -1011,7 +1011,14 @@ function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, ro
         const t = installTargetOutside(who, o, { env, home, cwd });
         if (t.refused) return { code: 1, out: `watchdog.js: ${cmd} from a role session is the Chief of Staff's and the host manager's, for their own project and the products they serve (${said}): ${t.refused}` };
         root = t.root;
-      } else if (id.kind === 'unknown') notes.push(`Note: whether a role session runs this command cannot be read (${id.why}). Nothing here names a role, so it is taken as run from outside any role session.`);
+      } else if (id.kind === 'unknown') {
+        // A sandbox any user can make around a command (a user namespace: bubblewrap, unshare) hides the session
+        // that made it, and its variables can be blanked on the same command line: nothing is written or removed
+        // from inside one. A dry run writes nothing and still runs. A container the machine's administrator runs
+        // is not such a namespace, and installs as a shell does.
+        if (id.selfMade && installing && (cmd === 'uninstall' || o.apply)) return { code: 1, out: `watchdog.js: ${cmd}${cmd === 'install' ? ' --apply' : ''} is refused: whether a role session runs this command cannot be read (${id.why}), and this sandbox is one any session can make around a command. What works: run it outside the sandbox, as a command of the Chief of Staff's or the host manager's own session, or from a shell that no Claude session started.` };
+        notes.push(`Note: whether a role session runs this command cannot be read (${id.why}). Nothing here names a role, so it is taken as run from outside any role session.${id.selfMade && installing ? ' install --apply and uninstall are refused from inside this sandbox.' : ''}`);
+      }
     }
   }
   if (!root) return { code: 2, out: 'watchdog.js: no project found; pass --project <root>' };

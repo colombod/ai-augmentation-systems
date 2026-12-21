@@ -65,14 +65,34 @@ test('rule 4: where the processes above cannot be read up to the machine\'s firs
   // the sealed test runner, any bubblewrap sandbox: process 1 is bwrap, what is above it cannot be seen
   const sealed = SI.identify({ procs: tree([{ comm: 'node' }, { comm: 'bash' }, { comm: 'bwrap' }], { sandbox: true }) });
   assert.equal(sealed.kind, 'unknown');
+  assert.equal(sealed.selfMade, true, 'a user namespace: any session can make one around a command');
+  // a user namespace with the machine's own processes in view (no process namespace): that no role session is
+  // above is not concluded there, with or without a plain session above; a role session seen there is still one
+  const inUserNs = { kind: 'unknown', why: 'this command runs in a user namespace of its own, where what /proc shows above it can be put there by the command, so that no role session is above it is not taken from it', selfMade: true };
+  assert.deepEqual(SI.identify({ procs: tree([{ comm: 'node' }, { comm: 'bash' }], { selfMade: true }) }), inUserNs);
+  assert.deepEqual(SI.identify({ procs: tree([{ comm: 'node' }, claude(os.tmpdir())], { selfMade: true }) }), inUserNs);
+  assert.deepEqual(SI.identify({ procs: { ...tree([{ comm: 'node' }, { comm: 'bash' }]), ownUserNs: () => null } }), inUserNs);
+  // a plain session inside a sandbox says nothing of what is above the sandbox
+  for (const selfMade of [true, false]) {
+    const inside = SI.identify({ procs: tree([{ comm: 'node' }, claude(os.tmpdir()), { comm: 'bwrap' }], { sandbox: true, selfMade }) });
+    assert.deepEqual([inside.kind, inside.why], ['unknown', 'process 1 here is bwrap, not this machine\'s first process: this command runs in a sandbox or a container, so a session above it cannot be seen']);
+  }
+  // a container the machine's administrator runs is no such namespace
+  assert.equal(SI.identify({ procs: tree([{ comm: 'node' }, { comm: 'bash' }, { comm: 'tini' }], { sandbox: true, selfMade: false }) }).selfMade, undefined);
+  // the name of process 1 says nothing: inside a namespace of its own a command can run any program as process 1
+  // and call it systemd (bwrap --as-pid-1). The reader goes by the process namespace.
+  const named = SI.identify({ procs: tree([{ comm: 'node' }, { comm: 'systemd', exe: '/tmp/x/systemd' }], { sandbox: true }) });
+  assert.deepEqual(named, { kind: 'unknown', why: 'process 1 here is systemd, not this machine\'s first process: this command runs in a sandbox or a container, so a session above it cannot be seen', selfMade: true });
   assert.match(sealed.why, /^process 1 here is bwrap, not this machine's first process: this command runs in a sandbox or a container, so a session above it cannot be seen$/);
   // a process above that cannot be read
   const cut = tree([{ comm: 'node' }, { comm: 'bash' }]);
   const blind = { ...cut, read: (pid) => (pid === 4999 ? null : cut.read(pid)) };
   assert.deepEqual(SI.identify({ procs: blind }), { kind: 'unknown', why: 'process 4999 above this command cannot be read' });
+  assert.equal(SI.identify({ procs: { ...blind, ownUserNs: () => null } }).selfMade, true, 'whether this is a user namespace cannot be read: taken as one');
   // no reader at all
   assert.deepEqual(SI.identify({ procs: SI.realProcs({ platform: 'win32' }) }), { kind: 'unknown', why: 'the processes above a command are not read on win32' });
-  assert.equal(SI.identify({ procs: SI.linuxProcs({ root: path.join(os.tmpdir(), 'no-proc-here') }) }).kind, 'unknown');
+  const none = SI.identify({ procs: SI.linuxProcs({ root: path.join(os.tmpdir(), 'no-proc-here') }) });
+  assert.deepEqual([none.kind, none.selfMade], ['unknown', true]);
   // a tree that never ends is not walked for ever
   const loop = { platform: 'linux', self: 10, read: (pid) => ({ pid, ppid: pid === 10 ? 11 : 10, comm: 'sh', exe: '/bin/sh', argv: ['sh'], cwd: '/' }), environ: () => ({}), cgroup: () => null };
   assert.match(SI.identify({ procs: loop }).why, /^more than 64 processes are above this command$/);
@@ -183,7 +203,17 @@ test('Linux: the processes are read from /proc as the kernel writes it (a name w
     fs.writeFileSync(path.join(d, 'cgroup'), `${cgroup}\n`);
     if (exe) fs.symlinkSync(exe, path.join(d, 'exe'));
     fs.symlinkSync(cwd, path.join(d, 'cwd'));
+    fs.mkdirSync(path.join(d, 'ns'));
+    fs.symlinkSync(ns, path.join(d, 'ns', 'pid'));
+    fs.symlinkSync(userNs, path.join(d, 'ns', 'user'));
+    fs.writeFileSync(path.join(d, 'uid_map'), uidMap);
   };
+  // the machine's own: its first process and user namespaces, every id mapped
+  const WHOLE = '         0          0 4294967295\n';
+  const ONE = '      1000       1000          1\n';
+  let ns = 'pid:[4026531836]';
+  let userNs = 'user:[4026531837]';
+  let uidMap = WHOLE;
   proc(1, 0, 'systemd', { exe: '/usr/lib/systemd/systemd' });
   // the session re-executed itself and its file was since replaced by an update: the kernel appends " (deleted)"
   proc(700, 1, '2.1.353', { exe: '/opt/u/.local/share/claude/versions/2.1.353 (deleted)', cmd: ['claude', 'remote-control'], cwd: t.dir(COS), environ: { DELIVERY_ROLE: COS, PATH: '/usr/bin:/bin', EMPTY: '', 'A=B': 'x' }, cgroup: '0::/user.slice/user-1000.slice/user@1000.service/app.slice/delivery-role-chief-of-staff-0a1b2c3d.service' });
@@ -201,10 +231,74 @@ test('Linux: the processes are read from /proc as the kernel writes it (a name w
   // a cgroup v1 host names the unit on its systemd line
   fs.writeFileSync(path.join(root, '900', 'cgroup'), '12:pids:/user.slice\n1:name=systemd:/user.slice/user-1000.slice/session-3.scope\n');
   assert.equal(procs.cgroup(900), '/user.slice/user-1000.slice/session-3.scope');
+  // the command's own entry is the one /proc/self gives, and the number in it must be the process's own: in a
+  // process namespace that kept the machine's /proc, or under a /proc that is another's, they differ
+  fs.symlinkSync('900', path.join(root, 'self'));
+  assert.equal(SI.linuxProcs({ root, me: 900 }).self, 900);
+  assert.equal(SI.identify({ procs: SI.linuxProcs({ root, me: 900 }) }).kind, 'role');
+  const other = SI.identify({ procs: SI.linuxProcs({ root, me: 2 }) });
+  assert.deepEqual(other, { kind: 'unknown', why: `${root} gives this command the number 900 and it runs as 2: it is in a process namespace of its own, or that /proc is not its own`, selfMade: true });
+  if (process.platform === 'linux') {
+    // on the real /proc of the machine running this test
+    const live = SI.linuxProcs();
+    assert.equal(live.self, process.pid);
+    assert.equal(live.read(process.pid).ppid, process.ppid);
+  }
+  // no session above, in the machine's first namespaces: read to the first process, whatever it is called
+  proc(950, 1, 'bash', { exe: '/usr/bin/bash' });
+  proc(960, 950, 'node', { exe: '/usr/bin/node' });
+  assert.deepEqual(SI.identify({ procs: SI.linuxProcs({ pid: 960, root }) }), { kind: 'none' });
+  // a plain session above: plain
+  proc(961, 1, 'claude', { exe: '/usr/bin/claude', cwd: os.tmpdir() });
+  proc(962, 961, 'node', { exe: '/usr/bin/node' });
+  assert.deepEqual(SI.identify({ procs: SI.linuxProcs({ pid: 962, root }) }), { kind: 'plain', pid: 961 });
+  // The same two trees seen from a user namespace of the command's own (bwrap with no new process namespace): the
+  // command can lay other processes' real entries over those above it and over its own unit, so "no role session
+  // above" is not concluded there, by either sign of such a namespace.
+  const inUserNs = 'this command runs in a user namespace of its own, where what /proc shows above it can be put there by the command, so that no role session is above it is not taken from it';
+  for (const [u, m] of [['user:[4026532625]', ONE], ['user:[4026532625]', WHOLE], ['user:[4026531837]', ONE]]) {
+    userNs = u; uidMap = m;
+    proc(963, 950, 'node', { exe: '/usr/bin/node' });
+    proc(964, 961, 'node', { exe: '/usr/bin/node' });
+    assert.deepEqual(SI.identify({ procs: SI.linuxProcs({ pid: 963, root }) }), { kind: 'unknown', why: inUserNs, selfMade: true }, `${u} ${m}`);
+    assert.deepEqual(SI.identify({ procs: SI.linuxProcs({ pid: 964, root }) }), { kind: 'unknown', why: inUserNs, selfMade: true }, `${u} ${m}`);
+    for (const p of [963, 964]) fs.rmSync(path.join(root, String(p)), { recursive: true });
+  }
+  // the same tree in a process namespace of the command's own making, its process 1 named systemd: not believed
+  ns = 'pid:[4026532832]';
+  userNs = 'user:[4026532625]';
+  uidMap = ONE;
+  proc(970, 1, 'node', { exe: '/usr/bin/node' });
+  assert.deepEqual(SI.identify({ procs: SI.linuxProcs({ pid: 970, root }) }), { kind: 'unknown', why: 'process 1 here is systemd, not this machine\'s first process: this command runs in a sandbox or a container, so a session above it cannot be seen', selfMade: true });
+  // ... and a plain session started inside it shows nothing of what is above the sandbox
+  proc(971, 961, 'node', { exe: '/usr/bin/node' });
+  assert.equal(SI.identify({ procs: SI.linuxProcs({ pid: 971, root }) }).kind, 'unknown');
+  // a process namespace an administrator's container runtime made (the machine's user namespace, every id mapped)
+  // is not one a session can make
+  userNs = 'user:[4026531837]';
+  uidMap = WHOLE;
+  proc(980, 1, 'node', { exe: '/usr/bin/node' });
+  assert.deepEqual([SI.identify({ procs: SI.linuxProcs({ pid: 980, root }) }).kind, SI.identify({ procs: SI.linuxProcs({ pid: 980, root }) }).selfMade], ['unknown', undefined]);
+  // a directory put in place of /proc, or of one process's entry (a mount namespace does that with no right): a file
+  // that is not on the kernel's own proc filesystem is not read
+  const forged = (bad) => SI.linuxProcs({ pid: 900, root, statfs: (p) => (bad(p) ? 0x1021994 : 0x9fa0) });
+  assert.deepEqual([SI.identify({ procs: forged(() => true) }).kind, SI.identify({ procs: forged(() => true) }).selfMade], ['unknown', true]);
+  const oneEntry = SI.identify({ procs: forged((p) => p.startsWith(path.join(root, '700'))) });
+  assert.deepEqual([oneEntry.kind, oneEntry.why], ['unknown', 'process 700 above this command cannot be read']);
+  assert.equal(forged((p) => p === path.join(root, '700')).read(700).cwd, null, 'a link is not read from an entry that is not the kernel\'s');
+  assert.equal(SI.identify({ procs: forged((p) => p === path.join(root, '700')) }).kind, 'unclear');
+  assert.equal(forged((p) => p.endsWith('/environ')).environ(700), null);
+  // another process's real entry laid over the session's (the kernel's own files, so statfs passes): the number
+  // the stat file gives is not the entry's, and it is not read
+  const kept = fs.readFileSync(path.join(root, '700', 'stat'), 'utf8');
+  fs.writeFileSync(path.join(root, '700', 'stat'), fs.readFileSync(path.join(root, '950', 'stat'), 'utf8'));
+  assert.equal(SI.linuxProcs({ pid: 900, root }).read(700), null);
+  assert.deepEqual(SI.identify({ procs: SI.linuxProcs({ pid: 900, root }) }), { kind: 'unknown', why: 'process 700 above this command cannot be read' });
+  fs.writeFileSync(path.join(root, '700', 'stat'), kept);
   // a parent that is gone, or a /proc with no entry for the command itself
   fs.rmSync(path.join(root, '800'), { recursive: true });
   assert.deepEqual(SI.identify({ procs: SI.linuxProcs({ pid: 900, root }) }), { kind: 'unknown', why: 'process 800 above this command cannot be read' });
-  assert.match(SI.identify({ procs: SI.linuxProcs({ pid: 77, root }) }).why, /cannot be read here$/);
+  assert.match(SI.identify({ procs: SI.linuxProcs({ pid: 77, root }) }).why, /cannot be read here, or is not the kernel's own$/);
 });
 
 test('macOS: the processes are read from ps and lsof; a read that fails leaves the fact unread, and an unread fact never grants', () => {

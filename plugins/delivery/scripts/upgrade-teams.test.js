@@ -307,6 +307,10 @@ test('upgrade-teams: a role session with every role variable blank on the comman
   const blind = run(t, sealed, { env: { DELIVERY_ROLE: 'chief-of-staff' } });
   assert.equal(blind.code, 1);
   assert.match(blind.out, /^upgrade-teams\.js: refused: DELIVERY_ROLE is set, and whether a role session runs this command cannot be read \(process 1 here is bwrap/);
+  // blank variables inside a sandbox any session can make around a command are not a run from outside either
+  const wrapped = run(t, sealed);
+  assert.equal(wrapped.code, 1);
+  assert.match(wrapped.out, /^upgrade-teams\.js: refused: whether a role session runs this command cannot be read \(process 1 here is bwrap.*\), and this sandbox is one any session can make around a command\. Run it outside the sandbox\.$/);
   assert.deepEqual(t.fc.calls, []);
 });
 
