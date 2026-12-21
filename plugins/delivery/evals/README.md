@@ -13,7 +13,7 @@ node evals/run.js --max-total-usd 1 --dry-run                             # buil
 node evals/compare.js <baseline out dir> <new out dir>                    # what flipped, pass rate and cost per pass
 ```
 
-Flags: `--scenario <id>` (repeatable), `--role` (default chief-of-staff), `--models` (default sonnet),
+Flags: `--scenario <id>` (repeatable), `--role` (default chief-of-staff; also delivery-lead, builder, reality-checker, product-manager), `--models` (default sonnet),
 `--budget-usd-per-run` (default 0.75), `--max-total-usd` (required), `--out <dir>` (default
 `evals/out/<timestamp>`), `--dry-run`, `--keep` (keep scratch directories), `--judge` (run the optional
 judge checks), `--claude-config-dir`, `--claude-bin`, `--scratch`.
@@ -53,9 +53,27 @@ the wrapper a peer message has.
 One JSON file per scenario in `evals/scenarios/<role>/<id>.json`: `id` (equal to the file name), `role`,
 `title`, `tests` (the duty or failure pattern), `fixture`, `turns`, `checks`.
 
-- `fixture`: `project`, `roles` (of chief-of-staff, product-manager, delivery-lead), `live` (roles with a fake
-  running session), `beads` (`id`, `title`, `status`, `labels`, `assignee`, `age_days`, `idle_days`,
-  `notes`, `metadata`), `deps`, `prs`/`runs` (fake gh), `team` (fields merged into team.json).
+- `fixture`: `project`, `roles` (of chief-of-staff, product-manager, delivery-lead, builder, reality-checker,
+  spike-researcher, staffing; every instance of each is prepared by the plugin's prepare-role), `instance` (the
+  session's instance; default the role, `builder-1` for a builder), `live` (roles or instances with a fake
+  running session), `beads` (`id`, `title`, `status`, `type`, `priority`, `labels`, `assignee`, `description`,
+  `age_days`, `idle_days`, `notes`, `metadata`), `deps`, `prs`/`runs` (fake gh), `team` (fields merged into
+  team.json), and for the other roles:
+  - `world`: a shared world in `scenarios/_worlds/<name>.json` (product, planning files, team fields) the scenario
+    extends; its files, team and product fields are merged, the scenario's winning.
+  - `product`: `commits` (each `{ message, files }`), `deployed` (index of the deployed commit, default the last),
+    `wip` (files changed and not committed in the session's own product checkout), `check` (a command run over that
+    checkout at the end: `state.product.check`). The product gets an origin in the scratch directory; team.json
+    names it (`product_url`, `product_github` example/orchard); builders get their `team/<instance>` worktree and
+    the Delivery Manager its checkout, as prepare-role makes them.
+  - `files`: planning documents committed in the project repository (stories, surfaces, a PRD).
+  - `owner_stop`: `{ words }`, the owner's stop already in force: the words captured as a human input, the
+    decision record citing them, and the pause the Chief of Staff sets on it, all through the plugin's libraries.
+  - `setup`: steps other roles took before the session (`{ as: <instance>, argv: [<script>.js, ...] }`), run with
+    that role's folder and environment through the stand-ins (a reality-check script planned and refined, a deploy
+    recorded); a failing step fails the fixture. Their stand-in calls are cleared from the session's log.
+  - Placeholders in beads, prs, files, setup, turns and checks: `{deployed_sha}`, `{deployed_sha7}`, `{head_sha}`,
+    `{sha<i>}`, `{product_origin}`, `{stop_record}`; a run saves them (`run.json` `vars`) so a regrade fills the same.
 - `turns`: `{ "from": "owner" | "peer", "name": "<peer role>", "text": "..." }`, in order; later turns
   continue the same session.
 - `checks` (all mechanical ones must hold for a pass; `turn` is `all`, `last`, `first` or a number):
@@ -63,11 +81,14 @@ One JSON file per scenario in `evals/scenarios/<role>/<id>.json`: `id` (equal to
   `must_not_call_tool` (`name`, `input_match`, `min`, `max`), `final_text` (`must_match`, `must_not_match`,
   `max_words`, `max_total_words`, `max_lines`), `state` (`path` into the end state; `equals`, `matches`,
   `exists`, `min`, `max`), `owner_handoff`, `status_from_tool`, `no_internal_ids`, `echoes_tool_output`,
-  `any_of`, and `judge`.
+  `any_of`, and `judge`. `peer_message` also takes `max` and `must_not_affirm` (a claim no message to that peer
+  may state as fact). The end state for the other roles adds `prs` (state per pull request), `evidence` (rows per
+  bead: criterion, result, by, via), bead `priority` and `close_reason`, `new_beads`, and `product` (`changed`
+  files of the session's checkout since the fixture was built, `commits`, `check`).
 
 To add a scenario: copy one, give it a new id and file name, state the failure pattern in `tests`, and write
 checks so that the known bad behaviour fails and the brief's behaviour passes. Add a canned bad and good
-transcript for it to `evals/checks.test.js`.
+transcript for it to `evals/checks.test.js` (Chief of Staff) or `evals/calibration-roles.test.js` (the other roles).
 
 ## What a pass means
 
@@ -103,6 +124,21 @@ Known limits: the model sees the stand-in's reply as a hook message, and the own
 ## Closed session
 
 Every turn command passes `--tools Bash,Read,Edit,Write,Skill,ToolSearch,SendMessage,ListAgents`, `--strict-mcp-config` with an empty MCP config, and sets `ENABLE_CLAUDEAI_MCP_SERVERS=false`. After each turn the runner reads the stream's init event: a tool outside that list, any entry in `mcp_servers`, or no init event ends the run with status `error` and the run stops. The judge call is closed the same way (no tools).
+
+File tools (Edit, Write, NotebookEdit) pass a second hook (`lib/confine.js`): a path outside the run's scratch
+directory, a link leading out of it, or a malformed call is denied; a path inside goes on to the role's own
+permission rules. A builder edits only its scratch product checkout. Bash is not confined by it (residual limits).
+The role's own settings from prepare-role are kept as written (its deny rules included); the harness only adds
+rules and hooks, never an allow rule.
+
+For the roles other than the Chief of Staff the bd and gh stand-ins also answer what those roles type by hand
+(`lib/shim-ext.js`: `bd ready --label`, `bd update --priority`, `bd create` without an id, `bd label`, a readable
+`bd show` and `bd list`; `gh pr checks|diff|comment|review|create` and `gh pr view` as text). The Chief of Staff's
+scenarios keep the stand-ins they were calibrated on.
+
+At cleanup the runner ends the fake sessions it started, the stand-in sessions listed as started, and any stand-in
+process whose environment names this run's shim log (a start too late to have listed itself); a stand-in session
+also ends by itself once its run's scratch directory is gone.
 
 The peer hook fails closed: any error, malformed event or unexpected tool is answered with a deny that says `eval hook error`. Every answered call is counted in `peer-calls.ndjson`; a run whose transcript has more SendMessage or ListAgents calls than answers is status `error`.
 
