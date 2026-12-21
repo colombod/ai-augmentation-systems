@@ -705,11 +705,11 @@ function uninstall(root, { platform = process.platform, home = os.homedir(), env
 // The team's missing role sessions on this host, started on the owner's Remote Control links while
 // work is in flight (team-revive.js, dec-chief-of-staff-000279): the job runs it each pass, so a team
 // dropped by a network loss comes back with no step from the owner. A run inside the sealed test
-// runner starts none: a test must never start a real session on the machine it runs on.
+// runner, or one carrying the mark of a test run, starts none: a test must never start a real session on the machine it runs on.
 // deps (tests): sleep (the settle's wait, the real 60 s one by default), relist, and deps (team-revive's
 // own seams: home, spawn, stop, prs, configDir...), so a test settles a unit restart without waiting.
 function defaultRevive(root, { team, env, now, dryRun, bd, live, exec, sleep, relist: relistOf, deps = {} }) {
-  if (env.DELIVERY_SEAL_ACTIVE || env.DELIVERY_SEALED_RUN) return [];
+  if (require('./lib/service-directory.js').isTestRun(env)) return [];
   // a stale session is stopped only after a read of the open sessions made just then finds it idle,
   // never on the pass's first read, which may be minutes old by then (lib/team-revive.js staleOf)
   const relist = relistOf || (() => liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env));
@@ -861,7 +861,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, now, bd, rows, liv
       const lp = o.dryRun ? null : LAUNCHER.ensureLauncher(who.root, PLUGIN_ROOT, env.CLAUDE_CONFIG_DIR);
       if (lp) swept.push(`launcher: ${lp}`);
       // a run inside the sealed test runner never touches the host's own units unless a test hands it fakes
-      const sealed = env.DELIVERY_SEAL_ACTIVE || env.DELIVERY_SEALED_RUN;
+      const sealed = require('./lib/service-directory.js').isTestRun(env);
       const hm = o.dryRun || hostUnit === false || (!hostUnit && sealed) ? null : ensureHostManager(who.root, { home, exec, now, env, has, ...(live !== undefined ? { live } : {}), ...(hostUnit || {}), sdFetch: passSd });
       if (hm) swept.push(hm);
       const fd = o.dryRun || hostUnit === false || (!hostUnit && sealed) ? null : ensureFrontDoor(who.root, { home, exec, now, ...(hostUnit || {}), sdFetch: passSd });

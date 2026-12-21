@@ -155,3 +155,18 @@ test('hjx.1.1.3: every BD_ variable is cleared, by prefix, not only BD_ACTOR', (
   const env = clearRoleEnv({ BD_ACTOR: 'a', BD_NON_INTERACTIVE: '1', BD_SOMETHING_NEW: 'x', BEADS_NEW: 'y', DELIVERY_NEW: 'z', BDX: 'kept', HOME: '/h' });
   assert.deepEqual(Object.keys(env).filter((k) => k !== 'CLAUDE_CONFIG_DIR').sort(), ['BDX', 'HOME']);
 });
+
+test('a test file started on its own, with no seal, carries the mark of a test run; one in a seal of its own keeps the seal', () => {
+  const bare = clearRoleEnv({ PATH: '/usr/bin' }, { outerSeal: () => false });
+  assert.equal(bare.DELIVERY_UNSEALED_TEST_RUN, '1', 'the code that keeps a test off the machine goes by this mark');
+  const outer = clearRoleEnv({ PATH: '/usr/bin' }, { outerSeal: (e) => { e.DELIVERY_SEAL_ACTIVE = 'tok'; return true; } });
+  assert.equal(outer.DELIVERY_UNSEALED_TEST_RUN, undefined, 'a proven seal needs no second mark');
+  assert.equal(outer.DELIVERY_SEAL_ACTIVE, 'tok');
+  for (const sealVar of ['DELIVERY_SEAL_ACTIVE', 'DELIVERY_SEALED_RUN']) {
+    const sealed = clearRoleEnv({ [sealVar]: 'tok' }, { outerSeal: () => false });
+    assert.equal(sealed.DELIVERY_UNSEALED_TEST_RUN, undefined, `${sealVar} is the proof; no second mark is added`);
+  }
+  assert.equal(clearRoleEnv({ DELIVERY_UNSEALED_TEST_RUN: '1' }, { outerSeal: () => false }).DELIVERY_UNSEALED_TEST_RUN, '1');
+  // an environment object handed in is only cleared
+  assert.equal(clearRoleEnv({ PATH: '/p' }).DELIVERY_UNSEALED_TEST_RUN, undefined);
+});

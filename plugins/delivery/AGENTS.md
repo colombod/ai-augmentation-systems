@@ -123,6 +123,11 @@ plugin, and every session it starts, follows them without being reminded.
 ## Conventions
 
 - Tests: `scripts/testing/run-tests.js` in this plugin (CI runs the same); it clears the role
-  variables a role session carries.
+  variables a role session carries. Where the environment is already sealed and bubblewrap cannot nest
+  (a sandbox of its own: process 1 is bubblewrap, /tmp is its own tmpfs, the account's home directory is not mounted), run
+  `DELIVERY_SEAL_ACTIVE=1 node scripts/testing/run-tests.js`: the runner checks that proof, says it did
+  not seal again, and refuses the flag anywhere it does not hold. A test file run on its own
+  (`node --test <file>`) takes the same seal when it is in such a sandbox, and otherwise carries the mark
+  of a test run, so it reads no real sessions, units or service directory of the machine.
 - Every pull request is reviewed independently before it merges (the `pr-reviewer` agent, through the
   Delivery Manager's merge gate, for team work).
