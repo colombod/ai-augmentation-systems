@@ -93,6 +93,7 @@ const PROCESS_FILES = {
   'scripts/team-status.js': 'bd and git, for the roster',
   'scripts/lib/session-identity.js': 'ps and lsof, to read the processes above a command on macOS (which session runs it); it starts no session',
   'scripts/testing/fake-bd.js': 'git, as the stand-in bd reads its origin',
+  'scripts/testing/fake-procs.js': 'sh named claude, the stand-in session a test runs a command under (spawnInSession, startInSession); it starts no real session',
   'scripts/testing/goal-fixture.js': 'git init, so a test project is a git repository whose operator store is under .git',
   'scripts/testing/role-harness.js': 'the hook scripts under test, through node',
   'scripts/testing/run-tests.js': 'bwrap and node --test, the sealed runner',
@@ -117,6 +118,7 @@ const SESSION_FILES = {
   'scripts/watchdog.js': 'reads claude agents and wakes a session through startRole',
   'scripts/lib/owner-stop.js': 'stops role sessions on the owner\'s order (goal.js stop); names claude only to list them; it starts none',
   'scripts/lib/team-revive.js': 'names claude remote-control to recognise a role unit; it runs only systemctl is-enabled and is-active',
+  'scripts/testing/fake-procs.js': 'names claude as the argv0 of a stand-in sh, so a test command reads a role session above it; it runs only /bin/sh',
 };
 // The starts that go through a user unit, not a scope (hjx.1.6.10.1.2.1): the unit is the role's start
 // path and holds its own TasksMax, so these are allowed by name, each with its reason, and each is checked
@@ -134,6 +136,8 @@ const ALLOWED = {
   'scripts/lib/self-update.js#execFileSync(bin, args': 'self-update\'s exec of gh and `claude plugin`, which start no role session',
   'scripts/team-revive.js#spawn(bin, args': 'spawnRemote, the primitive every revive start calls with a roleCommand result',
   'scripts/team-revive.js#spawn(bin, was.args': 'the plain start after systemd-run refused the scope, taken once the sessions are listed again (PR 189)',
+  'scripts/testing/fake-procs.js#spawnSync(\'/bin/sh\', sessionArgv': 'spawnInSession: /bin/sh named claude in a test\'s session folder, the stand-in a test command runs under; no real session',
+  'scripts/testing/fake-procs.js#spawn(\'/bin/sh\', sessionArgv': 'startInSession: the same stand-in, started in the background for a test that runs two commands at once',
   'scripts/watchdog.js#spawn(bin, c.args': 'wake()\'s injected spawner, whose default is spawnWake, which starts through startRole',
 };
 const keyOf = (c) => `${c.rel}#${c.fn}(${c.text}`;
