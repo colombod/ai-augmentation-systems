@@ -1488,3 +1488,33 @@ test('onboard: a plugin install that fails stops the run and says so; the plain 
   assert.ok(!own.retired && own.served_by === undefined, JSON.stringify(own));
   assert.doesNotMatch(r.out, /plugin: |owner's record/);
 });
+
+test('the plugin row: outside a role session the fix names claude plugin install --scope local; inside one it names plugin-local.js', () => {
+  const fs = require('fs'); const os = require('os'); const path = require('path');
+  const cfg = fs.mkdtempSync(path.join(os.tmpdir(), 'cfg-'));
+  fs.mkdirSync(path.join(cfg, 'plugins'));
+  fs.writeFileSync(path.join(cfg, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: {} }));
+  const S = require('./start.js');
+  const row = (env) => S.pluginRow({ CLAUDE_CONFIG_DIR: cfg, ...env });
+  assert.match(row({}).fix, /claude plugin install delivery@ai-augmentation-systems --scope local/);
+  const inRole = row({ DELIVERY_ROLE: 'chief-of-staff', DELIVERY_ROLE_DIR: '/x/p-team/chief-of-staff' }).fix;
+  assert.match(inRole, /plugin-local\.js install --dir '\/x\/p-team\/chief-of-staff'/);
+  assert.doesNotMatch(inRole, /claude plugin install/);
+});
+
+test('--launch --keep-alive installs and starts nothing while the owner has stopped the team', () => {
+  const { goalProject } = require('./testing/goal-fixture.js');
+  const t = goalProject({ git: true });
+  const rec = recordingClaude();
+  const id = t.decide(t.say('stop everything'), 'stop everything', null);
+  const s = require('./lib/goal.js').stopOnOwnerWords({ root: t.root, who: { root: t.root, roleId: 'chief-of-staff', instance: 'chief-of-staff' }, record: id, store: t.root });
+  assert.equal(s.ok, true, JSON.stringify(s));
+  // the launch reads the stop on the same clock that recorded it: under run-tests.js --clock the suite's clock is
+  // moved, and start() builds its environment from nothing, so the offset is carried over by hand
+  const sameClock = process.env.TEST_CLOCK_OFFSET_MS ? { TEST_CLOCK_OFFSET_MS: process.env.TEST_CLOCK_OFFSET_MS, NODE_OPTIONS: process.env.NODE_OPTIONS || '' } : {};
+  const r = start(['--project', t.root, '--host', 'pc', '--launch', '--keep-alive', '--dry-run'], { env: { ...sameClock, DELIVERY_CLAUDE_BIN: rec.bin, SYSTEMCTL_LOG: path.join(rec.dir, 'systemctl.log') } });
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /launch: not started and no unit installed: the owner has paused the work/);
+  assert.doesNotMatch(r.out, /would start in|role unit|would install/);
+  assert.ok(!fs.existsSync(path.join(rec.dir, 'systemctl.log')));
+});

@@ -83,8 +83,9 @@ function loadPolicy({ pluginRoot, projectRoot, briefRef }) {
 }
 
 // Harness permission rules that pre-allow a lane's own commands, so a worker session does not stop
-// on a permission prompt only the operator can clear. Prefix rules only: the lane hook still runs
-// before the permission check and refuses whatever the lane does not allow (flags_none, scope).
+// on a permission prompt only the operator can clear. Prefix rules only. No hook is registered
+// that refuses anything (hooks.json): what the lane does not allow is refused only where prepare-role
+// writes a deny rule for it; flags_none and scope limits here are not enforced in a session.
 // Unrestricted (`any`) lanes get none: pre-allowing every command is not this hook's call.
 function laneAllowRules(policy, groups, pluginRoot) {
   if (!policy || policy.bash.includes('any')) return [];

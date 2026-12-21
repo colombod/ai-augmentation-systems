@@ -8,7 +8,7 @@ Words used below:
 
 - **Role session:** a Claude Code session started in a directory prepared for one role.
 - **Beads:** work items in the `bd` issue tracker. The team plans, claims and closes work as beads.
-- **Lane:** the files a role may edit and the commands it may run. A hook refuses anything outside it.
+- **Lane:** the files a role may edit and the commands it may run. The plugin registers no hook, so only the native permission rules prepare-role writes refuse anything; the rest is each role's own rule.
 - **Record id:** the id of one recorded operator decision or answer, such as `dec-chief-of-staff-000004`. Any session can check it with `operator.js verify`.
 - **Steward:** the role on a host that keeps the project checkout pulled and (re)starts role sessions there. On the host where you run `start.js --launch`, the launch starts the roles; on other hosts, run it there.
 
@@ -129,7 +129,7 @@ node <plugin-root>/scripts/start.js --project <project-root> --host laptop --mod
 node <plugin-root>/scripts/start.js --project <project-root> --host laptop --models balanced --product-repo <product-checkout>
 ```
 
-Other flags: `--launch` (start every role on this machine for you: each runs its first turn headless in its role directory, in the team's permission mode, and joins the team; nobody starts a session by hand; a role that already has a live session, in its role directory or under its `<instance>@<team>` name, is not started again, and none is started when Claude Code's list of open sessions cannot be read), `--keep-alive` (with `--launch`: install the watchdog job that resumes a role when its work is due, and wakes a role with any message sent to it while it was not running; on a host with systemd it first installs the Chief of Staff's own user unit, which starts and restarts that session, unless a unit you wrote yourself already serves its directory, which `start.js --check` then names with the fix), `--preset minimal|full` (default `minimal`: Chief of Staff, Product Manager, Delivery Manager, one builder; `full` adds Staffing, the Progress Observer, the Spike Researcher, the Reality Checker and the Technical Writer; the Reality Checker also joins `minimal` when a declared surface is not scriptable, or with `--reality-checker`), `--models quality|balanced|economy` (default `balanced`; see the README's Models section), `--prefix <bd prefix>` (default: the project directory name), `--runner superpowers|attractor|plain` for the builder (default `plain`), `--permission-mode <mode>` (default `auto`: the sessions run without asking you to approve each step, inside the lane hook's limits; `default` uses your own Claude Code default and may ask), `--team-dir <dir>` and `--user <name>` (passed to `prepare-role`).
+Other flags: `--launch` (start every role on this machine for you: each runs its first turn headless in its role directory, in the team's permission mode, and joins the team; nobody starts a session by hand; a role that already has a live session, in its role directory or under its `<instance>@<team>` name, is not started again, and none is started when Claude Code's list of open sessions cannot be read), `--keep-alive` (with `--launch`: install the watchdog job that resumes a role when its work is due, and wakes a role with any message sent to it while it was not running; on a host with systemd it first installs the Chief of Staff's own user unit, which starts and restarts that session, unless a unit you wrote yourself already serves its directory, which `start.js --check` then names with the fix), `--preset minimal|full` (default `minimal`: Chief of Staff, Product Manager, Delivery Manager, one builder; `full` adds Staffing, the Progress Observer, the Spike Researcher, the Reality Checker and the Technical Writer; the Reality Checker also joins `minimal` when a declared surface is not scriptable, or with `--reality-checker`), `--models quality|balanced|economy` (default `balanced`; see the README's Models section), `--prefix <bd prefix>` (default: the project directory name), `--runner superpowers|attractor|plain` for the builder (default `plain`), `--permission-mode <mode>` (default `auto`: the sessions run without asking you to approve each step, with the native permission rules still refusing some commands; `default` uses your own Claude Code default and may ask), `--team-dir <dir>` and `--user <name>` (passed to `prepare-role`).
 
 The real run, against a throwaway fixture (paths shortened to placeholders):
 
@@ -153,7 +153,7 @@ Start each session in its own terminal, the Chief of Staff first:
   cd <team-dir>/product-manager && claude --permission-mode auto --name product-manager@acme
   cd <team-dir>/delivery-lead && claude --permission-mode auto --name delivery-lead@acme
   cd <team-dir>/builder && claude --permission-mode auto --name builder@acme
-  (--permission-mode auto: the sessions run without asking you to approve each step; the lane hook still limits what each role can do. Pass --permission-mode default to be asked instead)
+  (--permission-mode auto: the sessions run without asking you to approve each step; the permission settings in each role folder refuse some commands; the rest is rules each role keeps itself. Pass --permission-mode default to be asked instead)
 
 Then:
   1. In every session, run /delivery:team join.
@@ -263,7 +263,7 @@ cd <team-dir>/chief-of-staff
 claude --permission-mode <mode> --name chief-of-staff@<team>
 ```
 
-`<mode>` is your choice for that role (`claude --help` lists the modes). The lane hook runs before every file write, shell command and MCP call. The model comes from the role's `settings.local.json`. Name each session `<instance>@<team>`, where `<team>` is the bead prefix in `team.json` without a trailing `-` (start.js prints the exact command): session names are shared by every Claude Code session on the machine, so two teams on one host that both named a session `chief-of-staff` would reach each other's. `/delivery:team join` reports to the Chief of Staff by the name `ListAgents` shows for its session, or by its `uds:` address: the `<instance>@<team>` name says which session is which role, but `SendMessage` refuses any name with `@`. A role session's message to a name that can reach another team's session is refused, and the refusal lists this team's live sessions by the name to send to. The plugin registers no hook: Claude Code loads the role's `CLAUDE.local.md` by itself, and the session registers itself in the roster with `node <plugin>/scripts/team-join.js register` (the `/delivery:team join` step runs it), after which `team-status.js` shows it `live`.
+`<mode>` is your choice for that role (`claude --help` lists the modes). The role's native permission rules refuse some commands; nothing else checks the rest. The model comes from the role's `settings.local.json`. Name each session `<instance>@<team>`, where `<team>` is the bead prefix in `team.json` without a trailing `-` (start.js prints the exact command): session names are shared by every Claude Code session on the machine, so two teams on one host that both named a session `chief-of-staff` would reach each other's. `/delivery:team join` reports to the Chief of Staff by the name `ListAgents` shows for its session, or by its `uds:` address: the `<instance>@<team>` name says which session is which role, but `SendMessage` refuses any name with `@`. A role session's message to a name that can reach another team's session is refused, and the refusal lists this team's live sessions by the name to send to. The plugin registers no hook: Claude Code loads the role's `CLAUDE.local.md` by itself, and the session registers itself in the roster with `node <plugin>/scripts/team-join.js register` (the `/delivery:team join` step runs it), after which `team-status.js` shows it `live`.
 
 ## 5. Join, then check the team
 
@@ -478,38 +478,14 @@ The Reality Checker runs the four checks above on the real install after each re
 
 ## Troubleshooting
 
-**1. "This directory was not prepared as a role", or a write refused with `not_allowed`.** The role marker `.delivery-role.json` is missing, or the session is not in its role directory, or `DELIVERY_ROLE` does not name the marker's instance. Run `prepare-role` for that instance and start the session in the directory it prints. Without a valid marker the lane hook does not apply at all, and `operator.js` refuses every write:
+**1. "This directory was not prepared as a role", or a write refused with `not_allowed`.** The role marker `.delivery-role.json` is missing, or the session is not in its role directory, or `DELIVERY_ROLE` does not name the marker's instance. Run `prepare-role` for that instance and start the session in the directory it prints. Without a valid marker `operator.js` refuses every write:
 
 ```
 refused (not_allowed): no valid role marker for this session, so nothing can be recorded here; run operator.js from a delivery role session (prepare-role writes the marker and sets DELIVERY_ROLE). Reading (verify, show, pending, find, ledger) works anywhere
 ```
 
-**2. Every tool call is denied with "the lane cannot be checked".** `team.json` or `hosts.json` in `<project-root>` does not load (for example, a broken edit). A role session then fails closed and allows only restoring the manifest:
+**2. `bd` cannot find the database.** From a role directory `bd where` says `No active beads workspace found`, and `/delivery:team` warns `bd unreachable from role directories: run bd init in the project root, then rerun prepare-role so the roles get BEADS_DIR`. The role's `settings.local.json` has no `BEADS_DIR`, usually because `prepare-role` ran before `bd init`. Run `bd init` in `<project-root>` if needed, run `prepare-role` again for each instance, and restart the sessions.
 
-```
-Role chief-of-staff: the lane cannot be checked (manifest: team.json: invalid JSON (...)), so nothing that writes or runs is allowed. Restore the manifest with `git -C <project-root> checkout -- .delivery/team/team.json` (allowed), or tell the Chief of Staff by SendMessage.
-```
+**3. `bd` fails on Windows, or `[FAIL] bd (beads)` names Smart App Control.** See [Setting up beads](#setting-up-beads), Windows. Blocks are also logged in Event Viewer under Microsoft-Windows-CodeIntegrity/Operational.
 
-Run the restore command it names, or fix the file from outside the session.
-
-**3. `bd` cannot find the database.** From a role directory `bd where` says `No active beads workspace found`, and `/delivery:team` warns `bd unreachable from role directories: run bd init in the project root, then rerun prepare-role so the roles get BEADS_DIR`. The role's `settings.local.json` has no `BEADS_DIR`, usually because `prepare-role` ran before `bd init`. Run `bd init` in `<project-root>` if needed, run `prepare-role` again for each instance, and restart the sessions.
-
-**4. `bd` fails on Windows, or `[FAIL] bd (beads)` names Smart App Control.** See [Setting up beads](#setting-up-beads), Windows. Blocks are also logged in Event Viewer under Microsoft-Windows-CodeIntegrity/Operational.
-
-**5. `format_unrecognised`.** `operator.js sync` or `record` reports that the transcript format was not recognised. Capture relies on an undocumented field the harness writes on each transcript entry; when it changes, recording fails closed rather than trusting what it cannot read. Nothing is recorded until the transcript reader in `scripts/lib/transcript.js` is updated. Tell whoever maintains the plugin; `operator.js sync --format-check` shows the state.
-
-**6. The Chief of Staff's turn is blocked by its Stop hook** (once per turn: the first stop). Two common reasons, both with the way out in the message:
-
-- An input of yours has no record. The Chief of Staff records it or acks it, then carries on:
-
-  ```
-  You have an operator input with no record: in-laptop-000003 ("ok thanks"). Record the decision (...) or acknowledge it (`node <plugin-root>/scripts/operator.js ack --input in-laptop-000003 --reason '<why this is not a decision>'`; for chat, `node <plugin-root>/scripts/operator.js ack --pending --reason 'conversational'` acks them all at once), then send the record id to the sessions that need it with SendMessage. Do not ask the operator to relay it.
-  ```
-
-- It asked you to pass something on. The relay guard quotes the clause; the Chief of Staff rewrites only that clause and sends the record id itself:
-
-  ```
-  You carry answers; the operator does not. You wrote: "Please tell the builder to include cancelled orders". Rewrite only that clause: a decision only the operator can make goes into your next batched briefing (if it blocks work now, ask it once here yourself); record the answer, then send the record id yourself with SendMessage.
-  ```
-
-  The relay guard is a heuristic backstop: it catches common phrasings, not all of them.
+**4. `format_unrecognised`.** `operator.js sync` or `record` reports that the transcript format was not recognised. Capture relies on an undocumented field the harness writes on each transcript entry; when it changes, recording fails closed rather than trusting what it cannot read. Nothing is recorded until the transcript reader in `scripts/lib/transcript.js` is updated. Tell whoever maintains the plugin; `operator.js sync --format-check` shows the state.

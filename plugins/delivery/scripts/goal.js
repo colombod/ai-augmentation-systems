@@ -10,20 +10,28 @@
 //                                                       operator.js record --answers <q> --goal <field>=<value>;
 //                                                       free text only with the typed judge's yes as well
 //   goal.js pause --trigger andon:<ev-row-id>          a failed check row pauses work until a pass follows
+//   goal.js stop --owner-record <dec-id> [--record-project <root>] [--all-products] [--include-self]
+//                                                       the owner's recorded words ask to stop or pause (a human
+//                                                       input; "stop everything", "pause the team", "halt"): sets
+//                                                       the pause with no click and stops the running role sessions
+//                                                       and wakes (lib/owner-stop.js); --all-products when the words
+//                                                       say everything; the calling session is kept without
+//                                                       --include-self. Resuming still needs the Yes/No question.
 // No role sets a budget, a pause, the scope or the approval policy on its own say-so. Writes need a
 // role session (the role comes from its marker); without one they are refused.
 // Exit codes: 0 ok; 1 refused; 2 usage.
 const Goal = require('./lib/goal.js');
 const { whoAmI } = require('./lib/gate-context.js');
 
-const USAGE = 'usage: goal.js show [--json] | goal.js sheet [--json] | goal.js ask <field> <value> | goal.js set <field> <value> --record <dec-id> | goal.js pause --trigger andon:<failed evidence row id>';
+const USAGE = 'usage: goal.js show [--json] | goal.js sheet [--json] | goal.js ask <field> <value> | goal.js set <field> <value> --record <dec-id> | goal.js pause --trigger andon:<failed evidence row id> | goal.js stop --owner-record <dec-id> [--record-project <root>] [--project <root>] [--all-products] [--include-self]';
 
 function parse(argv) {
-  const out = { _: [], json: false };
+  const out = { _: [], json: false, 'all-products': false, 'include-self': false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--json') out.json = true;
-    else if (['--record', '--trigger', '--project'].includes(a)) { if (argv[i + 1] === undefined) throw new Error(`${a} needs a value`); out[a.slice(2)] = argv[++i]; }
+    else if (a === '--all-products' || a === '--include-self') out[a.slice(2)] = true;
+    else if (['--record', '--trigger', '--project', '--owner-record', '--record-project'].includes(a)) { if (argv[i + 1] === undefined) throw new Error(`${a} needs a value`); out[a.slice(2)] = argv[++i]; }
     else if (a.startsWith('--')) throw new Error(`unknown option ${a}`);
     else out._.push(a);
   }
@@ -32,18 +40,28 @@ function parse(argv) {
 
 // judged: the typed judge's goal_instruction answer for a set ({ p, model }), asked by the CLI when the
 // judge is on (see judgeFor); undefined means the judge is off and the rule alone decides.
-function main(argv, { cwd = process.cwd(), env = process.env, now, who: given, verifyRecord, bd, judged, recordQuestion, gh, ci, budget, pending } = {}) {
+function main(argv, { cwd = process.cwd(), env = process.env, now, who: given, verifyRecord, bd, judged, recordQuestion, gh, ci, budget, pending, stopDeps } = {}) {
   const a = parse(argv);
-  const who = given || whoAmI({ cwd, env, project: a.project });
+  let who = given || whoAmI({ cwd, env, project: a.project });
   if (!who.root) return { code: 2, out: 'goal.js: no project found; pass --project <root>' };
+  // a read-only view of a product the caller's project serves: --project is honoured (the marker names the caller's own)
+  const asked = a.project ? require('path').resolve(cwd, a.project) : null;
+  const viewing = asked && (a._[0] === 'show' || a._[0] === 'sheet') && asked !== require('path').resolve(who.root);
+  if (viewing) {
+    const sv = require('./lib/owner-stop.js').servedBy(asked, who.root, stopDeps || {});
+    if (!sv.ok) return { code: 1, out: `goal.js: ${asked} is not a product ${who.root} serves: ${sv.why}.\nShowing nothing.` };
+    let team = null;
+    try { team = require('./lib/manifest.js').loadManifest(asked).team; } catch (err) { team = null; }
+    who = { ...who, root: asked, team };
+  }
   const [cmd, field, value] = a._;
   if (cmd === 'show') {
     if (a.json) {
       const g = Goal.read(who.root);
       const values = Object.fromEntries([...Object.keys(Goal.FIELDS).filter((f) => !Goal.FIELDS[f].op), 'scope', 'areas'].map((f) => [f, Goal.value(who.root, f, { g, verifyRecord, warn: false })]));
-      return { code: 0, out: JSON.stringify({ values, fields: g.fields, pause: Goal.activePause(who.root, { verifyRecord, beadOf: beadReader(who, bd) }) }, null, 2) };
+      return { code: 0, out: JSON.stringify({ project: who.root, values, fields: g.fields, pause: Goal.activePause(who.root, { verifyRecord, beadOf: beadReader(who, bd) }) }, null, 2) };
     }
-    return { code: 0, out: Goal.showLines(who.root, { verifyRecord, beadOf: beadReader(who, bd) }).join('\n') };
+    return { code: 0, out: [`showing project ${who.root}`, ...Goal.showLines(who.root, { verifyRecord, beadOf: beadReader(who, bd) })].join('\n') };
   }
   if (cmd === 'sheet') {
     const DP = require('./lib/daily-plan.js');
@@ -79,6 +97,10 @@ function main(argv, { cwd = process.cwd(), env = process.env, now, who: given, v
     const r = Goal.set({ root: who.root, who, field, value, record: a.record, verifyRecord, judged, now });
     if (!r.ok) return { code: 1, out: `goal.js: refused: ${r.error}.\nTo change it, ${fix}` };
     return { code: 0, out: `${field} = ${Array.isArray(r.entry.value) ? r.entry.value.join(', ') : r.entry.value} under ${a.record}` };
+  }
+  if (cmd === 'stop' && a['owner-record']) {
+    if (a.project && a['all-products']) return { code: 2, out: `goal.js: --project and --all-products together: name one product, or all of them.\n${USAGE}` };
+    return require('./lib/owner-stop.js').ownerStop({ record: a['owner-record'], store: a['record-project'] ? require('path').resolve(cwd, a['record-project']) : who.root, project: a.project && who.root && require('path').resolve(cwd, a.project) !== require('path').resolve(who.root) ? require('path').resolve(cwd, a.project) : null, all: a['all-products'], includeSelf: a['include-self'] }, who, { env, now, verifyRecord, ...(stopDeps || {}) });
   }
   if (cmd === 'pause' && a.trigger) {
     if (!Goal.TRIGGER_WRITERS.includes(who.roleId)) return { code: 1, out: 'goal.js: a trigger pause is the Delivery Manager\'s.\nMessage the Delivery Manager.' };

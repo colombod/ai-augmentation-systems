@@ -269,7 +269,8 @@ test('hardening a/b: native deny rules per role, idempotent, keeping the user\'s
   // no role here has a reach lane: browser, desktop and computer-use servers are denied to all (R-05)
   const R = require('./prepare-role.js').REACH_DENY;
   assert.deepEqual(R, ['mcp__Claude_Browser', 'mcp__claude-in-chrome', 'mcp__computer-use', 'mcp__Claude_Code_iOS_Simulator', 'mcp__playwright', 'mcp__chrome-devtools', 'mcp__puppeteer']);
-  const deny = (instance) => denyAll(instance).filter((r) => !R.includes(r));
+  const PD = require('./prepare-role.js').PLUGIN_SCOPE_DENY;
+  const deny = (instance) => denyAll(instance).filter((r) => !R.includes(r) && !PD.includes(r));
   for (const i of ['chief-of-staff', 'product-manager', 'delivery-lead', 'builder-1']) assert.deepEqual(denyAll(i).filter((r) => R.includes(r)), R.slice().sort(), i);
   assert.deepEqual(deny('chief-of-staff'), ['Bash(curl:*)', M, 'Bash(git push:*)', 'Bash(rm:*)', 'Bash(sudo:*)', 'Bash(wget:*)'].sort());
   // the product manager, delivery lead and staffing push plan documents (git-write-project)
@@ -303,9 +304,9 @@ test('A5: a builder gets DELIVERY_LARGE_MODEL from its manifest large_model (def
   assert.equal(envOf('chief-of-staff').DELIVERY_LARGE_MODEL, undefined);
   const file = path.join(projectRoot, '.delivery', 'team', 'team.json');
   const team = JSON.parse(fs.readFileSync(file, 'utf8'));
-  team.roles.find((r) => r.id === 'builder').large_model = 'sonnet';
+  team.roles.find((r) => r.id === 'builder').large_model = 'opus';
   fs.writeFileSync(file, JSON.stringify(team));
-  assert.equal(envOf('builder-1').DELIVERY_LARGE_MODEL, 'sonnet');
+  assert.equal(envOf('builder-1').DELIVERY_LARGE_MODEL, 'opus');
 });
 
 test('ruling 4: prepare-role --instance delivery-manager prepares the delivery-lead instance', () => {
@@ -795,4 +796,42 @@ test('04ho: the Chief of Staff prepares on the owner\'s record to onboard this p
   const { roleDir } = prep('chief-of-staff', record(`please onboard ${name}`));
   assert.equal(JSON.parse(fs.readFileSync(path.join(roleDir, '.delivery-role.json'), 'utf8')).instance, 'reality-checker');
   assert.ok(fs.existsSync(path.join(roleDir, '.claude', 'settings.local.json')));
+});
+
+test('E: every role denies every claude plugin install|i|update|enable and claude plugins form; plugin-local.js is not matched', () => {
+  const projectRoot = scratchProjectRepo();
+  const teamDir = fs.mkdtempSync(path.join(os.tmpdir(), 'team-'));
+  const PD = require('./prepare-role.js').PLUGIN_SCOPE_DENY;
+  assert.deepEqual(PD, ['Bash(claude plugin install:*)', 'Bash(claude plugin i:*)', 'Bash(claude plugin update:*)', 'Bash(claude plugin enable:*)', 'Bash(claude plugins:*)']);
+  for (const instance of ['chief-of-staff', 'product-manager', 'delivery-lead', 'builder-1', 'staffing']) {
+    const { roleDir } = prepareRole({ projectRoot, instance, teamDir, pluginRoot: PLUGIN_ROOT, user: 'tester' });
+    const s = JSON.parse(fs.readFileSync(path.join(roleDir, '.claude', 'settings.local.json'), 'utf8'));
+    for (const r of PD) assert.ok(s.permissions.deny.includes(r), `${instance}: ${r}`);
+  }
+  // `Bash(x:*)` matches a command that starts with x
+  const blocked = (cmd) => PD.some((r) => cmd === r.slice(5, -3) || cmd.startsWith(`${r.slice(5, -3)} `));
+  for (const cmd of ['claude plugin install delivery@ai-augmentation-systems', 'claude plugin install delivery@x --scope local', 'claude plugin i delivery', 'claude plugin update delivery --scope user', 'claude plugin enable delivery -s user', 'claude plugins install x']) assert.ok(blocked(cmd), cmd);
+  assert.ok(!blocked('node /p/scripts/plugin-local.js install'));
+  assert.ok(!blocked('claude plugin list'));
+});
+
+test('E: prepare-role drops allow rules that name another version of the delivery plugin cache, keeps the current one and the user\'s own', () => {
+  const { staleVersionRule, currentPluginVersion } = require('./prepare-role.js');
+  const base = '/h/.claude/plugins/cache/m/delivery';
+  assert.equal(currentPluginVersion(`${base}/0.65.17`), '0.65.17');
+  assert.ok(staleVersionRule(`Bash(node ${base}/0.65.16/scripts/x.js:*)`, '0.65.17'));
+  assert.ok(!staleVersionRule(`Bash(node ${base}/0.65.17/scripts/x.js:*)`, '0.65.17'));
+  assert.ok(!staleVersionRule('Bash(npm test:*)', '0.65.17'));
+  const projectRoot = scratchProjectRepo();
+  const teamDir = fs.mkdtempSync(path.join(os.tmpdir(), 'team-'));
+  const first = prepareRole({ projectRoot, instance: 'chief-of-staff', teamDir, pluginRoot: PLUGIN_ROOT, user: 'tester' });
+  const file = path.join(first.roleDir, '.claude', 'settings.local.json');
+  const s = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const stale = `Bash(node ${base}/0.1.0/scripts/start.js:*)`;
+  s.permissions.allow = [...(s.permissions.allow || []), stale, 'Bash(npm test:*)'];
+  fs.writeFileSync(file, JSON.stringify(s));
+  prepareRole({ projectRoot, instance: 'chief-of-staff', teamDir, pluginRoot: PLUGIN_ROOT, user: 'tester' });
+  const allow = JSON.parse(fs.readFileSync(file, 'utf8')).permissions.allow;
+  assert.ok(!allow.includes(stale), 'stale version rule dropped');
+  assert.ok(allow.includes('Bash(npm test:*)'), 'user rule kept');
 });

@@ -25,7 +25,7 @@ function remoteOf(repo) {
   try { return git(repo, 'remote', 'get-url', 'origin'); } catch (err) { return null; }
 }
 
-// operator channels only the operator-facing roles use (the ask-guard hook is the second layer)
+// operator channels only the operator-facing roles use (no hook guards them: hooks.json registers none that refuses)
 const OPERATOR_FACING_ROLES = new Set(['chief-of-staff', 'product-manager']);
 const OPERATOR_CHANNEL_TOOLS = ['AskUserQuestion', 'PushNotification', 'SendUserFile'];
 // merging belongs to the Delivery Manager; every other role gets the native backstop too
@@ -38,6 +38,26 @@ const REACH_DENY = REACH_PREFIXES.map((p) => p.replace(/__$/, ''));
 // in a reach lane: never credentials, the clipboard or full control (sign-in is an owner-queue step);
 // a builder's local reach also never gets the owner's own Chrome or desktop
 const REACH_TOOL_DENY = ['mcp__claude-in-chrome__request_credentials', 'mcp__computer-use__read_clipboard', 'mcp__computer-use__write_clipboard', 'mcp__computer-use__request_full_control', 'mcp__computer-use__request_teach_access'];
+// No role session installs, updates or enables a plugin itself: every `claude plugin install|i|update|enable`
+// form and every `claude plugins ...` form is denied outright, whatever the scope flag says. The one
+// sanctioned way is `node scripts/plugin-local.js install|update`, which always passes --scope local and
+// refuses any other scope. Not blocked: a role that reaches claude through another program (a script, an
+// interpreter, `env`, a shell it starts), and other `claude plugin` verbs (list, marketplace, disable ...).
+const PLUGIN_SCOPE_DENY = [];
+for (const v of ['install', 'i', 'update', 'enable']) PLUGIN_SCOPE_DENY.push(`Bash(claude plugin ${v}:*)`);
+PLUGIN_SCOPE_DENY.push('Bash(claude plugins:*)');
+// An allow rule that names this plugin's versioned cache directory (.../plugins/cache/<m>/delivery/<v>/)
+// goes stale at the next version. -> true when the rule names another version than `current`.
+const CACHE_VERSION = /plugins\/cache\/[^/\s)]+\/delivery\/([^/\s)]+)(?=\/|[\s)*:]|$)/g;
+function staleVersionRule(rule, current) {
+  const seen = [...String(rule).matchAll(CACHE_VERSION)].map((m) => m[1]);
+  return !!current && seen.length > 0 && seen.some((v) => v !== current);
+}
+function currentPluginVersion(pluginRoot) {
+  const m = /plugins\/cache\/[^/]+\/delivery\/([^/]+)\/?$/.exec(path.resolve(pluginRoot).split(path.sep).join('/'));
+  if (m) return m[1];
+  try { return JSON.parse(fs.readFileSync(path.join(pluginRoot, '.claude-plugin', 'plugin.json'), 'utf8')).version || null; } catch (e) { return null; }
+}
 const reachDeny = (reach) => (!reach ? REACH_DENY : reach === 'local' ? OWNER_SERVERS.map((s) => `mcp__${s}`) : REACH_TOOL_DENY);
 
 // The preparing shell's PATH in its own order (so the bd and claude it selects stay the ones selected),
@@ -325,7 +345,8 @@ function prepareRole({ projectRoot, instance, teamDir, pluginRoot, productRepo, 
     let ownedAllow = [];
     try { ownedAllow = JSON.parse(fs.readFileSync(allowFile, 'utf8')).allow || []; } catch (e) { ownedAllow = []; }
     const haveAllow = Array.isArray(settings.permissions.allow) ? settings.permissions.allow : [];
-    const userAllow = haveAllow.filter((r) => !ownedAllow.includes(r) || laneRules.includes(r));
+    const curVersion = currentPluginVersion(pluginRoot);
+    const userAllow = haveAllow.filter((r) => (!ownedAllow.includes(r) || laneRules.includes(r)) && !staleVersionRule(r, curVersion));
     const allow = [...new Set([...userAllow, ...approved.rules])];
     if (allow.length) settings.permissions.allow = allow; else delete settings.permissions.allow;
     sidecars.push([allowFile, { allow: approved.rules.filter((r) => !userAllow.includes(r)) }]);
@@ -344,6 +365,7 @@ function prepareRole({ projectRoot, instance, teamDir, pluginRoot, productRepo, 
       ...(operatorFacing ? [] : OPERATOR_CHANNEL_TOOLS),
       ...(unrestricted ? [] : LANE_BACKSTOP_DENY.filter((r) => !laneRules.includes(r))),
       ...(role.id === 'delivery-lead' ? [] : MERGE_DENY),
+      ...PLUGIN_SCOPE_DENY,
       ...reachDeny(policy.reach || reachOf(role)),
     ];
     // Only the rules this script added are its to take out again: they are listed in a sidecar next to
@@ -440,7 +462,7 @@ function parseArgs(argv) {
 }
 
 // exported before the CLI runs: prepareRole calls ownerApproved through module.exports (a test seam)
-module.exports = { wantedSettings, rolePath, reachDeny, REACH_DENY, OPERATOR_CHANNEL_TOOLS, LANE_BACKSTOP_DENY, MERGE_DENY, prepareRole, markerProblem, callerProblem, ownerApproved, permissionLabel };
+module.exports = { wantedSettings, rolePath, reachDeny, REACH_DENY, OPERATOR_CHANNEL_TOOLS, LANE_BACKSTOP_DENY, MERGE_DENY, prepareRole, markerProblem, callerProblem, ownerApproved, permissionLabel, PLUGIN_SCOPE_DENY, staleVersionRule, currentPluginVersion };
 
 if (require.main === module) {
   const args = parseArgs(process.argv.slice(2));

@@ -189,7 +189,14 @@ function pluginRow(env) {
   }
   const entries = installed && installed.plugins && installed.plugins[PLUGIN_ID];
   const entry = Array.isArray(entries) ? entries[0] : entries;
-  if (!entry) return { name: 'delivery plugin', status: 'warn', detail: 'not listed as installed', fix: `install it for this folder only: claude plugin install ${PLUGIN_ID} --scope local (--scope project shares it with everyone who uses the folder; --scope user installs it for every project on this machine)`, hard: false };
+  if (!entry) {
+    // in a role session `claude plugin install` is denied: the sanctioned way is plugin-local.js (always --scope local)
+    const inRole = !!(env.DELIVERY_ROLE || env.DELIVERY_ROLE_DIR);
+    const fix = inRole
+      ? `install it for this folder only: node ${path.join(PLUGIN_ROOT, 'scripts', 'plugin-local.js')} install${env.DELIVERY_ROLE_DIR ? ` --dir '${env.DELIVERY_ROLE_DIR}'` : ''} (always --scope local)`
+      : `install it for this folder only: claude plugin install ${PLUGIN_ID} --scope local (--scope project shares it with everyone who uses the folder; --scope user installs it for every project on this machine)`;
+    return { name: 'delivery plugin', status: 'warn', detail: 'not listed as installed', fix, hard: false };
+  }
   const settings = readJsonFile(path.join(configDir, 'settings.json'));
   const enabled = settings && settings.enabledPlugins ? settings.enabledPlugins[PLUGIN_ID] : undefined;
   if (enabled === false) return { name: 'delivery plugin', status: 'warn', detail: `installed (${entry.version || 'version unknown'}) but disabled in settings.json`, fix: 'enable it with /plugin', hard: false, version: entry.version, enabled };
@@ -278,11 +285,21 @@ function sealRow({ env = process.env, bwrap, freeBytes } = {}) {
 const JOIN_PROMPT = '/delivery:team join';
 // Each session is named `<instance>@<team>` (lib/session-name.js): names are machine-wide, and a bare
 // "chief-of-staff" reached another team's Chief of Staff on the same host.
+// Why nothing may be installed or started now, or null: the owner's pause holds (goal.js stop), or cannot be
+// read, which counts as held (fail closed, as the start pass reads it).
+function pausedBy(projectRoot) {
+  try {
+    const p = require('./lib/goal.js').activePause(projectRoot, { warn: false });
+    return p.paused ? `the owner has paused the work (${p.by || 'the owner'}); resume it with the owner's Yes (goal.js ask pause off) first` : null;
+  } catch (err) { return `the owner's pause could not be read (${String(err.message || err).split('\n')[0].slice(0, 120)}), so nothing is started`; }
+}
 function launchTeam({ projectRoot, prepared, host, permissionMode, prefix, env, dryRun, w, say, team = null }) {
   const bin = env.DELIVERY_CLAUDE_BIN || 'claude';
   const here = prepared.filter((p) => p.host === host);
   const elsewhere = prepared.filter((p) => p.host !== host).map((p) => `${p.instance} (${p.host})`);
   say(`  launch (on host "${host}"):`);
+  const held = pausedBy(projectRoot);
+  if (held) { say(`    not started: ${held}`); return { code: 1 }; }
   if (!here.length) { say(`    nothing to start: no role of this team runs on host "${host}" (pass --host with this machine's name in hosts.json)`); return { code: 1 }; }
   const roster = require('./lib/roster.js').readRoster(projectRoot).instances || {};
   const at = new Date().toISOString().replace(/[:.]/g, '-');
@@ -864,6 +881,8 @@ function scaffold(opts) {
   }
 
   if (launch) {
+    const held = pausedBy(projectRoot);
+    if (held) { say(`  launch: not started and no unit installed: ${held}`); return { code: 1, out };  }
     if (keepAlive) installRoleUnit({ projectRoot, env, dryRun, w, say });
     const launched = launchTeam({ projectRoot, prepared, host, permissionMode, prefix: team.prefix, env, dryRun, w, say, team });
     if (keepAlive) keepTeamAlive({ projectRoot, env, dryRun, w, say });
@@ -884,10 +903,10 @@ function scaffold(opts) {
   for (const { instance, roleDir } of prepared) say(`  ${startCommand(roleDir, instance, permissionMode, team.prefix)}`);
   // auto by default: a team whose sessions ask the operator to approve each step puts the operator
   // to work as the team's approver, which is what the team exists to remove (team rule 0). The lane
-  // hook and the native deny rules still bound what each role can do in any mode.
+  // native deny rules still bound some commands in any mode.
   say(permissionMode === 'default'
     ? '  (--permission-mode default: each session uses your own Claude Code default and may ask you to approve its steps)'
-    : `  (--permission-mode ${permissionMode}: the sessions run without asking you to approve each step; the lane hook still limits what each role can do. Pass --permission-mode default to be asked instead)`);
+    : `  (--permission-mode ${permissionMode}: the sessions run without asking you to approve each step; the permission settings in each role folder refuse some commands; the rest is rules each role keeps itself. Pass --permission-mode default to be asked instead)`);
   say('');
   say('Then:');
   say('  1. In every session, run /delivery:team join.');
@@ -1127,6 +1146,6 @@ function main(argv, { env = process.env, write = (s) => process.stdout.write(s),
   }
 }
 
-module.exports = { onboardOnRecord, installForFolder, migrate, migrateApply, pluginRow, sealRow, serviceLimitRows, doltUrlOf, githubOf, presetRoles, unscriptableSurfaces, MODEL_PRESETS, main, checkPrerequisites, formatCheck, scaffold, buildManifest, PRESETS, MIN_CLAUDE, MIN_NODE_MAJOR };
+module.exports = { pausedBy, onboardOnRecord, installForFolder, migrate, migrateApply, pluginRow, sealRow, serviceLimitRows, doltUrlOf, githubOf, presetRoles, unscriptableSurfaces, MODEL_PRESETS, main, checkPrerequisites, formatCheck, scaffold, buildManifest, PRESETS, MIN_CLAUDE, MIN_NODE_MAJOR };
 
 if (require.main === module) Promise.resolve(main(process.argv.slice(2))).then((c) => { process.exitCode = c; });
