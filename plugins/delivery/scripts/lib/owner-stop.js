@@ -130,11 +130,17 @@ function stopProduct(root, { who, includeSelf, own, deps }) {
 // manifest (git show HEAD:...), never the working file, so an edit nobody committed cannot make a product served.
 // -> { ok: true } | { why }
 const TEAM_FILE = '.delivery/team/team.json';
+// The team.json a project committed (git HEAD), parsed; throws when there is none to read.
+function committedTeam(root, deps = {}) {
+  const show = deps.gitShow || ((r) => require('child_process').execFileSync('git', ['-C', r, 'show', `HEAD:${TEAM_FILE}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 10000 }));
+  const team = JSON.parse(show(root));
+  if (!team || typeof team !== 'object' || Array.isArray(team)) throw new Error('not an object');
+  return team;
+}
 function servedBy(root, own, deps = {}) {
   const M = require('./manifest.js');
-  const show = deps.gitShow || ((r) => require('child_process').execFileSync('git', ['-C', r, 'show', `HEAD:${TEAM_FILE}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 10000 }));
   let team;
-  try { team = JSON.parse(show(root)); } catch (err) { return { why: `its committed ${TEAM_FILE} cannot be read (${firstLine(err)})` }; }
+  try { team = committedTeam(root, deps); } catch (err) { return { why: `its committed ${TEAM_FILE} cannot be read (${firstLine(err)})` }; }
   const cos = ((team && team.roles) || []).find((r) => M.canonicalRoleId(r.id) === 'chief-of-staff');
   if (!cos || !cos.served_by) return { why: 'its committed team.json names no served_by on its chief-of-staff role, so it has its own Chief of Staff' };
   return same_(cos.served_by, own) ? { ok: true } : { why: `its Chief of Staff is served by ${cos.served_by}, not by ${own}` };
@@ -179,12 +185,14 @@ function ownerStop(o, who, deps = {}) {
   const out = [`The owner's words in ${o.record}: "${w.quote}" -> ${w.value}${t.roots.length > 1 ? `, ${t.roots.length} products` : ''}.`];
   const left = [...(t.left || [])];
   const summary = [];
+  const pausedRoots = [];
   for (const l of left) out.push(`COULD NOT CHECK ${l}`);
   for (const root of t.roots) {
     const tag = `[${path.basename(root)}]`;
     const r = Goal.stopOnOwnerWords({ root, who: { ...who, root }, record: o.record, store: w.store, verifyRecord: deps.verifyRecord, now: deps.now, includeSelf: o.includeSelf });
     if (!r.ok) { out.push(`${tag} not paused: ${r.error}`); left.push(`${tag} not paused`); summary.push(`${tag} NOT paused, nothing stopped`); continue; }
-    out.push(`${tag} ${w.value}${r.already ? ' (already)' : ''} under ${o.record}: no role session or wake is started while it holds; resuming needs the owner's Yes in a question box`);
+    pausedRoots.push(root);
+    out.push(`${tag} ${w.value}${r.already ? ' (already)' : ''} under ${o.record}: no role session or wake is started while it holds`);
     const s = stopProduct(root, { who, includeSelf: o.includeSelf, own: same_(root, who.root), deps });
     out.push(...s.lines.map((l) => `${tag} ${l}`));
     if (!s.asked.length && !s.left.length) out.push(`${tag} no role session or wake was running`);
@@ -192,15 +200,29 @@ function ownerStop(o, who, deps = {}) {
     summary.push(`${tag} ${w.value}; ${s.lines.filter((l) => /^stopped/.test(l)).length} stopped, ${s.left.length} not confirmed stopped`);
   }
   out.push(...summary);
-  const paused = summary.some((l) => !/NOT paused/.test(l));
+  const paused = pausedRoots.length > 0;
   out.push(left.length ? `NOT everything is stopped: ${left.length} thing${left.length === 1 ? '' : 's'} above still run${left.length === 1 ? 's' : ''}, could not be stopped or could not be checked.` : 'Everything asked for is stopped.');
-  // the last line: what the owner is told about resuming, as it is (the role passes it on and words nothing of its own)
-  if (paused) out.push(RESUME_LINE);
+  // the last line: what the owner is told about resuming, as it is for the products paused here (the role passes it on and words nothing of its own)
+  if (paused) out.push(resumeLine(pausedRoots));
   return { code: left.length ? 1 : 0, out: out.join('\n') };
 }
 
-// How a resume really happens: only the owner's Yes lifts the pause (goal.js ask pause off puts the question
-// box; goal.js set pause off --record needs his recorded answer), and nothing starts while it holds.
-const RESUME_LINE = 'To resume, tell me to resume: I will then show you one question box, and the pause lifts only when you click Yes in it. Nothing starts again before that.';
+// How a resume really happens, said as it is for these products (lib/goal.js recordProblem and resolve):
+//   - the owner's Yes in the question box goal.js words lifts the pause (goal.js ask pause off, then goal.js set
+//     pause off --record), on every team;
+//   - where team.json sets goal.free_text true, his typed words to resume lift it as well, once recorded and
+//     read as that instruction by the typed judge (the same goal.js set pause off --record), so the sentence
+//     never says "only" the click there;
+//   - the pause is read from the record of the stop order each time: one that is revoked or no longer verifies
+//     stops holding, with no click. So "nothing starts before the click" is not said: nothing starts while it holds.
+// roots: the products paused; none given says it for a team with typed goal changes off (RESUME_LINE).
+function resumeLine(roots = [], { freeText = freeTextOn } = {}) {
+  const typed = roots.filter((r) => freeText(r));
+  const where = !typed.length ? null : typed.length === roots.length ? (roots.length === 1 ? 'on this team' : 'for these products') : `for ${typed.map((r) => path.basename(r)).join(', ')}`;
+  return `To resume, tell me to resume: I will then show you one question box, and the pause lifts when you click Yes in it${where ? `; ${where} your typed words to resume lift it too, once the typed judge confirms them` : ''}. Nothing starts again while the pause holds, and it holds as long as the record of your stop order stays valid.`;
+}
+// whether the team at root takes the owner's typed words for a goal change (lib/goal.js: team.json goal.free_text)
+const freeTextOn = (root) => require('./goal.js').freeTextOn(root);
+const RESUME_LINE = resumeLine();
 
-module.exports = { ownerStop, stopProduct, targetsOf, servedBy, RESUME_LINE };
+module.exports = { ownerStop, stopProduct, targetsOf, servedBy, committedTeam, RESUME_LINE, resumeLine };

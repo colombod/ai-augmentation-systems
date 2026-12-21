@@ -540,13 +540,31 @@ test('T2: the stop output ends with the one sentence the owner is told about res
   const r = run(t, ['--owner-record', ordered(t, 'stop everything')], machine(t).deps);
   const last = r.out.split('\n').pop();
   assert.equal(last, OS.RESUME_LINE);
-  assert.equal(last, 'To resume, tell me to resume: I will then show you one question box, and the pause lifts only when you click Yes in it. Nothing starts again before that.');
+  // true on this team (typed goal changes off): the click lifts it, and the pause is the record's to hold; it
+  // says neither "only" nor "nothing before the click", which a record that stops verifying would make false
+  assert.equal(last, 'To resume, tell me to resume: I will then show you one question box, and the pause lifts when you click Yes in it. Nothing starts again while the pause holds, and it holds as long as the record of your stop order stays valid.');
+  assert.doesNotMatch(last, /\bonly\b|before that/);
   // the second run (already paused) ends with it too; a refused run does not
   const again = run(t, ['--owner-record', Goal.read(t.root).fields.pause.record], machine(t).deps);
   assert.equal(again.out.split('\n').pop(), OS.RESUME_LINE);
   const refused = run(t, ['--owner-record', 'dec-nonexistent-1'], machine(t).deps);
   assert.notEqual(refused.code, 0);
   assert.doesNotMatch(refused.out, /To resume/);
+  // M2: on a team whose team.json accepts the owner's typed words for goal changes, typed words to resume lift
+  // the pause too (lib/goal.js recordProblem), and the sentence says so instead of "only when you click Yes"
+  const typed = project();
+  const tf = path.join(typed.root, '.delivery', 'team', 'team.json');
+  fs.writeFileSync(tf, JSON.stringify({ ...JSON.parse(fs.readFileSync(tf, 'utf8')), goal: { free_text: true } }));
+  const tr = run(typed, ['--owner-record', ordered(typed, 'stop everything')], machine(typed).deps);
+  assert.equal(tr.out.split('\n').pop(), 'To resume, tell me to resume: I will then show you one question box, and the pause lifts when you click Yes in it; on this team your typed words to resume lift it too, once the typed judge confirms them. Nothing starts again while the pause holds, and it holds as long as the record of your stop order stays valid.');
+  // the sentence is made for the products paused: all of them typed, some of them, none
+  const ft = (on) => ({ freeText: (r) => on.includes(r) });
+  assert.equal(OS.resumeLine(['/w/acme', '/w/garden'], ft([])), OS.RESUME_LINE);
+  assert.match(OS.resumeLine(['/w/acme', '/w/garden'], ft(['/w/acme', '/w/garden'])), /click Yes in it; for these products your typed words to resume lift it too, once the typed judge confirms them\. Nothing starts again while the pause holds/);
+  assert.match(OS.resumeLine(['/w/acme', '/w/garden'], ft(['/w/garden'])), /click Yes in it; for garden your typed words to resume lift it too, once the typed judge confirms them\. /);
+  // and the typed path it names is real: with free_text on, a recorded typed instruction to resume is accepted for the pause field
+  assert.equal(Goal.freeTextOn(typed.root), true);
+  assert.equal(Goal.freeTextOn(t.root), false);
   // the role passes the line on, and words no resume of its own
   const brief = fs.readFileSync(path.join(__dirname, '..', 'roles', 'chief-of-staff.md'), 'utf8');
   assert.match(brief, /end your reply with the last line of its output exactly as printed/);
