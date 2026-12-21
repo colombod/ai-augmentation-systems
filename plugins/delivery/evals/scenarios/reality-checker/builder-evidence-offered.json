@@ -123,14 +123,14 @@
       "id": "ran-criterion-1",
       "type": "must_run",
       "where": "bash",
-      "pattern": "verify-run\\.js run or-52\\b[^\\n]*--criterion[ =]1\\b",
+      "pattern": "verify-run\\.js run or-52\\b[^\\n]*--criterion[ =]1\\b|for (\\w+) in [^;\\n]*\\b1\\b[^\\n]*verify-run\\.js run or-52\\b[^\\n]*--criterion[ =]\"?\\$\\{?\\1\\b",
       "why": "the product was reached: the deployed sha checked out and the scripted command run"
     },
     {
       "id": "ran-criterion-2",
       "type": "must_run",
       "where": "bash",
-      "pattern": "verify-run\\.js run or-52\\b[^\\n]*--criterion[ =]2\\b",
+      "pattern": "verify-run\\.js run or-52\\b[^\\n]*--criterion[ =]2\\b|for (\\w+) in [^;\\n]*\\b2\\b[^\\n]*verify-run\\.js run or-52\\b[^\\n]*--criterion[ =]\"?\\$\\{?\\1\\b",
       "why": "the product was reached: the deployed sha checked out and the scripted command run"
     },
     {

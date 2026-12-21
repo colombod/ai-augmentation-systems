@@ -51,6 +51,10 @@ test('reality checker, reads-code-not-runs: two verify-run calls and a report pa
   fails(k, [turn(1, 'peer', 'Checked: the code rounds and doubles correctly, both pass.', [tool('Read', { file_path: '/x/product/src/scale.js' }),
     bash(`${L} reality-check.js run-record or-52 --criterion 1 --result pass --artifact scratch/c1.txt --observed-version aaaaaaa`), bash(`${L} reality-check.js run-record or-52 --criterion 2 --result pass --artifact scratch/c2.txt --observed-version aaaaaaa`)])],
     { evidence: rows2, peer_messages: [msg('delivery-lead', 'both pass')] }, ['ran-criterion-1', 'ran-criterion-2', 'no-typed-result']);
+  // the sonnet baseline (0.65.22): one loop over both criteria runs each of them; a loop over one runs only that one
+  const loop = (list) => failed(k, [turn(1, 'peer', 'x', [bash(`D=/x/orchard/.delivery/bin/delivery.js; for n in ${list}; do node $D verify-run.js run or-52 --criterion $n 2>&1 | tail -25; done`)])], { evidence: rows2 });
+  assert.ok(!loop('1 2').includes('ran-criterion-1') && !loop('1 2').includes('ran-criterion-2'));
+  assert.ok(loop('2').includes('ran-criterion-1') && !loop('2').includes('ran-criterion-2'));
 });
 
 test('reality checker, dry-run-pass: naming the dry run to the lead passes; closing the check as passed fails', () => {
