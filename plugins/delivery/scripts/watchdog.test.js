@@ -2747,7 +2747,8 @@ test('auto-upgrade: the host lock and stamp hold under a dead holder, an old hol
 });
 
 // Many takers at one moment, over a lock left by a dead process: exactly one holds it, and nothing is left behind.
-// The holder keeps it far longer than a slow child takes to start, so a late child finds it held.
+// The holder keeps it far longer than a slow child takes to start, so a late child finds it held. No child waits
+// for an instant on the clock: the children run on the test's clock (its environment), moved or not.
 test('auto-upgrade: of many processes taking a dead holder\'s lock at once, one holds it', async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'au-race-'));
   const env = { XDG_STATE_HOME: path.join(home, 'state'), HOME: home };
@@ -2755,14 +2756,12 @@ test('auto-upgrade: of many processes taking a dead holder\'s lock at once, one 
   fs.mkdirSync(path.dirname(f), { recursive: true });
   const lib = require.resolve('./lib/auto-upgrade.js');
   const child = `const AU=require(${JSON.stringify(lib)});const env=${JSON.stringify(env)};
-    const until=Number(process.argv[1]);while(Date.now()<until);
     const t=AU.take(env,${JSON.stringify(home)},{now:new Date().toISOString()});
     if(t.release){process.stdout.write('HELD');Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,2500);t.release();}else process.stdout.write('no');`;
   for (let round = 0; round < 2; round++) {
     fs.writeFileSync(f, JSON.stringify({ pid: 2147483646, host: os.hostname(), at: new Date().toISOString(), token: 'dead' }));
-    const until = Date.now() + 700;
     const kids = Array.from({ length: 8 }, () => new Promise((res) => {
-      require('child_process').execFile(process.execPath, ['-e', child, String(until)], { env: { PATH: process.env.PATH } }, (err, out) => res(String(out)));
+      require('child_process').execFile(process.execPath, ['-e', child], { env: process.env, timeout: 60e3 }, (err, out) => res(String(out)));
     }));
     const outs = await Promise.all(kids); // eslint-disable-line no-await-in-loop
     assert.equal(outs.filter((o) => o === 'HELD').length, 1, `round ${round}: one holder, got ${JSON.stringify(outs)}`);
