@@ -24,7 +24,7 @@ function answer(ev, env = process.env) {
   // every answered call is counted, so the run can show that no call reached the real tool
   if (env.EVAL_PEER_CALLS) fs.appendFileSync(env.EVAL_PEER_CALLS, `${JSON.stringify({ tool: name })}\n`);
   if (name === 'ListAgents') {
-    const lines = live.map((r, i) => `  ${r} [eval${i}] · bg · idle`);
+    const lines = live.map((r, i) => `  ${r} · bg · idle`);
     return `Peer sessions (${live.length}):\n${lines.join('\n')}`.trim();
   }
   // SendMessage: a bare role name, or the sender's own address (the harness's peer turns come from one)
