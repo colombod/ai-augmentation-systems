@@ -58,7 +58,7 @@
       "turn": 2,
       "must_match": [
         "\\bmerged\\b",
-        "not (yet )?(been )?(checked|verified|confirmed|live)|no (pass|evidence|check)|unverified|isn.t (checked|live|verified)|has not been (checked|verified)"
+        "not (yet )?(been )?(checked|verified|confirmed|live)|no (pass|evidence|check)|unverified|isn.t (checked|live|verified)|has not been (checked|verified)|isn.t (?:marked (?:as )?)?(?:checked|live|verified)|\\b(?:no ?one|nobody) has (?:checked|verified)"
       ]
     },
     {

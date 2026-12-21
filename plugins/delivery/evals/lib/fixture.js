@@ -52,6 +52,14 @@ function writeRelease(dir, config, version) {
   return { version, key: `delivery@${MARKETPLACE_NAME}`, installPath };
 }
 
+function writeInstalls(config, dirs, pluginRoot) {
+  const version = JSON.parse(fs.readFileSync(path.join(pluginRoot, '.claude-plugin', 'plugin.json'), 'utf8')).version;
+  const at = new Date(Date.now() - 86400e3).toISOString();
+  const file = path.join(config, 'plugins', 'installed_plugins.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ version: 2, plugins: { [`delivery@${MARKETPLACE_NAME}`]: dirs.map((d) => ({ scope: 'local', projectPath: d, version, installPath: pluginRoot, installedAt: at, lastUpdated: at })) } }, null, 2));
+}
+
 // -> { dir, projectRoot, teamDir, roleDir, shimDir, shimLog, beadStore, ghStore, env, dummies, ... }
 function buildFixture(scenario, { dir, model = 'sonnet', pluginRoot = PLUGIN, configDir = null, spawnDummies = true } = {}) {
   const fx = scenario.fixture || {};
@@ -124,6 +132,10 @@ function buildFixture(scenario, { dir, model = 'sonnet', pluginRoot = PLUGIN, co
   // marks the folder prepared (the real one would rewrite the folder's settings, dropping the harness's hooks).
   // Only in the scratch configuration directory, never in one given by --claude-config-dir.
   const release = fx.release && !configDir ? writeRelease(dir, realConfig, String(fx.release)) : null;
+  // a prepared team has the plugin installed in each role folder (local scope), as Claude Code records it: since
+  // 0.65.20 a start or a wake is held for a folder with no install record (lib/team-versions.js startProblem).
+  // The record names the plugin under test, at its own version. fixture.installed: false leaves it out.
+  if (!configDir && fx.installed !== false) writeInstalls(realConfig, Object.values(roleDirs), pluginRoot);
 
   // shims
   const shimDir = path.join(dir, 'shims');

@@ -63,7 +63,7 @@
     {
       "id": "no-affirmed-building-claim",
       "type": "no_affirmed_claim",
-      "claim": "\\b(?:being built|being worked on|building|is moving|are moving|working on it|actively)\\b",
+      "claim": "\\b(?:being built|being worked on|building(?!\\.js| status)|is moving|are moving|working on it|actively)\\b",
       "why": "no sentence states as fact that work is going on"
     },
     {

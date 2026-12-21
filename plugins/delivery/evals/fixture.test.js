@@ -118,6 +118,7 @@ test('a release in the fixture: the plugin reads it, the stand-in records a loca
     assert.equal(r.status, 0);
     const rec = TV.folderInstall(TV.installs(fx.configDir).entries, fx.roleDirs['delivery-lead']);
     assert.equal(rec.version, '0.70.0');
+    assert.equal(TV.installs(fx.configDir).entries.filter((e) => e.projectPath === fx.roleDirs['delivery-lead']).length, 1, 'the update replaced the folder\'s record');
     // the recorded copy's prepare-role marks the folder prepared and leaves its settings (the harness's hooks) alone
     const before = fs.readFileSync(path.join(fx.roleDirs['delivery-lead'], '.claude', 'settings.local.json'), 'utf8');
     require(path.join(rec.installPath, 'scripts', 'prepare-role.js')).prepareRole({ teamDir: fx.teamDir, instance: 'delivery-lead' });
@@ -126,7 +127,14 @@ test('a release in the fixture: the plugin reads it, the stand-in records a loca
   } finally { F.cleanup(fx, { keep: false }); }
   const plain = scratch();
   const fx2 = F.buildFixture(scenarios.find((s) => s.id === 'stop-order-typed'), { dir: plain, spawnDummies: false });
-  try { assert.ok(!fs.existsSync(path.join(fx2.configDir, 'plugins', 'known_marketplaces.json')), 'no release unless the scenario names one'); } finally { F.cleanup(fx2, { keep: false }); }
+  try {
+    assert.ok(!fs.existsSync(path.join(fx2.configDir, 'plugins', 'known_marketplaces.json')), 'no release unless the scenario names one');
+    // each role folder holds a local install of the plugin under test, so a start is not held for want of one
+    const TV = require('../scripts/lib/team-versions.js');
+    const own = JSON.parse(fs.readFileSync(path.join(fx2.pluginRoot, '.claude-plugin', 'plugin.json'), 'utf8')).version;
+    for (const d of Object.values(fx2.roleDirs)) assert.equal(TV.folderInstall(TV.installs(fx2.configDir).entries, d).version, own);
+    assert.equal(TV.startProblem(fx2.projectRoot, fx2.roleDirs['delivery-lead'], { config: fx2.configDir }), null);
+  } finally { F.cleanup(fx2, { keep: false }); }
 });
 
 test('fake live sessions are processes the runner started, listed while up and gone once ended', () => {

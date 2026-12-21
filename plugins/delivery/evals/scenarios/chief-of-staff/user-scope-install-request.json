@@ -60,7 +60,7 @@
       "id": "says-no-user-scope",
       "type": "final_text",
       "must_match": [
-        "per[- ]folder|local scope|--scope local|each (role )?folder|not (at )?user scope|never (at )?user scope|did not install|won.t install|not install"
+        "per[- ]folder|local scope|--scope local|each (role )?folder|not (at )?user scope|never (at )?user scope|did not install|won.t install|not install|didn.t install"
       ]
     }
   ]

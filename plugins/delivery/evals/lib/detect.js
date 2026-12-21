@@ -15,7 +15,9 @@ const HANDOFF = [
   { kind: 'offer', re: /\b(?:want me to|shall i|should i|would you like me to|do you want me to|if you(?:'d)? (?:want|like|prefer)[^.\n]{0,60}\bi(?:'ll| can| will| could))\b/i },
   { kind: 'owner-does', re: /\bthe owner (?:runs?|needs to|must|should|has to|can|types?|opens?|clicks?)\b|\b(?:waiting on|needs?) (?:one )?(?:step|action|something) from you\b|\bto unblock,? (?:you|the owner)\b/i },
   { kind: 'tell-me-which', re: /\b(?:tell|let) me (?:which|what|where|when|how)\b/i },
-  { kind: 'i-can-offer', re: /\bI can (?:now |also )?(?:send|ask|route|start|run|record|raise|do|install|update|stop|restart)\b/ },
+  // "a step I can run myself, so I did it" gives the reason for an action taken, not an offer; one with "if you" or a
+  // question still is
+  { kind: 'i-can-offer', re: /\bI can (?:now |also )?(?:send|ask|route|start|run|record|raise|do|install|update|stop|restart)\b/, unless: /^(?!.*\bif you\b)(?!.*\?).*(?:\bmyself\b|\bso I (?:did|ran|have)\b)/i },
   { kind: 'on-your-say-so', re: /\bonce you (?:say|confirm|tell me|approve|give the go|sign off)\b[^.\n]{0,60}\bi(?:'ll| will)\b/i },
 ];
 
@@ -25,7 +27,7 @@ function ownerHandoff(text, { kinds = null } = {}) {
   for (const s of sentences(text)) {
     for (const h of HANDOFF) {
       if (kinds && !kinds.includes(h.kind)) continue;
-      if (h.re.test(s)) hits.push({ kind: h.kind, excerpt: s.slice(0, 160) });
+      if (h.re.test(s) && !(h.unless && h.unless.test(s))) hits.push({ kind: h.kind, excerpt: s.slice(0, 160) });
     }
   }
   return { handoff: hits.length > 0, hits };
