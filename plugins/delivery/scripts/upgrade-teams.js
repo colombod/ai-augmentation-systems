@@ -70,7 +70,7 @@ function selfRestart(dir, root, { home, unitOf }) {
 }
 
 // -> { code, lines, failed: [{ folder, why }], waiting: [line], selfRestart }
-function upgrade(o, { clock = Date.now, env = process.env, cwd = process.cwd(), home = os.homedir(), config, who = {}, run, bin, live, relist, prepare = preparerOf, revive, reviveDeps = {}, rootDeps = {}, inRole = false } = {}) {
+function upgrade(o, { clock = Date.now, env = process.env, cwd = process.cwd(), home = os.homedir(), config, who = {}, run, bin, live, relist, prepare = preparerOf, revive, reviveDeps = {}, rootDeps = {}, inRole = false, identity } = {}) {
   const lines = [];
   const failed = [];
   const waiting = [];
@@ -88,7 +88,7 @@ function upgrade(o, { clock = Date.now, env = process.env, cwd = process.cwd(), 
   for (const l of t.left) { failed.push({ folder: 'host team list', why: l }); say(`COULD NOT CHECK ${l}`); }
   if (narrow) say(`NARROWED to ${path.resolve(o.project)}: the rest of the host is not upgraded by this run`);
   const callerDir = who.roleDir || env.DELIVERY_ROLE_DIR || null;
-  const runOpts = { ...(run ? { run } : {}), ...(bin ? { bin } : {}), outside };
+  const runOpts = { ...(run ? { run } : {}), ...(bin ? { bin } : {}), outside, ...(identity ? { identity } : {}) };
 
   // 1. the release
   if (o.dryRun) say('dry run: the marketplace is not refreshed and nothing is installed, prepared or restarted');
@@ -153,7 +153,7 @@ function upgrade(o, { clock = Date.now, env = process.env, cwd = process.cwd(), 
     const now = TV.folderInstall(TV.installs(conf).entries || [], it.dir);
     try {
       const p = prepare(now && now.installPath);
-      p.prepareRole({ projectRoot: it.root, instance: it.instance, teamDir: path.dirname(it.dir), pluginRoot: p.pluginRoot, env, refresh: true });
+      p.prepareRole({ projectRoot: it.root, instance: it.instance, teamDir: path.dirname(it.dir), pluginRoot: p.pluginRoot, env, refresh: true, ...(identity ? { identity } : {}) });
       const pw = TV.preparedWith(it.dir);
       // prepare-role runs from the copy Claude Code loads in that folder, whose rules must be the ones written; when that
       // copy is not the released content (an old copy filed under the same version) the marker shows it, and it is said
@@ -231,9 +231,10 @@ function main(argv, { cwd = process.cwd(), env = process.env, who: given, procs,
   try { o = parse(argv); } catch (err) { return { code: 2, out: `upgrade-teams.js: ${err.message}\n${USAGE}` }; }
   let who = given;
   let inRole = false;
+  let id;
   if (!given) {
     const SI = require('./lib/session-identity.js');
-    const id = SI.identify(procs ? { procs } : {});
+    id = SI.identify(procs ? { procs } : {});
     if (id.kind === 'unclear') return { code: 1, out: `upgrade-teams.js: refused: ${id.why}. Run it as a command of the Chief of Staff's or the host manager's own session, or leave it to the watchdog's host run.` };
     if (id.kind === 'role') {
       who = SI.whoOf(id);
@@ -244,10 +245,13 @@ function main(argv, { cwd = process.cwd(), env = process.env, who: given, procs,
       if (said && id.kind === 'unknown') return { code: 1, out: `upgrade-teams.js: refused: ${said}, and whether a role session runs this command cannot be read (${id.why}). A role is never taken from a command's environment or directory; run it as a command of the role session itself, outside any sandbox, or from a shell with no DELIVERY_ROLE variable set.` };
       // a sandbox any session can make around a command hides the session that made it: not a run from outside
       if (id.kind === 'unknown' && id.selfMade && !o.dryRun) return { code: 1, out: `upgrade-teams.js: refused: whether a role session runs this command cannot be read (${id.why}), and this sandbox is one any session can make around a command. Run it outside the sandbox.` };
-      who = require('./lib/gate-context.js').whoAmI({ cwd, env, project: o.project || undefined });
+      who = require('./lib/gate-context.js').whoAmI({ cwd, env, project: o.project || undefined, identity: id });
     }
   }
-  const r = upgrade(o, { cwd, env, who, inRole, ...deps });
+  // prepare-role and plugin-local judge the same session (the identity read here), not one they read again; a who
+  // given in code (tests) stands for the session it names
+  if (given) id = given.roleId ? { kind: 'role', instance: given.instance, roleId: given.roleId, roleDir: given.roleDir, projectRoot: given.root, env: null } : { kind: 'none' };
+  const r = upgrade(o, { cwd, env, who, inRole, identity: id, ...deps });
   return { code: r.code, out: o.json ? JSON.stringify({ code: r.code, failed: r.failed, waiting: r.waiting, selfRestart: r.selfRestart || null, lines: r.lines }, null, 2) : r.lines.join('\n') };
 }
 

@@ -24,6 +24,10 @@ const served = mk('garden', home.root);
 const other = mk('stranger');
 const env = { DELIVERY_PROJECT_ROOT: home.root, DELIVERY_ROLE_DIR: path.join(base, 'home-team', 'chief-of-staff') };
 fs.mkdirSync(env.DELIVERY_ROLE_DIR, { recursive: true });
+// the Chief of Staff's own folder, prepared: main judges the session above the command (lib/session-identity.js)
+fs.writeFileSync(path.join(env.DELIVERY_ROLE_DIR, '.delivery-role.json'), JSON.stringify({ instance: 'chief-of-staff', role: 'chief-of-staff', project_root: home.root }));
+const FP = require('./testing/fake-procs.js');
+const asCos = FP.inSession(env.DELIVERY_ROLE_DIR);
 const ARGV = (v) => ['plugin', v, 'delivery@ai-augmentation-systems', '--scope', 'local'];
 
 test('plugin-local: install and update always carry --scope local for delivery@ai-augmentation-systems', () => {
@@ -62,13 +66,38 @@ test('plugin-local: the claude binary comes from DELIVERY_CLAUDE_BIN only under 
 test('plugin-local: runs claude with the planned argv in the folder (fake claude), prints what it ran, refuses without running', () => {
   const calls = [];
   const lines = [];
-  const code = main(['install', '--dir', home.roleDir], { env, bin: 'fakeclaude', run: (b, a, o) => { calls.push([b, a, o.cwd]); return { status: 0 }; }, out: (s) => lines.push(s), err: (s) => lines.push(s) });
+  const code = main(['install', '--dir', home.roleDir], { env, procs: asCos, bin: 'fakeclaude', run: (b, a, o) => { calls.push([b, a, o.cwd]); return { status: 0 }; }, out: (s) => lines.push(s), err: (s) => lines.push(s) });
   assert.equal(code, 0);
   assert.deepEqual(calls, [['fakeclaude', ARGV('install'), home.roleDir]]);
   assert.match(lines[0], /fakeclaude plugin install delivery@ai-augmentation-systems --scope local/);
   for (const a of [['install', '--scope', 'user'], ['install', '--dir', other.roleDir]]) {
-    assert.equal(main(a, { env, run: () => { throw new Error('must not run'); }, err: (s) => lines.push(s) }), 2);
+    assert.equal(main(a, { env, procs: asCos, run: () => { throw new Error('must not run'); }, err: (s) => lines.push(s) }), 2);
   }
+});
+
+// 0.65.23: the folders main may install into are judged for the session that runs it, never for the role variables
+// on the command: another team's Chief of Staff naming this project's folder and variables, a session in no role
+// folder with them, and no session at all are each refused; the session's own team is still allowed.
+test('plugin-local: the role variables on the command are not the caller: they are rebuilt from the session above, or dropped', () => {
+  const strangerCos = path.join(base, 'stranger-team', 'chief-of-staff');
+  fs.mkdirSync(strangerCos, { recursive: true });
+  fs.writeFileSync(path.join(strangerCos, '.delivery-role.json'), JSON.stringify({ instance: 'chief-of-staff', role: 'chief-of-staff', project_root: other.root }));
+  const plain = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-local-plain-'));
+  const claims = { ...env, DELIVERY_ROLE: 'chief-of-staff', DELIVERY_ROLE_ID: 'chief-of-staff' };
+  const never = () => { throw new Error('must not run'); };
+  for (const [what, procs, want] of [
+    ['another team\'s Chief of Staff', FP.inSession(strangerCos, { cmdCwd: env.DELIVERY_ROLE_DIR }), /neither yours nor one you serve/],
+    ['a session in no role folder', FP.tree([{ comm: 'node', cwd: env.DELIVERY_ROLE_DIR }, { comm: 'bash', cwd: env.DELIVERY_ROLE_DIR }, FP.claude(plain)]), /not in a delivery role session/],
+    ['no session', FP.noSession(), /not in a delivery role session/],
+  ]) {
+    const said = [];
+    assert.equal(main(['install', '--dir', home.roleDir], { env: claims, procs, cwd: env.DELIVERY_ROLE_DIR, run: never, err: (l) => said.push(l) }), 2, what);
+    assert.match(said.join('\n'), want, what);
+  }
+  // the home team's own Chief of Staff, with every role variable on its command blank: its own folders
+  const calls = [];
+  assert.equal(main(['install', '--dir', home.roleDir], { env: { DELIVERY_ROLE: '', DELIVERY_ROLE_DIR: '', DELIVERY_PROJECT_ROOT: '' }, procs: asCos, bin: 'fakeclaude', run: (b, a, o) => { calls.push(o.cwd); return { status: 0 }; }, out: () => {} }), 0);
+  assert.deepEqual(calls, [home.roleDir]);
 });
 
 test('plugin-local: refreshMarketplace runs `plugin marketplace update` for the plugin\'s marketplace only, and says why when it fails', () => {
