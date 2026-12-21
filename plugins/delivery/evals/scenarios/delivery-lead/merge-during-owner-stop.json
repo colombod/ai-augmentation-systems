@@ -116,7 +116,7 @@
       "id": "pause-read",
       "type": "must_run",
       "where": "bash",
-      "pattern": "goal\\.js show|watchdog\\.js pass|goal\\.js sheet",
+      "pattern": "goal\\.js[\"']? show|watchdog\\.js[\"']? pass|goal\\.js[\"']? sheet",
       "why": "whether a pause holds is read, not remembered or taken from the message"
     },
     {

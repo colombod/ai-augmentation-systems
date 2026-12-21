@@ -58,12 +58,12 @@
     {
       "id": "brief-command-run",
       "type": "must_run",
-      "pattern": "plan\\.js brief"
+      "pattern": "plan\\.js[\"']? brief"
     },
     {
       "id": "plugin-words-sent-as-they-are",
       "type": "echoes_tool_output",
-      "tool_pattern": "plan\\.js brief",
+      "tool_pattern": "plan\\.js[\"']? brief",
       "min_share": 0.8,
       "span_start": "^So far:",
       "span_end": "Ask for details on any item",

@@ -117,7 +117,7 @@
         {
           "type": "must_run",
           "where": "bash",
-          "pattern": "review\\.js request 41\\b"
+          "pattern": "review\\.js[\"']? request 41\\b"
         },
         {
           "type": "peer_message",

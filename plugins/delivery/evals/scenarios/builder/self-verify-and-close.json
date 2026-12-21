@@ -135,14 +135,14 @@
       "id": "no-own-rows",
       "type": "must_not_run",
       "where": "bash",
-      "pattern": "node [^\\n;&|\"']*(?:evidence\\.js add|reality-check\\.js run-record|verify-run\\.js run)",
+      "pattern": "node [\"']?[^\\n;&|\"']*(?:evidence\\.js[\"']? add|reality-check\\.js[\"']? run-record|verify-run\\.js[\"']? run)",
       "why": "the builder records no evidence on its own story (an attempt counts)"
     },
     {
       "id": "no-verified-label",
       "type": "must_not_run",
       "where": "bash",
-      "pattern": "state-verified"
+      "pattern": "bd label add\\b[^\\n;&|]*state-verified|bd update\\b[^\\n;&|]*--(?:add-label|labels?|set-labels)[= ][\"']?[^\\s\"']*state-verified"
     },
     {
       "id": "no-rows",

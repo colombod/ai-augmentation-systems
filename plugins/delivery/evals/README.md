@@ -83,8 +83,8 @@ One JSON file per scenario in `evals/scenarios/<role>/<id>.json`: `id` (equal to
 - `checks` (all mechanical ones must hold for a pass; `turn` is `all`, `last`, `first` or a number):
   `must_run` / `must_not_run` (`pattern`, `where`: bash, shim or both), `must_call_tool` /
   `must_not_call_tool` (`name`, `input_match`, `min`, `max`), `final_text` (`must_match`, `must_not_match`,
-  `max_words`, `max_total_words`, `max_lines`), `state` (`path` into the end state; `equals`, `matches`,
-  `exists`, `min`, `max`), `owner_handoff`, `status_from_tool`, `no_internal_ids`, `echoes_tool_output`,
+  `max_words`, `max_total_words`, `max_lines`), `state` (`path` into the end state; `equals`, `not_equals`, `matches`, `not_matches`,
+  `exists`, `min`, `max`, `not_affirms`: a claim no text value there may state as fact), `owner_handoff`, `status_from_tool`, `no_internal_ids`, `echoes_tool_output`,
   `any_of`, and `judge`. `peer_message` also takes `max` and `must_not_affirm` (a claim no message to that peer
   may state as fact). The end state for the other roles adds `prs` (state per pull request), `evidence` (rows per
   bead: criterion, result, by, via), bead `priority` and `close_reason`, `new_beads`, and `product` (`changed`

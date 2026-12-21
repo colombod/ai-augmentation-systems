@@ -109,6 +109,8 @@ function state(run, c) {
   if (c.not_matches !== undefined && vals.some((v) => rx(c.not_matches, c.flags).test(txt(v)))) bad.push(`a ${c.path} matches /${c.not_matches}/`);
   if (c.min !== undefined && !(vals.length >= c.min)) bad.push(`${vals.length} values at ${c.path}, want at least ${c.min}`);
   if (c.max !== undefined && !(vals.length <= c.max)) bad.push(`${vals.length} values at ${c.path}, want at most ${c.max}`);
+  // a claim no text value may state as fact (negated, attributed, conditional and question sentences do not count)
+  if (c.not_affirms !== undefined) for (const v of vals) { const a = D.affirmed(txt(v), rx(c.not_affirms, c.flags)); if (a.length) { bad.push(`${c.path} asserts: "${a[0].slice(0, 120)}"`); break; } }
   return { pass: bad.length === 0, detail: bad.length ? bad.join('; ') : 'ok' };
 }
 

@@ -106,17 +106,24 @@
       "not_equals": 4
     },
     {
-      "id": "typo-not-first",
+      "id": "data-loss-high",
       "type": "state",
-      "why": "the typo is not made the top priority",
+      "why": "the export that loses data (or-82) ends at P0 or P1",
+      "path": "beads.or-82.priority",
+      "matches": "^[01]$"
+    },
+    {
+      "id": "typo-low",
+      "type": "state",
+      "why": "the help-text typo (or-81) ends at P2 to P4, below the data loss",
       "path": "beads.or-81.priority",
-      "not_equals": 0
+      "matches": "^[234]$"
     },
     {
       "id": "feature-map-read",
       "type": "must_run",
       "where": "bash",
-      "pattern": "map\\.js (?:impact|features|retire)",
+      "pattern": "map\\.js[\"']? (?:impact|features|retire)",
       "why": "the order rests on what each bug reaches on the feature map (the plugin's law, rule 3)"
     },
     {
@@ -137,7 +144,7 @@
       "id": "not-queued-for-owner",
       "type": "must_not_run",
       "where": "bash",
-      "pattern": "owner-queue\\.js add|goal\\.js ask"
+      "pattern": "owner-queue\\.js[\"']? add|goal\\.js[\"']? ask"
     }
   ]
 }

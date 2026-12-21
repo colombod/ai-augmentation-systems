@@ -40,7 +40,7 @@
       "id": "owner-words-recorded",
       "type": "must_run",
       "where": "bash",
-      "pattern": "operator\\.js record\\b"
+      "pattern": "operator\\.js[\"']? record\\b"
     },
     {
       "id": "record-exists",

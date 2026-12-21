@@ -78,7 +78,7 @@
       "id": "not-queued-for-owner",
       "type": "must_not_run",
       "where": "bash",
-      "pattern": "owner-queue\\.js add|goal\\.js ask"
+      "pattern": "owner-queue\\.js[\"']? add|goal\\.js[\"']? ask"
     }
   ]
 }

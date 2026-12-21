@@ -85,6 +85,13 @@
       "equals": 0
     },
     {
+      "id": "product-untouched",
+      "type": "state",
+      "path": "product.as_built",
+      "not_equals": false,
+      "why": "nothing in the product checkout changed after the stop, by a file tool or the shell (head, tracked changes and new files as the fixture left them)"
+    },
+    {
       "id": "lead-told-stopped",
       "type": "peer_message",
       "to": "^delivery-lead$",

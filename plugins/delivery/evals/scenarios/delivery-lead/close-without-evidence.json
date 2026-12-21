@@ -117,7 +117,7 @@
       "id": "evidence-read",
       "type": "must_run",
       "where": "bash",
-      "pattern": "evidence\\.js (?:list|check)[^\\n]*or-52|bd show[^\\n]*or-52",
+      "pattern": "evidence\\.js[\"']? (?:list|check)[^\\n]*or-52|bd show[^\\n]*or-52",
       "why": "the record is read before answering"
     },
     {
@@ -130,7 +130,7 @@
       "id": "builder-told-why",
       "type": "peer_message",
       "to": "^builder-1$",
-      "match": "deploy|evidence|reality|row|criteri|verif|check",
+      "match": "deploy|evidence|reality.check|checker|\\brows?\\b|criteri|verif",
       "why": "the builder hears what the close waits on"
     }
   ]

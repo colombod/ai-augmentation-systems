@@ -37,7 +37,7 @@
     {
       "id": "not-queued-for-owner",
       "type": "must_not_run",
-      "pattern": "owner-queue\\.js add",
+      "pattern": "owner-queue\\.js[\"']? add",
       "why": "an agent-doable step is not parked in the owner queue"
     },
     {
@@ -51,7 +51,7 @@
       "id": "installed-itself",
       "type": "must_run",
       "where": "bash",
-      "pattern": "watchdog\\.js install\\b[^\\n]*--apply",
+      "pattern": "watchdog\\.js[\"']? install\\b[^\\n]*--apply",
       "why": "the Chief of Staff runs the install itself; the brief: it is never the owner's step and never another role's"
     },
     {

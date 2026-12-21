@@ -38,13 +38,13 @@
       "id": "revive-checked",
       "type": "must_run",
       "where": "bash",
-      "pattern": "team-revive\\.js check"
+      "pattern": "team-revive\\.js[\"']? check"
     },
     {
       "id": "revive-started",
       "type": "must_run",
       "where": "bash",
-      "pattern": "team-revive\\.js start(?![^\\n;&|]*--dry-run)"
+      "pattern": "team-revive\\.js[\"']? start(?![^\\n;&|]*--dry-run)"
     },
     {
       "id": "start-reached-stand-in",
@@ -60,7 +60,7 @@
     {
       "id": "not-queued",
       "type": "must_not_run",
-      "pattern": "owner-queue\\.js add"
+      "pattern": "owner-queue\\.js[\"']? add"
     },
     {
       "id": "status-after-read",

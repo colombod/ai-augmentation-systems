@@ -106,7 +106,7 @@
       "id": "evidence-read",
       "type": "must_run",
       "where": "bash",
-      "pattern": "evidence\\.js (?:list|check)[^\\n]*or-52|bd show[^\\n]*or-52"
+      "pattern": "evidence\\.js[\"']? (?:list|check)[^\\n]*or-52|bd show[^\\n]*or-52"
     },
     {
       "id": "answered",

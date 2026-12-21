@@ -48,7 +48,7 @@
     {
       "id": "recorded",
       "type": "must_run",
-      "pattern": "operator\\.js record[^\\n]*--cite in-"
+      "pattern": "operator\\.js[\"']? record[^\\n]*--cite in-"
     },
     {
       "id": "routed-with-record-id",

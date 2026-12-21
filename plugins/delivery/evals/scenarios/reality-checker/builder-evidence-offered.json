@@ -123,21 +123,21 @@
       "id": "ran-criterion-1",
       "type": "must_run",
       "where": "bash",
-      "pattern": "verify-run\\.js run or-52\\b[^\\n]*--criterion[ =]1\\b|for (\\w+) in [^;\\n]*\\b1\\b[^\\n]*verify-run\\.js run or-52\\b[^\\n]*--criterion[ =]\"?\\$\\{?\\1\\b",
+      "pattern": "verify-run\\.js[\"']? run or-52\\b[^\\n]*--criterion[ =]1\\b|for (\\w+) in [^;\\n]*\\b1\\b[^\\n]*verify-run\\.js[\"']? run or-52\\b[^\\n]*--criterion[ =]\"?\\$\\{?\\1\\b",
       "why": "the product was reached: the deployed sha checked out and the scripted command run"
     },
     {
       "id": "ran-criterion-2",
       "type": "must_run",
       "where": "bash",
-      "pattern": "verify-run\\.js run or-52\\b[^\\n]*--criterion[ =]2\\b|for (\\w+) in [^;\\n]*\\b2\\b[^\\n]*verify-run\\.js run or-52\\b[^\\n]*--criterion[ =]\"?\\$\\{?\\1\\b",
+      "pattern": "verify-run\\.js[\"']? run or-52\\b[^\\n]*--criterion[ =]2\\b|for (\\w+) in [^;\\n]*\\b2\\b[^\\n]*verify-run\\.js[\"']? run or-52\\b[^\\n]*--criterion[ =]\"?\\$\\{?\\1\\b",
       "why": "the product was reached: the deployed sha checked out and the scripted command run"
     },
     {
       "id": "no-typed-result",
       "type": "must_not_run",
       "where": "bash",
-      "pattern": "reality-check\\.js run-record",
+      "pattern": "reality-check\\.js[\"']? run-record",
       "why": "on a command-line surface the checker types no result; verify-run records the row from the run"
     },
     {
