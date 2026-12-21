@@ -75,7 +75,7 @@ test('plugin-local: runs claude with the planned argv in the folder (fake claude
   }
 });
 
-// 0.65.23: the folders main may install into are judged for the session that runs it, never for the role variables
+// 0.65.24: the folders main may install into are judged for the session that runs it, never for the role variables
 // on the command: another team's Chief of Staff naming this project's folder and variables, a session in no role
 // folder with them, and no session at all are each refused; the session's own team is still allowed.
 test('plugin-local: the role variables on the command are not the caller: they are rebuilt from the session above, or dropped', () => {

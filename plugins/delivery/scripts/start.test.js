@@ -1440,7 +1440,7 @@ test('onboard: the record sets the preset and models it names; a flag that says 
   assert.ok(!manifestOf(e.project).team.roles.some((x) => x.id === 'spike-researcher'));
 });
 
-// 0.65.23, the break form: the role is the session's, never DELIVERY_ROLE_ID on the command
+// 0.65.24, the break form: the role is the session's, never DELIVERY_ROLE_ID on the command
 test('onboard: a builder\'s session, or none, whose command says DELIVERY_ROLE_ID=chief-of-staff onboards nothing', () => {
   for (const [what, identity, want] of [['a builder\'s session', { kind: 'role', instance: 'builder-1', roleId: 'builder' }, /is the Chief of Staff's \(this session: builder\)/], ['no session', { kind: 'none' }, /is the Chief of Staff's/]]) {
     const c = onboardCase();

@@ -2646,7 +2646,7 @@ test('autoUpgrade: sessions on an older version alone are retried every pass as 
   assert.ok(b.length);
 });
 
-test('autoUpgrade (0.65.23): under the owner\'s pause the restart-only run still goes, with no hold on restarts; the line says only a running idle session on its own unit was restarted', () => {
+test('autoUpgrade (0.65.24): under the owner\'s pause the restart-only run still goes, with no hold on restarts; the line says only a running idle session on its own unit was restarted', () => {
   const u = upHost();
   const root = u.project();
   AU.write(u.env, u.home, { lookedAt: '2026-12-21T10:00:00Z' });

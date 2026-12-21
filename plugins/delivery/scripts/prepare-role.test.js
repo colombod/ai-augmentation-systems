@@ -760,7 +760,7 @@ test('team-runtime-10: prepare-role.js run from a role session it may not act fo
   assert.notEqual(refused.status, 0);
   assert.equal(refused.stderr.trim().split('\n').length, 1, refused.stderr);
   assert.match(refused.stderr, /role spike-researcher may not prepare reality-checker: only Staffing, the steward of host pc, or start\.js/);
-  // 0.65.23, the break forms: Staffing's folder as the directory with its variables, or every role variable blank,
+  // 0.65.24, the break forms: Staffing's folder as the directory with its variables, or every role variable blank,
   // on the spike researcher's command, is still the spike researcher's
   for (const vars of [['DELIVERY_ROLE=staffing', 'DELIVERY_ROLE_ID=staffing', `DELIVERY_ROLE_DIR=${staffing}`], ['DELIVERY_ROLE=', 'DELIVERY_ROLE_ID=', 'DELIVERY_ROLE_DIR=', 'DELIVERY_PROJECT_ROOT=']]) {
     const r = run(spike, { cwd: staffing, vars });

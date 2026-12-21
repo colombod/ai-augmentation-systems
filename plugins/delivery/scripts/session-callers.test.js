@@ -1,4 +1,4 @@
-// scripts/session-callers.test.js — 0.65.23: the scripts that take the caller's role through lib/gate-context.js
+// scripts/session-callers.test.js — 0.65.24: the scripts that take the caller's role through lib/gate-context.js
 // whoAmI read it from the session above the command (lib/session-identity.js), never from the command's directory
 // or role variables. The break form of each: `cd <another role's folder> && DELIVERY_ROLE=<that instance> node
 // <script>` from a builder's session, every role variable blank, and a session in no role folder claiming a role.

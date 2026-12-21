@@ -499,7 +499,7 @@ verified story also need the evidence and owner-record checks, and the done gate
 from the evidence chain against its recorded head and from the owner's records, so a state label alone
 never closes a story. Beyond that, a builder could also edit a story file (which a ready hash then refuses as D1);
 starting a script from another role's directory with that role's `DELIVERY_ROLE` set no longer works
-(since 0.65.23 the scripts read the session above the command), but `BEADS_ACTOR` given to bd directly is self-declared. What the gates do is make the
+(since 0.65.24 the scripts read the session above the command), but `BEADS_ACTOR` given to bd directly is self-declared. What the gates do is make the
 honest path the easy one, refuse the plain shortcuts the Vault took, and leave a record that an
 independent review can check.
 
@@ -1036,7 +1036,7 @@ The owner runs the enterprise; the Chief of Staff runs the team for the owner (R
   write the file through `python3 -c`, `node -e`, `cd .delivery && echo > goal.json`,
   `git checkout <rev> -- .`, `git reset --hard` and similar, and can write evidence rows by hand. Posing
   as another role by running a script from that role's directory with its `DELIVERY_ROLE` set is
-  refused since 0.65.23: the scripts read the session above the command. A hand-written value is inert because every read re-checks its record. A
+  refused since 0.65.24: the scripts read the session above the command. A hand-written value is inert because every read re-checks its record. A
   hand-written evidence row is refused at pause time (no matching recorded head), but a session that
   can also rewrite the bead's metadata can forge one. Both are cooperative trust, detectable in git
   history.
@@ -1452,7 +1452,7 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   host manager run `install` and `uninstall` from their own sessions (lane group `watchdog-install`), for their own
   project and, with `--project <root>`, for a product that both (1) has a committed team.json (read from git HEAD, never the working file) naming their project in `served_by` on its chief-of-staff role and
   (2) is a product the host knows: on the host manager's team list, or with a prepared team folder whose role markers name it (a repository that only claims to be served is refused)
-  (the host manager: any team on the host's list). The script refuses every other role and every other project; `session-address.js --project` follows the same rule, `upgrade-teams.js` reads "outside any role session" the same way, and `host-manager.js restart`/`tick`/`run-session`, `team-revive.js start` and `watchdog.js pass --record` judge the role of the session that runs them, not a `DELIVERY_ROLE_ID` on the command. Since 0.65.23 every script that decides by role does too: `lib/gate-context.js whoAmI` (the writers that use it: `goal.js`, `owner-queue.js`, `evidence.js`, `ready.js`, `merge-gate.js`, `review.js`, `a3.js`, `andon.js`, `assumptions.js`, `warnings.js`, `wave.js`, `plan.js`, `plan-sync.js`, `reality-check.js`, `verify-run.js`, `surface.js`, `watch.js`, `versions.js`), `operator.js`, `outage-drill.js`, `team-join.js`, `review-run.js`, `prepare-role.js`, `plugin-local.js`, `upgrade-teams.js` and `start.js` (`--migrate --apply`, `--owner-record`). A role session above is that role whatever the command's directory and variables say; a plain session or none is outside any role session, as before; a command that names a role (a role variable, or a role marker in or above its directory) where the session above cannot be read, or is not clear, is refused with the reason. The role variables of a command can only take a role away: `DELIVERY_ROLE_DROPPED=1` (set by `verify-run.js` on the steps it runs) makes a role session's command refused where a role is needed. The hooks read the role from their own process's environment, which the session that runs them set; the session id a script reads from `CLAUDE_CODE_SESSION_ID` (`team-join.js`, `operator.js`'s own transcript) is still the command's to set.
+  (the host manager: any team on the host's list). The script refuses every other role and every other project; `session-address.js --project` follows the same rule, `upgrade-teams.js` reads "outside any role session" the same way, and `host-manager.js restart`/`tick`/`run-session`, `team-revive.js start` and `watchdog.js pass --record` judge the role of the session that runs them, not a `DELIVERY_ROLE_ID` on the command. Since 0.65.24 every script that decides by role does too: `lib/gate-context.js whoAmI` (the writers that use it: `goal.js`, `owner-queue.js`, `evidence.js`, `ready.js`, `merge-gate.js`, `review.js`, `a3.js`, `andon.js`, `assumptions.js`, `warnings.js`, `wave.js`, `plan.js`, `plan-sync.js`, `reality-check.js`, `verify-run.js`, `surface.js`, `watch.js`, `versions.js`), `operator.js`, `outage-drill.js`, `team-join.js`, `review-run.js`, `prepare-role.js`, `plugin-local.js`, `upgrade-teams.js` and `start.js` (`--migrate --apply`, `--owner-record`). A role session above is that role whatever the command's directory and variables say; a plain session or none is outside any role session, as before; a command that names a role (a role variable, or a role marker in or above its directory) where the session above cannot be read, or is not clear, is refused with the reason. The role variables of a command can only take a role away: `DELIVERY_ROLE_DROPPED=1` (set by `verify-run.js` on the steps it runs) makes a role session's command refused where a role is needed. The hooks read the role from their own process's environment, which the session that runs them set; the session id a script reads from `CLAUDE_CODE_SESSION_ID` (`team-join.js`, `operator.js`'s own transcript) is still the command's to set.
   Nothing installs it by itself. `wake` and `run` are refused to every role session, and `install` and
   `uninstall` to every role but those two. Only `check` (and `pass` without `--record`) runs in any role session.
   - **Which session runs the command** is read by the script from the processes above it
@@ -1779,7 +1779,7 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   old version until a person restarted it), never by a pass run inside that very session, which prints the one
   command that restarts it last (`systemctl --user restart <unit>`, only when its session is idle on the read just before, a
   `restart` row with the unit; busy, it is named busy and not restarted). The owner's pause means no role
-  session is started or woken and no work moves; it does not hold this restart (0.65.23): a session already
+  session is started or woken and no work moves; it does not hold this restart (0.65.24): a session already
   running and idle on an older plugin, served by the plugin's own unit (in practice the Chief of Staff, up under
   a pause as the owner's channel), is restarted onto the installed plugin through that unit under the pause, with
   the same checks and caps, and the line says so (`under the owner's pause: it was running and idle, and the

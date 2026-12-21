@@ -1226,7 +1226,7 @@ test('owner record: the host manager\'s session may run it; any other role sessi
     assert.deepEqual(hashTree(m.base), before, role);
     assert.deepEqual(m.writes, []);
   }
-  // 0.65.23, the break form: a builder's session whose command says DELIVERY_ROLE_ID=host-manager (DELIVERY_ROLE blank)
+  // 0.65.24, the break form: a builder's session whose command says DELIVERY_ROLE_ID=host-manager (DELIVERY_ROLE blank)
   // is still the builder's; so is one in no role session that names the host manager
   for (const [what, identity] of [['a builder\'s session', asRole('builder')], ['no session', { kind: 'none' }], ['a plain session', { kind: 'plain', pid: 7 }]]) {
     const m = frontDoorMachine();

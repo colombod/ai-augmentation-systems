@@ -873,7 +873,7 @@ test('sync --transcript with no registered transcript is refused', () => {
   assert.match(json(r).error, /none is registered yet/);
 });
 
-test('Task 5 (0.65.23): the role is the session\'s own, whatever DELIVERY_ROLE_DIR the command carries; a builder posing as the Chief of Staff records nothing as it', () => {
+test('Task 5 (0.65.24): the role is the session\'s own, whatever DELIVERY_ROLE_DIR the command carries; a builder posing as the Chief of Staff records nothing as it', () => {
   const { root, cos } = cosFixture();
   // the Chief of Staff's own session with DELIVERY_ROLE_DIR unset: still the Chief of Staff (read from the session above)
   assert.strictEqual(run(cos, ['sync', '--json'], { noRoleDir: true }).status, 0);

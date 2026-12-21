@@ -158,7 +158,7 @@ test('upgrade-teams: the host manager reaches any product on the host; a Chief o
   assert.ok(fc2.installs().some((c) => c.cwd === od && c.argv[1] === 'update'));
 });
 
-test('upgrade-teams (0.65.23): a paused product still gets the restart pass; what it restarts is said as done under the pause, what it holds is said with the pass\'s reason', () => {
+test('upgrade-teams (0.65.24): a paused product still gets the restart pass; what it restarts is said as done under the pause, what it holds is said with the pass\'s reason', () => {
   const h = host({ released: '0.65.18' });
   const fc = fakeClaude(h, { next: '0.65.19' });
   const live = [

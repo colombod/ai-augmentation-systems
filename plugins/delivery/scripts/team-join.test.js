@@ -112,7 +112,7 @@ test('the session\'s own folder decides, from any directory', () => {
   assert.ok(readRoster(root).instances.staffing);
 });
 
-// 0.65.23: the roster's session for a role is the one the watchdog wakes for it. A builder's session that runs the
+// 0.65.24: the roster's session for a role is the one the watchdog wakes for it. A builder's session that runs the
 // command in the Chief of Staff's folder, with its variables or with every role variable blank, registers only
 // itself; a session in no role folder, or no session, registers nothing.
 test('a session registers only its own role, whatever folder and role variables its command names', () => {

@@ -496,7 +496,7 @@ test('the lane refuses the drill run in every spelling and role variables naming
   }
 });
 
-// rv-206, 0.65.23: the script takes its role from the role session above it (lib/session-identity.js), never from
+// rv-206, 0.65.24: the script takes its role from the role session above it (lib/session-identity.js), never from
 // its working directory or role variables, which the command sets; outside a role session it runs nothing. Each run
 // is a child process, so the processes above it are the ones read.
 test('the script reads its role from the session above it: the Reality Checker\'s folder and variables on another session\'s command, or no role session, run nothing', () => {

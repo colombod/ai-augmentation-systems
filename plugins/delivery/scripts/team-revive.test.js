@@ -1403,7 +1403,7 @@ test('N1: the session that runs the pass is never restarted from inside, a busy 
   assert.match(again.lines.join('\n'), /one start an hour|not tried again/);
 });
 
-// 0.65.23: on a team the owner paused, the Chief of Staff (up under the pause as the owner's channel) stayed on the
+// 0.65.24: on a team the owner paused, the Chief of Staff (up under the pause as the owner's channel) stayed on the
 // older version: the pause held every restart. The pause means no session is started or woken and no work moves; a
 // session already running and idle being restarted onto the installed plugin through its own unit is none of those.
 function pausedUnitRun(p, live, { restartOnly, calls = [], starts = [], spawned = [] } = {}) {
@@ -1411,7 +1411,7 @@ function pausedUnitRun(p, live, { restartOnly, calls = [], starts = [], spawned 
   return { ...r, calls, starts, spawned, out: r.lines.join('\n') };
 }
 
-test('0.65.23: under the owner\'s pause an idle running session on an older version, served by the plugin\'s own unit, is restarted through it by the pass and by the upgrade\'s restartOnly pass', () => {
+test('0.65.24: under the owner\'s pause an idle running session on an older version, served by the plugin\'s own unit, is restarted through it by the pass and by the upgrade\'s restartOnly pass', () => {
   const { p, live } = staleTeam();
   const r = pausedUnitRun(p, live);
   assert.deepEqual(r.calls, [OWN_UNIT], r.out);
@@ -1424,7 +1424,7 @@ test('0.65.23: under the owner\'s pause an idle running session on an older vers
   assert.deepEqual(up.calls, [OWN_UNIT], up.out);
 });
 
-test('0.65.23: under the owner\'s pause a missing role is still not started, a busy session waits, and a session outside a unit or the owner\'s restart of a current one waits for the pause', () => {
+test('0.65.24: under the owner\'s pause a missing role is still not started, a busy session waits, and a session outside a unit or the owner\'s restart of a current one waits for the pause', () => {
   // the builder is not running: its unit is not started, nothing is spawned
   const { p, live } = staleTeam();
   const r = pausedUnitRun(p, live.filter((s) => s.sessionId !== 'sess-builder'));
