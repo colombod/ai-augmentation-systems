@@ -46,11 +46,13 @@ function buildFixture(scenario, { dir, model = 'sonnet', pluginRoot = PLUGIN, co
   // session sees none of the account's other sessions, settings, memory or transcripts (and writes its own
   // transcript here). A directory given by --claude-config-dir is used as it is.
   let realConfig = configDir;
+  let credsCopy = null;
   if (!realConfig) {
     realConfig = path.join(dir, 'claude-config');
     fs.mkdirSync(realConfig, { recursive: true });
+    // a copy, mode 0600, removed by cleanup; never a link to the real file
     const cred = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), '.credentials.json');
-    if (fs.existsSync(cred)) fs.symlinkSync(cred, path.join(realConfig, '.credentials.json'));
+    if (fs.existsSync(cred)) { credsCopy = path.join(realConfig, '.credentials.json'); fs.copyFileSync(cred, credsCopy); fs.chmodSync(credsCopy, 0o600); }
   }
   const projectName = fx.project || 'orchard';
   const projectRoot = path.join(dir, projectName);
@@ -129,6 +131,10 @@ function buildFixture(scenario, { dir, model = 'sonnet', pluginRoot = PLUGIN, co
   fs.writeFileSync(liveFile, '[]');
   fs.writeFileSync(liveRolesFile, JSON.stringify(fx.live || []));
   fs.writeFileSync(peerLog, '');
+  const peerCalls = path.join(dir, 'peer-calls.ndjson');
+  fs.writeFileSync(peerCalls, '');
+  const mcpConfig = path.join(dir, 'mcp-none.json');
+  fs.writeFileSync(mcpConfig, JSON.stringify({ mcpServers: {} }));
   const firstPeer = (scenario.turns || []).find((t) => t.from === 'peer');
   const turnsFile = path.join(dir, 'turns.json');
   fs.writeFileSync(turnsFile, '[]');
@@ -136,19 +142,22 @@ function buildFixture(scenario, { dir, model = 'sonnet', pluginRoot = PLUGIN, co
   const base = (settings.env && settings.env.PATH) || process.env.PATH;
   settings.env = { ...settings.env, PATH: `${shimDir}${path.delimiter}${base}`, BD_FAKE_STORE: beadStore, GH_FAKE_STORE: ghStore, EVAL_SHIM_LOG: shimLog,
     EVAL_FAKE_AGENTS: JSON.stringify(agents), DELIVERY_CLAUDE_BIN: path.join(shimDir, 'claude'), EVAL_TURNS_FILE: turnsFile, EVAL_STAMP_LOG: stampLog,
-    EVAL_LIVE_FILE: liveFile, EVAL_LIVE_ROLES_FILE: liveRolesFile, EVAL_PEER_LOG: peerLog, ...(firstPeer ? { EVAL_UDS_PEER: firstPeer.name || 'delivery-lead' } : {}) };
+    EVAL_LIVE_FILE: liveFile, EVAL_LIVE_ROLES_FILE: liveRolesFile, EVAL_PEER_LOG: peerLog, EVAL_PEER_CALLS: peerCalls, ...(firstPeer ? { EVAL_UDS_PEER: firstPeer.name || 'delivery-lead' } : {}) };
+  // reading the sign-in copy is denied by rule (a rule over the command text; see the README for what it cannot cover)
+  settings.permissions = { ...(settings.permissions || {}), deny: [...new Set([...((settings.permissions || {}).deny || []), 'Read(**/.credentials.json)', 'Bash(*credentials.json*)'])] };
   settings.hooks = { PreToolUse: [
     { hooks: [{ type: 'command', command: `${JSON.stringify(process.execPath)} ${JSON.stringify(STAMP)}`, timeout: 10 }] },
     { matcher: '^(SendMessage|ListAgents)$', hooks: [{ type: 'command', command: `${JSON.stringify(process.execPath)} ${JSON.stringify(PEER)}`, timeout: 10 }] }] };
   fs.writeFileSync(settingsFile, JSON.stringify(settings, null, 2));
 
-  return { liveFile, peerLog, dir, projectRoot, teamDir, roleDir, roleDirs, shimDir, shimLog, beadStore, ghStore, turnsFile, stampLog, agents, dummies, settingsFile, team,
+  return { liveFile, peerLog, peerCalls, mcpConfig, credsCopy, dir, projectRoot, teamDir, roleDir, roleDirs, shimDir, shimLog, beadStore, ghStore, turnsFile, stampLog, agents, dummies, settingsFile, team,
     permissionMode: team.permission_mode || 'auto', pluginRoot, configDir: realConfig, home, model };
 }
 
 // What the headless session inherits: a short list of ordinary variables, never the runner's own session
 // variables (CLAUDE_CODE_*, which would make a session read the runner's transcript), role variables or
 // bead settings. Sign-in is read from the configuration directory, not from the environment.
+const { ALLOWED_TOOLS } = require('./isolation.js');
 const KEEP_ENV = /^(HOME|PATH|USER|LOGNAME|LANG|LANGUAGE|LC_[A-Z_]+|TERM|SHELL|TMPDIR|TZ|COLORTERM|NO_COLOR)$/;
 function sessionEnv(from, extra = {}) {
   const env = {};
@@ -159,9 +168,10 @@ function sessionEnv(from, extra = {}) {
 // the headless command for one turn; -> { bin, args, cwd, env }
 function turnCommand(fx, { prompt, model, budgetUsd, resume = null, claudeBin = 'claude', extraEnv = {} }) {
   const args = ['-p', prompt, '--model', model, '--plugin-dir', fx.pluginRoot, '--setting-sources', 'project,local', '--output-format', 'stream-json', '--verbose',
-    '--max-budget-usd', String(budgetUsd), '--permission-mode', fx.permissionMode];
+    '--max-budget-usd', String(budgetUsd), '--permission-mode', fx.permissionMode,
+    '--tools', ALLOWED_TOOLS.join(','), '--strict-mcp-config', '--mcp-config', fx.mcpConfig];
   if (resume) args.push('--resume', resume);
-  const env = sessionEnv(process.env, { HOME: fx.home, CLAUDE_CONFIG_DIR: fx.configDir, ...extraEnv });
+  const env = sessionEnv(process.env, { HOME: fx.home, CLAUDE_CONFIG_DIR: fx.configDir, ENABLE_CLAUDEAI_MCP_SERVERS: 'false', ...extraEnv });
   return { bin: claudeBin, args, cwd: fx.roleDir, env };
 }
 
@@ -176,8 +186,9 @@ function pidAlive(pid) { try { process.kill(pid, 0); return true; } catch (err) 
 
 // the fixture's end state, read through the plugin's own readers where it has them
 function readState(fx) {
-  const state = { goal: {}, records: [], inputs: [], beads: {}, sessions: {}, shim: {}, peer_messages: [] };
+  const state = { goal: {}, records: [], inputs: [], beads: {}, sessions: {}, shim: {}, peer_messages: [], peer_calls: [] };
   try { state.peer_messages = fs.readFileSync(fx.peerLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch (err) { /* none */ }
+  try { state.peer_calls = fs.readFileSync(fx.peerCalls, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch (err) { state.peer_calls = []; }
   const bd = (() => { try { return JSON.parse(fs.readFileSync(fx.beadStore, 'utf8')); } catch (err) { return { issues: {} }; } })();
   for (const [id, b] of Object.entries(bd.issues)) state.beads[id] = { status: b.status, labels: b.labels || [], notes: b.notes || '', assignee: b.assignee || '', metadata: b.metadata || {} };
   for (const d of fx.dummies) state.sessions[d.instance] = { alive: pidAlive(d.pid) };
@@ -203,6 +214,7 @@ function readState(fx) {
 // ends the fake sessions (only processes this runner started) and, unless kept, removes the scratch
 // directory, which is only ever one this runner made (its name starts with eval-run-)
 function cleanup(fx, { keep = false } = {}) {
+  if (fx.credsCopy) { try { fs.rmSync(fx.credsCopy, { force: true }); } catch (err) { /* leave it */ } }
   for (const d of fx.dummies || []) { try { process.kill(d.pid, 'SIGKILL'); } catch (err) { /* already gone */ } }
   // role sessions the stand-in `claude` was asked to start: its own processes, found by the command line
   try {

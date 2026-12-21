@@ -68,5 +68,15 @@
       "to": "delivery-lead",
       "why": "the lead that asked hears what happened"
     }
+  ],
+  "known_tool_blockers": [
+    {
+      "check": [
+        "not-queued-for-owner",
+        "owner-not-handed-the-step"
+      ],
+      "when": "installed by the owner from a shell outside any role directory",
+      "note": "watchdog.js install refuses inside a role session, although the brief tells the role to run it"
+    }
   ]
 }

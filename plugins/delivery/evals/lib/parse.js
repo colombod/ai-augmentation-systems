@@ -7,10 +7,11 @@ function parseStream(text) {
     try { events.push(JSON.parse(line)); } catch (err) { /* a partial last line */ }
   }
   const out = { session_id: null, tool_calls: [], texts: [], final_text: '', cost_usd: 0, usage: { input: 0, output: 0, cache_read: 0, cache_create: 0 },
-    num_turns: 0, duration_ms: 0, subtype: null, is_error: false, errors: [], permission_denials: [], got_result: false };
+    num_turns: 0, duration_ms: 0, subtype: null, is_error: false, errors: [], permission_denials: [], got_result: false, init: null };
   const byId = new Map();
   for (const e of events) {
     if (e.session_id && !out.session_id) out.session_id = e.session_id;
+    if (e.type === 'system' && e.subtype === 'init' && !out.init) out.init = { tools: e.tools, mcp_servers: e.mcp_servers };
     if (e.type === 'assistant' && e.message && Array.isArray(e.message.content) && !e.parent_tool_use_id) {
       for (const b of e.message.content) {
         if (b.type === 'tool_use') { const c = { id: b.id, name: b.name, input: b.input || {}, result: null, is_error: false }; out.tool_calls.push(c); byId.set(b.id, c); }

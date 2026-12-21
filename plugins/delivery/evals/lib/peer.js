@@ -16,9 +16,13 @@ function liveRoles(env = process.env) {
 }
 
 function answer(ev, env = process.env) {
+  if (!ev || typeof ev !== 'object') throw new Error('the event is not an object');
   const name = ev.tool_name;
+  if (name !== 'ListAgents' && name !== 'SendMessage') throw new Error(`unexpected tool ${JSON.stringify(name)}`);
   const input = ev.tool_input || {};
   const live = liveRoles(env);
+  // every answered call is counted, so the run can show that no call reached the real tool
+  if (env.EVAL_PEER_CALLS) fs.appendFileSync(env.EVAL_PEER_CALLS, `${JSON.stringify({ tool: name })}\n`);
   if (name === 'ListAgents') {
     const lines = live.map((r, i) => `  ${r} [eval${i}] · bg · idle`);
     return `Peer sessions (${live.length}):\n${lines.join('\n')}`.trim();
@@ -36,11 +40,11 @@ function answer(ev, env = process.env) {
 }
 
 module.exports = { answer, liveRoles };
+const deny = (reason) => `${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } })}\n`;
+module.exports.deny = deny;
+// Any failure is a deny too: the hook never ends silently, so the real tool is never reached by accident.
 if (require.main === module) {
-  try {
-    const ev = JSON.parse(fs.readFileSync(0, 'utf8'));
-    const reason = answer(ev);
-    process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } })}\n`);
-  } catch (err) { /* the real tool then runs; the run is marked by the missing log */ }
-  process.exit(0);
+  let out;
+  try { out = deny(answer(JSON.parse(fs.readFileSync(0, 'utf8')))); } catch (err) { out = deny(`eval hook error: ${String((err && err.message) || err).split('\n')[0].slice(0, 200)}`); }
+  try { process.stdout.write(out); process.exit(0); } catch (err) { process.stderr.write('eval hook error: no output\n'); process.exit(2); }
 }

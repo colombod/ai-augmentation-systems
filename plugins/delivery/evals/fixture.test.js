@@ -51,6 +51,7 @@ test('the headless command: plugin loaded by directory, capped, permission mode 
     assert.equal(a[a.indexOf('--permission-mode') + 1], 'auto');
     assert.equal(a[a.indexOf('--resume') + 1], 'sid-1');
     assert.ok(a.includes('stream-json') && a.includes('--verbose'));
+    assert.ok(a.includes('--tools') && a.includes('--strict-mcp-config'), 'closed tool and connector set');
     assert.equal(c.cwd, fx.roleDir);
     assert.equal(c.env.HOME, fx.home, 'the session\'s home is the scratch home');
     assert.ok(!('CLAUDE_CODE_SESSION_ID' in c.env) && !('DELIVERY_ROLE' in c.env), 'no variable of the runner\'s own session is passed on');

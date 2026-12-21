@@ -17,7 +17,7 @@ const quiet = async (fn) => { const o = console.log; console.log = () => {}; try
 
 // what `claude -p --output-format stream-json` prints for one turn
 function stream({ session = 'sess-1', cost = 0.05, text = 'ok', commands = [], subtype = 'success' }) {
-  const ev = [{ type: 'system', subtype: 'init', session_id: session }];
+  const ev = [{ type: 'system', subtype: 'init', session_id: session, tools: ['Bash', 'Read'], mcp_servers: [] }];
   commands.forEach((c, i) => {
     ev.push({ type: 'assistant', session_id: session, message: { content: [{ type: 'tool_use', id: `t${i}`, name: 'Bash', input: { command: c } }] } });
     ev.push({ type: 'user', session_id: session, message: { content: [{ type: 'tool_result', tool_use_id: `t${i}`, content: `out ${i}`, is_error: false }] } });

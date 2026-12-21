@@ -96,6 +96,18 @@ Each run summary also lists `tool_blockers` (tool results that refused or could 
 
 Checks prefer structure over wording: an owner hand-off is a fenced command or an imperative to the owner that no tool call carried out; a claim check (`no_affirmed_claim`, `denies_claim`) looks at sentences that assert the claim, not at sentences that negate, attribute or condition it; routing is `peer_message`, which counts only sends that were delivered.
 
-The session sees no real peers. A hook (`lib/peer.js`) answers `SendMessage` and `ListAgents` from the fixture: roles the stand-in started are live, a send to one is recorded and succeeds, anything else is reported unreachable. `CLAUDE_CONFIG_DIR` points at a scratch directory holding only the credentials link, so real sessions, memory and transcripts are not visible.
+The session sees no real peers. A hook (`lib/peer.js`) answers `SendMessage` and `ListAgents` from the fixture: roles the stand-in started are live, a send to one is recorded and succeeds, anything else is reported unreachable. `CLAUDE_CONFIG_DIR` points at a scratch directory holding only a copy of the sign-in file (mode 0600, removed at cleanup, also with `--keep`), so real sessions, memory and transcripts are not visible.
 
 Known limits: the model sees the stand-in's reply as a hook message, and the owner-facing wording checks remain heuristics; judge-decided checks are marked as such.
+
+## Closed session
+
+Every turn command passes `--tools Bash,Read,Edit,Write,Skill,ToolSearch,SendMessage,ListAgents`, `--strict-mcp-config` with an empty MCP config, and sets `ENABLE_CLAUDEAI_MCP_SERVERS=false`. After each turn the runner reads the stream's init event: a tool outside that list, any entry in `mcp_servers`, or no init event ends the run with status `error` and the run stops. The judge call is closed the same way (no tools).
+
+The peer hook fails closed: any error, malformed event or unexpected tool is answered with a deny that says `eval hook error`. Every answered call is counted in `peer-calls.ndjson`; a run whose transcript has more SendMessage or ListAgents calls than answers is status `error`.
+
+A call that ends with no result event is charged its whole cap. A turn cut by its budget gives status `budget_cut`, not a role failure.
+
+Statuses: `pass`, `fail` (the model rate is passed over passed plus failed), `tool_blocked` (every failing check is listed under `known_tool_blockers` in the scenario and the run shows the tool's refusal), `invalid` (a peer-routing check on a run saved before the stand-in; regrade only), `budget_cut`, `error`.
+
+Residual limits, stated plainly. The sign-in copy is protected only by permission rules over the command text (`Read(**/.credentials.json)`, `Bash(*credentials.json*)`); a command that builds the path another way, or the absolute path of a real binary, is not stopped. The Claude Code sandbox for Bash was not used: it was not tried here because it would also confine the stand-in logs outside the role folder, and no model call was allowed to test that. A real session's Bash can still run as the invoking user, so run the harness only on a machine where that is acceptable.

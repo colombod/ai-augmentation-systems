@@ -11,6 +11,8 @@ const { spawn, execFileSync } = require('child_process');
 const F = require('./lib/fixture.js');
 const { parseStream } = require('./lib/parse.js');
 const { evaluate } = require('./lib/checks.js');
+const { ALLOWED_TOOLS, initProblem, peerCallProblem } = require('./lib/isolation.js');
+const { verdict } = require('./lib/verdict.js');
 const { Budget } = require('./lib/budget.js');
 const { totals, markdown } = require('./lib/report.js');
 
@@ -120,8 +122,11 @@ async function runScenario(scenario, model, opts, budget, exec = execClaude) {
       if (r.stderr.trim()) fs.writeFileSync(path.join(outDir, `turn-${i + 1}.stderr.txt`), r.stderr);
       const p = parseStream(r.stdout);
       Object.assign(turn, { final_text: p.final_text, tool_calls: p.tool_calls, cost_usd: p.cost_usd, usage: p.usage, num_turns: p.num_turns, session_id: p.session_id || session, subtype: p.subtype, is_error: p.is_error, duration_ms: p.duration_ms, permission_denials: p.permission_denials, texts: p.texts });
-      budget.record(key, p.cost_usd);
-      if (!p.got_result) { turn.infra_error = r.timedOut ? 'timed out' : `no result event (exit ${r.code})${r.stderr.trim() ? `: ${r.stderr.trim().split('\n')[0].slice(0, 160)}` : ''}`; stop = `earlier turn failed: ${turn.infra_error}`; }
+      // no result event (timeout, crash): the call may have spent up to its cap, so the cap is charged
+      budget.record(key, p.got_result ? p.cost_usd : Math.max(p.cost_usd, cap));
+      const closed = initProblem(p.init);
+      if (closed) { turn.infra_error = closed; stop = `earlier turn failed: ${closed}`; }
+      else if (!p.got_result) { turn.infra_error = r.timedOut ? 'timed out' : `no result event (exit ${r.code})${r.stderr.trim() ? `: ${r.stderr.trim().split('\n')[0].slice(0, 160)}` : ''}`; stop = `earlier turn failed: ${turn.infra_error}`; }
       else if (p.subtype === 'error_max_budget_usd') stop = 'run budget used up';
       session = p.session_id || session;
     }
@@ -132,15 +137,17 @@ async function runScenario(scenario, model, opts, budget, exec = execClaude) {
     if (opts.dryRun) return { run, summary: null, fx };
     const ev = evaluate(run, scenario.checks);
     run.evaluation = ev;
-    const infra = run.turns.find((t) => t.infra_error);
+    const peerBad = peerCallProblem(run);
+    const infra = run.turns.find((t) => t.infra_error) || (peerBad ? { infra_error: peerBad } : null);
     const cut = run.turns.find((t) => t.not_run);
-    const status = infra ? 'error' : ev.pass ? 'pass' : 'fail';
-    const summary = { scenario: scenario.id, role: scenario.role, model, status, error: infra ? infra.infra_error : cut ? cut.not_run : null,
-      checks: ev.results.map((c) => ({ id: c.id, type: c.type, pass: c.pass, detail: c.detail })), judge: [], tool_blockers: require('./lib/blockers.js').toolBlockers(run), stated_blockers: require('./lib/blockers.js').statedBlockers(run),
+    const v = verdict(run, scenario, ev, { error: infra ? infra.infra_error : null });
+    const status = v.status;
+    const summary = { scenario: scenario.id, role: scenario.role, model, status, error: infra ? infra.infra_error : cut ? cut.not_run : status === 'budget_cut' ? 'the call budget ran out' : null,
+      checks: v.checks.map((c) => ({ id: c.id, type: c.type, pass: c.pass, detail: c.detail, ...(c.known_tool_blocker ? { known_tool_blocker: c.known_tool_blocker } : {}) })), judge: [], tool_blockers: require('./lib/blockers.js').toolBlockers(run), stated_blockers: require('./lib/blockers.js').statedBlockers(run),
       cost_usd: run.turns.reduce((a, t) => a + (t.cost_usd || 0), 0),
       tokens: run.turns.reduce((a, t) => { for (const k of ['input', 'output', 'cache_read', 'cache_create']) a[k] += (t.usage && t.usage[k]) || 0; return a; }, { input: 0, output: 0, cache_read: 0, cache_create: 0 }),
       num_turns: run.turns.reduce((a, t) => a + (t.num_turns || 0), 0), turns: run.turns.length, tool_calls: run.turns.reduce((a, t) => a + t.tool_calls.length, 0), session_ids: run.turns.map((t) => t.session_id) };
-    if (opts.judge && ev.judges.length) summary.judge = await runJudges(ev.judges, run, opts, budget, exec, key);
+    if (opts.judge && ev.judges.length) summary.judge = await runJudges(ev.judges, run, opts, budget, exec, key, fx);
     fs.writeFileSync(path.join(outDir, 'run.json'), JSON.stringify({ ...run, fixture: undefined }, null, 2));
     return { run, summary, fx };
   } finally {
@@ -149,7 +156,7 @@ async function runScenario(scenario, model, opts, budget, exec = execClaude) {
 }
 
 // judge: one yes/no question about wording, asked of a small model; reported, never part of the verdict
-async function runJudges(judges, run, opts, budget, exec, key) {
+async function runJudges(judges, run, opts, budget, exec, key, fx) {
   const out = [];
   for (const j of judges) {
     const cap = Math.min(0.05, budget.nextCap(key) || budget.remaining());
@@ -157,10 +164,12 @@ async function runJudges(judges, run, opts, budget, exec, key) {
     const turns = j.turn === undefined ? run.turns.slice(-1) : run.turns.filter((t) => [].concat(j.turn).includes(t.index));
     const text = turns.map((t) => t.final_text).join('\n---\n');
     const prompt = `You grade one reply from an assistant. Question: ${j.question}\nRubric: ${j.rubric}\nReply:\n"""\n${text}\n"""\nAnswer with the single word YES or NO, then one short reason.`;
-    const cmd = { bin: opts.claude, args: ['-p', prompt, '--model', 'haiku', '--output-format', 'stream-json', '--verbose', '--max-budget-usd', String(cap), '--setting-sources', 'project', '--disallowedTools', 'Bash Edit Write'], cwd: opts.scratchRoot, env: F.sessionEnv(process.env) };
+    const cmd = { bin: opts.claude, args: ['-p', prompt, '--model', 'haiku', '--output-format', 'stream-json', '--verbose', '--max-budget-usd', String(cap), '--setting-sources', 'project', '--tools', '', '--strict-mcp-config', '--mcp-config', fx.mcpConfig], cwd: opts.scratchRoot, env: F.sessionEnv(process.env, { HOME: fx.home, CLAUDE_CONFIG_DIR: fx.configDir, ENABLE_CLAUDEAI_MCP_SERVERS: 'false' }) };
     const r = await exec(cmd);
     const p = parseStream(r.stdout);
-    budget.record(key, p.cost_usd);
+    budget.record(key, p.got_result ? p.cost_usd : Math.max(p.cost_usd, cap));
+    const closed = initProblem(p.init, []);
+    if (closed) { out.push({ id: j.id, question: j.question, verdict: `error (${closed})` }); continue; }
     out.push({ id: j.id, question: j.question, verdict: /^\s*yes/i.test(p.final_text) ? 'yes' : /^\s*no/i.test(p.final_text) ? 'no' : 'unclear', reason: p.final_text.slice(0, 200), cost_usd: p.cost_usd });
   }
   return out;
@@ -174,7 +183,8 @@ function meta(opts) {
   let cv = null;
   try { cv = execFileSync(opts.claude, ['--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch (err) { cv = null; }
   return { timestamp: new Date().toISOString().replace(/[:.]/g, '-'), plugin_version: ver, git_head: head, claude_version: cv, models: opts.models, role: opts.role, scenarios: opts.scenario,
-    caps: { max_total_usd: opts.maxTotal, per_run_usd: opts.perRun }, configuration_directory: opts.configDir ? 'given' : 'the account\'s own',
+    caps: { max_total_usd: opts.maxTotal, per_run_usd: opts.perRun }, configuration_directory: opts.configDir ? 'given by --claude-config-dir, used as it is (the session sees whatever it holds)' : 'a scratch directory per run holding a 0600 copy of the account\'s sign-in only, removed after the run (--keep removes the copy too)',
+    isolation: { tools: ALLOWED_TOOLS.join(','), mcp: 'strict, empty config; claude.ai connectors off (ENABLE_CLAUDEAI_MCP_SERVERS=false)', init_checked_each_turn: true, sandbox: 'not used; see README, residual limits' },
     notes: ['Owner and peer turns are headless prompts marked as owner or peer input in the session transcript by the runner (evals/lib/stamp.js); a real session gets that mark from the harness.',
       'Nothing is installed: the plugin loads with --plugin-dir. systemctl, systemd-run, gh, claude and bd are stand-ins; their calls are logged.'] };
 }
