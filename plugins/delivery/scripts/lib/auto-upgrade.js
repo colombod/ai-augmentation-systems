@@ -55,47 +55,81 @@ function afterAttempt(state, { ok, now }) {
 }
 
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (err) { return err.code === 'EPERM'; } };
+const GUARD_MS = 60e3;
 
 // Take the host's upgrade lock without waiting. -> { release } or { held: line }.
 // The lock is made whole: its text is written to a file of this taker's own and linked into place, so no reader
-// ever sees it empty. It is stale when its process is gone (on this host), or it is older than the attempt budget
-// plus a margin; a lock that cannot be read is stale only once the file itself is that old. A stale lock is taken
-// over by renaming it away, which one taker alone can do, and the taker checks that what it moved is the lock it
-// judged: if another had taken the lock in between, it is put back. release() removes the lock only while it is
-// still this taker's, so a run that outlived its lock never removes its successor's.
+// ever sees it empty, and a link never replaces a lock that is there. It is stale when its process is gone (on
+// this host), or it is older than the attempt budget plus a margin; a lock that cannot be read is stale only once
+// the file itself is that old.
+// The lock file is only ever removed by a process that holds the guard (auto-upgrade.lock.takeover, taken the
+// same way): the taker of a stale lock reads the lock again under the guard and removes it only if it is still
+// the one it judged; release() removes it only if it is still this taker's. So the lock cannot change between
+// the check and the removal, a live lock is never moved, and there is no moment in a takeover when a third
+// process can slip in. A guard is held for a few file calls; one older than a minute was left by a process that
+// died holding it and is removed (the one residue: several takers arriving in the instant after such a death).
+// Files a killed taker left (its own text file, an old guard) are swept once they are older than the lock's limit.
 function take(env, home, { now, staleMs = BUDGET_MS + 10 * 60e3, pid = process.pid, host = require('os').hostname() } = {}) {
   fs.mkdirSync(dir(env, home), { recursive: true });
   const f = lockFile(env, home);
+  const guard = `${f}.takeover`;
   const token = require('crypto').randomBytes(8).toString('hex');
   const mine = JSON.stringify({ pid, host, at: now, token });
   const own = `${f}.${token}`;
   const readLock = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch (err) { return null; } };
-  const release = () => { if (readLock(f) === mine) { try { fs.unlinkSync(f); } catch (err) { /* gone */ } } };
+  const mtime = (file) => { try { return fs.statSync(file).mtimeMs; } catch (err) { return null; } };
+  // run fn holding the guard -> fn's value, or undefined when the guard is another's
+  const guarded = (fn) => {
+    const g = `${guard}.${token}`;
+    try {
+      fs.writeFileSync(g, mine);
+      try { fs.linkSync(g, guard); } catch (err) {
+        const m = mtime(guard);
+        if (err.code === 'EEXIST' && m !== null && Date.now() - m > GUARD_MS) { try { fs.unlinkSync(guard); } catch (e) { /* gone */ } }
+        return undefined;
+      }
+      try { return fn(); } finally { try { fs.unlinkSync(guard); } catch (err) { /* gone */ } }
+    } catch (err) { return undefined; } finally { try { fs.unlinkSync(g); } catch (err) { /* gone */ } }
+  };
+  const release = () => {
+    for (let i = 0; i < 50; i++) {
+      if (readLock(f) !== mine) return; // not this taker's any more: a successor's, or gone
+      if (guarded(() => { if (readLock(f) === mine) { try { fs.unlinkSync(f); } catch (err) { /* gone */ } } return true; })) return;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); // the guard is another's for a moment
+    }
+  };
+  const isStale = (text) => {
+    let held = null;
+    try { held = JSON.parse(text); } catch (e) { held = null; }
+    const t = Date.parse(now);
+    if (held && typeof held === 'object' && Number.isFinite(Date.parse(held.at))) {
+      const sameHost = !held.host || held.host === host;
+      return { held, stale: t - Date.parse(held.at) > staleMs || (sameHost && Number.isInteger(held.pid) && held.pid > 0 && !alive(held.pid)) };
+    }
+    const m = mtime(f);
+    return { held: null, stale: m !== null && Date.now() - m > staleMs };
+  };
+  try {
+    for (const n of fs.readdirSync(path.dirname(f))) { // what a killed taker left
+      const file = path.join(path.dirname(f), n);
+      if (n.startsWith(`${path.basename(f)}.`) && n !== path.basename(guard)) { const m = mtime(file); if (m !== null && Date.now() - m > staleMs) { try { fs.unlinkSync(file); } catch (e) { /* gone */ } } }
+    }
+  } catch (err) { /* nothing to sweep */ }
   try {
     fs.writeFileSync(own, mine);
     for (let tries = 0; tries < 2; tries++) {
       try { fs.linkSync(own, f); return { release }; } catch (err) { if (err.code !== 'EEXIST') return { held: `the host's upgrade lock could not be taken (${err.code || err.message})` }; }
       const text = readLock(f);
       if (text === null) continue; // released just now: try again
-      let held = null;
-      try { held = JSON.parse(text); } catch (e) { held = null; }
-      const t = Date.parse(now);
-      let stale;
-      if (held && typeof held === 'object' && Number.isFinite(Date.parse(held.at))) {
-        const sameHost = !held.host || held.host === host;
-        stale = t - Date.parse(held.at) > staleMs || (sameHost && Number.isInteger(held.pid) && !alive(held.pid));
-      } else {
-        let m = t; try { m = fs.statSync(f).mtimeMs; } catch (e) { m = t; }
-        stale = Date.now() - m > staleMs;
-      }
-      if (!stale || tries > 0) return { held: `another upgrade holds the host's upgrade lock${held && held.at ? ` (since ${held.at})` : ''}` };
-      const aside = `${f}.stale.${token}`;
-      try { fs.renameSync(f, aside); } catch (e) { continue; } // another taker moved it first
-      if (readLock(aside) !== text) { try { fs.linkSync(aside, f); } catch (e) { /* a newer lock is in place */ } }
-      try { fs.unlinkSync(aside); } catch (e) { /* gone */ }
+      const j = isStale(text);
+      const heldLine = `another upgrade holds the host's upgrade lock${j.held && j.held.at ? ` (since ${j.held.at})` : ''}`;
+      if (!j.stale || tries > 0) return { held: heldLine };
+      // under the guard: still the lock that was judged? then it is removed, and the next turn links this taker's
+      const removed = guarded(() => { if (readLock(f) !== text) return false; try { fs.unlinkSync(f); } catch (e) { /* gone */ } return true; });
+      if (removed === undefined) return { held: `${heldLine}; a takeover of it is under way` };
     }
-    return { held: 'the host\'s upgrade lock could not be taken' };
+    return { held: 'another upgrade took the host\'s upgrade lock first' };
   } finally { try { fs.unlinkSync(own); } catch (err) { /* gone */ } }
 }
 
-module.exports = { read, write, due, plus, afterAttempt, backoffMs, take, stampFile, lockFile, HOUR, CAP, BUDGET_MS };
+module.exports = { read, write, due, plus, afterAttempt, backoffMs, take, stampFile, lockFile, GUARD_MS, HOUR, CAP, BUDGET_MS };

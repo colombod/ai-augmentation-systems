@@ -117,7 +117,8 @@ const newestOf = (versions) => versions.filter(validVersion).sort(compareVersion
 const upgradeCommand = (root, pluginRoot = PV.PLUGIN_ROOT) => `node ${path.join(pluginRoot, 'scripts', 'upgrade-teams.js')} --project ${root}`;
 
 // Why a session may not be started or woken from `dir` now, or null. The folder must hold an install, and it
-// must be on the newest version installed across the team's folders: a team never runs on two versions.
+// must be on the released version (when the release cannot be read: the newest installed across the team's
+// folders): a team never runs on two versions.
 // Fails closed: a record, a team or a version that cannot be read is a reason.
 function startProblem(root, dir, { config, pluginRoot } = {}) {
   const fix = upgradeCommand(root, pluginRoot);

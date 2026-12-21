@@ -2709,7 +2709,31 @@ test('auto-upgrade: the host lock and stamp hold under a dead holder, an old hol
   // an unreadable lock just written is held, not removed
   fs.writeFileSync(f, '');
   assert.match(AU.take(env, home, { now: '2026-12-21T10:05:00.000Z' }).held, /another upgrade holds/);
-  fs.unlinkSync(f);
+  // ...and is taken over once the file itself is old
+  const old = new Date(Date.now() - 31 * 60e3);
+  fs.utimesSync(f, old, old);
+  const d = AU.take(env, home, { now: '2026-12-21T10:05:00.000Z' });
+  assert.ok(d.release, 'an unreadable lock is stale by the age of its file'); d.release();
+  // pid 0 or below is never asked of the system (0 is the caller's own process group): held until old
+  fs.writeFileSync(f, JSON.stringify({ pid: 0, host: os.hostname(), at: t0, token: 'z' }));
+  assert.match(AU.take(env, home, { now: '2026-12-21T10:05:00.000Z' }).held, /another upgrade holds/);
+  // the takeover guard: while another holds it a stale lock is not touched, and a holder's release waits for it
+  fs.writeFileSync(f, JSON.stringify({ pid: 2147483646, host: os.hostname(), at: t0, token: 'g' }));
+  const before = fs.readFileSync(f, 'utf8');
+  fs.writeFileSync(`${f}.takeover`, 'x');
+  assert.match(AU.take(env, home, { now: '2026-12-21T10:05:00.000Z' }).held, /takeover of it is under way/);
+  assert.equal(fs.readFileSync(f, 'utf8'), before, 'the lock is not moved or removed without the guard');
+  // a guard left by a process that died holding it is removed once it is over a minute old; the next run takes over
+  const oldG = new Date(Date.now() - AU.GUARD_MS - 5e3);
+  fs.utimesSync(`${f}.takeover`, oldG, oldG);
+  assert.ok(AU.take(env, home, { now: '2026-12-21T10:05:00.000Z' }).held);
+  assert.ok(!fs.existsSync(`${f}.takeover`), 'the dead guard is gone');
+  const e = AU.take(env, home, { now: '2026-12-21T10:05:00.000Z' });
+  assert.ok(e.release); e.release();
+  assert.ok(!fs.existsSync(f));
+  // a taker's own file left by a kill is swept once old
+  fs.writeFileSync(`${f}.deadbeef`, 'x'); fs.utimesSync(`${f}.deadbeef`, old, old);
+  const g = AU.take(env, home, { now: '2026-12-21T10:05:00.000Z' }); g.release();
   assert.deepEqual(fs.readdirSync(path.dirname(f)).filter((n) => n.startsWith('auto-upgrade.lock')), [], 'no lock file of any taker is left');
   // the stamp: wrong fields are dropped, a look dated ahead is due, a next attempt is at most the cap away
   fs.writeFileSync(AU.stampFile(env, home), JSON.stringify({ lookedAt: 'garbage', nextAt: 12, failures: -3, lastResult: 'what' }));
@@ -2719,6 +2743,28 @@ test('auto-upgrade: the host lock and stamp hold under a dead holder, an old hol
   assert.equal(r.lookedAt, undefined);
   assert.equal(r.nextAt, new Date(Date.parse(t0) + AU.CAP).toISOString());
   assert.equal(r.failures, 2);
-  fs.writeFileSync(AU.stampFile(env, home), '[1,2');
-  assert.deepEqual(AU.read(env, home, t0), {});
+  for (const bad of ['[1,2', 'null', '7', '"x"']) { fs.writeFileSync(AU.stampFile(env, home), bad); assert.deepEqual(AU.read(env, home, t0), {}); }
+});
+
+// Many takers at one moment, over a lock left by a dead process: exactly one holds it, and nothing is left behind.
+test('auto-upgrade: of many processes taking a dead holder\'s lock at once, one holds it', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'au-race-'));
+  const env = { XDG_STATE_HOME: path.join(home, 'state'), HOME: home };
+  const f = AU.lockFile(env, home);
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  const lib = require.resolve('./lib/auto-upgrade.js');
+  const child = `const AU=require(${JSON.stringify(lib)});const env=${JSON.stringify(env)};
+    const until=Number(process.argv[1]);while(Date.now()<until);
+    const t=AU.take(env,${JSON.stringify(home)},{now:new Date().toISOString()});
+    if(t.release){process.stdout.write('HELD');Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,400);t.release();}else process.stdout.write('no');`;
+  for (let round = 0; round < 4; round++) {
+    fs.writeFileSync(f, JSON.stringify({ pid: 2147483646, host: os.hostname(), at: new Date().toISOString(), token: 'dead' }));
+    const until = Date.now() + 700;
+    const kids = Array.from({ length: 8 }, () => new Promise((res) => {
+      require('child_process').execFile(process.execPath, ['-e', child, String(until)], { env: { PATH: process.env.PATH } }, (err, out) => res(String(out)));
+    }));
+    const outs = await Promise.all(kids); // eslint-disable-line no-await-in-loop
+    assert.equal(outs.filter((o) => o === 'HELD').length, 1, `round ${round}: one holder, got ${JSON.stringify(outs)}`);
+    assert.deepEqual(fs.readdirSync(path.dirname(f)).filter((n) => n.startsWith('auto-upgrade.lock')), []);
+  }
 });
