@@ -1439,10 +1439,14 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   still carries that install unchanged, since the update installs the catalog's version; otherwise it
   logs once that the role installs wait for the owner. A running wake holds it, and a failure is retried
   once an hour, as above. A team whose team.json names no `product_github` is gated as before.
-- **The host job: installed by the owner, once per host.** `watchdog.js install [--every 15m]` prints
+- **The host job: once per host, installed by the Chief of Staff (or the host manager) or from a shell.** `watchdog.js install [--every 15m]` prints
   what it would write and how to remove it; `--apply` writes it; `watchdog.js uninstall` removes it in
-  every form (running it again says "Nothing to remove"). Nothing installs it for you. `wake`, `run`,
-  `install` and `uninstall` are refused to every role session, `any` lanes included and whatever the
+  every form (running it again says "Nothing to remove"). The owner has no terminal, so the Chief of Staff and the
+  host manager run `install` and `uninstall` from their own sessions (lane group `watchdog-install`), for their own
+  project and, with `--project <root>`, for a product whose committed team.json names their project in `served_by`
+  (the host manager: any team on the host's list); the script refuses every other role and every other project.
+  Nothing installs it by itself. `wake` and `run` are refused to every role session, and `install` and
+  `uninstall` to every role but those two, `any` lanes included and whatever the
   form (the job shim with any arguments, a compound command such as `if ...; then ...; fi`, a chain, a wrapper such as `env`, `nohup` or `timeout`, `bash -c`, `eval`, `$(...)`, `node -e`,
   the shim, a quote-split or glob word, a command word built from a variable), and so is
   `claude --resume`/`--continue` by hand. Only what runs is judged, at each command position after

@@ -33,7 +33,9 @@
 //                                                   and installs the host manager when it is missing
 //                                                   (host-manager.js install)
 //   watchdog.js uninstall [--project <root>]        removes that job; nothing to remove is not an error
-// wake, run, install and uninstall are refused inside a role directory or a role session's environment.
+// wake and run are refused inside a role directory or a role session's environment. install and uninstall are
+// allowed there to the Chief of Staff and the host manager only, for their own project and the products they serve
+// (--project names one; the committed team.json's served_by decides); every other role is refused.
 // Exit codes: 0 ok (a stall is not an error); 1 refused; 2 usage.
 const fs = require('fs');
 const os = require('os');
@@ -852,20 +854,56 @@ function directoryPass(root, { home = os.homedir(), exec, sdFetch, env } = {}) {
   return parts.length ? `service directory: ${parts.join('; ')}` : null;
 }
 
+// The project a role session may install or remove the host job for: its own, or a product whose committed
+// team.json names that project as served_by (the Chief of Staff), or any team on this host's list (the host
+// manager). -> { root } | { refused }. who: lib/gate-context.js whoAmI.
+const INSTALLERS = ['chief-of-staff', 'host-manager'];
+function installTarget(who, o, { env, home }) {
+  const M = require('./lib/manifest.js');
+  const id = who.roleId || env.DELIVERY_ROLE_ID || M.canonicalRoleId(env.DELIVERY_ROLE) || null;
+  if (!INSTALLERS.includes(id)) return { refused: `${id ? `role ${id} is` : 'this session is'} neither of them; ask the Chief of Staff to install it` };
+  const real = (p) => { try { return fs.realpathSync(p); } catch (err) { return path.resolve(p); } };
+  // the session's own project: its role marker's, else its environment's; never the --project it was asked for
+  const own = (who.roleDir ? who.root : null) || env.DELIVERY_PROJECT_ROOT || null;
+  if (!own) return { refused: 'its own project is not known (no role marker, no DELIVERY_PROJECT_ROOT)' };
+  const target = o.project ? real(o.project) : real(own);
+  if (target === real(own)) return { root: target };
+  if (id === 'host-manager') {
+    try {
+      const HM = require('./lib/host-manager.js');
+      if (HM.teamRoots(HM.readHostTeams(HM.hostFile(env, home)).teams, []).some((r) => real(r) === target)) return { root: target };
+    } catch (err) { /* the list is unreadable: judged as the Chief of Staff's below */ }
+  }
+  try {
+    const { team } = M.loadManifest(target);
+    if ((team.roles || []).some((r) => r.served_by && real(r.served_by) === real(own))) return { root: target };
+  } catch (err) { /* an unreadable manifest is no product it serves */ }
+  return { refused: `${target} is neither its project nor a product it serves` };
+}
+
 function main(argv, { cwd = process.cwd(), env = process.env, now, bd, rows, live, spawn, deliver, platform = process.platform, home = os.homedir(), exec, has, sweep, lockWaitMs, update = {}, revive, hostUnit, sleep, stopWake, kill: killFn, autoUp, upgradeDeps } = {}) {
   let o;
   try { o = parse(argv); } catch (err) { return { code: 2, out: `watchdog.js: ${err.message}\n${USAGE}` }; }
   const [cmd] = o._;
   if (!['check', 'pass', 'wake', 'run', 'install', 'uninstall'].includes(cmd)) return { code: 2, out: USAGE };
+  const who = whoAmI({ cwd, env, project: o.project });
+  let root = who.root;
   if (!['check', 'pass'].includes(cmd)) {
     const role = roleContext(cwd, env);
-    if (role) return { code: 1, out: `watchdog.js: ${cmd} is the host job's, installed by the owner from a shell outside any role directory (${role}); a role session reads the stalls with \`watchdog.js check\` and acts on its own items.` };
+    if (role) {
+      // install and uninstall are the Chief of Staff's and the host manager's own, for the project they serve
+      // (an owner has no terminal, and a step an agent can run is never handed to him); every other role, and
+      // the wake and the run in any role, stay the host job's
+      if (!['install', 'uninstall'].includes(cmd)) return { code: 1, out: `watchdog.js: ${cmd} is the host job's, run from a shell outside any role directory (${role}); a role session reads the stalls with \`watchdog.js check\` and acts on its own items.` };
+      const t = installTarget(who, o, { env, home });
+      if (t.refused) return { code: 1, out: `watchdog.js: ${cmd} from a role session is the Chief of Staff's and the host manager's, for their own project and the products they serve (${role}): ${t.refused}` };
+      root = t.root;
+    }
   }
-  const who = whoAmI({ cwd, env, project: o.project });
-  if (!who.root) return { code: 2, out: 'watchdog.js: no project found; pass --project <root>' };
-  if (cmd === 'pass') return rolePass(who.root, o, { bd, now, team: who.team, rows, env, live });
-  if (cmd === 'install') return install(who.root, o, { platform, home, env, exec, has, sdFetch: (hostUnit || {}).sdFetch, ...(live !== undefined ? { live } : {}) });
-  if (cmd === 'uninstall') return uninstall(who.root, { platform, home, env, exec, has });
+  if (!root) return { code: 2, out: 'watchdog.js: no project found; pass --project <root>' };
+  if (cmd === 'pass') return rolePass(root, o, { bd, now, team: who.team, rows, env, live });
+  if (cmd === 'install') return install(root, o, { platform, home, env, exec, has, sdFetch: (hostUnit || {}).sdFetch, ...(live !== undefined ? { live } : {}) });
+  if (cmd === 'uninstall') return uninstall(root, { platform, home, env, exec, has });
   const state = { installed: false };
   const go = ({ first = true } = {}) => {
     // one directory for this pass (the wakes' scopes, the host manager's start, the directory pass): after

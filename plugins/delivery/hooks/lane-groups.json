@@ -169,6 +169,9 @@
   "judge": [
     { "first": "node", "arg_prefix": "${CLAUDE_PLUGIN_ROOT}/scripts/judge.js", "sub": ["ask", "questions", "stats"] }
   ],
+  "watchdog-install": [
+    { "first": "node", "arg_prefix": "${CLAUDE_PLUGIN_ROOT}/scripts/watchdog.js", "sub": ["install", "uninstall"], "value_flags": ["--project", "--every"], "flags_only": ["--apply", "--project", "--every"] }
+  ],
   "team-revive": [
     { "first": "node", "arg_prefix": "${CLAUDE_PLUGIN_ROOT}/scripts/team-revive.js", "sub": ["check", "start"] }
   ],
