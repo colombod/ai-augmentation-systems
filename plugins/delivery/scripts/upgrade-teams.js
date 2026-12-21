@@ -70,16 +70,17 @@ function selfRestart(dir, root, { home, unitOf }) {
 }
 
 // -> { code, lines, failed: [{ folder, why }], waiting: [line], selfRestart }
-function upgrade(o, { clock = Date.now, env = process.env, cwd = process.cwd(), home = os.homedir(), config, who = {}, run, bin, live, relist, prepare = preparerOf, revive, reviveDeps = {}, rootDeps = {} } = {}) {
+function upgrade(o, { clock = Date.now, env = process.env, cwd = process.cwd(), home = os.homedir(), config, who = {}, run, bin, live, relist, prepare = preparerOf, revive, reviveDeps = {}, rootDeps = {}, inRole = false } = {}) {
   const lines = [];
   const failed = [];
   const waiting = [];
   const say = (s) => lines.push(s);
   const conf = config || R.configDirOf(env, home);
   const own = who.root || (o.project ? path.resolve(o.project) : null);
-  // outside any role session (no role in the environment): the host job, a terminal; plugin-local.js is asked to
-  // judge a folder as start.js does outside a role session
-  const outside = !env.DELIVERY_ROLE && !env.DELIVERY_PROJECT_ROOT && !who.roleId;
+  // outside any role session: the host job, a terminal; plugin-local.js is asked to judge a folder as start.js does
+  // outside a role session. Never when a role session runs this (inRole: main reads that from the processes above
+  // the command, lib/session-identity.js); the role variables being blank can only be believed with none above.
+  const outside = !inRole && !env.DELIVERY_ROLE && !env.DELIVERY_PROJECT_ROOT && !who.roleId;
   if (outside) say('running outside a role session: any role folder with a role marker under a <project>-team directory may be installed into');
   const narrow = Boolean(o.project);
   const t = TV.productRoots({ own, project: o.project, all: !narrow, hostManager: who.roleId === 'host-manager' || outside, deps: { env, home, ...rootDeps } });
@@ -220,11 +221,31 @@ function upgrade(o, { clock = Date.now, env = process.env, cwd = process.cwd(), 
   return { code: 0, lines, failed, waiting, left, selfRestart: selfLine };
 }
 
-function main(argv, { cwd = process.cwd(), env = process.env, who: given, ...deps } = {}) {
+// Which session runs this decides how far it acts (the header), so it is read from the processes above the command
+// (lib/session-identity.js), never from its environment: with DELIVERY_ROLE and DELIVERY_PROJECT_ROOT blanked on the
+// command line, a builder's run used to count as one outside any role session and acted on the whole host. In a
+// role session the role and project are the session's own, and the role variables handed on (plugin-local.js,
+// prepare-role.js read them) are rebuilt from it. procs (tests): the processes above this command.
+function main(argv, { cwd = process.cwd(), env = process.env, who: given, procs, ...deps } = {}) {
   let o;
   try { o = parse(argv); } catch (err) { return { code: 2, out: `upgrade-teams.js: ${err.message}\n${USAGE}` }; }
-  const who = given || require('./lib/gate-context.js').whoAmI({ cwd, env, project: o.project || undefined });
-  const r = upgrade(o, { cwd, env, who, ...deps });
+  let who = given;
+  let inRole = false;
+  if (!given) {
+    const SI = require('./lib/session-identity.js');
+    const id = SI.identify(procs ? { procs } : {});
+    if (id.kind === 'unclear') return { code: 1, out: `upgrade-teams.js: refused: ${id.why}. Run it as a command of the Chief of Staff's or the host manager's own session, or leave it to the watchdog's host run.` };
+    if (id.kind === 'role') {
+      who = SI.whoOf(id);
+      env = SI.roleEnv(env, id);
+      inRole = true;
+    } else {
+      const said = SI.signs(cwd, env);
+      if (said && id.kind === 'unknown') return { code: 1, out: `upgrade-teams.js: refused: ${said}, and whether a role session runs this command cannot be read (${id.why}). A role is never taken from a command's environment or directory; run it as a command of the role session itself, outside any sandbox, or from a shell with no DELIVERY_ROLE variable set.` };
+      who = require('./lib/gate-context.js').whoAmI({ cwd, env, project: o.project || undefined });
+    }
+  }
+  const r = upgrade(o, { cwd, env, who, inRole, ...deps });
   return { code: r.code, out: o.json ? JSON.stringify({ code: r.code, failed: r.failed, waiting: r.waiting, selfRestart: r.selfRestart || null, lines: r.lines }, null, 2) : r.lines.join('\n') };
 }
 
@@ -232,7 +253,7 @@ module.exports = { main, upgrade, parse, selfRestart };
 
 if (require.main === module) {
   let r;
-  try { r = main(process.argv.slice(2)); } catch (err) { r = { code: 1, out: `upgrade-teams.js: ${first(err)}` }; }
+  try { r = main(process.argv.slice(2), { procs: require('./lib/session-identity.js').realProcs() }); } catch (err) { r = { code: 1, out: `upgrade-teams.js: ${first(err)}` }; }
   (r.code ? process.stderr : process.stdout).write(`${r.out}\n`);
   process.exitCode = r.code;
 }

@@ -70,13 +70,21 @@ test('--project inside a role session names a product only when its committed te
     for (const a of [['init', '-q'], ['add', '-A'], ['commit', '-q', '-m', 'p']]) spawnSync('git', ['-C', d, ...a], { env: gitEnv });
     return d;
   };
-  const ask = (project) => SA.main(['builder-1', '--project', project], { cwd: h.roleDir('delivery-lead'), env: { ...process.env, DELIVERY_ROLE: 'delivery-lead' }, live: [], roster: {} });
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-home-'));
+  const env = { ...process.env, DELIVERY_ROLE: 'delivery-lead', XDG_CONFIG_HOME: path.join(home, 'cfg') };
+  const ask = (project) => SA.main(['builder-1', '--project', project], { cwd: h.roleDir('delivery-lead'), env, home, live: [], roster: {} });
   const served = prod(true);
+  // L1: a repository that only names this project is not a product the host knows, as for watchdog.js install
+  const unknown = ask(served);
+  assert.equal(unknown.code, 1);
+  assert.match(unknown.out, /is neither this session's project nor a product it serves: it names this project, but it is not a known product/);
+  const HM = require('./lib/host-manager.js');
+  HM.addHostTeam(HM.hostFile(env, home), served);
   // a served product: its own team's builder-1 is asked for (none runs, so exit 1 naming that team's builder), never the caller's
   const r = ask(served);
   assert.equal(r.code, 1);
   assert.match(r.out, /^No session of builder-1 runs now/);
-  assert.equal(SA.main(['builder-1', '--project', served, '--json'], { cwd: h.roleDir('delivery-lead'), env: { ...process.env, DELIVERY_ROLE: 'delivery-lead' }, live: [{ pid: 5, cwd: path.join(path.dirname(served), 'orchard-team', 'builder-1'), name: 'builder-1-zz', status: 'idle' }], roster: {} }).code, 0);
+  assert.equal(SA.main(['builder-1', '--project', served, '--json'], { cwd: h.roleDir('delivery-lead'), env, home, live: [{ pid: 5, cwd: path.join(path.dirname(served), 'orchard-team', 'builder-1'), name: 'builder-1-zz', status: 'idle' }], roster: {} }).code, 0);
   // a product that is not served, and the caller's own project written out, are judged
   assert.match(ask(prod(false)).out, /neither this session's project nor a product it serves/);
   assert.equal(ask(h.root).code, 1);
@@ -95,4 +103,59 @@ test('--project is refused when the working directory is another role directory 
     assert.equal(r.code, 1, r.out);
     assert.match(r.out, /--project is refused: .*not this session's own|--project is refused: the role marker names/);
   }
+});
+
+// Which session asks is read from the processes above the command (third review of 0.65.22): its directory and
+// its variables name nothing.
+test('--project is judged for the role session that runs the command, whatever its directory and variables say; a session inside another, or one that cannot be read, is refused', () => {
+  const { inSession, noSession, tree, claude } = require('./testing/fake-procs.js');
+  const { seatedTeam } = require('./testing/seated-team.js');
+  const HM = require('./lib/host-manager.js');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-id-'));
+  const a = seatedTeam('acme', { base, commit: true });
+  const other = seatedTeam('garden', { base, commit: true });
+  const served = seatedTeam('meadow', { base, servedBy: a.root, commit: true });
+  const home = path.join(base, 'home');
+  const session = { HOME: home, XDG_CONFIG_HOME: path.join(home, 'cfg') };
+  HM.addHostTeam(HM.hostFile(session, home), served.root);
+  const live = [{ pid: 5, cwd: served.dir('builder-1'), name: 'builder-1-zz', status: 'idle' }, { pid: 6, cwd: other.dir('builder-1'), name: 'builder-1-other', status: 'idle' }, { pid: 7, cwd: a.dir('builder-1'), name: 'builder-1-own', status: 'idle' }];
+  const ask = (sessionDir, project, { cwd = sessionDir, env = {}, procs } = {}) => SA.main(['builder-1', ...(project ? ['--project', project] : [])], { cwd, env: { ...session, ...env }, procs: procs || inSession(sessionDir, { env: session, cmdCwd: cwd }), live, roster: {} });
+  const cos = a.dir('chief-of-staff');
+  // the third review's forms: the other team's Chief of Staff folder with the directory variable emptied, made
+  // relative, or naming that folder from a directory with no marker; every variable blank
+  const forms = [
+    { cwd: other.dir('chief-of-staff'), env: { DELIVERY_ROLE: 'chief-of-staff', DELIVERY_ROLE_DIR: '' } },
+    { cwd: other.dir('chief-of-staff'), env: { DELIVERY_ROLE: 'chief-of-staff', DELIVERY_ROLE_DIR: '.' } },
+    { cwd: base, env: { DELIVERY_ROLE: 'chief-of-staff', DELIVERY_ROLE_DIR: other.dir('chief-of-staff'), DELIVERY_PROJECT_ROOT: other.root } },
+    { cwd: base, env: { DELIVERY_ROLE: '', DELIVERY_ROLE_ID: '', DELIVERY_ROLE_DIR: '', DELIVERY_PROJECT_ROOT: '' } },
+  ];
+  for (const form of forms) {
+    // another team: refused
+    const no = ask(cos, other.root, form);
+    assert.equal(no.code, 1, no.out);
+    assert.match(no.out, /is neither this session's project nor a product it serves\.$/);
+    // with no --project the answer is the session's own team's builder, not the folder's or the variables'
+    const own = ask(cos, null, form);
+    assert.equal(own.code, 0, own.out);
+    assert.match(own.out, /send to "builder-1-own"/);
+    // a product the session's project serves, known to the session's host: that product's builder
+    const yes = ask(cos, served.root, form);
+    assert.equal(yes.code, 0, yes.out);
+    assert.match(yes.out, /send to "builder-1-zz"/);
+  }
+  // the host list a command's XDG_CONFIG_HOME names makes no product known
+  const second = seatedTeam('orchard', { base, servedBy: a.root, commit: true });
+  HM.addHostTeam(HM.hostFile({ XDG_CONFIG_HOME: path.join(base, 'evil') }, home), second.root);
+  assert.match(ask(cos, second.root, { env: { XDG_CONFIG_HOME: path.join(base, 'evil') } }).out, /not a known product/);
+  // a session started inside another: refused with --project
+  const two = ask(cos, served.root, { procs: tree([{ comm: 'node' }, { comm: 'bash' }, claude(cos), { comm: 'bash' }, claude(a.dir('builder-1'))]) });
+  assert.equal(two.code, 1);
+  assert.match(two.out, /^session-address\.js: --project is refused: the Claude Code processes above this command are for more than one role folder/);
+  // where the processes cannot be read and the command names a role: refused, not believed
+  const sealed = tree([{ comm: 'node' }, { comm: 'bash' }, { comm: 'bwrap' }], { sandbox: true });
+  const blind = ask(cos, served.root, { procs: sealed, env: { DELIVERY_ROLE: 'chief-of-staff', DELIVERY_ROLE_DIR: cos } });
+  assert.equal(blind.code, 1);
+  assert.match(blind.out, /^session-address\.js: --project is refused: DELIVERY_ROLE is set, and whether a role session runs this command cannot be read \(process 1 here is bwrap.*\)\. A role is never taken from a command's environment or directory\.$/);
+  // outside any session, a shell asks for any project
+  assert.equal(ask(base, other.root, { procs: noSession() }).code, 0);
 });

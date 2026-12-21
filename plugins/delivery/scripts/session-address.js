@@ -66,29 +66,58 @@ function lines(res, want) {
   return out;
 }
 
-function main(argv, { cwd = process.cwd(), env = process.env, live, who: given, roster } = {}) {
+// --project names another product's team. Which session asks is read from the processes above this command
+// (lib/session-identity.js), never from its environment or directory: a role session asks for its own project, or
+// for a product that its committed team.json says its project serves AND that this host knows (watchdog.js
+// knownProduct: on the host's team list, or with a prepared team folder), the rule watchdog.js install follows.
+// With no role session above, what the command's own environment and directory say can only refuse.
+// procs (tests): the processes above this command; home: where the host's team list is read from.
+function main(argv, { cwd = process.cwd(), env = process.env, procs, live, who: given, roster, home: givenHome } = {}) {
   let o;
   try { o = parse(argv); } catch (err) { return { code: 2, out: `session-address.js: ${err.message}\n${USAGE}` }; }
   if (o._.length !== 1) return { code: 2, out: USAGE };
   let who = given || whoAmI({ cwd, env, project: o.project });
-  // inside a role session whoAmI takes the project from the marker, so --project is resolved here, and only
-  // for the session's own project or a product its committed team.json says it serves
-  const mark = given ? null : require('./lib/gate-context.js').sessionMarker(cwd, env);
-  if (mark && mark.unreadable) return { code: 1, out: `session-address.js: the role marker ${mark.unreadable} cannot be read.` };
-  if (mark && mark.disagrees && o.project) return { code: 1, out: `session-address.js: --project is refused: ${mark.disagrees}.` };
-  if (mark && o.project) {
-    // the marker's project, whether or not DELIVERY_ROLE makes it valid
-    who = { ...who, root: mark.marker.project_root || who.root };
+  if (!given) {
+    const SI = require('./lib/session-identity.js');
+    const os = require('os');
+    const id = SI.identify(procs ? { procs } : {});
     const real = (p) => { try { return fs.realpathSync(path.resolve(cwd, p)); } catch (err) { return path.resolve(cwd, p); } };
-    const target = real(o.project);
-    if (target !== real(who.root)) {
+    // the product asked for, judged against the asking session's own project `own`: -> null | a refusal
+    const other = (own, known) => {
+      const target = real(o.project);
+      if (target === real(own)) return null;
       const OSTOP = require('./lib/owner-stop.js');
       let ok = false;
-      for (const mine of [real(who.root), path.resolve(who.root)]) { try { if (OSTOP.servedBy(target, mine).ok) ok = true; } catch (err) { /* not served */ } }
+      for (const mine of [real(own), path.resolve(own)]) { try { if (OSTOP.servedBy(target, mine).ok) ok = true; } catch (err) { /* not served */ } }
       if (!ok) return { code: 1, out: `session-address.js: ${target} is neither this session's project nor a product it serves.` };
+      if (!require('./watchdog.js').knownProduct(target, { ...known, real })) return { code: 1, out: `session-address.js: ${target} is neither this session's project nor a product it serves: it names this project, but it is not a known product (not on this host's team list, and no prepared team folder points at it).` };
       let team = null;
       try { team = require('./lib/manifest.js').loadManifest(target).team; } catch (err) { return { code: 1, out: `session-address.js: the team.json of ${target} cannot be read.` }; }
       who = { ...who, root: target, team };
+      return null;
+    };
+    if (id.kind === 'unclear' && o.project) return { code: 1, out: `session-address.js: --project is refused: ${id.why}.` };
+    if (id.kind === 'role') {
+      // the session's own project, whatever the command's directory or variables name
+      who = SI.whoOf(id);
+      if (o.project) {
+        const t = SI.trustedEnv(id, env);
+        const no = other(who.root, { env: t.env, home: givenHome || t.home || os.homedir() });
+        if (no) return no;
+      }
+    } else {
+      const said = SI.signs(cwd, env);
+      if (said && o.project && id.kind === 'unknown') return { code: 1, out: `session-address.js: --project is refused: ${said}, and whether a role session runs this command cannot be read (${id.why}). A role is never taken from a command's environment or directory.` };
+      // inside a role directory whoAmI takes the project from the marker, so --project is resolved here
+      const mark = require('./lib/gate-context.js').sessionMarker(cwd, env);
+      if (mark && mark.unreadable) return { code: 1, out: `session-address.js: the role marker ${mark.unreadable} cannot be read.` };
+      if (mark && mark.disagrees && o.project) return { code: 1, out: `session-address.js: --project is refused: ${mark.disagrees}.` };
+      if (mark && o.project) {
+        // the marker's project, whether or not DELIVERY_ROLE makes it valid
+        who = { ...who, root: mark.marker.project_root || who.root };
+        const no = other(who.root, { env, home: givenHome || os.homedir() });
+        if (no) return no;
+      }
     }
   }
   if (!who.root || !who.team) return { code: 2, out: 'session-address.js: no project found; pass --project <root>' };
@@ -105,7 +134,7 @@ module.exports = { resolve, lines, main };
 
 if (require.main === module) {
   let r;
-  try { r = main(process.argv.slice(2)); } catch (err) { r = { code: 2, out: `session-address.js: ${err.message}` }; }
+  try { r = main(process.argv.slice(2), { procs: require('./lib/session-identity.js').realProcs() }); } catch (err) { r = { code: 2, out: `session-address.js: ${err.message}` }; }
   (r.code ? process.stderr : process.stdout).write(`${r.out}\n`);
   process.exitCode = r.code;
 }

@@ -271,6 +271,45 @@ test('upgrade-teams: from a Chief of Staff it acts on its own project and the pr
   assert.ok(fc.installs().some((c) => c.cwd === e.dir));
 });
 
+// Third review of 0.65.22: "outside any role session" was read from the command's environment, so a role session
+// that blanked DELIVERY_ROLE and DELIVERY_PROJECT_ROOT on the command line upgraded the whole host. Which session
+// runs the command is read from the processes above it (lib/session-identity.js).
+test('upgrade-teams: a role session with every role variable blank on the command line is still that role session, not a run from outside', () => {
+  const { inSession, noSession, tree, claude } = require('./testing/fake-procs.js');
+  const blank = { DELIVERY_ROLE: '', DELIVERY_ROLE_ID: '', DELIVERY_ROLE_DIR: '', DELIVERY_PROJECT_ROOT: '' };
+  const start = () => { const h = host({ released: '0.65.18' }); return { h, e: elsewhere(h, '0.65.17'), fc: fakeClaude(h, { next: '0.65.19' }) }; };
+  const run = ({ h, fc }, procs, { cwd = h.base, env = blank } = {}) => {
+    const prepare = (installPath) => ({ pluginRoot: installPath, prepareRole: (o) => h.prepared(path.join(o.teamDir, o.instance), path.basename(o.pluginRoot)) });
+    return U.main([], { env, cwd, procs, config: h.config, run: fc.run, bin: 'fakeclaude', home: h.base, live: [], prepare, rootDeps: h.rootDeps });
+  };
+  // the Chief of Staff's session and a builder's, from a directory with no marker: their own project and the ones it serves
+  for (const role of ['chief-of-staff', 'builder']) {
+    const t = start();
+    const r = run(t, inSession(t.h.acme.dirs[role]));
+    assert.equal(r.code, 3, r.out);
+    assert.doesNotMatch(r.out, /outside a role session/);
+    assert.match(r.out, /1 other product is left to that product's own Chief of Staff or the watchdog's host run \(exit 3, not a failure\): elsewhere/);
+    assert.ok(!t.fc.installs().some((c) => c.cwd === t.e.dir), `${role}: nothing was run in the other product's folder`);
+    assert.ok(t.fc.installs().some((c) => c.cwd === t.h.garden.dirs.builder), 'its own and the served product are upgraded');
+  }
+  // the same blank command with no session above it is a run from outside, and the whole host is upgraded
+  const o = start();
+  const out = run(o, noSession());
+  assert.equal(out.code, 0, out.out);
+  assert.match(out.out, /outside a role session/);
+  assert.ok(o.fc.installs().some((c) => c.cwd === o.e.dir));
+  // a session started inside another, and a role named where the processes cannot be read, run nothing
+  const t = start();
+  const two = run(t, tree([{ comm: 'node' }, { comm: 'bash' }, claude(t.h.acme.dirs['chief-of-staff']), { comm: 'bash' }, claude(t.h.acme.dirs.builder)]));
+  assert.equal(two.code, 1);
+  assert.match(two.out, /^upgrade-teams\.js: refused: the Claude Code processes above this command are for more than one role folder/);
+  const sealed = tree([{ comm: 'node' }, { comm: 'bash' }, { comm: 'bwrap' }], { sandbox: true });
+  const blind = run(t, sealed, { env: { DELIVERY_ROLE: 'chief-of-staff' } });
+  assert.equal(blind.code, 1);
+  assert.match(blind.out, /^upgrade-teams\.js: refused: DELIVERY_ROLE is set, and whether a role session runs this command cannot be read \(process 1 here is bwrap/);
+  assert.deepEqual(t.fc.calls, []);
+});
+
 test('upgrade-teams: a restart-only run refreshes nothing, installs nothing and prepares nothing; a time budget stops new folders and names them', () => {
   const restarts = [];
   const revive = (root, team, o) => { restarts.push(o.restartOnly); return { restarted: { builder: { pid: 9 } } }; };

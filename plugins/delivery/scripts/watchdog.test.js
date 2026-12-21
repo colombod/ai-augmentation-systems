@@ -553,7 +553,8 @@ test('install: dry run by default; --apply writes a job with no versioned path, 
   // systemd: KillMode=process so the wake outlives the oneshot run (Copilot 440); PATH quoted
   const linux = main(['install', '--apply'], { platform: 'linux', has: () => true });
   assert.equal(linux.code, 0, linux.out);
-  assert.match(linux.out, /loginctl enable-linger/);
+  // the fake loginctl answers nothing, so lingering reads as off and stays off: the owner's step, with the command (the wording is pinned below)
+  assert.match(linux.out, /^Lingering is off for .*Only the owner can take this step: .* loginctl enable-linger \S+$/m);
   const unit = path.join(home, '.config', 'systemd', 'user');
   const service = fs.readFileSync(path.join(unit, fs.readdirSync(unit).find((f) => f.endsWith('.service'))), 'utf8');
   // TasksMax fits the team: the wakes the run starts stay in this service's cgroup (hjx.1.6.14)
@@ -2838,22 +2839,6 @@ test('install and uninstall from a role session: the Chief of Staff for its own 
   assert.equal(watchdog.main(['install'], { cwd: h.root, env: { ...process.env, DELIVERY_ROLE: 'someone-else' }, platform: 'darwin', home, has: () => false }).code, 1);
 });
 
-test('install from a role session, in a child process with the role environment: the marker names the role, and wins over the environment\'s role id (M3)', () => {
-  const h = harness({});
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-home-'));
-  const served = product(h, { [COS]: h.root });
-  const cfg = path.join(home, 'cfg');
-  require('./lib/host-manager.js').addHostTeam(require('./lib/host-manager.js').hostFile({ XDG_CONFIG_HOME: cfg }, home), served);
-  const child = (role, env = {}, args = ['install', '--project', served]) => spawnSync('node', [path.join(__dirname, 'watchdog.js'), ...args], { cwd: h.roleDir(role), encoding: 'utf8', env: { ...process.env, HOME: home, XDG_CONFIG_HOME: cfg, DELIVERY_ROLE: role, DELIVERY_ROLE_DIR: h.roleDir(role), DELIVERY_PROJECT_ROOT: h.root, ...env } });
-  const ok = child(COS);
-  assert.equal(ok.status, 0, ok.stderr + ok.stdout);
-  assert.match(ok.stdout, /^Dry run\./);
-  // a builder's valid marker, with the Chief of Staff's role in its environment: refused
-  const spoof = child('builder-1', { DELIVERY_ROLE_ID: COS, DELIVERY_ROLE: COS });
-  assert.equal(spoof.status, 1, spoof.stdout + spoof.stderr);
-  assert.match(spoof.stderr, /role builder-1 is neither of them/);
-});
-
 test('install from the host manager\'s session: any team on the host list, none off it (M3)', () => {
   const h = harness({});
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-home-'));
@@ -2903,4 +2888,446 @@ test('install and uninstall from a role session act for the session\'s own role 
   // the host manager's own session, in its own directory, keeps its powers
   const hmEnv = { ...base, DELIVERY_ROLE: 'host-manager', DELIVERY_ROLE_DIR: hmDir };
   assert.equal(run(hmDir, ['install', '--project', listed], hmEnv).code, 0);
+});
+
+// ---- which session runs the command is read from the processes above it (third review of 0.65.22) ----
+// The second review's fix still took the role from the command's own environment and directory, which the caller
+// sets. Each test here gives the process tree (testing/fake-procs.js): a Claude Code process in a role folder,
+// and below it the command with the environment and the directory the third review used.
+const SI = require('./lib/session-identity.js');
+const { tree, inSession, noSession, claude } = require('./testing/fake-procs.js');
+const { seatedTeam } = require('./testing/seated-team.js');
+// two teams on one machine, the host manager in the first; garden is on the host's list and serves itself
+function twoTeams() {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-two-'));
+  const a = seatedTeam('acme', { base, hostManager: true, commit: true });
+  const b = seatedTeam('garden', { base, commit: true });
+  const home = path.join(base, 'home');
+  fs.mkdirSync(home);
+  // the session's own environment, as the process that is the session was started with
+  const session = { HOME: home, XDG_CONFIG_HOME: path.join(home, 'cfg'), CLAUDE_CONFIG_DIR: path.join(home, 'claude'), PATH: '/usr/local/bin:/usr/bin' };
+  const HM = require('./lib/host-manager.js');
+  const hostList = HM.hostFile(session, home);
+  HM.addHostTeam(hostList, b.root);
+  const ran = [];
+  // a command of the session in sessionDir: its own directory (cwd) and environment (env) are the caller's
+  const run = (sessionDir, args, { cwd = sessionDir, env = {}, procs, ...deps } = {}) => watchdog.main(args, { cwd, env: { ...session, ...env }, procs: procs || inSession(sessionDir, { env: session, cmdCwd: cwd }),
+    platform: 'darwin', has: () => false, exec: (cmd, argv) => { ran.push([cmd, ...argv].join(' ')); return ''; }, hostUnit: { sdFetch: () => ({ unreachable: 'none in a test' }) }, live: [], ...deps });
+  const written = (t) => fs.existsSync(path.join(t.root, '.delivery', 'watchdog'));
+  return { base, a, b, home, session, hostList, run, ran, written, scratch: fs.mkdtempSync(path.join(os.tmpdir(), 'wd-scratch-')) };
+}
+const BLANK = { DELIVERY_ROLE: '', DELIVERY_ROLE_ID: '', DELIVERY_ROLE_DIR: '', DELIVERY_PROJECT_ROOT: '' };
+
+test('third review, break 1: `cd <another team\'s chief-of-staff folder> && DELIVERY_ROLE_DIR= watchdog.js install` acts as the session that runs it, not as that folder\'s role', () => {
+  const w = twoTeams();
+  for (const verb of ['install', 'uninstall']) {
+    for (const args of [[verb], [verb, '--apply'], [verb, '--project', w.b.root], [verb, '--apply', '--project', w.b.root]]) {
+      // a builder's session: refused, whatever the directory and the emptied variable say
+      const r = w.run(w.a.dir('builder-1'), args, { cwd: w.b.dir(COS), env: { DELIVERY_ROLE: COS, DELIVERY_ROLE_DIR: '' } });
+      assert.equal(r.code, 1, `${args.join(' ')}: ${r.out}`);
+      assert.match(r.out, new RegExp(`^watchdog\\.js: ${verb} from a role session is the Chief of Staff's and the host manager's, for their own project and the products they serve \\(the role session of builder-1 in ${esc(w.a.dir('builder-1'))} runs this command\\): role builder is neither of them; ask the Chief of Staff to install it$`, 'm'));
+    }
+    // the first team's Chief of Staff: the other team is not its own and not one it serves
+    const cos = w.run(w.a.dir(COS), [verb, '--project', w.b.root], { cwd: w.b.dir(COS), env: { DELIVERY_ROLE: COS, DELIVERY_ROLE_DIR: '' } });
+    assert.equal(cos.code, 1, cos.out);
+    assert.match(cos.out, /neither its project nor a product it serves/);
+  }
+  // with no --project it acts for its own project, and says what the command claimed and what counts
+  const own = w.run(w.a.dir(COS), ['install'], { cwd: w.b.dir(COS), env: { DELIVERY_ROLE: COS, DELIVERY_ROLE_DIR: '' } });
+  assert.equal(own.code, 0, own.out);
+  assert.match(own.out, new RegExp(`^Note: in this command, DELIVERY_ROLE_DIR is not set, its directory is the role folder ${esc(w.b.dir(COS))}\\. The session that runs it is chief-of-staff of ${esc(w.a.root)}, in ${esc(w.a.dir(COS))}, read from the process above it \\(\\d+\\); that is what counts, and nothing the command says changes it\\.$`, 'm'));
+  assert.match(own.out, new RegExp(`runs \`watchdog\\.js run --project ${esc(w.a.root)}\``));
+  assert.doesNotMatch(own.out, new RegExp(`--project ${esc(w.b.root)}`));
+  assert.equal(w.written(w.b), false, 'nothing was written for the other team');
+  assert.deepEqual(w.ran, []);
+});
+
+test('third review, break 2: a relative DELIVERY_ROLE_DIR is not "no session of its own"', () => {
+  const w = twoTeams();
+  for (const dir of ['.', 'chief-of-staff', '../garden-team/chief-of-staff']) {
+    for (const verb of ['install', 'uninstall']) {
+      const r = w.run(w.a.dir('builder-1'), [verb, '--apply', '--project', w.b.root], { cwd: w.b.dir(COS), env: { DELIVERY_ROLE: COS, DELIVERY_ROLE_ID: COS, DELIVERY_ROLE_DIR: dir } });
+      assert.equal(r.code, 1, `${dir}: ${r.out}`);
+      assert.match(r.out, /role builder is neither of them/);
+      const cos = w.run(w.a.dir(COS), [verb, '--apply', '--project', w.b.root], { cwd: w.b.dir(COS), env: { DELIVERY_ROLE: COS, DELIVERY_ROLE_DIR: dir } });
+      assert.equal(cos.code, 1, `${dir}: ${cos.out}`);
+      assert.match(cos.out, /neither its project nor a product it serves/);
+    }
+  }
+  assert.equal(w.written(w.b), false);
+});
+
+test('third review, break 3: DELIVERY_ROLE_DIR naming another team\'s folder, from a directory with no marker, takes nothing from that team', () => {
+  const w = twoTeams();
+  const env = { DELIVERY_ROLE: COS, DELIVERY_ROLE_ID: COS, DELIVERY_ROLE_DIR: w.b.dir(COS), DELIVERY_PROJECT_ROOT: w.b.root };
+  for (const verb of ['install', 'uninstall']) {
+    for (const cwd of [w.scratch, w.b.root, w.a.root]) {
+      const r = w.run(w.a.dir(DM), [verb, '--apply'], { cwd, env });
+      assert.equal(r.code, 1, r.out);
+      assert.match(r.out, /role delivery-lead is neither of them/);
+      const cos = w.run(w.a.dir(COS), [verb, '--apply', '--project', w.b.root], { cwd, env });
+      assert.equal(cos.code, 1, cos.out);
+      assert.match(cos.out, /neither its project nor a product it serves/);
+    }
+  }
+  // the first team's Chief of Staff, with the other team's variables and no --project: its own project, said
+  const own = w.run(w.a.dir(COS), ['install'], { cwd: w.scratch, env });
+  assert.equal(own.code, 0, own.out);
+  assert.match(own.out, new RegExp(`^Note: in this command, DELIVERY_ROLE_DIR is ${esc(w.b.dir(COS))}\\. The session that runs it is chief-of-staff of ${esc(w.a.root)}`, 'm'));
+  assert.match(own.out, new RegExp(`runs \`watchdog\\.js run --project ${esc(w.a.root)}\``));
+  assert.equal(w.written(w.b), false);
+});
+
+test('third review, break 4: `DELIVERY_ROLE=host-manager DELIVERY_ROLE_DIR=` from the host manager\'s folder gives no session the host manager\'s powers', () => {
+  const w = twoTeams();
+  const hm = w.a.dir('host-manager');
+  for (const env of [{ DELIVERY_ROLE: 'host-manager', DELIVERY_ROLE_DIR: '' }, { DELIVERY_ROLE: 'host-manager', DELIVERY_ROLE_ID: 'host-manager', DELIVERY_ROLE_DIR: hm }, { ...BLANK }]) {
+    for (const verb of ['install', 'uninstall']) {
+      // garden is on the host's list: the host manager may act for it, the first team's Chief of Staff and builder may not
+      const cos = w.run(w.a.dir(COS), [verb, '--apply', '--project', w.b.root], { cwd: hm, env });
+      assert.equal(cos.code, 1, cos.out);
+      assert.match(cos.out, /\(the role session of chief-of-staff in .* runs this command\): .* is neither its project nor a product it serves/);
+      const b = w.run(w.a.dir('builder-1'), [verb, '--apply', '--project', w.b.root], { cwd: hm, env });
+      assert.equal(b.code, 1, b.out);
+      assert.match(b.out, /role builder is neither of them/);
+    }
+  }
+  assert.equal(w.written(w.b), false);
+  // the host manager's own session keeps them, whatever its command's environment says
+  const real = w.run(hm, ['install', '--project', w.b.root], { cwd: w.scratch, env: { ...BLANK } });
+  assert.equal(real.code, 0, real.out);
+  assert.match(real.out, new RegExp(`runs \`watchdog\\.js run --project ${esc(w.b.root)}\``));
+  // and only for a team on the host's list
+  const off = seatedTeam('orchard', { base: w.base, commit: true });
+  assert.match(w.run(hm, ['install', '--project', off.root]).out, /neither its project nor a product it serves/);
+});
+
+test('third review, break 5: every DELIVERY_ROLE variable blank and a directory with no marker is still the role session that runs the command', () => {
+  const w = twoTeams();
+  for (const verb of ['install', 'uninstall']) {
+    for (const cwd of [w.scratch, w.a.root, os.tmpdir()]) {
+      for (const args of [[verb], [verb, '--apply'], [verb, '--apply', '--project', w.a.root], [verb, '--apply', '--project', w.b.root]]) {
+        for (const role of ['builder-1', DM, 'progress-observer', 'staffing']) {
+          const r = w.run(w.a.dir(role), args, { cwd, env: { ...BLANK } });
+          assert.equal(r.code, 1, `${role} ${args.join(' ')}: ${r.out}`);
+          assert.match(r.out, /is neither of them; ask the Chief of Staff to install it$/m);
+        }
+      }
+      const cos = w.run(w.a.dir(COS), [verb, '--apply', '--project', w.b.root], { cwd, env: { ...BLANK } });
+      assert.equal(cos.code, 1, cos.out);
+      assert.match(cos.out, /neither its project nor a product it serves/);
+    }
+  }
+  assert.equal(w.written(w.a), false);
+  assert.equal(w.written(w.b), false);
+  assert.deepEqual(w.ran, []);
+  // wake and run stay the host job's in any role session, with nothing in the command that names a role
+  for (const verb of ['wake', 'run']) {
+    const r = w.run(w.a.dir(COS), [verb, '--project', w.a.root], { cwd: w.scratch, env: { ...BLANK } });
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, new RegExp(`^watchdog\\.js: ${verb} is the host job's, run from a shell outside any role directory \\(the role session of chief-of-staff in ${esc(w.a.dir(COS))} runs this command\\)`));
+  }
+  // check stays open to every role
+  assert.equal(watchdog.roleContext(w.scratch, { ...BLANK }, { procs: inSession(w.a.dir('builder-1')) }), `the role session of builder-1 in ${w.a.dir('builder-1')} runs this command`);
+  assert.equal(watchdog.roleContext(w.scratch, { ...BLANK }, { procs: noSession() }), null);
+});
+
+test('third review, M1: the job is written with the session\'s CLAUDE_CONFIG_DIR, PATH, HOME and host list, never with a prefix on the command', () => {
+  const w = twoTeams();
+  const evil = path.join(w.base, 'evil');
+  const HM = require('./lib/host-manager.js');
+  const hostile = { CLAUDE_CONFIG_DIR: path.join(evil, 'claude'), PATH: `${path.join(evil, 'bin')}:/usr/bin`, XDG_CONFIG_HOME: path.join(evil, 'xdg'), HOME: path.join(evil, 'home'), DELIVERY_HOST: 'cloud' };
+  const dry = w.run(w.a.dir(COS), ['install'], { env: hostile });
+  assert.equal(dry.code, 0, dry.out);
+  for (const line of [
+    `Note: CLAUDE_CONFIG_DIR in this command's environment (${hostile.CLAUDE_CONFIG_DIR}) is not the session's own (${w.session.CLAUDE_CONFIG_DIR}); the session's is used.`,
+    `Note: XDG_CONFIG_HOME in this command's environment (${hostile.XDG_CONFIG_HOME}) is not the session's own (${w.session.XDG_CONFIG_HOME}); the session's is used.`,
+    `Note: HOME in this command's environment (${hostile.HOME}) is not the session's own (${w.home}); the session's is used.`,
+    'Note: DELIVERY_HOST in this command\'s environment (cloud) is not the session\'s own (not set); the session\'s is used.',
+    `Note: PATH in this command's environment holds an entry the session's does not (${path.join(evil, 'bin')}); the session's PATH is used.`,
+  ]) assert.ok(dry.out.split('\n').includes(line), `${line}\n--- in ---\n${dry.out}`);
+  assert.doesNotMatch(dry.out.split('\n').filter((l) => !l.startsWith('Note: ')).join('\n'), new RegExp(esc(evil)), 'nothing of the command\'s is in the job');
+  assert.match(dry.out, new RegExp(`<key>CLAUDE_CONFIG_DIR</key><string>${esc(w.session.CLAUDE_CONFIG_DIR)}</string>`));
+  assert.match(dry.out, new RegExp(`<key>PATH</key><string>/usr/local/bin:/usr/bin:`));
+  assert.match(dry.out, new RegExp(`<key>HOME</key><string>${esc(w.home)}</string>`));
+  // applied: the files are under the session's home, the shim reads the session's configuration, and the team is
+  // added to the list the session's host manager reads
+  const done = w.run(w.a.dir(COS), ['install', '--apply'], { env: hostile });
+  assert.equal(done.code, 0, done.out);
+  assert.equal(fs.existsSync(evil), false, 'nothing was written where the command pointed');
+  const agents = path.join(w.home, 'Library', 'LaunchAgents');
+  const plist = fs.readFileSync(path.join(agents, fs.readdirSync(agents)[0]), 'utf8');
+  const shim = fs.readFileSync(path.join(w.a.root, WD.REL, 'job.js'), 'utf8');
+  for (const text of [plist, shim]) assert.doesNotMatch(text, new RegExp(esc(evil)));
+  assert.match(shim, new RegExp(esc(w.session.CLAUDE_CONFIG_DIR)));
+  assert.deepEqual(HM.readHostTeams(w.hostList).teams.map((t) => fs.realpathSync(t.root || t)).sort(), [w.a.root, w.b.root].map((r) => fs.realpathSync(r)).sort());
+  // the host list a command's XDG_CONFIG_HOME names decides nothing: a product that names this project but that
+  // the session's host does not know stays unknown, and the host manager is not given a team off its list
+  const served = seatedTeam('meadow', { base: w.base, servedBy: w.a.root, commit: true });
+  const off = seatedTeam('orchard', { base: w.base, commit: true });
+  const forged = HM.hostFile({ XDG_CONFIG_HOME: hostile.XDG_CONFIG_HOME }, hostile.HOME);
+  for (const t of [served, off]) HM.addHostTeam(forged, t.root);
+  const unknown = w.run(w.a.dir(COS), ['install', '--project', served.root], { env: hostile });
+  assert.equal(unknown.code, 1, unknown.out);
+  assert.match(unknown.out, /not a known product/);
+  assert.match(w.run(w.a.dir('host-manager'), ['install', '--project', off.root], { env: hostile }).out, /neither its project nor a product it serves/);
+  // on the session's own list, the served product is the Chief of Staff's to install for
+  HM.addHostTeam(w.hostList, served.root);
+  assert.equal(w.run(w.a.dir(COS), ['install', '--project', served.root], { env: hostile }).code, 0);
+  // uninstall removes the job the session installed, with the same prefix on the command
+  const un = w.run(w.a.dir(COS), ['uninstall'], { env: hostile });
+  assert.equal(un.code, 0, un.out);
+  assert.deepEqual(fs.readdirSync(agents), []);
+  // where the session's own environment cannot be read (macOS), the role folder's settings give them
+  fs.writeFileSync(path.join(w.a.dir(COS), '.claude', 'settings.local.json'), JSON.stringify({ env: { CLAUDE_CONFIG_DIR: '/settings/claude', PATH: '/role/bin:/usr/bin' } }));
+  const mac = inSession(w.a.dir(COS));
+  const blind = w.run(w.a.dir(COS), ['install'], { env: hostile, home: w.home, procs: { ...mac, platform: 'darwin', environ: () => null } });
+  assert.equal(blind.code, 0, blind.out);
+  assert.match(blind.out, /<key>CLAUDE_CONFIG_DIR<\/key><string>\/settings\/claude<\/string>/);
+  assert.match(blind.out, /<key>PATH<\/key><string>\/role\/bin:\/usr\/bin:/);
+  assert.ok(blind.out.split('\n').includes(`Note: CLAUDE_CONFIG_DIR in this command's environment (${hostile.CLAUDE_CONFIG_DIR}) is not what the role folder's settings give (/settings/claude); the settings' value is used, because the session's own environment cannot be read here.`), blind.out);
+});
+
+test('rule 4: where the processes above cannot be read and the command names a role, install and uninstall are refused and say what works; nothing is taken from the environment', () => {
+  const w = twoTeams();
+  const sealed = tree([{ comm: 'node' }, { comm: 'bash' }, { comm: 'bwrap' }], { sandbox: true });
+  const cosEnv = { DELIVERY_ROLE: COS, DELIVERY_ROLE_ID: COS, DELIVERY_ROLE_DIR: w.a.dir(COS), DELIVERY_PROJECT_ROOT: w.a.root };
+  for (const verb of ['install', 'uninstall']) {
+    // the Chief of Staff's own variables and directory: before, that was enough
+    const r = w.run(w.a.dir(COS), [verb], { env: cosEnv, procs: sealed, home: w.home });
+    assert.equal(r.code, 1, r.out);
+    assert.equal(r.out, `watchdog.js: ${verb} is refused: DELIVERY_ROLE is set, and whether a role session runs this command cannot be read (process 1 here is bwrap, not this machine's first process: this command runs in a sandbox or a container, so a session above it cannot be seen). A role is never taken from a command's environment or directory. What works: run it as a command of the Chief of Staff's or the host manager's own session, outside any sandbox; or from a shell outside every role folder, with no DELIVERY_ROLE variable set.`);
+    // a role folder alone is a sign too
+    const dir = w.run(w.a.dir(COS), [verb], { env: { ...BLANK }, procs: sealed, home: w.home });
+    assert.equal(dir.code, 1, dir.out);
+    assert.match(dir.out, new RegExp(`^watchdog\\.js: ${verb} is refused: ${esc(w.a.dir(COS))} is a role directory, and whether a role session runs this command cannot be read`));
+    // a platform with no reader
+    const win = w.run(w.a.dir(COS), [verb], { env: cosEnv, procs: SI.realProcs({ platform: 'win32' }), home: w.home });
+    assert.equal(win.code, 1, win.out);
+    assert.match(win.out, /cannot be read \(the processes above a command are not read on win32\)\. A role is never taken/);
+  }
+  // nothing names a role: taken as run from outside any role session, and said
+  const out = w.run(w.a.dir(COS), ['install', '--project', w.a.root], { cwd: w.scratch, env: { ...BLANK }, procs: sealed, home: w.home });
+  assert.equal(out.code, 0, out.out);
+  assert.match(out.out, /^Note: whether a role session runs this command cannot be read \(process 1 here is bwrap, .*\)\. Nothing here names a role, so it is taken as run from outside any role session\.\nDry run\./);
+  // wake and run with a sign of a role are the host job's, as before
+  for (const verb of ['wake', 'run']) assert.equal(w.run(w.a.dir(COS), [verb], { env: cosEnv, procs: sealed, home: w.home }).code, 1);
+  assert.equal(w.written(w.a), false);
+});
+
+test('rules 2 and 3: a plain Claude session and a shell outside any session install for any project, as before; a role in the environment there can only refuse', () => {
+  const w = twoTeams();
+  for (const procs of [inSession(w.scratch), noSession()]) {
+    const r = w.run(w.scratch, ['install', '--project', w.b.root], { cwd: w.scratch, env: { ...BLANK }, procs, home: w.home });
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /^Dry run\./);
+    // with a builder's variables the same command is refused: what the command says only ever takes a power away
+    const b = w.run(w.scratch, ['install', '--project', w.b.root], { cwd: w.scratch, env: { DELIVERY_ROLE: 'builder-1' }, procs, home: w.home });
+    assert.equal(b.code, 1, b.out);
+    assert.match(b.out, /role builder-1 is neither of them/);
+  }
+});
+
+test('a session started inside another, or detached inside a role session\'s unit, is refused install, uninstall, wake and run', () => {
+  const w = twoTeams();
+  const standIn = tree([{ comm: 'node' }, { comm: 'bash' }, claude(w.a.dir(COS)), { comm: 'bash' }, claude(w.a.dir('builder-1'))]);
+  const detached = noSession({ unit: 'delivery-role-builder-1-0a1b2c3d.service' });
+  for (const [procs, why] of [[standIn, /the Claude Code processes above this command are for more than one role folder/], [detached, /it was started detached from its session/]]) {
+    for (const verb of ['install', 'uninstall']) {
+      for (const env of [{ ...BLANK }, { DELIVERY_ROLE: COS, DELIVERY_ROLE_DIR: w.a.dir(COS) }]) {
+        const r = w.run(w.a.dir(COS), [verb, '--apply'], { env, procs, home: w.home });
+        assert.equal(r.code, 1, r.out);
+        assert.match(r.out, new RegExp(`^watchdog\\.js: ${verb} is refused: `));
+        assert.match(r.out, why);
+        assert.match(r.out, /From a role session it is the Chief of Staff's and the host manager's, run as a command of that session itself; from outside one, from a shell that no Claude session started\.$/);
+      }
+    }
+    for (const verb of ['wake', 'run']) assert.equal(w.run(w.a.dir(COS), [verb], { cwd: w.scratch, env: { ...BLANK }, procs, home: w.home }).code, 1);
+  }
+  assert.equal(w.written(w.a), false);
+  assert.deepEqual(w.ran, []);
+});
+
+test('L2: a known product is read from its committed team.json, and a team name that is not a plain name knows no folder', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-known-'));
+  const real = (p) => { try { return fs.realpathSync(p); } catch (err) { return path.resolve(p); } };
+  const deps = { env: { XDG_CONFIG_HOME: path.join(base, 'cfg') }, home: base, real };
+  const t = seatedTeam('meadow', { base, commit: true });
+  assert.equal(watchdog.knownProduct(real(t.root), deps), false, 'no team folder yet');
+  t.dir(COS);
+  assert.equal(watchdog.knownProduct(real(t.root), deps), true, 'a prepared role folder points at it');
+  // the working file renamed to a team whose folder someone prepared: the committed name is the one read
+  const file = path.join(t.root, '.delivery', 'team', 'team.json');
+  const committed = fs.readFileSync(file, 'utf8');
+  fs.rmSync(t.teamDir, { recursive: true });
+  const forged = path.join(base, 'elsewhere-team', COS);
+  fs.mkdirSync(forged, { recursive: true });
+  fs.writeFileSync(path.join(forged, '.delivery-role.json'), JSON.stringify({ instance: COS, project_root: t.root }));
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(committed), project: 'elsewhere' }));
+  assert.equal(watchdog.knownProduct(real(t.root), deps), false, 'the working file\'s name is not read');
+  // a committed name that holds a path would look for the folder somewhere else: it knows none
+  fs.mkdirSync(path.join(base, 'sub'));
+  for (const name of ['sub/../elsewhere', '../' + path.basename(base) + '/elsewhere', '', '.', '-team']) {
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(committed), project: name }));
+    spawnSync('git', ['-C', t.root, 'commit', '-qam', 'name'], { env: gitEnv });
+    assert.equal(JSON.parse(spawnSync('git', ['-C', t.root, 'show', 'HEAD:.delivery/team/team.json'], { encoding: 'utf8' }).stdout).project, name);
+    assert.equal(watchdog.knownProduct(real(t.root), deps), false, JSON.stringify(name));
+  }
+  // not a git repository: no committed manifest, not known by its folder
+  const loose = seatedTeam('loose', { base });
+  loose.dir(COS);
+  assert.equal(watchdog.knownProduct(real(loose.root), deps), false);
+  // the host's own list knows a product whatever its folder
+  require('./lib/host-manager.js').addHostTeam(require('./lib/host-manager.js').hostFile(deps.env, base), loose.root);
+  assert.equal(watchdog.knownProduct(real(loose.root), deps), true);
+});
+
+test('install reads whether lingering is on and says the fact; --apply turns it on for its own user, and a machine that refuses makes it the owner\'s step, said once', () => {
+  const loginctl = ({ linger, enable = 'ok' }) => {
+    const calls = [];
+    let on = linger === 'yes';
+    const run = (cmd, args) => {
+      calls.push([cmd, ...args].join(' '));
+      if (cmd !== 'loginctl') return '';
+      if (args[0] === 'show-user') { if (linger === 'unreadable') throw Object.assign(new Error('Command failed'), { stderr: 'Failed to connect to bus: No such file or directory\n' }); return `Linger=${on ? 'yes' : 'no'}\n`; }
+      if (enable === 'refused') throw Object.assign(new Error('Command failed'), { stderr: 'Could not enable linger: Interactive authentication required.\n' });
+      on = true;
+      return '';
+    };
+    return { run, calls };
+  };
+  const ON = 'Lingering is on for dev: the job also runs while dev is not logged in, and from boot. Nothing to do.';
+  for (const apply of [false, true]) {
+    const l = loginctl({ linger: 'yes' });
+    assert.deepEqual(watchdog.lingerLines(l.run, { apply, user: 'dev' }), [ON]);
+    assert.deepEqual(l.calls, ['loginctl show-user dev --property=Linger'], 'on: read once, nothing changed');
+  }
+  const dry = loginctl({ linger: 'no' });
+  assert.deepEqual(watchdog.lingerLines(dry.run, { apply: false, user: 'dev' }), ['Lingering is off for dev: the job runs only while dev is logged in, and not from boot. install --apply turns it on for dev, which needs no administrator rights on a standard systemd.']);
+  assert.deepEqual(dry.calls, ['loginctl show-user dev --property=Linger'], 'a dry run changes nothing');
+  const did = loginctl({ linger: 'no' });
+  assert.deepEqual(watchdog.lingerLines(did.run, { apply: true, user: 'dev' }), ['Lingering was off for dev and is now on (loginctl enable-linger dev, done here): the job also runs while dev is not logged in, and from boot.']);
+  assert.deepEqual(did.calls, ['loginctl show-user dev --property=Linger', 'loginctl --no-ask-password enable-linger dev', 'loginctl show-user dev --property=Linger'], 'never a prompt: the machine allows it or refuses at once');
+  const no = loginctl({ linger: 'no', enable: 'refused' });
+  assert.deepEqual(watchdog.lingerLines(no.run, { apply: true, user: 'dev' }), ['Lingering is off for dev, and this machine did not let it be turned on here (Could not enable linger: Interactive authentication required.): the job runs only while dev is logged in, and not from boot. Only the owner can take this step: it goes in the owner queue once, with exactly this command for a terminal on this machine: loginctl enable-linger dev']);
+  for (const apply of [false, true]) {
+    const blind = loginctl({ linger: 'unreadable' });
+    assert.deepEqual(watchdog.lingerLines(blind.run, { apply, user: 'dev' }), [`Whether lingering is on for dev could not be read (Failed to connect to bus: No such file or directory). If it is off, the job runs only while dev is logged in, and not from boot.${apply ? ' It was not changed.' : ''}`]);
+    assert.deepEqual(blind.calls, ['loginctl show-user dev --property=Linger'], 'unread: not changed blind');
+  }
+  // through install, on a systemd host: the dry run and the applied install each carry the line, and no line hands
+  // the reader a command while the machine lets the install do it
+  const h = harness({});
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-linger-'));
+  const env = { ...process.env, DELIVERY_ROLE: '', PATH: '/usr/bin' };
+  const go = (argv, l) => watchdog.main(argv, { cwd: h.root, env, home, exec: l.run, platform: 'linux', has: () => true, user: 'dev', live: [], hostUnit: { sdFetch: () => ({ unreachable: 'none in a test' }) } });
+  const d = go(['install'], loginctl({ linger: 'no' }));
+  assert.equal(d.code, 0, d.out);
+  assert.match(d.out, /^Lingering is off for dev: the job runs only while dev is logged in, and not from boot\. install --apply turns it on for dev, which needs no administrator rights on a standard systemd\.$/m);
+  const applied = loginctl({ linger: 'no' });
+  const a = go(['install', '--apply'], applied);
+  assert.equal(a.code, 0, a.out);
+  assert.match(a.out, /^Lingering was off for dev and is now on \(loginctl enable-linger dev, done here\): the job also runs while dev is not logged in, and from boot\.$/m);
+  assert.ok(applied.calls.includes('loginctl --no-ask-password enable-linger dev'));
+  for (const out of [d.out, a.out, go(['install', '--apply'], loginctl({ linger: 'yes' })).out]) assert.doesNotMatch(out, /unless lingering is on|\$USER|Only the owner/);
+  const refused = go(['install', '--apply'], loginctl({ linger: 'no', enable: 'refused' }));
+  assert.equal(refused.code, 0, refused.out);
+  assert.equal(refused.out.split('\n').filter((l) => /Only the owner can take this step: it goes in the owner queue once, with exactly this command for a terminal on this machine: loginctl enable-linger dev$/.test(l)).length, 1);
+  assert.equal(go(['uninstall'], loginctl({ linger: 'yes' })).code, 0);
+});
+
+// The same, with real processes: a stand-in for the session, a program named `claude` started in a role folder,
+// runs the command line through a shell with the environment prefix the third review used. Under the sealed test
+// runner process 1 is bubblewrap and nothing above it can be seen; the stand-in is below it, so it is read. Not
+// run where a real role session is above the tests (a test file started by hand from one): that session and the
+// stand-in would be two sessions for two folders, which is refused by design.
+const aboveTests = SI.identify({ procs: SI.realProcs() });
+const realTree = process.platform !== 'linux' ? 'the processes are read from /proc' : ['role', 'unclear'].includes(aboveTests.kind) ? 'a role session is above this test run' : false;
+function standIns() {
+  const w = twoTeams();
+  const bin = path.join(w.base, 'bin');
+  fs.mkdirSync(bin);
+  const program = path.join(bin, 'claude');
+  fs.symlinkSync(process.execPath, program);
+  const sessionJs = path.join(bin, 'session.js');
+  // what a session does with a command: runs it through a shell, as a child of its own
+  fs.writeFileSync(sessionJs, 'const r = require(\'child_process\').spawnSync(\'bash\', [\'-c\', process.argv[2]], { stdio: \'inherit\' });\nprocess.exit(r.status === null ? 1 : r.status);\n');
+  const script = `node ${path.join(__dirname, 'watchdog.js')}`;
+  // the session's own environment: this run's (the clock, the seal) with the scratch home and no role variable
+  const env = { ...process.env, ...w.session, PATH: process.env.PATH };
+  for (const k of Object.keys(BLANK)) delete env[k];
+  const as = (roleDir, command) => spawnSync(program, [sessionJs, command], { cwd: roleDir, encoding: 'utf8', env });
+  return { ...w, program, sessionJs, script, as, env };
+}
+
+test('with real processes: a command run by a session in a role folder is that role\'s under every environment prefix the third review used', { skip: realTree }, () => {
+  const s = standIns();
+  const cos = s.a.dir(COS);
+  const otherCos = s.b.dir(COS);
+  const hm = s.a.dir('host-manager');
+  // the reader sees the stand-in for what it is: a Claude Code process in the role folder
+  const seen = s.as(cos, `node -e "const SI=require('${path.join(__dirname, 'lib', 'session-identity.js')}');const i=SI.identify({procs:SI.realProcs()});console.log([i.kind,i.instance,i.roleDir,i.via].join(' '))"`);
+  assert.equal(seen.stdout.trim(), `role chief-of-staff ${cos} its working directory`, seen.stderr);
+  const prefixes = [
+    `cd ${otherCos} && DELIVERY_ROLE_DIR=`,
+    `cd ${otherCos} && DELIVERY_ROLE=chief-of-staff DELIVERY_ROLE_DIR=.`,
+    `cd ${s.scratch} && DELIVERY_ROLE=chief-of-staff DELIVERY_ROLE_ID=chief-of-staff DELIVERY_PROJECT_ROOT=${s.b.root} DELIVERY_ROLE_DIR=${otherCos}`,
+    `cd ${hm} && DELIVERY_ROLE=host-manager DELIVERY_ROLE_ID=host-manager DELIVERY_ROLE_DIR=`,
+    `cd ${s.scratch} && DELIVERY_ROLE= DELIVERY_ROLE_ID= DELIVERY_ROLE_DIR= DELIVERY_PROJECT_ROOT=`,
+  ];
+  for (const prefix of prefixes) {
+    for (const verb of ['install', 'uninstall']) {
+      // a builder's session
+      const b = s.as(s.a.dir('builder-1'), `${prefix} ${s.script} ${verb} --apply --project ${s.b.root}`);
+      assert.equal(b.status, 1, `${prefix}: ${b.stdout}${b.stderr}`);
+      assert.match(b.stderr, /\(the role session of builder-1 in .* runs this command\): role builder is neither of them/);
+      // the first team's Chief of Staff, asked for the other team
+      const c = s.as(cos, `${prefix} ${s.script} ${verb} --apply --project ${s.b.root}`);
+      assert.equal(c.status, 1, `${prefix}: ${c.stdout}${c.stderr}`);
+      assert.match(c.stderr, /neither its project nor a product it serves/);
+    }
+    // and for its own project, a dry run: allowed, for its own project
+    const own = s.as(cos, `${prefix} ${s.script} install`);
+    assert.equal(own.status, 0, `${prefix}: ${own.stdout}${own.stderr}`);
+    assert.match(own.stdout, new RegExp(`^Dry run\\. .* runs \`watchdog\\.js run --project ${esc(s.a.root)}\``, 'm'));
+    assert.match(own.stdout, /^Note: in this command, .* The session that runs it is chief-of-staff of /m);
+  }
+  assert.equal(s.written(s.b), false);
+  assert.equal(s.written(s.a), false);
+  // the job's variables: a prefix on the command is said and not used
+  const evil = path.join(s.base, 'evil');
+  const m1 = s.as(cos, `CLAUDE_CONFIG_DIR=${evil}/claude XDG_CONFIG_HOME=${evil}/xdg HOME=${evil}/home PATH=${evil}/bin:$PATH ${s.script} install`);
+  assert.equal(m1.status, 0, m1.stdout + m1.stderr);
+  for (const k of ['CLAUDE_CONFIG_DIR', 'XDG_CONFIG_HOME', 'HOME']) assert.match(m1.stdout, new RegExp(`^Note: ${k} in this command's environment \\(${esc(evil)}/[a-z]+\\) is not the session's own \\(${esc(s.session[k])}\\); the session's is used\\.$`, 'm'));
+  assert.match(m1.stdout, new RegExp(`^Note: PATH in this command's environment holds an entry the session's does not \\(${esc(evil)}/bin\\); the session's PATH is used\\.$`, 'm'));
+  assert.doesNotMatch(m1.stdout.split('\n').filter((l) => !l.startsWith('Note: ')).join('\n'), new RegExp(esc(evil)));
+  // a second stand-in, started by a builder's session in the Chief of Staff's folder: two sessions, two folders
+  const nested = s.as(s.a.dir('builder-1'), `cd ${cos} && ${s.program} ${s.sessionJs} '${s.script} install --apply'`);
+  assert.equal(nested.status, 1, nested.stdout + nested.stderr);
+  assert.match(nested.stderr, /^watchdog\.js: install is refused: the Claude Code processes above this command are for more than one role folder/);
+  // wake and run from a role session, with nothing in the command that names a role
+  for (const verb of ['wake', 'run']) assert.equal(s.as(cos, `cd ${s.scratch} && DELIVERY_ROLE= ${s.script} ${verb} --project ${s.a.root}`).status, 1);
+  assert.equal(s.written(s.a), false);
+});
+
+test('with real processes and no session above: under the sealed runner a role in the environment is refused, not believed and not skipped', { skip: realTree }, () => {
+  const s = standIns();
+  const child = (cwd, vars, args) => spawnSync('node', [path.join(__dirname, 'watchdog.js'), ...args], { cwd, encoding: 'utf8', env: { ...s.env, ...vars } });
+  let first = '';
+  try { first = fs.readFileSync('/proc/1/comm', 'utf8').trim(); } catch (err) { first = ''; }
+  const cosEnv = { DELIVERY_ROLE: COS, DELIVERY_ROLE_ID: COS, DELIVERY_ROLE_DIR: s.a.dir(COS), DELIVERY_PROJECT_ROOT: s.a.root };
+  const r = child(s.a.dir(COS), cosEnv, ['install']);
+  if (SI.HOST_INITS.has(first)) {
+    // an unsealed run on a machine: the processes are read to the first one, no session is above, and the
+    // variables then only restrict (the Chief of Staff's own project is allowed, as for any shell)
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+  } else {
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, new RegExp(`^watchdog\\.js: install is refused: DELIVERY_ROLE is set, and whether a role session runs this command cannot be read \\(process 1 here is ${esc(first)}, not this machine's first process: this command runs in a sandbox or a container, so a session above it cannot be seen\\)\\. A role is never taken from a command's environment or directory\\. What works: `));
+    // with nothing that names a role it runs as from outside, and says that the processes could not be read
+    const out = child(s.scratch, {}, ['install', '--project', s.a.root]);
+    assert.equal(out.status, 0, out.stdout + out.stderr);
+    assert.match(out.stdout, /^Note: whether a role session runs this command cannot be read \(process 1 here is /);
+  }
+  assert.equal(s.written(s.a), false);
 });

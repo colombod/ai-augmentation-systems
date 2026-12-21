@@ -33,9 +33,11 @@
 //                                                   and installs the host manager when it is missing
 //                                                   (host-manager.js install)
 //   watchdog.js uninstall [--project <root>]        removes that job; nothing to remove is not an error
-// wake and run are refused inside a role directory or a role session's environment. install and uninstall are
-// allowed there to the Chief of Staff and the host manager only, for their own project and the products they serve
-// (--project names one; the committed team.json's served_by decides); every other role is refused.
+// wake and run are refused to a role session, and in a role directory or with a role session's variables. install
+// and uninstall are allowed to the Chief of Staff's and the host manager's session only, for their own project and
+// the products they serve (--project names one; the committed team.json's served_by decides); every other role is
+// refused. Which session runs a command is read from the processes above it (lib/session-identity.js), never from
+// the command's own environment or directory, which may only take a power away.
 // Exit codes: 0 ok (a stall is not an error); 1 refused; 2 usage.
 const fs = require('fs');
 const os = require('os');
@@ -43,6 +45,7 @@ const path = require('path');
 const crypto = require('crypto');
 const WD = require('./lib/watchdog.js');
 const { whoAmI } = require('./lib/gate-context.js');
+const SI = require('./lib/session-identity.js');
 const LAUNCHER = require('./lib/launcher.js');
 const KICK = require('./lib/kick.js');
 
@@ -69,17 +72,17 @@ function parse(argv) {
   return o;
 }
 
-// A role session never wakes another session (R-42), and installs the job only as the Chief of Staff or the host manager (main): a role marker in or above the
-// working directory, or a role session's environment, refuses it whatever DELIVERY_ROLE says.
-function roleContext(cwd, env) {
-  for (const k of ['DELIVERY_ROLE', 'DELIVERY_ROLE_ID', 'DELIVERY_ROLE_DIR']) if (env[k]) return `${k} is set`;
-  let d = path.resolve(cwd);
-  for (;;) {
-    if (fs.existsSync(path.join(d, '.delivery-role.json'))) return `${d} is a role directory`;
-    const up = path.dirname(d);
-    if (up === d) return null;
-    d = up;
-  }
+// A role session never wakes another session (R-42), and installs the job only as the Chief of Staff or the host manager
+// (main). Why this command counts as a role session's, or null: a role session is above it (lib/session-identity.js:
+// the Claude Code process that runs it was started in a role folder), or one is above it and its role cannot be
+// established; else what the command's own environment and directory say (a role variable, a role marker in or
+// above the directory). Those two only ever refuse: with every one of them blank, a role session's command is
+// still a role session's. deps: procs (tests), or identity (one already read).
+function roleContext(cwd, env, { procs, identity } = {}) {
+  const id = identity || SI.identify(procs ? { procs } : {});
+  if (id.kind === 'role') return `the role session of ${id.instance} in ${id.roleDir} runs this command`;
+  if (id.kind === 'unclear') return id.why;
+  return SI.signs(cwd, env);
 }
 
 function check(root, { bd, now, team, rows, record = true }) {
@@ -107,7 +110,7 @@ function checkLines(res) {
 
 // The Delivery Manager's pass: read-only unless --record, which keeps the pass row and notes each
 // action on the bead it names. Unreadable data is a line that says so, never a healthy team.
-function rolePass(root, o, { bd, now, team, rows, env = {}, live }) {
+function rolePass(root, o, { bd, now, team, rows, env = {}, live, caller }) {
   const RW = require('./lib/role-watch.js');
   const store = bd || require('./lib/bd.js').makeBd({ cwd: root, timeoutMs: 10000 });
   // the sessions open on this host decide which builders are live (lib/one-session.js liveOf)
@@ -115,7 +118,10 @@ function rolePass(root, o, { bd, now, team, rows, env = {}, live }) {
   const facts = RW.read(root, { bd: store, now, team, rows, live: open });
   // the record notes, assigns and messages as the manager: a role session of another instance only reads
   // the pass (the lane refuses it too; this holds for a lane that runs any command)
-  if (o.record && env.DELIVERY_ROLE && !facts.unreadable && env.DELIVERY_ROLE !== facts.dm) return { code: 1, out: `watchdog.js: pass --record is ${facts.dm}'s; ${env.DELIVERY_ROLE} runs watchdog.js pass to read it and messages ${facts.dm}` };
+  // caller: the instance of the role session that runs this, read from the processes above it (main); the
+  // environment's role only where no role session is above
+  const by = caller || env.DELIVERY_ROLE;
+  if (o.record && by && !facts.unreadable && by !== facts.dm) return { code: 1, out: `watchdog.js: pass --record is ${facts.dm}'s; ${by} runs watchdog.js pass to read it and messages ${facts.dm}` };
   const res = facts.unreadable ? facts : RW.pass(facts);
   const rec = o.record ? RW.record(root, res, { bd: store, actor: env.BEADS_ACTOR }) : null;
   if (o.json) return { code: 0, out: JSON.stringify({ ...res, noted: rec ? rec.noted : null }, null, 2) };
@@ -514,7 +520,29 @@ const whichOf = (has) => has || ((cmd) => { try { require('child_process').execF
 // cannot run the job: said plainly, with the way out, instead of a crontab error (dlv-4oj)
 const NO_SCHEDULER = 'this host has no scheduler (no systemctl, no crontab), so the watchdog cannot run on its own here: a stopped role is woken only while someone keeps a loop alive. Run the team on an always-on host (one with systemd, launchd or cron), or run `watchdog.js run --project <root>` yourself when work is due.';
 
-function install(root, o, { platform = process.platform, home = os.homedir(), env = process.env, exec, has, live, sdFetch } = {}) {
+// Lingering, for a systemd user job: with it off the user's units run only while that user is logged in, and
+// not from boot. The fact is read here (loginctl show-user) and said as a fact; no command is handed to the
+// reader. With --apply a lingering that is off is turned on for the account that runs this: loginctl
+// enable-linger for one's own user is `org.freedesktop.login1.set-self-linger`, which systemd's own policy
+// allows without a password (read on systemd 259: allow_any yes); --no-ask-password makes a host whose
+// administrator changed that refuse at once, never prompt. Refused, it is the owner's step, said once with the
+// exact command. -> [line]. user: the account's own name, never a variable of the command.
+function lingerLines(run, { apply, user = (() => { try { return os.userInfo().username; } catch (err) { return ''; } })() } = {}) {
+  const who = user || 'this user';
+  const read = () => { try { return /^Linger=yes$/m.test(String(run('loginctl', ['show-user', user, '--property=Linger']))) ? 'on' : 'off'; } catch (err) { return { unreadable: String((err && (err.stderr || err.message)) || err).trim().split('\n')[0].slice(0, 160) }; } };
+  const ON = `the job also runs while ${who} is not logged in, and from boot`;
+  const OFF = `the job runs only while ${who} is logged in, and not from boot`;
+  const was = user ? read() : { unreadable: 'the account name cannot be read' };
+  if (was === 'on') return [`Lingering is on for ${who}: ${ON}. Nothing to do.`];
+  if (was.unreadable) return [`Whether lingering is on for ${who} could not be read (${was.unreadable}). If it is off, ${OFF}.${apply ? ' It was not changed.' : ''}`];
+  if (!apply) return [`Lingering is off for ${who}: ${OFF}. install --apply turns it on for ${who}, which needs no administrator rights on a standard systemd.`];
+  let why = null;
+  try { run('loginctl', ['--no-ask-password', 'enable-linger', user]); } catch (err) { why = String((err && (err.stderr || err.message)) || err).trim().split('\n')[0].slice(0, 160); }
+  if (read() === 'on') return [`Lingering was off for ${who} and is now on (loginctl enable-linger ${user}, done here): ${ON}.`];
+  return [`Lingering is off for ${who}, and this machine did not let it be turned on here${why ? ` (${why})` : ''}: ${OFF}. Only the owner can take this step: it goes in the owner queue once, with exactly this command for a terminal on this machine: loginctl enable-linger ${user}`];
+}
+
+function install(root, o, { platform = process.platform, home = os.homedir(), env = process.env, exec, has, live, sdFetch, user } = {}) {
   const which = whichOf(has);
   const cron = platform !== 'darwin' && !which('systemctl');
   if (cron && !which('crontab')) return { code: 1, out: `watchdog.js: ${NO_SCHEDULER}` };
@@ -530,7 +558,7 @@ function install(root, o, { platform = process.platform, home = os.homedir(), en
     for (const f of j.files) lines.push(`Would write ${f.file}:`, f.body.trimEnd());
     if (j.cron) lines.push('Would add this line to your crontab:', j.cron.line);
     for (const [cmd, args] of j.commands) lines.push(`Would run: ${cmd} ${args.join(' ')}`);
-    if (j.kind === 'systemd') lines.push('A user timer runs only while you are logged in, unless lingering is on: loginctl enable-linger $USER.');
+    if (j.kind === 'systemd') lines.push(...lingerLines(run, { apply: false, ...(user ? { user } : {}) }));
     lines.push(`Nothing was written. To install it: watchdog.js install --apply${o.every ? ` --every ${o.every}` : ''}`, removal);
     return { code: 0, out: lines.join('\n') };
   }
@@ -556,7 +584,7 @@ function install(root, o, { platform = process.platform, home = os.homedir(), en
     if (j.kind === 'systemd') lines.push(...require('./host-manager.js').registerUnits(j.files.map((f) => path.basename(f.file)), sdFetch, { env, home }));
   } catch (err) { return { code: 1, out: `${lines.join('\n')}\nwatchdog.js: the job was not installed (${String(err.message).split('\n')[0]})\n${removal}`.trim() }; }
   lines.push(`Installed. ${head}`);
-  if (j.kind === 'systemd') lines.push('A user timer runs only while you are logged in, unless lingering is on: loginctl enable-linger $USER.');
+  if (j.kind === 'systemd') lines.push(...lingerLines(run, { apply: true, ...(user ? { user } : {}) }));
   lines.push(...hostManagerSetup(root, { platform, home, env, exec, has: which, live }));
   lines.push(removal);
   return { code: 0, out: lines.join('\n') };
@@ -856,46 +884,35 @@ function directoryPass(root, { home = os.homedir(), exec, sdFetch, env } = {}) {
 
 // The project a role session may install or remove the host job for: its own, or a product whose COMMITTED
 // team.json (git HEAD, never the working file) names that project as served_by on its chief-of-staff role
-// (lib/owner-stop.js servedBy), or any team on this host's list (the host manager). The role comes from the
-// session's valid role marker; the environment's role is read only where there is no marker.
-// -> { root } | { refused }. who: lib/gate-context.js whoAmI; cwd resolves a relative --project.
+// (lib/owner-stop.js servedBy) and that the host knows, or any team on this host's list (the host manager).
+// -> { root } | { refused }. cwd resolves a relative --project. env and home are the session's own (main), so the
+// host's team list is the one the session reads, not one a command's XDG_CONFIG_HOME names.
 const INSTALLERS = ['chief-of-staff', 'host-manager'];
 // A product the host knows: on the host manager's team list, or with a team folder (<project>-team beside it)
-// whose role directories carry a marker that names it as the project.
+// whose role directories carry a marker that names it as the project. The team's name is read from the committed
+// manifest, as served_by is, and must be a plain name: one holding a path would look for the folder elsewhere.
 function knownProduct(target, { env, home, real }) {
   try {
     const HM = require('./lib/host-manager.js');
     if (HM.teamRoots(HM.readHostTeams(HM.hostFile(env, home)).teams, []).some((r) => real(r) === target)) return true;
   } catch (err) { /* the list is unreadable: the folder is looked at */ }
   try {
-    const team = require('./lib/manifest.js').loadManifest(target).team.project;
-    const dir = path.join(path.dirname(target), `${team}-team`);
+    const name = require('./lib/owner-stop.js').committedTeam(target).project;
+    if (typeof name !== 'string' || !SI.PLAIN_NAME.test(name)) return false;
+    const dir = path.join(path.dirname(target), `${name}-team`);
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
       if (!e.isDirectory()) continue;
       try { if (real(JSON.parse(fs.readFileSync(path.join(dir, e.name, '.delivery-role.json'), 'utf8')).project_root) === target) return true; } catch (err) { /* not a role directory */ }
     }
-  } catch (err) { /* no team folder */ }
+  } catch (err) { /* no committed manifest, no team folder */ }
   return false;
 }
-function installTarget(who, o, { env, home, cwd = process.cwd() }) {
-  const M = require('./lib/manifest.js');
-  // a role marker in or above the working directory decides the role and the project, valid or not (the
-  // marker is valid only while DELIVERY_ROLE names its instance, which a command can change); the
-  // environment's role is read only where there is no marker at all
-  const found = require('./lib/gate-context.js').sessionMarker(cwd, env);
-  if (found && found.unreadable) return { refused: `the role marker ${found.unreadable} cannot be read` };
-  const mk = found ? found.marker : null;
-  const id = mk ? M.canonicalRoleId(mk.role || mk.instance) : who.roleId || env.DELIVERY_ROLE_ID || M.canonicalRoleId(env.DELIVERY_ROLE) || null;
-  if (!INSTALLERS.includes(id)) return { refused: `${id ? `role ${id} is` : 'this session is'} neither of them; ask the Chief of Staff to install it` };
-  // the marker must also be this session's own: another role's or another team's directory, entered with cd, is not
-  if (found && found.disagrees) return { refused: `${found.disagrees}; install and uninstall act for the session's own role only` };
+// roleId acting for its own project `own`: the project it may install for
+function judgeTarget(roleId, own, o, { env, home, cwd }) {
   const real = (p) => { try { return fs.realpathSync(path.resolve(cwd, p)); } catch (err) { return path.resolve(cwd, p); } };
-  // the session's own project: its role marker's, else its environment's; never the --project it was asked for
-  const own = mk ? mk.project_root : (who.roleDir ? who.root : null) || env.DELIVERY_PROJECT_ROOT || null;
-  if (!own) return { refused: 'its own project is not known (no role marker, no DELIVERY_PROJECT_ROOT)' };
   const target = o.project ? real(o.project) : real(own);
   if (target === real(own)) return { root: target };
-  if (id === 'host-manager') {
+  if (roleId === 'host-manager') {
     try {
       const HM = require('./lib/host-manager.js');
       if (HM.teamRoots(HM.readHostTeams(HM.hostFile(env, home)).teams, []).some((r) => real(r) === target)) return { root: target };
@@ -912,30 +929,94 @@ function installTarget(who, o, { env, home, cwd = process.cwd() }) {
   if (!knownProduct(target, { env, home, real })) return { refused: `${target} is neither its project nor a product it serves: it names this project, but it is not a known product (not on this host's team list, and no prepared team folder points at it)` };
   return { root: target };
 }
+// In a role session (id: lib/session-identity.js, kind role): the role and the project are the session's own,
+// whatever the command's environment, directory or --project say.
+function installTarget(id, o, { env, home, cwd = process.cwd() }) {
+  if (!INSTALLERS.includes(id.roleId)) return { refused: `role ${id.roleId} is neither of them; ask the Chief of Staff to install it` };
+  return judgeTarget(id.roleId, id.projectRoot, o, { env, home, cwd });
+}
+// With no role session above (a shell, the host job, a plain Claude session) nothing is refused unless the
+// command's own environment or directory name a role; then the role they name is judged, as it always was. That
+// can only refuse: the same command with neither is not judged at all. who: lib/gate-context.js whoAmI.
+function installTargetOutside(who, o, { env, home, cwd = process.cwd() }) {
+  const M = require('./lib/manifest.js');
+  const found = require('./lib/gate-context.js').sessionMarker(cwd, env);
+  if (found && found.unreadable) return { refused: `the role marker ${found.unreadable} cannot be read` };
+  const mk = found ? found.marker : null;
+  const id = mk ? M.canonicalRoleId(mk.role || mk.instance) : who.roleId || env.DELIVERY_ROLE_ID || M.canonicalRoleId(env.DELIVERY_ROLE) || null;
+  if (!INSTALLERS.includes(id)) return { refused: `${id ? `role ${id} is` : 'this session is'} neither of them; ask the Chief of Staff to install it` };
+  // the marker must also be this session's own: another role's or another team's directory, entered with cd, is not
+  if (found && found.disagrees) return { refused: `${found.disagrees}; install and uninstall act for the session's own role only` };
+  // the session's own project: its role marker's, else its environment's; never the --project it was asked for
+  const own = mk ? mk.project_root : (who.roleDir ? who.root : null) || env.DELIVERY_PROJECT_ROOT || null;
+  if (!own) return { refused: 'its own project is not known (no role marker, no DELIVERY_PROJECT_ROOT)' };
+  return judgeTarget(id, own, o, { env, home, cwd });
+}
 
-function main(argv, { cwd = process.cwd(), env = process.env, now, bd, rows, live, spawn, deliver, platform = process.platform, home = os.homedir(), exec, has, sweep, lockWaitMs, update = {}, revive, hostUnit, sleep, stopWake, kill: killFn, autoUp, upgradeDeps } = {}) {
+// What the command's own environment and directory say when it is not what the session is: said, never used.
+function disagreement(id, cwd, env) {
+  const real = (p) => { try { return fs.realpathSync(p); } catch (err) { return path.resolve(p); } };
+  const said = [];
+  if ((env.DELIVERY_ROLE || '') !== id.instance) said.push(`DELIVERY_ROLE ${env.DELIVERY_ROLE ? `is ${env.DELIVERY_ROLE}` : 'is not set'}`);
+  if (!env.DELIVERY_ROLE_DIR || !path.isAbsolute(env.DELIVERY_ROLE_DIR) || real(env.DELIVERY_ROLE_DIR) !== real(id.roleDir)) said.push(`DELIVERY_ROLE_DIR ${env.DELIVERY_ROLE_DIR ? `is ${env.DELIVERY_ROLE_DIR}` : 'is not set'}`);
+  const near = SI.markerAt(cwd);
+  const nearDir = near ? path.dirname(near.file || near.unreadable) : null;
+  if (nearDir && real(nearDir) !== real(id.roleDir)) said.push(`its directory is the role folder ${nearDir}`);
+  return said.length ? `Note: in this command, ${said.join(', ')}. The session that runs it is ${id.instance} of ${id.projectRoot}, in ${id.roleDir}, read from the process above it (${id.pid}); that is what counts, and nothing the command says changes it.` : null;
+}
+
+// procs (tests): the processes above this command (scripts/testing/fake-procs.js); the real ones when left out.
+function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, rows, live, spawn, deliver, platform = process.platform, home: givenHome, exec, has, sweep, lockWaitMs, update = {}, revive, hostUnit, sleep, stopWake, kill: killFn, autoUp, upgradeDeps, user } = {}) {
   let o;
   try { o = parse(argv); } catch (err) { return { code: 2, out: `watchdog.js: ${err.message}\n${USAGE}` }; }
   const [cmd] = o._;
   if (!['check', 'pass', 'wake', 'run', 'install', 'uninstall'].includes(cmd)) return { code: 2, out: USAGE };
   const who = whoAmI({ cwd, env, project: o.project });
   let root = who.root;
+  let home = givenHome || os.homedir();
+  // the environment the job is written with, and the lines that say when it is not the command's own
+  let jobEnv = env;
+  const notes = [];
+  const withNotes = (r) => (notes.length ? { ...r, out: `${notes.join('\n')}\n${r.out}` } : r);
+  const reads = cmd === 'check' || (cmd === 'pass' && !o.record);
+  // which session runs this command: read from the processes above it, never from its environment or directory
+  const id = reads ? null : SI.identify(procs ? { procs } : {});
+  if (cmd === 'pass' && o.record && id.kind === 'unclear') return { code: 1, out: `watchdog.js: pass --record is refused: ${id.why}.` };
   if (!['check', 'pass'].includes(cmd)) {
-    const role = roleContext(cwd, env);
-    if (role) {
+    const installing = ['install', 'uninstall'].includes(cmd);
+    const hostJobs = (why) => ({ code: 1, out: `watchdog.js: ${cmd} is the host job's, run from a shell outside any role directory (${why}); a role session reads the stalls with \`watchdog.js check\` and acts on its own items.` });
+    if (id.kind === 'role' || id.kind === 'unclear') {
       // install and uninstall are the Chief of Staff's and the host manager's own, for the project they serve
       // (an owner has no terminal, and a step an agent can run is never handed to him); every other role, and
       // the wake and the run in any role, stay the host job's
-      if (!['install', 'uninstall'].includes(cmd)) return { code: 1, out: `watchdog.js: ${cmd} is the host job's, run from a shell outside any role directory (${role}); a role session reads the stalls with \`watchdog.js check\` and acts on its own items.` };
-      const t = installTarget(who, o, { env, home, cwd });
-      if (t.refused) return { code: 1, out: `watchdog.js: ${cmd} from a role session is the Chief of Staff's and the host manager's, for their own project and the products they serve (${role}): ${t.refused}` };
-      root = t.root;
+      if (!installing) return hostJobs(roleContext(cwd, env, { identity: id }));
+      if (id.kind === 'unclear') return { code: 1, out: `watchdog.js: ${cmd} is refused: ${id.why}. From a role session it is the Chief of Staff's and the host manager's, run as a command of that session itself; from outside one, from a shell that no Claude session started.` };
+      const said = disagreement(id, cwd, env);
+      if (said) notes.push(said);
+      // the job's own variables are the session's, never the command's (lib/session-identity.js trustedEnv)
+      const t = SI.trustedEnv(id, env);
+      notes.push(...t.notes.map((n) => `Note: ${n}`));
+      jobEnv = SI.roleEnv(t.env, id);
+      if (!givenHome && t.home) home = t.home;
+      const tg = installTarget(id, o, { env: jobEnv, home, cwd });
+      if (tg.refused) return withNotes({ code: 1, out: `watchdog.js: ${cmd} from a role session is the Chief of Staff's and the host manager's, for their own project and the products they serve (${roleContext(cwd, env, { identity: id })}): ${tg.refused}` });
+      root = tg.root;
+    } else {
+      // no role session is above. What the command's own environment and directory say can then only refuse.
+      const said = SI.signs(cwd, env);
+      if (said && !installing) return hostJobs(said);
+      if (said && id.kind === 'unknown') return { code: 1, out: `watchdog.js: ${cmd} is refused: ${said}, and whether a role session runs this command cannot be read (${id.why}). A role is never taken from a command's environment or directory. What works: run it as a command of the Chief of Staff's or the host manager's own session, outside any sandbox; or from a shell outside every role folder, with no DELIVERY_ROLE variable set.` };
+      if (said) {
+        const t = installTargetOutside(who, o, { env, home, cwd });
+        if (t.refused) return { code: 1, out: `watchdog.js: ${cmd} from a role session is the Chief of Staff's and the host manager's, for their own project and the products they serve (${said}): ${t.refused}` };
+        root = t.root;
+      } else if (id.kind === 'unknown') notes.push(`Note: whether a role session runs this command cannot be read (${id.why}). Nothing here names a role, so it is taken as run from outside any role session.`);
     }
   }
   if (!root) return { code: 2, out: 'watchdog.js: no project found; pass --project <root>' };
-  if (cmd === 'pass') return rolePass(root, o, { bd, now, team: who.team, rows, env, live });
-  if (cmd === 'install') return install(root, o, { platform, home, env, exec, has, sdFetch: (hostUnit || {}).sdFetch, ...(live !== undefined ? { live } : {}) });
-  if (cmd === 'uninstall') return uninstall(root, { platform, home, env, exec, has });
+  if (cmd === 'pass') return rolePass(root, o, { bd, now, team: who.team, rows, env, live, ...(id && id.kind === 'role' ? { caller: id.instance } : {}) });
+  if (cmd === 'install') return withNotes(install(root, o, { platform, home, env: jobEnv, exec, has, sdFetch: (hostUnit || {}).sdFetch, ...(live !== undefined ? { live } : {}), ...(user ? { user } : {}) }));
+  if (cmd === 'uninstall') return withNotes(uninstall(root, { platform, home, env: jobEnv, exec, has }));
   const state = { installed: false };
   const go = ({ first = true } = {}) => {
     // one directory for this pass (the wakes' scopes, the host manager's start, the directory pass): after
@@ -1049,11 +1130,12 @@ function main(argv, { cwd = process.cwd(), env = process.env, now, bd, rows, liv
   return r || { code: 0, out: 'Another watchdog run holds the lock; this one does nothing.' };
 }
 
-module.exports = { autoUpgrade, ensureFrontDoor, spawnWake, main, defaultRevive, liveSessions, wakeAlive, checkLines, jobFiles, shimBody, everySeconds, roleContext, kickWatchUnit, tagOf, sdq, sdPct, jobPath, ensureHostManager, hostManagerSetup, teamSessionsHere, directoryPass };
+module.exports = { lingerLines, installTarget, installTargetOutside, knownProduct, autoUpgrade, ensureFrontDoor, spawnWake, main, defaultRevive, liveSessions, wakeAlive, checkLines, jobFiles, shimBody, everySeconds, roleContext, kickWatchUnit, tagOf, sdq, sdPct, jobPath, ensureHostManager, hostManagerSetup, teamSessionsHere, directoryPass };
 
 if (require.main === module) {
   let r;
-  try { r = main(process.argv.slice(2)); } catch (err) { r = { code: 2, out: `watchdog.js: ${err.message}\n${USAGE}` }; }
+  // the real processes above this one, whatever a module loaded before this script may have set
+  try { r = main(process.argv.slice(2), { procs: SI.realProcs() }); } catch (err) { r = { code: 2, out: `watchdog.js: ${err.message}\n${USAGE}` }; }
   (r.code ? process.stderr : process.stdout).write(`${r.out}\n`);
   process.exitCode = r.code;
 }
