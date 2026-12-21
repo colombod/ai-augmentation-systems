@@ -311,7 +311,9 @@ function identify({ procs = defaultProcs() } = {}) {
     if (inSessionUnit && !unitIsFor(unit, c.marker.instance, p.roleId)) return { kind: 'unclear', why: `this command runs in ${unit}, the unit of another role session, and the Claude Code process ${c.pid} above it is for ${c.marker.instance}` };
     return { kind: 'role', instance: c.marker.instance, roleId: p.roleId, roleDir: c.roleDir, projectRoot: c.marker.project_root, team: p.team, marker: c.marker, file: c.file, pid: c.pid, via: c.via, env: c.env || null, ...(unit ? { unit } : {}) };
   }
-  if (inSessionUnit) return { kind: 'unclear', why: `this command runs in ${unit}, the unit of a role session, and no role session is above it: it was started detached from its session` };
+  // unit and pids let the unit's own start command be told from a detached one (host-manager.js run-session):
+  // the start command is the unit's main process or under it, a detached command is not
+  if (inSessionUnit) return { kind: 'unclear', unit, noSessionInUnit: true, pids: [procs.self, ...chain.map((p) => p.pid)], why: `this command runs in ${unit}, the unit of a role session, and no role session is above it: it was started detached from its session` };
   if (!complete) return unknown(`${boundary}, so a session above it cannot be seen`);
   // That no role session is above is what a session hiding itself would show. Inside a user namespace a command
   // can lay other processes' entries over those above it and over its own unit (a mount namespace needs no right
@@ -368,4 +370,4 @@ function trustedEnv(id, env, { accountHome = () => os.userInfo().homedir } = {})
   return { env: out, home: out.HOME || null, notes };
 }
 
-module.exports = { identify, isSession, markerAt, placed, whoOf, roleEnv, signs, trustedEnv, linuxProcs, darwinProcs, realProcs, defaultProcs, useProcsForTests, SESSION_UNIT, HOST_INITS, PLAIN_NAME, JOB_KEYS };
+module.exports = { identify, isSession, unitIsFor, markerAt, placed, whoOf, roleEnv, signs, trustedEnv, linuxProcs, darwinProcs, realProcs, defaultProcs, useProcsForTests, SESSION_UNIT, HOST_INITS, PLAIN_NAME, JOB_KEYS };
