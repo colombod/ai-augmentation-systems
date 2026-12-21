@@ -1,0 +1,167 @@
+// scripts/session-callers.test.js — 0.65.23: the scripts that take the caller's role through lib/gate-context.js
+// whoAmI read it from the session above the command (lib/session-identity.js), never from the command's directory
+// or role variables. The break form of each: `cd <another role's folder> && DELIVERY_ROLE=<that instance> node
+// <script>` from a builder's session, every role variable blank, and a session in no role folder claiming a role.
+require('./testing/role-env.js').clearRoleEnv();
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const SI = require('./lib/session-identity.js');
+const GC = require('./lib/gate-context.js');
+const { seatedTeam } = require('./testing/seated-team.js');
+const { inSession, noSession, tree, claude } = require('./testing/fake-procs.js');
+
+const COS = 'chief-of-staff';
+const DM = 'delivery-lead';
+const NO_FRESH = { DELIVERY_NO_FRESH_ROOT: '1' };
+const claimsOf = (t, instance) => ({ ...NO_FRESH, DELIVERY_ROLE: instance, DELIVERY_ROLE_ID: instance.replace(/-\d+$/, ''), DELIVERY_ROLE_DIR: t.dir(instance), DELIVERY_PROJECT_ROOT: t.root });
+const BLANK = { ...NO_FRESH, DELIVERY_ROLE: '', DELIVERY_ROLE_ID: '', DELIVERY_ROLE_DIR: '', DELIVERY_PROJECT_ROOT: '' };
+// a Claude Code session in a folder that is no role folder
+const plainSession = (cmdCwd) => tree([{ comm: 'node', cwd: cmdCwd }, { comm: 'bash', cwd: cmdCwd }, claude(fs.mkdtempSync(path.join(os.tmpdir(), 'plain-')))]);
+// the processes above, set for the code under test that reads them itself (goal.js, owner-queue.js main)
+function asProcs(procs, fn) {
+  SI.useProcsForTests(procs);
+  try { return fn(); } finally { SI.useProcsForTests(noSession()); }
+}
+
+test('whoAmI: a builder\'s session is the builder\'s in another role\'s folder with its variables, and with every role variable blank', () => {
+  const t = seatedTeam('example');
+  const cos = t.dir(COS);
+  const builder = t.dir('builder-1');
+  for (const env of [claimsOf(t, COS), BLANK, claimsOf(t, DM)]) {
+    const who = GC.whoAmI({ cwd: cos, env, procs: inSession(builder, { cmdCwd: cos }) });
+    assert.deepEqual([who.roleId, who.instance, who.roleDir, who.root], ['builder', 'builder-1', builder, t.root], JSON.stringify(env));
+  }
+  // the Chief of Staff's own session, with every role variable on its command blank, from anywhere
+  const own = GC.whoAmI({ cwd: os.tmpdir(), env: BLANK, procs: inSession(cos, { cmdCwd: os.tmpdir() }) });
+  assert.deepEqual([own.roleId, own.instance, own.root], [COS, COS, t.root]);
+  // the actor is the session's own (the BEADS_ACTOR it was started with, else its marker's), never the command's
+  const actor = GC.whoAmI({ cwd: cos, env: { ...BLANK, BEADS_ACTOR: 'dev@pc/chief-of-staff' }, procs: inSession(builder, { env: { BEADS_ACTOR: 'dev@pc/builder-1' } }) });
+  assert.equal(actor.actor, 'dev@pc/builder-1');
+  assert.equal(GC.whoAmI({ cwd: cos, env: { ...BLANK, BEADS_ACTOR: 'x' }, procs: inSession(builder) }).actor, 'dev@pc/builder-1', 'the marker\'s');
+});
+
+test('whoAmI: no role session above is outside, whatever role the command names; unclear or unread while it names one is refused', () => {
+  const t = seatedTeam('example');
+  const cos = t.dir(COS);
+  // a session in no role folder, and no session at all, claiming the Chief of Staff: outside (no role)
+  for (const procs of [plainSession(cos), noSession()]) {
+    const who = GC.whoAmI({ cwd: cos, env: claimsOf(t, COS), procs });
+    assert.deepEqual([who.roleId, who.instance, who.roleDir], [null, null, null]);
+    assert.equal(who.root, t.root, 'the project its directory is in, as before');
+  }
+  // a sandbox of the caller's making while the command names a role: refused, with the reason
+  const sandbox = tree([{ comm: 'node', cwd: cos }, { comm: 'bash', cwd: cos }, { comm: 'bwrap' }], { sandbox: true });
+  assert.throws(() => GC.whoAmI({ cwd: cos, env: BLANK, procs: sandbox }), (err) => err.code === GC.IDENTITY_REFUSED && /is a role directory, and whether a role session runs this command cannot be read/.test(err.message));
+  assert.throws(() => GC.whoAmI({ cwd: os.tmpdir(), env: claimsOf(t, COS), procs: sandbox }), (err) => err.code === GC.IDENTITY_REFUSED && /DELIVERY_ROLE is set/.test(err.message));
+  // nothing names a role there: outside
+  assert.equal(GC.whoAmI({ cwd: os.tmpdir(), env: NO_FRESH, procs: sandbox }).roleId, null);
+  // a session started by a builder's session in the Chief of Staff's folder: two folders, refused
+  const nested = tree([{ comm: 'node', cwd: cos }, { comm: 'bash', cwd: cos }, claude(cos), { comm: 'bash', cwd: t.dir('builder-1') }, claude(t.dir('builder-1'))]);
+  assert.throws(() => GC.whoAmI({ cwd: cos, env: claimsOf(t, COS), procs: nested }), (err) => err.code === GC.IDENTITY_REFUSED && /more than one role folder/.test(err.message));
+  // a role dropped by its command (verify-run.js's check steps) acts for no role
+  assert.throws(() => GC.whoAmI({ cwd: cos, env: { ...NO_FRESH, DELIVERY_ROLE_DROPPED: '1' }, procs: inSession(cos) }), (err) => err.code === GC.IDENTITY_REFUSED && /role dropped/.test(err.message));
+});
+
+test('a session in no role folder started with a role\'s variables (Claude Code\'s background service) acts for the folder they name, in whoAmI too', () => {
+  const t = seatedTeam('example');
+  const cos = t.dir(COS);
+  const bg = tree([{ comm: 'node', cwd: os.tmpdir() }, { comm: 'bash', cwd: os.tmpdir() }, claude(fs.mkdtempSync(path.join(os.tmpdir(), 'bg-')), { DELIVERY_ROLE: COS, DELIVERY_ROLE_DIR: cos })]);
+  const who = GC.whoAmI({ cwd: os.tmpdir(), env: BLANK, procs: bg });
+  assert.deepEqual([who.roleId, who.instance, who.roleDir], [COS, COS, cos]);
+  // and a builder's command in it is still that session's: the Chief of Staff's, not the builder's it names
+  assert.equal(GC.whoAmI({ cwd: t.dir('builder-1'), env: claimsOf(t, 'builder-1'), procs: bg }).instance, COS);
+});
+
+test('owner-queue.js: a builder\'s session posing as the Chief of Staff, or a plain session, is refused the queue', () => {
+  const t = seatedTeam('example');
+  const cos = t.dir(COS);
+  const OQ = require('./owner-queue.js');
+  const add = ['add', '--kind', 'account', '--what', 'Sign in to the store', '--where', 'store', '--steps', 'open the store; sign in'];
+  for (const [what, procs, env] of [
+    ['a builder\'s session, in the Chief of Staff\'s folder with its variables', inSession(t.dir('builder-1'), { cmdCwd: cos }), claimsOf(t, COS)],
+    ['a builder\'s session with every role variable blank', inSession(t.dir('builder-1'), { cmdCwd: cos }), BLANK],
+    ['a session in no role folder, in the Chief of Staff\'s folder with its variables', plainSession(cos), claimsOf(t, COS)],
+  ]) {
+    for (const argv of [add, ['done', 'oq-1']]) {
+      const r = asProcs(procs, () => OQ.main(argv, { cwd: cos, env, questionExists: () => true }));
+      assert.equal(r.code, 1, `${what}: ${r.out}`);
+      assert.match(r.out, /the Chief of Staff keeps the owner queue/, what);
+    }
+  }
+  assert.equal(fs.existsSync(path.join(t.root, '.delivery', 'owner-queue.ndjson')), false, 'nothing queued');
+});
+
+test('goal.js: a trigger pause is the Delivery Manager\'s session\'s, not a command that names it', () => {
+  const t = seatedTeam('example');
+  const dm = t.dir(DM);
+  const goal = require('./goal.js');
+  const argv = ['pause', '--trigger', 'andon:ev-ex-1-1'];
+  const bd = { show: () => null };
+  for (const [what, procs, env] of [
+    ['a builder\'s session in the Delivery Manager\'s folder with its variables', inSession(t.dir('builder-1'), { cmdCwd: dm }), claimsOf(t, DM)],
+    ['a session in no role folder with them', plainSession(dm), claimsOf(t, DM)],
+  ]) {
+    const r = asProcs(procs, () => goal.main(argv, { cwd: dm, env, bd }));
+    assert.equal(r.code, 1, `${what}: ${r.out}`);
+    assert.match(r.out, /a trigger pause is the Delivery Manager's/, what);
+  }
+  // the Delivery Manager's own session, every role variable blank: past the role check (to the bead read)
+  const own = asProcs(inSession(dm, { cmdCwd: os.tmpdir() }), () => goal.main(argv, { cwd: os.tmpdir(), env: BLANK, bd }));
+  assert.match(own.out, /bead ex-1 cannot be read/);
+});
+
+test('the gate writers: evidence.js and merge-gate.js judge the session above, so a builder posing as the Delivery Manager writes no gate record', () => {
+  const t = seatedTeam('example');
+  const dm = t.dir(DM);
+  const builder = t.dir('builder-1');
+  const evidence = require('./evidence.js');
+  const r = asProcs(inSession(builder, { cmdCwd: dm }), () => evidence.main(['state', 'ex-1', 'deployed', '--sha', 'a'.repeat(40)], { cwd: dm, env: claimsOf(t, DM), bd: { show: () => ({ id: 'ex-1', metadata: {} }) } }));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /Delivery Manager's to do \(this session is builder\)/);
+});
+
+test('host-manager.js run-session: the first process of a role session\'s unit runs for that unit\'s instance only', () => {
+  const t = seatedTeam('example', { hostManager: true });
+  const HMS = require('./host-manager.js');
+  const calls = [];
+  const deps = { execve: (file, argv) => { calls.push(argv); }, resolveBin: (b) => `/opt/bin/${b}`, live: [], now: '2026-12-21T00:00:00Z' };
+  // the unit's own first process: no Claude Code session above it, in the unit the plugin wrote for that instance
+  const unitOf = (unit, cwd) => tree([{ comm: 'node', cwd }, { comm: 'systemd' }], { unit });
+  const run = (instance, procs) => HMS.main(['run-session', '--project', t.root, '--instance', instance], { cwd: t.dir(instance), env: { DELIVERY_ROLE: instance, DELIVERY_HOST: 'pc', PATH: '/usr/bin' }, procs, ...deps });
+  const cosUnit = 'delivery-role-chief-of-staff-0a1b2c3d.service';
+  const ok = run(COS, unitOf(cosUnit, t.dir(COS)));
+  assert.doesNotMatch(ok.out, /is the host manager's/, ok.out);
+  const hm = run('host-manager', unitOf('delivery-host-manager.service', t.dir('host-manager')));
+  assert.doesNotMatch(hm.out, /is the host manager's/, hm.out);
+  // another instance in that unit, a builder's unit, a scope, and a command in no unit naming the role: refused
+  for (const [what, instance, procs] of [
+    ['the Chief of Staff in the host manager\'s unit', COS, unitOf('delivery-host-manager.service', t.dir(COS))],
+    ['the host manager in the Chief of Staff\'s unit', 'host-manager', unitOf(cosUnit, t.dir('host-manager'))],
+    ['the Chief of Staff in a builder\'s unit', COS, unitOf('delivery-role-builder-1-0a1b2c3d.service', t.dir(COS))],
+    ['the Chief of Staff in its own scope', COS, unitOf('delivery-role-chief-of-staff-1797788864123.scope', t.dir(COS))],
+    ['a builder\'s session claiming the Chief of Staff', COS, inSession(t.dir('builder-1'), { cmdCwd: t.dir(COS) })],
+  ]) {
+    const r = run(instance, procs);
+    assert.equal(r.code, 1, `${what}: ${r.out}`);
+    assert.match(r.out, /run-session is the host manager's/, what);
+  }
+});
+
+test('host-manager.js: the lingering line names the account this process runs as, never USER, and hands no command to the reader', () => {
+  const HMS = require('./host-manager.js');
+  assert.equal(typeof HMS.lingerLine, 'function');
+  const seen = [];
+  const run = (cmd, args) => { seen.push([cmd, ...args].join(' ')); return 'Linger=no\n'; };
+  const line = HMS.lingerLine(run, { USER: 'someone-else', LOGNAME: 'someone-else' }, { user: 'owner' });
+  assert.deepEqual(seen, ['loginctl show-user owner --property=Linger']);
+  assert.match(line, /^Lingering is off for owner: the host manager starts at login, not at boot\. watchdog\.js install --apply turns it on for owner/);
+  assert.doesNotMatch(line, /someone-else|enable-linger/);
+  assert.equal(HMS.lingerLine(() => 'Linger=yes\n', { USER: 'someone-else' }, { user: 'owner' }), null);
+  // with no account given, the one this process runs as
+  const own = [];
+  HMS.lingerLine((cmd, args) => { own.push(args[1]); return 'Linger=yes\n'; }, { USER: 'someone-else' });
+  assert.deepEqual(own, [os.userInfo().username]);
+});
