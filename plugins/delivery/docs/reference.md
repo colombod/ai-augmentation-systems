@@ -1695,7 +1695,9 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   start paths and the plugin starts neither. A watchdog wake for such a role starts no session (`Not
   woken: ... served by the user unit <unit>`); a live session of it still gets the wake as a message.
   One on an older plugin, or one the owner's restart asks for, is restarted only through the plugin's
-  own unit (`systemctl --user restart <unit>`, only when its session is idle on the read just before, a
+  own unit, by every start pass and by the automatic upgrade (0.65.22: the Chief of Staff's unit was left on the
+  old version until a person restarted it), never by a pass run inside that very session, which prints the one
+  command that restarts it last (`systemctl --user restart <unit>`, only when its session is idle on the read just before, a
   `restart` row with the unit; busy, it is named busy and not restarted). A role served by a unit the
   plugin did not write is never restarted: the reply names it (`served by <unit>, which the plugin did
   not write; not restarted: <the fix>`), and with both units on one directory neither is restarted. The
@@ -1848,6 +1850,7 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   --keep-alive` runs it before the launch on a host with systemctl, so the launch leaves the Chief of
   Staff to its unit. Install-role is refused in every role session, and run-session runs for the Chief
   of Staff only in its own role (or outside any role session, as its unit runs it).
+- **The version a running session loaded (0.65.22).** `prepare-role.js` keeps a `plugin_installs` list in each role folder's marker (`{ version, at }`, one entry per version the folder was prepared on, `at` the install's time from the install record). `versions.js`, the upgrade and the start pass read the entry in force when the session's process began (`startedAt` in `claude agents --json`): a process started between install N and install N+1 loaded N. A folder with no history reads as the installed version when the process began after the install, and as "an older version (not recorded)" when it began before; the roster's `plugin_version` (what a session registered, not what it loaded) is never shown as the loaded version.
 - **The host manager on an older plugin.** Its `delivery-host-manager.service` is the plugin's own
   unit, and it is moved onto the installed plugin through that unit on every start pass (the
   watchdog's each run, and the owner's restart), not only the owner's: a host-manager session whose

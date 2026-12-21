@@ -199,6 +199,25 @@ function prepareRole({ projectRoot, instance, teamDir, pluginRoot, productRepo, 
     // the plugin version this folder was prepared with: versions.js fails a folder installed on another one
     prepared_with: currentPluginVersion(pluginRoot),
   };
+  // the folder's install history: one entry per version it was prepared on, with the time that version was
+  // installed there (the install record's lastUpdated while it still names this version), else now. A session's
+  // loaded version is the entry in force when its process began (lib/team-versions.js loadedVersion).
+  try {
+    let prior = [];
+    try { const pm = JSON.parse(fs.readFileSync(markerFile, 'utf8')); prior = Array.isArray(pm.plugin_installs) ? pm.plugin_installs.filter((x) => x && typeof x.version === 'string' && Number.isFinite(Date.parse(x.at))) : []; } catch (err) { prior = []; }
+    const last = prior[prior.length - 1];
+    if (marker.prepared_with && (!last || last.version !== marker.prepared_with)) {
+      let at = marker.prepared_at;
+      try {
+        const TV = require('./lib/team-versions.js');
+        const conf = env.CLAUDE_CONFIG_DIR || path.join(env.HOME || require('os').homedir(), '.claude');
+        const own = TV.folderInstall(TV.installs(conf).entries || [], roleDir);
+        if (own && own.version === marker.prepared_with && Number.isFinite(own.updatedAt) && own.updatedAt <= Date.parse(marker.prepared_at)) at = new Date(own.updatedAt).toISOString();
+      } catch (err) { /* the preparation time stands */ }
+      prior.push({ version: marker.prepared_with, at });
+    }
+    marker.plugin_installs = prior.slice(-20);
+  } catch (err) { /* a folder without a history reads as one that has none */ }
   const badMarker = markerProblem(marker);
   if (badMarker) throw new Error(`${instance}: ${badMarker}`);
   fs.mkdirSync(roleDir, { recursive: true });

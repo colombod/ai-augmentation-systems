@@ -108,7 +108,7 @@ function startOwnUnit(unit, { exec = unitCommand } = {}) {
   exec('systemctl', ['--user', 'start', unit]);
 }
 
-// The unit start and restart a start pass is handed (the watchdog's, the owner's restart), each made only
+// The unit start and restart a start pass is handed (the watchdog's, an upgrade's, the owner's restart), each made only
 // after the unit's entry in the service directory is read (lib/service-directory.js beforeChange,
 // dec-chief-of-staff-000485): a refusal throws with its reason, which the pass records and says. A
 // restart is of a running unit; a start is of a missing role's unit, which is down, so it goes ahead with a
@@ -163,7 +163,7 @@ function loadedInstalled(config, installed, dir, pid) {
 }
 
 // The facts the rules read, each from its own source; deps replace any of them in a test.
-function gather(root, team, { env = process.env, now, bd, live, prs, alive, hostname, home, configDir, pause, installed, server, unitOf, loaded } = {}) {
+function gather(root, team, { env = process.env, now, bd, live, prs, alive, hostname, home, configDir, pause, installed, server, unitOf, loaded, loadedVersion } = {}) {
   const config = configDir || R.configDirOf(env, home);
   const bin = env.DELIVERY_CLAUDE_BIN || 'claude';
   const store = bd || require('./lib/bd.js').makeBd({ cwd: root, env, timeoutMs: 15000 });
@@ -194,6 +194,11 @@ function gather(root, team, { env = process.env, now, bd, live, prs, alive, host
     // the installed plugin: the host job runs it (watchdog.js self-update installs before a pass wakes anyone)
     installed: installed !== undefined ? installed : require('./lib/plugin-version.js').runningVersion(),
     serverOf: server || serverOf,
+    // the version a session loaded, from the folder's install history at its process start (lib/team-versions.js
+    // loadedVersion); a test run, or one that injects only `loaded`, keeps the roster's reading (its pids are no processes)
+    loadedVersion: loadedVersion !== undefined ? loadedVersion : (loaded || require('./lib/service-directory.js').isTestRun({ ...process.env, ...env })) ? undefined : ((dir, open) => require('./lib/team-versions.js').loadedVersion(config, { loadedInstalled })({ dir }, open, installed !== undefined ? installed : require('./lib/plugin-version.js').runningVersion())),
+    // the instance of the session that runs this pass: a unit-served session is never restarted from inside itself
+    callerInstance: env.DELIVERY_ROLE || null,
     loadedInstalled: loaded || ((dir, pid) => loadedInstalled(config, installed !== undefined ? installed : require('./lib/plugin-version.js').runningVersion(), dir, pid)),
     // the user unit that serves a role directory (lib/team-revive.js remoteControlUnitFor), under home
     // and whether it is the plugin's own (lib/team-revive.js unitServing)
@@ -562,10 +567,12 @@ function revivePass(root, team, { start = false, dryRun = false, env = process.e
     // restartOnly is the owner's yes for a session on an older plugin: read again here, under the start lock,
     // one that already runs the installed plugin (another pass restarted it meanwhile) is not restarted, force or not
     const PV = require('./lib/plugin-version.js');
-    const older = (st) => Boolean(st.version && st.installed && PV.compare(st.version, st.installed) === -1);
+    const older = (st) => Boolean(st.olderUnrecorded || (st.version && st.installed && PV.compare(st.version, st.installed) === -1));
     const current = replaceOnly ? [] : olderOnly ? a.stale.filter((x) => olderOnly.includes(x.instance) && !older(x.stale)) : [];
     const targets = replaceOnly ? { ...a, stale: a.stale.filter((x) => replaceOnly.includes(x.instance)) } : olderOnly ? { ...a, stale: a.stale.filter((x) => olderOnly.includes(x.instance) && older(x.stale)) } : a;
-    restarted = restartStale(root, f, targets, { env, bin, spawn, stop, relist: again, systemdRun: sdRun, restartUnit, unitSettle, touchLock, sdFetch: deps.sdFetch, stamp });
+    // a role the plugin's own unit serves is restarted through it, after the unit's service-directory entry is read (unitOps), with no restart the caller made too
+    const unitRestart = restartUnit || (targets.stale.some((x) => x.stale && x.stale.unit) ? unitOps(root, { exec: deps.unitExec || unitCommand, sdFetch: deps.sdFetch, now: f.now }).restartUnit : null);
+    restarted = restartStale(root, f, targets, { env, bin, spawn, stop, relist: again, systemdRun: sdRun, restartUnit: unitRestart, unitSettle, touchLock, sdFetch: deps.sdFetch, stamp });
     for (const x of current) restarted[x.instance] = { why: !x.stale.version ? 'its plugin version is not recorded, so it is not known to be older; not restarted' : !x.stale.installed ? 'the installed plugin version cannot be read, so it is not known to be older; not restarted' : `it already runs the installed plugin ${x.stale.installed} (${x.stale.version}); not restarted` };
   }
   return { a, started, restarted, lines: [...R.lines(a, { bin, started, restarted, dryRun: start && dryRun }), ...pausedVersion] };

@@ -323,24 +323,35 @@ function modeOf(team) {
 // roster names this very session; another session's version says nothing about this one.
 // null when it is not stale; else { version, installed, server, remoteId, args } with skip or held when
 // it is not restarted now, and why.
-// forced (the owner's restart, host-manager.js): the session is a restart target even on the installed
+// forced (the owner's restart of the team, host-manager.js): the session is a restart target even on the installed
 // version; every other rule below still holds (idle, its server, its recorded link, the caps). unit: the
 // user unit that serves its role directory (remoteControlUnitFor); such a session is restarted only
-// through that unit, and only on the owner's restart: never stopped and started again in a scope here.
+// through that unit (by any pass but one run inside that very session), never stopped and started again in a scope here.
 // st.busy: the status that holds it (not idle between turns).
 // served: unitServing's { hand, own } (or a unit's name, taken as one the plugin did not write). The plugin
 // restarts only a unit it wrote: one it did not write is named with its fix and never restarted, stopped
 // or started, and with both on one directory neither is restarted.
-// anyPass: the plugin's own unit may be restarted by any start pass, not only the owner's (the host
-// manager on an older plugin: its unit is the one way it moves onto the installed one).
-function staleOf(f, { e, open, starts, last, t, team, name, same, forced = false, unit = null, served = null, role = null, anyPass = false, roleDir = null }) {
+// anyPass: kept for the host manager's own unit (its pass is never run inside the session it restarts).
+function staleOf(f, { e, open, starts, last, t, team, name, instance = null, same, forced = false, unit = null, served = null, role = null, anyPass = false, roleDir = null }) {
   // the roster's version is what the session registered; a process started after the install loaded the installed hooks
-  const older = Boolean(f.installed && e.session_id && e.session_id === open.sessionId && PV.compare(e.plugin_version, f.installed) === -1 && !(f.loadedInstalled && f.loadedInstalled(roleDir, open.pid)));
+  // the version it loaded, from the folder's install history at the time its process began (f.loadedVersion,
+  // lib/team-versions.js): a version, PV.OLDER_UNRECORDED (began before the current install, version never
+  // recorded) or null (not known). The roster's plugin_version is what a session registered, never what it
+  // loaded, so it decides "older" only where the history knows nothing and its number is never shown then.
+  const sameSession = Boolean(e.session_id && e.session_id === open.sessionId);
+  const L = f.loadedVersion ? f.loadedVersion(roleDir, open) : undefined;
+  let version = null;
+  let older;
+  if (L === PV.OLDER_UNRECORDED) older = Boolean(f.installed);
+  else if (typeof L === 'string') { version = L; older = Boolean(f.installed && PV.compare(L, f.installed) === -1); }
+  else {
+    older = Boolean(f.installed && sameSession && PV.compare(e.plugin_version, f.installed) === -1 && !(f.loadedInstalled && f.loadedInstalled(roleDir, open.pid)));
+    if (L === undefined) version = sameSession ? e.plugin_version || null : null;
+  }
   if (!older && !forced) return null;
-  const version = e.session_id && e.session_id === open.sessionId ? e.plugin_version || null : null;
   const hand = served && typeof served === 'object' ? served.hand || [] : unit ? [unit] : [];
   const own = served && typeof served === 'object' ? served.own || [] : [];
-  const st = { version, installed: f.installed || null, session: open.sessionId, pid: open.pid || null, server: null, remoteId: null, skip: null, held: null, ...(forced ? { forced: true } : {}), ...(!hand.length && own.length ? { unit: own[0] } : {}) };
+  const st = { version, ...(older && !version ? { olderUnrecorded: true } : {}), installed: f.installed || null, session: open.sessionId, pid: open.pid || null, server: null, remoteId: null, skip: null, held: null, ...(forced ? { forced: true } : {}), ...(!hand.length && own.length ? { unit: own[0] } : {}) };
   const bridge = (f.bridges || []).find((s) => same(s.cwd) && (!s.sessionId || s.sessionId === open.sessionId));
   st.remoteId = bridge ? bridge.bridgeSessionId : null;
   const m = modeOf(team);
@@ -350,7 +361,8 @@ function staleOf(f, { e, open, starts, last, t, team, name, same, forced = false
     st.skip = `served by ${hand.join(', ')}, which the plugin did not write; not restarted: ${unitFix(hand, { role, root: f.root })}${both}`;
   } else if (own.length) {
     // the plugin's own unit has its own command and its own link: no server to stop, no argv to build
-    if (!forced && !anyPass) st.skip = `it is served by the plugin's own unit ${own[0]}, so it is not restarted in a scope here; the owner's restart restarts it through that unit`;
+    // restarted through that unit, idle only and within the caps below; never the session that runs this pass
+    if (f.callerInstance && f.callerInstance === instance) st.skip = `this pass runs inside it (it is served by ${own[0]}), so it is not restarted from here; a pass outside it, the watchdog's, restarts it through that unit when it is idle`;
   } else {
     const server = f.serverOf ? f.serverOf(open.pid) : null;
     if (server && server.unreadable) st.held = `the process list could not be read, so its Remote Control server is not known (${server.unreadable})`;
@@ -367,7 +379,7 @@ function staleOf(f, { e, open, starts, last, t, team, name, same, forced = false
   // not tried again: a loop of stops would cost the owner the link each hour
   // a unit restart whose session it meant to replace is still the one open did not take (the unit's
   // run-session found it live and exited 3): it is not a restart onto this version, so it holds nothing
-  // beyond the start caps, and a later pass or the owner's restart tries again
+  // beyond the start caps, and a later pass tries again
   const tried = starts.filter((r) => r.type === 'restart' && r.to === f.installed && !(r.via === 'unit' && r.from_session && r.from_session === open.sessionId));
   const lastTry = tried[tried.length - 1];
   if (older && lastTry && ms(e.last_seen) > ms(lastTry.at)) st.held = `restarted ${WD.clock(ms(lastTry.at))} onto ${f.installed}, and its session still records ${e.plugin_version}; not tried again`;
@@ -457,7 +469,7 @@ function assess(f) {
     const alive = open || !last || failed ? false : f.alive(last.pid);
     if (open) {
       it.running = `session ${open.name || open.sessionId || 'open'} in ${roleDir}`;
-      it.stale = staleOf(f, { e, open, roleDir, starts, last, t, team, name: it.name, same, forced: Array.isArray(f.force) && f.force.includes(instance), unit, served, role: role && role.id });
+      it.stale = staleOf(f, { e, open, roleDir, starts, last, t, team, name: it.name, instance, same, forced: Array.isArray(f.force) && f.force.includes(instance), unit, served, role: role && role.id });
       // a restart stops one session and starts another: with two running it would still leave two
       if (it.stale && it.twice && !it.stale.skip) it.stale.skip = `it runs twice (${it.twice}); one must end first`;
     }
@@ -570,8 +582,8 @@ function lines(a, { bin = 'claude', started = null, restarted = null, dryRun = f
   }
   for (const i of a.stale || []) {
     const st = i.stale;
-    const older = st.version && st.installed && PV.compare(st.version, st.installed) === -1;
-    const what = older || !st.forced ? `${i.instance} runs the delivery plugin ${st.version} and ${st.installed} is installed` : `${i.instance}, restart asked by the owner, runs the delivery plugin ${st.version || '(not recorded)'} and ${st.installed || '(not known)'} is installed`;
+    const older = st.olderUnrecorded || (st.version && st.installed && PV.compare(st.version, st.installed) === -1);
+    const what = older || !st.forced ? `${i.instance} runs ${st.olderUnrecorded ? 'an older version of the delivery plugin (not recorded)' : `the delivery plugin ${st.version}`} and ${st.installed} is installed` : `${i.instance}, restart asked by the owner, runs the delivery plugin ${st.version || '(not recorded)'} and ${st.installed || '(not known)'} is installed`;
     const tag = older || !st.forced ? 'Stale' : 'Restart';
     if (st.skip) { out.push(`${tag}: ${what}; not restarted: ${st.skip}.`); continue; }
     if (st.held) { out.push(`${tag}: ${what}; held: ${st.held}.`); continue; }

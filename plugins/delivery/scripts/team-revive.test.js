@@ -1361,3 +1361,55 @@ test('team-revive.js check on a paused product with an old folder prints the pau
   const clean = run(project(), ['check'], { pause: () => ({ paused: true }) });
   assert.doesNotMatch(clean.out, /Version:/);
 });
+
+// 0.65.22 (N1): a session the plugin's own user unit serves was never restarted by the automatic upgrade or the
+// watchdog's pass ("the owner's restart restarts it"), so the host stayed on two versions until a person acted.
+// An idle one is now restarted through its unit by any pass but one run inside that very session, within the caps.
+const OWN_UNIT = 'delivery-role-chief-of-staff-abc12345.service';
+const ownUnit = () => ({ unit: OWN_UNIT, written: true, hand: [], own: [OWN_UNIT] });
+function unitRun(p, live, { env = { DELIVERY_HOST: 'pc' }, restartOnly, now = T0, calls = [] } = {}) {
+  const r = TR.revive(p.root, p.team, { start: true, env, now, bd: store(BUSY), live, prs: [], alive: () => false, configDir: p.config, installed: '0.43.74', unitOf: () => ownUnit(), restartUnit: (u) => calls.push(u), relist: () => live, ...(restartOnly ? { restartOnly } : {}) });
+  return { ...r, calls };
+}
+
+test('N1: an idle session on an older version, served by the plugin\'s own unit, is restarted through that unit by the watchdog\'s pass and by the upgrade\'s restartOnly pass', () => {
+  const { p, live } = staleTeam();
+  const r = unitRun(p, live);
+  assert.deepEqual(r.calls, [OWN_UNIT]);
+  assert.match(r.lines.join('\n'), /^Restarted: chief-of-staff on 0\.43\.74: systemctl --user restart delivery-role-chief-of-staff-abc12345\.service/m);
+  const row = R.ledger(p.root).find((x) => x.type === 'restart');
+  assert.equal(row.via, 'unit');
+  assert.equal(row.unit, OWN_UNIT);
+  assert.equal(row.from_session, 'sess-chief-of-staff');
+  assert.doesNotMatch(r.lines.join('\n'), /owner's restart/);
+  const q = staleTeam();
+  const up = unitRun(q.p, q.live, { restartOnly: ['chief-of-staff'] });
+  assert.deepEqual(up.calls, [OWN_UNIT], 'the upgrade restarts it the same way');
+});
+
+test('N1: the session that runs the pass is never restarted from inside, a busy one waits, and a second pass inside the hour restarts nothing again', () => {
+  const { p, live } = staleTeam();
+  const self = unitRun(p, live, { env: { DELIVERY_HOST: 'pc', DELIVERY_ROLE: 'chief-of-staff' } });
+  assert.deepEqual(self.calls, []);
+  assert.match(self.lines.join('\n'), /^Stale: chief-of-staff .*not restarted: this pass runs inside it/m);
+  const b = staleTeam({ status: 'busy' });
+  const busy = unitRun(b.p, b.live);
+  assert.deepEqual(busy.calls, []);
+  assert.match(busy.lines.join('\n'), /it is busy; it is restarted only when idle/);
+  const c = staleTeam();
+  assert.deepEqual(unitRun(c.p, c.live).calls, [OWN_UNIT]);
+  const again = unitRun(c.p, c.live);
+  assert.deepEqual(again.calls, [], 'a session that comes back still old is not restarted in a loop');
+  assert.match(again.lines.join('\n'), /one start an hour|not tried again/);
+});
+
+test('N2: a stale session is named by the version the folder\'s history says it loaded, or "an older version (not recorded)", never the roster\'s number', () => {
+  const { p, live } = staleTeam({ version: '0.62.0' });
+  const known = TR.revive(p.root, p.team, { start: false, env: { DELIVERY_HOST: 'pc' }, now: T0, bd: store(BUSY), live, prs: [], alive: () => false, configDir: p.config, installed: '0.43.74', loadedVersion: () => '0.43.73' });
+  assert.match(known.lines.join('\n'), /Stale: chief-of-staff runs the delivery plugin 0\.43\.73 and 0\.43\.74 is installed/);
+  const unknown = TR.revive(p.root, p.team, { start: false, env: { DELIVERY_HOST: 'pc' }, now: T0, bd: store(BUSY), live, prs: [], alive: () => false, configDir: p.config, installed: '0.43.74', loadedVersion: () => require('./lib/plugin-version.js').OLDER_UNRECORDED });
+  assert.match(unknown.lines.join('\n'), /Stale: chief-of-staff runs an older version of the delivery plugin \(not recorded\) and 0\.43\.74 is installed/);
+  assert.doesNotMatch(unknown.lines.join('\n'), /0\.62\.0/);
+  const none = TR.revive(p.root, p.team, { start: false, env: { DELIVERY_HOST: 'pc' }, now: T0, bd: store(BUSY), live, prs: [], alive: () => false, configDir: p.config, installed: '0.43.74', loadedVersion: () => null });
+  assert.doesNotMatch(none.lines.join('\n'), /0\.62\.0/, 'the roster number is not shown when the history knows nothing');
+});

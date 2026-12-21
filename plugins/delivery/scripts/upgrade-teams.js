@@ -199,7 +199,7 @@ function upgrade(o, { clock = Date.now, env = process.env, cwd = process.cwd(), 
       else {
         const why = r ? r.why : 'not restarted';
         const unit = x.session && x.session.unit;
-        const how = unit ? `; the host manager restarts it when idle with: systemctl --user restart ${unit}` : '';
+        const how = unit ? `; the watchdog's next pass restarts it through ${unit} when it is idle (by hand: systemctl --user restart ${unit})` : '';
         waiting.push(`${p.name}/${x.instance}: restarts when idle (${why})${how}`);
         say(`${p.name}/${x.instance}: restarts when idle: ${why}${how}`);
       }
