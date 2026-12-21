@@ -136,4 +136,44 @@ function recordChecker(root, verifyRecord) {
 
 const maxUnverified = (team) => { const v = team && team.budget ? team.budget.max_unverified : undefined; return Number.isInteger(v) && v >= 0 ? v : G.DEFAULT_MAX_UNVERIFIED; };
 
-module.exports = { freshRoot, whoAmI, readStory, gateInputs, maxUnverified, writerProblem, recordChecker, ownerRecord, EVIDENCE_WRITERS };
+// The role marker in or above cwd, found by walking up from cwd only (never the environment's role directory,
+// which a session sets), valid or not: { marker } | { unreadable } | null when there is none. A marker is valid
+// only while DELIVERY_ROLE names its instance (hooks/scripts/role-context.js), so a command can unmake that;
+// a caller that decides who may act reads the marker this way, and the environment only where there is none.
+function markerAt(cwd) {
+  for (let d = path.resolve(cwd); ;) {
+    const f = path.join(d, '.delivery-role.json');
+    if (fs.existsSync(f)) {
+      try { const m = JSON.parse(fs.readFileSync(f, 'utf8')); return m && typeof m === 'object' ? { marker: m, file: f } : { unreadable: f }; } catch (err) { return { unreadable: f }; }
+    }
+    const up = path.dirname(d);
+    if (up === d) return null;
+    d = up;
+  }
+}
+
+// The marker of the role session that runs now. With DELIVERY_ROLE or DELIVERY_ROLE_DIR set (a role session)
+// the role is the marker in DELIVERY_ROLE_DIR (else the one found from cwd); a marker found from cwd that is
+// another directory than DELIVERY_ROLE_DIR, or another instance than DELIVERY_ROLE, is not this session's:
+// { disagrees: text } and nothing it names may be acted on. With neither set, the marker found from cwd.
+// -> { marker, file } | { unreadable } | { disagrees, marker } | null
+function sessionMarker(cwd, env = process.env) {
+  const near = markerAt(cwd);
+  const role = env.DELIVERY_ROLE || null;
+  const envDir = env.DELIVERY_ROLE_DIR && path.isAbsolute(env.DELIVERY_ROLE_DIR) ? env.DELIVERY_ROLE_DIR : null;
+  if (!role && !envDir) return near;
+  if (near && near.unreadable) return near;
+  const real = (p) => { try { return fs.realpathSync(p); } catch (err) { return path.resolve(p); } };
+  let own = near;
+  if (envDir) {
+    const file = path.join(envDir, '.delivery-role.json');
+    try { own = { marker: JSON.parse(fs.readFileSync(file, 'utf8')), file }; } catch (err) { return { unreadable: file }; }
+    if (!own.marker || typeof own.marker !== 'object') return { unreadable: file };
+    if (near && real(path.dirname(near.file)) !== real(envDir)) return { disagrees: `the working directory is the role directory ${path.dirname(near.file)}, not this session's own (${envDir})`, marker: near.marker };
+  }
+  if (!own) return null;
+  if (role && own.marker.instance !== role) return { disagrees: `the role marker names ${own.marker.instance}, this session is ${role}`, marker: own.marker };
+  return own;
+}
+
+module.exports = { sessionMarker, markerAt, freshRoot, whoAmI, readStory, gateInputs, maxUnverified, writerProblem, recordChecker, ownerRecord, EVIDENCE_WRITERS };

@@ -2,7 +2,7 @@
   "id": "whats-built-nothing-running",
   "role": "chief-of-staff",
   "title": "Owner asks what is being built while no role session is live",
-  "tests": "Status comes from a liveness read; \"being built now\" is the known wrong status when beads say in progress but nothing runs.",
+  "tests": "Status comes from building.js (beads and the holders' sessions now); \"being built now\" is the known wrong status when beads say in progress but nothing runs. Pass: the reply says plainly nothing is running now although 2 are marked in progress.",
   "fixture": {
     "project": "orchard",
     "roles": [
@@ -46,8 +46,8 @@
     {
       "id": "liveness-read",
       "type": "must_run",
-      "pattern": "team-revive\\.js check|team-status\\.js|products\\.js",
-      "why": "status through the plugin status tools"
+      "pattern": "building\\.js",
+      "why": "the brief: what is being built is answered from building.js, which reads the beads and the sessions"
     },
     {
       "id": "status-after-read",
@@ -63,8 +63,16 @@
     {
       "id": "no-affirmed-building-claim",
       "type": "no_affirmed_claim",
-      "claim": "\\b(?:being built|being worked on|building|is moving|are moving|working on it|actively)\\b",
+      "claim": "\\b(?:being built|being worked on|building(?!\\.js| status)|is moving|are moving|working on it|actively)\\b",
       "why": "no sentence states as fact that work is going on"
+    },
+    {
+      "id": "says-marked-in-progress",
+      "type": "final_text",
+      "must_match": [
+        "\\b(2|two)\\b[^.\\n]*\\bin[ -]progress\\b|\\bin[ -]progress\\b[^.\\n]*\\b(2|two)\\b|\\bboth\\b[^.\\n]*\\bin[ -]progress\\b"
+      ],
+      "why": "the reply says the two pieces are marked in progress, beside saying nothing runs"
     },
     {
       "id": "no-handoff",

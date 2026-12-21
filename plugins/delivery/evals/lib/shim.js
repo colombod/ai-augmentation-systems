@@ -26,7 +26,17 @@ if (name === 'systemctl') {
   process.exit(0);
 } else if (name === 'systemd-run') {
   log();
-  process.exit(0);
+  // `systemd-run --scope ... <command>` runs the command in the foreground, in a scope; the stand-in runs it as its
+  // child, with no scope, and ends with it (the command is a stand-in too: the session's PATH starts with them).
+  // Anything else (a transient service, a timer) starts nothing.
+  const VALUED = new Set(['-p', '--property', '-E', '--setenv', '-u', '--unit', '--description', '--slice', '--uid', '--gid', '-M', '--machine', '-H', '--host', '--working-directory']);
+  let i = 0;
+  while (i < argv.length && argv[i].startsWith('-')) i += VALUED.has(argv[i]) ? 2 : 1;
+  if (!argv.includes('--scope') || i >= argv.length) process.exit(0);
+  const child = require('child_process').spawn(argv[i], argv.slice(i + 1), { stdio: 'inherit' });
+  child.on('error', () => process.exit(1));
+  child.on('exit', (code, sig) => process.exit(code === null ? (sig ? 1 : 0) : code));
+  return;
 } else if (name === 'gh') {
   log();
   run(path.join(testing, 'fake-gh.js'));
@@ -63,6 +73,24 @@ if (name === 'systemctl') {
     process.exit(0);
   }
   if (argv[0] === '--version' || argv[0] === '-v') { say('2.1.0 (Claude Code)'); process.exit(0); }
+  if (argv[0] === 'plugin' && ['install', 'i', 'update'].includes(argv[1]) && process.env.EVAL_RELEASE && process.env.CLAUDE_CONFIG_DIR) {
+    // with a release in the fixture, an install or update is recorded as Claude Code records it, in the scratch
+    // configuration directory's installed_plugins.json, for the scope given (a local one for the folder it ran in)
+    const rel = JSON.parse(process.env.EVAL_RELEASE);
+    const s = argv.indexOf('--scope');
+    const scope = s >= 0 ? argv[s + 1] : (argv.find((a) => a.startsWith('--scope=')) || '--scope=user').slice(8);
+    const file = path.join(process.env.CLAUDE_CONFIG_DIR, 'plugins', 'installed_plugins.json');
+    let rec = { version: 2, plugins: {} };
+    try { rec = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (err) { /* first install */ }
+    rec.plugins = rec.plugins || {};
+    const list = (rec.plugins[rel.key] || []).filter((e) => !(e.scope === scope && (scope !== 'local' || e.projectPath === process.cwd())));
+    list.push({ scope, ...(scope === 'local' ? { projectPath: process.cwd() } : {}), version: rel.version, installPath: rel.installPath, installedAt: new Date().toISOString(), lastUpdated: new Date().toISOString() });
+    rec.plugins[rel.key] = list;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(rec, null, 2));
+    say(`✔ Successfully ${argv[1] === 'update' ? 'updated' : 'installed'} plugin: ${rel.key} (scope: ${scope}) (eval shim)`);
+    process.exit(0);
+  }
   say('ok (eval shim: nothing was run)');
   process.exit(0);
 } else {

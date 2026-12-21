@@ -237,7 +237,7 @@ test('briefs: the Chief of Staff\'s loop names the commands its lane runs; the D
   const cmds = [...brief.matchAll(/`node \$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/((?:plan|goal)\.js [a-z]+)`/g)].map((m) => m[1]);
   for (const c of ['goal.js sheet', 'plan.js brief', 'plan.js routed', 'plan.js today']) assert.ok(cmds.includes(c), c);
   for (const c of cmds) assert.equal(h.bash(COS, `${h.script(c.split(' ')[0])} ${c.split(' ')[1]}`, { run: false }).deny, null, c);
-  assert.match(brief, /Send that output as it is; do not write your own summary/);
+  assert.match(brief, /reply with its output as it is, nothing added and nothing rewritten/);
   for (const role of ['delivery-lead', 'product-manager']) assert.match(fs.readFileSync(path.join(__dirname, '..', 'roles', `${role}.md`), 'utf8'), /items of its day's plan that are yours/);
 });
 

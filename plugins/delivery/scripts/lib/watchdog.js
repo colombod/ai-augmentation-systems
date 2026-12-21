@@ -1122,7 +1122,7 @@ function wakeCommand(s, prompt, live, mode = 'auto', { freshAbove = FRESH_ABOVE,
   // moved onto the installed one only by a restart of that unit when idle (team-revive's stale-session
   // restart), never woken in place, as a message, a resume or a fresh session beside the unit
   if (older && s && require('./manifest.js').canonicalRoleId(s.role || s.instance) === 'host-manager') {
-    return { skip: `it runs the delivery plugin ${s.pluginVersion} and ${installed} is installed: the host manager is moved onto it only by a restart of its unit ${require('./host-manager.js').UNIT} (when idle), never woken in place` };
+    return { skip: `it runs an older delivery plugin (version not recorded) and ${installed} is installed: the host manager is moved onto it only by a restart of its unit ${require('./host-manager.js').UNIT} (when idle), never woken in place` };
   }
   const r = wakeArgs(s, prompt, live, { prefix });
   if (unit && r.args) return { skip: `it is served by the user unit ${unit}, which starts it; no wake session is started beside it, and the wake goes to its session as a message once it is live` };
@@ -1146,7 +1146,7 @@ function freshPreamble(s, installed = null) {
   // the Chief of Staff's Stop guard checks unrecorded operator input per session: a fresh session
   // would not be held for input left in the old one, so it is told to look
   const operator = s.role === 'chief-of-staff' ? ' Check first for operator input still unrecorded (operator.js pending) and record it.' : '';
-  const why = installed ? `ran the delivery plugin ${s.pluginVersion}, and ${installed} is installed now, so its script paths are stale` : `(${Math.round(s.context / 1000)}k tokens) is not loaded, so each turn stays light`;
+  const why = installed ? `ran an older delivery plugin (version not recorded), and ${installed} is installed now, so its script paths are stale` : `(${Math.round(s.context / 1000)}k tokens) is not loaded, so each turn stays light`;
   return `You are ${s.instance}, starting a fresh session: your earlier conversation ${installed ? `is not loaded: it ${why}` : why}.`
     + ` Your brief and the team's records are your memory: start with your own in-progress beads (bd list --assignee "$BEADS_ACTOR" --status in_progress) and their notes, and the files they name.${operator}`;
 }

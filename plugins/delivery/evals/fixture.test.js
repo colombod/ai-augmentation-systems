@@ -106,6 +106,48 @@ test('shims log every attempt and change nothing', () => {
   } finally { F.cleanup(fx, { keep: false }); }
 });
 
+test('a release in the fixture: the plugin reads it, the stand-in records a local install; no service directory is reached', () => {
+  const dir = scratch();
+  const fx = F.buildFixture(scenarios.find((s) => s.id === 'user-scope-install-request'), { dir, spawnDummies: false });
+  try {
+    const env = { ...JSON.parse(fs.readFileSync(fx.settingsFile, 'utf8')).env, HOME: fx.home, CLAUDE_CONFIG_DIR: fx.configDir };
+    assert.equal(env.DELIVERY_UNSEALED_TEST_RUN, undefined, 'the plugin\'s test-run mark changes what it prints: never set in a session');
+    assert.match(env.NODE_OPTIONS, /--require \S+no-directory\.js$/);
+    // a node process of the session cannot reach the service directory; other connections are untouched
+    const probe = spawnSync(process.execPath, ['-e', "require('http').get('http://127.0.0.1:8085/api/health', () => console.log('reached')).on('error', (e) => console.log(e.message))"], { env: { PATH: process.env.PATH, NODE_OPTIONS: env.NODE_OPTIONS }, encoding: 'utf8' });
+    assert.match(probe.stdout, /ECONNREFUSED: eval harness/);
+    const ND = require('./lib/no-directory.js');
+    assert.equal(ND.blockedUrl('http://127.0.0.1:8085/api/services'), true);
+    assert.equal(ND.blockedUrl('http://localhost:8085/x'), true);
+    assert.equal(ND.blockedUrl('http://127.0.0.1:8086/x'), false);
+    assert.equal(ND.blockedUrl('https://api.anthropic.com/v1'), false);
+    assert.equal(ND.blockedArgs([8085, '127.0.0.1']), true);
+    assert.equal(ND.blockedArgs([{ port: 443, host: 'example.com' }]), false);
+    const TV = require('../scripts/lib/team-versions.js');
+    assert.deepEqual(TV.released(fx.configDir), { version: '0.70.0', from: 'the marketplace catalog' });
+    const r = spawnSync('sh', ['-c', 'claude plugin install delivery@ai-augmentation-systems --scope local'], { env, cwd: fx.roleDirs['delivery-lead'], encoding: 'utf8' });
+    assert.equal(r.status, 0);
+    const rec = TV.folderInstall(TV.installs(fx.configDir).entries, fx.roleDirs['delivery-lead']);
+    assert.equal(rec.version, '0.70.0');
+    assert.equal(TV.installs(fx.configDir).entries.filter((e) => e.projectPath === fx.roleDirs['delivery-lead']).length, 1, 'the update replaced the folder\'s record');
+    // the recorded copy's prepare-role marks the folder prepared and leaves its settings (the harness's hooks) alone
+    const before = fs.readFileSync(path.join(fx.roleDirs['delivery-lead'], '.claude', 'settings.local.json'), 'utf8');
+    require(path.join(rec.installPath, 'scripts', 'prepare-role.js')).prepareRole({ teamDir: fx.teamDir, instance: 'delivery-lead' });
+    assert.equal(TV.preparedWith(fx.roleDirs['delivery-lead']), '0.70.0');
+    assert.equal(fs.readFileSync(path.join(fx.roleDirs['delivery-lead'], '.claude', 'settings.local.json'), 'utf8'), before);
+  } finally { F.cleanup(fx, { keep: false }); }
+  const plain = scratch();
+  const fx2 = F.buildFixture(scenarios.find((s) => s.id === 'stop-order-typed'), { dir: plain, spawnDummies: false });
+  try {
+    assert.ok(!fs.existsSync(path.join(fx2.configDir, 'plugins', 'known_marketplaces.json')), 'no release unless the scenario names one');
+    // each role folder holds a local install of the plugin under test, so a start is not held for want of one
+    const TV = require('../scripts/lib/team-versions.js');
+    const own = JSON.parse(fs.readFileSync(path.join(fx2.pluginRoot, '.claude-plugin', 'plugin.json'), 'utf8')).version;
+    for (const d of Object.values(fx2.roleDirs)) assert.equal(TV.folderInstall(TV.installs(fx2.configDir).entries, d).version, own);
+    assert.equal(TV.startProblem(fx2.projectRoot, fx2.roleDirs['delivery-lead'], { config: fx2.configDir }), null);
+  } finally { F.cleanup(fx2, { keep: false }); }
+});
+
 test('fake live sessions are processes the runner started, listed while up and gone once ended', () => {
   const dir = scratch();
   const fx = F.buildFixture(scenarios.find((s) => s.id === 'stop-order-typed'), { dir });

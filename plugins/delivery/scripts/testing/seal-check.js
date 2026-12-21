@@ -255,7 +255,7 @@ function unsealedMarkCheck() {
   try {
     const scripts = path.join(dir, 'scripts');
     fs.mkdirSync(path.join(scripts, 'testing'), { recursive: true });
-    for (const f of ['run-tests.js', 'sweep.js', 'role-env.js']) fs.copyFileSync(path.join(__dirname, f), path.join(scripts, 'testing', f));
+    for (const f of ['run-tests.js', 'sweep.js', 'role-env.js', 'fake-procs.js']) fs.copyFileSync(path.join(__dirname, f), path.join(scripts, 'testing', f));
     // the opt-out reads the verified chain through the gates' owner check, so the copy carries lib/ and
     // the stand-in answers as verify does for a decision resting on the owner's own input
     fs.cpSync(path.join(__dirname, '..', 'lib'), path.join(scripts, 'lib'), { recursive: true });

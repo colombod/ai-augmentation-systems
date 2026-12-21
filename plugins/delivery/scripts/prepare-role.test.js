@@ -269,7 +269,7 @@ test('hardening a/b: native deny rules per role, idempotent, keeping the user\'s
   // no role here has a reach lane: browser, desktop and computer-use servers are denied to all (R-05)
   const R = require('./prepare-role.js').REACH_DENY;
   assert.deepEqual(R, ['mcp__Claude_Browser', 'mcp__claude-in-chrome', 'mcp__computer-use', 'mcp__Claude_Code_iOS_Simulator', 'mcp__playwright', 'mcp__chrome-devtools', 'mcp__puppeteer']);
-  const PD = require('./prepare-role.js').PLUGIN_SCOPE_DENY;
+  const PD = [...require('./prepare-role.js').PLUGIN_SCOPE_DENY, ...require('./prepare-role.js').DETACH_DENY, ...require('./prepare-role.js').MARKER_DENY];
   const deny = (instance) => denyAll(instance).filter((r) => !R.includes(r) && !PD.includes(r));
   for (const i of ['chief-of-staff', 'product-manager', 'delivery-lead', 'builder-1']) assert.deepEqual(denyAll(i).filter((r) => R.includes(r)), R.slice().sort(), i);
   assert.deepEqual(deny('chief-of-staff'), ['Bash(curl:*)', M, 'Bash(git push:*)', 'Bash(rm:*)', 'Bash(sudo:*)', 'Bash(wget:*)'].sort());
@@ -846,4 +846,23 @@ test('callerProblem: the Chief of Staff and the host manager may prepare a folde
     assert.match(callerProblem(team, target, env, null, false), /may not prepare/, `${id} without refresh`);
   }
   assert.match(callerProblem(team, target, { DELIVERY_ROLE: 'builder', DELIVERY_ROLE_ID: 'builder' }, null, true), /may not prepare/);
+});
+
+// Fourth review: a command handed to the service manager, cron or at, or wrapped in a namespace, has no role
+// session above it, so the scripts that judge the session would read it as run from outside. Every role, the
+// `any` lane included, is denied the one-line forms, and no role writes a role marker with a file tool.
+test('every role is denied the commands that start a process outside its session, and writing a role marker', () => {
+  const PR = require('./prepare-role.js');
+  assert.deepEqual(PR.DETACH_DENY, ['systemd-run', 'at', 'batch', 'crontab', 'bwrap', 'unshare', 'nsenter', 'firejail', 'setsid'].map((c) => `Bash(${c}:*)`));
+  assert.deepEqual(PR.MARKER_DENY, ['Edit(//**/.delivery-role.json)', 'Write(//**/.delivery-role.json)']);
+  const projectRoot = scratchProjectRepo();
+  const teamDir = fs.mkdtempSync(path.join(os.tmpdir(), 'team-'));
+  for (const instance of ['chief-of-staff', 'product-manager', 'delivery-lead', 'builder-1', 'staffing', 'spike-researcher']) {
+    const { roleDir } = prepareRole({ projectRoot, instance, teamDir, pluginRoot: PLUGIN_ROOT, user: 'tester' });
+    const s = JSON.parse(fs.readFileSync(path.join(roleDir, '.claude', 'settings.local.json'), 'utf8'));
+    for (const r of [...PR.DETACH_DENY, ...PR.MARKER_DENY]) {
+      assert.ok(s.permissions.deny.includes(r), `${instance}: ${r}`);
+      assert.ok(!(s.permissions.allow || []).includes(r), `${instance}: ${r} is not also allowed`);
+    }
+  }
 });

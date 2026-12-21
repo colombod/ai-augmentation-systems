@@ -50,4 +50,8 @@ function otherVersionPath(p, pluginRoot) {
   return { version, rest: rest.join('/'), current: path.join(pluginRoot, ...rest) };
 }
 
-module.exports = { PLUGIN_ROOT, runningVersion, compare, versionInText, otherVersionPath };
+// What a running session's loaded version reads as when it is known to predate the folder's current install
+// but which version it loaded was never recorded (lib/team-versions.js loadedVersion)
+const OLDER_UNRECORDED = 'older-unrecorded';
+
+module.exports = { OLDER_UNRECORDED, PLUGIN_ROOT, runningVersion, compare, versionInText, otherVersionPath };

@@ -242,7 +242,7 @@ test('migrate: a session on an older plugin, and one never registered, are liste
   // the unregistered one busy: idle, with no roster entry, it would be a stale holder (team-runtime-25)
   const live = [{ sessionId: 's1', cwd: m.dir('builder'), status: 'idle' }, { sessionId: 's2', cwd: m.dir('chief-of-staff'), status: 'busy' }];
   const text = readOnly(m, { live });
-  assert.match(line(text, 'role session builder'), /older session.*0\.1\.0/);
+  assert.match(line(text, 'role session builder'), /older session.*version not recorded.*installed is/);
   assert.match(line(text, 'role session chief-of-staff'), /not registered/);
   assert.match(text, /systemctl --user restart delivery-role-chief-of-staff-/);
 });

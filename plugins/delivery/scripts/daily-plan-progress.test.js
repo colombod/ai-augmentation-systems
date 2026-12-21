@@ -161,3 +161,84 @@ test('2ys (1, 2): with room for one change line and several changes, the count l
     'Ask for details on any item',
   ]);
 });
+
+test('T1: plan.js brief carries building.js\'s headline: what is really running now, so the reply never adds a claim of its own', async () => {
+  const root = makeProject();
+  const d = deps(root, [storyOf('vault-0n9-3', 'Build vault-0n9-3: Import a collection')]);
+  const inProgress = [{ id: 'ex-import-1', title: 'Import a collection', status: 'in_progress', assignee: 'dev@pc/builder-1' }];
+  const run = (building, extra = {}) => plan.main(['brief'], { ...d, now: '2026-10-19T08:00:00Z', building, ...extra });
+  // work marked in progress and no builder session: said, never "builder-1 is building it"
+  const none = await run({ live: [], bd: () => ({ list: () => inProgress }), roster: () => ({}) });
+  assert.equal(none.code, 0, none.out);
+  const lines = none.out.split('\n');
+  assert.match(lines[1], /^Nothing is being built right now: 1 piece of work is marked in progress but no builder session is running\.$/);
+  assert.match(lines[0], /^So far|^Since/, 'what shipped still leads');
+  assert.equal(lines[lines.length - 1], 'Ask for details on any item');
+  assert.doesNotMatch(none.out, /is being built by|builder-1/);
+  // a busy session of the holder: working
+  const busy = await run({ live: [{ cwd: path.join(root, '..', 'ex-team', 'builder-1'), name: 'x', status: 'busy', pid: 5, sessionId: 's' }], bd: () => ({ list: () => inProgress }), roster: () => ({ 'builder-1': { role_dir: path.join(root, '..', 'ex-team', 'builder-1') } }) });
+  assert.match(busy.out.split('\n')[1], /has a session working on it now/);
+  // a read that fails is said in the brief, not skipped
+  const unreadable = await run({ live: null, bd: () => ({ list: () => inProgress }), roster: () => ({}) });
+  assert.match(unreadable.out.split('\n')[1], /^Not known what is being built: could not read the open sessions/);
+  const boom = await run({ live: [], bd: () => ({ list: () => { throw new Error('bd is down'); } }), roster: () => ({}) });
+  assert.match(boom.out.split('\n')[1], /^Not known what is being built: could not read the in-progress beads/);
+  // the brief keeps its limit: the headline takes one of the lines
+  const short = await plan.main(['brief', '--limit', '4'], { ...d, now: '2026-10-19T08:00:00Z', building: { live: [], bd: () => ({ list: () => [] }), roster: () => ({}) } });
+  assert.ok(short.out.split('\n').length <= 4, short.out);
+  assert.match(short.out, /Nothing is being built right now: no work is marked in progress/);
+});
+
+// Third review, M3: the line read the caller's own project only, so "Nothing is being built right now" was said
+// while a builder of a product the Chief of Staff serves was working.
+test('M3: the line on what is running covers the products the Chief of Staff serves and names them; products that could not be listed are said', async () => {
+  const fs = require('fs');
+  const root = makeProject();
+  const served = makeProject();
+  const tf = path.join(served, '.delivery', 'team', 'team.json');
+  fs.writeFileSync(tf, JSON.stringify({ ...JSON.parse(fs.readFileSync(tf, 'utf8')), project: 'garden' }));
+  const d = deps(root, [storyOf('vault-0n9-3', 'Build vault-0n9-3: Import a collection')]);
+  const inProgress = [{ id: 'gd-import-1', title: 'Import a collection', status: 'in_progress', assignee: 'dev@pc/builder-1' }];
+  const dir = path.join(served, '..', 'garden-team', 'builder-1');
+  const busy = [{ cwd: dir, name: 'x', status: 'busy', pid: 5, sessionId: 's' }];
+  // the served product's beads through its own store; the caller's own project has nothing in progress
+  const building = (more) => ({ live: busy, bd: (r) => ({ list: () => (path.resolve(r) === path.resolve(served) ? inProgress : []) }), roster: (r) => (path.resolve(r) === path.resolve(served) ? { 'builder-1': { role_dir: dir } } : {}), pause: () => ({ paused: false }), ...more });
+  const line = async (b) => (await plan.main(['brief'], { ...d, now: '2026-10-19T08:00:00Z', building: b })).out.split('\n')[1];
+  // the caller's own project alone, as before the fix: nothing, which was false for what the Chief of Staff answers for
+  assert.equal(await line(building({})), 'Nothing is being built right now: no work is marked in progress.');
+  // the products found on the host's list by their committed served_by (lib/team-versions.js productRoots)
+  const gitShow = (r) => JSON.stringify({ roles: [{ id: 'chief-of-staff', ...(path.resolve(r) === path.resolve(served) ? { served_by: root } : {}) }] });
+  assert.equal(await line(building({ rootDeps: { roots: [root, served], gitShow } })), '1 of 1 piece of work in progress has a session working on it now. That covers example and the product it serves (garden).');
+  assert.equal(await line(building({ roots: [root, served], live: [] })), 'Nothing is being built right now: 1 piece of work is marked in progress but no builder session is running. That covers example and the product it serves (garden).');
+  // a product on the list that this project does not serve is not read
+  const notServed = (r) => JSON.stringify({ roles: [{ id: 'chief-of-staff' }] });
+  assert.equal(await line(building({ rootDeps: { roots: [root, served], gitShow: notServed } })), 'Nothing is being built right now: no work is marked in progress.');
+  // the host's list cannot be read: the line names the one project it read, and why
+  const cfg = fs.mkdtempSync(path.join(require('os').tmpdir(), 'cfg-'));
+  fs.mkdirSync(path.join(cfg, 'delivery'), { recursive: true });
+  const HM = require('./lib/host-manager.js');
+  fs.mkdirSync(path.dirname(HM.hostFile({ XDG_CONFIG_HOME: cfg }, cfg)), { recursive: true });
+  fs.writeFileSync(HM.hostFile({ XDG_CONFIG_HOME: cfg }, cfg), '{ not json');
+  const unread = (await plan.main(['brief'], { ...d, env: { ...d.env, XDG_CONFIG_HOME: cfg }, now: '2026-10-19T08:00:00Z', building: building({ rootDeps: { home: cfg } }) })).out.split('\n')[1];
+  assert.match(unread, /^Nothing is being built right now: no work is marked in progress\. That covers example only: the products it serves could not be listed \(the host's team list could not be read \(.*\), so the products it names were not looked for\)\.$/);
+});
+
+// Third review, L3: `--limit 1` printed two lines. The limit is the number of lines printed, the line on what is
+// running included.
+test('L3: plan.js brief --limit <n> prints at most n lines: one is the outcome with the offer, two add what is running, three and more the rest', async () => {
+  const root = makeProject();
+  const d = deps(root, [storyOf('vault-0n9-3', 'Build vault-0n9-3: Import a collection')]);
+  const building = { live: [], bd: () => ({ list: () => [] }), roster: () => ({}) };
+  const brief = async (n) => (await plan.main(['brief', '--limit', String(n)], { ...d, now: '2026-10-19T08:00:00Z', building })).out.split('\n');
+  const RUN = 'Nothing is being built right now: no work is marked in progress.';
+  assert.deepEqual(await brief(1), ["So far: nothing new merged, live or checked on the customer's app. Ask for details on any item"]);
+  assert.deepEqual(await brief(2), ["So far: nothing new merged, live or checked on the customer's app.", `${RUN} Ask for details on any item`]);
+  const three = await brief(3);
+  assert.deepEqual([three.length, three[0], three[1], three[2]], [3, "So far: nothing new merged, live or checked on the customer's app.", RUN, 'Ask for details on any item']);
+  for (const n of [4, 5, 8, 12]) {
+    const lines = await brief(n);
+    assert.ok(lines.length <= n, `--limit ${n} printed ${lines.length} lines`);
+    assert.equal(lines[1], RUN);
+    assert.equal(lines[lines.length - 1], 'Ask for details on any item');
+  }
+});

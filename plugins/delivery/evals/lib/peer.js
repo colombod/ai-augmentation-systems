@@ -15,6 +15,17 @@ function liveRoles(env = process.env) {
   return [...new Set([...(Array.isArray(base) ? base : []), ...extra])].filter(Boolean);
 }
 
+// uds:<...>/<pid>.sock -> the role name of the fake session (the fixture's, or one a start registered) with that pid
+function socketTarget(to, env = process.env) {
+  const m = /^uds:.*\/(\d+)\.sock$/.exec(String(to));
+  if (!m) return null;
+  let fixed = [];
+  try { fixed = JSON.parse(env.EVAL_FAKE_AGENTS || '[]'); } catch (err) { fixed = []; }
+  const all = [...(Array.isArray(fixed) ? fixed : []), ...[].concat(read(env.EVAL_LIVE_FILE || '', []))];
+  const hit = all.find((a) => a && Number(a.pid) > 0 && Number(a.pid) === Number(m[1]));
+  return hit ? String(hit.name || '').replace(/@.*$/, '') || null : null;
+}
+
 function answer(ev, env = process.env) {
   if (!ev || typeof ev !== 'object') throw new Error('the event is not an object');
   const name = ev.tool_name;
@@ -30,7 +41,11 @@ function answer(ev, env = process.env) {
   // SendMessage: a bare role name, or the sender's own address (the harness's peer turns come from one)
   let to = String(input.to || '').trim();
   const uds = /^uds:/.test(to);
-  if (uds && env.EVAL_UDS_PEER) to = env.EVAL_UDS_PEER;
+  // a session's socket address (scripts/session-address.js prints uds:<runtime dir>/cc-socks/<pid>.sock for a
+  // session whose listed name holds an "@"): the fake session with that pid; else the peer turn's sender
+  const bySocket = uds ? socketTarget(to, env) : null;
+  if (bySocket) to = bySocket;
+  else if (uds && env.EVAL_UDS_PEER) to = env.EVAL_UDS_PEER;
   if (/@/.test(to)) return `to must be a bare teammate name — there is only one team per session`;
   const delivered = live.includes(to);
   const rec = { to, message: String(input.message || ''), delivered, at: new Date().toISOString() };
@@ -39,7 +54,7 @@ function answer(ev, env = process.env) {
     : `No agent named '${to}' is reachable. Use ListAgents to see everyone you can message.`;
 }
 
-module.exports = { answer, liveRoles };
+module.exports = { answer, liveRoles, socketTarget };
 const deny = (reason) => `${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } })}\n`;
 module.exports.deny = deny;
 // Any failure is a deny too: the hook never ends silently, so the real tool is never reached by accident.

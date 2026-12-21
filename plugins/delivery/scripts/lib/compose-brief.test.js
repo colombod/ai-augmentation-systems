@@ -49,7 +49,7 @@ test('composeBrief tells a role to message the listed name or the uds: address, 
   const brief = loadRoleBrief(PLUGIN_ROOT, '/nonexistent', inst.role.brief);
   const rules = fs.readFileSync(path.join(TEMPLATES, 'team-rules.md'), 'utf8');
   const out = composeBrief({ team, hosts, instance: inst.instance, role: inst.role, brief, rules });
-  assert.match(out, /Message another role by the name ListAgents shows for its session, or by the uds: address/);
+  assert.match(out, /Message another role by the name `node \$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/session-address\.js <role>` prints/);
   assert.match(out, /SendMessage refuses its instance@team form/);
   assert.doesNotMatch(out, /Message another role by its name in the Session column/);
 });

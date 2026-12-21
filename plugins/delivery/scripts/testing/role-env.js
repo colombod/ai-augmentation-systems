@@ -89,6 +89,11 @@ function clearRoleEnv(env = process.env, { outerSeal = env === process.env ? ado
       made.add(own);
     }
   }
+  // Nor is a test file's process a command of the session that started the run: which session runs a command is
+  // read from the processes above it (lib/session-identity.js), and a test file started from a role session would
+  // have that session above it. A test that means a session gives its own process tree (testing/fake-procs.js).
+  // Set in code, for this process only, and honoured only while node runs a test file.
+  if (env === process.env) require('../lib/session-identity.js').useProcsForTests(require('./fake-procs.js').noSession());
   env.CLAUDE_CONFIG_DIR = fs.mkdtempSync(require('path').join(require('os').tmpdir(), 'claude-config-'));
   made.add(env.CLAUDE_CONFIG_DIR);
   reapOnExit();

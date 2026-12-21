@@ -46,6 +46,16 @@ const REACH_TOOL_DENY = ['mcp__claude-in-chrome__request_credentials', 'mcp__com
 const PLUGIN_SCOPE_DENY = [];
 for (const v of ['install', 'i', 'update', 'enable']) PLUGIN_SCOPE_DENY.push(`Bash(claude plugin ${v}:*)`);
 PLUGIN_SCOPE_DENY.push('Bash(claude plugins:*)');
+// No role session starts a command outside its own process tree or inside a sandbox of its own making: the
+// scripts that change the host (watchdog.js install, upgrade-teams.js, ...) know who runs them from the session
+// process above the command (lib/session-identity.js), and a command handed to the user's service manager, to
+// cron or at, or wrapped in a namespace has no session above it. These are denied to every role, the `any`
+// lane included. Not blocked, as with the plugin rules above: a role that reaches one of them through another
+// program (a script, an interpreter, `env`, a shell it starts). It stops the one-line form, not the class.
+const DETACH_DENY = ['systemd-run', 'at', 'batch', 'crontab', 'bwrap', 'unshare', 'nsenter', 'firejail', 'setsid'].map((c) => `Bash(${c}:*)`);
+// A role folder's marker says which role its session is. No session writes one with a file tool, in any
+// folder; prepare-role.js writes it. (A marker written by a program the role runs is not blocked here.)
+const MARKER_DENY = ['Edit(//**/.delivery-role.json)', 'Write(//**/.delivery-role.json)'];
 // An allow rule that names this plugin's versioned cache directory (.../plugins/cache/<m>/delivery/<v>/)
 // goes stale at the next version. -> true when the rule names another version than `current`.
 const CACHE_VERSION = /plugins\/cache\/[^/\s)]+\/delivery\/([^/\s)]+)(?=\/|[\s)*:]|$)/g;
@@ -199,6 +209,25 @@ function prepareRole({ projectRoot, instance, teamDir, pluginRoot, productRepo, 
     // the plugin version this folder was prepared with: versions.js fails a folder installed on another one
     prepared_with: currentPluginVersion(pluginRoot),
   };
+  // the folder's install history: one entry per version it was prepared on, with the time that version was
+  // installed there (the install record's lastUpdated while it still names this version), else now. A session's
+  // loaded version is the entry in force when its process began (lib/team-versions.js loadedVersion).
+  try {
+    let prior = [];
+    try { const pm = JSON.parse(fs.readFileSync(markerFile, 'utf8')); prior = Array.isArray(pm.plugin_installs) ? pm.plugin_installs.filter((x) => x && typeof x.version === 'string' && Number.isFinite(Date.parse(x.at))) : []; } catch (err) { prior = []; }
+    const last = prior[prior.length - 1];
+    if (marker.prepared_with && (!last || last.version !== marker.prepared_with)) {
+      let at = marker.prepared_at;
+      try {
+        const TV = require('./lib/team-versions.js');
+        const conf = env.CLAUDE_CONFIG_DIR || path.join(env.HOME || require('os').homedir(), '.claude');
+        const own = TV.folderInstall(TV.installs(conf).entries || [], roleDir);
+        if (own && own.version === marker.prepared_with && Number.isFinite(own.updatedAt) && own.updatedAt <= Date.parse(marker.prepared_at)) at = new Date(own.updatedAt).toISOString();
+      } catch (err) { /* the preparation time stands */ }
+      prior.push({ version: marker.prepared_with, at });
+    }
+    marker.plugin_installs = prior.slice(-20);
+  } catch (err) { /* a folder without a history reads as one that has none */ }
   const badMarker = markerProblem(marker);
   if (badMarker) throw new Error(`${instance}: ${badMarker}`);
   fs.mkdirSync(roleDir, { recursive: true });
@@ -375,6 +404,8 @@ function prepareRole({ projectRoot, instance, teamDir, pluginRoot, productRepo, 
       ...(unrestricted ? [] : LANE_BACKSTOP_DENY.filter((r) => !laneRules.includes(r))),
       ...(role.id === 'delivery-lead' ? [] : MERGE_DENY),
       ...PLUGIN_SCOPE_DENY,
+      ...DETACH_DENY,
+      ...MARKER_DENY,
       ...reachDeny(policy.reach || reachOf(role)),
     ];
     // Only the rules this script added are its to take out again: they are listed in a sidecar next to
@@ -471,7 +502,7 @@ function parseArgs(argv) {
 }
 
 // exported before the CLI runs: prepareRole calls ownerApproved through module.exports (a test seam)
-module.exports = { wantedSettings, rolePath, reachDeny, REACH_DENY, OPERATOR_CHANNEL_TOOLS, LANE_BACKSTOP_DENY, MERGE_DENY, prepareRole, markerProblem, callerProblem, ownerApproved, permissionLabel, PLUGIN_SCOPE_DENY, staleVersionRule, currentPluginVersion };
+module.exports = { wantedSettings, rolePath, reachDeny, REACH_DENY, OPERATOR_CHANNEL_TOOLS, LANE_BACKSTOP_DENY, MERGE_DENY, prepareRole, markerProblem, callerProblem, ownerApproved, permissionLabel, DETACH_DENY, MARKER_DENY, PLUGIN_SCOPE_DENY, staleVersionRule, currentPluginVersion };
 
 if (require.main === module) {
   const args = parseArgs(process.argv.slice(2));

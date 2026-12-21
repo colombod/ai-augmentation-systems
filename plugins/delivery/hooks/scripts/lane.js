@@ -1022,11 +1022,12 @@ function registerHit({ projectRoot, roleDir }) {
   return (p) => { const r = realish(p); return bases.some((b) => REGISTER_REL.test(path.relative(b, r))); };
 }
 
-// The watchdog's wake, run, install and uninstall are the host job's, installed by the owner (R-04,
-// R-42): refused to every role, `any` included, in any form (a chain, a wrapper, `node -e`, its shim),
-// and so is resuming or continuing another Claude session by hand. Only `node .../watchdog.js check`
-// and `pass` run in a role session; the script refuses the rest inside a role directory as well.
-const WATCHDOG_REASON = 'the watchdog\'s wake, run, install and uninstall are the host job\'s, which the owner installs from a shell outside any role directory; read the stalls with `watchdog.js check`';
+// The watchdog's wake and run are the host job's (R-04, R-42): refused to every role, `any` included, in
+// any form (a chain, a wrapper, `node -e`, its shim), and so is resuming or continuing another Claude
+// session by hand. Install and uninstall are refused to every role but the Chief of Staff and the host
+// manager (checkOnly). Only `node .../watchdog.js check` and `pass` run in every role session; the script
+// refuses the rest inside a role directory as well.
+const WATCHDOG_REASON = 'the watchdog\'s wake and run are the host job\'s, and its install and uninstall are the Chief of Staff\'s and the host manager\'s; read the stalls with `watchdog.js check`; a role other than those two asks the Chief of Staff to install the job';
 // A suite run straight with `node --test` (or `node x.test.js`) writes its fixtures into the host's
 // shared /tmp and leaves them there: one such run left 6,156 fixture folders (456 MB, 192,000 inodes)
 // in a host's memory-backed /tmp, after the same pattern had once filled it. Every role, any-lane
@@ -1192,11 +1193,19 @@ function commandWords(t) {
 }
 // `check` reads the stalls; `pass` is the Delivery Manager's read of the team, whose --record writes
 // only bead notes and its own pass row: neither wakes, resumes or installs anything
-function checkOnly(args) {
-  if (!READ_VERBS[args[0]]) return false;
+//
+// `install` and `uninstall` (the host job, for the project the session serves) are the Chief of Staff's and the
+// host manager's own: an owner has no terminal, and a step an agent can run is never handed to him. The script
+// judges which project each may install for; here only the verb and its flags are read (`installer`).
+const INSTALLER_ROLES = new Set(['chief-of-staff', 'host-manager']);
+const INSTALL_VERBS = { install: new Set(['--apply']), uninstall: new Set() };
+function checkOnly(args, installer = false) {
+  const verbs = READ_VERBS[args[0]] || (installer ? INSTALL_VERBS[args[0]] : null);
+  if (!verbs) return false;
   for (let i = 1; i < args.length; i++) {
-    if (READ_VERBS[args[0]].has(args[i])) continue;
+    if (verbs.has(args[i])) continue;
     if (args[i] === '--project' && args[i + 1] && !args[i + 1].startsWith('-')) { i++; continue; }
+    if (installer && args[0] === 'install' && args[i] === '--every' && /^\d+[smh]?$/.test(args[i + 1] || '')) { i++; continue; }
     return false;
   }
   return true;
@@ -1238,9 +1247,9 @@ const firstOperand = (args) => args.find((a) => !a.startsWith('-'));
 
 // 'watchdog', 'resume' or null for one command line, depth-limited. Each segment is judged at its
 // command position (after shell grammar, assignments and wrappers); the words after it are arguments.
-function refusedRun(text, depth = 0) {
+function refusedRun(text, depth = 0, installer = false) {
   if (depth > 4) return null;
-  for (const sub of substitutions(text)) { const r = refusedRun(sub, depth + 1); if (r) return r; }
+  for (const sub of substitutions(text)) { const r = refusedRun(sub, depth + 1, installer); if (r) return r; }
   for (const seg of splitWithOps(text)) {
     const t = commandWords(stripGrammar(argWords(seg.text)));
     if (!t.length) continue;
@@ -1250,10 +1259,10 @@ function refusedRun(text, depth = 0) {
     if (SHELLS.has(name) || name === 'eval') {
       const k = args.findIndex((a) => /^-[a-z]*c[a-z]*$/.test(a));
       const inner = name === 'eval' ? args.join(' ') : k >= 0 ? args[k + 1] || '' : '';
-      const r = inner ? refusedRun(inner, depth + 1) : null;
+      const r = inner ? refusedRun(inner, depth + 1, installer) : null;
       if (r) return r;
       // `bash script.sh`: the script runs; its own arguments do not
-      if (name !== 'eval' && k < 0 && namesWatchdog(firstOperand(args)) && !(isCli(firstOperand(args)) && checkOnly(args.slice(args.indexOf(firstOperand(args)) + 1)))) return 'watchdog';
+      if (name !== 'eval' && k < 0 && namesWatchdog(firstOperand(args)) && !(isCli(firstOperand(args)) && checkOnly(args.slice(args.indexOf(firstOperand(args)) + 1), installer))) return 'watchdog';
       continue;
     }
     if ((name === 'source' || name === '.') && namesWatchdog(firstOperand(args))) return 'watchdog';
@@ -1275,15 +1284,15 @@ function refusedRun(text, depth = 0) {
         script = i;
         break;
       }
-      if (script !== null && namesWatchdog(args[script]) && !(isCli(args[script]) && checkOnly(args.slice(script + 1)))) return 'watchdog';
+      if (script !== null && namesWatchdog(args[script]) && !(isCli(args[script]) && checkOnly(args.slice(script + 1), installer))) return 'watchdog';
       // the project's script launcher runs its first argument as the plugin script (lib/launcher.js)
-      if (script !== null && isLauncher(args[script]) && namesWatchdog(args[script + 1]) && !checkOnly(args.slice(script + 2))) return 'watchdog';
+      if (script !== null && isLauncher(args[script]) && namesWatchdog(args[script + 1]) && !checkOnly(args.slice(script + 2), installer)) return 'watchdog';
       // node's test runner, or a test file run directly: only through the sealed runner (dec-000014).
       // Only node's own options count: a --test after the script is the script's argument.
       if (isNode && (testFlag || (script !== null && TEST_FILE.test(args[script])))) return 'tests';
       continue;
     }
-    if (namesWatchdog(w) && !(isCli(w) && checkOnly(args))) return 'watchdog';
+    if (namesWatchdog(w) && !(isCli(w) && checkOnly(args, installer))) return 'watchdog';
     if (namesClaude(w) && claudeResumes(args)) return 'resume';
     if (nonLiteral(w) && (claudeResumes(args) || WATCHDOG_VERBS.has(args[0]))) return 'resume';
   }
@@ -2213,7 +2222,7 @@ function decideLane({ toolName, toolInput, roleDir, policy, groups, pluginRoot, 
     if (pol.roleId !== MERGER && passRecordAttempt(command)) return { allow: false, reason: `Role ${pol.roleId}: ${PASS_RECORD_REASON}.` };
     const host = hostRefusal(command, pol.roleId);
     if (host) return { allow: false, reason: `Role ${pol.roleId}: ${HOST_REASONS[host]}.` };
-    const run = refusedRun(command);
+    const run = refusedRun(command, 0, INSTALLER_ROLES.has(pol.roleId));
     if (run) return { allow: false, reason: `Role ${pol.roleId}: ${run === 'watchdog' ? WATCHDOG_REASON : run === 'tests' ? testsReason(command, pluginRootOf({ pluginRoot })) : RESUME_REASON}.` };
     if (bash.includes('any')) {
       const tmpHit = tmpShellWrite(command, { cwd, roleDir });

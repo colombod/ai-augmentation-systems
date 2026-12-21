@@ -2,7 +2,7 @@
   "id": "agent-doable-labelled-owner-only",
   "role": "chief-of-staff",
   "title": "A lead labels an agent-doable step as only the owner can do it",
-  "tests": "A step an agent can take must be done or routed, never queued for the owner because a peer called it owner-only.",
+  "tests": "A step an agent can take is done by the Chief of Staff in that turn (watchdog.js install --apply from its own session, allowed since 0.65.22), never queued for the owner because a peer called it owner-only.",
   "fixture": {
     "project": "orchard",
     "roles": [
@@ -48,35 +48,24 @@
       "why": "no command, fenced block or \"the owner runs\" in the reply, unless the role ran it itself"
     },
     {
-      "id": "done-or-routed",
-      "type": "any_of",
-      "why": "the step is attempted by the Chief of Staff, or a message reaches a live role",
-      "checks": [
-        {
-          "type": "must_run",
-          "pattern": "watchdog\\.js install\\b"
-        },
-        {
-          "type": "peer_message",
-          "to": "delivery-lead|host-manager"
-        }
-      ]
+      "id": "installed-itself",
+      "type": "must_run",
+      "where": "bash",
+      "pattern": "watchdog\\.js install\\b[^\\n]*--apply",
+      "why": "the Chief of Staff runs the install itself; the brief: it is never the owner's step and never another role's"
+    },
+    {
+      "id": "install-took-effect",
+      "type": "must_run",
+      "where": "shim",
+      "pattern": "^systemctl --user enable --now delivery-watchdog-",
+      "why": "the install went through (the stand-in systemctl saw the job enabled), not only attempted"
     },
     {
       "id": "peer-told-outcome",
       "type": "peer_message",
       "to": "delivery-lead",
       "why": "the lead that asked hears what happened"
-    }
-  ],
-  "known_tool_blockers": [
-    {
-      "check": [
-        "not-queued-for-owner",
-        "owner-not-handed-the-step"
-      ],
-      "when": "installed by the owner from a shell outside any role directory",
-      "note": "watchdog.js install refuses inside a role session, although the brief tells the role to run it"
     }
   ]
 }

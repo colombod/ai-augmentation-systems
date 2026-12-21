@@ -170,7 +170,7 @@ test('with nothing of this team live, a refusal offers only a bare name that pas
 test('the team join step reports to the Chief of Staff by its listed name or uds: address', () => {
   const skill = fs.readFileSync(path.join(PLUGIN_ROOT, 'skills', 'team', 'SKILL.md'), 'utf8');
   const step = (/\*\*Report\.\*\*[^\n]*/.exec(skill) || [''])[0];
-  assert.match(step, /by the name `ListAgents` shows for its session/);
+  assert.match(step, /session-address\.js chief-of-staff` prints \(the name `ListAgents` shows for its session/);
   assert.match(step, /`uds:` address/);
   assert.match(step, /Never by `<instance>@<team>`/);
   assert.doesNotMatch(step, /chief-of-staff@acme|names the right session/);
