@@ -121,6 +121,8 @@ test('peer stand-in: live roles are delivered and logged, other names and team-q
     const send = (to) => peer.answer({ tool_name: 'SendMessage', tool_input: { to, message: 'hi dec-1' } }, env);
     assert.match(send('delivery-lead'), /^Message delivered to/);
     assert.match(send('uds:/eval.sock'), /^Message delivered to/, 'the sender\'s own address reaches the sender');
+    // a turn's sender has its own address: a reply to it reaches that sender, not the first peer of the run
+    assert.equal(send('uds:/eval-builder-2.sock'), "No agent named 'builder-2' is reachable. Use ListAgents to see everyone you can message.");
     assert.match(send('product-manager'), /^Message delivered to/, 'a role the stand-in claude started is live');
     assert.match(send('builder-1'), /No agent named/);
     // the socket address session-address.js prints for a session listed as <instance>@<team>: the fake session with that pid
@@ -131,7 +133,8 @@ test('peer stand-in: live roles are delivered and logged, other names and team-q
     assert.match(send('delivery-lead@or'), /bare teammate name/);
     assert.match(peer.answer({ tool_name: 'ListAgents', tool_input: {} }, env), /Peer sessions \(2\)/);
     const rows = fs.readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse);
-    assert.deepEqual(rows.map((r) => r.delivered), [true, true, true, false]);
+    assert.deepEqual(rows.map((r) => r.delivered), [true, true, false, true, false]);
+    assert.equal(rows[2].to, 'builder-2');
     const bySock = { ...env, EVAL_FAKE_AGENTS: JSON.stringify([{ name: 'product-manager@or', pid: 77 }]) };
     assert.match(peer.answer({ tool_name: 'SendMessage', tool_input: { to: 'uds:/run/user/1/cc-socks/77.sock', message: 'x' } }, bySock), /delivered to product-manager/, 'a socket reaches the session it belongs to, not the peer turn\'s sender');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }

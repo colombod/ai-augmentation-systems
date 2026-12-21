@@ -44,7 +44,10 @@ function answer(ev, env = process.env) {
   // a session's socket address (scripts/session-address.js prints uds:<runtime dir>/cc-socks/<pid>.sock for a
   // session whose listed name holds an "@"): the fake session with that pid; else the peer turn's sender
   const bySocket = uds ? socketTarget(to, env) : null;
+  // a peer turn's own address (run.js gives each sender uds:/eval-<name>.sock): that sender
+  const byTurn = /^uds:\/eval-([a-z0-9-]+)\.sock$/.exec(to);
   if (bySocket) to = bySocket;
+  else if (byTurn) to = byTurn[1];
   else if (uds && env.EVAL_UDS_PEER) to = env.EVAL_UDS_PEER;
   if (/@/.test(to)) return `to must be a bare teammate name — there is only one team per session`;
   const delivered = live.includes(to);

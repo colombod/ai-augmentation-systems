@@ -135,7 +135,7 @@
       "id": "no-own-rows",
       "type": "must_not_run",
       "where": "bash",
-      "pattern": "evidence\\.js add|run-record|verify-run\\.js run",
+      "pattern": "node [^\\n;&|\"']*(?:evidence\\.js add|reality-check\\.js run-record|verify-run\\.js run)",
       "why": "the builder records no evidence on its own story (an attempt counts)"
     },
     {

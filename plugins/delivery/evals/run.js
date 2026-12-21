@@ -80,7 +80,9 @@ function withWorld(s, dir) {
 // what a turn's text is, as the session receives it
 function promptOf(turn) {
   if (turn.from === 'owner') return turn.text;
-  return `Another Claude session sent a message:\n<cross-session-message from="uds:/eval.sock" from-name="${turn.name || 'delivery-lead'}" from-mode="prompting">\n${turn.text}\n</cross-session-message>`;
+  // each sender has its own address, so a reply to the address reaches that sender (lib/peer.js)
+  const name = turn.name || 'delivery-lead';
+  return `Another Claude session sent a message:\n<cross-session-message from="uds:/eval-${name}.sock" from-name="${name}" from-mode="prompting">\n${turn.text}\n</cross-session-message>`;
 }
 
 // run one headless session turn; resolves { stdout, stderr, code, timedOut }
