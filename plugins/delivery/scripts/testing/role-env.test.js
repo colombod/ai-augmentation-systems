@@ -170,3 +170,20 @@ test('a test file started on its own, with no seal, carries the mark of a test r
   // an environment object handed in is only cleared
   assert.equal(clearRoleEnv({ PATH: '/p' }).DELIVERY_UNSEALED_TEST_RUN, undefined);
 });
+
+test('an unsealed run gets one temporary directory of its own, so its fixtures do not stay in /tmp', () => {
+  const fs = require('fs'); const os = require('os'); const path = require('path');
+  const env = { PATH: process.env.PATH };
+  clearRoleEnv(env, { outerSeal: () => false, ownTmp: true });
+  assert.equal(env.DELIVERY_UNSEALED_TEST_RUN, '1');
+  assert.ok(env.TMPDIR && fs.statSync(env.TMPDIR).isDirectory(), 'TMPDIR is a directory that exists');
+  assert.match(path.basename(env.TMPDIR), /^delivery-test-/);
+  assert.equal(env.CLAUDE_CONFIG_DIR.startsWith(os.tmpdir()), true);
+  const first = env.TMPDIR;
+  clearRoleEnv(env, { outerSeal: () => false, ownTmp: true });
+  assert.equal(env.TMPDIR, first, 'a second call in the same run keeps the same directory');
+  // a sealed run is left alone: its /tmp is already private
+  const sealed = { PATH: process.env.PATH, DELIVERY_SEALED_RUN: '1' };
+  clearRoleEnv(sealed, { ownTmp: true });
+  assert.equal(sealed.TMPDIR, undefined);
+});

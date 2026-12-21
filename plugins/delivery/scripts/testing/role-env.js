@@ -58,7 +58,7 @@ function adoptOuterSeal(env) {
   return true;
 }
 
-function clearRoleEnv(env = process.env, { outerSeal = env === process.env ? adoptOuterSeal : () => true } = {}) {
+function clearRoleEnv(env = process.env, { outerSeal = env === process.env ? adoptOuterSeal : () => true, ownTmp = env === process.env } = {}) {
   const keep = new Set(Object.keys(cleanEnv(env)));
   for (const k of Object.keys(env)) if (!keep.has(k) && !SEAL_VARS.includes(k)) delete env[k];
   // No test reaches the host's own systemd user manager (hjx.1.6.10.1.2): a wake or a start would put
@@ -75,8 +75,20 @@ function clearRoleEnv(env = process.env, { outerSeal = env === process.env ? ado
   // directory) goes by the run's mark, so it gets the mark an unsealed run carries. Without either, such
   // a file read the machine's real sessions and units, and gave one result on a host and another in a
   // clean sandbox. A seal the runner made (its variables are set) is left as it is.
-  if (!SEAL_VARS.some((k) => env[k] !== undefined) && !outerSeal(env)) env.DELIVERY_UNSEALED_TEST_RUN = '1';
   const fs = require('fs');
+  if (!SEAL_VARS.some((k) => env[k] !== undefined) && !outerSeal(env)) {
+    env.DELIVERY_UNSEALED_TEST_RUN = '1';
+    // An unsealed run has no private /tmp to be thrown away with it, and the fixtures tests make there
+    // (thousands of directories a suite) stayed: run file by file on a host they used up every inode of
+    // its /tmp. So such a run gets one temporary directory of its own, which every fixture of this
+    // process and of the processes it starts lands in (os.tmpdir() reads TMPDIR), removed when it exits.
+    // (a process started by such a run inherits the directory and makes none of its own)
+    if (ownTmp && !/(^|\/)delivery-test-[^/]+(\/|$)/.test(String(env.TMPDIR || ''))) {
+      const own = fs.mkdtempSync(require('path').join(require('os').tmpdir(), 'delivery-test-'));
+      env.TMPDIR = own;
+      made.add(own);
+    }
+  }
   env.CLAUDE_CONFIG_DIR = fs.mkdtempSync(require('path').join(require('os').tmpdir(), 'claude-config-'));
   made.add(env.CLAUDE_CONFIG_DIR);
   reapOnExit();
