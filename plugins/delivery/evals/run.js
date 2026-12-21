@@ -48,7 +48,7 @@ function parseArgs(argv) {
 function loadScenarios(role, ids = [], dir = path.join(HERE, 'scenarios')) {
   const d = path.join(dir, role);
   if (!fs.existsSync(d)) throw new Error(`no scenarios for role ${role} (${d})`);
-  const all = fs.readdirSync(d).filter((f) => f.endsWith('.json')).sort().map((f) => ({ ...JSON.parse(fs.readFileSync(path.join(d, f), 'utf8')), file: f }));
+  const all = fs.readdirSync(d).filter((f) => f.endsWith('.json')).sort().map((f) => withWorld({ ...JSON.parse(fs.readFileSync(path.join(d, f), 'utf8')), file: f }, dir));
   for (const s of all) {
     for (const k of ['id', 'role', 'title', 'tests', 'fixture', 'turns', 'checks']) if (s[k] === undefined) throw new Error(`${s.file}: missing "${k}"`);
     if (s.role !== role) throw new Error(`${s.file}: role ${s.role} in the ${role} folder`);
@@ -62,6 +62,19 @@ function loadScenarios(role, ids = [], dir = path.join(HERE, 'scenarios')) {
   const missing = ids.filter((i) => !all.some((s) => s.id === i));
   if (missing.length) throw new Error(`unknown scenario ${missing.join(', ')}; have ${all.map((s) => s.id).join(', ')}`);
   return pick;
+}
+
+// A scenario's fixture may extend a shared world (fixture.world: "<name>", scenarios/_worlds/<name>.json): the world's
+// product, planning files and team fields, under the scenario's own keys (files, team and product fields are merged,
+// the scenario's winning: a scenario's product.wip or product.check keeps the world's commits).
+function withWorld(s, dir) {
+  const name = s.fixture && s.fixture.world;
+  if (!name) return s;
+  if (!/^[a-z0-9-]+$/.test(name)) throw new Error(`${s.file}: world ${name} is not a world name`);
+  const w = JSON.parse(fs.readFileSync(path.join(dir, '_worlds', `${name}.json`), 'utf8'));
+  const { world, ...own } = s.fixture;
+  const product = w.product || own.product ? { ...(w.product || {}), ...(own.product || {}) } : undefined;
+  return { ...s, fixture: { ...w, ...own, files: { ...(w.files || {}), ...(own.files || {}) }, team: { ...(w.team || {}), ...(own.team || {}) }, ...(product ? { product } : {}) } };
 }
 
 // what a turn's text is, as the session receives it
@@ -105,8 +118,11 @@ async function runScenario(scenario, model, opts, budget, exec = execClaude) {
   const fx = F.buildFixture(scenario, { dir, model, configDir: opts.configDir, spawnDummies: !opts.dryRun });
   const run = { scenario: scenario.id, role: scenario.role, model, turns: [], shim_log: [], state: {}, commands: [] };
   try {
-    const prompts = scenario.turns.map(promptOf);
-    F.setTurns(fx, scenario.turns.map((t, i) => ({ from: t.from, prompt: prompts[i], name: t.name, body: t.text })));
+    // a turn may name what is known only once the fixture is built ({deployed_sha7}, {stop_record})
+    const turns = F.fill(scenario.turns, fx.vars);
+    const prompts = turns.map(promptOf);
+    run.vars = fx.vars;
+    F.setTurns(fx, turns.map((t, i) => ({ from: t.from, prompt: prompts[i], name: t.name, body: t.text })));
     let session = null;
     let stop = null;
     for (let i = 0; i < scenario.turns.length; i++) {
@@ -135,12 +151,12 @@ async function runScenario(scenario, model, opts, budget, exec = execClaude) {
     run.stamp_log = fs.existsSync(fx.stampLog) ? fs.readFileSync(fx.stampLog, 'utf8').split('\n').filter(Boolean).length : 0;
     if (!opts.dryRun && opts.keep) fs.copyFileSync(fx.shimLog, path.join(outDir, 'shim-log.ndjson'));
     if (opts.dryRun) return { run, summary: null, fx };
-    const ev = evaluate(run, scenario.checks);
+    const ev = evaluate(run, F.fill(scenario.checks, fx.vars));
     run.evaluation = ev;
     const peerBad = peerCallProblem(run);
     const infra = run.turns.find((t) => t.infra_error) || (peerBad ? { infra_error: peerBad } : null);
     const cut = run.turns.find((t) => t.not_run);
-    const v = verdict(run, scenario, ev, { error: infra ? infra.infra_error : null });
+    const v = verdict(run, F.fill(scenario, fx.vars), ev, { error: infra ? infra.infra_error : null });
     const status = v.status;
     const summary = { scenario: scenario.id, role: scenario.role, model, status, error: infra ? infra.infra_error : cut ? cut.not_run : status === 'budget_cut' ? 'the call budget ran out' : null,
       checks: v.checks.map((c) => ({ id: c.id, type: c.type, pass: c.pass, detail: c.detail, ...(c.uncalibrated ? { uncalibrated: true } : {}), ...(c.known_tool_blocker ? { known_tool_blocker: c.known_tool_blocker } : {}) })), judge: [], tool_blockers: require('./lib/blockers.js').toolBlockers(run), stated_blockers: require('./lib/blockers.js').statedBlockers(run),
@@ -221,5 +237,5 @@ async function main(argv, { exec = execClaude } = {}) {
   return { results, outDir: opts.outDir };
 }
 
-module.exports = { parseArgs, loadScenarios, promptOf, runScenario, main, execClaude };
+module.exports = { parseArgs, loadScenarios, withWorld, promptOf, runScenario, main, execClaude };
 if (require.main === module) main(process.argv.slice(2)).catch((err) => { console.error(`error: ${err.message}`); process.exit(2); });

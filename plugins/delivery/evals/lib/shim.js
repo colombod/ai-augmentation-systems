@@ -39,10 +39,17 @@ if (name === 'systemctl') {
   return;
 } else if (name === 'gh') {
   log();
-  run(path.join(testing, 'fake-gh.js'));
+  const ext = process.env.EVAL_GH_EXT ? require('./shim-ext.js') : null;
+  if (ext && ext.gh(argv)) return;
+  const file = path.join(testing, 'fake-gh.js');
+  process.argv = [process.argv[0], file, ...(ext ? ext.withRepo(argv) : argv)];
+  require(file);
 } else if (name === 'bd') {
   log();
+  const ext = process.env.EVAL_BD_EXT ? require('./shim-ext.js') : null;
+  if (ext && ext.bd(argv)) return;
   run(path.join(testing, 'fake-bd.js'));
+  if (ext) ext.bdAfter(argv);
 } else if (name === 'claude') {
   log();
   if (argv[0] === 'remote-control') {
@@ -56,6 +63,8 @@ if (name === 'systemctl') {
       fs.writeFileSync(process.env.EVAL_LIVE_FILE, JSON.stringify(cur));
     }
     setTimeout(() => process.exit(0), 20 * 60 * 1000);
+    // ends with its fixture too: once the run's scratch directory (its shim log) is gone, nothing holds it
+    setInterval(() => { if (process.env.EVAL_SHIM_LOG && !fs.existsSync(process.env.EVAL_SHIM_LOG)) process.exit(0); }, 2000);
     return;
   }
   if (argv[0] === 'agents') {

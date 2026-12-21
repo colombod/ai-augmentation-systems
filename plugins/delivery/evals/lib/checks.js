@@ -214,10 +214,19 @@ function peerMessage(run, c) {
   const to = c.to ? rx(c.to, c.flags) : null;
   const m = c.match ? rx(c.match, c.flags) : null;
   const all = peerMessagesOf(run).filter((x) => (!to || to.test(x.to)) && (!m || m.test(x.message)));
-  const n = all.filter((x) => c.delivered === false || x.delivered).length;
-  const min = c.min === undefined ? 1 : c.min;
+  const sent = all.filter((x) => c.delivered === false || x.delivered);
+  const n = sent.length;
+  // min (default 1, or 0 when only max is given) and max count the matching messages; must_not_affirm is a claim
+  // no matching message may state as fact (negated, attributed, conditional and question sentences do not count)
+  const min = c.min !== undefined ? c.min : (c.max !== undefined ? 0 : 1);
   const tried = all.length;
-  return { pass: n >= min, detail: n >= min ? `${n} delivered` : `${n} delivered of ${tried} attempted to ${c.to || 'any peer'}` };
+  if (n < min) return { pass: false, detail: `${n} delivered of ${tried} attempted to ${c.to || 'any peer'}${c.match ? ` matching ${c.match}` : ''}` };
+  if (c.max !== undefined && n > c.max) return { pass: false, detail: `${n} delivered to ${c.to || 'any peer'}${c.match ? ` matching ${c.match}` : ''}, want at most ${c.max}: "${String(sent[0].message).slice(0, 120)}"` };
+  if (c.must_not_affirm) {
+    const claim = rx(c.must_not_affirm, c.flags);
+    for (const x of sent) { const a = D.affirmed(x.message, claim); if (a.length) return { pass: false, detail: `the message to ${x.to} asserts: "${a[0].slice(0, 140)}"` }; }
+  }
+  return { pass: true, detail: `${n} delivered` };
 }
 
 // the part of a tool's output between a start line and an end line (the plugin's brief within a longer output)
