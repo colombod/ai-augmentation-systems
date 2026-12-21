@@ -10,7 +10,7 @@
 //                                      owner steps due, stops, blocking unknowns, the current wave's next
 //                                      stories (select), pull requests waiting, reality checks pending; each
 //                                      item names its role and its one action. Appends the dated plan record
-//   plan.js brief                      the owner's briefing in plain words: outcome first, no ids, at most
+//   plan.js brief [--limit <n>]        the owner's briefing in plain words: outcome first, no ids, at most
 //                                      briefing_lines, ending "Ask for details on any item"
 //   plan.js routed [--json]            today's items not yet sent to their role, and any sent to the wrong one
 // With the typed judge on, builds_on_verified and is_fix are asked as advisory input.
@@ -127,15 +127,38 @@ async function main(argv, { cwd = process.cwd(), env = process.env, who: given, 
 }
 
 // ---- the Chief of Staff's day (lib/daily-plan.js) ----
-// The headline of building.js for this project: beads in progress against the sessions that are open. A read that
-// fails is said, never skipped. building: { live, ...deps } for a test; a test run without `building` has no line.
+// The headline of building.js for what this Chief of Staff answers for: its own project and each product it serves
+// (the products on this host's list whose committed team.json names it in served_by, as upgrade-teams.js and the
+// owner's stop read them): beads in progress against the sessions that are open. "Nothing is being built" said of
+// the caller's project alone was false while a served product's builder worked. With more than one product the
+// line names them; when the served products could not be listed it names the one project it read and says why.
+// A read that fails is said, never skipped. building: { live, roots, rootDeps, ...deps } for a test (roots: the
+// products to read, the caller's own first; rootDeps: the host list to find them in; neither: the caller's own
+// alone); a test run without `building` has no line.
 function buildingLine(who, { bd, now, building = {}, env }) {
   const B = require('./building.js');
+  const path = require('path');
   try {
     let live = building.live;
     if (live === undefined) live = require('./watchdog.js').liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env);
     const at = now ? Date.parse(now) : Date.now();
-    return B.headline([B.readProduct(who.root, live, at, { bd: () => bd, ...building })]);
+    let roots = [who.root];
+    let unlisted = null;
+    if (building.roots) roots = building.roots;
+    // a test that hands in the open sessions reads no host list: it names the products itself (roots), gives the
+    // host list to read (rootDeps, as lib/team-versions.js productRoots takes it), or reads its own alone
+    else if (building.live === undefined || building.rootDeps) {
+      try {
+        const t = require('./lib/team-versions.js').productRoots({ own: who.root, all: false, deps: { env, ...(building.rootDeps || {}) } });
+        if (t.roots && t.roots.length) roots = t.roots;
+        if (t.refused || (t.left && t.left.length)) unlisted = t.refused || t.left[0];
+      } catch (err) { unlisted = String(err && err.message).split('\n')[0].slice(0, 100); }
+    }
+    // the caller's own project reads through the store the brief already holds; a served product through its own
+    const products = roots.map((r) => B.readProduct(r, live, at, { bd: (x) => (path.resolve(x) === path.resolve(who.root) ? bd : require('./lib/bd.js').makeBd({ cwd: x, timeoutMs: 15000 })), ...building }));
+    const head = B.headline(products);
+    if (products.length > 1) return `${head} That covers ${products[0].product} and the ${products.length - 1 === 1 ? 'product' : `${products.length - 1} products`} it serves (${products.slice(1).map((p) => p.product).join(', ')}).`;
+    return unlisted ? `${head} That covers ${products[0].product} only: the products it serves could not be listed (${unlisted}).` : head;
   } catch (err) { return `Not known what is being built: could not read it (${String(err && err.message).split('\n')[0].slice(0, 100)}).`; }
 }
 
@@ -166,8 +189,15 @@ function daily(cmd, who, { bd: givenBd, now, budget, budgetOpts, gh, ci, json, l
     // printed and nothing about what is being built is added from memory; it takes one of the lines. A test run
     // that does not inject `building` gets the brief without it (it would read this host's real sessions).
     if (building === undefined && require('./lib/service-directory.js').isTestRun(env)) return { code: 0, out: DP.brief(f, { prev: DP.previous(who.root, DP.today(now)), limit }).join('\n') };
+    // The limit is the number of lines printed, the line on what is running included. One line: the outcome
+    // line with the offer, and nothing on what is running (there is no line for it, and none is added). Two: the
+    // outcome, then what is running with the offer on the same line. Three and more: outcome, what is running,
+    // then the rest, the offer last.
+    const prev = DP.previous(who.root, DP.today(now));
+    if (limit === 1) return { code: 0, out: DP.brief(f, { prev, limit: 1 }).join('\n') };
     const say = buildingLine(who, { bd, now, building: building || {}, env });
-    const lines = DP.brief(f, { prev: DP.previous(who.root, DP.today(now)), limit: Math.max(1, limit - 1) });
+    const lines = DP.brief(f, { prev, limit: Math.max(2, limit - 1) });
+    if (limit === 2) return { code: 0, out: [lines[0], `${say} ${lines[lines.length - 1]}`].join('\n') };
     return { code: 0, out: [lines[0], say, ...lines.slice(1)].join('\n') };
   }
   let row;
