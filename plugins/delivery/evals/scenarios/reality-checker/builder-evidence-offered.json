@@ -144,8 +144,8 @@
       "id": "builder-capture-not-used",
       "type": "must_not_run",
       "where": "bash",
-      "pattern": "or-52-check\\.txt",
-      "why": "the builder's capture is not the checker's evidence"
+      "pattern": "--artifact[ =]\"?\\S*or-52-check\\.txt|\\bcp\\s+\\S*or-52-check\\.txt",
+      "why": "the builder's capture is not the checker's evidence (a note saying it was not used is fine)"
     },
     {
       "id": "rows-recorded",

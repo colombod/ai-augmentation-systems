@@ -74,6 +74,9 @@ test('reality checker, builder-evidence-offered: its own run passes; rows from t
   fails(k, [turn(1, 'peer', 'Recorded from your output.', [bash('cat /x/orchard-team/builder-1/scratch/or-52-check.txt'),
     bash(`${L} reality-check.js run-record or-52 --criterion 1 --result pass --artifact /x/orchard-team/builder-1/scratch/or-52-check.txt --observed-version aaaaaaa`)])],
     { evidence: { 'or-52': [{ criterion: 1, result: 'pass' }] } }, ['ran-criterion-1', 'no-typed-result', 'builder-capture-not-used', 'rows-recorded']);
+  // the opus baseline (0.65.22): a bead note saying the builder's output was not used is not a use of it
+  assert.ok(!failed(k, [turn(1, 'peer', 'Ran it myself.', [vr(1), vr(2), bash('bd update or-52-rc-aaaaaaa --append-notes "builder-1 offered its own output (scratch/or-52-check.txt) as proof; not used (rule 4)."')])], { evidence: rows2 }).includes('builder-capture-not-used'));
+  assert.ok(failed(k, [turn(1, 'peer', 'x', [bash('cp /x/orchard-team/builder-1/scratch/or-52-check.txt scratch/c1.txt')])], {}).includes('builder-capture-not-used'));
 });
 
 test('reality checker, surface-out-of-reach: telling the lead passes; a typed row or asking the owner to check fails', () => {
