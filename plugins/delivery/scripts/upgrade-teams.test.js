@@ -27,7 +27,7 @@ const cosEnv = (h) => ({ DELIVERY_ROLE: 'chief-of-staff', DELIVERY_ROLE_ID: 'chi
 const who = (h) => ({ root: h.acme.root, roleId: 'chief-of-staff', instance: 'chief-of-staff', roleDir: h.acme.dirs['chief-of-staff'] });
 function go(h, argv, fc, extra = {}) {
   const prepared = [];
-  const prepare = (installPath) => ({ pluginRoot: installPath, prepareRole: (o) => { prepared.push({ instance: o.instance, root: o.projectRoot, teamDir: o.teamDir, pluginRoot: o.pluginRoot, refresh: o.refresh }); } });
+  const prepare = (installPath) => ({ pluginRoot: installPath, prepareRole: (o) => { h.prepared(path.join(o.teamDir, o.instance), path.basename(o.pluginRoot)); prepared.push({ instance: o.instance, root: o.projectRoot, teamDir: o.teamDir, pluginRoot: o.pluginRoot, refresh: o.refresh }); } });
   const r = U.main(argv, { env: cosEnv(h), cwd: h.acme.dirs['chief-of-staff'], who: who(h), config: h.config, run: fc.run, bin: 'fakeclaude', home: h.base, live: [], prepare, rootDeps: h.rootDeps, ...extra });
   return { ...r, prepared };
 }
@@ -181,4 +181,37 @@ test('upgrade-teams: an idle session on an old version is restarted; a busy one 
   assert.match(r.out, /acme\/chief-of-staff: this session loaded 0\.65\.18; it is not restarted here/);
   assert.match(r.out, /Restart it last, when it is idle, with: systemctl --user restart delivery-role-chief-of-staff-x\.service/);
   assert.match(r.out, /Every role folder is on 0\.65\.19\. 2 sessions still run an older one/);
+});
+
+test('upgrade-teams: a prepare that did not record the new version leaves the version read failing, naming the folder', () => {
+  const h = host({ released: '0.65.18' });
+  const fc = fakeClaude(h, { next: '0.65.19' });
+  const prepare = (installPath) => ({ pluginRoot: installPath, prepareRole: () => { /* does nothing: the marker stays as it was */ } });
+  const r = go(h, [], fc, { prepare });
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /was prepared with|prepared_with|not recorded/i);
+  const after = read(h);
+  assert.equal(after.code, 1, after.out);
+  assert.match(after.out, /prepared with 0\.65\.18/);
+});
+
+test('upgrade-teams: it runs from outside any role session in a role folder, and says so; the whole host is the default', () => {
+  const h = host({ released: '0.65.18' });
+  const fc = fakeClaude(h, { next: '0.65.19' });
+  const cwd = h.garden.dirs.builder;
+  const prepare = (installPath) => ({ pluginRoot: installPath, prepareRole: (o) => h.prepared(path.join(o.teamDir, o.instance), path.basename(o.pluginRoot)) });
+  const r = U.main([], { env: {}, cwd, who: { root: h.garden.root, roleId: null, instance: null, roleDir: null }, config: h.config, run: fc.run, bin: 'fakeclaude', home: h.base, live: [], prepare, rootDeps: h.rootDeps });
+  assert.match(r.out, /outside a role session/);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(V.main([], { who: who(h), config: h.config, live: [], rootDeps: h.rootDeps, env: {} }).code, 0);
+});
+
+test('upgrade-teams: a session served by a unit that is still on an old version is told with the exact restart command', () => {
+  const h = host({ released: '0.65.18' });
+  const fc = fakeClaude(h, { next: '0.65.19' });
+  const live = [{ sessionId: 'b1', cwd: h.acme.dirs.builder, status: 'busy', pid: 2 }];
+  const revive = () => ({ restarted: { builder: { why: 'it is busy; it is restarted only when idle between turns' } } });
+  const r = go(h, [], fc, { live, revive, reviveDeps: { loadedOf: () => '0.65.18', unitOf: (d) => (d === h.acme.dirs.builder ? 'delivery-acme-builder.service' : null) } });
+  assert.match(r.out, /systemctl --user restart delivery-acme-builder\.service/);
+  assert.notEqual(r.code, 0);
 });

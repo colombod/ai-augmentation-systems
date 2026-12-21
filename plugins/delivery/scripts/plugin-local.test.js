@@ -73,7 +73,7 @@ test('plugin-local: runs claude with the planned argv in the folder (fake claude
 
 test('plugin-local: refreshMarketplace runs `plugin marketplace update` for the plugin\'s marketplace only, and says why when it fails', () => {
   const calls = [];
-  assert.deepEqual(require('./plugin-local.js').refreshMarketplace({ bin: 'fakeclaude', run: (b, a) => { calls.push([b, a]); return { status: 0 }; } }), { ok: true });
+  assert.deepEqual(require('./plugin-local.js').refreshMarketplace({ bin: 'fakeclaude', run: (b, a) => { calls.push([b, a]); return { status: 0 }; } }), { ok: true, said: '' });
   assert.deepEqual(calls, [['fakeclaude', ['plugin', 'marketplace', 'update', 'ai-augmentation-systems']]]);
   const bad = require('./plugin-local.js').refreshMarketplace({ bin: 'fakeclaude', run: () => ({ status: 1, stderr: 'offline\nmore' }) });
   assert.equal(bad.ok, false);
