@@ -38,6 +38,9 @@ function harness({ root = makeProject(), beads = {}, deps = [], prs = null, runs
       g('init', '-q'); g('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'product');
       if (clone) fs.cpSync(root, path.join(d, 'project'), { recursive: true }); else fs.symlinkSync(root, path.join(d, 'project'));
       fs.writeFileSync(path.join(d, '.delivery-role.json'), JSON.stringify({ instance: inst, project_root: root, actor: `dev@pc/${inst}` }));
+      // the plugin installed for this folder, as the version gate reads it (lib/team-versions.js); only in a scratch configuration directory
+      const cfg = process.env.CLAUDE_CONFIG_DIR;
+      if (cfg && path.resolve(cfg).startsWith(`${os.tmpdir()}${path.sep}`)) require('./installs.js').writeInstalls(cfg, [d]);
     }
     return d;
   };

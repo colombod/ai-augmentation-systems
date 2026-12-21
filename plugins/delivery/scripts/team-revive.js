@@ -446,6 +446,16 @@ function revivePass(root, team, { start = false, dryRun = false, env = process.e
   const f = gather(root, team, { env, ...deps });
   if (force) f.force = force;
   const a = R.assess(f);
+  // No start from a role folder on a different plugin version than the team's newest, or with none installed (owner
+  // rule, 2026-12-21: mixed versions are never allowed): the missing role is held, with the command that fixes it.
+  // A version that cannot be read holds it too. The same read serves check and a dry run, so they say it as well.
+  const versionProblem = deps.versionProblem || ((dir) => require('./lib/team-versions.js').startProblem(root, dir, { config: deps.configDir || R.configDirOf(env, deps.home) }));
+  for (const i of a.missing) {
+    if (i.skip || i.held) continue;
+    let why;
+    try { why = versionProblem(i.roleDir); } catch (err) { why = `its plugin version could not be read (${String((err && err.message) || err).split('\n')[0].slice(0, 120)}), so it is not started`; }
+    if (why) i.held = why;
+  }
   const stamp = !deps.now ? () => new Date(tick()).toISOString()
     : clock ? () => new Date(Date.parse(deps.now) + (tick() - began)).toISOString() : () => f.now;
   const bin = env.DELIVERY_CLAUDE_BIN || 'claude';

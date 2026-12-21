@@ -41,6 +41,8 @@ function project({ mode, roles } = {}) {
   for (const r of team.roles) fs.mkdirSync(path.join(teamDir, r.id), { recursive: true });
   const config = path.join(base, 'claude-config');
   fs.mkdirSync(config, { recursive: true });
+  // every role folder holds the plugin at one version, as the version gate (lib/team-versions.js) reads it
+  require('./testing/installs.js').writeInstalls(config, team.roles.map((r) => path.join(teamDir, r.id)));
   return { root, team, dir: (i) => path.join(teamDir, i), config };
 }
 const store = (beads) => ({ list: ({ status } = {}) => beads.filter((b) => !status || b.status === status) });
@@ -1311,4 +1313,40 @@ test('a missing role the plugin\'s own unit serves is started through that unit,
   assert.deepEqual(units2, []);
   assert.deepEqual(spawn.calls.filter((c) => c.cwd === COS_DIR(q)), []);
   assert.match(r2.lines.join('\n'), /^Missing: chief-of-staff .*not started: it is served by the user unit claude-rc-cos\.service, which the delivery plugin did not write, and by the plugin's own delivery-role-chief-of-staff-1234abcd\.service: two start paths for one role directory; stop and disable claude-rc-cos\.service/m, r2.lines.join('\n'));
+});
+
+// owner rule, 2026-12-21: mixed versions are never allowed. A missing role is not started from a folder on another
+// plugin version than the team's newest, or with none installed, or when the versions cannot be read.
+test('team-revive.js start holds a missing role whose folder is on another version than the team\'s newest, has no install, or whose versions cannot be read', () => {
+  const { writeInstalls } = require('./testing/installs.js');
+  const live = [{ cwd: '', sessionId: 's-cos', name: 'chief-of-staff@ex' }];
+  const startWith = (p) => run(p, ['start'], { live: [{ ...live[0], cwd: p.dir('chief-of-staff') }], env: { DELIVERY_ROLE_ID: 'chief-of-staff' }, who: { root: p.root, team: p.team, roleId: 'chief-of-staff' } });
+  // all on one version: the builder starts
+  const ok = project();
+  assert.equal(startWith(ok).calls.length, 1);
+  // the builder's folder is older than the chief's: nothing starts, the line says why and names the fix
+  const mixed = project();
+  writeInstalls(mixed.config, [mixed.dir('builder')], '0.65.17');
+  const m = startWith(mixed);
+  assert.equal(m.calls.length, 0, m.out);
+  assert.match(m.out, /Missing: builder .*held: .*has the delivery plugin 0\.65\.17 while the team's newest install is 0\.65\.18.*upgrade-teams\.js --project /);
+  // check and a dry run say the same, and start nothing
+  assert.match(run(mixed, ['check']).out, /held: .*newest install is 0\.65\.18/);
+  assert.match(run(mixed, ['start', '--dry-run'], { live: [{ ...live[0], cwd: mixed.dir('chief-of-staff') }] }).out, /held: .*newest install is 0\.65\.18/);
+  // no install at all for the folder
+  const none = project();
+  writeInstalls(none.config, [none.dir('builder')], { [none.dir('builder')]: null });
+  const n = startWith(none);
+  assert.equal(n.calls.length, 0);
+  assert.match(n.out, /held: the delivery plugin is not installed for \S+builder \(local scope\)/);
+  // the record cannot be read: fail closed
+  const bad = project();
+  fs.writeFileSync(path.join(bad.config, 'plugins', 'installed_plugins.json'), '{ nope');
+  const b = startWith(bad);
+  assert.equal(b.calls.length, 0);
+  assert.match(b.out, /held: the plugin install record cannot be read/);
+  // a version check that itself throws holds the start too
+  const boom = project();
+  const t = TR.revive(boom.root, boom.team, { start: true, cwd: boom.root, env: { DELIVERY_HOST: 'pc' }, now: T0, bd: store(BUSY), live: [], prs: [], alive: () => false, configDir: boom.config, spawn: () => { throw new Error('must not start'); }, versionProblem: () => { throw new Error('disk gone'); } });
+  assert.match(t.lines.join('\n'), /held: its plugin version could not be read \(disk gone\)/);
 });

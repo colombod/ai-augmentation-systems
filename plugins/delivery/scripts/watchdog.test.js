@@ -2493,3 +2493,37 @@ test('5q3 rv-224: a sender is told when a message over the inbox bound was kept 
   assert.match(big.context, new RegExp(`Only its first ${IB.MAX_TEXT} of ${IB.MAX_TEXT + 10} characters were kept`));
   assert.doesNotMatch(send('short').context, /Only its first/, 'a message within the bound says nothing of the kind');
 });
+
+// owner rule, 2026-12-21: mixed versions are never allowed. A wake that starts a process is not made from a role
+// folder on another plugin version than the team's newest, or with none installed, or when the versions cannot be read.
+test('the watchdog does not start a wake from a role folder on another version than the team\'s newest, with no install, or with an unreadable record; aligned, it wakes', () => {
+  const { writeInstalls } = require('./testing/installs.js');
+  const h = vaultLimit();
+  const cfg = process.env.CLAUDE_CONFIG_DIR;
+  const project = JSON.parse(fs.readFileSync(path.join(h.root, '.delivery', 'team', 'team.json'), 'utf8')).project;
+  const chiefDir = path.join(h.root, '..', `${project}-team`, COS);
+  const b1 = h.roleDir('builder-1');
+  const b2 = h.roleDir('builder-2');
+  const spawned = [];
+  const spawn = (bin, args, o) => { spawned.push({ role: o.env.DELIVERY_ROLE }); return 1; };
+  const wake = () => at(h, '2026-10-17T15:15:00Z', ['wake'], { spawn });
+  // the team's newest is 0.65.19 (the Chief of Staff's folder); builder-1 is on 0.65.17, builder-2 has none
+  writeInstalls(cfg, [chiefDir], '0.65.19');
+  writeInstalls(cfg, [b1], '0.65.17');
+  writeInstalls(cfg, [b2], { [b2]: null });
+  const refused = wake();
+  assert.equal(spawned.length, 0, refused.out);
+  assert.match(refused.out, /^Not woken: builder-1: .*has the delivery plugin 0\.65\.17 while the team's newest install is 0\.65\.19.*upgrade-teams\.js --project /m);
+  assert.match(refused.out, /^Not woken: builder-2: the delivery plugin is not installed for \S+builder-2 \(local scope\)/m);
+  assert.equal(WD.logRows(h.root).filter((r) => r.type === 'wake').length, 0);
+  // the record cannot be read: nothing is woken
+  fs.writeFileSync(path.join(cfg, 'plugins', 'installed_plugins.json'), '{ broken');
+  const unreadable = wake();
+  assert.equal(spawned.length, 0);
+  assert.match(unreadable.out, /Not woken: builder-1: the plugin install record cannot be read/);
+  // every folder on one version: the wakes go ahead
+  writeInstalls(cfg, [chiefDir, b1, b2], '0.65.19');
+  const ok = wake();
+  assert.match(ok.out, /^Woke builder-1 /m);
+  assert.deepEqual(spawned.map((s) => s.role).sort(), ['builder-1', 'builder-2']);
+});
