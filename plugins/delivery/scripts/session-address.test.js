@@ -82,3 +82,17 @@ test('--project inside a role session names a product only when its committed te
   assert.equal(ask(h.root).code, 1);
   assert.doesNotMatch(ask(h.root).out, /neither/);
 });
+
+test('--project is refused when the working directory is another role directory than the session\'s own (second review, HIGH)', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-hi-'));
+  const mk = (n, instance) => { const d = path.join(root, n); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, '.delivery-role.json'), JSON.stringify({ instance, role: instance, project_root: root })); return d; };
+  const mine = mk('mine', 'chief-of-staff');
+  const theirs = mk('theirs', 'chief-of-staff');
+  const hm = mk('hm', 'host-manager');
+  const env = { DELIVERY_ROLE: 'chief-of-staff', DELIVERY_ROLE_DIR: mine, DELIVERY_PROJECT_ROOT: root };
+  for (const cwd of [theirs, hm]) {
+    const r = SA.main(['builder', '--project', root], { cwd, env, live: [], roster: {} });
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /--project is refused: .*not this session's own|--project is refused: the role marker names/);
+  }
+});

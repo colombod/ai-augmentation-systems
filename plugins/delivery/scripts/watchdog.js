@@ -860,16 +860,35 @@ function directoryPass(root, { home = os.homedir(), exec, sdFetch, env } = {}) {
 // session's valid role marker; the environment's role is read only where there is no marker.
 // -> { root } | { refused }. who: lib/gate-context.js whoAmI; cwd resolves a relative --project.
 const INSTALLERS = ['chief-of-staff', 'host-manager'];
+// A product the host knows: on the host manager's team list, or with a team folder (<project>-team beside it)
+// whose role directories carry a marker that names it as the project.
+function knownProduct(target, { env, home, real }) {
+  try {
+    const HM = require('./lib/host-manager.js');
+    if (HM.teamRoots(HM.readHostTeams(HM.hostFile(env, home)).teams, []).some((r) => real(r) === target)) return true;
+  } catch (err) { /* the list is unreadable: the folder is looked at */ }
+  try {
+    const team = require('./lib/manifest.js').loadManifest(target).team.project;
+    const dir = path.join(path.dirname(target), `${team}-team`);
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!e.isDirectory()) continue;
+      try { if (real(JSON.parse(fs.readFileSync(path.join(dir, e.name, '.delivery-role.json'), 'utf8')).project_root) === target) return true; } catch (err) { /* not a role directory */ }
+    }
+  } catch (err) { /* no team folder */ }
+  return false;
+}
 function installTarget(who, o, { env, home, cwd = process.cwd() }) {
   const M = require('./lib/manifest.js');
   // a role marker in or above the working directory decides the role and the project, valid or not (the
   // marker is valid only while DELIVERY_ROLE names its instance, which a command can change); the
   // environment's role is read only where there is no marker at all
-  const found = require('./lib/gate-context.js').markerAt(cwd);
+  const found = require('./lib/gate-context.js').sessionMarker(cwd, env);
   if (found && found.unreadable) return { refused: `the role marker ${found.unreadable} cannot be read` };
   const mk = found ? found.marker : null;
   const id = mk ? M.canonicalRoleId(mk.role || mk.instance) : who.roleId || env.DELIVERY_ROLE_ID || M.canonicalRoleId(env.DELIVERY_ROLE) || null;
   if (!INSTALLERS.includes(id)) return { refused: `${id ? `role ${id} is` : 'this session is'} neither of them; ask the Chief of Staff to install it` };
+  // the marker must also be this session's own: another role's or another team's directory, entered with cd, is not
+  if (found && found.disagrees) return { refused: `${found.disagrees}; install and uninstall act for the session's own role only` };
   const real = (p) => { try { return fs.realpathSync(path.resolve(cwd, p)); } catch (err) { return path.resolve(cwd, p); } };
   // the session's own project: its role marker's, else its environment's; never the --project it was asked for
   const own = mk ? mk.project_root : (who.roleDir ? who.root : null) || env.DELIVERY_PROJECT_ROOT || null;
@@ -883,10 +902,15 @@ function installTarget(who, o, { env, home, cwd = process.cwd() }) {
     } catch (err) { /* the list is unreadable: judged as the Chief of Staff's below */ }
   }
   const OSTOP = require('./lib/owner-stop.js');
+  let served = false;
   for (const mine of [real(own), path.resolve(own)]) {
-    try { if (OSTOP.servedBy(target, mine).ok) return { root: target }; } catch (err) { /* unreadable: not served */ }
+    try { if (OSTOP.servedBy(target, mine).ok) served = true; } catch (err) { /* unreadable: not served */ }
   }
-  return { refused: `${target} is neither its project nor a product it serves (its committed team.json must name this project in served_by on its chief-of-staff role)` };
+  if (!served) return { refused: `${target} is neither its project nor a product it serves (its committed team.json must name this project in served_by on its chief-of-staff role)` };
+  // served is not yet known: any repository can commit a team.json that names this project. A product is known
+  // when the host's team list holds it, or its team folder was prepared for it (the role markers there name it)
+  if (!knownProduct(target, { env, home, real })) return { refused: `${target} is neither its project nor a product it serves: it names this project, but it is not a known product (not on this host's team list, and no prepared team folder points at it)` };
+  return { root: target };
 }
 
 function main(argv, { cwd = process.cwd(), env = process.env, now, bd, rows, live, spawn, deliver, platform = process.platform, home = os.homedir(), exec, has, sweep, lockWaitMs, update = {}, revive, hostUnit, sleep, stopWake, kill: killFn, autoUp, upgradeDeps } = {}) {

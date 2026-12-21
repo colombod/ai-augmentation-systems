@@ -192,8 +192,15 @@ function ownerStop(o, who, deps = {}) {
     summary.push(`${tag} ${w.value}; ${s.lines.filter((l) => /^stopped/.test(l)).length} stopped, ${s.left.length} not confirmed stopped`);
   }
   out.push(...summary);
+  const paused = summary.some((l) => !/NOT paused/.test(l));
   out.push(left.length ? `NOT everything is stopped: ${left.length} thing${left.length === 1 ? '' : 's'} above still run${left.length === 1 ? 's' : ''}, could not be stopped or could not be checked.` : 'Everything asked for is stopped.');
+  // the last line: what the owner is told about resuming, as it is (the role passes it on and words nothing of its own)
+  if (paused) out.push(RESUME_LINE);
   return { code: left.length ? 1 : 0, out: out.join('\n') };
 }
 
-module.exports = { ownerStop, stopProduct, targetsOf, servedBy };
+// How a resume really happens: only the owner's Yes lifts the pause (goal.js ask pause off puts the question
+// box; goal.js set pause off --record needs his recorded answer), and nothing starts while it holds.
+const RESUME_LINE = 'To resume, tell me to resume: I will then show you one question box, and the pause lifts only when you click Yes in it. Nothing starts again before that.';
+
+module.exports = { ownerStop, stopProduct, targetsOf, servedBy, RESUME_LINE };

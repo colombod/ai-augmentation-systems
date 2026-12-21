@@ -152,4 +152,28 @@ function markerAt(cwd) {
   }
 }
 
-module.exports = { markerAt, freshRoot, whoAmI, readStory, gateInputs, maxUnverified, writerProblem, recordChecker, ownerRecord, EVIDENCE_WRITERS };
+// The marker of the role session that runs now. With DELIVERY_ROLE or DELIVERY_ROLE_DIR set (a role session)
+// the role is the marker in DELIVERY_ROLE_DIR (else the one found from cwd); a marker found from cwd that is
+// another directory than DELIVERY_ROLE_DIR, or another instance than DELIVERY_ROLE, is not this session's:
+// { disagrees: text } and nothing it names may be acted on. With neither set, the marker found from cwd.
+// -> { marker, file } | { unreadable } | { disagrees, marker } | null
+function sessionMarker(cwd, env = process.env) {
+  const near = markerAt(cwd);
+  const role = env.DELIVERY_ROLE || null;
+  const envDir = env.DELIVERY_ROLE_DIR && path.isAbsolute(env.DELIVERY_ROLE_DIR) ? env.DELIVERY_ROLE_DIR : null;
+  if (!role && !envDir) return near;
+  if (near && near.unreadable) return near;
+  const real = (p) => { try { return fs.realpathSync(p); } catch (err) { return path.resolve(p); } };
+  let own = near;
+  if (envDir) {
+    const file = path.join(envDir, '.delivery-role.json');
+    try { own = { marker: JSON.parse(fs.readFileSync(file, 'utf8')), file }; } catch (err) { return { unreadable: file }; }
+    if (!own.marker || typeof own.marker !== 'object') return { unreadable: file };
+    if (near && real(path.dirname(near.file)) !== real(envDir)) return { disagrees: `the working directory is the role directory ${path.dirname(near.file)}, not this session's own (${envDir})`, marker: near.marker };
+  }
+  if (!own) return null;
+  if (role && own.marker.instance !== role) return { disagrees: `the role marker names ${own.marker.instance}, this session is ${role}`, marker: own.marker };
+  return own;
+}
+
+module.exports = { sessionMarker, markerAt, freshRoot, whoAmI, readStory, gateInputs, maxUnverified, writerProblem, recordChecker, ownerRecord, EVIDENCE_WRITERS };

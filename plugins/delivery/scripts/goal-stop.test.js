@@ -533,3 +533,22 @@ test('owner-stop: every function it takes from another module by default exists 
   for (const m of src.matchAll(/require\('(\.[^']+)'\)\.(\w+)/g)) if (require(path.join(__dirname, 'lib', m[1]))[m[2]] === undefined) missing.push(`${m[1]}.${m[2]}`);
   assert.deepEqual([...new Set(missing)], []);
 });
+
+test('T2: the stop output ends with the one sentence the owner is told about resuming, true to how a resume happens; a stop that paused nothing says none', () => {
+  const OS = require('./lib/owner-stop.js');
+  const t = project();
+  const r = run(t, ['--owner-record', ordered(t, 'stop everything')], machine(t).deps);
+  const last = r.out.split('\n').pop();
+  assert.equal(last, OS.RESUME_LINE);
+  assert.equal(last, 'To resume, tell me to resume: I will then show you one question box, and the pause lifts only when you click Yes in it. Nothing starts again before that.');
+  // the second run (already paused) ends with it too; a refused run does not
+  const again = run(t, ['--owner-record', Goal.read(t.root).fields.pause.record], machine(t).deps);
+  assert.equal(again.out.split('\n').pop(), OS.RESUME_LINE);
+  const refused = run(t, ['--owner-record', 'dec-nonexistent-1'], machine(t).deps);
+  assert.notEqual(refused.code, 0);
+  assert.doesNotMatch(refused.out, /To resume/);
+  // the role passes the line on, and words no resume of its own
+  const brief = fs.readFileSync(path.join(__dirname, '..', 'roles', 'chief-of-staff.md'), 'utf8');
+  assert.match(brief, /end your reply with the last line of its output exactly as printed/);
+  assert.doesNotMatch(brief, /I will ask you one Yes\/No question/);
+});

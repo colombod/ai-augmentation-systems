@@ -161,3 +161,30 @@ test('2ys (1, 2): with room for one change line and several changes, the count l
     'Ask for details on any item',
   ]);
 });
+
+test('T1: plan.js brief carries building.js\'s headline: what is really running now, so the reply never adds a claim of its own', async () => {
+  const root = makeProject();
+  const d = deps(root, [storyOf('vault-0n9-3', 'Build vault-0n9-3: Import a collection')]);
+  const inProgress = [{ id: 'ex-import-1', title: 'Import a collection', status: 'in_progress', assignee: 'dev@pc/builder-1' }];
+  const run = (building, extra = {}) => plan.main(['brief'], { ...d, now: '2026-10-19T08:00:00Z', building, ...extra });
+  // work marked in progress and no builder session: said, never "builder-1 is building it"
+  const none = await run({ live: [], bd: () => ({ list: () => inProgress }), roster: () => ({}) });
+  assert.equal(none.code, 0, none.out);
+  const lines = none.out.split('\n');
+  assert.match(lines[1], /^Nothing is being built right now: 1 piece of work is marked in progress but no builder session is running\.$/);
+  assert.match(lines[0], /^So far|^Since/, 'what shipped still leads');
+  assert.equal(lines[lines.length - 1], 'Ask for details on any item');
+  assert.doesNotMatch(none.out, /is being built by|builder-1/);
+  // a busy session of the holder: working
+  const busy = await run({ live: [{ cwd: path.join(root, '..', 'ex-team', 'builder-1'), name: 'x', status: 'busy', pid: 5, sessionId: 's' }], bd: () => ({ list: () => inProgress }), roster: () => ({ 'builder-1': { role_dir: path.join(root, '..', 'ex-team', 'builder-1') } }) });
+  assert.match(busy.out.split('\n')[1], /has a session working on it now/);
+  // a read that fails is said in the brief, not skipped
+  const unreadable = await run({ live: null, bd: () => ({ list: () => inProgress }), roster: () => ({}) });
+  assert.match(unreadable.out.split('\n')[1], /^Not known what is being built: could not read the open sessions/);
+  const boom = await run({ live: [], bd: () => ({ list: () => { throw new Error('bd is down'); } }), roster: () => ({}) });
+  assert.match(boom.out.split('\n')[1], /^Not known what is being built: could not read the in-progress beads/);
+  // the brief keeps its limit: the headline takes one of the lines
+  const short = await plan.main(['brief', '--limit', '4'], { ...d, now: '2026-10-19T08:00:00Z', building: { live: [], bd: () => ({ list: () => [] }), roster: () => ({}) } });
+  assert.ok(short.out.split('\n').length <= 4, short.out);
+  assert.match(short.out, /Nothing is being built right now: no work is marked in progress/);
+});

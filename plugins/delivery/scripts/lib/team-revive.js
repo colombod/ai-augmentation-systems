@@ -331,8 +331,7 @@ function modeOf(team) {
 // served: unitServing's { hand, own } (or a unit's name, taken as one the plugin did not write). The plugin
 // restarts only a unit it wrote: one it did not write is named with its fix and never restarted, stopped
 // or started, and with both on one directory neither is restarted.
-// anyPass: kept for the host manager's own unit (its pass is never run inside the session it restarts).
-function staleOf(f, { e, open, starts, last, t, team, name, instance = null, same, forced = false, unit = null, served = null, role = null, anyPass = false, roleDir = null }) {
+function staleOf(f, { e, open, starts, last, t, team, name, instance = null, same, forced = false, unit = null, served = null, role = null, roleDir = null }) {
   // the roster's version is what the session registered; a process started after the install loaded the installed hooks
   // the version it loaded, from the folder's install history at the time its process began (f.loadedVersion,
   // lib/team-versions.js): a version, PV.OLDER_UNRECORDED (began before the current install, version never
@@ -382,7 +381,7 @@ function staleOf(f, { e, open, starts, last, t, team, name, instance = null, sam
   // beyond the start caps, and a later pass tries again
   const tried = starts.filter((r) => r.type === 'restart' && r.to === f.installed && !(r.via === 'unit' && r.from_session && r.from_session === open.sessionId));
   const lastTry = tried[tried.length - 1];
-  if (older && lastTry && ms(e.last_seen) > ms(lastTry.at)) st.held = `restarted ${WD.clock(ms(lastTry.at))} onto ${f.installed}, and its session still records ${e.plugin_version}; not tried again`;
+  if (older && lastTry && ms(e.last_seen) > ms(lastTry.at)) st.held = `restarted ${WD.clock(ms(lastTry.at))} onto ${f.installed}, and it still runs ${st.version || 'an older version (not recorded)'}; not tried again`;
   else if (open.status !== 'idle') { st.busy = open.status || 'busy'; st.held = `it is ${st.busy}; it is restarted only when idle between turns`; }
   // a start or restart whose unit or process was down within the settle window (a 'failed' row names it)
   // does not hold the hour: it is retried at the next pass, and the daily cap below still counts it
@@ -524,7 +523,7 @@ function assess(f) {
     const sv = f.unitOf ? f.unitOf(roleDir) : null;
     const served = typeof sv === 'string' ? { unit: sv, written: false, hand: [sv], own: [] } : sv;
     const ownUnit = Boolean(served && (served.own || []).includes(HOST_MANAGER_UNIT));
-    const st = staleOf(f, { e, open, starts, last: starts[starts.length - 1] || null, t, team, name: `${instance}@${f.host}`, same, served: served ? { hand: served.hand || [], own: ownUnit ? [HOST_MANAGER_UNIT] : [] } : null, role: 'host-manager', anyPass: true });
+    const st = staleOf(f, { e, open, starts, last: starts[starts.length - 1] || null, t, team, name: `${instance}@${f.host}`, same, served: served ? { hand: served.hand || [], own: ownUnit ? [HOST_MANAGER_UNIT] : [] } : null, role: 'host-manager' });
     if (!st) continue;
     if (!ownUnit && !(served && (served.hand || []).length)) { st.skip = `its unit ${HOST_MANAGER_UNIT} is not installed on this host for ${roleDir}, and only that unit restarts it (host-manager.js install writes it)`; st.held = null; }
     if (lives.length > 1 && !st.skip) st.skip = `it runs twice (${OS.described(lives)}); one must end first`;

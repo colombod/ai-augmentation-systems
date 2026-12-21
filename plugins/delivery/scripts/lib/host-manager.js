@@ -267,7 +267,7 @@ function restartLines(before, after, plan, o = {}) {
       const how = s && s.unitStart ? `started through its user unit ${s.unit}` : s ? `started (pid ${s.pid})` : '';
       if (c.state === 'back') out.push(`Back: ${name} ${i} is running, listed, on the installed plugin ${c.version}.`);
       else if (s && c.state === 'unlisted') out.push(`Not back: ${name} ${i}: ${how} but not listed after ${duration(waited)}.`);
-      else if (s && c.state === 'older') out.push(`Not back: ${name} ${i}: running an older plugin (${c.version}, installed ${c.installed}).`);
+      else if (s && c.state === 'older') out.push(`Not back: ${name} ${i}: running an older plugin (version not recorded, installed ${c.installed}).`);
       else if (s && c.state === 'unrecorded') out.push(`Not back: ${name} ${i}: ${how} and listed, but its session recorded no plugin version after ${duration(waited)}, so it is not known to run the installed ${c.installed || 'plugin'}.`);
       else if (s && c.state === 'noinstalled') out.push(`Not back: ${name} ${i}: ${how} and listed on ${c.version}, but the installed plugin version could not be read.`);
       else if (s) out.push(`Not back: ${name} ${i}: ${how}, but the session list could not be read after the restart.`);
@@ -287,7 +287,7 @@ function restartLines(before, after, plan, o = {}) {
         const c = (restartConfirmed[root] || {})[i] || { state: 'unread' };
         if (c.state === 'back') out.push(`Back: ${name} ${i} is back on ${c.version}: ${how}, listed in its role directory.`);
         else if (c.state === 'unlisted') out.push(`Not back: ${name} ${i}: ${how} but its new session is not listed after ${duration(waited)}.`);
-        else if (c.state === 'older') out.push(`Not back: ${name} ${i}: ${how}, and it runs an older plugin (${c.version}, installed ${c.installed}).`);
+        else if (c.state === 'older') out.push(`Not back: ${name} ${i}: ${how}, and it runs an older plugin (version not recorded, installed ${c.installed}).`);
         else if (c.state === 'unrecorded') out.push(`Not back: ${name} ${i}: ${how} and listed, but its session recorded no plugin version after ${duration(waited)}, so it is not known to run the installed ${c.installed || 'plugin'}.`);
         else if (c.state === 'noinstalled') out.push(`Not back: ${name} ${i}: ${how} and listed on ${c.version}, but the installed plugin version could not be read.`);
         else out.push(`Not back: ${name} ${i}: ${how}, but the session list could not be read after the restart.`);

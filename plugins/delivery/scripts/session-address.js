@@ -73,8 +73,9 @@ function main(argv, { cwd = process.cwd(), env = process.env, live, who: given, 
   let who = given || whoAmI({ cwd, env, project: o.project });
   // inside a role session whoAmI takes the project from the marker, so --project is resolved here, and only
   // for the session's own project or a product its committed team.json says it serves
-  const mark = given ? null : require('./lib/gate-context.js').markerAt(cwd);
+  const mark = given ? null : require('./lib/gate-context.js').sessionMarker(cwd, env);
   if (mark && mark.unreadable) return { code: 1, out: `session-address.js: the role marker ${mark.unreadable} cannot be read.` };
+  if (mark && mark.disagrees && o.project) return { code: 1, out: `session-address.js: --project is refused: ${mark.disagrees}.` };
   if (mark && o.project) {
     // the marker's project, whether or not DELIVERY_ROLE makes it valid
     who = { ...who, root: mark.marker.project_root || who.root };

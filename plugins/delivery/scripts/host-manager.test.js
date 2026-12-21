@@ -222,7 +222,7 @@ test('restart says Back only for a session the fresh session list shows on the i
   const old = machine({ beads: work });
   old.join = '1.1.0';
   const o = old.run(['restart']);
-  assert.match(o.out, /^Not back: alpha builder: running an older plugin \(1\.1\.0, installed 1\.2\.0\)\.$/m, o.out);
+  assert.match(o.out, /^Not back: alpha builder: running an older plugin \(version not recorded, installed 1\.2\.0\)\.$/m, o.out);
   assert.doesNotMatch(o.out, /^Back: alpha builder/m);
   // listed only after 30 s: the restart waits for it, then says Back
   const slow = machine({ beads: work });
@@ -683,7 +683,7 @@ test('a host manager\'s unit restart that left the same old session running is t
   m.now = iso(Date.parse(T0) + 200 * MIN);
   const took = pass();
   assert.equal(units.length, 2, took.lines.join('\n'));
-  assert.ok(took.lines.some((l) => /^Stale: host-manager .*; held: restarted .* onto 1\.2\.0, and its session still records 1\.1\.0; not tried again\.$/.test(l)), took.lines.join('\n'));
+  assert.ok(took.lines.some((l) => /^Stale: host-manager .*; held: restarted .* onto 1\.2\.0, and it still runs 1\.1\.0; not tried again\.$/.test(l)), took.lines.join('\n'));
   assert.deepEqual(R.ledger(m.alpha.root).filter((x) => x.type === 'restart').map((x) => x.from_session), [hm.sessionId, hm.sessionId]);
 });
 

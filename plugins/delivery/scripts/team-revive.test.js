@@ -758,7 +758,7 @@ test('the owner pause holds a restart; a restart onto a version that did not tak
   register(b.p, 'chief-of-staff', { plugin_version: '0.43.55', now: iso(Date.parse(T0) - H) });
   const r2 = restartRun(b.p, ['start'], { live: b.live });
   assert.equal(r2.stops.length, 0, r2.out);
-  assert.match(r2.out, /held: restarted .* onto 0\.43\.74, and its session still records 0\.43\.55; not tried again/);
+  assert.match(r2.out, /held: restarted .* onto 0\.43\.74, and it still runs 0\.43\.55; not tried again/);
   // within the hour of any start, the hourly cap holds it
   const c = staleTeam();
   R.record(c.p.root, { type: 'start', at: iso(Date.parse(T0) - 10 * 60e3), instance: 'chief-of-staff', pid: 1 });
@@ -1403,6 +1403,20 @@ test('N1: the session that runs the pass is never restarted from inside, a busy 
   assert.match(again.lines.join('\n'), /one start an hour|not tried again/);
 });
 
+test('N1: a unit restart that fails after stopping the session counts toward the caps: the next pass restarts nothing and says why', () => {
+  const { p, live } = staleTeam();
+  const calls = [];
+  const pass = () => TR.revive(p.root, p.team, { start: true, env: { DELIVERY_HOST: 'pc' }, now: T0, bd: store(BUSY), live, prs: [], alive: () => false, configDir: p.config, installed: '0.43.74', unitOf: () => ownUnit(), restartUnit: (u) => { calls.push(u); throw new Error('Job failed'); }, relist: () => live });
+  const first = pass();
+  assert.deepEqual(calls, [OWN_UNIT]);
+  assert.match(first.lines.join('\n'), /systemctl --user restart delivery-role-chief-of-staff-abc12345\.service failed: Job failed/);
+  const row = R.ledger(p.root).find((x) => x.type === 'restart-failed');
+  assert.equal(row.stopped, 'maybe', 'the row says the session may have been stopped, which the caps count');
+  const second = pass();
+  assert.deepEqual(calls, [OWN_UNIT], 'a second pass restarts nothing');
+  assert.match(second.lines.join('\n'), /one start an hour/);
+});
+
 test('N2: a stale session is named by the version the folder\'s history says it loaded, or "an older version (not recorded)", never the roster\'s number', () => {
   const { p, live } = staleTeam({ version: '0.62.0' });
   const known = TR.revive(p.root, p.team, { start: false, env: { DELIVERY_HOST: 'pc' }, now: T0, bd: store(BUSY), live, prs: [], alive: () => false, configDir: p.config, installed: '0.43.74', loadedVersion: () => '0.43.73' });
@@ -1410,6 +1424,9 @@ test('N2: a stale session is named by the version the folder\'s history says it 
   const unknown = TR.revive(p.root, p.team, { start: false, env: { DELIVERY_HOST: 'pc' }, now: T0, bd: store(BUSY), live, prs: [], alive: () => false, configDir: p.config, installed: '0.43.74', loadedVersion: () => require('./lib/plugin-version.js').OLDER_UNRECORDED });
   assert.match(unknown.lines.join('\n'), /Stale: chief-of-staff runs an older version of the delivery plugin \(not recorded\) and 0\.43\.74 is installed/);
   assert.doesNotMatch(unknown.lines.join('\n'), /0\.62\.0/);
-  const none = TR.revive(p.root, p.team, { start: false, env: { DELIVERY_HOST: 'pc' }, now: T0, bd: store(BUSY), live, prs: [], alive: () => false, configDir: p.config, installed: '0.43.74', loadedVersion: () => null });
-  assert.doesNotMatch(none.lines.join('\n'), /0\.62\.0/, 'the roster number is not shown when the history knows nothing');
+  // the history knows nothing: an OLDER roster number still decides "stale", and is never shown
+  const old = staleTeam({ version: '0.40.0' });
+  const none = TR.revive(old.p.root, old.p.team, { start: false, env: { DELIVERY_HOST: 'pc' }, now: T0, bd: store(BUSY), live: old.live, prs: [], alive: () => false, configDir: old.p.config, installed: '0.43.74', loadedVersion: () => null });
+  assert.match(none.lines.join('\n'), /Stale: chief-of-staff/, 'the older roster number makes it stale');
+  assert.doesNotMatch(none.lines.join('\n'), /0\.40\.0/, 'the roster number is not shown when the history knows nothing');
 });

@@ -45,7 +45,7 @@ function budgetLines(st, A, team) {
   return lines;
 }
 
-async function main(argv, { cwd = process.cwd(), env = process.env, who: given, bd: givenBd, now, budget, budgetOpts, ask, gh, ci, pending } = {}) {
+async function main(argv, { cwd = process.cwd(), env = process.env, who: given, bd: givenBd, now, budget, budgetOpts, ask, gh, ci, pending, building } = {}) {
   const args = argv.filter((a) => !['--json', '--record'].includes(a));
   const json = argv.includes('--json');
   const recordIt = argv.includes('--record');
@@ -59,7 +59,7 @@ async function main(argv, { cwd = process.cwd(), env = process.env, who: given, 
   if (!who.root) return { code: 2, out: 'plan.js: no project found; pass --project <root>' };
   // the day's plan is the Chief of Staff's own project's: never another one named on the command line
   if (cmd === 'today' && project !== undefined && require('path').resolve(project) !== require('path').resolve(who.root)) return { code: 1, out: 'plan.js: the plan is for your own project.\nRun it there: `plan.js today`' };
-  if (['today', 'brief', 'routed'].includes(cmd)) return daily(cmd, who, { bd: givenBd, now, budget, budgetOpts, gh, ci, json, limit, pending });
+  if (['today', 'brief', 'routed'].includes(cmd)) return daily(cmd, who, { bd: givenBd, now, budget, budgetOpts, gh, ci, json, limit, pending, building, env });
   if (!['budget', 'select'].includes(cmd)) return { code: 2, out: USAGE };
   if (recordIt) { const p = writerProblem(who); if (p) return { code: 1, out: `plan.js: ${p}` }; }
   const bd = givenBd || require('./lib/bd.js').makeBd({ cwd: who.root });
@@ -127,8 +127,20 @@ async function main(argv, { cwd = process.cwd(), env = process.env, who: given, 
 }
 
 // ---- the Chief of Staff's day (lib/daily-plan.js) ----
+// The headline of building.js for this project: beads in progress against the sessions that are open. A read that
+// fails is said, never skipped. building: { live, ...deps } for a test; a test run without `building` has no line.
+function buildingLine(who, { bd, now, building = {}, env }) {
+  const B = require('./building.js');
+  try {
+    let live = building.live;
+    if (live === undefined) live = require('./watchdog.js').liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env);
+    const at = now ? Date.parse(now) : Date.now();
+    return B.headline([B.readProduct(who.root, live, at, { bd: () => bd, ...building })]);
+  } catch (err) { return `Not known what is being built: could not read it (${String(err && err.message).split('\n')[0].slice(0, 100)}).`; }
+}
+
 const ROUTE_HINT = 'Send each item to its role with SendMessage, carrying its reference in [brackets]; `plan.js routed` lists what is not sent yet.';
-function daily(cmd, who, { bd: givenBd, now, budget, budgetOpts, gh, ci, json, limit: asked, pending }) {
+function daily(cmd, who, { bd: givenBd, now, budget, budgetOpts, gh, ci, json, limit: asked, pending, building, env = process.env }) {
   const DP = require('./lib/daily-plan.js');
   if (cmd === 'routed') {
     const u = DP.unrouted(who.root, { now });
@@ -149,7 +161,14 @@ function daily(cmd, who, { bd: givenBd, now, budget, budgetOpts, gh, ci, json, l
   }
   if (cmd === 'brief') {
     const own = require('./lib/goal.js').value(who.root, 'briefing_lines', { warn: false }) || 12;
-    return { code: 0, out: DP.brief(f, { prev: DP.previous(who.root, DP.today(now)), limit: asked ? Math.min(asked, own) : own }).join('\n') };
+    const limit = asked ? Math.min(asked, own) : own;
+    // what is really running now (building.js's first line) is part of the brief, so the reply is the brief as
+    // printed and nothing about what is being built is added from memory; it takes one of the lines. A test run
+    // that does not inject `building` gets the brief without it (it would read this host's real sessions).
+    if (building === undefined && require('./lib/service-directory.js').isTestRun(env)) return { code: 0, out: DP.brief(f, { prev: DP.previous(who.root, DP.today(now)), limit }).join('\n') };
+    const say = buildingLine(who, { bd, now, building: building || {}, env });
+    const lines = DP.brief(f, { prev: DP.previous(who.root, DP.today(now)), limit: Math.max(1, limit - 1) });
+    return { code: 0, out: [lines[0], say, ...lines.slice(1)].join('\n') };
   }
   let row;
   try { row = DP.record(who.root, f, { by: who.instance, now }); } catch (err) { return { code: 1, out: `plan.js: the plan was not recorded (${String(err.message).split('\n')[0]}).\nRetry: \`plan.js today\`` }; }

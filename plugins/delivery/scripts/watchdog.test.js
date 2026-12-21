@@ -1174,7 +1174,7 @@ test('8wz: a watchdog run wakes a session that ran an older plugin fresh, and on
   };
   const old = run('0.1.0');
   assert.equal(old.wake, 'fresh');
-  assert.match(old.args[5], new RegExp(`ran the delivery plugin 0\\.1\\.0, and ${now.replace(/\./g, '\\.')} is installed now`));
+  assert.match(old.args[5], new RegExp(`ran an older delivery plugin \\(version not recorded\\), and ${now.replace(/\./g, '\\.')} is installed now`));
   assert.equal(run(now).wake, 'resume');
 });
 
@@ -2800,7 +2800,9 @@ function product(h, servedBy, { commit = true, afterCommit = null } = {}) {
 test('install and uninstall from a role session: the Chief of Staff for its own project and a committed served product; no other role, no other project', () => {
   const h = harness({});
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-home-'));
-  const as = (role, args, extra = {}) => watchdog.main(args, { cwd: h.roleDir(role), env: { ...process.env, DELIVERY_ROLE: role, DELIVERY_PROJECT_ROOT: h.root }, platform: 'darwin', home, has: () => false, hostUnit: { sdFetch: () => ({ unreachable: 'none in a test' }) }, ...extra });
+  const HM0 = require('./lib/host-manager.js');
+  const env0 = { ...process.env, DELIVERY_ROLE: COS, DELIVERY_PROJECT_ROOT: h.root, XDG_CONFIG_HOME: path.join(home, 'cfg') };
+  const as = (role, args, extra = {}) => watchdog.main(args, { cwd: h.roleDir(role), env: { ...env0, DELIVERY_ROLE: role }, platform: 'darwin', home, has: () => false, hostUnit: { sdFetch: () => ({ unreachable: 'none in a test' }) }, ...extra });
   const own = as(COS, ['install']);
   assert.equal(own.code, 0, own.out);
   assert.match(own.out, new RegExp(`runs \`watchdog.js run --project ${esc(h.root)}\``));
@@ -2810,6 +2812,11 @@ test('install and uninstall from a role session: the Chief of Staff for its own 
   assert.equal(as(COS, ['wake']).code, 1);
   // H1: a product counts only by its committed team.json, naming this project on its chief-of-staff role
   const served = product(h, { [COS]: h.root });
+  // a product that names this project but that the host does not know is refused; once it is on the host's list it is allowed
+  const unknown = as(COS, ['install', '--project', served]);
+  assert.equal(unknown.code, 1, 'a repository that only names this project is not a known product');
+  assert.match(unknown.out, /not a known product/);
+  HM0.addHostTeam(HM0.hostFile(env0, home), served);
   const yes = as(COS, ['install', '--project', served]);
   assert.equal(yes.code, 0, yes.out);
   assert.match(yes.out, new RegExp(`--project ${esc(fs.realpathSync(served))}`));
@@ -2835,7 +2842,9 @@ test('install from a role session, in a child process with the role environment:
   const h = harness({});
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-home-'));
   const served = product(h, { [COS]: h.root });
-  const child = (role, env = {}, args = ['install', '--project', served]) => spawnSync('node', [path.join(__dirname, 'watchdog.js'), ...args], { cwd: h.roleDir(role), encoding: 'utf8', env: { ...process.env, HOME: home, DELIVERY_ROLE: role, DELIVERY_ROLE_DIR: h.roleDir(role), DELIVERY_PROJECT_ROOT: h.root, ...env } });
+  const cfg = path.join(home, 'cfg');
+  require('./lib/host-manager.js').addHostTeam(require('./lib/host-manager.js').hostFile({ XDG_CONFIG_HOME: cfg }, home), served);
+  const child = (role, env = {}, args = ['install', '--project', served]) => spawnSync('node', [path.join(__dirname, 'watchdog.js'), ...args], { cwd: h.roleDir(role), encoding: 'utf8', env: { ...process.env, HOME: home, XDG_CONFIG_HOME: cfg, DELIVERY_ROLE: role, DELIVERY_ROLE_DIR: h.roleDir(role), DELIVERY_PROJECT_ROOT: h.root, ...env } });
   const ok = child(COS);
   assert.equal(ok.status, 0, ok.stderr + ok.stdout);
   assert.match(ok.stdout, /^Dry run\./);
@@ -2859,4 +2868,39 @@ test('install from the host manager\'s session: any team on the host list, none 
   assert.equal(off.code, 1);
   assert.match(off.out, /neither its project nor a product it serves/);
   assert.equal(hm(h.root).code, 0, 'its own project');
+});
+
+test('install and uninstall from a role session act for the session\'s own role only: the working directory of another team\'s Chief of Staff or of the host manager gives no powers (second review, HIGH)', () => {
+  const h = harness({});
+  const other = harness({});
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-home-'));
+  const HM = require('./lib/host-manager.js');
+  const base = { ...process.env, DELIVERY_ROLE: COS, DELIVERY_ROLE_DIR: h.roleDir(COS), DELIVERY_PROJECT_ROOT: h.root, XDG_CONFIG_HOME: path.join(home, 'cfg') };
+  const listed = product(h, null);
+  HM.addHostTeam(HM.hostFile(base, home), listed);
+  HM.addHostTeam(HM.hostFile(base, home), other.root);
+  // a host manager's role directory: its marker names the host-manager instance
+  const hmDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-hmdir-'));
+  fs.writeFileSync(path.join(hmDir, '.delivery-role.json'), JSON.stringify({ instance: 'host-manager', role: 'host-manager', project_root: h.root }));
+  const run = (cwd, args, env = base) => watchdog.main(args, { cwd, env, platform: 'darwin', home, has: () => false, hostUnit: { sdFetch: () => ({ unreadable: 'none in a test' }) } });
+  // from its own directory: allowed
+  assert.equal(run(h.roleDir(COS), ['install']).code, 0);
+  for (const verb of ['install', 'uninstall']) {
+    // (a) another team's chief-of-staff directory, with this team's session environment
+    const a = run(other.roleDir(COS), [verb, '--project', other.root]);
+    assert.equal(a.code, 1, `${verb} in another team's directory: ${a.out}`);
+    assert.match(a.out, /not this session's own/);
+    assert.equal(run(other.roleDir(COS), [verb]).code, 1, `${verb} with no --project there reaches that team too`);
+    // (b) the host manager's directory: its powers are not taken
+    const b = run(hmDir, [verb, '--project', listed]);
+    assert.equal(b.code, 1, `${verb} in the host manager's directory: ${b.out}`);
+    assert.match(b.out, /not this session's own/);
+  }
+  assert.equal(fs.existsSync(path.join(other.root, '.delivery', 'watchdog')), false, 'nothing was written for the other team');
+  // the same refusal when the directory variable is gone but the role id stays: the marker must name the session's role
+  const noDir = { ...base }; delete noDir.DELIVERY_ROLE_DIR;
+  assert.equal(run(hmDir, ['install', '--project', listed], noDir).code, 1);
+  // the host manager's own session, in its own directory, keeps its powers
+  const hmEnv = { ...base, DELIVERY_ROLE: 'host-manager', DELIVERY_ROLE_DIR: hmDir };
+  assert.equal(run(hmDir, ['install', '--project', listed], hmEnv).code, 0);
 });

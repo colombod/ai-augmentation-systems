@@ -1013,7 +1013,7 @@ The owner runs the enterprise; the Chief of Staff runs the team for the owner (R
   record, then stops the product's running role sessions and wakes (a Remote Control session by its server, a session a
   unit the plugin wrote by that unit; a unit the plugin did not write is named, never changed), keeping the calling session
   unless `--include-self`. `--project` names a product whose committed manifest says your project serves it (`served_by`; not with `--all-products`); every product's Chief of Staff is kept up (so its pause can be lifted) unless `--include-self`; a bare one-word quote records as a stop only with the statement `stop`; words that say everything cover your project and every product it serves, and `--all-products` every product on the host. The cited input must be under 60 minutes old. A unit the plugin wrote is stopped even with no live session, and `run-session` starts nothing for a stopped team (the Chief of Staff's unit only when the stop used `--include-self`); `start.js --launch` installs and starts nothing while stopped. It prints
-  what it stopped and what it could not, and exits 1 if anything asked for still runs. The start pass, its restarts and
+  what it stopped and what it could not, and exits 1 if anything asked for still runs. Its last line, whenever it paused a product, is the one sentence the owner is told about resuming (`owner-stop.js RESUME_LINE`: a resume is the owner's Yes in the question box `goal.js ask pause off` puts up, and nothing starts before it); the Chief of Staff passes it on as printed. The start pass, its restarts and
   the watchdog's wakes read the pause, so nothing comes back; resuming still takes the Yes in goal.js's question box.
 - **The mechanical pause.** `goal.js pause --trigger andon:<ev-row-id>` (Delivery Manager, Chief of
   Staff, or the Reality Checker, whose `run-record` raises it on a counting fail) cites a failed check row that `evidence.js add` wrote (by the Delivery Manager or a Reality
@@ -1124,7 +1124,7 @@ judgement in between (`scripts/lib/daily-plan.js`).
   mismatch. Warn only. `plan.js routed [--json]` lists today's items not yet sent to their role, and the
   misroutes. The recipient is read from the manifest's instance names, the roster's session ids, a
   role's display name, or DM, PM, CoS and RC; anything else is an unknown session.
-- **The briefing.** `plan.js brief` renders the owner's briefing. It leads with what shipped since the last
+- **The briefing.** `plan.js brief` renders the owner's briefing, and its second line is `building.js`'s headline (what is really running now: work marked in progress against the open sessions, or "Not known what is being built: could not read ..."); the Chief of Staff replies with the output as printed and says nothing about who is building what from anywhere else. It leads with what shipped since the last
   plan of an earlier day ("since yesterday", or "since <date>" when that plan is older): a count line,
   then one plain line per story or fix (`bug`, `security`) that moved, up to four ("And N more
   changes"), each marked from its `state-*` label as merged, live or checked on the customer's app,
@@ -1445,8 +1445,9 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   what it would write and how to remove it; `--apply` writes it; `watchdog.js uninstall` removes it in
   every form (running it again says "Nothing to remove"). The owner has no terminal, so the Chief of Staff and the
   host manager run `install` and `uninstall` from their own sessions (lane group `watchdog-install`), for their own
-  project and, with `--project <root>`, for a product whose committed team.json (read from git HEAD, never the working file) names their project in `served_by` on its chief-of-staff role
-  (the host manager: any team on the host's list); the script refuses every other role and every other project.
+  project and, with `--project <root>`, for a product that both (1) has a committed team.json (read from git HEAD, never the working file) naming their project in `served_by` on its chief-of-staff role and
+  (2) is a product the host knows: on the host manager's team list, or with a prepared team folder whose role markers name it (a repository that only claims to be served is refused)
+  (the host manager: any team on the host's list). The role is the session's own marker, the one in `DELIVERY_ROLE_DIR`; a marker found from the working directory that is another directory than `DELIVERY_ROLE_DIR`, or another instance than `DELIVERY_ROLE`, is not the session's (another team's Chief of Staff directory, the host manager's directory, a builder's) and gives no powers. The script refuses every other role and every other project; `session-address.js --project` follows the same rule.
   Nothing installs it by itself. `wake` and `run` are refused to every role session, and `install` and
   `uninstall` to every role but those two, `any` lanes included and whatever the
   form (the job shim with any arguments, a compound command such as `if ...; then ...; fi`, a chain, a wrapper such as `env`, `nohup` or `timeout`, `bash -c`, `eval`, `$(...)`, `node -e`,

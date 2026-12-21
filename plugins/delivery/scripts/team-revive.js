@@ -363,7 +363,7 @@ function restartStale(root, f, a, { env, bin, spawn, stop, relist, systemdRun = 
           continue;
         }
         const why = String(err.message || err).trim().split('\n')[0].slice(0, 200);
-        R.record(root, { type: 'restart-failed', at, instance: i.instance, unit: st.unit, from: st.version, to: st.installed, error: why, ...forced });
+        R.record(root, { type: 'restart-failed', at, instance: i.instance, unit: st.unit, stopped: 'maybe', from: st.version, to: st.installed, error: why, ...forced });
         // a restart that failed may have stopped the unit's session first: said so, never as nothing changed
         out[i.instance] = { why: `systemctl --user restart ${st.unit} failed: ${why}`, stopped: 'maybe' };
         continue;
