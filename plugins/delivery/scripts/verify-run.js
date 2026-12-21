@@ -88,24 +88,28 @@ function checkoutDeployed({ roleDir, team, sha, bead, env, spawn }) {
   return { dir: c.dir, sha: at, url };
 }
 
-// The step's environment. By default the role's DELIVERY_* and beads variables are cleared, so a command
-// cannot write as the checker by accident. A step marked as_role (reality-check.js refine --as-role) runs
-// as the Reality Checker itself: a writer such as operator.js sync finds its role only through
-// DELIVERY_ROLE (role-context.js validMarker), and the code it runs is the deployed sha, not a pull
+// The step's environment. By default the role's DELIVERY_* and beads variables are cleared, and the step is started
+// with its role dropped (DELIVERY_ROLE_DROPPED=1, lib/session-identity.js judge): the step runs under the Reality
+// Checker's session, which is the role the plugin's scripts read from the processes above them, and the mark takes
+// that role away, so a command cannot write as the checker by accident. A step marked as_role (reality-check.js
+// refine --as-role) runs as the Reality Checker itself, with its variables and without the mark: a writer such as
+// operator.js sync then records as the session above it, and the code it runs is the deployed sha, not a pull
 // request. Git's repository variables are cleared either way.
 // DELIVERY_PLUGIN_ROOT names the plugin this runner runs from (the launcher's installed one), so a step
 // reaches plugin files version-free and survives the next install (lib/launcher.js versionFree).
 function stepEnv(env, who, step) {
+  const { DROPPED } = require('./lib/session-identity.js');
   const clean = { ...RR.cleanEnv(env), [L.ROOT_ENV]: PLUGIN_ROOT };
-  if (!step.as_role) return clean;
-  const role = Object.fromEntries(Object.entries(env).filter(([k]) => RR.ROLE_VARS.test(k)));
+  delete clean[DROPPED];
+  if (!step.as_role) return { ...clean, [DROPPED]: '1' };
+  const role = Object.fromEntries(Object.entries(env).filter(([k]) => RR.ROLE_VARS.test(k) && k !== DROPPED));
   return { ...clean, ...role, DELIVERY_ROLE: who.instance, DELIVERY_ROLE_DIR: who.roleDir, BEADS_ACTOR: who.actor };
 }
 
 const clip = (t) => (t.length > CAPTURE_MAX ? `${t.slice(0, CAPTURE_MAX)}\n[truncated: ${t.length - CAPTURE_MAX} more characters not kept]\n` : t);
 
 // operator.js's refusal without a role (its code, and the message's words); either names the fix
-const NO_ROLE = /not_allowed|no valid role marker/;
+const NO_ROLE = /not_allowed|no valid role marker|role dropped/;
 
 function run(who, store, bead, a, { cwd, env, now, spawn, verifyRecord }) {
   const wp = writerProblem(who, ['reality-checker']);

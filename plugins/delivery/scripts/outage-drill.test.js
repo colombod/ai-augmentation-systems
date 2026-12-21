@@ -22,19 +22,14 @@ const drillRecord = ({ labels = ['outage-drill:pc'], quote = QUOTE, text, asked 
 const verifyRecord = drillRecord();
 const scratchDir = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 
-// run is the Reality Checker's, read from this process's own working directory and role variables, never
-// from what a caller passes. The tests that call main in this process therefore run from the Reality
-// Checker's directory of a role harness, with its variables, and put the process back afterwards.
-const SAVED = { cwd: process.cwd(), DELIVERY_ROLE: process.env.DELIVERY_ROLE, DELIVERY_ROLE_DIR: process.env.DELIVERY_ROLE_DIR, DELIVERY_ROLE_ID: process.env.DELIVERY_ROLE_ID };
+// run is the Reality Checker's, read from the role session above this process (lib/session-identity.js), never
+// from what a caller passes. The tests that call main in this process therefore run as a command of the Reality
+// Checker's session of a role harness (the process tree given in code, testing/fake-procs.js), put back afterwards.
+const SI = require('./lib/session-identity.js');
+const FP = require('./testing/fake-procs.js');
 const RC_HARNESS = require('./testing/role-harness.js').harness();
-process.chdir(RC_HARNESS.roleDir('reality-checker'));
-process.env.DELIVERY_ROLE = 'reality-checker';
-process.env.DELIVERY_ROLE_DIR = RC_HARNESS.roleDir('reality-checker');
-delete process.env.DELIVERY_ROLE_ID;
-test.after(() => {
-  process.chdir(SAVED.cwd);
-  for (const k of ['DELIVERY_ROLE', 'DELIVERY_ROLE_DIR', 'DELIVERY_ROLE_ID']) { if (SAVED[k] === undefined) delete process.env[k]; else process.env[k] = SAVED[k]; }
-});
+SI.useProcsForTests(FP.inSession(RC_HARNESS.roleDir('reality-checker')));
+test.after(() => SI.useProcsForTests(FP.noSession()));
 
 function setup() {
   const dir = scratchDir('drill-');
@@ -443,10 +438,10 @@ test('the script refuses run in any role session but the Reality Checker\'s, wha
     `const r = D.main(['run', '--record', ${JSON.stringify(REC)}, '--cut-minutes', '30', '--restart'], { env: { DELIVERY_HOST: 'pc' }, hostname: 'pc', now: ${JSON.stringify(NOW)}, verifyRecord, exec: (a) => { cmds.push(a.join(' ')); return { status: 0 }; }, ps: () => '', who: { root, roleId: 'reality-checker', actor: 'x' } });`,
     'process.stdout.write(JSON.stringify({ code: r.code, out: r.out, cmds }));',
   ].join('\n'));
-  const { spawnSync } = require('child_process');
+  // a command of that role's session (a stand-in Claude Code process in its folder)
   const asRole = (inst) => {
     const env = { ...process.env, DELIVERY_ROLE: inst, DELIVERY_ROLE_DIR: h.roleDir(inst) };
-    const r = spawnSync(process.execPath, [child], { cwd: h.roleDir(inst), env, encoding: 'utf8', timeout: 30000 });
+    const r = FP.spawnInSession(h.roleDir(inst), process.execPath, [child], { env, timeout: 30000 });
     return JSON.parse(r.stdout || '{}');
   };
   for (const inst of ['builder-1', 'spike-researcher']) {
@@ -501,10 +496,10 @@ test('the lane refuses the drill run in every spelling and role variables naming
   }
 });
 
-// rv-206: the script takes its role from the role marker found from its own working directory, never
-// from DELIVERY_ROLE_DIR, the variables must agree with that marker, and outside a role session it runs
-// nothing. Each run is a child process, so the process's own directory and variables are the ones read.
-test('the script reads its role from its own working directory\'s marker: a spoofed role directory, disagreeing variables or no role session run nothing', () => {
+// rv-206, 0.65.23: the script takes its role from the role session above it (lib/session-identity.js), never from
+// its working directory or role variables, which the command sets; outside a role session it runs nothing. Each run
+// is a child process, so the processes above it are the ones read.
+test('the script reads its role from the session above it: the Reality Checker\'s folder and variables on another session\'s command, or no role session, run nothing', () => {
   const { harness } = require('./testing/role-harness.js');
   const h = harness();
   const dir = scratchDir('drill-own2-');
@@ -519,23 +514,32 @@ test('the script reads its role from its own working directory\'s marker: a spoo
   ].join('\n'));
   const { spawnSync } = require('child_process');
   const base = { ...process.env };
-  for (const k of ['DELIVERY_ROLE', 'DELIVERY_ROLE_DIR', 'DELIVERY_ROLE_ID']) delete base[k];
-  const call = (cwd, env) => JSON.parse(spawnSync(process.execPath, [child], { cwd, env, encoding: 'utf8', timeout: 30000 }).stdout || '{}');
+  for (const k of ['DELIVERY_ROLE', 'DELIVERY_ROLE_DIR', 'DELIVERY_ROLE_ID', 'DELIVERY_PROJECT_ROOT']) delete base[k];
+  const out = (r) => JSON.parse(r.stdout || '{}');
   const rcDir = h.roleDir('reality-checker');
+  const rcVars = [`DELIVERY_ROLE=reality-checker`, `DELIVERY_ROLE_DIR=${rcDir}`, 'DELIVERY_ROLE_ID=reality-checker'];
+  const blank = ['DELIVERY_ROLE=', 'DELIVERY_ROLE_DIR=', 'DELIVERY_ROLE_ID=', 'DELIVERY_PROJECT_ROOT='];
+  // session: the folder of the Claude Code session above (null: none), the command's directory, what its line sets
+  const call = (session, cwd, vars) => out(session
+    ? FP.spawnInSession(session, 'env', [...vars, process.execPath, child], { env: fs.existsSync(path.join(session, '.delivery-role.json')) ? { ...base, DELIVERY_ROLE: path.basename(session), DELIVERY_ROLE_DIR: session } : base, cmdCwd: cwd, timeout: 30000 })
+    : spawnSync('env', [...vars, process.execPath, child], { cwd, env: base, encoding: 'utf8', timeout: 30000 }));
+  const plain = scratchDir('drill-plain-');
   const cases = [
-    ['a builder naming the Reality Checker and its directory', h.roleDir('builder-1'), { ...base, DELIVERY_ROLE: 'reality-checker', DELIVERY_ROLE_DIR: rcDir }],
-    ['outside any role session', scratchDir('drill-nowhere-'), base],
-    ['the Reality Checker directory with a builder variable', rcDir, { ...base, DELIVERY_ROLE: 'builder-1' }],
-    ['the Reality Checker directory with no role variable', rcDir, base],
-    ['the Reality Checker directory with another role directory named', rcDir, { ...base, DELIVERY_ROLE: 'reality-checker', DELIVERY_ROLE_DIR: h.roleDir('builder-1') }],
+    ['a builder\'s session, in the Reality Checker\'s folder with its variables', h.roleDir('builder-1'), rcDir, rcVars],
+    ['a builder\'s session, in the Reality Checker\'s folder with every role variable blank', h.roleDir('builder-1'), rcDir, blank],
+    ['a builder\'s session, its own folder, claiming the Reality Checker', h.roleDir('builder-1'), h.roleDir('builder-1'), rcVars],
+    ['a Claude Code session in no role folder, in the Reality Checker\'s folder with its variables', plain, rcDir, rcVars],
+    ['no session, in the Reality Checker\'s folder with its variables', null, rcDir, rcVars],
+    ['outside any role session', null, scratchDir('drill-nowhere-'), []],
   ];
-  for (const [what, cwd, env] of cases) {
-    const r = call(cwd, env);
+  for (const [what, session, cwd, vars] of cases) {
+    const r = call(session, cwd, vars);
     assert.equal(r.code, 1, `${what}: ${r.out}`);
     assert.match(String(r.out), /run is the Reality Checker's/, what);
     assert.deepEqual(r.cmds, [], `${what}: nothing scheduled or cut`);
   }
-  const rc = call(rcDir, { ...base, DELIVERY_ROLE: 'reality-checker', DELIVERY_ROLE_DIR: rcDir });
+  // the Reality Checker's own session runs it, whatever its command's variables say
+  const rc = call(rcDir, scratchDir('drill-rc-'), blank);
   assert.equal(rc.code, 0, rc.out);
   assert.equal(rc.cmds.length, 3, 'the two schedules and the cut');
 });

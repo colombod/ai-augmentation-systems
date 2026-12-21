@@ -44,7 +44,8 @@ function product() {
 function setup() {
   const prod = product();
   const root = makeProject({ story: CLI_STORY, surfaces: CLI_SURFACES });
-  const roleDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vr-role-'));
+  // the Reality Checker's folder, named for it (a stand-in session started there is that role's: rcSession below)
+  const roleDir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'vr-role-')), 'reality-checker');
   fs.mkdirSync(path.join(roleDir, 'project'), { recursive: true });
   const bd = memBd([storyBead({ assignee: 't@pc/builder-1' })]);
   const team = { ...loadManifest(root).team, product_url: prod.dir };
@@ -399,8 +400,19 @@ test('lane: the Reality Checker may run verify-run.js run; the builder and the D
   assert.match(typed.out, /unknown option --result/);
 });
 
-// A writer such as operator.js sync finds its role only through DELIVERY_ROLE and the role marker. The
-// runner clears the role's variables by default; a step marked --as-role runs as the Reality Checker.
+// A writer such as operator.js sync reads its role from the session above it (lib/session-identity.js): in
+// production the runner runs inside the Reality Checker's session, so its steps do too (rcSession stands in for
+// that session). The runner drops the role for a step by default (DELIVERY_ROLE_DROPPED=1); a step marked
+// --as-role runs as the Reality Checker.
+// spawn for vr.main: the step's shell runs as a command of the Reality Checker's session, the rest as it is
+function rcSession(s) {
+  const RO = require('./lib/roster.js');
+  const ro = RO.readRoster(s.root);
+  ro.instances['reality-checker'] = { ...(ro.instances['reality-checker'] || {}), role_dir: s.roleDir };
+  RO.writeRoster(s.root, ro);
+  const FP = require('./testing/fake-procs.js');
+  return (file, args, o) => (file === '/bin/sh' ? FP.spawnInSession(s.roleDir, file, args, { ...o, cmdCwd: o.cwd }) : require('child_process').spawnSync(file, args, o));
+}
 test('run: operator.js sync in the role directory is refused not_allowed without --as-role, and passes with it', () => {
   const s = ready();
   const tj = path.join(s.root, '.delivery', 'team', 'team.json');
@@ -415,7 +427,8 @@ test('run: operator.js sync in the role directory is refused not_allowed without
   const env = { ...process.env, DELIVERY_ROLE: 'reality-checker', DELIVERY_ROLE_DIR: s.roleDir, BEADS_ACTOR: 't@pc/reality-checker' };
   delete env.DELIVERY_PROJECT_ROOT;
   const who = { root: s.root, team: { ...loadManifest(s.root).team, product_url: s.prod.dir }, instance: 'reality-checker', roleId: 'reality-checker', actor: 't@pc/reality-checker', roleDir: s.roleDir };
-  const verify = () => vr.main(['run', ID, '--criterion', '1'], { cwd: s.root, env, bd: s.bd, now: T.run, who });
+  const spawn = rcSession(s);
+  const verify = () => vr.main(['run', ID, '--criterion', '1'], { cwd: s.root, env, bd: s.bd, now: T.run, who, spawn });
   const command = `cd '${s.roleDir}' && ${opStep(s)} sync --format-check`;
   assert.equal(s.refine(1, command).code, 0);
   const without = verify();
@@ -619,12 +632,13 @@ test('run: a step naming operator.js sync through the project launcher is refine
   const env = { ...process.env, DELIVERY_ROLE: 'reality-checker', DELIVERY_ROLE_DIR: s.roleDir, BEADS_ACTOR: 't@pc/reality-checker' };
   delete env.DELIVERY_PROJECT_ROOT;
   const who = { root: s.root, team: { ...loadManifest(s.root).team, product_url: s.prod.dir }, instance: 'reality-checker', roleId: 'reality-checker', actor: 't@pc/reality-checker', roleDir: s.roleDir };
-  const r = vr.main(['run', ID, '--criterion', '1'], { cwd: s.root, env, bd: s.bd, now: T.run, who });
+  const spawn = rcSession(s);
+  const r = vr.main(['run', ID, '--criterion', '1'], { cwd: s.root, env, bd: s.bd, now: T.run, who, spawn });
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /: pass \(exit 0\)/);
   // the same step through a launcher edited after the refine: the runner refuses it before running anything
   fs.appendFileSync(L.launcherPath(s.root), '// edited\n');
-  const edited = vr.main(['run', ID, '--criterion', '1'], { cwd: s.root, env, bd: s.bd, now: T.run, who });
+  const edited = vr.main(['run', ID, '--criterion', '1'], { cwd: s.root, env, bd: s.bd, now: T.run, who, spawn });
   assert.equal(edited.code, 1, edited.out);
   assert.match(edited.out, /not the launcher the plugin writes/);
 });

@@ -76,7 +76,10 @@ function main(argv, { cwd = process.cwd(), env = process.env, procs, live, who: 
   let o;
   try { o = parse(argv); } catch (err) { return { code: 2, out: `session-address.js: ${err.message}\n${USAGE}` }; }
   if (o._.length !== 1) return { code: 2, out: USAGE };
-  let who = given || whoAmI({ cwd, env, project: o.project });
+  // where whoAmI refuses (a session above whose role is not clear, or the processes unread while the command names
+  // a role), this read-only command reads as from outside, and --project is refused below on the same identity
+  let who = given;
+  if (!given) { try { who = whoAmI({ cwd, env, project: o.project, procs }); } catch (err) { if (err.code !== require('./lib/gate-context.js').IDENTITY_REFUSED) throw err; who = require('./lib/gate-context.js').outsideWho({ cwd, env, project: o.project }); } }
   if (!given) {
     const SI = require('./lib/session-identity.js');
     const os = require('os');

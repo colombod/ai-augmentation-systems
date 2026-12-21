@@ -6,7 +6,8 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawn, spawnSync } = require('child_process');
+const { spawnSync } = require('child_process');
+const { spawnInSession, startInSession } = require('./testing/fake-procs.js');
 const { teamStatus } = require('./team-status.js');
 const { readRoster, ROSTER_REL } = require('./lib/roster.js');
 
@@ -14,14 +15,18 @@ const SCRIPT = path.join(__dirname, 'team-join.js');
 const FIXTURE = path.join(__dirname, 'testing', 'manifest');
 const PLUGIN_VERSION = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '.claude-plugin', 'plugin.json'), 'utf8')).version;
 
+// the project is named for its scratch directory, and its role folders are where it keeps them
+// (<project>-team/<instance> beside it), so a stand-in session started in one is that role's
 function scratch() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'team-join-'));
   fs.mkdirSync(path.join(root, '.delivery', 'team'), { recursive: true });
   for (const f of ['team.json', 'hosts.json']) fs.copyFileSync(path.join(FIXTURE, f), path.join(root, '.delivery', 'team', f));
+  const tj = path.join(root, '.delivery', 'team', 'team.json');
+  fs.writeFileSync(tj, JSON.stringify({ ...JSON.parse(fs.readFileSync(tj, 'utf8')), project: path.basename(root) }, null, 2));
   return root;
 }
 function roleDir(root, instance, extra = {}) {
-  const dir = path.join(root, 'roles', instance);
+  const dir = path.join(path.dirname(root), `${path.basename(root)}-team`, instance);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, '.delivery-role.json'), JSON.stringify({ instance, role: instance.replace(/-\d+$/, ''), project_root: root, actor: `dev@pc/${instance}`, host: 'pc', model: 'opus', prepared_at: '2026-10-12T10:00:00Z', ...extra }));
   return dir;
@@ -31,8 +36,14 @@ function env(extra = {}) {
   for (const k of Object.keys(e)) if (k.startsWith('DELIVERY_') || k === 'CLAUDE_CODE_SESSION_ID') delete e[k];
   return { ...e, ...extra };
 }
-function run(cwd, extra = {}, args = ['register']) {
-  return spawnSync(process.execPath, [SCRIPT, ...args], { cwd, env: env(extra), encoding: 'utf8' });
+// which role registers is read from the session above the command (lib/session-identity.js): a command run in a
+// role folder runs under a stand-in Claude Code session started there (testing/fake-procs.js), unless session names
+// another folder (the session's own) or null (no session above)
+const isRoleDir = (d) => fs.existsSync(path.join(d, '.delivery-role.json'));
+function run(cwd, extra = {}, args = ['register'], { session = isRoleDir(cwd) ? cwd : null, cmd = {} } = {}) {
+  const vars = Object.entries(cmd).map(([k, v]) => `${k}=${v}`);
+  return session ? spawnInSession(session, 'env', [...vars, process.execPath, SCRIPT, ...args], { cmdCwd: cwd, env: env(extra) })
+    : spawnSync('env', [...vars, process.execPath, SCRIPT, ...args], { cwd, env: env(extra), encoding: 'utf8' });
 }
 const rosterText = (root) => { try { return fs.readFileSync(path.join(root, ROSTER_REL), 'utf8'); } catch (e) { return null; } };
 
@@ -89,26 +100,47 @@ test('refuses when there is no session id, an instance not in the manifest, or a
   const ghost = roleDir(root, 'wizard');
   r = run(ghost, { CLAUDE_CODE_SESSION_ID: 'x' });
   assert.notEqual(r.status, 0);
-  assert.match(r.stderr, /not in team\.json/);
-  r = run(dir, { CLAUDE_CODE_SESSION_ID: 'x', DELIVERY_ROLE: 'staffing' });
-  assert.notEqual(r.status, 0);
-  assert.match(r.stderr, /staffing/);
+  assert.match(r.stderr, /wizard is not an instance in the team\.json/);
   assert.equal(rosterText(root), null);
 });
 
-test('DELIVERY_ROLE_DIR finds the role directory from elsewhere', () => {
+test('the session\'s own folder decides, from any directory', () => {
   const root = scratch();
   const dir = roleDir(root, 'staffing');
-  const r = run(root, { CLAUDE_CODE_SESSION_ID: 's', DELIVERY_ROLE: 'staffing', DELIVERY_ROLE_DIR: dir });
+  const r = run(root, { CLAUDE_CODE_SESSION_ID: 's', DELIVERY_ROLE: 'staffing', DELIVERY_ROLE_DIR: dir }, ['register'], { session: dir });
   assert.equal(r.status, 0, r.stderr);
   assert.ok(readRoster(root).instances.staffing);
+});
+
+// 0.65.23: the roster's session for a role is the one the watchdog wakes for it. A builder's session that runs the
+// command in the Chief of Staff's folder, with its variables or with every role variable blank, registers only
+// itself; a session in no role folder, or no session, registers nothing.
+test('a session registers only its own role, whatever folder and role variables its command names', () => {
+  const root = scratch();
+  const cos = roleDir(root, 'chief-of-staff');
+  const builder = roleDir(root, 'builder-1');
+  const claims = [{ DELIVERY_ROLE: 'chief-of-staff', DELIVERY_ROLE_DIR: cos }, { DELIVERY_ROLE: '', DELIVERY_ROLE_DIR: '', DELIVERY_ROLE_ID: '', DELIVERY_PROJECT_ROOT: '' }];
+  for (const cmd of claims) {
+    const r = run(cos, { CLAUDE_CODE_SESSION_ID: 'sess-builder', DELIVERY_ROLE: 'builder-1', DELIVERY_ROLE_DIR: builder }, ['register'], { session: builder, cmd });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /^registered builder-1 /);
+  }
+  assert.deepEqual(Object.keys(readRoster(root).instances), ['builder-1']);
+  // a Claude Code session in no role folder, and no session, claiming the Chief of Staff
+  const plain = fs.mkdtempSync(path.join(os.tmpdir(), 'team-join-plain-'));
+  for (const session of [plain, null]) {
+    const r = run(cos, { CLAUDE_CODE_SESSION_ID: 'sess-x' }, ['register'], { session, cmd: claims[0] });
+    assert.notEqual(r.status, 0, r.stdout);
+    assert.match(r.stderr, /nothing was registered/);
+  }
+  assert.equal(readRoster(root).instances['chief-of-staff'], undefined, 'the Chief of Staff was never registered');
 });
 
 test('two roles registering at once both land, under the roster lock', async () => {
   const root = scratch();
   const names = ['chief-of-staff', 'staffing', 'builder-1', 'builder-2'];
   const codes = await Promise.all(names.map((n) => new Promise((resolve) => {
-    const p = spawn(process.execPath, [SCRIPT, 'register'], { cwd: roleDir(root, n), env: env({ CLAUDE_CODE_SESSION_ID: `s-${n}` }) });
+    const p = startInSession(roleDir(root, n), process.execPath, [SCRIPT, 'register'], { env: env({ CLAUDE_CODE_SESSION_ID: `s-${n}` }) });
     p.on('close', resolve);
   })));
   assert.deepEqual(codes, [0, 0, 0, 0]);

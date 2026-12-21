@@ -42,12 +42,15 @@ function cleanEnv(env) {
   return out;
 }
 
-function roleOf({ cwd, roleDir, team }) {
+// The role folder whose review/ scratch area this uses: the one of the role session that runs the command, read
+// from the processes above it (lib/session-identity.js), never the command's own directory or DELIVERY_ROLE, so a
+// command cannot clone into another role's folder. procs (tests): the processes above.
+function roleOf({ cwd, roleDir, team, env = process.env, procs }) {
   if (roleDir && team) return { roleDir, team };
   try {
-    const { findRoleMarker, validMarker } = require('../hooks/scripts/role-context.js');
-    const v = validMarker(findRoleMarker(cwd));
-    if (v) return { roleDir: roleDir || v.roleDir, team: team || v.team };
+    const SI = require('./lib/session-identity.js');
+    const j = SI.judge(SI.identify(procs ? { procs } : {}), cwd, env);
+    if (j.role) return { roleDir: roleDir || j.role.roleDir, team: team || j.role.team };
   } catch (e) { /* no role: refused by the caller */ }
   return { roleDir: roleDir || null, team: team || null };
 }
@@ -192,12 +195,12 @@ function featureChecks(need, run, out) {
   return failed.size ? 1 : 0;
 }
 
-function main(argv, { env = process.env, cwd = process.cwd(), team, roleDir, spawn = spawnSync, out = console.log, err = console.error, platform = process.platform } = {}) {
+function main(argv, { env = process.env, cwd = process.cwd(), team, roleDir, spawn = spawnSync, out = console.log, err = console.error, platform = process.platform, procs } = {}) {
   const [cmd, pr, head, ...rest] = argv;
   const ok = (cmd === 'checkout' && PR.test(pr || '') && SHA.test(head || '') && !rest.length) || (cmd === 'test' && PR.test(pr || '') && head === undefined);
   if (!ok) { err(USAGE); return 2; }
-  const role = roleOf({ cwd, roleDir, team });
-  if (!role.roleDir) { err('review-run: refused: not in a role directory, so the scratch area (review/) is not known.'); return 2; }
+  const role = roleOf({ cwd, roleDir, team, env, procs });
+  if (!role.roleDir) { err('review-run: refused: no role session runs this command (its role folder is not known), so the scratch area (review/) is not known.'); return 2; }
   const ctx = { ...role, env, spawn, out, err, platform };
   return cmd === 'checkout' ? checkout(pr, head, ctx) : test(pr, ctx);
 }

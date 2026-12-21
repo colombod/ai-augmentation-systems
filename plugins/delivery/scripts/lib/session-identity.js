@@ -305,7 +305,9 @@ function identify({ procs = defaultProcs() } = {}) {
     // the nearest one that says it: the session this command belongs to
     const c = claims[0];
     const p = placed(c.marker, c.roleDir);
-    if (p.problem) return { kind: 'unclear', why: `the role marker ${c.file} is not that folder's own: ${p.problem}` };
+    // misplaced, marker: a role session whose folder no longer matches its project (a team.json that does not load or
+    // no longer lists it), for a caller that says what to restore (operator.js)
+    if (p.problem) return { kind: 'unclear', why: `the role marker ${c.file} is not that folder's own: ${p.problem}`, misplaced: true, marker: c.marker };
     // this command's own unit, when it is a role session's, is that instance's (host-manager.js roleUnitName,
     // lib/team-revive.js scopedCommand): a session started detached inside another role's unit stays in that unit
     if (inSessionUnit && !unitIsFor(unit, c.marker.instance, p.roleId)) return { kind: 'unclear', why: `this command runs in ${unit}, the unit of another role session, and the Claude Code process ${c.pid} above it is for ${c.marker.instance}` };
@@ -324,11 +326,32 @@ function identify({ procs = defaultProcs() } = {}) {
 }
 
 // { root, team, roleId, instance, actor, roleDir } as lib/gate-context.js whoAmI gives it, from a role identity
-const whoOf = (id) => ({ root: id.projectRoot, team: id.team, roleId: id.roleId, instance: id.instance, actor: id.marker.actor || null, roleDir: id.roleDir });
+const whoOf = (id) => ({ root: id.projectRoot, team: id.team, roleId: id.roleId, instance: id.instance, actor: sessionActor(id), roleDir: id.roleDir });
 
 // The role variables as the session has them, rebuilt from the identity: code further down that still reads them
 // (prepare-role's caller check, plugin-local's folder check) then judges the session that really runs.
 const roleEnv = (env, id) => ({ ...env, DELIVERY_ROLE: id.instance, DELIVERY_ROLE_ID: id.roleId, DELIVERY_ROLE_DIR: id.roleDir, DELIVERY_PROJECT_ROOT: id.projectRoot });
+
+// The actor a role session's records are written under: the BEADS_ACTOR its own process was started with
+// (prepare-role writes it into the role folder's settings), else its marker's. Never the command's own variable.
+const sessionActor = (id) => (id.env && typeof id.env.BEADS_ACTOR === 'string' && id.env.BEADS_ACTOR ? id.env.BEADS_ACTOR : id.marker.actor || null);
+
+// How a decision that needs the caller's role takes it, from an identity: { role: id } (a role session runs the
+// command: its role, whatever the command says), { refused: why } (a session is above and its role cannot be
+// established, or the processes cannot be read while the command names a role), or { outside: true, said } (no role
+// session runs it: the command's own environment and directory are never a role; said is what they claim, if
+// anything, for a caller that refuses on it).
+// DELIVERY_ROLE_DROPPED=1 on the command takes the role away (it can only refuse): verify-run.js runs a check step that
+// is not marked --as-role with it, so the step, a descendant of the Reality Checker's session, writes nothing in its name.
+const DROPPED = 'DELIVERY_ROLE_DROPPED';
+function judge(id, cwd, env) {
+  if (id.kind === 'role' && env[DROPPED] === '1') return { refused: `this command was started with its role dropped (${DROPPED}=1: a check step verify-run.js runs without --as-role), so it acts for no role`, dropped: true };
+  if (id.kind === 'role') return { role: id };
+  if (id.kind === 'unclear') return { refused: id.why };
+  const said = signs(cwd, env);
+  if (said && id.kind === 'unknown') return { refused: `${said}, and whether a role session runs this command cannot be read (${id.why}); a role is never taken from a command's environment or directory` };
+  return { outside: true, said };
+}
 
 // What this command's own environment and directory say about a role, read only to refuse: text | null.
 function signs(cwd, env) {
@@ -370,4 +393,4 @@ function trustedEnv(id, env, { accountHome = () => os.userInfo().homedir } = {})
   return { env: out, home: out.HOME || null, notes };
 }
 
-module.exports = { identify, isSession, unitIsFor, markerAt, placed, whoOf, roleEnv, signs, trustedEnv, linuxProcs, darwinProcs, realProcs, defaultProcs, useProcsForTests, SESSION_UNIT, HOST_INITS, PLAIN_NAME, JOB_KEYS };
+module.exports = { identify, isSession, markerAt, placed, whoOf, roleEnv, signs, judge, DROPPED, sessionActor, unitIsFor, trustedEnv, linuxProcs, darwinProcs, realProcs, defaultProcs, useProcsForTests, SESSION_UNIT, HOST_INITS, PLAIN_NAME, JOB_KEYS };

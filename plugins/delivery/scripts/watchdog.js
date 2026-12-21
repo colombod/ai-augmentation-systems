@@ -972,7 +972,12 @@ function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, ro
   try { o = parse(argv); } catch (err) { return { code: 2, out: `watchdog.js: ${err.message}\n${USAGE}` }; }
   const [cmd] = o._;
   if (!['check', 'pass', 'wake', 'run', 'install', 'uninstall'].includes(cmd)) return { code: 2, out: USAGE };
-  const who = whoAmI({ cwd, env, project: o.project });
+  // the session's role and project (lib/gate-context.js whoAmI, from the processes above); where whoAmI refuses (a
+  // session above whose role is not clear, or the processes unread while the command names a role), the command
+  // reads as from outside here and the checks below, which read the same identity, refuse what it may not do
+  const GC = require('./lib/gate-context.js');
+  let who;
+  try { who = whoAmI({ cwd, env, project: o.project, procs }); } catch (err) { if (err.code !== GC.IDENTITY_REFUSED) throw err; who = GC.outsideWho({ cwd, env, project: o.project }); }
   let root = who.root;
   let home = givenHome || os.homedir();
   // the environment the job is written with, and the lines that say when it is not the command's own

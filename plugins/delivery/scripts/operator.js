@@ -7,7 +7,7 @@
 const fs = require('fs');
 const path = require('path');
 const { findProjectRoot, expandInstances, loadManifest, canonicalRoleId } = require('./lib/manifest.js');
-const { findRoleMarker, validMarker, bdOptionsFor } = require('../hooks/scripts/role-context.js');
+const { bdOptionsFor } = require('../hooks/scripts/role-context.js');
 const { makeBd } = require('./lib/bd.js');
 const { readRoster } = require('./lib/roster.js');
 const transcript = require('./lib/transcript.js');
@@ -113,13 +113,24 @@ function parseSince(v) {
 
 // ---- context ----
 
-function buildContext(flags) {
+// The role session that runs this command is read from the processes above it (lib/session-identity.js), never
+// from the command's environment or working directory: `cd <the Chief of Staff's folder> && DELIVERY_ROLE=
+// chief-of-staff operator.js decide ...` from a builder's session records nothing as the Chief of Staff. Reading
+// works anywhere; a writer needs that role session (requireWriter). procs (tests): the processes above.
+function buildContext(flags, { procs } = {}) {
   const cwd = process.cwd();
+  const SI = require('./lib/session-identity.js');
+  const id = SI.identify(procs ? { procs } : {});
+  const j = SI.judge(id, cwd, process.env);
   let valid = null;
   let markerError = null;
-  let found = null;
-  try { found = findRoleMarker(cwd); } catch (e) { found = null; }
-  try { valid = validMarker(found); } catch (e) { valid = null; markerError = e; }
+  if (j.role) {
+    try {
+      const { team, hosts } = loadManifest(id.projectRoot);
+      const entry = expandInstances(team).find((i) => i.instance === id.instance);
+      valid = entry ? { marker: id.marker, team, hosts, role: entry.role, roleDir: id.roleDir } : null;
+    } catch (e) { valid = null; markerError = e; }
+  }
   let projectRoot = flags.project ? path.resolve(flags.project) : null;
   if (!projectRoot) projectRoot = (valid && valid.marker.project_root) || findProjectRoot(cwd);
   if (!projectRoot) throw new UsageError('no delivery project found: run from a role session or pass --project <root>');
@@ -139,15 +150,19 @@ function buildContext(flags) {
     refreshed: false,
     warnings: [],
     markerError,
+    // why the session's role could not be established: writers refuse with it
+    identityRefused: j.refused || null,
   };
-  // a role session whose project manifest does not load (or no longer lists it): say what to restore
-  if (!valid && found && found.marker && process.env.DELIVERY_ROLE === found.marker.instance) {
+  // a role session whose project manifest does not load (or no longer lists it, or retired it): say what to restore
+  if (id.kind === 'unclear' && id.misplaced && id.marker && typeof id.marker.project_root === 'string' && path.isAbsolute(id.marker.project_root)) {
     let team = null;
-    try { team = loadManifest(projectRoot).team; } catch (e) { team = null; }
+    try { team = loadManifest(id.marker.project_root).team; } catch (e) { team = null; }
     let instances = [];
     try { instances = team ? expandInstances(team) : []; } catch (e) { instances = []; }
+    const entry = instances.find((i) => i.instance === id.marker.instance);
     if (!instances.length) ctx.manifestUnavailable = true;
-    else if (!instances.some((i) => i.instance === found.marker.instance)) ctx.unknownInstance = found.marker.instance;
+    else if (!entry) ctx.unknownInstance = id.marker.instance;
+    else if (entry.role.retired) ctx.retiredInstance = id.marker.instance;
   }
   if (ctx.by) {
     if (ctx.host) ctx.by.host = ctx.host;
@@ -171,11 +186,6 @@ function buildContext(flags) {
 }
 
 function requireWriter(ctx) {
-  // Without DELIVERY_ROLE_DIR the marker is found by walking up from the working directory, which can
-  // be another role's tree: a writer fails closed rather than record under the wrong instance.
-  if (process.env.DELIVERY_ROLE && !process.env.DELIVERY_ROLE_DIR) {
-    throw new R.OperatorError('role_dir_unset', `DELIVERY_ROLE is set (${process.env.DELIVERY_ROLE}) but DELIVERY_ROLE_DIR is not, so this session's own role marker cannot be told apart from one found above the working directory; nothing is recorded. Start the session through prepare-role (it sets both), or export DELIVERY_ROLE_DIR=<this role's directory> and retry. Reading (verify, show, pending, find, ledger) works anywhere`);
-  }
   if (ctx.by && ctx.projectFlag && real(ctx.projectFlag) !== real(ctx.valid.marker.project_root)) {
     throw new R.OperatorError('project_mismatch', `--project ${ctx.projectFlag} is not the project of this role (${ctx.valid.marker.project_root}); records are written to the role's own project only. Drop --project`);
   }
@@ -185,11 +195,14 @@ function requireWriter(ctx) {
   if (!ctx.by && ctx.unknownInstance) {
     throw new R.OperatorError('unknown_instance', `instance ${ctx.unknownInstance} is not in .delivery/team/team.json, so nothing is recorded from this session; restore .delivery/team/team.json or ask the chief of staff to add the instance`);
   }
-  if (ctx.valid && ctx.valid.role && ctx.valid.role.retired) {
-    throw new R.OperatorError('retired_instance', `instance ${ctx.by.instance} is retired in .delivery/team/team.json; its records stay verifiable but it records nothing new. Record from a live instance, or ask the chief of staff`);
+  if ((ctx.valid && ctx.valid.role && ctx.valid.role.retired) || ctx.retiredInstance) {
+    throw new R.OperatorError('retired_instance', `instance ${ctx.by ? ctx.by.instance : ctx.retiredInstance} is retired in .delivery/team/team.json; its records stay verifiable but it records nothing new. Record from a live instance, or ask the chief of staff`);
+  }
+  if (!ctx.by && ctx.identityRefused) {
+    throw new R.OperatorError('not_allowed', `which role session runs this command cannot be established (${ctx.identityRefused}), so nothing is recorded. Reading (verify, show, pending, find, ledger) works anywhere`);
   }
   if (!ctx.by) {
-    throw new R.OperatorError('not_allowed', 'no valid role marker for this session, so nothing can be recorded here; run operator.js from a delivery role session (prepare-role writes the marker and sets DELIVERY_ROLE). Reading (verify, show, pending, find, ledger) works anywhere');
+    throw new R.OperatorError('not_allowed', 'no role session runs this command (a role session is a Claude Code session started in its prepared role folder; the command\'s own directory and DELIVERY_ROLE do not make one), so nothing can be recorded here; run operator.js from a delivery role session. Reading (verify, show, pending, find, ledger) works anywhere');
   }
 }
 
@@ -813,7 +826,7 @@ const handlers = {
   },
 };
 
-function main(argv) {
+function main(argv, { procs } = {}) {
   if (!argv.length) { process.stderr.write(USAGE + '\n'); return 2; }
   const cmd = argv[0];
   if (cmd === '--help' || cmd === '-h' || cmd === 'help') { process.stdout.write(USAGE + '\n'); return 0; }
@@ -824,7 +837,7 @@ function main(argv) {
     // free text goes into records that are pushed: it names no person or key, as the captured words do not
     for (const k of ['quote', 'statement', 'question', 'answer', 'rationale', 'reason', 'grant', 'text', 'recommendation', 'options']) if (typeof flags[k] === 'string') flags[k] = require('./lib/pii.js').scrub(flags[k]);
     ctx.json = !!flags.json;
-    ctx = buildContext(flags);
+    ctx = buildContext(flags, { procs });
     return handlers[cmd](ctx, flags, pos);
   } catch (err) {
     if (err instanceof UsageError) {

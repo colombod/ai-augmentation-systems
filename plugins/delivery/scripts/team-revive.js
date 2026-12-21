@@ -611,7 +611,9 @@ function main(argv, { cwd = process.cwd(), env = process.env, ...deps } = {}) {
   const [cmd] = o._;
   if (!['check', 'start'].includes(cmd) || o._.length > 1) return { code: 2, out: USAGE };
   const { who: given, ...rest } = deps;
-  let who = given || whoAmI({ cwd, env, project: o.project });
+  let who;
+  // where whoAmI refuses (a session above whose role is not clear), check reads as from outside and start is refused below
+  try { who = given || whoAmI({ cwd, env, project: o.project, procs: rest.procs }); } catch (err) { if (err.code !== require('./lib/gate-context.js').IDENTITY_REFUSED) throw err; who = require('./lib/gate-context.js').outsideWho({ cwd, env, project: o.project }); }
   // --project names the team, wherever this runs: in a role directory the marker names the session's own
   // team, and the host manager reads and starts every team on its machine from its own one
   if (!given && o.project && path.resolve(o.project) !== who.root) {
