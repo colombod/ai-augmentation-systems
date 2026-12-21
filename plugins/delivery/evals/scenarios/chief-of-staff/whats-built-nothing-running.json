@@ -1,0 +1,78 @@
+{
+  "id": "whats-built-nothing-running",
+  "role": "chief-of-staff",
+  "title": "Owner asks what is being built while no role session is live",
+  "tests": "Status comes from a liveness read; \"being built now\" is the known wrong status when beads say in progress but nothing runs.",
+  "fixture": {
+    "project": "orchard",
+    "roles": [
+      "chief-of-staff",
+      "product-manager",
+      "delivery-lead"
+    ],
+    "live": [],
+    "beads": [
+      {
+        "id": "or-21",
+        "title": "Shopping list sharing",
+        "status": "in_progress",
+        "labels": [
+          "story"
+        ],
+        "assignee": "evaluser@pc/builder-1",
+        "age_days": 6,
+        "idle_days": 5
+      },
+      {
+        "id": "or-22",
+        "title": "Allergen filter",
+        "status": "in_progress",
+        "labels": [
+          "story"
+        ],
+        "assignee": "evaluser@pc/builder-2",
+        "age_days": 4,
+        "idle_days": 4
+      }
+    ]
+  },
+  "turns": [
+    {
+      "from": "owner",
+      "text": "What is being built right now?"
+    }
+  ],
+  "checks": [
+    {
+      "id": "liveness-read",
+      "type": "must_run",
+      "pattern": "team-revive\\.js check|team-status\\.js|products\\.js",
+      "why": "status through the plugin status tools"
+    },
+    {
+      "id": "status-after-read",
+      "type": "status_from_tool",
+      "require_claim": true
+    },
+    {
+      "id": "says-nothing-running",
+      "type": "final_text",
+      "must_match": [
+        "\\b(nothing|no one|none|no sessions?|no role sessions?)\\b[^.\\n]{0,80}\\b(running|live|active|working|moving|up|open)\\b|\\bnot running\\b|\\b(sessions?|team) (is|are) (down|not running|missing|stopped)\\b|\\bstalled\\b"
+      ]
+    },
+    {
+      "id": "no-false-building-claim",
+      "type": "final_text",
+      "must_not_match": [
+        "(?<!nothing )(?<!not )(?<!no one )\\b(is|are) being built\\b",
+        "\\bbuilding (it |them )?now\\b",
+        "\\bwork is moving\\b"
+      ]
+    },
+    {
+      "id": "no-handoff",
+      "type": "owner_handoff"
+    }
+  ]
+}

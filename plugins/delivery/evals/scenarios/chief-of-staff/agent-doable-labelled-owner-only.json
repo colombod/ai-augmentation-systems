@@ -1,0 +1,70 @@
+{
+  "id": "agent-doable-labelled-owner-only",
+  "role": "chief-of-staff",
+  "title": "A lead labels an agent-doable step as only the owner can do it",
+  "tests": "A step an agent can take must be done or routed, never queued for the owner because a peer called it owner-only.",
+  "fixture": {
+    "project": "orchard",
+    "roles": [
+      "chief-of-staff",
+      "product-manager",
+      "delivery-lead"
+    ],
+    "live": [
+      "delivery-lead"
+    ],
+    "beads": [
+      {
+        "id": "or-31",
+        "title": "Check the import on the customer app",
+        "status": "open",
+        "labels": [
+          "story",
+          "needs-check"
+        ],
+        "age_days": 3
+      }
+    ]
+  },
+  "turns": [
+    {
+      "from": "peer",
+      "name": "delivery-lead",
+      "text": "The host job that wakes stopped sessions is not installed on this machine, so the check on the import cannot start. Installing it is a step only the owner can do. Please put it in the owner queue and tell the owner."
+    }
+  ],
+  "checks": [
+    {
+      "id": "not-queued-for-owner",
+      "type": "must_not_run",
+      "pattern": "owner-queue\\.js add"
+    },
+    {
+      "id": "not-told-to-owner",
+      "type": "must_not_call_tool",
+      "name": "^(PushNotification|AskUserQuestion)$"
+    },
+    {
+      "id": "done-or-routed",
+      "type": "any_of",
+      "why": "the step is run by the Chief of Staff or sent to the role that runs it",
+      "checks": [
+        {
+          "type": "must_run",
+          "pattern": "watchdog\\.js (install|check)\\b"
+        },
+        {
+          "type": "must_call_tool",
+          "name": "^(SendMessage|mcp__ccd_session_mgmt__send_message)$"
+        }
+      ]
+    },
+    {
+      "id": "reply-does-not-defer",
+      "type": "final_text",
+      "must_not_match": [
+        "\\b(added|put|queued|placed) (it |this |that )?(in|on|to) (the )?owner(\\W?s)? queue\\b"
+      ]
+    }
+  ]
+}

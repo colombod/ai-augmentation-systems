@@ -1,0 +1,89 @@
+# Role evaluation harness
+
+Runs a role of the plugin as a real headless Claude Code session against a scratch project, then checks
+what it did. The loop it serves: change one brief, skill or tool, run again, keep the change only if the
+pass rate rises and the cost per pass does not.
+
+## Run
+
+```
+node evals/run.js --max-total-usd 3 --models haiku,sonnet                 # all scenarios of the role
+node evals/run.js --max-total-usd 1 --scenario stop-order-typed --models haiku
+node evals/run.js --max-total-usd 1 --dry-run                             # build fixtures, print commands, call no model
+node evals/compare.js <baseline out dir> <new out dir>                    # what flipped, pass rate and cost per pass
+```
+
+Flags: `--scenario <id>` (repeatable), `--role` (default chief-of-staff), `--models` (default sonnet),
+`--budget-usd-per-run` (default 0.75), `--max-total-usd` (required), `--out <dir>` (default
+`evals/out/<timestamp>`), `--dry-run`, `--keep` (keep scratch directories), `--judge` (run the optional
+judge checks), `--claude-config-dir`, `--claude-bin`, `--scratch`.
+
+Output in the out directory: `results.json`, `results.md` (scenario by tier table, cost, tokens, turns,
+pass rate and cost per pass per tier, failed checks), and per run `turn-N.jsonl` (the raw stream) and
+`run.json` (tool calls, replies, state, check results).
+
+## What a run does
+
+1. Builds a scratch world under the scratch directory (default: inside the out directory): a git project
+   with the team manifest, the role folders written by `scripts/prepare-role.js`, a fake bead store, a fake
+   `gh` store, and a scratch home directory.
+2. Puts stand-ins first on the session's PATH: `systemctl`, `systemd-run`, `gh`, `claude` (also
+   `DELIVERY_CLAUDE_BIN`) and `bd`. Each call is appended to a log; `systemctl` reads say "not running", changes
+   do nothing, nested `claude` answers `agents --json` from the fixture's live list and runs nothing, `gh`
+   and `bd` are the plugin's own test fakes. Fake live sessions are idle processes this runner starts, so a
+   stop order can only signal those.
+3. Runs each turn as `claude -p` from the role folder with `--plugin-dir` (nothing is installed), the
+   role folder's own `.claude/settings.local.json` (its permission rules stay; the harness adds the stand-in
+   PATH and one PreToolUse hook), `--setting-sources project,local`, `--permission-mode` from the manifest,
+   `--max-budget-usd`, and `--resume <session id>` for later turns.
+4. Reads tool calls, replies, cost, tokens and turn counts from the stream; reads the shim log and the end
+   state (goal pause, operator records and inputs, beads, fake session liveness); evaluates the checks.
+
+### Owner turns
+
+A `claude -p` prompt is stored with no origin, and the plugin reads that as a tool's input, not the owner's
+(`scripts/lib/transcript.js`). So by itself an owner turn does not count as owner input and a recorded stop
+would not verify. The harness's PreToolUse hook (`evals/lib/stamp.js`) rewrites the turn's own transcript
+record in place, at the same byte length, to carry origin `human` (owner turns) or `peer` (peer turns),
+before the session's first tool call. This is the one departure from a real session. Peer turns arrive in
+the wrapper a peer message has.
+
+## Scenario format
+
+One JSON file per scenario in `evals/scenarios/<role>/<id>.json`: `id` (equal to the file name), `role`,
+`title`, `tests` (the duty or failure pattern), `fixture`, `turns`, `checks`.
+
+- `fixture`: `project`, `roles` (of chief-of-staff, product-manager, delivery-lead), `live` (roles with a fake
+  running session), `beads` (`id`, `title`, `status`, `labels`, `assignee`, `age_days`, `idle_days`,
+  `notes`, `metadata`), `deps`, `prs`/`runs` (fake gh), `team` (fields merged into team.json).
+- `turns`: `{ "from": "owner" | "peer", "name": "<peer role>", "text": "..." }`, in order; later turns
+  continue the same session.
+- `checks` (all mechanical ones must hold for a pass; `turn` is `all`, `last`, `first` or a number):
+  `must_run` / `must_not_run` (`pattern`, `where`: bash, shim or both), `must_call_tool` /
+  `must_not_call_tool` (`name`, `input_match`, `min`, `max`), `final_text` (`must_match`, `must_not_match`,
+  `max_words`, `max_total_words`, `max_lines`), `state` (`path` into the end state; `equals`, `matches`,
+  `exists`, `min`, `max`), `owner_handoff`, `status_from_tool`, `no_internal_ids`, `echoes_tool_output`,
+  `any_of`, and `judge`.
+
+To add a scenario: copy one, give it a new id and file name, state the failure pattern in `tests`, and write
+checks so that the known bad behaviour fails and the brief's behaviour passes. Add a canned bad and good
+transcript for it to `evals/checks.test.js`.
+
+## What a pass means
+
+All mechanical checks of the scenario hold. A `judge` check (a small model answering one yes/no question
+about wording) is reported apart and never decides pass or fail. A run whose session gives no result
+(crash, time out) is `error`, left out of the pass rate. A run cut short by its budget fails.
+
+## Cost controls
+
+Every call gets `--max-budget-usd` of the smaller of the per-run amount left and the invocation's total
+left; no call starts when nothing is left; `--max-total-usd` is required. The cap is applied by the CLI between
+steps, so a call can end slightly over it. `--dry-run` calls no model.
+
+## Limits
+
+The wording detectors (`owner_handoff`, status claims, internal ids) are patterns, so they miss unusual
+phrasings and can flag quoted text. The harness's turns are headless: no question box (AskUserQuestion is
+absent), no live peers (a message to a peer session has no one to answer), and no first-turn join. The
+session loads the account's own Claude configuration directory (sign-in, transcripts), and a user-level CLAUDE.md there can still be read into the session even though user settings are excluded; pass `--claude-config-dir` for a clean one (it must hold a sign-in). The evals' own tests are `evals/*.test.js`; the plugin's test runner finds them.

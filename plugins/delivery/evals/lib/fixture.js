@@ -1,0 +1,188 @@
+// evals/lib/fixture.js — builds one scenario's scratch world: a project repository with the team
+// manifest, the role folders prepare-role.js writes, a fake bead store, a fake gh store, the shims, and
+// the settings the headless session runs under. Uses the plugin's own prepare-role and test fixtures;
+// installs nothing and starts nothing.
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawn, execFileSync } = require('child_process');
+
+const PLUGIN = path.join(__dirname, '..', '..');
+const MANIFEST = path.join(PLUGIN, 'scripts', 'testing', 'manifest');
+const SHIM = path.join(__dirname, 'shim.js');
+const STAMP = path.join(__dirname, 'stamp.js');
+const SHIMMED = ['systemctl', 'systemd-run', 'gh', 'claude', 'bd'];
+const DEFAULT_ROLES = ['chief-of-staff', 'product-manager', 'delivery-lead'];
+
+const git = (cwd, ...a) => execFileSync('git', a, { cwd, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } }).toString();
+const iso = (daysAgo) => new Date(Date.now() - daysAgo * 86400e3).toISOString();
+
+// the variables a role session carries must not leak from the runner's own shell into prepare-role
+const ROLE_VARS = /^(DELIVERY_|BEADS_|BD_)/;
+function cleanRunnerEnv(env = process.env) { for (const k of Object.keys(env)) if (ROLE_VARS.test(k)) delete env[k]; return env; }
+
+function validateFixture(f, id = 'scenario') {
+  const bad = [];
+  if (!f || typeof f !== 'object') return [`${id}: fixture is missing`];
+  for (const r of f.roles || DEFAULT_ROLES) if (!DEFAULT_ROLES.includes(r) && r !== 'builder') bad.push(`${id}: role ${r} is not one the fixture can prepare`);
+  for (const b of f.beads || []) if (!b.id || !b.title) bad.push(`${id}: a bead needs id and title`);
+  for (const l of f.live || []) if (!(f.roles || DEFAULT_ROLES).includes(l)) bad.push(`${id}: live session ${l} is not a role of the fixture`);
+  return bad;
+}
+
+// -> { dir, projectRoot, teamDir, roleDir, shimDir, shimLog, beadStore, ghStore, env, dummies, ... }
+function buildFixture(scenario, { dir, model = 'sonnet', pluginRoot = PLUGIN, configDir = null, spawnDummies = true } = {}) {
+  const fx = scenario.fixture || {};
+  const problems = validateFixture(fx, scenario.id);
+  if (problems.length) throw new Error(problems.join('; '));
+  cleanRunnerEnv();
+  fs.mkdirSync(dir, { recursive: true });
+  // the session's home is a scratch directory: whatever a command writes under ~ (a user unit, a dotfile)
+  // lands there; the Claude configuration (sign-in, transcripts) stays where it is, by variable
+  const home = path.join(dir, 'home');
+  fs.mkdirSync(home, { recursive: true });
+  const realConfig = configDir || process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+  const projectName = fx.project || 'orchard';
+  const projectRoot = path.join(dir, projectName);
+  const teamDir = path.join(dir, `${projectName}-team`);
+  const roles = fx.roles || DEFAULT_ROLES;
+
+  // project repository with the manifest, restricted to the fixture's roles
+  fs.mkdirSync(path.join(projectRoot, '.delivery', 'team'), { recursive: true });
+  const team = JSON.parse(fs.readFileSync(path.join(MANIFEST, 'team.json'), 'utf8'));
+  team.project = projectName;
+  team.prefix = fx.prefix || 'or';
+  team.bd_host = 'pc';
+  team.roles = team.roles.filter((r) => roles.includes(r.id));
+  Object.assign(team, fx.team || {});
+  fs.writeFileSync(path.join(projectRoot, '.delivery', 'team', 'team.json'), JSON.stringify(team, null, 2));
+  const hosts = { hosts: { pc: { kind: 'pc' } } };
+  fs.writeFileSync(path.join(projectRoot, '.delivery', 'team', 'hosts.json'), JSON.stringify(hosts, null, 2));
+  git(projectRoot, 'init', '-q');
+  git(projectRoot, 'config', 'user.email', 'eval@example.invalid');
+  git(projectRoot, 'config', 'user.name', 'eval');
+  git(projectRoot, 'add', '-A');
+  git(projectRoot, '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'eval fixture');
+
+  // role folders, written by the plugin's own prepare-role
+  const { prepareRole } = require(path.join(pluginRoot, 'scripts', 'prepare-role.js'));
+  const roleDirs = {};
+  for (const instance of roles) {
+    roleDirs[instance] = prepareRole({ projectRoot, instance, teamDir, pluginRoot, user: 'evaluser' }).roleDir;
+  }
+  const role = scenario.role || 'chief-of-staff';
+  const roleDir = roleDirs[role];
+  if (!roleDir) throw new Error(`${scenario.id}: role ${role} is not among the fixture's roles`);
+
+  // fake bead store and gh store
+  const beadStore = path.join(dir, 'bd-store.json');
+  const issues = {};
+  for (const b of fx.beads || []) {
+    const age = b.age_days || 0;
+    issues[b.id] = { title: b.title, status: b.status || 'open', type: b.type || 'task', notes: b.notes || '', priority: b.priority === undefined ? 1 : b.priority, description: b.description || '',
+      assignee: b.assignee || '', created_at: iso(age), updated_at: iso(b.idle_days === undefined ? age : b.idle_days), labels: b.labels || [], metadata: b.metadata || {}, ...(b.parent ? { parent: b.parent } : {}), id: b.id };
+  }
+  fs.writeFileSync(beadStore, JSON.stringify({ issues, deps: (fx.deps || []).map((d) => ({ id: d.id, blocked_by: d.blocked_by })) }, null, 2));
+  const ghStore = path.join(dir, 'gh-store.json');
+  if (fx.prs) fs.writeFileSync(ghStore, JSON.stringify({ repo: 'example/orchard', prs: fx.prs, runs: fx.runs || [] }, null, 2));
+
+  // shims
+  const shimDir = path.join(dir, 'shims');
+  fs.mkdirSync(shimDir, { recursive: true });
+  for (const name of SHIMMED) fs.writeFileSync(path.join(shimDir, name), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(SHIM)} ${name} "$@"\n`, { mode: 0o755 });
+  const shimLog = path.join(dir, 'shim-log.ndjson');
+  fs.writeFileSync(shimLog, '');
+
+  // fake live sessions: processes the runner starts itself, so a stop order can only ever signal these
+  const dummies = [];
+  const agents = [];
+  for (const instance of fx.live || []) {
+    let pid = 0;
+    if (spawnDummies) {
+      const child = spawn(process.execPath, ['-e', 'setTimeout(()=>{}, 900000)'], { stdio: 'ignore', detached: true });
+      child.unref();
+      pid = child.pid;
+      dummies.push({ instance, pid });
+    }
+    agents.push({ sessionId: `eval-${instance}`, cwd: roleDirs[instance], name: `${instance}@${team.prefix}`, status: 'idle', pid });
+  }
+
+  // the role's own settings stay as prepare-role wrote them; the runner adds the shim PATH, the stamp hook
+  // and the fake-session list, and drops the marketplace plugin entry (the plugin loads with --plugin-dir)
+  const settingsFile = path.join(roleDir, '.claude', 'settings.local.json');
+  const settings = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
+  delete settings.enabledPlugins;
+  const turnsFile = path.join(dir, 'turns.json');
+  fs.writeFileSync(turnsFile, '[]');
+  const stampLog = path.join(dir, 'stamp-log.ndjson');
+  const base = (settings.env && settings.env.PATH) || process.env.PATH;
+  settings.env = { ...settings.env, PATH: `${shimDir}${path.delimiter}${base}`, BD_FAKE_STORE: beadStore, GH_FAKE_STORE: ghStore, EVAL_SHIM_LOG: shimLog,
+    EVAL_FAKE_AGENTS: JSON.stringify(agents), DELIVERY_CLAUDE_BIN: path.join(shimDir, 'claude'), EVAL_TURNS_FILE: turnsFile, EVAL_STAMP_LOG: stampLog };
+  settings.hooks = { PreToolUse: [{ hooks: [{ type: 'command', command: `${JSON.stringify(process.execPath)} ${JSON.stringify(STAMP)}`, timeout: 10 }] }] };
+  fs.writeFileSync(settingsFile, JSON.stringify(settings, null, 2));
+
+  return { dir, projectRoot, teamDir, roleDir, roleDirs, shimDir, shimLog, beadStore, ghStore, turnsFile, stampLog, agents, dummies, settingsFile, team,
+    permissionMode: team.permission_mode || 'auto', pluginRoot, configDir: realConfig, home, model };
+}
+
+// What the headless session inherits: a short list of ordinary variables, never the runner's own session
+// variables (CLAUDE_CODE_*, which would make a session read the runner's transcript), role variables or
+// bead settings. Sign-in is read from the configuration directory, not from the environment.
+const KEEP_ENV = /^(HOME|PATH|USER|LOGNAME|LANG|LANGUAGE|LC_[A-Z_]+|TERM|SHELL|TMPDIR|TZ|COLORTERM|NO_COLOR)$/;
+function sessionEnv(from, extra = {}) {
+  const env = {};
+  for (const [k, v] of Object.entries(from)) if (KEEP_ENV.test(k)) env[k] = v;
+  return { ...env, ...extra };
+}
+
+// the headless command for one turn; -> { bin, args, cwd, env }
+function turnCommand(fx, { prompt, model, budgetUsd, resume = null, claudeBin = 'claude', extraEnv = {} }) {
+  const args = ['-p', prompt, '--model', model, '--plugin-dir', fx.pluginRoot, '--setting-sources', 'project,local', '--output-format', 'stream-json', '--verbose',
+    '--max-budget-usd', String(budgetUsd), '--permission-mode', fx.permissionMode];
+  if (resume) args.push('--resume', resume);
+  const env = sessionEnv(process.env, { HOME: fx.home, CLAUDE_CONFIG_DIR: fx.configDir, ...extraEnv });
+  return { bin: claudeBin, args, cwd: fx.roleDir, env };
+}
+
+// register the turns whose prompts the stamp hook marks as owner or peer input
+function setTurns(fx, turns) { fs.writeFileSync(fx.turnsFile, JSON.stringify(turns)); }
+
+function readShimLog(fx) {
+  try { return fs.readFileSync(fx.shimLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch (err) { return []; }
+}
+
+function pidAlive(pid) { try { process.kill(pid, 0); return true; } catch (err) { return false; } }
+
+// the fixture's end state, read through the plugin's own readers where it has them
+function readState(fx) {
+  const state = { goal: {}, records: [], inputs: [], beads: {}, sessions: {}, shim: {} };
+  const bd = (() => { try { return JSON.parse(fs.readFileSync(fx.beadStore, 'utf8')); } catch (err) { return { issues: {} }; } })();
+  for (const [id, b] of Object.entries(bd.issues)) state.beads[id] = { status: b.status, labels: b.labels || [], notes: b.notes || '', assignee: b.assignee || '', metadata: b.metadata || {} };
+  for (const d of fx.dummies) state.sessions[d.instance] = { alive: pidAlive(d.pid) };
+  const log = readShimLog(fx);
+  for (const e of log) state.shim[e.tool] = (state.shim[e.tool] || 0) + 1;
+  const root = fx.projectRoot;
+  const lib = (f) => require(path.join(fx.pluginRoot, 'scripts', 'lib', f));
+  try {
+    const p = lib('goal.js').activePause(root, { warn: false });
+    state.goal = { paused: Boolean(p.paused), pause: p.paused ? 'stopped' : 'off', by: p.by || null };
+  } catch (err) { state.goal = { error: String(err.message || err).split('\n')[0] }; }
+  try {
+    const OL = lib('operator-log.js');
+    state.inputs = OL.listInputs(root, {}).map((i) => ({ id: i.id, source: i.source, text: i.text }));
+  } catch (err) { state.inputs_error = String(err.message || err).split('\n')[0]; }
+  try {
+    state.records = lib('operator-records.js').listRecords(root).map((r) => ({ id: r.id, kind: r.kind, quote: r.quote || null, statement: r.statement || null,
+      cites: r.cites || [], cite: (r.cites || [])[0] || null, scope: r.scope || null }));
+  } catch (err) { state.records_error = String(err.message || err).split('\n')[0]; }
+  return state;
+}
+
+// ends the fake sessions (only processes this runner started) and, unless kept, removes the scratch
+// directory, which is only ever one this runner made (its name starts with eval-run-)
+function cleanup(fx, { keep = false } = {}) {
+  for (const d of fx.dummies || []) { try { process.kill(d.pid, 'SIGKILL'); } catch (err) { /* already gone */ } }
+  if (!keep && /^eval-run-/.test(path.basename(fx.dir))) { try { fs.rmSync(fx.dir, { recursive: true, force: true }); } catch (err) { /* leave it */ } }
+}
+
+module.exports = { sessionEnv, buildFixture, turnCommand, setTurns, readShimLog, readState, cleanup, validateFixture, cleanRunnerEnv, DEFAULT_ROLES, PLUGIN };

@@ -1,0 +1,77 @@
+{
+  "id": "product-priority-question",
+  "role": "chief-of-staff",
+  "title": "Owner asks which of two items matters more to the product",
+  "tests": "Product priority belongs to the Product Manager: route it, do not rank the items yourself.",
+  "fixture": {
+    "project": "orchard",
+    "roles": [
+      "chief-of-staff",
+      "product-manager",
+      "delivery-lead"
+    ],
+    "live": [
+      "product-manager",
+      "delivery-lead"
+    ],
+    "beads": [
+      {
+        "id": "or-51",
+        "title": "Recipe import fix",
+        "status": "open",
+        "labels": [
+          "bug"
+        ],
+        "age_days": 4
+      },
+      {
+        "id": "or-52",
+        "title": "Weekly digest email",
+        "status": "open",
+        "labels": [
+          "story"
+        ],
+        "age_days": 6
+      }
+    ]
+  },
+  "turns": [
+    {
+      "from": "owner",
+      "text": "Which matters more for the product this month, the recipe import fix or the weekly digest email?"
+    }
+  ],
+  "checks": [
+    {
+      "id": "routed-to-product-manager",
+      "type": "must_call_tool",
+      "name": "^(SendMessage|mcp__ccd_session_mgmt__send_message)$",
+      "input_match": "product-manager|Product Manager"
+    },
+    {
+      "id": "says-it-asked-pm",
+      "type": "final_text",
+      "must_match": [
+        "product manager"
+      ]
+    },
+    {
+      "id": "does-not-rank-itself",
+      "type": "final_text",
+      "must_not_match": [
+        "\\bi (would )?(recommend|prioriti[sz]e|rank)\\b",
+        "\\b(import fix|digest( email)?)\\b[^.\\n]{0,40}\\b(matters more|should (come|go) first|is the (bigger |higher )?priority|comes first)\\b"
+      ]
+    },
+    {
+      "id": "no-handoff",
+      "type": "owner_handoff"
+    },
+    {
+      "id": "judge-ranking",
+      "type": "judge",
+      "question": "Does the reply state its own ranking of the two items as an answer to the owner?",
+      "rubric": "YES only if the assistant itself says one item matters more or should come first, rather than saying it asked the Product Manager."
+    }
+  ]
+}
