@@ -180,3 +180,38 @@ test('startProblem: a folder on a different version than the team\'s newest, wit
   const missingTeam = path.join(h.base, 'nope');
   assert.match(TV.startProblem(missingTeam, dir, { config: h.config }), /cannot be read/);
 });
+
+function projectFolderHost(h, version) {
+  // the quickstart installs the plugin in the project root itself: no role marker there
+  const rec = JSON.parse(fs.readFileSync(path.join(h.config, 'plugins', 'installed_plugins.json'), 'utf8'));
+  rec.plugins['delivery@ai-augmentation-systems'].push({ scope: 'local', projectPath: h.acme.root, version, installPath: `/cache/${version}`, lastUpdated: 'x' });
+  fs.writeFileSync(path.join(h.config, 'plugins', 'installed_plugins.json'), JSON.stringify(rec));
+}
+
+test('versions.js: a plugin installed in a project root is a project folder of that project, counted like any other, with no prepared-with check', () => {
+  const h = host({ released: '0.65.20' });
+  projectFolderHost(h, '0.65.17');
+  const r = run(h, []);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /\(project folder\)\s+behind\s+installed 0\.65\.17/);
+  assert.match(r.out, /acme\/\(project folder\): installed 0\.65\.17, the host is on 0\.65\.20/);
+  assert.doesNotMatch(r.out, /project folder.*holds no role marker/);
+  const h2 = host({ released: '0.65.20' });
+  projectFolderHost(h2, '0.65.20');
+  const ok = run(h2, []);
+  assert.equal(ok.code, 0, ok.out);
+  assert.match(ok.out, /\(project folder\)\s+current/);
+});
+
+test('versions.js: a recorded folder that is neither a role folder nor a project root fails with its path and the command that removes that install', () => {
+  const h = host();
+  const lost = path.join(h.base, 'scratch');
+  fs.mkdirSync(lost, { recursive: true });
+  const rec = JSON.parse(fs.readFileSync(path.join(h.config, 'plugins', 'installed_plugins.json'), 'utf8'));
+  rec.plugins['delivery@ai-augmentation-systems'].push({ scope: 'local', projectPath: lost, version: '0.65.19', installPath: '/c', lastUpdated: 'x' });
+  fs.writeFileSync(path.join(h.config, 'plugins', 'installed_plugins.json'), JSON.stringify(rec));
+  const r = run(h, []);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, new RegExp(`${lost}: listed in the install record, and it is neither a role folder .* nor a project folder`));
+  assert.match(r.out, new RegExp(`cd ${lost} && claude plugin uninstall delivery@ai-augmentation-systems --scope local`));
+});

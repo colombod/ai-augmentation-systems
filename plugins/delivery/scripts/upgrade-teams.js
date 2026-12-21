@@ -46,7 +46,7 @@ function parse(argv) {
 
 const real = (p) => { try { return fs.realpathSync(p); } catch (err) { return path.resolve(p); } };
 const same = (a, b) => Boolean(a) && Boolean(b) && real(a) === real(b);
-const first = (err) => String((err && err.message) || err).split('\n')[0].slice(0, 200);
+const first = (err) => String((err && err.message) || err).split('\n')[0].slice(0, 320);
 
 // The new version's own prepare-role.js, from the folder's install: the rules it writes are that version's.
 function preparerOf(installPath) {
@@ -100,7 +100,7 @@ function upgrade(o, { env = process.env, cwd = process.cwd(), home = os.homedir(
   for (const u of found.unresolved || []) { failed.push({ folder: u.dir, why: `listed in the install record, and ${u.why}` }); say(`${u.dir}: listed in the install record, and ${u.why}`); }
   for (const pr of found.products) {
     if (pr.problem) { failed.push({ folder: pr.root, why: pr.problem }); say(`${pr.name}: ${pr.problem}`); continue; }
-    for (const x of pr.folders) items.push({ instance: x.instance, role: x.role, dir: x.dir, root: pr.root, product: pr.name });
+    for (const x of pr.folders) items.push({ instance: x.instance, role: x.role, dir: x.dir, root: pr.root, product: pr.name, project: x.kind === 'project' });
   }
   if (found.stale && found.stale.length) say(`stale records (listed in the install record, folder gone; not a failure): ${found.stale.join(', ')}`);
   items.sort((a, b) => Number(same(a.dir, callerDir)) - Number(same(b.dir, callerDir)));
@@ -122,12 +122,16 @@ function upgrade(o, { env = process.env, cwd = process.cwd(), home = os.homedir(
       if (!r1 || r1.version !== rel.version) { failed.push({ folder: tag, why: `after the ${verb} the folder holds ${r1 && r1.version ? r1.version : 'no install'}, not ${rel.version}` }); say(`${tag}: ${verb} ran but the folder holds ${r1 && r1.version ? r1.version : 'no install'}, not ${rel.version}`); continue; }
       say(`${tag}: ${verb === 'install' ? 'installed' : 'updated'} ${rel.version}`);
     } else say(`${tag}: already on ${rel.version}`);
+    // a project folder holds the plugin only: there is no role to prepare
+    if (it.project) continue;
     const now = TV.folderInstall(TV.installs(conf).entries || [], it.dir);
     try {
       const p = prepare(now && now.installPath);
       p.prepareRole({ projectRoot: it.root, instance: it.instance, teamDir: path.dirname(it.dir), pluginRoot: p.pluginRoot, env, refresh: true });
       const pw = TV.preparedWith(it.dir);
-      if (pw !== rel.version) throw new Error(`the folder records it was prepared with ${pw || 'no version'}, not ${rel.version}`);
+      // prepare-role runs from the copy Claude Code loads in that folder, whose rules must be the ones written; when that
+      // copy is not the released content (an old copy filed under the same version) the marker shows it, and it is said
+      if (pw !== rel.version) throw new Error(`the installed copy at ${p.pluginRoot} did not record ${rel.version} (it recorded ${pw || 'none'}): an old copy of the same version?`);
       say(`${tag}: prepared for ${rel.version}`);
     } catch (err) { failed.push({ folder: tag, why: `prepare-role failed: ${first(err)}` }); say(`${tag}: prepare FAILED: ${first(err)}`); }
   }

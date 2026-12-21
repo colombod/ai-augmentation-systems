@@ -122,8 +122,9 @@ function startProblem(root, dir, { config, pluginRoot } = {}) {
 // which products a manifest or a team list happens to name. A folder is read through its role marker's project_root.
 // -> { recorded: [{ dir, root, instance, role }], stale: [dir] (the record names a folder that is gone: reported, not a
 // failure), unresolved: [{ dir, why }] (the folder is there and its project cannot be found: a failure) }
+const PROJECT_FOLDER = '(project folder)';
 function discover(entries) {
-  const out = { recorded: [], stale: [], unresolved: [] };
+  const out = { recorded: [], projectFolders: [], stale: [], unresolved: [] };
   const seen = new Set();
   for (const e of entries) {
     if (e.scope !== 'local' || !e.projectPath) continue;
@@ -133,7 +134,13 @@ function discover(entries) {
     if (!fs.existsSync(dir)) { out.stale.push(dir); continue; }
     const m = readJson(path.join(dir, MARKER));
     const root = m.value && typeof m.value.project_root === 'string' && path.isAbsolute(m.value.project_root) ? m.value.project_root : null;
-    if (!root) { out.unresolved.push({ dir, why: m.missing ? 'it holds no role marker (.delivery-role.json), so its project is not known' : m.unreadable ? m.unreadable : 'its role marker names no project root' }); continue; }
+    // the project root itself (the quickstart installs the plugin there): no role marker, and the team manifest
+    if (!root && m.missing && fs.existsSync(path.join(dir, M.TEAM_REL))) { out.projectFolders.push({ dir, root: dir }); continue; }
+    if (!root) {
+      const remove = `cd ${dir} && claude plugin uninstall delivery@${MARKETPLACE} --scope local`;
+      out.unresolved.push({ dir, why: m.missing ? `it is neither a role folder (no role marker .delivery-role.json) nor a project folder (no ${M.TEAM_REL}), so its project is not known; if nothing should run the plugin there, remove that install with: ${remove}` : m.unreadable ? `${m.unreadable}; if the folder is not a role folder, remove that install with: ${remove}` : `its role marker names no project root; prepare the role again, or remove that install with: ${remove}` });
+      continue;
+    }
     if (!fs.existsSync(path.join(root, M.TEAM_REL))) { out.unresolved.push({ dir, why: `its project ${root} holds no team.json` }); continue; }
     out.recorded.push({ dir, root: path.resolve(root), instance: m.value.instance || path.basename(dir), role: m.value.role || null });
   }
@@ -160,9 +167,9 @@ function snapshot({ roots, config, live, loadedOf = () => null, unitOf = () => n
   if (i.unreadable) problems.push(i.unreadable);
   const rel = released(config);
   if (rel.unknown) problems.push(`the released version cannot be read: ${rel.unknown}`);
-  const found = !narrow && i.entries ? discover(i.entries) : { recorded: [], stale: [], unresolved: [] };
+  const found = !narrow && i.entries ? discover(i.entries) : { recorded: [], projectFolders: [], stale: [], unresolved: [] };
   for (const u of found.unresolved) problems.push(`${u.dir}: listed in the install record, and ${u.why}`);
-  const allRoots = [...new Set([...roots, ...found.recorded.map((r) => r.root)].map((r) => path.resolve(r)))];
+  const allRoots = [...new Set([...roots, ...found.recorded.map((r) => r.root), ...found.projectFolders.map((r) => r.root)].map((r) => path.resolve(r)))];
   const products = [];
   for (const root of allRoots) {
     const f = roleFolders(root);
@@ -176,6 +183,11 @@ function snapshot({ roots, config, live, loadedOf = () => null, unitOf = () => n
       const rec = folderInstall(i.entries, r.dir);
       folders.push({ instance: r.instance, role: r.role, dir: r.dir, installed: rec ? rec.version : null, installPath: rec ? rec.installPath : null, prefix: f.team.prefix });
     }
+    // the project folder: the plugin installed in the project root itself, read with the product's role folders
+    for (const r of found.projectFolders.filter((x) => real(x.root) === real(root))) {
+      const rec = folderInstall(i.entries, r.dir);
+      folders.push({ instance: PROJECT_FOLDER, role: null, kind: 'project', dir: r.dir, installed: rec ? rec.version : null, installPath: rec ? rec.installPath : null, prefix: f.team.prefix });
+    }
     products.push({ root, name: f.team.project || path.basename(root), folders });
   }
   const all = products.flatMap((p) => p.folders);
@@ -183,8 +195,9 @@ function snapshot({ roots, config, live, loadedOf = () => null, unitOf = () => n
   for (const p of products) {
     for (const x of p.folders) {
       x.state = !x.installed ? 'no install' : x.installed === reference ? 'current' : 'behind';
-      x.preparedWith = preparedWith(x.dir);
-      const sessions = OS.liveOf(x.instance, { roleDir: x.dir, live, prefix: x.prefix });
+      const project = x.kind === 'project';
+      x.preparedWith = project ? null : preparedWith(x.dir);
+      const sessions = project ? [] : OS.liveOf(x.instance, { roleDir: x.dir, live, prefix: x.prefix });
       const s = sessions && sessions[0];
       if (s) {
         let loaded = null;
@@ -198,7 +211,7 @@ function snapshot({ roots, config, live, loadedOf = () => null, unitOf = () => n
       if (x.state === 'no install') problems.push(`${tag}: no delivery plugin install for ${x.dir} (local scope)`);
       else if (x.state === 'behind') problems.push(`${tag}: installed ${x.installed}, the host is on ${reference} (${x.dir})`);
       // prepared for a version other than the one installed: its settings, lane rules and brief are another version's
-      else if (x.preparedWith !== x.installed) problems.push(`${tag}: installed ${x.installed}, but prepared with ${x.preparedWith || 'a version that recorded none'}: it is prepared again by the upgrade (${x.dir})`);
+      else if (!project && x.preparedWith !== x.installed) problems.push(`${tag}: installed ${x.installed}, but prepared with ${x.preparedWith || 'a version that recorded none'}: it is prepared again by the upgrade (${x.dir})`);
       if (x.session && x.session.old) problems.push(`${tag}: the running session loaded ${x.session.loaded}, not ${reference}: restarts when idle${x.session.idle ? '' : ` (it is ${x.session.status || 'busy'} now)`}${x.session.unit ? `; it is served by ${x.session.unit}: systemctl --user restart ${x.session.unit}` : ''}`);
     }
   }

@@ -189,7 +189,7 @@ test('upgrade-teams: a prepare that did not record the new version leaves the ve
   const prepare = (installPath) => ({ pluginRoot: installPath, prepareRole: () => { /* does nothing: the marker stays as it was */ } });
   const r = go(h, [], fc, { prepare });
   assert.equal(r.code, 1, r.out);
-  assert.match(r.out, /was prepared with|prepared_with|not recorded/i);
+  assert.match(r.out, /did not record 0\.65\.19/);
   const after = read(h);
   assert.equal(after.code, 1, after.out);
   assert.match(after.out, /prepared with 0\.65\.18/);
@@ -214,4 +214,27 @@ test('upgrade-teams: a session served by a unit that is still on an old version 
   const r = go(h, [], fc, { live, revive, reviveDeps: { loadedOf: () => '0.65.18', unitOf: (d) => (d === h.acme.dirs.builder ? 'delivery-acme-builder.service' : null) } });
   assert.match(r.out, /systemctl --user restart delivery-acme-builder\.service/);
   assert.notEqual(r.code, 0);
+});
+
+test('upgrade-teams: a project folder is updated through the same local-scope path, with no prepare-role for it', () => {
+  const h = host({ released: '0.65.18' });
+  const rec = JSON.parse(fs.readFileSync(path.join(h.config, 'plugins', 'installed_plugins.json'), 'utf8'));
+  rec.plugins['delivery@ai-augmentation-systems'].push({ scope: 'local', projectPath: h.acme.root, version: '0.65.17', installPath: '/cache/0.65.17', lastUpdated: 'x' });
+  fs.writeFileSync(path.join(h.config, 'plugins', 'installed_plugins.json'), JSON.stringify(rec));
+  assert.equal(read(h).code, 1);
+  const fc = fakeClaude(h, { next: '0.65.19' });
+  const r = go(h, [], fc);
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(fc.installs().filter((c) => c.cwd === h.acme.root).map((c) => c.argv), [['plugin', 'update', 'delivery@ai-augmentation-systems', '--scope', 'local']]);
+  assert.ok(!r.prepared.some((p) => p.instance === '(project folder)'), 'no prepare-role for a project folder');
+  assert.match(r.out, /acme\/\(project folder\): updated 0\.65\.19/);
+  assert.equal(read(h).code, 0, read(h).out);
+});
+
+test('upgrade-teams: a prepare that leaves no version in the marker says the installed copy did not record it', () => {
+  const h = host({ released: '0.65.18' });
+  const fc = fakeClaude(h, { next: '0.65.19' });
+  const r = go(h, [], fc, { prepare: (installPath) => ({ pluginRoot: installPath, prepareRole: () => {} }) });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /the installed copy at \S+ did not record 0\.65\.19 \(it recorded 0\.65\.18\): an old copy of the same version\?/);
 });

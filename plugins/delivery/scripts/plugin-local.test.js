@@ -44,7 +44,7 @@ test('plugin-local: --dir is the caller\'s own folder, a role folder of its proj
   assert.ok(!plan(['install', '--dir', env.DELIVERY_ROLE_DIR], '/', env).error);
   assert.match(plan(['install', '--dir', other.roleDir], '/', env).error, /neither yours nor one you serve/);
   assert.match(plan(['install', '--dir', os.homedir()], '/', env).error, /not a role folder/);
-  assert.match(plan(['install', '--dir', home.root], '/', env).error, /not a role folder/);
+  assert.ok(!plan(['install', '--dir', home.root], '/', env).error, 'the project root is a project folder');
   assert.match(plan(['install', '--dir', '/'], '/', env).error, /not a role folder/);
   assert.match(plan(['install', '--dir', home.roleDir], '/', {}).error, /not in a delivery role session/);
   // a marked folder that is not under a <project>-team directory
@@ -89,4 +89,18 @@ test('plugin-local: the host manager may install into a role folder of a project
   assert.deepEqual(plan(['update', '--dir', other.roleDir], '/', hmEnv).argv, ARGV('update'));
   // a Chief of Staff is not helped by the list
   assert.match(plan(['install', '--dir', other.roleDir], '/', { ...hmEnv, DELIVERY_ROLE: 'chief-of-staff', DELIVERY_ROLE_ID: 'chief-of-staff' }).error, /neither yours nor one you serve/);
+});
+
+test('plugin-local: a project folder (the project root, where the quickstart installs the plugin) is allowed on the same terms as the project\'s role folders', () => {
+  // own project's root, and a served product's root
+  assert.deepEqual(plan(['update', '--dir', home.root], home.root, env).argv, ['plugin', 'update', 'delivery@ai-augmentation-systems', '--scope', 'local']);
+  assert.ok(!plan(['update', '--dir', served.root], home.root, env).error);
+  // a project this one neither is nor serves
+  assert.match(plan(['update', '--dir', other.root], home.root, env).error, /neither yours nor one you serve/);
+  // outside a role session: a project folder is allowed; a bare folder is not
+  assert.ok(!plan(['update', '--dir', other.root], base, {}, { outside: true }).error);
+  const bare = path.join(base, 'bare');
+  fs.mkdirSync(bare, { recursive: true });
+  assert.match(plan(['update', '--dir', bare], base, {}, { outside: true }).error, /not a role folder .* or a project folder/);
+  assert.match(plan(['update', '--dir', bare], home.root, env).error, /not a role folder .* or a project folder/);
 });

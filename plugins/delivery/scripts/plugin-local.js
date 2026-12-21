@@ -19,6 +19,9 @@ const callerIsHostManager = (env) => {
   try { return (env.DELIVERY_ROLE_ID || require('./lib/manifest.js').canonicalRoleId(env.DELIVERY_ROLE)) === 'host-manager'; } catch (e) { return false; }
 };
 
+// a project root: a folder with the team manifest and no role marker of its own
+function projectFolder(dir) { try { return fs.existsSync(path.join(dir, '.delivery', 'team', 'team.json')); } catch (e) { return false; } }
+
 // Which folders a role session may install into: its own role folder, or a role folder (one with a role
 // marker) directly under a `<project>-team/` directory of its own project, or of a product whose team.json
 // names the caller's project as served_by. -> null when allowed, else the reason.
@@ -32,15 +35,20 @@ function dirProblem(dir, env, { outside = false } = {}) {
   // a <project>-team directory, as start.js does outside a role session. A session's own environment never gets this.
   if (!callerProject && outside && !env.DELIVERY_ROLE && !env.DELIVERY_ROLE_DIR) {
     const om = marker(target);
-    if (!om || typeof om.project_root !== 'string') return `refused: ${target} is not a role folder (no role marker)`;
+    if (!om && projectFolder(target)) return null;
+    if (!om || typeof om.project_root !== 'string') return `refused: ${target} is not a role folder (no role marker) or a project folder (no .delivery/team/team.json)`;
     if (!/-team$/.test(path.basename(path.dirname(target)))) return `refused: ${target} is not under a <project>-team directory`;
     return null;
   }
   if (!callerProject) return 'refused: not in a delivery role session (no DELIVERY_PROJECT_ROOT); run it from your own role folder';
   const m = marker(target);
-  if (!m || typeof m.project_root !== 'string') return `refused: ${target} is not a role folder (no role marker)`;
-  if (!/-team$/.test(path.basename(path.dirname(target)))) return `refused: ${target} is not under a <project>-team directory`;
-  const projectRoot = real(m.project_root);
+  // a project folder: the project root itself, where the quickstart installs the plugin (no role marker, holds the team manifest)
+  const asProject = !m && projectFolder(target);
+  if (!asProject) {
+    if (!m || typeof m.project_root !== 'string') return `refused: ${target} is not a role folder (no role marker) or a project folder (no .delivery/team/team.json)`;
+    if (!/-team$/.test(path.basename(path.dirname(target)))) return `refused: ${target} is not under a <project>-team directory`;
+  }
+  const projectRoot = asProject ? target : real(m.project_root);
   if (projectRoot === callerProject) return null;
   // the host manager answers for every team on its machine (host-manager.js): any prepared role folder of a
   // project this host's team list names
