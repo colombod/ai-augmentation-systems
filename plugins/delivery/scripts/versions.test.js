@@ -87,25 +87,81 @@ test('versions.js: a running session that loaded an older version is reported as
   assert.match(none.out, /could not be listed/);
 });
 
-test('versions.js: only the home project and what it serves by default; --all-products reaches another product; --project one', () => {
-  const h = host();
+function otherProduct(h, version) {
   const other = path.join(h.base, 'elsewhere');
   fs.mkdirSync(path.join(other, '.delivery', 'team'), { recursive: true });
   fs.writeFileSync(path.join(other, '.delivery', 'team', 'team.json'), JSON.stringify({ project: 'elsewhere', prefix: 'e', roles: [{ id: 'chief-of-staff', brief: 'delivery/chief-of-staff', host: 'pc', model: 'opus' }] }));
   const od = path.join(h.base, 'elsewhere-team', 'chief-of-staff');
   fs.mkdirSync(od, { recursive: true });
-  fs.writeFileSync(path.join(od, '.delivery-role.json'), '{}');
-  writeInstalls(h.config, [od], '0.65.13');
-  const deps = { ...h.rootDeps, roots: [...h.rootDeps.roots, other] };
-  assert.equal(run(h, [], { rootDeps: deps }).code, 0, 'a product this one does not serve is not read by default');
-  const all = run(h, ['--all-products'], { rootDeps: deps });
-  assert.equal(all.code, 1);
-  assert.match(all.out, /elsewhere\/chief-of-staff: installed 0\.65\.13/);
-  assert.match(run(h, ['--project', other], { rootDeps: deps }).out, /is not a product .* serves/);
-  const one = run(h, ['--project', h.garden.root], { rootDeps: deps });
+  fs.writeFileSync(path.join(od, '.delivery-role.json'), JSON.stringify({ instance: 'chief-of-staff', role: 'chief-of-staff', project_root: other, prepared_with: version }));
+  writeInstalls(h.config, [od], version);
+  return { other, od };
+}
+
+test('versions.js: the whole host is read with no flags, including a product found only through the install record; --project narrows and says so', () => {
+  const h = host();
+  const { other } = otherProduct(h, '0.65.13');
+  // the host team list names only the home project and the product it serves
+  const r = run(h, []);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /elsewhere\/chief-of-staff: installed 0\.65\.13/);
+  assert.doesNotMatch(r.out, /NARROWED/);
+  assert.equal(run(h, ['--all-products']).code, 1);
+  const one = run(h, ['--project', h.garden.root]);
   assert.equal(one.code, 0, one.out);
+  assert.match(one.out, /NARROWED/);
   assert.doesNotMatch(one.out, /acme \(/);
   assert.equal(run(h, ['--bogus']).code, 2);
+  void other;
+});
+
+test('versions.js: a served product whose folders are on an older release fails the read from the serving Chief of Staff, with no flags', () => {
+  const h = host({ released: '0.65.20', versions: Object.fromEntries(['product-manager', 'builder'].map((i) => [`garden/${i}`, '0.65.17'])) });
+  const r = run(h, []);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /garden\/product-manager: installed 0\.65\.17, the host is on 0\.65\.20/);
+  assert.match(r.out, /garden\/builder: installed 0\.65\.17/);
+});
+
+test('versions.js: a listed folder that is gone is a stale record (reported, not a failure); a folder whose project cannot be resolved fails with its path', () => {
+  const h = host();
+  const gone = path.join(h.base, 'gone-team', 'builder');
+  writeInstalls(h.config, [gone], '0.65.17');
+  // writeInstalls replaces; add the real folders back beside the gone one
+  const rec = JSON.parse(fs.readFileSync(path.join(h.config, 'plugins', 'installed_plugins.json'), 'utf8'));
+  writeInstalls(h.config, h.all, '0.65.19');
+  const rec2 = JSON.parse(fs.readFileSync(path.join(h.config, 'plugins', 'installed_plugins.json'), 'utf8'));
+  rec2.plugins['delivery@ai-augmentation-systems'].push(rec.plugins['delivery@ai-augmentation-systems'][0]);
+  fs.writeFileSync(path.join(h.config, 'plugins', 'installed_plugins.json'), JSON.stringify(rec2));
+  const stale = run(h, []);
+  assert.equal(stale.code, 0, stale.out);
+  assert.match(stale.out, /stale/i);
+  assert.match(stale.out, /gone-team\/builder/);
+  // a folder that exists but has no role marker
+  const lost = path.join(h.base, 'lost-team', 'builder');
+  fs.mkdirSync(lost, { recursive: true });
+  rec2.plugins['delivery@ai-augmentation-systems'].push({ ...rec.plugins['delivery@ai-augmentation-systems'][0], projectPath: lost });
+  fs.writeFileSync(path.join(h.config, 'plugins', 'installed_plugins.json'), JSON.stringify(rec2));
+  const bad = run(h, []);
+  assert.equal(bad.code, 1, bad.out);
+  assert.match(bad.out, /lost-team\/builder: listed in the install record, and/);
+});
+
+test('versions.js: a folder prepared with another version than the one installed fails the read (a failed prepare is visible)', () => {
+  const h = host({ released: '0.65.20' });
+  h.prepared(h.acme.dirs.builder, '0.65.18');
+  const r = run(h, []);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /acme\/builder: .*prepared with 0\.65\.18/);
+  h.prepared(h.acme.dirs.builder, '0.65.20');
+  assert.equal(run(h, []).code, 0);
+});
+
+test('versions.js: a session served by a systemd unit that loaded an older version fails the read and names the restart command', () => {
+  const h = host({ released: '0.65.20' });
+  const r = run(h, [], { live: [{ sessionId: 's1', cwd: h.acme.dirs.builder, status: 'idle', pid: 1 }], loadedOf: () => '0.65.18', unitOf: () => 'delivery-acme-builder.service' });
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /systemctl --user restart delivery-acme-builder\.service/);
 });
 
 test('startProblem: a folder on a different version than the team\'s newest, with no install, or with an unreadable record is held, with the fix', () => {

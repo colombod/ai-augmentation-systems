@@ -34,11 +34,16 @@ function host({ released = '0.65.19', home = ['chief-of-staff', 'builder'], serv
   const byDir = {};
   for (const [name, p] of [['acme', a], ['garden', g]]) for (const [id, d] of Object.entries(p.dirs)) byDir[d] = `${name}/${id}` in versions ? versions[`${name}/${id}`] : released;
   writeInstalls(config, all, byDir);
+  // each folder was last prepared with the version installed for it (what prepare-role records in its marker)
+  for (const d of all) {
+    const f = path.join(d, '.delivery-role.json');
+    fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), prepared_with: byDir[d] || null }));
+  }
   writeMarketplace(config, released);
   // the committed manifest the served-by check reads, in place of git
   const gitShow = (r) => fs.readFileSync(path.join(r, '.delivery', 'team', 'team.json'), 'utf8');
   const rootDeps = { roots: [a.root, g.root], gitShow };
-  return { base, config, acme: a, garden: g, rootDeps, all, set: (dir, v) => writeInstalls(config, [dir], v), release: (v) => writeMarketplace(config, v) };
+  return { base, config, acme: a, garden: g, rootDeps, all, prepared: (dir, v) => { const f = path.join(dir, '.delivery-role.json'); fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), prepared_with: v })); }, set: (dir, v) => writeInstalls(config, [dir], v), release: (v) => writeMarketplace(config, v) };
 }
 
 module.exports = { host };

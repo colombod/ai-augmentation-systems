@@ -117,26 +117,65 @@ function startProblem(root, dir, { config, pluginRoot } = {}) {
   return null;
 }
 
-// The read of the whole host. roots: the products; config: the Claude configuration directory; live: the open
-// sessions (a list, or null when they could not be listed); loadedOf(folder, session, installedVersion) the
-// version a running session loaded, or null when unknown. -> {
-//   released, reference, products: [{ root, name, folders: [{ instance, role, dir, installed, state, session }], problem? }],
-//   problems: [line], ok }
-// state: 'current' | 'behind' | 'no install'. session: null (none runs) or { status, idle, loaded, old }.
-function snapshot({ roots, config, live, loadedOf = () => null, pluginRoot }) {
+// Every project this host holds role folders of, found from the install record itself: each local-scope record of
+// the plugin names a folder. Owner rule, 2026-12-21: mixed versions are never allowed, so the read cannot depend on
+// which products a manifest or a team list happens to name. A folder is read through its role marker's project_root.
+// -> { recorded: [{ dir, root, instance, role }], stale: [dir] (the record names a folder that is gone: reported, not a
+// failure), unresolved: [{ dir, why }] (the folder is there and its project cannot be found: a failure) }
+function discover(entries) {
+  const out = { recorded: [], stale: [], unresolved: [] };
+  const seen = new Set();
+  for (const e of entries) {
+    if (e.scope !== 'local' || !e.projectPath) continue;
+    const dir = path.resolve(e.projectPath);
+    if (seen.has(real(dir))) continue;
+    seen.add(real(dir));
+    if (!fs.existsSync(dir)) { out.stale.push(dir); continue; }
+    const m = readJson(path.join(dir, MARKER));
+    const root = m.value && typeof m.value.project_root === 'string' && path.isAbsolute(m.value.project_root) ? m.value.project_root : null;
+    if (!root) { out.unresolved.push({ dir, why: m.missing ? 'it holds no role marker (.delivery-role.json), so its project is not known' : m.unreadable ? m.unreadable : 'its role marker names no project root' }); continue; }
+    if (!fs.existsSync(path.join(root, M.TEAM_REL))) { out.unresolved.push({ dir, why: `its project ${root} holds no team.json` }); continue; }
+    out.recorded.push({ dir, root: path.resolve(root), instance: m.value.instance || path.basename(dir), role: m.value.role || null });
+  }
+  return out;
+}
+
+// What a role folder was last prepared with (its marker's prepared_with), or null when the marker records none
+function preparedWith(dir) {
+  const m = readJson(path.join(dir, MARKER));
+  return m.value && typeof m.value.prepared_with === 'string' ? m.value.prepared_with : null;
+}
+
+// The read of the whole host. roots: the products a manifest names; config: the Claude configuration directory;
+// live: the open sessions (a list, or null when they could not be listed); loadedOf(folder, session, installedVersion,
+// root) the version a running session loaded, or null when unknown; unitOf(dir) the user unit that serves a folder.
+// Host-wide by default: every folder the install record lists is read as well (discover), grouped by project.
+// narrow: only `roots` are read, and the result says so. -> {
+//   released, reference, products: [{ root, name, folders: [{ instance, role, dir, installed, state, preparedWith, session }], problem? }],
+//   stale, problems: [line], ok, narrowed }
+// state: 'current' | 'behind' | 'no install'. session: null (none runs) or { status, idle, loaded, old, unit }.
+function snapshot({ roots, config, live, loadedOf = () => null, unitOf = () => null, pluginRoot, narrow = false }) {
   const problems = [];
   const i = installs(config);
   if (i.unreadable) problems.push(i.unreadable);
   const rel = released(config);
   if (rel.unknown) problems.push(`the released version cannot be read: ${rel.unknown}`);
+  const found = !narrow && i.entries ? discover(i.entries) : { recorded: [], stale: [], unresolved: [] };
+  for (const u of found.unresolved) problems.push(`${u.dir}: listed in the install record, and ${u.why}`);
+  const allRoots = [...new Set([...roots, ...found.recorded.map((r) => r.root)].map((r) => path.resolve(r)))];
   const products = [];
-  for (const root of roots) {
+  for (const root of allRoots) {
     const f = roleFolders(root);
     if (f.problem) { products.push({ root, name: path.basename(root), folders: [], problem: f.problem }); problems.push(f.problem); continue; }
     const folders = f.folders.map(({ instance, role, dir }) => {
       const rec = i.entries ? folderInstall(i.entries, dir) : null;
       return { instance, role, dir, installed: rec ? rec.version : null, installPath: rec ? rec.installPath : null, prefix: f.team.prefix };
     });
+    // a recorded folder the manifest and roster do not lead to (another place, another name) is read all the same
+    for (const r of found.recorded.filter((x) => x.root === root && !folders.some((y) => real(y.dir) === real(x.dir)))) {
+      const rec = folderInstall(i.entries, r.dir);
+      folders.push({ instance: r.instance, role: r.role, dir: r.dir, installed: rec ? rec.version : null, installPath: rec ? rec.installPath : null, prefix: f.team.prefix });
+    }
     products.push({ root, name: f.team.project || path.basename(root), folders });
   }
   const all = products.flatMap((p) => p.folders);
@@ -144,26 +183,32 @@ function snapshot({ roots, config, live, loadedOf = () => null, pluginRoot }) {
   for (const p of products) {
     for (const x of p.folders) {
       x.state = !x.installed ? 'no install' : x.installed === reference ? 'current' : 'behind';
+      x.preparedWith = preparedWith(x.dir);
       const sessions = OS.liveOf(x.instance, { roleDir: x.dir, live, prefix: x.prefix });
       const s = sessions && sessions[0];
       if (s) {
         let loaded = null;
         try { loaded = loadedOf(x, s, x.installed, p.root); } catch (err) { loaded = null; }
-        x.session = { status: s.status || null, idle: s.status === 'idle', loaded, old: Boolean(loaded && reference && PV.compare(loaded, reference) === -1), pid: s.pid || null, sessionId: s.sessionId || null };
+        let unit = null;
+        try { unit = unitOf(x.dir) || null; } catch (err) { unit = null; }
+        x.session = { status: s.status || null, idle: s.status === 'idle', loaded, old: Boolean(loaded && reference && PV.compare(loaded, reference) === -1), pid: s.pid || null, sessionId: s.sessionId || null, unit };
       } else x.session = null;
       delete x.prefix;
       const tag = `${p.name}/${x.instance}`;
       if (x.state === 'no install') problems.push(`${tag}: no delivery plugin install for ${x.dir} (local scope)`);
       else if (x.state === 'behind') problems.push(`${tag}: installed ${x.installed}, the host is on ${reference} (${x.dir})`);
-      if (x.session && x.session.old) problems.push(`${tag}: the running session loaded ${x.session.loaded}, not ${reference}: restarts when idle${x.session.idle ? '' : ` (it is ${x.session.status || 'busy'} now)`}`);
+      // prepared for a version other than the one installed: its settings, lane rules and brief are another version's
+      else if (x.preparedWith !== x.installed) problems.push(`${tag}: installed ${x.installed}, but prepared with ${x.preparedWith || 'a version that recorded none'}: it is prepared again by the upgrade (${x.dir})`);
+      if (x.session && x.session.old) problems.push(`${tag}: the running session loaded ${x.session.loaded}, not ${reference}: restarts when idle${x.session.idle ? '' : ` (it is ${x.session.status || 'busy'} now)`}${x.session.unit ? `; it is served by ${x.session.unit}: systemctl --user restart ${x.session.unit}` : ''}`);
     }
   }
-  return { released: rel.version || null, releasedFrom: rel.from || null, reference, products, problems, ok: problems.length === 0, liveKnown: Array.isArray(live), pluginRoot };
+  return { released: rel.version || null, releasedFrom: rel.from || null, reference, products, stale: found.stale, unresolved: found.unresolved, problems, ok: problems.length === 0, liveKnown: Array.isArray(live), pluginRoot, narrowed: narrow ? roots.map((r) => path.resolve(r)) : null };
 }
 
 // The text of a snapshot: one block per product, then the verdict with the fix.
 function lines(s, { fix } = {}) {
   const out = [];
+  if (s.narrowed) out.push(`NARROWED to ${s.narrowed.join(', ')}: the rest of the host was not read`);
   out.push(`released: ${s.released ? `${s.released} (${s.releasedFrom})` : 'unknown'}   host reference: ${s.reference || 'unknown'}`);
   for (const p of s.products) {
     out.push('', `${p.name} (${p.root})`);
@@ -175,6 +220,7 @@ function lines(s, { fix } = {}) {
       out.push(`  ${x.instance.padEnd(w)}  ${x.state.padEnd(10)}  installed ${x.installed || 'none'}  ${ses}`);
     }
   }
+  if (s.stale && s.stale.length) out.push('', `stale records (the install record lists a folder that no longer exists; not a failure): ${s.stale.join(', ')}`);
   if (!s.liveKnown) out.push('', 'the open sessions could not be listed (claude agents --json): which version each session loaded is not known');
   out.push('');
   if (s.ok) out.push(`All role folders are on ${s.reference}.`);
@@ -199,6 +245,14 @@ function productRoots({ own, project, all, hostManager = false, deps = {} }) {
     const s = OST.servedBy(project, own, deps);
     return s.ok ? { roots: [here(project)], left: [] } : { refused: `${project} is not a product ${own} serves: ${s.why}` };
   }
+  if (!own) {
+    // outside any project (the host job, a terminal): the host's own team list; the install record adds the rest
+    const HM = require('./host-manager.js');
+    const home = deps.home || require('os').homedir();
+    if (deps.roots) return { roots: deps.roots.map(here), left: [] };
+    const f = HM.readHostTeams(HM.hostFile(deps.env || process.env, home));
+    return { roots: HM.teamRoots(f.teams, HM.unitRoots(HM.unitDir(home))), left: f.unreadable ? [`the host's team list could not be read (${f.unreadable})`] : [] };
+  }
   const t = OST.targetsOf({ all: Boolean(all) }, own, { all: true }, deps);
   if (t.refused) return { refused: t.refused };
   return { roots: t.roots, left: t.left || [] };
@@ -217,4 +271,4 @@ function loadedVersion(config, { loadedInstalled }) {
   };
 }
 
-module.exports = { loadedVersion, productRoots, PLUGIN, MARKETPLACE, KEY, installs, folderInstall, released, roleFolders, newestOf, startProblem, snapshot, lines, upgradeCommand, readJson };
+module.exports = { discover, preparedWith, loadedVersion, productRoots, PLUGIN, MARKETPLACE, KEY, installs, folderInstall, released, roleFolders, newestOf, startProblem, snapshot, lines, upgradeCommand, readJson };

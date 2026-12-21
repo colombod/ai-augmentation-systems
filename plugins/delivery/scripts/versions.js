@@ -1,13 +1,16 @@
 #!/usr/bin/env node
 // scripts/versions.js — which delivery plugin version each role folder of this host's products is on.
-//   versions.js [--json] [--all-products] [--project <root>]
-// Lists, for the caller's own project and every product it serves (--all-products: every product on this host,
-// found as goal.js stop --all-products finds them; --project: one), each role folder with the version installed
-// for it (local scope, installed_plugins.json), the version its running session loaded when that is known, and the
-// released version the marketplace carries. Exit 0 only when every folder is on one version, that version is the
-// released one, and no running session loads an older one. Exit 1 prints each folder that differs, each with no
-// install, and each session that restarts when idle; the line at the end names the command that fixes it
-// (upgrade-teams.js). Exit 2 usage. Read-only: it changes nothing.
+//   versions.js [--json] [--project <root>]
+// Reads the whole host: every role folder the install record lists (local scope, found through each folder's role
+// marker, so a product no manifest names is read too), and every product the caller's own project serves or the host's
+// team list names. --project narrows it to one product and says so. For each role folder: the version installed for it,
+// the version it was last prepared with, the version a running session loaded when that is known, and the version the
+// marketplace releases. Exit 0 only when every folder is on the released version, was prepared with it, and no running
+// session loads an older one. Exit 1 prints each folder that differs, has no install, was prepared with another
+// version, or whose project cannot be found (with its path), and each session that restarts when idle (with the
+// command that restarts a unit-served one); a folder the record lists that no longer exists is reported as a stale
+// record and is no failure. The last line names the command that fixes it (upgrade-teams.js). Exit 2 usage.
+// Read-only: it changes nothing.
 // Why its own script and not a start.js option: start.js is the owner's setup and --migrate report, and a role's
 // lane names scripts, not flags of one big script; a small script is one lane entry (team-versions) and one
 // thing to read when a team stops on a version.
@@ -17,7 +20,7 @@ const os = require('os');
 const TV = require('./lib/team-versions.js');
 const R = require('./lib/team-revive.js');
 
-const USAGE = 'usage: versions.js [--json] [--all-products] [--project <root>]';
+const USAGE = 'usage: versions.js [--json] [--project <root>]   (--all-products is accepted: the whole host is the default)';
 
 function parse(argv) {
   const o = { json: false, all: false, project: null };
@@ -32,21 +35,21 @@ function parse(argv) {
 }
 
 // deps (tests): who, config, home, live (a list, or null), loadedOf, deps for productRoots
-function main(argv, { cwd = process.cwd(), env = process.env, who: given, config, home = os.homedir(), live, loadedOf, rootDeps = {} } = {}) {
+function main(argv, { cwd = process.cwd(), env = process.env, who: given, config, home = os.homedir(), live, loadedOf, unitOf: givenUnit, rootDeps = {} } = {}) {
   let o;
   try { o = parse(argv); } catch (err) { return { code: 2, out: `versions.js: ${err.message}\n${USAGE}` }; }
   const who = given || require('./lib/gate-context.js').whoAmI({ cwd, env, project: o.project || undefined });
   const own = who.root || (o.project ? path.resolve(o.project) : null);
-  if (!own) return { code: 2, out: `versions.js: no project found; pass --project <root>\n${USAGE}` };
   const conf = config || R.configDirOf(env, home);
-  const t = TV.productRoots({ own, project: o.project, all: o.all, hostManager: who.roleId === 'host-manager', deps: { env, home, ...rootDeps } });
+  const t = TV.productRoots({ own, project: o.project, all: !o.project, hostManager: who.roleId === 'host-manager', deps: { env, home, ...rootDeps } });
   if (t.refused) return { code: 1, out: `versions.js: ${t.refused}` };
   const open = live !== undefined ? live : require('./watchdog.js').liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env);
   const loaded = loadedOf || TV.loadedVersion(conf, { loadedInstalled: require('./team-revive.js').loadedInstalled });
-  const s = TV.snapshot({ roots: t.roots, config: conf, live: open, loadedOf: loaded });
+  const unitOf = givenUnit || ((d) => R.remoteControlUnitFor(d, { home }));
+  const s = TV.snapshot({ roots: t.roots, config: conf, live: open, loadedOf: loaded, unitOf, narrow: Boolean(o.project) });
   for (const l of t.left) s.problems.push(l);
   s.ok = s.problems.length === 0;
-  const fix = `node ${path.join(__dirname, 'upgrade-teams.js')}${o.all ? ' --all-products' : ''}${o.project ? ` --project ${path.resolve(o.project)}` : ''}`;
+  const fix = `node ${path.join(__dirname, 'upgrade-teams.js')}${o.project ? ` --project ${path.resolve(o.project)}` : ''}`;
   if (o.json) return { code: s.ok ? 0 : 1, out: JSON.stringify({ ok: s.ok, released: s.released, reference: s.reference, problems: s.problems, fix: s.ok ? null : fix, products: s.products }, null, 2) };
   return { code: s.ok ? 0 : 1, out: TV.lines(s, { fix }).join('\n') };
 }

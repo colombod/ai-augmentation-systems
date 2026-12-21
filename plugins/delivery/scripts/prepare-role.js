@@ -196,6 +196,8 @@ function prepareRole({ projectRoot, instance, teamDir, pluginRoot, productRepo, 
     host: role.host,
     model: role.model,
     prepared_at: now || new Date().toISOString(),
+    // the plugin version this folder was prepared with: versions.js fails a folder installed on another one
+    prepared_with: currentPluginVersion(pluginRoot),
   };
   const badMarker = markerProblem(marker);
   if (badMarker) throw new Error(`${instance}: ${badMarker}`);
