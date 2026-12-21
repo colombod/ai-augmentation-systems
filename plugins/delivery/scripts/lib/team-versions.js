@@ -21,6 +21,21 @@ const PLUGIN = 'delivery';
 const MARKETPLACE = 'ai-augmentation-systems';
 const KEY = `${PLUGIN}@${MARKETPLACE}`;
 
+// Versions as the install record and the catalog carry them: x.y.z, optionally with a pre-release or build suffix
+// (x.y.z-foo, x.y.z+foo). They compare on the numeric core; the same core with a differing suffix is a different version
+// (a pre-release is lower than the plain release, a build above it, two suffixes by their text). Never throws.
+const VER = /^(\d+)\.(\d+)\.(\d+)(?:([-+])([0-9A-Za-z.+-]+))?$/;
+const validVersion = (v) => typeof v === 'string' && VER.test(v);
+function compareVersions(a, b) {
+  const x = VER.exec(String(a)); const y = VER.exec(String(b));
+  if (!x || !y) return null;
+  for (let i = 1; i <= 3; i++) if (Number(x[i]) !== Number(y[i])) return Number(x[i]) < Number(y[i]) ? -1 : 1;
+  const rank = (m) => (m[4] === '-' ? 0 : m[4] === '+' ? 2 : 1);
+  if (rank(x) !== rank(y)) return rank(x) < rank(y) ? -1 : 1;
+  if (x[5] === y[5]) return 0;
+  return x[5] < y[5] ? -1 : 1;
+}
+
 const real = (p) => { try { return fs.realpathSync(p); } catch (err) { return path.resolve(p); } };
 const first = (err) => String((err && err.message) || err).split('\n')[0].slice(0, 160);
 const MARKER = '.delivery-role.json';
@@ -48,7 +63,9 @@ function installs(config) {
 
 // The local-scope record for one folder, or null. A user-scope install never counts: the plugin is installed
 // per folder only (the owner forbids an all-projects install).
-const folderInstall = (entries, dir) => entries.filter((e) => e.scope === 'local' && e.projectPath && real(e.projectPath) === real(dir)).pop() || null;
+// A folder recorded twice takes the newest entry, not the last one written.
+const folderInstall = (entries, dir) => entries.filter((e) => e.scope === 'local' && e.projectPath && real(e.projectPath) === real(dir))
+  .reduce((best, e) => (!best || (e.version && (!best.version || compareVersions(e.version, best.version) !== -1)) ? e : best), null);
 
 // The version the marketplace carries now: its clone's catalog entry for the plugin, else the newest version
 // directory in the plugin cache. -> { version, from } | { unknown: why }. Refresh the marketplace first
@@ -61,7 +78,7 @@ function released(config) {
     const cat = readJson(path.join(loc, '.claude-plugin', 'marketplace.json'));
     if (cat.unreadable) return { unknown: cat.unreadable };
     const e = cat.value && Array.isArray(cat.value.plugins) ? cat.value.plugins.find((p) => p && p.name === PLUGIN) : null;
-    if (e && typeof e.version === 'string' && PV.compare(e.version, e.version) === 0) return { version: e.version, from: 'the marketplace catalog' };
+    if (e && typeof e.version === 'string' && validVersion(e.version)) return { version: e.version, from: 'the marketplace catalog' };
     if (e && typeof e.source === 'string') {
       const v = PV.runningVersion(path.resolve(loc, e.source));
       if (v) return { version: v, from: 'the marketplace plugin manifest' };
@@ -69,7 +86,7 @@ function released(config) {
   }
   let names = [];
   try { names = fs.readdirSync(path.join(config, 'plugins', 'cache', MARKETPLACE, PLUGIN)); } catch (err) { names = []; }
-  const best = names.filter((n) => PV.compare(n, n) === 0).sort((a, b) => PV.compare(a, b)).pop();
+  const best = names.filter(validVersion).sort(compareVersions).pop();
   return best ? { version: best, from: 'the plugin cache' } : { unknown: 'the marketplace names no released version of the delivery plugin' };
 }
 
@@ -94,7 +111,7 @@ function roleFolders(root, { unprepared = false } = {}) {
   return { folders, team, roster };
 }
 
-const newestOf = (versions) => versions.filter((v) => PV.compare(v, v) === 0).sort((a, b) => PV.compare(a, b)).pop() || null;
+const newestOf = (versions) => versions.filter(validVersion).sort(compareVersions).pop() || null;
 
 // The command that fixes a mixed or missing version for one product.
 const upgradeCommand = (root, pluginRoot = PV.PLUGIN_ROOT) => `node ${path.join(pluginRoot, 'scripts', 'upgrade-teams.js')} --project ${root}`;
@@ -110,10 +127,14 @@ function startProblem(root, dir, { config, pluginRoot } = {}) {
   if (f.problem) return `${f.problem}, so the versions of its role folders are not known and no session is started from ${dir}; fix: ${fix}`;
   const mine = folderInstall(i.entries, dir);
   if (!mine || !mine.version) return `the delivery plugin is not installed for ${dir} (local scope), so no session is started from it; fix: ${fix}`;
-  if (PV.compare(mine.version, mine.version) !== 0) return `the install for ${dir} names a version that is not read (${JSON.stringify(mine.version)}), so no session is started from it; fix: ${fix}`;
+  if (!validVersion(mine.version)) return `the install for ${dir} names a version that is not read (${JSON.stringify(mine.version)}), so no session is started from it; fix: ${fix}`;
+  // the release is the reference when it is known; else the newest install across the team's folders
+  const rel = released(config);
   const versions = f.folders.map((x) => (folderInstall(i.entries, x.dir) || {}).version).filter(Boolean);
-  const newest = newestOf([...versions, mine.version]);
-  if (PV.compare(mine.version, newest) !== 0) return `${dir} has the delivery plugin ${mine.version} while the team's newest install is ${newest}: a team never runs on two versions, so no session is started from it; fix: ${fix}`;
+  const newest = rel.version || newestOf([...versions, mine.version]);
+  const c = compareVersions(mine.version, newest);
+  if (c === 1) return `${dir} has the delivery plugin ${mine.version}, ahead of the release (${newest}): a team never runs on two versions, so no session is started from it; fix: ${fix}`;
+  if (c !== 0) return `${dir} has the delivery plugin ${mine.version} while the team's ${rel.version ? 'release' : 'newest install'} is ${newest}: a team never runs on two versions, so no session is started from it; fix: ${fix}`;
   return null;
 }
 
@@ -124,7 +145,7 @@ function startProblem(root, dir, { config, pluginRoot } = {}) {
 // failure), unresolved: [{ dir, why }] (the folder is there and its project cannot be found: a failure) }
 const PROJECT_FOLDER = '(project folder)';
 function discover(entries) {
-  const out = { recorded: [], projectFolders: [], stale: [], unresolved: [] };
+  const out = { recorded: [], projectFolders: [], strays: [], stale: [], unresolved: [] };
   const seen = new Set();
   for (const e of entries) {
     if (e.scope !== 'local' || !e.projectPath) continue;
@@ -136,9 +157,11 @@ function discover(entries) {
     const root = m.value && typeof m.value.project_root === 'string' && path.isAbsolute(m.value.project_root) ? m.value.project_root : null;
     // the project root itself (the quickstart installs the plugin there): no role marker, and the team manifest
     if (!root && m.missing && fs.existsSync(path.join(dir, M.TEAM_REL))) { out.projectFolders.push({ dir, root: dir }); continue; }
+    // neither a role folder nor a project root (a developer checkout where someone installed the plugin): reported
+    // on its own, never a failure of the teams, never a reason to refuse a start; nothing removes it by itself
+    if (!root && m.missing) { out.strays.push({ dir, version: e.version || null, remove: `cd ${dir} && claude plugin uninstall delivery@${MARKETPLACE} --scope local` }); continue; }
     if (!root) {
-      const remove = `cd ${dir} && claude plugin uninstall delivery@${MARKETPLACE} --scope local`;
-      out.unresolved.push({ dir, why: m.missing ? `it is neither a role folder (no role marker .delivery-role.json) nor a project folder (no ${M.TEAM_REL}), so its project is not known; if nothing should run the plugin there, remove that install with: ${remove}` : m.unreadable ? `${m.unreadable}; if the folder is not a role folder, remove that install with: ${remove}` : `its role marker names no project root; prepare the role again, or remove that install with: ${remove}` });
+      out.unresolved.push({ dir, why: m.unreadable ? `${m.unreadable}; it is an onboarded role folder, so its role marker is repaired by preparing the role again` : 'its role marker names no project root; it is repaired by preparing the role again' });
       continue;
     }
     if (!fs.existsSync(path.join(root, M.TEAM_REL))) { out.unresolved.push({ dir, why: `its project ${root} holds no team.json` }); continue; }
@@ -167,7 +190,7 @@ function snapshot({ roots, config, live, loadedOf = () => null, unitOf = () => n
   if (i.unreadable) problems.push(i.unreadable);
   const rel = released(config);
   if (rel.unknown) problems.push(`the released version cannot be read: ${rel.unknown}`);
-  const found = !narrow && i.entries ? discover(i.entries) : { recorded: [], projectFolders: [], stale: [], unresolved: [] };
+  const found = !narrow && i.entries ? discover(i.entries) : { recorded: [], projectFolders: [], strays: [], stale: [], unresolved: [] };
   for (const u of found.unresolved) problems.push(`${u.dir}: listed in the install record, and ${u.why}`);
   const allRoots = [...new Set([...roots, ...found.recorded.map((r) => r.root), ...found.projectFolders.map((r) => r.root)].map((r) => path.resolve(r)))];
   const products = [];
@@ -191,10 +214,15 @@ function snapshot({ roots, config, live, loadedOf = () => null, unitOf = () => n
     products.push({ root, name: f.team.project || path.basename(root), folders });
   }
   const all = products.flatMap((p) => p.folders);
-  const reference = newestOf([...(rel.version ? [rel.version] : []), ...all.map((x) => x.installed).filter(Boolean)]);
+  // the release is the reference when it is known: a folder ahead of it (a development build) is its own finding and
+  // never makes the others behind a version the upgrade cannot reach; when it cannot be read, the newest install is
+  const reference = rel.version || newestOf(all.map((x) => x.installed).filter(Boolean));
+  const referenceFrom = rel.version ? rel.from : reference ? 'the newest installed: the release could not be read' : null;
+  const sessionProblems = [];
   for (const p of products) {
     for (const x of p.folders) {
-      x.state = !x.installed ? 'no install' : x.installed === reference ? 'current' : 'behind';
+      const c = x.installed && reference ? compareVersions(x.installed, reference) : null;
+      x.state = !x.installed ? 'no install' : c === 0 ? 'current' : c === -1 ? 'behind' : c === 1 ? 'ahead' : 'unreadable';
       const project = x.kind === 'project';
       x.preparedWith = project ? null : preparedWith(x.dir);
       const sessions = project ? [] : OS.liveOf(x.instance, { roleDir: x.dir, live, prefix: x.prefix });
@@ -204,25 +232,32 @@ function snapshot({ roots, config, live, loadedOf = () => null, unitOf = () => n
         try { loaded = loadedOf(x, s, x.installed, p.root); } catch (err) { loaded = null; }
         let unit = null;
         try { unit = unitOf(x.dir) || null; } catch (err) { unit = null; }
-        x.session = { status: s.status || null, idle: s.status === 'idle', loaded, old: Boolean(loaded && reference && PV.compare(loaded, reference) === -1), pid: s.pid || null, sessionId: s.sessionId || null, unit };
+        x.session = { status: s.status || null, idle: s.status === 'idle', loaded, old: Boolean(loaded && reference && compareVersions(loaded, reference) === -1), pid: s.pid || null, sessionId: s.sessionId || null, unit };
       } else x.session = null;
       delete x.prefix;
       const tag = `${p.name}/${x.instance}`;
       if (x.state === 'no install') problems.push(`${tag}: no delivery plugin install for ${x.dir} (local scope)`);
       else if (x.state === 'behind') problems.push(`${tag}: installed ${x.installed}, the host is on ${reference} (${x.dir})`);
+      else if (x.state === 'ahead') problems.push(`${tag}: installed ${x.installed}, ahead of the release (${reference}) (${x.dir}): it is not downgraded; it is reconciled when that version is released, or the folder is reinstalled on the release by the host manager`);
+      else if (x.state === 'unreadable') problems.push(`${tag}: installed version ${JSON.stringify(x.installed)} is not one this reads (${x.dir})`);
       // prepared for a version other than the one installed: its settings, lane rules and brief are another version's
       else if (!project && x.preparedWith !== x.installed) problems.push(`${tag}: installed ${x.installed}, but prepared with ${x.preparedWith || 'a version that recorded none'}: it is prepared again by the upgrade (${x.dir})`);
-      if (x.session && x.session.old) problems.push(`${tag}: the running session loaded ${x.session.loaded}, not ${reference}: restarts when idle${x.session.idle ? '' : ` (it is ${x.session.status || 'busy'} now)`}${x.session.unit ? `; it is served by ${x.session.unit}: systemctl --user restart ${x.session.unit}` : ''}`);
+      if (x.session && x.session.old) {
+        const line = `${tag}: the running session loaded ${x.session.loaded}, not ${reference}: restarts when idle${x.session.idle ? '' : ` (it is ${x.session.status || 'busy'} now)`}${x.session.unit ? `; it is served by ${x.session.unit}, and the host manager restarts it when idle with: systemctl --user restart ${x.session.unit}` : ''}`;
+        problems.push(line);
+        sessionProblems.push(line);
+      }
     }
   }
-  return { released: rel.version || null, releasedFrom: rel.from || null, reference, products, stale: found.stale, unresolved: found.unresolved, problems, ok: problems.length === 0, liveKnown: Array.isArray(live), pluginRoot, narrowed: narrow ? roots.map((r) => path.resolve(r)) : null };
+  // restartOnly: every folder is installed and prepared on the reference and only running sessions are on an older one
+  return { released: rel.version || null, releasedFrom: rel.from || null, reference, referenceFrom, products, stale: found.stale, strays: found.strays, unresolved: found.unresolved, problems, sessionProblems, restartOnly: problems.length > 0 && problems.length === sessionProblems.length, ok: problems.length === 0, liveKnown: Array.isArray(live), pluginRoot, narrowed: narrow ? roots.map((r) => path.resolve(r)) : null };
 }
 
 // The text of a snapshot: one block per product, then the verdict with the fix.
 function lines(s, { fix } = {}) {
   const out = [];
   if (s.narrowed) out.push(`NARROWED to ${s.narrowed.join(', ')}: the rest of the host was not read`);
-  out.push(`released: ${s.released ? `${s.released} (${s.releasedFrom})` : 'unknown'}   host reference: ${s.reference || 'unknown'}`);
+  out.push(`released: ${s.released ? `${s.released} (${s.releasedFrom})` : 'unknown'}   host reference: ${s.reference || 'unknown'}${s.referenceFrom && !s.released ? ` (${s.referenceFrom})` : ''}`);
   for (const p of s.products) {
     out.push('', `${p.name} (${p.root})`);
     if (p.problem) { out.push(`  ${p.problem}`); continue; }
@@ -233,14 +268,18 @@ function lines(s, { fix } = {}) {
       out.push(`  ${x.instance.padEnd(w)}  ${x.state.padEnd(10)}  installed ${x.installed || 'none'}  ${ses}`);
     }
   }
+  if (s.strays && s.strays.length) {
+    out.push('', 'installed outside any onboarded product (not a role folder and not a project folder; not counted against the teams):');
+    for (const x of s.strays) out.push(`  ${x.dir}  installed ${x.version || 'unknown'}; the host manager can remove it with: ${x.remove}, if the owner asks for it`);
+  }
   if (s.stale && s.stale.length) out.push('', `stale records (the install record lists a folder that no longer exists; not a failure): ${s.stale.join(', ')}`);
   if (!s.liveKnown) out.push('', 'the open sessions could not be listed (claude agents --json): which version each session loaded is not known');
   out.push('');
-  if (s.ok) out.push(`All role folders are on ${s.reference}.`);
+  if (s.ok) out.push(`All role folders are on ${s.reference}.${s.strays && s.strays.length ? ` ${s.strays.length} install${s.strays.length === 1 ? '' : 's'} outside any onboarded product remain${s.strays.length === 1 ? 's' : ''} (listed above).` : ''}`);
   else {
     out.push(`NOT on one version (${s.problems.length} to fix):`);
     for (const p of s.problems) out.push(`  ${p}`);
-    if (fix) out.push(`Fix, no terminal needed: ${fix}`);
+    if (fix) out.push(`Run by the Chief of Staff or the host manager, no terminal needed: ${fix}`);
   }
   return out;
 }
@@ -284,4 +323,4 @@ function loadedVersion(config, { loadedInstalled }) {
   };
 }
 
-module.exports = { discover, preparedWith, loadedVersion, productRoots, PLUGIN, MARKETPLACE, KEY, installs, folderInstall, released, roleFolders, newestOf, startProblem, snapshot, lines, upgradeCommand, readJson };
+module.exports = { compareVersions, validVersion, discover, preparedWith, loadedVersion, productRoots, PLUGIN, MARKETPLACE, KEY, installs, folderInstall, released, roleFolders, newestOf, startProblem, snapshot, lines, upgradeCommand, readJson };

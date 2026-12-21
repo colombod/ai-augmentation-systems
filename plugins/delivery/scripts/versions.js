@@ -7,9 +7,12 @@
 // the version it was last prepared with, the version a running session loaded when that is known, and the version the
 // marketplace releases. Exit 0 only when every folder is on the released version, was prepared with it, and no running
 // session loads an older one. Exit 1 prints each folder that differs, has no install, was prepared with another
-// version, or whose project cannot be found (with its path), and each session that restarts when idle (with the
+// version, or whose project cannot be found (with its path), or is ahead of the release (that folder only: the release is the reference when it is known), and each session that restarts when idle (with the
 // command that restarts a unit-served one); a folder the record lists that no longer exists is reported as a stale
-// record and is no failure. The last line names the command that fixes it (upgrade-teams.js). Exit 2 usage.
+// record and is no failure. The last line names the command that fixes it (upgrade-teams.js).
+// Exit codes: 0 every folder on the release; 1 the teams are not on one version; 2 usage; 4 the teams are on one version and
+// only installs outside any onboarded product remain (a folder that is neither a role folder nor a project folder, listed
+// in its own section with the command that would remove it; nothing removes it by itself).
 // Read-only: it changes nothing.
 // Why its own script and not a start.js option: start.js is the owner's setup and --migrate report, and a role's
 // lane names scripts, not flags of one big script; a small script is one lane entry (team-versions) and one
@@ -50,8 +53,10 @@ function main(argv, { cwd = process.cwd(), env = process.env, who: given, config
   for (const l of t.left) s.problems.push(l);
   s.ok = s.problems.length === 0;
   const fix = `node ${path.join(__dirname, 'upgrade-teams.js')}${o.project ? ` --project ${path.resolve(o.project)}` : ''}`;
-  if (o.json) return { code: s.ok ? 0 : 1, out: JSON.stringify({ ok: s.ok, released: s.released, reference: s.reference, problems: s.problems, fix: s.ok ? null : fix, products: s.products }, null, 2) };
-  return { code: s.ok ? 0 : 1, out: TV.lines(s, { fix }).join('\n') };
+  // 0 every folder on the release; 1 the teams are not on one version; 4 only installs outside any onboarded product remain
+  const code = !s.ok ? 1 : s.strays.length ? 4 : 0;
+  if (o.json) return { code, out: JSON.stringify({ ok: s.ok, code, released: s.released, reference: s.reference, problems: s.problems, strays: s.strays, fix: s.ok ? null : fix, products: s.products }, null, 2) };
+  return { code, out: TV.lines(s, { fix }).join('\n') };
 }
 
 module.exports = { main, parse };

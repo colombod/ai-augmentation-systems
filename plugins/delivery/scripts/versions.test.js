@@ -28,7 +28,7 @@ test('versions.js: mixed versions are detected, each differing folder is named, 
   assert.match(r.out, /acme\/builder: installed 0\.65\.17, the host is on 0\.65\.19/);
   assert.match(r.out, /garden\/builder: installed 0\.65\.14, the host is on 0\.65\.19/);
   assert.doesNotMatch(r.out, /acme\/chief-of-staff: installed/);
-  assert.match(r.out, /Fix, no terminal needed: node \S+upgrade-teams\.js/);
+  assert.match(r.out, /Run by the Chief of Staff or the host manager, no terminal needed: node \S+upgrade-teams\.js/);
   const j = JSON.parse(run(h, ['--json']).out);
   assert.equal(j.ok, false);
   assert.equal(j.reference, '0.65.19');
@@ -137,14 +137,15 @@ test('versions.js: a listed folder that is gone is a stale record (reported, not
   assert.equal(stale.code, 0, stale.out);
   assert.match(stale.out, /stale/i);
   assert.match(stale.out, /gone-team\/builder/);
-  // a folder that exists but has no role marker
+  // a role folder whose marker cannot be read is an onboarded folder: still a failure, with its path
   const lost = path.join(h.base, 'lost-team', 'builder');
   fs.mkdirSync(lost, { recursive: true });
+  fs.writeFileSync(path.join(lost, '.delivery-role.json'), '{ nope');
   rec2.plugins['delivery@ai-augmentation-systems'].push({ ...rec.plugins['delivery@ai-augmentation-systems'][0], projectPath: lost });
   fs.writeFileSync(path.join(h.config, 'plugins', 'installed_plugins.json'), JSON.stringify(rec2));
   const bad = run(h, []);
   assert.equal(bad.code, 1, bad.out);
-  assert.match(bad.out, /lost-team\/builder: listed in the install record, and/);
+  assert.match(bad.out, /lost-team\/builder: listed in the install record, and .*is not JSON/);
 });
 
 test('versions.js: a folder prepared with another version than the one installed fails the read (a failed prepare is visible)', () => {
@@ -168,7 +169,7 @@ test('startProblem: a folder on a different version than the team\'s newest, wit
   const h = host({ versions: { 'acme/builder': '0.65.17' } });
   const dir = h.acme.dirs.builder;
   const p = TV.startProblem(h.acme.root, dir, { config: h.config });
-  assert.match(p, /has the delivery plugin 0\.65\.17 while the team's newest install is 0\.65\.19/);
+  assert.match(p, /has the delivery plugin 0\.65\.17 while the team's release is 0\.65\.19/);
   assert.match(p, /upgrade-teams\.js --project \S+acme/);
   assert.equal(TV.startProblem(h.acme.root, h.acme.dirs['chief-of-staff'], { config: h.config }), null, 'the folder on the newest version starts');
   h.set(dir, '0.65.19');
@@ -203,15 +204,93 @@ test('versions.js: a plugin installed in a project root is a project folder of t
   assert.match(ok.out, /\(project folder\)\s+current/);
 });
 
-test('versions.js: a recorded folder that is neither a role folder nor a project root fails with its path and the command that removes that install', () => {
+test('versions.js: a recorded folder that is neither a role folder nor a project root is a stray: its own section, exit 4, never a failure of the teams', () => {
   const h = host();
   const lost = path.join(h.base, 'scratch');
   fs.mkdirSync(lost, { recursive: true });
   const rec = JSON.parse(fs.readFileSync(path.join(h.config, 'plugins', 'installed_plugins.json'), 'utf8'));
-  rec.plugins['delivery@ai-augmentation-systems'].push({ scope: 'local', projectPath: lost, version: '0.65.19', installPath: '/c', lastUpdated: 'x' });
+  rec.plugins['delivery@ai-augmentation-systems'].push({ scope: 'local', projectPath: lost, version: '0.65.14', installPath: '/c', lastUpdated: 'x' });
   fs.writeFileSync(path.join(h.config, 'plugins', 'installed_plugins.json'), JSON.stringify(rec));
   const r = run(h, []);
+  assert.equal(r.code, 4, r.out);
+  assert.match(r.out, /installed outside any onboarded product/);
+  assert.match(r.out, new RegExp(`${lost}  installed 0\\.65\\.14; the host manager can remove it with: cd ${lost} && claude plugin uninstall delivery@ai-augmentation-systems --scope local, if the owner asks for it`));
+  assert.match(r.out, /All role folders are on 0\.65\.19\. 1 install outside any onboarded product remains/);
+  assert.doesNotMatch(r.out, /NOT on one version/);
+  const j = JSON.parse(run(h, ['--json']).out);
+  assert.equal(j.ok, true);
+  assert.equal(j.code, 4);
+  assert.equal(j.strays.length, 1);
+  // the gates do not read it: a start from a role folder is not refused because of it
+  assert.equal(TV.startProblem(h.acme.root, h.acme.dirs.builder, { config: h.config }), null);
+  // a team that is mixed is still exit 1, with the stray beside it
+  h.set(h.acme.dirs.builder, '0.65.17');
+  assert.equal(run(h, []).code, 1);
+});
+
+test('versions.js: the release is the reference; a folder ahead of it is its own failure and does not make the others behind', () => {
+  const h = host({ released: '0.65.20', versions: { 'garden/builder': '0.65.30' } });
+  const r = run(h, []);
   assert.equal(r.code, 1, r.out);
-  assert.match(r.out, new RegExp(`${lost}: listed in the install record, and it is neither a role folder .* nor a project folder`));
-  assert.match(r.out, new RegExp(`cd ${lost} && claude plugin uninstall delivery@ai-augmentation-systems --scope local`));
+  assert.match(r.out, /garden\/builder: installed 0\.65\.30, ahead of the release \(0\.65\.20\)/);
+  assert.equal(r.out.match(/the host is on 0\.65\.20/g), null, 'no other folder is behind');
+  assert.match(r.out, /host reference: 0\.65\.20/);
+  const j = JSON.parse(run(h, ['--json']).out);
+  assert.equal(j.problems.length, 1);
+  assert.equal(j.products.find((p) => p.name === 'garden').folders.find((f) => f.instance === 'builder').state, 'ahead');
+  // the gate holds the folder that is ahead and starts the others
+  assert.match(TV.startProblem(h.garden.root, h.garden.dirs.builder, { config: h.config }), /ahead of the release \(0\.65\.20\)/);
+  assert.equal(TV.startProblem(h.garden.root, h.garden.dirs['product-manager'], { config: h.config }), null);
+});
+
+test('versions.js: when the release cannot be read the newest install is the reference, and it says so', () => {
+  const h = host({ released: '0.65.20', versions: { 'acme/builder': '0.65.18' } });
+  fs.unlinkSync(path.join(h.config, 'plugins', 'known_marketplaces.json'));
+  fs.rmSync(path.join(h.config, 'plugins', 'marketplaces'), { recursive: true, force: true });
+  const r = run(h, []);
+  assert.equal(r.code, 1);
+  assert.match(r.out, /the released version cannot be read/);
+  assert.match(r.out, /host reference: 0\.65\.20 \(the newest installed: the release could not be read\)/);
+  assert.match(r.out, /acme\/builder: installed 0\.65\.18, the host is on 0\.65\.20/);
+});
+
+test('versions: pre-release and build suffixes compare on the numeric core, a differing suffix is a different version, and nothing throws or reads as unreadable', () => {
+  const c = TV.compareVersions;
+  assert.equal(c('0.65.20', '0.65.20'), 0);
+  assert.equal(c('0.65.20-rc1', '0.65.20-rc1'), 0);
+  assert.equal(c('0.65.20-rc1', '0.65.20'), -1);
+  assert.equal(c('0.65.20', '0.65.20+build5'), -1);
+  assert.equal(c('0.65.20-rc1', '0.65.20-rc2'), -1);
+  assert.equal(c('0.65.9', '0.65.10'), -1);
+  assert.equal(c('0.66.0-dev', '0.65.99'), 1);
+  assert.equal(c('nope', '0.65.20'), null);
+  assert.equal(TV.newestOf(['0.65.20-rc1', '0.65.19', '0.65.20']), '0.65.20');
+  const h = host({ released: '0.65.20', versions: { 'acme/builder': '0.65.20-dev.1' } });
+  const r = run(h, []);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /acme\/builder: installed 0\.65\.20-dev\.1, the host is on 0\.65\.20/);
+  assert.doesNotMatch(r.out, /not one this reads|not read/);
+  // a release with a suffix is read as the release
+  const h2 = host({ released: '0.65.21-rc1' });
+  const r2 = run(h2, []);
+  assert.match(r2.out, /released: 0\.65\.21-rc1/);
+  assert.match(r2.out, /acme\/builder: installed 0\.65\.21-rc1|All role folders are on 0\.65\.21-rc1/);
+});
+
+test('versions: a folder recorded twice takes its newest entry, not the last one written; a prepared folder with no record is "no install"', () => {
+  const h = host({ released: '0.65.20' });
+  const f = path.join(h.config, 'plugins', 'installed_plugins.json');
+  const rec = JSON.parse(fs.readFileSync(f, 'utf8'));
+  const list = rec.plugins['delivery@ai-augmentation-systems'];
+  list.push({ ...list.find((e) => e.projectPath === h.acme.dirs.builder), version: '0.65.17' });
+  fs.writeFileSync(f, JSON.stringify(rec));
+  assert.equal(TV.folderInstall(TV.installs(h.config).entries, h.acme.dirs.builder).version, '0.65.20');
+  assert.equal(run(h, []).code, 0, 'the older duplicate does not make the folder behind');
+  // a role in team.json with a marker and no record at all
+  const rec2 = JSON.parse(fs.readFileSync(f, 'utf8'));
+  rec2.plugins['delivery@ai-augmentation-systems'] = rec2.plugins['delivery@ai-augmentation-systems'].filter((e) => e.projectPath !== h.garden.dirs['product-manager']);
+  fs.writeFileSync(f, JSON.stringify(rec2));
+  const r = run(h, []);
+  assert.equal(r.code, 1);
+  assert.match(r.out, /garden\/product-manager: no delivery plugin install for/);
 });
