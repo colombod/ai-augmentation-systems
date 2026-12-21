@@ -2678,3 +2678,47 @@ test('autoUpgrade drives the real upgrade() with a faked claude: every folder to
   assert.match(out2.join('\n'), /restart when idle/);
   assert.equal(seen.length, n, 'a restart pass runs no claude command');
 });
+
+// Review of the host lock and stamp: a lock is never seen empty, a stale one is taken over by one taker only, a
+// run that outlived its lock does not remove its successor's, and a damaged or future-dated stamp is a first run.
+test('auto-upgrade: the host lock and stamp hold under a dead holder, an old holder, another host, and a damaged stamp', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'au-lock-'));
+  const env = { XDG_STATE_HOME: path.join(home, 'state'), HOME: home };
+  const f = AU.lockFile(env, home);
+  const t0 = '2026-12-21T10:00:00.000Z';
+  const a = AU.take(env, home, { now: t0 });
+  assert.ok(a.release, 'the first taker holds it');
+  const text = JSON.parse(fs.readFileSync(f, 'utf8'));
+  assert.equal(text.pid, process.pid);
+  assert.ok(text.token && text.host, 'the lock names its taker');
+  assert.match(AU.take(env, home, { now: t0 }).held, /another upgrade holds/);
+  // older than the budget and its margin: taken over; the first holder's release then leaves the new lock alone
+  const b = AU.take(env, home, { now: '2026-12-21T10:31:00.000Z' });
+  assert.ok(b.release, 'a lock older than the budget is taken over');
+  a.release();
+  assert.ok(fs.existsSync(f), 'the outlived holder does not remove its successor\'s lock');
+  b.release();
+  assert.ok(!fs.existsSync(f));
+  // a holder on another host is not judged by its pid
+  fs.writeFileSync(f, JSON.stringify({ pid: 2147483646, host: 'another-host', at: t0, token: 'x' }));
+  assert.match(AU.take(env, home, { now: '2026-12-21T10:05:00.000Z' }).held, /another upgrade holds/);
+  // a dead holder on this host is taken over at once
+  fs.writeFileSync(f, JSON.stringify({ pid: 2147483646, host: os.hostname(), at: t0, token: 'y' }));
+  const c = AU.take(env, home, { now: '2026-12-21T10:05:00.000Z' });
+  assert.ok(c.release); c.release();
+  // an unreadable lock just written is held, not removed
+  fs.writeFileSync(f, '');
+  assert.match(AU.take(env, home, { now: '2026-12-21T10:05:00.000Z' }).held, /another upgrade holds/);
+  fs.unlinkSync(f);
+  assert.deepEqual(fs.readdirSync(path.dirname(f)).filter((n) => n.startsWith('auto-upgrade.lock')), [], 'no lock file of any taker is left');
+  // the stamp: wrong fields are dropped, a look dated ahead is due, a next attempt is at most the cap away
+  fs.writeFileSync(AU.stampFile(env, home), JSON.stringify({ lookedAt: 'garbage', nextAt: 12, failures: -3, lastResult: 'what' }));
+  assert.deepEqual(AU.read(env, home, t0), {});
+  fs.writeFileSync(AU.stampFile(env, home), JSON.stringify({ lookedAt: '2027-06-01T00:00:00Z', nextAt: '2027-06-01T00:00:00Z', failures: 2 }));
+  const r = AU.read(env, home, t0);
+  assert.equal(r.lookedAt, undefined);
+  assert.equal(r.nextAt, new Date(Date.parse(t0) + AU.CAP).toISOString());
+  assert.equal(r.failures, 2);
+  fs.writeFileSync(AU.stampFile(env, home), '[1,2');
+  assert.deepEqual(AU.read(env, home, t0), {});
+});

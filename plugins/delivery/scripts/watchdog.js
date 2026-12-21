@@ -733,7 +733,7 @@ function autoUpgrade(root, { env, home, now, dryRun, deps = {} }) {
   const lines = [];
   let lock = null;
   try {
-    let state = AU.read(env, home);
+    let state = AU.read(env, home, at);
     const t = TV.productRoots({ own: root, all: true, hostManager: true, deps: { env, home } });
     const live = deps.live !== undefined ? deps.live : liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env);
     const loadedOf = deps.loadedOf || TV.loadedVersion(conf, { loadedInstalled: R.loadedInstalled });
@@ -753,7 +753,7 @@ function autoUpgrade(root, { env, home, now, dryRun, deps = {} }) {
     const l = AU.take(env, home, { now: at });
     if (l.held) return [`Upgrade: ${l.held}; nothing done here.`];
     lock = l;
-    state = AU.read(env, home); // another pass may have stamped while the lock was taken
+    state = AU.read(env, home, at); // another pass may have stamped while the lock was taken
     if (AU.due(state.lookedAt && AU.plus(state.lookedAt, AU.HOUR), at)) {
       const rf = (deps.refresh || require('./plugin-local.js').refreshMarketplace)({ env });
       state = { ...state, lookedAt: at };
@@ -773,7 +773,7 @@ function autoUpgrade(root, { env, home, now, dryRun, deps = {} }) {
       const r = (deps.upgrade || require('./upgrade-teams.js').upgrade)({ project: null, dryRun: false, noRestart: paused, budgetMs, ...opts }, { env: { ...env, DELIVERY_ROLE: '', DELIVERY_PROJECT_ROOT: '' }, cwd: root, home, who: { root, roleId: null }, config: conf, ...(deps.upgradeDeps || {}) });
       const result = r.code === 0 ? 'upgraded' : r.code === 3 ? 'waiting' : 'failed';
       WD.log(root, { type: 'upgrade', result, at, code: r.code, restartOnly: Boolean(opts.restartOnly), failed: (r.failed || []).map((f) => `${f.folder}: ${f.why}`).slice(0, 20), waiting: (r.waiting || []).length });
-      if (!opts.restartOnly) AU.write(env, home, AU.afterAttempt(AU.read(env, home), { ok: result !== 'failed', now: at }));
+      if (!opts.restartOnly) AU.write(env, home, AU.afterAttempt(AU.read(env, home, at), { ok: result !== 'failed', now: at }));
       if (result === 'failed') {
         const why = (r.failed || []).map((f) => `${f.folder}: ${f.why}`).slice(0, 5).join('; ') || 'see the watchdog log';
         W.record(root, { kind: 'upgrade', rule: 'mixed versions are never allowed', detail: `the team upgrade failed: ${why}. The next automatic attempt is later; the Chief of Staff or the host manager runs upgrade-teams.js now, and versions.js lists what differs`, raisedBy: 'watchdog', now: at });
