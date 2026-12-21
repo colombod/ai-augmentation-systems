@@ -11,6 +11,7 @@ const { validateManifest, expandInstances } = require('./lib/manifest.js');
 
 const START = path.join(__dirname, 'start.js');
 const FAKE_BD = path.join(__dirname, 'testing', 'fake-bd.js');
+const FAKE_PLUGIN_INSTALL = path.join(__dirname, 'testing', 'fake-plugin-install.js');
 const mk = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
 const GIT = cp.execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
 
@@ -27,7 +28,8 @@ function bin({ bd = true, claude = '2.1.300 (Claude Code)', git = true, uv = 'uv
   if (git) fs.symlinkSync(GIT, path.join(dir, 'git'));
   if (bd) fs.writeFileSync(path.join(dir, 'bd'), `#!/bin/sh\nexec "${process.execPath}" "${FAKE_BD}" "$@"\n`, { mode: 0o755 });
   if (uv !== null) fs.writeFileSync(path.join(dir, 'uv'), `#!/bin/sh\necho "${uv}"\n`, { mode: 0o755 });
-  if (claude !== null) fs.writeFileSync(path.join(dir, 'claude'), `#!/bin/sh\necho "${claude}"\n`, { mode: 0o755 });
+  // `claude plugin install` records the install for the folder it runs in, as Claude Code does (plain setup installs per folder)
+  if (claude !== null) fs.writeFileSync(path.join(dir, 'claude'), `#!/bin/sh\nif [ "$1" = plugin ] && [ "$2" = install ]; then exec "${process.execPath}" "${FAKE_PLUGIN_INSTALL}" "$@"; fi\necho "${claude}"\n`, { mode: 0o755 });
   return dir;
 }
 
@@ -601,7 +603,7 @@ function recordingClaude() {
   const dir = mk('start-launch-rec-');
   const bin = path.join(dir, 'claude-rec');
   // `claude agents --json` lists FAKE_AGENTS (none by default), or fails when FAKE_AGENTS_FAIL is set
-  fs.writeFileSync(bin, `#!/bin/sh\nif [ "$1" = agents ]; then [ -n "$FAKE_AGENTS_FAIL" ] && exit 1; printf '%s' "\${FAKE_AGENTS:-[]}"; exit 0; fi\nf="${dir}/$DELIVERY_ROLE.json"\n"${process.execPath}" -e '${RECORD_WRITE}' "$f" "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(bin, `#!/bin/sh\nif [ "$1" = agents ]; then [ -n "$FAKE_AGENTS_FAIL" ] && exit 1; printf '%s' "\${FAKE_AGENTS:-[]}"; exit 0; fi\nif [ "$1" = plugin ]; then exec "${process.execPath}" "${FAKE_PLUGIN_INSTALL}" "$@"; fi\nf="${dir}/$DELIVERY_ROLE.json"\n"${process.execPath}" -e '${RECORD_WRITE}' "$f" "$@"\n`, { mode: 0o755 });
   return { bin, dir };
 }
 function waitFor(files, ms = 10000) {
@@ -1472,7 +1474,7 @@ test('onboard: each refusal writes nothing and names its reason', () => {
   }
 });
 
-test('onboard: a plugin install that fails stops the run and says so; the plain owner path is unchanged and installs nothing per folder', () => {
+test('onboard: a plugin install that fails stops the run and says so; the plain owner path installs per folder too, and prepares its own Chief of Staff', () => {
   const c = onboardCase();
   const out = [];
   const code = S.main(['--project', c.project, '--host', 'laptop', '--owner-record', c.id, '--record-project', c.store], { env: c.env, write: (x) => out.push(x), apply: { cwd: c.base, verifyRecord: (root, rid) => c.go && require('./start.js') && (path.resolve(root) === c.store ? { ok: true, id: rid, chain: [{ id: rid, kind: 'decision', by: { host: 'laptop' }, statement: 'onboard garden', quote: 'onboard garden' }, { kind: 'input', source: 'human', text: 'onboard garden' }] } : { ok: false, error: 'no' }), exec: () => ({ ok: false, out: '', err: 'marketplace ai-augmentation-systems not found' }) } });
@@ -1487,7 +1489,9 @@ test('onboard: a plugin install that fails stops the run and says so; the plain 
   // its own Chief of Staff, active, served by no other project
   const own = manifestOf(project).team.roles.find((x) => x.id === 'chief-of-staff');
   assert.ok(!own.retired && own.served_by === undefined, JSON.stringify(own));
-  assert.doesNotMatch(r.out, /plugin: |owner's record/);
+  // plain setup installs the plugin for each prepared role folder, at local scope, as onboarding on a record does
+  assert.doesNotMatch(r.out, /owner's record/);
+  assert.equal((r.out.match(/plugin: delivery@ai-augmentation-systems installed for this folder only \(local scope\)/g) || []).length, 4, r.out);
 });
 
 test('the plugin row: outside a role session the fix names claude plugin install --scope local; inside one it names plugin-local.js', () => {
@@ -1516,6 +1520,38 @@ test('--launch --keep-alive installs and starts nothing while the owner has stop
   const r = start(['--project', t.root, '--host', 'pc', '--launch', '--keep-alive', '--dry-run'], { env: { ...sameClock, DELIVERY_CLAUDE_BIN: rec.bin, SYSTEMCTL_LOG: path.join(rec.dir, 'systemctl.log') } });
   assert.equal(r.status, 1, r.out);
   assert.match(r.out, /launch: not started and no unit installed: the owner has paused the work/);
-  assert.doesNotMatch(r.out, /would start in|role unit|would install/);
+  // (the plugin installed for each role folder is no unit, and the pause does not hold setup)
+  assert.doesNotMatch(r.out, /would start in|role unit|would install (?!delivery@)/);
   assert.ok(!fs.existsSync(path.join(rec.dir, 'systemctl.log')));
+});
+
+test('plain setup installs the plugin for each prepared role folder at local scope and nothing else; a second run installs nothing more', () => {
+  const base = mk('plain-install-');
+  const log = path.join(base, 'plugin.log');
+  const project = path.join(base, 'acme');
+  const env = { FAKE_PLUGIN_LOG: log };
+  const config = claudeConfig();
+  const r = start(['--project', project, '--host', 'laptop'], { config, env });
+  assert.equal(r.status, 0, r.out);
+  const rows = fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.equal(rows.length, 4);
+  for (const x of rows) assert.deepEqual(x.argv, ['plugin', 'install', 'delivery@ai-augmentation-systems', '--scope', 'local']);
+  assert.deepEqual(rows.map((x) => path.basename(fs.realpathSync(x.cwd))).sort(), ['builder-1', 'chief-of-staff', 'delivery-lead', 'product-manager'].map((n) => (fs.existsSync(path.join(base, 'acme-team', n)) ? n : 'builder')).sort());
+  const again = start(['--project', project, '--host', 'laptop'], { config, env });
+  assert.equal(again.status, 0, again.out);
+  assert.equal(fs.readFileSync(log, 'utf8').trim().split('\n').length, 4, 'folders that hold an install are left as they are');
+});
+
+test('--launch starts no role from a folder on another plugin version than the team\'s newest, and says the fix', () => {
+  const base = mk('launch-mixed-');
+  const project = path.join(base, 'acme');
+  const config = claudeConfig();
+  const rec = recordingClaude();
+  assert.equal(start(['--project', project, '--host', 'laptop'], { config, env: { DELIVERY_CLAUDE_BIN: rec.bin } }).status, 0);
+  const { writeInstalls } = require('./testing/installs.js');
+  writeInstalls(config, [path.join(base, 'acme-team', 'chief-of-staff')], '100.0.0');
+  const r = start(['--project', project, '--host', 'laptop', '--launch'], { config, env: { DELIVERY_CLAUDE_BIN: rec.bin } });
+  assert.match(r.out, /chief-of-staff: (already|not started)/);
+  assert.match(r.out, /product-manager: not started: .*has the delivery plugin 99\.0\.0 while the team's newest install is 100\.0\.0.*upgrade-teams\.js/);
+  assert.ok(!fs.existsSync(path.join(rec.dir, 'product-manager.json')));
 });

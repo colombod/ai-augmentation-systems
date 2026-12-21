@@ -321,6 +321,12 @@ function launchTeam({ projectRoot, prepared, host, permissionMode, prefix, env, 
     if (lives.length) { say(`    ${instance}: already running as ${OS.described(lives)}; not started again`); continue; }
     const known = roster[instance] && roster[instance].session_id;
     if (known) { say(`    ${instance}: already started (session ${known}); the watchdog resumes it when work is due`); continue; }
+    // no start from a folder on a different plugin version than the team's newest, or with none installed (owner rule,
+    // 2026-12-21: mixed versions are never allowed); a version that cannot be read holds it too
+    // (a dry run installs nothing, so its folders hold no install yet: the check is the real launch's)
+    let versionWhy;
+    try { versionWhy = dryRun ? null : require('./lib/team-versions.js').startProblem(projectRoot, roleDir, { config: claudeConfigDir(env) }); } catch (err) { versionWhy = `its plugin version could not be read (${String((err && err.message) || err).split('\n')[0].slice(0, 120)})`; }
+    if (versionWhy) { say(`    ${instance}: not started: ${versionWhy}`); continue; }
     const args = ['-p', JOIN_PROMPT, ...(permissionMode && permissionMode !== 'default' ? ['--permission-mode', permissionMode] : []), '--name', sessionName(instance, prefix)];
     starts.push({ instance, roleDir, args });
   }
@@ -868,8 +874,11 @@ function scaffold(opts) {
         return { code: 1, out };
       }
     }
-    // the plugin installed for this folder alone (Claude Code's local scope), never for every project
-    if (onboard && installPlugin) {
+    // the plugin installed for this folder alone (Claude Code's local scope), never for every project: for plain
+    // setup as for onboarding on the owner's record. Plain setup used to prepare the folder (its settings enable the
+    // plugin) and install nothing, so a role's first turn found no plugin; main() now hands both paths the same
+    // installPlugin (installForFolder). A scaffold called with none (a test) installs nothing.
+    if (installPlugin) {
       if (dryRun) say(`      plugin: would install ${PLUGIN_ID} for this folder only`);
       else {
         const p = installPlugin(roleDir);
@@ -1136,6 +1145,7 @@ function main(argv, { env = process.env, write = (s) => process.stdout.write(s),
     const res = scaffold({
       project: flags.project, host: flags.host, preset: flags.preset, models: flags.models, productRepo: flags['product-repo'], prefix: flags.prefix,
       runner: flags.runner, permissionMode: flags['permission-mode'], teamDir: flags['team-dir'], user: flags.user, dryRun: !!flags['dry-run'], env, realityChecker: !!flags['reality-checker'], launch: !!flags.launch, keepAlive: !!flags['keep-alive'], importBeads: flags['import-beads'],
+      installPlugin: (dir) => installForFolder(dir, { env, exec: apply.exec }),
     });
     write(`${res.out.join('\n')}\n`);
     return res.code;
