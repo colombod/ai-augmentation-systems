@@ -2694,3 +2694,24 @@ test('after the fix --check prints (the hand-written unit stopped and disabled, 
     assert.ok(!fs.existsSync(path.join(HM.unitDir(m.home), cosUnit(m))), what);
   }
 });
+
+// Seen on a real host with 0.65.22: the unit of the Chief of Staff's session starts it with run-session, which has
+// no role session above it (it is what starts one), and the check read that as a command started detached inside
+// the unit and refused it, so the session did not come back after a restart. The unit's own start is the unit's
+// main process or runs under it; a detached command has left it.
+test('run-session as the role unit\'s own start command is let through; a detached command in that unit, another instance, and every other command are not', () => {
+  const HMS = require('./host-manager.js');
+  const { tree } = require('./testing/fake-procs.js');
+  const unit = 'delivery-role-chief-of-staff-853df7ac.service';
+  // node host-manager.js (5000) <- node the project's launcher (4999) <- systemd, all in the unit
+  const procs = () => tree([{ comm: 'node' }, { comm: 'node' }], { unit });
+  const env = { DELIVERY_ROLE: 'chief-of-staff', DELIVERY_HOST: 'pc' };
+  const ask = (cmd, instance, mainPid) => HMS.refusal(cmd, '/', env, {}, instance, { procs: procs(), mainPid });
+  assert.equal(ask('run-session', 'chief-of-staff', () => 4999), null, 'the launcher is the unit\'s main process and this command runs under it');
+  assert.equal(ask('run-session', 'chief-of-staff', () => 5000), null, 'this command is the unit\'s main process');
+  assert.match(ask('run-session', 'chief-of-staff', () => 7777), /run-session is the host manager's/, 'the main process is not above this command: it was started detached');
+  assert.match(ask('run-session', 'chief-of-staff', () => null), /run-session is the host manager's/, 'a main process that cannot be read lets nothing through');
+  assert.match(ask('run-session', 'builder', () => 4999), /run-session is the host manager's/, 'the unit is not that instance\'s');
+  assert.match(ask('restart', 'chief-of-staff', () => 4999), /restart is the host manager's/, 'only run-session is the unit\'s start');
+  assert.match(ask('tick', undefined, () => 4999), /tick is the host manager's/);
+});
