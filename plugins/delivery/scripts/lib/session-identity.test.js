@@ -149,7 +149,7 @@ test('inside a role session\'s unit: the unit must be the instance\'s own, and a
   assert.equal(SI.identify({ procs: inSession(t.dir('builder-1'), { unit: 'delivery-role-builder-12-0a1b2c3d.service' }) }).kind, 'unclear', 'builder-12 is not builder-1');
   // a command detached from its session (setsid, nohup &) is still in the session's unit
   const lone = SI.identify({ procs: noSession({ unit }) });
-  assert.deepEqual(lone, { kind: 'unclear', why: `this command runs in ${unit}, the unit of a role session, and no role session is above it: it was started detached from its session` });
+  assert.deepEqual(lone, { kind: 'unclear', unit, noSessionInUnit: true, pids: [5000, 4999, 1], why: `this command runs in ${unit}, the unit of a role session, and no role session is above it: it was started detached from its session` });
   // a unit that is not a role session's says nothing
   assert.deepEqual(SI.identify({ procs: noSession({ unit: 'delivery-watchdog-0a1b2c3d.service' }) }), { kind: 'none' });
 });
