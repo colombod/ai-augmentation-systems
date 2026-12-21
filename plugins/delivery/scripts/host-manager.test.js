@@ -114,6 +114,8 @@ function machine({ alphaRoles, betaRoles, beads = {}, live, units, bd = {}, host
   };
   const config = path.join(base, 'claude-config');
   fs.mkdirSync(config, { recursive: true });
+  // every role folder holds the plugin at one version, as the version gate (lib/team-versions.js) reads it
+  require('./testing/installs.js').writeInstalls(config, [alpha, beta].flatMap((pr) => pr.team.roles.map((r) => pr.dir(r.id))));
   const m = {
     base, home, alpha, beta, sd, spawned, alive, config, stops,
     // the owner's service directory, a fake: every request the plugin makes to it, and its entries

@@ -44,7 +44,7 @@ test('plugin-local: --dir is the caller\'s own folder, a role folder of its proj
   assert.ok(!plan(['install', '--dir', env.DELIVERY_ROLE_DIR], '/', env).error);
   assert.match(plan(['install', '--dir', other.roleDir], '/', env).error, /neither yours nor one you serve/);
   assert.match(plan(['install', '--dir', os.homedir()], '/', env).error, /not a role folder/);
-  assert.match(plan(['install', '--dir', home.root], '/', env).error, /not a role folder/);
+  assert.ok(!plan(['install', '--dir', home.root], '/', env).error, 'the project root is a project folder');
   assert.match(plan(['install', '--dir', '/'], '/', env).error, /not a role folder/);
   assert.match(plan(['install', '--dir', home.roleDir], '/', {}).error, /not in a delivery role session/);
   // a marked folder that is not under a <project>-team directory
@@ -69,4 +69,38 @@ test('plugin-local: runs claude with the planned argv in the folder (fake claude
   for (const a of [['install', '--scope', 'user'], ['install', '--dir', other.roleDir]]) {
     assert.equal(main(a, { env, run: () => { throw new Error('must not run'); }, err: (s) => lines.push(s) }), 2);
   }
+});
+
+test('plugin-local: refreshMarketplace runs `plugin marketplace update` for the plugin\'s marketplace only, and says why when it fails', () => {
+  const calls = [];
+  assert.deepEqual(require('./plugin-local.js').refreshMarketplace({ bin: 'fakeclaude', run: (b, a) => { calls.push([b, a]); return { status: 0 }; } }), { ok: true, said: '' });
+  assert.deepEqual(calls, [['fakeclaude', ['plugin', 'marketplace', 'update', 'ai-augmentation-systems']]]);
+  const bad = require('./plugin-local.js').refreshMarketplace({ bin: 'fakeclaude', run: () => ({ status: 1, stderr: 'offline\nmore' }) });
+  assert.equal(bad.ok, false);
+  assert.match(bad.why, /exit 1.*offline/);
+});
+
+test('plugin-local: the host manager may install into a role folder of a project its host\'s team list names, and no other', () => {
+  const xdg = fs.mkdtempSync(path.join(os.tmpdir(), 'xdg-'));
+  fs.mkdirSync(path.join(xdg, 'delivery'));
+  const hmEnv = { DELIVERY_ROLE: 'host-manager', DELIVERY_ROLE_ID: 'host-manager', DELIVERY_PROJECT_ROOT: home.root, DELIVERY_ROLE_DIR: env.DELIVERY_ROLE_DIR, XDG_CONFIG_HOME: xdg, HOME: xdg };
+  assert.match(plan(['install', '--dir', other.roleDir], '/', hmEnv).error, /neither yours nor one you serve/);
+  fs.writeFileSync(path.join(xdg, 'delivery', 'host-teams.json'), JSON.stringify({ teams: [other.root] }));
+  assert.deepEqual(plan(['update', '--dir', other.roleDir], '/', hmEnv).argv, ARGV('update'));
+  // a Chief of Staff is not helped by the list
+  assert.match(plan(['install', '--dir', other.roleDir], '/', { ...hmEnv, DELIVERY_ROLE: 'chief-of-staff', DELIVERY_ROLE_ID: 'chief-of-staff' }).error, /neither yours nor one you serve/);
+});
+
+test('plugin-local: a project folder (the project root, where the quickstart installs the plugin) is allowed on the same terms as the project\'s role folders', () => {
+  // own project's root, and a served product's root
+  assert.deepEqual(plan(['update', '--dir', home.root], home.root, env).argv, ['plugin', 'update', 'delivery@ai-augmentation-systems', '--scope', 'local']);
+  assert.ok(!plan(['update', '--dir', served.root], home.root, env).error);
+  // a project this one neither is nor serves
+  assert.match(plan(['update', '--dir', other.root], home.root, env).error, /neither yours nor one you serve/);
+  // outside a role session: a project folder is allowed; a bare folder is not
+  assert.ok(!plan(['update', '--dir', other.root], base, {}, { outside: true }).error);
+  const bare = path.join(base, 'bare');
+  fs.mkdirSync(bare, { recursive: true });
+  assert.match(plan(['update', '--dir', bare], base, {}, { outside: true }).error, /not a role folder .* or a project folder/);
+  assert.match(plan(['update', '--dir', bare], home.root, env).error, /not a role folder .* or a project folder/);
 });

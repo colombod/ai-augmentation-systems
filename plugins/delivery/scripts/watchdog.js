@@ -216,7 +216,7 @@ function wakeAlive(ended, now) {
   return (pid, since) => !ended.has(pid) && WD.pidAlive(pid, { since, now });
 }
 
-function wake(root, res, { now, dryRun, env = process.env, live, spawn = spawnWake, ended = new Set(), deliver = defaultDeliver, stopWake = WD.stopWake, home = os.homedir(), sdFetch }) {
+function wake(root, res, { now, dryRun, env = process.env, live, spawn = spawnWake, ended = new Set(), deliver = defaultDeliver, stopWake = WD.stopWake, home = os.homedir(), sdFetch, versionProblem }) {
   const at = now || new Date().toISOString();
   if (res.unreadable || res.paused) return [];
   // a wake row is stamped at its spawn, not at the pass start: the check reads the supervisor's start
@@ -239,7 +239,15 @@ function wake(root, res, { now, dryRun, env = process.env, live, spawn = spawnWa
   for (const w of p.wakes) {
     const s = res.sessions.find((x) => x.instance === w.target) || null;
     const wm = wakeMode(manifest, s);
-    const c = wm.skip ? { skip: wm.skip } : WD.wakeCommand(s, w.prompt, open, wm.mode, { freshAbove: freshAboveOf(manifest), installed, prefix: manifest && manifest.team ? manifest.team.prefix : null, unit: s && s.roleDir ? require('./lib/team-revive.js').remoteControlUnitFor(s.roleDir, { home }) : null });
+    let c = wm.skip ? { skip: wm.skip } : WD.wakeCommand(s, w.prompt, open, wm.mode, { freshAbove: freshAboveOf(manifest), installed, prefix: manifest && manifest.team ? manifest.team.prefix : null, unit: s && s.roleDir ? require('./lib/team-revive.js').remoteControlUnitFor(s.roleDir, { home }) : null });
+    // A wake that starts a process (a resume or a fresh session) never starts from a role folder on a different plugin
+    // version than the team's newest, or with none installed (owner rule, 2026-12-21: mixed versions are never allowed);
+    // a version that cannot be read holds it too. A message to a session already live starts nothing, so it goes on.
+    if (!c.skip && c.mode !== 'message' && s && s.roleDir) {
+      let why;
+      try { why = (versionProblem || ((dir) => require('./lib/team-versions.js').startProblem(root, dir, { config: require('./lib/team-revive.js').configDirOf(env, home) })))(s.roleDir); } catch (err) { why = `its plugin version could not be read (${String((err && err.message) || err).split('\n')[0].slice(0, 120)}), so it is not woken`; }
+      if (why) c = { skip: why };
+    }
     if (c.skip) {
       lines.push(`Not woken: ${w.target}: ${c.skip}. ${w.lines[0]}`);
       // one skip row an hour per session keeps the log short while a session is busy
@@ -702,6 +710,83 @@ function uninstall(root, { platform = process.platform, home = os.homedir(), env
   return { code: 0, out: lines.length ? `${lines.join('\n')}\nThe watchdog job for ${root} is removed from this host.` : `Nothing to remove: no watchdog job for ${root} on this host.` };
 }
 
+// Owner rule, 2026-12-21: every team is upgraded when a release is out; mixed versions are never allowed. Each host
+// pass reads the whole host's role folders (lib/team-versions.js), sessions included. The upgrade is whole-host, so its
+// state is the host's, not the project's (lib/auto-upgrade.js): at most once an hour it looks whether the marketplace
+// carries a newer release (it is refreshed); an attempt that needs installs runs at most once an hour and backs off
+// 1 h, 2 h, 4 h, up to 24 h after a failed one; one runs at a time on the host (a second pass, of this project or
+// another, finds the lock or the stamp and says so in one line); one attempt has a time budget. When only running
+// sessions are on an older version, every pass retries their restart alone (no refresh, install or prepare), which
+// restarts an idle one and never a busy one, and none while the owner's pause holds. A run of upgrade-teams.js by hand
+// is never throttled. What it did is a row in the job's log (`upgrade`); a failure is an open warning of kind
+// `upgrade` (the plan and the owner's brief show open warnings) until a later attempt succeeds. A run inside a test run
+// does nothing unless a test hands it fakes. deps (tests): refresh, upgrade, upgradeDeps, read, live, loadedOf.
+function autoUpgrade(root, { env, home, now, dryRun, deps = {} }) {
+  const injected = Boolean(deps.upgrade || deps.upgradeDeps || deps.refresh || deps.read);
+  if (dryRun || (!injected && require('./lib/service-directory.js').isTestRun(env))) return [];
+  const TV = require('./lib/team-versions.js');
+  const R = require('./lib/team-revive.js');
+  const AU = require('./lib/auto-upgrade.js');
+  const W = require('./lib/warnings.js');
+  const at = now || new Date().toISOString();
+  const conf = R.configDirOf(env, home);
+  const lines = [];
+  let lock = null;
+  try {
+    let state = AU.read(env, home, at);
+    const t = TV.productRoots({ own: root, all: true, hostManager: true, deps: { env, home } });
+    const live = deps.live !== undefined ? deps.live : liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env);
+    const loadedOf = deps.loadedOf || TV.loadedVersion(conf, { loadedInstalled: R.loadedInstalled });
+    const readHost = () => (deps.read || TV.snapshot)({ roots: t.roots, config: conf, live, loadedOf });
+    let snap = readHost();
+    const lookDue = AU.due(state.lookedAt && AU.plus(state.lookedAt, AU.HOUR), at);
+    if (snap.ok && !lookDue) return lines;
+    const paused = (() => { try { return Boolean(require('./lib/goal.js').activePause(root, { warn: false }).paused); } catch (err) { return true; } })();
+    // sessions only: the retry is a restart pass, cheap, not subject to the hour
+    if (!snap.ok && snap.restartOnly && !lookDue) {
+      if (paused) return [`Upgrade: ${snap.sessionProblems.length} session(s) run an older version; none is restarted while the owner has paused the work.`];
+      const l = AU.take(env, home, { now: at });
+      if (l.held) return [`Upgrade: ${l.held}; not restarted here.`];
+      lock = l;
+      return runUpgrade({ restartOnly: true });
+    }
+    const l = AU.take(env, home, { now: at });
+    if (l.held) return [`Upgrade: ${l.held}; nothing done here.`];
+    lock = l;
+    state = AU.read(env, home, at); // another pass may have stamped while the lock was taken
+    if (AU.due(state.lookedAt && AU.plus(state.lookedAt, AU.HOUR), at)) {
+      const rf = (deps.refresh || require('./plugin-local.js').refreshMarketplace)({ env });
+      state = { ...state, lookedAt: at };
+      AU.write(env, home, state);
+      WD.log(root, { type: 'upgrade', result: 'looked', at, refreshed: Boolean(rf.ok), ...(rf.ok ? {} : { why: rf.why }) });
+      if (!rf.ok) { lines.push(`Upgrade: the marketplace was not refreshed (${rf.why}); a new release is not looked for until it is.`); return lines; }
+      snap = readHost();
+    }
+    if (snap.ok) { W.resolve(root, { bead: null, kinds: ['upgrade'], by: 'watchdog', reason: 'the team is on one version', now: at }); return lines; }
+    if (snap.restartOnly) return paused ? [`Upgrade: ${snap.sessionProblems.length} session(s) run an older version; none is restarted while the owner has paused the work.`] : runUpgrade({ restartOnly: true });
+    // installs are needed: once an hour, and after a failed attempt later and later
+    if (!AU.due(state.nextAt, at)) return [`Upgrade: the teams are not on one version; the next automatic attempt is after ${state.nextAt}${state.failures ? ` (${state.failures} earlier attempt${state.failures === 1 ? '' : 's'} failed)` : ''}.`];
+    return runUpgrade({});
+
+    function runUpgrade(opts) {
+      const budgetMs = deps.budgetMs || AU.BUDGET_MS;
+      const r = (deps.upgrade || require('./upgrade-teams.js').upgrade)({ project: null, dryRun: false, noRestart: paused, budgetMs, ...opts }, { env: { ...env, DELIVERY_ROLE: '', DELIVERY_PROJECT_ROOT: '' }, cwd: root, home, who: { root, roleId: null }, config: conf, ...(deps.upgradeDeps || {}) });
+      const result = r.code === 0 ? 'upgraded' : r.code === 3 ? 'waiting' : 'failed';
+      WD.log(root, { type: 'upgrade', result, at, code: r.code, restartOnly: Boolean(opts.restartOnly), failed: (r.failed || []).map((f) => `${f.folder}: ${f.why}`).slice(0, 20), waiting: (r.waiting || []).length });
+      if (!opts.restartOnly) AU.write(env, home, AU.afterAttempt(AU.read(env, home, at), { ok: result !== 'failed', now: at }));
+      if (result === 'failed') {
+        const why = (r.failed || []).map((f) => `${f.folder}: ${f.why}`).slice(0, 5).join('; ') || 'see the watchdog log';
+        W.record(root, { kind: 'upgrade', rule: 'mixed versions are never allowed', detail: `the team upgrade failed: ${why}. The next automatic attempt is later; the Chief of Staff or the host manager runs upgrade-teams.js now, and versions.js lists what differs`, raisedBy: 'watchdog', now: at });
+        lines.push(`Upgrade FAILED (${(r.failed || []).length} folder${(r.failed || []).length === 1 ? '' : 's'}): ${why}`);
+      } else {
+        W.resolve(root, { bead: null, kinds: ['upgrade'], by: 'watchdog', reason: 'a later upgrade pass succeeded', now: at });
+        lines.push(`Upgrade: ${result === 'upgraded' ? 'every role folder is on the release' : `every role folder this run reached is on the release; ${(r.waiting || []).length} session(s) restart when idle`}${paused ? ' (paused: no session was restarted)' : ''}.`);
+      }
+      return lines;
+    }
+  } catch (err) { lines.push(`Upgrade: not checked (${String((err && err.message) || err).split('\n')[0].slice(0, 160)})`); return lines; } finally { if (lock) lock.release(); }
+}
+
 // The team's missing role sessions on this host, started on the owner's Remote Control links while
 // work is in flight (team-revive.js, dec-chief-of-staff-000279): the job runs it each pass, so a team
 // dropped by a network loss comes back with no step from the owner. A run inside the sealed test
@@ -767,7 +852,7 @@ function directoryPass(root, { home = os.homedir(), exec, sdFetch, env } = {}) {
   return parts.length ? `service directory: ${parts.join('; ')}` : null;
 }
 
-function main(argv, { cwd = process.cwd(), env = process.env, now, bd, rows, live, spawn, deliver, platform = process.platform, home = os.homedir(), exec, has, sweep, lockWaitMs, update = {}, revive, hostUnit, sleep, stopWake, kill: killFn } = {}) {
+function main(argv, { cwd = process.cwd(), env = process.env, now, bd, rows, live, spawn, deliver, platform = process.platform, home = os.homedir(), exec, has, sweep, lockWaitMs, update = {}, revive, hostUnit, sleep, stopWake, kill: killFn, autoUp, upgradeDeps } = {}) {
   let o;
   try { o = parse(argv); } catch (err) { return { code: 2, out: `watchdog.js: ${err.message}\n${USAGE}` }; }
   const [cmd] = o._;
@@ -847,7 +932,9 @@ function main(argv, { cwd = process.cwd(), env = process.env, now, bd, rows, liv
     // a server is never left for a restart or a person to clean; a failing sweep never stops the wakes
     // after the wakes, so a role a wake now runs is seen running; never under an install (the next run's)
     let revived = [];
+    let upgraded = [];
     if (cmd === 'run' && first && !updated.installed && !updated.held) {
+      upgraded = (autoUp || autoUpgrade)(who.root, { env, home, now, dryRun: !!o.dryRun, deps: upgradeDeps });
       try { revived = (revive || defaultRevive)(who.root, { team: who.team, env, now, dryRun: !!o.dryRun, bd, live, exec, sleep }).map((l) => `Team: ${l}`); } catch (err) { revived = [`Team: the missing role sessions were not checked (${String(err && err.message || err).split('\n')[0].slice(0, 200)})`]; }
     }
     let swept = kicked.length ? [`Kicked: ${kicked.length} (${[...new Set(kicked.map((k) => k.replace(/^\S+\s*/, '').replace(/ \(pid \d+\)$/, '') || 'a kick'))].join('; ').slice(0, 300)})`] : [];
@@ -876,7 +963,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, now, bd, rows, liv
         if (r.removed.length || r.failed.length) swept.push(...S.summary(r, !!o.dryRun).split('\n'));
       } catch (err) { swept.push(`sweep: failed (${String(err && err.message || err).slice(0, 200)})`); }
     }
-    const out = cmd === 'run' ? [`${now || new Date().toISOString()} watchdog`, ...swept, ...checkLines(res), ...woke, ...revived] : (woke.length ? woke : checkLines(res));
+    const out = cmd === 'run' ? [`${now || new Date().toISOString()} watchdog`, ...swept, ...checkLines(res), ...woke, ...upgraded, ...revived] : (woke.length ? woke : checkLines(res));
     return { code: 0, out: out.join('\n') };
   };
   if (cmd === 'check' || o.dryRun) return go();
@@ -892,7 +979,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, now, bd, rows, liv
   return r || { code: 0, out: 'Another watchdog run holds the lock; this one does nothing.' };
 }
 
-module.exports = { ensureFrontDoor, spawnWake, main, defaultRevive, liveSessions, wakeAlive, checkLines, jobFiles, shimBody, everySeconds, roleContext, kickWatchUnit, tagOf, sdq, sdPct, jobPath, ensureHostManager, hostManagerSetup, teamSessionsHere, directoryPass };
+module.exports = { autoUpgrade, ensureFrontDoor, spawnWake, main, defaultRevive, liveSessions, wakeAlive, checkLines, jobFiles, shimBody, everySeconds, roleContext, kickWatchUnit, tagOf, sdq, sdPct, jobPath, ensureHostManager, hostManagerSetup, teamSessionsHere, directoryPass };
 
 if (require.main === module) {
   let r;

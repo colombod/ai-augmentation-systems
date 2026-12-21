@@ -132,11 +132,16 @@ function markerProblem(marker) {
 // cannot judge this for a role whose lane runs any command, so the script does.
 // The Chief of Staff, too, on the owner's verified record to onboard this product (onboard: the record as
 // lib/owner-words.js onboardRecordFor read it for this project): the owner asks it in chat to put a team in place.
-function callerProblem(team, target, env, onboard = null) {
+// The Chief of Staff and the host manager, too, when a release is out and a folder that is already prepared is
+// prepared again for the new version (refresh, upgrade-teams.js): the same manifest, the same role, new rules and
+// brief. Owner rule, 2026-12-21: every team is upgraded when a release is out. That creates no role and changes
+// no role's manifest entry; a folder that is not prepared yet is still Staffing's.
+function callerProblem(team, target, env, onboard = null, refresh = false) {
   const caller = env.DELIVERY_ROLE;
   if (!caller) return null;
   const callerId = env.DELIVERY_ROLE_ID || canonicalRoleId(caller);
   if (callerId === 'chief-of-staff' && onboard && onboard.ok && onboard.step === 'onboard') return null;
+  if (refresh && (callerId === 'chief-of-staff' || callerId === 'host-manager')) return null;
   const entry = expandInstances(team).find((i) => i.instance === caller);
   const id = entry && entry.role.id;
   const ok = entry && !entry.role.retired && (!env.DELIVERY_ROLE_ID || env.DELIVERY_ROLE_ID === id)
@@ -149,7 +154,7 @@ function callerProblem(team, target, env, onboard = null) {
 // is reset; it throws to refuse. The origin is then set through the git and work-tree directories read at that moment,
 // so a directory swapped in afterwards cannot redirect the call (a swap in the microseconds between the check and git
 // starting cannot be excluded by text checks alone).
-function prepareRole({ projectRoot, instance, teamDir, pluginRoot, productRepo, user, now, verifyRecord, env = process.env, guard = null, onboardRecord = null }) {
+function prepareRole({ projectRoot, instance, teamDir, pluginRoot, productRepo, user, now, verifyRecord, env = process.env, guard = null, onboardRecord = null, refresh = false }) {
   instance = canonicalRoleId(instance); // --instance delivery-manager means delivery-lead
   projectRoot = path.resolve(projectRoot);
   const { team, hosts } = loadManifest(projectRoot);
@@ -161,7 +166,9 @@ function prepareRole({ projectRoot, instance, teamDir, pluginRoot, productRepo, 
   if (role.retired) throw new Error(`instance "${instance}" is retired in team.json; it is kept so its records verify, not started`);
   // the record is read again here, for this project: a caller cannot hand in a verdict made for another
   const onboard = onboardRecord ? require('./lib/owner-words.js').onboardRecordFor(onboardRecord.id, onboardRecord.store, { project: projectRoot, productRepo: onboardRecord.productRepo, verifyRecord: verifyRecord || onboardRecord.verifyRecord }) : null;
-  const refused = callerProblem(team, found, env, onboard);
+  // a refresh is only of a folder already prepared: its role marker is there
+  const preparedAlready = fs.existsSync(path.join(path.resolve(teamDir || path.join(projectRoot, '..', `${team.project}-team`)), instance, '.delivery-role.json'));
+  const refused = callerProblem(team, found, env, onboard, Boolean(refresh) && preparedAlready);
   if (refused) throw new Error(refused);
   const brief = loadRoleBrief(pluginRoot, projectRoot, role.brief);
   teamDir = path.resolve(teamDir || path.join(projectRoot, '..', `${team.project}-team`));
@@ -189,6 +196,8 @@ function prepareRole({ projectRoot, instance, teamDir, pluginRoot, productRepo, 
     host: role.host,
     model: role.model,
     prepared_at: now || new Date().toISOString(),
+    // the plugin version this folder was prepared with: versions.js fails a folder installed on another one
+    prepared_with: currentPluginVersion(pluginRoot),
   };
   const badMarker = markerProblem(marker);
   if (badMarker) throw new Error(`${instance}: ${badMarker}`);

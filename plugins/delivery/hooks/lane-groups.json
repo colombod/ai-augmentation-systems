@@ -172,6 +172,10 @@
   "team-revive": [
     { "first": "node", "arg_prefix": "${CLAUDE_PLUGIN_ROOT}/scripts/team-revive.js", "sub": ["check", "start"] }
   ],
+  "team-versions": [
+    { "first": "node", "arg_prefix": "${CLAUDE_PLUGIN_ROOT}/scripts/versions.js" },
+    { "first": "node", "arg_prefix": "${CLAUDE_PLUGIN_ROOT}/scripts/upgrade-teams.js" }
+  ],
   "plugin-local": [
     { "first": "node", "arg_prefix": "${CLAUDE_PLUGIN_ROOT}/scripts/plugin-local.js", "sub": ["install", "update"] }
   ],

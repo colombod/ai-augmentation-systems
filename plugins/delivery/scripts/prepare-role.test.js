@@ -835,3 +835,15 @@ test('E: prepare-role drops allow rules that name another version of the deliver
   assert.ok(!allow.includes(stale), 'stale version rule dropped');
   assert.ok(allow.includes('Bash(npm test:*)'), 'user rule kept');
 });
+
+test('callerProblem: the Chief of Staff and the host manager may prepare a folder again for a new version (refresh), no other role may, and nothing else changes for them', () => {
+  const { callerProblem } = require('./prepare-role.js');
+  const team = { roles: [{ id: 'chief-of-staff', host: 'pc' }, { id: 'host-manager', host: 'pc' }, { id: 'builder', host: 'pc', steward: false }, { id: 'product-manager', host: 'pc' }] };
+  const target = { instance: 'product-manager', role: team.roles[3] };
+  for (const id of ['chief-of-staff', 'host-manager']) {
+    const env = { DELIVERY_ROLE: id, DELIVERY_ROLE_ID: id };
+    assert.equal(callerProblem(team, target, env, null, true), null, id);
+    assert.match(callerProblem(team, target, env, null, false), /may not prepare/, `${id} without refresh`);
+  }
+  assert.match(callerProblem(team, target, { DELIVERY_ROLE: 'builder', DELIVERY_ROLE_ID: 'builder' }, null, true), /may not prepare/);
+});

@@ -635,6 +635,8 @@ test('Copilot 984 and 169: a project path with spaces runs from every scheduler,
   session(h, DM, { seen: iso(now - 2 * H) });
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'home-'));
   const cfg = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cfg-')), 'claude config');
+  // the installer's configuration records the plugin for the role folder, as the version gate reads it
+  require('./testing/installs.js').writeInstalls(cfg, [h.roleDir(DM)]);
   let tab = '';
   const exec = (cmd, args, input) => { if (cmd === 'crontab' && args[0] === '-l') return tab; if (cmd === 'crontab') tab = input; return ''; };
   const env = { ...fakeEnv(h), CLAUDE_CONFIG_DIR: cfg };
@@ -2492,4 +2494,277 @@ test('5q3 rv-224: a sender is told when a message over the inbox bound was kept 
   const big = send('m'.repeat(IB.MAX_TEXT + 10));
   assert.match(big.context, new RegExp(`Only its first ${IB.MAX_TEXT} of ${IB.MAX_TEXT + 10} characters were kept`));
   assert.doesNotMatch(send('short').context, /Only its first/, 'a message within the bound says nothing of the kind');
+});
+
+// owner rule, 2026-12-21: mixed versions are never allowed. A wake that starts a process is not made from a role
+// folder on another plugin version than the team's newest, or with none installed, or when the versions cannot be read.
+test('the watchdog does not start a wake from a role folder on another version than the team\'s newest, with no install, or with an unreadable record; aligned, it wakes', () => {
+  const { writeInstalls } = require('./testing/installs.js');
+  const h = vaultLimit();
+  const cfg = process.env.CLAUDE_CONFIG_DIR;
+  const project = JSON.parse(fs.readFileSync(path.join(h.root, '.delivery', 'team', 'team.json'), 'utf8')).project;
+  const chiefDir = path.join(h.root, '..', `${project}-team`, COS);
+  const b1 = h.roleDir('builder-1');
+  const b2 = h.roleDir('builder-2');
+  const spawned = [];
+  const spawn = (bin, args, o) => { spawned.push({ role: o.env.DELIVERY_ROLE }); return 1; };
+  const wake = () => at(h, '2026-10-17T15:15:00Z', ['wake'], { spawn });
+  // the team's newest is 0.65.19 (the Chief of Staff's folder); builder-1 is on 0.65.17, builder-2 has none
+  writeInstalls(cfg, [chiefDir], '0.65.19');
+  writeInstalls(cfg, [b1], '0.65.17');
+  writeInstalls(cfg, [b2], { [b2]: null });
+  const refused = wake();
+  assert.equal(spawned.length, 0, refused.out);
+  assert.match(refused.out, /^Not woken: builder-1: .*has the delivery plugin 0\.65\.17 while the team's newest install is 0\.65\.19.*upgrade-teams\.js --project /m);
+  assert.match(refused.out, /^Not woken: builder-2: the delivery plugin is not installed for \S+builder-2 \(local scope\)/m);
+  assert.equal(WD.logRows(h.root).filter((r) => r.type === 'wake').length, 0);
+  // the record cannot be read: nothing is woken
+  fs.writeFileSync(path.join(cfg, 'plugins', 'installed_plugins.json'), '{ broken');
+  const unreadable = wake();
+  assert.equal(spawned.length, 0);
+  assert.match(unreadable.out, /Not woken: builder-1: the plugin install record cannot be read/);
+  // every folder on one version: the wakes go ahead
+  writeInstalls(cfg, [chiefDir, b1, b2], '0.65.19');
+  const ok = wake();
+  assert.match(ok.out, /^Woke builder-1 /m);
+  assert.deepEqual(spawned.map((s) => s.role).sort(), ['builder-1', 'builder-2']);
+});
+
+// owner rule, 2026-12-21: every team is upgraded when a release is out; mixed versions are never allowed.
+// The automatic upgrade is whole-host: its stamp and lock are the host's (lib/auto-upgrade.js), under a state home of the test's own.
+const AU = require('./lib/auto-upgrade.js');
+function upHost() {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'autoup-home-'));
+  const env = { DELIVERY_SEALED_RUN: '1', XDG_STATE_HOME: path.join(home, 'state') };
+  const project = () => { const root = fs.mkdtempSync(path.join(os.tmpdir(), 'autoup-')); fs.mkdirSync(path.join(root, '.delivery', 'team'), { recursive: true }); return root; };
+  const calls = [];
+  const deps = (code, extra = {}) => ({ refresh: () => ({ ok: true, said: '' }), live: [], read: () => ({ ok: false, problems: ['x'], sessionProblems: [] }), upgrade: (o) => { calls.push(o); return { code, failed: code === 1 ? [{ folder: 'garden/builder', why: 'install failed' }] : [], waiting: code === 3 ? ['x'] : [] }; }, ...extra });
+  const pass = (root, at, d) => watchdog.autoUpgrade(root, { env, home, now: at, dryRun: false, deps: d });
+  return { home, env, project, calls, deps, pass };
+}
+const open = (root) => Wn.list(root).filter((w) => w.kind === 'upgrade' && !w.acked_by);
+
+test('autoUpgrade: skipped under a test run unless fakes are injected, and on a dry run; a healthy read does nothing', () => {
+  const u = upHost();
+  const root = u.project();
+  assert.deepEqual(watchdog.autoUpgrade(root, { env: u.env, home: u.home, now: '2026-12-21T10:00:00Z', dryRun: false, deps: {} }), []);
+  assert.deepEqual(watchdog.autoUpgrade(root, { env: u.env, home: u.home, now: '2026-12-21T10:00:00Z', dryRun: true, deps: u.deps(0) }), []);
+  assert.deepEqual(u.pass(root, '2026-12-21T10:00:00Z', u.deps(0, { read: () => ({ ok: true }) })), []);
+  assert.equal(u.calls.length, 0);
+});
+
+test('autoUpgrade: two passes inside an hour run one upgrade; the next attempt names when it is', () => {
+  const u = upHost();
+  const root = u.project();
+  const first = u.pass(root, '2026-12-21T10:00:00Z', u.deps(0));
+  assert.equal(u.calls.length, 1);
+  assert.match(first.join('\n'), /every role folder is on the release/);
+  const second = u.pass(root, '2026-12-21T10:20:00Z', u.deps(0));
+  assert.equal(u.calls.length, 1, 'the second pass inside the hour does not upgrade again');
+  assert.match(second.join('\n'), /next automatic attempt is after 2026-12-21T11:00:00\.000Z/);
+  u.pass(root, '2026-12-21T11:05:00Z', u.deps(0));
+  assert.equal(u.calls.length, 2, 'an hour later it may run again');
+});
+
+test('autoUpgrade: a failed attempt backs off 1 h, 2 h, 4 h, capped at 24 h, keeps one warning open, and a later success resolves it', () => {
+  const u = upHost();
+  const root = u.project();
+  const bad = u.pass(root, '2026-12-21T10:00:00Z', u.deps(1));
+  assert.match(bad.join('\n'), /Upgrade FAILED.*garden\/builder: install failed/);
+  assert.equal(open(root).length, 1, 'the failure is an open warning the plan shows');
+  assert.ok(WD.logRows(root).some((r) => r.type === 'upgrade' && r.result === 'failed'));
+  u.pass(root, '2026-12-21T10:30:00Z', u.deps(1));
+  assert.equal(u.calls.length, 1, 'backed off for an hour');
+  u.pass(root, '2026-12-21T11:01:00Z', u.deps(1));
+  assert.equal(u.calls.length, 2);
+  assert.equal(AU.read(u.env, u.home).failures, 2);
+  u.pass(root, '2026-12-21T12:30:00Z', u.deps(1));
+  assert.equal(u.calls.length, 2, 'the second failure backs off two hours (to 13:01)');
+  u.pass(root, '2026-12-21T13:02:00Z', u.deps(1));
+  assert.equal(u.calls.length, 3);
+  assert.equal(open(root).length, 1, 'the same failure is one warning, not one per pass');
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 9].map((n) => AU.backoffMs(n) / AU.HOUR), [1, 2, 4, 8, 16, 24, 24]);
+  u.pass(root, '2026-12-21T21:30:00Z', u.deps(0));
+  assert.equal(open(root).length, 0, 'a passing attempt resolves it');
+  assert.equal(AU.read(u.env, u.home).failures, 0);
+});
+
+test('autoUpgrade: two projects\' passes run one upgrade between them, and a held host lock leaves one line and no upgrade', () => {
+  const u = upHost();
+  const a = u.project();
+  const b = u.project();
+  u.pass(a, '2026-12-21T10:00:00Z', u.deps(0));
+  const other = u.pass(b, '2026-12-21T10:00:30Z', u.deps(0));
+  assert.equal(u.calls.length, 1, 'the second project finds the host stamp');
+  assert.equal(other.length, 1);
+  // a lock held by a live process
+  const u2 = upHost();
+  const c = u2.project();
+  const held = AU.take(u2.env, u2.home, { now: '2026-12-21T10:00:00Z' });
+  const line = u2.pass(c, '2026-12-21T10:00:10Z', u2.deps(0));
+  assert.equal(u2.calls.length, 0);
+  assert.match(line.join('\n'), /another upgrade holds the host's upgrade lock/);
+  held.release();
+  // a lock whose process is gone is taken over
+  fs.mkdirSync(path.dirname(AU.lockFile(u2.env, u2.home)), { recursive: true });
+  fs.writeFileSync(AU.lockFile(u2.env, u2.home), JSON.stringify({ pid: 2147483646, at: '2026-12-21T10:00:00Z' }));
+  u2.pass(c, '2026-12-21T10:01:00Z', u2.deps(0));
+  assert.equal(u2.calls.length, 1);
+  assert.ok(!fs.existsSync(AU.lockFile(u2.env, u2.home)), 'the lock is released when the pass ends');
+});
+
+test('autoUpgrade: sessions on an older version alone are retried every pass as a restart-only run, with no refresh, no hourly stamp and no new installs', () => {
+  const u = upHost();
+  const root = u.project();
+  AU.write(u.env, u.home, { lookedAt: '2026-12-21T10:00:00Z' });
+  let refreshed = 0;
+  const d = () => u.deps(3, { refresh: () => { refreshed += 1; return { ok: true }; }, read: () => ({ ok: false, problems: ['acme/builder: the running session loaded 0.65.19, not 0.65.20'], sessionProblems: ['acme/builder: ...'], restartOnly: true }) });
+  const a = u.pass(root, '2026-12-21T10:05:00Z', d());
+  const b = u.pass(root, '2026-12-21T10:10:00Z', d());
+  assert.equal(u.calls.length, 2, 'retried on each pass');
+  assert.ok(u.calls.every((c) => c.restartOnly === true));
+  assert.equal(refreshed, 0);
+  assert.match(a.join('\n'), /restart when idle/);
+  assert.equal(AU.read(u.env, u.home).nextAt, undefined, 'a restart pass does not use the install attempt\'s hour');
+  assert.ok(b.length);
+});
+
+test('autoUpgrade: a refresh that fails is said and no upgrade runs that pass; the look is hourly', () => {
+  const u = upHost();
+  const root = u.project();
+  let n = 0;
+  const d = () => u.deps(0, { refresh: () => { n += 1; return { ok: false, why: 'network down' }; } });
+  const out = u.pass(root, '2026-12-21T10:00:00Z', d());
+  assert.match(out.join('\n'), /marketplace was not refreshed \(network down\)/);
+  assert.equal(u.calls.length, 0);
+  u.pass(root, '2026-12-21T10:30:00Z', d());
+  assert.equal(n, 1, 'not looked for again inside the hour');
+  assert.equal(u.calls.length, 1, 'inside the hour the read still fails, so the install attempt runs');
+});
+
+test('autoUpgrade drives the real upgrade() with a faked claude: every folder to the release, a second pass changes nothing, an old session is seen by the watchdog read', () => {
+  const { host } = require('./testing/versions-fixture.js');
+  const { writeInstalls, writeMarketplace } = require('./testing/installs.js');
+  const h = host({ released: '0.65.20', versions: { 'acme/builder': '0.65.18', 'garden/product-manager': null } });
+  const seen = [];
+  const run = (bin, argv, opts) => {
+    seen.push({ argv: argv.join(' '), cwd: opts && opts.cwd });
+    if (argv[1] === 'marketplace') { writeMarketplace(h.config, '0.65.21'); return { status: 0, stdout: 'ok' }; }
+    writeInstalls(h.config, [opts.cwd], '0.65.21');
+    return { status: 0 };
+  };
+  const prepare = (installPath) => ({ pluginRoot: installPath, prepareRole: (o) => h.prepared(path.join(o.teamDir, o.instance), path.basename(o.pluginRoot)) });
+  const env = { DELIVERY_SEALED_RUN: '1', CLAUDE_CONFIG_DIR: h.config, XDG_STATE_HOME: path.join(h.base, 'state') };
+  const root = h.acme.root;
+  const go = (at, extra = {}) => watchdog.autoUpgrade(root, { env, home: h.base, now: at, dryRun: false, deps: { live: [], refresh: () => ({ ok: true }), upgradeDeps: { run, bin: 'fakeclaude', prepare, live: [], rootDeps: h.rootDeps }, ...extra } });
+  const out = go('2026-12-21T10:00:00Z');
+  assert.match(out.join('\n'), /every role folder is on the release/);
+  const TV = require('./lib/team-versions.js');
+  const after = TV.snapshot({ roots: [h.acme.root, h.garden.root], config: h.config, live: [] });
+  assert.equal(after.ok, true, after.problems.join('\n'));
+  assert.equal(after.reference, '0.65.21');
+  const installs = seen.filter((c) => c.argv.startsWith('plugin install') || c.argv.startsWith('plugin update'));
+  assert.equal(installs.length, h.all.length);
+  assert.ok(installs.every((c) => /--scope local$/.test(c.argv)));
+  assert.equal(WD.logRows(root).filter((r) => r.type === 'upgrade' && r.result === 'upgraded').length, 1);
+  const n = seen.length;
+  go('2026-12-21T10:05:00Z');
+  assert.equal(seen.length, n, 'nothing more is run when the read passes inside the hour');
+  // an old session: the read in the watchdog sees it (it is passed the loaded-version read) and retries the restart alone
+  const live = [{ sessionId: 's1', cwd: h.acme.dirs.builder, status: 'busy', pid: 4242 }];
+  const restarts = [];
+  const out2 = go('2026-12-21T10:15:00Z', { live, loadedOf: () => '0.65.20', upgradeDeps: { run, bin: 'fakeclaude', prepare, live, rootDeps: h.rootDeps, reviveDeps: { loadedOf: () => '0.65.20' }, revive: (r, team, o) => { restarts.push(o.restartOnly); return { restarted: { builder: { why: 'it is busy; it is restarted only when idle between turns' } } }; } } });
+  assert.deepEqual(restarts, [['builder']]);
+  assert.match(out2.join('\n'), /restart when idle/);
+  assert.equal(seen.length, n, 'a restart pass runs no claude command');
+});
+
+// Review of the host lock and stamp: a lock is never seen empty, a stale one is taken over by one taker only, a
+// run that outlived its lock does not remove its successor's, and a damaged or future-dated stamp is a first run.
+test('auto-upgrade: the host lock and stamp hold under a dead holder, an old holder, another host, and a damaged stamp', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'au-lock-'));
+  const env = { XDG_STATE_HOME: path.join(home, 'state'), HOME: home };
+  const f = AU.lockFile(env, home);
+  const t0 = '2026-12-21T10:00:00.000Z';
+  const a = AU.take(env, home, { now: t0 });
+  assert.ok(a.release, 'the first taker holds it');
+  const text = JSON.parse(fs.readFileSync(f, 'utf8'));
+  assert.equal(text.pid, process.pid);
+  assert.ok(text.token && text.host, 'the lock names its taker');
+  assert.match(AU.take(env, home, { now: t0 }).held, /another upgrade holds/);
+  // older than the budget and its margin: taken over; the first holder's release then leaves the new lock alone
+  const b = AU.take(env, home, { now: '2026-12-21T10:31:00.000Z' });
+  assert.ok(b.release, 'a lock older than the budget is taken over');
+  a.release();
+  assert.ok(fs.existsSync(f), 'the outlived holder does not remove its successor\'s lock');
+  b.release();
+  assert.ok(!fs.existsSync(f));
+  // a holder on another host is not judged by its pid
+  fs.writeFileSync(f, JSON.stringify({ pid: 2147483646, host: 'another-host', at: t0, token: 'x' }));
+  assert.match(AU.take(env, home, { now: '2026-12-21T10:05:00.000Z' }).held, /another upgrade holds/);
+  // a dead holder on this host is taken over at once
+  fs.writeFileSync(f, JSON.stringify({ pid: 2147483646, host: os.hostname(), at: t0, token: 'y' }));
+  const c = AU.take(env, home, { now: '2026-12-21T10:05:00.000Z' });
+  assert.ok(c.release); c.release();
+  // an unreadable lock just written is held, not removed
+  fs.writeFileSync(f, '');
+  assert.match(AU.take(env, home, { now: '2026-12-21T10:05:00.000Z' }).held, /another upgrade holds/);
+  // ...and is taken over once the file itself is old
+  const old = new Date(Date.now() - 31 * 60e3);
+  fs.utimesSync(f, old, old);
+  const d = AU.take(env, home, { now: '2026-12-21T10:05:00.000Z' });
+  assert.ok(d.release, 'an unreadable lock is stale by the age of its file'); d.release();
+  // pid 0 or below is never asked of the system (0 is the caller's own process group): held until old
+  fs.writeFileSync(f, JSON.stringify({ pid: 0, host: os.hostname(), at: t0, token: 'z' }));
+  assert.match(AU.take(env, home, { now: '2026-12-21T10:05:00.000Z' }).held, /another upgrade holds/);
+  // the takeover guard: while another holds it a stale lock is not touched, and a holder's release waits for it
+  fs.writeFileSync(f, JSON.stringify({ pid: 2147483646, host: os.hostname(), at: t0, token: 'g' }));
+  const before = fs.readFileSync(f, 'utf8');
+  fs.writeFileSync(`${f}.takeover`, 'x');
+  assert.match(AU.take(env, home, { now: '2026-12-21T10:05:00.000Z' }).held, /takeover of it is under way/);
+  assert.equal(fs.readFileSync(f, 'utf8'), before, 'the lock is not moved or removed without the guard');
+  // a guard left by a process that died holding it is removed once it is over a minute old; the next run takes over
+  const oldG = new Date(Date.now() - AU.GUARD_MS - 5e3);
+  fs.utimesSync(`${f}.takeover`, oldG, oldG);
+  assert.ok(AU.take(env, home, { now: '2026-12-21T10:05:00.000Z' }).held);
+  assert.ok(!fs.existsSync(`${f}.takeover`), 'the dead guard is gone');
+  const e = AU.take(env, home, { now: '2026-12-21T10:05:00.000Z' });
+  assert.ok(e.release); e.release();
+  assert.ok(!fs.existsSync(f));
+  // a taker's own file left by a kill is swept once old
+  fs.writeFileSync(`${f}.deadbeef`, 'x'); fs.utimesSync(`${f}.deadbeef`, old, old);
+  const g = AU.take(env, home, { now: '2026-12-21T10:05:00.000Z' }); g.release();
+  assert.deepEqual(fs.readdirSync(path.dirname(f)).filter((n) => n.startsWith('auto-upgrade.lock')), [], 'no lock file of any taker is left');
+  // the stamp: wrong fields are dropped, a look dated ahead is due, a next attempt is at most the cap away
+  fs.writeFileSync(AU.stampFile(env, home), JSON.stringify({ lookedAt: 'garbage', nextAt: 12, failures: -3, lastResult: 'what' }));
+  assert.deepEqual(AU.read(env, home, t0), {});
+  fs.writeFileSync(AU.stampFile(env, home), JSON.stringify({ lookedAt: '2027-06-01T00:00:00Z', nextAt: '2027-06-01T00:00:00Z', failures: 2 }));
+  const r = AU.read(env, home, t0);
+  assert.equal(r.lookedAt, undefined);
+  assert.equal(r.nextAt, new Date(Date.parse(t0) + AU.CAP).toISOString());
+  assert.equal(r.failures, 2);
+  for (const bad of ['[1,2', 'null', '7', '"x"']) { fs.writeFileSync(AU.stampFile(env, home), bad); assert.deepEqual(AU.read(env, home, t0), {}); }
+});
+
+// Many takers at one moment, over a lock left by a dead process: exactly one holds it, and nothing is left behind.
+// The holder keeps it far longer than a slow child takes to start, so a late child finds it held. No child waits
+// for an instant on the clock: the children run on the test's clock (its environment), moved or not.
+test('auto-upgrade: of many processes taking a dead holder\'s lock at once, one holds it', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'au-race-'));
+  const env = { XDG_STATE_HOME: path.join(home, 'state'), HOME: home };
+  const f = AU.lockFile(env, home);
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  const lib = require.resolve('./lib/auto-upgrade.js');
+  const child = `const AU=require(${JSON.stringify(lib)});const env=${JSON.stringify(env)};
+    const t=AU.take(env,${JSON.stringify(home)},{now:new Date().toISOString()});
+    if(t.release){process.stdout.write('HELD');Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,2500);t.release();}else process.stdout.write('no');`;
+  for (let round = 0; round < 2; round++) {
+    fs.writeFileSync(f, JSON.stringify({ pid: 2147483646, host: os.hostname(), at: new Date().toISOString(), token: 'dead' }));
+    const kids = Array.from({ length: 8 }, () => new Promise((res) => {
+      require('child_process').execFile(process.execPath, ['-e', child], { env: process.env, timeout: 60e3 }, (err, out) => res(String(out)));
+    }));
+    const outs = await Promise.all(kids); // eslint-disable-line no-await-in-loop
+    assert.equal(outs.filter((o) => o === 'HELD').length, 1, `round ${round}: one holder, got ${JSON.stringify(outs)}`);
+    assert.deepEqual(fs.readdirSync(path.dirname(f)).filter((n) => n.startsWith('auto-upgrade.lock')), []);
+  }
 });
