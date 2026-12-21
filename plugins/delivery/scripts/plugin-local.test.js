@@ -70,3 +70,23 @@ test('plugin-local: runs claude with the planned argv in the folder (fake claude
     assert.equal(main(a, { env, run: () => { throw new Error('must not run'); }, err: (s) => lines.push(s) }), 2);
   }
 });
+
+test('plugin-local: refreshMarketplace runs `plugin marketplace update` for the plugin\'s marketplace only, and says why when it fails', () => {
+  const calls = [];
+  assert.deepEqual(require('./plugin-local.js').refreshMarketplace({ bin: 'fakeclaude', run: (b, a) => { calls.push([b, a]); return { status: 0 }; } }), { ok: true });
+  assert.deepEqual(calls, [['fakeclaude', ['plugin', 'marketplace', 'update', 'ai-augmentation-systems']]]);
+  const bad = require('./plugin-local.js').refreshMarketplace({ bin: 'fakeclaude', run: () => ({ status: 1, stderr: 'offline\nmore' }) });
+  assert.equal(bad.ok, false);
+  assert.match(bad.why, /exit 1.*offline/);
+});
+
+test('plugin-local: the host manager may install into a role folder of a project its host\'s team list names, and no other', () => {
+  const xdg = fs.mkdtempSync(path.join(os.tmpdir(), 'xdg-'));
+  fs.mkdirSync(path.join(xdg, 'delivery'));
+  const hmEnv = { DELIVERY_ROLE: 'host-manager', DELIVERY_ROLE_ID: 'host-manager', DELIVERY_PROJECT_ROOT: home.root, DELIVERY_ROLE_DIR: env.DELIVERY_ROLE_DIR, XDG_CONFIG_HOME: xdg, HOME: xdg };
+  assert.match(plan(['install', '--dir', other.roleDir], '/', hmEnv).error, /neither yours nor one you serve/);
+  fs.writeFileSync(path.join(xdg, 'delivery', 'host-teams.json'), JSON.stringify({ teams: [other.root] }));
+  assert.deepEqual(plan(['update', '--dir', other.roleDir], '/', hmEnv).argv, ARGV('update'));
+  // a Chief of Staff is not helped by the list
+  assert.match(plan(['install', '--dir', other.roleDir], '/', { ...hmEnv, DELIVERY_ROLE: 'chief-of-staff', DELIVERY_ROLE_ID: 'chief-of-staff' }).error, /neither yours nor one you serve/);
+});

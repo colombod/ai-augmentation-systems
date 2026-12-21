@@ -15,6 +15,10 @@ const PLUGIN_ID = 'delivery@ai-augmentation-systems';
 const real = (p) => { try { return fs.realpathSync(p); } catch (e) { return path.resolve(p); } };
 const marker = (dir) => { try { return JSON.parse(fs.readFileSync(path.join(dir, '.delivery-role.json'), 'utf8')); } catch (e) { return null; } };
 
+const callerIsHostManager = (env) => {
+  try { return (env.DELIVERY_ROLE_ID || require('./lib/manifest.js').canonicalRoleId(env.DELIVERY_ROLE)) === 'host-manager'; } catch (e) { return false; }
+};
+
 // Which folders a role session may install into: its own role folder, or a role folder (one with a role
 // marker) directly under a `<project>-team/` directory of its own project, or of a product whose team.json
 // names the caller's project as served_by. -> null when allowed, else the reason.
@@ -29,6 +33,15 @@ function dirProblem(dir, env) {
   if (!/-team$/.test(path.basename(path.dirname(target)))) return `refused: ${target} is not under a <project>-team directory`;
   const projectRoot = real(m.project_root);
   if (projectRoot === callerProject) return null;
+  // the host manager answers for every team on its machine (host-manager.js): any prepared role folder of a
+  // project this host's team list names
+  if (callerIsHostManager(env)) {
+    try {
+      const HM = require('./lib/host-manager.js');
+      const teams = HM.teamRoots(HM.readHostTeams(HM.hostFile(env, env.HOME || require('os').homedir())).teams, []);
+      if (teams.some((r) => real(r) === projectRoot)) return null;
+    } catch (e) { /* the list is unreadable: judged as any caller's below */ }
+  }
   try {
     const { team } = require('./lib/manifest.js').loadManifest(projectRoot);
     if ((team.roles || []).some((r) => r.served_by && real(r.served_by) === callerProject)) return null;
@@ -57,6 +70,13 @@ function plan(args, cwd = process.cwd(), env = process.env) {
   return { argv: ['plugin', verb, PLUGIN_ID, '--scope', 'local'], cwd: dir };
 }
 
+// The marketplace the plugin comes from, refreshed before folders are updated (upgrade-teams.js): the catalog
+// is a copy Claude Code keeps, and `plugin update` installs what it lists. -> { ok, why }
+function refreshMarketplace({ run = spawnSync, env = process.env, bin = testBin(env), cwd = process.cwd() } = {}) {
+  const r = run(bin, ['plugin', 'marketplace', 'update', PLUGIN_ID.split('@')[1]], { cwd, encoding: 'utf8', timeout: 180000 });
+  return r && r.status === 0 ? { ok: true } : { ok: false, why: `${bin} plugin marketplace update failed${r && r.error ? ` (${r.error.message})` : r && r.status ? ` (exit ${r.status})` : ''}${r && r.stderr ? `: ${String(r.stderr).trim().split('\n')[0].slice(0, 200)}` : ''}` };
+}
+
 // the claude binary is `claude`; DELIVERY_CLAUDE_BIN (as the other scripts take it) is honoured only under node --test
 const testBin = (env) => (env.NODE_TEST_CONTEXT && env.DELIVERY_CLAUDE_BIN) || 'claude';
 
@@ -68,5 +88,5 @@ function main(args, { run = spawnSync, env = process.env, bin = testBin(env), cw
   return r.status === 0 ? 0 : (r.status || 1);
 }
 
-module.exports = { plan, main, dirProblem, testBin, PLUGIN_ID };
+module.exports = { plan, main, dirProblem, testBin, refreshMarketplace, PLUGIN_ID };
 if (require.main === module) process.exit(main(process.argv.slice(2)));

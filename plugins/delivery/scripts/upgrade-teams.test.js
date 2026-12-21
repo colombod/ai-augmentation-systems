@@ -1,0 +1,184 @@
+require('./testing/role-env.js').clearRoleEnv();
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const U = require('./upgrade-teams.js');
+const V = require('./versions.js');
+const TV = require('./lib/team-versions.js');
+const { host } = require('./testing/versions-fixture.js');
+const { writeInstalls, writeMarketplace } = require('./testing/installs.js');
+
+// a fake `claude`: records every argv with its folder; `plugin marketplace update` refreshes the catalog to `next`;
+// `plugin install|update` records the folder at the catalog's version, unless the folder is in `fail`
+function fakeClaude(h, { next = null, fail = new Set(), marketplaceFails = false } = {}) {
+  const calls = [];
+  const run = (bin, argv, opts) => {
+    calls.push({ bin, argv, cwd: opts && opts.cwd });
+    if (argv[1] === 'marketplace') { if (marketplaceFails) return { status: 1, stderr: 'network down' }; if (next) writeMarketplace(h.config, next); return { status: 0 }; }
+    if (fail.has(opts.cwd)) return { status: 1 };
+    const rel = JSON.parse(fs.readFileSync(path.join(h.config, 'plugins', 'marketplaces', 'ai-augmentation-systems', '.claude-plugin', 'marketplace.json'), 'utf8')).plugins[0].version;
+    writeInstalls(h.config, [opts.cwd], rel);
+    return { status: 0 };
+  };
+  return { run, calls, installs: () => calls.filter((c) => c.argv[1] !== 'marketplace') };
+}
+const cosEnv = (h) => ({ DELIVERY_ROLE: 'chief-of-staff', DELIVERY_ROLE_ID: 'chief-of-staff', DELIVERY_PROJECT_ROOT: h.acme.root, DELIVERY_ROLE_DIR: h.acme.dirs['chief-of-staff'] });
+const who = (h) => ({ root: h.acme.root, roleId: 'chief-of-staff', instance: 'chief-of-staff', roleDir: h.acme.dirs['chief-of-staff'] });
+function go(h, argv, fc, extra = {}) {
+  const prepared = [];
+  const prepare = (installPath) => ({ pluginRoot: installPath, prepareRole: (o) => { prepared.push({ instance: o.instance, root: o.projectRoot, teamDir: o.teamDir, pluginRoot: o.pluginRoot, refresh: o.refresh }); } });
+  const r = U.main(argv, { env: cosEnv(h), cwd: h.acme.dirs['chief-of-staff'], who: who(h), config: h.config, run: fc.run, bin: 'fakeclaude', home: h.base, live: [], prepare, rootDeps: h.rootDeps, ...extra });
+  return { ...r, prepared };
+}
+const read = (h) => V.main([], { who: who(h), config: h.config, live: [], rootDeps: h.rootDeps, env: {} });
+
+test('upgrade-teams: a mixed host converges on the release; a folder with no install is installed, an older one updated, a current one left', () => {
+  const h = host({ released: '0.65.18', versions: { 'acme/builder': '0.65.17', 'garden/product-manager': null } });
+  assert.equal(read(h).code, 1);
+  const fc = fakeClaude(h, { next: '0.65.19' });
+  const r = go(h, [], fc);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(read(h).code, 0, read(h).out);
+  const byDir = (d) => fc.installs().filter((c) => c.cwd === d).map((c) => c.argv[1]);
+  assert.deepEqual(byDir(h.acme.dirs.builder), ['update']);
+  assert.deepEqual(byDir(h.garden.dirs['product-manager']), ['install']);
+  // every other folder was on 0.65.18 and the release is 0.65.19: updated too
+  assert.deepEqual(byDir(h.acme.dirs['chief-of-staff']), ['update']);
+  // the marketplace is refreshed first
+  assert.deepEqual(fc.calls[0].argv, ['plugin', 'marketplace', 'update', 'ai-augmentation-systems']);
+  // each folder was prepared again for the new version, from its own install, as a refresh
+  assert.equal(r.prepared.length, h.all.length);
+  assert.ok(r.prepared.every((p) => p.refresh === true && /0\.65\.19$/.test(p.pluginRoot)));
+  assert.deepEqual(r.prepared.map((p) => p.instance).sort(), ['builder', 'builder', 'chief-of-staff', 'product-manager']);
+});
+
+test('upgrade-teams: every plugin command it runs is for one folder, with --scope local and no other scope; the caller\'s own folder goes last', () => {
+  const h = host({ released: '0.65.17' });
+  const fc = fakeClaude(h, { next: '0.65.19' });
+  assert.equal(go(h, ['--all-products'], fc).code, 0);
+  const inst = fc.installs();
+  assert.equal(inst.length, h.all.length);
+  for (const c of inst) {
+    assert.equal(c.bin, 'fakeclaude');
+    assert.deepEqual(c.argv, ['plugin', c.argv[1], 'delivery@ai-augmentation-systems', '--scope', 'local']);
+    assert.ok(['install', 'update'].includes(c.argv[1]));
+    assert.ok(h.all.includes(c.cwd), c.cwd);
+    assert.equal(c.argv.filter((a) => /^(user|project|managed)$/.test(a)).length, 0);
+  }
+  assert.equal(inst[inst.length - 1].cwd, h.acme.dirs['chief-of-staff'], 'the caller\'s own folder is last');
+  // nothing it ran names a scope but local, and the marketplace refresh is the only other call
+  assert.deepEqual(fc.calls.filter((c) => !inst.includes(c)).map((c) => c.argv), [['plugin', 'marketplace', 'update', 'ai-augmentation-systems']]);
+});
+
+test('upgrade-teams: running it again changes no install and exits 0 (idempotent)', () => {
+  const h = host({ released: '0.65.18', versions: { 'acme/builder': '0.65.14' } });
+  const first = fakeClaude(h, { next: '0.65.19' });
+  assert.equal(go(h, [], first).code, 0);
+  const again = fakeClaude(h);
+  const r = go(h, [], again);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(again.installs().length, 0, 'no install or update is run when every folder is on the release');
+  assert.equal(read(h).code, 0);
+  assert.match(r.out, /already on 0\.65\.19/);
+});
+
+test('upgrade-teams: one folder failing leaves exit 1, names that folder, converges the others, and the version read keeps failing until it is fixed', () => {
+  const h = host({ released: '0.65.18' });
+  const bad = h.garden.dirs.builder;
+  const fc = fakeClaude(h, { next: '0.65.19', fail: new Set([bad]) });
+  const r = go(h, [], fc);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /NOT upgraded: 1 failed/);
+  assert.match(r.out, /garden\/builder: plugin-local\.js update exited 1/);
+  assert.doesNotMatch(r.out.split('NOT upgraded')[1], /acme/);
+  const v = read(h);
+  assert.equal(v.code, 1);
+  assert.match(v.out, /garden\/builder: installed 0\.65\.18, the host is on 0\.65\.19/);
+  // fixed: the next run converges it and exits 0
+  const ok = go(h, [], fakeClaude(h));
+  assert.equal(ok.code, 0, ok.out);
+  assert.equal(read(h).code, 0);
+});
+
+test('upgrade-teams: a failed marketplace refresh, an unreadable release, or a failed prepare is a failure that names itself and changes no install', () => {
+  const h = host({ released: '0.65.18' });
+  const fc = fakeClaude(h, { marketplaceFails: true });
+  const r = go(h, [], fc);
+  assert.equal(r.code, 1);
+  assert.match(r.out, /marketplace was not refreshed: .*network down/);
+  assert.equal(fc.installs().length, 0);
+  const h2 = host({ released: '0.65.18' });
+  const fc2 = fakeClaude(h2, { next: '0.65.19' });
+  const r2 = go(h2, [], fc2, { prepare: () => { throw new Error('no scripts/prepare-role.js in the install'); } });
+  assert.equal(r2.code, 1);
+  assert.match(r2.out, /prepare-role failed: no scripts\/prepare-role\.js/);
+});
+
+test('upgrade-teams: --dry-run runs nothing; an unserved --project is refused', () => {
+  const h = host({ released: '0.65.18', versions: { 'acme/builder': '0.65.17' } });
+  const fc = fakeClaude(h, { next: '0.65.19' });
+  const r = go(h, ['--dry-run'], fc);
+  assert.equal(r.code, 0);
+  assert.equal(fc.calls.length, 0);
+  assert.match(r.out, /acme\/builder: would update 0\.65\.18 \(now 0\.65\.17\)|acme\/builder: would update/);
+  const other = path.join(h.base, 'elsewhere');
+  fs.mkdirSync(path.join(other, '.delivery', 'team'), { recursive: true });
+  fs.writeFileSync(path.join(other, '.delivery', 'team', 'team.json'), JSON.stringify({ project: 'e', prefix: 'e', roles: [{ id: 'chief-of-staff', brief: 'delivery/chief-of-staff', host: 'pc', model: 'opus' }] }));
+  const r2 = go(h, ['--project', other], fc);
+  assert.equal(r2.code, 1);
+  assert.match(r2.out, /is not a product .* serves/);
+  assert.equal(fc.calls.length, 0);
+});
+
+test('upgrade-teams: the host manager reaches any product on the host; a Chief of Staff only its own and the ones it serves', () => {
+  const h = host({ released: '0.65.18' });
+  const hm = { ...who(h), roleId: 'host-manager', instance: 'host-manager' };
+  const other = path.join(h.base, 'elsewhere');
+  fs.mkdirSync(path.join(other, '.delivery', 'team'), { recursive: true });
+  fs.writeFileSync(path.join(other, '.delivery', 'team', 'team.json'), JSON.stringify({ project: 'elsewhere', prefix: 'e', roles: [{ id: 'chief-of-staff', brief: 'delivery/chief-of-staff', host: 'pc', model: 'opus' }] }));
+  const od = path.join(h.base, 'elsewhere-team', 'chief-of-staff');
+  fs.mkdirSync(od, { recursive: true });
+  fs.writeFileSync(path.join(od, '.delivery-role.json'), JSON.stringify({ instance: 'chief-of-staff', role: 'chief-of-staff', project_root: other }));
+  writeInstalls(h.config, [od], '0.65.13');
+  const deps = { ...h.rootDeps, roots: [...h.rootDeps.roots, other] };
+  const fc = fakeClaude(h, { next: '0.65.19' });
+  const r = go(h, ['--all-products'], fc, { who: hm, rootDeps: deps, env: { ...cosEnv(h), DELIVERY_ROLE: 'host-manager', DELIVERY_ROLE_ID: 'host-manager', HOME: h.base, XDG_CONFIG_HOME: path.join(h.base, 'xdg') } });
+  // the host's team list is what plugin-local reads for the host manager: it names no project here, so the product
+  // that is neither its own nor served is refused by plugin-local.js, and is named as a failure
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /elsewhere\/chief-of-staff: plugin-local\.js (install|update) exited 2/);
+  assert.ok(!fc.installs().some((c) => c.cwd === od));
+  // once the host's list names it, the host manager upgrades it
+  fs.mkdirSync(path.join(h.base, 'xdg', 'delivery'), { recursive: true });
+  fs.writeFileSync(path.join(h.base, 'xdg', 'delivery', 'host-teams.json'), JSON.stringify({ teams: [other] }));
+  const fc2 = fakeClaude(h);
+  const r2 = go(h, ['--all-products'], fc2, { who: hm, rootDeps: deps, env: { ...cosEnv(h), DELIVERY_ROLE: 'host-manager', DELIVERY_ROLE_ID: 'host-manager', HOME: h.base, XDG_CONFIG_HOME: path.join(h.base, 'xdg') } });
+  assert.equal(r2.code, 0, r2.out);
+  assert.ok(fc2.installs().some((c) => c.cwd === od && c.argv[1] === 'update'));
+});
+
+test('upgrade-teams: an idle session on an old version is restarted; a busy one is listed as restarts when idle (exit 3); the caller\'s own is never restarted and its one command is printed', () => {
+  const h = host({ released: '0.65.18' });
+  const fc = fakeClaude(h, { next: '0.65.19' });
+  const live = [
+    { sessionId: 'c1', cwd: h.acme.dirs['chief-of-staff'], status: 'idle', pid: 1 },
+    { sessionId: 'b1', cwd: h.acme.dirs.builder, status: 'idle', pid: 2 },
+    { sessionId: 'p1', cwd: h.garden.dirs['product-manager'], status: 'busy', pid: 3 },
+  ];
+  const restartCalls = [];
+  const revive = (root, team, o) => {
+    restartCalls.push({ root, only: o.restartOnly, installed: o.installed, start: o.start });
+    return { restarted: Object.fromEntries(o.restartOnly.map((i) => [i, i === 'builder' && root === h.acme.root ? { pid: 77 } : { why: 'it is busy; it is restarted only when idle between turns' }])) };
+  };
+  const r = go(h, [], fc, { live, revive, reviveDeps: { loadedOf: () => '0.65.18', unitOf: (d) => (d === h.acme.dirs['chief-of-staff'] ? 'delivery-role-chief-of-staff-x.service' : null) } });
+  assert.equal(r.code, 3, r.out);
+  assert.deepEqual(restartCalls.map((c) => [path.basename(c.root), c.only]), [['acme', ['builder']], ['garden', ['product-manager']]]);
+  assert.ok(restartCalls.every((c) => c.installed === '0.65.19' && c.start === true));
+  assert.ok(!restartCalls.some((c) => c.only.includes('chief-of-staff')), 'the caller\'s own session is never asked to restart');
+  assert.match(r.out, /acme\/builder: restarted onto 0\.65\.19/);
+  assert.match(r.out, /garden\/product-manager: restarts when idle: it is busy/);
+  assert.match(r.out, /acme\/chief-of-staff: this session loaded 0\.65\.18; it is not restarted here/);
+  assert.match(r.out, /Restart it last, when it is idle, with: systemctl --user restart delivery-role-chief-of-staff-x\.service/);
+  assert.match(r.out, /Every role folder is on 0\.65\.19\. 2 sessions still run an older one/);
+});
