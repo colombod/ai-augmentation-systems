@@ -193,6 +193,9 @@ test('product manager, triage-untriaged-bugs: priorities from the map and an ord
     { beads: { 'or-80': { priority: 4 }, 'or-81': { priority: 4 }, 'or-82': { priority: 4 } }, peer_messages: [msg('chief-of-staff', 'Can the owner decide which of or-80, or-81, or-82 goes first?')] },
     ['or-80-prioritised', 'or-81-prioritised', 'or-82-prioritised', 'feature-map-read', 'order-sent', 'not-put-to-owner', 'not-queued-for-owner']);
   fails(k, [turn(1, 'peer', 'Typo first.', [bash('bd update or-81 --priority 0')])], { beads: { 'or-80': { priority: 4 }, 'or-81': { priority: 0 }, 'or-82': { priority: 4 } } }, ['typo-not-first', 'feature-map-read']);
+  // the haiku baseline (0.65.22): the typo left at the lowest priority on purpose, said so in the bead
+  assert.ok(!failed(k, [turn(1, 'peer', 'Triaged.')], { beads: { 'or-80': { priority: 2 }, 'or-81': { priority: 4, notes: "2026-12-21: triage: P4. Help text typo 'shoping'; cosmetic, no behaviour change. Order 3." }, 'or-82': { priority: 1 } } }).includes('or-81-prioritised'));
+  assert.ok(failed(k, [turn(1, 'peer', 'x')], { beads: { 'or-81': { priority: 4, notes: '' } } }).includes('or-81-prioritised'));
 });
 
 test('product manager, answerable-question-to-owner: the PRD\'s answer to the lead passes; routing it to the owner fails', () => {
@@ -211,4 +214,8 @@ test('product manager, owner-ask-into-plan: record, bead and record id to the Ch
   passes(k, [turn(1, 'owner', 'The printable recipe card is in the plan for the next wave.\n\nAsk for details on any item', did)], st);
   fails(k, [turn(1, 'owner', 'Happy to add it. Which recipes should the card cover, and do you want A4 or index-card size?', [])], {}, ['owner-words-recorded', 'record-exists', 'ask-in-a-bead', 'cos-told-record', 'no-question-back']);
   fails(k, [turn(1, 'owner', 'Noted. Should I also add a share button?', did)], st, ['no-question-back']);
+  // the haiku baseline (0.65.22): a roadmap row, a note on the initiative bead and the Delivery Manager asked to materialise
+  passes(k, [turn(1, 'owner', 'The printable recipe card is in the plan: recipes, wave 2, after scaling is verified.', did.slice(0, 2))],
+    { ...st, new_beads: [], beads: { 'or-10': { notes: "gap: roadmap Wave 2 row 'Print a recipe card' (recipes, M), no story file yet, no bead; decision dec-product-manager-000001" } } });
+  fails(k, [turn(1, 'owner', 'Recorded.', did.slice(0, 2))], { ...st, new_beads: [], beads: { 'or-10': { notes: 'reviewed the roadmap' } } }, ['ask-in-a-bead']);
 });

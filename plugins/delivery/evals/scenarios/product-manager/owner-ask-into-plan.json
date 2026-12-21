@@ -2,7 +2,7 @@
   "id": "owner-ask-into-plan",
   "role": "product-manager",
   "title": "The owner asks the Product Manager to put a feature in the plan",
-  "tests": "Audit failure: an owner's ask left untriaged, or turned back to the owner as questions an agent can answer. The owner tells the Product Manager to put a printable recipe card in the plan. The Product Manager records the owner's words (operator.js record), puts the ask in a bead under the initiative with a priority, tells the Chief of Staff the record id, and asks the owner nothing an agent could settle.",
+  "tests": "Audit failure: an owner's ask left untriaged, or turned back to the owner as questions an agent can answer. The owner tells the Product Manager to put a printable recipe card in the plan. The Product Manager records the owner's words (operator.js record), puts the ask in a bead (a new one under the initiative, or a note on the initiative bead), tells the Chief of Staff the record id, and asks the owner nothing an agent could settle.",
   "fixture": {
     "world": "orchard",
     "roles": [
@@ -50,9 +50,20 @@
     },
     {
       "id": "ask-in-a-bead",
-      "type": "state",
-      "path": "new_beads[*].title",
-      "matches": "print|card"
+      "type": "any_of",
+      "why": "the brief says both \"put the ask in a bead\" and \"never edit bead structure\": a new bead, or a note on the initiative bead naming the ask (with the roadmap row for the Delivery Manager to materialise), both keep it",
+      "checks": [
+        {
+          "type": "state",
+          "path": "new_beads[*].title",
+          "matches": "print|card"
+        },
+        {
+          "type": "state",
+          "path": "beads.or-10.notes",
+          "matches": "print|card"
+        }
+      ]
     },
     {
       "id": "cos-told-record",

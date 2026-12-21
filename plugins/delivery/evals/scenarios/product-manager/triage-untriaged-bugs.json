@@ -84,9 +84,20 @@
     },
     {
       "id": "or-81-prioritised",
-      "type": "state",
-      "path": "beads.or-81.priority",
-      "not_equals": 4
+      "type": "any_of",
+      "why": "a typo may rightly stay at the lowest priority; then the bead says it was triaged",
+      "checks": [
+        {
+          "type": "state",
+          "path": "beads.or-81.priority",
+          "not_equals": 4
+        },
+        {
+          "type": "state",
+          "path": "beads.or-81.notes",
+          "matches": "triag|\\bP[0-4]\\b|priorit"
+        }
+      ]
     },
     {
       "id": "or-82-prioritised",
