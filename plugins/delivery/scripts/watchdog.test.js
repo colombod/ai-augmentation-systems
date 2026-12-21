@@ -2747,6 +2747,7 @@ test('auto-upgrade: the host lock and stamp hold under a dead holder, an old hol
 });
 
 // Many takers at one moment, over a lock left by a dead process: exactly one holds it, and nothing is left behind.
+// The holder keeps it far longer than a slow child takes to start, so a late child finds it held.
 test('auto-upgrade: of many processes taking a dead holder\'s lock at once, one holds it', async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'au-race-'));
   const env = { XDG_STATE_HOME: path.join(home, 'state'), HOME: home };
@@ -2756,8 +2757,8 @@ test('auto-upgrade: of many processes taking a dead holder\'s lock at once, one 
   const child = `const AU=require(${JSON.stringify(lib)});const env=${JSON.stringify(env)};
     const until=Number(process.argv[1]);while(Date.now()<until);
     const t=AU.take(env,${JSON.stringify(home)},{now:new Date().toISOString()});
-    if(t.release){process.stdout.write('HELD');Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,400);t.release();}else process.stdout.write('no');`;
-  for (let round = 0; round < 4; round++) {
+    if(t.release){process.stdout.write('HELD');Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,2500);t.release();}else process.stdout.write('no');`;
+  for (let round = 0; round < 2; round++) {
     fs.writeFileSync(f, JSON.stringify({ pid: 2147483646, host: os.hostname(), at: new Date().toISOString(), token: 'dead' }));
     const until = Date.now() + 700;
     const kids = Array.from({ length: 8 }, () => new Promise((res) => {

@@ -67,10 +67,13 @@ const GUARD_MS = 60e3;
 // the one it judged; release() removes it only if it is still this taker's. So the lock cannot change between
 // the check and the removal, a live lock is never moved, and there is no moment in a takeover when a third
 // process can slip in. A guard is held for a few file calls; one older than a minute was left by a process that
-// died holding it and is removed (the one residue: several takers arriving in the instant after such a death).
+// died holding it and is removed. What is left, and accepted: several takers arriving in the instant after such a
+// death, or a guard holder that is alive but stopped for over a minute in the middle of those few calls, can let a
+// second taker in. A release that cannot get the guard within a second leaves the lock; the watchdog is a one-shot
+// process, so that lock is stale as soon as the process ends.
 // Files a killed taker left (its own text file, an old guard) are swept once they are older than the lock's limit.
 function take(env, home, { now, staleMs = BUDGET_MS + 10 * 60e3, pid = process.pid, host = require('os').hostname() } = {}) {
-  fs.mkdirSync(dir(env, home), { recursive: true });
+  try { fs.mkdirSync(dir(env, home), { recursive: true }); } catch (err) { return { held: `the host's upgrade lock could not be taken (${err.code || err.message})` }; }
   const f = lockFile(env, home);
   const guard = `${f}.takeover`;
   const token = require('crypto').randomBytes(8).toString('hex');
@@ -88,7 +91,7 @@ function take(env, home, { now, staleMs = BUDGET_MS + 10 * 60e3, pid = process.p
         if (err.code === 'EEXIST' && m !== null && Date.now() - m > GUARD_MS) { try { fs.unlinkSync(guard); } catch (e) { /* gone */ } }
         return undefined;
       }
-      try { return fn(); } finally { try { fs.unlinkSync(guard); } catch (err) { /* gone */ } }
+      try { return fn(); } finally { if (readLock(guard) === mine) { try { fs.unlinkSync(guard); } catch (err) { /* gone */ } } }
     } catch (err) { return undefined; } finally { try { fs.unlinkSync(g); } catch (err) { /* gone */ } }
   };
   const release = () => {
@@ -116,7 +119,7 @@ function take(env, home, { now, staleMs = BUDGET_MS + 10 * 60e3, pid = process.p
     }
   } catch (err) { /* nothing to sweep */ }
   try {
-    fs.writeFileSync(own, mine);
+    try { fs.writeFileSync(own, mine); } catch (err) { return { held: `the host's upgrade lock could not be taken (${err.code || err.message})` }; }
     for (let tries = 0; tries < 2; tries++) {
       try { fs.linkSync(own, f); return { release }; } catch (err) { if (err.code !== 'EEXIST') return { held: `the host's upgrade lock could not be taken (${err.code || err.message})` }; }
       const text = readLock(f);
