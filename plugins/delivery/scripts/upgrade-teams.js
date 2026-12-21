@@ -185,18 +185,27 @@ function upgrade(o, { clock = Date.now, env = process.env, cwd = process.cwd(), 
     const others = old.filter((x) => !same(x.dir, callerDir));
     if (!others.length) continue;
     let restarted = {};
-    // the owner's stop holds: installs went ahead, no session is restarted while it holds (or when o.noRestart)
-    const held = o.noRestart ? 'restarts are not made by this run' : pausedOf(p.root) ? 'the owner has paused the work' : null;
+    // the owner's pause (lib/team-revive.js assess): no session is started or woken, but one already running and
+    // idle on an older plugin, served by the plugin's own unit, is restarted onto the release through that unit
+    // (it starts no work); every other restart waits for the pause to lift, with the reason the pass gives
+    const held = o.noRestart ? 'restarts are not made by this run' : null;
+    const paused = !held && pausedOf(p.root);
     if (held) for (const x of others) restarted[x.instance] = { why: held };
     else try {
       const f = TV.roleFolders(p.root);
       const go = revive || require('./team-revive.js').revive;
       const r = go(p.root, f.team, { start: true, restartOnly: others.map((x) => x.instance), installed: rel.version, cwd, env, relist: relist || liveNow, live: liveNow(), ...reviveDeps.opts });
       restarted = r.restarted || {};
+      // a restart the pass did not make says the pass's own reason (busy, a cap, the pause), never a bare "not restarted"
+      for (const st of ((r.a && r.a.stale) || [])) {
+        if (restarted[st.instance] || !st.stale) continue;
+        const why = st.stale.skip || st.stale.held || (r.a.restart ? null : r.a.pauseUnreadable ? 'the owner\'s pause could not be read' : 'the open sessions could not be read');
+        if (why) restarted[st.instance] = { why };
+      }
     } catch (err) { for (const x of others) restarted[x.instance] = { why: first(err) }; }
     for (const x of others) {
       const r = restarted[x.instance];
-      if (r && !r.why) say(`${p.name}/${x.instance}: restarted onto ${rel.version}`);
+      if (r && !r.why) say(`${p.name}/${x.instance}: restarted onto ${rel.version}${paused ? ' (under the owner\'s pause: it was running and idle, and the restart starts no work)' : ''}`);
       else {
         const why = r ? r.why : 'not restarted';
         const unit = x.session && x.session.unit;

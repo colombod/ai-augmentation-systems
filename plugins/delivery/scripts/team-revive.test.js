@@ -296,7 +296,7 @@ test('an unreadable source is said, never "all running"; an unknown session list
 test('the owner\'s pause, or a pause that cannot be read, starts nothing; no pause starts the team', () => {
   const paused = run(project(), ['start'], { pause: () => ({ paused: true }) });
   assert.equal(paused.calls.length, 0);
-  assert.match(paused.out, /Paused by the owner: no role session is started\./);
+  assert.match(paused.out, /Paused by the owner: no role session is started or woken\./);
   const unknown = run(project(), ['start'], { pause: () => { throw new Error('goal sheet damaged'); } });
   assert.equal(unknown.calls.length, 0);
   assert.match(unknown.out, /Unreadable: the owner's pause \(goal sheet damaged\)\./);
@@ -751,7 +751,7 @@ test('the owner pause holds a restart; a restart onto a version that did not tak
   const a = staleTeam();
   const r = restartRun(a.p, ['start'], { live: a.live, pause: () => ({ paused: true }) });
   assert.equal(r.stops.length, 0, r.out);
-  assert.match(r.out, /not restarted now \(paused\)/);
+  assert.match(r.out, /held: the owner has paused the work; it is not served by the plugin's own unit, .*so it waits for the pause to lift/);
   // restarted two hours ago onto 0.43.74, and the session seen since still records 0.43.55
   const b = staleTeam();
   R.record(b.p.root, { type: 'restart', at: iso(Date.parse(T0) - 2 * H), instance: 'chief-of-staff', pid: 1, session_id: 'session_cos', from: '0.43.55', to: '0.43.74' });
@@ -1401,6 +1401,54 @@ test('N1: the session that runs the pass is never restarted from inside, a busy 
   const again = unitRun(c.p, c.live);
   assert.deepEqual(again.calls, [], 'a session that comes back still old is not restarted in a loop');
   assert.match(again.lines.join('\n'), /one start an hour|not tried again/);
+});
+
+// 0.65.23: on a team the owner paused, the Chief of Staff (up under the pause as the owner's channel) stayed on the
+// older version: the pause held every restart. The pause means no session is started or woken and no work moves; a
+// session already running and idle being restarted onto the installed plugin through its own unit is none of those.
+function pausedUnitRun(p, live, { restartOnly, calls = [], starts = [], spawned = [] } = {}) {
+  const r = TR.revive(p.root, p.team, { start: true, env: { DELIVERY_HOST: 'pc' }, now: T0, bd: store(BUSY), live, prs: [], alive: () => false, configDir: p.config, installed: '0.43.74', unitOf: () => ownUnit(), restartUnit: (u) => calls.push(u), startUnit: (u) => starts.push(u), spawn: (...a) => { spawned.push(a); return 4001; }, relist: () => live, pause: () => ({ paused: true }), versionProblem: () => null, ...(restartOnly ? { restartOnly } : {}) });
+  return { ...r, calls, starts, spawned, out: r.lines.join('\n') };
+}
+
+test('0.65.23: under the owner\'s pause an idle running session on an older version, served by the plugin\'s own unit, is restarted through it by the pass and by the upgrade\'s restartOnly pass', () => {
+  const { p, live } = staleTeam();
+  const r = pausedUnitRun(p, live);
+  assert.deepEqual(r.calls, [OWN_UNIT], r.out);
+  assert.match(r.out, /^Paused by the owner: no role session is started or woken; a session already running and idle on an older plugin is restarted onto the installed one through its own unit, which starts no work\.$/m);
+  assert.match(r.out, /^Restarted: chief-of-staff on 0\.43\.74: systemctl --user restart delivery-role-chief-of-staff-abc12345\.service.*\(under the owner's pause: it was running and idle, and the restart starts no work\)\.$/m);
+  assert.doesNotMatch(r.out, /not restarted now \(paused\)/);
+  assert.equal(R.ledger(p.root).find((x) => x.type === 'restart').via, 'unit');
+  const q = staleTeam();
+  const up = pausedUnitRun(q.p, q.live, { restartOnly: ['chief-of-staff'] });
+  assert.deepEqual(up.calls, [OWN_UNIT], up.out);
+});
+
+test('0.65.23: under the owner\'s pause a missing role is still not started, a busy session waits, and a session outside a unit or the owner\'s restart of a current one waits for the pause', () => {
+  // the builder is not running: its unit is not started, nothing is spawned
+  const { p, live } = staleTeam();
+  const r = pausedUnitRun(p, live.filter((s) => s.sessionId !== 'sess-builder'));
+  assert.deepEqual(r.starts, [], r.out);
+  assert.deepEqual(r.spawned, [], r.out);
+  assert.match(r.out, /Missing: builder .*not started now \(paused\)/);
+  // busy: waits for idle, under the pause as without it
+  const b = staleTeam({ status: 'busy' });
+  const busy = pausedUnitRun(b.p, b.live);
+  assert.deepEqual(busy.calls, [], busy.out);
+  assert.match(busy.out, /^Stale: chief-of-staff .*held: it is busy; it is restarted only when idle/m);
+  // a session outside a unit: its server is not stopped while paused
+  const c = staleTeam();
+  const rc = restartRun(c.p, ['start'], { live: c.live, pause: () => ({ paused: true }) });
+  assert.equal(rc.stops.length, 0, rc.out);
+  assert.equal(rc.calls.length, 0, rc.out);
+  // the owner's restart of a session already on the installed plugin (host-manager.js restart): waits for the pause
+  const d = staleTeam({ version: '0.43.74' });
+  const forced = TR.revive(d.p.root, d.p.team, { start: true, env: { DELIVERY_HOST: 'pc' }, now: T0, bd: store(BUSY), live: d.live, prs: [], alive: () => false, configDir: d.p.config, installed: '0.43.74', loadedVersion: () => '0.43.74', unitOf: () => ownUnit(), restartUnit: () => { throw new Error('must not restart'); }, relist: () => d.live, pause: () => ({ paused: true }), force: ['chief-of-staff'], versionProblem: () => null });
+  assert.match(forced.lines.join('\n'), /held: the owner has paused the work, and it already runs the installed plugin/);
+  // a pause that cannot be read restarts nothing
+  const e = staleTeam();
+  const unread = TR.revive(e.p.root, e.p.team, { start: true, env: { DELIVERY_HOST: 'pc' }, now: T0, bd: store(BUSY), live: e.live, prs: [], alive: () => false, configDir: e.p.config, installed: '0.43.74', unitOf: () => ownUnit(), restartUnit: () => { throw new Error('must not restart'); }, relist: () => e.live, pause: () => { throw new Error('goal sheet damaged'); }, versionProblem: () => null });
+  assert.match(unread.lines.join('\n'), /not restarted now \(the owner's pause could not be read\)/);
 });
 
 test('N1: a unit restart that fails after stopping the session counts toward the caps: the next pass restarts nothing and says why', () => {

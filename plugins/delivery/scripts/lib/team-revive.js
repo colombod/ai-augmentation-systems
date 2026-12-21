@@ -532,9 +532,28 @@ function assess(f) {
   if (!mine.length) out.none = `no role of this team runs on host "${f.host}" (team.json names ${[...new Set(team.roles.map((r) => r.host))].join(', ')}); set DELIVERY_HOST to the name team.json gives this host`;
   out.missing = out.instances.filter((i) => !i.running);
   out.stale = [...out.instances.filter((i) => i.stale), ...hostManagers];
-  // a restart needs a full read of the sessions (it checked the session is idle) and no owner pause; it
-  // does not wait for work in flight: a lane older than the installed plugin is a defect on its own
-  out.restart = f.live !== null && !out.paused && !(f.paused && f.paused.unreadable);
+  // a restart needs a full read of the sessions (it checked the session is idle) and a pause that could be
+  // read; it does not wait for work in flight: a lane older than the installed plugin is a defect on its own.
+  // The owner's pause means no role session is started or woken and no work moves. A session already running,
+  // idle between turns, on an older plugin, that the plugin's own unit serves, is still restarted onto the
+  // installed plugin through that unit, with every safety and cap of any restart (staleOf, restartStale): that
+  // starts no work and wakes nobody, and the owner's rule is one version always, with no owner step. Every other
+  // restart waits for the pause to lift: one outside a unit (its server stopped and a new one spawned), and the
+  // owner's restart of a session already on the installed plugin. A role not running is still not started.
+  out.pauseUnreadable = Boolean(f.paused && f.paused.unreadable);
+  if (out.paused) {
+    for (const i of out.stale) {
+      const st = i.stale;
+      if (st.skip || st.held) continue;
+      const older = Boolean(st.olderUnrecorded || (st.version && st.installed && PV.compare(st.version, st.installed) === -1));
+      if (st.unit && older) { st.underPause = true; continue; }
+      st.pausedHold = true;
+      st.held = !st.unit
+        ? 'the owner has paused the work; it is not served by the plugin\'s own unit, and a restart outside one stops its Remote Control server and starts a new one, so it waits for the pause to lift'
+        : 'the owner has paused the work, and it already runs the installed plugin, so the owner\'s restart waits for the pause to lift';
+    }
+  }
+  out.restart = f.live !== null && !out.pauseUnreadable;
   // Start only on a full read of the sessions: an unknown session list could hide a running session, and
   // a second session in one directory is a second link the owner did not ask for. An unreadable work
   // source only narrows what counts as work: what was read still starts the team.
@@ -552,7 +571,7 @@ function lines(a, { bin = 'claude', started = null, restarted = null, dryRun = f
   const out = [];
   for (const u of a.unreadable) out.push(`Unreadable: ${u}.`);
   if (a.none) out.push(`Nothing to check here: ${a.none}.`);
-  if (a.paused) out.push('Paused by the owner: no role session is started.');
+  if (a.paused) out.push(`Paused by the owner: no role session is started or woken${(a.stale || []).some((i) => i.stale && i.stale.underPause) ? '; a session already running and idle on an older plugin is restarted onto the installed one through its own unit, which starts no work' : ''}.`);
   if (a.inFlight) out.push(`Work in flight: ${a.work.join('; ')}.`);
   else out.push(a.unreadable.length ? 'No work in flight in what could be read: no role session is started.' : 'No work in flight (no bead in progress, no open pull request from a team branch, no message or handoff waiting): no role session is started.');
   for (const i of a.missing) {
@@ -588,11 +607,11 @@ function lines(a, { bin = 'claude', started = null, restarted = null, dryRun = f
     if (st.held) { out.push(`${tag}: ${what}; held: ${st.held}.`); continue; }
     const how = st.unit ? `systemctl --user restart ${st.unit}, the user unit that serves ${i.roleDir}` : `stop its Remote Control server (pid ${st.server}), then ${shown(bin, st.args)} in ${i.roleDir}, reattaching Remote Control session ${st.remoteId}`;
     const r = restarted && restarted[i.instance];
-    if (r && r.unit) out.push(`Restarted: ${i.instance} on ${st.installed}: ${how}.`);
+    if (r && r.unit) out.push(`Restarted: ${i.instance} on ${st.installed}: ${how}${st.underPause ? ' (under the owner\'s pause: it was running and idle, and the restart starts no work)' : ''}.`);
     else if (r && r.pid) out.push(`Restarted: ${i.instance} on ${st.installed} (pid ${r.pid}): ${how}; log ${r.log}.`);
     else if (r) out.push(`${tag}: ${what}; not restarted: ${r.why}.`);
-    else if (a.restart) out.push(`${tag}: ${what}; ${dryRun ? 'would restart' : 'restart runs'}: ${how}.`);
-    else out.push(`${tag}: ${what}; not restarted now (${a.paused ? 'paused' : 'the open sessions could not be read'}); restart would ${how}.`);
+    else if (a.restart) out.push(`${tag}: ${what}; ${dryRun ? 'would restart' : 'restart runs'}${st.underPause ? ' under the owner\'s pause (it is running and idle; the restart starts no work)' : ''}: ${how}.`);
+    else out.push(`${tag}: ${what}; not restarted now (${a.pauseUnreadable ? 'the owner\'s pause could not be read' : 'the open sessions could not be read'}); restart would ${how}.`);
   }
   for (const i of a.instances.filter((x) => x.twice)) out.push(`Running twice: ${i.instance}: ${i.twice}. One session per role: Staffing is told (on a start pass) and names the one that stays; nothing more is started for it.`);
   const unknown = a.instances.filter((i) => i.running === 'not known');

@@ -772,10 +772,12 @@ function autoUpgrade(root, { env, home, now, dryRun, deps = {} }) {
     let snap = readHost();
     const lookDue = AU.due(state.lookedAt && AU.plus(state.lookedAt, AU.HOUR), at);
     if (snap.ok && !lookDue) return lines;
-    const paused = (() => { try { return Boolean(require('./lib/goal.js').activePause(root, { warn: false }).paused); } catch (err) { return true; } })();
+    // deps.paused (tests): the owner's pause as read
+    const paused = deps.paused !== undefined ? deps.paused : (() => { try { return Boolean(require('./lib/goal.js').activePause(root, { warn: false }).paused); } catch (err) { return true; } })();
     // sessions only: the retry is a restart pass, cheap, not subject to the hour
+    // under the owner's pause a session already running and idle on an older version is still restarted through the
+    // plugin's own unit (lib/team-revive.js assess): that starts no work; no other session is restarted or started
     if (!snap.ok && snap.restartOnly && !lookDue) {
-      if (paused) return [`Upgrade: ${snap.sessionProblems.length} session(s) run an older version; none is restarted while the owner has paused the work.`];
       const l = AU.take(env, home, { now: at });
       if (l.held) return [`Upgrade: ${l.held}; not restarted here.`];
       lock = l;
@@ -794,14 +796,14 @@ function autoUpgrade(root, { env, home, now, dryRun, deps = {} }) {
       snap = readHost();
     }
     if (snap.ok) { W.resolve(root, { bead: null, kinds: ['upgrade'], by: 'watchdog', reason: 'the team is on one version', now: at }); return lines; }
-    if (snap.restartOnly) return paused ? [`Upgrade: ${snap.sessionProblems.length} session(s) run an older version; none is restarted while the owner has paused the work.`] : runUpgrade({ restartOnly: true });
+    if (snap.restartOnly) return runUpgrade({ restartOnly: true });
     // installs are needed: once an hour, and after a failed attempt later and later
     if (!AU.due(state.nextAt, at)) return [`Upgrade: the teams are not on one version; the next automatic attempt is after ${state.nextAt}${state.failures ? ` (${state.failures} earlier attempt${state.failures === 1 ? '' : 's'} failed)` : ''}.`];
     return runUpgrade({});
 
     function runUpgrade(opts) {
       const budgetMs = deps.budgetMs || AU.BUDGET_MS;
-      const r = (deps.upgrade || require('./upgrade-teams.js').upgrade)({ project: null, dryRun: false, noRestart: paused, budgetMs, ...opts }, { env: { ...env, DELIVERY_ROLE: '', DELIVERY_PROJECT_ROOT: '' }, cwd: root, home, who: { root, roleId: null }, config: conf, ...(deps.upgradeDeps || {}) });
+      const r = (deps.upgrade || require('./upgrade-teams.js').upgrade)({ project: null, dryRun: false, budgetMs, ...opts }, { env: { ...env, DELIVERY_ROLE: '', DELIVERY_PROJECT_ROOT: '' }, cwd: root, home, who: { root, roleId: null }, config: conf, ...(deps.upgradeDeps || {}) });
       const result = r.code === 0 ? 'upgraded' : r.code === 3 ? 'waiting' : 'failed';
       WD.log(root, { type: 'upgrade', result, at, code: r.code, restartOnly: Boolean(opts.restartOnly), failed: (r.failed || []).map((f) => `${f.folder}: ${f.why}`).slice(0, 20), waiting: (r.waiting || []).length });
       if (!opts.restartOnly) AU.write(env, home, AU.afterAttempt(AU.read(env, home, at), { ok: result !== 'failed', now: at }));
@@ -811,7 +813,7 @@ function autoUpgrade(root, { env, home, now, dryRun, deps = {} }) {
         lines.push(`Upgrade FAILED (${(r.failed || []).length} folder${(r.failed || []).length === 1 ? '' : 's'}): ${why}`);
       } else {
         W.resolve(root, { bead: null, kinds: ['upgrade'], by: 'watchdog', reason: 'a later upgrade pass succeeded', now: at });
-        lines.push(`Upgrade: ${result === 'upgraded' ? 'every role folder is on the release' : `every role folder this run reached is on the release; ${(r.waiting || []).length} session(s) restart when idle`}${paused ? ' (paused: no session was restarted)' : ''}.`);
+        lines.push(`Upgrade: ${result === 'upgraded' ? 'every role folder is on the release' : `every role folder this run reached is on the release; ${(r.waiting || []).length} session(s) restart when idle`}${paused ? ' (paused by the owner: no session was started or woken; only a running idle session on an older version, served by the plugin\'s own unit, was restarted onto the release, which starts no work)' : ''}.`);
       }
       return lines;
     }

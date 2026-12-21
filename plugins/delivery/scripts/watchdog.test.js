@@ -2646,6 +2646,23 @@ test('autoUpgrade: sessions on an older version alone are retried every pass as 
   assert.ok(b.length);
 });
 
+test('autoUpgrade (0.65.23): under the owner\'s pause the restart-only run still goes, with no hold on restarts; the line says only a running idle session on its own unit was restarted', () => {
+  const u = upHost();
+  const root = u.project();
+  AU.write(u.env, u.home, { lookedAt: '2026-12-21T10:00:00Z' });
+  const read = () => ({ ok: false, problems: ['home/chief-of-staff: the running session loaded 0.65.21, not 0.65.22'], sessionProblems: ['home/chief-of-staff: ...'], restartOnly: true });
+  const a = u.pass(root, '2026-12-21T10:05:00Z', u.deps(0, { read, paused: true }));
+  assert.equal(u.calls.length, 1, 'the restart-only run is not skipped under the pause');
+  assert.equal(u.calls[0].restartOnly, true);
+  assert.ok(!u.calls[0].noRestart, 'the pause no longer holds every restart: lib/team-revive.js decides which session may be restarted');
+  assert.doesNotMatch(a.join('\n'), /none is restarted while the owner has paused/);
+  assert.match(a.join('\n'), /paused by the owner: no session was started or woken; only a running idle session on an older version, served by the plugin's own unit, was restarted/);
+  // and the restart-only run past the hour's look, with a refresh, the same
+  const b = u.pass(root, '2026-12-21T12:05:00Z', u.deps(3, { read, paused: true }));
+  assert.equal(u.calls.length, 2, b.join('\n'));
+  assert.ok(!u.calls[1].noRestart);
+});
+
 test('autoUpgrade: a refresh that fails is said and no upgrade runs that pass; the look is hourly', () => {
   const u = upHost();
   const root = u.project();

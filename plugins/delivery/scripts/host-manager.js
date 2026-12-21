@@ -334,7 +334,7 @@ function restart(deps = {}, before, o = {}) {
       if ((r.restarted || {})[i]) continue;
       if (st.skip) (held[root] = held[root] || {})[i] = { why: st.skip };
       else if (st.held) (held[root] = held[root] || {})[i] = { why: st.held, busy: st.busy || null, held: true };
-      else if (!r.a.restart) (held[root] = held[root] || {})[i] = { why: r.a.paused ? 'paused by the owner' : 'the open sessions could not be read', held: true };
+      else if (!r.a.restart) (held[root] = held[root] || {})[i] = { why: r.a.pauseUnreadable ? 'the owner\'s pause could not be read' : 'the open sessions could not be read', held: true };
     }
     // a running instance the owner asked for that had no restart to make: why
     for (const i of force) {

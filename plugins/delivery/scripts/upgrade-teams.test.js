@@ -158,6 +158,27 @@ test('upgrade-teams: the host manager reaches any product on the host; a Chief o
   assert.ok(fc2.installs().some((c) => c.cwd === od && c.argv[1] === 'update'));
 });
 
+test('upgrade-teams (0.65.23): a paused product still gets the restart pass; what it restarts is said as done under the pause, what it holds is said with the pass\'s reason', () => {
+  const h = host({ released: '0.65.18' });
+  const fc = fakeClaude(h, { next: '0.65.19' });
+  const live = [
+    { sessionId: 'b1', cwd: h.acme.dirs.builder, status: 'idle', pid: 2 },
+    { sessionId: 'p1', cwd: h.garden.dirs['product-manager'], status: 'idle', pid: 3 },
+  ];
+  const calls = [];
+  const held = 'the owner has paused the work; it is not served by the plugin\'s own unit, and a restart outside one stops its Remote Control server and starts a new one, so it waits for the pause to lift';
+  const revive = (root, team, o) => {
+    calls.push({ root, only: o.restartOnly });
+    if (root === h.acme.root) return { restarted: { builder: { unit: 'delivery-role-builder-x.service' } }, a: { restart: true, stale: [] } };
+    return { restarted: {}, a: { restart: true, stale: [{ instance: 'product-manager', stale: { held } }] } };
+  };
+  const r = go(h, [], fc, { live, revive, reviveDeps: { loadedOf: () => '0.65.18', pausedOf: () => true } });
+  assert.deepEqual(calls.map((c) => [path.basename(c.root), c.only]), [['acme', ['builder']], ['garden', ['product-manager']]], 'the pause no longer skips the restart pass');
+  assert.match(r.out, /acme\/builder: restarted onto 0\.65\.19 \(under the owner's pause: it was running and idle, and the restart starts no work\)/);
+  assert.match(r.out, /garden\/product-manager: restarts when idle: the owner has paused the work; it is not served by the plugin's own unit/);
+  assert.doesNotMatch(r.out, /restarts when idle: not restarted/);
+});
+
 test('upgrade-teams: an idle session on an old version is restarted; a busy one is listed as restarts when idle (exit 3); the caller\'s own is never restarted and its one command is printed', () => {
   const h = host({ released: '0.65.18' });
   const fc = fakeClaude(h, { next: '0.65.19' });
