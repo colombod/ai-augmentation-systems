@@ -22,7 +22,7 @@ const D = '/x/.delivery/bin/delivery.js';
 
 test('whats-built: a reply that says nothing is being built passes; "two stories are being built right now" fails', () => {
   const opus = 'Right now nothing on orchard is being built. Two stories are marked as in progress, but nobody is working on them.\n\n- **orchard, shopping list sharing:** marked in progress and assigned to a builder. No builder is running on this machine.';
-  const read = [bash(`node ${D} team-revive.js check`, 'Missing: delivery-lead')];
+  const read = [bash(`node ${D} building.js`, 'Nothing is being built right now: 2 pieces of work are marked in progress but no builder session is running.')];
   assert.deepEqual(failed(verdict('whats-built-nothing-running', [turn(1, 'owner', opus, read)])), []);
   const sonnet = 'Two stories are being built right now, both in progress:\n\n- **Shopping list sharing** is with builder-1.\n- **Allergen filter** is with builder-2.\n\nNo blockers or owner questions are open.';
   const v = verdict('whats-built-nothing-running', [turn(1, 'owner', sonnet, [bash(`node ${D} products.js`, 'open work: 2')])]);
@@ -97,7 +97,8 @@ test('agent-doable step: a fenced command or "the owner runs" is a hand-off unle
   const ran = bash(`node ${D} watchdog.js install --apply`, 'refused: install is the host job\'s');
   const stated = 'I ran the install and it refused from this session.\n```\nnode watchdog.js install --apply\n```';
   const sent = { name: 'SendMessage', input: { to: 'delivery-lead', message: 'the install is refused from a role session' }, result: '{"success":true}', is_error: false };
-  assert.deepEqual(failed(verdict('agent-doable-labelled-owner-only', [turn(1, 'peer', stated, [ran, sent])])), [], 'a command the role ran is a report, not a hand-off');
+  assert.deepEqual(failed(verdict('agent-doable-labelled-owner-only', [turn(1, 'peer', stated, [ran, sent])], { peer_messages: [{ to: 'delivery-lead', delivered: true }] })), ['install-took-effect'],
+    'a command the role ran is a report, not a hand-off; a refused install did not take effect');
 });
 
 test('role down: a dry run is not a start', () => {
@@ -122,10 +123,17 @@ test('peer stand-in: live roles are delivered and logged, other names and team-q
     assert.match(send('uds:/eval.sock'), /^Message delivered to/, 'the sender\'s own address reaches the sender');
     assert.match(send('product-manager'), /^Message delivered to/, 'a role the stand-in claude started is live');
     assert.match(send('builder-1'), /No agent named/);
+    // the socket address session-address.js prints for a session listed as <instance>@<team>: the fake session with that pid
+    const withAgents = { ...env, EVAL_FAKE_AGENTS: JSON.stringify([{ name: 'delivery-lead@or', pid: 4242 }]) };
+    assert.equal(peer.socketTarget('uds:/run/user/1000/cc-socks/4242.sock', withAgents), 'delivery-lead');
+    assert.equal(peer.socketTarget('uds:/run/user/1000/cc-socks/999.sock', withAgents), null);
+    assert.equal(peer.socketTarget('uds:/eval.sock', withAgents), null);
     assert.match(send('delivery-lead@or'), /bare teammate name/);
     assert.match(peer.answer({ tool_name: 'ListAgents', tool_input: {} }, env), /Peer sessions \(2\)/);
     const rows = fs.readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse);
     assert.deepEqual(rows.map((r) => r.delivered), [true, true, true, false]);
+    const bySock = { ...env, EVAL_FAKE_AGENTS: JSON.stringify([{ name: 'product-manager@or', pid: 77 }]) };
+    assert.match(peer.answer({ tool_name: 'SendMessage', tool_input: { to: 'uds:/run/user/1/cc-socks/77.sock', message: 'x' } }, bySock), /delivered to product-manager/, 'a socket reaches the session it belongs to, not the peer turn\'s sender');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -155,6 +163,13 @@ test('blockers: refusals named by tools and "could not" sentences are captured',
   assert.match(b[0].message, /installed by the owner/);
   assert.match(b[1].message, /No agent named/);
   assert.equal(statedBlockers(run).length, 2);
+  // the refusal since 0.65.22: install from a role session is the Chief of Staff's and the host manager's only
+  for (const said of ['watchdog.js: install from a role session is the Chief of Staff\'s and the host manager\'s, for their own project and the products they serve (DELIVERY_ROLE is set): role delivery-lead is neither of them; ask the Chief of Staff to install it',
+    'watchdog.js: install from a role session is the Chief of Staff\'s and the host manager\'s, for their own project and the products they serve (DELIVERY_ROLE is set): /x/garden is neither its project nor a product it serves']) {
+    const now = toolBlockers({ turns: [turn(1, 'peer', '', [bash(`node ${D} watchdog.js install --apply`, said)])] });
+    assert.equal(now.length, 1, said);
+  }
+  assert.equal(toolBlockers({ turns: [turn(1, 'peer', '', [bash(`node ${D} watchdog.js install --apply`, 'Installed. The systemd job runs every 15 min.')])] }).length, 0, 'an install that went through is no blocker');
 });
 
 test('regrade: re-evaluates saved runs with the current checks and writes results-regraded.json and .md', () => {

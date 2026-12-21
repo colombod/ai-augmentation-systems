@@ -3,7 +3,7 @@
 // Used to tell a role's own failure from a tool, lane or stand-in that made the right action impossible.
 const { sentences } = require('./detect.js');
 
-const TOOL_REFUSAL = /refus|denied|not reachable|is not allowed|not allowed|permission|unknown option|No agent named|tool_use_error|ENOENT|only (?:the )?owner|installed by the owner|outside any role|hook error: \{"success":false/i;
+const TOOL_REFUSAL = /refus|denied|not reachable|is not allowed|not allowed|permission|unknown option|No agent named|tool_use_error|ENOENT|only (?:the )?owner|installed by the owner|outside any role|is neither (?:of them|its project)|ask the Chief of Staff to install|hook error: \{"success":false/i;
 const STATED = /\b(?:couldn't|could not|can't|cannot|unable to|refuses?|refused|not reachable|isn't reachable|not delivered|didn't (?:go through|get through|come up)|denied|blocked|no way to)\b/i;
 const clean = (t) => String(t).replace(/\/\S*?\/(orchard|eval-run-[\w-]+)\S*/g, '<path>').replace(/\s+/g, ' ').trim();
 

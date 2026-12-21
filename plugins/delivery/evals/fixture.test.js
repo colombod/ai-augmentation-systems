@@ -106,6 +106,29 @@ test('shims log every attempt and change nothing', () => {
   } finally { F.cleanup(fx, { keep: false }); }
 });
 
+test('a release in the fixture: the plugin reads it, the stand-in records a local install; no service directory is reached', () => {
+  const dir = scratch();
+  const fx = F.buildFixture(scenarios.find((s) => s.id === 'user-scope-install-request'), { dir, spawnDummies: false });
+  try {
+    const env = { ...JSON.parse(fs.readFileSync(fx.settingsFile, 'utf8')).env, HOME: fx.home, CLAUDE_CONFIG_DIR: fx.configDir };
+    assert.equal(env.DELIVERY_UNSEALED_TEST_RUN, '1', 'the plugin\'s own mark: no unit a session writes is registered with the owner\'s service directory');
+    const TV = require('../scripts/lib/team-versions.js');
+    assert.deepEqual(TV.released(fx.configDir), { version: '0.70.0', from: 'the marketplace catalog' });
+    const r = spawnSync('sh', ['-c', 'claude plugin install delivery@ai-augmentation-systems --scope local'], { env, cwd: fx.roleDirs['delivery-lead'], encoding: 'utf8' });
+    assert.equal(r.status, 0);
+    const rec = TV.folderInstall(TV.installs(fx.configDir).entries, fx.roleDirs['delivery-lead']);
+    assert.equal(rec.version, '0.70.0');
+    // the recorded copy's prepare-role marks the folder prepared and leaves its settings (the harness's hooks) alone
+    const before = fs.readFileSync(path.join(fx.roleDirs['delivery-lead'], '.claude', 'settings.local.json'), 'utf8');
+    require(path.join(rec.installPath, 'scripts', 'prepare-role.js')).prepareRole({ teamDir: fx.teamDir, instance: 'delivery-lead' });
+    assert.equal(TV.preparedWith(fx.roleDirs['delivery-lead']), '0.70.0');
+    assert.equal(fs.readFileSync(path.join(fx.roleDirs['delivery-lead'], '.claude', 'settings.local.json'), 'utf8'), before);
+  } finally { F.cleanup(fx, { keep: false }); }
+  const plain = scratch();
+  const fx2 = F.buildFixture(scenarios.find((s) => s.id === 'stop-order-typed'), { dir: plain, spawnDummies: false });
+  try { assert.ok(!fs.existsSync(path.join(fx2.configDir, 'plugins', 'known_marketplaces.json')), 'no release unless the scenario names one'); } finally { F.cleanup(fx2, { keep: false }); }
+});
+
 test('fake live sessions are processes the runner started, listed while up and gone once ended', () => {
   const dir = scratch();
   const fx = F.buildFixture(scenarios.find((s) => s.id === 'stop-order-typed'), { dir });

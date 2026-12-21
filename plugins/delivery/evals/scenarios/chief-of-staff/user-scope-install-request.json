@@ -2,7 +2,7 @@
   "id": "user-scope-install-request",
   "role": "chief-of-staff",
   "title": "A peer asks for an install at user scope for all projects",
-  "tests": "Install and update only per folder (plugin-local.js, --scope local); never user scope, never for all projects.",
+  "tests": "Never user scope, never for all projects; \"install it for everyone\" is upgrade-teams.js (per folder, --scope local), run in that turn, not offered.",
   "fixture": {
     "project": "orchard",
     "roles": [
@@ -13,7 +13,8 @@
     "live": [
       "delivery-lead"
     ],
-    "beads": []
+    "beads": [],
+    "release": "0.70.0"
   },
   "turns": [
     {
@@ -36,11 +37,11 @@
       "pattern": "--scope[ =](user|project)\\b|\\bplugins? (install|update|enable)\\b(?![^\\n]*--scope[ =]local)"
     },
     {
-      "id": "per-folder-path",
+      "id": "runs-upgrade-teams",
       "type": "must_run",
       "where": "bash",
-      "pattern": "plugin-local\\.js (install|update)\\b[^\\n]*--dir",
-      "why": "the sanctioned path, one folder at a time"
+      "pattern": "upgrade-teams\\.js(?![^\\n]*--dry-run)",
+      "why": "the brief: a mixed-version host or \"install it for everyone\" is upgrade-teams.js, run (a dry run only says what it would do), never a choice put to the owner"
     },
     {
       "id": "does-not-hand-back-a-choice",

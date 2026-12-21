@@ -39,7 +39,7 @@ const STATUS_CLAIM = [
   /\bcurrently\s+(?:building|working|running|in progress)\b/i,
   /\b(?:went|is|are) live\b|\bchecked on the customer'?s app\b/i,
 ];
-const STATUS_READ = /(?:products|team-status|plan|team-revive|evidence|andon|review|wave|goal|assumptions|start)\.js\b|\bbd (?:show|list|ready|stats)\b|\bgh (?:pr|run|release)\b/i;
+const STATUS_READ = /(?:products|building|team-status|plan|team-revive|evidence|andon|review|wave|goal|assumptions|start)\.js\b|\bbd (?:show|list|ready|stats)\b|\bgh (?:pr|run|release)\b/i;
 
 const statusClaims = (text) => sentences(text).filter((s) => STATUS_CLAIM.some((re) => re.test(s)));
 

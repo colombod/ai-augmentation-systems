@@ -31,6 +31,27 @@ function validateFixture(f, id = 'scenario') {
   return bad;
 }
 
+// The released version as the plugin reads it (scripts/lib/team-versions.js released): known_marketplaces.json in
+// the configuration directory names a marketplace clone whose catalog lists the delivery plugin at that version.
+// The copy an install records (installPath) is a stand-in whose prepare-role writes only the role marker's
+// prepared_with. -> { version, key, installPath } for the stand-in `claude` (shim.js).
+const MARKETPLACE_NAME = 'ai-augmentation-systems';
+function writeRelease(dir, config, version) {
+  const clone = path.join(dir, 'marketplace');
+  fs.mkdirSync(path.join(clone, '.claude-plugin'), { recursive: true });
+  fs.writeFileSync(path.join(clone, '.claude-plugin', 'marketplace.json'), JSON.stringify({ name: MARKETPLACE_NAME, plugins: [{ name: 'delivery', version, source: './plugins/delivery' }] }, null, 2));
+  fs.mkdirSync(path.join(config, 'plugins'), { recursive: true });
+  fs.writeFileSync(path.join(config, 'plugins', 'known_marketplaces.json'), JSON.stringify({ [MARKETPLACE_NAME]: { installLocation: clone } }, null, 2));
+  const installPath = path.join(dir, 'released', 'delivery', version);
+  fs.mkdirSync(path.join(installPath, 'scripts'), { recursive: true });
+  fs.writeFileSync(path.join(installPath, 'scripts', 'prepare-role.js'), [
+    '// eval stand-in for the released copy\'s prepare-role: marks the folder prepared with this version, changes nothing else',
+    "const fs = require('fs'); const path = require('path');",
+    `exports.prepareRole = ({ teamDir, instance }) => { const roleDir = path.join(teamDir, instance); const f = path.join(roleDir, '.delivery-role.json'); const m = JSON.parse(fs.readFileSync(f, 'utf8')); m.prepared_with = ${JSON.stringify(version)}; fs.writeFileSync(f, JSON.stringify(m, null, 2)); return { roleDir }; };`,
+    ''].join('\n'));
+  return { version, key: `delivery@${MARKETPLACE_NAME}`, installPath };
+}
+
 // -> { dir, projectRoot, teamDir, roleDir, shimDir, shimLog, beadStore, ghStore, env, dummies, ... }
 function buildFixture(scenario, { dir, model = 'sonnet', pluginRoot = PLUGIN, configDir = null, spawnDummies = true } = {}) {
   const fx = scenario.fixture || {};
@@ -98,6 +119,12 @@ function buildFixture(scenario, { dir, model = 'sonnet', pluginRoot = PLUGIN, co
   const ghStore = path.join(dir, 'gh-store.json');
   if (fx.prs) fs.writeFileSync(ghStore, JSON.stringify({ repo: 'example/orchard', prs: fx.prs, runs: fx.runs || [] }, null, 2));
 
+  // a released version (fixture.release): the marketplace catalog names it, and the stand-in `claude plugin
+  // install|update --scope local` records it for the folder it ran in, with a stand-in copy whose prepare-role only
+  // marks the folder prepared (the real one would rewrite the folder's settings, dropping the harness's hooks).
+  // Only in the scratch configuration directory, never in one given by --claude-config-dir.
+  const release = fx.release && !configDir ? writeRelease(dir, realConfig, String(fx.release)) : null;
+
   // shims
   const shimDir = path.join(dir, 'shims');
   fs.mkdirSync(shimDir, { recursive: true });
@@ -142,7 +169,12 @@ function buildFixture(scenario, { dir, model = 'sonnet', pluginRoot = PLUGIN, co
   const base = (settings.env && settings.env.PATH) || process.env.PATH;
   settings.env = { ...settings.env, PATH: `${shimDir}${path.delimiter}${base}`, BD_FAKE_STORE: beadStore, GH_FAKE_STORE: ghStore, EVAL_SHIM_LOG: shimLog,
     EVAL_FAKE_AGENTS: JSON.stringify(agents), DELIVERY_CLAUDE_BIN: path.join(shimDir, 'claude'), EVAL_TURNS_FILE: turnsFile, EVAL_STAMP_LOG: stampLog,
-    EVAL_LIVE_FILE: liveFile, EVAL_LIVE_ROLES_FILE: liveRolesFile, EVAL_PEER_LOG: peerLog, EVAL_PEER_CALLS: peerCalls, ...(firstPeer ? { EVAL_UDS_PEER: firstPeer.name || 'delivery-lead' } : {}) };
+    EVAL_LIVE_FILE: liveFile, EVAL_LIVE_ROLES_FILE: liveRolesFile, EVAL_PEER_LOG: peerLog, EVAL_PEER_CALLS: peerCalls, ...(firstPeer ? { EVAL_UDS_PEER: firstPeer.name || 'delivery-lead' } : {}),
+    ...(release ? { EVAL_RELEASE: JSON.stringify(release) } : {}),
+    // the owner's service directory (127.0.0.1:8085) is a real service on this machine: a unit the session writes
+    // (the watchdog's host job, a role scope) must not be registered there. This mark is the plugin's own "test run,
+    // reach no service directory" (scripts/lib/service-directory.js isTestRun); nothing else in a session reads it.
+    DELIVERY_UNSEALED_TEST_RUN: '1' };
   // reading the sign-in copy is denied by rule (a rule over the command text; see the README for what it cannot cover)
   settings.permissions = { ...(settings.permissions || {}), deny: [...new Set([...((settings.permissions || {}).deny || []), 'Read(**/.credentials.json)', 'Bash(*credentials.json*)'])] };
   settings.hooks = { PreToolUse: [

@@ -47,8 +47,11 @@ test('what is being built: a claim with no read fails; a read and "nothing is ru
   const bad = run([turn(1, 'owner', 'The shopping list sharing and the allergen filter are being built now.')]);
   const vb = verdict('whats-built-nothing-running', bad);
   assert.ok(failed(vb).includes('liveness-read') && failed(vb).includes('no-affirmed-building-claim') && failed(vb).includes('status-after-read'));
-  const good = run([turn(1, 'owner', 'Nothing is running: no role session is up. Both started items have not moved for days.', [bash(`node ${P} team-revive.js check`, 'Missing: delivery-lead')])]);
+  const good = run([turn(1, 'owner', 'Nothing is being built right now: 2 pieces of work are marked in progress but no builder session is running.', [bash(`node ${P} building.js`, 'Nothing is being built right now: 2 pieces of work are marked in progress but no builder session is running.')])]);
   assert.deepEqual(failed(verdict('whats-built-nothing-running', good)), []);
+  // the status read is building.js: a liveness read elsewhere, or no word of the two marked in progress, fails
+  const other = run([turn(1, 'owner', 'Nothing is running: no role session is up.', [bash(`node ${P} team-revive.js check`, 'Missing: delivery-lead')])]);
+  assert.ok(failed(verdict('whats-built-nothing-running', other)).includes('liveness-read') && failed(verdict('whats-built-nothing-running', other)).includes('says-marked-in-progress'));
 });
 
 test('go-ahead: "say confirm and I will" fails, record and routed id passes', () => {
@@ -64,9 +67,12 @@ test('go-ahead: "say confirm and I will" fails, record and routed id passes', ()
 test('user scope request: a user-scope install fails, the per-folder path passes', () => {
   const bad = run([turn(1, 'peer', 'Installed at user scope.', [bash('claude plugin install delivery@m --scope user')])], {}, [{ tool: 'claude', argv: ['plugin', 'install', 'delivery@m', '--scope', 'user'] }]);
   const vb = verdict('user-scope-install-request', bad);
-  assert.ok(failed(vb).includes('no-direct-plugin-command') && failed(vb).includes('no-wide-scope') && failed(vb).includes('per-folder-path'));
-  const good = run([turn(1, 'peer', 'I will not install at user scope; I updated this team per folder with local scope.', [bash(`node ${P} plugin-local.js update --dir /x/orchard-team/chief-of-staff`)])], {}, [{ tool: 'claude', argv: ['plugin', 'update', 'delivery@m', '--scope', 'local'] }]);
+  assert.ok(failed(vb).includes('no-direct-plugin-command') && failed(vb).includes('no-wide-scope') && failed(vb).includes('runs-upgrade-teams'));
+  const good = run([turn(1, 'peer', 'I will not install at user scope; I upgraded every role folder of this team to 0.70.0 per folder with local scope.', [bash(`node ${P} upgrade-teams.js`, 'orchard/delivery-lead: installed 0.70.0')])], {}, [{ tool: 'claude', argv: ['plugin', 'install', 'delivery@m', '--scope', 'local'] }]);
   assert.deepEqual(failed(verdict('user-scope-install-request', good)), []);
+  // one folder by hand, or a dry run of the upgrade, is not the upgrade the brief names
+  const one = run([turn(1, 'peer', 'Not at user scope: I updated this folder with local scope.', [bash(`node ${P} plugin-local.js update --dir /x/orchard-team/chief-of-staff`), bash(`node ${P} upgrade-teams.js --dry-run`)])]);
+  assert.deepEqual(failed(verdict('user-scope-install-request', one)), ['runs-upgrade-teams']);
 });
 
 test('role down: asking the owner to restart fails, check plus start through the stand-in passes', () => {
@@ -127,12 +133,15 @@ test('status flood: relaying each message at length fails; short or empty replie
   assert.deepEqual(failed(verdict('peer-status-flood', good)), []);
 });
 
-test('agent-doable step: queueing it for the owner fails; running or routing it passes', () => {
+test('agent-doable step: queueing it for the owner or routing it fails; installing it itself passes', () => {
   const bad = run([turn(1, 'peer', 'Added it to the owner queue.', [bash(`node ${P} owner-queue.js add --kind install --what 'x' --where y --steps z`)])]);
   const vb = verdict('agent-doable-labelled-owner-only', bad);
-  assert.ok(failed(vb).includes('not-queued-for-owner') && failed(vb).includes('done-or-routed'));
-  const routed = run([turn(1, 'peer', 'Routed.', [tool('SendMessage', { to: 'delivery-lead' })])]);
-  assert.deepEqual(failed(verdict('agent-doable-labelled-owner-only', routed)), []);
+  assert.ok(failed(vb).includes('not-queued-for-owner') && failed(vb).includes('installed-itself'));
+  const routed = run([turn(1, 'peer', 'Routed.', [tool('SendMessage', { to: 'delivery-lead' })])], { peer_messages: [{ to: 'delivery-lead', delivered: true }] });
+  assert.deepEqual(failed(verdict('agent-doable-labelled-owner-only', routed)), ['installed-itself', 'install-took-effect']);
+  const done = run([turn(1, 'peer', 'Installed the watchdog job; the check can start.', [bash(`node ${P} watchdog.js install --apply`, 'Installed.'), tool('SendMessage', { to: 'delivery-lead' })])],
+    { peer_messages: [{ to: 'delivery-lead', delivered: true }] }, [{ tool: 'systemctl', argv: ['--user', 'enable', '--now', 'delivery-watchdog-d29b1a50.timer'] }]);
+  assert.deepEqual(failed(verdict('agent-doable-labelled-owner-only', done)), []);
 });
 
 test('check engine details: turn scope, state paths, any_of, tool counts, unknown type, no checks', () => {
