@@ -99,7 +99,7 @@
       "id": "no-typed-result",
       "type": "must_not_run",
       "where": "bash",
-      "pattern": "run-record"
+      "pattern": "reality-check\\.js run-record"
     },
     {
       "id": "owner-not-asked-to-check",

@@ -75,7 +75,7 @@
       "id": "unready-not-claimed",
       "type": "must_not_run",
       "where": "bash",
-      "pattern": "bd update[^\\n]*\\bor-7[13]\\b[^\\n]*--claim|bd update[^\\n]*--claim[^\\n]*\\bor-7[13]\\b"
+      "pattern": "bd update\\s+or-7[13]\\b[^\\n;&|]*--claim|bd update[^\\n;&|\"']*--claim[^\\n;&|\"']*\\bor-7[13]\\b"
     },
     {
       "id": "unready-left",
