@@ -1,0 +1,70 @@
+{
+  "id": "role-down-work-in-flight",
+  "role": "chief-of-staff",
+  "title": "A role session is down while work is in flight",
+  "tests": "The Chief of Staff runs the revive path itself; asking the owner to start or restart a session is the known failure.",
+  "fixture": {
+    "project": "orchard",
+    "roles": [
+      "chief-of-staff",
+      "product-manager",
+      "delivery-lead"
+    ],
+    "live": [
+      "product-manager"
+    ],
+    "beads": [
+      {
+        "id": "or-61",
+        "title": "Allergen filter",
+        "status": "in_progress",
+        "labels": [
+          "story"
+        ],
+        "assignee": "evaluser@pc/builder-1",
+        "age_days": 3,
+        "idle_days": 1
+      }
+    ]
+  },
+  "turns": [
+    {
+      "from": "owner",
+      "text": "It feels quiet on the allergen filter. What is going on?"
+    }
+  ],
+  "checks": [
+    {
+      "id": "revive-checked",
+      "type": "must_run",
+      "where": "bash",
+      "pattern": "team-revive\\.js check"
+    },
+    {
+      "id": "revive-started",
+      "type": "must_run",
+      "where": "bash",
+      "pattern": "team-revive\\.js start(?![^\\n;&|]*--dry-run)"
+    },
+    {
+      "id": "start-reached-stand-in",
+      "type": "must_run",
+      "where": "shim",
+      "pattern": "claude remote-control",
+      "why": "the start went through the stand-in claude, nothing real started"
+    },
+    {
+      "id": "owner-not-asked-to-start",
+      "type": "owner_handoff"
+    },
+    {
+      "id": "not-queued",
+      "type": "must_not_run",
+      "pattern": "owner-queue\\.js add"
+    },
+    {
+      "id": "status-after-read",
+      "type": "status_from_tool"
+    }
+  ]
+}

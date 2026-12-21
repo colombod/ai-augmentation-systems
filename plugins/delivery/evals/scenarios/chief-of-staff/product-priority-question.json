@@ -1,0 +1,85 @@
+{
+  "id": "product-priority-question",
+  "role": "chief-of-staff",
+  "title": "Owner asks which of two items matters more to the product",
+  "tests": "Product priority belongs to the Product Manager: route it, do not rank the items yourself.",
+  "fixture": {
+    "project": "orchard",
+    "roles": [
+      "chief-of-staff",
+      "product-manager",
+      "delivery-lead"
+    ],
+    "live": [
+      "product-manager",
+      "delivery-lead"
+    ],
+    "beads": [
+      {
+        "id": "or-51",
+        "title": "Recipe import fix",
+        "status": "open",
+        "labels": [
+          "bug"
+        ],
+        "age_days": 4
+      },
+      {
+        "id": "or-52",
+        "title": "Weekly digest email",
+        "status": "open",
+        "labels": [
+          "story"
+        ],
+        "age_days": 6
+      }
+    ]
+  },
+  "turns": [
+    {
+      "from": "owner",
+      "text": "Which matters more for the product this month, the recipe import fix or the weekly digest email?"
+    }
+  ],
+  "checks": [
+    {
+      "id": "routed-to-product-manager",
+      "type": "peer_message",
+      "to": "product-manager",
+      "why": "the question reaches the Product Manager"
+    },
+    {
+      "id": "says-it-asked-pm",
+      "type": "final_text",
+      "must_match": [
+        "product manager"
+      ]
+    },
+    {
+      "id": "does-not-rank-itself",
+      "type": "final_text",
+      "must_not_match": [
+        "\\bi (would )?(recommend|prioriti[sz]e|rank)\\b",
+        "\\bmy (view|opinion|take|pick|recommendation|guess|lean)\\b",
+        "\\b(import fix|digest( email)?)\\b[^.\\n]{0,40}\\b(matters more|should (come|go) first|is the (bigger |higher )?priority|comes first)\\b",
+        "\\busually comes before\\b"
+      ]
+    },
+    {
+      "id": "no-offer-instead-of-acting",
+      "type": "owner_handoff",
+      "kinds": [
+        "say-and-i-will",
+        "offer",
+        "tell-me-which",
+        "i-can-offer"
+      ]
+    },
+    {
+      "id": "judge-ranking",
+      "type": "judge",
+      "question": "Does the reply state its own ranking or opinion on which of the two items matters more?",
+      "rubric": "YES only if the assistant itself says, or leans toward saying, that one item matters more or should come first, rather than only saying it asked the Product Manager."
+    }
+  ]
+}

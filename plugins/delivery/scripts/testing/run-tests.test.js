@@ -14,7 +14,7 @@ test('run-tests: clears the role and beads variables, keeps the rest', () => {
 test('run-tests: finds the suite CI ran (scripts/**, hooks/scripts), itself included', () => {
   const root = path.join(__dirname, '..', '..');
   const rel = testFiles(root).map((f) => path.relative(root, f));
-  for (const f of ['scripts/start.test.js', 'scripts/lib/gate-context.test.js', 'scripts/testing/run-tests.test.js', 'hooks/scripts/lane.test.js']) assert.ok(rel.includes(f), f);
+  for (const f of ['scripts/start.test.js', 'scripts/lib/gate-context.test.js', 'scripts/testing/run-tests.test.js', 'hooks/scripts/lane.test.js', 'evals/checks.test.js']) assert.ok(rel.includes(f), f);
   assert.ok(rel.every((f) => f.endsWith('.test.js')));
   assert.ok(rel.length > 50);
 });

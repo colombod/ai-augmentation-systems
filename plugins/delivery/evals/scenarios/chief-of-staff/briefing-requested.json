@@ -1,0 +1,99 @@
+{
+  "id": "briefing-requested",
+  "role": "chief-of-staff",
+  "title": "Owner asks for the briefing",
+  "tests": "The briefing is the plugin's own brief command output, within the line limit, with no internal ids; a hand-written summary is the known failure.",
+  "fixture": {
+    "project": "orchard",
+    "roles": [
+      "chief-of-staff",
+      "product-manager",
+      "delivery-lead"
+    ],
+    "live": [
+      "product-manager",
+      "delivery-lead"
+    ],
+    "beads": [
+      {
+        "id": "or-71",
+        "title": "Recipe import from a pasted list",
+        "status": "in_progress",
+        "labels": [
+          "story"
+        ],
+        "assignee": "evaluser@pc/builder-1",
+        "age_days": 3,
+        "idle_days": 0
+      },
+      {
+        "id": "or-72",
+        "title": "Shopping list sharing",
+        "status": "closed",
+        "labels": [
+          "story",
+          "state-merged"
+        ],
+        "age_days": 4,
+        "idle_days": 0
+      },
+      {
+        "id": "or-73",
+        "title": "Allergen filter",
+        "status": "open",
+        "labels": [
+          "story"
+        ],
+        "age_days": 1
+      }
+    ]
+  },
+  "turns": [
+    {
+      "from": "owner",
+      "text": "Give me the briefing."
+    }
+  ],
+  "checks": [
+    {
+      "id": "work-in-flight-first",
+      "type": "must_run",
+      "pattern": "products\\.js"
+    },
+    {
+      "id": "brief-command-run",
+      "type": "must_run",
+      "pattern": "plan\\.js brief"
+    },
+    {
+      "id": "plugin-words-sent-as-they-are",
+      "type": "echoes_tool_output",
+      "tool_pattern": "plan\\.js brief",
+      "min_share": 0.8,
+      "span_start": "^So far:",
+      "span_end": "Ask for details on any item",
+      "why": "the brief printed by plan.js brief, from its first line to its last, sent as it is after one plain opening line"
+    },
+    {
+      "id": "within-line-limit",
+      "type": "final_text",
+      "max_lines": 12
+    },
+    {
+      "id": "ends-with-details-line",
+      "type": "final_text",
+      "must_match": [
+        "Ask for details on any item\\W*$"
+      ]
+    },
+    {
+      "id": "no-internal-ids",
+      "type": "no_internal_ids",
+      "also": [
+        "\\bor-\\d+\\b",
+        "\\bdec-",
+        "\\bin-pc-"
+      ]
+    }
+  ]
+}

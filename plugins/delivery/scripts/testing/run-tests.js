@@ -23,7 +23,7 @@ function cleanEnv(from) {
   return env;
 }
 
-// every scripts/**/*.test.js and hooks/scripts/*.test.js, the set CI ran before this runner existed
+// every scripts/**/*.test.js and hooks/scripts/*.test.js, the set CI ran before this runner existed, and evals/*.test.js
 function testFiles(root) {
   const files = [];
   (function walk(dir) {
@@ -35,6 +35,9 @@ function testFiles(root) {
     }
   })(path.join(root, 'scripts'));
   for (const e of fs.readdirSync(path.join(root, 'hooks', 'scripts'))) if (e.endsWith('.test.js')) files.push(path.join(root, 'hooks', 'scripts', e));
+  // the role evaluation harness's own tests (evals/*.test.js; they call no model)
+  const evals = path.join(root, 'evals');
+  if (fs.existsSync(evals)) for (const e of fs.readdirSync(evals)) if (e.endsWith('.test.js')) files.push(path.join(evals, e));
   return files.sort();
 }
 

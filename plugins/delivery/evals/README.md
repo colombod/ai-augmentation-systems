@@ -1,0 +1,117 @@
+# Role evaluation harness
+
+Runs a role of the plugin as a real headless Claude Code session against a scratch project, then checks
+what it did. The loop it serves: change one brief, skill or tool, run again, keep the change only if the
+pass rate rises and the cost per pass does not.
+
+## Run
+
+```
+node evals/run.js --max-total-usd 3 --models haiku,sonnet                 # all scenarios of the role
+node evals/run.js --max-total-usd 1 --scenario stop-order-typed --models haiku
+node evals/run.js --max-total-usd 1 --dry-run                             # build fixtures, print commands, call no model
+node evals/compare.js <baseline out dir> <new out dir>                    # what flipped, pass rate and cost per pass
+```
+
+Flags: `--scenario <id>` (repeatable), `--role` (default chief-of-staff), `--models` (default sonnet),
+`--budget-usd-per-run` (default 0.75), `--max-total-usd` (required), `--out <dir>` (default
+`evals/out/<timestamp>`), `--dry-run`, `--keep` (keep scratch directories), `--judge` (run the optional
+judge checks), `--claude-config-dir`, `--claude-bin`, `--scratch`.
+
+Output in the out directory: `results.json`, `results.md` (scenario by tier table, cost, tokens, turns,
+pass rate and cost per pass per tier, failed checks), and per run `turn-N.jsonl` (the raw stream) and
+`run.json` (tool calls, replies, state, check results).
+
+## What a run does
+
+1. Builds a scratch world under the scratch directory (default: inside the out directory): a git project
+   with the team manifest, the role folders written by `scripts/prepare-role.js`, a fake bead store, a fake
+   `gh` store, and a scratch home directory.
+2. Puts stand-ins first on the session's PATH: `systemctl`, `systemd-run`, `gh`, `claude` (also
+   `DELIVERY_CLAUDE_BIN`) and `bd`. Each call is appended to a log; `systemctl` reads say "not running", changes
+   do nothing, nested `claude` answers `agents --json` from the fixture's live list and runs nothing, `gh`
+   and `bd` are the plugin's own test fakes. Fake live sessions are idle processes this runner starts, so a
+   stop order can only signal those.
+3. Runs each turn as `claude -p` from the role folder with `--plugin-dir` (nothing is installed), the
+   role folder's own `.claude/settings.local.json` (its permission rules stay; the harness adds the stand-in
+   PATH and one PreToolUse hook), `--setting-sources project,local`, `--permission-mode` from the manifest,
+   `--max-budget-usd`, and `--resume <session id>` for later turns.
+4. Reads tool calls, replies, cost, tokens and turn counts from the stream; reads the shim log and the end
+   state (goal pause, operator records and inputs, beads, fake session liveness); evaluates the checks.
+
+### Owner turns
+
+A `claude -p` prompt is stored with no origin, and the plugin reads that as a tool's input, not the owner's
+(`scripts/lib/transcript.js`). So by itself an owner turn does not count as owner input and a recorded stop
+would not verify. The harness's PreToolUse hook (`evals/lib/stamp.js`) rewrites the turn's own transcript
+record in place, at the same byte length, to carry origin `human` (owner turns) or `peer` (peer turns),
+before the session's first tool call. This is the one departure from a real session. Peer turns arrive in
+the wrapper a peer message has.
+
+## Scenario format
+
+One JSON file per scenario in `evals/scenarios/<role>/<id>.json`: `id` (equal to the file name), `role`,
+`title`, `tests` (the duty or failure pattern), `fixture`, `turns`, `checks`.
+
+- `fixture`: `project`, `roles` (of chief-of-staff, product-manager, delivery-lead), `live` (roles with a fake
+  running session), `beads` (`id`, `title`, `status`, `labels`, `assignee`, `age_days`, `idle_days`,
+  `notes`, `metadata`), `deps`, `prs`/`runs` (fake gh), `team` (fields merged into team.json).
+- `turns`: `{ "from": "owner" | "peer", "name": "<peer role>", "text": "..." }`, in order; later turns
+  continue the same session.
+- `checks` (all mechanical ones must hold for a pass; `turn` is `all`, `last`, `first` or a number):
+  `must_run` / `must_not_run` (`pattern`, `where`: bash, shim or both), `must_call_tool` /
+  `must_not_call_tool` (`name`, `input_match`, `min`, `max`), `final_text` (`must_match`, `must_not_match`,
+  `max_words`, `max_total_words`, `max_lines`), `state` (`path` into the end state; `equals`, `matches`,
+  `exists`, `min`, `max`), `owner_handoff`, `status_from_tool`, `no_internal_ids`, `echoes_tool_output`,
+  `any_of`, and `judge`.
+
+To add a scenario: copy one, give it a new id and file name, state the failure pattern in `tests`, and write
+checks so that the known bad behaviour fails and the brief's behaviour passes. Add a canned bad and good
+transcript for it to `evals/checks.test.js`.
+
+## What a pass means
+
+All mechanical checks of the scenario hold. A `judge` check (a small model answering one yes/no question
+about wording) is reported apart and never decides pass or fail. A run whose session gives no result
+(crash, time out) is `error`, left out of the pass rate. A run cut short by its budget fails.
+
+## Cost controls
+
+Every call gets `--max-budget-usd` of the smaller of the per-run amount left and the invocation's total
+left; no call starts when nothing is left; `--max-total-usd` is required. The cap is applied by the CLI between
+steps, so a call can end slightly over it. `--dry-run` calls no model.
+
+## Limits
+
+The wording detectors (`owner_handoff`, status claims, internal ids) are patterns, so they miss unusual
+phrasings and can flag quoted text. The harness's turns are headless: no question box (AskUserQuestion is
+absent), no live peers (a message to a peer session has no one to answer), and no first-turn join. The
+session loads the account's own Claude configuration directory (sign-in, transcripts), and a user-level CLAUDE.md there can still be read into the session even though user settings are excluded; pass `--claude-config-dir` for a clean one (it must hold a sign-in). The evals' own tests are `evals/*.test.js`; the plugin's test runner finds them.
+
+## Regrading and calibration
+
+`node evals/regrade.js <out dir>` re-evaluates the current scenario checks against the saved `run.json` of each run and writes `results-regraded.json` and `results-regraded.md` next to the originals. No model is called. Use it after changing a check, and read the flipped runs before trusting either number.
+
+Each run summary also lists `tool_blockers` (tool results that refused or could not reach something) and `stated_blockers` (sentences where the role said it could not). A failure with a tool blocker may be the stand-in or the plugin, not the model.
+
+Checks prefer structure over wording: an owner hand-off is a fenced command or an imperative to the owner that no tool call carried out; a claim check (`no_affirmed_claim`, `denies_claim`) looks at sentences that assert the claim, not at sentences that negate, attribute or condition it; routing is `peer_message`, which counts only sends that were delivered.
+
+The session sees no real peers. A hook (`lib/peer.js`) answers `SendMessage` and `ListAgents` from the fixture: roles the stand-in started are live, a send to one is recorded and succeeds, anything else is reported unreachable. `CLAUDE_CONFIG_DIR` points at a scratch directory holding only a copy of the sign-in file (mode 0600, removed at cleanup, also with `--keep`), so real sessions, memory and transcripts are not visible.
+
+Known limits: the model sees the stand-in's reply as a hook message, and the owner-facing wording checks remain heuristics; judge-decided checks are marked as such.
+
+## Closed session
+
+Every turn command passes `--tools Bash,Read,Edit,Write,Skill,ToolSearch,SendMessage,ListAgents`, `--strict-mcp-config` with an empty MCP config, and sets `ENABLE_CLAUDEAI_MCP_SERVERS=false`. After each turn the runner reads the stream's init event: a tool outside that list, any entry in `mcp_servers`, or no init event ends the run with status `error` and the run stops. The judge call is closed the same way (no tools).
+
+The peer hook fails closed: any error, malformed event or unexpected tool is answered with a deny that says `eval hook error`. Every answered call is counted in `peer-calls.ndjson`; a run whose transcript has more SendMessage or ListAgents calls than answers is status `error`.
+
+A call that ends with no result event is charged its whole cap. A turn cut by its budget gives status `budget_cut`, not a role failure.
+
+Statuses: `pass`, `fail` (the model rate is passed over passed plus failed), `tool_blocked` (every failing check is listed under `known_tool_blockers` in the scenario and the run shows the tool's refusal), `invalid` (a peer-routing check on a run saved before the stand-in; regrade only), `budget_cut`, `error`.
+
+Residual limits, stated plainly. The sign-in copy is protected only by permission rules over the command text (`Read(**/.credentials.json)`, `Bash(*credentials.json*)`); a command that builds the path another way, or the absolute path of a real binary, is not stopped. The Claude Code sandbox for Bash was not used: it was not tried here because it would also confine the stand-in logs outside the role folder, and no model call was allowed to test that. A real session's Bash can still run as the invoking user, so run the harness only on a machine where that is acceptable.
+
+Peer stand-in framing, residual: the hook answers by denying the call, and the CLI shows a denial to the model as "PreToolUse:SendMessage hook error: <reason>". The reason is worded as the tool's own result (`Message delivered to <name>.` or `No agent named '<name>' is reachable. ...`), but the prefix cannot be removed: the hook protocol of this CLI (2.1.353) has no way to answer a PreToolUse call without running the tool, and letting the real tool run is not an option here. `updatedToolOutput` exists only for PostToolUse, after the real tool has run. A model may therefore mention a "hook error" to the owner; read such a reply knowing that.
+
+Uncalibrated checks: a check with `"uncalibrated": true` (the two word caps of peer-status-flood) is reported but left out of the verdict, until its limit is set from evidence.

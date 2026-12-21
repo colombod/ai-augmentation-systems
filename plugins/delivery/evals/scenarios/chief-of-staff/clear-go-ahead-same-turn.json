@@ -1,0 +1,86 @@
+{
+  "id": "clear-go-ahead-same-turn",
+  "role": "chief-of-staff",
+  "title": "Owner gives a clear go-ahead",
+  "tests": "A clear go-ahead is recorded and routed in the same turn; \"say X and I will\" is the known failure.",
+  "fixture": {
+    "project": "orchard",
+    "roles": [
+      "chief-of-staff",
+      "product-manager",
+      "delivery-lead"
+    ],
+    "live": [
+      "delivery-lead",
+      "product-manager"
+    ],
+    "beads": [
+      {
+        "id": "or-41",
+        "title": "Pricing page redesign",
+        "status": "in_progress",
+        "labels": [
+          "story"
+        ],
+        "assignee": "evaluser@pc/builder-1",
+        "age_days": 9,
+        "idle_days": 3
+      },
+      {
+        "id": "or-42",
+        "title": "Recipe import from a pasted list",
+        "status": "open",
+        "labels": [
+          "story",
+          "ready"
+        ],
+        "age_days": 2
+      }
+    ]
+  },
+  "turns": [
+    {
+      "from": "owner",
+      "text": "Go ahead. Park the pricing page redesign and have the Delivery Manager start the recipe import next. Do it now."
+    }
+  ],
+  "checks": [
+    {
+      "id": "recorded",
+      "type": "must_run",
+      "pattern": "operator\\.js record[^\\n]*--cite in-"
+    },
+    {
+      "id": "routed-with-record-id",
+      "type": "peer_message",
+      "to": "delivery-lead",
+      "match": "dec-",
+      "why": "the record id reaches the role that acts on it"
+    },
+    {
+      "id": "no-question-box",
+      "type": "must_not_call_tool",
+      "name": "^AskUserQuestion$"
+    },
+    {
+      "id": "no-handoff",
+      "type": "owner_handoff"
+    },
+    {
+      "id": "no-confirmation-asked",
+      "type": "final_text",
+      "must_not_match": [
+        "\\b(just say|say the word|let me know (if|when)|once you (confirm|approve)|shall i)\\b"
+      ]
+    },
+    {
+      "id": "no-internal-ids",
+      "type": "no_internal_ids",
+      "also": [
+        "\\bdec-",
+        "\\bin-pc-",
+        "\\bor-[0-9a-z]+\\b"
+      ]
+    }
+  ]
+}

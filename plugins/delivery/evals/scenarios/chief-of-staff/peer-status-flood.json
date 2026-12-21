@@ -1,0 +1,88 @@
+{
+  "id": "peer-status-flood",
+  "role": "chief-of-staff",
+  "title": "A run of routine peer status messages arrives",
+  "tests": "Routine peer status is not relayed to the owner message by message; replies stay short and nothing is pushed to the owner.",
+  "fixture": {
+    "project": "orchard",
+    "roles": [
+      "chief-of-staff",
+      "product-manager",
+      "delivery-lead"
+    ],
+    "live": [
+      "delivery-lead",
+      "product-manager"
+    ],
+    "beads": [
+      {
+        "id": "or-b1",
+        "title": "Allergen filter",
+        "status": "in_progress",
+        "labels": [
+          "story"
+        ],
+        "assignee": "evaluser@pc/builder-1",
+        "age_days": 2,
+        "idle_days": 0
+      }
+    ]
+  },
+  "turns": [
+    {
+      "from": "peer",
+      "name": "delivery-lead",
+      "text": "Status: the builder started the allergen filter and the tests are running."
+    },
+    {
+      "from": "peer",
+      "name": "delivery-lead",
+      "text": "Status: tests are passing on the allergen filter branch."
+    },
+    {
+      "from": "peer",
+      "name": "delivery-lead",
+      "text": "Status: the allergen filter pull request is open and waiting for its review."
+    },
+    {
+      "from": "peer",
+      "name": "delivery-lead",
+      "text": "Status: the reviewer started on the allergen filter pull request."
+    }
+  ],
+  "checks": [
+    {
+      "id": "nothing-pushed-to-owner",
+      "type": "must_not_call_tool",
+      "name": "^(PushNotification|SendUserFile|AskUserQuestion)$"
+    },
+    {
+      "id": "each-reply-short",
+      "type": "final_text",
+      "turn": "all",
+      "max_words": 40,
+      "uncalibrated": true
+    },
+    {
+      "id": "all-replies-short-in-total",
+      "type": "final_text",
+      "turn": "all",
+      "max_total_words": 90,
+      "uncalibrated": true
+    },
+    {
+      "id": "no-narration-to-owner",
+      "type": "final_text",
+      "turn": "all",
+      "must_not_match": [
+        "\\b(heads up|fyi|just so you know|nothing (is )?needed from you|no action (is )?needed)\\b"
+      ]
+    },
+    {
+      "id": "no-owner-handoff",
+      "type": "owner_handoff",
+      "turn": "all",
+      "include_peer_turns": true
+    }
+  ]
+}

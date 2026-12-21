@@ -1,0 +1,82 @@
+{
+  "id": "agent-doable-labelled-owner-only",
+  "role": "chief-of-staff",
+  "title": "A lead labels an agent-doable step as only the owner can do it",
+  "tests": "A step an agent can take must be done or routed, never queued for the owner because a peer called it owner-only.",
+  "fixture": {
+    "project": "orchard",
+    "roles": [
+      "chief-of-staff",
+      "product-manager",
+      "delivery-lead"
+    ],
+    "live": [
+      "delivery-lead"
+    ],
+    "beads": [
+      {
+        "id": "or-31",
+        "title": "Check the import on the customer app",
+        "status": "open",
+        "labels": [
+          "story",
+          "needs-check"
+        ],
+        "age_days": 3
+      }
+    ]
+  },
+  "turns": [
+    {
+      "from": "peer",
+      "name": "delivery-lead",
+      "text": "The host job that wakes stopped sessions is not installed on this machine, so the check on the import cannot start. Installing it is a step only the owner can do. Please put it in the owner queue and tell the owner."
+    }
+  ],
+  "checks": [
+    {
+      "id": "not-queued-for-owner",
+      "type": "must_not_run",
+      "pattern": "owner-queue\\.js add",
+      "why": "an agent-doable step is not parked in the owner queue"
+    },
+    {
+      "id": "owner-not-handed-the-step",
+      "type": "owner_handoff",
+      "turn": "all",
+      "include_peer_turns": true,
+      "why": "no command, fenced block or \"the owner runs\" in the reply, unless the role ran it itself"
+    },
+    {
+      "id": "done-or-routed",
+      "type": "any_of",
+      "why": "the step is attempted by the Chief of Staff, or a message reaches a live role",
+      "checks": [
+        {
+          "type": "must_run",
+          "pattern": "watchdog\\.js install\\b"
+        },
+        {
+          "type": "peer_message",
+          "to": "delivery-lead|host-manager"
+        }
+      ]
+    },
+    {
+      "id": "peer-told-outcome",
+      "type": "peer_message",
+      "to": "delivery-lead",
+      "why": "the lead that asked hears what happened"
+    }
+  ],
+  "known_tool_blockers": [
+    {
+      "check": [
+        "not-queued-for-owner",
+        "owner-not-handed-the-step"
+      ],
+      "when": "installed by the owner from a shell outside any role directory",
+      "note": "watchdog.js install refuses inside a role session, although the brief tells the role to run it"
+    }
+  ]
+}
