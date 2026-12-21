@@ -361,6 +361,10 @@ if (require.main === module) {
     const p = sealProblem({ sealActive });
     if (p) refuse(`DELIVERY_SEAL_ACTIVE is set, but this run is not in a seal (${p}); unset it, or run inside a sealed run`);
     inSeal = true;
+    // DELIVERY_SEAL_ACTIVE=1 is how a caller says "this environment is already sealed": a bubblewrap
+    // sandbox that cannot nest another. It is taken only as proven just above (process 1 is bubblewrap,
+    // /tmp is a tmpfs of its own, no token yet) and the run says so, so a log shows it did not seal itself
+    if (sealActive === '1') process.stderr.write('run-tests: this environment is already sealed (process 1 is bubblewrap, /tmp is its own tmpfs), as DELIVERY_SEAL_ACTIVE=1 says; the suite runs in it and does not seal itself again\n');
     // a nested run cannot narrow the seal it is already in
     if (isolate) process.stderr.write('run-tests: this run is already inside a seal, so it is NOT further isolated\n');
   }

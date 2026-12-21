@@ -28,7 +28,28 @@ function reapOnExit() {
   process.once('exit', () => { for (const d of made) { try { require('fs').rmSync(d, { recursive: true, force: true }); } catch (err) { /* gone already */ } } });
 }
 
-function clearRoleEnv(env = process.env) {
+// True when this process runs inside a bubblewrap seal made around it (pid 1 is bubblewrap, /tmp a tmpfs of
+// its own, the network private), proven by run-tests.js's own check, and then carries the seal the way the
+// runner hands it to a suite: a token in /tmp, named in DELIVERY_SEAL_ACTIVE. A token already there (an
+// earlier test file's) is taken as it is, once it matches. False on a host, where nothing is claimed.
+function adoptOuterSeal(env) {
+  const fs = require('fs');
+  const path = require('path');
+  const R = require('./run-tests.js');
+  const file = path.join('/tmp', R.SEAL_FILE);
+  let token = null;
+  try { token = fs.readFileSync(file, 'utf8').trim(); } catch (err) { token = null; }
+  if (R.sealProblem({ sealActive: token || '1' })) return false;
+  if (!token) {
+    token = require('crypto').randomBytes(16).toString('hex');
+    try { fs.writeFileSync(file, token, { flag: 'wx' }); } catch (err) { return false; }
+  }
+  env.DELIVERY_SEAL_ACTIVE = token;
+  if (!env.DELIVERY_TMP_REGISTRY) env.DELIVERY_TMP_REGISTRY = path.join('/tmp', '.delivery-tmp-registry');
+  return true;
+}
+
+function clearRoleEnv(env = process.env, { outerSeal = env === process.env ? adoptOuterSeal : () => true } = {}) {
   const keep = new Set(Object.keys(cleanEnv(env)));
   for (const k of Object.keys(env)) if (!keep.has(k) && !SEAL_VARS.includes(k)) delete env[k];
   // No test reaches the host's own systemd user manager (hjx.1.6.10.1.2): a wake or a start would put
@@ -38,6 +59,14 @@ function clearRoleEnv(env = process.env) {
   delete env.XDG_RUNTIME_DIR;
   // nor reads the transcript of the session running it
   delete env.CLAUDE_CODE_SESSION_ID;
+  // A test file started on its own (node --test <file>), not by run-tests.js, carries no seal variable.
+  // Inside a bubblewrap sandbox the caller made around it, the seal is proven here as run-tests.js proves
+  // it, and the file then sees what the suite gives it. With no seal at all it is still a test run, and
+  // the code that keeps a test off the machine (the watchdog's host jobs and revive, the service
+  // directory) goes by the run's mark, so it gets the mark an unsealed run carries. Without either, such
+  // a file read the machine's real sessions and units, and gave one result on a host and another in a
+  // clean sandbox. A seal the runner made (its variables are set) is left as it is.
+  if (!SEAL_VARS.some((k) => env[k] !== undefined) && !outerSeal(env)) env.DELIVERY_UNSEALED_TEST_RUN = '1';
   const fs = require('fs');
   env.CLAUDE_CONFIG_DIR = fs.mkdtempSync(require('path').join(require('os').tmpdir(), 'claude-config-'));
   made.add(env.CLAUDE_CONFIG_DIR);

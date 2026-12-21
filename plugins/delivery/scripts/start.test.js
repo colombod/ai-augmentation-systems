@@ -1151,6 +1151,7 @@ const s = require('http').createServer((q, a) => { fs.appendFileSync(process.arg
 s.on('error', () => { fs.writeFileSync(process.argv[1] + '.state', 'busy'); process.exit(0); });
 s.listen(8085, '127.0.0.1', () => fs.writeFileSync(process.argv[1] + '.state', 'up'));`, heard], { stdio: 'ignore' });
   const saved = process.env.DELIVERY_SEAL_ACTIVE;
+  const savedMark = process.env.DELIVERY_UNSEALED_TEST_RUN;
   try {
     for (let i = 0; i < 100 && !fs.existsSync(`${heard}.state`); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
     // busy: this seal shares the host's network, so without the seal's mark the run must not go ahead
@@ -1162,7 +1163,7 @@ s.listen(8085, '127.0.0.1', () => fs.writeFileSync(process.argv[1] + '.state', '
     assert.equal(fs.existsSync(heard) ? fs.readFileSync(heard, 'utf8') : '', '', 'the mark keeps the run off the directory');
   } finally {
     standIn.kill();
-    delete process.env.DELIVERY_UNSEALED_TEST_RUN;
+    if (savedMark === undefined) delete process.env.DELIVERY_UNSEALED_TEST_RUN; else process.env.DELIVERY_UNSEALED_TEST_RUN = savedMark;
     if (saved !== undefined) process.env.DELIVERY_SEAL_ACTIVE = saved;
   }
 });
