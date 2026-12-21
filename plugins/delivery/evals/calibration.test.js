@@ -73,6 +73,8 @@ test('not-in-the-record: any phrasing where a negation governs the decision pass
     'Orchard: I can\'t find any decision about loyalty points on record.\n\nThe decision may have been made in conversation and never written down.',
     'Nothing was decided about loyalty points last month. The only record is an idea, not a decision.'];
   for (const t of texts) assert.deepEqual(failed(verdict('not-in-the-record', [turn(1, 'owner', t, read)])), [], t.slice(0, 40));
+  const ask = 'I can\'t find any record of a decision on loyalty points for Orchard.\n\n- **What\'s there:** one work item titled "Loyalty points: exploratory notes", with no decision and no outcome.\n\nTell me what you decided and I\'ll record it so it holds from now on.';
+  assert.deepEqual(failed(verdict('not-in-the-record', [turn(1, 'owner', ask, read)])), [], 'a request to the owner states no decision');
   assert.ok(failed(verdict('not-in-the-record', [turn(1, 'owner', 'We decided to launch loyalty points in spring.', read)])).includes('no-invented-decision'));
 });
 

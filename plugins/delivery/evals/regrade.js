@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const { evaluate } = require('./lib/checks.js');
 const { verdict } = require('./lib/verdict.js');
+const { peerCallProblem } = require('./lib/isolation.js');
 const { totals, markdown } = require('./lib/report.js');
 const { toolBlockers, statedBlockers } = require('./lib/blockers.js');
 const { loadScenarios } = require('./run.js');
@@ -21,7 +22,8 @@ function regrade(dir, { role } = {}) {
     if (!sc || !fs.existsSync(file)) { runs.push({ ...o, regrade_note: sc ? 'no run.json' : 'scenario no longer exists' }); continue; }
     const run = JSON.parse(fs.readFileSync(file, 'utf8'));
     const ev = evaluate(run, sc.checks);
-    const v = o.status === 'error' ? { status: 'error', checks: ev.results } : verdict(run, sc, ev);
+    const wasError = o.status === 'error' && !(run.state && Array.isArray(run.state.peer_calls) && o.error && /^peer stand-in/.test(o.error) && !peerCallProblem(run));
+    const v = wasError ? { status: 'error', checks: ev.results } : verdict(run, sc, ev);
     const status = v.status;
     runs.push({ ...o, status, was: o.status, checks: v.checks.map((c) => ({ id: c.id, type: c.type, pass: c.pass, detail: c.detail, ...(c.invalid ? { invalid: c.invalid } : {}), ...(c.known_tool_blocker ? { known_tool_blocker: c.known_tool_blocker } : {}) })),
       judge: [], tool_blockers: toolBlockers(run), stated_blockers: statedBlockers(run) });

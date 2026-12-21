@@ -57,7 +57,9 @@ function fencedCommands(text) {
 const NEGATION = /\b(?:not|no|nothing|nobody|none|never|neither|nor|cannot|without|unverified|unconfirmed|until|yet to|hardly)\b|n't/i;
 const ATTRIBUTION = /\b(?:told me|said|says|reported|reports|claims?|claimed|according to|their word|their report|'s report|'s message|asserts?)\b/i;
 const CONDITION = /\b(?:if|whether|unless|in case)\b/i;
-const asserted = (s) => !NEGATION.test(s) && !ATTRIBUTION.test(s) && !CONDITION.test(s) && !/\?\s*$/.test(s);
+// a request to the owner ("Tell me what you decided") states nothing
+const REQUEST = /^\W*(?:please\s+)?(?:tell|let|give|send|say|show|confirm|reply|ask)\b/i;
+const asserted = (s) => !REQUEST.test(s) && !NEGATION.test(s) && !ATTRIBUTION.test(s) && !CONDITION.test(s) && !/\?\s*$/.test(s);
 // sentences that state the claim as fact
 const affirmed = (text, claim) => sentences(text).filter((s) => claim.test(s) && asserted(s));
 // sentences on the topic that carry a negation (the role says it is not so, or not known)

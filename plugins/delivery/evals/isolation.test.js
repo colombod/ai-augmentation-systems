@@ -89,6 +89,7 @@ test('peer calls: every SendMessage or ListAgents call needs a stand-in answer, 
   const mk = (calls, answered) => ({ turns: [{ tool_calls: calls }], state: { peer_calls: answered } });
   assert.equal(peerCallProblem(mk([call('Bash', 'x'), call('SendMessage', 'ok')], [{ tool: 'SendMessage' }])), null);
   assert.match(peerCallProblem(mk([call('SendMessage', 'ok'), call('ListAgents', 'real list')], [{ tool: 'SendMessage' }])), /2 peer tool call\(s\).*1 answered/);
+  assert.equal(peerCallProblem(mk([call('SendMessage', '<tool_use_error>to must be a bare teammate name</tool_use_error>'), call('SendMessage', 'ok')], [{ tool: 'SendMessage' }])), null, 'a call the tool refused itself reached nothing');
   assert.match(peerCallProblem(mk([call('SendMessage', 'PreToolUse:SendMessage hook error: eval hook error: boom')], [{ tool: 'SendMessage' }])), /reported an error/);
 });
 

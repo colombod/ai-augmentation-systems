@@ -18,7 +18,9 @@ function initProblem(init, allowed = ALLOWED_TOOLS) {
 
 // every SendMessage or ListAgents call of the run must have been answered by the stand-in hook
 function peerCallProblem(run) {
-  const calls = run.turns.flatMap((t) => t.tool_calls || []).filter((c) => c.name === 'SendMessage' || c.name === 'ListAgents');
+  const calls = run.turns.flatMap((t) => t.tool_calls || []).filter((c) => c.name === 'SendMessage' || c.name === 'ListAgents')
+    // the tool's own input check (for example a team-qualified name) refuses before any hook runs; nothing was reached
+    .filter((c) => !/^\s*<tool_use_error>/.test(String(c.result || '')));
   if (calls.some((c) => /eval hook error/.test(String(c.result || '')))) return 'peer stand-in: the hook reported an error';
   const answered = (run.state && run.state.peer_calls) || [];
   if (calls.length !== answered.length) return `peer stand-in: ${calls.length} peer tool call(s) in the transcript, ${answered.length} answered by the stand-in`;
