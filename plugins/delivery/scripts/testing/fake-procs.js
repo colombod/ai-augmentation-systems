@@ -9,6 +9,13 @@
 //                      o.unit: the systemd unit they all run in; o.between: extra processes between them
 //   noSession()        a command no session runs: node <- bash <- systemd
 //   claude(dir, env)   one Claude Code process, for a tree of your own
+//   spawnInSession(dir, file, args, opts)   for code a test runs in a child process, whose processes are read for
+//                      real: runs file as a command of a stand-in Claude Code session started in dir (a shell whose
+//                      argv[0] is claude, in dir, with opts.env as its environment). opts.cmdCwd: the command's own
+//                      directory (default dir). The same shape a live session has, so it grants nothing a live
+//                      caller could not get from its own session: under another session it is a second role folder
+//                      (unclear), and only inside a sandbox (the sealed runner) is it the only one above.
+//   startInSession(...) the same, not waited for (child_process.spawn)
 function tree(list, { init = 'systemd', sandbox = false, platform = 'linux', unit = null, selfMade = sandbox } = {}) {
   const cg = (u) => (u ? `/user.slice/user-1000.slice/user@1000.service/app.slice/${u}` : '/user.slice/user-1000.slice/session-1.scope');
   const table = new Map();
@@ -36,4 +43,13 @@ const claude = (dir, environ = {}, more = {}) => ({ comm: '2.1.353', exe: '/opt/
 const inSession = (dir, { env = {}, cmdCwd = dir, unit = null, between = [], ...opts } = {}) => tree([{ comm: 'node', cwd: cmdCwd }, { comm: 'bash', cwd: cmdCwd }, ...between, claude(dir, env)], { unit, ...opts });
 const noSession = (opts = {}) => tree([{ comm: 'node' }, { comm: 'bash' }], opts);
 
-module.exports = { tree, inSession, noSession, claude };
+const sessionArgv = (cmdCwd, file, args) => ['-c', 'd="$1"; shift; (cd "$d" || exit 97; exec "$@"); exit $?', 'claude', cmdCwd, file, ...args];
+function spawnInSession(dir, file, args = [], { cmdCwd = dir, ...opts } = {}) {
+  return require('child_process').spawnSync('/bin/sh', sessionArgv(cmdCwd, file, args), { encoding: 'utf8', ...opts, cwd: dir, argv0: 'claude' });
+}
+// the same, started and not waited for (child_process.spawn)
+function startInSession(dir, file, args = [], { cmdCwd = dir, ...opts } = {}) {
+  return require('child_process').spawn('/bin/sh', sessionArgv(cmdCwd, file, args), { ...opts, cwd: dir, argv0: 'claude' });
+}
+
+module.exports = { tree, inSession, noSession, claude, spawnInSession, startInSession };

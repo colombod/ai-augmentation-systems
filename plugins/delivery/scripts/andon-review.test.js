@@ -169,9 +169,10 @@ test('Copilot 816: two sessions opening an A3 for one failure at once make exact
   const h = intake();
   h.deploy('d478aa11', 'v1.4.2');
   const ev = evIdOf(h.run(1, 'fail', 'v1.4.2').out);
-  const { spawn } = require('child_process');
+  const { startInSession } = require('./testing/fake-procs.js');
   const env = (inst) => ({ ...process.env, DELIVERY_ROLE: inst, DELIVERY_ROLE_DIR: h.roleDir(inst), TYPESAFE_API_KEY: 'fake', DELIVERY_JUDGE_ENDPOINT: 'http://127.0.0.1:9' });
-  const go = (inst) => new Promise((resolve) => { const p = spawn('node', [path.join(__dirname, 'a3.js'), 'new', '--trigger', `andon:${ev}`], { cwd: h.roleDir(inst), env: env(inst) }); p.on('close', resolve); });
+  // each a command of its own role session (a stand-in Claude Code process in its folder)
+  const go = (inst) => new Promise((resolve) => { const p = startInSession(h.roleDir(inst), 'node', [path.join(__dirname, 'a3.js'), 'new', '--trigger', `andon:${ev}`], { env: env(inst) }); p.on('close', resolve); });
   return Promise.all([go('delivery-lead'), go('reality-checker'), go('product-manager')]).then(() => {
     assert.equal(AN.a3s(h.root).filter((x) => x.trigger === `andon:${ev}`).length, 1);
   });

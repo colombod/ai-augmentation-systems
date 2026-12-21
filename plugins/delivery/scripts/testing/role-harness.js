@@ -6,6 +6,7 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { makeProject } = require('./gate-fixture.js');
+const { spawnInSession } = require('./fake-procs.js');
 
 const P = path.join(__dirname, '..', '..');
 
@@ -21,6 +22,10 @@ function harness({ root = makeProject(), beads = {}, deps = [], prs = null, runs
   const team = JSON.parse(fs.readFileSync(tj, 'utf8'));
   if (!team.roles.some((r) => r.id === 'reality-checker')) team.roles.push({ id: 'reality-checker', brief: 'delivery/reality-checker', host: 'pc', model: 'sonnet' });
   if ((prs || runs) && repo) team.product_github = repo;
+  // which role session runs a command is read from the processes above it (lib/session-identity.js), and a role
+  // folder counts only where its project keeps it: <project>-team/<instance> beside the project. The project is
+  // named for its own scratch directory, so two harnesses never share a team folder.
+  team.project = path.basename(root);
   fs.writeFileSync(tj, JSON.stringify(team, null, 2));
   const store = path.join(root, 'bd-store.json');
   const issues = {};
@@ -28,7 +33,7 @@ function harness({ root = makeProject(), beads = {}, deps = [], prs = null, runs
   fs.writeFileSync(store, JSON.stringify({ issues, deps: deps.map((d) => ({ id: d.id, blocked_by: d.blockedBy })) }, null, 2));
   const ghStore = path.join(root, 'gh-store.json');
   if (prs || runs) fs.writeFileSync(ghStore, JSON.stringify({ repo, prs: prs || {}, runs: runs || [], ...(restOnly ? { rest_only: true } : {}), ...(contents ? { contents } : {}) }, null, 2));
-  const rolesDir = fs.mkdtempSync(path.join(os.tmpdir(), 'roles-'));
+  const rolesDir = path.join(path.dirname(root), `${team.project}-team`);
   const roleDir = (inst) => {
     const d = path.join(rolesDir, inst);
     if (!fs.existsSync(d)) {
@@ -61,7 +66,8 @@ function harness({ root = makeProject(), beads = {}, deps = [], prs = null, runs
     const g = hook('bd-guard-hook.js', inst, 'Bash', { command });
     if (g.deny) return { deny: `bd guard: ${g.deny}` };
     if (!run) return { deny: null, ctx: g.ctx };
-    const r = spawnSync('bash', ['-c', command], { env: env(inst), cwd: roleDir(inst), encoding: 'utf8' });
+    // run as a command of that role's session: a stand-in Claude Code process in its folder is above it
+    const r = spawnInSession(roleDir(inst), 'bash', ['-c', command], { env: env(inst) });
     return { deny: null, ctx: g.ctx, out: `${r.stdout}${r.stderr}`.trim(), code: r.status };
   };
   const script = (name) => `node ${path.join(P, 'scripts', name)}`;
