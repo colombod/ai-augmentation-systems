@@ -499,11 +499,15 @@ const sdName = (instance, host) => `${instance}@${host}`.replace(/%/g, '%%');
 
 // Lingering: without it a user unit starts only when the user logs in, not at boot. Reported, never run:
 // enabling it is the machine's own setup.
-function lingerLine(run, env) {
-  const user = env.USER || env.LOGNAME || (() => { try { return os.userInfo().username; } catch (err) { return ''; } })();
+// The account is the one this process runs as (os.userInfo), as watchdog.js lingerLines reads it: never USER or
+// LOGNAME, which a command sets, so a line never names another account. Turning it on is watchdog.js install
+// --apply's step (it does that for this account itself), so no command is handed to the reader here.
+// user (tests): the account name.
+function lingerLine(run, env, { user = (() => { try { return os.userInfo().username; } catch (err) { return ''; } })() } = {}) {
+  if (!user) return 'Whether lingering is on for this account could not be read (the account name cannot be read): without it the host manager starts at login, not at boot.';
   let out = '';
-  try { out = run('loginctl', ['show-user', user, '-p', 'Linger']); } catch (err) { return `Whether lingering is on for ${user || 'this user'} could not be read (${firstLine(err)}): without it the host manager starts at login, not at boot (loginctl enable-linger ${user || '$USER'}).`; }
-  return /Linger=yes/.test(out) ? null : `Lingering is off for ${user}: the host manager starts at login, not at boot, until this is run once on this machine: loginctl enable-linger ${user}`;
+  try { out = run('loginctl', ['show-user', user, '--property=Linger']); } catch (err) { return `Whether lingering is on for ${user} could not be read (${firstLine(err)}): without it the host manager starts at login, not at boot.`; }
+  return /^Linger=yes$/m.test(String(out)) ? null : `Lingering is off for ${user}: the host manager starts at login, not at boot. watchdog.js install --apply turns it on for ${user}, which needs no administrator rights on a standard systemd.`;
 }
 
 // The host manager this host would install, by the rules install applies: the team's manifest names a
@@ -604,7 +608,7 @@ function gateStarts(root, commands, { run, sdFetch, now }) {
   return { commands: out, lines };
 }
 
-function install(root, o = {}, { env = process.env, home = os.homedir(), exec, has, hostname, cwd, who, writeFile = fs.writeFileSync, live, sdFetch, now } = {}) {
+function install(root, o = {}, { env = process.env, home = os.homedir(), exec, has, hostname, cwd, who, writeFile = fs.writeFileSync, live, sdFetch, now, user } = {}) {
   const no = guard('install', { cwd, env, who });
   if (no) return { code: 1, out: no, wrote: [] };
   if (!whichOf(has)('systemctl')) return { code: 1, out: 'host-manager.js: this host has no systemctl, so the host manager\'s units cannot be installed here; nothing was installed.', wrote: [] };
@@ -630,7 +634,7 @@ function install(root, o = {}, { env = process.env, home = os.homedir(), exec, h
     for (const f of u.files) lines.push(`Would write ${f.file}:`, f.body.trimEnd());
     for (const [cmd, args] of commands) lines.push(`Would run: ${cmd} ${args.join(' ')}`);
     if (notNow) lines.push(`Would not start it now: ${notNow}`);
-    const l = lingerLine(run, env);
+    const l = lingerLine(run, env, user === undefined ? {} : { user });
     if (l) lines.push(l);
     lines.push('Nothing was written.');
     return { code: 0, out: lines.join('\n'), wrote: [] };
@@ -655,7 +659,7 @@ function install(root, o = {}, { env = process.env, home = os.homedir(), exec, h
     if (notNow) lines.push(`Not started now: ${notNow}`);
   } catch (err) { return { code: 1, out: `${lines.join('\n')}\nhost-manager.js: not installed (${firstLine(err)})`.trim(), wrote, kept, attempted: true }; }
   lines.push(`Installed. ${head}`);
-  const l = lingerLine(run, env);
+  const l = lingerLine(run, env, user === undefined ? {} : { user });
   if (l) lines.push(l);
   return { code: 0, out: lines.join('\n'), wrote, kept, attempted: true };
 }
@@ -738,7 +742,7 @@ function roleTarget(root, o, { env, hostname }) {
 // that session is gone. A user unit someone else wrote that serves the same directory (a hand-written
 // Remote Control service) refuses the install: two start paths would serve one directory. That unit is
 // the owner's, so it is named with the fix and never edited, stopped or disabled here.
-function installRole(root, o = {}, { env = process.env, home = os.homedir(), exec, has, hostname, cwd, who, live, writeFile = fs.writeFileSync, sdFetch, now, ps, cwdOf, warn = (l) => process.stderr.write(`${l}\n`) } = {}) {
+function installRole(root, o = {}, { env = process.env, home = os.homedir(), exec, has, hostname, cwd, who, live, writeFile = fs.writeFileSync, sdFetch, now, ps, cwdOf, warn = (l) => process.stderr.write(`${l}\n`), user } = {}) {
   const no = guard('install-role', { cwd, env, who });
   if (no) return { code: 1, out: no, wrote: [] };
   if (!whichOf(has)('systemctl')) return { code: 1, out: 'host-manager.js: this host has no systemctl, so the Chief of Staff\'s unit cannot be installed here; nothing was installed.', wrote: [] };
@@ -794,7 +798,7 @@ function installRole(root, o = {}, { env = process.env, home = os.homedir(), exe
     if (notNow) lines.push(`Not started now: ${notNow}.`);
   } catch (err) { return { code: 1, out: `${lines.join('\n')}\nhost-manager.js: not installed (${firstLine(err)})`.trim(), wrote }; }
   lines.push(`Installed. ${head}`);
-  const l = lingerLine(run, env);
+  const l = lingerLine(run, env, user === undefined ? {} : { user });
   if (l) lines.push(l);
   return { code: 0, out: lines.join('\n'), wrote };
 }
@@ -1102,7 +1106,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, who, ...deps } = {
   // the front door's dry run reads and prints only, so it runs anywhere (the Reality Checker's check);
   // the install itself is refused in a role session
   if (cmd !== 'status' && cmd !== 'directory' && !(cmd === 'install-front-door' && o.dryRun)) {
-    const me = who || (() => { try { return require('./lib/gate-context.js').whoAmI({ cwd, env }); } catch (err) { return {}; } })();
+    const me = who || (() => { try { return require('./lib/gate-context.js').whoAmI({ cwd, env, procs: deps.procs }); } catch (err) { return {}; } })();
     const no = refusal(cmd, cwd, env, me, o.instance, { procs: deps.procs, mainPid: deps.mainPid });
     if (no) return { code: 1, out: no };
   }

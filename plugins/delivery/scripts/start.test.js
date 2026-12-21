@@ -1315,7 +1315,7 @@ test('start.js --migrate --apply --owner-record with a record that does not veri
 // In process, so the record store can be a fake that answers only for the store it was made for, as the real
 // one does. The environment is the Chief of Staff's: its role variables, its own beads database and project.
 const S = require('./start.js');
-function onboardCase({ quote = 'please onboard garden for me', statement = null, by = 'chief-of-staff', source = 'human', ok = true, role = 'chief-of-staff', marker = false, home = 'home', uv = true } = {}) {
+function onboardCase({ quote = 'please onboard garden for me', statement = null, by = 'chief-of-staff', source = 'human', ok = true, role = 'chief-of-staff', home = 'home', uv = true } = {}) {
   const base = mk('onboard-');
   const project = path.join(base, 'garden');
   const store = path.join(base, 'home-store');
@@ -1349,11 +1349,14 @@ function onboardCase({ quote = 'please onboard garden for me', statement = null,
   const exec = (cmd, args, o) => { installs.push({ cmd: path.basename(cmd), args, cwd: o.cwd }); return { ok: true, out: '', err: '' }; };
   const go = (extra = []) => {
     const out = [];
-    const code = S.main(['--project', project, '--host', 'laptop', '--owner-record', id, '--record-project', store, ...extra], { env, write: (x) => out.push(x), apply: { cwd: base, verifyRecord, exec } });
+    // the session that runs it (lib/session-identity.js reads it from the processes above; given in code here)
+    const identity = role ? { kind: 'role', instance: role, roleId: role, projectRoot: path.join(base, home), roleDir: path.join(base, `${home}-team`, role) } : { kind: 'none' };
+    const code = S.main(['--project', project, '--host', 'laptop', '--owner-record', id, '--record-project', store, ...extra], { env, write: (x) => out.push(x), apply: { cwd: base, verifyRecord, exec, identity } });
     return { code, out: out.join('') };
   };
   const tree = () => { const all = []; const walk = (d) => { for (const n of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, n.name); all.push(p); if (n.isDirectory() && n.name !== 'node_modules') walk(p); } }; walk(base); return all.filter((p) => !p.startsWith(config) && !p.startsWith(binDir)).sort(); };
-  return { base, project, store, id, env, go, calls, installs, bdLog, cosBeads, tree };
+  const identity = role ? { kind: 'role', instance: role, roleId: role, projectRoot: path.join(base, home), roleDir: path.join(base, `${home}-team`, role) } : { kind: 'none' };
+  return { base, project, store, id, env, go, calls, installs, bdLog, cosBeads, tree, identity };
 }
 
 test('onboard: from the Chief of Staff\'s session, a verified record naming the product puts a team in place with no terminal and starts no session', () => {
@@ -1437,6 +1440,20 @@ test('onboard: the record sets the preset and models it names; a flag that says 
   assert.ok(!manifestOf(e.project).team.roles.some((x) => x.id === 'spike-researcher'));
 });
 
+// 0.65.23, the break form: the role is the session's, never DELIVERY_ROLE_ID on the command
+test('onboard: a builder\'s session, or none, whose command says DELIVERY_ROLE_ID=chief-of-staff onboards nothing', () => {
+  for (const [what, identity, want] of [['a builder\'s session', { kind: 'role', instance: 'builder-1', roleId: 'builder' }, /is the Chief of Staff's \(this session: builder\)/], ['no session', { kind: 'none' }, /is the Chief of Staff's/]]) {
+    const c = onboardCase();
+    const before = c.tree();
+    const out = [];
+    const env = { ...c.env, DELIVERY_ROLE: '', DELIVERY_ROLE_ID: 'chief-of-staff' };
+    const code = S.main(['--project', c.project, '--host', 'laptop', '--owner-record', c.id, '--record-project', c.store], { env, write: (x) => out.push(x), apply: { cwd: c.base, verifyRecord: () => ({ ok: false, chain: [] }), exec: () => ({ ok: true }), identity } });
+    assert.equal(code, 2, `${what}: ${out.join('')}`);
+    assert.match(out.join(''), want, what);
+    assert.deepEqual(c.tree(), before, `${what}: nothing written`);
+  }
+});
+
 test('onboard: each refusal writes nothing and names its reason', () => {
   const cases = [
     [{ ok: false }, [], /the owner record is not taken: dec-chief-of-staff-000200 does not verify \(records\/chief-of-staff: history rewritten\)/],
@@ -1452,7 +1469,6 @@ test('onboard: each refusal writes nothing and names its reason', () => {
     [{ role: null }, [], /--owner-record is the Chief of Staff's, run in its session; in your own session run start\.js without it/],
     [{}, ['--launch'], /--launch starts sessions; onboarding on a record starts none/],
     [{}, ['--keep-alive'], /--keep-alive starts sessions/],
-    [{ home: null }, [], /this session's own project root cannot be read/],
   ];
   for (const [o, extra, want] of cases) {
     const c = onboardCase(o);
@@ -1477,7 +1493,7 @@ test('onboard: each refusal writes nothing and names its reason', () => {
 test('onboard: a plugin install that fails stops the run and says so; the plain owner path installs per folder too, and prepares its own Chief of Staff', () => {
   const c = onboardCase();
   const out = [];
-  const code = S.main(['--project', c.project, '--host', 'laptop', '--owner-record', c.id, '--record-project', c.store], { env: c.env, write: (x) => out.push(x), apply: { cwd: c.base, verifyRecord: (root, rid) => c.go && require('./start.js') && (path.resolve(root) === c.store ? { ok: true, id: rid, chain: [{ id: rid, kind: 'decision', by: { host: 'laptop' }, statement: 'onboard garden', quote: 'onboard garden' }, { kind: 'input', source: 'human', text: 'onboard garden' }] } : { ok: false, error: 'no' }), exec: () => ({ ok: false, out: '', err: 'marketplace ai-augmentation-systems not found' }) } });
+  const code = S.main(['--project', c.project, '--host', 'laptop', '--owner-record', c.id, '--record-project', c.store], { env: c.env, write: (x) => out.push(x), apply: { cwd: c.base, verifyRecord: (root, rid) => c.go && require('./start.js') && (path.resolve(root) === c.store ? { ok: true, id: rid, chain: [{ id: rid, kind: 'decision', by: { host: 'laptop' }, statement: 'onboard garden', quote: 'onboard garden' }, { kind: 'input', source: 'human', text: 'onboard garden' }] } : { ok: false, error: 'no' }), exec: () => ({ ok: false, out: '', err: 'marketplace ai-augmentation-systems not found' }), identity: c.identity } });
   assert.equal(code, 1, out.join(''));
   assert.match(out.join(''), /plugin: not installed: claude plugin install delivery@ai-augmentation-systems --scope local failed in \S+product-manager: marketplace ai-augmentation-systems not found/);
   // the owner's own session: no record, the questions are asked by /delivery:start as before, the Chief of Staff is prepared

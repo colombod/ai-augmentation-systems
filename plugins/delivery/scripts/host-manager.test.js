@@ -1125,7 +1125,10 @@ test('install writes the host manager\'s session unit and its tick timer, enable
   // replaces itself with claude: the unit's main process is the session (lib/launcher.test.js runs it)
   assert.match(fs.readFileSync(path.join(m.alpha.root, '.delivery', 'bin', 'delivery.js'), 'utf8'), /^if \(typeof process\.execve === 'function'\) process\.execve\(process\.execPath, \[process\.execPath, script, \.\.\.process\.argv\.slice\(3\)\], process\.env\);$/m);
   for (const c of ['systemctl --user daemon-reload', `systemctl --user enable --now ${HM.UNIT}`, `systemctl --user enable --now ${HM.TICK_TIMER}`]) assert.ok(m.sd.calls.includes(c), c);
-  assert.match(r.out, /Lingering is off for dev: .*loginctl enable-linger dev$/m);
+  // the account this process runs as, never the command's USER (dev here): no line names another account
+  const account = require('os').userInfo().username;
+  assert.match(r.out, new RegExp(`^Lingering is off for ${account}: the host manager starts at login, not at boot\\. watchdog\\.js install --apply turns it on for ${account}`, 'm'));
+  assert.doesNotMatch(r.out, /enable-linger/, 'no command is handed to the reader');
   assert.ok(!m.sd.calls.some((c) => /enable-linger/.test(c)), 'lingering is reported, never enabled');
   // a Remote Control session recorded for the directory is reattached
   const d = path.join(m.config, 'projects', R.projectKey(m.alpha.dir('host-manager')));
