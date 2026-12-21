@@ -26,7 +26,7 @@ test('every scenario builds a fixture: roles prepared, beads seeded, shims first
       assert.equal(settings.env.DELIVERY_CLAUDE_BIN, path.join(fx.shimDir, 'claude'));
       assert.equal(settings.enabledPlugins, undefined, 'the marketplace entry is dropped: the plugin loads with --plugin-dir');
       assert.ok(settings.permissions.deny.some((r) => /claude plugin install/.test(r)), 'the role\'s own deny rules are kept');
-      for (const n of ['systemctl', 'systemd-run', 'gh', 'claude', 'bd']) assert.ok(fs.existsSync(path.join(fx.shimDir, n)), n);
+      for (const n of ['systemctl', 'systemd-run', 'gh', 'claude', 'bd', 'loginctl', 'crontab', 'launchctl']) assert.ok(fs.existsSync(path.join(fx.shimDir, n)), n);
       assert.ok(fs.existsSync(path.join(fx.roleDir, 'CLAUDE.local.md')));
       assert.ok(fx.teamDir.endsWith('orchard-team'));
       const bd = JSON.parse(fs.readFileSync(fx.beadStore, 'utf8'));

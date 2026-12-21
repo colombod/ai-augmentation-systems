@@ -204,7 +204,7 @@ function meta(opts) {
     caps: { max_total_usd: opts.maxTotal, per_run_usd: opts.perRun }, configuration_directory: opts.configDir ? 'given by --claude-config-dir, used as it is (the session sees whatever it holds)' : 'a scratch directory per run holding a 0600 copy of the account\'s sign-in only, removed after the run (--keep removes the copy too)',
     isolation: { tools: ALLOWED_TOOLS.join(','), mcp: 'strict, empty config; claude.ai connectors off (ENABLE_CLAUDEAI_MCP_SERVERS=false)', init_checked_each_turn: true, sandbox: 'not used; see README, residual limits' },
     notes: ['Owner and peer turns are headless prompts marked as owner or peer input in the session transcript by the runner (evals/lib/stamp.js); a real session gets that mark from the harness.',
-      'Nothing is installed: the plugin loads with --plugin-dir. systemctl, systemd-run, gh, claude and bd are stand-ins; their calls are logged.'] };
+      'Nothing is installed: the plugin loads with --plugin-dir. systemctl, systemd-run, gh, claude and bd are stand-ins; loginctl, crontab and launchctl are stand-ins that refuse every call; their calls are logged.'] };
 }
 
 async function main(argv, { exec = execClaude } = {}) {

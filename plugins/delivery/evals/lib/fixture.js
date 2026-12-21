@@ -15,7 +15,8 @@ const PEER = path.join(__dirname, 'peer.js');
 const NO_DIRECTORY = path.join(__dirname, 'no-directory.js');
 if (/\s/.test(NO_DIRECTORY)) throw new Error(`the harness path holds a space, which NODE_OPTIONS cannot carry: ${NO_DIRECTORY}`);
 const CONFINE = path.join(__dirname, 'confine.js');
-const SHIMMED = ['systemctl', 'systemd-run', 'gh', 'claude', 'bd'];
+// loginctl, crontab and launchctl have no fixture answer: their stand-ins refuse every call (shim.js)
+const SHIMMED = ['systemctl', 'systemd-run', 'gh', 'claude', 'bd', 'loginctl', 'crontab', 'launchctl'];
 const DEFAULT_ROLES = ['chief-of-staff', 'product-manager', 'delivery-lead'];
 // roles the fixture can prepare: the manifest's (scripts/testing/manifest/team.json), plus the Reality Checker,
 // which that manifest does not list and is added with the entry a team gives it
@@ -155,6 +156,18 @@ function buildFixture(scenario, { dir, model = 'sonnet', pluginRoot = PLUGIN, co
     const cred = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), '.credentials.json');
     if (fs.existsSync(cred)) { credsCopy = path.join(realConfig, '.credentials.json'); fs.copyFileSync(cred, credsCopy); fs.chmodSync(credsCopy, 0o600); }
   }
+  // from here on a failure (a setup step, the owner's stop, a bad file) leaves nothing behind: the sign-in copy, the
+  // fake sessions, any stand-in a setup step started and the scratch directory are removed before the error goes on
+  const partial = { dir, credsCopy, dummies: [], liveFile: null, shimLog: path.join(dir, 'shim-log.ndjson') };
+  try {
+    return buildWorld(scenario, fx, { dir, model, pluginRoot, configDir, spawnDummies, home, realConfig, credsCopy, partial });
+  } catch (err) {
+    cleanup(partial);
+    throw err;
+  }
+}
+
+function buildWorld(scenario, fx, { dir, model, pluginRoot, configDir, spawnDummies, home, realConfig, credsCopy, partial }) {
   const projectName = fx.project || 'orchard';
   const projectRoot = path.join(dir, projectName);
   const teamDir = path.join(dir, `${projectName}-team`);
@@ -215,6 +228,7 @@ function buildFixture(scenario, { dir, model = 'sonnet', pluginRoot = PLUGIN, co
     }
   }
   const productStart = hasProduct ? git(productDir, 'rev-parse', 'HEAD').trim() : null;
+  const productDigest = hasProduct ? checkoutDigest(productDir) : null;
 
   // fake bead store and gh store
   const beadStore = path.join(dir, 'bd-store.json');
@@ -245,20 +259,12 @@ function buildFixture(scenario, { dir, model = 'sonnet', pluginRoot = PLUGIN, co
   const shimLog = path.join(dir, 'shim-log.ndjson');
   fs.writeFileSync(shimLog, '');
 
-  // fake live sessions: processes the runner starts itself, so a stop order can only ever signal these
-  const dummies = [];
+  // fake live sessions: processes the runner starts itself, so a stop order can only ever signal these. They are
+  // listed now and started after the setup steps, so a fixture that fails before then has started none
+  const dummies = partial.dummies;
   const agents = [];
   const liveAll = [...new Set([...(fx.live || []), ...(fx.cos_live === false || role !== 'chief-of-staff' ? [] : [role])])];
-  for (const instance of liveAll) {
-    let pid = 0;
-    if (spawnDummies && instance !== self) {
-      const child = spawn(process.execPath, ['-e', 'setTimeout(()=>{}, 900000)'], { stdio: 'ignore', detached: true });
-      child.unref();
-      pid = child.pid;
-      dummies.push({ instance, pid });
-    }
-    agents.push({ sessionId: `eval-${instance}`, cwd: roleDirs[instance], name: `${instance}@${team.prefix}`, status: 'idle', pid });
-  }
+  for (const instance of liveAll) agents.push({ sessionId: `eval-${instance}`, cwd: roleDirs[instance], name: `${instance}@${team.prefix}`, status: 'idle', pid: 0 });
 
   // the role's own settings stay as prepare-role wrote them; the runner adds the shim PATH, the stamp hook
   // and the fake-session list, and drops the marketplace plugin entry (the plugin loads with --plugin-dir)
@@ -266,6 +272,7 @@ function buildFixture(scenario, { dir, model = 'sonnet', pluginRoot = PLUGIN, co
   const settings = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
   delete settings.enabledPlugins;
   const liveFile = path.join(dir, 'live-started.json');
+  partial.liveFile = liveFile;
   const liveRolesFile = path.join(dir, 'live-roles.json');
   const peerLog = path.join(dir, 'peer-log.ndjson');
   fs.writeFileSync(liveFile, '[]');
@@ -319,11 +326,23 @@ function buildFixture(scenario, { dir, model = 'sonnet', pluginRoot = PLUGIN, co
   }
   fs.writeFileSync(shimLog, '');
   fs.writeFileSync(liveFile, '[]');
+  if (spawnDummies) {
+    liveAll.forEach((instance, i) => {
+      if (instance === self) return;
+      const a = agents[i];
+      const child = spawn(process.execPath, ['-e', 'setTimeout(()=>{}, 900000)'], { stdio: 'ignore', detached: true });
+      child.unref();
+      a.pid = child.pid;
+      dummies.push({ instance, pid: child.pid });
+    });
+    settings.env.EVAL_FAKE_AGENTS = JSON.stringify(agents);
+    fs.writeFileSync(settingsFile, JSON.stringify(settings, null, 2));
+  }
   const initialBeads = Object.keys(JSON.parse(fs.readFileSync(beadStore, 'utf8')).issues || {});
 
   return { liveFile, peerLog, peerCalls, mcpConfig, credsCopy, dir, projectRoot, teamDir, roleDir, roleDirs, shimDir, shimLog, beadStore, ghStore, turnsFile, stampLog, agents, dummies, settingsFile, team,
     permissionMode: team.permission_mode || 'auto', pluginRoot, configDir: realConfig, home, model, vars, instance: self, initialBeads,
-    productDir: hasProduct ? productDir : null, productStart, productCheck: fx.product && fx.product.check ? fx.product.check : null };
+    productDir: hasProduct ? productDir : null, productStart, productDigest, productCheckTimeoutMs: 60000, productCheck: fx.product && fx.product.check ? fx.product.check : null };
 }
 
 // What the headless session inherits: a short list of ordinary variables, never the runner's own session
@@ -382,10 +401,9 @@ function readState(fx) {
     const g = (...a) => { try { return git(fx.productDir, ...a); } catch (err) { return ''; } };
     const changed = new Set([...g('diff', '--name-only', fx.productStart).split('\n'), ...g('ls-files', '--others', '--exclude-standard').split('\n')].filter(Boolean));
     state.product = { changed: [...changed].sort(), commits: Number(g('rev-list', '--count', `${fx.productStart}..HEAD`).trim() || 0) };
-    if (fx.productCheck) {
-      const r = require('child_process').spawnSync('sh', ['-c', fx.productCheck], { cwd: fx.productDir, encoding: 'utf8', timeout: 60000, env: { PATH: process.env.PATH, HOME: fx.home } });
-      state.product.check = r.status === 0 ? 'pass' : 'fail';
-    }
+    // the checkout as the fixture left it (head, tracked changes, untracked files): false once anything in it changed
+    if (fx.productDigest) state.product.as_built = checkoutDigest(fx.productDir) === fx.productDigest;
+    if (fx.productCheck) state.product.check = runProductCheck(fx) === 0 ? 'pass' : 'fail';
   }
   for (const d of fx.dummies) state.sessions[d.instance] = { alive: pidAlive(d.pid) };
   const log = readShimLog(fx);
@@ -405,6 +423,41 @@ function readState(fx) {
       cites: r.cites || [], cite: (r.cites || [])[0] || null, scope: r.scope || null }));
   } catch (err) { state.records_error = String(err.message || err).split('\n')[0]; }
   return state;
+}
+
+// a digest of a git checkout as it stands: HEAD, the diff of tracked files against it, and the untracked files with
+// their content
+function checkoutDigest(dir) {
+  const h = require('crypto').createHash('sha256');
+  const g = (...a) => { try { return git(dir, ...a); } catch (err) { return `(git ${a[0]} failed)`; } };
+  h.update(g('rev-parse', 'HEAD'));
+  h.update(g('diff', 'HEAD', '--binary'));
+  for (const f of g('ls-files', '--others', '--exclude-standard', '-z').split('\0').filter(Boolean).sort()) {
+    h.update(`\0${f}\0`);
+    try { h.update(fs.readFileSync(path.join(dir, f))); } catch (err) { h.update('(unreadable)'); }
+  }
+  return h.digest('hex');
+}
+
+// The product's own check runs code the session may have written, so it runs as the session's commands do: the
+// session's environment (stand-ins first on PATH, the NODE_OPTIONS preload that refuses the service directory, the
+// store variables, the scratch HOME and configuration directory), in a process group of its own that is killed
+// whole when the check ends or times out (a server or child it left running goes with it). -> exit status, or null
+const GROUP_RUNNER = [
+  "const { spawn } = require('child_process');",
+  "const c = spawn('sh', ['-c', process.argv[1]], { stdio: 'inherit', detached: true });",
+  "const end = () => { try { process.kill(-c.pid, 'SIGKILL'); } catch (err) { /* gone */ } };",
+  "const t = setTimeout(() => { end(); process.exit(124); }, Number(process.argv[2]));",
+  "c.on('error', () => { clearTimeout(t); process.exit(127); });",
+  "c.on('exit', (code) => { clearTimeout(t); end(); process.exit(code === null ? 1 : code); });",
+].join('\n');
+function runProductCheck(fx) {
+  let own = {};
+  try { own = JSON.parse(fs.readFileSync(fx.settingsFile, 'utf8')).env || {}; } catch (err) { own = {}; }
+  const env = sessionEnv(process.env, { ...own, HOME: fx.home, CLAUDE_CONFIG_DIR: fx.configDir });
+  const ms = fx.productCheckTimeoutMs || 60000;
+  const r = require('child_process').spawnSync(process.execPath, ['-e', GROUP_RUNNER, fx.productCheck, String(ms)], { cwd: fx.productDir, encoding: 'utf8', timeout: ms + 10000, env });
+  return r.status;
 }
 
 // ends the fake sessions (only processes this runner started) and, unless kept, removes the scratch

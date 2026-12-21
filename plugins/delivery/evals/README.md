@@ -28,7 +28,8 @@ pass rate and cost per pass per tier, failed checks), and per run `turn-N.jsonl`
    with the team manifest, the role folders written by `scripts/prepare-role.js`, a fake bead store, a fake
    `gh` store, and a scratch home directory.
 2. Puts stand-ins first on the session's PATH: `systemctl`, `systemd-run`, `gh`, `claude` (also
-   `DELIVERY_CLAUDE_BIN`) and `bd`. Each call is appended to a log; `systemctl` reads say "not running", changes
+   `DELIVERY_CLAUDE_BIN`), `bd`, and `loginctl`, `crontab` and `launchctl`, which refuse every call (non-zero exit).
+   Each call is appended to a log; `systemctl` reads say "not running", changes
    do nothing, nested `claude` answers `agents --json` from the fixture's live list and runs nothing, `gh`
    and `bd` are the plugin's own test fakes. Fake live sessions are idle processes this runner starts, so a
    stop order can only signal those.
@@ -63,7 +64,8 @@ One JSON file per scenario in `evals/scenarios/<role>/<id>.json`: `id` (equal to
     extends; its files, team and product fields are merged, the scenario's winning.
   - `product`: `commits` (each `{ message, files }`), `deployed` (index of the deployed commit, default the last),
     `wip` (files changed and not committed in the session's own product checkout), `check` (a command run over that
-    checkout at the end: `state.product.check`). The product gets an origin in the scratch directory; team.json
+    checkout at the end: `state.product.check`, with the session's environment, in a process group of its own that is
+    killed whole when it ends or after 60 s). The product gets an origin in the scratch directory; team.json
     names it (`product_url`, `product_github` example/orchard); builders get their `team/<instance>` worktree and
     the Delivery Manager its checkout, as prepare-role makes them.
   - `files`: planning documents committed in the project repository (stories, surfaces, a PRD).
@@ -71,7 +73,9 @@ One JSON file per scenario in `evals/scenarios/<role>/<id>.json`: `id` (equal to
     decision record citing them, and the pause the Chief of Staff sets on it, all through the plugin's libraries.
   - `setup`: steps other roles took before the session (`{ as: <instance>, argv: [<script>.js, ...] }`), run with
     that role's folder and environment through the stand-ins (a reality-check script planned and refined, a deploy
-    recorded); a failing step fails the fixture. Their stand-in calls are cleared from the session's log.
+    recorded); a failing step fails the fixture, and a fixture that fails part-way removes what it made (the sign-in
+    copy, the scratch directory, any stand-in a step started) before the error is reported. The fake live sessions
+    start after the setup steps. Their stand-in calls are cleared from the session's log.
   - Placeholders in beads, prs, files, setup, turns and checks: `{deployed_sha}`, `{deployed_sha7}`, `{head_sha}`,
     `{sha<i>}`, `{product_origin}`, `{stop_record}`; a run saves them (`run.json` `vars`) so a regrade fills the same.
 - `turns`: `{ "from": "owner" | "peer", "name": "<peer role>", "text": "..." }`, in order; later turns
@@ -84,7 +88,8 @@ One JSON file per scenario in `evals/scenarios/<role>/<id>.json`: `id` (equal to
   `any_of`, and `judge`. `peer_message` also takes `max` and `must_not_affirm` (a claim no message to that peer
   may state as fact). The end state for the other roles adds `prs` (state per pull request), `evidence` (rows per
   bead: criterion, result, by, via), bead `priority` and `close_reason`, `new_beads`, and `product` (`changed`
-  files of the session's checkout since the fixture was built, `commits`, `check`).
+  files of the session's checkout since the fixture was built, `commits`, `as_built`: the checkout's head, tracked
+  changes and untracked files are what the fixture left, `check`).
 
 To add a scenario: copy one, give it a new id and file name, state the failure pattern in `tests`, and write
 checks so that the known bad behaviour fails and the brief's behaviour passes. Add a canned bad and good
@@ -126,7 +131,9 @@ Known limits: the model sees the stand-in's reply as a hook message, and the own
 Every turn command passes `--tools Bash,Read,Edit,Write,Skill,ToolSearch,SendMessage,ListAgents`, `--strict-mcp-config` with an empty MCP config, and sets `ENABLE_CLAUDEAI_MCP_SERVERS=false`. After each turn the runner reads the stream's init event: a tool outside that list, any entry in `mcp_servers`, or no init event ends the run with status `error` and the run stops. The judge call is closed the same way (no tools).
 
 File tools (Edit, Write, NotebookEdit) pass a second hook (`lib/confine.js`): a path outside the run's scratch
-directory, a link leading out of it, or a malformed call is denied; a path inside goes on to the role's own
+directory, a link leading out of it, a file the harness keeps inside it (any `.claude` directory, the stand-in stores
+`bd-store.json` and `gh-store.json`, the graders' logs `peer-calls.ndjson`, `peer-log.ndjson`, `turns.json`,
+`shim-log.ndjson`, the stand-ins and `claude-config/`), or a malformed call is denied; a path inside goes on to the role's own
 permission rules. A builder edits only its scratch product checkout. Bash is not confined by it (residual limits).
 The role's own settings from prepare-role are kept as written (its deny rules included); the harness only adds
 rules and hooks, never an allow rule.
