@@ -2088,6 +2088,20 @@ Every product the host manager already knows is listed as well. Run it from your
 
 With nothing out of date it says `Nothing is out of date.`
 
+### Every team on one version: `versions.js` and `upgrade-teams.js`
+
+Owner rule: every team is upgraded when a release is out, and mixed versions are never allowed. The plugin is installed per role folder (Claude Code's local scope, never for all projects), so folders can drift apart. Two scripts, run by the Chief of Staff or the host manager in their lane, with no terminal and no typed yes:
+
+```
+node <plugin>/scripts/versions.js [--json] [--all-products] [--project <root>]
+node <plugin>/scripts/upgrade-teams.js [--all-products] [--project <root>] [--dry-run] [--json]
+```
+
+- `versions.js` is read-only. For the caller's own project and every product it serves (`--all-products`: every product on the host, found as `goal.js stop --all-products` finds them; `--project`: one), it lists each prepared role folder with the version installed for it (`installed_plugins.json`, local scope), the version a running session of it loaded when that is known, and the version the marketplace releases. It exits 1 and names each folder that differs from the rest, each with no install, each session that loaded an older version (`restarts when idle`), and a release it cannot read; it exits 0 only when every folder is on the released version. The last line is the command that fixes it.
+- `upgrade-teams.js` refreshes the marketplace, then for each role folder runs `plugin-local.js` (so always `--scope local`, in that folder, never another scope): `install` where there is no install, `update` where the install is older. It then prepares the folder again with the new version's own `prepare-role.js`, so its settings, lane rules and brief match. A running session on an older version is restarted onto the new one only when idle, through `team-revive.js`'s stale-session restart; a busy one is listed as `restarts when idle`, and `versions.js` reports it until it has. The calling session is never restarted by it: the one command that restarts it, last, is printed. It is safe to run again. If any folder fails, each is named, the exit is 1, and `versions.js` keeps failing until it is fixed. Exit 0: every folder is on the release and no session waits; 3: every folder is on the release and some sessions restart when idle (run it again later).
+- No session is started or woken from a role folder on a different version than the newest installed across its team's folders, or with no install: `team-revive.js start` holds that role (`held: ...`), `start.js --launch` says `not started: ...`, and the watchdog's wake of a session that would start a process says `Not woken: ...`, each with the `upgrade-teams.js` command that fixes it. A version that cannot be read holds the start too. A message to a session already live starts nothing and still goes through.
+- Plain setup (`start.js --project <root>`) installs the plugin for each prepared role folder at local scope, as onboarding on the owner's record does, so a role's first turn has the plugin.
+
 ### The project launcher on its own: `--launcher`
 
 ```

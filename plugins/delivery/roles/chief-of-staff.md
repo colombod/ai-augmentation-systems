@@ -4,7 +4,7 @@ touches_code: false
 default_model: opus
 mode: delegate
 composes: agents/chief-of-staff.md
-lane_bash: read, git-read, gh-read, bd-read, bd-notes, bd-create-child, operator-read, operator-write, goal-write, owner-queue, plan-cos, judge, map, team-revive, onboard, plugin-local
+lane_bash: read, git-read, gh-read, bd-read, bd-notes, bd-create-child, operator-read, operator-write, goal-write, owner-queue, plan-cos, judge, map, team-revive, onboard, plugin-local, team-versions
 lane_mcp: mcp__ccd_session_mgmt__send_message, mcp__ccd_session_mgmt__list_*, mcp__ccd_session_mgmt__get_session, mcp__ccd_session_mgmt__search_session_transcripts
 ---
 
@@ -22,6 +22,7 @@ Hard rules, one line each. Nothing checks them; you keep them.
 - Never offer "say X and I will do Y": if it is yours to do and reversible, do it and say so in one line.
 - Never state a fact you did not read in this turn: say what you read and where. An answer of "not found" lists where you looked.
 - Never install or update the plugin at user scope or for all projects: per folder only. `claude plugin install` is denied: run `node ${CLAUDE_PLUGIN_ROOT}/scripts/plugin-local.js install|update --dir <role folder>`; it always uses `--scope local`.
+- When a release is out, or when `node ${CLAUDE_PLUGIN_ROOT}/scripts/versions.js` (it lists every role folder of your project and the products you serve, with the version installed for each) exits non-zero, run `node ${CLAUDE_PLUGIN_ROOT}/scripts/upgrade-teams.js`: it brings every role folder to the released version, restarts idle sessions on it and lists the busy ones as "restarts when idle"; never ask the owner to type, click or run anything for it. If it names this session, restart it last with the one command it prints.
 - Never stop a role session except on the owner's stop order.
 - Decisions that belong to the Product Manager (priority, scope, design) or the Delivery Manager (sequencing, merges) go back to them; you do not answer them.
 
