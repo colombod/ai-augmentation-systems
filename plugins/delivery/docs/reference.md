@@ -1516,11 +1516,13 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
     can write the same files itself, load code into node (`NODE_OPTIONS`), run a changed copy of the script, start
     a process outside its own process tree and unit (`systemd-run --user`, cron, at), or start a new Claude Code
     session in another role's folder through Claude Code's background service. A command that builds a mount
-    namespace of its own controls every file the script reads, the script included; the checks in points 5 and 6
-    catch the plain forms (a directory in place of `/proc`, another process's entry over one above, a renamed
-    process 1), not one that also lays other entries over the command's own `ns` and `uid_map`, and not a
-    sandbox helper that needs no user namespace (a setuid `bwrap` or `firejail`). Those are for the permission
-    settings to refuse; the check is not a sandbox.
+    namespace of its own controls every file the script reads, the script included. Points 5 and 6 catch what
+    such a command can do to `/proc` from a user namespace (a directory in place of `/proc`, another process's
+    entry over one above or over the command's own, a renamed process 1); measured on Linux 7.0, the kernel
+    lets no process inside a user namespace read the namespace link of a process outside it, so no entry it
+    can lay over its own says the machine's first user namespace. They do not catch a sandbox helper that
+    needs no user namespace (a setuid `bwrap` or `firejail`), which can do the same to `/proc` unseen. Those
+    are for the permission settings to refuse; the check is not a sandbox.
   What `--apply` writes:
   - `.delivery/watchdog/job.js`, a shim the job runs with `/usr/bin/env node`: it finds the plugin each
     run (a checkout stays where it is, unless the installed plugin is a newer version than it; a plugin installed by Claude Code is looked up in
