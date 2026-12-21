@@ -77,7 +77,7 @@ session its role and keep it:
 - **Experts**: the product's own specialists (infrastructure, security, scalability) as subagent definitions in the project repo under `.delivery/team/experts/<name>.md`, written by Staffing. `prepare-role` copies each into the role session's `.claude/agents/`, keeps a list of what it installed in `.claude/.delivery-managed-agents.json`, removes an expert the project no longer defines, never overwrites an agent the user wrote, and reports a malformed expert (no `name`, a `name` that is not the file name, no `description`) or more than five.
 - **The manifest**: `.delivery/team/team.json` and `hosts.json` in the private project repo (templates in `templates/`). [team-example.md](team-example.md) explains each field.
 - **Session names**: every role session is named `<instance>@<team>`, `<team>` being the manifest's `prefix` without a trailing `-` (`builder@acme`); `start.js` prints and launches with that name, the watchdog's fresh wakes use it, and each role brief lists every peer's under Session. Claude Code session names are shared by every session on the machine, so two teams on one host that both name a session `chief-of-staff` reach each other's: it happened, when a scratch team's join reports reached another team's Chief of Staff. The message routing (`lib/inbox.js`, the Chief of Staff's routing record) reads `<instance>@<team>` back to the instance and treats another team's prefix as no role here. Send to the name `ListAgents` shows for the session, never a bare role name or another team's qualified name; `SendMessage` refuses some of these itself and lists this team's live sessions. The send-guard script under `hooks/scripts` is not registered and enforces nothing.
-- **Reaching a restarted session: `scripts/session-address.js <role>`** (read only; every role). A Remote Control server started with `--name X --spawn same-dir` (the Chief of Staff's unit, a `team-revive.js start`) names its environment X and starts the session in it with no name of its own: the child is run without `--name`, and `claude agents --json` lists it with `nameSource: derived` and a name made from its directory (`chief-of-staff-7f`). The name changes with each restart of the unit ("the recorded session already ran, so it is not reattached again: a new server that stays up"), so a name remembered from before reaches nobody. Claude Code owns that name and the plugin cannot set it on that start path, so `session-address.js` reads the open sessions, finds the one running in the role's directory (as `lib/one-session.js` does for the one-session rule) and prints the name `SendMessage` takes now, or its `uds:` socket address when the name holds an `@`; no session is exit 1 with the way on, and two sessions in one directory give no address unless the roster's own session names one. `--project <root>` inside a role session names a product only when its committed team.json says this project serves it. The socket address is printed beside the name. The role briefs tell a role to run it before a send.
+- **Reaching a restarted session: `scripts/session-address.js <role>`** (read only; every role). A Remote Control server started with `--name X --spawn same-dir` (the Chief of Staff's unit, a `team-revive.js start`) names its environment X and starts the session in it with no name of its own: the child is run without `--name`, and `claude agents --json` lists it with `nameSource: derived` and a name made from its directory (`chief-of-staff-7f`). The name changes with each restart of the unit ("the recorded session already ran, so it is not reattached again: a new server that stays up"), so a name remembered from before reaches nobody. Claude Code owns that name and the plugin cannot set it on that start path, so `session-address.js` reads the open sessions, finds the one running in the role's directory (as `lib/one-session.js` does for the one-session rule) and prints the name `SendMessage` takes now, or its `uds:` socket address when the name holds an `@`; no session is exit 1 with the way on, and two sessions in one directory give no address unless the roster's own session names one. `--project <root>` from a role session names a product only when its committed team.json says the session's project serves it and the host knows the product (on the host's team list, or with a prepared team folder), the rule `watchdog.js install` follows; which session asks is read from the processes above the command (`lib/session-identity.js`, described under the host job), never from its environment or directory. The socket address is printed beside the name. The role briefs tell a role to run it before a send.
 - **What is being built: `scripts/building.js [--project <root>]... [--json]`** (read only; every role; the Chief of Staff's one answer to a status question). Per product, per bead in progress: its holder, whether that holder's session is working, idle or missing now (the open sessions matched to the holder's role directory), whether the owner paused the team, and the bead's last activity. The first line says in plain words whether anything is being built ("Nothing is being built right now: 2 pieces of work are marked in progress but no builder session is running."); a source it cannot read is said, exit 1. `products.js` stays the record's view (open work, reviews, install state); it does not read sessions.
 - **`scripts/prepare-role.js --project <root> --instance <id>`** creates one directory per role
   instance with its own settings (model, env, actor), a composed `CLAUDE.local.md`, a clone of the
@@ -1013,7 +1013,7 @@ The owner runs the enterprise; the Chief of Staff runs the team for the owner (R
   record, then stops the product's running role sessions and wakes (a Remote Control session by its server, a session a
   unit the plugin wrote by that unit; a unit the plugin did not write is named, never changed), keeping the calling session
   unless `--include-self`. `--project` names a product whose committed manifest says your project serves it (`served_by`; not with `--all-products`); every product's Chief of Staff is kept up (so its pause can be lifted) unless `--include-self`; a bare one-word quote records as a stop only with the statement `stop`; words that say everything cover your project and every product it serves, and `--all-products` every product on the host. The cited input must be under 60 minutes old. A unit the plugin wrote is stopped even with no live session, and `run-session` starts nothing for a stopped team (the Chief of Staff's unit only when the stop used `--include-self`); `start.js --launch` installs and starts nothing while stopped. It prints
-  what it stopped and what it could not, and exits 1 if anything asked for still runs. Its last line, whenever it paused a product, is the one sentence the owner is told about resuming (`owner-stop.js RESUME_LINE`: a resume is the owner's Yes in the question box `goal.js ask pause off` puts up, and nothing starts before it); the Chief of Staff passes it on as printed. The start pass, its restarts and
+  what it stopped and what it could not, and exits 1 if anything asked for still runs. Its last line, whenever it paused a product, is the one sentence the owner is told about resuming (`owner-stop.js resumeLine`: a resume is the owner's Yes in the question box `goal.js ask pause off` puts up; on a team whose team.json sets `goal.free_text` the sentence adds that his typed words to resume lift the pause too, once the typed judge confirms them; and it says the pause holds as long as the record of the stop order stays valid, since a record that is revoked or stops verifying no longer holds it); the Chief of Staff passes it on as printed. The start pass, its restarts and
   the watchdog's wakes read the pause, so nothing comes back; resuming still takes the Yes in goal.js's question box.
 - **The mechanical pause.** `goal.js pause --trigger andon:<ev-row-id>` (Delivery Manager, Chief of
   Staff, or the Reality Checker, whose `run-record` raises it on a counting fail) cites a failed check row that `evidence.js add` wrote (by the Delivery Manager or a Reality
@@ -1124,7 +1124,7 @@ judgement in between (`scripts/lib/daily-plan.js`).
   mismatch. Warn only. `plan.js routed [--json]` lists today's items not yet sent to their role, and the
   misroutes. The recipient is read from the manifest's instance names, the roster's session ids, a
   role's display name, or DM, PM, CoS and RC; anything else is an unknown session.
-- **The briefing.** `plan.js brief` renders the owner's briefing, and its second line is `building.js`'s headline (what is really running now: work marked in progress against the open sessions, or "Not known what is being built: could not read ..."); the Chief of Staff replies with the output as printed and says nothing about who is building what from anywhere else. It leads with what shipped since the last
+- **The briefing.** `plan.js brief` renders the owner's briefing, and its second line is `building.js`'s headline (what is really running now: work marked in progress against the open sessions, or "Not known what is being built: could not read ...") for the Chief of Staff's own project and every product it serves (the products on the host's list whose committed team.json names it in `served_by`); with more than one product the line ends "That covers <own> and the product it serves (<names>)", and when the served products could not be listed it ends "That covers <own> only: the products it serves could not be listed (<why>)"; the Chief of Staff replies with the output as printed and says nothing about who is building what from anywhere else. It leads with what shipped since the last
   plan of an earlier day ("since yesterday", or "since <date>" when that plan is older): a count line,
   then one plain line per story or fix (`bug`, `security`) that moved, up to four ("And N more
   changes"), each marked from its `state-*` label as merged, live or checked on the customer's app,
@@ -1135,8 +1135,8 @@ judgement in between (`scripts/lib/daily-plan.js`).
   the owner's words (assumptions and open technical spikes), what waits on the owner (open owner steps,
   and open questions whose scoped beads are not all closed: answered, withdrawn and stale questions are
   not counted), today's stories,
-  pull requests and checks; no ids; at most `briefing_lines` (`--limit <n>` asks for fewer; one line is
-  the first line with the offer), the last words always "Ask for details on any item". The Chief of
+  pull requests and checks; no ids; at most `briefing_lines` (`--limit <n>` asks for fewer, and is the number of lines printed, the line on what is running included: one line is
+  the first line with the offer and nothing on what is running; two are the first line, then what is running with the offer on the same line; three and more put the offer on a line of its own), the last words always "Ask for details on any item". The Chief of
   Staff sends it instead of its own summary; the owner-message checks still apply, and a live or checked
   claim is backed when `plan.js brief`, run on its own in a call, printed that same clause in this turn
   (read the command's output in this turn's transcript). The sheet's wave lines count checked
@@ -1447,30 +1447,80 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   host manager run `install` and `uninstall` from their own sessions (lane group `watchdog-install`), for their own
   project and, with `--project <root>`, for a product that both (1) has a committed team.json (read from git HEAD, never the working file) naming their project in `served_by` on its chief-of-staff role and
   (2) is a product the host knows: on the host manager's team list, or with a prepared team folder whose role markers name it (a repository that only claims to be served is refused)
-  (the host manager: any team on the host's list). The role is the session's own marker, the one in `DELIVERY_ROLE_DIR`; a marker found from the working directory that is another directory than `DELIVERY_ROLE_DIR`, or another instance than `DELIVERY_ROLE`, is not the session's (another team's Chief of Staff directory, the host manager's directory, a builder's) and gives no powers. The script refuses every other role and every other project; `session-address.js --project` follows the same rule.
+  (the host manager: any team on the host's list). The script refuses every other role and every other project; `session-address.js --project` follows the same rule, and `upgrade-teams.js` reads "outside any role session" the same way.
   Nothing installs it by itself. `wake` and `run` are refused to every role session, and `install` and
-  `uninstall` to every role but those two, `any` lanes included and whatever the
-  form (the job shim with any arguments, a compound command such as `if ...; then ...; fi`, a chain, a wrapper such as `env`, `nohup` or `timeout`, `bash -c`, `eval`, `$(...)`, `node -e`,
-  the shim, a quote-split or glob word, a command word built from a variable), and so is
-  `claude --resume`/`--continue` by hand. Only what runs is judged, at each command position after
-  shell grammar, assignments and wrappers, and inside `$(...)` or backticks the shell would expand (not
-  inside single quotes, not escaped): a note, a commit message, `rg claude -c src`, `printf ... watchdog.js
-  run` or `git diff -- scripts/watchdog.js` that names the file or a flag is not refused; the
-  script itself refuses them inside a role directory or with a role session's environment
-  (`DELIVERY_ROLE`, `DELIVERY_ROLE_ID`, `DELIVERY_ROLE_DIR`). Only `check` runs in a role session. What
-  `--apply` writes:
+  `uninstall` to every role but those two. Only `check` (and `pass` without `--record`) runs in any role session.
+  - **Which session runs the command** is read by the script from the processes above it
+    (`scripts/lib/session-identity.js`), never from the command's own environment or working directory, which the
+    caller sets (`cd <another role's folder>`, `DELIVERY_ROLE_DIR= ...`, `DELIVERY_ROLE=host-manager ...`). The
+    script walks its parent processes up to the machine's first process (Linux: `/proc/<pid>/stat`, `exe`,
+    `cmdline`, `cwd`, `environ`, `cgroup`; macOS: `ps -A -o pid=,ppid=,comm=`, `ps -o args= -p <pid>` and
+    `lsof -a -d cwd -p <pid> -Fn`). A process is Claude Code when the kernel names it `claude`, its program file
+    is `claude` or `.../claude/versions/<version>`, its first argument is `claude`, or it is node running
+    `claude-code/.../cli.js`. Then:
+    1. A Claude Code process above the command whose working directory is in a role folder (a `.delivery-role.json`
+       in or above it): that marker is the role, whatever the command's environment and directory say. One that
+       runs in no role folder and was started with the role variables in its own environment (which no command it
+       runs can change) is for the folder that environment's `DELIVERY_ROLE_DIR` names.
+    2. Every Claude Code process above the command that is for a role folder must be for the same one. A session
+       started inside another (a `claude`, or a program named `claude`, run from a role session in another role's
+       folder or with another role's variables) is refused: the role is not clear.
+    3. The marker must be its folder's own: its instance is in its project's team.json and not retired, a `role`
+       it names is that instance's, the folder is named for the instance, and it is where the project keeps it
+       (`<project>-team/<instance>` beside the project, or the roster's `role_dir`). Inside a unit the plugin wrote
+       for a role session (`delivery-role-<instance>-<hash>.service`, `delivery-role-<instance>-<ms>.scope`,
+       `delivery-host-manager.service`), the unit's name and the `DELIVERY_ROLE` the unit started the process with
+       must be that instance; a command in such a unit with no role session above it (started detached) is refused.
+    4. A Claude Code process above that is for no role folder: a plain session, treated as a shell outside any
+       role session. No Claude Code process above, read up to the machine's first process: outside any session.
+       In both cases the command's own `DELIVERY_ROLE`, `DELIVERY_ROLE_ID`, `DELIVERY_ROLE_DIR` and a role marker
+       in or above its directory are still read, and can only refuse (they are judged as before); they never grant.
+    5. Where the processes cannot be read to the machine's first process (a sandbox or container whose process 1
+       is not `systemd`, `init`, `launchd` or another init; no `/proc`; `ps` failing; Windows) and the command names
+       a role (one of those variables set, or a role marker in or above its directory), `install` and `uninstall`
+       are refused with the reason and what works: run it as a command of the Chief of Staff's or the host
+       manager's own session outside any sandbox, or from a shell outside every role folder with no
+       `DELIVERY_ROLE` variable set. With nothing naming a role, the command runs as from outside and says that the
+       processes could not be read. On macOS a process's environment is not read, so point 3's `DELIVERY_ROLE`
+       comparison is not made there, and the reader is built to the documented output of `ps` and `lsof` and
+       tested on canned output only.
+  - **The variables the job is written with** are the session's, not the command's. In a role session
+    `CLAUDE_CONFIG_DIR`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `HOME` and `DELIVERY_HOST` are taken from the
+    session process's own environment where it can be read (Linux), else from the `env` block `prepare-role.js`
+    wrote in the role folder's `.claude/settings.local.json`, else left unset (`HOME`: the account's own home
+    directory); `PATH` is the session's entries followed by the settings'. A value on the command that differs is
+    printed as a `Note:` line and not used; the host's team list is the one the session's `XDG_CONFIG_HOME` names.
+    From a shell outside any role session the installing shell's own variables are used, as before.
+  - **What is enforced live, and by what.** (1) The script's own check above, every time it runs, in whatever
+    form the command line took: it does not read the command line. (2) The native permission settings
+    `prepare-role.js` writes in each role folder: the allow rules for the lane's own commands (`watchdog-install`
+    for the Chief of Staff and the host manager) and the deny rules, with the session's permission mode. Nothing
+    else: the lane script (`hooks/scripts/lane.js`), which judges a command line in every form (a chain, a
+    wrapper, `bash -c`, `eval`, `$(...)`), is not registered in `hooks/hooks.json` and judges nothing in a live
+    session. What the script's check does not stop: a role session that can run any command as the owner's user
+    can write the same files itself, load code into node (`NODE_OPTIONS`), run a changed copy of the script, start
+    a process outside its own process tree and unit (`systemd-run --user`, cron, at), or start a new Claude Code
+    session in another role's folder through Claude Code's background service. Those are for the permission
+    settings to refuse; the check is not a sandbox.
+  What `--apply` writes:
   - `.delivery/watchdog/job.js`, a shim the job runs with `/usr/bin/env node`: it finds the plugin each
     run (a checkout stays where it is, unless the installed plugin is a newer version than it; a plugin installed by Claude Code is looked up in
     `~/.claude/plugins/installed_plugins.json`, so an update is picked up), then runs
     `watchdog.js run --project <root>`. No node or plugin version is pinned in the job.
   - macOS: `~/Library/LaunchAgents/com.delivery-plugin.watchdog.<hash>.plist`, a launchd agent every 15
-    minutes and at load, in the project root, with the installing shell's `PATH` followed by
+    minutes and at load, in the project root, with the installing session's `PATH` (a shell's own outside a role session) followed by
     `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, `/bin` and `~/.local/bin`, output to
     `.delivery/watchdog/job.log`, loaded with `launchctl bootstrap gui/<uid>`.
   - Linux with systemd: `~/.config/systemd/user/delivery-watchdog-<hash>.service` (`Type=oneshot`,
     `KillMode=process` so a wake outlives the run, `Environment="PATH=..."`) and `.timer`
     (`OnUnitActiveSec`, `Persistent=true`), enabled with `systemctl --user enable --now`. A user timer
-    runs only while you are logged in unless lingering is on: `loginctl enable-linger $USER`.
+    runs only while its user is logged in unless lingering is on. `install` reads that fact
+    (`loginctl show-user <user> --property=Linger`, the account's own name) and prints it: on, with nothing to
+    do; off, and what that means; or unreadable. With `--apply` a lingering that is off is turned on for that
+    user (`loginctl --no-ask-password enable-linger <user>`: systemd's own policy, `org.freedesktop.login1.set-self-linger`,
+    allows a user to do this for itself without a password; read on systemd 259) and the line says it was done.
+    A machine whose administrator changed that policy refuses at once, with no prompt; the line then says it is
+    the owner's step, once, with the exact command, and the Chief of Staff puts it in the owner queue.
   - Linux without systemd: one crontab line marked `# delivery-watchdog <hash>` (a second install
     replaces it; every `%` is escaped for cron; a crontab that cannot be read is never replaced, only "no crontab" counts as empty). Cron runs on clock minutes, so `--every` must divide the hour there (5m, 10m, 12m, 15m,
     20m, 30m, 1h).
