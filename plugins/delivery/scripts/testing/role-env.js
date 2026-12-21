@@ -29,7 +29,7 @@ function reapOnExit() {
 }
 
 // True when this process runs inside a bubblewrap seal made around it (pid 1 is bubblewrap, /tmp a tmpfs of
-// its own, the network private), proven by run-tests.js's own check, and then carries the seal the way the
+// its own, the account's home directory not mounted), proven here and by run-tests.js's own check, and then carries the seal the way the
 // runner hands it to a suite: a token in /tmp, named in DELIVERY_SEAL_ACTIVE. A token already there (an
 // earlier test file's) is taken as it is, once it matches. False on a host, where nothing is claimed.
 function adoptOuterSeal(env) {
@@ -39,6 +39,15 @@ function adoptOuterSeal(env) {
   const file = path.join('/tmp', R.SEAL_FILE);
   let token = null;
   try { token = fs.readFileSync(file, 'utf8').trim(); } catch (err) { token = null; }
+  // Always, token or no token: pid 1 is bubblewrap and the account's own home directory is not mounted. A
+  // token file alone proves nothing (a host with a tmpfs /tmp can hold a stale one), and a bubblewrap that
+  // binds the real home (another tool's sandbox) is not a seal: a test there could reach the real machine.
+  let init = null;
+  try { init = fs.readFileSync('/proc/1/comm', 'utf8').trim(); } catch (err) { init = null; }
+  if (init !== 'bwrap') return false;
+  let home = null;
+  try { home = require('os').userInfo().homedir; } catch (err) { return false; }
+  if (!home || fs.existsSync(home)) return false;
   if (R.sealProblem({ sealActive: token || '1' })) return false;
   if (!token) {
     token = require('crypto').randomBytes(16).toString('hex');
