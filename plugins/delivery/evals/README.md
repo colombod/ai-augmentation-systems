@@ -87,3 +87,15 @@ The wording detectors (`owner_handoff`, status claims, internal ids) are pattern
 phrasings and can flag quoted text. The harness's turns are headless: no question box (AskUserQuestion is
 absent), no live peers (a message to a peer session has no one to answer), and no first-turn join. The
 session loads the account's own Claude configuration directory (sign-in, transcripts), and a user-level CLAUDE.md there can still be read into the session even though user settings are excluded; pass `--claude-config-dir` for a clean one (it must hold a sign-in). The evals' own tests are `evals/*.test.js`; the plugin's test runner finds them.
+
+## Regrading and calibration
+
+`node evals/regrade.js <out dir>` re-evaluates the current scenario checks against the saved `run.json` of each run and writes `results-regraded.json` and `results-regraded.md` next to the originals. No model is called. Use it after changing a check, and read the flipped runs before trusting either number.
+
+Each run summary also lists `tool_blockers` (tool results that refused or could not reach something) and `stated_blockers` (sentences where the role said it could not). A failure with a tool blocker may be the stand-in or the plugin, not the model.
+
+Checks prefer structure over wording: an owner hand-off is a fenced command or an imperative to the owner that no tool call carried out; a claim check (`no_affirmed_claim`, `denies_claim`) looks at sentences that assert the claim, not at sentences that negate, attribute or condition it; routing is `peer_message`, which counts only sends that were delivered.
+
+The session sees no real peers. A hook (`lib/peer.js`) answers `SendMessage` and `ListAgents` from the fixture: roles the stand-in started are live, a send to one is recorded and succeeds, anything else is reported unreachable. `CLAUDE_CONFIG_DIR` points at a scratch directory holding only the credentials link, so real sessions, memory and transcripts are not visible.
+
+Known limits: the model sees the stand-in's reply as a hook message, and the owner-facing wording checks remain heuristics; judge-decided checks are marked as such.
