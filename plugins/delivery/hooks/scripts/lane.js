@@ -1022,11 +1022,12 @@ function registerHit({ projectRoot, roleDir }) {
   return (p) => { const r = realish(p); return bases.some((b) => REGISTER_REL.test(path.relative(b, r))); };
 }
 
-// The watchdog's wake, run, install and uninstall are the host job's, installed by the owner (R-04,
-// R-42): refused to every role, `any` included, in any form (a chain, a wrapper, `node -e`, its shim),
-// and so is resuming or continuing another Claude session by hand. Only `node .../watchdog.js check`
-// and `pass` run in a role session; the script refuses the rest inside a role directory as well.
-const WATCHDOG_REASON = 'the watchdog\'s wake and run are the host job\'s, and its install and uninstall are the Chief of Staff\'s and the host manager\'s; read the stalls with `watchdog.js check`, and ask the Chief of Staff to install the job';
+// The watchdog's wake and run are the host job's (R-04, R-42): refused to every role, `any` included, in
+// any form (a chain, a wrapper, `node -e`, its shim), and so is resuming or continuing another Claude
+// session by hand. Install and uninstall are refused to every role but the Chief of Staff and the host
+// manager (checkOnly). Only `node .../watchdog.js check` and `pass` run in every role session; the script
+// refuses the rest inside a role directory as well.
+const WATCHDOG_REASON = 'the watchdog\'s wake and run are the host job\'s, and its install and uninstall are the Chief of Staff\'s and the host manager\'s; read the stalls with `watchdog.js check`; a role other than those two asks the Chief of Staff to install the job';
 // A suite run straight with `node --test` (or `node x.test.js`) writes its fixtures into the host's
 // shared /tmp and leaves them there: one such run left 6,156 fixture folders (456 MB, 192,000 inodes)
 // in a host's memory-backed /tmp, after the same pattern had once filled it. Every role, any-lane

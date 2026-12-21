@@ -69,7 +69,7 @@ function parse(argv) {
   return o;
 }
 
-// A role session never wakes another session or installs a job (R-42): a role marker in or above the
+// A role session never wakes another session (R-42), and installs the job only as the Chief of Staff or the host manager (main): a role marker in or above the
 // working directory, or a role session's environment, refuses it whatever DELIVERY_ROLE says.
 function roleContext(cwd, env) {
   for (const k of ['DELIVERY_ROLE', 'DELIVERY_ROLE_ID', 'DELIVERY_ROLE_DIR']) if (env[k]) return `${k} is set`;
@@ -407,7 +407,7 @@ function kickWatchUnit(root, home) {
 }
 
 // A systemd job installed before the kick watch existed gets its path unit from the job's own run, so
-// the update reaches a running team with no reinstall (a role session may not install: R-42). Only the
+// the update reaches a running team with no reinstall (a role session other than the Chief of Staff's and the host manager's may not install). Only the
 // job this project recorded at this home; null when there is nothing to do.
 function ensureKickWatch(root, { home, exec } = {}) {
   const j = WD.installedJob(root);
@@ -854,17 +854,25 @@ function directoryPass(root, { home = os.homedir(), exec, sdFetch, env } = {}) {
   return parts.length ? `service directory: ${parts.join('; ')}` : null;
 }
 
-// The project a role session may install or remove the host job for: its own, or a product whose committed
-// team.json names that project as served_by (the Chief of Staff), or any team on this host's list (the host
-// manager). -> { root } | { refused }. who: lib/gate-context.js whoAmI.
+// The project a role session may install or remove the host job for: its own, or a product whose COMMITTED
+// team.json (git HEAD, never the working file) names that project as served_by on its chief-of-staff role
+// (lib/owner-stop.js servedBy), or any team on this host's list (the host manager). The role comes from the
+// session's valid role marker; the environment's role is read only where there is no marker.
+// -> { root } | { refused }. who: lib/gate-context.js whoAmI; cwd resolves a relative --project.
 const INSTALLERS = ['chief-of-staff', 'host-manager'];
-function installTarget(who, o, { env, home }) {
+function installTarget(who, o, { env, home, cwd = process.cwd() }) {
   const M = require('./lib/manifest.js');
-  const id = who.roleId || env.DELIVERY_ROLE_ID || M.canonicalRoleId(env.DELIVERY_ROLE) || null;
+  // a role marker in or above the working directory decides the role and the project, valid or not (the
+  // marker is valid only while DELIVERY_ROLE names its instance, which a command can change); the
+  // environment's role is read only where there is no marker at all
+  const found = require('./lib/gate-context.js').markerAt(cwd);
+  if (found && found.unreadable) return { refused: `the role marker ${found.unreadable} cannot be read` };
+  const mk = found ? found.marker : null;
+  const id = mk ? M.canonicalRoleId(mk.role || mk.instance) : who.roleId || env.DELIVERY_ROLE_ID || M.canonicalRoleId(env.DELIVERY_ROLE) || null;
   if (!INSTALLERS.includes(id)) return { refused: `${id ? `role ${id} is` : 'this session is'} neither of them; ask the Chief of Staff to install it` };
-  const real = (p) => { try { return fs.realpathSync(p); } catch (err) { return path.resolve(p); } };
+  const real = (p) => { try { return fs.realpathSync(path.resolve(cwd, p)); } catch (err) { return path.resolve(cwd, p); } };
   // the session's own project: its role marker's, else its environment's; never the --project it was asked for
-  const own = (who.roleDir ? who.root : null) || env.DELIVERY_PROJECT_ROOT || null;
+  const own = mk ? mk.project_root : (who.roleDir ? who.root : null) || env.DELIVERY_PROJECT_ROOT || null;
   if (!own) return { refused: 'its own project is not known (no role marker, no DELIVERY_PROJECT_ROOT)' };
   const target = o.project ? real(o.project) : real(own);
   if (target === real(own)) return { root: target };
@@ -874,11 +882,11 @@ function installTarget(who, o, { env, home }) {
       if (HM.teamRoots(HM.readHostTeams(HM.hostFile(env, home)).teams, []).some((r) => real(r) === target)) return { root: target };
     } catch (err) { /* the list is unreadable: judged as the Chief of Staff's below */ }
   }
-  try {
-    const { team } = M.loadManifest(target);
-    if ((team.roles || []).some((r) => r.served_by && real(r.served_by) === real(own))) return { root: target };
-  } catch (err) { /* an unreadable manifest is no product it serves */ }
-  return { refused: `${target} is neither its project nor a product it serves` };
+  const OSTOP = require('./lib/owner-stop.js');
+  for (const mine of [real(own), path.resolve(own)]) {
+    try { if (OSTOP.servedBy(target, mine).ok) return { root: target }; } catch (err) { /* unreadable: not served */ }
+  }
+  return { refused: `${target} is neither its project nor a product it serves (its committed team.json must name this project in served_by on its chief-of-staff role)` };
 }
 
 function main(argv, { cwd = process.cwd(), env = process.env, now, bd, rows, live, spawn, deliver, platform = process.platform, home = os.homedir(), exec, has, sweep, lockWaitMs, update = {}, revive, hostUnit, sleep, stopWake, kill: killFn, autoUp, upgradeDeps } = {}) {
@@ -895,7 +903,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, now, bd, rows, liv
       // (an owner has no terminal, and a step an agent can run is never handed to him); every other role, and
       // the wake and the run in any role, stay the host job's
       if (!['install', 'uninstall'].includes(cmd)) return { code: 1, out: `watchdog.js: ${cmd} is the host job's, run from a shell outside any role directory (${role}); a role session reads the stalls with \`watchdog.js check\` and acts on its own items.` };
-      const t = installTarget(who, o, { env, home });
+      const t = installTarget(who, o, { env, home, cwd });
       if (t.refused) return { code: 1, out: `watchdog.js: ${cmd} from a role session is the Chief of Staff's and the host manager's, for their own project and the products they serve (${role}): ${t.refused}` };
       root = t.root;
     }

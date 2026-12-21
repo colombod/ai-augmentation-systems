@@ -59,3 +59,17 @@ test('the Chief of Staff brief sends status questions to building.js, addresses 
   // the lane the brief names opens exactly what it says
   assert.match(brief, /^lane_bash:[^\n]*\bwatchdog-install\b/m);
 });
+
+test('an unreadable roster is said, never "nothing is being built"; a status not known to mean working is printed as it is; one root named twice is read once (L1-L3)', () => {
+  const bad = run([], { roster: () => { throw new Error('roster.json is not JSON'); } });
+  assert.equal(bad.code, 1);
+  assert.match(bad.out.split('\n')[0], /^Not known what is being built: could not read the roster/);
+  assert.equal(run([], { roster: () => { const e = new Error('none'); e.code = 'ENOENT'; throw e; } }).code, 0, 'a roster that is not there is empty');
+  const odd = run([{ pid: 1, cwd: dirOf('builder-1'), name: 'b', status: 'waiting' }, { pid: 2, cwd: dirOf('builder-2'), name: 'c' }]);
+  const l = odd.out.split('\n');
+  assert.match(l[0], /^Nothing is being built right now: 2 pieces of work are marked in progress but no session is working on them \(2 in a state not known to be working\)\.$/);
+  assert.match(l[1], /its session is in the state "waiting", not known to be working/);
+  assert.match(l[2], /its session is in the state "no status", not known to be working/);
+  const twice = B.main(['--project', root, '--project', `${root}/.`], { findRoot: () => root, live: [], now: NOW, bd: () => ({ list: () => beads }), pause: () => ({ paused: false }), roster: () => ({}) });
+  assert.equal(twice.out.split('\n').length, 3, 'two beads once, not four lines');
+});

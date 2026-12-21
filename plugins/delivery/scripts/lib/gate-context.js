@@ -136,4 +136,20 @@ function recordChecker(root, verifyRecord) {
 
 const maxUnverified = (team) => { const v = team && team.budget ? team.budget.max_unverified : undefined; return Number.isInteger(v) && v >= 0 ? v : G.DEFAULT_MAX_UNVERIFIED; };
 
-module.exports = { freshRoot, whoAmI, readStory, gateInputs, maxUnverified, writerProblem, recordChecker, ownerRecord, EVIDENCE_WRITERS };
+// The role marker in or above cwd, found by walking up from cwd only (never the environment's role directory,
+// which a session sets), valid or not: { marker } | { unreadable } | null when there is none. A marker is valid
+// only while DELIVERY_ROLE names its instance (hooks/scripts/role-context.js), so a command can unmake that;
+// a caller that decides who may act reads the marker this way, and the environment only where there is none.
+function markerAt(cwd) {
+  for (let d = path.resolve(cwd); ;) {
+    const f = path.join(d, '.delivery-role.json');
+    if (fs.existsSync(f)) {
+      try { const m = JSON.parse(fs.readFileSync(f, 'utf8')); return m && typeof m === 'object' ? { marker: m, file: f } : { unreadable: f }; } catch (err) { return { unreadable: f }; }
+    }
+    const up = path.dirname(d);
+    if (up === d) return null;
+    d = up;
+  }
+}
+
+module.exports = { markerAt, freshRoot, whoAmI, readStory, gateInputs, maxUnverified, writerProblem, recordChecker, ownerRecord, EVIDENCE_WRITERS };

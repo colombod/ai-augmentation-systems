@@ -296,11 +296,12 @@ test('B1: no role, `any` lanes included, can run the wake, the job or a resume i
     // quote-split, glob and variable command words, wrappers, substitutions and shells (re-check)
     `cla""ude --resume s -p go`, `node ${__dirname}/watchd?g.js run`, `node ${__dirname}/wat*.js wake`, 'c=claude; $c --resume s', `echo $(${wd} run)`, `timeout 5 ${wd} run`, `nohup ${wd} wake`, 'claude -cp go', 'sh -lc "claude --continue"', `eval "${wd} run"`,
     'claude --resume sess-delivery-lead -p "go"', 'claude -c -p go', '/usr/local/bin/claude --resume s --fork-session -p x', 'claude respawn all'];
-  // install and uninstall in their plain forms are the Chief of Staff's: every other role is refused them, and every
-  // form of them that adds a wrapper or code stays refused to the Chief of Staff too
-  const plainInstall = new Set([`env -u DELIVERY_ROLE_DIR ${wd} install --apply`, `${wd} uninstall`]);
+  // the plain uninstall is the Chief of Staff's (asserted below): every other role is refused it, and every
+  // form of install or uninstall that adds a wrapper, an env change or code stays refused to the Chief of Staff too
+  const plainInstall = new Set([`${wd} uninstall`]);
   for (const role of ['builder-1', 'spike-researcher', DM, COS, 'progress-observer']) {
     for (const f of forms) if (!(role === COS && plainInstall.has(f))) assert.ok(h.bash(role, f, { run: false }).deny, `${role}: ${f}`);
+    assert.equal(h.bash(role, `${wd} uninstall`, { run: false }).deny === null, role === COS, `${role}: the plain uninstall is the Chief of Staff's alone`);
     for (const f of [`${wd} install --apply; ${wd} wake`, `bash -c "${wd} install --apply && ${wd} run"`, `${wd} install --apply --force`, `${wd} install --apply --every x`, `echo $(${wd} wake)`]) assert.ok(h.bash(role, f, { run: false }).deny, `${role}: ${f}`);
     assert.equal(h.bash(role, `${wd} check`, { run: false }).deny, null, `${role} may check`);
     assert.equal(h.bash(role, `${wd} check --json`, { run: false }).deny, null);
@@ -2777,35 +2778,85 @@ test('auto-upgrade: of many processes taking a dead holder\'s lock at once, one 
 });
 
 // A role session installs the host job only when it is the Chief of Staff or the host manager, and only for its own
-// project or a product its team.json names in served_by: the owner has no terminal, so an agent does it (0.65.22).
-test('install and uninstall from a role session: the Chief of Staff for its own project and a product it serves; no other role, no other project', () => {
+// project or a product whose COMMITTED team.json names it in served_by on the chief-of-staff role: the owner has no
+// terminal, so an agent does it (0.65.22).
+const gitEnv = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid', GIT_CONFIG_NOSYSTEM: '1' };
+const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// a product folder with the fixture's team.json (+ hosts.json); servedBy: { role id: project } written into it; commit: a git repo
+function product(h, servedBy, { commit = true, afterCommit = null } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-prod-'));
+  fs.mkdirSync(path.join(dir, '.delivery', 'team'), { recursive: true });
+  const base = JSON.parse(fs.readFileSync(path.join(h.root, '.delivery', 'team', 'team.json'), 'utf8'));
+  const write = (by) => fs.writeFileSync(path.join(dir, '.delivery', 'team', 'team.json'), JSON.stringify({ ...base, roles: base.roles.map((r) => (by && by[r.id] ? { ...r, served_by: by[r.id] } : r)) }));
+  fs.copyFileSync(path.join(h.root, '.delivery', 'team', 'hosts.json'), path.join(dir, '.delivery', 'team', 'hosts.json'));
+  write(servedBy);
+  if (commit) {
+    for (const a of [['init', '-q'], ['add', '-A'], ['commit', '-q', '-m', 'p']]) spawnSync('git', ['-C', dir, ...a], { env: gitEnv });
+    if (afterCommit) write(afterCommit);
+  }
+  return dir;
+}
+
+test('install and uninstall from a role session: the Chief of Staff for its own project and a committed served product; no other role, no other project', () => {
   const h = harness({});
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-home-'));
-  const sdFetch = () => ({ unreachable: 'no directory in a test' });
-  const as = (role, args, cwd = h.roleDir(role)) => watchdog.main(args, { cwd, env: { ...process.env, DELIVERY_ROLE: role, DELIVERY_PROJECT_ROOT: h.root }, platform: 'darwin', home, has: () => false, hostUnit: { sdFetch } });
+  const as = (role, args, extra = {}) => watchdog.main(args, { cwd: h.roleDir(role), env: { ...process.env, DELIVERY_ROLE: role, DELIVERY_PROJECT_ROOT: h.root }, platform: 'darwin', home, has: () => false, hostUnit: { sdFetch: () => ({ unreachable: 'none in a test' }) }, ...extra });
   const own = as(COS, ['install']);
   assert.equal(own.code, 0, own.out);
-  assert.match(own.out, new RegExp(`runs \`watchdog.js run --project ${h.root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\``));
+  assert.match(own.out, new RegExp(`runs \`watchdog.js run --project ${esc(h.root)}\``));
   assert.equal(as(COS, ['uninstall']).code, 0);
-  // every other role, and the wake and the run of the Chief of Staff, are refused
   for (const role of ['builder-1', DM, 'progress-observer']) { const r = as(role, ['install']); assert.equal(r.code, 1, role); assert.match(r.out, /Chief of Staff's and the host manager's/); }
   assert.equal(as(COS, ['run']).code, 1);
   assert.equal(as(COS, ['wake']).code, 1);
-  // another project is refused unless its committed team.json names this one in served_by
-  const other = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-other-'));
-  fs.mkdirSync(path.join(other, '.delivery', 'team'), { recursive: true });
-  const base = JSON.parse(fs.readFileSync(path.join(h.root, '.delivery', 'team', 'team.json'), 'utf8'));
-  const write = (servedBy) => fs.writeFileSync(path.join(other, '.delivery', 'team', 'team.json'), JSON.stringify({ ...base, roles: base.roles.map((r) => (r.id === COS && servedBy ? { ...r, served_by: servedBy } : r)) }));
-  fs.copyFileSync(path.join(h.root, '.delivery', 'team', 'hosts.json'), path.join(other, '.delivery', 'team', 'hosts.json'));
-  write(null);
-  const no = as(COS, ['install', '--project', other]);
-  assert.equal(no.code, 1, no.out);
-  assert.match(no.out, /neither its project nor a product it serves/);
-  write(h.root);
-  const yes = as(COS, ['install', '--project', other]);
+  // H1: a product counts only by its committed team.json, naming this project on its chief-of-staff role
+  const served = product(h, { [COS]: h.root });
+  const yes = as(COS, ['install', '--project', served]);
   assert.equal(yes.code, 0, yes.out);
-  assert.match(yes.out, new RegExp(`--project ${fs.realpathSync(other).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
-  // a session whose role is not known (no marker, no role id) is refused too
-  const bare = watchdog.main(['install'], { cwd: h.root, env: { ...process.env, DELIVERY_ROLE: 'someone-else' }, platform: 'darwin', home, has: () => false });
-  assert.equal(bare.code, 1);
+  assert.match(yes.out, new RegExp(`--project ${esc(fs.realpathSync(served))}`));
+  const notServed = product(h, null);
+  assert.match(as(COS, ['install', '--project', notServed]).out, /neither its project nor a product it serves/);
+  // served_by written after the commit, in the working file only: refused
+  const uncommitted = product(h, null, { afterCommit: { [COS]: h.root } });
+  assert.equal(as(COS, ['install', '--apply', '--project', uncommitted]).code, 1, 'an uncommitted served_by serves nothing');
+  // served_by on a role that is not the Chief of Staff, committed: refused
+  const wrongRole = product(h, { 'builder': h.root });
+  assert.equal(as(COS, ['install', '--project', wrongRole]).code, 1, 'served_by counts on the chief-of-staff role only');
+  // not a git repository: refused
+  const noGit = product(h, { [COS]: h.root }, { commit: false });
+  assert.equal(as(COS, ['install', '--project', noGit]).code, 1, 'with no committed manifest to read, nothing is served');
+  assert.equal(fs.existsSync(path.join(noGit, '.delivery', 'watchdog')), false);
+  // a relative --project is read against the cwd the script was given (L5)
+  assert.equal(as(COS, ['install', '--project', path.relative(h.roleDir(COS), served)]).code, 0);
+  // no marker and no known role: refused
+  assert.equal(watchdog.main(['install'], { cwd: h.root, env: { ...process.env, DELIVERY_ROLE: 'someone-else' }, platform: 'darwin', home, has: () => false }).code, 1);
+});
+
+test('install from a role session, in a child process with the role environment: the marker names the role, and wins over the environment\'s role id (M3)', () => {
+  const h = harness({});
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-home-'));
+  const served = product(h, { [COS]: h.root });
+  const child = (role, env = {}, args = ['install', '--project', served]) => spawnSync('node', [path.join(__dirname, 'watchdog.js'), ...args], { cwd: h.roleDir(role), encoding: 'utf8', env: { ...process.env, HOME: home, DELIVERY_ROLE: role, DELIVERY_ROLE_DIR: h.roleDir(role), DELIVERY_PROJECT_ROOT: h.root, ...env } });
+  const ok = child(COS);
+  assert.equal(ok.status, 0, ok.stderr + ok.stdout);
+  assert.match(ok.stdout, /^Dry run\./);
+  // a builder's valid marker, with the Chief of Staff's role in its environment: refused
+  const spoof = child('builder-1', { DELIVERY_ROLE_ID: COS, DELIVERY_ROLE: COS });
+  assert.equal(spoof.status, 1, spoof.stdout + spoof.stderr);
+  assert.match(spoof.stderr, /role builder-1 is neither of them/);
+});
+
+test('install from the host manager\'s session: any team on the host list, none off it (M3)', () => {
+  const h = harness({});
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-home-'));
+  const listed = product(h, null);
+  const unlisted = product(h, null);
+  const HM = require('./lib/host-manager.js');
+  const env = { ...process.env, DELIVERY_ROLE: 'host-manager', DELIVERY_PROJECT_ROOT: h.root, XDG_CONFIG_HOME: path.join(home, 'cfg') };
+  HM.addHostTeam(HM.hostFile(env, home), listed);
+  const hm = (project) => watchdog.main(['install', '--project', project], { cwd: h.root, env, platform: 'darwin', home, has: () => false });
+  assert.equal(hm(listed).code, 0, hm(listed).out);
+  const off = hm(unlisted);
+  assert.equal(off.code, 1);
+  assert.match(off.out, /neither its project nor a product it serves/);
+  assert.equal(hm(h.root).code, 0, 'its own project');
 });

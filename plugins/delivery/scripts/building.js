@@ -26,6 +26,7 @@ function parse(argv) {
 }
 
 // "dev@pc/builder-1" -> "builder-1"; a bare instance stays; null for no holder
+const WORKING = new Set(['busy', 'working']);
 const holderOf = (assignee) => { const s = String(assignee || '').trim(); return s ? s.slice(s.lastIndexOf('/') + 1) : null; };
 const one = (s) => String(s === undefined || s === null ? '' : s).replace(/\s+/g, ' ').trim();
 const ago = (iso, now) => {
@@ -48,7 +49,8 @@ function readProduct(root, live, now, deps) {
   try { beads = (deps.bd ? deps.bd(root) : require('./lib/bd.js').makeBd({ cwd: root, timeoutMs: 15000 })).list({ status: 'in_progress' }) || []; } catch (err) { out.unreadable.push(`the in-progress beads (${one(err.message).slice(0, 100)})`); }
   try { out.paused = Boolean((deps.pause || ((r) => require('./lib/goal.js').activePause(r, { warn: false })))(root).paused); } catch (err) { out.unreadable.push("the owner's pause"); }
   let roster = {};
-  try { roster = (deps.roster ? deps.roster(root) : require('./lib/roster.js').readRoster(root).instances) || {}; } catch (err) { roster = {}; }
+  // a roster file that is not there is an empty one; one that cannot be read is said (it places the holders' directories)
+  try { roster = (deps.roster ? deps.roster(root) : require('./lib/roster.js').readRoster(root).instances) || {}; } catch (err) { if (err && err.code === 'ENOENT') roster = {}; else out.unreadable.push(`the roster (${one(err && err.message).slice(0, 100)})`); }
   if (live === null) out.unreadable.push('the open sessions (`claude agents --json` failed)');
   for (const b of beads) {
     const holder = holderOf(b.assignee);
@@ -58,7 +60,10 @@ function readProduct(root, live, now, deps) {
       const e = roster[holder] || {};
       const roleDir = e.role_dir || path.join(root, '..', `${team.project}-team`, holder);
       const mine = OS.liveOf(holder, { roleDir, live, prefix: team.prefix }) || [];
-      session = !mine.length ? 'missing' : mine.some((s) => s.status && s.status !== 'idle') ? 'working' : 'idle';
+      // claude agents --json gives "busy" or "idle" (lib/one-session.js reads any other status as busy); here only
+      // a status known to mean working counts as working, and one not known is printed as it is
+      const states = mine.map((s) => String(s.status || ''));
+      session = !mine.length ? 'missing' : states.some((x) => WORKING.has(x)) ? 'working' : states.every((x) => x === 'idle') ? 'idle' : `other: ${states.find((x) => x !== 'idle') || 'no status'}`;
     }
     out.beads.push({ id: b.id, title: one(b.title), holder, session, last: b.updated_at || b.created_at || null });
   }
@@ -76,21 +81,23 @@ function headline(products) {
   const pre = paused.length ? `The team is paused by the owner${products.length > 1 ? ` (${paused.map((p) => p.product).join(', ')})` : ''}. ` : '';
   if (!all.length) return `${pre}Nothing is being built right now: no work is marked in progress.`;
   const n = (k) => all.filter((b) => b.session === k).length;
+  const others = all.filter((b) => b.session.startsWith('other') || b.session === 'unknown').length;
   const plural = (c, w) => `${c} ${w}${c === 1 ? '' : 's'}`;
   if (!n('working')) {
-    const why = !n('idle') ? 'no builder session is running' : `no session is working on ${all.length === 1 ? 'it' : 'them'} (${[n('idle') ? `${n('idle')} idle` : '', n('missing') ? `${n('missing')} with no session` : ''].filter(Boolean).join(', ')})`;
+    const why = !n('idle') && !others ? 'no builder session is running' : `no session is working on ${all.length === 1 ? 'it' : 'them'} (${[n('idle') ? `${n('idle')} idle` : '', n('missing') ? `${n('missing')} with no session` : '', others ? `${others} in a state not known to be working` : ''].filter(Boolean).join(', ')})`;
     return `${pre}Nothing is being built right now: ${plural(all.length, 'piece')} of work ${all.length === 1 ? 'is' : 'are'} marked in progress but ${why}.`;
   }
-  return `${pre}${n('working')} of ${plural(all.length, 'piece')} of work in progress ${n('working') === 1 ? 'has' : 'have'} a session working on it now${n('idle') + n('missing') ? `; ${n('idle') + n('missing')} ${n('idle') + n('missing') === 1 ? 'has' : 'have'} none working` : ''}.`;
+  return `${pre}${n('working')} of ${plural(all.length, 'piece')} of work in progress ${n('working') === 1 ? 'has' : 'have'} a session working on it now${all.length - n('working') ? `; ${all.length - n('working')} ${all.length - n('working') === 1 ? 'has' : 'have'} none working` : ''}.`;
 }
 
 const SESSION_WORDS = { working: 'its session is working', idle: 'its session is idle', missing: 'no session of it is running', unknown: 'whether its session runs is not known' };
+const sessionWords = (k) => SESSION_WORDS[k] || `its session is in the state "${k.replace(/^other: /, '')}", not known to be working`;
 
 function lines(products, now) {
   const out = [headline(products)];
   for (const p of products) {
     for (const u of p.unreadable) out.push(`${p.product}: could not read ${u}.`);
-    for (const b of p.beads) out.push(`${p.product}: ${b.title || 'untitled work'} (${b.id}): held by ${b.holder || 'nobody'}, ${SESSION_WORDS[b.session]}${p.paused ? ', the team is paused' : ''}, last activity ${ago(b.last, now)}.`);
+    for (const b of p.beads) out.push(`${p.product}: ${b.title || 'untitled work'} (${b.id}): held by ${b.holder || 'nobody'}, ${sessionWords(b.session)}${p.paused ? ', the team is paused' : ''}, last activity ${ago(b.last, now)}.`);
   }
   return out;
 }
@@ -99,7 +106,8 @@ function main(argv, { cwd = process.cwd(), env = process.env, findRoot, live, no
   let a;
   try { a = parse(argv); } catch (err) { return { code: 2, out: `building.js: ${err.message}\n${USAGE}` }; }
   const here = (findRoot || require('./lib/manifest.js').findProjectRoot)(cwd);
-  const roots = [...new Set([...(here ? [here] : []), ...a.projects.map((r) => path.resolve(cwd, r))])];
+  const real = (p) => { try { return require('fs').realpathSync(p); } catch (err) { return path.resolve(p); } };
+  const roots = [...new Set([...(here ? [here] : []), ...a.projects.map((r) => path.resolve(cwd, r))].map(real))];
   if (!roots.length) return { code: 2, out: `building.js: no project here; pass --project <root>\n${USAGE}` };
   const list = live !== undefined ? live : require('./watchdog.js').liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env);
   const products = roots.map((r) => readProduct(r, list, now, deps));

@@ -11,6 +11,7 @@
 // --json) and says which one runs in it, by the name ListAgents shows, or by its socket (uds:<path>) when
 // that name holds an "@", which SendMessage refuses. Run it before a send, never send to a remembered name.
 // Exit codes: 0 a session found; 1 none runs now or the sessions cannot be read; 2 usage.
+const fs = require('fs');
 const path = require('path');
 const { whoAmI } = require('./lib/gate-context.js');
 
@@ -41,19 +42,27 @@ function resolve(root, team, want, { live, roster = {}, socketOf = require('./li
   if (mine === null) return { error: 'the open sessions could not be read (`claude agents --json` failed), so which session runs is not known' };
   const sessions = mine.map((s) => {
     const name = s.name ? String(s.name) : '';
-    const sock = !name || name.includes('@') ? socketOf(s.pid) : null;
-    return { name: name || null, to: name && !name.includes('@') ? name : sock ? `uds:${sock}` : null, status: s.status || null, pid: s.pid || null, sessionId: s.sessionId || null, cwd: s.cwd || null };
+    const sock = socketOf(s.pid);
+    return { name: name || null, uds: sock ? `uds:${sock}` : null, to: name && !name.includes('@') ? name : sock ? `uds:${sock}` : null, status: s.status || null, pid: s.pid || null, sessionId: s.sessionId || null, cwd: s.cwd || null };
   });
-  return { instance: r.to, sessions };
+  // two sessions in one role directory: the roster's own session when it names one of them, else none is chosen
+  let chosen = null;
+  if (sessions.length > 1) {
+    const own = sessions.filter((x) => x.sessionId && (e.session_id === x.sessionId || e.remote_session_id === x.sessionId));
+    if (own.length === 1) chosen = own[0];
+    return { instance: r.to, sessions, ...(chosen ? { chosen } : { ambiguous: true }) };
+  }
+  return { instance: r.to, sessions, chosen: sessions[0] || null };
 }
 
 function lines(res, want) {
   if (res.error) return [`Unreadable: ${res.error}.`];
   if (res.unknown) return [`No role "${want}" on this team (instances: ${res.names.join(', ')}).`];
   if (!res.sessions.length) return [`No session of ${res.instance} runs now, so a message to it is not delivered. The Chief of Staff starts it with team-revive.js start; until then write what it needs as a note on its bead.`];
-  const out = res.sessions.map((s) => (s.to ? `${res.instance}: send to "${s.to}"${s.status ? ` (${s.status})` : ''}.` : `${res.instance}: a session runs (pid ${s.pid || 'unknown'}) but it has no name and no socket to send to.`));
-  if (res.sessions.length > 1) out.push(`${res.instance} runs ${res.sessions.length} sessions: one per role is the rule; the Chief of Staff's team-revive.js check names it.`);
-  out.push('Use the name as printed, in this turn: Claude Code names a restarted session again, so a name from an earlier turn may reach nobody.');
+  const say = (s, lead) => (s.to ? `${res.instance}: ${lead}send to "${s.to}"${s.status ? ` (${s.status})` : ''}${s.uds && s.uds !== s.to ? `, or to ${s.uds}` : ''}.` : `${res.instance}: a session runs (pid ${s.pid || 'unknown'}) but it has no name and no socket to send to.`);
+  if (res.ambiguous) return [`${res.instance} runs ${res.sessions.length} sessions in its directory (${res.sessions.map((s) => s.name || s.sessionId || `pid ${s.pid}`).join(', ')}) and none is the roster's own, so no address is given: one per role is the rule; team-revive.js check names it.`];
+  const out = [say(res.chosen, res.sessions.length > 1 ? `of its ${res.sessions.length} sessions the roster's own: ` : '')];
+  out.push('Use it as printed, in this turn: Claude Code names a restarted session again, so a name from an earlier turn may reach nobody.');
   return out;
 }
 
@@ -61,14 +70,33 @@ function main(argv, { cwd = process.cwd(), env = process.env, live, who: given, 
   let o;
   try { o = parse(argv); } catch (err) { return { code: 2, out: `session-address.js: ${err.message}\n${USAGE}` }; }
   if (o._.length !== 1) return { code: 2, out: USAGE };
-  const who = given || whoAmI({ cwd, env, project: o.project });
+  let who = given || whoAmI({ cwd, env, project: o.project });
+  // inside a role session whoAmI takes the project from the marker, so --project is resolved here, and only
+  // for the session's own project or a product its committed team.json says it serves
+  const mark = given ? null : require('./lib/gate-context.js').markerAt(cwd);
+  if (mark && mark.unreadable) return { code: 1, out: `session-address.js: the role marker ${mark.unreadable} cannot be read.` };
+  if (mark && o.project) {
+    // the marker's project, whether or not DELIVERY_ROLE makes it valid
+    who = { ...who, root: mark.marker.project_root || who.root };
+    const real = (p) => { try { return fs.realpathSync(path.resolve(cwd, p)); } catch (err) { return path.resolve(cwd, p); } };
+    const target = real(o.project);
+    if (target !== real(who.root)) {
+      const OSTOP = require('./lib/owner-stop.js');
+      let ok = false;
+      for (const mine of [real(who.root), path.resolve(who.root)]) { try { if (OSTOP.servedBy(target, mine).ok) ok = true; } catch (err) { /* not served */ } }
+      if (!ok) return { code: 1, out: `session-address.js: ${target} is neither this session's project nor a product it serves.` };
+      let team = null;
+      try { team = require('./lib/manifest.js').loadManifest(target).team; } catch (err) { return { code: 1, out: `session-address.js: the team.json of ${target} cannot be read.` }; }
+      who = { ...who, root: target, team };
+    }
+  }
   if (!who.root || !who.team) return { code: 2, out: 'session-address.js: no project found; pass --project <root>' };
   let liveList = live;
   if (liveList === undefined) liveList = require('./watchdog.js').liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env);
   let ro = roster;
   if (ro === undefined) { try { ro = require('./lib/roster.js').readRoster(who.root).instances || {}; } catch (err) { ro = {}; } }
   const res = resolve(who.root, who.team, o._[0], { live: liveList, roster: ro });
-  const found = Boolean(res.sessions && res.sessions.some((s) => s.to));
+  const found = Boolean(res.chosen && res.chosen.to);
   return { code: found ? 0 : 1, out: o.json ? JSON.stringify(res, null, 2) : lines(res, o._[0]).join('\n') };
 }
 
