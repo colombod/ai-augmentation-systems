@@ -128,23 +128,28 @@ test('host-manager.js run-session: the first process of a role session\'s unit r
   const HMS = require('./host-manager.js');
   const calls = [];
   const deps = { execve: (file, argv) => { calls.push(argv); }, resolveBin: (b) => `/opt/bin/${b}`, live: [], now: '2026-12-21T00:00:00Z' };
-  // the unit's own first process: no Claude Code session above it, in the unit the plugin wrote for that instance
+  // the unit's own first process: no Claude Code session above it, in the unit the plugin wrote for that instance;
+  // it is the unit's main process (5000, as the service manager gives it). A scope has no main process.
   const unitOf = (unit, cwd) => tree([{ comm: 'node', cwd }, { comm: 'systemd' }], { unit });
-  const run = (instance, procs) => HMS.main(['run-session', '--project', t.root, '--instance', instance], { cwd: t.dir(instance), env: { DELIVERY_ROLE: instance, DELIVERY_HOST: 'pc', PATH: '/usr/bin' }, procs, ...deps });
+  const mainOf = (unit) => (/\.service$/.test(unit) ? 5000 : null);
+  const run = (instance, procs, mainPid = mainOf) => HMS.main(['run-session', '--project', t.root, '--instance', instance], { cwd: t.dir(instance), env: { DELIVERY_ROLE: instance, DELIVERY_HOST: 'pc', PATH: '/usr/bin' }, procs, mainPid, ...deps });
   const cosUnit = 'delivery-role-chief-of-staff-0a1b2c3d.service';
   const ok = run(COS, unitOf(cosUnit, t.dir(COS)));
   assert.doesNotMatch(ok.out, /is the host manager's/, ok.out);
   const hm = run('host-manager', unitOf('delivery-host-manager.service', t.dir('host-manager')));
   assert.doesNotMatch(hm.out, /is the host manager's/, hm.out);
-  // another instance in that unit, a builder's unit, a scope, and a command in no unit naming the role: refused
-  for (const [what, instance, procs] of [
+  // another instance in that unit, a builder's unit, a scope, a command started detached in the right unit (the
+  // unit's main process is not above it), a main process that cannot be read, and a session naming the role: refused
+  for (const [what, instance, procs, mainPid] of [
     ['the Chief of Staff in the host manager\'s unit', COS, unitOf('delivery-host-manager.service', t.dir(COS))],
     ['the host manager in the Chief of Staff\'s unit', 'host-manager', unitOf(cosUnit, t.dir('host-manager'))],
     ['the Chief of Staff in a builder\'s unit', COS, unitOf('delivery-role-builder-1-0a1b2c3d.service', t.dir(COS))],
     ['the Chief of Staff in its own scope', COS, unitOf('delivery-role-chief-of-staff-1797788864123.scope', t.dir(COS))],
+    ['a command started detached in the Chief of Staff\'s unit', COS, unitOf(cosUnit, t.dir(COS)), () => 7777],
+    ['the unit\'s main process cannot be read', COS, unitOf(cosUnit, t.dir(COS)), () => null],
     ['a builder\'s session claiming the Chief of Staff', COS, inSession(t.dir('builder-1'), { cmdCwd: t.dir(COS) })],
   ]) {
-    const r = run(instance, procs);
+    const r = run(instance, procs, mainPid);
     assert.equal(r.code, 1, `${what}: ${r.out}`);
     assert.match(r.out, /run-session is the host manager's/, what);
   }
