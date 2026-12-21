@@ -3233,6 +3233,7 @@ test('install reads whether lingering is on and says the fact; --apply turns it 
   const refused = go(['install', '--apply'], loginctl({ linger: 'no', enable: 'refused' }));
   assert.equal(refused.code, 0, refused.out);
   assert.equal(refused.out.split('\n').filter((l) => /Only the owner can take this step: it goes in the owner queue once, with exactly this command for a terminal on this machine: loginctl enable-linger dev$/.test(l)).length, 1);
+  assert.equal(refused.out.split('\n').filter((l) => /enable-linger/.test(l)).length, 1, 'the step is said once in the whole output');
   assert.equal(go(['uninstall'], loginctl({ linger: 'yes' })).code, 0);
 });
 

@@ -1394,6 +1394,45 @@ test('restart and tick are the host manager\'s in a role session; status reads i
   assert.equal(m.run(['install']).code, 2, 'install needs --project');
 });
 
+// Third review of 0.65.22: the role judged was the command's own DELIVERY_ROLE_ID. It is the role session above
+// the command (lib/session-identity.js); the command's variables are read only where none is above.
+test('restart, tick and a start are judged for the role session that runs them: DELIVERY_ROLE_ID=host-manager or chief-of-staff on a builder\'s command gives nothing, and blank variables hide no session', () => {
+  const { inSession, noSession, tree, claude } = require('./testing/fake-procs.js');
+  const { seatedTeam } = require('./testing/seated-team.js');
+  const TR = require('./team-revive.js');
+  const t = seatedTeam('acme', { hostManager: true });
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-scratch-'));
+  const borrowed = [{ DELIVERY_ROLE: 'host-manager', DELIVERY_ROLE_ID: 'host-manager' }, { DELIVERY_ROLE: 'chief-of-staff', DELIVERY_ROLE_ID: 'chief-of-staff' }, { DELIVERY_ROLE_ID: 'host-manager', DELIVERY_ROLE_DIR: '' }, { DELIVERY_ROLE: '', DELIVERY_ROLE_ID: '', DELIVERY_ROLE_DIR: '' }];
+  for (const env of borrowed) {
+    for (const cwd of [scratch, t.dir('host-manager'), t.dir('chief-of-staff')]) {
+      const procs = inSession(t.dir('builder-1'), { cmdCwd: cwd });
+      // who is what the command's directory and variables gave before: the marker of the folder it sits in
+      const who = { roleId: env.DELIVERY_ROLE_ID || null };
+      for (const cmd of ['restart', 'tick', 'install-front-door-on-record']) assert.match(HMS.refusal(cmd, cwd, env, who, undefined, { procs }) || '', new RegExp(`is the host manager's \\(the role session of builder-1 in .* runs this command, role builder\\)`), `${cmd} ${JSON.stringify(env)}`);
+      for (const cmd of ['install', 'install-role', 'install-front-door']) assert.match(HMS.refusal(cmd, cwd, env, who, undefined, { procs }) || '', /writes this machine's user units and runs from a shell outside any role session/);
+      assert.match(TR.refusal(cwd, env, who, { procs }) || '', /^team-revive\.js: start is the Chief of Staff's, the host manager's and the host job's \(the role session of builder-1 in .* runs this command, role builder\)/);
+    }
+  }
+  // the host manager's and the Chief of Staff's own sessions keep what is theirs, whatever their command's variables say
+  for (const env of [{}, { DELIVERY_ROLE: 'builder-1', DELIVERY_ROLE_ID: 'builder' }]) {
+    assert.equal(HMS.refusal('restart', scratch, env, { roleId: env.DELIVERY_ROLE_ID || null }, undefined, { procs: inSession(t.dir('host-manager')) }), null);
+    assert.equal(TR.refusal(scratch, env, { roleId: env.DELIVERY_ROLE_ID || null }, { procs: inSession(t.dir('chief-of-staff')) }), null);
+    assert.match(HMS.refusal('restart', scratch, env, { roleId: null }, undefined, { procs: inSession(t.dir('chief-of-staff')) }), /restart is the host manager's .*role chief-of-staff/);
+  }
+  // a session started inside another has no role to judge: refused
+  const two = tree([{ comm: 'node' }, { comm: 'bash' }, claude(t.dir('host-manager')), { comm: 'bash' }, claude(t.dir('builder-1'))]);
+  assert.match(HMS.refusal('restart', scratch, { DELIVERY_ROLE_ID: 'host-manager' }, { roleId: 'host-manager' }, undefined, { procs: two }), /restart is the host manager's \(the Claude Code processes above this command are for more than one role folder/);
+  assert.match(TR.refusal(scratch, { DELIVERY_ROLE_ID: 'chief-of-staff' }, { roleId: 'chief-of-staff' }, { procs: two }), /start is the Chief of Staff's/);
+  // with no session above (the host job, a shell), nothing is refused unless the command names a role
+  assert.equal(HMS.refusal('restart', scratch, {}, { roleId: null }, undefined, { procs: noSession() }), null);
+  assert.equal(TR.refusal(scratch, {}, { roleId: null }, { procs: noSession() }), null);
+  // through main: the builder's command with the host manager's role id is refused before anything is read
+  const m = machine();
+  const r = m.run(['restart'], { env: { DELIVERY_ROLE_ID: 'host-manager' }, who: { roleId: 'host-manager' }, procs: inSession(t.dir('builder-1')) });
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /restart is the host manager's .*role builder/);
+});
+
 test('in a builder role directory, a caller passing cwd / and an empty env, or who host-manager, does not get past the guards of restart, tick, install and the start pass', () => {
   const m = machine({ alphaRoles: [{ id: 'builder', host: 'pc' }, { id: 'host-manager', host: 'pc' }], beads: { alpha: [{ id: 'al-1', status: 'in_progress', assignee: 'builder', updated_at: ago(40) }] } });
   const dir = m.alpha.dir('builder');

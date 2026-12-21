@@ -1053,13 +1053,18 @@ function runSession(root, o, { env = process.env, home = os.homedir(), hostname,
 
 // restart and tick start sessions and host jobs: in a role session they are the host manager's alone.
 // install changes the machine's own units: never from a role session.
-function refusal(cmd, cwd, env, who, instance) {
-  const role = WD().roleContext(cwd, env);
+// Which session runs the command is read from the processes above it (lib/session-identity.js): the role judged
+// is that session's own, whatever DELIVERY_ROLE_ID the command carries (a builder's `DELIVERY_ROLE_ID=host-manager
+// host-manager.js restart` was the host manager's before). The command's variables and the marker in its directory
+// are read only where no role session is above, where they can only refuse. procs: tests.
+function refusal(cmd, cwd, env, who, instance, { procs } = {}) {
+  const sid = require('./lib/session-identity.js').identify(procs ? { procs } : {});
+  const role = WD().roleContext(cwd, env, { identity: sid });
   if (!role) return null;
   if (cmd === 'install-role') return `host-manager.js: install-role writes this machine's user units and runs from a shell outside any role session (${role}); start.js --launch --keep-alive runs it.`;
   if (cmd === 'install-front-door') return `host-manager.js: install-front-door writes this machine's user units and runs from a shell outside any role session (${role}); the owner installs it with start.js --migrate --apply.`;
   if (cmd === 'install') return `host-manager.js: install writes this machine's user units and runs from a shell outside any role session (${role}); watchdog.js install --apply runs it too, and so does each run of the watchdog's host job when the units are missing.`;
-  const id = (who && who.roleId) || env.DELIVERY_ROLE_ID || M.canonicalRoleId(env.DELIVERY_ROLE) || null;
+  const id = sid.kind === 'role' ? sid.roleId : sid.kind === 'unclear' ? null : (who && who.roleId) || env.DELIVERY_ROLE_ID || M.canonicalRoleId(env.DELIVERY_ROLE) || null;
   if (id === HM.ROLE) return null;
   if (cmd === 'install-front-door-on-record') return `host-manager.js: installing the front door on the owner's record is the host manager's (${role}${id ? `, role ${id}` : ''}); message the host manager with the record id.`;
   // the Chief of Staff's own unit runs run-session in its role directory, for that role alone
@@ -1076,7 +1081,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, who, ...deps } = {
   // the install itself is refused in a role session
   if (cmd !== 'status' && cmd !== 'directory' && !(cmd === 'install-front-door' && o.dryRun)) {
     const me = who || (() => { try { return require('./lib/gate-context.js').whoAmI({ cwd, env }); } catch (err) { return {}; } })();
-    const no = refusal(cmd, cwd, env, me, o.instance);
+    const no = refusal(cmd, cwd, env, me, o.instance, { procs: deps.procs });
     if (no) return { code: 1, out: no };
   }
   const d = { env, cwd, who, ...deps };
@@ -1114,7 +1119,8 @@ module.exports = { heldByStop, UNIT_ROLES, registerUnits, installFrontDoor, fron
 
 if (require.main === module) {
   let r;
-  try { r = main(process.argv.slice(2)); } catch (err) { r = { code: 2, out: `host-manager.js: ${err.message}\n${USAGE}` }; }
+  // the real processes above this one, whatever a module loaded before this script may have set
+  try { r = main(process.argv.slice(2), { procs: require('./lib/session-identity.js').realProcs() }); } catch (err) { r = { code: 2, out: `host-manager.js: ${err.message}\n${USAGE}` }; }
   (r.code ? process.stderr : process.stdout).write(`${r.out}\n`);
   process.exitCode = r.code;
 }

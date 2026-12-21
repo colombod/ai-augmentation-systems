@@ -364,6 +364,31 @@ test('watchdog.js pass --record is the manager\'s: another role session is refus
   assert.equal(watchdog.main(['pass'], { cwd: h.root, env, now: '2026-11-03T02:00:00Z', live: null, bd }).code, 0, 'reading the pass stays open');
 });
 
+// Third review of 0.65.22: the caller of pass --record was read from DELIVERY_ROLE, which the command sets. It is
+// the role session above the command (lib/session-identity.js).
+test('watchdog.js pass --record judges the role session that runs it: a blank or borrowed DELIVERY_ROLE changes nothing', () => {
+  const { inSession, tree, claude } = require('./testing/fake-procs.js');
+  const h = harness({ beads: { 'ex-a': { id: 'ex-a', status: 'in_progress', assignee: 'dev@pc/builder-1', updated_at: '2026-11-02T20:00:00Z' } } });
+  // the harness keeps role folders outside <project>-team: the roster records where each one is
+  for (const i of ['builder-1', DM]) registerInstance(h.root, { instance: i, session_id: `s-${i}`, host: 'pc', model: 'sonnet', role_dir: h.roleDir(i), now: '2026-11-03T01:00:00Z' });
+  const base = { ...process.env, BD_FAKE_STORE: h.store, PATH: `${path.join(__dirname, 'testing')}${path.delimiter}${process.env.PATH}` };
+  const bd = require('./lib/bd.js').makeBd({ cwd: h.root, env: base });
+  const pass = (sessionOf, env, procs) => watchdog.main(['pass', '--record', '--project', h.root], { cwd: h.root, env: { ...base, ...env }, now: '2026-11-03T02:00:00Z', live: null, bd, procs: procs || inSession(h.roleDir(sessionOf)) });
+  for (const env of [{ DELIVERY_ROLE: '' }, { DELIVERY_ROLE: DM, DELIVERY_ROLE_DIR: h.roleDir(DM) }, {}]) {
+    const out = pass('builder-1', env);
+    assert.equal(out.code, 1, out.out);
+    assert.match(out.out, /pass --record is delivery-lead's; builder-1 runs watchdog\.js pass to read it/);
+  }
+  // a session started inside another is refused the record
+  const two = pass('builder-1', {}, tree([{ comm: 'node' }, { comm: 'bash' }, claude(h.roleDir(DM)), { comm: 'bash' }, claude(h.roleDir('builder-1'))]));
+  assert.equal(two.code, 1);
+  assert.match(two.out, /^watchdog\.js: pass --record is refused: the Claude Code processes above this command are for more than one role folder/);
+  assert.ok(!fs.existsSync(RW.file(h.root)));
+  // the manager's own session records, whatever its command's DELIVERY_ROLE says
+  assert.equal(pass(DM, { DELIVERY_ROLE: 'builder-1' }).code, 0);
+  assert.ok(fs.existsSync(RW.file(h.root)));
+});
+
 // hjx.1.6.12.1: the pass assigned only the first top-priority bead to the first free builder, one a pass,
 // so other free builders sat idle beside ready work. Every free live builder is now paired with a ready
 // item of its own, in priority order, P0 or not.

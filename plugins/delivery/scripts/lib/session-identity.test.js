@@ -19,16 +19,16 @@ test('a Claude Code process is recognised by each name it runs under, and nothin
   for (const p of [
     { comm: 'claude', exe: '/usr/bin/node', argv: ['claude'] },
     { comm: 'node', exe: '/usr/local/bin/claude', argv: ['node'] },
-    { comm: '2.1.353', exe: '/home/u/.local/share/claude/versions/2.1.353', argv: ['claude', 'remote-control', '--name', 'x'] },
+    { comm: '2.1.353', exe: '/opt/u/.local/share/claude/versions/2.1.353', argv: ['claude', 'remote-control', '--name', 'x'] },
     { comm: '2.1.353', exe: null, argv: ['claude remote-control --name chief-of-staff --spawn same-dir'] },
     { comm: 'node', exe: '/usr/bin/node', argv: ['node', '/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js', '-p'] },
-    { comm: 'MainThread', exe: '/usr/bin/node', argv: ['/home/u/.local/share/claude/versions/2.1.353', '--print'] },
+    { comm: 'MainThread', exe: '/usr/bin/node', argv: ['/opt/u/.local/share/claude/versions/2.1.353', '--print'] },
     { comm: 'claude.exe', exe: 'C:\\Users\\u\\claude.exe', argv: [] },
   ]) assert.equal(SI.isSession(p), true, JSON.stringify(p));
   for (const p of [
     null,
     { comm: 'bash', exe: '/usr/bin/bash', argv: ['bash', '-c', 'claude -p hello'] },
-    { comm: 'node', exe: '/usr/bin/node', argv: ['node', '/plugins/delivery/scripts/watchdog.js', 'install'] },
+    { comm: 'node', exe: '/usr/bin/node', argv: ['node', '/opt/delivery/scripts/watchdog.js', 'install'] },
     { comm: 'claude-wrapper', exe: '/usr/bin/claude-wrapper', argv: ['claude-wrapper'] },
     { comm: 'systemd', exe: '/usr/lib/systemd/systemd', argv: ['/usr/lib/systemd/systemd', '--user'] },
     { comm: 'node', exe: '/usr/bin/node', argv: ['node', 'x.js', 'y', '/x/claude-code/cli.js'] },
@@ -186,12 +186,12 @@ test('Linux: the processes are read from /proc as the kernel writes it (a name w
   };
   proc(1, 0, 'systemd', { exe: '/usr/lib/systemd/systemd' });
   // the session re-executed itself and its file was since replaced by an update: the kernel appends " (deleted)"
-  proc(700, 1, '2.1.353', { exe: '/home/u/.local/share/claude/versions/2.1.353 (deleted)', cmd: ['claude', 'remote-control'], cwd: t.dir(COS), environ: { DELIVERY_ROLE: COS, PATH: '/usr/bin:/bin', EMPTY: '', 'A=B': 'x' }, cgroup: '0::/user.slice/user-1000.slice/user@1000.service/app.slice/delivery-role-chief-of-staff-0a1b2c3d.service' });
+  proc(700, 1, '2.1.353', { exe: '/opt/u/.local/share/claude/versions/2.1.353 (deleted)', cmd: ['claude', 'remote-control'], cwd: t.dir(COS), environ: { DELIVERY_ROLE: COS, PATH: '/usr/bin:/bin', EMPTY: '', 'A=B': 'x' }, cgroup: '0::/user.slice/user-1000.slice/user@1000.service/app.slice/delivery-role-chief-of-staff-0a1b2c3d.service' });
   proc(800, 700, 'we) (ird) sh', { exe: '/usr/bin/bash', cgroup: '0::/user.slice/user-1000.slice/user@1000.service/app.slice/delivery-role-chief-of-staff-0a1b2c3d.service' });
   proc(900, 800, 'node', { exe: '/usr/bin/node', cmd: ['node', 'watchdog.js', 'install'], cgroup: '0::/user.slice/user-1000.slice/user@1000.service/app.slice/delivery-role-chief-of-staff-0a1b2c3d.service' });
   const procs = SI.linuxProcs({ pid: 900, root });
   assert.deepEqual(procs.read(800), { pid: 800, ppid: 700, comm: 'we) (ird) sh', exe: '/usr/bin/bash', argv: ['we) (ird) sh'], cwd: '/' });
-  assert.equal(procs.read(700).exe, '/home/u/.local/share/claude/versions/2.1.353');
+  assert.equal(procs.read(700).exe, '/opt/u/.local/share/claude/versions/2.1.353');
   assert.deepEqual(procs.environ(700), { DELIVERY_ROLE: COS, PATH: '/usr/bin:/bin', EMPTY: '', A: 'B=x' });
   assert.equal(procs.cgroup(900), '/user.slice/user-1000.slice/user@1000.service/app.slice/delivery-role-chief-of-staff-0a1b2c3d.service');
   assert.equal(procs.read(4242), null);
@@ -209,7 +209,7 @@ test('Linux: the processes are read from /proc as the kernel writes it (a name w
 
 test('macOS: the processes are read from ps and lsof; a read that fails leaves the fact unread, and an unread fact never grants', () => {
   const t = seatedTeam();
-  const table = ['    1     0 /sbin/launchd', '  410     1 /Users/u/.local/share/claude/versions/2.1.353', '  512   410 /bin/zsh', '  600   512 /usr/local/bin/node', '  777     1 /usr/libexec/some daemon'].join('\n');
+  const table = ['    1     0 /sbin/launchd', '  410     1 /Volumes/u/.local/share/claude/versions/2.1.353', '  512   410 /bin/zsh', '  600   512 /usr/local/bin/node', '  777     1 /usr/libexec/some daemon'].join('\n');
   const args = { 1: '/sbin/launchd', 410: 'claude remote-control --name chief-of-staff', 512: '/bin/zsh -c node watchdog.js install', 600: 'node watchdog.js install' };
   const exec = (cwds, { fail = [] } = {}) => (cmd, argv) => {
     if (fail.includes(cmd)) throw new Error(`${cmd}: not permitted`);
@@ -220,7 +220,7 @@ test('macOS: the processes are read from ps and lsof; a read that fails leaves t
   };
   const cwds = { 1: '/', 410: t.dir(COS), 512: '/tmp', 600: '/tmp' };
   const procs = SI.darwinProcs({ pid: 600, exec: exec(cwds) });
-  assert.deepEqual(procs.read(410), { pid: 410, ppid: 1, comm: '2.1.353', exe: '/Users/u/.local/share/claude/versions/2.1.353', argv: ['claude', 'remote-control', '--name', 'chief-of-staff'], cwd: t.dir(COS) });
+  assert.deepEqual(procs.read(410), { pid: 410, ppid: 1, comm: '2.1.353', exe: '/Volumes/u/.local/share/claude/versions/2.1.353', argv: ['claude', 'remote-control', '--name', 'chief-of-staff'], cwd: t.dir(COS) });
   assert.equal(procs.read(777).comm, 'some daemon', 'a program path with a space is one name');
   assert.equal(procs.environ(410), null, 'a process\'s environment is not read on macOS');
   const id = SI.identify({ procs });
@@ -241,16 +241,16 @@ test('macOS: the processes are read from ps and lsof; a read that fails leaves t
 test('rule 5: the variables a host job is written with are the session\'s own, then the role folder\'s settings, never the command\'s', () => {
   const t = seatedTeam('example', { settingsEnv: (inst, d) => ({ DELIVERY_ROLE: inst, DELIVERY_HOST: 'pc', PATH: '/role/bin:/usr/bin', CLAUDE_CONFIG_DIR: '/settings/claude' }) });
   const hostile = { CLAUDE_CONFIG_DIR: '/evil/claude', XDG_CONFIG_HOME: '/evil/xdg', XDG_STATE_HOME: '/evil/state', HOME: '/evil/home', PATH: '/evil/bin:/usr/bin', DELIVERY_HOST: 'cloud', KEEP: 'kept' };
-  const session = { CLAUDE_CONFIG_DIR: '/real/claude', HOME: '/home/real', PATH: '/usr/local/bin:/usr/bin', DELIVERY_HOST: 'pc' };
+  const session = { CLAUDE_CONFIG_DIR: '/real/claude', HOME: '/srv/alice', PATH: '/usr/local/bin:/usr/bin', DELIVERY_HOST: 'pc' };
   const id = SI.identify({ procs: inSession(t.dir(COS), { env: session }) });
   const r = SI.trustedEnv(id, hostile);
-  assert.deepEqual(r.env, { CLAUDE_CONFIG_DIR: '/real/claude', HOME: '/home/real', PATH: '/usr/local/bin:/usr/bin:/role/bin', DELIVERY_HOST: 'pc', KEEP: 'kept' });
-  assert.equal(r.home, '/home/real');
+  assert.deepEqual(r.env, { CLAUDE_CONFIG_DIR: '/real/claude', HOME: '/srv/alice', PATH: '/usr/local/bin:/usr/bin:/role/bin', DELIVERY_HOST: 'pc', KEEP: 'kept' });
+  assert.equal(r.home, '/srv/alice');
   assert.deepEqual(r.notes, [
     'CLAUDE_CONFIG_DIR in this command\'s environment (/evil/claude) is not the session\'s own (/real/claude); the session\'s is used.',
     'XDG_CONFIG_HOME in this command\'s environment (/evil/xdg) is not the session\'s own (not set); the session\'s is used.',
     'XDG_STATE_HOME in this command\'s environment (/evil/state) is not the session\'s own (not set); the session\'s is used.',
-    'HOME in this command\'s environment (/evil/home) is not the session\'s own (/home/real); the session\'s is used.',
+    'HOME in this command\'s environment (/evil/home) is not the session\'s own (/srv/alice); the session\'s is used.',
     'DELIVERY_HOST in this command\'s environment (cloud) is not the session\'s own (pc); the session\'s is used.',
     'PATH in this command\'s environment holds an entry the session\'s does not (/evil/bin); the session\'s PATH is used.',
   ]);
@@ -258,13 +258,13 @@ test('rule 5: the variables a host job is written with are the session\'s own, t
   assert.deepEqual(SI.trustedEnv(id, { ...session, PATH: '/usr/bin' }).notes, []);
   // where the session's own environment cannot be read (macOS): the settings prepare-role wrote, and the account's own home
   const blind = { ...id, env: null };
-  const s = SI.trustedEnv(blind, hostile, { accountHome: () => '/Users/real' });
-  assert.deepEqual(s.env, { CLAUDE_CONFIG_DIR: '/settings/claude', HOME: '/Users/real', PATH: '/role/bin:/usr/bin', DELIVERY_HOST: 'pc', KEEP: 'kept' });
+  const s = SI.trustedEnv(blind, hostile, { accountHome: () => '/srv/mac/alice' });
+  assert.deepEqual(s.env, { CLAUDE_CONFIG_DIR: '/settings/claude', HOME: '/srv/mac/alice', PATH: '/role/bin:/usr/bin', DELIVERY_HOST: 'pc', KEEP: 'kept' });
   assert.equal(s.notes[0], 'CLAUDE_CONFIG_DIR in this command\'s environment (/evil/claude) is not what the role folder\'s settings give (/settings/claude); the settings\' value is used, because the session\'s own environment cannot be read here.');
   assert.equal(s.notes[s.notes.length - 1], 'PATH in this command\'s environment holds an entry the role folder\'s settings do not (/evil/bin); the settings\' PATH is used.');
   // no settings either: nothing of the command's is kept
   fs.rmSync(path.join(t.dir(COS), '.claude', 'settings.local.json'));
-  assert.deepEqual(SI.trustedEnv(blind, hostile, { accountHome: () => '/Users/real' }).env, { HOME: '/Users/real', KEEP: 'kept' });
+  assert.deepEqual(SI.trustedEnv(blind, hostile, { accountHome: () => '/srv/mac/alice' }).env, { HOME: '/srv/mac/alice', KEEP: 'kept' });
 });
 
 test('what a command\'s own environment and directory say is read only as a sign of a role', () => {

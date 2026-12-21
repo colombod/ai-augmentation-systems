@@ -581,10 +581,14 @@ function revivePass(root, team, { start = false, dryRun = false, env = process.e
 // A role session other than the Chief of Staff's or the host manager's never starts sessions; outside any role session (the
 // host job, the owner's shell) start runs. The role is read from the marker in or above the directory,
 // else from the session's environment, as the watchdog reads it.
-function refusal(cwd, env, who) {
-  const role = require('./watchdog.js').roleContext(cwd, env);
+// Which session runs the command is read from the processes above it (lib/session-identity.js): the role judged is
+// that session's own, whatever DELIVERY_ROLE_ID the command carries; the command's variables and marker are read
+// only where no role session is above, where they can only refuse. procs: tests.
+function refusal(cwd, env, who, { procs } = {}) {
+  const sid = require('./lib/session-identity.js').identify(procs ? { procs } : {});
+  const role = require('./watchdog.js').roleContext(cwd, env, { identity: sid });
   if (!role) return null;
-  const id = who.roleId || env.DELIVERY_ROLE_ID || require('./lib/manifest.js').canonicalRoleId(env.DELIVERY_ROLE) || null;
+  const id = sid.kind === 'role' ? sid.roleId : sid.kind === 'unclear' ? null : who.roleId || env.DELIVERY_ROLE_ID || require('./lib/manifest.js').canonicalRoleId(env.DELIVERY_ROLE) || null;
   if (STARTERS.includes(id)) return null;
   return `team-revive.js: start is the Chief of Staff's, the host manager's and the host job's (${role}${id ? `, role ${id}` : ''}); run team-revive.js check and tell the Chief of Staff what is missing.`;
 }
@@ -616,7 +620,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, ...deps } = {}) {
     try { team = require('./lib/manifest.js').loadManifest(root).team; } catch (err) { team = null; }
     who = { ...who, root, team };
   }
-  if (cmd === 'start') { const no = refusal(cwd, env, who); if (no) return { code: 1, out: no }; }
+  if (cmd === 'start') { const no = refusal(cwd, env, who, { procs: rest.procs }); if (no) return { code: 1, out: no }; }
   if (!who.root) return { code: 2, out: 'team-revive.js: no project found; pass --project <root>' };
   const r = revive(who.root, who.team, { start: cmd === 'start', dryRun: o.dryRun, env, cwd, ...rest });
   if (o.json) return { code: 0, out: JSON.stringify({ ...r.a, started: r.started, restarted: r.restarted || {} }, null, 2) };
@@ -627,7 +631,8 @@ module.exports = { psAll, loadedInstalled, spawnRemote, startOwnUnit, unitOps, u
 
 if (require.main === module) {
   let r;
-  try { r = main(process.argv.slice(2)); } catch (err) { r = { code: 2, out: `team-revive.js: ${err.message}\n${USAGE}` }; }
+  // the real processes above this one, whatever a module loaded before this script may have set
+  try { r = main(process.argv.slice(2), { procs: require('./lib/session-identity.js').realProcs() }); } catch (err) { r = { code: 2, out: `team-revive.js: ${err.message}\n${USAGE}` }; }
   (r.code ? process.stderr : process.stdout).write(`${r.out}\n`);
   process.exitCode = r.code;
 }

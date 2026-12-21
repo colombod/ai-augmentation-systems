@@ -601,7 +601,8 @@ function hostManagerSetup(root, { platform, home, env, exec, has, live }) {
   if (platform === 'darwin' || !has('systemctl')) { out.push('Host manager: not installed here: its units need systemd.'); return out; }
   if (fs.existsSync(path.join(HM.unitDir(home), HM.UNIT))) return out;
   const r = require('./host-manager.js').install(root, { onlyMissing: true }, { env, home, exec, has, cwd: root, ...(live !== undefined ? { live } : {}) });
-  out.push(...r.out.split('\n').map((l) => `Host manager: ${l.replace(/^host-manager\.js: /, '')}`));
+  // the lingering fact is install's own line (lingerLines), said once: the host manager's line on it is not repeated
+  out.push(...r.out.split('\n').filter((l) => !/^(?:Lingering is off for |Whether lingering is on for )/.test(l)).map((l) => `Host manager: ${l.replace(/^host-manager\.js: /, '')}`));
   return out;
 }
 
