@@ -266,23 +266,25 @@ test('hardening a/b: native deny rules per role, idempotent, keeping the user\'s
   const denyAll = (instance) => ((settingsOf(instance).s.permissions || {}).deny || []).slice().sort();
   // operator-facing roles may ask; the chief of staff has no git push in its lane; only the delivery
   // lead merges, so every other role gets the gh pr merge backstop
+  // (by either command form; the role gate's hook reads the command itself)
   const M = 'Bash(gh pr merge:*)';
+  const MR = 'Bash(gh api *pulls/*/merge*)';
   // no role here has a reach lane: browser, desktop and computer-use servers are denied to all (R-05)
   const R = require('./prepare-role.js').REACH_DENY;
   assert.deepEqual(R, ['mcp__Claude_Browser', 'mcp__claude-in-chrome', 'mcp__computer-use', 'mcp__Claude_Code_iOS_Simulator', 'mcp__playwright', 'mcp__chrome-devtools', 'mcp__puppeteer']);
   const PD = [...require('./prepare-role.js').PLUGIN_SCOPE_DENY, ...require('./prepare-role.js').DETACH_DENY, ...require('./prepare-role.js').MARKER_DENY];
   const deny = (instance) => denyAll(instance).filter((r) => !R.includes(r) && !PD.includes(r));
   for (const i of ['chief-of-staff', 'product-manager', 'delivery-lead', 'builder-1']) assert.deepEqual(denyAll(i).filter((r) => R.includes(r)), R.slice().sort(), i);
-  assert.deepEqual(deny('chief-of-staff'), ['Bash(curl:*)', M, 'Bash(git push:*)', 'Bash(rm:*)', 'Bash(sudo:*)', 'Bash(wget:*)'].sort());
+  assert.deepEqual(deny('chief-of-staff'), ['Bash(curl:*)', M, MR, 'Bash(git push:*)', 'Bash(rm:*)', 'Bash(sudo:*)', 'Bash(wget:*)'].sort());
   // the product manager, delivery lead and staffing push plan documents (git-write-project)
-  assert.deepEqual(deny('product-manager'), ['Bash(curl:*)', M, 'Bash(rm:*)', 'Bash(sudo:*)', 'Bash(wget:*)'].sort());
+  assert.deepEqual(deny('product-manager'), ['Bash(curl:*)', M, MR, 'Bash(rm:*)', 'Bash(sudo:*)', 'Bash(wget:*)'].sort());
   assert.deepEqual(deny('delivery-lead'), [...ASK, 'Bash(curl:*)', 'Bash(rm:*)', 'Bash(sudo:*)', 'Bash(wget:*)'].sort());
   assert.ok(settingsOf('delivery-lead').s.permissions.allow.includes(M), 'the delivery lead merges without a prompt');
-  assert.deepEqual(deny('staffing'), [...ASK, 'Bash(curl:*)', M, 'Bash(rm:*)', 'Bash(sudo:*)', 'Bash(wget:*)'].sort());
-  assert.deepEqual(deny('progress-observer'), [...ASK, 'Bash(curl:*)', M, 'Bash(git push:*)', 'Bash(rm:*)', 'Bash(sudo:*)', 'Bash(wget:*)'].sort());
+  assert.deepEqual(deny('staffing'), [...ASK, 'Bash(curl:*)', M, MR, 'Bash(rm:*)', 'Bash(sudo:*)', 'Bash(wget:*)'].sort());
+  assert.deepEqual(deny('progress-observer'), [...ASK, 'Bash(curl:*)', M, MR, 'Bash(git push:*)', 'Bash(rm:*)', 'Bash(sudo:*)', 'Bash(wget:*)'].sort());
   // workers (lane any) keep their commands but never address the operator and never merge
-  assert.deepEqual(deny('builder-1'), [...ASK, M].sort());
-  assert.deepEqual(deny('spike-researcher'), [...ASK, M].sort());
+  assert.deepEqual(deny('builder-1'), [...ASK, M, MR].sort());
+  assert.deepEqual(deny('spike-researcher'), [...ASK, M, MR].sort());
   // idempotent; a user's own deny rule is kept, even one the plugin also manages; a rule the plugin
   // added earlier (listed in its sidecar) is taken out once the role no longer needs it
   const { roleDir, s } = settingsOf('chief-of-staff');

@@ -577,4 +577,4 @@ async function gateChecks({ command, roleId, actor, instance, bd: rawBd, root, t
   return finish();
 }
 
-module.exports = { bdCalls, parseBd, decideBd, staleHoursOf, gateChecks, budgeted };
+module.exports = { CLOSES, bdCalls, parseBd, decideBd, staleHoursOf, gateChecks, budgeted };
