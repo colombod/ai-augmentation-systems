@@ -86,22 +86,55 @@ function mergeProblem(calls, who, { gh, verifyRecord, mcp = false } = {}) {
 // is false when the beads are not all written out (a variable, a substitution, none at all, more fed by xargs)
 const LITERAL_ID = /^[A-Za-z0-9][\w.:-]*$/;
 const target = (words, ids, verified) => ({ ids, verified, named: !words.fed && ids.length > 0 && ids.every((x) => LITERAL_ID.test(x)) });
+// The flags of each verb that take a value, and bd's global ones (bd --help): any other flag takes none, so the word after
+// it is a bead. bd-guard's parseBd guesses the other way round, which hid the id in `bd close -q <id>`.
+const BD_VALUES = {
+  global: ['--actor', '--db', '-C', '--directory', '--dolt-auto-commit'],
+  close: ['-r', '--reason', '--reason-file', '--session'],
+  'gate resolve': ['-r', '--reason'],
+  duplicate: ['--of'],
+  supersede: ['--with'],
+  update: ['--acceptance', '--add-label', '--append-notes', '-a', '--assignee', '--await-id', '--body-file', '--defer', '-d', '--description', '--design', '--design-file', '--due', '-e', '--estimate', '--external-ref',
+    '--metadata', '--notes', '--parent', '-p', '--priority', '--remove-label', '--session', '--set-labels', '--set-metadata', '--spec-id', '-s', '--status', '--title', '-t', '--type', '--unset-metadata'],
+};
+BD_VALUES.done = BD_VALUES.close;
+// the operands and the flags' values after the verb: { ids, values: Map flag -> [value] }
+function bdOperands(sub, rest) {
+  const valued = new Set([...BD_VALUES.global, ...(BD_VALUES[sub] || [])]);
+  const ids = [];
+  const values = new Map();
+  const put = (k, v) => values.set(k, [...(values.get(k) || []), v]);
+  for (let i = 0; i < rest.length; i++) {
+    const w = rest[i];
+    if (w === '--') { ids.push(...rest.slice(i + 1)); break; }
+    if (w.length < 2 || !w.startsWith('-')) { ids.push(w); continue; }
+    if (w.startsWith('--')) {
+      const eq = w.indexOf('=');
+      if (eq > 0) put(w.slice(0, eq), w.slice(eq + 1)); else if (valued.has(w)) put(w, rest[++i]);
+      continue;
+    }
+    // one-letter flags may stand together (-qf); the first that takes a value takes the rest of the word, or the next one
+    for (let k = 1; k < w.length; k++) {
+      if (!valued.has(`-${w[k]}`)) continue;
+      put(`-${w[k]}`, k + 1 < w.length ? w.slice(k + 1).replace(/^=/, '') : rest[++i]);
+      break;
+    }
+  }
+  return { ids, values };
+}
 function closeOf(words) {
   if (!/^bd(?:\.exe)?$/.test(base(words[0]))) return null;
   const B = require('./bd-guard.js');
-  const p = B.parseBd(['bd', ...words.slice(1)]);
-  if (!p) return null;
+  const bd = ['bd', ...words.slice(1)];
+  const p = B.parseBd(bd);
+  if (!p || words.some((w) => w === '--help' || w === '-h')) return null;
   const VERIFIED = lib('gates.js').STATE.verified;
   const names = (v) => typeof v === 'string' && v.split(',').some((l) => l.trim() === VERIFIED);
-  if (words.some((w) => w === '--help' || w === '-h')) return null;
-  const status = p.flags.get('--status') || p.flags.get('-s');
-  if (B.CLOSES(p) || (p.sub === 'update' && status === 'closed')) {
-    // flags of `bd close` that take no value: the word the parser gave them is a bead
-    const swallowed = ['--continue', '--no-auto', '--suggest-next', '-f'].flatMap((f) => p.all.get(f) || []).filter((v) => typeof v === 'string');
-    return target(words, [...p.ids, ...swallowed], false);
-  }
-  if (['label add', 'tag'].includes(p.sub) && p.ids.some(names)) return target(words, p.ids.filter((x) => !names(x)), true);
-  if (p.sub === 'update' && ['--add-label', '--set-labels'].some((f) => (p.all.get(f) || []).some(names))) return target(words, p.ids, true);
+  const { ids, values } = bdOperands(p.sub, require('./lane.js').splitBdGlobals(bd).rest.slice(p.sub.split(' ').length));
+  const all = (...flags) => flags.flatMap((f) => values.get(f) || []);
+  if (p.sub === 'update' ? all('--status', '-s').includes('closed') : B.CLOSES(p)) return target(words, ids, false);
+  if (['label add', 'tag'].includes(p.sub) && ids.some(names)) return target(words, ids.filter((x) => !names(x)), true);
+  if (p.sub === 'update' && all('--add-label', '--set-labels').some(names)) return target(words, ids, true);
   return null;
 }
 
@@ -109,7 +142,11 @@ function closeOf(words) {
 function closeProblem(calls, who, { bd, verifyRecord } = {}) {
   const wanted = calls.map(closeOf).filter(Boolean);
   if (!wanted.length) return null;
-  if (wanted.some((w) => !w.named)) return `which beads this ${wanted.every((w) => w.verified) ? 'marks verified' : 'closes'} cannot be read, so their evidence cannot be checked.\nWrite the bead ids out in the command (bd close <id> <id> ...): no variable, no $(...), no xargs.`;
+  const blind = wanted.filter((w) => !w.named);
+  if (blind.length) {
+    const label = blind.every((w) => w.verified);
+    return `which beads this ${label ? 'marks verified' : 'closes'} cannot be read, so their evidence cannot be checked.\nWrite the bead ids out in the command (${label ? 'bd label add <id> state-verified' : 'bd close <id> <id> ...'}): no variable, no $(...), no xargs.`;
+  }
   const G = lib('gates.js');
   const C = lib('gate-context.js');
   const R = lib('reviews.js');
