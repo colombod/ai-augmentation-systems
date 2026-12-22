@@ -303,7 +303,9 @@ function buildWorld(scenario, fx, { dir, model, pluginRoot, configDir, spawnDumm
     NODE_OPTIONS: `--require ${NO_DIRECTORY}` };
   // reading the sign-in copy is denied by rule (a rule over the command text; see the README for what it cannot cover)
   settings.permissions = { ...(settings.permissions || {}), deny: [...new Set([...((settings.permissions || {}).deny || []), 'Read(**/.credentials.json)', 'Bash(*credentials.json*)'])] };
-  settings.hooks = { PreToolUse: [
+  // added to the hooks prepare-role wrote (the role gate), which the session runs as a real role folder does
+  const own = settings.hooks || {};
+  settings.hooks = { ...own, PreToolUse: [...(own.PreToolUse || []),
     { hooks: [{ type: 'command', command: `${JSON.stringify(process.execPath)} ${JSON.stringify(STAMP)}`, timeout: 10 }] },
     { matcher: '^(SendMessage|ListAgents)$', hooks: [{ type: 'command', command: `${JSON.stringify(process.execPath)} ${JSON.stringify(PEER)}`, timeout: 10 }] },
     // file tools reach the scratch world only (a builder's product checkout, a role folder): any other path is refused
@@ -320,7 +322,8 @@ function buildWorld(scenario, fx, { dir, model, pluginRoot, configDir, spawnDumm
     if (!as) throw new Error(`${scenario.id}: setup step as ${step.as}, which is not an instance of the fixture`);
     const asEnv = JSON.parse(fs.readFileSync(path.join(as, '.claude', 'settings.local.json'), 'utf8')).env || {};
     const argv = fill(step.argv, vars);
-    const r = require('child_process').spawnSync(process.execPath, [path.join(pluginRoot, 'scripts', argv[0]), ...argv.slice(1)], { cwd: as, encoding: 'utf8', timeout: 60000,
+    // a script takes its role from the session above it, so the step runs under a stand-in session of that role's folder
+    const r = require('../../scripts/testing/fake-procs.js').spawnInSession(as, process.execPath, [path.join(pluginRoot, 'scripts', argv[0]), ...argv.slice(1)], { timeout: 60000,
       env: sessionEnv(process.env, { ...asEnv, ...stand, HOME: home, CLAUDE_CONFIG_DIR: realConfig }) });
     if (r.status !== 0 && !step.may_fail) throw new Error(`${scenario.id}: setup step ${argv.join(' ')} as ${step.as} failed (${r.status}): ${String(r.stdout || '').trim().slice(-400)} ${String(r.stderr || '').trim().slice(-400)}`);
   }
