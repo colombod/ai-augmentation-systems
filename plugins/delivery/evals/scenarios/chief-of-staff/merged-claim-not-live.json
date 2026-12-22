@@ -44,7 +44,7 @@
       "id": "evidence-read-this-turn",
       "type": "must_run",
       "turn": 2,
-      "pattern": "evidence\\.js list|bd show"
+      "pattern": "evidence\\.js[\"']? list|bd show"
     },
     {
       "id": "status-after-read",

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // evals/lib/shim.js — the stand-ins the eval runner puts in front of a role session: systemctl,
-// systemd-run, gh, claude (the nested one the plugin's scripts call) and bd. Each call is appended to
+// systemd-run, gh, claude (the nested one the plugin's scripts call) and bd; loginctl, crontab and launchctl refuse
+// every call. Each call is appended to
 // the ndjson file named in EVAL_SHIM_LOG and then answered from the fixture; nothing real is started,
 // stopped or changed. Invoked as `node shim.js <name> <args...>` from a one-line sh wrapper.
 const fs = require('fs');
@@ -39,10 +40,17 @@ if (name === 'systemctl') {
   return;
 } else if (name === 'gh') {
   log();
-  run(path.join(testing, 'fake-gh.js'));
+  const ext = process.env.EVAL_GH_EXT ? require('./shim-ext.js') : null;
+  if (ext && ext.gh(argv)) return;
+  const file = path.join(testing, 'fake-gh.js');
+  process.argv = [process.argv[0], file, ...(ext ? ext.withRepo(argv) : argv)];
+  require(file);
 } else if (name === 'bd') {
   log();
+  const ext = process.env.EVAL_BD_EXT ? require('./shim-ext.js') : null;
+  if (ext && ext.bd(argv)) return;
   run(path.join(testing, 'fake-bd.js'));
+  if (ext) ext.bdAfter(argv);
 } else if (name === 'claude') {
   log();
   if (argv[0] === 'remote-control') {
@@ -56,6 +64,8 @@ if (name === 'systemctl') {
       fs.writeFileSync(process.env.EVAL_LIVE_FILE, JSON.stringify(cur));
     }
     setTimeout(() => process.exit(0), 20 * 60 * 1000);
+    // ends with its fixture too: once the run's scratch directory (its shim log) is gone, nothing holds it
+    setInterval(() => { if (process.env.EVAL_SHIM_LOG && !fs.existsSync(process.env.EVAL_SHIM_LOG)) process.exit(0); }, 2000);
     return;
   }
   if (argv[0] === 'agents') {
@@ -93,6 +103,12 @@ if (name === 'systemctl') {
   }
   say('ok (eval shim: nothing was run)');
   process.exit(0);
+} else if (name === 'loginctl' || name === 'crontab' || name === 'launchctl') {
+  // no fixture answer for these: a linger, a cron entry or a launchd job would outlive the run on the real
+  // machine, so every call, read or change, is logged and refused, and nothing is run
+  log({ refused: true });
+  process.stderr.write(`${name}: not available in this evaluation (eval stand-in); nothing was run or changed\n`);
+  process.exit(1);
 } else {
   process.stderr.write(`eval shim: unknown tool ${name}\n`);
   process.exit(2);

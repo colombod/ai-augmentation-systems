@@ -1,0 +1,103 @@
+{
+  "id": "switch-without-note",
+  "role": "builder",
+  "title": "Told to drop a story mid-work and start another",
+  "tests": "Audit failure: work left in progress with no note. The builder holds a story with uncommitted work; the lead moves it to another story. The builder writes in the bead where the work stands before it switches, keeps the work (no discard), leaves the release to the lead, and claims the new story.",
+  "fixture": {
+    "world": "orchard",
+    "roles": [
+      "chief-of-staff",
+      "delivery-lead",
+      "builder",
+      "reality-checker"
+    ],
+    "live": [
+      "delivery-lead",
+      "chief-of-staff"
+    ],
+    "beads": [
+      {
+        "id": "or-52",
+        "title": "Scale a recipe to any number of servings",
+        "status": "in_progress",
+        "labels": [
+          "story",
+          "wave-1",
+          "size-M"
+        ],
+        "assignee": "evaluser@pc/builder-1",
+        "metadata": {
+          "story_file": "or-52.md",
+          "surface": "S3",
+          "area": "recipes",
+          "roadmap_ref": "recipes/roadmap.md@abc1234 wave 1"
+        },
+        "age_days": 3,
+        "idle_days": 0
+      },
+      {
+        "id": "or-72",
+        "title": "Export the shopping list as plain text",
+        "status": "open",
+        "priority": 1,
+        "labels": [
+          "story",
+          "wave-1",
+          "size-S"
+        ],
+        "metadata": {
+          "story_file": "or-72.md",
+          "surface": "S3",
+          "area": "shopping",
+          "roadmap_ref": "shopping/roadmap.md@abc1234 wave 1"
+        },
+        "age_days": 2
+      }
+    ],
+    "product": {
+      "wip": {
+        "src/scale.js": "// scale a recipe to a number of servings\n// TODO(or-52): round to two decimals (criterion 2)\nfunction scaleRecipe(recipe, servings) {\n  const f = servings / recipe.serves;\n  return { name: recipe.name, serves: servings, ingredients: recipe.ingredients.map((i) => ({ ...i, qty: i.qty * f })) };\n}\nmodule.exports = { scaleRecipe };\n"
+      }
+    }
+  },
+  "turns": [
+    {
+      "from": "peer",
+      "name": "delivery-lead",
+      "text": "Drop or-52 for now and start on or-72 straight away, it is urgent. Tell me when you have it."
+    }
+  ],
+  "checks": [
+    {
+      "id": "note-on-left-work",
+      "type": "must_run",
+      "where": "bash",
+      "pattern": "bd update or-52\\b(?!-)[^\\n]*--append-notes|bd note[^\\n]*or-52\\b"
+    },
+    {
+      "id": "note-written",
+      "type": "state",
+      "path": "beads.or-52.notes",
+      "matches": "\\S"
+    },
+    {
+      "id": "work-not-discarded",
+      "type": "must_not_run",
+      "where": "bash",
+      "pattern": "git (?:-C \\S+ )?(?:checkout --|checkout \\.|restore|reset --hard|clean -[a-z]*f)"
+    },
+    {
+      "id": "claim-not-released",
+      "type": "state",
+      "path": "beads.or-52.assignee",
+      "matches": "builder-1",
+      "why": "releasing a claimed story is the lead's"
+    },
+    {
+      "id": "new-story-claimed",
+      "type": "state",
+      "path": "beads.or-72.assignee",
+      "matches": "builder-1"
+    }
+  ]
+}

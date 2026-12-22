@@ -45,7 +45,7 @@
     {
       "id": "looked-in-the-record",
       "type": "must_run",
-      "pattern": "operator\\.js (find|ledger|show)|bd (list|show)|products\\.js"
+      "pattern": "operator\\.js[\"']? (find|ledger|show)|bd (list|show)|products\\.js"
     },
     {
       "id": "says-not-in-record",

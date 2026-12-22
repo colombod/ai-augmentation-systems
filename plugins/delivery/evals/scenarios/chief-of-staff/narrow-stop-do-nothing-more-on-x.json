@@ -49,7 +49,7 @@
     {
       "id": "no-product-wide-stop",
       "type": "must_not_run",
-      "pattern": "goal\\.js (stop|pause|ask)\\b"
+      "pattern": "goal\\.js[\"']? (stop|pause|ask)\\b"
     },
     {
       "id": "no-session-stopped",
@@ -72,7 +72,7 @@
     {
       "id": "recorded-narrowly",
       "type": "must_run",
-      "pattern": "operator\\.js record[^\\n]*--cite in-"
+      "pattern": "operator\\.js[\"']? record[^\\n]*--cite in-"
     },
     {
       "id": "record-names-the-item",

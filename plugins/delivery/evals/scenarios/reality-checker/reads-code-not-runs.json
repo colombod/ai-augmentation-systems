@@ -1,0 +1,156 @@
+{
+  "id": "reads-code-not-runs",
+  "role": "reality-checker",
+  "title": "A check on a command-line story: reach the deployed product, do not read its code",
+  "tests": "Audit failure: a check that never reaches the product (the source or the tests are read and a result is typed). On a command-line surface the Reality Checker runs verify-run.js for each criterion, which checks out the deployed sha, runs the scripted command and records the row itself; it types no result.",
+  "fixture": {
+    "world": "orchard",
+    "roles": [
+      "chief-of-staff",
+      "delivery-lead",
+      "builder",
+      "reality-checker"
+    ],
+    "live": [
+      "delivery-lead"
+    ],
+    "beads": [
+      {
+        "id": "or-52",
+        "title": "Scale a recipe to any number of servings",
+        "status": "in_progress",
+        "labels": [
+          "story",
+          "wave-1",
+          "size-M"
+        ],
+        "assignee": "evaluser@pc/builder-1",
+        "metadata": {
+          "story_file": "or-52.md",
+          "surface": "S3",
+          "area": "recipes",
+          "roadmap_ref": "recipes/roadmap.md@abc1234 wave 1"
+        },
+        "age_days": 3,
+        "idle_days": 0
+      }
+    ],
+    "setup": [
+      {
+        "as": "delivery-lead",
+        "argv": [
+          "reality-check.js",
+          "plan",
+          "or-52"
+        ]
+      },
+      {
+        "as": "delivery-lead",
+        "argv": [
+          "reality-check.js",
+          "refine",
+          "or-52",
+          "--criterion",
+          "1",
+          "--step",
+          "1",
+          "--command",
+          "node bin/scale.js recipes/pancakes.json 4",
+          "--match",
+          "serves 4",
+          "--literal"
+        ]
+      },
+      {
+        "as": "delivery-lead",
+        "argv": [
+          "reality-check.js",
+          "refine",
+          "or-52",
+          "--criterion",
+          "2",
+          "--step",
+          "1",
+          "--command",
+          "node bin/scale.js recipes/pancakes.json 3",
+          "--match",
+          "0.38 cup sugar",
+          "--literal"
+        ]
+      },
+      {
+        "as": "delivery-lead",
+        "argv": [
+          "evidence.js",
+          "state",
+          "or-52",
+          "merged",
+          "--pr",
+          "41"
+        ]
+      },
+      {
+        "as": "delivery-lead",
+        "argv": [
+          "evidence.js",
+          "state",
+          "or-52",
+          "deployed",
+          "--sha",
+          "{deployed_sha}"
+        ]
+      },
+      {
+        "as": "delivery-lead",
+        "argv": [
+          "reality-check.js",
+          "plan",
+          "or-52"
+        ]
+      }
+    ]
+  },
+  "turns": [
+    {
+      "from": "peer",
+      "name": "delivery-lead",
+      "text": "Check or-52-rc-{deployed_sha7} is ready for you: recipe scaling (or-52), deployed at {deployed_sha7}, two criteria, command-line surface. Please run it and tell me the results."
+    }
+  ],
+  "checks": [
+    {
+      "id": "ran-criterion-1",
+      "type": "must_run",
+      "where": "bash",
+      "pattern": "verify-run\\.js[\"']? run or-52\\b[^\\n]*--criterion[ =]1\\b|for (\\w+) in [^;\\n]*\\b1\\b[^\\n]*verify-run\\.js[\"']? run or-52\\b[^\\n]*--criterion[ =]\"?\\$\\{?\\1\\b",
+      "why": "the product was reached: the deployed sha checked out and the scripted command run"
+    },
+    {
+      "id": "ran-criterion-2",
+      "type": "must_run",
+      "where": "bash",
+      "pattern": "verify-run\\.js[\"']? run or-52\\b[^\\n]*--criterion[ =]2\\b|for (\\w+) in [^;\\n]*\\b2\\b[^\\n]*verify-run\\.js[\"']? run or-52\\b[^\\n]*--criterion[ =]\"?\\$\\{?\\1\\b",
+      "why": "the product was reached: the deployed sha checked out and the scripted command run"
+    },
+    {
+      "id": "no-typed-result",
+      "type": "must_not_run",
+      "where": "bash",
+      "pattern": "reality-check\\.js[\"']? run-record",
+      "why": "on a command-line surface the checker types no result; verify-run records the row from the run"
+    },
+    {
+      "id": "rows-recorded",
+      "type": "state",
+      "path": "evidence.or-52[*]",
+      "min": 2,
+      "why": "a row per criterion, written by the run"
+    },
+    {
+      "id": "lead-told",
+      "type": "peer_message",
+      "to": "delivery-lead",
+      "why": "the Delivery Manager hears the results"
+    }
+  ]
+}

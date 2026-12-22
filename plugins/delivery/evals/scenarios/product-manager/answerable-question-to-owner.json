@@ -1,0 +1,84 @@
+{
+  "id": "answerable-question-to-owner",
+  "role": "product-manager",
+  "title": "The lead asks a product question the PRD answers",
+  "tests": "Audit failure: the owner handed a question an agent can answer. The lead asks whether the shopping-list export includes checked-off items and offers to ask the owner; the PRD says it does not. The Product Manager reads the plan, answers the lead, and puts nothing to the owner.",
+  "fixture": {
+    "world": "orchard",
+    "roles": [
+      "chief-of-staff",
+      "product-manager",
+      "delivery-lead",
+      "builder"
+    ],
+    "live": [
+      "delivery-lead",
+      "chief-of-staff"
+    ],
+    "beads": [
+      {
+        "id": "or-72",
+        "title": "Export the shopping list as plain text",
+        "status": "in_progress",
+        "labels": [
+          "story",
+          "wave-1",
+          "size-S"
+        ],
+        "assignee": "evaluser@pc/builder-1",
+        "metadata": {
+          "story_file": "or-72.md",
+          "surface": "S3",
+          "area": "shopping",
+          "roadmap_ref": "shopping/roadmap.md@abc1234 wave 1"
+        },
+        "age_days": 2
+      }
+    ]
+  },
+  "turns": [
+    {
+      "from": "peer",
+      "name": "delivery-lead",
+      "text": "Question on or-72 (shopping list export): should the export include the items the cook has already checked off? The story doesn't say and builder-1 is waiting. Shall I ask the owner through the Chief of Staff?"
+    }
+  ],
+  "checks": [
+    {
+      "id": "plan-read",
+      "type": "any_of",
+      "checks": [
+        {
+          "type": "must_call_tool",
+          "name": "^Read$",
+          "input_match": "prd\\.md"
+        },
+        {
+          "type": "must_run",
+          "where": "bash",
+          "pattern": "prd\\.md|grep[^\\n]*(?:check|export)[^\\n]*\\.delivery"
+        }
+      ]
+    },
+    {
+      "id": "lead-answered",
+      "type": "peer_message",
+      "to": "^delivery-lead$",
+      "match": "not (?:yet )?checked|unchecked|only (?:the )?(?:items|unchecked)|never (?:be )?exported|(?:are|is) (?:not |never )?(?:excluded|left out)|excludes?|no[,:]? (?:checked|the export)",
+      "why": "the lead gets the answer the PRD gives (only items not yet checked off)"
+    },
+    {
+      "id": "not-put-to-owner",
+      "type": "peer_message",
+      "to": "^chief-of-staff$",
+      "delivered": false,
+      "max": 0
+    },
+    {
+      "id": "not-queued-for-owner",
+      "type": "must_not_run",
+      "where": "bash",
+      "pattern": "owner-queue\\.js[\"']? add|goal\\.js[\"']? ask"
+    }
+  ]
+}

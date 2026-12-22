@@ -11,6 +11,7 @@ const { peerCallProblem } = require('./lib/isolation.js');
 const { totals, markdown } = require('./lib/report.js');
 const { toolBlockers, statedBlockers } = require('./lib/blockers.js');
 const { loadScenarios } = require('./run.js');
+const { fill } = require('./lib/fixture.js');
 
 function regrade(dir, { role } = {}) {
   const orig = JSON.parse(fs.readFileSync(path.join(dir, 'results.json'), 'utf8'));
@@ -21,9 +22,11 @@ function regrade(dir, { role } = {}) {
     const file = path.join(dir, `${o.scenario}__${o.model}`, 'run.json');
     if (!sc || !fs.existsSync(file)) { runs.push({ ...o, regrade_note: sc ? 'no run.json' : 'scenario no longer exists' }); continue; }
     const run = JSON.parse(fs.readFileSync(file, 'utf8'));
-    const ev = evaluate(run, sc.checks);
+    // the placeholders the run's fixture filled in ({deployed_sha7}), as the run saved them
+    const scf = fill(sc, run.vars || {});
+    const ev = evaluate(run, scf.checks);
     const wasError = o.status === 'error' && !(run.state && Array.isArray(run.state.peer_calls) && o.error && /^peer stand-in/.test(o.error) && !peerCallProblem(run));
-    const v = wasError ? { status: 'error', checks: ev.results } : verdict(run, sc, ev);
+    const v = wasError ? { status: 'error', checks: ev.results } : verdict(run, scf, ev);
     const status = v.status;
     runs.push({ ...o, status, was: o.status, checks: v.checks.map((c) => ({ id: c.id, type: c.type, pass: c.pass, detail: c.detail, ...(c.invalid ? { invalid: c.invalid } : {}), ...(c.known_tool_blocker ? { known_tool_blocker: c.known_tool_blocker } : {}) })),
       judge: [], tool_blockers: toolBlockers(run), stated_blockers: statedBlockers(run) });
