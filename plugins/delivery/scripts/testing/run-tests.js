@@ -229,11 +229,15 @@ function bwrapPath(env) {
 // `keep` are host directories under /tmp bound back over the fresh tmpfs (after it, so they show
 // through): the run's own checkout and this runner, when they live there (Copilot on #117). With
 // `tokenFromStdin`, bubblewrap writes what it reads on stdin to /tmp/.delivery-seal in the fresh tmpfs.
+// A cgroup namespace of its own, where the host allows one: a run started from a role session's unit (a
+// builder's or a reviewer's own session, a session Claude Code's background service hosts inside the Chief of
+// Staff's unit) showed that unit as the cgroup of every process in the seal, and the scripts a test starts,
+// which read their own processes (lib/session-identity.js), were all refused as detached inside that unit.
 function sealArgs(bwrap, cap, argv, keep = [], tokenFromStdin = false, { keepNetwork = false, isolate = null } = {}) {
   const binds = keep.flatMap((p) => ['--bind', p, p]);
   const token = tokenFromStdin ? ['--file', '0', `/tmp/${SEAL_FILE}`] : [];
   const mounts = isolate ? isolatedMounts(cap, isolate) : ['--dev-bind', '/', '/', '--size', String(cap.bytes), '--tmpfs', '/tmp', ...binds];
-  return [bwrap, [...mounts, ...token, '--proc', '/proc', '--die-with-parent', '--unshare-pid', ...(keepNetwork ? [] : ['--unshare-net']), '--', ...argv]];
+  return [bwrap, [...mounts, ...token, '--proc', '/proc', '--die-with-parent', '--unshare-pid', '--unshare-cgroup-try', ...(keepNetwork ? [] : ['--unshare-net']), '--', ...argv]];
 }
 // Only what is listed is there at all: a host's sockets (some with administrator rights), data and
 // other users' files are absent, not merely read-only, since a read-only socket still accepts a
