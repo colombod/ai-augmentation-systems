@@ -1477,9 +1477,11 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
     process only when the command is in the machine's first process namespace (`/proc/<pid>/ns/pid` is
     `pid:[4026531836]`): the name of process 1 is not read, because a command can run any program as process 1
     of a namespace of its own. A process is Claude Code when its program file is `claude` or
-    `.../claude/versions/<version>`, or it is node or bun that the kernel names `claude` (the title a node install
-    gives itself) or that runs `claude-code/.../cli.js`; a first argument of `claude` alone is not enough
-    (`exec -a claude node x.js` is node to the kernel). Claude Code's background service (`claude daemon run`) and
+    `.../claude/versions/<version>`, or it is node or bun (a file named with its version too: `node-22`) that the
+    kernel names `claude` (the title a node install gives itself) or that runs `claude-code/.../cli.js`; a first
+    argument of `claude` alone is not enough (`exec -a claude node x.js` is node to the kernel), and neither is
+    the name of a link node was started through, which the kernel shows only on a node that does not name its
+    own main thread (node 24 does). Claude Code's background service (`claude daemon run`) and
     the process that holds a session's terminal for it (`claude bg-pty-host`) are not sessions and say nothing; a
     session under them is *hosted*. Then:
     1. A Claude Code process above the command whose working directory is in a role folder (a `.delivery-role.json`

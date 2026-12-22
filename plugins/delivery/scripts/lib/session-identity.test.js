@@ -57,6 +57,47 @@ test('a Claude Code process is recognised by each name it runs under when its pr
   assert.equal(SI.isSession({ comm: 'claude', exe: null, argv: ['claude'] }), true);
 });
 
+// What the kernel calls a node process depends on the node: node 22 leaves it the name of the file it was started
+// through, node 24 names its main thread MainThread. A test stand-in that was node started through a link named
+// claude was a session on the first and none on the second (CI, node 24.24.0), so each form below is written out
+// as it was read from a real process (comm from /proc/<pid>/stat, exe from the exe link, argv from cmdline), under
+// both names, and the answer must be the same. No real form depends on the link's name.
+test('every form a real Claude Code session runs as is a session whatever the node under it calls its main thread', () => {
+  const NODES = [{ thread: 'node', exe: '/usr/bin/node' }, { thread: 'MainThread', exe: '/opt/node-v24.24.0-linux-x64/bin/node' }, { thread: 'MainThread', exe: '/usr/bin/node-24' }, { thread: 'node', exe: '/usr/bin/node22' }];
+  // native programs, which no node runs: the install's versioned file (the kernel's name is `claude`, or the
+  // version once the session has re-executed itself), the npm package's own (its install copies the program over
+  // bin/claude.exe), the VS Code extension's, the SDK's platform package, the Python SDK's bundled copy
+  for (const p of [
+    { comm: 'claude', exe: '/srv/dev/.local/share/claude/versions/2.1.356', argv: ['claude'] },
+    { comm: '2.1.356', exe: '/srv/dev/.local/share/claude/versions/2.1.356', argv: ['/srv/dev/.local/share/claude/versions/2.1.356', '--print', '--sdk-url', 'https://example.invalid/x'] },
+    { comm: 'claude.exe', exe: '/usr/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe', argv: ['/usr/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe', '-p', 'hello'] },
+    { comm: 'claude', exe: '/srv/dev/.vscode/extensions/anthropic.claude-code-2.1.356-linux-x64/resources/native-binary/claude', argv: ['/srv/dev/.vscode/extensions/anthropic.claude-code-2.1.356-linux-x64/resources/native-binary/claude', '-p', 'hello'] },
+    { comm: 'claude', exe: '/srv/app/node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/claude', argv: ['/srv/app/node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/claude', '-p', 'hello'] },
+    { comm: 'claude', exe: '/srv/app/venv/lib/python3.12/site-packages/claude_agent_sdk/_bundled/claude', argv: ['/srv/app/venv/lib/python3.12/site-packages/claude_agent_sdk/_bundled/claude', '-p', 'hello'] },
+  ]) assert.equal(SI.isSession(p), true, JSON.stringify(p));
+  for (const n of NODES) {
+    // the JavaScript package (the npm install before it shipped a native program; 2.0.0 was read): it gives itself
+    // the title `claude` at its start, which sets the kernel's name on every node and leaves the one-word command line
+    assert.equal(SI.isSession({ comm: 'claude', exe: n.exe, argv: ['claude'] }), true, `titled, on ${n.exe}`);
+    // the same package run by its file (an SDK given the script's path, a wrapper), with no title yet
+    for (const file of ['/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js', '/srv/app/node_modules/@anthropic-ai/claude-code/cli.js']) {
+      assert.equal(SI.isSession({ comm: n.thread, exe: n.exe, argv: ['node', file, '-p', 'hello'] }), true, `${file} on ${n.exe}`);
+    }
+    // its first moments through the npm link, before the title: not yet a session, on either node (nothing is run
+    // by it then), so nothing differs by node here either
+    assert.equal(SI.isSession({ comm: n.thread, exe: n.exe, argv: ['node', '/usr/bin/claude', '-p', 'hello'] }), false, `before its title, on ${n.exe}`);
+    // the name given as the first argument alone (exec -a claude node x.js) is the caller's to give, on every node
+    assert.equal(SI.isSession({ comm: n.thread, exe: n.exe, argv: ['claude', '/tmp/x/stand-in.js'] }), false, `exec -a, on ${n.exe}`);
+    assert.equal(SI.isSession({ comm: n.thread, exe: n.exe, argv: ['claude'] }), false, `exec -a with nothing after it, on ${n.exe}`);
+  }
+  // node started through a link named claude, running a file that is not Claude Code's: on a node that names its
+  // main thread the kernel's name is MainThread and it is no session. (An older node leaves the kernel's name the
+  // link's, claude, the same as a copy of node saved under that name: no real form, and no stand-in, rests on it.)
+  assert.equal(SI.isSession({ comm: 'MainThread', exe: '/opt/node-v24.24.0-linux-x64/bin/node', argv: ['/tmp/x/bin/claude', '/tmp/x/bin/session.js', 'true'] }), false);
+  // a program that is not node, under node's versioned name pattern only by accident, is not let in by it
+  for (const exe of ['/usr/bin/nodeenv', '/usr/bin/node-gyp', '/usr/bin/bunzip2', '/usr/bin/nodejs-wrapper']) assert.equal(SI.isSession({ comm: 'claude', exe, argv: ['claude'] }), false, exe);
+});
+
 test('rule 1: the role is the marker in the working directory of the Claude Code process above the command, whatever is between them', () => {
   const t = seatedTeam();
   const id = SI.identify({ procs: inSession(t.dir(COS)) });

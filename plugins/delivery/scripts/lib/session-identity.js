@@ -122,10 +122,20 @@ const real = (p) => { try { return fs.realpathSync(p); } catch (err) { return pa
 //   - `exec -a claude node x.js` is node with another first argument: node counts only when the kernel's own name
 //     for the process is claude (a node install sets its title, which sets that name; the first argument does
 //     not), or when it runs the package's cli.js or a versioned file.
+// The kernel's name is claude for a node process only through its title. The name of the file node was started
+// through (a link named claude) is not it: a node that names its own main thread (24 does: MainThread) replaces
+// the name the kernel took from that file, an older one keeps it, so nothing may rest on it. Measured on the real
+// forms, on node 22.23 and 24.24 (lib/session-identity.test.js lists each as read): a native program is known by
+// its file wherever it is kept (the install's versions folder, the npm package's bin/claude.exe, the VS Code
+// extension's resources/native-binary/claude, the SDK's platform package); the JavaScript package (2.0.0) gives
+// itself the title claude at its start, and from then on reads as comm claude with the one-word command line on
+// both nodes. Until it has (its first moments, before it runs anything) it is `node <prefix>/bin/claude`, which
+// is not taken for a session on either. node's own file may carry its version (node-22, node22: a distribution
+// that installs several beside each other).
 // Where the program file cannot be read the names decide, as before, so a real session is never taken for a plain
 // shell. What this does not stop: a copy of any program saved under the name claude, a script saved as
 // claude-code/cli.js, or node that sets its own title; see the header.
-const NODE_LIKE = /^(?:node|nodejs|bun)(?:\.exe)?$/;
+const NODE_LIKE = /^(?:node|nodejs|bun)(?:-?\d+(?:\.\d+)*)?(?:\.exe)?$/;
 const CLI_ARG = (a) => /claude-code[\\/](?:.*[\\/])?cli\.(?:js|mjs|cjs)$/.test(a) || /[\\/]claude[\\/]versions[\\/][^\\/\s]+$/.test(a);
 const argvOf = (p) => (Array.isArray(p.argv) ? p.argv.map(String) : []);
 function looksLikeSession(p) {
