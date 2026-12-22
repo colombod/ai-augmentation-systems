@@ -11,7 +11,8 @@
 //   - a DELIVERY_TEST_FILES path that is not a file under the plugin root (a relative path counts only
 //     after a cd that names where it runs: the check runs the command in another directory);
 //   - a test run that reports zero tests;
-//   - a command that ends in a pipe passes or fails on the last command's exit alone (a warning).
+//   - a command that ends in a pipe passes or fails on the last command's exit alone (a warning);
+//   - a dry run does not do what the criterion says, so its exit 0 proves nothing (dryRun).
 const fs = require('fs');
 const path = require('path');
 
@@ -156,4 +157,48 @@ const chainWarning = (names) => `${names.join(', ')} exit${names.length === 1 ? 
 
 const PIPE_WARNING = 'the command ends in a pipe, so its exit is the last command\'s alone and a pass rests on the match';
 
-module.exports = { testFileProblems, endsInPipe, exitChained, chainWarning, SAFE_FORM, zeroTests, runsTests, PIPE_WARNING, ROOT_ENV };
+// ---- a dry run is not a pass ----
+// The flags that say so on any program, and those that say so on one: -n is a dry run for make and rsync, and
+// something else for most programs, so it counts only where it is known. A program that only prints or searches text
+// may name a flag without using it.
+const DRY_FLAG = /^--(?:dry[-_]?run|just-print|no-act|what-?if)(?:=(.*))?$/i;
+const OFF = /^(?:false|0|no|none|off)$/i;
+const TEXT_ONLY = new Set(['echo', 'printf', 'grep', 'egrep', 'fgrep', 'rg', 'sed', 'awk', 'test', '[', '[[']);
+const DRY_N = { make: /^-[a-zA-Z]*n/, gmake: /^-[a-zA-Z]*n/, rsync: /^-[a-zA-Z]*n/, };
+const DRY_GIT_N = new Set(['clean', 'push', 'add', 'rm', 'mv', 'prune']);
+const DRY_ENV = /(?:^|[\s;&|(])(DRY_?RUN=["']?(?:1|true|yes|on)\b)/i;
+// what in these words makes the call a dry run: { flag, rest: the words without it } | null
+function dryCall(words) {
+  const name = path.basename(String(words[0] || ''));
+  if (TEXT_ONLY.has(name)) return null;
+  for (let i = 1; i < words.length; i++) {
+    const w = words[i];
+    if (w === '--' && name !== 'npm' && name !== 'pnpm' && name !== 'yarn') break;
+    const m = DRY_FLAG.exec(w);
+    const on = m ? !OFF.test(m[1] !== undefined ? m[1] : words[i + 1] || '')
+      : (DRY_N[name] && DRY_N[name].test(w)) || (name === 'git' && w === '-n' && DRY_GIT_N.has(words[1])) || (/^apt(?:-get)?$/.test(name) && /^(?:-s|--simulate)$/.test(w));
+    if (on) return { flag: w, rest: words.filter((x, k) => k !== i) };
+  }
+  return null;
+}
+// What makes this step a dry run (the flag, or "declared a dry run"), or null. Not one: a step whose criterion is
+// itself about a dry run (its text says so), and a command that also runs the same call without the flag.
+function dryRun(step, criterionText = '') {
+  if (/\bdry[-_ ]?run\b|--just-print\b|--what-?if\b/i.test(String(criterionText))) return null;
+  if (step && step.dry_run === true) return 'declared a dry run';
+  const command = String((step && step.command) || '');
+  if (!command.trim()) return null;
+  const env = DRY_ENV.exec(command);
+  if (env) return env[1];
+  // a shell's own -n (read the script, run nothing) is looked for in the text: the reader below opens bash -c
+  const calls = require('../../hooks/scripts/gate-commands.js').simpleCalls(command);
+  const shellN = /(?:^|[\s;&|(])((?:ba)?sh\s+-n)\s/.exec(command);
+  if (shellN) return shellN[1];
+  for (const words of calls) {
+    const d = dryCall(words);
+    if (d && !calls.some((w) => w.join('\0') === d.rest.join('\0'))) return d.flag;
+  }
+  return null;
+}
+
+module.exports = { dryRun, testFileProblems, endsInPipe, exitChained, chainWarning, SAFE_FORM, zeroTests, runsTests, PIPE_WARNING, ROOT_ENV };

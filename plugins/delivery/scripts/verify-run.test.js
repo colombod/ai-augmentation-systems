@@ -250,6 +250,59 @@ test('run: a step whose test files are not under the plugin root is refused befo
   assert.deepEqual(s.rows(), []);
 });
 
+test('run: a dry-run step is not run and gives neither a pass nor a fail; the story gets one note that it needs a real run', () => {
+  const s = ready();
+  const notes = [];
+  s.bd.update = ((was) => (id, o) => { if (o.appendNotes) { notes.push([id, o.appendNotes]); s.bd.beads.get(id).notes = notes.map((x) => x[1]).join('\n'); return; } was(id, o); })(s.bd.update);
+  const saved = s.refine(1, 'sh tool.sh --dry-run cards.json');
+  assert.equal(saved.code, 0, saved.out);
+  assert.match(saved.out, /warning: criterion 1 step 1: it is a dry run \(--dry-run\)/);
+  for (let i = 0; i < 2; i++) {
+    const r = s.verify(1);
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /criterion 1 step 1 was not run and needs a real run: it is a dry run \(--dry-run\)/);
+    assert.match(r.out, /Message the Delivery Manager to refine it/);
+  }
+  assert.deepEqual(s.rows(), []);
+  assert.equal(notes.length, 1, 'said once on the bead, however often it is tried');
+  assert.match(notes[0][1], /criterion 1 at [0-9a-f]{12}: not run, needs a real run/);
+  assert.equal(fs.existsSync(path.join(s.roleDir, 'verify')), false, 'nothing was checked out');
+  // the same command for real is recorded
+  assert.equal(s.refine(1, 'sh tool.sh cards.json').code, 0);
+  assert.match(s.verify(1).out, /: pass \(exit 0\)/);
+});
+
+test('run: a step the Delivery Manager declared a dry run is refused until it is declared one no more', () => {
+  const s = ready();
+  s.refine(1, 'sh tool.sh');
+  assert.equal(s.dm('refine', ID, '--criterion', '1', '--step', '1', '--dry-run').code, 0);
+  assert.match(s.verify(1).out, /declared a dry run/);
+  assert.deepEqual(s.rows(), []);
+  assert.equal(s.dm('refine', ID, '--criterion', '1', '--step', '1', '--no-dry-run').code, 0);
+  assert.equal(s.verify(1).code, 0);
+  assert.equal(s.rows().length, 1);
+});
+
+test('run-record: a pass typed for a dry-run step is refused', () => {
+  const s = ready();
+  s.refine(1, 'sh tool.sh --dry-run');
+  const file = path.join(s.roleDir, 'project', '.delivery', 'evidence', 'artifacts', ID, 'c.txt');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, 'would import 212 cards');
+  const r = rc.main(['run-record', ID, '--criterion', '1', '--result', 'pass', '--artifact', file, '--observed-version', s.prod.deployed], { cwd: s.root, env: {}, bd: s.bd, now: T.run, who: { root: s.root, team: loadManifest(s.root).team, instance: 'reality-checker', roleId: 'reality-checker', actor: 't@pc/reality-checker', roleDir: s.roleDir } });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /is a dry run \(--dry-run\), so it is no pass/);
+  assert.deepEqual(s.rows(), []);
+});
+
+test('dryRun: the flags that make a step a dry run, and what is none', () => {
+  const { dryRun } = require('./lib/check-command.js');
+  const of = (command, text) => dryRun({ command }, text);
+  for (const c of ['node bin/x.js --dry-run a.json', 'cd app && x --dry_run', 'x --dryrun | grep ok', "bash -c 'x --dry-run'", 'x --dry-run=client', 'npm publish -- --dry-run', 'DRY_RUN=1 ./deploy.sh', 'make -n all', 'rsync -avn a b', 'git push -n origin main', 'bash -n deploy.sh', 'apt-get -s install x']) assert.ok(of(c), c);
+  for (const c of ['node bin/x.js a.json', 'x --dry-run=false', 'x --no-dry-run', 'x --help | grep -- --dry-run', "grep 'dry-run' README.md", 'head -n 5 a', 'sed -n 1p a', 'git log -n 1', 'DRY_RUN=0 ./deploy.sh', 'x --dry-run a && x a', '']) assert.equal(of(c), null, c);
+  assert.equal(of('x --dry-run', 'A dry run lists the cards it would import and writes none'), null, 'the criterion is about the dry run itself');
+});
+
 test('run: only the Reality Checker runs it; the builder and the Delivery Manager are refused and no row is written', () => {
   const s = ready();
   s.refine(1, 'sh tool.sh');

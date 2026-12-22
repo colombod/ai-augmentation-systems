@@ -8,7 +8,7 @@
 //       with no story file has the criteria it states pinned (metadata.criteria_hash); after its deploy they
 //       change only under the owner's record (--owner-record), which voids the evidence recorded before it
 //   reality-check.js refine <bead> [--criterion <n> (--step <k> | --add-step) | --setup <k>]
-//       [--action ..] [--expect ..] [--command ..] [--match .. [--literal|--regex] [--sample ..]] [--as-role|--no-as-role] [--capture a,b] [--pass-rule ..] [--account <name>] [--read-on-screen ..]
+//       [--action ..] [--expect ..] [--command ..] [--match .. [--literal|--regex] [--sample ..]] [--as-role|--no-as-role] [--dry-run|--no-dry-run] [--capture a,b] [--pass-rule ..] [--account <name>] [--read-on-screen ..]
 //       [--precondition <o-id>]   Delivery Manager: edit the shared script (the only way to change it). A match
 //       is literal text unless --regex makes it a pattern; one holding regex characters needs --literal or
 //       --regex; --sample is output it must be found in (lib/match-mode.js)
@@ -48,6 +48,8 @@ function parse(argv) {
     else if (a === '--literal') out.literal = true;
     else if (a === '--as-role') out.as_role = true;
     else if (a === '--no-as-role') out.as_role = false;
+    else if (a === '--dry-run') out.dry_run = true;
+    else if (a === '--no-dry-run') out.dry_run = false;
     else if (VALUE.includes(a)) { if (argv[i + 1] === undefined) throw new Error(`${a} needs a value`); out[a.slice(2).replace(/-/g, '_')] = argv[++i]; }
     else if (a.startsWith('--')) throw new Error(`unknown option ${a}`);
     else out._.push(a);
@@ -340,6 +342,12 @@ function runRecord(who, store, id, a, { cwd, env, now, verifyRecord }) {
   const n = Number(a.criterion);
   const group = (script.criteria || []).find((g) => g.criterion === n);
   if (!group) return refuse(`criterion ${a.criterion} is not in the script (${(script.criteria || []).map((g) => g.criterion).join(', ') || 'none'}): its probe runs as a test`);
+  // a pass typed for a step that is a dry run is no pass (verify-run.js refuses to run one, for the same reason)
+  if (a.result === 'pass') {
+    const CC = require('./lib/check-command.js');
+    const dry = (group.steps || []).map((x) => ({ n: x.n, flag: CC.dryRun(x, group.text) })).find((x) => x.flag);
+    if (dry) return refuse(`criterion ${n} step ${dry.n} is a dry run (${dry.flag}), so it is no pass: not run, needs a real run. Nothing is recorded.\nMessage the Delivery Manager to refine it (reality-check.js refine ${id} --criterion ${n} --step ${dry.n} ...)`);
+  }
   // the steps that were run must be the ones for this wording of the criterion
   const inp = gateInputs(who.root, bead, { bd: store, team: who.team });
   const current = inp.checkStory && inp.checkStory.criteria.find((c) => c.n === n);
@@ -411,6 +419,9 @@ function refine(who, id, a, at, cwd, check = {}) {
     // clears; --as-role keeps it for this step only, and only for the one form asRoleProblem allows
     if (a.as_role === true) step.as_role = true;
     if (a.as_role === false) delete step.as_role;
+    // a step declared a dry run never counts as a pass (lib/check-command.js dryRun)
+    if (a.dry_run === true) step.dry_run = true;
+    if (a.dry_run === false) delete step.dry_run;
     if (a.capture !== undefined) step.capture = a.capture.split(',').map((x) => x.trim()).filter(Boolean);
     return step.as_role ? asRoleProblem(step.command, { projectRoot: who.root }) : null;
   };
@@ -448,7 +459,7 @@ function refine(who, id, a, at, cwd, check = {}) {
   if (a.read_on_screen !== undefined) { s.artifact = { ...s.artifact, read_on_screen: a.read_on_screen }; changed.push('version on screen'); }
   if (a.precondition !== undefined) { s.preconditions = [...new Set([...(s.preconditions || []), a.precondition])]; changed.push('preconditions'); }
   if (!changed.length) return { code: 2, out: USAGE };
-  const dry = touched ? checkCommands([{ label: changed[0], step: touched }], a, check) : { lines: [], flagged: [] };
+  const dry = touched ? checkCommands([{ label: changed[0], step: touched, text: ((s.criteria || []).find((x) => x.criterion === Number(a.criterion)) || {}).text }], a, check) : { lines: [], flagged: [] };
   if (dry.refusal) return dry.refusal;
   if (touched) markUnchecked(touched, a, dry.flagged.includes(0));
   s.refined_by = who.instance;
@@ -467,13 +478,15 @@ function checkCommands(items, a, { pluginRoot = path.join(__dirname, '..') } = {
   const lines = [];
   const problems = [];
   const flagged = [];
-  items.forEach(({ label, step }, i) => {
+  items.forEach(({ label, step, text }, i) => {
     const mine = CC.testFileProblems(step.command, pluginRoot);
     if (mine.length) flagged.push(i);
     for (const p of mine) problems.push(`${label}: ${p}`);
     if (CC.endsInPipe(step.command)) lines.push(`warning: ${label}: ${CC.PIPE_WARNING}`);
     const chained = CC.exitChained(step.command);
     if (chained.length) lines.push(`warning: ${label}: ${CC.chainWarning(chained)}`);
+    const dryFlag = CC.dryRun(step, text);
+    if (dryFlag) lines.push(`warning: ${label}: it is a dry run (${dryFlag}): the runner will not run it and no pass can rest on it. Give the command that does it for real`);
   });
   if (problems.length && a.unchecked === undefined) {
     return { refusal: refuse(`${problems.join('; ')}; nothing is saved.\nFix the command, or save it as it is with --unchecked '<why it cannot be checked here>'`) };
@@ -490,7 +503,7 @@ const markUnchecked = (step, a, isFlagged) => { if (isFlagged && a.unchecked !==
 // is output the match must be found in (lib/match-mode.js).
 const FROM_KEYS = new Set(['command', 'match', 'match_mode', 'sample', 'step', 'as_role']);
 function refineFrom(who, id, s, a, at, cwd = process.cwd(), check = {}) {
-  const other = ['criterion', 'step', 'setup', 'add_step', 'command', 'match', 'regex', 'literal', 'sample', 'action', 'expect', 'as_role', 'capture', 'pass_rule', 'account', 'read_on_screen', 'precondition'].find((k) => a[k] !== undefined);
+  const other = ['criterion', 'step', 'setup', 'add_step', 'command', 'match', 'regex', 'literal', 'sample', 'action', 'expect', 'as_role', 'dry_run', 'capture', 'pass_rule', 'account', 'read_on_screen', 'precondition'].find((k) => a[k] !== undefined);
   if (other) return { code: 2, out: `reality-check.js: --from takes no other option (got --${other.replace(/_/g, '-')}); run that refine on its own` };
   let text;
   try { text = fs.readFileSync(path.resolve(cwd, a.from), 'utf8'); } catch (e) { return refuse(`cannot read ${a.from} (${e.code || e.message})`); }
@@ -526,7 +539,7 @@ function refineFrom(who, id, s, a, at, cwd = process.cwd(), check = {}) {
   }
   if (!plan.length) return refuse(`${a.from} names no criterion`);
   // every command is checked before any is applied: one that is refused changes nothing
-  const dry = checkCommands(plan.map(({ n, step, e }) => ({ label: `criterion ${n} step ${step.n}`, step: { command: e.command, match: e.match } })), a, check);
+  const dry = checkCommands(plan.map(({ n, step, e }) => ({ label: `criterion ${n} step ${step.n}`, step: { command: e.command, match: e.match }, text: ((s.criteria || []).find((x) => x.criterion === n) || {}).text })), a, check);
   if (dry.refusal) return dry.refusal;
   for (const { step, e } of plan) {
     step.command = e.command;
