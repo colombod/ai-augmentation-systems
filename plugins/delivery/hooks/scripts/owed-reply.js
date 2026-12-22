@@ -3,8 +3,11 @@
 // Why: a session's final text is seen only in that session. Measured on real runs, roles answered a peer's question
 // there and the peer never heard. So when a turn that a peer's message started, and that asks something, ends with no
 // message sent to that peer, the Stop hook gives the turn back once (role-gate.js stop; never when stop_hook_active).
-// Biased to silence: a turn the owner, the watchdog or anything else started, a turn the owner spoke in, a message
-// that asks nothing, a transcript that cannot be read, and any send whose receiver could be that peer all pass.
+// Only a peer session's message counts. The harness marks two other things as a peer's too, and neither can be
+// answered: the watchdog's wake (from "watchdog:...", a host job with no session) and a subagent's hand-back (handback,
+// senderTaskId: its run has ended). Biased to silence: a turn one of those or the owner started, a turn the owner spoke
+// in, a message that asks nothing or opens as an answer, a transcript that cannot be read, and any send whose receiver
+// could be that peer all pass. Taking an answer for a question would keep two sessions answering each other.
 const fs = require('fs');
 const T = require('../../scripts/lib/transcript.js');
 
@@ -19,15 +22,30 @@ function peerOf(rec, c) {
   const o = c.source === 'peer' ? c.origin || {} : null;
   // a headless run's prompt carries no origin; the harness's own wrapper around it says a peer sent it
   if (!o && !(c.source === 'tool' && w)) return null;
-  return { from: (o && o.from) || (w && attr(w[1], 'from')) || null, name: (o && o.name) || (w && attr(w[1], 'from-name')) || null, body: (o && typeof o.body === 'string' && !WRAPPER.test(o.body.trim()) ? o.body : w ? w[2] : c.text) };
+  const peer = { from: (o && o.from) || (w && attr(w[1], 'from')) || null, name: (o && o.name) || (w && attr(w[1], 'from-name')) || null, body: (o && typeof o.body === 'string' && !WRAPPER.test(o.body.trim()) ? o.body : w ? w[2] : c.text) };
+  if (o && (o.handback || o.senderTaskId)) return null;
+  if (/^watchdog:/i.test(String(peer.from || '')) || String(peer.body).trim().startsWith(T.WAKE_OPENING)) return null;
+  return peer;
 }
 
 const NO_REPLY = /\bno (?:reply|answer|response|action) (?:is )?(?:needed|required|expected|necessary)\b|\bnothing (?:is )?(?:needed|to do)\b|\bfyi only\b/i;
-const REQUEST = /\bplease\b(?!\s+(?:note|ignore|disregard)\b)|\b(?:can|could|would|will) you\b|\b(?:tell|let) me\b|\b(?:confirm|reply|respond|answer)\b|\b(?:i|we) need (?:you|your|an? answer|to know)\b/i;
+// a message that opens as an answer or a status asks nothing unless it holds a question
+const ANSWER = /^(?:in (?:reply|answer|response) to|re:|(?:the|my|your|our|here is the|here's the) (?:answer|reply|response)|answer(?:ing|ed)?\b|reply(?:ing)?\b|response\b|yes\b|no\b|done\b|confirmed\b|acknowledged\b|ack\b|merged\b|received\b|noted\b|understood\b|agreed\b|thanks\b|thank you\b|ok(?:ay)?\b)/i;
+const ASKED_OF_YOU = /\b(?:can|could|would) you\b/i;
+const VERB = 'tell|confirm|reply|respond|answer|send|review|check|verify|merge|close|run|fix|give|report|update|rebase|open|say|deploy|look|approve|assign|record|refine|add|remove|set|start|stop|resume|find|show|list|explain|decide|let (?:me|us) know';
+// "please <verb>", but not what asks for nothing back
+const PLEASE = /\bplease\s+(?!don['’]?t\b|do\s+not\b|never\b|note\b|ignore\b|disregard\b|see\b|find\s+attached\b)[a-z]{2,}/i;
+// an imperative that opens a sentence and names what it is about ("Confirm the sha", not "Review done")
+const IMPERATIVE = new RegExp(`(?:^|[.!?:;]\\s+|\\n)\\s*(?:[-*]\\s+|\\d+[.)]\\s+)?(?:${VERB})\\s+(?:me|us|the|a|an|this|that|these|those|it|them|your|whether|which|what|when|how|why|back|PR|[a-z]+-[\\w.]*\\d[\\w.]*)\\b`, 'i');
+// an offer, not a request
+const COURTESY = /\blet (?:me|us) know (?:if|when|whenever|should) (?:you|there|anything|something|any)\b[^.!?\n]*/gi;
+const prose = (body) => String(body || '').replace(/```[\s\S]*?(?:```|$)/g, ' ').replace(/`[^`\n]*`/g, ' ').replace(/^\s*>.*$/gm, ' ').replace(/\bhttps?:\/\/\S+/g, ' ')
+  .replace(/"[^"\n]*"|“[^”\n]*”/g, ' ').replace(/(^|[\s(])'[^'\n]+'(?=[\s.,;:!?)]|$)/g, '$1 ').replace(COURTESY, ' ').trim();
 function asksSomething(body) {
-  const t = String(body || '').replace(/```[\s\S]*?```/g, ' ').replace(/`[^`\n]*`/g, ' ').replace(/\bhttps?:\/\/\S+/g, ' ');
+  const t = prose(body);
   if (NO_REPLY.test(t)) return false;
-  return /\?(?=["')\]]*(?:\s|$))/.test(t) || REQUEST.test(t);
+  if (/\?(?=["')\]]*(?:\s|$))/.test(t) || ASKED_OF_YOU.test(t)) return true;
+  return !ANSWER.test(t) && (PLEASE.test(t) || IMPERATIVE.test(t));
 }
 
 const plain = (x) => String(x || '').trim().toLowerCase().replace(/\s*\[[0-9a-z]+\]$/, '').replace(/@.*$/, '');
