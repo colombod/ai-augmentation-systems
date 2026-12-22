@@ -772,9 +772,17 @@ test('team-runtime-10: prepare-role.js run from a role session it may not act fo
   const ok = run(staffing);
   assert.equal(ok.status, 0, ok.stderr);
   assert.ok(fs.existsSync(path.join(teamDir, 'reality-checker', '.delivery-role.json')));
-  // and with no session above and nothing that names a role, as from the owner's shell
-  const outside = run(null);
-  assert.equal(outside.status, 0, outside.stderr);
+  // with no session above and nothing that names a role, inside the sandbox this suite runs in: whether a session
+  // made that sandbox cannot be read, so it is not the owner's shell, and nothing is prepared (fifth finding of the
+  // review of 0.65.24: it was, and so a role session that wrapped its command in a sandbox prepared any role)
+  fs.rmSync(path.join(teamDir, 'reality-checker'), { recursive: true });
+  const sealed = run(null);
+  assert.equal(sealed.status, 1, sealed.stdout);
+  assert.match(sealed.stderr, /^prepare-role: which role session runs this command cannot be established, so no role directory is prepared: whether a role session runs this command cannot be read .*this sandbox is one any session can make around a command/);
+  assert.ok(!fs.existsSync(path.join(teamDir, 'reality-checker')));
+  // from the owner's shell (no session above, the machine's own processes in view) it is prepared
+  prepareRole({ projectRoot, instance: 'reality-checker', teamDir, pluginRoot: PLUGIN_ROOT, user: 'tester', procs: FP.noSession(), env: base });
+  assert.ok(fs.existsSync(path.join(teamDir, 'reality-checker', '.delivery-role.json')));
 });
 
 test('3k4.1.2.3 c3: a marker missing a required field is refused naming it, and nothing is written', () => {

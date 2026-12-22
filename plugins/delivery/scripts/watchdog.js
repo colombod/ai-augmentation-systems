@@ -78,11 +78,14 @@ function parse(argv) {
 // established; else what the command's own environment and directory say (a role variable, a role marker in or
 // above the directory). Those two only ever refuse: with every one of them blank, a role session's command is
 // still a role session's. deps: procs (tests), or identity (one already read).
-function roleContext(cwd, env, { procs, identity } = {}) {
+// writes: the caller is about to change what a run from outside any session may change and a role session may not
+// (units, sessions, a launcher that is not the plugin's). Then a run whose "outside" is not established counts too
+// (lib/session-identity.js hidden: a sandbox any session can make, a session hosted inside a role session's unit).
+function roleContext(cwd, env, { procs, identity, writes = false } = {}) {
   const id = identity || SI.identify(procs ? { procs } : {});
   if (id.kind === 'role') return `the role session of ${id.instance} in ${id.roleDir} runs this command`;
   if (id.kind === 'unclear') return id.why;
-  return SI.signs(cwd, env);
+  return SI.signs(cwd, env) || (writes ? SI.hidden(id) : null);
 }
 
 function check(root, { bd, now, team, rows, record = true }) {

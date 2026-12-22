@@ -673,10 +673,12 @@ test('migrate: --install names the product whose missing units apply offers; it 
 
 // ---- a real child process at the prompt, and real signals ----
 // The child runs start.js main with an injected terminal check and a piped stdin that is never written: it waits
-// at the first prompt, as a person's terminal would. Its output is read to know it is waiting.
+// at the first prompt, as a person's terminal would. Its output is read to know it is waiting. The processes above
+// it are given as a shell's outside any session (testing/fake-procs.js): its own are this suite's sandbox, from
+// which nothing is applied (lib/session-identity.js hidden).
 function child(m, { stdin = 'pipe' } = {}) {
   const code = `const S = require(${JSON.stringify(path.join(__dirname, 'start.js'))});
-Promise.resolve(S.main(['--migrate', '--apply', '--project', ${JSON.stringify(m.root)}], { env: ${JSON.stringify(m.env)}, write: (s) => process.stdout.write(s), apply: { isTty: () => true, sd: () => 'LoadState=not-found\\n', live: [], home: ${JSON.stringify(m.home)}, cwd: ${JSON.stringify(m.base)} } })).then((c) => { process.exitCode = c; });`;
+Promise.resolve(S.main(['--migrate', '--apply', '--project', ${JSON.stringify(m.root)}], { env: ${JSON.stringify(m.env)}, write: (s) => process.stdout.write(s), apply: { isTty: () => true, procs: require(${JSON.stringify(path.join(__dirname, 'testing', 'fake-procs.js'))}).noSession(), sd: () => 'LoadState=not-found\\n', live: [], home: ${JSON.stringify(m.home)}, cwd: ${JSON.stringify(m.base)} } })).then((c) => { process.exitCode = c; });`;
   const p = spawn(process.execPath, ['-e', code], { stdio: [stdin, 'pipe', 'pipe'], env: { ...m.env, NODE_PATH: '' } });
   const r = { p, out: '', exit: null };
   p.stdout.on('data', (d) => { r.out += d; });
@@ -732,7 +734,7 @@ test('migrate: apply a terminal closed under a waiting run ends it without a sta
   try { execSync('python3 -c "import pty"', { stdio: 'ignore' }); } catch (err) { t.skip('no python3 pty'); return; }
   const m = machine({ ids: ['builder'] });
   const code = `const S = require(${JSON.stringify(path.join(__dirname, 'start.js'))});
-Promise.resolve(S.main(['--migrate', '--apply', '--project', ${JSON.stringify(m.root)}], { env: ${JSON.stringify(m.env)}, write: (s) => process.stdout.write(s), apply: { sd: () => 'LoadState=not-found\\n', live: [], home: ${JSON.stringify(m.home)}, cwd: ${JSON.stringify(m.base)} } })).then((c) => { process.exitCode = c; });`;
+Promise.resolve(S.main(['--migrate', '--apply', '--project', ${JSON.stringify(m.root)}], { env: ${JSON.stringify(m.env)}, write: (s) => process.stdout.write(s), apply: { procs: require(${JSON.stringify(path.join(__dirname, 'testing', 'fake-procs.js'))}).noSession(), sd: () => 'LoadState=not-found\\n', live: [], home: ${JSON.stringify(m.home)}, cwd: ${JSON.stringify(m.base)} } })).then((c) => { process.exitCode = c; });`;
   const py = `
 import pty, os, sys, subprocess, time, json, select
 m, s = pty.openpty()

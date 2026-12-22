@@ -1,18 +1,20 @@
 // scripts/experts.test.js — a product's own experts installed into role sessions.
 // Run with: node --test scripts/experts.test.js
-// Each test runs the real prepare-role as a child process where a role session would, so what is
-// checked is the file a session loads, not a function's return value.
+// Each test runs the real prepareRole as the owner's shell would (no session above: the suite's process tree,
+// testing/role-env.js), and checks the file a session loads, not a function's return value. As a child process of
+// this suite it would run inside the suite's sandbox, where a run from outside any session is not established and
+// nothing is prepared (lib/session-identity.js hidden).
 require('./testing/role-env.js').clearRoleEnv();
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { execFileSync, spawnSync } = require('child_process');
+const { execFileSync } = require('child_process');
+const { prepareRole } = require('./prepare-role.js');
 
 const PLUGIN_ROOT = path.join(__dirname, '..');
 const MANIFEST_FIXTURE = path.join(__dirname, 'testing', 'manifest');
-const PREPARE = path.join(__dirname, 'prepare-role.js');
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] }).toString();
 
@@ -35,10 +37,10 @@ function project(experts = {}) {
 
 const expert = (name, description = `${name} specialist`) => `---\nname: ${name}\ncomponents: [app]\ndescription: ${description}\n---\n\n# ${name}\n\nBody of ${name}.\n`;
 
+// what the command prints: the role folder, and the warnings and removals among the files it reports
 function prepare(projectRoot, teamDir) {
-  const r = spawnSync(process.execPath, [PREPARE, '--project', projectRoot, '--instance', 'staffing', '--team-dir', teamDir, '--user', 'tester'], { encoding: 'utf8' });
-  assert.equal(r.status, 0, r.stderr);
-  return r.stdout + r.stderr;
+  const { roleDir, files } = prepareRole({ projectRoot, instance: 'staffing', teamDir, pluginRoot: PLUGIN_ROOT, user: 'tester' });
+  return `${[roleDir, ...files.filter((f) => f.startsWith('warning:') || f.startsWith('removed (expert retired):'))].join('\n')}\n`;
 }
 
 const agentsOf = (teamDir) => path.join(teamDir, 'staffing', '.claude', 'agents');

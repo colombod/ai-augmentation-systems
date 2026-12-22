@@ -171,7 +171,9 @@ function callerProblem(team, target, caller, onboard = null, refresh = false, pr
 function callerOf({ identity, procs, cwd = process.cwd(), env = process.env } = {}) {
   const SI = require('./lib/session-identity.js');
   const id = identity || SI.identify(procs ? { procs } : {});
-  const j = SI.judge(id, cwd, env);
+  // a write only a run from outside any session, or a role callerProblem lets, makes: an "outside" that is not
+  // established (a sandbox any session can make, a session hosted inside a role session's unit) is refused
+  const j = SI.judge(id, cwd, env, { writes: true });
   if (j.refused) return { refused: `which role session runs this command cannot be established, so no role directory is prepared: ${j.refused}` };
   return { caller: j.role ? { instance: id.instance, roleId: id.roleId, projectRoot: id.projectRoot } : null };
 }

@@ -155,6 +155,59 @@ test('watch.js and surface.js where which session runs them cannot be establishe
   assert.equal(require('./surface.js').main(['check', 'recipes', '--project', t.root], { cwd: os.tmpdir(), env: NO_FRESH, procs: noSession() }).code, 1);
 });
 
+// Fifth finding of the review of 0.65.24: with nothing naming a role, a command inside a sandbox any session can make
+// around it (bwrap --unshare-pid, unshare) read as a run from outside any session, and every script that lets such a
+// run write did: only watchdog.js install and upgrade-teams.js refused it. The same for a session hosted by Claude
+// Code's background service inside a role session's unit, which that role session can ask for.
+test('what only a run from outside any session may write is refused where "outside" is not established: a sandbox any session can make, a session hosted inside a role session\'s unit', async () => {
+  const t = seatedTeam('example', { hostManager: true });
+  const PR = require('./prepare-role.js');
+  const PL = require('./plugin-local.js');
+  const HMS = require('./host-manager.js');
+  const TR = require('./team-revive.js');
+  const WDS = require('./watchdog.js');
+  const START = require('./start.js');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'outside-'));
+  const never = () => { throw new Error('must not run'); };
+  const sandbox = tree([{ comm: 'node', cwd: tmp }, { comm: 'bash', cwd: tmp }, { comm: 'bwrap' }], { sandbox: true });
+  const userNs = tree([{ comm: 'node', cwd: tmp }, { comm: 'bash', cwd: tmp }], { selfMade: true });
+  const hosted = hostedSession(tmp, { unit: 'delivery-role-chief-of-staff-0a1b2c3d.service' });
+  for (const [what, procs, why] of [['a sandbox', sandbox, /this sandbox is one any session can make around a command, so it is not taken as a run from outside any role session/], ['a user namespace', userNs, /this sandbox is one any session can make/], ['a hosted session in a role unit', hosted, /hosted by Claude Code's background service, which runs inside delivery-role-chief-of-staff-0a1b2c3d\.service/]]) {
+    assert.match(PR.callerOf({ procs, cwd: tmp, env: {} }).refused, why, what);
+    assert.throws(() => PR.prepareRole({ projectRoot: t.root, instance: 'builder-1', pluginRoot: path.join(__dirname, '..'), user: 'dev', procs, env: {} }), why, what);
+    assert.match(PL.sessionEnv({}, tmp, { procs }).refused, why, what);
+    const said = [];
+    assert.equal(PL.main(['install', '--dir', tmp], { env: {}, cwd: tmp, procs, run: never, err: (l) => said.push(l), out: () => {} }), 2, what);
+    assert.match(said.join('\n'), why, what);
+    for (const cmd of ['install', 'install-role', 'install-front-door', 'restart', 'tick', 'run-session']) assert.match(HMS.refusal(cmd, tmp, {}, { roleId: null }, undefined, { procs }), why, `${what}: host-manager.js ${cmd}`);
+    assert.match(TR.refusal(tmp, {}, { roleId: null }, { procs }), why, what);
+    assert.match(WDS.roleContext(tmp, {}, { procs, writes: true }), why, what);
+    for (const args of [['uninstall', '--project', t.root], ['install', '--apply', '--project', t.root]]) {
+      const r = WDS.main(args, { cwd: tmp, env: {}, procs, home: tmp, exec: never, spawn: never, revive: never });
+      assert.equal(r.code, 1, `${what}: watchdog.js ${args[0]}: ${r.out}`);
+      assert.match(r.out, why, `${what}: watchdog.js ${args[0]}`);
+    }
+    const wrote = [];
+    assert.equal(await START.migrateApply({ projects: [t.root], env: {}, cwd: tmp, procs, write: (l) => wrote.push(l) }), 2, what);
+    assert.match(wrote.join(''), why, what);
+    // what reads, and what needs a role anyway, still gets its answer: outside, with nothing named
+    assert.equal(WDS.roleContext(tmp, {}, { procs }), null, what);
+    assert.equal(GC.whoAmI({ cwd: tmp, env: NO_FRESH, procs }).roleId, null, what);
+    assert.equal(SI.judge(SI.identify({ procs }), tmp, {}).outside, true, what);
+  }
+  // from outside any session, and from a plain session nothing hosts, each goes on as before
+  for (const procs of [noSession(), plainSession(tmp)]) {
+    assert.equal(PR.callerOf({ procs, cwd: tmp, env: {} }).caller, null);
+    assert.equal(PL.sessionEnv({}, tmp, { procs }).refused, undefined);
+    assert.equal(HMS.refusal('install', tmp, {}, { roleId: null }, undefined, { procs }), null);
+    assert.equal(TR.refusal(tmp, {}, { roleId: null }, { procs }), null);
+    assert.equal(WDS.roleContext(tmp, {}, { procs, writes: true }), null);
+  }
+  // a session the background service hosts where that service is in no role session's unit is a plain session
+  assert.equal(PR.callerOf({ procs: hostedSession(tmp), cwd: tmp, env: {} }).caller, null);
+  assert.equal(HMS.refusal('install', tmp, {}, { roleId: null }, undefined, { procs: hostedSession(tmp, { unit: 'app-claude-1234.scope' }) }), null);
+});
+
 test('host-manager.js run-session: the first process of a role session\'s unit runs for that unit\'s instance only', () => {
   const t = seatedTeam('example', { hostManager: true });
   const HMS = require('./host-manager.js');

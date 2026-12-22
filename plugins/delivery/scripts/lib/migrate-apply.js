@@ -312,7 +312,8 @@ async function applyMigrate(roots, deps, io) {
             }
             if (always.length) say(`    backups made before any write: ${Object.values(kept).map(q).join(', ')}`);
             let failure = null;
-            try { prepareRole({ projectRoot: root, instance, teamDir: path.dirname(roleDir), pluginRoot, env, guard: (dir) => { const why = PROOF.linkProblem(dir) ? `${dir} is a symlink` : cloneProblem(dir); if (why) throw new Error(`${why}: it changed after the question; left alone`); } }); } catch (err) { failure = err; }
+            // the session judged is the one this run read at its start (start.js migrateApply), not one read again here
+            try { prepareRole({ projectRoot: root, instance, teamDir: path.dirname(roleDir), pluginRoot, env, ...(deps.identity ? { identity: deps.identity } : {}), guard: (dir) => { const why = PROOF.linkProblem(dir) ? `${dir} is a symlink` : cloneProblem(dir); if (why) throw new Error(`${why}: it changed after the question; left alone`); } }); } catch (err) { failure = err; }
             // the clone is read once more: one that changed during the step is not this run's to describe or undo
             const postClone = failure ? null : cloneProblem(clone);
             if (postClone) failure = new Error(`it changed during the step (${postClone}); not done`);

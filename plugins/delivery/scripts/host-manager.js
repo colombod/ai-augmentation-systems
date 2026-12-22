@@ -1085,7 +1085,7 @@ function unitOwnStart(sid, instance, mainPid = unitMainPid) {
 function refusal(cmd, cwd, env, who, instance, { procs, mainPid } = {}) {
   const sid = require('./lib/session-identity.js').identify(procs ? { procs } : {});
   if (cmd === 'run-session' && unitOwnStart(sid, instance, mainPid)) return null;
-  const role = WD().roleContext(cwd, env, { identity: sid });
+  const role = WD().roleContext(cwd, env, { identity: sid, writes: true });
   if (!role) return null;
   if (cmd === 'install-role') return `host-manager.js: install-role writes this machine's user units and runs from a shell outside any role session (${role}); start.js --launch --keep-alive runs it.`;
   if (cmd === 'install-front-door') return `host-manager.js: install-front-door writes this machine's user units and runs from a shell outside any role session (${role}); the owner installs it with start.js --migrate --apply.`;

@@ -586,7 +586,7 @@ function revivePass(root, team, { start = false, dryRun = false, env = process.e
 // only where no role session is above, where they can only refuse. procs: tests.
 function refusal(cwd, env, who, { procs } = {}) {
   const sid = require('./lib/session-identity.js').identify(procs ? { procs } : {});
-  const role = require('./watchdog.js').roleContext(cwd, env, { identity: sid });
+  const role = require('./watchdog.js').roleContext(cwd, env, { identity: sid, writes: true });
   if (!role) return null;
   const id = sid.kind === 'role' ? sid.roleId : sid.kind === 'unclear' ? null : who.roleId || env.DELIVERY_ROLE_ID || require('./lib/manifest.js').canonicalRoleId(env.DELIVERY_ROLE) || null;
   if (STARTERS.includes(id)) return null;

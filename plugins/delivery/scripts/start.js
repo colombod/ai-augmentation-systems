@@ -963,7 +963,7 @@ function migrate(opts = {}) {
 async function migrateApply({ projects = [], env = process.env, write, cwd = process.cwd(), isTty = (s) => Boolean(s && s.isTTY), stdin = process.stdin, stdout = process.stdout, runOpts = {}, ownerRecord = null, recordProject = null, ...more } = {}) {
   // which session runs this, read from the processes above it (lib/session-identity.js); procs, identity: tests
   const sid = more.identity || require('./lib/session-identity.js').identify(more.procs ? { procs: more.procs } : {});
-  const role = require('./watchdog.js').roleContext(cwd, env, { identity: sid });
+  const role = require('./watchdog.js').roleContext(cwd, env, { identity: sid, writes: true });
   let rec = null;
   if (ownerRecord) {
     if (role) {
@@ -979,13 +979,13 @@ async function migrateApply({ projects = [], env = process.env, write, cwd = pro
   if (rec) {
     const { roots, out, deps } = migrateSetup({ projects, env, ...more });
     if (out.length) write(`${out.join('\n')}\n`);
-    const r = await require('./lib/migrate-apply.js').runApply(roots, { ...deps, install: more.install || [], ownerRecord: rec, ...(more.applyDeps || {}) }, { stdin, stdout, ...runOpts });
+    const r = await require('./lib/migrate-apply.js').runApply(roots, { ...deps, identity: sid, install: more.install || [], ownerRecord: rec, ...(more.applyDeps || {}) }, { stdin, stdout, ...runOpts });
     return r.code;
   }
   if (!isTty(stdin) || !isTty(stdout)) { write('start.js: --apply asks you to type yes or no for each step, so it needs a terminal for both input and output; it is not run from a script or a pipe\n'); return 2; }
   const { roots, out, deps } = migrateSetup({ projects, env, ...more });
   if (out.length) write(`${out.join('\n')}\n`);
-  const r = await require('./lib/migrate-apply.js').runApply(roots, { ...deps, install: more.install || [], ...(more.applyDeps || {}) }, { stdin, stdout, ...runOpts });
+  const r = await require('./lib/migrate-apply.js').runApply(roots, { ...deps, identity: sid, install: more.install || [], ...(more.applyDeps || {}) }, { stdin, stdout, ...runOpts });
   return r.code;
 }
 
@@ -1112,7 +1112,7 @@ function main(argv, { env = process.env, write = (s) => process.stdout.write(s),
     const hp = PROOF.linkProblem(file) || (before !== cur ? PROOF.bodyProblem(before, { kind: 'launcher', root, current: cur }) : null);
     if (hp && !flags.force) { write(`start.js: ${file} is not the plugin's own text (${hp}), so it is left alone; nothing was written. To replace it with this plugin's text, run again with --force, from a shell outside any role session\n`); return 1; }
     if (hp) {
-      const role = require('./watchdog.js').roleContext(cwd, env);
+      const role = require('./watchdog.js').roleContext(cwd, env, { writes: true });
       if (role) { write(`start.js: --force replaces a launcher that is not the plugin's own text, which is the owner's, typed outside any role session (${role}); nothing was written\n`); return 2; }
       if (PROOF.linkProblem(file)) fs.unlinkSync(file);
     }

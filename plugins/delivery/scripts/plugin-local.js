@@ -107,7 +107,8 @@ const ROLE_VARS = ['DELIVERY_ROLE', 'DELIVERY_ROLE_ID', 'DELIVERY_ROLE_DIR', 'DE
 function sessionEnv(env, cwd, { identity, procs } = {}) {
   const SI = require('./lib/session-identity.js');
   const id = identity || SI.identify(procs ? { procs } : {});
-  const j = SI.judge(id, cwd, env);
+  // an install is a write: an "outside" that is not established is refused (lib/session-identity.js hidden)
+  const j = SI.judge(id, cwd, env, { writes: true });
   if (j.refused) return { refused: `refused: which role session runs this command cannot be established: ${j.refused}` };
   if (j.role) return { env: SI.roleEnv(env, id) };
   const out = { ...env };

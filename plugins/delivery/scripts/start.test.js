@@ -44,6 +44,21 @@ function claudeConfig({ installed = true, enabled = true, version = '99.0.0' } =
   return dir;
 }
 
+// start.js as the owner's shell runs it: a real child process with an environment built here. A child of this suite
+// runs inside the suite's sandbox, where whether a session made that sandbox cannot be read, so a run from outside
+// any session is not established and no role folder is prepared (lib/session-identity.js hidden; fifth finding of the
+// review of 0.65.24). So the child is a test file written here that runs start.js's main, as start.js does when it
+// is the program, after giving the processes above it as a shell's with no session (testing/fake-procs.js): the one
+// way a test stands for them, honoured only while node runs a test file, never by a variable.
+const AS_SHELL = (() => {
+  const f = path.join(mk('start-shell-'), 'start-as-shell.test.js');
+  fs.writeFileSync(f, [
+    `require(${JSON.stringify(path.join(__dirname, 'lib', 'session-identity.js'))}).useProcsForTests(require(${JSON.stringify(path.join(__dirname, 'testing', 'fake-procs.js'))}).noSession());`,
+    `Promise.resolve(require(${JSON.stringify(START)}).main(process.argv.slice(2))).then((c) => { process.exitCode = c; });`,
+    ''].join('\n'));
+  return f;
+})();
+
 function start(args, { path: binDir = bin(), config = claudeConfig(), cwd, env: extra = {} } = {}) {
   const env = {
     ...extra,
@@ -55,7 +70,7 @@ function start(args, { path: binDir = bin(), config = claudeConfig(), cwd, env: 
     GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0',
     GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test',
   };
-  const r = cp.spawnSync(process.execPath, [START, ...args], { env, cwd: cwd || os.tmpdir(), encoding: 'utf8' });
+  const r = cp.spawnSync(process.execPath, [AS_SHELL, ...args], { env, cwd: cwd || os.tmpdir(), encoding: 'utf8' });
   return { status: r.status, out: r.stdout + r.stderr };
 }
 
@@ -1299,7 +1314,14 @@ test('start.js --migrate --apply --owner-record with a record that does not veri
   fs.mkdirSync(home, { recursive: true });
   const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, '.config'), XDG_STATE_HOME: path.join(home, '.state') };
   for (const k of ['DELIVERY_ROLE', 'DELIVERY_ROLE_ID', 'DELIVERY_ROLE_DIR']) delete env[k];
-  const r = cp.spawnSync(process.execPath, [START, '--migrate', '--apply', '--install', 'front-door', '--owner-record', 'dec-chief-of-staff-000045', '--record-project', store], { encoding: 'utf8', env, cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
+  const applyArgs = ['--migrate', '--apply', '--install', 'front-door', '--owner-record', 'dec-chief-of-staff-000045', '--record-project', store];
+  // as a plain child of this suite it runs inside the suite's sandbox: not a run from outside any session, so the
+  // record is not even read (fifth finding of the review of 0.65.24: it was, and a verified record would have applied)
+  const sealed = cp.spawnSync(process.execPath, [START, ...applyArgs], { encoding: 'utf8', env, cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
+  assert.equal(sealed.status, 2, sealed.stdout + sealed.stderr);
+  assert.match(sealed.stdout, /--apply on an owner record is run by the host manager or at a terminal outside any role session \(whether a role session runs this command cannot be read .*this sandbox is one any session can make around a command/);
+  // as the owner's shell runs it
+  const r = cp.spawnSync(process.execPath, [AS_SHELL, ...applyArgs], { encoding: 'utf8', env, cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
   assert.equal(r.status, 2, r.stdout + r.stderr);
   assert.match(r.stdout, /the owner record is not taken, so nothing was applied: dec-chief-of-staff-000045 does not verify/);
   assert.doesNotMatch(r.stdout, /needs a terminal/, 'on a record no terminal is asked for');
