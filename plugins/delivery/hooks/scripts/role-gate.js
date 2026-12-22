@@ -14,7 +14,7 @@
 // a crash or a time-out of this file.
 const fs = require('fs');
 const path = require('path');
-const { simpleCalls, lineOf, base } = require('./gate-commands.js');
+const { readCalls, lineOf, base } = require('./gate-commands.js');
 
 const SCRIPTS = path.join(__dirname, '..', '..', 'scripts');
 const lib = (name) => require(path.join(SCRIPTS, 'lib', name));
@@ -37,7 +37,10 @@ const isRead = (words) => {
   const c = L.ghApiCall(words);
   return Boolean(c && !c.bad && L.MERGE_ENDPOINT.test(c.endpoint || '') && (c.method === 'GET' || (!c.method && !Object.keys(c.fields).length)) && !words.some((w) => /^--input\b/.test(w)));
 };
-const isMerge = (words) => (base(words[0]) === 'gh' && require('./lane.js').mergeAttempt(lineOf(words)) && !isRead(words)) || isHttpMerge(words);
+// `gh pr merge [n] --help` prints, and `--disable-auto` takes an auto-merge back: the whole call, nothing else in it (a
+// flag that takes a value could take "--help" as that value)
+const NO_MERGE = /^gh(?: (?:-R|--repo)[ =]\S+)? pr(?: (?:-R|--repo)[ =]\S+)? merge(?: (?:-R|--repo)[ =]\S+| \d+| https:\/\/\S+)* (?:--help|-h|--disable-auto)(?: (?:-R|--repo)[ =]\S+| \d+)*$/;
+const isMerge = (words) => (base(words[0]) === 'gh' && !NO_MERGE.test(words.join(' ')) && require('./lane.js').mergeAttempt(lineOf(words)) && !isRead(words)) || isHttpMerge(words);
 
 // Whether the owner's pause holds the merge: the reason, or null. Read as goal.js reads it, and stricter where that
 // reading would call a pause it cannot check "off": a goal sheet that is there and does not parse, and a pause whose
@@ -79,7 +82,10 @@ function mergeProblem(calls, who, { gh, verifyRecord, mcp = false } = {}) {
 }
 
 // ---- the close ----
-// what a close call names: { ids, verified } where verified means the write marks it state-verified
+// what a close call names: { ids, verified, named } where verified means the write marks it state-verified, and named
+// is false when the beads are not all written out (a variable, a substitution, none at all, more fed by xargs)
+const LITERAL_ID = /^[A-Za-z0-9][\w.:-]*$/;
+const target = (words, ids, verified) => ({ ids, verified, named: !words.fed && ids.length > 0 && ids.every((x) => LITERAL_ID.test(x)) });
 function closeOf(words) {
   if (!/^bd(?:\.exe)?$/.test(base(words[0]))) return null;
   const B = require('./bd-guard.js');
@@ -87,13 +93,15 @@ function closeOf(words) {
   if (!p) return null;
   const VERIFIED = lib('gates.js').STATE.verified;
   const names = (v) => typeof v === 'string' && v.split(',').some((l) => l.trim() === VERIFIED);
-  if (B.CLOSES(p)) {
+  if (words.some((w) => w === '--help' || w === '-h')) return null;
+  const status = p.flags.get('--status') || p.flags.get('-s');
+  if (B.CLOSES(p) || (p.sub === 'update' && status === 'closed')) {
     // flags of `bd close` that take no value: the word the parser gave them is a bead
     const swallowed = ['--continue', '--no-auto', '--suggest-next', '-f'].flatMap((f) => p.all.get(f) || []).filter((v) => typeof v === 'string');
-    return { ids: [...p.ids, ...swallowed], verified: false };
+    return target(words, [...p.ids, ...swallowed], false);
   }
-  if (['label add', 'tag'].includes(p.sub) && p.ids.slice(1).some(names)) return { ids: p.ids.filter((x) => !names(x)), verified: true };
-  if (p.sub === 'update' && ['--add-label', '--set-labels'].some((f) => (p.all.get(f) || []).some(names))) return { ids: p.ids, verified: true };
+  if (['label add', 'tag'].includes(p.sub) && p.ids.some(names)) return target(words, p.ids.filter((x) => !names(x)), true);
+  if (p.sub === 'update' && ['--add-label', '--set-labels'].some((f) => (p.all.get(f) || []).some(names))) return target(words, p.ids, true);
   return null;
 }
 
@@ -101,6 +109,7 @@ function closeOf(words) {
 function closeProblem(calls, who, { bd, verifyRecord } = {}) {
   const wanted = calls.map(closeOf).filter(Boolean);
   if (!wanted.length) return null;
+  if (wanted.some((w) => !w.named)) return `which beads this ${wanted.every((w) => w.verified) ? 'marks verified' : 'closes'} cannot be read, so their evidence cannot be checked.\nWrite the bead ids out in the command (bd close <id> <id> ...): no variable, no $(...), no xargs.`;
   const G = lib('gates.js');
   const C = lib('gate-context.js');
   const R = lib('reviews.js');
@@ -127,6 +136,9 @@ function closeProblem(calls, who, { bd, verifyRecord } = {}) {
 
 // ---- the hook ----
 const deny = (reason) => JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } });
+// a session whose role cannot be read is refused by every script that needs a role, the merge check included
+// (what it says to do instead is left out: in a container that is refused the same way)
+const noRole = (reason) => { const why = String(reason).replace(/[.;,]?\s*Run it as\b.*$/s, ''); return `the merge is refused: which role this session has cannot be established here (${why}).\nLeave the pull request open and message the Delivery Manager with it; the Delivery Manager merges from its own role session, outside any container.`; };
 const unread = (why) => `the merge is refused because the merge gate could not run (${why}).\nRun merge-gate.js check <pr> to see why, then the merge command it prints.`;
 
 // deps (tests): identity, gh, bd, verifyRecord
@@ -135,13 +147,17 @@ function pre(event, deps = {}) {
   const mcp = MCP_MERGE.test(name);
   const command = mcp ? '' : require('./lane.js').shellCommandOf(name, (event && event.tool_input) || {});
   if (command === null) return '';
-  const calls = simpleCalls(command);
-  const merging = mcp || calls.some(isMerge);
+  const { calls, unread: broken } = readCalls(command);
+  // a line whose quotes do not close is not run by a shell either; when it plainly holds a merge, it is not guessed at
+  const RH = lib('role-hook.js');
+  const lost = broken && !calls.some(isMerge) && RH.plainMerge(RH.flat(command));
+  const merging = mcp || lost || calls.some(isMerge);
   const closing = calls.some(closeOf);
   if (!merging && !closing) return '';
   let who;
-  try { who = lib('gate-context.js').whoAmI({ ...(deps.identity ? { identity: deps.identity } : {}) }); } catch (err) { return merging ? deny(unread(oneLine(err))) : ''; }
+  try { who = lib('gate-context.js').whoAmI({ ...(deps.identity ? { identity: deps.identity } : {}) }); } catch (err) { return merging ? deny(noRole(oneLine(err).replace(/^which role session runs this command cannot be established, so nothing that needs a role is done: /, ''))) : ''; }
   if (!who || !who.roleId) return '';
+  if (lost) return deny('this command names a merge and cannot be read: a quote, a bracket or a here-document in it does not close.\nRun the merge as a command of its own, as merge-gate.js check <pr> prints it.');
   if (merging) {
     let p;
     try { p = mergeProblem(calls, who, { ...deps, mcp }); } catch (err) { p = unread(oneLine(err)); }
