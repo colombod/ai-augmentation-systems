@@ -384,6 +384,25 @@ test('watchdog.js pass --record judges the role session that runs it: a blank or
   assert.equal(two.code, 1);
   assert.match(two.out, /^watchdog\.js: pass --record is refused: the Claude Code processes above this command are for more than one role folder/);
   assert.ok(!fs.existsSync(RW.file(h.root)));
+  // Second review of 0.65.24: with no role session read above, the caller was DELIVERY_ROLE, so a blank one
+  // recorded as the manager from a sandbox any session can make around the command, and from a session hosted
+  // inside a role session's unit. Nothing is recorded from there, whatever the variable says; the read still runs.
+  const { hostedSession, noSession } = require('./testing/fake-procs.js');
+  const sandbox = tree([{ comm: 'node', cwd: h.root }, { comm: 'bash', cwd: h.root }, { comm: 'bwrap' }], { sandbox: true });
+  const hosted = hostedSession(require('os').tmpdir(), { unit: 'delivery-role-chief-of-staff-0a1b2c3d.service' });
+  for (const [what, procs, why] of [['a sandbox', sandbox, /this sandbox is one any session can make/], ['a hosted session in a role unit', hosted, /hosted by Claude Code's background service/]]) {
+    for (const env of [{ DELIVERY_ROLE: '' }, { DELIVERY_ROLE: DM, DELIVERY_ROLE_ID: 'delivery-lead' }]) {
+      const out = pass(DM, env, procs);
+      assert.equal(out.code, 1, `${what}: ${out.out}`);
+      assert.match(out.out, /^watchdog\.js: pass --record is refused: /, what);
+      assert.match(out.out, why, what);
+    }
+    assert.equal(watchdog.main(['pass', '--project', h.root], { cwd: h.root, env: { ...base, DELIVERY_ROLE: '' }, now: '2026-11-03T02:00:00Z', live: null, bd, procs }).code, 0, what);
+  }
+  assert.ok(!fs.existsSync(RW.file(h.root)));
+  // from a shell outside any session it records, as before
+  assert.equal(pass(DM, { DELIVERY_ROLE: '' }, noSession()).code, 0);
+  fs.rmSync(RW.file(h.root));
   // the manager's own session records, whatever its command's DELIVERY_ROLE says
   assert.equal(pass(DM, { DELIVERY_ROLE: 'builder-1' }).code, 0);
   assert.ok(fs.existsSync(RW.file(h.root)));

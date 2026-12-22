@@ -85,7 +85,8 @@ function roleContext(cwd, env, { procs, identity, writes = false } = {}) {
   const id = identity || SI.identify(procs ? { procs } : {});
   if (id.kind === 'role') return `the role session of ${id.instance} in ${id.roleDir} runs this command`;
   if (id.kind === 'unclear') return id.why;
-  return SI.signs(cwd, env) || (writes ? SI.hidden(id) : null);
+  // for a write, why "outside" is not established comes first: it holds whatever the command's variables say
+  return (writes ? SI.hidden(id) : null) || SI.signs(cwd, env);
 }
 
 function check(root, { bd, now, team, rows, record = true }) {
@@ -994,6 +995,11 @@ function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, ro
   // which session runs this command: read from the processes above it, never from its environment or directory
   const id = reads ? null : SI.identify(procs ? { procs } : {});
   if (cmd === 'pass' && o.record && id.kind === 'unclear') return { code: 1, out: `watchdog.js: pass --record is refused: ${id.why}.` };
+  // The record is the manager's: a role session's instance is read from the processes above it, and with none above
+  // the role the command's variables name is judged, which can only refuse. Where "outside" is not established (a
+  // sandbox any session can make, a session hosted inside a role session's unit) a blank variable would let any
+  // role's session record as the manager, so nothing is recorded from there (lib/session-identity.js hidden).
+  if (cmd === 'pass' && o.record && SI.hidden(id)) return { code: 1, out: `watchdog.js: pass --record is refused: ${SI.hidden(id)}. The manager's own session records the pass; watchdog.js pass, without --record, reads it from anywhere.` };
   if (!['check', 'pass'].includes(cmd)) {
     const installing = ['install', 'uninstall'].includes(cmd);
     const hostJobs = (why) => ({ code: 1, out: `watchdog.js: ${cmd} is the host job's, run from a shell outside any role directory (${why}); a role session reads the stalls with \`watchdog.js check\` and acts on its own items.` });

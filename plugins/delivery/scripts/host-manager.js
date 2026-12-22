@@ -1095,14 +1095,20 @@ function unitOwnStart(sid, instance, mainPid = unitMainPid, project = null) {
 }
 
 function refusal(cmd, cwd, env, who, instance, { procs, mainPid, project } = {}) {
-  const sid = require('./lib/session-identity.js').identify(procs ? { procs } : {});
+  const SI = require('./lib/session-identity.js');
+  const sid = SI.identify(procs ? { procs } : {});
   if (cmd === 'run-session' && unitOwnStart(sid, instance, mainPid, project)) return null;
   const role = WD().roleContext(cwd, env, { identity: sid, writes: true });
   if (!role) return null;
   if (cmd === 'install-role') return `host-manager.js: install-role writes this machine's user units and runs from a shell outside any role session (${role}); start.js --launch --keep-alive runs it.`;
   if (cmd === 'install-front-door') return `host-manager.js: install-front-door writes this machine's user units and runs from a shell outside any role session (${role}); the owner installs it with start.js --migrate --apply.`;
   if (cmd === 'install') return `host-manager.js: install writes this machine's user units and runs from a shell outside any role session (${role}); watchdog.js install --apply runs it too, and so does each run of the watchdog's host job when the units are missing.`;
-  const id = sid.kind === 'role' ? sid.roleId : sid.kind === 'unclear' ? null : (who && who.roleId) || env.DELIVERY_ROLE_ID || M.canonicalRoleId(env.DELIVERY_ROLE) || null;
+  // The role judged is the session's own. With no role session above, the role the command's variables and
+  // directory name is judged only where "outside" is established (a shell, the host job, a plain session): there
+  // it can only refuse. Where it is not (a sandbox, a session hosted inside a role session's unit, processes that
+  // cannot be read) nothing the command says is read: DELIVERY_ROLE_ID=host-manager there, or the Chief of Staff's
+  // variables a hosted session inherits, let restart, tick and run-session through (second review of 0.65.24).
+  const id = sid.kind === 'role' ? sid.roleId : SI.outside(sid) ? (who && who.roleId) || env.DELIVERY_ROLE_ID || M.canonicalRoleId(env.DELIVERY_ROLE) || null : null;
   if (id === HM.ROLE) return null;
   if (cmd === 'install-front-door-on-record') return `host-manager.js: installing the front door on the owner's record is the host manager's (${role}${id ? `, role ${id}` : ''}); message the host manager with the record id.`;
   // the Chief of Staff's own unit runs run-session in its role directory, for that role alone

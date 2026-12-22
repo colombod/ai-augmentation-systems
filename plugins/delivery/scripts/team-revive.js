@@ -599,10 +599,14 @@ function revivePass(root, team, { start = false, dryRun = false, env = process.e
 // that session's own, whatever DELIVERY_ROLE_ID the command carries; the command's variables and marker are read
 // only where no role session is above, where they can only refuse. procs: tests.
 function refusal(cwd, env, who, { procs } = {}) {
-  const sid = require('./lib/session-identity.js').identify(procs ? { procs } : {});
+  const SI = require('./lib/session-identity.js');
+  const sid = SI.identify(procs ? { procs } : {});
   const role = require('./watchdog.js').roleContext(cwd, env, { identity: sid, writes: true });
   if (!role) return null;
-  const id = sid.kind === 'role' ? sid.roleId : sid.kind === 'unclear' ? null : who.roleId || env.DELIVERY_ROLE_ID || require('./lib/manifest.js').canonicalRoleId(env.DELIVERY_ROLE) || null;
+  // what the command's variables and directory name is judged only where "outside" is established, where it can
+  // only refuse; in a sandbox or a session hosted inside a role session's unit nothing they say is read
+  // (lib/session-identity.js outside; second review of 0.65.24)
+  const id = sid.kind === 'role' ? sid.roleId : SI.outside(sid) ? who.roleId || env.DELIVERY_ROLE_ID || require('./lib/manifest.js').canonicalRoleId(env.DELIVERY_ROLE) || null : null;
   if (STARTERS.includes(id)) return null;
   return `team-revive.js: start is the Chief of Staff's, the host manager's and the host job's (${role}${id ? `, role ${id}` : ''}); run team-revive.js check and tell the Chief of Staff what is missing.`;
 }

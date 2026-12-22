@@ -678,6 +678,16 @@ function hidden(id) {
   if (id && id.kind === 'plain' && id.hosted && id.unit) return `the Claude Code session that runs this command is hosted by Claude Code's background service, which runs inside ${id.unit}, the unit of a role session: the service starts a session for whoever asks, that role session included, so it is not taken as a run from outside any role session`;
   return null;
 }
+// Whether "no role session runs this command" is established: no Claude Code process is above it and where it came
+// from is known (none), or the one above it is a plain session that is not hidden. Only then is the role a caller
+// check judges the one the command's own variables and directory name, which can only refuse: the same command
+// with none of them is not judged at all. Everywhere else (a sandbox, a session hosted inside a role session's
+// unit, processes that cannot be read) nothing the command says is read, since there a variable naming the host
+// manager or the Chief of Staff would let through what is otherwise refused (second review of 0.65.24: every
+// session the background service hosts carries the variables of the role session that first started the service).
+function outside(id) {
+  return Boolean(id) && (id.kind === 'none' || (id.kind === 'plain' && !hidden(id)));
+}
 function judge(id, cwd, env, { writes = false } = {}) {
   if (id.kind === 'role' && env[DROPPED] === '1') return { refused: `this command was started with its role dropped (${DROPPED}=1: a check step verify-run.js runs without --as-role), so it acts for no role`, dropped: true };
   if (id.kind === 'role') return { role: id };
@@ -729,4 +739,4 @@ function trustedEnv(id, env, { accountHome = () => os.userInfo().homedir } = {})
   return { env: out, home: out.HOME || null, notes };
 }
 
-module.exports = { identify, isSession, looksLikeSession, isService, markerAt, placed, committedRole, trustedGit, gitRunner, GIT_PLACES, origin, cutFromSession, whoOf, roleEnv, signs, judge, hidden, DROPPED, sessionActor, unitIsFor, trustedEnv, linuxProcs, darwinProcs, realProcs, defaultProcs, useProcsForTests, SESSION_UNIT, HOST_INITS, PLAIN_NAME, JOB_KEYS };
+module.exports = { identify, outside, isSession, looksLikeSession, isService, markerAt, placed, committedRole, trustedGit, gitRunner, GIT_PLACES, origin, cutFromSession, whoOf, roleEnv, signs, judge, hidden, DROPPED, sessionActor, unitIsFor, trustedEnv, linuxProcs, darwinProcs, realProcs, defaultProcs, useProcsForTests, SESSION_UNIT, HOST_INITS, PLAIN_NAME, JOB_KEYS };
