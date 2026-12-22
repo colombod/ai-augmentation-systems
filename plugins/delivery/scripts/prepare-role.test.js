@@ -900,3 +900,43 @@ test('every role is denied the commands that start a process outside its session
     }
   }
 });
+
+// First finding of the review of 0.65.24: a session is its role's only in the folder the project keeps for it, which
+// was the default place or the folder the roster records, and the roster's only writer was team-join.js register,
+// run by that session. A team prepared with --team-dir could never register. prepare-role records the folder.
+test('a role prepared with --team-dir is recognised in that folder from its first command: it registers', () => {
+  const SI = require('./lib/session-identity.js');
+  const R = require('./lib/roster.js');
+  const projectRoot = scratchProjectRepo();
+  const teamDir = fs.mkdtempSync(path.join(os.tmpdir(), 'elsewhere-'));
+  const { roleDir } = prepareRole({ projectRoot, instance: 'builder-1', teamDir, pluginRoot: PLUGIN_ROOT, user: 'tester' });
+  assert.equal(R.preparedDir(projectRoot, 'builder-1'), roleDir);
+  assert.deepEqual(R.readRoster(projectRoot).instances, {}, 'no session has registered: the folder is recorded beside the instances');
+  const id = SI.identify({ procs: FP.inSession(roleDir) });
+  assert.deepEqual([id.kind, id.instance, id.roleId], ['role', 'builder-1', 'builder'], id.why);
+  const env = { ...process.env, CLAUDE_CODE_SESSION_ID: 'sess-elsewhere', CLAUDE_CONFIG_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'cfg-')) };
+  for (const k of Object.keys(env)) if (k.startsWith('DELIVERY_')) delete env[k];
+  const r = FP.spawnInSession(roleDir, process.execPath, [path.join(__dirname, 'team-join.js'), 'register'], { env });
+  assert.equal(r.status, 0, r.stderr);
+  const e = R.readRoster(projectRoot).instances['builder-1'];
+  assert.equal(e.session_id, 'sess-elsewhere');
+  assert.equal(fs.realpathSync(e.role_dir), fs.realpathSync(roleDir));
+  assert.equal(R.preparedDir(projectRoot, 'builder-1'), roleDir, 'the registration keeps the record');
+  // a folder of that name anywhere else, with the same marker, is still not the instance's
+  const other = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'other-')), 'builder-1');
+  fs.mkdirSync(other);
+  fs.copyFileSync(path.join(roleDir, '.delivery-role.json'), path.join(other, '.delivery-role.json'));
+  const posed = SI.identify({ procs: FP.inSession(other) });
+  assert.equal(posed.kind, 'unclear');
+  assert.match(posed.why, /keeps builder-1 in .*, not here/);
+  // prepared again in the default place: the record goes, and with no registration the other folder is no longer taken
+  const usual = path.join(path.dirname(projectRoot), 'example-team');
+  try {
+    R.writeRoster(projectRoot, { instances: {}, role_dirs: R.readRoster(projectRoot).role_dirs });
+    prepareRole({ projectRoot, instance: 'builder-1', teamDir: usual, pluginRoot: PLUGIN_ROOT, user: 'tester' });
+    assert.equal(R.preparedDir(projectRoot, 'builder-1'), null);
+    assert.equal(R.readRoster(projectRoot).role_dirs, undefined);
+    assert.equal(SI.identify({ procs: FP.inSession(roleDir) }).kind, 'unclear');
+    assert.equal(SI.identify({ procs: FP.inSession(path.join(usual, 'builder-1')) }).kind, 'role');
+  } finally { fs.rmSync(usual, { recursive: true, force: true }); }
+});

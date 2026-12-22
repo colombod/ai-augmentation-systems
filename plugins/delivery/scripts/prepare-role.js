@@ -462,6 +462,17 @@ function prepareRole({ projectRoot, instance, teamDir, pluginRoot, productRepo, 
     fs.writeFileSync(ignoreFile, 'roster.json\nroster.json.*\n');
   }
 
+  // A folder outside the default place is recorded in the roster, so the session started in it is recognised as this
+  // instance's from its first command (lib/session-identity.js placed accepts the default place and what the roster
+  // records. Only a registration recorded a folder, and registering needed the folder recognised: first finding of
+  // the review of 0.65.24).
+  {
+    const R = require('./lib/roster.js');
+    const usual = path.resolve(projectRoot, '..', `${team.project}-team`);
+    const same = (a, b) => { try { return fs.realpathSync(a) === fs.realpathSync(b); } catch (err) { return path.resolve(a) === path.resolve(b); } };
+    R.setPreparedDir(projectRoot, { instance, role_dir: same(teamDir, usual) ? null : roleDir });
+  }
+
   // the brief names plugin scripts through the project's launcher, which survives plugin installs; when
   // it cannot be written the brief falls back to the absolute plugin root (lib/launcher.js)
   const launcherProblem = require('./lib/launcher.js').ensureLauncher(projectRoot, pluginRoot);
