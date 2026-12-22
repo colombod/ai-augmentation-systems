@@ -489,14 +489,49 @@ function cutFromSession(procs, self, chain) {
 //             of its own. A command can give itself that mark, which is why the answer comes first.
 //   left      none of these: this account's own process, held by the service manager because its starter has gone
 const USER_MANAGER = /\/user@\d+\.service\/init\.scope$/;
-function origin(procs, self, chain) {
+// The topmost process that is not a service manager (the child of process 1, or of this account's own manager) and
+// the manager that holds it: { top, holder }, or null where process 1 is not systemd.
+function topOf(procs, self, chain) {
   const first = chain[chain.length - 1];
-  if (!first || first.pid !== 1 || first.comm !== 'systemd') return { how: 'untold' };
-  // the topmost process that is not a service manager: the child of process 1, or of this account's own manager
+  if (!first || first.pid !== 1 || first.comm !== 'systemd') return null;
   let i = chain.length - 2;
   if (i >= 0 && chain[i].comm === 'systemd' && USER_MANAGER.test(String(procs.cgroup(chain[i].pid) || ''))) i -= 1;
-  const top = i >= 0 ? chain[i] : self;
-  const holder = chain[i + 1] || first;
+  return { top: i >= 0 ? chain[i] : self, holder: chain[i + 1] || first };
+}
+// The mark systemd leaves on what it starts: its own number in SYSTEMD_EXEC_PID (248 and later), or before that its
+// unit's INVOCATION_ID on the leader of a session of its own. A command can give itself that mark.
+function marked(procs, top) {
+  const env = procs.environ(top.pid);
+  return Boolean(env) && (env.SYSTEMD_EXEC_PID !== undefined ? String(env.SYSTEMD_EXEC_PID) === String(top.pid) : Boolean(env.INVOCATION_ID) && top.sid === top.pid);
+}
+// Whether a command with no session above it, inside a role session's unit, is that unit's own start: the process
+// the service manager started for the unit, or one under it (the project's launcher starts the script as its
+// child). pids: the command, then each process above it (identify gives them with noSessionInUnit).
+//   - The service manager names the unit's main process: the answer is whether that process is the command or
+//     above it. A command some session started detached inside the unit has left it, and is refused.
+//   - The manager cannot be asked (no systemctl, no answer in time, an answer that does not parse), or names no
+//     main process yet: the topmost process must be held by the service manager, be in this unit, and carry the
+//     mark systemd leaves on what it starts, which is what origin() takes where it cannot ask. Before this, one
+//     systemctl call that failed, was slow, or answered 0 refused the unit's own start, and the unit restarted
+//     without end (second review of 0.65.24; the same path as the 0.65.22 outage). A detached command can give
+//     itself that mark, so where the manager cannot be asked it passes too: for run-session it gains nothing by
+//     it, since the unit is its own role's, and a role session may start its own instance in any case.
+function unitStarted(procs, pids, unit) {
+  if (!procs || !Array.isArray(pids) || !pids.length || !unit) return false;
+  const ps = pids.map((p) => procs.read(p));
+  if (ps.some((p) => !p)) return false;
+  const t = topOf(procs, ps[0], ps.slice(1));
+  if (!t) return false;
+  const cg = String(procs.cgroup(t.top.pid) || '');
+  if (base(cg) !== unit) return false;
+  const named = typeof procs.unitPids === 'function' ? procs.unitPids(unit, { user: /\/user@\d+\.service\//.test(cg) }) : null;
+  if (named && Number.isInteger(named.main) && named.main > 0) return pids.includes(named.main);
+  return marked(procs, t.top);
+}
+function origin(procs, self, chain) {
+  const t = topOf(procs, self, chain);
+  if (!t) return { how: 'untold' };
+  const { top, holder } = t;
   if (Number.isInteger(self.tty) && self.tty !== 0) return { how: 'terminal', top, holder };
   if (self.tty === undefined || self.tty === null || typeof procs.uid !== 'function') return { how: 'untold' };
   const mine = procs.uid();
@@ -509,9 +544,7 @@ function origin(procs, self, chain) {
     if (named) {
       if (named.main === top.pid || named.control === top.pid) return { how: 'unit', unit, asked: true, top, holder };
     } else {
-      const env = procs.environ(top.pid);
-      const marked = Boolean(env) && (env.SYSTEMD_EXEC_PID !== undefined ? String(env.SYSTEMD_EXEC_PID) === String(top.pid) : Boolean(env.INVOCATION_ID) && top.sid === top.pid);
-      if (marked) return { how: 'unit', unit, asked: false, top, holder };
+      if (marked(procs, top)) return { how: 'unit', unit, asked: false, top, holder };
     }
   }
   return { how: 'left', top, holder };
@@ -739,4 +772,4 @@ function trustedEnv(id, env, { accountHome = () => os.userInfo().homedir } = {})
   return { env: out, home: out.HOME || null, notes };
 }
 
-module.exports = { identify, outside, isSession, looksLikeSession, isService, markerAt, placed, committedRole, trustedGit, gitRunner, GIT_PLACES, origin, cutFromSession, whoOf, roleEnv, signs, judge, hidden, DROPPED, sessionActor, unitIsFor, trustedEnv, linuxProcs, darwinProcs, realProcs, defaultProcs, useProcsForTests, SESSION_UNIT, HOST_INITS, PLAIN_NAME, JOB_KEYS };
+module.exports = { identify, outside, unitStarted, isSession, looksLikeSession, isService, markerAt, placed, committedRole, trustedGit, gitRunner, GIT_PLACES, origin, cutFromSession, whoOf, roleEnv, signs, judge, hidden, DROPPED, sessionActor, unitIsFor, trustedEnv, linuxProcs, darwinProcs, realProcs, defaultProcs, useProcsForTests, SESSION_UNIT, HOST_INITS, PLAIN_NAME, JOB_KEYS };

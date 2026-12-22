@@ -662,7 +662,36 @@ test('Linux: the processes are read from /proc as the kernel writes it (a name w
   proc(1300, 1, 'cron', { exe: '/usr/sbin/cron', uid: 0 });
   proc(1301, 1300, 'node', { exe: '/usr/bin/node', uid: 1000 });
   assert.deepEqual(SI.identify({ procs: linux(1301, show(0)) }), { kind: 'none' });
-  for (const p of [1001, 1100, 1200, 1201, 1300, 1301]) fs.rmSync(path.join(root, String(p)), { recursive: true });
+  // A role session's unit: its own start (the unit's main process, and the script the project's launcher runs as
+  // its child), and a command a session left behind in the unit. Second review of 0.65.24: the start was let
+  // through only on the service manager's answer, so one systemctl call that failed, was slow or answered 0
+  // refused it and the unit restarted without end. Where the manager cannot be asked or names no main process
+  // yet, the mark systemd leaves on what it starts is taken; a main process it does name still decides.
+  const COS_UNIT = 'delivery-role-chief-of-staff-0a1b2c3d.service';
+  const COS_CG = `0::/user.slice/user-1000.slice/user@1000.service/app.slice/${COS_UNIT}`;
+  proc(1400, 1001, 'node', { exe: '/usr/bin/node', uid: 1000, environ: { SYSTEMD_EXEC_PID: '1400' }, cgroup: COS_CG });
+  proc(1401, 1400, 'node', { exe: '/usr/bin/node', sid: 1400, uid: 1000, environ: { SYSTEMD_EXEC_PID: '1400' }, cgroup: COS_CG });
+  // left in the unit by a session that has gone on: with the mark it inherited, and having given itself its own
+  proc(1402, 1001, 'node', { exe: '/usr/bin/node', uid: 1000, environ: { SYSTEMD_EXEC_PID: '1400' }, cgroup: COS_CG });
+  proc(1403, 1001, 'node', { exe: '/usr/bin/node', uid: 1000, environ: { SYSTEMD_EXEC_PID: '1403' }, cgroup: COS_CG });
+  const started = (pid, systemctl) => { const P = linux(pid, systemctl); const id = SI.identify({ procs: P }); return [id.kind, SI.unitStarted(P, id.pids, id.unit || COS_UNIT)]; };
+  const fails = () => { throw new Error('Failed to connect to bus'); };
+  const slow = () => { throw Object.assign(new Error('spawnSync /usr/bin/systemctl ETIMEDOUT'), { code: 'ETIMEDOUT' }); };
+  for (const [what, systemctl] of [['answers', show(1400)], ['fails', fails], ['is slow', slow], ['answers 0', show(0)], ['is not there', null], ['gives no answer', () => 'garbage']]) {
+    for (const pid of [1400, 1401]) assert.deepEqual(started(pid, systemctl), ['unclear', true], `the unit's start ${pid}, systemctl ${what}`);
+    assert.deepEqual(started(1402, systemctl), ['unclear', false], `left in the unit, systemctl ${what}`);
+  }
+  // a main process the manager names that is not above the command refuses, mark or no mark
+  for (const pid of [1400, 1401, 1403]) assert.deepEqual(started(pid, show(1234)), ['unclear', false], `${pid}, another main process`);
+  assert.deepEqual(started(1403, show(1400)), ['unclear', false], 'a mark a left-behind command gives itself, where the manager answers');
+  // where the manager cannot be asked that mark is all there is, and it passes: said in the library, and no more
+  // than a role session has (it may start its own instance)
+  assert.deepEqual(started(1403, fails), ['unclear', true]);
+  // the unit asked about must be the one the topmost process is in, and the processes must be readable
+  assert.equal(SI.unitStarted(linux(1401, show(1400)), [1401, 1400, 1001, 1], 'delivery-role-builder-1-0a1b2c3d.service'), false);
+  assert.equal(SI.unitStarted(linux(1401, show(1400)), [1401, 4242, 1], COS_UNIT), false);
+  assert.equal(SI.unitStarted(linux(1401, show(1400)), undefined, COS_UNIT), false);
+  for (const p of [1001, 1100, 1200, 1201, 1300, 1301, 1400, 1401, 1402, 1403]) fs.rmSync(path.join(root, String(p)), { recursive: true });
   // a plain session above: plain
   proc(961, 1, 'claude', { exe: '/usr/bin/claude', cwd: os.tmpdir() });
   proc(962, 961, 'node', { exe: '/usr/bin/node' });

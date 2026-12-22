@@ -243,11 +243,12 @@ test('host-manager.js run-session: the first process of a role session\'s unit r
   const HMS = require('./host-manager.js');
   const calls = [];
   const deps = { execve: (file, argv) => { calls.push(argv); }, resolveBin: (b) => `/opt/bin/${b}`, live: [], now: '2026-12-21T00:00:00Z' };
-  // the unit's own first process: no Claude Code session above it, in the unit the plugin wrote for that instance;
-  // it is the unit's main process (5000, as the service manager gives it). A scope has no main process.
-  const unitOf = (unit, cwd) => tree([{ comm: 'node', cwd }, { comm: 'systemd' }], { unit });
-  const mainOf = (unit) => (/\.service$/.test(unit) ? 5000 : null);
-  const run = (instance, procs, mainPid = mainOf) => HMS.main(['run-session', '--project', t.root, '--instance', instance], { cwd: t.dir(instance), env: { DELIVERY_ROLE: instance, DELIVERY_HOST: 'pc', PATH: '/usr/bin' }, procs, mainPid, ...deps });
+  // the unit's own first process: no Claude Code session above it, in the unit the plugin wrote for that instance,
+  // under this account's service manager; it is the unit's main process (5000, as the service manager names the
+  // process it started). A scope has no main process.
+  const manager = { comm: 'systemd', cgroup: '/user.slice/user-1000.slice/user@1000.service/init.scope' };
+  const unitOf = (unit, cwd, o = {}) => tree([{ comm: 'node', cwd, started: /\.service$/.test(unit) && o.started !== false, ...(o.environ ? { environ: o.environ } : {}) }, manager], { unit, ...(o.others ? { others: o.others } : {}), ...(o.ask === false ? { ask: false } : {}) });
+  const run = (instance, procs) => HMS.main(['run-session', '--project', t.root, '--instance', instance], { cwd: t.dir(instance), env: { DELIVERY_ROLE: instance, DELIVERY_HOST: 'pc', PATH: '/usr/bin' }, procs, ...deps });
   const cosUnit = 'delivery-role-chief-of-staff-0a1b2c3d.service';
   const ok = run(COS, unitOf(cosUnit, t.dir(COS)));
   assert.doesNotMatch(ok.out, /is the host manager's/, ok.out);
@@ -255,18 +256,33 @@ test('host-manager.js run-session: the first process of a role session\'s unit r
   assert.doesNotMatch(hm.out, /is the host manager's/, hm.out);
   // another instance in that unit, a builder's unit, a scope, a command started detached in the right unit (the
   // unit's main process is not above it), a main process that cannot be read, and a session naming the role: refused
-  for (const [what, instance, procs, mainPid] of [
+  const elsewhere = [{ comm: 'node', started: true, unit: cosUnit }];
+  for (const [what, instance, procs] of [
     ['the Chief of Staff in the host manager\'s unit', COS, unitOf('delivery-host-manager.service', t.dir(COS))],
     ['the host manager in the Chief of Staff\'s unit', 'host-manager', unitOf(cosUnit, t.dir('host-manager'))],
     ['the Chief of Staff in a builder\'s unit', COS, unitOf('delivery-role-builder-1-0a1b2c3d.service', t.dir(COS))],
     ['the Chief of Staff in its own scope', COS, unitOf('delivery-role-chief-of-staff-1797788864123.scope', t.dir(COS))],
-    ['a command started detached in the Chief of Staff\'s unit', COS, unitOf(cosUnit, t.dir(COS)), () => 7777],
-    ['the unit\'s main process cannot be read', COS, unitOf(cosUnit, t.dir(COS)), () => null],
+    ['a command started detached in the Chief of Staff\'s unit', COS, unitOf(cosUnit, t.dir(COS), { started: false, others: elsewhere })],
+    ['the same, with the mark it gives itself', COS, unitOf(cosUnit, t.dir(COS), { started: false, others: elsewhere, environ: { SYSTEMD_EXEC_PID: '5000' } })],
+    ['the service manager cannot be asked and the command carries no mark of its start', COS, unitOf(cosUnit, t.dir(COS), { started: false, ask: false })],
     ['a builder\'s session claiming the Chief of Staff', COS, inSession(t.dir('builder-1'), { cmdCwd: t.dir(COS) })],
   ]) {
-    const r = run(instance, procs, mainPid);
+    const r = run(instance, procs);
     assert.equal(r.code, 1, `${what}: ${r.out}`);
     assert.match(r.out, /run-session is the host manager's/, what);
+  }
+  // Second review of 0.65.24: a service manager that cannot be asked (systemctl fails, is slow, is not there), or
+  // that names no main process yet, refused the unit's own start, and the unit then restarted without end. This
+  // test asserted that refusal as wanted. The start carries the mark systemd leaves on what it starts, and is let
+  // through on it; its session is started.
+  for (const [what, procs] of [
+    ['the service manager cannot be asked', unitOf(cosUnit, t.dir(COS), { ask: false })],
+    ['the service manager names no main process yet', unitOf(cosUnit, t.dir(COS), { started: false, environ: { SYSTEMD_EXEC_PID: '5000' } })],
+  ]) {
+    const n0 = calls.length;
+    const r = run(COS, procs);
+    assert.doesNotMatch(r.out, /is the host manager's/, `${what}: ${r.out}`);
+    assert.equal(calls.length, n0 + 1, `${what}: its session is started: ${r.out}`);
   }
   // Sixth finding of the review of 0.65.24: a host manager instance named for its machine. Its role is the one
   // team.json gives the instance, not its name: the unit's own start was refused, and the unit restarted without end
@@ -275,20 +291,20 @@ test('host-manager.js run-session: the first process of a role session\'s unit r
   const team = JSON.parse(fs.readFileSync(file, 'utf8'));
   team.roles = team.roles.map((r) => (r.id === 'host-manager' ? { ...r, instances: ['host-manager-pc'] } : r));
   fs.writeFileSync(file, JSON.stringify(team, null, 2));
-  const runNamed = (instance, unit, mainPid = mainOf) => HMS.main(['run-session', '--project', n.root, '--instance', instance], { cwd: n.dir(instance), env: { DELIVERY_ROLE: instance, DELIVERY_HOST: 'pc', PATH: '/usr/bin' }, procs: unitOf(unit, n.dir(instance)), mainPid, ...deps });
+  const runNamed = (instance, unit, o) => HMS.main(['run-session', '--project', n.root, '--instance', instance], { cwd: n.dir(instance), env: { DELIVERY_ROLE: instance, DELIVERY_HOST: 'pc', PATH: '/usr/bin' }, procs: unitOf(unit, n.dir(instance), o), ...deps });
   const before = calls.length;
   const named = runNamed('host-manager-pc', 'delivery-host-manager.service');
   assert.doesNotMatch(named.out, /is the host manager's/, named.out);
   assert.equal(calls.length, before + 1, `its session is started: ${named.out}`);
   // the name alone gives nothing: an instance team.json does not list, another role's instance, and a command
   // started detached in that unit are still refused
-  for (const [what, instance, unit, mainPid] of [
+  for (const [what, instance, unit, o] of [
     ['an instance team.json does not list', 'host-manager-xx', 'delivery-host-manager.service'],
     ['the Chief of Staff in the host manager\'s unit', COS, 'delivery-host-manager.service'],
     ['the named host manager in the Chief of Staff\'s unit', 'host-manager-pc', cosUnit],
-    ['started detached in the host manager\'s unit', 'host-manager-pc', 'delivery-host-manager.service', () => 7777],
+    ['started detached in the host manager\'s unit', 'host-manager-pc', 'delivery-host-manager.service', { started: false, others: [{ comm: 'node', started: true, unit: 'delivery-host-manager.service' }] }],
   ]) {
-    const r = runNamed(instance, unit, mainPid);
+    const r = runNamed(instance, unit, o);
     assert.equal(r.code, 1, `${what}: ${r.out}`);
     assert.match(r.out, /run-session is the host manager's/, what);
   }
