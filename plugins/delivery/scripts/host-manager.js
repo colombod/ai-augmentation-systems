@@ -1074,17 +1074,29 @@ function unitMainPid(unit) {
 // it is what starts one. It is told from a command some session started detached inside the unit by the unit's
 // main process: the start command is that process or runs under it (the project's launcher starts the script
 // as its child), and a detached command has left it. The unit must be the one of the instance it is asked to run.
-function unitOwnStart(sid, instance, mainPid = unitMainPid) {
+// The role of the instance is the one the project's team.json gives it (--project), never read off the instance's
+// name: a host manager instance named for its machine (host-manager-pc) is still the host manager. Read off the
+// name, its unit's own start was refused and the unit restarted without end (sixth finding of the review of
+// 0.65.24). A manifest that cannot be read, or does not list the instance, leaves the name (run-session then finds
+// no such instance and starts nothing).
+function instanceRoleId(project, instance) {
+  try {
+    const x = project ? M.expandInstances(M.loadManifest(path.resolve(project)).team).find((i) => i.instance === instance) : null;
+    if (x) return M.canonicalRoleId(x.role.id);
+  } catch (err) { /* the name, below */ }
+  return M.canonicalRoleId(instance);
+}
+function unitOwnStart(sid, instance, mainPid = unitMainPid, project = null) {
   if (!sid || sid.kind !== 'unclear' || !sid.noSessionInUnit || !sid.unit || !instance || !Array.isArray(sid.pids)) return false;
   const SI = require('./lib/session-identity.js');
-  if (!SI.unitIsFor(sid.unit, instance, M.canonicalRoleId(instance))) return false;
+  if (!SI.unitIsFor(sid.unit, instance, instanceRoleId(project, instance))) return false;
   const main = mainPid(sid.unit);
   return Boolean(main) && sid.pids.includes(main);
 }
 
-function refusal(cmd, cwd, env, who, instance, { procs, mainPid } = {}) {
+function refusal(cmd, cwd, env, who, instance, { procs, mainPid, project } = {}) {
   const sid = require('./lib/session-identity.js').identify(procs ? { procs } : {});
-  if (cmd === 'run-session' && unitOwnStart(sid, instance, mainPid)) return null;
+  if (cmd === 'run-session' && unitOwnStart(sid, instance, mainPid, project)) return null;
   const role = WD().roleContext(cwd, env, { identity: sid, writes: true });
   if (!role) return null;
   if (cmd === 'install-role') return `host-manager.js: install-role writes this machine's user units and runs from a shell outside any role session (${role}); start.js --launch --keep-alive runs it.`;
@@ -1094,7 +1106,7 @@ function refusal(cmd, cwd, env, who, instance, { procs, mainPid } = {}) {
   if (id === HM.ROLE) return null;
   if (cmd === 'install-front-door-on-record') return `host-manager.js: installing the front door on the owner's record is the host manager's (${role}${id ? `, role ${id}` : ''}); message the host manager with the record id.`;
   // the Chief of Staff's own unit runs run-session in its role directory, for that role alone
-  if (cmd === 'run-session' && id && id !== HM.ROLE && UNIT_ROLES.includes(id) && instance && M.canonicalRoleId(instance) === id) return null;
+  if (cmd === 'run-session' && id && id !== HM.ROLE && UNIT_ROLES.includes(id) && instance && instanceRoleId(project, instance) === id && (sid.kind !== 'role' || sid.instance === instance)) return null;
   return `host-manager.js: ${cmd} is the host manager's (${role}${id ? `, role ${id}` : ''}); message the host manager with what is down.`;
 }
 
@@ -1107,7 +1119,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, who, ...deps } = {
   // the install itself is refused in a role session
   if (cmd !== 'status' && cmd !== 'directory' && !(cmd === 'install-front-door' && o.dryRun)) {
     const me = who || (() => { try { return require('./lib/gate-context.js').whoAmI({ cwd, env, procs: deps.procs }); } catch (err) { return {}; } })();
-    const no = refusal(cmd, cwd, env, me, o.instance, { procs: deps.procs, mainPid: deps.mainPid });
+    const no = refusal(cmd, cwd, env, me, o.instance, { procs: deps.procs, mainPid: deps.mainPid, project: o.project });
     if (no) return { code: 1, out: no };
   }
   const d = { env, cwd, who, ...deps };

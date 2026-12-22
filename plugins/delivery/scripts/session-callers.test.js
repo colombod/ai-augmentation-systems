@@ -238,6 +238,30 @@ test('host-manager.js run-session: the first process of a role session\'s unit r
     assert.equal(r.code, 1, `${what}: ${r.out}`);
     assert.match(r.out, /run-session is the host manager's/, what);
   }
+  // Sixth finding of the review of 0.65.24: a host manager instance named for its machine. Its role is the one
+  // team.json gives the instance, not its name: the unit's own start was refused, and the unit restarted without end
+  const n = seatedTeam('named', { hostManager: true });
+  const file = path.join(n.root, '.delivery', 'team', 'team.json');
+  const team = JSON.parse(fs.readFileSync(file, 'utf8'));
+  team.roles = team.roles.map((r) => (r.id === 'host-manager' ? { ...r, instances: ['host-manager-pc'] } : r));
+  fs.writeFileSync(file, JSON.stringify(team, null, 2));
+  const runNamed = (instance, unit, mainPid = mainOf) => HMS.main(['run-session', '--project', n.root, '--instance', instance], { cwd: n.dir(instance), env: { DELIVERY_ROLE: instance, DELIVERY_HOST: 'pc', PATH: '/usr/bin' }, procs: unitOf(unit, n.dir(instance)), mainPid, ...deps });
+  const before = calls.length;
+  const named = runNamed('host-manager-pc', 'delivery-host-manager.service');
+  assert.doesNotMatch(named.out, /is the host manager's/, named.out);
+  assert.equal(calls.length, before + 1, `its session is started: ${named.out}`);
+  // the name alone gives nothing: an instance team.json does not list, another role's instance, and a command
+  // started detached in that unit are still refused
+  for (const [what, instance, unit, mainPid] of [
+    ['an instance team.json does not list', 'host-manager-xx', 'delivery-host-manager.service'],
+    ['the Chief of Staff in the host manager\'s unit', COS, 'delivery-host-manager.service'],
+    ['the named host manager in the Chief of Staff\'s unit', 'host-manager-pc', cosUnit],
+    ['started detached in the host manager\'s unit', 'host-manager-pc', 'delivery-host-manager.service', () => 7777],
+  ]) {
+    const r = runNamed(instance, unit, mainPid);
+    assert.equal(r.code, 1, `${what}: ${r.out}`);
+    assert.match(r.out, /run-session is the host manager's/, what);
+  }
 });
 
 test('host-manager.js: the lingering line names the account this process runs as, never USER, and hands no command to the reader', () => {
