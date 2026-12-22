@@ -479,9 +479,91 @@ test('the committed team.json is read with a git this check takes from a fixed p
   assert.match(broken.why, /is not that folder's own: the team\.json .* committed cannot be read \(.*\), so that builder-1 is chief-of-staff there is not established$/);
   // What is nothing to compare with, and passes: no commit yet (git says so by its status), a manifest nobody
   // committed, a repository this account's git will not read because another account owns it
-  assert.equal(SI.committedRole(t.root, COS, { git: () => ({ status: 1, stdout: '', stderr: '' }) }), null);
+  assert.equal(SI.committedRole(t.root, COS, { git: (root, a) => (a[0] === 'rev-parse' ? { status: 1, stdout: '', stderr: '' } : ok('')) }), null);
   assert.equal(SI.committedRole(t.root, COS, { git: (root, a) => (a[0] === 'rev-parse' ? ok('abc\n') : ok('')) }), null);
   assert.equal(SI.committedRole(t.root, COS, { git: () => fatal('fatal: detected dubious ownership in repository at \'/srv/x\'\nTo add an exception for this directory, call:\n\n\tgit config --global --add safe.directory /srv/x\n') }), null);
+});
+
+test('a committed role is not passed over without a commit: an orphan checkout, a replace ref and a broken include are refused, and a first setup is not (second review, F4)', () => {
+  const git = (root, ...a) => spawnSync('git', ['-C', root, ...a], { encoding: 'utf8', env: { ...process.env, ...GIT_ENV } });
+  const done = (r) => { assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+  const t = seatedTeam('example', { commit: true });
+  const teamFile = path.join(t.root, '.delivery', 'team', 'team.json');
+  const builder = () => SI.identify({ procs: inSession(t.dir('builder-1')) });
+  const refused = (re, what) => { const id = builder(); assert.equal(id.kind, 'unclear', `${what}: ${JSON.stringify({ kind: id.kind, roleId: id.roleId })}`); assert.match(id.why, re, what); };
+  const branch = done(git(t.root, 'symbolic-ref', 'HEAD'));
+  const committed = done(git(t.root, 'rev-parse', 'HEAD:.delivery/team/team.json'));
+  // a builder's shell rewrites the working team.json and its own marker: its instance is the Chief of Staff's
+  const team = JSON.parse(fs.readFileSync(teamFile, 'utf8'));
+  for (const r of team.roles) { if (r.id === 'builder') { r.instances = ['builder-9']; delete r.count; } if (r.id === COS) r.instances = [COS, 'builder-1']; }
+  fs.writeFileSync(teamFile, JSON.stringify(team, null, 2));
+  t.setMarker('builder-1', { ...t.marker('builder-1'), role: COS });
+  const SWAP = /and the one it committed \(git HEAD\) says builder: a change of role nobody committed is not taken$/;
+  refused(SWAP, 'the swap alone');
+
+  // 1. HEAD pointed at a branch nobody committed to: the repository still has the project's history
+  done(git(t.root, 'checkout', '-q', '--orphan', 'elsewhere'));
+  assert.equal(git(t.root, 'rev-parse', '-q', '--verify', 'HEAD^{commit}').status, 1, 'git answers as it does for a repository with no commit');
+  refused(/committed cannot be read \(HEAD names no commit, and the repository has refs such as refs\/heads\/[^ ]+: check out the branch the team is committed on\), so that builder-1 is chief-of-staff there is not established$/, 'orphan checkout');
+  done(git(t.root, 'symbolic-ref', 'HEAD', 'refs/heads/never-made'));
+  refused(/HEAD names no commit, and the repository has refs/, 'HEAD on a ref that does not exist');
+  // ... a tag or a remote's branch is history too
+  done(git(t.root, 'tag', 'kept', branch));
+  done(git(t.root, 'update-ref', '-d', branch));
+  refused(/has refs such as refs\/tags\/kept:/, 'the branch deleted, a tag left');
+  done(git(t.root, 'update-ref', branch, 'kept'));
+  done(git(t.root, 'tag', '-d', 'kept'));
+  done(git(t.root, 'symbolic-ref', 'HEAD', branch));
+  refused(SWAP, 'HEAD back on its branch');
+
+  // 2. a replace ref puts the edited file in the committed one's place, with no commit
+  const edited = done(git(t.root, 'hash-object', '-w', teamFile));
+  done(git(t.root, 'replace', committed, edited));
+  assert.equal(git(t.root, 'show', 'HEAD:.delivery/team/team.json').stdout, fs.readFileSync(teamFile, 'utf8'), 'a plain git now shows the edited file as committed');
+  refused(SWAP, 'git replace');
+  assert.deepEqual(SI.committedRole(t.root, 'builder-1'), { roleId: 'builder' });
+  done(git(t.root, 'replace', '-d', committed));
+
+  // 3. a read that fails is passed only for git's own refusal of a repository another account owns, as the first
+  //    thing it says: not for those words in a path the session wrote
+  const config = path.join(t.root, '.git', 'config');
+  const clean = fs.readFileSync(config, 'utf8');
+  const broken = (dir) => {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'x'), 'not a config line\n');
+    fs.writeFileSync(config, `${clean}[include]\n\tpath = "${path.join(dir, 'x').replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n')}"\n`);
+  };
+  broken(path.join(t.base, 'safe.directory'));
+  refused(/committed cannot be read \(fatal: bad config line 1 in file .*safe\.directory\/x\), so that builder-1 is chief-of-staff there is not established$/, 'an include path that holds "safe.directory"');
+  broken(path.join(t.base, 'detected dubious ownership in repository at'));
+  refused(/committed cannot be read \(fatal: bad config line 1 in file /, 'an include path that holds git\'s words');
+  broken(path.join(t.base, 'a\nfatal: detected dubious ownership in repository at'));
+  refused(/committed cannot be read \(fatal: bad config line 1 in file /, 'an include path that puts git\'s words at the start of a line');
+  fs.writeFileSync(config, clean);
+  refused(SWAP, 'the include removed');
+  const fatal = (stderr) => ({ status: 128, stdout: '', stderr });
+  const DUBIOUS = 'fatal: detected dubious ownership in repository at \'/srv/x\'\nTo add an exception for this directory, call:\n\n\tgit config --global --add safe.directory /srv/x\n';
+  assert.equal(SI.committedRole(t.root, COS, { git: () => fatal(DUBIOUS) }), null);
+  assert.match(SI.committedRole(t.root, COS, { git: () => fatal(`warning: something\n${DUBIOUS}`) }).problem, /cannot be read \(warning: something\)$/);
+  assert.match(SI.committedRole(t.root, COS, { git: () => fatal('fatal: bad config line 1 in file /srv/safe.directory/x\n') }).problem, /cannot be read/);
+  // the list of refs that cannot be read is a failed read too
+  assert.match(SI.committedRole(t.root, COS, { git: (root, a) => (a[0] === 'rev-parse' ? { status: 1, stdout: '', stderr: '' } : fatal('fatal: bad ref')) }).problem, /cannot be read \(fatal: bad ref\)$/);
+  // the read runs with replace refs off, and with none of the command's GIT_ variables
+  const seen = [];
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'env-git-'));
+  const out = path.join(bin, 'env.txt');
+  fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\nenv > ${JSON.stringify(out)}\nexit 1\n`, { mode: 0o755 });
+  SI.gitRunner(path.join(bin, 'git'))(t.root, ['rev-parse']);
+  for (const l of fs.readFileSync(out, 'utf8').split('\n')) if (/^GIT_/.test(l)) seen.push(l);
+  assert.deepEqual(seen.sort(), ['GIT_NO_REPLACE_OBJECTS=1', 'GIT_OPTIONAL_LOCKS=0', 'GIT_TERMINAL_PROMPT=0']);
+
+  // A genuine first setup still passes: a repository with no commit and no ref, with files staged or not
+  const fresh = seatedTeam('fresh');
+  done(git(fresh.root, 'init', '-q'));
+  assert.equal(SI.committedRole(fresh.root, COS), null);
+  done(git(fresh.root, 'add', '-A'));
+  assert.equal(SI.committedRole(fresh.root, COS), null);
+  assert.equal(SI.identify({ procs: inSession(fresh.dir(COS)) }).kind, 'role', 'no commit yet, files staged');
 });
 
 test('a sandbox any session can make around a command is not a run from outside for a write (finding 5)', () => {

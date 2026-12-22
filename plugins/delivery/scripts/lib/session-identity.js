@@ -360,11 +360,12 @@ function trustedGit(sessionPath, { places = GIT_PLACES } = {}) {
   return null;
 }
 // Runs that git in the project root with an environment given here: none of the command's GIT_ variables (they
-// point git at another repository), its HOME or its PATH. -> (root, args) => { status, stdout, stderr }
+// point git at another repository), its HOME or its PATH, and with replace refs off (`git replace <committed blob>
+// <edited blob>` made HEAD show the edited file with no commit). -> (root, args) => { status, stdout, stderr }
 function gitRunner(bin, { home = () => os.userInfo().homedir } = {}) {
   let h = null;
   try { h = home(); } catch (err) { h = null; }
-  const env = { PATH: `${path.dirname(bin)}${path.delimiter}/usr/bin${path.delimiter}/bin`, LC_ALL: 'C', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', ...(h ? { HOME: h } : {}) };
+  const env = { PATH: `${path.dirname(bin)}${path.delimiter}/usr/bin${path.delimiter}/bin`, LC_ALL: 'C', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', GIT_NO_REPLACE_OBJECTS: '1', ...(h ? { HOME: h } : {}) };
   return (root, args) => {
     const r = require('child_process').spawnSync(bin, args, { cwd: root, encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'], env });
     return { status: r.error ? null : r.status, stdout: String(r.stdout || ''), stderr: r.error ? String(r.error.message) : String(r.stderr || '') };
@@ -383,12 +384,14 @@ const TEAM_FILE = '.delivery/team/team.json';
 // The role the project's committed team.json (git HEAD) gives an instance:
 //   { roleId }       it is committed with that role
 //   { absent: true } a manifest is committed and does not name it
-//   null             there is nothing committed to compare with: no git repository, no commit yet, a team.json
-//                    nobody committed or one that does not parse (a first setup, which is not refused for it), a
-//                    repository this account's git will not read (owned by another account), or no git in any
-//                    place this check takes it from
+//   null             there is nothing committed to compare with: no git repository, a repository with no commit
+//                    and no ref at all, a team.json nobody committed or one that does not parse (a first setup,
+//                    which is not refused for it), a repository this account's git will not read (owned by another
+//                    account), or no git in any place this check takes it from
 //   { problem }      the repository is there and git could not read it (a broken repository or configuration, a
-//                    timeout): the role is then not taken, because breaking the read is as cheap as an edit
+//                    timeout), or HEAD names no commit while the repository has refs (`git checkout --orphan`
+//                    made a committed project read as "no commit yet"): the role is then not taken, because
+//                    breaking the read is as cheap as an edit
 // A project kept in a subdirectory of its repository is read from its own root. git (tests): (root, args) ->
 // { status, stdout, stderr }; sessionPath: the session process's own PATH.
 function committedRole(projectRoot, instance, { git, sessionPath } = {}) {
@@ -401,9 +404,20 @@ function committedRole(projectRoot, instance, { git, sessionPath } = {}) {
     run = gitRunner(bin);
   }
   const line = (r) => String(r.stderr || '').trim().split('\n')[0].slice(0, 160) || (r.status === null ? 'git did not run' : `git ended with status ${r.status}`);
-  const unread = (r) => (/dubious ownership|safe\.directory/.test(r.stderr) ? null : { problem: `the team.json ${projectRoot} committed cannot be read (${line(r)})` });
+  // git's own refusal of a repository another account owns, which is the first thing it says. Only that line: the
+  // words anywhere in what git printed were also a broken include whose path holds them (or holds a line break and
+  // then them), which a session can write.
+  const notOurs = (r) => /^fatal: detected dubious ownership in repository at /.test(String(r.stderr || '').split('\n')[0]);
+  const unread = (r) => (notOurs(r) ? null : { problem: `the team.json ${projectRoot} committed cannot be read (${line(r)})` });
   const head = run(projectRoot, ['rev-parse', '-q', '--verify', 'HEAD^{commit}']);
-  if (head.status === 1) return null;
+  if (head.status === 1) {
+    // HEAD names no commit. With no ref at all this is a repository nobody committed to yet; with any, the project
+    // has history and HEAD was pointed away from it
+    const refs = run(projectRoot, ['for-each-ref', '--count=1', '--format=%(refname)']);
+    if (refs.status !== 0) return unread(refs);
+    const ref = refs.stdout.trim().split('\n')[0].slice(0, 100);
+    return ref ? { problem: `the team.json ${projectRoot} committed cannot be read (HEAD names no commit, and the repository has refs such as ${ref}: check out the branch the team is committed on)` } : null;
+  }
   if (head.status !== 0) return unread(head);
   const listed = run(projectRoot, ['ls-tree', '-z', '--name-only', 'HEAD', '--', TEAM_FILE]);
   if (listed.status !== 0) return unread(listed);
