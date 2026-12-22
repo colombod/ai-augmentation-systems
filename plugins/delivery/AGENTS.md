@@ -48,7 +48,9 @@ broken many times; the owner must never have to check that they are followed.
    complex work, use Opus or Fable, with the reason recorded. Narrow lookups and low-level file and
    git operations use Haiku.
 8. **Never compromise the owner's own setup.** Nothing at user level. No hook gates the stop path,
-   kill, settings edits or plugin removal. Hooks fail open. The owner can always stop everything,
+   kill, settings edits or plugin removal. Hooks fail open, except that the
+   merge check in a role folder refuses the merge when it cannot run, because a merge ships at once
+   and cannot be taken back, while a refused one only waits. The owner can always stop everything,
    and when told to stop, stop.
 
 ## Doctrine that is not traded away
