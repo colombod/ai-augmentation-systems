@@ -381,9 +381,12 @@ function staleOf(f, { e, open, starts, last, t, team, name, instance = null, sam
   // beyond the start caps, and a later pass tries again
   const tried = starts.filter((r) => r.type === 'restart' && r.to === f.installed && !(r.via === 'unit' && r.from_session && r.from_session === open.sessionId));
   const lastTry = tried[tried.length - 1];
-  // any restart made onto this version, taken or not, a failed one included: under the owner's pause it is made once
-  // (assess), where without the pause a later pass tries again within the caps
-  const made = starts.filter((r) => (r.type === 'restart' || r.type === 'restart-failed') && r.to === f.installed);
+  // any restart made onto this version, taken or not: under the owner's pause it is made once (assess), where
+  // without the pause a later pass tries again within the caps. One that failed to be made (a restart-failed row:
+  // systemctl answered with an error) is not such a restart: it used up the version's one attempt, and one
+  // passing error of the service manager then left the session on the older plugin for as long as the pause
+  // held. It is held by the caps below like any start: one an hour, and the day's cap.
+  const made = starts.filter((r) => r.type === 'restart' && r.to === f.installed);
   if (made.length) st.triedAt = made[made.length - 1].at;
   if (older && lastTry && ms(e.last_seen) > ms(lastTry.at)) st.held = `restarted ${WD.clock(ms(lastTry.at))} onto ${f.installed}, and it still runs ${st.version || 'an older version (not recorded)'}; not tried again`;
   else if (open.status !== 'idle') { st.busy = open.status || 'busy'; st.held = `it is ${st.busy}; it is restarted only when idle between turns`; }
@@ -552,7 +555,8 @@ function assess(f) {
       const older = Boolean(st.olderUnrecorded || (st.version && st.installed && PV.compare(st.version, st.installed) === -1));
       // ... once for an installed version: a restart that did not take (the unit found its session live and left
       // it) is not made again while the pause holds. Without this it repeated each hour up to the day's cap, each
-      // one a restart of the owner's only channel under his pause (tenth finding of the review of 0.65.24).
+      // one a restart of the owner's only channel under his pause (tenth finding of the review of 0.65.24). A
+      // restart that failed to be made does not count as that one (staleOf: triedAt).
       if (st.unit && older && st.triedAt) {
         st.pausedHold = true;
         st.held = `a restart onto ${st.installed} was made ${WD.clock(ms(st.triedAt))} and it still runs ${st.version || 'an older version (not recorded)'}; under the owner's pause a version is tried once, so it waits for the pause to lift or for the next version`;

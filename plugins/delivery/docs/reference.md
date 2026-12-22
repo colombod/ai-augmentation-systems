@@ -1853,8 +1853,10 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   the same checks and caps, and the line says so (`under the owner's pause: it was running and idle, and the
   restart starts no work`). Under the pause that restart is made once for an installed version: its `restart`
   row carries `under_pause`, and a restart onto that version that did not take (the unit found its session live
-  and left it) or failed is not made again while the pause holds; the line says `under the owner's pause a
-  version is tried once`, and it waits for the pause to lift or for the next version. Under a pause a missing role is still not started, a busy session waits, a session
+  and left it) is not made again while the pause holds; the line says `under the owner's pause a
+  version is tried once`, and it waits for the pause to lift or for the next version. A restart that failed to
+  be made (`systemctl` answered with an error: a `restart-failed` row) is not that one attempt: it is made again
+  at a later pass, held like any start to one an hour and the day's cap. Under a pause a missing role is still not started, a busy session waits, a session
   outside a unit (whose restart stops its server and starts a new one) and the owner's restart of a session
   already on the installed plugin wait for the pause to lift, and a pause that cannot be read restarts nothing. A role served by a unit the
   plugin did not write is never restarted: the reply names it (`served by <unit>, which the plugin did

@@ -1473,12 +1473,30 @@ test('under the owner\'s pause a restart onto the installed version is made once
     assert.deepEqual(pausedUnitRun(p, live, { now: later(h), restartOnly: ['chief-of-staff'] }).calls, []);
   }
   assert.equal(R.ledger(p.root).filter((x) => x.type === 'restart').length, 1);
-  // a restart that failed under the pause is not made again either
+  // A restart that failed to be made (systemctl answered with an error) is not the version's one attempt (second
+  // review, F6): it is made again, held by the caps of any start: one an hour ...
   const f = staleTeam();
-  const failing = TR.revive(f.p.root, f.p.team, { start: true, env: { DELIVERY_HOST: 'pc' }, now: T0, bd: store(BUSY), live: f.live, prs: [], alive: () => false, configDir: f.p.config, installed: '0.43.74', unitOf: () => ownUnit(), restartUnit: () => { throw new Error('Job for the unit failed'); }, relist: () => f.live, pause: () => ({ paused: true }), versionProblem: () => null });
-  assert.match(failing.lines.join('\n'), /restart .* failed: Job for the unit failed/);
-  assert.equal(R.ledger(f.p.root).find((x) => x.type === 'restart-failed').under_pause, true);
-  assert.deepEqual(pausedUnitRun(f.p, f.live, { now: later(26) }).calls, []);
+  const failingAt = (now) => TR.revive(f.p.root, f.p.team, { start: true, env: { DELIVERY_HOST: 'pc' }, now, bd: store(BUSY), live: f.live, prs: [], alive: () => false, configDir: f.p.config, installed: '0.43.74', unitOf: () => ownUnit(), restartUnit: () => { throw new Error('Job for the unit failed'); }, relist: () => f.live, pause: () => ({ paused: true }), versionProblem: () => null });
+  const failedRows = () => R.ledger(f.p.root).filter((x) => x.type === 'restart-failed');
+  assert.match(failingAt(T0).lines.join('\n'), /restart .* failed: Job for the unit failed/);
+  assert.equal(failedRows()[0].under_pause, true);
+  const within = pausedUnitRun(f.p, f.live, { now: later(0.5) });
+  assert.deepEqual(within.calls, [], within.out);
+  assert.match(within.out, /^Stale: chief-of-staff .*held: started .*; the next start is after .* \(one start an hour\)/m, within.out);
+  assert.doesNotMatch(within.out, /a version is tried once/);
+  // ... and the day's cap: it fails each time it is made, and after the cap it is not made again that day
+  let h = 1;
+  for (; failedRows().length < require('./lib/watchdog.js').DAILY_CAP; h += 1.5) assert.match(failingAt(later(h)).lines.join('\n'), /restart .* failed: Job for the unit failed/, `${h} h later`);
+  assert.ok(h < 24, 'the cap is reached within the day');
+  const capped = pausedUnitRun(f.p, f.live, { now: later(h) });
+  assert.deepEqual(capped.calls, [], capped.out);
+  assert.match(capped.out, /^Stale: chief-of-staff .*held: started the most times a day allows/m, capped.out);
+  // the next day the service manager answers: the restart is made, and that one is the version's one attempt
+  const made = pausedUnitRun(f.p, f.live, { now: later(h + 24) });
+  assert.deepEqual(made.calls, [OWN_UNIT], made.out);
+  const after = pausedUnitRun(f.p, f.live, { now: later(h + 30) });
+  assert.deepEqual(after.calls, [], after.out);
+  assert.match(after.out, /under the owner's pause a version is tried once/);
   // with the pause lifted the next pass tries again, as it did
   const lifted = pausedUnitRun(p, live, { now: later(10), pause: () => ({ paused: false }) });
   assert.deepEqual(lifted.calls, [OWN_UNIT], lifted.out);
