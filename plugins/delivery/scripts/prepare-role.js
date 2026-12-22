@@ -29,7 +29,8 @@ function remoteOf(repo) {
 const OPERATOR_FACING_ROLES = new Set(['chief-of-staff', 'product-manager']);
 const OPERATOR_CHANNEL_TOOLS = ['AskUserQuestion', 'PushNotification', 'SendUserFile'];
 // merging belongs to the Delivery Manager; every other role gets the native backstop too
-const MERGE_DENY = ['Bash(gh pr merge:*)'];
+// (the REST form by its text: a rule cannot read a command, the role gate's hook does)
+const MERGE_DENY = ['Bash(gh pr merge:*)', 'Bash(gh api *pulls/*/merge*)'];
 // commands no restricted lane needs; denied natively unless the role's lane allows them
 const LANE_BACKSTOP_DENY = ['Bash(git push:*)', 'Bash(sudo:*)', 'Bash(curl:*)', 'Bash(wget:*)', 'Bash(rm:*)'];
 // browser, desktop and computer-use servers: denied natively to every role without a reach lane (R-05)
@@ -452,6 +453,14 @@ function prepareRole({ projectRoot, instance, teamDir, pluginRoot, productRepo, 
   if (mode === 'default' || mode === 'manual') delete settings.permissions.defaultMode;
   else settings.permissions.defaultMode = mode;
   if (Object.keys(settings.permissions).length === 0) delete settings.permissions;
+  // The role gate (hooks/scripts/role-gate.js): a hook in this folder's own settings, so it binds this role's
+  // sessions and no other. The stub is written first: settings never name a file that is not there, and when it
+  // cannot be written the gate's entries are taken out and the folder works as one without them.
+  const RH = require('./lib/role-hook.js');
+  const stubProblem = RH.ensureStub(projectRoot, pluginRoot);
+  const gateHooks = RH.withRoleHooks(settings.hooks, stubProblem ? null : projectRoot);
+  if (stubProblem || gateHooks.problem) files.push(`warning: the role gate is not registered: ${stubProblem || gateHooks.problem}`);
+  if (gateHooks.hooks === undefined) delete settings.hooks; else settings.hooks = gateHooks.hooks;
   fs.writeFileSync(settingsFile, `${JSON.stringify(settings, null, 2)}\n`);
   files.push(settingsFile);
   for (const [f, body] of sidecars) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, `${JSON.stringify(body, null, 2)}\n`); }
@@ -502,6 +511,7 @@ function wantedSettings({ projectRoot, instance, pluginRoot, roleDir }) {
   return {
     allow,
     enabledPlugins: { 'delivery@ai-augmentation-systems': true },
+    hooks: require('./lib/role-hook.js').entries(projectRoot),
     defaultMode: mode === 'default' || mode === 'manual' ? undefined : mode,
     env: {
       DELIVERY_ROLE: found.instance, DELIVERY_ROLE_ID: role.id, DELIVERY_HOST: role.host, DELIVERY_PROJECT_ROOT: projectRoot, DELIVERY_ROLE_DIR: roleDir,

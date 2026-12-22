@@ -25,8 +25,8 @@ const GENERATED = /(?:^|\/)(?:package-lock\.json|yarn\.lock|pnpm-lock\.yaml|bun\
 const BRANCH = /^team\/([a-z0-9][a-z0-9-]*)$/i; // exactly prepare-role's branch, nothing under it
 const DEFAULT_SIZE = 600;
 const sha12 = (s) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 12);
-const ROOT_CMD = 'node ${CLAUDE_PLUGIN_ROOT}/scripts';
-const cmd = (script, args) => `\`${ROOT_CMD}/${script} ${args}\``;
+// a hint names the command as the session can run it (lib/launcher.js scriptCommand)
+const cmd = (script, args, root) => `\`${require('./launcher.js').scriptCommand(script, root)} ${args}\``;
 
 // One chain per writer (the session that ran the script), .delivery/reviews/prs/<pr>/<writer>.ndjson:
 // sessions on different hosts each append to their own file, so their checkouts merge in git without

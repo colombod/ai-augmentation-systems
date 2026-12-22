@@ -135,6 +135,16 @@ function resolveLauncher(projectRoot, pluginRoot, configDir) {
 
 function launcherCommand(projectRoot, script) { return `node ${shellPath(launcherPath(projectRoot))} ${script}`; }
 
+// A plugin script as a session can run it, for any text a script prints: through the project's launcher where
+// there is one, else by this plugin's own path. Never a literal ${CLAUDE_PLUGIN_ROOT}, which a session's Bash does
+// not have set. root: the project, else the role session's own, else the one the directory is in.
+function scriptCommand(script, root) {
+  let project = root || process.env.DELIVERY_PROJECT_ROOT || null;
+  if (!project) { try { project = require('./manifest.js').findProjectRoot(process.cwd()); } catch (err) { project = null; } }
+  if (project && path.isAbsolute(project) && fs.existsSync(launcherPath(project))) return launcherCommand(project, script);
+  return `node ${shellPath(path.join(__dirname, '..', script))}`;
+}
+
 // A stored command (a reality-check step) that names one installed version, .../plugins/cache/<m>/delivery/
 // <version>/, breaks at the next install: the directory is deleted and the lane refuses the old path. The
 // version-free forms: a top-level script run by node goes through the project launcher; any other plugin
@@ -186,4 +196,4 @@ function versionFree(command, projectRoot) {
   return { command: out, problem: null };
 }
 
-module.exports = { LAUNCHER_REL, SCRIPT_NAME, ROOT_ENV, VERSIONED, resolveInstalledRoot, checkoutRoot, launcherPath, launcherBody, ensureLauncher, resolveLauncher, launcherCommand, versionFree };
+module.exports = { LAUNCHER_REL, SCRIPT_NAME, ROOT_ENV, VERSIONED, resolveInstalledRoot, checkoutRoot, launcherPath, launcherBody, ensureLauncher, resolveLauncher, launcherCommand, scriptCommand, versionFree };
