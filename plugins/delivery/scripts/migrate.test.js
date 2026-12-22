@@ -134,6 +134,15 @@ test('migrate: a role folder prepared before the role gate is out of date, and s
   assert.match(line(readOnly(m), 'role settings (1)'), /out of date.*chief-of-staff: the role gate is not registered as this version writes it/);
 });
 
+test('migrate: a hooks value that preparing again cannot mend is not out of date: it says what to correct', () => {
+  const m = machine();
+  const f = path.join(m.dir('chief-of-staff'), '.claude', 'settings.local.json');
+  fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), hooks: 'mine' }));
+  const l = line(readOnly(m), 'role settings (1)');
+  assert.match(l, /unknown.*chief-of-staff: the role gate is not registered: the "hooks" value in \.claude\/settings\.local\.json is not an object; correct or delete it/);
+  assert.doesNotMatch(l, /out of date/);
+});
+
 test('migrate: a role prepared from another plugin copy says its rules name the old path, and names only the really new rules', () => {
   const m = machine();
   const f = path.join(m.dir('chief-of-staff'), '.claude', 'settings.local.json');
