@@ -132,6 +132,29 @@ test('the gate writers: evidence.js and merge-gate.js judge the session above, s
   assert.match(r.out, /Delivery Manager's to do \(this session is builder\)/);
 });
 
+// Eighth finding of the review of 0.65.24: the two scripts that did not catch a refused identity ended with a stack
+// trace. watch.js only reads, so it reads on as from outside any role session; surface.js says it in one line.
+test('watch.js and surface.js where which session runs them cannot be established: the read goes on, the check is refused in one line', () => {
+  const t = seatedTeam('example');
+  const cos = t.dir(COS);
+  // a session started inside another, in another role's folder: the role is not clear
+  const nested = tree([{ comm: 'node', cwd: cos }, { comm: 'bash', cwd: cos }, claude(cos), { comm: 'bash', cwd: t.dir('builder-1') }, claude(t.dir('builder-1'))]);
+  const sandbox = tree([{ comm: 'node', cwd: cos }, { comm: 'bash', cwd: cos }, { comm: 'bwrap' }], { sandbox: true });
+  for (const [n, procs] of [['7', nested], ['8', sandbox]]) {
+    assert.throws(() => GC.whoAmI({ cwd: cos, env: NO_FRESH, procs }), (err) => err.code === GC.IDENTITY_REFUSED);
+    const reads = [];
+    const w = require('./watch.js').main(['gh', 'pr', 'view', n, '--json', 'state'], { cwd: cos, env: NO_FRESH, procs, run: (args) => { reads.push(args); return { code: 0, out: '{"state":"OPEN"}' }; } });
+    assert.deepEqual([w.code, w.out], [0, '{"state":"OPEN"}']);
+    assert.equal(reads.length, 1);
+    const s = require('./surface.js').main(['check', 'recipes', '--project', t.root], { cwd: cos, env: NO_FRESH, procs });
+    assert.equal(s.code, 2);
+    assert.match(s.out, /^surface\.js: which role session runs this command cannot be established, so nothing that needs a role is done: /);
+    assert.equal(s.out.split('\n').length, 1);
+  }
+  // with no session above, both run as before
+  assert.equal(require('./surface.js').main(['check', 'recipes', '--project', t.root], { cwd: os.tmpdir(), env: NO_FRESH, procs: noSession() }).code, 1);
+});
+
 test('host-manager.js run-session: the first process of a role session\'s unit runs for that unit\'s instance only', () => {
   const t = seatedTeam('example', { hostManager: true });
   const HMS = require('./host-manager.js');

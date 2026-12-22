@@ -12,7 +12,7 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const WT = require('./lib/watch.js');
-const { whoAmI } = require('./lib/gate-context.js');
+const { whoAmI, outsideWho, IDENTITY_REFUSED } = require('./lib/gate-context.js');
 
 const USAGE = 'usage: watch.js gh <gh read args...> | watch.js until <text> --every <5m> --max <2h> -- gh <gh read args...>';
 const ghRun = (env) => (args) => {
@@ -23,8 +23,12 @@ const ghRun = (env) => (args) => {
 };
 const sleepSync = (s) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, s * 1000);
 
-function main(argv, { cwd = process.cwd(), env = process.env, run, sleep = sleepSync, clock, now } = {}) {
-  const who = whoAmI({ cwd, env });
+function main(argv, { cwd = process.cwd(), env = process.env, run, sleep = sleepSync, clock, now, procs } = {}) {
+  // A read needs no role: only the project whose cache it shares. Where which session runs it cannot be established
+  // (whoAmI refuses), it reads as from outside any role session, from the project its directory is in. The refusal
+  // used to end the command with a stack trace (eighth finding of the review of 0.65.24).
+  let who;
+  try { who = whoAmI({ cwd, env, procs }); } catch (err) { if (err.code !== IDENTITY_REFUSED) throw err; who = outsideWho({ cwd, env }); }
   // outside a project the cache lives in a private temporary folder (0700, files 0600), never in the
   // working directory; a folder there that is not ours alone, or is a link, is not used (Copilot 786)
   const root = who.root || WT.privateRoot(os.tmpdir());
