@@ -11,7 +11,7 @@ const path = require('path');
 const SI = require('./lib/session-identity.js');
 const GC = require('./lib/gate-context.js');
 const { seatedTeam } = require('./testing/seated-team.js');
-const { inSession, noSession, tree, claude } = require('./testing/fake-procs.js');
+const { inSession, hostedSession, noSession, tree, claude } = require('./testing/fake-procs.js');
 
 const COS = 'chief-of-staff';
 const DM = 'delivery-lead';
@@ -65,14 +65,23 @@ test('whoAmI: no role session above is outside, whatever role the command names;
   assert.throws(() => GC.whoAmI({ cwd: cos, env: { ...NO_FRESH, DELIVERY_ROLE_DROPPED: '1' }, procs: inSession(cos) }), (err) => err.code === GC.IDENTITY_REFUSED && /role dropped/.test(err.message));
 });
 
-test('a session in no role folder started with a role\'s variables (Claude Code\'s background service) acts for the folder they name, in whoAmI too', () => {
+test('a session in no role folder started with a role\'s variables is not that role in whoAmI: hosted by Claude Code\'s background service it is a plain session, with nothing hosting it it is refused', () => {
   const t = seatedTeam('example');
   const cos = t.dir(COS);
-  const bg = tree([{ comm: 'node', cwd: os.tmpdir() }, { comm: 'bash', cwd: os.tmpdir() }, claude(fs.mkdtempSync(path.join(os.tmpdir(), 'bg-')), { DELIVERY_ROLE: COS, DELIVERY_ROLE_DIR: cos })]);
-  const who = GC.whoAmI({ cwd: os.tmpdir(), env: BLANK, procs: bg });
-  assert.deepEqual([who.roleId, who.instance, who.roleDir], [COS, COS, cos]);
-  // and a builder's command in it is still that session's: the Chief of Staff's, not the builder's it names
-  assert.equal(GC.whoAmI({ cwd: t.dir('builder-1'), env: claimsOf(t, 'builder-1'), procs: bg }).instance, COS);
+  const vars = { DELIVERY_ROLE: COS, DELIVERY_ROLE_ID: COS, DELIVERY_ROLE_DIR: cos, BEADS_ACTOR: 'dev@pc/chief-of-staff' };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bg-'));
+  // the background service was first started from the Chief of Staff's session, inside its unit: a session it
+  // hosts in another folder was the Chief of Staff to every script (0.65.22 and 0.65.23). It is outside any role.
+  for (const unit of [null, 'delivery-role-chief-of-staff-0a1b2c3d.service']) {
+    const who = GC.whoAmI({ cwd: dir, env: { ...NO_FRESH, ...vars }, procs: hostedSession(dir, { env: vars, unit }) });
+    assert.deepEqual([who.roleId, who.instance, who.roleDir], [null, null, null], String(unit));
+  }
+  // hosted in a role folder it is that folder's role, and writes under that folder's actor, not the service's
+  const b = GC.whoAmI({ cwd: dir, env: { ...NO_FRESH, ...vars }, procs: hostedSession(t.dir('builder-1'), { env: vars, unit: 'delivery-role-chief-of-staff-0a1b2c3d.service' }) });
+  assert.deepEqual([b.roleId, b.instance, b.actor], ['builder', 'builder-1', 'dev@pc/builder-1']);
+  // a session nothing hosts, started with those variables from a role session's command: refused, not that role
+  const bg = tree([{ comm: 'node', cwd: os.tmpdir() }, { comm: 'bash', cwd: os.tmpdir() }, claude(dir, { DELIVERY_ROLE: COS, DELIVERY_ROLE_DIR: cos })]);
+  for (const env of [BLANK, claimsOf(t, 'builder-1')]) assert.throws(() => GC.whoAmI({ cwd: os.tmpdir(), env, procs: bg }), (err) => err.code === GC.IDENTITY_REFUSED && /was started with a role's variables .* The variables never give a role/.test(err.message));
 });
 
 test('owner-queue.js: a builder\'s session posing as the Chief of Staff, or a plain session, is refused the queue', () => {
