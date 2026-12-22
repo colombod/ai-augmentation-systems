@@ -363,13 +363,13 @@ function restartStale(root, f, a, { env, bin, spawn, stop, relist, systemdRun = 
           continue;
         }
         const why = String(err.message || err).trim().split('\n')[0].slice(0, 200);
-        R.record(root, { type: 'restart-failed', at, instance: i.instance, unit: st.unit, stopped: 'maybe', from: st.version, to: st.installed, error: why, ...forced });
+        R.record(root, { type: 'restart-failed', at, instance: i.instance, unit: st.unit, stopped: 'maybe', from: st.version, to: st.installed, error: why, ...forced, ...(st.underPause ? { under_pause: true } : {}) });
         // a restart that failed may have stopped the unit's session first: said so, never as nothing changed
         out[i.instance] = { why: `systemctl --user restart ${st.unit} failed: ${why}`, stopped: 'maybe' };
         continue;
       }
       at = stamp();
-      R.record(root, { type: 'restart', at, instance: i.instance, unit: st.unit, via: 'unit', session_id: st.remoteId, from_session: st.session, from: st.version, to: st.installed, ...forced });
+      R.record(root, { type: 'restart', at, instance: i.instance, unit: st.unit, via: 'unit', session_id: st.remoteId, from_session: st.session, from: st.version, to: st.installed, ...forced, ...(st.underPause ? { under_pause: true } : {}) });
       const down = settleUnit(root, unitSettle, { instance: i.instance, unit: st.unit, at, what: 'restart', touchLock });
       out[i.instance] = down ? { why: `${down}; a failed start, retried at the next pass within the daily cap`, failed: true } : { unit: st.unit };
       continue;

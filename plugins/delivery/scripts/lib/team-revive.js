@@ -381,6 +381,10 @@ function staleOf(f, { e, open, starts, last, t, team, name, instance = null, sam
   // beyond the start caps, and a later pass tries again
   const tried = starts.filter((r) => r.type === 'restart' && r.to === f.installed && !(r.via === 'unit' && r.from_session && r.from_session === open.sessionId));
   const lastTry = tried[tried.length - 1];
+  // any restart made onto this version, taken or not, a failed one included: under the owner's pause it is made once
+  // (assess), where without the pause a later pass tries again within the caps
+  const made = starts.filter((r) => (r.type === 'restart' || r.type === 'restart-failed') && r.to === f.installed);
+  if (made.length) st.triedAt = made[made.length - 1].at;
   if (older && lastTry && ms(e.last_seen) > ms(lastTry.at)) st.held = `restarted ${WD.clock(ms(lastTry.at))} onto ${f.installed}, and it still runs ${st.version || 'an older version (not recorded)'}; not tried again`;
   else if (open.status !== 'idle') { st.busy = open.status || 'busy'; st.held = `it is ${st.busy}; it is restarted only when idle between turns`; }
   // a start or restart whose unit or process was down within the settle window (a 'failed' row names it)
@@ -546,6 +550,14 @@ function assess(f) {
       const st = i.stale;
       if (st.skip || st.held) continue;
       const older = Boolean(st.olderUnrecorded || (st.version && st.installed && PV.compare(st.version, st.installed) === -1));
+      // ... once for an installed version: a restart that did not take (the unit found its session live and left
+      // it) is not made again while the pause holds. Without this it repeated each hour up to the day's cap, each
+      // one a restart of the owner's only channel under his pause (tenth finding of the review of 0.65.24).
+      if (st.unit && older && st.triedAt) {
+        st.pausedHold = true;
+        st.held = `a restart onto ${st.installed} was made ${WD.clock(ms(st.triedAt))} and it still runs ${st.version || 'an older version (not recorded)'}; under the owner's pause a version is tried once, so it waits for the pause to lift or for the next version`;
+        continue;
+      }
       if (st.unit && older) { st.underPause = true; continue; }
       st.pausedHold = true;
       st.held = !st.unit
