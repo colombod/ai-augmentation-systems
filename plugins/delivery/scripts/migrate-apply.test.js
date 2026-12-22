@@ -47,7 +47,7 @@ function machine({ ids = ['chief-of-staff', 'builder', 'builder-2'], stale = ids
     const w = wantedSettings({ projectRoot: root, instance: id, pluginRoot: PLUGIN_ROOT, roleDir: dir(id) });
     const allow = w.allow;
     const wenv = stale.includes(id) ? { ...w.env, DELIVERY_RUNNER: 'old-runner' } : w.env;
-    fs.writeFileSync(path.join(dir(id), '.claude', 'settings.local.json'), JSON.stringify({ env: wenv, enabledPlugins: w.enabledPlugins, permissions: { allow, defaultMode: w.defaultMode } }, null, 2));
+    fs.writeFileSync(path.join(dir(id), '.claude', 'settings.local.json'), JSON.stringify({ env: wenv, enabledPlugins: w.enabledPlugins, hooks: w.hooks, permissions: { allow, defaultMode: w.defaultMode } }, null, 2));
     fs.writeFileSync(path.join(dir(id), 'CLAUDE.local.md'), `old brief of ${id}\n`);
   }
   m.settings = (id) => path.join(dir(id), '.claude', 'settings.local.json');

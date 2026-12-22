@@ -206,3 +206,21 @@ test('the launcher replaces itself with the script (process.execve): the script 
   assert.equal(r3.status, 6, r3.stderr);
   assert.notEqual(JSON.parse(r3.stdout).pid, r3.pid, 'a child, where execve is missing');
 });
+
+test('a printed command is one a session can run: the project\'s launcher where there is one, else this plugin\'s own path', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'launcher-hint-'));
+  const own = path.join(__dirname, '..');
+  assert.equal(L.scriptCommand('goal.js', root), `node ${path.join(own, 'goal.js')}`);
+  assert.equal(L.ensureLauncher(root, path.join(own, '..')), null);
+  assert.equal(L.scriptCommand('goal.js', root), L.launcherCommand(root, 'goal.js'));
+});
+
+test('no script prints the literal ${CLAUDE_PLUGIN_ROOT}: a session\'s Bash does not have it set', () => {
+  // the files that hold it as data: they replace it in a brief's text, or look for it in a skill's
+  const DATA = new Set(['lib/plugin-root.js', 'lib/codemap.js', 'lib/compose-brief.js']);
+  const dir = path.join(__dirname, '..');
+  const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? (e.name === 'testing' ? [] : walk(path.join(d, e.name))) : /\.js$/.test(e.name) && !/\.test\.js$/.test(e.name) ? [path.join(d, e.name)] : []));
+  const found = walk(dir).filter((f) => !DATA.has(path.relative(dir, f).split(path.sep).join('/')))
+    .flatMap((f) => fs.readFileSync(f, 'utf8').split('\n').map((l, i) => [l, i]).filter(([l]) => !/^\s*(?:\/\/|\*)/.test(l) && /\$\{?CLAUDE_PLUGIN_ROOT\b/.test(l)).map(([, i]) => `${path.relative(dir, f)}:${i + 1}`));
+  assert.deepEqual(found, []);
+});

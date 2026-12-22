@@ -50,7 +50,7 @@ test('R-32 #471: a builder\'s gh pr merge is refused by the lane, whatever the r
 test('R-32: the Delivery Manager\'s merge without a review is refused with the exact command to run', () => {
   const h = setup();
   const r = h.merge('delivery-lead', `478 --match-head-commit ${H1} --squash`);
-  assert.match(r.deny, /merge of PR 478 refused: PR 478 has no independent review\.\nAsk for one: `node \$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/review\.js request 478 --reviewer <reviewer>`$/);
+  assert.match(r.deny, /merge of PR 478 refused: PR 478 has no independent review\.\nAsk for one: `node [^`$]+\breview\.js request 478 --reviewer <reviewer>`$/);
   assert.equal(r.deny.split('\n').length, 2, 'two lines');
   assert.match(h.gate('delivery-lead', 'check 478').out, /refused: PR 478 has no independent review/);
 });
@@ -78,7 +78,7 @@ test('R-32 #393: a review of an older head does not count after a new commit; th
   assert.equal(h.pass('builder-2').code, 0);
   h.setPr(478, (p) => { p.headRefOid = H2; });
   const old = h.merge('delivery-lead', `478 --match-head-commit ${H1} --squash`);
-  assert.match(old.deny, /PR 478 is now at b2c3d4e5f607, not a1b2c3d4e5f6: new commits arrived after the review\.\nAsk for review of b2c3d4e5f607: `node \$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/review\.js request 478 --reviewer builder-2`/);
+  assert.match(old.deny, /PR 478 is now at b2c3d4e5f607, not a1b2c3d4e5f6: new commits arrived after the review\.\nAsk for review of b2c3d4e5f607: `node [^`$]+\breview\.js request 478 --reviewer builder-2`/);
   assert.match(h.merge('delivery-lead', `478 --match-head-commit ${H2} --squash`).deny, /the review is for an older head \(a1b2c3d4e5f6\); PR 478 is now at b2c3d4e5f607/);
   assert.match(h.pass('builder-2').out, /will not count for the merge: review b2c3d4e5f607/, 'a late review of the old head says it will not count');
   h.review('delivery-lead', 'request 478 --reviewer builder-2');
@@ -96,7 +96,7 @@ test('R-32: "changes" blocks until a newer pass on the head; CI red blocks; a Co
   assert.match(h.merge('delivery-lead', `478 --match-head-commit ${H1}`).deny, /only advisory reviews \(copilot-pull-request-reviewer\)/);
   h.pass('delivery-lead', H1, 'agent-7f3a');
   assert.equal(h.review('delivery-lead', `record 478 --head ${H1} --result changes --by agent-7f3a --summary 'criterion 2: skipped column not named'`).code, 0);
-  assert.match(h.merge('delivery-lead', `478 --match-head-commit ${H1}`).deny, /asked for changes on a1b2c3d4e5f6: criterion 2: skipped column not named\.\nSend it back to its owner: `node \$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/review\.js send-back 478 --reason changes`/);
+  assert.match(h.merge('delivery-lead', `478 --match-head-commit ${H1}`).deny, /asked for changes on a1b2c3d4e5f6: criterion 2: skipped column not named\.\nSend it back to its owner: `node [^`$]+\breview\.js send-back 478 --reason changes`/);
   h.pass('delivery-lead', H1, 'agent-7f3a');
   h.setPr(478, (p) => { p.statusCheckRollup = [...GREEN, { __typename: 'CheckRun', name: 'e2e', status: 'COMPLETED', conclusion: 'FAILURE' }]; });
   assert.match(h.merge('delivery-lead', `478 --match-head-commit ${H1}`).deny, /CI is red on a1b2c3d4e5f6 \(e2e\)\.\nSend it back/);
@@ -442,13 +442,13 @@ test('R-32: a conflict goes back to its owner (bead note and message); after the
   h.review('delivery-lead', 'request 478 --reviewer builder-2');
   h.pass('builder-2');
   h.setPr(478, (p) => { p.mergeable = 'CONFLICTING'; });
-  assert.match(h.merge('delivery-lead', `478 --match-head-commit ${H1}`).deny, /has conflicts with its base: its owner resolves them, never the Delivery Manager\.\nSend it back: `node \$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/review\.js send-back 478 --reason conflict`/);
+  assert.match(h.merge('delivery-lead', `478 --match-head-commit ${H1}`).deny, /has conflicts with its base: its owner resolves them, never the Delivery Manager\.\nSend it back: `node [^`$]+\breview\.js send-back 478 --reason conflict`/);
   const sb = h.review('delivery-lead', 'send-back 478 --reason conflict');
   assert.match(sb.out, /PR 478 sent back to builder-1; noted in ex-vault-0n9-3\nMessage builder-1: "PR 478: it has conflicts with the default branch: merge or rebase the default branch into your branch and resolve them\. Fix it on your branch, push, and tell me; I will ask for a new review\."/);
   assert.match(h.db().issues[BEAD].notes, /PR 478 sent back at a1b2c3d4e5f6: it has conflicts .*a new review is needed after the fix/);
   // the owner resolves the conflict and pushes: the earlier pass no longer counts
   h.setPr(478, (p) => { p.mergeable = 'MERGEABLE'; p.headRefOid = H2; });
-  assert.match(h.merge('delivery-lead', `478 --match-head-commit ${H2}`).deny, /PR 478 was sent back, so its earlier reviews no longer count\.\nAsk for one: `node \$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/review\.js request 478 --reviewer builder-2`/);
+  assert.match(h.merge('delivery-lead', `478 --match-head-commit ${H2}`).deny, /PR 478 was sent back, so its earlier reviews no longer count\.\nAsk for one: `node [^`$]+\breview\.js request 478 --reviewer builder-2`/);
   h.review('delivery-lead', 'request 478 --reviewer builder-2');
   h.pass('builder-2', H2);
   assert.equal(h.gate('delivery-lead', 'check 478').code, 0);
@@ -629,7 +629,7 @@ test('R-32 without gh: the head comes from the merge command and CI from the Del
   assert.equal(call(review, 'delivery-lead', ['record', '478', '--head', H1, '--result', 'pass', '--by', 'agent-1', '--summary', 'ok']).code, 0);
   const problem = (c) => mergeGate.mergeCommandProblem(c, { root, team, gh });
   assert.match(problem('gh pr merge 478 -R example/example --squash'), /current head is not known.*\nName it: `gh pr merge 478 -R example\/example --match-head-commit <full head sha>`/);
-  assert.match(problem(`gh pr merge 478 -R example/example --match-head-commit ${H1}`), /no CI result for a1b2c3d4e5f6 \(gh could not read the checks\)\.\nRecord the run: `node \$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/review\.js ci 478 --head a1b2/);
+  assert.match(problem(`gh pr merge 478 -R example/example --match-head-commit ${H1}`), /no CI result for a1b2c3d4e5f6 \(gh could not read the checks\)\.\nRecord the run: `node [^`$]+\breview\.js ci 478 --head a1b2/);
   assert.match(call(review, 'builder-2', ['ci', '478', '--head', H1, '--result', 'pass', '--run', 'r1']).out, /the Delivery Manager's to do/);
   call(review, 'delivery-lead', ['ci', '478', '--head', H1, '--result', 'pass', '--run', 'https://ci.example/run/9']);
   assert.equal(problem(`gh pr merge 478 -R example/example --match-head-commit ${H1} --squash`), null);

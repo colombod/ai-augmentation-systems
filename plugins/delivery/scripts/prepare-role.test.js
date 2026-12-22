@@ -299,6 +299,31 @@ test('hardening a/b: native deny rules per role, idempotent, keeping the user\'s
   assert.deepEqual(deny('chief-of-staff'), again);
 });
 
+test('the role gate is registered in the folder\'s own settings, beside the user\'s hooks, and its stub is there', () => {
+  const RH = require('./lib/role-hook.js');
+  const projectRoot = scratchProjectRepo();
+  const teamDir = fs.mkdtempSync(path.join(os.tmpdir(), 'team-'));
+  const go = (instance) => prepareRole({ projectRoot, instance, teamDir, pluginRoot: PLUGIN_ROOT, user: 'tester' });
+  const { roleDir } = go('builder-1');
+  const file = path.join(roleDir, '.claude', 'settings.local.json');
+  const read = () => JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.deepEqual(read().hooks, RH.entries(projectRoot));
+  assert.ok(fs.existsSync(read().hooks.PreToolUse[0].hooks[0].args[0]), 'the file the settings name is there');
+  // a folder an older version prepared has no hooks key: the next prepare adds them, and keeps the user's own
+  const mine = { matcher: 'Bash', hooks: [{ type: 'command', command: './mine.sh' }] };
+  fs.writeFileSync(file, JSON.stringify({ ...read(), hooks: { PreToolUse: [mine] } }));
+  go('builder-1');
+  go('builder-1');
+  assert.deepEqual(read().hooks.PreToolUse, [mine, ...RH.entries(projectRoot).PreToolUse]);
+  assert.equal(read().hooks.Stop.length, 1);
+  // a stub that cannot be written: the folder is prepared without the gate, and says so
+  fs.rmSync(path.join(projectRoot, '.delivery', 'bin'), { recursive: true });
+  fs.writeFileSync(path.join(projectRoot, '.delivery', 'bin'), '');
+  const r = go('builder-1');
+  assert.ok(r.files.some((x) => /^warning: the role gate is not registered: cannot write/.test(x)), r.files.join('\n'));
+  assert.deepEqual(read().hooks, { PreToolUse: [mine] });
+});
+
 test('A5: a builder gets DELIVERY_LARGE_MODEL from its manifest large_model (default opus); a manager does not', () => {
   const projectRoot = scratchProjectRepo();
   const teamDir = fs.mkdtempSync(path.join(os.tmpdir(), 'team-'));
