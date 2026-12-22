@@ -249,6 +249,20 @@ test('B: a bead that is no story closes, and so does a story whose every criteri
   assert.equal(s.pre('delivery-lead', `bd label add ${BEAD} state-verified`), null);
 });
 
+test('B: a flag before the id hides no bead, whether it takes a value or not; the example fits a label', () => {
+  const s = seat();
+  const forms = ['-q', '-v', '--claim-next', '--continue', '--no-auto', '--suggest-next', '-f', '-qf', '--sandbox', '--readonly', '--global', '--profile', '--ignore-schema-skew', '--json', '--', '-r done', '-qr done', '-rdone', '--reason "$WHY"', '--session "$S"', '--reason-file "$F"', '--actor "$A"', '-C "$D"', '--dolt-auto-commit on'];
+  for (const f of forms) {
+    assert.equal(s.pre('delivery-lead', `bd close ${f} ex-chore-1`), null, f);
+    assert.match(s.pre('delivery-lead', `bd close ${f} ${BEAD}`) || '', /close of story ex-vault-0n9-3 refused/, f);
+    if (f !== '--') assert.match(s.pre('delivery-lead', `bd close ${BEAD} ${f}`) || '', /close of story ex-vault-0n9-3 refused/, f);
+  }
+  for (const c of [`bd update --sandbox --claim ${BEAD} -s closed`, `bd update -sclosed ${BEAD}`, `bd update --notes "$N" --status closed ${BEAD}`]) assert.match(s.pre('delivery-lead', c) || '', /close of story ex-vault-0n9-3 refused/, c);
+  assert.match(s.pre('delivery-lead', `bd label add -q ${BEAD} state-verified`) || '', /ex-vault-0n9-3 may not be marked verified/);
+  assert.match(s.pre('delivery-lead', 'bd label add "$ID" state-verified'), /\(bd label add <id> state-verified\)/);
+  assert.match(s.pre('delivery-lead', 'bd close "$ID"'), /\(bd close <id> <id> \.\.\.\)/);
+});
+
 // ---- the stub, as Claude Code runs it ----
 
 // a role folder whose hook runs this plugin's gate (or `gate`, a stand-in for it)
