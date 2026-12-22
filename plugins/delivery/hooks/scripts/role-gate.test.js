@@ -196,6 +196,14 @@ test('A: a pull request or commit body written as a quoted here-document is text
   for (const c of [`cat <<EOF\n$(${MERGE})\nEOF`, `cat <<EOF\n\`${MERGE}\`\nEOF`]) assert.ok(s.pre('delivery-lead', c), c);
 });
 
+test('A: a merge behind ${...}, a trap or bash -s meets the gate, and a mention of one in text a shell does not read is let through', () => {
+  const s = seat({ passed: false });
+  s.pause('paused');
+  for (const c of [`echo \${v/ #/}; ${MERGE}`, `trap '${MERGE}' EXIT`, `bash -s x <<'E'\n${MERGE}\nE`]) assert.match(s.pre('delivery-lead', c) || '', /no merge now/, c);
+  assert.match(s.pre('delivery-lead', `echo "$({ case a in a) bd close ${BEAD}\n;; b) echo;; esac\n}\n)" 'it'`) || '', /close of story/);
+  for (const c of [`bash -c 'echo "next: gh pr merge 4 (after review)" $(date)'`, `echo "gh pr merge 4"; echo 'npm test' | bash`, 'echo $[1<<2]; echo "gh pr merge 4"']) assert.equal(s.pre('builder-1', c), null, c);
+});
+
 test('A: the help text and turning auto-merge off are no merge', () => {
   const s = seat({ passed: false });
   for (const c of ['gh pr merge --help', 'gh pr merge 478 --disable-auto', 'gh pr merge 478 -R example/example --disable-auto']) assert.equal(s.pre('builder-1', c), null, c);

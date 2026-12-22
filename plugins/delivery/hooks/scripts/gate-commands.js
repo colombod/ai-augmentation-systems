@@ -6,13 +6,17 @@
 // backtick is taken out whole, to be read as a script of its own. What is left holds plain words and plain quotes, and
 // lane.js's word reading, unchanged, splits it into calls.
 //
+// A ${...} is one unit, whatever quote, # or bracket it holds, and a subshell's brackets become { and }, so no bracket is
+// left on a word.
+//
 // Read: every command of a chain, a pipeline, a loop or a subshell; behind VAR=x, env, timeout, nohup, xargs and the
 // other wrappers lane.js lists; inside bash -c '...', eval, $(...) and backticks, those of an unquoted here-document
-// included; in a here-document or an echo that a shell reads as its script; across a line continuation.
+// included; in a here-document or an echo that a shell reads as its script (its own pipeline's, not one
+// printed elsewhere in the line); in a trap; across a line continuation.
 // The body of a here-document is otherwise data, and so is a comment.
 // Not read (this is not a shell): a command word or subcommand held in a variable or a substitution ($GH pr merge), an
 // alias or a function called later, a script file, code given to another interpreter (python -c, node -e), find -exec,
-// ssh, a here-string. A line whose quotes or brackets do not close is said to be unread: a shell refuses it too.
+// ssh, a here-string, a here-document given to a whole group or loop. A line whose quotes or brackets do not close is said to be unread: a shell refuses it too.
 const path = require('path');
 const L = require('./lane.js');
 
@@ -20,6 +24,13 @@ const MAX_DEPTH = 8; // scripts inside scripts
 const MAX_NEST = 60; // brackets inside brackets while looking for one's end
 const base = (w) => path.basename(String(w || ''));
 const SUB = '$__sub'; // stands for a substitution's output: a word that is not literal
+const HERE = '__here_'; // a here-document's word in the flat text: __here_<n> is bodies[n]
+
+// whether the next word is a command's first: nothing but keywords since the last separator
+const commandNext = (flat) => {
+  const tail = flat.slice(-200);
+  return /^\s*(?:(?:do|then|else|elif|if|while|until|time|!|\{)\s+)*$/.test(tail.slice(Math.max(...[...';&|(\n'].map((x) => tail.lastIndexOf(x))) + 1));
+};
 
 // The text with comments, here-document bodies and substitutions taken out.
 // -> { flat, subs: [script], bodies: [text of each here-document], unread }
@@ -52,6 +63,29 @@ function open(text) {
     }
     return -1;
   };
+  // the end of ${...} whose "{" is at i, or -1. In double quotes a ' is plain text, but not in a pattern (# % / ^ ,).
+  const param = (i, inDouble, sink, nest) => {
+    if (nest > MAX_NEST) return -1;
+    let j = i + 1;
+    while (/[\w!#@*?$-]/.test(s[j] || '') && !(s[j] === '#' && j > i + 1) && !(s[j] === '-' && j > i + 1)) j++;
+    if (s[j] === '[') { const e = s.indexOf(']', j); if (e < 0) return -1; j = e + 1; }
+    const single = !inDouble || /[#%/^,]/.test(s[j] || '');
+    let dq = false;
+    while (j < s.length) {
+      const c = s[j];
+      if (c === '\\') j += 2;
+      else if (c === '`') j = tick(j, sink);
+      else if (c === '$' && s[j + 1] === '(') j = paren(j + 1, sink, nest);
+      else if (c === '$' && s[j + 1] === '{') { j = param(j + 1, inDouble || dq, sink, nest + 1); if (j < 0) return -1; }
+      else if (c === '"') { dq = !dq; j++; }
+      else if (c === "'" && single && !dq) { const e = s.indexOf("'", j + 1); if (e < 0) return -1; j = e + 1; }
+      else if (c === '}' && !dq) return j + 1;
+      else j++;
+    }
+    return -1;
+  };
+  // a plain ${name} stays as written, so a reader of the words still sees which variable it is
+  const paramText = (a, b) => { const t = s.slice(a, b); return /^\$\{\w+\}$/.test(t) ? t : SUB; };
   // the substitutions of text the shell expands and does not otherwise read (a here-document's body, arithmetic)
   const expand = (i, end, sink, nest) => {
     while (i < end) {
@@ -68,13 +102,14 @@ function open(text) {
     let depth = 0;
     let cases = 0;
     let pending = [];
-    const wordStart = () => i === 0 || (/[\s;&|()]/.test(s[i - 1]) && s[i - 2] !== '\\');
+    let escaped = -1; // how long flat was after the last escaped character
+    const wordStart = () => flat === '' || (/[\s;&|<>]/.test(flat[flat.length - 1]) && flat.length !== escaped);
     while (i < s.length) {
       const c = s[i];
       if (c === '\\') {
         if (s[i + 1] === '\n') { i += 2; continue; }
         if (s[i + 1] === '\r' && s[i + 2] === '\n') { i += 3; continue; }
-        flat += s.slice(i, i + 2); i += 2; continue;
+        flat += s.slice(i, i + 2); i += 2; escaped = flat.length; continue;
       }
       if (c === '#' && wordStart()) { while (i < s.length && s[i] !== '\n') i++; continue; }
       if (c === "'" || (c === '$' && s[i + 1] === "'")) {
@@ -95,12 +130,24 @@ function open(text) {
             const a = s[i + 2] === '(' ? arithmetic(i + 1, s.length) : -1;
             if (a > 0) { expand(i + 3, a, sink, nest); i = a; } else i = paren(i + 1, sink, nest);
             flat += SUB;
+          } else if (s[i] === '$' && s[i + 1] === '{') {
+            const a = param(i + 1, true, sink, nest);
+            if (a < 0) { top.unread = true; flat += s[i++]; } else { flat += paramText(i, a); i = a; }
           } else flat += s[i++];
         }
         if (i >= s.length) top.unread = true;
         flat += '"'; i++; continue;
       }
       if (c === '`') { i = tick(i, sink); flat += SUB; continue; }
+      if (c === '$' && s[i + 1] === '{') {
+        const a = param(i + 1, false, sink, nest);
+        if (a < 0) top.unread = true; else { flat += paramText(i, a); i = a; continue; }
+      }
+      // the old arithmetic $[...], and an array's index: a << in one is a shift
+      if (c === '[' && /[\w$]/.test(s[i - 1] || '')) {
+        const e = /^\[[^\]\n;'"]*<<[^\]\n;'"]*\]/.exec(s.slice(i, i + 200));
+        if (e) { expand(i, i + e[0].length, sink, nest); i += e[0].length; flat += SUB; continue; }
+      }
       if (c === '(' && s[i + 1] === '(') {
         const a = arithmetic(i, s.length);
         if (a > 0) { expand(i + 2, a, sink, nest); i = a; flat += SUB; continue; }
@@ -128,11 +175,11 @@ function open(text) {
           if (/\s/.test(d) || ';|&<>()'.includes(d)) break;
           word += d;
         }
-        if (word || quoted) pending.push({ word, tabs, quoted });
-        flat += s.slice(from, i); continue;
+        if (word || quoted) { flat += `<<${HERE}${top.bodies.length + pending.length} `; pending.push({ word, tabs, quoted }); } else flat += s.slice(from, i);
+        continue;
       }
       if (c === '\n') {
-        flat += c; i++;
+        flat += /[^|\\]\|\s*$/.test(flat.slice(-20)) ? ' ' : c; i++; // a line ending in | goes on
         for (const h of pending) {
           const at = i;
           let stop = -1;
@@ -154,14 +201,18 @@ function open(text) {
       // a case arm's ")" closes nothing
       if ((c === 'c' || c === 'e') && wordStart()) {
         const w = /^(?:case|esac)(?=[\s;&|)]|$)/.exec(s.slice(i, i + 5));
-        if (w && w[0] === 'case' && /(?:^|[;&|(\n]|\b(?:do|then|else))\s*$/.test(flat.slice(-12))) cases++;
+        if (w && w[0] === 'case' && commandNext(flat)) cases++;
         if (w && w[0] === 'esac' && cases) cases--;
       }
-      if (c === '(') depth++;
+      // name=( ... ): a list of words, not commands
+      if (c === '(' && s[i - 1] === '=' && /\w\+?=$/.test(flat.slice(-3))) { i = commands(i + 1, ')', sink, nest + 1).at; flat += SUB; continue; }
+      if (c === '(') { depth++; flat += ' { '; i++; continue; }
       if (c === ')') {
-        if (depth) depth--;
-        else if (end === ')' && !cases) return { at: i + 1, flat, closed: true };
+        if (depth) { depth--; flat += ';};'; i++; continue; }
+        if (end === ')' && !cases) return { at: i + 1, flat, closed: true };
+        flat += ';'; i++; continue;
       }
+      if (c === '|' && s[i + 1] === '&') { flat += '|'; i += 2; continue; }
       flat += c; i++;
     }
     if (end || pending.length) top.unread = true;
@@ -169,6 +220,28 @@ function open(text) {
   }
   const r = commands(0, null, top.subs, 0);
   return { flat: r.flat, subs: top.subs, bodies: top.bodies, unread: top.unread };
+}
+
+const HERE_WORD = new RegExp(`<<${HERE}(\\d+)`, 'g');
+// lane.js's stripGrammar takes ) and } off the end of every word; here only a bracket that is a word of its own is
+// grammar, and a quoted text keeps its last one ('echo $(date)').
+const KEEP = '\u0001';
+const grammar = (words) => L.stripGrammar(words.map((w) => (/^[)}]+$/.test(w) || !/[)}]$/.test(w) ? w : w + KEEP))).map((w) => (w.endsWith(KEEP) ? w.slice(0, -1) : w));
+// what a shell call runs: { script } for -c, { file } for a script file, neither when it reads its input (-s too)
+function shellArgs(words) {
+  let i = 1;
+  let c = false;
+  let input = false;
+  for (; i < words.length && /^[-+]./.test(words[i]); i++) {
+    const w = words[i];
+    if (w === '--') { i++; break; }
+    if (w.startsWith('--')) { if (/^--(?:rcfile|init-file)$/.test(w)) i++; continue; }
+    if (w[0] === '-' && w.includes('c')) c = true;
+    if (w[0] === '-' && w.includes('s')) input = true;
+    if (/[oO]$/.test(w)) i++;
+  }
+  if (c) return { script: words[i] === undefined ? '' : words[i] };
+  return { file: !input && words[i] !== undefined && words[i] !== '-' };
 }
 
 // -> { calls: [[word, ...], ...], unread }: quotes and redirections taken out. A call xargs or parallel feeds has
@@ -179,28 +252,38 @@ function readCalls(command, depth = 0) {
   const calls = [];
   let unread = broken;
   const inner = (script) => { const r = readCalls(script, depth + 1); calls.push(...r.calls); if (r.unread) unread = true; };
-  const printed = [];
-  let shellReads = false;
-  for (const seg of L.splitCommand(flat)) {
-    const all = L.stripGrammar(L.argWords(seg));
+  // what a shell with no script of its own reads: what its pipeline printed so far. When the pipeline holds a group or
+  // a loop, which of the texts reaches it is not followed: all of them so far count.
+  const every = [];
+  let piped = [];
+  let grouped = false;
+  for (const { text, op } of L.splitWithOps(flat)) {
+    if (op !== '|') piped = [];
+    const all = grammar(L.argWords(text));
     const words = L.commandWords(all);
+    const group = /^(?:[{}]|while|until|for|if|case|done|fi|esac)(?![\w-])/.test(text);
+    if (op === '|' && group) grouped = true;
+    const said = [...text.matchAll(HERE_WORD)].map((m) => bodies[Number(m[1])]).filter((x) => x !== undefined);
+    const own = said.length ? [said[said.length - 1]] : null; // a here-document takes the pipe's place
+    if (words.length && /^(?:echo|printf)$/.test(base(words[0]))) said.push(words.slice(1).join(' '));
+    every.push(...said);
+    piped.push(...said);
+    if (/^(?:done|fi|esac)\b|^[}]/.test(text)) piped = [...every];
     if (!words.length) continue;
     const name = base(words[0]);
     if (L.SHELLS.has(name)) {
-      const c = words.findIndex((w, i) => i > 0 && /^-[A-Za-z]*c$/.test(w));
-      const script = c > 0 ? words.slice(c + 1).find((w) => w !== '--') : undefined;
+      const { script, file } = shellArgs(words);
       if (script !== undefined) inner(script);
-      else if (words.slice(1).some((w) => !w.startsWith('-'))) calls.push(words); // a script file: the call, not its text
-      else shellReads = true;
+      else if (file) calls.push(words); // a script file: the call, not its text
+      else for (const p of own || new Set(grouped ? every : piped)) inner(p);
       continue;
     }
     if (name === 'eval') { inner(words.slice(1).join(' ')); continue; }
-    if (name === 'echo' || name === 'printf') printed.push(words.slice(1).join(' '));
+    if (name === 'trap') { const t = words.slice(1).filter((w) => w !== '--'); if (t.length > 1 && !/^-/.test(t[0])) inner(t[0]); continue; }
     if (all.slice(0, Math.max(0, all.length - words.length)).some((w) => /^(?:xargs|parallel)$/.test(base(w)))) words.fed = true;
     calls.push(words);
   }
   for (const sub of subs) inner(sub);
-  if (shellReads) for (const p of [...printed, ...bodies]) inner(p);
   return { calls, unread };
 }
 const simpleCalls = (command) => readCalls(command).calls;
