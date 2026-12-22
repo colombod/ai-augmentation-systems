@@ -191,7 +191,7 @@ function readProduct(root, deps = {}) {
         if (d && d.ok) continue;
         const problem = d.problem || (d.empty ? 'the story has no acceptance criteria' : null);
         unchecked.push({ id: b.id, state, sha: m.deployed_sha, pr: prNumber(m.merged_pr), merge: null, installed: install.unavailable ? null : install.sha,
-          criteria: (d.criteria || []).map((c) => ({ n: c.n, row: c.row || null, waiver: c.waiver || null, why: c.why || null })), problem });
+          criteria: (d.criteria || []).map((c) => ({ n: c.n, row: c.row || null, ...(c.note ? { note: c.note } : {}), waiver: c.waiver || null, why: c.why || null })), problem });
       }
     }
     if (!install.unavailable) out.notInstalled = notInstalled;

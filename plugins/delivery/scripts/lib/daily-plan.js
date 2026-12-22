@@ -190,7 +190,7 @@ function facts(root, { bd, team, now, gh, ci, budget, budgetOpts, verifyRecord, 
   const checked = (b) => G.stateOf(b) === 'verified' && safe(() => {
     const inp = C.gateInputs(root, b, { team });
     if (inp.evidenceProblem || G.scopeDrift(inp.story, b) || G.beadCriteriaDrift(inp.checkStory, b, inp.checkScript, inp.rows, recordOk)) return false;
-    const d = G.doneCheck({ story: inp.checkStory, bead: b, rows: inp.rows, surface: inp.surface, noSurface: inp.noSurface, instances: inp.instances, recordOk });
+    const d = G.doneCheck({ story: inp.checkStory, bead: b, rows: inp.rows, surface: inp.surface, noSurface: inp.noSurface, instances: inp.instances, recordOk, script: inp.checkScript });
     return d.ok && !d.cut;
   }, false);
   // stalls first (R-04, R-43): the watchdog's own reading of the record; it fails open, never refuses the view

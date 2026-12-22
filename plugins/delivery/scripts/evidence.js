@@ -47,7 +47,7 @@ function done(bead, inp) {
   if (drift) return { ok: false, criteria: [], problem: `${drift.detail} (D1)` };
   const cut = G.beadCriteriaDrift(inp.checkStory, bead, inp.checkScript, inp.rows, inp.recordOk);
   if (cut) return { ok: false, criteria: [], problem: `${cut.detail} (D1)` };
-  return G.doneCheck({ story: inp.checkStory, bead, rows: inp.rows, surface: inp.surface, noSurface: inp.noSurface, instances: inp.instances, recordOk: inp.recordOk });
+  return G.doneCheck({ story: inp.checkStory, bead, rows: inp.rows, surface: inp.surface, noSurface: inp.noSurface, instances: inp.instances, recordOk: inp.recordOk, script: inp.checkScript });
 }
 
 // Append a row and record the new chain head in the bead (evidence_head), so the gate can tell a row
@@ -79,7 +79,7 @@ function doneText(d) {
   if (d.problem) return d.problem;
   if (d.cut) return `cut (${d.cut}): closes without verification`;
   if (d.empty) return 'the story has no acceptance criteria';
-  return d.criteria.map((c) => `criterion ${c.n}: ${c.row ? `pass ${c.row}` : c.waiver ? `waived ${c.waiver}` : c.why}`).join('\n') + (d.ok ? '\nall criteria verified: state-verified' : '');
+  return d.criteria.map((c) => `criterion ${c.n}: ${c.row ? `pass ${c.row}${c.note ? `, ${c.note}` : ''}` : c.waiver ? `waived ${c.waiver}` : c.why}`).join('\n') + (d.ok ? '\nall criteria verified: state-verified' : '');
 }
 
 function unverifiedRecord(who, record, verifyRecord) {
@@ -87,7 +87,7 @@ function unverifiedRecord(who, record, verifyRecord) {
   return r.ok ? null : `${r.why}: cite the owner's record`;
 }
 
-// via: { by: 'reality-check', capture, observed_version, step_hash } when reality-check.js run-record writes the row
+// via: { by: 'reality-check', capture, observed_version, step_hash, overrides } when reality-check.js run-record writes the row
 function main(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyRecord, who: given, via } = {}) {
   const a = parse(argv);
   const [cmd, id, word] = a._;
@@ -224,7 +224,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyRec
   // R-33: a criterion verified on the surface counts from the Reality Checker's run, or on the owner's record
   if (a.record) { const bad = unverifiedRecord(who, a.record, verifyRecord); if (bad) return refuse(bad); }
   if (!why && !via && !a.record && G.byRealityCheck(c, inp.surface)) { why = `criterion ${c.n} is verified by a reality check (R-33): reality-check.js plan ${id}, then the Reality Checker runs it; or cite the owner's record (--record dec-...)`; gate = 'R-33'; }
-  const row = record(store, who.root, id, { type: 'row', criterion: c.n, criterion_hash: G.criterionHash(c), result: a.result, surface: a.surface, tuple: observed, sha: a.sha, run: a.run || null, by, actor, at, arm: why ? 'side' : 'main', ...(why ? { why } : {}), ...(a.record ? { record: a.record } : {}), ...(via ? { via: via.by, capture: via.capture, observed_version: via.observed_version, ...(via.step_hash ? { step_hash: via.step_hash } : {}) } : {}) });
+  const row = record(store, who.root, id, { type: 'row', criterion: c.n, criterion_hash: G.criterionHash(c), result: a.result, surface: a.surface, tuple: observed, sha: a.sha, run: a.run || null, by, actor, at, arm: why ? 'side' : 'main', ...(why ? { why } : {}), ...(a.record ? { record: a.record } : {}), ...(via ? { via: via.by, capture: via.capture, observed_version: via.observed_version, ...(via.step_hash ? { step_hash: via.step_hash } : {}), ...(via.overrides && via.overrides.length ? { dry_run_overrides: via.overrides } : {}) } : {}) });
   if (why) return { ...refuse(`not verification of ${id} (${gate}): ${why}. Kept as side arm ${row.id}.`), row };
   const d = syncVerified(store, bead, { ...inp, rows: [...inp.rows, row] });
   const note = inp.noSurface ? '\nwarning: the story declares no customer surface, so the surface was not checked (R-09)' : '';

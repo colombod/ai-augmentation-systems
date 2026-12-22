@@ -419,7 +419,7 @@ The Delivery Manager puts the command in the script step with `reality-check.js 
 [--sample '<output>']]`, or, for
 commands that hold quotes, from a JSON file with `reality-check.js refine <bead> --from <file>`, where the
 file is `{"<criterion>": {"command": ..., "match": ..., "match_mode": "literal"|"regex", "sample": ...,
-"step": <k, default 1>, "as_role": <bool>}}`;
+"step": <k, default 1>, "as_role": <bool>, "dry_run": <bool>, "dry_run_why": "<reason>"}}`;
 the whole file is checked (known criteria and steps, known keys, each `match` in its mode) before anything
 is written. **A match is literal text unless it is marked a pattern.** `--literal` (`"match_mode":
 "literal"`) finds it as written; `--regex` (`"match_mode": "regex"`) reads it as a regular expression,
@@ -446,7 +446,7 @@ follows and fails the step before the match is looked for. The warning names the
 form, which captures the output and its exit and decides on the match:
 `R=$(node "${DELIVERY_PLUGIN_ROOT}/scripts/team-status.js" <root> 2>&1); RC=$?; echo "$R"`. A pipeline
 ending in another command, `;`, `||` and a command quoted for another shell (`bash -c "..."`) are not
-warned. `verify-run.js run` refuses a step that is a dry run (by its flags, or declared with `refine --dry-run`): nothing is run, no pass and no fail is recorded, and the story bead gets one note that the criterion needs a real run; a criterion that is itself about a dry run is not refused, and neither is a step declared none with `refine --no-dry-run` (`"dry_run": false` in a `--from` file), which is how a syntax check such as `bash -n x.sh` is recorded; a new command for the step is looked at afresh. It checks the same paths before it runs the step, and after it, a
+warned. `verify-run.js run` refuses a step that is a dry run (by its flags, or declared with `refine --dry-run`): nothing is run, no pass and no fail is recorded, and the story bead gets one note that the criterion needs a real run; a criterion that is itself about a dry run is not refused. Where the dry run is itself the check (a syntax check such as `bash -n x.sh`), the Delivery Manager says so with the reason: `refine --no-dry-run '<why>'` (`"dry_run": false` and `"dry_run_why"` in a `--from` file; refused without a reason). The flag it overrides, the reason, who declared it and when are written into the capture and the evidence row (`dry_run_overrides`), and `evidence.js check` and `list` and the products view show them. Such a row counts only while the step and that reason stay as they were; a new command for the step is looked at afresh. It checks the same paths before it runs the step, and after it, a
 run of the sealed runner or of `node --test` that reports no test (`# tests 0`, or no test file found):
 either way the command checks nothing, so nothing is recorded and no andon is raised, and the Reality
 Checker is told to have the Delivery Manager refine it. Plan writes steps with actions only, so on a command-line surface a story is neither ready

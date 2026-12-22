@@ -207,12 +207,12 @@ function shellReadsOnly(words, calls) {
   return `${path.basename(words[0])} -n`;
 }
 // What makes this step a dry run (the flag, or "declared a dry run"), or null. Not one: a step whose criterion is
-// itself about a dry run (its text says so), a command that also runs the same call without the flag, and a step
-// declared to be none (dry_run false, from refine --no-dry-run: a syntax check, whose real run is bash -n).
+// itself about a dry run (its text says so), a command that also runs the same call without the flag, and a step whose
+// dry run the Delivery Manager declared to be the check itself, with the reason (overrideOf).
 function dryRun(step, criterionText = '') {
   if (/\bdry[-_ ]?run\b|--just-print\b|--what-?if\b/i.test(String(criterionText))) return null;
   if (step && step.dry_run === true) return 'declared a dry run';
-  if (step && step.dry_run === false) return null;
+  if (overrideOf(step)) return null;
   const command = String((step && step.command) || '');
   if (!command.trim()) return null;
   const env = DRY_ENV.exec(command);
@@ -227,4 +227,22 @@ function dryRun(step, criterionText = '') {
   return null;
 }
 
-module.exports = { dryRun, testFileProblems, endsInPipe, exitChained, chainWarning, SAFE_FORM, zeroTests, runsTests, PIPE_WARNING, ROOT_ENV };
+// The Delivery Manager's word that a step's dry run is itself the check (refine --no-dry-run '<why>'; a syntax check):
+// { flag, why, by, at } or null. A dry_run false with no reason, or nobody's name, overrides nothing.
+function overrideOf(step) {
+  const text = (v) => (typeof v === 'string' ? v.trim() : '');
+  if (!step || step.dry_run !== false || !text(step.dry_run_why) || !text(step.dry_run_by)) return null;
+  return { flag: dryRun({ command: step.command }) || step.dry_run_flag || 'declared a dry run', why: text(step.dry_run_why), by: step.dry_run_by, at: step.dry_run_at || null };
+}
+// Declares it on a step, for the command it holds. -> the line that says so; nothing is stored when nothing is overridden.
+function declareNoDryRun(step, { why, by, at, text }) {
+  const flag = dryRun({ command: step.command, dry_run: step.dry_run === true }, text) || (overrideOf(step) || {}).flag;
+  clearDryRun(step);
+  if (!flag) return 'it is no dry run, so --no-dry-run has nothing to override';
+  Object.assign(step, { dry_run: false, dry_run_flag: flag, dry_run_why: String(why).replace(/\s+/g, ' ').trim(), dry_run_by: by, dry_run_at: at });
+  return overrideText(overrideOf(step));
+}
+function clearDryRun(step) { for (const k of ['dry_run', 'dry_run_flag', 'dry_run_why', 'dry_run_by', 'dry_run_at']) delete step[k]; }
+const overrideText = (o) => `a dry run (${o.flag}), counted because ${o.by} declared it the check itself${o.at ? ` at ${o.at}` : ''}: ${o.why}`;
+
+module.exports = { overrideOf, declareNoDryRun, clearDryRun, overrideText, dryRun, testFileProblems, endsInPipe, exitChained, chainWarning, SAFE_FORM, zeroTests, runsTests, PIPE_WARNING, ROOT_ENV };
