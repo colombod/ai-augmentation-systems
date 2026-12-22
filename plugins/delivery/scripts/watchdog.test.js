@@ -3299,27 +3299,38 @@ test('install reads whether lingering is on and says the fact; --apply turns it 
   assert.equal(go(['uninstall'], loginctl({ linger: 'yes' })).code, 0);
 });
 
-// The same, with real processes: a stand-in for the session, a program named `claude` started in a role folder,
-// runs the command line through a shell with the environment prefix the third review used. Under the sealed test
-// runner process 1 is bubblewrap and nothing above it can be seen; the stand-in is below it, so it is read. Not
-// run where a real role session is above the tests (a test file started by hand from one): that session and the
-// stand-in would be two sessions for two folders, which is refused by design.
+// The same, with real processes: a stand-in for the session, started in a role folder, runs the command line
+// through a shell with the environment prefix the third review used. Under the sealed test runner process 1 is
+// bubblewrap and nothing above it can be seen; the stand-in is below it, so it is read. Not run where a real role
+// session is above the tests (a test file started by hand from one): that session and the stand-in would be two
+// sessions for two folders, which is refused by design.
+// The stand-in has the two shapes Claude Code's own JavaScript package has under node, as measured on a real one
+// (2.0.0, on node 22 and node 24): node running a file named claude-code/cli.js, and the same once it has given
+// itself the title `claude`, which is what a real one does at its start (the kernel's name for the process is then
+// claude, and its command line the one word). It was node started through a link named claude: the kernel named
+// that process for the link only on a node that does not name its own main thread. Node 24 names it MainThread, so
+// there the stand-in was no session at all and this test failed (CI, node 24.24.0), while no real session has that
+// shape (lib/session-identity.test.js lists the real ones).
 const realTree = process.platform !== 'linux' ? 'the processes are read from /proc' : hostJobSkip;
 function standIns() {
   const w = twoTeams();
   const bin = path.join(w.base, 'bin');
-  fs.mkdirSync(bin);
-  const program = path.join(bin, 'claude');
-  fs.symlinkSync(process.execPath, program);
-  const sessionJs = path.join(bin, 'session.js');
   // what a session does with a command: runs it through a shell, as a child of its own
-  fs.writeFileSync(sessionJs, 'const r = require(\'child_process\').spawnSync(\'bash\', [\'-c\', process.argv[2]], { stdio: \'inherit\' });\nprocess.exit(r.status === null ? 1 : r.status);\n');
+  const body = 'const r = require(\'child_process\').spawnSync(\'bash\', [\'-c\', process.argv[2]], { stdio: \'inherit\' });\nprocess.exit(r.status === null ? 1 : r.status);\n';
+  const sessionJs = path.join(bin, 'claude-code', 'cli.js');
+  const titledJs = path.join(bin, 'titled', 'claude-code', 'cli.js');
+  fs.mkdirSync(path.dirname(sessionJs), { recursive: true });
+  fs.mkdirSync(path.dirname(titledJs), { recursive: true });
+  fs.writeFileSync(sessionJs, body);
+  fs.writeFileSync(titledJs, `process.title = 'claude';\n${body}`);
+  const program = process.execPath;
   const script = `node ${path.join(__dirname, 'watchdog.js')}`;
   // the session's own environment: this run's (the clock, the seal) with the scratch home and no role variable
   const env = { ...process.env, ...w.session, PATH: process.env.PATH };
   for (const k of Object.keys(BLANK)) delete env[k];
   const as = (roleDir, command) => spawnSync(program, [sessionJs, command], { cwd: roleDir, encoding: 'utf8', env });
-  return { ...w, program, sessionJs, script, as, env };
+  const asTitled = (roleDir, command) => spawnSync(program, [titledJs, command], { cwd: roleDir, encoding: 'utf8', env });
+  return { ...w, program, sessionJs, script, as, asTitled, env };
 }
 
 test('with real processes: a command run by a session in a role folder is that role\'s under every environment prefix the third review used', { skip: realTree }, () => {
@@ -3327,9 +3338,18 @@ test('with real processes: a command run by a session in a role folder is that r
   const cos = s.a.dir(COS);
   const otherCos = s.b.dir(COS);
   const hm = s.a.dir('host-manager');
-  // the reader sees the stand-in for what it is: a Claude Code process in the role folder
-  const seen = s.as(cos, `node -e "const SI=require('${path.join(__dirname, 'lib', 'session-identity.js')}');const i=SI.identify({procs:SI.realProcs()});console.log([i.kind,i.instance,i.roleDir,i.via].join(' '))"`);
-  assert.equal(seen.stdout.trim(), `role chief-of-staff ${cos} its working directory`, seen.stderr);
+  // the reader sees the stand-in for what it is, in both shapes: a Claude Code process in the role folder
+  const who = `node -e "const SI=require('${path.join(__dirname, 'lib', 'session-identity.js')}');const P=SI.realProcs();const i=SI.identify({procs:P});const s=P.read(i.pid)||{};console.log([i.kind,i.instance,i.roleDir,i.via].join(' '));console.log(JSON.stringify([s.comm,(s.argv||[]).length]))"`;
+  const seen = s.as(cos, who);
+  assert.equal(seen.stdout.split('\n')[0], `role chief-of-staff ${cos} its working directory`, seen.stderr);
+  const titled = s.asTitled(cos, who);
+  assert.equal(titled.stdout.split('\n')[0], `role chief-of-staff ${cos} its working directory`, titled.stderr);
+  // and the titled one is read as a real one is: the kernel's name is claude and the command line is that one word,
+  // whatever this node names its main thread
+  assert.deepEqual(JSON.parse(titled.stdout.split('\n')[1]), ['claude', 1], titled.stdout);
+  const viaTitled = s.asTitled(s.a.dir('builder-1'), `${s.script} install --apply --project ${s.b.root}`);
+  assert.equal(viaTitled.status, 1, viaTitled.stdout + viaTitled.stderr);
+  assert.match(viaTitled.stderr, /\(the role session of builder-1 in .* runs this command\): role builder is neither of them/);
   const prefixes = [
     `cd ${otherCos} && DELIVERY_ROLE_DIR=`,
     `cd ${otherCos} && DELIVERY_ROLE=chief-of-staff DELIVERY_ROLE_DIR=.`,
