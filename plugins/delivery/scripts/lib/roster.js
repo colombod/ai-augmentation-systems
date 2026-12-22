@@ -91,6 +91,29 @@ function registerInstance(projectRoot, { instance, session_id, host, model, role
   });
 }
 
+// Where prepare-role.js put an instance's folder, when that is not the default place (<project>-team beside the
+// project): kept beside the instances (role_dirs), never as an entry among them, since an entry there means a
+// session has registered. The session in that folder is recognised as the instance's by this record
+// (lib/session-identity.js placed) before it has registered, and registering is what a session does first.
+// role_dir null (the folder is in the default place) removes the record. Writes only a change.
+function setPreparedDir(projectRoot, { instance, role_dir }) {
+  const cur = preparedDir(projectRoot, instance);
+  if ((role_dir || null) === cur) return false;
+  return withRosterLock(projectRoot, () => {
+    const roster = readRoster(projectRoot);
+    const dirs = roster.role_dirs && typeof roster.role_dirs === 'object' && !Array.isArray(roster.role_dirs) ? roster.role_dirs : {};
+    if (role_dir) dirs[instance] = role_dir; else delete dirs[instance];
+    if (Object.keys(dirs).length) roster.role_dirs = dirs; else delete roster.role_dirs;
+    writeRoster(projectRoot, roster);
+    return true;
+  });
+}
+function preparedDir(projectRoot, instance) {
+  const dirs = readRoster(projectRoot).role_dirs;
+  const d = dirs && typeof dirs === 'object' && Object.prototype.hasOwnProperty.call(dirs, instance) ? dirs[instance] : null;
+  return typeof d === 'string' && path.isAbsolute(d) ? d : null;
+}
+
 // Record where this instance's session transcript lives (operator.js sync --all reads it).
 // Writes only when something changed. An instance not registered yet is left to registerInstance
 // (team-join.js register), which records the transcript with the full entry; returns false then.
@@ -174,4 +197,4 @@ function isLive(entry, { now = Date.now(), staleMs } = {}) {
   return Number.isFinite(seen) && at - seen <= staleMs;
 }
 
-module.exports = { isLive, setRemoteSession, sessionLocator, recordFork, readRoster, writeRoster, registerInstance, touchInstance, setTranscriptPath, withRosterLock, ROSTER_REL };
+module.exports = { isLive, setRemoteSession, sessionLocator, recordFork, readRoster, writeRoster, registerInstance, touchInstance, setTranscriptPath, withRosterLock, ROSTER_REL, setPreparedDir, preparedDir };
