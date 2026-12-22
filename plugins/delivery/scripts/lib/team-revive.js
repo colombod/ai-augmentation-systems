@@ -581,7 +581,8 @@ function lines(a, { bin = 'claude', started = null, restarted = null, dryRun = f
     const how = `${i.failed ? `retry after a failed start (${i.failed}): ` : ''}${shown(bin, i.args || [])} in ${i.roleDir}${i.remoteId ? `, reattaching Remote Control session ${i.remoteId}` : ', a new Remote Control session'}${i.staleId ? ` (its reattach to ${i.staleId} never joined)` : ''}${i.endedId ? ` (its reattach to ${i.endedId} ran and ended, as a single-session server does after its task)` : ''}`;
     const s = started && started[i.instance];
     // held at the host's role-session limit by this pass (lib/host-capacity.js): nothing was started
-    if (s && s.held === 'capacity') { out.push(`Missing: ${i.instance} (${why}); held: ${s.why}`); continue; }
+    // or because this pass runs inside a role session's unit with no scope to start it in (lib/role-scope.js)
+    if (s && (s.held === 'capacity' || s.held === 'role-unit')) { out.push(`Missing: ${i.instance} (${why}); held: ${s.why}`); continue; }
     if (i.viaUnit) {
       const viaHow = `systemctl --user start ${i.viaUnit}, the plugin's own unit for ${i.roleDir} (it reattaches its recorded session or starts a server that stays up)`;
       if (s && s.failed) out.push(`Failed: ${i.instance} through its user unit ${i.viaUnit}: ${s.why}, so it is not counted as started and is retried at the next pass.`);

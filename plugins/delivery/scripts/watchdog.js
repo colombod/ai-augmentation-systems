@@ -158,6 +158,7 @@ const defaultDeliver = (socket, text) => require('./lib/session-message.js').del
 function spawnWake(bin, args, { cwd, env, logPath, systemdRun, spawn, settle, stillMissing, sdFetch }) {
   const r = require('./lib/role-scope.js').startRole(process.execPath, [path.join(__dirname, 'lib', 'wake-run.js'), String(wakeLimitMs(env)), bin, ...args], { instance: env.DELIVERY_ROLE, env, cwd, logPath, systemdRun, spawn, settle, stillMissing, sdFetch });
   if (!r.pid && r.refused) { try { fs.appendFileSync(logPath, `watchdog: systemd-run refused scope ${r.refused}, and no plain start followed: ${r.why}\n`); } catch (e) { /* the log is best effort */ } }
+  else if (!r.pid && r.inUnit) { try { fs.appendFileSync(logPath, `watchdog: not started: ${r.why}\n`); } catch (e) { /* the log is best effort */ } }
   if (r.directoryHeld) { try { fs.appendFileSync(logPath, `watchdog: scope ${r.unit} is not registered with the service directory: ${r.directoryHeld}\n`); } catch (e) { /* the log is best effort */ } }
   return r.pid;
 }

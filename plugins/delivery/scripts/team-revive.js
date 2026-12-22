@@ -332,7 +332,7 @@ function lastScope(root, instance) {
   return row && row.unit && row.via !== 'unit' ? row.unit : null;
 }
 
-function restartStale(root, f, a, { env, bin, spawn, stop, relist, systemdRun = null, restartUnit = null, unitSettle = null, touchLock = null, sdFetch: givenFetch, stamp = () => f.now }) {
+function restartStale(root, f, a, { env, bin, spawn, stop, relist, systemdRun = null, restartUnit = null, unitSettle = null, touchLock = null, sdFetch: givenFetch, stamp = () => f.now, procs }) {
   const out = {};
   const SD = require('./lib/service-directory.js');
   const sdFetch = SD.passFetch(givenFetch);
@@ -374,6 +374,10 @@ function restartStale(root, f, a, { env, bin, spawn, stop, relist, systemdRun = 
       out[i.instance] = down ? { why: `${down}; a failed start, retried at the next pass within the daily cap`, failed: true } : { unit: st.unit };
       continue;
     }
+    // with no systemd-run to give the new session a scope it would be a plain child, which is not made from inside a
+    // role session's unit (lib/role-scope.js plainStartProblem): said before anything is stopped
+    const plainWhy = systemdRun ? null : require('./lib/role-scope.js').plainStartProblem({ procs });
+    if (plainWhy) { out[i.instance] = { why: `its session was not restarted: ${plainWhy}` }; continue; }
     // a session outside a user unit is stopped only after the directory is read; refused, nothing was
     // stopped, so no cap counts it
     const scope = lastScope(root, i.instance);
@@ -488,6 +492,7 @@ function revivePass(root, team, { start = false, dryRun = false, env = process.e
     const HC = require('./lib/host-capacity.js');
     const counted = HC.serversRunning({ ps: deps.ps, cwdOf: deps.cwdOf });
     let added = 0;
+    const plainWhy = require('./lib/role-scope.js').plainStartProblem({ procs: deps.procs });
     for (const i of a.missing.filter((x) => !x.skip && !x.held && (!only || only.includes(x.instance)))) {
       const at = f.now;
       // a role whose own server still runs in its directory with no open session is counted against itself:
@@ -496,6 +501,13 @@ function revivePass(root, team, { start = false, dryRun = false, env = process.e
       if (!cap.ok) {
         R.record(root, { type: 'held', held: 'capacity', at, instance: i.instance, count: cap.count, cap: cap.cap, from: cap.from, why: cap.line });
         started[i.instance] = { why: cap.line, held: 'capacity' };
+        continue;
+      }
+      // with no systemd-run to give it a scope the start is a plain child, which is not made from inside a role
+      // session's unit (lib/role-scope.js plainStartProblem); a role its own unit serves is started through that unit
+      if (!i.viaUnit && !sdRun && plainWhy) {
+        R.record(root, { type: 'held', held: 'role-unit', at, instance: i.instance, why: plainWhy });
+        started[i.instance] = { why: `${plainWhy}.`, held: 'role-unit' };
         continue;
       }
       added++;
@@ -552,6 +564,8 @@ function revivePass(root, team, { start = false, dryRun = false, env = process.e
       // now (it came up another way meanwhile) is left alone, as a start would leave it
       const nowLive = OS.liveOf(n, { roleDir: was.roleDir, live: again(), prefix: f.team && f.team.prefix });
       if (nowLive === null || nowLive.length) { started[n].fallbackHeld = nowLive === null ? 'the open sessions could not be listed again' : `it is live now (${OS.described(nowLive)})`; continue; }
+      // nor from inside a role session's unit, where the plain child would stay
+      if (plainWhy) { started[n].fallbackHeld = plainWhy; R.record(root, { type: 'held', held: 'role-unit', at: new Date().toISOString(), instance: n, why: plainWhy, fallback_from: was.unit }); continue; }
       const at = new Date().toISOString();
       const logPath = path.join(root, WD.REL, 'logs', `revive-${n}-${at.replace(/[:.]/g, '-')}.log`);
       const pid = spawn(bin, was.args, { cwd: was.roleDir, env: startEnv(env, n), logPath });
@@ -572,7 +586,7 @@ function revivePass(root, team, { start = false, dryRun = false, env = process.e
     const targets = replaceOnly ? { ...a, stale: a.stale.filter((x) => replaceOnly.includes(x.instance)) } : olderOnly ? { ...a, stale: a.stale.filter((x) => olderOnly.includes(x.instance) && older(x.stale)) } : a;
     // a role the plugin's own unit serves is restarted through it, after the unit's service-directory entry is read (unitOps), with no restart the caller made too
     const unitRestart = restartUnit || (targets.stale.some((x) => x.stale && x.stale.unit) ? unitOps(root, { exec: deps.unitExec || unitCommand, sdFetch: deps.sdFetch, now: f.now }).restartUnit : null);
-    restarted = restartStale(root, f, targets, { env, bin, spawn, stop, relist: again, systemdRun: sdRun, restartUnit: unitRestart, unitSettle, touchLock, sdFetch: deps.sdFetch, stamp });
+    restarted = restartStale(root, f, targets, { env, bin, spawn, stop, relist: again, systemdRun: sdRun, restartUnit: unitRestart, unitSettle, touchLock, sdFetch: deps.sdFetch, stamp, procs: deps.procs });
     for (const x of current) restarted[x.instance] = { why: !x.stale.version ? 'its plugin version is not recorded, so it is not known to be older; not restarted' : !x.stale.installed ? 'the installed plugin version cannot be read, so it is not known to be older; not restarted' : `it already runs the installed plugin ${x.stale.installed} (${x.stale.version}); not restarted` };
   }
   return { a, started, restarted, lines: [...R.lines(a, { bin, started, restarted, dryRun: start && dryRun }), ...pausedVersion] };

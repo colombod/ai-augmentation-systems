@@ -3,6 +3,7 @@
 // service: the wake spawned claude straight from the job.
 require('./testing/role-env.js').clearRoleEnv();
 const test = require('node:test');
+const SI = require('./lib/session-identity.js');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
@@ -274,6 +275,53 @@ test('startRole: a refused scope is started plain once, only while the role stil
   const crash = RS.startRole('node', ['x'], { instance: 'b', env: {}, cwd: dir, logPath, systemdRun: '/x/ok-run', spawn: (bin, args) => { calls.push({ bin, args }); return { pid: 9, on() {}, unref() {} }; }, settle: (pids) => new Set(pids), stillMissing: () => true });
   assert.equal(crash.pid, 9);
   assert.equal(calls.length, 1);
+});
+
+// Ninth finding of the review of 0.65.24: a start made from inside a role session's unit (the Chief of Staff's
+// session starting a builder) fell back to a plain child where systemd-run refused the scope, or was not found. The
+// child stays in the starter's cgroup, so the builder's session ran inside the Chief of Staff's unit, where every
+// command of it that needs its role is refused as run in another role's unit.
+test('startRole: no plain start is made from inside a role session\'s unit, with systemd-run refusing the scope or not found, and the result says why', () => {
+  const FP = require('./testing/fake-procs.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'role-start-'));
+  const logPath = path.join(dir, 'start.log');
+  const calls = [];
+  const spawn = (bin, args) => { calls.push({ bin, args }); if (bin === '/x/systemd-run') fs.appendFileSync(logPath, 'Failed to start transient scope unit: Unit x.scope already exists.\n'); return { pid: 100 + calls.length, on() {}, unref() {} }; };
+  const go = (procs, systemdRun) => { calls.length = 0; fs.writeFileSync(logPath, ''); return RS.startRole('node', ['wake-run.js', 'claude'], { instance: 'builder-1', env: {}, cwd: dir, logPath, systemdRun, spawn, settle: (pids) => new Set(pids), stillMissing: () => true, procs }); };
+  const WHY = /^this command runs in delivery-role-chief-of-staff-0a1b2c3d\.service, the unit of a role session, and a session started from here with no scope of its own would run inside that unit/;
+  for (const [what, procs] of [
+    ['the Chief of Staff\'s session in its unit', FP.inSession(dir, { unit: 'delivery-role-chief-of-staff-0a1b2c3d.service' })],
+    ['a session the background service hosts in that unit', FP.hostedSession(dir, { unit: 'delivery-role-chief-of-staff-0a1b2c3d.service' })],
+  ]) {
+    const refused = go(procs, '/x/systemd-run');
+    assert.deepEqual(calls.map((c) => c.bin), ['/x/systemd-run'], `${what}: the scope is tried, and nothing is started plain`);
+    assert.deepEqual([refused.pid, refused.inUnit], [null, true], what);
+    assert.match(refused.refused, /^delivery-role-builder-1-\d+$/);
+    assert.match(refused.why, WHY, what);
+    const none = go(procs, null);
+    assert.deepEqual(calls, [], `${what}: with no systemd-run nothing is started`);
+    assert.deepEqual([none.pid, none.inUnit, none.refused], [null, true, undefined], what);
+    assert.match(none.why, WHY, what);
+  }
+  assert.match(go(FP.inSession(dir, { unit: 'delivery-host-manager.service' }), null).why, /^this command runs in delivery-host-manager\.service, the unit of a role session/);
+  // a scope that systemd-run makes is started from there as before
+  calls.length = 0;
+  const scoped = RS.startRole('node', ['x'], { instance: 'builder-1', env: {}, cwd: dir, logPath, systemdRun: '/x/ok-run', spawn: (bin, args) => { calls.push({ bin, args }); return { pid: 9, on() {}, unref() {} }; }, settle: () => new Set(), stillMissing: () => true, sdFetch: () => { throw new Error('no directory'); }, procs: FP.inSession(dir, { unit: 'delivery-role-chief-of-staff-0a1b2c3d.service' }) });
+  assert.equal(scoped.pid, 9);
+  // from the watchdog's job, a terminal, a session in no unit: the plain start, as before
+  for (const procs of [FP.noSession({ unit: 'delivery-watchdog-0a1b2c3d.service' }), FP.noSession(), FP.inSession(dir)]) {
+    assert.equal(RS.plainStartProblem({ procs }), null);
+    assert.equal(go(procs, '/x/systemd-run').pid, 102);
+    assert.equal(go(procs, null).pid, 101);
+  }
+  // the wake says it in its log
+  const { spawnWake } = require('./watchdog.js');
+  const wakeLog = path.join(dir, 'wake.log');
+  SI.useProcsForTests(FP.inSession(dir, { unit: 'delivery-role-chief-of-staff-0a1b2c3d.service' }));
+  try {
+    assert.equal(spawnWake('claude', ['-p', 'go'], { cwd: dir, env: { DELIVERY_ROLE: 'builder-1' }, logPath: wakeLog, systemdRun: null, spawn, settle: () => new Set() }), null);
+  } finally { SI.useProcsForTests(FP.noSession()); }
+  assert.match(fs.readFileSync(wakeLog, 'utf8'), /^watchdog: not started: this command runs in delivery-role-chief-of-staff-0a1b2c3d\.service, the unit of a role session/);
 });
 
 test('the wake with a real systemd-run that refuses: the session starts plain while the role has no live session, and nothing starts beside one', () => {

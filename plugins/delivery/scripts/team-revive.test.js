@@ -934,6 +934,36 @@ test('with systemdRun not given, systemd-run is found from the environment: a re
   assert.equal(calls[1].bin, 'claude', 'no XDG_RUNTIME_DIR: no user manager to reach, a plain start');
 });
 
+// Ninth finding of the review of 0.65.24: the same start, made by a pass that runs inside a role session's unit.
+test('a start pass inside a role session\'s unit makes no plain start: with systemd-run refusing the scope, or not found, the role stays missing and the lines say why', () => {
+  const FP = require('./testing/fake-procs.js');
+  const inUnit = FP.inSession(os.tmpdir(), { unit: 'delivery-role-chief-of-staff-0a1b2c3d.service' });
+  const WHY = /this command runs in delivery-role-chief-of-staff-0a1b2c3d\.service, the unit of a role session, and a session started from here with no scope of its own would run inside that unit/;
+  // systemd-run refuses the scope: one start, its failure, and no plain start after it
+  const p = project({ roles: [{ id: 'builder', host: 'pc' }] });
+  const dir = path.join(p.root, '..', 'bin');
+  const sd = fakeBin(dir, 'systemd-run', 'echo "Failed to start transient scope unit: Unit delivery-role-x.scope already exists." >&2; exit 1');
+  const mark = path.join(dir, 'claude-ran');
+  const bin = fakeBin(dir, 'claude', `echo ran > ${JSON.stringify(mark)}; exit 4`);
+  const r = TR.revive(p.root, p.team, { ...realDeps(p, { DELIVERY_CLAUDE_BIN: bin }), systemdRun: sd, procs: inUnit });
+  assert.deepEqual(R.ledger(p.root).map((x) => [x.type, x.held]), [['start', undefined], ['failed', undefined], ['held', 'role-unit']]);
+  assert.match(r.lines.join('\n'), /Failed: builder \(pid \d+, scope delivery-role-builder-\d+\): systemd-run refused the scope, and no plain start followed: this command runs in delivery-role-chief-of-staff-0a1b2c3d\.service/);
+  assert.ok(!fs.existsSync(mark), 'claude never ran');
+  // no systemd-run at all: nothing is started
+  const q = project({ roles: [{ id: 'builder', host: 'pc' }] });
+  const bin2 = fakeBin(path.join(q.root, '..', 'bin'), 'claude', `echo ran > ${JSON.stringify(mark)}; exit 4`);
+  const none = TR.revive(q.root, q.team, { ...realDeps(q, { DELIVERY_CLAUDE_BIN: bin2 }), systemdRun: null, procs: inUnit });
+  assert.deepEqual(R.ledger(q.root).map((x) => [x.type, x.held]), [['held', 'role-unit']]);
+  assert.match(none.lines.join('\n'), /Missing: builder \(no session in .*\); held: this command runs in delivery-role-chief-of-staff-0a1b2c3d\.service/);
+  assert.match(none.lines.join('\n'), WHY);
+  assert.ok(!fs.existsSync(mark), 'claude never ran');
+  // the same pass from the watchdog's job starts it plain, as before
+  const w = project({ roles: [{ id: 'builder', host: 'pc' }] });
+  const bin3 = fakeBin(path.join(w.root, '..', 'bin'), 'claude', 'exit 4');
+  TR.revive(w.root, w.team, { ...realDeps(w, { DELIVERY_CLAUDE_BIN: bin3 }), systemdRun: null, procs: FP.noSession({ unit: 'delivery-watchdog-0a1b2c3d.service' }) });
+  assert.deepEqual(R.ledger(w.root).map((x) => x.type), ['start', 'failed']);
+});
+
 test('when systemd-run itself refuses the scope, the role is started again at once as a plain child, and the lines say so', () => {
   const p = project({ roles: [{ id: 'builder', host: 'pc' }] });
   const dir = path.join(p.root, '..', 'bin');
