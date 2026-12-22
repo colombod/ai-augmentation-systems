@@ -107,7 +107,14 @@ session its role and keep it:
   is refused with one line and nothing is written. It also records the session's own transcript path (derived from the session id), and `team-status.js` and the watchdog read the transcript's modification time as activity as well as `last_seen`, which nothing else refreshes: a session that stays quiet past the staleness window shows `stale` unless it runs `register` again. Under `DELIVERY_WAKE=fork` it
   records a fork beside the open session, as below. Claude Code loads the role's `CLAUDE.local.md` by
   itself.
-- **Hooks.** `hooks/hooks.json` registers one script, `record-invocation.js` (the invocation recorder, non-blocking, writing only with `DELIVERY_LEDGER=1`). The other scripts under `hooks/scripts/` are not registered, are not run by the plugin and enforce nothing; the plugin installs no user-level hook. What does hold is the native permission settings `prepare-role` writes, and the checks the plugin's own scripts make when run.
+- **Hooks.** `hooks/hooks.json` registers one script, `record-invocation.js` (the invocation recorder, non-blocking, writing only with `DELIVERY_LEDGER=1`). The other scripts under `hooks/scripts/` are not registered, are not run by the plugin and enforce nothing; the plugin installs no user-level hook. What does hold is the native permission settings `prepare-role` writes, the role gate below, and the checks the plugin's own scripts make when run.
+- **The role gate.** `prepare-role` writes two hook entries into each role folder's own `.claude/settings.local.json` (`PreToolUse` on shell tools and MCP merge tools, `Stop`), so they bind that role's sessions and no other; hooks you add there are kept. Both run `<project>/.delivery/bin/role-gate.js`, a stub that finds the installed plugin and runs its `hooks/scripts/role-gate.js`. The role is read from the session's processes, never from the command.
+  - *Merge.* `gh pr merge` and `gh api -X PUT .../pulls/<n>/merge` run only for the Delivery Manager, only when `merge-gate.js` passes for that pull request at that head, and never while the owner's pause is in force or cannot be read. Any other form (auto-merge, GraphQL, `curl`, an MCP merge tool) is refused with the form to use.
+  - *Close.* `bd close`, `bd done`, `bd update --status closed` and the label `state-verified` on a story bead need what `evidence.js check <bead>` asks for (or the owner's recorded cut). A bead that is no story is not judged.
+  - *Answer.* A turn that a peer's message started and that asks something, ending with no `SendMessage` to that peer, comes back once.
+  - When the gate cannot run (a crash, a time-out, something unreadable), a merge is refused with the command to run instead and everything else goes ahead. The stub always exits 0. It judges nothing else: no kill, no `systemctl`, no settings, no plugin install or removal.
+  - Not seen: a command word held in a variable (`$GH pr merge`), an alias or a function, a script file or another interpreter's code (`python -c`, `node -e`), `find -exec`, `ssh`, a here-string, `git push` to the default branch, `bd close` with no id, `bd batch`, `bd sql`. A folder the owner has not trusted, or whose settings were edited, runs no hook. Branch protection on GitHub is what holds against those.
+  - Existing folders get it at the next prepare: `upgrade-teams.js` prepares every folder on the host, and `start.js --migrate` names one without it. Until then a folder works as before.
 - **`/delivery:team`** compares the roster with the manifest (live, stale, missing, wrong model),
   warns when bd cannot find a database, and counts operator entries not yet pushed, inputs waiting
   for a record and inferred answers waiting for ratification. `/delivery:team join` confirms a
@@ -142,7 +149,7 @@ session its role and keep it:
 
 ### Lanes
 
-Each role file declares `lane_writes` and `lane_bash` (command groups from `hooks/lane-groups.json`). The lane script (`hooks/scripts/lane.js`) and its guards exist under `hooks/scripts`, but `hooks/hooks.json` registers only `record-invocation.js`, so they are not registered and enforce nothing. What does hold: the native deny and allow rules `prepare-role.js` writes into each role's `settings.local.json` (the permission settings), and the checks scripts make when they are run. Everything else a brief says about lanes is a rule the role keeps itself.
+Each role file declares `lane_writes` and `lane_bash` (command groups from `hooks/lane-groups.json`). The lane script (`hooks/scripts/lane.js`) and its guards exist under `hooks/scripts`, but `hooks/hooks.json` registers only `record-invocation.js`, so as guards they are not registered and enforce nothing (the role gate reads command lines with `lane.js`, and judges only merges and story closes). What does hold: the native deny and allow rules `prepare-role.js` writes into each role's `settings.local.json` (the permission settings), the role gate, and the checks scripts make when they are run. Everything else a brief says about lanes is a rule the role keeps itself.
 
 ### Plan text and the product repository
 
@@ -439,7 +446,7 @@ follows and fails the step before the match is looked for. The warning names the
 form, which captures the output and its exit and decides on the match:
 `R=$(node "${DELIVERY_PLUGIN_ROOT}/scripts/team-status.js" <root> 2>&1); RC=$?; echo "$R"`. A pipeline
 ending in another command, `;`, `||` and a command quoted for another shell (`bash -c "..."`) are not
-warned. `verify-run.js run` checks the same paths before it runs the step, and after it, a
+warned. `verify-run.js run` refuses a step that is a dry run (by its flags, or declared with `refine --dry-run`): nothing is run, no pass and no fail is recorded, and the story bead gets one note that the criterion needs a real run; a criterion that is itself about a dry run is not refused. It checks the same paths before it runs the step, and after it, a
 run of the sealed runner or of `node --test` that reports no test (`# tests 0`, or no test file found):
 either way the command checks nothing, so nothing is recorded and no andon is raised, and the Reality
 Checker is told to have the Delivery Manager refine it. Plan writes steps with actions only, so on a command-line surface a story is neither ready

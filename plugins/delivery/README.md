@@ -20,7 +20,7 @@ each said plainly:
 - `claude plugin install delivery@ai-augmentation-systems --scope user`: every project on this machine.
 - `/plugin install delivery@ai-augmentation-systems`, typed in a Claude Code session: every project on this machine, unless you pick another scope when it asks.
 
-You need Claude Code, Node 18 or later, and git. The repository is public, so the marketplace step needs no access grant. The plugin registers no hooks that can block anything and starts no background sessions; installing it records it in Claude Code's settings for the scope you choose, and the plugin itself writes nothing else there.
+You need Claude Code, Node 18 or later, and git. The repository is public, so the marketplace step needs no access grant. The plugin registers no hooks that can block anything in your own sessions (a role folder it prepares carries one of its own, in that folder's settings: a merge must pass the merge gate, a story closes on evidence, a peer's question gets its answer) and starts no background sessions; installing it records it in Claude Code's settings for the scope you choose, and the plugin itself writes nothing else there.
 
 ## Quick start
 

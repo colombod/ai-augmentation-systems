@@ -295,6 +295,10 @@ test('B: no brief, rule file, agent, template, skill or doc states a guard or ho
     { re: /\bmerge gate\b|merge-gate\.js/i, why: 'scripts/merge-gate.js refuses when run', holds: () => exists('scripts', 'merge-gate.js') },
     { re: /permission settings|permission rules|deny rules?|native deny/i, why: 'prepare-role writes native deny rules', holds: () => PR.PLUGIN_SCOPE_DENY.length > 0 && PR.MERGE_DENY.length > 0 },
     { re: /`[a-z0-9-]+\.js`/i, why: 'a named script under scripts/ that exists is the mechanism', holds: null, noLane: true },
+    { re: /\brole gate\b/i, why: 'prepare-role registers hooks/scripts/role-gate.js in each role folder\'s settings (prepare-role.test.js proves it writes them)', holds: () => {
+      const e = require('./lib/role-hook.js').entries('/p');
+      return exists('hooks', 'scripts', 'role-gate.js') && Boolean(e.PreToolUse && e.Stop) && /withRoleHooks\(settings\.hooks/.test(read('scripts', 'prepare-role.js'));
+    } },
     { re: /registers no hooks? that/i, why: 'hooks.json registers only the non-blocking record-invocation.js', holds: () => [...scripts].join() === 'record-invocation.js' },
     { re: /record-invocation/i, why: 'hooks.json registers record-invocation.js', holds: () => scripts.has('record-invocation.js') },
   ];
