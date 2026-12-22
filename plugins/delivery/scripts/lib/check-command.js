@@ -164,7 +164,21 @@ const PIPE_WARNING = 'the command ends in a pipe, so its exit is the last comman
 const DRY_FLAG = /^--(?:dry[-_]?run|just-print|no-act|what-?if)(?:=(.*))?$/i;
 const OFF = /^(?:false|0|no|none|off)$/i;
 const TEXT_ONLY = new Set(['echo', 'printf', 'grep', 'egrep', 'fgrep', 'rg', 'sed', 'awk', 'test', '[', '[[']);
-const DRY_N = { make: /^-[a-zA-Z]*n/, gmake: /^-[a-zA-Z]*n/, rsync: /^-[a-zA-Z]*n/, };
+// A cluster is read up to its first letter that takes a value: the rest of the word is that value (make -Cfrontend).
+const cluster = (letter, valued) => (w) => {
+  for (const c of (/^-([A-Za-z0-9]+)/.exec(w) || ['', ''])[1]) { if (c === letter) return true; if (valued.includes(c)) return false; }
+  return false;
+};
+const MAKE_N = cluster('n', 'CfIjlOoWE');
+const DRY_N = { make: MAKE_N, gmake: MAKE_N, rsync: cluster('n', 'efBTM') };
+const SHELL_N = cluster('n', 'cOo');
+// Flags whose next word is text of theirs, whatever it looks like (npm test -- --grep --dry-run). The one-letter ones
+// mean other things to other programs, so they count for a test runner, after npm's --, and git's -m.
+const TEXT_VALUE = new Set(['--grep', '--testNamePattern', '--test-name-pattern', '--filter', '--match', '--message', '--title', '--body']);
+const TEXT_LETTER = new Set(['-g', '-t', '-k', '-m']);
+const RUNNERS = new Set(['npx', 'mocha', 'jest', 'vitest', 'playwright', 'pytest', 'python', 'python3']);
+const isText = (name, words, i) => TEXT_VALUE.has(words[i - 1])
+  || (TEXT_LETTER.has(words[i - 1]) && (RUNNERS.has(name) || words.slice(1, i - 1).includes('--') || (name === 'git' && words[i - 1] === '-m')));
 const DRY_GIT_N = new Set(['clean', 'push', 'add', 'rm', 'mv', 'prune']);
 const DRY_ENV = /(?:^|[\s;&|(])(DRY_?RUN=["']?(?:1|true|yes|on)\b)/i;
 // what in these words makes the call a dry run: { flag, rest: the words without it } | null
@@ -174,27 +188,39 @@ function dryCall(words) {
   for (let i = 1; i < words.length; i++) {
     const w = words[i];
     if (w === '--' && name !== 'npm' && name !== 'pnpm' && name !== 'yarn') break;
+    if (isText(name, words, i)) continue;
     const m = DRY_FLAG.exec(w);
     const on = m ? !OFF.test(m[1] !== undefined ? m[1] : words[i + 1] || '')
-      : (DRY_N[name] && DRY_N[name].test(w)) || (name === 'git' && w === '-n' && DRY_GIT_N.has(words[1])) || (/^apt(?:-get)?$/.test(name) && /^(?:-s|--simulate)$/.test(w));
+      : (DRY_N[name] && DRY_N[name](w)) || (name === 'git' && w === '-n' && DRY_GIT_N.has(words[1])) || (/^apt(?:-get)?$/.test(name) && /^(?:-s|--simulate)$/.test(w));
     if (on) return { flag: w, rest: words.filter((x, k) => k !== i) };
   }
   return null;
 }
+// `bash -n x.sh` reads the script and runs nothing: "bash -n", or null, also when another call of the command runs
+// that script.
+function shellReadsOnly(words, calls) {
+  const { SHELLS } = require('../../hooks/scripts/lane.js');
+  const isShell = (w) => SHELLS.has(path.basename(String(w[0])));
+  const script = (w) => String((isShell(w) ? w.slice(1).find((x) => !x.startsWith('-')) : w[0]) || '').replace(/^(?:\.\/)+/, '');
+  const only = (w) => { const k = w.findIndex((x, i) => i && !x.startsWith('-')); return isShell(w) && w.slice(1, k < 0 ? w.length : k).some(SHELL_N); };
+  if (!only(words) || calls.some((w) => !only(w) && script(w) === script(words))) return null;
+  return `${path.basename(words[0])} -n`;
+}
 // What makes this step a dry run (the flag, or "declared a dry run"), or null. Not one: a step whose criterion is
-// itself about a dry run (its text says so), and a command that also runs the same call without the flag.
+// itself about a dry run (its text says so), a command that also runs the same call without the flag, and a step
+// declared to be none (dry_run false, from refine --no-dry-run: a syntax check, whose real run is bash -n).
 function dryRun(step, criterionText = '') {
   if (/\bdry[-_ ]?run\b|--just-print\b|--what-?if\b/i.test(String(criterionText))) return null;
   if (step && step.dry_run === true) return 'declared a dry run';
+  if (step && step.dry_run === false) return null;
   const command = String((step && step.command) || '');
   if (!command.trim()) return null;
   const env = DRY_ENV.exec(command);
   if (env) return env[1];
-  // a shell's own -n (read the script, run nothing) is looked for in the text: the reader below opens bash -c
   const calls = require('../../hooks/scripts/gate-commands.js').simpleCalls(command);
-  const shellN = /(?:^|[\s;&|(])((?:ba)?sh\s+-n)\s/.exec(command);
-  if (shellN) return shellN[1];
   for (const words of calls) {
+    const read = shellReadsOnly(words, calls);
+    if (read) return read;
     const d = dryCall(words);
     if (d && !calls.some((w) => w.join('\0') === d.rest.join('\0'))) return d.flag;
   }

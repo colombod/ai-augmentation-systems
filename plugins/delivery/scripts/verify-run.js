@@ -148,7 +148,7 @@ function run(who, store, bead, a, { cwd, env, now, spawn, verifyRecord }) {
     const note = `reality check ${bead} criterion ${n} at ${sha.slice(0, 12)}: not run, needs a real run (step ${step.n} is a dry run: ${dry})`;
     let noted = String(b.notes || '').includes(note);
     if (!noted) { try { store.update(bead, { appendNotes: note }); noted = true; } catch (err) { noted = false; } }
-    return refuse(`criterion ${n} step ${step.n} was not run and needs a real run: it is a dry run (${dry}), which does not do what the criterion says. No pass and no fail is recorded${noted ? `; ${bead} has a note saying so` : ''}.\nMessage the Delivery Manager to refine it (reality-check.js refine ${bead} --criterion ${n} --step ${step.n} --command '<the same command, for real>') and leave the check open`);
+    return refuse(`criterion ${n} step ${step.n} was not run and needs a real run: it is a dry run (${dry}), which does not do what the criterion says. No pass and no fail is recorded${noted ? `; ${bead} has a note saying so` : ''}.\nMessage the Delivery Manager to refine it (reality-check.js refine ${bead} --criterion ${n} --step ${step.n} --command '<the same command, for real>'; or --no-dry-run in place of --command when the dry run is itself the check) and leave the check open`);
   }
   if (!who.roleDir) return refuse('not in a role directory, so the scratch area (verify/) is not known.');
   // refine refuses --as-role on any other command; checked again here for a script edited by hand, and
