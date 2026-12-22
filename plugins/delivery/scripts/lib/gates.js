@@ -438,7 +438,8 @@ const checkScriptCommandless = (story, surface, script) => {
 };
 
 // Why a row does not count for criterion c, or null when it does (D2, D3, R-33).
-function rowProblem(row, { c, surface, noSurface, sha, deployedAt, repinnedAt = null, repinnedBy = null, authors, recordOk = () => false }) {
+const overridden = (row) => Array.isArray(row.dry_run_overrides) && row.dry_run_overrides.length > 0;
+function rowProblem(row, { c, script = null, surface, noSurface, sha, deployedAt, repinnedAt = null, repinnedBy = null, authors, recordOk = () => false }) {
   if (row.type !== 'row' || Number(row.criterion) !== c.n) return 'not this criterion';
   if (row.criterion_hash !== criterionHash(c)) return `${row.id} checked another wording of criterion ${c.n}`;
   if (row.result !== 'pass') return `${row.id} is a ${row.result}`;
@@ -451,6 +452,11 @@ function rowProblem(row, { c, surface, noSurface, sha, deployedAt, repinnedAt = 
   // before was checked against another list
   if (repinnedAt && String(row.at) < String(repinnedAt)) return `${row.id} was recorded before the criteria were re-pinned under ${repinnedBy}`;
   if (authors.actors.includes(row.actor) || authors.roles.includes(row.by)) return `${row.id} was recorded by the author (${row.by})`;
+  // a dry run counted on the Delivery Manager's word counts while the step and that word are the ones it ran on
+  if (overridden(row)) {
+    const group = ((script && script.criteria) || []).find((g) => Number(g.criterion) === c.n);
+    if (!group || require('../reality-check.js').stepHash(group) !== row.step_hash) return `${row.id} rests on a dry run declared the check itself, and the step or that declaration changed since`;
+  }
   // the Reality Checker's run through reality-check.js, or a row that cites the owner's record
   if (byRealityCheck(c, surface) && !(row.via === 'reality-check' && row.by === 'reality-checker') && !(row.record && recordOk(row.record))) return `${row.id} is not a reality check (R-33): criterion ${c.n} is verified on the surface by the Reality Checker`;
   return null;
@@ -459,21 +465,24 @@ function rowProblem(row, { c, surface, noSurface, sha, deployedAt, repinnedAt = 
 // The done gate: { ok, criteria: [{ n, row|waiver, why }], cut?, noSurface? }.
 // recordOk(id): whether an owner record still verifies; a cut or waiver citing one that does not is
 // ignored (re-verified at the gate, not only when it was written).
-function doneCheck({ story, bead, rows = [], surface, noSurface = false, instances = [], recordOk = () => true }) {
+// script: the criterion's reality-check script (gateInputs checkScript), which a row that rests on a declared override
+// (a dry run counted as the check itself) is held to; out.criteria[].note says so for whoever reads the row back
+function doneCheck({ story, bead, rows = [], surface, noSurface = false, instances = [], recordOk = () => true, script = null }) {
   const m = bead.metadata || {};
   const cut = rows.find((r) => r.type === 'cut' && recordOk(r.record));
   if (cut) return { ok: true, cut: cut.id, criteria: [] };
   if (!story || !story.criteria.length) return { ok: false, criteria: [], empty: true };
-  const ctx = { surface, noSurface, sha: m.deployed_sha || null, deployedAt: m.deployed_at || null, ...(m.criteria_hash && !story.fromBead ? { repinnedAt: m.ready_at || null, repinnedBy: m.ready_record || null } : { repinnedAt: m.criteria_restamped_at || null, repinnedBy: m.criteria_record || null }), authors: authorsOf(bead, instances), recordOk };
+  const ctx = { surface, noSurface, sha: m.deployed_sha || null, deployedAt: m.deployed_at || null, ...(m.criteria_hash && !story.fromBead ? { repinnedAt: m.ready_at || null, repinnedBy: m.ready_record || null } : { repinnedAt: m.criteria_restamped_at || null, repinnedBy: m.criteria_record || null }), authors: authorsOf(bead, instances), recordOk, script };
   const out = story.criteria.map((c) => {
     const waiver = rows.find((r) => r.type === 'waiver' && Number(r.criterion) === c.n && r.criterion_hash === criterionHash(c) && (!m.deployed_at || r.at < m.deployed_at) && recordOk(r.record));
     if (waiver) return { n: c.n, waiver: waiver.id };
     const mine = rows.filter((r) => r.type === 'row' && Number(r.criterion) === c.n);
-    // the latest row that would count as a pass decides: a fail after a pass un-verifies
-    const live = mine.filter((r) => !rowProblem({ ...r, result: 'pass' }, { ...ctx, c }));
+    // the latest row that would count as a pass decides: a fail after a pass un-verifies (and no later change to a
+    // declared override takes a fail away)
+    const live = mine.filter((r) => !rowProblem({ ...r, result: 'pass', ...(r.result === 'pass' ? {} : { dry_run_overrides: null }) }, { ...ctx, c }));
     const last = live[live.length - 1];
     if (last && last.result !== 'pass') return { n: c.n, why: `${last.id} is a ${last.result}, the latest run on the deployed sha` };
-    if (last) return { n: c.n, row: last.id };
+    if (last) return { n: c.n, row: last.id, ...(overridden(last) ? { note: last.dry_run_overrides.map((o) => `step ${o.step}: ${require('./check-command.js').overrideText(o)}`).join('; ') } : {}) };
     const why = mine.length ? rowProblem(mine[mine.length - 1], { ...ctx, c }) : `no pass row${ctx.sha ? '' : ', no deployed sha'}`;
     return { n: c.n, why };
   });

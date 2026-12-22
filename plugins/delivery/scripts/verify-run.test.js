@@ -261,7 +261,7 @@ test('run: a dry-run step is not run and gives neither a pass nor a fail; the st
     const r = s.verify(1);
     assert.equal(r.code, 1, r.out);
     assert.match(r.out, /criterion 1 step 1 was not run and needs a real run: it is a dry run \(--dry-run\)/);
-    assert.match(r.out, /Message the Delivery Manager to refine it/);
+    assert.match(r.out, /Message the Delivery Manager to give the step a command that really does the work/);
   }
   assert.deepEqual(s.rows(), []);
   assert.equal(notes.length, 1, 'said once on the bead, however often it is tried');
@@ -278,7 +278,7 @@ test('run: a step the Delivery Manager declared a dry run is refused until it is
   assert.equal(s.dm('refine', ID, '--criterion', '1', '--step', '1', '--dry-run').code, 0);
   assert.match(s.verify(1).out, /declared a dry run/);
   assert.deepEqual(s.rows(), []);
-  assert.equal(s.dm('refine', ID, '--criterion', '1', '--step', '1', '--no-dry-run').code, 0);
+  assert.equal(s.dm('refine', ID, '--criterion', '1', '--step', '1', '--no-dry-run', 'it does the work after all').code, 0);
   assert.equal(s.verify(1).code, 0);
   assert.equal(s.rows().length, 1);
 });
@@ -308,19 +308,70 @@ test('dryRun: a flag\'s own value is no dry run, nor a syntax check before the r
   const of = (command, more) => dryRun({ command, ...more });
   for (const c of ['make -Cfrontend test', 'make -fmain.mk all', 'make -j4 -C dotnet test', 'bash -n x.sh && bash x.sh', 'bash -n ./x.sh && ./x.sh', 'npm test -- --grep --dry-run', 'npm test -- -g --dry-run', 'rsync -aessh-n a b', "grep 'bash -n ' f"]) assert.equal(of(c), null, c);
   for (const c of ['make -kn all', 'make -k --dry-run', 'make -nC app all', 'bash -n x.sh && bash y.sh', 'bash -en x.sh', "bash -c 'sh -n x.sh'", 'npm install -g --dry-run']) assert.ok(of(c), c);
-  assert.equal(of('bash -n x.sh', { dry_run: false }), null, 'declared none');
+  assert.equal(of('bash -n x.sh', { dry_run: false, dry_run_why: 'a syntax check', dry_run_by: 'delivery-lead' }), null, 'declared the check itself');
+  for (const more of [{}, { dry_run_why: ' ', dry_run_by: 'delivery-lead' }, { dry_run_why: 'x' }]) assert.equal(of('bash -n x.sh', { dry_run: false, ...more }), 'bash -n', 'no reason or no name overrides nothing');
   assert.equal(of('bash x.sh', { dry_run: true }), 'declared a dry run');
 });
 
-test('run: a criterion that is a syntax check is recorded once its step is declared no dry run, and a new command is looked at afresh', () => {
+test('run: a dry run counts only when declared the check itself with the reason, which the capture, the row and every reading of it carry', () => {
   const s = ready();
-  assert.match(s.refine(1, 'sh -n tool.sh && echo ok').out, /dry run \(sh -n\).*--no-dry-run/);
-  assert.match(s.verify(1).out, /was not run and needs a real run[\s\S]*--no-dry-run/);
-  const r = s.dm('refine', ID, '--criterion', '1', '--step', '1', '--no-dry-run');
+  const over = (...argv) => s.dm('refine', ID, '--criterion', '1', '--step', '1', ...argv);
+  const check = () => evidence.main(['check', ID], { cwd: s.root, env: {}, bd: s.bd, who: { root: s.root, team: loadManifest(s.root).team, instance: 'delivery-lead', roleId: 'delivery-lead' } }).out;
+  const warned = s.refine(1, 'sh -n tool.sh && echo ok').out;
+  assert.match(warned, /dry run \(sh -n\).*Give the step a command that really does the work\. \(Only where the criterion is itself a syntax check/);
+  assert.match(s.verify(1).out, /give the step a command that really does the work[\s\S]*Only a criterion that is itself a syntax check/);
+  // no reason, no override; another role, none either
+  for (const why of ['', '  ', '--step']) { const r = over('--no-dry-run', why); assert.equal(r.code, 1, JSON.stringify(why)); assert.match(r.out, /needs the reason/); }
+  assert.throws(() => over('--no-dry-run'), /--no-dry-run needs a value/);
+  const by = rc.main(['refine', ID, '--criterion', '1', '--step', '1', '--no-dry-run', 'x y'], { cwd: s.root, env: {}, bd: s.bd, now: T.run, who: { root: s.root, team: loadManifest(s.root).team, instance: 'reality-checker', roleId: 'reality-checker', actor: 't@pc/reality-checker', roleDir: s.roleDir } });
+  assert.match(by.out, /this is the Delivery Manager's to do/);
+  assert.match(s.verify(1).out, /was not run and needs a real run/);
+  // declared: the flag it overrides is printed
+  const r = over('--no-dry-run', 'the criterion is\n that the script parses');
   assert.equal(r.code, 0, r.out);
+  const SAID = /a dry run \(sh -n\), counted because delivery-lead declared it the check itself at 2026-10-13T08:00:00Z: the criterion is that the script parses/;
+  assert.match(r.out, SAID);
+  const v = s.verify(1);
+  assert.match(v.out, /: pass \(exit 0\)/);
+  assert.match(v.out, SAID);
+  const [row] = s.rows();
+  assert.deepEqual(row.dry_run_overrides, [{ step: 1, flag: 'sh -n', why: 'the criterion is that the script parses', by: 'delivery-lead', at: T.plan }]);
+  assert.match(fs.readFileSync(path.join(s.root, '.delivery', 'evidence', row.capture.path), 'utf8'), new RegExp(`^dry run: ${SAID.source}$`, 'm'));
+  assert.match(check(), new RegExp(`criterion 1: pass ${row.id}, step 1: ${SAID.source}`));
+  // another reason, or none any more: the pass no longer counts
+  assert.equal(over('--no-dry-run', 'another reason').code, 0);
+  assert.match(check(), /criterion 1: .*rests on a dry run declared the check itself, and the step or that declaration changed since/);
+  assert.equal(over('--no-dry-run', 'the criterion is that the script parses').code, 0);
+  assert.match(check(), new RegExp(`criterion 1: pass ${row.id}`));
+  assert.match(s.refine(1, 'sh tool.sh --dry-run').out, /warning: .*dry run \(--dry-run\)/, 'a new command is looked at afresh');
+  assert.match(check(), /criterion 1: .*changed since/);
+});
+
+test('refine: an override with nothing to override is not stored, a script file holding one without its reason overrides nothing, and --from needs the reason too', () => {
+  const s = ready();
+  const read = () => rc.readScript(s.root, ID).criteria[0];
+  const plain = rc.stepHash(read());
+  const none = s.dm('refine', ID, '--criterion', '1', '--step', '1', '--no-dry-run', 'not needed');
+  assert.match(none.out, /it is no dry run, so --no-dry-run has nothing to override/);
+  assert.equal(read().steps[0].dry_run, undefined);
+  assert.equal(rc.stepHash(read()), plain);
+  s.refine(1, 'sh tool.sh --dry-run');
+  const file = path.join(s.root, rc.scriptRel(ID));
+  const script = JSON.parse(fs.readFileSync(file, 'utf8'));
+  script.criteria[0].steps[0].dry_run = false;
+  fs.writeFileSync(file, JSON.stringify(script));
+  assert.match(s.verify(1).out, /was not run and needs a real run/);
+  assert.deepEqual(s.rows(), []);
+  const from = (entry) => { fs.writeFileSync(path.join(s.root, 'c.json'), JSON.stringify({ 1: { command: 'sh -n tool.sh && echo ok', match: 'ok', ...entry } })); return s.dm('refine', ID, '--from', 'c.json'); };
+  assert.match(from({ dry_run: false }).out, /dry_run false needs, in dry_run_why, the reason/);
+  assert.match(from({ dry_run_why: 'x' }).out, /dry_run_why goes with "dry_run": false/);
+  assert.match(from({ dry_run: false, dry_run_why: 'it must parse' }).out, /criterion 1 step 1: a dry run \(sh -n\), counted because delivery-lead declared it the check itself at .*: it must parse/);
+  const g = read();
+  const h = rc.stepHash(g);
+  g.steps[0].dry_run_why = 'other';
+  assert.notEqual(rc.stepHash(g), h);
   assert.match(s.verify(1).out, /: pass \(exit 0\)/);
-  assert.equal(s.rows().length, 1);
-  assert.match(s.refine(1, 'sh tool.sh --dry-run').out, /warning: .*dry run \(--dry-run\)/);
+  assert.equal(s.rows()[0].dry_run_overrides[0].why, 'it must parse');
 });
 
 test('run: only the Reality Checker runs it; the builder and the Delivery Manager are refused and no row is written', () => {

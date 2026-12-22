@@ -34,7 +34,7 @@ const one = (s) => String(s === undefined || s === null ? '' : s).replace(/\s+/g
 const short = (s) => (s ? String(s).slice(0, 12) : 'unknown');
 
 function criterionText(c) {
-  if (c.row) return `criterion ${c.n} pass ${c.row}`;
+  if (c.row) return `criterion ${c.n} pass ${c.row}${c.note ? `, ${one(c.note)}` : ''}`;
   if (c.waiver) return `criterion ${c.n} waived ${c.waiver}`;
   return `criterion ${c.n} ${one(c.why) || 'no pass row'}`;
 }
