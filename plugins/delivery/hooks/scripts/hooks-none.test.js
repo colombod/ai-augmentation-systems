@@ -2,7 +2,8 @@
 // Why: a plugin's hooks run in the customer's own sessions, and the customer who installs this plugin
 // expects those sessions to be left alone. Sprint 0a removed every hook; Sprint 0c restored only the
 // recorder, which observes and writes nothing unless DELIVERY_LEDGER=1. No script may put a hook into a
-// user's settings. Run with: scripts/testing/run-tests.js.
+// user's settings. The role gate (role-gate.js) is no exception: prepare-role.js registers it in the role folders the
+// plugin itself makes, never here (scripts/lib/role-hook.js). Run with: scripts/testing/run-tests.js.
 require('../../scripts/testing/role-env.js').clearRoleEnv();
 const test = require('node:test');
 const assert = require('node:assert/strict');

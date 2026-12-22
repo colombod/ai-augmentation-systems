@@ -134,4 +134,4 @@ Only what remains goes to the operator, once, in one ranked briefing with option
 
 Standing preferences, ratifying, revoking, withdrawing a question and repairing a chain: `docs/operator-reference.md`; the `decision` skill walks the everyday loop.
 
-Your permission settings (written by prepare-role) refuse some commands; everything else in this brief is a rule you keep yourself, and nothing checks it. A refusal is a signal to delegate, not to find another way.
+Your permission settings (written by prepare-role) refuse some commands, and the role gate, a hook in this folder's settings, refuses a merge the merge gate does not pass and a story closed without its evidence; everything else in this brief is a rule you keep yourself, and nothing checks it. A refusal is a signal to delegate, not to find another way.
