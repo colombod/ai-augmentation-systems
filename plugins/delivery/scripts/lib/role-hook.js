@@ -23,15 +23,18 @@ const MATCHER = '^(?:Bash|Monitor|PowerShell|mcp__.*[Mm]erge.*)$';
 // seconds, Claude Code's own limit on the stub; the stub's limits on the gate are shorter, so it answers first.
 // Only a command that names a merge or a close ever takes more than the stub's own start.
 const TIMEOUT = { pre: 60, stop: 15 };
+// characters: past what one shell word may hold on Linux (128 KiB), so no command a shell takes in one piece is cut off
+const MAX_TEXT = 131072;
 const LIMIT_MS = { merge: 45000, close: 20000, stop: 8000 };
 
 // These three are copied into the stub (toString): no name from outside them.
-const flat = (text) => String(text).replace(/['"\\]/g, '');
+const flat = (text) => String(text).replace(/\\\r?\n/g, '').replace(/['"\\]/g, '');
 // whether the gate has to read the command at all: broad, since a miss here is a gate not run
 const gated = (t) => /\b(?:gh|curl|wget)\b/.test(t) && /merge|graphql|%[0-9a-f]{2}/i.test(t) ? 'merge'
   : /\bbd\b/.test(t) && /\b(?:close|closed|done|duplicate|supersede|resolve|state-verified)\b/.test(t) ? 'close' : null;
-// whether it plainly is a merge: what is refused when the gate itself fails
-const plainMerge = (t) => /\bgh\b[^;&|\n]*?\spr\s+(?:(?:-R|--repo)[\s=]\S+\s+)*merge\b|\/pulls\/[^\s/]+\/merge\b|mergePullRequest|enablePullRequestAutoMerge/i.test(t);
+// whether it plainly is a merge: what is refused when the gate itself fails, and in a text too long to be read. Every
+// repeat is bounded, so a long text costs what it is long.
+const plainMerge = (t) => /\bgh\b[^;&|\n]{0,300}?\spr\s{1,20}(?:(?:-R|--repo)[\s=]\S{1,200}\s{1,20}){0,3}merge\b|\/pulls\/[^\s/]{1,100}\/merge\b|mergePullRequest|enablePullRequestAutoMerge/i.test(t);
 
 function stubPath(projectRoot) { return path.join(path.resolve(projectRoot), STUB_REL); }
 
@@ -48,6 +51,7 @@ const PROJECT = ${JSON.stringify(path.resolve(projectRoot))};
 const AT_INSTALL = ${JSON.stringify(checkoutRoot(pluginRoot, config))};
 const AT_CONFIG = ${JSON.stringify(config)};
 const LIMIT_MS = ${JSON.stringify(LIMIT_MS)};
+const MAX_TEXT = ${MAX_TEXT};
 ${resolveInstalledRoot.toString()}
 const flat = ${flat.toString()};
 const gated = ${gated.toString()};
@@ -68,6 +72,7 @@ function main(kind) {
     what = mcp ? 'merge' : gated(text);
     if (!what) return '';
     merge = mcp ? /merge_(?:pull|merge)_?request|auto_?merge/i.test(ev.tool_name) : plainMerge(text);
+    if (text.length > MAX_TEXT) return merge ? deny('the merge is refused because the command is too long to be read (' + text.length + ' characters).\\nRun the merge as a command of its own.') : '';
   }
   const failed = (why) => (merge ? deny('the merge is refused because the merge gate could not run (' + why + ').\\nRun: node ' + path.join(PROJECT, '.delivery', 'bin', 'delivery.js') + ' merge-gate.js check <pr>, then the merge command it prints.') : '');
   try {
@@ -75,7 +80,9 @@ function main(kind) {
     const root = resolveInstalledRoot({ project: PROJECT, atInstall: AT_INSTALL, configDir: process.env.CLAUDE_CONFIG_DIR });
     const gate = root && path.join(root, 'hooks', 'scripts', 'role-gate.js');
     if (!gate || !fs.existsSync(gate)) return '';
-    const r = require('child_process').spawnSync(process.execPath, [gate, kind], { input: raw, encoding: 'utf8', timeout: LIMIT_MS[what], killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024 });
+    const r = require('child_process').spawnSync(process.execPath, [gate, kind], { input: raw, encoding: 'utf8', detached: process.platform !== 'win32', timeout: LIMIT_MS[what], killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024 });
+    // the gate leads a process group of its own (detached), so the bd or gh it was waiting on ends with it
+    if (r.error && r.error.code === 'ETIMEDOUT' && r.pid && process.platform !== 'win32') { try { process.kill(-r.pid, 'SIGKILL'); } catch (err) { /* none left */ } }
     if (r.error && r.error.code === 'ETIMEDOUT') return failed('it took longer than ' + LIMIT_MS[what] / 1000 + ' seconds');
     if (r.error || r.status !== 0) return failed('it stopped with an error');
     const out = String(r.stdout || '').trim();
@@ -117,12 +124,22 @@ function entries(projectRoot) {
   return { PreToolUse: [{ matcher: MATCHER, hooks: [hook('pre')] }], Stop: [{ hooks: [hook('stop')] }] };
 }
 
+// what in a settings object's hooks the gate cannot be added beside, or null. Such a value is the user's: it is left as
+// it is, and preparing again changes nothing, so the text says who corrects what.
+function hooksProblem(hooks) {
+  if (hooks === undefined) return null;
+  if (!hooks || typeof hooks !== 'object' || Array.isArray(hooks)) return 'the "hooks" value in .claude/settings.local.json is not an object; correct or delete it, then prepare the folder again';
+  const event = Object.keys(entries('/')).find((k) => hooks[k] !== undefined && !Array.isArray(hooks[k]));
+  return event ? `"hooks.${event}" in .claude/settings.local.json is not a list; correct or delete it, then prepare the folder again` : null;
+}
+
 const isOurs = (h) => Boolean(h && Array.isArray(h.args) && /[\\/]\.delivery[\\/]bin[\\/]role-gate\.js$/.test(String(h.args[0] || '')));
 // A settings object's hooks with the role gate's entries as this version writes them, once each; every hook that is
 // not the role gate's stays as it is. projectRoot null: the role gate's entries are taken out.
 // -> { hooks (undefined when none is left), problem? }
 function withRoleHooks(hooks, projectRoot) {
-  if (hooks !== undefined && (!hooks || typeof hooks !== 'object' || Array.isArray(hooks))) return { hooks, problem: 'its "hooks" is not an object, so the role gate is not registered' };
+  const problem = projectRoot || !hooks || typeof hooks !== 'object' || Array.isArray(hooks) ? hooksProblem(hooks) : null;
+  if (problem) return { hooks, problem };
   const out = {};
   for (const [event, groups] of Object.entries(hooks || {})) {
     if (!Array.isArray(groups)) { out[event] = groups; continue; }
@@ -131,11 +148,10 @@ function withRoleHooks(hooks, projectRoot) {
   }
   if (projectRoot) {
     for (const [event, groups] of Object.entries(entries(projectRoot))) {
-      if (out[event] !== undefined && !Array.isArray(out[event])) return { hooks, problem: `its "hooks.${event}" is not a list, so the role gate is not registered` };
       out[event] = [...(out[event] || []), ...groups];
     }
   }
   return { hooks: Object.keys(out).length ? out : undefined };
 }
 
-module.exports = { STUB_REL, MATCHER, TIMEOUT, LIMIT_MS, stubPath, stubBody, ensureStub, entries, withRoleHooks, gated, plainMerge, flat };
+module.exports = { STUB_REL, MATCHER, TIMEOUT, LIMIT_MS, stubPath, stubBody, ensureStub, entries, withRoleHooks, hooksProblem, MAX_TEXT, gated, plainMerge, flat };

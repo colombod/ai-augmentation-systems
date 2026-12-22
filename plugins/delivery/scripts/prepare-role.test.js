@@ -316,6 +316,13 @@ test('the role gate is registered in the folder\'s own settings, beside the user
   go('builder-1');
   assert.deepEqual(read().hooks.PreToolUse, [mine, ...RH.entries(projectRoot).PreToolUse]);
   assert.equal(read().hooks.Stop.length, 1);
+  // a hooks value the entries cannot stand beside: left as it is, and the file and what to do are said
+  const good = read();
+  fs.writeFileSync(file, JSON.stringify({ ...good, hooks: { Stop: 'mine' } }));
+  const odd = go('builder-1').files.join('\n');
+  assert.match(odd, /warning: the role gate is not registered: "hooks\.Stop" in \.claude\/settings\.local\.json is not a list; correct or delete it, then prepare the folder again/);
+  assert.deepEqual(read().hooks, { Stop: 'mine' });
+  fs.writeFileSync(file, JSON.stringify(good));
   // a stub that cannot be written: the folder is prepared without the gate, and says so
   fs.rmSync(path.join(projectRoot, '.delivery', 'bin'), { recursive: true });
   fs.writeFileSync(path.join(projectRoot, '.delivery', 'bin'), '');

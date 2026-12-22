@@ -47,3 +47,21 @@ test('a stub that cannot be written is a problem said, not an error', () => {
   fs.writeFileSync(file, '');
   assert.match(RH.ensureStub(file, '/plugin', null), /^cannot write the role gate's stub/);
 });
+
+test('a plain merge is told in time that grows with the text, in every form it had', () => {
+  const t = Date.now();
+  assert.equal(RH.plainMerge('gh merge '.repeat(RH.MAX_TEXT / 9)), false);
+  assert.equal(RH.plainMerge(`gh ${'pr '.repeat(RH.MAX_TEXT / 3)}`), false);
+  assert.ok(Date.now() - t < 3000, `${Date.now() - t} ms`);
+  assert.ok(RH.plainMerge(RH.flat('gh \\\n  pr \\\n merge 4')), 'a continued line');
+});
+
+test('a hooks value the entries cannot stand beside is named, with who corrects it', () => {
+  for (const odd of ['x', [], null, { PreToolUse: 'x' }, { Stop: {} }]) {
+    const r = RH.withRoleHooks(odd, '/p/x');
+    assert.match(r.problem, /in \.claude\/settings\.local\.json is not (?:an object|a list); correct or delete it, then prepare the folder again/);
+    assert.deepEqual(r.hooks, odd);
+  }
+  assert.equal(RH.hooksProblem(undefined), null);
+  assert.equal(RH.hooksProblem({ Notification: 'x' }), null, 'an event the role gate does not use');
+});
