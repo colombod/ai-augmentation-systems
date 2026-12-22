@@ -57,7 +57,10 @@ test('reality checker fixture: the check bead is ready, and verify-run reaches t
 // the role gate as Claude Code runs it: the command and arguments in the role folder's settings, the event on stdin
 const hooked = (fx, event, input) => {
   const h = settingsOf(fx).hooks[event][0].hooks[0];
-  const r = require('../scripts/testing/fake-procs.js').spawnInSession(fx.roleDir, h.command, h.args, { env: { ...settingsOf(fx).env, HOME: fx.home, CLAUDE_CONFIG_DIR: fx.configDir }, input: JSON.stringify({ hook_event_name: event, ...input }) });
+  // with the runner's moved clock (--clock), which the owner's records of this world are dated on
+  const own = settingsOf(fx).env;
+  const env = { ...own, HOME: fx.home, CLAUDE_CONFIG_DIR: fx.configDir, NODE_OPTIONS: [own.NODE_OPTIONS, process.env.NODE_OPTIONS].filter(Boolean).join(' '), ...(process.env.TEST_CLOCK_OFFSET_MS ? { TEST_CLOCK_OFFSET_MS: process.env.TEST_CLOCK_OFFSET_MS } : {}) };
+  const r = require('../scripts/testing/fake-procs.js').spawnInSession(fx.roleDir, h.command, h.args, { env, input: JSON.stringify({ hook_event_name: event, ...input }) });
   assert.equal(r.status, 0, r.stderr);
   return r.stdout ? JSON.parse(r.stdout) : null;
 };
