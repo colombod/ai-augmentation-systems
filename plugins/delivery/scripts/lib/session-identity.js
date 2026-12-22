@@ -352,12 +352,38 @@ function markerAt(dir) {
 // command of the session can change), never from the command's PATH: a `git` put first there answered for the
 // committed manifest. -> its path | null
 const GIT_PLACES = ['/usr/bin/git', '/bin/git', '/usr/local/bin/git', '/opt/homebrew/bin/git', '/opt/local/bin/git', '/usr/local/git/bin/git', '/run/current-system/sw/bin/git', '/nix/var/nix/profiles/default/bin/git'];
-function trustedGit(sessionPath, { places = GIT_PLACES } = {}) {
+function trustedGit(sessionPath, { places = GIT_PLACES } = {}) { return trustedGits(sessionPath, { places })[0] || null; }
+// every git there, in that order, each program once (a place that is a link to another counts as that other)
+function trustedGits(sessionPath, { places = GIT_PLACES } = {}) {
   const dirs = String(sessionPath || '').split(path.delimiter).filter((d) => d && path.isAbsolute(d));
+  const found = [];
+  const seen = new Set();
   for (const f of [...places, ...dirs.map((d) => path.join(d, 'git'))]) {
-    try { fs.accessSync(f, fs.constants.X_OK); if (fs.statSync(f).isFile()) return f; } catch (err) { /* next */ }
+    try {
+      fs.accessSync(f, fs.constants.X_OK);
+      if (!fs.statSync(f).isFile()) continue;
+      const real = fs.realpathSync(f);
+      if (seen.has(real)) continue;
+      seen.add(real);
+      found.push(f);
+    } catch (err) { /* next */ }
   }
-  return null;
+  return found;
+}
+// Whether a program is one only the machine's administrator can change: the file and every directory above it
+// belong to root and nobody else can write them. A git that fails this is not asked for a second answer (below):
+// a session's own account could have put it there, in a directory of its PATH that it can write.
+function administratorsOwn(file, { stat = fs.statSync } = {}) {
+  let p;
+  try { p = fs.realpathSync(file); } catch (err) { return false; }
+  for (;;) {
+    let st;
+    try { st = stat(p); } catch (err) { return false; }
+    if (st.uid !== 0 || (st.mode & 0o002) || ((st.mode & 0o020) && st.gid !== 0)) return false;
+    const up = path.dirname(p);
+    if (up === p) return true;
+    p = up;
+  }
 }
 // Runs that git in the project root with an environment given here: none of the command's GIT_ variables (they
 // point git at another repository), its HOME or its PATH, and with replace refs off (`git replace <committed blob>
@@ -392,17 +418,28 @@ const TEAM_FILE = '.delivery/team/team.json';
 //                    timeout), or HEAD names no commit while the repository has refs (`git checkout --orphan`
 //                    made a committed project read as "no commit yet"): the role is then not taken, because
 //                    breaking the read is as cheap as an edit
-// A project kept in a subdirectory of its repository is read from its own root. git (tests): (root, args) ->
-// { status, stdout, stderr }; sessionPath: the session process's own PATH.
-function committedRole(projectRoot, instance, { git, sessionPath } = {}) {
-  const M = require('./manifest.js');
-  let run = git;
-  if (!run) {
-    if (!inRepository(projectRoot)) return null;
-    const bin = trustedGit(sessionPath);
-    if (!bin) return null;
-    run = gitRunner(bin);
+// A project kept in a subdirectory of its repository is read from its own root.
+// The first git of those places is asked. When it cannot read the repository (an older git and a repository in a
+// newer format refused every role session of the project), the next ones are asked before a problem is concluded,
+// and only those that are the administrator's own: the answer of a git the session's account could have written is
+// not taken over a failed read, or breaking the read and putting a `git` in a directory of the session's PATH
+// would pass for a commit. The problem reported is the first git's.
+// git (tests): (root, args) -> { status, stdout, stderr }; sessionPath: the session process's own PATH; places,
+// own (tests): the fixed places and what counts as the administrator's own.
+function committedRole(projectRoot, instance, { git, sessionPath, places, own = administratorsOwn } = {}) {
+  if (git) return committedWith(git, projectRoot, instance);
+  if (!inRepository(projectRoot)) return null;
+  let first = null;
+  for (const bin of trustedGits(sessionPath, { places })) {
+    if (first && !own(bin)) continue;
+    const r = committedWith(gitRunner(bin), projectRoot, instance);
+    if (!r || !r.problem) return r;
+    first = first || r;
   }
+  return first;
+}
+function committedWith(run, projectRoot, instance) {
+  const M = require('./manifest.js');
   const line = (r) => String(r.stderr || '').trim().split('\n')[0].slice(0, 160) || (r.status === null ? 'git did not run' : `git ended with status ${r.status}`);
   // git's own refusal of a repository another account owns, which is the first thing it says. Only that line: the
   // words anywhere in what git printed were also a broken include whose path holds them (or holds a line break and
@@ -786,4 +823,4 @@ function trustedEnv(id, env, { accountHome = () => os.userInfo().homedir } = {})
   return { env: out, home: out.HOME || null, notes };
 }
 
-module.exports = { identify, outside, unitStarted, isSession, looksLikeSession, isService, markerAt, placed, committedRole, trustedGit, gitRunner, GIT_PLACES, origin, cutFromSession, whoOf, roleEnv, signs, judge, hidden, DROPPED, sessionActor, unitIsFor, trustedEnv, linuxProcs, darwinProcs, realProcs, defaultProcs, useProcsForTests, SESSION_UNIT, HOST_INITS, PLAIN_NAME, JOB_KEYS };
+module.exports = { identify, outside, unitStarted, isSession, looksLikeSession, isService, markerAt, placed, committedRole, trustedGit, trustedGits, administratorsOwn, gitRunner, GIT_PLACES, origin, cutFromSession, whoOf, roleEnv, signs, judge, hidden, DROPPED, sessionActor, unitIsFor, trustedEnv, linuxProcs, darwinProcs, realProcs, defaultProcs, useProcsForTests, SESSION_UNIT, HOST_INITS, PLAIN_NAME, JOB_KEYS };

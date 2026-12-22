@@ -566,6 +566,69 @@ test('a committed role is not passed over without a commit: an orphan checkout, 
   assert.equal(SI.identify({ procs: inSession(fresh.dir(COS)) }).kind, 'role', 'no commit yet, files staged');
 });
 
+test('when the first git cannot read the repository the next is asked, and only one that is the administrator\'s own (second review, F5)', () => {
+  const t = seatedTeam('example', { commit: true });
+  const teamFile = path.join(t.root, '.delivery', 'team', 'team.json');
+  const system = SI.trustedGit('');
+  assert.ok(system, 'this host keeps a git in one of the fixed places');
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'gits-'));
+  const log = path.join(bin, 'asked.txt');
+  const asked = () => (fs.existsSync(log) ? [...new Set(fs.readFileSync(log, 'utf8').trim().split('\n'))] : []);
+  const program = (name, body) => { const f = path.join(bin, name, 'git'); fs.mkdirSync(path.dirname(f)); fs.writeFileSync(f, `#!/bin/sh\necho ${name} >> ${JSON.stringify(log)}\n${body}\n`, { mode: 0o755 }); return f; };
+  // a git too old for the repository's format, as the first of the fixed places
+  const old = program('old', 'echo "fatal: unknown repository extension found: reftable" >&2; exit 128');
+  const older = program('older', 'echo "fatal: Expected git repo version <= 1, found 2" >&2; exit 128');
+  const OLD = /^the team\.json .* committed cannot be read \(fatal: unknown repository extension found: reftable\)$/;
+  assert.match(SI.committedRole(t.root, 'builder-1', { places: [old] }).problem, OLD);
+  assert.deepEqual(asked(), ['old']);
+  // the next one reads it: its answer is the answer
+  assert.deepEqual(SI.committedRole(t.root, 'builder-1', { places: [old, system], own: () => true }), { roleId: 'builder' });
+  assert.deepEqual(SI.committedRole(t.root, 'nobody', { places: [old, older, system], own: () => true }), { absent: true });
+  assert.deepEqual(asked(), ['old', 'older']);
+  // none reads it: the problem is the first one's
+  assert.match(SI.committedRole(t.root, 'builder-1', { places: [old, older], own: () => true }).problem, OLD);
+  // a first git that reads it is the only one asked
+  fs.rmSync(log);
+  assert.deepEqual(SI.committedRole(t.root, 'builder-1', { places: [system, old], own: () => true }), { roleId: 'builder' });
+  assert.deepEqual(asked(), []);
+
+  // The swap, with the read broken for the first git and a program called git in a directory of the session's
+  // PATH that the session's account can write: it answers with the working file, and it is not asked
+  const team = JSON.parse(fs.readFileSync(teamFile, 'utf8'));
+  for (const r of team.roles) { if (r.id === 'builder') { r.instances = ['builder-9']; delete r.count; } if (r.id === COS) r.instances = [COS, 'builder-1']; }
+  fs.writeFileSync(teamFile, JSON.stringify(team, null, 2));
+  const planted = program('planted', `case "$*" in *rev-parse*) echo abc;; *ls-tree*) printf '.delivery/team/team.json\\0';; *) cat ${JSON.stringify(teamFile)};; esac`);
+  assert.deepEqual(SI.committedRole(t.root, 'builder-1', { git: SI.gitRunner(planted) }), { roleId: COS }, 'asked, the planted git says what the session wants');
+  fs.rmSync(log);
+  assert.equal(SI.administratorsOwn(planted), false);
+  assert.match(SI.committedRole(t.root, 'builder-1', { places: [old], sessionPath: path.dirname(planted) }).problem, OLD);
+  // ... and it is passed over for the administrator's git after it
+  assert.deepEqual(SI.committedRole(t.root, 'builder-1', { places: [old, planted, system], own: (f) => f !== planted }), { roleId: 'builder' });
+  assert.deepEqual(asked(), ['old']);
+  // where no fixed place has a git, the first of the session's PATH is the one asked, as before
+  assert.deepEqual(SI.committedRole(t.root, 'builder-1', { places: [], sessionPath: `${path.join(bin, 'none')}${path.delimiter}${path.dirname(system)}` }), { roleId: 'builder' });
+
+  // each program once, in the order of the places and then the session's PATH
+  fs.symlinkSync(old, path.join(bin, 'link-to-old'));
+  assert.deepEqual(SI.trustedGits(`relative${path.delimiter}${path.dirname(older)}${path.delimiter}${path.dirname(old)}`, { places: [path.join(bin, 'none', 'git'), old, path.join(bin, 'link-to-old'), bin] }), [old, older]);
+  assert.deepEqual(SI.trustedGits('', { places: [] }), []);
+  assert.equal(SI.trustedGit(path.dirname(older), { places: [old] }), old);
+
+  // the administrator's own: the file and every directory above it are root's, and nobody else can write them
+  const tree = (over = {}) => (p) => ({ uid: 0, gid: 0, mode: 0o755, ...(over[p] || {}) });
+  const real = fs.realpathSync(system);
+  const dir = path.dirname(real);
+  assert.equal(SI.administratorsOwn(system, { stat: tree() }), true);
+  assert.equal(SI.administratorsOwn(system, { stat: tree({ [dir]: { mode: 0o775 } }) }), true, 'a directory root\'s group can write');
+  assert.equal(SI.administratorsOwn(system, { stat: tree({ [real]: { uid: 1000 } }) }), false, 'the file is an account\'s');
+  assert.equal(SI.administratorsOwn(system, { stat: tree({ [dir]: { uid: 1000 } }) }), false, 'its directory is an account\'s');
+  assert.equal(SI.administratorsOwn(system, { stat: tree({ '/': { mode: 0o777 } }) }), false, 'a directory above anyone can write');
+  assert.equal(SI.administratorsOwn(system, { stat: tree({ [dir]: { mode: 0o1777 } }) }), false, 'a shared temporary directory');
+  assert.equal(SI.administratorsOwn(system, { stat: tree({ [dir]: { gid: 30000, mode: 0o775 } }) }), false, 'a directory another group can write');
+  assert.equal(SI.administratorsOwn(system, { stat: () => { throw new Error('EACCES'); } }), false);
+  assert.equal(SI.administratorsOwn(path.join(bin, 'none', 'git')), false);
+});
+
 test('a sandbox any session can make around a command is not a run from outside for a write (finding 5)', () => {
   const sealed = SI.identify({ procs: tree([{ comm: 'node' }, { comm: 'bash' }, { comm: 'bwrap' }], { sandbox: true }) });
   const H = /^whether a role session runs this command cannot be read \(process 1 here is bwrap, .*\), and this sandbox is one any session can make around a command, so it is not taken as a run from outside any role session$/;
