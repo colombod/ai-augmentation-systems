@@ -162,11 +162,59 @@ test('when the gate itself fails, the merge is refused in two lines and a close 
   assert.equal(s.pre('delivery-lead', `bd close ${BEAD}`, { deps: { bd: { show: boom, list: boom } } }), null);
   // a session whose role cannot be established: the same rule
   const unclear = { kind: 'unclear', why: 'two role folders' };
-  assert.match(s.pre('delivery-lead', MERGE, { deps: { identity: unclear } }), /could not run/);
+  const no = s.pre('delivery-lead', MERGE, { deps: { identity: unclear } });
+  assert.match(no, /which role this session has cannot be established here \(two role folders\)\.\nLeave the pull request open and message the Delivery Manager/);
+  assert.doesNotMatch(no, /merge-gate\.js|\bRun\b/, 'no command that would be refused the same way');
+  twoLines(no);
   assert.equal(s.pre('delivery-lead', `bd close ${BEAD}`, { deps: { identity: unclear } }), null);
 });
 
+// how a merge or a close was hidden from the reader, in the forms a session writes without meaning to
+const HIDDEN = [(c) => `# let's do it now\n${c}`, (c) => `git status # it's clean\n${c}`, (c) => `echo hi; # don't wait\n# it's fine\n${c}`, (c) => `cat <<'X' > n.txt\nit's here\nX\n${c}`, (c) => `echo a#b's' && ${c}`];
+
+test('A: an apostrophe in a comment or a here-document hides no merge, the pause included', () => {
+  const s = seat({ passed: false });
+  for (const f of HIDDEN) assert.ok(s.pre('delivery-lead', f(MERGE)), f(MERGE));
+  s.pause('paused');
+  for (const f of HIDDEN) assert.match(s.pre('delivery-lead', f(MERGE)) || '', /no merge now: the owner's pause is in force/, f(MERGE));
+});
+
+test('A: a command that names a merge and whose quotes do not close is refused as unreadable; a merge only in a comment is none', () => {
+  const s = seat();
+  const r = s.pre('delivery-lead', `echo 'oops\n${MERGE}`);
+  assert.match(r, /names a merge and cannot be read/);
+  twoLines(r);
+  assert.equal(s.pre('delivery-lead', "echo 'oops"), null);
+  assert.equal(s.pre('delivery-lead', `npm test # then ${MERGE}`), null);
+});
+
+test('A: a pull request or commit body written as a quoted here-document is text; an unquoted one runs its substitutions', () => {
+  const s = seat({ passed: false });
+  const text = `1) checks\n2) \`gh pr merge 4\` is the Delivery Manager's, and so is \`bd close ${BEAD}\``;
+  for (const c of [`gh pr create --title x --body "$(cat <<'EOF'\n${text}\nEOF\n)"`, `git commit -m "$(cat <<'EOF'\n${text}\nEOF\n)"`]) assert.equal(s.pre('delivery-lead', c), null, c);
+  assert.ok(s.pre('delivery-lead', `git commit -m "$(cat <<'EOF'\n${text}\nEOF\n)" && ${MERGE}`), 'the merge after it is found');
+  for (const c of [`cat <<EOF\n$(${MERGE})\nEOF`, `cat <<EOF\n\`${MERGE}\`\nEOF`]) assert.ok(s.pre('delivery-lead', c), c);
+});
+
+test('A: the help text and turning auto-merge off are no merge', () => {
+  const s = seat({ passed: false });
+  for (const c of ['gh pr merge --help', 'gh pr merge 478 --disable-auto', 'gh pr merge 478 -R example/example --disable-auto']) assert.equal(s.pre('builder-1', c), null, c);
+  for (const c of [`gh pr merge --help && ${MERGE}`, `${MERGE} --auto`]) assert.ok(s.pre('builder-1', c), c);
+});
+
 // ---- B: the close ----
+
+test('B: a close whose bead ids are not written out is refused, saying to write them; literal ids go ahead, several at once', () => {
+  const s = seat();
+  for (const c of [`for id in ${BEAD}; do bd close $id; done`, 'bd close "$ID"', `echo ${BEAD} | xargs bd close`, `echo ${BEAD} | xargs -n 1 bd close --reason done`, 'bd close $(bd list -q)', 'bd close `cat ids`', 'bd close ex-chore-1 "${ID}"', 'bd update "$ID" --status closed', 'bd label add "$ID" state-verified']) {
+    const r = s.pre('delivery-lead', c);
+    assert.match(r || '', /cannot be read/, c);
+    assert.match(r, /Write the bead ids out in the command/, c);
+    twoLines(r);
+  }
+  for (const c of ['bd close ex-chore-1 no-such-bead', 'bd close ex-chore-1 --reason "$WHY"', 'bd close --help']) assert.equal(s.pre('delivery-lead', c), null, c);
+  for (const f of HIDDEN) assert.match(s.pre('delivery-lead', f(`bd close ${BEAD}`)) || '', /close of story ex-vault-0n9-3 refused/, f('bd close'));
+});
 
 test('B: a story without its evidence is not closed nor marked verified; the refusal names what is missing and what to run', () => {
   const s = seat();
@@ -272,4 +320,36 @@ test('the stub ends without starting the gate for a command that is neither, wel
   assert.ok(cost - bare < 60, `the stub costs ${cost.toFixed(0)} ms, node alone ${bare.toFixed(0)} ms`);
   h.bash('delivery-lead', MERGE);
   assert.equal(fs.existsSync(mark), true, 'and it is for a merge');
+});
+
+test('the stub: a text too long to read is refused when it names a merge and let through otherwise, at once', () => {
+  const s = seat();
+  const h = stubbed(s, { gate: 'process.exit(2)' });
+  const long = 'echo gh merge '.repeat(12000);
+  const t = Date.now();
+  assert.equal(h.run('delivery-lead', 'pre', { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: long } }), null);
+  const r = h.bash('delivery-lead', `${long}\n${MERGE}`);
+  assert.match(r, /too long to be read \(\d+ characters\)\.\nRun the merge as a command of its own\./);
+  assert.ok(Date.now() - t < 5000, `${Date.now() - t} ms`);
+});
+
+test('the stub: at its limit the gate ends with the bd it was waiting on', () => {
+  const s = seat();
+  const h = stubbed(s);
+  const stub = RH.stubPath(s.root);
+  fs.writeFileSync(stub, fs.readFileSync(stub, 'utf8').replace(`"close":${RH.LIMIT_MS.close}`, '"close":3000'));
+  const bin = path.join(s.base, 'bin');
+  const pid = path.join(s.base, 'pid');
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'bd'), `#!/bin/sh\nsleep 60 &\necho $! > ${pid}\nwait\n`, { mode: 0o755 });
+  const was = process.env.PATH;
+  process.env.PATH = `${bin}${path.delimiter}${was}`;
+  try { assert.equal(h.bash('delivery-lead', `bd close ${BEAD}`), null, 'the close goes ahead'); } finally { process.env.PATH = was; }
+  const child = Number(fs.readFileSync(pid, 'utf8'));
+  // a killed process nobody has reaped yet is a zombie, which runs nothing
+  const alive = () => { try { return !/^State:\s+Z/m.test(fs.readFileSync(`/proc/${child}/status`, 'utf8')); } catch (err) { return false; } };
+  for (let i = 0; i < 20 && alive(); i++) spawnSync('sleep', ['0.05']);
+  const left = alive();
+  if (left) process.kill(child, 'SIGKILL');
+  assert.equal(left, false, 'nothing is left running');
 });
