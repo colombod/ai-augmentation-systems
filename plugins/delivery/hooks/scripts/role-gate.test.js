@@ -218,9 +218,11 @@ function stubbed(s, { gate = null } = {}) {
   const config = path.join(s.base, 'config');
   fs.mkdirSync(config, { recursive: true });
   assert.equal(RH.ensureStub(s.root, plugin, config), null);
+  // the runner's moved clock (--clock), which the pause's records are dated on
+  const clock = Object.fromEntries(['NODE_OPTIONS', 'TEST_CLOCK_OFFSET_MS'].filter((k) => process.env[k]).map((k) => [k, process.env[k]]));
   const run = (instance, kind, event) => {
     const args = [RH.stubPath(s.root), kind];
-    const env = { PATH: process.env.PATH, HOME: s.base, CLAUDE_CONFIG_DIR: config, TMPDIR: os.tmpdir() };
+    const env = { PATH: process.env.PATH, HOME: s.base, CLAUDE_CONFIG_DIR: config, TMPDIR: os.tmpdir(), ...clock };
     const opts = { env, input: typeof event === 'string' ? event : JSON.stringify(event), encoding: 'utf8' };
     const r = instance ? FP.spawnInSession(s.dir(instance), process.execPath, args, opts) : spawnSync(process.execPath, args, { ...opts, cwd: s.base });
     assert.equal(r.status, 0, `the stub always exits 0: ${r.stderr}`);
