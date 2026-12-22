@@ -253,7 +253,9 @@ function main(argv, { cwd = process.cwd(), env = process.env, who: given, procs,
       const said = SI.signs(cwd, env);
       if (said && id.kind === 'unknown') return { code: 1, out: `upgrade-teams.js: refused: ${said}, and whether a role session runs this command cannot be read (${id.why}). A role is never taken from a command's environment or directory; run it as a command of the role session itself, outside any sandbox, or from a shell with no DELIVERY_ROLE variable set.` };
       // a sandbox any session can make around a command hides the session that made it: not a run from outside
-      if (id.kind === 'unknown' && id.selfMade && !o.dryRun) return { code: 1, out: `upgrade-teams.js: refused: whether a role session runs this command cannot be read (${id.why}), and this sandbox is one any session can make around a command. Run it outside the sandbox.` };
+      // nor is a session hosted inside a role session's unit (lib/session-identity.js hidden). A dry run changes nothing
+      const h = SI.hidden(id);
+      if (h && !o.dryRun) return { code: 1, out: `upgrade-teams.js: refused: ${h}. ${id.kind === 'unknown' ? 'Run it outside the sandbox.' : 'Run it from a terminal, or leave it to the watchdog\'s host run.'}` };
       who = require('./lib/gate-context.js').whoAmI({ cwd, env, project: o.project || undefined, identity: id });
     }
   }

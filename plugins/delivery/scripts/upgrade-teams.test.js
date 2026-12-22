@@ -1,5 +1,6 @@
 require('./testing/role-env.js').clearRoleEnv();
 const test = require('node:test');
+const FP = require('./testing/fake-procs.js');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
@@ -331,8 +332,15 @@ test('upgrade-teams: a role session with every role variable blank on the comman
   // blank variables inside a sandbox any session can make around a command are not a run from outside either
   const wrapped = run(t, sealed);
   assert.equal(wrapped.code, 1);
-  assert.match(wrapped.out, /^upgrade-teams\.js: refused: whether a role session runs this command cannot be read \(process 1 here is bwrap.*\), and this sandbox is one any session can make around a command\. Run it outside the sandbox\.$/);
+  assert.match(wrapped.out, /^upgrade-teams\.js: refused: whether a role session runs this command cannot be read \(process 1 here is bwrap.*\), and this sandbox is one any session can make around a command, so it is not taken as a run from outside any role session\. Run it outside the sandbox\.$/);
+  // nor is a session Claude Code's background service hosts inside a role session's unit: that role session can
+  // ask the service for one. A dry run changes nothing and still runs
+  const hosted = FP.hostedSession(t.h.base, { unit: 'delivery-role-chief-of-staff-0a1b2c3d.service' });
+  const fromHosted = run(t, hosted);
+  assert.equal(fromHosted.code, 1);
+  assert.match(fromHosted.out, /^upgrade-teams\.js: refused: the Claude Code session that runs this command is hosted by Claude Code's background service, which runs inside delivery-role-chief-of-staff-0a1b2c3d\.service, the unit of a role session: .* Run it from a terminal, or leave it to the watchdog's host run\.$/);
   assert.deepEqual(t.fc.calls, []);
+  assert.notEqual(U.main(['--dry-run'], { env: blank, cwd: t.h.base, procs: hosted, config: t.h.config, run: t.fc.run, bin: 'fakeclaude', home: t.h.base, live: [], rootDeps: t.h.rootDeps }).code, 1);
 });
 
 test('upgrade-teams: a restart-only run refreshes nothing, installs nothing and prepares nothing; a time budget stops new folders and names them', () => {
