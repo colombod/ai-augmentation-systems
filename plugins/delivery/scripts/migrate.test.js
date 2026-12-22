@@ -39,7 +39,7 @@ function machine({ roleUnit = true, watchdog = true, installedVersion = VERSION,
     fs.mkdirSync(path.join(dir(r.id), '.claude'), { recursive: true });
     fs.writeFileSync(path.join(dir(r.id), '.delivery-role.json'), JSON.stringify({ role: r.id, instance: r.id }));
     const w = wantedSettings({ projectRoot: root, instance: r.id, pluginRoot: PLUGIN_ROOT, roleDir: dir(r.id) });
-    fs.writeFileSync(path.join(dir(r.id), '.claude', 'settings.local.json'), JSON.stringify({ env: { ...w.env, BEADS_DIR: 'x', PATH: 'y' }, enabledPlugins: w.enabledPlugins, permissions: { allow: w.allow, defaultMode: w.defaultMode } }, null, 2));
+    fs.writeFileSync(path.join(dir(r.id), '.claude', 'settings.local.json'), JSON.stringify({ env: { ...w.env, BEADS_DIR: 'x', PATH: 'y' }, enabledPlugins: w.enabledPlugins, hooks: w.hooks, permissions: { allow: w.allow, defaultMode: w.defaultMode } }, null, 2));
   }
   const m = { base, home, config, root, env, dir, units: {}, calls: [] };
   const unitDir = HM.unitDir(home);
@@ -123,6 +123,15 @@ test('migrate: a role directory lacking the team-join register rule is out of da
   assert.doesNotMatch(text, /secret-value-never-shown/);
   assert.match(text, new RegExp(`prepare-role\\.js --project ${m.root} --instance chief-of-staff`));
   assert.match(text, /role settings \(1\) +current +builder/);
+});
+
+test('migrate: a role folder prepared before the role gate is out of date, and says so', () => {
+  const m = machine();
+  const f = path.join(m.dir('chief-of-staff'), '.claude', 'settings.local.json');
+  const s = JSON.parse(fs.readFileSync(f, 'utf8'));
+  delete s.hooks;
+  fs.writeFileSync(f, JSON.stringify(s));
+  assert.match(line(readOnly(m), 'role settings (1)'), /out of date.*chief-of-staff: the role gate is not registered as this version writes it/);
 });
 
 test('migrate: a role prepared from another plugin copy says its rules name the old path, and names only the really new rules', () => {
