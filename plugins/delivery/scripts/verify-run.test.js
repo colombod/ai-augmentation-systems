@@ -303,6 +303,26 @@ test('dryRun: the flags that make a step a dry run, and what is none', () => {
   assert.equal(of('x --dry-run', 'A dry run lists the cards it would import and writes none'), null, 'the criterion is about the dry run itself');
 });
 
+test('dryRun: a flag\'s own value is no dry run, nor a syntax check before the real run, nor a step declared to be none', () => {
+  const { dryRun } = require('./lib/check-command.js');
+  const of = (command, more) => dryRun({ command, ...more });
+  for (const c of ['make -Cfrontend test', 'make -fmain.mk all', 'make -j4 -C dotnet test', 'bash -n x.sh && bash x.sh', 'bash -n ./x.sh && ./x.sh', 'npm test -- --grep --dry-run', 'npm test -- -g --dry-run', 'rsync -aessh-n a b', "grep 'bash -n ' f"]) assert.equal(of(c), null, c);
+  for (const c of ['make -kn all', 'make -k --dry-run', 'make -nC app all', 'bash -n x.sh && bash y.sh', 'bash -en x.sh', "bash -c 'sh -n x.sh'", 'npm install -g --dry-run']) assert.ok(of(c), c);
+  assert.equal(of('bash -n x.sh', { dry_run: false }), null, 'declared none');
+  assert.equal(of('bash x.sh', { dry_run: true }), 'declared a dry run');
+});
+
+test('run: a criterion that is a syntax check is recorded once its step is declared no dry run, and a new command is looked at afresh', () => {
+  const s = ready();
+  assert.match(s.refine(1, 'sh -n tool.sh && echo ok').out, /dry run \(sh -n\).*--no-dry-run/);
+  assert.match(s.verify(1).out, /was not run and needs a real run[\s\S]*--no-dry-run/);
+  const r = s.dm('refine', ID, '--criterion', '1', '--step', '1', '--no-dry-run');
+  assert.equal(r.code, 0, r.out);
+  assert.match(s.verify(1).out, /: pass \(exit 0\)/);
+  assert.equal(s.rows().length, 1);
+  assert.match(s.refine(1, 'sh tool.sh --dry-run').out, /warning: .*dry run \(--dry-run\)/);
+});
+
 test('run: only the Reality Checker runs it; the builder and the Delivery Manager are refused and no row is written', () => {
   const s = ready();
   s.refine(1, 'sh tool.sh');

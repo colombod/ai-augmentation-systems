@@ -420,8 +420,9 @@ function refine(who, id, a, at, cwd, check = {}) {
     if (a.as_role === true) step.as_role = true;
     if (a.as_role === false) delete step.as_role;
     // a step declared a dry run never counts as a pass (lib/check-command.js dryRun)
-    if (a.dry_run === true) step.dry_run = true;
-    if (a.dry_run === false) delete step.dry_run;
+    // --no-dry-run declares it none, for the command it is given with or on: a new command is looked at afresh
+    if (a.command !== undefined && step.dry_run === false) delete step.dry_run;
+    if (a.dry_run !== undefined) step.dry_run = a.dry_run;
     if (a.capture !== undefined) step.capture = a.capture.split(',').map((x) => x.trim()).filter(Boolean);
     return step.as_role ? asRoleProblem(step.command, { projectRoot: who.root }) : null;
   };
@@ -486,7 +487,7 @@ function checkCommands(items, a, { pluginRoot = path.join(__dirname, '..') } = {
     const chained = CC.exitChained(step.command);
     if (chained.length) lines.push(`warning: ${label}: ${CC.chainWarning(chained)}`);
     const dryFlag = CC.dryRun(step, text);
-    if (dryFlag) lines.push(`warning: ${label}: it is a dry run (${dryFlag}): the runner will not run it and no pass can rest on it. Give the command that does it for real`);
+    if (dryFlag) lines.push(`warning: ${label}: it is a dry run (${dryFlag}): the runner will not run it and no pass can rest on it. Give the command that does it for real; where the dry run is itself the check (a syntax check), say so with --no-dry-run`);
   });
   if (problems.length && a.unchecked === undefined) {
     return { refusal: refuse(`${problems.join('; ')}; nothing is saved.\nFix the command, or save it as it is with --unchecked '<why it cannot be checked here>'`) };
@@ -496,12 +497,12 @@ function checkCommands(items, a, { pluginRoot = path.join(__dirname, '..') } = {
 }
 const markUnchecked = (step, a, isFlagged) => { if (isFlagged && a.unchecked !== undefined) step.unchecked = String(a.unchecked).trim(); else delete step.unchecked; };
 
-// refine --from <file>: { "<criterion>": { command, match, [step], [as_role] } }. Drafted commands hold
+// refine --from <file>: { "<criterion>": { command, match, [step], [as_role], [dry_run] } }. Drafted commands hold
 // single quotes, which a lane that refuses quote-escaping cannot pass as --command; a file carries them
 // as data. The whole file is checked before anything is written, so a bad entry changes nothing.
 // match_mode (literal or regex) says how match is read, as --literal and --regex do; sample, when given,
 // is output the match must be found in (lib/match-mode.js).
-const FROM_KEYS = new Set(['command', 'match', 'match_mode', 'sample', 'step', 'as_role']);
+const FROM_KEYS = new Set(['command', 'match', 'match_mode', 'sample', 'step', 'as_role', 'dry_run']);
 function refineFrom(who, id, s, a, at, cwd = process.cwd(), check = {}) {
   const other = ['criterion', 'step', 'setup', 'add_step', 'command', 'match', 'regex', 'literal', 'sample', 'action', 'expect', 'as_role', 'dry_run', 'capture', 'pass_rule', 'account', 'read_on_screen', 'precondition'].find((k) => a[k] !== undefined);
   if (other) return { code: 2, out: `reality-check.js: --from takes no other option (got --${other.replace(/_/g, '-')}); run that refine on its own` };
@@ -526,6 +527,7 @@ function refineFrom(who, id, s, a, at, cwd = process.cwd(), check = {}) {
     if (chosen.problem) return refuse(`${a.from}: criterion ${n}: ${chosen.problem.replace(/--literal/g, '"match_mode": "literal"').replace(/--regex/g, '"match_mode": "regex"').replace(/--sample/g, 'sample').replace(/--match/g, 'match')}`);
     e.match_mode = chosen.mode;
     if (e.as_role !== undefined && typeof e.as_role !== 'boolean') return refuse(`${a.from}: criterion ${n}: as_role must be true or false`);
+    if (e.dry_run !== undefined && typeof e.dry_run !== 'boolean') return refuse(`${a.from}: criterion ${n}: dry_run must be true or false`);
     const v = require('./lib/launcher.js').versionFree(e.command, who.root);
     if (v.problem) return refuse(`${a.from}: criterion ${n}: ${v.problem}`);
     e.command = v.command;
@@ -539,7 +541,7 @@ function refineFrom(who, id, s, a, at, cwd = process.cwd(), check = {}) {
   }
   if (!plan.length) return refuse(`${a.from} names no criterion`);
   // every command is checked before any is applied: one that is refused changes nothing
-  const dry = checkCommands(plan.map(({ n, step, e }) => ({ label: `criterion ${n} step ${step.n}`, step: { command: e.command, match: e.match }, text: ((s.criteria || []).find((x) => x.criterion === n) || {}).text })), a, check);
+  const dry = checkCommands(plan.map(({ n, step, e }) => ({ label: `criterion ${n} step ${step.n}`, step: { command: e.command, match: e.match, dry_run: e.dry_run === undefined ? step.dry_run || undefined : e.dry_run }, text: ((s.criteria || []).find((x) => x.criterion === n) || {}).text })), a, check);
   if (dry.refusal) return dry.refusal;
   for (const { step, e } of plan) {
     step.command = e.command;
@@ -547,6 +549,7 @@ function refineFrom(who, id, s, a, at, cwd = process.cwd(), check = {}) {
     step.match_mode = e.match_mode;
     if (e.as_role === true) step.as_role = true;
     if (e.as_role === false) delete step.as_role;
+    if (e.dry_run !== undefined) step.dry_run = e.dry_run; else if (step.dry_run === false) delete step.dry_run;
     markUnchecked(step, a, dry.flagged.includes(plan.findIndex((x) => x.step === step)));
   }
   s.refined_by = who.instance;
