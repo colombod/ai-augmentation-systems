@@ -1,5 +1,6 @@
-// scripts/assumptions-lane.test.js — the assumption gate as role sessions meet it: every command runs
-// through the real lane and bd-guard hook processes with real role markers (testing/role-harness.js).
+// scripts/assumptions-lane.test.js — assumptions as role sessions meet them: every command is judged by the
+// role gate and permission rules of a real role folder, then run (testing/role-harness.js). The gate itself is the
+// plan's: a story on a refuted or unobserved assumption is not offered. Nothing refuses `bd update --claim` on it.
 // Replays the Vault's file hand-off from refutation to recovery: R1 shows a local path, A-8 is refuted,
 // the Product Manager changes the design through commands only (add, retire, relink, reopen), the
 // Delivery Manager re-records ready, and the story and its area start again.
@@ -39,7 +40,6 @@ function setup() {
   for (const b of plan.beads.filter((x) => x.labels.includes('spike'))) beads[b.id] = { id: b.id, labels: b.labels, metadata: b.metadata };
   const h = harness({ root, beads, deps: [{ id: 'ex-vault-0n9-3', blockedBy: 'ex-vault-spike-a-8' }] });
   h.S = (inst, args) => h.bash(inst, `${h.script('assumptions.js')} ${args}`);
-  h.claim = (inst, id) => h.bash(inst, `bd update ${id} --claim`);
   h.ready = (id) => h.bash('delivery-lead', `${h.script('ready.js')} ${id} --record`);
   h.probe = (observed) => {
     const f = path.join(root, '.delivery', 'evidence', 'artifacts', 'ex-vault-spike-a-8', `${Date.now()}-${Math.random()}.txt`);
@@ -52,19 +52,20 @@ function setup() {
   return h;
 }
 
-test('R1 replay through the lane: refuted A-8, then the design changes by command only, and the story and area recover', () => {
+test('R1 replay: refuted A-8, then the design changes by command only, and the story and area recover', () => {
   const h = setup();
   const ev = h.probe('the tool got a local Windows path, not an https link');
   assert.equal(h.S('product-manager', `refute A-8 --evidence ${ev}`).code, 0);
-  assert.match(h.claim('builder-1', 'ex-vault-0n9-3').deny, /bd guard: Claim of ex-vault-0n9-3 refused \(D4: criterion 1, 2 rests on A-8, refuted/);
-  assert.match(h.claim('builder-1', 'ex-vault-0n9-4').deny, /area collection is paused/);
+  assert.equal(h.offered('ex-vault-0n9-3'), false, 'it rests on A-8, refuted');
+  assert.equal(h.offered('ex-vault-0n9-4'), false, 'its area is paused');
   // the new design: the player pastes the CSV, an internal choice, on the intake's first criterion
   const add = h.S('product-manager', "add --statement 'Players paste up to 5,000 lines in one message' --kind internal --criteria vault-0n9-3#1 --owner DM");
   assert.equal(add.code, 0, add.deny || add.out);
   const r0 = h.ready('ex-vault-0n9-3');
   assert.equal(r0.code, 1, JSON.stringify(r0));
   // only the Product Manager retires a refuted row; its history stays in the register
-  assert.match(h.S('reality-checker', "retire A-8 --reason 'x'").deny, /^lane: /);
+  const rc = h.S('reality-checker', "retire A-8 --reason 'x'");
+  assert.equal(rc.code, 1, rc.deny || rc.out);
   const dm = h.S('delivery-lead', "retire A-8 --reason 'x'");
   assert.equal(dm.code, 1);
   assert.deepEqual(reasonProblems(dm.out.replace(/^assumptions\.js: /, '')), []);
@@ -72,21 +73,19 @@ test('R1 replay through the lane: refuted A-8, then the design changes by comman
   assert.equal(ret.code, 0, ret.deny || ret.out);
   assert.match(fs.readFileSync(A.fileOf(h.root, 'vault'), 'utf8'), /\| A-8 \| .* \| external-host \| retired: vault-0n9-3#1 vault-0n9-3#2 \| refuted \| ev-ex-vault-spike-a-8-1 \|/);
   assert.match(h.S('chief-of-staff', 'list').out, /A-8 external-host refuted: .*\(on nothing; retired from vault-0n9-3#1 vault-0n9-3#2/);
-  assert.equal(h.claim('builder-2', 'ex-vault-0n9-4').deny, null, 'the area resumes');
+  assert.equal(h.offered('ex-vault-0n9-4'), true, 'the area resumes');
   const r = h.ready('ex-vault-0n9-3');
   assert.equal(r.code, 0, r.deny || r.out);
-  const c = h.claim('builder-1', 'ex-vault-0n9-3');
-  assert.equal(c.deny, null);
-  assert.match(c.ctx, /A-9 \(internal\), still assumed/);
+  assert.equal(h.offered('ex-vault-0n9-3'), true, 'an internal assumption still open does not hold it');
 });
 
-test('R2: reopen, retire and relink pass the lane for the Product Manager; a retired row is not reopened', () => {
+test('R2: reopen, retire and relink run for the Product Manager; a retired row is not reopened', () => {
   const h = setup();
   const ev = h.probe('a local path');
   h.S('product-manager', `refute A-8 --evidence ${ev}`);
   const ro = h.S('product-manager', 'reopen A-8');
   assert.equal(ro.code, 0, ro.deny || ro.out);
-  assert.match(h.claim('builder-1', 'ex-vault-0n9-3').deny, /not yet observed in the real host/);
+  assert.equal(h.offered('ex-vault-0n9-3'), false, 'A-8 is not yet observed in the real host');
   const ev2 = h.probe('a local path again');
   h.S('product-manager', `refute A-8 --evidence ${ev2}`);
   assert.equal(h.S('product-manager', "retire A-8 --reason 'paste-in'").code, 0);
@@ -104,8 +103,7 @@ test('retire is re-verified: a retired cell written outside the script leaves th
   const h = setup();
   const ev = h.probe('a local path');
   h.S('product-manager', `refute A-8 --evidence ${ev}`);
-  // an out-of-lane write (a program the lane cannot see) marks the links retired without a retire row
+  // a write past the script, which nothing refuses, marks the links retired without a retire row
   fs.writeFileSync(A.fileOf(h.root, 'vault'), register(row('A-8', FILE_HANDOFF, 'external-host', 'retired: vault-0n9-3#1 vault-0n9-3#2', 'refuted', ev)));
-  const c = h.claim('builder-1', 'ex-vault-0n9-3');
-  assert.match(c.deny, /rests on A-8, refuted/);
+  assert.equal(h.offered('ex-vault-0n9-3'), false);
 });

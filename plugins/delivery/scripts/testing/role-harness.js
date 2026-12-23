@@ -1,14 +1,45 @@
-// scripts/testing/role-harness.js — role sessions for tests: real role markers, the real PreToolUse hook
-// processes (role-lane.js, then bd-guard-hook.js) on every Bash command, the fake bd, the real scripts.
-// A command runs only when both hooks allow it, as in a role session. Never used in production.
+// scripts/testing/role-harness.js — role sessions for tests: real role markers, the fake bd, the real scripts, and a
+// tool call judged by what a real role folder has. Never used in production.
+//
+// The settings are the ones prepare-role.js writes for that role of this project's team.json, made by running it on a
+// scratch copy of the team files. A call then meets, as in Claude Code:
+//   role gate         the PreToolUse hooks those settings register, each run as its own process under a stand-in session of
+//                     the role, with the event on stdin (the stub, then hooks/scripts/role-gate.js);
+//   permission rule   the settings' deny rules, read by permission-rules.js, which states what it does not read.
+// Both are asked every time. `deny` is the first refusal, its layer named in front; `by` lists every layer that refused.
+// A command nothing refuses is run. That shows only that the plugin does not refuse it: Claude Code's auto mode may still
+// stop it, and the harness does not judge that. An owner-approved allow rule (team.json "permissions") is not made: its
+// record is not in the scratch copy, and an allow rule never lifts a refusal.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { spawnSync, execFileSync } = require('child_process');
 const { makeProject } = require('./gate-fixture.js');
 const { spawnInSession } = require('./fake-procs.js');
+const { refusingRule } = require('./permission-rules.js');
 
 const P = path.join(__dirname, '..', '..');
+
+// the settings.local.json prepare-role.js writes for an instance of root's team, with root's own paths in it
+const made = new Map(); // one preparation per team and instance in a test process
+function roleSettings(root, inst) {
+  const teamDir = path.join(root, '.delivery', 'team');
+  const files = fs.readdirSync(teamDir, { recursive: true }).map(String).filter((f) => fs.statSync(path.join(teamDir, f)).isFile() && !/^(?:roster\.json|\.gitignore)/.test(f)).sort();
+  const key = JSON.stringify([inst, files.map((f) => [f, fs.readFileSync(path.join(teamDir, f), 'utf8')])]);
+  if (!made.has(key)) {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'role-settings-'));
+    try {
+      const scratch = path.join(base, 'project');
+      for (const f of files) { fs.mkdirSync(path.dirname(path.join(scratch, '.delivery', 'team', f)), { recursive: true }); fs.copyFileSync(path.join(teamDir, f), path.join(scratch, '.delivery', 'team', f)); }
+      const g = (...a) => execFileSync('git', ['-C', scratch, '-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { stdio: 'pipe' });
+      g('init', '-q'); g('add', '-A'); g('commit', '-q', '-m', 'team');
+      const { roleDir } = require('../prepare-role.js').prepareRole({ projectRoot: scratch, instance: inst, teamDir: path.join(base, 'team'), pluginRoot: P, identity: { kind: 'none' } });
+      made.set(key, { scratch, text: fs.readFileSync(path.join(roleDir, '.claude', 'settings.local.json'), 'utf8') });
+    } finally { fs.rmSync(base, { recursive: true, force: true }); }
+  }
+  const { scratch, text } = made.get(key);
+  return JSON.parse(text.split(scratch).join(root));
+}
 
 // root: a project from gate-fixture (or makeProject()); beads: { id: bead } for the fake bd; deps: [{ id, blockedBy }];
 // prs: { "<n>": gh pr view fields } for the fake gh (testing/fake-gh.js) on repo, which also becomes the
@@ -16,7 +47,7 @@ const P = path.join(__dirname, '..', '..');
 // runs: CI runs for `gh run list` (with prs, or alone)
 // restOnly: gh refuses GraphQL (as in Claude Code's cloud sessions) and answers `gh api` from prs
 // clone: each role's project/ is its own copy of the project, as prepare-role's clone is (default: a link
-// to the shared root, which the lane refuses to write)
+// to the shared root)
 function harness({ root = makeProject(), beads = {}, deps = [], prs = null, runs = null, repo = 'example/example', clone = false, restOnly = false, contents = null } = {}) {
   const tj = path.join(root, '.delivery', 'team', 'team.json');
   const team = JSON.parse(fs.readFileSync(tj, 'utf8'));
@@ -51,24 +82,45 @@ function harness({ root = makeProject(), beads = {}, deps = [], prs = null, runs
   };
   const env = (inst) => ({ ...process.env, DELIVERY_ROLE: inst, DELIVERY_ROLE_DIR: roleDir(inst), BD_FAKE_STORE: store, GH_FAKE_STORE: ghStore, PATH: `${__dirname}${path.delimiter}${process.env.PATH}`,
     BEADS_ACTOR: `dev@pc/${inst}`, CLAUDE_PLUGIN_ROOT: P, TYPESAFE_API_KEY: 'fake', DELIVERY_JUDGE_ENDPOINT: 'http://127.0.0.1:9' });
-  const hook = (script, inst, toolName, toolInput, event = 'PreToolUse') => {
+  // -> { deny: null | '<layer>: <reason>', by: [layer] }
+  const judge = (inst, toolName, toolInput) => {
     const cwd = roleDir(inst);
-    const r = spawnSync('node', [path.join(P, 'hooks', 'scripts', script)], { input: JSON.stringify({ tool_name: toolName, tool_input: toolInput, cwd, hook_event_name: event }), env: env(inst), cwd, encoding: 'utf8', timeout: 30000 });
-    let j = null;
-    try { j = r.stdout.trim() ? JSON.parse(r.stdout) : null; } catch (err) { j = null; }
-    const h = (j && j.hookSpecificOutput) || {};
-    return { deny: h.permissionDecision === 'deny' ? h.permissionDecisionReason : null, allow: h.permissionDecision === 'allow' ? h.permissionDecisionReason : null, ctx: h.additionalContext || '' };
+    const settings = roleSettings(root, inst);
+    const problem = require('../lib/role-hook.js').ensureStub(root, P);
+    if (problem) throw new Error(problem);
+    const refusals = [];
+    const event = JSON.stringify({ hook_event_name: 'PreToolUse', session_id: 's', tool_name: toolName, tool_input: toolInput, cwd });
+    for (const group of settings.hooks.PreToolUse) {
+      if (!new RegExp(group.matcher).test(toolName)) continue;
+      for (const h of group.hooks) {
+        const r = spawnInSession(cwd, h.command, h.args, { env: env(inst), input: event, timeout: h.timeout * 1000 });
+        if (r.status !== 0) throw new Error(`the role's hook ended with ${r.status}: ${r.stderr}`); // the stub always exits 0
+        const said = r.stdout.trim() ? JSON.parse(r.stdout).hookSpecificOutput : {};
+        if (said.permissionDecision === 'deny') refusals.push({ layer: 'role gate', why: said.permissionDecisionReason });
+      }
+    }
+    const rule = refusingRule(settings, toolName, toolInput);
+    if (rule) refusals.push({ layer: 'permission rule', why: rule });
+    return { deny: refusals.length ? `${refusals[0].layer}: ${refusals[0].why}` : null, by: refusals.map((x) => x.layer) };
   };
-  // the PreToolUse chain for Bash, then the command itself when both hooks allow it
+  // the call judged, then the command itself when nothing refuses it
   const bash = (inst, command, { run = true } = {}) => {
-    const lane = hook('role-lane.js', inst, 'Bash', { command });
-    if (lane.deny) return { deny: `lane: ${lane.deny}` };
-    const g = hook('bd-guard-hook.js', inst, 'Bash', { command });
-    if (g.deny) return { deny: `bd guard: ${g.deny}` };
-    if (!run) return { deny: null, ctx: g.ctx };
+    const j = judge(inst, 'Bash', { command });
+    if (j.deny || !run) return j;
     // run as a command of that role's session: a stand-in Claude Code process in its folder is above it
     const r = spawnInSession(roleDir(inst), 'bash', ['-c', command], { env: env(inst) });
-    return { deny: null, ctx: g.ctx, out: `${r.stdout}${r.stderr}`.trim(), code: r.status };
+    return { ...j, out: `${r.stdout}${r.stderr}`.trim(), code: r.status };
+  };
+  // whether the plan and the Delivery Manager's pass would offer this bead now (lib/daily-plan.js claimAdmission): the
+  // live reading of a stopped area, a red main, an open assumption and the waves. It refuses nobody: `bd update --claim`
+  // typed by a session goes ahead whatever it says.
+  const offered = (id) => {
+    const code = `const root = process.argv[1]; const { team } = require('./lib/manifest.js').loadManifest(root);
+      const bd = require('./lib/bd.js').makeBd({ cwd: root });
+      process.stdout.write(String(require('./lib/daily-plan.js').claimAdmission(root, { bd, team, now: new Date().toISOString() })(bd.show(process.argv[2]))));`;
+    const r = spawnSync(process.execPath, ['-e', code, root, id], { cwd: path.join(P, 'scripts'), env: env('delivery-lead'), encoding: 'utf8' });
+    if (!['true', 'false'].includes(r.stdout)) throw new Error(`offered ${id}: ${r.stdout}${r.stderr}`);
+    return r.stdout === 'true';
   };
   const script = (name) => `node ${path.join(P, 'scripts', name)}`;
   const db = () => JSON.parse(fs.readFileSync(store, 'utf8'));
@@ -76,9 +128,7 @@ function harness({ root = makeProject(), beads = {}, deps = [], prs = null, runs
   const gh = () => (fs.existsSync(ghStore) ? JSON.parse(fs.readFileSync(ghStore, 'utf8')).prs : {});
   const setPr = (n, f) => { const s = JSON.parse(fs.readFileSync(ghStore, 'utf8')); f(s.prs[n]); fs.writeFileSync(ghStore, JSON.stringify(s, null, 2)); };
   const setRuns = (list) => { const g = JSON.parse(fs.readFileSync(ghStore, 'utf8')); g.runs = list; fs.writeFileSync(ghStore, JSON.stringify(g, null, 2)); };
-  return { root, store, roleDir, gh, setPr, setRuns, bash, tool: (inst, name, input) => hook('role-lane.js', inst, name, input), script,
-    // a sent message as the session's hooks see it: the lane first, then the PostToolUse route check
-    send: (inst, toolName, input) => { const lane = hook('role-lane.js', inst, toolName, input); return lane.deny ? { deny: `lane: ${lane.deny}` } : { deny: null, ctx: hook('route-check.js', inst, toolName, input, 'PostToolUse').ctx }; }, db, setBead };
+  return { root, store, roleDir, gh, setPr, setRuns, bash, tool: judge, offered, script, db, setBead };
 }
 
 const evIdOf = (out) => (/(ev-[a-z0-9.-]+-\d+)/.exec(out || '') || [])[1];
