@@ -161,9 +161,10 @@ function areaStops(root, { beadOf = () => null, g } = {}) {
 }
 
 // ---- CI on the product's main ----
+const runsArgs = (repo, branch) => ['run', 'list', '-R', repo, '--branch', branch, '--limit', '30', '--json', 'databaseId,workflowName,event,status,conclusion,headSha,createdAt,updatedAt,url'];
 function ghRuns(repo, branch, { cwd, timeoutMs = 4000 } = {}) {
   let r;
-  try { r = spawnSync('gh', ['run', 'list', '-R', repo, '--branch', branch, '--limit', '30', '--json', 'databaseId,workflowName,event,status,conclusion,headSha,createdAt,updatedAt,url'], { cwd, encoding: 'utf8', timeout: timeoutMs }); } catch (err) { return { unavailable: err.message }; }
+  try { r = spawnSync('gh', runsArgs(repo, branch), { cwd, encoding: 'utf8', timeout: timeoutMs }); } catch (err) { return { unavailable: err.message }; }
   if (r.error || r.status !== 0) return { unavailable: r.error ? r.error.message : String(r.stderr || '').trim().split('\n')[0] };
   try { const runs = JSON.parse(r.stdout); return Array.isArray(runs) ? { runs } : { unavailable: 'no runs' }; } catch (err) { return { unavailable: 'gh run list returned no JSON' }; }
 }
@@ -447,4 +448,4 @@ function plainLines(s) {
   return out;
 }
 
-module.exports = { MIN_WORDS, weakSections, mergedBead, REL, SECTIONS, read, append, a3File, a3s, openA3For, closedA3For, sectionsOf, missingSections, classOf, areaStops, ciState, redFromRuns, ghRuns, flakyOpen, symptomsOf, chains, fixChain, checksShipped, openA3s, passesStops, buildsProduct, ciRedBlock, claimFindings, summary, plainLines, FLAKY_HOURS, CHAIN_HOURS, FAILED };
+module.exports = { MIN_WORDS, weakSections, mergedBead, REL, SECTIONS, read, append, a3File, a3s, openA3For, closedA3For, sectionsOf, missingSections, classOf, areaStops, ciState, redFromRuns, runsArgs, ghRuns, flakyOpen, symptomsOf, chains, fixChain, checksShipped, openA3s, passesStops, buildsProduct, ciRedBlock, claimFindings, summary, plainLines, FLAKY_HOURS, CHAIN_HOURS, FAILED };

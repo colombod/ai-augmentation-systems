@@ -3,6 +3,7 @@
 // what drifted.
 const path = require('path');
 const { execFileSync } = require('child_process');
+const B = require('./lib/bd.js');
 const { findProjectRoot, loadManifest, expandInstances, manifestWarnings, roleRetired } = require('./lib/manifest.js');
 const { readRoster, isLive } = require('./lib/roster.js');
 const fs = require('fs');
@@ -49,20 +50,21 @@ function operatorStatus(projectRoot, team, { host, deps = {} } = {}) {
 // The gates at a glance (R-12, ruling 3): open warnings by kind and those over 24 h, and the story
 // states merged / deployed / verified with any area over the unverified cap. Read-only; a failed bead
 // read becomes a note.
-function gateStatus(projectRoot, team, { now, storyBeads, checkBeads, budget, budgetOpts, bd } = {}) {
+function gateStatus(projectRoot, team, { now, storyBeads, checkBeads, budget, budgetOpts, bd, store } = {}) {
+  const read = store || B.onceBd(B.makeBd({ cwd: projectRoot }));
   const W = require('./lib/warnings.js');
   const G = require('./lib/gates.js');
   const { maxUnverified } = require('./lib/gate-context.js');
   const out = { warnings: W.summary(W.list(projectRoot), now), states: null, realityChecks: null, notes: [] };
   try {
-    const beads = storyBeads ? storyBeads() : require('./lib/bd.js').makeBd({ cwd: projectRoot }).list({ label: 'story', all: true });
+    const beads = storyBeads ? storyBeads() : read.list({ label: 'story', all: true });
     // closed is not verified: a story counts by its state labels, open or closed
     out.states = G.stateCounts(beads, maxUnverified(team));
     // the current wave per area and the budget (R-36, R-34): plain words, owner-set figures only
     const W = require('./lib/waves.js');
     out.waves = [...W.areas(beads).values()].map(W.waveLine).filter(Boolean);
     // fix beads in flight count as in plan.js (re-review m-a); bd is read only when the caller gave none
-    const fixBd = bd || (storyBeads ? null : require('./lib/bd.js').makeBd({ cwd: projectRoot }));
+    const fixBd = bd || (storyBeads ? null : read);
     const st = budget || W.contextFor(projectRoot, { bd: fixBd, team, beads, now, budgetOpts }).budget;
     out.budget = st.set ? { remaining: st.remaining, total: st.total, level: st.level, free: st.free, source: st.source, partial: Boolean(st.partial) } : { set: false };
   } catch (err) { out.notes.push(`story states unavailable: ${String(err.message).split('\n')[0]}`); }
@@ -71,7 +73,7 @@ function gateStatus(projectRoot, team, { now, storyBeads, checkBeads, budget, bu
   if (out.states && (checkBeads || !storyBeads)) {
     try {
       const RC = require('./reality-check.js');
-      out.realityChecks = RC.pending(checkBeads ? checkBeads() : require('./lib/bd.js').makeBd({ cwd: projectRoot }).list({ label: RC.LABEL }))
+      out.realityChecks = RC.pending(checkBeads ? checkBeads() : read.list({ label: RC.LABEL }))
         .map((b) => ({ id: b.id, assignee: b.assignee || null }));
     } catch (err) { out.notes.push(`reality checks unavailable: ${String(err.message).split('\n')[0]}`); }
   }
@@ -81,7 +83,9 @@ function gateStatus(projectRoot, team, { now, storyBeads, checkBeads, budget, bu
 // Pull requests by where they stand in review (R-32). With gh (the product repository known) the open
 // ones are read live: a moved head needs review again, a red build is failing; without it, a passing
 // review is only "review passed" (the merge gate is not known).
-const PR_BUCKETS = [['waiting for review', ['waiting', 'stale']], ['review passed', ['passed']], ['ready to merge', ['ready']], ['changes requested', ['changes']], ['build failing', ['failing']], ['sent back', ['sent-back']], ['review record damaged', []]];
+// A pull request that is not among the open ones on GitHub is closed there, whatever its record says.
+const PR_CLOSED = 'closed on GitHub with no merge recorded';
+const PR_BUCKETS = [['waiting for review', ['waiting', 'stale']], ['review passed', ['passed']], ['ready to merge', ['ready']], ['changes requested', ['changes']], ['build failing', ['failing']], ['sent back', ['sent-back']], ['review record damaged', []], [PR_CLOSED, []]];
 function reviewStatus(projectRoot, { team, gh } = {}) {
   const R = require('./lib/reviews.js');
   const P = require('./lib/gh-pr.js');
@@ -93,7 +97,9 @@ function reviewStatus(projectRoot, { team, gh } = {}) {
     const { rows, problem } = R.read(projectRoot, pr);
     if (problem) { out['review record damaged'].push(pr); continue; }
     if (rows.some((r) => r.type === 'merged')) continue;
-    const s = R.stateOf(rows, live ? live(pr) : null, { botsCount: Boolean(team && team.review && team.review.bots_count === true), repo: liveRepo });
+    const view = live ? live(pr) : null;
+    if (view && view.notOpen) { out[PR_CLOSED].push(pr); continue; }
+    const s = R.stateOf(rows, view, { botsCount: Boolean(team && team.review && team.review.bots_count === true), repo: liveRepo });
     const bucket = PR_BUCKETS.find(([, states]) => states.includes(s));
     if (bucket) out[bucket[0]].push(pr);
   }
@@ -113,13 +119,13 @@ function idleStatus(projectRoot, { now, idleBd } = {}) {
 // What stops the line (R-22) and the flow warnings (R-23, R-24). bd gives the beads (fail open); ciGh
 // stands in for `gh run list`, and a caller that injects gh for the pull requests gets no live CI read.
 const FLOW = ['wip', 'wip-session', 'lean-wip', 'file-overlap', 'open-prs', 'pr-scope', 'pr-size'];
-function andonStatus(projectRoot, team, { bd, gh, ciGh, now, reachable } = {}) {
+function andonStatus(projectRoot, team, { bd, gh, ciGh, ci: given, now, reachable } = {}) {
   const AN = require('./lib/andon.js');
-  const store = bd || (reachable ? require('./lib/bd.js').makeBd({ cwd: projectRoot, timeoutMs: 10000 }) : null);
+  const store = bd || (reachable ? B.onceBd(B.makeBd({ cwd: projectRoot, timeoutMs: 10000 })) : null);
   const beadOf = (id) => { try { return store ? store.show(id) : null; } catch (err) { return null; } };
   let fixBeads = [];
   try { fixBeads = store ? ['bug', 'security'].flatMap((l) => store.list({ label: l, all: true }) || []) : []; } catch (err) { fixBeads = []; }
-  const ci = AN.ciState(projectRoot, { team, gh: ciGh || (gh ? () => ({ unavailable: 'not read here' }) : undefined) });
+  const ci = given || AN.ciState(projectRoot, { team, gh: ciGh || (gh ? () => ({ unavailable: 'not read here' }) : undefined) });
   const s = AN.summary(projectRoot, { beadOf, team, now, ci, fixBeads });
   const open = require('./lib/warnings.js').list(projectRoot).filter((w) => !w.acked_by && FLOW.includes(w.kind));
   const flow = {};
@@ -142,8 +148,9 @@ function servedBy(root, instance) {
 
 // open: the sessions open on this host (`claude agents --json`), null when they could not be listed, left out by
 // a caller that did not ask (the roster's times alone are read then). self: the id of the session that runs
-// this, which is running whether or not the list names it.
-function teamStatus(projectRoot, { now, staleHours, open, self, bdCheck, host, operatorDeps, storyBeads, checkBeads, idleBd, budget, budgetOpts, bd, gh, ciGh, places } = {}) {
+// this, which is running whether or not the list names it. store: the tracker as already read (lib/bd.js onceBd); unread:
+// what the caller could not read in time, a line each.
+function teamStatus(projectRoot, { now, staleHours, open, self, bdCheck, host, operatorDeps, storyBeads, checkBeads, idleBd, budget, budgetOpts, bd, gh, ciGh, places, store: given, unread = [] } = {}) {
   const { team, hosts } = loadManifest(projectRoot);
   const roster = readRoster(projectRoot);
   const nowMs = Date.parse(now || new Date().toISOString());
@@ -196,14 +203,18 @@ function teamStatus(projectRoot, { now, staleHours, open, self, bdCheck, host, o
   let bd_reachable = false;
   try { bd_reachable = Boolean((bdCheck || bdReachable)(projectRoot)); } catch (err) { bd_reachable = false; }
   const operator = operatorStatus(projectRoot, team, { host, deps: operatorDeps });
-  const gates = gateStatus(projectRoot, team, { now, checkBeads, budget, budgetOpts, bd, storyBeads: storyBeads || (bd_reachable ? undefined : () => { throw new Error('bd unreachable'); }) });
-  const idle = bd_reachable || idleBd ? idleStatus(projectRoot, { now, idleBd }) : { idle: false, why: 'bd-unreachable' };
+  // every part below reads the tracker, and the main build, through the same one reading
+  const store = given || B.onceBd(B.makeBd({ cwd: projectRoot, timeoutMs: 10000 }));
+  let ci;
+  try { ci = require('./lib/andon.js').ciState(projectRoot, { team, gh: ciGh || (gh ? () => ({ unavailable: 'not read here' }) : undefined) }); } catch (err) { ci = undefined; }
+  const gates = gateStatus(projectRoot, team, { now, checkBeads, budget, budgetOpts, bd, store, storyBeads: storyBeads || (bd_reachable || given ? undefined : () => { throw new Error('bd unreachable'); }) });
+  const idle = bd_reachable || idleBd ? idleStatus(projectRoot, { now, idleBd: idleBd || store }) : { idle: false, why: 'bd-unreachable' };
   // the other stalls (R-04): a bead in progress with nothing moving, a P0 unclaimed, a usage limit and its resume time
   let stalls = [];
   if (bd_reachable || idleBd) {
     try {
       const WD = require('./lib/watchdog.js');
-      const res = WD.read(projectRoot, { bd: idleBd || require('./lib/bd.js').makeBd({ cwd: projectRoot, timeoutMs: 10000 }), now, team });
+      const res = WD.read(projectRoot, { bd: idleBd || store, now, team, ci });
       if (!res.unreadable) WD.recordAll(projectRoot, res, res.polls, { now });
       stalls = [...res.stalls.filter((s) => s.kind !== 'idle').map((s) => s.line), ...res.polls.map((p) => p.line), ...(res.paused || res.unreadable ? [] : require('./lib/inbox.js').forwardServed(projectRoot, team, { dryRun: true }))];
     } catch (err) { stalls = []; }
@@ -220,12 +231,12 @@ function teamStatus(projectRoot, { now, staleHours, open, self, bdCheck, host, o
   let reviews = null;
   try { reviews = reviewStatus(projectRoot, { team, gh }); } catch (err) { reviews = null; }
   let andon = null;
-  try { andon = andonStatus(projectRoot, team, { bd, gh, ciGh, now, reachable: bd_reachable }); } catch (err) { andon = null; }
+  try { andon = andonStatus(projectRoot, team, { bd: bd || (bd_reachable ? store : null), ci, now, reachable: bd_reachable }); } catch (err) { andon = null; }
   // where a session can start from the Claude app on this host, and how many are free (team-runtime-27);
   // places: a list (tests) or a function of the team; read here, it changes nothing
   let hostPlaces = null;
-  try { hostPlaces = Array.isArray(places) ? places : (typeof places === 'function' ? places : (t) => require('./lib/host-capacity.js').teamPlaces(t, { host }))(team); } catch (err) { hostPlaces = [{ host: host || 'this host', unreadable: String((err && err.message) || err).split('\n')[0] }]; }
-  return { rows, drift, recovered_from: roster.recovered_from, bd_reachable, operator, gates, idle, stalls, reviews, andon, places: hostPlaces, warnings: [...(open === null ? ['the open sessions could not be listed (claude agents --json), so live means only seen on the roster lately'] : []), ...manifestWarnings(team), ...served, ...placement, ...unverifiable] };
+  try { hostPlaces = Array.isArray(places) ? places : (typeof places === 'function' ? places : (t) => require('./lib/host-capacity.js').teamPlaces(t, { host, ...(open !== undefined ? { live: open } : {}) }))(team); } catch (err) { hostPlaces = [{ host: host || 'this host', unreadable: String((err && err.message) || err).split('\n')[0] }]; }
+  return { rows, drift, recovered_from: roster.recovered_from, bd_reachable, operator, gates, idle, stalls, reviews, andon, places: hostPlaces, unread, warnings: [...(open === null ? ['the open sessions could not be listed (claude agents --json), so live means only seen on the roster lately'] : []), ...manifestWarnings(team), ...served, ...placement, ...unverifiable] };
 }
 
 // The model a role directory's marker names now, or undefined when there is none to read. A missing
@@ -254,8 +265,10 @@ function manifestRev(projectRoot) {
 
 const firstIds = (ids) => (ids.length ? ` (${ids.slice(0, 3).join(', ')}${ids.length > 3 ? ', ...' : ''})` : '');
 
-function renderStatus({ rows, drift, recovered_from, bd_reachable, operator, gates, idle, stalls, reviews, andon, places, warnings }, projectRoot) {
+function renderStatus({ rows, drift, recovered_from, bd_reachable, operator, gates, idle, stalls, reviews, andon, places, unread, warnings }, projectRoot) {
   const lines = [];
+  // what is missing below comes before everything: a part left out must never read as a part with nothing to say
+  if (unread && unread.length) lines.push(...unread.map((u) => `Not read: ${u}`), '');
   // idle with ready work is the first line: nothing else matters while nobody works
   if (idle && idle.idle) { lines.push(...require('./lib/idle.js').idleLine(idle).split('\n')); lines.push(''); }
   if (stalls && stalls.length) lines.push(...stalls, '');
@@ -323,7 +336,7 @@ function renderStatus({ rows, drift, recovered_from, bd_reachable, operator, gat
     const n = (ids) => `${ids.length} (${ids.slice(0, 5).map((x) => `#${x}`).join(', ')}${ids.length > 5 ? ', ...' : ''})`;
     lines.push(`Pull requests: ${prs.map(([name, ids]) => `${name} ${n(ids)}`).join('; ')}`, '');
   }
-  if (bd_reachable === false) { lines.push('Warning: bd unreachable from role directories: run bd init in the project root, then rerun prepare-role so the roles get BEADS_DIR'); lines.push(''); }
+  if (bd_reachable === false && !(unread || []).some((u) => /^the work tracker/.test(u))) { lines.push('Warning: bd unreachable from role directories: run bd init in the project root, then rerun prepare-role so the roles get BEADS_DIR'); lines.push(''); }
   if (recovered_from) { lines.push(`Note: roster.json was unreadable and moved to ${recovered_from}; the roster restarts empty.`); lines.push(''); }
   for (const w of warnings || []) lines.push(`Warning: ${w}`);
   lines.push('To change a model: edit roles[].model in .delivery/team/team.json, rerun prepare-role for that instance, restart its session.');
@@ -341,7 +354,60 @@ function renderStatus({ rows, drift, recovered_from, bd_reachable, operator, gat
   return lines.join('\n');
 }
 
-module.exports = { teamStatus, renderStatus, operatorStatus, gateStatus, idleStatus, reviewStatus, andonStatus };
+// Every program this status asks, started together, each with one time limit: the open sessions, the tracker (every bead,
+// and what is ready), the product's open pull requests in one call, and the runs of its main build. Asked one by one, and
+// a pull request at a time, they took over a minute on a project with a long history. -> what teamStatus takes; what gave
+// no answer is a line in `unread`, and the rest of the status is printed without it.
+const READ_MS = 10000;
+const PR_FIELDS = 'number,state,headRefOid,mergeable,statusCheckRollup';
+async function readAhead(root, { env = process.env, ms = READ_MS } = {}) {
+  const T = require('./lib/timed.js');
+  const P = require('./lib/gh-pr.js');
+  const AN = require('./lib/andon.js');
+  const { team } = loadManifest(root);
+  const unread = [];
+  const repo = P.productRepoOf(team);
+  const branch = (team && typeof team.product_branch === 'string' && team.product_branch) || 'main';
+  const bdRun = (args) => T.run('bd', args, { cwd: root, env: B.bdEnv(root, env), ms });
+  const LIST = ['list', '--json', '--limit', '0', '--all'];
+  const READY = ['ready', '--json', '--limit', '0'];
+  // the pull requests are asked about only when a review record waits on one
+  const R = require('./lib/reviews.js');
+  let waits = false;
+  try { waits = R.listPrs(root).some((pr) => !R.read(root, pr).rows.some((r) => r.type === 'merged')); } catch (err) { waits = false; }
+  const [agents, where, list, ready, prs, runs] = await Promise.all([
+    T.run(env.DELIVERY_CLAUDE_BIN || 'claude', ['agents', '--json'], { env, ms }),
+    bdRun(['where']), bdRun(LIST), bdRun(READY),
+    repo && waits ? T.run('gh', ['pr', 'list', '-R', repo, '--state', 'open', '--limit', '200', '--json', PR_FIELDS], { cwd: root, env, ms }) : null,
+    repo ? T.run('gh', AN.runsArgs(repo, branch), { cwd: root, env, ms }) : null,
+  ]);
+  const json = (r) => { try { const j = JSON.parse(r.out); return Array.isArray(j) ? j : null; } catch (err) { return null; } };
+  const reachable = where.ok || list.ok;
+  if (reachable && !list.ok) unread.push(`the work tracker (bd list: ${list.why}); stories, stops, stalls and idle time are left out or incomplete below`);
+  else if (!reachable && (where.timedOut || list.timedOut)) unread.push(`the work tracker (bd: ${list.why}); stories, stops, stalls and idle time are left out or incomplete below`);
+  else if (reachable && !ready.ok) unread.push(`what is ready in the work tracker (bd ready: ${ready.why}); idle time and stalls are left out`);
+  const got = new Map([[LIST.join(' '), list], [READY.join(' '), ready]]);
+  const store = B.onceBd(B.makeBd({ cwd: root, run: (args) => {
+    const r = got.get(args.join(' '));
+    if (!r) return execFileSync('bd', args, { cwd: root, env: B.bdEnv(root, env), stdio: ['ignore', 'pipe', 'pipe'], timeout: 3000, maxBuffer: 256 * 1024 * 1024 });
+    if (!r.ok) throw new Error(r.why);
+    return r.out;
+  } }));
+  const open = json(agents);
+  const openPrs = prs && prs.ok ? json(prs) : null;
+  if (prs && !openPrs) unread.push(`the open pull requests on GitHub (${prs.why || 'no list'}); where they stand is from the review records alone`);
+  const runList = runs && runs.ok ? json(runs) : null;
+  if (runs && !runList) unread.push(`the main build on GitHub (${runs.why || 'no list'}); whether it is red is from the record alone`);
+  const byNumber = new Map((openPrs || []).map((p) => [String(p.number), p]));
+  return {
+    open, store, unread, bdCheck: () => reachable,
+    ciGh: () => (runList ? { runs: runList } : { unavailable: 'not read' }),
+    // a list cut at its limit cannot say a pull request is closed
+    gh: openPrs ? (pr) => byNumber.get(String(pr)) || (openPrs.length < 200 ? { notOpen: true } : null) : () => null,
+  };
+}
+
+module.exports = { readAhead, teamStatus, renderStatus, operatorStatus, gateStatus, idleStatus, reviewStatus, andonStatus };
 
 if (require.main === module) {
   const idx = process.argv.indexOf('--project');
@@ -350,9 +416,10 @@ if (require.main === module) {
   }
   const root = idx >= 0 ? path.resolve(process.argv[idx + 1]) : findProjectRoot(process.cwd());
   if (!root) { console.error('team-status: no .delivery/team/team.json found from here; pass --project <root>'); process.exit(2); }
-  let status;
-  const open = require('./host-manager.js').sessionsNow({ env: process.env });
-  try { status = teamStatus(root, { open, self: process.env.CLAUDE_CODE_SESSION_ID }); } catch (err) { console.error(`team-status: ${err.message}`); process.exit(2); }
-  console.log(renderStatus(status, root));
-  process.exit(hasDrift(status.drift) ? 1 : 0);
+  (async () => {
+    const status = teamStatus(root, { ...(await readAhead(root)), self: process.env.CLAUDE_CODE_SESSION_ID });
+    // written whole before the exit: a pipe takes a long status in parts
+    process.exitCode = hasDrift(status.drift) ? 1 : 0;
+    process.stdout.write(`${renderStatus(status, root)}\n`);
+  })().catch((err) => { console.error(`team-status: ${err.message}`); process.exitCode = 2; });
 }

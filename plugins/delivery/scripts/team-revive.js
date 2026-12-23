@@ -143,10 +143,10 @@ function stopServer(serverPid, sessionPid, { kill = (p, sig) => process.kill(p, 
 }
 
 // The open pull requests of the product repository, or { unreadable } with why.
-function openPrs(team, env) {
+function openPrs(team, env, timeout = 20000) {
   const repo = require('./lib/gh-pr.js').productRepoOf(team);
   if (!repo) return { unreadable: 'the product repository is not known: team.json has no product_github' };
-  const r = require('child_process').spawnSync('gh', ['pr', 'list', '--repo', repo, '--state', 'open', '--json', 'number,headRefName', '--limit', '200'], { encoding: 'utf8', env, timeout: 20000 });
+  const r = require('child_process').spawnSync('gh', ['pr', 'list', '--repo', repo, '--state', 'open', '--json', 'number,headRefName', '--limit', '200'], { encoding: 'utf8', env, timeout });
   if (r.status !== 0) return { unreadable: `gh pr list --repo ${repo} failed: ${String(r.stderr || r.error || `exit ${r.status}`).trim().split('\n')[0].slice(0, 160)}` };
   let j = null;
   try { j = JSON.parse(r.stdout); } catch (err) { return { unreadable: 'gh pr list gave no JSON' }; }
@@ -678,7 +678,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, ...deps } = {}) {
   return { code, out: r.lines.join('\n') };
 }
 
-module.exports = { psAll, RC_SERVER, loadedInstalled, spawnRemote, startOwnUnit, unitOps, unitSettleOf, tellTwice, main, revive, gather, startEnv, refusal, callerRefusal, serverAlive, serverOf, stopServer, systemdRunOf, settleStarts, exited, systemdRunRefused };
+module.exports = { openPrs, psAll, RC_SERVER, loadedInstalled, spawnRemote, startOwnUnit, unitOps, unitSettleOf, tellTwice, main, revive, gather, startEnv, refusal, callerRefusal, serverAlive, serverOf, stopServer, systemdRunOf, settleStarts, exited, systemdRunRefused };
 
 if (require.main === module) {
   let r;

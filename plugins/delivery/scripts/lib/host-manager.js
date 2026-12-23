@@ -29,11 +29,12 @@ const stateDir = (env, home) => path.join(stateHome(env, home), 'delivery', 'hos
 const outageFile = (env, home) => path.join(stateDir(env, home), 'outages.ndjson');
 const unitDir = (home = os.homedir()) => path.join(home, '.config', 'systemd', 'user');
 
-// { teams: [root] }, or { teams: [], unreadable } when the file is there but cannot be read: a missing
-// file is an empty list (no install has run yet), never an error
+// { teams: [root] }, or { teams: [], unreadable } when the file is there but cannot be read. Only a file that is not
+// there is an empty list (no install has run yet): any other failed read (no permission, a bad disk) is unreadable, or
+// the next write would replace a list nobody read.
 function readHostTeams(file) {
   let text;
-  try { text = fs.readFileSync(file, 'utf8'); } catch (err) { return { teams: [] }; }
+  try { text = fs.readFileSync(file, 'utf8'); } catch (err) { return err.code === 'ENOENT' ? { teams: [] } : { teams: [], unreadable: `${file} cannot be read (${err.code || err.message})`, denied: ['EACCES', 'EPERM'].includes(err.code) }; }
   try {
     const j = JSON.parse(text);
     const teams = j && Array.isArray(j.teams) ? j.teams.filter((t) => typeof t === 'string' && path.isAbsolute(t)) : null;
@@ -41,18 +42,55 @@ function readHostTeams(file) {
   } catch (err) { return { teams: [], unreadable: `${file} is not JSON` }; }
 }
 
-// Adds root to the host file, sorted and once: running an install twice leaves the file as it was.
-// Written aside and renamed in, so a reader never sees half a file. Returns whether the file changed.
-function addHostTeam(file, root) {
-  const r = readHostTeams(file);
-  if (r.unreadable) throw new Error(`${r.unreadable}; it was left as it is`);
-  const teams = [...new Set([...r.teams, path.resolve(root)])].sort();
-  if (teams.length === r.teams.length && teams.every((t, i) => t === r.teams[i])) return false;
-  fs.mkdirSync(path.dirname(file), { recursive: true });
+// The list is this machine's only record of a team whose own host job is not installed, and it was lost once: overwritten,
+// with no copy. So every write keeps copies beside it, host-teams.json.bak-1 (the newest) to .bak-5: the list as it stood
+// before the write and as the write left it, each different text once. Nothing restores one by itself.
+const BACKUPS = 5;
+const backupFiles = (file) => Array.from({ length: BACKUPS }, (_, i) => `${file}.bak-${i + 1}`);
+// aside and renamed in, so a reader never sees half a file
+function put(file, text) {
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, `${JSON.stringify({ teams }, null, 2)}\n`);
-  fs.renameSync(tmp, file);
-  return true;
+  try { fs.writeFileSync(tmp, text); fs.renameSync(tmp, file); } catch (err) { try { fs.unlinkSync(tmp); } catch (e) { /* never made */ } throw err; }
+}
+// Best effort: a copy that cannot be written is said and never keeps a team off the list. -> null, or why not
+function keepBackup(file, text) {
+  const names = backupFiles(file);
+  const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch (err) { return null; } };
+  const kept = names.map(read).filter((x) => x !== null);
+  if (kept[0] === text) return null;
+  // back to front, so a run stopped halfway leaves a copy twice and never none
+  const next = [text, ...kept.filter((x) => x !== text)].slice(0, BACKUPS);
+  try { for (let i = next.length - 1; i >= 0; i--) put(names[i], next[i]); } catch (err) { return `no copy of ${file} could be kept (${err.code || err.message})`; }
+  return null;
+}
+// The copies as they are: [{ file, teams }] newest first, the unreadable ones left out.
+function hostTeamBackups(file) {
+  return backupFiles(file).filter((f) => fs.existsSync(f)).map((f) => ({ file: f, ...readHostTeams(f) })).filter((b) => !b.unreadable).map(({ file: f, teams }) => ({ file: f, teams }));
+}
+
+// Adds root to the host file, sorted and once: running an install twice leaves the file as it was. Whole or not at all:
+// one writer at a time, written aside and renamed in. Returns whether the file changed; say(line) is told of a copy that
+// could not be kept.
+function addHostTeam(file, root, { say = () => {} } = {}) {
+  return require('./lock.js').withLock(`${file}.lock`, () => {
+    const r = readHostTeams(file);
+    if (r.unreadable) throw new Error(`${r.unreadable}; it was left as it is`);
+    let was = null;
+    try { was = fs.readFileSync(file, 'utf8'); } catch (err) { was = null; }
+    const teams = [...new Set([...r.teams, path.resolve(root)])].sort();
+    if (teams.length === r.teams.length && teams.every((t, i) => t === r.teams[i])) {
+      // a list written before copies were kept gets its first one here; later ones only with a write, or the copies
+      // would follow a list that somebody cut
+      if (was !== null && !hostTeamBackups(file).length) { const no = keepBackup(file, was); if (no) say(no); }
+      return false;
+    }
+    const text = `${JSON.stringify({ teams }, null, 2)}\n`;
+    const before = was === null ? null : keepBackup(file, was);
+    put(file, text);
+    const no = keepBackup(file, text) || before;
+    if (no) say(no);
+    return true;
+  });
 }
 
 // The project root of each watchdog host job installed for this user: its service's WorkingDirectory
@@ -414,4 +452,4 @@ function alertText(silent, result) {
   return out.join(' ');
 }
 
-module.exports = { UNIT, TICK_SERVICE, TICK_TIMER, ROLE, SILENT_MS, WATCHDOG_UNIT_RE, configHome, stateHome, hostFile, stateDir, outageFile, unitDir, readHostTeams, addHostTeam, unitRoots, teamRoots, parseShow, unitState, unitLine, holderOf, holding, teamState, teamLine, statusLines, restartPlan, restartLines, silences, readLedger, openOutages, appendRow, alertText, duration, confirmation, waiting };
+module.exports = { UNIT, TICK_SERVICE, TICK_TIMER, ROLE, SILENT_MS, WATCHDOG_UNIT_RE, configHome, stateHome, hostFile, stateDir, outageFile, unitDir, readHostTeams, addHostTeam, hostTeamBackups, unitRoots, teamRoots, parseShow, unitState, unitLine, holderOf, holding, teamState, teamLine, statusLines, restartPlan, restartLines, silences, readLedger, openOutages, appendRow, alertText, duration, confirmation, waiting };

@@ -310,6 +310,14 @@ The State column says what each role is doing now:
 
 When the open sessions cannot be listed, a warning says so and `live` then means only that the role was seen lately.
 
+**When something is wrong**, ask one command. It changes nothing, needs no role, and answers in seconds, also when much is broken:
+
+```
+node <plugin-root>/scripts/look.js --project <project-root>
+```
+
+The first line says whether the team works. Then come the problems, the worst first, each with why, the next step, who may take it, and the command. Without `--project` it shows every team on this machine.
+
 ## A team without a Chief of Staff
 
 No preset leaves the Chief of Staff out. Write `team.json` and `hosts.json` yourself ([step 1](#1-write-the-team-manifest)) without the `chief-of-staff` role, commit them, and run `start.js` as usual: it keeps an existing manifest. `--launch` starts every role in it, `--keep-alive` installs the watchdog job and no Chief of Staff unit, and the last lines name the Product Manager as the role to talk to.

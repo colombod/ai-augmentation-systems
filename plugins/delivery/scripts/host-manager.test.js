@@ -1507,6 +1507,54 @@ test('the team list: the host file and the installed watchdog units together, ea
   assert.equal(HM.stateDir({ XDG_STATE_HOME: '/s' }, '/h'), path.join('/s', 'delivery', 'host-manager'));
 });
 
+test('the team list keeps copies beside it: the list before and after each write, the newest first, five at most, none of a call that changes nothing', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'copies-'));
+  const file = path.join(dir, 'host-teams.json');
+  const copies = () => HM.hostTeamBackups(file).map((b) => b.teams.join(' '));
+  // a list from before copies were kept: a call that changes nothing makes its first one
+  fs.writeFileSync(file, JSON.stringify({ teams: ['/a'] }));
+  assert.equal(HM.addHostTeam(file, '/a'), false);
+  assert.deepEqual(copies(), ['/a']);
+  HM.addHostTeam(file, '/b');
+  assert.deepEqual(copies(), ['/a /b', '/a']);
+  // cut by hand: what is on disk before the write is kept too, and the longer copies stay
+  fs.writeFileSync(file, JSON.stringify({ teams: ['/c'] }));
+  assert.equal(HM.addHostTeam(file, '/c'), false);
+  assert.deepEqual(copies(), ['/a /b', '/a'], 'a cut list never becomes a copy by a call that writes nothing');
+  HM.addHostTeam(file, '/d');
+  assert.deepEqual(copies(), ['/c /d', '/c', '/a /b', '/a']);
+  assert.equal(HM.hostTeamBackups(file)[0].file, `${file}.bak-1`);
+  HM.addHostTeam(file, '/e'); HM.addHostTeam(file, '/f');
+  assert.deepEqual(copies(), ['/c /d /e /f', '/c /d /e', '/c /d', '/c', '/a /b']);
+  // nothing half written is left, and a damaged copy is left out
+  assert.deepEqual(fs.readdirSync(dir).filter((f) => !/^host-teams\.json(\.bak-[1-5])?$/.test(f)), []);
+  fs.writeFileSync(`${file}.bak-1`, 'nope');
+  assert.equal(copies().length, 4);
+  // a list that cannot be read is not written, and pushes no copy out
+  fs.writeFileSync(file, 'nope');
+  assert.throws(() => HM.addHostTeam(file, '/g'), /left as it is/);
+  assert.equal(copies().length, 4);
+});
+
+test('the team list: only a missing file is an empty list, and a copy that cannot be kept is said and keeps no team off it', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'copies-'));
+  const file = path.join(dir, 'host-teams.json');
+  fs.writeFileSync(file, JSON.stringify({ teams: ['/a', '/b'] }));
+  const read = fs.readFileSync;
+  fs.readFileSync = function readFileSync(p, ...x) { if (p === file) throw Object.assign(new Error('EIO'), { code: 'EIO' }); return read.call(this, p, ...x); };
+  try { assert.throws(() => HM.addHostTeam(file, '/c'), /cannot be read \(EIO\); it was left as it is/); } finally { fs.readFileSync = read; }
+  assert.deepEqual(HM.readHostTeams(file).teams, ['/a', '/b']);
+  fs.mkdirSync(`${file}.bak-1`);
+  const said = [];
+  const say = (l) => said.push(l);
+  assert.equal(HM.addHostTeam(file, '/a', { say }), false);
+  assert.equal(HM.addHostTeam(file, '/c', { say }), true);
+  assert.deepEqual(HM.readHostTeams(file).teams, ['/a', '/b', '/c']);
+  assert.equal(said.length, 2);
+  assert.match(said[1], /no copy of \S+ could be kept \(E\w+\)/);
+  assert.deepEqual(fs.readdirSync(dir).filter((f) => /tmp|lock/.test(f)), [], 'nothing half written is left');
+});
+
 test('the watchdog pass starts the host manager\'s unit when it is installed and stopped, one row; a running or absent unit is left alone', () => {
   const m = machine();
   const svc = path.join(HM.unitDir(m.home), HM.UNIT);

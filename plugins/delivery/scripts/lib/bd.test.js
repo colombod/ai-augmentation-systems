@@ -187,3 +187,25 @@ test('rv-216: a timeout is not read again, an error is; show() reads once; a tim
   const warned = makeBd({ env: bdThat('echo "warning: beads.role not configured (GH#2950)." >&2; sleep 5'), timeoutMs: 300 }).lookup('ex-1');
   assert.deepEqual(warned, { error: 'bd did not answer within 300 ms (timed out)' });
 });
+
+test('onceBd asks once for everything, filters as bd does, asks alone for a few it does not hold, and never tries a failed read again', () => {
+  const { onceBd } = require('./bd.js');
+  const calls = [];
+  const beads = [{ id: 'a', status: 'open', labels: ['story'], assignee: 'x' }, { id: 'b', status: 'closed', labels: ['story'] }, { id: 'c', status: 'in_progress' }];
+  const s = onceBd({ list: (o) => { calls.push(`list ${JSON.stringify(o)}`); return beads; }, ready: () => { calls.push('ready'); return [beads[0]]; }, show: (id) => { calls.push(`show ${id}`); return { id }; } });
+  const ids = (l) => l.map((b) => b.id).join('');
+  assert.equal(ids(s.list()), 'ac', 'closed ones only with all');
+  assert.equal(ids(s.list({ all: true })), 'abc');
+  assert.equal(ids(s.list({ label: 'story' })), 'a');
+  assert.equal(ids(s.list({ label: 'story', all: true })), 'ab');
+  assert.equal(ids(s.list({ status: 'in_progress,closed' })), 'bc');
+  assert.equal(ids(s.list({ assignee: 'x' })), 'a');
+  assert.equal(s.show('b').status, 'closed');
+  assert.equal(ids(s.ready()) + ids(s.ready()), 'aa');
+  assert.deepEqual(['p', 'p', 'q', 'r', 't', 't'].map((id) => (s.show(id) ? 1 : 0)), [1, 1, 1, 1, 0, 0]);
+  assert.deepEqual(calls, ['list {"all":true}', 'ready', 'show p', 'show q', 'show r']);
+  let tries = 0;
+  const bad = onceBd({ list: () => { tries++; throw new Error('locked'); }, ready: () => { tries++; return []; }, show: () => { tries++; return null; } });
+  for (let i = 0; i < 2; i++) { assert.throws(() => bad.list(), /locked/); assert.throws(() => bad.ready(), /locked/); assert.equal(bad.show('a'), null); }
+  assert.equal(tries, 1);
+});

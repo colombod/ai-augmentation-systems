@@ -45,7 +45,9 @@ function bdEnv(root, env = process.env) {
   return out;
 }
 
-function makeBd({ cwd, env, timeoutMs } = {}) {
+// run(args): the output of `bd <args>`, or a throw, in place of starting bd here (team-status.js reads it beside its
+// other sources first)
+function makeBd({ cwd, env, timeoutMs, run } = {}) {
   // `list --all` returns about 1 KB per bead; the 1 MB default buffer would fail near a thousand beads.
   // A hook passes a shorter timeout so its own deadline holds.
   const opts = { cwd: cwd || process.cwd(), env: env || (cwd ? bdEnv(cwd) : process.env), stdio: ['ignore', 'pipe', 'pipe'], timeout: timeoutMs || 30000, maxBuffer: 256 * 1024 * 1024 };
@@ -54,7 +56,7 @@ function makeBd({ cwd, env, timeoutMs } = {}) {
 
   function exec(args) {
     try {
-      return execFileSync('bd', args, opts).toString();
+      return run ? String(run(args)) : execFileSync('bd', args, opts).toString();
     } catch (err) {
       const stderr = err.stderr ? err.stderr.toString().trim() : '';
       // the code and signal stay on the error: a timeout after bd printed a warning is still a timeout
@@ -174,4 +176,30 @@ function makeBd({ cwd, env, timeoutMs } = {}) {
   return { exec, show, lookup, create, update, depAdd, depRemove, depsOf, list, ready, setTimeout };
 }
 
-module.exports = { makeBd, bdEnv, lookupBead, lookupProblem, readError, NOT_FOUND };
+// One reading of the tracker for a report that asks it many times. A status asked bd for each stop's bead alone, one
+// process of over a second each, and again for each list it needed: a project with 30 stops waited over a minute. Here bd
+// is asked once for every bead and once for what is ready, whatever is asked after that; a read that failed is not tried
+// again, so a tracker that hangs costs one time limit. A bead the list does not hold is asked for alone, at most
+// MISSING times. Read only: it has no write.
+const MISSING = 3;
+function onceBd(store) {
+  const kept = {};
+  const once = (k, fn) => { if (!kept[k]) { try { kept[k] = { value: fn() }; } catch (err) { kept[k] = { err }; } } if (kept[k].err) throw kept[k].err; return kept[k].value; };
+  const all = () => once('all', () => store.list({ all: true }) || []);
+  const byId = () => once('byId', () => new Map(all().map((b) => [b.id, b])));
+  let asked = 0;
+  return {
+    // as `bd list` filters: without all, closed beads are left out
+    list: ({ label, all: closedToo, assignee, status } = {}) => all().filter((b) => (status ? String(status).split(',').includes(b.status) : closedToo || b.status !== 'closed')
+      && (!label || (b.labels || []).includes(label)) && (!assignee || b.assignee === assignee)),
+    ready: () => once('ready', () => { all(); return store.ready() || []; }),
+    show(id) {
+      let m;
+      try { m = byId(); } catch (err) { return null; }
+      if (!m.has(id)) m.set(id, asked++ < MISSING ? store.show(id) : null);
+      return m.get(id);
+    },
+  };
+}
+
+module.exports = { makeBd, onceBd, bdEnv, lookupBead, lookupProblem, readError, NOT_FOUND };

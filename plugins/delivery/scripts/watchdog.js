@@ -603,7 +603,7 @@ function install(root, o, { platform = process.platform, home = os.homedir(), en
 function hostManagerSetup(root, { platform, home, env, exec, has, live }) {
   const HM = require('./lib/host-manager.js');
   const out = [];
-  try { if (HM.addHostTeam(HM.hostFile(env, home), root)) out.push(`Added ${root} to ${HM.hostFile(env, home)}, the teams the host manager serves.`); } catch (err) { out.push(`Host manager: ${root} was not added to its team list (${String(err.message).split('\n')[0]}).`); }
+  try { if (HM.addHostTeam(HM.hostFile(env, home), root, { say: (l) => out.push(`Host manager: ${l}.`) })) out.push(`Added ${root} to ${HM.hostFile(env, home)}, the teams the host manager serves.`); } catch (err) { out.push(`Host manager: ${root} was not added to its team list (${String(err.message).split('\n')[0]}).`); }
   if (platform === 'darwin' || !has('systemctl')) { out.push('Host manager: not installed here: its units need systemd.'); return out; }
   if (fs.existsSync(path.join(HM.unitDir(home), HM.UNIT))) return out;
   const r = require('./host-manager.js').install(root, { onlyMissing: true }, { env, home, exec, has, cwd: root, ...(live !== undefined ? { live } : {}) });
