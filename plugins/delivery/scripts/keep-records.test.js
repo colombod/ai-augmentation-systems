@@ -74,7 +74,11 @@ test('an acknowledged and a resolved warning are committed too', () => {
   const { root } = folder();
   const w = W.record(root, { kind: 'probe', bead: 'ex-1', detail: 'no probe', instance: 'delivery-lead' });
   assert.ok(W.ack(root, { id: w.id, reason: 'fixed', by: 'delivery-lead', instance: 'delivery-lead' }).ok);
-  assert.equal(modified(root), '');
+  const kept = () => git(root, 'show', 'HEAD:.delivery/warnings/delivery-lead.ndjson').split('\n').map((l) => JSON.parse(l).type);
+  assert.deepEqual(kept(), ['warning', 'ack']);
+  W.record(root, { kind: 'probe', bead: 'ex-2', detail: 'no probe', instance: 'delivery-lead' });
+  assert.equal(W.resolve(root, { bead: 'ex-2', kinds: ['probe'], by: 'delivery-lead', instance: 'delivery-lead', reason: 'fixed' }).length, 1);
+  assert.deepEqual(kept(), ['warning', 'ack', 'warning', 'ack']);
 });
 
 test('whatever else is staged, modified or new in the folder stays as it was, and no hook of the folder adds to the commit', () => {

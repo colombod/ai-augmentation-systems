@@ -118,6 +118,13 @@ test('the repository decides, not the folder: the plan\'s own pushes go, a produ
   assert.match(w.pre('git push up main') || '', /would update main/, 'a second name for the product');
 });
 
+test('a project whose plan lives in the product repository still publishes its plan', () => {
+  const w = world();
+  const teamFile = path.join(w.root, '.delivery', 'team', 'team.json');
+  fs.writeFileSync(teamFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(teamFile, 'utf8')), product_url: w.planBare }));
+  assert.equal(w.pre('git push origin main', { at: 'project', by: 'delivery-lead' }), null);
+});
+
 test('the folder a push runs in is followed: -C, cd, and a subshell\'s cd ends with it', () => {
   const w = world();
   const d = w.dir('builder-1');
