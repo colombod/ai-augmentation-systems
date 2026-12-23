@@ -7,35 +7,64 @@
 // Where a project keeps its plan inside the product repository the two are one address, so its pushes are not judged.
 // What cannot be read (a variable, a $(...)) is refused unless the part that can be read already clears the push: a
 // refused push waits for one retry with the name written out, and an unreviewed change on the default branch has shipped.
-// Not seen: what gate-commands.js does not read, a git alias, a script file, and GitHub's own API.
+// The calls before the push are followed as far as they change its folder or its branch (cd, checkout, switch, branch -m,
+// worktree add); where one leaves the branch in doubt it counts as not written out.
+// Not seen: what gate-commands.js does not read, a git alias, a script file, a clone the same command makes, gh pr
+// checkout, and GitHub's own API.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { base } = require('./gate-commands.js');
 
-const git = (dir, args) => { try { const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8', timeout: 5000 }); return r.status === 0 ? String(r.stdout || '').trim() : null; } catch (err) { return null; } };
+// Everything git is asked for one command stays well inside the hook's own limit (role-hook.js LIMIT_MS): past it the
+// push would have been held for nothing and then let through. A git that does not answer once is not asked again.
+const ASK_MS = 4000;
+const ALL_MS = 8000;
+let until = 0;
+let late = false;
+function git(dir, args) {
+  const left = Math.min(ASK_MS, until - Date.now());
+  if (late || left <= 0) { late = true; return null; }
+  try {
+    const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8', timeout: left, killSignal: 'SIGKILL' });
+    if (r.error && r.error.code === 'ETIMEDOUT') late = true;
+    return r.status === 0 ? String(r.stdout || '').trim() : null;
+  } catch (err) { return null; }
+}
 const UNREAD = /[$`]/;
-// the variables a role session has set for itself; any other is not known here
-const expand = (w) => String(w).replace(/^~(?=\/|$)/, os.homedir())
-  .replace(/\$(?:\{(HOME|DELIVERY_\w+)\}|(HOME|DELIVERY_\w+)(?!\w))/g, (all, a, b) => process.env[a || b] || all);
+// the variables a role session has set for itself, and the folder the call runs in; any other is not known here
+const expand = (w, at = null) => String(w).replace(/^~(?=\/|$)/, os.homedir())
+  .replace(/\$(?:\{(HOME|PWD|DELIVERY_\w+)\}|(HOME|PWD|DELIVERY_\w+)(?!\w))/g, (all, a, b) => ((a || b) === 'PWD' ? at : process.env[a || b]) || all);
+// the words the shell makes of a{b,c}d; a range ({a..c}) is not written out here
+function braces(w) {
+  const m = /^(.*?)\{([^{}]*(?:,|\.\.)[^{}]*)\}(.*)$/s.exec(w);
+  if (!m || m[1].endsWith('$')) return [w];
+  return (m[2].includes(',') ? m[2].split(',') : ['$__range']).flatMap((x) => braces(`${m[1]}${x}${m[3]}`));
+}
 
 const GLOBAL_VALUE = ['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env', '--attr-source'];
 const LONG = ['all', 'branches', 'mirror', 'delete', 'tags', 'dry-run', 'repo', 'push-option', 'receive-pack', 'exec', 'recurse-submodules', 'porcelain', 'prune', 'progress',
   'force', 'force-with-lease', 'force-if-includes', 'follow-tags', 'set-upstream', 'atomic', 'verify', 'signed', 'thin', 'verbose', 'quiet', 'ipv4', 'ipv6'];
 const LONG_VALUE = ['repo', 'push-option', 'receive-pack', 'exec', 'recurse-submodules'];
 
-// { globals, remote, refs, flags: Set } of a `git push`, or null for any other call
-function pushOf(words) {
+// { globals, verb, args } of a git call, or null for any other
+function gitOf(words) {
   if (!/^git(?:\.exe)?$/.test(base(words[0]))) return null;
   let i = 1;
   while (i < words.length && words[i].startsWith('-')) i += GLOBAL_VALUE.includes(words[i]) ? 2 : 1;
-  if (words[i] !== 'push') return null;
-  const globals = words.slice(1, i).map(expand);
+  return { globals: words.slice(1, i), verb: words[i], args: words.slice(i + 1).flatMap(braces) };
+}
+
+// { remote, refs, flags: Set } of a `git push`, or null for any other call
+function pushOf(call) {
+  const g = Array.isArray(call) ? gitOf(call) : call;
+  if (!g || g.verb !== 'push') return null;
+  const words = g.args;
   const flags = new Set();
   const rest = [];
   let repo = null;
-  for (i++; i < words.length; i++) {
+  for (let i = 0; i < words.length; i++) {
     const w = words[i];
     if (w === '--') { rest.push(...words.slice(i + 1)); break; }
     if (w.startsWith('--')) {
@@ -53,19 +82,88 @@ function pushOf(words) {
       }
     } else rest.push(w);
   }
-  const [remote = repo, ...refs] = rest.map(expand);
-  // xargs adds refs that are not written here
-  return { globals, remote, refs: words.fed ? [...refs, '$fed'] : refs, flags };
+  const [remote = repo, ...refs] = rest;
+  return { remote, refs, flags };
 }
 
-// the folder a call runs in, after the cd calls before it; null when it cannot be read
-function folderOf(words, cwd) {
+// the folder a call runs in, after the cd calls before it and git's own -C; null when it cannot be read
+function folderOf(cds, cwd) {
   let at = cwd;
-  for (const c of words.cds || []) {
-    const d = expand(c);
-    at = UNREAD.test(d) || d === '-' ? null : path.isAbsolute(d) ? d : at === null ? null : path.resolve(at, d);
+  for (const c of cds || []) {
+    const d = expand(c, at);
+    at = UNREAD.test(d) || d === '-' ? null : path.isAbsolute(d) ? path.normalize(d) : at === null ? null : path.resolve(at, d);
   }
   return at;
+}
+function placeOf(g, cds, cwd) {
+  const shell = folderOf(cds, cwd);
+  const into = [];
+  const globals = [];
+  for (let i = 0; i < g.globals.length; i++) {
+    if (g.globals[i] === '-C') into.push(g.globals[++i] || '.');
+    else globals.push(expand(g.globals[i], shell));
+  }
+  // every -C is expanded by the shell, where the call was made
+  return { shell, at: folderOf(into.map((d) => expand(d, shell)), shell), globals };
+}
+
+// ---- the branch a folder is on, as the command itself changes it ----
+// what the calls before a push did: the branch each folder was put on (null: none, '$': not known), and the folders
+// `git worktree add` makes, which are not there yet to be asked
+const fresh = () => ({ on: new Map(), made: new Set(), trees: new Map() });
+const topOf = (dir) => (dir && fs.existsSync(dir) && git(dir, ['rev-parse', '--show-toplevel'])) || dir;
+const home = (state, dir) => { for (const [t, from] of state.trees) if (dir === t || (dir || '').startsWith(t + path.sep)) return { key: t, dir: from }; return { key: topOf(dir), dir }; };
+function branchAt(state, dir) {
+  if (dir === null) return '$';
+  const h = home(state, dir);
+  if (state.on.has(h.key)) return state.on.get(h.key);
+  return fs.existsSync(dir) ? git(dir, ['symbolic-ref', '--quiet', '--short', 'HEAD']) : null;
+}
+const withBranch = (w, state, shell) => w.replace(/\$\{__branch\}/g, (all) => { const b = branchAt(state, shell); return b && b !== '$' ? b : all; });
+// Follows one call. A branch it names counts when the call can only succeed: one that is there, or a new one that is
+// not. Anything else leaves the branch unknown, since the push may run although the call failed.
+function follow(state, g, cds, cwd) {
+  if (!['checkout', 'switch', 'branch', 'worktree'].includes(g.verb)) return;
+  const { shell, at } = placeOf(g, cds, cwd);
+  if (at === null) return;
+  const args = g.args.map((w) => withBranch(expand(w, shell), state, shell));
+  const h = home(state, at);
+  const has = (ref) => fs.existsSync(h.dir) && git(h.dir, ['rev-parse', '--verify', '--quiet', ref]) !== null;
+  const isBranch = (b) => state.made.has(b) || has(`refs/heads/${b}`);
+  const named = args.filter((w) => w === '-' || w[0] !== '-');
+  if (g.verb === 'worktree') {
+    if (args[0] !== 'add') return;
+    const b = args.findIndex((w) => /^-[a-z]*[bB]$/.test(w));
+    const rest = args.filter((w, i) => i && w[0] !== '-' && i !== b + 1);
+    if (!rest[0] || UNREAD.test(rest[0])) return;
+    const dir = path.resolve(at, rest[0]);
+    state.on.set(dir, UNREAD.test(args[b + 1] || '') ? '$' : b > 0 ? args[b + 1] : rest[1] === undefined ? path.basename(dir) : isBranch(rest[1]) ? rest[1] : null);
+    state.trees.set(dir, h.dir);
+    return;
+  }
+  if (g.verb === 'branch') {
+    if (args.some((w) => /^(?:-[a-z]*[mM]|--move)$/.test(w))) {
+      const [a, b] = named;
+      if (b === undefined || a === branchAt(state, at) || UNREAD.test(a)) state.on.set(h.key, UNREAD.test(b === undefined ? a || '$' : a + b) ? '$' : b || a);
+    } else if (named[0] && !args.some((w) => w[0] === '-')) state.made.add(named[0]);
+    return;
+  }
+  const cut = args.indexOf('--');
+  const make = args.findIndex((w) => /^(?:-[a-z]*[bBcC]|--create|--force-create|--orphan)$/.test(w.split('=')[0]));
+  if (make >= 0 && (cut < 0 || make < cut)) {
+    const name = args[make].includes('=') ? args[make].split('=')[1] : args[make + 1] || '$';
+    const forced = /^(?:-[a-z]*[BC]$|--force-create)/.test(args[make]);
+    state.on.set(h.key, UNREAD.test(name) || (!forced && isBranch(name)) ? '$' : name);
+    state.made.add(name);
+    return;
+  }
+  const [name] = named;
+  if (cut >= 0 && g.verb === 'checkout' && !(cut === args.length - 1 && named.length === 1)) return; // files, not a branch
+  if (name === undefined || (g.verb === 'checkout' && named.length > 1)) return;
+  if (args.some((w) => /^(?:-d|--detach)$/.test(w))) state.on.set(h.key, null);
+  else if (isBranch(name)) state.on.set(h.key, name);
+  else if (g.verb === 'checkout' && name !== '-' && fs.existsSync(path.resolve(at, name))) return;
+  else state.on.set(h.key, '$');
 }
 
 // ---- which repository ----
@@ -94,11 +192,10 @@ function repositories({ root, team, roleDir }) {
 }
 
 // Where the push goes and which refs it takes by itself: { keys: [key] | null when unread, refs, all, current }
-function read(p, dir) {
-  const lost = dir === null || p.globals.some((g) => UNREAD.test(g));
+function read(p, { dir, globals, current }) {
+  const lost = dir === null || globals.some((g) => UNREAD.test(g));
   const at = lost ? os.tmpdir() : dir;
-  const ask = (...a) => (lost || !fs.existsSync(at) ? null : git(at, [...p.globals, ...a]));
-  const current = ask('symbolic-ref', '--quiet', '--short', 'HEAD');
+  const ask = (...a) => (lost || !fs.existsSync(at) ? null : git(at, [...globals, ...a]));
   const out = { keys: null, refs: p.refs, all: p.flags.has('all') || p.flags.has('branches') || p.flags.has('mirror'), current };
   if (p.remote && UNREAD.test(p.remote)) return { ...out, bare: !p.refs.length };
   const cfg = new Map();
@@ -115,6 +212,7 @@ function read(p, dir) {
   if (cfg.has(`remote.${name}.push`)) return { ...out, refs: cfg.get(`remote.${name}.push`) };
   if (one(`remote.${name}.mirror`) === 'true' || how === 'matching') return { ...out, all: true };
   if (how === 'nothing' || !current) return out;
+  if (current === '$') return { ...out, bare: true };
   return { ...out, refs: [((how === 'upstream' || how === 'tracking') && one(`branch.${current}.merge`)) || current] };
 }
 
@@ -124,7 +222,7 @@ function writes(ref, branches, current) {
   if (r[0] === '^') return null;
   if (r === ':') return 'yes'; // every branch both sides have
   let dst = r.slice(r.lastIndexOf(':') + 1) || r.slice(0, -1);
-  if (!r.includes(':') && (dst === 'HEAD' || dst === '@')) dst = current === null ? '$HEAD' : current;
+  if (!r.includes(':') && (dst === 'HEAD' || dst === '@')) dst = current === null || current === '$' ? '$HEAD' : current;
   const like = new RegExp(`^${dst.split(/(\$\{[^}]*\}|\$\w*|`|\*)/).map((x, i) => (i % 2 ? '.*' : x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join('')}$`);
   if (!branches.some((b) => [b, `heads/${b}`, `refs/heads/${b}`].some((x) => like.test(x)))) return null;
   return UNREAD.test(dst) ? 'unread' : 'yes';
@@ -133,17 +231,32 @@ function writes(ref, branches, current) {
 // null, or why a push in these calls is refused and what to do instead
 function pushProblem(calls, who, { cwd } = {}) {
   let known = null;
+  const state = fresh();
+  until = Date.now() + ALL_MS;
+  late = false;
   for (const words of calls) {
-    const p = pushOf(words);
-    if (!p || p.flags.has('dry-run')) continue;
+    const g = gitOf(words);
+    if (!g) continue;
+    const from = cwd || who.roleDir || process.cwd();
+    const p = pushOf(g);
+    if (!p) { follow(state, g, words.cds, from); continue; }
+    if (p.flags.has('dry-run')) continue;
     known = known || repositories(who);
-    const t = read(p, folderOf(words, cwd || who.roleDir || process.cwd()));
+    const { shell, at, globals } = placeOf(g, words.cds, from);
+    const plain = (w) => withBranch(expand(w, shell), state, shell);
+    if (p.remote) p.remote = plain(p.remote);
+    p.refs = p.refs.map(plain);
+    if (words.fed) p.refs.push('$fed'); // xargs adds refs that are not written here
+    const t = read(p, { dir: at === null ? null : home(state, at).dir, globals,
+      current: globals.some((x) => x.startsWith('--git-dir')) && at !== null ? git(at, [...globals, 'symbolic-ref', '--quiet', '--short', 'HEAD']) : branchAt(state, at) });
+    if (late) Object.assign(t, { keys: null, bare: t.bare || !p.refs.length }); // what git did not say in time is not known
     if (t.keys && !t.keys.some((k) => known.product.has(k) && !known.planning.has(k))) continue;
     const refs = t.refs.filter((r, i) => r !== 'tag' && t.refs[i - 1] !== 'tag');
     const hits = t.all ? ['yes'] : t.bare ? ['unread'] : refs.map((r) => writes(r, known.branches, t.current)).filter(Boolean);
     if (!hits.length) continue;
     const own = `git push origin HEAD:team/${who.instance}`;
     if (t.keys && hits.includes('yes')) return `this push would update ${known.branches.join(' or ')} of the product repository, which changes only by a reviewed pull request through the merge gate.\nPush your own branch (${own}) and open a pull request; the Delivery Manager merges it.`;
+    if (late) return `this push cannot be read: git did not answer in time, and it could update ${known.branches.join(' or ')} of the product repository.\nPush your own branch by name (${own}), or run it again when git answers.`;
     return `this push cannot be read: ${t.keys ? 'the branch it writes' : 'the repository it goes to'} is not written out, and it could update ${known.branches.join(' or ')} of the product repository.\nWrite it out, with no variable and no $(...): git -C <folder> push <remote> HEAD:<branch>.`;
   }
   return null;

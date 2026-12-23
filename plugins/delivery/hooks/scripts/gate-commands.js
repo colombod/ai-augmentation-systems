@@ -26,6 +26,9 @@ const MAX_DEPTH = 8; // scripts inside scripts
 const MAX_NEST = 60; // brackets inside brackets while looking for one's end
 const base = (w) => path.basename(String(w || ''));
 const SUB = '$__sub'; // stands for a substitution's output: a word that is not literal
+// the two questions a push is commonly built with, whose answer the gate can look up; any other stays SUB
+const said = (script) => (/^\s*pwd(?:\s+-[LP])?\s*$/.test(script) ? '${PWD}'
+  : /^\s*git\s+(?:branch\s+--show-current|rev-parse\s+--abbrev-ref\s+HEAD|symbolic-ref\s+(?:-q\s+|--quiet\s+)?--short\s+HEAD)\s*$/.test(script) ? '${__branch}' : SUB);
 const IN = '__in'; // a subshell's ( and ): a cd inside it ends with it
 const OUT = '__out';
 const HERE = '__here_'; // a here-document's word in the flat text: __here_<n> is bodies[n]
@@ -132,8 +135,7 @@ function open(text) {
           else if (s[i] === '`') { i = tick(i, sink); flat += SUB; }
           else if (s[i] === '$' && s[i + 1] === '(') {
             const a = s[i + 2] === '(' ? arithmetic(i + 1, s.length) : -1;
-            if (a > 0) { expand(i + 3, a, sink, nest); i = a; } else i = paren(i + 1, sink, nest);
-            flat += SUB;
+            if (a > 0) { expand(i + 3, a, sink, nest); i = a; flat += SUB; } else { const from = i + 2; i = paren(i + 1, sink, nest); flat += said(s.slice(from, i - 1)); }
           } else if (s[i] === '$' && s[i + 1] === '{') {
             const a = param(i + 1, true, sink, nest);
             if (a < 0) { top.unread = true; flat += s[i++]; } else { flat += paramText(i, a); i = a; }
@@ -158,8 +160,8 @@ function open(text) {
       }
       if ((c === '$' || c === '<' || c === '>') && s[i + 1] === '(') {
         const a = c === '$' && s[i + 2] === '(' ? arithmetic(i + 1, s.length) : -1;
-        if (a > 0) { expand(i + 3, a, sink, nest); i = a; } else i = paren(i + 1, sink, nest);
-        flat += SUB; continue;
+        if (a > 0) { expand(i + 3, a, sink, nest); i = a; flat += SUB; } else { const from = i + 2; i = paren(i + 1, sink, nest); flat += c === '$' ? said(s.slice(from, i - 1)) : SUB; }
+        continue;
       }
       if (c === '<' && s[i + 1] === '<') {
         if (s[i + 2] === '<') { flat += '<<<'; i += 3; continue; }

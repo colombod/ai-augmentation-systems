@@ -144,6 +144,61 @@ test('a push whose branch or repository is not written out is refused, unless wh
   assert.equal(w.pre('git push origin "$BRANCH"', { at: 'project' }), null, 'whatever it names, it goes to the plan');
 });
 
+test('a branch the command itself puts the folder on is the one its push writes', () => {
+  const w = world();
+  const p = path.join(w.dir('builder-1'), 'product');
+  git(p, 'branch', 'team/y');
+  // on main
+  for (const c of ['git checkout -b team/x && git push -u origin HEAD', 'git checkout -qb team/x && git commit -am x && git push', 'git switch -c team/x && git push origin HEAD', 'git switch --create=team/x && git push', 'git checkout team/y && git push',
+    'git switch team/y && git push origin HEAD', 'git checkout -B team/y && git push', 'git branch team/z && git checkout team/z && git push', 'git worktree add ../wt -b team/w && cd ../wt && git push -u origin HEAD', 'git worktree add ../wt -b team/w && git -C ../wt push -u origin HEAD',
+    'git checkout -b team/x && git push -u origin "$(git branch --show-current)"', 'git branch -m team/x && git push origin HEAD']) assert.equal(w.pre(c), null, c);
+  for (const c of ['git checkout -b team/x && git checkout main && git push', 'git checkout a.txt && git push', 'git checkout -- a.txt && git push', 'git checkout main -- a.txt && git push origin HEAD', 'git checkout . && git push', '(cd ../project && git checkout -b team/x); git push',
+    'git -C ../project checkout -b team/x && git push', 'git worktree add ../wt -b team/w && git push']) assert.match(w.pre(c) || '', /would update main/, c);
+  // it may not be on that branch when it pushes: a name git does not know, or one that is there already
+  for (const c of ['git checkout nosuch; git push', 'git switch nosuch; git push origin HEAD', 'git checkout -b team/y; git push', 'git checkout "$B" && git push', 'git switch - && git push']) assert.match(w.pre(c) || '', /^this push cannot be read/, c);
+  // from a feature branch
+  git(p, 'checkout', '-q', 'team/y');
+  for (const c of ['git checkout main && git merge team/y && git push', 'git switch main && git merge team/y && git push origin HEAD', 'git checkout -q main; git push', 'git branch -M main && git push', 'git branch -M main && git push -u origin HEAD', 'git branch -m team/y main && git push', "bash -c 'git checkout main && git push'",
+    'git -C ../product checkout main && git push', 'git checkout main && git push origin "$(git branch --show-current)"', 'git checkout -B main && git push']) assert.match(w.pre(c) || '', /would update main/, c);
+  assert.equal(w.pre('git checkout main && git pull && git checkout team/y && git merge main && git push'), null);
+  assert.equal(w.pre('git checkout main && git push origin HEAD', { at: 'project' }), null, 'the plan');
+});
+
+test('braces are read as the shell reads them', () => {
+  const w = world();
+  for (const c of ['git push origin HEAD:{main,x}', 'git push origin {team/x,main}', 'git push origin HEAD:{x,{y,main}}', 'git push {origin,main}', 'git push origin HEAD:ma{in,ny}']) assert.match(w.pre(c) || '', /would update main/, c);
+  assert.match(w.pre('git push origin HEAD:mai{m..o}') || '', /cannot be read/);
+  for (const c of ['git push origin HEAD:team/{x,y}', 'git push origin {team/x,team/main}']) assert.equal(w.pre(c), null, c);
+});
+
+test('the folder and the branch asked for in the usual ways are looked up, not refused', () => {
+  const w = world();
+  const at = '.';
+  for (const c of ['git -C "$PWD/project" push origin main', 'git -C "${PWD}/project" push origin main', 'cd "$(pwd)/project" && git push origin main', 'git -C "$(pwd)/project" push', 'cd project && git -C "$PWD" push origin main']) assert.equal(w.pre(c, { at }), null, c);
+  for (const c of ['git -C "$PWD/product" push origin main', 'cd "$(pwd)/product" && git push origin main', 'cd project && cd "$PWD/../product" && git push', 'cd product && git push origin "$(git branch --show-current)"', 'cd product && git push origin HEAD:$(git rev-parse --abbrev-ref HEAD)']) assert.match(w.pre(c, { at }) || '', /would update main/, c);
+  git(path.join(w.dir('builder-1'), 'product'), 'checkout', '-qb', 'team/x');
+  for (const c of ['git push -u origin "$(git branch --show-current)"', 'git push origin "$(git symbolic-ref --short HEAD)"']) assert.equal(w.pre(c), null, c);
+  assert.match(w.pre('git push origin "$(git branch --show-current | sed s/team.//)"') || '', /cannot be read/);
+});
+
+test('a git that does not answer holds a push no longer than the hook has, and what it did not say is not taken as clear', () => {
+  const w = world();
+  const cwd = path.join(w.dir('builder-1'), 'product');
+  const bin = path.join(w.base, 'bin');
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'git'), '#!/bin/sh\nexec sleep 60\n', { mode: 0o755 });
+  const ask = (command) => {
+    const code = `const {pushProblem}=require(${JSON.stringify(path.join(__dirname, 'gate-push.js'))}),{readCalls}=require(${JSON.stringify(path.join(__dirname, 'gate-commands.js'))});process.stdout.write(String(pushProblem(readCalls(${JSON.stringify(command)}).calls,{root:${JSON.stringify(w.root)},team:{product_url:${JSON.stringify(w.productBare)}},roleDir:${JSON.stringify(w.dir('builder-1'))},instance:'builder-1'},{cwd:${JSON.stringify(cwd)}})))`;
+    const began = Date.now();
+    const out = execFileSync(process.execPath, ['-e', code], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` } });
+    return { out, ms: Date.now() - began };
+  };
+  const r = ask('git checkout team/x && git push');
+  assert.match(r.out, /^this push cannot be read: git did not answer in time/);
+  assert.ok(r.ms < RH.LIMIT_MS.push * 0.75, `${r.ms} ms`);
+  assert.equal(ask('git push origin HEAD:team/x').out, 'null', 'a branch written out is clear without git');
+});
+
 test('the default branch is the one the product has, and a team that names another is believed', () => {
   const w = world();
   const p = path.join(w.dir('builder-1'), 'product');
