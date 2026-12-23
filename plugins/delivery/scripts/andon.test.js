@@ -129,7 +129,9 @@ function setMeta(h, id, patch) {
   const bead = Array.isArray(shown) ? shown[0] : shown;
   const meta = { ...((bead && bead.metadata) || {}), ...patch };
   for (const [k, v] of Object.entries(patch)) if (v === null) delete meta[k];
-  return h.bash('delivery-lead', `bd update ${id} --metadata '${JSON.stringify(meta)}'`);
+  // bd merges what --metadata gives, so a key goes only by name
+  const gone = Object.entries(patch).filter(([, v]) => v === null).map(([k]) => ` --unset-metadata ${k}`).join('');
+  return h.bash('delivery-lead', `bd update ${id} --metadata '${JSON.stringify(meta)}'${gone}`);
 }
 
 test('R-22 6y3: the A3 of a failed check on a bug bead with no story file closes on a later pass of the same criterion', () => {

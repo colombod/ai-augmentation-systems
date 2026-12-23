@@ -122,7 +122,7 @@ function actorOf(marker) {
 function claimTail(claim) {
   const FT = require('../../scripts/lib/first-turn.js');
   return claim
-    ? `\nYou currently hold: ${claim}. Continue it; append a note before anything else. ${FT.HELD_TURN}\n`
+    ? `\nYou currently hold: ${claim}. Continue it; append a note before anything else (start the note with "Blocked:" while a blocker noted on it still stands). ${FT.HELD_TURN}\n`
     : `\nYou hold no claim. ${FT.FIRST_TURN}\n`;
 }
 

@@ -20,7 +20,7 @@ function keepUndelivered(input, valid, now) {
   const r = IB.resolveTarget(valid.team, named, host);
   if (r.unknown) {
     const what = named === 'steward' ? `"steward" is a duty, not a session, and no role on host ${host || 'this host'} has it` : `${named} is not a role on this team`;
-    return `${what}, so the message was not kept: nobody would read it. Send it to one of: ${r.names.join(', ')}. A blocker nobody on the team can clear goes on its bead (bd update <id> --append-notes "...").`;
+    return `${what}, so the message was not kept: nobody would read it. Send it to one of: ${r.names.join(', ')}. A blocker nobody on the team can clear goes on its bead (bd update <id> --append-notes "Blocked: ...").`;
   }
   const ti = input.tool_input || {};
   const root = valid.marker.project_root;
@@ -31,7 +31,7 @@ function keepUndelivered(input, valid, now) {
   const part = size > IB.MAX_TEXT ? ` Only its first ${IB.MAX_TEXT} of ${size} characters were kept: send the rest in another message, or put it in a file and name the file.` : '';
   let started = true;
   try { started = Boolean(require('../../scripts/lib/roster.js').readRoster(root).instances[r.to]); } catch (err) { /* unreadable: assume started */ }
-  if (!started) return `${label} has never been started on this team, so the message is kept for it but the watchdog cannot wake it: nobody reads it until ${r.to} is started (start.js prints its command). Do not wait on it; record the blocker on its bead (bd update <id> --append-notes "...") and carry on.`;
+  if (!started) return `${label} has never been started on this team, so the message is kept for it but the watchdog cannot wake it: nobody reads it until ${r.to} is started (start.js prints its command). Do not wait on it; record the blocker on its bead (bd update <id> --append-notes "Blocked: ...") and carry on.`;
   return `${label} is not running, so the message is kept for it: the watchdog wakes ${r.to} with it at its next run.${part} Carry on; do not ask the operator to pass it on (team rule 0).`;
 }
 

@@ -3432,6 +3432,7 @@ const BW_NOTES = {
 const bwBead = (state, extra = {}) => ({
   id: 'ex-bw', status: ['ready', 'assigned'].includes(state) ? 'open' : 'in_progress', priority: state === 'ready' ? 0 : 1,
   assignee: state === 'ready' ? '' : `dev@pc/${B2}`, labels: ['story', ...(['merged', 'deployed'].includes(state) ? [`state-${state}`] : [])],
+  metadata: ['merged', 'deployed'].includes(state) ? { merged_pr: '7', merged_sha: 'd478aa11', ...(state === 'deployed' ? { deployed_sha: 'd478aa11' } : {}) } : {},
   created_at: iso(bwNow - 9 * H), updated_at: iso(bwNow - 5 * H), ...extra,
 });
 const BW_STATES = ['ready', 'assigned', 'in progress', 'under review', 'merged', 'deployed'];
@@ -3595,7 +3596,12 @@ test('blocked-wake c5: the report asks for a "Blocked:" note, since a plain one 
 test('blocked-wake c7: "Blocked: none" blocks nothing; bold, bulleted and lower-case notes are read, fast', () => {
   const work = (notes) => bwWork(bwStalls(bwBead('in progress', { notes }), 'in progress')).length > 0;
   for (const none of ['none', 'no', 'nothing.', 'n/a']) assert.ok(work(`Blocked: ${none}`), none);
-  assert.ok(!work('Blocked: no sign-in yet.'));
+  for (const none of ['none so far', 'None yet.', 'none, continuing', 'no, carrying on', 'No blockers', 'no blocker so far', '-', '--', '**none**']) assert.ok(work(`Blocked: ${none}`), none);
+  for (const none of ['**Blocked: none**', '**Blocked:** none', '2026-11-07 builder-2: **Blocked: none so far**']) assert.ok(work(none), none);
+  for (const real of ['no sign-in yet.', 'none of the keys work.', 'nothing works until the key is there.', 'none, but the key is missing.', 'no blocker but the missing key.', '- the key is missing.']) assert.ok(!work(`Blocked: ${real}`), real);
+  // "no" to a question whether it is unblocked lifts nothing, with a date or without
+  for (const no of ['PR: unblocked: no', 'Unblocked: no', 'unblocked: not yet', '2026-11-07 builder-2: Unblocked: no, still waiting.']) assert.ok(!work(`${BW_NOTES.dated}\n${no}`), no);
+  for (const yes of ['Unblocked: no longer waits.', 'Unblocked: no blockers left.', 'PR: unblocked: yes']) assert.ok(work(`${BW_NOTES.dated}\n${yes}`), yes);
   for (const b of ['**Blocked:** waits.', '- Blocked: waits.', 'blocked: waits.', '**Blocked**: waits.']) assert.ok(!work(b), b);
   for (const lift of ['**Unblocked:** done.', 'unblocked: done.', '- Unblocked: done.']) assert.ok(work(`${BW_NOTES.dated}\n${lift}`), lift);
   const started = Date.now();
@@ -3615,9 +3621,22 @@ test('blocked-wake c2: the role pass neither restarts nor reassigns blocked work
   assert.equal(shipped(''), 1);
   assert.equal(shipped(BW_NOTES.dated), 0);
   const p0 = (notes) => bwBead('ready', { id: 'ex-p0', notes });
-  const team = (notes) => { const top = p0(notes); return (pass([held(BW_NOTES.dated), top], { ready: [top] }).team || {}).kind || null; };
+  const team = (notes, heldFor = 5 * H) => { const top = p0(notes); return (pass([{ ...held(BW_NOTES.dated), updated_at: iso(bwNow - heldFor) }, top], { ready: [top] }).team || {}).kind || null; };
   assert.equal(team(''), 'add-builder', 'a builder holding only blocked work is still stuck for a top-priority item');
+  assert.equal(team('', 10 * 60e3), null, 'not for a blocker noted ten minutes ago: stall_hours pass first, as for any stuck work');
+  assert.equal(team('', 2.1 * H), 'add-builder');
   assert.equal(team(BW_NOTES.dated), null);
+});
+
+test('blocked-wake c7: an owner step closed in the owner queue lifts its bead: it is offered and wakes again', () => {
+  const Q = require('./lib/owner-queue.js');
+  const h = harness({});
+  const r = Q.add(h.root, { kind: 'signin', what: 'Sign in to the shop', where: 'shop.example', steps: 'Open shop.example and sign in', bead: 'ex-bw' }, { instance: COS, now: iso(bwNow - H) });
+  assert.ok(r.ok, r.error);
+  const seen = () => { const b = bwBead('ready'); const openSteps = Q.open(h.root); return [bwWork(bwStalls(b, 'ready', { openSteps })).length > 0, Boolean((require('./lib/role-watch.js').pass({ now: iso(bwNow), builders: [B2], sessions: bwQuiet(), beads: [b], ready: [b], openSteps }).team || {}).pairs)]; };
+  assert.deepEqual(seen(), [false, false], 'while the step is open');
+  assert.ok(Q.done(h.root, r.row.id, { instance: COS, now: iso(bwNow) }).ok);
+  assert.deepEqual(seen(), [true, true], 'once it is closed');
 });
 
 test('blocked-wake c2: the role pass reads the owner steps from the project', () => {

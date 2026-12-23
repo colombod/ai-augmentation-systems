@@ -1323,7 +1323,7 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   as waiting on evidence or review. A builder whose only assigned, unstarted bead is blocked is offered
   other work. A later dated note that does not start `Blocked:`, or a later line that starts `Unblocked:`,
   lifts a noted blocker; an ordinary undated line does not, and the watchdog's pass notes neither set nor
-  lift one. `Blocked: none` (or no, nothing, n/a) is no blocker. A noted blocker older than `stall_hours` is reported to the Delivery Manager, at most once in
+  lift one. `Blocked: none` (or no, nothing, no blockers, n/a, a dash; also `none so far` or `none, continuing`) is no blocker, and `Unblocked: no` lifts none. The prompts that ask a holder for a note say to start it with `Blocked:` while the blocker stands. A noted blocker older than `stall_hours` is reported to the Delivery Manager, at most once in
   24 hours while the `Blocked:` line says the same; changed words are a new report. A report asks for the owner's queue when
   the blocker names the owner or a step names the bead; a step with no blocker note is not reported.
   Messages, send-backs, handoffs and first starts wake as before, and so does the first wake for a new
@@ -1337,7 +1337,9 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
      runs, or its session was active in the last 10 minutes; never while stopped on a usage limit),
      moving (a held bead updated within `stall_hours`, or a `watch.js until` wait), and wasted wakes
      (wakes in the last 24 h that named beads, none of which was updated after the wake). A held bead
-     whose pull request waits on the manager, or that is merged or deployed, is not the holder's to move;
+     whose pull request waits on the manager, or that is merged or deployed, is not the holder's to move,
+     and blocked work (above) is nobody's: the pass neither restarts its holder nor reassigns it, and offers no
+     blocked item;
   3. what fails: not on the roster, a usage limit (with its resume time), a send-back newer than the
      holder's last move or activity, 3 or more wasted wakes, or work the holder can move unmoved for
      `stall_hours`; when nothing else fails, held work that waits on the manager quiet past `stall_hours`
@@ -1362,7 +1364,8 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
      the session list cannot be read no builder is called free, and the pass says so; when the claim check
      itself cannot be read nothing is offered and the pass says why, and an item it cannot read is named
      and left out; with none free,
-     every builder failing and top-priority work the claim check admits ready, `add-builder` names `team-role.js add builder --count
+     every builder failing, or holding only blocked work that has not moved for `stall_hours`, and top-priority work
+     the claim check admits ready, `add-builder` names `team-role.js add builder --count
      <n+1>` for Staffing to run. A builder whose only failure is work waiting on the manager is not
      stuck (that wait is the manager's), so it never adds a builder. At `budget.builders_cap`, where the
      roster command refuses, `raise-cap` asks the Chief of Staff instead, for the owner to raise the cap.
