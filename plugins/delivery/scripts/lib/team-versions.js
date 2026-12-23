@@ -110,7 +110,17 @@ function roleFolders(root, { unprepared = false } = {}) {
     if (role && role.retired) { retired.push({ instance, role: M.canonicalRoleId(role.id), dir }); continue; }
     if (unprepared || fs.existsSync(path.join(dir, MARKER))) folders.push({ instance, role: M.canonicalRoleId(role.id), dir });
   }
-  return { folders, retired, team, roster };
+  return { folders, retired, team, roster, named: new Set(M.expandInstances(team).map((i) => i.instance)) };
+}
+
+// Whether `dir` is the prepared folder of this very instance of this very project, by its own role marker; null when it
+// is, else why not. A path alone does not say so: a second checkout of a project shares its team folder's name, a
+// folder may be renamed by hand, and a roster entry may name another role's folder. Asked before an install is removed.
+function notItsFolder(dir, instance, root) {
+  const m = readJson(path.join(dir, MARKER));
+  if (!m.value || typeof m.value.instance !== 'string' || typeof m.value.project_root !== 'string') return m.unreadable || 'it holds no role marker that names its role and project';
+  if (M.canonicalRoleId(m.value.instance) === instance && real(m.value.project_root) === real(root)) return null;
+  return `its role marker says it is ${m.value.instance} of ${m.value.project_root}`;
 }
 
 const newestOf = (versions) => versions.filter(validVersion).sort(compareVersions).pop() || null;
@@ -201,8 +211,12 @@ function preparedWith(dir) {
 // record gone it is not read any more. On the release it is no problem; on another version it is one like any other,
 // until the upgrade has removed it or the session still open there is closed.
 // session: null (none runs) or { status, idle, loaded, old, unit }.
+// a retired role whose folder, by its path or the roster, is another role's
+const mismatchLine = (m) => `${m.name}/${m.instance}: retired in ${path.join(m.root, M.TEAM_REL)}, but ${m.dir} is not its folder (${m.why}): the install there is left as it is`;
 // why the install of a retired role's folder is not removed yet: its open session, and how that ends. null: none is open.
 const retiredHeld = (x) => (x.session ? `a session is still open there (${x.session.status || 'status not known'}${x.session.pid ? `, pid ${x.session.pid}` : ''}), so the install is removed once it is gone: ${x.session.unit ? `stop it with systemctl --user disable --now ${x.session.unit}` : 'close that session'}` : null);
+// how a folder whose role runs no more is named: retired in team.json, or no longer in it
+const retiredText = (x) => (x.gone ? 'no longer in team.json' : 'retired in team.json');
 const loadedText = (v) => (v === PV.OLDER_UNRECORDED ? 'an older version (not recorded)' : v);
 function snapshot({ roots, config, live, loadedOf = () => null, unitOf = () => null, pluginRoot, narrow = false }) {
   const problems = [];
@@ -214,6 +228,7 @@ function snapshot({ roots, config, live, loadedOf = () => null, unitOf = () => n
   for (const u of found.unresolved) problems.push(`${u.dir}: listed in the install record, and ${u.why}`);
   const allRoots = [...new Set([...roots, ...found.recorded.map((r) => r.root), ...found.projectFolders.map((r) => r.root)].map((r) => path.resolve(r)))];
   const products = [];
+  const mismatched = [];
   for (const root of allRoots) {
     const f = roleFolders(root);
     if (f.problem) { products.push({ root, name: path.basename(root), folders: [], problem: f.problem }); problems.push(f.problem); continue; }
@@ -223,10 +238,20 @@ function snapshot({ roots, config, live, loadedOf = () => null, unitOf = () => n
     });
     // the folders of retired roles that still hold an install: from the manifest and roster, and from the record
     const gone = new Set(f.retired.map((r) => r.instance));
+    const other = new Set();
     for (const r of [...f.retired, ...found.recorded.filter((x) => x.root === root && gone.has(x.instance))]) {
       const rec = i.entries && fs.existsSync(r.dir) ? folderInstall(i.entries, r.dir) : null;
       if (!rec || folders.some((y) => real(y.dir) === real(r.dir))) continue;
+      // a folder that is another role's, or another project's, is never this retired role's: left, and named once
+      const why = notItsFolder(r.dir, r.instance, root);
+      if (why) { if (!other.has(real(r.dir))) { other.add(real(r.dir)); mismatched.push({ name: f.team.project || path.basename(root), instance: r.instance, root, dir: r.dir, why }); } continue; }
       folders.push({ instance: r.instance, role: r.role, retired: true, dir: r.dir, installed: rec.version, installPath: rec.installPath, prefix: f.team.prefix });
+    }
+    // a role taken out of team.json altogether, its prepared folder still there: nobody can prepare it again, so its
+    // install goes as a retired role's does
+    for (const r of found.recorded.filter((x) => x.root === root && !f.named.has(M.canonicalRoleId(x.instance)) && !folders.some((y) => real(y.dir) === real(x.dir)))) {
+      const rec = folderInstall(i.entries, r.dir);
+      folders.push({ instance: r.instance, role: r.role, retired: true, gone: true, dir: r.dir, installed: rec ? rec.version : null, installPath: rec ? rec.installPath : null, prefix: f.team.prefix });
     }
     // a recorded folder the manifest and roster do not lead to (another place, another name) is read all the same
     for (const r of found.recorded.filter((x) => x.root === root && !folders.some((y) => real(y.dir) === real(x.dir)))) {
@@ -246,6 +271,7 @@ function snapshot({ roots, config, live, loadedOf = () => null, unitOf = () => n
   const reference = rel.version || newestOf(all.filter((x) => !x.retired).map((x) => x.installed).filter(Boolean));
   const referenceFrom = rel.version ? rel.from : reference ? 'the newest installed: the release could not be read' : null;
   const sessionProblems = [];
+  let uninstalls = 0; // retired roles' installs the upgrade has yet to remove, with no session in the way
   for (const p of products) {
     for (const x of p.folders) {
       const c = x.installed && reference ? compareVersions(x.installed, reference) : null;
@@ -267,9 +293,9 @@ function snapshot({ roots, config, live, loadedOf = () => null, unitOf = () => n
         // two versions on one host are never allowed, a retired role's folder included; a session still open there
         // holds the removal, so it counts with the sessions that wait (restartOnly), not with a failed install
         if (c !== 0) {
-          const line = `${tag}: retired in team.json, and its folder still has the delivery plugin ${x.installed || '(version not recorded)'} (${x.dir}): ${retiredHeld(x) || 'the upgrade removes the install; the folder and its records stay'}`;
+          const line = `${tag}: ${retiredText(x)}, and its folder still has the delivery plugin ${x.installed || '(version not recorded)'} (${x.dir}): ${retiredHeld(x) || 'the upgrade removes the install; the folder and its records stay'}`;
           problems.push(line);
-          if (x.session) sessionProblems.push(line);
+          if (x.session) sessionProblems.push(line); else uninstalls += 1;
         }
         continue;
       }
@@ -287,7 +313,7 @@ function snapshot({ roots, config, live, loadedOf = () => null, unitOf = () => n
     }
   }
   // restartOnly: every folder is installed and prepared on the reference and only running sessions are on an older one
-  return { released: rel.version || null, releasedFrom: rel.from || null, reference, referenceFrom, products, stale: found.stale, strays: found.strays, unresolved: found.unresolved, problems, sessionProblems, restartOnly: problems.length > 0 && problems.length === sessionProblems.length, ok: problems.length === 0, liveKnown: Array.isArray(live), pluginRoot, narrowed: narrow ? roots.map((r) => path.resolve(r)) : null };
+  return { released: rel.version || null, releasedFrom: rel.from || null, reference, referenceFrom, products, mismatched, sessionsWait: sessionProblems.length > 0 && problems.length === sessionProblems.length + uninstalls, stale: found.stale, strays: found.strays, unresolved: found.unresolved, problems, sessionProblems, restartOnly: problems.length > 0 && problems.length === sessionProblems.length, ok: problems.length === 0, liveKnown: Array.isArray(live), pluginRoot, narrowed: narrow ? roots.map((r) => path.resolve(r)) : null };
 }
 
 // The text of a snapshot: one block per product, then the verdict with the fix.
@@ -306,6 +332,7 @@ function lines(s, { fix } = {}) {
       out.push(`  ${x.instance.padEnd(w)}  ${x.state.padEnd(10)}  installed ${x.installed || 'none'}  ${ses}`);
     }
   }
+  if (s.mismatched && s.mismatched.length) out.push('', ...s.mismatched.map(mismatchLine));
   if (s.strays && s.strays.length) {
     out.push('', 'installed outside any onboarded product (not a role folder and not a project folder; not counted against the teams):');
     for (const x of s.strays) out.push(`  ${x.dir}  installed ${x.version || 'unknown'}; the host manager can remove it with: ${x.remove}, if the owner asks for it`);
@@ -371,4 +398,4 @@ function loadedVersion(config, { loadedInstalled, startOf = null }) {
   };
 }
 
-module.exports = { retiredHeld, installHistory, loadedText, compareVersions, validVersion, discover, preparedWith, loadedVersion, productRoots, PLUGIN, MARKETPLACE, KEY, installs, folderInstall, released, roleFolders, newestOf, startProblem, snapshot, lines, upgradeCommand, readJson };
+module.exports = { retiredHeld, retiredText, notItsFolder, mismatchLine, installHistory, loadedText, compareVersions, validVersion, discover, preparedWith, loadedVersion, productRoots, PLUGIN, MARKETPLACE, KEY, installs, folderInstall, released, roleFolders, newestOf, startProblem, snapshot, lines, upgradeCommand, readJson };

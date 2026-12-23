@@ -132,7 +132,7 @@ function rolePass(root, o, { bd, now, team, rows, env = {}, live, caller }) {
   if (o.json) return { code: 0, out: JSON.stringify({ ...res, noted: rec ? rec.noted : null }, null, 2) };
   const out = RW.lines(res);
   if (rec && rec.noted.length) out.push(`Noted on ${rec.noted.join(', ')}.`);
-  if (rec && rec.team) out.push(res.team.kind === 'assign' ? `Assigned ${res.team.bead} to ${res.team.to} and messaged it.` : res.team.kind === 'raise-cap' ? `Asked ${res.team.to} for the owner to raise builders_cap to ${res.team.count}.` : `Asked ${res.team.to} to add builder ${res.team.count}; the next pass assigns ${res.team.bead} to it.`);
+  if (rec && rec.team) out.push(res.team.kind === 'assign' ? `Assigned ${res.team.bead} to ${res.team.to} and messaged it.` : res.team.kind === 'raise-cap' ? `Asked ${res.team.to} for the owner to raise builders_cap to ${res.team.count}.` : res.team.roster ? `Told ${res.team.to} how builder ${res.team.count} is added; the pass after it registers assigns ${res.team.bead} to it.` : `Asked ${res.team.to} to add builder ${res.team.count}; the next pass assigns ${res.team.bead} to it.`);
   return { code: 0, out: out.join('\n') };
 }
 
@@ -804,7 +804,9 @@ function autoUpgrade(root, { env, home, now, dryRun, deps = {} }) {
     if (snap.ok) { W.resolve(root, { bead: null, kinds: ['upgrade'], by: 'watchdog', reason: 'the team is on one version', now: at }); return lines; }
     if (snap.restartOnly) return runUpgrade({ restartOnly: true });
     // installs are needed: once an hour, and after a failed attempt later and later
-    if (!AU.due(state.nextAt, at)) return [`Upgrade: the teams are not on one version; the next automatic attempt is after ${state.nextAt}${state.failures ? ` (${state.failures} earlier attempt${state.failures === 1 ? '' : 's'} failed)` : ''}.`];
+    // a retired role's install that could not be removed waits for that, and the sessions of the others do not
+    if (!AU.due(state.nextAt, at) && snap.sessionsWait) runUpgrade({ restartOnly: true, keepWarning: true });
+    if (!AU.due(state.nextAt, at)) return [...lines, `Upgrade: the teams are not on one version; the next automatic attempt is after ${state.nextAt}${state.failures ? ` (${state.failures} earlier attempt${state.failures === 1 ? '' : 's'} failed)` : ''}.`];
     return runUpgrade({});
 
     function runUpgrade(opts) {
@@ -818,8 +820,8 @@ function autoUpgrade(root, { env, home, now, dryRun, deps = {} }) {
         W.record(root, { kind: 'upgrade', rule: 'mixed versions are never allowed', detail: `the team upgrade failed: ${why}. The next automatic attempt is later; the Chief of Staff or the host manager runs upgrade-teams.js now, and versions.js lists what differs`, raisedBy: 'watchdog', now: at });
         lines.push(`Upgrade FAILED (${(r.failed || []).length} folder${(r.failed || []).length === 1 ? '' : 's'}): ${why}`);
       } else {
-        W.resolve(root, { bead: null, kinds: ['upgrade'], by: 'watchdog', reason: 'a later upgrade pass succeeded', now: at });
-        lines.push(`Upgrade: ${result === 'upgraded' ? 'every role folder is on the release' : `every role folder this run reached is on the release; ${(r.waiting || []).length - (r.kept || []).length} session(s) restart when idle${(r.kept || []).length ? `, and ${r.kept.length} retired role(s) keep the install until no session is open there` : ''}`}${paused ? ' (paused by the owner: no session was started or woken; only a running idle session on an older version, served by the plugin\'s own unit, was restarted onto the release, which starts no work)' : ''}.`);
+        if (!opts.keepWarning) W.resolve(root, { bead: null, kinds: ['upgrade'], by: 'watchdog', reason: 'a later upgrade pass succeeded', now: at });
+        lines.push(`Upgrade: ${result === 'upgraded' ? 'every role folder is on the release' : `every role folder this run reached is on the release; ${(r.waiting || []).length - (r.kept || []).length} session(s) restart when idle${(r.kept || []).length ? `, and ${r.keptText}` : ''}`}${paused ? ' (paused by the owner: no session was started or woken; only a running idle session on an older version, served by the plugin\'s own unit, was restarted onto the release, which starts no work)' : ''}.`);
       }
       return lines;
     }
