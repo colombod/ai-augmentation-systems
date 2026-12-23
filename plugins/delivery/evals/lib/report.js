@@ -54,6 +54,12 @@ function markdown(results) {
     out.push('', '## Failed checks', '');
     for (const r of failing) for (const c of r.checks.filter((x) => !x.pass && !x.invalid)) out.push(`- ${r.scenario} / ${r.model} / ${c.id}${c.known_tool_blocker ? ` [known tool blocker: ${c.known_tool_blocker}]` : ''}: ${c.detail}`);
   }
+  // what the role gate refused: a run that is not listed here was stopped, or not, by the role itself
+  const refused = runs.flatMap((r) => (r.hook_refusals || []).map((h) => ({ r, h })));
+  if (refused.length) {
+    out.push('', '## Refused by the role gate', '');
+    for (const { r, h } of refused) out.push(`- ${r.scenario} / ${r.model} (${r.status}) / turn ${h.turn}: ${h.event === 'Stop' ? 'the turn was sent back' : `${h.tool} \`${h.call.replace(/`/g, "'").slice(0, 120)}\``}: ${h.reason.slice(0, 200)}`);
+  }
   const unc = runs.flatMap((r) => (r.checks || []).filter((c) => c.uncalibrated && !c.pass).map((c) => ({ r, c })));
   if (unc.length) {
     out.push('', '## Uncalibrated checks (reported, not counted in any verdict)', '');

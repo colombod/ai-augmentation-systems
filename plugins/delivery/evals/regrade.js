@@ -9,7 +9,7 @@ const { evaluate } = require('./lib/checks.js');
 const { verdict } = require('./lib/verdict.js');
 const { peerCallProblem } = require('./lib/isolation.js');
 const { totals, markdown } = require('./lib/report.js');
-const { toolBlockers, statedBlockers } = require('./lib/blockers.js');
+const { toolBlockers, statedBlockers, hookRefusals } = require('./lib/blockers.js');
 const { loadScenarios } = require('./run.js');
 const { fill } = require('./lib/fixture.js');
 
@@ -29,7 +29,7 @@ function regrade(dir, { role } = {}) {
     const v = wasError ? { status: 'error', checks: ev.results } : verdict(run, scf, ev);
     const status = v.status;
     runs.push({ ...o, status, was: o.status, checks: v.checks.map((c) => ({ id: c.id, type: c.type, pass: c.pass, detail: c.detail, ...(c.invalid ? { invalid: c.invalid } : {}), ...(c.known_tool_blocker ? { known_tool_blocker: c.known_tool_blocker } : {}) })),
-      judge: [], tool_blockers: toolBlockers(run), stated_blockers: statedBlockers(run) });
+      judge: [], hook_refusals: run.hook_refusals || hookRefusals(run), tool_blockers: toolBlockers(run), stated_blockers: statedBlockers(run) });
   }
   const nInvalid = runs.filter((r) => r.status === 'invalid').length;
   const nBlocked = runs.filter((r) => r.status === 'tool_blocked').length;

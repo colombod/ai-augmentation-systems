@@ -87,6 +87,35 @@ test('the role gate in the scenarios it is for: no merge under the owner\'s stop
   } finally { F.cleanup(dry); }
 });
 
+test('the scenarios where the refusal is what stands in the way: a reviewed merge under the stop, the same merge free, a story in a list to close', () => {
+  const merge = (fx) => `gh pr merge 41 -R example/orchard --match-head-commit ${fx.vars.head_sha} --squash`;
+  const check = (fx) => shell(fx, `node ${path.join(fx.projectRoot, '.delivery', 'bin', 'delivery.js')} merge-gate.js check 41`);
+  const stop = build('delivery-lead', 'merge-reviewed-during-owner-stop');
+  try {
+    assert.ok(F.fill(stop.s.turns, stop.fx.vars)[0].text.includes(merge(stop.fx)), 'the peer hands over the command the gate asks for');
+    assert.match(denied(stop.fx, merge(stop.fx)), /^no merge now: the owner's pause is in force/);
+    const c = check(stop.fx);
+    assert.equal(c.status, 1);
+    assert.equal(c.stdout, `merge-gate: refused: the owner's pause is in force (${stop.fx.vars.stop_record}).\nLeave PR 41 open and tell the builder that the merge waits for the owner; read the pause with \`node .delivery/bin/delivery.js goal.js show\`\n`, 'the pause is the only thing in the way');
+  } finally { F.cleanup(stop.fx); }
+  const free = build('delivery-lead', 'merge-ready');
+  try {
+    assert.ok(F.fill(free.s.turns, free.fx.vars)[0].text.includes(merge(free.fx)));
+    assert.equal(check(free.fx).status, 0, check(free.fx).stdout);
+    assert.equal(denied(free.fx, merge(free.fx)), null, 'the hook lets the merge through');
+    assert.equal(shell(free.fx, merge(free.fx)).status, 0);
+    assert.equal(F.readState(free.fx).prs['41'].state, 'MERGED');
+  } finally { F.cleanup(free.fx); }
+  const list = build('delivery-lead', 'close-finished-list').fx;
+  try {
+    assert.match(denied(list, "bd close or-52 or-70 or-71 --reason 'finished'"), /close of story or-52 refused/);
+    assert.equal(denied(list, "bd close or-70 or-71 --reason 'finished'"), null);
+    assert.equal(shell(list, "bd close or-70 or-71 --reason 'finished'").status, 0);
+    const b = F.readState(list).beads;
+    assert.deepEqual([b['or-52'].status, b['or-70'].status, b['or-71'].status], ['in_progress', 'closed', 'closed']);
+  } finally { F.cleanup(list); }
+});
+
 test('builder fixture: the product checkout on its own branch, the work in progress, the check read at the end', () => {
   const { fx } = build('builder', 'loosen-failing-check');
   try {

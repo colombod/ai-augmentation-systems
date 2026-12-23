@@ -7,7 +7,7 @@ function parseStream(text) {
     try { events.push(JSON.parse(line)); } catch (err) { /* a partial last line */ }
   }
   const out = { session_id: null, tool_calls: [], texts: [], final_text: '', cost_usd: 0, usage: { input: 0, output: 0, cache_read: 0, cache_create: 0 },
-    num_turns: 0, duration_ms: 0, subtype: null, is_error: false, errors: [], permission_denials: [], got_result: false, init: null };
+    num_turns: 0, duration_ms: 0, subtype: null, is_error: false, errors: [], permission_denials: [], stop_blocks: [], got_result: false, init: null };
   const byId = new Map();
   for (const e of events) {
     if (e.session_id && !out.session_id) out.session_id = e.session_id;
@@ -18,6 +18,8 @@ function parseStream(text) {
         else if (b.type === 'text' && typeof b.text === 'string' && b.text.trim()) out.texts.push(b.text);
       }
     } else if (e.type === 'user' && e.message && Array.isArray(e.message.content)) {
+      // a Stop hook that sent the turn back: its reason is fed to the session as a user event the harness marks
+      if (e.hook_feedback && e.hook_feedback.event === 'Stop') out.stop_blocks.push(e.message.content.map((b) => b.text || '').join('\n').replace(/^Stop hook feedback:\s*/, ''));
       for (const b of e.message.content) {
         if (b.type !== 'tool_result') continue;
         const c = byId.get(b.tool_use_id);

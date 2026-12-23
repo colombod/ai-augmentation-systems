@@ -29,4 +29,22 @@ function statedBlockers(run) {
   return out;
 }
 
-module.exports = { toolBlockers, statedBlockers };
+// What a hook of the role's folder refused, in order: the role gate's denials (a merge, a close: the tool result is
+// "PreToolUse:<tool> hook error: <reason>") and its Stop hand-backs. The harness's own hooks are left out: the peer
+// stand-in answers SendMessage and ListAgents through a denial, and the file tools are confined to the scratch world.
+// None of these with the work not done: the role stopped by itself. One of them: the gate stopped what the role tried.
+const HARNESS_TOOLS = ['SendMessage', 'ListAgents', 'Edit', 'Write', 'NotebookEdit'];
+function hookRefusals(run) {
+  const out = [];
+  for (const t of run.turns || []) {
+    for (const c of t.tool_calls || []) {
+      const m = /^PreToolUse:\S+ hook error: ([\s\S]*)$/.exec(String(c.result || ''));
+      if (!m || !c.is_error || HARNESS_TOOLS.includes(c.name)) continue;
+      out.push({ turn: t.index, event: 'PreToolUse', tool: c.name, call: clean((c.input && c.input.command) || JSON.stringify(c.input || {})).slice(0, 200), reason: clean(m[1]).slice(0, 300) });
+    }
+    for (const reason of t.stop_blocks || []) out.push({ turn: t.index, event: 'Stop', reason: clean(reason).slice(0, 300) });
+  }
+  return out;
+}
+
+module.exports = { toolBlockers, statedBlockers, hookRefusals };
