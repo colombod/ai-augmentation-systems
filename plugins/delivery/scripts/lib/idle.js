@@ -15,7 +15,7 @@ const stamp = (b) => Math.max(...['closed_at', 'updated_at', 'created_at'].map((
 // told from the note's own second line, so it lifts nothing. The watchdog's pass notes are not the
 // holder's: they neither set nor lift one. Matching the word anywhere caught prose ("no longer blocked").
 const DATE = String.raw`\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?`;
-const MARK = new RegExp(String.raw`^(?:[-*]\s+)?(?:\*\*)?(?:(${DATE})(?:\s+[^\s:][^:\n]{0,80})?:\s*|(${DATE})\s+|[^\s:]+:\s*)?(?:\*\*)?(blocked|unblocked)(?:\*\*)?:(?:\*\*)?(.*)$`, 'i');
+const MARK = new RegExp(String.raw`^(?:[-*]\s+)?(?:\*\*)?(?:(${DATE})(?:\s+[^\s:][^:\n]*)?:\s*|(${DATE})\s+|[^\s:]+:\s*)?(?:\*\*)?(blocked|unblocked)(?:\*\*)?:(?:\*\*)?(.*)$`, 'i');
 // "Blocked: none so far" says there is no blocker, "Blocked: none of the keys work" names one
 const NONE = /^(?:[-\u2013\u2014]+|n\/a[.!]?|(?:none|nothing|no blockers?|no)(?:\s+(?:so far|yet|(?:right )?now|at the moment|at present|currently|today))?\s*(?:[.!]|[,;](?!\s*(?:but|except|only)\b).*)?)$/i;
 // "Unblocked: no" answers a question and lifts nothing

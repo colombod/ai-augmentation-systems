@@ -27,7 +27,7 @@ fi
 case $why in *index.lock*) refuse "another git is at work there: push again in a moment" ;; esac
 file=$(printf '%s\\n' "$why" | sed -n "s/^[^']*'\\(.*\\)'.*/\\1/p" | head -n 1)
 [ -n "$file" ] || refuse "$(printf '%s' "$why" | head -n 1)"
-refuse "$file has changes there that nobody committed, and this push changes it too: commit it there (git -C '$folder' add -- '$file' && git -C '$folder' commit -m records -- '$file'), then git pull --rebase in your clone and push again"
+refuse "$file has changes there that nobody committed, and this push changes it too: ask the team whose edit it is before anything else, then have it committed there (git -C '$folder' add -- '$file' && git -C '$folder' commit -m records -- '$file'), then git pull --rebase in your clone and push again"
 `;
 
 // Puts the hook in place, or rewrites an older one of ours. git: (dir, ...args) => output, throwing on failure.
@@ -45,6 +45,9 @@ function ensurePushHook(root, git) {
     const canon = (p) => { try { return fs.realpathSync(p); } catch (err) { return p; } };
     // a hooks folder outside the project serves other repositories too
     if (!inside(real, canon(dir)) && !inside(canon(gitDir), canon(dir))) return `git takes this folder's hooks from ${dir}, outside the project, so no ${NAME} hook was added: a push here is refused while any tracked file is modified`;
+    // git looks for a relative one from the folder a hook runs in, and this hook runs in the git directory
+    const set = ask('config', '--type=path', '--get', 'core.hooksPath');
+    if (set && !path.isAbsolute(set.trim())) return `core.hooksPath is ${set.trim()} here, a relative path, which git does not find when a push arrives, so no ${NAME} hook was added: a push here is refused while any tracked file is modified. Set it whole: git -C '${real}' config core.hooksPath '${path.resolve(real, set.trim())}', then prepare the role again`;
     const file = path.join(dir, NAME);
     const have = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
     if (have !== null && !have.includes(MARK)) return `${file} is not the plugin's and was left as it is: a push here may be refused while any tracked file is modified`;

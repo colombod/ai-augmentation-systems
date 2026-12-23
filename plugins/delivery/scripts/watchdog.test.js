@@ -3604,8 +3604,13 @@ test('blocked-wake c7: "Blocked: none" blocks nothing; bold, bulleted and lower-
   for (const yes of ['Unblocked: no longer waits.', 'Unblocked: no blockers left.', 'PR: unblocked: yes']) assert.ok(work(`${BW_NOTES.dated}\n${yes}`), yes);
   for (const b of ['**Blocked:** waits.', '- Blocked: waits.', 'blocked: waits.', '**Blocked**: waits.']) assert.ok(!work(b), b);
   for (const lift of ['**Unblocked:** done.', 'unblocked: done.', '- Unblocked: done.']) assert.ok(work(`${BW_NOTES.dated}\n${lift}`), lift);
+  // however long the author part is
+  const long = `the Delivery Manager on behalf of builder-2 (${'who is away until the review is done, '.repeat(4)}and says so)`;
+  assert.ok(!work(`2026-11-07 ${long}: Blocked: waits.`));
+  assert.ok(work(`${BW_NOTES.dated}\n2026-11-07 ${long}: Unblocked: done.`));
   const started = Date.now();
   require('./lib/idle.js').blockerOf({ notes: `2026-11-07${' '.repeat(40000)}x` });
+  require('./lib/idle.js').blockerOf({ notes: `2026-11-07 ${'a '.repeat(20000)}` });
   assert.ok(Date.now() - started < 500, `${Date.now() - started} ms`);
 });
 

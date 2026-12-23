@@ -80,7 +80,7 @@ test('a push that changes a file modified, staged or new there is refused in one
     assert.equal(said.length, 1, p.stderr);
     assert.ok(said[0].includes(`: ${file} has changes there that nobody committed`), said[0]);
     assert.ok(said[0].includes(`git -C '${fs.realpathSync(root)}' add`), said[0]);
-    assert.match(said[0], /commit it there \(git -C '.*' add -- '.*' && git -C .* commit .*\), then git pull --rebase/);
+    assert.match(said[0], /: ask the team whose edit it is before anything else, then have it committed there \(git -C '.*' add -- '.*' && git -C .* commit .*\), then git pull --rebase/);
     assert.deepEqual([git(root, 'rev-parse', 'HEAD'), git(root, 'status', '--porcelain')], before, name);
     // the way it names works, up to the conflict that is really there
     git(root, 'add', '--', file); git(root, 'commit', '-qm', 'records', '--', file);
@@ -207,6 +207,23 @@ test('a hook that is not the plugin\'s, and a hooks folder other projects share,
   assert.match(ensurePushHook(root, quiet), /outside the project, so no push-to-checkout hook was added/);
   assert.deepEqual(fs.readdirSync(shared), []);
   assert.equal(ensurePushHook(fs.mkdtempSync(path.join(os.tmpdir(), 'no-git-')), quiet), null);
+});
+
+test('a relative core.hooksPath is said with its fix, since git does not find the hook there', () => {
+  const { root, clone } = folder({ hooksPath: '.beads/hooks' });
+  git(root, 'config', 'core.hooksPath', '.beads/hooks');
+  // the hook is in place, and git really does not run it
+  assert.ok(fs.existsSync(path.join(root, '.beads', 'hooks', 'push-to-checkout')));
+  row(root);
+  const p = push(clone);
+  assert.equal(p.status, 1);
+  assert.doesNotMatch(p.stderr, /refused by the shared project folder/);
+  const said = ensurePushHook(root, quiet);
+  assert.match(said, /core\.hooksPath is \.beads\/hooks here, a relative path.*a push here is refused/);
+  const fix = /config core\.hooksPath '([^']+)'/.exec(said)[1];
+  git(root, 'config', 'core.hooksPath', fix);
+  assert.equal(ensurePushHook(root, quiet), null);
+  assert.equal(run(clone, 'push', 'origin', 'HEAD:main').status, 0);
 });
 
 test('evidence is not added to a file that lost the row the bead recorded; no file, or one ahead of the bead, is', () => {
