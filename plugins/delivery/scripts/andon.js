@@ -36,9 +36,9 @@ function lines(s) {
   const out = [];
   for (const x of s.stops) out.push(`Stopped: area ${x.area} on ${x.row} (criterion ${x.criterion} of ${x.bead}); needs ${x.missing || 'nothing'}; ${x.a3 ? `A3 ${x.a3.id} open` : `no A3 (a3.js new --trigger ${x.trigger})`}; ${x.stage}`);
   if (s.ci.red) out.push(`Stopped: CI on ${s.ci.repo ? `${s.ci.repo} ` : ''}${s.ci.branch} red since ${s.ci.since} (${s.ci.source}${s.ci.workflows && s.ci.workflows.length ? `: ${s.ci.workflows.join(', ')}` : ''}${s.ci.run ? `, ${s.ci.run}` : ''}); fixes only until every required workflow is green (${s.ci.a3 ? `${s.ci.a3.id} open` : 'a3.js new --trigger ci:main'})`);
-  for (const r of s.flaky) out.push(`Flaky: ${r.test} on ${String(r.sha).slice(0, 12)}; A3 due ${r.due.slice(0, 16)}${r.overdue && r.area && r.confirmed && !r.a3Opened ? ' (late: claims there stop)' : r.overdue ? ' (late)' : ''}${r.a3 ? `; ${r.a3.id} open` : `; a3.js new --trigger flaky:${r.test}`}`);
+  for (const r of s.flaky) out.push(`Flaky: ${r.test} on ${String(r.sha).slice(0, 12)}; A3 due ${r.due.slice(0, 16)}${r.overdue && r.area && r.confirmed && !r.a3Opened ? ' (late: the plan holds new work there)' : r.overdue ? ' (late)' : ''}${r.a3 ? `; ${r.a3.id} open` : `; a3.js new --trigger flaky:${r.test}`}`);
   for (const a of s.a3s) out.push(`A3 open: ${a.id} for ${a.trigger}`);
-  for (const c of s.chains) out.push(`Fix on fix: ${c.symptom} in PRs ${c.prs.join(', ')}; spike ${c.spike}; fix claims on it warn until andon.js ack ${c.id}`);
+  for (const c of s.chains) out.push(`Fix on fix: ${c.symptom} in PRs ${c.prs.join(', ')}; spike ${c.spike}; no further fix on it until andon.js ack ${c.id}`);
   if (s.problem) out.push(`Warning: ${s.problem}`);
   return out.length ? out : ['Nothing stops the line.'];
 }
@@ -69,7 +69,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, now, who: give
     if (!['red', 'green'].includes(arg) || !a.sha || !SHA.test(a.sha) || !a.run) return { code: 2, out: USAGE };
     const wf = a.workflow || 'main';
     const row = A.append(who.root, { type: 'ci', result: arg, workflow: wf, sha: a.sha, run: a.run, by: who.roleId, actor: who.actor || who.instance, at }, who.instance);
-    return { code: 0, row, out: arg === 'red' ? `${row.id}: CI on main red at ${a.sha.slice(0, 12)} (${wf}, ${a.run}): new claims across the product stop; fixes go on until every required workflow is green (a3.js new --trigger ci:main)` : `${row.id}: CI on main green at ${a.sha.slice(0, 12)} (${wf})` };
+    return { code: 0, row, out: arg === 'red' ? `${row.id}: CI on main red at ${a.sha.slice(0, 12)} (${wf}, ${a.run}): the plan holds new work across the product; fixes go on until every required workflow is green (a3.js new --trigger ci:main)` : `${row.id}: CI on main green at ${a.sha.slice(0, 12)} (${wf})` };
   }
 
   if (sub === 'flaky' && arg === 'confirm') {
@@ -100,7 +100,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, now, who: give
     if (!ch) return refuse(`no fix-on-fix chain ${arg}`, 'See them: andon.js show');
     if (ch.acked) return refuse(`${arg} is already acknowledged`);
     const row = A.append(who.root, { type: 'ack', target: arg, reason: String(a.reason).slice(0, 500), by: who.roleId, actor: who.actor || who.instance, at }, who.instance);
-    return { code: 0, row, out: `${row.id}: ${arg} acknowledged; fix claims on ${ch.symptom} no longer warn` };
+    return { code: 0, row, out: `${row.id}: ${arg} acknowledged; fixes on ${ch.symptom} may go on` };
   }
   return { code: 2, out: USAGE };
 }

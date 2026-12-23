@@ -37,9 +37,9 @@ test('rendered rules: records, never relays; the old "passes as the operator\'s 
   }
 });
 
-test('rules are numbered 0 to 15 in order (0 was added in front so earlier rule numbers hold); 11 is personal data, 12 operator decisions, 13 SendMessage', () => {
+test('rules are numbered 0 to 16 in order (0 was added in front so earlier rule numbers hold); 11 is personal data, 12 operator decisions, 13 SendMessage', () => {
   const nums = RULES.split('\n').map((l) => /^(\d+)\. /.exec(l)).filter(Boolean).map((m) => Number(m[1]));
-  assert.deepEqual(nums, Array.from({ length: 16 }, (_, i) => i));
+  assert.deepEqual(nums, Array.from({ length: 17 }, (_, i) => i));
   const rule = (n) => RULES.split('\n').find((l) => l.startsWith(`${n}. `));
   assert.equal(rule(11), '11. **No personal data** in a message, a bead or a pull request.');
   assert.match(rule(12), /^12\. \*\*Operator decisions are records, never relays\.\*\*/);

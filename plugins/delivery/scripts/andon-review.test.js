@@ -333,7 +333,7 @@ test('Copilot round 2: the singular pause_trigger is an area stop too; default C
   const { renderStatus: rs } = require('./team-status.js');
   const flaky = { test: 'a.spec', sha: 'c1', due: '2026-10-09T00:00:00Z', overdue: true, area: null, confirmed: false, a3Opened: false };
   const text = rs({ rows: [], drift: { missing: [], extra: [], wrong_model: [], stale: [] }, andon: { stops: [], ci: { red: false }, flaky: [flaky], a3s: [], chains: [], flow: {} } }, null);
-  assert.doesNotMatch(text, /claims there stop/);
+  assert.doesNotMatch(text, /the plan holds new work there/);
 });
 
 test('Copilot round 2: the A3 proof is refused while the evidence file disagrees with its recorded head; ci proof uses completion times', () => {

@@ -235,7 +235,7 @@ test('R-22: where gh cannot read CI, the Delivery Manager\'s `ci main red` row s
   const h = harness({ beads: { 'ex-a': story('ex-a'), 'ex-b': story('ex-b'), 'ex-fix': { id: 'ex-fix', title: 'fix' } } });
   const ci = (args) => h.bash('delivery-lead', `${h.script('andon.js')} ci ${args}`);
   assert.match(h.bash('builder-1', `${h.script('andon.js')} ci red --sha c195aa00 --run 195`).out, /the Delivery Manager's to do/);
-  assert.match(ci('red --sha c195aa00 --run 195').out, /new claims across the product stop/);
+  assert.match(ci('red --sha c195aa00 --run 195').out, /the plan holds new work across the product/);
   assert.equal(h.offered('ex-a'), false);
   const a3 = /^(a3-[a-z0-9-]+):/.exec(h.bash('delivery-lead', `${h.script('a3.js')} new --trigger ci:main`).out)[1];
   h.bash('delivery-lead', `bd update ex-fix --metadata '{"a3":"${a3}"}'`);
