@@ -252,6 +252,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, now, who: give
     const text = fill(tpl, { ...draft, ...Object.fromEntries(A.SECTIONS.map(([k]) => [k, a[k]]).filter(([, v]) => v !== undefined)) });
     fs.mkdirSync(path.dirname(fileOf(who.root, a3)), { recursive: true });
     fs.writeFileSync(fileOf(who.root, a3), text);
+    require('./lib/publish-records.js').keep(who.root, [fileOf(who.root, a3)]);
     const missing = A.missingSections(text);
     return { code: 0, a3, out: `${a3}: opened for ${t}${area ? ` (area ${area})` : ''}, in .delivery/reviews/${a3}.md\n${missing.length ? `To fill in: ${missing.join(', ')}. ` : ''}Then: a3.js close ${a3} --fix <bead> --proof <the passing row or run>` };
   }
@@ -286,6 +287,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, now, who: give
     const proofWhy = f ? andonProof(who, store, f, a.proof) : x.trigger === 'ci:main' ? ciProof(who, rows, a.proof, gh) : flakyProof(who, rows, x.trigger.slice(6), a.proof, gh);
     if (proofWhy) return refuse(proofWhy[0], proofWhy[1]);
     fs.writeFileSync(fileOf(who.root, id), text.replace(/^(---[\s\S]*?\n)(---)/, `$1closed: ${at}\n$2`));
+    require('./lib/publish-records.js').keep(who.root, [fileOf(who.root, id)]);
     const row = A.append(who.root, { type: 'a3-close', a3: id, fixes: a.fix, proof: a.proof, hash: sha12(text), by: who.roleId, actor: who.actor || who.instance, at }, who.instance);
     return { code: 0, row, out: `${id}: closed (${row.id}); fixes ${a.fix.join(', ')}, proved by ${a.proof}. The stop on ${x.trigger} lifts once nothing else holds it.` };
   }

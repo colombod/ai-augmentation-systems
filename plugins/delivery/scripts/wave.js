@@ -23,6 +23,7 @@ function readLedger(root) {
 function append(root, row) {
   fs.mkdirSync(path.dirname(ledger(root)), { recursive: true });
   fs.appendFileSync(ledger(root), `${JSON.stringify(row)}\n`);
+  require('./lib/publish-records.js').keep(root, [ledger(root)]);
 }
 
 const stateWord = (b) => G.stateText(b) || (b.status === 'in_progress' ? 'in progress' : b.status);

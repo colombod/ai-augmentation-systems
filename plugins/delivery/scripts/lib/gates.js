@@ -399,6 +399,7 @@ function appendEvidence(root, bead, row) {
     const full = { id: `ev-${bead}-${seq}`, bead, seq, prev: lines.length ? sha12(lines[lines.length - 1]) : 'start', ...require('./pii.js').scrubDeep(row) };
     const line = JSON.stringify(full);
     fs.appendFileSync(file, `${line}\n`);
+    require('./publish-records.js').keep(root, [file]);
     // the new head travels with the row, not in it
     return Object.defineProperty(full, 'head', { value: { seq, hash: sha12(line) }, enumerable: false });
   }, { strict: true, waitMs: 2000 });

@@ -281,8 +281,12 @@ git add .beads/.gitignore
 git commit -m "beads: keep the local interactions log out of git"
 ```
 
-Each clone then pulls before it pushes. Any other modified file is somebody's work: commit it or ask
-whose it is, never discard it. A project whose clones push to a separate remote is not refused for this.
+Each clone then pulls before it pushes. The records the plugin's own tools write there (warnings, evidence
+rows, the check scripts, andon and A3 records, the day's plan, the goal, the owner's steps, waves, the
+denylist, the assumption register) are committed by the tool that writes them, that file alone, so they no
+longer hold a push up; one that is still modified had a commit that failed (no git identity on the host,
+another git at work) and goes with that file's next record, or commit it by hand. Any other modified file
+is somebody's work: commit it or ask whose it is, never discard it. A project whose clones push to a separate remote is not refused for this.
 
 ### Ready and done gates
 

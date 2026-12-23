@@ -73,6 +73,7 @@ function append(root, row, writer) {
     const n = lines.length + 1;
     const full = { id: `an-${writerOf(writer)}-${n}`, n, prev: lines.length ? sha12(lines[lines.length - 1]) : 'start', ...row };
     fs.appendFileSync(file, `${JSON.stringify(full)}\n`);
+    require('./publish-records.js').keep(root, [file]);
     return full;
   }, { strict: true, waitMs: 2000 });
 }

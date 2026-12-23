@@ -112,9 +112,15 @@ function add(root, who, a) {
   // an assumption starts assumed: only a probe makes it observed
   const row = { id: A.nextId(reg.rows), statement: a.statement, kind, criteria: A.criteriaOf(a.criteria), status: 'assumed', evidence: '', owner: A.ownerOf(a.owner) };
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, A.writeRow(text, reg, row));
+  save(root, file, A.writeRow(text, reg, row));
   const next = kind === 'external-host' ? `; run materialise for its spike (it blocks ${row.criteria.map((c) => c.story).join(', ')})` : '';
   return { code: 0, out: `${row.id} added (${kind}, assumed)${next}` };
+}
+
+// the register is tracked in the shared folder: written and committed together
+function save(root, file, text) {
+  fs.writeFileSync(file, text);
+  require('./lib/publish-records.js').keep(root, [file]);
 }
 
 function appendRow(root, store, id, row) {
@@ -186,7 +192,7 @@ function settle(root, who, store, verb, aId, a) {
     return refuse(`${aId} stays ${row.status}: ${ev.why}.`, `${DM} to dispatch a probe of the real host (\`assumptions.js probe <spike> ...\`).`);
   }
   const status = verb === 'observe' ? 'observed' : 'refuted';
-  fs.writeFileSync(file, A.writeRow(text, reg, { ...row, status, evidence: a.evidence }));
+  save(root, file, A.writeRow(text, reg, { ...row, status, evidence: a.evidence }));
   const spike = ev.bead.id;
   if (status === 'observed') return { code: 0, out: `${aId} observed (${a.evidence}). Its decision owner (${A.OWNER_WORD[A.decisionOwner(row, ev.bead)] || 'DM or PM'}) acknowledges the result before a dependent story starts: assumptions.js ack ${spike} --result ${a.evidence} --decision '<decision>'` };
   const prefix = (who.team && who.team.prefix) || spike.slice(0, Math.max(0, spike.indexOf(`-${slug}-`)));
@@ -209,7 +215,7 @@ function reopen(root, who, store, aId, a, now) {
   if (!spike) return refuse(`${aId}'s refuting row is on no bead that is still there.`, 'Add the changed design as a new assumption: `assumptions.js add ...`.');
   // the reopen goes on the spike's chain, so a probe from before it no longer observes the assumption
   const full = appendRow(root, store, spike.id, { type: 'reopen', assumption: aId, after: row.evidence, by: who.roleId, actor: who.actor || who.instance, at: now || new Date().toISOString() });
-  fs.writeFileSync(file, A.writeRow(text, reg, { ...row, status: 'assumed', evidence: '' }));
+  save(root, file, A.writeRow(text, reg, { ...row, status: 'assumed', evidence: '' }));
   return { code: 0, out: `${aId} reopened (${full.id}): assumed again; only a Reality Checker probe newer than this observes it.\n${DM} to dispatch ${spike.id}.` };
 }
 
@@ -227,7 +233,7 @@ function retire(root, who, store, aId, a, now) {
   if (ev.why) return refuse(`${aId}'s refutation does not verify: ${ev.why}.`, `${DM} to dispatch a probe of the real host (\`assumptions.js probe <spike> ...\`).`);
   const was = row.criteria.map((c) => (c.ns.length ? c.ns.map((n) => `${c.story}#${n}`).join(' ') : c.story)).join(' ');
   const full = appendRow(root, store, ev.bead.id, { type: 'retire', assumption: aId, criteria: was, reason: a.reason, by: who.roleId, actor: who.actor || who.instance, at: now || new Date().toISOString() });
-  fs.writeFileSync(file, A.writeRow(text, reg, { ...row, criteria: [], retired: row.criteria }));
+  save(root, file, A.writeRow(text, reg, { ...row, criteria: [], retired: row.criteria }));
   return { code: 0, out: `${aId} retired (${full.id}): ${was} no longer rest on it.\nThe Delivery Manager re-records ready on the changed stories: ready.js <story> --record` };
 }
 
@@ -242,7 +248,7 @@ function relink(root, who, aId, a) {
   if (row.status === 'refuted' || row.retired.length) return refuse(`${aId} is refuted: it is retired, not relinked.`, `Retire it and add the new design's assumption: \`assumptions.js retire ${aId} --reason '...'\`.`);
   const before = row.criteria.map((c) => c.story).join(' ') || 'nothing';
   const next = A.criteriaOf(a.criteria);
-  fs.writeFileSync(file, A.writeRow(text, reg, { ...row, criteria: next }));
+  save(root, file, A.writeRow(text, reg, { ...row, criteria: next }));
   W.record(root, { kind: 'assumption-relinked', rule: 'R-14', bead: null, detail: `${aId} (${row.kind}, ${row.status}) moved from ${before} to ${next.map((c) => c.story).join(' ')}`, raisedBy: who.instance, instance: who.instance });
   return { code: 0, out: `${aId} now sits on ${a.criteria}; re-record ready on the stories it left and joined.` };
 }
