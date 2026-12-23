@@ -4,6 +4,14 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { run } = require('./timed.js');
 
+test('what a program left running behind it goes when the program has ended', async () => {
+  const r = await run('sh', ['-c', 'sleep 30 >/dev/null 2>&1 </dev/null & echo $$']);
+  assert.equal(r.ok, true);
+  let there = true;
+  for (let i = 0; i < 50 && there; i++) { try { process.kill(-Number(r.out), 0); await new Promise((d) => { setTimeout(d, 100); }); } catch (err) { there = false; } }
+  assert.equal(there, false);
+});
+
 test('run ends at its limit, also for a program that will not end when asked, with everything it started; and says why', async () => {
   const from = Date.now();
   const [deaf, gone, bad, fed] = await Promise.all([

@@ -645,7 +645,7 @@ function install(root, o = {}, { env = process.env, home = os.homedir(), exec, h
   const wrote = [];
   const kept = [];
   try {
-    if (HM.addHostTeam(file, root)) lines.push(`Added ${root} to ${file}`);
+    if (HM.addHostTeam(file, root, { say: (l) => lines.push(`Note: ${l}.`) })) lines.push(`Added ${root} to ${file}`);
     const lp = require('./lib/launcher.js').ensureLauncher(root, PLUGIN_ROOT, env.CLAUDE_CONFIG_DIR);
     if (lp) throw new Error(lp);
     for (const f of u.files) {

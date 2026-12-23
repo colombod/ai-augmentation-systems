@@ -1866,7 +1866,8 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   install` add their project, once, sorted) and the `WorkingDirectory=` of every installed
   `delivery-watchdog-*.service`; the file keeps a team listed after its host job unit is gone.
   Each time the plugin writes that file it keeps copies beside it, `host-teams.json.bak-1` (the newest) to
-  `.bak-5`: the list before the write and after it. Nothing puts a copy back by itself; `look.js` says when
+  `.bak-5`: the list before the write and after it. A copy that cannot be written is
+  said and never keeps a team off the list. Nothing puts a copy back by itself; `look.js` says when
   the list is gone, damaged or shorter than a copy, and names the copy to put back.
   `status [--json]` prints, per team, `<team>: <n> of <m> sessions running; down: <instances>; holding
   work: <instances>` (from `team-revive.js`'s own reading of sessions and work: an in-progress bead
@@ -2355,7 +2356,7 @@ garden does not work: 2 problems.
 ```
 
 - **What it reads:** the team file; which roles run, what holds the start of the others, and the limit on role sessions; the plugin version of each role folder and each running session; the project folder against its remote, as last fetched (it fetches nothing); the automatic job, its last run and its last look for a new version; the owner's pause; the main build on GitHub; the work tracker, the stops in force with the area each holds, and items claimed by sessions that are gone; the machine's list of teams and its copies.
-- **It answers when much is broken.** Each part is read by a process of its own with its own time limit, all at once. A part that hangs, is missing or is damaged is named (`Could not read the plugin versions: <why>`), and the others answer. It ends within about 18 seconds, and usually in two or three.
+- **It answers when much is broken.** Each part is read by a process of its own with its own time limit, all at once. A part that hangs, is missing or is damaged is named (`Could not read the plugin versions: <why>`), and the others answer. What was not read is never called fine: with an unread part the first line does not say that the team works. A team file with no `product_github` leaves the main build unread, since no repository is named to ask about. It ends within about 18 seconds, and usually in two or three.
 - **It writes no file:** no warning, no record that it ran, and a damaged file stays where it is. Every part runs with writing turned off. One thing is not in its hands: `bd` rewrites a few files of its own database whenever it is asked anything, with the same content, also when it is started with `--readonly`.
 - Exit code 0 when nothing is wrong, 1 when there is a problem or a part could not be read, 2 for a wrong option.
 

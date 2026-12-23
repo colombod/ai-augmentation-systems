@@ -35,7 +35,7 @@ function machine(o = {}) {
   for (const p of [m.acme, m.garden]) {
     const team = path.join(p.root, '.delivery', 'team', 'team.json');
     m.write(path.join(path.dirname(team), 'hosts.json'), { hosts: { pc: { kind: 'pc', bd: 'native', headless: false, desktop_apps: true } } });
-    m.write(team, { bd_host: 'pc', budget: { max_roles: 9, builders_cap: 3, staleness_hours: 2 }, ...JSON.parse(fs.readFileSync(team, 'utf8')) });
+    m.write(team, { product_github: `example/${p.name}`, bd_host: 'pc', budget: { max_roles: 9, builders_cap: 3, staleness_hours: 2 }, ...JSON.parse(fs.readFileSync(team, 'utf8')) });
     fs.mkdirSync(path.join(p.root, '.beads'));
     m.write(path.join(p.root, '.gitignore'), '.beads\n.delivery/watchdog\n');
     m.write(at('units', `${p.name}.service`), 'x');
@@ -157,7 +157,7 @@ test('the team file gone, damaged and with a mistake', () => {
   m.write(file, '{ "roles": [');
   let r = m.one();
   assert.match(r.out, /^garden does not work: .*\n\n1\. No role can work: the file that says who is on the team is damaged\./);
-  assert.match(r.out, /Put back git's last copy\. Who: a person at a terminal\./);
+  assert.match(r.out, /Put back git's last copy; changes to it that were never committed are lost\. Who: a person at a terminal\./);
   assert.match(r.out, /checkout HEAD -- \.delivery\/team\/team\.json/);
   assert.match(r.out, /Could not read [^\n]*which roles run[^\n]*: the team file must be mended first\./);
   rest(r.out, 'roles', 'versions', 'ci');
@@ -228,7 +228,7 @@ test('roles that do not run: the cause that holds them, who may start them, and 
   const only = (...ids) => m.sessions(m.running.filter((x) => ids.includes(x.sessionId)));
   only('acme-chief-of-staff', 'garden-product-manager');
   let r = m.one();
-  assert.match(r.out, /1 of 2 roles does not run: Builder\.\n   Why: the automatic job starts roles only while work is in progress, and no item is claimed/);
+  assert.match(r.out, /1 of 2 roles does not run: Builder\.\n   Why: the automatic job starts roles only while work is in progress, and there is none: no item is claimed and no pull request of the team is open/);
   assert.match(r.out, /Who: the Chief of Staff of acme, who is running\.\n   node \S*team-revive\.js start --only builder --project \S*garden/);
   // nobody at all, the Chief of Staff included: a person at a terminal
   only();
@@ -249,7 +249,7 @@ test('roles that do not run: the cause that holds them, who may start them, and 
   // the day's starts are used up
   const R = require('./lib/team-revive.js');
   const row = (h, instance) => J({ type: 'start', instance, at: new Date(Date.now() - h * 3600 * 1000).toISOString(), pid: 999999 });
-  m.write(R.ledgerFile(m.garden.root), `${[7, 6, 5, 4, 3, 2].map((h) => row(h, 'product-manager')).join('\n')}\n`);
+  m.write(R.ledgerFile(m.garden.root), `${[7, 6, 5, 4, 3, 2].flatMap((h) => [row(h, 'product-manager'), row(h, 'builder')]).join('\n')}\n`);
   r = m.one();
   assert.match(r.out, /started 6 times in the last day, the most a day allows[^\n]*\n   Next: Wait: no command goes past the limit\. Who: nobody may do this today\./);
   // the cap on role sessions, no start held by itself
@@ -266,7 +266,7 @@ test('a role folder on an old version, or with no plugin: who is off the release
   assert.match(r.out, /Not everybody is on plugin 0\.65\.19\.\n   Why: no plugin in the folder of Product Manager; an old one in the folder of Builder \(0\.65\.1\)\.\n   Next: Bring the team onto the release\..*\n   node \S*upgrade-teams\.js /);
   m.sessions([]);
   r = m.one();
-  assert.match(r.out, /Why: the Product Manager's folder has no plugin, the release is 0\.65\.19, and no session starts from another version/);
+  assert.match(r.out, /Why: the folder of the Product Manager has no plugin, the release is 0\.65\.19, and no session starts from another version/);
 });
 
 test('the project folder behind its remote, on another branch, and with a change of its own', () => {
@@ -282,11 +282,12 @@ test('the project folder behind its remote, on another branch, and with a change
 
 test('claims of sessions that are gone: a role that is down is started, one not on the team is released', () => {
   const m = machine();
-  m.beads([{ id: 'g-1', status: 'in_progress', assignee: 'x@pc/builder' }, { id: 'g-2', status: 'in_progress', assignee: 'builder-9' }, { id: 'g-3', status: 'in_progress', assignee: 'product-manager' }]);
+  m.beads([{ id: 'g-1', status: 'in_progress', assignee: 'x@pc/builder' }, { id: 'g-2', status: 'in_progress', assignee: 'Jo Owner', updated_at: new Date(Date.now() - 5 * 864e5).toISOString() }, { id: 'g-3', status: 'in_progress', assignee: 'product-manager' }]);
   m.sessions(m.running.filter((x) => x.sessionId !== 'garden-builder'));
   const r = m.one();
-  assert.match(r.out, /1 item waits for a role that does not run\.\n   Why: claimed by Builder: g-1\./);
-  assert.match(r.out, /1 item is held by a session that no longer runs\.\n   Why: claimed by builder-9, not on the team now: g-2\.[^]*bd update g-2 /);
+  assert.match(r.out, /1 item waits for a role that does not run\.\n   Why: claimed by Builder: g-1\.\n   Next: Get the Builder running: see the roles that do not run, in this list\. Who: as said there\.\n\n/);
+  assert.match(r.out, /1 item is held by somebody who is not on this team\.\n   Why: Jo Owner holds g-2; there is no sign of life from there since 5 days ago, [^\n]*\n   Next: Ask them first; release [^\n]*\n   bd -C \S*garden update g-2 /);
+  assert.equal(r.out.match(/start --only/g).length, 1, 'one start command, not two');
   assert.doesNotMatch(r.out, /g-3/);
 });
 
@@ -323,14 +324,12 @@ test('the owner\'s pause leads, and roles at rest under it are no problem; one t
 
 test('a red main build holds everything, and the build not read is said', () => {
   const m = machine();
-  const file = path.join(m.garden.root, '.delivery', 'team', 'team.json');
-  m.write(file, { ...JSON.parse(fs.readFileSync(file, 'utf8')), product_github: 'example/garden' });
   const at = new Date().toISOString();
-  m.program('gh', `echo '${J([{ databaseId: 77, workflowName: 'tests', event: 'push', status: 'completed', conclusion: 'failure', headSha: 'abc', createdAt: at, updatedAt: at, url: 'https://example.invalid/runs/77' }])}'`);
+  m.program('gh', `[ "$1" = run ] || { echo '[]'; exit 0; }; echo '${J([{ databaseId: 77, workflowName: 'tests', event: 'push', status: 'completed', conclusion: 'failure', headSha: 'abc', createdAt: at, updatedAt: at, url: 'https://example.invalid/runs/77' }])}'`);
   assert.match(m.one().out, /1\. No new build work may start: the build of the main branch is red\.\n   Why: tests fails on main/);
   m.program('gh', 'echo "not signed in" >&2; exit 4');
   const r = m.one();
-  assert.match(r.out, /Could not read the main build: gh gave no answer/);
+  assert.match(r.out, /Could not read the main build, the open pull requests: GitHub gave no answer \(not signed in\)\./);
   rest(r.out, 'ci', 'folder');
 });
 
@@ -354,4 +353,194 @@ test('--json gives the same findings; a wrong option is a usage error; no part a
   assert.equal(fs.readFileSync(m.at('calls'), 'utf8').trim().split('\n').length, 1);
   assert.match(fs.readFileSync(m.at('calls'), 'utf8'), /^--readonly list /);
   for (const a of [['--what'], ['--project'], ['--project', '--json']]) { const r = m.look(...a); assert.equal(r.code, 2); assert.match(r.err, /usage: look\.js/); }
+});
+
+// every command look printed, run by a real shell in a home of its own, with each program replaced by one that prints
+// what it was given
+const pasted = (m, out) => out.split('\n').filter((l) => /^ {3}(node|git|bd|mv|cp|chmod|gh) |^ {3}All of it: /.test(l)).map((l) => {
+  const c = l.replace(/^ {3}(All of it: )?/, '');
+  const fake = ['node', 'git', 'bd', 'mv', 'cp', 'chmod', 'gh'].map((x) => `${x}() { printf '%s\\n' "$@"; }`).join('; ');
+  return execFileSync('bash', ['-c', `${fake}\n${c}`], { encoding: 'utf8', env: { ...process.env, HOME: m.at('home') } }).trim().split('\n');
+});
+
+test('a printed command reaches its program with the real path, under a home folder and through a space and a quote', () => {
+  const m = machine();
+  const dir = m.at('home', "Jo's projects");
+  fs.mkdirSync(dir);
+  const root = path.join(dir, 'garden');
+  fs.renameSync(m.garden.root, root);
+  fs.renameSync(m.at('garden-team'), path.join(dir, 'garden-team'));
+  fs.rmSync(path.join(root, '.delivery', 'watchdog', 'installed.json'));
+  m.garden.git = null;
+  m.beads([{ id: 'g-2', status: 'in_progress', assignee: 'Jo Owner' }]);
+  const r = m.look('--project', root);
+  const ran = pasted(m, r.out);
+  assert.ok(ran.length >= 2, r.out);
+  for (const a of ran) assert.ok(a.includes(root), `${a.join(' | ')}\n${r.out}`);
+  assert.doesNotMatch(r.out, /  --project/);
+  // the short form prints its own
+  m.write(m.list, { teams: [root] });
+  const all = m.look();
+  assert.match(all.out, /All of it: /);
+  for (const a of pasted(m, all.out)) assert.ok(a.includes(root), a.join(' | '));
+  const L = require('./lib/look.js');
+  for (const [p, want] of [["~/a b/it's", "/h/a b/it's"], ['/x y', '/x y'], ['~/plain', '/h/plain'], ['/a$b`c"', '/a$b`c"']]) assert.equal(execFileSync('bash', ['-c', `printf %s ${L.q(p)}`], { encoding: 'utf8', env: { HOME: '/h' } }), want);
+});
+
+test('a damaged list with no copy: the steps printed work one after the other; a list this user may not read is no empty one', () => {
+  const m = machine();
+  const HM = require('./lib/host-manager.js');
+  m.write(m.list, '{"teams": [');
+  const r = m.look();
+  assert.match(r.out, /^Which teams are on this machine is not known\./);
+  assert.match(r.out, /Next: Move the damaged file aside, then install the automatic job of each team again/);
+  assert.throws(() => HM.addHostTeam(m.list, m.garden.root), /left as it is/);
+  execFileSync('bash', ['-c', r.out.split('\n').find((l) => /^ {3}mv /.test(l))]);
+  assert.equal(HM.addHostTeam(m.list, m.garden.root), true);
+  fs.chmodSync(m.list, 0);
+  const no = m.look();
+  assert.match(no.out, /list of teams cannot be read\.\n   Why: this user may not read \S*host-teams\.json\.\n   Next: Make it readable again\. Who: a person at a terminal\.\n   chmod u\+rw /);
+  assert.throws(() => HM.addHostTeam(m.list, '/other'), /cannot be read \(EACCES\); it was left as it is/);
+  fs.chmodSync(m.list, 0o600);
+  assert.deepEqual(HM.readHostTeams(m.list).teams, [m.garden.root]);
+});
+
+test('no start is offered that would be refused, for the roles that are down nor for a claim one of them holds', () => {
+  const m = machine();
+  const R = require('./lib/team-revive.js');
+  const down = (...ids) => m.sessions(m.running.filter((x) => !ids.includes(x.sessionId)));
+  down('garden-builder');
+  m.beads([{ id: 'g-1', status: 'in_progress', assignee: 'builder' }]);
+  const starts = (instance) => `${[7, 6, 5, 4, 3, 2].map((h) => J({ type: 'start', instance, at: new Date(Date.now() - h * 3600e3).toISOString(), pid: 999999 })).join('\n')}\n`;
+  m.write(R.ledgerFile(m.garden.root), starts('builder'));
+  let r = m.one();
+  assert.match(r.out, /Who: nobody may do this today\./);
+  assert.match(r.out, /1 item waits for a role that does not run/);
+  assert.doesNotMatch(r.out, /start --only/);
+  // one of two held back: the other is offered, and the first is not "the same way"
+  down('garden-builder', 'garden-product-manager');
+  r = m.one();
+  assert.match(r.out, /; no start is made now for the Builder \(started 6 times in the last day[^\n]*\)\.\n   Next: Start the Product Manager\. Who:[^\n]*\n   node \S*team-revive\.js start --only product-manager /);
+  // the first of them held back: the next one leads
+  m.write(R.ledgerFile(m.garden.root), starts('product-manager'));
+  assert.match(m.one().out, /Next: Start the Builder\. Who:[^\n]*\n   node \S*team-revive\.js start --only builder /);
+  fs.rmSync(R.ledgerFile(m.garden.root));
+  // its folder is gone
+  down('garden-builder');
+  fs.renameSync(m.garden.dirs.builder, `${m.garden.dirs.builder}.away`);
+  r = m.one();
+  assert.match(r.out, /Why: its role directory \S* is not on this host[^\n]*\n   Next: Mend that; a start is refused until then/);
+  assert.doesNotMatch(r.out, /start --only/);
+  fs.renameSync(`${m.garden.dirs.builder}.away`, m.garden.dirs.builder);
+  // a folder on another version, older or newer than the release
+  for (const [v, re] of [['0.65.1', /plugin 0\.65\.1, the release is[^\n]*\n   Next: Bring the team onto the release/], ['0.65.99', /plugin 0\.65\.99, which is newer than the release[^\n]*\n   Next: Wait until that version is released[^\n]*nobody may do this today/]]) {
+    const o = machine({ versions: { 'garden/builder': v } });
+    o.beads([{ id: 'g-1', status: 'in_progress', assignee: 'builder' }]);
+    o.sessions(o.running.filter((x) => x.sessionId !== 'garden-builder'));
+    const out = o.one().out;
+    assert.match(out, re);
+    assert.doesNotMatch(out, /start --only|every folder is on/);
+  }
+  // room for one more, and two are down
+  down('garden-builder', 'garden-product-manager');
+  const file = path.join(m.garden.root, '.delivery', 'team', 'team.json');
+  m.write(file, { ...JSON.parse(fs.readFileSync(file, 'utf8')), budget: { max_roles: 9, builders_cap: 3, staleness_hours: 2, role_servers_cap: 1 } });
+  m.program('ps', 'echo "1 /sbin/init"');
+  assert.match(m.one().out, /the limit on role sessions leaves room for 1 more/);
+});
+
+test('what was not read is never called fine: the folder, the main build, the job, the stops, and the first line', () => {
+  const m = machine();
+  const { git, root } = m.garden;
+  git('commit', '-q', '--allow-empty', '-m', 'a'); git('push', '-q', 'origin', 'main');
+  const sha = execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  git('reset', '-q', '--hard', 'HEAD~1');
+  fs.rmSync(path.join(root, '.git', 'objects', sha.slice(0, 2), sha.slice(2)), { force: true });
+  let r = m.one();
+  assert.match(r.out, /^garden shows no problem in what could be read\./);
+  assert.match(r.out, /Could not read the project folder: /);
+  assert.doesNotMatch(r.out, /up to date/);
+
+  const file = path.join(m.acme.root, '.delivery', 'team', 'team.json');
+  const t = JSON.parse(fs.readFileSync(file, 'utf8')); delete t.product_github;
+  m.write(file, t);
+  r = m.one(m.acme);
+  assert.match(r.out, /Could not read the main build: the team file names no product repository/);
+  assert.doesNotMatch(r.out, /is not red|is fine/);
+
+  const n = machine();
+  const at = (...p) => path.join(n.garden.root, '.delivery', ...p);
+  for (const d of ['watchdog', 'andon', 'warnings']) { fs.mkdirSync(at(d), { recursive: true }); fs.chmodSync(at(d), 0); }
+  r = n.one();
+  for (const d of ['watchdog', 'andon', 'warnings']) fs.chmodSync(at(d), 0o755);
+  assert.match(r.out, /Could not read the automatic job: watchdog cannot be read \(EACCES\)/);
+  assert.match(r.out, /Could not read every stop in force: andon cannot be read \(EACCES\)/);
+  assert.doesNotMatch(r.out, /not installed|no stop is in force|the automatic job ran/);
+  n.write(at('watchdog', 'installed.json'), '{ half');
+  assert.match(n.one().out, /Why: the record of its automatic job is damaged; its last run/);
+  n.write(at('watchdog', 'installed.json'), { kind: 'systemd', file: n.at('units', 'garden.service'), every_s: 900 });
+
+  // one small problem beside parts nobody read: the first line does not say it works
+  n.program('claude', 'exit 1');
+  n.program('systemctl', 'exit 1');
+  r = n.one();
+  assert.match(r.out, /^garden has 1 problem, and 1 part could not be read, so whether it works is not known\./);
+  assert.match(n.look().out, /^Not everything could be read, so whether every team on this machine works is not known\./);
+});
+
+test('why roles do not run: only what was read is given as the cause', () => {
+  const m = machine();
+  m.sessions(m.running.filter((x) => x.sessionId !== 'garden-builder'));
+  // a pull request of the team is work in flight, one of somebody else is not
+  m.program('gh', `[ "$1" = run ] && { echo '[]'; exit 0; }; echo '${J([{ number: 7, headRefName: 'team/builder-g-1' }, { number: 8, headRefName: 'mine' }])}'`);
+  assert.match(m.one().out, /the automatic job starts them while work is in progress \(pull request #7\), and has not yet/);
+  m.program('gh', 'echo "[]"');
+  m.program('bd', 'echo "Error: database is corrupt" >&2; exit 1');
+  const r = m.one();
+  assert.match(r.out, /whether any is could not be read in full \(claimed items\)/);
+  assert.doesNotMatch(r.out, /no item is claimed/);
+  // the last start failed: its reason and its log, not a guess
+  m.beads([{ id: 'g-1', status: 'in_progress', assignee: 'builder' }]);
+  m.program('bd', `cat ${m.at('beads.json')}`);
+  const at = new Date(Date.now() - 600e3).toISOString();
+  m.write(require('./lib/team-revive.js').ledgerFile(m.garden.root), `${J({ type: 'start', instance: 'builder', at, pid: 999999 })}\n${J({ type: 'failed', instance: 'builder', at, start_at: at, why: 'exited within 90s of its start', log: '/x/start.log' })}\n`);
+  assert.match(m.one().out, /the last start of the Builder failed: exited within 90s of its start; its log is \/x\/start\.log\.\n   Next: Read that log, then start the Builder\./);
+});
+
+test('a way back is offered only when it is one: git\'s copy is read first, and what it loses is said', () => {
+  const m = machine();
+  const { git, root } = m.garden;
+  const goal = path.join(root, '.delivery', 'goal.json');
+  m.write(goal, { fields: {} });
+  git('add', '-A'); git('commit', '-q', '-m', 'goal');
+  m.write(goal, '{ half');
+  let r = m.one();
+  assert.match(r.out, /Put back git's last copy; what was recorded in it since that commit is lost, a pause or a stop as well\. Who: a person at a terminal\.\n   git -C \S*garden checkout HEAD -- \.delivery\/goal\.json/);
+  assert.match(r.out, /Could not read every stop in force: \.delivery\/goal\.json cannot be read/);
+  git('commit', '-q', '-am', 'damaged');
+  r = m.one();
+  assert.doesNotMatch(r.out, /checkout HEAD/);
+  assert.match(r.out, /Keep a copy of the damaged file, then say again whether the team is paused[^\n]*\n   cp /);
+  m.write(goal, { fields: {} });
+  const team = path.join(root, '.delivery', 'team', 'team.json');
+  fs.writeFileSync(team, '<<<<<<< HEAD\n{');
+  assert.match(m.one().out, /Put back git's last copy; changes to it that were never committed are lost/);
+  git('commit', '-q', '-am', 'bad merge');
+  r = m.one();
+  assert.match(r.out, /Write it again: git's last copy is damaged too/);
+  assert.doesNotMatch(r.out, /checkout HEAD/);
+});
+
+test('the Chief of Staff of another project whose team file is damaged is not "no Chief of Staff"; no program error is quoted as node words it', () => {
+  const m = machine();
+  m.sessions([]);
+  fs.writeFileSync(path.join(m.acme.root, '.delivery', 'team', 'team.json'), '{');
+  const r = m.one();
+  assert.match(r.out, /whether its Chief of Staff runs is not known: the team file of acme cannot be read/);
+  assert.doesNotMatch(r.out, /has no Chief of Staff/);
+  const { plain } = require('./lib/look-parts.js');
+  assert.equal(plain('systemctl failed: spawnSync systemctl ETIMEDOUT'), 'systemctl failed: systemctl did not answer in time');
+  assert.equal(plain('Error: spawnSync /usr/bin/gh ENOENT'), 'gh is not installed here');
+  m.program('systemctl', 'sleep 30');
+  assert.match(m.one().out, /systemctl did not answer in time/);
 });

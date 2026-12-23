@@ -46,7 +46,7 @@ function run(cmd, args, { ms = 10000, cwd, env = process.env, input = null } = {
     child.stderr.on('data', (d) => err.push(d));
     child.on('close', (code, by) => {
       if (late) { over(); return; }
-      live.delete(child);
+      stop(child); // what it left running behind it goes too
       const said = text(err).split('\n').map((l) => l.trim()).filter((l) => l && !/^(warning:|Fix:|Or:|Hint:)/i.test(l));
       if (code === 0) end({ ok: true, out: text(out) });
       else end({ ok: false, out: text(out), why: (said.find((l) => /error/i.test(l)) || said[0] || (by ? `stopped by ${by}` : `exit ${code}`)).slice(0, 200), stderr: text(err) });

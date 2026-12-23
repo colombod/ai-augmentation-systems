@@ -52,12 +52,14 @@ async function look({ project = null, env = process.env, home = os.homedir(), sc
   };
   await Promise.all(Array.from({ length: AT_ONCE }, next));
   const tilde = (p) => (p === home || p.startsWith(home + path.sep) ? `~${p.slice(home.length)}` : p);
+  // the home folder in a reason some library gave; in quotes a shell would not take "~" for it, so there it stays
+  const inHome = new RegExp(`(^|[\\s(=])${home.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/`, 'gm');
   const ctx = { now: Date.now(), scripts, tilde };
   const machine = L.lookMachine({ teams, sessions }, ctx);
   // in the order of PARTS, whichever answered first
   const out = roots.map((root) => L.lookTeam({ root, parts: Object.fromEntries(PARTS.map((k) => [k, got.get(root)[k]])) }, ctx));
   const ok = [machine, ...out].every((x) => !x.problems.length && !x.unread.length);
-  return { ok, ms: Date.now() - from, teams: out, machine, text: L.render({ teams: out, machine, one: Boolean(project), scripts, tilde }).split(`${home}${path.sep}`).join('~/') };
+  return { ok, ms: Date.now() - from, teams: out, machine, text: L.render({ teams: out, machine, one: Boolean(project), scripts, tilde }).replace(inHome, '$1~/') };
 }
 
 // the child: reads its one part and prints it. Nothing in this process can write a file.
@@ -69,7 +71,7 @@ function child(name) {
   console.log = console.error; // a library that talks does not spoil the answer
   let r;
   try { r = { ok: true, v: (P.machine[name] || P.team[name])({ root, sessions, env: process.env, home: os.homedir() }) }; } catch (err) { r = { ok: false, why: P.first(err) }; }
-  say(JSON.stringify(r));
+  say(JSON.stringify(r, (k, x) => (typeof x === 'string' ? P.plain(x) : x)));
 }
 
 module.exports = { look, parse, LIMIT_MS };
