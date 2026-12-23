@@ -312,6 +312,21 @@ function modeOf(team) {
   return RC_MODES.includes(m) ? { mode: m } : { skip: `team.json permission_mode "${String(m).slice(0, 40)}" is not one Remote Control takes (${RC_MODES.join(', ')})` };
 }
 
+// The restarts that moved a session onto a version it had not run, and took effect: they use up neither the day's
+// starts nor the hour between two. The caps are there for a session that crashes and comes back in a loop; counted,
+// five releases in one day left a session on the old version until the next day, and mixed versions are never allowed.
+// It cannot hide a loop: a version is counted out once, only when the restart left another version, no 'failed' row
+// names it, and the session was then seen on that version: by the session open now (running) or by a later restart
+// that found it there (its `from`). A restart with no such proof counts, as every start does. The hour is waived only
+// for a session now on an older version: the owner's restart of a current one still waits for it.
+// starts: the instance's start rows, oldest first; rows: the whole ledger.
+function moves(starts, rows, running = null) {
+  return new Set(starts.filter((r, n) => r.type === 'restart' && r.to && r.from !== r.to
+    && !starts.slice(0, n).some((x) => x.to === r.to || x.from === r.to)
+    && !(rows || []).some((x) => x.type === 'failed' && x.instance === r.instance && x.start_at === r.at)
+    && (running === r.to || starts.slice(n + 1).some((x) => x.from === r.to))));
+}
+
 // A role session still open on an older plugin than the installed one (delivery-plugin-planning-hjx.1.6.7).
 // Claude Code loads a plugin's hooks when a session starts, so a session that was running when a new
 // version was installed keeps the old version's lane (its hooks judge every command against the old
@@ -388,12 +403,13 @@ function staleOf(f, { e, open, starts, last, t, team, name, instance = null, sam
   // held. It is held by the caps below like any start: one an hour, and the day's cap.
   const made = starts.filter((r) => r.type === 'restart' && r.to === f.installed);
   if (made.length) st.triedAt = made[made.length - 1].at;
+  const moved = moves(starts, f.rows, version);
   if (older && lastTry && ms(e.last_seen) > ms(lastTry.at)) st.held = `restarted ${WD.clock(ms(lastTry.at))} onto ${f.installed}, and it still runs ${st.version || 'an older version (not recorded)'}; not tried again`;
   else if (open.status !== 'idle') { st.busy = open.status || 'busy'; st.held = `it is ${st.busy}; it is restarted only when idle between turns`; }
   // a start or restart whose unit or process was down within the settle window (a 'failed' row names it)
   // does not hold the hour: it is retried at the next pass, and the daily cap below still counts it
-  else if (last && !(f.rows || []).some((r) => r.type === 'failed' && r.instance === last.instance && r.start_at === last.at) && t - ms(last.at) < START_EVERY_MS) st.held = `started ${WD.clock(ms(last.at))}; the next start is after ${WD.clock(ms(last.at) + START_EVERY_MS)} (one start an hour)`;
-  else if (starts.filter((r) => t - ms(r.at) < DAY).length >= DAILY_CAP) st.held = 'started the most times a day allows';
+  else if (last && !(older && moved.has(last)) && !(f.rows || []).some((r) => r.type === 'failed' && r.instance === last.instance && r.start_at === last.at) && t - ms(last.at) < START_EVERY_MS) st.held = `started ${WD.clock(ms(last.at))}; the next start is after ${WD.clock(ms(last.at) + START_EVERY_MS)} (one start an hour)`;
+  else if (starts.filter((r) => !moved.has(r) && t - ms(r.at) < DAY).length >= DAILY_CAP) st.held = 'started the most times a day allows';
   if (!unit) st.args = ['remote-control', '--name', name, '--session-id', st.remoteId, ...(st.mode ? ['--permission-mode', st.mode] : [])];
   return st;
 }
@@ -463,7 +479,8 @@ function assess(f) {
       // who the sessions are, apart from their status and their order in the list: what a pair is known by
       it.twiceIds = lives.map((s) => String(s.sessionId || s.pid || s.name || '?')).sort();
     }
-    // a restart onto the installed plugin is a start too: the same caps hold both
+    // a restart onto the installed plugin is a start too: the same caps hold both, but for one that moved the session
+    // onto a new version (moves)
     // and so is a restart whose server stopped but whose new one did not start (the session went down)
     const starts = rows.filter((r) => (r.type === 'start' || r.type === 'restart' || (r.type === 'restart-failed' && r.stopped)) && r.instance === instance);
     const last = starts[starts.length - 1] || null;
@@ -499,7 +516,8 @@ function assess(f) {
       const m = modeOf(team);
       if (!it.skip && m.skip) it.skip = m.skip;
       it.mode = m.mode || null;
-      const today = starts.filter((r) => t - ms(r.at) < DAY);
+      const moved = moves(starts, rows);
+      const today = starts.filter((r) => !moved.has(r) && t - ms(r.at) < DAY);
       if (failed) it.failed = `its start ${WD.clock(ms(last.at))} (pid ${last.pid}) exited within ${Math.round(SETTLE_MS / 1000)}s`;
       if (!it.skip && last && !failed && !ran && t - ms(last.at) < START_EVERY_MS) it.held = `started ${WD.clock(ms(last.at))}; the next start is after ${WD.clock(ms(last.at) + START_EVERY_MS)} (one start an hour)`;
       else if (!it.skip && today.length >= DAILY_CAP) it.held = `started ${today.length} times in the last day, the most a day allows; the next start is after ${WD.clock(ms(today[today.length - DAILY_CAP].at) + DAY)}`;

@@ -1563,3 +1563,40 @@ test('N2: a stale session is named by the version the folder\'s history says it 
   assert.match(none.lines.join('\n'), /Stale: chief-of-staff/, 'the older roster number makes it stale');
   assert.doesNotMatch(none.lines.join('\n'), /0\.40\.0/, 'the roster number is not shown when the history knows nothing');
 });
+
+// Real case, 2026-12-23: five releases in one day used up the day's starts, and the Chief of Staff's session stayed on
+// the older version until the next day. Each pass here is 20 minutes after the last, each a release.
+test('a restart that moved the session onto a new release and took effect uses up neither the day\'s starts nor the hour: ten releases in a day are all taken', () => {
+  const { p, live } = staleTeam();
+  const units = [];
+  const pass = (n, loaded, installed) => TR.revive(p.root, p.team, { start: true, env: { DELIVERY_HOST: 'pc' }, now: iso(Date.parse(T0) + n * 20 * 60e3), bd: store(BUSY), live, prs: [], alive: () => false, configDir: p.config, installed, loadedVersion: (dir) => (dir === COS_DIR(p) ? loaded : installed), unitOf: () => ownUnit(), restartUnit: (u) => units.push(u), relist: () => live, versionProblem: () => null }).lines.join('\n');
+  for (let n = 1; n <= 10; n++) assert.match(pass(n, `0.44.${n - 1}`, `0.44.${n}`), new RegExp(`^Restarted: chief-of-staff on 0\\.44\\.${n}:`, 'm'), `release ${n}`);
+  assert.equal(units.length, 10);
+  // the newest one did not take: the session still runs the version before it, so that restart counts and holds the hour
+  assert.match(pass(11, '0.44.9', '0.44.10'), /held: started .*\(one start an hour\)/);
+  assert.equal(units.length, 10);
+  // a role that is down has its proven moves left out as well: only the last restart, unproven, counts
+  const down = TR.main(['check'], { cwd: p.root, env: { DELIVERY_HOST: 'pc' }, now: iso(Date.parse(T0) + 5 * H), bd: store(BUSY), live: [live[1]], prs: [], alive: () => false, configDir: p.config, who: { root: p.root, team: p.team, roleId: null } });
+  assert.doesNotMatch(down.out, /started \d+ times in the last day/);
+});
+
+test('a loop is still stopped: restarts on one version, ones that went down, and ones nothing shows took effect all count toward the day\'s six', () => {
+  const day = (rowsOf, loaded = '0.43.55') => {
+    const { p, live } = staleTeam();
+    for (let i = 0; i < 6; i++) for (const r of rowsOf(i, iso(Date.parse(T0) - (20 - i * 3) * H))) R.record(p.root, { instance: 'chief-of-staff', ...r });
+    const units = [];
+    const out = TR.revive(p.root, p.team, { start: true, env: { DELIVERY_HOST: 'pc' }, now: T0, bd: store(BUSY), live, prs: [], alive: () => false, configDir: p.config, installed: '0.43.74', loadedVersion: (dir) => (dir === COS_DIR(p) ? loaded : '0.43.74'), unitOf: () => ownUnit(), restartUnit: (u) => units.push(u), relist: () => live, versionProblem: () => null }).lines.join('\n');
+    return { units, out };
+  };
+  const capped = (d) => { assert.deepEqual(d.units, [], d.out); assert.match(d.out, /^Stale: chief-of-staff .*held: started the most times a day allows/m); };
+  // the same version again and again (the owner's forced restart, or a session that came back older)
+  capped(day((i, at) => [{ type: 'restart', at, from: '0.43.55', to: '0.43.55' }]));
+  capped(day((i, at) => [{ type: 'restart', at, from: '0.43.55', to: '0.43.50' }, { type: 'restart', at, from: '0.43.50', to: '0.43.55' }]));
+  // each onto a new version, and each down within the settle
+  capped(day((i, at) => [{ type: 'restart', at, from: `0.43.${10 + i}`, to: `0.43.${11 + i}` }, { type: 'failed', at, start_at: at }], '0.43.16'));
+  // each onto a new version, and the session was never seen on any of them
+  capped(day((i, at) => [{ type: 'restart', at, from: '0.43.55', to: `0.43.${60 + i}` }]));
+  // the same six, each seen to take effect: not held
+  const ok = day((i, at) => [{ type: 'restart', at, from: `0.43.${10 + i}`, to: `0.43.${11 + i}` }], '0.43.16');
+  assert.deepEqual(ok.units, [OWN_UNIT], ok.out);
+});

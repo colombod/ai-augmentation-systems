@@ -1739,7 +1739,8 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   Control (`CLAUDE_CODE_ENVIRONMENT_KIND=bridge`) records its own at its start. Both files are claude's,
   undocumented: when they cannot be read the start is a new link. A reattach whose session never joined
   (its roster `last_seen` did not move past the start) is not tried again; the next start makes a new
-  link. One start per instance an hour, six a day; an instance whose last started server still runs is
+  link. One start per instance an hour, six a day (a restart that moved a session onto a new release and took effect
+  is not one of them, below); an instance whose last started server still runs is
   not started again, and one whose process list cannot be read (`ps` fails) is neither counted running
   nor started: the check names it. A start pass holds `revive.lock` in the watchdog directory, so the
   Chief of Staff's `start` and the host job's never start the same instance twice; a pass that finds
@@ -1828,7 +1829,12 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   second one (a `restart-failed` row); a server that stopped but whose new one did not start is a
   `restart-failed` row with the error and the server stopped, counts against the caps like a start,
   and the next pass starts the missing session once the hour has passed. A restart is a `restart` row in `revive.ndjson` (from and to
-  versions, the server stopped) and counts against the same one-an-hour, six-a-day caps; a restart onto
+  versions, the server stopped). It counts against the same one-an-hour, six-a-day caps unless it moved the session
+  onto a version it had not run and took effect: no `failed` row names it, and the session was then seen on that
+  version, by the session open now or by a later restart that found it there. So any number of releases in a day
+  are all taken, a second one within the hour included, while a loop on one version, a restart that went down and
+  one nothing shows took effect all still count, and the owner's restart of a current session still waits the hour.
+  A restart onto
   a version whose session still records the older one afterwards is not tried again. The owner's pause
   holds restarts; work in flight is not needed.
   A session whose process started after the install that serves its role directory recorded the installed version
