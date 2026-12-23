@@ -5,7 +5,8 @@
 // internal ids the owner had to decode, "live" with nothing checked. Owner: "The delivery plugin helps
 // users shipping working products, it is not a wannabe therapist."
 //
-// Checks on a final message of an operator-facing role, run by the Stop hook (claim-stop.js):
+// Checks on a final message of an operator-facing role. No hook runs them: judge-smoke.js is the only
+// script that loads this file.
 //   orders   the message tells the owner to do something that is not in the owner queue. The typed judge's
 //            orders_owner p >= 0.5 warns; p >= block_threshold together with such an imperative blocks once
 //            per turn (only while the catalogue does not mark the question warn-only). Judge off: warn only.

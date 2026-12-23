@@ -172,3 +172,15 @@ test('I1 re-review: the Stop budget: a 12 s deadline, the idle check only with 5
   assert.ok(stopBudget(8100).claimMs <= 2900);
   assert.ok(stopBudget(6900).idleMs * 2 <= 9500 - 6900);
 });
+
+test('relayBudgetSpent: only a continuation that can no longer block a relay is spent', () => {
+  const { relayBudgetSpent, composeStop } = require('./turn.js');
+  const roleDir = fs.mkdtempSync(path.join(os.tmpdir(), 'turn-relay-'));
+  const S = (active) => ({ session_id: 's', stop_hook_active: active });
+  assert.equal(relayBudgetSpent({ input: S(false), roleDir }), false, 'a first stop evaluates afresh');
+  assert.equal(relayBudgetSpent({ input: S(true), roleDir }), true, 'a continuation with no state is spent');
+  composeStop({ input: S(false), roleDir, candidates: [{ kind: 'claim', reason: 'C' }] });
+  assert.equal(relayBudgetSpent({ input: S(true), roleDir }), false);
+  composeStop({ input: S(true), roleDir, candidates: [{ kind: 'relay', reason: 'R' }] });
+  assert.equal(relayBudgetSpent({ input: S(true), roleDir }), true, 'two blocking stops already');
+});
