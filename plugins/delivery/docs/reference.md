@@ -265,6 +265,23 @@ through the Delivery Manager, and so do the `state-*` labels and the gate fields
 on the next prompt (it is not blocked). `bd close` no longer checks a reason prefix: a story
 closes on evidence rows (below). These are discipline aids for cooperative agents.
 
+**A push into the shared project folder is refused with "Working directory has unstaged changes".** This
+happens where role clones push straight into that folder (no separate remote, and
+`receive.denyCurrentBranch=updateInstead`): git takes such a push only while no tracked file there is
+modified, and `bd init` commits `.beads/interactions.jsonl`, a local log that `bd` writes on every close.
+See what is modified with `git status` in that folder. When it is only that log, stop tracking it there,
+once and with nothing else staged; the file and its lines stay, and `bd` keeps writing it:
+
+```
+printf '\n/interactions.jsonl\n' >> .beads/.gitignore
+git rm --cached .beads/interactions.jsonl
+git add .beads/.gitignore
+git commit -m "beads: keep the local interactions log out of git"
+```
+
+Each clone then pulls before it pushes. Any other modified file is somebody's work: commit it or ask
+whose it is, never discard it. A project whose clones push to a separate remote is not refused for this.
+
 ### Ready and done gates
 
 Gates keep work flowing. Each check has one of three levels:
@@ -771,12 +788,20 @@ owner and is reviewed again; gates block only on authority or serious divergence
   asked. The marketplace beside the plugins directory (`.claude-plugin/marketplace.json`) carries the
   version an install reads, so when the base branch's marketplace lists the plugin with a version, the
   head's entry must name the same version as the head's plugin.json and be above the base's entry; a
-  marketplace that cannot be read, or that is gone at the head, refuses too. When gh cannot read the pull request or its list of changed files, the gate already stands
+  marketplace that cannot be read, or that is gone at the head, refuses too. One change to a plugin
+  needs no higher version: one that touches only what no installed copy uses, which is the plugin's own
+  `evals/` folder and the `*.test.js` files under its `scripts/` and `hooks/scripts/`, and nothing else
+  (`lib/never-runs.js`). The gate reads the changed files from git in the role's product checkout, where
+  a moved file counts under its old name too, and a listed file still needs the higher version when a
+  shipped file loads, names or links it (this reference naming a test file is enough), when shipped code
+  spells the evaluations folder, or when any of this cannot be read; the refusal names the file. A pass
+  without a higher version is printed as a warning line. When gh cannot read the pull request or its list of changed files, the gate already stands
   on the record for the head and CI, and the version step is skipped with it. A new commit changes the head, so the old
   review no longer counts. A change users can see also needs a doc-impact line in its description,
   at the start of a line: `Doc-impact: <the docs it updates>`, with at least one doc file (Markdown,
   a `docs/` tree, a README) changed in the same pull request, or `Doc-impact: none (<why users see
-  no change>)`. Tests, generated files, lockfiles and the team's own record directories need no
+  no change>)`. Tests, generated files, lockfiles, the team's own record directories and a
+  plugin's evaluations that no installed copy uses (as above) need no
   line (a tool users run, such as `scripts/testing/run-tests.js`, still does, and a `.txt` file counts
   as a doc only inside `docs/`), and a pull request that changes only docs is its own doc impact. The line counts from the
   description, from a commit message in the pull request, or from a comment on it by the pull

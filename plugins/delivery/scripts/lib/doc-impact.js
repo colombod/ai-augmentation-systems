@@ -4,9 +4,11 @@
 //   Doc-impact: none (<why users see no change>)
 // It is a line, not a guess from the diff, because only the author knows whether a code change alters
 // what a README or quick start says; the gate makes the author say so, where the reviewer reads it.
-// What users cannot see needs no line: tests, generated files and lockfiles, and the team's own records.
+// What users cannot see needs no line: tests, generated files and lockfiles, the team's own records, and a plugin's
+// evaluations where git shows that no installed copy uses them (lib/never-runs.js).
 // A tool users run (scripts/testing/run-tests.js) is not a test, and a .txt is data unless it sits in docs/.
 const { GENERATED } = require('./reviews.js');
+const NR = require('./never-runs.js');
 
 const INTERNAL = /(?:^|\/)(?:\.(?:delivery|superpowers|github|beads)|tests?|__tests__|spec|fixtures)\/|\.(?:test|spec)\.[a-z0-9]+$|(?:^|\/)test_[^/]*\.py$/i;
 const DOC = /(?:^|\/)docs?\/|\.(?:md|mdx|markdown|rst|adoc)$|(?:^|\/)(?:README|CHANGELOG|LICENSE|NOTICE)(?:\.[a-z]+)?$/i;
@@ -58,11 +60,15 @@ const userVisible = (p) => !INTERNAL.test(p) && !GENERATED.test(p);
 const isDoc = (p) => DOC.test(p);
 
 // { ok, why?, fix?, warning? }
-function check(view, { pr } = {}) {
+// unused() -> what lib/never-runs.js read of the change, or null; asked only when it could decide something
+function check(view, { pr, unused } = {}) {
   const FIX = fixFor(pr);
-  const files = Array.isArray(view && view.files) ? view.files.map((x) => String(x.path || '')).filter(Boolean) : null;
+  let files = Array.isArray(view && view.files) ? view.files.map((x) => String(x.path || '')).filter(Boolean) : null;
   if (!files || !files.length) return { ok: true, warning: 'doc impact not checked: the pull request\'s files could not be read' };
-  const visible = files.filter(userVisible);
+  const got = unused && files.some((p) => userVisible(p) && NR.onList(p)) ? unused() : null;
+  // git's list too: GitHub names a file moved into the evaluations by its new path only
+  if (got && !got.problem) files = [...new Set([...files, ...got.changed])];
+  const visible = files.filter((p) => userVisible(p) && !(got && !got.problem && got.hidden.has(p)));
   const code = visible.filter((p) => !isDoc(p));
   if (!code.length) return { ok: true };
   const m = latestLine(view);

@@ -64,6 +64,7 @@ const PROCESS_FILES = {
   'scripts/lib/andon.js': 'gh, to read CI runs',
   'scripts/lib/bd.js': 'bd, for every bead read and write',
   'scripts/lib/codemap.js': 'git, for the feature map',
+  'scripts/lib/never-runs.js': 'git, to list the symbolic links a plugin holds at a commit',
   'scripts/lib/feature-checks.js': 'git, to find (and fetch) a pull request head and read what it changed and the checks declared',
   'scripts/lib/gate-context.js': 'git, to find the project root',
   'scripts/lib/gh-pr.js': 'gh, to read pull requests',
