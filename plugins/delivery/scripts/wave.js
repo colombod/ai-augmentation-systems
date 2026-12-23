@@ -25,7 +25,7 @@ function append(root, row) {
   fs.appendFileSync(ledger(root), `${JSON.stringify(row)}\n`);
 }
 
-const stateWord = (b) => G.stateOf(b) || (b.status === 'in_progress' ? 'in progress' : b.status);
+const stateWord = (b) => G.stateText(b) || (b.status === 'in_progress' ? 'in progress' : b.status);
 
 function main(argv, { cwd = process.cwd(), env = process.env, who: given, bd: givenBd, now, budget, budgetOpts } = {}) {
   const args = argv.filter((a) => a !== '--json');

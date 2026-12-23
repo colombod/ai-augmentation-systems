@@ -7,6 +7,7 @@ const os = require('os');
 const path = require('path');
 const { teamStatus, renderStatus } = require('./team-status.js');
 const { registerInstance } = require('./lib/roster.js');
+const { shipped } = require('./testing/gate-fixture.js');
 
 const TEMPLATES = path.join(__dirname, '..', 'templates');
 // the full manifest the tests run against (templates/ holds the minimal one users start from)
@@ -349,7 +350,7 @@ test('1a: warnings over 24 h head the status; counts and story states use merged
   const W = require('./lib/warnings.js');
   W.record(root, { kind: 'mechanism', rule: 'R-10', bead: 'ex-wxy-6', detail: 'criterion 1 names a mechanism', instance: 'builder-1', now: '2026-10-11T08:01:00Z' });
   W.record(root, { kind: 'probe', rule: 'R-10', bead: 'ex-wxy-7', detail: 'no probe', instance: 'builder-1', now: NOW });
-  const story = (id, state) => ({ id, status: id === 'ex-469' ? 'closed' : 'open', labels: ['story', `state-${state}`], metadata: { area: 'collection' } });
+  const story = (id, state) => shipped({ id, status: id === 'ex-469' ? 'closed' : 'open', labels: ['story'], metadata: { area: 'collection' } }, state);
   const s = teamStatus(root, { now: NOW, staleHours: 2, bdCheck: () => true, storyBeads: () => ['469', '470', '471'].map((n) => story(`ex-${n}`, 'merged')).concat([story('ex-478', 'deployed'), story('ex-1', 'verified')]) });
   const text = renderStatus(s);
   assert.ok(text.startsWith('Warnings unacknowledged over 24 h: 1'), text.slice(0, 80));

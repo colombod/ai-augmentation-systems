@@ -3,7 +3,7 @@
 //   evidence.js add <bead> --criterion <n> --result pass|fail --surface <id> --sha <deployed sha>
 //               [--run <run id, log query or URL>] [--host h] [--app a] [--mode m] [--install-artifact x]
 //               [--record dec-...]   (a criterion a reality check verifies counts from a DM row only on the owner's record)
-//   evidence.js state <bead> merged [--pr <n>] | deployed --sha <sha> [--version <what the surface shows>]
+//   evidence.js state <bead> merged --pr <n> [--sha <its commit, where no merge is recorded>] | deployed --sha <sha> [--version <what the surface shows>]
 //   evidence.js waive <bead> --criterion <n> --record <dec-...> --risk '<risk accepted>'
 //   evidence.js cut <bead> --record <dec-...> --reason '<why the story is not delivered>'
 //   evidence.js list <bead> | evidence.js check <bead>       read only
@@ -19,7 +19,7 @@ const G = require('./lib/gates.js');
 const { tupleOf, sameTuple, describe, TUPLE } = require('./lib/surface.js');
 const { whoAmI, gateInputs, writerProblem, recordChecker, EVIDENCE_WRITERS } = require('./lib/gate-context.js');
 
-const USAGE = 'usage: evidence.js add <bead> --criterion <n> --result pass|fail --surface <id> --sha <sha> [--run <ref>] | state <bead> merged|deployed [--pr <n>|--sha <sha> [--version <v>]] | waive <bead> --criterion <n> --record <dec-...> --risk <text> | cut <bead> --record <dec-...> --reason <text> | list <bead> | check <bead>';
+const USAGE = 'usage: evidence.js add <bead> --criterion <n> --result pass|fail --surface <id> --sha <sha> [--run <ref>] | state <bead> merged --pr <n> [--sha <sha>] | state <bead> deployed --sha <sha> [--version <v>] | waive <bead> --criterion <n> --record <dec-...> --risk <text> | cut <bead> --record <dec-...> --reason <text> | list <bead> | check <bead>';
 const VALUE = ['--criterion', '--result', '--surface', '--sha', '--run', '--pr', '--record', '--risk', '--reason', '--project', '--host', '--app', '--mode', '--install-artifact', '--version'];
 
 function parse(argv) {
@@ -116,9 +116,16 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyRec
     if (word === 'merged') {
       // merged_at: when this merge was recorded, so a deploy before it (a follow-up PR on a story already
       // deployed) is told from the deploy of this merge (lib/handoff.js, merge-gate.js handOver)
-      const again = a.pr && String(m.merged_pr || '') === String(a.pr) && m.merged_at;
-      store.update(id, { addLabels: [G.STATE.merged], metadata: { ...m, ...(a.pr ? { merged_pr: a.pr } : {}), merged_at: again ? m.merged_at : at } });
-      return { code: 0, out: `${id}: merged${a.pr ? ` (${a.pr})` : ''}, not verified` };
+      const R = require('./lib/reviews.js');
+      const n = (/(\d+)\/?$/.exec(a.pr || '') || [])[1];
+      if (!R.PR.test(n || '')) return badFlag(`--pr must name the merged pull request (${got(a.pr)})`);
+      if (a.sha !== undefined && !SHA.test(a.sha)) return SHA_FLAG(a.sha);
+      const row = [...(R.read(who.root, n).rows || [])].reverse().find((r) => r.type === 'merged') || {};
+      const sha = a.sha || row.merge_commit || row.head;
+      if (!sha) return refuse(`${id} is not marked merged: no merge of pull request ${n} is recorded, so its commit is not known. Record the merge (merge-gate.js merged ${n}), or name the commit it put on the base (--sha <commit>).`);
+      const again = String(m.merged_pr || '') === String(a.pr) && m.merged_at;
+      store.update(id, { addLabels: [G.STATE.merged], metadata: { ...m, merged_pr: a.pr, merged_sha: sha, merged_at: again ? m.merged_at : at } });
+      return { code: 0, out: `${id}: merged (${a.pr}), not verified` };
     }
     if (word === 'deployed' && !SHA.test(a.sha || '')) return SHA_FLAG(a.sha);
     if (word === 'deployed') {

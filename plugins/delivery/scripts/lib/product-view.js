@@ -134,7 +134,7 @@ function readProduct(root, deps = {}) {
 
   if (beads) {
     out.open = beads.filter((b) => OPEN_STATUSES.includes(b.status))
-      .map((b) => ({ id: b.id, status: b.status, assignee: b.assignee || null, state: G.stateOf(b), title: b.title || '' }))
+      .map((b) => ({ id: b.id, status: b.status, assignee: b.assignee || null, state: G.stateText(b), title: b.title || '' }))
       .sort((a, b) => OPEN_STATUSES.indexOf(a.status) - OPEN_STATUSES.indexOf(b.status) || byStr(a.id, b.id));
   }
 

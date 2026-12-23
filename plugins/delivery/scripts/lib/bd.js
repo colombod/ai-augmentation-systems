@@ -61,7 +61,17 @@ function makeBd({ cwd, env, timeoutMs } = {}) {
     return value;
   }
 
-  function normalise(b) {
+  // proven: whether the evidence file bears out a state-verified label (lib/gates.js stateOf), read here because
+  // every reader of a bead comes through here and none of them holds the project's folder
+  function normalise(raw) {
+    const b = shape(raw);
+    const G = require('./gates.js');
+    if (!b.labels.includes(G.STATE.verified)) return b;
+    let proven = false;
+    try { proven = G.provenAt(opts.cwd, b); } catch (err) { proven = false; }
+    return { ...b, proven };
+  }
+  function shape(b) {
     return { ...b, type: b.issue_type !== undefined ? b.issue_type : b.type, labels: b.labels || [], metadata: b.metadata || {}, parent: b.parent || null };
   }
 

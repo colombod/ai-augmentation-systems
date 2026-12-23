@@ -432,7 +432,7 @@ function markMerged(pr, req, who, { cwd, env, bd, now }) {
     try { b = store.show(id); } catch (err) { b = null; }
     if (!b) { lines.push(`${id}: not marked merged (bd cannot read it)`); failed = true; continue; }
     if (req.owner && !G.authorsOf(b).actors.some((a) => R.norm(a) === req.owner)) { lines.push(`${id}: not marked merged: its author is not ${req.owner}, who opened PR ${pr}`); continue; }
-    if ((b.labels || []).includes(G.STATE.merged) && String((b.metadata || {}).merged_pr) === String(pr)) { lines.push(`${id}: already marked merged (${pr})`); continue; }
+    if ((b.labels || []).includes(G.STATE.merged) && String((b.metadata || {}).merged_pr) === String(pr) && b.metadata.merged_sha) { lines.push(`${id}: already marked merged (${pr})`); continue; }
     let r;
     try { r = evidence.main(['state', id, 'merged', '--pr', String(pr)], { cwd, env, bd: store, now, who }); } catch (err) { r = { code: 1, out: err.message }; }
     if (r.code !== 0) { lines.push(`${id}: not marked merged (${String(r.out).replace(/^evidence\.js: /, '').split('\n')[0]})`); failed = true; } else lines.push(r.out.replace(/^evidence\.js: /, ''));

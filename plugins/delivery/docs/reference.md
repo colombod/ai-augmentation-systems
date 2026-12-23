@@ -370,12 +370,22 @@ count, the latest decides: a fail after a pass un-verifies the story. Anything
 else is a side arm or does not count. A waiver counts when recorded before the deploy and a cut counts at all only while its owner record
 still verifies: the gate re-runs `operator.js verify` on it. `evidence.js check <bead>` reports the gate without changing anything.
 
-**States.** `evidence.js state <bead> merged [--pr <n>]` and `evidence.js state <bead> deployed --sha
+**States.** `evidence.js state <bead> merged --pr <n>` and `evidence.js state <bead> deployed --sha
 <sha> [--version <v>]` set `state-merged` and `state-deployed` (and `deployed_sha`, `deployed_at`, and
 `deployed_version`, the version string the surface shows for that build); `state-verified`
 follows the rows, set when every criterion counts and removed when they no longer do (a new sha, a
-re-recorded criterion). Status words in the briefs come from these labels and the `ev-` ids, never
-from a session's say-so; closed is not verified, so team status counts closed stories by their labels.
+re-recorded criterion). Status words in the briefs come from these states and the `ev-` ids, never
+from a session's say-so; closed is not verified, so team status counts closed stories by their states.
+
+A label counts only with its record, because `bd` copies a parent's labels onto a new child and anyone
+can add one by hand: `state-merged` with the pull request and its commit (`merged_pr`, `merged_sha`; a
+bead merged before those commits were kept counts by its `merged_at`), `state-deployed` with
+`deployed_sha`, `state-verified` with a passing evidence row at that sha for every criterion. A label
+without its record is shown as "labelled merged, no record", counts as nothing, and opens no later step;
+team status lists such stories under "Not proven". To repair one, record what happened: `merge-gate.js
+merged <pr>`, or `evidence.js state <bead> merged --pr <n> --sha <commit>` where no merge is recorded.
+`merged` with neither a recorded merge nor `--sha` is refused. A label that is simply wrong is taken off
+(`bd update <bead> --remove-label state-merged`).
 
 **Reality checks (R-33).** A customer surface no test reaches is checked by an agent with browser
 control or computer use, by script, never by the owner. `node ${CLAUDE_PLUGIN_ROOT}/scripts/reality-check.js plan <bead> [--attempts <n>] [--minutes <n>]`

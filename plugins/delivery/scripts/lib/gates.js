@@ -287,13 +287,45 @@ function claimDivergence({ story, bead, isStory = Boolean(story), parent = null,
 }
 
 // ---- states (R-12) ----
+// A label is a claim, and bd copies a parent's labels onto a new child: a state counts only with its record.
+//   merged    the pull request (merged_pr) and its commit (merged_sha). Before 0.65.27 the commit stayed in the
+//             review record; merged_at, which only evidence.js writes, stands for it on those beads.
+//   deployed  the deployed commit (deployed_sha)
+//   verified  passing evidence rows at that commit: `proven`, which lib/bd.js sets from the evidence file when it
+//             reads the bead (provenAt below). A bead nobody read the rows of is not verified.
+const RECORDED = {
+  merged: (b, m) => Boolean(m.merged_pr && (m.merged_sha || m.merged_at)),
+  deployed: (b, m) => Boolean(m.deployed_sha),
+  verified: (b, m) => Boolean(m.deployed_sha && b.proven === true),
+};
+const claimed = (bead) => ['verified', 'deployed', 'merged'].filter((s) => ((bead && bead.labels) || []).includes(STATE[s]));
 function stateOf(bead) {
-  const l = (bead && bead.labels) || [];
-  if (l.includes(STATE.cut)) return 'cut';
-  if (l.includes(STATE.verified)) return 'verified';
-  if (l.includes(STATE.deployed)) return 'deployed';
-  if (l.includes(STATE.merged)) return 'merged';
-  return null;
+  if (((bead && bead.labels) || []).includes(STATE.cut)) return 'cut';
+  return claimed(bead).find((s) => RECORDED[s](bead, bead.metadata || {})) || null;
+}
+// "labelled merged, no record": the highest state a label claims beyond what the record shows, or null
+function unrecorded(bead) {
+  const s = stateOf(bead);
+  const top = claimed(bead)[0];
+  return s === 'cut' || !top || top === s ? null : `labelled ${top}, no record`;
+}
+// the state in words, for whoever reads it: "deployed", "labelled merged, no record", or both; null for neither
+const stateText = (bead) => [stateOf(bead), unrecorded(bead)].filter(Boolean).join(', ') || null;
+
+// Whether the evidence file shows every criterion of the bead passing at its deployed commit: the last row of each
+// criterion is a pass, by none of its authors, and none of the criteria it states now is without one (or a waiver).
+// The done gate (doneCheck) asks more; this is what a label may rest on.
+function provenAt(root, bead) {
+  const m = bead.metadata || {};
+  const ev = readEvidenceChecked(root, bead.id);
+  if (!m.deployed_sha || headProblem(ev, bead)) return false;
+  const authors = authorsOf(bead).actors;
+  const last = new Map();
+  for (const r of ev.rows) if (r.type === 'row' && r.arm !== 'side' && shaMatch(r.sha, m.deployed_sha) && !authors.includes(r.actor)) last.set(Number(r.criterion), r.result);
+  if (!last.size || [...last.values()].some((x) => x !== 'pass')) return false;
+  const story = m.story_file ? require('./gate-context.js').readStory(root, bead) : storyFromBead(bead);
+  const waived = new Set(ev.rows.filter((r) => r.type === 'waiver').map((r) => Number(r.criterion)));
+  return ((story && story.criteria) || []).every((c) => last.has(c.n) || waived.has(c.n));
 }
 const areaOf = (b) => String((b.metadata && b.metadata.area) || b.parent || 'none');
 // open or closed, a story counts by its labels: closed is not verified
@@ -307,9 +339,10 @@ function unverifiedOver(beads, bead, cap = DEFAULT_MAX_UNVERIFIED) {
 }
 
 function stateCounts(beads, cap = DEFAULT_MAX_UNVERIFIED) {
-  const out = { merged: 0, deployed: 0, verified: 0, cut: 0, overCap: [] };
+  const out = { merged: 0, deployed: 0, verified: 0, cut: 0, unrecorded: [], overCap: [] };
   const byArea = new Map();
   for (const b of beads) {
+    if (unrecorded(b)) out.unrecorded.push(`${b.id} ${stateText(b)}`);
     const s = stateOf(b);
     if (!s) continue;
     out[s]++;
@@ -491,5 +524,5 @@ function doneCheck({ story, bead, rows = [], surface, noSurface = false, instanc
 
 const initiativeOf = (bead) => { const m = /^([a-z0-9][a-z0-9-]*)\//.exec(String((bead && bead.metadata && bead.metadata.roadmap_ref) || '')); return m ? m[1] : null; };
 
-module.exports = { byRealityCheck, checkCovered, checkedAreas, checkScriptGap, checkScriptCommandless, parseStory, storyFromBead, beadCriteriaDrift, storyHash, criterionHash, storySurface, isStoryBead, readyFindings, shippableState, scopeDrift, claimDivergence, stateOf, stateCounts, unverifiedOver, areaOf,
+module.exports = { byRealityCheck, checkCovered, checkedAreas, checkScriptGap, checkScriptCommandless, parseStory, storyFromBead, beadCriteriaDrift, storyHash, criterionHash, storySurface, isStoryBead, readyFindings, shippableState, scopeDrift, claimDivergence, stateOf, unrecorded, stateText, provenAt, stateCounts, unverifiedOver, areaOf,
   readEvidence, readEvidenceChecked, headProblem, appendEvidence, evidenceFile, roleOfActor, authorsOf, shaMatch, rowProblem, doneCheck, initiativeOf, STATE, DEFAULT_MAX_UNVERIFIED };

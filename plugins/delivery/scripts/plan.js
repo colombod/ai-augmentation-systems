@@ -81,7 +81,7 @@ async function main(argv, { cwd = process.cwd(), env = process.env, who: given, 
   const cfg = J.judgeConfig(who.team, env);
   const asker = ask || (cfg.enabled ? (q, state) => J.ask(q, state, { config: cfg, env, projectRoot: who.root, gate: 'plan.js' }) : null);
   if (asker) {
-    const verified = stories.filter((b) => (b.labels || []).includes('state-verified')).slice(0, 20).map((b) => `${b.id}: ${b.title}`).join('\n') || 'none';
+    const verified = stories.filter((b) => require('./lib/gates.js').stateOf(b) === 'verified').slice(0, 20).map((b) => `${b.id}: ${b.title}`).join('\n') || 'none';
     for (const r of ranked.filter((x) => !x.refused).slice(0, 3)) {
       const b = byId.get(r.id);
       const fix = ctx.fixOf(b);

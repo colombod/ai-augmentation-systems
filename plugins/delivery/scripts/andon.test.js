@@ -181,7 +181,7 @@ test('R-22 fbk: under an area stop, an overdue flaky test and a red main, the Re
     [proven.id]: proven,
     'ex-vault-0n9-1-rc-235e4a0': rc('ex-vault-0n9-1-rc-235e4a0', proven.id, { metadata: { reality_check_for: proven.id, deployed_sha: '235e4a04b3' } }),
     // a check that names itself checks nothing, even when it carries a shipped state
-    'ex-rc-self': { id: 'ex-rc-self', title: 'Reality check', labels: ['reality-check', 'state-deployed'], metadata: { area: 'collection', reality_check_for: 'ex-rc-self' } },
+    'ex-rc-self': { id: 'ex-rc-self', title: 'Reality check', labels: ['reality-check', 'state-deployed'], metadata: { area: 'collection', reality_check_for: 'ex-rc-self', deployed_sha: '235e4a04b3' } },
     // as reality-check.js plan dispatches it, and a hand-made check child with only the label
     'ex-vault-0n9-2-rc-235e4a0': rc('ex-vault-0n9-2-rc-235e4a0', shipped.id, { metadata: { reality_check_for: shipped.id, deployed_sha: '235e4a04b3' } }),
     'ex-vault-0n9-2.2': rc('ex-vault-0n9-2.2', shipped.id),
@@ -283,7 +283,7 @@ test('R-22: where gh cannot read CI, the Delivery Manager\'s `ci main red` row s
   const a3 = /^(a3-[a-z0-9-]+):/.exec(h.bash('delivery-lead', `${h.script('a3.js')} new --trigger ci:main`).out)[1];
   h.bash('delivery-lead', `bd update ex-fix --metadata '{"a3":"${a3}"}'`);
   assert.equal(claim(h, 'builder-2', 'ex-fix').deny, null, 'the A3\'s own work');
-  h.bash('delivery-lead', 'bd update ex-fix --add-label state-merged');
+  h.bash('delivery-lead', `bd update ex-fix --metadata '{"a3":"${a3}","merged_pr":"9","merged_sha":"c900aa00"}' --add-label state-merged`);
   const sections = "--problem 'The nightly run fails on main every night since the 9th.' --evidence 'Run 195 failed on main at c195aa00 in the fixture step.' --expected 'Every run of every required workflow on main is green.' --cause 'A fixture read the wall clock and broke at midnight in UTC.' --class 'Tests that read the wall clock directly instead of an injected one.' --countermeasure 'One injected clock for every test that needs time, and a lint rule.' --check 'Run 196 on main passed with the injected clock in place.'";
   const close = (proof) => h.bash('delivery-lead', `${h.script('a3.js')} close ${a3} --fix ex-fix --proof '${proof}' ${sections}`);
   assert.match(close('run 196 green').out, /CI is still red on main: every required workflow must be green again/);
@@ -316,7 +316,7 @@ const fixPr = (n) => ({ headRefOid: H(n), headRefName: 'team/builder-1', mergeab
 const fixBead = (n) => ({ id: `ex-${n}`, title: `Desktop app loader blank again (${n})`, labels: ['bug'], status: 'in_progress', assignee: 'dev@pc/builder-1', metadata: { fixes: 'ex-desk' } });
 
 test('R-22 #453 to #480: the second fix on the desktop loader within 48 h requires a spike; later fixes on it warn until it is acknowledged', () => {
-  const desk = story('ex-desk', { labels: ['story', 'state-merged'], metadata: { area: 'desktop' } });
+  const desk = story('ex-desk', { labels: ['story', 'state-merged'], metadata: { area: 'desktop', merged_pr: '1', merged_sha: 'd478aa11' } });
   const h = harness({ beads: { 'ex-desk': desk, 'ex-453': fixBead(453), 'ex-455': fixBead(455), 'ex-457': { ...fixBead(457), status: 'open', assignee: '' }, 'ex-459': { ...fixBead(459), status: 'open', assignee: '' } }, prs: { 453: fixPr(453), 455: fixPr(455) } });
   const ship = (n) => {
     h.bash('delivery-lead', `${h.script('review.js')} request ${n} --reviewer builder-2`);

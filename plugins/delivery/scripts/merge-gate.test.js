@@ -662,7 +662,7 @@ test('briefs: the Delivery Manager\'s loop with exact commands; builders never m
 test('Copilot #86: a deploy handoff only for a story this PR merged, by this PR\'s author', () => {
   const root = makeProject();
   const HO = require('./lib/handoff.js');
-  const merged = (id, actor, pr) => storyBead({ id, assignee: actor, labels: ['story', 'state-merged'], metadata: { authors: [{ actor, role: 'builder' }], merged_pr: pr } });
+  const merged = (id, actor, pr) => storyBead({ id, assignee: actor, labels: ['story', 'state-merged'], metadata: { authors: [{ actor, role: 'builder' }], merged_pr: pr, merged_sha: H1 } });
   const bd = memBd([merged('ex-a', 'dev@pc/builder-1', '478'), merged('ex-b', 'dev@pc/builder-1', '477'), merged('ex-c', 'dev@pc/builder-2', '478')]);
   const who = { root, instance: 'delivery-lead', roleId: 'delivery-lead', actor: 'dev@pc/delivery-lead' };
   const lines = mergeGate.handOver('478', { owner: R.norm('dev@pc/builder-1'), stories: ['ex-a', 'ex-b', 'ex-c'] }, who, { bd, now: '2026-10-30T12:00:00Z', head: H1 });

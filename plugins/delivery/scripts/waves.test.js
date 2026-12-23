@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { gateChecks, decideBd } = require('../hooks/scripts/bd-guard.js');
-const { memBd } = require('./testing/gate-fixture.js');
+const { memBd, shipped } = require('./testing/gate-fixture.js');
 const { goalProject, ownerSets } = require('./testing/goal-fixture.js');
 const { reasonProblems } = require('./lib/short-reason.js');
 const B = require('./lib/budget.js');
@@ -32,9 +32,9 @@ function vault() {
   return t;
 }
 function bead(id, area, { wave: w, status = 'open', state, size = 'M', labels = [], metadata = {}, assignee } = {}) {
-  return { id: `ex-${id}`, title: id, status, assignee: assignee || (status === 'in_progress' ? 'dev@pc/builder-1' : ''), parent: 'ex-vault-ph1',
-    labels: ['story', `size-${size}`, ...(w ? [`wave-${w}`] : []), ...(state ? [`state-${state}`] : []), ...labels],
-    metadata: { story_file: `${id}.md`, story: id, area, ...(w ? { wave: w } : {}), ...metadata } };
+  return shipped({ id: `ex-${id}`, title: id, status, assignee: assignee || (status === 'in_progress' ? 'dev@pc/builder-1' : ''), parent: 'ex-vault-ph1',
+    labels: ['story', `size-${size}`, ...(w ? [`wave-${w}`] : []), ...labels],
+    metadata: { story_file: `${id}.md`, story: id, area, ...(w ? { wave: w } : {}), ...metadata } }, ...(state ? [state] : []));
 }
 // one owner-set budget of 100 weekly units, lean at 70% (set once, through the question box)
 let owner = null;
@@ -198,7 +198,7 @@ test('R-36 replay, collections W3 claimed while #478 (W2) is merged but not veri
   assert.match(half.deny, /\(D5: wave 3 while wave 2 of collections is unfinished: 15 units available, wave 2 needs 12\.8, wave 3 needs 3\.9; it would leave wave 2 half-built/);
   assert.deepEqual(reasonProblems(half.deny), []);
   // W2 verified or cut on the owner's record: W3 is the current wave
-  bd.beads.get('ex-478').labels.push('state-verified');
+  shipped(bd.beads.get('ex-478'), 'verified');
   bd.beads.get('ex-479').labels.push('state-cut');
   assert.ok(!kinds(await claim(t, bd, 'ex-w3-1', budgetAt(20, beads))).includes('outside-wave'));
 });
@@ -213,8 +213,8 @@ test('R-34 start check: under an owner-set budget a story that does not fit is r
   const inWave = await claim(t, bd, 'ex-u2', st);
   assert.equal(inWave.deny, null);
   assert.match(inWave.warnings.find((w) => w.kind === 'budget-short').detail, /wave 1 is under way, so finish it and start nothing new/);
-  bd.beads.get('ex-u1').labels.push('state-verified');
-  bd.beads.get('ex-u2').labels.push('state-verified');
+  shipped(bd.beads.get('ex-u1'), 'verified');
+  shipped(bd.beads.get('ex-u2'), 'verified');
   const fresh = await claim(t, bd, 'ex-n1', budgetAt(90, [...bd.beads.values()]));
   assert.match(fresh.deny, /\(D5: wave 2 of upload needs 10\.4 units with the 30% reserve to finish; .* starting it risks half-built work\)/);
   assert.deepEqual(reasonProblems(fresh.deny), []);
@@ -446,7 +446,7 @@ test('Copilot 947 and m-a: a fix merged but not verified keeps its reserve, in p
   const t = vault();
   ownerSets(t, 'budget.weekly_units', 100);
   t.story('i1', { area: 'import', wave: 1 });
-  const fix = { id: 'ex-fx', title: 'fix', status: 'closed', labels: ['bug', 'size-L', 'state-merged'], metadata: { area: 'import' } };
+  const fix = shipped({ id: 'ex-fx', title: 'fix', status: 'closed', labels: ['bug', 'size-L'], metadata: { area: 'import' } }, 'merged');
   const beads = [bead('i1', 'import', { wave: 1 })];
   const bd = memBd([...beads, fix]);
   const used = { usedTokens: 50 * B.table(null).unitTokens, snapshot: null };

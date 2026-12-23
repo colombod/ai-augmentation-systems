@@ -22,6 +22,8 @@ const SHA = 'd478aa11';
 const T = { plan: '2026-10-13T08:00:00Z', deploy: '2026-10-13T09:00:00Z', run: '2026-10-13T10:00:00Z' };
 const whoFor = (root, instance) => ({ root, team: loadManifest(root).team, instance, roleId: instance.replace(/-\d+$/, ''), actor: `t@pc/${instance}` });
 
+// the bead as lib/bd.js reads it: whether its evidence file proves it comes with it
+const read = (root, bd) => { const b = bd.show(ID); return { ...b, proven: G.provenAt(root, b) }; };
 function setup(project = {}) {
   const root = makeProject(project);
   const bd = memBd([storyBead({ assignee: 't@pc/builder-1' })]);
@@ -37,7 +39,7 @@ function setup(project = {}) {
     return path.join(dir, name);
   };
   const record = (n, result, extra = [], now = T.run) => call(rc, 'reality-checker', ['run-record', ID, '--criterion', String(n), '--result', result, '--artifact', capture(`c${n}-${k + 1}.txt`), '--observed-version', 'v1.4.2', ...extra], now);
-  return { root, bd, call, dm, deploy, record, capture, bead: () => bd.show(ID) };
+  return { root, bd, call, dm, deploy, record, capture, bead: () => read(root, bd) };
 }
 
 test('plan: the Delivery Manager writes the script from the story; after the deploy it dispatches one check bead per sha', () => {

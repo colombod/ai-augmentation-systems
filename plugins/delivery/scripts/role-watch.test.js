@@ -105,7 +105,7 @@ test('TR-2: the pass lists every instance holding work as running, moving and wa
 
 test('TR-3: the manager\'s own waiting merge, deploy or review comes before the role-instance check', () => {
   const now = '2026-11-02T23:30:00Z';
-  const beads = [...nightBeads(), { id: 'ex-shipped', status: 'in_progress', assignee: 'dev@pc/builder-1', labels: ['state-merged'], updated_at: '2026-11-02T22:00:00Z' }];
+  const beads = [...nightBeads(), { id: 'ex-shipped', status: 'in_progress', assignee: 'dev@pc/builder-1', labels: ['state-merged'], metadata: { merged_pr: '1', merged_sha: 'd478aa11' }, updated_at: '2026-11-02T22:00:00Z' }];
   const handoffs = [{ id: 'h-1', bead: 'ex-shipped', step: 'deploy', to: DM, pr: '149', at: '2026-11-02T22:00:00Z' }];
   const res = RW.pass(facts({ now, beads, handoffs, prs: [...nightPrs(), { pr: 152, state: 'passed', beads: ['ex-8-2'] }], messages: [{ to: DM, entries: [{ from: 'builder-1', message: 'PR ready' }], upTo: 1 }] }));
   assert.deepEqual(res.own.map((o) => o.kind), ['handoff', 'message', 'pr', 'pr', 'pr']);

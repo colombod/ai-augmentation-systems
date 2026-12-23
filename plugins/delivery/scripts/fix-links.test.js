@@ -14,7 +14,7 @@ const C = require('./lib/gate-context.js');
 const log = require('./lib/operator-log.js');
 const evidence = require('./evidence.js');
 const { decideBd } = require('../hooks/scripts/bd-guard.js');
-const { memBd, addRow } = require('./testing/gate-fixture.js');
+const { memBd, addRow, shipped } = require('./testing/gate-fixture.js');
 const { goalProject, ownerSets } = require('./testing/goal-fixture.js');
 
 const bead = (id, over = {}) => ({ id, title: over.title || id, status: 'open', parent: 'ex-ph1', ...over, labels: over.labels || ['story'], metadata: { story_file: `${id}.md`, area: 'auth', ...(over.metadata || {}) } });
@@ -36,7 +36,7 @@ function world() {
   fs.mkdirSync(path.join(t.root, '.delivery', 'reviews'), { recursive: true });
   fs.writeFileSync(path.join(t.root, '.delivery', 'reviews', 'architecture-01.md'), '### R-architecture-3: tokens are logged in plain text\nStatus: open\n');
   const beads = [
-    bead('ex-signin', { labels: ['story', 'state-verified'] }),
+    shipped(bead('ex-signin', { labels: ['story'] }), 'merged'),
     bead('ex-open', {}),
     bead('ex-sec-finding', { labels: ['security', 'finding'] }),
     bead('ex-fix', { title: 'Fix the sign-in refresh race after deploys', labels: ['bug'] }),
@@ -53,7 +53,7 @@ function world() {
 test('B-1: a bug counts as a fix only for shipped work, a counting failed check row, or the owner\'s own report of this defect', () => {
   const w = world();
   const ok = (v) => w.link('ex-fix', 'fixes', v).ok;
-  assert.equal(ok('ex-signin'), true, 'a verified story');
+  assert.equal(ok('ex-signin'), true, 'a merged story');
   assert.equal(ok('ev-ex-signin-1'), true, 'a failed row by the Delivery Manager');
   assert.equal(ok(w.ownerDefect), true, 'the owner\'s words naming the defect');
   for (const [v, why] of [
@@ -129,8 +129,8 @@ test('I-a and Copilot 853: only the owner\'s own words name the defect; a goal d
 
 test('I-b: a fix never names itself, fixes: names a story, evidence must match its recorded head, and a bead with both labels counts on either link', () => {
   const w = world();
-  w.bd.beads.set('ex-self', bead('ex-self', { title: 'self', labels: ['story', 'bug', 'state-merged'], metadata: { fixes: 'ex-self' } }));
-  w.bd.beads.set('ex-task', { id: 'ex-task', title: 'task', status: 'closed', labels: ['state-merged'], metadata: {} });
+  w.bd.beads.set('ex-self', shipped(bead('ex-self', { title: 'self', labels: ['story', 'bug'], metadata: { fixes: 'ex-self' } }), 'merged'));
+  w.bd.beads.set('ex-task', shipped({ id: 'ex-task', title: 'task', status: 'closed', labels: [] }, 'merged'));
   w.bd.beads.set('ex-selfsec', { id: 'ex-selfsec', title: 'x', status: 'open', labels: ['security', 'finding'], metadata: { finding: 'ex-selfsec' } });
   w.bd.beads.set('ex-both', { id: 'ex-both', title: 'Stop logging tokens', status: 'open', labels: ['bug', 'security'], metadata: { finding: '.delivery/reviews/architecture-01.md#R-architecture-3' } });
   const ctx = W.contextFor(w.t.root, { bd: w.bd, team: { roles: [] }, beads: [...w.bd.beads.values()], budget: { set: false } });

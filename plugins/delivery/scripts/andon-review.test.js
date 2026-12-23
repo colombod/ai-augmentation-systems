@@ -11,7 +11,7 @@ const G = require('./lib/gates.js');
 const Goal = require('./lib/goal.js');
 const I = require('./lib/idle.js');
 const { harness, evIdOf } = require('./testing/role-harness.js');
-const { makeProject, storyBead } = require('./testing/gate-fixture.js');
+const { makeProject, storyBead, shipped } = require('./testing/gate-fixture.js');
 
 const ID = 'ex-vault-0n9-3';
 const DM = { roleId: 'delivery-lead', instance: 'delivery-lead' };
@@ -49,7 +49,7 @@ function intake(extra = {}) {
   // the fix merged: the merged row its pull request leaves, and state-merged on the bead
   h.merged = (bead, pr) => {
     require('./lib/reviews.js').append(h.root, String(pr), { type: 'merged', head: 'f'.repeat(40), beads: [bead], at: new Date().toISOString() }, 'delivery-lead');
-    h.setBead(bead, (b) => { b.labels = [...new Set([...(b.labels || []), G.STATE.merged])]; });
+    h.setBead(bead, (b) => { shipped(b, 'merged'); });
   };
   return h;
 }
@@ -141,7 +141,7 @@ test('I3: a ci:main A3 closes on a green run of main newer than the red one, rea
   const run = (n, conclusion, day) => ({ databaseId: n, workflowName: 'ci', event: 'push', status: 'completed', conclusion, headSha: `c${n}aa000`, createdAt: `2026-10-${day}T02:00:00Z`, updatedAt: `2026-10-${day}T02:20:00Z`, url: `u/${n}`, headBranch: 'main' });
   const h = harness({ beads: { 'ex-fix': { id: 'ex-fix', title: 'fix', labels: ['bug'] } }, runs: [run(1, 'success', '08'), run(2, 'failure', '09')] });
   const a3 = /^(a3-[a-z0-9-]+):/.exec(h.bash('delivery-lead', `${h.script('a3.js')} new --trigger ci:main`).out)[1];
-  h.bash('delivery-lead', `bd update ex-fix --metadata '{"a3":"${a3}"}' --add-label state-merged`);
+  h.bash('delivery-lead', `bd update ex-fix --metadata '{"a3":"${a3}","merged_pr":"9","merged_sha":"c900aa00"}' --add-label state-merged`);
   const sections = "--problem 'The ci workflow fails on every push to main since yesterday.' --evidence 'Run 2 of the ci workflow failed on main at c2aa000.' --expected 'Every push to main finishes the ci workflow green.' " + SECTIONS;
   const close = (proof) => h.bash('delivery-lead', `${h.script('a3.js')} close ${a3} --fix ex-fix --proof '${proof}' ${sections}`).out;
   assert.match(close('1'), /ci is still red on main: every required workflow must be green again/);
@@ -155,7 +155,7 @@ test('I3: a flaky A3 is proved by another green run of the test, not the runs th
   const root = makeProject();
   const andon = require('./andon.js');
   const a3 = require('./a3.js');
-  const mem = { 'ex-fix': { id: 'ex-fix', labels: ['bug', 'state-merged'], metadata: {} } };
+  const mem = { 'ex-fix': shipped({ id: 'ex-fix', labels: ['bug'] }, 'merged') };
   const bd = { show: (id) => mem[id] || null, list: () => [] };
   andon.main(['flaky', 'import.spec', '--sha', 'c195aa00', '--fail-run', '201', '--pass-run', '202', '--area', 'collection'], { who: { root, ...DM }, bd });
   const id = a3.main(['new', '--trigger', 'flaky:import.spec'], { who: { root, ...DM }, bd }).a3;
@@ -279,9 +279,9 @@ test('M3: the plain line names the area or says unassigned, never an id; the fla
 
 test('red main stops until every required workflow is green, whatever the A3; a ci:main close needs each red one green again', () => {
   const runs = [run(1, 'ci', 'failure', '2026-10-09T00:00:00Z', { sha: 'h1' }), run(2, 'lint', 'failure', '2026-10-09T00:01:00Z', { sha: 'h1' })];
-  const h = harness({ beads: { 'ex-a': story('ex-a'), 'ex-fix': { id: 'ex-fix', title: 'fix', labels: ['bug', 'state-merged'] } }, runs });
+  const h = harness({ beads: { 'ex-a': story('ex-a'), 'ex-fix': shipped({ id: 'ex-fix', title: 'fix', labels: ['bug'] }, 'merged') }, runs });
   const a3 = /^(a3-[a-z0-9-]+):/.exec(h.bash('delivery-lead', `${h.script('a3.js')} new --trigger ci:main`).out)[1];
-  h.bash('delivery-lead', `bd update ex-fix --metadata '{"a3":"${a3}"}'`);
+  h.bash('delivery-lead', `bd update ex-fix --metadata '{"a3":"${a3}","merged_pr":"9","merged_sha":"c900aa00"}'`);
   const sections = "--problem 'The ci and lint workflows both fail on every push to main.' --evidence 'Runs 1 and 2 failed on main at sha h1 this morning.' --expected 'Every required workflow on main finishes green on each push.' " + SECTIONS;
   const close = (proof) => h.bash('delivery-lead', `${h.script('a3.js')} close ${a3} --fix ex-fix --proof ${proof} ${sections}`).out;
   h.setRuns([...runs, run(3, 'lint', 'success', '2026-10-09T02:00:00Z', { sha: 'h2' }), run(4, 'ci', 'failure', '2026-10-09T02:01:00Z', { sha: 'h2' })]);
@@ -294,12 +294,12 @@ test('red main stops until every required workflow is green, whatever the A3; a 
 });
 
 test('without gh: a ci row per workflow; main stays red while any recorded workflow is red, and the A3 closes only after each is green', () => {
-  const h = harness({ beads: { 'ex-a': story('ex-a'), 'ex-fix': { id: 'ex-fix', title: 'fix', labels: ['bug', 'state-merged'] } } });
+  const h = harness({ beads: { 'ex-a': story('ex-a'), 'ex-fix': shipped({ id: 'ex-fix', title: 'fix', labels: ['bug'] }, 'merged') } });
   const ci = (args) => h.bash('delivery-lead', `${h.script('andon.js')} ci ${args}`);
   ci('red --sha c1aa0000 --run 1 --workflow ci');
   ci('red --sha c1aa0000 --run 2 --workflow lint');
   const a3 = /^(a3-[a-z0-9-]+):/.exec(h.bash('delivery-lead', `${h.script('a3.js')} new --trigger ci:main`).out)[1];
-  h.bash('delivery-lead', `bd update ex-fix --metadata '{"a3":"${a3}"}'`);
+  h.bash('delivery-lead', `bd update ex-fix --metadata '{"a3":"${a3}","merged_pr":"9","merged_sha":"c900aa00"}'`);
   const lint = /^(an-[a-z0-9-]+):/.exec(ci('green --sha c2aa0000 --run 3 --workflow lint').out)[1];
   assert.match(claim(h, 'builder-1', 'ex-a').deny, /CI on main is red since .*\(ci\)/);
   const sections = "--problem 'The ci and lint workflows both fail on every push to main.' --evidence 'Runs 1 and 2 failed on main at sha c1aa0000 this morning.' --expected 'Every required workflow on main finishes green on each push.' " + SECTIONS;
@@ -317,7 +317,7 @@ test('an A3 section needs at least 8 words, not single letters', () => {
 });
 
 test('without gh: the proof row is green for its own workflow; another workflow red again later does not void it once all are green', () => {
-  const h = harness({ beads: { 'ex-fix': { id: 'ex-fix', title: 'fix', labels: ['bug', 'state-merged'] } } });
+  const h = harness({ beads: { 'ex-fix': shipped({ id: 'ex-fix', title: 'fix', labels: ['bug'] }, 'merged') } });
   const ci = (args) => /^(an-[a-z0-9-]+):/.exec(h.bash('delivery-lead', `${h.script('andon.js')} ci ${args}`).out)[1];
   ci('red --sha c1aa0000 --run 1 --workflow ci');
   ci('red --sha c1aa0000 --run 2 --workflow lint');
@@ -325,7 +325,7 @@ test('without gh: the proof row is green for its own workflow; another workflow 
   ci('red --sha c2aa0000 --run 4 --workflow ci');
   ci('green --sha c3aa0000 --run 5 --workflow ci');
   const a3 = /^(a3-[a-z0-9-]+):/.exec(h.bash('delivery-lead', `${h.script('a3.js')} new --trigger ci:main`).out)[1];
-  h.bash('delivery-lead', `bd update ex-fix --metadata '{"a3":"${a3}"}'`);
+  h.bash('delivery-lead', `bd update ex-fix --metadata '{"a3":"${a3}","merged_pr":"9","merged_sha":"c900aa00"}'`);
   const sections = "--problem 'The ci and lint workflows both fail on every push to main.' --evidence 'Runs 1 and 2 failed on main at sha c1aa0000 this morning.' --expected 'Every required workflow on main finishes green on each push.' " + SECTIONS;
   assert.equal(h.bash('delivery-lead', `${h.script('a3.js')} close ${a3} --fix ex-fix --proof ${lint} ${sections}`).code, 0);
 });
@@ -365,9 +365,9 @@ test('Copilot round 2: the A3 proof is refused while the evidence file disagrees
   assert.match(h.a3('delivery-lead', `close ${a3} --fix ex-fix-intake --proof ${pass} ${SECTIONS}`).out, /evidence of ex-vault-0n9-3 does not match what evidence\.js wrote/);
   // a green run that finished before the red one finished proves nothing
   const runs = [run(1, 'ci', 'failure', '2026-10-09T09:00:00Z', { done: '2026-10-09T12:00:00Z' }), run(2, 'ci', 'success', '2026-10-09T10:00:00Z', { done: '2026-10-09T11:00:00Z' }), run(3, 'ci', 'success', '2026-10-09T13:00:00Z')];
-  const h2 = harness({ beads: { 'ex-fix': { id: 'ex-fix', title: 'fix', labels: ['bug', 'state-merged'] } }, runs });
+  const h2 = harness({ beads: { 'ex-fix': shipped({ id: 'ex-fix', title: 'fix', labels: ['bug'] }, 'merged') }, runs });
   const id = /^(a3-[a-z0-9-]+):/.exec(h2.bash('delivery-lead', `${h2.script('a3.js')} new --trigger ci:main`).out)[1];
-  h2.bash('delivery-lead', `bd update ex-fix --metadata '{"a3":"${id}"}'`);
+  h2.bash('delivery-lead', `bd update ex-fix --metadata '{"a3":"${id}","merged_pr":"9","merged_sha":"c900aa00"}'`);
   const sections = "--problem 'The ci workflow fails on every push to main since yesterday.' --evidence 'Run 1 of the ci workflow failed on main this morning.' --expected 'Every push to main finishes the ci workflow green.' " + SECTIONS;
   assert.match(h2.bash('delivery-lead', `${h2.script('a3.js')} close ${id} --fix ex-fix --proof 2 ${sections}`).out, /2 is not a green CI run on main after the red run/);
 });
