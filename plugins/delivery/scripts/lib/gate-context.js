@@ -23,7 +23,8 @@ function freshRoot(root, { env = process.env, everyMs = 60e3, now = Date.now() }
     try { fs.writeFileSync(stamp, `${new Date(now).toISOString()}\n`); } catch (err) { /* best effort */ }
     const { state, why } = require('./follow-main.js').followMain(root, { env, anyBranch: true, netMs: 8000 });
     // files left half updated are said at once, not at the host's next look
-    if (state === 'interrupted') require('./warnings.js').record(root, { kind: 'project-behind', rule: 'every project folder follows its main branch by itself', detail: `the project folder does not follow its remote: ${why}`, raisedBy: 'freshRoot' });
+    const W = require('./warnings.js');
+    if (state === 'interrupted') W.record(root, { instance: W.JOB, kind: 'project-behind', rule: 'every project folder follows its main branch by itself', detail: `the project folder does not follow its remote: ${why}`, raisedBy: 'freshRoot' });
     return { updated: 'updated', current: 'current', ahead: 'current', 'no-remote': 'no-remote', overlap: 'dirty', diverged: 'diverged' }[state] || 'skipped';
   } catch (err) { return 'skipped'; }
 }

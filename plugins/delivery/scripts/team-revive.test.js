@@ -658,6 +658,25 @@ test('an idle role session on an older plugin is restarted on the installed one:
   assert.doesNotMatch(r.out, /Stale: builder/, 'a session on the installed version is left alone');
 });
 
+test('a held project\'s running session is not restarted: a team.json that newly sets bypassPermissions, or a project the last upgrade held back', () => {
+  const { p, live } = staleTeam();
+  const f = path.join(p.root, '.delivery', 'team', 'team.json');
+  const was = fs.readFileSync(f, 'utf8');
+  fs.writeFileSync(path.join(COS_DIR(p), '.delivery-role.json'), JSON.stringify({ instance: 'chief-of-staff', project_root: p.root }));
+  fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(was), permission_mode: 'bypassPermissions' }));
+  p.team.permission_mode = 'bypassPermissions';
+  const r = restartRun(p, ['start'], { live });
+  assert.deepEqual([r.stops, r.calls], [[], []], r.out);
+  assert.match(r.out, /Stale: chief-of-staff .*; held: .*newly sets permission_mode bypassPermissions/);
+  fs.writeFileSync(f, was);
+  delete p.team.permission_mode;
+  const spawn = spawner();
+  const go = (heldBack) => TR.revive(p.root, p.team, { ...reviveDeps(p, spawn.fn), live, relist: () => live, installed: '0.43.74', server: RC_OF_CHIEF, stop: () => true, sdFetch: fakeDirectory().fetch, heldBack }).lines.join('\n');
+  assert.match(go('the last upgrade held it'), /Stale: chief-of-staff .*; held: the last upgrade held it/);
+  assert.equal(spawn.calls.length, 0);
+  assert.match(go(null), /Restarted: chief-of-staff/);
+});
+
 test('check and start --dry-run name the stale session and stop nothing', () => {
   for (const argv of [['check'], ['start', '--dry-run']]) {
     const { p, live } = staleTeam();

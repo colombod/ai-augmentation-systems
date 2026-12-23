@@ -63,6 +63,16 @@ test('freshRoot leaves a diverged root and a root with no origin as they are', (
   assert.equal(freshRoot(c, { env, everyMs: 0 }), 'no-remote');
 });
 
+test('freshRoot says an update that stopped halfway where git does not see it', () => {
+  const { root, clone } = fixture();
+  fs.writeFileSync(path.join(clone, 'plan.md'), 'v2\n'); git(clone, 'commit', '-qam', 'v2'); git(clone, 'push', '-q', 'origin', 'main'); git(root, 'fetch', '-q');
+  fs.writeFileSync(path.join(root, 'plan.md'), 'v2\n');
+  fs.writeFileSync(path.join(root, '.git', 'delivery-follow-pending'), JSON.stringify({ from: git(root, 'rev-parse', 'HEAD'), to: git(root, 'rev-parse', 'origin/main'), paths: [{ path: 'plan.md' }] }));
+  assert.equal(freshRoot(root, { env }), 'skipped');
+  assert.match(require('./warnings.js').list(root).map((w) => w.detail).join(), /interrupted halfway/);
+  assert.equal(git(root, 'status', '--porcelain', '-uall'), 'M plan.md');
+});
+
 test('freshRoot runs at most once a minute', () => {
   const { root } = fixture();
   assert.equal(freshRoot(root, { env, everyMs: 0 }), 'updated');

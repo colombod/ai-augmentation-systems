@@ -1164,6 +1164,24 @@ test('install creates the tick\'s state directory before it enables the units, a
   assert.match(unit(HM.TICK_SERVICE), new RegExp(`^StandardOutput=append:${path.join(state, 'delivery', 'host-manager', 'tick.log').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'));
 });
 
+test('run-session starts in the mode its folder was prepared with while a team.json that newly sets bypassPermissions waits for a person', () => {
+  const m = machine({ alphaRoles: [{ id: 'chief-of-staff', host: 'pc' }, { id: 'host-manager', host: 'pc' }] });
+  const f = path.join(m.alpha.root, '.delivery', 'team', 'team.json');
+  const dir = m.alpha.dir('host-manager');
+  fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), permission_mode: 'bypassPermissions' }));
+  fs.mkdirSync(path.join(dir, '.claude'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.delivery-role.json'), JSON.stringify({ instance: 'host-manager', project_root: m.alpha.root }));
+  const mode = (applied) => {
+    fs.writeFileSync(path.join(dir, '.claude', 'settings.local.json'), JSON.stringify({ permissions: { defaultMode: applied } }));
+    const calls = [];
+    const r = m.run(['run-session', '--project', m.alpha.root, '--instance', 'host-manager'], { env: { DELIVERY_HOST: 'pc', PATH: '/usr/bin', USER: 'dev', CLAUDE_CONFIG_DIR: m.config, DELIVERY_ROLE: 'host-manager' }, who: { roleId: 'host-manager' }, execve: (file, argv) => { calls.push(argv); }, resolveBin: (b) => `/opt/bin/${b}`, now: T0 });
+    assert.equal(calls.length, 1, r.out);
+    return calls[0][calls[0].indexOf('--permission-mode') + 1];
+  };
+  assert.equal(mode('acceptEdits'), 'acceptEdits');
+  assert.equal(mode('bypassPermissions'), 'bypassPermissions');
+});
+
 test('run-session, which the unit runs, starts by team-revive\'s rules: a server that stays up when nothing is recorded, a recorded session reattached once, and a server that stays up again once that session never joined or already ran', () => {
   const m = machine({ alphaRoles: [{ id: 'chief-of-staff', host: 'pc' }, { id: 'host-manager', host: 'pc' }] });
   const env = { DELIVERY_HOST: 'pc', PATH: '/usr/bin', USER: 'dev', CLAUDE_CONFIG_DIR: m.config, DELIVERY_ROLE: 'host-manager' };

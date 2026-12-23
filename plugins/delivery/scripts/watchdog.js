@@ -769,7 +769,7 @@ const teamHash = (root) => { try { return require('crypto').createHash('sha256')
 // Whatever goes wrong in what is done for one project (its files, its folders' installs, prepare-role) holds that project
 // alone: an open warning of kind `project-held` in it, no restart of its sessions, and it does not count as applied, so
 // every look tries it again. It is no failed attempt: the others go on and nothing backs off. Only what is the host's own
-// (the marketplace, the install record, the time budget) fails an attempt (upgrade-teams.js upgrade, `failed`).
+// (the marketplace, the install record, its team list) fails an attempt (upgrade-teams.js upgrade, `failed`).
 // What it did is a row in the job's log (`upgrade`); a failure is an open warning of kind
 // `upgrade` (the plan and the owner's brief show open warnings) until a later attempt succeeds. A run inside a test run
 // does nothing unless a test hands it fakes. deps (tests): refresh, upgrade, upgradeDeps, read, live, loadedOf, projects.
@@ -859,17 +859,20 @@ function autoUpgrade(root, { env, home, now, dryRun, deps = {} }) {
 
     // said in each project that its own files or folders hold back, and ended in every other
     function text(f) { return f.folder === f.team ? f.why : `${f.folder}: ${f.why}`; }
-    function holds(faults) {
-      for (const r of rootsOf()) {
+    function holds(faults, unreached = []) {
+      for (const r of rootsOf().filter((x) => !unreached.includes(x))) {
         const why = faults.filter((f) => f.team === r).map(text);
         tell(r, 'project-held', 'a fault in one project stops that project and no other', why.length ? `this project is held back until this is put right; every look tries again: ${why.join('; ')}` : null);
       }
     }
     function runUpgrade(opts) {
       const budgetMs = deps.budgetMs || AU.BUDGET_MS;
-      const r = (deps.upgrade || require('./upgrade-teams.js').upgrade)({ project: null, dryRun: false, budgetMs, unattended: true, changed, ...opts }, { env: { ...env, DELIVERY_ROLE: '', DELIVERY_PROJECT_ROOT: '' }, cwd: root, home, who: { root, roleId: null }, config: conf, ...(deps.upgradeDeps || {}) });
+      const r = (deps.upgrade || require('./upgrade-teams.js').upgrade)({ project: null, dryRun: false, budgetMs, unattended: true, changed, held: state.held || [], ...opts }, { env: { ...env, DELIVERY_ROLE: '', DELIVERY_PROJECT_ROOT: '' }, cwd: root, home, who: { root, roleId: null }, config: conf, ...(deps.upgradeDeps || {}) });
       const failed = r.failed || [];
-      const faults = failed.filter((f) => f.team);
+      const faults = failed.filter((f) => f.team && !f.unreached);
+      const unreached = failed.filter((f) => f.unreached).map((f) => f.team);
+      const back = new Set([...failed.map((f) => f.team), ...(opts.restartOnly ? state.held || [] : [])].filter(Boolean));
+      const others = rootsOf().some((x) => !back.has(x));
       const said = (list) => list.map(text).slice(0, 5).join('; ');
       const result = r.code === 1 && !(failed.length && failed.every((f) => f.team || f.loose)) ? 'failed' : r.code === 3 || (r.waiting || []).length ? 'waiting' : 'upgraded';
       WD.log(root, { type: 'upgrade', result, at, code: r.code, restartOnly: Boolean(opts.restartOnly), failed: failed.map((f) => `${f.folder}: ${f.why}`).slice(0, 20), waiting: (r.waiting || []).length });
@@ -878,8 +881,12 @@ function autoUpgrade(root, { env, home, now, dryRun, deps = {} }) {
         // install that is left is taken up alone
         const held = new Set(faults.filter((f) => !f.uninstall).map((f) => f.team));
         const applied = Object.fromEntries(Object.entries(teams).filter(([k]) => !held.has(k)));
-        AU.write(env, home, { ...AU.afterAttempt(AU.read(env, home, at), { ok: result !== 'failed', now: at }), ...(result !== 'failed' ? { teams: applied, pending: Boolean((r.kept || []).length || faults.some((f) => f.uninstall)) } : {}) });
-        holds(faults);
+        for (const k of unreached) delete applied[k];
+        // a held project this run did not get to is still held: nothing was put right there
+        const still = [...held, ...(state.held || []).filter((k) => unreached.includes(k))];
+        AU.write(env, home, { ...AU.afterAttempt(AU.read(env, home, at), { ok: result !== 'failed', now: at }), ...(result !== 'failed' ? { held: still, teams: applied, pending: Boolean((r.kept || []).length || faults.some((f) => f.uninstall)) } : {}) });
+        // a project this run did not get to keeps what was said of it
+        holds(faults, result === 'failed' ? rootsOf().filter((x) => !held.has(x)) : unreached);
       }
       for (const k of new Set(faults.map((f) => f.team))) lines.push(`Upgrade: the project ${path.basename(k)} is held back: ${said(faults.filter((f) => f.team === k))}`);
       if (result === 'failed') {
@@ -888,10 +895,10 @@ function autoUpgrade(root, { env, home, now, dryRun, deps = {} }) {
         lines.push(`Upgrade FAILED (${failed.length} folder${failed.length === 1 ? '' : 's'}): ${why}`);
       } else {
         // a folder of no project (its project is gone, its marker cannot be read) has no ledger of its own
-        const loose = said(failed.filter((f) => f.loose));
+        const loose = [r.hostLikely ? 'the plugin install failed in every project, so the cause is probably this host (its network, the marketplace, claude itself) and no project' : '', said(failed.filter((f) => f.loose || f.unreached))].filter(Boolean).join('; ');
         if (loose) lines.push(`Upgrade: ${loose}`);
         if (!opts.keepWarning) tellUpgrade(loose);
-        lines.push(`Upgrade: ${result === 'upgraded' ? `every role folder${faults.length ? ' of the other projects' : ''} is on the release` : `every role folder this run reached is on the release; ${(r.waiting || []).length - (r.kept || []).length} session(s) restart when idle${(r.kept || []).length ? `, and ${r.keptText}` : ''}`}${paused ? ' (paused by the owner: no session was started or woken; only a running idle session on an older version, served by the plugin\'s own unit, was restarted onto the release, which starts no work)' : ''}.`);
+        if (others || !failed.length) lines.push(`Upgrade: ${result === 'upgraded' ? `every role folder${back.size ? ' of the other projects' : ''} is on the release` : `every role folder this run reached is on the release; ${(r.waiting || []).length - (r.kept || []).length} session(s) restart when idle${(r.kept || []).length ? `, and ${r.keptText}` : ''}`}${paused ? ' (paused by the owner: no session was started or woken; only a running idle session on an older version, served by the plugin\'s own unit, was restarted onto the release, which starts no work)' : ''}.`);
       }
       return lines;
     }
@@ -915,7 +922,9 @@ function defaultRevive(root, { team, env, now, dryRun, bd, live, exec, sleep, re
   const TR = require('./team-revive.js');
   const ops = TR.unitOps(root, { exec: runner(exec), now, sdFetch: deps.sdFetch });
   // and settled as a spawned start is: a unit down after SETTLE_MS is a failed start, retried next pass
-  return TR.revive(root, team, { ...deps, start: true, cwd: root, dryRun, env, now, bd, relist, ...ops, unitSettle: TR.unitSettleOf(runner(exec), sleep), ...(live !== undefined ? { live } : {}) }).lines;
+  const held = (require('./lib/auto-upgrade.js').read(env, deps.home || os.homedir()).held || []).includes(path.resolve(root));
+  const heldBack = held ? 'the last upgrade held this project back (its open `project-held` warning says why)' : null;
+  return TR.revive(root, team, { ...deps, heldBack, start: true, cwd: root, dryRun, env, now, bd, relist, ...ops, unitSettle: TR.unitSettleOf(runner(exec), sleep), ...(live !== undefined ? { live } : {}) }).lines;
 }
 
 // The plugin's units in the owner's service directory (dec-chief-of-staff-000485), each pass: a unit file

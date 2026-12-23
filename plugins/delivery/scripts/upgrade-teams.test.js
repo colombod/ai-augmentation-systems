@@ -726,19 +726,19 @@ test('the host\'s hourly look, every folder already on the release: a role retir
 });
 
 // a host whose hourly look runs with fakes for the marketplace and the installs, and real git
-function hourly(h) {
+function hourly(h, { fail } = {}) {
   const watchdog = require('./watchdog.js');
   const Wn = require('./lib/warnings.js');
   const env = { ...GIT_ENV, DELIVERY_SEALED_RUN: '1', CLAUDE_CONFIG_DIR: h.config, XDG_STATE_HOME: path.join(h.base, 'state') };
-  const fc = fakeClaude(h);
-  const s = { env, fc, prepared: [], restarted: [], live: [], refuse: null, projects: undefined, loaded: null };
+  const fc = fakeClaude(h, { fail });
+  const s = { env, fc, now: 0, prepared: [], restarted: [], live: [], refuse: null, projects: undefined, loaded: null };
   const prepare = (installPath) => ({ pluginRoot: installPath, prepareRole: (o) => {
     const name = `${path.basename(o.projectRoot)}/${o.instance}`;
     if (s.refuse && s.refuse(o)) throw new Error('manifest invalid:\n  team.json: roles[0] has no model');
     s.prepared.push(name); h.prepared(path.join(o.teamDir, o.instance), path.basename(o.pluginRoot));
   } });
   const revive = (root, team, o) => { s.restarted.push(...o.restartOnly.map((i) => `${path.basename(root)}/${i}`)); return { restarted: Object.fromEntries(o.restartOnly.map((i) => [i, { pid: 1 }])) }; };
-  s.look = (at) => { s.prepared = []; s.restarted = []; return watchdog.autoUpgrade(h.acme.root, { env, home: h.base, now: at, dryRun: false, deps: { live: s.live, loadedOf: () => s.loaded, paused: false, refresh: () => ({ ok: true }), projects: s.projects, read: s.read, upgradeDeps: { run: fc.run, bin: 'fakeclaude', prepare, revive, live: s.live, rootDeps: h.rootDeps, runDeps: { ps: () => '' }, reviveDeps: { loadedOf: () => s.loaded, pausedOf: () => false, unitOf: () => null } } } }).join('\n'); };
+  s.look = (at) => { s.prepared = []; s.restarted = []; return watchdog.autoUpgrade(h.acme.root, { env, home: h.base, now: at, dryRun: false, deps: { live: s.live, loadedOf: () => s.loaded, paused: false, refresh: () => ({ ok: true }), projects: s.projects, read: s.read, upgradeDeps: { clock: () => s.now, run: (bin, argv, opts) => { if (s.takes) s.now += s.takes(opts.cwd, argv[1]); return fc.run(bin, argv, opts); }, bin: 'fakeclaude', prepare, revive, live: s.live, rootDeps: h.rootDeps, runDeps: { ps: () => '' }, reviveDeps: { loadedOf: () => s.loaded, pausedOf: () => false, unitOf: () => null } } } }).join('\n'); };
   s.open = (p, kind) => Wn.list(p.root).filter((w) => w.kind === kind && !w.acked_by).map((w) => w.detail);
   return s;
 }
@@ -790,6 +790,9 @@ test('the hourly look: one project\'s invalid team.json holds up no other projec
     assert.deepEqual(s.restarted, ['acme/chief-of-staff'], out);
     assert.equal(s.open(h.garden, 'project-held').length, 1, out);
     assert.deepEqual(s.open(h.acme, 'upgrade'), [], 'it is no failed upgrade');
+    // nor at a pass between two looks, although its folders are on the release
+    assert.doesNotMatch(s.look(`2026-12-23T${n}:20:01Z`), /^Upgrade: every role folder is on the release/m);
+    assert.deepEqual(s.restarted, ['acme/chief-of-staff']);
     s.loaded = '0.65.19';
     s.look(`2026-12-23T${n + 1}:00:02Z`);
     fs.writeFileSync(file, `${was}${' '.repeat(n)}`); s.refuse = null;
@@ -961,4 +964,58 @@ test('the hourly look brings the projects up to date even when the read of the h
   s.env.XDG_CONFIG_HOME = path.join(h.base, '.config');
   assert.doesNotMatch(s.look('2026-12-23T10:00:00Z'), /not checked/);
   assert.equal(g.head(h.garden.root), now);
+});
+
+test('the hourly look: a project whose installs hang costs one install, is taken last from then on, and keeps no other project off the release', () => {
+  const h = host({ released: '0.65.18' });
+  const mine = Object.values(h.acme.dirs);
+  const fail = new Set(mine);
+  const s = hourly(h, { fail });
+  const min = 60e3;
+  s.takes = (cwd, verb) => (verb === 'update' && fail.has(cwd) ? 15 * min : 0);
+  const order = () => s.fc.calls.splice(0).filter((c) => c.argv[1] === 'update').map((c) => (mine.includes(c.cwd) ? 'acme' : 'garden'));
+  h.release('0.65.19');
+  s.look('2026-12-23T10:00:00Z');
+  assert.deepEqual(order(), ['acme', 'garden', 'garden']);
+  assert.equal(s.open(h.acme, 'project-held').length, 1);
+  assert.deepEqual([s.open(h.garden, 'project-held'), s.open(h.acme, 'upgrade')], [[], []]);
+  h.release('0.65.20');
+  s.look('2026-12-23T11:00:01Z');
+  assert.deepEqual(order(), ['garden', 'garden', 'acme']);
+});
+
+test('the hourly look: when the time runs out the projects that are done are restarted, nothing backs off, and what was said of a project it did not reach stays', () => {
+  const AU = require('./lib/auto-upgrade.js');
+  const h = host({ released: '0.65.18' });
+  const s = hourly(h);
+  s.refuse = (o) => o.projectRoot === h.garden.root;
+  s.look('2026-12-23T10:00:00Z');
+  const said = s.open(h.garden, 'project-held');
+  assert.equal(said.length, 1);
+  s.refuse = null;
+  h.release('0.65.19');
+  s.takes = (cwd, verb) => (verb === 'update' ? 11 * 60e3 : 0);
+  s.live = [h.acme.dirs.builder, h.garden.dirs.builder].map((cwd, i) => ({ cwd, sessionId: `s${i}`, status: 'idle', pid: i + 1 }));
+  s.loaded = '0.65.18';
+  const out = s.look('2026-12-23T11:00:01Z');
+  assert.deepEqual(s.prepared.sort(), ['acme/builder', 'acme/chief-of-staff'], out);
+  assert.deepEqual(s.restarted, ['acme/builder']);
+  assert.deepEqual(s.open(h.garden, 'project-held'), said);
+  assert.match(s.open(h.acme, 'upgrade').join(), /garden\/\S+: the time budget/);
+  const kept = AU.read(s.env, h.base);
+  assert.equal(kept.failures, 0);
+  assert.deepEqual([kept.held, Object.keys(kept.teams)], [[h.garden.root], [h.acme.root]], 'still held, and its team.json is not counted as applied');
+  s.takes = null;
+  s.look('2026-12-23T12:00:02Z');
+  assert.deepEqual(s.prepared.sort(), ['garden/builder', 'garden/product-manager']);
+  assert.deepEqual([s.open(h.garden, 'project-held'), s.open(h.acme, 'upgrade')], [[], []]);
+});
+
+test('the hourly look: when the install fails in every project it says the cause is probably the host, and never that the others are on the release', () => {
+  const h = host({ released: '0.65.18' });
+  const s = hourly(h, { fail: new Set(h.all) });
+  h.release('0.65.19');
+  const out = s.look('2026-12-23T10:00:00Z');
+  assert.match(s.open(h.acme, 'upgrade').join(), /install failed in every project, so the cause is probably this host/);
+  assert.doesNotMatch(out, /on the release/);
 });

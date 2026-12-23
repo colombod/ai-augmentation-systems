@@ -452,7 +452,7 @@ function tellTwice(root, team, a, { now, queue = (r, m) => require('./lib/inbox.
 // A start pass spawns every missing instance, then waits SETTLE_MS (settle) for any that exit at once: those
 // get a 'failed' row, are named Failed, and the next pass retries them (lib/team-revive.js assess). settle is
 // the real wait only with the real spawn; a test that injects spawn injects settle too, or gets none.
-function revivePass(root, team, { start = false, dryRun = false, env = process.env, spawn = spawnRemote, stop = stopServer, relist, settle, systemdRun, only = null, force = null, restartOnly: olderOnly = null, replaceOnly = null, restartUnit = null, startUnit = null, unitSettle = null, touchLock = null, clock, ...deps } = {}) {
+function revivePass(root, team, { start = false, dryRun = false, env = process.env, spawn = spawnRemote, stop = stopServer, relist, settle, systemdRun, only = null, force = null, restartOnly: olderOnly = null, replaceOnly = null, restartUnit = null, startUnit = null, unitSettle = null, touchLock = null, clock, heldBack = null, ...deps } = {}) {
   // a restart's time: the clock itself. A caller that fixes the time runs from it, by what its clock has
   // moved since before the reads below, which can take seconds; with no clock its time has stopped
   const tick = clock || Date.now;
@@ -468,11 +468,15 @@ function revivePass(root, team, { start = false, dryRun = false, env = process.e
   // rule, 2026-12-21: mixed versions are never allowed): the missing role is held, with the command that fixes it.
   // A version that cannot be read holds it too. The same read serves check and a dry run, so they say it as well.
   const versionProblem = deps.versionProblem || ((dir) => require('./lib/team-versions.js').startProblem(root, dir, { config: deps.configDir || R.configDirOf(env, deps.home) }));
-  for (const i of a.missing) {
-    if (i.skip || i.held) continue;
+  // A restart asks the same, and also whether the watchdog's last upgrade held the project back (heldBack): a session
+  // that runs is left as it is, not brought back in a mode or from a folder that nobody has put right.
+  for (const i of [...a.missing, ...(a.stale || []).map((x) => ({ roleDir: x.roleDir, stale: x.stale }))]) {
+    const at = i.stale || i;
+    if (at.skip || at.held) continue;
     let why;
     try { why = versionProblem(i.roleDir); } catch (err) { why = `its plugin version could not be read (${String((err && err.message) || err).split('\n')[0].slice(0, 120)}), so it is not started`; }
-    if (why) i.held = why;
+    if (!why && i.stale) why = heldBack;
+    if (why) at.held = why;
   }
   // A pause hides nothing: the version problem of a folder is said beside it (the owner's pause holds the start, and
   // the version stays a reason of its own, so it is not found only after the pause is lifted)

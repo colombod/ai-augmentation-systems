@@ -130,10 +130,11 @@ function readRoleFolders(root, { unprepared = false } = {}) {
 
 // Why no role of the project may be prepared, started or woken by a machine: its team.json gives every session
 // bypassPermissions and a role folder was prepared without it, so no person has applied it yet. null otherwise.
+const appliedMode = (dir) => { const s = readJson(path.join(dir, '.claude', 'settings.local.json')).value; return (s && s.permissions && s.permissions.defaultMode) || null; };
 function bypassHeld(root) {
   const f = roleFolders(root);
   if (f.problem || f.team.permission_mode !== 'bypassPermissions') return null;
-  const without = f.folders.filter((x) => { const s = readJson(path.join(x.dir, '.claude', 'settings.local.json')).value; return !s || !s.permissions || s.permissions.defaultMode !== 'bypassPermissions'; });
+  const without = f.folders.filter((x) => appliedMode(x.dir) !== 'bypassPermissions');
   return without.length ? 'its team.json newly sets permission_mode bypassPermissions, so its roles are left as they are and none is started; a person applies it by running upgrade-teams.js from a terminal, outside every role session' : null;
 }
 
@@ -449,4 +450,4 @@ function loadedVersion(config, { loadedInstalled, startOf = null }) {
   };
 }
 
-module.exports = { bypassHeld, projectOf, retiredHeld, retiredText, notItsFolder, mismatchLine, installHistory, loadedText, compareVersions, validVersion, discover, preparedWith, loadedVersion, productRoots, PLUGIN, MARKETPLACE, KEY, installs, folderInstall, released, roleFolders, newestOf, startProblem, snapshot, lines, upgradeCommand, readJson };
+module.exports = { appliedMode, bypassHeld, projectOf, retiredHeld, retiredText, notItsFolder, mismatchLine, installHistory, loadedText, compareVersions, validVersion, discover, preparedWith, loadedVersion, productRoots, PLUGIN, MARKETPLACE, KEY, installs, folderInstall, released, roleFolders, newestOf, startProblem, snapshot, lines, upgradeCommand, readJson };

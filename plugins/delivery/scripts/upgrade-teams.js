@@ -149,9 +149,10 @@ function followProjects(roots, { env = process.env, live = () => null, now, allo
   return out;
 }
 
-// failed: { folder, why } is the host's (the release, the install record, the time budget) and holds everything.
+// failed: { folder, why } is the host's (the release, the install record, its team list) and holds everything.
 // With `team`, a project's root, it is that project's: whatever goes wrong in what is done for a project holds its own
 // sessions and no other project (uninstall: not even those, it is a retired role's). With `loose`, no project's.
+// unreached: the time ran out before that folder; the project is not restarted now, and nothing is held against it.
 // -> { code, lines, failed: [{ folder, why, team?, uninstall?, loose? }], waiting: [line], selfRestart }
 function upgrade(o, { clock = Date.now, env = process.env, cwd = process.cwd(), home = os.homedir(), config, who = {}, run, bin, live, relist, prepare = preparerOf, revive, reviveDeps = {}, runDeps = {}, rootDeps = {}, inRole = false, identity } = {}) {
   const lines = [];
@@ -220,7 +221,10 @@ function upgrade(o, { clock = Date.now, env = process.env, cwd = process.cwd(), 
   for (const x of found.mismatched || []) if (!mine || mine.has(real(x.root))) say(TV.mismatchLine(x));
   if (found.stale && found.stale.length) say(`stale records (listed in the install record, folder gone; not a failure): ${found.stale.join(', ')}`);
   const began = clock();
-  items.sort((a, b) => Number(same(a.dir, callerDir)) - Number(same(b.dir, callerDir)));
+  // a project the last run held back comes after the others, so that one whose installs hang does not use up their time
+  const before = new Set((o.held || []).map(real));
+  const late = (x) => (same(x.dir, callerDir) ? 2 : before.has(real(x.root)) ? 1 : 0);
+  items.sort((a, b) => late(a) - late(b));
   // the sessions open in a retired role's folder, listed at the moment its install would be removed; null: not listed
   const openIn = (it) => {
     const now = liveNow();
@@ -230,17 +234,19 @@ function upgrade(o, { clock = Date.now, env = process.env, cwd = process.cwd(), 
   };
   const heldBy = new Map(); // a retired role's folder -> what runs there besides a listed session
   const outLine = (s) => { say(`    ${s}`); };
-  const held = (root) => failed.some((f) => f.team === root && !f.uninstall);
+  const held = (root) => failed.some((f) => f.team === root && !f.uninstall) || Boolean(o.restartOnly && before.has(real(root)));
+  const stopped = new Set(); // the projects whose install failed: the next one there would most likely fail, or hang, as well
   // a team.json that newly gives every session bypassPermissions is applied by a person's own run, never by the watchdog's or a role session's
   if (unattended) for (const root of new Set(items.map((x) => x.root))) { const why = TV.bypassHeld(root); if (why) { failed.push({ folder: root, why, team: root }); say(`${root}: ${why}`); } }
   const whole = new Set(failed.map((f) => f.team));
   let step; // what was being done when something threw
   for (const it of o.restartOnly ? [] : items.filter((x) => !whole.has(x.root))) {
     const tag = `${it.product}/${it.instance}`;
-    step = 'the upgrade';
+    if (stopped.has(it.root)) continue;
+    step = 'the install';
     try {
       // one automatic attempt has an overall time budget: no new folder is started past it; the next attempt takes up the rest
-      if (o.budgetMs && clock() - began > o.budgetMs) { failed.push({ folder: tag, why: `the time budget of this attempt (${Math.round(o.budgetMs / 60000)} min) was used up before this folder` }); say(`${tag}: not reached: the time budget of this attempt was used up`); continue; }
+      if (o.budgetMs && clock() - began > o.budgetMs) { failed.push({ folder: tag, why: `the time budget of this attempt (${Math.round(o.budgetMs / 60000)} min) was used up before this folder`, team: it.root, unreached: true }); say(`${tag}: not reached: the time budget of this attempt was used up`); continue; }
       const i0 = TV.installs(conf);
       if (i0.unreadable) { failed.push({ folder: tag, why: i0.unreadable }); say(`${tag}: ${i0.unreadable}`); continue; }
       const rec = TV.folderInstall(i0.entries, it.dir);
@@ -272,10 +278,10 @@ function upgrade(o, { clock = Date.now, env = process.env, cwd = process.cwd(), 
       if (o.dryRun) { say(`${tag}: ${verb ? `would ${verb} ${rel.version} (${rec ? `now ${rec.version}` : 'no install'})` : `already on ${rel.version}`}, then prepare again`); continue; }
       if (verb) {
         const code = PL.main([verb, '--dir', it.dir], { env, cwd, out: outLine, err: outLine, ...runOpts });
-        if (code) { failed.push({ folder: tag, why: `plugin-local.js ${verb} exited ${code}`, team: it.root }); say(`${tag}: ${verb} FAILED (exit ${code})`); continue; }
+        if (code) { failed.push({ folder: tag, why: `plugin-local.js ${verb} exited ${code}`, team: it.root }); stopped.add(it.root); say(`${tag}: ${verb} FAILED (exit ${code})`); continue; }
         const i1 = TV.installs(conf);
         const r1 = i1.entries ? TV.folderInstall(i1.entries, it.dir) : null;
-        if (!r1 || r1.version !== rel.version) { failed.push({ folder: tag, why: `after the ${verb} the folder holds ${r1 && r1.version ? r1.version : 'no install'}, not ${rel.version}`, team: it.root }); say(`${tag}: ${verb} ran but the folder holds ${r1 && r1.version ? r1.version : 'no install'}, not ${rel.version}`); continue; }
+        if (!r1 || r1.version !== rel.version) { failed.push({ folder: tag, why: `after the ${verb} the folder holds ${r1 && r1.version ? r1.version : 'no install'}, not ${rel.version}`, team: it.root }); stopped.add(it.root); say(`${tag}: ${verb} ran but the folder holds ${r1 && r1.version ? r1.version : 'no install'}, not ${rel.version}`); continue; }
         say(`${tag}: ${verb === 'install' ? 'installed' : 'updated'} ${rel.version}`);
       } else say(`${tag}: already on ${rel.version}`);
       // a project folder holds the plugin only: there is no role to prepare
@@ -291,16 +297,18 @@ function upgrade(o, { clock = Date.now, env = process.env, cwd = process.cwd(), 
       // copy is not the released content (an old copy filed under the same version) the marker shows it, and it is said
       if (pw !== rel.version) throw new Error(`the installed copy at ${p.pluginRoot} did not record ${rel.version} (it recorded ${pw || 'none'}): an old copy of the same version?`);
       say(`${tag}: prepared for ${rel.version}`);
-    } catch (err) { failed.push({ folder: tag, why: `${step} failed: ${first(err)}`, team: it.root }); say(`${tag}: ${step} FAILED: ${first(err)}`); }
+    } catch (err) { if (step === 'the install') stopped.add(it.root); failed.push({ folder: tag, why: `${step} failed: ${first(err)}`, team: it.root }); say(`${tag}: ${step} FAILED: ${first(err)}`); }
   }
 
   if (o.dryRun) return { code: 0, lines, failed, waiting, left };
+  const hostLikely = stopped.size > 0 && items.every((x) => whole.has(x.root) || stopped.has(x.root));
+  if (hostLikely) say('the plugin install failed in every project: the cause is probably this host, not a project');
   const notUpgraded = (more = {}) => {
     say('');
     say(`NOT upgraded: ${failed.length} failed`);
     for (const f of failed) say(`  ${f.folder}: ${f.why}`);
     say('versions.js keeps reporting until this is fixed; run this command again once it is.');
-    return { code: 1, lines, failed, waiting, ...more };
+    return { code: 1, lines, failed, waiting, hostLikely, ...more };
   };
   if (failed.some((f) => !f.team && !f.loose)) return notUpgraded();
 
