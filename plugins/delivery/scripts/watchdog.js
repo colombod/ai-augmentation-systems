@@ -818,7 +818,7 @@ function autoUpgrade(root, { env, home, now, dryRun, deps = {} }) {
         lines.push(`Upgrade FAILED (${(r.failed || []).length} folder${(r.failed || []).length === 1 ? '' : 's'}): ${why}`);
       } else {
         W.resolve(root, { bead: null, kinds: ['upgrade'], by: 'watchdog', reason: 'a later upgrade pass succeeded', now: at });
-        lines.push(`Upgrade: ${result === 'upgraded' ? 'every role folder is on the release' : `every role folder this run reached is on the release; ${(r.waiting || []).length} session(s) restart when idle`}${paused ? ' (paused by the owner: no session was started or woken; only a running idle session on an older version, served by the plugin\'s own unit, was restarted onto the release, which starts no work)' : ''}.`);
+        lines.push(`Upgrade: ${result === 'upgraded' ? 'every role folder is on the release' : `every role folder this run reached is on the release; ${(r.waiting || []).length} session(s) are waited for (an older one restarts when idle, a retired role's is closed); versions.js names them`}${paused ? ' (paused by the owner: no session was started or woken; only a running idle session on an older version, served by the plugin\'s own unit, was restarted onto the release, which starts no work)' : ''}.`);
       }
       return lines;
     }

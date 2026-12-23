@@ -9,6 +9,8 @@
 // With no role session above, the command's role variables are dropped (they never grant), and only a caller that
 // asks for it in code (upgrade-teams.js outside any role session) takes the outside rule.
 //   plugin-local.js install|update [--dir <folder>] [--scope local]
+// The uninstall for the folder of a retired role goes through here too, on the same terms, and only for
+// upgrade-teams.js (plan below).
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
@@ -72,7 +74,10 @@ function dirProblem(dir, env, { outside = false } = {}) {
 // -> { argv, cwd } or { error }. Pure: nothing is run.
 function plan(args, cwd = process.cwd(), env = process.env, opts = {}) {
   const verb = args[0];
-  if (verb !== 'install' && verb !== 'update') return { error: 'usage: plugin-local.js install|update [--dir <folder>] [--scope local]' };
+  // uninstall is upgrade-teams.js's alone (opts.retired, given in code): it has read that the role is retired and that
+  // no session is open in the folder, which nobody who types the verb here has
+  if (verb === 'uninstall' && !opts.retired) return { error: 'refused: uninstall is not run by hand; upgrade-teams.js removes the install of a role retired in team.json, once no session is open in its folder' };
+  if (verb !== 'install' && verb !== 'update' && verb !== 'uninstall') return { error: 'usage: plugin-local.js install|update [--dir <folder>] [--scope local]' };
   let dir = cwd;
   for (let i = 1; i < args.length; i++) {
     const a = args[i];
@@ -116,10 +121,10 @@ function sessionEnv(env, cwd, { identity, procs } = {}) {
   return { env: out };
 }
 
-function main(args, { run = spawnSync, env: given = process.env, bin = testBin(given), cwd = process.cwd(), out = (s) => console.log(s), err = (s) => console.error(s), outside = false, identity, procs } = {}) {
+function main(args, { run = spawnSync, env: given = process.env, bin = testBin(given), cwd = process.cwd(), out = (s) => console.log(s), err = (s) => console.error(s), outside = false, retired = false, identity, procs } = {}) {
   const se = sessionEnv(given, cwd, { identity, procs });
   if (se.refused) { err(se.refused); return 2; }
-  const p = plan(args, cwd, se.env, { outside });
+  const p = plan(args, cwd, se.env, { outside, retired });
   if (p.error) { err(p.error); return 2; }
   out(`running in ${p.cwd}: ${bin} ${p.argv.join(' ')}`);
   const r = run(bin, p.argv, { cwd: p.cwd, stdio: 'inherit', timeout: 180000 });

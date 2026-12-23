@@ -133,3 +133,10 @@ test('plugin-local: a project folder (the project root, where the quickstart ins
   assert.match(plan(['update', '--dir', bare], base, {}, { outside: true }).error, /not a role folder .* or a project folder/);
   assert.match(plan(['update', '--dir', bare], home.root, env).error, /not a role folder .* or a project folder/);
 });
+
+test('plugin-local: uninstall is refused on the command line; upgrade-teams.js runs it for a retired role\'s folder, always --scope local and on the same folder terms', () => {
+  assert.match(plan(['uninstall', '--dir', home.roleDir], '/', env).error, /uninstall is not run by hand; upgrade-teams\.js/);
+  assert.deepEqual(plan(['uninstall', '--dir', home.roleDir], '/', env, { retired: true }), { argv: ARGV('uninstall'), cwd: home.roleDir });
+  assert.match(plan(['uninstall', '--dir', other.roleDir], '/', env, { retired: true }).error, /neither yours nor one you serve/);
+  assert.match(plan(['uninstall', '--scope', 'user'], home.roleDir, env, { retired: true }).error, /scope "user" is not allowed/);
+});
