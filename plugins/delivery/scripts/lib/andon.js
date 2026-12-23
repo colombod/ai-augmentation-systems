@@ -303,7 +303,7 @@ function fixChain(root, { pr, bd, now, who }) {
   return lines;
 }
 
-// ---- what the plan holds (lib/daily-plan.js claimAdmission); nothing refuses a claim ----
+// ---- what holds a start: the plan does not offer it and the role gate refuses its claim (lib/daily-plan.js claimReader) ----
 const warn = (code, rule, detail, extra = {}) => ({ level: 'warn', code, rule, detail, ...extra });
 const block = (code, rule, detail, extra = {}) => ({ level: 'block', code, rule, detail, ...extra });
 const norm = (id) => String(id || '').trim().toLowerCase().split('/').pop().replace(/@.*$/, '');
@@ -350,7 +350,7 @@ function claimFindings(bead, { root, parent = null, fix = { ok: false }, stories
   const look = (x) => (parent && parent.id === x ? parent : beadOf(x));
   const proving = Boolean(prover) && checksShipped(bead, look);
   const here = proving ? [] : areaStops(root, { beadOf }).filter((s) => s.area === area);
-  const recovery = (s) => bead.id === s.bead || bead.parent === s.bead || (fix.ok && [s.row, s.bead, s.story].includes(link)) || tagged(s.a3);
+  const recovery = (s) => bead.id === s.bead || bead.parent === s.bead || Boolean(story && story.id === s.bead) || (fix.ok && [s.row, s.bead, s.story].includes(link)) || tagged(s.a3);
   if (here.length && !here.some(recovery)) {
     const s = here[0];
     const next = s.a3 ? `its A3 ${s.a3.id} is open` : `no A3 yet (a3.js new --trigger ${s.trigger})`;

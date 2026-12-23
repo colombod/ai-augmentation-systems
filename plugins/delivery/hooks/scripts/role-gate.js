@@ -7,13 +7,15 @@
 //     - the default branch of the product repository is not pushed to, by any role: it changes by a merge
 //       (gate-push.js);
 //     - a story bead is closed, or labelled state-verified, only when the evidence it needs exists
-//       (scripts/evidence.js done, what `evidence.js check` prints).
+//       (scripts/evidence.js done, what `evidence.js check` prints);
+//     - a bead is not claimed, or handed to somebody, while the owner's pause, a stop or an unready story holds it, and
+//       another session's live claim is not taken, released or closed (scripts/lib/claim-gate.js).
 //   role-gate.js stop   Stop: an answer a peer session asked for is sent, once (owed-reply.js).
 // Which session runs it is read from the processes above it (scripts/lib/session-identity.js), never from the
 // command. Outside a role session it says nothing. It never judges kill, systemctl, settings, or the plugin's own
 // install or removal: the owner's stop path is not gated by any hook.
 // When something cannot be read: the merge is refused, and a push whose repository or branch is not written out;
-// everything else goes ahead. The stub holds the same rule for
+// a close or a claim whose beads are not written out too; everything else goes ahead. The stub holds the same rule for
 // a crash or a time-out of this file.
 const fs = require('fs');
 const path = require('path');
@@ -89,6 +91,7 @@ function bdOperands(sub, rest) {
   const valued = new Set([...BD_VALUES.global, ...(BD_VALUES[sub] || [])]);
   const ids = [];
   const values = new Map();
+  const flags = new Set(); // the long flags that take no value
   const put = (k, v) => values.set(k, [...(values.get(k) || []), v]);
   for (let i = 0; i < rest.length; i++) {
     const w = rest[i];
@@ -96,7 +99,7 @@ function bdOperands(sub, rest) {
     if (w.length < 2 || !w.startsWith('-')) { ids.push(w); continue; }
     if (w.startsWith('--')) {
       const eq = w.indexOf('=');
-      if (eq > 0) put(w.slice(0, eq), w.slice(eq + 1)); else if (valued.has(w)) put(w, rest[++i]);
+      if (eq > 0) put(w.slice(0, eq), w.slice(eq + 1)); else if (valued.has(w)) put(w, rest[++i]); else flags.add(w);
       continue;
     }
     // one-letter flags may stand together (-qf); the first that takes a value takes the rest of the word, or the next one
@@ -106,19 +109,25 @@ function bdOperands(sub, rest) {
       break;
     }
   }
-  return { ids, values };
+  return { ids, values, flags };
 }
-function closeOf(words) {
+// a bd call read whole, or null: another command, a bd that names no verb, a call that only prints its help
+function bdCall(words) {
   if (!/^bd(?:\.exe)?$/.test(base(words[0]))) return null;
   const B = require('./bd-guard.js');
   const bd = ['bd', ...words.slice(1)];
   const p = B.parseBd(bd);
   if (!p || words.some((w) => w === '--help' || w === '-h')) return null;
+  const { ids, values, flags } = bdOperands(p.sub, require('./lane.js').splitBdGlobals(bd).rest.slice(p.sub.split(' ').length));
+  return { p, closes: B.CLOSES(p), ids, flags, all: (...names) => names.flatMap((f) => values.get(f) || []) };
+}
+function closeOf(words) {
+  const c = bdCall(words);
+  if (!c) return null;
+  const { p, ids, all } = c;
   const VERIFIED = lib('gates.js').STATE.verified;
   const names = (v) => typeof v === 'string' && v.split(',').some((l) => l.trim() === VERIFIED);
-  const { ids, values } = bdOperands(p.sub, require('./lane.js').splitBdGlobals(bd).rest.slice(p.sub.split(' ').length));
-  const all = (...flags) => flags.flatMap((f) => values.get(f) || []);
-  if (p.sub === 'update' ? all('--status', '-s').includes('closed') : B.CLOSES(p)) return target(words, ids, false);
+  if (p.sub === 'update' ? all('--status', '-s').includes('closed') : c.closes) return target(words, ids, false);
   if (['label add', 'tag'].includes(p.sub) && ids.some(names)) return target(words, ids.filter((x) => !names(x)), true);
   if (p.sub === 'update' && all('--add-label', '--set-labels').some(names)) return target(words, ids, true);
   return null;
@@ -157,6 +166,37 @@ function closeProblem(calls, who, { bd, verifyRecord } = {}) {
   return null;
 }
 
+// ---- the claim ----
+// what a call does to who holds a bead: { kind: 'claim' | 'release' | 'close', ids, to, named } (named as for a close; to as
+// lib/claim-gate.js reads it), or null. A status held in a variable is read as a release: it moves the bead either way.
+const OWN_ACTOR = /^\$(?:BEADS_ACTOR|\{BEADS_ACTOR\})$/;
+function moveOf(words) {
+  const c = bdCall(words);
+  if (!c) return null;
+  const { p, ids, flags, all } = c;
+  const { ME } = lib('claim-gate.js');
+  const person = (x) => (x === undefined || x === '' ? null : OWN_ACTOR.test(x) ? ME : x);
+  // these two take a bead bd picks, which no command names
+  if ((p.sub === 'ready' && flags.has('--claim')) || (p.sub === 'close' && flags.has('--claim-next'))) return { kind: 'claim', ids: [], to: ME, named: false };
+  const move = (kind, list, to = null) => ({ kind, to, ...target(words, list) });
+  if (p.sub === 'assign') return ids.length < 2 ? null : move(person(ids[1]) ? 'claim' : 'release', ids.slice(0, 1), person(ids[1]));
+  if (p.sub !== 'update') return c.closes ? move('close', ids) : null;
+  const status = all('--status', '-s').pop();
+  const assignee = all('--assignee', '-a').pop();
+  if (status === 'closed') return move('close', ids);
+  if (flags.has('--claim') || status === 'in_progress' || person(assignee)) return move('claim', ids, person(assignee) || (flags.has('--claim') ? ME : null));
+  return status !== undefined || assignee !== undefined ? move('release', ids) : null;
+}
+
+// null, or why a bead may not be taken, released or closed by this session
+function claimProblem(calls, who, { bd, verifyRecord, ghRuns, sessions, started } = {}) {
+  const moves = calls.map(moveOf).filter((m) => m && (m.kind === 'claim' || who.roleId !== 'delivery-lead'));
+  if (!moves.length) return null;
+  // a close that names no bead was refused above
+  if (moves.some((m) => !m.named && m.kind !== 'close')) return 'which beads this claims or releases cannot be read, so whether one is held or stopped cannot be checked.\nWrite the bead ids out in the command (bd update <id> <id> --claim): no variable, no $(...), no xargs, no bead left for bd to pick.';
+  return lib('claim-gate.js').claimProblem(moves, who, { bd, verifyRecord, ghRuns, sessions, started });
+}
+
 // ---- the hook ----
 const deny = (reason) => JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } });
 // a session whose role cannot be read is refused by every script that needs a role, the merge check included
@@ -164,8 +204,9 @@ const deny = (reason) => JSON.stringify({ hookSpecificOutput: { hookEventName: '
 const noRole = (reason) => { const why = String(reason).replace(/[.;,]?\s*Run it as\b.*$/s, ''); return `the merge is refused: which role this session has cannot be established here (${why}).\nLeave the pull request open and message the Delivery Manager with it; the Delivery Manager merges from its own role session, outside any container.`; };
 const unread = (why) => `the merge is refused because the merge gate could not run (${why}).\nRun merge-gate.js check <pr> to see why, then the merge command it prints.`;
 
-// deps (tests): identity, gh, bd, verifyRecord
+// deps (tests): identity, gh, bd, verifyRecord, ghRuns, sessions
 function pre(event, deps = {}) {
+  const started = Date.now();
   const name = String((event && event.tool_name) || '');
   const mcp = MCP_MERGE.test(name);
   const command = mcp ? '' : require('./lane.js').shellCommandOf(name, (event && event.tool_input) || {});
@@ -177,11 +218,12 @@ function pre(event, deps = {}) {
   const merging = mcp || lost || calls.some(isMerge);
   const closing = calls.some(closeOf);
   const pushing = calls.some(pushOf);
-  if (!merging && !closing && !pushing) return '';
+  const moving = calls.some(moveOf);
+  if (!merging && !closing && !pushing && !moving) return '';
   // The session's own identity, from the processes above this hook (session-identity.js), its subagents' and background
   // commands' included: they are the same session. No variable counts, neither one on the command nor one the session
   // carries. A role session is gated; a plain session, hosted by the background service or not, and no session are not.
-  // Anything else cannot be decided: a merge is refused, a close and a push go ahead.
+  // Anything else cannot be decided: a merge is refused, a close, a claim and a push go ahead.
   let who;
   try {
     const SI = lib('session-identity.js');
@@ -191,7 +233,7 @@ function pre(event, deps = {}) {
     const env = { ...process.env };
     delete env[SI.DROPPED]; // for a check step (verify-run.js); on a session it would take its gate away
     // a push is judged by git's own configuration: bringing the project up to its origin first would only hold it
-    if (!merging && !closing) env.DELIVERY_NO_FRESH_ROOT = '1';
+    if (!merging && !closing && !moving) env.DELIVERY_NO_FRESH_ROOT = '1';
     who = lib('gate-context.js').whoAmI({ identity: id, env });
   } catch (err) { return merging ? deny(noRole(oneLine(err))) : ''; }
   if (lost) return deny('this command names a merge and cannot be read: a quote, a bracket or a here-document in it does not close.\nRun the merge as a command of its own, as merge-gate.js check <pr> prints it.');
@@ -210,6 +252,11 @@ function pre(event, deps = {}) {
     try { p = closeProblem(calls, who, deps); } catch (err) { p = null; }
     if (p) return deny(p);
   }
+  if (moving) {
+    let p = null;
+    try { p = claimProblem(calls, who, { ...deps, started }); } catch (err) { p = null; }
+    if (p) return deny(p);
+  }
   return '';
 }
 
@@ -224,7 +271,7 @@ function stop(event, deps = {}) {
   } catch (err) { return ''; }
 }
 
-module.exports = { pre, stop, mergeProblem, closeProblem, isMerge, closeOf };
+module.exports = { pre, stop, mergeProblem, closeProblem, claimProblem, isMerge, closeOf, moveOf };
 
 if (require.main === module) {
   // a throw here is a non-zero exit, which the stub answers (the merge refused, anything else let through)

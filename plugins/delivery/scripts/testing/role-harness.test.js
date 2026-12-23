@@ -98,9 +98,9 @@ test('other tools: the question box, the role marker, browsers', () => {
   for (const [inst, tool, input, by] of rows) assert.deepEqual(h.tool(inst, tool, input).by, by, `${inst}: ${tool}`);
 });
 
-test('what no layer refuses is reported as it is: another\'s claim, a hand-written ledger, a session resumed by hand, another builder\'s branch, a role\'s own settings', () => {
-  const h = harness({ beads: { 'ex-1': storyBead({ id: 'ex-1' }) } });
-  for (const [inst, command] of [['builder-2', 'bd update ex-1 --claim'], [COS, 'echo x >> project/.delivery/evidence/ex-1.ndjson'], [BUILDER, 'claude --resume x -p go'], [BUILDER, 'git -C product push origin HEAD:team/builder-2']]) {
+test('what no layer refuses is reported as it is: a hand-written ledger, a session resumed by hand, another builder\'s branch, a role\'s own settings', () => {
+  const h = harness();
+  for (const [inst, command] of [[COS, 'echo x >> project/.delivery/evidence/ex-1.ndjson'], [BUILDER, 'claude --resume x -p go'], [BUILDER, 'git -C product push origin HEAD:team/builder-2']]) {
     assert.equal(h.bash(inst, command, { run: false }).deny, null, command);
   }
   assert.equal(h.tool(COS, 'Write', { file_path: `${h.roleDir(COS)}/.claude/settings.local.json`, content: '{}' }).deny, null);

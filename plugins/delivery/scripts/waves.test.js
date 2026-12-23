@@ -1,7 +1,7 @@
 // scripts/waves.test.js — phase 2 acceptance: compounding waves (R-36), budget-aware start (R-34),
 // compounding-first selection with fixes and security first (R-41), replayed on Vault moments through
 // bd-guard.js gateChecks, plan.js and wave.js. No session runs gateChecks: a claim refused below is that function's answer,
-// not what a session meets (0.65.31); the plan reads the same rules and does not offer the story.
+// not what a session meets: the role gate refuses no claim for a wave or a budget. The plan reads the same rules and does not offer the story.
 require('./testing/role-env.js').clearRoleEnv();
 const test = require('node:test');
 const assert = require('node:assert/strict');

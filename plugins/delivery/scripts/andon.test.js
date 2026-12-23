@@ -1,6 +1,6 @@
 // scripts/andon.test.js — stop the line (R-22) replayed on Vault moments, through role
 // sessions with real role markers (testing/role-harness.js). A stop shows in what the plan and the Delivery Manager's
-// pass offer (h.offered); a claim typed by hand is refused by nothing. The moments: the 10-17 intake failure in
+// pass offer (h.offered); the role gate's refusal of the claim is in lib/claim-gate.test.js. The moments: the 10-17 intake failure in
 // the real app, the 2-day red nightly (#195) and the ChatGPT desktop fix chain (#453 to #480, 16 PRs in
 // 7 days).
 require('./testing/role-env.js').clearRoleEnv();

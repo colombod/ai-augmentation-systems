@@ -1,6 +1,7 @@
 // scripts/assumptions-lane.test.js — assumptions as role sessions meet them: every command is judged by the
 // role gate and permission rules of a real role folder, then run (testing/role-harness.js). The gate itself is the
-// plan's: a story on a refuted or unobserved assumption is not offered. Nothing refuses `bd update --claim` on it.
+// plan's: a story on a refuted or unobserved assumption is not offered, and the
+// role gate refuses its claim (lib/claim-gate.test.js).
 // Replays the Vault's file hand-off from refutation to recovery: R1 shows a local path, A-8 is refuted,
 // the Product Manager changes the design through commands only (add, retire, relink, reopen), the
 // Delivery Manager re-records ready, and the story and its area start again.

@@ -1,0 +1,292 @@
+// scripts/lib/claim-gate.test.js — a claim, a release and a close judged as a real role session has them (the settings
+// prepare-role.js writes, the stub, the gate as its own process: testing/role-harness.js), one test per rule and per
+// exemption. Each refusal has the nearby command that goes ahead. The last test runs the real bd where there is one.
+require('../testing/role-env.js').clearRoleEnv();
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const { harness, evIdOf } = require('../testing/role-harness.js');
+const { makeProject, storyBead, memBd, STORY } = require('../testing/gate-fixture.js');
+const { goalProject, ownerSets } = require('../testing/goal-fixture.js');
+const G = require('./gates.js');
+const CG = require('./claim-gate.js');
+const RH = require('./role-hook.js');
+const { reasonProblems } = require('./short-reason.js');
+
+const ID = 'ex-vault-0n9-3';
+const B1 = 'dev@pc/builder-1';
+const B2 = 'dev@pc/builder-2';
+const DM = 'delivery-lead';
+const AGO = (h) => new Date(Date.now() - h * 3600e3).toISOString();
+const story = (id, over = {}) => ({ id, title: `Story ${id}`, parent: 'ex-vault-ph1', labels: ['roadmap', 'phase-1', 'story'], ...over, metadata: { surface: 'S1', area: 'collection', ...(over.metadata || {}) } });
+const bug = (id, metadata, over = {}) => ({ id, title: `Fix ${id}`, labels: ['bug'], ...over, metadata: { area: 'collection', ...metadata } });
+
+// asked as the session's own hook answers; every refusal says in two short lines what holds it and what to do (R-46)
+const asks = (h) => ({
+  no: (inst, command, why) => {
+    const r = h.bash(inst, command, { run: false });
+    assert.deepEqual(r.by, ['role gate'], `${inst}: ${command}: ${r.deny}`);
+    assert.match(r.deny, why, command);
+    const said = r.deny.replace(/^role gate: /, '');
+    if (inst !== DM) assert.deepEqual(reasonProblems(said), [], said);
+    assert.equal(said.split('\n').length, 2, said);
+  },
+  yes: (inst, command) => assert.equal(h.bash(inst, command, { run: false }).deny, null, `${inst}: ${command}`),
+});
+
+// ---- a: the owner's pause, a stopped area, a red main ----
+
+test('pause: nothing is started by anyone, a fix and a spike included; what is held already goes on, and the owner\'s resume lifts it', () => {
+  const root = makeProject();
+  const pause = (value) => {
+    const t = goalProject();
+    assert.ok(ownerSets(t, 'pause', value).ok);
+    for (const f of fs.readdirSync(path.join(t.root, '.delivery'))) if (f !== 'team') fs.cpSync(path.join(t.root, '.delivery', f), path.join(root, '.delivery', f), { recursive: true });
+  };
+  const h = harness({ root, beads: { 'ex-a': story('ex-a'), 'ex-s': { id: 'ex-s', labels: ['spike'] }, 'ex-mine': story('ex-mine', { status: 'in_progress', assignee: B1 }) } });
+  const { no, yes } = asks(h);
+  yes('builder-1', 'bd update ex-a --claim');
+  pause('paused');
+  for (const c of ['bd update ex-a --claim', 'bd update ex-s --claim', 'bd update ex-gone --claim']) no('builder-1', c, /the owner's pause is in force.*\nStart nothing new until the owner resumes the work: `[^`]*goal\.js show`/);
+  no(DM, `bd update ex-a --assignee ${B1}`, /the owner's pause is in force/);
+  yes('builder-1', 'bd update ex-mine --claim');
+  yes('builder-1', 'bd update ex-mine --status open');
+  yes('builder-1', 'bd update ex-a --append-notes "waits"');
+  pause('off');
+  yes('builder-1', 'bd update ex-a --claim');
+});
+
+test('stopped area: new work there is refused at any depth; its repair, a spike, another area and a closed A3 are not', () => {
+  const h = harness({ beads: {
+    [ID]: storyBead({ metadata: { story: 'vault-0n9-3', authors: [{ actor: B1, role: 'builder' }] } }),
+    'ex-next': story('ex-next'), 'ex-trade': story('ex-trade', { metadata: { area: 'trade' } }),
+    'ex-task': { id: 'ex-task', parent: 'ex-next', labels: [] }, 'ex-deep': { id: 'ex-deep', parent: 'ex-task', labels: [] },
+    'ex-own': { id: 'ex-own', parent: ID, labels: [] }, 'ex-own-deep': { id: 'ex-own-deep', parent: 'ex-own', labels: [] },
+    'ex-spike': { id: 'ex-spike', parent: 'ex-next', labels: ['spike'] }, 'ex-docs': { id: 'ex-docs', parent: 'ex-next', labels: ['docs'] },
+    'ex-other-bug': bug('ex-other-bug', {}) } });
+  const { no, yes } = asks(h);
+  const dm = (c) => { const r = h.bash(DM, c); assert.equal(r.code, 0, r.deny || r.out); return r.out; };
+  const run = (result, version) => {
+    const f = path.join(h.root, '.delivery', 'evidence', 'artifacts', ID, `${version}.txt`);
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, version);
+    const r = h.bash('reality-checker', `${h.script('reality-check.js')} run-record ${ID} --criterion 1 --result ${result} --artifact ${f} --observed-version ${version}`);
+    assert.equal(r.code, 0, r.deny || r.out);
+    return evIdOf(r.out);
+  };
+  const deploy = (sha, version) => { dm(`${h.script('evidence.js')} state ${ID} deployed --sha ${sha} --version ${version}`); dm(`${h.script('reality-check.js')} plan ${ID}`); };
+  deploy('d478aa11', 'v1');
+  yes('builder-2', 'bd update ex-next --claim');
+  const ev = run('fail', 'v1');
+  for (const id of ['ex-next', 'ex-task', 'ex-deep', 'ex-other-bug']) no('builder-2', `bd update ${id} --claim`, new RegExp(`claim of ${id} refused: area collection is stopped: ${ev} failed criterion 1.*\\nTake other work and message the Delivery Manager: ${id} cannot start, area collection is stopped`));
+  no(DM, `bd update ex-next --assignee ${B2}`, /area collection is stopped[^\n]*\nRun `[^`]*andon\.js show`, then fix the failure \(a bug bead with fixes: ev-/);
+  assert.equal(h.offered('ex-next'), false, 'the plan and the gate read the same stop');
+  // its repair: the failed story's own work, a fix linked to the failed check, and work found under that fix
+  dm(`bd create --id ex-fix --title 'Files do not arrive' --labels bug --metadata '{"fixes":"${ev}","area":"collection"}'`);
+  h.setBead('ex-other-bug', (b) => { b.metadata.a3 = 'a3-none'; });
+  const s = h.db(); s.issues['ex-fix-1'] = { ...s.issues['ex-task'], id: 'ex-fix-1', parent: 'ex-fix', metadata: { area: 'collection' } }; fs.writeFileSync(h.store, JSON.stringify(s));
+  for (const id of ['ex-own', 'ex-own-deep', 'ex-fix', 'ex-fix-1', 'ex-spike', 'ex-docs', 'ex-trade']) yes('builder-2', `bd update ${id} --claim`);
+  no('builder-2', 'bd update ex-other-bug --claim', /area collection is stopped/);
+  // the way through is the plugin's own: a fix, a pass on its deploy, the A3 closed
+  const a3 = /^(a3-[a-z0-9-]+):/.exec(dm(`${h.script('a3.js')} new --trigger andon:${ev} --problem 'Files dropped in plain chat did not arrive at all in the import.'`))[1];
+  require('./reviews.js').append(h.root, '501', { type: 'merged', head: 'a'.repeat(40), beads: ['ex-fix'], at: new Date().toISOString() }, DM);
+  deploy('e5550000', 'v2');
+  const pass = run('pass', 'v2');
+  no('builder-2', 'bd update ex-next --claim', /area collection is stopped/);
+  dm(`${h.script('a3.js')} close ${a3} --fix ex-fix --proof ${pass} --cause 'The connector read only https links and plain chat hands it a local path.' --class 'Every tool that takes a file assumed an https link.' --countermeasure 'All file tools take both forms; a contract test feeds each a path.' --check 'The reality check on the deployed build passed for the criterion.'`);
+  yes('builder-2', 'bd update ex-next --claim');
+});
+
+test('red main: only its fixes start, by the A3 or a linked fix; a check of shipped work goes to the Reality Checker; green lifts it', () => {
+  const at = (h) => new Date(Date.now() - h * 3600e3).toISOString();
+  const run = (conclusion, h) => ({ databaseId: h, workflowName: 'nightly', event: 'push', status: 'completed', conclusion, headSha: 'b'.repeat(40), createdAt: at(h), updatedAt: at(h), url: `https://x/${h}` });
+  const h = harness({ runs: [run('failure', 5)], beads: { 'ex-a': story('ex-a'), 'ex-main': bug('ex-main', {}), 'ex-bug': bug('ex-bug', { fixes: 'ex-ship' }), 'ex-ship': story('ex-ship', { status: 'closed', labels: ['story', 'state-merged', 'state-deployed'], metadata: { merged_pr: '1', merged_sha: 'd4', deployed_sha: 'd4' } }),
+    'ex-rc': { id: 'ex-rc', parent: 'ex-ship', labels: ['reality-check'], metadata: { reality_check_for: 'ex-ship' } } } });
+  const { no, yes } = asks(h);
+  no('builder-1', 'bd update ex-a --claim', /CI on example\/example main is red since[^\n]*\nTake other work and message the Delivery Manager: ex-a cannot start, the main build is red, so only fixes start/);
+  no('builder-1', 'bd update ex-main --claim', /is red since/); // a label alone makes no fix: the Delivery Manager links it
+  const a3 = /^(a3-[a-z0-9-]+):/.exec(h.bash(DM, `${h.script('a3.js')} new --trigger ci:main --problem 'The nightly build on main fails since the last merge.'`).out)[1];
+  h.setBead('ex-main', (b) => { b.metadata.a3 = a3; });
+  yes('builder-1', 'bd update ex-main --claim');
+  yes('builder-1', 'bd update ex-bug --claim');
+  yes('reality-checker', 'bd update ex-rc --claim');
+  yes(DM, 'bd update ex-rc --assignee dev@pc/reality-checker');
+  no('builder-1', 'bd update ex-rc --claim', /is red since/);
+  h.setRuns([run('success', 1), run('failure', 5)]);
+  yes('builder-1', 'bd update ex-a --claim');
+});
+
+// ---- b: not ready, changed, or on an assumption that does not stand ----
+
+test('not ready: a story whose criteria changed since ready, whose surface is unknown, or with no planned check is refused; as agreed it is not', () => {
+  const root = makeProject();
+  const ready_hash = G.storyHash(G.parseStory(STORY));
+  const h = harness({ root, beads: { [ID]: storyBead({ status: 'open', assignee: '', metadata: { ready_hash } }), 'ex-spike': { id: 'ex-spike', parent: ID, labels: ['spike'] }, 'ex-kid': { id: 'ex-kid', parent: ID, labels: [], metadata: { criterion: 9 } } } });
+  const { no, yes } = asks(h);
+  const claim = `bd update ${ID} --claim`;
+  yes('builder-1', claim);
+  yes('builder-1', 'bd update ex-kid --claim'); // a child naming a criterion its story lacks is the plan's to hold
+  const file = path.join(root, '.delivery', 'stories', 'vault-0n9-3.md');
+  fs.writeFileSync(file, STORY.replace('with the card count.', 'with the card count and the deck.'));
+  no('builder-1', claim, /the agreed criteria changed since ready[^\n]*\nTake other work and message the Delivery Manager: ex-vault-0n9-3 cannot start until it is made ready again\.$/);
+  no(DM, `bd update ${ID} --assignee ${B1}`, /criteria changed since ready[^\n]*\nRun `[^`]*ready\.js[^`]* ex-vault-0n9-3 --record --owner-record <dec-\.\.\.>`/);
+  yes('builder-1', 'bd update ex-spike --claim');
+  yes('builder-1', `bd update ${ID} --append-notes "the criteria changed, waiting"`);
+  h.setBead(ID, (b) => { b.status = 'in_progress'; b.assignee = B1; });
+  yes('builder-1', claim); // its own already: nothing starts
+  h.setBead(ID, (b) => { b.status = 'open'; b.assignee = ''; });
+  fs.writeFileSync(file, STORY);
+  h.setBead(ID, (b) => { b.metadata.surface = 'S9'; });
+  fs.writeFileSync(file, STORY.replace('surface: S1', 'surface: S9'));
+  no('builder-1', claim, /surface S9 is not in surface\.json/);
+  fs.writeFileSync(file, STORY);
+  h.setBead(ID, (b) => { b.metadata.surface = 'S1'; });
+  fs.rmSync(path.join(root, '.delivery', 'reality-checks', `${ID}.json`));
+  no('builder-1', claim, /no reality-check script is planned[^\n]*\n.*cannot start, its reality check has no planned script\.$/);
+  no(DM, `bd update ${ID} --assignee ${B1}`, /\nRun `[^`]*reality-check\.js[^`]* plan ex-vault-0n9-3`/);
+});
+
+test('assumption: a story on one not yet observed is refused, its spike is not', () => {
+  const root = makeProject();
+  fs.writeFileSync(path.join(root, '.delivery', 'initiatives', 'vault', 'assumptions.md'), `# Assumption register\n\n| Id | Statement | Kind | Criteria | Status | Evidence | Decision owner |\n| :-- | :-- | :-- | :-- | :-- | :-- | :-- |\n| A-8 | The host passes a dropped file as a link | external-host | vault-0n9-3#1 | assumed |  | DM |\n`);
+  const h = harness({ root, beads: { [ID]: storyBead({ status: 'open', assignee: '', metadata: { story: 'vault-0n9-3' } }), 'ex-other': story('ex-other'), 'ex-vault-spike-a-8': { id: 'ex-vault-spike-a-8', labels: ['spike'], metadata: { assumption: 'A-8' } } } });
+  const { no, yes } = asks(h);
+  no('builder-1', `bd update ${ID} --claim`, /A-8[^\n]*\nTake other work and message the Delivery Manager: ex-vault-0n9-3 cannot start, it waits on spike ex-vault-spike-a-8/);
+  assert.equal(h.offered(ID), false);
+  for (const id of ['ex-vault-spike-a-8', 'ex-other']) yes('builder-1', `bd update ${id} --claim`);
+});
+
+// ---- c: somebody else's live claim ----
+
+test('live claim: taking, releasing, reassigning or closing another\'s is refused; the holder and the Delivery Manager may', () => {
+  const h = harness({ beads: { 'ex-t': { id: 'ex-t', status: 'in_progress', assignee: B2, updated_at: AGO(0.5) }, 'ex-free': { id: 'ex-free' } } });
+  const { no, yes } = asks(h);
+  const live = /ex-t refused: builder-2 has it in progress and is live \(last move 30 min ago\)\.\n.*message the Delivery Manager, who releases and reassigns claims/;
+  const forms = ['bd update ex-t --claim', `bd update ex-t --status in_progress --assignee ${B1}`, 'bd assign ex-t builder-1', 'bd update ex-t --status open', 'bd update ex-t -sopen', 'bd update ex-t --assignee ""', 'bd assign ex-t ""', 'bd update ex-t --status=blocked', 'bd close ex-t --reason done',
+    'bd done ex-t', 'bd update ex-t -s closed', 'bd duplicate ex-t --of ex-free', 'bd update ex-free ex-t --claim'];
+  for (const c of forms) { no('builder-1', c, live); yes(DM, c); yes('builder-2', c); }
+  for (const inst of ['chief-of-staff', 'product-manager', 'reality-checker']) no(inst, 'bd update ex-t --status open', live);
+  for (const c of ['bd update ex-t --append-notes "see PR 4"', 'bd update ex-t --status in_progress', 'bd show ex-t', 'bd update ex-free --claim']) yes('builder-1', c);
+});
+
+test('live claim: it is dead once neither the bead nor its holder\'s session moved within staleness_hours; a session that moved, waits or meets a usage limit keeps it', () => {
+  const now = Date.parse('2026-12-01T12:00:00Z');
+  const at = (h) => new Date(now - h * 3600e3).toISOString();
+  const bead = (h, over = {}) => ({ id: 'x', status: 'in_progress', assignee: B2, updated_at: at(h), ...over });
+  const s = (h, over = {}) => [{ instance: 'builder-2', lastActive: now - h * 3600e3, waitUntil: -Infinity, limit: null, ...over }];
+  const of = (b, sessions = [], team = {}) => CG.liveClaim(b, { team, now, sessions });
+  assert.deepEqual(of(bead(1)), { holder: 'builder-2', minutes: 60 });
+  assert.equal(of(bead(3)), null, 'no session known, nothing moved');
+  assert.equal(of(bead(3), s(3)), null);
+  assert.deepEqual(of(bead(3), s(0.1)), { holder: 'builder-2', minutes: 6 });
+  assert.ok(of(bead(3), s(3, { waitUntil: now + 60e3 })));
+  const limit = (resets) => ({ limit: { at: at(3), resetsAt: resets } });
+  assert.ok(of(bead(3), s(3, limit(at(-1)))));
+  assert.equal(of(bead(3), s(3, limit(at(1)))), null, 'the limit has reset and it did not come back');
+  assert.equal(of(bead(3), [{ ...s(0)[0], instance: 'builder-3' }]), null, 'another session\'s life is not its own');
+  for (const over of [{ status: 'open' }, { status: 'closed' }, { assignee: '' }]) assert.equal(of(bead(0, over)), null);
+  assert.equal(of(bead(3), [], { budget: { staleness_hours: 5 } }).holder, 'builder-2');
+  assert.equal(of(bead(0), [], { budget: { staleness_hours: 0 } }), null, 'a configured 0: no claim is ever live');
+});
+
+test('live claim: the roster and the transcript of the real session files are what is read, and a dead one is released by any role', () => {
+  const h = harness({ beads: { 'ex-t': { id: 'ex-t', status: 'in_progress', assignee: B2, updated_at: AGO(5) } } });
+  const { no, yes } = asks(h);
+  for (const c of ['bd update ex-t --status open', `bd update ex-t --assignee ${B1} --status in_progress`]) yes('builder-1', c);
+  const log = path.join(h.root, 'builder-2.jsonl');
+  fs.writeFileSync(log, '');
+  require('./roster.js').writeRoster(h.root, { instances: { 'builder-2': { session_id: 's2', last_seen: AGO(5), transcript_path: log } } });
+  no('progress-observer', 'bd update ex-t --status open', /builder-2 has it in progress and is live/);
+  fs.utimesSync(log, new Date(AGO(5)), new Date(AGO(5)));
+  yes('progress-observer', 'bd update ex-t --status open');
+});
+
+// ---- the command line ----
+
+test('the claim is found however it is written, and ids that are not written out are refused', () => {
+  const h = harness({ beads: { 'ex-t': { id: 'ex-t', status: 'in_progress', assignee: B2, updated_at: AGO(0) }, 'ex-1': { id: 'ex-1' } } });
+  const { no } = asks(h);
+  for (const c of ['git status && bd update ex-t --claim', 'bd update ex-1 --claim; bd update ex-t --claim', 'BEADS_ACTOR=x bd update ex-t --claim', `env BEADS_ACTOR=${B2} bd update ex-t --claim`, 'bash -c "bd update ex-t --claim"', 'bd --json update --claim ex-t',
+    'bd update --claim ex-1 ex-t', 'bd -q update ex-t --notes "$N" --claim', 'timeout 5 /usr/bin/bd update ex-t --claim', '(cd /x && bd update ex-t --claim)', "cat > n <<'X'\nit's\nX\nbd update ex-t --claim", 'bd update ex-t \\\n  --claim', 'bd update ex-t -aqbuilder-1', 'bd update ex-t --assignee "$BEADS_ACTOR"']) no('builder-1', c, /builder-2 has it in progress/);
+  for (const c of ['bd update "$ID" --claim', 'for i in ex-1; do bd update $i --claim; done', 'echo ex-1 | xargs bd update --claim', 'bd update --claim', 'bd ready --claim', 'bd close ex-1 --claim-next', 'bd update "$ID" --status open']) no('builder-1', c, /cannot be read[^\n]*\nWrite the bead ids out in the command \(bd update <id> <id> --claim\)/);
+});
+
+const ORDINARY = ['bd show ex-t', 'bd ready', 'bd ready --label story --json', 'bd list --status in_progress', 'bd list --assignee "$BEADS_ACTOR" --status in_progress', 'bd update ex-t --append-notes "claimed by builder-2; run bd update ex-1 --claim later"', 'echo "bd update ex-t --claim"',
+  "git commit -m 'bd update ex-t --claim is refused now'", 'grep -rn "bd update ex-t --claim" docs', "cat > n.md <<'X'\nbd update ex-t --claim\nX", "gh pr create --title x --body \"$(cat <<'EOF'\n`bd update ex-t --claim`\nEOF\n)\"", 'bd update --help', 'bd update ex-t --claim --help', 'npm test # bd update ex-t --claim',
+  'bd create --title x --parent ex-t --silent', 'bd comments add ex-t "assign it"', 'bd update ex-1 --priority 1 --title "claim"', 'bd update ex-1 --claim', 'bd update ex-1 --claim --json', 'bd close ex-1 --reason "done"', 'bd update ex-gone --claim', 'git status -s', 'ls -las', 'node scripts/plan.js select'];
+test('ordinary commands are let through, words about a claim included', () => {
+  const h = harness({ beads: { 'ex-t': { id: 'ex-t', status: 'in_progress', assignee: B2, updated_at: AGO(0) }, 'ex-1': { id: 'ex-1' } } });
+  const { yes } = asks(h);
+  for (const c of ORDINARY) yes('builder-1', c);
+});
+
+test('a command that is no claim never starts the gate', () => {
+  const starts = (c) => RH.gated(RH.flat(c));
+  for (const c of ['bd show ex-t', 'bd ready', 'bd list --status in_progress --assignee x', 'bd update ex-t --append-notes "all well"', 'bd update ex-1 --priority 1', 'git status -s', 'npm test', 'ls -las']) assert.equal(starts(c), null, c);
+  for (const c of ['bd update x --claim', 'bd update x -s open', 'bd update x -sopen', 'bd update x -qa me', 'bd update x --status=open', 'bd "update" x \\\n --assignee y', 'bd assign x y', 'bd ready --claim']) assert.equal(starts(c), 'claim', c);
+  assert.ok(CG.BUDGET_MS < RH.LIMIT_MS.claim && RH.LIMIT_MS.claim < RH.TIMEOUT.pre * 1000, 'the check answers before the stub ends it, and the stub before Claude Code does');
+});
+
+// ---- when the facts cannot be read ----
+
+test('a bd that fails, hangs or answers half lets the claim go ahead within its time limit; a pause still holds', () => {
+  const root = makeProject();
+  const who = { root, team: JSON.parse(fs.readFileSync(path.join(root, '.delivery', 'team', 'team.json'), 'utf8')), instance: 'builder-1', roleId: 'builder' };
+  const claim = [{ kind: 'claim', ids: [ID], to: CG.ME }];
+  const bead = storyBead({ status: 'open', assignee: '', metadata: { surface: 'S1', ready_hash: 'changed' } });
+  const ghRuns = () => ({ unavailable: 'no gh' });
+  const ask = (bd, over = {}) => CG.claimProblem(claim, who, { bd, ghRuns, ...over });
+  const good = memBd([bead]);
+  assert.match(ask(good), /criteria changed/);
+  const down = () => { throw new Error('bd is down'); };
+  assert.equal(ask({ show: down, list: down }), null);
+  assert.equal(ask({ ...good, list: down }), null, 'the bead reads, the stories do not');
+  assert.equal(ask({ ...good, show: (id) => (id === ID ? good.show(id) : down()) }), null, 'its parent does not read: what holds it may be its repair');
+  assert.equal(ask(good, { started: Date.now() - CG.BUDGET_MS }), null, 'no time left');
+  // a bd that hangs, as a program
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'slow-bd-'));
+  fs.writeFileSync(path.join(bin, 'bd'), '#!/bin/sh\nexec sleep 60\n', { mode: 0o755 });
+  const was = process.env.PATH;
+  process.env.PATH = `${bin}${path.delimiter}${was}`;
+  const t = Date.now();
+  try { assert.equal(ask(undefined), null); } finally { process.env.PATH = was; }
+  assert.ok(Date.now() - t < CG.BUDGET_MS + 1000, `${Date.now() - t} ms`);
+  fs.writeFileSync(path.join(root, '.delivery', 'goal.json'), '{ not json');
+  assert.match(ask({ show: down, list: down }), /the owner's pause cannot be read/);
+});
+
+// ---- the real bd ----
+
+const realBd = (process.env.PATH || '').split(path.delimiter).map((d) => path.join(d, 'bd')).find((f) => fs.existsSync(f) && !f.startsWith(path.join(__dirname, '..', 'testing')));
+test('the real bd: its own answers give the same refusals, and a claim that is let through is made', { skip: realBd ? false : 'no bd on this machine' }, () => {
+  const root = makeProject();
+  const h = harness({ root });
+  const env = { ...process.env, PATH: `${path.dirname(realBd)}${path.delimiter}${process.env.PATH}`, BEADS_DIR: path.join(root, '.beads') };
+  const bd = (...args) => { const r = spawnSync(realBd, args, { cwd: root, env, encoding: 'utf8' }); assert.equal(r.status, 0, `bd ${args.join(' ')}: ${r.stderr}`); return r.stdout; };
+  spawnSync('git', ['init', '-q'], { cwd: root });
+  bd('init', '--prefix', 'ex', '--skip-agents', '--skip-hooks');
+  const add = (id, labels, metadata, ...more) => bd('create', '--id', id, '--title', id, '--silent', ...(labels ? ['--labels', labels] : []), '--metadata', JSON.stringify(metadata || {}), ...more);
+  add(ID, 'story', { ...storyBead().metadata, ready_hash: 'changed' });
+  add('ex-t'); add('ex-free'); add('ex-spike', 'spike');
+  bd('update', 'ex-t', '--status', 'in_progress', '--assignee', B2);
+  bd('update', 'ex-spike', '--parent', ID);
+  // the session's hook as Claude Code runs it, with the real bd first on its path
+  const settings = h.settings('builder-1');
+  assert.equal(RH.ensureStub(root, path.join(__dirname, '..', '..')), null);
+  const hook = settings.hooks.PreToolUse[0].hooks[0];
+  const ask = (command) => {
+    const r = require('../testing/fake-procs.js').spawnInSession(h.roleDir('builder-1'), hook.command, hook.args, { env, input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } }) });
+    return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason : null;
+  };
+  assert.match(ask(`bd update ${ID} --claim`), /the agreed criteria changed since ready/);
+  for (const c of ['bd update ex-t --claim', 'bd update ex-t --status open', 'bd close ex-t', `bd assign ex-t ${B1}`]) assert.match(ask(c) || '', /builder-2 has it in progress and is live \(last move 0 min ago\)/, c);
+  for (const id of ['ex-free', 'ex-spike', 'ex-gone']) assert.equal(ask(`bd update ${id} --claim`), null, id);
+  spawnSync(realBd, ['update', 'ex-free', '--claim'], { cwd: root, env: { ...env, BEADS_ACTOR: B1 } });
+  assert.equal(JSON.parse(bd('show', 'ex-free', '--json'))[0].assignee, B1);
+  assert.equal(ask('bd update ex-free --claim'), null, 'the holder again');
+  fs.renameSync(path.join(root, '.beads'), path.join(root, 'gone'));
+  assert.equal(ask(`bd update ${ID} --claim`), null, 'no store: the claim goes ahead');
+});

@@ -186,7 +186,7 @@ function areaReason(root, area, { ownerRecord = () => ({ ok: false }), ownerArea
   return row ? { by: `the ${row.initiative} roadmap, citing ${row.record}` } : null;
 }
 
-// ---- what the plan holds or notes; nothing refuses a claim ----
+// ---- what the plan holds or notes; the role gate refuses no claim for these ----
 const warn = (code, rule, detail) => ({ level: 'warn', code, rule, detail });
 const block = (code, rule, detail) => ({ level: 'block', code, rule, detail });
 const u = B.n1;
