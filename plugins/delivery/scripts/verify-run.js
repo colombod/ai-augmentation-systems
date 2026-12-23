@@ -108,7 +108,9 @@ function stepEnv(env, who, step) {
   return { ...clean, ...role, DELIVERY_ROLE: who.instance, DELIVERY_ROLE_DIR: who.roleDir, BEADS_ACTOR: who.actor };
 }
 
-const clip = (t) => (t.length > CAPTURE_MAX ? `${t.slice(0, CAPTURE_MAX)}\n[truncated: ${t.length - CAPTURE_MAX} more characters not kept]\n` : t);
+// the end is kept as well as the start: a test run prints its totals last
+const CAPTURE_HEAD = 64 * 1024;
+const clip = (t) => (t.length > CAPTURE_MAX ? `${t.slice(0, CAPTURE_HEAD)}\n[truncated: ${t.length - CAPTURE_MAX} characters not kept here]\n${t.slice(CAPTURE_HEAD - CAPTURE_MAX)}` : t);
 
 // operator.js's refusal without a role (its code, and the message's words); either names the fix
 const NO_ROLE = /not_allowed|no valid role marker|role dropped/;

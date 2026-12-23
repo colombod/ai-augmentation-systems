@@ -453,13 +453,15 @@ test('run: a criterion with two command steps is refused, none silently ignored'
   assert.equal(s.rows().length, 0);
 });
 
-test('run: a capture over the size cap is truncated and says so', () => {
+test('run: a capture over the size cap says so, and keeps the start and the end, where a test run prints its totals', () => {
   const s = ready();
-  s.refine(1, 'head -c 400000 /dev/zero | tr "\\0" x');
+  s.refine(1, 'echo first-line; head -c 400000 /dev/zero | tr "\\0" x; echo; echo "# pass 2527"');
   const r = s.verify(1);
   assert.equal(r.code, 0, r.out);
   const cap = fs.readFileSync(path.join(s.root, '.delivery', 'evidence', s.rows()[0].capture.path), 'utf8');
-  assert.match(cap, /\[truncated: \d+ more characters not kept\]/);
+  assert.match(cap, /--- stdout ---\nfirst-line\n/);
+  assert.match(cap, /\n# pass 2527\n+--- stderr ---/);
+  assert.match(cap, /x\n\[truncated: \d+ characters not kept here\]\nx/);
   assert.ok(cap.length < 300000);
 });
 
