@@ -128,6 +128,7 @@ test('red main: only its fixes start, by the A3 or a linked fix; a check of ship
   no('builder-1', 'bd update ex-kid --claim', /is red since/);
   // what builds no product code goes on
   for (const [inst, id] of [['product-manager', 'ex-strategy'], [DM, 'ex-chore'], ['reality-checker', 'ex-drill']]) yes(inst, `bd update ${id} --claim`);
+  no('product-manager', 'bd update ex-a --claim', /is red since/); // a story is building, whoever takes it
   no('builder-1', 'bd update ex-main --claim', /is red since/); // a label alone makes no fix: the Delivery Manager links it
   const a3 = /^(a3-[a-z0-9-]+):/.exec(h.bash(DM, `${h.script('a3.js')} new --trigger ci:main --problem 'The nightly build on main fails since the last merge.'`).out)[1];
   h.setBead('ex-main', (b) => { b.metadata.a3 = a3; });
@@ -154,7 +155,7 @@ test('not ready: a story whose criteria changed since ready, whose surface is un
   fs.writeFileSync(file, STORY.replace('with the card count.', 'with the card count and the deck.'));
   no('builder-1', claim, /the agreed criteria changed since ready[^\n]*\nTake other work and message the Delivery Manager: ex-vault-0n9-3 cannot start until it is made ready again\.$/);
   no(DM, `node ready.js ${ID} --record && bd update ${ID} --assignee ${B1}`, /\nRun `[^`]*ready\.js[^\n]*\. Run it as a command of its own, then the claim\.$/);
-  no(DM, `bd update ${ID} --assignee ${B1}`, /criteria changed since ready[^\n]*\nRun `[^`]*ready\.js[^`]* ex-vault-0n9-3 --record --owner-record <dec-\.\.\.>`/);
+  no(DM, `bd update ${ID} --assignee ${B1}`, /criteria changed since ready[^\n]*\nRun `[^`]*ready\.js[^`]* ex-vault-0n9-3 --record --owner-record <dec-\.\.\.>` once the change is agreed\.$/);
   yes('builder-1', 'bd update ex-spike --claim');
   yes('builder-1', `bd update ${ID} --append-notes "the criteria changed, waiting"`);
   h.setBead(ID, (b) => { b.status = 'in_progress'; b.assignee = B1; });
@@ -222,7 +223,7 @@ test('stops together: with a red main and a stopped area each one\'s fix starts;
   const ev = stopArea(h);
   const a3 = (trigger) => /^(a3-[a-z0-9-]+):/.exec(h.bash(DM, `${h.script('a3.js')} new --trigger ${trigger} --problem 'It fails since the last merge there, on every run.'`).out)[1];
   const add = (b) => { const s = h.db(); s.issues[b.id] = { ...s.issues['ex-next'], assignee: '', ...b }; fs.writeFileSync(h.store, JSON.stringify(s)); };
-  const ids = [bug('ex-main-fix', { a3: a3('ci:main') }), bug('ex-area-fix', { fixes: ev }), { id: 'ex-area-work', labels: [], metadata: { area: 'collection', a3: a3(`andon:${ev}`) } }, bug('ex-ship-fix', { fixes: 'ex-shipped' })];
+  const ids = [bug('ex-main-fix', { a3: a3('ci:main') }), bug('ex-area-fix', { fixes: ev }), bug('ex-area-work', { a3: a3(`andon:${ev}`) }), bug('ex-ship-fix', { fixes: 'ex-shipped' })];
   ids.push({ id: 'ex-sec', labels: ['security'], metadata: { area: 'collection', finding: '.delivery/reviews/x.md#F1' } });
   fs.mkdirSync(path.join(h.root, '.delivery', 'reviews'), { recursive: true });
   fs.writeFileSync(path.join(h.root, '.delivery', 'reviews', 'x.md'), 'F1 a key is logged');
@@ -230,12 +231,36 @@ test('stops together: with a red main and a stopped area each one\'s fix starts;
   no('builder-2', 'bd update ex-next --claim', /area collection is stopped/);
   add(bug('ex-bare', { a3: 'a3-gone' }));
   no('builder-2', 'bd update ex-bare --claim', /area collection is stopped/);
+  // an A3 that is closed lets nothing more through
+  const AN = require('./andon.js');
+  AN.append(h.root, { type: 'a3-open', trigger: 'flaky:t', by: DM, at: AGO(9) }, DM);
+  const old = AN.openA3For(h.root, 'flaky:t').id;
+  add(bug('ex-late', { a3: old }));
+  yes('builder-2', 'bd update ex-late --claim');
+  AN.append(h.root, { type: 'a3-close', a3: old, by: DM, at: AGO(8) }, DM);
+  no('builder-2', 'bd update ex-late --claim', /area collection is stopped/);
   // work found under a fix, in the shape bd gives it
   const under = childOf(h, 'ex-shipped', 'Fix main', `--labels bug --metadata '{"a3":"${ids[0].metadata.a3}"}'`);
   assert.ok(h.db().issues[under].labels.includes('story'));
   for (const id of [under, childOf(h, under, 'Found while fixing'), childOf(h, 'ex-main-fix', 'Found too')]) yes('builder-2', `bd update ${id} --claim`);
+  // a check of shipped work made by hand is still one, for the Reality Checker alone
+  const check = childOf(h, 'ex-shipped', 'Check it again', '--labels reality-check');
+  yes('reality-checker', `bd update ${check} --claim`);
+  no('builder-2', `bd update ${check} --claim`, /area collection is stopped/);
   pauseProject(h.root, 'paused');
   for (const b of ids) no('builder-2', `bd update ${b.id} --claim`, /the owner's pause is in force/);
+});
+
+test('stopped area: with an area nobody named, what builds the product is held and a chore beside it is not', () => {
+  const beads = stoppedBeads({ 'ex-next': story('ex-next'), 'ex-chore': { id: 'ex-chore', parent: 'ex-vault-ph1' }, 'ex-named': { id: 'ex-named', metadata: { area: 'ex-vault-ph1' } } });
+  delete beads[ID].metadata.area;
+  delete beads['ex-next'].metadata.area;
+  const h = harness({ beads });
+  const { no, yes } = asks(h);
+  stopArea(h);
+  no('builder-2', 'bd update ex-next --claim', /area ex-vault-ph1 is stopped/);
+  no('builder-2', 'bd update ex-named --claim', /area ex-vault-ph1 is stopped/);
+  yes('builder-2', 'bd update ex-chore --claim');
 });
 
 test('stopped area, red main: started work goes on and changes hands; under the owner\'s pause only what is held goes on', () => {
@@ -360,7 +385,11 @@ test('many ids are read in one bd call, since one call for each would run out of
   const who = { root, team: JSON.parse(fs.readFileSync(path.join(root, '.delivery', 'team', 'team.json'), 'utf8')), instance: 'builder-1', roleId: 'builder' };
   assert.match(CG.claimProblem([{ kind: 'release', ids }], who, { bd, sessions: [] }), /release of ex-38 refused/);
   assert.deepEqual(asked, []);
-  // a list that fails leaves each to be read by itself
+  // a list that fails leaves each to be read by itself, and what holds a claim is still read
+  let lists = 0;
+  const once = { ...memBd([storyBead({ status: 'open', assignee: '', metadata: { surface: 'S1', ready_hash: 'changed' } })]) };
+  const first = { ...once, list: (o) => { if (!lists++) throw new Error('bd is busy'); return once.list(o); } };
+  assert.match(CG.claimProblem([{ kind: 'claim', ids: [...ids.slice(0, 5), ID], to: CG.ME }], who, { bd: first, ghRuns: () => ({ unavailable: 'no gh' }), sessions: [] }) || '', /criteria changed/);
   assert.match(CG.claimProblem([{ kind: 'release', ids }], who, { bd: { ...bd, list: () => { throw new Error('bd is down'); } }, sessions: [] }), /release of ex-38 refused/);
 });
 
@@ -424,10 +453,11 @@ const realBd = (process.env.PATH || '').split(path.delimiter).map((d) => path.jo
 test('the real bd: its own answers give the same refusals, and a claim that is let through is made', { skip: realBd ? false : 'no bd on this machine' }, () => {
   const root = makeProject();
   const h = harness({ root });
-  const env = { ...process.env, PATH: `${path.dirname(realBd)}${path.delimiter}${process.env.PATH}`, BEADS_DIR: path.join(root, '.beads') };
+  const env = { ...process.env, PATH: `${path.dirname(realBd)}${path.delimiter}${process.env.PATH}`, BEADS_DIR: path.join(root, '.beads'), HOME: path.join(root, 'home') }; // bd keeps files of its own in the home
   // the real bd stamps the real time, so its hook reads the real clock too, whatever clock the suite runs on
   delete env.TEST_CLOCK_OFFSET_MS;
   const bd = (...args) => { const r = spawnSync(realBd, args, { cwd: root, env, encoding: 'utf8' }); assert.equal(r.status, 0, `bd ${args.join(' ')}: ${r.stderr}`); return r.stdout; };
+  fs.mkdirSync(env.HOME);
   spawnSync('git', ['init', '-q'], { cwd: root });
   bd('init', '--prefix', 'ex', '--skip-agents', '--skip-hooks');
   const add = (id, labels, metadata, ...more) => bd('create', '--id', id, '--title', id, '--silent', ...(labels ? ['--labels', labels] : []), '--metadata', JSON.stringify(metadata || {}), ...more);

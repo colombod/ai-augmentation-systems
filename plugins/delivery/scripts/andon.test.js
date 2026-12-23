@@ -201,6 +201,7 @@ test('R-22 fbk: under a red main, the watchdog counts a check of a shipped story
   }
   for (const id of [unbuilt.id, 'ex-vault-0n9-5-rc-aaaaaaa', 'ex-rc-bug', 'ex-rc-odd', 'ex-vault-0n9-2.3', 'ex-vault-0n9-6']) assert.equal(held(id, true), true, `${id} is no check of shipped work, whoever takes it`);
   assert.equal(AN.checksShipped(beads['ex-rc-self'], beadOf), false, 'it checks nothing');
+  assert.equal(AN.checksShipped({ id: 'ex-rc-kid', parent: shipped.id, labels: ['story', 'reality-check'] }, beadOf), true, 'a child that bd gave its parent\'s story label');
 });
 
 test('R-22: an A3 close needs every section, the fix beads and a pass on the deployed version; one A3 per failure', () => {

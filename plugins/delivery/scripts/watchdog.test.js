@@ -1458,6 +1458,9 @@ test('hjx.1 (Copilot 4436744684): in a stopped area recovery work is woken, past
   const r = WD.stalls({ now: iso(now), beads: [fail, fix, a3, other], ready: [fix, other], sessions, pause, stallHours: 2 });
   assert.deepEqual(r.stalls.filter((x) => x.kind === 'assigned').map((x) => x.bead).sort(), ['ex-fail', 'ex-fix'], 'the failed bead and its fix run; ex-other, not started, waits');
   assert.deepEqual(r.stalls.filter((x) => x.bead === 'ex-other'), []);
+  // what the claim check lets start there (the repair of another failure) is woken too
+  const passed = WD.stalls({ now: iso(now), beads: [fail, other], ready: [other], sessions, pause, stallHours: 2, passes: (b) => b.id === 'ex-other' });
+  assert.deepEqual(passed.stalls.filter((x) => x.bead === 'ex-other').map((x) => x.kind), ['assigned']);
   // in a stop as outside one, the in-progress stall takes over past stall_hours: one wake, not two
   assert.deepEqual(r.stalls.filter((x) => x.bead === 'ex-a3').map((x) => x.kind), ['quiet']);
   const free = WD.stalls({ now: iso(now), beads: [a3], sessions, stallHours: 2 });

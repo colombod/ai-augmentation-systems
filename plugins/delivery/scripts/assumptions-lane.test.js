@@ -62,6 +62,16 @@ test('R1 replay: refuted A-8, then the design changes by command only, and the s
   const claim = (id) => h.bash('builder-1', `bd update ${id} --claim`, { run: false }).deny;
   assert.match(claim('ex-vault-0n9-3'), /role gate: claim of ex-vault-0n9-3 refused: .*A-8.*refuted/);
   assert.match(claim('ex-vault-0n9-4'), /area collection is paused: ex-vault-0n9-3 rests on refuted A-8[^\n]*\n.*its area is paused on refuted A-8/);
+  // the pause holds starts: work in progress there, and what is under it, may change hands
+  const give = (id) => h.bash('delivery-lead', `bd update ${id} --assignee dev@pc/builder-2`, { run: false }).deny;
+  const under = h.bash('delivery-lead', "bd create --parent ex-vault-0n9-4 --title 'Part of it' --silent").out;
+  h.setBead(under, (b) => { b.status = 'in_progress'; b.assignee = 'dev@pc/builder-1'; });
+  assert.equal(give(under), null);
+  assert.match(give('ex-vault-0n9-4'), /area collection is paused/);
+  h.setBead('ex-vault-0n9-4', (b) => { b.status = 'in_progress'; b.assignee = 'dev@pc/builder-1'; });
+  assert.equal(give('ex-vault-0n9-4'), null);
+  h.setBead('ex-vault-0n9-4', (b) => { b.status = 'open'; b.assignee = ''; });
+  h.setBead(under, (b) => { b.status = 'closed'; });
   // the new design: the player pastes the CSV, an internal choice, on the intake's first criterion
   const add = h.S('product-manager', "add --statement 'Players paste up to 5,000 lines in one message' --kind internal --criteria vault-0n9-3#1 --owner DM");
   assert.equal(add.code, 0, add.deny || add.out);
