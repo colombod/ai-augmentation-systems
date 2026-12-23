@@ -584,9 +584,9 @@ tight; block only on serious divergence, otherwise warn (R-34, R-36, R-41, R-23,
 - **The budget.** Only the owner's figures, set through the question box (`budget.weekly_units`,
   `budget.usage_envelope`, `budget.lean_at`, and overrides of the estimate table). With none set,
   every budget check only warns. Estimates come from the size label and the model the builder
-  dispatches (size-L on its large model, opus by default, so a large story costs about 1.7 times more,
+  dispatches (size-L on its large model, opus by default, so a large story costs about twice as much,
   which the owner weighs when setting the weekly figure): S 1, M 3, L 8 units
-  on sonnet, opus 1.7x, haiku 0.35x, plus a 30% reserve for review, reality check and merge (owner
+  on sonnet, opus 2x, haiku 0.05x, fable 4x, plus a 30% reserve for review, reality check and merge (owner
   overrides: `budget.estimate_s|m|l`, `budget.reserve`, `budget.unit_tokens`). Spend is what a script
   can read: cost-weighted tokens from every role transcript since the period start (one unit is 5M
   weighted tokens until a realign recalibrates it; a streamed reply at its largest reading; files read
@@ -594,7 +594,10 @@ tight; block only on serious divergence, otherwise warn (R-34, R-36, R-41, R-23,
   when it ran out), counted from the status line's weekly reset, else from the owner's week start
   (`budget.period_start`), else over the last 7 days, and capped by the status line's weekly reading when
   `usage.js statusline` is wired as a role session's statusLine command (subscribers only). The CLI
-  has no usage command. In-flight work, stories and fix beads alike,
+  has no usage command. Each reply is weighted at its own model's published input price relative to
+  the current Sonnet (the table, its source and the date read are in `scripts/lib/usage.js`); a model
+  the table does not know is counted at the Sonnet rate, and `usage.js show` names it and says the
+  rate is assumed. In-flight work, stories and fix beads alike,
   keeps its estimate plus reserve (only the reserve once merged). `lean_at` is a share of the weekly
   allowance. Only the plugin's reader writes `.delivery/usage/`; no role writes it (a rule; nothing checks it). `node ${CLAUDE_PLUGIN_ROOT}/scripts/plan.js budget` shows remaining
   against what each current wave still needs; `usage.js show` the raw readings.
