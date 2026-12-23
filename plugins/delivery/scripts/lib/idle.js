@@ -15,12 +15,14 @@ const stamp = (b) => Math.max(...['closed_at', 'updated_at', 'created_at'].map((
 // told from the note's own second line, so it lifts nothing. The watchdog's pass notes are not the
 // holder's: they neither set nor lift one. Matching the word anywhere caught prose ("no longer blocked").
 const DATE = String.raw`\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?`;
-const MARK = new RegExp(String.raw`^(?:(${DATE})(?:\s+[^:\n]+?)?:\s*|(${DATE})\s+|[^\s:]+:\s*)?(Blocked|Unblocked):(.*)$`);
+const MARK = new RegExp(String.raw`^(?:[-*]\s+)?(?:\*\*)?(?:(${DATE})(?:\s+[^\s:][^:\n]{0,80})?:\s*|(${DATE})\s+|[^\s:]+:\s*)?(?:\*\*)?(blocked|unblocked)(?:\*\*)?:(?:\*\*)?(.*)$`, 'i');
+// "Blocked: none" says there is no blocker
+const NONE = /^(?:none|no|nothing|n\/a)\s*[.!]?$/i;
 const DATED = /^\d{4}-\d{2}-\d{2}/;
 const PASS_NOTE = /^\d{4}-\d{2}-\d{2}\S*\s+[^\s:]+\s+pass:/;
 
-// -> { text, at, passAt } | null. text: the blocker without its date and author, so the same words noted
-// again are the same blocker. at: the stamp of the first note of it (null when undated). passAt: the
+// -> { words, text, at, passAt } | null. words: what the "Blocked:" line itself says, without date and author,
+// so the same words noted again, or followed by further lines, are the same blocker; text adds those lines. at: the stamp of the first note of it (null when undated). passAt: the
 // stamp of the first pass note after it, which bounds when an undated one was written.
 function blockerOf(b) {
   let chain = [];
@@ -34,7 +36,7 @@ function blockerOf(b) {
       if (last && !last.passAt) last.passAt = line.split(/\s/)[0].replace(/:$/, '');
       continue;
     }
-    if (m && m[3] === 'Blocked') {
+    if (m && m[3].toLowerCase() === 'blocked' && !NONE.test(m[4].trim())) {
       chain.push({ words: [m[4].trim()], at: m[1] || m[2] || null, passAt: null });
       open = true;
     } else if (m || DATED.test(line)) {
@@ -47,11 +49,13 @@ function blockerOf(b) {
     inPass = false;
   }
   if (!chain.length) return null;
-  const textOf = (e) => e.words.filter(Boolean).join(' ');
+  // a "Blocked:" line with nothing after it says it on the next one
+  const wordsOf = (e) => e.words.find(Boolean) || '';
   let i = chain.length - 1;
-  const text = textOf(chain[i]);
-  while (i > 0 && textOf(chain[i - 1]) === text) i -= 1;
-  return { text, at: chain[i].at, passAt: chain[i].passAt };
+  const text = chain[i].words.filter(Boolean).join(' ');
+  const words = wordsOf(chain[i]);
+  while (i > 0 && wordsOf(chain[i - 1]) === words) i -= 1;
+  return { words, text, at: chain[i].at, passAt: chain[i].passAt };
 }
 
 // { idle, since?, minutes?, ready?, paused?, why? }

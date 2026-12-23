@@ -3419,8 +3419,7 @@ test('with real processes and no session above: under the sealed runner a role i
 });
 
 // blocked-wake: work whose latest note starts "Blocked:" (or that an open owner step names) wakes nobody to
-// work it; the Delivery Manager hears of the blocker at most daily. The team had 86 wakes in eight days for
-// work its role had already written it was blocked.
+// work it; the Delivery Manager hears of the blocker at most daily.
 const bwNow = Date.parse('2026-11-07T12:00:00Z');
 const bwQuiet = () => [sess6(B2, bwNow - 3 * H), sess6(DM, bwNow - 20 * 60e3)];
 const BW_NOTES = {
@@ -3553,4 +3552,76 @@ test('blocked-wake c8: messages, send-backs, handoffs and first starts wake as b
   assert.equal(manager(BW_NOTES.dated, []), 1, 'the first wake for a new record is a handover');
   assert.equal(manager(BW_NOTES.dated, carried), 0, 'a repeat on blocked work is waiting on review');
   assert.equal(manager('', carried), 1);
+});
+
+test('blocked-wake c4: further undated lines under the same "Blocked:" line are not a new report', () => {
+  const where = dir6();
+  try {
+    const first = bwNote(bwNow - 3 * H);
+    assert.equal(bwPlan(where, first, bwNow).length, 1);
+    for (const after of [2, 6, 20]) assert.deepEqual(bwPlan(where, `${first}\nasked again, ${after} h on.`, bwNow + after * H), [], `${after} h`);
+    assert.equal(bwPlan(where, `${first}\nasked again.`, bwNow + 25 * H).length, 1);
+  } finally { fs.rmSync(where, { recursive: true, force: true }); }
+});
+
+test('blocked-wake c4: the quiet time runs from the first note of the same words, and an undated one from the first pass note', () => {
+  const reported = (notes, updated) => bwReports(bwStalls(bwBead('in progress', { notes, updated_at: iso(updated) }), 'in progress')).length;
+  assert.equal(reported(`${bwNote(bwNow - 3 * H)}\n${bwNote(bwNow - 10 * 60e3)}`, bwNow - 10 * 60e3), 1, 'noted again');
+  assert.equal(reported(`${bwNote(bwNow - 3 * H, 'something else.')}\n${bwNote(bwNow - 10 * 60e3)}`, bwNow - 10 * 60e3), 0, 'new words wait');
+  const pass = `${iso(bwNow - 3 * H)} delivery-lead pass: builder-2 fails (quiet); action note-block`;
+  assert.equal(reported(`Blocked: waits on a sign-in.\n${pass}`, bwNow - 10 * 60e3), 1);
+  assert.equal(reported('Blocked: waits on a sign-in.', bwNow - 10 * 60e3), 0);
+});
+
+test('blocked-wake c4: a blocker is reported in every state, on recovery work of a stop, and on an epic in progress', () => {
+  for (const state of BW_STATES) assert.equal(bwReports(bwStalls(bwBead(state, { notes: BW_NOTES.dated }), state)).length, 1, state);
+  const pause = { paused: false, stops: [{ area: 'shop', trigger: 'andon:ev-ex-bw-1' }] };
+  const inArea = (id) => bwBead('in progress', { id, notes: BW_NOTES.dated, metadata: { area: 'shop' } });
+  assert.equal(bwReports(bwStalls(inArea('ex-bw'), 'in progress', { pause })).length, 1, 'recovery work');
+  assert.equal(bwReports(bwStalls(inArea('ex-other'), 'in progress', { pause })).length, 0, 'other work in a stopped area waits');
+  const epic = (status) => bwReports(WD.stalls({ now: iso(bwNow), beads: [{ ...bwBead('in progress', { notes: BW_NOTES.dated }), type: 'epic', status }], sessions: bwQuiet() }).stalls).length;
+  assert.equal(epic('in_progress'), 1);
+  assert.equal(epic('open'), 0);
+});
+
+test('blocked-wake c5: the report asks for a "Blocked:" note, since a plain one lifts the blocker', () => {
+  const [report] = bwReports(bwStalls(bwBead('in progress', { notes: BW_NOTES.dated }), 'in progress'));
+  assert.match(report.prompt, /a plain note lifts it/);
+  assert.match(report.prompt, /add a note that starts "Blocked:"/);
+});
+
+test('blocked-wake c7: "Blocked: none" blocks nothing; bold, bulleted and lower-case notes are read, fast', () => {
+  const work = (notes) => bwWork(bwStalls(bwBead('in progress', { notes }), 'in progress')).length > 0;
+  for (const none of ['none', 'no', 'nothing.', 'n/a']) assert.ok(work(`Blocked: ${none}`), none);
+  assert.ok(!work('Blocked: no sign-in yet.'));
+  for (const b of ['**Blocked:** waits.', '- Blocked: waits.', 'blocked: waits.', '**Blocked**: waits.']) assert.ok(!work(b), b);
+  for (const lift of ['**Unblocked:** done.', 'unblocked: done.', '- Unblocked: done.']) assert.ok(work(`${BW_NOTES.dated}\n${lift}`), lift);
+  const started = Date.now();
+  require('./lib/idle.js').blockerOf({ notes: `2026-11-07${' '.repeat(40000)}x` });
+  assert.ok(Date.now() - started < 500, `${Date.now() - started} ms`);
+});
+
+test('blocked-wake c2: the role pass neither restarts nor reassigns blocked work, and offers no blocked top-priority item', () => {
+  const RW = require('./lib/role-watch.js');
+  const held = (notes) => bwBead('in progress', { notes });
+  const pass = (beads, o = {}) => RW.pass({ now: iso(bwNow), builders: [B2], beads, sessions: bwQuiet(), ...o });
+  assert.ok(pass([held('')]).instances[0].action, 'control');
+  const quiet = pass([held(BW_NOTES.dated)]);
+  assert.deepEqual(quiet.instances.map((x) => x.action || null), [null]);
+  assert.deepEqual(pass([held(BW_NOTES.dated)], { sessions: [] }).instances.map((x) => x.action || null), [null]);
+  const shipped = (notes) => pass([bwBead('merged', { notes })]).own.filter((x) => x.kind === 'evidence').length;
+  assert.equal(shipped(''), 1);
+  assert.equal(shipped(BW_NOTES.dated), 0);
+  const p0 = (notes) => bwBead('ready', { id: 'ex-p0', notes });
+  const team = (notes) => { const top = p0(notes); return (pass([held(BW_NOTES.dated), top], { ready: [top] }).team || {}).kind || null; };
+  assert.equal(team(''), 'add-builder', 'a builder holding only blocked work is still stuck for a top-priority item');
+  assert.equal(team(BW_NOTES.dated), null);
+});
+
+test('blocked-wake c2: the role pass reads the owner steps from the project', () => {
+  const RW = require('./lib/role-watch.js');
+  const h = harness({});
+  const r = require('./lib/owner-queue.js').add(h.root, { kind: 'signin', what: 'Sign in to the shop', where: 'shop.example', steps: 'Open shop.example and sign in', bead: 'ex-1' }, { instance: COS, now: iso(bwNow - H) });
+  assert.ok(r.ok, r.error);
+  assert.deepEqual(RW.read(h.root, { bd: { list: () => [], ready: () => [] }, now: iso(bwNow) }).openSteps.map((s) => s.bead), ['ex-1']);
 });

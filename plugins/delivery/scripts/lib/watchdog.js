@@ -515,7 +515,7 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
   // whatever its holder is doing. The key is the blocker's own words, so pass notes, the holder's activity
   // and the same words noted again are not a new report; plan() repeats one no sooner than a day. An owner
   // step alone is already in the owner's queue, so it needs none
-  for (const b of beads.filter((x) => x && !['closed', 'deferred'].includes(x.status) && typeOf(x) !== 'epic' && !inStop(x))) {
+  for (const b of beads.filter((x) => x && !['closed', 'deferred'].includes(x.status) && (typeOf(x) !== 'epic' || x.status === 'in_progress') && !(inStop(x) && !recovering(x)))) {
     const blocker = I.blockerOf(b);
     if (!blocker) continue;
     const since = blockedSince(b, blocker);
@@ -523,11 +523,11 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
     if (!(waited > stallHours * 60)) continue;
     const h = holderOf(b, list);
     const owner = waiting.has(b.id) || /\bowner\b/i.test(blocker.text);
-    out.push({ kind: 'quiet', key: `blocked:${b.id}:${require('crypto').createHash('sha256').update(blocker.text).digest('hex').slice(0, 12)}`, bead: b.id, target: dm, due: true,
+    out.push({ kind: 'quiet', key: `blocked:${b.id}:${require('crypto').createHash('sha256').update(blocker.words).digest('hex').slice(0, 12)}`, bead: b.id, target: dm, due: true,
       line: `Blocked: ${b.id} has had a blocker noted for ${span(waited)}.`,
       plain: `An item has been blocked for ${span(waited)}; the Delivery Manager clears it.`,
       detail: `${b.status} with ${h ? h.instance : b.assignee || 'nobody named'}; its latest note names a blocker`,
-      prompt: `${b.id} has a blocker noted and has waited ${span(waited)}: ${shorten(blocker.text, blocker.text.length, `the full note is on ${b.id}`)} Clear it now (unblock, reassign or release it), or note on the bead what it waits for. Once it is cleared, add a bead note that starts "Unblocked:".${owner ? ' Make sure the step needed from the owner is in the owner\'s queue.' : ''}` });
+      prompt: `${b.id} has a blocker noted and has waited ${span(waited)}: ${shorten(blocker.text, blocker.text.length, `the full note is on ${b.id}`)} Clear it now (unblock, reassign or release it), and once it is cleared add a bead note that starts "Unblocked:". While it stands, leave its note as it is (a plain note lifts it); if what it waits for has changed, add a note that starts "Blocked:" saying so.${owner ? ' Make sure the step needed from the owner is in the owner\'s queue.' : ''}` });
   }
   // a P0 counts when it can be taken now: ready (not blocked), not an epic, not in a stopped area
   const readyIds = new Set(ready.map((b) => b && b.id));

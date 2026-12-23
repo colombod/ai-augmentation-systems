@@ -13,6 +13,7 @@ process.env.CLAUDE_CONFIG_DIR = path.join(TMP, 'claude');
 fs.mkdirSync(process.env.CLAUDE_CONFIG_DIR);
 
 const WD = require('../lib/watchdog.js');
+const RW = require('../lib/role-watch.js');
 const { wake } = require('../watchdog.js');
 const Q = require('../lib/owner-queue.js');
 const { registerInstance } = require('../lib/roster.js');
@@ -59,17 +60,30 @@ const bead = (state, extra = {}) => ({
 });
 const STATES = ['ready', 'assigned', 'in progress', 'under review', 'merged', 'deployed'];
 
-// the dry run on a project: { out, keys (of the blocker reports due) }
-function dryRun(root, beads, now = NOW) {
+// the dry run on a project: { out, keys (of the blocker reports due) }. carried: the manager has already been
+// woken once for the review record, so that one more wake for it would be a repeat
+function dryRun(root, beads, now = NOW, { carried = false } = {}) {
   const store = { list: () => beads, ready: () => beads.filter((b) => b.status === 'open'), show: (id) => beads.find((b) => b.id === id) || null };
-  const res = WD.read(root, { bd: store, now: iso(now), installed: true });
+  const read = () => WD.read(root, { bd: store, now: iso(now), installed: true });
+  let res = read();
   if (res.unreadable) throw new Error(res.unreadable);
+  const seen = carried ? res.stalls.filter((s) => s.kind === 'manager').map((s) => s.key) : [];
+  if (seen.length) { WD.log(root, { type: 'wake', instance: DM, pid: 1, at: iso(now - 2 * H), keys: seen }); res = read(); }
   const out = wake(root, res, { now: iso(now), dryRun: true, live: [], home: TMP, env: {}, versionProblem: () => null }).join('\n');
   return { out, keys: res.stalls.filter((s) => String(s.key).startsWith('blocked:')).map((s) => s.key) };
 }
-const inState = (state, extra, options = {}) => dryRun(project({ review: state === 'under review' ? 'waiting' : null, ...options }), [bead(state, extra)]);
+const inState = (state, extra, options = {}) => dryRun(project({ review: state === 'under review' ? 'waiting' : null, ...options }), [bead(state, extra)], NOW, { carried: state === 'under review' });
 
-const WORK = /is assigned to you and waiting|You hold nothing and|Nothing is in progress although|unclaimed\. Assign it|ex-1 has not moved for|ex-1 is (?:merged|deployed) and has not moved|'s PR \S+ has waited/;
+// the role pass (watchdog.js pass) on the same kind of project, in-process: what it would do, as JSON
+function rolePass(beads, ready = []) {
+  const root = project();
+  const res = RW.read(root, { bd: { list: () => beads, ready: () => ready, show: () => null }, now: iso(NOW), live: null });
+  if (res.unreadable) throw new Error(res.unreadable);
+  const done = RW.pass(res);
+  return { out: JSON.stringify({ own: done.own.map((x) => x.line), actions: done.instances.filter((x) => x.action).map((x) => ({ instance: x.instance, ...x.action })), team: done.team }) };
+}
+
+const WORK = /is assigned to you and waiting|You hold nothing and|Nothing is in progress although|unclaimed\. Assign it|ex-1 has not moved for|ex-1 is (?:merged|deployed) and has not moved|'s PR \S+ has waited|PR \d+ \(ex-1\)[^"]*Take it now/;
 const REPORT = /has a blocker noted/g;
 const reports = (out) => (out.match(REPORT) || []).length;
 const note = (text = 'waits on a sign-in.', t = NOW - 3 * H) => `${iso(t)} ${B}: Blocked: ${text}`;
@@ -93,6 +107,10 @@ try {
     }
     show(1, `${state}, "no longer blocked" in prose`, inState(state, { notes: `2026-11-07 ${B}: no longer blocked; building.` }), (o) => WORK.test(o));
   }
+
+  const acts = (o) => /"kind":"(?:restart|reassign|raise|unblock|note-block|add-builder)"/.test(o);
+  show(2, 'role pass, work in progress with no blocker (control)', rolePass([bead('in progress')]), acts);
+  show(2, 'role pass, blocked work in progress', rolePass([bead('in progress', { notes: note() })]), (o) => !acts(o));
 
   const story = (id, extra = {}) => bead('ready', { id, priority: 2, ...extra });
   const held = () => story('ex-1', { notes: 'Blocked: waits on a sign-in.' });
@@ -146,6 +164,8 @@ try {
   show(8, 'new work for the builder that holds a blocked bead', dryRun(project(), [held0(), story('ex-3')]), (o) => /You hold nothing and ex-3 is ready/.test(o));
   show(8, 'first start on blocked work', inState('in progress', { notes: dated }, { started: true }), (o) => /started by the team revive/.test(o));
   show(8, 'a passing review waits for the manager (first wake)', inState('in progress', { notes: dated }, { review: 'passed' }), (o) => /PR 7 \(ex-1\) has a passing review/.test(o));
+  show(8, 'the same passing review again, the bead still blocked: not sent', dryRun(project({ review: 'passed' }), [bead('in progress', { notes: dated })], NOW, { carried: true }), (o) => !/has a passing review/.test(o) && reports(o) === 1);
+  show(8, 'the same passing review again, no blocker (control)', dryRun(project({ review: 'passed' }), [bead('in progress')], NOW, { carried: true }), (o) => /has a passing review/.test(o));
 } finally {
   fs.rmSync(TMP, { recursive: true, force: true });
 }
