@@ -526,3 +526,45 @@ test('with --project, the tracker read is that project\'s own, whatever tracker 
   assert.equal(bdEnv(mine, { DELIVERY_PROJECT_ROOT: mine, BEADS_DIR: '/custom/beads' }).BEADS_DIR, '/custom/beads');
   assert.equal(bdEnv(other, { DELIVERY_PROJECT_ROOT: mine, BEADS_DIR: '/custom/beads' }).BEADS_DIR, path.join(other, '.beads'));
 });
+
+// a project with stops, stories and a waiting review, where every program the status starts is a stand-in that logs itself
+function statusHost({ stops = 6 } = {}) {
+  const { memBd, addRow } = require('./testing/gate-fixture.js');
+  const root = scratchProject();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'status-'));
+  const bd = memBd(Array.from({ length: stops }, (_, i) => ({ id: `s-${i}`, title: `story ${i}`, status: 'closed', labels: ['story'], metadata: { story: String(i), area: `area${i}` } })));
+  for (const id of bd.beads.keys()) addRow(root, bd, id, { type: 'row', criterion: 'c', result: 'fail', by: 'reality-checker' });
+  fs.writeFileSync(path.join(root, '.delivery', 'goal.json'), JSON.stringify({ fields: { pause_triggers: [...bd.beads.keys()].map((id) => ({ trigger: `andon:ev-${id}-1`, value: 'x' })) } }));
+  fs.mkdirSync(path.join(root, '.beads'));
+  fs.writeFileSync(path.join(dir, 'beads.json'), JSON.stringify([...bd.beads.values()]));
+  const program = (name, text) => fs.writeFileSync(path.join(dir, name), `#!/bin/sh\n${text}\n`, { mode: 0o755 });
+  program('bd', `echo "$1" >> ${dir}/calls\ncase "$1" in where) echo ${root}/.beads;; ready) echo "[]";; *) cat ${dir}/beads.json;; esac`);
+  program('claude', 'echo "[]"');
+  program('gh', 'echo "[]"');
+  const env = { ...process.env, PATH: `${dir}:/usr/bin:/bin`, DELIVERY_CLAUDE_BIN: path.join(dir, 'claude') };
+  for (const k of ['BEADS_DIR', 'DELIVERY_ROLE', 'DELIVERY_PROJECT_ROOT']) delete env[k];
+  return { root, dir, program, calls: () => fs.readFileSync(path.join(dir, 'calls'), 'utf8').trim().split('\n').sort(), run: () => { const from = Date.now(); const r = require('child_process').spawnSync(process.execPath, [path.join(__dirname, 'team-status.js'), '--project', root], { encoding: 'utf8', env }); return { ...r, ms: Date.now() - from }; } };
+}
+
+test('the status asks bd three times, however many stops, stories and reviews the project has', () => {
+  const h = statusHost({ stops: 30 });
+  const r = h.run();
+  assert.equal(r.stderr, '');
+  assert.match(r.stdout, /area29/, 'every stop is read');
+  assert.deepEqual(h.calls(), ['list', 'ready', 'where']);
+});
+
+test('a tracker that hangs costs one time limit: the rest is printed, and what was not read is said first', () => {
+  const h = statusHost();
+  h.program('bd', 'sleep 60');
+  const r = h.run();
+  assert.ok(r.ms < 20000, `${r.ms} ms`);
+  assert.match(r.stdout, /^Not read: the work tracker \(bd: no answer within 10 s\)/m, r.stdout + r.stderr);
+  assert.match(r.stdout, /Manifest/);
+  assert.doesNotMatch(r.stdout, /bd is unreachable|bd unreachable/i);
+  // one part of it alone
+  h.program('bd', 'case "$1" in where) echo x;; ready) echo "Error: locked" >&2; exit 1;; *) cat ' + h.dir + '/beads.json;; esac');
+  const half = h.run();
+  assert.match(half.stdout, /Not read: what is ready in the work tracker \(bd ready: Error: locked\)/);
+  assert.match(half.stdout, /area5/);
+});

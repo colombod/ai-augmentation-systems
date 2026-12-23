@@ -777,7 +777,8 @@ function reviveStarts(root) {
   return out;
 }
 
-function read(root, { bd, now, team, rows, installed, pause: given } = {}) {
+// ci: the state of the main build when the caller has read it (lib/andon.js ciState), else read when a claim is asked about
+function read(root, { bd, now, team, rows, installed, pause: given, ci } = {}) {
   try {
     const Goal = require('./goal.js');
     const Q = require('./owner-queue.js');
@@ -799,7 +800,7 @@ function read(root, { bd, now, team, rows, installed, pause: given } = {}) {
       const G = require('./gates.js');
       if (reader === undefined) {
         const stories = beads.filter(G.isStoryBead);
-        reader = require('./daily-plan.js').claimReader(root, { bd, team, now: now || new Date().toISOString(), stories, beadOf, ctx: require('./waves.js').contextFor(root, { bd, team, beads: stories, budget: { set: false } }) });
+        reader = require('./daily-plan.js').claimReader(root, { bd, team, ci, now: now || new Date().toISOString(), stories, beadOf, ctx: require('./waves.js').contextFor(root, { bd, team, beads: stories, budget: { set: false } }) });
       }
       let insts = [];
       try { insts = require('./manifest.js').expandInstances(team); } catch (err) { insts = []; }

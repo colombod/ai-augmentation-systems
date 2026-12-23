@@ -1865,6 +1865,9 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   (`{"teams": [<project root>, ...]}`, to which `watchdog.js install --apply` and `host-manager.js
   install` add their project, once, sorted) and the `WorkingDirectory=` of every installed
   `delivery-watchdog-*.service`; the file keeps a team listed after its host job unit is gone.
+  Each time the plugin writes that file it keeps copies beside it, `host-teams.json.bak-1` (the newest) to
+  `.bak-5`: the list before the write and after it. Nothing puts a copy back by itself; `look.js` says when
+  the list is gone, damaged or shorter than a copy, and names the copy to put back.
   `status [--json]` prints, per team, `<team>: <n> of <m> sessions running; down: <instances>; holding
   work: <instances>` (from `team-revive.js`'s own reading of sessions and work: an in-progress bead
   assigned to the instance, a message or handoff waiting for it, a pull request from its `team/`
@@ -2329,6 +2332,34 @@ Every product the host manager already knows is listed as well. Run it from your
 - **unknown**: a source that could not be read (a settings file, a unit, `systemctl`, the open sessions) is named `unknown`, never counted as fine.
 
 With nothing out of date it says `Nothing is out of date.`
+
+### What is wrong: `look.js`
+
+When a team does not work, this says in plain words what is broken, what holds it and what would put it right:
+
+```
+node <plugin>/scripts/look.js [--project <root>] [--json]
+```
+
+Anybody may run it, from any folder and any session: it needs no role, no permission and no file of the project. It changes nothing. Without `--project` it shows every team on this machine in short: the machine's list of teams, the teams that have an automatic job here, and the teams a kept copy of the list names.
+
+The first line is the whole answer. Then come the problems, the worst first, each with why, the one next step, who may take it, and the command. What is in order is one line at the end. `Who: nobody may do this today` means that no command makes that repair yet, or that a limit forbids it.
+
+```
+garden does not work: 2 problems.
+
+1. Nobody is working: none of the 4 roles runs.
+   Why: no automatic job is installed to start them.
+   Next: Start the Delivery Manager first, then the others the same way. Who: the Chief of Staff of home, who is running.
+   node <plugin>/scripts/team-revive.js start --only delivery-lead --project <root>
+```
+
+- **What it reads:** the team file; which roles run, what holds the start of the others, and the limit on role sessions; the plugin version of each role folder and each running session; the project folder against its remote, as last fetched (it fetches nothing); the automatic job, its last run and its last look for a new version; the owner's pause; the main build on GitHub; the work tracker, the stops in force with the area each holds, and items claimed by sessions that are gone; the machine's list of teams and its copies.
+- **It answers when much is broken.** Each part is read by a process of its own with its own time limit, all at once. A part that hangs, is missing or is damaged is named (`Could not read the plugin versions: <why>`), and the others answer. It ends within about 18 seconds, and usually in two or three.
+- **It writes no file:** no warning, no record that it ran, and a damaged file stays where it is. Every part runs with writing turned off. One thing is not in its hands: `bd` rewrites a few files of its own database whenever it is asked anything, with the same content, also when it is started with `--readonly`.
+- Exit code 0 when nothing is wrong, 1 when there is a problem or a part could not be read, 2 for a wrong option.
+
+`/delivery:team` (`team-status.js`) is the other view: every role with its session and state, reviews, waves and budget. It asks the tracker three times and GitHub at most twice, all at once, however long the project's history is. A source that does not answer within 10 seconds is named first (`Not read: ...`), and the rest is printed.
 
 ### Every team on one version: `versions.js` and `upgrade-teams.js`
 
