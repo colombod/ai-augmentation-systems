@@ -192,7 +192,7 @@ const storyFileReplacesPin = (m, recordOk) => Boolean(m.ready_record && m.ready_
 const normText = (t) => String(t || '').replace(/\s+/g, ' ').trim();
 // One criterion's own hash: evidence and waivers bind to it, so a reworded or reordered criterion
 // needs new evidence.
-const criterionHash = (c) => sha12(normText(c.text));
+const criterionHash = (c) => c.hash || sha12(normText(c.text)); // hash: a wording the file no longer has (closedWith)
 // The agreed scope (D1): the criteria and the story's requirements.
 function storyHash(story) {
   const req = normText(story.meta && story.meta.requirements).replace(/\s*,\s*/g, ',');
@@ -288,11 +288,11 @@ function claimDivergence({ story, bead, isStory = Boolean(story), parent = null,
 
 // ---- states (R-12) ----
 // A label is a claim, and bd copies a parent's labels onto a new child: a state counts only with its record.
-//   merged    the pull request (merged_pr) and its commit (merged_sha). Before 0.65.27 the commit stayed in the
+//   merged    the pull request (merged_pr) and its commit (merged_sha). Before 0.65.28 the commit stayed in the
 //             review record; merged_at, which only evidence.js writes, stands for it on those beads.
 //   deployed  the deployed commit (deployed_sha)
-//   verified  passing evidence rows at that commit: `proven`, which lib/bd.js sets from the evidence file when it
-//             reads the bead (provenAt below). A bead nobody read the rows of is not verified.
+//   verified  what the done gate asks, a pass or a waiver per criterion at that commit: `proven`, which lib/bd.js
+//             sets when it reads the bead (provenAt below). A bead nobody read the rows of is not verified.
 const RECORDED = {
   merged: (b, m) => Boolean(m.merged_pr && (m.merged_sha || m.merged_at)),
   deployed: (b, m) => Boolean(m.deployed_sha),
@@ -303,29 +303,46 @@ function stateOf(bead) {
   if (((bead && bead.labels) || []).includes(STATE.cut)) return 'cut';
   return claimed(bead).find((s) => RECORDED[s](bead, bead.metadata || {})) || null;
 }
-// "labelled merged, no record": the highest state a label claims beyond what the record shows, or null
+// "labelled merged, no record": the highest state a label claims beyond what the record shows, or null. A verified label
+// with evidence written for the bead, though not enough of it, says that instead
 function unrecorded(bead) {
   const s = stateOf(bead);
   const top = claimed(bead)[0];
-  return s === 'cut' || !top || top === s ? null : `labelled ${top}, no record`;
+  return s === 'cut' || !top || top === s ? null : `labelled ${top}, ${top === 'verified' && (bead.metadata || {}).evidence_head ? 'evidence incomplete' : 'no record'}`;
 }
 // the state in words, for whoever reads it: "deployed", "labelled merged, no record", or both; null for neither
 const stateText = (bead) => [stateOf(bead), unrecorded(bead)].filter(Boolean).join(', ') || null;
 
-// Whether the evidence file shows every criterion of the bead passing at its deployed commit: the last row of each
-// criterion is a pass, by none of its authors, and none of the criteria it states now is without one (or a waiver).
-// The done gate (doneCheck) asks more; this is what a label may rest on.
+// Whether a verified label holds: the done gate's own judgement (doneCheck) on what this host can read.
+//   - The evidence files of a project with a remote stay on the host that wrote them: where the file is not here, the
+//     head recorded on the bead stands, which only evidence.js writes. A file that is here has to match it.
+//   - The owner's record behind a waiver was checked when evidence.js wrote the row; it is not looked up again here.
+//   - A closed story is judged on what it was closed with, not on the surface or the story file as they are now.
 function provenAt(root, bead) {
   const m = bead.metadata || {};
-  const ev = readEvidenceChecked(root, bead.id);
-  if (!m.deployed_sha || headProblem(ev, bead)) return false;
-  const authors = authorsOf(bead).actors;
-  const last = new Map();
-  for (const r of ev.rows) if (r.type === 'row' && r.arm !== 'side' && shaMatch(r.sha, m.deployed_sha) && !authors.includes(r.actor)) last.set(Number(r.criterion), r.result);
-  if (!last.size || [...last.values()].some((x) => x !== 'pass')) return false;
-  const story = m.story_file ? require('./gate-context.js').readStory(root, bead) : storyFromBead(bead);
-  const waived = new Set(ev.rows.filter((r) => r.type === 'waiver').map((r) => Number(r.criterion)));
-  return ((story && story.criteria) || []).every((c) => last.has(c.n) || waived.has(c.n));
+  if (!m.deployed_sha) return false;
+  if (!fs.existsSync(evidenceFile(root, bead.id))) return Boolean(m.evidence_head);
+  const C = require('./gate-context.js');
+  let team = null;
+  try { team = require('./manifest.js').loadManifest(root).team; } catch (err) { team = null; }
+  const inp = C.gateInputs(root, bead, { team });
+  if (inp.evidenceProblem) return false;
+  const judged = { story: inp.checkStory, bead, rows: inp.rows, surface: inp.surface, noSurface: inp.noSurface, instances: inp.instances, script: inp.checkScript };
+  if (bead.status === 'closed') Object.assign(judged, { story: closedWith(inp.checkStory, m, inp.rows), rows: inp.rows.map((r) => ({ ...r, dry_run_overrides: null })), surface: null, noSurface: true });
+  const d = doneCheck(judged);
+  return d.ok && !d.cut;
+}
+// The story a closed bead was closed with. A scope other than the one the bead was made ready or pinned with changed
+// after the close (the gates hold a change before it): a criterion with no row was added since, and each of the others
+// is taken in the wording its last row or waiver names.
+function closedWith(story, m, rows) {
+  const made = story && (story.fromBead ? m.criteria_hash : m.ready_hash);
+  if (!made || made === storyHash(story)) return story;
+  const criteria = story.criteria.map((c) => {
+    const last = rows.filter((r) => Number(r.criterion) === c.n && (r.type === 'waiver' || (r.type === 'row' && r.arm !== 'side' && shaMatch(r.sha, m.deployed_sha)))).pop();
+    return last && { ...c, hash: last.criterion_hash };
+  }).filter(Boolean);
+  return { ...story, criteria };
 }
 const areaOf = (b) => String((b.metadata && b.metadata.area) || b.parent || 'none');
 // open or closed, a story counts by its labels: closed is not verified

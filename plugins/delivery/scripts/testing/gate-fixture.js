@@ -96,10 +96,11 @@ function memBd(list) {
     show: (id) => (beads.has(id) ? JSON.parse(JSON.stringify(beads.get(id))) : null),
     list: ({ label } = {}) => [...beads.values()].filter((b) => !label || (b.labels || []).includes(label)).map((b) => JSON.parse(JSON.stringify(b))),
     create: ({ id, title, parent, labels = [], metadata = {} }) => { beads.set(id, { id, title, parent: parent || null, status: 'open', labels, metadata }); return id; },
-    update: (id, { addLabels = [], removeLabels = [], metadata } = {}) => {
+    update: (id, { addLabels = [], removeLabels = [], metadata, unsetMetadata = [] } = {}) => {
       const b = beads.get(id);
       b.labels = [...new Set([...(b.labels || []).filter((l) => !removeLabels.includes(l)), ...addLabels])];
-      if (metadata) b.metadata = metadata;
+      if (metadata) b.metadata = { ...b.metadata, ...JSON.parse(JSON.stringify(metadata)) }; // merged, as bd does
+      for (const k of unsetMetadata) delete (b.metadata || {})[k];
     },
   };
 }

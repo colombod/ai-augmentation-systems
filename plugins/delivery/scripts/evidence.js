@@ -52,8 +52,8 @@ function done(bead, inp) {
 
 // Append a row and record the new chain head in the bead (evidence_head), so the gate can tell a row
 // written here from one written by hand, the last row included.
-// A bead that cannot be read back is never rewritten from nothing: its metadata would be replaced by the
-// head alone. The row stands, the head is left unrecorded, and the caller says so (headProblem).
+// A bead that cannot be read back is not written to: nothing says it is there, or what it holds.
+// The row stands, the head is left unrecorded, and the caller says so (headProblem).
 function record(store, root, id, row) {
   const full = G.appendEvidence(root, id, row);
   const fresh = require('./lib/bd.js').lookupBead(store, id);
@@ -154,8 +154,10 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyRec
       const meta = { ...m, deployed_sha: same ? m.deployed_sha : a.sha, deployed_at: same && m.deployed_at ? m.deployed_at : at };
       if (inp.checkStory && inp.checkStory.fromBead && !meta.criteria_hash) Object.assign(meta, { criteria_hash: G.storyHash(inp.checkStory), criteria_pinned_at: at });
       if (a.version) meta.deployed_version = a.version;
-      else if (!same) delete meta.deployed_version;
-      store.update(id, { addLabels: [G.STATE.merged, G.STATE.deployed], metadata: meta });
+      // bd merges metadata, so the last build's version has to be taken off by name
+      const gone = !a.version && !same && m.deployed_version !== undefined ? ['deployed_version'] : [];
+      for (const k of gone) delete meta[k];
+      store.update(id, { addLabels: [G.STATE.merged, G.STATE.deployed], metadata: meta, unsetMetadata: gone });
       // read back for the verified label and the check: a failed read is reported, never a throw on null
       const back = require('./lib/bd.js').lookupBead(store, id);
       if (!back.bead) return refuse(`${id} is recorded deployed at ${meta.deployed_sha}, but ${require('./lib/bd.js').lookupProblem(id, back)}, so its verified label and its check were not set up: record the deploy again once bd answers (evidence.js state ${id} deployed --sha ${meta.deployed_sha})`);

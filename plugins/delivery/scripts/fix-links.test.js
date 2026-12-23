@@ -37,6 +37,7 @@ function world() {
   fs.writeFileSync(path.join(t.root, '.delivery', 'reviews', 'architecture-01.md'), '### R-architecture-3: tokens are logged in plain text\nStatus: open\n');
   const beads = [
     shipped(bead('ex-signin', { labels: ['story'] }), 'merged'),
+    shipped(bead('ex-seen', { labels: ['story'] }), 'verified'),
     bead('ex-open', {}),
     bead('ex-sec-finding', { labels: ['security', 'finding'] }),
     bead('ex-fix', { title: 'Fix the sign-in refresh race after deploys', labels: ['bug'] }),
@@ -54,6 +55,7 @@ test('B-1: a bug counts as a fix only for shipped work, a counting failed check 
   const w = world();
   const ok = (v) => w.link('ex-fix', 'fixes', v).ok;
   assert.equal(ok('ex-signin'), true, 'a merged story');
+  assert.equal(ok('ex-seen'), true, 'a verified story');
   assert.equal(ok('ev-ex-signin-1'), true, 'a failed row by the Delivery Manager');
   assert.equal(ok(w.ownerDefect), true, 'the owner\'s words naming the defect');
   for (const [v, why] of [

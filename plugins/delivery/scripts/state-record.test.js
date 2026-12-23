@@ -11,7 +11,7 @@ const W = require('./lib/waves.js');
 const evidence = require('./evidence.js');
 const R = require('./lib/reviews.js');
 const { makeBd } = require('./lib/bd.js');
-const { makeProject, memBd, storyBead } = require('./testing/gate-fixture.js');
+const { makeProject, memBd, ownerVerify, storyBead } = require('./testing/gate-fixture.js');
 
 const FAKE = path.join(__dirname, 'testing');
 const SHA = 'b91055f885f0c292acbfa335c645327217fa5df5';
@@ -24,7 +24,8 @@ const STORY = `---\nid: flag-01\ntitle: Fail a praised dry run\n---\n\n## Accept
 function closedStory({ rows = [[1, 'pass'], [2, 'pass'], [3, 'pass'], [4, 'pass'], [4, 'pass']], sha = SHA, labels = ALL, metadata = {}, actor = 'dev@pc/reality-checker' } = {}) {
   const root = makeProject({ story: STORY, file: 'flag-01.md', checkScript: false });
   let head;
-  for (const [criterion, result] of rows) head = G.appendEvidence(root, 'ex-flag-01', { type: 'row', criterion, result, surface: 'S1', sha, by: 'reality-checker', actor, at: '2026-12-23T03:47:00Z', arm: 'main', via: 'reality-check' }).head;
+  const crits = G.parseStory(STORY).criteria;
+  for (const [criterion, result] of rows) head = G.appendEvidence(root, 'ex-flag-01', { type: 'row', criterion, criterion_hash: G.criterionHash(crits[criterion - 1]), result, surface: 'S1', sha, by: 'reality-checker', actor, at: '2026-12-23T03:47:00Z', arm: 'main', via: 'reality-check' }).head;
   const bead = { id: 'ex-flag-01', title: 'Fail a praised dry run', status: 'closed', type: 'task', assignee: 'dev@pc/builder-1', labels,
     metadata: { area: 'flag', wave: 1, story: 'flag-01', story_file: 'flag-01.md', merged_pr: '320', merged_at: '2026-12-23T03:46:19Z', deployed_sha: SHA, deployed_at: '2026-12-23T03:46:43Z', ...(head ? { evidence_head: head } : {}), ...metadata } };
   const store = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'state-')), 'store.json');
@@ -71,17 +72,102 @@ test('a story closed properly still reads as verified, by every way bd is read',
 
 test('verified needs a counting pass row per criterion at the deployed commit: a label alone does not count', () => {
   const at = (o) => G.stateText(read(o));
-  const bare = 'deployed, labelled verified, no record';
-  assert.equal(at({ rows: [] }), bare, 'no row');
+  assert.equal(at({ rows: [] }), 'deployed, labelled verified, no record', 'no row');
+  const bare = 'deployed, labelled verified, evidence incomplete';
   assert.equal(at({ rows: [[1, 'pass'], [2, 'pass'], [3, 'pass']] }), bare, 'a criterion with none');
   assert.equal(at({ rows: [[1, 'pass'], [2, 'pass'], [3, 'pass'], [4, 'pass'], [4, 'fail']] }), bare, 'the last run failed');
   assert.equal(at({ sha: OLD }), bare, 'rows at another commit');
   assert.equal(at({ actor: 'dev@pc/builder-1' }), bare, 'rows by the builder');
   assert.equal(at({ metadata: { evidence_head: { seq: 5, hash: 'edited' } } }), bare, 'a file evidence.js did not leave so');
-  assert.equal(at({ metadata: { deployed_sha: undefined } }), 'merged, labelled verified, no record');
+  assert.equal(at({ metadata: { deployed_sha: undefined } }), 'merged, labelled verified, evidence incomplete');
   const w = W.areas([read({ rows: [] })]).get('flag');
   assert.equal(w.current, 1, 'its wave stays open');
   assert.equal(w.verified, 0);
+});
+
+// one story of two criteria through evidence.js, then read as the tools read it; `edit` changes the story file at the end
+const two = (...texts) => `---\nid: s-1\ntitle: T\nsurface: S2\n---\n\n## Acceptance criteria\n\n${texts.map((t, i) => `${i + 1}. A maintainer sees ${t}.\n   - Probe: the command prints it; where: S2; by: test`).join('\n')}\n`;
+function recorded({ steps, status = 'open', edit = null, metadata = {}, before = null }) {
+  const root = makeProject({ story: two('one', 'two'), file: 's.md', checkScript: false });
+  const id = 'ex-s-1';
+  const file = path.join(root, '.delivery/stories/s.md');
+  const store = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'state-')), 'store.json');
+  const bead = { id, title: 'T', status, type: 'task', assignee: 'dev@pc/builder-1', labels: ['story'],
+    metadata: { area: 'flag', wave: 1, story_file: 's.md', surface: 'S2', ready_hash: G.storyHash(G.parseStory(two('one', 'two'))), ...metadata } };
+  fs.writeFileSync(store, JSON.stringify({ deps: [], issues: { [id]: bead } }));
+  const bd = makeBd({ cwd: root, env: { ...process.env, PATH: `${FAKE}${path.delimiter}${process.env.PATH}`, BD_FAKE_STORE: store } });
+  const who = { root, team: null, roleId: 'delivery-lead', instance: 'delivery-lead', actor: 'dev@pc/delivery-lead', roleDir: null };
+  let t = Date.parse('2026-12-01T00:00:00Z');
+  const run = (verb, ...argv) => evidence.main([verb, id, ...argv], { bd, who, now: new Date(t += 60000).toISOString(), verifyRecord: ownerVerify('dec-1') });
+  const row = (result) => (n) => run('add', '--criterion', n, '--result', result, '--surface', 'S2', '--sha', SHA, '--run', 'x');
+  const todo = {
+    deploy: (sha = SHA) => run('state', 'deployed', '--sha', sha),
+    waive: (n) => run('waive', '--criterion', n, '--record', 'dec-1', '--risk', 'accepted'),
+    cut: () => run('cut', '--record', 'dec-1', '--reason', 'not needed'),
+    pass: row('pass'),
+    fail: row('fail'),
+    drop: () => { fs.writeFileSync(file, two('one')); return { code: 0 }; },
+  };
+  for (const [step, arg] of steps) { const r = todo[step](arg); assert.equal(r.code, 0, `${step} ${arg}: ${r.out}`); }
+  bd.update(id, { addLabels: ALL });
+  if (before) before(root, id);
+  if (edit) fs.writeFileSync(file, edit);
+  const now = bd.show(id);
+  const inp = require('./lib/gate-context.js').gateInputs(root, now, { team: null });
+  const gate = G.doneCheck({ story: inp.checkStory, bead: now, rows: inp.rows, surface: inp.surface, noSurface: inp.noSurface, instances: inp.instances, script: inp.checkScript });
+  return { bead: now, gate, root, id, bd, run };
+}
+
+test('verified and the done gate are one judgement: waived, dropped, failed and re-run criteria alike', () => {
+  const cases = [
+    ['a pass each', [['deploy'], ['pass', '1'], ['pass', '2']], true],
+    ['one waived', [['waive', '2'], ['deploy'], ['pass', '1']], true],
+    ['every criterion waived', [['waive', '1'], ['waive', '2'], ['deploy']], true],
+    ['a criterion the story no longer has once failed', [['deploy'], ['pass', '1'], ['fail', '2'], ['drop']], true],
+    ['a fail, then a pass', [['deploy'], ['pass', '1'], ['fail', '2'], ['pass', '2']], true],
+    ['a pass, then a fail', [['deploy'], ['pass', '1'], ['pass', '2'], ['fail', '2']], false],
+    ['one criterion never run', [['deploy'], ['pass', '1']], false],
+    ['deployed again since', [['deploy'], ['pass', '1'], ['pass', '2'], ['deploy', OLD]], false],
+  ];
+  for (const [name, steps, want] of cases) {
+    const { bead, gate } = recorded({ steps });
+    assert.equal(gate.ok, want, `${name}: the gate`);
+    assert.equal(Boolean(bead.proven), want, `${name}: the label`);
+    assert.equal(W.areas([bead]).get('flag').current, want ? null : 1, `${name}: its wave`);
+  }
+  const cut = recorded({ steps: [['deploy'], ['cut']] });
+  assert.equal(cut.gate.ok, true);
+  assert.ok(!cut.bead.proven, 'a cut story is cut, not verified');
+});
+
+test('on a host without the evidence file the recorded head stands; a file that is there has to match it', () => {
+  const steps = [['deploy'], ['pass', '1'], ['pass', '2']];
+  const at = (change) => G.stateText(recorded({ steps, before: (root, id) => change(G.evidenceFile(root, id)) }).bead);
+  const short = 'deployed, labelled verified, evidence incomplete';
+  assert.equal(at((f) => fs.rmSync(f)), 'verified', 'the file stayed on the host that wrote it');
+  assert.equal(at((f) => fs.writeFileSync(f, '')), short, 'an emptied file');
+  assert.equal(at((f) => fs.writeFileSync(f, `${fs.readFileSync(f, 'utf8').split('\n')[0]}\n`)), short, 'a row taken out');
+  assert.equal(G.stateText(recorded({ steps: [['deploy']] }).bead), 'deployed, labelled verified, no record', 'no file and no head');
+});
+
+test('a closed story is judged on what it was closed with, an open one on the story as it is', () => {
+  const steps = [['deploy'], ['pass', '1'], ['pass', '2']];
+  const at = (status, edit, more = {}) => G.stateText(recorded({ steps, status, edit, ...more }).bead);
+  const short = 'deployed, labelled verified, evidence incomplete';
+  for (const [name, edit] of [['a criterion added', two('one', 'two', 'three')], ['one reworded', two('one', 'two, in red')]]) {
+    assert.equal(at('closed', edit), 'verified', `${name} after the close`);
+    assert.equal(at('open', edit), short, `${name} on an open story`);
+  }
+  assert.equal(at('closed', two('one', 'two', 'three'), { steps: [['deploy'], ['pass', '1'], ['fail', '2']] }), short, 'the last run of one it had is a fail');
+  assert.equal(at('closed', null, { steps: [['deploy'], ['pass', '1']] }), short, 'closed without one, the story unchanged');
+});
+
+test('a deploy without a version takes the last build\'s version off the bead', () => {
+  const t = recorded({ steps: [['deploy']] });
+  const version = (...argv) => { assert.equal(t.run('state', 'deployed', '--sha', ...argv).code, 0); return t.bd.show(t.id).metadata.deployed_version; };
+  assert.equal(version(OLD, '--version', 'v2'), 'v2');
+  assert.equal(version(OLD), 'v2', 'the same build again');
+  assert.equal(version(SHA), undefined);
 });
 
 test('a bead cannot say of itself that it is proven', () => {
@@ -117,7 +203,7 @@ test('team status and the wave list say which labels have no record, and count o
   const { renderStatus } = require('./team-status.js');
   const out = renderStatus({ rows: [], drift: { missing: [], extra: [], wrong_model: [], stale: [] }, gates: { warnings: { byKind: {}, overdue: [], open: 0, acked: 0 }, states: s, notes: [] } });
   assert.match(out, /^Stories: merged 0, deployed 0, verified 1 /m);
-  assert.match(out, /^Not proven: 1 story carries a state label with no record behind it.*: ex-child labelled deployed, no record$/m);
+  assert.match(out, /^Not proven: 1 story carries a state label the record does not bear out.*: ex-child labelled deployed, no record$/m);
   const root = makeProject();
   const shown = require('./wave.js').main(['show'], { who: { root }, bd: memBd([bare]) });
   assert.match(shown.out, /ex-child labelled deployed, no record/);

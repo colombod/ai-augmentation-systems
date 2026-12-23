@@ -385,9 +385,13 @@ from a session's say-so; closed is not verified, so team status counts closed st
 A label counts only with its record, because `bd` copies a parent's labels onto a new child and anyone
 can add one by hand: `state-merged` with the pull request and its commit (`merged_pr`, `merged_sha`; a
 bead merged before those commits were kept counts by its `merged_at`), `state-deployed` with
-`deployed_sha`, `state-verified` with a passing evidence row at that sha for every criterion. A label
+`deployed_sha`, `state-verified` with what the done gate asks: for every criterion a passing evidence row
+at that sha, or a waiver. A closed story is judged on what it was closed with, so a criterion added to its
+file later does not reopen it. Evidence files stay on the host that wrote them where the project has a
+remote; on another host the head recorded on the bead (`evidence_head`) stands for them. A label
 without its record is shown as "labelled merged, no record", counts as nothing, and opens no later step;
-team status lists such stories under "Not proven". To repair one, record what happened: `merge-gate.js
+one with some of the evidence reads "labelled verified, evidence incomplete", and `evidence.js check <bead>`
+says which criterion lacks what. Team status lists such stories under "Not proven". To repair one, record what happened: `merge-gate.js
 merged <pr>`, or `evidence.js state <bead> merged --pr <n> --sha <commit>` where no merge is recorded.
 `merged` with neither a recorded merge nor `--sha` is refused. A label that is simply wrong is taken off
 (`bd update <bead> --remove-label state-merged`).

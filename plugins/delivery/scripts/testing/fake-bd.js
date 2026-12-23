@@ -94,9 +94,8 @@ switch (cmd) {
     if (flags.parent !== undefined) b.parent = flags.parent || null;
     if (flags['add-label']) for (const l of flags['add-label']) if (!b.labels.includes(l)) b.labels.push(l);
     if (flags['remove-label']) b.labels = b.labels.filter((l) => !flags['remove-label'].includes(l));
-    // like bd as it is presumed to behave: --metadata replaces the bead's metadata, so a writer that
-    // sends only its own keys erases the rest (rv-205), and the tests see it
-    if (flags.metadata) b.metadata = JSON.parse(flags.metadata);
+    // as bd 1.1.2 does: --metadata sets the keys it names and keeps the others; a value is replaced whole
+    if (flags.metadata) b.metadata = { ...b.metadata, ...JSON.parse(flags.metadata) };
     for (const k of flags['unset-metadata'] || []) delete b.metadata[k];
     if (flags['append-notes']) b.notes = b.notes ? `${b.notes}\n${flags['append-notes']}` : flags['append-notes'];
     if (flags.status) b.status = flags.status;

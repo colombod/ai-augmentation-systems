@@ -199,7 +199,7 @@ test('7k3.1.1.1.5: a criterion cut from the bead after deploy does not let it ve
   assert.match(check('ex-pin-3').out, /changed since its check was pinned/);
   // a bead deployed with no stamp (before the pin existed) is held by its planned script's criteria
   ship('ex-pin-4');
-  store.update('ex-pin-4', { metadata: { ...store.show('ex-pin-4').metadata, criteria_hash: undefined } });
+  store.update('ex-pin-4', { unsetMetadata: ['criteria_hash'] });
   store.beads.get('ex-pin-4').description = 'Done when: (1) the chat shows the summary';
   assert.match(check('ex-pin-4').out, /no longer include planned criteria 2, 3 of its check script \(D1\)/);
   // the other direction: every criterion intact and passed verifies
@@ -231,7 +231,7 @@ function unstamped() {
   const plan = (id, extra = [], now = T.run) => call(rc, 'delivery-lead', ['plan', id, ...extra], now);
   const deploy = (id, sha = SHA, now = T.deploy) => call(evidence, 'delivery-lead', ['state', id, 'deployed', '--sha', sha, '--version', 'v1.4.2'], now);
   const check = (id, now = T.run) => call(evidence, 'delivery-lead', ['check', id], now);
-  const unstamp = (id) => store.update(id, { metadata: { ...store.show(id).metadata, criteria_hash: undefined } });
+  const unstamp = (id) => store.update(id, { unsetMetadata: ['criteria_hash'] });
   const cut = (id) => { store.beads.get(id).description = 'Done when: (1) the chat shows the summary'; };
   const groups = (id) => { try { return JSON.parse(fs.readFileSync(path.join(root, rc.scriptRel(id)), 'utf8')).criteria.map((g) => g.criterion); } catch (err) { return null; } };
   return { root, store, call, pass, plan, deploy, check, unstamp, cut, groups };
