@@ -17,8 +17,8 @@ function product(extra = {}) {
   const put = (f, body) => { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), body); };
   git('init', '-q', '-b', 'main');
   const files = { [`${P}/.claude-plugin/plugin.json`]: '{"name":"app","version":"1.0.0"}', '.claude-plugin/marketplace.json': '{"plugins":[{"name":"app","version":"1.0.0"}]}',
-    [`${P}/scripts/a.js`]: 'module.exports = 1;\n', [`${P}/scripts/a.test.js`]: "require('./a.js');\n", [`${P}/scripts/testing/helper.js`]: 'x;\n',
-    [`${P}/evals/run.js`]: "require('./lib/parse.js');\n", [`${P}/evals/lib/parse.js`]: 'x;\n', [`${P}/evals/scenarios/one.json`]: '{}\n', ...extra };
+    [`${P}/scripts/a.js`]: 'module.exports = 1;\n', [`${P}/scripts/a.test.js`]: 'require("./a.js");\n', [`${P}/scripts/testing/helper.js`]: 'x;\n',
+    [`${P}/evals/run.js`]: 'require("./lib/parse.js");\n', [`${P}/evals/lib/parse.js`]: 'x;\n', [`${P}/evals/scenarios/one.json`]: '{}\n', ...extra };
   for (const [f, body] of Object.entries(files)) put(f, body);
   git('add', '-A'); git('commit', '-qm', 'base');
   let n = 0;
@@ -36,7 +36,7 @@ test('never-runs: the list is the evaluations and the test files the suite finds
 
 test('never-runs: a change to tests and evaluations alone is one an installed copy never uses', () => {
   const p = product();
-  assert.deepEqual(p.verdict(({ put }) => { put(`${P}/evals/scenarios/one.json`, '{"a":1}\n'); put(`${P}/evals/new.test.js`, 'x;\n'); put(`${P}/scripts/a.test.js`, "require('./a.js'); // more\n"); }), { ok: true });
+  assert.deepEqual(p.verdict(({ put }) => { put(`${P}/evals/scenarios/one.json`, '{"a":1}\n'); put(`${P}/evals/new.test.js`, 'x;\n'); put(`${P}/scripts/a.test.js`, 'require("./a.js"); // more\n'); }), { ok: true });
   assert.deepEqual(p.verdict(({ put }) => put(`${P}/evals/lib/parse.js`, 'y;\n')), { ok: true });
 });
 
@@ -57,13 +57,13 @@ test('never-runs: a mixed change, a move either way, a removal and a helper besi
 test('never-runs: a listed file that something shipped loads, names or links is used, at the base or at the head', () => {
   const change = ({ put }) => put(`${P}/evals/lib/parse.js`, 'y;\n');
   const used = (extra, what, by = change) => { const v = product(extra).verdict(by); assert.equal(v.ok, undefined, what); assert.match(v.why, /evals|a\.test\.js/, what); return v.why; };
-  assert.match(used({ [`${P}/scripts/b.js`]: "require('../evals/lib/parse.js');\n" }, 'required'), /evals\/lib\/parse\.js \(plugins\/app\/scripts\/b\.js/);
-  used({ [`${P}/scripts/b.js`]: "require('../evals/run.js');\n" }, 'required through another');
+  assert.match(used({ [`${P}/scripts/b.js`]: 'require("../evals/lib/parse.js");\n' }, 'required'), /evals\/lib\/parse\.js \(plugins\/app\/scripts\/b\.js/);
+  used({ [`${P}/scripts/b.js`]: 'require("../evals/run.js");\n' }, 'required through another');
   used({ [`${P}/skills/x/SKILL.md`]: 'Run `node ${CLAUDE_PLUGIN_ROOT}/evals/run.js`.\n' }, 'a skill runs it');
   used({ [`${P}/hooks/hooks.json`]: '{"hooks":{"Stop":[{"hooks":[{"command":"node ${CLAUDE_PLUGIN_ROOT}/evals/run.js"}]}]}}' }, 'a hook runs it');
   used({ [`${P}/scripts/b.js`]: "const dir = path.join(ROOT, 'evals', name);\n" }, 'the folder is spelled in code');
   used({ [`${P}/.claude-plugin/plugin.json`]: '{"name":"app","version":"1.0.0","skills":"./evals/skills/"}' }, 'the manifest points there');
-  used({ [`${P}/scripts/b.js`]: "require('./a.test.js');\n" }, 'a test file a script loads', ({ put }) => put(`${P}/scripts/a.test.js`, 'y;\n'));
+  used({ [`${P}/scripts/b.js`]: 'require("./a.test.js");\n' }, 'a test file a script loads', ({ put }) => put(`${P}/scripts/a.test.js`, 'y;\n'));
   used({ [`${P}/bin/app`]: '#!/bin/sh\nexec node "$ROOT/evals/run.js"\n' }, 'a program with no extension runs it');
   used({ [`${P}/bin/app`]: '#!/bin/sh\nexec node "$ROOT/scripts/a.test.js"\n' }, 'and a test file', ({ put }) => put(`${P}/scripts/a.test.js`, 'y;\n'));
   const linked = product();
@@ -75,7 +75,7 @@ test('never-runs: a listed file that something shipped loads, names or links is 
   // main gained the loader after the branch was cut
   const later = product();
   const head = later.branch(change);
-  later.put(`${P}/scripts/b.js`, "require('../evals/lib/parse.js');\n"); later.git('add', '-A'); later.git('commit', '-qm', 'main moved');
+  later.put(`${P}/scripts/b.js`, 'require("../evals/lib/parse.js");\n'); later.git('add', '-A'); later.git('commit', '-qm', 'main moved');
   assert.match(N.pluginVerdict(N.read(later.dir, 'main', head), P).why, /scripts\/b\.js/);
 });
 
