@@ -312,6 +312,21 @@ function modeOf(team) {
   return RC_MODES.includes(m) ? { mode: m } : { skip: `team.json permission_mode "${String(m).slice(0, 40)}" is not one Remote Control takes (${RC_MODES.join(', ')})` };
 }
 
+// The restarts that moved a session onto a version it had not run, and took effect: they use up neither the day's
+// starts nor the hour between two. The caps are there for a session that crashes and comes back in a loop; counted,
+// five releases in one day left a session on the old version until the next day, and mixed versions are never allowed.
+// It cannot hide a loop: a version is counted out once, only when the restart left another version, no 'failed' row
+// names it, and the session was then seen on that version: by the session open now (running) or by a later restart
+// that found it there (its `from`). A restart with no such proof counts, as every start does. The hour is waived only
+// for a session now on an older version: the owner's restart of a current one still waits for it.
+// starts: the instance's start rows, oldest first; rows: the whole ledger.
+function moves(starts, rows, running = null) {
+  return new Set(starts.filter((r, n) => r.type === 'restart' && r.to && r.from !== r.to
+    && !starts.slice(0, n).some((x) => x.to === r.to || x.from === r.to)
+    && !(rows || []).some((x) => x.type === 'failed' && x.instance === r.instance && x.start_at === r.at)
+    && (running === r.to || starts.slice(n + 1).some((x) => x.from === r.to))));
+}
+
 // A role session still open on an older plugin than the installed one (delivery-plugin-planning-hjx.1.6.7).
 // Claude Code loads a plugin's hooks when a session starts, so a session that was running when a new
 // version was installed keeps the old version's lane (its hooks judge every command against the old
@@ -388,12 +403,13 @@ function staleOf(f, { e, open, starts, last, t, team, name, instance = null, sam
   // held. It is held by the caps below like any start: one an hour, and the day's cap.
   const made = starts.filter((r) => r.type === 'restart' && r.to === f.installed);
   if (made.length) st.triedAt = made[made.length - 1].at;
+  const moved = moves(starts, f.rows, version);
   if (older && lastTry && ms(e.last_seen) > ms(lastTry.at)) st.held = `restarted ${WD.clock(ms(lastTry.at))} onto ${f.installed}, and it still runs ${st.version || 'an older version (not recorded)'}; not tried again`;
   else if (open.status !== 'idle') { st.busy = open.status || 'busy'; st.held = `it is ${st.busy}; it is restarted only when idle between turns`; }
   // a start or restart whose unit or process was down within the settle window (a 'failed' row names it)
   // does not hold the hour: it is retried at the next pass, and the daily cap below still counts it
-  else if (last && !(f.rows || []).some((r) => r.type === 'failed' && r.instance === last.instance && r.start_at === last.at) && t - ms(last.at) < START_EVERY_MS) st.held = `started ${WD.clock(ms(last.at))}; the next start is after ${WD.clock(ms(last.at) + START_EVERY_MS)} (one start an hour)`;
-  else if (starts.filter((r) => t - ms(r.at) < DAY).length >= DAILY_CAP) st.held = 'started the most times a day allows';
+  else if (last && !(older && moved.has(last)) && !(f.rows || []).some((r) => r.type === 'failed' && r.instance === last.instance && r.start_at === last.at) && t - ms(last.at) < START_EVERY_MS) st.held = `started ${WD.clock(ms(last.at))}; the next start is after ${WD.clock(ms(last.at) + START_EVERY_MS)} (one start an hour)`;
+  else if (starts.filter((r) => !moved.has(r) && t - ms(r.at) < DAY).length >= DAILY_CAP) st.held = 'started the most times a day allows';
   if (!unit) st.args = ['remote-control', '--name', name, '--session-id', st.remoteId, ...(st.mode ? ['--permission-mode', st.mode] : [])];
   return st;
 }
@@ -422,7 +438,10 @@ function linkFor(remoteId, starts, e = {}) {
 //   rows: ledger rows, alive(pid), installed: the installed plugin version, serverOf(pid): the Remote
 //   Control server a session runs under, { pid, self } | null | { unreadable }, unitOf(dir): the user unit
 //   that serves a role directory or null (remoteControlUnitFor), force: [instance] the owner asked to
-//   restart although they may run the installed plugin (host-manager.js restart), or none }
+//   restart although they may run the installed plugin (host-manager.js restart), or none,
+//   one: the one instance a caller named (team-revive.js start --only): nothing else is read or started, and no
+//   work in flight is asked for. That rule is for a pass that decides by itself whom to start; here somebody
+//   named the role, and a role is first started before it has any work. Everything else that holds a start holds it }
 function assess(f) {
   const team = f.team;
   const out = { host: f.host, team: (team && SN.teamTag(team.prefix)) || null, instances: [], work: [], unreadable: [], paused: false, missing: [], inFlight: false, go: false };
@@ -430,7 +449,7 @@ function assess(f) {
   const roster = f.roster || {};
   // the host manager's session is its own systemd unit's (host-manager.js install, Restart=always): a
   // second server started here beside it would be a second link in one directory
-  const mine = M.expandInstances(team).filter((i) => !(i.role && i.role.retired) && i.role.host === f.host && M.canonicalRoleId(i.role.id) !== 'host-manager');
+  const mine = M.expandInstances(team).filter((i) => !(i.role && i.role.retired) && i.role.host === f.host && M.canonicalRoleId(i.role.id) !== 'host-manager' && (!f.one || i.instance === f.one));
   // the work in flight, product-wide: any one of them means the team must be up
   if (f.inProgress && f.inProgress.unreadable) out.unreadable.push(`beads in progress (${f.inProgress.unreadable})`);
   else if ((f.inProgress || []).length) out.work.push(`${f.inProgress.length} bead${f.inProgress.length === 1 ? '' : 's'} in progress (${f.inProgress.slice(0, 3).map((b) => b.id).join(', ')}${f.inProgress.length > 3 ? ', ...' : ''})`);
@@ -463,7 +482,8 @@ function assess(f) {
       // who the sessions are, apart from their status and their order in the list: what a pair is known by
       it.twiceIds = lives.map((s) => String(s.sessionId || s.pid || s.name || '?')).sort();
     }
-    // a restart onto the installed plugin is a start too: the same caps hold both
+    // a restart onto the installed plugin is a start too: the same caps hold both, but for one that moved the session
+    // onto a new version (moves)
     // and so is a restart whose server stopped but whose new one did not start (the session went down)
     const starts = rows.filter((r) => (r.type === 'start' || r.type === 'restart' || (r.type === 'restart-failed' && r.stopped)) && r.instance === instance);
     const last = starts[starts.length - 1] || null;
@@ -499,7 +519,8 @@ function assess(f) {
       const m = modeOf(team);
       if (!it.skip && m.skip) it.skip = m.skip;
       it.mode = m.mode || null;
-      const today = starts.filter((r) => t - ms(r.at) < DAY);
+      const moved = moves(starts, rows);
+      const today = starts.filter((r) => !moved.has(r) && t - ms(r.at) < DAY);
       if (failed) it.failed = `its start ${WD.clock(ms(last.at))} (pid ${last.pid}) exited within ${Math.round(SETTLE_MS / 1000)}s`;
       if (!it.skip && last && !failed && !ran && t - ms(last.at) < START_EVERY_MS) it.held = `started ${WD.clock(ms(last.at))}; the next start is after ${WD.clock(ms(last.at) + START_EVERY_MS)} (one start an hour)`;
       else if (!it.skip && today.length >= DAILY_CAP) it.held = `started ${today.length} times in the last day, the most a day allows; the next start is after ${WD.clock(ms(today[today.length - DAILY_CAP].at) + DAY)}`;
@@ -514,7 +535,7 @@ function assess(f) {
   // way: restarted through that unit (restartStale's unit path, idle on a fresh read, the caps), never
   // stopped and spawned in a scope. Only an older one: a current one is left as it is, even when forced.
   const hostManagers = [];
-  for (const { instance } of M.expandInstances(team).filter((i) => !(i.role && i.role.retired) && i.role.host === f.host && M.canonicalRoleId(i.role.id) === 'host-manager')) {
+  for (const { instance } of f.one ? [] : M.expandInstances(team).filter((i) => !(i.role && i.role.retired) && i.role.host === f.host && M.canonicalRoleId(i.role.id) === 'host-manager')) {
     if (!Array.isArray(f.live)) break;
     const e = roster[instance] || {};
     const roleDir = e.role_dir || f.defaultDir(instance);
@@ -538,6 +559,7 @@ function assess(f) {
   }
   if (!mine.length) out.none = `no role of this team runs on host "${f.host}" (team.json names ${[...new Set(team.roles.map((r) => r.host))].join(', ')}); set DELIVERY_HOST to the name team.json gives this host`;
   out.missing = out.instances.filter((i) => !i.running);
+  if (f.one) { out.one = f.one; for (const i of out.instances) delete i.stale; } // a start, never a restart
   out.stale = [...out.instances.filter((i) => i.stale), ...hostManagers];
   // a restart needs a full read of the sessions (it checked the session is idle) and a pause that could be
   // read; it does not wait for work in flight: a lane older than the installed plugin is a defect on its own.
@@ -574,7 +596,7 @@ function assess(f) {
   // a second session in one directory is a second link the owner did not ask for. An unreadable work
   // source only narrows what counts as work: what was read still starts the team.
   out.inFlight = out.work.length > 0;
-  out.go = out.inFlight && !out.paused && f.live !== null && !(f.paused && f.paused.unreadable);
+  out.go = (out.inFlight || Boolean(f.one)) && !out.paused && f.live !== null && !(f.paused && f.paused.unreadable);
   return out;
 }
 
@@ -588,7 +610,8 @@ function lines(a, { bin = 'claude', started = null, restarted = null, dryRun = f
   for (const u of a.unreadable) out.push(`Unreadable: ${u}.`);
   if (a.none) out.push(`Nothing to check here: ${a.none}.`);
   if (a.paused) out.push(`Paused by the owner: no role session is started or woken${(a.stale || []).some((i) => i.stale && i.stale.underPause) ? '; a session already running and idle on an older plugin is restarted onto the installed one through its own unit, which starts no work' : ''}.`);
-  if (a.inFlight) out.push(`Work in flight: ${a.work.join('; ')}.`);
+  if (a.one) out.push(`Only ${a.one}: it was named, so no work in flight is asked for; no other role is started.`);
+  else if (a.inFlight) out.push(`Work in flight: ${a.work.join('; ')}.`);
   else out.push(a.unreadable.length ? 'No work in flight in what could be read: no role session is started.' : 'No work in flight (no bead in progress, no open pull request from a team branch, no message or handoff waiting): no role session is started.');
   for (const i of a.missing) {
     const why = `no session in ${i.roleDir}`;
@@ -605,7 +628,7 @@ function lines(a, { bin = 'claude', started = null, restarted = null, dryRun = f
       else if (s && s.why) out.push(`Missing: ${i.instance} (${why}); not started: ${s.why}.`);
       else if (s) out.push(`Started: ${i.instance} through its user unit ${i.viaUnit}: ${viaHow}.`);
       else if (a.go) out.push(`Missing: ${i.instance} (${why}); ${dryRun ? 'would start' : 'start runs'}: ${viaHow}.`);
-      else out.push(`Missing: ${i.instance} (${why}); not started now (${a.paused ? 'paused' : !a.inFlight ? 'no work in flight' : 'the open sessions could not be read'}); start would run: ${viaHow}.`);
+      else out.push(`Missing: ${i.instance} (${why}); not started now (${a.paused ? 'paused' : !a.inFlight && !a.one ? 'no work in flight' : a.pauseUnreadable ? 'the owner\'s pause could not be read' : 'the open sessions could not be read'}); start would run: ${viaHow}.`);
       continue;
     }
     const where = s ? (s.unit ? `, scope ${s.unit}` : s.fallbackFrom ? `, a plain start: systemd-run refused scope ${s.fallbackFrom}` : '') : '';
@@ -613,7 +636,7 @@ function lines(a, { bin = 'claude', started = null, restarted = null, dryRun = f
     else if (s && s.failed) out.push(`Failed: ${i.instance} (pid ${s.pid}${where}): its process exited within ${Math.round(SETTLE_MS / 1000)}s of the start, so it is not counted as started and is retried at the next pass; ${how}; log ${s.log}.`);
     else if (s) out.push(`Started: ${i.instance} (pid ${s.pid}${where}): ${how}; log ${s.log}.`);
     else if (a.go) out.push(`Missing: ${i.instance} (${why}); ${dryRun ? 'would start' : 'start runs'}: ${how}.`);
-    else out.push(`Missing: ${i.instance} (${why}); not started now (${a.paused ? 'paused' : !a.inFlight ? 'no work in flight' : 'the open sessions could not be read'}); start would run: ${how}.`);
+    else out.push(`Missing: ${i.instance} (${why}); not started now (${a.paused ? 'paused' : !a.inFlight && !a.one ? 'no work in flight' : a.pauseUnreadable ? 'the owner\'s pause could not be read' : 'the open sessions could not be read'}); start would run: ${how}.`);
   }
   for (const i of a.stale || []) {
     const st = i.stale;
@@ -634,7 +657,8 @@ function lines(a, { bin = 'claude', started = null, restarted = null, dryRun = f
   const unknown = a.instances.filter((i) => i.running === 'not known');
   const known = a.instances.filter((i) => i.running && i.running !== 'not known');
   if (unknown.length) out.push(`Not known whether running: ${unknown.map((i) => i.instance).join(', ')}.`);
-  if (a.instances.length && !a.missing.length && !unknown.length && !a.unreadable.length) out.push(`All ${a.instances.length} role sessions of ${a.team || 'this team'} on ${a.host} are running.`);
+  if (a.one && known.length) out.push(`Already running: ${known[0].instance}: ${known[0].running}; nothing is started.`);
+  else if (a.instances.length && !a.missing.length && !unknown.length && !a.unreadable.length) out.push(`All ${a.instances.length} role sessions of ${a.team || 'this team'} on ${a.host} are running.`);
   else if (known.length) out.push(`Running: ${known.map((i) => i.instance).join(', ')}.`);
   return out;
 }

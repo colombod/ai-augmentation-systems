@@ -747,6 +747,8 @@ function uninstall(root, { platform = process.platform, home = os.homedir(), env
   return { code: 0, out: lines.length ? `${lines.join('\n')}\nThe watchdog job for ${root} is removed from this host.` : `Nothing to remove: no watchdog job for ${root} on this host.` };
 }
 
+const teamHash = (root) => { try { return require('crypto').createHash('sha256').update(fs.readFileSync(path.join(root, require('./lib/manifest.js').TEAM_REL))).digest('hex'); } catch (err) { return null; } };
+
 // Owner rule, 2026-12-21: every team is upgraded when a release is out; mixed versions are never allowed. Each host
 // pass reads the whole host's role folders (lib/team-versions.js), sessions included. The upgrade is whole-host, so its
 // state is the host's, not the project's (lib/auto-upgrade.js): at most once an hour it looks whether the marketplace
@@ -755,9 +757,23 @@ function uninstall(root, { platform = process.platform, home = os.homedir(), env
 // another, finds the lock or the stamp and says so in one line); one attempt has a time budget. When only running
 // sessions are on an older version, every pass retries their restart alone (no refresh, install or prepare), which
 // restarts an idle one and never a busy one, and none while the owner's pause holds. A run of upgrade-teams.js by hand
-// is never throttled. What it did is a row in the job's log (`upgrade`); a failure is an open warning of kind
+// is never throttled.
+// The hourly look also brings every project on the host up to date (owner rule, 2026-12-23): its shared checkout, and
+// the project checkouts of roles with no session open, each a fast-forward of the remote's default branch and nothing
+// else (upgrade-teams.js followProjects), under the owner's pause too. A shared checkout that cannot follow and stays
+// behind until somebody acts is an open warning of kind `project-behind`, resolved by the look that finds it current; one
+// that could not be brought up to date for a reason that usually passes (no network, a held lock) is one after STUCK looks.
+// A team.json that changed since the last full upgrade, however it came (this look, a gate's own read, a commit made
+// there), is applied by a full upgrade at the same look: that project's folders are prepared again from it, and the
+// install of a role it retires is removed; one that waits for an open session is tried again at each look, alone.
+// Whatever goes wrong in what is done for one project (its files, its folders' installs, prepare-role) holds that project
+// alone: an open warning of kind `project-held` in it, no restart of its sessions, and it does not count as applied, so
+// every look tries it again. It is no failed attempt: the others go on and nothing backs off. Only what is the host's own
+// (the marketplace, the install record, its team list) fails an attempt (upgrade-teams.js upgrade, `failed`).
+// What it did is a row in the job's log (`upgrade`); a failure is an open warning of kind
 // `upgrade` (the plan and the owner's brief show open warnings) until a later attempt succeeds. A run inside a test run
-// does nothing unless a test hands it fakes. deps (tests): refresh, upgrade, upgradeDeps, read, live, loadedOf.
+// does nothing unless a test hands it fakes. deps (tests): refresh, upgrade, upgradeDeps, read, live, loadedOf, projects.
+const STUCK = 3;
 function autoUpgrade(root, { env, home, now, dryRun, deps = {} }) {
   const injected = Boolean(deps.upgrade || deps.upgradeDeps || deps.refresh || deps.read);
   if (dryRun || (!injected && require('./lib/service-directory.js').isTestRun(env))) return [];
@@ -775,15 +791,34 @@ function autoUpgrade(root, { env, home, now, dryRun, deps = {} }) {
     const live = deps.live !== undefined ? deps.live : liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env);
     const loadedOf = deps.loadedOf || TV.loadedVersion(conf, { loadedInstalled: R.loadedInstalled });
     const readHost = () => (deps.read || TV.snapshot)({ roots: t.roots, config: conf, live, loadedOf });
-    let snap = readHost();
+    let snap;
+    // a read that fails must not keep the look from bringing in what repairs it
+    try { snap = readHost(); } catch (err) { snap = { ok: false }; }
     const lookDue = AU.due(state.lookedAt && AU.plus(state.lookedAt, AU.HOUR), at);
-    if (snap.ok && !lookDue) return lines;
+    // the shared checkouts of the host: the team lists' and every one the install record leads to, as the read has them
+    const rootsOf = () => (snap.products ? snap.products.map((p) => p.root) : t.roots).map((r) => path.resolve(r));
+    // one open warning of a kind in a project's own ledger, or none (no detail): whichever project's pass makes the look
+    const tell = (r, kind, rule, detail) => {
+      try {
+        W.resolve(r, { bead: null, kinds: [kind], still: detail ? [detail] : [], by: 'watchdog', instance: W.JOB, reason: 'a later look no longer finds this', now: at });
+        if (detail) W.record(r, { kind, rule, detail, raisedBy: 'watchdog', instance: W.JOB, now: at });
+      } catch (err) { lines.push(`${path.basename(r)}: its warning could not be written (${String((err && err.message) || err).slice(0, 160)})`); }
+    };
+    const tellUpgrade = (detail) => tell(root, 'upgrade', 'mixed versions are never allowed', detail);
+    // the projects whose team.json is not the one the last full upgrade applied
+    let teams = {};
+    const changedTeams = () => {
+      teams = Object.fromEntries(rootsOf().map((r) => [r, teamHash(r)]).filter(([, h]) => h));
+      return Object.keys(teams).filter((r) => teams[r] !== (state.teams || {})[r]);
+    };
+    let changed = changedTeams();
+    if (snap.ok && !lookDue && !changed.length) return lines;
     // deps.paused (tests): the owner's pause as read
     const paused = deps.paused !== undefined ? deps.paused : (() => { try { return Boolean(require('./lib/goal.js').activePause(root, { warn: false }).paused); } catch (err) { return true; } })();
     // sessions only: the retry is a restart pass, cheap, not subject to the hour
     // under the owner's pause a session already running and idle on an older version is still restarted through the
     // plugin's own unit (lib/team-revive.js assess): that starts no work; no other session is restarted or started
-    if (!snap.ok && snap.restartOnly && !lookDue) {
+    if (!snap.ok && snap.restartOnly && !lookDue && !(changed.length && AU.due(state.nextAt, at))) {
       const l = AU.take(env, home, { now: at });
       if (l.held) return [`Upgrade: ${l.held}; not restarted here.`];
       lock = l;
@@ -794,34 +829,76 @@ function autoUpgrade(root, { env, home, now, dryRun, deps = {} }) {
     lock = l;
     state = AU.read(env, home, at); // another pass may have stamped while the lock was taken
     if (AU.due(state.lookedAt && AU.plus(state.lookedAt, AU.HOUR), at)) {
-      const rf = (deps.refresh || require('./plugin-local.js').refreshMarketplace)({ env });
       state = { ...state, lookedAt: at };
       AU.write(env, home, state);
+      const fp = (deps.projects || require('./upgrade-teams.js').followProjects)(rootsOf(), { env, now: at, live: () => (deps.live !== undefined ? deps.live : liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env)) });
+      lines.push(...fp.lines);
+      if (fp.lines.length) WD.log(root, { type: 'upgrade', result: 'projects', at, lines: fp.lines.slice(0, 40) });
+      const stuck = {};
+      for (const p of fp.projects) {
+        if (p.passing) { stuck[p.root] = ((state.stuck || {})[p.root] || 0) + 1; if (stuck[p.root] < STUCK) continue; }
+        tell(p.root, 'project-behind', 'every project folder follows its main branch by itself', p.behind);
+      }
+      state = { ...state, stuck };
+      AU.write(env, home, state);
+      const rf = (deps.refresh || require('./plugin-local.js').refreshMarketplace)({ env });
       WD.log(root, { type: 'upgrade', result: 'looked', at, refreshed: Boolean(rf.ok), ...(rf.ok ? {} : { why: rf.why }) });
       if (!rf.ok) { lines.push(`Upgrade: the marketplace was not refreshed (${rf.why}); a new release is not looked for until it is.`); return lines; }
       snap = readHost();
     }
-    if (snap.ok) { W.resolve(root, { bead: null, kinds: ['upgrade'], by: 'watchdog', reason: 'the team is on one version', now: at }); return lines; }
+    changed = changedTeams();
+    if ((changed.length || state.pending) && AU.due(state.nextAt, at)) return runUpgrade({ followed: true });
+    if (snap.ok && changed.length) return [...lines, `Upgrade: the changed team.json of ${changed.map((r) => path.basename(r)).join(', ')} is taken up at the next attempt, after ${state.nextAt}.`];
+    if (snap.ok) { holds([]); tellUpgrade(); return lines; }
     if (snap.restartOnly) return runUpgrade({ restartOnly: true });
     // installs are needed: once an hour, and after a failed attempt later and later
-    // a retired role's install that could not be removed waits for that, and the sessions of the others do not
+    // meanwhile the sessions of the projects that are on the release do not wait
     if (!AU.due(state.nextAt, at) && snap.sessionsWait) runUpgrade({ restartOnly: true, keepWarning: true });
     if (!AU.due(state.nextAt, at)) return [...lines, `Upgrade: the teams are not on one version; the next automatic attempt is after ${state.nextAt}${state.failures ? ` (${state.failures} earlier attempt${state.failures === 1 ? '' : 's'} failed)` : ''}.`];
-    return runUpgrade({});
+    return runUpgrade({ followed: true });
 
+    // said in each project that its own files or folders hold back, and ended in every other
+    function text(f) { return f.folder === f.team ? f.why : `${f.folder}: ${f.why}`; }
+    function holds(faults, unreached = []) {
+      for (const r of rootsOf().filter((x) => !unreached.includes(x))) {
+        const why = faults.filter((f) => f.team === r).map(text);
+        tell(r, 'project-held', 'a fault in one project stops that project and no other', why.length ? `this project is held back until this is put right; every look tries again: ${why.join('; ')}` : null);
+      }
+    }
     function runUpgrade(opts) {
       const budgetMs = deps.budgetMs || AU.BUDGET_MS;
-      const r = (deps.upgrade || require('./upgrade-teams.js').upgrade)({ project: null, dryRun: false, budgetMs, ...opts }, { env: { ...env, DELIVERY_ROLE: '', DELIVERY_PROJECT_ROOT: '' }, cwd: root, home, who: { root, roleId: null }, config: conf, ...(deps.upgradeDeps || {}) });
-      const result = r.code === 0 ? 'upgraded' : r.code === 3 ? 'waiting' : 'failed';
-      WD.log(root, { type: 'upgrade', result, at, code: r.code, restartOnly: Boolean(opts.restartOnly), failed: (r.failed || []).map((f) => `${f.folder}: ${f.why}`).slice(0, 20), waiting: (r.waiting || []).length });
-      if (!opts.restartOnly) AU.write(env, home, AU.afterAttempt(AU.read(env, home, at), { ok: result !== 'failed', now: at }));
+      const r = (deps.upgrade || require('./upgrade-teams.js').upgrade)({ project: null, dryRun: false, budgetMs, unattended: true, changed, held: state.held || [], ...opts }, { env: { ...env, DELIVERY_ROLE: '', DELIVERY_PROJECT_ROOT: '' }, cwd: root, home, who: { root, roleId: null }, config: conf, ...(deps.upgradeDeps || {}) });
+      const failed = r.failed || [];
+      const faults = failed.filter((f) => f.team && !f.unreached);
+      const unreached = failed.filter((f) => f.unreached).map((f) => f.team);
+      const back = new Set([...failed.map((f) => f.team), ...(opts.restartOnly ? state.held || [] : [])].filter(Boolean));
+      const others = rootsOf().some((x) => !back.has(x));
+      const said = (list) => list.map(text).slice(0, 5).join('; ');
+      const result = r.code === 1 && !(failed.length && failed.every((f) => f.team || f.loose)) ? 'failed' : r.code === 3 || (r.waiting || []).length ? 'waiting' : 'upgraded';
+      WD.log(root, { type: 'upgrade', result, at, code: r.code, restartOnly: Boolean(opts.restartOnly), failed: failed.map((f) => `${f.folder}: ${f.why}`).slice(0, 20), waiting: (r.waiting || []).length });
+      if (!opts.restartOnly) {
+        // applied, except where a project is held back: it has none, so every look tries it again. A retired role's
+        // install that is left is taken up alone
+        const held = new Set(faults.filter((f) => !f.uninstall).map((f) => f.team));
+        const applied = Object.fromEntries(Object.entries(teams).filter(([k]) => !held.has(k)));
+        for (const k of unreached) delete applied[k];
+        // a held project this run did not get to is still held: nothing was put right there
+        const still = [...held, ...(state.held || []).filter((k) => unreached.includes(k))];
+        AU.write(env, home, { ...AU.afterAttempt(AU.read(env, home, at), { ok: result !== 'failed', now: at }), ...(result !== 'failed' ? { held: still, teams: applied, pending: Boolean((r.kept || []).length || faults.some((f) => f.uninstall)) } : {}) });
+        // a project this run did not get to keeps what was said of it
+        holds(faults, result === 'failed' ? rootsOf().filter((x) => !held.has(x)) : unreached);
+      }
+      for (const k of new Set(faults.map((f) => f.team))) lines.push(`Upgrade: the project ${path.basename(k)} is held back: ${said(faults.filter((f) => f.team === k))}`);
       if (result === 'failed') {
-        const why = (r.failed || []).map((f) => `${f.folder}: ${f.why}`).slice(0, 5).join('; ') || 'see the watchdog log';
-        W.record(root, { kind: 'upgrade', rule: 'mixed versions are never allowed', detail: `the team upgrade failed: ${why}. The next automatic attempt is later; the Chief of Staff or the host manager runs upgrade-teams.js now, and versions.js lists what differs`, raisedBy: 'watchdog', now: at });
-        lines.push(`Upgrade FAILED (${(r.failed || []).length} folder${(r.failed || []).length === 1 ? '' : 's'}): ${why}`);
+        const why = said(failed) || 'see the watchdog log';
+        tellUpgrade(`the team upgrade failed: ${why}. The next automatic attempt is later; the Chief of Staff or the host manager runs upgrade-teams.js now, and versions.js lists what differs`);
+        lines.push(`Upgrade FAILED (${failed.length} folder${failed.length === 1 ? '' : 's'}): ${why}`);
       } else {
-        if (!opts.keepWarning) W.resolve(root, { bead: null, kinds: ['upgrade'], by: 'watchdog', reason: 'a later upgrade pass succeeded', now: at });
-        lines.push(`Upgrade: ${result === 'upgraded' ? 'every role folder is on the release' : `every role folder this run reached is on the release; ${(r.waiting || []).length - (r.kept || []).length} session(s) restart when idle${(r.kept || []).length ? `, and ${r.keptText}` : ''}`}${paused ? ' (paused by the owner: no session was started or woken; only a running idle session on an older version, served by the plugin\'s own unit, was restarted onto the release, which starts no work)' : ''}.`);
+        // a folder of no project (its project is gone, its marker cannot be read) has no ledger of its own
+        const loose = [r.hostLikely ? 'the plugin install failed in every project, so the cause is probably this host (its network, the marketplace, claude itself) and no project' : '', said(failed.filter((f) => f.loose || f.unreached))].filter(Boolean).join('; ');
+        if (loose) lines.push(`Upgrade: ${loose}`);
+        if (!opts.keepWarning) tellUpgrade(loose);
+        if (others || !failed.length) lines.push(`Upgrade: ${result === 'upgraded' ? `every role folder${back.size ? ' of the other projects' : ''} is on the release` : `every role folder this run reached is on the release; ${(r.waiting || []).length - (r.kept || []).length} session(s) restart when idle${(r.kept || []).length ? `, and ${r.keptText}` : ''}`}${paused ? ' (paused by the owner: no session was started or woken; only a running idle session on an older version, served by the plugin\'s own unit, was restarted onto the release, which starts no work)' : ''}.`);
       }
       return lines;
     }
@@ -845,7 +922,9 @@ function defaultRevive(root, { team, env, now, dryRun, bd, live, exec, sleep, re
   const TR = require('./team-revive.js');
   const ops = TR.unitOps(root, { exec: runner(exec), now, sdFetch: deps.sdFetch });
   // and settled as a spawned start is: a unit down after SETTLE_MS is a failed start, retried next pass
-  return TR.revive(root, team, { ...deps, start: true, cwd: root, dryRun, env, now, bd, relist, ...ops, unitSettle: TR.unitSettleOf(runner(exec), sleep), ...(live !== undefined ? { live } : {}) }).lines;
+  const held = (require('./lib/auto-upgrade.js').read(env, deps.home || os.homedir()).held || []).includes(path.resolve(root));
+  const heldBack = held ? 'the last upgrade held this project back (its open `project-held` warning says why)' : null;
+  return TR.revive(root, team, { ...deps, heldBack, start: true, cwd: root, dryRun, env, now, bd, relist, ...ops, unitSettle: TR.unitSettleOf(runner(exec), sleep), ...(live !== undefined ? { live } : {}) }).lines;
 }
 
 // The plugin's units in the owner's service directory (dec-chief-of-staff-000485), each pass: a unit file

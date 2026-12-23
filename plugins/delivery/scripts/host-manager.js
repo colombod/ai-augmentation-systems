@@ -464,7 +464,10 @@ function sessionArgs(root, team, instance, { env, home, host, name = `${instance
   try { entry = require('./lib/roster.js').readRoster(root).instances[instance] || {}; } catch (err) { entry = {}; }
   const starts = R.ledger(root).filter((r) => r.type === row && r.instance === instance);
   const l = R.linkFor(recorded, starts, entry);
-  const m = R.modeOf(team);
+  // a unit keeps its session up, the owner's channel among them, so a team.json that newly sets bypassPermissions does
+  // not keep it down: until a person applies it, the session starts in the mode its folder was prepared with
+  const TV = require('./lib/team-versions.js');
+  const m = R.modeOf(TV.bypassHeld(root) ? { ...team, permission_mode: TV.appliedMode(roleDir) || 'auto' } : team);
   const args = ['remote-control', '--name', name, ...(l.remoteId ? ['--session-id', l.remoteId] : R.STAY_UP), ...(m.mode ? ['--permission-mode', m.mode] : [])];
   const dropped = l.staleId || l.endedId || null;
   return { args, roleDir, sessionId: l.remoteId, dropped, why: l.staleId ? 'never joined' : l.endedId ? 'already ran' : null, modeSkip: m.skip || null };

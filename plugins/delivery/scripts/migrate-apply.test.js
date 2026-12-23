@@ -439,6 +439,8 @@ test('migrate: apply restart step runs end to end through the real team-revive.j
   const m = machine({ stale: [] });
   const RO = require('./lib/roster.js');
   for (const [id, v] of [['builder', '0.0.1'], ['builder-2', '0.0.1'], ['chief-of-staff', VERSION]]) RO.registerInstance(m.root, { instance: id, session_id: `s-${id}`, host: 'pc', model: 'opus', role_dir: m.dir(id), now: new Date().toISOString(), plugin_version: v });
+  // a restart asks what a start asks: the role folder has the plugin, on the release
+  require('./testing/installs.js').writeInstalls(m.config, ['builder', 'builder-2', 'chief-of-staff'].map((id) => m.dir(id)), VERSION);
   fs.mkdirSync(path.join(m.config, 'sessions'), { recursive: true });
   const live = [];
   ['builder', 'builder-2', 'chief-of-staff'].forEach((id, k) => {
