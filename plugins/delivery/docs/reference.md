@@ -101,10 +101,10 @@ session its role and keep it:
   skills run it as step 4, then read `team-status.js`). It writes only that session's own entry through
   `lib/roster.js` and its lock (instance from the role session above the command, read as under "Which
   session runs the command" below, never from the command's directory or variables; session id from
-  `CLAUDE_CODE_SESSION_ID`; host and model from that session's role marker, role directory, plugin version, `joined_at`, `last_seen`), so the row is `live` within
+  `CLAUDE_CODE_SESSION_ID`; host and model from that session's role marker, role directory, plugin version, `joined_at`, `last_seen`), so the row is `live` while it runs, within
   the staleness window; running it again only moves `last_seen` and the session id; no role session above
   the command, a role session that cannot be read, an instance not in `team.json` or a missing session id
-  is refused with one line and nothing is written. It also records the session's own transcript path (derived from the session id), and `team-status.js` and the watchdog read the transcript's modification time as activity as well as `last_seen`, which nothing else refreshes: a session that stays quiet past the staleness window shows `stale` unless it runs `register` again. Under `DELIVERY_WAKE=fork` it
+  is refused with one line and nothing is written. It also records the session's own transcript path (derived from the session id), and `team-status.js` and the watchdog read the transcript's modification time as activity as well as `last_seen`, which nothing else refreshes: a session that stays quiet past the staleness window shows `stale` unless it runs `register` again. A role seen within the window with no session of it open (`claude agents --json`) shows `not running`, which is not drift. Under `DELIVERY_WAKE=fork` it
   records a fork beside the open session, as below. Claude Code loads the role's `CLAUDE.local.md` by
   itself.
 - **Hooks.** `hooks/hooks.json` registers one script, `record-invocation.js` (the invocation recorder, non-blocking, writing only with `DELIVERY_LEDGER=1`). The other scripts under `hooks/scripts/` are not registered, are not run by the plugin and enforce nothing; the plugin installs no user-level hook. What does hold is the native permission settings `prepare-role` writes, the role gate below, and the checks the plugin's own scripts make when run.
