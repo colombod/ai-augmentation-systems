@@ -784,7 +784,13 @@ function read(root, { bd, now, team, rows, installed, pause: given } = {}) {
     const beads = bd.list({ all: true }) || [];
     // a store with no readiness of its own has nothing ready, as the daily plan reads it (lib/daily-plan.js)
     const ready = (typeof bd.ready === 'function' && bd.ready()) || [];
-    const beadOf = (id) => { try { return bd.show(id); } catch (err) { return null; } };
+    // from the list in hand: the claim check below asks for every open bead of a stopped area and for every stop,
+    // and one bd process for each took minutes on a team that comes back to many of both
+    const byId = new Map(beads.map((b) => [b.id, b]));
+    const beadOf = (id) => {
+      if (!byId.has(id)) { let b = null; try { b = bd.show(id) || null; } catch (err) { b = null; } byId.set(id, b); }
+      return byId.get(id);
+    };
     const list = sessions(root, { team, rows });
     // the claim check the role gate asks, for work not yet started: built once per pass and only when asked, so CI is
     // read only then. An offered item is asked for as a builder's. Fails open.

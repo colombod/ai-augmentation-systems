@@ -1405,6 +1405,28 @@ test('Copilot #86: the watchdog reads each stop\'s open A3 from the andon record
   assert.deepEqual(res.stalls.filter((s) => s.kind === 'handoff').map((s) => s.bead), ['ex-mine', 'ex-begun']);
 });
 
+test('a read with many stopped areas and many open beads asks bd for no bead it already has, and for a missing one once', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-many-'));
+  fs.mkdirSync(path.join(root, '.delivery', 'evidence'), { recursive: true });
+  const stops = []; const beads = [];
+  for (let i = 0; i < 8; i++) {
+    // the last failed story is not in the list
+    if (i < 7) beads.push({ id: `ex-f${i}`, status: 'in_progress', labels: ['story'], metadata: { area: `area${i}` } });
+    fs.writeFileSync(path.join(root, '.delivery', 'evidence', `ex-f${i}.ndjson`), `${JSON.stringify({ seq: 1, prev: 'start', id: `ev-ex-f${i}-1`, type: 'row', criterion: 1, result: 'fail', via: 'reality-check', by: 'reality-checker' })}\n`);
+    const trigger = `andon:ev-ex-f${i}-1`;
+    assert.equal(require('./lib/goal.js').pauseOnTrigger({ root, who: { roleId: 'delivery-lead', instance: DM }, trigger, now: '2026-10-30T12:00:00Z' }).ok, true);
+    stops.push({ trigger, area: `area${i}` });
+  }
+  for (let i = 0; i < 40; i++) beads.push({ id: `ex-o${i}`, status: 'open', assignee: `dev@pc/${DM}`, updated_at: '2026-10-01T10:00:00Z', labels: ['story'], metadata: { area: `area${i % 8}` } });
+  const HO = require('./lib/handoff.js');
+  for (const b of beads) HO.queue(root, { bead: b.id, step: 'deploy', to: DM, pr: '1', at: '2026-10-30T12:00:00Z' });
+  const shown = [];
+  const bd = { list: () => beads, ready: () => beads.filter((b) => b.status === 'open'), show: (id) => { shown.push(id); return null; } };
+  const res = WD.read(root, { bd, now: '2026-10-30T12:10:00Z', pause: { paused: false, stops } });
+  assert.equal(res.unreadable, undefined, res.unreadable);
+  assert.deepEqual(shown, ['ex-f7']);
+});
+
 // hjx.1: a role holding assigned or claimed work it can start is woken for it, without a message
 test('hjx.1: assigned work wakes its holder after 10 quiet minutes, under the message rules; never a busy, limited or epic case', () => {
   const now = Date.parse('2026-11-01T12:00:00Z');
