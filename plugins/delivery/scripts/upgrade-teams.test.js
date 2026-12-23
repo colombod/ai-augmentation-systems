@@ -738,7 +738,7 @@ function hourly(h) {
     s.prepared.push(name); h.prepared(path.join(o.teamDir, o.instance), path.basename(o.pluginRoot));
   } });
   const revive = (root, team, o) => { s.restarted.push(...o.restartOnly.map((i) => `${path.basename(root)}/${i}`)); return { restarted: Object.fromEntries(o.restartOnly.map((i) => [i, { pid: 1 }])) }; };
-  s.look = (at) => { s.prepared = []; s.restarted = []; return watchdog.autoUpgrade(h.acme.root, { env, home: h.base, now: at, dryRun: false, deps: { live: s.live, loadedOf: () => s.loaded, paused: false, refresh: () => ({ ok: true }), projects: s.projects, upgradeDeps: { run: fc.run, bin: 'fakeclaude', prepare, revive, live: s.live, rootDeps: h.rootDeps, runDeps: { ps: () => '' }, reviveDeps: { loadedOf: () => s.loaded, pausedOf: () => false, unitOf: () => null } } } }).join('\n'); };
+  s.look = (at) => { s.prepared = []; s.restarted = []; return watchdog.autoUpgrade(h.acme.root, { env, home: h.base, now: at, dryRun: false, deps: { live: s.live, loadedOf: () => s.loaded, paused: false, refresh: () => ({ ok: true }), projects: s.projects, read: s.read, upgradeDeps: { run: fc.run, bin: 'fakeclaude', prepare, revive, live: s.live, rootDeps: h.rootDeps, runDeps: { ps: () => '' }, reviveDeps: { loadedOf: () => s.loaded, pausedOf: () => false, unitOf: () => null } } } }).join('\n'); };
   s.open = (p, kind) => Wn.list(p.root).filter((w) => w.kind === kind && !w.acked_by).map((w) => w.detail);
   return s;
 }
@@ -783,7 +783,7 @@ test('the hourly look: one project\'s invalid team.json holds up no other projec
     broken();
     // another project's folder is on an older version, and a session of it loaded one
     h.set(h.acme.dirs.builder, '0.65.18');
-    s.live = [{ cwd: h.acme.dirs['chief-of-staff'], sessionId: 's', status: 'idle', pid: 1 }];
+    s.live = [h.acme.dirs['chief-of-staff'], h.garden.dirs.builder].map((cwd, i) => ({ cwd, sessionId: `s${i}`, status: 'idle', pid: i + 1 }));
     s.loaded = '0.65.18';
     const out = s.look(`2026-12-23T${n}:00:01Z`);
     assert.deepEqual(s.prepared, ['acme/builder'], out);
@@ -844,4 +844,121 @@ test('the hourly look leaves the roles of a project whose team.json newly sets b
   for (const d of Object.values(h.garden.dirs)) { fs.mkdirSync(path.join(d, '.claude'), { recursive: true }); fs.writeFileSync(path.join(d, '.claude', 'settings.local.json'), JSON.stringify({ permissions: { defaultMode: 'bypassPermissions' } })); }
   s.look('2026-12-23T13:00:03Z');
   assert.deepEqual([s.prepared.length, s.open(h.garden, 'project-held')], [2, []]);
+});
+
+test('the hourly look: whatever is wrong in one project\'s files holds that project alone, with one warning in it; the others are upgraded and restarted, nothing backs off, and the fix is pulled at the next look', () => {
+  const AU = require('./lib/auto-upgrade.js');
+  const HOSTS = path.join('.delivery', 'team', 'hosts.json');
+  const shape = (change) => (g) => g.merge(TEAM, g.team(change));
+  const cases = {
+    'a null role': shape((t) => { t.roles.push(null); }),
+    'a role that is a string': shape((t) => { t.roles.push('builder'); }),
+    'a role with no id': shape((t) => { t.roles.push({}); }),
+    'a role whose id is a number': shape((t) => { t.roles.push({ id: 5 }); }),
+    'a null instance': shape((t) => { t.roles[0].instances = [null]; }),
+    'a project that is no name': shape((t) => { t.project = {}; }),
+    'a deleted team.json': (g, h) => { fs.unlinkSync(path.join(h.base, 'garden-work', TEAM)); g.merge('x', 'x'); },
+    // read by prepare-role alone, which throws its own words
+    'a broken hosts.json': (g, h, s) => { g.merge(HOSTS, '{'); s.refuse = (o) => { try { JSON.parse(fs.readFileSync(path.join(o.projectRoot, HOSTS), 'utf8')); return false; } catch (err) { throw new Error('some words nobody listed'); } }; },
+  };
+  for (const [name, broken] of Object.entries(cases)) {
+    const h = host({ released: '0.65.19' });
+    const g = withGit(h, h.garden);
+    const good = [fs.readFileSync(path.join(h.garden.root, TEAM), 'utf8'), fs.readFileSync(path.join(h.garden.root, HOSTS), 'utf8')];
+    const s = hourly(h);
+    s.look('2026-12-23T10:00:00Z');
+    broken(g, h, s);
+    for (const d of h.all) { h.set(d, '0.65.18'); h.prepared(d, '0.65.18'); }
+    s.live = [h.acme.dirs.builder, h.garden.dirs.builder].map((cwd, i) => ({ cwd, sessionId: `s${i}`, status: 'idle', pid: i + 1 }));
+    s.loaded = '0.65.18';
+    const out = s.look('2026-12-23T11:00:01Z');
+    assert.deepEqual(s.prepared.filter((x) => /^acme/.test(x)).sort(), ['acme/builder', 'acme/chief-of-staff'], `${name}: ${out}`);
+    assert.deepEqual(s.restarted, ['acme/builder'], `${name}: ${out}`);
+    assert.equal(s.open(h.garden, 'project-held').length, 1, `${name}: ${out}`);
+    assert.deepEqual(s.open(h.acme, 'upgrade'), [], name);
+    // the sessions of the others are restarted at the passes in between too
+    s.look('2026-12-23T11:20:01Z');
+    assert.deepEqual(s.restarted, ['acme/builder'], name);
+    s.look('2026-12-23T12:00:02Z');
+    assert.equal(AU.read(s.env, h.base).failures, 0, name);
+    const rows = require('./lib/warnings.js').list(h.garden.root).length;
+    s.look('2026-12-23T13:00:03Z');
+    assert.equal(require('./lib/warnings.js').list(h.garden.root).length, rows, `${name}: said once`);
+    if (name === 'a broken hosts.json') g.merge(HOSTS, good[1]); else g.merge(TEAM, good[0]);
+    s.look('2026-12-23T14:00:04Z');
+    assert.deepEqual(s.prepared.sort(), ['garden/builder', 'garden/product-manager'], name);
+    assert.deepEqual(s.open(h.garden, 'project-held'), [], name);
+  }
+});
+
+test('followProjects: an error while one project is looked at is said of it, and the next project is looked at', () => {
+  const r = U.followProjects(['/a/one', '/a/two'], { follow: (dir) => { if (dir === '/a/one') throw new Error('odd'); return { state: 'overlap', why: 'x' }; } });
+  assert.deepEqual(r.projects.map((p) => [p.root, p.state, Boolean(p.passing)]), [['/a/one', 'failed', true], ['/a/two', 'overlap', false]]);
+  assert.match(r.lines[0], /^one: .*\(odd\)$/);
+});
+
+test('no role is started or woken while a team.json that newly sets bypassPermissions waits for a person', () => {
+  const h = host({ released: '0.65.19' });
+  const TV = require('./lib/team-versions.js');
+  const why = () => TV.startProblem(h.garden.root, h.garden.dirs.builder, { config: h.config });
+  assert.equal(why(), null);
+  teamJson(h.garden.root, (t) => ({ ...t, permission_mode: 'bypassPermissions' }));
+  assert.match(why(), /held back: its team\.json newly sets permission_mode bypassPermissions/);
+  // the same through a link
+  const file = path.join(h.garden.root, TEAM);
+  fs.renameSync(file, path.join(h.garden.root, 'cfg.json')); fs.symlinkSync('../../cfg.json', file);
+  assert.match(why(), /bypassPermissions/);
+  for (const d of Object.values(h.garden.dirs)) { fs.mkdirSync(path.join(d, '.claude'), { recursive: true }); fs.writeFileSync(path.join(d, '.claude', 'settings.local.json'), JSON.stringify({ permissions: { defaultMode: 'bypassPermissions' } })); }
+  assert.equal(why(), null, 'applied: every role folder has it');
+});
+
+test('the hourly look: a linked worktree on another branch is passed over without a word or a file; a role folder last prepared from one is said with the command that repairs it', () => {
+  const h = host({ released: '0.65.19' });
+  const g = withGit(h, h.garden);
+  const wt = path.join(h.base, 'garden-w1');
+  git(h.garden.root, 'worktree', 'add', '-q', '-b', 'w1', wt);
+  h.rootDeps.roots.push(wt);
+  writeInstalls(h.config, [wt], '0.65.19');
+  const s = hourly(h);
+  assert.doesNotMatch(s.look('2026-12-23T10:00:00Z'), /w1|held/);
+  const now = g.merge('plan.md', 'v2\n');
+  assert.doesNotMatch(s.look('2026-12-23T11:00:01Z'), /w1|held/);
+  assert.equal(g.head(h.garden.root), now, 'the project itself follows');
+  assert.equal(git(wt, 'status', '--porcelain', '--ignored'), '');
+  const m = path.join(h.garden.dirs.builder, '.delivery-role.json');
+  fs.writeFileSync(m, JSON.stringify({ ...JSON.parse(fs.readFileSync(m, 'utf8')), project_root: wt }));
+  s.look('2026-12-23T12:00:02Z');
+  assert.match(require('./lib/team-versions.js').roleFolders(h.garden.root).problem, new RegExp(`last prepared from the worktree ${wt}; prepare it again: node \\S+prepare-role\\.js --project ${h.garden.root} --instance builder$`));
+  assert.equal(s.open(h.garden, 'project-held').length, 1);
+  assert.equal(git(wt, 'status', '--porcelain', '--ignored'), '');
+});
+
+test('the watchdog job\'s own warnings about a project are read with the others and never seen by git; one that is still found stays one row, a home path in it or not', () => {
+  const Wn = require('./lib/warnings.js');
+  const h = host();
+  withGit(h, h.garden);
+  const detail = `in the way: ${path.join(require('os').homedir(), 'garden', 'x')}`;
+  for (let i = 0; i < 3; i++) {
+    assert.deepEqual(Wn.resolve(h.garden.root, { bead: null, kinds: ['k'], still: [detail], by: 'watchdog', instance: Wn.JOB, reason: 'gone' }), []);
+    Wn.record(h.garden.root, { kind: 'k', detail, raisedBy: 'watchdog', instance: Wn.JOB });
+  }
+  assert.deepEqual(Wn.list(h.garden.root).map((w) => [w.kind, Boolean(w.acked_by), w.detail.includes(require('os').homedir())]), [['k', false, false]]);
+  assert.equal(git(h.garden.root, 'status', '--porcelain', '-uall'), '');
+  assert.equal(Wn.resolve(h.garden.root, { bead: null, kinds: ['k'], by: 'watchdog', instance: Wn.JOB, reason: 'gone' }).length, 1);
+});
+
+test('the hourly look brings the projects up to date even when the read of the host before it fails', () => {
+  const h = host({ released: '0.65.19' });
+  const g = withGit(h, h.garden);
+  const s = hourly(h);
+  const now = g.merge('plan.md', 'v2\n');
+  let reads = 0;
+  s.read = (o) => { if (reads++ === 0) throw new Error('odd'); return TV.snapshot(o); };
+  // the look then goes by the host's own team list
+  const file = path.join(h.base, '.config', 'delivery', 'host-teams.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ teams: [h.acme.root, h.garden.root] }));
+  s.env.XDG_CONFIG_HOME = path.join(h.base, '.config');
+  assert.doesNotMatch(s.look('2026-12-23T10:00:00Z'), /not checked/);
+  assert.equal(g.head(h.garden.root), now);
 });

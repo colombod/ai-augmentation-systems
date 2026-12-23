@@ -95,10 +95,14 @@ test('followMain: an update that stops halfway all the same says so at once and 
   fs.chmodSync(path.join(bin, 'git'), 0o755);
   const first = followMain(r.root, { env: { ...env, PATH: `${bin}:${env.PATH}` } });
   assert.equal(first.state, 'interrupted', JSON.stringify(first));
-  assert.match(first.why, /interrupted halfway \(.+\); it, and nobody's edit, left these files changed: .*z\.txt/);
+  // only what holds the update's own content is called its work; the file that was cut short is told apart from it
+  assert.match(first.why, /interrupted halfway \(.+\); it wrote these files, [^:]+: a\.txt\. Once they are put back .+; these are neither as HEAD nor as the update has them, so they may be somebody's work, to be kept: z\.txt$/);
   const again = followMain(r.root, { env });
   assert.deepEqual([again.state, again.files], ['interrupted', first.files]);
   assert.doesNotMatch(again.why, /local files are in the way/);
+  // somebody edits a file the update had written: it is theirs from then on
+  put(r.root, { 'a.txt': 'my own words\n' });
+  assert.match(followMain(r.root, { env }).why, /halfway \([^)]+\); these are neither [^:]+, to be kept: a\.txt, z\.txt$/);
   git(r.root, 'checkout', '-q', '--', '.');
   git(r.root, 'clean', '-qfd');
   assert.equal(followMain(r.root, { env }).state, 'updated');
@@ -154,4 +158,47 @@ test('followMain: a tag named like the branch does not hide it; a rewritten remo
   const alive = () => { try { process.kill(child, 0); return !/^State:\s+Z/m.test(fs.readFileSync(`/proc/${child}/status`, 'utf8')); } catch (err) { return false; } };
   for (let i = 0; i < 50 && alive(); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
   assert.equal(alive(), false);
+});
+
+test('followMain: a note left by a job that died before it wrote anything makes no later edit the job\'s; one of an update that still runs is waited for', () => {
+  const r = repo({ 'a.txt': 'a1\n', 'b.txt': 'b1\n' });
+  const to = r.push({ 'a.txt': 'a2\n', 'b.txt': 'b2\n' });
+  git(r.root, 'fetch', '-q');
+  const note = (o) => fs.writeFileSync(path.join(r.root, '.git', 'delivery-follow-pending'), JSON.stringify({ from: r.head(), to, paths: [{ path: 'a.txt' }, { path: 'b.txt' }], ...o }));
+  note({ pid: process.ppid, at: Date.now() });
+  left(r, 'busy', /^another update of this folder is under way$/);
+  note({});
+  put(r.root, { 'a.txt': 'my own words\n' });
+  left(r, 'overlap', /^local files are in the way of the update: a\.txt$/);
+  // one file of the update's, one of somebody's
+  note({});
+  put(r.root, { 'b.txt': 'b2\n' });
+  const got = followMain(r.root, { env });
+  assert.equal(got.state, 'interrupted');
+  assert.match(got.why, /nobody's edit: b\.txt\. .+to be kept: a\.txt$/);
+});
+
+test('followMain: a gate that updates the folder, or a person who commits, while it looks is no local file in the way', () => {
+  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  for (const [meanwhile, state] of [['merge -q --ff-only origin/main', 'current'], ['commit -q --allow-empty -m mine', 'diverged'], ['config -f .git/index.lock a.b c', 'busy']]) {
+    const r = repo();
+    r.push({ 'a.txt': 'a2\n', 'new.txt': 'n\n' });
+    const bin = path.join(r.base, 'bin');
+    // once, right after the fetch
+    put(bin, { git: `#!/bin/bash\n${real} "$@"; s=$?\nfor a in "$@"; do if [ "$a" = fetch ] && [ ! -e ${r.base}/once ]; then touch ${r.base}/once; ${real} -C ${r.root} ${meanwhile}; fi; done\nexit $s\n` });
+    fs.chmodSync(path.join(bin, 'git'), 0o755);
+    const got = followMain(r.root, { env: { ...env, PATH: `${bin}:${env.PATH}` } });
+    assert.equal(got.state, state, JSON.stringify(got));
+    if (state === 'busy') assert.match(got.why, /index\.lock/);
+    assert.equal(r.status(), '');
+  }
+});
+
+test('followMain: a team.json reached through a link is not taken unattended, whatever it says', () => {
+  const r = repo({ '.delivery/team/team.json': '{}', 'cfg.json': '{"permission_mode":"bypassPermissions"}' });
+  fs.unlinkSync(path.join(r.work, '.delivery/team/team.json'));
+  fs.symlinkSync('../../cfg.json', path.join(r.work, '.delivery/team/team.json'));
+  r.commit();
+  left(r, 'refused', /symbolic link/);
+  assert.equal(followMain(r.root, { env, allowBypass: true }).state, 'updated');
 });

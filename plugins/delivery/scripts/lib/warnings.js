@@ -16,6 +16,11 @@ const { withLock } = require('./lock.js');
 const OVERDUE_HOURS = 24;
 const INSTANCE = /^[a-z0-9][a-z0-9-]*$/;
 
+// What the host's watchdog job itself says of a project (watchdog.js autoUpgrade) stays out of git: it is about this
+// host's folder, and a tracked or untracked record written there each hour could itself be the file that keeps the
+// folder from following its remote. The watchdog's directory ignores all it holds (lib/watchdog.js ensureDir).
+const JOB = 'watchdog-job';
+const jobFile = (root) => path.join(root, '.delivery', 'watchdog', 'warnings.ndjson');
 function dirOf(root) { return path.join(root, '.delivery', 'warnings'); }
 const hostTag = () => crypto.createHash('sha256').update(os.hostname()).digest('hex').slice(0, 8);
 const instanceOf = (x) => (INSTANCE.test(String(x || '')) ? String(x) : `local-${hostTag()}`);
@@ -34,8 +39,8 @@ function rowsOf(file) {
 
 function readRows(root) {
   let files = [];
-  try { files = fs.readdirSync(dirOf(root)).filter((f) => f.endsWith('.ndjson')).sort(); } catch (err) { return []; }
-  return files.flatMap((f) => rowsOf(path.join(dirOf(root), f)));
+  try { files = fs.readdirSync(dirOf(root)).filter((f) => f.endsWith('.ndjson')).sort(); } catch (err) { files = []; }
+  return [...files.map((f) => path.join(dirOf(root), f)), jobFile(root)].flatMap(rowsOf);
 }
 
 // Every warning with its acknowledgement folded in (acked_by, acked_at, ack_reason), oldest first.
@@ -49,18 +54,22 @@ function list(root) {
 }
 
 function append(root, instance, row) {
+  if (instance === JOB) { require('./watchdog.js').ensureDir(root); fs.appendFileSync(jobFile(root), `${JSON.stringify(row)}\n`); return; }
   fs.mkdirSync(dirOf(root), { recursive: true });
   fs.appendFileSync(path.join(dirOf(root), `${instanceOf(instance)}.ndjson`), `${JSON.stringify(row)}\n`);
 }
 
 const locked = (root, fn) => withLock(path.join(dirOf(root), '.lock'), fn);
 
+// a detail as it is kept: without the home directory's path, and cut
+const stored = (detail) => require('./pii.js').scrub(String(detail || '')).slice(0, 500);
+
 // Record a warning; an open warning with the same kind, bead and detail is not repeated (a retried
 // claim must not turn one finding into ten). Returns the warning row (new or existing). Never throws.
 function record(root, { kind, rule, bead, detail, raisedBy, instance, now } = {}) {
   try {
     if (!root || !kind) return null;
-    const text = require('./pii.js').scrub(String(detail || '')).slice(0, 500);
+    const text = stored(detail);
     return locked(root, () => {
       const open = list(root).find((w) => !w.acked_by && w.kind === kind && (w.bead || null) === (bead || null) && w.detail === text);
       if (open) return open;
@@ -89,8 +98,8 @@ function ack(root, { id, reason, by, instance, now } = {}) {
 // (what the check found again): a fixed story clears its own warnings. Returns the ids resolved.
 function resolve(root, { bead, kinds, still = [], by, instance, reason, now } = {}) {
   const done = [];
-  // compared as stored: record() cuts a long detail, and a warning still found must stay open
-  const found = still.map((s) => String(s || '').slice(0, 500));
+  // compared as stored, so a warning still found stays open
+  const found = still.map(stored);
   for (const w of list(root)) {
     if (w.acked_by || w.bead !== bead || !kinds.includes(w.kind) || found.includes(w.detail)) continue;
     if (ack(root, { id: w.id, reason, by, instance, now }).ok) done.push(w.id);
@@ -108,4 +117,4 @@ function summary(warnings, now) {
   return { total: warnings.length, open: open.length, acked: warnings.length - open.length, byKind, overdue };
 }
 
-module.exports = { record, ack, resolve, list, summary, dirOf, instanceOf, OVERDUE_HOURS };
+module.exports = { JOB, record, ack, resolve, list, summary, dirOf, instanceOf, OVERDUE_HOURS };

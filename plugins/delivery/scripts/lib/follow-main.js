@@ -25,6 +25,7 @@ const TEAM = '.delivery/team/team.json';
 const PENDING = 'delivery-follow-pending';
 const zs = (text) => text.split('\0').filter(Boolean);
 const named = (files) => `${files.slice(0, 10).join(', ')}${files.length > 10 ? ` and ${files.length - 10} more` : ''}`;
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (err) { return err.code === 'EPERM'; } };
 const bypass = (text) => { try { return JSON.parse(text).permission_mode === 'bypassPermissions'; } catch (err) { return false; } };
 
 // anyBranch: follow origin's copy of whatever branch is checked out (freshRoot); else only the remote's default branch,
@@ -32,7 +33,7 @@ const bypass = (text) => { try { return JSON.parse(text).permission_mode === 'by
 // -> { state, why?, files?, branch?, from?, to? }: 'updated' | 'current' | 'none' (no git checkout) | 'no-remote' |
 //    'unreachable' | 'branch' | 'busy' | 'ahead' (nothing to bring in, local commits not pushed) | 'diverged' |
 //    'overlap' | 'refused' | 'interrupted' (stopped halfway, now or before) | 'failed'
-function followMain(dir, { env = process.env, anyBranch = false, allowBypass = false, netMs = 20e3 } = {}) {
+function followMain(dir, { env = process.env, anyBranch = false, allowBypass = false, netMs = 20e3, again = true } = {}) {
   if (!dir || !fs.existsSync(path.join(dir, '.git'))) return { state: 'none' };
   // a GIT_DIR of the caller would point these at another repository; the owner's transport and config settings stay
   // (the pins above win over them). English, because git's list of the files in the way is read from its message
@@ -53,7 +54,12 @@ function followMain(dir, { env = process.env, anyBranch = false, allowBypass = f
   if (!at.ok || !common.ok) return { state: 'failed', why: at.why };
   if (!git(['remote', 'get-url', 'origin']).ok) return { state: 'no-remote' };
   const branch = git(['symbolic-ref', '--quiet', 'HEAD']).out.replace(/^refs\/heads\//, '');
+  const pending = path.join(at.out, PENDING);
+  const noted = () => { try { return JSON.parse(fs.readFileSync(pending, 'utf8')) || {}; } catch (err) { return {}; } };
   const working = () => {
+    // between git's last write and its move of HEAD no lock is held, and the files look like local changes
+    const n = noted();
+    if (n.pid && n.pid !== process.pid && Date.now() - n.at < 10 * 60e3 && alive(n.pid)) return { state: 'busy', why: 'another update of this folder is under way' };
     const f = Object.keys(AT_WORK).find((n) => fs.existsSync(path.join(at.out, n)));
     if (f) return { state: 'busy', why: AT_WORK[f] };
     const lock = ['index.lock', 'HEAD.lock', 'ORIG_HEAD.lock'].map((n) => path.join(at.out, n)).concat(path.join(path.resolve(dir, common.out), 'refs', 'heads', `${branch}.lock`)).find((p) => fs.existsSync(p));
@@ -64,6 +70,15 @@ function followMain(dir, { env = process.env, anyBranch = false, allowBypass = f
   const from = git(['rev-parse', '--verify', 'HEAD^{commit}']);
   if (!from.ok) return { state: 'failed', why: from.why };
 
+  // A gate's read and the hourly look may meet here, or a person commits meanwhile: what was read is worth telling only
+  // while HEAD is where it was and nobody is at work. HEAD moved: once more from the start, and then no more.
+  const settle = (r, own) => {
+    const busy1 = !own && working(); // asked first: an update that ends after this has moved HEAD, which is asked next
+    if (busy1) return busy1;
+    if (git(['rev-parse', '--verify', 'HEAD^{commit}']).out !== from.out) return again ? followMain(dir, { env, anyBranch, allowBypass, netMs, again: false }) : { state: 'busy', why: 'another git command moves its branch at the same time' };
+    return r;
+  };
+
   // what is not as HEAD has it, among paths ([{ path, added }]): changed, deleted or staged, or there although HEAD has none
   const local = (paths) => {
     const m = git(['ls-files', '-z', '-m', '-d']);
@@ -73,13 +88,26 @@ function followMain(dir, { env = process.env, anyBranch = false, allowBypass = f
     const there = (p) => { try { return !fs.lstatSync(path.join(dir, p)).isDirectory(); } catch (err) { return false; } };
     return paths.filter((p) => changed.has(p.path) || (p.added && there(p.path))).map((p) => p.path);
   };
-  const pending = path.join(at.out, PENDING);
-  const halfway = (files, why) => ({ state: 'interrupted', branch, files, why: `an update of this folder was interrupted halfway${why ? ` (${why})` : ''}; it, and nobody's edit, left these files changed: ${named(files)}. Once they are put back as HEAD has them, the next look updates the folder` });
-  let before = null;
-  try { before = JSON.parse(fs.readFileSync(pending, 'utf8')); } catch (err) { before = null; }
-  if (before && before.from === from.out && Array.isArray(before.paths)) {
-    const left = local(before.paths);
-    if (left && left.length) return halfway(left, before.why);
+  // which of these files hold exactly what the commit has: the update wrote them. Any other may be somebody's work
+  const written = (files, commit) => {
+    const tree = new Map(zs(git(['ls-tree', '-r', '-z', commit]).raw).map((l) => [l.slice(l.indexOf('\t') + 1), l.split(/[ \t]/)]));
+    if (!tree.size) return [];
+    const stat = (p) => { try { return fs.lstatSync(path.join(dir, p)); } catch (err) { return null; } };
+    const plain = files.filter((p) => tree.has(p) && !p.includes('\n') && stat(p) && stat(p).isFile());
+    const ids = git(['hash-object', '--stdin-paths'], { input: plain.map((p) => `${p}\n`).join('') }).out.split('\n');
+    const same = new Set(plain.filter((p, i) => ids[i] === tree.get(p)[2]));
+    return files.filter((p) => same.has(p) || (!stat(p) && !tree.has(p)) || (stat(p) && stat(p).isSymbolicLink() && tree.has(p) && fs.readlinkSync(path.join(dir, p)) === git(['cat-file', 'blob', tree.get(p)[2]]).raw));
+  };
+  const halfway = (files, done, why) => {
+    const rest = files.filter((p) => !done.includes(p));
+    return { state: 'interrupted', branch, files, why: `an update of this folder was interrupted halfway${why ? ` (${why})` : ''}${done.length ? `; it wrote these files, which hold the update's content and nobody's edit: ${named(done)}. Once they are put back as HEAD has them, the next look goes on` : ''}${rest.length ? `; these are neither as HEAD nor as the update has them, so they may be somebody's work, to be kept: ${named(rest)}` : ''}` };
+  };
+  const before = noted();
+  if (before.from === from.out && Array.isArray(before.paths)) {
+    const left = local(before.paths) || [];
+    const done = written(left, String(before.to));
+    // no file of the update's, and it is not known to have stopped while it wrote: these are local changes like any other
+    if (done.length || (left.length && before.why)) return settle(halfway(left, done, before.why));
   }
   try { fs.unlinkSync(pending); } catch (err) { /* none */ }
 
@@ -115,6 +143,8 @@ function followMain(dir, { env = process.env, anyBranch = false, allowBypass = f
   const nested = paths.filter((p) => p.nested).map((p) => p.path);
   if (nested.length) return refused(`the update changes a nested repository (${named(nested)}), whose folder may hold work that is nowhere else`);
   if (branch.includes('=')) return refused(`the branch name ${branch} holds a "="`); // its own merge options could not be pinned
+  // a team.json reached through a link: what mode it sets, and when that changes, does not show in the change
+  if (!allowBypass && zs(git(['ls-tree', '-z', to.out, '--', '.delivery', '.delivery/team', TEAM]).raw).some((l) => l.startsWith('120000 '))) return refused(`${TEAM} is, or is reached through, a symbolic link in the update, so the permission mode it sets cannot be judged`);
   if (!allowBypass && paths.some((p) => p.path === TEAM) && bypass(git(['show', `${to.out}:${TEAM}`]).raw)) {
     let now = '';
     try { now = fs.readFileSync(path.join(dir, TEAM), 'utf8'); } catch (err) { now = ''; }
@@ -141,23 +171,24 @@ function followMain(dir, { env = process.env, anyBranch = false, allowBypass = f
   const mine = local(paths);
   if (!mine) return { state: 'failed', branch, why: 'its local changes could not be read' };
   const overlap = (files) => ({ state: 'overlap', branch, files, why: `local files are in the way of the update: ${named(files)}` });
-  if (mine.length) return overlap(mine);
-  const late = working(); // the reads took time
-  if (late) return late;
-  const note = (why) => fs.writeFileSync(pending, JSON.stringify({ from: from.out, to: to.out, ...(why ? { why } : {}), paths: paths.map(({ path: p, added }) => ({ path: p, ...(added ? { added } : {}) })) }));
+  if (mine.length) return settle(overlap(mine));
+  const ready = { state: 'ready' };
+  const late = settle(ready); // the reads took time
+  if (late !== ready) return late;
+  const note = (why) => fs.writeFileSync(pending, JSON.stringify({ pid: process.pid, at: Date.now(), from: from.out, to: to.out, ...(why ? { why } : {}), paths: paths.map(({ path: p, added }) => ({ path: p, ...(added ? { added } : {}) })) }));
   try { note(); } catch (err) { return refused(`its git folder cannot be written (${err.code || err.message})`); }
   // the limit is only for a git that hangs
   const m = git(['-c', `branch.${branch}.mergeOptions=--ff-only`, 'merge', '--ff-only', '--no-overwrite-ignore', '--no-autostash', '--no-squash', '--quiet', to.out], { timeout: 5 * 60e3 });
   const head = git(['rev-parse', '--verify', 'HEAD^{commit}']).out;
   const done = () => { try { fs.unlinkSync(pending); } catch (err) { /* gone */ } };
   if (head === to.out) { done(); return { state: 'updated', branch, from: from.out, to: to.out }; }
-  if (head !== from.out) { done(); return { state: 'interrupted', branch, why: `the update ended on ${head.slice(0, 8) || 'no commit'}, not on ${to.out.slice(0, 8)}, the remote's ${branch}` }; }
+  if (head !== from.out) return settle({ state: 'failed', branch, why: m.why });
   const left = local(paths);
-  if (!left || left.length) { try { note(m.why); } catch (err) { /* the first note stands */ } return halfway(left || paths.map((p) => p.path), m.why); }
+  if (!left || left.length) { try { note(m.why); } catch (err) { /* the first note stands */ } return settle(halfway(left || paths.map((p) => p.path), written(left || [], to.out), m.why), true); }
   done();
   // git refused before it wrote: a folder or a link where the update has a file, or the other way round
   const files = m.err.split('\n').filter((l) => l.startsWith('\t')).map((l) => l.trim());
-  return files.length ? overlap(files) : { state: 'failed', branch, why: m.why };
+  return settle(files.length ? overlap(files) : { state: 'failed', branch, why: m.why });
 }
 
 module.exports = { followMain, bypass };

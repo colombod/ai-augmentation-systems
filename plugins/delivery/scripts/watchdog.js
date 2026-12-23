@@ -765,11 +765,11 @@ const teamHash = (root) => { try { return require('crypto').createHash('sha256')
 // that could not be brought up to date for a reason that usually passes (no network, a held lock) is one after STUCK looks.
 // A team.json that changed since the last full upgrade, however it came (this look, a gate's own read, a commit made
 // there), is applied by a full upgrade at the same look: that project's folders are prepared again from it, and the
-// install of a role it retires is removed; one that waits for an open session is tried again at each look, alone. A run
-// that failed does not count as applied, so the next attempt takes it up again.
-// A project whose team.json is itself the fault (not readable, not valid, another project's name, bypassPermissions newly
-// set) is left whole, with an open warning of kind `project-held` in it. It is no failed attempt: the other projects
-// go on, nothing backs off, and the look after it is fixed applies it.
+// install of a role it retires is removed; one that waits for an open session is tried again at each look, alone.
+// Whatever goes wrong in what is done for one project (its files, its folders' installs, prepare-role) holds that project
+// alone: an open warning of kind `project-held` in it, no restart of its sessions, and it does not count as applied, so
+// every look tries it again. It is no failed attempt: the others go on and nothing backs off. Only what is the host's own
+// (the marketplace, the install record, the time budget) fails an attempt (upgrade-teams.js upgrade, `failed`).
 // What it did is a row in the job's log (`upgrade`); a failure is an open warning of kind
 // `upgrade` (the plan and the owner's brief show open warnings) until a later attempt succeeds. A run inside a test run
 // does nothing unless a test hands it fakes. deps (tests): refresh, upgrade, upgradeDeps, read, live, loadedOf, projects.
@@ -791,10 +791,20 @@ function autoUpgrade(root, { env, home, now, dryRun, deps = {} }) {
     const live = deps.live !== undefined ? deps.live : liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env);
     const loadedOf = deps.loadedOf || TV.loadedVersion(conf, { loadedInstalled: R.loadedInstalled });
     const readHost = () => (deps.read || TV.snapshot)({ roots: t.roots, config: conf, live, loadedOf });
-    let snap = readHost();
+    let snap;
+    // a read that fails must not keep the look from bringing in what repairs it
+    try { snap = readHost(); } catch (err) { snap = { ok: false }; }
     const lookDue = AU.due(state.lookedAt && AU.plus(state.lookedAt, AU.HOUR), at);
-    // the shared checkouts of the host: the team lists' and every one the install record leads to
-    const rootsOf = () => [...new Set([...t.roots, ...(snap.products || []).map((p) => p.root)].map((r) => path.resolve(r)))];
+    // the shared checkouts of the host: the team lists' and every one the install record leads to, as the read has them
+    const rootsOf = () => (snap.products ? snap.products.map((p) => p.root) : t.roots).map((r) => path.resolve(r));
+    // one open warning of a kind in a project's own ledger, or none (no detail): whichever project's pass makes the look
+    const tell = (r, kind, rule, detail) => {
+      try {
+        W.resolve(r, { bead: null, kinds: [kind], still: detail ? [detail] : [], by: 'watchdog', instance: W.JOB, reason: 'a later look no longer finds this', now: at });
+        if (detail) W.record(r, { kind, rule, detail, raisedBy: 'watchdog', instance: W.JOB, now: at });
+      } catch (err) { lines.push(`${path.basename(r)}: its warning could not be written (${String((err && err.message) || err).slice(0, 160)})`); }
+    };
+    const tellUpgrade = (detail) => tell(root, 'upgrade', 'mixed versions are never allowed', detail);
     // the projects whose team.json is not the one the last full upgrade applied
     let teams = {};
     const changedTeams = () => {
@@ -824,12 +834,10 @@ function autoUpgrade(root, { env, home, now, dryRun, deps = {} }) {
       const fp = (deps.projects || require('./upgrade-teams.js').followProjects)(rootsOf(), { env, now: at, live: () => (deps.live !== undefined ? deps.live : liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env)) });
       lines.push(...fp.lines);
       if (fp.lines.length) WD.log(root, { type: 'upgrade', result: 'projects', at, lines: fp.lines.slice(0, 40) });
-      // said in the project's own ledger, so whichever project's pass makes the next look resolves it
       const stuck = {};
       for (const p of fp.projects) {
         if (p.passing) { stuck[p.root] = ((state.stuck || {})[p.root] || 0) + 1; if (stuck[p.root] < STUCK) continue; }
-        W.resolve(p.root, { bead: null, kinds: ['project-behind'], still: p.behind ? [p.behind] : [], by: 'watchdog', reason: 'the project folder is no longer held back by this', now: at });
-        if (p.behind) W.record(p.root, { kind: 'project-behind', rule: 'every project folder follows its main branch by itself', detail: p.behind, raisedBy: 'watchdog', now: at });
+        tell(p.root, 'project-behind', 'every project folder follows its main branch by itself', p.behind);
       }
       state = { ...state, stuck };
       AU.write(env, home, state);
@@ -841,45 +849,48 @@ function autoUpgrade(root, { env, home, now, dryRun, deps = {} }) {
     changed = changedTeams();
     if ((changed.length || state.pending) && AU.due(state.nextAt, at)) return runUpgrade({ followed: true });
     if (snap.ok && changed.length) return [...lines, `Upgrade: the changed team.json of ${changed.map((r) => path.basename(r)).join(', ')} is taken up at the next attempt, after ${state.nextAt}.`];
-    if (snap.ok) { holds([]); W.resolve(root, { bead: null, kinds: ['upgrade'], by: 'watchdog', reason: 'the team is on one version', now: at }); return lines; }
+    if (snap.ok) { holds([]); tellUpgrade(); return lines; }
     if (snap.restartOnly) return runUpgrade({ restartOnly: true });
     // installs are needed: once an hour, and after a failed attempt later and later
-    // a retired role's install that could not be removed waits for that, and the sessions of the others do not
+    // meanwhile the sessions of the projects that are on the release do not wait
     if (!AU.due(state.nextAt, at) && snap.sessionsWait) runUpgrade({ restartOnly: true, keepWarning: true });
     if (!AU.due(state.nextAt, at)) return [...lines, `Upgrade: the teams are not on one version; the next automatic attempt is after ${state.nextAt}${state.failures ? ` (${state.failures} earlier attempt${state.failures === 1 ? '' : 's'} failed)` : ''}.`];
     return runUpgrade({ followed: true });
 
-    // the projects left whole because of their own team.json: said in each one's own ledger
+    // said in each project that its own files or folders hold back, and ended in every other
+    function text(f) { return f.folder === f.team ? f.why : `${f.folder}: ${f.why}`; }
     function holds(faults) {
       for (const r of rootsOf()) {
-        const f = faults.find((x) => x.team === r);
-        const detail = f && `the project is left as it is, its role folders and its sessions: ${f.why}`;
-        W.resolve(r, { bead: null, kinds: ['project-held'], still: f ? [detail] : [], by: 'watchdog', reason: 'its team.json no longer holds the project back', now: at });
-        if (f) W.record(r, { kind: 'project-held', rule: 'a team.json at fault stops its own project and no other', detail, raisedBy: 'watchdog', now: at });
+        const why = faults.filter((f) => f.team === r).map(text);
+        tell(r, 'project-held', 'a fault in one project stops that project and no other', why.length ? `this project is held back until this is put right; every look tries again: ${why.join('; ')}` : null);
       }
     }
     function runUpgrade(opts) {
       const budgetMs = deps.budgetMs || AU.BUDGET_MS;
       const r = (deps.upgrade || require('./upgrade-teams.js').upgrade)({ project: null, dryRun: false, budgetMs, unattended: true, changed, ...opts }, { env: { ...env, DELIVERY_ROLE: '', DELIVERY_PROJECT_ROOT: '' }, cwd: root, home, who: { root, roleId: null }, config: conf, ...(deps.upgradeDeps || {}) });
-      const faults = (r.failed || []).filter((f) => f.team);
-      const code = faults.length && faults.length === r.failed.length ? ((r.waiting || []).length ? 3 : 0) : r.code;
-      const result = code === 0 ? 'upgraded' : code === 3 ? 'waiting' : 'failed';
-      WD.log(root, { type: 'upgrade', result, at, code: r.code, restartOnly: Boolean(opts.restartOnly), failed: (r.failed || []).map((f) => `${f.folder}: ${f.why}`).slice(0, 20), waiting: (r.waiting || []).length });
+      const failed = r.failed || [];
+      const faults = failed.filter((f) => f.team);
+      const said = (list) => list.map(text).slice(0, 5).join('; ');
+      const result = r.code === 1 && !(failed.length && failed.every((f) => f.team || f.loose)) ? 'failed' : r.code === 3 || (r.waiting || []).length ? 'waiting' : 'upgraded';
+      WD.log(root, { type: 'upgrade', result, at, code: r.code, restartOnly: Boolean(opts.restartOnly), failed: failed.map((f) => `${f.folder}: ${f.why}`).slice(0, 20), waiting: (r.waiting || []).length });
       if (!opts.restartOnly) {
-        // applied: every folder was prepared, and at most a retired role's install is left, which the next looks take alone
-        const applied = result !== 'failed' || ((r.failed || []).length > 0 && r.failed.every((f) => f.team || f.uninstall));
-        const was = state.teams || {};
-        const now1 = Object.fromEntries(Object.entries(teams).map(([k, h]) => [k, faults.some((f) => f.team === k) ? was[k] : h]).filter(([, h]) => h));
-        AU.write(env, home, { ...AU.afterAttempt(AU.read(env, home, at), { ok: result !== 'failed', now: at }), ...(applied ? { teams: now1, pending: Boolean((r.kept || []).length || (r.failed || []).some((f) => f.uninstall)) } : {}) });
+        // applied, except where a project is held back: it has none, so every look tries it again. A retired role's
+        // install that is left is taken up alone
+        const held = new Set(faults.filter((f) => !f.uninstall).map((f) => f.team));
+        const applied = Object.fromEntries(Object.entries(teams).filter(([k]) => !held.has(k)));
+        AU.write(env, home, { ...AU.afterAttempt(AU.read(env, home, at), { ok: result !== 'failed', now: at }), ...(result !== 'failed' ? { teams: applied, pending: Boolean((r.kept || []).length || faults.some((f) => f.uninstall)) } : {}) });
         holds(faults);
       }
-      for (const f of faults) lines.push(`Upgrade: the project ${path.basename(f.team)} is left as it is: ${f.why}`);
+      for (const k of new Set(faults.map((f) => f.team))) lines.push(`Upgrade: the project ${path.basename(k)} is held back: ${said(faults.filter((f) => f.team === k))}`);
       if (result === 'failed') {
-        const why = (r.failed || []).map((f) => `${f.folder}: ${f.why}`).slice(0, 5).join('; ') || 'see the watchdog log';
-        W.record(root, { kind: 'upgrade', rule: 'mixed versions are never allowed', detail: `the team upgrade failed: ${why}. The next automatic attempt is later; the Chief of Staff or the host manager runs upgrade-teams.js now, and versions.js lists what differs`, raisedBy: 'watchdog', now: at });
-        lines.push(`Upgrade FAILED (${(r.failed || []).length} folder${(r.failed || []).length === 1 ? '' : 's'}): ${why}`);
+        const why = said(failed) || 'see the watchdog log';
+        tellUpgrade(`the team upgrade failed: ${why}. The next automatic attempt is later; the Chief of Staff or the host manager runs upgrade-teams.js now, and versions.js lists what differs`);
+        lines.push(`Upgrade FAILED (${failed.length} folder${failed.length === 1 ? '' : 's'}): ${why}`);
       } else {
-        if (!opts.keepWarning) W.resolve(root, { bead: null, kinds: ['upgrade'], by: 'watchdog', reason: 'a later upgrade pass succeeded', now: at });
+        // a folder of no project (its project is gone, its marker cannot be read) has no ledger of its own
+        const loose = said(failed.filter((f) => f.loose));
+        if (loose) lines.push(`Upgrade: ${loose}`);
+        if (!opts.keepWarning) tellUpgrade(loose);
         lines.push(`Upgrade: ${result === 'upgraded' ? `every role folder${faults.length ? ' of the other projects' : ''} is on the release` : `every role folder this run reached is on the release; ${(r.waiting || []).length - (r.kept || []).length} session(s) restart when idle${(r.kept || []).length ? `, and ${r.keptText}` : ''}`}${paused ? ' (paused by the owner: no session was started or woken; only a running idle session on an older version, served by the plugin\'s own unit, was restarted onto the release, which starts no work)' : ''}.`);
       }
       return lines;
