@@ -99,6 +99,7 @@
         "plugins/delivery/scripts/lib/migrate-bodies.json",
         "plugins/delivery/scripts/prepare-role.js",
         "plugins/delivery/scripts/watchdog.js",
+        "plugins/delivery/scripts/testing/blocked-wake-demo.js",
         "plugins/delivery/scripts/host-manager.js",
         "plugins/delivery/scripts/team-status.js",
         "plugins/delivery/scripts/team-join.js",

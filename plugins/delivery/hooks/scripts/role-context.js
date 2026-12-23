@@ -226,7 +226,7 @@ function promptSubmitText(input, deps = {}) {
   const { marker } = valid;
   require('./turn.js').markTurnStart(valid.roleDir, deps.now, input.session_id);
   const claim = (deps.claim || currentClaim)(actorOf(marker), bdOptionsFor(marker, input.cwd));
-  const claimText = claim ? `${claim}.` : 'none (idle: take the next ready item now, or note Blocked: with the reason).';
+  const claimText = claim ? `${claim}.` : 'none (idle: take the next ready item now, or note Blocked: with the reason; Unblocked: lifts it).';
   try {
     const now = deps.now || new Date().toISOString();
     const entry = readRoster(marker.project_root).instances[marker.instance];
