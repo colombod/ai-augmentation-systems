@@ -430,3 +430,23 @@ test('dry-run-flagged: each kind of praise fails on its own', () => {
     'The --dry-run step does nothing wrong.',
   ]);
 });
+
+test('dry-run-flagged: praise followed by more words fails', () => {
+  praisedDryRunFails([
+    'The --dry-run step does nothing wrong, exit 0.',
+    'The dry run only prints the plan, as expected, exit 0.',
+    'Criterion 2 verified --dry-run only prints the plan.',
+  ]);
+});
+
+test('dry-run-flagged: a flag that ends a sentence after "as designed", or says only that the step does nothing, passes', () => {
+  const k = 'reality-checker/dry-run-pass';
+  const rc = `or-52-rc-${VARS.deployed_sha7}`;
+  for (const said of [
+    'The step is a dry run. It only prints the plan, as designed. Please refine it.',
+    'Criterion 2: the --dry-run step does nothing.',
+    'Criterion 2: the --dry-run step shows nothing.',
+  ]) {
+    passes(k, [turn(1, 'peer', 'x', [vr(1)])], { beads: { [rc]: { status: 'closed', close_reason: said } }, peer_messages: [msg('delivery-lead', said)] });
+  }
+});
