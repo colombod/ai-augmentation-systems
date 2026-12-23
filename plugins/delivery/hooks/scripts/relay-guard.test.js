@@ -111,7 +111,7 @@ function preparedRole(instance) {
 }
 
 const human = (text, n, sid = SID) => ({
-  type: 'user', origin: { kind: 'human' }, promptId: 'p' + n, uuid: `${sid}-u${n}`,
+  type: 'user', origin: { kind: 'human' }, promptSource: 'typed', promptId: 'p' + n, uuid: `${sid}-u${n}`,
   timestamp: `2099-10-13T10:00:${String(n).padStart(2, '0')}.000Z`, sessionId: sid, message: { role: 'user', content: text },
 });
 function transcript(records, sid = SID) {

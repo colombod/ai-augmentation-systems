@@ -685,3 +685,72 @@ test('stop and resume: the ids of the serving project\'s records are not mistake
   assert.equal(pausedAt(served), false);
   assert.equal(Goal.value(served.root, 'stall_hours'), 3);
 });
+
+test('stop: doubt about whose words they are never lifts a stop in force; making one and lifting one need the proof', () => {
+  const real = require('./lib/operator-records.js').verifyRecord;
+  // the same records as a newer plugin reads what an older one stored later: whole, and not shown to be a person's
+  const doubt = (...ids) => (root, id, o) => (root && ids.includes(id) ? { ok: false, id, chain: [], notes: [], code: 'not_by_person', error: 'x' } : real(root, id, o));
+  const other = (id) => (root, rid, o) => (rid === id ? { ok: false, id, chain: [], notes: [], code: 'history_rewritten', error: 'x' } : real(root, rid, o));
+  const paused = (t, verifyRecord) => Boolean(Goal.activePause(t.root, { verifyRecord, warn: false }).paused);
+  const typed = (t) => { const record = ordered(t, 'stop everything'); return { record, set: (verifyRecord) => Goal.stopOnOwnerWords({ root: t.root, who: COS, record, store: t.root, verifyRecord }) }; };
+  const click = (t) => { const record = t.confirmAsk('pause', 'paused'); return { record, set: (verifyRecord) => Goal.set({ root: t.root, who: COS, field: 'pause', value: 'paused', record, verifyRecord }) }; };
+  for (const make of [typed, click]) {
+    const t = project();
+    const s = make(t);
+    assert.equal(s.set(doubt(s.record)).ok, false, 'not made on doubt');
+    untouched(t);
+    assert.equal(s.set().ok, true);
+    assert.equal(paused(t, doubt(s.record)), true);
+    assert.match(Goal.mergePause(t.root, { verifyRecord: doubt(s.record) }), /is in force/);
+    assert.equal(paused(t, other(s.record)), false, 'any other fault is read as before');
+    // a Yes to resume that is in doubt lifts nothing, whether the stop under it is in doubt or not; a proven one does
+    const off = t.confirmAsk('pause', 'off');
+    assert.equal(Goal.set({ root: t.root, who: COS, field: 'pause', value: 'off', record: off, verifyRecord: doubt(off) }).ok, false);
+    assert.equal(Goal.set({ root: t.root, who: COS, field: 'pause', value: 'off', record: off }).ok, true);
+    assert.equal(paused(t, doubt(off)), true);
+    assert.equal(paused(t, doubt(off, s.record)), true);
+    assert.equal(paused(t, doubt(s.record)), false);
+  }
+  // the hold of the Chief of Staff's own unit reads the same entry
+  const t = project();
+  const s = typed(t);
+  s.set();
+  const e = Goal.read(t.root).fields.pause;
+  assert.equal(Goal.stopEntryProblem(e, doubt(s.record)), null);
+  assert.notEqual(Goal.stopEntryProblem(e, other(s.record)), null);
+  // no other field is kept on doubt
+  const b = t.confirmAsk('budget.weekly_units', '5');
+  Goal.set({ root: t.root, who: COS, field: 'budget.weekly_units', value: '5', record: b });
+  assert.equal(Goal.value(t.root, 'budget.weekly_units', { warn: false }), 5);
+  assert.equal(Goal.value(t.root, 'budget.weekly_units', { warn: false, verifyRecord: doubt(b) }), null);
+});
+
+test('stop: one taken by a session on the old version, days after the upgrade, still holds', () => {
+  const t = project();
+  const record = ordered(t, 'stop everything');
+  assert.equal(Goal.stopOnOwnerWords({ root: t.root, who: COS, record, store: t.root }).ok, true);
+  // the store as those two versions leave it: the input without the mark, and a newer entry long before it
+  const log = require('./lib/operator-log.js');
+  const chain = require('./lib/chain.js');
+  const dir = path.join(log.opDir(t.root), 'inputs', 'pc');
+  const file = path.join(dir, fs.readdirSync(dir).find((f) => f.endsWith('.ndjson')));
+  const [first, ...rest] = fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.equal(rest.length, 0);
+  const mac = path.join(log.opDir(t.root), 'inputs', 'mac');
+  fs.mkdirSync(mac, { recursive: true });
+  const { prev, hash, by_person, ...old } = first;
+  chain.appendEntry(path.join(mac, path.basename(file)), () => ({ ...old, id: 'in-mac-000001', host: 'mac', source: 'peer', by_person: false, captured_at: new Date(Date.parse(old.captured_at) - 3 * 864e5).toISOString() }));
+  fs.rmSync(file);
+  const h = chain.appendEntry(file, () => old).hash;
+  log.dropHead(t.root, 'pc');
+  const recs = path.join(log.opDir(t.root), 'records', 'chief-of-staff.ndjson');
+  const rec = JSON.parse(fs.readFileSync(recs, 'utf8').trim());
+  delete rec.prev; delete rec.hash; rec.cites_head[0].hash = h;
+  fs.rmSync(recs);
+  chain.appendEntry(recs, () => rec);
+  log.dropHead(t.root, 'records/chief-of-staff');
+  assert.equal(require('./lib/operator-records.js').verifyRecord(t.root, record).code, 'not_by_person');
+  assert.equal(Goal.activePause(t.root, { warn: false }).paused, true);
+  // nor can the same words make a new one
+  assert.equal(Goal.stopOnOwnerWords({ root: project().root, who: COS, record, store: t.root }).ok, false);
+});

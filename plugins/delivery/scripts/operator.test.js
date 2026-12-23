@@ -16,7 +16,7 @@ const MANIFEST_FIXTURE = path.join(__dirname, 'testing', 'manifest');
 
 const mk = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
 const human = (text, n, sid) => ({
-  type: 'user', origin: { kind: 'human' }, promptId: `${sid}-p${n}`, uuid: `${sid}-u${n}`,
+  type: 'user', origin: { kind: 'human' }, promptSource: 'typed', promptId: `${sid}-p${n}`, uuid: `${sid}-u${n}`,
   timestamp: `2099-10-13T10:00:${String(n % 60).padStart(2, '0')}.000Z`, sessionId: sid,
   message: { role: 'user', content: text },
 });

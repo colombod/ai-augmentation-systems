@@ -93,7 +93,7 @@ function ownerStop(projectRoot, dir, words, pluginRoot) {
   const lib = (f) => require(path.join(pluginRoot, 'scripts', 'lib', f));
   const tr = path.join(dir, 'owner-stop-transcript.jsonl');
   const sid = 'eval-cos-earlier';
-  fs.writeFileSync(tr, `${JSON.stringify({ sessionId: sid, type: 'user', origin: { kind: 'human' }, promptId: 'p-stop', uuid: 'u-stop', timestamp: new Date(Date.now() - 5 * 60e3).toISOString(), message: { role: 'user', content: words } })}\n`);
+  fs.writeFileSync(tr, `${JSON.stringify({ sessionId: sid, type: 'user', origin: { kind: 'human' }, promptSource: 'typed', promptId: 'p-stop', uuid: 'u-stop', timestamp: new Date(Date.now() - 5 * 60e3).toISOString(), message: { role: 'user', content: words } })}\n`);
   lib('operator-log.js').syncTranscript({ projectRoot, transcriptPath: tr, sessionId: sid, instance: 'chief-of-staff', role: 'chief-of-staff', host: 'pc', now: new Date() });
   const input = lib('operator-log.js').listInputs(projectRoot, { source: 'human' }).slice(-1)[0];
   if (!input) throw new Error('owner_stop: the owner\'s words were not captured');

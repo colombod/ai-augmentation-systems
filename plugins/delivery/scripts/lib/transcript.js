@@ -121,6 +121,45 @@ function classifyRecord(record) {
   };
 }
 
+// ---- what counts as the owner's word ----
+//
+// `source: human` says whose message it is said to be; by_person says whether Claude Code shows that a person typed
+// or tapped it: by Claude Code's own mark on a message that opens a turn (markedByPromptBox), and by who spoke last
+// before it for a message sent mid-turn and an answer in a question box (speakers). An input that fails stays stored
+// and readable; it only authorises nothing (operator-records.js personProblem).
+const PROMPT_BOX = new Set(['typed', 'queued', 'suggestion_accepted']);
+const isHuman = (rec) => !!rec.origin && rec.origin.kind === 'human';
+function markedByPromptBox(rec) {
+  if (rec.type !== 'user' || !isHuman(rec)) return false;
+  // a slash command typed in the terminal carries no promptSource
+  if (rec.promptSource === undefined && rec.entrypoint === 'cli' && rec.turnOrigin === 'human' && /^\s*<command-(?:message|name)>/.test(textOf(rec.message && rec.message.content) || '')) return true;
+  return PROMPT_BOX.has(rec.promptSource) || (rec.promptSource === 'sdk' && typeof rec.clientPlatform === 'string' && rec.clientPlatform !== '');
+}
+// a prompt that a program handed to the run: any the prompt box did not mark and Claude Code did not write itself
+function fromProgram(rec) {
+  if (rec.type !== 'user' || markedByPromptBox(rec)) return false;
+  return isHuman(rec) || rec.promptSource === 'sdk' || rec.turnOrigin === 'sdk' || rec.turnOrigin === 'host_synthetic' || rec.hostSaysNotTyped === true;
+}
+// Who last spoke in the conversation up to each record, by record uuid: { by: 'person' | 'program' | null, entry }.
+// A mid-turn message counts after a person, a box answer unless after a program. Followed from record to parent, not
+// by line, since two runs can write one file at a time; a compaction starts a new chain and names the old one
+// (logicalParentUuid). Messages from other sessions, wake-ups and notices pass on what stood before them; what was
+// said in one kind of session (entrypoint) says nothing of another that continues it.
+function speakers(buf) {
+  const said = new Map();
+  for (const l of buf.toString('utf8').split('\n')) {
+    let rec;
+    try { rec = JSON.parse(l); } catch (e) { continue; }
+    if (!rec || typeof rec !== 'object' || !rec.uuid) continue;
+    let s = said.get(rec.parentUuid || rec.logicalParentUuid) || { by: null };
+    if (markedByPromptBox(rec)) s = { by: 'person', entry: rec.entrypoint };
+    else if (fromProgram(rec)) s = { by: 'program', entry: rec.entrypoint };
+    else if (rec.entrypoint !== undefined && rec.entrypoint !== s.entry) s = { by: null };
+    said.set(rec.uuid, s);
+  }
+  return said;
+}
+
 // Where this session's own transcript is. No hook is registered to hand it over, and none is needed:
 // Claude Code gives every command its session id (CLAUDE_CODE_SESSION_ID) and names the transcript after
 // it, under projects/<directory>/ of its configuration directory. Null where the id is not a plain one
@@ -172,6 +211,10 @@ function readHumanInputs(file, opts = {}) {
     fromOffset = 0; fromLine = 0; out.rescanned = true;
     out.lastLine = 0; out.lastOffset = 0;
   }
+  // read once, and only when a mid-turn message or a box answer needs it: the whole file, since the message
+  // before it may lie before fromOffset
+  let said = null;
+  const speakerAt = (rec) => { said = said || speakers(buf); return (said.get(rec.uuid) || { by: null }).by; };
   let pos = fromOffset;
   let lineNo = opts.fromOffset ? fromLine : 0;
   const skip = opts.fromOffset && !out.rescanned ? 0 : fromLine;
@@ -206,13 +249,14 @@ function readHumanInputs(file, opts = {}) {
       const put = inv.questions;
       // the answer consumes the message before it, like a typed input
       out.lastAssistant = null;
+      const byPerson = speakerAt(rec) !== 'program';
       tur.questions.forEach((q, i) => {
         if (!q || typeof q.question !== 'string' || typeof tur.answers[q.question] !== 'string') return;
         // when the tool_use is in this read, the result must answer what it asked
         const used = put.find((x) => x && x.question === q.question);
         if (!used) return;
         out.inputs.push({ line: lineNo, source: marked('human', tur.answers[q.question]), text: tur.answers[q.question], ext_id: `${rec.uuid || lineNo}#q${i}`, timestamp: rec.timestamp || null,
-          session_id: rec.sessionId || null, uuid: rec.uuid ? `${rec.uuid}#q${i}` : null,
+          session_id: rec.sessionId || null, uuid: rec.uuid ? `${rec.uuid}#q${i}` : null, by_person: byPerson,
           // a delivery.confirmation/1 record: the question, choices and choice mode as the tool_use put
           // them, and the harness's own ids for the question and the answer, so any session can check it
           asked: C.claudeCode({ question: q.question, choices: (used.options || []).map((o) => o && o.label).filter((x) => typeof x === 'string'),
@@ -237,6 +281,7 @@ function readHumanInputs(file, opts = {}) {
       timestamp: c.timestamp,
       session_id: rec.sessionId || (att && att.sessionId) || null,
       uuid: rec.uuid || null,
+      by_person: c.source === 'human' && (rec.type === 'user' ? markedByPromptBox(rec) : speakerAt(rec) === 'person'),
       ...(c.source === 'human' && out.lastAssistant ? { after_assistant: out.lastAssistant } : {}),
     });
     // each owner input answers the message before it, once

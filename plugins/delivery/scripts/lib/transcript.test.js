@@ -12,11 +12,11 @@ const ts = (n) => `2026-10-13T10:00:${String(n).padStart(2, '0')}.000Z`;
 
 const R = {
   humanString: (text = 'Please use postgres', n = 1) => ({
-    type: 'user', origin: { kind: 'human' }, promptId: 'p' + n, uuid: 'u' + n, timestamp: ts(n), sessionId: SID,
+    type: 'user', origin: { kind: 'human' }, promptSource: 'typed', promptId: 'p' + n, uuid: 'u' + n, timestamp: ts(n), sessionId: SID,
     message: { role: 'user', content: text },
   }),
   humanBlocks: (text = 'Use the blocks', n = 2) => ({
-    type: 'user', origin: { kind: 'human' }, promptId: 'p' + n, uuid: 'u' + n, timestamp: ts(n), sessionId: SID,
+    type: 'user', origin: { kind: 'human' }, promptSource: 'typed', promptId: 'p' + n, uuid: 'u' + n, timestamp: ts(n), sessionId: SID,
     message: { role: 'user', content: [{ type: 'text', text }] },
   }),
   queued: (text = 'mid turn words', n = 3) => ({
@@ -33,15 +33,15 @@ const R = {
     message: { role: 'user', content: '<task-notification>done</task-notification>' },
   }),
   humanSystemReminder: (n = 6) => ({
-    type: 'user', origin: { kind: 'human' }, promptId: 'p' + n, uuid: 'u' + n, timestamp: ts(n), sessionId: SID,
+    type: 'user', origin: { kind: 'human' }, promptSource: 'typed', promptId: 'p' + n, uuid: 'u' + n, timestamp: ts(n), sessionId: SID,
     message: { role: 'user', content: '  <system-reminder>The user toggled a thing</system-reminder>' },
   }),
   humanCommandName: (n = 7) => ({
-    type: 'user', origin: { kind: 'human' }, uuid: 'u' + n, timestamp: ts(n), sessionId: SID,
+    type: 'user', origin: { kind: 'human' }, promptSource: 'typed', uuid: 'u' + n, timestamp: ts(n), sessionId: SID,
     message: { role: 'user', content: '<command-name>/clear</command-name>' },
   }),
   humanLocalCommand: (n = 8) => ({
-    type: 'user', origin: { kind: 'human' }, uuid: 'u' + n, timestamp: ts(n), sessionId: SID,
+    type: 'user', origin: { kind: 'human' }, promptSource: 'typed', uuid: 'u' + n, timestamp: ts(n), sessionId: SID,
     message: { role: 'user', content: '<local-command-stdout>ok</local-command-stdout>' },
   }),
   metaHuman: (n = 9) => ({
@@ -272,7 +272,7 @@ test('readHumanInputs: an AskUserQuestion answer is an owner input bound to its 
   const questions = [{ question: "Pause the team's work now?", header: 'Goal change', multiSelect: false, options: [{ label: 'Yes', description: 'x' }, { label: 'No', description: 'y' }] }];
   fs.writeFileSync(f, `${[
     { type: 'assistant', uuid: 'a1', message: { role: 'assistant', content: [{ type: 'text', text: 'One decision: Set the weekly budget to 5 units?' }] } },
-    { type: 'user', origin: { kind: 'human' }, uuid: 'u1', promptId: 'p1', message: { role: 'user', content: 'yes' } },
+    { type: 'user', origin: { kind: 'human' }, promptSource: 'typed', uuid: 'u1', promptId: 'p1', message: { role: 'user', content: 'yes' } },
     { type: 'assistant', uuid: 'a2', timestamp: '2026-11-02T15:40:02.000Z', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'tu1', name: 'AskUserQuestion', input: { questions } }] } },
     { type: 'user', uuid: 'u2', timestamp: '2026-11-02T15:41:10.000Z', sourceToolAssistantUUID: 'a2', toolUseResult: { questions, answers: { [questions[0].question]: 'Yes' } }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu1', content: 'answered' }] } },
   ].map((r) => JSON.stringify(r)).join('\n')}\n`);
@@ -295,8 +295,8 @@ test('readHumanInputs: the message before counts for one input only; a result th
   const q = (question) => [{ question, header: 'h', multiSelect: false, options: [{ label: 'Yes' }, { label: 'No' }] }];
   fs.writeFileSync(f, `${[
     { type: 'assistant', uuid: 'a1', message: { role: 'assistant', content: [{ type: 'text', text: "Pause the team's work now?" }] } },
-    { type: 'user', origin: { kind: 'human' }, uuid: 'u1', promptId: 'p1', message: { role: 'user', content: 'hmm' } },
-    { type: 'user', origin: { kind: 'human' }, uuid: 'u2', promptId: 'p2', message: { role: 'user', content: 'yes' } },
+    { type: 'user', origin: { kind: 'human' }, promptSource: 'typed', uuid: 'u1', promptId: 'p1', message: { role: 'user', content: 'hmm' } },
+    { type: 'user', origin: { kind: 'human' }, promptSource: 'typed', uuid: 'u2', promptId: 'p2', message: { role: 'user', content: 'yes' } },
     { type: 'assistant', uuid: 'a2', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'tu1', name: 'AskUserQuestion', input: { questions: q('Merge the export fix?') } }] } },
     { type: 'user', uuid: 'u3', sourceToolAssistantUUID: 'a2', toolUseResult: { questions: q("Pause the team's work now?"), answers: { "Pause the team's work now?": 'Yes' } }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu1', content: 'x' }] } },
   ].map((r) => JSON.stringify(r)).join('\n')}\n`);
@@ -318,7 +318,7 @@ test('Copilot round 5: an answer needs its AskUserQuestion tool_use (kept across
   fs.writeFileSync(f, `${lines.map((r) => JSON.stringify(r)).join('\n')}\n`);
   const r1 = T.readHumanInputs(f);
   assert.deepEqual(r1.inputs.filter((i) => i.source === 'human'), []);
-  fs.appendFileSync(f, `${[result('tu1', 'a1'), { type: 'user', origin: { kind: 'human' }, uuid: 'u9', promptId: 'p9', message: { role: 'user', content: 'yes' } }].map((r) => JSON.stringify(r)).join('\n')}\n`);
+  fs.appendFileSync(f, `${[result('tu1', 'a1'), { type: 'user', origin: { kind: 'human' }, promptSource: 'typed', uuid: 'u9', promptId: 'p9', message: { role: 'user', content: 'yes' } }].map((r) => JSON.stringify(r)).join('\n')}\n`);
   const r2 = T.readHumanInputs(f, { fromLine: r1.lastLine, fromOffset: r1.lastOffset, lastAssistant: r1.lastAssistant, pendingAsks: r1.pendingAsks });
   const ins = r2.inputs.filter((i) => i.source === 'human');
   assert.deepEqual(ins.map((i) => [i.text, !!i.asked, !!i.after_assistant]), [['Yes', true, false], ['yes', false, false]]);
@@ -550,3 +550,106 @@ test('a peer message whose own words open with the test marker is a test input; 
   assert.strictEqual(t.classifyRecord({ ...R.humanString('use postgres', 3), origin: { kind: 'human', body: mark } }).source, 'human');
 });
 
+
+// ---- by_person: what counts as the owner's word. The shapes are those of real records; the words are made up. ----
+const chainOf = (...recs) => recs.map((r, i) => ({ sessionId: SID, timestamp: ts(i + 1), entrypoint: 'cli', uuid: `c${i + 1}`, parentUuid: i ? `c${i}` : null, ...r }));
+const W = {
+  typed: (over = {}) => ({ type: 'user', origin: { kind: 'human' }, promptSource: 'typed', turnOrigin: 'human', message: { role: 'user', content: 'build the shed' }, ...over }),
+  program: (over = {}) => ({ type: 'user', promptSource: 'sdk', turnOrigin: 'sdk', message: { role: 'user', content: 'go on' }, ...over }),
+  peer: () => ({ type: 'user', isMeta: true, origin: { kind: 'peer', from: 'x' }, promptSource: 'system', turnOrigin: 'peer', message: { role: 'user', content: 'a session wrote' } }),
+  note: () => ({ type: 'user', isMeta: true, message: { role: 'user', content: 'a companion note' } }),
+  slash: () => ({ type: 'user', message: { role: 'user', content: '<command-name>/status</command-name>' } }),
+  command: (over = {}, tag = 'name') => ({ ...W.typed({ promptSource: undefined }), message: { role: 'user', content: `<command-${tag}>/status</command-${tag}>` }, ...over }),
+  says: () => ({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }] } }),
+  result: () => ({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'x', content: 'out' }] } }),
+  mid: (over = {}) => ({ type: 'attachment', attachment: { type: 'queued_command', prompt: 'paint it red', commandMode: 'prompt', origin: { kind: 'human' }, humanTurn: true, delivery_id: 'd1' }, ...over }),
+};
+const box = (n) => [
+  { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_b', name: 'AskUserQuestion', input: { questions: [{ question: 'Red?', multiSelect: false, options: [{ label: 'Yes' }, { label: 'No' }] }] } }] } },
+  { type: 'user', sourceToolAssistantUUID: `c${n}`, toolUseResult: { questions: [{ question: 'Red?' }], answers: { 'Red?': 'Yes' } }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_b', content: 'Yes' }] } },
+];
+const last = (recs, opts) => { const all = t.readHumanInputs(writeJsonl(recs), opts).inputs; const i = all[all.length - 1]; assert.strictEqual(i.source, 'human'); return i.by_person; };
+
+test('by_person: a message that opens a turn counts with the mark of a prompt box, and with nothing else', () => {
+  for (const over of [{}, { promptSource: 'queued' }, { promptSource: 'suggestion_accepted' }, { promptSource: 'sdk', clientPlatform: 'ios' }, { promptSource: 'sdk', clientPlatform: 'desktop_app', entrypoint: 'claude-desktop' }]) assert.strictEqual(last(chainOf(W.typed(over))), true, JSON.stringify(over));
+  for (const over of [{ promptSource: 'sdk' }, { promptSource: 'sdk', clientPlatform: '' }, { promptSource: 'sdk', clientPlatform: true }, { promptSource: undefined }, { promptSource: 'system' }, { promptSource: 'system', clientPlatform: 'ios' }, { promptSource: 'sdk', entrypoint: 'remote-control' }]) assert.strictEqual(last(chainOf(W.typed(over))), false, JSON.stringify(over));
+  // the mark says how it came in, not who sent it: a peer's message is none of the owner's under any mark
+  const p = t.readHumanInputs(writeJsonl(chainOf({ ...W.peer(), promptSource: 'typed' }))).inputs[0];
+  assert.deepStrictEqual([p.source, p.by_person], ['peer', false]);
+  assert.strictEqual(last(chainOf({ ...W.peer(), promptSource: 'typed' }, W.mid())), false, 'and no person before a mid-turn message');
+  const q = t.readHumanInputs(writeJsonl(chainOf(W.typed(), W.mid({ attachment: { ...W.mid().attachment, origin: { kind: 'peer', from: 'x' } } })))).inputs[1];
+  assert.deepStrictEqual([q.source, q.by_person], ['peer', false]);
+});
+
+test('by_person: a mid-turn message counts when a person spoke last before it, whatever Claude Code or other sessions put between', () => {
+  assert.strictEqual(last(chainOf(W.typed(), W.says(), W.result(), W.mid())), true);
+  assert.strictEqual(last(chainOf(W.typed(), W.peer(), W.says(), W.note(), W.slash(), W.mid())), true);
+  assert.strictEqual(last(chainOf(W.typed({ promptSource: 'sdk', clientPlatform: 'ios' }), W.says(), W.mid())), true);
+  assert.strictEqual(last(chainOf(W.program(), W.typed(), W.mid())), true, 'a person came into a session a program had woken');
+  // a compaction starts a new chain that names the old one
+  const c = chainOf(W.typed(), W.says(), { type: 'system', subtype: 'compact_boundary', parentUuid: null, logicalParentUuid: 'c2' }, { type: 'user', isCompactSummary: true, message: { role: 'user', content: 'so far' } }, W.mid());
+  assert.strictEqual(last(c), true);
+  // a slash command of the terminal carries no promptSource; the words and the tap after it are a person's
+  for (const tag of ['name', 'message']) assert.strictEqual(last(chainOf(W.program(), W.command({}, tag), W.says(), W.mid())), true, tag);
+  assert.strictEqual(last(chainOf(W.program(), W.command(), ...box(3))), true);
+  // one mid-turn message is no proof for the next
+  assert.strictEqual(last(chainOf(W.program(), W.mid(), W.mid())), false);
+});
+
+test('by_person: a mid-turn message does not count after a program\'s prompt, in another kind of session, or with nobody before it', () => {
+  for (const [what, rec] of Object.entries({
+    prompt: W.program(), unmarked: W.typed({ promptSource: 'sdk' }), 'no mark': W.typed({ promptSource: undefined }), command: W.program({ promptSource: undefined }),
+    platform: W.program({ turnOrigin: undefined }), host: { ...W.peer(), turnOrigin: 'host_synthetic' }, 'not typed': { ...W.peer(), turnOrigin: undefined, hostSaysNotTyped: true },
+  })) assert.strictEqual(last(chainOf(W.typed(), W.says(), rec, W.says(), W.mid())), false, what);
+  assert.strictEqual(last(chainOf(W.typed(), W.peer(), W.mid({ entrypoint: 'sdk-cli' }))), false);
+  assert.strictEqual(last(chainOf(W.typed(), { ...W.peer(), entrypoint: 'sdk-cli' }, W.mid())), false, 'it changed in between');
+  assert.strictEqual(last(chainOf(W.peer(), W.says(), W.mid())), false);
+  // followed from record to parent: another run's lines in the same file do not lend it a person
+  const two = chainOf(W.typed(), W.program({ parentUuid: 'c1' }), W.typed({ parentUuid: 'c1' }), W.mid({ parentUuid: 'c2' }));
+  assert.strictEqual(last(two), false);
+  two[3].parentUuid = 'c3';
+  assert.strictEqual(last(two), true);
+});
+
+test('by_person: an answer in a question box counts unless a program\'s prompt came last', () => {
+  assert.strictEqual(last(chainOf(W.typed(), ...box(2))), true);
+  assert.strictEqual(last(chainOf(W.peer(), ...box(2))), true, 'nobody spoke before');
+  assert.strictEqual(last(chainOf(W.typed(), W.program(), ...box(3))), false);
+  assert.strictEqual(last(chainOf(W.program(), W.typed(), ...box(3))), true);
+});
+
+test('by_person: a slash command counts only as the terminal writes it; from any other kind of session the owner\'s next message does', () => {
+  for (const over of [{ entrypoint: 'remote-control' }, { entrypoint: 'sdk-cli' }, { turnOrigin: 'sdk' }, { promptSource: 'sdk' }, { message: { role: 'user', content: 'see <command-name>/status</command-name>' } }]) {
+    const e = over.entrypoint ? { entrypoint: over.entrypoint } : {};
+    const c = [W.command(over), { ...W.says(), ...e }];
+    assert.strictEqual(last(chainOf(...c, W.mid(e))), false, JSON.stringify(over));
+    const [ask, res] = box(3);
+    assert.strictEqual(last(chainOf(...c, { ...ask, ...e }, { ...res, ...e })), false, JSON.stringify(over));
+    // the way out the refusal names: a new message once the turn has ended, and what follows it
+    const anew = W.typed({ promptSource: 'sdk', clientPlatform: 'ios', ...e });
+    assert.strictEqual(last(chainOf(...c, anew)), true);
+    assert.strictEqual(last(chainOf(...c, anew, W.mid(e))), true);
+  }
+});
+
+test('by_person: a program\'s prompt says nothing of the session that continues it in another kind', () => {
+  const start = { ...W.program(), entrypoint: 'sdk-cli' };
+  const [ask, res] = box(3);
+  assert.strictEqual(last(chainOf(start, W.peer(), ask, res)), true);
+  assert.strictEqual(last(chainOf(start, { ...W.peer(), entrypoint: 'sdk-cli' }, { ...ask, entrypoint: 'sdk-cli' }, { ...res, entrypoint: 'sdk-cli' })), false, 'the same kind');
+  assert.strictEqual(last(chainOf(start, W.peer(), W.mid())), false, 'a mid-turn message still needs a person before it');
+  assert.strictEqual(last(chainOf(start, W.peer(), W.typed(), W.mid())), true);
+  // a line that names no kind changes nothing
+  assert.strictEqual(last(chainOf(start, { ...W.says(), entrypoint: undefined }, { ...ask, entrypoint: 'sdk-cli' }, { ...res, entrypoint: 'sdk-cli' })), false);
+});
+
+test('by_person: the message before is found when the read starts after it', () => {
+  for (const [first, want] of [[W.typed(), true], [W.program(), false]]) {
+    const recs = chainOf(first, W.says(), W.mid());
+    const f = writeJsonl(recs.slice(0, 2));
+    const a = t.readHumanInputs(f);
+    fs.appendFileSync(f, `${JSON.stringify(recs[2])}\n`);
+    const b = t.readHumanInputs(f, { fromLine: a.lastLine, fromOffset: a.lastOffset });
+    assert.deepStrictEqual(b.inputs.map((i) => i.by_person), [want]);
+  }
+});

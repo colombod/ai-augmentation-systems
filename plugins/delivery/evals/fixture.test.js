@@ -84,6 +84,8 @@ test('stamp hook as a process: rewrites the transcript in place and exits 0', ()
     assert.equal(r.status, 0);
     assert.equal(fs.statSync(tr).size, before);
     assert.match(fs.readFileSync(tr, 'utf8'), /"origin":\{"kind":"human"\}/);
+    // the evaluated role may act on it as the owner's word
+    assert.deepEqual(transcript.readHumanInputs(tr).inputs.map((i) => [i.source, i.by_person]), [['human', true]]);
     const bad = spawnSync(process.execPath, [path.join(__dirname, 'lib', 'stamp.js')], { input: 'not json', encoding: 'utf8' });
     assert.equal(bad.status, 0);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }

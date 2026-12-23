@@ -615,7 +615,7 @@ test('8l1.3.4.1.1: a rule taken out of the manifest, or whose record stops verif
 function ownerInput(root, text) {
   const log = require('./lib/operator-log.js');
   const tr = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'prep-tr-')), 't.jsonl');
-  fs.writeFileSync(tr, `${JSON.stringify({ sessionId: 's1', type: 'user', origin: { kind: 'human' }, promptId: 'p1', uuid: 'u1', timestamp: new Date(Date.now() + 60e3).toISOString(), message: { role: 'user', content: text } })}\n`);
+  fs.writeFileSync(tr, `${JSON.stringify({ sessionId: 's1', type: 'user', origin: { kind: 'human' }, promptSource: 'typed', promptId: 'p1', uuid: 'u1', timestamp: new Date(Date.now() + 60e3).toISOString(), message: { role: 'user', content: text } })}\n`);
   log.syncTranscript({ projectRoot: root, transcriptPath: tr, sessionId: 's1', instance: 'chief-of-staff', role: 'chief-of-staff', host: 'pc', now: new Date() });
   return log.listInputs(root, { source: 'human' }).pop().id;
 }

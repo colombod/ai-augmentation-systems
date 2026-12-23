@@ -226,7 +226,7 @@ test('operator lines: unpublished entries, inputs pending a record and inferred 
   const SID = 'sess-cos';
   const tr = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'status-tr-')), 't.jsonl');
   const texts = ['Use Postgres for the orders service.', 'ok thanks', 'Ship the checkout flow behind a flag.', 'What about the mobile app?', 'Also look at billing later.'];
-  fs.writeFileSync(tr, texts.map((t, i) => JSON.stringify({ type: 'user', origin: { kind: 'human' }, promptId: 'p' + i, uuid: 'u' + i,
+  fs.writeFileSync(tr, texts.map((t, i) => JSON.stringify({ type: 'user', origin: { kind: 'human' }, promptSource: 'typed', promptId: 'p' + i, uuid: 'u' + i,
     timestamp: `2026-10-13T10:00:0${i}.000Z`, sessionId: SID, message: { role: 'user', content: t } })).join('\n') + '\n');
   log.syncTranscript({ projectRoot: root, transcriptPath: tr, sessionId: SID, instance: 'chief-of-staff', role: 'chief-of-staff', host: 'pc' });
   const COS = { instance: 'chief-of-staff', role: 'chief-of-staff', session_id: SID, host: 'pc', machine: R.machineId() };
@@ -270,7 +270,7 @@ test('operator lines leave the exit code alone: no drift still exits 0 with pend
   const log = require('./lib/operator-log.js');
   const root = scratchProject();
   const tr = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'status-tr-')), 't.jsonl');
-  fs.writeFileSync(tr, JSON.stringify({ type: 'user', origin: { kind: 'human' }, promptId: 'p1', uuid: 'u1', timestamp: '2026-10-13T10:00:00.000Z',
+  fs.writeFileSync(tr, JSON.stringify({ type: 'user', origin: { kind: 'human' }, promptSource: 'typed', promptId: 'p1', uuid: 'u1', timestamp: '2026-10-13T10:00:00.000Z',
     sessionId: 's', message: { role: 'user', content: 'Ship the checkout flow behind a flag.' } }) + '\n');
   log.syncTranscript({ projectRoot: root, transcriptPath: tr, sessionId: 's', instance: 'chief-of-staff', role: 'chief-of-staff', host: 'pc' });
   const now = new Date().toISOString();
@@ -338,7 +338,7 @@ test('Copilot: when the unpublished count is not available, the status says why 
   const log = require('./lib/operator-log.js');
   const root = scratchProject(); // not a git repository: the records are local only
   const tr = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'status-tr-')), 't.jsonl');
-  fs.writeFileSync(tr, JSON.stringify({ type: 'user', origin: { kind: 'human' }, promptId: 'p1', uuid: 'u1', timestamp: '2026-10-13T10:00:00.000Z', sessionId: 's', message: { role: 'user', content: 'Ship it.' } }) + '\n');
+  fs.writeFileSync(tr, JSON.stringify({ type: 'user', origin: { kind: 'human' }, promptSource: 'typed', promptId: 'p1', uuid: 'u1', timestamp: '2026-10-13T10:00:00.000Z', sessionId: 's', message: { role: 'user', content: 'Ship it.' } }) + '\n');
   log.syncTranscript({ projectRoot: root, transcriptPath: tr, sessionId: 's', instance: 'chief-of-staff', role: 'chief-of-staff', host: 'pc' });
   const s = teamStatus(root, { now: NOW, staleHours: 2, bdCheck: () => true, host: 'pc' });
   assert.equal(s.operator.unpublished_reason, 'not a git repository');

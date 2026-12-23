@@ -368,6 +368,29 @@ const RESTORE_HINT = (root, rel) => {
 };
 const REHOST_HINT = (inst) => `run operator.js rehost --instance ${inst} --reason "<why this instance moved>" from the new place first`;
 
+// The one check that a stored human input is the owner's own word (lib/transcript.js says what counts). Every record
+// that rests on an input passes it, when made and on every read, so every path that acts on the owner's words does.
+// Null, or what to tell the role: the words stay readable, and the question that makes them count, to be put once.
+// The box offers the owner's words themselves as the answer, so whatever needed them can quote them.
+const NOT_MINE = 'I did not write this';
+function personProblem(st, input, rec) {
+  if (st.byPerson(input)) return null;
+  const say = `${input.id} does not show that a person typed or tapped it, so it stays readable and authorises nothing`;
+  // the way that works, for a box that was refused and for an answer to the one below that is
+  const anew = 'ask the owner to send the words as a new message while this session is idle';
+  // a goal field changes on its own question only, so the owner is sent straight to that one
+  const goal = ((rec && rec.scope && rec.scope.labels) || []).map((l) => /^goal:([^=]+)=(.*)$/s.exec(l)).find(Boolean);
+  const field = goal && `the question of goal.js ask ${goal[1]} ${JSON.stringify(goal[2])}`;
+  if (input.asked) return `${say}: its question box was answered after a program's prompt. ${anew[0].toUpperCase()}${anew.slice(1)}${field ? `, then put ${field} again` : ', and cite that message'}`;
+  if (field) return `${say}. Put ${field} to the owner instead. If the answer is refused too, ${anew}, then put it again`;
+  const words = normalizeWs(String((rec && rec.quote) || input.text)).trim().slice(0, 300);
+  const box = { questions: [{ question: `A message reached the team without proof that you wrote it. Is this what you want: "${words}"`, header: 'Your words', multiSelect: false,
+    options: [{ label: words, description: 'Yes, these are my words' }, { label: NOT_MINE, description: 'The team leaves it aside' }] }] };
+  const done = st.inputs().filter((e) => e.asked && e.asked.question === box.questions[0].question && st.byPerson(e)).pop();
+  if (done) return `${say}. The owner has already answered the question about it, in ${done.id}: ${done.text === NOT_MINE ? 'the owner did not write it, so leave it aside' : 'cite that one, with the words given there'}`;
+  return `${say}. Ask the owner once, with AskUserQuestion and this input, then cite the answer (operator.js pending lists it); if the answer is refused too, ${anew}: ${JSON.stringify(box)}`;
+}
+
 // THE rules. Called before a record is appended (mode 'write') and again for every record on read
 // (mode 'read'), against the records that were already valid. Returns null or { code, message }.
 function validateCore(st, rec, view, mode) {
@@ -433,6 +456,8 @@ function validateCore(st, rec, view, mode) {
     // order and one-answer-per-input), the sentence is an answer, not a question (fwa.1)
     const answering = Array.isArray(rec.answers) && rec.answers.length > 0;
     if (qc.question && !answering) return { err: bad('quote_is_question', `the sentence containing the quote is a question, not an instruction; cite the operator's answer to it (operator.js pending lists inputs), or, when this sentence answers an open question, pass --answers q-...`) };
+    // last, so that not_by_person alone means nothing else is wrong with the citation (goal.js keeps a stop on it)
+    if (input.source === 'human') { const pp = personProblem(st, input, rec); if (pp) return { err: bad('not_by_person', pp) }; }
     return { input, qc };
   };
 
@@ -865,9 +890,12 @@ function makeStore(root, opts = {}) {
       return r;
     },
     localInput(id) {
-      if (!st._inputs) st._inputs = new Map(log.listInputs(root).map((e) => [e.id, e]));
+      if (!st._inputs) { const list = log.listInputs(root); st._inputs = new Map(list.map((e) => [e.id, e])); st._person = log.personCheck(list); }
       return st._inputs.get(id) || null;
     },
+    inputs() { st.localInput(''); return [...st._inputs.values()]; },
+    // whether a stored input is a person's own word (operator-log.js personCheck)
+    byPerson(e) { st.localInput(e.id); return st._person(e); },
     input(id) {
       let e = st.localInput(id);
       if (!e && st.miss()) e = st.localInput(id);
@@ -1477,6 +1505,7 @@ function verifyRecord(projectRoot, id, opts = {}) {
     // verify is how a role takes an id as the operator's word (team rule 12): a message from another
     // session, a tool's prompt or an input of unknown origin is captured too, and is none of that
     else if (e.source !== 'human') fail('not_human', `${id} is ${e.source ? `${aWord(e.source)} message` : 'an input with no recorded source'}, not the owner's own words`);
+    else { const pp = personProblem(st, e, null); if (pp) fail('not_by_person', pp); }
     return finish();
   }
 

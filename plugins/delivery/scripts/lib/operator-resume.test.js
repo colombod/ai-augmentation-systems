@@ -14,7 +14,7 @@ const log = require('./operator-log.js');
 
 const mk = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 const human = (text, n, sessionId, extra = {}) => ({
-  type: 'user', origin: { kind: 'human' }, promptId: `p${n}`, uuid: `u${n}`,
+  type: 'user', origin: { kind: 'human' }, promptSource: 'typed', promptId: `p${n}`, uuid: `u${n}`,
   timestamp: `2026-11-04T08:37:${String(n % 60).padStart(2, '0')}.000Z`, sessionId,
   message: { role: 'user', content: text }, ...extra,
 });

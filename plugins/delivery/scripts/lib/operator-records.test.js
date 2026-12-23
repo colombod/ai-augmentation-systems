@@ -18,7 +18,7 @@ process.env.GIT_TERMINAL_PROMPT = '0';
 const SID = 'sess-1';
 const mk = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 const human = (text, n, extra = {}) => ({
-  type: 'user', origin: { kind: 'human' }, promptId: 'p' + n, uuid: 'u' + n,
+  type: 'user', origin: { kind: 'human' }, promptSource: 'typed', promptId: 'p' + n, uuid: 'u' + n,
   timestamp: `2099-10-13T10:00:${String(n % 60).padStart(2, '0')}.000Z`, sessionId: SID,
   message: { role: 'user', content: text }, ...extra,
 });
@@ -1693,4 +1693,100 @@ test('a record citing an input with no asked and fewer stored fields keeps its v
   const hop = hopOf(v, 'in-pc-000001');
   assert.ok(!('asked' in hop) && !('after_assistant' in hop));
   assert.strictEqual(hop.text, storedLines(root)[0].text);
+});
+
+// ---- only words a person typed or tapped authorise ----
+const unproven = (text, n) => human(text, n, { promptSource: 'sdk' });
+const answerBox = (q, label, n) => [
+  { type: 'assistant', uuid: `a${n}`, sessionId: SID, timestamp: `2099-10-13T10:00:${n}.000Z`, message: { role: 'assistant', content: [{ type: 'tool_use', id: `t${n}`, name: 'AskUserQuestion', input: { questions: [q] } }] } },
+  { type: 'user', uuid: `r${n}`, parentUuid: `a${n}`, sourceToolAssistantUUID: `a${n}`, sessionId: SID, timestamp: `2099-10-13T10:01:${n}.000Z`, toolUseResult: { questions: [q], answers: { [q.question]: label } }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `t${n}`, content: label }] } },
+];
+
+test('words no person is shown to have typed stay readable and authorise nothing; the refusal gives the question once, and its answer counts', () => {
+  const root = mk('oprec-proj-');
+  writeManifest(root);
+  const recs = [unproven('stop everything now', 1)];
+  const f = writeTranscript(recs);
+  sync(root, f);
+  const make = (cite, quote) => R.recordDecision({ projectRoot: root, cite, quote, statement: 'stop', scope: {}, by: COS });
+  const refusal = (fn) => { try { fn(); } catch (err) { return err; } return assert.fail('it was recorded'); };
+  const no = refusal(() => make('in-pc-000001', 'stop everything'));
+  assert.strictEqual(no.code, 'not_by_person');
+  assert.match(no.message, /in-pc-000001 does not show that a person typed or tapped it, so it stays readable and authorises nothing\. Ask the owner once[^{]*if the answer is refused too, ask the owner to send the words as a new message while this session is idle: \{/);
+  assert.strictEqual(log.getInput(root, 'in-pc-000001').text, 'stop everything now');
+  const v = R.verifyRecord(root, 'in-pc-000001');
+  assert.deepStrictEqual([v.ok, v.code, v.chain[0].text], [false, 'not_by_person', 'stop everything now']);
+  const q = JSON.parse(no.message.slice(no.message.indexOf('{'))).questions[0];
+  assert.deepStrictEqual(q.options.map((o) => o.label), ['stop everything', 'I did not write this']);
+
+  // another question answered, or this one answered after a program's prompt, is no answer to it
+  const [ask, res] = answerBox(q, 'stop everything', 30);
+  sync(root, writeTranscript([unproven('go', 2), { ...ask, parentUuid: 'u2' }, res, ...answerBox({ ...q, question: 'Red?' }, 'stop everything', 31)]));
+  assert.deepStrictEqual(log.listInputs(root, {}).map((e) => e.by_person), [false, false, false, true]);
+  assert.match(refusal(() => make('in-pc-000001', 'stop everything')).message, /Ask the owner once/);
+
+  recs.push(...answerBox(q, 'stop everything', 20));
+  // no program's prompt before the box: the owner answers in a session of its own
+  const f2 = writeTranscript(recs.slice(1));
+  sync(root, f2);
+  // the answer is the owner's words themselves, so it serves where the first message was to serve
+  const rec = make('in-pc-000005', 'stop everything');
+  assert.strictEqual(R.verifyRecord(root, rec.id).ok, true);
+  assert.strictEqual(require('./owner-words.js').stopRecordFor(rec.id, root).ok, true);
+  const again = refusal(() => make('in-pc-000001', 'stop everything')).message;
+  assert.match(again, /The owner has already answered the question about it, in in-pc-000005: cite that one, with the words given there$/);
+  // the owner says no: nobody is sent to cite that
+  const other = mk('oprec-proj-');
+  writeManifest(other);
+  sync(other, f);
+  sync(other, writeTranscript(answerBox(q, q.options[1].label, 21)));
+  assert.throws(() => R.recordDecision({ projectRoot: other, cite: 'in-pc-000001', quote: 'stop everything', statement: 'stop', scope: {}, by: COS }), /in in-pc-000002: the owner did not write it, so leave it aside$/);
+});
+
+test('a box answered after a program\'s prompt does not count, and the refusal says what does', () => {
+  const root = mk('oprec-proj-');
+  writeManifest(root);
+  const q = { question: 'Ship it?', multiSelect: false, options: [{ label: 'Ship it today' }, { label: 'No' }] };
+  const [ask, res] = answerBox(q, 'Ship it today', 20);
+  sync(root, writeTranscript([unproven('go', 1), { ...ask, parentUuid: 'u1' }, res]));
+  assert.throws(() => R.recordDecision({ projectRoot: root, cite: 'in-pc-000002', quote: 'Ship it today', statement: 'ship', scope: {}, by: COS }),
+    (e) => e.code === 'not_by_person' && /answered after a program's prompt\. Ask the owner to send the words as a new message while this session is idle, and cite that message$/.test(e.message));
+});
+
+test('a record made before this release still verifies when newer entries follow; one on an unmarked input stored later does not', () => {
+  const root = mk('oprec-proj-');
+  writeManifest(root);
+  // what an older plugin stored: the same entry without the mark
+  const old = (n, captured) => chain.appendEntry(path.join(log.opDir(root), 'inputs', 'pc', '2026-10.ndjson'), () => ({ id: `in-pc-00000${n}`, host: 'pc', ts: captured, captured_at: captured, session_id: SID, instance: 'chief-of-staff',
+    role: 'chief-of-staff', source: 'human', text: 'use postgres', text_sha256: require('crypto').createHash('sha256').update('use postgres').digest('hex'), ext_id: `x${n}`, uuid: `x${n}`, transcript_ref: null }));
+  fs.mkdirSync(path.join(log.opDir(root), 'inputs', 'pc'), { recursive: true });
+  old(1, '2026-10-01T10:00:00.000Z');
+  const make = (cite) => R.recordDecision({ projectRoot: root, cite, quote: 'use postgres', statement: 'postgres', scope: {}, by: COS });
+  const before = make('in-pc-000001').id;
+  sync(root, writeTranscript([human('and redis', 1)]));
+  assert.strictEqual(R.verifyRecord(root, before).ok, true);
+  old(3, '2026-10-20T10:00:00.000Z');
+  assert.throws(() => make('in-pc-000003'), (e) => e.code === 'not_by_person');
+  assert.strictEqual(R.verifyRecord(root, before).ok, true);
+});
+
+test('a goal field is sent to its own question, and an answer typed under Other is one to cite', () => {
+  const root = mk('oprec-proj-');
+  writeManifest(root);
+  const f = writeTranscript([unproven('set the budget to 5', 1)]);
+  sync(root, f);
+  const say = (cite, quote, labels = [], over = {}) => { try { R.recordDecision({ projectRoot: root, cite, quote, statement: 'x', scope: { labels }, by: COS, ...over }); } catch (e) { return [e.code, e.message]; } return assert.fail('recorded'); };
+  const [code, text] = say('in-pc-000001', 'set the budget to 5', ['goal:budget.weekly_units=5']);
+  assert.strictEqual(code, 'not_by_person');
+  assert.match(text, /Put the question of goal\.js ask budget\.weekly_units "5" to the owner instead\. If the answer is refused too, ask the owner to send the words as a new message while this session is idle, then put it again$/);
+  const plain = say('in-pc-000001', 'set the budget to 5')[1];
+  const q = JSON.parse(plain.slice(plain.indexOf('{'))).questions[0];
+  sync(root, writeTranscript(answerBox(q, 'make it 6 units', 20)));
+  assert.match(say('in-pc-000001', 'set the budget to 5')[1], /in in-pc-000002: cite that one, with the words given there$/);
+  // the goal question's own box refused: a message, then that question again
+  const [ask, res] = answerBox({ ...q, question: 'Set it?' }, 'Yes do it now', 30);
+  sync(root, writeTranscript([unproven('go', 3), { ...ask, parentUuid: 'u3' }, res]));
+  assert.match(say('in-pc-000004', 'Yes do it now', ['goal:budget.weekly_units=5'])[1], /while this session is idle, then put the question of goal\.js ask budget\.weekly_units "5" again$/);
+  // anything else wrong with the citation is said first
+  assert.strictEqual(say('in-pc-000001', 'set the budget to 50')[0] === 'not_by_person', false);
 });
