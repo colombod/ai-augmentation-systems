@@ -196,7 +196,7 @@ is read from the environment only, sent only as the `Authorization` header to
 only override is the `DELIVERY_JUDGE_ENDPOINT` environment variable, accepted for a loopback address
 only (the tests' fake provider). Gateways are not supported yet. Unknown keys are ignored with a
 warning. `block_threshold` must be 0.5 to 0.95 and `warn_threshold` 0.2 to `block_threshold`; out of range,
-the judge stays off and the regex decides. `judge.js` reads the configuration only from the project of the session's role marker (or,
+the judge stays off and each script goes on without it. `judge.js` reads the configuration only from the project of the session's role marker (or,
 outside a role, `DELIVERY_PROJECT_ROOT`); it takes no `--project`.
 
 The catalogue is `judge/questions.json`, versioned per question:
@@ -1137,8 +1137,7 @@ The owner runs the enterprise; the Chief of Staff runs the team for the owner (R
   '<exact steps>' [--expect '<what they see>'] [--check '<read-back>'] [--bead <id>]` (decisions also
   `--about scope|money|irreversible --question q-...`). A check of whether something works, or a relay
   into another session in any wording, is refused whatever the kind; retrying a sign-in or testing a
-  connection inside an owner-only step is fine. An open step exempts a message's order only for the
-  same action (the same first verb and shared words), not for a shared place name. `owner-queue.js list` is the daily batch;
+  connection inside an owner-only step is fine. `owner-queue.js list` is the daily batch;
   `owner-queue.js done <id>` closes a step and prints its read-back. Only the Chief of Staff writes it;
   rows are append-only under `.delivery/owner-queue/`.
 - **Owner messages are not checked.** No hook reads what the Chief of Staff or the Product Manager writes

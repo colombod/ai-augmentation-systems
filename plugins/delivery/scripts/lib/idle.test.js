@@ -85,7 +85,7 @@ test('R-43: an idle team is recorded as one warning by the instance that read it
   assert.match(I.idleLine(s), /^Idle: 2 ready items/);
 });
 
-test('R-43 I1: with bd hanging, the idle read gives up at its bd time limit', () => {
+test('R-43 I1: with bd hanging, the idle read gives up in time', () => {
   const { makeBd } = require('./bd.js');
   const root = project();
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'idle-slow-'));
