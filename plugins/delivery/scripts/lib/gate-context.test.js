@@ -77,7 +77,7 @@ test('whoAmI freshens the root it returns, so every gate script reads what the r
 });
 
 // followMain: what the host's hourly look does to a project checkout (upgrade-teams.js followProjects). Real git.
-const { followMain } = require('./gate-context.js');
+const { followMain } = require('./follow-main.js');
 const head = (d) => git(d, 'rev-parse', 'HEAD');
 const status = (d) => git(d, 'status', '--porcelain', '--ignored', '--untracked-files=all');
 const push = (clone, files, msg = 'more') => {

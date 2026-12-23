@@ -30,8 +30,11 @@ function read(env, home, now) {
   for (const k of ['lookedAt', 'nextAt', 'lastAt']) if (iso(j[k])) out[k] = j[k];
   if (Number.isInteger(j.failures) && j.failures >= 0) out.failures = j.failures;
   if (j.lastResult === 'ok' || j.lastResult === 'failed') out.lastResult = j.lastResult;
-  // teams: { root: hash of the team.json the last full upgrade applied there } (watchdog.js autoUpgrade)
+  // teams: { root: hash of the team.json the last full upgrade applied there }; stuck: { root: looks in a row that could
+  // not bring it up to date }; pending: a retired role's install waits for its session to end (watchdog.js autoUpgrade)
   if (j.teams && typeof j.teams === 'object' && !Array.isArray(j.teams)) out.teams = Object.fromEntries(Object.entries(j.teams).filter(([, v]) => typeof v === 'string'));
+  if (j.stuck && typeof j.stuck === 'object' && !Array.isArray(j.stuck)) out.stuck = Object.fromEntries(Object.entries(j.stuck).filter(([, v]) => Number.isInteger(v)));
+  if (j.pending === true) out.pending = true;
   const t = now ? Date.parse(now) : NaN;
   if (Number.isFinite(t)) {
     if (out.lookedAt && Date.parse(out.lookedAt) > t) delete out.lookedAt;

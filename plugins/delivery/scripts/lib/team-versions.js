@@ -110,6 +110,15 @@ function roleFolders(root, { unprepared = false } = {}) {
     if (role && role.retired) { retired.push({ instance, role: M.canonicalRoleId(role.id), dir }); continue; }
     if (unprepared || fs.existsSync(path.join(dir, MARKER))) folders.push({ instance, role: M.canonicalRoleId(role.id), dir });
   }
+  // a team.json that takes another project's name leads to that project's role folders: none of it is this project's to
+  // install into, prepare, restart or start, so the whole team.json is refused until it names its own
+  for (const { instance, dir } of folders) {
+    const m = readJson(path.join(dir, MARKER)).value;
+    if (!m || typeof m.instance !== 'string' || typeof m.project_root !== 'string') continue; // no owner named: repaired by preparing it again
+    const moved = real(m.project_root) !== real(root) && !fs.existsSync(path.join(m.project_root, M.TEAM_REL)); // a project that was moved
+    const why = moved ? null : notItsFolder(dir, instance, root);
+    if (why) return { problem: `the team at ${root} is refused: its team.json (project "${team.project}") names ${dir} for ${instance}, which is not its folder (${why})` };
+  }
   return { folders, retired, team, roster, named: new Set(M.expandInstances(team).map((i) => i.instance)) };
 }
 
@@ -271,6 +280,7 @@ function snapshot({ roots, config, live, loadedOf = () => null, unitOf = () => n
   const reference = rel.version || newestOf(all.filter((x) => !x.retired).map((x) => x.installed).filter(Boolean));
   const referenceFrom = rel.version ? rel.from : reference ? 'the newest installed: the release could not be read' : null;
   const sessionProblems = [];
+  const teamProblems = products.filter((p) => p.problem).length; // a project refused as a whole, one line each
   let uninstalls = 0; // retired roles' installs the upgrade has yet to remove, with no session in the way
   for (const p of products) {
     for (const x of p.folders) {
@@ -313,7 +323,7 @@ function snapshot({ roots, config, live, loadedOf = () => null, unitOf = () => n
     }
   }
   // restartOnly: every folder is installed and prepared on the reference and only running sessions are on an older one
-  return { released: rel.version || null, releasedFrom: rel.from || null, reference, referenceFrom, products, mismatched, sessionsWait: sessionProblems.length > 0 && problems.length === sessionProblems.length + uninstalls, stale: found.stale, strays: found.strays, unresolved: found.unresolved, problems, sessionProblems, restartOnly: problems.length > 0 && problems.length === sessionProblems.length, ok: problems.length === 0, liveKnown: Array.isArray(live), pluginRoot, narrowed: narrow ? roots.map((r) => path.resolve(r)) : null };
+  return { released: rel.version || null, releasedFrom: rel.from || null, reference, referenceFrom, products, mismatched, sessionsWait: sessionProblems.length > 0 && problems.length === sessionProblems.length + uninstalls + teamProblems, stale: found.stale, strays: found.strays, unresolved: found.unresolved, problems, sessionProblems, restartOnly: sessionProblems.length > 0 && problems.length === sessionProblems.length, ok: problems.length === 0, liveKnown: Array.isArray(live), pluginRoot, narrowed: narrow ? roots.map((r) => path.resolve(r)) : null };
 }
 
 // The text of a snapshot: one block per product, then the verdict with the fix.

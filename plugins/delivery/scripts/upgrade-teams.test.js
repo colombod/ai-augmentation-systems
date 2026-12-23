@@ -465,9 +465,10 @@ test('upgrade-teams: an install is removed only from the folder whose marker nam
   const fa = fakeClaude(a);
   const ra = go(a, [], fa, { rootDeps: { ...a.rootDeps, roots: [...a.rootDeps.roots, copy] } });
   assert.deepEqual(uninstalled(fa), [], ra.out);
-  assert.equal(named(ra.out).length, 1, ra.out);
-  assert.match(ra.out, new RegExp(`garden/builder: retired in ${copy}/\\S+team\\.json, but ${a.garden.dirs.builder} is not its folder \\(its role marker says it is builder of ${a.garden.root}\\): the install there is left as it is`));
-  assert.equal(named(read(a).out).length, 1);
+  // its other role leads to the first checkout's folder as well: the copy is refused whole
+  assert.match(ra.out, new RegExp(`^garden-copy: the team at ${copy} is refused: its team\\.json \\(project "garden"\\) names ${a.garden.dirs['product-manager']} for product-manager, which is not its folder`, 'm'));
+  assert.ok(ra.prepared.every((p) => p.root !== copy), 'no folder is prepared for the copy');
+  assert.match(named(read(a).out).join('\n'), /is refused/);
 
   // a folder renamed by hand: at the retired role's path, holding the live builder-1
   const b = host({ released: '0.65.19' });
@@ -695,13 +696,19 @@ test('the host\'s hourly look, every folder already on the release: a role retir
   assert.match(out, /^garden: the project folder is brought up to date, /m);
   assert.equal(g.head(h.garden.root), now);
   assert.deepEqual(removed(), [], 'never under an open session');
-  assert.deepEqual(prepared.sort(), ['acme/builder', 'acme/chief-of-staff', 'garden/product-manager'], 'every other folder is prepared again from the new manifest');
+  assert.deepEqual(prepared, ['garden/product-manager'], 'the folders of the project that changed are prepared again, and no other');
+  // the open session holds the removal alone: no folder is prepared again and again for it
+  prepared = [];
+  look('2026-12-23T12:30:02Z');
+  look('2026-12-23T13:00:03Z');
+  assert.deepEqual([prepared, removed()], [[], []]);
   // the session is gone: the next attempt removes it, with nobody asking
   live = [];
-  look('2026-12-23T13:00:03Z');
-  assert.deepEqual(removed(), [h.garden.dirs.builder]);
-  prepared = [];
+  look('2026-12-23T13:30:03Z');
   look('2026-12-23T14:00:04Z');
+  assert.deepEqual([prepared, removed()], [[], [h.garden.dirs.builder]]);
+  prepared = [];
+  look('2026-12-23T14:30:04Z');
   assert.deepEqual(prepared, [], 'applied once, and done');
   // a local file in the way: said, one open warning in that project, everything as it was; gone, it is resolved
   const last = g.merge('notes.md', 'theirs\n');
@@ -716,4 +723,125 @@ test('the host\'s hourly look, every folder already on the release: a role retir
   look('2026-12-23T17:00:07Z');
   assert.equal(g.head(h.garden.root), last);
   assert.deepEqual(open(), []);
+});
+
+// a host whose hourly look runs with fakes for the marketplace and the installs, and real git
+function hourly(h) {
+  const watchdog = require('./watchdog.js');
+  const Wn = require('./lib/warnings.js');
+  const env = { ...GIT_ENV, DELIVERY_SEALED_RUN: '1', CLAUDE_CONFIG_DIR: h.config, XDG_STATE_HOME: path.join(h.base, 'state') };
+  const fc = fakeClaude(h);
+  const s = { env, fc, prepared: [], restarted: [], live: [], refuse: null, projects: undefined, loaded: null };
+  const prepare = (installPath) => ({ pluginRoot: installPath, prepareRole: (o) => {
+    const name = `${path.basename(o.projectRoot)}/${o.instance}`;
+    if (s.refuse && s.refuse(o)) throw new Error('manifest invalid:\n  team.json: roles[0] has no model');
+    s.prepared.push(name); h.prepared(path.join(o.teamDir, o.instance), path.basename(o.pluginRoot));
+  } });
+  const revive = (root, team, o) => { s.restarted.push(...o.restartOnly.map((i) => `${path.basename(root)}/${i}`)); return { restarted: Object.fromEntries(o.restartOnly.map((i) => [i, { pid: 1 }])) }; };
+  s.look = (at) => { s.prepared = []; s.restarted = []; return watchdog.autoUpgrade(h.acme.root, { env, home: h.base, now: at, dryRun: false, deps: { live: s.live, loadedOf: () => s.loaded, paused: false, refresh: () => ({ ok: true }), projects: s.projects, upgradeDeps: { run: fc.run, bin: 'fakeclaude', prepare, revive, live: s.live, rootDeps: h.rootDeps, runDeps: { ps: () => '' }, reviveDeps: { loadedOf: () => s.loaded, pausedOf: () => false, unitOf: () => null } } } }).join('\n'); };
+  s.open = (p, kind) => Wn.list(p.root).filter((w) => w.kind === kind && !w.acked_by).map((w) => w.detail);
+  return s;
+}
+
+test('a team.json that takes another project\'s name touches none of that project\'s role folders: it is refused whole, with a warning in it, by hand and at the hourly look, and the others go on', () => {
+  const h = host({ released: '0.65.19' });
+  const g = withGit(h, h.garden);
+  const s = hourly(h);
+  s.look('2026-12-23T10:00:00Z');
+  // garden's team.json now says it is acme, whose builder it then leads to
+  const was = fs.readFileSync(path.join(h.garden.root, TEAM), 'utf8');
+  g.merge(TEAM, g.team((t) => { t.project = 'acme'; }));
+  const markers = () => Object.values(h.acme.dirs).map((d) => JSON.parse(fs.readFileSync(path.join(d, '.delivery-role.json'), 'utf8')).project_root);
+  const checkout = path.join(h.acme.dirs.builder, 'project');
+  git(h.acme.dirs.builder, 'clone', '-q', path.join(h.base, 'garden.git'), 'project');
+  git(checkout, 'reset', '-q', '--hard', 'HEAD~1');
+  const old = git(checkout, 'rev-parse', 'HEAD');
+  const out = s.look('2026-12-23T11:00:01Z');
+  assert.match(out, /its team\.json \(project "acme"\) names \S+acme-team\/builder for builder, which is not its folder/);
+  assert.deepEqual(s.prepared, [], 'nothing is prepared for it');
+  assert.equal(git(checkout, 'rev-parse', 'HEAD'), old, 'nor is a role\'s checkout touched');
+  assert.deepEqual(markers(), [h.acme.root, h.acme.root]);
+  assert.equal(s.open(h.garden, 'project-held').length, 1);
+  assert.deepEqual([s.open(h.acme, 'project-held'), s.open(h.acme, 'upgrade')], [[], []]);
+  assert.match(require('./lib/team-versions.js').startProblem(h.garden.root, h.acme.dirs.builder, { config: h.config }), /is refused/);
+  const hand = go(h, [], fakeClaude(h), { env: { ...GIT_ENV, CLAUDE_CONFIG_DIR: h.config } });
+  assert.equal(hand.code, 1);
+  assert.deepEqual([...new Set(hand.prepared.map((p) => p.root))], [h.acme.root], 'the other project is upgraded');
+  // corrected on the remote: the next look takes it, and the warning ends
+  g.merge(TEAM, was);
+  s.look('2026-12-23T12:00:02Z');
+  assert.deepEqual(s.open(h.garden, 'project-held'), []);
+});
+
+test('the hourly look: one project\'s invalid team.json holds up no other project\'s upgrade or restart, backs nothing off, and is taken as soon as it is fixed', () => {
+  const h = host({ released: '0.65.19' });
+  const s = hourly(h);
+  s.look('2026-12-23T10:00:00Z');
+  const file = path.join(h.garden.root, TEAM);
+  const was = fs.readFileSync(file, 'utf8');
+  for (const [n, broken] of [[11, () => fs.writeFileSync(file, '{ not json')], [15, () => { fs.writeFileSync(file, `${was}\n`); s.refuse = (o) => o.projectRoot === h.garden.root; }]]) {
+    broken();
+    // another project's folder is on an older version, and a session of it loaded one
+    h.set(h.acme.dirs.builder, '0.65.18');
+    s.live = [{ cwd: h.acme.dirs['chief-of-staff'], sessionId: 's', status: 'idle', pid: 1 }];
+    s.loaded = '0.65.18';
+    const out = s.look(`2026-12-23T${n}:00:01Z`);
+    assert.deepEqual(s.prepared, ['acme/builder'], out);
+    assert.deepEqual(s.restarted, ['acme/chief-of-staff'], out);
+    assert.equal(s.open(h.garden, 'project-held').length, 1, out);
+    assert.deepEqual(s.open(h.acme, 'upgrade'), [], 'it is no failed upgrade');
+    s.loaded = '0.65.19';
+    s.look(`2026-12-23T${n + 1}:00:02Z`);
+    fs.writeFileSync(file, `${was}${' '.repeat(n)}`); s.refuse = null;
+    s.look(`2026-12-23T${n + 2}:00:03Z`);
+    assert.deepEqual(s.prepared.sort(), ['garden/builder', 'garden/product-manager'], 'the next look applies it');
+    assert.deepEqual(s.open(h.garden, 'project-held'), []);
+  }
+});
+
+test('the hourly look: a project that cannot be brought up to date for a passing reason is a warning from the third look in a row', () => {
+  const h = host({ released: '0.65.19' });
+  const s = hourly(h);
+  let state = 'unreachable';
+  s.projects = (roots) => ({ lines: [], projects: roots.filter((r) => r === h.garden.root).map((root) => ({ root, state, passing: state !== 'current', behind: state === 'current' ? '' : `garden: ${state}` })) });
+  const seen = (hour) => { s.look(`2026-12-23T${hour}:00:0${hour - 10}Z`); return s.open(h.garden, 'project-behind'); };
+  assert.deepEqual([seen(10), seen(11)], [[], []]);
+  state = 'current';
+  assert.deepEqual(seen(12), [], 'one that works starts the count again');
+  state = 'busy';
+  assert.deepEqual([seen(13), seen(14), seen(15), seen(16)], [[], [], ['garden: busy'], ['garden: busy']]);
+  state = 'current';
+  assert.deepEqual(seen(17), []);
+});
+
+test('the hourly look leaves the roles of a project whose team.json newly sets bypassPermissions as they are, with a warning; a run by hand applies it', () => {
+  const h = host({ released: '0.65.19' });
+  const g = withGit(h, h.garden);
+  const s = hourly(h);
+  s.look('2026-12-23T10:00:00Z');
+  // on the remote: not taken
+  const old = g.head(h.garden.root);
+  const next = g.merge(TEAM, g.team((t) => { t.permission_mode = 'bypassPermissions'; }));
+  s.look('2026-12-23T11:00:01Z');
+  assert.equal(g.head(h.garden.root), old);
+  assert.match(s.open(h.garden, 'project-behind').join('\n'), /bypassPermissions/);
+  // arrived another way (a pull somebody made): the role folders are not prepared from it
+  git(h.garden.root, 'pull', '-q', '--ff-only');
+  s.look('2026-12-23T12:00:02Z');
+  assert.deepEqual(s.prepared, []);
+  assert.match(s.open(h.garden, 'project-held').join('\n'), /newly sets permission_mode bypassPermissions/);
+  git(h.garden.root, 'reset', '-q', '--hard', old);
+  // nor does a role session's own run, which is routine
+  const role = U.upgrade(U.parse([]), { env: { ...GIT_ENV, CLAUDE_CONFIG_DIR: h.config }, cwd: h.base, home: h.base, config: h.config, who: who(h), inRole: true, live: [], run: fakeClaude(h).run, bin: 'fakeclaude', prepare: () => { throw new Error('not here'); }, rootDeps: { ...h.rootDeps, roots: [h.garden.root] } });
+  assert.match(role.lines.join('\n'), /^garden: the project folder is left as it is \(\S+\): .*bypassPermissions/m);
+  assert.equal(g.head(h.garden.root), old);
+  // by hand: brought in, and every folder of it prepared
+  const r = go(h, [], fakeClaude(h), { env: { ...GIT_ENV, CLAUDE_CONFIG_DIR: h.config } });
+  assert.equal(r.code, 0, r.out);
+  assert.equal(g.head(h.garden.root), next);
+  assert.equal(r.prepared.filter((p) => p.root === h.garden.root).length, 2);
+  // prepare-role wrote the mode into each folder's settings: from then on it is nothing new
+  for (const d of Object.values(h.garden.dirs)) { fs.mkdirSync(path.join(d, '.claude'), { recursive: true }); fs.writeFileSync(path.join(d, '.claude', 'settings.local.json'), JSON.stringify({ permissions: { defaultMode: 'bypassPermissions' } })); }
+  s.look('2026-12-23T13:00:03Z');
+  assert.deepEqual([s.prepared.length, s.open(h.garden, 'project-held')], [2, []]);
 });

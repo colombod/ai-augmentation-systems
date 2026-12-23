@@ -65,6 +65,7 @@ const PROCESS_FILES = {
   'scripts/lib/codemap.js': 'git, for the feature map',
   'scripts/lib/never-runs.js': 'git, to list and search the files of a commit',
   'scripts/lib/feature-checks.js': 'git, to find (and fetch) a pull request head and read what it changed and the checks declared',
+  'scripts/lib/follow-main.js': 'git, to bring a checkout up to date with its origin',
   'scripts/lib/gate-context.js': 'git, to find the project root',
   'scripts/lib/gh-pr.js': 'gh, to read pull requests',
   'scripts/lib/launcher.js': 'the installed plugin script it launches, through node',
