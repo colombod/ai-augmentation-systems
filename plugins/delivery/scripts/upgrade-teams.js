@@ -255,7 +255,7 @@ function upgrade(o, { clock = Date.now, env = process.env, cwd = process.cwd(), 
     say('');
     const n = waiting.length - kept.length;
     say(`Every role folder${kept.length ? ' of a role that is not retired' : ''} is on ${rel.version}.${n ? ` ${n} session${n === 1 ? '' : 's'} still run${n === 1 ? 's' : ''} an older one and restart${n === 1 ? 's' : ''} when idle.` : ''}${kept.length ? ` ${kept.length} retired role${kept.length === 1 ? ' keeps its install' : 's keep their installs'} until no session is open there.` : ''} versions.js reports it until done: run this command again later.`);
-    return { code: 3, lines, failed, waiting, left, selfRestart: selfLine };
+    return { code: 3, lines, failed, waiting, kept, left, selfRestart: selfLine };
   }
   say('');
   if (left.length) {

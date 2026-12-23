@@ -44,7 +44,7 @@ const beadOfKey = (k) => { const m = /^(assigned|quiet|evidence):([^:]+)/.exec(S
 // drift item, a spike) nor an epic
 const BUILDER_LABELS = ['story', 'bug', 'security'];
 const OTHER_LANES = ['reality-check', 'phase-review', 'drift', 'spike'];
-function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief-of-staff', cap, builders = [], beads = [], ready = [], sessions = [], wakes = [], prs = [], handoffs = [], messages = [], stallHours = 2, alive = () => false, caps = W.capsOf, live, prefix = null, claimable = () => true, claimProblem = null, openSteps = [] } = {}) {
+function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief-of-staff', cap, builders = [], beads = [], ready = [], sessions = [], wakes = [], prs = [], handoffs = [], messages = [], stallHours = 2, alive = () => false, caps = W.capsOf, live, prefix = null, claimable = () => true, claimProblem = null, openSteps = [], retired = {} } = {}) {
   const t = ms(now || new Date().toISOString());
   const byId = new Map(beads.filter(Boolean).map((b) => [b.id, b]));
   const G = require('./gates.js');
@@ -58,7 +58,7 @@ function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief
   const own = [];
   const known = new Set(sessions.map((s) => s.instance));
   for (const h of handoffs.filter((r) => r && (r.to === dm || !known.has(r.to)))) own.push({ kind: 'handoff', ref: h.bead, line: `${h.bead}: ${h.step === 'deploy' ? `PR ${h.pr || '?'} is merged; deploy it and record it` : 'deployed; dispatch its reality check'}` });
-  for (const m of messages.filter((x) => x && x.to === dm && x.entries && x.entries.length)) own.push({ kind: 'message', ref: m.to, line: `${m.entries.length} message${m.entries.length > 1 ? 's' : ''} waiting for you; read and act on them` });
+  for (const m of messages.filter((x) => x && (x.to === dm || retired[x.to] === dm) && x.entries && x.entries.length)) own.push({ kind: 'message', ref: m.to, line: `${m.entries.length} message${m.entries.length > 1 ? 's' : ''} waiting for ${m.to === dm ? 'you' : `${m.to}, which is retired: you answer for it`}; read and act on them` });
   for (const p of prs.filter((x) => PR_DM[x.state])) own.push({ kind: 'pr', ref: `PR ${p.pr}`, line: `PR ${p.pr} (${(p.beads || []).join(', ') || 'no bead'}) is ${p.state}: ${PR_DM[p.state]}` });
   for (const b of beads.filter((x) => x && x.status === 'in_progress' && shipped(x) && !blocked(x)).filter((x) => !own.some((o) => o.ref === x.id))) own.push({ kind: 'evidence', ref: b.id, line: `${b.id} is ${G.stateOf(b)}: ${G.stateOf(b) === 'merged' ? 'deploy it and record it' : 'dispatch its reality check or record its evidence'}` });
 
@@ -99,7 +99,7 @@ function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief
     const quietOnDm = onDm.filter((b) => t - Math.max(ms(b.updated_at), ms(b.created_at)) > stallHours * 3600e3);
     const blockedOnly = !active.length && !sentBack.length && !limit;
     const fails = [];
-    if (!s && !blockedOnly) fails.push('not on this host\'s roster');
+    if (!s && !blockedOnly) fails.push(instance in retired ? 'retired in team.json, so it runs no session' : 'not on this host\'s roster');
     if (limit) fails.push(`stopped on the usage limit${limit.resetsAt ? `, resumes ${W.clock(ms(limit.resetsAt))}` : ', reset time unknown'}`);
     if (sentBack.length) fails.push(`a review result waits for it (PR ${sentBack.map((p) => p.pr).join(', ')} sent back)`);
     if (wasted >= WASTED_MAX && !blockedOnly) fails.push(`${wasted} wakes today found nothing to do (cap ${caps(instance).messages})`);
@@ -107,7 +107,7 @@ function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief
     // only when nothing else fails: any other failure already notes every held bead
     const quietOnly = !fails.length && quietOnDm.length > 0;
     if (quietOnly) fails.push(`${quietOnDm.map((b) => b.id).join(', ')} wait on ${dm} past ${stallHours} h`);
-    instances.push({ instance, blockedOnly, beads: (active.length ? active : held).map((b) => b.id), onDm: onDm.map((b) => b.id), quietOnDm: quietOnDm.map((b) => b.id), quietOnly, movable: movable.map((b) => b.id), running, moving, wasted, wakesToday: today.length, limit, sentBack, fails });
+    instances.push({ instance, retired: instance in retired, blockedOnly, beads: (active.length ? active : held).map((b) => b.id), onDm: onDm.map((b) => b.id), quietOnDm: quietOnDm.map((b) => b.id), quietOnly, movable: movable.map((b) => b.id), running, moving, wasted, wakesToday: today.length, limit, sentBack, fails });
   }
 
   // ---- 3. one action for each failing instance, and the team's ----
@@ -198,6 +198,9 @@ function actionOf(x, { free, top, dm }) {
   }
   if (x.wasted >= WASTED_MAX && x.onDm.length) return { kind: 'note-block', beads: x.onDm, why: `${x.instance} is woken for work that waits on ${dm} (${x.onDm.join(', ')}); ${dm} moves it, so the wakes stop` };
   if (x.quietOnly) return { kind: 'note-block', beads: x.quietOnDm, why: `${x.quietOnDm.join(', ')} wait${x.quietOnDm.length > 1 ? '' : 's'} on ${dm}, not on ${x.instance}; ${dm} takes it from its own list first` };
+  // a retired role is never started again
+  if (x.retired) return free.length ? { kind: 'reassign', beads: x.beads, to: free[0], why: `${x.instance} is retired in team.json; ${free[0]} is free` }
+    : { kind: 'release', beads: x.beads, why: `${x.instance} is retired in team.json and no builder is free: release it, or reassign it to the builder that takes it next` };
   if (!x.running && !x.moving) return { kind: 'restart', beads: x.movable.length ? x.movable : x.beads, why: `${x.instance} is not running and its work has not moved; start it on ${x.movable[0] || x.beads[0]}` };
   const moveTo = free[0] || null;
   if (moveTo && x.movable.length) return { kind: 'reassign', beads: x.movable, to: moveTo, why: `${x.instance} is not moving its work; ${moveTo} is free` };
@@ -221,9 +224,11 @@ function read(root, { bd, now, team, rows, live } = {}) {
     const M = require('./manifest.js');
     const t = team || M.loadManifest(root).team;
     const expanded = M.expandInstances(t);
-    const dm = (expanded.find((i) => i.role.id === 'delivery-lead') || {}).instance || 'delivery-lead';
-    const staffing = (expanded.find((i) => i.role.id === 'staffing' && !i.role.retired) || {}).instance || 'staffing';
+    const dm = (expanded.find((i) => i.role.id === 'delivery-lead' && !i.role.retired) || {}).instance || 'delivery-lead';
     const chief = (expanded.find((i) => i.role.id === 'chief-of-staff' && !i.role.retired) || {}).instance || 'chief-of-staff';
+    // a retired Staffing's requests go to the Chief of Staff
+    const seat = expanded.find((i) => i.role.id === 'staffing');
+    const staffing = seat && seat.role.retired ? chief : (seat || {}).instance || 'staffing';
     const cap = t.budget && t.budget.builders_cap !== undefined ? t.budget.builders_cap : undefined;
     const builders = expanded.filter((i) => i.role.id === 'builder' && !i.role.retired).map((i) => i.instance);
     const beads = bd.list({ all: true }) || [];
@@ -232,7 +237,9 @@ function read(root, { bd, now, team, rows, live } = {}) {
     let claimable = () => false;
     let claimProblem = null;
     try { claimable = require('./daily-plan.js').claimAdmission(root, { bd, team: t, now }); } catch (err) { claimProblem = String(err.message).split('\n')[0]; }
-    return { now, dm, staffing, chief, cap, builders, beads, ready, sessions: W.sessions(root, { team: t, rows }), wakes: W.logRows(root).filter((r) => r.type === 'wake'), prs: prsOf(root),
+    // each retired instance and the live role of this team that answers for it, or null (lib/inbox.js standIn)
+    const retired = Object.fromEntries(expanded.filter((i) => i.role.retired).map((i) => [i.instance, (require('./inbox.js').standIn(t, i.instance) || {}).to || null]));
+    return { retired, now, dm, staffing, chief, cap, builders, beads, ready, sessions: W.sessions(root, { team: t, rows }), wakes: W.logRows(root).filter((r) => r.type === 'wake'), prs: prsOf(root),
       handoffs: require('./handoff.js').pending(root), messages: require('./inbox.js').pending(root), stallHours: require('./goal.js').value(root, 'stall_hours'), alive: (pid, since) => W.pidAlive(pid, { since, now }),
       live, prefix: t.prefix || null, claimable, claimProblem, openSteps: require('./owner-queue.js').open(root) };
   } catch (err) { return { unreadable: String(err.message).split('\n')[0] }; }

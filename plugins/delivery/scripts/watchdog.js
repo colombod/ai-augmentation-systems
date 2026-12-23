@@ -108,6 +108,7 @@ function checkLines(res) {
   lines.push(...res.polls.map((p) => p.line));
   // a part of the record that could not be read is said, so the pass never reads as "work is moving" (bqj)
   for (const p of res.unreadableParts || []) lines.push(`Unreadable: ${p}; a stall waiting on it is not known.`);
+  lines.push(...(res.handedOn || []));
   if (res.note) lines.push(`Note: ${res.note}.`);
   return lines.length ? lines : ['No stall: work is moving.'];
 }
@@ -818,7 +819,7 @@ function autoUpgrade(root, { env, home, now, dryRun, deps = {} }) {
         lines.push(`Upgrade FAILED (${(r.failed || []).length} folder${(r.failed || []).length === 1 ? '' : 's'}): ${why}`);
       } else {
         W.resolve(root, { bead: null, kinds: ['upgrade'], by: 'watchdog', reason: 'a later upgrade pass succeeded', now: at });
-        lines.push(`Upgrade: ${result === 'upgraded' ? 'every role folder is on the release' : `every role folder this run reached is on the release; ${(r.waiting || []).length} session(s) are waited for (an older one restarts when idle, a retired role's is closed); versions.js names them`}${paused ? ' (paused by the owner: no session was started or woken; only a running idle session on an older version, served by the plugin\'s own unit, was restarted onto the release, which starts no work)' : ''}.`);
+        lines.push(`Upgrade: ${result === 'upgraded' ? 'every role folder is on the release' : `every role folder this run reached is on the release; ${(r.waiting || []).length - (r.kept || []).length} session(s) restart when idle${(r.kept || []).length ? `, and ${r.kept.length} retired role(s) keep the install until no session is open there` : ''}`}${paused ? ' (paused by the owner: no session was started or woken; only a running idle session on an older version, served by the plugin\'s own unit, was restarted onto the release, which starts no work)' : ''}.`);
       }
       return lines;
     }
@@ -985,6 +986,17 @@ function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, ro
   const GC = require('./lib/gate-context.js');
   let who;
   try { who = whoAmI({ cwd, env, project: o.project, procs }); } catch (err) { if (err.code !== GC.IDENTITY_REFUSED) throw err; who = GC.outsideWho({ cwd, env, project: o.project }); }
+  // check and pass of another project, asked from a role session: --project was dropped and the caller's own project
+  // read in its place, so a serving Chief of Staff was told "No stall" of a product it had not read. A product its
+  // project serves is read; any other is refused, and so is recording the pass of one
+  const realOf = (p) => { try { return fs.realpathSync(p); } catch (err) { return path.resolve(p); } };
+  if (who.roleId && o.project && ['check', 'pass'].includes(cmd) && realOf(path.resolve(cwd, o.project)) !== realOf(who.root)) {
+    const asked = path.resolve(cwd, o.project);
+    const sv = require('./lib/owner-stop.js').servedBy(asked, who.root);
+    if (!sv.ok) return { code: 1, out: `watchdog.js: ${asked} is not a product ${who.root} serves: ${sv.why}. Nothing was read.` };
+    if (o.record) return { code: 1, out: `watchdog.js: pass --record is the Delivery Manager's of ${asked}; without --record it is read from here.` };
+    try { who = { ...who, root: asked, team: require('./lib/manifest.js').loadManifest(asked).team }; } catch (err) { return { code: 1, out: `watchdog.js: the team of ${asked} cannot be read (${String(err.message).split('\n')[0]}).` }; }
+  }
   let root = who.root;
   let home = givenHome || os.homedir();
   // the environment the job is written with, and the lines that say when it is not the command's own
@@ -1057,8 +1069,11 @@ function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, ro
     // after this point starts the next pass, so nothing it announces is missed
     const kicked = cmd !== 'check' && !o.dryRun ? KICK.take(who.root) : [];
     const res = check(who.root, { bd, now, team: who.team, rows, record: !(cmd === 'wake' && o.dryRun) });
+    // messages kept for a retired role another project answers for (lib/inbox.js forwardServed): handed on by the
+    // passes that wake, said by the reads; not under the owner's pause, which wakes nobody
+    res.handedOn = res.paused || res.unreadable ? [] : (() => { try { return require('./lib/inbox.js').forwardServed(who.root, who.team, { now, dryRun: cmd === 'check' || !!o.dryRun }); } catch (err) { return [`Messages for retired roles: not read (${String(err.message).split('\n')[0]}).`]; } })();
     if (cmd === 'check') {
-      if (o.json) return { code: 0, out: JSON.stringify({ paused: res.paused || null, stalls: res.stalls, polls: res.polls, unreadable: res.unreadable || null, unreadable_parts: res.unreadableParts || [] }, null, 2) };
+      if (o.json) return { code: 0, out: JSON.stringify({ paused: res.paused || null, stalls: res.stalls, polls: res.polls, unreadable: res.unreadable || null, unreadable_parts: res.unreadableParts || [], handed_on: res.handedOn }, null, 2) };
       return { code: 0, out: checkLines(res).join('\n') };
     }
     // The plugin the gate merged is installed before this pass wakes anyone (lib/self-update.js). Before,
@@ -1109,7 +1124,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, ro
     }
     // a held install starts no wake: one started now is another run the install must wait for, and with
     // wakes back to back it never went (delivery-plugin-planning-0ba.6)
-    const woke = [...stoppedLines, ...updated.lines, ...waitingLines, ...(updated.installed ? ['Wakes wait for the next run, which starts under the plugin just installed.'] : updated.held ? [`No new wake starts until ${updated.held} is installed: the running wakes end first.`] : wake(who.root, res, { now, dryRun: o.dryRun, env, live, spawn, home, ended, sdFetch: passSd, ...(deliver ? { deliver } : {}), ...(stopWake ? { stopWake } : {}) }))];
+    const woke = [...stoppedLines, ...res.handedOn, ...updated.lines, ...waitingLines, ...(updated.installed ? ['Wakes wait for the next run, which starts under the plugin just installed.'] : updated.held ? [`No new wake starts until ${updated.held} is installed: the running wakes end first.`] : wake(who.root, res, { now, dryRun: o.dryRun, env, live, spawn, home, ended, sdFetch: passSd, ...(deliver ? { deliver } : {}), ...(stopWake ? { stopWake } : {}) }))];
     // every cycle, the test runs' leftovers in the host's temp directory go (dec-chief-of-staff-000211):
     // a server is never left for a restart or a person to clean; a failing sweep never stops the wakes
     // after the wakes, so a role a wake now runs is seen running; never under an install (the next run's)

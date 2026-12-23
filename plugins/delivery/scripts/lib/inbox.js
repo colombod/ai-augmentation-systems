@@ -87,4 +87,63 @@ function resolveTarget(team, name, host) {
   return names.includes(want) ? { to: want, via: null } : { unknown: true, names };
 }
 
-module.exports = { MAX_TEXT, REL, queue, pending, markDelivered, delivered, unreachableTarget, resolveTarget };
+// Who answers for a role that is retired in team.json. Its session never runs again, so a message kept for it, work it
+// still holds and a review sent back to it would reach nobody.
+// -> null when `name` is not a retired role of the team; else { instance, to } (a live role of this team),
+//    { instance, served: root } (a Chief of Staff served by another project's: served_by) or { instance, none: true }
+// The Delivery Manager answers for every role but its own and the Chief of Staff's: it hands work out.
+function standIn(team, name) {
+  const M = require('./manifest.js');
+  const SN = require('./session-name.js');
+  if (!team || !Array.isArray(team.roles)) return null; // a team that cannot be read names nobody
+  const all = M.expandInstances(team);
+  const parsed = SN.parseSessionName(name);
+  if (parsed.prefix !== null && !SN.samePrefix(parsed.prefix, team && team.prefix)) return null;
+  const want = M.canonicalRoleId(parsed.instance);
+  const mine = all.find((i) => i.instance === want);
+  if (!mine || !(mine.role && mine.role.retired)) return null;
+  const idOf = (i) => M.canonicalRoleId(i.role.id);
+  const live = (id) => (all.find((i) => idOf(i) === id && !i.role.retired) || {}).instance;
+  const cos = all.find((i) => idOf(i) === 'chief-of-staff');
+  const served = cos && cos.role.retired && cos.role.served_by ? cos.role.served_by : null;
+  const base = { instance: mine.instance };
+  if (mine === cos && served) return { ...base, served };
+  const to = ['delivery-lead', 'chief-of-staff'].filter((id) => id !== idOf(mine)).map(live).find(Boolean);
+  return to ? { ...base, to } : served ? { ...base, served } : { ...base, none: true };
+}
+
+// Hand the messages kept for a retired role to the project that answers for it: a product whose Chief of Staff is
+// another project's (served_by) has no session of its own to wake with them, so they go into that project's inbox, and
+// its own host job wakes its Chief of Staff. Only where the committed team.json names that project
+// (lib/owner-stop.js servedBy), and only to a project with a live Chief of Staff. Messages a role of this same team
+// answers for are not moved: the watchdog wakes that role with them (lib/watchdog.js stalls).
+// dryRun: nothing is moved, the lines say what would be. -> [line]
+function forwardServed(root, team, { dryRun = false, now, deps = {} } = {}) {
+  const lines = [];
+  for (const m of pending(root)) {
+    const s = standIn(team, m.to);
+    if (!s || s.to) continue;
+    const n = `${m.entries.length} message${m.entries.length === 1 ? '' : 's'} for ${s.instance}, which is retired`;
+    if (s.none) { lines.push(`Nobody reads: ${n}, and no live role answers for it (${m.file}).`); continue; }
+    try {
+      const ok = require('./owner-stop.js').servedBy(root, s.served, deps);
+      if (!ok.ok) throw new Error(ok.why);
+      const M = require('./manifest.js');
+      const there = M.expandInstances(M.loadManifest(s.served).team).find((i) => M.canonicalRoleId(i.role.id) === 'chief-of-staff' && !i.role.retired);
+      if (!there) throw new Error(`${s.served} has no live Chief of Staff`);
+      if (dryRun) { lines.push(`Would hand on: ${n}, to the Chief of Staff that serves this project (${s.served}).`); continue; }
+      const name = (team && team.project) || path.basename(root);
+      m.entries.forEach((e, i) => {
+        const cut = Number(e.length) > String(e.message || '').length ? ` (the first ${String(e.message || '').length} characters of ${e.length})` : '';
+        queue(s.served, { to: there.instance, from: `${e.from || 'unknown'} (${name})`, summary: e.summary, at: now || new Date().toISOString(),
+          message: `Sent on ${e.at} to ${s.instance} of ${name} (${root}), a project you serve${cut}: ${e.message || ''}` });
+        // marked one by one: a run that stops half way hands none on twice but the one it was at
+        markDelivered(root, m.to, m.upTo - m.entries.length + i + 1);
+      });
+      lines.push(`Handed on: ${n}, to the Chief of Staff that serves this project (${s.served}).`);
+    } catch (err) { lines.push(`Nobody reads: ${n}; they could not be handed to the project that serves this one (${String(err.message).split('\n')[0]}). They are kept in ${m.file}.`); }
+  }
+  return lines;
+}
+
+module.exports = { standIn, forwardServed, MAX_TEXT, REL, queue, pending, markDelivered, delivered, unreachableTarget, resolveTarget };

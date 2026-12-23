@@ -39,7 +39,8 @@ const ago = (iso, now) => {
 };
 
 // One product: { product, root, paused, beads: [{ id, title, holder, session, last }], unreadable: [] }
-// session: 'working' (an open session of the holder that is busy), 'idle' (open, between turns), 'missing', 'unknown'
+// session: 'working' (an open session of the holder that is busy), 'idle' (open, between turns), 'missing',
+// 'retired' (missing, and the holder is retired in team.json), 'unknown'
 function readProduct(root, live, now, deps) {
   const M = require('./lib/manifest.js');
   const out = { product: path.basename(root), root, paused: false, beads: [], unreadable: [] };
@@ -52,6 +53,7 @@ function readProduct(root, live, now, deps) {
   // a roster file that is not there is an empty one; one that cannot be read is said (it places the holders' directories)
   try { roster = (deps.roster ? deps.roster(root) : require('./lib/roster.js').readRoster(root).instances) || {}; } catch (err) { if (err && err.code === 'ENOENT') roster = {}; else out.unreadable.push(`the roster (${one(err && err.message).slice(0, 100)})`); }
   if (live === null) out.unreadable.push('the open sessions (`claude agents --json` failed)');
+  const retired = new Set(team ? M.expandInstances(team).filter((i) => i.role && i.role.retired).map((i) => i.instance) : []);
   for (const b of beads) {
     const holder = holderOf(b.assignee);
     let session = 'unknown';
@@ -65,6 +67,8 @@ function readProduct(root, live, now, deps) {
       const states = mine.map((s) => String(s.status || ''));
       session = !mine.length ? 'missing' : states.some((x) => WORKING.has(x)) ? 'working' : states.every((x) => x === 'idle') ? 'idle' : `other: ${states.find((x) => x !== 'idle') || 'no status'}`;
     }
+    // no session of a retired holder will ever run, so "none is running" would read as one that may come back
+    if (session === 'missing' && holder && retired.has(holder)) session = 'retired';
     out.beads.push({ id: b.id, title: one(b.title), holder, session, last: b.updated_at || b.created_at || null });
   }
   return out;
@@ -84,13 +88,13 @@ function headline(products) {
   const others = all.filter((b) => b.session.startsWith('other') || b.session === 'unknown').length;
   const plural = (c, w) => `${c} ${w}${c === 1 ? '' : 's'}`;
   if (!n('working')) {
-    const why = !n('idle') && !others ? 'no builder session is running' : `no session is working on ${all.length === 1 ? 'it' : 'them'} (${[n('idle') ? `${n('idle')} idle` : '', n('missing') ? `${n('missing')} with no session` : '', others ? `${others} in a state not known to be working` : ''].filter(Boolean).join(', ')})`;
+    const why = !n('idle') && !others ? 'no builder session is running' : `no session is working on ${all.length === 1 ? 'it' : 'them'} (${[n('idle') ? `${n('idle')} idle` : '', n('missing') + n('retired') ? `${n('missing') + n('retired')} with no session` : '', others ? `${others} in a state not known to be working` : ''].filter(Boolean).join(', ')})`;
     return `${pre}Nothing is being built right now: ${plural(all.length, 'piece')} of work ${all.length === 1 ? 'is' : 'are'} marked in progress but ${why}.`;
   }
   return `${pre}${n('working')} of ${plural(all.length, 'piece')} of work in progress ${n('working') === 1 ? 'has' : 'have'} a session working on it now${all.length - n('working') ? `; ${all.length - n('working')} ${all.length - n('working') === 1 ? 'has' : 'have'} none working` : ''}.`;
 }
 
-const SESSION_WORDS = { working: 'its session is working', idle: 'its session is idle', missing: 'no session of it is running', unknown: 'whether its session runs is not known' };
+const SESSION_WORDS = { working: 'its session is working', idle: 'its session is idle', missing: 'no session of it is running', retired: 'it is retired, so nobody works on this until it is reassigned', unknown: 'whether its session runs is not known' };
 const sessionWords = (k) => SESSION_WORDS[k] || `its session is in the state "${k.replace(/^other: /, '')}", not known to be working`;
 
 function lines(products, now) {

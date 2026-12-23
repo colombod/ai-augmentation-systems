@@ -124,13 +124,28 @@ function main(argv, { cwd = process.cwd(), env = process.env, procs, live, who: 
     }
   }
   if (!who.root || !who.team) return { code: 2, out: 'session-address.js: no project found; pass --project <root>' };
+  // a role retired in team.json runs no session: who answers for it is found instead (lib/inbox.js standIn), a served
+  // product's Chief of Staff in the project that serves it, by the product's committed team.json only
+  let want = o._[0];
+  let note = null;
+  const st = require('./lib/inbox.js').standIn(who.team, want);
+  if (st && st.to) { note = `${st.instance} is retired; ${st.to} answers for it.`; want = st.to; } else if (st && st.served) {
+    const ok = require('./lib/owner-stop.js').servedBy(who.root, st.served);
+    let there = null;
+    try { there = ok.ok ? require('./lib/manifest.js').loadManifest(st.served).team : null; } catch (err) { there = null; }
+    if (!there) return { code: 1, out: `session-address.js: ${st.instance} is retired and served by ${st.served}, ${ok.ok ? 'whose team.json cannot be read' : `but ${ok.why}`}.` };
+    note = `${st.instance} is retired here; the Chief of Staff of ${st.served} serves this project.`;
+    who = { ...who, root: st.served, team: there };
+    want = 'chief-of-staff';
+    roster = undefined;
+  } else if (st) return { code: 1, out: `${st.instance} is retired, and no live role of this team answers for it.` };
   let liveList = live;
   if (liveList === undefined) liveList = require('./watchdog.js').liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env);
   let ro = roster;
   if (ro === undefined) { try { ro = require('./lib/roster.js').readRoster(who.root).instances || {}; } catch (err) { ro = {}; } }
-  const res = resolve(who.root, who.team, o._[0], { live: liveList, roster: ro });
+  const res = resolve(who.root, who.team, want, { live: liveList, roster: ro });
   const found = Boolean(res.chosen && res.chosen.to);
-  return { code: found ? 0 : 1, out: o.json ? JSON.stringify(res, null, 2) : lines(res, o._[0]).join('\n') };
+  return { code: found ? 0 : 1, out: o.json ? JSON.stringify({ ...res, ...(note ? { note } : {}) }, null, 2) : [...(note ? [note] : []), ...lines(res, want)].join('\n') };
 }
 
 module.exports = { resolve, lines, main };

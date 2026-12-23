@@ -114,9 +114,12 @@ function writeManifest(projectRoot, { team, hosts, rel = TEAM_REL }, { line, sub
   } catch (err) {
     return { code: 1, out: `${done}, but the commit failed: ${String(err.stderr || err.message).trim().slice(0, 300)}` };
   }
+  // a retired role has no folder to prepare: a session of it still open is ended by whoever may, and the upgrade then
+  // takes the plugin out of the folder it had
+  const then = /^retire /m.test(line) ? 'its folder and records stay: once no session of it is open, upgrade-teams.js removes the plugin from that folder' : clone ? 'start.js prepares the role once it is there' : 'prepare its directory with start.js';
   const listing = rel === TEAM_REL ? `\n${instancesTable(team)}` : `\nhosts: ${Object.keys(hosts.hosts).join(', ')}`;
-  if (clone) return { code: 0, out: `${done}; committed in your clone. Publish it: git -C ${projectRoot} push origin HEAD:staffing/${branch}, then message the Delivery Manager to merge it into the default branch; start.js prepares the role once it is there.${listing}` };
-  return { code: 0, out: `${done}; committed. Prepare its directory with start.js.${listing}` };
+  if (clone) return { code: 0, out: `${done}; committed in your clone. Publish it: git -C ${projectRoot} push origin HEAD:staffing/${branch}, then message the Delivery Manager to merge it into the default branch; ${then}.${listing}` };
+  return { code: 0, out: `${done}; committed. ${then[0].toUpperCase()}${then.slice(1)}.${listing}` };
 }
 const writeTeam = (projectRoot, next, hosts, o) => writeManifest(projectRoot, { team: next, hosts }, o);
 
@@ -248,6 +251,8 @@ function changeInstance(projectRoot, inst, { model, host, brief, retired, dryRun
     if (cap) return cap;
     entry = withEntries(entry, entries);
   }
+  // a Chief of Staff brought back answers for its project itself: with served_by left, another project's would too
+  if (want === false && entry.served_by) { lines.push(`${inst} is no longer served by ${entry.served_by}`); entry = { ...entry }; delete entry.served_by; }
   if (!lines.length) return { code: 1, out: `team-role: ${inst} already is as asked; nothing to change` };
   const next = { ...team, roles: roles.map((r, i) => (i === at ? entry : r)) };
   return writeTeam(projectRoot, next, hosts, { line: lines.join('\n'), subject: `team: change ${inst}`, branch: `change-${inst}`, dryRun, clone });

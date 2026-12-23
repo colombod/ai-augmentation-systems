@@ -55,6 +55,9 @@ function main(argv, { cwd = process.cwd(), env = process.env, now, who: given, v
     who = { ...who, root: asked, team };
   }
   const [cmd, field, value] = a._;
+  // the changes act on the caller's own goal sheet: another project named with --project was dropped, and the change
+  // made here in its place. Only a stop and a read reach a product it serves
+  if (asked && ['ask', 'set', 'pause'].includes(cmd) && require('path').resolve(who.root) !== asked) return { code: 1, out: `goal.js: refused: ${cmd} changes this project's own goal sheet (${who.root}), not ${asked}'s; nothing was changed.\nWhat reaches a product you serve: \`goal.js show --project <root>\`, \`goal.js sheet --project <root>\` and \`goal.js stop --owner-record <dec-id> --project <root>\`` };
   if (cmd === 'show') {
     if (a.json) {
       const g = Goal.read(who.root);

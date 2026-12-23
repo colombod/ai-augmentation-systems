@@ -5,12 +5,15 @@
 //     [--bead <id>] [--about scope|money|irreversible --question q-...]   (decision steps)
 //   owner-queue.js list [--all] [--json]      the daily batch: every open step with its exact steps
 //   owner-queue.js done <o-id>                after the owner says done; prints the read-back to run
+//   [--project <root>] on each: a product this project serves (its team.json names it in served_by)
 // Only the Chief of Staff adds or closes steps, from its role session.
 // Exit codes: 0 ok; 1 refused; 2 usage.
+const fs = require('fs');
+const path = require('path');
 const Q = require('./lib/owner-queue.js');
 const { whoAmI } = require('./lib/gate-context.js');
 
-const USAGE = "usage: owner-queue.js add --kind <kind> --what '<one action>' --where '<place>' --steps '<exact steps>' [--expect ..] [--check ..] [--bead ..] [--about .. --question q-..] | list [--all] [--json] | done <o-id>";
+const USAGE = "usage: owner-queue.js add --kind <kind> --what '<one action>' --where '<place>' --steps '<exact steps>' [--expect ..] [--check ..] [--bead ..] [--about .. --question q-..] | list [--all] [--json] | done <o-id>   (each: [--project <a product you serve>])";
 const VALUE = ['--kind', '--what', '--where', '--steps', '--expect', '--check', '--bead', '--about', '--question', '--project'];
 
 function parse(argv) {
@@ -25,15 +28,26 @@ function parse(argv) {
   return out;
 }
 
+const real = (p) => { try { return fs.realpathSync(p); } catch (err) { return path.resolve(p); } };
+
 function questionChecker(root) {
   return (id) => {
     try { const r = require('./lib/operator-records.js').getRecord(root, id); return Boolean(r && r.kind === 'question'); } catch (err) { return false; }
   };
 }
 
-function main(argv, { cwd = process.cwd(), env = process.env, now, who: given, questionExists } = {}) {
+function main(argv, { cwd = process.cwd(), env = process.env, now, who: given, questionExists, deps = {} } = {}) {
   const a = parse(argv);
-  const who = given || whoAmI({ cwd, env, project: a.project });
+  let who = given || whoAmI({ cwd, env, project: a.project });
+  // a role session's own project is read from the session, so a --project naming another one was dropped and the
+  // caller's own queue shown (or written) in its place. It is honoured for a product this project serves: that
+  // product's Chief of Staff is this one, and its open steps are closed from here
+  const asked = a.project ? path.resolve(cwd, a.project) : null;
+  if (who.root && asked && real(asked) !== real(who.root)) {
+    const sv = require('./lib/owner-stop.js').servedBy(asked, who.root, deps);
+    if (!sv.ok) return { code: 1, out: `owner-queue.js: ${asked} is not a product ${who.root} serves: ${sv.why}.\nNothing was read or written.` };
+    who = { ...who, root: asked };
+  }
   if (!who.root) return { code: 2, out: 'owner-queue.js: no project found; pass --project <root>' };
   const [cmd, id] = a._;
   if (cmd === 'list') {
