@@ -499,6 +499,21 @@ test('Copilot 395: a verified pause silences the polling warnings as well', () =
   assert.deepEqual(WD.read(h.root, { bd, now: iso(now), pause: { paused: true, by: 'dec-chief-of-staff-9' } }).polls, []);
 });
 
+// The run of `check` a session or the host job makes keeps the idle team in the warnings ledger, as lib/idle.js words it:
+// one row per stretch, named by when it began, however often the check runs.
+test('R-43: a check records the idle team once per idle stretch', () => {
+  const t0 = Date.parse('2026-10-13T12:00:00Z');
+  const h = harness({ beads: { 'ex-1': { id: 'ex-1', status: 'open', updated_at: iso(t0) } } });
+  const idleRows = () => Wn.list(h.root).filter((w) => w.kind === 'idle');
+  at(h, iso(t0 + 10 * 60e3), ['check']);
+  assert.deepEqual(idleRows(), [], 'worked on ten minutes ago');
+  for (const min of [40, 55]) at(h, iso(t0 + min * 60e3), ['check']);
+  assert.deepEqual(idleRows().map((w) => [w.rule, w.detail]), [['R-43', 'ready work (ex-1) and nothing in progress since 2026-10-13T12:00:00.000Z']]);
+  h.setBead('ex-1', (b) => { b.updated_at = iso(t0 + 60 * 60e3); });
+  at(h, iso(t0 + 100 * 60e3), ['check']);
+  assert.equal(idleRows().length, 2, 'a new stretch is a new row');
+});
+
 test('polling warnings flag only gh called and slept on inside a loop', () => {
   const cmds = (list) => WD.tightPolls([reply(iso(Date.now()), list.map((command) => ({ type: 'tool_use', input: { command } })))]).map((p) => p.every);
   assert.deepEqual(cmds(['git commit -m "wait for gh cache" && sleep 2', 'for f in a b; do echo $f; done; gh pr create; sleep 5; gh pr view', 'grep -n watch README.md -n 3; gh pr view 1',
