@@ -83,7 +83,7 @@ test('promptSubmitText is one line with role and claim', () => {
   assert.equal(text, 'You are builder-2 (builder). Current claim: ex-12: Add login.');
   assert.ok(fs.existsSync(path.join(roleDir, '.delivery-turn')), 'prompt-submit marks the turn start');
   const idle = withRole('builder-2', () => promptSubmitText({ cwd: roleDir }, { claim: () => null }));
-  assert.equal(idle, 'You are builder-2 (builder). Current claim: none (idle: take the next ready item now, or note Blocked: with the reason).');
+  assert.equal(idle, 'You are builder-2 (builder). Current claim: none (idle: take the next ready item now, or note Blocked: with the reason; Unblocked: lifts it).');
 });
 
 test('compaction restates the role through SessionStart', () => {
@@ -238,7 +238,7 @@ test('promptSubmitText and sessionStartText append the capture note; a throwing 
   const boom = () => { throw new Error('boom'); };
   fs.rmSync(path.join(roleDir, '.delivery-last-claim'), { force: true }); // as if the claim just changed
   assert.equal(withRole('delivery-lead', () => promptSubmitText({ cwd: roleDir }, { claim: () => null, capture: boom })),
-    'You are delivery-lead (delivery-lead). Current claim: none (idle: take the next ready item now, or note Blocked: with the reason).');
+    'You are delivery-lead (delivery-lead). Current claim: none (idle: take the next ready item now, or note Blocked: with the reason; Unblocked: lifts it).');
   // the role line repeats only when the claim changes (A2): the same idle claim says nothing new
   const quiet = () => ({ added: 0, status: 'ok', pending: [] });
   assert.equal(withRole('delivery-lead', () => promptSubmitText({ cwd: roleDir }, { claim: () => null, capture: quiet })), '');

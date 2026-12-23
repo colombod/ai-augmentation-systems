@@ -1161,7 +1161,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, ro
   return r || { code: 0, out: 'Another watchdog run holds the lock; this one does nothing.' };
 }
 
-module.exports = { lingerLines, installTarget, installTargetOutside, knownProduct, autoUpgrade, ensureFrontDoor, spawnWake, main, defaultRevive, liveSessions, wakeAlive, checkLines, jobFiles, shimBody, everySeconds, roleContext, kickWatchUnit, tagOf, sdq, sdPct, jobPath, ensureHostManager, hostManagerSetup, teamSessionsHere, directoryPass };
+module.exports = { wake, lingerLines, installTarget, installTargetOutside, knownProduct, autoUpgrade, ensureFrontDoor, spawnWake, main, defaultRevive, liveSessions, wakeAlive, checkLines, jobFiles, shimBody, everySeconds, roleContext, kickWatchUnit, tagOf, sdq, sdPct, jobPath, ensureHostManager, hostManagerSetup, teamSessionsHere, directoryPass };
 
 if (require.main === module) {
   let r;

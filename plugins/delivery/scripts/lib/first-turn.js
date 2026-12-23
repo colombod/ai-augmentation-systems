@@ -7,7 +7,7 @@
 // (lib/watchdog.js wakePrompt), so the two can never drift apart again.
 const FIRST_TURN = 'Read your work before anything else: your own in-progress beads (bd list --assignee "$BEADS_ACTOR" --status in_progress) and their notes, then bd ready, then the messages waiting for you.'
   + ' Continue what you hold. Holding nothing, take the next ready item your brief gives your role now (a builder claims it: bd update <id> --claim; the Delivery Manager assigns it to a live builder),'
-  + ' or add a bead note that starts "Blocked:" with the reason and who can unblock it. Ready work with nothing in progress is never a resting state.';
+  + ' or add a bead note that starts "Blocked:" with the reason and who can unblock it (a later note that starts "Unblocked:" lifts it). Ready work with nothing in progress is never a resting state.';
 
 // a role that holds work continues it, and still looks at what else is waiting for it
 const HELD_TURN = 'Then read bd ready and the messages waiting for you.';

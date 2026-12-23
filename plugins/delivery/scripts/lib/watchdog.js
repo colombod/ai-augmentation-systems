@@ -358,34 +358,23 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
   // state but changes asked or sent back: those are the builder's, and a send-back wakes it below), and
   // an open bead queued behind another bead its holder has in progress (one at a time).
   const reviewing = (b) => reviews.some((r) => (r.beads || []).includes(b.id) && !['changes', 'sent-back', 'merged'].includes(r.state));
-  // hjx.1.1: work its holder has said it cannot move is not woken either: the bead's last note names a
-  // blocker (team rule 7 raises a blocker as a bead note). Only the deliberate marker counts: the entry
-  // starts "Blocked:" after its date and author. Matching the word anywhere caught prose ("no longer
-  // blocked") and the Delivery Manager's own pass notes ("action unblock"), and left work its holder
-  // could move unwoken (rv-179). Pass notes are the watchdog's, not the holder's, so they are skipped:
-  // the holder's last dated entry decides, and a later note that moves the work on makes it the
-  // holder's again. Past stall_hours it is the Delivery Manager's, below.
-  const PASS_NOTE = /^\d{4}-\d{2}-\d{2}\S*\s+[^\s:]+\s+pass:/;
-  // the stamp is a date, or a date with a full time (2026-11-07T12:00:00Z): a time's own colons are not
-  // the author's (rv-179 note 4)
-  const NOTE_STAMP = /^(\d{4}-\d{2}-\d{2})(T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?/;
-  const BLOCKED_NOTE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?(?:\s+[^:\n]+?)?:\s*Blocked:/;
-  const blockedBy = (b) => {
-    const entries = String((b && b.notes) || '').split(/\n(?=\d{4}-\d{2}-\d{2})/).map((x) => x.trim()).filter((x) => x && !PASS_NOTE.test(x));
-    const last = entries[entries.length - 1] || '';
-    return BLOCKED_NOTE.test(last) ? last : null;
-  };
-  // hjx.1.1.1 (rv-179 note 2): when the blocker was noted. updated_at moves on every later note, the
-  // Delivery Manager's own pass notes included, and re-armed the ask each pass. A full-time stamp is
-  // exact; a date-only stamp bounds the bead's update to that day, so a note on a later day leaves it.
-  const blockedSince = (b, note) => {
-    const m = NOTE_STAMP.exec(note);
-    const upd = Math.max(ms(b.updated_at), ms(b.created_at));
-    if (!m) return upd;
-    if (m[2]) { const at = ms(m[1] + m[2]); if (Number.isFinite(at)) return at; }
-    const day = ms(`${m[1]}T00:00:00Z`);
+  // hjx.1.1: work written as blocked (lib/idle.js blockerOf), or named by an open owner step, gets no
+  // work wake in any state: the blocker is reported to the Delivery Manager below instead
+  const byId = new Map(beads.filter(Boolean).map((x) => [x.id, x]));
+  const blocked = (x) => waiting.has(x.id) || Boolean(I.blockerOf(byId.get(x.id) || x));
+  // when the blocker was noted. updated_at moves on every later note, pass notes included, so it is only
+  // the bound: a full-time stamp is exact, a date-only one keeps the bead's update within that day, and an
+  // undated note is no later than the first pass note after it
+  const stampMs = (stamp, upd) => {
+    if (stamp.length > 10) { const at = ms(stamp); if (Number.isFinite(at)) return at; }
+    const day = ms(`${stamp.slice(0, 10)}T00:00:00Z`);
     if (!Number.isFinite(day)) return upd;
     return Number.isFinite(upd) ? Math.min(Math.max(upd, day), day + 24 * 60 * 60e3 - 1) : day;
+  };
+  const blockedSince = (x, blocker) => {
+    const upd = Math.max(ms(x.updated_at), ms(x.created_at));
+    if (blocker.at) return stampMs(blocker.at, upd);
+    return blocker.passAt ? Math.min(upd, stampMs(blocker.passAt, upd)) : upd;
   };
   // hjx.1.1: a wake's own turn is not a move. lastMove took the holder's lastActive, so every wake reset
   // the stall clock and a bead its holder could not move never reached stall_hours: the holder was woken
@@ -402,8 +391,7 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
     && (x.status === 'in_progress' || (x.status === 'open' && readySet.has(x.id))))) {
     const h = holderOf(b, list);
     if (!h || limited.has(h.instance) || (h.waitUntil && h.waitUntil > t)) continue;
-    if (reviewing(b) || busyWith(b, h)) continue;
-    if (b.status === 'in_progress' && blockedBy(b)) continue;
+    if (reviewing(b) || busyWith(b, h) || blocked(b)) continue;
     const quiet = (t - (Number.isFinite(h.lastActive) ? h.lastActive : -Infinity)) / 60000;
     if (!(quiet > ASSIGNED_IDLE_MIN)) continue;
     // an open bead must still be one its holder may claim: bd ready knows nothing of a red main, which
@@ -417,7 +405,7 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
       line: `Assigned and waiting: ${b.id} is with ${h.instance}, whose session has been quiet for ${span(quiet)}.`,
       plain: 'Work handed to a team member is waiting for them; they are started on it.',
       detail: `${b.status}, assigned to ${b.assignee}; session quiet since ${Number.isFinite(h.lastActive) ? new Date(h.lastActive).toISOString() : 'unknown'}`,
-      prompt: `${b.id} is assigned to you and waiting (${b.status}). Work it now: bd show ${b.id}, take its next step and keep going to a pull request or a recorded result; if something blocks it, add a bead note that starts "Blocked:" naming the blocker and who can unblock it.` });
+      prompt: `${b.id} is assigned to you and waiting (${b.status}). Work it now: bd show ${b.id}, take its next step and keep going to a pull request or a recorded result; if something blocks it, add a bead note that starts "Blocked:" naming the blocker and who can unblock it (a later note that starts "Unblocked:" lifts it).` });
   }
   // hjx.1.6.12 criterion 1: `claude remote-control` takes no prompt, so a session the team revive starts
   // (lib/team-revive.js, a start row in revive.ndjson) comes up with no turn and sat idle with ready work.
@@ -458,7 +446,7 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
   // story no one holds. Each idle builder is offered a different story, so two never race for one; the
   // wake is paced like assigned work (handover() below), and recorded as a warning the Delivery Manager sees.
   const holdsWork = (h) => beads.some((x) => x && typeOf(x) !== 'epic' && !waitingEvidence(x)
-    && (x.status === 'in_progress' || (x.status === 'open' && readySet.has(x.id))) && (holderOf(x, list) || {}).instance === h.instance);
+    && (x.status === 'in_progress' || (x.status === 'open' && readySet.has(x.id) && !blocked(x))) && (holderOf(x, list) || {}).instance === h.instance);
   // what a builder may be offered: a story, or a fix (a bug or security bead). Fix work goes first (rv-190):
   // a fix linked to a failed check or a stop (metadata.fixes, or a stop's recovery work), then security,
   // then any other bug, then stories, each in bd ready's own order
@@ -467,7 +455,7 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
   const rankOf = (b) => (isFix(b) && (String((b.metadata || {}).fixes || '').trim() || (inStop(b) && recovering(b))) ? 0
     : hasLabel(b, 'security') ? 1 : hasLabel(b, 'bug') ? 2 : 3);
   const offer = (ready || []).filter((b) => b && b.status === 'open' && !b.assignee && (hasLabel(b, 'story') || isFix(b))
-    && !waiting.has(b.id) && !(inStop(b) && !recovering(b)))
+    && !blocked(b) && !(inStop(b) && !recovering(b)))
     .map((b, i) => ({ b, i, r: rankOf(b) })).sort((x, y) => x.r - y.r || x.i - y.i).map((x) => x.b);
   let nextOffer = 0;
   for (const h of list.filter((s) => s && s.role === 'builder')) {
@@ -483,7 +471,7 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
       detail: `${h.instance} holds nothing; ready ${hasLabel(b, 'story') ? 'story' : 'fix'} ${b.id}; session quiet since ${Number.isFinite(h.lastActive) ? new Date(h.lastActive).toISOString() : 'unknown'}`,
       prompt: `You hold nothing and ${b.id} is ready${b.title ? ` (${b.title})` : ''}. Claim it now: bd update ${b.id} --claim, then ${hasLabel(b, 'story') ? 'read its story file and build it' : 'fix it test-first'}; if another builder claimed it first, take the next one from bd ready.` });
   }
-  for (const b of beads.filter((x) => x && x.status === 'in_progress' && !inStop(x) && waitingEvidence(x))) {
+  for (const b of beads.filter((x) => x && x.status === 'in_progress' && !inStop(x) && waitingEvidence(x) && !blocked(x))) {
     const last = Math.max(ms(b.updated_at), ms(b.created_at));
     const minutes = (t - last) / 60000;
     if (!(minutes > stallHours * 60)) continue;
@@ -494,7 +482,7 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
       detail: `${st}; no bead update since ${Number.isFinite(last) ? new Date(last).toISOString() : 'unknown'}`,
       prompt: `${b.id} is ${st} and has not moved for ${span(minutes)}. Take its next step now: ${st === 'merged' ? 'deploy it and record it (evidence.js state deployed)' : 'dispatch its reality check (reality-check.js plan) or record its evidence (evidence.js add)'}, or note on the bead what blocks it.` });
   }
-  for (const b of beads.filter((x) => x && x.status === 'in_progress' && !inStop(x) && !waitingEvidence(x))) {
+  for (const b of beads.filter((x) => x && x.status === 'in_progress' && !inStop(x) && !waitingEvidence(x) && !blocked(x))) {
     // a bead whose pull request waits for its review is the Delivery Manager's to move (it asks for the
     // review), as a story waiting on evidence is: keyed on the bead alone, so it backs off (6z5)
     if (reviewing(b)) {
@@ -510,26 +498,8 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
       continue;
     }
     const h = holderOf(b, list);
-    // hjx.1.1: a noted blocker is the Delivery Manager's to clear (rule 7), not its holder's to be woken for.
-    // Keyed and timed on the blocker note alone: the holder's session activity and later notes are not
-    // the blocker moving, so they neither renew the key nor hold the ask back, and one blocker note is one
-    // ask (rv-179). Asked before the holder's own limit and wait skips: they hold the holder's wake, not
-    // the Delivery Manager's (rv-179 note 3).
-    const blocker = blockedBy(b);
-    if (!blocker && h && limited.has(h.instance)) continue;
-    // a holder inside a watch.js wait is waiting within the limit it declared
-    if (!blocker && h && h.waitUntil > t) continue;
-    if (blocker) {
-      const since = blockedSince(b, blocker);
-      const waited = (t - since) / 60000;
-      if (!(waited > stallHours * 60)) continue;
-      out.push({ kind: 'quiet', key: `blocked:${b.id}:${Number.isFinite(since) ? new Date(since).toISOString() : 'never'}`, bead: b.id, target: dm, due: true,
-        line: `Blocked: ${b.id} has a blocker noted and nothing has moved for ${span(waited)}.`,
-        plain: `A started item has been blocked for ${span(waited)}; the Delivery Manager clears it.`,
-        detail: `in progress with ${h ? h.instance : b.assignee || 'nobody named'}; last note names a blocker`,
-        prompt: `${b.id} has a blocker noted by its holder and has not moved for ${span(waited)}: ${shorten(blocker, blocker.length, `the full note is on ${b.id}`)} Clear it now (unblock, reassign or release it), or note on the bead what it waits for.` });
-      continue;
-    }
+    if (h && (limited.has(h.instance) || h.waitUntil > t)) continue;
+    // (a holder inside a watch.js wait is waiting within the limit it declared)
     const last = Math.max(ms(b.updated_at), ms(b.created_at), activeFor(b, h));
     const minutes = (t - last) / 60000;
     if (minutes <= stallHours * 60) continue;
@@ -539,11 +509,29 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
       plain: `A started item has not moved for ${span(minutes)}; its holder is asked to continue it.`,
       detail: `in progress with ${who}; no bead update or session activity since ${Number.isFinite(last) ? new Date(last).toISOString() : 'unknown'}`,
       prompt: h && ['verified', 'cut'].includes(G.stateOf(b)) ? `${b.id} is ${G.stateOf(b)} and has not moved for ${span(minutes)}. Close it now (bd close ${b.id}), or note in the bead what blocks the close.`
-        : h ? `${b.id} has not moved for ${span(minutes)}. Continue it now (bd show ${b.id}), or add a bead note that starts "Blocked:" saying what blocks it, and tell the Delivery Manager.` : `${b.id} is in progress with ${who}, whose session is not on this host's roster, and has not moved for ${span(minutes)}: release or reassign it.` });
+        : h ? `${b.id} has not moved for ${span(minutes)}. Continue it now (bd show ${b.id}), or add a bead note that starts "Blocked:" saying what blocks it (a later note that starts "Unblocked:" lifts it), and tell the Delivery Manager.` : `${b.id} is in progress with ${who}, whose session is not on this host's roster, and has not moved for ${span(minutes)}: release or reassign it.` });
+  }
+  // hjx.1.1: a noted blocker is the Delivery Manager's to clear (rule 7), whatever the bead's state and
+  // whatever its holder is doing. The key is the blocker's own words, so pass notes, the holder's activity
+  // and the same words noted again are not a new report; plan() repeats one no sooner than a day. An owner
+  // step alone is already in the owner's queue, so it needs none
+  for (const b of beads.filter((x) => x && !['closed', 'deferred'].includes(x.status) && (typeOf(x) !== 'epic' || x.status === 'in_progress') && !(inStop(x) && !recovering(x)))) {
+    const blocker = I.blockerOf(b);
+    if (!blocker) continue;
+    const since = blockedSince(b, blocker);
+    const waited = (t - since) / 60000;
+    if (!(waited > stallHours * 60)) continue;
+    const h = holderOf(b, list);
+    const owner = waiting.has(b.id) || /\bowner\b/i.test(blocker.text);
+    out.push({ kind: 'quiet', key: `blocked:${b.id}:${require('crypto').createHash('sha256').update(blocker.words).digest('hex').slice(0, 12)}`, bead: b.id, target: dm, due: true,
+      line: `Blocked: ${b.id} has had a blocker noted for ${span(waited)}.`,
+      plain: `An item has been blocked for ${span(waited)}; the Delivery Manager clears it.`,
+      detail: `${b.status} with ${h ? h.instance : b.assignee || 'nobody named'}; its latest note names a blocker`,
+      prompt: `${b.id} has a blocker noted and has waited ${span(waited)}: ${shorten(blocker.text, blocker.text.length, `the full note is on ${b.id}`)} Clear it now (unblock, reassign or release it), and once it is cleared add a bead note that starts "Unblocked:". While it stands, leave its note as it is (a plain note lifts it); if what it waits for has changed, add a note that starts "Blocked:" saying so.${owner ? ' Make sure the step needed from the owner is in the owner\'s queue.' : ''}` });
   }
   // a P0 counts when it can be taken now: ready (not blocked), not an epic, not in a stopped area
   const readyIds = new Set(ready.map((b) => b && b.id));
-  for (const b of beads.filter((x) => x && x.status === 'open' && Number(x.priority) === 0 && !x.assignee && readyIds.has(x.id) && typeOf(x) !== 'epic' && !inStop(x) && !waiting.has(x.id))) {
+  for (const b of beads.filter((x) => x && x.status === 'open' && Number(x.priority) === 0 && !x.assignee && readyIds.has(x.id) && typeOf(x) !== 'epic' && !inStop(x) && !blocked(x))) {
     const minutes = (t - ms(b.created_at || b.updated_at)) / 60000;
     if (!(minutes > P0_HOURS * 60)) continue;
     out.push({ kind: 'p0', key: `p0:${b.id}`, bead: b.id, target: dm, due: true,
@@ -568,6 +556,9 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
       if (named.length && named.every((x) => x.status === 'closed')) continue;
       const b = named.find((x) => x.status !== 'closed') || null;
       if (b && inStop(b) && !recovering(b)) continue;
+      // the first wake for a new review record is a handover; a repeat on blocked work is waiting on review
+      const open = named.filter((x) => x.status !== 'closed');
+      if (open.length && open.every(blocked) && carriedKeys.has(`manager:${p.pr}:${p.last || p.state}`)) continue;
       const step = MANAGER_STEP[p.state];
       out.push({ kind: 'manager', key: `manager:${p.pr}:${p.last || p.state}`, bead: (p.beads || [])[0], pr: p.pr, target: dm, due: true,
         line: `Waiting on the Delivery Manager: PR ${p.pr} ${step.what}, and its session has been quiet for ${span(dmQuiet)}.`,
@@ -976,6 +967,7 @@ function pidAlive(pid, { since = null, now = Date.now(), proc = procReads } = {}
   return (typeof now === 'number' ? now : ms(now)) - at <= WAKE_TIMEOUT_H * 3600e3 + KILL_GRACE_MS;
 }
 
+const BLOCKER_EVERY_MS = 24 * 3600e3;
 // a message and a handoff (lib/handoff.js) are the team's handovers, not stalls: woken by the message rules
 const isHandover = (s) => s.kind === 'message' || s.kind === 'handoff' || s.kind === 'assigned' || s.kind === 'review' || s.kind === 'started' || s.kind === 'unclaimed';
 // a standing condition, not a new handover: assigned work, and an idle builder's ready story (hjx.1.6.12),
@@ -1070,7 +1062,9 @@ function plan(res, { root, now, alive = (pid, since) => pidAlive(pid, { since, n
     const ok = reason ? [] : w.stalls.filter((s) => {
       if (isHandoff(s)) return true;
       const k = mine.filter((r) => (r.keys || []).includes(s.key) && t - ms(r.at) < 7 * 24 * 3600e3);
-      return !k.length || t - ms(k[k.length - 1].at) >= WAKE_EVERY_MS * 2 ** (k.length - 1);
+      // a blocker is reported again after a day, not on the stall's doubling wait
+      const gap = s.key.startsWith('blocked:') ? BLOCKER_EVERY_MS : WAKE_EVERY_MS * 2 ** (k.length - 1);
+      return !k.length || t - ms(k[k.length - 1].at) >= gap;
     });
     // a wake that would carry only messages is not a stall wake: it goes by the message rules below
     // (handover(): new handovers now, assigned work five minutes apart, 48 a day), or a stall still

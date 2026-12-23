@@ -44,10 +44,13 @@ const beadOfKey = (k) => { const m = /^(assigned|quiet|evidence):([^:]+)/.exec(S
 // drift item, a spike) nor an epic
 const BUILDER_LABELS = ['story', 'bug', 'security'];
 const OTHER_LANES = ['reality-check', 'phase-review', 'drift', 'spike'];
-function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief-of-staff', cap, builders = [], beads = [], ready = [], sessions = [], wakes = [], prs = [], handoffs = [], messages = [], stallHours = 2, alive = () => false, caps = W.capsOf, live, prefix = null, claimable = () => true, claimProblem = null } = {}) {
+function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief-of-staff', cap, builders = [], beads = [], ready = [], sessions = [], wakes = [], prs = [], handoffs = [], messages = [], stallHours = 2, alive = () => false, caps = W.capsOf, live, prefix = null, claimable = () => true, claimProblem = null, openSteps = [] } = {}) {
   const t = ms(now || new Date().toISOString());
   const byId = new Map(beads.filter(Boolean).map((b) => [b.id, b]));
   const G = require('./gates.js');
+  // work written as blocked, or named by an open owner step, is neither offered nor counted as a builder's next
+  const stepped = new Set(openSteps.map((x) => x && x.bead).filter(Boolean));
+  const blocked = (b) => stepped.has(b.id) || Boolean(require('./idle.js').blockerOf(byId.get(b.id) || b));
   const shipped = (b) => ['merged', 'deployed'].includes(G.stateOf(b));
   const openPrOf = (id) => prs.find((p) => p.state !== 'merged' && (p.beads || []).includes(id)) || null;
 
@@ -57,7 +60,7 @@ function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief
   for (const h of handoffs.filter((r) => r && (r.to === dm || !known.has(r.to)))) own.push({ kind: 'handoff', ref: h.bead, line: `${h.bead}: ${h.step === 'deploy' ? `PR ${h.pr || '?'} is merged; deploy it and record it` : 'deployed; dispatch its reality check'}` });
   for (const m of messages.filter((x) => x && x.to === dm && x.entries && x.entries.length)) own.push({ kind: 'message', ref: m.to, line: `${m.entries.length} message${m.entries.length > 1 ? 's' : ''} waiting for you; read and act on them` });
   for (const p of prs.filter((x) => PR_DM[x.state])) own.push({ kind: 'pr', ref: `PR ${p.pr}`, line: `PR ${p.pr} (${(p.beads || []).join(', ') || 'no bead'}) is ${p.state}: ${PR_DM[p.state]}` });
-  for (const b of beads.filter((x) => x && x.status === 'in_progress' && shipped(x)).filter((x) => !own.some((o) => o.ref === x.id))) own.push({ kind: 'evidence', ref: b.id, line: `${b.id} is ${G.stateOf(b)}: ${G.stateOf(b) === 'merged' ? 'deploy it and record it' : 'dispatch its reality check or record its evidence'}` });
+  for (const b of beads.filter((x) => x && x.status === 'in_progress' && shipped(x) && !blocked(x)).filter((x) => !own.some((o) => o.ref === x.id))) own.push({ kind: 'evidence', ref: b.id, line: `${b.id} is ${G.stateOf(b)}: ${G.stateOf(b) === 'merged' ? 'deploy it and record it' : 'dispatch its reality check or record its evidence'}` });
 
   // ---- 2. every role instance holding in-progress work ----
   const holding = new Map();
@@ -76,9 +79,11 @@ function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief
     const limit = s && s.limit && lastActive <= ms(s.limit.at) + 60e3 ? s.limit : null;
     const running = Boolean(s) && !limit && ((last && alive(last.pid, last.at)) || t - lastActive <= RUNNING_MIN * 60e3);
     // held work that waits on the Delivery Manager (a review, a merge, a deploy or a check) is not the holder's to move
-    const onDm = held.filter((b) => shipped(b) || (openPrOf(b.id) && openPrOf(b.id).state !== 'sent-back'));
-    const movable = held.filter((b) => !onDm.includes(b));
-    const lastMove = Math.max(...held.map((b) => Math.max(ms(b.updated_at), ms(b.created_at))));
+    // blocked work is nobody's to move: it is never restarted or reassigned (the watchdog reports it)
+    const active = held.filter((b) => !blocked(b));
+    const onDm = active.filter((b) => shipped(b) || (openPrOf(b.id) && openPrOf(b.id).state !== 'sent-back'));
+    const movable = active.filter((b) => !onDm.includes(b));
+    const lastMove = Math.max(...(active.length ? active : held).map((b) => Math.max(ms(b.updated_at), ms(b.created_at))));
     const moving = Boolean(s && s.waitUntil > t) || t - lastMove <= stallHours * 3600e3;
     // a wake that named beads none of which was updated after it found nothing to do; message, handoff
     // and usage-limit wakes carry their own work and never count
@@ -92,16 +97,17 @@ function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief
     // held work quiet past stall_hours that only the manager can move: the watchdog raises it as a quiet
     // stall, so the pass names it too, and the note beside it says the wait is the manager's
     const quietOnDm = onDm.filter((b) => t - Math.max(ms(b.updated_at), ms(b.created_at)) > stallHours * 3600e3);
+    const blockedOnly = !active.length && !sentBack.length && !limit;
     const fails = [];
-    if (!s) fails.push('not on this host\'s roster');
+    if (!s && !blockedOnly) fails.push('not on this host\'s roster');
     if (limit) fails.push(`stopped on the usage limit${limit.resetsAt ? `, resumes ${W.clock(ms(limit.resetsAt))}` : ', reset time unknown'}`);
     if (sentBack.length) fails.push(`a review result waits for it (PR ${sentBack.map((p) => p.pr).join(', ')} sent back)`);
-    if (wasted >= WASTED_MAX) fails.push(`${wasted} wakes today found nothing to do (cap ${caps(instance).messages})`);
+    if (wasted >= WASTED_MAX && !blockedOnly) fails.push(`${wasted} wakes today found nothing to do (cap ${caps(instance).messages})`);
     if (movable.length && !moving && !limit) fails.push(`nothing moved for ${W.span((t - lastMove) / 60000)} (limit ${stallHours} h)`);
     // only when nothing else fails: any other failure already notes every held bead
     const quietOnly = !fails.length && quietOnDm.length > 0;
     if (quietOnly) fails.push(`${quietOnDm.map((b) => b.id).join(', ')} wait on ${dm} past ${stallHours} h`);
-    instances.push({ instance, beads: held.map((b) => b.id), onDm: onDm.map((b) => b.id), quietOnDm: quietOnDm.map((b) => b.id), quietOnly, movable: movable.map((b) => b.id), running, moving, wasted, wakesToday: today.length, limit, sentBack, fails });
+    instances.push({ instance, blockedOnly, beads: (active.length ? active : held).map((b) => b.id), onDm: onDm.map((b) => b.id), quietOnDm: quietOnDm.map((b) => b.id), quietOnly, movable: movable.map((b) => b.id), running, moving, wasted, wakesToday: today.length, limit, sentBack, fails });
   }
 
   // ---- 3. one action for each failing instance, and the team's ----
@@ -109,7 +115,7 @@ function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief
   // busy: holding work in progress, or assigned an open item it has not claimed yet (rv-203: an
   // assigned, unclaimed builder read as free got the next item every pass)
   const busy = new Set(instances.map((x) => x.instance));
-  for (const b of beads.filter((x) => x && x.assignee && x.status === 'open' && typeOf(x) !== 'epic')) busy.add(instanceOf(b.assignee));
+  for (const b of beads.filter((x) => x && x.assignee && x.status === 'open' && typeOf(x) !== 'epic' && !blocked(x))) busy.add(instanceOf(b.assignee));
   // live: a session of it is open on this host (lib/one-session.js liveOf, by its role directory or its
   // team's session name), not only a roster entry; an unreadable session list makes no builder free
   const OS = require('./one-session.js');
@@ -139,14 +145,14 @@ function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief
       return false;
     }
   };
-  const p0 = ready.filter((b) => b && Number(b.priority) === 0 && !b.assignee && typeOf(b) !== 'epic' && !shipped(b) && admits(b));
+  const p0 = ready.filter((b) => b && Number(b.priority) === 0 && !b.assignee && typeOf(b) !== 'epic' && !shipped(b) && !blocked(b) && admits(b));
   const holdingBuilders = instances.filter((x) => builders.includes(x.instance));
   // hjx.1.6.12.1: every free builder is paired with a ready item of its own, highest priority first (bd
   // ready's order within a priority), P0 or not; an epic, a spike (the Spike Researcher's), an assigned or
   // a shipped item is never offered. One pass assigns them all, so no free builder waits a pass per item.
   const prio = (b) => (Number.isFinite(Number(b.priority)) && b.priority !== null && b.priority !== '' ? Number(b.priority) : 4);
   const has = (b, l) => (b.labels || []).includes(l);
-  const offer = ready.filter((b) => b && b.status !== 'closed' && !b.assignee && typeOf(b) !== 'epic' && !shipped(b)
+  const offer = ready.filter((b) => b && b.status !== 'closed' && !b.assignee && typeOf(b) !== 'epic' && !shipped(b) && !blocked(b)
     && BUILDER_LABELS.some((l) => has(b, l)) && !OTHER_LANES.some((l) => has(b, l)) && admits(b))
     .map((b, i) => ({ b, i })).sort((x, y) => prio(x.b) - prio(y.b) || x.i - y.i).map((x) => x.b);
   // each pair is admitted with the ones before it counted as started, as the hook budgets several
@@ -165,7 +171,7 @@ function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief
   }
   // a builder whose only failure is work waiting on the manager is not stuck: that wait is the manager's,
   // and another builder would only queue behind the same review
-  else if (p0.length && builders.length && holdingBuilders.length === builders.length && holdingBuilders.every((x) => x.fails.length && !x.quietOnly)) {
+  else if (p0.length && builders.length && holdingBuilders.length === builders.length && holdingBuilders.every((x) => x.blockedOnly || (x.fails.length && !x.quietOnly))) {
     const why = `every builder (${builders.join(', ')}) holds stuck work and top-priority ${p0[0].id} is ready`;
     // at budget.builders_cap the roster command refuses: raising the cap is the owner's, asked once through the Chief of Staff
     if (Number.isFinite(Number(cap)) && cap !== null && builders.length + 1 > Number(cap)) team = { kind: 'raise-cap', bead: p0[0].id, count: builders.length + 1, to: chief, why: `${why}, and builders_cap ${cap} is reached`,
@@ -227,7 +233,7 @@ function read(root, { bd, now, team, rows, live } = {}) {
     try { claimable = require('./daily-plan.js').claimAdmission(root, { bd, team: t, now }); } catch (err) { claimProblem = String(err.message).split('\n')[0]; }
     return { now, dm, staffing, chief, cap, builders, beads, ready, sessions: W.sessions(root, { team: t, rows }), wakes: W.logRows(root).filter((r) => r.type === 'wake'), prs: prsOf(root),
       handoffs: require('./handoff.js').pending(root), messages: require('./inbox.js').pending(root), stallHours: require('./goal.js').value(root, 'stall_hours'), alive: (pid, since) => W.pidAlive(pid, { since, now }),
-      live, prefix: t.prefix || null, claimable, claimProblem };
+      live, prefix: t.prefix || null, claimable, claimProblem, openSteps: require('./owner-queue.js').open(root) };
   } catch (err) { return { unreadable: String(err.message).split('\n')[0] }; }
 }
 
