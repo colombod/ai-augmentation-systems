@@ -12,7 +12,7 @@ const short = (x, n = 60) => (String(x).length <= n ? String(x) : `${String(x).s
 // 'builder-2' is Builder 2; the id 'delivery-lead' is the Delivery Manager
 const title = (i) => String(i).replace(/^delivery-lead/, 'delivery-manager').split('-').map((w) => (w === 'of' ? w : w.charAt(0).toUpperCase() + w.slice(1))).join(' ');
 
-const PARTS = { manifest: 'the team file', roles: 'which roles run', versions: 'the plugin versions', folder: 'the project folder', job: 'the automatic job', pause: "the owner's pause", ci: 'the main build', prs: 'the open pull requests', work: 'the work tracker' };
+const PARTS = { manifest: 'the team file', roles: 'which roles run', versions: 'the plugin versions', folder: 'the project folder', job: 'the automatic job', pause: "the owner's pause", ci: 'the main build', prs: 'the open pull requests', work: 'the work tracker', glass: 'what break glass may do' };
 // what no command and no role may do today: the repair is not built, or a limit forbids it
 const NOBODY = 'nobody may do this today';
 const TERMINAL = 'a person at a terminal';
@@ -42,6 +42,7 @@ function teamProblems({ root, parts, now, scripts, tilde }) {
   const work = v('work');
   const pause = v('pause');
   const ver = v('versions');
+  const glass = v('glass');
   const chief = roles && roles.chief;
   const chiefUp = Boolean(chief && chief.running);
   const boss = !roles ? `the Chief of Staff, or ${TERMINAL}` : chiefUp ? `the Chief of Staff of ${chief.project}, who is running` : `${TERMINAL} (${!chief ? 'this team has no Chief of Staff' : chief.unread ? `whether its Chief of Staff runs is not known: the team file of ${chief.project} cannot be read` : `the Chief of Staff of ${chief.project} is not running`})`;
@@ -77,6 +78,8 @@ function teamProblems({ root, parts, now, scripts, tilde }) {
   const refused = (r) => {
     const f = ver ? ver.folders.find((x) => x.instance === r.instance) : null;
     if (r.skip) return { why: r.skip, step: ['Mend that; a start is refused until then', TERMINAL, null] };
+    // the owner's own word lifts these, where a job is there to carry it out
+    if (/most a day allows|one start an hour|by break glass/.test(r.held || '') && glass) return { why: r.held, say: true, step: glass.served ? ['Wait until then, or the owner has it started now', 'the owner', null] : ['Install the automatic job; through it the owner can have the role started before then', boss, cmd('watchdog.js', 'install --apply')] };
     if (r.held) return { why: r.held, step: [/most a day allows/.test(r.held) ? 'Wait: no command goes past the limit' : 'Wait until then, and look again', NOBODY, null] };
     if (r.version && f && f.state === 'ahead') return { why: `the folder of the ${title(r.instance)} has plugin ${f.installed}, which is newer than the release ${ver.reference}, and no session starts from another version`, step: ['Wait until that version is released; nothing takes it back', NOBODY, null] };
     if (/bypassPermissions/.test(r.version || '')) return { why: 'the team file newly lets every role work without asking (permission_mode bypassPermissions), and no role starts until a person has applied that', step: ['Apply it, or take that line out of the team file', TERMINAL, cmd('upgrade-teams.js')] };
@@ -109,6 +112,7 @@ function teamProblems({ root, parts, now, scripts, tilde }) {
     const step = no ? no.step : [`${lead.failed && lead.failed.log ? 'Read that log, then start' : 'Start'} the ${title(lead.instance)}${can.length > 1 ? ` first, then the ${some(can.filter((r) => r !== lead).map((r) => title(r.instance)), 6)} the same way` : ''}`, boss, start(lead.instance)];
     const room = !no && Number.isInteger(roles.room) && roles.room < can.length ? `; the limit on role sessions leaves room for ${roles.room} more` : '';
     add(!up.length || down.some((r) => r.role === 'delivery-lead') ? 1 : 2, what, `${cause}${also}${room}`, ...step);
+    if (glass && glass.served && (!no || no.say)) problems[problems.length - 1].say = glass.say[lead.instance];
   } else if (roles && roles.roles.length) fine.push(down.length ? `${up.length} of ${s(roles.roles.length, 'role')}${roles.elsewhere ? ' of this machine' : ''} run${paused ? '' : ', and no work waits'}` : `all ${s(roles.roles.length, 'role')}${roles.elsewhere ? ' of this machine' : ''} run`);
   if (roles && roles.elsewhere) fine.push(`${s(roles.elsewhere, 'role')} of the team ${roles.elsewhere === 1 ? 'belongs' : 'belong'} to another machine, not read from here`);
   for (const r of up.filter((x) => x.twice)) add(2, `The ${title(r.instance)} runs twice.`, r.twice, 'Close one of the two sessions', TERMINAL);
@@ -215,13 +219,13 @@ function teamProblems({ root, parts, now, scripts, tilde }) {
     if (work.away) fine.push(`${s(work.away, 'claimed item')} ${work.away === 1 ? 'is' : 'are'} held on another machine, not read from here`);
     if (work.claims && !held.length && work.inProgress > work.away + work.unheld) fine.push(`every item claimed ${work.away ? 'on this machine ' : ''}has a session behind it`);
   }
-  return { problems, fine, paused: paused ? pause : null };
+  return { problems, fine, paused: paused ? pause : null, used: glass ? glass.used : [] };
 }
 
 // The parts nobody could read, one line for each reason. What rests on the team file is not said again when that is it.
 function unreadOf(parts, broken) {
   const byWhy = new Map();
-  for (const [k, p] of Object.entries(parts)) if (!p.ok) { const why = broken && ['roles', 'versions', 'ci', 'prs', 'work', 'pause', 'job'].includes(k) && !/no answer within/.test(p.why) ? 'the team file must be mended first' : p.why; byWhy.set(why, [...(byWhy.get(why) || []), k]); }
+  for (const [k, p] of Object.entries(parts)) if (!p.ok) { const why = broken && ['roles', 'versions', 'ci', 'prs', 'work', 'pause', 'job', 'glass'].includes(k) && !/no answer within/.test(p.why) ? 'the team file must be mended first' : p.why; byWhy.set(why, [...(byWhy.get(why) || []), k]); }
   const line = (what, why) => `Could not read ${what}: ${stopAt(why)}`;
   // and what a part could not read of its own: a file somebody may not read is not a file that is not there
   const inside = Object.entries(parts).flatMap(([k, p]) => (p.ok && p.v.unread ? p.v.unread.map((u) => ({ parts: [k], why: u.why, line: line(u.what, u.why) })) : []));
@@ -240,7 +244,7 @@ function lookTeam(t, ctx) {
   let state = worst === 1 ? `does not work: ${count}` : worst && unread.length ? `has ${count}` : worst === 2 ? `works only in part: ${count}` : worst === 3 ? `works; ${s(problems.length, 'thing')} to put right` : unread.length ? 'shows no problem in what could be read' : 'is fine';
   if (r.paused) state = `is ${r.paused.stopped ? 'stopped' : 'paused'} by the owner${since}, so nothing starts${problems.length ? `; ${count} besides` : ''}`;
   if (unread.length && problems.length) state += `, and ${s(unread.reduce((n, u) => n + u.parts.length, 0), 'part')} could not be read${worst === 1 || r.paused ? '' : ', so whether it works is not known'}`;
-  return { root: t.root, name, headline: `${name} ${state}.`, level: worst, paused: Boolean(r.paused), problems, unread, fine: r.fine };
+  return { root: t.root, name, headline: `${name} ${state}.`, level: worst, paused: Boolean(r.paused), problems, unread, fine: r.fine, used: r.used || [] };
 }
 
 // The machine's own: the list of teams and its copies, and the list of open sessions.
@@ -273,7 +277,8 @@ function lookMachine({ teams, sessions }, { tilde, scripts, now }) {
   return { problems, unread, fine };
 }
 
-const problemLines = (p, n) => [`${n}. ${p.what}`, `   Why: ${stopAt(p.cause)}`, `   Next: ${stopAt(p.next)} Who: ${stopAt(p.who)}`, ...(p.command ? [`   ${p.command}`] : [])];
+const problemLines = (p, n) => [`${n}. ${p.what}`, `   Why: ${stopAt(p.cause)}`, `   Next: ${stopAt(p.next)} Who: ${stopAt(p.who)}`, ...(p.command ? [`   ${p.command}`] : []), ...(p.say ? ['   Or the owner types this, as a new message to the Chief of Staff, the Product Manager or any session without a role on this machine, while it is idle:', `   ${p.say}`] : [])];
+const usedLine = (t) => (t.used.length ? [`Break glass in the last day: ${t.used.join('; ')}.`] : []);
 
 function render({ teams, machine, one, scripts, tilde }) {
   const out = [];
@@ -284,6 +289,7 @@ function render({ teams, machine, one, scripts, tilde }) {
     for (const p of [...t.problems, ...machine.problems]) out.push('', ...problemLines(p, ++n));
     const unread = [...machine.unread, ...t.unread];
     if (unread.length) out.push('', ...unread.map((u) => u.line));
+    if (t.used.length) out.push('', ...usedLine(t));
     const fine = [...t.fine, ...machine.fine];
     if (fine.length) out.push('', `Fine: ${fine.join('; ')}.`);
     return out.join('\n');
@@ -296,6 +302,7 @@ function render({ teams, machine, one, scripts, tilde }) {
     out.push('', t.headline);
     if (t.problems.length) out.push(...problemLines(t.problems[0], 1));
     for (const u of t.unread) out.push(`   ${u.line}`);
+    out.push(...usedLine(t).map((l) => `   ${l}`));
     if (t.problems.length > 1 || t.unread.length) out.push(`   All of it: node ${q(tilde(path.join(scripts, 'look.js')))} --project ${q(tilde(t.root))}`);
   }
   if (machine.problems.length || machine.unread.length) out.push('', 'This machine:');
@@ -305,4 +312,4 @@ function render({ teams, machine, one, scripts, tilde }) {
   return out.join('\n');
 }
 
-module.exports = { q, lookTeam, lookMachine, render, PARTS };
+module.exports = { q, title, lookTeam, lookMachine, render, PARTS };

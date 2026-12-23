@@ -318,6 +318,14 @@ node <plugin-root>/scripts/look.js --project <project-root>
 
 The first line says whether the team works. Then come the problems, the worst first, each with why, the next step, who may take it, and the command. Without `--project` it shows every team on this machine.
 
+**When a role must start, stop or restart now** and the usual way is closed (the Chief of Staff is down, or the role has used up its starts of the day), type one sentence, as a message of its own, in an idle chat with the Chief of Staff, the Product Manager or any Claude session without a role on that machine:
+
+```
+Break glass: start the Builder of my-project
+```
+
+Or say it in your own words, and tap Yes in the question box the session shows. The reply is one line: `Started: the Builder of my-project, 20:14. It still runs a minute later.` It lifts the limit on starts for that one role and nothing else: your pause, the plugin version and the limit on sessions hold as always. See [Break glass](reference.md#break-glass-break-glassjs).
+
 ## A team without a Chief of Staff
 
 No preset leaves the Chief of Staff out. Write `team.json` and `hosts.json` yourself ([step 1](#1-write-the-team-manifest)) without the `chief-of-staff` role, commit them, and run `start.js` as usual: it keeps an existing manifest. `--launch` starts every role in it, `--keep-alive` installs the watchdog job and no Chief of Staff unit, and the last lines name the Product Manager as the role to talk to.

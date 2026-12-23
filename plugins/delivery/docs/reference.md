@@ -2344,7 +2344,7 @@ node <plugin>/scripts/look.js [--project <root>] [--json]
 
 Anybody may run it, from any folder and any session: it needs no role, no permission and no file of the project. It changes nothing. Without `--project` it shows every team on this machine in short: the machine's list of teams, the teams that have an automatic job here, and the teams a kept copy of the list names.
 
-The first line is the whole answer. Then come the problems, the worst first, each with why, the one next step, who may take it, and the command. What is in order is one line at the end. `Who: nobody may do this today` means that no command makes that repair yet, or that a limit forbids it.
+The first line is the whole answer. Then come the problems, the worst first, each with why, the one next step, who may take it, and the command. What is in order is one line at the end. `Who: nobody may do this today` means that no command makes that repair yet, or that a limit forbids it. Where the owner's own word is enough, the exact sentence to type is printed under the problem (see [Break glass](#break-glass-break-glassjs)).
 
 ```
 garden does not work: 2 problems.
@@ -2361,6 +2361,42 @@ garden does not work: 2 problems.
 - Exit code 0 when nothing is wrong, 1 when there is a problem or a part could not be read, 2 for a wrong option.
 
 `/delivery:team` (`team-status.js`) is the other view: every role with its session and state, reviews, waves and budget. It asks the tracker three times and GitHub at most twice, all at once, however long the project's history is. A source that does not answer within 10 seconds is named first (`Not read: ...`), and the rest is printed.
+
+### Break glass: `break-glass.js`
+
+The owner has one role started, stopped or restarted at once, from any chat of theirs on the machine, also when the Chief of Staff is down.
+
+```
+node <plugin>/scripts/break-glass.js start|stop|restart <role> --project <root> --why "<reason>"
+node <plugin>/scripts/break-glass.js status
+node <plugin>/scripts/break-glass.js close <id>
+```
+
+The session the owner speaks to runs it. It acts on the owner's words in that chat and on nothing else:
+
+- **typed**, as a whole message of its own: `Break glass: start the Builder of my-project` (`stop`, `restart`; "please", "yes" and "now" may stand around it). Any other wording is not it;
+- or **tapped**: without that sentence the command does nothing and prints a question box. The session shows it word for word, and after Yes the same command goes on. Only that question counts, with Yes as its answer.
+
+Either must be the owner's latest message in that chat and less than an hour old. A message sent while the session was at work does not count as typed: the owner sends it again as a new message while the session is idle, or taps the box. One yes is good for one action on one role of one project. If the try fails it may be made again on the same yes, three times at most, until an hour after the owner spoke.
+
+**Who may carry it:** the Chief of Staff, the Product Manager, the host manager, and any session without a role. Refused: every other role, a session that a program started or drives, one started by another Claude session, a sandbox, and a terminal with no chat (there a person runs `team-revive.js start --only <role>`). A session of the owner's app through Remote Control may; one whose input or whose permission questions go to another program may not. The way the session was started shows this; it does not prove whose hand is at the keyboard.
+
+**Who does it:** the automatic job of the project, or of another project on this machine when it has none. The job looks at the owner's words again by itself. With no active job on the machine it is refused, with the command that installs one.
+
+| | Break glass |
+|---|---|
+| The limits on starts (one an hour, six a day) | lifted, for the named role |
+| Work in progress | not asked |
+| The owner's pause | holds a start and a restart, also when it cannot be read; a stop goes on |
+| The plugin version of the role's folder | holds |
+| A role that runs already, or twice; sessions that cannot be read | holds |
+| The limit on role sessions of the machine | holds |
+| A unit the plugin did not write, a role of another machine, a retired role | holds |
+
+- **Stop:** the role stays down until an hour after the owner spoke. The automatic job starts and wakes it only after that, or after a later start by break glass. For longer, use the pause.
+- **Restart:** everything a start asks is asked first; only then is the role stopped and started. When it does not come back, the reply begins with that.
+- **The record** is `break-glass/ledger.ndjson` in the machine's state folder of the plugin (`~/.local/state/delivery`), written before anything is changed; when it cannot be read or written, nothing is done. The Chief of Staff gets a message about each use, the next briefing says it, and `look.js` shows the last day. `close` ends an opening before its hour; it never ends a stop.
+- Exit code 0 done, 1 not done, 2 wrong use, 3 the box is to be shown, or the job is not finished yet (`status` says how it ended).
 
 ### Every team on one version: `versions.js` and `upgrade-teams.js`
 

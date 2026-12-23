@@ -168,6 +168,16 @@ const team = {
     };
   },
 
+  // what the owner may have done at once, by break glass: the sentence for each role, whether a job here would answer it,
+  // and what was opened in the last day
+  glass({ root, env, home }) {
+    const BG = require('./break-glass.js');
+    const t = teamOf(root);
+    const out = { served: Boolean(BG.servingJob(root, { env, home, exec: (c, a) => sh(c, a, 2500) })), say: Object.fromEntries(require('./manifest.js').expandInstances(t).map((i) => [i.instance, BG.sentence('start', t, i.instance, root)])), used: [] };
+    try { out.used = BG.openings({ env, home }).filter((o) => real(o.project) === real(root) && Date.now() - Date.parse(o.at) < 24 * BG.HOUR).map(BG.told); } catch (err) { out.unread = [{ what: 'what was done by break glass', why: first(err) }]; }
+    return out;
+  },
+
   // the shared project folder against the remote as it was last fetched: no fetch here
   folder({ root }) {
     if (!fs.existsSync(path.join(root, '.git'))) return { git: false };

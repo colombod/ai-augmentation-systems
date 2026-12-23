@@ -91,6 +91,29 @@ test('M1: the brief says since <date> when the last plan is older than a day', a
   assert.match((await plan.main(['brief'], { ...d, now: '2026-10-19T08:00:00Z' })).out, /^Since yesterday: nothing new merged/m);
 });
 
+test('the brief says on its first line what the owner had done by break glass since the last plan, whatever its limit on lines', async () => {
+  const BG = require('./lib/break-glass.js');
+  const root = makeProject();
+  const env = { ...process.env, XDG_STATE_HOME: path.join(root, '..', `${path.basename(root)}-state`) };
+  const d = { ...deps(root, []), env };
+  const brief = async (now, ...a) => (await plan.main(['brief', ...a], { ...d, now })).out.split('\n');
+  const open = (id, at, project) => { BG.append({ env }, { type: 'open', id, action: 'restart', role: 'builder-1', project, team: 'ex', at, ends: at }); BG.append({ env }, { type: 'done', id }); };
+  assert.doesNotMatch((await brief('2026-10-17T08:00:00Z')).join(), /Break glass/);
+  await plan.main(['today'], { ...d, now: '2026-10-16T08:00:00Z' });
+  open('bg-1', '2026-10-16T07:00:00Z', root);
+  open('bg-2', '2026-10-16T09:00:00Z', root);
+  open('bg-3', '2026-10-16T09:00:00Z', makeProject());
+  for (const extra of [{}, { building: { live: [], roots: [root] } }]) {
+    Object.assign(d, extra);
+    for (const a of [[], ['--limit', '1'], ['--limit', '2']]) { const l = await brief('2026-10-17T08:00:00Z', ...a); assert.match(l[0], / Break glass, on your word: restarted the Builder 1 of ex at \d\d:\d\d\./, a.join()); if (a[1]) assert.ok(l.length <= Number(a[1])); }
+  }
+  assert.match((await brief('2026-10-18T08:00:00Z'))[0], /Break glass, on your word/, 'since the last plan, however long ago');
+  await plan.main(['today'], { ...d, now: '2026-10-17T07:00:00Z' });
+  assert.doesNotMatch((await brief('2026-10-18T08:00:00Z')).join(), /Break glass/, 'told once');
+  fs.writeFileSync(BG.ledgerFile({ env }), '{"type":"x"}\n{}\n{}\n');
+  assert.match((await brief('2026-10-18T08:00:00Z'))[0], /Whether break glass was used is not known: the record of break glass is damaged/);
+});
+
 // a team with one ready story, for the routing and lane cases through the hooks
 function team() {
   const root = makeProject();

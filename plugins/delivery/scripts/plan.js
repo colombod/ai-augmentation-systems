@@ -162,6 +162,16 @@ function buildingLine(who, { bd, now, building = {}, env }) {
   } catch (err) { return `Not known what is being built: could not read it (${String(err && err.message).split('\n')[0].slice(0, 100)}).`; }
 }
 
+// the owner's break glass since the last briefing, his team's and those it serves; '' when there was none
+function glassLine(root, prev, { now, env }) {
+  try {
+    const BG = require('./lib/break-glass.js');
+    const t = now ? Date.parse(now) : Date.now();
+    const l = BG.toldSince(root, (prev && Date.parse(prev.at)) || t - 24 * BG.HOUR, { now, env });
+    return l.length ? ` Break glass, on your word: ${l.join('; ')}.` : '';
+  } catch (err) { return ` Whether break glass was used is not known: ${String(err && err.message).split('\n')[0].slice(0, 160)}.`; }
+}
+
 const ROUTE_HINT = 'Send each item to its role with SendMessage, carrying its reference in [brackets]; `plan.js routed` lists what is not sent yet.';
 function daily(cmd, who, { bd: givenBd, now, budget, budgetOpts, gh, ci, json, limit: asked, pending, building, env = process.env }) {
   const DP = require('./lib/daily-plan.js');
@@ -185,18 +195,20 @@ function daily(cmd, who, { bd: givenBd, now, budget, budgetOpts, gh, ci, json, l
   if (cmd === 'brief') {
     const own = require('./lib/goal.js').value(who.root, 'briefing_lines', { warn: false }) || 12;
     const limit = asked ? Math.min(asked, own) : own;
+    // on the first line, so that no limit on lines drops it
+    const withGlass = (l) => [`${l[0]}${glassLine(who.root, DP.previous(who.root, DP.today(now)), { now, env })}`, ...l.slice(1)];
     // what is really running now (building.js's first line) is part of the brief, so the reply is the brief as
     // printed and nothing about what is being built is added from memory; it takes one of the lines. A test run
     // that does not inject `building` gets the brief without it (it would read this host's real sessions).
-    if (building === undefined && require('./lib/service-directory.js').isTestRun(env)) return { code: 0, out: DP.brief(f, { prev: DP.previous(who.root, DP.today(now)), limit }).join('\n') };
+    if (building === undefined && require('./lib/service-directory.js').isTestRun(env)) return { code: 0, out: withGlass(DP.brief(f, { prev: DP.previous(who.root, DP.today(now)), limit })).join('\n') };
     // The limit is the number of lines printed, the line on what is running included. One line: the outcome
     // line with the offer, and nothing on what is running (there is no line for it, and none is added). Two: the
     // outcome, then what is running with the offer on the same line. Three and more: outcome, what is running,
     // then the rest, the offer last.
     const prev = DP.previous(who.root, DP.today(now));
-    if (limit === 1) return { code: 0, out: DP.brief(f, { prev, limit: 1 }).join('\n') };
+    if (limit === 1) return { code: 0, out: withGlass(DP.brief(f, { prev, limit: 1 })).join('\n') };
     const say = buildingLine(who, { bd, now, building: building || {}, env });
-    const lines = DP.brief(f, { prev, limit: Math.max(2, limit - 1) });
+    const lines = withGlass(DP.brief(f, { prev, limit: Math.max(2, limit - 1) }));
     if (limit === 2) return { code: 0, out: [lines[0], `${say} ${lines[lines.length - 1]}`].join('\n') };
     return { code: 0, out: [lines[0], say, ...lines.slice(1)].join('\n') };
   }

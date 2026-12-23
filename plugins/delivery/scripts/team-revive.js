@@ -170,7 +170,7 @@ function loadedInstalled(config, installed, dir, pid) {
 }
 
 // The facts the rules read, each from its own source; deps replace any of them in a test.
-function gather(root, team, { env = process.env, now, bd, live, prs, alive, hostname, home, configDir, pause, installed, server, unitOf, loaded, loadedVersion, one } = {}) {
+function gather(root, team, { env = process.env, now, bd, live, prs, alive, hostname, home, configDir, pause, installed, server, unitOf, loaded, loadedVersion, one, pastCap } = {}) {
   const config = configDir || R.configDirOf(env, home);
   const bin = env.DELIVERY_CLAUDE_BIN || 'claude';
   const store = bd || require('./lib/bd.js').makeBd({ cwd: root, env: require('./lib/bd.js').bdEnv(root, env), timeoutMs: 15000 });
@@ -183,6 +183,9 @@ function gather(root, team, { env = process.env, now, bd, live, prs, alive, host
   return {
     root,
     one,
+    // the owner's break glass (lib/break-glass.js): the named role is started past the caps on starts, and nothing else is lifted
+    pastCap: Boolean(one && pastCap),
+    stoppedUntil: (instance) => require('./lib/break-glass.js').stoppedUntil(root, instance, { env, home, now }),
     now: now || new Date().toISOString(),
     host: R.hostOf(env, hostname !== undefined ? hostname : os.hostname()),
     team,
@@ -678,7 +681,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, ...deps } = {}) {
   return { code, out: r.lines.join('\n') };
 }
 
-module.exports = { openPrs, psAll, RC_SERVER, loadedInstalled, spawnRemote, startOwnUnit, unitOps, unitSettleOf, tellTwice, main, revive, gather, startEnv, refusal, callerRefusal, serverAlive, serverOf, stopServer, systemdRunOf, settleStarts, exited, systemdRunRefused };
+module.exports = { namedProblem, openPrs, psAll, RC_SERVER, loadedInstalled, spawnRemote, startOwnUnit, unitOps, unitSettleOf, tellTwice, main, revive, gather, startEnv, refusal, callerRefusal, serverAlive, serverOf, stopServer, systemdRunOf, settleStarts, exited, systemdRunRefused };
 
 if (require.main === module) {
   let r;
