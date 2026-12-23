@@ -117,7 +117,10 @@ function versionStep(pr, view, head, { repo, root, readFile, unused }) {
   if (view.unavailable || !Array.isArray(view.files)) return {};
   const read = readFile || ((file, ref) => readFileAt(repo, file, ref, { cwd: root }));
   const baseRef = view.baseRefName || 'main';
-  const r = require('./lib/version-gate.js').checkVersions({ paths: view.files.map((f) => f.path), headRef: head, baseRef, read, neverRuns: (dir) => { const u = unused(); return u && NR.pluginVerdict(u, dir); } });
+  // GitHub names a file moved between plugins by its new path only: the plugin it left is in git's list
+  const got = unused();
+  const paths = [...new Set([...view.files.map((f) => f.path), ...((got && got.changed) || [])])];
+  const r = require('./lib/version-gate.js').checkVersions({ paths, headRef: head, baseRef, read, neverRuns: (dir) => got && NR.pluginVerdict(got, dir) });
   if (r.ok) return r.unraised ? { warning: `PR ${pr} raises no version of ${r.unraised.join(', ')}: it changes only tests and evaluations, which no installed copy uses` } : {};
   return { why: `PR ${pr}: ${r.why}`, fix: `Send it back to take the next free version above ${baseRef}'s (merge ${baseRef} in, raise the version, push): ${R.cmd('review.js', `send-back ${pr} --reason '${r.base ? `version ${r.head || 'missing'} is not above ${baseRef} ${r.base}` : 'plugin version not checkable'}' --note 'merge ${baseRef} in and take the next free version'`)}` };
 }

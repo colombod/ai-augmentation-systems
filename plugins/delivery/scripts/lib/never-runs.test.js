@@ -94,17 +94,100 @@ test('never-runs: what cannot be read is never taken as unused', () => {
   assert.equal(N.pluginVerdict({ changed: [], hidden: new Set(), used: new Map() }, P).ok, undefined);
 });
 
-// This plugin's own evaluations are used by nothing it ships, so the rule above holds for it.
-test('never-runs: nothing this plugin ships names its evaluations', () => {
-  const root = path.join(__dirname, '..', '..');
-  const named = [];
-  (function walk(dir) {
-    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-      const f = path.join(dir, e.name);
-      const p = path.relative(root, f).split(path.sep).join('/');
-      if (e.isDirectory()) { if (!['evals', '.delivery', '.superpowers', 'node_modules'].includes(p)) walk(f); continue; }
-      if (N.namesEvals(p, fs.readFileSync(f, 'utf8'))) named.push(p);
-    }
-  })(root);
-  assert.deepEqual(named, []);
+// The cases an independent review got past the rule with. Each takes a product that ships `extra` and a change to one
+// evaluation (or one test file): it needs a higher version, and the refusal names the file and line that says why.
+const anEval = ({ put }) => put(`${P}/evals/lib/parse.js`, 'y;\n');
+const aTest = ({ put }) => put(`${P}/scripts/a.test.js`, 'y;\n');
+function needsVersion(change, cases) {
+  for (const [file, body, line = 1] of cases) {
+    const v = product({ [file]: body }).verdict(change);
+    assert.equal(v.ok, undefined, `${file}: ${body}`);
+    assert.ok(v.why.includes(`${file}:${line} `), `${file}: ${body}: ${v.why}`);
+  }
+}
+
+test('never-runs: shipped configuration or a program that goes into the evaluations folder uses it', () => {
+  needsVersion(anEval, [
+    [`${P}/hooks/hooks.json`, '{\n"command": "cd ${CLAUDE_PLUGIN_ROOT}/evals && node run.js"\n}\n', 2],
+    [`${P}/scripts/go.sh`, '#!/bin/sh\ncd $ROOT/evals\nnode run.js\n', 2],
+    [`${P}/bin/app`, '#!/bin/sh\ncd evals && node run.js\n', 2],
+    [`${P}/scripts/b.js`, 'const DIR = "Evals";\n'],
+  ]);
+});
+
+test('never-runs: an instruction an agent follows uses the evaluations it names; a document for people does not', () => {
+  needsVersion(anEval, [
+    [`${P}/skills/x/SKILL.md`, '# x\n\nRead every file under `${CLAUDE_PLUGIN_ROOT}/evals/`.\n', 3],
+    [`${P}/skills/x/SKILL.md`, 'for f in ${CLAUDE_PLUGIN_ROOT}/evals/*.js; do node $f; done\n'],
+    [`${P}/skills/x/references/how.md`, 'Look in the evals folder.\n'],
+    [`${P}/commands/x.md`, '!`cat ${CLAUDE_PLUGIN_ROOT}/evals/*`\n'],
+    [`${P}/agents/x.md`, 'Read evals/README.md first.\n'],
+    [`${P}/roles/x.md`, 'Read evals/README.md first.\n'],
+  ]);
+  const told = { [`${P}/README.md`]: 'Run evals/run.js; see a.test.js.\n', [`${P}/CHANGELOG.md`]: 'evals/run.js, a.test.js\n', [`${P}/docs/reference.md`]: 'evals/, *.test.js\n',
+    [`${P}/evals/README.md`]: 'node evals/run.js\n', 'README.md': 'evals/\n', 'AGENTS.md': 'plugins/app/evals/\n', 'docs/how.md': 'evals/\n', [`${P}/.delivery/features.json`]: '{"anchors":["evals/**"]}\n', '.github/workflows/ci.yml': 'run: node plugins/app/evals/run.js\n' };
+  assert.deepEqual(product(told).verdict((x) => { anEval(x); aTest(x); }), { ok: true });
+});
+
+test('never-runs: a test file is used by whatever loads it, however its path is put together', () => {
+  needsVersion(aTest, [
+    [`${P}/scripts/b.js`, "require(path.join(ROOT, 'scripts', 'a.test.js'));\n"],
+    [`${P}/scripts/b.js`, "import(ROOT + '/scripts/a.test.js');\n"],
+    [`${P}/scripts/b.js`, '// b\nrequire(`./a.test.js`);\n', 2],
+    [`${P}/scripts/b.js`, 'require("./a.test");\n'],
+    [`${P}/scripts/b.js`, 'const f = `${name}.test.js`;\n'],
+    [`${P}/scripts/b.js`, 'const f = `${name}st.test.js`;\n'],
+    [`${P}/hooks/hooks.json`, '{"command":"node --test scripts/*.test.js"}\n'],
+    [`${P}/bin/app`, '#!/bin/sh\nfor f in "$ROOT"/scripts/*; do node "$f"; done\n', 2],
+    [`${P}/scripts/b.js`, 'for (const f of fs.readdirSync(__dirname)) require(path.join(__dirname, f));\n'],
+    [`${P}/scripts/b.js`, 'const DIR = path.join(__dirname, "..");\nfs.readdirSync(DIR).forEach((f) => run(f));\n', 2],
+    [`${P}/scripts/b.js`, 'const all = (d) => fs.readdirSync(d).map((f) => require(d + "/" + f));\nall(__dirname);\n'],
+  ]);
+  // listing a folder that holds no test file, another plugin's own tests, and a method called test are no use of it
+  const no = { [`${P}/roles/x.md`]: 'x\n', [`${P}/scripts/b.js`]: 'fs.readdirSync(path.join(__dirname, "..", "roles"));\nif (re.test(x) || r.test === y || h.endsWith(".test")) z();\nconst code = all.filter((e) => !e.name.endsWith(".test.js"));\n',
+    'plugins/other/package.json': '{"scripts":{"test":"node --test test/*.test.js"}}\n' };
+  assert.deepEqual(product(no).verdict(aTest), { ok: true });
+  // a used test file is itself something that uses others
+  assert.match(product({ [`${P}/scripts/b.js`]: 'require("./a.test.js");\n', [`${P}/scripts/a.test.js`]: 'require("../evals/run.js");\n' }).verdict(anEval).why, /scripts\/a\.test\.js:1 /);
+});
+
+test('never-runs: a marketplace entry that points into the evaluations uses them', () => {
+  needsVersion(anEval, [['.claude-plugin/marketplace.json', '{"plugins":[\n{"name":"app","version":"1.0.0","skills":["./evals/skills"]}]}', 2]]);
+});
+
+test('never-runs: another plugin that links into the evaluations or builds a path to them uses them', () => {
+  needsVersion(anEval, [['plugins/other/scripts/b.js', 'path.join(ROOT, "..", "app", "evals", "run.js");\n']]);
+  needsVersion(aTest, [['plugins/other/scripts/b.js', 'glob(ROOT + "/../app/scripts/*.test.js");\n']]);
+  const p = product({ 'plugins/other/skills/y/SKILL.md': 'y\n' });
+  fs.symlinkSync('../../app/evals', path.join(p.dir, 'plugins/other/skills/x'));
+  p.git('add', '-A'); p.git('commit', '-qm', 'a link');
+  assert.match(p.verdict(anEval).why, /plugins\/other\/skills\/x is a link/);
+  assert.match(p.verdict(aTest).why, /plugins\/other\/skills\/x is a link/);
+});
+
+test('never-runs: a shipped file of any size is read, and one that cannot be read counts as a use', () => {
+  needsVersion(anEval, [[`${P}/scripts/big.js`, `${'// filler\n'.repeat(150000)}require("../evals/run.js");\n`, 150001]]);
+  assert.match(product({ [`${P}/bin/tool`]: Buffer.from([1, 0, 2, 0, 3]) }).verdict(anEval).why, /bin\/tool cannot be read/);
+  assert.deepEqual(product({ [`${P}/docs/shot.png`]: Buffer.from([1, 0, 2]), [`${P}/skills/x/shot.png`]: Buffer.from([1, 0, 2]) }).verdict(anEval), { ok: true });
+});
+
+// The real tree: a change like merged pull request 320 (one scenario and one calibration test) needs no version of
+// this plugin. A shipped file that comes to name the evaluations folder, or to load the tests, fails here first.
+test('never-runs: in this repository as it is, a change to evaluations and tests alone needs no higher version', (t) => {
+  const root = path.join(__dirname, '..', '..', '..', '..');
+  if (!fs.existsSync(path.join(root, '.git'))) return t.skip('not a checkout of the repository');
+  const own = path.relative(root, path.join(__dirname, '..', '..')).split(path.sep).join('/');
+  const p = product();
+  p.git('rm', '-rq', '.');
+  for (const f of execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean)) {
+    if (!fs.existsSync(path.join(root, f))) continue;
+    fs.mkdirSync(path.dirname(path.join(p.dir, f)), { recursive: true });
+    fs.cpSync(path.join(root, f), path.join(p.dir, f), { verbatimSymlinks: true });
+  }
+  p.git('add', '-A', '-f'); p.git('commit', '-qm', 'the repository');
+  const add = (f) => fs.appendFileSync(path.join(p.dir, own, f), '\n');
+  const verdict = (files) => N.pluginVerdict(N.read(p.dir, 'main', p.branch(() => files.forEach(add))), own);
+  assert.deepEqual(verdict(['evals/calibration-roles.test.js', 'evals/scenarios/reality-checker/dry-run-pass.json']), { ok: true });
+  assert.deepEqual(verdict(['scripts/merge-gate.test.js', 'scripts/lib/never-runs.test.js', 'hooks/scripts/role-gate.test.js']), { ok: true });
+  assert.match(verdict(['evals/run.js', 'scripts/merge-gate.js']).why, /scripts\/merge-gate\.js/);
 });
