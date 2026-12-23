@@ -562,9 +562,10 @@ test('T2: the stop output ends with the one sentence the owner is told about res
   assert.equal(tr.out.split('\n').pop(), 'To resume, tell me to resume: I will then show you one question box, and the pause lifts when you click Yes in it; on this team your typed words to resume lift it too, once the typed judge confirms them. Nothing starts again while the pause holds, and it holds as long as the record of your stop order stays valid.');
   // the sentence is made for the products paused: all of them typed, some of them, none
   const ft = (on) => ({ freeText: (r) => on.includes(r) });
-  assert.equal(OS.resumeLine(['/w/acme', '/w/garden'], ft([])), OS.RESUME_LINE);
-  assert.match(OS.resumeLine(['/w/acme', '/w/garden'], ft(['/w/acme', '/w/garden'])), /click Yes in it; for these products your typed words to resume lift it too, once the typed judge confirms them\. Nothing starts again while the pause holds/);
-  assert.match(OS.resumeLine(['/w/acme', '/w/garden'], ft(['/w/garden'])), /click Yes in it; for garden your typed words to resume lift it too, once the typed judge confirms them\. /);
+  assert.equal(OS.resumeLine(['/w/garden'], ft([])), OS.RESUME_LINE);
+  assert.match(OS.resumeLine(['/w/acme', '/w/garden'], ft([])), /I will then show you one question box for each product, and a product's pause lifts when you click Yes in its box\. Nothing starts again/);
+  assert.match(OS.resumeLine(['/w/acme', '/w/garden'], ft(['/w/acme', '/w/garden'])), /click Yes in its box; for these products your typed words to resume lift it too, once the typed judge confirms them\. Nothing starts again while the pause holds/);
+  assert.match(OS.resumeLine(['/w/acme', '/w/garden'], ft(['/w/garden'])), /click Yes in its box; for garden your typed words to resume lift it too, once the typed judge confirms them\. /);
   // and the typed path it names is real: with free_text on, a recorded typed instruction to resume is accepted for the pause field
   assert.equal(Goal.freeTextOn(typed.root), true);
   assert.equal(Goal.freeTextOn(t.root), false);
@@ -572,4 +573,115 @@ test('T2: the stop output ends with the one sentence the owner is told about res
   const brief = fs.readFileSync(path.join(__dirname, '..', 'roles', 'chief-of-staff.md'), 'utf8');
   assert.match(brief, /end your reply with the last line of its output exactly as printed/);
   assert.doesNotMatch(brief, /I will ask you one Yes\/No question/);
+});
+
+// ---- the owner's resume of a served product, taken by the Chief of Staff that serves it ----
+const goalFile = (t) => { try { return fs.readFileSync(path.join(t.root, '.delivery', 'goal.json'), 'utf8'); } catch (err) { return null; } };
+const at = (home, argv, deps, who = COS) => goal.main(argv, { who: { root: home.root, ...who }, stopDeps: deps, recordQuestion: ({ text }) => home.ask('pause', 'off', { text }).q });
+// goal.js ask, the owner's click in the box it words, and the record of it -> the record's id
+function yesTo(home, argv, deps, { answer = 'Yes', project: p } = {}) {
+  const r = at(home, ['ask', 'pause', 'off', ...argv], deps);
+  assert.equal(r.code, 0, r.out);
+  const q = /Question (\S+):/.exec(r.out)[1];
+  const text = JSON.parse(r.out.split('\n')[1]).questions[0].question;
+  if (p) assert.equal(text, `Resume the work of ${path.basename(p)} (${p}) now?`);
+  return home.decide(home.askUser(text, answer), answer, 'goal:pause=off', [q]);
+}
+const pausedAt = (t) => Goal.activePause(t.root, { warn: false }).paused;
+
+test('resume: the owner\'s Yes taken by the serving Chief of Staff lifts the served product\'s pause and nothing else, once; the serving project\'s own pause stays as it is', () => {
+  const home = project();
+  const served = product(home);
+  const deps = machine(home).deps;
+  const P = ['--project', served.root];
+  // nothing is asked for a product that is not paused
+  const early = at(home, ['ask', 'pause', 'off', ...P], deps);
+  assert.equal(early.code, 1);
+  assert.match(early.out, /is not paused, so there is nothing to resume and nothing was asked/);
+
+  assert.equal(run(home, ['--owner-record', ordered(home, 'pause the team'), ...P], deps).code, 0);
+  assert.deepEqual([pausedAt(home), pausedAt(served), goalFile(home)], [false, true, null]);
+  const id = yesTo(home, P, deps, { project: served.root });
+  const r = at(home, ['set', 'pause', 'off', '--record', id, ...P], deps);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /pause = off under dec-\S+; this project's own goal sheet is unchanged\.\nStart its role sessions: `.*team-revive\.js start --project /);
+  assert.deepEqual([pausedAt(home), pausedAt(served), goalFile(home)], [false, false, null]);
+  assert.equal(Goal.mergePause(served.root), null);
+  // the hold on a role unit reads the same resume: an --include-self stop it lifted holds nothing under a later stop
+  assert.equal(run(home, ['--owner-record', ordered(home, 'stop everything now'), ...P, '--include-self'], machine(home).deps).code, 0);
+  assert.ok(HM.heldByStop(served.root, 'chief-of-staff'));
+  // one yes, one resume
+  const twice = at(home, ['set', 'pause', 'off', '--record', id, ...P], deps);
+  assert.equal(twice.code, 1);
+  assert.match(twice.out, /already used/);
+  assert.equal(pausedAt(served), true);
+  assert.equal(at(home, ['set', 'pause', 'off', '--record', yesTo(home, P, deps), ...P], deps).code, 0);
+  assert.equal(run(home, ['--owner-record', ordered(home, 'halt'), ...P], deps).code, 0);
+  assert.equal(HM.heldByStop(served.root, 'chief-of-staff'), null);
+
+  // both paused: each takes its own Yes, and one never lifts the other
+  assert.equal(run(home, ['--owner-record', ordered(home, 'pause the team')], machine(home).deps).code, 0);
+  const own = yesTo(home, [], deps);
+  const theirs = yesTo(home, P, deps);
+  assert.match(at(home, ['set', 'pause', 'off', '--record', own, ...P], deps).out, /answers a question that is not goal\.js's question/);
+  assert.match(at(home, ['set', 'pause', 'off', '--record', theirs], deps).out, /answers a question that is not goal\.js's question/);
+  assert.deepEqual([pausedAt(home), pausedAt(served)], [true, true]);
+  const mine = goalFile(home);
+  assert.equal(at(home, ['set', 'pause', 'off', '--record', theirs, ...P], deps).code, 0);
+  assert.deepEqual([pausedAt(home), pausedAt(served), goalFile(home)], [true, false, mine]);
+});
+
+test('resume: a project not served, an uncommitted served_by, another role, a No, typed words and any other field are refused, and nothing is written', () => {
+  const home = project();
+  const served = product(home);
+  const other = product(home, { servedBy: null, withCos: true });
+  const deps = machine(home).deps;
+  const P = ['--project', served.root];
+  run(home, ['--owner-record', ordered(home, 'pause the team'), ...P], deps);
+  const was = goalFile(served);
+  const id = yesTo(home, P, deps);
+  const set = (rec, argv = P, d = deps, who = COS) => at(home, ['set', 'pause', 'off', '--record', rec, ...argv], d, who);
+  for (const cmd of [['ask', 'pause', 'off'], ['set', 'pause', 'off', '--record', id]]) assert.match(at(home, [...cmd, '--project', other.root], deps).out, /refused: .* is not a product .* serves/);
+  // the working file says served, the committed one does not
+  const lying = { ...deps, gitShow: () => JSON.stringify({ roles: [{ id: 'chief-of-staff', retired: true }] }) };
+  assert.match(set(id, P, lying).out, /committed team\.json names no served_by/);
+  assert.match(set(id, P, deps, { roleId: 'product-manager', instance: 'product-manager' }).out, /refused: the Chief of Staff asks/);
+  assert.match(set(yesTo(home, P, deps, { answer: 'No' })).out, /is not Yes/);
+  assert.match(at(home, ['set', 'pause', 'paused', '--record', id, ...P], deps).out, /changes this project's own goal sheet/);
+  assert.match(at(home, ['ask', 'stall_hours', '3', ...P], deps).out, /changes this project's own goal sheet/);
+  // typed words lift nothing in a served product, on a team that takes them for its own goal too, and the stop does not say they do
+  for (const t of [home, served]) {
+    const f = path.join(t.root, '.delivery', 'team', 'team.json');
+    fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), goal: { free_text: true } }));
+  }
+  assert.match(set(home.decide(home.say('resume the team'), 'resume the team', 'goal:pause=off')).out, /is not the owner's Yes to goal\.js's question for/);
+  assert.equal(goalFile(served), was);
+  assert.equal(run(home, ['--owner-record', JSON.parse(was).fields.pause.record, ...P], deps).out.split('\n').pop(), require('./lib/owner-stop.js').RESUME_LINE);
+  // an entry written for another product, by hand, resumes nothing
+  const g = JSON.parse(was);
+  const off = { value: 'off', record: id, owner_resume: true, store: home.root, product: other.root, at: new Date(Date.now() + 1000).toISOString() };
+  fs.writeFileSync(path.join(served.root, '.delivery', 'goal.json'), JSON.stringify({ ...g, fields: { pause: off }, history: [...g.history, { field: 'pause', ...off }] }));
+  assert.equal(pausedAt(served), true);
+});
+
+test('stop and resume: the ids of the serving project\'s records are not mistaken for the same ids the served project\'s own Chief of Staff gave before', () => {
+  const home = project();
+  const served = product(home);
+  const deps = machine(home).deps;
+  const P = ['--project', served.root];
+  // both stores number their records from 1: a change the product's own Chief of Staff made has the ids used below
+  const { ownerSets } = require('./testing/goal-fixture.js');
+  assert.equal(ownerSets(served, 'stall_hours', 3).ok, true);
+  assert.equal(ownerSets(served, 'idle_minutes', 40).ok, true);
+  const used = Goal.read(served.root).history.map((h) => h.record);
+  home.ask('pause', 'paused'); // the questions share the numbering
+  const stop = ordered(home, 'pause the team');
+  assert.ok(used.includes(stop), 'the ids collide');
+  const r = run(home, ['--owner-record', stop, ...P], deps);
+  assert.equal(r.code, 0, r.out);
+  const id = yesTo(home, P, deps);
+  assert.ok(used.includes(id));
+  assert.equal(at(home, ['set', 'pause', 'off', '--record', id, ...P], deps).code, 0);
+  assert.equal(pausedAt(served), false);
+  assert.equal(Goal.value(served.root, 'stall_hours'), 3);
 });

@@ -117,12 +117,26 @@ function teamInstanceOf(s, team, { teamDir, projectRoot }) {
     return null;
   }
 }
-// the live sessions holding exactly `name`, when every one is this team's: a send to an exact name goes to
+// true when live session `s` is across a served_by from the sender: the serving project's Chief of Staff for a role of the
+// product, or a role of the product for that Chief of Staff. session-address.js prints such a session's name, and one
+// that ends in digits ("chief-of-staff-92") reads as a bare role name to the rules below.
+function acrossServedBy(s, own) {
+  try {
+    const at = real(s.cwd);
+    const marker = JSON.parse(fs.readFileSync(path.join(at, '.delivery-role.json'), 'utf8'));
+    if (path.basename(at) !== marker.instance || typeof marker.project_root !== 'string') return false;
+    const { servedBy } = require('../../scripts/lib/owner-stop.js');
+    const chief = (id) => require('../../scripts/lib/manifest.js').canonicalRoleId(id) === 'chief-of-staff';
+    if (chief(marker.role) && servedBy(own.projectRoot, marker.project_root).ok) return true;
+    return chief(own.roleId || '') && servedBy(marker.project_root, own.projectRoot).ok === true;
+  } catch (err) { return false; }
+}
+// the live sessions holding exactly `name`, when every one is this team's or across a served_by from it: a send to an exact name goes to
 // that session. [] when none, when any is another team's, or when the records cannot be read.
 function exactOwnLive(name, team, own) {
   try {
     const exact = liveSessionsReached(own.dir || sessionsDir(), name).filter((s) => slug(s.name) === slug(name));
-    return exact.length && exact.every((s) => teamInstanceOf(s, team, own)) ? exact : [];
+    return exact.length && exact.every((s) => teamInstanceOf(s, team, own) || acrossServedBy(s, own)) ? exact : [];
   } catch (err) {
     return [];
   }
@@ -227,6 +241,10 @@ function judge(team, to, host, own = null) {
   if (prefix === null && own) {
     const inst = require('../../scripts/lib/manifest.js').expandInstances(team).find((i) => i.instance.toLowerCase() === slug(instance));
     if (inst && noOtherLiveSession(instance, team, own)) {
+      // a retired one runs no session: who answers for it is said as route-check.js, which keeps the send, says it
+      const IB = require('../../scripts/lib/inbox.js');
+      const st = IB.standIn(team, inst.instance);
+      if (st) return { warn: st.none ? `delivery: ${st.instance} is retired and no live role answers for it: a send to it is not kept, and nobody reads it. Write what it needs as a note on its bead.` : `delivery: ${IB.retiredWord(st)}: the send finds no session, is kept, and the watchdog ${st.to ? `wakes ${st.to} with it` : 'hands it to that Chief of Staff'}.` };
       // no "@" advice: SendMessage refuses that form (hjx.1.6.13)
       return { warn: `delivery: "${SN.bareTarget(to)}" is this team's instance ${inst.instance}, and no live session outside this team holds that name: allowed. If it is not running, the send is kept for ${inst.instance} and the watchdog wakes it with it.` };
     }
@@ -251,7 +269,7 @@ function decideSend(input) {
     const { findRoleMarker, validMarker } = require('./role-context.js');
     const valid = validMarker(findRoleMarker(input.cwd));
     if (!valid || !valid.role) return null;
-    const own = { teamDir: path.dirname(valid.roleDir), projectRoot: valid.marker.project_root };
+    const own = { teamDir: path.dirname(valid.roleDir), projectRoot: valid.marker.project_root, roleId: valid.role.id };
     return judge(valid.team, targetOf(input), valid.role.host, own);
   } catch (err) {
     return null;

@@ -71,7 +71,10 @@ const headNote = (row) => (row.headProblem ? `\n${row.headProblem}` : '');
 // label then rests on the recorded head (gates.js provenAt), and no missing row here takes it off.
 function syncVerified(store, bead, inp, { root, again = false } = {}) {
   const has = (bead.labels || []).includes(G.STATE.verified);
-  if (has && again && !require('fs').existsSync(G.evidenceFile(root, bead.id)) && G.provenAt(root, bead)) return { ok: true, criteria: [] };
+  // the head vouches for the rows, not for the criteria: where those changed since, the label goes here as it does on
+  // the host with the file. A story file that is not here tells nothing about them
+  const changed = () => (inp.story && G.scopeDrift(inp.story, bead)) || G.beadCriteriaDrift(inp.checkStory, bead, inp.checkScript, inp.rows, inp.recordOk);
+  if (has && again && !require('fs').existsSync(G.evidenceFile(root, bead.id)) && G.provenAt(root, bead) && !changed()) return { ok: true, criteria: [] };
   const d = done(bead, inp);
   if (d.ok && !d.cut && !has) store.update(bead.id, { addLabels: [G.STATE.verified] });
   if (!d.ok && has) store.update(bead.id, { removeLabels: [G.STATE.verified] });

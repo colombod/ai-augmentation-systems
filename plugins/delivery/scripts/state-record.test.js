@@ -172,6 +172,10 @@ test('the same deploy recorded again from a host without the evidence file keeps
   const next = elsewhere();
   assert.match(next.run('state', 'deployed', '--sha', OLD).out, /not verified/);
   assert.equal(G.stateText(next.bd.show(next.id)), 'deployed');
+  // the recorded head says nothing of criteria that changed since; a story file that is not here is no such change
+  const at = (change) => { const x = elsewhere(); change(path.join(x.root, '.delivery/stories/s.md')); x.run('state', 'deployed', '--sha', SHA); return G.stateText(x.bd.show(x.id)); };
+  assert.equal(at((f) => fs.writeFileSync(f, two('one', 'two, in red'))), 'deployed');
+  assert.equal(at((f) => fs.rmSync(f)), 'verified');
   // with the file here its rows decide, as before
   const here = recorded({ steps: [['deploy'], ['pass', '1']] });
   here.run('state', 'deployed', '--sha', SHA);

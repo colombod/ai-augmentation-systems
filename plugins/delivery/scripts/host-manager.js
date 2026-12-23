@@ -986,6 +986,10 @@ function runSession(root, o, { env = process.env, home = os.homedir(), hostname,
   try { team = M.loadManifest(root).team; } catch (err) { return { code: 1, out: `host-manager.js: the team at ${root} could not be read (${firstLine(err)}); no session started.` }; }
   const host = R.hostOf(env, hostname !== undefined ? hostname : os.hostname());
   const hm = unitRoleOf(root, team, host, o.instance);
+  // a role retired after its unit was installed: the unit starts nothing and is not restarted for it either, or it
+  // would try again until systemd gave up, at every boot
+  const retired = !hm && o.instance && M.expandInstances(team).some((x) => x.instance === o.instance && x.role && x.role.retired);
+  if (retired) return { code: ALREADY_RUNNING, out: `host-manager.js: ${o.instance} is retired in team.json of ${root}; no session started, and the unit does not restart it. Turn the unit off: systemctl --user disable --now ${roleUnitName(root, o.instance)}` };
   if (!hm) return { code: 1, out: `host-manager.js: team.json of ${root} has no ${o.instance ? `instance ${o.instance} whose session a plugin unit serves (${UNIT_ROLES.join(', ')})` : `host manager on host "${host}"`}; no session started.` };
   const heldBy = heldByStop(root, M.canonicalRoleId(hm.role.id));
   if (heldBy) return { code: ALREADY_RUNNING, out: `host-manager.js: ${hm.instance} is not started: the owner stopped the team (${heldBy}); the unit does not restart it. The owner's Yes to goal.js's resume question lifts it.` };

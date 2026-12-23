@@ -44,7 +44,7 @@ const beadOfKey = (k) => { const m = /^(assigned|quiet|evidence):([^:]+)/.exec(S
 // drift item, a spike) nor an epic
 const BUILDER_LABELS = ['story', 'bug', 'security'];
 const OTHER_LANES = ['reality-check', 'phase-review', 'drift', 'spike'];
-function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief-of-staff', cap, builders = [], beads = [], ready = [], sessions = [], wakes = [], prs = [], handoffs = [], messages = [], stallHours = 2, alive = () => false, caps = W.capsOf, live, prefix = null, claimable = () => true, claimProblem = null, openSteps = [] } = {}) {
+function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief-of-staff', cap, builders = [], beads = [], ready = [], sessions = [], wakes = [], prs = [], handoffs = [], messages = [], stallHours = 2, alive = () => false, caps = W.capsOf, live, prefix = null, claimable = () => true, claimProblem = null, openSteps = [], retired = {}, roster = null } = {}) {
   const t = ms(now || new Date().toISOString());
   const byId = new Map(beads.filter(Boolean).map((b) => [b.id, b]));
   const G = require('./gates.js');
@@ -58,7 +58,7 @@ function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief
   const own = [];
   const known = new Set(sessions.map((s) => s.instance));
   for (const h of handoffs.filter((r) => r && (r.to === dm || !known.has(r.to)))) own.push({ kind: 'handoff', ref: h.bead, line: `${h.bead}: ${h.step === 'deploy' ? `PR ${h.pr || '?'} is merged; deploy it and record it` : 'deployed; dispatch its reality check'}` });
-  for (const m of messages.filter((x) => x && x.to === dm && x.entries && x.entries.length)) own.push({ kind: 'message', ref: m.to, line: `${m.entries.length} message${m.entries.length > 1 ? 's' : ''} waiting for you; read and act on them` });
+  for (const m of messages.filter((x) => x && (x.to === dm || retired[x.to] === dm) && x.entries && x.entries.length)) own.push({ kind: 'message', ref: m.to, line: `${m.entries.length} message${m.entries.length > 1 ? 's' : ''} waiting for ${m.to === dm ? 'you' : `${m.to}, which is retired: you answer for it`}; read and act on them` });
   for (const p of prs.filter((x) => PR_DM[x.state])) own.push({ kind: 'pr', ref: `PR ${p.pr}`, line: `PR ${p.pr} (${(p.beads || []).join(', ') || 'no bead'}) is ${p.state}: ${PR_DM[p.state]}` });
   for (const b of beads.filter((x) => x && x.status === 'in_progress' && shipped(x) && !blocked(x)).filter((x) => !own.some((o) => o.ref === x.id))) own.push({ kind: 'evidence', ref: b.id, line: `${b.id} is ${G.stateOf(b)}: ${G.stateOf(b) === 'merged' ? 'deploy it and record it' : 'dispatch its reality check or record its evidence'}` });
 
@@ -99,7 +99,7 @@ function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief
     const quietOnDm = onDm.filter((b) => t - Math.max(ms(b.updated_at), ms(b.created_at)) > stallHours * 3600e3);
     const blockedOnly = !active.length && !sentBack.length && !limit;
     const fails = [];
-    if (!s && !blockedOnly) fails.push('not on this host\'s roster');
+    if (!s && !blockedOnly) fails.push(instance in retired ? 'retired in team.json, so it runs no session' : 'not on this host\'s roster');
     if (limit) fails.push(`stopped on the usage limit${limit.resetsAt ? `, resumes ${W.clock(ms(limit.resetsAt))}` : ', reset time unknown'}`);
     if (sentBack.length) fails.push(`a review result waits for it (PR ${sentBack.map((p) => p.pr).join(', ')} sent back)`);
     if (wasted >= WASTED_MAX && !blockedOnly) fails.push(`${wasted} wakes today found nothing to do (cap ${caps(instance).messages})`);
@@ -107,7 +107,7 @@ function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief
     // only when nothing else fails: any other failure already notes every held bead
     const quietOnly = !fails.length && quietOnDm.length > 0;
     if (quietOnly) fails.push(`${quietOnDm.map((b) => b.id).join(', ')} wait on ${dm} past ${stallHours} h`);
-    instances.push({ instance, blockedOnly, beads: (active.length ? active : held).map((b) => b.id), onDm: onDm.map((b) => b.id), quietOnDm: quietOnDm.map((b) => b.id), quietOnly, movable: movable.map((b) => b.id), running, moving, wasted, wakesToday: today.length, limit, sentBack, fails });
+    instances.push({ instance, retired: instance in retired, blockedOnly, beads: (active.length ? active : held).map((b) => b.id), onDm: onDm.map((b) => b.id), quietOnDm: quietOnDm.map((b) => b.id), quietOnly, movable: movable.map((b) => b.id), running, moving, wasted, wakesToday: today.length, limit, sentBack, fails });
   }
 
   // ---- 3. one action for each failing instance, and the team's ----
@@ -176,7 +176,10 @@ function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief
     const why = `every builder (${builders.join(', ')}) holds stuck work and top-priority ${p0[0].id} is ready`;
     // at budget.builders_cap the roster command refuses: raising the cap is the owner's, asked once through the Chief of Staff
     if (Number.isFinite(Number(cap)) && cap !== null && builders.length + 1 > Number(cap)) team = { kind: 'raise-cap', bead: p0[0].id, count: builders.length + 1, to: chief, why: `${why}, and builders_cap ${cap} is reached`,
-      command: `Message ${chief} once: one more builder needs the owner to raise builders_cap to ${builders.length + 1} (team-role.js set-cap builders ${builders.length + 1} --record <dec-id>) (--record queues the message)` };
+      command: `Message ${chief} once: one more builder needs the owner to raise builders_cap to ${builders.length + 1} (team-role.js set-cap builders ${builders.length + 1} --record <dec-id>)${roster && roster.cap ? `. ${roster.cap}` : ''} (--record queues the message)`, roster };
+    // nobody in Staffing's seat: no other role may change the roster (hooks/lane-groups.json team-write), so the pass says who can and how
+    else if (roster) team = { kind: 'add-builder', bead: p0[0].id, count: builders.length + 1, to: chief, roster, why: `${why}; ${roster.why}`,
+      command: `${roster.how(builders.length + 1)} Then assign ${p0[0].id} to the new builder (--record tells ${chief}; the pass after the builder registers assigns it)` };
     else team = { kind: 'add-builder', bead: p0[0].id, count: builders.length + 1, to: staffing,
       why, command: `Message ${staffing} to add one with its roster command (approved, dec-chief-of-staff-000265; the owner is not asked): ${require('./launcher.js').scriptCommand('team-role.js')} add builder --count ${builders.length + 1}; then assign ${p0[0].id} to the new builder (--record queues the message; the pass after the builder registers assigns it)` };
   }
@@ -186,6 +189,12 @@ function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief
 
 // the one action for an instance that fails a check, most specific first
 function actionOf(x, { free, top, dm }) {
+  // first, whatever else is true of it: a retired role runs no session, so it is never started, waited for or messaged
+  if (x.retired) {
+    const back = x.sentBack.length ? `; PR ${x.sentBack[0].pr} was sent back, and whoever takes the work takes its branch over` : '';
+    return free.length ? { kind: 'reassign', beads: x.beads, to: free[0], why: `${x.instance} is retired in team.json; ${free[0]} is free${back}` }
+      : { kind: 'release', beads: x.beads, why: `${x.instance} is retired in team.json and no builder is free: release it, or reassign it to the builder that takes it next${back}` };
+  }
   if (x.limit) {
     const moveTo = top(x.movable) && free.length ? free[0] : null;
     return moveTo ? { kind: 'reassign', beads: x.movable, to: moveTo, why: `it is stopped on the usage limit and holds top-priority work; ${moveTo} is free` }
@@ -215,15 +224,43 @@ function prsOf(root) {
   });
 }
 
+// Who can add a builder when the team has no live Staffing. The roster command is Staffing's lane alone and a new role
+// folder is Staffing's to prepare, so a request sent to any other role would be refused there: it is run from a shell
+// outside every role session. A retired builder whose folder is still prepared is brought back rather than a new one
+// added: the Chief of Staff's own upgrade installs and prepares that folder again.
+// -> null while Staffing is live; else { why, how(count), cap (null, or why the owner's word cannot raise the cap) }
+function rosterByHand(root, expanded) {
+  if (expanded.some((i) => i.role.id === 'staffing' && !i.role.retired)) return null;
+  const { scriptCommand } = require('./launcher.js');
+  const at = `--project ${require('./plugin-root.js').shellPath(root)}`;
+  const cos = expanded.find((i) => i.role.id === 'chief-of-staff');
+  const served = cos && cos.role.retired && cos.role.served_by ? cos.role.served_by : null;
+  const chief = served ? `the Chief of Staff of ${served}, which serves this project,` : 'the Chief of Staff';
+  let folders = [];
+  const TV = require('./team-versions.js');
+  try { folders = TV.roleFolders(root).retired || []; } catch (err) { folders = []; }
+  const back = folders.find((f) => f.role === 'builder' && !TV.notItsFolder(f.dir, f.instance, root));
+  const push = `\`git -C ${require('./plugin-root.js').shellPath(root)} push origin HEAD\``;
+  const start = `\`${scriptCommand('team-revive.js', root)} start ${at}\``;
+  return {
+    why: `${expanded.some((i) => i.role.id === 'staffing') ? 'Staffing is retired' : 'the team has no Staffing'}, and no other role may change the roster`,
+    how: (n) => (back
+      ? `From a shell outside every role session: \`${scriptCommand('team-role.js', root)} change ${back.instance} --retired false ${at}\`, then ${push}. Then ${chief} runs \`${scriptCommand('upgrade-teams.js', root)} ${at}\` (it installs and prepares ${back.instance}'s folder again) and ${start}.`
+      : `From a shell outside every role session: \`${scriptCommand('team-role.js', root)} add builder --count ${n} ${at}\`, then ${push}, then \`${scriptCommand('start.js', root)} ${at}\` (it prepares the new folder). Then ${chief} runs ${start}.`),
+    cap: served ? `The owner's record for it must be in this project's own records, which only its own Chief of Staff writes, and that one is served by ${served}: the cap cannot be raised from there. Free a builder instead, or bring this project's Chief of Staff back first (from a shell outside every role session: \`${scriptCommand('team-role.js', root)} change ${cos.instance} --retired false ${at}\`)` : null,
+  };
+}
+
 // facts from the project's record, or { unreadable } with what could not be read
 function read(root, { bd, now, team, rows, live } = {}) {
   try {
     const M = require('./manifest.js');
     const t = team || M.loadManifest(root).team;
     const expanded = M.expandInstances(t);
-    const dm = (expanded.find((i) => i.role.id === 'delivery-lead') || {}).instance || 'delivery-lead';
-    const staffing = (expanded.find((i) => i.role.id === 'staffing' && !i.role.retired) || {}).instance || 'staffing';
+    const dm = (expanded.find((i) => i.role.id === 'delivery-lead' && !i.role.retired) || {}).instance || 'delivery-lead';
     const chief = (expanded.find((i) => i.role.id === 'chief-of-staff' && !i.role.retired) || {}).instance || 'chief-of-staff';
+    const staffing = (expanded.find((i) => i.role.id === 'staffing' && !i.role.retired) || {}).instance || 'staffing';
+    const roster = rosterByHand(root, expanded);
     const cap = t.budget && t.budget.builders_cap !== undefined ? t.budget.builders_cap : undefined;
     const builders = expanded.filter((i) => i.role.id === 'builder' && !i.role.retired).map((i) => i.instance);
     const beads = bd.list({ all: true }) || [];
@@ -232,7 +269,9 @@ function read(root, { bd, now, team, rows, live } = {}) {
     let claimable = () => false;
     let claimProblem = null;
     try { claimable = require('./daily-plan.js').claimAdmission(root, { bd, team: t, now }); } catch (err) { claimProblem = String(err.message).split('\n')[0]; }
-    return { now, dm, staffing, chief, cap, builders, beads, ready, sessions: W.sessions(root, { team: t, rows }), wakes: W.logRows(root).filter((r) => r.type === 'wake'), prs: prsOf(root),
+    // each retired instance and the live role of this team that answers for it, or null (lib/inbox.js standIn)
+    const retired = Object.fromEntries(expanded.filter((i) => i.role.retired).map((i) => [i.instance, (require('./inbox.js').standIn(t, i.instance) || {}).to || null]));
+    return { retired, roster, now, dm, staffing, chief, cap, builders, beads, ready, sessions: W.sessions(root, { team: t, rows }), wakes: W.logRows(root).filter((r) => r.type === 'wake'), prs: prsOf(root),
       handoffs: require('./handoff.js').pending(root), messages: require('./inbox.js').pending(root), stallHours: require('./goal.js').value(root, 'stall_hours'), alive: (pid, since) => W.pidAlive(pid, { since, now }),
       live, prefix: t.prefix || null, claimable, claimProblem, openSteps: require('./owner-queue.js').open(root) };
   } catch (err) { return { unreadable: String(err.message).split('\n')[0] }; }
@@ -306,10 +345,10 @@ function record(root, res, { bd, actor } = {}) {
         }
       } else if (T.kind === 'raise-cap') {
         bd.update(T.bead, { appendNotes: `${res.at.slice(0, 10)} ${dm} pass: ${T.why}; asked ${T.to} once for the owner to raise builders_cap to ${T.count}` });
-        I.queue(root, { to: T.to, from: dm, summary: `builders_cap for ${T.bead}`, message: `${dm} here: ${T.why}. One more builder needs the owner to raise builders_cap to ${T.count} (team-role.js set-cap builders ${T.count} --record <dec-id>); please put it in the owner queue once. Staffing adds the builder after it.`, at: res.at });
+        I.queue(root, { to: T.to, from: dm, summary: `builders_cap for ${T.bead}`, message: `${dm} here: ${T.why}. One more builder needs the owner to raise builders_cap to ${T.count} (team-role.js set-cap builders ${T.count} --record <dec-id>); ${T.roster && T.roster.cap ? T.roster.cap : `please put it in the owner queue once. ${T.roster ? `Then, since ${T.roster.why}: ${T.roster.how(T.count)}` : 'Staffing adds the builder after it.'}`}`, at: res.at });
       } else if (T.kind === 'add-builder') {
-        bd.update(T.bead, { appendNotes: `${res.at.slice(0, 10)} ${dm} pass: ${T.why}; asked ${T.to} to add builder ${T.count} through its roster command; the pass after it registers assigns this bead` });
-        I.queue(root, { to: T.to, from: dm, summary: `add a builder for ${T.bead}`, message: `${dm} here: ${T.why}. Add one builder with your roster command (approved, dec-chief-of-staff-000265): ${require('./launcher.js').scriptCommand('team-role.js')} add builder --count ${T.count}. My next pass assigns ${T.bead} to it.`, at: res.at });
+        bd.update(T.bead, { appendNotes: `${res.at.slice(0, 10)} ${dm} pass: ${T.why}; ${T.roster ? `told ${T.to} how builder ${T.count} is added` : `asked ${T.to} to add builder ${T.count} through its roster command`}; the pass after it registers assigns this bead` });
+        I.queue(root, { to: T.to, from: dm, summary: `add a builder for ${T.bead}`, message: `${dm} here: ${T.why}. ${T.roster ? `One more builder is within the cap (approved, dec-chief-of-staff-000265), and the roster step is one no role session may take: put it in the owner queue once. ${T.roster.how(T.count)}` : `Add one builder with your roster command (approved, dec-chief-of-staff-000265): ${require('./launcher.js').scriptCommand('team-role.js')} add builder --count ${T.count}.`} My next pass assigns ${T.bead} to it.`, at: res.at });
       }
       teamDone = T.kind;
       noted.push(...(T.pairs ? T.pairs.map((x) => x.bead) : [T.bead]));

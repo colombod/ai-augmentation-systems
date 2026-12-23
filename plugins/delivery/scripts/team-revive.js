@@ -186,7 +186,8 @@ function gather(root, team, { env = process.env, now, bd, live, prs, alive, host
     exists: (dir) => fs.existsSync(dir),
     inProgress,
     prs: prs !== undefined ? (typeof prs === 'function' ? prs(team) : prs) : openPrs(team, env),
-    messages: require('./lib/inbox.js').pending(root),
+    // one kept for a retired role nobody answers for is no work a start could move (lib/inbox.js standIn)
+    messages: require('./lib/inbox.js').pending(root).filter((m) => !team || !(require('./lib/inbox.js').standIn(team, m.to) || {}).none),
     handoffs: require('./lib/handoff.js').pending(root),
     paused,
     rows: R.ledger(root),
@@ -412,11 +413,11 @@ function restartStale(root, f, a, { env, bin, spawn, stop, relist, systemdRun = 
 
 // A role running twice is told to Staffing (the role that settles which session of an instance stays),
 // once per occurrence: the same pair of sessions is not told again at every pass, a new pair is. With no
-// Staffing on the team, the Chief of Staff is told. The ending of one session is not this pass's
+// Staffing on the team (or a retired one), the Chief of Staff is told. The ending of one session is not this pass's
 // (hjx.1.6.17.2). Returns the instances told.
 function tellTwice(root, team, a, { now, queue = (r, m) => require('./lib/inbox.js').queue(r, m) } = {}) {
   const rows = R.ledger(root);
-  const ids = (team && Array.isArray(team.roles) ? require('./lib/manifest.js').expandInstances(team) : []).map((i) => i.instance);
+  const ids = (team && Array.isArray(team.roles) ? require('./lib/manifest.js').expandInstances(team) : []).filter((i) => !(i.role && i.role.retired)).map((i) => i.instance);
   const to = ids.includes('staffing') ? 'staffing' : 'chief-of-staff';
   const told = [];
   for (const i of a.instances.filter((x) => x.twice)) {
@@ -647,7 +648,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, ...deps } = {}) {
   return { code: 0, out: r.lines.join('\n') };
 }
 
-module.exports = { psAll, loadedInstalled, spawnRemote, startOwnUnit, unitOps, unitSettleOf, tellTwice, main, revive, gather, startEnv, refusal, callerRefusal, serverAlive, serverOf, stopServer, systemdRunOf, settleStarts, exited, systemdRunRefused };
+module.exports = { psAll, RC_SERVER, loadedInstalled, spawnRemote, startOwnUnit, unitOps, unitSettleOf, tellTwice, main, revive, gather, startEnv, refusal, callerRefusal, serverAlive, serverOf, stopServer, systemdRunOf, settleStarts, exited, systemdRunRefused };
 
 if (require.main === module) {
   let r;

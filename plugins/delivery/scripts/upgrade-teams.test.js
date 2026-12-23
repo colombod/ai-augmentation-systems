@@ -18,6 +18,7 @@ function fakeClaude(h, { next = null, fail = new Set(), marketplaceFails = false
     calls.push({ bin, argv, cwd: opts && opts.cwd });
     if (argv[1] === 'marketplace') { if (marketplaceFails) return { status: 1, stderr: 'network down' }; if (next) writeMarketplace(h.config, next); return { status: 0 }; }
     if (fail.has(opts.cwd)) return { status: 1 };
+    if (argv[1] === 'uninstall') { writeInstalls(h.config, [opts.cwd], null); return { status: 0 }; }
     const rel = JSON.parse(fs.readFileSync(path.join(h.config, 'plugins', 'marketplaces', 'ai-augmentation-systems', '.claude-plugin', 'marketplace.json'), 'utf8')).plugins[0].version;
     writeInstalls(h.config, [opts.cwd], rel);
     return { status: 0 };
@@ -381,4 +382,225 @@ test('upgrade-teams: a restart-only run refreshes nothing, installs nothing and 
   assert.equal(y.code, 1);
   assert.ok(y.failed.some((f) => /time budget of this attempt/.test(f.why)));
   assert.ok(fc4.installs().length < h4.all.length, 'not every folder was reached');
+});
+
+// ---- a role retired in team.json whose folder was prepared before (0.65.29) ----
+const retire = (p, inst, retired = true) => {
+  const f = path.join(p.root, '.delivery', 'team', 'team.json');
+  const t = JSON.parse(fs.readFileSync(f, 'utf8'));
+  t.roles.find((r) => r.id === inst).retired = retired;
+  fs.writeFileSync(f, JSON.stringify(t));
+};
+const byDirOf = (fc, d) => fc.installs().filter((c) => c.cwd === d).map((c) => c.argv);
+
+test('upgrade-teams: a retired role\'s prepared folder has its install removed and is not prepared; the folder stays, the version read passes, and made active again it is installed and prepared', () => {
+  const h = host({ released: '0.65.18' });
+  const dir = h.garden.dirs.builder;
+  retire(h.garden, 'builder');
+  // on the release it is nothing to fix, and it is said; behind the release it fails the read until the upgrade ran
+  assert.equal(read(h).code, 0, read(h).out);
+  assert.match(read(h).out, /builder +retired +installed 0\.65\.18  no session: the next upgrade removes this install and keeps the folder/);
+  h.release('0.65.19');
+  assert.match(read(h).out, /garden\/builder: retired in team\.json, and its folder still has the delivery plugin 0\.65\.18/);
+  const dry = fakeClaude(h);
+  assert.match(go(h, ['--dry-run'], dry).out, /garden\/builder: retired in team\.json: would remove its plugin install \(0\.65\.18\)/);
+  assert.equal(dry.calls.length, 0);
+
+  const fc = fakeClaude(h);
+  const r = go(h, [], fc);
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(byDirOf(fc, dir), [['plugin', 'uninstall', 'delivery@ai-augmentation-systems', '--scope', 'local']]);
+  assert.match(r.out, /garden\/builder: retired in team\.json: its plugin install is removed; the folder and its records stay/);
+  assert.ok(!r.prepared.some((p) => p.root === h.garden.root && p.instance === 'builder'));
+  assert.ok(fs.existsSync(path.join(dir, '.delivery-role.json')));
+  const v = V.main(['--json'], { who: who(h), config: h.config, live: [], rootDeps: h.rootDeps, env: {} });
+  assert.equal(v.code, 0, v.out);
+  assert.doesNotMatch(v.out, /garden-team\/builder/);
+
+  // a later run has nothing to do there
+  const again = fakeClaude(h);
+  assert.equal(go(h, [], again).code, 0);
+  assert.deepEqual(byDirOf(again, dir), []);
+
+  retire(h.garden, 'builder', false);
+  assert.match(read(h).out, /garden\/builder: no delivery plugin install/);
+  const back = fakeClaude(h);
+  const b = go(h, [], back);
+  assert.equal(b.code, 0, b.out);
+  assert.deepEqual(byDirOf(back, dir).map((a) => a[1]), ['install']);
+  assert.ok(b.prepared.some((p) => p.root === h.garden.root && p.instance === 'builder'));
+  assert.equal(read(h).code, 0);
+});
+
+const teamJson = (root, f) => { const p = path.join(root, '.delivery', 'team', 'team.json'); fs.writeFileSync(p, JSON.stringify(f(JSON.parse(fs.readFileSync(p, 'utf8'))))); };
+const uninstalled = (fc) => fc.installs().filter((c) => c.argv[1] === 'uninstall').map((c) => c.cwd);
+
+test('upgrade-teams: the prepared folder of a role taken out of team.json is no failure for good: its install is removed, never under an open session, and the folder stays', () => {
+  const h = host({ released: '0.65.18' });
+  const dir = h.garden.dirs.builder;
+  teamJson(h.garden.root, (t) => ({ ...t, roles: t.roles.filter((r) => r.id !== 'builder') }));
+  h.release('0.65.19');
+  assert.match(read(h).out, /garden\/builder: no longer in team\.json, and its folder still has the delivery plugin 0\.65\.18/);
+  const held = fakeClaude(h);
+  assert.equal(go(h, [], held, { live: [{ cwd: dir, name: 'x', status: 'idle', pid: 4242, sessionId: 's-b' }] }).code, 3);
+  assert.deepEqual(uninstalled(held), []);
+  const fc = fakeClaude(h);
+  const r = go(h, [], fc);
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(byDirOf(fc, dir).map((a) => a[1]), ['uninstall']);
+  assert.match(r.out, /garden\/builder: no longer in team\.json: its plugin install is removed; the folder and its records stay/);
+  assert.ok(!r.prepared.some((p) => p.instance === 'builder' && p.root === h.garden.root));
+  assert.ok(fs.existsSync(path.join(dir, '.delivery-role.json')));
+  assert.equal(read(h).code, 0);
+});
+
+test('upgrade-teams: an install is removed only from the folder whose marker names that very role and project; a second checkout, a renamed folder and a wrong roster entry lose no live install, and are named once', () => {
+  const named = (out) => out.split('\n').filter((l) => /is not its folder/.test(l));
+  // a second checkout of the project (same name, so the same team folder) where the role is retired
+  const a = host({ released: '0.65.19' });
+  const copy = path.join(a.base, 'garden-copy');
+  fs.cpSync(a.garden.root, copy, { recursive: true });
+  retire({ root: copy }, 'builder');
+  writeInstalls(a.config, [copy], '0.65.19');
+  const fa = fakeClaude(a);
+  const ra = go(a, [], fa, { rootDeps: { ...a.rootDeps, roots: [...a.rootDeps.roots, copy] } });
+  assert.deepEqual(uninstalled(fa), [], ra.out);
+  assert.equal(named(ra.out).length, 1, ra.out);
+  assert.match(ra.out, new RegExp(`garden/builder: retired in ${copy}/\\S+team\\.json, but ${a.garden.dirs.builder} is not its folder \\(its role marker says it is builder of ${a.garden.root}\\): the install there is left as it is`));
+  assert.equal(named(read(a).out).length, 1);
+
+  // a folder renamed by hand: at the retired role's path, holding the live builder-1
+  const b = host({ released: '0.65.19' });
+  const m = path.join(b.garden.dirs.builder, '.delivery-role.json');
+  teamJson(b.garden.root, (t) => ({ ...t, roles: t.roles.map((r) => (r.id === 'builder' ? { ...r, instances: [{ id: 'builder', retired: true }, 'builder-1'] } : r)) }));
+  fs.writeFileSync(m, JSON.stringify({ ...JSON.parse(fs.readFileSync(m, 'utf8')), instance: 'builder-1' }));
+  const fb = fakeClaude(b);
+  const rb = go(b, [], fb);
+  assert.deepEqual(uninstalled(fb), [], rb.out);
+  assert.match(named(rb.out).join('\n'), /its role marker says it is builder-1 of/);
+
+  // a roster entry that names another team's live folder for the retired role
+  const c = host({ released: '0.65.19' });
+  retire(c.garden, 'builder');
+  fs.writeFileSync(path.join(c.garden.root, '.delivery', 'team', 'roster.json'), JSON.stringify({ instances: { builder: { role_dir: c.acme.dirs.builder } } }));
+  const fc = fakeClaude(c);
+  const rc = go(c, [], fc);
+  assert.ok(!uninstalled(fc).includes(c.acme.dirs.builder), rc.out);
+  assert.equal(named(rc.out).length, 1);
+  assert.deepEqual(uninstalled(fc), [c.garden.dirs.builder], 'the folder that is its own still goes');
+
+  // a marker rewritten between the read and the removal is read again
+  const d = host({ released: '0.65.19' });
+  retire(d.garden, 'builder');
+  const md = path.join(d.garden.dirs.builder, '.delivery-role.json');
+  const fd = fakeClaude(d);
+  const rd = go(d, [], fd, { live: () => { fs.writeFileSync(md, JSON.stringify({ ...JSON.parse(fs.readFileSync(md, 'utf8')), instance: 'builder-1' })); return []; } });
+  assert.deepEqual(uninstalled(fd), [], rd.out);
+});
+
+test('upgrade-teams: a unit that runs, or a Remote Control server with no session listed, holds a retired role\'s install; neither running, it goes', () => {
+  const h = host({ released: '0.65.19' });
+  const dir = h.garden.dirs.builder;
+  retire(h.garden, 'builder');
+  const units = path.join(h.base, '.config', 'systemd', 'user');
+  fs.mkdirSync(units, { recursive: true });
+  fs.writeFileSync(path.join(units, 'garden-builder.service'), `[Service]\nWorkingDirectory=${dir}\nExecStart=/usr/bin/claude remote-control --spawn same-dir\n`);
+  const systemctl = (state) => (c, a) => { if (a[1] === 'is-active') return `${state}\n`; return 'enabled\n'; };
+  const none = { exec: systemctl('inactive'), ps: () => '', cwdOf: () => null };
+  const hold = (runDeps, why) => {
+    const fc = fakeClaude(h);
+    const r = go(h, [], fc, { runDeps });
+    assert.equal(r.code, 3, r.out);
+    assert.deepEqual(uninstalled(fc), []);
+    assert.match(r.out, why);
+    assert.match(r.out, /1 retired role keeps its install until no session or server runs there/);
+  };
+  hold({ ...none, exec: systemctl('active') }, /the unit garden-builder\.service runs there: stop it with systemctl --user disable --now garden-builder\.service/);
+  hold({ ...none, exec: () => { throw new Error('no bus'); } }, /the unit garden-builder\.service runs there/);
+  hold({ ...none, ps: () => '  1 /sbin/init\n 77 /usr/bin/claude remote-control --spawn same-dir\n', cwdOf: (p) => (p === 77 ? path.join(dir, 'src') : null) }, /a Remote Control server runs there \(pid 77\): end it/);
+  hold({ ...none, ps: () => { throw new Error('ps failed'); } }, /the running processes could not be listed \(ps failed\)/);
+  // another folder's server holds nothing here
+  const fc = fakeClaude(h);
+  const r = go(h, [], fc, { runDeps: { ...none, ps: () => '77 claude remote-control\n78 claude --resume x\n', cwdOf: (p) => (p === 77 ? h.garden.dirs['product-manager'] : dir) } });
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(uninstalled(fc), [dir]);
+});
+
+test('upgrade-teams: a session listed by the real path of a symlinked team folder holds a retired role\'s install', () => {
+  const h = host({ released: '0.65.19' });
+  retire(h.garden, 'builder');
+  const team = path.join(h.base, 'garden-team');
+  const place = path.join(h.base, 'realplace');
+  fs.renameSync(team, place);
+  fs.symlinkSync(place, team);
+  const fc = fakeClaude(h);
+  const r = go(h, [], fc, { live: [{ cwd: path.join(place, 'builder'), status: 'idle', pid: 7, sessionId: 's' }] });
+  assert.equal(r.code, 3, r.out);
+  assert.deepEqual(uninstalled(fc), []);
+  assert.match(r.out, /a session is open in its folder/);
+});
+
+test('upgrade-teams: a retired role\'s install that cannot be removed is a failure, and holds back no other role\'s restart', () => {
+  const h = host({ released: '0.65.19' });
+  const dir = h.garden.dirs.builder;
+  retire(h.garden, 'builder');
+  const revived = [];
+  const revive = (root, team, o) => { revived.push(...o.restartOnly); return { restarted: Object.fromEntries(o.restartOnly.map((i) => [i, { pid: 1 }])), a: { stale: [], restart: true } }; };
+  const r = go(h, [], fakeClaude(h, { fail: new Set([dir]) }), { live: [{ cwd: h.acme.dirs.builder, status: 'idle', pid: 9, sessionId: 's' }], revive, reviveDeps: { unitOf: () => null, loadedOf: () => '0.65.18', opts: {} } });
+  assert.equal(r.code, 1, r.out);
+  assert.deepEqual(revived, ['builder']);
+  assert.match(r.out, /acme\/builder: restarted onto 0\.65\.19[\s\S]*NOT upgraded: 1 failed\n {2}garden\/builder: plugin-local\.js uninstall exited 1/);
+  // a live role's failure still stops the run before any restart
+  revived.length = 0;
+  assert.equal(go(h, [], fakeClaude(h, { fail: new Set([h.garden.dirs['product-manager']]), next: '0.65.20' }), { live: [{ cwd: h.acme.dirs.builder, status: 'idle', pid: 9, sessionId: 's' }], revive }).code, 1);
+  assert.deepEqual(revived, []);
+});
+
+test('upgrade-teams: a retired role\'s install is never removed under an open session, nor when the sessions cannot be listed; it is named, waits without failing, and goes once the session is gone', () => {
+  const h = host({ released: '0.65.18' });
+  const dir = h.garden.dirs.builder;
+  retire(h.garden, 'builder');
+  h.release('0.65.19');
+  const reviveDeps = { unitOf: (d) => (d === dir ? 'garden-builder.service' : null), loadedOf: () => '0.65.18', opts: {} };
+  const revived = [];
+  const revive = (root, team, o) => { revived.push(...o.restartOnly); return { restarted: {}, a: { stale: [], restart: true } }; };
+  // in a directory below the folder, or by the role's own session name from anywhere
+  for (const s of [{ cwd: path.join(dir, 'src'), status: 'idle', pid: 7, sessionId: 's1' }, { cwd: '/elsewhere', name: 'builder@garden', status: 'busy', pid: 8, sessionId: 's2' }]) {
+    const fc = fakeClaude(h);
+    const r = go(h, [], fc, { live: [s], reviveDeps, revive });
+    assert.equal(r.code, 3, r.out);
+    assert.deepEqual(byDirOf(fc, dir), []);
+    assert.match(r.out, new RegExp(`garden/builder: retired, and its plugin install is still there: a session is still open there \\(${s.status}, pid ${s.pid}\\).*systemctl --user disable --now garden-builder\\.service`));
+    assert.match(r.out, /1 retired role keeps its install until no session or server runs there/);
+  }
+  assert.deepEqual(revived, [], 'a retired role\'s session is never restarted');
+  const v = TV.snapshot({ roots: [h.acme.root, h.garden.root], config: h.config, live: [{ cwd: dir, status: 'idle', pid: 7 }] });
+  assert.equal(v.ok, false);
+  assert.equal(v.restartOnly, true, 'the open session is all that is left, so the hourly run neither reinstalls nor backs off');
+
+  const fc = fakeClaude(h);
+  const n = go(h, [], fc, { live: null });
+  assert.equal(n.code, 3, n.out);
+  assert.match(n.out, /the open sessions could not be listed/);
+  assert.deepEqual(byDirOf(fc, dir), []);
+
+  const done = fakeClaude(h);
+  assert.equal(go(h, [], done).code, 0);
+  assert.deepEqual(byDirOf(done, dir).map((a) => a[1]), ['uninstall']);
+});
+
+test('upgrade-teams: an uninstall that fails, or leaves the record, is a failure that names the folder; --project reaches a retired role\'s folder too', () => {
+  const h = host({ released: '0.65.19' });
+  const dir = h.garden.dirs.builder;
+  retire(h.garden, 'builder');
+  const bad = go(h, [], fakeClaude(h, { fail: new Set([dir]) }));
+  assert.equal(bad.code, 1);
+  assert.match(bad.out, /garden\/builder: plugin-local\.js uninstall exited 1/);
+  const fc = fakeClaude(h);
+  const kept = go(h, [], { ...fc, run: (bin, argv, opts) => (argv[1] === 'uninstall' ? { status: 0 } : fc.run(bin, argv, opts)) });
+  assert.equal(kept.code, 1);
+  assert.match(kept.out, /after the uninstall the folder still holds an install/);
+  const one = fakeClaude(h);
+  assert.equal(go(h, ['--project', h.garden.root], one).code, 0);
+  assert.deepEqual(byDirOf(one, dir).map((a) => a[1]), ['uninstall']);
 });

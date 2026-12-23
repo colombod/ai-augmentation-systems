@@ -58,6 +58,37 @@ const shorten = (raw, all, where) => {
   const c = cutAt(s, MESSAGE_CHARS);
   return `${c.replace(/\s+/g, ' ').trimEnd()} [shortened: ${c.length} of ${total} characters; ${where}]`;
 };
+// One wake carries several of these, and all of them are one `claude -p` argument, which Linux bounds at 128 KiB: past
+// it the start fails (E2BIG) at every pass, so nobody is woken. The bound here is in bytes, below that by the room a
+// fresh session's opening and the lines around a wake take. What does not fit is named in the wake and stays undelivered:
+// its key, its messages and its handoffs are left out, so a later wake brings it.
+const PROMPT_BYTES = 96 * 1024;
+const REST_BYTES = 4096;
+const bytes = (s) => Buffer.byteLength(String(s), 'utf8');
+const cutBytes = (s, max) => { let c = Buffer.from(String(s), 'utf8').subarray(0, max).toString('utf8'); while (c.endsWith('\uFFFD')) c = c.slice(0, -1); return c; };
+const NEW_FIRST = (s) => (isHandover(s) && !standing(s) ? 0 : 1);
+function wakeOf(target, stalls, verb) {
+  let left = PROMPT_BYTES;
+  const take = new Set();
+  // what is handed over once (messages, handoffs, send-backs) has its room before what is only reported again
+  for (const s of [...stalls].sort((a, b) => NEW_FIRST(a) - NEW_FIRST(b))) {
+    const n = bytes(s.prompt) + 1;
+    if (take.size && n > left) continue;
+    take.add(s);
+    left -= n;
+  }
+  const go = stalls.filter((s) => take.has(s));
+  const rest = stalls.filter((s) => !take.has(s));
+  const prompts = go.map((s) => (bytes(s.prompt) > PROMPT_BYTES ? `${cutBytes(s.prompt, PROMPT_BYTES)} [shortened here${s.where ? `; the rest is in ${s.where}` : ''}]` : s.prompt));
+  if (rest.length) {
+    const named = [];
+    let room = REST_BYTES;
+    for (const w of new Set(rest.map((s) => s.where || s.bead).filter(Boolean))) { const n = bytes(w) + 2; if (n > room) break; named.push(w); room -= n; }
+    const all = new Set(rest.map((s) => s.where || s.bead).filter(Boolean)).size;
+    prompts.push(`${rest.length} more did not fit in this message and come${rest.length === 1 ? 's' : ''} with a later one${named.length ? `; until then they are in: ${named.join(', ')}${all > named.length ? ` and ${all - named.length} more` : ''}` : ''}.`);
+  }
+  return { target, keys: go.map((s) => s.key), lines: [...go.map((s) => s.line), ...(rest.length ? [`${rest.length} more did not fit in this wake; a later one brings ${rest.length === 1 ? 'it' : 'them'}.`] : [])], delivers: deliversOf(go), handoffs: handoffsOf(go), prompt: wakePrompt(prompts, verb) };
+}
 const P0_HOURS = 1;
 const WAKE_EVERY_MS = 3600e3;
 const DAILY_CAP = 6;
@@ -274,7 +305,8 @@ function holderOf(b, list) {
 const dmOf = (list, team) => {
   const s = list.find((x) => x.role === DM);
   if (s) return s.instance;
-  try { const i = require('./manifest.js').expandInstances(team).find((x) => x.role.id === DM); return i ? i.instance : DM; } catch (err) { return DM; }
+  // a retired one runs no session to wake
+  try { const i = require('./manifest.js').expandInstances(team).find((x) => x.role.id === DM && !x.role.retired); return i ? i.instance : DM; } catch (err) { return DM; }
 };
 const typeOf = (b) => b.type || b.issue_type || null;
 
@@ -286,6 +318,11 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
   if (pause && pause.paused) return { paused: pause.by || true, stalls: [] };
   const out = [];
   const dm = dmOf(list, team);
+  // the instances retired in team.json: no session of theirs runs again, so what they still hold is told to the
+  // Delivery Manager at once, not after stall_hours, and not only once it is in progress
+  let gone = new Set();
+  try { gone = new Set(team ? require('./manifest.js').expandInstances(team).filter((i) => i.role.retired).map((i) => i.instance) : []); } catch (err) { gone = new Set(); }
+  const retiredHolder = (b) => { const a = String((b && b.assignee) || ''); const i = a.includes('/') ? a.split('/').pop() : a; return gone.has(i) ? i : null; };
   const waiting = new Set(openSteps.map((s) => s && s.bead).filter(Boolean));
   const G = require('./gates.js');
   const stopped = new Set(((pause && pause.stops) || []).map((s) => s.area).filter(Boolean));
@@ -471,6 +508,16 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
       detail: `${h.instance} holds nothing; ready ${hasLabel(b, 'story') ? 'story' : 'fix'} ${b.id}; session quiet since ${Number.isFinite(h.lastActive) ? new Date(h.lastActive).toISOString() : 'unknown'}`,
       prompt: `You hold nothing and ${b.id} is ready${b.title ? ` (${b.title})` : ''}. Claim it now: bd update ${b.id} --claim, then ${hasLabel(b, 'story') ? 'read its story file and build it' : 'fix it test-first'}; if another builder claimed it first, take the next one from bd ready.` });
   }
+  // work held by a retired instance. Work that waits on the Delivery Manager anyway (its evidence, its review) or on a
+  // noted blocker is told to it by those rules
+  for (const b of beads.filter((x) => retiredHolder(x) && !['closed', 'deferred'].includes(x.status) && typeOf(x) !== 'epic' && !(inStop(x) && !recovering(x)) && !waitingEvidence(x) && !reviewing(x) && !blocked(x))) {
+    const who = retiredHolder(b);
+    out.push({ kind: 'quiet', key: `retired:${b.id}:${who}`, bead: b.id, target: dm, due: true,
+      line: `Held by a retired role: ${b.id} (${b.status}) is with ${who}, which is retired in team.json, so nobody works on it.`,
+      plain: 'An item is still in the hands of a team member that was retired; the Delivery Manager gives it to someone else.',
+      detail: `${b.status}, assigned to ${b.assignee}; ${who} is retired in team.json`,
+      prompt: `${b.id} is ${b.status} with ${who}, which is retired and runs no session. Take it over now: read its notes (bd show ${b.id}), look for work ${who} left on a branch, then reassign or release it.` });
+  }
   for (const b of beads.filter((x) => x && x.status === 'in_progress' && !inStop(x) && waitingEvidence(x) && !blocked(x))) {
     const last = Math.max(ms(b.updated_at), ms(b.created_at));
     const minutes = (t - last) / 60000;
@@ -497,6 +544,7 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
         prompt: `${b.id}'s PR ${pr} has waited ${span(waited)} for its review. Take its next step now: request the review (review.js request), record it, or merge it; or note on the bead what blocks it.` });
       continue;
     }
+    if (retiredHolder(b)) continue; // told above
     const h = holderOf(b, list);
     if (h && (limited.has(h.instance) || h.waitUntil > t)) continue;
     // (a holder inside a watch.js wait is waiting within the limit it declared)
@@ -586,7 +634,10 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
     // the steward is the one on the sender's host, as when it was sent
     const sender = team && require('./manifest.js').expandInstances(team).find((i) => i.instance === (m.entries[0] || {}).from);
     const r = team ? require('./inbox.js').resolveTarget(team, m.to, sender && sender.role ? sender.role.host : null) : { to: m.to };
-    if (r.unknown) continue;
+    // a retired role's messages go to the live role of this team that answers for it; one another project answers for
+    // is handed on by the host job (lib/inbox.js forwardServed)
+    const st = r.unknown && team ? require('./inbox.js').standIn(team, m.to) : null;
+    if (r.unknown && !(st && st.to)) continue;
     // the file keeps one message per line, so the pending entry at index i is line first + i
     const first = m.upTo - m.entries.length + 1;
     const where = m.file || path.join(REL, 'inbox', `${m.to}.ndjson`);
@@ -601,11 +652,11 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
     });
     const earlier = m.entries.length - last.length;
     const lead = earlier > 0 ? `${m.entries.length} messages arrived; the earlier ${earlier} ${earlier > 1 ? `are lines ${first}-${first + earlier - 1}` : `is line ${first}`} of ${where}; the last ${last.length}:` : `Message${m.entries.length > 1 ? 's' : ''} sent to you while your session was not running:`;
-    out.push({ kind: 'message', key: `message:${m.to}:${m.upTo}`, target: r.to, inbox: m.to, due: true, upTo: m.upTo,
-      line: `Waiting: ${m.entries.length} message${m.entries.length > 1 ? 's' : ''} for ${m.to}, sent while its session was not running.`,
-      plain: `A message is waiting for ${m.to}; it is woken to read it.`,
+    out.push({ kind: 'message', key: `message:${m.to}:${m.upTo}`, target: st ? st.to : r.to, inbox: m.to, where, due: true, upTo: m.upTo,
+      line: `Waiting: ${m.entries.length} message${m.entries.length > 1 ? 's' : ''} for ${m.to}, ${st ? `which is retired: ${st.to} answers for it` : 'sent while its session was not running'}.`,
+      plain: st ? `A message is waiting for ${m.to}, which is retired; ${st.to} is woken to read it.` : `A message is waiting for ${m.to}; it is woken to read it.`,
       detail: `${m.entries.length} undelivered message(s) for ${m.to}`,
-      prompt: `${lead} ${shown.join(' ')} Act on them now, as your brief says.` });
+      prompt: `${st ? `These were sent to ${m.to}, which is retired; you answer for it. ` : ''}${lead} ${shown.join(' ')} Act on them now, as your brief says.` });
   }
   // 6z5: a pull request sent back to its author is handed to it at once, like a handoff: never held by a
   // daily cap, once per send-back (a wake that carried its key already handed it over), and only while
@@ -615,6 +666,14 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
     const key = `review:${r.pr}:${r.sentBack.id}`;
     if (wokenKeys.has(key)) continue;
     for (const owner of r.owners || []) {
+      if (gone.has(owner)) {
+        out.push({ kind: 'review', key, bead: (r.beads || [])[0], target: dm, due: true,
+          line: `Sent back: PR ${r.pr} (${(r.beads || []).join(', ') || 'its bead'}) went back to ${owner}, which is retired.`,
+          plain: 'A pull request went back to a builder that was retired; the Delivery Manager gives it to someone else.',
+          detail: `PR ${r.pr} sent back to ${owner} (${r.sentBack.id}), retired in team.json`,
+          prompt: `PR ${r.pr} was sent back to ${owner} (${r.sentBack.id}${r.sentBack.reason ? `, ${r.sentBack.reason}` : ''}), which is retired and runs no session. Reassign ${(r.beads || []).join(', ') || 'its bead'} to a builder that takes the branch over, or close the pull request.` });
+        continue;
+      }
       if (!list.some((x) => x.instance === owner)) continue;
       const named = (r.beads || []).join(', ') || 'its bead';
       out.push({ kind: 'review', key, bead: (r.beads || [])[0], target: owner, due: true,
@@ -1040,7 +1099,7 @@ function plan(res, { root, now, alive = (pid, since) => pidAlive(pid, { since, n
       return { go: due, holds };
     };
     const holdAll = (g) => { for (const h of g.holds) held.push({ target: w.target, lines: h.items.map((s) => s.line), reason: h.why }); };
-    const handoverWake = (go) => ({ target: w.target, keys: go.map((s) => s.key), lines: go.map((s) => s.line), delivers: deliversOf(go), handoffs: handoffsOf(go), prompt: wakePrompt(go.map((s) => s.prompt), 'did') });
+    const handoverWake = (go) => wakeOf(w.target, go, 'did');
     if (onlyMessages) {
       const g = handover(w.stalls);
       if (g.go.length) wakes.push(handoverWake(g.go));
@@ -1085,7 +1144,7 @@ function plan(res, { root, now, alive = (pid, since) => pidAlive(pid, { since, n
     }
     if (reason) { held.push({ target: w.target, lines, reason }); continue; }
     // the messages a stall wake carries are handed over too, so the next run does not send them again
-    wakes.push({ target: w.target, keys: ok.map((s) => s.key), lines: ok.map((s) => s.line), delivers: deliversOf(ok), handoffs: handoffsOf(ok), prompt: wakePrompt(ok.map((s) => s.prompt), 'started') });
+    wakes.push(wakeOf(w.target, ok, 'started'));
   }
   return { wakes, waiting, held };
 }
@@ -1167,4 +1226,4 @@ function wakeArgs(s, prompt, live, { prefix = null } = {}) {
   return { mode: 'resume', args: ['--resume', s.session, '-p', prompt] };
 }
 
-module.exports = { MESSAGE_CHARS, shorten, FINISH_WINDOW_MS, overdueWakes, stopWake, finishStops, waitingRoles, noteWaiting, waitedRoles, chiefOf, KILL_GRACE_MS, START_SLACK_MS, procReads, reviveStarts, START_SETTLE_MIN, START_FRESH_H, MANAGER_STEP, managerPrs, refusedInstalls, MANAGER_DAILY_CAP, MANAGER_MESSAGE_DAILY_CAP, ASSIGNED_DAILY_CAP, MANAGER_ASSIGNED_DAILY_CAP, reviewFacts, capsOf, ASSIGNED_IDLE_MIN, WAKE_OPENING, wakePrompt, withA3s, FRESH_ABOVE, contextOf, MESSAGE_EVERY_MS, MESSAGE_DAILY_CAP, WAKE_TIMEOUT_H, REL, P0_HOURS, WAKE_EVERY_MS, DAILY_CAP, RESET_GRACE_MIN, MIN_POLL_S, LOG_MAX_BYTES, tailRows, limitOf, waitingUntil, tightPolls, pollEvery, sessions, stalls, pollWarnings, recordAll, read, plan, wakeCommand, log, logRows, rotate, ensureDir, installedJob, installedFile, pidAlive, clock, span };
+module.exports = { MESSAGE_CHARS, PROMPT_BYTES, shorten, FINISH_WINDOW_MS, overdueWakes, stopWake, finishStops, waitingRoles, noteWaiting, waitedRoles, chiefOf, KILL_GRACE_MS, START_SLACK_MS, procReads, reviveStarts, START_SETTLE_MIN, START_FRESH_H, MANAGER_STEP, managerPrs, refusedInstalls, MANAGER_DAILY_CAP, MANAGER_MESSAGE_DAILY_CAP, ASSIGNED_DAILY_CAP, MANAGER_ASSIGNED_DAILY_CAP, reviewFacts, capsOf, ASSIGNED_IDLE_MIN, WAKE_OPENING, wakePrompt, withA3s, FRESH_ABOVE, contextOf, MESSAGE_EVERY_MS, MESSAGE_DAILY_CAP, WAKE_TIMEOUT_H, REL, P0_HOURS, WAKE_EVERY_MS, DAILY_CAP, RESET_GRACE_MIN, MIN_POLL_S, LOG_MAX_BYTES, tailRows, limitOf, waitingUntil, tightPolls, pollEvery, sessions, stalls, pollWarnings, recordAll, read, plan, wakeCommand, log, logRows, rotate, ensureDir, installedJob, installedFile, pidAlive, clock, span };

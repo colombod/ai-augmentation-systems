@@ -31,7 +31,8 @@ const same = (a, b) => (a.sessionId && a.sessionId === b.sessionId) || (a.pid &&
 const label = (s) => s.name || s.sessionId || `pid ${s.pid}`;
 
 const wait = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-const same_ = (a, b) => path.resolve(a) === path.resolve(b);
+const real_ = (p) => { try { return fs.realpathSync(p); } catch (err) { return path.resolve(p); } };
+const same_ = (a, b) => real_(a) === real_(b);
 
 // One product: its pause is written by the caller; this stops what runs. -> { lines, asked, left }
 // own: this product is the caller's own project (its Chief of Staff or host manager session is the caller's).
@@ -143,6 +144,7 @@ function servedBy(root, own, deps = {}) {
   try { team = committedTeam(root, deps); } catch (err) { return { why: `its committed ${TEAM_FILE} cannot be read (${firstLine(err)})` }; }
   const cos = ((team && team.roles) || []).find((r) => M.canonicalRoleId(r.id) === 'chief-of-staff');
   if (!cos || !cos.served_by) return { why: 'its committed team.json names no served_by on its chief-of-staff role, so it has its own Chief of Staff' };
+  if (!M.servingProject(team)) return { why: `its committed team.json gives served_by ${cos.served_by} on a chief-of-staff role that ${cos.retired === true ? 'must name an absolute path' : 'is not retired, so it has its own Chief of Staff'}` };
   return same_(cos.served_by, own) ? { ok: true } : { why: `its Chief of Staff is served by ${cos.served_by}, not by ${own}` };
 }
 
@@ -203,7 +205,7 @@ function ownerStop(o, who, deps = {}) {
   const paused = pausedRoots.length > 0;
   out.push(left.length ? `NOT everything is stopped: ${left.length} thing${left.length === 1 ? '' : 's'} above still run${left.length === 1 ? 's' : ''}, could not be stopped or could not be checked.` : 'Everything asked for is stopped.');
   // the last line: what the owner is told about resuming, as it is for the products paused here (the role passes it on and words nothing of its own)
-  if (paused) out.push(resumeLine(pausedRoots));
+  if (paused) out.push(resumeLine(pausedRoots, { freeText: (r) => freeTextOn(r) && !servedElsewhere(r, deps) }));
   return { code: left.length ? 1 : 0, out: out.join('\n') };
 }
 
@@ -215,14 +217,18 @@ function ownerStop(o, who, deps = {}) {
 //     never says "only" the click there;
 //   - the pause is read from the record of the stop order each time: one that is revoked or no longer verifies
 //     stops holding, with no click. So "nothing starts before the click" is not said: nothing starts while it holds.
+//   - a product another project's Chief of Staff serves takes the Yes alone (goal.js ask pause off --project).
+// Each product has its own question box.
 // roots: the products paused; none given says it for a team with typed goal changes off (RESUME_LINE).
 function resumeLine(roots = [], { freeText = freeTextOn } = {}) {
   const typed = roots.filter((r) => freeText(r));
   const where = !typed.length ? null : typed.length === roots.length ? (roots.length === 1 ? 'on this team' : 'for these products') : `for ${typed.map((r) => path.basename(r)).join(', ')}`;
-  return `To resume, tell me to resume: I will then show you one question box, and the pause lifts when you click Yes in it${where ? `; ${where} your typed words to resume lift it too, once the typed judge confirms them` : ''}. Nothing starts again while the pause holds, and it holds as long as the record of your stop order stays valid.`;
+  const box = roots.length > 1 ? 'one question box for each product, and a product\'s pause lifts when you click Yes in its box' : 'one question box, and the pause lifts when you click Yes in it';
+  return `To resume, tell me to resume: I will then show you ${box}${where ? `; ${where} your typed words to resume lift it too, once the typed judge confirms them` : ''}. Nothing starts again while the pause holds, and it holds as long as the record of your stop order stays valid.`;
 }
 // whether the team at root takes the owner's typed words for a goal change (lib/goal.js: team.json goal.free_text)
 const freeTextOn = (root) => require('./goal.js').freeTextOn(root);
+const servedElsewhere = (root, deps) => { try { return committedTeam(root, deps).roles.some((r) => r.served_by && require('./manifest.js').canonicalRoleId(r.id) === 'chief-of-staff'); } catch (err) { return false; } };
 const RESUME_LINE = resumeLine();
 
 module.exports = { ownerStop, stopProduct, targetsOf, servedBy, committedTeam, RESUME_LINE, resumeLine };

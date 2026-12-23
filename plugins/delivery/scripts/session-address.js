@@ -58,7 +58,7 @@ function resolve(root, team, want, { live, roster = {}, socketOf = require('./li
 function lines(res, want) {
   if (res.error) return [`Unreadable: ${res.error}.`];
   if (res.unknown) return [`No role "${want}" on this team (instances: ${res.names.join(', ')}).`];
-  if (!res.sessions.length) return [`No session of ${res.instance} runs now, so a message to it is not delivered. The Chief of Staff starts it with team-revive.js start; until then write what it needs as a note on its bead.`];
+  if (!res.sessions.length) return [`No session of ${res.instance} runs now, so a send to it finds nobody. If the answer to the send says the message is kept, the watchdog wakes ${res.instance} with it; if it says nothing of the kind, write what it needs as a note on its bead. The Chief of Staff starts it with team-revive.js start.`];
   const say = (s, lead) => (s.to ? `${res.instance}: ${lead}send to "${s.to}"${s.status ? ` (${s.status})` : ''}${s.uds && s.uds !== s.to ? `, or to ${s.uds}` : ''}.` : `${res.instance}: a session runs (pid ${s.pid || 'unknown'}) but it has no name and no socket to send to.`);
   if (res.ambiguous) return [`${res.instance} runs ${res.sessions.length} sessions in its directory (${res.sessions.map((s) => s.name || s.sessionId || `pid ${s.pid}`).join(', ')}) and none is the roster's own, so no address is given: one per role is the rule; team-revive.js check names it.`];
   const out = [say(res.chosen, res.sessions.length > 1 ? `of its ${res.sessions.length} sessions the roster's own: ` : '')];
@@ -124,13 +124,28 @@ function main(argv, { cwd = process.cwd(), env = process.env, procs, live, who: 
     }
   }
   if (!who.root || !who.team) return { code: 2, out: 'session-address.js: no project found; pass --project <root>' };
+  // a role retired in team.json runs no session: who answers for it is found instead (lib/inbox.js standIn), a served
+  // product's Chief of Staff in the project that serves it, by the product's committed team.json only
+  let want = o._[0];
+  let note = null;
+  const st = require('./lib/inbox.js').standIn(who.team, want);
+  if (st && st.to) { note = `${require('./lib/inbox.js').retiredWord(st)}.`; want = st.to; } else if (st && st.served) {
+    const ok = require('./lib/owner-stop.js').servedBy(who.root, st.served);
+    let there = null;
+    try { there = ok.ok ? require('./lib/manifest.js').loadManifest(st.served).team : null; } catch (err) { there = null; }
+    if (!there) return { code: 1, out: `session-address.js: ${st.instance} is retired and served by ${st.served}, ${ok.ok ? 'whose team.json cannot be read' : `but ${ok.why}`}.` };
+    note = `${require('./lib/inbox.js').retiredWord(st)}.`;
+    who = { ...who, root: st.served, team: there };
+    want = 'chief-of-staff';
+    roster = undefined;
+  } else if (st) return { code: 1, out: `${st.instance} is retired, and no live role of this team answers for it.` };
   let liveList = live;
   if (liveList === undefined) liveList = require('./watchdog.js').liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env);
   let ro = roster;
   if (ro === undefined) { try { ro = require('./lib/roster.js').readRoster(who.root).instances || {}; } catch (err) { ro = {}; } }
-  const res = resolve(who.root, who.team, o._[0], { live: liveList, roster: ro });
+  const res = resolve(who.root, who.team, want, { live: liveList, roster: ro });
   const found = Boolean(res.chosen && res.chosen.to);
-  return { code: found ? 0 : 1, out: o.json ? JSON.stringify(res, null, 2) : lines(res, o._[0]).join('\n') };
+  return { code: found ? 0 : 1, out: o.json ? JSON.stringify({ ...res, ...(note ? { note } : {}) }, null, 2) : [...(note ? [note] : []), ...lines(res, want)].join('\n') };
 }
 
 module.exports = { resolve, lines, main };

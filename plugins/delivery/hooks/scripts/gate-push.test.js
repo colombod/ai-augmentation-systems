@@ -1,6 +1,7 @@
 // hooks/scripts/gate-push.test.js — a role session cannot push to the default branch of the product repository, round
 // the merge gate; the plan's own pushes and every ordinary branch and tag still go. Real git folders, no network.
 require('../../scripts/testing/role-env.js').clearRoleEnv();
+require('../../scripts/testing/own-tmp.js');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -155,13 +156,53 @@ test('a branch the command itself puts the folder on is the one its push writes'
   for (const c of ['git checkout -b team/x && git checkout main && git push', 'git checkout a.txt && git push', 'git checkout -- a.txt && git push', 'git checkout main -- a.txt && git push origin HEAD', 'git checkout . && git push', '(cd ../project && git checkout -b team/x); git push',
     'git -C ../project checkout -b team/x && git push', 'git worktree add ../wt -b team/w && git push']) assert.match(w.pre(c) || '', /would update main/, c);
   // it may not be on that branch when it pushes: a name git does not know, or one that is there already
-  for (const c of ['git checkout nosuch; git push', 'git switch nosuch; git push origin HEAD', 'git checkout -b team/y; git push', 'git checkout "$B" && git push', 'git switch - && git push']) assert.match(w.pre(c) || '', /^this push cannot be read/, c);
+  for (const c of ['git checkout nosuch; git push', 'git switch nosuch; git push origin HEAD', 'git checkout -b team/y; git push', 'git checkout "$B" && git push']) assert.match(w.pre(c) || '', /^this push cannot be read/, c);
   // from a feature branch
   git(p, 'checkout', '-q', 'team/y');
   for (const c of ['git checkout main && git merge team/y && git push', 'git switch main && git merge team/y && git push origin HEAD', 'git checkout -q main; git push', 'git branch -M main && git push', 'git branch -M main && git push -u origin HEAD', 'git branch -m team/y main && git push', "bash -c 'git checkout main && git push'",
     'git -C ../product checkout main && git push', 'git checkout main && git push origin "$(git branch --show-current)"', 'git checkout -B main && git push']) assert.match(w.pre(c) || '', /would update main/, c);
   assert.equal(w.pre('git checkout main && git pull && git checkout team/y && git merge main && git push'), null);
   assert.equal(w.pre('git checkout main && git push origin HEAD', { at: 'project' }), null, 'the plan');
+});
+
+test('the branch before, and one only the remote has, are followed as git finds them', () => {
+  const w = world();
+  const p = path.join(w.dir('builder-1'), 'product');
+  const unread = (c) => assert.match(w.pre(c) || '', /^this push cannot be read/, c);
+  const main = (c) => assert.match(w.pre(c) || '', /would update main/, c);
+  // no branch before this one: git says so and stays, and what follows `;` still pushes
+  unread('git checkout -; git push');
+  // within the command, whatever git itself remembers
+  git(p, 'branch', 'team/y');
+  assert.equal(w.pre('git checkout team/y && git checkout main && git pull && git checkout - && git merge main && git push'), null);
+  main('git checkout team/y && git checkout - && git push');
+  main('git checkout -b team/n && git switch - && git push origin HEAD');
+  // git's own memory of it: team/y before main, then the other way round
+  git(p, 'checkout', '-q', 'team/y'); git(p, 'checkout', '-q', 'main');
+  for (const c of ['git checkout - && git push', 'git switch - && git push origin HEAD', 'git checkout - && git checkout - && git checkout - && git push']) assert.equal(w.pre(c), null, c);
+  main('git switch - && git switch - && git push');
+  git(p, 'checkout', '-q', 'team/y');
+  main('git switch - && git push');
+  // the call before may have failed: `-` then goes to the branch before it, here main
+  for (const c of ['git checkout nosuch; git checkout -; git push', 'git checkout --orphan team/o; git checkout -; git push', 'git switch --orphan team/o; git switch -; git push', 'git checkout --orphan team/o && git checkout main && git checkout -; git push']) unread(c);
+  // a branch before that is gone since cannot be gone back to
+  git(p, 'checkout', '-q', '-b', 'team/gone'); git(p, 'checkout', '-q', 'main'); git(p, 'branch', '-q', '-D', 'team/gone');
+  unread('git checkout -; git push');
+
+  // on main, with branches only the remote has
+  const seed = path.join(w.base, 'product-repo-seed');
+  git(seed, 'push', '-q', 'origin', 'main:team/r', 'main:team/y', 'main:release');
+  git(p, 'fetch', '-q');
+  for (const c of ['git checkout team/r && git push', 'git switch team/r && git push origin HEAD', 'git checkout -t origin/team/r && git push', 'git switch --track origin/team/r && git push', 'git checkout --track=direct origin/release && git push']) assert.equal(w.pre(c), null, c);
+  main('git checkout team/r && git checkout main && git push');
+  // it stays on main where git refuses: the local branch is there, the remote has none, or guessing is off
+  for (const c of ['git checkout -t origin/team/y; git push', 'git checkout -t origin/nosuch; git push', 'git checkout -t origin/HEAD; git push', 'git switch --track origin/HEAD; git push origin HEAD', 'git switch --no-guess team/r; git push']) unread(c);
+  git(p, 'config', 'checkout.guess', 'false');
+  unread('git checkout team/r; git push');
+  git(p, 'config', '--unset', 'checkout.guess');
+  // two remotes have it: git takes neither
+  git(p, 'remote', 'add', 'fork', w.productBare); git(p, 'fetch', '-q', 'fork');
+  unread('git checkout team/r; git push');
 });
 
 test('braces are read as the shell reads them', () => {

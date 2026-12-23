@@ -205,7 +205,7 @@ function teamStatus(projectRoot, { now, staleHours, open, self, bdCheck, host, o
       const WD = require('./lib/watchdog.js');
       const res = WD.read(projectRoot, { bd: idleBd || require('./lib/bd.js').makeBd({ cwd: projectRoot, timeoutMs: 10000 }), now, team });
       if (!res.unreadable) WD.recordAll(projectRoot, res, res.polls, { now });
-      stalls = [...res.stalls.filter((s) => s.kind !== 'idle').map((s) => s.line), ...res.polls.map((p) => p.line)];
+      stalls = [...res.stalls.filter((s) => s.kind !== 'idle').map((s) => s.line), ...res.polls.map((p) => p.line), ...(res.paused || res.unreadable ? [] : require('./lib/inbox.js').forwardServed(projectRoot, team, { dryRun: true }))];
     } catch (err) { stalls = []; }
   }
   // R-33: the Reality Checker drives a browser or desktop app, which a headless host cannot run

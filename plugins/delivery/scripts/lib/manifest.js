@@ -319,4 +319,12 @@ function permissionRuleProblem(allow) {
 // the command a rule names: Bash(gh pr close:*) -> "gh pr close"
 const permissionCommand = (allow) => String(allow || '').trim().replace(/^Bash\(/, '').replace(/\)$/, '').replace(/:\*$/, '').trim().replace(/\s+/g, ' ');
 
-module.exports = { permissionRuleProblem, permissionCommand, reachOf, isManager, canonicalRoleId, normalizeAliases, findProjectRoot, loadManifest, validateManifest, manifestWarnings, defaultModelFor, briefFile, briefExists, knownBriefs, expandInstances, instanceNames, instanceId, liveInstanceNames, roleRetired, TEAM_REL, HOSTS_REL, MODELS, RUNNERS };
+// The project whose Chief of Staff answers for this team (served_by), or null: only on a Chief of Staff that is retired
+// here, and only an absolute path. Beside a live one, or relative, it gives no other project any right.
+function servingProject(team) {
+  const cos = ((team && team.roles) || []).find((r) => r && canonicalRoleId(r.id) === 'chief-of-staff');
+  const by = cos && cos.retired === true ? cos.served_by : null;
+  return typeof by === 'string' && require('path').isAbsolute(by) ? by : null;
+}
+
+module.exports = { servingProject, permissionRuleProblem, permissionCommand, reachOf, isManager, canonicalRoleId, normalizeAliases, findProjectRoot, loadManifest, validateManifest, manifestWarnings, defaultModelFor, briefFile, briefExists, knownBriefs, expandInstances, instanceNames, instanceId, liveInstanceNames, roleRetired, TEAM_REL, HOSTS_REL, MODELS, RUNNERS };

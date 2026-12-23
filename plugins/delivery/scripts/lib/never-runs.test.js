@@ -1,6 +1,7 @@
 // scripts/lib/never-runs.test.js — what an installed copy of a plugin never uses: the evaluations and the test files,
 // and nothing that a shipped file loads, names or links, whatever folder it sits in.
 require('../testing/role-env.js').clearRoleEnv();
+require('../testing/own-tmp.js');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');

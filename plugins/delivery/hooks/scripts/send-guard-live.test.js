@@ -204,3 +204,26 @@ test('a refusal names this team\'s live sessions by the names a send reaches the
   assert.match(d.permissionDecisionReason, /This team's live sessions, by the name to send to: builder-92 \(builder-2\), chief-of-staff-bf \(chief-of-staff\)\./);
   assert.doesNotMatch(d.permissionDecisionReason, /builder-77 \(/, 'the other team\'s session is not offered');
 });
+
+// session-address.js prints that session's name as the address, and a name that ends in digits reads as a bare role name
+test('the open session of the Chief of Staff that serves this project can be sent to by its exact name, and it can send to a role here; no other project\'s', () => {
+  const home = teamWith('alpha', 'builder-1', 'chief-of-staff');
+  const shop = teamWith('beta', 'builder-1', 'chief-of-staff');
+  const file = path.join(shop.projectRoot, '.delivery', 'team', 'team.json');
+  const serve = (by) => {
+    const t = JSON.parse(fs.readFileSync(file, 'utf8'));
+    fs.writeFileSync(file, JSON.stringify({ ...t, roles: t.roles.map((r) => (r.id === 'chief-of-staff' ? { ...r, retired: true, served_by: by } : r)) }));
+    execFileSync('git', ['add', '-A'], { cwd: shop.projectRoot });
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'x'], { cwd: shop.projectRoot });
+  };
+  const s = sessionsDir([live(home.dir('chief-of-staff'), 'chief-of-staff-92'), live(shop.dir('builder-1'), 'builder-93'), live(home.dir('builder-1'), 'builder-94')]);
+  const denied = (from, inst, to) => ((hook(from.dir(inst), inst, to, s) || {}).permissionDecision === 'deny');
+  serve('/srv/elsewhere');
+  assert.ok(denied(shop, 'builder-1', 'chief-of-staff-92'), 'not the one that serves it');
+  assert.ok(denied(home, 'chief-of-staff', 'builder-93'));
+  serve(home.projectRoot);
+  assert.ok(!denied(shop, 'builder-1', 'chief-of-staff-92'));
+  assert.ok(!denied(home, 'chief-of-staff', 'builder-93'));
+  assert.ok(denied(shop, 'builder-1', 'builder-94'), 'only its Chief of Staff');
+  assert.ok(denied(home, 'builder-1', 'builder-93'), 'only for its Chief of Staff');
+});

@@ -252,7 +252,7 @@ A role directory holds:
   product/                      builders only: a worktree of the product repo on branch team/<instance>
 ```
 
-`prepare-role` does not set a permission mode, and it refuses an instance marked `retired`.
+`prepare-role` does not set a permission mode, and it refuses an instance marked `retired`. A team that is already prepared is made smaller in the order [Making a prepared team smaller](reference.md#making-a-prepared-team-smaller) gives.
 
 ## 4. Start each session in its role directory
 
