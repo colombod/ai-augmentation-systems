@@ -168,7 +168,7 @@ Delegations, ratification, revocation and chain repair are in [docs/operator-ref
 - **The pre-role boundary is a local file** (`cursors/role-since/<instance>.json` in the operator store); deleting or post-dating it hides genuine inputs.
 - **Keystrokes can be injected** into another session by a role with unrestricted Bash, and the harness records that as a human prompt.
 - **The relay detector is a heuristic backstop**; the structural fix is that no session ever needs you to relay.
-- **Instance ids belong to one role.** A new role gets a new id; mark a departed instance `"retired": true` in `team.json` rather than deleting it.
+- **Instance ids belong to one role.** A new role gets a new id; mark a departed instance `"retired": true` in `team.json` rather than deleting it. Its folder and records stay; the next upgrade takes the plugin out of that folder once no session is open there.
 
 ## Using the planning pipeline without a team
 
