@@ -857,9 +857,7 @@ test('I3: the Product Manager gets the unrecorded-input and relay checks for its
   }
 });
 
-test('I2: every command named in a Stop block reason passes the Chief of Staff\'s and the Product Manager\'s lane', () => {
-  const { loadPolicy, decideLane } = require('./lane.js');
-  const groups = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'hooks', 'lane-groups.json'), 'utf8'));
+test('I2: every command named in a Stop block reason is the operator script at the plugin root', () => {
   const p = captured('chief-of-staff', [human('use postgres for the store', 1)]);
   const inputs = [{ id: 'in-pc-000001', session_id: SID, instance: 'chief-of-staff', text: 'use postgres' }];
   const reasons = [
@@ -869,15 +867,7 @@ test('I2: every command named in a Stop block reason passes the Chief of Staff\'
   ];
   const commands = reasons.flatMap((r) => r.split('`').filter((x, k) => k % 2 === 1));
   assert.ok(commands.length >= 5, commands.join('\n'));
-  for (const role of ['chief-of-staff', 'product-manager']) {
-    const policy = loadPolicy({ pluginRoot: PLUGIN_ROOT, projectRoot: '/nonexistent', briefRef: 'delivery/' + role });
-    for (const c of commands) {
-      assert.ok(c.startsWith(`${opOf(p)} `), c);
-      const command = c.replace(/'<[^>]*>'/g, "'the operator said: don'\\''t, ok?'").replace(/<[^>]*>/g, 'x1');
-      const d = decideLane({ toolName: 'Bash', toolInput: { command }, policy, roleDir: p.roleDir, groups, pluginRoot: PLUGIN_ROOT, hostHeadless: false, projectRoot: p.projectRoot });
-      assert.equal(d.allow, true, `${role}: ${command}\n${d.reason || ''}`);
-    }
-  }
+  for (const c of commands) assert.ok(c.startsWith(`${opOf(p)} `), c);
 });
 
 test('I5: asking the operator to clear another session\'s permission prompt is a relay request', () => {

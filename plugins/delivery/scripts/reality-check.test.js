@@ -14,7 +14,7 @@ const { makeProject, storyBead, memBd } = require('./testing/gate-fixture.js');
 const rc = require('./reality-check.js');
 const evidence = require('./evidence.js');
 const ownerQueue = require('./owner-queue.js');
-const { loadPolicy, decideLane } = require('../hooks/scripts/lane.js');
+const { harness } = require('./testing/role-harness.js');
 
 const PLUGIN_ROOT = path.join(__dirname, '..');
 const ID = 'ex-vault-0n9-3';
@@ -562,24 +562,15 @@ test('10-17 21:00: the owner queue refuses a verification step and routes it to 
   assert.equal(add(['--kind', 'signin', '--what', 'Sign in to the test account in ChatGPT web']).code, 0, 'a sign-in the check needs is an owner step');
 });
 
-test('R-05: a builder, the Chief of Staff and the Product Manager cannot drive computer use or a browser; the Reality Checker can, on a desktop host', () => {
-  const groups = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'hooks', 'lane-groups.json'), 'utf8'));
-  const roleDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rc-lane-'));
-  const lane = (role, toolName, over = {}) => decideLane({ toolName, toolInput: {}, policy: { ...loadPolicy({ pluginRoot: PLUGIN_ROOT, projectRoot: '/nonexistent', briefRef: `delivery/${role}` }), ...over }, roleDir, groups, pluginRoot: PLUGIN_ROOT, hostHeadless: false });
-  for (const role of ['builder', 'chief-of-staff', 'product-manager', 'delivery-lead']) {
-    for (const tool of ['mcp__computer-use__app_click', 'mcp__claude-in-chrome__navigate', 'mcp__Claude_Browser__computer']) {
-      const d = lane(role, tool);
-      assert.equal(d.allow, false, `${role} ${tool}`);
-      assert.match(d.reason, /real-surface runs belong to the Reality Checker, with a script/);
+test('R-05: a builder and the managers cannot drive computer use or a browser; the Reality Checker can', () => {
+  const h = harness();
+  for (const inst of ['builder-1', 'chief-of-staff', 'product-manager', 'delivery-lead']) {
+    for (const tool of ['mcp__computer-use__app_click', 'mcp__claude-in-chrome__navigate', 'mcp__Claude_Browser__computer', 'mcp__playwright__browser_navigate', 'mcp__puppeteer__puppeteer_navigate']) {
+      assert.equal(h.tool(inst, tool, {}).deny, `permission rule: ${tool.split('__').slice(0, 2).join('__')}`, inst);
     }
   }
-  assert.equal(lane('builder', 'mcp__Claude_Browser__navigate', { reach: true }).allow, true, 'a manifest opt-in (reach) lets a builder check its own UI');
-  assert.equal(lane('reality-checker', 'mcp__computer-use__app_screenshot').allow, true);
-  const bash = (command) => decideLane({ toolName: 'Bash', toolInput: { command }, policy: loadPolicy({ pluginRoot: PLUGIN_ROOT, projectRoot: '/nonexistent', briefRef: 'delivery/reality-checker' }), roleDir, groups, pluginRoot: PLUGIN_ROOT, hostHeadless: false }).allow;
-  assert.equal(bash(`node ${PLUGIN_ROOT}/scripts/reality-check.js run-record ${ID} --criterion 1 --result pass --artifact a --observed-version v`), true);
-  assert.equal(bash(`node ${PLUGIN_ROOT}/scripts/evidence.js add ${ID} --criterion 1`), false, 'no row around the script');
-  assert.equal(bash('git push origin main'), false);
-  assert.equal(decideLane({ toolName: 'Write', toolInput: { file_path: path.join(roleDir, 'product', 'src', 'x.js') }, policy: loadPolicy({ pluginRoot: PLUGIN_ROOT, projectRoot: '/nonexistent', briefRef: 'delivery/reality-checker' }), roleDir, groups, pluginRoot: PLUGIN_ROOT }).allow, false, 'never code');
+  assert.equal(h.tool('reality-checker', 'mcp__computer-use__app_screenshot', {}).deny, null);
+  assert.ok(h.bash('reality-checker', 'git push origin main', { run: false }).deny);
   // the manifest cannot hand the owner's desktop back to a manager
   const { team, hosts } = loadManifest(makeProject());
   const withReach = (id) => ({ ...team, roles: team.roles.map((r) => (r.id === id ? { ...r, reach: true } : r)) });
@@ -705,12 +696,6 @@ test('Copilot: the script\'s criterion hash and tuple are what count; deployed_v
   fs.writeFileSync(story, fs.readFileSync(story, 'utf8').replace('with the card count', 'with the card count and deck name'));
   assert.match(record(1, 'pass').out, /criterion 1 changed since the script was planned/);
   void bd;
-  const { decideBd } = require('../hooks/scripts/bd-guard.js');
-  const fake = { show: () => ({ id: 'mine', status: 'in_progress', assignee: 'me@pc/builder-1', labels: ['story'], metadata: { story_file: 'x.md' } }) };
-  for (const k of ['deployed_version', 'evidence_head']) {
-    const r = decideBd({ command: `bd update mine --metadata '{"${k}":"x"}'`, actor: 'me@pc/builder-1', roleId: 'builder', staleHours: 2, bd: fake, now: T.run });
-    assert.ok(r && r.reason, k);
-  }
 });
 
 test('Copilot 470: the Delivery Manager refines the shared script through reality-check.js refine; others cannot', () => {
@@ -841,41 +826,28 @@ test('reach: refused by manager brief as well as id; the hook ignores reach on a
   assert.equal(reachOf({ id: 'builder', brief: 'delivery/builder' }), null);
 });
 
-test('R-05: a builder\'s opted-in reach is local only: localhost URLs and the preview browser, never the owner\'s Chrome or desktop', () => {
-  const groups = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'hooks', 'lane-groups.json'), 'utf8'));
-  const roleDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rc-lane-'));
-  const policy = { ...loadPolicy({ pluginRoot: PLUGIN_ROOT, projectRoot: '/nonexistent', briefRef: 'delivery/builder' }), reach: 'local' };
-  const d = (toolName, toolInput = {}) => decideLane({ toolName, toolInput, policy, roleDir, groups, pluginRoot: PLUGIN_ROOT, hostHeadless: false });
-  for (const url of ['http://localhost:3000/', 'http://127.0.0.1:8080/x', 'https://app.localhost/', 'http://shop.test/', 'http://[::1]:5173/']) assert.equal(d('mcp__Claude_Browser__navigate', { url }).allow, true, url);
-  assert.equal(d('mcp__playwright__browser_navigate', { url: 'http://localhost:3000' }).allow, true);
-  const out = d('mcp__Claude_Browser__navigate', { url: 'https://chatgpt.com/' });
-  assert.equal(out.allow, false);
-  assert.match(out.reason, /local development hosts/);
-  assert.equal(d('mcp__playwright__browser_navigate', { url: 'https://localhost.evil.com/' }).allow, false);
-  assert.equal(d('mcp__Claude_Browser__computer', { action: 'screenshot' }).allow, true, 'acting in the preview browser');
-  assert.equal(d('mcp__claude-in-chrome__navigate', { url: 'http://localhost:3000' }).allow, false, "the owner's own Chrome");
-  assert.equal(d('mcp__computer-use__app_click', {}).allow, false, "the owner's desktop");
-  // other browser servers are reach tools too, for the hook and the native deny
-  const pm = loadPolicy({ pluginRoot: PLUGIN_ROOT, projectRoot: '/nonexistent', briefRef: 'delivery/product-manager' });
-  for (const t of ['mcp__playwright__browser_navigate', 'mcp__chrome-devtools__list_pages', 'mcp__puppeteer__puppeteer_navigate', 'mcp__plugin_x_playwright__browser_snapshot']) {
-    assert.equal(decideLane({ toolName: t, toolInput: {}, policy: pm, roleDir, groups, pluginRoot: PLUGIN_ROOT, hostHeadless: false }).allow, false, t);
-  }
-  assert.ok(require('./prepare-role.js').REACH_DENY.includes('mcp__playwright'));
+// the rules name a tool, never a URL: a builder opted in may open any page in the preview browser
+test('R-05: a builder\'s opted-in reach is the preview browser, never the owner\'s Chrome or desktop', () => {
+  const root = makeProject();
+  const tj = path.join(root, '.delivery', 'team', 'team.json');
+  const team = JSON.parse(fs.readFileSync(tj, 'utf8'));
+  team.roles.find((r) => r.id === 'builder').reach = true;
+  fs.writeFileSync(tj, JSON.stringify(team));
+  const h = harness({ root });
+  const deny = (tool) => h.tool('builder-1', tool, { url: 'http://localhost:3000' }).deny;
+  assert.equal(deny('mcp__Claude_Browser__navigate'), null);
+  assert.equal(deny('mcp__playwright__browser_navigate'), null);
+  assert.equal(deny('mcp__claude-in-chrome__navigate'), 'permission rule: mcp__claude-in-chrome');
+  assert.equal(deny('mcp__computer-use__app_click'), 'permission rule: mcp__computer-use');
 });
 
 test('the Reality Checker never handles credentials or the clipboard, and never takes full control: sign-in is an owner-queue step', () => {
-  const groups = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'hooks', 'lane-groups.json'), 'utf8'));
-  const policy = loadPolicy({ pluginRoot: PLUGIN_ROOT, projectRoot: '/nonexistent', briefRef: 'delivery/reality-checker' });
-  const d = (toolName) => decideLane({ toolName, toolInput: {}, policy, roleDir: os.tmpdir(), groups, pluginRoot: PLUGIN_ROOT, hostHeadless: false });
+  const h = harness();
+  const deny = (tool) => h.tool('reality-checker', tool, {}).deny;
   for (const t of ['mcp__claude-in-chrome__request_credentials', 'mcp__computer-use__read_clipboard', 'mcp__computer-use__write_clipboard', 'mcp__computer-use__request_full_control', 'mcp__computer-use__request_teach_access']) {
-    const r = d(t);
-    assert.equal(r.allow, false, t);
-    assert.match(r.reason, /owner queue/);
+    assert.equal(deny(t), `permission rule: ${t}`);
   }
-  assert.equal(d('mcp__computer-use__request_access').allow, true, 'per-app access is how computer use starts');
-  const { reachDeny } = require('./prepare-role.js');
-  assert.ok(reachDeny(true).includes('mcp__claude-in-chrome__request_credentials'), 'natively too');
-  assert.deepEqual(reachDeny('local'), ['mcp__claude-in-chrome', 'mcp__computer-use']);
+  assert.equal(deny('mcp__computer-use__request_access'), null, 'per-app access is how computer use starts');
 });
 
 test('/delivery:team warns when the Reality Checker sits on a headless host', () => {

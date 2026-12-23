@@ -2,8 +2,7 @@
 //
 // Why: Claude Code installs a plugin under <config>/plugins/cache/<marketplace>/delivery/<version>/, so
 // every install moves the scripts. A brief, a remembered command or a reality-check step that names
-// .../delivery/<version>/scripts/<x>.js breaks at the next install (the lane refuses the old path and the
-// old directory is deleted). A role session's Bash has no CLAUDE_PLUGIN_ROOT either. So each project gets
+// .../delivery/<version>/scripts/<x>.js breaks at the next install (the old directory is deleted). A role session's Bash has no CLAUDE_PLUGIN_ROOT either. So each project gets
 // one small launcher, <project>/.delivery/bin/delivery.js, that finds the installed plugin when it runs
 // (the same ranking the watchdog job shim uses) and runs scripts/<x>.js there:
 //   node <project>/.delivery/bin/delivery.js operator.js verify <id>
@@ -146,7 +145,7 @@ function scriptCommand(script, root) {
 }
 
 // A stored command (a reality-check step) that names one installed version, .../plugins/cache/<m>/delivery/
-// <version>/, breaks at the next install: the directory is deleted and the lane refuses the old path. The
+// <version>/, breaks at the next install: the directory is deleted. The
 // version-free forms: a top-level script run by node goes through the project launcher; any other plugin
 // path (testing/, lib/, a require from node -e) is named through DELIVERY_PLUGIN_ROOT, which the runner
 // (verify-run.js) sets to the plugin it runs from: ${DELIVERY_PLUGIN_ROOT} in the shell,

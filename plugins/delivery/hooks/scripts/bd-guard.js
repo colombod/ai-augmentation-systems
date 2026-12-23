@@ -1,5 +1,7 @@
 // hooks/scripts/bd-guard.js — the record stays honest: evidence on close, no claim-jumping,
 // structure only by the Delivery Manager.
+// No hook runs decideBd or gateChecks: a refusal below is not one a session meets. In use: parseBd and CLOSES, by the
+// role gate.
 // A discipline aid, not a security boundary. A bd call behind a wrapper (env, VAR=, command, an absolute
 // path, nice, timeout, exec, nohup, sh -c, eval, a subshell or a command substitution) is unwrapped and
 // checked like a plain one; a call the guard cannot read (xargs bd, find -exec bd, ...) is refused to

@@ -95,29 +95,3 @@ test('8wz: the watchdog reads the version a session last ran from the roster, el
     assert.equal(of(), '0.43.20', 'the version its start recorded');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
-
-test('8wz: the lane names the current path when it refuses a path to another installed version', () => {
-  const { loadPolicy, decideLane } = require('../../hooks/scripts/lane.js');
-  const GROUPS = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'hooks', 'lane-groups.json'), 'utf8'));
-  const roleDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pv-lane-'));
-  try {
-    const cos = loadPolicy({ pluginRoot: PLUGIN_ROOT, projectRoot: '/nonexistent', briefRef: 'delivery/chief-of-staff' });
-    const root = '/h/cache/m/delivery/0.43.20';
-    const run = (command, pluginRoot = root) => decideLane({ toolName: 'Bash', toolInput: { command }, policy: cos, roleDir, groups: GROUPS, pluginRoot, cwd: roleDir });
-    assert.equal(run(`node ${root}/scripts/team-status.js`).allow, true, 'the running version passes');
-    const old = run('node /h/cache/m/delivery/0.43.18/scripts/team-status.js --json');
-    assert.equal(old.allow, false);
-    assert.match(old.reason, /names the delivery plugin 0\.43\.18, and 0\.43\.20 is the version running now/);
-    assert.ok(old.reason.includes(`Run the same command at the current plugin root: \`node ${root}/scripts/team-status.js --json\``), old.reason);
-    // the corrected command is one the lane runs: the session can take it as given
-    assert.equal(run(`node ${root}/scripts/team-status.js --json`).allow, true);
-    // a script the lane would refuse at any version: the current path, and no invitation to run it
-    const other = run('node /h/cache/m/delivery/0.43.18/scripts/materialise.js');
-    assert.equal(other.allow, false);
-    assert.match(other.reason, /which your lane does not run either/);
-    assert.ok(!/Run the same command/.test(other.reason));
-    // a refusal with no other version in it reads as before
-    assert.ok(!/version running now/.test(run('node /elsewhere/scripts/team-status.js').reason));
-    assert.ok(!/version running now/.test(run('node /h/cache/m/delivery/0.43.18/scripts/team-status.js', '/src/checkout/delivery').reason), 'a development root');
-  } finally { fs.rmSync(roleDir, { recursive: true, force: true }); }
-});

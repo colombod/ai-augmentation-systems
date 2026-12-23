@@ -2,10 +2,9 @@
 // review-run.js checkout <pr> <head> | test <pr> — the reviewer's scratch clone and test run.
 //
 // Why a script: the reviewer must check out a head and run the tests of a product in any language,
-// and the lane cannot list every toolchain's runner without locking languages out or opening a hole
-// (a wildcard was got past with `timeout ... git push`; git run by the reviewer was got past with a
-// fake bare repository whose config pointed its work tree outside review/). So the lane admits only
-// this script, and the reviewer runs no git writes and names no paths: the clone is always
+// and git run by the reviewer was got past with a fake bare repository whose config pointed its work tree
+// outside review/. So the reviewer is told to use only this script (a rule in agents/pr-reviewer.md, which
+// nothing enforces), and it runs no git writes and names no paths: the clone is always
 // review/pr-<n> of the role directory, made and reset here with git's repository discovery pinned
 // to that clone.
 //

@@ -122,7 +122,7 @@ function rolePass(root, o, { bd, now, team, rows, env = {}, live, caller }) {
   const open = live !== undefined ? live : liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env);
   const facts = RW.read(root, { bd: store, now, team, rows, live: open });
   // the record notes, assigns and messages as the manager: a role session of another instance only reads
-  // the pass (the lane refuses it too; this holds for a lane that runs any command)
+  // the pass (nothing else refuses it)
   // caller: the instance of the role session that runs this, read from the processes above it (main); the
   // environment's role only where no role session is above
   const by = caller || env.DELIVERY_ROLE;

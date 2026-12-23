@@ -309,31 +309,18 @@ test('a team made small: the watchdog\'s wake hands the retired builder\'s work 
   assert.equal(IB.pending(acme.root)[0].entries.length, 1, 'a second pass hands nothing on twice');
 });
 
-// Sent after the change, through the two hooks as a session runs them. Before, the guard said the message was kept, the
-// hook after the send said it was not, and the inbox stayed empty.
-test('a message sent to a retired role is kept and reaches who answers for it, and the guard, the hook after the send and session-address.js say the same', { skip: outsideSkip }, () => {
+// Kept after the change, by what still keeps a message (scripts/lib/inbox.js queue: the watchdog, the passes). A session's
+// own send that finds nobody is not kept: the hook that kept it is gone.
+test('a message kept for a retired role reaches who answers for it, and session-address.js names that role', { skip: outsideSkip }, () => {
   const h = host();
   makeSmall(h);
   const { acme, garden } = h;
   for (const m of IB.pending(garden.root)) IB.markDelivered(garden.root, m.to, m.upTo);
-  const hook = (inst, name, to, more) => {
-    const input = JSON.stringify({ cwd: garden.dir(inst), session_id: 's', tool_name: 'SendMessage', tool_input: { to, summary: 'after', message: `for ${to}` }, ...more });
-    const r = spawnInSession(garden.dir(inst), 'node', [path.join(__dirname, '..', 'hooks', 'scripts', name)], { input, env: { ...process.env, ...GIT_ENV, HOME: path.join(h.base, 'home'), DELIVERY_CLAUDE_SESSIONS_DIR: path.join(h.base, 'none'), DELIVERY_ROLE: inst, DELIVERY_ROLE_DIR: garden.dir(inst), DELIVERY_PROJECT_ROOT: garden.root } });
-    assert.equal(r.status, 0, r.stderr);
-    return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput.additionalContext : '';
-  };
-  const failed = (to) => [{ type: 'text', text: JSON.stringify({ success: false, message: `No agent named '${to}' is reachable.` }) }];
   const chief = `chief-of-staff is retired; the Chief of Staff of ${acme.root}, the project that serves this one, answers for it`;
-  const cases = [[DM, COS, chief, /the watchdog hands it to that Chief of Staff at its next run/], [DM, 'chief-of-staff@ex', chief, /the watchdog hands it/], ['builder-1', 'builder-2', 'builder-2 is retired; delivery-lead answers for it', /the watchdog wakes delivery-lead with it at its next run/]];
-  for (const [inst, to, words, then] of cases) {
-    const after = hook(inst, 'route-check.js', to, { hook_event_name: 'PostToolUse', tool_response: failed(to) });
-    assert.ok(after.startsWith(`${words}: the message is kept, and `), after);
-    assert.match(after, then);
-    // the guard has nothing to say about a full name of this team
-    if (!to.includes('@')) assert.ok(hook(inst, 'send-guard.js', to, { hook_event_name: 'PreToolUse' }).includes(`${words}: the send finds no session, is kept, and the watchdog `));
+  for (const [inst, to, words] of [[DM, COS, chief], [DM, 'chief-of-staff@ex', chief], ['builder-1', 'builder-2', 'builder-2 is retired; delivery-lead answers for it']]) {
     assert.ok(h.run(garden, inst, 'session-address.js', to).out.startsWith(`${words}.\n`));
+    IB.queue(garden.root, { to: to.split('@')[0], from: inst, summary: 'after', message: `for ${to}` });
   }
-  assert.deepEqual(IB.pending(garden.root).map((m) => [m.to, m.entries.map((e) => e.message)]).sort(), [['builder-2', ['for builder-2']], [COS, ['for chief-of-staff', 'for chief-of-staff@ex']]]);
   // a role that is not running is told of in the same way by session-address.js: the send may be kept, or not
   assert.match(h.run(garden, DM, 'session-address.js', 'builder-1').out, /No session of builder-1 runs now, so a send to it finds nobody\. If the answer to the send says the message is kept, the watchdog wakes builder-1 with it; if it says nothing of the kind, write what it needs as a note/);
   const r = h.run(garden, null, 'watchdog.js', 'wake', '--project', garden.root);

@@ -7,7 +7,7 @@
 // manifest's bead prefix without a trailing "-" (`builder@delivery-plugin-planning`). Prefixes are
 // unique per beads database, so two teams on one host never share one. Every place that names a
 // session (start.js, the watchdog's fresh wakes, the role brief) or reads a name back (the inbox, the
-// routing record, the send guard) goes through here.
+// routing record) goes through here.
 
 // the team part of a session name: the bead prefix, trimmed of a trailing "-"
 function teamTag(prefix) {

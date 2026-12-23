@@ -155,8 +155,8 @@ function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief
   const offer = ready.filter((b) => b && b.status !== 'closed' && !b.assignee && typeOf(b) !== 'epic' && !shipped(b) && !blocked(b)
     && BUILDER_LABELS.some((l) => has(b, l)) && !OTHER_LANES.some((l) => has(b, l)) && admits(b))
     .map((b, i) => ({ b, i })).sort((x, y) => prio(x.b) - prio(y.b) || x.i - y.i).map((x) => x.b);
-  // each pair is admitted with the ones before it counted as started, as the hook budgets several
-  // starts in one command (bd-guard projected): the pass never gives out more than the hook lets start
+  // each pair is admitted with the ones before it counted as started, so the pass never gives out more than the
+  // budget lets start
   const given = [];
   for (const b of offer) {
     if (given.length >= free.length) break;

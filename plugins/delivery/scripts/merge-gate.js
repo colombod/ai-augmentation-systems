@@ -310,7 +310,7 @@ function pausedCheck(who, pr, paused, { head, gh, repo, planDrift, bd }) {
 }
 function check(root, pr, opts) {
   const g = gate(root, pr, opts);
-  // computed here, not in gate(): the lane's merge check runs gate() inside a hook, and this maps the product
+  // computed here, not in gate(): the role gate runs gate() inside a hook, and this maps the product
   const impact = g.ok ? impactStep(pr, g.view, g.head, g.rows, { root, ...opts }) : null;
   const warn = [...(g.warnings || []).map((w) => w.detail), ...(impact ? [impact] : [])].map((d) => `warning: ${d}`);
   if (!g.ok) return { code: 1, out: [`merge-gate: refused: ${g.why}.`, g.fix, ...warn].join('\n'), gate: g };

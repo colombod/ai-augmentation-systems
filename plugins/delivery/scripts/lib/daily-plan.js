@@ -9,9 +9,10 @@
 // (the routing table below) and the one action, and carries the record id it came from.
 //
 // The plan is written to .delivery/plans/<date>.ndjson, append-only: a plan row per run (the latest of
-// the day counts), and a sent row each time the Chief of Staff's message carries an item to a session
-// (hooks/scripts/route-check.js). Yesterday's last plan row holds the story states the brief compares
-// against. Protected by the lane for every role; rows are not chained (cooperative trust, like warnings).
+// the day counts). noteSent below adds a sent row for a message that carries an item to a session, but nothing has
+// called it since 0.44.0 (the hook that did was unregistered, and removed in 0.65.31), so `plan.js routed` lists every
+// item as not sent. Yesterday's last plan row holds the story states the brief compares against. Nothing stops a role
+// from writing the file by hand; rows are not chained (cooperative trust, like warnings).
 const fs = require('fs');
 const path = require('path');
 const { withLock } = require('./lock.js');
@@ -75,16 +76,14 @@ function ownerQuestions(root, pending) {
   return p.open_questions || [];
 }
 
-// Admission as the claim check decides it (bd-guard): the stop-the-line findings (a stopped area takes
+// What the plan and the Delivery Manager's pass (lib/role-watch.js) offer: the stop-the-line findings (a stopped area takes
 // only its linked fixes, a red main only its fixes), the assumption gate, and the area pause on a refuted
-// external assumption, each story read against its own initiative (Copilot 778). The plan and the
-// Delivery Manager's pass (lib/role-watch.js) offer only what this admits, so neither offers a claim the
-// hook refuses, nor hides recovery work the hook allows (Copilot 459). The waves, budget and new-area
-// refusals (waves.js claimFindings: wave-half-built, area-unchecked, new-area-near-limit, new-area) are
-// the hook's too (rv-221). Returns (bead, taken = []) => boolean, where taken lists the beads already
-// given out in the same pass: as the hook budgets the starts earlier in one command (bd-guard projected),
-// each counts as in progress and its share comes off the free budget, so one pass never hands out more
-// than the hook would let start.
+// external assumption, each story read against its own initiative (Copilot 778); recovery work stays offered
+// (Copilot 459). The waves, budget and new-area findings (waves.js claimFindings: wave-half-built, area-unchecked,
+// new-area-near-limit, new-area) count too (rv-221). It refuses nobody: a session that types `bd update --claim` on a
+// bead this does not admit has it. Returns (bead, taken = []) => boolean, where taken lists the beads already
+// given out in the same pass: each counts as in progress and its share comes off the free budget, so one pass never
+// hands out more than the budget lets start.
 function claimAdmission(root, { bd, team, now, stories, beadOf, ctx, ci, verifyRecord } = {}) {
   const W = require('./waves.js');
   const A = require('./assumptions.js');
@@ -97,7 +96,7 @@ function claimAdmission(root, { bd, team, now, stories, beadOf, ctx, ci, verifyR
   const ciState = ci || AN.ciState(root, { team });
   const regs = A.registers(root, { bd, verifyRecord });
   const base = c.budget || { set: false };
-  // the share a start holds, as the hook projects it: none for a story already built
+  // the share a start holds: none for a story already built
   const shareOf = (b) => (base.set && !W.built(b) ? B.estimate(b, { t: base.table, team }).units * (1 + base.table.reserve) : 0);
   const waveBlocks = (b, taken) => {
     const ids = new Set(taken.map((x) => x.id));
@@ -108,9 +107,9 @@ function claimAdmission(root, { bd, team, now, stories, beadOf, ctx, ci, verifyR
   };
   const rows = (s) => regs.rowsFor(G.initiativeOf(s));
   // a child of a story answers to its story's assumptions, for the criterion it serves (or, naming none,
-  // for all), and to its story's area pause with its own labels counted (a fix label goes on): as the
-  // claim hook reads it (bd-guard, Copilot 911; rv-221 round 3)
-  // the story id the register names: the bead's, else its story file's, as the claim hook falls back
+  // for all), and to its story's area pause with its own labels counted (a fix label goes on)
+  // (Copilot 911; rv-221 round 3)
+  // the story id the register names: the bead's, else its story file's
   const storyIdOf = (s) => String((s.metadata || {}).story || ((c.storyOf && c.storyOf(s)) || { meta: {} }).meta.id || '');
   const parentGates = (b, parent) => {
     return [...A.forStory(root, parent, { bd, team, verifyRecord, atClaim: true, regs, storyId: storyIdOf(parent), criterion: (b.metadata || {}).criterion }).findings,
@@ -124,7 +123,7 @@ function claimAdmission(root, { bd, team, now, stories, beadOf, ctx, ci, verifyR
       ...(story ? A.forStory(root, b, { bd, team, verifyRecord, atClaim: true, regs, storyId: storyIdOf(b) }).findings : []),
       ...(story ? [A.areaAndon(b, all, rows)].filter(Boolean) : []),
       ...(!story && parent && G.isStoryBead(parent) ? parentGates(b, parent) : []),
-      // the claim check's own ready gate (bd-guard readyFindings and claimDivergence: criteria changed
+      // the ready gate (lib/gates.js readyFindings and claimDivergence: criteria changed
       // since ready, an unknown or missing surface, no planned check script, a child naming a criterion
       // its story lacks), as waves.rank reads it for the plan (rv-221 round 2)
       ...(c.gateBlocks ? c.gateBlocks(b) : []),
@@ -175,9 +174,8 @@ function facts(root, { bd, team, now, gh, ci, budget, budgetOpts, verifyRecord, 
   const ctx = W.contextFor(root, { bd, team, beads: stories, now, verifyRecord, budget, budgetOpts });
   must(() => bd.ready && bd.ready(), 'bd');
   const { ranked, byId } = W.selectRanked(bd, stories, ctx);
-  // admission as the claim check decides it (bd-guard): the stop-the-line findings and the assumption
-  // gate on top of select's own, so the plan never offers a claim the hook refuses, nor hides recovery
-  // work the hook allows (Copilot 459)
+  // claimAdmission: the stop-the-line findings and the assumption gate on top of select's own, so the plan offers no
+  // story in a stopped area, nor hides recovery work (Copilot 459)
   const admits = claimAdmission(root, { bd, team, now, stories, beadOf, ctx, ci: ciState, verifyRecord });
   const admitted = (r) => {
     const b = byId.get(r.id) || known.get(r.id);

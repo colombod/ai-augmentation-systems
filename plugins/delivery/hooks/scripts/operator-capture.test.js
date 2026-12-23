@@ -146,30 +146,16 @@ test('a throwing sync never throws out of capture; the script exits 0 silently',
   assert.equal(garbage.stdout, '');
 });
 
-test('the prompt and session-start hooks capture first and keep their own output', () => {
+test('an operator input captured with no record is the Product Manager\'s to record too', () => {
   const { projectRoot, roleDir } = preparedRole('product-manager');
   const tr = transcript([human('drop the export feature', 1)]);
-  const env = { ...process.env, DELIVERY_ROLE: 'product-manager', CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT, PATH: `${fs.mkdtempSync(path.join(os.tmpdir(), 'cap-nobd-'))}${path.delimiter}/usr/bin${path.delimiter}/bin` };
-  const run = (script, input) => spawnSync(process.execPath, [path.join(__dirname, script)], { input: JSON.stringify(input), env, encoding: 'utf8' });
-  // the input is captured before either hook runs, and it is the Product Manager's to record (I3: it addresses the operator too)
+  // I3: it addresses the operator too
   const { operatorChecks } = require('./relay-guard.js');
   const res = withEnv({ DELIVERY_ROLE: 'product-manager', DELIVERY_ROLE_DIR: undefined }, () => captureFromHookInput({ cwd: roleDir, session_id: SID, transcript_path: tr, hook_event_name: 'Stop' }, PLUGIN_ROOT));
   assert.equal(res.added, 1);
   const [check] = operatorChecks({ input: { session_id: SID }, roleDir, projectRoot, role: 'product-manager', instance: 'product-manager' });
   assert.match(check.reason, /^You have an operator input with no record: in-pc-000001 \("drop the export feature"\)/);
   assert.equal(log.listInputs(projectRoot, { source: 'human' }).length, 1);
-  const prompt = run('role-prompt-submit.js', { cwd: roleDir, session_id: SID, transcript_path: tr });
-  assert.equal(prompt.status, 0);
-  assert.ok(prompt.stdout.startsWith('You are product-manager (product-manager). Current claim:'), prompt.stdout);
-  assert.match(prompt.stdout, /\nOperator inputs with no record yet: in-pc-000001 \("drop the export feature"\)/);
-  const start = run('role-session-start.js', { cwd: roleDir, session_id: SID, transcript_path: tr, source: 'startup' });
-  assert.equal(start.status, 0);
-  // CLAUDE.local.md is current (prepare-role wrote it), so a startup injects no role block, only the claim and the note
-  assert.ok(!start.stdout.includes('# Role: product-manager'), start.stdout);
-  assert.match(start.stdout, /Operator inputs with no record yet: in-pc-000001/);
-  const roster = JSON.parse(fs.readFileSync(path.join(projectRoot, '.delivery', 'team', 'roster.json'), 'utf8'));
-  assert.equal(roster.instances['product-manager'].transcript_path, tr, 'SessionStart registration keeps the transcript of the same session');
-  assert.equal(log.listInputs(projectRoot, { source: 'human' }).length, 1, 'every trigger is idempotent');
 });
 
 test('I4: prompts typed before the session became the role are stored and citable, never pending and never block', () => {

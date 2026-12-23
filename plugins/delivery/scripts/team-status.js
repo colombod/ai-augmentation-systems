@@ -8,7 +8,7 @@ const { readRoster, isLive } = require('./lib/roster.js');
 const fs = require('fs');
 
 // Can bd find a database from the project root? Role directories need BEADS_DIR (prepare-role
-// writes it when <project>/.beads exists); a failure here means the hooks cannot see beads either.
+// writes it when <project>/.beads exists); a failure here means a role session cannot see beads either.
 function bdReachable(projectRoot) {
   try {
     execFileSync('bd', ['where'], { cwd: projectRoot, env: require('./lib/bd.js').bdEnv(projectRoot), stdio: ['ignore', 'ignore', 'ignore'], timeout: 10000 });
@@ -228,8 +228,8 @@ function teamStatus(projectRoot, { now, staleHours, open, self, bdCheck, host, o
   return { rows, drift, recovered_from: roster.recovered_from, bd_reachable, operator, gates, idle, stalls, reviews, andon, places: hostPlaces, warnings: [...(open === null ? ['the open sessions could not be listed (claude agents --json), so live means only seen on the roster lately'] : []), ...manifestWarnings(team), ...served, ...placement, ...unverifiable] };
 }
 
-// The model a role directory's marker names now, or undefined when there is none to read. Every hook
-// loads this file (route-check -> daily-plan), so a missing or malformed marker must never throw.
+// The model a role directory's marker names now, or undefined when there is none to read. A missing
+// or malformed marker must never throw: the status covers the whole team.
 function markerModel(roleDir) {
   try {
     if (typeof roleDir !== 'string' || !roleDir) return undefined;

@@ -1,6 +1,6 @@
 // scripts/lib/waves.js — compounding waves (R-36), the half-built check (D5), and compounding-first
 // selection with fixes and security first (R-41). Pure over beads, story files and the budget state;
-// the hook (bd-guard), wave.js and plan.js supply the reads.
+// wave.js and plan.js supply the reads.
 //
 // A wave is a set of story beads in one product area that together deliver a verified increment. It
 // is a label, wave-<n>, that materialise stamps from the story's `wave:` frontmatter, not a wave epic:
@@ -88,8 +88,8 @@ function overlap(a, b) {
 //   goal decision, scoped to this bead or naming it);
 // - a `security` bead with `finding:` naming a review finding by id (.delivery/reviews/<file>#<id>)
 //   or a finding bead (labelled security and finding).
-// Never the bead itself. The labels and links are the Delivery Manager's and Product Manager's to set
-// (bd-guard). The label alone is ordinary work.
+// Never the bead itself. The labels and links are the Delivery Manager's and Product Manager's to set, a rule the
+// roles keep: nothing refuses another role. The label alone is ordinary work.
 const STOP = new Set('after before every again from with this that when then them they their there have been into onto over under about fix fixes bug the and for'.split(' '));
 const words = (t) => new Set((String(t || '').toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}-]*/gu) || []).filter((w) => w.length >= 4 && !STOP.has(w)).map((w) => w.replace(/s$/, '')));
 const namesBead = (r, b) => [...words(b.title)].filter((w) => words(r.text).has(w)).length >= 2;

@@ -161,17 +161,6 @@ test('a hub: a file most features reach is named as one', () => {
   assert.equal(r.reached.length, 3);
 });
 
-// a role session runs the map through its lane, without a permission prompt
-test('the Delivery Manager and the other restricted lanes may run map.js; nothing else under its name', () => {
-  const { loadPolicy, decideLane } = require('../hooks/scripts/lane.js');
-  const ROOT = path.join(__dirname, '..');
-  const policy = loadPolicy({ pluginRoot: ROOT, projectRoot: '/nonexistent', briefRef: 'delivery/delivery-lead' });
-  const groups = JSON.parse(fs.readFileSync(path.join(ROOT, 'hooks', 'lane-groups.json'), 'utf8'));
-  const run = (command) => decideLane({ toolName: 'Bash', toolInput: { command }, policy, groups, pluginRoot: ROOT, roleDir: os.tmpdir(), cwd: os.tmpdir(), hostHeadless: false });
-  for (const sub of ['features', 'impact --story s.md', 'blind --json']) assert.equal(run(`node ${ROOT}/scripts/map.js ${sub}`).allow, true, sub);
-  assert.equal(run(`node ${ROOT}/scripts/map.js rm -rf /`).allow, false, 'only its three read-only verbs');
-});
-
 // Retirement (MJ's Market Fit and Worth Using): what deleting a feature frees, never a verdict on use
 test('retire: files only the feature reaches are deletable; shared ones name the features that keep them', () => {
   const fx = fixture(FILES);

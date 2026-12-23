@@ -10,8 +10,6 @@ const { execFileSync } = require('child_process');
 const A = require('./amplifier.js');
 const CLI = require('../amplifier.js');
 
-const HOOK = path.join(__dirname, '..', '..', 'hooks', 'scripts', 'role-session-start.js');
-
 // a PATH directory holding fake executables: { name: shell body }
 function fakeBin(tools) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'amp-bin-'));
@@ -85,12 +83,4 @@ test('detect never starts an Amplifier agent: only --version and the work-tracke
   const env = envWith(fakeBin({ amplifier: 'exit 0', 'amplifier-work-tracker': 'exit 0' }));
   A.detect({ env, platform: 'linux', run: (cmd, args) => { calls.push([path.basename(cmd), ...args].join(' ')); return { ok: true, out: '', err: '' }; } });
   assert.deepEqual(calls, ['amplifier --version', 'systemctl --user is-active amplifier-work-tracker.service', 'amplifier-work-tracker doctor --quick']);
-});
-
-// the hook runs in every session, role or not: devbox's own session is not a role
-test('the SessionStart hook gives a non-role session the hint where Amplifier is installed, and nothing where it is not', () => {
-  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'amp-cwd-'));
-  const hook = (env) => execFileSync(process.execPath, [HOOK], { input: JSON.stringify({ cwd, hook_event_name: 'SessionStart', source: 'startup' }), env: { ...env, HOME: cwd }, encoding: 'utf8' });
-  assert.match(hook(envWith(fakeBin({ amplifier: 'exit 0' }))), /^Microsoft Amplifier is installed on this machine/);
-  assert.equal(hook(envWith(fakeBin({}))), '');
 });

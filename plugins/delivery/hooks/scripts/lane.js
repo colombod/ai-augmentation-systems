@@ -1,4 +1,6 @@
 // hooks/scripts/lane.js — the role lane policy: what a role may write and run.
+// No hook runs decideLane or laneDecisionForHook: a refusal below is not one a session meets. In use: laneAllowRules and
+// the reach lists (prepare-role.js), and the command parsing the role gate, the merge gate and check-command.js read.
 // Pure except loadPolicy (reads the role file) and pathAllowed/decideLane (resolve real paths on disk).
 const fs = require('fs');
 const os = require('os');
@@ -854,7 +856,7 @@ function goalShellWrite(command, { cwd, files = [], mention = GOAL_MENTION, gitW
 // stops them all, so it changes only through team-role.js, which checks a change before it writes
 // (dec-chief-of-staff-000177). Protected for every role, Staffing and the `any` lanes included, File tools
 // and shell alike. Git is left alone: `git checkout -- .delivery/team/team.json` puts a broken manifest back
-// (role-lane.js isManifestRestore), and team-role.js commits it from its own node process.
+// (isManifestRestore of a hook removed in 0.65.31), and team-role.js commits it from its own node process.
 const MANIFEST_RELS = [path.join('.delivery', 'team', 'team.json'), path.join('.delivery', 'team', 'hosts.json')];
 const MANIFEST_REASON = 'the team manifest (.delivery/team/team.json and hosts.json) changes only through `team-role.js` (add, change, remove, host add|change|remove), which checks the change first; read it with `team-status.js`';
 const MANIFEST_MENTION = /\.delivery\/+(?:\.\/+)*team\/+(?:\.\/+)*(?:team|hosts)\.json\b/i;
@@ -2349,7 +2351,7 @@ function laneDecisionForHook(input, pluginRoot) {
   let d = decideLane({ toolName: input.tool_name, toolInput: input.tool_input || {}, roleDir, policy, groups, pluginRoot, cwd: input.cwd, hostHeadless: !!host.headless, hostName: role.host, desktopHosts, projectRoot: marker.project_root });
   // the Delivery Manager's merge passes only through the merge gate (R-32): a passing independent
   // review of the current head, CI green, no conflict, in the product repository; its GitHub approvals
-  // are refused (approvals are review rows); an error here fails closed in role-lane.js
+  // are refused (approvals are review rows); an error here is the caller's to handle
   if (d.allow && policy.roleId === MERGER) {
     const cmd = shellCommandOf(input.tool_name, input.tool_input || {});
     if (cmd !== null && /\bgh\b/.test(cmd)) {

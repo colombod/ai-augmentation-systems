@@ -1,6 +1,6 @@
 // scripts/lib/gates.js — the ready gate (R-10, R-19, R-35), the done gate (R-11, R-12) and the
 // evidence rows they read. Pure functions over a story's text, its bead, the initiative's surface and
-// the evidence rows; the hook (bd-guard), ready.js and evidence.js supply the reads.
+// the evidence rows; role-gate.js, ready.js and evidence.js supply the reads.
 //
 // Enforcement (ruling 3): a missing section or a mechanism-worded criterion is a finding with
 // level 'warn' (recorded in the warnings ledger, never blocking); only a checkable divergence (D1 scope,
@@ -438,7 +438,8 @@ function roleOfActor(actor, instances = []) {
   return hit ? hit.role.id : inst.replace(/-\d+$/, '');
 }
 
-// Who built the story: every actor the claim check stamped (metadata.authors), and the assignee.
+// Who built the story: every actor in metadata.authors, and the assignee. Nothing stamps authors at a claim
+// any more, so on a new bead it is the assignee alone.
 function authorsOf(bead, instances = []) {
   const m = (bead && bead.metadata) || {};
   const list = Array.isArray(m.authors) ? m.authors.filter((a) => a && a.actor) : [];

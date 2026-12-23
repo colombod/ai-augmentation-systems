@@ -8,7 +8,7 @@
 // the judge would overrule a regex hit, 1 otherwise, 2 when the key is not set.
 //
 // --set message runs the owner-message cases (judge/smoke-message-cases.json: orders_owner, tone_violation,
-// jargon, 10 each) through the Stop hook's own message path (message-checks.js judgeMessage) and prints
+// jargon, 10 each) through message-checks.js judgeMessage, which no hook runs, and prints
 // accuracy per question and any wrong answer at or above the block threshold (0.8). A question may block
 // only at 9/10 or better with no such wrong answer; exit 0 when every question meets that.
 const fs = require('fs');

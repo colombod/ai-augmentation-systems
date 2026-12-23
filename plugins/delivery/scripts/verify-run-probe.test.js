@@ -173,16 +173,3 @@ test('probe: a story bead, a spike on an assumption that is not about an externa
   assert.equal(vr.main(['run', SPIKE, '--criterion', '1', '--step', STEP], { cwd: s.root, env: {}, who: { root: s.root, roleId: 'reality-checker' } }).code, 2);
   assert.equal(s.captures().length, 0);
 });
-
-// the builder's and the Spike Researcher's lanes run any command, so for them the script's own role check
-// (the refusal test above) is the guard; a lane with groups admits probe only through verify-run
-test('lane: the Reality Checker may run verify-run.js probe; the Delivery Manager and the Product Manager may not', () => {
-  const { loadPolicy, decideLane } = require('../hooks/scripts/lane.js');
-  const PLUGIN_ROOT = path.join(__dirname, '..');
-  const groups = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'hooks', 'lane-groups.json'), 'utf8'));
-  const roleDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vrp-lane-'));
-  const bash = (role, command) => decideLane({ toolName: 'Bash', toolInput: { command }, policy: loadPolicy({ pluginRoot: PLUGIN_ROOT, projectRoot: '/nonexistent', briefRef: `delivery/${role}` }), roleDir, groups, pluginRoot: PLUGIN_ROOT, hostHeadless: false }).allow;
-  const cmd = `node ${PLUGIN_ROOT}/scripts/verify-run.js probe ${SPIKE} --step ${STEP}`;
-  assert.equal(bash('reality-checker', cmd), true);
-  for (const role of ['delivery-lead', 'product-manager']) assert.equal(bash(role, cmd), false, role);
-});

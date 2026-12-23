@@ -1,7 +1,7 @@
 // hooks/scripts/relay-guard.js — the operator-facing roles carry answers; the operator never relays them.
 //
-// Two checks for the Stop hook of the Chief of Staff and the Product Manager, the two roles that
-// address the operator (claim-stop.js calls operatorChecks and bounds repeats per turn with turn.js):
+// Two checks on a final message of the Chief of Staff and the Product Manager, the two roles that address the operator.
+// No hook runs them: judge-smoke.js (judgeRelay) and message-checks.js are what load this file.
 //   1. an operator input captured in this session that has neither a record nor an ack blocks the
 //      turn: record it (or ack it), then send the record id to the sessions that need it;
 //   2. a final message that asks the operator to carry something to another session (tell, send,
