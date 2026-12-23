@@ -4,7 +4,9 @@
 // It reads only the forms prepare-role.js writes, as Claude Code's own pages describe them ("Configure permissions",
 // code.claude.com/docs/en/permissions, read 2026-12-23), and throws on any other form, so a new kind of rule is never
 // silently taken as matching or not. It is not Claude Code: where the page is unclear, or a case is not handled here, it
-// says "not refused", so a test never claims a refusal that Claude Code might not make. Not handled, though Claude Code
+// says "not refused", so a test does not claim a refusal that Claude Code might not make. Forms known to break that, which
+// no test may use: a `case` or `[[` inside a function body, `>|`, `$[...]`, a backquoted command joined to a word, and
+// `]]` inside quotes within a `[[`. Not handled, though Claude Code
 // does refuse some of them: a command inside "$(...)" within double quotes, inside backquotes, inside a parenthesis that
 // is no subshell (`<(...)`), on or after the line of a here-document, behind `timeout`, `nice` or `stdbuf` with options,
 // or after `case`; and the command that follows an assignment holding a $(...). Reading stops at what this file cannot
