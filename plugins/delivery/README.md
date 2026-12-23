@@ -13,12 +13,10 @@ claude plugin install delivery@ai-augmentation-systems --scope local   # this fo
 
 This installs the plugin for this folder only, and only for you: Claude Code records it with the folder's
 path in your own plugin list and the folder's `.claude/settings.local.json`, which is not committed, so it is
-on in this project and nowhere else. It is the same install the team gives each role folder. Other choices,
-each said plainly:
+on in this project and nowhere else. It is the same install the team gives each role folder. `--scope project`
+also installs it for this folder, shared with everyone who uses the folder (it is written into the folder's committed `.claude/settings.json`, so whoever clones it gets the plugin too).
 
-- `claude plugin install delivery@ai-augmentation-systems --scope project`: for this folder, shared with everyone who uses the folder (it is written into the folder's committed `.claude/settings.json`, so whoever clones it gets the plugin too).
-- `claude plugin install delivery@ai-augmentation-systems --scope user`: every project on this machine.
-- `/plugin install delivery@ai-augmentation-systems`, typed in a Claude Code session: every project on this machine, unless you pick another scope when it asks.
+The plugin is never installed for all projects on a machine: install it in each folder that uses it.
 
 You need Claude Code, Node 18 or later, and git. The repository is public, so the marketplace step needs no access grant. The plugin registers no hooks that can block anything in your own sessions (a role folder it prepares carries one of its own, in that folder's settings: a merge must pass the merge gate, a story closes on evidence, a peer's question gets its answer) and starts no background sessions; installing it records it in Claude Code's settings for the scope you choose, and the plugin itself writes nothing else there.
 
