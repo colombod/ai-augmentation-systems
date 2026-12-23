@@ -166,7 +166,7 @@ function loadedInstalled(config, installed, dir, pid) {
 function gather(root, team, { env = process.env, now, bd, live, prs, alive, hostname, home, configDir, pause, installed, server, unitOf, loaded, loadedVersion } = {}) {
   const config = configDir || R.configDirOf(env, home);
   const bin = env.DELIVERY_CLAUDE_BIN || 'claude';
-  const store = bd || require('./lib/bd.js').makeBd({ cwd: root, env, timeoutMs: 15000 });
+  const store = bd || require('./lib/bd.js').makeBd({ cwd: root, env: require('./lib/bd.js').bdEnv(root, env), timeoutMs: 15000 });
   let inProgress;
   try { inProgress = store.list({ status: 'in_progress' }) || []; } catch (err) { inProgress = { unreadable: String(err.message || err).split('\n')[0].slice(0, 160) }; }
   let paused;

@@ -11,7 +11,7 @@ const fs = require('fs');
 // writes it when <project>/.beads exists); a failure here means the hooks cannot see beads either.
 function bdReachable(projectRoot) {
   try {
-    execFileSync('bd', ['where'], { cwd: projectRoot, stdio: ['ignore', 'ignore', 'ignore'], timeout: 10000 });
+    execFileSync('bd', ['where'], { cwd: projectRoot, env: require('./lib/bd.js').bdEnv(projectRoot), stdio: ['ignore', 'ignore', 'ignore'], timeout: 10000 });
     return true;
   } catch (err) {
     return false;

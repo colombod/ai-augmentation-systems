@@ -37,11 +37,7 @@ const prNumber = (v) => { const m = /(\d+)\s*$/.exec(String(v === undefined || v
 function claudeHome(env) { return env.CLAUDE_CONFIG_DIR ? env.CLAUDE_CONFIG_DIR : path.resolve(os.homedir(), '.claude'); }
 
 function defaultBdFor(root) {
-  // a role session's BEADS_DIR names its own project; each product reads its own database
-  const e = { ...process.env };
-  const own = path.join(root, '.beads');
-  if (fs.existsSync(own)) e.BEADS_DIR = own; else delete e.BEADS_DIR;
-  return require('./bd.js').makeBd({ cwd: root, env: e, timeoutMs: 30000 });
+  return require('./bd.js').makeBd({ cwd: root, timeoutMs: 30000 }); // the product's own tracker (lib/bd.js bdEnv)
 }
 
 function defaultGh(args, { cwd } = {}) {

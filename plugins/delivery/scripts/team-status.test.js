@@ -505,3 +505,24 @@ test('chief-of-staff-16: a retired Chief of Staff with served_by reads "served b
   assert.equal(cosRow(plain).state, 'retired');
   assert.ok(!plain.warnings.some((w) => /served by/.test(w)));
 });
+
+test('with --project, the tracker read is that project\'s own, whatever tracker the calling role session names', () => {
+  const [mine, other, empty] = [scratchProject(), scratchProject(), scratchProject()];
+  const tracker = (root, id) => {
+    fs.mkdirSync(path.join(root, '.beads'));
+    fs.writeFileSync(path.join(root, '.beads', 'fake-store.json'), JSON.stringify({ deps: [], issues: { [id]: { id, title: id, type: 'task', status: 'open', labels: ['story', 'state-merged'], metadata: { merged_pr: '1' } } } }));
+  };
+  tracker(mine, 'mine-1');
+  tracker(other, 'other-1');
+  const env = { ...process.env, PATH: `${path.join(__dirname, 'testing')}${path.delimiter}${process.env.PATH}`, BD_FAKE_STORE: 'beads-dir', DELIVERY_CLAUDE_BIN: '/nonexistent', DELIVERY_PROJECT_ROOT: mine, BEADS_DIR: path.join(mine, '.beads') };
+  const run = (root, e = env) => require('child_process').spawnSync(process.execPath, [path.join(__dirname, 'team-status.js'), '--project', root], { encoding: 'utf8', env: e }).stdout;
+  const seen = run(other);
+  assert.match(seen, /other-1/, seen);
+  assert.doesNotMatch(seen, /mine-1/);
+  assert.doesNotMatch(run(empty), /mine-1/, 'a project with no tracker shows none, not the caller\'s');
+  assert.match(run(mine), /mine-1/);
+  // the caller's own project keeps a tracker its owner put elsewhere
+  const { bdEnv } = require('./lib/bd.js');
+  assert.equal(bdEnv(mine, { DELIVERY_PROJECT_ROOT: mine, BEADS_DIR: '/custom/beads' }).BEADS_DIR, '/custom/beads');
+  assert.equal(bdEnv(other, { DELIVERY_PROJECT_ROOT: mine, BEADS_DIR: '/custom/beads' }).BEADS_DIR, path.join(other, '.beads'));
+});

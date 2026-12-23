@@ -4,8 +4,8 @@
 const fs = require('fs');
 
 // BD_FAKE_STORE=beads-dir: the store is fake-store.json in BEADS_DIR, so each project reads its own
-// (a command that reads several projects sets BEADS_DIR per project)
-const storePath = process.env.BD_FAKE_STORE === 'beads-dir' && process.env.BEADS_DIR ? require('path').join(process.env.BEADS_DIR, 'fake-store.json') : process.env.BD_FAKE_STORE;
+// (a command that reads several projects sets BEADS_DIR per project); with none, in .beads where it runs, as bd finds it
+const storePath = process.env.BD_FAKE_STORE === 'beads-dir' ? require('path').join(process.env.BEADS_DIR || '.beads', 'fake-store.json') : process.env.BD_FAKE_STORE;
 if (!storePath) { process.stderr.write('fake-bd: BD_FAKE_STORE not set\n'); process.exit(2); }
 
 function load() {
@@ -59,6 +59,7 @@ const { pos, flags } = parse(rest);
 const s = load();
 
 switch (cmd) {
+  case 'where': process.exit(fs.existsSync(storePath) ? 0 : 1); // a tracker is there
   case 'show': {
     const id = pos[0] || flags.id;
     const b = s.issues[id];
