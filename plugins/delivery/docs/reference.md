@@ -2021,7 +2021,7 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   shape is rejected by the manifest check, and beside a Chief of Staff that is not retired it gives the other project no right). Team status then shows the row as `served by <that project>`,
   never missing, and warns when that project has no readable manifest or no Chief of Staff that runs. It
   starts no session: it prints the start commands. Anything
-  refused writes nothing and names its reason. `prepare-role.js` admits the Chief of Staff on such a record,
+  refused writes nothing and names its reason, a machine without `bd` or `uv` included. `prepare-role.js` admits the Chief of Staff on such a record,
   read again for the project it prepares.
 - **The front door.** One Remote Control server per host that belongs to no role and takes the new
   sessions the owner starts from the Claude app, each in a worktree of its own, so a host whose role
