@@ -230,9 +230,10 @@ function open(text) {
 
 const HERE_WORD = new RegExp(`<<${HERE}(\\d+)`, 'g');
 // lane.js's stripGrammar takes ) and } off the end of every word; here only a bracket that is a word of its own is
-// grammar, and a quoted text keeps its last one ('echo $(date)').
+// grammar, and a quoted text keeps its last one ('echo $(date)'). It drops an empty word too, which
+// `--assignee ""` means.
 const KEEP = '\u0001';
-const grammar = (words) => L.stripGrammar(words.map((w) => (/^[)}]+$/.test(w) || !/[)}]$/.test(w) ? w : w + KEEP))).map((w) => (w.endsWith(KEEP) ? w.slice(0, -1) : w));
+const grammar = (words) => L.stripGrammar(words.map((w) => (w === '' || (/[)}]$/.test(w) && !/^[)}]+$/.test(w)) ? w + KEEP : w))).map((w) => (w.endsWith(KEEP) ? w.slice(0, -1) : w));
 // what a shell call runs: { script } for -c, { file } for a script file, neither when it reads its input (-s too)
 function shellArgs(words) {
   let i = 1;

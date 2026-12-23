@@ -148,9 +148,16 @@ test('04ho.2: every install line in the READMEs and the quick start names its sc
     for (const l of lines.filter((x) => /--scope user|^\s*-?\s*`?\/plugin install/.test(x))) assert.match(l, /every project on this machine/i, `${name}: "${l.trim()}" says it is for every project`);
     for (const l of lines.filter((x) => /--scope project/.test(x))) assert.match(l, /shared with everyone who uses the folder/i, `${name}: "${l.trim()}" says project scope is shared`);
   }
+  // the owner's rule: per folder only, so no document offers an install for every project
+  const doc = (f) => fs.readFileSync(path.join(__dirname, '..', 'docs', f), 'utf8');
+  assert.doesNotMatch(doc('team-runtime-readme.md'), /--scope user|\/plugin install delivery/);
+  for (const [name, text] of [['README.md', README], ['../../README.md', ROOT_README], ['docs/quickstart.md', doc('quickstart.md')]]) {
+    assert.doesNotMatch(text, /--scope user|\/plugin install delivery|every project on this machine/i, `${name} offers no install for every project`);
+    assert.match(text, /never installed for all projects/, `${name} says so`);
+  }
   // the start skill and start.js --check recommend the same
   assert.match(START_SKILL, /claude plugin install delivery@ai-augmentation-systems --scope local/);
-  assert.doesNotMatch(START_SKILL, /--scope project/);
+  assert.doesNotMatch(START_SKILL, /--scope (project|user)/);
   assert.match(START_SKILL, /this folder only/i);
   assert.match(read('scripts', 'start.js'), /: `install it for this folder only: claude plugin install \$\{PLUGIN_ID\} --scope local/);
   // installing does record the plugin in Claude Code's settings: no line says it writes nothing there

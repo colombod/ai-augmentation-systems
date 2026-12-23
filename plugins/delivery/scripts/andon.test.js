@@ -1,6 +1,6 @@
 // scripts/andon.test.js — stop the line (R-22) replayed on Vault moments, through role
 // sessions with real role markers (testing/role-harness.js). A stop shows in what the plan and the Delivery Manager's
-// pass offer (h.offered); a claim typed by hand is refused by nothing. The moments: the 10-17 intake failure in
+// pass offer (h.offered); the role gate's refusal of the claim is in lib/claim-gate.test.js. The moments: the 10-17 intake failure in
 // the real app, the 2-day red nightly (#195) and the ChatGPT desktop fix chain (#453 to #480, 16 PRs in
 // 7 days).
 require('./testing/role-env.js').clearRoleEnv();
@@ -190,7 +190,7 @@ test('R-22 fbk: under a red main, the watchdog counts a check of a shipped story
     'ex-rc-odd': rc('ex-rc-odd', unbuilt.id, { metadata: { reality_check_for: shipped.id } }),
     // building under a shipped story: a child task without the label, and a story that carries it
     'ex-vault-0n9-2.3': { id: 'ex-vault-0n9-2.3', title: 'Follow-up work on the shipped story', parent: shipped.id, labels: [] },
-    'ex-vault-0n9-6': story('ex-vault-0n9-6', { parent: shipped.id, labels: ['roadmap', 'phase-1', 'story', 'reality-check'] }),
+    'ex-vault-0n9-6': story('ex-vault-0n9-6', { parent: shipped.id, labels: ['roadmap', 'phase-1', 'story', 'reality-check'], metadata: { story_file: 'vault-0n9-6.md' } }),
   };
   const red = { red: true, branch: 'main', since: '2026-10-09' };
   const beadOf = (x) => beads[x];
@@ -199,7 +199,9 @@ test('R-22 fbk: under a red main, the watchdog counts a check of a shipped story
     assert.equal(held(id, true), false, id);
     assert.equal(held(id, false), true, `${id} in a builder's hands is building`);
   }
-  for (const id of [unbuilt.id, 'ex-vault-0n9-5-rc-aaaaaaa', 'ex-rc-bug', 'ex-rc-odd', 'ex-rc-self', 'ex-vault-0n9-2.3', 'ex-vault-0n9-6']) assert.equal(held(id, true), true, `${id} is no check of shipped work, whoever takes it`);
+  for (const id of [unbuilt.id, 'ex-vault-0n9-5-rc-aaaaaaa', 'ex-rc-bug', 'ex-rc-odd', 'ex-vault-0n9-2.3', 'ex-vault-0n9-6']) assert.equal(held(id, true), true, `${id} is no check of shipped work, whoever takes it`);
+  assert.equal(AN.checksShipped(beads['ex-rc-self'], beadOf), false, 'it checks nothing');
+  assert.equal(AN.checksShipped({ id: 'ex-rc-kid', parent: shipped.id, labels: ['story', 'reality-check'] }, beadOf), true, 'a child that bd gave its parent\'s story label');
 });
 
 test('R-22: an A3 close needs every section, the fix beads and a pass on the deployed version; one A3 per failure', () => {

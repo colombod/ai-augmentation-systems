@@ -16,12 +16,10 @@ claude plugin install delivery@ai-augmentation-systems --scope local   # this fo
 
 This installs the plugin for this folder only, and only for you: Claude Code records it with the folder's
 path in your own plugin list and the folder's `.claude/settings.local.json`, which is not committed, so it is
-on in this project and nowhere else. It is the same install the team gives each role folder. Other choices,
-each said plainly:
+on in this project and nowhere else. It is the same install the team gives each role folder. `--scope project`
+also installs it for this folder, shared with everyone who uses the folder (it is written into the folder's committed `.claude/settings.json`, so whoever clones it gets the plugin too).
 
-- `claude plugin install delivery@ai-augmentation-systems --scope project`: for this folder, shared with everyone who uses the folder (it is written into the folder's committed `.claude/settings.json`, so whoever clones it gets the plugin too).
-- `claude plugin install delivery@ai-augmentation-systems --scope user`: every project on this machine.
-- `/plugin install delivery@ai-augmentation-systems`, typed in a Claude Code session: every project on this machine, unless you pick another scope when it asks.
+The plugin is never installed for all projects on a machine: install it in each folder that uses it.
 
 The repository is public: installing needs git and no access grant. Everything
 committed or pushed here, beads data included, can be read by anyone.

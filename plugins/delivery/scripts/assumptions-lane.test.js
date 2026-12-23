@@ -1,6 +1,7 @@
 // scripts/assumptions-lane.test.js — assumptions as role sessions meet them: every command is judged by the
 // role gate and permission rules of a real role folder, then run (testing/role-harness.js). The gate itself is the
-// plan's: a story on a refuted or unobserved assumption is not offered. Nothing refuses `bd update --claim` on it.
+// plan's: a story on a refuted or unobserved assumption is not offered, and the
+// role gate refuses its claim (lib/claim-gate.test.js).
 // Replays the Vault's file hand-off from refutation to recovery: R1 shows a local path, A-8 is refuted,
 // the Product Manager changes the design through commands only (add, retire, relink, reopen), the
 // Delivery Manager re-records ready, and the story and its area start again.
@@ -58,6 +59,19 @@ test('R1 replay: refuted A-8, then the design changes by command only, and the s
   assert.equal(h.S('product-manager', `refute A-8 --evidence ${ev}`).code, 0);
   assert.equal(h.offered('ex-vault-0n9-3'), false, 'it rests on A-8, refuted');
   assert.equal(h.offered('ex-vault-0n9-4'), false, 'its area is paused');
+  const claim = (id) => h.bash('builder-1', `bd update ${id} --claim`, { run: false }).deny;
+  assert.match(claim('ex-vault-0n9-3'), /role gate: claim of ex-vault-0n9-3 refused: .*A-8.*refuted/);
+  assert.match(claim('ex-vault-0n9-4'), /area collection is paused: ex-vault-0n9-3 rests on refuted A-8[^\n]*\n.*its area is paused on refuted A-8/);
+  // the pause holds starts: work in progress there, and what is under it, may change hands
+  const give = (id) => h.bash('delivery-lead', `bd update ${id} --assignee dev@pc/builder-2`, { run: false }).deny;
+  const under = h.bash('delivery-lead', "bd create --parent ex-vault-0n9-4 --title 'Part of it' --silent").out;
+  h.setBead(under, (b) => { b.status = 'in_progress'; b.assignee = 'dev@pc/builder-1'; });
+  assert.equal(give(under), null);
+  assert.match(give('ex-vault-0n9-4'), /area collection is paused/);
+  h.setBead('ex-vault-0n9-4', (b) => { b.status = 'in_progress'; b.assignee = 'dev@pc/builder-1'; });
+  assert.equal(give('ex-vault-0n9-4'), null);
+  h.setBead('ex-vault-0n9-4', (b) => { b.status = 'open'; b.assignee = ''; });
+  h.setBead(under, (b) => { b.status = 'closed'; });
   // the new design: the player pastes the CSV, an internal choice, on the intake's first criterion
   const add = h.S('product-manager', "add --statement 'Players paste up to 5,000 lines in one message' --kind internal --criteria vault-0n9-3#1 --owner DM");
   assert.equal(add.code, 0, add.deny || add.out);
@@ -74,9 +88,11 @@ test('R1 replay: refuted A-8, then the design changes by command only, and the s
   assert.match(fs.readFileSync(A.fileOf(h.root, 'vault'), 'utf8'), /\| A-8 \| .* \| external-host \| retired: vault-0n9-3#1 vault-0n9-3#2 \| refuted \| ev-ex-vault-spike-a-8-1 \|/);
   assert.match(h.S('chief-of-staff', 'list').out, /A-8 external-host refuted: .*\(on nothing; retired from vault-0n9-3#1 vault-0n9-3#2/);
   assert.equal(h.offered('ex-vault-0n9-4'), true, 'the area resumes');
+  assert.equal(claim('ex-vault-0n9-4'), null);
   const r = h.ready('ex-vault-0n9-3');
   assert.equal(r.code, 0, r.deny || r.out);
   assert.equal(h.offered('ex-vault-0n9-3'), true, 'an internal assumption still open does not hold it');
+  assert.equal(claim('ex-vault-0n9-3'), null);
 });
 
 test('R2: reopen, retire and relink run for the Product Manager; a retired row is not reopened', () => {

@@ -35,29 +35,14 @@ test('parseBd handles two-word subcommands, equals form, short flags and leading
 test('close: the reason text alone neither passes nor fails a close (the prefix check is gone; the done gate reads evidence rows)', () => {
   const bd = fakeBd({});
   for (const command of ['bd close ex-1 --reason "done"', 'bd close ex-1', 'bd close ex-1 --reason "EVIDENCE: shipped in PR 3"', 'echo hi && bd close ex-1 -r "evidence: x"']) {
-    assert.equal(decideBd({ command, actor: 'a', staleHours: 2, bd, now: NOW }), null, command);
+    assert.equal(decideBd({ command, actor: 'a', bd }), null, command);
   }
-});
-
-test('claim on a live holder is refused, stale or own claims pass', () => {
-  const beads = {
-    'ex-1': { id: 'ex-1', status: 'in_progress', assignee: 'bob@pc/builder-2', updated_at: '2026-10-12T11:30:00Z' },
-    'ex-2': { id: 'ex-2', status: 'in_progress', assignee: 'bob@pc/builder-2', updated_at: '2026-10-12T08:00:00Z' },
-    'ex-3': { id: 'ex-3', status: 'open', assignee: '', updated_at: '2026-10-12T11:59:00Z' },
-  };
-  const bd = fakeBd(beads);
-  const me = 'me@pc/builder-1';
-  assert.match(decideBd({ command: 'bd update ex-1 --claim', actor: me, staleHours: 2, bd, now: NOW }).reason, /claimed by bob@pc\/builder-2/);
-  assert.equal(decideBd({ command: 'bd update ex-2 --claim', actor: me, staleHours: 2, bd, now: NOW }), null);
-  assert.equal(decideBd({ command: 'bd update ex-3 --claim', actor: me, staleHours: 2, bd, now: NOW }), null);
-  assert.equal(decideBd({ command: 'bd update ex-1 --claim', actor: 'bob@pc/builder-2', staleHours: 2, bd, now: NOW }), null);
-  assert.match(decideBd({ command: 'bd update ex-1 --status open --assignee ""', actor: me, staleHours: 2, bd, now: NOW }).reason, /claimed by/);
 });
 
 test('a lookup that throws, or an unknown bead, allows', () => {
   const boom = { show: () => { throw new Error('bd down'); } };
-  assert.equal(decideBd({ command: 'bd update ex-1 --claim', actor: 'a', staleHours: 2, bd: boom, now: NOW }), null);
-  assert.equal(decideBd({ command: 'bd update ex-9 --claim', actor: 'a', staleHours: 2, bd: fakeBd({}), now: NOW }), null);
+  assert.equal(decideBd({ command: 'bd update ex-1 --claim', actor: 'a', bd: boom }), null);
+  assert.equal(decideBd({ command: 'bd update ex-9 --claim', actor: 'a', bd: fakeBd({}) }), null);
 });
 
 // ---- a prepared role folder ----
@@ -133,7 +118,7 @@ test('D: structure is refused for every role but delivery-lead, with the sanctio
     theirs: { id: 'theirs', status: 'in_progress', assignee: 'bob@pc/builder-2', updated_at: NOW },
   };
   const bd = fakeBd(beads);
-  const run = (command, roleId = 'builder') => decideBd({ command, actor: me, roleId, staleHours: 2, bd, now: NOW });
+  const run = (command, roleId = 'builder') => decideBd({ command, actor: me, roleId, bd });
   const refused = [
     'bd create "found work"',
     'bd new "found work"',
@@ -179,14 +164,14 @@ test('D: structure is refused for every role but delivery-lead, with the sanctio
   for (const command of refused) assert.equal(run(command, 'delivery-lead'), null, `delivery-lead: ${command}`);
   // A label lookup that fails stays fail-open, like every other lookup in this guard.
   const boom = { show: () => { throw new Error('bd down'); } };
-  assert.equal(decideBd({ command: 'bd update ex-1 --add-label x', actor: me, roleId: 'builder', staleHours: 2, bd: boom, now: NOW }), null);
+  assert.equal(decideBd({ command: 'bd update ex-1 --add-label x', actor: me, roleId: 'builder', bd: boom }), null);
 });
 
 // Follow-up: verbs that mutate structure, identity or lifecycle in ways create/dep/label did not cover.
 test('F1: link, rename, set-state, mol and the write forms of epic and swarm are structure', () => {
   const me = 'me@pc/builder-1';
   const bd = fakeBd({ mine: { id: 'mine', status: 'in_progress', assignee: me, updated_at: NOW }, theirs: { id: 'theirs', status: 'in_progress', assignee: 'bob@pc/builder-2', updated_at: NOW } });
-  const run = (command, roleId = 'builder') => decideBd({ command, actor: me, roleId, staleHours: 2, bd, now: NOW });
+  const run = (command, roleId = 'builder') => decideBd({ command, actor: me, roleId, bd });
   const refused = [
     'bd link ex-1 ex-2',
     'bd link ex-1 ex-2 --type blocks',
@@ -212,31 +197,21 @@ test('F1: link, rename, set-state, mol and the write forms of epic and swarm are
   for (const command of refused.filter((c) => !/duplicate|supersede/.test(c))) assert.equal(run(command, 'delivery-lead'), null, `delivery-lead: ${command}`);
 });
 
-test('F1: duplicate and supersede follow the close rules for the Delivery Manager', () => {
-  const bd = fakeBd({ theirs: { id: 'theirs', status: 'in_progress', assignee: 'bob@pc/builder-2', updated_at: NOW }, old: { id: 'old', status: 'in_progress', assignee: 'bob@pc/builder-2', updated_at: '2026-10-12T05:00:00Z' } });
-  const run = (command) => decideBd({ command, actor: 'lead@pc/delivery-lead', roleId: 'delivery-lead', staleHours: 2, bd, now: NOW });
-  assert.equal(run('bd duplicate old --of ex-2'), null);
-  assert.match(run('bd duplicate theirs --of ex-2 --reason "EVIDENCE: same scope"').reason, /claimed by bob@pc\/builder-2 and live/);
-  assert.match(run('bd supersede theirs --with ex-2 --reason "EVIDENCE: replaced"').reason, /live/);
-  assert.equal(run('bd duplicate old --of ex-2 --reason "EVIDENCE: same scope as ex-2"'), null);
-  assert.equal(run('bd supersede old --with ex-2 --reason "EVIDENCE: replaced by ex-2"'), null);
-});
-
 test('F1: label flags on update check every id given, not only the first', () => {
   const me = 'me@pc/builder-1';
   const bd = fakeBd({ mine: { id: 'mine', status: 'in_progress', assignee: me, updated_at: NOW }, theirs: { id: 'theirs', status: 'in_progress', assignee: 'bob@pc/builder-2', updated_at: NOW } });
-  const run = (command) => decideBd({ command, actor: me, roleId: 'builder', staleHours: 2, bd, now: NOW });
+  const run = (command) => decideBd({ command, actor: me, roleId: 'builder', bd });
   assert.ok(run('bd update mine theirs --add-label x'));
   assert.ok(run('bd update mine theirs --set-labels x'));
   assert.ok(run('bd update theirs mine --remove-label x'));
   assert.equal(run('bd update mine mine --add-label x'), null);
   // A lookup that throws for one id stays fail-open for that id; the others are still checked.
   const flaky = { show: (id) => { if (id === 'gone') throw new Error('x'); return bd.show(id); } };
-  assert.ok(decideBd({ command: 'bd update gone theirs --add-label x', actor: me, roleId: 'builder', staleHours: 2, bd: flaky, now: NOW }));
+  assert.ok(decideBd({ command: 'bd update gone theirs --add-label x', actor: me, roleId: 'builder', bd: flaky }));
 });
 
 // Operator follow-up: verbs found passing when probed against bd 1.2.2.
-test('F2: assign follows the claim rules; tag follows label add', () => {
+test('F2: tag follows label add; assign takes a person, not a second bead', () => {
   const me = 'me@pc/builder-1';
   const bd = fakeBd({
     mine: { id: 'mine', status: 'in_progress', assignee: me, updated_at: NOW },
@@ -244,9 +219,7 @@ test('F2: assign follows the claim rules; tag follows label add', () => {
     old: { id: 'old', status: 'in_progress', assignee: 'bob@pc/builder-2', updated_at: '2026-10-12T05:00:00Z' },
     open: { id: 'open', status: 'open', updated_at: NOW },
   });
-  const run = (command, roleId = 'builder') => decideBd({ command, actor: me, roleId, staleHours: 2, bd, now: NOW });
-  assert.match(run('bd assign theirs me@pc/builder-1').reason, /claimed by bob@pc\/builder-2 and live/);
-  assert.match(run('bd --json assign theirs someone').reason, /live/);
+  const run = (command, roleId = 'builder') => decideBd({ command, actor: me, roleId, bd });
   assert.equal(run('bd assign open me@pc/builder-1'), null);
   assert.equal(run('bd assign mine me@pc/builder-1'), null);
   assert.equal(run('bd assign old me@pc/builder-1'), null);
@@ -257,11 +230,11 @@ test('F2: assign follows the claim rules; tag follows label add', () => {
   assert.equal(run('bd tag mine urgent'), null);
   assert.equal(run('bd tag theirs urgent', 'delivery-lead'), null);
   const boom = { show: () => { throw new Error('bd down'); } };
-  assert.equal(decideBd({ command: 'bd tag ex-1 x', actor: me, roleId: 'builder', staleHours: 2, bd: boom, now: NOW }), null);
+  assert.equal(decideBd({ command: 'bd tag ex-1 x', actor: me, roleId: 'builder', bd: boom }), null);
 });
 
 test('F2: todo, import and duplicates --merge are structure; plain duplicates lists', () => {
-  const run = (command, roleId = 'builder') => decideBd({ command, actor: 'me@pc/builder-1', roleId, staleHours: 2, bd: fakeBd({}), now: NOW });
+  const run = (command, roleId = 'builder') => decideBd({ command, actor: 'me@pc/builder-1', roleId, bd: fakeBd({}) });
   const refused = ['bd todo add "x"', 'bd todo done ex-1', 'bd todo', 'bd import issues.jsonl', 'bd import -i issues.jsonl', 'bd duplicates --merge', 'bd duplicates --auto-merge', 'bd duplicates merge ex-1 ex-2', 'bd --json import f.jsonl'];
   for (const command of refused) {
     assert.match(run(command).reason, /structure belongs to the Delivery Manager\.\nCreate a child bead under the bead you hold/, command);
@@ -271,53 +244,19 @@ test('F2: todo, import and duplicates --merge are structure; plain duplicates li
 });
 
 test('F2: reopen is refused except for the delivery-lead and the progress-observer', () => {
-  const run = (roleId) => decideBd({ command: 'bd reopen ex-1', actor: 'a', roleId, staleHours: 2, bd: fakeBd({}), now: NOW });
+  const run = (roleId) => decideBd({ command: 'bd reopen ex-1', actor: 'a', roleId, bd: fakeBd({}) });
   for (const roleId of ['builder', 'chief-of-staff', 'product-manager', 'staffing', 'spike-researcher', undefined]) assert.match(run(roleId).reason, /reopening a closed bead is the Delivery Manager's or Progress Observer's call\.\nMessage the Delivery Manager or Progress Observer with the evidence that it is not done/, String(roleId));
   for (const roleId of ['delivery-lead', 'progress-observer']) assert.equal(run(roleId), null, roleId);
 });
 
-// Final wave H.2: global flags, short claim flags, and closing someone else's live claim.
+// Final wave H.2: global flags.
 test('H.2: bd global flags before the subcommand are skipped', () => {
   for (const command of ['bd --json close ex-1', 'bd -q close ex-1', 'bd --quiet close ex-1', 'bd --no-color close ex-1', 'bd --actor x close ex-1', 'bd --db /tmp/x.db close ex-1', 'bd --actor=x --json close ex-1']) {
     const p = parseBd(command);
     assert.equal(p.sub, 'close', command);
     assert.equal(p.id, 'ex-1', command);
-    const live = fakeBd({ 'ex-1': { id: 'ex-1', status: 'in_progress', assignee: 'bob@pc/builder-2', updated_at: NOW } });
-    assert.match(decideBd({ command, actor: 'a', roleId: 'builder', staleHours: 2, bd: live, now: NOW }).reason, /live claim/, command);
   }
   assert.equal(parseBd('bd --json dep add ex-1 ex-2').sub, 'dep add');
-});
-
-test('H.2: -a and -s count as claim changes; a live claim cannot be closed by someone else', () => {
-  const beads = {
-    'ex-1': { id: 'ex-1', status: 'in_progress', assignee: 'bob@pc/builder-2', updated_at: '2026-10-12T11:30:00Z' },
-    'ex-2': { id: 'ex-2', status: 'in_progress', assignee: 'bob@pc/builder-2', updated_at: '2026-10-12T08:00:00Z' },
-  };
-  const bd = fakeBd(beads);
-  const me = 'me@pc/builder-1';
-  const run = (command, actor = me) => decideBd({ command, actor, roleId: 'builder', staleHours: 2, bd, now: NOW });
-  assert.match(run('bd update ex-1 -a me').reason, /claimed by bob@pc\/builder-2/);
-  assert.match(run('bd update ex-1 -s open').reason, /claimed by bob@pc\/builder-2/);
-  const c = run('bd close ex-1 --reason "EVIDENCE: done"');
-  assert.match(c.reason, /a live claim cannot be released by someone else/);
-  assert.match(c.reason, /bob@pc\/builder-2/);
-  assert.match(run('bd close ex-9 ex-1 --reason "EVIDENCE: done"').reason, /a live claim cannot be released by someone else/);
-  assert.equal(run('bd close ex-1 --reason "EVIDENCE: done"', 'bob@pc/builder-2'), null);
-  assert.equal(run('bd close ex-2 --reason "EVIDENCE: done"'), null);
-  assert.match(run('bd close ex-1 --reason "done"').reason, /live claim/);
-});
-
-// Final wave H.4: a configured staleness of 0 stays 0; missing means 2.
-test('H.4: staleHoursOf keeps a configured 0 and defaults to 2', () => {
-  const { staleHoursOf } = require('./bd-guard.js');
-  assert.equal(staleHoursOf({ budget: { staleness_hours: 0 } }), 0);
-  assert.equal(staleHoursOf({ budget: { staleness_hours: 5 } }), 5);
-  assert.equal(staleHoursOf({ budget: {} }), 2);
-  assert.equal(staleHoursOf({}), 2);
-  assert.equal(staleHoursOf(null), 2);
-  // With 0, no claim is live: taking it over is not refused.
-  const bead = { 'ex-1': { id: 'ex-1', status: 'in_progress', assignee: 'bob', updated_at: NOW } };
-  assert.equal(decideBd({ command: 'bd update ex-1 --claim', actor: 'me', roleId: 'builder', staleHours: staleHoursOf({ budget: { staleness_hours: 0 } }), bd: fakeBd(bead), now: NOW }), null);
 });
 
 test('final I1: the builder brief\'s spike close command passes the bd guard and its gate; a spike closed with no reason is a warning, not a block', async () => {
@@ -327,7 +266,7 @@ test('final I1: the builder brief\'s spike close command passes the bd guard and
   const command = shape[1].replace('<id>', 'ex-demo-spike-cache').replace(/<[^>]*>/g, 'Redis is not needed: Postgres LISTEN covers it');
   const bd = fakeBd({ 'ex-demo-spike-cache': { id: 'ex-demo-spike-cache', status: 'in_progress', assignee: 'a', labels: ['spike'], metadata: {} } });
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bdg-i1-'));
-  assert.equal(decideBd({ command, actor: 'a', roleId: 'builder', staleHours: 2, bd, now: NOW }), null, command);
+  assert.equal(decideBd({ command, actor: 'a', roleId: 'builder', bd }), null, command);
   assert.deepEqual(await gateChecks({ command, roleId: 'builder', bd, root }), { deny: null, warnings: [] });
   const g = await gateChecks({ command: 'bd close ex-demo-spike-cache', roleId: 'builder', bd, root });
   assert.equal(g.deny, null);
@@ -369,7 +308,7 @@ test('1a claim: a story whose checked criteria have no planned script is refused
   const bead = storyBead({ metadata: { ready_hash: HASH } });
   const g = await gate('bd update ex-vault-0n9-3 --claim', [bead], root);
   assert.match(g.deny, /^Claim of ex-vault-0n9-3 refused \(R-33: criteria 1, 2 are checked on S1 by the Reality Checker, and no reality-check script is planned/);
-  assert.match(g.deny, /Message the Delivery Manager: ex-vault-0n9-3 reality-check-script\.$/);
+  assert.match(g.deny, /Message the Delivery Manager: ex-vault-0n9-3 cannot start, its reality check has no planned script\.$/);
   planCheck(root, bead);
   assert.equal((await gate('bd update ex-vault-0n9-3 --claim', [bead], root)).deny, null);
 });
@@ -448,7 +387,7 @@ test('1a claim: missing measurement plan and the unverified cap (R-12) warn; cha
 test('1a authority: state and story labels, gate fields in any shape, set-labels and reassigning a claimed story are the Delivery Manager\'s', () => {
   const me = 'me@pc/builder-1';
   const bd = fakeBd({ mine: { id: 'mine', status: 'in_progress', assignee: me, updated_at: NOW, labels: ['story'], metadata: { story_file: 'x.md' } } });
-  const run = (command, roleId = 'builder') => decideBd({ command, actor: me, roleId, staleHours: 2, bd, now: NOW });
+  const run = (command, roleId = 'builder') => decideBd({ command, actor: me, roleId, bd });
   const refused = [
     'bd update mine --add-label blocked --add-label state-verified',
     'bd update mine --remove-label story',
@@ -479,7 +418,7 @@ test('1a authority: state and story labels, gate fields in any shape, set-labels
 test('1a authority, round 2: bd batch, writing sql, vc and federation writes, $VAR values and create-time labels are the Delivery Manager\'s', () => {
   const me = 'me@pc/builder-1';
   const bd = fakeBd({ mine: { id: 'mine', status: 'in_progress', assignee: me, updated_at: NOW, labels: [], metadata: {} } });
-  const run = (command, roleId = 'builder') => decideBd({ command, actor: me, roleId, staleHours: 2, bd, now: NOW });
+  const run = (command, roleId = 'builder') => decideBd({ command, actor: me, roleId, bd });
   const refused = ['printf "close ex-1 ok" | bd batch', 'bd batch -f lines.txt', `bd sql "UPDATE issues SET status='closed'"`, 'bd vc merge other', 'bd vc revert HEAD', 'bd federation sync', 'bd update mine --unset-metadata "$KEY"', 'bd update mine --set-metadata "$KEY=v"', 'bd create --parent mine --title c --labels story,state-verified', 'bd create --parent mine --title c -l state-verified'];
   for (const command of refused) assert.ok(run(command) && lines(run(command).reason) <= 2, command);
   for (const command of refused) assert.equal(run(command, 'delivery-lead'), null, `delivery-lead: ${command}`);
@@ -488,8 +427,8 @@ test('1a authority, round 2: bd batch, writing sql, vc and federation writes, $V
 
 test('1a assignment: the Delivery Manager may reassign a live claim; the assignee is stamped as author, the Delivery Manager never', async () => {
   const live = fakeBd({ s: { id: 's', status: 'in_progress', assignee: 'bob@pc/builder-2', updated_at: NOW, labels: ['story'], metadata: { story_file: 'x.md' } } });
-  assert.equal(decideBd({ command: 'bd update s --assignee me@pc/builder-1', actor: 'lead@pc/delivery-lead', roleId: 'delivery-lead', staleHours: 2, bd: live, now: NOW }), null);
-  assert.match(decideBd({ command: 'bd update s --assignee me@pc/builder-1', actor: 'me@pc/builder-1', roleId: 'builder', staleHours: 2, bd: live, now: NOW }).reason, /only the Delivery Manager reassigns/);
+  assert.equal(decideBd({ command: 'bd update s --assignee me@pc/builder-1', actor: 'lead@pc/delivery-lead', roleId: 'delivery-lead', bd: live }), null);
+  assert.match(decideBd({ command: 'bd update s --assignee me@pc/builder-1', actor: 'me@pc/builder-1', roleId: 'builder', bd: live }).reason, /only the Delivery Manager reassigns/);
   const root = makeProject();
   const bd = memBd([storyBead({ assignee: '', metadata: { ready_hash: HASH } })]);
   const dm = { roleId: 'delivery-lead', actor: 'lead@pc/delivery-lead', instance: 'delivery-lead' };

@@ -1,7 +1,7 @@
-// hooks/scripts/bd-guard.js — the record stays honest: evidence on close, no claim-jumping,
+// hooks/scripts/bd-guard.js — the record stays honest: evidence on close,
 // structure only by the Delivery Manager.
 // No hook runs decideBd or gateChecks: a refusal below is not one a session meets. In use: parseBd and CLOSES, by the
-// role gate.
+// role gate. Whose claim is live, and what holds a start, are judged by lib/claim-gate.js.
 // A discipline aid, not a security boundary. A bd call behind a wrapper (env, VAR=, command, an absolute
 // path, nice, timeout, exec, nohup, sh -c, eval, a subshell or a command substitution) is unwrapped and
 // checked like a plain one; a call the guard cannot read (xargs bd, find -exec bd, ...) is refused to
@@ -10,6 +10,7 @@
 const { splitCommand, tokens, splitBdGlobals } = require('./lane.js');
 const G0 = require('../../scripts/lib/gates.js');
 const { isStoryBead } = G0;
+const { claimFix, plainOf } = require('../../scripts/lib/claim-gate.js');
 
 const TWO_WORD = new Set(['dep', 'label', 'comments', 'comment', 'dolt', 'epic', 'swarm', 'gate', 'vc', 'federation']);
 // Flags that never take a value, so the token after them is an id, not their argument.
@@ -133,16 +134,7 @@ function parseBd(segment) {
   return { sub, id: ids.length ? ids[0] : null, ids, flags, all };
 }
 
-function hoursBetween(a, b) { return (Date.parse(b) - Date.parse(a)) / 3600000; }
-
 function lookup(bd, id) { try { return bd.show(id); } catch (err) { return null; } }
-
-// A bead held by another actor whose last change is younger than the staleness window.
-function liveOther(bead, actor, staleHours, now) {
-  if (!bead || bead.status !== 'in_progress' || !bead.assignee || bead.assignee === actor) return null;
-  const age = hoursBetween(bead.updated_at || '1970-01-01T00:00:00Z', now || new Date().toISOString());
-  return age < staleHours ? age : null;
-}
 
 // Whether any of these beads exists and is held by someone else. A failed lookup stays fail-open.
 function heldByOther(ids, actor, bd) {
@@ -223,7 +215,7 @@ function spikeUnlabel(p) {
 }
 
 const UNREAD = (via) => `Refused: bd run through ${via} cannot be checked by the guard.\nRun bd directly so the guard can check it: \`bd <command>\`.`;
-function decideBd({ command, actor, roleId, staleHours, bd, now }) {
+function decideBd({ command, actor, roleId, bd }) {
   for (const call of bdCalls(command)) {
     if (call.opaque) {
       if (!['delivery-lead', 'product-manager'].includes(roleId)) return { reason: UNREAD(call.via) };
@@ -245,15 +237,6 @@ function decideBd({ command, actor, roleId, staleHours, bd, now }) {
     if (fixField) {
       return { reason: `Refused: ${fixField}: whether a bead is a fix, and what it fixes, is the Delivery Manager's or the Product Manager's to record.\nMessage the Delivery Manager with the bead id and the defect or finding it fixes.` };
     }
-    if (CLOSING.has(p.sub)) {
-      for (const id of p.ids) {
-        const bead = lookup(bd, id);
-        const age = liveOther(bead, actor, staleHours, now);
-        if (age !== null) {
-          return { reason: `Bead ${id} is claimed by ${bead.assignee} and live (last change ${age.toFixed(1)}h ago): a live claim cannot be released by someone else.\nAsk the holder, message the Delivery Manager, or wait for staleness (${staleHours}h).` };
-        }
-      }
-    }
     if (p.sub === 'reopen' && !REOPENERS.has(roleId)) {
       return { reason: `Role ${roleId || 'unknown'} may not run \`${seg.slice(0, 80)}\`: reopening a closed bead is the Delivery Manager's or Progress Observer's call.\nMessage the Delivery Manager or Progress Observer with the evidence that it is not done.` };
     }
@@ -267,21 +250,10 @@ function decideBd({ command, actor, roleId, staleHours, bd, now }) {
         if (reassign && roleId !== 'delivery-lead' && bead && bead.assignee && isStoryBead(bead)) {
           return { reason: `Refused: ${id} is a claimed story; only the Delivery Manager reassigns or releases it.\nMessage the Delivery Manager: release ${id}.` };
         }
-        // the Delivery Manager assigns work, so it may reassign or release a live claim
-        const age = roleId === 'delivery-lead' ? null : liveOther(bead, actor, staleHours, now);
-        if (age !== null) {
-          return { reason: `Bead ${id} is claimed by ${bead.assignee} and live (last change ${age.toFixed(1)}h ago): a claim is the only authority, do not take or release it.\nMessage the Delivery Manager, or wait for staleness (${staleHours}h).` };
-        }
       }
     }
   }
   return null;
-}
-
-// The manifest's staleness window; a configured 0 stays 0 (no claim is ever live).
-function staleHoursOf(team) {
-  const v = team && team.budget ? team.budget.staleness_hours : undefined;
-  return v ?? 2;
 }
 
 // ---- the ready and done gates (R-10, R-11, R-12) ----
@@ -328,35 +300,6 @@ function budgeted(bd, deadline) {
 
 // The second line of a refusal: the command for the Delivery Manager, a message for anyone else.
 const nextStep = (roleId, dmCommand, ask) => (roleId === 'delivery-lead' ? `Run: ${dmCommand}` : `Message the Delivery Manager: ${ask}.`);
-function claimFix(f, id) {
-  if (f.rule === 'D2') return `set the story's surface: to an id in surface.json, then ${script('ready.js')} ${id} --record`;
-  if (f.code === 'outside-wave' || f.code === 'wave-half-built') return `${script('wave.js')} show, then finish the current wave or cut its rest on the owner's record (evidence.js cut)`;
-  if (f.code === 'budget-short' || f.code === 'fix-over-budget' || f.code === 'new-area-near-limit') return `${script('plan.js')} budget, then re-cut ${id} smaller or defer it`;
-  if (f.code === 'new-area') return `${script('plan.js')} select for compounding work; a new area needs the owner's reason (the Chief of Staff: goal.js ask area_add ${f.area || '<area>'})`;
-  if (f.code === 'assumption-unobserved') return `bd show ${f.spike}, then dispatch it to the Reality Checker to probe the real host (assumptions.js probe)`;
-  if (f.code === 'spike-unacked') return `${script('assumptions.js')} ack ${f.spike} --result <ev-id> --decision '<the decision taken>' (its decision owner)`;
-  if (f.code === 'assumption-refuted' || f.code === 'area-andon') return `${script('ready.js')} ${id} --record, once the Product Manager has changed the design and the register`;
-  if (f.code === 'area-stopped') return `${script('andon.js')} show, then fix the failure (a bug bead with fixes: ${f.stop.row}), prove it on the deployed version and close its A3 (${script('a3.js')} close <a3> --fix <bead> --proof <pass row>)`;
-  if (f.code === 'ci-red') return `${script('andon.js')} show, then fix main (a bug bead, or a bead with a3: <the ci:main A3>) until CI is green, or close the A3 (${script('a3.js')} close <a3> --fix <bead> --proof <green run>)`;
-  if (f.code === 'flaky-overdue') return `${script('a3.js')} new --trigger flaky:<test>, then close it with the fix and the run that proves it`;
-  if (f.code === 'child-scope') return `bd update ${id} --metadata '{"criterion": <n>}' with a criterion its story has, or make the new scope its own story`;
-  return `${script('ready.js')} ${id} --record --owner-record <dec-...> once the change is agreed`;
-}
-
-// what a builder tells the Delivery Manager, in plain words rather than a check's code name (review m-3)
-const PLAIN = {
-  'wave-half-built': 'it would leave the current wave half-built', 'outside-wave': 'its wave has not started',
-  'budget-short': 'it does not fit the budget left', 'fix-over-budget': 'the fix does not fit the budget left',
-  'new-area': "a new area needs the owner's reason", 'new-area-near-limit': 'the budget is near its limit',
-  'assumption-unobserved': (f) => `it waits on spike ${f.spike}, a check of the real host`,
-  'spike-unacked': (f) => `spike ${f.spike} needs its decision owner's acknowledgement`,
-  'assumption-refuted': (f) => `${f.assumption} was refuted, so its design changes first`,
-  'area-andon': (f) => `its area is paused on refuted ${f.assumption}`,
-  'area-stopped': (f) => `area ${f.stop.area} is stopped until the failed check's cause is fixed and proved`,
-  'ci-red': 'the main build is red, so only fixes start', 'flaky-overdue': "a flaky test's root-cause note is late",
-};
-const plainOf = (f) => (typeof PLAIN[f.code] === 'function' ? PLAIN[f.code](f) : PLAIN[f.code]);
-
 // Who builds a story when this claim goes through: the --assignee target or the claimer, never the
 // Delivery Manager, who assigns work and records evidence.
 function builderOf(p, actor, roleId, instance) {
@@ -510,7 +453,7 @@ async function gateChecks({ command, roleId, actor, instance, bd: rawBd, root, t
         for (const f of findings.filter((x) => x.level === 'warn')) add(id, f.code, f.rule, f.detail);
         if (blocks.length) {
           const first = `Claim of ${id} refused (${blocks.map((f) => `${f.rule}: ${f.detail}`).join('; ')}).`;
-          out.deny = `${first.length > 300 ? `${first.slice(0, 296)}...)` : first}\n${nextStep(roleId, claimFix(blocks[0], id), plainOf(blocks[0]) ? `${id} cannot start, ${plainOf(blocks[0])}` : `${id} ${blocks[0].code}`)}`;
+          out.deny = `${first.length > 300 ? `${first.slice(0, 296)}...)` : first}\n${nextStep(roleId, claimFix(blocks[0], id, (name, args) => `${script(name)} ${args}`), plainOf(blocks[0]) ? `${id} cannot start, ${plainOf(blocks[0])}` : `${id} ${blocks[0].code}`)}`;
           return finish();
         }
         if (started !== null) projected.set(id, started);
@@ -579,4 +522,4 @@ async function gateChecks({ command, roleId, actor, instance, bd: rawBd, root, t
   return finish();
 }
 
-module.exports = { CLOSES, bdCalls, parseBd, decideBd, staleHoursOf, gateChecks, budgeted };
+module.exports = { CLOSES, bdCalls, parseBd, decideBd, gateChecks, budgeted };

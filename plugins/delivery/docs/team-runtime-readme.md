@@ -12,13 +12,13 @@ delivery gives you a team of Claude Code sessions, one per role, that plan and s
 - Node 18 or later, and git.
 - beads: `bd` on the PATH. **Beads** are the team's work items; `/delivery:start` sets them up on every machine, synced through the project repo ([Setting up beads](quickstart.md#setting-up-beads)).
 - A private **project repo** (the plan, the team manifest, your decisions) and, for an existing product, its **product repo** (code only).
-- This plugin installed: `/plugin install delivery@ai-augmentation-systems`.
+- This plugin installed for the folder you start from: `claude plugin install delivery@ai-augmentation-systems --scope local`.
 
 `/delivery:start` checks all of these for you and names the fix for anything missing.
 
 ### Start a new project in 3 steps
 
-1. **Install the plugin:** `/plugin install delivery@ai-augmentation-systems` (the repository README has the marketplace step).
+1. **Install the plugin** in the project's folder: `claude plugin install delivery@ai-augmentation-systems --scope local` (the repository README has the marketplace step).
 2. **Run `/delivery:start`** in an ordinary Claude Code session, outside any role directory. It asks for the project repo, the product repo, the host name, the preset, the model profile and the permission mode, shows a dry run, then writes the team manifest, creates the beads database, prepares one directory per role and prints the command that starts each session.
 3. **Talk to the Chief of Staff.** `/delivery:start` starts every role session itself (`start.js --launch --keep-alive`), in auto mode, and each joins the team; it prints the one command that opens the Chief of Staff.
 
@@ -39,7 +39,7 @@ Run the pipeline skills yourself, from `/delivery:brief` on: see [Using the plan
 
 - **A product defined before it is built**: brief, PRD with MVP stages, architecture, then a roadmap and stories with acceptance criteria, each gated and open to adversarial review.
 - **Your attention protected.** Only what only you can decide reaches you, once, in one ranked briefing, and each decision carries a **record id** any session can check against your exact words.
-- **Roles that cannot do each other's jobs.** Each role has a **lane**: the work its brief gives it. Most of a lane is a rule the role keeps. What is refused is less: the permission rules `prepare-role` writes refuse some commands and tools, the role gate refuses a merge, a push to the default branch or a story close that has not earned it, and some scripts refuse a role they are not for.
+- **Roles that cannot do each other's jobs.** Each role has a **lane**: the work its brief gives it. Most of a lane is a rule the role keeps. What is refused is less: the permission rules `prepare-role` writes refuse some commands and tools, the role gate refuses a merge, a push to the default branch or a story close that has not earned it, and a claim of a bead that is held or that another session has live, and some scripts refuse a role they are not for.
 - **The right model for each job**, set per role and raised per story.
 - **The product's own experts.** Staffing hires a handful of specialists for your product (infrastructure, security, scalability), each written from the files that need it and kept in the private project repo; every role session can call them: see [Experts](reference.md#the-shipping-teams-mechanisms).
 - **Work that finishes.** The team builds in compounding waves per product area, each verified on the customer's app before the next builds on it; it picks fixes and work that builds on verified work first, and under the budget you set it never starts what it cannot finish. Large stories are costed on the large model they are built with (opus by default), so set the weekly figure with that in mind: see [Waves, budget and selection](reference.md#waves-budget-and-selection).

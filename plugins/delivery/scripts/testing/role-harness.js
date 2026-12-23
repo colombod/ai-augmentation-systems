@@ -112,8 +112,8 @@ function harness({ root = makeProject(), beads = {}, deps = [], prs = null, runs
     return { ...j, out: `${r.stdout}${r.stderr}`.trim(), code: r.status };
   };
   // whether the plan and the Delivery Manager's pass would offer this bead now (lib/daily-plan.js claimAdmission): the
-  // live reading of a stopped area, a red main, an open assumption and the waves. It refuses nobody: `bd update --claim`
-  // typed by a session goes ahead whatever it says.
+  // live reading of a stopped area, a red main, an open assumption and the waves. The role gate refuses a claim on
+  // the same reading, but for the waves, the budget and a child's criterion (lib/claim-gate.js).
   const offered = (id) => {
     const code = `const [, root, id] = process.argv; const { team } = require('../lib/manifest.js').loadManifest(root);
       const bd = require('../lib/bd.js').makeBd({ cwd: root });

@@ -14,6 +14,8 @@ function load() {
 }
 function save(s) { fs.writeFileSync(storePath, JSON.stringify(s, null, 2)); }
 
+// flags of real bd that take no value, so the word after one is an id
+const BOOLEAN = new Set(['claim', 'no-inherit-labels', 'json', 'all', 'silent', 'force', 'quiet']);
 function parse(argv) {
   const pos = [];
   const flags = {};
@@ -22,11 +24,11 @@ function parse(argv) {
     if (a.startsWith('--')) {
       const key = a.slice(2);
       const next = argv[i + 1];
-      if (next === undefined || next.startsWith('--')) { flags[key] = true; continue; }
+      if (next === undefined || next.startsWith('--') || BOOLEAN.has(key)) { flags[key] = true; continue; }
       if (key === 'add-label' || key === 'remove-label' || key === 'unset-metadata') { (flags[key] = flags[key] || []).push(next); } else { flags[key] = next; }
       i++;
-    } else if (a === '-p' || a === '-t' || a === '-l' || a === '-d' || a === '-a') {
-      const map = { '-p': 'priority', '-t': 'type', '-l': 'labels', '-d': 'description', '-a': 'assignee' };
+    } else if (a === '-p' || a === '-t' || a === '-l' || a === '-d' || a === '-a' || a === '-s') {
+      const map = { '-p': 'priority', '-t': 'type', '-l': 'labels', '-d': 'description', '-a': 'assignee', '-s': 'status' };
       flags[map[a]] = argv[i + 1]; i++;
     } else {
       pos.push(a);
@@ -69,15 +71,18 @@ switch (cmd) {
     break;
   }
   case 'create': {
-    const id = flags.id;
+    // as real bd: a child's id is its parent's with a number, and it takes the parent's labels
+    const up = flags.parent ? s.issues[flags.parent] : null;
+    let id = flags.id;
+    if (!id && up) { let n = 1; while (s.issues[`${flags.parent}.${n}`]) n++; id = `${flags.parent}.${n}`; }
     if (!id) { process.stderr.write('fake-bd: --id required in tests\n'); process.exit(2); }
-    if (flags.parent) { process.stderr.write('fake-bd: cannot specify both --id and --parent flags\n'); process.exit(1); }
+    if (flags.parent && flags.id) { process.stderr.write('fake-bd: cannot specify both --id and --parent flags\n'); process.exit(1); }
     // Test-time guard only: real bd silently overwrites an existing id (title replaced, metadata wiped).
     if (s.issues[id]) { process.stderr.write(`fake-bd: issue ${id} already exists\n`); process.exit(1); }
     const title = flags.title || pos[0] || '';
     s.issues[id] = {
       id, title, status: 'open', type: flags.type || 'task', parent: flags.parent || null,
-      labels: flags.labels ? String(flags.labels).split(',') : [],
+      labels: [...new Set([...(flags.labels ? String(flags.labels).split(',') : []), ...(up && !flags['no-inherit-labels'] ? up.labels || [] : [])])],
       metadata: flags.metadata ? JSON.parse(flags.metadata) : {},
       notes: flags.notes || '', priority: flags.priority !== undefined ? Number(String(flags.priority).replace(/^P/, '')) : 2,
       description: flags.description || '', assignee: '', updated_at: new Date().toISOString(),
@@ -86,25 +91,35 @@ switch (cmd) {
     process.stdout.write(`${id}\n`);
     break;
   }
+  case 'assign': // short for update <id> --assignee <name>
   case 'update': {
-    const id = pos[0];
-    const b = s.issues[id];
-    if (!b) { process.stderr.write(`fake-bd: no such issue ${id}\n`); process.exit(1); }
+    if (cmd === 'assign') { flags.assignee = pos[1]; pos.length = 1; }
     if (flags.metadata !== undefined && (flags['set-metadata'] || flags['unset-metadata'])) { process.stderr.write('Error: cannot combine --metadata with --set-metadata or --unset-metadata\n'); process.exit(1); }
-    if (flags.title) b.title = flags.title;
-    if (flags.parent !== undefined) b.parent = flags.parent || null;
-    if (flags['add-label']) for (const l of flags['add-label']) if (!b.labels.includes(l)) b.labels.push(l);
-    if (flags['remove-label']) b.labels = b.labels.filter((l) => !flags['remove-label'].includes(l));
-    // as bd 1.1.2 does: --metadata sets the keys it names and keeps the others; a value is replaced whole
-    if (flags.metadata) b.metadata = { ...b.metadata, ...JSON.parse(flags.metadata) };
-    for (const k of flags['unset-metadata'] || []) delete b.metadata[k];
-    if (flags['append-notes']) b.notes = b.notes ? `${b.notes}\n${flags['append-notes']}` : flags['append-notes'];
-    if (flags.status) b.status = flags.status;
-    if (flags.assignee !== undefined) b.assignee = flags.assignee;
-    if (flags.claim) { b.assignee = process.env.BEADS_ACTOR || 'fake'; b.status = 'in_progress'; }
-    b.updated_at = new Date().toISOString();
+    // as bd 1.1.2 does with several ids: each is tried, and the exit is 1 only when none was updated
+    let updated = 0;
+    for (const id of pos.length ? pos : [undefined]) {
+      const b = s.issues[id];
+      if (!b) { process.stderr.write(`fake-bd: no such issue ${id}\n`); continue; }
+      const me = process.env.BEADS_ACTOR || 'fake';
+      if (flags.claim && b.assignee && b.assignee !== me) { process.stderr.write(`Error claiming ${id}: issue already claimed by ${b.assignee}\n`); continue; }
+      if (flags.title) b.title = flags.title;
+      if (flags.parent !== undefined) b.parent = flags.parent || null;
+      if (flags['add-label']) for (const l of flags['add-label']) if (!b.labels.includes(l)) b.labels.push(l);
+      if (flags['remove-label']) b.labels = b.labels.filter((l) => !flags['remove-label'].includes(l));
+      // as bd 1.1.2 does: --metadata sets the keys it names and keeps the others; a value is replaced whole
+      if (flags.metadata) b.metadata = { ...b.metadata, ...JSON.parse(flags.metadata) };
+      for (const k of flags['unset-metadata'] || []) delete b.metadata[k];
+      if (flags['append-notes']) b.notes = b.notes ? `${b.notes}\n${flags['append-notes']}` : flags['append-notes'];
+      if (flags.status) b.status = flags.status;
+    if (b.status === 'in_progress' || flags.claim) b.started_at = b.started_at || new Date().toISOString();
+      if (flags.assignee !== undefined) b.assignee = flags.assignee;
+      if (flags.claim) { b.assignee = me; b.status = 'in_progress'; }
+      b.updated_at = new Date().toISOString();
+      updated++;
+      process.stdout.write(`updated ${id}\n`);
+    }
     save(s);
-    process.stdout.write(`updated ${id}\n`);
+    if (!updated) process.exitCode = 1;
     break;
   }
   case 'dep': {

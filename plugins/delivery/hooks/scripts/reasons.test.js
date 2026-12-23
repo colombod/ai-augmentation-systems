@@ -85,8 +85,8 @@ function scriptReasons() {
 
 function bdReasons() {
   const bd = { show: (id) => ({ id, status: 'in_progress', assignee: 'bob@pc/builder-2', updated_at: new Date().toISOString(), labels: [], metadata: {} }), list: () => [] };
-  return ['bd update ex-1 --claim', 'bd dep add ex-1 --blocked-by ex-2', 'bd reopen ex-1']
-    .map((command) => decideBd({ command, actor: 'me@pc/builder-1', roleId: 'builder', staleHours: 2, bd, now: new Date().toISOString() }))
+  return ['bd dep add ex-1 --blocked-by ex-2', 'bd reopen ex-1']
+    .map((command) => decideBd({ command, actor: 'me@pc/builder-1', roleId: 'builder', bd }))
     .filter(Boolean).map((r) => ['bd', r.reason]);
 }
 

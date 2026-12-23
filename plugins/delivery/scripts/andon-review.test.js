@@ -1,7 +1,7 @@
 // scripts/andon-review.test.js — the PR 57 review findings on stop the line (R-22) and flow (R-23), each
 // replayed first as a failing case: through role sessions (testing/role-harness.js) where a script decides it,
 // on the library where a rule does. What a stop holds back is what the plan and the Delivery Manager's pass offer
-// (h.offered); a claim typed by hand is refused by nothing.
+// (h.offered); the role gate's refusal of the claim is in lib/claim-gate.test.js.
 require('./testing/role-env.js').clearRoleEnv();
 const test = require('node:test');
 const assert = require('node:assert/strict');

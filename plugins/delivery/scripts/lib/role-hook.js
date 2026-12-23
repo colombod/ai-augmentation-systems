@@ -8,7 +8,7 @@
 // Why a stub: a hook command that named one installed version would break at the next install, and a hook that breaks
 // must not hold up every command of every role session. The launcher (lib/launcher.js) cannot stand here: it exits 2
 // when it cannot find a script, and Claude Code reads exit 2 as "block the call". So <project>/.delivery/bin/role-gate.js
-//   - ends at once, with nothing said, for a command that names no merge, no push and no close (the common case);
+//   - ends at once, with nothing said, for a command that names no merge, no push, no close and no claim (the common case);
 //   - else finds the plugin installed now, as the launcher does, and runs its role-gate.js with a time limit;
 //   - ALWAYS exits 0. When the gate crashes, hangs or prints something else, a merge is refused (one line, and the
 //     command to run instead) and anything else goes ahead;
@@ -21,18 +21,19 @@ const { resolveInstalledRoot, checkoutRoot } = require('./launcher.js');
 const STUB_REL = path.join('.delivery', 'bin', 'role-gate.js');
 const MATCHER = '^(?:Bash|Monitor|PowerShell|mcp__.*[Mm]erge.*)$';
 // seconds, Claude Code's own limit on the stub; the stub's limits on the gate are shorter, so it answers first.
-// Only a command that names a merge, a push or a close ever takes more than the stub's own start.
+// Only a command that names a merge, a push, a close or a claim ever takes more than the stub's own start.
 const TIMEOUT = { pre: 60, stop: 15 };
 // characters: past what one shell word may hold on Linux (128 KiB), so no command a shell takes in one piece is cut off
 const MAX_TEXT = 131072;
-const LIMIT_MS = { merge: 45000, close: 20000, push: 20000, stop: 8000 };
+const LIMIT_MS = { merge: 45000, close: 20000, push: 20000, claim: 15000, stop: 8000 };
 
 // These three are copied into the stub (toString): no name from outside them.
 const flat = (text) => String(text).replace(/\\\r?\n/g, '').replace(/['"\\]/g, '');
 // whether the gate has to read the command at all: broad, since a miss here is a gate not run
 const gated = (t) => /\b(?:gh|curl|wget)\b/.test(t) && /merge|graphql|%[0-9a-f]{2}/i.test(t) ? 'merge'
   : /\bbd\b/.test(t) && /\b(?:close|closed|done|duplicate|supersede|resolve|state-verified)\b/.test(t) ? 'close'
-  : /\bgit\b/.test(t) && /\bpush\b/.test(t) ? 'push' : null;
+  : /\bgit\b/.test(t) && /\bpush\b/.test(t) ? 'push'
+  : /\bbd\b/.test(t) && (/--claim\b|\bassign\b/.test(t) || (/\bupdate\b/.test(t) && /--(?:status|assignee)\b|\s-\w{0,8}[as]/.test(t))) ? 'claim' : null;
 // whether it plainly is a merge: what is refused when the gate itself fails, and in a text too long to be read. Every
 // repeat is bounded, so a long text costs what it is long.
 const plainMerge = (t) => /\bgh\b[^;&|\n]{0,300}?\spr\s{1,20}(?:(?:-R|--repo)[\s=]\S{1,200}\s{1,20}){0,3}merge\b|\/pulls\/[^\s/]{1,100}\/merge\b|mergePullRequest|enablePullRequestAutoMerge/i.test(t);
@@ -43,7 +44,7 @@ function stubBody(projectRoot, pluginRoot, configDir) {
   const config = configDir || process.env.CLAUDE_CONFIG_DIR || null;
   return `#!/usr/bin/env node
 // written by the delivery plugin (prepare-role.js) for ${path.resolve(projectRoot)}; do not edit.
-// The role folders' hook: a merge passes the merge gate, the product's default branch is not pushed to, a story closes on evidence, a peer gets its answer.
+// The role folders' hook: a merge passes the merge gate, the product's default branch is not pushed to, a story closes on evidence, a bead that is held is not claimed, a peer gets its answer.
 // It always exits 0 and never holds up any other command (scripts/lib/role-hook.js in the plugin says why).
 const fs = require('fs');
 const os = require('os');

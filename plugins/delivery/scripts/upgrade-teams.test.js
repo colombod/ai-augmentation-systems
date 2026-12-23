@@ -924,9 +924,9 @@ test('the hourly look: a linked worktree on another branch is passed over withou
   h.rootDeps.roots.push(wt);
   writeInstalls(h.config, [wt], '0.65.19');
   const s = hourly(h);
-  assert.doesNotMatch(s.look('2026-12-23T10:00:00Z'), /w1|held/);
+  assert.doesNotMatch(s.look('2026-12-23T10:00:00Z'), /garden-w1|held/);
   const now = g.merge('plan.md', 'v2\n');
-  assert.doesNotMatch(s.look('2026-12-23T11:00:01Z'), /w1|held/);
+  assert.doesNotMatch(s.look('2026-12-23T11:00:01Z'), /garden-w1|held/);
   assert.equal(g.head(h.garden.root), now, 'the project itself follows');
   assert.equal(git(wt, 'status', '--porcelain', '--ignored'), '');
   const m = path.join(h.garden.dirs.builder, '.delivery-role.json');
