@@ -13,7 +13,7 @@ const DP = require('./lib/daily-plan.js');
 const G = require('./lib/gates.js');
 const R = require('./lib/operator-records.js');
 const log = require('./lib/operator-log.js');
-const { makeProject, memBd } = require('./testing/gate-fixture.js');
+const { makeProject, memBd, shipped } = require('./testing/gate-fixture.js');
 const plan = require('./plan.js');
 
 const COS = 'chief-of-staff';
@@ -27,7 +27,7 @@ const deps = (root, beads, extra = {}) => ({ who: { root, team: teamOf(root), ro
 async function sinceYesterday(root, beads, raise) {
   const d = deps(root, beads);
   assert.equal((await plan.main(['today'], { ...d, now: '2026-10-18T08:00:00Z' })).code, 0);
-  for (const [id, labels] of Object.entries(raise)) d.bd.beads.get(id).labels.push(...labels);
+  for (const [id, states] of Object.entries(raise)) shipped(d.bd.beads.get(id), ...states);
   return d;
 }
 
@@ -35,7 +35,7 @@ test('2ys (1, 2): what shipped since yesterday leads, one plain line per change 
   const root = makeProject();
   const beads = [storyOf('vault-0n9-3', 'Build vault-0n9-3: Import a collection'), storyOf('vault-0n9-4', 'Build vault-0n9-4: Show the collection summary'),
     storyOf('vault-0n9-5', 'Build vault-0n9-5: Search the collection'), fixOf('bug-1', '[bug] A handoff waits for the next watchdog pass')];
-  const d = await sinceYesterday(root, beads, { 'ex-vault-0n9-3': [G.STATE.merged], 'ex-vault-0n9-4': [G.STATE.merged, G.STATE.deployed], 'ex-bug-1': [G.STATE.merged] });
+  const d = await sinceYesterday(root, beads, { 'ex-vault-0n9-3': ['merged'], 'ex-vault-0n9-4': ['merged', 'deployed'], 'ex-bug-1': ['merged'] });
   // an open problem: a step only the owner can take
   require('./lib/owner-queue.js').add(root, { kind: 'signin', what: 'Sign in to the provider', where: 'the browser', steps: 'open the page and sign in' }, { instance: COS });
   const b = await plan.main(['brief'], { ...d, now: '2026-10-19T08:00:00Z' });
@@ -66,7 +66,7 @@ test('2ys (1): a story checked only by the done gate\'s rule; past four changes 
   const root = makeProject();
   const beads = Array.from({ length: 6 }, (_, i) => storyOf(`vault-s${i}`, `Build vault-s${i}: Story number ${i}`));
   // state-verified with no evidence rows: the record does not say checked, so the line says live
-  const raise = Object.fromEntries(beads.map((b, i) => [b.id, i === 0 ? [G.STATE.merged, G.STATE.deployed, G.STATE.verified] : [G.STATE.merged]]));
+  const raise = Object.fromEntries(beads.map((b, i) => [b.id, i === 0 ? ['merged', 'deployed', 'verified'] : ['merged']]));
   const d = await sinceYesterday(root, beads, raise);
   const lines = (await plan.main(['brief'], { ...d, now: '2026-10-19T08:00:00Z' })).out.split('\n');
   assert.equal(lines[0], "Since yesterday: 6 changes merged, 1 live, 0 checked on the customer's app.");
@@ -79,7 +79,7 @@ test('2ys (1): a story checked only by the done gate\'s rule; past four changes 
 
 test('2ys (1): against a plan row from before fixes were tracked, no old fix is reported as shipped since then', async () => {
   const root = makeProject();
-  const beads = [storyOf('vault-0n9-4', 'Build vault-0n9-4: Show the collection summary'), fixOf('bug-old', '[bug] Merged weeks ago', [G.STATE.merged, G.STATE.deployed], 'closed')];
+  const beads = [storyOf('vault-0n9-4', 'Build vault-0n9-4: Show the collection summary'), shipped(fixOf('bug-old', '[bug] Merged weeks ago', [], 'closed'), 'merged', 'deployed')];
   // yesterday's row as an earlier release wrote it: story states only, no tracks
   fs.mkdirSync(path.join(root, DP.REL), { recursive: true });
   fs.writeFileSync(path.join(root, DP.REL, '2026-10-18.ndjson'), `${JSON.stringify({ seq: 1, type: 'plan', at: '2026-10-18T08:00:00Z', by: COS, items: [], states: { 'ex-vault-0n9-4': 'open' } })}\n`);
@@ -132,7 +132,7 @@ test('2ys (3): withdrawn, answered and stale questions are not counted as waitin
 test('2ys (1, 2): on a busy day what shipped gives way to a count, so the line on what waits on the owner stays in the briefing', async () => {
   const root = makeProject();
   const beads = Array.from({ length: 6 }, (_, i) => storyOf(`vault-s${i}`, `Build vault-s${i}: Story number ${i}`));
-  const d = await sinceYesterday(root, beads, Object.fromEntries(beads.map((b) => [b.id, [G.STATE.merged]])));
+  const d = await sinceYesterday(root, beads, Object.fromEntries(beads.map((b) => [b.id, ['merged']])));
   require('./lib/owner-queue.js').add(root, { kind: 'signin', what: 'Sign in to the provider', where: 'the browser', steps: 'open the page and sign in' }, { instance: COS });
   // no host's places: these count the briefing's lines, which must not hang on the machine running them
   const f = DP.facts(root, { bd: d.bd, team: teamOf(root), budget: { set: false }, now: '2026-10-19T08:00:00Z', places: [] });
@@ -149,7 +149,7 @@ test('2ys (1, 2): on a busy day what shipped gives way to a count, so the line o
 test('2ys (1, 2): with room for one change line and several changes, the count line stands alone, so the line on what waits on the owner stays', async () => {
   const root = makeProject();
   const beads = Array.from({ length: 6 }, (_, i) => storyOf(`vault-s${i}`, `Build vault-s${i}: Story number ${i}`));
-  const d = await sinceYesterday(root, beads, Object.fromEntries(beads.map((b) => [b.id, [G.STATE.merged]])));
+  const d = await sinceYesterday(root, beads, Object.fromEntries(beads.map((b) => [b.id, ['merged']])));
   require('./lib/owner-queue.js').add(root, { kind: 'signin', what: 'Sign in to the provider', where: 'the browser', steps: 'open the page and sign in' }, { instance: COS });
   // no host's places: these count the briefing's lines, which must not hang on the machine running them
   const f = DP.facts(root, { bd: d.bd, team: teamOf(root), budget: { set: false }, now: '2026-10-19T08:00:00Z', places: [] });

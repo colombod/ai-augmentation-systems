@@ -10,7 +10,7 @@ const { spawn } = require('child_process');
 const G = require('./gates.js');
 const W = require('./warnings.js');
 const { validateSurface } = require('./surface.js');
-const { SURFACES, STORY, storyBead } = require('../testing/gate-fixture.js');
+const { SURFACES, STORY, storyBead, shipped } = require('../testing/gate-fixture.js');
 
 const S1 = SURFACES.surfaces[0];
 const story = G.parseStory(STORY);
@@ -91,13 +91,13 @@ test('claim: D1 on changed criteria and on a child naming a criterion its story 
 });
 
 test('unverified cap, R-12 (10-13: #469-#471 merged, unverified): a warning on claim, never a refusal; closed stories count by their labels', () => {
-  const merged = ['469', '470', '471'].map((n) => storyBead({ id: `ex-${n}`, labels: ['story', G.STATE.merged], status: n === '469' ? 'closed' : 'open' }));
+  const merged = ['469', '470', '471'].map((n) => shipped(storyBead({ id: `ex-${n}`, labels: ['story'], status: n === '469' ? 'closed' : 'open' }), 'merged'));
   const wxy2 = storyBead({ id: 'ex-vault-wxy-2' });
   const over = G.unverifiedOver([...merged, wxy2], wxy2, 2);
   assert.deepEqual([over.count, over.cap], [3, 2]);
   assert.deepEqual(G.claimDivergence({ bead: wxy2, overCap: over }).map((x) => [x.code, x.level]), [['unverified-cap', 'warn']]);
   assert.deepEqual(codes(G.claimDivergence({ bead: { ...wxy2, labels: ['story', 'bug'] }, overCap: over })), []);
-  const counts = G.stateCounts([...merged, storyBead({ id: 'v', status: 'closed', labels: ['story', G.STATE.verified] })], 2);
+  const counts = G.stateCounts([...merged, shipped(storyBead({ id: 'v', status: 'closed', labels: ['story'] }), 'verified')], 2);
   assert.deepEqual([counts.merged, counts.verified, counts.overCap.length], [3, 1, 1]);
 });
 

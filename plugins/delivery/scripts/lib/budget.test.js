@@ -8,6 +8,7 @@ const path = require('path');
 const B = require('./budget.js');
 const Goal = require('./goal.js');
 const { goalProject, ownerSets } = require('../testing/goal-fixture.js');
+const { shipped } = require('../testing/gate-fixture.js');
 
 const story = (id, { labels = [], metadata = {}, ...rest } = {}) => ({ id, status: 'open', ...rest, labels: ['story', ...labels], metadata: { story_file: `${id}.md`, ...metadata } });
 const unitsOf = (n, t = B.table(null)) => n * t.unitTokens;
@@ -26,8 +27,8 @@ test('R-34: on the owner\'s weekly units, remaining is what the transcripts leav
   for (const [f, v] of [['budget.weekly_units', 100], ['budget.lean_at', 70]]) assert.equal(ownerSets(t, f, v).ok, true, f);
   const beads = [
     story('wxy-12', { status: 'in_progress', labels: ['size-M'] }), // 3 units + 30%
-    story('0n9-3', { status: 'closed', labels: ['size-L', 'state-merged'] }), // merged: only the reserve, 8 x 0.3
-    story('wxy-2', { labels: ['size-S', 'state-verified'] }),
+    shipped(story('0n9-3', { status: 'closed', labels: ['size-L'] }), 'merged'), // merged: only the reserve, 8 x 0.3
+    shipped(story('wxy-2', { labels: ['size-S'] }), 'verified'),
   ];
   const plenty = B.state(t.root, { beads, usedTokens: unitsOf(40), snapshot: null });
   assert.deepEqual([plenty.set, plenty.total, Math.round(plenty.remaining), plenty.half, plenty.lean, plenty.nearLimit], [true, 100, 60, false, false, false]);

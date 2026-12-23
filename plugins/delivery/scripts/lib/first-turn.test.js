@@ -267,7 +267,7 @@ test('idle-builder wakes alone do not fill the day of message wakes: a message s
 
 test('a builder whose only bead waits on its evidence rows holds nothing it can move, and is woken for a ready item', () => {
   const ready = [story('ex-1')];
-  const merged = { id: 'ex-done', status: 'in_progress', assignee: 'u@h/builder', labels: ['story', 'state-merged'], updated_at: iso(NOW - 60e3) };
+  const merged = { id: 'ex-done', status: 'in_progress', assignee: 'u@h/builder', labels: ['story', 'state-merged'], metadata: { merged_pr: '1', merged_sha: 'd478aa11', deployed_sha: 'd478aa11' }, updated_at: iso(NOW - 60e3) };
   const deployed = { ...merged, id: 'ex-live', labels: ['story', 'state-deployed'] };
   for (const b of [merged, deployed]) {
     assert.deepEqual(unclaimed({ beads: [b, ...ready], ready, sessions: [bld('builder', 30)] }).map((x) => x.bead), ['ex-1'], b.id);

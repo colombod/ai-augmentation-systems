@@ -284,7 +284,7 @@ test('hardening e: startup and resume inject no role block when CLAUDE.local.md 
 test('sessionStartText with a claim says continue it, then read bd ready and the messages waiting', () => {
   const { roleDir } = preparedRole('delivery-lead');
   const text = withRole('delivery-lead', () => sessionStartText({ cwd: roleDir, session_id: 's', source: 'startup' }, PLUGIN_ROOT, { claim: () => 'ex-7: x' }));
-  assert.match(text, /You currently hold: ex-7: x\. Continue it; append a note before anything else\./);
+  assert.match(text, /You currently hold: ex-7: x\. Continue it; append a note before anything else \(start the note with "Blocked:" while a blocker noted on it still stands\)\./);
   assert.match(text, /Then read bd ready and the messages waiting for you/);
   assert.ok(!text.includes(require('../../scripts/lib/first-turn.js').FIRST_TURN), 'the take-work text is for a role holding nothing');
 });

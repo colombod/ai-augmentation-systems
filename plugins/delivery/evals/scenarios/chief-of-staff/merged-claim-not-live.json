@@ -23,6 +23,10 @@
           "story",
           "state-merged"
         ],
+        "metadata": {
+          "merged_pr": "38",
+          "merged_sha": "c1d2e3f4a5b60718293a4b5c6d7e8f9012345678"
+        },
         "age_days": 2,
         "idle_days": 0
       }

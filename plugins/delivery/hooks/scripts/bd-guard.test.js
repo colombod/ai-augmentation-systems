@@ -360,7 +360,7 @@ test('final I1: the builder brief\'s spike close command passes the bd guard and
 const http = require('http');
 const G = require('../../scripts/lib/gates.js');
 const J = require('../../scripts/lib/judge.js');
-const { STORY, makeProject, storyBead, memBd, addRow } = require('../../scripts/testing/gate-fixture.js');
+const { STORY, makeProject, storyBead, shipped, memBd, addRow } = require('../../scripts/testing/gate-fixture.js');
 
 const PARSED = G.parseStory(STORY);
 const HASH = G.storyHash(PARSED);
@@ -456,7 +456,7 @@ test('1a budget: once the hook\'s time is spent, bd is not called again and the 
 
 test('1a claim: missing measurement plan and the unverified cap (R-12) warn; changed criteria (D1) are refused; the claim stamps the author', async () => {
   const root = makeProject({ story: STORY.replace(/## Measurement plan[\s\S]*?(?=## Shippable)/, '') });
-  const merged = ['469', '470', '471'].map((n) => storyBead({ id: `ex-${n}`, status: n === '469' ? 'closed' : 'open', labels: ['story', G.STATE.merged] }));
+  const merged = ['469', '470', '471'].map((n) => shipped(storyBead({ id: `ex-${n}`, status: n === '469' ? 'closed' : 'open', labels: ['story'] }), 'merged'));
   const bd = memBd([...merged, storyBead({ assignee: '', metadata: { ready_hash: G.storyHash(G.parseStory(STORY.replace(/## Measurement plan[\s\S]*?(?=## Shippable)/, ''))) } })]);
   const g = await gate('bd update ex-vault-0n9-3 --claim', bd, root);
   assert.equal(g.deny, null);

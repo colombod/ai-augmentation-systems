@@ -16,8 +16,11 @@ const stamp = (b) => Math.max(...['closed_at', 'updated_at', 'created_at'].map((
 // holder's: they neither set nor lift one. Matching the word anywhere caught prose ("no longer blocked").
 const DATE = String.raw`\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?`;
 const MARK = new RegExp(String.raw`^(?:[-*]\s+)?(?:\*\*)?(?:(${DATE})(?:\s+[^\s:][^:\n]{0,80})?:\s*|(${DATE})\s+|[^\s:]+:\s*)?(?:\*\*)?(blocked|unblocked)(?:\*\*)?:(?:\*\*)?(.*)$`, 'i');
-// "Blocked: none" says there is no blocker
-const NONE = /^(?:none|no|nothing|n\/a)\s*[.!]?$/i;
+// "Blocked: none so far" says there is no blocker, "Blocked: none of the keys work" names one
+const NONE = /^(?:[-\u2013\u2014]+|n\/a[.!]?|(?:none|nothing|no blockers?|no)(?:\s+(?:so far|yet|(?:right )?now|at the moment|at present|currently|today))?\s*(?:[.!]|[,;](?!\s*(?:but|except|only)\b).*)?)$/i;
+// "Unblocked: no" answers a question and lifts nothing
+const NOT_YET = /^(?:no|not yet)\s*(?:[.,;!].*)?$/i;
+const plain = (w) => w.replace(/^[*_\s]+|[*_\s]+$/g, '');
 const DATED = /^\d{4}-\d{2}-\d{2}/;
 const PASS_NOTE = /^\d{4}-\d{2}-\d{2}\S*\s+[^\s:]+\s+pass:/;
 
@@ -29,17 +32,19 @@ function blockerOf(b) {
   let open = false;
   let inPass = false;
   for (const line of String((b && b.notes) || '').split('\n').map((x) => x.trim()).filter(Boolean)) {
-    const m = MARK.exec(line);
+    const read = MARK.exec(line);
+    const answer = Boolean(read) && read[3].toLowerCase() === 'unblocked' && NOT_YET.test(plain(read[4]));
+    const m = answer ? null : read;
     if (PASS_NOTE.test(line)) {
       inPass = true;
       const last = chain[chain.length - 1];
       if (last && !last.passAt) last.passAt = line.split(/\s/)[0].replace(/:$/, '');
       continue;
     }
-    if (m && m[3].toLowerCase() === 'blocked' && !NONE.test(m[4].trim())) {
+    if (m && m[3].toLowerCase() === 'blocked' && !NONE.test(plain(m[4]))) {
       chain.push({ words: [m[4].trim()], at: m[1] || m[2] || null, passAt: null });
       open = true;
-    } else if (m || DATED.test(line)) {
+    } else if (m || (DATED.test(line) && !answer)) {
       chain = [];
       open = false;
     } else if (open && !inPass) {

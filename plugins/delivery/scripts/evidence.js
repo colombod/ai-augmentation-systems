@@ -3,7 +3,7 @@
 //   evidence.js add <bead> --criterion <n> --result pass|fail --surface <id> --sha <deployed sha>
 //               [--run <run id, log query or URL>] [--host h] [--app a] [--mode m] [--install-artifact x]
 //               [--record dec-...]   (a criterion a reality check verifies counts from a DM row only on the owner's record)
-//   evidence.js state <bead> merged [--pr <n>] | deployed --sha <sha> [--version <what the surface shows>]
+//   evidence.js state <bead> merged --pr <n> [--sha <its commit, where no merge is recorded>] | deployed --sha <sha> [--version <what the surface shows>]
 //   evidence.js waive <bead> --criterion <n> --record <dec-...> --risk '<risk accepted>'
 //   evidence.js cut <bead> --record <dec-...> --reason '<why the story is not delivered>'
 //   evidence.js list <bead> | evidence.js check <bead>       read only
@@ -19,7 +19,7 @@ const G = require('./lib/gates.js');
 const { tupleOf, sameTuple, describe, TUPLE } = require('./lib/surface.js');
 const { whoAmI, gateInputs, writerProblem, recordChecker, EVIDENCE_WRITERS } = require('./lib/gate-context.js');
 
-const USAGE = 'usage: evidence.js add <bead> --criterion <n> --result pass|fail --surface <id> --sha <sha> [--run <ref>] | state <bead> merged|deployed [--pr <n>|--sha <sha> [--version <v>]] | waive <bead> --criterion <n> --record <dec-...> --risk <text> | cut <bead> --record <dec-...> --reason <text> | list <bead> | check <bead>';
+const USAGE = 'usage: evidence.js add <bead> --criterion <n> --result pass|fail --surface <id> --sha <sha> [--run <ref>] | state <bead> merged --pr <n> [--sha <sha>] | state <bead> deployed --sha <sha> [--version <v>] | waive <bead> --criterion <n> --record <dec-...> --risk <text> | cut <bead> --record <dec-...> --reason <text> | list <bead> | check <bead>';
 const VALUE = ['--criterion', '--result', '--surface', '--sha', '--run', '--pr', '--record', '--risk', '--reason', '--project', '--host', '--app', '--mode', '--install-artifact', '--version'];
 
 function parse(argv) {
@@ -52,10 +52,10 @@ function done(bead, inp) {
 
 // Append a row and record the new chain head in the bead (evidence_head), so the gate can tell a row
 // written here from one written by hand, the last row included.
-// A bead that cannot be read back is never rewritten from nothing: its metadata would be replaced by the
-// head alone. The row stands, the head is left unrecorded, and the caller says so (headProblem).
-function record(store, root, id, row) {
-  const full = G.appendEvidence(root, id, row);
+// A bead that cannot be read back is not written to: nothing says it is there, or what it holds.
+// The row stands, the head is left unrecorded, and the caller says so (headProblem).
+function record(store, root, id, row, recorded) {
+  const full = G.appendEvidence(root, id, row, { recorded });
   const fresh = require('./lib/bd.js').lookupBead(store, id);
   if (!fresh.bead) {
     full.headProblem = `warning: ${full.id} is written, but ${require('./lib/bd.js').lookupProblem(id, fresh)}, so its evidence_head is not recorded: record it with evidence.js add again once bd answers, or message the Delivery Manager`;
@@ -67,9 +67,12 @@ function record(store, root, id, row) {
 const headNote = (row) => (row.headProblem ? `\n${row.headProblem}` : '');
 
 // state-verified follows the rows: set when every criterion counts, removed when they no longer do
-function syncVerified(store, bead, inp) {
-  const d = done(bead, inp);
+// again: the deploy recorded again is the one the bead already had. Where this host never had the evidence file, the
+// label then rests on the recorded head (gates.js provenAt), and no missing row here takes it off.
+function syncVerified(store, bead, inp, { root, again = false } = {}) {
   const has = (bead.labels || []).includes(G.STATE.verified);
+  if (has && again && !require('fs').existsSync(G.evidenceFile(root, bead.id)) && G.provenAt(root, bead)) return { ok: true, criteria: [] };
+  const d = done(bead, inp);
   if (d.ok && !d.cut && !has) store.update(bead.id, { addLabels: [G.STATE.verified] });
   if (!d.ok && has) store.update(bead.id, { removeLabels: [G.STATE.verified] });
   return d;
@@ -88,7 +91,10 @@ function unverifiedRecord(who, record, verifyRecord) {
 }
 
 // via: { by: 'reality-check', capture, observed_version, step_hash, overrides } when reality-check.js run-record writes the row
-function main(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyRecord, who: given, via } = {}) {
+function main(argv, opts) {
+  try { return run(argv, opts); } catch (err) { if (err.code === 'EVIDENCE_CHANGED') return refuse(err.message); throw err; }
+}
+function run(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyRecord, who: given, via } = {}) {
   const a = parse(argv);
   const [cmd, id, word] = a._;
   if (!cmd || !id) return { code: 2, out: USAGE };
@@ -116,9 +122,16 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyRec
     if (word === 'merged') {
       // merged_at: when this merge was recorded, so a deploy before it (a follow-up PR on a story already
       // deployed) is told from the deploy of this merge (lib/handoff.js, merge-gate.js handOver)
-      const again = a.pr && String(m.merged_pr || '') === String(a.pr) && m.merged_at;
-      store.update(id, { addLabels: [G.STATE.merged], metadata: { ...m, ...(a.pr ? { merged_pr: a.pr } : {}), merged_at: again ? m.merged_at : at } });
-      return { code: 0, out: `${id}: merged${a.pr ? ` (${a.pr})` : ''}, not verified` };
+      const R = require('./lib/reviews.js');
+      const n = (/(\d+)\/?$/.exec(a.pr || '') || [])[1];
+      if (!R.PR.test(n || '')) return badFlag(`--pr must name the merged pull request (${got(a.pr)})`);
+      if (a.sha !== undefined && !SHA.test(a.sha)) return SHA_FLAG(a.sha);
+      const row = [...(R.read(who.root, n).rows || [])].reverse().find((r) => r.type === 'merged') || {};
+      const sha = a.sha || row.merge_commit || row.head;
+      if (!sha) return refuse(`${id} is not marked merged: no merge of pull request ${n} is recorded, so its commit is not known. Record the merge (merge-gate.js merged ${n}), or name the commit it put on the base (--sha <commit>).`);
+      const again = String(m.merged_pr || '') === String(a.pr) && m.merged_at;
+      store.update(id, { addLabels: [G.STATE.merged], metadata: { ...m, merged_pr: a.pr, merged_sha: sha, merged_at: again ? m.merged_at : at } });
+      return { code: 0, out: `${id}: merged (${a.pr}), not verified` };
     }
     if (word === 'deployed' && !SHA.test(a.sha || '')) return SHA_FLAG(a.sha);
     if (word === 'deployed') {
@@ -147,12 +160,14 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyRec
       const meta = { ...m, deployed_sha: same ? m.deployed_sha : a.sha, deployed_at: same && m.deployed_at ? m.deployed_at : at };
       if (inp.checkStory && inp.checkStory.fromBead && !meta.criteria_hash) Object.assign(meta, { criteria_hash: G.storyHash(inp.checkStory), criteria_pinned_at: at });
       if (a.version) meta.deployed_version = a.version;
-      else if (!same) delete meta.deployed_version;
-      store.update(id, { addLabels: [G.STATE.merged, G.STATE.deployed], metadata: meta });
+      // bd merges metadata, so the last build's version has to be taken off by name
+      const gone = !a.version && !same && m.deployed_version !== undefined ? ['deployed_version'] : [];
+      for (const k of gone) delete meta[k];
+      store.update(id, { addLabels: [G.STATE.merged, G.STATE.deployed], metadata: meta, unsetMetadata: gone });
       // read back for the verified label and the check: a failed read is reported, never a throw on null
       const back = require('./lib/bd.js').lookupBead(store, id);
       if (!back.bead) return refuse(`${id} is recorded deployed at ${meta.deployed_sha}, but ${require('./lib/bd.js').lookupProblem(id, back)}, so its verified label and its check were not set up: record the deploy again once bd answers (evidence.js state ${id} deployed --sha ${meta.deployed_sha})`);
-      const d = syncVerified(store, back.bead, inp);
+      const d = syncVerified(store, back.bead, inp, { root: who.root, again: same });
       // the check on the customer's app is the next step: handed to the watchdog (lib/handoff.js), which
       // wakes the Delivery Manager for it at its next pass if this turn ends first
       let handed = '';
@@ -182,7 +197,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyRec
     if (!a.record || !a.reason) return { code: 2, out: 'evidence.js: a cut needs --record <dec-...> and --reason <why>' };
     const bad = unverifiedRecord(who, a.record, verifyRecord);
     if (bad) return refuse(bad);
-    const row = record(store, who.root, id, { type: 'cut', record: a.record, reason: a.reason, by, actor, at });
+    const row = record(store, who.root, id, { type: 'cut', record: a.record, reason: a.reason, by, actor, at }, m.evidence_head);
     store.update(id, { addLabels: [G.STATE.cut], removeLabels: [G.STATE.verified] });
     return { code: 0, out: `${row.id}: ${id} cut under ${a.record}; it may close without verification${headNote(row)}` };
   }
@@ -198,7 +213,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyRec
     if (!a.record || !a.risk) return { code: 2, out: 'evidence.js: a waiver needs --record <dec-...> and --risk <the risk accepted>' };
     const bad = unverifiedRecord(who, a.record, verifyRecord);
     if (bad) return refuse(bad);
-    const row = record(store, who.root, id, { type: 'waiver', criterion: c.n, criterion_hash: G.criterionHash(c), record: a.record, risk: a.risk, by, actor, at });
+    const row = record(store, who.root, id, { type: 'waiver', criterion: c.n, criterion_hash: G.criterionHash(c), record: a.record, risk: a.risk, by, actor, at }, m.evidence_head);
     return { code: 0, out: `${row.id}: criterion ${c.n} waived under ${a.record}${headNote(row)}` };
   }
 
@@ -224,7 +239,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyRec
   // R-33: a criterion verified on the surface counts from the Reality Checker's run, or on the owner's record
   if (a.record) { const bad = unverifiedRecord(who, a.record, verifyRecord); if (bad) return refuse(bad); }
   if (!why && !via && !a.record && G.byRealityCheck(c, inp.surface)) { why = `criterion ${c.n} is verified by a reality check (R-33): reality-check.js plan ${id}, then the Reality Checker runs it; or cite the owner's record (--record dec-...)`; gate = 'R-33'; }
-  const row = record(store, who.root, id, { type: 'row', criterion: c.n, criterion_hash: G.criterionHash(c), result: a.result, surface: a.surface, tuple: observed, sha: a.sha, run: a.run || null, by, actor, at, arm: why ? 'side' : 'main', ...(why ? { why } : {}), ...(a.record ? { record: a.record } : {}), ...(via ? { via: via.by, capture: via.capture, observed_version: via.observed_version, ...(via.step_hash ? { step_hash: via.step_hash } : {}), ...(via.overrides && via.overrides.length ? { dry_run_overrides: via.overrides } : {}) } : {}) });
+  const row = record(store, who.root, id, { type: 'row', criterion: c.n, criterion_hash: G.criterionHash(c), result: a.result, surface: a.surface, tuple: observed, sha: a.sha, run: a.run || null, by, actor, at, arm: why ? 'side' : 'main', ...(why ? { why } : {}), ...(a.record ? { record: a.record } : {}), ...(via ? { via: via.by, capture: via.capture, observed_version: via.observed_version, ...(via.step_hash ? { step_hash: via.step_hash } : {}), ...(via.overrides && via.overrides.length ? { dry_run_overrides: via.overrides } : {}) } : {}) }, m.evidence_head);
   if (why) return { ...refuse(`not verification of ${id} (${gate}): ${why}. Kept as side arm ${row.id}.`), row };
   const d = syncVerified(store, bead, { ...inp, rows: [...inp.rows, row] });
   const note = inp.noSurface ? '\nwarning: the story declares no customer surface, so the surface was not checked (R-09)' : '';

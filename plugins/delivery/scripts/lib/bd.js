@@ -1,4 +1,6 @@
 // scripts/lib/bd.js — the only place that runs the bd CLI. Argv arrays only.
+const fs = require('fs');
+const path = require('path');
 const { execFileSync } = require('child_process');
 
 // bd's answer for an id no issue matches (bd show prints it on stderr and in its JSON, exit 1)
@@ -29,10 +31,24 @@ function lookupBead(store, id) {
 // The refusal a script gives for a bead it could not read: the bd error by name, never "no bead".
 const lookupProblem = (id, r) => (r.error ? `bead ${id} could not be read: ${r.error}; try again in a moment` : `no bead ${id}`);
 
+// The environment bd reads the tracker of the project at `root` with. A role session's BEADS_DIR names its own
+// project's tracker, and bd prefers it to the directory it runs in, so a tool asked about another project showed the
+// caller's work (nkwt). The caller's own project keeps the variable, which its owner may have pointed elsewhere.
+const real = (p) => { try { return fs.realpathSync(p); } catch (err) { return path.resolve(p); } };
+function bdEnv(root, env = process.env) {
+  const own = env.DELIVERY_PROJECT_ROOT || require('./manifest.js').findProjectRoot(process.cwd());
+  if (!env.BEADS_DIR || (own && real(own) === real(root))) return env;
+  const out = { ...env };
+  const beads = path.join(root, '.beads');
+  if (fs.existsSync(beads)) out.BEADS_DIR = beads;
+  else if (own) delete out.BEADS_DIR;
+  return out;
+}
+
 function makeBd({ cwd, env, timeoutMs } = {}) {
   // `list --all` returns about 1 KB per bead; the 1 MB default buffer would fail near a thousand beads.
   // A hook passes a shorter timeout so its own deadline holds.
-  const opts = { cwd: cwd || process.cwd(), env: env || process.env, stdio: ['ignore', 'pipe', 'pipe'], timeout: timeoutMs || 30000, maxBuffer: 256 * 1024 * 1024 };
+  const opts = { cwd: cwd || process.cwd(), env: env || (cwd ? bdEnv(cwd) : process.env), stdio: ['ignore', 'pipe', 'pipe'], timeout: timeoutMs || 30000, maxBuffer: 256 * 1024 * 1024 };
   // a hook sets the next call's timeout from what is left of its own budget
   function setTimeout(ms) { opts.timeout = Math.max(1, Math.floor(ms)); }
 
@@ -61,7 +77,17 @@ function makeBd({ cwd, env, timeoutMs } = {}) {
     return value;
   }
 
-  function normalise(b) {
+  // proven: whether the evidence file bears out a state-verified label (lib/gates.js stateOf), read here because
+  // every reader of a bead comes through here and none of them holds the project's folder
+  function normalise(raw) {
+    const b = shape(raw);
+    const G = require('./gates.js');
+    if (!b.labels.includes(G.STATE.verified)) return b;
+    let proven = false;
+    try { proven = G.provenAt(opts.cwd, b); } catch (err) { proven = false; }
+    return { ...b, proven };
+  }
+  function shape(b) {
     return { ...b, type: b.issue_type !== undefined ? b.issue_type : b.type, labels: b.labels || [], metadata: b.metadata || {}, parent: b.parent || null };
   }
 
@@ -107,6 +133,9 @@ function makeBd({ cwd, env, timeoutMs } = {}) {
   }
 
   function update(id, { title, parent, addLabels, removeLabels, metadata, unsetMetadata, appendNotes, assignee } = {}) {
+    // bd refuses --metadata together with --unset-metadata. The keys go first: when the second call then fails, the bead
+    // still says what it said, less the values that were about to be out of date (the version of the last build).
+    if (metadata && (unsetMetadata || []).length) { update(id, { unsetMetadata }); unsetMetadata = []; }
     const args = ['update', id];
     if (title) args.push('--title', title);
     if (assignee) args.push('--assignee', assignee);
@@ -145,4 +174,4 @@ function makeBd({ cwd, env, timeoutMs } = {}) {
   return { exec, show, lookup, create, update, depAdd, depRemove, depsOf, list, ready, setTimeout };
 }
 
-module.exports = { makeBd, lookupBead, lookupProblem, readError, NOT_FOUND };
+module.exports = { makeBd, bdEnv, lookupBead, lookupProblem, readError, NOT_FOUND };

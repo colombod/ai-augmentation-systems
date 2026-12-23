@@ -508,7 +508,7 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
       line: `Stalled: ${b.id} is in progress with ${who}, and nothing has moved for ${span(minutes)} (the limit is ${stallHours} h).`,
       plain: `A started item has not moved for ${span(minutes)}; its holder is asked to continue it.`,
       detail: `in progress with ${who}; no bead update or session activity since ${Number.isFinite(last) ? new Date(last).toISOString() : 'unknown'}`,
-      prompt: h && ['verified', 'cut'].includes(G.stateOf(b)) ? `${b.id} is ${G.stateOf(b)} and has not moved for ${span(minutes)}. Close it now (bd close ${b.id}), or note in the bead what blocks the close.`
+      prompt: h && ['verified', 'cut'].includes(G.stateOf(b)) ? `${b.id} is ${G.stateOf(b)} and has not moved for ${span(minutes)}. Close it now (bd close ${b.id}), or add a bead note that starts "Blocked:" saying what blocks the close (a later note that starts "Unblocked:" lifts it).`
         : h ? `${b.id} has not moved for ${span(minutes)}. Continue it now (bd show ${b.id}), or add a bead note that starts "Blocked:" saying what blocks it (a later note that starts "Unblocked:" lifts it), and tell the Delivery Manager.` : `${b.id} is in progress with ${who}, whose session is not on this host's roster, and has not moved for ${span(minutes)}: release or reassign it.` });
   }
   // hjx.1.1: a noted blocker is the Delivery Manager's to clear (rule 7), whatever the bead's state and

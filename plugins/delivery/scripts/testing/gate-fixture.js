@@ -75,6 +75,19 @@ function storyBead(over = {}) {
     ...over, metadata: { roadmap_ref: 'vault/roadmap.md@abc1234 phase 1', story_file: 'vault-0n9-3.md', surface: 'S1', area: 'collection', ...(over.metadata || {}) } };
 }
 
+// Puts the bead in each state the way the plugin's tools do: the label and the record behind it (the pull
+// request and its commit, the deployed sha). A label alone is no state (lib/gates.js stateOf). `proven` is what
+// lib/bd.js reads from the evidence file, so a test over the real store writes the rows as well.
+function shipped(bead, ...states) {
+  bead.labels = [...new Set([...(bead.labels || []), ...states.map((s) => `state-${s}`)])];
+  const has = (s) => bead.labels.includes(`state-${s}`);
+  const m = bead.metadata = { ...(bead.metadata || {}) };
+  if (has('merged') && !m.merged_sha) Object.assign(m, { merged_pr: m.merged_pr || '1', merged_sha: 'd478aa11' });
+  if ((has('deployed') || has('verified')) && !m.deployed_sha) m.deployed_sha = 'd478aa11';
+  if (has('verified')) bead.proven = true;
+  return bead;
+}
+
 // show / update / list over an object of beads, the shape scripts/lib/bd.js returns
 function memBd(list) {
   const beads = new Map(list.map((b) => [b.id, JSON.parse(JSON.stringify(b))]));
@@ -83,10 +96,11 @@ function memBd(list) {
     show: (id) => (beads.has(id) ? JSON.parse(JSON.stringify(beads.get(id))) : null),
     list: ({ label } = {}) => [...beads.values()].filter((b) => !label || (b.labels || []).includes(label)).map((b) => JSON.parse(JSON.stringify(b))),
     create: ({ id, title, parent, labels = [], metadata = {} }) => { beads.set(id, { id, title, parent: parent || null, status: 'open', labels, metadata }); return id; },
-    update: (id, { addLabels = [], removeLabels = [], metadata } = {}) => {
+    update: (id, { addLabels = [], removeLabels = [], metadata, unsetMetadata = [] } = {}) => {
       const b = beads.get(id);
       b.labels = [...new Set([...(b.labels || []).filter((l) => !removeLabels.includes(l)), ...addLabels])];
-      if (metadata) b.metadata = metadata;
+      if (metadata) b.metadata = { ...b.metadata, ...JSON.parse(JSON.stringify(metadata)) }; // merged, as bd does
+      for (const k of unsetMetadata) delete (b.metadata || {})[k];
     },
   };
 }
@@ -110,4 +124,4 @@ const ownerSaid = (id, text) => (root, asked) => (asked === id
   ? { ok: true, chain: [{ kind: 'decision', scope: { beads: [], labels: [] }, quote: text }, { kind: 'input', source: 'human', text }], notes: [] }
   : { ok: false, error: 'not found' });
 
-module.exports = { SURFACES, STORY, makeProject, planCheck, storyBead, memBd, addRow, ownerVerify, ownerSaid };
+module.exports = { SURFACES, STORY, makeProject, planCheck, storyBead, shipped, memBd, addRow, ownerVerify, ownerSaid };

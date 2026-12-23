@@ -110,10 +110,11 @@ session its role and keep it:
 - **Hooks.** `hooks/hooks.json` registers one script, `record-invocation.js` (the invocation recorder, non-blocking, writing only with `DELIVERY_LEDGER=1`). The other scripts under `hooks/scripts/` are not registered, are not run by the plugin and enforce nothing; the plugin installs no user-level hook. What does hold is the native permission settings `prepare-role` writes, the role gate below, and the checks the plugin's own scripts make when run.
 - **The role gate.** `prepare-role` writes two hook entries into each role folder's own `.claude/settings.local.json` (`PreToolUse` on shell tools and MCP merge tools, `Stop`), so they bind that role's sessions and no other; hooks you add there are kept. Both run `<project>/.delivery/bin/role-gate.js`, a stub that finds the installed plugin and runs its `hooks/scripts/role-gate.js`. The role is read from the session's processes, never from the command or any variable. A role session is gated, its subagents and background commands with it, and also when Claude Code's background service hosts it; a plain session, hosted or not, is not. Where the role cannot be established (a container, a session started as a role outside its folder), a merge is refused and everything else goes ahead.
   - *Merge.* `gh pr merge` and `gh api -X PUT .../pulls/<n>/merge` run only for the Delivery Manager, only when `merge-gate.js` passes for that pull request at that head, and never while the owner's pause is in force or cannot be read. Any other form (auto-merge, GraphQL, `curl`, an MCP merge tool) is refused with the form to use.
+  - *Push.* No role pushes to the default branch of the product repository: it changes by a reviewed merge. Refused is any `git push` that would write it: named (`main`, `HEAD:main`, `+main`), by a pattern, `--all` or `--mirror`, a delete, or a bare push from it or one git is set to send there. The `cd`, `checkout`, `switch`, `branch -m` and `worktree add` calls before the push in the same command are followed, so `git checkout main && git merge team/x && git push` is refused and `git checkout -b team/x && git push -u origin HEAD` is not. The repository is read from git, by where the push goes and not by the folder's name, so the project's own repository, where the plan is pushed, and every other branch and tag are open. The product is `product_github` and `product_url` in `team.json` and the origin of the product checkouts; its default branch is `product_branch`, else what the checkout says, else `main` and `master`. `$PWD`, `$(pwd)` and `$(git branch --show-current)` are looked up, and `{a,b}` is read as the shell reads it. A push whose repository or branch is not known otherwise (another variable or `$(...)`, `xargs`, a checkout that may not have worked, a git that does not answer within a few seconds) is refused unless the part that is written clears it: write it out and push again. Not seen: a git alias, a script file, a clone made by the same command, `gh pr checkout`, and GitHub's own API. Where the project keeps its plan inside the product repository the two are one repository, and its pushes are not judged.
   - *Close.* `bd close`, `bd done`, `bd update --status closed` and the label `state-verified` on a story bead need what `evidence.js check <bead>` asks for (or the owner's recorded cut). A bead that is no story is not judged. The bead ids have to be written out in the command: an id from a variable, a `$(...)` or `xargs`, or none at all, is refused.
   - *Answer.* A turn that a peer's message started and that asks something, ending with no `SendMessage` to that peer, comes back once. The watchdog's wake, a subagent's hand-back and a message that is itself an answer ask for nothing.
   - When the gate cannot run (a crash, a time-out, something unreadable), a merge is refused with the command to run instead and everything else goes ahead; at the limit the gate's `gh` or `bd` is stopped with it. A command over 131,072 characters is not read: it is refused when it names a merge. The stub always exits 0. It judges nothing else: no kill, no `systemctl`, no settings, no plugin install or removal.
-  - Not seen: a command word held in a variable (`$GH pr merge`), an alias or a function, a script file or another interpreter's code (`python -c`, `node -e`), `find -exec`, `ssh`, a here-string, a here-document given to a whole group or loop that holds a shell, a script that reaches a shell another way (text that `printf` builds from its format and pipes to `bash`; `bash /dev/stdin <<E`; `source /dev/stdin <<E`; `. <(echo ...)`), `git push` to the default branch, `bd batch`, `bd sql`. A folder the owner has not trusted, or whose settings were edited, runs no hook. Branch protection on GitHub is what holds against those.
+  - Not seen: a command word held in a variable (`$GH pr merge`), an alias or a function, a script file or another interpreter's code (`python -c`, `node -e`), `find -exec`, `ssh`, a here-string, a here-document given to a whole group or loop that holds a shell, a script that reaches a shell another way (text that `printf` builds from its format and pipes to `bash`; `bash /dev/stdin <<E`; `source /dev/stdin <<E`; `. <(echo ...)`), a git alias, `GIT_DIR=` before a push, a branch written through GitHub's own API, `bd batch`, `bd sql`. A folder the owner has not trusted, or whose settings were edited, runs no hook. Branch protection on GitHub is what holds against those.
   - Existing folders get it at the next prepare: `upgrade-teams.js` prepares every folder on the host, and `start.js --migrate` names one without it. Until then a folder works as before.
 - **`/delivery:team`** compares the roster with the manifest (live, stale, missing, wrong model),
   warns when bd cannot find a database, and counts operator entries not yet pushed, inputs waiting
@@ -265,10 +266,23 @@ through the Delivery Manager, and so do the `state-*` labels and the gate fields
 on the next prompt (it is not blocked). `bd close` no longer checks a reason prefix: a story
 closes on evidence rows (below). These are discipline aids for cooperative agents.
 
-**A push into the shared project folder is refused with "Working directory has unstaged changes".** This
-happens where role clones push straight into that folder (no separate remote, and
-`receive.denyCurrentBranch=updateInstead`): git takes such a push only while no tracked file there is
-modified, and `bd init` commits `.beads/interactions.jsonl`, a local log that `bd` writes on every close.
+**A push into the shared project folder is refused.** Where a project has no remote, the role clones push
+straight into that folder. Git allows that once `git config receive.denyCurrentBranch updateInstead` is set
+there (whoever sets the project up does that; no tool of the plugin does). By itself git then takes a push
+only while no tracked file there is modified, and the plugin's own records (warnings, evidence rows, plans)
+are modified there most of the time. So `prepare-role.js`, which set-up and every upgrade run, puts git's
+`push-to-checkout` hook in the folder git takes its hooks from (`.beads/hooks` once `bd` is set up). With it
+a push updates only the files it changes and leaves every other modified or staged file as it is. It refuses,
+in one line starting "refused by the shared project folder", a push that changes a file somebody has modified
+there (it names the file: commit it there, pull, push again) and a push that lacks commits the folder has
+(pull, push again). A `push-to-checkout` hook that is not the plugin's is never replaced; the preparation
+warns that it is there. The records stay uncommitted in that folder until somebody commits them there.
+When an evidence file there does not hold the row its bead recorded last (rows were lost, or another host
+recorded them), `evidence.js` adds nothing to it and says so: bring or restore the file with that row, or move it aside and record every check again.
+
+**The same push is refused with "Working directory has unstaged changes".** That is git without the hook: a
+project not yet upgraded to 0.65.28, or a hooks folder outside the project. One file is always modified then:
+`bd init` commits `.beads/interactions.jsonl`, a local log that `bd` writes on every close.
 `start.js` stops tracking that log when it sets a project up; a project set up before 0.65.26 still tracks it.
 See what is modified with `git status` in that folder. When it is only that log, stop tracking it there,
 once and with nothing else staged; the file and its lines stay, and `bd` keeps writing it:
@@ -370,12 +384,27 @@ count, the latest decides: a fail after a pass un-verifies the story. Anything
 else is a side arm or does not count. A waiver counts when recorded before the deploy and a cut counts at all only while its owner record
 still verifies: the gate re-runs `operator.js verify` on it. `evidence.js check <bead>` reports the gate without changing anything.
 
-**States.** `evidence.js state <bead> merged [--pr <n>]` and `evidence.js state <bead> deployed --sha
+**States.** `evidence.js state <bead> merged --pr <n>` and `evidence.js state <bead> deployed --sha
 <sha> [--version <v>]` set `state-merged` and `state-deployed` (and `deployed_sha`, `deployed_at`, and
 `deployed_version`, the version string the surface shows for that build); `state-verified`
 follows the rows, set when every criterion counts and removed when they no longer do (a new sha, a
-re-recorded criterion). Status words in the briefs come from these labels and the `ev-` ids, never
-from a session's say-so; closed is not verified, so team status counts closed stories by their labels.
+re-recorded criterion). Status words in the briefs come from these states and the `ev-` ids, never
+from a session's say-so; closed is not verified, so team status counts closed stories by their states.
+
+A label counts only with its record, because `bd` copies a parent's labels onto a new child and anyone
+can add one by hand: `state-merged` with the pull request and its commit (`merged_pr`, `merged_sha`; a
+bead merged before those commits were kept counts by its `merged_at`), `state-deployed` with
+`deployed_sha`, `state-verified` with what the done gate asks: for every criterion a passing evidence row
+at that sha, or a waiver. A closed story is judged on what it was closed with, so a criterion added to its
+file later does not reopen it. That is read from the scope recorded when it was made ready or pinned
+(`ready_hash`, `criteria_hash`): a closed story with neither is judged on its file as it is now. Evidence files stay on the host that wrote them where the project has a
+remote; on another host the head recorded on the bead (`evidence_head`) stands for them. A label
+without its record is shown as "labelled merged, no record", counts as nothing, and opens no later step;
+one with some of the evidence reads "labelled verified, evidence incomplete", and `evidence.js check <bead>`
+says which criterion lacks what. Team status lists such stories under "Not proven". To repair one, record what happened: `merge-gate.js
+merged <pr>`, or `evidence.js state <bead> merged --pr <n> --sha <commit>` where no merge is recorded.
+`merged` with neither a recorded merge nor `--sha` is refused. A label that is simply wrong is taken off
+(`bd update <bead> --remove-label state-merged`).
 
 **Reality checks (R-33).** A customer surface no test reaches is checked by an agent with browser
 control or computer use, by script, never by the owner. `node ${CLAUDE_PLUGIN_ROOT}/scripts/reality-check.js plan <bead> [--attempts <n>] [--minutes <n>]`
@@ -1295,7 +1324,7 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   as waiting on evidence or review. A builder whose only assigned, unstarted bead is blocked is offered
   other work. A later dated note that does not start `Blocked:`, or a later line that starts `Unblocked:`,
   lifts a noted blocker; an ordinary undated line does not, and the watchdog's pass notes neither set nor
-  lift one. `Blocked: none` (or no, nothing, n/a) is no blocker. A noted blocker older than `stall_hours` is reported to the Delivery Manager, at most once in
+  lift one. `Blocked: none` (or no, nothing, no blockers, n/a, a dash; also `none so far` or `none, continuing`) is no blocker, and `Unblocked: no` lifts none. The prompts that ask a holder for a note say to start it with `Blocked:` while the blocker stands. A noted blocker older than `stall_hours` is reported to the Delivery Manager, at most once in
   24 hours while the `Blocked:` line says the same; changed words are a new report. A report asks for the owner's queue when
   the blocker names the owner or a step names the bead; a step with no blocker note is not reported.
   Messages, send-backs, handoffs and first starts wake as before, and so does the first wake for a new
@@ -1309,7 +1338,9 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
      runs, or its session was active in the last 10 minutes; never while stopped on a usage limit),
      moving (a held bead updated within `stall_hours`, or a `watch.js until` wait), and wasted wakes
      (wakes in the last 24 h that named beads, none of which was updated after the wake). A held bead
-     whose pull request waits on the manager, or that is merged or deployed, is not the holder's to move;
+     whose pull request waits on the manager, or that is merged or deployed, is not the holder's to move,
+     and blocked work (above) is nobody's: the pass neither restarts its holder nor reassigns it, and offers no
+     blocked item;
   3. what fails: not on the roster, a usage limit (with its resume time), a send-back newer than the
      holder's last move or activity, 3 or more wasted wakes, or work the holder can move unmoved for
      `stall_hours`; when nothing else fails, held work that waits on the manager quiet past `stall_hours`
@@ -1334,7 +1365,8 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
      the session list cannot be read no builder is called free, and the pass says so; when the claim check
      itself cannot be read nothing is offered and the pass says why, and an item it cannot read is named
      and left out; with none free,
-     every builder failing and top-priority work the claim check admits ready, `add-builder` names `team-role.js add builder --count
+     every builder failing, or holding only blocked work that has not moved for `stall_hours`, and top-priority work
+     the claim check admits ready, `add-builder` names `team-role.js add builder --count
      <n+1>` for Staffing to run. A builder whose only failure is work waiting on the manager is not
      stuck (that wait is the manager's), so it never adds a builder. At `budget.builders_cap`, where the
      roster command refuses, `raise-cap` asks the Chief of Staff instead, for the owner to raise the cap.

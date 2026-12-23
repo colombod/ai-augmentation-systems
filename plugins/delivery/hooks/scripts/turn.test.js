@@ -19,6 +19,20 @@ test('decideStop blocks when the held bead has no note since turn start, allows 
   assert.equal(decideStop({ input: { stop_hook_active: false }, roleDir, actor: 'me', bd: { list: () => [] }, now: '2026-10-12T12:10:00Z' }), null);
 });
 
+// a plain dated note lifts a "Blocked:" one (lib/idle.js), so a reminder that asks for one would undo the blocker
+test('the reminder asks for a note that keeps a blocker which still stands', () => {
+  const { blockerOf } = require('../../scripts/lib/idle.js');
+  const roleDir = fs.mkdtempSync(path.join(os.tmpdir(), 'turn-'));
+  markTurnStart(roleDir, '2026-10-12T12:00:00Z');
+  const ask = (notes) => decideStop({ input: {}, roleDir, actor: 'me', bd: { list: () => [{ id: 'ex-1', updated_at: '2026-10-12T11:00:00Z', notes }] } }).reason;
+  const blocked = '2026-10-12 me: Blocked: waits on a sign-in.';
+  for (const notes of ['', blocked]) assert.match(ask(notes), /start (?:it|the note) with "Blocked:" while/i);
+  // the note a role makes from the command it is given
+  const given = /--append-notes "([^"]*)"/.exec(ask(blocked))[1].replace('<date>', '2026-10-13');
+  assert.ok(blockerOf({ notes: `${blocked}\n${given}` }), given);
+  assert.equal(blockerOf({ notes: /--append-notes "([^"]*)"/.exec(ask(''))[1].replace('<date>', '2026-10-13') }), null, 'work that is not blocked gets an ordinary note');
+});
+
 test('decideStop allows when bd throws or no turn start was recorded', () => {
   const roleDir = fs.mkdtempSync(path.join(os.tmpdir(), 'turn-'));
   const stale = { list: () => [{ id: 'ex-1', updated_at: '2026-10-12T11:00:00Z' }] };

@@ -272,6 +272,10 @@ function prepareRole({ projectRoot, instance, teamDir, pluginRoot, productRepo, 
       const real = fs.realpathSync(projectDir);
       git(real, `--git-dir=${path.join(real, '.git')}`, `--work-tree=${real}`, 'remote', 'set-url', 'origin', realRemote);
     } else git(projectDir, 'remote', 'set-url', 'origin', realRemote);
+  } else {
+    // with no remote the clone pushes straight into the shared folder
+    const hook = require('./lib/push-hook.js').ensurePushHook(projectRoot, git);
+    if (hook) files.push(`warning: ${hook}`);
   }
 
   if (brief.meta.touches_code && productRepo) {

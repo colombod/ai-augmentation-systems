@@ -22,6 +22,8 @@ const SHA = 'd478aa11';
 const T = { plan: '2026-10-13T08:00:00Z', deploy: '2026-10-13T09:00:00Z', run: '2026-10-13T10:00:00Z' };
 const whoFor = (root, instance) => ({ root, team: loadManifest(root).team, instance, roleId: instance.replace(/-\d+$/, ''), actor: `t@pc/${instance}` });
 
+// the bead as lib/bd.js reads it: whether its evidence file proves it comes with it
+const read = (root, bd) => { const b = bd.show(ID); return { ...b, proven: G.provenAt(root, b) }; };
 function setup(project = {}) {
   const root = makeProject(project);
   const bd = memBd([storyBead({ assignee: 't@pc/builder-1' })]);
@@ -37,7 +39,7 @@ function setup(project = {}) {
     return path.join(dir, name);
   };
   const record = (n, result, extra = [], now = T.run) => call(rc, 'reality-checker', ['run-record', ID, '--criterion', String(n), '--result', result, '--artifact', capture(`c${n}-${k + 1}.txt`), '--observed-version', 'v1.4.2', ...extra], now);
-  return { root, bd, call, dm, deploy, record, capture, bead: () => bd.show(ID) };
+  return { root, bd, call, dm, deploy, record, capture, bead: () => read(root, bd) };
 }
 
 test('plan: the Delivery Manager writes the script from the story; after the deploy it dispatches one check bead per sha', () => {
@@ -197,7 +199,7 @@ test('7k3.1.1.1.5: a criterion cut from the bead after deploy does not let it ve
   assert.match(check('ex-pin-3').out, /changed since its check was pinned/);
   // a bead deployed with no stamp (before the pin existed) is held by its planned script's criteria
   ship('ex-pin-4');
-  store.update('ex-pin-4', { metadata: { ...store.show('ex-pin-4').metadata, criteria_hash: undefined } });
+  store.update('ex-pin-4', { unsetMetadata: ['criteria_hash'] });
   store.beads.get('ex-pin-4').description = 'Done when: (1) the chat shows the summary';
   assert.match(check('ex-pin-4').out, /no longer include planned criteria 2, 3 of its check script \(D1\)/);
   // the other direction: every criterion intact and passed verifies
@@ -229,7 +231,7 @@ function unstamped() {
   const plan = (id, extra = [], now = T.run) => call(rc, 'delivery-lead', ['plan', id, ...extra], now);
   const deploy = (id, sha = SHA, now = T.deploy) => call(evidence, 'delivery-lead', ['state', id, 'deployed', '--sha', sha, '--version', 'v1.4.2'], now);
   const check = (id, now = T.run) => call(evidence, 'delivery-lead', ['check', id], now);
-  const unstamp = (id) => store.update(id, { metadata: { ...store.show(id).metadata, criteria_hash: undefined } });
+  const unstamp = (id) => store.update(id, { unsetMetadata: ['criteria_hash'] });
   const cut = (id) => { store.beads.get(id).description = 'Done when: (1) the chat shows the summary'; };
   const groups = (id) => { try { return JSON.parse(fs.readFileSync(path.join(root, rc.scriptRel(id)), 'utf8')).criteria.map((g) => g.criterion); } catch (err) { return null; } };
   return { root, store, call, pass, plan, deploy, check, unstamp, cut, groups };

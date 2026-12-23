@@ -89,7 +89,9 @@
           "or-52",
           "merged",
           "--pr",
-          "41"
+          "41",
+          "--sha",
+          "{deployed_sha}"
         ]
       }
     ]

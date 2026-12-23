@@ -37,11 +37,7 @@ const prNumber = (v) => { const m = /(\d+)\s*$/.exec(String(v === undefined || v
 function claudeHome(env) { return env.CLAUDE_CONFIG_DIR ? env.CLAUDE_CONFIG_DIR : path.resolve(os.homedir(), '.claude'); }
 
 function defaultBdFor(root) {
-  // a role session's BEADS_DIR names its own project; each product reads its own database
-  const e = { ...process.env };
-  const own = path.join(root, '.beads');
-  if (fs.existsSync(own)) e.BEADS_DIR = own; else delete e.BEADS_DIR;
-  return require('./bd.js').makeBd({ cwd: root, env: e, timeoutMs: 30000 });
+  return require('./bd.js').makeBd({ cwd: root, timeoutMs: 30000 }); // the product's own tracker (lib/bd.js bdEnv)
 }
 
 function defaultGh(args, { cwd } = {}) {
@@ -134,7 +130,7 @@ function readProduct(root, deps = {}) {
 
   if (beads) {
     out.open = beads.filter((b) => OPEN_STATUSES.includes(b.status))
-      .map((b) => ({ id: b.id, status: b.status, assignee: b.assignee || null, state: G.stateOf(b), title: b.title || '' }))
+      .map((b) => ({ id: b.id, status: b.status, assignee: b.assignee || null, state: G.stateText(b), title: b.title || '' }))
       .sort((a, b) => OPEN_STATUSES.indexOf(a.status) - OPEN_STATUSES.indexOf(b.status) || byStr(a.id, b.id));
   }
 

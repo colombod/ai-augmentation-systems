@@ -57,8 +57,8 @@ test('story statuses follow their beads, only forward; a reopened done story is 
   assert.equal(s('a-02.md'), 'in-progress');
   // a merged-but-open story is in progress; a cut one and an untouched one say nothing
   fs.writeFileSync(path.join(w.root, '.delivery', 'stories', 'a-04.md'), story('a-04', 'ready'));
-  assert.deepEqual(PS.storyDrift(w.root, [bead('x-a-04', 'a-04.md', { labels: ['story', 'state-merged'] })]).map((d) => d.to), ['in-progress']);
-  assert.equal(PS.storyDrift(w.root, [bead('x-a-02', 'a-02.md', { labels: ['story', 'state-merged'] })]).length, 0);
+  assert.deepEqual(PS.storyDrift(w.root, [bead('x-a-04', 'a-04.md', { labels: ['story', 'state-merged'], metadata: { story_file: 'a-04.md', merged_pr: '1', merged_sha: 'd478aa11' } })]).map((d) => d.to), ['in-progress']);
+  assert.equal(PS.storyDrift(w.root, [bead('x-a-02', 'a-02.md', { labels: ['story', 'state-merged'], metadata: { story_file: 'a-02.md', merged_pr: '1', merged_sha: 'd478aa11' } })]).length, 0);
   assert.equal(PS.storyDrift(w.root, [bead('x-a-02', 'a-02.md', { status: 'closed', labels: ['story', 'state-cut'] })]).length, 0);
   // never backwards: an open bead on an in-progress story changes nothing; on a done story it is reported
   assert.equal(PS.storyDrift(w.root, [bead('x-a-02', 'a-02.md')]).length, 0);

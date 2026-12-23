@@ -192,7 +192,7 @@ const storyFileReplacesPin = (m, recordOk) => Boolean(m.ready_record && m.ready_
 const normText = (t) => String(t || '').replace(/\s+/g, ' ').trim();
 // One criterion's own hash: evidence and waivers bind to it, so a reworded or reordered criterion
 // needs new evidence.
-const criterionHash = (c) => sha12(normText(c.text));
+const criterionHash = (c) => c.hash || sha12(normText(c.text)); // hash: a wording the file no longer has (closedWith)
 // The agreed scope (D1): the criteria and the story's requirements.
 function storyHash(story) {
   const req = normText(story.meta && story.meta.requirements).replace(/\s*,\s*/g, ',');
@@ -287,13 +287,62 @@ function claimDivergence({ story, bead, isStory = Boolean(story), parent = null,
 }
 
 // ---- states (R-12) ----
+// A label is a claim, and bd copies a parent's labels onto a new child: a state counts only with its record.
+//   merged    the pull request (merged_pr) and its commit (merged_sha). Before 0.65.28 the commit stayed in the
+//             review record; merged_at, which only evidence.js writes, stands for it on those beads.
+//   deployed  the deployed commit (deployed_sha)
+//   verified  what the done gate asks, a pass or a waiver per criterion at that commit: `proven`, which lib/bd.js
+//             sets when it reads the bead (provenAt below). A bead nobody read the rows of is not verified.
+const RECORDED = {
+  merged: (b, m) => Boolean(m.merged_pr && (m.merged_sha || m.merged_at)),
+  deployed: (b, m) => Boolean(m.deployed_sha),
+  verified: (b, m) => Boolean(m.deployed_sha && b.proven === true),
+};
+const claimed = (bead) => ['verified', 'deployed', 'merged'].filter((s) => ((bead && bead.labels) || []).includes(STATE[s]));
 function stateOf(bead) {
-  const l = (bead && bead.labels) || [];
-  if (l.includes(STATE.cut)) return 'cut';
-  if (l.includes(STATE.verified)) return 'verified';
-  if (l.includes(STATE.deployed)) return 'deployed';
-  if (l.includes(STATE.merged)) return 'merged';
-  return null;
+  if (((bead && bead.labels) || []).includes(STATE.cut)) return 'cut';
+  return claimed(bead).find((s) => RECORDED[s](bead, bead.metadata || {})) || null;
+}
+// "labelled merged, no record": the highest state a label claims beyond what the record shows, or null. A verified label
+// with evidence written for the bead, though not enough of it, says that instead
+function unrecorded(bead) {
+  const s = stateOf(bead);
+  const top = claimed(bead)[0];
+  return s === 'cut' || !top || top === s ? null : `labelled ${top}, ${top === 'verified' && (bead.metadata || {}).evidence_head ? 'evidence incomplete' : 'no record'}`;
+}
+// the state in words, for whoever reads it: "deployed", "labelled merged, no record", or both; null for neither
+const stateText = (bead) => [stateOf(bead), unrecorded(bead)].filter(Boolean).join(', ') || null;
+
+// Whether a verified label holds: the done gate's own judgement (doneCheck) on what this host can read.
+//   - The evidence files of a project with a remote stay on the host that wrote them: where the file is not here, the
+//     head recorded on the bead stands, which only evidence.js writes. A file that is here has to match it.
+//   - The owner's record behind a waiver was checked when evidence.js wrote the row; it is not looked up again here.
+//   - A closed story is judged on what it was closed with, not on the surface or the story file as they are now.
+function provenAt(root, bead) {
+  const m = bead.metadata || {};
+  if (!m.deployed_sha) return false;
+  if (!fs.existsSync(evidenceFile(root, bead.id))) return Boolean(m.evidence_head);
+  const C = require('./gate-context.js');
+  let team = null;
+  try { team = require('./manifest.js').loadManifest(root).team; } catch (err) { team = null; }
+  const inp = C.gateInputs(root, bead, { team });
+  if (inp.evidenceProblem) return false;
+  const judged = { story: inp.checkStory, bead, rows: inp.rows, surface: inp.surface, noSurface: inp.noSurface, instances: inp.instances, script: inp.checkScript };
+  if (bead.status === 'closed') Object.assign(judged, { story: closedWith(inp.checkStory, m, inp.rows), rows: inp.rows.map((r) => ({ ...r, dry_run_overrides: null })), surface: null, noSurface: true });
+  const d = doneCheck(judged);
+  return d.ok && !d.cut;
+}
+// The story a closed bead was closed with. A scope other than the one the bead was made ready or pinned with changed
+// after the close (the gates hold a change before it): a criterion with no row was added since, and each of the others
+// is taken in the wording its last row or waiver names.
+function closedWith(story, m, rows) {
+  const made = story && (story.fromBead ? m.criteria_hash : m.ready_hash);
+  if (!made || made === storyHash(story)) return story;
+  const criteria = story.criteria.map((c) => {
+    const last = rows.filter((r) => Number(r.criterion) === c.n && (r.type === 'waiver' || (r.type === 'row' && r.arm !== 'side' && shaMatch(r.sha, m.deployed_sha)))).pop();
+    return last && { ...c, hash: last.criterion_hash };
+  }).filter(Boolean);
+  return { ...story, criteria };
 }
 const areaOf = (b) => String((b.metadata && b.metadata.area) || b.parent || 'none');
 // open or closed, a story counts by its labels: closed is not verified
@@ -307,9 +356,10 @@ function unverifiedOver(beads, bead, cap = DEFAULT_MAX_UNVERIFIED) {
 }
 
 function stateCounts(beads, cap = DEFAULT_MAX_UNVERIFIED) {
-  const out = { merged: 0, deployed: 0, verified: 0, cut: 0, overCap: [] };
+  const out = { merged: 0, deployed: 0, verified: 0, cut: 0, unrecorded: [], overCap: [] };
   const byArea = new Map();
   for (const b of beads) {
+    if (unrecorded(b)) out.unrecorded.push(`${b.id} ${stateText(b)}`);
     const s = stateOf(b);
     if (!s) continue;
     out[s]++;
@@ -356,12 +406,20 @@ function headProblem(checked, bead) {
 }
 
 // Append one row under a per-bead lock (strict: never two writers on one chain); returns the row and
-// the new head for the caller to record in the bead.
-function appendEvidence(root, bead, row) {
+// the new head for the caller to record in the bead. recorded: the head the bead holds. A file that no longer has that
+// row lost rows or was changed, and a row added to it would make it look whole again, so it is refused. No file at all is
+// another host's case (provenAt), and rows after the recorded one are an append whose head could not be recorded.
+function appendEvidence(root, bead, row, { recorded = null } = {}) {
   const file = evidenceFile(root, bead);
   return withLock(`${file}.lock`, () => {
     let lines = [];
-    try { lines = fs.readFileSync(file, 'utf8').split('\n').filter((l) => l.trim()); } catch (err) { lines = []; }
+    let there = true;
+    try { lines = fs.readFileSync(file, 'utf8').split('\n').filter((l) => l.trim()); } catch (err) { there = err.code !== 'ENOENT'; }
+    if (there && recorded && sha12(lines[recorded.seq - 1] || '') !== recorded.hash) {
+      const err = new Error(`${file} no longer holds row ${recorded.seq} as the bead recorded it (it has ${lines.length}): rows were removed or changed here, or another host recorded them and holds the file with that row, so nothing is added to it. Bring that file here, or restore this one from git or a backup; if the rows are gone for good, move the file aside and record every check again`);
+      err.code = 'EVIDENCE_CHANGED';
+      throw err;
+    }
     const seq = lines.length + 1;
     const full = { id: `ev-${bead}-${seq}`, bead, seq, prev: lines.length ? sha12(lines[lines.length - 1]) : 'start', ...require('./pii.js').scrubDeep(row) };
     const line = JSON.stringify(full);
@@ -491,5 +549,5 @@ function doneCheck({ story, bead, rows = [], surface, noSurface = false, instanc
 
 const initiativeOf = (bead) => { const m = /^([a-z0-9][a-z0-9-]*)\//.exec(String((bead && bead.metadata && bead.metadata.roadmap_ref) || '')); return m ? m[1] : null; };
 
-module.exports = { byRealityCheck, checkCovered, checkedAreas, checkScriptGap, checkScriptCommandless, parseStory, storyFromBead, beadCriteriaDrift, storyHash, criterionHash, storySurface, isStoryBead, readyFindings, shippableState, scopeDrift, claimDivergence, stateOf, stateCounts, unverifiedOver, areaOf,
+module.exports = { byRealityCheck, checkCovered, checkedAreas, checkScriptGap, checkScriptCommandless, parseStory, storyFromBead, beadCriteriaDrift, storyHash, criterionHash, storySurface, isStoryBead, readyFindings, shippableState, scopeDrift, claimDivergence, stateOf, unrecorded, stateText, provenAt, stateCounts, unverifiedOver, areaOf,
   readEvidence, readEvidenceChecked, headProblem, appendEvidence, evidenceFile, roleOfActor, authorsOf, shaMatch, rowProblem, doneCheck, initiativeOf, STATE, DEFAULT_MAX_UNVERIFIED };

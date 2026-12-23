@@ -11,7 +11,7 @@ const fs = require('fs');
 // writes it when <project>/.beads exists); a failure here means the hooks cannot see beads either.
 function bdReachable(projectRoot) {
   try {
-    execFileSync('bd', ['where'], { cwd: projectRoot, stdio: ['ignore', 'ignore', 'ignore'], timeout: 10000 });
+    execFileSync('bd', ['where'], { cwd: projectRoot, env: require('./lib/bd.js').bdEnv(projectRoot), stdio: ['ignore', 'ignore', 'ignore'], timeout: 10000 });
     return true;
   } catch (err) {
     return false;
@@ -303,6 +303,8 @@ function renderStatus({ rows, drift, recovered_from, bd_reachable, operator, gat
     lines.push(`Warnings open: ${gates.warnings.open}${kinds ? ` (${kinds})` : ''}; acknowledged: ${gates.warnings.acked}`);
     if (gates.states) {
       lines.push(`Stories: merged ${gates.states.merged}, deployed ${gates.states.deployed}, verified ${gates.states.verified} (merged and deployed are not verified)`);
+      const bare = gates.states.unrecorded || [];
+      if (bare.length) lines.push(`Not proven: ${bare.length} ${bare.length === 1 ? 'story carries' : 'stories carry'} a state label the record does not bear out, counted only for what it shows: ${bare.slice(0, 5).join('; ')}${bare.length > 5 ? '; ...' : ''}`);
       if (gates.realityChecks) {
         const rc = gates.realityChecks;
         lines.push(`Reality checks pending: ${rc.length}${rc.length ? ` (${rc.slice(0, 5).map((c) => `${c.id}${c.assignee ? ` with ${c.assignee}` : ', unclaimed'}`).join(', ')}${rc.length > 5 ? ', ...' : ''})` : ''}`);

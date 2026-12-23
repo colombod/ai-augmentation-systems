@@ -21,6 +21,8 @@ const env = {};
 const NOW = '2026-10-13T09:00:00Z';
 const ID = 'ex-vault-0n9-3';
 const whoFor = (root, instance) => ({ root, team: loadManifest(root).team, instance, roleId: instance.replace(/-\d+$/, ''), actor: `t@pc/${instance}` });
+// the bead as lib/bd.js reads it: whether its evidence file proves it comes with it
+const read = (root, bd) => { const b = bd.show(ID); return { ...b, proven: G.provenAt(root, b) }; };
 const setup = ({ story, over, dm = 'delivery-lead' } = {}) => {
   const root = makeProject(story ? { story } : {});
   const bd = memBd([storyBead({ assignee: 't@pc/builder-1', ...over })]);
@@ -28,7 +30,7 @@ const setup = ({ story, over, dm = 'delivery-lead' } = {}) => {
   const ev = (...argv) => run(dm, argv);
   // S1 is not scriptable: a DM row counts only on the owner's record (R-33); reality-check.test.js covers the checker's rows
   const add = (n, extra = []) => ev('add', ID, '--criterion', String(n), '--result', 'pass', '--surface', 'S1', '--sha', 'd478aa11', '--run', 'rc-1', '--record', 'dec-chief-of-staff-41', ...extra);
-  return { root, bd, ev, run, add, bead: () => bd.show(ID) };
+  return { root, bd, ev, run, add, bead: () => read(root, bd) };
 };
 
 test('ready.js: what a customer sees is asked only of a story with a customer surface, named or declared', async () => {
@@ -337,7 +339,7 @@ test('evidence.js, 10-17: a pass from Codex mode when the surface is ChatGPT pla
 
 test('evidence.js: deploy, then a pass per criterion verifies; a re-deploy of the same sha keeps it, a new sha unverifies it', () => {
   const { ev, add, bead } = setup();
-  assert.equal(ev('state', ID, 'merged', '--pr', '478').code, 0);
+  assert.equal(ev('state', ID, 'merged', '--pr', '478', '--sha', 'd478aa11').code, 0);
   assert.equal(G.stateOf(bead()), 'merged');
   assert.equal(ev('state', ID, 'deployed', '--sha', 'd478aa11').code, 0);
   assert.equal(add('01').code, 0, '--criterion 01 is criterion 1');
@@ -407,16 +409,16 @@ test('evidence.js: a story naming a surface not in surface.json is refused clear
 // PR on a story already deployed) is told from the deploy of this merge; a retry keeps the first time.
 test('evidence.js: state merged records merged_at; a retry of the same PR keeps it; a new PR moves it', () => {
   const { ev, bead, bd, run } = setup();
-  assert.equal(ev('state', ID, 'merged', '--pr', '478').code, 0);
+  assert.equal(ev('state', ID, 'merged', '--pr', '478', '--sha', 'd478aa11').code, 0);
   const first = bead().metadata.merged_at;
   assert.ok(first && !Number.isNaN(Date.parse(first)), 'merged_at is a time');
   ev('state', ID, 'deployed', '--sha', 'd478aa11');
   const later = new Date(Date.parse(first) + 3600e3).toISOString();
-  assert.equal(run('delivery-lead', ['state', ID, 'merged', '--pr', '478'], later).code, 0);
+  assert.equal(run('delivery-lead', ['state', ID, 'merged', '--pr', '478', '--sha', 'd478aa11'], later).code, 0);
   assert.equal(bead().metadata.merged_at, first, 'a retry of the same PR, an hour later, keeps the first time');
   bd.update(ID, { metadata: { ...bead().metadata, merged_at: '2000-01-01T00:00:00.000Z' } });
   assert.equal(bead().metadata.merged_at, '2000-01-01T00:00:00.000Z');
-  assert.equal(ev('state', ID, 'merged', '--pr', '479').code, 0);
+  assert.equal(ev('state', ID, 'merged', '--pr', '479', '--sha', 'd479aa11').code, 0);
   assert.notEqual(bead().metadata.merged_at, '2000-01-01T00:00:00.000Z', 'a follow-up PR records its own time');
   assert.equal(bead().metadata.merged_pr, '479');
 });

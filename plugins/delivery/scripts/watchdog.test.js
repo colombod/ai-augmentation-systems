@@ -1058,7 +1058,9 @@ test('a merged or deployed story wakes the Delivery Manager, not its builder; ve
     [['state-merged', 'state-cut'], 'builder-1', /is cut .*Close it now/],
     [[], 'builder-1', /Continue it now/],
   ]) {
-    const h = harness({ beads: { 'ex-s': { id: 'ex-s', status: 'in_progress', assignee: 'dev@pc/builder-1', labels, updated_at: iso(Date.parse(t0) - 9 * H) } } });
+    // each label with its record, as lib/bd.js reads the bead (proven: its evidence rows pass)
+    const metadata = labels.length ? { merged_pr: '1', merged_sha: 'd478aa11', deployed_sha: 'd478aa11' } : {};
+    const h = harness({ beads: { 'ex-s': { id: 'ex-s', status: 'in_progress', assignee: 'dev@pc/builder-1', labels, metadata, proven: true, updated_at: iso(Date.parse(t0) - 9 * H) } } });
     session(h, 'builder-1', { seen: iso(Date.parse(t0) - 9 * H) });
     session(h, DM, { seen: iso(Date.parse(t0) - 9 * H) });
     const spawn = spawner();
@@ -1258,7 +1260,7 @@ test('dlv-4oj: a merged story\'s deploy and a deployed story\'s check wake the D
   };
   // the deploy: merged a minute ago, nothing is stalled, and the Delivery Manager is still woken for it
   {
-    const h = fresh(['state-merged'], { merged_pr: '478' });
+    const h = fresh(['state-merged'], { merged_pr: '478', merged_sha: SHA });
     const row = HO.queue(h.root, { bead: 'ex-s', step: 'deploy', to: DM, from: DM, pr: '478', sha: SHA, at: t0 });
     assert.ok(row && row.id.startsWith('h-ex-s-deploy-'));
     assert.equal(HO.queue(h.root, { bead: 'ex-s', step: 'deploy', to: DM, pr: '478', at: t0 }), null, 'queued once while open');
@@ -1313,7 +1315,7 @@ test('dlv-4oj: a merged story\'s deploy and a deployed story\'s check wake the D
   }
   // the deploy record hands the check over itself, through the Delivery Manager's lane; a builder cannot record a deploy
   {
-    const h = fresh(['state-merged'], { merged_pr: '478' });
+    const h = fresh(['state-merged'], { merged_pr: '478', merged_sha: SHA });
     const r = h.bash(DM, `${h.script('evidence.js')} state ex-s deployed --sha ${SHA}`);
     assert.equal(r.code, 0, r.out);
     assert.match(r.out, /ex-s: deployed at abc1234def5678901234567890123456789abcde, not verified; its reality check is handed to the watchdog/);
@@ -1328,7 +1330,7 @@ test('dlv-4oj: a merged story\'s deploy and a deployed story\'s check wake the D
   }
   // a stale open row (another pull request for the same story) is superseded, so the wake names the current one; the same one again is not
   {
-    const h = fresh(['state-merged'], { merged_pr: '479' });
+    const h = fresh(['state-merged'], { merged_pr: '479', merged_sha: SHA });
     HO.queue(h.root, { bead: 'ex-s', step: 'deploy', to: DM, pr: '478', at: iso(Date.parse(t0) - H) });
     const r = HO.queue(h.root, { bead: 'ex-s', step: 'deploy', to: DM, pr: '479', at: t0 });
     assert.ok(r, 'a new pull request is a new handoff');
@@ -1343,7 +1345,7 @@ test('dlv-4oj: a merged story\'s deploy and a deployed story\'s check wake the D
   }
   // a handoff that cannot be written is said by the deploy record, so the step is taken in that turn
   {
-    const h = fresh(['state-merged'], { merged_pr: '478' });
+    const h = fresh(['state-merged'], { merged_pr: '478', merged_sha: SHA });
     fs.mkdirSync(path.join(h.root, HO.REL, HO.FILE), { recursive: true });
     const r = h.bash(DM, `${h.script('evidence.js')} state ex-s deployed --sha ${SHA}`);
     assert.equal(r.code, 0, r.out);
@@ -1352,7 +1354,7 @@ test('dlv-4oj: a merged story\'s deploy and a deployed story\'s check wake the D
   }
   // a handoffs file another writer holds (its lock taken) fails open: the wake runs and says the row stays open; a pass closing a done row says so and still wakes
   {
-    const h = fresh(['state-merged'], { merged_pr: '478' });
+    const h = fresh(['state-merged'], { merged_pr: '478', merged_sha: SHA });
     HO.queue(h.root, { bead: 'ex-s', step: 'deploy', to: DM, pr: '478', at: t0 });
     fs.writeFileSync(path.join(h.root, HO.REL, `${HO.FILE}.lock`), '1');
     const spawn = spawner();
@@ -1373,7 +1375,7 @@ test('dlv-4oj: a merged story\'s deploy and a deployed story\'s check wake the D
   // hjx.1.3: a handoff two minutes after a message wake that has ended goes at once, past the day's
   // stall cap (the check at a65637c saw "woken 6 times in a day" beside the Delivery Manager's handoffs)
   {
-    const h = fresh(['state-merged'], { merged_pr: '478' });
+    const h = fresh(['state-merged'], { merged_pr: '478', merged_sha: SHA });
     for (let i = 0; i < WD.DAILY_CAP; i++) WD.log(h.root, { type: 'wake', at: iso(Date.parse(t0) - (i + 1) * 2 * H), keys: ['p0:ex-old'], instance: DM, pid: 1 });
     require('./lib/inbox.js').queue(h.root, { to: DM, from: 'builder-1', message: 'first', at: iso(Date.parse(t0) - 3 * 60e3) });
     const spawn = spawner();
@@ -1438,7 +1440,7 @@ test('Copilot #86: two handoffs in one second have their own ids; a retry after 
 test('Copilot #86: in a stopped area the recovery work\'s handoff still wakes; unrelated work is held', () => {
   const now = Date.parse('2026-10-30T12:00:00Z');
   const sessions = [{ instance: DM, role: DM, session: 's-dm', roleDir: os.tmpdir(), lastActive: now - 10 * 60e3 }];
-  const area = (id, meta = {}) => ({ id, status: 'in_progress', labels: ['story', 'state-merged'], metadata: { area: 'import', ...meta } });
+  const area = (id, meta = {}) => ({ id, status: 'in_progress', labels: ['story', 'state-merged'], metadata: { area: 'import', merged_pr: '1', merged_sha: 'd478aa11', ...meta } });
   const beads = [area('ex-fail', { story: 'vault-0n9-3' }), area('ex-fix', { fixes: 'ex-fail' }), area('ex-a3work', { a3: 'a3-1' }), area('ex-other'), area('ex-other-a3', { a3: 'a3-9' }), area('ex-fix-by-story', { fixes: 'vault-0n9-3 # the import story' })];
   const handoffs = beads.map((b, i) => ({ id: `h-${i}`, at: new Date(now - 60e3).toISOString(), bead: b.id, step: 'deploy', to: DM, pr: String(500 + i) }));
   const pause = { paused: false, stops: [{ trigger: 'andon:ev-ex-fail-1', area: require('./lib/gates.js').areaOf(beads[0]), a3: 'a3-1' }] };
@@ -1460,7 +1462,7 @@ test('Copilot #86: the watchdog reads each stop\'s open A3 from the andon record
   assert.deepEqual(WD.withA3s(root, pause).stops.map((s) => s.a3), [id, null], 'the open A3 of that trigger only');
   // through read, the stopped area's A3 work wakes for its handoff and unrelated A3 work is held
   const HO = require('./lib/handoff.js');
-  const bead = (bid, a3) => ({ id: bid, status: 'in_progress', labels: ['story', 'state-merged'], metadata: { area: 'import', a3 } });
+  const bead = (bid, a3) => ({ id: bid, status: 'in_progress', labels: ['story', 'state-merged'], metadata: { area: 'import', merged_pr: '1', merged_sha: 'd478aa11', a3 } });
   const beads = [bead('ex-mine', id), bead('ex-theirs', 'a3-elsewhere')];
   for (const b of beads) HO.queue(root, { bead: b.id, step: 'deploy', to: DM, pr: b.id === 'ex-mine' ? '1' : '2', at: '2026-10-30T12:00:00Z' });
   const bd = { list: () => beads, ready: () => [], show: (x) => beads.find((b) => b.id === x) || null };
@@ -1576,7 +1578,7 @@ test('hjx.1 (Copilot 4437000590): on a red main only claimable open work wakes i
       { id: 'ex-fix', status: 'open', assignee: 'builder-2', labels: ['bug'], metadata: { fixes: 'ex-shipped' }, updated_at: iso(now - H) },
       { id: 'ex-a3w', status: 'open', assignee: 'builder-3', labels: ['story'], metadata: {}, updated_at: iso(now - H) },
       { id: 'ex-ip', status: 'in_progress', assignee: 'builder-4', labels: ['story'], updated_at: iso(now - H) },
-      { id: 'ex-shipped', status: 'closed', labels: ['story', 'state-merged'], updated_at: iso(now - 9 * H) },
+      { id: 'ex-shipped', status: 'closed', labels: ['story', 'state-merged'], metadata: { merged_pr: '1', merged_sha: 'd478aa11' }, updated_at: iso(now - 9 * H) },
     ];
     for (const i of [1, 2, 3, 4]) registerInstance(root, { instance: `builder-${i}`, session_id: `s-${i}`, host: 'pc', model: 'opus', role_dir: root, now: iso(now - 30 * 60e3) });
     const bd = { list: () => beads, ready: () => beads.filter((b) => b.status === 'open'), show: (x) => beads.find((b) => b.id === x) || null };
@@ -2029,7 +2031,7 @@ test('6z5: assigned work waiting on its review, or queued behind its holder\'s o
   // no review record: the in-progress bead wakes it, the queued one waits behind it
   assert.deepEqual(assigned6(st([])), ['ex-review']);
   // the queued bead alone (its holder's other work is merged and waits on evidence, not its work): woken
-  assert.deepEqual(assigned6(st([], [{ ...prog, labels: ['state-merged'] }, queued])), ['ex-next']);
+  assert.deepEqual(assigned6(st([], [{ ...prog, labels: ['state-merged'], metadata: { merged_pr: '1', merged_sha: 'd478aa11' } }, queued])), ['ex-next']);
   assert.deepEqual(assigned6(st([], [queued])), ['ex-next']);
   // another holder's work in progress does not hold it
   assert.deepEqual(assigned6(st([], [{ ...prog, assignee: 'dev@pc/builder' }, queued])), ['ex-next']);
@@ -2114,7 +2116,7 @@ test('6z5: a night of watchdog passes over blocked work wakes the builder for no
   const start = Date.parse('2026-11-02T20:33:00Z');
   const end = Date.parse('2026-11-03T07:49:00Z');
   const where = dir6();
-  const mine = (id, status, labels = []) => ({ id, status, assignee: `dev@pc/${B2}`, labels, updated_at: iso(start - 5 * 60e3), created_at: iso(start - 5 * H) });
+  const mine = (id, status, labels = []) => ({ id, status, assignee: `dev@pc/${B2}`, labels, metadata: labels.length ? { merged_pr: '1', merged_sha: 'd478aa11', deployed_sha: 'd478aa11' } : {}, updated_at: iso(start - 5 * 60e3), created_at: iso(start - 5 * H) });
   // as on the night: two beads waiting on their review, two merged waiting on evidence, one queued behind them
   const beads = [mine('ex-4', 'in_progress'), mine('ex-8-2', 'in_progress'), mine('ex-2ys', 'in_progress', ['state-merged']), mine('ex-0ba', 'in_progress', ['state-deployed']), mine('ex-5', 'open')];
   const reviews = [{ pr: '150', state: 'waiting', beads: ['ex-4'], owners: [B2] }, { pr: '151', state: 'waiting', beads: ['ex-8-2'], owners: [B2] }];
@@ -3430,6 +3432,7 @@ const BW_NOTES = {
 const bwBead = (state, extra = {}) => ({
   id: 'ex-bw', status: ['ready', 'assigned'].includes(state) ? 'open' : 'in_progress', priority: state === 'ready' ? 0 : 1,
   assignee: state === 'ready' ? '' : `dev@pc/${B2}`, labels: ['story', ...(['merged', 'deployed'].includes(state) ? [`state-${state}`] : [])],
+  metadata: ['merged', 'deployed'].includes(state) ? { merged_pr: '7', merged_sha: 'd478aa11', ...(state === 'deployed' ? { deployed_sha: 'd478aa11' } : {}) } : {},
   created_at: iso(bwNow - 9 * H), updated_at: iso(bwNow - 5 * H), ...extra,
 });
 const BW_STATES = ['ready', 'assigned', 'in progress', 'under review', 'merged', 'deployed'];
@@ -3593,7 +3596,12 @@ test('blocked-wake c5: the report asks for a "Blocked:" note, since a plain one 
 test('blocked-wake c7: "Blocked: none" blocks nothing; bold, bulleted and lower-case notes are read, fast', () => {
   const work = (notes) => bwWork(bwStalls(bwBead('in progress', { notes }), 'in progress')).length > 0;
   for (const none of ['none', 'no', 'nothing.', 'n/a']) assert.ok(work(`Blocked: ${none}`), none);
-  assert.ok(!work('Blocked: no sign-in yet.'));
+  for (const none of ['none so far', 'None yet.', 'none, continuing', 'no, carrying on', 'No blockers', 'no blocker so far', '-', '--', '**none**']) assert.ok(work(`Blocked: ${none}`), none);
+  for (const none of ['**Blocked: none**', '**Blocked:** none', '2026-11-07 builder-2: **Blocked: none so far**']) assert.ok(work(none), none);
+  for (const real of ['no sign-in yet.', 'none of the keys work.', 'nothing works until the key is there.', 'none, but the key is missing.', 'no blocker but the missing key.', '- the key is missing.']) assert.ok(!work(`Blocked: ${real}`), real);
+  // "no" to a question whether it is unblocked lifts nothing, with a date or without
+  for (const no of ['PR: unblocked: no', 'Unblocked: no', 'unblocked: not yet', '2026-11-07 builder-2: Unblocked: no, still waiting.']) assert.ok(!work(`${BW_NOTES.dated}\n${no}`), no);
+  for (const yes of ['Unblocked: no longer waits.', 'Unblocked: no blockers left.', 'PR: unblocked: yes']) assert.ok(work(`${BW_NOTES.dated}\n${yes}`), yes);
   for (const b of ['**Blocked:** waits.', '- Blocked: waits.', 'blocked: waits.', '**Blocked**: waits.']) assert.ok(!work(b), b);
   for (const lift of ['**Unblocked:** done.', 'unblocked: done.', '- Unblocked: done.']) assert.ok(work(`${BW_NOTES.dated}\n${lift}`), lift);
   const started = Date.now();
@@ -3613,9 +3621,22 @@ test('blocked-wake c2: the role pass neither restarts nor reassigns blocked work
   assert.equal(shipped(''), 1);
   assert.equal(shipped(BW_NOTES.dated), 0);
   const p0 = (notes) => bwBead('ready', { id: 'ex-p0', notes });
-  const team = (notes) => { const top = p0(notes); return (pass([held(BW_NOTES.dated), top], { ready: [top] }).team || {}).kind || null; };
+  const team = (notes, heldFor = 5 * H) => { const top = p0(notes); return (pass([{ ...held(BW_NOTES.dated), updated_at: iso(bwNow - heldFor) }, top], { ready: [top] }).team || {}).kind || null; };
   assert.equal(team(''), 'add-builder', 'a builder holding only blocked work is still stuck for a top-priority item');
+  assert.equal(team('', 10 * 60e3), null, 'not for a blocker noted ten minutes ago: stall_hours pass first, as for any stuck work');
+  assert.equal(team('', 2.1 * H), 'add-builder');
   assert.equal(team(BW_NOTES.dated), null);
+});
+
+test('blocked-wake c7: an owner step closed in the owner queue lifts its bead: it is offered and wakes again', () => {
+  const Q = require('./lib/owner-queue.js');
+  const h = harness({});
+  const r = Q.add(h.root, { kind: 'signin', what: 'Sign in to the shop', where: 'shop.example', steps: 'Open shop.example and sign in', bead: 'ex-bw' }, { instance: COS, now: iso(bwNow - H) });
+  assert.ok(r.ok, r.error);
+  const seen = () => { const b = bwBead('ready'); const openSteps = Q.open(h.root); return [bwWork(bwStalls(b, 'ready', { openSteps })).length > 0, Boolean((require('./lib/role-watch.js').pass({ now: iso(bwNow), builders: [B2], sessions: bwQuiet(), beads: [b], ready: [b], openSteps }).team || {}).pairs)]; };
+  assert.deepEqual(seen(), [false, false], 'while the step is open');
+  assert.ok(Q.done(h.root, r.row.id, { instance: COS, now: iso(bwNow) }).ok);
+  assert.deepEqual(seen(), [true, true], 'once it is closed');
 });
 
 test('blocked-wake c2: the role pass reads the owner steps from the project', () => {

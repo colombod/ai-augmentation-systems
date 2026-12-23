@@ -347,19 +347,31 @@ test('relay guard on the judge through the Stop hook: miss at 0.9 blocks, 0.6 re
   } finally { f.close(); }
 });
 
-test('relay guard on the judge: provider down or hanging, the regex decides as without the judge, inside 3 s', async () => {
-  const { roleDir } = judgedRole();
-  const r = reasonOf(await runStopAsync({ cwd: roleDir, last_assistant_message: REGEX_HIT }, 'http://127.0.0.1:1/v1/systemone'));
-  assert.equal(r.reason, relayReason(REGEX_HIT, findRelayRequest(REGEX_HIT).clause));
-  assert.equal(stateOf(roleDir).judge.reason, 'network');
+test('relay guard on the judge: provider down or hanging, the regex decides as without the judge, cut off at the hook\'s own limit', async () => {
+  const LIMIT = 2000; // ms the hook waits for the judge (lib/judge.js)
+  const plain = relayReason(REGEX_HIT, findRelayRequest(REGEX_HIT).clause);
+  const run = async (url, why) => {
+    const { roleDir } = judgedRole();
+    const t = process.hrtime.bigint();
+    const r = reasonOf(await runStopAsync({ cwd: roleDir, last_assistant_message: REGEX_HIT }, url));
+    const ms = Number(process.hrtime.bigint() - t) / 1e6;
+    assert.equal(r.reason, plain);
+    assert.equal(stateOf(roleDir).judge.reason, why);
+    return ms;
+  };
   const hang = await fakeJudge(null);
+  // a hook with no limit of its own would wait for ever: this ends its wait, and the reason is then not 'timeout'
+  const giveUp = setTimeout(hang.close, 30000);
+  let [down, hung] = [Infinity, Infinity];
   try {
-    const t0 = Date.now();
-    const h = reasonOf(await runStopAsync({ cwd: preparedRoleDir(), last_assistant_message: REGEX_HIT }, hang.url));
-    assert.ok(Date.now() - t0 < 3000, `the hook took ${Date.now() - t0} ms`);
-    assert.equal(h.reason, relayReason(REGEX_HIT, findRelayRequest(REGEX_HIT).clause));
-    assert.equal(hang.seen.filter((b) => b.questions.relay_request).length, 1);
-  } finally { hang.close(); }
+    for (let i = 0; i < 3; i++) { // in turn, so both meet the same load
+      down = Math.min(down, await run('http://127.0.0.1:1/v1/systemone', 'network'));
+      hung = Math.min(hung, await run(hang.url, 'timeout'));
+    }
+  } finally { clearTimeout(giveUp); hang.close(); }
+  assert.equal(hang.seen.filter((x) => x.questions.relay_request).length, 3, 'asked once a turn');
+  // the same hook with no provider to wait for is the measure, node's start in it, so a busy machine does not fail it
+  assert.ok(hung < LIMIT + 3 * down, `the hook took ${hung.toFixed(0)} ms, ${down.toFixed(0)} ms with no provider to wait for`);
 });
 
 test('relay guard on the judge: nothing is sent when the turn can no longer block', async () => {

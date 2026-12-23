@@ -34,7 +34,9 @@ function decideStop({ input, roleDir, actor, bd }) {
   const stale = held.filter((b) => !b.updated_at || Date.parse(b.updated_at) < Date.parse(start));
   if (!stale.length) return null;
   const id = stale[0].id;
-  return { reason: `You hold ${id} and this turn left no note in it (or release the claim if you stopped).\nAppend one: \`bd update ${id} --append-notes "<date>: what was done, where, proof"\`` };
+  // a plain dated note lifts a noted blocker (lib/idle.js), so a blocked bead is given the note that keeps it
+  const blocked = require('../../scripts/lib/idle.js').blockerOf(stale[0]);
+  return { reason: `You hold ${id} and this turn left no note in it (or release the claim if you stopped).\nAppend one: \`bd update ${id} --append-notes "<date>: ${blocked ? 'Blocked: what it waits for, what was done' : 'what was done, where, proof'}"\`. Start the note with "Blocked:" while a blocker still stands: any other dated note lifts it.` };
 }
 
 // Joins every applicable stop reason into one block, limited per turn and per session so a stop

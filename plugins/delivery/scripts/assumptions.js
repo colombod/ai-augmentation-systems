@@ -118,8 +118,9 @@ function add(root, who, a) {
 }
 
 function appendRow(root, store, id, row) {
-  const full = G.appendEvidence(root, id, row);
-  store.update(id, { metadata: { ...((showOf(store, id) || {}).metadata || {}), evidence_head: full.head } });
+  const held = (showOf(store, id) || {}).metadata || {};
+  const full = G.appendEvidence(root, id, row, { recorded: held.evidence_head });
+  store.update(id, { metadata: { ...held, evidence_head: full.head } });
   return full;
 }
 const isSpike = (bead) => Boolean(bead && ((bead.labels || []).includes('spike') || (bead.metadata && bead.metadata.assumption)));
@@ -302,7 +303,7 @@ module.exports = { main, isSpike };
 
 if (require.main === module) {
   let r;
-  try { r = main(process.argv.slice(2)); } catch (err) { r = { code: 2, out: `assumptions.js: ${err.message}\n${USAGE}` }; }
+  try { r = main(process.argv.slice(2)); } catch (err) { r = err.code === 'EVIDENCE_CHANGED' ? { code: 1, out: `assumptions.js: ${err.message}` } : { code: 2, out: `assumptions.js: ${err.message}\n${USAGE}` }; }
   process.stdout.write(`${r.out}\n`);
   process.exitCode = r.code;
 }

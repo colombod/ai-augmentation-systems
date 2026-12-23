@@ -13,7 +13,7 @@ const Wn = require('./lib/warnings.js');
 const MC = require('../hooks/scripts/message-checks.js');
 const T = require('./lib/transcript.js');
 const { tupleOf } = require('./lib/surface.js');
-const { STORY, SURFACES, makeProject, planCheck, storyBead, memBd } = require('./testing/gate-fixture.js');
+const { STORY, SURFACES, makeProject, planCheck, storyBead, shipped, memBd } = require('./testing/gate-fixture.js');
 const { harness } = require('./testing/role-harness.js');
 const plan = require('./plan.js');
 const goal = require('./goal.js');
@@ -32,7 +32,7 @@ function verified(root, results = ['pass', 'pass']) {
   fs.writeFileSync(path.join(root, '.delivery', 'stories', 'vault-0n9-4.md'), STORY.replace('id: vault-0n9-3', 'id: vault-0n9-4').replace('Import a collection by dropping a CSV in the chat', 'Show the collection summary'));
   planCheck(root, storyBead({ id: 'ex-vault-0n9-4', metadata: { story_file: 'vault-0n9-4.md' } }));
   const bead = storyOf('vault-0n9-4', 'Show the collection summary', 'collection', { status: 'closed', metadata: { deployed_sha: SHA } });
-  bead.labels.push(G.STATE.merged, G.STATE.deployed, G.STATE.verified);
+  shipped(bead, 'merged', 'deployed', 'verified');
   const story = G.parseStory(fs.readFileSync(path.join(root, '.delivery', 'stories', 'vault-0n9-4.md'), 'utf8'));
   const crit = [...story.criteria.map((c) => c.n), ...results.slice(story.criteria.length).map(() => 1)];
   results.forEach((result, i) => {
@@ -85,7 +85,7 @@ test('M1: the brief says since <date> when the last plan is older than a day', a
   const beads = [storyOf('vault-0n9-4', 'Show the collection summary')];
   const d = deps(root, beads);
   await plan.main(['today'], { ...d, now: '2026-10-16T08:00:00Z' });
-  d.bd.beads.get('ex-vault-0n9-4').labels.push(G.STATE.merged);
+  shipped(d.bd.beads.get('ex-vault-0n9-4'), 'merged');
   assert.match((await plan.main(['brief'], { ...d, now: '2026-10-19T08:00:00Z' })).out, /^Since 2026-10-16: 1 change merged, 0 live, 0 checked on the customer's app\.$/m);
   await plan.main(['today'], { ...d, now: '2026-10-18T08:00:00Z' });
   assert.match((await plan.main(['brief'], { ...d, now: '2026-10-19T08:00:00Z' })).out, /^Since yesterday: nothing new merged/m);

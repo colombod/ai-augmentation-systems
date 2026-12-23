@@ -26,6 +26,11 @@ const MAX_DEPTH = 8; // scripts inside scripts
 const MAX_NEST = 60; // brackets inside brackets while looking for one's end
 const base = (w) => path.basename(String(w || ''));
 const SUB = '$__sub'; // stands for a substitution's output: a word that is not literal
+// the two questions a push is commonly built with, whose answer the gate can look up; any other stays SUB
+const said = (script) => (/^\s*pwd(?:\s+-[LP])?\s*$/.test(script) ? '${PWD}'
+  : /^\s*git\s+(?:branch\s+--show-current|rev-parse\s+--abbrev-ref\s+HEAD|symbolic-ref\s+(?:-q\s+|--quiet\s+)?--short\s+HEAD)\s*$/.test(script) ? '${__branch}' : SUB);
+const IN = '__in'; // a subshell's ( and ): a cd inside it ends with it
+const OUT = '__out';
 const HERE = '__here_'; // a here-document's word in the flat text: __here_<n> is bodies[n]
 
 // whether the next word is a command's first: nothing but keywords since the last separator
@@ -130,8 +135,7 @@ function open(text) {
           else if (s[i] === '`') { i = tick(i, sink); flat += SUB; }
           else if (s[i] === '$' && s[i + 1] === '(') {
             const a = s[i + 2] === '(' ? arithmetic(i + 1, s.length) : -1;
-            if (a > 0) { expand(i + 3, a, sink, nest); i = a; } else i = paren(i + 1, sink, nest);
-            flat += SUB;
+            if (a > 0) { expand(i + 3, a, sink, nest); i = a; flat += SUB; } else { const from = i + 2; i = paren(i + 1, sink, nest); flat += said(s.slice(from, i - 1)); }
           } else if (s[i] === '$' && s[i + 1] === '{') {
             const a = param(i + 1, true, sink, nest);
             if (a < 0) { top.unread = true; flat += s[i++]; } else { flat += paramText(i, a); i = a; }
@@ -156,8 +160,8 @@ function open(text) {
       }
       if ((c === '$' || c === '<' || c === '>') && s[i + 1] === '(') {
         const a = c === '$' && s[i + 2] === '(' ? arithmetic(i + 1, s.length) : -1;
-        if (a > 0) { expand(i + 3, a, sink, nest); i = a; } else i = paren(i + 1, sink, nest);
-        flat += SUB; continue;
+        if (a > 0) { expand(i + 3, a, sink, nest); i = a; flat += SUB; } else { const from = i + 2; i = paren(i + 1, sink, nest); flat += c === '$' ? said(s.slice(from, i - 1)) : SUB; }
+        continue;
       }
       if (c === '<' && s[i + 1] === '<') {
         if (s[i + 2] === '<') { flat += '<<<'; i += 3; continue; }
@@ -208,9 +212,9 @@ function open(text) {
       }
       // name=( ... ): a list of words, not commands
       if (c === '(' && s[i - 1] === '=' && /\w\+?=$/.test(flat.slice(-3))) { i = commands(i + 1, ')', sink, nest + 1).at; flat += SUB; continue; }
-      if (c === '(') { depth++; flat += ' { '; i++; continue; }
+      if (c === '(') { depth++; flat += ` { ${IN};`; i++; continue; }
       if (c === ')') {
-        if (depth) { depth--; flat += ';};'; i++; continue; }
+        if (depth) { depth--; flat += `;${OUT};};`; i++; continue; }
         if (end === ')' && !cases) return { at: i + 1, flat, closed: true };
         flat += ';'; i++; continue;
       }
@@ -247,13 +251,16 @@ function shellArgs(words) {
 }
 
 // -> { calls: [[word, ...], ...], unread }: quotes and redirections taken out. A call xargs or parallel feeds has
-// fed = true: it gets more words than are written here.
-function readCalls(command, depth = 0) {
+// fed = true: it gets more words than are written here. A call after a cd has cds: the folders cd was given, in order,
+// '-' for one that is not written out (not listed with the words, so a call still compares as its words).
+function readCalls(command, depth = 0, from = []) {
   if (depth > MAX_DEPTH) return { calls: [], unread: true };
   const { flat, subs, bodies, unread: broken } = open(String(command == null ? '' : command));
   const calls = [];
   let unread = broken;
-  const inner = (script) => { const r = readCalls(script, depth + 1); calls.push(...r.calls); if (r.unread) unread = true; };
+  let cds = from;
+  const shells = [];
+  const inner = (script) => { const r = readCalls(script, depth + 1, cds); calls.push(...r.calls); if (r.unread) unread = true; };
   // what a shell with no script of its own reads: what its pipeline printed so far. When the pipeline holds a group or
   // a loop, which of the texts reaches it is not followed: all of them so far count.
   const every = [];
@@ -272,7 +279,11 @@ function readCalls(command, depth = 0) {
     piped.push(...said);
     if (/^(?:done|fi|esac)\b|^[}]/.test(text)) piped = [...every];
     if (!words.length) continue;
+    if (words[0] === IN) { shells.push(cds); continue; }
+    if (words[0] === OUT) { cds = shells.pop() || cds; continue; }
     const name = base(words[0]);
+    if (/^(?:cd|pushd|popd)$/.test(words[0])) cds = [...cds, words[0] === 'popd' ? '-' : words.slice(1).filter((w) => w === '-' || w[0] !== '-')[0] || '~'];
+    else if (cds.length) Object.defineProperty(words, 'cds', { value: cds });
     if (L.SHELLS.has(name)) {
       const { script, file } = shellArgs(words);
       if (script !== undefined) inner(script);

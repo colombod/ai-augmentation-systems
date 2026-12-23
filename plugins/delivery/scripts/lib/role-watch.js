@@ -170,8 +170,9 @@ function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief
       command: `${pairs.map((x) => `bd update ${x.bead} --assignee <actor>/${x.to}`).join('; ')}, then message each (--record does both)` };
   }
   // a builder whose only failure is work waiting on the manager is not stuck: that wait is the manager's,
-  // and another builder would only queue behind the same review
-  else if (p0.length && builders.length && holdingBuilders.length === builders.length && holdingBuilders.every((x) => x.blockedOnly || (x.fails.length && !x.quietOnly))) {
+  // and another builder would only queue behind the same review. One holding only blocked work is stuck once nothing
+  // has moved for stall_hours, as with any other work
+  else if (p0.length && builders.length && holdingBuilders.length === builders.length && holdingBuilders.every((x) => (x.blockedOnly ? !x.moving : x.fails.length && !x.quietOnly))) {
     const why = `every builder (${builders.join(', ')}) holds stuck work and top-priority ${p0[0].id} is ready`;
     // at budget.builders_cap the roster command refuses: raising the cap is the owner's, asked once through the Chief of Staff
     if (Number.isFinite(Number(cap)) && cap !== null && builders.length + 1 > Number(cap)) team = { kind: 'raise-cap', bead: p0[0].id, count: builders.length + 1, to: chief, why: `${why}, and builders_cap ${cap} is reached`,

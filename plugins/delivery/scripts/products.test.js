@@ -31,9 +31,9 @@ function records(name) {
     beads: [
       bead(p('1'), { status: 'in_progress', assignee: `dev@pc/builder-${name}`, labels: ['story', 'state-merged'], metadata: {} }),
       bead(p('2'), { status: 'blocked', assignee: 'dev@pc/delivery-lead', title: `waits on ${name} sign-in` }),
-      bead(p('3'), { status: 'open', labels: ['story', 'state-merged'], metadata: { merged_pr: '21' } }),
-      bead(p('4'), { status: 'open', labels: ['story', 'state-deployed'], metadata: { merged_pr: '20', deployed_sha: SHA_DEPLOYED } }),
-      bead(p('5'), { status: 'closed', labels: ['story', 'state-verified'], metadata: { deployed_sha: SHA_DEPLOYED } }),
+      bead(p('3'), { status: 'open', labels: ['story', 'state-merged'], metadata: { merged_pr: '21', merged_sha: SHA_MERGE } }),
+      bead(p('4'), { status: 'open', labels: ['story', 'state-deployed'], metadata: { merged_pr: '20', merged_sha: SHA_INSTALLED, deployed_sha: SHA_DEPLOYED } }),
+      bead(p('5'), { status: 'closed', labels: ['story', 'state-verified'], metadata: { deployed_sha: SHA_DEPLOYED }, proven: true }),
     ],
     prs: [{ number: 22, title: `${name} change`, headRefName: `team/builder-${name}`, headRefOid: 'e'.repeat(40), isDraft: false, body: `Refs ${p('1')}` }],
     steps: [{ id: `o-${name}-1`, kind: 'signin', what: `Sign in to the ${name} store` }],
@@ -112,7 +112,7 @@ test('9cp.1 c1: the command prints all five sections for a product, each line ci
   const lines = r.out.split('\n');
   const has = (re) => assert.ok(lines.some((l) => re.test(l)), `no line matches ${re}\n${r.out}`);
   // 1. open work with its owner and state
-  has(/^\[alpha\] open work: alpha-1 in_progress, owner dev@pc\/builder-alpha, state merged: work alpha-1$/);
+  has(/^\[alpha\] open work: alpha-1 in_progress, owner dev@pc\/builder-alpha, state labelled merged, no record: work alpha-1$/);
   has(/^\[alpha\] open work: alpha-2 blocked, owner dev@pc\/delivery-lead, state none/);
   // 2. pull requests in review, by number and head
   has(/^\[alpha\] in review: PR #22 at eeeeeeeeeeee on team\/builder-alpha, review no review requested, refs alpha-1: alpha change$/);
@@ -335,6 +335,7 @@ test('9cp.1 c1: a follow-up merge on a verified story the install does not hold 
   const SHA_FOLLOW = 'f'.repeat(40);
   // alpha-4 was verified (it keeps state-deployed); a later pull request on the same story merged at SHA_FOLLOW
   a.rec.beads[3].labels.push('state-verified');
+  a.rec.beads[3].proven = true;
   a.rec.beads[3].metadata.merged_pr = '23';
   R.append(a.root, 23, { type: 'merged', repo: a.repo, merge_commit: SHA_FOLLOW, at: '2026-11-02T00:00:00Z' }, 'delivery-lead');
   const r = main(['--project', a.root], fakes([a]));

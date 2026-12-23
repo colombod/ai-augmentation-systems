@@ -14,7 +14,7 @@ const Wn = require('./lib/warnings.js');
 const MC = require('../hooks/scripts/message-checks.js');
 const { planGraph } = require('./lib/plan-graph.js');
 const { parseSpikes } = require('./lib/plan-docs.js');
-const { STORY, SURFACES, makeProject, planCheck, storyBead, memBd } = require('./testing/gate-fixture.js');
+const { STORY, SURFACES, makeProject, planCheck, storyBead, shipped, memBd } = require('./testing/gate-fixture.js');
 const { harness, evIdOf } = require('./testing/role-harness.js');
 const plan = require('./plan.js');
 
@@ -147,8 +147,7 @@ test('R-45 (10-17 23:07): a long briefing or one with ids still warns; plan.js b
   // (the Reality Checker's pass rows on both criteria, on the deployed sha, as run-record writes them)
   const story = G.parseStory(fs.readFileSync(path.join(h.root, '.delivery', 'stories', 'vault-0n9-4.md'), 'utf8'));
   h.setBead('ex-vault-0n9-4', (b) => {
-    b.labels.push(G.STATE.merged, G.STATE.deployed, G.STATE.verified);
-    b.metadata.deployed_sha = 'd478aa11';
+    shipped(b, 'merged', 'deployed', 'verified');
     for (const c of story.criteria) b.metadata.evidence_head = G.appendEvidence(h.root, 'ex-vault-0n9-4', { type: 'row', criterion: c.n, criterion_hash: G.criterionHash(c), result: 'pass', by: 'reality-checker', via: 'reality-check', surface: 'S1', tuple: require('./lib/surface.js').tupleOf(SURFACES.surfaces[0]), sha: 'd478aa11', actor: 'dev@pc/reality-checker', at: new Date().toISOString() }).head;
   });
   for (let i = 0; i < 6; i++) require('./lib/owner-queue.js').add(h.root, { kind: 'signin', what: `Sign in to provider ${i}`, where: 'the browser', steps: 'open the page and sign in' }, { instance: COS });
@@ -171,7 +170,7 @@ test('R-45 (10-17 23:07): a long briefing or one with ids still warns; plan.js b
 function stopImport(root, beads) {
   const id = 'ex-vault-imp-1';
   const bead = storyBead({ id, title: 'Import by file drop', status: 'closed', assignee: '', metadata: { area: 'import', story: 'imp-1', deployed_sha: 'd478aa11' } });
-  bead.labels.push(G.STATE.merged, G.STATE.deployed);
+  shipped(bead, 'merged', 'deployed');
   bead.metadata.evidence_head = G.appendEvidence(root, id, { type: 'row', criterion: 1, result: 'fail', by: 'reality-checker', surface: 'S1', sha: 'd478aa11', actor: 'x', at: '2026-10-17T21:04:00Z' }).head;
   beads.push(bead);
   assert.equal(Goal.pauseOnTrigger({ root, who: { roleId: 'delivery-lead', instance: 'delivery-lead' }, trigger: `andon:ev-${id}-1`, bead }).ok, true);
@@ -202,7 +201,7 @@ test('R-02: the brief says what changed since yesterday\'s plan; the plan is app
   const beads = [storyOf('vault-0n9-4', 'Show the collection summary', 'collection', { status: 'in_progress', assignee: 'dev@pc/builder-1' })];
   const deps = { who: who(root), bd: memBd(beads), budget: { set: false }, ci: { red: false } };
   assert.equal((await plan.main(['today'], { ...deps, now: '2026-10-18T08:00:00Z' })).code, 0);
-  deps.bd.beads.get('ex-vault-0n9-4').labels.push(G.STATE.merged);
+  shipped(deps.bd.beads.get('ex-vault-0n9-4'), 'merged');
   const b = await plan.main(['brief'], { ...deps, now: '2026-10-19T08:00:00Z' });
   assert.match(b.out, /^Since yesterday: 1 change merged, 0 live, 0 checked on the customer's app\.$/m);
   await plan.main(['today'], { ...deps, now: '2026-10-19T08:00:00Z' });
