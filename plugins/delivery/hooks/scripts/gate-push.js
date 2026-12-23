@@ -110,7 +110,8 @@ function placeOf(g, cds, cwd) {
 // ---- the branch a folder is on, as the command itself changes it ----
 // what the calls before a push did: the branch each folder was put on (null: none, '$': not known), and the folders
 // `git worktree add` makes, which are not there yet to be asked
-const fresh = () => ({ on: new Map(), made: new Set(), trees: new Map() });
+// was: the branch each folder was on before its last checkout or switch here, for `git checkout -`
+const fresh = () => ({ on: new Map(), was: new Map(), made: new Set(), trees: new Map() });
 const topOf = (dir) => (dir && fs.existsSync(dir) && git(dir, ['rev-parse', '--show-toplevel'])) || dir;
 const home = (state, dir) => { for (const [t, from] of state.trees) if (dir === t || (dir || '').startsWith(t + path.sep)) return { key: t, dir: from }; return { key: topOf(dir), dir }; };
 function branchAt(state, dir) {
@@ -148,22 +149,41 @@ function follow(state, g, cds, cwd) {
     } else if (named[0] && !args.some((w) => w[0] === '-')) state.made.add(named[0]);
     return;
   }
+  const before = branchAt(state, at);
+  const put = (b) => { state.was.set(h.key, before); state.on.set(h.key, b); };
   const cut = args.indexOf('--');
   const make = args.findIndex((w) => /^(?:-[a-z]*[bBcC]|--create|--force-create|--orphan)$/.test(w.split('=')[0]));
   if (make >= 0 && (cut < 0 || make < cut)) {
     const name = args[make].includes('=') ? args[make].split('=')[1] : args[make + 1] || '$';
     const forced = /^(?:-[a-z]*[BC]$|--force-create)/.test(args[make]);
-    state.on.set(h.key, UNREAD.test(name) || (!forced && isBranch(name)) ? '$' : name);
+    put(UNREAD.test(name) || (!forced && isBranch(name)) ? '$' : name);
     state.made.add(name);
     return;
   }
   const [name] = named;
   if (cut >= 0 && g.verb === 'checkout' && !(cut === args.length - 1 && named.length === 1)) return; // files, not a branch
   if (name === undefined || (g.verb === 'checkout' && named.length > 1)) return;
-  if (args.some((w) => /^(?:-d|--detach)$/.test(w))) state.on.set(h.key, null);
-  else if (isBranch(name)) state.on.set(h.key, name);
-  else if (g.verb === 'checkout' && name !== '-' && fs.existsSync(path.resolve(at, name))) return;
-  else state.on.set(h.key, '$');
+  // git's own name for the last branch here, when this command has not changed it: refs/heads/<name>, empty when detached
+  const last = () => {
+    if (state.was.has(h.key)) return state.was.get(h.key);
+    const ref = state.trees.has(h.key) || !fs.existsSync(h.dir) ? null : git(h.dir, ['rev-parse', '--symbolic-full-name', '@{-1}']);
+    return ref === null ? '$' : ref === '' ? null : ref.replace(/^refs\/heads\//, '');
+  };
+  // the remotes that have a branch of that name, each written <remote>/<name>
+  const remotes = () => (fs.existsSync(h.dir) ? (git(h.dir, ['remote']) || '').split('\n').filter(Boolean) : []);
+  if (args.some((w) => /^(?:-d|--detach)$/.test(w))) put(null);
+  else if (name === '-') put(last());
+  else if (args.some((w) => /^(?:-t|--track(?:=direct)?)$/.test(w))) {
+    // makes the local branch the remote one is named for; it fails where that is there already
+    const r = remotes().find((x) => name.startsWith(`${x}/`));
+    const b = r && has(`refs/remotes/${name}`) ? name.slice(r.length + 1) : null;
+    put(b && !isBranch(b) ? b : '$');
+    if (b) state.made.add(b);
+  } else if (isBranch(name)) put(name);
+  else if (g.verb === 'checkout' && fs.existsSync(path.resolve(at, name))) return;
+  // a branch exactly one remote has is made here under the same name, unless git is told not to guess
+  else if (!UNREAD.test(name) && !args.includes('--no-guess') && !has(name) && remotes().filter((r) => has(`refs/remotes/${r}/${name}`)).length === 1 && git(h.dir, ['config', '--type=bool', '--get', 'checkout.guess']) !== 'false') { put(name); state.made.add(name); }
+  else put('$');
 }
 
 // ---- which repository ----
