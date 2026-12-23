@@ -153,7 +153,10 @@ function teamStatus(projectRoot, { now, staleHours, open, self, bdCheck, host, o
   const expected = expandInstances(team);
   const expectedIds = new Set(expected.map((i) => i.instance));
   const served = [];
-  const isOpen = (instance, entry) => !Array.isArray(open) || Boolean(self && entry.session_id === self)
+  // this host as team.json names it; a name it does not know tells nothing about where a role runs
+  const here = [host, process.env.DELIVERY_HOST, require('os').hostname().split('.')[0]].find((h) => h && expected.some((i) => i.role.host === h));
+  const isOpen = (instance, entry) => !Array.isArray(open) || Boolean(here && entry.host !== here) // another host's sessions are not in this list
+    || Boolean(self && entry.session_id === self)
     || open.some((s) => s && s.sessionId && (s.sessionId === entry.session_id || s.sessionId === entry.remote_session_id))
     || require('./lib/one-session.js').liveOf(instance, { roleDir: entry.role_dir, live: open, prefix: team.prefix }).length > 0;
 

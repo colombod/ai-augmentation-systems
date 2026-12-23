@@ -439,7 +439,10 @@ function untrackBeadsLog({ projectRoot, env, say }) {
   } finally {
     if (there) fs.renameSync(aside, file);
   }
-  if (!c.ok) say(`  beads: ${log} is still tracked, so a push into this folder can be refused: ${(c.err || c.out).slice(0, 200)}`);
+  if (c.ok) return;
+  git('reset', '-q', '--', '.beads/.gitignore'); // nothing half done stays staged
+  fs.writeFileSync(ignore, had);
+  say(`  beads: ${log} is still tracked, so a push into this folder can be refused (the steps are in docs/reference.md, "A push into the shared project folder is refused"): ${(c.err || c.out).slice(0, 200)}`);
 }
 
 function setUpBeads({ projectRoot, prefix, env, dryRun, w, say, skipPublish = false }) {
@@ -708,7 +711,7 @@ function talkLines({ team, prepared, host, opens, permissionMode }) {
   const talk = `  Talk to the ${name}${chief ? '' : ' (this team has no Chief of Staff)'}: `;
   if (!open.id) return [`${talk}${startCommand(roleDir, instance, permissionMode, team.prefix)}`];
   return [`${talk}cd ${shellQuote(roleDir)} && claude --resume ${shellQuote(open.id)}${modeFlagOf(permissionMode)}`,
-    '  Wait while /delivery:team shows that role as live: two sessions on one conversation lose messages.'];
+    '  Do it once /delivery:team shows that role as `not running` (its first turn has ended), not while it shows `missing` or `live`: two sessions on one conversation lose messages.'];
 }
 
 function startCommand(roleDir, instance, permissionMode, prefix) {

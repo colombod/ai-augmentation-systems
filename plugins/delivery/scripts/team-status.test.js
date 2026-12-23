@@ -71,6 +71,12 @@ test('live needs an open session: a role that joined and whose session ended is 
   assert.match(renderStatus(s), /\| delivery-lead \| delivery-lead \| pc \| sonnet \| c \| not running \|/);
   assert.match(renderStatus(s), /^not running: the role joined and its session has ended\./m);
   assert.doesNotMatch(renderStatus(teamStatus(root, { now: NOW, staleHours: 2, open: [{ sessionId: 'a' }, { sessionId: 'b' }, { sessionId: 'c' }, { sessionId: 'd' }] })), /not running/);
+  // the list is of this host only: a role on another one keeps what the roster says
+  const named = teamStatus(root, { now: NOW, staleHours: 2, open }).rows.find((r) => r.instance === 'builder-2').host;
+  registerInstance(root, { instance: 'delivery-lead', session_id: 'c', host: 'far', model: 'sonnet', role_dir: '/t/delivery-lead', now: NOW });
+  assert.equal(state({ open, host: named })['delivery-lead'], 'live');
+  registerInstance(root, { instance: 'delivery-lead', session_id: 'c', host: named, model: 'sonnet', role_dir: '/t/delivery-lead', now: NOW });
+  assert.equal(state({ open, host: named })['delivery-lead'], 'not running');
   // the session that runs the command is running, listed or not (/delivery:team join checks its own row)
   assert.equal(state({ open: [], self: 'c' })['delivery-lead'], 'live');
   // a list that could not be read claims nothing about sessions, and says so

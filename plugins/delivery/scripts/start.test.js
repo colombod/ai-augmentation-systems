@@ -617,10 +617,23 @@ test('start: the local log bd writes on every close is not tracked, so a role cl
   git(root, 'add', '-A'); // whatever else set-up left is committed; the log must not come back with it
   if (git(root, 'status', '--porcelain').trim()) git(root, '-c', 'user.name=t', '-c', 'user.email=t@t.test', 'commit', '-qm', 'rest');
   assert.equal(git(root, 'ls-files', '--', '.beads/interactions.jsonl'), '');
-  git(clone, 'pull', '-q', '--rebase');
+  git(clone, '-c', 'user.name=t', '-c', 'user.email=t@t.test', 'pull', '-q', '--rebase');
   git(clone, 'push', '-q', 'origin', 'HEAD');
   assert.equal(fs.readFileSync(path.join(root, 'plan.md'), 'utf8'), 'a plan change\n');
   assert.match(fs.readFileSync(log, 'utf8'), /int-2/);
+});
+
+test('start: a commit hook that refuses leaves nothing of the log step staged, and the message says where the steps are', () => {
+  const { root } = projectWithOrigin();
+  const hook = path.join(root, '.git', 'hooks', 'pre-commit');
+  fs.mkdirSync(path.dirname(hook), { recursive: true });
+  fs.writeFileSync(hook, '#!/bin/sh\nif git diff --cached --name-status | grep -q "^D.*interactions"; then echo no; exit 1; fi\n', { mode: 0o755 });
+  const r = scaffold(root);
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /interactions\.jsonl is still tracked, .*docs\/reference\.md/);
+  assert.equal(cp.execFileSync(GIT, ['diff', '--cached', '--name-only'], { cwd: root, encoding: 'utf8' }), '');
+  assert.equal(cp.execFileSync(GIT, ['status', '--porcelain', '--', '.beads/.gitignore', '.beads/interactions.jsonl'], { cwd: root, encoding: 'utf8' }), '');
+  assert.equal(fs.readFileSync(path.join(root, '.beads', 'interactions.jsonl'), 'utf8'), '{"id":"int-1"}\n');
 });
 
 test('start: a publish refused with HTTP 403 names the network policy and where to publish from; a dry run says it would publish', () => {
