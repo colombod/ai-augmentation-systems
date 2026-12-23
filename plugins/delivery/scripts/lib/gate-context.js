@@ -36,24 +36,39 @@ function freshRoot(root, { env = process.env, everyMs = 60e3, now = Date.now() }
 }
 
 // { root, roleId, instance, actor, team, roleDir } for this session; role fields are null outside a role session.
-function whoAmI({ cwd = process.cwd(), env = process.env, project } = {}) {
-  let valid = null;
-  try {
-    const { findRoleMarker, validMarker } = require('../../hooks/scripts/role-context.js');
-    valid = validMarker(findRoleMarker(cwd));
-  } catch (err) { valid = null; }
-  const root = valid ? valid.marker.project_root : (project ? path.resolve(project) : findProjectRoot(cwd));
+// Which role session runs the command is read from the processes above it (lib/session-identity.js), never from
+// the command's own environment or working directory, which the caller sets: `cd <another role's folder> &&
+// DELIVERY_ROLE=<its instance> node <script>` is still the caller's own session. A role session above: its role and
+// its project, whatever the command, its directory or --project say. No role session above (a shell, the host job,
+// a Claude Code session in no role folder): outside any role session, as before, whatever role the command's
+// variables or directory name (they never grant one). Refused, with the reason (an Error whose code is
+// IDENTITY_REFUSED): a session is above and its role cannot be established, or the processes cannot be read while
+// the command names a role. procs (tests): the processes above; identity: one already read.
+const IDENTITY_REFUSED = 'DELIVERY_IDENTITY_REFUSED';
+function identityError(why) {
+  const err = new Error(`which role session runs this command cannot be established, so nothing that needs a role is done: ${why}. Run it as a command of the role session itself, outside any sandbox, or from a shell outside every role folder with no DELIVERY_ROLE variable set.`);
+  err.code = IDENTITY_REFUSED;
+  return err;
+}
+function whoAmI({ cwd = process.cwd(), env = process.env, project, procs, identity } = {}) {
+  const SI = require('./session-identity.js');
+  const id = identity || SI.identify(procs ? { procs } : {});
+  const j = SI.judge(id, cwd, env);
+  if (j.refused) throw identityError(j.refused);
+  if (j.role) {
+    freshRoot(id.projectRoot, { env });
+    return { root: id.projectRoot, team: id.team, roleId: id.roleId, instance: id.instance, actor: SI.sessionActor(id), roleDir: id.roleDir };
+  }
+  return outsideWho({ cwd, env, project });
+}
+// whoAmI outside any role session: the project named, else the one the directory is in. For a caller that makes
+// its own refusal from the identity (watchdog.js) where whoAmI refuses.
+function outsideWho({ cwd = process.cwd(), env = process.env, project } = {}) {
+  const root = project ? path.resolve(project) : findProjectRoot(cwd);
   if (root) freshRoot(root, { env });
-  let team = valid ? valid.team : null;
-  if (!team && root) { try { team = loadManifest(root).team; } catch (err) { team = null; } }
-  return {
-    root,
-    team,
-    roleId: valid ? valid.role.id : null,
-    instance: valid ? valid.marker.instance : null,
-    actor: valid ? (env.BEADS_ACTOR || valid.marker.actor) : (env.BEADS_ACTOR || null),
-    roleDir: valid ? valid.roleDir : null,
-  };
+  let team = null;
+  if (root) { try { team = loadManifest(root).team; } catch (err) { team = null; } }
+  return { root, team, roleId: null, instance: null, actor: env.BEADS_ACTOR || null, roleDir: null };
 }
 
 function readStory(root, bead) {
@@ -176,4 +191,4 @@ function sessionMarker(cwd, env = process.env) {
   return own;
 }
 
-module.exports = { sessionMarker, markerAt, freshRoot, whoAmI, readStory, gateInputs, maxUnverified, writerProblem, recordChecker, ownerRecord, EVIDENCE_WRITERS };
+module.exports = { sessionMarker, markerAt, freshRoot, whoAmI, outsideWho, identityError, IDENTITY_REFUSED, readStory, gateInputs, maxUnverified, writerProblem, recordChecker, ownerRecord, EVIDENCE_WRITERS };

@@ -1,5 +1,6 @@
 require('./testing/role-env.js').clearRoleEnv();
 const test = require('node:test');
+const FP = require('./testing/fake-procs.js');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
@@ -158,6 +159,27 @@ test('upgrade-teams: the host manager reaches any product on the host; a Chief o
   assert.ok(fc2.installs().some((c) => c.cwd === od && c.argv[1] === 'update'));
 });
 
+test('upgrade-teams (0.65.24): a paused product still gets the restart pass; what it restarts is said as done under the pause, what it holds is said with the pass\'s reason', () => {
+  const h = host({ released: '0.65.18' });
+  const fc = fakeClaude(h, { next: '0.65.19' });
+  const live = [
+    { sessionId: 'b1', cwd: h.acme.dirs.builder, status: 'idle', pid: 2 },
+    { sessionId: 'p1', cwd: h.garden.dirs['product-manager'], status: 'idle', pid: 3 },
+  ];
+  const calls = [];
+  const held = 'the owner has paused the work; it is not served by the plugin\'s own unit, and a restart outside one stops its Remote Control server and starts a new one, so it waits for the pause to lift';
+  const revive = (root, team, o) => {
+    calls.push({ root, only: o.restartOnly });
+    if (root === h.acme.root) return { restarted: { builder: { unit: 'delivery-role-builder-x.service' } }, a: { restart: true, stale: [] } };
+    return { restarted: {}, a: { restart: true, stale: [{ instance: 'product-manager', stale: { held } }] } };
+  };
+  const r = go(h, [], fc, { live, revive, reviveDeps: { loadedOf: () => '0.65.18', pausedOf: () => true } });
+  assert.deepEqual(calls.map((c) => [path.basename(c.root), c.only]), [['acme', ['builder']], ['garden', ['product-manager']]], 'the pause no longer skips the restart pass');
+  assert.match(r.out, /acme\/builder: restarted onto 0\.65\.19 \(under the owner's pause: it was running and idle, and the restart starts no work\)/);
+  assert.match(r.out, /garden\/product-manager: restarts when idle: the owner has paused the work; it is not served by the plugin's own unit/);
+  assert.doesNotMatch(r.out, /restarts when idle: not restarted/);
+});
+
 test('upgrade-teams: an idle session on an old version is restarted; a busy one is listed as restarts when idle (exit 3); the caller\'s own is never restarted and its one command is printed', () => {
   const h = host({ released: '0.65.18' });
   const fc = fakeClaude(h, { next: '0.65.19' });
@@ -310,8 +332,15 @@ test('upgrade-teams: a role session with every role variable blank on the comman
   // blank variables inside a sandbox any session can make around a command are not a run from outside either
   const wrapped = run(t, sealed);
   assert.equal(wrapped.code, 1);
-  assert.match(wrapped.out, /^upgrade-teams\.js: refused: whether a role session runs this command cannot be read \(process 1 here is bwrap.*\), and this sandbox is one any session can make around a command\. Run it outside the sandbox\.$/);
+  assert.match(wrapped.out, /^upgrade-teams\.js: refused: whether a role session runs this command cannot be read \(process 1 here is bwrap.*\), and this sandbox is one any session can make around a command, so it is not taken as a run from outside any role session \(a container that is itself a user namespace, .* a known gap, and there it runs from the Chief of Staff's own session\)\. Run it outside the sandbox\.$/);
+  // nor is a session Claude Code's background service hosts inside a role session's unit: that role session can
+  // ask the service for one. A dry run changes nothing and still runs
+  const hosted = FP.hostedSession(t.h.base, { unit: 'delivery-role-chief-of-staff-0a1b2c3d.service' });
+  const fromHosted = run(t, hosted);
+  assert.equal(fromHosted.code, 1);
+  assert.match(fromHosted.out, /^upgrade-teams\.js: refused: the Claude Code session that runs this command is hosted by Claude Code's background service, which runs inside delivery-role-chief-of-staff-0a1b2c3d\.service, the unit of a role session: .* Run it from a terminal, or leave it to the watchdog's host run\.$/);
   assert.deepEqual(t.fc.calls, []);
+  assert.notEqual(U.main(['--dry-run'], { env: blank, cwd: t.h.base, procs: hosted, config: t.h.config, run: t.fc.run, bin: 'fakeclaude', home: t.h.base, live: [], rootDeps: t.h.rootDeps }).code, 1);
 });
 
 test('upgrade-teams: a restart-only run refreshes nothing, installs nothing and prepares nothing; a time budget stops new folders and names them', () => {

@@ -87,21 +87,24 @@ session its role and keep it:
   made absolute), then the usual install places and node's directory. A session started by a
   service manager (systemd, launchd, Remote Control) then still finds bd. A re-prepare refreshes a
   PATH it wrote earlier and never replaces one the user set (an empty one included); `start` re-prepares
-  a role prepared before PATH was written. Run from a role session (`DELIVERY_ROLE` set), it prepares
-  only for Staffing, or for the steward of the instance's host (judged from the caller's own
-  `team.json` entry), refuses a `--user` that differs from the role's saved actor, and otherwise exits
-  non-zero with one line naming who may prepare, writing nothing; `start.js` outside a role prepares
+  a role prepared before PATH was written. Run from a role session (the session above the command, read
+  as under "Which session runs the command" below; a `DELIVERY_ROLE` on the command grants nothing), it
+  prepares only for Staffing of the same project, or for the steward of the instance's host (judged from
+  the caller's own `team.json` entry), refuses a `--user` that differs from the role's saved actor, and otherwise exits
+  non-zero with one line naming who may prepare, writing nothing; where that session cannot be read while
+  the command names a role, it is refused with the reason. `start.js` outside a role prepares
   every instance. It refuses to write a marker missing any of instance, role, project_root, actor,
   host, model or prepared_at, naming the field. The marker and `.claude/settings.json` or
   `settings.local.json` of a role directory are written only by `prepare-role`; no role writes them (a rule the role keeps; nothing checks it).
 - **Registering a session on the roster.** The plugin registers no hook, so a role session registers
   itself: `node <plugin>/scripts/team-join.js register`, run in its role directory (the `team` and `join`
   skills run it as step 4, then read `team-status.js`). It writes only that session's own entry through
-  `lib/roster.js` and its lock (instance, session id from `CLAUDE_CODE_SESSION_ID`, host and model from
-  the role marker, role directory, plugin version, `joined_at`, `last_seen`), so the row is `live` within
-  the staleness window; running it again only moves `last_seen` and the session id; a directory with no
-  `.delivery-role.json`, an instance not in `team.json`, a `DELIVERY_ROLE` that names another instance or
-  a missing session id is refused with one line and nothing is written. It also records the session's own transcript path (derived from the session id), and `team-status.js` and the watchdog read the transcript's modification time as activity as well as `last_seen`, which nothing else refreshes: a session that stays quiet past the staleness window shows `stale` unless it runs `register` again. Under `DELIVERY_WAKE=fork` it
+  `lib/roster.js` and its lock (instance from the role session above the command, read as under "Which
+  session runs the command" below, never from the command's directory or variables; session id from
+  `CLAUDE_CODE_SESSION_ID`; host and model from that session's role marker, role directory, plugin version, `joined_at`, `last_seen`), so the row is `live` within
+  the staleness window; running it again only moves `last_seen` and the session id; no role session above
+  the command, a role session that cannot be read, an instance not in `team.json` or a missing session id
+  is refused with one line and nothing is written. It also records the session's own transcript path (derived from the session id), and `team-status.js` and the watchdog read the transcript's modification time as activity as well as `last_seen`, which nothing else refreshes: a session that stays quiet past the staleness window shows `stale` unless it runs `register` again. Under `DELIVERY_WAKE=fork` it
   records a fork beside the open session, as below. Claude Code loads the role's `CLAUDE.local.md` by
   itself.
 - **Hooks.** `hooks/hooks.json` registers one script, `record-invocation.js` (the invocation recorder, non-blocking, writing only with `DELIVERY_LEDGER=1`). The other scripts under `hooks/scripts/` are not registered, are not run by the plugin and enforce nothing; the plugin installs no user-level hook. What does hold is the native permission settings `prepare-role` writes, and the checks the plugin's own scripts make when run.
@@ -446,7 +449,9 @@ without one. A bead with no script yet (one that states its own criteria) is ref
 command line too: plan it and refine its commands first, so no check bead is dispatched with nothing
 to run. The runner
 checks out the bead's deployed sha (the full sha) in `verify/<bead>-<sha12>` of the role directory,
-runs the command there with the role's variables cleared (a step refined with `--as-role` keeps the
+runs the command there with the role's variables cleared and `DELIVERY_ROLE_DROPPED=1` set, so the
+Reality Checker's session above the step lends it no role (a convenience, not a protection: a step that
+unsets the variable is the Reality Checker's command again; a step refined with `--as-role` keeps the
 Reality Checker's own role variables instead, and only for the one command that needs them,
 `[cd <role directory> &&] node <path>/operator.js sync [--format-check] [--all] [--json]`: refine and the
 runner refuse the mark on any other command, so no row, review or bead is written in the checker's name
@@ -493,8 +498,9 @@ any program (python, node) that spawns bd. Through those it can write any label 
 `evidence_head` to match a forged row. The durable control is not the label: a tier-1 fix and a
 verified story also need the evidence and owner-record checks, and the done gate re-verifies a close
 from the evidence chain against its recorded head and from the owner's records, so a state label alone
-never closes a story. Beyond that, a builder could also edit a story file (which a ready hash then refuses as D1), or start a script from
-another role's directory with that role's `DELIVERY_ROLE` set; `BEADS_ACTOR` is self-declared. What the gates do is make the
+never closes a story. Beyond that, a builder could also edit a story file (which a ready hash then refuses as D1);
+starting a script from another role's directory with that role's `DELIVERY_ROLE` set no longer gives that role
+(since 0.65.24 the scripts read the session above the command, for a command that stays under its session), but `BEADS_ACTOR` given to bd directly is self-declared. What the gates do is make the
 honest path the easy one, refuse the plain shortcuts the Vault took, and leave a record that an
 independent review can check.
 
@@ -1029,9 +1035,13 @@ The owner runs the enterprise; the Chief of Staff runs the team for the owner (R
   `.delivery`), move or `git checkout -- .delivery/goal.json`; committing it is fine. This is a
   discipline aid, not a boundary: a role whose lane is `any` (builders, the Spike Researcher) can still
   write the file through `python3 -c`, `node -e`, `cd .delivery && echo > goal.json`,
-  `git checkout <rev> -- .`, `git reset --hard` and similar, and can write evidence rows by hand. A
-  session can also pose as another role by running a script from that role's directory with its
-  `DELIVERY_ROLE` set. A hand-written value is inert because every read re-checks its record. A
+  `git checkout <rev> -- .`, `git reset --hard` and similar, and can write evidence rows by hand. Posing
+  as another role by running a script from that role's directory with its `DELIVERY_ROLE` set no longer
+  gives that role (0.65.24): the scripts read the session above the command, so the command acts as its own
+  session's role. That holds for a command that stays under its session. It is not a boundary between two
+  sessions of one account: a session that starts a new Claude Code session in another role's folder, or hands a
+  command to the service manager or cron, is not stopped by this check ("Which session runs the command" lists
+  what it does not stop). A hand-written value is inert because every read re-checks its record. A
   hand-written evidence row is refused at pause time (no matching recorded head), but a session that
   can also rewrite the bead's metadata can forge one. Both are cooperative trust, detectable in git
   history.
@@ -1394,7 +1404,13 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   is a plain detached child. When systemd-run refuses the scope (it does so at once, before the session
   runs), the session is started once as a plain child, and only while the role still has no live
   session in a fresh list; otherwise nothing starts, no wake is logged and its messages stay waiting
-  (`start.js --launch` says "not started"). The host manager's own unit is its own cgroup already; a unit written by
+  (`start.js --launch` says "not started"). No plain child is started from inside a role session's unit
+  (`delivery-role-...`, `delivery-host-manager.service`: the Chief of Staff's or the host manager's own session
+  starting another role, or a session Claude Code's background service hosts there), with systemd-run refusing
+  the scope or not found (0.65.24): the child would stay in that unit's cgroup, where every command of the new
+  session that needs its role is refused as run in another role's unit. The role stays missing, the line and a
+  `held` row (`held: role-unit`) say why, and a pass run outside every role session's unit (the watchdog's host
+  job, a terminal) starts it. The host manager's own unit is its own cgroup already; a unit written by
   hand outside the plugin, such as a Chief of Staff's Remote Control service, is the one start path the
   plugin cannot reach); never before the session's own usage limit resets (then once,
   for everything due). Past a limit the stall stays an alarm: "Alarm only: <session>: <reason>". A usage
@@ -1447,7 +1463,7 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   host manager run `install` and `uninstall` from their own sessions (lane group `watchdog-install`), for their own
   project and, with `--project <root>`, for a product that both (1) has a committed team.json (read from git HEAD, never the working file) naming their project in `served_by` on its chief-of-staff role and
   (2) is a product the host knows: on the host manager's team list, or with a prepared team folder whose role markers name it (a repository that only claims to be served is refused)
-  (the host manager: any team on the host's list). The script refuses every other role and every other project; `session-address.js --project` follows the same rule, `upgrade-teams.js` reads "outside any role session" the same way, and `host-manager.js restart`/`tick`, `team-revive.js start` and `watchdog.js pass --record` judge the role of the session that runs them, not a `DELIVERY_ROLE_ID` on the command. Every other script still takes the role from the role marker in the command's directory when `DELIVERY_ROLE` names its instance (`lib/gate-context.js whoAmI`), which a command can set: those checks keep a role to its own work by mistake, not against a command written to get past them.
+  (the host manager: any team on the host's list). The script refuses every other role and every other project; `session-address.js --project` follows the same rule, `upgrade-teams.js` reads "outside any role session" the same way, and `host-manager.js restart`/`tick`/`run-session`, `team-revive.js start` and `watchdog.js pass --record` judge the role of the session that runs them. With no role session above, the role the command's own variables and directory name (`DELIVERY_ROLE_ID=host-manager node host-manager.js restart`) is judged only where "outside any session" is established (a shell, the host job, a plain session: point 4), where naming a role can only get the command refused; where it is not established (point 7) nothing the command says is read, and these are refused whatever its variables. Since 0.65.24 these scripts decide by the role of the session too: `lib/gate-context.js whoAmI` (the writers that use it: `goal.js`, `owner-queue.js`, `evidence.js`, `ready.js`, `merge-gate.js`, `review.js`, `a3.js`, `andon.js`, `assumptions.js`, `warnings.js`, `wave.js`, `plan.js`, `plan-sync.js`, `reality-check.js`, `verify-run.js`, `surface.js`, `watch.js`, `versions.js`), `operator.js`, `outage-drill.js`, `team-join.js`, `review-run.js`, `prepare-role.js`, `plugin-local.js`, `upgrade-teams.js` and `start.js` (`--migrate --apply`, `--owner-record`). Not every script that writes has such a check: `team-role.js` and `materialise.js` have none (the lane's rules, and for a role's change the owner's record, are what holds them), and `start.js --launch` starts the team's sessions with no caller check of its own (the folders it prepares, the unit `--keep-alive` installs and the host job it installs are each checked by the script that writes them: `prepare-role.js`, `host-manager.js install-role`, `watchdog.js install --apply`). A role session above is that role whatever the command's directory and variables say; a plain session or none is outside any role session, as before; a command that names a role (a role variable, or a role marker in or above its directory) where the session above cannot be read, or is not clear, is refused with the reason. The role variables of a command can only take a role away: `DELIVERY_ROLE_DROPPED=1` (set by `verify-run.js` on the steps it runs) makes a role session's command refused where a role is needed. That variable is a convenience for a caller that means to drop its role, not a protection: the step it is set on can unset it. The hooks read the role from their own process's environment, which the session that runs them set; the session id a script reads from `CLAUDE_CODE_SESSION_ID` (`team-join.js`, `operator.js`'s own transcript) is still the command's to set.
   Nothing installs it by itself. `wake` and `run` are refused to every role session, and `install` and
   `uninstall` to every role but those two. Only `check` (and `pass` without `--record`) runs in any role session.
   - **Which session runs the command** is read by the script from the processes above it
@@ -1460,45 +1476,135 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
     `/proc/self` gives and must carry the number the command runs as, and process 1 is the machine's first
     process only when the command is in the machine's first process namespace (`/proc/<pid>/ns/pid` is
     `pid:[4026531836]`): the name of process 1 is not read, because a command can run any program as process 1
-    of a namespace of its own. A process is Claude Code when the kernel names it `claude`, its program file
-    is `claude` or `.../claude/versions/<version>`, its first argument is `claude`, or it is node running
-    `claude-code/.../cli.js`. Then:
+    of a namespace of its own. A process is Claude Code when its program file is `claude` or
+    `.../claude/versions/<version>`, or it is node or bun (a file named with its version too: `node-22`) that the
+    kernel names `claude` (the title a node install gives itself) or that runs `claude-code/.../cli.js`; a first
+    argument of `claude` alone is not enough (`exec -a claude node x.js` is node to the kernel), and neither is
+    the name of a link node was started through, which the kernel shows only on a node that does not name its
+    own main thread (node 24 does). Claude Code's background service (`claude daemon run`) and
+    the process that holds a session's terminal for it (`claude bg-pty-host`) are not sessions and say nothing; a
+    session under them is *hosted*. Then:
     1. A Claude Code process above the command whose working directory is in a role folder (a `.delivery-role.json`
-       in or above it): that marker is the role, whatever the command's environment and directory say. One that
-       runs in no role folder and was started with the role variables in its own environment (which no command it
-       runs can change) is for the folder that environment's `DELIVERY_ROLE_DIR` names.
+       in or above it): that marker is the role, whatever the command's environment and directory say. Nothing
+       else gives a role. The role variables in a session process's own environment do not (0.65.24): in 0.65.22
+       and 0.65.23 a session in no role folder acted for the folder its `DELIVERY_ROLE_DIR` named, and the
+       background service keeps the environment of the session that first started it and hands it to every
+       session it hosts, in any folder, so each of those acted as the role that happened to start the service. A
+       hosted session in no role folder is now a plain session; a hosted session started in a role folder is that
+       folder's role, and its records carry the folder's marker's actor. A session nothing hosts, in no role
+       folder, started with a role's variables and with no session in a role folder above it, is refused. What
+       this ends: a background session a role starts (`claude --bg`) in a folder that is not its role folder no
+       longer acts as that role.
     2. Every Claude Code process above the command that is for a role folder must be for the same one. A session
-       started inside another (a `claude`, or a program named `claude`, run from a role session in another role's
-       folder or with another role's variables) is refused: the role is not clear.
+       started inside another (a `claude`, or a program that passes for it, run from a role session in another
+       role's folder) is refused: the role is not clear.
     3. The marker must be its folder's own: its instance is in its project's team.json and not retired, a `role`
-       it names is that instance's, the folder is named for the instance, and it is where the project keeps it
-       (`<project>-team/<instance>` beside the project, or the roster's `role_dir`). Inside a unit the plugin wrote
-       for a role session (`delivery-role-<instance>-<hash>.service`, `delivery-role-<instance>-<ms>.scope`,
-       `delivery-host-manager.service`), the unit's name and the `DELIVERY_ROLE` the unit started the process with
-       must be that instance; a command in such a unit with no role session above it (started detached) is refused.
+       it names is that instance's, the folder is named for the instance, and it is where the project keeps it:
+       `<project>-team/<instance>` beside the project, the folder `prepare-role.js --team-dir` recorded in the
+       roster when it made it (`role_dirs`: without it a team prepared with `--team-dir` could never
+       register), or the `role_dir` the session registered from. The role must also be the one the committed
+       team.json gives the instance (0.65.24): the manifest at git `HEAD` is read, with a git taken from
+       the places a system keeps it (`/usr/bin/git` and the like) or the session process's own `PATH`, never the
+       command's, with none of the command's git variables and with replace refs off (`GIT_NO_REPLACE_OBJECTS=1`:
+       `git replace` put an edited file in the committed one's place with no commit). A working team.json that
+       gives the instance another role than the committed one, or lists an instance the committed one does not,
+       is refused. So is a read that fails where a repository is: a broken repository or configuration, a git
+       that does not answer in 10 seconds, and a `HEAD` that names no commit while the repository has any ref
+       (`git checkout --orphan`). One failed read is passed: git's own refusal of a repository another account
+       owns (`fatal: detected dubious ownership`, as the first line git prints; the same words elsewhere in its
+       output, which a path in a broken include can put there, are a failed read). When the first git cannot
+       read the repository, the next ones of those places are asked before the read counts as failed, and only
+       those that are the administrator's own (the file and every directory above it belong to root and no other
+       account can write them): a program called `git` in a directory of the session's `PATH` that its account
+       can write is never asked after a read the session broke. So a newer git the session's own account
+       installed is not asked either, and a repository that only such a git reads still refuses the project's
+       role sessions. Not refused, because nothing is committed to compare with: a project that is not a git
+       repository, a repository with no commit and no ref, and one that has never committed its team.json
+       (`team-role.js` and `start.js` commit the manifest when they write it). That is a first setup, and it is
+       also what a session with a shell can make of a committed project (it moves `.git` aside, or deletes every
+       ref): the committed manifest is a record against a quiet edit, not a lock. Inside a
+       unit the plugin wrote for a role session (`delivery-role-<instance>-<hash>.service`,
+       `delivery-role-<instance>-<ms>.scope`, `delivery-host-manager.service`), the unit's name and the
+       `DELIVERY_ROLE` the unit started the process with must be that instance; a command in such a unit with no
+       session above it (started detached) is refused, except `host-manager.js run-session` as the unit's own
+       start (0.65.23): the unit is the one of the instance it is asked to run (its role read from the project's
+       team.json, so a host manager instance named for its machine starts too, 0.65.24), and the unit's main
+       process, as the service manager gives it (`systemctl show`, from a fixed place, with none of the command's
+       variables, 5 seconds at most), is that command or above it (the project's launcher starts the script as
+       its child). A command started detached has left the main process and is refused. Where the service manager
+       cannot be asked (no `systemctl`, an error, no answer in time) or names no main process yet, the topmost
+       process above the command must be held by the service manager, be in that unit, and carry the mark systemd
+       leaves on what it starts (`SYSTEMD_EXEC_PID` equal to its own number), as in point 6. Before, one such
+       call that failed, was slow or answered 0 refused the unit's own start, and the unit restarted without end.
+       A command left behind in the unit can give itself that mark, so where the service manager cannot be asked
+       it passes for the unit's start; all it can start by that is the instance of the unit it is in, which that
+       role's session may start anyway. A hosted session is not compared with the unit or the variables: both
+       are the background service's.
     4. A Claude Code process above that is for no role folder: a plain session, treated as a shell outside any
-       role session. No Claude Code process above, read up to the machine's first process: outside any session.
-       In both cases the command's own `DELIVERY_ROLE`, `DELIVERY_ROLE_ID`, `DELIVERY_ROLE_DIR` and a role marker
-       in or above its directory are still read, and can only refuse (they are judged as before); they never grant.
+       role session, with one exception: a session hosted by a background service that runs inside a role
+       session's unit (the service was started from that role session, and starts a session for whoever asks it,
+       that role session included). Reads run there as from outside; what only a run from outside may write is
+       refused (point 7). No Claude Code process above, read up to the machine's first process: outside any
+       session, when the command also shows where it came from (point 6). In both cases the command's own
+       `DELIVERY_ROLE`, `DELIVERY_ROLE_ID`, `DELIVERY_ROLE_DIR` and a role marker in or above its directory are
+       still read, and can only refuse (they are judged as before); they never grant: a command that names the
+       host manager or the Chief of Staff is let through only where the same command naming no role is. In the
+       hosted session excepted above, and in the sandbox of point 7, a write is refused whatever they say. That
+       was not so before the second review of 0.65.24: there `host-manager.js restart`, `tick` and `run-session`,
+       `team-revive.js start` and `watchdog.js pass --record` took the role from the command's variables, and
+       every session the background service hosts carries the variables of the role session that first started
+       the service. More than 64 processes above a command is refused, never read as "none above" (0.65.24).
     5. Where the processes cannot be read to the machine's first process (a sandbox or container with a process
        namespace of its own; a `/proc` that is missing or is not the kernel's; `ps` failing; Windows) and the
-       command names a role (one of those variables set, or a role marker in or above its directory), `install`
-       and `uninstall` are refused with the reason and what works: run it as a command of the Chief of Staff's or
-       the host manager's own session outside any sandbox, or from a shell outside every role folder with no
-       `DELIVERY_ROLE` variable set. With nothing naming a role, the command runs as from outside and says that the
-       processes could not be read, with one exception in point 6. On macOS a process's environment is not read,
-       so point 3's `DELIVERY_ROLE` comparison is not made there, the namespace checks do not exist there (process
-       1 is known by its name, `launchd`), and the reader is built to the documented output of `ps` and `lsof` and
-       tested on canned output only.
-    6. A user namespace is a sandbox any session can make around a command (`bwrap`, `unshare`), and inside one a
-       command can hide the processes above it, or lay other processes' entries over them. The command is in one
-       unless `/proc/<pid>/ns/user` is `user:[4026531837]` and `/proc/<pid>/uid_map` maps every id. Inside one,
-       "no role session is above" is never concluded (the answer is "cannot be read"), and `install --apply`,
-       `uninstall` and `upgrade-teams.js` (other than `--dry-run`) are refused even when nothing names a role;
-       a dry run of `install` still runs and says so. A process namespace made by the machine's administrator
-       (a container in the machine's own user namespace) is not that: with nothing naming a role the command
-       installs there as a shell does. `watchdog.js wake` and `run`, `host-manager.js restart` and `tick` and
-       `team-revive.js start` are not refused inside such a sandbox when nothing names a role.
+       command names a role (one of those variables set, or a role marker in or above its directory), the command
+       is refused with the reason and what works: run it as a command of the role session itself outside any
+       sandbox, or from a shell outside every role folder with no `DELIVERY_ROLE` variable set. With nothing
+       naming a role, a read runs as from outside and says that the processes could not be read. On macOS a
+       process's environment is not read, so point 3's `DELIVERY_ROLE` comparison is not made there, the
+       namespace checks and point 6 do not exist there (process 1 is known by its name, `launchd`), and the reader
+       is built to the documented output of `ps` and `lsof` and tested on canned output only.
+    6. A command left behind by what started it (0.65.24; Linux with systemd). `( cmd & )`, `nohup cmd &`, `disown`
+       and `setsid cmd` leave a command running with the service manager as its parent and no session above it;
+       it read as a run from outside any session. "None above" is now taken only when the topmost process above
+       the command shows where it came from: the command has a controlling terminal; or that process runs as
+       another account (sshd, cron, a login); or the service manager started it for a unit, which it is asked
+       (`systemctl show`, from a fixed place, with none of the command's variables) and must name that process as
+       the unit's main or control process (the watchdog's job, a timer's service, `systemd-run --user --wait
+       --pipe ...`). `SYSTEMD_EXEC_PID` in the process's environment is not taken for that, because a command can
+       set it, except where the service manager cannot be asked at all. With none of these, the command is refused
+       when any Claude Code process runs on the machine, and read as from outside when none does (a CI machine).
+       A command whose shell session still runs under a Claude Code process that is not above it is refused too.
+    7. Where "outside any session" is not established, what only a run from outside may write is not written
+       (0.65.24: before, only `watchdog.js install --apply`, `uninstall` and `upgrade-teams.js` refused, and only
+       inside a user namespace). Two cases. A user namespace is a sandbox any session can make around a command
+       (`bwrap`, `unshare`), and inside one a command can hide the processes above it, or lay other processes'
+       entries over them; the command is in one unless `/proc/<pid>/ns/user` is `user:[4026531837]` and
+       `/proc/<pid>/uid_map` maps every id, and inside one "no role session is above" is never concluded. And the
+       hosted session of point 4. In both these are refused, whatever the command's variables and directory
+       name: `watchdog.js install --apply` and `uninstall`; `watchdog.js pass --record`; `upgrade-teams.js` (other
+       than `--dry-run`); `prepare-role.js`; `plugin-local.js`; `host-manager.js install`, `install-role`,
+       `install-front-door`, `restart`, `tick` and `run-session`; `team-revive.js start`; `start.js --migrate
+       --apply` and `--launcher --force`, and the role folders a plain `start.js` prepares. Reads, dry runs and
+       what needs a role anyway run as before. Not refused there: `watchdog.js run` and `wake`. What a pass does
+       is decided by the plugin from the project's record, not by its caller, and the suite's own tests of the
+       host job run it as a real child inside the suite's sandbox, where it cannot be told from a role session's
+       command in a sandbox of its own; a role session that wraps `watchdog.js run` in a sandbox and blanks its
+       variables still gets a pass run, and an automatic upgrade that pass starts is then refused inside
+       (`plugin-local.js`, `prepare-role.js`) and recorded as a failed attempt.
+       **Known gap: a container that is itself a user namespace** (rootless podman or docker, Gitpod, unprivileged
+       LXC) reads as such a sandbox with no session anywhere, so there everything in the list above is refused
+       from a shell, from a plain session and from the host job alike, where before 0.65.24 only `watchdog.js
+       install --apply`, `uninstall` and `upgrade-teams.js` were. The refusal says so. The way round is the role
+       session that may run the command, which is read as its role there too: from the Chief of Staff's own
+       session, `watchdog.js install --apply`, `upgrade-teams.js` for its project and `team-revive.js start`. Two
+       things have no way round there yet: a first setup (`start.js` prepares the role folders before any role
+       session exists, and is refused), and the host job's automatic upgrade (each attempt is refused inside and
+       recorded as failed; the Chief of Staff runs `upgrade-teams.js` instead). A
+       process namespace made by the machine's administrator (a container in the machine's own user namespace) is
+       not such a sandbox: with nothing naming a role a command installs there as a shell does. The test suite
+       runs inside one (`scripts/testing/run-tests.js`), in a cgroup namespace of its own so that a role session's
+       unit above it is not read as the tests' own; its tests give the processes above a command in code
+       (`scripts/testing/fake-procs.js`), never by a variable.
   - **The variables the job is written with** are the session's, not the command's. In a role session
     `CLAUDE_CONFIG_DIR`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `HOME` and `DELIVERY_HOST` are taken from the
     session process's own environment where it can be read (Linux), else from the `env` block `prepare-role.js`
@@ -1512,10 +1618,16 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
     for the Chief of Staff and the host manager) and the deny rules, with the session's permission mode. Nothing
     else: the lane script (`hooks/scripts/lane.js`), which judges a command line in every form (a chain, a
     wrapper, `bash -c`, `eval`, `$(...)`), is not registered in `hooks/hooks.json` and judges nothing in a live
-    session. What the script's check does not stop: a role session that can run any command as the owner's user
-    can write the same files itself, load code into node (`NODE_OPTIONS`), run a changed copy of the script, start
-    a process outside its own process tree and unit (`systemd-run --user`, cron, at), or start a new Claude Code
-    session in another role's folder through Claude Code's background service. The permission settings
+    session. The script's check is one against mistakes and the cheap ways round a refusal, not a boundary
+    between processes of one account. What it does not stop: a role session that can run any command as the
+    owner's user can write the same files itself, load code into node (`NODE_OPTIONS`), run a changed copy of the
+    script, have the service manager start a process for it (`systemd-run --user`, a unit file, a timer: it is
+    then a unit's main process like any other) or hand one to cron or at, give a command a terminal (`script`,
+    tmux), start a new Claude Code session in another role's folder (it is that role's session, whoever started
+    it; through the background service it is not even a descendant of its starter), run a program that passes
+    for Claude Code (a copy of any program saved as `claude`, node with the title `claude`), move its process to
+    another cgroup of the account, or commit a change to team.json (the committed manifest is a record in the
+    project's history, not a lock). The permission settings
     `prepare-role.js` writes deny every role, the `any` lane included, the one-line forms of the commands that
     start a process outside the session or inside a sandbox (`systemd-run`, `at`, `batch`, `crontab`, `bwrap`,
     `unshare`, `nsenter`, `firejail`, `setsid`) and a write of a role marker with a file tool; the same command
@@ -1623,13 +1735,10 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   (`DELIVERY_ROLE`, `DELIVERY_ROLE_ID`, `DELIVERY_ROLE_DIR`) naming the Reality Checker, set before a
   command, through `env` or by `export`. `plan` and a mere mention of the run stay open. A copy of the
   script under another name, or code that loads it some other way, is not seen by the lane. The script
-  also checks its own role: the role marker found from its working directory upwards, never a role a
-  caller passes, with the role variables agreeing with that marker (`DELIVERY_ROLE` its instance,
-  `DELIVERY_ROLE_DIR`, when set, its directory); any role but the Reality Checker's, variables that
-  disagree, or no role session at all are refused. That check guards against a mistake, not against a
-  session set on running the drill: the working directory and the role variables are the caller's to
-  set, so a script of a builder's own can move into the Reality Checker's directory and set them. The
-  control is the consent record, below: without the owner's verified word for this drill on this host,
+  also checks its own role: the role session above the command (read as under "Which session runs the
+  command"), never the command's directory or role variables, which the caller sets; any role but the
+  Reality Checker's, a session that cannot be read, or no role session at all are refused. The
+  control is still the consent record, below: without the owner's verified word for this drill on this host,
   nothing is scheduled or cut. `DELIVERY_HOST`, when set, must name this machine (its short hostname), and `plan` says so when
   it does not. It refuses a record that is not the owner's
   verified word, a cut outside 1 to 30 minutes, a run without `--restart`, and a second drill on the same
@@ -1774,7 +1883,19 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   own unit, by every start pass and by the automatic upgrade (0.65.22: the Chief of Staff's unit was left on the
   old version until a person restarted it), never by a pass run inside that very session, which prints the one
   command that restarts it last (`systemctl --user restart <unit>`, only when its session is idle on the read just before, a
-  `restart` row with the unit; busy, it is named busy and not restarted). A role served by a unit the
+  `restart` row with the unit; busy, it is named busy and not restarted). The owner's pause means no role
+  session is started or woken and no work moves; it does not hold this restart (0.65.24): a session already
+  running and idle on an older plugin, served by the plugin's own unit (in practice the Chief of Staff, up under
+  a pause as the owner's channel), is restarted onto the installed plugin through that unit under the pause, with
+  the same checks and caps, and the line says so (`under the owner's pause: it was running and idle, and the
+  restart starts no work`). Under the pause that restart is made once for an installed version: its `restart`
+  row carries `under_pause`, and a restart onto that version that did not take (the unit found its session live
+  and left it) is not made again while the pause holds; the line says `under the owner's pause a
+  version is tried once`, and it waits for the pause to lift or for the next version. A restart that failed to
+  be made (`systemctl` answered with an error: a `restart-failed` row) is not that one attempt: it is made again
+  at a later pass, held like any start to one an hour and the day's cap. Under a pause a missing role is still not started, a busy session waits, a session
+  outside a unit (whose restart stops its server and starts a new one) and the owner's restart of a session
+  already on the installed plugin wait for the pause to lift, and a pause that cannot be read restarts nothing. A role served by a unit the
   plugin did not write is never restarted: the reply names it (`served by <unit>, which the plugin did
   not write; not restarted: <the fix>`), and with both units on one directory neither is restarted. The
   unit file is read as systemd reads it: `%h` and `~` are the home, `%%` one `%`, and a quoted word one
@@ -2003,8 +2124,9 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   ledger as the shell that installed them. It reloads systemd, enables
   and starts the service and the timer (the service is started at once only when no host-manager
   session is live and the open sessions could be read; otherwise it is only enabled, and the
-  watchdog's start check, which makes the same match, starts it), and says, without running it, when `loginctl enable-linger` is
-  needed for the units to start at boot. A host without systemctl, a team with no `host-manager`
+  watchdog's start check, which makes the same match, starts it), and says, when lingering is off for the account the command runs as (read with
+  `loginctl show-user <account> --property=Linger`, the account's own name, never `USER`), that the host
+  manager starts at login and not at boot, and that `watchdog.js install --apply` turns lingering on. A host without systemctl, a team with no `host-manager`
   instance (Staffing adds one: `team-role.js add host-manager`), a role directory not yet prepared (it
   must exist and hold its role marker `.delivery-role.json`, as `prepare-role.js` writes it, naming the
   role `host-manager` and that very instance; the directory is the roster's `role_dir` when one is
@@ -2185,10 +2307,10 @@ node <plugin>/scripts/upgrade-teams.js [--project <root>] [--dry-run] [--no-rest
 - `versions.js` is read-only. For the whole host by default (every role folder and project folder the install record or a product's manifest names; `--project` narrows to one product and says so), it lists each prepared role folder with the version installed for it (`installed_plugins.json`, local scope), the version a running session of it loaded when that is known, and the version the marketplace releases. It exits 1 and names each folder that differs from the rest, each with no install, each session that loaded an older version (`restarts when idle`), and a release it cannot read; it exits 0 only when every folder is on the released version. The last line is the command that fixes it.
 - `upgrade-teams.js` refreshes the marketplace, then for each role folder runs `plugin-local.js` (so always `--scope local`, in that folder, never another scope): `install` where there is no install, `update` where the install is older. It then prepares the folder again with the new version's own `prepare-role.js`, so its settings, lane rules and brief match. A running session on an older version is restarted onto the new one only when idle, through `team-revive.js`'s stale-session restart; a busy one is listed as `restarts when idle`, and `versions.js` reports it until it has. The calling session is never restarted by it: the one command that restarts it, last, is printed. It is safe to run again. If any folder fails, each is named, the exit is 1, and `versions.js` keeps failing until it is fixed. Exit 0: every folder is on the release and no session waits; 3: every folder is on the release and some sessions restart when idle (run it again later).
 - No session is started or woken from a role folder on a different version than the released one (the newest installed across that team's folders when the release cannot be read; the `versions.js` read compares across the whole host), or with no install: `team-revive.js start` holds that role (`held: ...`), `start.js --launch` says `not started: ...`, and the watchdog's wake of a session that would start a process says `Not woken: ...`, each with the `upgrade-teams.js` command that fixes it. A version that cannot be read holds the start too. A message to a session already live starts nothing and still goes through.
-- Whole host by default: both scripts take every local-scope entry of the install record as well as the team lists (`--project` narrows and says so). A folder holding the plugin with no role marker that is a project root (it holds `.delivery/team/team.json`, where the quickstart installs it) is that project's `(project folder)`: read and upgraded like a role folder, with no `prepare-role`. A recorded folder that is neither fails with its path and the `claude plugin uninstall ... --scope local` command that removes that install; one that no longer exists is a stale record, said and not a failure. A role folder records the version it was last prepared with (`prepared_with`); the read fails one prepared with another version than the installed one. The watchdog runs the upgrade by itself when the read fails (no session restarts while the owner has paused).
+- Whole host by default: both scripts take every local-scope entry of the install record as well as the team lists (`--project` narrows and says so). A folder holding the plugin with no role marker that is a project root (it holds `.delivery/team/team.json`, where the quickstart installs it) is that project's `(project folder)`: read and upgraded like a role folder, with no `prepare-role`. A recorded folder that is neither fails with its path and the `claude plugin uninstall ... --scope local` command that removes that install; one that no longer exists is a stale record, said and not a failure. A role folder records the version it was last prepared with (`prepared_with`); the read fails one prepared with another version than the installed one. The watchdog runs the upgrade by itself when the read fails; under the owner's pause the only session it restarts is one already running and idle on an older version that the plugin's own unit serves (it starts no work).
 - Reference and exit codes. The released version, when it can be read, is the reference; a folder ahead of it (a development build) is reported as `ahead of the release (<v>)`, a failure of that folder only. When the release cannot be read the newest install is the reference and the read says so. Pre-release and build suffixes compare on the numeric core; a differing suffix is a different version. `versions.js` exits 0 (every folder on the release), 1 (teams not on one version) or 4 (the teams are on one version and only installs outside any onboarded product remain: a recorded folder that is neither a role folder nor a project folder, listed in its own section with the command the host manager can remove it with if the owner asks; it never refuses a start and never triggers the automatic upgrade). A role folder whose marker cannot be read stays a failure. A folder recorded twice takes its newest entry.
 - Who acts on what. The read is the whole host. `upgrade-teams.js` from a Chief of Staff's session acts on its own project and the products it serves and names the folders of other products as left to that product's own Chief of Staff or the watchdog's host run (exit 3, not 1); from the host manager's session, or outside any role session (the watchdog's run, a terminal), it acts on everything.
-- The watchdog's automatic upgrade (`lib/auto-upgrade.js`) keeps one stamp and one lock for the host (in the host manager's state directory), not one per project. The look for a new release is at most hourly; an attempt that needs installs runs at most once an hour, backs off 1 h, 2 h, 4 h, up to 24 h after a failed one, and stops starting new folders after a 20 minute budget; a second pass or another project's finds the lock or the stamp and says so in one line. When only running sessions are on an older version, every pass retries their restart alone (no refresh, install or prepare), and none while the owner's pause holds. A failure is one open warning of kind `upgrade` until an attempt succeeds. A run of `upgrade-teams.js` by hand is never throttled.
+- The watchdog's automatic upgrade (`lib/auto-upgrade.js`) keeps one stamp and one lock for the host (in the host manager's state directory), not one per project. The look for a new release is at most hourly; an attempt that needs installs runs at most once an hour, backs off 1 h, 2 h, 4 h, up to 24 h after a failed one, and stops starting new folders after a 20 minute budget; a second pass or another project's finds the lock or the stamp and says so in one line. When only running sessions are on an older version, every pass retries their restart alone (no refresh, install or prepare), under the owner's pause too, where only a running idle session the plugin's own unit serves is restarted. A failure is one open warning of kind `upgrade` until an attempt succeeds. A run of `upgrade-teams.js` by hand is never throttled.
 - Plain setup (`start.js --project <root>`) installs the plugin for each prepared role folder at local scope, as onboarding on the owner's record does, so a role's first turn has the plugin.
 
 ### The project launcher on its own: `--launcher`

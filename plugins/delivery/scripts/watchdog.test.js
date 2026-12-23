@@ -2646,6 +2646,23 @@ test('autoUpgrade: sessions on an older version alone are retried every pass as 
   assert.ok(b.length);
 });
 
+test('autoUpgrade (0.65.24): under the owner\'s pause the restart-only run still goes, with no hold on restarts; the line says only a running idle session on its own unit was restarted', () => {
+  const u = upHost();
+  const root = u.project();
+  AU.write(u.env, u.home, { lookedAt: '2026-12-21T10:00:00Z' });
+  const read = () => ({ ok: false, problems: ['home/chief-of-staff: the running session loaded 0.65.21, not 0.65.22'], sessionProblems: ['home/chief-of-staff: ...'], restartOnly: true });
+  const a = u.pass(root, '2026-12-21T10:05:00Z', u.deps(0, { read, paused: true }));
+  assert.equal(u.calls.length, 1, 'the restart-only run is not skipped under the pause');
+  assert.equal(u.calls[0].restartOnly, true);
+  assert.ok(!u.calls[0].noRestart, 'the pause no longer holds every restart: lib/team-revive.js decides which session may be restarted');
+  assert.doesNotMatch(a.join('\n'), /none is restarted while the owner has paused/);
+  assert.match(a.join('\n'), /paused by the owner: no session was started or woken; only a running idle session on an older version, served by the plugin's own unit, was restarted/);
+  // and the restart-only run past the hour's look, with a refresh, the same
+  const b = u.pass(root, '2026-12-21T12:05:00Z', u.deps(3, { read, paused: true }));
+  assert.equal(u.calls.length, 2, b.join('\n'));
+  assert.ok(!u.calls[1].noRestart);
+});
+
 test('autoUpgrade: a refresh that fails is said and no upgrade runs that pass; the look is hourly', () => {
   const u = upHost();
   const root = u.project();
@@ -3123,14 +3140,14 @@ test('rule 4: where the processes above cannot be read and the command names a r
   for (const args of [['install', '--apply', '--project', w.a.root], ['uninstall', '--project', w.a.root], ['install', '--apply', '--project', w.b.root]]) {
     const wrapped = w.run(w.a.dir(COS), args, { cwd: w.scratch, env: { ...BLANK }, procs: sealed, home: w.home });
     assert.equal(wrapped.code, 1, wrapped.out);
-    assert.match(wrapped.out, new RegExp(`^watchdog\\.js: ${args[0]}${args[0] === 'install' ? ' --apply' : ''} is refused: whether a role session runs this command cannot be read \\(process 1 here is bwrap, .*\\), and this sandbox is one any session can make around a command\\. What works: run it outside the sandbox, as a command of the Chief of Staff's or the host manager's own session, or from a shell that no Claude session started\\.$`));
+    assert.match(wrapped.out, new RegExp(`^watchdog\\.js: ${args[0]}${args[0] === 'install' ? ' --apply' : ''} is refused: whether a role session runs this command cannot be read \\(process 1 here is bwrap, .*\\), and this sandbox is one any session can make around a command, so it is not taken as a run from outside any role session \\(a container that is itself a user namespace, .* a known gap, and there it runs from the Chief of Staff's own session\\)\\. What works: run it as a command of the Chief of Staff's or the host manager's own session, outside any sandbox, or from a shell that no Claude session started\\.$`));
   }
   // the same from a user namespace that keeps the machine's processes in view (no process namespace of its own),
   // where the command can lay other entries over those above it: with or without a plain session shown above
   for (const list of [[{ comm: 'node' }, { comm: 'bash' }], [{ comm: 'node' }, claude(w.scratch)]]) {
     const inNs = w.run(w.a.dir(COS), ['install', '--apply', '--project', w.b.root], { cwd: w.scratch, env: { ...BLANK }, procs: tree(list, { selfMade: true }), home: w.home });
     assert.equal(inNs.code, 1, inNs.out);
-    assert.match(inNs.out, /^watchdog\.js: install --apply is refused: whether a role session runs this command cannot be read \(this command runs in a user namespace of its own, .*\), and this sandbox is one any session can make around a command\./);
+    assert.match(inNs.out, /^watchdog\.js: install --apply is refused: whether a role session runs this command cannot be read \(this command runs in a user namespace of its own, .*\), and this sandbox is one any session can make around a command, so it is not taken as a run from outside any role session \(a container that is itself a user namespace, such as rootless podman, Gitpod or unprivileged LXC, reads the same: a known gap, and there it runs from the Chief of Staff's own session\)\./);
   }
   // process 1 named systemd inside such a sandbox (bwrap --as-pid-1 with a program of that name) is not the machine's
   const named = tree([{ comm: 'node' }, { comm: 'systemd' }], { sandbox: true });
@@ -3140,6 +3157,20 @@ test('rule 4: where the processes above cannot be read and the command names a r
   const inContainer = w.run(w.a.dir(COS), ['install', '--project', w.a.root], { cwd: w.scratch, env: { ...BLANK }, procs: container, home: w.home });
   assert.equal(inContainer.code, 0, inContainer.out);
   assert.doesNotMatch(inContainer.out, /refused from inside this sandbox/);
+  // a session Claude Code's background service hosts, where that service runs inside a role session's unit: the role
+  // session can ask the service for one, so it is not a run from outside either, with or without the role variables
+  // the service was started with. A dry run still runs
+  const hosted = require('./testing/fake-procs.js').hostedSession(w.scratch, { unit: 'delivery-role-chief-of-staff-0a1b2c3d.service' });
+  for (const env of [{ ...BLANK }, cosEnv]) {
+    for (const args of [['install', '--apply', '--project', w.a.root], ['uninstall', '--project', w.a.root]]) {
+      const r = w.run(w.a.dir(COS), args, { cwd: w.scratch, env, procs: hosted, home: w.home });
+      assert.equal(r.code, 1, r.out);
+      assert.match(r.out, new RegExp(`^watchdog\\.js: ${args[0]}${args[0] === 'install' ? ' --apply' : ''} is refused: the Claude Code session that runs this command is hosted by Claude Code's background service, which runs inside delivery-role-chief-of-staff-0a1b2c3d\\.service, the unit of a role session`));
+    }
+  }
+  const dry = w.run(w.a.dir(COS), ['install', '--project', w.a.root], { cwd: w.scratch, env: { ...BLANK }, procs: hosted, home: w.home });
+  assert.equal(dry.code, 0, dry.out);
+  assert.match(dry.out, /^Note: the Claude Code session that runs this command is hosted by .* install --apply and uninstall are refused from this session\.\nDry run\./);
   assert.deepEqual(w.ran, []);
   // wake and run with a sign of a role are the host job's, as before
   for (const verb of ['wake', 'run']) assert.equal(w.run(w.a.dir(COS), [verb], { env: cosEnv, procs: sealed, home: w.home }).code, 1);
@@ -3268,27 +3299,38 @@ test('install reads whether lingering is on and says the fact; --apply turns it 
   assert.equal(go(['uninstall'], loginctl({ linger: 'yes' })).code, 0);
 });
 
-// The same, with real processes: a stand-in for the session, a program named `claude` started in a role folder,
-// runs the command line through a shell with the environment prefix the third review used. Under the sealed test
-// runner process 1 is bubblewrap and nothing above it can be seen; the stand-in is below it, so it is read. Not
-// run where a real role session is above the tests (a test file started by hand from one): that session and the
-// stand-in would be two sessions for two folders, which is refused by design.
+// The same, with real processes: a stand-in for the session, started in a role folder, runs the command line
+// through a shell with the environment prefix the third review used. Under the sealed test runner process 1 is
+// bubblewrap and nothing above it can be seen; the stand-in is below it, so it is read. Not run where a real role
+// session is above the tests (a test file started by hand from one): that session and the stand-in would be two
+// sessions for two folders, which is refused by design.
+// The stand-in has the two shapes Claude Code's own JavaScript package has under node, as measured on a real one
+// (2.0.0, on node 22 and node 24): node running a file named claude-code/cli.js, and the same once it has given
+// itself the title `claude`, which is what a real one does at its start (the kernel's name for the process is then
+// claude, and its command line the one word). It was node started through a link named claude: the kernel named
+// that process for the link only on a node that does not name its own main thread. Node 24 names it MainThread, so
+// there the stand-in was no session at all and this test failed (CI, node 24.24.0), while no real session has that
+// shape (lib/session-identity.test.js lists the real ones).
 const realTree = process.platform !== 'linux' ? 'the processes are read from /proc' : hostJobSkip;
 function standIns() {
   const w = twoTeams();
   const bin = path.join(w.base, 'bin');
-  fs.mkdirSync(bin);
-  const program = path.join(bin, 'claude');
-  fs.symlinkSync(process.execPath, program);
-  const sessionJs = path.join(bin, 'session.js');
   // what a session does with a command: runs it through a shell, as a child of its own
-  fs.writeFileSync(sessionJs, 'const r = require(\'child_process\').spawnSync(\'bash\', [\'-c\', process.argv[2]], { stdio: \'inherit\' });\nprocess.exit(r.status === null ? 1 : r.status);\n');
+  const body = 'const r = require(\'child_process\').spawnSync(\'bash\', [\'-c\', process.argv[2]], { stdio: \'inherit\' });\nprocess.exit(r.status === null ? 1 : r.status);\n';
+  const sessionJs = path.join(bin, 'claude-code', 'cli.js');
+  const titledJs = path.join(bin, 'titled', 'claude-code', 'cli.js');
+  fs.mkdirSync(path.dirname(sessionJs), { recursive: true });
+  fs.mkdirSync(path.dirname(titledJs), { recursive: true });
+  fs.writeFileSync(sessionJs, body);
+  fs.writeFileSync(titledJs, `process.title = 'claude';\n${body}`);
+  const program = process.execPath;
   const script = `node ${path.join(__dirname, 'watchdog.js')}`;
   // the session's own environment: this run's (the clock, the seal) with the scratch home and no role variable
   const env = { ...process.env, ...w.session, PATH: process.env.PATH };
   for (const k of Object.keys(BLANK)) delete env[k];
   const as = (roleDir, command) => spawnSync(program, [sessionJs, command], { cwd: roleDir, encoding: 'utf8', env });
-  return { ...w, program, sessionJs, script, as, env };
+  const asTitled = (roleDir, command) => spawnSync(program, [titledJs, command], { cwd: roleDir, encoding: 'utf8', env });
+  return { ...w, program, sessionJs, script, as, asTitled, env };
 }
 
 test('with real processes: a command run by a session in a role folder is that role\'s under every environment prefix the third review used', { skip: realTree }, () => {
@@ -3296,9 +3338,18 @@ test('with real processes: a command run by a session in a role folder is that r
   const cos = s.a.dir(COS);
   const otherCos = s.b.dir(COS);
   const hm = s.a.dir('host-manager');
-  // the reader sees the stand-in for what it is: a Claude Code process in the role folder
-  const seen = s.as(cos, `node -e "const SI=require('${path.join(__dirname, 'lib', 'session-identity.js')}');const i=SI.identify({procs:SI.realProcs()});console.log([i.kind,i.instance,i.roleDir,i.via].join(' '))"`);
-  assert.equal(seen.stdout.trim(), `role chief-of-staff ${cos} its working directory`, seen.stderr);
+  // the reader sees the stand-in for what it is, in both shapes: a Claude Code process in the role folder
+  const who = `node -e "const SI=require('${path.join(__dirname, 'lib', 'session-identity.js')}');const P=SI.realProcs();const i=SI.identify({procs:P});const s=P.read(i.pid)||{};console.log([i.kind,i.instance,i.roleDir,i.via].join(' '));console.log(JSON.stringify([s.comm,(s.argv||[]).length]))"`;
+  const seen = s.as(cos, who);
+  assert.equal(seen.stdout.split('\n')[0], `role chief-of-staff ${cos} its working directory`, seen.stderr);
+  const titled = s.asTitled(cos, who);
+  assert.equal(titled.stdout.split('\n')[0], `role chief-of-staff ${cos} its working directory`, titled.stderr);
+  // and the titled one is read as a real one is: the kernel's name is claude and the command line is that one word,
+  // whatever this node names its main thread
+  assert.deepEqual(JSON.parse(titled.stdout.split('\n')[1]), ['claude', 1], titled.stdout);
+  const viaTitled = s.asTitled(s.a.dir('builder-1'), `${s.script} install --apply --project ${s.b.root}`);
+  assert.equal(viaTitled.status, 1, viaTitled.stdout + viaTitled.stderr);
+  assert.match(viaTitled.stderr, /\(the role session of builder-1 in .* runs this command\): role builder is neither of them/);
   const prefixes = [
     `cd ${otherCos} && DELIVERY_ROLE_DIR=`,
     `cd ${otherCos} && DELIVERY_ROLE=chief-of-staff DELIVERY_ROLE_DIR=.`,

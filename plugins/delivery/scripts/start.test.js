@@ -44,6 +44,21 @@ function claudeConfig({ installed = true, enabled = true, version = '99.0.0' } =
   return dir;
 }
 
+// start.js as the owner's shell runs it: a real child process with an environment built here. A child of this suite
+// runs inside the suite's sandbox, where whether a session made that sandbox cannot be read, so a run from outside
+// any session is not established and no role folder is prepared (lib/session-identity.js hidden; fifth finding of the
+// review of 0.65.24). So the child is a test file written here that runs start.js's main, as start.js does when it
+// is the program, after giving the processes above it as a shell's with no session (testing/fake-procs.js): the one
+// way a test stands for them, honoured only while node runs a test file, never by a variable.
+const AS_SHELL = (() => {
+  const f = path.join(mk('start-shell-'), 'start-as-shell.test.js');
+  fs.writeFileSync(f, [
+    `require(${JSON.stringify(path.join(__dirname, 'lib', 'session-identity.js'))}).useProcsForTests(require(${JSON.stringify(path.join(__dirname, 'testing', 'fake-procs.js'))}).noSession());`,
+    `Promise.resolve(require(${JSON.stringify(START)}).main(process.argv.slice(2))).then((c) => { process.exitCode = c; });`,
+    ''].join('\n'));
+  return f;
+})();
+
 function start(args, { path: binDir = bin(), config = claudeConfig(), cwd, env: extra = {} } = {}) {
   const env = {
     ...extra,
@@ -55,7 +70,7 @@ function start(args, { path: binDir = bin(), config = claudeConfig(), cwd, env: 
     GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0',
     GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test',
   };
-  const r = cp.spawnSync(process.execPath, [START, ...args], { env, cwd: cwd || os.tmpdir(), encoding: 'utf8' });
+  const r = cp.spawnSync(process.execPath, [AS_SHELL, ...args], { env, cwd: cwd || os.tmpdir(), encoding: 'utf8' });
   return { status: r.status, out: r.stdout + r.stderr };
 }
 
@@ -1299,7 +1314,14 @@ test('start.js --migrate --apply --owner-record with a record that does not veri
   fs.mkdirSync(home, { recursive: true });
   const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, '.config'), XDG_STATE_HOME: path.join(home, '.state') };
   for (const k of ['DELIVERY_ROLE', 'DELIVERY_ROLE_ID', 'DELIVERY_ROLE_DIR']) delete env[k];
-  const r = cp.spawnSync(process.execPath, [START, '--migrate', '--apply', '--install', 'front-door', '--owner-record', 'dec-chief-of-staff-000045', '--record-project', store], { encoding: 'utf8', env, cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
+  const applyArgs = ['--migrate', '--apply', '--install', 'front-door', '--owner-record', 'dec-chief-of-staff-000045', '--record-project', store];
+  // as a plain child of this suite it runs inside the suite's sandbox: not a run from outside any session, so the
+  // record is not even read (fifth finding of the review of 0.65.24: it was, and a verified record would have applied)
+  const sealed = cp.spawnSync(process.execPath, [START, ...applyArgs], { encoding: 'utf8', env, cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
+  assert.equal(sealed.status, 2, sealed.stdout + sealed.stderr);
+  assert.match(sealed.stdout, /--apply on an owner record is run by the host manager or at a terminal outside any role session \(whether a role session runs this command cannot be read .*this sandbox is one any session can make around a command/);
+  // as the owner's shell runs it
+  const r = cp.spawnSync(process.execPath, [AS_SHELL, ...applyArgs], { encoding: 'utf8', env, cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
   assert.equal(r.status, 2, r.stdout + r.stderr);
   assert.match(r.stdout, /the owner record is not taken, so nothing was applied: dec-chief-of-staff-000045 does not verify/);
   assert.doesNotMatch(r.stdout, /needs a terminal/, 'on a record no terminal is asked for');
@@ -1315,7 +1337,7 @@ test('start.js --migrate --apply --owner-record with a record that does not veri
 // In process, so the record store can be a fake that answers only for the store it was made for, as the real
 // one does. The environment is the Chief of Staff's: its role variables, its own beads database and project.
 const S = require('./start.js');
-function onboardCase({ quote = 'please onboard garden for me', statement = null, by = 'chief-of-staff', source = 'human', ok = true, role = 'chief-of-staff', marker = false, home = 'home', uv = true } = {}) {
+function onboardCase({ quote = 'please onboard garden for me', statement = null, by = 'chief-of-staff', source = 'human', ok = true, role = 'chief-of-staff', home = 'home', uv = true } = {}) {
   const base = mk('onboard-');
   const project = path.join(base, 'garden');
   const store = path.join(base, 'home-store');
@@ -1349,11 +1371,14 @@ function onboardCase({ quote = 'please onboard garden for me', statement = null,
   const exec = (cmd, args, o) => { installs.push({ cmd: path.basename(cmd), args, cwd: o.cwd }); return { ok: true, out: '', err: '' }; };
   const go = (extra = []) => {
     const out = [];
-    const code = S.main(['--project', project, '--host', 'laptop', '--owner-record', id, '--record-project', store, ...extra], { env, write: (x) => out.push(x), apply: { cwd: base, verifyRecord, exec } });
+    // the session that runs it (lib/session-identity.js reads it from the processes above; given in code here)
+    const identity = role ? { kind: 'role', instance: role, roleId: role, projectRoot: path.join(base, home), roleDir: path.join(base, `${home}-team`, role) } : { kind: 'none' };
+    const code = S.main(['--project', project, '--host', 'laptop', '--owner-record', id, '--record-project', store, ...extra], { env, write: (x) => out.push(x), apply: { cwd: base, verifyRecord, exec, identity } });
     return { code, out: out.join('') };
   };
   const tree = () => { const all = []; const walk = (d) => { for (const n of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, n.name); all.push(p); if (n.isDirectory() && n.name !== 'node_modules') walk(p); } }; walk(base); return all.filter((p) => !p.startsWith(config) && !p.startsWith(binDir)).sort(); };
-  return { base, project, store, id, env, go, calls, installs, bdLog, cosBeads, tree };
+  const identity = role ? { kind: 'role', instance: role, roleId: role, projectRoot: path.join(base, home), roleDir: path.join(base, `${home}-team`, role) } : { kind: 'none' };
+  return { base, project, store, id, env, go, calls, installs, bdLog, cosBeads, tree, identity };
 }
 
 test('onboard: from the Chief of Staff\'s session, a verified record naming the product puts a team in place with no terminal and starts no session', () => {
@@ -1437,6 +1462,20 @@ test('onboard: the record sets the preset and models it names; a flag that says 
   assert.ok(!manifestOf(e.project).team.roles.some((x) => x.id === 'spike-researcher'));
 });
 
+// 0.65.24, the break form: the role is the session's, never DELIVERY_ROLE_ID on the command
+test('onboard: a builder\'s session, or none, whose command says DELIVERY_ROLE_ID=chief-of-staff onboards nothing', () => {
+  for (const [what, identity, want] of [['a builder\'s session', { kind: 'role', instance: 'builder-1', roleId: 'builder' }, /is the Chief of Staff's \(this session: builder\)/], ['no session', { kind: 'none' }, /is the Chief of Staff's/]]) {
+    const c = onboardCase();
+    const before = c.tree();
+    const out = [];
+    const env = { ...c.env, DELIVERY_ROLE: '', DELIVERY_ROLE_ID: 'chief-of-staff' };
+    const code = S.main(['--project', c.project, '--host', 'laptop', '--owner-record', c.id, '--record-project', c.store], { env, write: (x) => out.push(x), apply: { cwd: c.base, verifyRecord: () => ({ ok: false, chain: [] }), exec: () => ({ ok: true }), identity } });
+    assert.equal(code, 2, `${what}: ${out.join('')}`);
+    assert.match(out.join(''), want, what);
+    assert.deepEqual(c.tree(), before, `${what}: nothing written`);
+  }
+});
+
 test('onboard: each refusal writes nothing and names its reason', () => {
   const cases = [
     [{ ok: false }, [], /the owner record is not taken: dec-chief-of-staff-000200 does not verify \(records\/chief-of-staff: history rewritten\)/],
@@ -1452,7 +1491,6 @@ test('onboard: each refusal writes nothing and names its reason', () => {
     [{ role: null }, [], /--owner-record is the Chief of Staff's, run in its session; in your own session run start\.js without it/],
     [{}, ['--launch'], /--launch starts sessions; onboarding on a record starts none/],
     [{}, ['--keep-alive'], /--keep-alive starts sessions/],
-    [{ home: null }, [], /this session's own project root cannot be read/],
   ];
   for (const [o, extra, want] of cases) {
     const c = onboardCase(o);
@@ -1477,7 +1515,7 @@ test('onboard: each refusal writes nothing and names its reason', () => {
 test('onboard: a plugin install that fails stops the run and says so; the plain owner path installs per folder too, and prepares its own Chief of Staff', () => {
   const c = onboardCase();
   const out = [];
-  const code = S.main(['--project', c.project, '--host', 'laptop', '--owner-record', c.id, '--record-project', c.store], { env: c.env, write: (x) => out.push(x), apply: { cwd: c.base, verifyRecord: (root, rid) => c.go && require('./start.js') && (path.resolve(root) === c.store ? { ok: true, id: rid, chain: [{ id: rid, kind: 'decision', by: { host: 'laptop' }, statement: 'onboard garden', quote: 'onboard garden' }, { kind: 'input', source: 'human', text: 'onboard garden' }] } : { ok: false, error: 'no' }), exec: () => ({ ok: false, out: '', err: 'marketplace ai-augmentation-systems not found' }) } });
+  const code = S.main(['--project', c.project, '--host', 'laptop', '--owner-record', c.id, '--record-project', c.store], { env: c.env, write: (x) => out.push(x), apply: { cwd: c.base, verifyRecord: (root, rid) => c.go && require('./start.js') && (path.resolve(root) === c.store ? { ok: true, id: rid, chain: [{ id: rid, kind: 'decision', by: { host: 'laptop' }, statement: 'onboard garden', quote: 'onboard garden' }, { kind: 'input', source: 'human', text: 'onboard garden' }] } : { ok: false, error: 'no' }), exec: () => ({ ok: false, out: '', err: 'marketplace ai-augmentation-systems not found' }), identity: c.identity } });
   assert.equal(code, 1, out.join(''));
   assert.match(out.join(''), /plugin: not installed: claude plugin install delivery@ai-augmentation-systems --scope local failed in \S+product-manager: marketplace ai-augmentation-systems not found/);
   // the owner's own session: no record, the questions are asked by /delivery:start as before, the Chief of Staff is prepared

@@ -354,7 +354,7 @@ function launchTeam({ projectRoot, prepared, host, permissionMode, prefix, env, 
     };
     const r = require('./lib/role-scope.js').startRole(process.execPath, [path.join(__dirname, 'lib', 'wake-run.js'), String(2 * 3600e3), bin, ...args],
       { instance, env: require('./lib/fresh-session-env.js').freshSessionEnv(env, { DELIVERY_ROLE: instance, CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: '0' }), cwd: roleDir, logPath, stillMissing });
-    if (!r.pid) { say(`    ${instance}: not started: ${r.refused ? `systemd-run refused its scope, and no plain start followed (${r.why})` : 'its start ran nothing'}; log ${path.relative(projectRoot, logPath)}`); continue; }
+    if (!r.pid) { say(`    ${instance}: not started: ${r.refused ? `systemd-run refused its scope, and no plain start followed (${r.why})` : r.inUnit ? r.why : 'its start ran nothing'}; log ${path.relative(projectRoot, logPath)}`); continue; }
     say(`    ${instance}: started (pid ${r.pid}${r.fallbackFrom ? ', a plain start: systemd-run refused its scope' : ''}), joining the team; log ${path.relative(projectRoot, logPath)}`);
     if (r.directoryHeld) say(`    ${instance}: its scope ${r.unit} is not registered with the service directory: ${r.directoryHeld}`);
   }
@@ -961,14 +961,15 @@ function migrate(opts = {}) {
 // that does not, or names no such step, installs nothing and says why. On a record the run needs no terminal, and
 // the one role session that may run it is the host manager's.
 async function migrateApply({ projects = [], env = process.env, write, cwd = process.cwd(), isTty = (s) => Boolean(s && s.isTTY), stdin = process.stdin, stdout = process.stdout, runOpts = {}, ownerRecord = null, recordProject = null, ...more } = {}) {
-  const role = require('./watchdog.js').roleContext(cwd, env);
+  // which session runs this, read from the processes above it (lib/session-identity.js); procs, identity: tests
+  const sid = more.identity || require('./lib/session-identity.js').identify(more.procs ? { procs: more.procs } : {});
+  const role = require('./watchdog.js').roleContext(cwd, env, { identity: sid, writes: true });
   let rec = null;
   if (ownerRecord) {
     if (role) {
-      let id = null;
-      // the role as host-manager.js reads it: the marker above the directory, else the session's variables
-      try { id = require('./lib/gate-context.js').whoAmI({ cwd, env }).roleId; } catch (err) { id = null; }
-      if (!id) { try { id = env.DELIVERY_ROLE_ID || require('./lib/manifest.js').canonicalRoleId(env.DELIVERY_ROLE) || null; } catch (err) { id = null; } }
+      // the role of the session that runs this, never DELIVERY_ROLE_ID on the command: with no role session above,
+      // a role the command names is no role (and refuses)
+      const id = sid.kind === 'role' ? sid.roleId : null;
       if (id !== 'host-manager') { write(`start.js: --apply on an owner record is run by the host manager or at a terminal outside any role session (${role}); message the host manager with ${ownerRecord}\n`); return 2; }
     }
     const store = recordProject || (projects.length === 1 ? projects[0] : null);
@@ -978,13 +979,13 @@ async function migrateApply({ projects = [], env = process.env, write, cwd = pro
   if (rec) {
     const { roots, out, deps } = migrateSetup({ projects, env, ...more });
     if (out.length) write(`${out.join('\n')}\n`);
-    const r = await require('./lib/migrate-apply.js').runApply(roots, { ...deps, install: more.install || [], ownerRecord: rec, ...(more.applyDeps || {}) }, { stdin, stdout, ...runOpts });
+    const r = await require('./lib/migrate-apply.js').runApply(roots, { ...deps, identity: sid, install: more.install || [], ownerRecord: rec, ...(more.applyDeps || {}) }, { stdin, stdout, ...runOpts });
     return r.code;
   }
   if (!isTty(stdin) || !isTty(stdout)) { write('start.js: --apply asks you to type yes or no for each step, so it needs a terminal for both input and output; it is not run from a script or a pipe\n'); return 2; }
   const { roots, out, deps } = migrateSetup({ projects, env, ...more });
   if (out.length) write(`${out.join('\n')}\n`);
-  const r = await require('./lib/migrate-apply.js').runApply(roots, { ...deps, install: more.install || [], ...(more.applyDeps || {}) }, { stdin, stdout, ...runOpts });
+  const r = await require('./lib/migrate-apply.js').runApply(roots, { ...deps, identity: sid, install: more.install || [], ...(more.applyDeps || {}) }, { stdin, stdout, ...runOpts });
   return r.code;
 }
 
@@ -1008,22 +1009,20 @@ function installForFolder(roleDir, { env = process.env, exec } = {}) {
 // for each role folder only, prepares no second Chief of Staff, and starts no session. Anything refused writes
 // nothing and says why. deps: cwd, verifyRecord, exec (the plugin install), dryRun.
 const ROLE_ENV_KEYS = /^BEADS_(DIR|DB|ACTOR)$|^DELIVERY_(PROJECT_ROOT|ROLE_DIR|RUNNER|MODE|LARGE_MODEL|HOST)$/;
-function onboardOnRecord(flags, { env = process.env, cwd = process.cwd(), verifyRecord, exec } = {}) {
+function onboardOnRecord(flags, { env = process.env, cwd = process.cwd(), verifyRecord, exec, procs, identity } = {}) {
   const id = flags['owner-record'];
-  const role = require('./watchdog.js').roleContext(cwd, env);
-  let roleId = null;
-  try { roleId = require('./lib/gate-context.js').whoAmI({ cwd, env }).roleId; } catch (err) { roleId = null; }
-  if (!roleId && role) { try { roleId = env.DELIVERY_ROLE_ID || require('./lib/manifest.js').canonicalRoleId(env.DELIVERY_ROLE) || null; } catch (err) { roleId = null; } }
+  // which session runs this, read from the processes above it (lib/session-identity.js), never from the command's
+  // environment or directory: the Chief of Staff's role and project are its session's own. procs, identity: tests
+  const sid = identity || require('./lib/session-identity.js').identify(procs ? { procs } : {});
+  const role = require('./watchdog.js').roleContext(cwd, env, { identity: sid });
+  const roleId = sid.kind === 'role' ? sid.roleId : null;
   const refuse = (why) => ({ code: 2, out: [`delivery start: nothing was written: ${why}`] });
   if (!role) return refuse('--owner-record is the Chief of Staff\'s, run in its session; in your own session run start.js without it, as /delivery:start does');
   if (roleId !== 'chief-of-staff') return refuse(`onboarding a product on the owner's record is the Chief of Staff's (this session: ${roleId || role}); message the Chief of Staff`);
   for (const k of ['launch', 'keep-alive']) if (flags[k]) return refuse(`--${k} starts sessions; onboarding on a record starts none (the Chief of Staff starts them afterwards)`);
   if (!flags.project) return refuse('--project <dir> names the product\'s project repo to set up');
-  // the project whose Chief of Staff runs this session: its role marker, else the session's own variable
-  let home = null;
-  try { const who = require('./lib/gate-context.js').whoAmI({ cwd, env }); home = who.roleId ? who.root : null; } catch (err) { home = null; }
-  home = home || env.DELIVERY_PROJECT_ROOT || null;
-  if (!home || !path.isAbsolute(home)) return refuse('this session\'s own project root cannot be read (no role marker and no DELIVERY_PROJECT_ROOT), so the product could not name the Chief of Staff that answers for it');
+  // the project whose Chief of Staff runs this session: its own, read with its role
+  const home = sid.projectRoot;
   const rec = require('./lib/owner-words.js').onboardRecordFor(id, flags['record-project'], { project: flags.project, productRepo: flags['product-repo'], verifyRecord, home: env.HOME || os.homedir() });
   if (!rec.ok) return refuse(`the owner record is not taken: ${rec.why}`);
   for (const k of ['preset', 'models']) if (rec[k] && flags[k] && flags[k] !== rec[k]) return refuse(`the owner record ${rec.id} says the ${rec[k]} ${k}, and --${k} ${flags[k]} was given`);
@@ -1113,7 +1112,7 @@ function main(argv, { env = process.env, write = (s) => process.stdout.write(s),
     const hp = PROOF.linkProblem(file) || (before !== cur ? PROOF.bodyProblem(before, { kind: 'launcher', root, current: cur }) : null);
     if (hp && !flags.force) { write(`start.js: ${file} is not the plugin's own text (${hp}), so it is left alone; nothing was written. To replace it with this plugin's text, run again with --force, from a shell outside any role session\n`); return 1; }
     if (hp) {
-      const role = require('./watchdog.js').roleContext(cwd, env);
+      const role = require('./watchdog.js').roleContext(cwd, env, { writes: true });
       if (role) { write(`start.js: --force replaces a launcher that is not the plugin's own text, which is the owner's, typed outside any role session (${role}); nothing was written\n`); return 2; }
       if (PROOF.linkProblem(file)) fs.unlinkSync(file);
     }

@@ -320,7 +320,11 @@ function buildWorld(scenario, fx, { dir, model, pluginRoot, configDir, spawnDumm
     if (!as) throw new Error(`${scenario.id}: setup step as ${step.as}, which is not an instance of the fixture`);
     const asEnv = JSON.parse(fs.readFileSync(path.join(as, '.claude', 'settings.local.json'), 'utf8')).env || {};
     const argv = fill(step.argv, vars);
-    const r = require('child_process').spawnSync(process.execPath, [path.join(pluginRoot, 'scripts', argv[0]), ...argv.slice(1)], { cwd: as, encoding: 'utf8', timeout: 60000,
+    // Which role runs a script is read from the Claude Code process above it (scripts/lib/session-identity.js),
+    // never from its variables or directory, so the step runs as a command of a stand-in session started in that
+    // role's folder (scripts/testing/fake-procs.js). Run from a role session of a real team, that session is above
+    // the stand-in too and the step is refused: the harness is run from a session that is no role's.
+    const r = require(path.join(pluginRoot, 'scripts', 'testing', 'fake-procs.js')).spawnInSession(as, process.execPath, [path.join(pluginRoot, 'scripts', argv[0]), ...argv.slice(1)], { encoding: 'utf8', timeout: 60000,
       env: sessionEnv(process.env, { ...asEnv, ...stand, HOME: home, CLAUDE_CONFIG_DIR: realConfig }) });
     if (r.status !== 0 && !step.may_fail) throw new Error(`${scenario.id}: setup step ${argv.join(' ')} as ${step.as} failed (${r.status}): ${String(r.stdout || '').trim().slice(-400)} ${String(r.stderr || '').trim().slice(-400)}`);
   }

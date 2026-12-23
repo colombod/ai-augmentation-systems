@@ -334,7 +334,7 @@ function restart(deps = {}, before, o = {}) {
       if ((r.restarted || {})[i]) continue;
       if (st.skip) (held[root] = held[root] || {})[i] = { why: st.skip };
       else if (st.held) (held[root] = held[root] || {})[i] = { why: st.held, busy: st.busy || null, held: true };
-      else if (!r.a.restart) (held[root] = held[root] || {})[i] = { why: r.a.paused ? 'paused by the owner' : 'the open sessions could not be read', held: true };
+      else if (!r.a.restart) (held[root] = held[root] || {})[i] = { why: r.a.pauseUnreadable ? 'the owner\'s pause could not be read' : 'the open sessions could not be read', held: true };
     }
     // a running instance the owner asked for that had no restart to make: why
     for (const i of force) {
@@ -499,11 +499,15 @@ const sdName = (instance, host) => `${instance}@${host}`.replace(/%/g, '%%');
 
 // Lingering: without it a user unit starts only when the user logs in, not at boot. Reported, never run:
 // enabling it is the machine's own setup.
-function lingerLine(run, env) {
-  const user = env.USER || env.LOGNAME || (() => { try { return os.userInfo().username; } catch (err) { return ''; } })();
+// The account is the one this process runs as (os.userInfo), as watchdog.js lingerLines reads it: never USER or
+// LOGNAME, which a command sets, so a line never names another account. Turning it on is watchdog.js install
+// --apply's step (it does that for this account itself), so no command is handed to the reader here.
+// user (tests): the account name.
+function lingerLine(run, env, { user = (() => { try { return os.userInfo().username; } catch (err) { return ''; } })() } = {}) {
+  if (!user) return 'Whether lingering is on for this account could not be read (the account name cannot be read): without it the host manager starts at login, not at boot.';
   let out = '';
-  try { out = run('loginctl', ['show-user', user, '-p', 'Linger']); } catch (err) { return `Whether lingering is on for ${user || 'this user'} could not be read (${firstLine(err)}): without it the host manager starts at login, not at boot (loginctl enable-linger ${user || '$USER'}).`; }
-  return /Linger=yes/.test(out) ? null : `Lingering is off for ${user}: the host manager starts at login, not at boot, until this is run once on this machine: loginctl enable-linger ${user}`;
+  try { out = run('loginctl', ['show-user', user, '--property=Linger']); } catch (err) { return `Whether lingering is on for ${user} could not be read (${firstLine(err)}): without it the host manager starts at login, not at boot.`; }
+  return /^Linger=yes$/m.test(String(out)) ? null : `Lingering is off for ${user}: the host manager starts at login, not at boot. watchdog.js install --apply turns it on for ${user}, which needs no administrator rights on a standard systemd.`;
 }
 
 // The host manager this host would install, by the rules install applies: the team's manifest names a
@@ -604,7 +608,7 @@ function gateStarts(root, commands, { run, sdFetch, now }) {
   return { commands: out, lines };
 }
 
-function install(root, o = {}, { env = process.env, home = os.homedir(), exec, has, hostname, cwd, who, writeFile = fs.writeFileSync, live, sdFetch, now } = {}) {
+function install(root, o = {}, { env = process.env, home = os.homedir(), exec, has, hostname, cwd, who, writeFile = fs.writeFileSync, live, sdFetch, now, user } = {}) {
   const no = guard('install', { cwd, env, who });
   if (no) return { code: 1, out: no, wrote: [] };
   if (!whichOf(has)('systemctl')) return { code: 1, out: 'host-manager.js: this host has no systemctl, so the host manager\'s units cannot be installed here; nothing was installed.', wrote: [] };
@@ -630,7 +634,7 @@ function install(root, o = {}, { env = process.env, home = os.homedir(), exec, h
     for (const f of u.files) lines.push(`Would write ${f.file}:`, f.body.trimEnd());
     for (const [cmd, args] of commands) lines.push(`Would run: ${cmd} ${args.join(' ')}`);
     if (notNow) lines.push(`Would not start it now: ${notNow}`);
-    const l = lingerLine(run, env);
+    const l = lingerLine(run, env, user === undefined ? {} : { user });
     if (l) lines.push(l);
     lines.push('Nothing was written.');
     return { code: 0, out: lines.join('\n'), wrote: [] };
@@ -655,7 +659,7 @@ function install(root, o = {}, { env = process.env, home = os.homedir(), exec, h
     if (notNow) lines.push(`Not started now: ${notNow}`);
   } catch (err) { return { code: 1, out: `${lines.join('\n')}\nhost-manager.js: not installed (${firstLine(err)})`.trim(), wrote, kept, attempted: true }; }
   lines.push(`Installed. ${head}`);
-  const l = lingerLine(run, env);
+  const l = lingerLine(run, env, user === undefined ? {} : { user });
   if (l) lines.push(l);
   return { code: 0, out: lines.join('\n'), wrote, kept, attempted: true };
 }
@@ -738,7 +742,7 @@ function roleTarget(root, o, { env, hostname }) {
 // that session is gone. A user unit someone else wrote that serves the same directory (a hand-written
 // Remote Control service) refuses the install: two start paths would serve one directory. That unit is
 // the owner's, so it is named with the fix and never edited, stopped or disabled here.
-function installRole(root, o = {}, { env = process.env, home = os.homedir(), exec, has, hostname, cwd, who, live, writeFile = fs.writeFileSync, sdFetch, now, ps, cwdOf, warn = (l) => process.stderr.write(`${l}\n`) } = {}) {
+function installRole(root, o = {}, { env = process.env, home = os.homedir(), exec, has, hostname, cwd, who, live, writeFile = fs.writeFileSync, sdFetch, now, ps, cwdOf, warn = (l) => process.stderr.write(`${l}\n`), user } = {}) {
   const no = guard('install-role', { cwd, env, who });
   if (no) return { code: 1, out: no, wrote: [] };
   if (!whichOf(has)('systemctl')) return { code: 1, out: 'host-manager.js: this host has no systemctl, so the Chief of Staff\'s unit cannot be installed here; nothing was installed.', wrote: [] };
@@ -794,7 +798,7 @@ function installRole(root, o = {}, { env = process.env, home = os.homedir(), exe
     if (notNow) lines.push(`Not started now: ${notNow}.`);
   } catch (err) { return { code: 1, out: `${lines.join('\n')}\nhost-manager.js: not installed (${firstLine(err)})`.trim(), wrote }; }
   lines.push(`Installed. ${head}`);
-  const l = lingerLine(run, env);
+  const l = lingerLine(run, env, user === undefined ? {} : { user });
   if (l) lines.push(l);
   return { code: 0, out: lines.join('\n'), wrote };
 }
@@ -1057,40 +1061,52 @@ function runSession(root, o, { env = process.env, home = os.homedir(), hostname,
 // is that session's own, whatever DELIVERY_ROLE_ID the command carries (a builder's `DELIVERY_ROLE_ID=host-manager
 // host-manager.js restart` was the host manager's before). The command's variables and the marker in its directory
 // are read only where no role session is above, where they can only refuse. procs: tests.
-// The main process of a user unit, as the service manager gives it; null when it cannot be read.
-function unitMainPid(unit) {
-  try {
-    const out = require('child_process').execFileSync('systemctl', ['--user', 'show', unit, '-p', 'MainPID', '--value'], { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'ignore'] });
-    const n = Number(String(out).trim());
-    return Number.isInteger(n) && n > 0 ? n : null;
-  } catch (err) { return null; }
-}
-
 // A role session's unit starts its session with run-session: that command has no role session above it, because
 // it is what starts one. It is told from a command some session started detached inside the unit by the unit's
 // main process: the start command is that process or runs under it (the project's launcher starts the script
 // as its child), and a detached command has left it. The unit must be the one of the instance it is asked to run.
-function unitOwnStart(sid, instance, mainPid = unitMainPid) {
+// The role of the instance is the one the project's team.json gives it (--project), never read off the instance's
+// name: a host manager instance named for its machine (host-manager-pc) is still the host manager. Read off the
+// name, its unit's own start was refused and the unit restarted without end (sixth finding of the review of
+// 0.65.24). A manifest that cannot be read, or does not list the instance, leaves the name (run-session then finds
+// no such instance and starts nothing).
+function instanceRoleId(project, instance) {
+  try {
+    const x = project ? M.expandInstances(M.loadManifest(path.resolve(project)).team).find((i) => i.instance === instance) : null;
+    if (x) return M.canonicalRoleId(x.role.id);
+  } catch (err) { /* the name, below */ }
+  return M.canonicalRoleId(instance);
+}
+// Which process is the unit's main one is asked by the library (lib/session-identity.js unitStarted: systemctl from
+// a fixed place with a fixed environment, a short limit), and where the service manager cannot be asked or has no
+// answer yet, the mark it leaves on what it starts is taken. procs: the processes, as identify read them.
+function unitOwnStart(sid, instance, procs, project = null) {
   if (!sid || sid.kind !== 'unclear' || !sid.noSessionInUnit || !sid.unit || !instance || !Array.isArray(sid.pids)) return false;
   const SI = require('./lib/session-identity.js');
-  if (!SI.unitIsFor(sid.unit, instance, M.canonicalRoleId(instance))) return false;
-  const main = mainPid(sid.unit);
-  return Boolean(main) && sid.pids.includes(main);
+  if (!SI.unitIsFor(sid.unit, instance, instanceRoleId(project, instance))) return false;
+  return SI.unitStarted(procs, sid.pids, sid.unit);
 }
 
-function refusal(cmd, cwd, env, who, instance, { procs, mainPid } = {}) {
-  const sid = require('./lib/session-identity.js').identify(procs ? { procs } : {});
-  if (cmd === 'run-session' && unitOwnStart(sid, instance, mainPid)) return null;
-  const role = WD().roleContext(cwd, env, { identity: sid });
+function refusal(cmd, cwd, env, who, instance, { procs, project } = {}) {
+  const SI = require('./lib/session-identity.js');
+  const P = procs || SI.defaultProcs();
+  const sid = SI.identify({ procs: P });
+  if (cmd === 'run-session' && unitOwnStart(sid, instance, P, project)) return null;
+  const role = WD().roleContext(cwd, env, { identity: sid, writes: true });
   if (!role) return null;
   if (cmd === 'install-role') return `host-manager.js: install-role writes this machine's user units and runs from a shell outside any role session (${role}); start.js --launch --keep-alive runs it.`;
   if (cmd === 'install-front-door') return `host-manager.js: install-front-door writes this machine's user units and runs from a shell outside any role session (${role}); the owner installs it with start.js --migrate --apply.`;
   if (cmd === 'install') return `host-manager.js: install writes this machine's user units and runs from a shell outside any role session (${role}); watchdog.js install --apply runs it too, and so does each run of the watchdog's host job when the units are missing.`;
-  const id = sid.kind === 'role' ? sid.roleId : sid.kind === 'unclear' ? null : (who && who.roleId) || env.DELIVERY_ROLE_ID || M.canonicalRoleId(env.DELIVERY_ROLE) || null;
+  // The role judged is the session's own. With no role session above, the role the command's variables and
+  // directory name is judged only where "outside" is established (a shell, the host job, a plain session): there
+  // it can only refuse. Where it is not (a sandbox, a session hosted inside a role session's unit, processes that
+  // cannot be read) nothing the command says is read: DELIVERY_ROLE_ID=host-manager there, or the Chief of Staff's
+  // variables a hosted session inherits, let restart, tick and run-session through (second review of 0.65.24).
+  const id = sid.kind === 'role' ? sid.roleId : SI.outside(sid) ? (who && who.roleId) || env.DELIVERY_ROLE_ID || M.canonicalRoleId(env.DELIVERY_ROLE) || null : null;
   if (id === HM.ROLE) return null;
   if (cmd === 'install-front-door-on-record') return `host-manager.js: installing the front door on the owner's record is the host manager's (${role}${id ? `, role ${id}` : ''}); message the host manager with the record id.`;
   // the Chief of Staff's own unit runs run-session in its role directory, for that role alone
-  if (cmd === 'run-session' && id && id !== HM.ROLE && UNIT_ROLES.includes(id) && instance && M.canonicalRoleId(instance) === id) return null;
+  if (cmd === 'run-session' && id && id !== HM.ROLE && UNIT_ROLES.includes(id) && instance && instanceRoleId(project, instance) === id && (sid.kind !== 'role' || sid.instance === instance)) return null;
   return `host-manager.js: ${cmd} is the host manager's (${role}${id ? `, role ${id}` : ''}); message the host manager with what is down.`;
 }
 
@@ -1102,8 +1118,8 @@ function main(argv, { cwd = process.cwd(), env = process.env, who, ...deps } = {
   // the front door's dry run reads and prints only, so it runs anywhere (the Reality Checker's check);
   // the install itself is refused in a role session
   if (cmd !== 'status' && cmd !== 'directory' && !(cmd === 'install-front-door' && o.dryRun)) {
-    const me = who || (() => { try { return require('./lib/gate-context.js').whoAmI({ cwd, env }); } catch (err) { return {}; } })();
-    const no = refusal(cmd, cwd, env, me, o.instance, { procs: deps.procs, mainPid: deps.mainPid });
+    const me = who || (() => { try { return require('./lib/gate-context.js').whoAmI({ cwd, env, procs: deps.procs }); } catch (err) { return {}; } })();
+    const no = refusal(cmd, cwd, env, me, o.instance, { procs: deps.procs, project: o.project });
     if (no) return { code: 1, out: no };
   }
   const d = { env, cwd, who, ...deps };
@@ -1137,7 +1153,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, who, ...deps } = {
   return tick(d);
 }
 
-module.exports = { heldByStop, UNIT_ROLES, registerUnits, installFrontDoor, frontDoorPlan, roleUnitName, roleUnitFiles, installRole, liveHostManager, main, read, status, restart, tick, install, installTarget, runSession, sessionArgs, unitFiles, refusal, deliverAlert, lastPassOf, factsOf, sessionsNow, POLL_EVERY_MS, POLL_MAX_MS };
+module.exports = { heldByStop, lingerLine, UNIT_ROLES, registerUnits, installFrontDoor, frontDoorPlan, roleUnitName, roleUnitFiles, installRole, liveHostManager, main, read, status, restart, tick, install, installTarget, runSession, sessionArgs, unitFiles, refusal, deliverAlert, lastPassOf, factsOf, sessionsNow, POLL_EVERY_MS, POLL_MAX_MS };
 
 if (require.main === module) {
   let r;

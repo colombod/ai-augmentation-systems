@@ -1125,7 +1125,10 @@ test('install writes the host manager\'s session unit and its tick timer, enable
   // replaces itself with claude: the unit's main process is the session (lib/launcher.test.js runs it)
   assert.match(fs.readFileSync(path.join(m.alpha.root, '.delivery', 'bin', 'delivery.js'), 'utf8'), /^if \(typeof process\.execve === 'function'\) process\.execve\(process\.execPath, \[process\.execPath, script, \.\.\.process\.argv\.slice\(3\)\], process\.env\);$/m);
   for (const c of ['systemctl --user daemon-reload', `systemctl --user enable --now ${HM.UNIT}`, `systemctl --user enable --now ${HM.TICK_TIMER}`]) assert.ok(m.sd.calls.includes(c), c);
-  assert.match(r.out, /Lingering is off for dev: .*loginctl enable-linger dev$/m);
+  // the account this process runs as, never the command's USER (dev here): no line names another account
+  const account = require('os').userInfo().username;
+  assert.match(r.out, new RegExp(`^Lingering is off for ${account}: the host manager starts at login, not at boot\\. watchdog\\.js install --apply turns it on for ${account}`, 'm'));
+  assert.doesNotMatch(r.out, /enable-linger/, 'no command is handed to the reader');
   assert.ok(!m.sd.calls.some((c) => /enable-linger/.test(c)), 'lingering is reported, never enabled');
   // a Remote Control session recorded for the directory is reattached
   const d = path.join(m.config, 'projects', R.projectKey(m.alpha.dir('host-manager')));
@@ -2703,15 +2706,31 @@ test('run-session as the role unit\'s own start command is let through; a detach
   const HMS = require('./host-manager.js');
   const { tree } = require('./testing/fake-procs.js');
   const unit = 'delivery-role-chief-of-staff-853df7ac.service';
-  // node host-manager.js (5000) <- node the project's launcher (4999) <- systemd, all in the unit
-  const procs = () => tree([{ comm: 'node' }, { comm: 'node' }], { unit });
+  // node host-manager.js (5000) <- node the project's launcher (4999) <- systemd, all in the unit. The service
+  // manager names the process it started (started: true) as the unit's main one, and that process carries the
+  // mark systemd leaves; ask: false is a manager that cannot be asked (systemctl fails, is slow, is not there).
   const env = { DELIVERY_ROLE: 'chief-of-staff', DELIVERY_HOST: 'pc' };
-  const ask = (cmd, instance, mainPid) => HMS.refusal(cmd, '/', env, {}, instance, { procs: procs(), mainPid });
-  assert.equal(ask('run-session', 'chief-of-staff', () => 4999), null, 'the launcher is the unit\'s main process and this command runs under it');
-  assert.equal(ask('run-session', 'chief-of-staff', () => 5000), null, 'this command is the unit\'s main process');
-  assert.match(ask('run-session', 'chief-of-staff', () => 7777), /run-session is the host manager's/, 'the main process is not above this command: it was started detached');
-  assert.match(ask('run-session', 'chief-of-staff', () => null), /run-session is the host manager's/, 'a main process that cannot be read lets nothing through');
-  assert.match(ask('run-session', 'builder', () => 4999), /run-session is the host manager's/, 'the unit is not that instance\'s');
-  assert.match(ask('restart', 'chief-of-staff', () => 4999), /restart is the host manager's/, 'only run-session is the unit\'s start');
-  assert.match(ask('tick', undefined, () => 4999), /tick is the host manager's/);
+  const ask = (cmd, instance, procs) => HMS.refusal(cmd, '/', env, {}, instance, { procs });
+  const viaLauncher = (o) => tree([{ comm: 'node' }, { comm: 'node', started: true }], { unit, ...o });
+  const itself = (o) => tree([{ comm: 'node', started: true }], { unit, ...o });
+  // a command left in the unit, the unit's real main process elsewhere in it (6000)
+  const main = [{ comm: 'node', started: true, unit }];
+  const detached = (environ, o) => tree([{ comm: 'node', ...(environ ? { environ } : {}) }], { unit, others: main, ...o });
+  assert.equal(ask('run-session', 'chief-of-staff', viaLauncher()), null, 'the launcher is the unit\'s main process and this command runs under it');
+  assert.equal(ask('run-session', 'chief-of-staff', itself()), null, 'this command is the unit\'s main process');
+  assert.match(ask('run-session', 'chief-of-staff', detached()), /run-session is the host manager's/, 'the main process is not above this command: it was started detached');
+  assert.match(ask('run-session', 'chief-of-staff', detached({ SYSTEMD_EXEC_PID: '5000' })), /run-session is the host manager's/, 'nor with the mark it gives itself, where the manager names another main process');
+  // Second review of 0.65.24: a service manager that cannot be asked, or that names no main process yet, refused
+  // the unit's own start (the path of the 0.65.22 outage). The mark systemd leaves on what it starts is taken then.
+  assert.equal(ask('run-session', 'chief-of-staff', viaLauncher({ ask: false })), null, 'the manager cannot be asked: the launcher carries systemd\'s mark');
+  assert.equal(ask('run-session', 'chief-of-staff', itself({ ask: false })), null, 'the manager cannot be asked: this command carries systemd\'s mark');
+  const unnamed = tree([{ comm: 'node', environ: { SYSTEMD_EXEC_PID: '5000' } }], { unit });
+  assert.deepEqual(unnamed.unitPids(unit), { main: 0, control: 0 });
+  assert.equal(ask('run-session', 'chief-of-staff', unnamed), null, 'the manager names no main process yet: the mark');
+  assert.match(ask('run-session', 'chief-of-staff', tree([{ comm: 'node' }], { unit, ask: false })), /run-session is the host manager's/, 'no answer and no mark lets nothing through');
+  assert.match(ask('run-session', 'chief-of-staff', tree([{ comm: 'node', environ: { SYSTEMD_EXEC_PID: '6000' } }], { unit, others: main, ask: false })), /run-session is the host manager's/, 'a command left in the unit carries the main process\'s mark, not its own');
+  assert.match(ask('run-session', 'builder', viaLauncher()), /run-session is the host manager's/, 'the unit is not that instance\'s');
+  assert.match(ask('run-session', 'builder', viaLauncher({ ask: false })), /run-session is the host manager's/, 'the unit is not that instance\'s, asked or not');
+  assert.match(ask('restart', 'chief-of-staff', viaLauncher()), /restart is the host manager's/, 'only run-session is the unit\'s start');
+  assert.match(ask('tick', undefined, viaLauncher()), /tick is the host manager's/);
 });

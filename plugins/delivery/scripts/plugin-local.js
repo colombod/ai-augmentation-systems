@@ -2,9 +2,12 @@
 // scripts/plugin-local.js — install or update the delivery plugin for ONE folder, never for all projects.
 // Role sessions may not run `claude plugin install|i|update|enable` themselves (prepare-role denies every
 // such form natively); this is the one sanctioned way. It always passes `--scope local`, runs in the given
-// role folder (default: the current one) and refuses any other scope. The scope is fixed in code. The folder
-// limit is a check against mistakes, not a barrier: it reads the session's environment and the role marker,
-// both of which a session can change; the worst it then does is a local-scope install in a folder it chose.
+// role folder (default: the current one) and refuses any other scope. The scope is fixed in code. Which folders
+// it may install into is judged for the role session that runs the command, read from the processes above it
+// (lib/session-identity.js): the role variables dirProblem reads are rebuilt from that session, never taken from
+// the command (`DELIVERY_ROLE_DIR=<another team's folder> plugin-local.js install` is still the caller's own).
+// With no role session above, the command's role variables are dropped (they never grant), and only a caller that
+// asks for it in code (upgrade-teams.js outside any role session) takes the outside rule.
 //   plugin-local.js install|update [--dir <folder>] [--scope local]
 const fs = require('fs');
 const path = require('path');
@@ -97,13 +100,31 @@ function refreshMarketplace({ run = spawnSync, env = process.env, bin = testBin(
 // the claude binary is `claude`; DELIVERY_CLAUDE_BIN (as the other scripts take it) is honoured only under node --test
 const testBin = (env) => (env.NODE_TEST_CONTEXT && env.DELIVERY_CLAUDE_BIN) || 'claude';
 
-function main(args, { run = spawnSync, env = process.env, bin = testBin(env), cwd = process.cwd(), out = (s) => console.log(s), err = (s) => console.error(s), outside = false } = {}) {
-  const p = plan(args, cwd, env, { outside });
+// The role variables dirProblem reads, as the session that runs this has them: rebuilt from the role session above
+// (lib/session-identity.js roleEnv), else dropped. -> { env } | { refused }. identity: one already read
+// (upgrade-teams.js); procs (tests): the processes above.
+const ROLE_VARS = ['DELIVERY_ROLE', 'DELIVERY_ROLE_ID', 'DELIVERY_ROLE_DIR', 'DELIVERY_PROJECT_ROOT'];
+function sessionEnv(env, cwd, { identity, procs } = {}) {
+  const SI = require('./lib/session-identity.js');
+  const id = identity || SI.identify(procs ? { procs } : {});
+  // an install is a write: an "outside" that is not established is refused (lib/session-identity.js hidden)
+  const j = SI.judge(id, cwd, env, { writes: true });
+  if (j.refused) return { refused: `refused: which role session runs this command cannot be established: ${j.refused}` };
+  if (j.role) return { env: SI.roleEnv(env, id) };
+  const out = { ...env };
+  for (const k of ROLE_VARS) delete out[k];
+  return { env: out };
+}
+
+function main(args, { run = spawnSync, env: given = process.env, bin = testBin(given), cwd = process.cwd(), out = (s) => console.log(s), err = (s) => console.error(s), outside = false, identity, procs } = {}) {
+  const se = sessionEnv(given, cwd, { identity, procs });
+  if (se.refused) { err(se.refused); return 2; }
+  const p = plan(args, cwd, se.env, { outside });
   if (p.error) { err(p.error); return 2; }
   out(`running in ${p.cwd}: ${bin} ${p.argv.join(' ')}`);
   const r = run(bin, p.argv, { cwd: p.cwd, stdio: 'inherit', timeout: 180000 });
   return r.status === 0 ? 0 : (r.status || 1);
 }
 
-module.exports = { plan, main, dirProblem, testBin, refreshMarketplace, PLUGIN_ID };
+module.exports = { plan, main, dirProblem, sessionEnv, testBin, refreshMarketplace, PLUGIN_ID };
 if (require.main === module) process.exit(main(process.argv.slice(2)));

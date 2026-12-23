@@ -32,6 +32,23 @@ function roleCommand(bin, args, { instance, at = new Date().toISOString(), env =
   return R.scopedCommand(bin, args, { instance, at, systemdRun: systemdRun !== undefined ? systemdRun : systemdRunOf(env) });
 }
 
+// Why no session is started plain (as a child, with no scope of its own) from here, or null. A plain child stays in
+// the cgroup of what starts it. Started from inside a role session's unit (by that role's session, or by a session
+// Claude Code's background service hosts there), the new session would run inside that unit: every command of it
+// that needs its role is then refused as run in another role's unit (lib/session-identity.js), and it shares the
+// unit's limits. Ninth finding of the review of 0.65.24: where systemd-run refused the scope, or was not found, the
+// session was started there all the same. procs (tests): the processes, as lib/session-identity.js reads them.
+function plainStartProblem({ procs } = {}) {
+  const SI = require('./session-identity.js');
+  let unit = null;
+  try {
+    const p = procs || SI.defaultProcs();
+    unit = p && !p.unsupported && typeof p.cgroup === 'function' ? path.basename(String(p.cgroup(p.self) || '')) : null;
+  } catch (err) { unit = null; }
+  if (!unit || !SI.SESSION_UNIT.test(unit)) return null;
+  return `this command runs in ${unit}, the unit of a role session, and a session started from here with no scope of its own would run inside that unit, where no command of it is taken as its role's; a pass run outside every role session's unit (the watchdog's host job, a terminal) starts it`;
+}
+
 // systemd-run's own refusal in a start's log, before the command ran: "Failed to start transient scope
 // unit", "Failed to connect to bus", "Failed to create bus connection", an unknown property
 const SYSTEMD_RUN_REFUSED = /^(Failed to (start transient|connect to (bus|user scope bus)|create bus connection|set unit properties)|Unknown assignment|Failed to parse)/m;
@@ -47,9 +64,11 @@ const REFUSE_WAIT_MS = 3000;
 // { pid, unit, fallbackFrom } for a start, or { pid: null, refused, why } when nothing runs: a refused
 // scope with the role live by then, or the sessions unreadable. Before this, a refused scope left the
 // wake logged as woken and --launch saying started, with nothing running (rv-202).
-// deps (tests): spawn (child_process.spawn), settle(pids) -> Set of pids that exited.
+// No plain start is made from inside a role session's unit (plainStartProblem): { pid: null, inUnit: true, why },
+// with refused naming the scope when systemd-run refused one.
+// deps (tests): spawn (child_process.spawn), settle(pids) -> Set of pids that exited, procs.
 // sdFetch: the service directory's (lib/service-directory.js); a scoped start that runs is registered there.
-function startRole(bin, args, { instance, env = process.env, cwd, logPath, systemdRun, stillMissing = () => true, spawn = require('child_process').spawn, settle, sdFetch } = {}) {
+function startRole(bin, args, { instance, env = process.env, cwd, logPath, systemdRun, stillMissing = () => true, spawn = require('child_process').spawn, settle, sdFetch, procs } = {}) {
   fs.mkdirSync(path.dirname(logPath), { recursive: true });
   const run = (b, a) => {
     const fd = fs.openSync(logPath, 'a');
@@ -60,6 +79,9 @@ function startRole(bin, args, { instance, env = process.env, cwd, logPath, syste
     return (child && child.pid) || null;
   };
   const cmd = roleCommand(bin, args, { instance, env, systemdRun });
+  // no systemd-run to give it a scope: the start is a plain child, which is not made from inside a role session's unit
+  const plainWhy = plainStartProblem({ procs });
+  if (!cmd.unit && plainWhy) return { pid: null, inUnit: true, why: plainWhy };
   const pid = run(cmd.bin, cmd.args);
   if (!cmd.unit || !pid) return { pid, unit: cmd.unit };
   const wait = settle || ((pids) => require('../team-revive.js').settleStarts(pids, { waitMs: REFUSE_WAIT_MS, stepMs: 100 }));
@@ -73,7 +95,8 @@ function startRole(bin, args, { instance, env = process.env, cwd, logPath, syste
   let missing;
   try { missing = stillMissing(); } catch (err) { missing = null; }
   if (missing !== true) return { pid: null, refused: cmd.unit, why: missing === false ? 'it has a live session by now' : 'the open sessions could not be listed again' };
+  if (plainWhy) return { pid: null, refused: cmd.unit, inUnit: true, why: plainWhy };
   return { pid: run(bin, args), unit: null, fallbackFrom: cmd.unit };
 }
 
-module.exports = { systemdRunOf, roleCommand, startRole, refusedIn, SYSTEMD_RUN_REFUSED, REFUSE_WAIT_MS };
+module.exports = { systemdRunOf, roleCommand, startRole, plainStartProblem, refusedIn, SYSTEMD_RUN_REFUSED, REFUSE_WAIT_MS };

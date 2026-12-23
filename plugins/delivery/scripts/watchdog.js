@@ -78,11 +78,15 @@ function parse(argv) {
 // established; else what the command's own environment and directory say (a role variable, a role marker in or
 // above the directory). Those two only ever refuse: with every one of them blank, a role session's command is
 // still a role session's. deps: procs (tests), or identity (one already read).
-function roleContext(cwd, env, { procs, identity } = {}) {
+// writes: the caller is about to change what a run from outside any session may change and a role session may not
+// (units, sessions, a launcher that is not the plugin's). Then a run whose "outside" is not established counts too
+// (lib/session-identity.js hidden: a sandbox any session can make, a session hosted inside a role session's unit).
+function roleContext(cwd, env, { procs, identity, writes = false } = {}) {
   const id = identity || SI.identify(procs ? { procs } : {});
   if (id.kind === 'role') return `the role session of ${id.instance} in ${id.roleDir} runs this command`;
   if (id.kind === 'unclear') return id.why;
-  return SI.signs(cwd, env);
+  // for a write, why "outside" is not established comes first: it holds whatever the command's variables say
+  return (writes ? SI.hidden(id) : null) || SI.signs(cwd, env);
 }
 
 function check(root, { bd, now, team, rows, record = true }) {
@@ -155,6 +159,7 @@ const defaultDeliver = (socket, text) => require('./lib/session-message.js').del
 function spawnWake(bin, args, { cwd, env, logPath, systemdRun, spawn, settle, stillMissing, sdFetch }) {
   const r = require('./lib/role-scope.js').startRole(process.execPath, [path.join(__dirname, 'lib', 'wake-run.js'), String(wakeLimitMs(env)), bin, ...args], { instance: env.DELIVERY_ROLE, env, cwd, logPath, systemdRun, spawn, settle, stillMissing, sdFetch });
   if (!r.pid && r.refused) { try { fs.appendFileSync(logPath, `watchdog: systemd-run refused scope ${r.refused}, and no plain start followed: ${r.why}\n`); } catch (e) { /* the log is best effort */ } }
+  else if (!r.pid && r.inUnit) { try { fs.appendFileSync(logPath, `watchdog: not started: ${r.why}\n`); } catch (e) { /* the log is best effort */ } }
   if (r.directoryHeld) { try { fs.appendFileSync(logPath, `watchdog: scope ${r.unit} is not registered with the service directory: ${r.directoryHeld}\n`); } catch (e) { /* the log is best effort */ } }
   return r.pid;
 }
@@ -772,10 +777,12 @@ function autoUpgrade(root, { env, home, now, dryRun, deps = {} }) {
     let snap = readHost();
     const lookDue = AU.due(state.lookedAt && AU.plus(state.lookedAt, AU.HOUR), at);
     if (snap.ok && !lookDue) return lines;
-    const paused = (() => { try { return Boolean(require('./lib/goal.js').activePause(root, { warn: false }).paused); } catch (err) { return true; } })();
+    // deps.paused (tests): the owner's pause as read
+    const paused = deps.paused !== undefined ? deps.paused : (() => { try { return Boolean(require('./lib/goal.js').activePause(root, { warn: false }).paused); } catch (err) { return true; } })();
     // sessions only: the retry is a restart pass, cheap, not subject to the hour
+    // under the owner's pause a session already running and idle on an older version is still restarted through the
+    // plugin's own unit (lib/team-revive.js assess): that starts no work; no other session is restarted or started
     if (!snap.ok && snap.restartOnly && !lookDue) {
-      if (paused) return [`Upgrade: ${snap.sessionProblems.length} session(s) run an older version; none is restarted while the owner has paused the work.`];
       const l = AU.take(env, home, { now: at });
       if (l.held) return [`Upgrade: ${l.held}; not restarted here.`];
       lock = l;
@@ -794,14 +801,14 @@ function autoUpgrade(root, { env, home, now, dryRun, deps = {} }) {
       snap = readHost();
     }
     if (snap.ok) { W.resolve(root, { bead: null, kinds: ['upgrade'], by: 'watchdog', reason: 'the team is on one version', now: at }); return lines; }
-    if (snap.restartOnly) return paused ? [`Upgrade: ${snap.sessionProblems.length} session(s) run an older version; none is restarted while the owner has paused the work.`] : runUpgrade({ restartOnly: true });
+    if (snap.restartOnly) return runUpgrade({ restartOnly: true });
     // installs are needed: once an hour, and after a failed attempt later and later
     if (!AU.due(state.nextAt, at)) return [`Upgrade: the teams are not on one version; the next automatic attempt is after ${state.nextAt}${state.failures ? ` (${state.failures} earlier attempt${state.failures === 1 ? '' : 's'} failed)` : ''}.`];
     return runUpgrade({});
 
     function runUpgrade(opts) {
       const budgetMs = deps.budgetMs || AU.BUDGET_MS;
-      const r = (deps.upgrade || require('./upgrade-teams.js').upgrade)({ project: null, dryRun: false, noRestart: paused, budgetMs, ...opts }, { env: { ...env, DELIVERY_ROLE: '', DELIVERY_PROJECT_ROOT: '' }, cwd: root, home, who: { root, roleId: null }, config: conf, ...(deps.upgradeDeps || {}) });
+      const r = (deps.upgrade || require('./upgrade-teams.js').upgrade)({ project: null, dryRun: false, budgetMs, ...opts }, { env: { ...env, DELIVERY_ROLE: '', DELIVERY_PROJECT_ROOT: '' }, cwd: root, home, who: { root, roleId: null }, config: conf, ...(deps.upgradeDeps || {}) });
       const result = r.code === 0 ? 'upgraded' : r.code === 3 ? 'waiting' : 'failed';
       WD.log(root, { type: 'upgrade', result, at, code: r.code, restartOnly: Boolean(opts.restartOnly), failed: (r.failed || []).map((f) => `${f.folder}: ${f.why}`).slice(0, 20), waiting: (r.waiting || []).length });
       if (!opts.restartOnly) AU.write(env, home, AU.afterAttempt(AU.read(env, home, at), { ok: result !== 'failed', now: at }));
@@ -811,7 +818,7 @@ function autoUpgrade(root, { env, home, now, dryRun, deps = {} }) {
         lines.push(`Upgrade FAILED (${(r.failed || []).length} folder${(r.failed || []).length === 1 ? '' : 's'}): ${why}`);
       } else {
         W.resolve(root, { bead: null, kinds: ['upgrade'], by: 'watchdog', reason: 'a later upgrade pass succeeded', now: at });
-        lines.push(`Upgrade: ${result === 'upgraded' ? 'every role folder is on the release' : `every role folder this run reached is on the release; ${(r.waiting || []).length} session(s) restart when idle`}${paused ? ' (paused: no session was restarted)' : ''}.`);
+        lines.push(`Upgrade: ${result === 'upgraded' ? 'every role folder is on the release' : `every role folder this run reached is on the release; ${(r.waiting || []).length} session(s) restart when idle`}${paused ? ' (paused by the owner: no session was started or woken; only a running idle session on an older version, served by the plugin\'s own unit, was restarted onto the release, which starts no work)' : ''}.`);
       }
       return lines;
     }
@@ -972,7 +979,12 @@ function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, ro
   try { o = parse(argv); } catch (err) { return { code: 2, out: `watchdog.js: ${err.message}\n${USAGE}` }; }
   const [cmd] = o._;
   if (!['check', 'pass', 'wake', 'run', 'install', 'uninstall'].includes(cmd)) return { code: 2, out: USAGE };
-  const who = whoAmI({ cwd, env, project: o.project });
+  // the session's role and project (lib/gate-context.js whoAmI, from the processes above); where whoAmI refuses (a
+  // session above whose role is not clear, or the processes unread while the command names a role), the command
+  // reads as from outside here and the checks below, which read the same identity, refuse what it may not do
+  const GC = require('./lib/gate-context.js');
+  let who;
+  try { who = whoAmI({ cwd, env, project: o.project, procs }); } catch (err) { if (err.code !== GC.IDENTITY_REFUSED) throw err; who = GC.outsideWho({ cwd, env, project: o.project }); }
   let root = who.root;
   let home = givenHome || os.homedir();
   // the environment the job is written with, and the lines that say when it is not the command's own
@@ -983,6 +995,11 @@ function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, ro
   // which session runs this command: read from the processes above it, never from its environment or directory
   const id = reads ? null : SI.identify(procs ? { procs } : {});
   if (cmd === 'pass' && o.record && id.kind === 'unclear') return { code: 1, out: `watchdog.js: pass --record is refused: ${id.why}.` };
+  // The record is the manager's: a role session's instance is read from the processes above it, and with none above
+  // the role the command's variables name is judged, which can only refuse. Where "outside" is not established (a
+  // sandbox any session can make, a session hosted inside a role session's unit) a blank variable would let any
+  // role's session record as the manager, so nothing is recorded from there (lib/session-identity.js hidden).
+  if (cmd === 'pass' && o.record && SI.hidden(id)) return { code: 1, out: `watchdog.js: pass --record is refused: ${SI.hidden(id)}. The manager's own session records the pass; watchdog.js pass, without --record, reads it from anywhere.` };
   if (!['check', 'pass'].includes(cmd)) {
     const installing = ['install', 'uninstall'].includes(cmd);
     const hostJobs = (why) => ({ code: 1, out: `watchdog.js: ${cmd} is the host job's, run from a shell outside any role directory (${why}); a role session reads the stalls with \`watchdog.js check\` and acts on its own items.` });
@@ -1007,18 +1024,24 @@ function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, ro
       const said = SI.signs(cwd, env);
       if (said && !installing) return hostJobs(said);
       if (said && id.kind === 'unknown') return { code: 1, out: `watchdog.js: ${cmd} is refused: ${said}, and whether a role session runs this command cannot be read (${id.why}). A role is never taken from a command's environment or directory. What works: run it as a command of the Chief of Staff's or the host manager's own session, outside any sandbox; or from a shell outside every role folder, with no DELIVERY_ROLE variable set.` };
+      // "Outside any session" is not established (lib/session-identity.js hidden): inside a sandbox any user can make
+      // around a command (a user namespace: bubblewrap, unshare), which hides the session that made it and whose
+      // variables can be blanked on the same command line; or in a session hosted inside a role session's unit.
+      // No job is written or removed from there, whatever the command names. A dry run writes nothing and still
+      // runs. A container the machine's administrator runs is not such a namespace, and installs as a shell does.
+      // `run` and `wake` are not refused there: what a pass does is decided by the plugin from the project's
+      // record, not by its caller, and the suite's own tests of the host job (the cron line, the job's shim,
+      // concurrent runs) run it as a real child inside the suite's sandbox, where it cannot be told from a role
+      // session's command in a sandbox of its own.
+      const h = SI.hidden(id);
+      if (h && installing && (cmd === 'uninstall' || o.apply)) return { code: 1, out: `watchdog.js: ${cmd}${cmd === 'install' ? ' --apply' : ''} is refused: ${h}. What works: run it as a command of the Chief of Staff's or the host manager's own session, outside any sandbox, or from a shell that no Claude session started.` };
       if (said) {
         const t = installTargetOutside(who, o, { env, home, cwd });
         if (t.refused) return { code: 1, out: `watchdog.js: ${cmd} from a role session is the Chief of Staff's and the host manager's, for their own project and the products they serve (${said}): ${t.refused}` };
         root = t.root;
       } else if (id.kind === 'unknown') {
-        // A sandbox any user can make around a command (a user namespace: bubblewrap, unshare) hides the session
-        // that made it, and its variables can be blanked on the same command line: nothing is written or removed
-        // from inside one. A dry run writes nothing and still runs. A container the machine's administrator runs
-        // is not such a namespace, and installs as a shell does.
-        if (id.selfMade && installing && (cmd === 'uninstall' || o.apply)) return { code: 1, out: `watchdog.js: ${cmd}${cmd === 'install' ? ' --apply' : ''} is refused: whether a role session runs this command cannot be read (${id.why}), and this sandbox is one any session can make around a command. What works: run it outside the sandbox, as a command of the Chief of Staff's or the host manager's own session, or from a shell that no Claude session started.` };
-        notes.push(`Note: whether a role session runs this command cannot be read (${id.why}). Nothing here names a role, so it is taken as run from outside any role session.${id.selfMade && installing ? ' install --apply and uninstall are refused from inside this sandbox.' : ''}`);
-      }
+        notes.push(`Note: whether a role session runs this command cannot be read (${id.why}). Nothing here names a role, so it is taken as run from outside any role session.${h && installing ? ' install --apply and uninstall are refused from inside this sandbox.' : ''}`);
+      } else if (h && installing) notes.push(`Note: ${h}. install --apply and uninstall are refused from this session.`);
     }
   }
   if (!root) return { code: 2, out: 'watchdog.js: no project found; pass --project <root>' };

@@ -12,11 +12,14 @@ const { spawn, spawnSync } = require('child_process');
 const F = require('./lib/fixture.js');
 const R = require('./run.js');
 const confine = require('./lib/confine.js');
+const { spawnInSession } = require('../scripts/testing/fake-procs.js');
 
 const scratch = () => fs.mkdtempSync(path.join(os.tmpdir(), 'eval-run-r-'));
 const ROLES = ['delivery-lead', 'builder', 'reality-checker', 'product-manager'];
 const settingsOf = (fx) => JSON.parse(fs.readFileSync(fx.settingsFile, 'utf8'));
-const shell = (fx, cmd, cwd = fx.roleDir) => spawnSync('sh', ['-c', cmd], { cwd, env: { ...settingsOf(fx).env, HOME: fx.home, CLAUDE_CONFIG_DIR: fx.configDir }, encoding: 'utf8' });
+// A command of the role's session: run under a stand-in session started in the role's folder, since a script reads its role
+// from the session above it and never from its variables or directory (scripts/lib/session-identity.js).
+const shell = (fx, cmd, cwd = fx.roleDir) => spawnInSession(fx.roleDir, 'sh', ['-c', cmd], { cmdCwd: cwd, env: { ...settingsOf(fx).env, HOME: fx.home, CLAUDE_CONFIG_DIR: fx.configDir }, encoding: 'utf8' });
 const build = (role, id) => { const s = R.loadScenarios(role, [id])[0]; const dir = scratch(); return { s, fx: F.buildFixture(s, { dir, spawnDummies: false }) }; };
 
 test('every scenario of the other roles builds: the session runs as its role, with that role\'s own deny rules, and the harness hooks', () => {

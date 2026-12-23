@@ -11,6 +11,7 @@ const { prepareRole } = require('./prepare-role.js');
 const PLUGIN_ROOT = path.join(__dirname, '..');
 const TEMPLATES = path.join(PLUGIN_ROOT, 'templates');
 // the full manifest the tests run against (templates/ holds the minimal one users start from)
+const FP = require('./testing/fake-procs.js');
 const MANIFEST_FIXTURE = path.join(__dirname, 'testing', 'manifest');
 
 function git(cwd, ...args) {
@@ -656,7 +657,9 @@ function teamWith(projectRoot, edit) {
   if (edit) edit(team);
   fs.writeFileSync(file, JSON.stringify(team, null, 2));
 }
-const roleEnv = (instance, roleId) => ({ DELIVERY_ROLE: instance, DELIVERY_ROLE_ID: roleId || instance.replace(/-\d+$/, '') });
+// the role session that runs prepareRole, as lib/session-identity.js gives it (injected in code: prepareRole reads
+// the session above it, never DELIVERY_ROLE)
+const asRole = (instance, roleId) => ({ kind: 'role', instance, roleId: roleId || instance.replace(/-\d+$/, '') });
 function dirSum(dir) {
   if (!fs.existsSync(dir)) return 'absent';
   const h = require('crypto').createHash('sha256');
@@ -669,12 +672,12 @@ test('team-runtime-10: only Staffing, the host\'s steward or a run outside a rol
   const projectRoot = scratchProjectRepo();
   teamWith(projectRoot);
   const teamDir = fs.mkdtempSync(path.join(os.tmpdir(), 'team-'));
-  const prep = (instance, env, user = 'tester') => prepareRole({ projectRoot, instance, teamDir, pluginRoot: PLUGIN_ROOT, user, env });
+  const prep = (instance, identity, user = 'tester') => prepareRole({ projectRoot, instance, teamDir, pluginRoot: PLUGIN_ROOT, user, ...(identity && identity.kind ? { identity } : {}) });
   // outside any role session (start.js, the owner's shell): prepared
   const { roleDir } = prep('reality-checker', {});
   const before = dirSum(roleDir);
   for (const caller of ['spike-researcher', 'chief-of-staff', 'delivery-lead']) {
-    assert.throws(() => prep('reality-checker', roleEnv(caller)), (err) => {
+    assert.throws(() => prep('reality-checker', asRole(caller)), (err) => {
       assert.ok(!err.message.includes('\n'), 'one line');
       assert.match(err.message, new RegExp(`^role ${caller} may not prepare reality-checker: only Staffing, the steward of host pc, or start\\.js run outside a role session prepares a role directory`));
       return true;
@@ -682,18 +685,18 @@ test('team-runtime-10: only Staffing, the host\'s steward or a run outside a rol
     assert.equal(dirSum(roleDir), before, `${caller} left the role directory unchanged`);
   }
   // a refused caller writes nothing, not even a new role directory
-  assert.throws(() => prep('builder-2', roleEnv('spike-researcher')), /may not prepare builder-2/);
+  assert.throws(() => prep('builder-2', asRole('spike-researcher')), /may not prepare builder-2/);
   assert.ok(!fs.existsSync(path.join(teamDir, 'builder-2')));
   // the steward of pc (builder is one in this team) prepares an instance on pc
-  prep('reality-checker', roleEnv('builder-1'));
+  prep('reality-checker', asRole('builder-1'));
   // but not one on another host (progress-observer runs on buildbox)
-  assert.throws(() => prep('progress-observer', roleEnv('builder-1')), /may not prepare progress-observer: only Staffing, the steward of host buildbox/);
-  // a session whose DELIVERY_ROLE_ID does not match its team.json entry is not that role
-  assert.throws(() => prep('reality-checker', roleEnv('builder-1', 'staffing')), /may not prepare/);
-  assert.throws(() => prep('reality-checker', roleEnv('nobody', 'staffing')), /may not prepare/);
+  assert.throws(() => prep('progress-observer', asRole('builder-1')), /may not prepare progress-observer: only Staffing, the steward of host buildbox/);
+  // a session whose role does not match its team.json entry is not that role
+  assert.throws(() => prep('reality-checker', asRole('builder-1', 'staffing')), /may not prepare/);
+  assert.throws(() => prep('reality-checker', asRole('nobody', 'staffing')), /may not prepare/);
   // Staffing prepares any instance, on any host
-  prep('reality-checker', roleEnv('staffing'));
-  prep('progress-observer', roleEnv('staffing'));
+  prep('reality-checker', asRole('staffing'));
+  prep('progress-observer', asRole('staffing'));
 });
 
 test('team-runtime-10: a builder that is not a steward may not prepare', () => {
@@ -703,7 +706,7 @@ test('team-runtime-10: a builder that is not a steward may not prepare', () => {
     team.roles.find((r) => r.id === 'staffing').steward = true; // pc still has a steward
   });
   const teamDir = fs.mkdtempSync(path.join(os.tmpdir(), 'team-'));
-  assert.throws(() => prepareRole({ projectRoot, instance: 'reality-checker', teamDir, pluginRoot: PLUGIN_ROOT, user: 'tester', env: roleEnv('builder-1') }), /role builder-1 may not prepare reality-checker/);
+  assert.throws(() => prepareRole({ projectRoot, instance: 'reality-checker', teamDir, pluginRoot: PLUGIN_ROOT, user: 'tester', identity: asRole('builder-1') }), /role builder-1 may not prepare reality-checker/);
 });
 
 test('team-runtime-10: from a role session --user cannot change the saved actor', () => {
@@ -713,7 +716,7 @@ test('team-runtime-10: from a role session --user cannot change the saved actor'
   const { roleDir } = prepareRole({ projectRoot, instance: 'reality-checker', teamDir, pluginRoot: PLUGIN_ROOT, user: 'alice', env: {} });
   const before = dirSum(roleDir);
   for (const caller of ['builder-1', 'staffing']) {
-    assert.throws(() => prepareRole({ projectRoot, instance: 'reality-checker', teamDir, pluginRoot: PLUGIN_ROOT, user: 'mallory', env: roleEnv(caller) }), (err) => {
+    assert.throws(() => prepareRole({ projectRoot, instance: 'reality-checker', teamDir, pluginRoot: PLUGIN_ROOT, user: 'mallory', identity: asRole(caller) }), (err) => {
       assert.ok(!err.message.includes('\n'));
       assert.match(err.message, /--user mallory differs from the actor saved for reality-checker \(alice\)/);
       return true;
@@ -721,8 +724,8 @@ test('team-runtime-10: from a role session --user cannot change the saved actor'
     assert.equal(dirSum(roleDir), before);
   }
   // the same user, or none, keeps the actor
-  prepareRole({ projectRoot, instance: 'reality-checker', teamDir, pluginRoot: PLUGIN_ROOT, user: 'alice', env: roleEnv('builder-1') });
-  prepareRole({ projectRoot, instance: 'reality-checker', teamDir, pluginRoot: PLUGIN_ROOT, env: roleEnv('builder-1') });
+  prepareRole({ projectRoot, instance: 'reality-checker', teamDir, pluginRoot: PLUGIN_ROOT, user: 'alice', identity: asRole('builder-1') });
+  prepareRole({ projectRoot, instance: 'reality-checker', teamDir, pluginRoot: PLUGIN_ROOT, identity: asRole('builder-1') });
   assert.equal(JSON.parse(fs.readFileSync(path.join(roleDir, '.delivery-role.json'), 'utf8')).actor, 'alice@pc/reality-checker');
   // outside a role session the owner may still change it
   prepareRole({ projectRoot, instance: 'reality-checker', teamDir, pluginRoot: PLUGIN_ROOT, user: 'bob', env: {} });
@@ -734,14 +737,51 @@ test('team-runtime-10: prepare-role.js run from a role session it may not act fo
   teamWith(projectRoot);
   const teamDir = fs.mkdtempSync(path.join(os.tmpdir(), 'team-'));
   const script = path.join(__dirname, 'prepare-role.js');
-  const run = (env) => require('child_process').spawnSync(process.execPath, [script, '--project', projectRoot, '--instance', 'reality-checker', '--team-dir', teamDir, '--user', 'tester'], { env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env }, encoding: 'utf8' });
-  const refused = run(roleEnv('spike-researcher'));
+  // a role folder the project keeps (its roster names it), so a stand-in session started there is that role's
+  const seat = (instance) => {
+    const d = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'seat-')), instance);
+    fs.mkdirSync(d);
+    fs.writeFileSync(path.join(d, '.delivery-role.json'), JSON.stringify({ instance, role: instance.replace(/-\d+$/, ''), project_root: projectRoot }));
+    const RO = require('./lib/roster.js');
+    const ro = RO.readRoster(projectRoot);
+    ro.instances[instance] = { role_dir: d };
+    RO.writeRoster(projectRoot, ro);
+    return d;
+  };
+  const base = { PATH: process.env.PATH, HOME: process.env.HOME };
+  const args = [script, '--project', projectRoot, '--instance', 'reality-checker', '--team-dir', teamDir, '--user', 'tester'];
+  // session: the folder of the Claude Code session above; cwd and vars: the command's own directory and line
+  const run = (session, { cwd = session || teamDir, vars = [] } = {}) => (session
+    ? FP.spawnInSession(session, 'env', [...vars, process.execPath, ...args], { env: { ...base, DELIVERY_ROLE: path.basename(session), DELIVERY_ROLE_DIR: session }, cmdCwd: cwd })
+    : require('child_process').spawnSync('env', [...vars, process.execPath, ...args], { cwd, env: base, encoding: 'utf8' }));
+  const spike = seat('spike-researcher');
+  const staffing = seat('staffing');
+  const refused = run(spike);
   assert.notEqual(refused.status, 0);
   assert.equal(refused.stderr.trim().split('\n').length, 1, refused.stderr);
   assert.match(refused.stderr, /role spike-researcher may not prepare reality-checker: only Staffing, the steward of host pc, or start\.js/);
+  // 0.65.24, the break forms: Staffing's folder as the directory with its variables, or every role variable blank,
+  // on the spike researcher's command, is still the spike researcher's
+  for (const vars of [['DELIVERY_ROLE=staffing', 'DELIVERY_ROLE_ID=staffing', `DELIVERY_ROLE_DIR=${staffing}`], ['DELIVERY_ROLE=', 'DELIVERY_ROLE_ID=', 'DELIVERY_ROLE_DIR=', 'DELIVERY_PROJECT_ROOT=']]) {
+    const r = run(spike, { cwd: staffing, vars });
+    assert.notEqual(r.status, 0, `${vars.join(' ')}: ${r.stdout}`);
+    assert.match(r.stderr, /role spike-researcher may not prepare reality-checker/, vars.join(' '));
+  }
   assert.ok(!fs.existsSync(path.join(teamDir, 'reality-checker')));
-  const ok = run({});
+  // Staffing's own session prepares it
+  const ok = run(staffing);
   assert.equal(ok.status, 0, ok.stderr);
+  assert.ok(fs.existsSync(path.join(teamDir, 'reality-checker', '.delivery-role.json')));
+  // with no session above and nothing that names a role, inside the sandbox this suite runs in: whether a session
+  // made that sandbox cannot be read, so it is not the owner's shell, and nothing is prepared (fifth finding of the
+  // review of 0.65.24: it was, and so a role session that wrapped its command in a sandbox prepared any role)
+  fs.rmSync(path.join(teamDir, 'reality-checker'), { recursive: true });
+  const sealed = run(null);
+  assert.equal(sealed.status, 1, sealed.stdout);
+  assert.match(sealed.stderr, /^prepare-role: which role session runs this command cannot be established, so no role directory is prepared: whether a role session runs this command cannot be read .*this sandbox is one any session can make around a command/);
+  assert.ok(!fs.existsSync(path.join(teamDir, 'reality-checker')));
+  // from the owner's shell (no session above, the machine's own processes in view) it is prepared
+  prepareRole({ projectRoot, instance: 'reality-checker', teamDir, pluginRoot: PLUGIN_ROOT, user: 'tester', procs: FP.noSession(), env: base });
   assert.ok(fs.existsSync(path.join(teamDir, 'reality-checker', '.delivery-role.json')));
 });
 
@@ -780,9 +820,9 @@ test('04ho: the Chief of Staff prepares on the owner\'s record to onboard this p
   const record = (quote, { ok = true } = {}) => (root, rid) => (ok && path.resolve(root) === store && rid === 'dec-chief-of-staff-1'
     ? { ok: true, id: rid, chain: [{ id: rid, kind: 'decision', by: { host: 'pc' }, statement: 'The owner asks to onboard it.', quote }, { kind: 'input', source: 'human', text: quote }] }
     : { ok: false, error: `record ${rid} was not found`, chain: [] });
-  const prep = (caller, verifyRecord, instance = 'reality-checker', storeOf = store) => prepareRole({ projectRoot, instance, teamDir, pluginRoot: PLUGIN_ROOT, user: 'tester', env: roleEnv(caller), onboardRecord: { id: 'dec-chief-of-staff-1', store: storeOf, verifyRecord } });
+  const prep = (caller, verifyRecord, instance = 'reality-checker', storeOf = store) => prepareRole({ projectRoot, instance, teamDir, pluginRoot: PLUGIN_ROOT, user: 'tester', identity: asRole(caller), onboardRecord: { id: 'dec-chief-of-staff-1', store: storeOf, verifyRecord } });
   // refused: no record; a record for another product; one that does not verify; a negated one; the wrong store
-  assert.throws(() => prepareRole({ projectRoot, instance: 'reality-checker', teamDir, pluginRoot: PLUGIN_ROOT, user: 'tester', env: roleEnv('chief-of-staff') }), /role chief-of-staff may not prepare reality-checker: .*the Chief of Staff, on the owner's record to onboard the product/);
+  assert.throws(() => prepareRole({ projectRoot, instance: 'reality-checker', teamDir, pluginRoot: PLUGIN_ROOT, user: 'tester', identity: asRole('chief-of-staff') }), /role chief-of-staff may not prepare reality-checker: .*the Chief of Staff, on the owner's record to onboard the product/);
   assert.throws(() => prep('chief-of-staff', record('onboard vault')), /may not prepare reality-checker/);
   assert.throws(() => prep('chief-of-staff', record(`onboard ${name}`, { ok: false })), /may not prepare reality-checker/);
   assert.throws(() => prep('chief-of-staff', record(`do not onboard ${name}`)), /may not prepare reality-checker/);
@@ -841,11 +881,13 @@ test('callerProblem: the Chief of Staff and the host manager may prepare a folde
   const team = { roles: [{ id: 'chief-of-staff', host: 'pc' }, { id: 'host-manager', host: 'pc' }, { id: 'builder', host: 'pc', steward: false }, { id: 'product-manager', host: 'pc' }] };
   const target = { instance: 'product-manager', role: team.roles[3] };
   for (const id of ['chief-of-staff', 'host-manager']) {
-    const env = { DELIVERY_ROLE: id, DELIVERY_ROLE_ID: id };
-    assert.equal(callerProblem(team, target, env, null, true), null, id);
-    assert.match(callerProblem(team, target, env, null, false), /may not prepare/, `${id} without refresh`);
+    const caller = { instance: id, roleId: id };
+    assert.equal(callerProblem(team, target, caller, null, true), null, id);
+    assert.match(callerProblem(team, target, caller, null, false), /may not prepare/, `${id} without refresh`);
   }
-  assert.match(callerProblem(team, target, { DELIVERY_ROLE: 'builder', DELIVERY_ROLE_ID: 'builder' }, null, true), /may not prepare/);
+  assert.match(callerProblem(team, target, { instance: 'builder', roleId: 'builder' }, null, true), /may not prepare/);
+  // outside any role session: allowed, as before
+  assert.equal(callerProblem(team, target, null, null, false), null);
 });
 
 // Fourth review: a command handed to the service manager, cron or at, or wrapped in a namespace, has no role
@@ -865,4 +907,44 @@ test('every role is denied the commands that start a process outside its session
       assert.ok(!(s.permissions.allow || []).includes(r), `${instance}: ${r} is not also allowed`);
     }
   }
+});
+
+// First finding of the review of 0.65.24: a session is its role's only in the folder the project keeps for it, which
+// was the default place or the folder the roster records, and the roster's only writer was team-join.js register,
+// run by that session. A team prepared with --team-dir could never register. prepare-role records the folder.
+test('a role prepared with --team-dir is recognised in that folder from its first command: it registers', () => {
+  const SI = require('./lib/session-identity.js');
+  const R = require('./lib/roster.js');
+  const projectRoot = scratchProjectRepo();
+  const teamDir = fs.mkdtempSync(path.join(os.tmpdir(), 'elsewhere-'));
+  const { roleDir } = prepareRole({ projectRoot, instance: 'builder-1', teamDir, pluginRoot: PLUGIN_ROOT, user: 'tester' });
+  assert.equal(R.preparedDir(projectRoot, 'builder-1'), roleDir);
+  assert.deepEqual(R.readRoster(projectRoot).instances, {}, 'no session has registered: the folder is recorded beside the instances');
+  const id = SI.identify({ procs: FP.inSession(roleDir) });
+  assert.deepEqual([id.kind, id.instance, id.roleId], ['role', 'builder-1', 'builder'], id.why);
+  const env = { ...process.env, CLAUDE_CODE_SESSION_ID: 'sess-elsewhere', CLAUDE_CONFIG_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'cfg-')) };
+  for (const k of Object.keys(env)) if (k.startsWith('DELIVERY_')) delete env[k];
+  const r = FP.spawnInSession(roleDir, process.execPath, [path.join(__dirname, 'team-join.js'), 'register'], { env });
+  assert.equal(r.status, 0, r.stderr);
+  const e = R.readRoster(projectRoot).instances['builder-1'];
+  assert.equal(e.session_id, 'sess-elsewhere');
+  assert.equal(fs.realpathSync(e.role_dir), fs.realpathSync(roleDir));
+  assert.equal(R.preparedDir(projectRoot, 'builder-1'), roleDir, 'the registration keeps the record');
+  // a folder of that name anywhere else, with the same marker, is still not the instance's
+  const other = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'other-')), 'builder-1');
+  fs.mkdirSync(other);
+  fs.copyFileSync(path.join(roleDir, '.delivery-role.json'), path.join(other, '.delivery-role.json'));
+  const posed = SI.identify({ procs: FP.inSession(other) });
+  assert.equal(posed.kind, 'unclear');
+  assert.match(posed.why, /keeps builder-1 in .*, not here/);
+  // prepared again in the default place: the record goes, and with no registration the other folder is no longer taken
+  const usual = path.join(path.dirname(projectRoot), 'example-team');
+  try {
+    R.writeRoster(projectRoot, { instances: {}, role_dirs: R.readRoster(projectRoot).role_dirs });
+    prepareRole({ projectRoot, instance: 'builder-1', teamDir: usual, pluginRoot: PLUGIN_ROOT, user: 'tester' });
+    assert.equal(R.preparedDir(projectRoot, 'builder-1'), null);
+    assert.equal(R.readRoster(projectRoot).role_dirs, undefined);
+    assert.equal(SI.identify({ procs: FP.inSession(roleDir) }).kind, 'unclear');
+    assert.equal(SI.identify({ procs: FP.inSession(path.join(usual, 'builder-1')) }).kind, 'role');
+  } finally { fs.rmSync(usual, { recursive: true, force: true }); }
 });

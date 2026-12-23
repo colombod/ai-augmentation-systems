@@ -137,34 +137,52 @@ function markerProblem(marker) {
 
 // Who may prepare a role directory: Staffing; the steward of the instance's host (stewards converge
 // their own host's sessions, and Staffing runs on one host only); or a run outside any role session
-// (start.js, the owner's shell). A role session is known by DELIVERY_ROLE and DELIVERY_ROLE_ID, which
-// this script wrote into its settings, checked against the caller's own entry in team.json. The lane
-// cannot judge this for a role whose lane runs any command, so the script does.
+// (start.js, the owner's shell). The caller is the role session that runs the command, read from the processes
+// above it (lib/session-identity.js), never from the command's environment or directory: `cd <another role's
+// folder> && DELIVERY_ROLE= node prepare-role.js ...` from a builder's session is still the builder's, and a
+// blank DELIVERY_ROLE no longer reads as a run outside any role session. Staffing and a steward prepare folders of
+// their own project (their entry is read from its team.json). The lane cannot judge this for a role whose lane
+// runs any command, so the script does.
 // The Chief of Staff, too, on the owner's verified record to onboard this product (onboard: the record as
 // lib/owner-words.js onboardRecordFor read it for this project): the owner asks it in chat to put a team in place.
 // The Chief of Staff and the host manager, too, when a release is out and a folder that is already prepared is
 // prepared again for the new version (refresh, upgrade-teams.js): the same manifest, the same role, new rules and
 // brief. Owner rule, 2026-12-21: every team is upgraded when a release is out. That creates no role and changes
 // no role's manifest entry; a folder that is not prepared yet is still Staffing's.
-function callerProblem(team, target, env, onboard = null, refresh = false) {
-  const caller = env.DELIVERY_ROLE;
+// caller: { instance, roleId, projectRoot } of the role session that runs this, or null outside any role session.
+// projectRoot: the project whose folder is prepared.
+function callerProblem(team, target, caller, onboard = null, refresh = false, projectRoot = null) {
   if (!caller) return null;
-  const callerId = env.DELIVERY_ROLE_ID || canonicalRoleId(caller);
+  const callerId = caller.roleId || canonicalRoleId(caller.instance);
   if (callerId === 'chief-of-staff' && onboard && onboard.ok && onboard.step === 'onboard') return null;
   if (refresh && (callerId === 'chief-of-staff' || callerId === 'host-manager')) return null;
-  const entry = expandInstances(team).find((i) => i.instance === caller);
+  const real = (p) => { try { return fs.realpathSync(p); } catch (err) { return path.resolve(p); } };
+  const sameProject = !projectRoot || !caller.projectRoot || real(projectRoot) === real(caller.projectRoot);
+  const entry = sameProject ? expandInstances(team).find((i) => i.instance === caller.instance) : null;
   const id = entry && entry.role.id;
-  const ok = entry && !entry.role.retired && (!env.DELIVERY_ROLE_ID || env.DELIVERY_ROLE_ID === id)
+  const ok = entry && !entry.role.retired && (!caller.roleId || caller.roleId === id)
     && (id === 'staffing' || (entry.role.steward === true && entry.role.host === target.role.host));
   if (ok) return null;
-  return `role ${caller} may not prepare ${target.instance}: only Staffing, the steward of host ${target.role.host}, or start.js run outside a role session prepares a role directory (and the Chief of Staff, on the owner's record to onboard the product: start.js --owner-record); message Staffing`;
+  return `role ${caller.instance} may not prepare ${target.instance}${sameProject ? '' : ` of another project (${projectRoot})`}: only Staffing, the steward of host ${target.role.host}, or start.js run outside a role session prepares a role directory (and the Chief of Staff, on the owner's record to onboard the product: start.js --owner-record); message Staffing`;
+}
+
+// The role session that runs this command, as callerProblem takes it: { caller } (null outside any role session)
+// or { refused }. identity: one already read (upgrade-teams.js); procs (tests): the processes above.
+function callerOf({ identity, procs, cwd = process.cwd(), env = process.env } = {}) {
+  const SI = require('./lib/session-identity.js');
+  const id = identity || SI.identify(procs ? { procs } : {});
+  // a write only a run from outside any session, or a role callerProblem lets, makes: an "outside" that is not
+  // established (a sandbox any session can make, a session hosted inside a role session's unit) is refused
+  const j = SI.judge(id, cwd, env, { writes: true });
+  if (j.refused) return { refused: `which role session runs this command cannot be established, so no role directory is prepared: ${j.refused}` };
+  return { caller: j.role ? { instance: id.instance, roleId: id.roleId, projectRoot: id.projectRoot } : null };
 }
 
 // guard (--migrate --apply): called with the clone's path immediately before the clone is made and before its origin
 // is reset; it throws to refuse. The origin is then set through the git and work-tree directories read at that moment,
 // so a directory swapped in afterwards cannot redirect the call (a swap in the microseconds between the check and git
 // starting cannot be excluded by text checks alone).
-function prepareRole({ projectRoot, instance, teamDir, pluginRoot, productRepo, user, now, verifyRecord, env = process.env, guard = null, onboardRecord = null, refresh = false }) {
+function prepareRole({ projectRoot, instance, teamDir, pluginRoot, productRepo, user, now, verifyRecord, env = process.env, guard = null, onboardRecord = null, refresh = false, identity, procs }) {
   instance = canonicalRoleId(instance); // --instance delivery-manager means delivery-lead
   projectRoot = path.resolve(projectRoot);
   const { team, hosts } = loadManifest(projectRoot);
@@ -178,7 +196,10 @@ function prepareRole({ projectRoot, instance, teamDir, pluginRoot, productRepo, 
   const onboard = onboardRecord ? require('./lib/owner-words.js').onboardRecordFor(onboardRecord.id, onboardRecord.store, { project: projectRoot, productRepo: onboardRecord.productRepo, verifyRecord: verifyRecord || onboardRecord.verifyRecord }) : null;
   // a refresh is only of a folder already prepared: its role marker is there
   const preparedAlready = fs.existsSync(path.join(path.resolve(teamDir || path.join(projectRoot, '..', `${team.project}-team`)), instance, '.delivery-role.json'));
-  const refused = callerProblem(team, found, env, onboard, Boolean(refresh) && preparedAlready);
+  const who = callerOf({ identity, procs, env });
+  if (who.refused) throw new Error(who.refused);
+  const { caller } = who;
+  const refused = callerProblem(team, found, caller, onboard, Boolean(refresh) && preparedAlready, projectRoot);
   if (refused) throw new Error(refused);
   const brief = loadRoleBrief(pluginRoot, projectRoot, role.brief);
   teamDir = path.resolve(teamDir || path.join(projectRoot, '..', `${team.project}-team`));
@@ -193,7 +214,7 @@ function prepareRole({ projectRoot, instance, teamDir, pluginRoot, productRepo, 
     const saved = JSON.parse(fs.readFileSync(markerFile, 'utf8')).actor;
     if (typeof saved === 'string' && saved.lastIndexOf('@') > 0) savedUser = saved.slice(0, saved.lastIndexOf('@'));
   } catch (err) { savedUser = undefined; }
-  if (env.DELIVERY_ROLE && user && savedUser && user !== savedUser) {
+  if (caller && user && savedUser && user !== savedUser) {
     throw new Error(`--user ${user} differs from the actor saved for ${instance} (${savedUser}): a role session never changes another role's actor; leave out --user`);
   }
   // not the login name by default: the actor is committed with the records
@@ -443,6 +464,17 @@ function prepareRole({ projectRoot, instance, teamDir, pluginRoot, productRepo, 
     fs.writeFileSync(ignoreFile, 'roster.json\nroster.json.*\n');
   }
 
+  // A folder outside the default place is recorded in the roster, so the session started in it is recognised as this
+  // instance's from its first command (lib/session-identity.js placed accepts the default place and what the roster
+  // records. Only a registration recorded a folder, and registering needed the folder recognised: first finding of
+  // the review of 0.65.24).
+  {
+    const R = require('./lib/roster.js');
+    const usual = path.resolve(projectRoot, '..', `${team.project}-team`);
+    const same = (a, b) => { try { return fs.realpathSync(a) === fs.realpathSync(b); } catch (err) { return path.resolve(a) === path.resolve(b); } };
+    R.setPreparedDir(projectRoot, { instance, role_dir: same(teamDir, usual) ? null : roleDir });
+  }
+
   // the brief names plugin scripts through the project's launcher, which survives plugin installs; when
   // it cannot be written the brief falls back to the absolute plugin root (lib/launcher.js)
   const launcherProblem = require('./lib/launcher.js').ensureLauncher(projectRoot, pluginRoot);
@@ -502,7 +534,7 @@ function parseArgs(argv) {
 }
 
 // exported before the CLI runs: prepareRole calls ownerApproved through module.exports (a test seam)
-module.exports = { wantedSettings, rolePath, reachDeny, REACH_DENY, OPERATOR_CHANNEL_TOOLS, LANE_BACKSTOP_DENY, MERGE_DENY, prepareRole, markerProblem, callerProblem, ownerApproved, permissionLabel, DETACH_DENY, MARKER_DENY, PLUGIN_SCOPE_DENY, staleVersionRule, currentPluginVersion };
+module.exports = { wantedSettings, rolePath, reachDeny, REACH_DENY, OPERATOR_CHANNEL_TOOLS, LANE_BACKSTOP_DENY, MERGE_DENY, prepareRole, markerProblem, callerProblem, callerOf, ownerApproved, permissionLabel, DETACH_DENY, MARKER_DENY, PLUGIN_SCOPE_DENY, staleVersionRule, currentPluginVersion };
 
 if (require.main === module) {
   const args = parseArgs(process.argv.slice(2));

@@ -212,37 +212,22 @@ function run(who, o, { env, now, verifyRecord, exec, fs = require('fs'), hostnam
   return { code: 0, out: `Network cut at ${t.started_at} for ${cut} minutes: it comes back at ${t.restore_at} (${row.units[0]}) and the host restarts at ${t.restart_at} (${row.units[1]}). The drill's row is in ${require('path').relative(who.root, L.ledgerFile(who.root))}.` };
 }
 
-// The role of the session this process runs in: the role marker found from its working directory upwards,
-// never a role a caller passes (main takes an injected who for its tests, and `node -e` or a script of its
-// own could name itself the Reality Checker). The role variables must agree with that marker:
-// DELIVERY_ROLE names its instance, and DELIVERY_ROLE_DIR, when set, is its directory. null outside any
-// role session; 'unknown' when the marker cannot be read or the variables disagree. Run needs
-// 'reality-checker' (main), so neither of those runs it. This guards against a mistake, not a session set
-// on running the drill: the working directory and the role variables are the caller's to set, so a
-// script of a builder's own can cd into the Reality Checker's directory and export them. The control is
-// the consent record: without the owner's verified word for this drill on this host, nothing is cut.
-function ownRole() {
-  const nodePath = require('path');
-  const nodeFs = require('fs');
-  let file = null;
-  for (let dir = nodePath.resolve(process.cwd()); ; dir = nodePath.dirname(dir)) {
-    const f = nodePath.join(dir, '.delivery-role.json');
-    if (nodeFs.existsSync(f)) { file = f; break; }
-    if (nodePath.dirname(dir) === dir) break;
-  }
-  if (!file) return null;
-  let marker;
-  try { marker = JSON.parse(nodeFs.readFileSync(file, 'utf8')); } catch (err) { return 'unknown'; }
-  const envDir = process.env.DELIVERY_ROLE_DIR;
-  if (envDir && nodePath.resolve(envDir) !== nodePath.dirname(file)) return 'unknown';
-  if (!marker || process.env.DELIVERY_ROLE !== marker.instance) return 'unknown';
-  try {
-    const valid = require('../hooks/scripts/role-context.js').validMarker({ marker, markerFile: file });
-    return (valid && valid.role && valid.role.id) || 'unknown';
-  } catch (err) { return 'unknown'; }
+// The role of the session this process runs in, read from the processes above it (lib/session-identity.js), never
+// a role a caller passes (main takes an injected who for its tests, and `node -e` or a script of its own could
+// name itself the Reality Checker) and never the command's own directory or role variables: `cd <the Reality
+// Checker's folder> && DELIVERY_ROLE=reality-checker outage-drill.js run` from a builder's session is the
+// builder's. null outside any role session; 'unknown' when a session is above and its role cannot be
+// established, or the processes cannot be read while the command names a role. Run needs 'reality-checker'
+// (main), so neither of those runs it. The consent record stays the control: without the owner's verified word
+// for this drill on this host, nothing is cut. procs (tests): the processes above.
+function ownRole({ procs } = {}) {
+  const SI = require('./lib/session-identity.js');
+  const j = SI.judge(SI.identify(procs ? { procs } : {}), process.cwd(), process.env);
+  if (j.refused) return 'unknown';
+  return j.role ? j.role.roleId : null;
 }
 
-function main(argv, { cwd = process.cwd(), env = process.env, now, verifyRecord, who: given, exec = spawnExec, ps = psList, fs, hostname = require('os').hostname() } = {}) {
+function main(argv, { cwd = process.cwd(), env = process.env, now, verifyRecord, who: given, exec = spawnExec, ps = psList, fs, hostname = require('os').hostname(), procs } = {}) {
   let o;
   try { o = parse(argv); } catch (err) { return { code: 2, out: `outage-drill.js: ${err.message}\n${USAGE}` }; }
   const [cmd] = o._;
@@ -264,7 +249,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, now, verifyRecord,
     return { code: 1, out: `outage-drill.js: could not stop ${unit} (${failText(r)}); it may still restart the host. Message the host's owner` };
   }
   const at = now || new Date().toISOString();
-  const who = given || whoAmI({ cwd, env, project: o.project });
+  const who = given || whoAmI({ cwd, env, project: o.project, procs });
   if (cmd === 'run') {
     if (!o.record) return { code: 2, out: `outage-drill.js: run needs --record <id>, the owner's consent\n${USAGE}` };
     const bad = L.checkMinutes(o.cut);
@@ -272,7 +257,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, now, verifyRecord,
     if (!o.restart) return { code: 2, out: 'outage-drill.js: run needs --restart: the consent is a cut and one restart, never a cut alone' };
     // the lane gives run to the Reality Checker only and refuses it per command to every other role; a
     // run that gets past the lane some other way meets this, on both the given role and the process's own
-    const own = ownRole();
+    const own = ownRole({ procs });
     if (own !== ROLE) return { code: 1, out: `outage-drill.js: run is the Reality Checker's (this process runs in ${own === null ? 'no role session' : `a role ${own} session`}); outage-drill.js plan shows what it would do` };
     const wrongHost = hostMismatch(env, hostname);
     if (wrongHost) return { code: 1, out: `outage-drill.js: refused: ${wrongHost}; the consent is for one host, nothing scheduled or cut` };

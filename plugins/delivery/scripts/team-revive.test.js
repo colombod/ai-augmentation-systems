@@ -296,7 +296,7 @@ test('an unreadable source is said, never "all running"; an unknown session list
 test('the owner\'s pause, or a pause that cannot be read, starts nothing; no pause starts the team', () => {
   const paused = run(project(), ['start'], { pause: () => ({ paused: true }) });
   assert.equal(paused.calls.length, 0);
-  assert.match(paused.out, /Paused by the owner: no role session is started\./);
+  assert.match(paused.out, /Paused by the owner: no role session is started or woken\./);
   const unknown = run(project(), ['start'], { pause: () => { throw new Error('goal sheet damaged'); } });
   assert.equal(unknown.calls.length, 0);
   assert.match(unknown.out, /Unreadable: the owner's pause \(goal sheet damaged\)\./);
@@ -751,7 +751,7 @@ test('the owner pause holds a restart; a restart onto a version that did not tak
   const a = staleTeam();
   const r = restartRun(a.p, ['start'], { live: a.live, pause: () => ({ paused: true }) });
   assert.equal(r.stops.length, 0, r.out);
-  assert.match(r.out, /not restarted now \(paused\)/);
+  assert.match(r.out, /held: the owner has paused the work; it is not served by the plugin's own unit, .*so it waits for the pause to lift/);
   // restarted two hours ago onto 0.43.74, and the session seen since still records 0.43.55
   const b = staleTeam();
   R.record(b.p.root, { type: 'restart', at: iso(Date.parse(T0) - 2 * H), instance: 'chief-of-staff', pid: 1, session_id: 'session_cos', from: '0.43.55', to: '0.43.74' });
@@ -932,6 +932,36 @@ test('with systemdRun not given, systemd-run is found from the environment: a re
   const q = project({ roles: [{ id: 'builder', host: 'pc' }] });
   TR.revive(q.root, q.team, { ...realDeps(q, { PATH: `${path.dirname(sd)}${path.delimiter}${process.env.PATH}` }), spawn, settle: () => new Set() });
   assert.equal(calls[1].bin, 'claude', 'no XDG_RUNTIME_DIR: no user manager to reach, a plain start');
+});
+
+// Ninth finding of the review of 0.65.24: the same start, made by a pass that runs inside a role session's unit.
+test('a start pass inside a role session\'s unit makes no plain start: with systemd-run refusing the scope, or not found, the role stays missing and the lines say why', () => {
+  const FP = require('./testing/fake-procs.js');
+  const inUnit = FP.inSession(os.tmpdir(), { unit: 'delivery-role-chief-of-staff-0a1b2c3d.service' });
+  const WHY = /this command runs in delivery-role-chief-of-staff-0a1b2c3d\.service, the unit of a role session, and a session started from here with no scope of its own would run inside that unit/;
+  // systemd-run refuses the scope: one start, its failure, and no plain start after it
+  const p = project({ roles: [{ id: 'builder', host: 'pc' }] });
+  const dir = path.join(p.root, '..', 'bin');
+  const sd = fakeBin(dir, 'systemd-run', 'echo "Failed to start transient scope unit: Unit delivery-role-x.scope already exists." >&2; exit 1');
+  const mark = path.join(dir, 'claude-ran');
+  const bin = fakeBin(dir, 'claude', `echo ran > ${JSON.stringify(mark)}; exit 4`);
+  const r = TR.revive(p.root, p.team, { ...realDeps(p, { DELIVERY_CLAUDE_BIN: bin }), systemdRun: sd, procs: inUnit });
+  assert.deepEqual(R.ledger(p.root).map((x) => [x.type, x.held]), [['start', undefined], ['failed', undefined], ['held', 'role-unit']]);
+  assert.match(r.lines.join('\n'), /Failed: builder \(pid \d+, scope delivery-role-builder-\d+\): systemd-run refused the scope, and no plain start followed: this command runs in delivery-role-chief-of-staff-0a1b2c3d\.service/);
+  assert.ok(!fs.existsSync(mark), 'claude never ran');
+  // no systemd-run at all: nothing is started
+  const q = project({ roles: [{ id: 'builder', host: 'pc' }] });
+  const bin2 = fakeBin(path.join(q.root, '..', 'bin'), 'claude', `echo ran > ${JSON.stringify(mark)}; exit 4`);
+  const none = TR.revive(q.root, q.team, { ...realDeps(q, { DELIVERY_CLAUDE_BIN: bin2 }), systemdRun: null, procs: inUnit });
+  assert.deepEqual(R.ledger(q.root).map((x) => [x.type, x.held]), [['held', 'role-unit']]);
+  assert.match(none.lines.join('\n'), /Missing: builder \(no session in .*\); held: this command runs in delivery-role-chief-of-staff-0a1b2c3d\.service/);
+  assert.match(none.lines.join('\n'), WHY);
+  assert.ok(!fs.existsSync(mark), 'claude never ran');
+  // the same pass from the watchdog's job starts it plain, as before
+  const w = project({ roles: [{ id: 'builder', host: 'pc' }] });
+  const bin3 = fakeBin(path.join(w.root, '..', 'bin'), 'claude', 'exit 4');
+  TR.revive(w.root, w.team, { ...realDeps(w, { DELIVERY_CLAUDE_BIN: bin3 }), systemdRun: null, procs: FP.noSession({ unit: 'delivery-watchdog-0a1b2c3d.service' }) });
+  assert.deepEqual(R.ledger(w.root).map((x) => x.type), ['start', 'failed']);
 });
 
 test('when systemd-run itself refuses the scope, the role is started again at once as a plain child, and the lines say so', () => {
@@ -1401,6 +1431,109 @@ test('N1: the session that runs the pass is never restarted from inside, a busy 
   const again = unitRun(c.p, c.live);
   assert.deepEqual(again.calls, [], 'a session that comes back still old is not restarted in a loop');
   assert.match(again.lines.join('\n'), /one start an hour|not tried again/);
+});
+
+// 0.65.24: on a team the owner paused, the Chief of Staff (up under the pause as the owner's channel) stayed on the
+// older version: the pause held every restart. The pause means no session is started or woken and no work moves; a
+// session already running and idle being restarted onto the installed plugin through its own unit is none of those.
+function pausedUnitRun(p, live, { restartOnly, calls = [], starts = [], spawned = [], now = T0, pause = () => ({ paused: true }) } = {}) {
+  const r = TR.revive(p.root, p.team, { start: true, env: { DELIVERY_HOST: 'pc' }, now, bd: store(BUSY), live, prs: [], alive: () => false, configDir: p.config, installed: '0.43.74', unitOf: () => ownUnit(), restartUnit: (u) => calls.push(u), startUnit: (u) => starts.push(u), spawn: (...a) => { spawned.push(a); return 4001; }, relist: () => live, pause, versionProblem: () => null, ...(restartOnly ? { restartOnly } : {}) });
+  return { ...r, calls, starts, spawned, out: r.lines.join('\n') };
+}
+
+test('0.65.24: under the owner\'s pause an idle running session on an older version, served by the plugin\'s own unit, is restarted through it by the pass and by the upgrade\'s restartOnly pass', () => {
+  const { p, live } = staleTeam();
+  const r = pausedUnitRun(p, live);
+  assert.deepEqual(r.calls, [OWN_UNIT], r.out);
+  assert.match(r.out, /^Paused by the owner: no role session is started or woken; a session already running and idle on an older plugin is restarted onto the installed one through its own unit, which starts no work\.$/m);
+  assert.match(r.out, /^Restarted: chief-of-staff on 0\.43\.74: systemctl --user restart delivery-role-chief-of-staff-abc12345\.service.*\(under the owner's pause: it was running and idle, and the restart starts no work\)\.$/m);
+  assert.doesNotMatch(r.out, /not restarted now \(paused\)/);
+  assert.equal(R.ledger(p.root).find((x) => x.type === 'restart').via, 'unit');
+  const q = staleTeam();
+  const up = pausedUnitRun(q.p, q.live, { restartOnly: ['chief-of-staff'] });
+  assert.deepEqual(up.calls, [OWN_UNIT], up.out);
+});
+
+// Tenth finding of the review of 0.65.24: a unit restart that does not take (the unit's run-session found its session
+// live and left it) holds nothing beyond the start caps, so a later pass tries again. Under the owner's pause that
+// was a restart of his only channel each hour, up to the day's cap.
+test('under the owner\'s pause a restart onto the installed version is made once: one that did not take is not made again while the pause holds', () => {
+  const { p, live } = staleTeam();
+  const later = (h) => new Date(Date.parse(T0) + h * 3600e3).toISOString();
+  const first = pausedUnitRun(p, live);
+  assert.deepEqual(first.calls, [OWN_UNIT], first.out);
+  const row = R.ledger(p.root).find((x) => x.type === 'restart');
+  assert.deepEqual([row.to, row.under_pause, row.from_session], ['0.43.74', true, 'sess-chief-of-staff']);
+  // the same session is still open, on the older version, hours later: not restarted again under the pause
+  for (const h of [2, 5, 9]) {
+    const again = pausedUnitRun(p, live, { now: later(h) });
+    assert.deepEqual(again.calls, [], `${h} h later: ${again.out}`);
+    assert.match(again.out, /^Stale: chief-of-staff .*held: a restart onto 0\.43\.74 was made .* and it still runs .*; under the owner's pause a version is tried once, so it waits for the pause to lift or for the next version/m, again.out);
+    // the upgrade's own restart pass holds the same way
+    assert.deepEqual(pausedUnitRun(p, live, { now: later(h), restartOnly: ['chief-of-staff'] }).calls, []);
+  }
+  assert.equal(R.ledger(p.root).filter((x) => x.type === 'restart').length, 1);
+  // A restart that failed to be made (systemctl answered with an error) is not the version's one attempt (second
+  // review, F6): it is made again, held by the caps of any start: one an hour ...
+  const f = staleTeam();
+  const failingAt = (now) => TR.revive(f.p.root, f.p.team, { start: true, env: { DELIVERY_HOST: 'pc' }, now, bd: store(BUSY), live: f.live, prs: [], alive: () => false, configDir: f.p.config, installed: '0.43.74', unitOf: () => ownUnit(), restartUnit: () => { throw new Error('Job for the unit failed'); }, relist: () => f.live, pause: () => ({ paused: true }), versionProblem: () => null });
+  const failedRows = () => R.ledger(f.p.root).filter((x) => x.type === 'restart-failed');
+  assert.match(failingAt(T0).lines.join('\n'), /restart .* failed: Job for the unit failed/);
+  assert.equal(failedRows()[0].under_pause, true);
+  const within = pausedUnitRun(f.p, f.live, { now: later(0.5) });
+  assert.deepEqual(within.calls, [], within.out);
+  assert.match(within.out, /^Stale: chief-of-staff .*held: started .*; the next start is after .* \(one start an hour\)/m, within.out);
+  assert.doesNotMatch(within.out, /a version is tried once/);
+  // ... and the day's cap: it fails each time it is made, and after the cap it is not made again that day
+  let h = 1;
+  for (; failedRows().length < require('./lib/watchdog.js').DAILY_CAP; h += 1.5) assert.match(failingAt(later(h)).lines.join('\n'), /restart .* failed: Job for the unit failed/, `${h} h later`);
+  assert.ok(h < 24, 'the cap is reached within the day');
+  const capped = pausedUnitRun(f.p, f.live, { now: later(h) });
+  assert.deepEqual(capped.calls, [], capped.out);
+  assert.match(capped.out, /^Stale: chief-of-staff .*held: started the most times a day allows/m, capped.out);
+  // the next day the service manager answers: the restart is made, and that one is the version's one attempt
+  const made = pausedUnitRun(f.p, f.live, { now: later(h + 24) });
+  assert.deepEqual(made.calls, [OWN_UNIT], made.out);
+  const after = pausedUnitRun(f.p, f.live, { now: later(h + 30) });
+  assert.deepEqual(after.calls, [], after.out);
+  assert.match(after.out, /under the owner's pause a version is tried once/);
+  // with the pause lifted the next pass tries again, as it did
+  const lifted = pausedUnitRun(p, live, { now: later(10), pause: () => ({ paused: false }) });
+  assert.deepEqual(lifted.calls, [OWN_UNIT], lifted.out);
+  // and under the pause a newer installed version is tried once more
+  const g = staleTeam();
+  assert.deepEqual(pausedUnitRun(g.p, g.live).calls, [OWN_UNIT]);
+  const units = [];
+  const newer = TR.revive(g.p.root, g.p.team, { start: true, env: { DELIVERY_HOST: 'pc' }, now: later(12), bd: store(BUSY), live: g.live, prs: [], alive: () => false, configDir: g.p.config, installed: '0.43.75', unitOf: () => ownUnit(), restartUnit: (u) => units.push(u), relist: () => g.live, pause: () => ({ paused: true }), versionProblem: () => null });
+  assert.match(newer.lines.join('\n'), /^Restarted: chief-of-staff on 0\.43\.75/m);
+  assert.equal(units[0], OWN_UNIT, 'restarted through its unit (the builder, now older too, after it)');
+});
+
+test('0.65.24: under the owner\'s pause a missing role is still not started, a busy session waits, and a session outside a unit or the owner\'s restart of a current one waits for the pause', () => {
+  // the builder is not running: its unit is not started, nothing is spawned
+  const { p, live } = staleTeam();
+  const r = pausedUnitRun(p, live.filter((s) => s.sessionId !== 'sess-builder'));
+  assert.deepEqual(r.starts, [], r.out);
+  assert.deepEqual(r.spawned, [], r.out);
+  assert.match(r.out, /Missing: builder .*not started now \(paused\)/);
+  // busy: waits for idle, under the pause as without it
+  const b = staleTeam({ status: 'busy' });
+  const busy = pausedUnitRun(b.p, b.live);
+  assert.deepEqual(busy.calls, [], busy.out);
+  assert.match(busy.out, /^Stale: chief-of-staff .*held: it is busy; it is restarted only when idle/m);
+  // a session outside a unit: its server is not stopped while paused
+  const c = staleTeam();
+  const rc = restartRun(c.p, ['start'], { live: c.live, pause: () => ({ paused: true }) });
+  assert.equal(rc.stops.length, 0, rc.out);
+  assert.equal(rc.calls.length, 0, rc.out);
+  // the owner's restart of a session already on the installed plugin (host-manager.js restart): waits for the pause
+  const d = staleTeam({ version: '0.43.74' });
+  const forced = TR.revive(d.p.root, d.p.team, { start: true, env: { DELIVERY_HOST: 'pc' }, now: T0, bd: store(BUSY), live: d.live, prs: [], alive: () => false, configDir: d.p.config, installed: '0.43.74', loadedVersion: () => '0.43.74', unitOf: () => ownUnit(), restartUnit: () => { throw new Error('must not restart'); }, relist: () => d.live, pause: () => ({ paused: true }), force: ['chief-of-staff'], versionProblem: () => null });
+  assert.match(forced.lines.join('\n'), /held: the owner has paused the work, and it already runs the installed plugin/);
+  // a pause that cannot be read restarts nothing
+  const e = staleTeam();
+  const unread = TR.revive(e.p.root, e.p.team, { start: true, env: { DELIVERY_HOST: 'pc' }, now: T0, bd: store(BUSY), live: e.live, prs: [], alive: () => false, configDir: e.p.config, installed: '0.43.74', unitOf: () => ownUnit(), restartUnit: () => { throw new Error('must not restart'); }, relist: () => e.live, pause: () => { throw new Error('goal sheet damaged'); }, versionProblem: () => null });
+  assert.match(unread.lines.join('\n'), /not restarted now \(the owner's pause could not be read\)/);
 });
 
 test('N1: a unit restart that fails after stopping the session counts toward the caps: the next pass restarts nothing and says why', () => {

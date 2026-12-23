@@ -6,6 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const cp = require('child_process');
+const { spawnInSession } = require('./testing/fake-procs.js');
 
 const OPERATOR = path.join(__dirname, 'operator.js');
 const TESTING = path.join(__dirname, 'testing');
@@ -33,13 +34,22 @@ function gitProject(root) {
 }
 function writeManifest(root) {
   fs.mkdirSync(path.join(root, '.delivery', 'team'), { recursive: true });
+  // as prepare-role leaves a project: the roster is the host's own, never committed
+  fs.writeFileSync(path.join(root, '.delivery', 'team', '.gitignore'), 'roster.json\nroster.json.*\n');
   for (const f of ['team.json', 'hosts.json']) fs.copyFileSync(path.join(MANIFEST_FIXTURE, f), path.join(root, '.delivery', 'team', f));
 }
 function project() { const root = mk('opcli-proj-'); writeManifest(root); return root; }
 
 // A role directory with a marker, session and transcript, the way prepare-role and the capture hook leave one.
+// The folder is named for its instance and the project's roster names it (role_dir), so a stand-in session started
+// there is that role's (lib/session-identity.js placed): operator.js reads the role from the session above it.
 function roleDir(root, instance, role, host, sid, records) {
-  const dir = mk(`opcli-${instance}-`);
+  const dir = path.join(mk(`opcli-${instance}-`), instance);
+  fs.mkdirSync(dir);
+  const RO = require('./lib/roster.js');
+  const ro = RO.readRoster(root);
+  ro.instances[instance] = { ...(ro.instances[instance] || {}), role_dir: dir };
+  RO.writeRoster(root, ro);
   fs.writeFileSync(path.join(dir, '.delivery-role.json'), JSON.stringify({ instance, role, host, project_root: root, actor: `t@${host}/${instance}` }));
   fs.writeFileSync(path.join(dir, '.delivery-session'), sid);
   const tr = path.join(mk('opcli-tr-'), 't.jsonl');
@@ -64,10 +74,16 @@ function run(rd, args, opts = {}) {
   if (rd.instance) { env.DELIVERY_ROLE = rd.instance; env.DELIVERY_ROLE_DIR = rd.dir; }
   if (opts.noRoleDir) delete env.DELIVERY_ROLE_DIR;
   const full = opts.noProject ? args : [...args, '--project', rd.root];
-  const r = cp.spawnSync('node', [OPERATOR, ...full], { cwd: rd.dir, env, encoding: 'utf8' });
+  // what the command line itself sets (`DELIVERY_ROLE=... node operator.js`), beside the session's own environment
+  const argv = [...Object.entries(opts.cmdEnv || {}).map(([k, v]) => `${k}=${v}`), 'node', OPERATOR, ...full];
+  // a role's command runs under its session: a stand-in Claude Code process in its folder (testing/fake-procs.js)
+  const r = rd.instance || opts.session ? spawnInSession(opts.session || rd.dir, 'env', argv, { env, cmdCwd: opts.cmdCwd || rd.dir })
+    : cp.spawnSync('node', [OPERATOR, ...full], { cwd: opts.cmdCwd || rd.dir, env, encoding: 'utf8' });
   return { status: r.status, out: r.stdout, err: r.stderr, lines: r.stdout.split('\n').filter(Boolean) };
 }
 const json = (r) => JSON.parse(r.out);
+// the break form: a Claude Code session in no role folder runs the command in rd's folder with rd's variables
+const posing = (rd, args, opts = {}) => run({ ...rd, instance: null }, args, { session: mk('opcli-plain-'), cmdCwd: rd.dir, cmdEnv: { DELIVERY_ROLE: rd.instance, DELIVERY_ROLE_DIR: rd.dir }, ...opts });
 
 // chief-of-staff session: 1 human, 2 peer, system dropped, 3 human, 4 human
 function cosFixture() {
@@ -256,9 +272,8 @@ test('without a valid role marker every write is refused not_allowed and reads w
   assert.strictEqual(json(w).code, 'not_allowed');
   assert.strictEqual(run(nobody, ['pending']).status, 0);
   assert.strictEqual(run(nobody, ['show', 'in-pc-000001']).status, 0);
-  // a marker whose instance does not match DELIVERY_ROLE is not valid either
-  const wrong = { ...cos, instance: 'builder-1' };
-  assert.strictEqual(json(run(wrong, ['ack', '--input', 'in-pc-000001', '--reason', 'x', '--json'])).code, 'not_allowed');
+  // nor does a session in no role folder become the Chief of Staff by running the command in its folder with its variables
+  assert.strictEqual(json(posing(cos, ['ack', '--input', 'in-pc-000001', '--reason', 'x', '--json'])).code, 'not_allowed');
 });
 
 test('delegate rejects a wildcard; decide inside scope ok, outside refused, max uses and expiry enforced, revoke blocks', () => {
@@ -308,7 +323,8 @@ test('sync --all also syncs every roster entry on this host that has a transcrip
   const far = roleDir(root, 'progress-observer', 'progress-observer', 'buildbox', 'sess-o', [human('other host words', 1, 'sess-o')]);
   fs.mkdirSync(path.join(root, '.delivery', 'team'), { recursive: true });
   fs.writeFileSync(path.join(root, '.delivery', 'team', 'roster.json'), JSON.stringify({ instances: {
-    'builder-1': { session_id: 'sess-b', host: 'pc', transcript_path: fs.readFileSync(path.join(builder.dir, '.delivery-transcript'), 'utf8') },
+    'chief-of-staff': { role_dir: cos.dir },
+    'builder-1': { session_id: 'sess-b', host: 'pc', role_dir: builder.dir, transcript_path: fs.readFileSync(path.join(builder.dir, '.delivery-transcript'), 'utf8') },
     'progress-observer': { session_id: 'sess-o', host: 'buildbox', transcript_path: fs.readFileSync(path.join(far.dir, '.delivery-transcript'), 'utf8') },
   } }));
   const r = json(run(cos, ['sync', '--all', '--json']));
@@ -722,7 +738,7 @@ test('round 3: verify prints host, machine, session and ratification state; quar
   run(cos, ['ratify', '--cite', 'in-pc-000004', '--quote', 'no more delegated naming', '--target', inf]);
   v = run(cos, ['verify', inf]);
   assert.match(v.out, /ratified by rat-chief-of-staff-\d+ \(operator said "Revoke that: «no more delegated naming»\."\)/);
-  const bad = run({ ...cos, instance: 'builder-1' }, ['quarantine', '--file', 'inputs/pc/2099-10.ndjson', '--reason', 'x', '--json']);
+  const bad = posing(cos, ['quarantine', '--file', 'inputs/pc/2099-10.ndjson', '--reason', 'x', '--json']);
   assert.strictEqual(json(bad).code, 'not_allowed');
   const ok = run(cos, ['quarantine', '--file', 'inputs/pc/2099-10.ndjson', '--reason', 'forked host label']);
   assert.strictEqual(ok.status, 1, 'the file name is wrong: inputs are filed by capture month');
@@ -857,18 +873,24 @@ test('sync --transcript with no registered transcript is refused', () => {
   assert.match(json(r).error, /none is registered yet/);
 });
 
-test('Task 5: writer commands refuse when DELIVERY_ROLE is set but DELIVERY_ROLE_DIR is not; reads still work', () => {
-  const { cos } = cosFixture();
-  for (const args of [['sync'], ['record', '--cite', 'in-pc-000001', '--quote', 'use postgres for the orders', '--statement', 'Orders use Postgres'],
-    ['ack', '--input', 'in-pc-000001', '--reason', 'conversational']]) {
-    const r = run(cos, [...args, '--json'], { noRoleDir: true });
+test('Task 5 (0.65.24): the role is the session\'s own, whatever DELIVERY_ROLE_DIR the command carries; a builder posing as the Chief of Staff records nothing as it', () => {
+  const { root, cos } = cosFixture();
+  // the Chief of Staff's own session with DELIVERY_ROLE_DIR unset: still the Chief of Staff (read from the session above)
+  assert.strictEqual(run(cos, ['sync', '--json'], { noRoleDir: true }).status, 0);
+  // a builder's session that runs the command in the Chief of Staff's folder with its variables (the break form)
+  const builder = roleDir(root, 'builder-1', 'builder', 'pc', 'sess-b', [human('Use sqlite for the unit tests.', 1, 'sess-b')]);
+  const forms = [{ DELIVERY_ROLE: 'chief-of-staff', DELIVERY_ROLE_DIR: cos.dir }, { DELIVERY_ROLE: '', DELIVERY_ROLE_DIR: '', DELIVERY_ROLE_ID: '', DELIVERY_PROJECT_ROOT: '' }, { DELIVERY_ROLE: 'chief-of-staff', DELIVERY_ROLE_ID: 'chief-of-staff' }];
+  for (const cmdEnv of forms) {
+    const r = run(builder, ['record', '--cite', 'in-pc-000001', '--quote', 'use postgres for the orders', '--statement', 'Orders use Postgres', '--json'], { cmdCwd: cos.dir, cmdEnv });
     assert.strictEqual(r.status, 1, r.out + r.err);
-    assert.match(r.out + r.err, /role_dir_unset/);
-    assert.match(r.out + r.err, /export DELIVERY_ROLE_DIR=/);
+    assert.notStrictEqual(json(r).code, 'usage');
   }
-  assert.strictEqual(fs.existsSync(path.join(cos.root, '.delivery', 'operator', 'records', 'chief-of-staff.ndjson')), false);
-  assert.strictEqual(run(cos, ['pending', '--json'], { noRoleDir: true }).status, 0);
-  // with both set the same command records
+  // and a session in no role folder, the same
+  assert.strictEqual(json(posing(cos, ['record', '--cite', 'in-pc-000001', '--quote', 'use postgres for the orders', '--statement', 'Orders use Postgres', '--json'])).code, 'not_allowed');
+  assert.strictEqual(fs.existsSync(path.join(root, '.delivery', 'operator', 'records', 'chief-of-staff.ndjson')), false, 'nothing was recorded as the Chief of Staff');
+  // reads work anywhere
+  assert.strictEqual(posing(cos, ['pending', '--json']).status, 0);
+  // the Chief of Staff's own session records
   assert.strictEqual(run(cos, ['record', '--cite', 'in-pc-000001', '--quote', 'use postgres for the orders', '--statement', 'Orders use Postgres']).status, 0);
 });
 

@@ -202,7 +202,10 @@ test('stop: while the pause holds, the start pass, its restarts and the watchdog
   assert.equal(facts.paused, true);
   const a = TR.assess(facts);
   assert.equal(a.paused, true);
-  assert.deepEqual([a.go, a.restart, a.inFlight], [false, false, true], 'work is in flight and roles are missing, and still nothing starts');
+  assert.deepEqual([a.go, a.inFlight], [false, true], 'work is in flight and roles are missing, and still nothing starts');
+  // 0.65.24: the pause holds every restart but one of a session already running and idle on an older plugin through
+  // the plugin's own unit (team-revive.test.js); nothing runs here, so there is nothing to restart
+  assert.deepEqual(a.stale.filter((i) => !i.stale.held && !i.stale.skip), []);
   const res = WD.stalls({ pause: Goal.activePause(t.root, { warn: false }), beads: [{ id: 'x-1', status: 'in_progress', assignee: 'product-manager', updated_at: '2020-01-01T00:00:00Z' }], now: '2026-01-01T00:00:00Z' });
   assert.deepEqual([res.paused, res.stalls], [Goal.activePause(t.root, { warn: false }).by, []]);
 });

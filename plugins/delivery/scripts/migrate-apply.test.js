@@ -673,10 +673,12 @@ test('migrate: --install names the product whose missing units apply offers; it 
 
 // ---- a real child process at the prompt, and real signals ----
 // The child runs start.js main with an injected terminal check and a piped stdin that is never written: it waits
-// at the first prompt, as a person's terminal would. Its output is read to know it is waiting.
+// at the first prompt, as a person's terminal would. Its output is read to know it is waiting. The processes above
+// it are given as a shell's outside any session (testing/fake-procs.js): its own are this suite's sandbox, from
+// which nothing is applied (lib/session-identity.js hidden).
 function child(m, { stdin = 'pipe' } = {}) {
   const code = `const S = require(${JSON.stringify(path.join(__dirname, 'start.js'))});
-Promise.resolve(S.main(['--migrate', '--apply', '--project', ${JSON.stringify(m.root)}], { env: ${JSON.stringify(m.env)}, write: (s) => process.stdout.write(s), apply: { isTty: () => true, sd: () => 'LoadState=not-found\\n', live: [], home: ${JSON.stringify(m.home)}, cwd: ${JSON.stringify(m.base)} } })).then((c) => { process.exitCode = c; });`;
+Promise.resolve(S.main(['--migrate', '--apply', '--project', ${JSON.stringify(m.root)}], { env: ${JSON.stringify(m.env)}, write: (s) => process.stdout.write(s), apply: { isTty: () => true, procs: require(${JSON.stringify(path.join(__dirname, 'testing', 'fake-procs.js'))}).noSession(), sd: () => 'LoadState=not-found\\n', live: [], home: ${JSON.stringify(m.home)}, cwd: ${JSON.stringify(m.base)} } })).then((c) => { process.exitCode = c; });`;
   const p = spawn(process.execPath, ['-e', code], { stdio: [stdin, 'pipe', 'pipe'], env: { ...m.env, NODE_PATH: '' } });
   const r = { p, out: '', exit: null };
   p.stdout.on('data', (d) => { r.out += d; });
@@ -732,7 +734,7 @@ test('migrate: apply a terminal closed under a waiting run ends it without a sta
   try { execSync('python3 -c "import pty"', { stdio: 'ignore' }); } catch (err) { t.skip('no python3 pty'); return; }
   const m = machine({ ids: ['builder'] });
   const code = `const S = require(${JSON.stringify(path.join(__dirname, 'start.js'))});
-Promise.resolve(S.main(['--migrate', '--apply', '--project', ${JSON.stringify(m.root)}], { env: ${JSON.stringify(m.env)}, write: (s) => process.stdout.write(s), apply: { sd: () => 'LoadState=not-found\\n', live: [], home: ${JSON.stringify(m.home)}, cwd: ${JSON.stringify(m.base)} } })).then((c) => { process.exitCode = c; });`;
+Promise.resolve(S.main(['--migrate', '--apply', '--project', ${JSON.stringify(m.root)}], { env: ${JSON.stringify(m.env)}, write: (s) => process.stdout.write(s), apply: { procs: require(${JSON.stringify(path.join(__dirname, 'testing', 'fake-procs.js'))}).noSession(), sd: () => 'LoadState=not-found\\n', live: [], home: ${JSON.stringify(m.home)}, cwd: ${JSON.stringify(m.base)} } })).then((c) => { process.exitCode = c; });`;
   const py = `
 import pty, os, sys, subprocess, time, json, select
 m, s = pty.openpty()
@@ -1180,14 +1182,15 @@ function recordStore(m, { id = 'dec-chief-of-staff-000045', quote = QUOTE, host 
   return { store, id, verifyRecord, calls };
 }
 // start.js main with no terminal at all: stdin and stdout are not TTYs (isTty false), as in the host manager's shell
-async function onRecord(m, argv, { env = m.env, verifyRecord, cwd = m.base } = {}) {
+// identity: the session that runs it, as lib/session-identity.js gives it (given in code; none by default)
+async function onRecord(m, argv, { env = m.env, verifyRecord, cwd = m.base, identity } = {}) {
   let text = '';
   const { PassThrough } = require('stream');
   const stdout = new PassThrough(); stdout.on('data', (d) => { text += d; });
   const was = process.cwd();
   process.chdir(m.base);
   try {
-    const code = await START.main(['--migrate', '--apply', '--project', m.root, '--install', 'front-door', ...argv], { env, write: (s) => { text += s; }, apply: { isTty: () => false, stdin: new PassThrough(), stdout, sd: m.sd, live: [], home: m.home, cwd, verifyRecord, applyDeps: { has: () => true, sdFetch: m.dirFake.fetch } } });
+    const code = await START.main(['--migrate', '--apply', '--project', m.root, '--install', 'front-door', ...argv], { env, write: (s) => { text += s; }, apply: { isTty: () => false, stdin: new PassThrough(), stdout, sd: m.sd, live: [], home: m.home, cwd, verifyRecord, ...(identity ? { identity } : {}), applyDeps: { has: () => true, sdFetch: m.dirFake.fetch } } });
     return { code, text };
   } finally { process.chdir(was); }
 }
@@ -1210,19 +1213,31 @@ test('owner record: a verified record naming the front door installs it with no 
 test('owner record: the host manager\'s session may run it; any other role session is refused and nothing is written', async () => {
   const ok = frontDoorMachine();
   const s = recordStore(ok);
-  const r = await onRecord(ok, ['--owner-record', s.id, '--record-project', s.store], { env: { ...ok.env, DELIVERY_ROLE: 'host-manager' }, verifyRecord: s.verifyRecord });
+  const asRole = (role) => ({ kind: 'role', instance: role, roleId: role, projectRoot: ok.root, roleDir: path.join(ok.base, role) });
+  const r = await onRecord(ok, ['--owner-record', s.id, '--record-project', s.store], { identity: asRole('host-manager'), verifyRecord: s.verifyRecord });
   assert.equal(r.code, 0, r.text);
   assert.match(r.text, /changed: front door installed/);
   for (const role of ['builder', 'chief-of-staff', 'delivery-lead']) {
     const m = frontDoorMachine();
     const t = recordStore(m);
     const before = hashTree(m.base);
-    const x = await onRecord(m, ['--owner-record', t.id, '--record-project', t.store], { env: { ...m.env, DELIVERY_ROLE: role }, verifyRecord: t.verifyRecord });
+    const x = await onRecord(m, ['--owner-record', t.id, '--record-project', t.store], { identity: asRole(role), verifyRecord: t.verifyRecord });
     assert.equal(x.code, 2, role);
     assert.match(x.text, /run by the host manager or at a terminal outside any role session/);
     assert.deepEqual(t.calls, [], 'the record is not even read');
     assert.deepEqual(hashTree(m.base), before, role);
     assert.deepEqual(m.writes, []);
+  }
+  // 0.65.24, the break form: a builder's session whose command says DELIVERY_ROLE_ID=host-manager (DELIVERY_ROLE blank)
+  // is still the builder's; so is one in no role session that names the host manager
+  for (const [what, identity] of [['a builder\'s session', asRole('builder')], ['no session', { kind: 'none' }], ['a plain session', { kind: 'plain', pid: 7 }]]) {
+    const m = frontDoorMachine();
+    const t = recordStore(m);
+    const before = hashTree(m.base);
+    const x = await onRecord(m, ['--owner-record', t.id, '--record-project', t.store], { env: { ...m.env, DELIVERY_ROLE: '', DELIVERY_ROLE_ID: 'host-manager' }, identity, verifyRecord: t.verifyRecord });
+    assert.equal(x.code, 2, `${what}: ${x.text}`);
+    assert.match(x.text, /run by the host manager or at a terminal outside any role session/, what);
+    assert.deepEqual(hashTree(m.base), before, what);
   }
   // the writer itself: on a record it lets the host manager's session through and still refuses another role
   const w = frontDoorMachine();
