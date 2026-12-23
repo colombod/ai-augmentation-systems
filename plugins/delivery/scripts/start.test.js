@@ -660,7 +660,8 @@ test('--launch starts every role on this host in its role directory, in auto mod
     assert.equal(call.parent, null, `${i} inherited the launching session's identity`);
     // a headless first turn waits for the background subagents it starts (claude stops them 10 min after the turn otherwise)
     assert.equal(call.bgWait, '0', i);
-    assert.deepEqual(call.args, ['-p', '/delivery:team join', '--permission-mode', 'auto', '--name', `${i}@acme`]);
+    assert.deepEqual(call.args.slice(0, -1), ['-p', '/delivery:team join', '--permission-mode', 'auto', '--name', `${i}@acme`, '--session-id'], 'the start names its session, so the id is known before it joins');
+    assert.match(call.args.at(-1), /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
     assert.match(r.out, new RegExp(`${i}: started \\(pid \\d+\\), joining the team`));
   }
   assert.match(r.out, /The team is starting: each role on this machine runs its first turn/);
@@ -681,6 +682,94 @@ test('--launch skips a role already on the roster, starts nothing for other host
   const other = start(['--project', project, '--host', 'elsewhere', '--launch'], { env: { DELIVERY_CLAUDE_BIN: rec.bin } });
   assert.equal(other.status, 1, other.out);
   assert.match(other.out, /nothing to start: no role of this team runs on host "elsewhere"/);
+});
+
+// The command set-up hands the owner. A role joins in print mode (`claude -p`), and `claude --continue` leaves
+// print-mode sessions out (Claude Code's docs, "Manage sessions"): it answered "No conversation found to
+// continue". `claude --resume <session id>` opens one, so the id is printed.
+const talkLine = (out) => (out.split('\n').find((l) => /^ {2}(Talk to|The Chief of Staff)/.test(l)) || '').trim();
+const dropRole = (project, id) => {
+  const f = path.join(project, '.delivery', 'team', 'team.json');
+  const t = readJson(f);
+  t.roles = t.roles.filter((r) => r.id !== id);
+  fs.writeFileSync(f, JSON.stringify(t, null, 2));
+};
+
+test('--launch prints the command that opens the Chief of Staff by its exact session id, shell-quoted, and never --continue', () => {
+  const project = path.join(mk('start talk-'), 'acme');
+  const rec = recordingClaude();
+  const env = { DELIVERY_CLAUDE_BIN: rec.bin };
+  const dir = path.join(path.dirname(project), 'acme-team', 'chief-of-staff');
+  const dry = start(['--project', project, '--host', 'laptop', '--launch', '--dry-run'], { env });
+  assert.doesNotMatch(dry.out, /--continue|--resume [0-9a-f]{8}-/, 'a dry run has no session to name');
+  const r = start(['--project', project, '--host', 'laptop', '--launch'], { env });
+  const f = path.join(rec.dir, 'chief-of-staff.json');
+  assert.ok(waitFor([f]), r.out);
+  const id = readJson(f).args.at(-1);
+  assert.equal(talkLine(r.out), `Talk to the Chief of Staff: cd '${dir}' && claude --resume ${id} --permission-mode auto`);
+  assert.doesNotMatch(r.out, /--continue/);
+  // a role that already joined: the id the roster records
+  require('./lib/roster.js').registerInstance(project, { instance: 'chief-of-staff', session_id: "sess cos'1", host: 'laptop', model: 'opus', role_dir: '/x', now: new Date().toISOString() });
+  assert.equal(talkLine(start(['--project', project, '--host', 'laptop', '--launch'], { env }).out), `Talk to the Chief of Staff: cd '${dir}' && claude --resume 'sess cos'\\''1' --permission-mode auto`);
+  assert.equal(talkLine(start(['--project', project, '--host', 'laptop', '--launch'], { env: { ...env, FAKE_AGENTS_FAIL: '1' } }).out), `Talk to the Chief of Staff: cd '${dir}' && claude --resume 'sess cos'\\''1' --permission-mode auto`, 'also when the open sessions cannot be listed');
+  // a session open under another id is the one named
+  const agents = JSON.stringify([{ sessionId: 'open-cos', cwd: dir, name: 'x', status: 'idle' }]);
+  assert.equal(talkLine(start(['--project', project, '--host', 'laptop', '--launch'], { env: { ...env, FAKE_AGENTS: agents } }).out), `Talk to the Chief of Staff: cd '${dir}' && claude --resume open-cos --permission-mode auto`);
+});
+
+test('--launch with no session id to name prints a command that needs none, and names the host of a Chief of Staff elsewhere', () => {
+  const project = path.join(mk('start-talk2-'), 'acme');
+  const rec = recordingClaude();
+  const u = start(['--project', project, '--host', 'laptop', '--launch'], { env: { DELIVERY_CLAUDE_BIN: rec.bin, FAKE_AGENTS_FAIL: '1' } });
+  assert.match(u.out, /chief-of-staff: not started/);
+  assert.equal(talkLine(u.out), `Talk to the Chief of Staff: cd ${path.join(path.dirname(project), 'acme-team', 'chief-of-staff')} && claude --permission-mode auto --name chief-of-staff@acme`);
+  const hosts = path.join(project, '.delivery', 'team', 'hosts.json');
+  const h = readJson(hosts);
+  h.hosts.tower = { ...h.hosts.laptop };
+  fs.writeFileSync(hosts, JSON.stringify(h));
+  const f = path.join(project, '.delivery', 'team', 'team.json');
+  const t = readJson(f);
+  t.roles.find((x) => x.id === 'chief-of-staff').host = 'tower';
+  t.roles.find((x) => x.id === 'product-manager').steward = true;
+  t.roles.find((x) => x.id === 'chief-of-staff').steward = true;
+  fs.writeFileSync(f, JSON.stringify(t, null, 2));
+  const r = start(['--project', project, '--host', 'laptop', '--launch'], { env: { DELIVERY_CLAUDE_BIN: rec.bin } });
+  assert.equal(talkLine(r.out), 'The Chief of Staff runs on host "tower": start.js --launch there prints the command that opens it.', r.out);
+});
+
+test('a team with no Chief of Staff is never told to start with it: the Product Manager is named instead', () => {
+  const project = path.join(mk('start-nochief-'), 'acme');
+  const rec = recordingClaude();
+  const env = { DELIVERY_CLAUDE_BIN: rec.bin };
+  const full = start(['--project', project, '--host', 'laptop'], { env });
+  assert.match(full.out, /Start each session in its own terminal, the Chief of Staff first:/);
+  assert.match(full.out, /2\. Open the Chief of Staff session and talk to it for decisions and logistics/);
+  dropRole(project, 'chief-of-staff');
+  const r = start(['--project', project, '--host', 'laptop'], { env });
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /\nStart each session in its own terminal:\n/);
+  const after = r.out.slice(r.out.indexOf('Start each session'));
+  assert.match(after, /2\. This team has no Chief of Staff: open the Product Manager session and talk to it\./);
+  assert.doesNotMatch(after, /the Chief of Staff first|Open the Chief of Staff|ask the Chief of Staff/);
+  const l = start(['--project', project, '--host', 'laptop', '--launch', '--keep-alive', '--dry-run'], { env });
+  assert.doesNotMatch(l.out, /install the Chief of Staff's own unit/);
+  const go = start(['--project', project, '--host', 'laptop', '--launch'], { env });
+  const f = path.join(rec.dir, 'product-manager.json');
+  assert.ok(waitFor([f]), go.out);
+  assert.equal(talkLine(go.out), `Talk to the Product Manager (this team has no Chief of Staff): cd ${path.join(path.dirname(project), 'acme-team', 'product-manager')} && claude --resume ${readJson(f).args.at(-1)} --permission-mode auto`);
+  // another product's Chief of Staff answers for this one (served_by): that one is named
+  const f2 = path.join(project, '.delivery', 'team', 'team.json');
+  const before = fs.readFileSync(f2, 'utf8');
+  const t = readJson(f2);
+  t.roles.push({ id: 'chief-of-staff', brief: 'delivery/chief-of-staff', host: 'laptop', model: 'opus', retired: true, served_by: '/srv/other-product' });
+  fs.writeFileSync(f2, JSON.stringify(t, null, 2));
+  assert.match(start(['--project', project, '--host', 'laptop'], { env }).out, /2\. The Chief of Staff of \/srv\/other-product answers for this team: talk to it there\./);
+  fs.writeFileSync(f2, before);
+  // neither: nobody is named
+  dropRole(project, 'product-manager');
+  const none = start(['--project', project, '--host', 'laptop'], { env });
+  assert.match(none.out, /2\. This team has no Chief of Staff and no Product Manager/);
+  assert.doesNotMatch(none.out.slice(none.out.indexOf('Start each session')), /Open the|open the Product/);
 });
 
 // team-runtime-26: a launch counts the role servers the host runs (across all teams) first, and one that would
@@ -1143,6 +1232,7 @@ s.listen(8085, '127.0.0.1', () => fs.writeFileSync(process.argv[1] + '.state', '
   assert.match(r.out, new RegExp(`chief-of-staff: not started: it is served by the user unit ${own.replace(/\./g, '\\.')}`), r.out);
   assert.ok(waitFor(['product-manager', 'delivery-lead'].map((i) => path.join(rec.dir, `${i}.json`))), r.out);
   for (const i of ['chief-of-staff', 'builder']) assert.ok(!fs.existsSync(path.join(rec.dir, `${i}.json`)), `${i} was started beside its unit`);
+  assert.equal(talkLine(r.out), `The Chief of Staff runs under its user unit ${own}: open chief-of-staff@acme in the Claude app (a second session in its folder would run beside it).`, r.out);
   // a hand-written unit on the Chief of Staff's directory: nothing installed, named with the fix
   const q = path.join(mk('start-units3-'), 'acme');
   const h2 = mk('start-home-');
