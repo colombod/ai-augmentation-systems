@@ -78,8 +78,7 @@ function ownerQuestions(root, pending) {
 
 // What holds a bead from being started, for the plan, the Delivery Manager's pass (lib/role-watch.js) and the role gate
 // (lib/claim-gate.js): one reading, so the gate never refuses a claim of what the plan offers. Two parts:
-//   holds(bead, { prover })  the stop-the-line findings (a stopped area takes only its linked fixes, a red main only its
-//                            fixes), the assumption gate, the area pause on a refuted external assumption, each story read
+//   holds(bead, { taker, role })  the stop-the-line findings (a stopped area and a red main take only fixes), the assumption gate, the area pause on a refuted external assumption, each story read
 //                            against its own initiative (Copilot 778), and the ready gate (criteria changed since ready, an
 //                            unknown surface, no planned check script). The role gate refuses a claim on these.
 //   admits(bead, taken)      whether it is offered: no hold, and no waves, budget or new-area finding (waves.js
@@ -87,7 +86,14 @@ function ownerQuestions(root, pending) {
 //                            only the plan keeps to. taken lists the beads already given out in the same pass: each counts
 //                            as in progress and its share comes off the free budget, so one pass never hands out more than
 //                            the budget lets start.
-// Recovery work stays offered (Copilot 459). prover: the Reality Checker takes it (lib/andon.js checksShipped).
+//   refuses(bead, { taker, role })  holds, less what only the plan keeps to: what the role gate and the passes ask.
+// taker and role: the instance that takes it and its role, when known. Never held: NOT_BUILDING and shipped beads; a check
+// of shipped work the Reality Checker takes; a design change the Product Manager takes, which is the repair of a refuted
+// assumption. A stop holds starts only: work in progress goes on and may change hands, so does the taker's own blocked
+// bead, and work under a story the taker has in progress.
+// Recovery work stays offered (Copilot 459).
+const NOT_BUILDING = ['spike', 'phase-review', 'drift', 'docs']; // the first three are no builder's (lib/role-watch.js); docs is the Technical Writer's
+const PLAN_ONLY = new Set(['child-scope']);
 function claimReader(root, { bd, team, now, stories, beadOf, ctx, ci, verifyRecord } = {}) {
   const W = require('./waves.js');
   const A = require('./assumptions.js');
@@ -97,7 +103,8 @@ function claimReader(root, { bd, team, now, stories, beadOf, ctx, ci, verifyReco
   const known = new Map(all.map((b) => [b.id, b]));
   const show = beadOf || ((id) => known.get(id) || safe(() => bd.show(id), null));
   const c = ctx || W.contextFor(root, { bd, team, beads: all, now, verifyRecord });
-  const ciState = ci || AN.ciState(root, { team });
+  let ciRead = ci;
+  const ciState = () => ciRead || (ciRead = AN.ciState(root, { team })); // asked of GitHub only once something may be held
   const regs = A.registers(root, { bd, verifyRecord });
   const base = c.budget || { set: false };
   // the share a start holds: none for a story already built
@@ -115,34 +122,42 @@ function claimReader(root, { bd, team, now, stories, beadOf, ctx, ci, verifyReco
   // a child of a story answers to its story's assumptions, for the criterion it serves (or, naming none,
   // for all), and to its story's area pause with its own labels counted (a fix label goes on)
   // (Copilot 911; rv-221 round 3)
-  const parentGates = (b, parent) => {
+  const parentGates = (b, parent, started) => {
     return [...A.forStory(root, parent, { bd, team, verifyRecord, atClaim: true, regs, storyId: storyIdOf(parent), criterion: (b.metadata || {}).criterion }).findings,
-      A.areaAndon({ ...parent, labels: [...(parent.labels || []), ...(b.labels || [])] }, all, rows)].filter(Boolean);
+      started ? null : A.areaAndon({ ...parent, labels: [...(parent.labels || []), ...(b.labels || [])] }, all, rows)].filter(Boolean);
   };
   // the beads above, nearest first: work under a stopped story is held at any depth, and work under a repair goes on with it
   const above = (b) => {
     const out = [];
     for (let x = b; x && x.parent && out.length < 6 && !out.some((y) => y.id === x.parent);) { x = show(x.parent); if (x) out.push(x); }
-    return out;
+    return out.map((x, i) => G.childAsRead(x, out[i + 1]));
   };
-  const isRepair = (x) => !G.isStoryBead(x) && (c.fixOf(x).ok || Boolean((x.metadata || {}).a3));
+  let open = null;
+  const isRepair = (x) => !G.isStoryBead(x) && AN.passesStops(x, c.fixOf(x), open || (open = AN.openA3s(root)));
+  const instanceOf = (x) => String((x && x.assignee) || '').split('/').pop();
   const blocking = (list) => list.filter((x) => x.level === 'block');
-  const holds = (b, { prover = false } = {}) => {
-    if (prover && AN.checksShipped(b, show)) return [];
-    const up = above(b);
+  const holds = (asked, { taker = null, role = null } = {}) => {
+    if (G.stateOf(asked) || (asked.labels || []).some((l) => NOT_BUILDING.includes(l))) return [];
+    const prover = role === 'reality-checker';
+    if (prover && AN.checksShipped(asked, show)) return [];
+    const up = above(asked);
+    const b = G.childAsRead(asked, asked.parent ? show(asked.parent) : null);
     const story = G.isStoryBead(b);
+    if (role === 'product-manager' && !story && !W.FIX_LABELS.some((l) => (b.labels || []).includes(l))) return [];
+    const started = b.status === 'in_progress' || Boolean(taker) && ((b.status === 'blocked' && instanceOf(b) === taker)
+      || (!story && up.some((x) => G.isStoryBead(x) && x.status === 'in_progress' && instanceOf(x) === taker)));
     const parent = story ? up[0] || null : up.find((x) => G.isStoryBead(x)) || up[0] || null;
-    const stopsOf = (x) => blocking(AN.claimFindings(x, { root, parent: parent === x ? null : parent, fix: c.fixOf(x), stories: all, beadOf: show, team, now, ci: ciState, prover }));
-    let stops = stopsOf(b);
-    if (stops.length && !story && up.some((x) => isRepair(x) && !stopsOf(x).length)) stops = [];
+    const stopsOf = (x) => blocking(AN.claimFindings(x, { root, parent, fix: c.fixOf(x), stories: all, beadOf: show, team, now, ci: ciState(), prover }));
+    const stops = started || (!story && up.some(isRepair)) ? [] : stopsOf(b);
     return [...stops, ...blocking([
       ...(story ? A.forStory(root, b, { bd, team, verifyRecord, atClaim: true, regs, storyId: storyIdOf(b) }).findings : []),
-      ...(story ? [A.areaAndon(b, all, rows)].filter(Boolean) : []),
-      ...(!story && parent && G.isStoryBead(parent) ? parentGates(b, parent) : []),
+      ...(story && !started ? [A.areaAndon(b, all, rows)].filter(Boolean) : []),
+      ...(!story && parent && G.isStoryBead(parent) ? parentGates(b, parent, started) : []),
       // the ready gate (lib/gates.js readyFindings and claimDivergence), as waves.rank reads it (rv-221 round 2)
       ...(c.gateBlocks ? c.gateBlocks(b) : [])])];
   };
-  return { holds, admits: (b, taken = []) => Boolean(b) && !holds(b).length && !waveBlocks(b, taken).length };
+  const refuses = (b, o) => holds(b, o).filter((f) => !PLAN_ONLY.has(f.code));
+  return { holds, refuses, admits: (b, taken = []) => Boolean(b) && !holds(b).length && !waveBlocks(b, taken).length };
 }
 const claimAdmission = (root, deps) => claimReader(root, deps).admits;
 

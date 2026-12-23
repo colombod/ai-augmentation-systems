@@ -114,8 +114,10 @@ session its role and keep it:
   - *Close.* `bd close`, `bd done`, `bd update --status closed` and the label `state-verified` on a story bead need what `evidence.js check <bead>` asks for (or the owner's recorded cut). A bead that is no story is not judged. The bead ids have to be written out in the command: an id from a variable, a `$(...)` or `xargs`, or none at all, is refused.
   - *Claim.* A bead is not claimed, set `in_progress` or given to somebody while something holds it (`scripts/lib/claim-gate.js`; the holds are the ones the plan reads, so the two agree):
     - the owner's pause, for every role and every bead, and when the pause is written and cannot be read. What a session already holds goes on. Way through: the owner resumes.
-    - a stopped area or a red main, for a bead there or anywhere under a story there; a story whose criteria changed since ready, whose surface is unknown or whose reality check has no planned script; an assumption that is refuted, not yet observed or not acknowledged. Not held: the stop's own repair (work of the failed story, a bug linked with `fixes:`, a bead with `a3:`, and what is under them), `spike`, `docs`, `phase-review` and `drift` beads, beads already merged or beyond, and a check of shipped work the Reality Checker takes. Way through: the command that lifts the hold, which the refusal gives the Delivery Manager.
-    - another instance's live claim, which is not released or closed either: live as `team-status.js` counts it (the bead or the holder's session moved within `budget.staleness_hours`), and while that session waits in `watch.js` or on a usage limit. The Delivery Manager may do all three.
+    - a stopped area, for a bead that names it or builds there, and a red main, for what builds the product (a story, what is under one, a `bug` or `security` bead); a story whose criteria changed since ready, whose surface is unknown or whose reality check has no planned script; an assumption that is refuted, not yet observed or not acknowledged. A stop holds starts: work in progress goes on and may change hands, and so do its holder's own blocked bead and what is under a story its taker has in progress. Not held: any repair, whichever failure it repairs (a valid `fixes:` or `finding:`, an `a3:` naming an open A3, and what is under them; the failed story's own work in its area), a design change the Product Manager takes, `spike`, `docs`, `phase-review` and `drift` beads, beads already merged or beyond, and a check of shipped work the Reality Checker takes. Way through: the command that lifts the hold, which the refusal gives the Delivery Manager.
+    - another instance's live claim, which is not released or closed either: live while the holder moved within `budget.staleness_hours`, or its session waits in `watch.js` or on a usage limit. Where the holder's transcript is on this host, it and the time the work was started are read; elsewhere the bead's last update is, and `bd` names no author, so a note somebody else wrote counts as a move. Release a dead claim with its note in one command: `bd update <id> --append-notes "<why>" --status open`. The Delivery Manager may do all three.
+
+    `bd create --parent` copies the parent's labels, `story` with them: a bead under a story that names no `story_file` is read as work under it, here, at its close and in the plan.
 
     Waves, budget and new areas stay warnings. The ids have to be written out, as for a close, so `bd ready --claim` and `bd close --claim-next` are refused. When bd, GitHub or the facts cannot be read in 9 seconds, the claim goes ahead, as a close does: it can be taken back. The pause does not need bd.
   - *Answer.* A turn that a peer's message started and that asks something, ending with no `SendMessage` to that peer, comes back once. The watchdog's wake, a subagent's hand-back and a message that is itself an answer ask for nothing.
@@ -900,10 +902,11 @@ asked to verify (R-22, R-23, R-24; D3).
 - **Area stop (D3).** A counting fail row from a reality check (`reality-check.js run-record`, the
   mechanical pause above) stops its area, never the team: `goal.js show` says "area X stopped", and
   the idle alarm still counts ready work in other areas. The plan holds every story there but
-  recovery work for a failure in that area: a fix linked to it (a `bug` bead whose `fixes:` names the
-  failed row, the failed story's bead or its story id), work on the failed story itself, or the A3's
+  repairs: a linked fix (a `bug` bead whose `fixes:` names the
+  failed row, the failed story's bead or its story id), work on the failed story itself, or an open A3's
   own work (`a3: <id>`, which only the Delivery Manager or Product Manager sets). Linked fixes start at
-  once. The stop lifts when the failure's A3 closes, and the lift is final: the close already proved
+  once. A repair passes every stop that came from a failure, not only its own, so that two stops at once
+  do not hold each other's fix; only the owner's pause holds repairs too. Work in progress goes on. The stop lifts when the failure's A3 closes, and the lift is final: the close already proved
   the fix on a later deploy, so a deploy after it stops nothing. A regression is a new fail row and a
   new stop.
 - **The A3.** `node ${CLAUDE_PLUGIN_ROOT}/scripts/a3.js new --trigger andon:<ev row>|ci:main|flaky:<test>`
@@ -945,8 +948,7 @@ asked to verify (R-22, R-23, R-24; D3).
   `team.json` `required_workflows`, or by default the push-triggered workflows that ran on the newest
   main sha (so a manual release or a scheduled job counts only when the team names it). Each counts by
   its latest run with a verdict (cancelled and skipped runs are none) and by when runs finished. When
-  one failed, new stories across the product are held, except linked fixes and the `ci:main` A3's
-  own work, until every required workflow is green again; an A3 never lifts a red main. The status
+  one failed, new building work across the product is held, except repairs (as for an area stop), until every required workflow is green again; an A3 never lifts a red main. The status
   names the repository, branch and red workflows. Where gh cannot read CI, the Delivery
   Manager records one row per workflow:
   `node ${CLAUDE_PLUGIN_ROOT}/scripts/andon.js ci red|green --sha <sha> --run <ref> [--workflow <w>]`.
@@ -1399,7 +1401,7 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   plugin gets its wake as a message, as every role does. Nothing tells a conversation resumed any other way that the plugin moved
   and where its scripts are now; and a script path from another installed version of
   this plugin is to be run at the current plugin root (delivery-plugin-planning-8wz).
-- **Assigned work runs.** A role holding assigned or claimed work it can start (in progress, or open and ready) whose session has been quiet more than 10 minutes is woken to work it, message or not, never a busy, usage-limited or epic case. A wake for assigned work alone comes at least five minutes after the role's last wake, waits twice as long after each wake that carried the same bead (5, 10, 20 ... minutes), and has a day of its own: 12 such wakes (24 for the Delivery Manager), which never count toward the 48 that messages and handoffs have. Work its holder cannot move is not woken: a bead whose pull request waits for its review (any review state but changes asked or sent back), and an open bead queued behind another bead its holder has in progress. Past `stall_hours` a bead waiting for its review is the Delivery Manager's stall, not its builder's. Work an open owner-queue step names waits for the owner and is not woken. While main is red, open work is woken only when the plan would offer it (a valid fix, or work of the open `ci:main` A3); work already in progress is still woken. In an area stopped on a failed check only the stop's recovery work is woken (the failed bead or its children, a fix linked through `metadata.fixes`, the stop's A3 work). Past `stall_hours` the in-progress stall wakes it instead, except recovery work in a stopped area, which the stall skips and so keeps its assigned wake. Assigned wakes do not count toward the stall wakes' hourly gate, daily cap or per-stall backoff, and a stall wake that goes out carries the holder's assigned work with it (hjx.1).
+- **Assigned work runs.** A role holding assigned or claimed work it can start (in progress, or open and ready) whose session has been quiet more than 10 minutes is woken to work it, message or not, never a busy, usage-limited or epic case. A wake for assigned work alone comes at least five minutes after the role's last wake, waits twice as long after each wake that carried the same bead (5, 10, 20 ... minutes), and has a day of its own: 12 such wakes (24 for the Delivery Manager), which never count toward the 48 that messages and handoffs have. Work its holder cannot move is not woken: a bead whose pull request waits for its review (any review state but changes asked or sent back), and an open bead queued behind another bead its holder has in progress. Past `stall_hours` a bead waiting for its review is the Delivery Manager's stall, not its builder's. Work an open owner-queue step names waits for the owner and is not woken. While main is red or its area is stopped, open work is woken only when the role gate would let its holder claim it (a repair); work already in progress is still woken. Past `stall_hours` the in-progress stall wakes it instead. Assigned wakes do not count toward the stall wakes' hourly gate, daily cap or per-stall backoff, and a stall wake that goes out carries the holder's assigned work with it (hjx.1).
 - **Every wake gives the first turn.** A wake prompt names what woke the role, then gives the same
   first turn a session start gives (`scripts/lib/first-turn.js`): read your in-progress beads, then
   `bd ready`, then your messages; continue what you hold; holding nothing, take the next ready item or
@@ -1410,7 +1412,7 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   bug or security bead is ready, unassigned and claimable, and wakes it to claim that item, a
   different one for each idle builder. Fix work is offered first: a fix linked to a failed check or a
   stop (`metadata.fixes`, or the stop's recovery work), then security, then other bugs, then stories,
-  each in `bd ready` order. In a stopped area only the stop's recovery work is offered. The wake is paced
+  each in `bd ready` order. In a stopped area only repairs are offered. The wake is paced
   like assigned work (five minutes apart, the assigned day and backoff), spends none of the stall
   wakes' hourly gate or daily cap, and is also recorded as an `idle-role` warning, so idle with ready
   work is never a quiet state (hjx.1.6.12). A session the team revive started, or restarted onto the
@@ -1424,8 +1426,8 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   verified, cut or closed) is closed at the pass with no wake, and the row keeps what showed it
   (`done_why`); a deploy counts only when recorded after the merge (`merged_at`, a gate field only
   the Delivery Manager's scripts write). Like a message, a handoff is a handover, not a warning in the ledger. A handoff
-  in an area stopped on a failed check wakes only for that stop's recovery work (the failed story, a
-  fix linked to it, its A3's work), as the plan does; other work there waits for the stop.
+  in an area stopped on a failed check wakes for repairs and for work in progress, as the role gate
+  has it; other work there waits for the stop.
   The promise, a merged story at its reality check within one watchdog interval with no loop kept by
   hand, holds where the watchdog's host job runs (launchd, systemd or cron). A host with none cannot
   keep it, and `watchdog.js install` refuses there with the way out.

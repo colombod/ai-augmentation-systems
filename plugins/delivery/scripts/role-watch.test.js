@@ -263,6 +263,26 @@ test('a holder that is not running and has not moved its own work is restarted; 
   assert.deepEqual([handed.action.kind, handed.action.to], ['reassign', 'builder-3']);
 });
 
+test('the pass names no reassignment the role gate would refuse: what another builder may not take stays, is released or is raised', () => {
+  const now = '2026-11-03T02:00:00Z';
+  const held = (id, status = 'in_progress') => ({ id, status, priority: 0, assignee: 'dev@pc/builder-1', updated_at: '2026-11-02T22:00:00Z' });
+  const sessions = withB3(sessionsAt('2026-11-03T01:58:00Z'), now);
+  const act = (over) => of(RW.pass(facts({ now, prs: [], sessions, builders: ['builder-1', 'builder-3'], ...over })), 'builder-1').action;
+  const only = { mayTake: (b) => b.id === 'ex-a' };
+  const none = { mayTake: () => false };
+  const beads = [held('ex-a'), held('ex-b')];
+  assert.deepEqual([act({ beads, ...only }).kind, act({ beads, ...only }).beads], ['reassign', ['ex-a']]);
+  assert.equal(act({ beads, ...none }).kind, 'raise');
+  assert.match(act({ beads, ...none }).why, /may not start with another builder now/);
+  const gone = { beads, retired: { 'builder-1': 'builder-3' } };
+  assert.deepEqual([act({ ...gone, ...only }).kind, act({ ...gone, ...only }).beads], ['reassign', ['ex-a']]);
+  assert.equal(act({ ...gone, ...none }).kind, 'release');
+  const limit = { at: '2026-11-02T22:00:00Z', resetsAt: '2026-11-03T05:00:00Z', window: 'five_hour' };
+  const stopped = { beads, sessions: withB3(sessionsAt('2026-11-02T22:00:00Z').map((s) => (s.instance === 'builder-1' ? { ...s, limit } : s)), now) };
+  assert.deepEqual([act({ ...stopped, ...only }).kind, act({ ...stopped, ...only }).beads], ['reassign', ['ex-a']]);
+  assert.equal(act({ ...stopped, ...none }).kind, 'report');
+});
+
 test('data the pass cannot read is reported, never shown as a healthy team', () => {
   const h = harness({ beads: {} });
   const broken = { list: () => { throw new Error('bd: database is locked'); }, ready: () => [] };
@@ -540,6 +560,13 @@ test('hjx.1.6.12.1: read then pass: a story in an area stopped on a failed check
   const planned = (root) => { for (const b of [next, elsewhere]) GF.planCheck(root, b); return root; };
   planned(stopped);
   assert.deepEqual(offered(passOn(stopped, [earlier(stopped), failed, next, elsewhere], [next, elsewhere])), ['ex-vault-col-2'], 'the stopped area offers nothing; another area still does');
+  // work there that has started may change hands, as the gate has it; what has not may not
+  const begun = open12('ex-vault-imp-3', { area: 'import' });
+  Object.assign(begun, { status: 'in_progress', assignee: 'dev@pc/builder-1' });
+  GF.planCheck(stopped, begun);
+  const store = GF.memBd([earlier(stopped), failed, next, begun]);
+  const f = RW.read(stopped, { bd: { ...store, ready: () => [next] }, now: NOW12, live: undefined });
+  assert.deepEqual([begun, next].map(f.mayTake), [true, false]);
   // the other direction: the check passed, no stop, and the same story is offered
   const calm = planned(GF.makeProject());
   assert.deepEqual(offered(passOn(calm, [earlier(calm), shippedIn(calm, 'pass'), next, elsewhere], [next, elsewhere])), ['ex-vault-imp-2', 'ex-vault-col-2']);

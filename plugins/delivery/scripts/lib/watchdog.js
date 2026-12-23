@@ -13,7 +13,8 @@
 //   install  the job's self-update refused a version for an install (lib/self-update.js) and no later
 //          install of it or a newer one went through: that install runs an old plugin until the Delivery
 //          Manager settles the refusal, so it is a stall, never a healthy team (bqj.2)
-// Beads in an area stopped on a failed check (an open andon) wait for their fix and raise no stall. It
+// Open beads in an area stopped on a failed check (an open andon) wait for their fix and raise no stall; work in
+// progress there goes on, as the role gate has it (lib/daily-plan.js claimReader). It
 // never pauses or blocks anything: each stall is a plain line, a warning in the ledger and, for the
 // wake (watchdog.js wake), a target session and its prompt. An owner pause that verifies silences it all.
 //
@@ -313,7 +314,7 @@ const typeOf = (b) => b.type || b.issue_type || null;
 // ---- the stalls ----
 // facts: { beads, ready, now, idleMinutes, stallHours, pause, openSteps, sessions, team, installed }
 // { paused?, stalls: [{ kind, key, bead?, target, line, plain, detail, prompt, due, scheduled?, wakeAt? }] }
-function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2, pause = { paused: false }, openSteps = [], sessions: list = [], team, installed = true, messages = [], handoffs = [], prs = [], reviews = [], woken = [], wakes = [], refusedInstalls: refused = [], claimable = () => true, starts = [] } = {}) {
+function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2, pause = { paused: false }, openSteps = [], sessions: list = [], team, installed = true, messages = [], handoffs = [], prs = [], reviews = [], woken = [], wakes = [], refusedInstalls: refused = [], claimable = () => true, passes = () => false, starts = [] } = {}) {
   const t = ms(now || new Date().toISOString());
   if (pause && pause.paused) return { paused: pause.by || true, stalls: [] };
   const out = [];
@@ -340,6 +341,8 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
     const story = String(((failedBead || {}).metadata || {}).story || '');
     return Boolean(failed) && (b.id === failed || b.parent === failed || [row, failed].includes(link) || (Boolean(story) && link === story) || Boolean(s.a3 && m.a3 && String(m.a3) === s.a3));
   });
+  // held by a stop: not started yet, and nothing lets it start. passes(b): the claim check says it may
+  const held = (b) => Boolean(b) && b.status !== 'in_progress' && inStop(b) && !recovering(b) && !passes(b);
   // usage limits first: the rest of the team's quiet follows from them
   const limited = new Set();
   for (const s of list.filter((x) => x.limit && x.lastActive <= ms(x.limit.at) + 60e3)) {
@@ -389,7 +392,7 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
   // with no message sat idle for hours. It is a handover like a message (five minutes apart, the
   // message caps), not a warning, and it never targets a session that is running a turn. Work an open
   // owner-queue step names waits for the owner, as the idle and P0 rules read it (bd ready does not
-  // know those steps). In a stopped area only the stop's recovery work runs (recovering, as for handoffs).
+  // know those steps). In a stopped area work not yet started waits (held).
   const readySet = new Set((ready || []).map((b) => b && b.id));
   // 6z5: work its holder cannot move is not woken. A bead whose pull request waits for its review (any
   // state but changes asked or sent back: those are the builder's, and a send-back wakes it below), and
@@ -424,7 +427,7 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
     return Number.isFinite(w) && a >= w ? -Infinity : a;
   };
   const busyWith = (b, h) => b.status === 'open' && beads.some((x) => x && x.id !== b.id && x.status === 'in_progress' && !waitingEvidence(x) && typeOf(x) !== 'epic' && (holderOf(x, list) || {}).instance === h.instance);
-  for (const b of beads.filter((x) => x && x.assignee && !(inStop(x) && !recovering(x)) && !waiting.has(x.id) && !waitingEvidence(x) && typeOf(x) !== 'epic'
+  for (const b of beads.filter((x) => x && x.assignee && !held(x) && !waiting.has(x.id) && !waitingEvidence(x) && typeOf(x) !== 'epic'
     && (x.status === 'in_progress' || (x.status === 'open' && readySet.has(x.id))))) {
     const h = holderOf(b, list);
     if (!h || limited.has(h.instance) || (h.waitUntil && h.waitUntil > t)) continue;
@@ -432,12 +435,11 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
     const quiet = (t - (Number.isFinite(h.lastActive) ? h.lastActive : -Infinity)) / 60000;
     if (!(quiet > ASSIGNED_IDLE_MIN)) continue;
     // an open bead must still be one its holder may claim: bd ready knows nothing of a red main, which
-    // the claim check refuses (lib/andon.js ciRedBlock). Asked last, so CI is read only for a real wake.
+    // the claim check refuses. Asked last, so CI is read only for a real wake.
     if (b.status === 'open' && !claimable(b)) continue;
-    // past stall_hours the in-progress stall below wakes the holder already: one wake, not two. That
-    // stall skips a stopped area, so recovery work there keeps its assigned wake.
+    // past stall_hours the in-progress stall below wakes the holder already: one wake, not two
     const lastMove = Math.max(ms(b.updated_at), ms(b.created_at), activeFor(b, h));
-    if (b.status === 'in_progress' && !inStop(b) && (t - lastMove) / 60000 > stallHours * 60) continue;
+    if (b.status === 'in_progress' && (t - lastMove) / 60000 > stallHours * 60) continue;
     out.push({ kind: 'assigned', key: `assigned:${b.id}`, bead: b.id, target: h.instance, due: true,
       line: `Assigned and waiting: ${b.id} is with ${h.instance}, whose session has been quiet for ${span(quiet)}.`,
       plain: 'Work handed to a team member is waiting for them; they are started on it.',
@@ -492,7 +494,7 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
   const rankOf = (b) => (isFix(b) && (String((b.metadata || {}).fixes || '').trim() || (inStop(b) && recovering(b))) ? 0
     : hasLabel(b, 'security') ? 1 : hasLabel(b, 'bug') ? 2 : 3);
   const offer = (ready || []).filter((b) => b && b.status === 'open' && !b.assignee && (hasLabel(b, 'story') || isFix(b))
-    && !blocked(b) && !(inStop(b) && !recovering(b)))
+    && !blocked(b) && !held(b))
     .map((b, i) => ({ b, i, r: rankOf(b) })).sort((x, y) => x.r - y.r || x.i - y.i).map((x) => x.b);
   let nextOffer = 0;
   for (const h of list.filter((s) => s && s.role === 'builder')) {
@@ -510,7 +512,7 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
   }
   // work held by a retired instance. Work that waits on the Delivery Manager anyway (its evidence, its review) or on a
   // noted blocker is told to it by those rules
-  for (const b of beads.filter((x) => retiredHolder(x) && !['closed', 'deferred'].includes(x.status) && typeOf(x) !== 'epic' && !(inStop(x) && !recovering(x)) && !waitingEvidence(x) && !reviewing(x) && !blocked(x))) {
+  for (const b of beads.filter((x) => retiredHolder(x) && !['closed', 'deferred'].includes(x.status) && typeOf(x) !== 'epic' && !held(x) && !waitingEvidence(x) && !reviewing(x) && !blocked(x))) {
     const who = retiredHolder(b);
     out.push({ kind: 'quiet', key: `retired:${b.id}:${who}`, bead: b.id, target: dm, due: true,
       line: `Held by a retired role: ${b.id} (${b.status}) is with ${who}, which is retired in team.json, so nobody works on it.`,
@@ -518,7 +520,7 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
       detail: `${b.status}, assigned to ${b.assignee}; ${who} is retired in team.json`,
       prompt: `${b.id} is ${b.status} with ${who}, which is retired and runs no session. Take it over now: read its notes (bd show ${b.id}), look for work ${who} left on a branch, then reassign or release it.` });
   }
-  for (const b of beads.filter((x) => x && x.status === 'in_progress' && !inStop(x) && waitingEvidence(x) && !blocked(x))) {
+  for (const b of beads.filter((x) => x && x.status === 'in_progress' && waitingEvidence(x) && !blocked(x))) {
     const last = Math.max(ms(b.updated_at), ms(b.created_at));
     const minutes = (t - last) / 60000;
     if (!(minutes > stallHours * 60)) continue;
@@ -529,7 +531,7 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
       detail: `${st}; no bead update since ${Number.isFinite(last) ? new Date(last).toISOString() : 'unknown'}`,
       prompt: `${b.id} is ${st} and has not moved for ${span(minutes)}. Take its next step now: ${st === 'merged' ? 'deploy it and record it (evidence.js state deployed)' : 'dispatch its reality check (reality-check.js plan) or record its evidence (evidence.js add)'}, or note on the bead what blocks it.` });
   }
-  for (const b of beads.filter((x) => x && x.status === 'in_progress' && !inStop(x) && !waitingEvidence(x) && !blocked(x))) {
+  for (const b of beads.filter((x) => x && x.status === 'in_progress' && !waitingEvidence(x) && !blocked(x))) {
     // a bead whose pull request waits for its review is the Delivery Manager's to move (it asks for the
     // review), as a story waiting on evidence is: keyed on the bead alone, so it backs off (6z5)
     if (reviewing(b)) {
@@ -563,7 +565,7 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
   // whatever its holder is doing. The key is the blocker's own words, so pass notes, the holder's activity
   // and the same words noted again are not a new report; plan() repeats one no sooner than a day. An owner
   // step alone is already in the owner's queue, so it needs none
-  for (const b of beads.filter((x) => x && !['closed', 'deferred'].includes(x.status) && (typeOf(x) !== 'epic' || x.status === 'in_progress') && !(inStop(x) && !recovering(x)))) {
+  for (const b of beads.filter((x) => x && !['closed', 'deferred'].includes(x.status) && (typeOf(x) !== 'epic' || x.status === 'in_progress') && !held(x))) {
     const blocker = I.blockerOf(b);
     if (!blocker) continue;
     const since = blockedSince(b, blocker);
@@ -579,7 +581,7 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
   }
   // a P0 counts when it can be taken now: ready (not blocked), not an epic, not in a stopped area
   const readyIds = new Set(ready.map((b) => b && b.id));
-  for (const b of beads.filter((x) => x && x.status === 'open' && Number(x.priority) === 0 && !x.assignee && readyIds.has(x.id) && typeOf(x) !== 'epic' && !inStop(x) && !blocked(x))) {
+  for (const b of beads.filter((x) => x && x.status === 'open' && Number(x.priority) === 0 && !x.assignee && readyIds.has(x.id) && typeOf(x) !== 'epic' && !held(x) && !blocked(x))) {
     const minutes = (t - ms(b.created_at || b.updated_at)) / 60000;
     if (!(minutes > P0_HOURS * 60)) continue;
     out.push({ kind: 'p0', key: `p0:${b.id}`, bead: b.id, target: dm, due: true,
@@ -603,7 +605,7 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
       const named = beads.filter((x) => x && (p.beads || []).includes(x.id));
       if (named.length && named.every((x) => x.status === 'closed')) continue;
       const b = named.find((x) => x.status !== 'closed') || null;
-      if (b && inStop(b) && !recovering(b)) continue;
+      if (held(b)) continue;
       // the first wake for a new review record is a handover; a repeat on blocked work is waiting on review
       const open = named.filter((x) => x.status !== 'closed');
       if (open.length && open.every(blocked) && carriedKeys.has(`manager:${p.pr}:${p.last || p.state}`)) continue;
@@ -692,7 +694,7 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
     // closed with what in the record shows the step taken, never silently (hjx.1.3)
     const why = HO.doneWhy(r, b, beads);
     if (why) { handoffsDone.push({ id: r.id, why }); continue; }
-    if (inStop(b) && !recovering(b)) continue;
+    if (held(b)) continue;
     const target = list.some((s) => s.instance === r.to) ? r.to : dm;
     out.push({ kind: 'handoff', key: `handoff:${r.id}`, bead: r.bead, target, handoff: r.id, due: true,
       line: `Handed over: ${r.bead} waits for its ${r.step === 'deploy' ? 'deploy' : 'reality check'} (${r.step === 'deploy' ? `PR ${r.pr || '?'} merged` : 'deployed'} at ${clock(ms(r.at))}).`,
@@ -784,26 +786,24 @@ function read(root, { bd, now, team, rows, installed, pause: given } = {}) {
     const ready = (typeof bd.ready === 'function' && bd.ready()) || [];
     const beadOf = (id) => { try { return bd.show(id); } catch (err) { return null; } };
     const list = sessions(root, { team, rows });
-    // the claim check's red-main rule for open assigned work, CI read once per pass and only when asked;
-    // a fix (as the claim check links it) or the ci:main A3's work is still claimable. Fails open.
-    let ciNow;
-    const claimable = (b) => {
-      try {
-        const AN = require('./andon.js');
-        if (ciNow === undefined) ciNow = AN.ciState(root, { team });
-        if (!ciNow || !ciNow.red) return true;
-        const G = require('./gates.js');
-        const fix = require('./waves.js').fixLink(b, null, { root, beadOf, ownerRecord: (r) => require('./gate-context.js').ownerRecord(root, r),
-          byStoryId: (sid) => beads.find((x) => G.isStoryBead(x) && String((x.metadata || {}).story || '') === sid) || null });
-        // a check of shipped work starts under a red main only in the Reality Checker's hands, as at the claim
-        let insts = [];
-        try { insts = require('./manifest.js').expandInstances(team); } catch (err) { insts = []; }
-        return !AN.ciRedBlock(b, ciNow, fix, { beadOf, prover: G.roleOfActor(b.assignee, insts) === 'reality-checker' });
-      } catch (err) { return true; }
+    // the claim check the role gate asks, for work not yet started: built once per pass and only when asked, so CI is
+    // read only then. An offered item is asked for as a builder's. Fails open.
+    let reader;
+    const refusals = (b) => {
+      const G = require('./gates.js');
+      if (reader === undefined) {
+        const stories = beads.filter(G.isStoryBead);
+        reader = require('./daily-plan.js').claimReader(root, { bd, team, now: now || new Date().toISOString(), stories, beadOf, ctx: require('./waves.js').contextFor(root, { bd, team, beads: stories, budget: { set: false } }) });
+      }
+      let insts = [];
+      try { insts = require('./manifest.js').expandInstances(team); } catch (err) { insts = []; }
+      return reader.refuses(b, b.assignee ? { taker: String(b.assignee).split('/').pop(), role: G.roleOfActor(b.assignee, insts) } : { role: 'builder' });
     };
+    const claimable = (b) => { try { return !refusals(b).length; } catch (err) { return true; } };
+    const passes = (b) => { try { return !refusals(b).length; } catch (err) { return false; } };
     const parts = [];
     const prs = managerPrs(root, parts);
-    const res = stalls({ prs, claimable, beads, ready, now, team, starts: reviveStarts(root), idleMinutes: Goal.value(root, 'idle_minutes'), stallHours: Goal.value(root, 'stall_hours'),
+    const res = stalls({ prs, claimable, passes, beads, ready, now, team, starts: reviveStarts(root), idleMinutes: Goal.value(root, 'idle_minutes'), stallHours: Goal.value(root, 'stall_hours'),
       pause: withA3s(root, given || Goal.activePause(root, { beadOf, maxLookups: 4 })), openSteps: Q.open(root), sessions: list, installed: installed !== undefined ? installed : Boolean(installedJob(root)), messages: require('./inbox.js').pending(root), handoffs: require('./handoff.js').pending(root), reviews: reviewFacts(root), wakes: logRows(root).filter((r) => r.type === 'wake').map((r) => ({ at: r.at, keys: r.keys || [] })), refusedInstalls: refusedInstalls(logRows(root), { installs: require('./self-update.js').installTargets('delivery') }), woken: logRows(root).filter((r) => r.type === 'wake').flatMap((r) => r.keys || []).filter((k) => /^review:/.test(String(k))) });
     // a verified pause silences the polling warnings too
     return { ...res, polls: res.paused ? [] : pollWarnings(list), sessions: list, ...(parts.length ? { unreadableParts: parts } : {}) };

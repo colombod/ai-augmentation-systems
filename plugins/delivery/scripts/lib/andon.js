@@ -121,6 +121,7 @@ function a3s(root, rows = read(root).rows) {
   }
   return [...out.values()];
 }
+const openA3s = (root, rows) => new Set(a3s(root, rows).filter((a) => !a.closed).map((a) => a.id));
 const openA3For = (root, trigger, rows) => a3s(root, rows).find((a) => a.trigger === trigger && !a.closed) || null;
 // the latest closed A3 for a trigger, closed after `after` when given
 const closedA3For = (root, trigger, { after, rows } = {}) => a3s(root, rows).filter((a) => a.trigger === trigger && a.closed && (!after || String(a.closed.at) >= String(after)))
@@ -221,7 +222,7 @@ function ciState(root, { team, gh, rows = read(root).rows, cwd } = {}) {
     st = red.length ? { red: true, source: 'recorded', since: red.map((x) => x.since).sort()[0], sha: red[0].sha, run: red[0].run, workflows: red.map((x) => x.workflow) } : { red: false, source: ci.length ? 'recorded' : null };
   }
   // the stop holds while any required workflow is red, whatever the A3 (the owner: red main stops new work)
-  if (st.red) st.a3 = openA3For(root, 'ci:main', rows);
+  if (st.red) { st.a3 = openA3For(root, 'ci:main', rows); st.openA3 = [...openA3s(root, rows)]; }
   return { ...st, branch, repo: repo || null };
 }
 
@@ -314,23 +315,41 @@ const norm = (id) => String(id || '').trim().toLowerCase().split('/').pop().repl
 // not enough: a bug about reality checks carries it too, and checks nothing that shipped. The label and
 // the parent are any session's to write, so the shape alone exempts nothing: callers also need the
 // Reality Checker to be the one taking it (rv-163).
-function checksShipped(bead, beadOf = () => null) {
+function checksShipped(asked, beadOf = () => null) {
+  const above = (id) => { try { return beadOf(id); } catch (err) { return null; } };
+  const bead = asked && asked.parent ? G.childAsRead(asked, above(asked.parent)) : asked;
   if (!bead || G.isStoryBead(bead) || !(bead.labels || []).includes('reality-check')) return false;
   const named = (bead.metadata || {}).reality_check_for;
   if (named && bead.parent && String(named) !== bead.parent) return false;
   const target = named ? String(named) : bead.parent;
   if (!target || target === bead.id) return false;
-  let t = null;
-  try { t = beadOf(target); } catch (err) { t = null; }
+  const t = above(target);
   return Boolean(t) && ['deployed', 'verified'].includes(G.stateOf(t));
 }
 
-// The hold a red main puts on `bead` (ciState's c), or null: a valid fix (fixLink), the work of
-// the open ci:main A3 and a check of shipped work the Reality Checker takes (prover) still start. One
-// rule for the plan and the watchdog's assigned-work wake.
+// What passes every stop that came from a failure (a stopped area, a red main, a flaky test), whichever failure it repairs:
+// a valid fix (fixLink) and the work of an open A3. With one stop holding the fix of another, two at once left no way out.
+// The owner's own stop is another thing (lib/goal.js mergePause, for the whole project): no repair passes it.
+const passesStops = (bead, fix, open) => Boolean((fix && fix.ok) || ((bead.metadata || {}).a3 && open.has(String(bead.metadata.a3))));
+
+// What a red main holds: what builds the product. A story, work at any depth under one, a bug or security bead. Strategy
+// work, a chore and a drill change no product code.
+function buildsProduct(bead, beadOf = () => null) {
+  let x = bead;
+  if ((x.labels || []).some((l) => ['bug', 'security'].includes(l))) return true;
+  for (let n = 0; x && n < 7; n++) {
+    if (G.isStoryBead(x)) return true;
+    let up = null;
+    try { up = x.parent ? beadOf(x.parent) : null; } catch (err) { up = null; }
+    x = up;
+  }
+  return false;
+}
+
+// The hold a red main puts on `bead` (ciState's c), or null: what passes a stop, and a check of shipped work the
+// Reality Checker takes (prover), still start. One rule for the plan and the watchdog's assigned-work wake.
 function ciRedBlock(bead, c, fix = { ok: false }, { beadOf = () => null, prover = false } = {}) {
-  const m = (bead && bead.metadata) || {};
-  if (!c || !c.red || fix.ok || (c.a3 && m.a3 && String(m.a3) === c.a3.id) || (prover && checksShipped(bead, beadOf))) return null;
+  if (!c || !c.red || passesStops(bead, fix, new Set(c.openA3 || (c.a3 ? [c.a3.id] : []))) || !buildsProduct(bead, beadOf) || (prover && checksShipped(bead, beadOf))) return null;
   return block('ci-red', 'D3', `CI on ${c.repo ? `${c.repo} ` : ''}${c.branch} is red since ${String(c.since).slice(0, 16)}${c.workflows && c.workflows.length ? ` (${c.workflows.join(', ')})` : ''}: fixes only until every required workflow is green (${c.a3 ? `A3 ${c.a3.id} is open` : 'a3.js new --trigger ci:main'})`);
 }
 
@@ -343,15 +362,14 @@ function claimFindings(bead, { root, parent = null, fix = { ok: false }, stories
   const m = bead.metadata || {};
   const story = parent && G.isStoryBead(parent) && !G.isStoryBead(bead) ? parent : null;
   const area = story ? G.areaOf(story) : G.areaOf(bead);
-  const tagged = (a3) => Boolean(a3 && m.a3 && String(m.a3) === a3.id);
-  const link = String(m.fixes || '').replace(/\s+#.*$/, '').trim();
-  // an area stopped on a failed check: only the recovery work of a failure there goes on (D3c): a fix
-  // linked to it, its own story, or its A3's work; recovery for one failure is never held by another
+  const passes = passesStops(bead, fix, openA3s(root, rows));
+  // an area stopped on a failed check: only repairs go on (D3c), and the failed story's own work
   const look = (x) => (parent && parent.id === x ? parent : beadOf(x));
   const proving = Boolean(prover) && checksShipped(bead, look);
   const here = proving ? [] : areaStops(root, { beadOf }).filter((s) => s.area === area);
-  const recovery = (s) => bead.id === s.bead || bead.parent === s.bead || Boolean(story && story.id === s.bead) || (fix.ok && [s.row, s.bead, s.story].includes(link)) || tagged(s.a3);
-  if (here.length && !here.some(recovery)) {
+  const recovery = (s) => bead.id === s.bead || bead.parent === s.bead || Boolean(story && story.id === s.bead);
+  // a bead that names no area is in one only as far as it builds the product (gates.js areaOf falls back to its parent, or none)
+  if (here.length && !passes && !here.some(recovery) && (m.area || buildsProduct(bead, look))) {
     const s = here[0];
     const next = s.a3 ? `its A3 ${s.a3.id} is open` : `no A3 yet (a3.js new --trigger ${s.trigger})`;
     f.push(block('area-stopped', 'D3', `area ${area} is stopped: ${s.row} failed criterion ${s.criterion} of ${s.bead} on the customer's app; fixes only until its A3 closes on a passing check of the fix (${next})`, { stop: s }));
@@ -363,7 +381,7 @@ function claimFindings(bead, { root, parent = null, fix = { ok: false }, stories
   // Manager confirmed the record and no A3 was opened within 24 h; never the whole product
   for (const r of flakyOpen(root, { now, rows })) {
     if (r.area && r.area !== area) continue;
-    if (fix.ok || tagged(r.a3) || proving) continue;
+    if (passes || proving) continue;
     if (r.overdue && r.area && r.confirmed && !r.a3Opened) f.push(block('flaky-overdue', 'D3', `${r.test} failed then passed on ${String(r.sha).slice(0, 12)}, confirmed, and no A3 was opened within 24 h (due ${r.due.slice(0, 16)}): area ${r.area} takes fixes only until one is (a3.js new --trigger flaky:${r.test})`));
     else f.push(warn('flaky-a3', 'R-22', `${r.test} is flaky (failed then passed on ${String(r.sha).slice(0, 12)}${r.confirmed ? '' : ', unconfirmed'}): its A3 is ${r.overdue && !r.a3Opened ? 'overdue' : `due by ${r.due.slice(0, 16)}`}`));
   }
@@ -429,4 +447,4 @@ function plainLines(s) {
   return out;
 }
 
-module.exports = { MIN_WORDS, weakSections, mergedBead, REL, SECTIONS, read, append, a3File, a3s, openA3For, closedA3For, sectionsOf, missingSections, classOf, areaStops, ciState, redFromRuns, ghRuns, flakyOpen, symptomsOf, chains, fixChain, checksShipped, ciRedBlock, claimFindings, summary, plainLines, FLAKY_HOURS, CHAIN_HOURS, FAILED };
+module.exports = { MIN_WORDS, weakSections, mergedBead, REL, SECTIONS, read, append, a3File, a3s, openA3For, closedA3For, sectionsOf, missingSections, classOf, areaStops, ciState, redFromRuns, ghRuns, flakyOpen, symptomsOf, chains, fixChain, checksShipped, openA3s, passesStops, buildsProduct, ciRedBlock, claimFindings, summary, plainLines, FLAKY_HOURS, CHAIN_HOURS, FAILED };

@@ -190,7 +190,7 @@ test('R-22 fbk: under a red main, the watchdog counts a check of a shipped story
     'ex-rc-odd': rc('ex-rc-odd', unbuilt.id, { metadata: { reality_check_for: shipped.id } }),
     // building under a shipped story: a child task without the label, and a story that carries it
     'ex-vault-0n9-2.3': { id: 'ex-vault-0n9-2.3', title: 'Follow-up work on the shipped story', parent: shipped.id, labels: [] },
-    'ex-vault-0n9-6': story('ex-vault-0n9-6', { parent: shipped.id, labels: ['roadmap', 'phase-1', 'story', 'reality-check'] }),
+    'ex-vault-0n9-6': story('ex-vault-0n9-6', { parent: shipped.id, labels: ['roadmap', 'phase-1', 'story', 'reality-check'], metadata: { story_file: 'vault-0n9-6.md' } }),
   };
   const red = { red: true, branch: 'main', since: '2026-10-09' };
   const beadOf = (x) => beads[x];
@@ -199,7 +199,8 @@ test('R-22 fbk: under a red main, the watchdog counts a check of a shipped story
     assert.equal(held(id, true), false, id);
     assert.equal(held(id, false), true, `${id} in a builder's hands is building`);
   }
-  for (const id of [unbuilt.id, 'ex-vault-0n9-5-rc-aaaaaaa', 'ex-rc-bug', 'ex-rc-odd', 'ex-rc-self', 'ex-vault-0n9-2.3', 'ex-vault-0n9-6']) assert.equal(held(id, true), true, `${id} is no check of shipped work, whoever takes it`);
+  for (const id of [unbuilt.id, 'ex-vault-0n9-5-rc-aaaaaaa', 'ex-rc-bug', 'ex-rc-odd', 'ex-vault-0n9-2.3', 'ex-vault-0n9-6']) assert.equal(held(id, true), true, `${id} is no check of shipped work, whoever takes it`);
+  assert.equal(AN.checksShipped(beads['ex-rc-self'], beadOf), false, 'it checks nothing');
 });
 
 test('R-22: an A3 close needs every section, the fix beads and a pass on the deployed version; one A3 per failure', () => {

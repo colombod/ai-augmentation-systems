@@ -436,7 +436,7 @@ test('no false alarm: a blocked P0, a P0 epic, a claimed P0, beads in a stopped 
   const quiet = { id: 'ex-q', status: 'in_progress', assignee: 'dev@pc/builder-1', updated_at: iso(now - 5 * H), metadata: { area: 'import' } };
   const b1 = (rows) => ({ instance: 'builder-1', role: 'builder', session: 'b1', roleDir: os.tmpdir(), lastActive: now - 3 * H, limit: WD.limitOf(rows), waitUntil: WD.waitingUntil(rows) });
   assert.deepEqual(st([quiet], [], { sessions: [b1([])] }), ['quiet']);
-  assert.deepEqual(st([quiet], [], { sessions: [b1([])], pause: stopArea }), [], 'quiet in a stopped area is the stop, not a stall');
+  assert.deepEqual(st([quiet], [], { sessions: [b1([])], pause: stopArea }), ['quiet'], 'started work goes on in a stopped area, so it stalls like any other');
   const waitCmd = (maxH) => [reply(iso(now - 3 * H), [{ type: 'tool_use', id: 'tu1', name: 'Bash', input: { command: `node /p/scripts/watch.js until MERGED --every 5m --max ${maxH}h -- gh pr view 9` } }])];
   assert.deepEqual(st([quiet], [], { sessions: [b1(waitCmd(6))] }), [], 'inside its declared 6 h wait');
   assert.deepEqual(st([quiet], [], { sessions: [b1(waitCmd(2))] }), ['quiet'], 'past its declared limit');
@@ -1371,14 +1371,14 @@ test('Copilot #86: in a stopped area the recovery work\'s handoff still wakes; u
   const now = Date.parse('2026-10-30T12:00:00Z');
   const sessions = [{ instance: DM, role: DM, session: 's-dm', roleDir: os.tmpdir(), lastActive: now - 10 * 60e3 }];
   const area = (id, meta = {}) => ({ id, status: 'in_progress', labels: ['story', 'state-merged'], metadata: { area: 'import', merged_pr: '1', merged_sha: 'd478aa11', ...meta } });
-  const beads = [area('ex-fail', { story: 'vault-0n9-3' }), area('ex-fix', { fixes: 'ex-fail' }), area('ex-a3work', { a3: 'a3-1' }), area('ex-other'), area('ex-other-a3', { a3: 'a3-9' }), area('ex-fix-by-story', { fixes: 'vault-0n9-3 # the import story' })];
+  const beads = [area('ex-fail', { story: 'vault-0n9-3' }), area('ex-fix', { fixes: 'ex-fail' }), { ...area('ex-a3work', { a3: 'a3-1' }), status: 'open' }, { ...area('ex-other'), status: 'open' }, { ...area('ex-other-a3', { a3: 'a3-9' }), status: 'open' }, area('ex-started'), area('ex-fix-by-story', { fixes: 'vault-0n9-3 # the import story' })];
   const handoffs = beads.map((b, i) => ({ id: `h-${i}`, at: new Date(now - 60e3).toISOString(), bead: b.id, step: 'deploy', to: DM, pr: String(500 + i) }));
   const pause = { paused: false, stops: [{ trigger: 'andon:ev-ex-fail-1', area: require('./lib/gates.js').areaOf(beads[0]), a3: 'a3-1' }] };
   const r = WD.stalls({ beads, now: iso(now), sessions, handoffs, pause });
   // the stop's own A3 work goes on; work tagged with another A3 is held like any other (Copilot round 2)
-  assert.deepEqual(r.stalls.filter((s) => s.kind === 'handoff').map((s) => s.bead).sort(), ['ex-a3work', 'ex-fail', 'ex-fix', 'ex-fix-by-story'], 'a fix naming the failed story by its story id is recovery too');
+  assert.deepEqual(r.stalls.filter((s) => s.kind === 'handoff').map((s) => s.bead).sort(), ['ex-a3work', 'ex-fail', 'ex-fix', 'ex-fix-by-story', 'ex-started'], 'work in progress goes on, and a fix naming the failed story by its story id is recovery too');
   const noA3 = WD.stalls({ beads, now: iso(now), sessions, handoffs, pause: { paused: false, stops: [{ ...pause.stops[0], a3: null }] } });
-  assert.deepEqual(noA3.stalls.filter((s) => s.kind === 'handoff').map((s) => s.bead).sort(), ['ex-fail', 'ex-fix', 'ex-fix-by-story'], 'a stop with no open A3 lets no A3 work through');
+  assert.deepEqual(noA3.stalls.filter((s) => s.kind === 'handoff').map((s) => s.bead).sort(), ['ex-fail', 'ex-fix', 'ex-fix-by-story', 'ex-started'], 'a stop with no open A3 lets no A3 work through');
 });
 
 test('Copilot #86: the watchdog reads each stop\'s open A3 from the andon record; none open, none', () => {
@@ -1390,15 +1390,19 @@ test('Copilot #86: the watchdog reads each stop\'s open A3 from the andon record
   A.append(root, { type: 'a3-open', trigger, area: 'import', by: 'delivery-lead', at: '2026-10-30T12:00:00Z' }, 'delivery-lead');
   const id = A.openA3For(root, trigger, A.read(root).rows).id;
   assert.deepEqual(WD.withA3s(root, pause).stops.map((s) => s.a3), [id, null], 'the open A3 of that trigger only');
-  // through read, the stopped area's A3 work wakes for its handoff and unrelated A3 work is held
+  // through read, the stopped area's A3 work wakes for its handoff; work of no open A3 is held until it has started
   const HO = require('./lib/handoff.js');
-  const bead = (bid, a3) => ({ id: bid, status: 'in_progress', labels: ['story', 'state-merged'], metadata: { area: 'import', merged_pr: '1', merged_sha: 'd478aa11', a3 } });
-  const beads = [bead('ex-mine', id), bead('ex-theirs', 'a3-elsewhere')];
+  const bead = (bid, a3, status = 'open') => ({ id: bid, status, labels: ['story'], metadata: { area: 'import', a3 } });
+  const failed = { id: 'ex-fail', status: 'closed', labels: ['story'], metadata: { area: 'import' } };
+  fs.mkdirSync(path.join(root, '.delivery', 'evidence'), { recursive: true });
+  fs.writeFileSync(path.join(root, '.delivery', 'evidence', 'ex-fail.ndjson'), `${JSON.stringify({ seq: 1, prev: 'start', id: 'ev-ex-fail-1', type: 'row', criterion: 1, result: 'fail', via: 'reality-check', by: 'reality-checker' })}\n`);
+  assert.equal(require('./lib/goal.js').pauseOnTrigger({ root, who: { roleId: 'delivery-lead', instance: DM }, trigger, now: '2026-10-30T12:00:00Z' }).ok, true);
+  const beads = [bead('ex-mine', id), bead('ex-theirs', 'a3-elsewhere'), bead('ex-begun', 'a3-elsewhere', 'in_progress')];
   for (const b of beads) HO.queue(root, { bead: b.id, step: 'deploy', to: DM, pr: b.id === 'ex-mine' ? '1' : '2', at: '2026-10-30T12:00:00Z' });
-  const bd = { list: () => beads, ready: () => [], show: (x) => beads.find((b) => b.id === x) || null };
+  const bd = { list: () => [...beads, failed], ready: () => [], show: (x) => [...beads, failed].find((b) => b.id === x) || null };
   const res = WD.read(root, { bd, now: '2026-10-30T12:10:00Z', pause: { paused: false, stops: [{ trigger, area: 'import' }] } });
   assert.equal(res.unreadable, undefined, res.unreadable);
-  assert.deepEqual(res.stalls.filter((s) => s.kind === 'handoff').map((s) => s.bead), ['ex-mine']);
+  assert.deepEqual(res.stalls.filter((s) => s.kind === 'handoff').map((s) => s.bead), ['ex-mine', 'ex-begun']);
 });
 
 // hjx.1: a role holding assigned or claimed work it can start is woken for it, without a message
@@ -1448,14 +1452,14 @@ test('hjx.1 (Copilot 4436744684): in a stopped area recovery work is woken, past
   const fail = area('ex-fail', 'builder-1', 'in_progress');
   const fix = area('ex-fix', 'builder-2', 'open', { fixes: 'ex-fail' });
   const a3 = area('ex-a3', 'builder-3', 'in_progress', { a3: 'a3-1' }, 180);
-  const other = area('ex-other', 'builder-4', 'in_progress');
+  const other = area('ex-other', 'builder-4', 'open');
   const pause = { paused: false, stops: [{ trigger: 'andon:ev-ex-fail-1', area: 'import', a3: 'a3-1' }] };
   const sessions = [sess('builder-1', 30), sess('builder-2', 30), sess('builder-3', 180), sess('builder-4', 30)];
-  const r = WD.stalls({ now: iso(now), beads: [fail, fix, a3, other], ready: [fix], sessions, pause, stallHours: 2 });
-  assert.deepEqual(r.stalls.filter((x) => x.kind === 'assigned').map((x) => x.bead).sort(), ['ex-a3', 'ex-fail', 'ex-fix'], 'the failed bead, its fix and the A3 work run; ex-other waits');
-  // ex-a3 is past stall_hours, and the quiet stall skips a stopped area: the assigned wake is its only one
-  assert.deepEqual(r.stalls.filter((x) => x.bead === 'ex-a3').map((x) => x.kind), ['assigned']);
-  // outside a stop the in-progress stall takes over past stall_hours: one wake, not two
+  const r = WD.stalls({ now: iso(now), beads: [fail, fix, a3, other], ready: [fix, other], sessions, pause, stallHours: 2 });
+  assert.deepEqual(r.stalls.filter((x) => x.kind === 'assigned').map((x) => x.bead).sort(), ['ex-fail', 'ex-fix'], 'the failed bead and its fix run; ex-other, not started, waits');
+  assert.deepEqual(r.stalls.filter((x) => x.bead === 'ex-other'), []);
+  // in a stop as outside one, the in-progress stall takes over past stall_hours: one wake, not two
+  assert.deepEqual(r.stalls.filter((x) => x.bead === 'ex-a3').map((x) => x.kind), ['quiet']);
   const free = WD.stalls({ now: iso(now), beads: [a3], sessions, stallHours: 2 });
   assert.deepEqual(free.stalls.map((x) => x.kind), ['quiet']);
 });
@@ -1705,7 +1709,8 @@ test('bqj: a review record raises no manager stall once every bead it names is c
   // the andon stop: a bead in a stopped area waits, unless it is the stop's recovery work
   const area = require('./lib/gates.js').areaOf({ id: 'ex-fail', metadata: { area: 'import' } });
   const stop = { paused: false, stops: [{ trigger: 'andon:ev-ex-fail-1', area }] };
-  assert.deepEqual(manager([pr(['ex-other'])], [{ id: 'ex-other', status: 'in_progress', metadata: { area: 'import' } }], stop), [], 'a stopped area: no wake');
+  assert.deepEqual(manager([pr(['ex-other'])], [{ id: 'ex-other', status: 'open', metadata: { area: 'import' } }], stop), [], 'a stopped area: no wake');
+  assert.deepEqual(manager([pr(['ex-other'])], [{ id: 'ex-other', status: 'in_progress', metadata: { area: 'import' } }], stop), [1], 'started work goes on');
   assert.deepEqual(manager([pr(['ex-fail'])], [{ id: 'ex-fail', status: 'in_progress', metadata: { area: 'import' } }], stop), [1], 'the failed bead itself is the recovery: wake');
 });
 
@@ -3550,9 +3555,10 @@ test('blocked-wake c4: the quiet time runs from the first note of the same words
 test('blocked-wake c4: a blocker is reported in every state, on recovery work of a stop, and on an epic in progress', () => {
   for (const state of BW_STATES) assert.equal(bwReports(bwStalls(bwBead(state, { notes: BW_NOTES.dated }), state)).length, 1, state);
   const pause = { paused: false, stops: [{ area: 'shop', trigger: 'andon:ev-ex-bw-1' }] };
-  const inArea = (id) => bwBead('in progress', { id, notes: BW_NOTES.dated, metadata: { area: 'shop' } });
+  const inArea = (id, state = 'in progress') => bwBead(state, { id, notes: BW_NOTES.dated, metadata: { area: 'shop' } });
   assert.equal(bwReports(bwStalls(inArea('ex-bw'), 'in progress', { pause })).length, 1, 'recovery work');
-  assert.equal(bwReports(bwStalls(inArea('ex-other'), 'in progress', { pause })).length, 0, 'other work in a stopped area waits');
+  assert.equal(bwReports(bwStalls(inArea('ex-other', 'assigned'), 'assigned', { pause })).length, 0, 'other work in a stopped area waits');
+  assert.equal(bwReports(bwStalls(inArea('ex-other'), 'in progress', { pause })).length, 1, 'unless it has started');
   const epic = (status) => bwReports(WD.stalls({ now: iso(bwNow), beads: [{ ...bwBead('in progress', { notes: BW_NOTES.dated }), type: 'epic', status }], sessions: bwQuiet() }).stalls).length;
   assert.equal(epic('in_progress'), 1);
   assert.equal(epic('open'), 0);

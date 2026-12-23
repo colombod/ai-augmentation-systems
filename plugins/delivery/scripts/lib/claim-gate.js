@@ -5,22 +5,20 @@
 //   pause  a start of anything while the owner's pause is in force, read as for a merge (lib/goal.js mergePause);
 //   hold   a start of what lib/daily-plan.js claimReader holds, so the gate and the plan are one reading: a stopped area, a
 //          red main, a story not ready or changed since, an assumption that is refuted or not yet observed. The waves,
-//          budget and new-area findings are the plan's alone, and so is a child naming a criterion its story lacks;
+//          budget and new-area findings are the plan's alone, and so is a child naming a criterion its story lacks.
+//          What a stop lets go on (a repair, work in progress that changes hands) is said there too;
 //   live   any claim, release or close of a bead another instance has in progress, while that claim is live (liveClaim).
-// Not refused: a claim that changes nothing (the holder's own, again); work on a bead already merged or beyond; under a hold,
-// NOT_BUILDING beads, whose work a stop waits on, and a check of shipped work the Reality Checker takes; under live, the
-// Delivery Manager, whose brief is to assign, release and close.
+// Not refused: a claim that changes nothing (the holder's own, again); under live, the Delivery Manager, whose brief is to
+// assign, release and close.
 // What cannot be read goes ahead (fail open), as a close does: a claim can be taken back, and bd hanging must not stop a
 // team. The pause is the exception, as for a merge: it is read from a file, and a pause that is written and cannot be
 // verified still holds.
+const fs = require('fs');
 const G = require('./gates.js');
 
 const DM = 'delivery-lead';
 const BUDGET_MS = 9000; // all reads of one command; the stub ends the gate later (lib/role-hook.js LIMIT_MS.claim)
 const CALL_MS = 4000;
-// beads that build nothing (lib/role-watch.js keeps the first three from builders; docs is the Technical Writer's)
-const NOT_BUILDING = ['spike', 'phase-review', 'drift', 'docs'];
-const PLAN_ONLY = new Set(['child-scope']);
 const instanceOf = (assignee) => String(assignee || '').split('/').pop();
 const clip = (s, n) => (s.length > n ? `${s.slice(0, n - 3).trimEnd()}...` : s);
 
@@ -37,7 +35,8 @@ function claimFix(f, id, run) {
   if (f.code === 'ci-red') return `${run('andon.js', 'show')}, then fix main (a bead with a3: <the ci:main A3>, or a linked bug bead) until CI is green`;
   if (f.code === 'flaky-overdue') return `${run('a3.js', 'new --trigger flaky:<test>')}, then close it with the fix and the run that proves it`;
   if (f.code === 'child-scope') return `bd update ${id} --metadata '{"criterion": <n>}' with a criterion its story has, or make the new scope its own story`;
-  if (f.code === 'reality-check-script' || f.code === 'reality-check-command') return run('reality-check.js', `plan ${id}`);
+  if (f.code === 'reality-check-command') return run('reality-check.js', `refine ${id} --criterion ${(/\d+/.exec(f.detail) || ['<n>'])[0]} --step 1 --command '<the command>' --match '<what stdout shows>'`);
+  if (f.code === 'reality-check-script') return run('reality-check.js', `plan ${id}`);
   return `${run('ready.js', `${id} --record --owner-record <dec-...>`)} once the change is agreed`;
 }
 
@@ -52,30 +51,35 @@ const PLAIN = {
   'area-andon': (f) => `its area is paused on refuted ${f.assumption}`,
   'area-stopped': (f) => `area ${f.stop.area} is stopped until the failed check's cause is fixed and proved`,
   'ci-red': 'the main build is red, so only fixes start', 'flaky-overdue': "a flaky test's root-cause note is late",
-  'reality-check-script': 'its reality check has no planned script', 'reality-check-command': 'its reality check has no planned script',
+  'reality-check-script': 'its reality check has no planned script', 'reality-check-command': 'the steps of its reality check name no command to run',
 };
 const plainOf = (f) => (typeof PLAIN[f.code] === 'function' ? PLAIN[f.code](f) : PLAIN[f.code]);
 
 // The manifest's staleness window; a configured 0 stays 0 (no claim is ever live).
 const staleHoursOf = (team) => { const v = team && team.budget ? team.budget.staleness_hours : undefined; return v ?? 2; };
 
-// The claim rule of the team rules and of team-status.js: a claim is live while its bead, or its holder's session, moved
-// within staleness_hours; also while the holder waits in watch.js or for a usage limit to reset, as the watchdog reads
-// them. -> null (not in progress, nobody's, or dead) or { holder, minutes: since the last move }
+// The claim rule of the team rules: a claim is live while its holder moved within staleness_hours; also while the holder
+// waits in watch.js or for a usage limit to reset, as the watchdog reads them. Where the holder's transcript is on this
+// host, its session and its own start of the work say so, and a note somebody else wrote on the bead does not; bd names no
+// author of a change, so with no transcript to read the bead's last update stands for the holder's. A time that lies ahead
+// of now (another host's clock) says nothing.
+// -> null (not in progress, nobody's, or dead) or { holder, minutes: since the last move }
+const AHEAD_MS = 10 * 60e3; // clocks of two hosts this far apart are still one time
 function liveClaim(bead, { root, team, now = Date.now(), sessions } = {}) {
   if (!bead || bead.status !== 'in_progress' || !bead.assignee) return null;
   const holder = instanceOf(bead.assignee);
   const window = staleHoursOf(team) * 3600e3;
   if (!window) return null;
-  const moved = Date.parse(bead.updated_at);
+  const past = (x) => { const at = typeof x === 'number' ? x : Date.parse(x); return at <= now + AHEAD_MS ? at : -Infinity; };
   const live = (at) => ({ holder, minutes: Math.max(0, Math.round((now - at) / 60e3)) });
-  if (now - moved < window) return live(moved); // no transcript is read for it
   let s = null;
   try { s = (sessions || require('./watchdog.js').sessions(root, { team })).find((x) => x.instance === holder) || null; } catch (err) { s = null; }
+  const seen = s && s.transcript && fs.existsSync(s.transcript);
+  const moved = Math.max(past(seen ? bead.started_at : bead.updated_at), s ? past(s.lastActive) : -Infinity);
+  if (now - moved < window) return live(moved);
   if (!s) return null;
-  if (now - s.lastActive < window) return live(s.lastActive);
   const resets = s.limit && s.lastActive <= Date.parse(s.limit.at) + 60e3 ? Date.parse(s.limit.resetsAt) : NaN;
-  return s.waitUntil > now || resets > now ? live(Math.max(s.lastActive, moved || 0)) : null;
+  return s.waitUntil > now || resets > now ? live(Math.max(moved, past(bead.updated_at), 0)) : null;
 }
 
 // bd held to a deadline. A read that failed or ran out of time sets missed: what follows from it is no ground to refuse.
@@ -93,20 +97,25 @@ function reader(bd, deadline) {
     return seen.get(id);
   };
   r.list = (o) => call(() => bd.list(o));
+  // many ids in one read: one bd call for each would run out of time, and what is not read goes ahead
+  r.preload = () => { for (const b of r.list({ all: true }) || []) if (b && b.id && !seen.has(b.id)) seen.set(b.id, b); };
   return r;
 }
 
+// a note of one's own may be the last move: written first, it holds the release up for the whole window
+const ONE = 'Of a dead claim, write the note in the release itself: bd update <id> --append-notes "<why>" --status open.';
+const ME = Symbol('the session itself');
 // moves: [{ kind: 'claim' | 'release' | 'close', ids, to }] in the command's order; to: the assignee a claim names, ME for
 // the session's own, null when it names none. who: lib/gate-context.js whoAmI. null, or the refusal: what holds it, then what to do
-// instead (R-46).
-const ME = Symbol('the session itself');
-function claimProblem(moves, who, { bd, verifyRecord, ghRuns, now = Date.now(), started = Date.now(), sessions } = {}) {
+// instead (R-46). chained: the line runs more than the moves, so the way through may stand in it already, not yet run.
+function claimProblem(moves, who, { bd, verifyRecord, ghRuns, now = Date.now(), started = Date.now(), sessions, chained = false } = {}) {
   const run = (script, args) => require('./reviews.js').cmd(script, args, who.root);
   const deadline = started + BUDGET_MS;
   const store = reader(bd || require('./bd.js').makeBd({ cwd: who.root, timeoutMs: CALL_MS }), deadline);
   const dm = who.roleId === DM;
   let paused;
   let plan = null;
+  if (new Set(moves.flatMap((m) => m.ids)).size > 4) { try { store.preload(); } catch (err) { store.missed = false; } }
   for (const { kind, ids, to } of moves) {
     for (const id of ids) {
       let bead = null;
@@ -120,8 +129,8 @@ function claimProblem(moves, who, { bd, verifyRecord, ghRuns, now = Date.now(), 
       }
       if (!bead) continue;
       const live = !dm && holder && holder !== who.instance ? liveClaim(bead, { root: who.root, team: who.team, now, sessions }) : null;
-      if (live) return `${kind} of ${id} refused: ${live.holder} has it in progress and is live (last move ${live.minutes} min ago).\n${kind === 'claim' ? 'Take other work' : 'Leave it as it is'}, or message the Delivery Manager, who releases and reassigns claims.`;
-      if (kind !== 'claim' || store.missed || G.stateOf(bead) || (bead.labels || []).some((l) => NOT_BUILDING.includes(l))) continue;
+      if (live) return `${kind} of ${id} refused: ${live.holder} has it in progress and is live (last move ${live.minutes} min ago).\n${kind === 'claim' ? 'Take other work' : 'Leave it as it is'}, or message the Delivery Manager, who releases and reassigns claims.${kind === 'claim' ? '' : ` ${ONE}`}`;
+      if (kind !== 'claim' || store.missed) continue;
       let held = [];
       try {
         if (!plan) {
@@ -135,16 +144,17 @@ function claimProblem(moves, who, { bd, verifyRecord, ghRuns, now = Date.now(), 
         }
         let instances = [];
         try { instances = require('./manifest.js').expandInstances(who.team); } catch (err) { instances = []; }
-        held = plan.holds(bead, { prover: target !== null && G.roleOfActor(target, instances) === 'reality-checker' }).filter((f) => !PLAN_ONLY.has(f.code));
+        const taker = target || instanceOf(bead.assignee) || who.instance;
+        held = plan.refuses(bead, { taker, role: taker === who.instance ? who.roleId : G.roleOfActor(taker, instances) });
       } catch (err) { store.missed = true; }
       if (store.missed || !held.length) continue; // a hold read from half the record may be none
       // changed criteria leave the check script behind too: name the change, not what follows from it
       const f = held.find((x) => !x.code.startsWith('reality-check-')) || held[0];
       const plain = plainOf(f);
-      return `claim of ${id} refused: ${clip(f.detail, 240)}.\n${dm ? `Run ${claimFix(f, id, run)}` : `Take other work and message the Delivery Manager: ${id} cannot start${plain ? `, ${plain}` : ' until it is made ready again'}`}.`;
+      return `claim of ${id} refused: ${clip(f.detail, 240)}.\n${dm ? `Run ${claimFix(f, id, run)}${chained ? '. Run it as a command of its own, then the claim' : ''}` : `Take other work and message the Delivery Manager: ${id} cannot start${plain ? `, ${plain}` : ' until it is made ready again'}`}.`;
     }
   }
   return null;
 }
 
-module.exports = { ME, NOT_BUILDING, BUDGET_MS, claimProblem, liveClaim, staleHoursOf, claimFix, plainOf };
+module.exports = { ME, BUDGET_MS, claimProblem, liveClaim, staleHoursOf, claimFix, plainOf };

@@ -99,7 +99,8 @@ function bdOperands(sub, rest) {
     if (w.length < 2 || !w.startsWith('-')) { ids.push(w); continue; }
     if (w.startsWith('--')) {
       const eq = w.indexOf('=');
-      if (eq > 0) put(w.slice(0, eq), w.slice(eq + 1)); else if (valued.has(w)) put(w, rest[++i]); else flags.add(w);
+      if (eq > 0 && !valued.has(w.slice(0, eq)) && /^(?:1|t|true)$/i.test(w.slice(eq + 1))) flags.add(w.slice(0, eq)); // --claim=true
+      else if (eq > 0) put(w.slice(0, eq), w.slice(eq + 1)); else if (valued.has(w)) put(w, rest[++i]); else flags.add(w);
       continue;
     }
     // one-letter flags may stand together (-qf); the first that takes a value takes the rest of the word, or the next one
@@ -150,6 +151,8 @@ function closeProblem(calls, who, { bd, verifyRecord } = {}) {
     for (const id of ids) {
       let bead = null;
       try { bead = store.show(id); } catch (err) { bead = null; }
+      // a child takes its parent's labels from bd create --parent, and is no story for it
+      if (bead && bead.parent && G.isStoryBead(bead) && !(bead.metadata || {}).story_file) { let up = null; try { up = store.show(bead.parent); } catch (err) { up = null; } bead = G.childAsRead(bead, up); }
       if (!bead || !G.isStoryBead(bead) || (bead.status === 'closed' && !verified)) continue;
       const inp = { ...C.gateInputs(who.root, bead, { bd: store, team: who.team }), recordOk: C.recordChecker(who.root, verifyRecord) };
       if ((bead.metadata || {}).story_file && !inp.story) continue;
@@ -194,7 +197,7 @@ function claimProblem(calls, who, { bd, verifyRecord, ghRuns, sessions, started 
   if (!moves.length) return null;
   // a close that names no bead was refused above
   if (moves.some((m) => !m.named && m.kind !== 'close')) return 'which beads this claims or releases cannot be read, so whether one is held or stopped cannot be checked.\nWrite the bead ids out in the command (bd update <id> <id> --claim): no variable, no $(...), no xargs, no bead left for bd to pick.';
-  return lib('claim-gate.js').claimProblem(moves, who, { bd, verifyRecord, ghRuns, sessions, started });
+  return lib('claim-gate.js').claimProblem(moves, who, { bd, verifyRecord, ghRuns, sessions, started, chained: calls.length > moves.length });
 }
 
 // ---- the hook ----
