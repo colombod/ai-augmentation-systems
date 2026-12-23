@@ -115,10 +115,10 @@ function harness({ root = makeProject(), beads = {}, deps = [], prs = null, runs
   // live reading of a stopped area, a red main, an open assumption and the waves. It refuses nobody: `bd update --claim`
   // typed by a session goes ahead whatever it says.
   const offered = (id) => {
-    const code = `const root = process.argv[1]; const { team } = require('./lib/manifest.js').loadManifest(root);
-      const bd = require('./lib/bd.js').makeBd({ cwd: root });
-      process.stdout.write(String(require('./lib/daily-plan.js').claimAdmission(root, { bd, team, now: new Date().toISOString() })(bd.show(process.argv[2]))));`;
-    const r = spawnSync(process.execPath, ['-e', code, root, id], { cwd: path.join(P, 'scripts'), env: env('delivery-lead'), encoding: 'utf8' });
+    const code = `const [, root, id] = process.argv; const { team } = require('../lib/manifest.js').loadManifest(root);
+      const bd = require('../lib/bd.js').makeBd({ cwd: root });
+      process.stdout.write(String(require('../lib/daily-plan.js').claimAdmission(root, { bd, team, now: new Date().toISOString() })(bd.show(id))));`;
+    const r = spawnSync(process.execPath, ['-e', code, root, id], { cwd: __dirname, env: env('delivery-lead'), encoding: 'utf8' });
     if (!['true', 'false'].includes(r.stdout)) throw new Error(`offered ${id}: ${r.stdout}${r.stderr}`);
     return r.stdout === 'true';
   };
