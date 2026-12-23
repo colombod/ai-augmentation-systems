@@ -112,9 +112,15 @@ session its role and keep it:
   - *Merge.* `gh pr merge` and `gh api -X PUT .../pulls/<n>/merge` run only for the Delivery Manager, only when `merge-gate.js` passes for that pull request at that head, and never while the owner's pause is in force or cannot be read. Any other form (auto-merge, GraphQL, `curl`, an MCP merge tool) is refused with the form to use.
   - *Push.* No role pushes to the default branch of the product repository: it changes by a reviewed merge. Refused is any `git push` that would write it: named (`main`, `HEAD:main`, `+main`), by a pattern, `--all` or `--mirror`, a delete, or a bare push from it or one git is set to send there. The `cd`, `checkout`, `switch`, `branch -m` and `worktree add` calls before the push in the same command are followed, so `git checkout main && git merge team/x && git push` is refused and `git checkout -b team/x && git push -u origin HEAD` is not. `git checkout -` (the branch before), `git checkout -t origin/team/x` and `git checkout team/x` where only one remote has it are followed too. The repository is read from git, by where the push goes and not by the folder's name, so the project's own repository, where the plan is pushed, and every other branch and tag are open. The product is `product_github` and `product_url` in `team.json` and the origin of the product checkouts; its default branch is `product_branch`, else what the checkout says, else `main` and `master`. `$PWD`, `$(pwd)` and `$(git branch --show-current)` are looked up, and `{a,b}` is read as the shell reads it. A push whose repository or branch is not known otherwise (another variable or `$(...)`, `xargs`, a checkout that may not have worked, a git that does not answer within a few seconds) is refused unless the part that is written clears it: write it out and push again. Not seen: a git alias, a script file, a clone made by the same command, `gh pr checkout`, and GitHub's own API. Where the project keeps its plan inside the product repository the two are one repository, and its pushes are not judged.
   - *Close.* `bd close`, `bd done`, `bd update --status closed` and the label `state-verified` on a story bead need what `evidence.js check <bead>` asks for (or the owner's recorded cut). A bead that is no story is not judged. The bead ids have to be written out in the command: an id from a variable, a `$(...)` or `xargs`, or none at all, is refused.
+  - *Claim.* A bead is not claimed, set `in_progress` or given to somebody while something holds it (`scripts/lib/claim-gate.js`; the holds are the ones the plan reads, so the two agree):
+    - the owner's pause, for every role and every bead, and when the pause is written and cannot be read. What a session already holds goes on. Way through: the owner resumes.
+    - a stopped area or a red main, for a bead there or anywhere under a story there; a story whose criteria changed since ready, whose surface is unknown or whose reality check has no planned script; an assumption that is refuted, not yet observed or not acknowledged. Not held: the stop's own repair (work of the failed story, a bug linked with `fixes:`, a bead with `a3:`, and what is under them), `spike`, `docs`, `phase-review` and `drift` beads, beads already merged or beyond, and a check of shipped work the Reality Checker takes. Way through: the command that lifts the hold, which the refusal gives the Delivery Manager.
+    - another instance's live claim, which is not released or closed either: live as `team-status.js` counts it (the bead or the holder's session moved within `budget.staleness_hours`), and while that session waits in `watch.js` or on a usage limit. The Delivery Manager may do all three.
+
+    Waves, budget and new areas stay warnings. The ids have to be written out, as for a close, so `bd ready --claim` and `bd close --claim-next` are refused. When bd, GitHub or the facts cannot be read in 9 seconds, the claim goes ahead, as a close does: it can be taken back. The pause does not need bd.
   - *Answer.* A turn that a peer's message started and that asks something, ending with no `SendMessage` to that peer, comes back once. The watchdog's wake, a subagent's hand-back and a message that is itself an answer ask for nothing.
   - When the gate cannot run (a crash, a time-out, something unreadable), a merge is refused with the command to run instead and everything else goes ahead; at the limit the gate's `gh` or `bd` is stopped with it. A command over 131,072 characters is not read: it is refused when it names a merge. The stub always exits 0. It judges nothing else: no kill, no `systemctl`, no settings, no plugin install or removal.
-  - Not seen: a command word held in a variable (`$GH pr merge`), an alias or a function, a script file or another interpreter's code (`python -c`, `node -e`), `find -exec`, `ssh`, a here-string, a here-document given to a whole group or loop that holds a shell, a script that reaches a shell another way (text that `printf` builds from its format and pipes to `bash`; `bash /dev/stdin <<E`; `source /dev/stdin <<E`; `. <(echo ...)`), a git alias, `GIT_DIR=` before a push, a branch written through GitHub's own API, `bd batch`, `bd sql`. A folder the owner has not trusted, or whose settings were edited, runs no hook. Branch protection on GitHub is what holds against those.
+  - Not seen: a command word held in a variable (`$GH pr merge`), an alias or a function, a script file or another interpreter's code (`python -c`, `node -e`), `find -exec`, `ssh`, a here-string, a here-document given to a whole group or loop that holds a shell, a script that reaches a shell another way (text that `printf` builds from its format and pipes to `bash`; `bash /dev/stdin <<E`; `source /dev/stdin <<E`; `. <(echo ...)`), a git alias, `GIT_DIR=` before a push, a branch written through GitHub's own API, `bd batch`, `bd sql`, `bd create --assignee`, `bd defer`. A folder the owner has not trusted, or whose settings were edited, runs no hook. Branch protection on GitHub is what holds against those.
   - Existing folders get it at the next prepare: `upgrade-teams.js` prepares every folder on the host, and `start.js --migrate` names one without it. Until then a folder works as before.
 - **`/delivery:team`** compares the roster with the manifest (live, stale, missing, wrong model),
   warns when bd cannot find a database, and counts operator entries not yet pushed, inputs waiting
@@ -150,7 +156,7 @@ session its role and keep it:
 
 ### Lanes
 
-Each role file declares `lane_writes` and `lane_bash` (command groups from `hooks/lane-groups.json`). No hook judges a command or a write against them: a lane is what the brief asks, and `prepare-role.js` turns the listed commands into allow rules so they do not prompt. `hooks/scripts/lane.js` and `bd-guard.js` still hold the old checks as functions no session runs (the role gate reads command lines with them, and judges only merges, pushes to the default branch and story closes). What does hold: the native deny and allow rules `prepare-role.js` writes into each role's `settings.local.json` (the permission settings), the role gate, and the checks scripts make when they are run. Everything else a brief says about lanes is a rule the role keeps itself.
+Each role file declares `lane_writes` and `lane_bash` (command groups from `hooks/lane-groups.json`). No hook judges a command or a write against them: a lane is what the brief asks, and `prepare-role.js` turns the listed commands into allow rules so they do not prompt. `hooks/scripts/lane.js` and `bd-guard.js` still hold the old checks as functions no session runs (the role gate reads command lines with them, and judges only merges, pushes to the default branch, claims, and closes). What does hold: the native deny and allow rules `prepare-role.js` writes into each role's `settings.local.json` (the permission settings), the role gate, and the checks scripts make when they are run. Everything else a brief says about lanes is a rule the role keeps itself.
 
 ### Plan text and the product repository
 
@@ -257,12 +263,12 @@ The catalogue is `judge/questions.json`, versioned per question:
 
 ### Bead discipline
 
-These are rules the roles keep; nothing refuses the `bd` command that breaks one.
-Nobody takes, releases or closes a live claim of someone else; bead structure (top-level
+Nobody but the Delivery Manager takes, releases or closes a live claim of someone else: the role gate
+refuses it. The rest are rules the roles keep, and nothing refuses the `bd` command that breaks one. Bead structure (top-level
 creates, re-parenting, dependencies, deletes, labels on beads you do not hold) changes only
 through the Delivery Manager, and so do the `state-*` labels and the gate fields (`ready_hash`,
-`deployed_sha`). The one thing refused is by the role gate: closing a story, or labelling it
-`state-verified`, without its evidence. Nothing reminds a session that holds a claim and left no note in it. `bd close` no longer checks a reason prefix: a story
+`deployed_sha`). The role gate also refuses closing a story, or labelling it `state-verified`, without
+its evidence, and claiming a bead that is held ("The role gate"). Nothing reminds a session that holds a claim and left no note in it. `bd close` no longer checks a reason prefix: a story
 closes on evidence rows (below). These are discipline aids for cooperative agents.
 
 **A push into the shared project folder is refused.** Where a project has no remote, the role clones push
@@ -309,17 +315,17 @@ Gates keep work flowing. Each check has one of three levels:
   session's role marker and refuse every write without one (they fail closed). Only the Delivery Manager sets
   (a rule each role keeps: nothing refuses a plain `bd` call by anyone else): the `story` and `state-*` labels, `--set-labels`, the gate fields
   (`ready_hash`, `deployed_sha`, `authors`, `story_file`, `surface`, `area`, `roadmap_ref` and the
-  rest), releasing or reassigning a claimed story (the Delivery Manager may do so even while the claim is live), and
+  rest), releasing or reassigning a claimed story (while the claim is live the role gate refuses it to anyone else), and
   `bd batch`, `bd sql` other than a read, and `bd vc` and `bd federation` other than their status reads. The one label
   the role gate judges is `state-verified`, on a story.
   Nothing stamps `metadata.authors` at a claim or an assignment.
 - **Block on divergence.** Only a checkable fact that opens a serious divergence from what was
   agreed: **D1** the agreed criteria or requirements changed (or were deleted) since the story was
-  made ready, checked by the plan (the story is not offered) and at close, or a child bead names a criterion its story does not
+  made ready, checked by the plan (the story is not offered), at claim and at close, or a child bead names a criterion its story does not
   have; **D2** a story or an evidence row names a surface, or a tuple, that is not the one in
   `surface.json`; **D3** a close in any form (`bd close` and its alias `bd done`, `bd update --status closed`,
   `duplicate`, `supersede`, `bd gate resolve`) of a story without a counting pass row per criterion, a waiver recorded after the deploy, or an
-  evidence file edited by hand; the role gate refuses that close. The refusal is two lines: what and why, then the command for the
+  evidence file edited by hand; the role gate refuses that close, and the claim of a story under D1 or D2. The refusal is two lines: what and why, then the command for the
   Delivery Manager, or for anyone else "message the Delivery Manager".
 - **Warn and record.** Everything else, including D5 for now. More than `budget.max_unverified`
   (default 2) merged-but-unverified stories in an area, open or closed, is marked in `/delivery:team`;
@@ -334,7 +340,7 @@ is not repeated; the check and the append run under a lock file, so parallel run
 finding. `node ${CLAUDE_PLUGIN_ROOT}/scripts/warnings.js list [--open|--overdue] [--json]` shows them
 with counts per kind; `warnings.js ack <w-id> --reason '...'` is the Delivery Manager's.
 `/delivery:team` prints warnings open longer than 24 h first, then the counts and the story states.
-A plain `bd update --claim` runs no check, so it records and prints no warning.
+A plain `bd update --claim` records and prints no warning; it is refused or it goes ahead.
 
 **The customer surface.** `.delivery/initiatives/<slug>/surface.json`, written in
 `/delivery:architecture` from `templates/surface.json`: `owner_record`, and `surfaces[]` each with
@@ -359,8 +365,8 @@ surface that is not scriptable (it needs a reality check, below); it
 writes nothing. `ready.js <bead> --record` stamps the hash of the criteria and the `requirements`,
 records what is still wrong as warnings and resolves the ready warnings it no longer finds;
 re-recording changed criteria needs `--owner-record <dec-...>` that `operator.js verify` accepts and
-drops an earlier `state-verified`. Nothing runs this check on a plain
-`bd update --claim`. With the typed judge on, `shippable_unit` is asked too; a `partial` or
+drops an earlier `state-verified`. A plain `bd update --claim` is refused only for changed criteria, an
+unknown surface or no planned reality check, not for the rest of this check. With the typed judge on, `shippable_unit` is asked too; a `partial` or
 `no` is a warning, never a block.
 
 **Evidence and the done gate.** `node ${CLAUDE_PLUGIN_ROOT}/scripts/evidence.js add <bead> --criterion <n>
@@ -539,7 +545,7 @@ be found on this host is let through. No warning is recorded on a close. A story
 
 **What is cooperative trust.** The gates are discipline aids for cooperative agents, not a security
 boundary. The role gate reads a close or a `state-verified` label through the common wrappers and refuses one whose
-bead ids are not written out; the forms it does not see are listed under "The role gate". Every other `bd` write is
+bead ids are not written out; the forms it does not see are listed under "The role gate". Claims are read the same way. Every other `bd` write is
 open to every role, by any spelling. So a session can write any label or field, and rewrite
 `evidence_head` to match a forged row. The durable control is not the label: a tier-1 fix and a
 verified story also need the evidence and owner-record checks, and the done gate re-verifies a close
@@ -589,7 +595,7 @@ tight; block only on serious divergence, otherwise warn (R-34, R-36, R-41, R-23,
   keeps its estimate plus reserve (only the reserve once merged). `lean_at` is a share of the weekly
   allowance. Only the plugin's reader writes `.delivery/usage/`; no role writes it (a rule; nothing checks it). `node ${CLAUDE_PLUGIN_ROOT}/scripts/plan.js budget` shows remaining
   against what each current wave still needs; `usage.js show` the raw readings.
-- **What the plan holds.** Nothing checks a plain `bd update --claim`: whoever types it has the bead. The rules here are
+- **What the plan holds.** The role gate refuses no claim for the rules here: whoever types `bd update --claim` has the bead. They are
   read by `plan.js select`, `plan.js today` and the Delivery Manager's `watchdog.js pass` (`lib/daily-plan.js`
   `claimAdmission`), which do not offer what they hold; "held" below means that and no more. A story outside its area's
   current wave (D5), a file overlap with a story in progress, a new area (nothing built there while other areas hold
