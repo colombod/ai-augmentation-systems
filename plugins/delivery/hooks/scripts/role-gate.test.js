@@ -210,6 +210,36 @@ test('A: the help text and turning auto-merge off are no merge', () => {
   for (const c of [`gh pr merge --help && ${MERGE}`, `${MERGE} --auto`]) assert.ok(s.pre('builder-1', c), c);
 });
 
+test('who is gated: a role session, its subagents and background commands; no plain session, hosted or not; an identity that cannot be read merges nothing', () => {
+  const s = seat({ passed: false });
+  const plain = path.join(s.base, 'elsewhere');
+  fs.mkdirSync(plain);
+  const env = { DELIVERY_ROLE: 'delivery-lead', DELIVERY_ROLE_DIR: s.dir('delivery-lead') };
+  const as = (procs, command, event = {}) => s.pre(null, command, { event, deps: { identity: SI.identify({ procs }) } });
+  const close = `bd close ${BEAD}`;
+  const role = [FP.inSession(s.dir('delivery-lead')), FP.hostedSession(s.dir('delivery-lead')), FP.hostedSession(s.dir('delivery-lead'), { env: { DELIVERY_ROLE: 'builder-1' } })];
+  for (const p of role) for (const c of [MERGE, close]) assert.ok(as(p, c), c);
+  for (const more of [{ agent_id: 'a1', agent_type: 'general-purpose' }, { tool_input: { command: MERGE, run_in_background: true } }]) assert.ok(as(role[0], MERGE, more), 'the same session');
+  for (const p of [FP.inSession(plain), FP.hostedSession(plain), FP.hostedSession(plain, { env }), FP.hostedSession(plain, { env, unit: 'delivery-role-delivery-lead-0123abcd.service' }), FP.noSession()]) for (const c of [MERGE, close]) assert.equal(as(p, c), null, c);
+  // a session started as a role outside its folder, and processes that cannot be read
+  for (const p of [FP.inSession(plain, { env }), { platform: 'win32', unsupported: 'no reader for this platform' }]) {
+    assert.match(as(p, MERGE), /which role this session has cannot be established here/);
+    assert.equal(as(p, close), null);
+  }
+});
+
+test('a role variable in the hook\'s own environment decides nothing', () => {
+  const s = seat({ passed: false });
+  const keep = { ...process.env };
+  try {
+    Object.assign(process.env, { DELIVERY_ROLE: 'delivery-lead', DELIVERY_ROLE_DIR: s.dir('delivery-lead') });
+    assert.equal(s.pre(null, MERGE), null);
+    process.env.DELIVERY_ROLE_DROPPED = '1';
+    assert.match(s.pre('builder-1', MERGE), /Message the Delivery Manager/);
+    assert.match(s.pre('delivery-lead', `bd close ${BEAD}`), /close of story/);
+  } finally { for (const k of ['DELIVERY_ROLE', 'DELIVERY_ROLE_DIR', 'DELIVERY_ROLE_DROPPED']) { if (keep[k] === undefined) delete process.env[k]; else process.env[k] = keep[k]; } }
+});
+
 // ---- B: the close ----
 
 test('B: a close whose bead ids are not written out is refused, saying to write them; literal ids go ahead, several at once', () => {
@@ -302,13 +332,16 @@ function stubbed(s, { gate = null } = {}) {
   return { run, bash: (instance, command) => run(instance, 'pre', { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } }) };
 }
 
-test('the stub in a role session: a merge under the pause is refused, by a builder too; outside one, silence', () => {
+test('the stub in a role session: a merge under the pause is refused, by a builder too; outside one no role is taken', () => {
   const s = seat();
   s.pause('paused');
   const h = stubbed(s);
   assert.match(h.bash('delivery-lead', MERGE), /no merge now: the owner's pause is in force/);
   assert.match(h.bash('builder-1', REST), /Message the Delivery Manager/);
-  assert.equal(h.bash(null, MERGE), null);
+  // in the sealed runner what is above the sandbox cannot be read, so there a merge is refused for that; no role is named
+  const out = h.bash(null, MERGE);
+  assert.ok(out === null || /which role this session has cannot be established here/.test(out), out);
+  assert.equal(h.bash(null, `bd close ${BEAD}`), null);
 });
 
 test('the stub: a gate that crashes, prints something else or is gone never blocks anything but a merge', () => {

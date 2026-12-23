@@ -191,9 +191,20 @@ function pre(event, deps = {}) {
   const merging = mcp || lost || calls.some(isMerge);
   const closing = calls.some(closeOf);
   if (!merging && !closing) return '';
+  // The session's own identity, from the processes above this hook (session-identity.js), its subagents' and background
+  // commands' included: they are the same session. No variable counts, neither one on the command nor one the session
+  // carries. A role session is gated; a plain session, hosted by the background service or not, and no session are not.
+  // Anything else cannot be decided: a merge is refused and a close goes ahead.
   let who;
-  try { who = lib('gate-context.js').whoAmI({ ...(deps.identity ? { identity: deps.identity } : {}) }); } catch (err) { return merging ? deny(noRole(oneLine(err).replace(/^which role session runs this command cannot be established, so nothing that needs a role is done: /, ''))) : ''; }
-  if (!who || !who.roleId) return '';
+  try {
+    const SI = lib('session-identity.js');
+    const id = deps.identity || SI.identify();
+    if (id.kind === 'plain' || id.kind === 'none') return '';
+    if (id.kind !== 'role') throw new Error(id.why || 'the processes above it do not say');
+    const env = { ...process.env };
+    delete env[SI.DROPPED]; // for a check step (verify-run.js); on a session it would take its gate away
+    who = lib('gate-context.js').whoAmI({ identity: id, env });
+  } catch (err) { return merging ? deny(noRole(oneLine(err))) : ''; }
   if (lost) return deny('this command names a merge and cannot be read: a quote, a bracket or a here-document in it does not close.\nRun the merge as a command of its own, as merge-gate.js check <pr> prints it.');
   if (merging) {
     let p;

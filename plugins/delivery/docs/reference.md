@@ -108,7 +108,7 @@ session its role and keep it:
   records a fork beside the open session, as below. Claude Code loads the role's `CLAUDE.local.md` by
   itself.
 - **Hooks.** `hooks/hooks.json` registers one script, `record-invocation.js` (the invocation recorder, non-blocking, writing only with `DELIVERY_LEDGER=1`). The other scripts under `hooks/scripts/` are not registered, are not run by the plugin and enforce nothing; the plugin installs no user-level hook. What does hold is the native permission settings `prepare-role` writes, the role gate below, and the checks the plugin's own scripts make when run.
-- **The role gate.** `prepare-role` writes two hook entries into each role folder's own `.claude/settings.local.json` (`PreToolUse` on shell tools and MCP merge tools, `Stop`), so they bind that role's sessions and no other; hooks you add there are kept. Both run `<project>/.delivery/bin/role-gate.js`, a stub that finds the installed plugin and runs its `hooks/scripts/role-gate.js`. The role is read from the session's processes, never from the command.
+- **The role gate.** `prepare-role` writes two hook entries into each role folder's own `.claude/settings.local.json` (`PreToolUse` on shell tools and MCP merge tools, `Stop`), so they bind that role's sessions and no other; hooks you add there are kept. Both run `<project>/.delivery/bin/role-gate.js`, a stub that finds the installed plugin and runs its `hooks/scripts/role-gate.js`. The role is read from the session's processes, never from the command or any variable. A role session is gated, its subagents and background commands with it, and also when Claude Code's background service hosts it; a plain session, hosted or not, is not. Where the role cannot be established (a container, a session started as a role outside its folder), a merge is refused and everything else goes ahead.
   - *Merge.* `gh pr merge` and `gh api -X PUT .../pulls/<n>/merge` run only for the Delivery Manager, only when `merge-gate.js` passes for that pull request at that head, and never while the owner's pause is in force or cannot be read. Any other form (auto-merge, GraphQL, `curl`, an MCP merge tool) is refused with the form to use.
   - *Close.* `bd close`, `bd done`, `bd update --status closed` and the label `state-verified` on a story bead need what `evidence.js check <bead>` asks for (or the owner's recorded cut). A bead that is no story is not judged. The bead ids have to be written out in the command: an id from a variable, a `$(...)` or `xargs`, or none at all, is refused.
   - *Answer.* A turn that a peer's message started and that asks something, ending with no `SendMessage` to that peer, comes back once. The watchdog's wake, a subagent's hand-back and a message that is itself an answer ask for nothing.
@@ -1543,9 +1543,9 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
        process above the command must be held by the service manager, be in that unit, and carry the mark systemd
        leaves on what it starts (`SYSTEMD_EXEC_PID` equal to its own number), as in point 6. Before, one such
        call that failed, was slow or answered 0 refused the unit's own start, and the unit restarted without end.
-       A command left behind in the unit can give itself that mark, so where the service manager cannot be asked
-       it passes for the unit's start; all it can start by that is the instance of the unit it is in, which that
-       role's session may start anyway. A hosted session is not compared with the unit or the variables: both
+       A command left behind in the unit can give itself that mark, so where the service manager cannot be asked,
+       or names no main process (between restarts), it passes for the unit's start, whoever left it there. All it
+       can start by that is the instance of the unit it is in, which that role's session may start anyway. A hosted session is not compared with the unit or the variables: both
        are the background service's.
     4. A Claude Code process above that is for no role folder: a plain session, treated as a shell outside any
        role session, with one exception: a session hosted by a background service that runs inside a role
