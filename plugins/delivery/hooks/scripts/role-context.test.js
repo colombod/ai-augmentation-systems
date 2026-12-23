@@ -348,3 +348,14 @@ test('sessionStartText writes the launcher and the brief names scripts through i
   assert.ok(resumed.split('\n')[0].includes(`Name every plugin script at ${PLUGIN_ROOT}/scripts/ from now on`), resumed.slice(0, 300));
   assert.ok(fs.readFileSync(brief, 'utf8').includes(`node ${path.resolve(PLUGIN_ROOT)}/scripts/operator.js`));
 });
+
+test('promptSubmitText says a reminder left in the role folder once, then removes it', () => {
+  const { CLAIM_REMINDER, JUDGE_REMINDER, MESSAGE_REMINDER } = require('./role-context.js');
+  const { roleDir } = preparedRole('chief-of-staff');
+  const names = [CLAIM_REMINDER, JUDGE_REMINDER, MESSAGE_REMINDER];
+  names.forEach((n, i) => fs.writeFileSync(path.join(roleDir, n), `Reminder ${i}\n`));
+  const say = () => withRole('chief-of-staff', () => promptSubmitText({ cwd: roleDir }, { claim: () => 'ex-7: importer' }));
+  assert.match(say(), /^Reminder 0\nReminder 1\nReminder 2\n/);
+  for (const n of names) assert.ok(!fs.existsSync(path.join(roleDir, n)), n);
+  assert.doesNotMatch(say(), /Reminder/);
+});

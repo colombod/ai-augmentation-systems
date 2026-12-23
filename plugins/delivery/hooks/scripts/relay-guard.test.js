@@ -966,3 +966,73 @@ test('the live judge smoke set carries the incident as a yes case and a session 
   assert.equal(new Set(cases.map((c) => c.id)).size, cases.length);
   for (const c of cases) assert.deepEqual(Object.keys(c.state).sort(), ['message', 'recipient', 'sender_role']);
 });
+
+// ---- the relay check on the typed judge, against a local fake provider (never the real API) ----
+const judgeTeam = { judge: { provider: 'typesafe', model: 'jev-latest' } };
+const REGEX_HIT = 'Please tell the builder session to use postgres.';
+const REGEX_MISS = 'Good night. One thing waits for you in the morning: the sign-in fix is committed and reviewed but not pushed yet.';
+// a fake provider answering p; null p hangs
+async function fakeJudge(p) {
+  const seen = [];
+  const server = require('http').createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      seen.push(JSON.parse(body));
+      if (p === null) return;
+      res.end(JSON.stringify({ model: 'jev-1.13.0', answers: { relay_request: { type: 'noul', noul: p } }, usage: { input_tokens: 580 } }));
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  return { seen, url: `http://127.0.0.1:${server.address().port}/v1/systemone`, close: () => { server.closeAllConnections(); server.close(); } };
+}
+const judged = (message, endpoint, over = {}) => require('./relay-guard.js').judgeRelay({ input: { last_assistant_message: message }, team: judgeTeam, role: 'chief-of-staff', projectRoot: null,
+  deps: { env: { TYPESAFE_API_KEY: 'test-key-not-real', DELIVERY_JUDGE_ENDPOINT: endpoint }, timeoutMs: 2000 }, ...over });
+
+test('relay rule, every cell: a regex hit blocks unless p < warn; without a hit p >= block blocks, the warn band reminds', () => {
+  const { relayCandidates } = require('./relay-guard.js');
+  const t = { block_threshold: 0.8, warn_threshold: 0.5 };
+  const hit = findRelayRequest(REGEX_HIT);
+  assert.equal(findRelayRequest(REGEX_MISS), null, 'the regex misses this one');
+  const kinds = (relay, p) => relayCandidates(relay ? REGEX_HIT : REGEX_MISS, relay ? hit : null, p === null ? null : { ...t, p }).map((c) => c.kind);
+  for (const [relay, p, want] of [[true, null, ['relay']], [false, null, []], [true, 0.9, ['relay']], [true, 0.8, ['relay']], [true, 0.5, ['relay']],
+    [true, 0.49, ['relay-overruled']], [false, 0.8, ['relay']], [false, 0.79, ['relay-warn']], [false, 0.5, ['relay-warn']], [false, 0.49, []]]) {
+    assert.deepEqual(kinds(relay, p), want, `regex ${relay ? 'hit' : 'miss'}, p ${p}`);
+  }
+  const [b] = relayCandidates(REGEX_HIT, hit, { ...t, p: 0.6 });
+  assert.ok(b.reason.includes(`You wrote: "${hit.clause}"`) && /p 0\.60/.test(b.reason), 'the regex clause and p are quoted');
+  assert.equal(relayCandidates(REGEX_HIT, null, { ...t, error: true }).length, 0, 'no p and no hit: nothing');
+  // a regex hit is overruled only below min(warn_threshold, 0.5), whatever the thresholds say
+  assert.deepEqual(relayCandidates(REGEX_HIT, hit, { block_threshold: 0.95, warn_threshold: 0.9, p: 0.5 }).map((c) => c.kind), ['relay']);
+  assert.deepEqual(relayCandidates(REGEX_HIT, hit, { block_threshold: 0.95, warn_threshold: 0.9, p: 0.49 }).map((c) => c.kind), ['relay-overruled']);
+  assert.deepEqual(relayCandidates(REGEX_HIT, hit, { block_threshold: 0.5, warn_threshold: 0.3, p: 0.31 }).map((c) => c.kind), ['relay']);
+  assert.deepEqual(relayCandidates(REGEX_HIT, hit, { block_threshold: 0.5, warn_threshold: 0.3, p: 0.29 }).map((c) => c.kind), ['relay-overruled']);
+});
+
+test('judgeRelay: the message is stripped before it is sent; the answer carries the thresholds and the regex result', async () => {
+  const f = await fakeJudge(0.6);
+  try {
+    const msg = 'Status: all green.\n```\nsecret code block\n```\nRun `inline code` later.\n> a quoted line\nHe said "a quoted span" today.';
+    const r = await judged(msg, f.url);
+    assert.deepEqual([r.p, r.model, r.regex, r.block_threshold, r.warn_threshold], [0.6, 'jev-1.13.0', false, 0.8, 0.5]);
+    const sent = f.seen[0].state.message;
+    for (const gone of ['secret code block', 'inline code', 'a quoted line', 'a quoted span']) assert.ok(!sent.includes(gone), gone);
+    assert.match(sent, /Status: all green/);
+    assert.deepEqual(Object.keys(f.seen[0].state).sort(), ['message', 'recipient', 'sender_role']);
+    // nobody to ask: a role that does not address the operator, a retired one, no judge, an empty message
+    for (const over of [{ role: 'builder' }, { retired: true }, { team: {} }, { input: { last_assistant_message: '' } }]) assert.equal(await judged(msg, f.url, over), null, JSON.stringify(over));
+    assert.equal(f.seen.length, 1);
+  } finally { f.close(); }
+});
+
+test('judgeRelay: a provider that is down or hangs gives no probability, within its time limit', async () => {
+  const down = await judged(REGEX_HIT, 'http://127.0.0.1:1/v1/systemone');
+  assert.deepEqual([down.reason, down.p, down.regex], ['network', undefined, true]);
+  const hang = await fakeJudge(null);
+  // a call with no limit of its own would wait for ever: this ends its wait, and the reason is then not 'timeout'
+  const giveUp = setTimeout(hang.close, 30000);
+  try {
+    assert.equal((await judged(REGEX_HIT, hang.url)).reason, 'timeout');
+    assert.equal(hang.seen.length, 1, 'asked once');
+  } finally { clearTimeout(giveUp); hang.close(); }
+});
