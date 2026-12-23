@@ -56,6 +56,19 @@ test('r7w: an unreadable plugin.json, a removed one or one with no valid version
   assert.equal(two.dir, 'plugins/other');
 });
 
+test('version-gate: a plugin whose change no installed copy uses keeps its version, each plugin on its own; unasked, unsure or a broken manifest is refused as before', () => {
+  const M2 = 'plugins/other/.claude-plugin/plugin.json';
+  const same = reader({ h1: { [M]: manifest('1.0.0'), [M2]: manifest('2.0.0') }, main: { [M]: manifest('1.0.0'), [M2]: manifest('2.0.0') } });
+  const run = (paths, neverRuns, read = same) => checkVersions({ paths, headRef: 'h1', baseRef: 'main', read, neverRuns });
+  assert.deepEqual(run(['plugins/app/evals/a.json'], () => ({ ok: true })), { ok: true, checked: [], unraised: ['plugins/app'] });
+  assert.match(run(['plugins/app/evals/a.json'], () => ({ why: 'x uses it' })).why, /would never install \(it is not tests and evaluations alone: x uses it\)$/);
+  assert.match(run(['plugins/app/a.js'], () => null).why, /would never install$/);
+  assert.equal(run(['plugins/app/evals/a.json']).ok, false, 'a caller that cannot say');
+  const two = run(['plugins/app/evals/a.json', 'plugins/other/b.js'], (dir) => (dir === 'plugins/app' ? { ok: true } : { why: 'plugins/other/b.js' }));
+  assert.deepEqual([two.ok, two.dir], [false, 'plugins/other']);
+  assert.match(run(['plugins/app/evals/a.json'], () => ({ ok: true }), reader({ h1: {}, main: { [M]: manifest('1.0.0') } })).why, /is gone at the head/);
+});
+
 test('r7w: plugin directories and versions are read as the gate needs them', () => {
   assert.deepEqual(pluginDirs(['plugins/a/x.js', 'plugins/a/y/z.js', 'vendor/plugins/b/c.js', 'plugins.md', 'src/plugins']), ['plugins/a', 'vendor/plugins/b']);
   assert.equal(compare(parse('0.43.10'), parse('0.43.9')), 1, 'numeric, not text');

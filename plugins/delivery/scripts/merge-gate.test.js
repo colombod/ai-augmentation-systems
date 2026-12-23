@@ -327,11 +327,11 @@ test('review-run: the review request carries the held-regression rules only when
   const story = path.join(h.root, '.delivery', 'stories', 'vault-0n9-3.md');
   const ask = () => h.review('delivery-lead', 'request 478 --reviewer builder-2').out;
   const plain = ask();
-  assert.match(plain, /a failed one is `changes`, and so is a suite failure that is not also on the base branch\. Quote its `feature-checks:` line\./);
+  assert.match(plain, /a failed one is `changes`, and so is a suite failure that is not also on the base branch\. Quote its `feature-checks:` lines\./);
   assert.doesNotMatch(plain, /Held regressions|held feature|Once approved/);
   const before = fs.readFileSync(story, 'utf8');
   fs.writeFileSync(story, `${before}\n## Held regressions\n\n| Feature | Blocker | Why not shippable | Impact across the product | With or around it | Approval |\n| - | - | - | - | - | - |\n| import (PR 478) | a | b | c | d | |\n`);
-  assert.match(ask(), /unless the story's `## Held regressions` table holds that feature[\s\S]*Once approved[\s\S]*Quote its `feature-checks:` line\./);
+  assert.match(ask(), /unless the story's `## Held regressions` table holds that feature[\s\S]*Once approved[\s\S]*Quote its `feature-checks:` lines\./);
   fs.rmSync(story);
   assert.match(ask(), /Held regressions/);
 });
@@ -733,6 +733,69 @@ test('r7w: the merge gate refuses a plugin change whose version is not above mai
     const ok = h.gate('delivery-lead', 'check 478');
     assert.equal(ok.code, 0, `${restOnly}: ${ok.out}`);
   }
+});
+
+// Dogfood findings 1, 6 and 7: a pull request that changes only a plugin's evaluations or tests could never pass
+// without a higher version, was asked for a doc-impact line and owed the check of every feature.
+test('merge-gate: a change to a plugin\'s tests and evaluations alone passes with no higher version, no doc-impact line and no feature check; anything else in it does not', () => {
+  const { execFileSync } = require('child_process');
+  const M = 'plugins/app/.claude-plugin/plugin.json';
+  const v = (x) => JSON.stringify({ name: 'app', version: x });
+  const bead = storyBead({ metadata: { authors: [{ actor: 'dev@pc/builder-1', role: 'builder' }] } });
+  const contents = { main: { [M]: v('1.0.0') } };
+  const h = harness({ beads: { [BEAD]: bead }, prs: { 478: pr478() }, contents });
+  const review_ = (inst, args) => h.bash(inst, `${h.script('review.js')} ${args}`);
+  const product = path.join(h.roleDir('delivery-lead'), 'product');
+  const git = (...x) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...x], { cwd: product, encoding: 'utf8' }).trim();
+  const put = (f, body) => { fs.mkdirSync(path.dirname(path.join(product, f)), { recursive: true }); fs.writeFileSync(path.join(product, f), body); };
+  git('checkout', '-q', '-B', 'main');
+  put(M, v('1.0.0')); put('plugins/app/scripts/a.js', 'x;\n'); put('plugins/app/scripts/b.js', 'x;\n'); put('plugins/app/scripts/a.test.js', 'x;\n');
+  put('plugins/app/evals/run.js', 'x;\n'); put('plugins/app/evals/scenarios/one.json', '{}\n');
+  put('.delivery/features.json', JSON.stringify({ features: ['a', 'b'].map((id) => ({ id, name: id, anchors: [`plugins/app/scripts/${id}.js`], check: 'true' })) }));
+  git('add', '-A'); git('commit', '-qm', 'app');
+  let n = 0;
+  // the pull request as GitHub lists it: `listed`, or what git says changed
+  const gate = (change, { listed, body = `Refs ${BEAD}`, checked } = {}) => {
+    git('checkout', '-q', '-b', `t${++n}`, 'main'); change(); git('add', '-A'); git('commit', '-qm', 't'); const sha = git('rev-parse', 'HEAD');
+    const files = (listed || git('diff', '--name-only', 'main', sha).split('\n')).map((p) => ({ path: p, additions: 1, deletions: 0 }));
+    git('checkout', '-q', 'main');
+    const st = path.join(h.root, 'gh-store.json'); const g = JSON.parse(fs.readFileSync(st, 'utf8')); g.contents[sha] = { [M]: v('1.0.0') }; fs.writeFileSync(st, JSON.stringify(g));
+    h.setPr(478, (p) => Object.assign(p, { headRefOid: sha, baseRefName: 'main', files, body }));
+    review_('delivery-lead', 'request 478 --reviewer agent-1');
+    const rec = review_('delivery-lead', `record 478 --head ${sha} --result pass --by agent-1 --summary ok${checked ? ` --checked ${checked}` : ''}`);
+    assert.equal(rec.code, 0, rec.out);
+    const row = R.read(h.root, '478').rows.filter((r) => r.type === 'review').pop();
+    return { ...h.bash('delivery-lead', `${h.script('merge-gate.js')} check 478`), row, rec: rec.out, sha };
+  };
+  const only = gate(() => { put('plugins/app/evals/scenarios/one.json', '{"a":1}\n'); put('plugins/app/scripts/a.test.js', 'y;\n'); });
+  assert.equal(only.code, 0, only.out);
+  assert.match(only.out, /warning: PR 478 raises no version of plugins\/app: it changes only tests and evaluations, which no installed copy uses/);
+  assert.deepEqual(only.row.not_run, { ids: ['a', 'b'], why: 'no changed file reaches them (plugins/app/evals/scenarios/one.json, plugins/app/scripts/a.test.js)' }, 'the record says which checks were not run and why');
+  assert.match(only.rec, /checks not run: a, b: no changed file reaches them/);
+  const none = 'Doc-impact: none (an internal change)';
+  const refused = (r, why) => { assert.equal(r.code, 1, r.out); assert.match(r.out, why); };
+  // one line of the plugin's own code with it: a doc-impact line, then a higher version
+  const mixed = () => { put('plugins/app/evals/run.js', 'y;\n'); put('plugins/app/scripts/a.js', 'y;\n'); };
+  refused(gate(mixed), /changes what users see \(plugins\/app\/scripts\/a\.js\)/);
+  const m2 = gate(mixed, { body: `Refs ${BEAD}\n${none}`, checked: 'a' });
+  refused(m2, /plugins\/app is at 1\.0\.0 at the head, not above 1\.0\.0 on main, so the merged change would never install \(it is not tests and evaluations alone: an installed copy may use plugins\/app\/scripts\/a\.js\)/);
+  assert.deepEqual(m2.row.not_run.ids, ['b'], 'the change reaches a, so only b is not run');
+  // shipped code moved among the evaluations or renamed to a test: GitHub lists only the new name
+  const moved = () => git('mv', 'plugins/app/scripts/a.js', 'plugins/app/evals/a.js');
+  refused(gate(moved, { listed: ['plugins/app/evals/a.js'] }), /changes what users see \(plugins\/app\/scripts\/a\.js\)/);
+  refused(gate(moved, { listed: ['plugins/app/evals/a.js'], body: `Refs ${BEAD}\n${none}` }), /would never install \(it is not tests and evaluations alone: an installed copy may use plugins\/app\/scripts\/a\.js\)/);
+  refused(gate(() => git('mv', 'plugins/app/scripts/a.js', 'plugins/app/scripts/c.test.js'), { listed: ['plugins/app/scripts/c.test.js'] }), /would never install/);
+  // a list cut short by GitHub: git has the rest
+  refused(gate(mixed, { listed: ['plugins/app/evals/run.js'], body: `Refs ${BEAD}\n${none}` }), /would never install/);
+  // the merge itself goes through the same gate
+  const out = gate(() => git('mv', 'plugins/app/evals/run.js', 'plugins/app/scripts/run.js'), { body: `Refs ${BEAD}\n${none}` });
+  refused(out, /would never install/);
+  assert.match(h.bash('delivery-lead', `gh pr merge 478 -R example/example --match-head-commit ${out.sha} --squash`).deny || '', /would never install/);
+  // main gains a script that loads the evaluations: their change reaches users, and owes every check
+  put('plugins/app/scripts/b.js', "require('../evals/run.js');\n"); git('add', '-A'); git('commit', '-qm', 'loads them');
+  const loaded = gate(() => put('plugins/app/evals/run.js', 'z;\n'), { body: `Refs ${BEAD}\n${none}` });
+  refused(loaded, /an installed copy may use plugins\/app\/evals\/run\.js \(plugins\/app\/scripts\/b\.js uses it\)/);
+  refused(gate(() => put('plugins/app/evals/run.js', 'z;\n')), /changes what users see \(plugins\/app\/evals\/run\.js\)/);
 });
 
 // r7w: when GitHub cannot be read, or answers without the changed files, the gate already relies on
