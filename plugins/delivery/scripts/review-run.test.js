@@ -225,7 +225,7 @@ test('review-run test runs the check of every feature the head affects, the base
   };
   const some = run(change('some', { 'src/good.js': '// changed\n', 'src/bare.js': '// changed\n' }));
   assert.equal(some.code, 0, some.text);
-  assert.match(some.text, /\nfeature-check: good: test -f src\/good\.js\nfeature-check: good pass\nfeature-checks: passed good; failed none; affected without a check bare$/);
+  assert.match(some.text, /\nfeature-check: good: test -f src\/good\.js\nfeature-check: good pass\nfeature-checks: passed good; failed none; affected without a check bare\nfeature-checks: not run bad,idle: no changed file reaches them \(src\/bare\.js, src\/good\.js\)$/);
   // a change cannot weaken its own check: the one the base declares is run
   const weakened = run(change('weakened', { 'src/bad.js': '// changed\n', '.delivery/features.json': JSON.stringify({ features: [{ id: 'bad', name: 'bad', anchors: ['src/bad.js'], check: 'true' }] }) }));
   assert.equal(weakened.code, 1, weakened.text);
@@ -268,6 +268,38 @@ test('review-run test: every check when the change cannot be placed; later and s
   const c = capture();
   main(['test', '9'], { env: process.env, cwd: roleDir, roleDir, team: { ...team, test_command: 'true' }, ...c });
   assert.ok(!fs.existsSync(marker), c.lines.join('\n'));
+});
+
+test('review-run test: a plugin\'s evaluations and tests run no feature check and the output says which and why; used by shipped code, they run every one', () => {
+  const { src, roleDir, team } = setup('test:\n\t@true\n');
+  const put = (f, body) => { fs.mkdirSync(path.dirname(path.join(src, f)), { recursive: true }); fs.writeFileSync(path.join(src, f), body); };
+  put('plugins/x/.claude-plugin/plugin.json', '{"name":"x","version":"1.0.0"}'); put('plugins/x/evals/s/a.json', '{}\n'); put('plugins/x/evals/run.js', 'x;\n');
+  for (const id of ['one', 'two']) put(`plugins/x/scripts/${id}.js`, 'x;\n');
+  put('.delivery/features.json', JSON.stringify({ features: ['one', 'two'].map((id) => ({ id, name: id, anchors: [`plugins/x/scripts/${id}.js`], check: 'true' })) }));
+  G(src, 'add', '-A'); G(src, 'commit', '-qm', 'features');
+  const run = (name, edit) => {
+    G(src, 'checkout', '-q', '-b', name, 'main'); edit(); G(src, 'add', '-A'); G(src, 'commit', '-qm', name); const sha = G(src, 'rev-parse', 'HEAD'); G(src, 'checkout', '-q', 'main');
+    assert.equal(main(['checkout', '9', sha], { env: process.env, cwd: roleDir, roleDir, team, ...capture() }), 0);
+    const c = capture();
+    main(['test', '9'], { env: process.env, cwd: roleDir, roleDir, team, ...c });
+    return c.lines.join('\n');
+  };
+  const evals = run('evals', () => { put('plugins/x/evals/s/a.json', '{"a":1}\n'); put('plugins/x/evals/run.js', 'y;\n'); });
+  assert.doesNotMatch(evals, /feature-check: /);
+  assert.match(evals, /feature-checks: passed none; failed none; affected without a check none\nfeature-checks: not run one,two: no changed file reaches them \(plugins\/x\/evals\/run\.js, plugins\/x\/evals\/s\/a\.json\)$/);
+  const mixed = run('mixed', () => { put('plugins/x/evals/run.js', 'y;\n'); put('plugins/x/scripts/one.js', 'y;\n'); });
+  assert.match(mixed, /feature-check: one pass/);
+  assert.match(mixed, /feature-checks: not run two: no changed file reaches it/);
+  // shipped code that no feature claims, beside them or moved among them: every check, as before
+  for (const [name, edit] of [['helper', () => { put('plugins/x/evals/run.js', 'y;\n'); put('plugins/x/scripts/loose.js', 'y;\n'); }],
+    ['moved', () => { G(src, 'mv', 'plugins/x/scripts/one.js', 'plugins/x/evals/one.js'); put('plugins/x/hooks/h.js', 'z;\n'); }]]) {
+    const text = run(name, edit);
+    assert.match(text, /every declared check is run: no feature accounts for/, name);
+    assert.match(text, /passed one,two/, name);
+    assert.doesNotMatch(text, /not run/, name);
+  }
+  put('plugins/x/scripts/loader.js', "require('../evals/run.js');\n"); G(src, 'add', '-A'); G(src, 'commit', '-qm', 'loads them');
+  assert.match(run('used', () => put('plugins/x/evals/run.js', 'y;\n')), /every declared check is run: no feature accounts for plugins\/x\/evals\/run\.js/);
 });
 
 test('review-run: the head\'s code gets only ordinary variables, and the toolchain paths the owner names', () => {
