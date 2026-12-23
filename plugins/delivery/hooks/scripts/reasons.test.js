@@ -9,8 +9,6 @@ const os = require('os');
 const path = require('path');
 const { reasonProblems } = require('../../scripts/lib/short-reason.js');
 const { decideLane, loadPolicy } = require('./lane.js');
-const { REASON, CHANNEL_REASON } = require('./ask-guard.js');
-const { decideLeak, UNANALYSABLE } = require('./leak.js');
 const RG = require('./relay-guard.js');
 const { decideStop } = require('./turn.js');
 const { decideBd } = require('./bd-guard.js');
@@ -43,37 +41,12 @@ function laneReasons() {
   return out;
 }
 
-function leakReasons() {
-  const roleDir = tmp();
-  const product = path.join(roleDir, 'product');
-  fs.mkdirSync(product, { recursive: true });
-  const denylist = ['Sell duplicates faster'];
-  const d = (toolName, toolInput) => decideLeak({ toolName, toolInput, cwd: product, roleDir, denylist });
-  return [
-    d('Bash', { command: 'git commit -m "Sell duplicates faster"' }),
-    d('Bash', { command: 'gh issue create --title x' }),
-    d('Bash', { command: 'git commit -F m.txt' }),
-    d('Bash', { command: 'git commit -m "$(cat m)"' }),
-    d('Bash', { command: 'bash -c "git commit -m x"' }),
-    d('Bash', { command: 'gh api -X POST repos/o/r/issues' }),
-    d('Bash', { command: 'git commit -m "unbalanced' }),
-    d('Write', { file_path: '.delivery/team/team.json' }),
-    // the strategy leak gate's refusals
-    d('Bash', { command: 'git push origin sell-duplicates-faster' }),
-    d('Write', { file_path: 'src/a.js', content: '// Sell duplicates faster' }),
-    decideLeak({ toolName: 'Bash', toolInput: { command: 'git commit -m x' }, cwd: product, roleDir, denylist, diffOf: () => [{ file: 'src/a.js', text: 'Sell duplicates faster' }] }),
-    decideLeak({ toolName: 'Bash', toolInput: { command: 'gh pr comment 1 -R o/r --body "Sell duplicates faster"' }, cwd: roleDir, roleDir, denylist, productRepo: 'o/r' }),
-    decideLeak({ toolName: 'mcp__github__add_issue_comment', toolInput: { body: 'Sell duplicates faster' }, cwd: product, roleDir, denylist }),
-  ].filter(Boolean).map((r) => ['leak', r.reason]).concat([['leak fail-closed', UNANALYSABLE]]);
-}
-
 function relayReasons() {
-  const op = 'node /p/scripts/operator.js';
   return [
     RG.relayReason('', 'Please tell the builder session to use postgres'),
     RG.relayReason('dec-1', 'Please tell the builder session to use postgres', 'The typed judge rates this message p 0.90 as a relay request (advisory evidence).'),
     ...RG.relayCandidates('x', null, { p: 0.6, block_threshold: 0.8, warn_threshold: 0.5 }).map((c) => c.reason),
-  ].map((r) => ['relay', r]).concat([op].map(() => ['ask', REASON]), [['ask', CHANNEL_REASON]]);
+  ].map((r) => ['relay', r]);
 }
 
 function stopReasons() {
@@ -118,7 +91,7 @@ function bdReasons() {
 }
 
 test('R-46: every hook and script reason is at most two lines and ends with the way out', () => {
-  const all = [...laneReasons(), ...leakReasons(), ...relayReasons(), ...stopReasons(), ...scriptReasons(), ...bdReasons()];
+  const all = [...laneReasons(), ...relayReasons(), ...stopReasons(), ...scriptReasons(), ...bdReasons()];
   assert.ok(all.length >= 40, `collected ${all.length} reasons`);
   const bad = all.map(([where, r]) => [where, r, reasonProblems(r)]).filter(([, , p]) => p.length);
   assert.deepEqual(bad, []);

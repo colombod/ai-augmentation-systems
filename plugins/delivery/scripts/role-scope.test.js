@@ -54,7 +54,6 @@ test('roleCommand finds systemd-run from the environment, as a start does', () =
 const RSP = require('./testing/role-spawns.js');
 const PROCESS_FILES = {
   'hooks/scripts/lane.js': 'git, to read a worktree\'s branch for the lane; it names claude only to judge commands',
-  'hooks/scripts/leak.js': 'git, to list the staged files it checks',
   'hooks/scripts/role-context.js': 'bd, to read the session\'s claim for its context line',
   'scripts/amplifier.js': 'the amplifier command line it hands a machine problem to',
   'scripts/catalogue.js': 'git, to read when a feature was added and last changed',

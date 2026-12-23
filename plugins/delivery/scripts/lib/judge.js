@@ -4,7 +4,7 @@
 // has a `judge` block naming a provider AND the key variable it names is set in the environment.
 // The state sent is the question's declared fields only; a best-effort pattern filter refuses the call
 // locally when a declared field looks like a secret, token, credential, id, email, URL, path, IP
-// address or phone number, carries the key's own value, or matches the leak guard's denylist (names
+// address or phone number, carries the key's own value, or matches the project's .delivery/team/denylist.txt (names
 // and other personal data are not reliably detected: callers send only the declared minimum). The key
 // comes only from TYPESAFE_API_KEY (or another TYPESAFE_* variable) and goes only to the provider's
 // URL; the endpoint override is DELIVERY_JUDGE_ENDPOINT, loopback only, for tests. Calls time out

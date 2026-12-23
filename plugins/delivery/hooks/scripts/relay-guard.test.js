@@ -336,7 +336,7 @@ test("the user's own example and the bare imperatives are flagged", () => {
 test('every applicable operator reason is returned, not only the first', () => {
   const p = captured('chief-of-staff', [human('use postgres', 1)]);
   const found = operatorChecks(stopArgs(p, { stop_hook_active: true, last_assistant_message: 'Please tell the builder session to use postgres.' }));
-  assert.deepEqual(found.map((f) => f.kind), ['unrecorded', 'relay'], 'operatorChecks ignores stop_hook_active; claim-stop limits repeats');
+  assert.deepEqual(found.map((f) => f.kind), ['unrecorded', 'relay'], 'operatorChecks ignores stop_hook_active; turn.composeStop limits repeats');
   const joined = decideStopForOperator(stopArgs(p, { last_assistant_message: 'Please tell the builder session to use postgres.' }));
   assert.match(joined.reason, /^You have an operator input with no record: in-pc-000001/);
   assert.ok(joined.reason.endsWith(relayReason('', 'Please tell the builder session to use postgres')), joined.reason);

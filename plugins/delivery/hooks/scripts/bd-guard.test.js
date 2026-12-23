@@ -111,7 +111,7 @@ function runHookClean(script, input, env, unset) {
   return execFileSync(process.execPath, [path.join(__dirname, script)], { input: JSON.stringify(input), env: full, stdio: ['pipe', 'pipe', 'pipe'] }).toString();
 }
 
-test('C: bd-guard hook and Stop guard run bd at the project root with BEADS_DIR defaulted', () => {
+test('C: bd-guard hook and the claim-note check run bd at the project root with BEADS_DIR defaulted', () => {
   const { projectRoot, roleDir } = preparedRole('builder-1');
   fs.mkdirSync(path.join(projectRoot, '.beads'));
   const live = new Date().toISOString();
@@ -126,15 +126,27 @@ test('C: bd-guard hook and Stop guard run bd at the project root with BEADS_DIR 
   let [cwd, beadsDir] = fs.readFileSync(out, 'utf8').split('\n');
   assert.equal(cwd, real(projectRoot));
   assert.equal(beadsDir, path.join(projectRoot, '.beads'));
-  require('./turn.js').markTurnStart(roleDir, new Date().toISOString());
-  const s = runHookClean('claim-stop.js', { cwd: roleDir, session_id: 's', stop_hook_active: false }, env, ['BEADS_DIR']);
-  assert.equal(s, '', 'a missing claim note is a reminder, not a block');
-  assert.match(fs.readFileSync(path.join(roleDir, '.delivery-claim-reminder'), 'utf8'), /left no note/);
+  // the claim-note check (turn.js) over a bd made as role-context.js says to make it
+  const { decideStop, markTurnStart } = require('./turn.js');
+  const { bdOptionsFor } = require('./role-context.js');
+  const { makeBd } = require('../../scripts/lib/bd.js');
+  markTurnStart(roleDir, new Date().toISOString());
+  const claimCheck = (beads) => {
+    const keys = ['BEADS_DIR', 'PATH'];
+    const prev = keys.map((k) => process.env[k]);
+    delete process.env.BEADS_DIR;
+    if (beads) process.env.BEADS_DIR = beads;
+    process.env.PATH = env.PATH;
+    try {
+      return decideStop({ input: {}, roleDir, actor: env.BEADS_ACTOR, bd: makeBd(bdOptionsFor({ project_root: projectRoot }, roleDir)) });
+    } finally { keys.forEach((k, i) => { if (prev[i] === undefined) delete process.env[k]; else process.env[k] = prev[i]; }); }
+  };
+  assert.match(claimCheck().reason, /left no note/);
   [cwd, beadsDir] = fs.readFileSync(out, 'utf8').split('\n');
   assert.equal(cwd, real(projectRoot));
   assert.equal(beadsDir, path.join(projectRoot, '.beads'));
   // A BEADS_DIR the user set is kept.
-  runHookClean('claim-stop.js', { cwd: roleDir, session_id: 's', stop_hook_active: false }, { ...env, BEADS_DIR: '/custom/beads' });
+  claimCheck('/custom/beads');
   assert.equal(fs.readFileSync(out, 'utf8').split('\n')[1], '/custom/beads');
 });
 

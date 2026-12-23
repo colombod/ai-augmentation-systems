@@ -5,7 +5,6 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
 const I = require('./idle.js');
 const W = require('./warnings.js');
 const { teamStatus, renderStatus } = require('../team-status.js');
@@ -76,39 +75,26 @@ test('R-43 team status: idle heads the status and is recorded once per idle stre
   assert.match(renderStatus(teamStatus(root, { now: BACK, idleBd: { ...withShow, ready: () => other } })).split('\n')[0], /^Idle: 1 ready item and nothing in progress/);
 });
 
-test('R-43 Stop hook: the Delivery Manager\'s stop records the idle warning and says it on the next prompt', () => {
-  const { prepareRole } = require('../prepare-role.js');
-  const projectRoot = project();
-  const git = (...a) => spawnSync('git', a, { cwd: projectRoot, env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } });
-  git('init', '-q'); git('add', '-A'); git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'init');
-  const { roleDir } = prepareRole({ projectRoot, instance: 'delivery-lead', teamDir: fs.mkdtempSync(path.join(os.tmpdir(), 'idle-team-')), pluginRoot: PLUGIN_ROOT, user: 'tester' });
-  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'idle-bd-'));
-  fs.writeFileSync(path.join(bin, 'beads.json'), JSON.stringify(BEADS));
-  fs.writeFileSync(path.join(bin, 'ready.json'), JSON.stringify(READY));
-  fs.writeFileSync(path.join(bin, 'bd'), `#!/bin/sh\nif [ "$1" = ready ]; then cat '${bin}/ready.json'; else cat '${bin}/beads.json'; fi\n`, { mode: 0o755 });
-  const env = { ...process.env, DELIVERY_ROLE: 'delivery-lead', PATH: `${bin}${path.delimiter}/usr/bin${path.delimiter}/bin` };
-  delete env.DELIVERY_ROLE_DIR;
-  const r = spawnSync(process.execPath, [path.join(PLUGIN_ROOT, 'hooks', 'scripts', 'claim-stop.js')], { input: JSON.stringify({ session_id: 's1', hook_event_name: 'Stop', stop_hook_active: false, cwd: roleDir, last_assistant_message: 'Done for now.' }), env, encoding: 'utf8' });
-  assert.equal(r.stdout, '', 'idle never blocks');
-  assert.deepEqual(W.list(projectRoot).map((w) => w.kind), ['idle']);
-  assert.match(fs.readFileSync(path.join(roleDir, '.delivery-message-reminder'), 'utf8'), /^Idle: 2 ready items/);
+// The warning and its line, called as a Stop check would: no registered hook runs this check.
+test('R-43: an idle team is recorded as one warning by the instance that read it', () => {
+  const root = project();
+  const s = I.readIdle(root, { bd: memBd(BEADS, READY), now: BACK });
+  I.recordIdle(root, s, { instance: 'delivery-lead' });
+  I.recordIdle(root, s, { instance: 'delivery-lead' });
+  assert.deepEqual(W.list(root).map((w) => [w.kind, w.rule, w.raised_by]), [['idle', 'R-43', 'delivery-lead']]);
+  assert.match(I.idleLine(s), /^Idle: 2 ready items/);
 });
 
-test('R-43 I1: with bd hanging, the Delivery Manager\'s stop with the idle check stays under 12 s', () => {
-  const { prepareRole } = require('../prepare-role.js');
-  const projectRoot = project();
-  const git = (...a) => spawnSync('git', a, { cwd: projectRoot, env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } });
-  git('init', '-q'); git('add', '-A'); git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'init');
-  const { roleDir } = prepareRole({ projectRoot, instance: 'delivery-lead', teamDir: fs.mkdtempSync(path.join(os.tmpdir(), 'idle-team-')), pluginRoot: PLUGIN_ROOT, user: 'tester' });
-  fs.writeFileSync(path.join(roleDir, '.delivery-turn'), '2026-10-18T00:00:00Z\n');
+test('R-43 I1: with bd hanging, the idle read gives up at its bd time limit', () => {
+  const { makeBd } = require('./bd.js');
+  const root = project();
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'idle-slow-'));
   fs.writeFileSync(path.join(bin, 'bd'), '#!/bin/sh\nexec sleep 20\n', { mode: 0o755 });
-  const env = { ...process.env, DELIVERY_ROLE: 'delivery-lead', PATH: `${bin}${path.delimiter}/usr/bin${path.delimiter}/bin` };
-  delete env.DELIVERY_ROLE_DIR;
+  const bd = makeBd({ cwd: root, env: { ...process.env, PATH: `${bin}${path.delimiter}/usr/bin${path.delimiter}/bin` }, timeoutMs: 1000 });
   const t0 = Date.now();
-  const r = spawnSync(process.execPath, [path.join(PLUGIN_ROOT, 'hooks', 'scripts', 'claim-stop.js')], { input: JSON.stringify({ session_id: 's1', hook_event_name: 'Stop', stop_hook_active: false, cwd: roleDir, last_assistant_message: 'Done.' }), env, encoding: 'utf8' });
-  assert.equal(r.status, 0);
-  assert.ok(Date.now() - t0 < 10000, `the stop took ${Date.now() - t0} ms`);
+  const s = I.readIdle(root, { bd, now: BACK, deadline: Date.now() + 2000 });
+  assert.equal(s.idle, false);
+  assert.ok(Date.now() - t0 < 8000, `the read took ${Date.now() - t0} ms`);
 });
 
 test('Copilot round 4: the idle reads share one deadline, trigger lookups included', () => {
