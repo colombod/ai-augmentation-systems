@@ -2161,7 +2161,7 @@ test('hjx.1.1: in-progress work whose last note names a blocker does not wake it
   // past stall_hours: the stall goes to the Delivery Manager, once per blocker note, never to the holder
   const longQuiet = { sessions: [sess6(B2, now - 3 * H), sess6(DM, now - 5 * 60e3)] };
   const old = st(prog(blockedNote(now), 3 * H), longQuiet).filter((s) => s.kind === 'quiet');
-  assert.deepEqual(old.map((s) => [s.key, s.target]), [[`blocked:ex-blocked:${iso(now - 3 * H)}`, DM]]);
+  assert.deepEqual(old.map((s) => [s.key.replace(/[0-9a-f]{12}$/, 'h'), s.target]), [['blocked:ex-blocked:h', DM]]);
   assert.match(old[0].prompt, /ex-blocked.*blocker.*Unblock: delivery-lead/);
   // not blocked, past stall_hours: its holder, as before
   assert.deepEqual(st(prog('2026-11-07 builder-2: building.', 3 * H), longQuiet).filter((s) => s.kind === 'quiet').map((s) => s.target), [B2]);
@@ -2228,10 +2228,10 @@ test('hjx.1.1: only a note that starts with Blocked: after its date and author i
 test('hjx.1.1: the blocked ask to the Delivery Manager is keyed and timed on the bead update alone', () => {
   const now = Date.parse('2026-11-07T12:00:00Z');
   const b = { id: 'ex-bk', status: 'in_progress', assignee: `dev@pc/${B2}`, updated_at: iso(now - 3 * H), notes: '2026-11-07 builder-2: Blocked: the story is a draft.' };
-  const ask = (active) => WD.stalls({ now: iso(now), beads: [b], sessions: [sess6(B2, active), sess6(DM, now - 5 * 60e3)], stallHours: 2 }).stalls.filter((s) => s.kind === 'quiet').map((s) => [s.key, s.target]);
+  const ask = (active) => WD.stalls({ now: iso(now), beads: [b], sessions: [sess6(B2, active), sess6(DM, now - 5 * 60e3)], stallHours: 2 }).stalls.filter((s) => s.kind === 'quiet').map((s) => [s.key.replace(/[0-9a-f]{12}$/, 'h'), s.target]);
   // the holder active since (no wake logged, so it is its own activity): the ask still goes, keyed on the bead
-  assert.deepEqual(ask(now - 30 * 60e3), [[`blocked:ex-bk:${iso(now - 3 * H)}`, DM]]);
-  assert.deepEqual(ask(now - 10 * 60e3), [[`blocked:ex-bk:${iso(now - 3 * H)}`, DM]]);
+  assert.deepEqual(ask(now - 30 * 60e3), [['blocked:ex-bk:h', DM]]);
+  assert.deepEqual(ask(now - 10 * 60e3), [['blocked:ex-bk:h', DM]]);
   // the other direction: the bead itself moved recently, so no ask yet
   const fresh = { ...b, updated_at: iso(now - 30 * 60e3) };
   assert.deepEqual(WD.stalls({ now: iso(now), beads: [fresh], sessions: [sess6(B2, now - 3 * H)], stallHours: 2 }).stalls.filter((s) => s.kind === 'quiet'), []);
@@ -2257,16 +2257,16 @@ test('hjx.1.1.1: the blocked ask is timed and keyed on the Blocked: note, so a l
   const note = `${iso(now - 3 * H)} builder-2: Blocked: the story is a draft.`;
   const pass = `${iso(now - 20 * 60e3)} delivery-lead pass: builder-2 fails (quiet); action note-block: waits on delivery-lead`;
   const sessions = [sess6(B2, now - 3 * H), sess6(DM, now - 5 * 60e3)];
-  const ask = (b) => WD.stalls({ now: iso(now), beads: [b], sessions, stallHours: 2 }).stalls.filter((s) => s.kind === 'quiet').map((s) => [s.key, s.target]);
+  const ask = (b) => WD.stalls({ now: iso(now), beads: [b], sessions, stallHours: 2 }).stalls.filter((s) => s.kind === 'quiet').map((s) => [s.key.replace(/[0-9a-f]{12}$/, 'h'), s.target]);
   // the pass note moved updated_at 20 minutes ago; the blocker is 3 h old, so the ask goes, keyed on the note
   assert.deepEqual(ask({ id: 'ex-pn', status: 'in_progress', assignee: `dev@pc/${B2}`, updated_at: iso(now - 20 * 60e3), notes: `${note}\n${pass}` }),
-    [[`blocked:ex-pn:${iso(now - 3 * H)}`, DM]]);
+    [['blocked:ex-pn:h', DM]]);
   // the other direction: a fresh blocker note is not asked about yet, whatever updated_at says
   const fresh = `${iso(now - 30 * 60e3)} builder-2: Blocked: the story is a draft.`;
   assert.deepEqual(ask({ id: 'ex-pn', status: 'in_progress', assignee: `dev@pc/${B2}`, updated_at: iso(now - 3 * H), created_at: iso(now - 5 * H), notes: fresh }), []);
   // a date-only note is bounded by its own day: a pass note on a later day does not re-arm it
   const day = { id: 'ex-pd', status: 'in_progress', assignee: `dev@pc/${B2}`, updated_at: iso(now - 20 * 60e3), notes: `2026-11-06 builder-2: Blocked: the story is a draft.\n2026-11-07 delivery-lead pass: builder-2 fails (quiet); action note-block` };
-  assert.deepEqual(ask(day), [[`blocked:ex-pd:${iso(Date.parse('2026-11-07T00:00:00Z') - 1)}`, DM]]);
+  assert.deepEqual(ask(day), [['blocked:ex-pd:h', DM]]);
 });
 
 test('hjx.1.1.1: a blocker reaches the Delivery Manager while its holder is on a usage limit or in a watch wait', () => {
@@ -3416,4 +3416,141 @@ test('with real processes and no session above: under the sealed runner a role i
     assert.match(applied.stderr, /^watchdog\.js: install --apply is refused: whether a role session runs this command cannot be read .*this sandbox is one any session can make around a command/);
   }
   assert.equal(s.written(s.a), false);
+});
+
+// blocked-wake: work whose latest note starts "Blocked:" (or that an open owner step names) wakes nobody to
+// work it; the Delivery Manager hears of the blocker at most daily. The team had 86 wakes in eight days for
+// work its role had already written it was blocked.
+const bwNow = Date.parse('2026-11-07T12:00:00Z');
+const bwQuiet = () => [sess6(B2, bwNow - 3 * H), sess6(DM, bwNow - 20 * 60e3)];
+const BW_NOTES = {
+  dated: '2026-11-07 builder-2: Blocked: waits on a sign-in.',
+  undated: 'Blocked: waits on a sign-in.',
+  'undated after a dated note': '2026-11-07 builder-2: claimed.\nBlocked: waits on a sign-in.',
+};
+const bwBead = (state, extra = {}) => ({
+  id: 'ex-bw', status: ['ready', 'assigned'].includes(state) ? 'open' : 'in_progress', priority: state === 'ready' ? 0 : 1,
+  assignee: state === 'ready' ? '' : `dev@pc/${B2}`, labels: ['story', ...(['merged', 'deployed'].includes(state) ? [`state-${state}`] : [])],
+  created_at: iso(bwNow - 9 * H), updated_at: iso(bwNow - 5 * H), ...extra,
+});
+const BW_STATES = ['ready', 'assigned', 'in progress', 'under review', 'merged', 'deployed'];
+const bwStalls = (b, state, o = {}) => WD.stalls({
+  now: iso(bwNow), beads: [b], ready: ['ready', 'assigned'].includes(state) ? [b] : [], sessions: bwQuiet(), stallHours: 2,
+  reviews: state === 'under review' ? [{ pr: '7', state: 'waiting', beads: ['ex-bw'], owners: [B2] }] : [], ...o,
+}).stalls;
+const bwWork = (list) => list.filter((s) => ['assigned', 'unclaimed', 'p0', 'idle', 'quiet'].includes(s.kind) && !String(s.key).startsWith('blocked:'));
+const bwReports = (list) => list.filter((s) => String(s.key).startsWith('blocked:'));
+
+test('blocked-wake c1: a bead whose latest note starts "Blocked:" gets no work wake in any state; prose does not count', () => {
+  for (const state of BW_STATES) {
+    assert.notDeepEqual(bwWork(bwStalls(bwBead(state), state)), [], `control: ${state} wakes without a blocker`);
+    for (const [form, notes] of Object.entries(BW_NOTES)) assert.deepEqual(bwWork(bwStalls(bwBead(state, { notes }), state)), [], `${state}, ${form}`);
+    assert.notDeepEqual(bwWork(bwStalls(bwBead(state, { notes: '2026-11-07 builder-2: no longer blocked; building.' }), state)), [], `${state}, prose`);
+  }
+});
+
+test('blocked-wake c2: blocked or owner-held ready work is not offered and does not make the team idle; a builder holding only that is offered other work', () => {
+  const RW = require('./lib/role-watch.js');
+  const story = (id, extra = {}) => ({ id, status: 'open', labels: ['story'], priority: 2, assignee: '', updated_at: iso(bwNow - 5 * H), ...extra });
+  const held = story('ex-held', { notes: BW_NOTES.undated });
+  const stepped = story('ex-step');
+  const other = story('ex-other');
+  const openSteps = [{ bead: 'ex-step' }];
+  const run = (beads) => WD.stalls({ now: iso(bwNow), beads, ready: beads, sessions: bwQuiet(), openSteps }).stalls;
+  assert.deepEqual(bwWork(run([held, stepped])), [], 'neither offered nor idle');
+  const mine = { ...held, id: 'ex-mine', assignee: `dev@pc/${B2}` };
+  assert.deepEqual(run([mine, other]).filter((s) => s.kind === 'unclaimed').map((s) => s.bead), ['ex-other']);
+  const assigned = (beads) => (RW.pass({ now: iso(bwNow), builders: [B2], sessions: bwQuiet(), beads, ready: beads.filter((b) => !b.assignee), openSteps }).team || {}).pairs || [];
+  assert.deepEqual(assigned([held, stepped]), []);
+  assert.deepEqual(assigned([mine, held, stepped, other]).map((p) => [p.bead, p.to]), [['ex-other', B2]]);
+});
+
+test('blocked-wake c3: merged, deployed or under-review work with no blocker is reported as before', () => {
+  const keys = (state) => bwWork(bwStalls(bwBead(state), state)).map((s) => s.key.split(':')[0]);
+  assert.deepEqual(keys('merged'), ['evidence']);
+  assert.deepEqual(keys('deployed'), ['evidence']);
+  assert.deepEqual(keys('under review'), ['reviewing']);
+});
+
+// one planned run against a wake log; returns the blocker reports the Delivery Manager is woken for
+function bwPlan(where, notes, now, extra = {}) {
+  const b = bwBead('in progress', { notes, updated_at: iso(now - 3 * H), ...extra });
+  const res = WD.stalls({ now: iso(now), beads: [b], sessions: [sess6(B2, now - 3 * H), sess6(DM, now - 20 * 60e3)], stallHours: 2 });
+  const keys = WD.plan(res, { root: where, now: iso(now), alive: () => false }).wakes.filter((w) => w.target === DM).flatMap((w) => w.keys).filter((k) => k.startsWith('blocked:'));
+  if (keys.length) WD.log(where, { type: 'wake', instance: DM, pid: 7, at: iso(now), keys });
+  return keys;
+}
+const bwNote = (t, text = 'waits on a sign-in.') => `${iso(t)} builder-2: Blocked: ${text}`;
+
+test('blocked-wake c4: one blocker report after the quiet time, none within 24 hours, then at most one', () => {
+  const where = dir6();
+  try {
+    const first = bwNote(bwNow - 3 * H);
+    assert.deepEqual(bwPlan(where, bwNote(bwNow - H), bwNow), [], 'not yet quiet long enough');
+    assert.equal(bwPlan(where, first, bwNow).length, 1);
+    const passed = `${first}\n${iso(bwNow + H)} delivery-lead pass: builder-2 fails (quiet); action note-block`;
+    for (const after of [2, 5, 12, 23]) {
+      assert.deepEqual(bwPlan(where, passed, bwNow + after * H), [], `after a pass note, ${after} h`);
+      assert.deepEqual(bwPlan(where, `${passed}\n${bwNote(bwNow + after * H - 3 * H)}`, bwNow + after * H), [], `same text re-dated, ${after} h`);
+    }
+    assert.equal(bwPlan(where, passed, bwNow + 25 * H).length, 1);
+    assert.deepEqual(bwPlan(where, passed, bwNow + 27 * H), [], 'no doubling backoff, no second one that day');
+  } finally { fs.rmSync(where, { recursive: true, force: true }); }
+});
+
+test('blocked-wake c5: a changed blocker is reported without waiting out the day, within one wake an hour', () => {
+  const where = dir6();
+  try {
+    assert.equal(bwPlan(where, bwNote(bwNow - 3 * H), bwNow).length, 1);
+    const changed = `${bwNote(bwNow - 3 * H)}\n${bwNote(bwNow - 2.5 * H, 'waits on a payment.')}`;
+    assert.deepEqual(bwPlan(where, changed, bwNow + 30 * 60e3), [], 'one wake an hour');
+    assert.equal(bwPlan(where, changed, bwNow + 2 * H).length, 1);
+  } finally { fs.rmSync(where, { recursive: true, force: true }); }
+});
+
+test('blocked-wake c6: a blocker that names the owner, or an owner step, asks for the owner queue; a step alone wakes nobody', () => {
+  const prompt = (notes, openSteps = []) => bwReports(bwStalls(bwBead('in progress', { notes }), 'in progress', { openSteps })).map((s) => s.prompt).join(' ');
+  assert.match(prompt('2026-11-07T08:00:00Z x: Blocked: the owner must sign in.'), /owner's queue/);
+  assert.match(prompt('2026-11-07T08:00:00Z x: Blocked: a sign-in.', [{ bead: 'ex-bw' }]), /owner's queue/);
+  assert.doesNotMatch(prompt('2026-11-07T08:00:00Z x: Blocked: a sign-in.'), /owner's queue/);
+  for (const state of BW_STATES) {
+    const list = bwStalls(bwBead(state), state, { openSteps: [{ bead: 'ex-bw' }] });
+    assert.deepEqual([...bwWork(list), ...bwReports(list)], [], state);
+  }
+});
+
+test('blocked-wake c7: a later dated note, an "Unblocked:" line or the owner step closing lifts the blocker; an undated line does not', () => {
+  const b = BW_NOTES.dated;
+  for (const state of BW_STATES) {
+    const woken = (notes, o) => bwWork(bwStalls(bwBead(state, { notes }), state, o)).length > 0;
+    assert.ok(woken(`${b}\n2026-11-07 builder-2: the sign-in is done.`), `${state}: dated note`);
+    assert.ok(woken(`${b}\nUnblocked: signed in.`), `${state}: Unblocked`);
+    assert.ok(woken(`${b}\n2026-11-07 delivery-lead: Unblocked: signed in.`), `${state}: dated Unblocked`);
+    assert.ok(!woken(`${b}\nstill nothing.`), `${state}: an ordinary undated line`);
+    assert.ok(!woken('', { openSteps: [{ bead: 'ex-bw' }] }) && woken('', { openSteps: [] }), `${state}: owner step closed`);
+  }
+  for (const file of ['../templates/team-rules.md', '../hooks/scripts/role-context.js', './lib/first-turn.js', './lib/watchdog.js', '../docs/reference.md']) {
+    const lines = fs.readFileSync(path.join(__dirname, file), 'utf8').split('\n');
+    lines.forEach((l, i) => { if (/(starts|note) [`"]?Blocked:/.test(l)) assert.match(lines.slice(i, i + 3).join('\n'), /Unblocked:/, `${file}:${i + 1}`); });
+  }
+});
+
+test('blocked-wake c8: messages, send-backs, handoffs and first starts wake as before; a merge waiting on the manager wakes once', () => {
+  const rv = { pr: '7', state: 'sent-back', beads: ['ex-bw'], owners: [B2], sentBack: { id: 'rv-7-1', at: iso(bwNow - H) } };
+  const run = (notes, o) => WD.stalls({ now: iso(bwNow), beads: [bwBead('in progress', { notes })], sessions: bwQuiet(), ...o }).stalls;
+  const same = (o) => {
+    const of = (notes) => run(notes, o).filter((s) => ['message', 'review', 'handoff', 'started'].includes(s.kind)).map((s) => s.key);
+    assert.notDeepEqual(of(''), [], JSON.stringify(o));
+    assert.deepEqual(of(BW_NOTES.dated), of(''), JSON.stringify(o));
+  };
+  same({ messages: [{ to: B2, upTo: 1, entries: [{ from: DM, message: 'new work for you' }] }] });
+  same({ reviews: [rv] });
+  same({ handoffs: [{ id: 'h-1', to: DM, bead: 'ex-bw', step: 'deploy', pr: '7', at: iso(bwNow - H) }] });
+  same({ starts: [{ type: 'start', instance: B2, at: iso(bwNow - 30 * 60e3) }], sessions: [{ ...sess6(B2, bwNow - 3 * H), lastTurn: bwNow - 3 * H }] });
+  const prs = [{ pr: '7', state: 'passed', last: 'rv-7-2', beads: ['ex-bw'] }];
+  const manager = (notes, wakes) => run(notes, { prs, wakes }).filter((s) => s.kind === 'manager').length;
+  const carried = [{ at: iso(bwNow - 2 * H), keys: ['manager:7:rv-7-2'] }];
+  assert.equal(manager(BW_NOTES.dated, []), 1, 'the first wake for a new record is a handover');
+  assert.equal(manager(BW_NOTES.dated, carried), 0, 'a repeat on blocked work is waiting on review');
+  assert.equal(manager('', carried), 1);
 });

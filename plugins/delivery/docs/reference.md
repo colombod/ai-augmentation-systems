@@ -1274,6 +1274,17 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   - a role whose transcript polls gh in a loop (gh and a sleep, with its s/m/h/d unit, inside one
     `while`, `until` or `for` that runs, not loop text quoted as an argument;
     `watch -n`, gh's own `--watch`/`--interval`) more often than every 4 minutes (R-25).
+- **Blocked work.** A bead whose latest note starts `Blocked:` (lifted by `Unblocked:`; either may
+  have a date and author before it), or that an open owner-queue step names, is blocked. It gets no work wake in any state: it is
+  not assigned, offered or counted as ready for the idle and P0 stalls, and is not reported as stalled or
+  as waiting on evidence or review. A builder whose only assigned, unstarted bead is blocked is offered
+  other work. A later dated note that does not start `Blocked:`, or a later line that starts `Unblocked:`,
+  lifts a noted blocker; an ordinary undated line does not, and the watchdog's pass notes neither set nor
+  lift one. A noted blocker older than `stall_hours` is reported to the Delivery Manager, at most once in
+  24 hours for the same words; changed words are a new report. A report asks for the owner's queue when
+  the blocker names the owner or a step names the bead; a step with no blocker note is not reported.
+  Messages, send-backs, handoffs and first starts wake as before, and so does the first wake for a new
+  review record; a repeat for the same record is not sent while every bead it names is blocked.
   Each is a warning in the ledger (`idle`, `stall`, `p0-unclaimed`, `usage-limit`, `install-refused`, `tight-poll`), once per
   stall, in this host's own ledger file. A review record that cannot be read is a line of its own
   ("Unreadable: the review record of PR <n> ...; a stall waiting on it is not known"), and a pass with
@@ -1395,7 +1406,7 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
 - **Every wake gives the first turn.** A wake prompt names what woke the role, then gives the same
   first turn a session start gives (`scripts/lib/first-turn.js`): read your in-progress beads, then
   `bd ready`, then your messages; continue what you hold; holding nothing, take the next ready item or
-  add a note that starts `Blocked:`. A wake never names only its one stall (hjx.1.6.12).
+  add a note that starts `Blocked:` (a later note that starts `Unblocked:` lifts it). A wake never names only its one stall (hjx.1.6.12).
 - **An idle builder takes the next ready item.** The idle stall above fires only when nothing at all is
   in progress. Each pass also finds every builder that holds nothing it can move (work waiting on its
   evidence rows does not count) and whose session has been quiet more than 10 minutes, while a story,

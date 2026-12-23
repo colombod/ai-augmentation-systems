@@ -44,10 +44,13 @@ const beadOfKey = (k) => { const m = /^(assigned|quiet|evidence):([^:]+)/.exec(S
 // drift item, a spike) nor an epic
 const BUILDER_LABELS = ['story', 'bug', 'security'];
 const OTHER_LANES = ['reality-check', 'phase-review', 'drift', 'spike'];
-function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief-of-staff', cap, builders = [], beads = [], ready = [], sessions = [], wakes = [], prs = [], handoffs = [], messages = [], stallHours = 2, alive = () => false, caps = W.capsOf, live, prefix = null, claimable = () => true, claimProblem = null } = {}) {
+function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief-of-staff', cap, builders = [], beads = [], ready = [], sessions = [], wakes = [], prs = [], handoffs = [], messages = [], stallHours = 2, alive = () => false, caps = W.capsOf, live, prefix = null, claimable = () => true, claimProblem = null, openSteps = [] } = {}) {
   const t = ms(now || new Date().toISOString());
   const byId = new Map(beads.filter(Boolean).map((b) => [b.id, b]));
   const G = require('./gates.js');
+  // work written as blocked, or named by an open owner step, is neither offered nor counted as a builder's next
+  const stepped = new Set(openSteps.map((x) => x && x.bead).filter(Boolean));
+  const blocked = (b) => stepped.has(b.id) || Boolean(require('./idle.js').blockerOf(byId.get(b.id) || b));
   const shipped = (b) => ['merged', 'deployed'].includes(G.stateOf(b));
   const openPrOf = (id) => prs.find((p) => p.state !== 'merged' && (p.beads || []).includes(id)) || null;
 
@@ -109,7 +112,7 @@ function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief
   // busy: holding work in progress, or assigned an open item it has not claimed yet (rv-203: an
   // assigned, unclaimed builder read as free got the next item every pass)
   const busy = new Set(instances.map((x) => x.instance));
-  for (const b of beads.filter((x) => x && x.assignee && x.status === 'open' && typeOf(x) !== 'epic')) busy.add(instanceOf(b.assignee));
+  for (const b of beads.filter((x) => x && x.assignee && x.status === 'open' && typeOf(x) !== 'epic' && !blocked(x))) busy.add(instanceOf(b.assignee));
   // live: a session of it is open on this host (lib/one-session.js liveOf, by its role directory or its
   // team's session name), not only a roster entry; an unreadable session list makes no builder free
   const OS = require('./one-session.js');
@@ -139,14 +142,14 @@ function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief
       return false;
     }
   };
-  const p0 = ready.filter((b) => b && Number(b.priority) === 0 && !b.assignee && typeOf(b) !== 'epic' && !shipped(b) && admits(b));
+  const p0 = ready.filter((b) => b && Number(b.priority) === 0 && !b.assignee && typeOf(b) !== 'epic' && !shipped(b) && !blocked(b) && admits(b));
   const holdingBuilders = instances.filter((x) => builders.includes(x.instance));
   // hjx.1.6.12.1: every free builder is paired with a ready item of its own, highest priority first (bd
   // ready's order within a priority), P0 or not; an epic, a spike (the Spike Researcher's), an assigned or
   // a shipped item is never offered. One pass assigns them all, so no free builder waits a pass per item.
   const prio = (b) => (Number.isFinite(Number(b.priority)) && b.priority !== null && b.priority !== '' ? Number(b.priority) : 4);
   const has = (b, l) => (b.labels || []).includes(l);
-  const offer = ready.filter((b) => b && b.status !== 'closed' && !b.assignee && typeOf(b) !== 'epic' && !shipped(b)
+  const offer = ready.filter((b) => b && b.status !== 'closed' && !b.assignee && typeOf(b) !== 'epic' && !shipped(b) && !blocked(b)
     && BUILDER_LABELS.some((l) => has(b, l)) && !OTHER_LANES.some((l) => has(b, l)) && admits(b))
     .map((b, i) => ({ b, i })).sort((x, y) => prio(x.b) - prio(y.b) || x.i - y.i).map((x) => x.b);
   // each pair is admitted with the ones before it counted as started, as the hook budgets several
@@ -227,7 +230,7 @@ function read(root, { bd, now, team, rows, live } = {}) {
     try { claimable = require('./daily-plan.js').claimAdmission(root, { bd, team: t, now }); } catch (err) { claimProblem = String(err.message).split('\n')[0]; }
     return { now, dm, staffing, chief, cap, builders, beads, ready, sessions: W.sessions(root, { team: t, rows }), wakes: W.logRows(root).filter((r) => r.type === 'wake'), prs: prsOf(root),
       handoffs: require('./handoff.js').pending(root), messages: require('./inbox.js').pending(root), stallHours: require('./goal.js').value(root, 'stall_hours'), alive: (pid, since) => W.pidAlive(pid, { since, now }),
-      live, prefix: t.prefix || null, claimable, claimProblem };
+      live, prefix: t.prefix || null, claimable, claimProblem, openSteps: require('./owner-queue.js').open(root) };
   } catch (err) { return { unreadable: String(err.message).split('\n')[0] }; }
 }
 

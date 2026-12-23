@@ -10,15 +10,63 @@ const W = require('./warnings.js');
 
 const stamp = (b) => Math.max(...['closed_at', 'updated_at', 'created_at'].map((k) => Date.parse(b && b[k])).filter((t) => !Number.isNaN(t)), -Infinity);
 
+// A blocker is a note that starts "Blocked:", with or without a date and author before it. It stands until a
+// later dated note, a line that starts "Unblocked:", or a new "Blocked:". An ordinary undated line cannot be
+// told from the note's own second line, so it lifts nothing. The watchdog's pass notes are not the
+// holder's: they neither set nor lift one. Matching the word anywhere caught prose ("no longer blocked").
+const DATE = String.raw`\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?`;
+const MARK = new RegExp(String.raw`^(?:(${DATE})(?:\s+[^:\n]+?)?:\s*|(${DATE})\s+|[^\s:]+:\s*)?(Blocked|Unblocked):(.*)$`);
+const DATED = /^\d{4}-\d{2}-\d{2}/;
+const PASS_NOTE = /^\d{4}-\d{2}-\d{2}\S*\s+[^\s:]+\s+pass:/;
+
+// -> { text, at, passAt } | null. text: the blocker without its date and author, so the same words noted
+// again are the same blocker. at: the stamp of the first note of it (null when undated). passAt: the
+// stamp of the first pass note after it, which bounds when an undated one was written.
+function blockerOf(b) {
+  let chain = [];
+  let open = false;
+  let inPass = false;
+  for (const line of String((b && b.notes) || '').split('\n').map((x) => x.trim()).filter(Boolean)) {
+    const m = MARK.exec(line);
+    if (PASS_NOTE.test(line)) {
+      inPass = true;
+      const last = chain[chain.length - 1];
+      if (last && !last.passAt) last.passAt = line.split(/\s/)[0].replace(/:$/, '');
+      continue;
+    }
+    if (m && m[3] === 'Blocked') {
+      chain.push({ words: [m[4].trim()], at: m[1] || m[2] || null, passAt: null });
+      open = true;
+    } else if (m || DATED.test(line)) {
+      chain = [];
+      open = false;
+    } else if (open && !inPass) {
+      chain[chain.length - 1].words.push(line);
+      continue;
+    } else continue;
+    inPass = false;
+  }
+  if (!chain.length) return null;
+  const textOf = (e) => e.words.filter(Boolean).join(' ');
+  let i = chain.length - 1;
+  const text = textOf(chain[i]);
+  while (i > 0 && textOf(chain[i - 1]) === text) i -= 1;
+  return { text, at: chain[i].at, passAt: chain[i].passAt };
+}
+
 // { idle, since?, minutes?, ready?, paused?, why? }
 function idleState({ beads = [], ready = [], now, idleMinutes = 30, pause = { paused: false }, openSteps = [] }) {
   if (beads.some((b) => b && b.status === 'in_progress')) return { idle: false, why: 'in-progress' };
   const owners = new Set(openSteps.map((s) => s && s.bead).filter(Boolean));
   const open = ready.filter((b) => b && b.id && !owners.has(b.id) && b.status !== 'closed');
   if (!open.length) return { idle: false, why: ready.length ? 'waiting-owner' : 'no-ready-work' };
+  // ready work written as blocked cannot be started either
+  const byId = new Map(beads.filter(Boolean).map((b) => [b.id, b]));
+  const free = open.filter((b) => !blockerOf(byId.get(b.id) || b));
+  if (!free.length) return { idle: false, why: 'blocked' };
   // ready work in an area stopped on a failed check waits for its fix (R-22); other areas still count
   const stopped = new Set((pause.stops || []).map((s) => s.area).filter(Boolean));
-  const work = open.filter((b) => !stopped.has(require('./gates.js').areaOf(b)));
+  const work = free.filter((b) => !stopped.has(require('./gates.js').areaOf(b)));
   if (!work.length) return { idle: false, why: 'stopped' };
   const last = Math.max(...[...beads, ...ready].map(stamp));
   const t = Date.parse(now || new Date().toISOString());
@@ -61,4 +109,4 @@ function readIdle(root, { bd, now, deadline = Infinity } = {}) {
   } catch (err) { return { idle: false, why: 'unreadable' }; }
 }
 
-module.exports = { idleState, idleLine, recordIdle, readIdle };
+module.exports = { blockerOf, idleState, idleLine, recordIdle, readIdle };
