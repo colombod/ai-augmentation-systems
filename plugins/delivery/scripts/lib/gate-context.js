@@ -6,32 +6,93 @@ const { findProjectRoot, loadManifest, expandInstances } = require('./manifest.j
 const { loadSurface } = require('./surface.js');
 const G = require('./gates.js');
 
+// Bring a checkout up to date with its origin, and nothing else: a fetch and a fast-forward. Two callers: freshRoot
+// (below) and the host's hourly look (scripts/upgrade-teams.js followProjects). The rules, for both:
+//   - only a fast-forward. Never a stash, reset, clean, checkout, commit or force. A local change, an untracked file and
+//     an ignored one are never written over: git refuses the whole update (--no-overwrite-ignore: by default git replaces
+//     an ignored file without a word), and the files it names are returned;
+//   - a merge, rebase, cherry-pick, revert, bisect or a held index lock means somebody is at work there: left alone;
+//   - local commits the remote does not have: left alone;
+//   - no hook runs (core.hooksPath, and core.fsmonitor, which names a program too), and no setting of the project turns
+//     this into something else (merge.autoStash, branch.<name>.mergeOptions, submodule.recurse, an automatic gc). A
+//     project's post-merge hook installs packages, imports a database or talks to a service; that is right for a person
+//     who typed git pull and a surprise from a job nobody watches;
+//   - nobody is asked for a password, and the network has a time limit.
+// anyBranch: follow origin's copy of whatever branch is checked out (freshRoot); else only the remote's default branch,
+// as the remote names it now, and only when it is the one checked out.
+// -> { state, why?, files?, branch?, from?, to? }: 'updated' | 'current' | 'none' (no git checkout) | 'no-remote' |
+//    'unreachable' | 'branch' | 'busy' | 'ahead' (nothing to bring in, local commits not pushed) | 'diverged' |
+//    'overlap' | 'failed'
+const FOLLOW_PINS = ['core.hooksPath=/dev/null', 'core.fsmonitor=false', 'merge.autoStash=false', 'submodule.recurse=false', 'gc.auto=0', 'maintenance.auto=false', 'credential.interactive=false'].flatMap((c) => ['-c', c]);
+const AT_WORK = { MERGE_HEAD: 'a merge', 'rebase-merge': 'a rebase', 'rebase-apply': 'a rebase', CHERRY_PICK_HEAD: 'a cherry-pick', REVERT_HEAD: 'a revert', BISECT_LOG: 'a bisect', 'index.lock': 'another git command (index.lock)' };
+function followMain(dir, { env = process.env, anyBranch = false, netMs = 20e3 } = {}) {
+  if (!dir || !fs.existsSync(path.join(dir, '.git'))) return { state: 'none' };
+  const { spawnSync } = require('child_process');
+  // a GIT_DIR of the caller would point these at another repository; the owner's transport and config settings stay
+  // (the pins above win over them). English, because git's list of the files in the way is read from its message
+  const clean = Object.fromEntries(Object.entries(env).filter(([k]) => !/^GIT_(DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|NAMESPACE|PREFIX)$/.test(k) && k !== 'SSH_ASKPASS'));
+  Object.assign(clean, { GIT_TERMINAL_PROMPT: '0', SSH_ASKPASS_REQUIRE: 'never', LC_ALL: 'C' });
+  const git = (args, timeout = 30e3) => {
+    const r = spawnSync('git', ['-C', dir, ...FOLLOW_PINS, ...args], { encoding: 'utf8', timeout, env: clean, stdio: ['ignore', 'pipe', 'pipe'] });
+    const err = String(r.stderr || '');
+    const line = err.split('\n').find((l) => /^(fatal|error):/.test(l)) || err.split('\n').find((l) => l.trim()) || (r.error && r.error.message) || `git ${args[0]} exited ${r.status}`;
+    // an address may carry a login: it is never repeated
+    return { ok: r.status === 0, out: String(r.stdout || '').trim(), err, why: r.error && r.error.code === 'ETIMEDOUT' ? `git ${args[0]} did not finish within ${Math.round(timeout / 1000)} s` : line.trim().replace(/\/\/[^/@\s]+@/g, '//').slice(0, 200) };
+  };
+  const at = git(['rev-parse', '--absolute-git-dir']);
+  if (!at.ok) return { state: 'failed', why: at.why };
+  if (!git(['remote', 'get-url', 'origin']).ok) return { state: 'no-remote' };
+  const working = () => { const f = Object.keys(AT_WORK).find((n) => fs.existsSync(path.join(at.out, n))); return f ? { state: 'busy', why: `${AT_WORK[f]} is under way there` } : null; };
+  const busy = working();
+  if (busy) return busy;
+  const branch = git(['symbolic-ref', '--quiet', '--short', 'HEAD']).out;
+  if (!anyBranch) {
+    const h = git(['ls-remote', '--symref', 'origin', 'HEAD'], netMs);
+    if (!h.ok) return { state: 'unreachable', why: h.why };
+    const main = (/^ref: refs\/heads\/(\S+)\s+HEAD$/m.exec(h.out) || [])[1];
+    if (!main) return { state: 'unreachable', why: 'its remote names no default branch' };
+    if (branch !== main) return { state: 'branch', why: `${branch ? `the branch ${branch} is checked out there` : 'no branch is checked out there'}, not ${main}` };
+  } else if (!branch) return { state: 'branch', why: 'no branch is checked out there' };
+  const ref = `refs/remotes/origin/${branch}`;
+  // the + is for the remote-tracking name alone, as in git's own default: the checked-out branch is never forced
+  const f = git(['fetch', '--quiet', '--no-tags', '--no-recurse-submodules', 'origin', `+refs/heads/${branch}:${ref}`], anyBranch ? netMs : netMs * 3);
+  if (!f.ok) return { state: 'unreachable', why: f.why };
+  const from = git(['rev-parse', '--verify', 'HEAD^{commit}']);
+  const to = git(['rev-parse', '--verify', `${ref}^{commit}`]);
+  if (!from.ok || !to.ok) return { state: 'failed', why: from.ok ? to.why : from.why };
+  if (from.out === to.out) return { state: 'current', branch };
+  if (!git(['merge-base', '--is-ancestor', from.out, to.out]).ok) {
+    const n = git(['rev-list', '--count', `${to.out}..${from.out}`]).out;
+    const mine = `${n || 'some'} local commit${n === '1' ? ' is' : 's are'} not on the remote`;
+    return git(['merge-base', '--is-ancestor', to.out, from.out]).ok ? { state: 'ahead', branch, why: mine } : { state: 'diverged', branch, why: `${mine}, and the remote has commits it does not have` };
+  }
+  const late = working(); // the fetch took time
+  if (late) return late;
+  // a local step, and one stopped halfway would leave files half written: its limit is only for a git that hangs
+  const m = git(['merge', '--ff-only', '--no-overwrite-ignore', '--no-autostash', '--no-squash', '--quiet', to.out], 5 * 60e3);
+  if (m.ok) return { state: 'updated', branch, from: from.out, to: to.out };
+  const files = m.err.split('\n').filter((l) => l.startsWith('\t')).map((l) => l.trim());
+  if (files.length || /overwritten|local changes|not uptodate/i.test(m.err)) return { state: 'overlap', branch, files, why: `local files are in the way of the update: ${files.length ? `${files.slice(0, 10).join(', ')}${files.length > 10 ? ` and ${files.length - 10} more` : ''}` : m.why}` };
+  return { state: 'failed', branch, why: m.why };
+}
+
 // The gates read the project repo's root checkout, but role sessions commit in their own clones and push
 // to its origin, and nothing else brings that work into the root: measured 2026-10-25, ready.js read a
 // master four commits behind origin and reported "no readable story file" for a story already pushed.
-// So before a gate reads, the root fast-forwards to origin's copy of its branch: fast-forward only, never
-// over a local change to a file the update touches, at most once a minute, and every refusal is left as it is.
+// So before a gate reads, the root fast-forwards to origin's copy of its branch (followMain), at most once a
+// minute, and every refusal is left as it is.
+// The plugin's own scripts keep tracked records in the root (the warnings ledger, waves, bd's interactions log), so a
+// root is rarely clean, and refusing on any change left the gates stale: only an overlapping change refuses.
 // 'updated' | 'current' | 'no-remote' | 'dirty' | 'diverged' | 'recent' | 'skipped'
 function freshRoot(root, { env = process.env, everyMs = 60e3, now = Date.now() } = {}) {
   try {
     if (!root || env.DELIVERY_NO_FRESH_ROOT === '1' || !fs.existsSync(path.join(root, '.git'))) return 'skipped';
-    const { spawnSync } = require('child_process');
-    const git = (...a) => spawnSync('git', ['-C', root, ...a], { encoding: 'utf8', timeout: 8000, env: { ...env, GIT_TERMINAL_PROMPT: '0' } });
-    const gitDir = (git('rev-parse', '--git-dir').stdout || '').trim();
-    const stamp = path.join(path.isAbsolute(gitDir) ? gitDir : path.join(root, gitDir || '.git'), 'delivery-fresh-root');
+    const g = require('child_process').spawnSync('git', ['-C', root, 'rev-parse', '--absolute-git-dir'], { encoding: 'utf8', timeout: 8000, env });
+    const stamp = path.join((g.stdout || '').trim() || path.join(root, '.git'), 'delivery-fresh-root');
     try { if (now - fs.statSync(stamp).mtimeMs < everyMs) return 'recent'; } catch (err) { /* never freshened */ }
-    if (git('remote', 'get-url', 'origin').status !== 0) return 'no-remote';
     try { fs.writeFileSync(stamp, `${new Date(now).toISOString()}\n`); } catch (err) { /* best effort */ }
-    const branch = (git('rev-parse', '--abbrev-ref', 'HEAD').stdout || '').trim();
-    if (!branch || branch === 'HEAD') return 'skipped';
-    if (git('fetch', '-q', 'origin', branch).status !== 0) return 'skipped';
-    const before = (git('rev-parse', 'HEAD').stdout || '').trim();
-    // git refuses a fast-forward that would overwrite a local change, and keeps every other one: the
-    // plugin's own scripts keep tracked records in the root (the warnings ledger, waves, bd's
-    // interactions log), so a root is rarely clean, and refusing on any change left the gates stale
-    const m = git('merge', '--ff-only', '-q', 'FETCH_HEAD');
-    if (m.status !== 0) return /overwritten|local changes/i.test(`${m.stderr}${m.stdout}`) ? 'dirty' : 'diverged';
-    return (git('rev-parse', 'HEAD').stdout || '').trim() === before ? 'current' : 'updated';
+    const { state } = followMain(root, { env, anyBranch: true, netMs: 8000 });
+    return { updated: 'updated', current: 'current', ahead: 'current', 'no-remote': 'no-remote', overlap: 'dirty', diverged: 'diverged' }[state] || 'skipped';
   } catch (err) { return 'skipped'; }
 }
 
@@ -191,4 +252,4 @@ function sessionMarker(cwd, env = process.env) {
   return own;
 }
 
-module.exports = { sessionMarker, markerAt, freshRoot, whoAmI, outsideWho, identityError, IDENTITY_REFUSED, readStory, gateInputs, maxUnverified, writerProblem, recordChecker, ownerRecord, EVIDENCE_WRITERS };
+module.exports = { sessionMarker, markerAt, followMain, freshRoot, whoAmI, outsideWho, identityError, IDENTITY_REFUSED, readStory, gateInputs, maxUnverified, writerProblem, recordChecker, ownerRecord, EVIDENCE_WRITERS };

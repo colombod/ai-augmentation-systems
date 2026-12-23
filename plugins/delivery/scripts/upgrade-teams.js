@@ -8,6 +8,8 @@
 // outside a role session (the watchdog's host run, a terminal); from a Chief of Staff's session it acts on that
 // project and the products it serves, and names the folders of other products as left to that product's own Chief of
 // Staff or the watchdog's host run (exit 3, not 1). --project narrows to one product and says so. In order:
+//   0. bring each project's shared checkout up to its remote's default branch, and the project checkouts of the roles
+//      with no session open (followProjects): team.json and the briefs the steps below read are then the current ones;
 //   1. refresh the marketplace (claude plugin marketplace update), then read the released version;
 //   2. for each role folder, install (no install yet) or update (an older one) the plugin for that folder alone,
 //      through plugin-local.js, which always passes --scope local and judges the folder: never another scope;
@@ -94,6 +96,53 @@ function runningIn(dir, { home, exec, ps = require('./team-revive.js').psAll, cw
   return null;
 }
 
+// The projects follow their main branch by themselves (owner rule, 2026-12-23: whoever can update the folders does it,
+// and no update waits for a person who types git). For each root: the shared project checkout, then the `project`
+// checkout in each prepared role folder, which prepare-role.js clones once and nothing brought up to date after. Each
+// is a fast-forward of the default branch and nothing else (lib/gate-context.js followMain holds the rules).
+// A role's checkout is touched only when no session is open for that role and no wake of it runs: under a session, its
+// files would change while it reads them. When the sessions cannot be listed, none is.
+// Under the owner's pause this runs, as the version upgrade does: it starts and wakes nobody and moves no work.
+// live(): the open sessions, or null. -> { lines, projects: [{ root, state, behind }] }: behind, one line when the
+// shared checkout stays behind until somebody acts (local files in the way, diverged, another branch); '' when it
+// follows; null when that could not be told now (no network, somebody at work there).
+function followProjects(roots, { env = process.env, live = () => null, now, follow = require('./lib/gate-context.js').followMain } = {}) {
+  const WD = require('./lib/watchdog.js');
+  const OS = require('./lib/one-session.js');
+  const out = { lines: [], projects: [] };
+  const short = (r) => `${r.from.slice(0, 8)} to ${r.to.slice(0, 8)} on ${r.branch}`;
+  let open;
+  const seen = new Set();
+  for (const root of roots) {
+    if (seen.has(real(root))) continue;
+    seen.add(real(root));
+    const r = follow(root, { env });
+    if (r.state === 'none') continue;
+    const f = TV.roleFolders(root); // read after the update: the roles team.json names now
+    const name = (f.team && f.team.project) || path.basename(root);
+    if (r.state === 'updated') out.lines.push(`${name}: the project folder is brought up to date, ${short(r)} (${root})`);
+    else if (r.why) out.lines.push(`${name}: the project folder is left as it is (${root}): ${r.why}`);
+    out.projects.push({ root, state: r.state, behind: ['overlap', 'diverged', 'branch'].includes(r.state) ? `${name}: the project folder does not follow its remote: ${r.why}` : ['updated', 'current', 'ahead'].includes(r.state) ? '' : null });
+    if (r.state === 'unreachable') continue; // its roles' checkouts have the same remote
+    const done = [];
+    const left = [];
+    for (const x of f.folders || []) {
+      const dir = path.join(x.dir, 'project');
+      if (!fs.existsSync(path.join(dir, '.git'))) continue;
+      if (open === undefined) { open = live(); if (Array.isArray(open)) open = open.filter(Boolean).map((s) => (s.cwd ? { ...s, cwd: real(s.cwd) } : s)); }
+      const sessions = Array.isArray(open) ? OS.liveOf(x.instance, { roleDir: real(x.dir), live: open, prefix: f.team.prefix }) : null;
+      const wake = WD.logRows(root).filter((w) => w.type === 'wake' && w.instance === x.instance && w.pid).pop();
+      if (!sessions || sessions.length || (wake && WD.pidAlive(wake.pid, { since: wake.at, ...(now ? { now } : {}) }))) { left.push(`${x.instance} (${sessions ? 'a session is open' : 'the open sessions could not be listed'})`); continue; }
+      const c = follow(dir, { env });
+      if (c.state === 'updated') done.push(x.instance);
+      else if (c.why) left.push(`${x.instance} (${c.why})`);
+    }
+    if (done.length) out.lines.push(`${name}: project checkouts of roles brought up to date: ${done.join(', ')}`);
+    if (left.length) out.lines.push(`${name}: project checkouts of roles left as they are: ${left.join('; ')}`);
+  }
+  return out;
+}
+
 // -> { code, lines, failed: [{ folder, why }], waiting: [line], selfRestart }
 function upgrade(o, { clock = Date.now, env = process.env, cwd = process.cwd(), home = os.homedir(), config, who = {}, run, bin, live, relist, prepare = preparerOf, revive, reviveDeps = {}, runDeps = {}, rootDeps = {}, inRole = false, identity } = {}) {
   const lines = [];
@@ -130,11 +179,18 @@ function upgrade(o, { clock = Date.now, env = process.env, cwd = process.cwd(), 
   // 2. and 3. each role folder the host holds, the caller's own last: the manifests' and every one the install record lists
   const items = [];
   const left = [];
-  const found = TV.snapshot({ roots: t.roots, config: conf, live: [], narrow });
+  let found = TV.snapshot({ roots: t.roots, config: conf, live: [], narrow });
   // the host manager's run, and one outside a role session, act on everything; a Chief of Staff's on its own project
   // and the products it serves: the rest is named and left to that product's own Chief of Staff or the host run
   const actsOnAll = narrow || outside || who.roleId === 'host-manager';
   const mine = actsOnAll ? null : new Set(TV.productRoots({ own, all: false, deps: { env, home, ...rootDeps } }).roots.map(real));
+  const liveNow = () => (typeof live === 'function' ? live() : live !== undefined ? live : require('./watchdog.js').liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env));
+  // 0. the projects this run acts on, before their team.json is read for the folders (o.followed: the watchdog did it)
+  if (!o.dryRun && !o.restartOnly && !o.followed) {
+    const fp = followProjects(found.products.map((p) => p.root).filter((r) => !mine || mine.has(real(r))), { env, live: liveNow });
+    fp.lines.forEach(say);
+    if (fp.projects.some((p) => p.state === 'updated')) found = TV.snapshot({ roots: t.roots, config: conf, live: [], narrow });
+  }
   const leftTo = 'left to that product\'s own Chief of Staff or the watchdog\'s host run';
   for (const u of found.unresolved || []) {
     if (mine) { left.push(u.dir); say(`${u.dir}: listed in the install record, and ${u.why}; ${leftTo}`); continue; }
@@ -154,7 +210,6 @@ function upgrade(o, { clock = Date.now, env = process.env, cwd = process.cwd(), 
   if (found.stale && found.stale.length) say(`stale records (listed in the install record, folder gone; not a failure): ${found.stale.join(', ')}`);
   const began = clock();
   items.sort((a, b) => Number(same(a.dir, callerDir)) - Number(same(b.dir, callerDir)));
-  const liveNow = () => (typeof live === 'function' ? live() : live !== undefined ? live : require('./watchdog.js').liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env));
   // the sessions open in a retired role's folder, listed at the moment its install would be removed; null: not listed
   const openIn = (it) => {
     const now = liveNow();
@@ -336,7 +391,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, who: given, procs,
   return { code: r.code, out: o.json ? JSON.stringify({ code: r.code, failed: r.failed, waiting: r.waiting, selfRestart: r.selfRestart || null, lines: r.lines }, null, 2) : r.lines.join('\n') };
 }
 
-module.exports = { main, runningIn, upgrade, parse, selfRestart };
+module.exports = { main, runningIn, followProjects, upgrade, parse, selfRestart };
 
 if (require.main === module) {
   let r;

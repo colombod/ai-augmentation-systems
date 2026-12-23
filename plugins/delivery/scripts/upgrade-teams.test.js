@@ -604,3 +604,116 @@ test('upgrade-teams: an uninstall that fails, or leaves the record, is a failure
   assert.equal(go(h, ['--project', h.garden.root], one).code, 0);
   assert.deepEqual(byDirOf(one, dir).map((a) => a[1]), ['uninstall']);
 });
+
+// Owner rule, 2026-12-23: whoever can update the folders does it, and any following update does it by itself. The
+// projects of the host with real git repositories: a bare remote each, the shared checkout, and a clone per role.
+const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@x' };
+const git = (cwd, ...a) => require('child_process').execFileSync('git', a, { cwd, env: GIT_ENV, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const TEAM = path.join('.delivery', 'team', 'team.json');
+function withGit(h, p) {
+  const bare = path.join(h.base, `${p.name}.git`);
+  fs.mkdirSync(bare); git(bare, 'init', '-q', '--bare', '-b', 'main');
+  git(p.root, 'init', '-q', '-b', 'main'); git(p.root, 'add', '-A'); git(p.root, 'commit', '-q', '-m', 'one');
+  git(p.root, 'remote', 'add', 'origin', bare); git(p.root, 'push', '-q', '-u', 'origin', 'main');
+  for (const d of Object.values(p.dirs)) git(d, 'clone', '-q', bare, 'project');
+  const work = path.join(h.base, `${p.name}-work`); git(h.base, 'clone', '-q', bare, work);
+  return {
+    head: (d) => git(d, 'rev-parse', 'HEAD'),
+    // somebody merges a change on the remote's default branch
+    merge: (file, text) => { fs.mkdirSync(path.dirname(path.join(work, file)), { recursive: true }); fs.writeFileSync(path.join(work, file), text); git(work, 'add', '-A'); git(work, 'commit', '-q', '-m', 'change'); git(work, 'push', '-q', 'origin', 'main'); return git(work, 'rev-parse', 'HEAD'); },
+    team: (change) => { const t = JSON.parse(fs.readFileSync(path.join(work, TEAM), 'utf8')); change(t); return JSON.stringify(t); },
+  };
+}
+
+test('followProjects: the shared checkout and the checkouts of roles with no session open follow the default branch; an open session, a running wake or an unread session list leaves a role\'s own as it is', () => {
+  const h = host();
+  const g = withGit(h, h.acme);
+  const old = g.head(h.acme.root);
+  const now = g.merge('plan.md', 'v2\n');
+  const chief = path.join(h.acme.dirs['chief-of-staff'], 'project');
+  const builder = path.join(h.acme.dirs.builder, 'project');
+  const unread = U.followProjects([h.acme.root], { env: GIT_ENV, live: () => null });
+  assert.equal(g.head(h.acme.root), now);
+  assert.deepEqual([g.head(chief), g.head(builder)], [old, old]);
+  assert.match(unread.lines.join('\n'), /left as they are: chief-of-staff \(the open sessions could not be listed\)/);
+  // a session open anywhere in the role's folder
+  const r = U.followProjects([h.acme.root, h.garden.root], { env: GIT_ENV, live: () => [{ cwd: chief, status: 'idle', sessionId: 's' }] });
+  assert.deepEqual([g.head(chief), g.head(builder)], [old, now]);
+  assert.match(r.lines.join('\n'), /^acme: project checkouts of roles brought up to date: builder$/m);
+  assert.match(r.lines.join('\n'), /^acme: project checkouts of roles left as they are: chief-of-staff \(a session is open\)$/m);
+  assert.deepEqual(r.projects.map((p) => p.state), ['current'], 'a project that is no git checkout is passed over in silence');
+  // a wake that still runs is a session the list may not show yet
+  const WD = require('./lib/watchdog.js');
+  const at = new Date().toISOString();
+  WD.log(h.acme.root, { type: 'wake', at, instance: 'chief-of-staff', pid: 4242 });
+  const alive = WD.pidAlive;
+  WD.pidAlive = (pid) => pid === 4242;
+  try { U.followProjects([h.acme.root], { env: GIT_ENV, live: () => [] }); } finally { WD.pidAlive = alive; }
+  assert.equal(g.head(chief), old);
+  U.followProjects([h.acme.root], { env: GIT_ENV, live: () => [] });
+  assert.equal(g.head(chief), now);
+  assert.deepEqual(U.followProjects([h.acme.root], { env: GIT_ENV, live: () => [] }).lines, [], 'nothing to do is nothing to say');
+});
+
+test('upgrade-teams by hand brings the projects it acts on up to date before it reads their team.json; a dry run and a restart pass touch none', () => {
+  const h = host({ released: '0.65.19' });
+  const g = withGit(h, h.garden);
+  const now = g.merge(TEAM, g.team((t) => { t.roles.find((r) => r.id === 'builder').retired = true; }));
+  const old = g.head(h.garden.root);
+  const extra = { runDeps: { ps: () => '' } };
+  go(h, ['--dry-run'], fakeClaude(h), extra);
+  assert.equal(g.head(h.garden.root), old);
+  const fc = fakeClaude(h);
+  const r = go(h, [], fc, extra);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(g.head(h.garden.root), now);
+  assert.match(r.out, /^garden: the project folder is brought up to date, /m);
+  assert.deepEqual(fc.installs().filter((c) => c.argv[1] === 'uninstall').map((c) => c.cwd), [h.garden.dirs.builder], 'the role it retires loses its install in the same run');
+});
+
+test('the host\'s hourly look, every folder already on the release: a role retired on the remote of a served product loses its install in the same run, under the owner\'s pause too, and a file in the way is one open warning until it is gone', () => {
+  const watchdog = require('./watchdog.js');
+  const Wn = require('./lib/warnings.js');
+  const h = host({ released: '0.65.19' });
+  const g = withGit(h, h.garden);
+  const env = { ...GIT_ENV, DELIVERY_SEALED_RUN: '1', CLAUDE_CONFIG_DIR: h.config, XDG_STATE_HOME: path.join(h.base, 'state') };
+  const fc = fakeClaude(h);
+  let prepared = [];
+  const prepare = (installPath) => ({ pluginRoot: installPath, prepareRole: (o) => { prepared.push(`${path.basename(o.projectRoot)}/${o.instance}`); h.prepared(path.join(o.teamDir, o.instance), path.basename(o.pluginRoot)); } });
+  let live = [];
+  const look = (at) => watchdog.autoUpgrade(h.acme.root, { env, home: h.base, now: at, dryRun: false, deps: { live, paused: true, refresh: () => ({ ok: true }), upgradeDeps: { run: fc.run, bin: 'fakeclaude', prepare, live, rootDeps: h.rootDeps, runDeps: { ps: () => '' } } } }).join('\n');
+  const removed = () => fc.installs().filter((c) => c.argv[1] === 'uninstall').map((c) => c.cwd);
+  look('2026-12-23T10:00:00Z');
+  assert.equal(prepared.length, 4, 'the first look applies the manifests it has not seen');
+  prepared = [];
+  assert.equal(look('2026-12-23T11:00:01Z'), '', 'nothing changed: nothing said, nothing run');
+  assert.deepEqual(prepared, []);
+  // team.json changes on the remote; a session is still open in the folder of the role it retires
+  const now = g.merge(TEAM, g.team((t) => { t.roles.find((r) => r.id === 'builder').retired = true; }));
+  live = [{ cwd: h.garden.dirs.builder, sessionId: 's', status: 'idle', pid: 1 }];
+  const out = look('2026-12-23T12:00:02Z');
+  assert.match(out, /^garden: the project folder is brought up to date, /m);
+  assert.equal(g.head(h.garden.root), now);
+  assert.deepEqual(removed(), [], 'never under an open session');
+  assert.deepEqual(prepared.sort(), ['acme/builder', 'acme/chief-of-staff', 'garden/product-manager'], 'every other folder is prepared again from the new manifest');
+  // the session is gone: the next attempt removes it, with nobody asking
+  live = [];
+  look('2026-12-23T13:00:03Z');
+  assert.deepEqual(removed(), [h.garden.dirs.builder]);
+  prepared = [];
+  look('2026-12-23T14:00:04Z');
+  assert.deepEqual(prepared, [], 'applied once, and done');
+  // a local file in the way: said, one open warning in that project, everything as it was; gone, it is resolved
+  const last = g.merge('notes.md', 'theirs\n');
+  fs.writeFileSync(path.join(h.garden.root, 'notes.md'), 'mine\n');
+  const open = () => Wn.list(h.garden.root).filter((w) => w.kind === 'project-behind' && !w.acked_by).map((w) => w.detail);
+  for (const at of ['2026-12-23T15:00:05Z', '2026-12-23T16:00:06Z']) {
+    assert.match(look(at), /^garden: the project folder is left as it is \(\S+\): local files are in the way of the update: notes\.md$/m);
+    assert.deepEqual(open(), ['garden: the project folder does not follow its remote: local files are in the way of the update: notes.md']);
+  }
+  assert.equal(fs.readFileSync(path.join(h.garden.root, 'notes.md'), 'utf8'), 'mine\n');
+  fs.unlinkSync(path.join(h.garden.root, 'notes.md'));
+  look('2026-12-23T17:00:07Z');
+  assert.equal(g.head(h.garden.root), last);
+  assert.deepEqual(open(), []);
+});

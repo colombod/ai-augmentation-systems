@@ -2276,8 +2276,10 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
 ### Steward notes
 
 The delivery plugin must be installed on the machine; `prepare-role` enables it for the role
-directory. Keep the original project checkout pulled (`git pull --ff-only`) before preparing or
-restarting a role, because the scripts and the role gate read the manifest there. The roster is per host, so
+directory. The scripts and the role gate read the manifest in the original project checkout. With the
+watchdog job installed, that checkout follows its remote's default branch by itself (see
+[Every project follows its main branch](#every-project-follows-its-main-branch)); without it, pull it
+(`git pull --ff-only`) before preparing or restarting a role. The roster is per host, so
 `/delivery:team` reports only roles on this host. `prepare-role` does not set a permission mode;
 pass `--permission-mode` when starting the session. What is not automated yet (starting sessions,
 adding hosts, deploy) is listed in [quickstart.md](quickstart.md#what-is-not-automated-yet).
@@ -2320,6 +2322,18 @@ node <plugin>/scripts/upgrade-teams.js [--project <root>] [--dry-run] [--no-rest
 - Who acts on what. The read is the whole host. `upgrade-teams.js` from a Chief of Staff's session acts on its own project and the products it serves and names the folders of other products as left to that product's own Chief of Staff or the watchdog's host run (exit 3, not 1); from the host manager's session, or outside any role session (the watchdog's run, a terminal), it acts on everything.
 - The watchdog's automatic upgrade (`lib/auto-upgrade.js`) keeps one stamp and one lock for the host (in the host manager's state directory), not one per project. The look for a new release is at most hourly; an attempt that needs installs runs at most once an hour, backs off 1 h, 2 h, 4 h, up to 24 h after a failed one, and stops starting new folders after a 20 minute budget; a second pass or another project's finds the lock or the stamp and says so in one line. When only running sessions are on an older version, or while the next attempt is not due, every pass retries their restart alone (no refresh, install or prepare), under the owner's pause too, where only a running idle session the plugin's own unit serves is restarted. A failure is one open warning of kind `upgrade` until an attempt succeeds. A run of `upgrade-teams.js` by hand is never throttled.
 - Plain setup (`start.js --project <root>`) installs the plugin for each prepared role folder at local scope, as onboarding on the owner's record does, so a role's first turn has the plugin.
+
+### Every project follows its main branch
+
+Owner rule: whoever can update the folders does it, and no update waits for a person who types git. The watchdog's hourly look, under the same host lock and before it refreshes the marketplace, brings every project of the host up to date: each project on the host's team lists or in the install record, a product served by another project's Chief of Staff included. `upgrade-teams.js` run by hand does the same first, for the projects it acts on (not with `--dry-run`).
+
+- **What is updated.** The shared project checkout (the root that holds `team.json`, plans and records), then the `project` checkout in each prepared role folder. A role's checkout is touched only when no session is open for that role and no wake of it runs; when the open sessions cannot be listed, none is. The `product` worktrees are not touched: they carry the builders' own branches.
+- **How.** A `git fetch` and a fast-forward of the remote's default branch (as the remote names it now), only when that branch is the one checked out. Never a stash, reset, clean, checkout, commit or force. Uncommitted, untracked and ignored files are never written over: other local changes stay as they are, and when one is in the way git refuses the whole update.
+- **What leaves a checkout as it is,** each said in one line with the reason: local files in the way (named), local commits the remote does not have, another branch or none checked out, a merge, rebase, cherry-pick, revert or bisect under way, a held index lock, a remote that does not answer within its time limit (20 seconds for the first question, a minute for the fetch; no password is ever asked). A folder that is no git checkout, or has no `origin`, is passed over in silence.
+- **Hooks do not run.** The project's git hooks (`post-merge`, whatever `core.hooksPath` names) are switched off for these commands, and so are `merge.autoStash`, automatic gc and submodule updates. A `post-merge` hook that installs packages or imports a database is right for a person who typed `git pull`, and a surprise from a job nobody watches. A project that needs its hook's work after an update runs it itself. The refresh a gate makes before it reads the project follows the same rules, except that it follows whatever branch is checked out.
+- **A shared checkout that stays behind** until somebody acts (files in the way, diverged, another branch) is an open warning of kind `project-behind` in that project, resolved by the look that finds it up to date.
+- **A changed `team.json` is applied without a person.** The host remembers the `team.json` each project had at its last full upgrade. When one differs, however the change arrived, the same look runs the whole upgrade even though every folder is on the release: the folders are prepared again from the new manifest, and the install of a role it retires is removed. While the next attempt is not due, or a session is still open in the retired role's folder, a later look does it. A role that is new in `team.json` still needs its folder prepared (Staffing, or `start.js`).
+- **Under the owner's pause** this runs too, as the version upgrade does: it starts and wakes no session and moves no work.
 
 ### Making a prepared team smaller
 
