@@ -20,6 +20,13 @@
 //                                                      work in flight and no owner pause; one start per
 //                                                      instance an hour (none for one whose last session ran), six a day; each start is a row in
 //                                                      the watchdog's revive.ndjson, its output in its logs.
+//   team-revive.js start --only <instance> [--dry-run] [--project <root>]   starts that one role and touches no other:
+//                                                      the first start of a role somebody ordered, which has no
+//                                                      work yet, so no work in flight is asked for. Every other
+//                                                      check holds: the caller, the pause, the caps, the host's
+//                                                      session limit, the folder's version, already running. An
+//                                                      instance that is unknown, retired or another host's is
+//                                                      refused with the reason; exit 1 when it is not running after.
 // The host job runs start each pass (watchdog.js run). In a role session only the Chief of Staff and the
 // host manager may run start: no other role starts sessions (R-42). --project names any team's root, so
 // the host manager checks and starts every team on its machine from its own role directory. Exit codes: 0 ok (a missing session is not an error); 1
@@ -32,7 +39,7 @@ const OS = require('./lib/one-session.js');
 const WD = require('./lib/watchdog.js');
 const { whoAmI } = require('./lib/gate-context.js');
 
-const USAGE = 'usage: team-revive.js check [--json] | team-revive.js start [--dry-run]   (each takes --project <root>)';
+const USAGE = 'usage: team-revive.js check [--json] | team-revive.js start [--dry-run] [--only <instance>]   (each takes --project <root>)';
 const CHIEF = 'chief-of-staff';
 // the host manager restarts every team on its machine (scripts/host-manager.js), so it starts sessions too
 const STARTERS = [CHIEF, 'host-manager'];
@@ -43,7 +50,7 @@ function parse(argv) {
     const a = argv[i];
     if (a === '--json') o.json = true;
     else if (a === '--dry-run') o.dryRun = true;
-    else if (a === '--project') { if (argv[i + 1] === undefined || argv[i + 1].startsWith('--')) throw new Error(`${a} needs a value`); o.project = argv[++i]; }
+    else if (a === '--project' || a === '--only') { if (!argv[i + 1] || argv[i + 1].startsWith('--')) throw new Error(`${a} needs a value`); o[a.slice(2)] = argv[++i]; }
     else if (a.startsWith('--')) throw new Error(`unknown option ${a}`);
     else o._.push(a);
   }
@@ -163,7 +170,7 @@ function loadedInstalled(config, installed, dir, pid) {
 }
 
 // The facts the rules read, each from its own source; deps replace any of them in a test.
-function gather(root, team, { env = process.env, now, bd, live, prs, alive, hostname, home, configDir, pause, installed, server, unitOf, loaded, loadedVersion } = {}) {
+function gather(root, team, { env = process.env, now, bd, live, prs, alive, hostname, home, configDir, pause, installed, server, unitOf, loaded, loadedVersion, one } = {}) {
   const config = configDir || R.configDirOf(env, home);
   const bin = env.DELIVERY_CLAUDE_BIN || 'claude';
   const store = bd || require('./lib/bd.js').makeBd({ cwd: root, env: require('./lib/bd.js').bdEnv(root, env), timeoutMs: 15000 });
@@ -175,6 +182,7 @@ function gather(root, team, { env = process.env, now, bd, live, prs, alive, host
   try { roster = require('./lib/roster.js').readRoster(root).instances || {}; } catch (err) { roster = {}; }
   return {
     root,
+    one,
     now: now || new Date().toISOString(),
     host: R.hostOf(env, hostname !== undefined ? hostname : os.hostname()),
     team,
@@ -624,11 +632,24 @@ function callerRefusal(cwd, env) {
   return refusal(cwd, env, who);
 }
 
+// Why the one role start --only names cannot be started here at all, or null. host: this host's name in team.json.
+function namedProblem(team, instance, host) {
+  const M = require('./lib/manifest.js');
+  const all = team && Array.isArray(team.roles) ? M.expandInstances(team) : null;
+  if (!all) return 'its team.json could not be read, so its roles are not known';
+  const i = all.find((x) => x.instance === instance);
+  if (!i) return `there is no instance "${instance}" in team.json (it names ${all.filter((x) => !x.role.retired).map((x) => x.instance).join(', ')})`;
+  if (i.role.retired) return `${instance} is retired in team.json${i.role.served_by ? ` (${i.role.served_by} serves it)` : ''}; team-role.js change ${instance} --retired false makes it active again`;
+  if (M.canonicalRoleId(i.role.id) === 'host-manager') return `${instance} is started by its own user unit (host-manager.js install), never here`;
+  if (i.role.host !== host) return `${instance} runs on host "${i.role.host}", and this is "${host}"; it is started there`;
+  return null;
+}
+
 function main(argv, { cwd = process.cwd(), env = process.env, ...deps } = {}) {
   let o;
   try { o = parse(argv); } catch (err) { return { code: 2, out: `team-revive.js: ${err.message}\n${USAGE}` }; }
   const [cmd] = o._;
-  if (!['check', 'start'].includes(cmd) || o._.length > 1) return { code: 2, out: USAGE };
+  if (!['check', 'start'].includes(cmd) || o._.length > 1 || (o.only && cmd !== 'start')) return { code: 2, out: USAGE };
   const { who: given, ...rest } = deps;
   let who;
   // where whoAmI refuses (a session above whose role is not clear), check reads as from outside and start is refused below
@@ -643,9 +664,14 @@ function main(argv, { cwd = process.cwd(), env = process.env, ...deps } = {}) {
   }
   if (cmd === 'start') { const no = refusal(cwd, env, who, { procs: rest.procs }); if (no) return { code: 1, out: no }; }
   if (!who.root) return { code: 2, out: 'team-revive.js: no project found; pass --project <root>' };
-  const r = revive(who.root, who.team, { start: cmd === 'start', dryRun: o.dryRun, env, cwd, ...rest });
-  if (o.json) return { code: 0, out: JSON.stringify({ ...r.a, started: r.started, restarted: r.restarted || {} }, null, 2) };
-  return { code: 0, out: r.lines.join('\n') };
+  const one = o.only ? require('./lib/manifest.js').canonicalRoleId(o.only) : undefined;
+  if (one) { const no = namedProblem(who.team, one, R.hostOf(env, rest.hostname !== undefined ? rest.hostname : os.hostname())); if (no) return { code: 1, out: `team-revive.js: not started: ${no}.` }; }
+  const r = revive(who.root, who.team, { start: cmd === 'start', dryRun: o.dryRun, env, cwd, one, ...rest });
+  // one named role: done is that it runs, or was started now
+  const s = one && r.started && r.started[one];
+  const code = one && !o.dryRun && !(s && !s.why && !s.failed) && !r.a.instances.some((i) => i.running && i.running !== 'not known') ? 1 : 0;
+  if (o.json) return { code, out: JSON.stringify({ ...r.a, started: r.started, restarted: r.restarted || {} }, null, 2) };
+  return { code, out: r.lines.join('\n') };
 }
 
 module.exports = { psAll, RC_SERVER, loadedInstalled, spawnRemote, startOwnUnit, unitOps, unitSettleOf, tellTwice, main, revive, gather, startEnv, refusal, callerRefusal, serverAlive, serverOf, stopServer, systemdRunOf, settleStarts, exited, systemdRunRefused };

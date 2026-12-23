@@ -1759,7 +1759,16 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   `start`, and its brief runs `check` each turn; the host manager may too
   (below). Any other role session is refused by the script (`team-revive.js`), with the way out. Each host's job covers the roles
   on that host. `--project <root>` names the team to check or start from anywhere, a role directory of
-  another team included. An instance of the `host-manager` role is never started here: its session is
+  another team included.
+  `team-revive.js start --only <instance> [--dry-run] [--project <root>]` starts that one role and touches no
+  other: no other missing role is started and no session is restarted. It asks for no work in flight: that
+  rule is for a pass that decides by itself whom to start, and a role somebody ordered has no work before its
+  first start. Everything else holds it as it holds any start: the caller (the Chief of Staff, the host
+  manager, or a run outside any role session), the owner's pause, one start an hour and six a day, the host's
+  role-session limit, the version of the role's folder, and a session already running (said, nothing started).
+  An instance that is not in `team.json`, is retired, runs on another host or is a host manager is refused
+  with the reason. It exits 1 when the role does not run afterwards, with the line that says why.
+  An instance of the `host-manager` role is never started here: its session is
   its own user unit's.
 - **The outage drill.** Recovery after an outage is seen working once, on a host whose owner consented
   to it. `outage-drill.js plan [--cut-minutes <n>] [--record <id>]` starts,
@@ -2248,7 +2257,7 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   (`GET /api/services/local` and `GET /api/health`), the plugin's own first; it changes nothing and runs
   in any role session.
 - **What the host manager runs.** By its brief it writes nothing and runs `host-manager.js status|directory|restart|tick`,
-  `team-revive.js check|start`, reads of the plugin's own user units (`systemctl --user status`, `is-active`, `show`,
+  `team-revive.js check|start` (`start --only <instance>` for one role), reads of the plugin's own user units (`systemctl --user status`, `is-active`, `show`,
   `list-units`, `list-timers`), `amplifier run`, `ps`, `df`, `free` and `uptime`. A start, stop or restart of a unit goes
   through `host-manager.js`, which reads each unit's entry in the service directory first, never by hand. Any role may
   read the plugin's own units, for example `systemctl --user show delivery-host-manager.service -p ActiveState -p
