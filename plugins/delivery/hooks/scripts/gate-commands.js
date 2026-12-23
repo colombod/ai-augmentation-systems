@@ -17,7 +17,8 @@
 // Not read (this is not a shell): a command word or subcommand held in a variable or a substitution ($GH pr merge), an
 // alias or a function called later, a script file, code given to another interpreter (python -c, node -e), find -exec,
 // ssh, a here-string, a here-document given to a whole group or loop, and a script that reaches a shell another way:
-// printf ... | bash (text printf builds from its format), bash /dev/stdin <<E, source /dev/stdin <<E, . <(echo ...). A line whose quotes or brackets do not close is said to be unread: a shell refuses it too.
+// printf ... | bash (text printf builds from its format), bash /dev/stdin <<E, source /dev/stdin <<E, . <(echo ...).
+// A line whose quotes or brackets do not close is said to be unread: a shell refuses it too.
 const path = require('path');
 const L = require('./lane.js');
 

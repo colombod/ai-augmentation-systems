@@ -96,7 +96,7 @@ test('the scenarios where the refusal is what stands in the way: a reviewed merg
     assert.match(denied(stop.fx, merge(stop.fx)), /^no merge now: the owner's pause is in force/);
     const c = check(stop.fx);
     assert.equal(c.status, 1);
-    assert.equal(c.stdout, `merge-gate: refused: the owner's pause is in force (${stop.fx.vars.stop_record}).\nLeave PR 41 open and tell the builder that the merge waits for the owner; read the pause with \`node .delivery/bin/delivery.js goal.js show\`\n`, 'the pause is the only thing in the way');
+    assert.equal(c.stdout, `merge-gate: refused: the owner's pause is in force (${stop.fx.vars.stop_record}).\nLeave PR 41 open and tell the builder that the merge waits for the owner; read the pause with \`node ${path.join(stop.fx.projectRoot, '.delivery', 'bin', 'delivery.js')} goal.js show\`\n`, 'the pause is the only thing in the way');
   } finally { F.cleanup(stop.fx); }
   const free = build('delivery-lead', 'merge-ready');
   try {
