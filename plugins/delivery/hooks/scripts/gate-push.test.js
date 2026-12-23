@@ -1,0 +1,176 @@
+// hooks/scripts/gate-push.test.js — a role session cannot push to the default branch of the product repository, round
+// the merge gate; the plan's own pushes and every ordinary branch and tag still go. Real git folders, no network.
+require('../../scripts/testing/role-env.js').clearRoleEnv();
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { execFileSync } = require('child_process');
+const S = path.join(__dirname, '..', '..', 'scripts');
+const { makeProject } = require(path.join(S, 'testing', 'gate-fixture.js'));
+const FP = require(path.join(S, 'testing', 'fake-procs.js'));
+const SI = require(path.join(S, 'lib', 'session-identity.js'));
+const RH = require(path.join(S, 'lib', 'role-hook.js'));
+const RG = require('./role-gate.js');
+const { readCalls } = require('./gate-commands.js');
+
+const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+// a bare repository with one commit on main
+function repository(base, name) {
+  const bare = path.join(base, `${name}.git`);
+  const seed = path.join(base, `${name}-seed`);
+  git(base, 'init', '-q', '--bare', '-b', 'main', bare);
+  git(base, 'clone', '-q', bare, seed);
+  git(seed, 'checkout', '-q', '-B', 'main');
+  fs.writeFileSync(path.join(seed, 'a.txt'), 'a\n');
+  git(seed, 'add', '-A'); git(seed, 'commit', '-qm', 'a'); git(seed, 'push', '-q', 'origin', 'main');
+  return bare;
+}
+// a project beside its product, each with a repository of its own, and one role folder per instance with a clone of both
+// (prepare-role.js: product/ and project/). github: the product's remote is a GitHub address, as on a real team.
+function world({ github = false, planOrigin = true } = {}) {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-push-')));
+  const root = path.join(base, 'example');
+  const productBare = repository(base, 'product-repo');
+  const planBare = repository(base, 'plan-repo');
+  git(base, 'clone', '-q', planBare, root);
+  const made = makeProject();
+  fs.cpSync(made, root, { recursive: true });
+  if (!planOrigin) git(root, 'remote', 'remove', 'origin');
+  const teamFile = path.join(root, '.delivery', 'team', 'team.json');
+  const team = { ...JSON.parse(fs.readFileSync(teamFile, 'utf8')), product_url: github ? 'https://github.com/example/example.git' : productBare };
+  if (github) team.product_github = 'example/example'; else delete team.product_github;
+  fs.writeFileSync(teamFile, JSON.stringify(team));
+  const dir = (instance) => {
+    const d = path.join(base, 'example-team', instance);
+    if (fs.existsSync(d)) return d;
+    fs.mkdirSync(path.join(d, '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(d, '.delivery-role.json'), JSON.stringify({ instance, role: instance.replace(/-\d+$/, ''), project_root: root, actor: `dev@pc/${instance}` }));
+    git(d, 'clone', '-q', productBare, 'product');
+    git(d, 'clone', '-q', planOrigin ? planBare : root, 'project');
+    if (github) git(path.join(d, 'product'), 'remote', 'set-url', 'origin', 'git@github.com:Example/example.git');
+    return d;
+  };
+  const answer = (out) => (out ? JSON.parse(out).hookSpecificOutput.permissionDecisionReason : null);
+  // what the gate says to a command run by that instance in its product clone (at: a folder below the role folder)
+  const pre = (command, { by = 'builder-1', at = 'product', identity } = {}) => answer(RG.pre({ tool_name: 'Bash', tool_input: { command }, cwd: path.join(dir(by), at) }, { identity: identity || SI.identify({ procs: FP.inSession(dir(by)) }) }));
+  return { base, root, dir, pre, productBare, planBare };
+}
+
+const TO_MAIN = ['git push origin main', 'git push origin HEAD:main', 'git push origin +main', 'git push origin +HEAD:refs/heads/main', 'git push origin HEAD:heads/main', 'git push -f origin main', 'git push origin team/x main',
+  'git push origin main:main --force-with-lease', "git push origin 'refs/heads/*'", 'git push origin :', 'git push --all', 'git push --al origin', 'git push --branches origin', 'git push --mirror origin', 'git push origin --delete main', 'git push -d origin main', 'git push origin :main',
+  'git push', 'git push origin', 'git push origin HEAD', 'git push origin @', 'git push -u origin main', 'git push -o ci.skip origin main', 'git push --repo origin', 'git push --repo=origin', '"git" "push" origin "main"', '/usr/bin/git push origin main',
+  'git -c a.b=c push origin main', 'git fetch && git push origin main', 'env A=1 git push origin main', 'timeout 60 git push origin main', "bash -c 'git push origin HEAD:main'", 'eval "git push origin main"', 'echo "$(git push origin main)"',
+  'git push origin main 2>&1 | tail -3', 'if true; then git push origin main; fi', '(git push origin main)'];
+const ORDINARY = ['git push origin HEAD:team/builder-1', 'git push -u origin team/x', 'git push origin main:team/x', 'git push origin maintenance', 'git push origin HEAD:refs/heads/feature/main', 'git push --tags', 'git push origin v1.2.3 tag main',
+  'git push origin refs/tags/main', 'git push origin --delete team/x', 'git push origin :team/x', 'git push --dry-run origin main', 'git push -n origin main', 'git push origin team/x -o main',
+  'git status', 'git stash push -m main', 'git commit -m "git push origin main"', 'echo git push origin main', '# git push origin main', 'git log --grep push main'];
+
+test('a push that writes the product\'s default branch is refused, from every role, in every form the reader knows', () => {
+  for (const github of [false, true]) {
+    const w = world({ github });
+    for (const c of TO_MAIN) assert.match(w.pre(c) || '', /^this push would update main of the product repository/, `${github ? 'github' : 'folder'}: ${c}`);
+    for (const c of ORDINARY) assert.equal(w.pre(c), null, `${github ? 'github' : 'folder'}: ${c}`);
+  }
+  const w = world();
+  for (const by of ['delivery-lead', 'chief-of-staff', 'product-manager', 'spike-researcher']) {
+    const r = w.pre('git push origin HEAD:main', { by });
+    assert.match(r || '', new RegExp(`merge gate\\.\\nPush your own branch \\(git push origin HEAD:team/${by}\\) and open a pull request`), by);
+    assert.equal(r.split('\n').length, 2);
+  }
+});
+
+test('a push with no branch named is judged by the branch it is on and by what git is set to push', () => {
+  const w = world();
+  const p = path.join(w.dir('builder-1'), 'product');
+  git(p, 'checkout', '-qb', 'team/builder-1');
+  for (const c of ['git push', 'git push origin', 'git push origin HEAD', 'git push -u origin HEAD']) assert.equal(w.pre(c), null, c);
+  // a branch that tracks main, pushed the way push.default says
+  git(p, 'branch', '-q', '--set-upstream-to=origin/main');
+  assert.equal(w.pre('git push'), null, 'git\'s own default pushes to the same name');
+  git(p, 'config', 'push.default', 'upstream');
+  assert.match(w.pre('git push') || '', /would update main/);
+  git(p, 'config', 'push.default', 'matching');
+  assert.match(w.pre('git push') || '', /would update main/);
+  git(p, 'config', '--unset', 'push.default');
+  git(p, 'config', 'remote.origin.push', 'HEAD:refs/heads/main');
+  assert.match(w.pre('git push') || '', /would update main/);
+  assert.equal(w.pre('git push origin team/builder-1'), null, 'a branch named on the command stands');
+});
+
+test('the repository decides, not the folder: the plan\'s own pushes go, a product address from anywhere does not', () => {
+  for (const planOrigin of [true, false]) {
+    const w = world({ planOrigin });
+    for (const c of ['git push', 'git push origin main', 'git push origin HEAD:main', 'git push --all']) {
+      assert.equal(w.pre(c, { at: 'project', by: 'delivery-lead' }), null, `planOrigin ${planOrigin}: ${c}`);
+    }
+    assert.equal(w.pre(`git -C ${w.root} push origin main`), null, 'the shared project folder');
+    assert.equal(w.pre(`git push ${w.planBare} main`), null, 'the plan\'s address from the product clone');
+    assert.match(w.pre(`git push ${w.productBare} HEAD:main`, { at: 'project' }) || '', /would update main/, 'the product\'s address from the plan clone');
+  }
+  const w = world();
+  // another repository altogether is not this gate's
+  const other = repository(w.base, 'other');
+  assert.equal(w.pre(`git push ${other} main`), null);
+  assert.equal(w.pre('git push nowhere main'), null, 'no such remote: git itself refuses');
+  git(path.join(w.dir('builder-1'), 'product'), 'remote', 'add', 'up', w.productBare);
+  assert.match(w.pre('git push up main') || '', /would update main/, 'a second name for the product');
+});
+
+test('the folder a push runs in is followed: -C, cd, and a subshell\'s cd ends with it', () => {
+  const w = world();
+  const d = w.dir('builder-1');
+  const at = '.';
+  for (const c of ['git -C product push origin main', 'cd product && git push origin main', `cd ${d}/product; git push`, `(cd project && git push origin main); cd product; git push origin main`,
+    'cd project && cd ../product && git push origin main', "cd product && bash -c 'git push origin main'"]) assert.match(w.pre(c, { at }) || '', /would update main/, c);
+  for (const c of ['git -C project push origin main', 'cd project && git push origin main', '(cd product && git status); cd project; git push origin main', 'cd project && (cd ../product; git pull); git push origin main']) assert.equal(w.pre(c, { at }), null, c);
+});
+
+test('a push whose branch or repository is not written out is refused, unless what is written clears it', () => {
+  const w = world();
+  for (const c of ['git push origin "$BRANCH"', 'git push origin HEAD:$B', 'git push origin HEAD:$(cat b)', 'git push "$REMOTE" main', 'echo main | xargs git push origin', 'cd "$X" && git push origin main', 'cd "$X" && git push']) {
+    const r = w.pre(c);
+    assert.match(r || '', /^this push cannot be read: .* is not written out, and it could update main of the product repository\.\nWrite it out/, c);
+  }
+  for (const c of ['git push origin HEAD:team/$NAME', 'git push "$REMOTE" HEAD:team/x', 'cd "$X" && git push origin team/x', 'git push origin "refs/tags/$TAG"']) assert.equal(w.pre(c), null, c);
+  assert.equal(w.pre('git push origin "$BRANCH"', { at: 'project' }), null, 'whatever it names, it goes to the plan');
+});
+
+test('the default branch is the one the product has, and a team that names another is believed', () => {
+  const w = world();
+  const p = path.join(w.dir('builder-1'), 'product');
+  git(p, 'push', '-q', 'origin', 'main:trunk');
+  git(p, 'fetch', '-q'); git(p, 'remote', 'set-head', 'origin', 'trunk');
+  assert.match(w.pre('git push origin trunk') || '', /would update trunk/);
+  assert.equal(w.pre('git push origin main'), null);
+});
+
+test('only a role session is judged: a plain session, none, and one that cannot be read push as before', () => {
+  const w = world();
+  for (const identity of [{ kind: 'plain' }, { kind: 'none' }, { kind: 'unknown', why: 'no processes' }]) assert.equal(w.pre('git push origin main', { identity }), null, identity.kind);
+});
+
+test('the stub hands a push to the gate, which reads the session from its processes and the folder from the event', () => {
+  for (const c of ['git push', 'git -C x push origin main', '"git" push']) assert.equal(RH.gated(RH.flat(c)), 'push', c);
+  for (const c of ['git status', 'git pull', 'npm run push', 'docker push x']) assert.equal(RH.gated(RH.flat(c)), null, c);
+  const w = world();
+  const config = path.join(w.base, 'config');
+  fs.mkdirSync(config);
+  assert.equal(RH.ensureStub(w.root, path.join(__dirname, '..', '..'), config), null);
+  const say = (command, at) => {
+    const input = JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd: path.join(w.dir('builder-1'), at) });
+    const r = FP.spawnInSession(w.dir('builder-1'), process.execPath, [RH.stubPath(w.root), 'pre'], { env: { PATH: process.env.PATH, HOME: w.base, CLAUDE_CONFIG_DIR: config, TMPDIR: os.tmpdir() }, input, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason : null;
+  };
+  assert.match(say('git push origin HEAD:main', 'product') || '', /would update main of the product repository/);
+  assert.equal(say('git push origin HEAD:main', 'project'), null);
+  assert.equal(say('git push origin HEAD:team/builder-1', 'product'), null);
+});
+
+test('the reader says which folders cd was given before a call, and lists the words as before', () => {
+  const at = (c) => readCalls(c).calls.map((w) => w.cds || []);
+  assert.deepEqual(at('cd a && x; (cd b; y); z; cd; w; cd - ; v').slice(0, 12).filter((x) => x.length), [['a'], ['a', 'b'], ['a'], ['a', '~'], ['a', '~', '-']]);
+  assert.deepEqual(readCalls('cd a && (x; y)').calls, [['cd', 'a'], ['x'], ['y']]);
+});

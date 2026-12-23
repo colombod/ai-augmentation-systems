@@ -385,6 +385,7 @@ test('the stub: a gate that crashes, prints something else or is gone never bloc
     assert.match(r, /\nRun: node .*delivery\.js merge-gate\.js check <pr>/);
     twoLines(r);
     assert.match(h.bash('delivery-lead', `cd x && ${REST}`), /could not run/);
+    assert.equal(h.bash('delivery-lead', 'git push origin main'), null, 'a gate that is broken must not stop every push of every role');
     assert.equal(h.bash('delivery-lead', `bd close ${BEAD}`), null);
     assert.equal(h.run('delivery-lead', 'stop', { hook_event_name: 'Stop', transcript_path: '/none' }), null);
     assert.equal(h.run('delivery-lead', 'pre', 'not json'), null);

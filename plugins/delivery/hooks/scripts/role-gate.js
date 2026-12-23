@@ -4,17 +4,21 @@
 //   role-gate.js pre    PreToolUse on a shell tool, stdin the hook event:
 //     - a pull request is merged only by the Delivery Manager, never while the owner's pause is in force, and only
 //       when the merge gate passes for that pull request at that head (scripts/merge-gate.js);
+//     - the default branch of the product repository is not pushed to, by any role: it changes by a merge
+//       (gate-push.js);
 //     - a story bead is closed, or labelled state-verified, only when the evidence it needs exists
 //       (scripts/evidence.js done, what `evidence.js check` prints).
 //   role-gate.js stop   Stop: an answer a peer session asked for is sent, once (owed-reply.js).
 // Which session runs it is read from the processes above it (scripts/lib/session-identity.js), never from the
 // command. Outside a role session it says nothing. It never judges kill, systemctl, settings, or the plugin's own
 // install or removal: the owner's stop path is not gated by any hook.
-// When something cannot be read: the merge is refused, everything else goes ahead. The stub holds the same rule for
+// When something cannot be read: the merge is refused, and a push whose repository or branch is not written out;
+// everything else goes ahead. The stub holds the same rule for
 // a crash or a time-out of this file.
 const fs = require('fs');
 const path = require('path');
 const { readCalls, lineOf, base } = require('./gate-commands.js');
+const { pushOf, pushProblem } = require('./gate-push.js');
 
 const SCRIPTS = path.join(__dirname, '..', '..', 'scripts');
 const lib = (name) => require(path.join(SCRIPTS, 'lib', name));
@@ -172,11 +176,12 @@ function pre(event, deps = {}) {
   const lost = broken && !calls.some(isMerge) && RH.plainMerge(RH.flat(command));
   const merging = mcp || lost || calls.some(isMerge);
   const closing = calls.some(closeOf);
-  if (!merging && !closing) return '';
+  const pushing = calls.some(pushOf);
+  if (!merging && !closing && !pushing) return '';
   // The session's own identity, from the processes above this hook (session-identity.js), its subagents' and background
   // commands' included: they are the same session. No variable counts, neither one on the command nor one the session
   // carries. A role session is gated; a plain session, hosted by the background service or not, and no session are not.
-  // Anything else cannot be decided: a merge is refused and a close goes ahead.
+  // Anything else cannot be decided: a merge is refused, a close and a push go ahead.
   let who;
   try {
     const SI = lib('session-identity.js');
@@ -191,6 +196,11 @@ function pre(event, deps = {}) {
   if (merging) {
     let p;
     try { p = mergeProblem(calls, who, { ...deps, mcp }); } catch (err) { p = unread(oneLine(err)); }
+    if (p) return deny(p);
+  }
+  if (pushing) {
+    let p = null;
+    try { p = pushProblem(calls, who, { cwd: event.cwd }); } catch (err) { p = null; }
     if (p) return deny(p);
   }
   if (closing) {

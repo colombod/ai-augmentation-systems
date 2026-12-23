@@ -75,6 +75,7 @@ const PROCESS_FILES = {
   'scripts/lib/plan-sync.js': 'git, to sync the plan',
   'scripts/lib/product-view.js': 'git and gh, to read the product repository',
   'scripts/lib/publish-records.js': 'git, to publish records',
+  'hooks/scripts/gate-push.js': 'git, to read where a push goes',
   'scripts/lib/role-scope.js': 'the role-session start itself: systemd-run, or the plain start',
   'scripts/lib/self-update.js': 'git, gh and `claude plugin`, which start no role session',
   'scripts/lib/service-directory.js': 'its own file, through node, for one bounded request to the service directory on 127.0.0.1:8085 (the plugin\'s code is synchronous); it starts no session',
