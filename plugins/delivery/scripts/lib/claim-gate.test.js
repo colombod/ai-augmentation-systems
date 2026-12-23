@@ -53,20 +53,21 @@ test('pause: nothing is started by anyone, a fix and a spike included; what is h
   for (const c of ['bd update ex-a --claim', 'bd update ex-s --claim', 'bd update ex-gone --claim']) no('builder-1', c, /the owner's pause is in force.*\nStart nothing new until the owner resumes the work: `[^`]*goal\.js show`/);
   no(DM, `bd update ex-a --assignee ${B1}`, /the owner's pause is in force/);
   yes('builder-1', 'bd update ex-mine --claim');
+  yes('builder-1', 'bd update ex-mine --status in_progress --assignee "$BEADS_ACTOR"');
   yes('builder-1', 'bd update ex-mine --status open');
   yes('builder-1', 'bd update ex-a --append-notes "waits"');
   pause('off');
   yes('builder-1', 'bd update ex-a --claim');
 });
 
-test('stopped area: new work there is refused at any depth; its repair, a spike, another area and a closed A3 are not', () => {
+test('stopped area: new work there is refused at any depth; its repair, a spike, merged work, another area and a closed A3 are not', () => {
   const h = harness({ beads: {
     [ID]: storyBead({ metadata: { story: 'vault-0n9-3', authors: [{ actor: B1, role: 'builder' }] } }),
     'ex-next': story('ex-next'), 'ex-trade': story('ex-trade', { metadata: { area: 'trade' } }),
     'ex-task': { id: 'ex-task', parent: 'ex-next', labels: [] }, 'ex-deep': { id: 'ex-deep', parent: 'ex-task', labels: [] },
     'ex-own': { id: 'ex-own', parent: ID, labels: [] }, 'ex-own-deep': { id: 'ex-own-deep', parent: 'ex-own', labels: [] },
     'ex-spike': { id: 'ex-spike', parent: 'ex-next', labels: ['spike'] }, 'ex-docs': { id: 'ex-docs', parent: 'ex-next', labels: ['docs'] },
-    'ex-other-bug': bug('ex-other-bug', {}) } });
+    'ex-other-bug': bug('ex-other-bug', {}), 'ex-merged': story('ex-merged', { labels: ['story', 'state-merged'], metadata: { merged_pr: '1', merged_sha: 'd4' } }) } });
   const { no, yes } = asks(h);
   const dm = (c) => { const r = h.bash(DM, c); assert.equal(r.code, 0, r.deny || r.out); return r.out; };
   const run = (result, version) => {
@@ -88,7 +89,7 @@ test('stopped area: new work there is refused at any depth; its repair, a spike,
   dm(`bd create --id ex-fix --title 'Files do not arrive' --labels bug --metadata '{"fixes":"${ev}","area":"collection"}'`);
   h.setBead('ex-other-bug', (b) => { b.metadata.a3 = 'a3-none'; });
   const s = h.db(); s.issues['ex-fix-1'] = { ...s.issues['ex-task'], id: 'ex-fix-1', parent: 'ex-fix', metadata: { area: 'collection' } }; fs.writeFileSync(h.store, JSON.stringify(s));
-  for (const id of ['ex-own', 'ex-own-deep', 'ex-fix', 'ex-fix-1', 'ex-spike', 'ex-docs', 'ex-trade']) yes('builder-2', `bd update ${id} --claim`);
+  for (const id of ['ex-own', 'ex-own-deep', 'ex-fix', 'ex-fix-1', 'ex-spike', 'ex-docs', 'ex-trade', 'ex-merged']) yes('builder-2', `bd update ${id} --claim`);
   no('builder-2', 'bd update ex-other-bug --claim', /area collection is stopped/);
   // the way through is the plugin's own: a fix, a pass on its deploy, the A3 closed
   const a3 = /^(a3-[a-z0-9-]+):/.exec(dm(`${h.script('a3.js')} new --trigger andon:${ev} --problem 'Files dropped in plain chat did not arrive at all in the import.'`))[1];
@@ -149,12 +150,13 @@ test('not ready: a story whose criteria changed since ready, whose surface is un
   no(DM, `bd update ${ID} --assignee ${B1}`, /\nRun `[^`]*reality-check\.js[^`]* plan ex-vault-0n9-3`/);
 });
 
-test('assumption: a story on one not yet observed is refused, its spike is not', () => {
+test('assumption: a story on one not yet observed is refused, and work under it; its spike is not', () => {
   const root = makeProject();
   fs.writeFileSync(path.join(root, '.delivery', 'initiatives', 'vault', 'assumptions.md'), `# Assumption register\n\n| Id | Statement | Kind | Criteria | Status | Evidence | Decision owner |\n| :-- | :-- | :-- | :-- | :-- | :-- | :-- |\n| A-8 | The host passes a dropped file as a link | external-host | vault-0n9-3#1 | assumed |  | DM |\n`);
-  const h = harness({ root, beads: { [ID]: storyBead({ status: 'open', assignee: '', metadata: { story: 'vault-0n9-3' } }), 'ex-other': story('ex-other'), 'ex-vault-spike-a-8': { id: 'ex-vault-spike-a-8', labels: ['spike'], metadata: { assumption: 'A-8' } } } });
+  const h = harness({ root, beads: { [ID]: storyBead({ status: 'open', assignee: '', metadata: { story: 'vault-0n9-3' } }), 'ex-kid': { id: 'ex-kid', parent: ID, labels: [] }, 'ex-other': story('ex-other'), 'ex-vault-spike-a-8': { id: 'ex-vault-spike-a-8', labels: ['spike'], metadata: { assumption: 'A-8' } } } });
   const { no, yes } = asks(h);
   no('builder-1', `bd update ${ID} --claim`, /A-8[^\n]*\nTake other work and message the Delivery Manager: ex-vault-0n9-3 cannot start, it waits on spike ex-vault-spike-a-8/);
+  no('builder-1', 'bd update ex-kid --claim', /claim of ex-kid refused: .*A-8/);
   assert.equal(h.offered(ID), false);
   for (const id of ['ex-vault-spike-a-8', 'ex-other']) yes('builder-1', `bd update ${id} --claim`);
 });
@@ -189,7 +191,7 @@ test('live claim: it is dead once neither the bead nor its holder\'s session mov
   assert.equal(of(bead(3), [{ ...s(0)[0], instance: 'builder-3' }]), null, 'another session\'s life is not its own');
   for (const over of [{ status: 'open' }, { status: 'closed' }, { assignee: '' }]) assert.equal(of(bead(0, over)), null);
   assert.equal(of(bead(3), [], { budget: { staleness_hours: 5 } }).holder, 'builder-2');
-  assert.equal(of(bead(0), [], { budget: { staleness_hours: 0 } }), null, 'a configured 0: no claim is ever live');
+  assert.equal(of(bead(0), s(0, { waitUntil: now + 60e3 }), { budget: { staleness_hours: 0 } }), null, 'a configured 0: no claim is ever live');
 });
 
 test('live claim: the roster and the transcript of the real session files are what is read, and a dead one is released by any role', () => {

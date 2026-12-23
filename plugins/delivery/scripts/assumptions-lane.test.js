@@ -59,6 +59,9 @@ test('R1 replay: refuted A-8, then the design changes by command only, and the s
   assert.equal(h.S('product-manager', `refute A-8 --evidence ${ev}`).code, 0);
   assert.equal(h.offered('ex-vault-0n9-3'), false, 'it rests on A-8, refuted');
   assert.equal(h.offered('ex-vault-0n9-4'), false, 'its area is paused');
+  const claim = (id) => h.bash('builder-1', `bd update ${id} --claim`, { run: false }).deny;
+  assert.match(claim('ex-vault-0n9-3'), /role gate: claim of ex-vault-0n9-3 refused: .*A-8.*refuted/);
+  assert.match(claim('ex-vault-0n9-4'), /area collection is paused: ex-vault-0n9-3 rests on refuted A-8[^\n]*\n.*its area is paused on refuted A-8/);
   // the new design: the player pastes the CSV, an internal choice, on the intake's first criterion
   const add = h.S('product-manager', "add --statement 'Players paste up to 5,000 lines in one message' --kind internal --criteria vault-0n9-3#1 --owner DM");
   assert.equal(add.code, 0, add.deny || add.out);
@@ -75,9 +78,11 @@ test('R1 replay: refuted A-8, then the design changes by command only, and the s
   assert.match(fs.readFileSync(A.fileOf(h.root, 'vault'), 'utf8'), /\| A-8 \| .* \| external-host \| retired: vault-0n9-3#1 vault-0n9-3#2 \| refuted \| ev-ex-vault-spike-a-8-1 \|/);
   assert.match(h.S('chief-of-staff', 'list').out, /A-8 external-host refuted: .*\(on nothing; retired from vault-0n9-3#1 vault-0n9-3#2/);
   assert.equal(h.offered('ex-vault-0n9-4'), true, 'the area resumes');
+  assert.equal(claim('ex-vault-0n9-4'), null);
   const r = h.ready('ex-vault-0n9-3');
   assert.equal(r.code, 0, r.deny || r.out);
   assert.equal(h.offered('ex-vault-0n9-3'), true, 'an internal assumption still open does not hold it');
+  assert.equal(claim('ex-vault-0n9-3'), null);
 });
 
 test('R2: reopen, retire and relink run for the Product Manager; a retired row is not reopened', () => {

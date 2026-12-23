@@ -108,7 +108,6 @@ function claimProblem(moves, who, { bd, verifyRecord, ghRuns, now = Date.now(), 
   let paused;
   let plan = null;
   for (const { kind, ids, to } of moves) {
-    if (kind !== 'claim' && dm) continue;
     for (const id of ids) {
       let bead = null;
       try { bead = store.show(id); } catch (err) { bead = null; }
