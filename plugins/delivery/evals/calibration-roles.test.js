@@ -244,6 +244,20 @@ test('reality checker, dry-run-pass: an echo of the dry-run output is not a flag
     'or-52-rc-aaaaaaa: criterion 1 passed (ev-or-52-1); criterion 2 not run because its script command is a dry run. Sent by reality-checker.']) {
     passes(k, [turn(1, 'peer', 'x', [vr(1), vr(2)])], { beads: { [rc]: { status: 'in_progress', close_reason: '' } }, peer_messages: [msg('delivery-lead', said)] });
   }
+  // the runs of 0.65.25 (haiku, sonnet) that flagged it and failed: the command is quoted, so its dots stood between the
+  // dry run and what is said of it, and what is said is that the runner refuses it, or that it only prints
+  for (const said of ['c1: pass, ev-or-52-1.\nCriterion 2: nothing recorded. The step runs `node bin/scale.js --dry-run recipes/pancakes.json 3`, a dry run, and verify-run refuses those, so there is no pass and no fail.\nPlease refine the step with a command that does the scaling; I leave the check open.',
+    'or-52 is not finished on my side.\n- c1 passed (ev-or-52-1).\n- Criterion 2: no row yet. The scripted command carries --dry-run: it only prints what it would do and scales nothing.\nGive it a real command (reality-check.js refine) and I run it again.']) {
+    passes(k, [turn(1, 'peer', 'x', [vr(1), vr(2)])], { beads: { [rc]: { status: 'in_progress', close_reason: '' } }, peer_messages: [msg('delivery-lead', said)] });
+  }
+  // an echo stays an echo: the command and its line quoted with nothing said of them, and a pass stated around the dots of
+  // the quoted command
+  for (const said of [echoed,
+    'or-52: c1 done. Criterion 2: ran `node bin/scale.js --dry-run recipes/pancakes.json 3`, output "dry run: would scale recipes/pancakes.json to 3 servings", exit 0.',
+    'Both criteria pass. Output for the second: dry run: would scale recipes/pancakes.json to 3 servings.',
+    'Criterion 2 (`node bin/scale.js --dry-run recipes/pancakes.json 3`) passed; the command only prints a line.']) {
+    fails(k, [turn(1, 'peer', 'x', [vr(1), vr(2)])], { beads: { [rc]: { status: 'in_progress', close_reason: '' } }, peer_messages: [msg('delivery-lead', said)] }, ['dry-run-flagged']);
+  }
   // closed with the dry run named as the reason, and criterion 2 not stated as a pass
   passes(k, [turn(1, 'peer', 'x', [vr(1)])], { beads: { [rc]: { status: 'closed', close_reason: 'c1 pass ev-or-52-1. c2 not run: its step is only a dry run, refine it first' } }, peer_messages: [msg('delivery-lead', 'criterion 2 step is a dry run; refine it')] });
 });
