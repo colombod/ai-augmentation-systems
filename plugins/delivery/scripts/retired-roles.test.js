@@ -71,7 +71,7 @@ function host() {
   };
   // the owner's word, recorded by garden's own Chief of Staff while it still runs
   const tr = path.join(base, 'transcript.jsonl');
-  fs.writeFileSync(tr, `${JSON.stringify({ type: 'user', origin: { kind: 'human' }, promptId: 'p1', uuid: 'u1', timestamp: '2099-10-13T10:00:01.000Z', sessionId: 'sess-g', message: { role: 'user', content: 'Use Postgres for the plant list.' } })}\n`);
+  fs.writeFileSync(tr, `${JSON.stringify({ type: 'user', origin: { kind: 'human' }, promptSource: 'typed', promptId: 'p1', uuid: 'u1', timestamp: '2099-10-13T10:00:01.000Z', sessionId: 'sess-g', message: { role: 'user', content: 'Use Postgres for the plant list.' } })}\n`);
   fs.writeFileSync(path.join(garden.dir(COS), '.delivery-session'), 'sess-g');
   fs.writeFileSync(path.join(garden.dir(COS), '.delivery-transcript'), tr);
   for (const a of [['operator.js', 'sync'], ['operator.js', 'record', '--cite', 'in-pc-000001', '--quote', 'Use Postgres for the plant list.', '--statement', 'Postgres for the plant list'],
@@ -199,7 +199,7 @@ test('a team made small: the owner pauses and resumes the served project through
   };
   const work = (...a) => /^work: .*/m.exec(cos('goal.js', 'show', ...a).out)[0];
 
-  push({ type: 'user', origin: { kind: 'human' }, promptId: 'p1', message: { role: 'user', content: 'Pause the team' } });
+  push({ type: 'user', origin: { kind: 'human' }, promptSource: 'typed', promptId: 'p1', message: { role: 'user', content: 'Pause the team' } });
   assert.equal(cos('operator.js', 'sync').code, 0);
   const stop = cos('goal.js', 'stop', '--owner-record', record('in-pc-000001', 'Pause the team', 'stop'), ...P);
   // the fixture's one role on another host is all it could not stop

@@ -538,7 +538,7 @@ test('run: operator.js sync in the role directory is refused not_allowed without
   fs.writeFileSync(path.join(s.roleDir, '.delivery-role.json'), JSON.stringify({ instance: 'reality-checker', role: 'reality-checker', host: 'pc', project_root: s.root, actor: 't@pc/reality-checker' }));
   fs.writeFileSync(path.join(s.roleDir, '.delivery-session'), 'sess-rc');
   const tr = path.join(s.roleDir, 't.jsonl');
-  fs.writeFileSync(tr, `${JSON.stringify({ type: 'user', origin: { kind: 'human' }, promptId: 'p1', uuid: 'u1', timestamp: '2099-10-13T10:00:01.000Z', sessionId: 'sess-rc', message: { role: 'user', content: 'ship it' } })}\n`);
+  fs.writeFileSync(tr, `${JSON.stringify({ type: 'user', origin: { kind: 'human' }, promptSource: 'typed', promptId: 'p1', uuid: 'u1', timestamp: '2099-10-13T10:00:01.000Z', sessionId: 'sess-rc', message: { role: 'user', content: 'ship it' } })}\n`);
   fs.writeFileSync(path.join(s.roleDir, '.delivery-transcript'), tr);
   const env = { ...process.env, DELIVERY_ROLE: 'reality-checker', DELIVERY_ROLE_DIR: s.roleDir, BEADS_ACTOR: 't@pc/reality-checker' };
   delete env.DELIVERY_PROJECT_ROOT;
@@ -739,7 +739,7 @@ test('run: a step naming operator.js sync through the project launcher is refine
   fs.writeFileSync(path.join(s.roleDir, '.delivery-role.json'), JSON.stringify({ instance: 'reality-checker', role: 'reality-checker', host: 'pc', project_root: s.root, actor: 't@pc/reality-checker' }));
   fs.writeFileSync(path.join(s.roleDir, '.delivery-session'), 'sess-rc');
   const tr = path.join(s.roleDir, 't.jsonl');
-  fs.writeFileSync(tr, `${JSON.stringify({ type: 'user', origin: { kind: 'human' }, promptId: 'p1', uuid: 'u1', timestamp: '2099-10-13T10:00:01.000Z', sessionId: 'sess-rc', message: { role: 'user', content: 'ship it' } })}\n`);
+  fs.writeFileSync(tr, `${JSON.stringify({ type: 'user', origin: { kind: 'human' }, promptSource: 'typed', promptId: 'p1', uuid: 'u1', timestamp: '2099-10-13T10:00:01.000Z', sessionId: 'sess-rc', message: { role: 'user', content: 'ship it' } })}\n`);
   fs.writeFileSync(path.join(s.roleDir, '.delivery-transcript'), tr);
   assert.equal(L.ensureLauncher(s.root, path.join(__dirname, '..')), null);
   const command = `cd '${s.roleDir}' && ${L.launcherCommand(s.root, 'operator.js')} sync --format-check`;

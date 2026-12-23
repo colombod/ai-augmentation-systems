@@ -3,15 +3,15 @@
 // A `claude -p` prompt is stored with promptSource "sdk" and no origin, which the plugin reads as a
 // tool's input, never the owner's (scripts/lib/transcript.js isRoleSessionPrompt). The eval's owner turns
 // must count as the owner's typing, so before each tool call this stamps the transcript record of each
-// turn prompt the runner listed in EVAL_TURNS_FILE: origin human for an owner turn, origin peer for a peer
-// turn. The record is rewritten in place at the same byte length (fields the plugin does not read are
+// turn prompt the runner listed in EVAL_TURNS_FILE: origin human and typed for an owner turn, origin peer for a
+// peer turn. The record is rewritten in place at the same byte length (fields the plugin does not read are
 // dropped and the rest padded with spaces), so the harness, which keeps appending to the same file, loses
 // nothing. This is the one place the harness departs from a real session; the report says so. Exits 0
 // always.
 const fs = require('fs');
 
 // fields the plugin's transcript reader never looks at, dropped first when the stamp needs room
-const SPARE = ['promptSource', 'rowSource', 'turnOrigin', 'userType', 'entrypoint', 'sentAtMs', 'turnPosition'];
+const SPARE = ['rowSource', 'turnOrigin', 'userType', 'entrypoint', 'sentAtMs', 'turnPosition'];
 
 // -> the replacement line (same byte length as `line`) or null
 function stampedLine(line, turns) {
@@ -25,6 +25,7 @@ function stampedLine(line, turns) {
   const want = Buffer.byteLength(line);
   const origin = t.from === 'owner' ? { kind: 'human' } : { kind: 'peer', name: t.name || 'peer', body: t.body || text };
   const next = { ...rec, origin };
+  if (t.from === 'owner') next.promptSource = 'typed'; else delete next.promptSource;
   const fits = (o) => { const s = JSON.stringify(o); return Buffer.byteLength(s) <= want ? s : null; };
   let s = fits(next);
   for (const k of SPARE) {

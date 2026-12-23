@@ -99,7 +99,7 @@ function records(root) {
   // the owner's reply comes after the question it answers
   const said = new Date(Date.now() + 60e3).toISOString();
   const tr = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'brief-tr-')), 't.jsonl');
-  fs.writeFileSync(tr, `${JSON.stringify({ type: 'user', origin: { kind: 'human' }, promptId: 'p0', uuid: 'u0', timestamp: said, sessionId: SID, message: { role: 'user', content: 'Use Postgres for the orders service.' } })}\n`);
+  fs.writeFileSync(tr, `${JSON.stringify({ type: 'user', origin: { kind: 'human' }, promptSource: 'typed', promptId: 'p0', uuid: 'u0', timestamp: said, sessionId: SID, message: { role: 'user', content: 'Use Postgres for the orders service.' } })}\n`);
   const by = { instance: COS, role: COS, session_id: SID, host: 'pc', machine: R.machineId() };
   const scope = (beads) => ({ beads, labels: [], initiatives: [] });
   const ask = (text, beads) => R.recordQuestion({ projectRoot: root, text, asker: { instance: COS, role: COS, bead: null }, scope: scope(beads), by });

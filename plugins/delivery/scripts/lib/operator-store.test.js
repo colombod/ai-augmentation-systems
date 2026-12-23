@@ -53,7 +53,7 @@ let seq = 0;
 function say(root, host, ...texts) {
   const f = path.join(mk('opstore-tr-'), 't.jsonl');
   const sid = `s${++seq}`;
-  fs.writeFileSync(f, texts.map((t, i) => JSON.stringify({ type: 'user', origin: { kind: 'human' }, promptId: `${sid}-p${i}`, uuid: `${sid}-u${i}`,
+  fs.writeFileSync(f, texts.map((t, i) => JSON.stringify({ type: 'user', origin: { kind: 'human' }, promptSource: 'typed', promptId: `${sid}-p${i}`, uuid: `${sid}-u${i}`,
     timestamp: `2026-10-13T10:00:${String(i % 60).padStart(2, '0')}.000Z`, sessionId: sid, message: { role: 'user', content: t } })).join('\n') + '\n');
   return log.syncTranscript({ projectRoot: root, transcriptPath: f, sessionId: sid, instance: 'cos', role: 'chief-of-staff', host, now: new Date('2026-10-13T12:00:00Z') });
 }
@@ -765,7 +765,7 @@ test('round 3: an offline first fetch on a re-clone forks the host chain; quaran
   const good = git(h.hosta, 'config', '--get', 'remote.origin.url').trim();
   git(h.hosta, 'remote', 'set-url', 'origin', path.join(h.base, 'missing.git'));
   const tr = path.join(mk('opstore-tr2-'), 't.jsonl');
-  fs.writeFileSync(tr, JSON.stringify({ type: 'user', origin: { kind: 'human' }, promptId: 'off-p1', uuid: 'off-u1', timestamp: '2026-10-13T11:00:00.000Z', sessionId: 'off', message: { role: 'user', content: 'said while offline' } }) + '\n');
+  fs.writeFileSync(tr, JSON.stringify({ type: 'user', origin: { kind: 'human' }, promptSource: 'typed', promptId: 'off-p1', uuid: 'off-u1', timestamp: '2026-10-13T11:00:00.000Z', sessionId: 'off', message: { role: 'user', content: 'said while offline' } }) + '\n');
   const sync = () => log.syncTranscript({ projectRoot: h.hosta, transcriptPath: tr, sessionId: 'off', instance: 'cos', role: 'chief-of-staff', host: 'hosta', now: new Date('2026-10-13T12:00:00Z') });
   sync();
   assert.deepStrictEqual(log.listInputs(h.hosta).map((e) => e.id), ['in-hosta-000001'], 'the chain started over');

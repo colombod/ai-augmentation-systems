@@ -33,7 +33,7 @@ test('decision-record: a captured message and the decision citing it are written
   const root = mk('pii-proj-');
   const log = require('./lib/operator-log.js');
   const file = path.join(mk('pii-tr-'), 't.jsonl');
-  fs.writeFileSync(file, `${JSON.stringify({ type: 'user', origin: { kind: 'human' }, promptId: 'p1', uuid: 'u1', timestamp: '2099-10-13T10:00:00.000Z', sessionId: 's1', message: { role: 'user', content: SAID } })}\n`);
+  fs.writeFileSync(file, `${JSON.stringify({ type: 'user', origin: { kind: 'human' }, promptSource: 'typed', promptId: 'p1', uuid: 'u1', timestamp: '2099-10-13T10:00:00.000Z', sessionId: 's1', message: { role: 'user', content: SAID } })}\n`);
   assert.equal(log.syncTranscript({ projectRoot: root, transcriptPath: file, sessionId: 's1', instance: 'chief-of-staff', role: 'chief-of-staff', host: 'pc' }).added, 1);
   const stored = log.getInput(root, 'in-pc-000001');
   assert.equal(stored.text, CLEAN);
@@ -85,7 +85,7 @@ test('decision-record: a question box answer is captured without them', () => {
   // a typed answer keeps the message it answered without them too
   const typed = [
     { type: 'assistant', uuid: 'a9', timestamp: '2099-10-13T11:00:00.000Z', message: { role: 'assistant', content: [{ type: 'text', text: `Shall I ask ${MAIL}?` }] } },
-    { type: 'user', origin: { kind: 'human' }, promptId: 'p9', uuid: 'u9', timestamp: '2099-10-13T11:00:01.000Z', sessionId: 's2', message: { role: 'user', content: 'yes' } },
+    { type: 'user', origin: { kind: 'human' }, promptSource: 'typed', promptId: 'p9', uuid: 'u9', timestamp: '2099-10-13T11:00:01.000Z', sessionId: 's2', message: { role: 'user', content: 'yes' } },
   ];
   const second = path.join(mk('pii-tr-'), 't2.jsonl');
   fs.writeFileSync(second, typed.map((r) => JSON.stringify(r)).join('\n') + '\n');

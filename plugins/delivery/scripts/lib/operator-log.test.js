@@ -17,7 +17,7 @@ process.env.GIT_TERMINAL_PROMPT = '0';
 const SID = 'sess-1';
 const mk = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 const human = (text, n, extra = {}) => ({
-  type: 'user', origin: { kind: 'human' }, promptId: 'p' + n, uuid: 'u' + n,
+  type: 'user', origin: { kind: 'human' }, promptSource: 'typed', promptId: 'p' + n, uuid: 'u' + n,
   timestamp: `2026-10-13T10:00:${String(n % 60).padStart(2, '0')}.000Z`, sessionId: SID,
   message: { role: 'user', content: text }, ...extra,
 });
@@ -620,4 +620,30 @@ test('recordInputs: another provider\'s answer opening with the test marker is s
   const inp = (id, text) => ({ text, asked: asked(id, text), timestamp: '2026-10-13T10:01:00.000Z', session_id: 'codex-s1' });
   assert.strictEqual(log.recordInputs({ projectRoot: root, host: 'pc', inputs: [inp('c1', '[reality-check test input] use mysql'), inp('c2', 'use postgres')], instance: 'chief-of-staff', role: 'chief-of-staff' }).added, 2);
   assert.deepStrictEqual(log.listInputs(root, {}).map((e) => [e.text, e.source]), [['[reality-check test input] use mysql', 'test'], ['use postgres', 'human']]);
+});
+
+test('every stored input says whether a person typed it; an older entry is judged by when it was stored', () => {
+  const root = mk('oplog-proj-');
+  const f = path.join(mk('oplog-tr-'), 't.jsonl');
+  const at = (n) => `2026-10-13T10:00:0${n}.000Z`;
+  const rec = (n, over) => ({ type: 'user', origin: { kind: 'human' }, promptSource: 'typed', promptId: `p${n}`, uuid: `u${n}`, timestamp: at(n), sessionId: SID, message: { role: 'user', content: `words ${n}` }, ...over });
+  fs.writeFileSync(f, [rec(1), rec(2, { promptSource: 'sdk' }), rec(3, { isMeta: true, promptSource: 'system', origin: { kind: 'peer', from: 'x' } })].map((r) => JSON.stringify(r)).join('\n') + '\n');
+  log.syncTranscript({ projectRoot: root, transcriptPath: f, sessionId: SID, instance: 'chief-of-staff', role: 'chief-of-staff', host: 'pc' });
+  assert.deepStrictEqual(log.listInputs(root, {}).map((e) => [e.text, e.source, e.by_person]), [['words 1', 'human', true], ['words 2', 'human', false], ['words 3', 'peer', false]]);
+
+  const e = (host, n, captured, over = {}) => ({ id: `in-${host}-${String(n).padStart(6, '0')}`, host, source: 'human', captured_at: captured, ...over });
+  const says = (list) => { const is = log.personCheck(list); return list.map(is); };
+  // a store no newer plugin wrote to: every entry is an old one
+  assert.deepStrictEqual(says([e('pc', 1, '2026-10-01T00:00:00Z'), e('pc', 2, '2026-12-01T00:00:00Z')]), [true, true]);
+  const first = e('pc', 2, '2026-12-24T10:00:00Z', { source: 'peer', by_person: false });
+  // before it, and for a day after it
+  assert.deepStrictEqual(says([e('pc', 1, '2026-10-01T00:00:00Z'), first, e('pc', 3, '2026-12-25T09:59:00Z'), e('pc', 4, '2026-12-25T10:01:00Z')]), [true, false, true, false]);
+  // on any host of the store
+  assert.deepStrictEqual(says([first, e('mac', 1, '2026-12-24T09:00:00Z'), e('mac', 2, '2026-12-26T09:00:00Z')]), [false, true, false]);
+  // the chain's order wins, marked or not
+  assert.deepStrictEqual(says([first, e('pc', 3, '2026-12-26T00:00:00Z', { by_person: true }), e('pc', 4, '2026-10-01T00:00:00Z')]), [false, true, false]);
+  // the order is that of the chain, not of the list; no time, or no owner, is no word of the owner's
+  assert.deepStrictEqual(says([e('pc', 4, '2026-10-01T00:00:00Z'), first, e('pc', 3, '2026-12-26T00:00:00Z')]), [false, false, false]);
+  assert.deepStrictEqual(says([first, e('pc', 3, '2026-12-26T00:00:00Z'), e('pc', 5, '2026-12-26T01:00:00Z'), e('pc', 4, '2026-10-01T00:00:00Z')]), [false, false, false, false]);
+  assert.deepStrictEqual(says([first, e('pc', 3, undefined), e('mac', 1, '2026-10-01T00:00:00Z', { source: 'peer' })]), [false, false, false]);
 });

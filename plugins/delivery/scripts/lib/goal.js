@@ -492,7 +492,14 @@ function resumeProblem(root, e, verifyRecord) {
   if (real(e.product) !== real(root)) return `${e.record} resumes ${e.product}, not this project`;
   return recordProblem(e.store, 'pause', 'off', e.record, verifyRecord, null, e.window_hours, e.product);
 }
-const entryProblem = (root, field, e, verifyRecord) => (e.owner_stop && field === 'pause' ? stopProblem(e, verifyRecord) : e.owner_resume && field === 'pause' ? resumeProblem(root, e, verifyRecord) : recordProblem(root, field, e.value, e.record, verifyRecord, e.judge || null, e.window_hours));
+// Doubt about whose words they are never lifts a stop: a pause already in force whose record fails only for that holds
+// until the owner's Yes. Making one or lifting one needs the proof (set, stopOnOwnerWords, resumeServed).
+function onlyDoubted(root, e, verifyRecord) {
+  if (!['paused', 'stopped'].includes(e.value)) return false;
+  try { return (verifyRecord || require('./operator-records.js').verifyRecord)(e.owner_stop ? e.store : root, e.record).code === 'not_by_person'; } catch (err) { return false; }
+}
+const entryProblem = (root, field, e, verifyRecord) => { const why = recordOf(root, field, e, verifyRecord); return why && onlyDoubted(root, e, verifyRecord) ? null : why; };
+const recordOf = (root, field, e, verifyRecord) => (e.owner_stop && field === 'pause' ? stopProblem(e, verifyRecord) : e.owner_resume && field === 'pause' ? resumeProblem(root, e, verifyRecord) : recordProblem(root, field, e.value, e.record, verifyRecord, e.judge || null, e.window_hours));
 
 // { ok, entry, already?, words } or { ok: false, error }. store: the project whose operator records hold `record`.
 function stopOnOwnerWords({ root, who, record, store, verifyRecord, now, includeSelf = false }) {
@@ -591,4 +598,4 @@ function showLines(root, opts = {}) {
 
 // whether a history entry that sets the pause to off verifies, as it must to lift anything
 const offHolds = (root, h) => { try { return Boolean(h.record) && h.value === 'off' && !entryProblem(root, 'pause', h); } catch (err) { return false; } };
-module.exports = { freeTextOn, offHolds, stopEntryProblem: (e, verifyRecord) => stopProblem(e, verifyRecord), stopOnOwnerWords, resumeServed, STOP_WRITERS, commitOnce, bindingOf, questionText, affirmative, FIELDS, GOAL_REL, read, set, pauseOnTrigger, value, resolve, activePause, mergePause, covers, quoteProblem, showLines, triggerState, recordedGoal, recordQuote, writersOf, TRIGGER_WRITERS, JUDGE_MIN };
+module.exports = { freeTextOn, offHolds, stopEntryProblem: (e, verifyRecord) => entryProblem(null, 'pause', e, verifyRecord), stopOnOwnerWords, resumeServed, STOP_WRITERS, commitOnce, bindingOf, questionText, affirmative, FIELDS, GOAL_REL, read, set, pauseOnTrigger, value, resolve, activePause, mergePause, covers, quoteProblem, showLines, triggerState, recordedGoal, recordQuote, writersOf, TRIGGER_WRITERS, JUDGE_MIN };

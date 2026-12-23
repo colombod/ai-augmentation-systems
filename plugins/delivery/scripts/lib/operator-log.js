@@ -248,6 +248,9 @@ function appendLocked(projectRoot, host, inputs, idx, { sessionId, instance, rol
         instance: instance || null,
         role: role || null,
         source: inp.source,
+        // whether a person typed or tapped it (lib/transcript.js); on every entry from 0.65.35 on, so an entry
+        // without it was stored by an older plugin (personCheck)
+        by_person: inp.by_person === true,
         text: t.text,
         text_sha256: sha256(full),
         ext_id: extId,
@@ -282,7 +285,7 @@ function appendLocked(projectRoot, host, inputs, idx, { sessionId, instance, rol
 // Store operator inputs another writer captured, each carrying its delivery.confirmation record in
 // `asked` (the Codex port writes its own records under the contract): kept whole, its provider never
 // rewritten, and one provider event (event_id) stored once. inputs: [{ text, asked, timestamp,
-// session_id, ext_id?, uuid?, transcript_ref? }]. Returns { added }.
+// session_id, ext_id?, uuid?, transcript_ref? }]. Returns { added }. The writer answers for a person having given them.
 function recordInputs({ projectRoot, host: h, inputs, instance, role, now: at }) {
   const host = safeHost(h);
   const now = at ? new Date(at) : new Date();
@@ -295,7 +298,7 @@ function recordInputs({ projectRoot, host: h, inputs, instance, role, now: at })
   fs.mkdirSync(hostDir(projectRoot, host), { recursive: true });
   chain.withLock(path.join(hostDir(projectRoot, host), '.host.lock'), () => {
     const idx = loadIndex(projectRoot, host);
-    added = appendLocked(projectRoot, host, ok.map((i) => ({ ...i, source: transcript.marked('human', i.text), ext_id: i.ext_id || i.asked.event_id })), idx, { sessionId: null, instance, role, now, transcriptPath: null });
+    added = appendLocked(projectRoot, host, ok.map((i) => ({ ...i, by_person: true, source: transcript.marked('human', i.text), ext_id: i.ext_id || i.asked.event_id })), idx, { sessionId: null, instance, role, now, transcriptPath: null });
     if (added || idx.dirty) writeJsonAtomic(idx.file, { format: INDEX_FORMAT, last_id: idx.last_id, map: Object.fromEntries(idx.map) });
   });
   return { added };
@@ -380,6 +383,26 @@ function listInputs(projectRoot, opts = {}) {
   out.sort((a, b) => (Date.parse(a.captured_at) - Date.parse(b.captured_at)) || (a.host < b.host ? -1 : a.host > b.host ? 1 : 0) ||
     ((parseId(a.id) || {}).seq - (parseId(b.id) || {}).seq));
   return out;
+}
+
+// Whether each stored input is a person's own word: (entry) => true or false. An entry stored from 0.65.35 on says so
+// itself. An older one does not, and its transcript is often gone, so it is judged by when it was stored: it counts
+// when it dates from before the store's first entry with the mark, or within OLD_WRITER_MS after it, the time the
+// sessions already running need to come onto the new plugin. The chain's order wins: an entry that stands after one past
+// that limit is past it too.
+const OLD_WRITER_MS = 24 * 3600e3;
+function personCheck(entries) {
+  const seqOf = (e) => (parseId(e.id) || { seq: 0 }).seq;
+  const marked = entries.filter((e) => typeof e.by_person === 'boolean').map((e) => Date.parse(e.captured_at)).filter(Number.isFinite);
+  const limit = marked.length ? Math.min(...marked) + OLD_WRITER_MS : Infinity;
+  // per host, the first entry stored past the limit
+  const past = new Map();
+  for (const e of entries) if (!(Date.parse(e.captured_at) <= limit) && !(past.get(e.host) <= seqOf(e))) past.set(e.host, seqOf(e));
+  return (e) => {
+    if (e.source !== 'human') return false;
+    if (e.by_person !== undefined) return e.by_person === true;
+    return !(past.get(e.host) <= seqOf(e));
+  };
 }
 
 // Chain, sequence and text checks for one host, without consulting heads.
@@ -540,4 +563,4 @@ function unpublished(projectRoot, opts = {}) {
   return store.unpublished(projectRoot, { filter });
 }
 
-module.exports = { roleBoundary, roleSince, headsProblem, unpublished, dropHead, lastPublishReason, syncTranscript, recordInputs, getInput, listInputs, verifyInputs, publish, refresh, safeHost, parseId, listHosts, readHeads, setHead, opDir };
+module.exports = { roleBoundary, roleSince, headsProblem, unpublished, dropHead, lastPublishReason, syncTranscript, recordInputs, getInput, listInputs, personCheck, verifyInputs, publish, refresh, safeHost, parseId, listHosts, readHeads, setHead, opDir };

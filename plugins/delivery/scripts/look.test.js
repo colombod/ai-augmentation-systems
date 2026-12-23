@@ -471,6 +471,19 @@ test('what was not read is never called fine: the folder, the main build, the jo
   assert.equal(r.code, 0);
   m.sessions(m.running.filter((x) => x.sessionId !== 'acme-builder'));
   assert.match(m.one(m.acme).out, /and there is none: no item is claimed; open items alone start nobody\./);
+  // no repository, and the team's own record of builds: a red one there holds the build all the same
+  const andon = path.join(m.acme.root, '.delivery', 'andon');
+  const red = { n: 1, prev: 'start', type: 'ci', result: 'red', workflow: 'nightly', sha: 'abc1234', by: 'delivery-lead', at: new Date().toISOString() };
+  m.write(path.join(andon, 'pc.ndjson'), `${J(red)}\n`);
+  r = m.one(m.acme);
+  assert.match(r.out, /the build of the main branch is red\.\n   Why: nightly fails on main/);
+  assert.doesNotMatch(r.out, /not watched/);
+  // that record not readable: nobody can say the build is not red
+  fs.chmodSync(andon, 0);
+  r = m.one(m.acme);
+  fs.chmodSync(andon, 0o755);
+  assert.match(r.out, /Could not read the main build: andon cannot be read \(EACCES\)/);
+  assert.doesNotMatch(r.out, /not watched/);
 
   const n = machine();
   const at = (...p) => path.join(n.garden.root, '.delivery', ...p);
@@ -498,6 +511,8 @@ test('why roles do not run: only what was read is given as the cause', () => {
   // a pull request of the team is work in flight, one of somebody else is not
   m.program('gh', `[ "$1" = run ] && { echo '[]'; exit 0; }; echo '${J([{ number: 7, headRefName: 'team/builder-g-1' }, { number: 8, headRefName: 'mine' }])}'`);
   assert.match(m.one().out, /the automatic job starts them while work is in progress \(pull request #7\), and has not yet/);
+  m.program('gh', 'echo "not signed in" >&2; exit 4');
+  assert.match(m.one().out, /whether any is could not be read in full \(open pull requests of the team\)/);
   m.program('gh', 'echo "[]"');
   m.program('bd', 'echo "Error: database is corrupt" >&2; exit 1');
   const r = m.one();
@@ -564,6 +579,13 @@ test('a printed step that replaces or moves a file keeps the old bytes, each tim
     assert.deepEqual(kept(file), ['{ the first', '{ the second']);
     fs.writeFileSync(file, good);
   }
+  // the team file is gone: there is nothing to keep a copy of, and the step does not speak of one
+  const was = fs.readFileSync(team, 'utf8');
+  fs.rmSync(team);
+  const gone = m.one().out;
+  assert.match(gone, /Next: Put back git's last copy\. Who: a person at a terminal\.\n   git -C \S*garden checkout HEAD -- \.delivery\/team\/team\.json/);
+  assert.doesNotMatch(gone, /is kept beside it|mktemp/);
+  fs.writeFileSync(team, was);
   // git holds no good copy of the goal sheet: only the copy is made
   fs.writeFileSync(goal, '{ third'); git('commit', '-q', '-am', 'x');
   paste(m.one().out, /goal\.json/);
@@ -582,6 +604,7 @@ test('a damaged install record is not "no plugin", and no upgrade is offered for
   assert.match(r.out, /Could not read the plugin versions: the plugin install record cannot be read/);
   assert.match(r.out, /1 of 2 roles does not run: Builder\.\n   Why: the plugin install record cannot be read[^\n]*\n   Next: It needs a repair, and no command makes one\. Who: nobody may do this today/);
   assert.doesNotMatch(r.out, /no plugin|upgrade-teams|start --only/);
+  assert.match(r.out, /Next: The plugin install record needs a repair first, and no command makes one\. Who: nobody may do this today/);
   fs.writeFileSync(f, good);
   const file = path.join(m.garden.root, '.delivery', 'team', 'team.json');
   m.write(file, { ...JSON.parse(fs.readFileSync(file, 'utf8')), permission_mode: 'bypassPermissions' });
