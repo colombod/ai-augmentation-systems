@@ -117,8 +117,9 @@ function required(dir, base, head, opts = {}) {
     const here = declaredChecks(dir, 'HEAD', env);
     return here.declares || here.unreadable ? { error: s.missing, declared: true } : { none: true };
   }
-  // the base as it stands, then where the change started, then the change itself
-  const refs = [s.tip, s.from, head].filter(Boolean);
+  // the base as it stands, then where the change started, then the change itself; a branch cut from the newest base
+  // makes the first two one commit, read once
+  const refs = [...new Map([s.tip, s.from, head].filter(Boolean).map((r) => [C.resolveCommit(dir, r), r])).values()];
   const sides = refs.map((ref) => declaredChecks(dir, ref, env));
   const checks = {};
   for (const side of sides) for (const [id, commands] of Object.entries(side.checks)) if (!checks[id]) checks[id] = commands;

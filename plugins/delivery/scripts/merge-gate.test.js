@@ -755,11 +755,11 @@ test('merge-gate: a change to a plugin\'s tests and evaluations alone passes wit
   git('add', '-A'); git('commit', '-qm', 'app');
   let n = 0;
   // the pull request as GitHub lists it: `listed`, or what git says changed
-  const gate = (change, { listed, body = `Refs ${BEAD}`, checked } = {}) => {
+  const gate = (change, { listed, body = `Refs ${BEAD}`, checked, at = {} } = {}) => {
     git('checkout', '-q', '-b', `t${++n}`, 'main'); change(); git('add', '-A'); git('commit', '-qm', 't'); const sha = git('rev-parse', 'HEAD');
     const files = (listed || git('diff', '--name-only', 'main', sha).split('\n')).map((p) => ({ path: p, additions: 1, deletions: 0 }));
     git('checkout', '-q', 'main');
-    const st = path.join(h.root, 'gh-store.json'); const g = JSON.parse(fs.readFileSync(st, 'utf8')); g.contents[sha] = { [M]: v('1.0.0') }; fs.writeFileSync(st, JSON.stringify(g));
+    const st = path.join(h.root, 'gh-store.json'); const g = JSON.parse(fs.readFileSync(st, 'utf8')); g.contents[sha] = { [M]: v('1.0.0'), ...at }; fs.writeFileSync(st, JSON.stringify(g));
     h.setPr(478, (p) => Object.assign(p, { headRefOid: sha, baseRefName: 'main', files, body }));
     review_('delivery-lead', 'request 478 --reviewer agent-1');
     const rec = review_('delivery-lead', `record 478 --head ${sha} --result pass --by agent-1 --summary ok${checked ? ` --checked ${checked}` : ''}`);
@@ -794,8 +794,16 @@ test('merge-gate: a change to a plugin\'s tests and evaluations alone passes wit
   // main gains a script that loads the evaluations: their change reaches users, and owes every check
   put('plugins/app/scripts/b.js', "require('../evals/run.js');\n"); git('add', '-A'); git('commit', '-qm', 'loads them');
   const loaded = gate(() => put('plugins/app/evals/run.js', 'z;\n'), { body: `Refs ${BEAD}\n${none}` });
-  refused(loaded, /an installed copy may use plugins\/app\/evals\/run\.js \(plugins\/app\/scripts\/b\.js uses it\)/);
+  refused(loaded, /an installed copy may use plugins\/app\/evals\/run\.js \(plugins\/app\/scripts\/b\.js:1 names the evaluations folder\)/);
   refused(gate(() => put('plugins/app/evals/run.js', 'z;\n')), /changes what users see \(plugins\/app\/evals\/run\.js\)/);
+  // moved out of this plugin into another one's evaluations: GitHub names only the new path, and git the plugin it left
+  const O = 'plugins/other/.claude-plugin/plugin.json';
+  put(O, v('1.0.0')); git('add', '-A'); git('commit', '-qm', 'another plugin');
+  const st = path.join(h.root, 'gh-store.json');
+  const store = JSON.parse(fs.readFileSync(st, 'utf8')); store.contents.main[O] = v('1.0.0'); fs.writeFileSync(st, JSON.stringify(store));
+  const left = gate(() => { fs.mkdirSync(path.join(product, 'plugins/other/evals')); git('mv', 'plugins/app/scripts/a.js', 'plugins/other/evals/a.js'); },
+    { listed: ['plugins/other/evals/a.js'], body: `Refs ${BEAD}\n${none}`, at: { [O]: v('1.0.1') } });
+  refused(left, /plugins\/app is at 1\.0\.0 at the head, not above 1\.0\.0 on main[\s\S]*an installed copy may use plugins\/app\/scripts\/a\.js/);
 });
 
 // r7w: when GitHub cannot be read, or answers without the changed files, the gate already relies on

@@ -793,9 +793,16 @@ owner and is reviewed again; gates block only on authority or serious divergence
   needs no higher version: one that touches only what no installed copy uses, which is the plugin's own
   `evals/` folder and the `*.test.js` files under its `scripts/` and `hooks/scripts/`, and nothing else
   (`lib/never-runs.js`). The gate reads the changed files from git in the role's product checkout, where
-  a moved file counts under its old name too, and a listed file still needs the higher version when a
-  shipped file loads, names or links it (this reference naming a test file is enough), when shipped code
-  spells the evaluations folder, or when any of this cannot be read; the refusal names the file. A pass
+  a moved file counts under its old name too, for the plugin it left as well as the one it joined. A
+  listed file still needs the higher version when some file of the repository could use it, at the
+  head, on the base branch or where the change started. The test reads words, not code, and is wide on
+  purpose, since a needless version costs a number and a missed one hides a change from users: any file
+  that has the word `evals` in it, even in a comment, uses every evaluation; any file that names a
+  test file (`a.test`) uses that one; and a file pattern, a test name made at run time, a script that
+  lists its own folder, a symbolic link or a file that cannot be read uses them all. The refusal gives
+  the file and line. Skills, commands, agents, roles, templates and the marketplace count like code. Not
+  counted: documents for people (a plugin's or the repository's `docs/` pages and top-level Markdown
+  files, such as this reference), the team's and CI's own records, and the test runner. A pass
   without a higher version is printed as a warning line. When gh cannot read the pull request or its list of changed files, the gate already stands
   on the record for the head and CI, and the version step is skipped with it. A new commit changes the head, so the old
   review no longer counts. A change users can see also needs a doc-impact line in its description,
