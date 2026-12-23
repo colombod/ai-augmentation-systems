@@ -12,13 +12,13 @@ delivery gives you a team of Claude Code sessions, one per role, that plan and s
 - Node 18 or later, and git.
 - beads: `bd` on the PATH. **Beads** are the team's work items; `/delivery:start` sets them up on every machine, synced through the project repo ([Setting up beads](quickstart.md#setting-up-beads)).
 - A private **project repo** (the plan, the team manifest, your decisions) and, for an existing product, its **product repo** (code only).
-- This plugin installed: `/plugin install delivery@ai-augmentation-systems`.
+- This plugin installed for the folder you start from: `claude plugin install delivery@ai-augmentation-systems --scope local`.
 
 `/delivery:start` checks all of these for you and names the fix for anything missing.
 
 ### Start a new project in 3 steps
 
-1. **Install the plugin:** `/plugin install delivery@ai-augmentation-systems` (the repository README has the marketplace step).
+1. **Install the plugin** in the project's folder: `claude plugin install delivery@ai-augmentation-systems --scope local` (the repository README has the marketplace step).
 2. **Run `/delivery:start`** in an ordinary Claude Code session, outside any role directory. It asks for the project repo, the product repo, the host name, the preset, the model profile and the permission mode, shows a dry run, then writes the team manifest, creates the beads database, prepares one directory per role and prints the command that starts each session.
 3. **Talk to the Chief of Staff.** `/delivery:start` starts every role session itself (`start.js --launch --keep-alive`), in auto mode, and each joins the team; it prints the one command that opens the Chief of Staff.
 
