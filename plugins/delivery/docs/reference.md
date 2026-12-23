@@ -1562,7 +1562,16 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
        refused there: `watchdog.js run` and `wake`. What a pass does is decided by the plugin from the project's
        record, not by its caller, and the suite's own tests of the host job run it as a real child inside the
        suite's sandbox, where it cannot be told from a role session's command in a sandbox of its own; a role
-       session that wraps `watchdog.js run` in a sandbox and blanks its variables still gets a pass run. A
+       session that wraps `watchdog.js run` in a sandbox and blanks its variables still gets a pass run.
+       **Known gap: a container that is itself a user namespace** (rootless podman or docker, Gitpod, unprivileged
+       LXC) reads as such a sandbox with no session anywhere, so there everything in the list above is refused
+       from a shell, from a plain session and from the host job alike, where before 0.65.24 only `watchdog.js
+       install --apply`, `uninstall` and `upgrade-teams.js` were. The refusal says so. The way round is the role
+       session that may run the command, which is read as its role there too: from the Chief of Staff's own
+       session, `watchdog.js install --apply`, `upgrade-teams.js` for its project and `team-revive.js start`. Two
+       things have no way round there yet: a first setup (`start.js` prepares the role folders before any role
+       session exists, and is refused), and the host job's automatic upgrade (each attempt is refused inside and
+       recorded as failed; the Chief of Staff runs `upgrade-teams.js` instead). A
        process namespace made by the machine's administrator (a container in the machine's own user namespace) is
        not such a sandbox: with nothing naming a role a command installs there as a shell does. The test suite
        runs inside one (`scripts/testing/run-tests.js`), in a cgroup namespace of its own so that a role session's

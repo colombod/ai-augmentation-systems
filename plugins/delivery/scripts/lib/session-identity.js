@@ -757,8 +757,12 @@ const DROPPED = 'DELIVERY_ROLE_DROPPED';
 //   - a session hosted by Claude Code's background service, where that service runs inside a role session's unit:
 //     the service was started from that role session and starts a session for whoever asks, the role session
 //     included, so who asked for this one cannot be read.
+// Known gap (second review of 0.65.24): a container that is itself a user namespace reads as such a sandbox, with
+// no session anywhere, so what only a run from outside may write is refused there from a shell, a plain session
+// and the host job alike. The reason says so, and what works there: the role session that may run the command.
+const CONTAINER_GAP = 'a container that is itself a user namespace, such as rootless podman, Gitpod or unprivileged LXC, reads the same: a known gap, and there it runs from the Chief of Staff\'s own session';
 function hidden(id) {
-  if (id && id.kind === 'unknown' && id.selfMade) return `whether a role session runs this command cannot be read (${id.why}), and this sandbox is one any session can make around a command, so it is not taken as a run from outside any role session`;
+  if (id && id.kind === 'unknown' && id.selfMade) return `whether a role session runs this command cannot be read (${id.why}), and this sandbox is one any session can make around a command, so it is not taken as a run from outside any role session (${CONTAINER_GAP})`;
   if (id && id.kind === 'plain' && id.hosted && id.unit) return `the Claude Code session that runs this command is hosted by Claude Code's background service, which runs inside ${id.unit}, the unit of a role session: the service starts a session for whoever asks, that role session included, so it is not taken as a run from outside any role session`;
   return null;
 }

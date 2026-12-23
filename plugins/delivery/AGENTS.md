@@ -70,6 +70,16 @@ broken many times; the owner must never have to check that they are followed.
    Known gap against this rule: pull requests, reviews and the merge gate work through GitHub (`gh`,
    `product_github`). A product on another forge (a self-hosted Gitea, GitLab) is not supported yet.
 
+   Known gap against this rule: a host that is itself a user namespace (a rootless podman or docker
+   container, Gitpod, unprivileged LXC). The session check (`scripts/lib/session-identity.js`) cannot
+   tell such a host from a sandbox a role session made around a command, so what only a run from
+   outside any session may write is refused there, from a shell, a plain session and the host job
+   alike. A first setup (`start.js`) does not run there, and the host job's automatic upgrade fails
+   each attempt. The way round, for a team already in place, is the Chief of Staff's own session,
+   which is read as its role there: `watchdog.js install --apply`, `upgrade-teams.js` and
+   `team-revive.js start` run from it. The refusal says so (`docs/reference.md`, "Which session runs
+   the command", point 7).
+
 2. **The owner is never the messenger.** Roles reach each other through the plugin (messages, the
    inbox, the watchdog); a step that needs the owner to carry a message, approve a routine action or
    start a session is a defect in the plugin (team rule 0).

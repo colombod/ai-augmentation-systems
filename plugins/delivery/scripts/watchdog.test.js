@@ -3140,14 +3140,14 @@ test('rule 4: where the processes above cannot be read and the command names a r
   for (const args of [['install', '--apply', '--project', w.a.root], ['uninstall', '--project', w.a.root], ['install', '--apply', '--project', w.b.root]]) {
     const wrapped = w.run(w.a.dir(COS), args, { cwd: w.scratch, env: { ...BLANK }, procs: sealed, home: w.home });
     assert.equal(wrapped.code, 1, wrapped.out);
-    assert.match(wrapped.out, new RegExp(`^watchdog\\.js: ${args[0]}${args[0] === 'install' ? ' --apply' : ''} is refused: whether a role session runs this command cannot be read \\(process 1 here is bwrap, .*\\), and this sandbox is one any session can make around a command, so it is not taken as a run from outside any role session\\. What works: run it as a command of the Chief of Staff's or the host manager's own session, outside any sandbox, or from a shell that no Claude session started\\.$`));
+    assert.match(wrapped.out, new RegExp(`^watchdog\\.js: ${args[0]}${args[0] === 'install' ? ' --apply' : ''} is refused: whether a role session runs this command cannot be read \\(process 1 here is bwrap, .*\\), and this sandbox is one any session can make around a command, so it is not taken as a run from outside any role session \\(a container that is itself a user namespace, .* a known gap, and there it runs from the Chief of Staff's own session\\)\\. What works: run it as a command of the Chief of Staff's or the host manager's own session, outside any sandbox, or from a shell that no Claude session started\\.$`));
   }
   // the same from a user namespace that keeps the machine's processes in view (no process namespace of its own),
   // where the command can lay other entries over those above it: with or without a plain session shown above
   for (const list of [[{ comm: 'node' }, { comm: 'bash' }], [{ comm: 'node' }, claude(w.scratch)]]) {
     const inNs = w.run(w.a.dir(COS), ['install', '--apply', '--project', w.b.root], { cwd: w.scratch, env: { ...BLANK }, procs: tree(list, { selfMade: true }), home: w.home });
     assert.equal(inNs.code, 1, inNs.out);
-    assert.match(inNs.out, /^watchdog\.js: install --apply is refused: whether a role session runs this command cannot be read \(this command runs in a user namespace of its own, .*\), and this sandbox is one any session can make around a command, so it is not taken as a run from outside any role session\./);
+    assert.match(inNs.out, /^watchdog\.js: install --apply is refused: whether a role session runs this command cannot be read \(this command runs in a user namespace of its own, .*\), and this sandbox is one any session can make around a command, so it is not taken as a run from outside any role session \(a container that is itself a user namespace, such as rootless podman, Gitpod or unprivileged LXC, reads the same: a known gap, and there it runs from the Chief of Staff's own session\)\./);
   }
   // process 1 named systemd inside such a sandbox (bwrap --as-pid-1 with a program of that name) is not the machine's
   const named = tree([{ comm: 'node' }, { comm: 'systemd' }], { sandbox: true });

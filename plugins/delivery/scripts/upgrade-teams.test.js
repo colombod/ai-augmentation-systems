@@ -332,7 +332,7 @@ test('upgrade-teams: a role session with every role variable blank on the comman
   // blank variables inside a sandbox any session can make around a command are not a run from outside either
   const wrapped = run(t, sealed);
   assert.equal(wrapped.code, 1);
-  assert.match(wrapped.out, /^upgrade-teams\.js: refused: whether a role session runs this command cannot be read \(process 1 here is bwrap.*\), and this sandbox is one any session can make around a command, so it is not taken as a run from outside any role session\. Run it outside the sandbox\.$/);
+  assert.match(wrapped.out, /^upgrade-teams\.js: refused: whether a role session runs this command cannot be read \(process 1 here is bwrap.*\), and this sandbox is one any session can make around a command, so it is not taken as a run from outside any role session \(a container that is itself a user namespace, .* a known gap, and there it runs from the Chief of Staff's own session\)\. Run it outside the sandbox\.$/);
   // nor is a session Claude Code's background service hosts inside a role session's unit: that role session can
   // ask the service for one. A dry run changes nothing and still runs
   const hosted = FP.hostedSession(t.h.base, { unit: 'delivery-role-chief-of-staff-0a1b2c3d.service' });

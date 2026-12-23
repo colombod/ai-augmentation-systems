@@ -631,7 +631,7 @@ test('when the first git cannot read the repository the next is asked, and only 
 
 test('a sandbox any session can make around a command is not a run from outside for a write (finding 5)', () => {
   const sealed = SI.identify({ procs: tree([{ comm: 'node' }, { comm: 'bash' }, { comm: 'bwrap' }], { sandbox: true }) });
-  const H = /^whether a role session runs this command cannot be read \(process 1 here is bwrap, .*\), and this sandbox is one any session can make around a command, so it is not taken as a run from outside any role session$/;
+  const H = /^whether a role session runs this command cannot be read \(process 1 here is bwrap, .*\), and this sandbox is one any session can make around a command, so it is not taken as a run from outside any role session \(a container that is itself a user namespace, such as rootless podman, Gitpod or unprivileged LXC, reads the same: a known gap, and there it runs from the Chief of Staff's own session\)$/;
   assert.match(SI.hidden(sealed), H);
   // a read takes it as from outside and is told why that is not established; a write is refused
   const read = SI.judge(sealed, os.tmpdir(), {});
@@ -639,7 +639,7 @@ test('a sandbox any session can make around a command is not a run from outside 
   assert.match(read.hidden, H);
   const write = SI.judge(sealed, os.tmpdir(), {}, { writes: true });
   assert.equal(write.outside, undefined);
-  assert.match(write.refused, /so it is not taken as a run from outside any role session\. Run it outside the sandbox$/);
+  assert.match(write.refused, /so it is not taken as a run from outside any role session \(a container that is itself a user namespace, .* a known gap, and there it runs from the Chief of Staff's own session\)\. Run it outside the sandbox$/);
   // the same inside a user namespace that shows the machine's own processes
   assert.match(SI.judge(SI.identify({ procs: tree([{ comm: 'node' }, { comm: 'bash' }], { selfMade: true }) }), os.tmpdir(), {}, { writes: true }).refused, /cannot be read/);
   // a container the machine's administrator runs, a platform with no reader, and a run from outside are not such a sandbox
