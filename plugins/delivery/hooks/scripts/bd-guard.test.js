@@ -1,4 +1,7 @@
 // hooks/scripts/bd-guard.test.js
+// The functions tested here judge nothing in a role session: the hook that called them is gone (0.65.31, unregistered
+// since 0.44.0). A refusal below is what the function answers, not what a session meets; that is
+// scripts/testing/role-harness.js. They stay, tested, until bd-guard.js is reduced to what hooks/scripts/role-gate.js reads.
 require('../../scripts/testing/role-env.js').clearRoleEnv();
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -57,7 +60,7 @@ test('a lookup that throws, or an unknown bead, allows', () => {
   assert.equal(decideBd({ command: 'bd update ex-9 --claim', actor: 'a', staleHours: 2, bd: fakeBd({}), now: NOW }), null);
 });
 
-// ---- hook entry (subprocess) ----
+// ---- a prepared role folder ----
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -80,23 +83,7 @@ function preparedRole(instance) {
   return { projectRoot, roleDir };
 }
 
-function runHook(script, input, env) {
-  return execFileSync(process.execPath, [path.join(__dirname, script)], { input: JSON.stringify(input), env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'] }).toString();
-}
-
-test('A: bd-guard hook judges Monitor and PowerShell commands like Bash, and is inert without a role', () => {
-  const { roleDir } = preparedRole('builder-1');
-  const env = { DELIVERY_ROLE: 'builder-1', CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT };
-  for (const tool of ['Bash', 'Monitor', 'PowerShell']) {
-    const out = runHook('bd-guard-hook.js', { cwd: roleDir, session_id: 's', tool_name: tool, tool_input: { command: 'bd dep add x y' } }, env);
-    const json = JSON.parse(out);
-    assert.equal(json.hookSpecificOutput.permissionDecision, 'deny', tool);
-    assert.match(json.hookSpecificOutput.permissionDecisionReason, /structure belongs to the Delivery Manager/);
-  }
-  assert.equal(runHook('bd-guard-hook.js', { cwd: roleDir, session_id: 's', tool_name: 'Monitor', tool_input: { command: 'bd dep add x y' } }, { DELIVERY_ROLE: 'other' }), '');
-});
-
-// Final wave C: hooks run bd from the project root with BEADS_DIR defaulted, so bd is reachable
+// Final wave C: bd runs from the project root with BEADS_DIR defaulted, so bd is reachable
 // from a role directory. A probe `bd` records where it ran and what BEADS_DIR it saw.
 function probeBd(showJson, listJson) {
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'bdg-bin-'));
@@ -105,27 +92,15 @@ function probeBd(showJson, listJson) {
   return { bin, out };
 }
 
-function runHookClean(script, input, env, unset) {
-  const full = { ...process.env, ...env };
-  for (const k of unset || []) delete full[k];
-  return execFileSync(process.execPath, [path.join(__dirname, script)], { input: JSON.stringify(input), env: full, stdio: ['pipe', 'pipe', 'pipe'] }).toString();
-}
-
-test('C: bd-guard hook and the claim-note check run bd at the project root with BEADS_DIR defaulted', () => {
+test('C: the claim-note check runs bd at the project root with BEADS_DIR defaulted', () => {
   const { projectRoot, roleDir } = preparedRole('builder-1');
   fs.mkdirSync(path.join(projectRoot, '.beads'));
-  const live = new Date().toISOString();
   const { bin, out } = probeBd(
-    JSON.stringify([{ id: 'ex-1', status: 'in_progress', assignee: 'bob@pc/builder-2', updated_at: live }]),
+    '[]',
     JSON.stringify([{ id: 'ex-1', status: 'in_progress', assignee: 'tester@pc/builder-1', updated_at: '2000-01-01T00:00:00Z' }]),
   );
   const env = { DELIVERY_ROLE: 'builder-1', BEADS_ACTOR: 'tester@pc/builder-1', CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
   const real = (p) => fs.realpathSync(p);
-  const d = runHookClean('bd-guard-hook.js', { cwd: roleDir, session_id: 's', tool_name: 'Bash', tool_input: { command: 'bd update ex-1 --claim' } }, env, ['BEADS_DIR']);
-  assert.match(JSON.parse(d).hookSpecificOutput.permissionDecisionReason, /claimed by bob@pc\/builder-2/);
-  let [cwd, beadsDir] = fs.readFileSync(out, 'utf8').split('\n');
-  assert.equal(cwd, real(projectRoot));
-  assert.equal(beadsDir, path.join(projectRoot, '.beads'));
   // the claim-note check (turn.js) over a bd made as role-context.js says to make it
   const { decideStop, markTurnStart } = require('./turn.js');
   const { bdOptionsFor } = require('./role-context.js');
@@ -142,7 +117,7 @@ test('C: bd-guard hook and the claim-note check run bd at the project root with 
     } finally { keys.forEach((k, i) => { if (prev[i] === undefined) delete process.env[k]; else process.env[k] = prev[i]; }); }
   };
   assert.match(claimCheck().reason, /left no note/);
-  [cwd, beadsDir] = fs.readFileSync(out, 'utf8').split('\n');
+  const [cwd, beadsDir] = fs.readFileSync(out, 'utf8').split('\n');
   assert.equal(cwd, real(projectRoot));
   assert.equal(beadsDir, path.join(projectRoot, '.beads'));
   // A BEADS_DIR the user set is kept.
@@ -330,15 +305,6 @@ test('H.2: -a and -s count as claim changes; a live claim cannot be closed by so
   assert.equal(run('bd close ex-1 --reason "EVIDENCE: done"', 'bob@pc/builder-2'), null);
   assert.equal(run('bd close ex-2 --reason "EVIDENCE: done"'), null);
   assert.match(run('bd close ex-1 --reason "done"').reason, /live claim/);
-});
-
-test('D: the bd-guard hook passes the role, so a builder cannot add a dependency and the Delivery Manager can', () => {
-  const env = (instance) => ({ DELIVERY_ROLE: instance, CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT });
-  const b = preparedRole('builder-1');
-  const out = runHook('bd-guard-hook.js', { cwd: b.roleDir, session_id: 's', tool_name: 'Bash', tool_input: { command: 'bd dep add ex-1 ex-2' } }, env('builder-1'));
-  assert.match(JSON.parse(out).hookSpecificOutput.permissionDecisionReason, /structure belongs to the Delivery Manager/);
-  const dl = preparedRole('delivery-lead');
-  assert.equal(runHook('bd-guard-hook.js', { cwd: dl.roleDir, session_id: 's', tool_name: 'Bash', tool_input: { command: 'bd dep add ex-1 ex-2' } }, env('delivery-lead')), '');
 });
 
 // Final wave H.4: a configured staleness of 0 stays 0; missing means 2.
@@ -559,25 +525,4 @@ test('1a judge (fake provider): shippable_unit "partial" at claim and divergence
     server.closeAllConnections(); server.close();
     if (saved === undefined) delete process.env.TYPESAFE_API_KEY; else process.env.TYPESAFE_API_KEY = saved;
   }
-});
-
-test('1a hook: a close without rows is denied; a claim with a gap is allowed with a warning written to the ledger', () => {
-  const { projectRoot, roleDir } = preparedRole('builder-1');
-  const fixture = makeProject({ story: STORY.replace(/## Measurement plan[\s\S]*?(?=## Shippable)/, '') });
-  fs.cpSync(path.join(fixture, '.delivery', 'initiatives'), path.join(projectRoot, '.delivery', 'initiatives'), { recursive: true });
-  fs.cpSync(path.join(fixture, '.delivery', 'stories'), path.join(projectRoot, '.delivery', 'stories'), { recursive: true });
-  // its reality-check script too, as materialise plans it: without one the claim is refused (R-33)
-  fs.cpSync(path.join(fixture, '.delivery', 'reality-checks'), path.join(projectRoot, '.delivery', 'reality-checks'), { recursive: true });
-  // the probe bd answers every show with this bead, so it has no parent here
-  const bead = storyBead({ assignee: 'tester@pc/builder-1', parent: null, updated_at: NOW, metadata: { ready_hash: G.storyHash(G.parseStory(STORY.replace(/## Measurement plan[\s\S]*?(?=## Shippable)/, ''))), deployed_sha: 'd478aa11' } });
-  const { bin } = probeBd(JSON.stringify([bead]).replace(/'/g, ''), '[]');
-  const env = { DELIVERY_ROLE: 'builder-1', BEADS_ACTOR: 'tester@pc/builder-1', CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT, PATH: `${bin}${path.delimiter}${process.env.PATH}`, TYPESAFE_API_KEY: 'fake', DELIVERY_JUDGE_ENDPOINT: 'http://127.0.0.1:9' };
-  const hook = (command) => runHookClean('bd-guard-hook.js', { cwd: roleDir, session_id: 's', tool_name: 'Bash', tool_input: { command } }, env);
-  const closed = JSON.parse(hook('bd close ex-vault-0n9-3 --reason "EVIDENCE: works"'));
-  assert.equal(closed.hookSpecificOutput.permissionDecision, 'deny');
-  assert.match(closed.hookSpecificOutput.permissionDecisionReason, /1: no pass row/);
-  const claimed = JSON.parse(hook('bd update ex-vault-0n9-3 --claim'));
-  assert.equal(claimed.hookSpecificOutput.permissionDecision, undefined);
-  assert.match(claimed.systemMessage, /w-builder-1-[a-z0-9]+ R-19 ex-vault-0n9-3: no Measurement plan/);
-  assert.deepEqual(require('../../scripts/lib/warnings.js').list(projectRoot).map((w) => w.kind), ['measurement-plan']);
 });

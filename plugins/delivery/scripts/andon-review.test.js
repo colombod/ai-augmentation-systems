@@ -1,6 +1,7 @@
 // scripts/andon-review.test.js — the PR 57 review findings on stop the line (R-22) and flow (R-23), each
-// replayed first as a failing case: through the real lane and bd-guard hooks where a claim decides it,
-// on the library where a rule does.
+// replayed first as a failing case: through role sessions (testing/role-harness.js) where a script decides it,
+// on the library where a rule does. What a stop holds back is what the plan and the Delivery Manager's pass offer
+// (h.offered); a claim typed by hand is refused by nothing.
 require('./testing/role-env.js').clearRoleEnv();
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -16,10 +17,9 @@ const { makeProject, storyBead, shipped } = require('./testing/gate-fixture.js')
 const ID = 'ex-vault-0n9-3';
 const DM = { roleId: 'delivery-lead', instance: 'delivery-lead' };
 const story = (id, over = {}) => ({ id, title: `Story ${id}`, parent: 'ex-vault-ph1', labels: ['roadmap', 'phase-1', 'story'], ...over, metadata: { surface: 'S1', area: 'collection', ...(over.metadata || {}) } });
-const claim = (h, inst, id) => h.bash(inst, `bd update ${id} --claim`);
 const SECTIONS = "--cause 'The connector read only https links; plain chat hands the tool a local path.' --class 'Every tool that takes a file assumed an https link.' --countermeasure 'All file tools take both forms; a contract test feeds each a local path.' --check 'The reality check on the deployed build passed.'";
 
-// 10-17 through the lane: the failed run, the A3 drafted, a fix linked by the story id
+// 10-17 through role sessions: the failed run, the A3 drafted, a fix linked by the story id
 function intake(extra = {}) {
   const beads = {
     [ID]: storyBead({ assignee: 'dev@pc/builder-1', metadata: { story: 'vault-0n9-3', authors: [{ actor: 'dev@pc/builder-1', role: 'builder' }] } }),
@@ -68,13 +68,13 @@ test('B1: once the A3 closes the lift is final: a later deploy of the story does
   const { a3 } = h.fail();
   // the documented story-id form of fixes: (Copilot 897)
   h.bash('delivery-lead', `bd create --id ex-fix-intake --title 'Files do not arrive in plain chat' --labels bug --metadata '{"fixes":"vault-0n9-3","area":"collection"}'`);
-  assert.equal(claim(h, 'builder-1', 'ex-fix-intake').deny, null, 'fixes: <story id> is a linked fix');
+  assert.equal(h.offered('ex-fix-intake'), true, 'fixes: <story id> is a linked fix');
   h.merged('ex-fix-intake', 501);
   h.deploy('e5550000', 'v1.4.3');
   const pass = evIdOf(h.run(1, 'pass', 'v1.4.3').out);
   assert.equal(h.a3('delivery-lead', `close ${a3} --fix ex-fix-intake --proof ${pass} ${SECTIONS}`).code, 0);
   h.deploy('f6660000', 'v1.4.4');
-  assert.equal(claim(h, 'builder-2', 'ex-vault-0n9-4').deny, null, 'a deploy after the close is no new stop');
+  assert.equal(h.offered('ex-vault-0n9-4'), true, 'a deploy after the close is no new stop');
   assert.doesNotMatch(h.bash('delivery-lead', `${h.script('andon.js')} show`).out, /Stopped/);
 });
 
@@ -204,9 +204,10 @@ test('Copilot 837 848: a cancelled retry keeps main red; a run that finishes red
   assert.deepEqual([ciOf(root, [red, green, late]).red, ciOf(root, [red, green, late]).since], [true, '2026-10-09T02:00:00Z']);
 });
 
-test('M4: the red-main refusal names the repository and branch it read', () => {
+test('M4: a red main names the repository and branch it read, and nothing but its fixes is offered', () => {
   const h = harness({ beads: { 'ex-a': story('ex-a') }, runs: [run(1, 'ci', 'failure', '2026-10-09T00:00:00Z')] });
-  assert.match(claim(h, 'builder-1', 'ex-a').deny, /D3: CI on example\/example main is red since 2026-10-09T00:00 \(ci\)/);
+  assert.equal(h.offered('ex-a'), false);
+  assert.match(h.bash('delivery-lead', `${h.script('andon.js')} show`).out, /Stopped: CI on example\/example main red since 2026-10-09T00:00:00Z/);
 });
 
 test('I1: a flaky test only warns until the Delivery Manager confirms it, its area is named and no A3 is opened in 24 h', () => {
@@ -216,19 +217,15 @@ test('I1: a flaky test only warns until the Delivery Manager confirms it, its ar
   const ago = new Date(Date.now() - 25 * 3600e3).toISOString();
   const rec = andon.main(['flaky', 'search.spec', '--sha', 'c195aa00', '--fail-run', '1', '--pass-run', '2', '--area', 'collection'], { who: { root, roleId: 'builder', instance: 'builder-2' }, now: ago });
   assert.match(rec.out, /unconfirmed until the Delivery Manager confirms it \(andon\.js flaky confirm search\.spec\)/);
-  const warned = claim(h, 'builder-1', 'ex-a');
-  assert.equal(warned.deny, null, 'a builder\'s record alone never stops an area');
-  assert.match(warned.ctx, /search\.spec is flaky .*its A3 is overdue/);
+  assert.equal(h.offered('ex-a'), true, 'a builder\'s record alone never stops an area');
   assert.match(h.bash('builder-1', `${h.script('andon.js')} flaky confirm search.spec`).out, /the Delivery Manager's to do/);
   assert.equal(h.bash('delivery-lead', `${h.script('andon.js')} flaky confirm search.spec`).code, 0);
-  assert.match(claim(h, 'builder-1', 'ex-b').deny, /D3: search\.spec failed then passed on c195aa00, confirmed, and no A3 was opened within 24 h/);
+  assert.equal(h.offered('ex-b'), false);
   h.bash('delivery-lead', `${h.script('a3.js')} new --trigger flaky:search.spec`);
-  assert.equal(claim(h, 'builder-1', 'ex-b').deny, null, 'an A3 opened (late) lifts the stop; the warning stays until it closes');
+  assert.equal(h.offered('ex-b'), true, 'an A3 opened (late) lifts the stop; the warning stays until it closes');
   // with no area named, never a product-wide stop
   andon.main(['flaky', 'all.spec', '--sha', 'c195aa00', '--fail-run', '3', '--pass-run', '4'], { who: { root, ...DM }, now: ago });
-  const c = claim(h, 'builder-2', 'ex-c');
-  assert.equal(c.deny, null);
-  assert.match(c.ctx, /all\.spec is flaky/);
+  assert.equal(h.offered('ex-c'), true);
 });
 
 // two fixes merged on one symptom: the merged rows and beads fixChain reads
@@ -263,15 +260,6 @@ test('Copilot 888 and M2: only the acknowledgement answers a spike, merges befor
   assert.deepEqual(AN.symptomsOf(k.root, k.mem.get('ex-14')), ['fixes .delivery/reviews/sec.md#F1'], 'a finding bead counts too');
 });
 
-test('M1: a lane refuses deleting the andon ledger by a glob or by its parent folder', () => {
-  const h = harness({ beads: {} });
-  AN.append(h.root, { type: 'ci', result: 'red', sha: 'c195aa00', run: '195', at: '2026-10-09T00:00:00Z' }, 'delivery-lead');
-  for (const cmd of [`cd ${h.root}/.delivery && rm -rf an*`, `rm -rf ${h.root}/.delivery`, `rm ${h.root}/.delivery/andon/*.ndjson`, `mv ${h.root}/.delivery/a?don /tmp/x`]) {
-    assert.match(h.bash('builder-1', cmd, { run: false }).deny || '', /andon ledger in \.delivery\/andon\/ is written only by/, cmd);
-  }
-  assert.equal(h.bash('builder-1', `rm -rf ${h.root}/.delivery/scratch-notes`, { run: false }).deny, null, 'other folders are the lane\'s own business');
-});
-
 test('M3: the plain line names the area or says unassigned, never an id; the flaky line says which area waits', () => {
   const s = { stops: [{ area: 'ex-vault-ph1', areaName: null, title: 'Import', what: null, stage: 'the cause is being looked into' }], ci: { red: false }, flaky: [{ test: 'a.spec', area: 'collection', overdue: false }], chains: [] };
   assert.deepEqual(AN.plainLines(s), ['An unassigned area is stopped until we fix why "Import" failed on the customer\'s app; the cause is being looked into.', 'A test that passes and fails on the same code is being looked into (collection).']);
@@ -288,9 +276,9 @@ test('red main stops until every required workflow is green, whatever the A3; a 
   assert.match(close(3), /ci is still red on main: every required workflow must be green again before the A3 closes/);
   // an A3 closed by other means does not lift a red main either
   AN.append(h.root, { type: 'a3-close', a3, fixes: ['ex-fix'], proof: '3', at: new Date().toISOString() }, 'delivery-lead');
-  assert.match(claim(h, 'builder-1', 'ex-a').deny, /CI on example\/example main is red since .*\(ci\)/);
+  assert.equal(h.offered('ex-a'), false);
   h.setRuns([...runs, run(3, 'lint', 'success', '2026-10-09T02:00:00Z', { sha: 'h2' }), run(5, 'ci', 'success', '2026-10-09T03:00:00Z', { sha: 'h3' })]);
-  assert.equal(claim(h, 'builder-1', 'ex-a').deny, null, 'green on every required workflow lifts it');
+  assert.equal(h.offered('ex-a'), true, 'green on every required workflow lifts it');
 });
 
 test('without gh: a ci row per workflow; main stays red while any recorded workflow is red, and the A3 closes only after each is green', () => {
@@ -301,11 +289,11 @@ test('without gh: a ci row per workflow; main stays red while any recorded workf
   const a3 = /^(a3-[a-z0-9-]+):/.exec(h.bash('delivery-lead', `${h.script('a3.js')} new --trigger ci:main`).out)[1];
   h.bash('delivery-lead', `bd update ex-fix --metadata '{"a3":"${a3}","merged_pr":"9","merged_sha":"c900aa00"}'`);
   const lint = /^(an-[a-z0-9-]+):/.exec(ci('green --sha c2aa0000 --run 3 --workflow lint').out)[1];
-  assert.match(claim(h, 'builder-1', 'ex-a').deny, /CI on main is red since .*\(ci\)/);
+  assert.equal(h.offered('ex-a'), false);
   const sections = "--problem 'The ci and lint workflows both fail on every push to main.' --evidence 'Runs 1 and 2 failed on main at sha c1aa0000 this morning.' --expected 'Every required workflow on main finishes green on each push.' " + SECTIONS;
   assert.match(h.bash('delivery-lead', `${h.script('a3.js')} close ${a3} --fix ex-fix --proof ${lint} ${sections}`).out, /ci is still red on main/);
   const green = /^(an-[a-z0-9-]+):/.exec(ci('green --sha c3aa0000 --run 4 --workflow ci').out)[1];
-  assert.equal(claim(h, 'builder-1', 'ex-a').deny, null);
+  assert.equal(h.offered('ex-a'), true);
   assert.equal(h.bash('delivery-lead', `${h.script('a3.js')} close ${a3} --fix ex-fix --proof ${green} ${sections}`).code, 0);
 });
 
@@ -330,12 +318,6 @@ test('without gh: the proof row is green for its own workflow; another workflow 
   assert.equal(h.bash('delivery-lead', `${h.script('a3.js')} close ${a3} --fix ex-fix --proof ${lint} ${sections}`).code, 0);
 });
 
-test('Copilot round 2: shell globs that reach the ledger ([!x], */*.ndjson) are refused', () => {
-  const h = harness({ beads: {} });
-  AN.append(h.root, { type: 'ci', result: 'red', sha: 'c195aa00', run: '195', at: '2026-10-09T00:00:00Z' }, 'delivery-lead');
-  for (const cmd of [`rm -rf ${h.root}/.delivery/[!x]*`, `rm ${h.root}/.delivery/*/*.ndjson`, `cp /dev/null ${h.root}/.delivery/*/delivery-lead.ndjson`]) assert.match(h.bash('builder-1', cmd, { run: false }).deny || '', /andon ledger/, cmd);
-});
-
 test('Copilot round 2: the singular pause_trigger is an area stop too; default CI verdicts are push runs only; overdue flaky lines say stop only when they do', () => {
   const root = makeProject();
   const beads = {};
@@ -351,7 +333,7 @@ test('Copilot round 2: the singular pause_trigger is an area stop too; default C
   const { renderStatus: rs } = require('./team-status.js');
   const flaky = { test: 'a.spec', sha: 'c1', due: '2026-10-09T00:00:00Z', overdue: true, area: null, confirmed: false, a3Opened: false };
   const text = rs({ rows: [], drift: { missing: [], extra: [], wrong_model: [], stale: [] }, andon: { stops: [], ci: { red: false }, flaky: [flaky], a3s: [], chains: [], flow: {} } }, null);
-  assert.doesNotMatch(text, /claims there stop/);
+  assert.doesNotMatch(text, /the plan holds new work there/);
 });
 
 test('Copilot round 2: the A3 proof is refused while the evidence file disagrees with its recorded head; ci proof uses completion times', () => {

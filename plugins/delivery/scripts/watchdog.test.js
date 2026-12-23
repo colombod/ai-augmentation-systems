@@ -1,5 +1,5 @@
 // scripts/watchdog.test.js — the stall alarm and the wake (R-04, R-43; tight gh polling, R-25), replayed
-// on Vault moments through the real lane and bd-guard hooks (testing/role-harness.js), through the host
+// on Vault moments in role sessions (testing/role-harness.js), through the host
 // job's command line, and through main().
 // a role session's own variables are cleared first, as run-tests.js clears them, so a direct run from a
 // role session (a reality check) sees what CI sees (hjx.1.1.2)
@@ -123,7 +123,7 @@ test('R-04 (10-13 12:06 to 10-17 15:01): the weekly limit schedules each holder\
   assert.deepEqual(WD.logRows(h.root).filter((r) => r.type === 'wake').map((r) => r.mode), ['resume', 'resume']);
 });
 
-test('R-04 through the lane: the Chief of Staff\'s plan and the owner\'s brief lead their open problems with the resume time; a role cannot wake anyone', () => {
+test('R-04 in role sessions: the Chief of Staff\'s plan and the owner\'s brief lead their open problems with the resume time; a role cannot wake anyone', () => {
   const now = Date.now();
   const h = harness({ beads: { 'ex-wxy-12': { id: 'ex-wxy-12', status: 'in_progress', assignee: 'dev@pc/builder-1', updated_at: iso(now - 2 * H) } } });
   session(h, 'builder-1', { seen: iso(now - H), rows: [limitRow(iso(now - H), iso(now + 3 * H))] });
@@ -140,10 +140,6 @@ test('R-04 through the lane: the Chief of Staff\'s plan and the owner\'s brief l
   assert.equal(check.code, 0, check.deny || check.out);
   assert.match(check.out, new RegExp(`^The team resumes at ${resumes}`, 'm'));
   // the wake and the host job are the owner's install, never a session's own move (R-42)
-  for (const role of [COS, DM]) for (const cmd of ['wake', 'run']) assert.ok(h.bash(role, `${h.script('watchdog.js')} ${cmd}`, { run: false }).deny, `${role} ${cmd}`);
-  // install and uninstall are the Chief of Staff's (and the host manager's) own, never the Delivery Manager's
-  for (const cmd of ['install --apply', 'uninstall']) assert.ok(h.bash(DM, `${h.script('watchdog.js')} ${cmd}`, { run: false }).deny, `${DM} ${cmd}`);
-  for (const cmd of ['install', 'install --apply', 'install --every 10m --apply', 'uninstall', `install --apply --project ${h.root}`]) assert.equal(h.bash(COS, `${h.script('watchdog.js')} ${cmd}`, { run: false }).deny, null, `${COS} ${cmd}`);
   assert.match(withEnv({ DELIVERY_ROLE: DM }, () => watchdog.main(['wake'], { cwd: h.roleDir(DM), env: process.env })).out, /the host job's/);
 });
 
@@ -294,31 +290,25 @@ test('R-25: a role whose transcript polls gh every 90 s gets a polling warning',
 
 
 // ---- PR 59 review: role sessions never wake anyone (B1) ----
-test('B1: no role, `any` lanes included, can run the wake, the job or a resume in any form; only check passes', () => {
+test('B1: no role session runs the wake or the job, whatever the command puts in front; only the Chief of Staff installs; check passes', () => {
   const h = harness({});
   session(h, DM, { seen: iso(Date.now() - 9 * H) });
   const wd = h.script('watchdog.js');
-  const forms = [`${wd} run --project ${h.root}`, `DELIVERY_ROLE= ${wd} wake`, `env -u DELIVERY_ROLE_DIR ${wd} install --apply`, `${wd} uninstall`,
-    `true && ${wd} run`, `${wd} check; ${wd} wake`, `bash -c "${wd} run"`, `cd ${path.join(__dirname)} && node -e "require('./watchdog').main(['run'])"`,
-    `cd ${__dirname} && node watchdog run`, `node ${h.root}/.delivery/watchdog/job.js`, `${h.root}/.delivery/watchdog/job.js`,
-    // quote-split, glob and variable command words, wrappers, substitutions and shells (re-check)
-    `cla""ude --resume s -p go`, `node ${__dirname}/watchd?g.js run`, `node ${__dirname}/wat*.js wake`, 'c=claude; $c --resume s', `echo $(${wd} run)`, `timeout 5 ${wd} run`, `nohup ${wd} wake`, 'claude -cp go', 'sh -lc "claude --continue"', `eval "${wd} run"`,
-    'claude --resume sess-delivery-lead -p "go"', 'claude -c -p go', '/usr/local/bin/claude --resume s --fork-session -p x', 'claude respawn all'];
-  // the plain uninstall is the Chief of Staff's (asserted below): every other role is refused it, and every
-  // form of install or uninstall that adds a wrapper, an env change or code stays refused to the Chief of Staff too
-  const plainInstall = new Set([`${wd} uninstall`]);
-  for (const role of ['builder-1', 'spike-researcher', DM, COS, 'progress-observer']) {
-    for (const f of forms) if (!(role === COS && plainInstall.has(f))) assert.ok(h.bash(role, f, { run: false }).deny, `${role}: ${f}`);
-    assert.equal(h.bash(role, `${wd} uninstall`, { run: false }).deny === null, role === COS, `${role}: the plain uninstall is the Chief of Staff's alone`);
-    for (const f of [`${wd} install --apply; ${wd} wake`, `bash -c "${wd} install --apply && ${wd} run"`, `${wd} install --apply --force`, `${wd} install --apply --every x`, `echo $(${wd} wake)`]) assert.ok(h.bash(role, f, { run: false }).deny, `${role}: ${f}`);
-    assert.equal(h.bash(role, `${wd} check`, { run: false }).deny, null, `${role} may check`);
-    assert.equal(h.bash(role, `${wd} check --json`, { run: false }).deny, null);
-    assert.equal(h.bash(role, `${wd} check && bd ready`, { run: false }).deny, null, 'a check chained to a read');
+  const forms = [`${wd} run --project ${h.root}`, `DELIVERY_ROLE= ${wd} wake`, `env -u DELIVERY_ROLE -u DELIVERY_ROLE_DIR ${wd} wake`, `cd / && ${wd} run --project ${h.root}`, `bash -c "${wd} run"`];
+  for (const role of ['builder-1', DM, COS]) {
+    for (const f of forms) {
+      const r = h.bash(role, f);
+      assert.equal(r.code, 1, `${role}: ${f}: ${r.deny || r.out}`);
+      assert.match(r.out, /is the host job's/, `${role}: ${f}`);
+    }
+    assert.equal(h.bash(role, `${wd} check`).code, 0, `${role} may check`);
   }
-  // naming the file or the flag is not running it (Copilot 039 and the re-check's false refusals)
-  for (const ok of ['claude -p "summarise the diff"', 'claude -p "fix the -c flag and the --resume text"', 'git commit -m "use claude -c to continue"',
-    'bd update ex-1 --append-notes "watchdog.js check reports a stall"', `git diff -- ${wd.split(' ')[1]}`, `grep -n wake ${wd.split(' ')[1]}`]) assert.equal(h.bash('builder-1', ok, { run: false }).deny, null, ok);
-  // the script refuses too: a role directory in or above the working directory, or a role environment
+  for (const role of ['builder-1', DM]) for (const f of [`${wd} uninstall`, `DELIVERY_ROLE= ${wd} install --apply`]) {
+    const r = h.bash(role, f);
+    assert.equal(r.code, 1, `${role}: ${f}: ${r.deny || r.out}`);
+    assert.match(r.out, /from a role session is the Chief of Staff's/, `${role}: ${f}`);
+  }
+  // a role directory in or above the working directory, or a role environment, refuses too
   const log = scratchLog();
   const fromRole = spawnSync('node', [path.join(__dirname, 'watchdog.js'), 'run', '--project', h.root], { cwd: h.roleDir('builder-1'), encoding: 'utf8', env: { ...fakeEnv(h, claudeEnv(log)), DELIVERY_ROLE: '' } });
   assert.equal(fromRole.status, 1);
@@ -489,11 +479,8 @@ test('the brief promises a restart only when the job is installed', () => {
 test('a watchdog fork is recorded beside the owner\'s open session, which stays primary; old forks drop off', () => {
   const h = harness({});
   session(h, DM, { seen: iso(Date.now() - H) });
-  const hook = (env) => spawnSync('node', [path.join(__dirname, '..', 'hooks', 'scripts', 'role-session-start.js')], { cwd: h.roleDir(DM), encoding: 'utf8',
-    input: JSON.stringify({ session_id: 'fork-1', transcript_path: '/tmp/fork-1.jsonl', cwd: h.roleDir(DM), source: 'resume', hook_event_name: 'SessionStart' }),
-    env: { ...fakeEnv(h), DELIVERY_ROLE: DM, DELIVERY_ROLE_DIR: h.roleDir(DM), CLAUDE_PLUGIN_ROOT: path.join(__dirname, '..'), ...env } });
-  hook({ DELIVERY_WAKE: 'fork' });
   const R = require('./lib/roster.js');
+  R.recordFork(h.root, { instance: DM, session_id: 'fork-1', now: iso(Date.now()) });
   let e = R.readRoster(h.root).instances[DM];
   assert.equal(e.session_id, `sess-${DM}`);
   assert.deepEqual(e.forks.map((f) => f.session_id), ['fork-1']);
@@ -510,6 +497,21 @@ test('Copilot 395: a verified pause silences the polling warnings as well', () =
   const bd = require('./lib/bd.js').makeBd({ cwd: h.root, env: fakeEnv(h) });
   assert.equal(WD.read(h.root, { bd, now: iso(now) }).polls.length, 1);
   assert.deepEqual(WD.read(h.root, { bd, now: iso(now), pause: { paused: true, by: 'dec-chief-of-staff-9' } }).polls, []);
+});
+
+// The run of `check` a session or the host job makes keeps the idle team in the warnings ledger, as lib/idle.js words it:
+// one row per stretch, named by when it began, however often the check runs.
+test('R-43: a check records the idle team once per idle stretch', () => {
+  const t0 = Date.parse('2026-10-13T12:00:00Z');
+  const h = harness({ beads: { 'ex-1': { id: 'ex-1', status: 'open', updated_at: iso(t0) } } });
+  const idleRows = () => Wn.list(h.root).filter((w) => w.kind === 'idle');
+  at(h, iso(t0 + 10 * 60e3), ['check']);
+  assert.deepEqual(idleRows(), [], 'worked on ten minutes ago');
+  for (const min of [40, 55]) at(h, iso(t0 + min * 60e3), ['check']);
+  assert.deepEqual(idleRows().map((w) => [w.rule, w.detail]), [['R-43', 'ready work (ex-1) and nothing in progress since 2026-10-13T12:00:00.000Z']]);
+  h.setBead('ex-1', (b) => { b.updated_at = iso(t0 + 60 * 60e3); });
+  at(h, iso(t0 + 100 * 60e3), ['check']);
+  assert.equal(idleRows().length, 2, 'a new stretch is a new row');
 });
 
 test('polling warnings flag only gh called and slept on inside a loop', () => {
@@ -731,19 +733,6 @@ test('Copilot 144: a wake is stopped after its limit, and the guard covers it wh
 });
 
 // ---- Copilot on 1336e29 ----
-test('Copilot 716 and 749: compound commands and the job shim are judged too; the CLI check still passes', () => {
-  const h = harness({});
-  const wd = h.script('watchdog.js');
-  const shim = `${h.root}/.delivery/watchdog/job.js`;
-  for (const f of ['if true; then claude --resume s -p go; fi', `while true; do ${wd} run; done`, '{ claude -c -p x; }', '(claude --resume s)', `f() { ${wd} wake; }; f`,
-    '! claude --resume s', 'for i in 1; do claude --continue; done', 'if claude --resume s; then true; fi', 'case x in x) claude -c ;; esac',
-    'function f { claude --resume s; }', `function g { node ${shim}; }`,
-    `node ${shim} check`, `cd ${h.root} && env -u DELIVERY_ROLE -u DELIVERY_ROLE_ID -u DELIVERY_ROLE_DIR node ${shim} check`, `${shim} check --json`]) {
-    assert.ok(h.bash('builder-1', f, { run: false }).deny, f);
-  }
-  assert.equal(h.bash('builder-1', `${wd} check`, { run: false }).deny, null);
-  assert.equal(h.bash('builder-1', `if true; then ${wd} check; fi`, { run: false }).deny, null, 'the CLI check inside a compound command');
-});
 
 test('Copilot 144 again: no replacement wake while the last wake\'s process group lives, however long ago it started', () => {
   const h = harness({});
@@ -809,18 +798,6 @@ test('review: `gh run watch` with no interval polls every 3 s; the documented re
 });
 
 // ---- Copilot on aaea37c ----
-test('Copilot 068 and review 1: only execution positions and real substitutions are judged; literals and passive arguments pass', () => {
-  const h = harness({});
-  const wd = h.script('watchdog.js');
-  for (const ok of ['rg claude -c src', "printf '%s\\n' watchdog.js run", "bd update ex-1 --append-notes 'Use `claude --resume sess` after the reset'",
-    "git commit -m 'docs: `claude -c` continues a session'", 'echo "\\`claude -c\\` is escaped"', 'echo \\`claude --resume s\\`', 'bash -x build.sh watchdog.js run', 'grep -rn "claude --resume" docs']) {
-    assert.equal(h.bash('builder-1', ok, { run: false }).deny, null, ok);
-  }
-  for (const no of ['git commit -m "docs: `claude -c`"', 'echo "$(claude --resume s)"', `bash ${wd.split(' ')[1]} run`, 'case x in y) true ;; x) claude -c ;; esac',
-    `function g { ${wd} wake; }`, 'echo x | xargs claude --resume']) {
-    assert.ok(h.bash('builder-1', no, { run: false }).deny, no);
-  }
-});
 
 test('review 2: a stall item sent to another builder is a misroute and stays unrouted', () => {
   const DP = require('./lib/daily-plan.js');
@@ -854,15 +831,6 @@ test('reviews 3 to 5: a quoted watcher path, sleep suffixes, quoted loop text, a
 });
 
 // ---- Copilot on e3a7b28 ----
-test('Copilot 512: a leading redirection is not the command word', () => {
-  const h = harness({});
-  const wd = h.script('watchdog.js');
-  for (const no of ['2>/dev/null claude --resume s -p go', '>f claude -c', '<f claude --resume s', '2>&1 claude --continue', '&>f claude --resume s', '> /tmp/x claude -c', `2> /dev/null ${wd} run`, '>>log 2>&1 claude --resume s']) {
-    assert.ok(h.bash('builder-1', no, { run: false }).deny, no);
-  }
-  assert.equal(h.bash('builder-1', 'claude -p "hi" 2>/dev/null', { run: false }).deny, null);
-  assert.equal(h.bash('builder-1', `2>/dev/null ${wd} check`, { run: false }).deny, null);
-});
 
 test('Copilot 583: a watchdog fork records and reads its own session, never the owner\'s primary one', () => {
   const h = harness({});
@@ -908,57 +876,19 @@ test('review 3 on e3a7b28: a % in the project path, PATH or CLAUDE_CONFIG_DIR is
   for (const want of ["'/srv/100%/proj'", "/opt/50%/bin", "'/srv/c%fg'"]) assert.ok(asCronRuns.includes(want), want);
 });
 
-// A launched team runs one turn at a time, so a message to a role between its turns fails with
-// "No agent named '<x>' is reachable" and was lost (measured 2026-10-25). The SendMessage hook keeps it;
-// the watchdog wakes the target with it.
-test('a send to a role that is not running is kept for it; a delivered send is not', () => {
+// dlv-efp: the Delivery Manager and the builder sent "open the PR" to "steward", a duty in team.json and no session's
+// name; it was kept under that name and the watchdog reported it unwoken at every run for over an hour.
+test('dlv-2ex: a name no role answers to is no target; "steward" is the host\'s steward, and an alias or this team\'s full session name its instance', () => {
   const h = harness({});
-  const RC = require('../hooks/scripts/route-check.js');
-  const IB = require('./lib/inbox.js');
-  const failed = [{ type: 'text', text: JSON.stringify({ success: false, message: "No agent named 'chief-of-staff' is reachable.\nUse ListAgents to see everyone you can message." }) }];
-  const as = (fn) => withEnv({ DELIVERY_ROLE: 'builder-1' }, fn);
-  session(h, COS, { seen: new Date().toISOString() });
-  const r = as(() => RC.check({ tool_name: 'SendMessage', cwd: h.roleDir('builder-1'), tool_input: { to: 'chief-of-staff', summary: 'dlv-1 blocked', message: 'the story is not on master' }, tool_response: failed }));
-  assert.match(r.context, /^chief-of-staff is not running, so the message is kept for it: the watchdog wakes chief-of-staff with it/);
-  const p = IB.pending(h.root);
-  assert.equal(p.length, 1);
-  assert.equal(p[0].to, 'chief-of-staff');
-  assert.equal(p[0].entries[0].from, 'builder-1');
-  assert.equal(p[0].entries[0].message, 'the story is not on master');
-  const sent = as(() => RC.check({ tool_name: 'SendMessage', cwd: h.roleDir('builder-1'), tool_input: { to: 'delivery-lead', message: 'x' }, tool_response: [{ type: 'text', text: JSON.stringify({ success: true }) }] }));
-  assert.equal(sent, null);
-  assert.equal(IB.pending(h.root).length, 1, 'a delivered send is not kept');
-});
-
-// dlv-efp: the Delivery Manager and the builder sent "open the PR" to "steward", a duty in team.json and
-// no session's name; it was kept under that name and the watchdog reported it unwoken at every run for
-// over an hour. A name no role answers to is now refused at send, "steward" goes to the host's steward,
-// and a role never started is kept with the sender told nobody can wake it.
-test('dlv-2ex: a send to no role is refused with the roles there are; "steward" reaches the host\'s steward', () => {
-  const h = harness({});
-  const RC = require('../hooks/scripts/route-check.js');
-  const IB = require('./lib/inbox.js');
-  const failed = (to) => [{ type: 'text', text: JSON.stringify({ success: false, message: `No agent named '${to}' is reachable.` }) }];
-  const send = (to) => withEnv({ DELIVERY_ROLE: DM }, () => RC.check({ tool_name: 'SendMessage', cwd: h.roleDir(DM), tool_input: { to, message: 'open the PR' }, tool_response: failed(to) }));
-  const nobody = send('stewart');
-  assert.match(nobody.context, /^stewart is not a role on this team, so the message was not kept/);
-  assert.match(nobody.context, /Send it to one of: chief-of-staff, .*builder-1, builder-2/);
-  assert.equal(IB.pending(h.root).length, 0, 'nothing kept for a name no session has');
-  const never = send('steward');
-  assert.match(never.context, /^builder-1 \(this host's steward\) has never been started on this team/);
-  assert.deepEqual(IB.pending(h.root).map((p) => p.to), ['builder-1']);
-  session(h, 'builder-1', { seen: new Date().toISOString() });
-  assert.match(send('steward').context, /^builder-1 \(this host's steward\) is not running, so the message is kept/);
-  session(h, DM, { seen: new Date().toISOString() });
-  assert.match(send('delivery-manager').context, /^delivery-lead is not running/, 'the role alias still resolves');
-  // sessions are named <instance>@<team>: this team's qualified name is kept for its instance, another
-  // team's (same role, other prefix) is no session of this team and is not kept
-  const before = IB.pending(h.root).find((p) => p.to === 'builder-1').entries.length;
-  assert.match(send('builder-1@ex').context, /^builder-1 is not running, so the message is kept/);
-  assert.match(send('delivery-manager@ex- [ex-1]').context, /^delivery-lead is not running/);
-  assert.equal(IB.pending(h.root).find((p) => p.to === 'builder-1').entries.length, before + 1, 'kept under the instance, not the session name');
-  assert.match(send('builder-1@other').context, /^builder-1@other is not a role on this team, so the message was not kept/);
-  assert.deepEqual(IB.resolveTarget(require('./lib/manifest.js').loadManifest(h.root).team, 'chief-of-staff@ex'), { to: 'chief-of-staff', via: null });
+  const { team } = require('./lib/manifest.js').loadManifest(h.root);
+  const to = (name) => require('./lib/inbox.js').resolveTarget(team, name, 'pc');
+  assert.equal(to('stewart').unknown, true);
+  assert.ok(['chief-of-staff', 'builder-1', 'builder-2'].every((n) => to('stewart').names.includes(n)));
+  assert.deepEqual(to('steward'), { to: 'builder-1', via: 'steward' });
+  assert.equal(to('delivery-manager').to, 'delivery-lead');
+  assert.equal(to('delivery-manager@ex').to, 'delivery-lead');
+  assert.deepEqual(to('chief-of-staff@ex'), { to: 'chief-of-staff', via: null });
+  assert.equal(to('builder-1@other').unknown, true, 'another team\'s session');
 });
 
 test('dlv-2ex: the watchdog wakes the steward for a message kept under "steward", and nobody for a name no role has', () => {
@@ -2501,18 +2431,6 @@ test('5q3 rv-224: a cut never splits a surrogate pair, and the counts are on the
   const row = JSON.parse(fs.readFileSync(path.join(h.root, '.delivery', 'watchdog', 'inbox', `${COS}.ndjson`), 'utf8').trim());
   assert.equal(row.message.length, IB.MAX_TEXT - 1, 'the stored start stops before the pair');
   assert.equal(row.length, IB.MAX_TEXT + 1, 'and the real length is recorded');
-});
-
-test('5q3 rv-224: a sender is told when a message over the inbox bound was kept only in part', () => {
-  const h = harness({});
-  const RC = require('../hooks/scripts/route-check.js');
-  const IB = require('./lib/inbox.js');
-  const failed = [{ type: 'text', text: JSON.stringify({ success: false, message: "No agent named 'chief-of-staff' is reachable." }) }];
-  session(h, COS, { seen: new Date().toISOString() });
-  const send = (message) => withEnv({ DELIVERY_ROLE: 'builder-1' }, () => RC.check({ tool_name: 'SendMessage', cwd: h.roleDir('builder-1'), tool_input: { to: 'chief-of-staff', message }, tool_response: failed }));
-  const big = send('m'.repeat(IB.MAX_TEXT + 10));
-  assert.match(big.context, new RegExp(`Only its first ${IB.MAX_TEXT} of ${IB.MAX_TEXT + 10} characters were kept`));
-  assert.doesNotMatch(send('short').context, /Only its first/, 'a message within the bound says nothing of the kind');
 });
 
 // owner rule, 2026-12-21: mixed versions are never allowed. A wake that starts a process is not made from a role

@@ -13,7 +13,6 @@ const G = require('./lib/gates.js');
 const C = require('./lib/gate-context.js');
 const log = require('./lib/operator-log.js');
 const evidence = require('./evidence.js');
-const { decideBd } = require('../hooks/scripts/bd-guard.js');
 const { memBd, addRow, shipped } = require('./testing/gate-fixture.js');
 const { goalProject, ownerSets } = require('./testing/goal-fixture.js');
 
@@ -77,17 +76,6 @@ test('B-1: a security fix counts only with a finding: a review finding by id, or
   ]) assert.equal(ok(v), false, why);
 });
 
-test('B-1: the bug, security and finding labels and the fixes and finding links are the Delivery Manager\'s and the Product Manager\'s', () => {
-  const me = 'me@pc/builder-1';
-  const bd = { show: () => ({ id: 'mine', status: 'in_progress', assignee: me, labels: ['story'], metadata: { story_file: 'a.md' } }) };
-  const run = (command, roleId) => decideBd({ command, actor: me, roleId, staleHours: 2, bd });
-  for (const c of ['bd update mine --add-label security', 'bd update mine --add-label bug', 'bd label add mine finding', `bd update mine --metadata '{"finding":"mine"}'`, `bd update mine --metadata '{"fixes":"ex-signin"}'`, 'bd create --parent mine --title x --labels bug']) {
-    assert.match(run(c, 'builder').reason, /Refused: the (label|gate field) (bug|security|finding|fixes)|structure belongs to the Delivery Manager/, c);
-    assert.match(run(c, 'chief-of-staff').reason || '', /Refused|may not run/, `${c} (chief of staff)`);
-    assert.equal(run(c, 'product-manager') === null || !/Refused: the/.test(run(c, 'product-manager').reason), true, `${c} (product manager)`);
-  }
-});
-
 test('B-1: a peer agent\'s message is never the owner\'s record: evidence.js cut and the record check refuse it', () => {
   const w = world();
   const dm = { root: w.t.root, roleId: 'delivery-lead', instance: 'delivery-lead', actor: 'dm@pc/delivery-lead', team: { roles: [] } };
@@ -102,7 +90,6 @@ test('B-1: a peer agent\'s message is never the owner\'s record: evidence.js cut
 
 // ---- PR 54 re-review ----
 const R = require('./lib/operator-records.js');
-const { reasonProblems } = require('./lib/short-reason.js');
 const { COS } = require('./testing/goal-fixture.js');
 
 test('B-a: a link written in the story file never makes a fix; only the bead\'s own metadata, set by the Delivery Manager or Product Manager, does', () => {
@@ -144,61 +131,4 @@ test('I-b: a fix never names itself, fixes: names a story, evidence must match i
   // a failed row appended outside evidence.js (the bead's recorded head is older) does not count
   G.appendEvidence(w.t.root, 'ex-signin', { type: 'row', criterion: 1, result: 'fail', by: 'delivery-lead', at: '2026-10-12T11:00:00Z' });
   assert.equal(w.link('ex-fix', 'fixes', 'ev-ex-signin-3').ok, false);
-});
-
-test('B-b: a wrapped bd command is unwrapped and checked; one the guard cannot read is refused to everyone but the Delivery Manager and Product Manager', () => {
-  const me = 'me@pc/builder-1';
-  const bd = { show: () => ({ id: 'mine', status: 'in_progress', assignee: me, labels: ['story'], metadata: { story_file: 'a.md' } }) };
-  const run = (command, roleId = 'builder') => decideBd({ command, actor: me, roleId, staleHours: 2, bd });
-  for (const c of [
-    'env bd update mine --add-label security', 'env -i FOO=1 bd update mine --add-label state-verified', 'FOO=1 bd update mine --add-label security',
-    'command bd update mine --add-label security', '/opt/homebrew/bin/bd update mine --add-label security', 'nice -n 5 bd update mine --add-label security',
-    'timeout 5 bd update mine --add-label state-verified', 'exec bd update mine --add-label security', 'nohup bd update mine --add-label security',
-    'sh -c "bd update mine --add-label security"', "bash -lc 'bd update mine --add-label state-verified'", 'eval "bd update mine --add-label security"',
-    '(bd update mine --add-label security)', 'echo $(bd update mine --add-label security)', 'echo mine | xargs bd update --add-label security',
-  ]) {
-    const r = run(c);
-    assert.ok(r && /Refused|Run bd directly/.test(r.reason), c);
-    assert.deepEqual(reasonProblems(r.reason), [], `${c}: ${r.reason}`);
-  }
-  for (const c of ['env bd show mine', 'timeout 5 bd list', 'echo "bd is the tracker"', 'grep -n bd notes.md', "git commit -m 'bd update notes'", 'which bd']) assert.equal(run(c), null, c);
-  assert.equal(run('sh -c "bd update mine --add-label security"', 'delivery-lead'), null, 'the Delivery Manager may');
-  assert.equal(run('echo mine | xargs bd update --add-label bug', 'product-manager'), null, 'and the Product Manager');
-});
-
-test('I-a: review finding files are written by the Delivery Manager, Product Manager or Reality Checker only, so a builder cannot mint a finding id', () => {
-  const { decideLane, loadPolicy } = require('../hooks/scripts/lane.js');
-  const plugin = path.join(__dirname, '..');
-  const groups = JSON.parse(fs.readFileSync(path.join(plugin, 'hooks', 'lane-groups.json'), 'utf8'));
-  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'rev-'));
-  const d = (role, toolName, toolInput) => decideLane({ toolName, toolInput, policy: loadPolicy({ pluginRoot: plugin, projectRoot: project, briefRef: `delivery/${role}` }), roleDir: fs.mkdtempSync(path.join(os.tmpdir(), 'rd-')), groups, pluginRoot: plugin, cwd: project, projectRoot: project, hostHeadless: false });
-  const file = path.join(project, '.delivery', 'reviews', 'architecture-01.md');
-  assert.match(d('builder', 'Write', { file_path: file }).reason, /review findings/);
-  assert.match(d('builder', 'Bash', { command: `echo '### R-x-1' >> ${file}` }).reason, /review findings/);
-  assert.equal(d('builder', 'Bash', { command: `cat ${file}` }).allow, true);
-  assert.ok(!/review findings/.test(d('delivery-lead', 'Write', { file_path: file }).reason || ''));
-});
-
-test('B-b final: the reviewer\'s wrapped forms are refused to a builder, readable ones are still checked, plain mentions stay allowed', () => {
-  const me = 'me@pc/builder-1';
-  const bd = { show: () => ({ id: 'mine', status: 'in_progress', assignee: me, labels: ['story'], metadata: { story_file: 'a.md' } }) };
-  const run = (command, roleId = 'builder') => decideBd({ command, actor: me, roleId, staleHours: 2, bd });
-  const forms = [
-    // 1. a command word that is not literal
-    '$(which bd) update mine --add-label security', '`which bd` update mine --add-label security', 'b\\d update mine --add-label security',
-    '"b"d update mine --add-label security', '${BD:-bd} update mine --add-label security', 'B=bd; $B update mine --add-label security',
-    // 2. a shell reading its script from stdin or a file, and -c with --
-    'echo "bd update mine --add-label security" | sh', "printf 'bd update mine --add-label security\\n' | bash", 'sh -s < cmds.txt # bd',
-    'bash <<EOF\nbd update mine --add-label security\nEOF', 'bash -c -- "bd update mine --add-label security"',
-    // 3. a runner that executes its arguments
-    "parallel 'bd update {} --add-label security' ::: mine", "watch 'bd update mine --add-label security'", "echo mine | xargs sh -c 'bd update $0 --add-label security'",
-  ];
-  for (const c of forms) {
-    const r = run(c);
-    assert.ok(r && /Refused|Run bd directly/.test(r.reason), c);
-    assert.deepEqual(reasonProblems(r.reason), [], `${c}: ${r.reason}`);
-    assert.equal(run(c, 'delivery-lead'), null, `${c} (the Delivery Manager may)`);
-  }
-  for (const c of ['bash -c -- "bd show mine"', 'cat notes.md | grep -n bd', 'echo "bd is the tracker"', 'git log --grep bd', 'bd update mine --notes "$(cat f)"', 'ls $HOME']) assert.equal(run(c), null, c);
-  assert.match(run('bash -c -- "bd update mine --add-label security"').reason || '', /Refused/, 'a readable -c script is checked');
 });

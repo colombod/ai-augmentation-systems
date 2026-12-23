@@ -8,7 +8,7 @@ const { readRoster, isLive } = require('./lib/roster.js');
 const fs = require('fs');
 
 // Can bd find a database from the project root? Role directories need BEADS_DIR (prepare-role
-// writes it when <project>/.beads exists); a failure here means the hooks cannot see beads either.
+// writes it when <project>/.beads exists); a failure here means a role session cannot see beads either.
 function bdReachable(projectRoot) {
   try {
     execFileSync('bd', ['where'], { cwd: projectRoot, env: require('./lib/bd.js').bdEnv(projectRoot), stdio: ['ignore', 'ignore', 'ignore'], timeout: 10000 });
@@ -228,8 +228,8 @@ function teamStatus(projectRoot, { now, staleHours, open, self, bdCheck, host, o
   return { rows, drift, recovered_from: roster.recovered_from, bd_reachable, operator, gates, idle, stalls, reviews, andon, places: hostPlaces, warnings: [...(open === null ? ['the open sessions could not be listed (claude agents --json), so live means only seen on the roster lately'] : []), ...manifestWarnings(team), ...served, ...placement, ...unverifiable] };
 }
 
-// The model a role directory's marker names now, or undefined when there is none to read. Every hook
-// loads this file (route-check -> daily-plan), so a missing or malformed marker must never throw.
+// The model a role directory's marker names now, or undefined when there is none to read. A missing
+// or malformed marker must never throw: the status covers the whole team.
 function markerModel(roleDir) {
   try {
     if (typeof roleDir !== 'string' || !roleDir) return undefined;
@@ -265,7 +265,7 @@ function renderStatus({ rows, drift, recovered_from, bd_reachable, operator, gat
     for (const x of andon.stops.filter((y) => y.unreadable)) out.push(`Stopped: ${x.row} failed, but bead ${x.bead} could not be read, so its area is not known; check it: bd show ${x.bead}`);
     for (const x of andon.stops.filter((y) => !y.unreadable)) out.push(`Stopped: area ${x.area} (${x.row} failed on the customer's app); needs ${x.missing}; ${x.a3 ? `A3 ${x.a3.id} open` : 'no A3 yet'}; ${x.stage}`);
     if (andon.ci.red) out.push(`Stopped: CI on ${andon.ci.repo ? `${andon.ci.repo} ` : ''}${andon.ci.branch} red since ${String(andon.ci.since).slice(0, 16)}${andon.ci.workflows && andon.ci.workflows.length ? ` (${andon.ci.workflows.join(', ')})` : ''}; fixes only until every required workflow is green`);
-    for (const r of andon.flaky) out.push(`Flaky: ${r.test}; A3 due ${r.due.slice(0, 16)}${r.overdue && r.area && r.confirmed && !r.a3Opened ? ' (late: claims there stop)' : r.overdue ? ' (late)' : ''}`);
+    for (const r of andon.flaky) out.push(`Flaky: ${r.test}; A3 due ${r.due.slice(0, 16)}${r.overdue && r.area && r.confirmed && !r.a3Opened ? ' (late: the plan holds new work there)' : r.overdue ? ' (late)' : ''}`);
     const a3 = andon.a3s.map((a) => a.id);
     if (a3.length) out.push(`A3 open: ${a3.length} (${a3.slice(0, 5).join(', ')}${a3.length > 5 ? ', ...' : ''})`);
     for (const c of andon.chains) out.push(`Fix on fix: ${c.symptom} (PRs ${c.prs.join(', ')}): spike ${c.spike} before another fix`);

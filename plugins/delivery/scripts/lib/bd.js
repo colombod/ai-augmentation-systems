@@ -94,7 +94,7 @@ function makeBd({ cwd, env, timeoutMs } = {}) {
   // One bead: { bead }, { missing } when bd says no issue matches, or { error } naming what failed. A bd
   // read that timed out or errored under load was taken as a missing bead, so the scripts said "no bead
   // <id>" for a bead bd show then found (8l1.4.1.2.1). An error is read once more; a timeout is not, since
-  // a hook's deadline (bd-guard's budget) would pass during a second wait and fail open.
+  // a hook's deadline (the role gate's) would pass during a second wait and fail open.
   function lookup(id) {
     let last = null;
     for (let attempt = 0; attempt < 2; attempt++) {

@@ -1,10 +1,9 @@
 // scripts/lib/plugin-version.js — which version of this plugin is running, and which one a session ran.
 //
-// A plugin install puts each version in its own directory (<cache>/<marketplace>/delivery/<version>/), and
-// the lane judges a script path against the running plugin root. A role session that ran an older
-// version remembers that version's paths in its conversation, so resumed after an install it runs them
-// and the new lane refuses them (delivery-plugin-planning-8wz). These helpers let the watchdog wake such
-// a session fresh, and the lane name the current path when it refuses another version's.
+// A plugin install puts each version in its own directory (<cache>/<marketplace>/delivery/<version>/). A role
+// session that ran an older version remembers that version's paths in its conversation, so resumed after an install
+// it runs the old scripts, or finds them deleted (delivery-plugin-planning-8wz). These helpers let the watchdog wake
+// such a session fresh.
 const fs = require('fs');
 const path = require('path');
 

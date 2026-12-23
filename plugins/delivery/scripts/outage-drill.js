@@ -8,7 +8,7 @@
 //       maker, how to clear it), and whether a leftover headless claude child (--print with --sdk-url)
 //       is running. Starts, schedules and writes nothing.
 //   outage-drill.js run --record <id> --cut-minutes <n> --restart
-//       the Reality Checker's only (the lane refuses it to every other role, and the script checks both
+//       the Reality Checker's only (no hook or permission rule refuses it to another role; the script checks both
 //       the role it is given and its own process's role session). It claims the record by an exclusive
 //       create, and, since the cut drops the session that runs it, makes two transient system timers
 //       before the cut (systemd-run, owned by PID 1, outliving the session): the network restore at n
@@ -255,8 +255,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, now, verifyRecord,
     const bad = L.checkMinutes(o.cut);
     if (bad) return { code: 2, out: `outage-drill.js: ${bad}` };
     if (!o.restart) return { code: 2, out: 'outage-drill.js: run needs --restart: the consent is a cut and one restart, never a cut alone' };
-    // the lane gives run to the Reality Checker only and refuses it per command to every other role; a
-    // run that gets past the lane some other way meets this, on both the given role and the process's own
+    // the one thing that refuses run to another role, on both the given role and the process's own
     const own = ownRole({ procs });
     if (own !== ROLE) return { code: 1, out: `outage-drill.js: run is the Reality Checker's (this process runs in ${own === null ? 'no role session' : `a role ${own} session`}); outage-drill.js plan shows what it would do` };
     const wrongHost = hostMismatch(env, hostname);

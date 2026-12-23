@@ -8,7 +8,7 @@
 // unit, and without a negation. A keyword match is not enough: "Do not stop the builders" is no pause.
 // The mechanical path is a failed reality-check row (an andon), which lapses when a pass row on the
 // deployed version follows and the failure's A3 is closed (lib/andon.js).
-// A file rather than a goal bead: the Stop hooks read it on every turn without a bd call, and bd
+// A file rather than a goal bead: it is read without a bd call, and bd
 // metadata is already reserved to the Delivery Manager; the goal bead (phase 6) can point here.
 //
 // Every read re-checks the record: a revoked record, or a value written by hand with no record, falls

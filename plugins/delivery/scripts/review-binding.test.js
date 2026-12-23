@@ -1,7 +1,7 @@
 // scripts/review-binding.test.js — PR 56 review round: who authored a pull request comes from GitHub
 // facts (its head branch), the reviewer is the one requested, identities are normalised, gh reads the
 // product repository, the merge command cannot hide a flag, and status reads the live pull request.
-// Through the real lane and bd-guard hook processes (testing/role-harness.js) where a session acts.
+// Where a session acts, as it is judged and run (testing/role-harness.js).
 require('./testing/role-env.js').clearRoleEnv();
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -93,7 +93,7 @@ test('I3: start.js writes product_github from the product checkout\'s origin', (
   assert.equal(require('./start.js').githubOf(product), 'acme/shop');
 });
 
-test('Copilot 332, 355 and minors: no flag hides behind an option value; -a, --auto and --admin in every form; a full sha; UNKNOWN waits; no GitHub approvals', () => {
+test('Copilot 332, 355 and minors: no flag hides behind an option value; -a, --auto and --admin in every form; a full sha; UNKNOWN waits', () => {
   const h = setup();
   h.review('delivery-lead', 'request 478 --reviewer builder-2');
   h.rec('builder-2', '');
@@ -104,9 +104,6 @@ test('Copilot 332, 355 and minors: no flag hides behind an option value; -a, --a
   assert.match(merge('--match-head-commit a1b2c3d4'), /name the full head sha.*\nRun: `gh pr merge 478 -R example\/example --match-head-commit a1b2c3d4e5f60718293a4b5c6d7e8f9012345678 --squash`/);
   h.setPr(478, (p) => { p.mergeable = 'UNKNOWN'; });
   assert.match(merge(`--match-head-commit ${H1}`), /GitHub is still computing whether PR 478 merges cleanly; try again/);
-  assert.match(h.bash('delivery-lead', 'gh pr review 478 --approve -R example/example', { run: false }).deny, /approvals are review rows, not GitHub approvals/);
-  assert.match(h.bash('delivery-lead', 'gh pr review 478 -a', { run: false }).deny, /approvals are review rows/);
-  assert.equal(h.bash('delivery-lead', 'gh pr review 478 --comment -b "see rv-478-2"', { run: false }).deny, null);
   for (const b of ['github-actions', 'dependabot', 'renovate[bot]', 'sonarcloud-bot']) assert.ok(R.isBot(b), b);
   assert.equal(R.changedLines({ files: [{ path: 'bun.lockb', additions: 900 }, { path: 'api/gen/x.pb.go', additions: 900 }, { path: 'src/__generated__/t.ts', additions: 900 }, { path: 'src/a.js', additions: 3 }] }), 3);
 });
@@ -210,12 +207,9 @@ test('a task\'s parent counts toward the authors only when it is a story: a mana
   assert.match(review.main(['request', '478', '--reviewer', 'builder-2'], { who: who3, bd: bd3, gh }).out, /builder-2 is an author of PR 478/);
 });
 
-test('re-check: only the exact team/<instance> branch binds; no session pushes to another builder\'s branch', () => {
+test('re-check: only the exact team/<instance> branch binds', () => {
   const h = setup({ 478: view({ headRefName: 'team/builder-2/sneak', body: `Refs ${OTHER}` }) });
   assert.match(h.review('delivery-lead', 'request 478 --reviewer agent-r1').out, /PR 478 is not on a builder's branch \(team\/builder-2\/sneak\)/);
-  for (const c of ['git push origin HEAD:team/builder-2', 'git push -f origin HEAD:refs/heads/team/builder-2', 'git push --force origin +x:team/builder-2/sneak', 'git push origin team/builder-2']) {
-    assert.match(h.bash('builder-1', c, { run: false }).deny || '', /team\/builder-2 is builder-2's branch/, c);
-  }
   for (const c of ['git push origin team/builder-1', 'git push -u origin HEAD:team/builder-1']) assert.equal(h.bash('builder-1', c, { run: false }).deny, null, c);
   // typed variants and more bots
   assert.equal(R.norm('builder_1'), 'builder-1');
@@ -277,7 +271,7 @@ test('Copilot round 2 (118, 145, 157, 170, 183, 197, 218, 231)', () => {
 
 // a builder added as an instance of the builder role entry ({"id": "builder-2"} in its instances list)
 // opens pull requests from team/builder-2, and its review request binds to it like any builder's
-test('team-runtime-08 c5: Staffing runs team-role.js pre-allowed, and a review request for a PR on team/builder-2 of an instances list is accepted', () => {
+test('team-runtime-08 c5: nothing refuses Staffing team-role.js, and a review request for a PR on team/builder-2 of an instances list is accepted', () => {
   const h = setup({ 478: view({ headRefName: 'team/builder-2', body: `Refs ${OTHER}` }) });
   const tj = path.join(h.root, '.delivery', 'team', 'team.json');
   const t = JSON.parse(fs.readFileSync(tj, 'utf8'));
@@ -286,9 +280,7 @@ test('team-runtime-08 c5: Staffing runs team-role.js pre-allowed, and a review r
   for (const args of ['add builder --instance builder-3', 'change builder-2 --model opus', 'remove builder-2', 'host add lab --kind ssh --bd native --headless true --desktop-apps false']) {
     const d = h.tool('staffing', 'Bash', { command: `${h.script('team-role.js')} ${args}` });
     assert.equal(d.deny, null, args);
-    assert.match(d.allow || '', /^Role staffing: in its lane \(pre-allowed/, args);
   }
-  assert.match(h.tool('builder-2', 'Bash', { command: `${h.script('team-role.js')} remove builder` }).allow || '', /^$/, 'a builder gets no pre-allow for it');
   const r = h.review('delivery-lead', 'request 478 --reviewer agent-r1');
   assert.equal(r.deny, null);
   assert.equal(r.code, 0, r.out);

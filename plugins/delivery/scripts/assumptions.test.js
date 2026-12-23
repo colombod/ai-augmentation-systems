@@ -2,7 +2,8 @@
 // replayed on Vault moments: the #478 intake built on the documentation's reading of the ChatGPT file
 // hand-off, the R1 probe (10-12 14:09) that showed a local path, the cancelled probe, and #478's twin
 // that was not a recording; and the PR 55 review's attacks on them. Real code paths: materialise's
-// planner, assumptions.js, ready.js, the bd guard's claim, close and delete checks, and the lanes.
+// planner, assumptions.js, ready.js and bd-guard.js gateChecks. No session runs gateChecks: `t.claim` and `t.dm` show what
+// that function answers about a claim, a close or a delete, not that a session is refused (0.65.31).
 require('./testing/role-env.js').clearRoleEnv();
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -16,7 +17,7 @@ const { loadManifest } = require('./lib/manifest.js');
 const { reasonProblems } = require('./lib/short-reason.js');
 const { main: assumptions } = require('./assumptions.js');
 const { main: ready } = require('./ready.js');
-const { gateChecks, decideBd } = require('../hooks/scripts/bd-guard.js');
+const { gateChecks } = require('../hooks/scripts/bd-guard.js');
 const { STORY, makeProject, planCheck, storyBead, memBd } = require('./testing/gate-fixture.js');
 
 const FILE_HANDOFF = 'The ChatGPT app passes an attached file to the tool as an https download link';
@@ -251,8 +252,6 @@ test('R-16 replay: "prove before building" overruled: the cancelled probe; the s
   // without the spike label the gate still applies: it keys on the protected assumption field (Copilot 888)
   t.bd.update('ex-vault-spike-a-8', { removeLabels: ['spike'] });
   assert.match((await close()).deny, /refused \(D4\)/);
-  t.bd.beads.get('ex-vault-spike-a-8').assignee = 'dev@pc/builder';
-  assert.equal(decideBd({ command: 'bd update ex-vault-spike-a-8 --remove-label spike', actor: 'dev@pc/builder', roleId: 'builder', staleHours: 2, bd: t.bd }).reason.split('\n')[0], 'Refused: removing the spike label: the spike gate keys on it, so only the Delivery Manager changes it.');
   // nor is it deleted while a story rests on it, the Delivery Manager included
   g = await t.dm('bd delete ex-vault-spike-a-8 --force');
   assert.match(g.deny, /Delete of ex-vault-spike-a-8 refused \(D4\): ex-vault-0n9-3 still rest on A-8/);
@@ -386,14 +385,6 @@ test('Copilot 864: each story in an area is read against its own initiative\'s r
   assert.equal(t.run('chief-of-staff', ['list', '--plain']).code, 0, 'list --plain reads every initiative');
 });
 
-test('protected fields: a builder writes none of assumption, decision_owner, ready_assumptions (I4)', () => {
-  const t = setup([A8()]);
-  for (const k of ['assumption', 'decision_owner', 'ready_assumptions']) {
-    const d = decideBd({ command: `bd update ex-vault-spike-a-8 --metadata '{"${k}":"x"}'`, actor: 'dev@pc/builder', roleId: 'builder', staleHours: 2, bd: t.bd });
-    assert.match(d.reason, new RegExp(`the gate field ${k}`));
-  }
-});
-
 test('list --plain: no register says so and exits 0; a story without a title is not named by id', () => {
   const root = makeProject();
   const r = assumptions(['list', '--plain'], { bd: memBd([]), who: { root, roleId: 'chief-of-staff' } });
@@ -411,36 +402,4 @@ test('register parsing: criteria lists, malformed rows as problems, HAR recordin
   const local = { id: 'ev-s-1', type: 'probe', assumption: 'A-8', by: 'builder', via: 'host', counts: true };
   assert.match(A.observationProblem(local, { id: 'A-8', kind: 'external-host' }), /not the Reality Checker's probe of the real host/);
   assert.equal(A.observationProblem(local, { id: 'A-8', kind: 'internal' }), null);
-});
-
-test('lanes: the register is read by every role, written by the Product and Delivery Managers, probed by the Reality Checker', () => {
-  const { decideLane, loadPolicy } = require('../hooks/scripts/lane.js');
-  const pluginRoot = path.join(__dirname, '..');
-  const groups = JSON.parse(fs.readFileSync(path.join(pluginRoot, 'hooks', 'lane-groups.json'), 'utf8'));
-  const roleDir = makeProject();
-  const allowed = (role, sub) => {
-    const policy = loadPolicy({ pluginRoot, projectRoot: '/nonexistent', briefRef: `delivery/${role}` });
-    const d = decideLane({ toolName: 'Bash', toolInput: { command: `node ${pluginRoot}/scripts/assumptions.js ${sub}` }, policy, roleDir, groups, pluginRoot, cwd: roleDir, projectRoot: roleDir, hostHeadless: false });
-    return !d || d.allow;
-  };
-  assert.ok(allowed('chief-of-staff', 'list --plain'));
-  assert.ok(!allowed('chief-of-staff', 'add --statement x'));
-  for (const role of ['product-manager', 'delivery-lead']) assert.ok(allowed(role, 'ack ex-s --decision d') && allowed(role, 'refute A-1 --evidence ev-x-1'), role);
-  assert.ok(allowed('reality-checker', 'probe ex-s --host h --observed o --artifact a'));
-  for (const sub of ['reopen A-8', "retire A-8 --reason 'paste-in'", 'relink A-9 --criteria s-1#1']) assert.ok(allowed('product-manager', sub) && !allowed('reality-checker', sub) && !allowed('chief-of-staff', sub), sub);
-  assert.ok(!allowed('reality-checker', 'ack ex-s --decision d'));
-  assert.ok(!allowed('progress-observer', 'observe A-1 --evidence ev-x-1'));
-  // B1: nobody writes the register except through the script, the Product Manager and the any-lanes included
-  const reg = path.join(roleDir, '.delivery', 'initiatives', 'vault', 'assumptions.md');
-  for (const role of ['builder', 'spike-researcher', 'product-manager', 'delivery-lead']) {
-    const policy = loadPolicy({ pluginRoot, projectRoot: '/nonexistent', briefRef: `delivery/${role}` });
-    const d = (toolName, toolInput) => decideLane({ toolName, toolInput, policy, roleDir, groups, pluginRoot, cwd: roleDir, projectRoot: roleDir, hostHeadless: false });
-    for (const [tool, input] of [['Write', { file_path: reg }], ['Edit', { file_path: reg }], ['Bash', { command: "sed -i '' 's/assumed/observed/' .delivery/initiatives/vault/assumptions.md" }],
-      ['Bash', { command: 'printf x > .delivery/initiatives/vault/assumptions.md' }], ['Bash', { command: `cp /tmp/x ${reg}` }]]) {
-      const r = d(tool, input);
-      assert.ok(r && !r.allow && /assumption register changes only through `assumptions.js`/.test(r.reason), `${role} ${tool} ${JSON.stringify(input)}`);
-      assert.deepEqual(reasonProblems(r.reason), []);
-    }
-    assert.ok(allowed(role, 'list') || role === 'builder' || role === 'spike-researcher');
-  }
 });

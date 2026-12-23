@@ -81,7 +81,7 @@
 //   - move its process to another cgroup of the account, or make a cgroup with a unit's name, which takes it out
 //     of the unit checks below (what is left is then read by the rules above);
 //   - commit a change to team.json: the committed manifest is a record in the project's history, not a lock.
-// Those are for the session's permission rules, the lane and the owner's review of the history to refuse or
+// Those are for the session's permission rules and the owner's review of the history to refuse or
 // catch, not for this check. DELIVERY_ROLE_DROPPED is a convenience too: the step it is set on can unset it.
 //
 // procs (tests give a fake; scripts/testing/fake-procs.js): { platform, self, read(pid) -> { ppid, comm, exe,
@@ -472,7 +472,7 @@ function committedWith(run, projectRoot, instance) {
 
 // Whether a marker is its folder's own. -> { team, roleId } | { problem }
 // The role is the one the working team.json gives the instance, and the committed team.json (git HEAD) must give
-// it the same: a role session can write the working file with its own shell (the lane's deny rules cover Edit and
+// it the same: a role session can write the working file with its own shell (its permission rules cover Edit and
 // Write, not Bash), and with it and its own marker took any role of the team (third review of 0.65.24). An
 // instance the committed manifest does not name is refused too: every writer of team.json commits it before a
 // session of the new instance runs a command (team-role.js with each change, start.js before it prepares a

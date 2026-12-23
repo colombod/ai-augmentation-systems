@@ -1,12 +1,13 @@
 // scripts/waves.test.js — phase 2 acceptance: compounding waves (R-36), budget-aware start (R-34),
 // compounding-first selection with fixes and security first (R-41), replayed on Vault moments through
-// the real claim check (bd-guard gateChecks), plan.js and wave.js.
+// bd-guard.js gateChecks, plan.js and wave.js. No session runs gateChecks: a claim refused below is that function's answer,
+// not what a session meets (0.65.31); the plan reads the same rules and does not offer the story.
 require('./testing/role-env.js').clearRoleEnv();
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { gateChecks, decideBd } = require('../hooks/scripts/bd-guard.js');
+const { gateChecks } = require('../hooks/scripts/bd-guard.js');
 const { memBd, shipped } = require('./testing/gate-fixture.js');
 const { goalProject, ownerSets } = require('./testing/goal-fixture.js');
 const { reasonProblems } = require('./lib/short-reason.js');
@@ -220,7 +221,7 @@ test('R-34 start check: under an owner-set budget a story that does not fit is r
   assert.deepEqual(reasonProblems(fresh.deny), []);
 });
 
-test('R-36 waves: materialise stamps wave-<n> from the story file and protects it; wave.js shows, plans and closes per area', async () => {
+test('R-36 waves: materialise stamps wave-<n> from the story file; wave.js shows, plans and closes per area', async () => {
   const { planGraph } = require('./lib/plan-graph.js');
   const p = planGraph({ prefix: 'ex', initiative: 'vault', sha: 'abc', roadmap: { phases: [{ number: '1', name: 'one', items: [] }] },
     stories: [{ id: 'a', title: 'A', phase: '1', dependsOn: [], size: 'S', wave: '2', file: 'a.md', area: 'import' }, { id: 'b', title: 'B', phase: '1', dependsOn: [], wave: 'two', file: 'b.md' }], spikes: [], surfaces: [] });
@@ -228,10 +229,6 @@ test('R-36 waves: materialise stamps wave-<n> from the story file and protects i
   assert.ok(a.labels.includes('wave-2'));
   assert.equal(a.metadata.wave, 2);
   assert.ok(p.warnings.some((w) => /wave "two"/.test(w)));
-  // a builder cannot move a story out of its wave
-  const bdr = { show: () => ({ id: 'mine', assignee: 'me@pc/builder-1', labels: ['story', 'wave-2'], metadata: { story_file: 'a.md' } }) };
-  assert.match(decideBd({ command: 'bd update mine --remove-label wave-2', actor: 'me@pc/builder-1', roleId: 'builder', staleHours: 2, bd: bdr }).reason, /the label wave-2/);
-  assert.match(decideBd({ command: `bd update mine --metadata '{"wave":3}'`, actor: 'me@pc/builder-1', roleId: 'builder', staleHours: 2, bd: bdr }).reason, /the gate field wave/);
 
   const t = vault();
   for (const id of ['i1', 'i2', 'i3', 'i4', 'i5']) t.story(id, { area: 'import', wave: 2, files: id < 'i3' ? [['src/import/', 'modify']] : [] });
@@ -254,19 +251,6 @@ test('R-36 waves: materialise stamps wave-<n> from the story file and protects i
   const text = renderStatus(s);
   assert.match(text, /Wave: wave 2 of import: 3 of 5 stories checked on the customer's app/);
   assert.match(text, /Budget: 60 units of 100\.0 left/);
-});
-
-test('R-36/R-41 lanes: every role reads waves, the budget and the selection; only the Delivery Manager plans and closes waves and records a selection', () => {
-  const { decideLane, loadPolicy } = require('../hooks/scripts/lane.js');
-  const root = path.join(__dirname, '..');
-  const groups = JSON.parse(fs.readFileSync(path.join(root, 'hooks', 'lane-groups.json'), 'utf8'));
-  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'lane-'));
-  const allowed = (role, cmd) => decideLane({ toolName: 'Bash', toolInput: { command: `node ${root}/scripts/${cmd}` }, policy: loadPolicy({ pluginRoot: root, projectRoot: '/nonexistent', briefRef: `delivery/${role}` }), roleDir: dir, groups, pluginRoot: root, cwd: dir, projectRoot: dir, hostHeadless: false }).allow;
-  for (const role of ['chief-of-staff', 'product-manager', 'delivery-lead']) for (const cmd of ['wave.js show', 'plan.js budget', 'plan.js select']) assert.equal(allowed(role, cmd), true, `${role} ${cmd}`);
-  for (const cmd of ['wave.js plan', 'wave.js close import 2', 'plan.js select --record']) {
-    assert.equal(allowed('delivery-lead', cmd), true, cmd);
-    for (const role of ['chief-of-staff', 'product-manager']) assert.equal(allowed(role, cmd), false, `${role} ${cmd}`);
-  }
 });
 
 // ---- PR 54 review, round 1 ----

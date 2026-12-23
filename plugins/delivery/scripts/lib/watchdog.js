@@ -629,8 +629,8 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
   }
   // messages sent to a role while its session was not running (lib/inbox.js): its next turn starts with them
   for (const m of messages.filter((x) => x && x.to && x.entries && x.entries.length)) {
-    // "steward" goes to the steward role; a name no role on the team answers to wakes nobody (the
-    // sender was told when it sent, route-check.js), rather than reporting it at every run
+    // "steward" goes to the steward role; a name no role on the team answers to wakes nobody,
+    // rather than being reported at every run
     // the steward is the one on the sender's host, as when it was sent
     const sender = team && require('./manifest.js').expandInstances(team).find((i) => i.instance === (m.entries[0] || {}).from);
     const r = team ? require('./inbox.js').resolveTarget(team, m.to, sender && sender.role ? sender.role.host : null) : { to: m.to };
@@ -1161,7 +1161,7 @@ function plan(res, { root, now, alive = (pid, since) => pidAlive(pid, { since, n
 // brief and the team's records (beads, story files, review rows) are what a role works from, so a
 // fresh session loses no state, only the chat.
 // installed: the plugin version running now. A session that last ran an older one is woken fresh too:
-// its conversation names that version's script paths, which the lane refuses after the install
+// its conversation names that version's script paths, which are old or gone after the install
 // (delivery-plugin-planning-8wz). A wake still running is never stopped; the next one starts fresh.
 const FRESH_ABOVE = 120000;
 // prefix: the team's bead prefix; the fresh session is named <instance>@<team> (lib/session-name.js)

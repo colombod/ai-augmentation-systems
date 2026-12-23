@@ -12,8 +12,8 @@
 //   node team-role.js set-cap builders <n> --record <dec-id> [--project <root>] [--dry-run]
 //
 // team.json is a work recipe: it is changed through a command that validates it, never by a free-form
-// edit (owner decision dec-chief-of-staff-000177), and the lane hook refuses every other write to
-// team.json and hosts.json (hooks/scripts/lane.js manifestFiles). Each verb checks what it is given before
+// edit (owner decision dec-chief-of-staff-000177), a rule every role keeps itself: nothing
+// refuses a role session a hand edit of team.json or hosts.json. Each verb checks what it is given before
 // it writes (an unknown host or brief file, a taken id, a missing model, the builders cap), and a refusal
 // exits 1 with one line that starts with the offending field; the file is not touched. The whole manifest
 // is then checked with validateManifest, and the one changed file is committed alone. The read, check and

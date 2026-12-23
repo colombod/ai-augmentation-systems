@@ -1,6 +1,6 @@
 // scripts/lib/assumptions.js — the assumption register (R-14), the external-assumption gate (D4, R-15),
 // the spike gate (R-16) and the twins rule (R-18). Pure over the register's text, a story's links and the
-// evidence rows; assumptions.js, ready.js, materialise and the bd guard supply the reads.
+// evidence rows; assumptions.js, ready.js, materialise and daily-plan.js supply the reads.
 //
 // The register is .delivery/initiatives/<slug>/assumptions.md, one table row per assumption: id (A-n),
 // statement, kind, the criteria it sits on (<story>#<n>, or <story> for all of them), status (assumed,

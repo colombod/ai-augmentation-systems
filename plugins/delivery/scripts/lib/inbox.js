@@ -1,9 +1,10 @@
 // scripts/lib/inbox.js — messages for a role whose session is not running.
 // A role session that sends to another one gets "No agent named '<x>' is reachable" when that session
 // is not running (measured 2026-10-25: a launched team's sessions run one turn at a time, so between
-// turns every send failed and the message was lost; the sender then had nobody to tell). The SendMessage
-// hook keeps such a message here, and the watchdog wakes its target with it (lib/watchdog.js, kind
-// 'message'). Host-local, under the watchdog's git-ignored directory: messages are between sessions on
+// turns every send failed and the message was lost; the sender then had nobody to tell). What the plugin's
+// own scripts queue here (the watchdog, the Delivery Manager's pass, team-revive.js) reaches its target: the watchdog
+// wakes it with the message (lib/watchdog.js, kind 'message'). A session's own failed SendMessage is not kept: no hook
+// has done that since 0.44.0. Host-local, under the watchdog's git-ignored directory: messages are between sessions on
 // this host, and the bead stays the record (team rule 5).
 const fs = require('fs');
 const path = require('path');
@@ -56,13 +57,6 @@ function pending(root) {
 function markDelivered(root, to, upTo) {
   fs.mkdirSync(path.join(root, REL), { recursive: true });
   fs.writeFileSync(mark(root, to), `${Math.max(upTo, delivered(root, to))}\n`);
-}
-
-// the send failed because its target is not running: the name it was sent to, or null
-function unreachableTarget(response) {
-  const text = typeof response === 'string' ? response : JSON.stringify(response || '');
-  const m = /No agent named \\?['"]([^'"\\]+)\\?['"] is reachable/.exec(text);
-  return m ? m[1] : null;
 }
 
 // Who a message sent to `name` is for. A role session once sent to "steward" (a duty some roles have,
@@ -149,4 +143,4 @@ function forwardServed(root, team, { dryRun = false, now, deps = {} } = {}) {
   return lines;
 }
 
-module.exports = { standIn, retiredWord, forwardServed, MAX_TEXT, REL, queue, pending, markDelivered, delivered, unreachableTarget, resolveTarget };
+module.exports = { standIn, retiredWord, forwardServed, MAX_TEXT, REL, queue, pending, markDelivered, delivered, resolveTarget };

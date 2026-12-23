@@ -1,6 +1,6 @@
-// hooks/scripts/role-context.js — shared logic for the role retention hooks.
-// A hook calls one of the *Text functions and prints the result. Everything
-// here must be safe to call from a session with no role: it returns '' then.
+// hooks/scripts/role-context.js — a role session's marker, and the text the role retention hooks printed.
+// Those hooks are gone: no session is given sessionStartText or promptSubmitText. In use: the marker reads and
+// bdOptionsFor. Everything here must be safe to call from a session with no role: it returns '' then.
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');

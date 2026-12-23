@@ -13,13 +13,11 @@ const log = require('./lib/operator-log.js');
 const R = require('./lib/operator-records.js');
 const W = require('./lib/warnings.js');
 const G = require('./lib/gates.js');
-const { decideLane, loadPolicy } = require('../hooks/scripts/lane.js');
 const { manifestWarnings } = require('./lib/manifest.js');
 
 process.env.GIT_CONFIG_GLOBAL = '/dev/null';
 process.env.GIT_CONFIG_NOSYSTEM = '1';
 const PLUGIN_ROOT = path.join(__dirname, '..');
-const GROUPS = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'hooks', 'lane-groups.json'), 'utf8'));
 const { goalProject: project, COS, SID } = require('./testing/goal-fixture.js');
 const who = (root, roleId) => ({ root, roleId, instance: roleId });
 
@@ -256,27 +254,6 @@ test('R-42: no default budget; the idle and briefing limits default to 30 and 12
   assert.equal(Goal.value(root, 'briefing_lines'), 12);
   assert.match(goal.main(['show'], { who: who(root, 'chief-of-staff') }).out, /budget\.weekly_units: not set by the owner/);
   assert.ok(manifestWarnings({ roles: [], budget: { usage_envelope: 30 } }).some((w) => /budget\.usage_envelope is ignored/.test(w)));
-});
-
-test('R-42 lane: no role writes the goal sheet directly; sed -i from inside .delivery is caught; committing it is fine', () => {
-  const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'goal-'));
-  fs.mkdirSync(path.join(projectRoot, '.delivery'), { recursive: true });
-  const roleDir = fs.mkdtempSync(path.join(os.tmpdir(), 'goal-role-'));
-  const builder = loadPolicy({ pluginRoot: PLUGIN_ROOT, projectRoot: '/nonexistent', briefRef: 'delivery/builder' });
-  const cos = loadPolicy({ pluginRoot: PLUGIN_ROOT, projectRoot: '/nonexistent', briefRef: 'delivery/chief-of-staff' });
-  const lane = (policy, toolName, toolInput, cwd = projectRoot) => decideLane({ toolName, toolInput, policy, roleDir, groups: GROUPS, pluginRoot: PLUGIN_ROOT, cwd, projectRoot });
-  const file = path.join(projectRoot, '.delivery', 'goal.json');
-  assert.match(lane(builder, 'Write', { file_path: file }).reason, /the goal sheet changes only on the owner's word/);
-  assert.match(lane(builder, 'Bash', { command: 'echo {} > .delivery/goal.json' }).reason, /the goal sheet changes only on the owner's word/);
-  assert.match(lane(builder, 'Bash', { command: `sed -i s/30/90/ ${file}` }).reason, /the goal sheet changes only on the owner's word/);
-  assert.match(lane(builder, 'Bash', { command: 'sed -i s/30/90/ goal.json' }, path.join(projectRoot, '.delivery')).reason, /the goal sheet changes only on the owner's word/);
-  assert.match(lane(builder, 'Bash', { command: 'cd .delivery && sed -i s/30/90/ goal.json' }).reason, /the goal sheet changes only on the owner's word/);
-  assert.match(lane(builder, 'Bash', { command: 'git checkout -- .delivery/goal.json' }).reason, /the goal sheet changes only on the owner's word/);
-  assert.equal(lane(builder, 'Bash', { command: 'git add .delivery/goal.json' }).allow, true);
-  assert.equal(lane(builder, 'Bash', { command: 'sed -n 1p goal.json' }, path.join(projectRoot, '.delivery')).allow, true);
-  const script = path.join(PLUGIN_ROOT, 'scripts', 'goal.js');
-  assert.equal(lane(cos, 'Bash', { command: `node ${script} set budget.usage_envelope 30 --record dec-chief-of-staff-7` }).allow, true);
-  assert.equal(lane(cos, 'Bash', { command: `node ${script} show` }).allow, true);
 });
 
 test('R-42 re-review B1: resumes, conditionals, other languages, freeze and loose figures are refused', () => {

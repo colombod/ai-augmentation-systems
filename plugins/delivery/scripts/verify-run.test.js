@@ -510,17 +510,7 @@ test('team-status: warns when a command-line surface has stories and the team ha
   assert.equal(warned(root).length, 0);
 });
 
-test('lane: the Reality Checker may run verify-run.js run; the builder and the Delivery Manager may not', () => {
-  const { loadPolicy, decideLane } = require('../hooks/scripts/lane.js');
-  const PLUGIN_ROOT = path.join(__dirname, '..');
-  const groups = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'hooks', 'lane-groups.json'), 'utf8'));
-  const roleDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vr-lane-'));
-  const bash = (role, command) => decideLane({ toolName: 'Bash', toolInput: { command }, policy: loadPolicy({ pluginRoot: PLUGIN_ROOT, projectRoot: '/nonexistent', briefRef: `delivery/${role}` }), roleDir, groups, pluginRoot: PLUGIN_ROOT, hostHeadless: false }).allow;
-  const cmd = `node ${PLUGIN_ROOT}/scripts/verify-run.js run ${ID} --criterion 1`;
-  assert.equal(bash('reality-checker', cmd), true);
-  assert.equal(bash('delivery-lead', cmd), false);
-  assert.equal(bash('product-manager', cmd), false);
-  // the lane admits the script's arguments; the script itself has no way to take a result
+test('verify-run.js run takes no typed result, the Reality Checker\'s included', () => {
   const typed = vr.main(['run', ID, '--criterion', '1', '--result', 'pass'], { cwd: os.tmpdir(), env: {}, who: { root: '/x', roleId: 'reality-checker' } });
   assert.equal(typed.code, 2);
   assert.match(typed.out, /unknown option --result/);

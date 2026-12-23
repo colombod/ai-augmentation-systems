@@ -101,20 +101,6 @@ test('PR 54 I-4: the scan keeps to its deadline, says the figure is partial, sav
   assert.deepEqual([more.messages, more.tokens], [401, 2000 - 5 + 45 + 5]);
 });
 
-test('PR 54 m-5: the spend readings are not writable from any role lane, the builder\'s included', () => {
-  const { decideLane, loadPolicy } = require('../../hooks/scripts/lane.js');
-  const plugin = path.join(__dirname, '..', '..');
-  const groups = JSON.parse(fs.readFileSync(path.join(plugin, 'hooks', 'lane-groups.json'), 'utf8'));
-  const project = tmp();
-  const roleDir = tmp();
-  const d = (toolName, toolInput) => decideLane({ toolName, toolInput, policy: loadPolicy({ pluginRoot: plugin, projectRoot: project, briefRef: 'delivery/builder' }), roleDir, groups, pluginRoot: plugin, cwd: project, projectRoot: project, hostHeadless: false });
-  const cache = path.join(project, '.delivery', 'usage', 'transcripts.json');
-  assert.match(d('Write', { file_path: cache }).reason, /spend readings/);
-  assert.match(d('Bash', { command: `echo '{}' > ${cache}` }).reason, /spend readings/);
-  assert.match(d('Bash', { command: 'rm -rf .delivery/usage' }).reason, /spend readings/);
-  assert.equal(d('Bash', { command: 'cat .delivery/usage/transcripts.json' }).allow, true);
-});
-
 test('PR 54 I-b: the deadline holds inside one file\'s scan, not only between files', () => {
   const f = path.join(tmp(), 'one.jsonl');
   fs.writeFileSync(f, `${reply('a', '2026-10-12T10:00:00Z', { output_tokens: 1 })}\n`);

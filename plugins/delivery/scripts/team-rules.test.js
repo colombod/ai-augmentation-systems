@@ -37,9 +37,9 @@ test('rendered rules: records, never relays; the old "passes as the operator\'s 
   }
 });
 
-test('rules are numbered 0 to 15 in order (0 was added in front so earlier rule numbers hold); 11 is personal data, 12 operator decisions, 13 SendMessage', () => {
+test('rules are numbered 0 to 16 in order (0 was added in front so earlier rule numbers hold); 11 is personal data, 12 operator decisions, 13 SendMessage', () => {
   const nums = RULES.split('\n').map((l) => /^(\d+)\. /.exec(l)).filter(Boolean).map((m) => Number(m[1]));
-  assert.deepEqual(nums, Array.from({ length: 16 }, (_, i) => i));
+  assert.deepEqual(nums, Array.from({ length: 17 }, (_, i) => i));
   const rule = (n) => RULES.split('\n').find((l) => l.startsWith(`${n}. `));
   assert.equal(rule(11), '11. **No personal data** in a message, a bead or a pull request.');
   assert.match(rule(12), /^12\. \*\*Operator decisions are records, never relays\.\*\*/);
@@ -121,21 +121,14 @@ test('every operator.js command quoted in the rules, briefs and skill exists wit
 });
 
 // Run the thing: the commands the briefs and the skill tell a role to type, rendered with the absolute
-// plugin root the way the role session receives them, pass that role's lane and actually run. The
-// plugin root is tried as is and through a path with a space and a quote in it.
-test('rendered operator.js commands carry the absolute plugin root, pass the role\'s lane and run, also from a path with spaces', () => {
+// plugin root the way the role session receives them. The plugin root is tried as is and through a path with a space and
+// a quote in it.
+test('rendered operator.js commands carry the absolute plugin root, and run, also from a path with spaces', () => {
   const os = require('os');
   const { spawnSync } = require('child_process');
-  const { loadPolicy, decideLane } = require('../hooks/scripts/lane.js');
   const { resolvePluginRoot, operatorCommand } = require('./lib/plugin-root.js');
-  const groups = JSON.parse(read('hooks', 'lane-groups.json'));
-  const roleDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rules-lane-'));
   const spaced = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'rules-root-')), "plugin cache's 0.20.0");
   fs.symlinkSync(PLUGIN_ROOT, spaced);
-  const concrete = (cmd) => cmd
-    .replace(/\[[^\]]*\]/g, '') // optional parts
-    .replace(/'<[^>]*>'/g, "'the operator said: don'\\''t ship yet, ok? A|B'") // a quoted value with awkward characters
-    .replace(/<[^>]*>/g, 'x1');
   const project = fs.mkdtempSync(path.join(os.tmpdir(), 'rules-proj-'));
   fs.mkdirSync(path.join(project, '.delivery', 'team'), { recursive: true });
   for (const f of ['team.json', 'hosts.json']) fs.copyFileSync(path.join(MANIFEST_FIXTURE, f), path.join(project, '.delivery', 'team', f));
@@ -147,15 +140,9 @@ test('rendered operator.js commands carry the absolute plugin root, pass the rol
     for (const [role, raw] of cases) {
       const text = resolvePluginRoot(raw, root);
       assert.ok(!text.includes('${CLAUDE_PLUGIN_ROOT}'));
-      const policy = loadPolicy({ pluginRoot: PLUGIN_ROOT, projectRoot: '/nonexistent', briefRef: 'delivery/' + role });
       const spans = text.split('`').filter((x, k) => k % 2 === 1 && x.startsWith(prefix + ' '));
       assert.ok(spans.length >= 1, `${role}: no rendered command for ${root}`);
-      for (const span of spans) {
-        const command = concrete(span);
-        const d = decideLane({ toolName: 'Bash', toolInput: { command }, policy, roleDir, groups, pluginRoot: root, hostHeadless: false });
-        assert.equal(d.allow, true, `${role}: ${command}\n${d.reason || ''}`);
-        n++;
-      }
+      n += spans.length;
     }
     // the rendered verify command from rule 12 runs: the script is found and answers for the fixture
     const verify = resolvePluginRoot(RULES, root).split('`').find((x) => x.startsWith(prefix + ' verify'));

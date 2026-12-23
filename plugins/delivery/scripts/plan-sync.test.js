@@ -182,18 +182,3 @@ test('the merge gate refuses while the plan is behind, and the merge itself brin
   assert.equal(gate('check 479').code, 0);
   assert.match(fs.readFileSync(sf, 'utf8'), /^status: done$/m);
 });
-
-test('the Delivery Manager starts its session told the plan is behind; a builder is not', () => {
-  const root = makeProject();
-  const sf = path.join(root, '.delivery', 'stories', 'vault-0n9-3.md');
-  fs.writeFileSync(sf, fs.readFileSync(sf, 'utf8').replace('size: M\n', 'size: M\nstatus: ready\n'));
-  const h = harness({ root, beads: { [BEAD]: storyBead() } });
-  const start = (inst) => {
-    const env = { ...process.env, DELIVERY_ROLE: inst, DELIVERY_ROLE_DIR: h.roleDir(inst), BD_FAKE_STORE: h.store, PATH: `${path.join(__dirname, 'testing')}${path.delimiter}${process.env.PATH}`, CLAUDE_PLUGIN_ROOT: path.join(__dirname, '..') };
-    return execFileSync(process.execPath, [path.join(__dirname, '..', 'hooks', 'scripts', 'role-session-start.js')], { input: JSON.stringify({ cwd: h.roleDir(inst), session_id: 's', hook_event_name: 'SessionStart', source: 'startup' }), env, encoding: 'utf8' });
-  };
-  assert.match(start('delivery-lead'), /The plan is behind what shipped \(1: vault-0n9-3\.md says ready, its bead ex-vault-0n9-3 says in-progress\)\. Bring it up to date first: `node .*plan-sync\.js apply`/);
-  assert.doesNotMatch(start('builder-1'), /The plan is behind/);
-  h.bash('delivery-lead', `${h.script('plan-sync.js')} apply`);
-  assert.doesNotMatch(start('delivery-lead'), /The plan is behind/);
-});

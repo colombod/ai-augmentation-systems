@@ -1,4 +1,4 @@
-// scripts/lib/gate-context.js — the reads the gates need, shared by bd-guard, ready.js and evidence.js:
+// scripts/lib/gate-context.js — the reads the gates need, shared by role-gate.js, ready.js and evidence.js:
 // who is running (role, instance, actor) and, for a bead, its story, surface, evidence and manifest.
 const fs = require('fs');
 const path = require('path');

@@ -1,5 +1,5 @@
-// scripts/merge-gate.test.js — review records and the merge gate (R-32, R-24), through the real lane
-// and bd-guard hook processes with real role markers (testing/role-harness.js) and a fake gh, replayed
+// scripts/merge-gate.test.js — review records and the merge gate (R-32, R-24), as a role session
+// meets them (the role gate and the permission rules, testing/role-harness.js) with a fake gh, replayed
 // on the Vault: #478 (the chat-drop import, vault-0n9.3), #471 merged before its verdict existed
 // (10-12 23:32), #393 whose conflict resolution reached main on an older review, #272 at 3,790 lines.
 require('./testing/role-env.js').clearRoleEnv();
@@ -38,11 +38,12 @@ function setup(prs = { 478: pr478() }, { restOnly = false } = {}) {
   return h;
 }
 
-test('R-32 #471: a builder\'s gh pr merge is refused by the lane, whatever the review says', () => {
+test('R-32 #471: a builder\'s gh pr merge is refused by the role gate and by the permission rules, whatever the review says', () => {
   const h = setup();
   for (const inst of ['builder-1', 'builder-2', 'chief-of-staff']) {
     const r = h.merge(inst, `478 --match-head-commit ${H1} --squash`, { run: false });
-    assert.match(r.deny || '', /merging is the Delivery Manager's/, inst);
+    assert.match(r.deny || '', /^role gate: merging a pull request is the Delivery Manager's/, inst);
+    assert.deepEqual(r.by, ['role gate', 'permission rule'], inst);
   }
   assert.equal(h.gh()[478].state, undefined, 'nothing merged');
 });
@@ -65,11 +66,6 @@ test('R-32: the author never reviews: not as the requested reviewer, not from it
   assert.match(h.pass('builder-2', H1, 'agent-7f3a').out, /a session records only its own review/);
   assert.match(h.pass('delivery-lead').out, /does not review its own merge/);
   assert.equal(R.read(h.root, '478').rows.filter((r) => r.type === 'review').length, 0, 'nothing recorded');
-  // the records are protected: no hand-written pass row, from any lane
-  const file = path.join(h.root, R.REL, '478', 'builder-1.ndjson');
-  assert.match(h.bash('builder-1', `echo '{"type":"review","result":"pass"}' >> ${file}`, { run: false }).deny, /written only by `review\.js`/);
-  assert.match(h.tool('delivery-lead', 'Write', { file_path: file, content: '{}' }).deny, /written only by `review\.js`/);
-  assert.match(h.bash('product-manager', `cp /dev/null ${file}`, { run: false }).deny || '', /written only by `review\.js`|may not run/);
 });
 
 test('R-32 #393: a review of an older head does not count after a new commit; the merge waits for re-review', () => {
@@ -177,7 +173,7 @@ test('the merge is refused until the review records the check of every affected 
   assert.equal(refused.code, 1, refused.out);
   assert.match(refused.out, /refused: PR 478 affects import, and review \S+ does not record its check passing on [0-9a-f]{12}\./);
   assert.match(refused.out, /--checked import/);
-  assert.match(h.merge('delivery-lead', `478 --match-head-commit ${both}`).deny || '', /does not record its check passing/, 'the lane refuses the merge too');
+  assert.match(h.merge('delivery-lead', `478 --match-head-commit ${both}`).deny || '', /does not record its check passing/, 'the role gate refuses the merge too');
   const unfenced = at(both, 'import');
   assert.equal(unfenced.code, 1, unfenced.out);
   assert.match(unfenced.out, /refused: PR 478 affects features with no check: export\. Nothing would test them\./);
@@ -418,7 +414,7 @@ test('a pull request opened before the doc-impact gate shipped is warned at ever
     assert.equal(g.code, 0, g.out);
     assert.match(g.out, new RegExp(`warning: PR 478 was opened before the doc-impact gate shipped \\(${DI.GATE_SHIPPED.replace(/[.]/g, '\\.')}\\), so it is not refused: it changes what users see \\(src\\/import\\.js\\) and its description has no doc-impact line; Add one line saying the doc impact as a comment on the pull request: gh pr comment 478 --body 'Doc-impact:`));
   }
-  assert.equal(h.merge('delivery-lead', `478 --match-head-commit ${H1}`).deny, null, 'the lane merge check gives the same grace');
+  assert.equal(h.merge('delivery-lead', `478 --match-head-commit ${H1}`).deny, null, 'the role gate gives the same grace');
   // nothing on disk decides it: no record of a first run is written
   assert.equal(fs.existsSync(path.join(h.root, '.delivery', 'watchdog', 'doc-impact-since.json')), false);
   // opened after the gate shipped: refused
@@ -545,7 +541,6 @@ test('R-32 through REST only: the gate reads the pull request with gh api and me
   assert.match(api(`-X PUT repos/example/example/pulls/478/merge -f sha=${H2}`).deny || '', /not .*b2c3d4e5f607|new commits arrived/);
   assert.match(api(`-X PUT repos/example/example/pulls/478/merge --input body.json`).deny || '', /fields inline|may not run/);
   assert.notEqual(api(`repos/example/example/pulls/478/merge -f sha=${H1}`).deny, null, 'fields without -X are a POST, not the merge');
-  assert.notEqual(api('repos/example/example/pulls/478').deny, null, 'other gh api calls stay outside the Delivery Manager\'s lane');
   // a redirection after the call (the DM ran it as `... 2>&1 | tail -5` on PR 75) is not a second
   // endpoint; one that names another endpoint still is
   assert.notEqual(api(`-X PUT repos/example/example/pulls/478/merge -f sha=${H1} 2>&1 repos/example/example/pulls/1`).deny, null);
@@ -556,7 +551,7 @@ test('R-32 through REST only: the gate reads the pull request with gh api and me
   assert.equal(require('./lib/reviews.js').read(h.root, 478).rows.find((r) => r.type === 'merged').merge_commit, 'f'.repeat(40), 'read through REST too');
   // every other role is still refused the endpoint
   const b = h.bash('builder-1', `gh api -X PUT repos/example/example/pulls/478/merge -f sha=${H1}`, { run: false });
-  assert.match(b.deny || '', /merging is the Delivery Manager's/);
+  assert.match(b.deny || '', /merging a pull request is the Delivery Manager's/);
 });
 
 // the independent review of the REST path: a failing check past the first page read as green, and a
@@ -596,7 +591,7 @@ test('R-32 through REST only: no other role reaches the merge through gh api in 
     'gh api -X PUT repos/example/example/pulls/478/ccr//auto_merge',
     'gh api -X PUT repos/example/example/pulls/478/ccr/auto-merge',
     `gh -R example/example pr merge 478 --squash`,
-  ]) assert.match(h.bash('builder-1', c, { run: false }).deny || '', /merging is the Delivery Manager's/, c);
+  ]) assert.match(h.bash('builder-1', c, { run: false }).deny || '', /merging a pull request is the Delivery Manager's/, c);
   // the second review: the auto-merge check refused a builder's reads and the cloud's other ccr routes
   for (const c of [
     'gh api repos/example/example/pulls/478/ccr/review_threads',
@@ -607,7 +602,7 @@ test('R-32 through REST only: no other role reaches the merge through gh api in 
     'gh api repos/example/example/contents/src/merge.js',
     "gh api graphql -f query='{ viewer { login } }'",
     'gh pr view merge -R example/example',
-  ]) assert.doesNotMatch(h.bash('builder-1', c, { run: false }).deny || '', /merging is the Delivery Manager's/, c);
+  ]) assert.doesNotMatch(h.bash('builder-1', c, { run: false }).deny || '', /merging a pull request is the Delivery Manager's/, c);
   h.review('delivery-lead', 'request 478 --reviewer builder-2');
   h.pass('builder-2');
   const api = (args) => h.bash('delivery-lead', `gh api ${args}`, { run: false });

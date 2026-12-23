@@ -1,4 +1,7 @@
-// hooks/scripts/lane.test.js — run with: node --test hooks/scripts/lane.test.js
+// hooks/scripts/lane.test.js
+// The functions tested here judge nothing in a role session: the hook that called them is gone (0.65.31, unregistered
+// since 0.44.0). A refusal below is what the function answers, not what a session meets; that is
+// scripts/testing/role-harness.js. They stay, tested, until lane.js is reduced to what hooks/scripts/role-gate.js reads.
 require('../../scripts/testing/role-env.js').clearRoleEnv();
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -443,48 +446,6 @@ test('round 4: open is not an MCP read verb', () => {
 });
 
 const { execFileSync } = require('child_process');
-const { prepareRole } = require('../../scripts/prepare-role.js');
-
-function preparedRole(instance) {
-  const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'lane-proj-'));
-  execFileSync('git', ['init', '-q'], { cwd: projectRoot });
-  execFileSync('git', ['config', 'user.email', 't@t'], { cwd: projectRoot });
-  execFileSync('git', ['config', 'user.name', 't'], { cwd: projectRoot });
-  fs.mkdirSync(path.join(projectRoot, '.delivery', 'team'), { recursive: true });
-  fs.copyFileSync(path.join(PLUGIN_ROOT, 'scripts', 'testing', 'manifest', 'team.json'), path.join(projectRoot, '.delivery', 'team', 'team.json'));
-  fs.copyFileSync(path.join(PLUGIN_ROOT, 'scripts', 'testing', 'manifest', 'hosts.json'), path.join(projectRoot, '.delivery', 'team', 'hosts.json'));
-  execFileSync('git', ['add', '-A'], { cwd: projectRoot });
-  execFileSync('git', ['commit', '-q', '-m', 'init'], { cwd: projectRoot });
-  const teamDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lane-team-'));
-  const { roleDir } = prepareRole({ projectRoot, instance, teamDir, pluginRoot: PLUGIN_ROOT, user: 'tester' });
-  return { projectRoot, roleDir };
-}
-
-function runHook(script, input, env) {
-  return execFileSync(process.execPath, [path.join(__dirname, script)], { input: JSON.stringify(input), env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'] }).toString();
-}
-
-test('role-lane hook denies an out-of-lane edit for chief-of-staff and allows for builder', () => {
-  const { roleDir } = preparedRole('chief-of-staff');
-  const out = runHook('role-lane.js', { cwd: roleDir, session_id: 's', tool_name: 'Edit', tool_input: { file_path: path.join(roleDir, 'product', 'a.js') } }, { DELIVERY_ROLE: 'chief-of-staff', CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT });
-  const json = JSON.parse(out);
-  assert.equal(json.hookSpecificOutput.permissionDecision, 'deny');
-  assert.match(json.hookSpecificOutput.permissionDecisionReason, /chief-of-staff/);
-  assert.ok(fs.readFileSync(path.join(roleDir, '.delivery-lane.log'), 'utf8').includes('DENIED'));
-  const b = preparedRole('builder-1');
-  const out2 = runHook('role-lane.js', { cwd: b.roleDir, session_id: 's', tool_name: 'Edit', tool_input: { file_path: path.join(b.roleDir, 'product', 'a.js') } }, { DELIVERY_ROLE: 'builder-1', CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT });
-  assert.equal(out2, '');
-});
-
-test('role-lane hook is inert without a role and on garbage stdin, closed with a mismatched DELIVERY_ROLE', () => {
-  assert.equal(runHook('role-lane.js', { cwd: os.tmpdir(), tool_name: 'Bash', tool_input: { command: 'rm -rf /' } }, {}), '');
-  const { roleDir } = preparedRole('staffing');
-  assert.equal(runHook('role-lane.js', { cwd: roleDir, tool_name: 'Bash', tool_input: { command: 'npm test' } }, {}), '');
-  // a role session that finds another instance's marker is not let through (team-runtime-10)
-  assert.equal(JSON.parse(runHook('role-lane.js', { cwd: roleDir, tool_name: 'Bash', tool_input: { command: 'npm test' } }, { DELIVERY_ROLE: 'other' })).hookSpecificOutput.permissionDecision, 'deny');
-  const raw = execFileSync(process.execPath, [path.join(__dirname, 'role-lane.js')], { input: 'not json', stdio: ['pipe', 'pipe', 'pipe'] }).toString();
-  assert.equal(raw, '');
-});
 
 // Final wave A: shell channels other than Bash.
 test('A: Monitor is judged like Bash, PowerShell needs any, an unknown tool with a command is a shell', () => {
@@ -571,75 +532,6 @@ test('H.5: Write/Edit/NotebookEdit/MultiEdit are allowed under ~/.claude/plans a
   assert.equal(allow('Write', path.join(home, '.claude', 'projects', 'p', 'memory', '..', '..', '..', 'CLAUDE.md')), false);
   assert.equal(allow('Write', path.join(home, '.claude', 'plansx', 'p.md')), false);
   assert.equal(decideLane({ toolName: 'MultiEdit', toolInput: { file_path: path.join(home, '.claude', 'plans', 'p.md'), edits: [{ file_path: path.join(roleDir, 'product', 'a.js') }] }, policy: POLICIES[COS], ...ctx() }).allow, false);
-});
-
-// Final wave H.5 and H.6: lane hook through a subprocess.
-test('H.6: role-lane hook fails open on a thrown error, denies Bash and headless browser tools, logs without control characters', () => {
-  const env = (instance) => ({ DELIVERY_ROLE: instance, CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT });
-  // M1: a corrupt team manifest with this session's own marker present fails CLOSED with the way out;
-  // restoring the manifest stays allowed, and a session that is not this role stays inert.
-  const broken = preparedRole('chief-of-staff');
-  fs.writeFileSync(path.join(broken.projectRoot, '.delivery', 'team', 'team.json'), '{ not json');
-  const closed = JSON.parse(runHook('role-lane.js', { cwd: broken.roleDir, session_id: 's', tool_name: 'Bash', tool_input: { command: 'npm test' } }, env('chief-of-staff')));
-  assert.equal(closed.hookSpecificOutput.permissionDecision, 'deny');
-  assert.match(closed.hookSpecificOutput.permissionDecisionReason, /the lane cannot be checked [\s\S]*checkout -- \.delivery\/team\/team\.json/);
-  assert.equal(JSON.parse(runHook('role-lane.js', { cwd: broken.roleDir, session_id: 's', tool_name: 'Write', tool_input: { file_path: path.join(broken.roleDir, 'x') } }, env('chief-of-staff'))).hookSpecificOutput.permissionDecision, 'deny');
-  const restore = `git -C '${broken.projectRoot}' checkout -- .delivery/team/team.json`;
-  assert.equal(runHook('role-lane.js', { cwd: broken.roleDir, session_id: 's', tool_name: 'Bash', tool_input: { command: restore } }, env('chief-of-staff')), '');
-  for (const command of [
-    `git -C $(id) checkout -- .delivery/team/team.json`,
-    `git -C ${broken.projectRoot} checkout -- $(id).delivery/team/team.json`,
-    `git -C ${broken.projectRoot} checkout -- x;id;#.delivery/team/team.json`,
-    `git -C /tmp/other checkout -- .delivery/team/team.json`,
-  ]) {
-    const denied = JSON.parse(runHook('role-lane.js', { cwd: broken.roleDir, session_id: 's', tool_name: 'Bash', tool_input: { command } }, env('chief-of-staff')));
-    assert.equal(denied.hookSpecificOutput.permissionDecision, 'deny', command);
-  }
-  // a session whose DELIVERY_ROLE names another instance than the marker it finds is not let through (team-runtime-10)
-  assert.equal(JSON.parse(runHook('role-lane.js', { cwd: broken.roleDir, session_id: 's', tool_name: 'Bash', tool_input: { command: 'npm test' } }, env('someone-else'))).hookSpecificOutput.permissionDecision, 'deny');
-  // Copilot 1: only ONE literal restore of the manifest is let through; any shell syntax is denied
-  const pr = broken.projectRoot;
-  for (const ok of [`git -C ${pr} checkout -- .delivery/team/team.json`, `git -C ${pr} restore -- .delivery/team/hosts.json`]) {
-    assert.equal(runHook('role-lane.js', { cwd: broken.roleDir, session_id: 's', tool_name: 'Bash', tool_input: { command: ok } }, env('chief-of-staff')), '', ok);
-  }
-  for (const bad of [
-    'git checkout -- $(id).delivery/team/team.json',
-    'git checkout -- x;id;#.delivery/team/team.json',
-    `git -C ${pr} checkout -- .delivery/team/team.json && id`,
-    `git -C ${pr} checkout -- .delivery/team/team.json | sh`,
-    `git -C ${pr} checkout -- \`id\`.delivery/team/team.json`,
-    `git -C ${pr} checkout -- .delivery/team/team.json\nid`,
-    `git -C ${pr} checkout -- .delivery/team/team.json; id`,
-    `git -C ${pr} checkout -- .delivery/team/team.json > /tmp/x`,
-    `git -C /tmp checkout -- .delivery/team/team.json`,
-    `git -C ${pr} checkout HEAD~3 -- .delivery/team/team.json`,
-    `git -C ${pr} checkout -- .delivery/team/team.json .delivery/operator/records/x.ndjson`,
-    `git -C ${pr} checkout -- ../other/.delivery/team/team.json`,
-    `git -C '${pr}' checkout -- .delivery/team/*.json`,
-  ]) {
-    const out = runHook('role-lane.js', { cwd: broken.roleDir, session_id: 's', tool_name: 'Bash', tool_input: { command: bad } }, env('chief-of-staff'));
-    assert.equal(out && JSON.parse(out).hookSpecificOutput.permissionDecision, 'deny', bad);
-  }
-  // A corrupt role marker in a role session: closed (team-runtime-10); with no DELIVERY_ROLE: inert.
-  const marker = preparedRole('chief-of-staff');
-  fs.writeFileSync(path.join(marker.roleDir, '.delivery-role.json'), '{ not json');
-  assert.equal(JSON.parse(runHook('role-lane.js', { cwd: marker.roleDir, session_id: 's', tool_name: 'Bash', tool_input: { command: 'npm test' } }, env('chief-of-staff'))).hookSpecificOutput.permissionDecision, 'deny');
-  assert.equal(runHook('role-lane.js', { cwd: marker.roleDir, session_id: 's', tool_name: 'Bash', tool_input: { command: 'npm test' } }, { CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT }), '');
-  // A Bash deny through the hook, logged on one line with control characters stripped.
-  const { roleDir: cos } = preparedRole('chief-of-staff');
-  const out = runHook('role-lane.js', { cwd: cos, session_id: 's', tool_name: 'Bash', tool_input: { command: 'npm test\r\x1b[2Kfake\tline' } }, env('chief-of-staff'));
-  const json = JSON.parse(out);
-  assert.equal(json.hookSpecificOutput.permissionDecision, 'deny');
-  assert.match(json.hookSpecificOutput.permissionDecisionReason, /npm test/);
-  const log = fs.readFileSync(path.join(cos, '.delivery-lane.log'), 'utf8');
-  assert.equal(log.split('\n').filter(Boolean).length, 1);
-  assert.ok(!/[\x00-\x09\x0b-\x1f\x7f]/.test(log));
-  assert.match(log, / Bash npm test/);
-  // A browser tool on a headless host (progress-observer runs on buildbox).
-  const { roleDir: po } = preparedRole('progress-observer');
-  const b = JSON.parse(runHook('role-lane.js', { cwd: po, session_id: 's', tool_name: 'mcp__Claude_Browser__navigate', tool_input: { url: 'http://x' } }, env('progress-observer')));
-  assert.equal(b.hookSpecificOutput.permissionDecision, 'deny');
-  assert.match(b.hookSpecificOutput.permissionDecisionReason, /real-surface runs belong to the Reality Checker/);
 });
 
 // Operator decisions: operator-read / operator-write groups and the protected operator directory.
@@ -751,17 +643,6 @@ test('shell writes into the operator directory are denied; reads are not', () =>
   assert.equal(run(COS, 'ls .delivery/operator/records').allow, true);
 });
 
-test('role-lane hook denies an operator-directory write for chief-of-staff and builder through the real manifest', () => {
-  for (const instance of ['chief-of-staff', 'builder-1']) {
-    const { projectRoot, roleDir } = preparedRole(instance);
-    const file = path.join(projectRoot, '.delivery', 'operator', 'inputs', '2026-10.ndjson');
-    const out = runHook('role-lane.js', { cwd: roleDir, session_id: 's', tool_name: 'Write', tool_input: { file_path: file, content: '{}' } }, { DELIVERY_ROLE: instance, CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT });
-    const json = JSON.parse(out);
-    assert.equal(json.hookSpecificOutput.permissionDecision, 'deny', instance);
-    assert.match(json.hookSpecificOutput.permissionDecisionReason, /operator\.js/);
-  }
-});
-
 // The private operator store (<git-common-dir>/delivery-operator) gets the protection the old
 // .delivery/operator directory had, and that directory keeps it.
 test('the private operator store is never written with file tools, by any role', () => {
@@ -853,17 +734,6 @@ test('shell writes into the private operator store or its branch are denied; rea
     assert.ok(require('./lane.js').operatorShellWrite(cmd), cmd);
   }
   assert.ok(!require('./lane.js').operatorShellWrite('cd .git && git log --oneline'));
-});
-
-test('role-lane hook denies a write into the private operator store through the real manifest', () => {
-  for (const instance of ['chief-of-staff', 'builder-1']) {
-    const { projectRoot, roleDir } = preparedRole(instance);
-    const file = path.join(projectRoot, '.git', 'delivery-operator', 'operator', 'records', `${instance}.ndjson`);
-    const out = runHook('role-lane.js', { cwd: roleDir, session_id: 's', tool_name: 'Write', tool_input: { file_path: file, content: '{}' } }, { DELIVERY_ROLE: instance, CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT });
-    const json = JSON.parse(out);
-    assert.equal(json.hookSpecificOutput.permissionDecision, 'deny', instance);
-    assert.match(json.hookSpecificOutput.permissionDecisionReason, /operator\.js/);
-  }
 });
 
 // Task 3 round 1 (F1): no allowlist role passes --transcript or --session to operator.js.
@@ -1129,29 +999,6 @@ test('hjx.1.6.18: the Delivery Manager closes and reopens pull requests; no othe
   assert.doesNotMatch(dlMcp.reason, /closing or reopening a pull request is the Delivery Manager's/);
 });
 
-// Copilot review of PR 49
-test('Copilot: the fail-closed path still sees the role marker when lane.js itself fails to load', () => {
-  const { roleDir } = preparedRole('builder-1');
-  const pre = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'lane-preload-')), 'break-lane.js');
-  fs.writeFileSync(pre, `const M = require('module'); const load = M._load; M._load = function (req, ...a) { if (/[\\\\/]lane\\.js$|^\\.\\/lane\\.js$/.test(req)) throw new Error('simulated load failure'); return load.call(this, req, ...a); };`);
-  const out = runHook('role-lane.js', { cwd: roleDir, session_id: 's', tool_name: 'Bash', tool_input: { command: 'npm test' } },
-    { DELIVERY_ROLE: 'builder-1', CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT, NODE_OPTIONS: `--require ${pre}` });
-  const j = JSON.parse(out);
-  assert.equal(j.hookSpecificOutput.permissionDecision, 'deny');
-  assert.match(j.hookSpecificOutput.permissionDecisionReason, /simulated load failure/);
-});
-
-test('Copilot: with the manifest unreadable, messaging the Chief of Staff stays allowed; other MCP writes do not', () => {
-  const broken = preparedRole('builder-1');
-  fs.writeFileSync(path.join(broken.projectRoot, '.delivery', 'team', 'team.json'), '{ not json');
-  const e = { DELIVERY_ROLE: 'builder-1', CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT };
-  for (const tool of ['mcp__ccd_session_mgmt__send_message', 'SendMessage']) {
-    assert.equal(runHook('role-lane.js', { cwd: broken.roleDir, session_id: 's', tool_name: tool, tool_input: { to: 'chief-of-staff', message: 'the manifest is broken' } }, e), '', tool);
-  }
-  const other = runHook('role-lane.js', { cwd: broken.roleDir, session_id: 's', tool_name: 'mcp__github__create_issue', tool_input: {} }, e);
-  assert.equal(JSON.parse(other).hookSpecificOutput.permissionDecision, 'deny');
-});
-
 test('Copilot: the Delivery Manager can close the phase-review bead it owns', () => {
   const run = (command) => decideLane({ toolName: 'Bash', toolInput: { command }, policy: POLICIES[DL], ...ctx() });
   assert.equal(run('bd close ex-demo-ph1-review --reason "EVIDENCE: accepted, see .delivery/sprints/1-review.md"').allow, true);
@@ -1171,198 +1018,6 @@ test('1a acceptance group: every role reads warnings, surfaces, ready checks and
   const { laneAllowRules } = require('./lane.js');
   assert.ok(!laneAllowRules(POLICIES[COS], GROUPS, PLUGIN_ROOT).some((r) => r.includes('ready.js')));
   assert.ok(laneAllowRules(POLICIES[COS], GROUPS, PLUGIN_ROOT).some((r) => r.includes('evidence.js check')));
-});
-
-// R-05, 1b: a builder trying computer use on the owner's app is denied by the hook and natively; the
-// manifest's "reach": true is the documented opt-in, and re-preparing takes the native deny out again.
-test('1b: computer use on the owner\'s app is denied to a builder until its manifest entry opts in', () => {
-  const { projectRoot, roleDir } = preparedRole('builder-1');
-  const env = { DELIVERY_ROLE: 'builder-1', CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT };
-  const call = () => runHook('role-lane.js', { cwd: roleDir, session_id: 's', tool_name: 'mcp__computer-use__app_click', tool_input: { app: 'ChatGPT' } }, env);
-  const denied = JSON.parse(call());
-  assert.equal(denied.hookSpecificOutput.permissionDecision, 'deny');
-  assert.match(denied.hookSpecificOutput.permissionDecisionReason, /Role builder does not drive browsers, desktop apps or computer use/);
-  const settings = () => JSON.parse(fs.readFileSync(path.join(roleDir, '.claude', 'settings.local.json'), 'utf8')).permissions.deny;
-  assert.ok(settings().includes('mcp__computer-use'));
-  const file = path.join(projectRoot, '.delivery', 'team', 'team.json');
-  const team = JSON.parse(fs.readFileSync(file, 'utf8'));
-  team.roles.find((r) => r.id === 'builder').reach = true;
-  fs.writeFileSync(file, JSON.stringify(team));
-  // the opt-in is local reach: its own UI on a local development host, never the owner's desktop
-  assert.equal(runHook('role-lane.js', { cwd: roleDir, session_id: 's', tool_name: 'mcp__Claude_Browser__navigate', tool_input: { url: 'http://localhost:5173/' } }, env), '');
-  assert.match(JSON.parse(call()).hookSpecificOutput.permissionDecisionReason, /not the owner's Chrome or desktop/);
-  prepareRole({ projectRoot, instance: 'builder-1', teamDir: path.dirname(roleDir), pluginRoot: PLUGIN_ROOT, user: 'tester' });
-  assert.ok(!settings().includes('mcp__Claude_Browser'));
-  assert.ok(settings().includes('mcp__computer-use'));
-  // a hand edit that gives the Chief of Staff reach after prepare is ignored by the hook
-  const cos = preparedRole('chief-of-staff');
-  const tf = path.join(cos.projectRoot, '.delivery', 'team', 'team.json');
-  const t2 = JSON.parse(fs.readFileSync(tf, 'utf8'));
-  t2.roles.find((r) => r.id === 'chief-of-staff').reach = true;
-  fs.writeFileSync(tf, JSON.stringify(t2));
-  const c = JSON.parse(runHook('role-lane.js', { cwd: cos.roleDir, session_id: 's', tool_name: 'mcp__claude-in-chrome__navigate', tool_input: { url: 'https://chatgpt.com' } }, { DELIVERY_ROLE: 'chief-of-staff', CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT }));
-  assert.equal(c.hookSpecificOutput.permissionDecision, 'deny');
-});
-
-// The plugin's reviewer subagent (agents/pr-reviewer.md) gets a review lane whoever dispatches it:
-// the Delivery Manager's lane runs no product code, and a reviewer inheriting it could not run the
-// tests it must quote (found on a real pull request, the first one a single-builder team produced).
-test('pr-reviewer lane: clones into review/, runs tests and edits there; refuses every write elsewhere', () => {
-  const { roleDir } = preparedRole('delivery-lead');
-  const scratch = path.join(roleDir, 'review', 'pr-1');
-  fs.mkdirSync(scratch, { recursive: true });
-  fs.symlinkSync(PLUGIN_ROOT, path.join(roleDir, 'review', 'plug'));
-  const env = { DELIVERY_ROLE: 'delivery-lead', CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT };
-  const call = (tool_input, { tool = 'Bash', agent = 'delivery:pr-reviewer', cwd = roleDir } = {}) => {
-    const input = { cwd, session_id: 's', tool_name: tool, tool_input };
-    if (agent) { input.agent_type = agent; input.agent_id = 'a1'; }
-    const out = runHook('role-lane.js', input, env);
-    return out === '' ? 'allow' : JSON.parse(out).hookSpecificOutput.permissionDecisionReason;
-  };
-  const allowed = [
-    'node ${CLAUDE_PLUGIN_ROOT}/scripts/review-run.js checkout 1 0123456789abcdef0123456789abcdef01234567',
-    'node ${CLAUDE_PLUGIN_ROOT}/scripts/review-run.js test 1',
-    'node ${CLAUDE_PLUGIN_ROOT}/scripts/review-run.js test 1 2>&1 | tail -5',
-    `node ${PLUGIN_ROOT}/scripts/review-run.js test 1`,
-    'git log --oneline -3',
-    'git -C review/pr-1 diff HEAD~1',
-    'gh pr diff 1',
-    'bd show dlv-1',
-    'node ${CLAUDE_PLUGIN_ROOT}/scripts/review.js show 1',
-  ];
-  for (const c of allowed) assert.equal(call({ command: c }), 'allow', c);
-  assert.equal(call({ file_path: path.join(scratch, 'a.js'), old_string: 'a', new_string: 'b' }, { tool: 'Edit' }), 'allow');
-  const denied = [
-    'git clone https://github.com/o/r /tmp/elsewhere',
-    'git clone https://github.com/o/r',
-    'git clone https://github.com/o/r review/../product',
-    'mkdir -p project/x',
-    'node --test',
-    'npm test',
-    'cd review/pr-1 && git push origin HEAD:main',
-    'cd review/pr-1 && gh pr merge 1',
-    'cd review/pr-1 && bd update dlv-1 --claim',
-    'cd review/pr-1 && node ${CLAUDE_PLUGIN_ROOT}/scripts/review.js record 1 --head abc --result pass',
-    `cd review/pr-1 && node ${PLUGIN_ROOT}/scripts/evidence.js add dlv-1`,
-    'bd update dlv-1 --append-notes x',
-    'cd review/pr-1 && env -u DELIVERY_ROLE node --test',
-    // the independent review of this lane (PR 72) got past the first version with each of these
-    'cd review/pr-1 && /usr/bin/git push origin HEAD:feature',
-    'cd review/pr-1 && command git push origin HEAD:feature',
-    'cd review/pr-1 && timeout 60 git push origin HEAD:feature',
-    'cd review/pr-1 && nice git push origin HEAD:feature',
-    'cd review/pr-1 && xargs git push < /dev/null',
-    "cd review/pr-1 && sh -c 'git push origin HEAD:feature'",
-    "cd review/pr-1 && bash -c 'gh pr merge 1 --squash'",
-    'cd review/pr-1 && command gh pr review 1 --approve',
-    'cd review/pr-1 && /usr/bin/bd update x --claim',
-    'cd review/pr-1 && exec bd update x --claim',
-    'cd review/pr-1 && npx bd update x',
-    `cd review/pr-1 && node ${path.relative(path.join(roleDir, 'review', 'pr-1'), PLUGIN_ROOT)}/scripts/review.js record 1 --head a --result pass`,
-    'cd review/pr-1 && node ../plug/scripts/review.js record 1 --head a --result pass',
-    "cd review/pr-1 && node -e 'require(process.env.CLAUDE_PLUGIN_ROOT)'",
-    'cd review && ln -s / plug',
-    'git -C /tmp clone https://github.com/o/r review/pr-9',
-    'git clone https://github.com/o/r /tmp/evil --server-option review/x',
-    'git clone https://github.com/o/r /tmp/evil --bundle-uri review/x',
-    'cd review/pr-1 && (cd / && npm test)',
-    'cd review/pr-1 && pushd / && npm test',
-    'cd review/pr-1 && npm --prefix / test',
-    'cd review/pr-1 && npm test --prefix /',
-    'cd review/pr-1 && make -C / test',
-    'cd review/pr-1 && node --test /',
-    'cd review && mkdir /tmp/evil-dir',
-    'cd review && touch /tmp/evil',
-    'cd review && tee /tmp/evil < /dev/null',
-    'cd review && dd if=/dev/null of=/tmp/evil',
-    'cd review && tar -xf a.tar -C /tmp',
-    'cd review && perl -pi -e s/a/b/ /tmp/x',
-    'git -C review/pr-1 apply --unsafe-paths p.patch',
-    // the second review: runners named directly took options that point outside (attached values)
-    'cd review/pr-1 && node --test',
-    'cd review/pr-1 && npm test',
-    'cd review/pr-1 && make test',
-    'cd review/pr-1 && pytest --basetemp=/tmp/x',
-    'cd review/pr-1 && make -C/ test',
-    'cd review/pr-1 && node --test --test-reporter-destination=/tmp/out.txt',
-    "cd review/pr-1 && echo 'x' | node",
-    'cd review/pr-1 && dotnet test',
-    'cd review/pr-1 && cargo test',
-    // the third review: git run by the reviewer acted outside review/ through a fake bare repository
-    // (core.worktree), so the reviewer runs no git writes and makes no directories itself
-    'mkdir -p review',
-    'mkdir -p review/pr-1/evil/objects review/pr-1/evil/refs',
-    'git clone https://github.com/o/r review/pr-1',
-    'git -C review/pr-1 fetch origin abc123',
-    'git -C review/pr-1 checkout --detach abc123',
-    'git -C review/pr-1/evil clean -fdx',
-    'git -C review/pr-1 reset --hard',
-    'node ${CLAUDE_PLUGIN_ROOT}/scripts/review-run.js',
-    'node ${CLAUDE_PLUGIN_ROOT}/scripts/review-run.js install 1',
-  ];
-  for (const c of denied) assert.notEqual(call({ command: c }), 'allow', c);
-  assert.match(call({ file_path: path.join(roleDir, 'product', 'a.js'), old_string: 'a', new_string: 'b' }, { tool: 'Edit' }), /only under review\//);
-  assert.notEqual(call({ file_path: path.join(roleDir, 'review', '..', 'project', 'a.md'), content: 'x' }, { tool: 'Write' }), 'allow');
-  // a clone's .git config or hooks would make the allowed git commands act outside review/
-  for (const f of ['.git/config', '.git/hooks/post-checkout', 'sub/.git/config', '.GIT/config', '.Git/HEAD', 'GIT~1/config', '.delivery-role.json', 'fake/.delivery/team/team.json', '.DELIVERY/team/team.json',
-    // the fourth review: spellings Windows (trailing dot or space, NTFS streams) and HFS+ (zero-width) read as .git
-    '.git./config', '.git /config', '.git::$INDEX_ALLOCATION/config', '.g\u200cit/config', '.delivery-role.json.', '.delivery-role.json::$DATA']) {
-    assert.notEqual(call({ file_path: path.join(scratch, f), content: 'x' }, { tool: 'Write' }), 'allow', f);
-  }
-});
-
-test('pr-reviewer lane: only when the Delivery Manager dispatches it; a role that runs no code does not gain it', () => {
-  const { roleDir } = preparedRole('chief-of-staff');
-  fs.mkdirSync(path.join(roleDir, 'review', 'pr-1'), { recursive: true });
-  const out = runHook('role-lane.js', { cwd: roleDir, session_id: 's', tool_name: 'Bash', agent_type: 'delivery:pr-reviewer', tool_input: { command: 'node ${CLAUDE_PLUGIN_ROOT}/scripts/review-run.js test 1' } }, { DELIVERY_ROLE: 'chief-of-staff', CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT });
-  assert.equal(JSON.parse(out).hookSpecificOutput.permissionDecision, 'deny');
-});
-
-test('pr-reviewer lane: only the plugin\'s own reviewer gets it; the dispatching role keeps its lane', () => {
-  const { roleDir } = preparedRole('delivery-lead');
-  fs.mkdirSync(path.join(roleDir, 'review', 'pr-1'), { recursive: true });
-  const env = { DELIVERY_ROLE: 'delivery-lead', CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT };
-  const run = (agent) => {
-    const input = { cwd: roleDir, session_id: 's', tool_name: 'Bash', tool_input: { command: 'node ${CLAUDE_PLUGIN_ROOT}/scripts/review-run.js test 1' } };
-    if (agent) input.agent_type = agent;
-    return runHook('role-lane.js', input, env);
-  };
-  assert.equal(run('delivery:pr-reviewer'), '');
-  for (const agent of [null, 'pr-reviewer', 'superpowers:code-reviewer', 'other:pr-reviewer']) {
-    assert.equal(JSON.parse(run(agent)).hookSpecificOutput.permissionDecision, 'deny', String(agent));
-  }
-});
-
-// fwa: the allow rules prepare-role writes pin the plugin's path of that day; after an update they no
-// longer match and the decision loop stopped on a permission prompt. The hook approves the lane's own
-// pre-allowable commands against the plugin root it runs from, and nothing else.
-test('role-lane hook approves the lane\'s own commands at the running plugin root, and only those', () => {
-  const { roleDir } = preparedRole('chief-of-staff');
-  const env = { DELIVERY_ROLE: 'chief-of-staff', CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT };
-  const decide = (command, cwd = roleDir) => {
-    const out = runHook('role-lane.js', { cwd, session_id: 's', tool_name: 'Bash', tool_input: { command } }, env);
-    return out ? JSON.parse(out).hookSpecificOutput.permissionDecision : '';
-  };
-  const op = path.join(PLUGIN_ROOT, 'scripts', 'operator.js');
-  assert.equal(decide(`node ${op} record --kind decision --text 'ship it'`), 'allow');
-  assert.equal(decide(`node ${op} ack in-cos-000001`), 'allow');
-  assert.equal(decide("bd comments add x-1 'seen'"), 'allow');
-  assert.equal(decide("bd update x-1 --append-notes 'n'"), 'allow');
-  assert.equal(decide(`cd ${roleDir} && node ${op} record --kind decision --text 'a'`), 'allow');
-  // the rule's own flag limits still hold: the lane refuses, and nothing is approved
-  assert.equal(decide(`node ${op} record --transcript x`), 'deny');
-  assert.equal(decide("bd update x-1 --notes 'n' --status closed"), 'deny');
-  // a stale plugin path is not this plugin: out of lane
-  assert.equal(decide("node /old/delivery/0.41.2/scripts/operator.js record --kind decision --text 'a'"), 'deny');
-  // in the lane but not pre-allowable (its rule says native_allow: false): left to the harness
-  assert.equal(decide(`node ${path.join(PLUGIN_ROOT, 'scripts', 'ready.js')} x-1`), '');
-  // a redirect makes it no lane command at all
-  assert.equal(decide(`node ${op} record --kind decision --text 'a' > out.txt`), 'deny');
-  // one out-of-lane segment denies the whole command
-  assert.equal(decide(`node ${op} ack in-cos-000001 && rm -rf product`), 'deny');
-  // an unrestricted lane is never approved by the hook: the harness decides
-  const b = preparedRole('builder-1');
-  assert.equal(runHook('role-lane.js', { cwd: b.roleDir, session_id: 's', tool_name: 'Bash', tool_input: { command: 'bd comments add x-1 hi' } }, { DELIVERY_ROLE: 'builder-1', CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT }), '');
 });
 
 test('nativeApproval approves nothing for a non-Bash tool, an any lane or the reviewer lane', () => {
@@ -1860,21 +1515,6 @@ test('team-runtime-08 c3: Write, Edit and shell writes to team.json and hosts.js
   assert.equal(lane(builder, 'Write', { file_path: path.join(rd, 'product', 'src', 'a.js'), content: 'x' }).allow, true);
 });
 
-// the same through the real hook processes (role-lane.js), in role sessions of a scratch team
-test('team-runtime-08 c3: through the lane hook, a hand edit of the manifest is refused and a git restore of it is not', () => {
-  const { harness } = require('../../scripts/testing/role-harness.js');
-  const h = harness({ clone: true });
-  for (const inst of ['staffing', 'builder-1', 'spike-researcher']) {
-    const files = [h.root, path.join(h.roleDir(inst), 'project')].flatMap((r) => ['team.json', 'hosts.json'].map((n) => path.join(r, TEAM_DIR_REL, n)));
-    for (const file of files) {
-      assert.match(h.tool(inst, 'Write', { file_path: file, content: '{}' }).deny || '', /team-role\.js/, `${inst} Write ${file}`);
-      assert.match(h.tool(inst, 'Edit', { file_path: file, old_string: 'pc', new_string: 'px' }).deny || '', /team-role\.js/, `${inst} Edit ${file}`);
-      assert.match(h.bash(inst, `echo {} > ${file}`, { run: false }).deny || '', /team-role\.js/, `${inst} redirect ${file}`);
-    }
-    assert.equal(h.bash(inst, `git -C project checkout -- ${path.posix.join(TEAM_DIR_REL, 'team.json')}`, { run: false }).deny, null, `${inst} restore`);
-  }
-});
-
 // 74y: reality-check.js refine stores --command and --match as text and runs nothing, so a stored step
 // that runs the plugin's own test runner (a check proven by named tests) is data, not a test run. A test
 // run straight from the shell, or one the shell would run while expanding refine's arguments, is still
@@ -1978,29 +1618,6 @@ test('team-runtime-09 c1: a reality-checker capture in the evidence artifacts fo
   assert.equal(lane(builder, 'Bash', { command: `cat project/${rel} > scratch/rows.ndjson` }, rd).allow, true, 'a read redirected elsewhere');
 });
 
-test('team-runtime-09 c1: through the lane hook, a builder (any) session is refused a hand-written row and the ledger is unchanged', () => {
-  const { harness } = require('../../scripts/testing/role-harness.js');
-  const h = harness({ clone: true });
-  const file = path.join(h.root, EV_REL, 'ex-vault-0n9-3.ndjson');
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, '{"id":"ev-ex-vault-0n9-3-1"}\n');
-  const before = fs.readFileSync(file, 'utf8');
-  const row = '{"type":"row","criterion":1,"result":"pass"}';
-  for (const inst of ['builder-1', 'spike-researcher', 'reality-checker', 'delivery-lead']) {
-    const own = path.join(h.roleDir(inst), 'project', EV_REL, 'ex-vault-0n9-3.ndjson');
-    for (const f of [file, own]) {
-      assert.match(h.tool(inst, 'Write', { file_path: f, content: `${row}\n` }).deny || '', /evidence\.js/, `${inst} Write ${f}`);
-      assert.match(h.tool(inst, 'Edit', { file_path: f, old_string: 'ev', new_string: 'ew' }).deny || '', /evidence\.js/, `${inst} Edit ${f}`);
-    }
-    assert.match(h.bash(inst, `echo '${row}' >> ${file}`).deny || '', /evidence\.js/, `${inst} redirect`);
-  }
-  assert.equal(fs.readFileSync(file, 'utf8'), before, 'the ledger is unchanged');
-  const cat = h.bash('builder-1', `cat ${file}`);
-  assert.equal(cat.deny, null);
-  assert.equal(cat.out, before.trim());
-  assert.equal(h.tool('reality-checker', 'Write', { file_path: path.join(h.roleDir('reality-checker'), 'project', EV_REL, 'artifacts', 'ex-vault-0n9-3', 'shot.png'), content: 'png' }).deny, null, 'a capture is allowed');
-});
-
 // team-runtime-10: role directories are prepared by Staffing (its lane), the host's steward or start.js
 // outside a role (prepare-role.js checks its own caller); no other restricted lane runs prepare-role.js
 test('team-runtime-10: prepare-role.js is in Staffing\'s lane only', () => {
@@ -2075,91 +1692,6 @@ test('team-runtime-10 c2: Write, Edit and shell writes to a role marker or setti
   // prepare-role.js itself runs (Staffing's lane), and the marker it writes is not in its command line
   const staffing = loadPolicy({ pluginRoot: PLUGIN_ROOT, projectRoot: '/nonexistent', briefRef: 'delivery/staffing' });
   assert.equal(lane(staffing, 'Bash', { command: `node ${path.join(PLUGIN_ROOT, 'scripts', 'prepare-role.js')} --project /p --instance reality-checker` }).allow, true);
-});
-
-// the same through the real hook process, in role sessions of a scratch team (criterion 2's 36 calls)
-test('team-runtime-10 c2: through the lane hook, staffing, builder and spike-researcher are refused writes to role settings', () => {
-  const { harness } = require('../../scripts/testing/role-harness.js');
-  const h = harness();
-  const insts = ['staffing', 'builder-1', 'spike-researcher'];
-  for (const inst of insts) h.roleDir(inst);
-  let refused = 0;
-  for (const inst of insts) {
-    for (const dirOf of [inst, insts.find((x) => x !== inst)]) {
-      for (const rel of ['.delivery-role.json', path.join('.claude', 'settings.local.json')]) {
-        const file = path.join(h.roleDir(dirOf), rel);
-        const tries = [
-          h.tool(inst, 'Write', { file_path: file, content: '{}' }).deny,
-          h.tool(inst, 'Edit', { file_path: file, old_string: 'a', new_string: 'b' }).deny,
-          h.bash(inst, `echo {} > ${file}`, { run: false }).deny,
-        ];
-        for (const d of tries) { assert.match(d || '', /prepare-role\.js/, `${inst} on ${dirOf}/${rel}`); refused++; }
-      }
-    }
-    assert.equal(h.bash(inst, 'cat .delivery-role.json', { run: false }).deny, null, `${inst} cat`);
-  }
-  assert.equal(refused, 36);
-});
-
-// team-runtime-10 c5: a role session (DELIVERY_ROLE set) whose own marker is damaged, missing or another
-// instance's fails closed, naming re-preparation; messaging and the manifest restore stay open; a session
-// with no DELIVERY_ROLE in the same directory gets no decision
-test('team-runtime-10 c5: a damaged or foreign role marker in a role session denies every call but the ways out', () => {
-  const base = (dir, extra = {}) => {
-    const out = { ...process.env, CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT, ...extra };
-    for (const k of Object.keys(out)) if (/^DELIVERY_ROLE|^DELIVERY_PROJECT_ROOT$/.test(k) && !(k in extra)) delete out[k];
-    return out;
-  };
-  const hook = (roleDir, toolName, toolInput, env) => {
-    const out = execFileSync(process.execPath, [path.join(__dirname, 'role-lane.js')], { input: JSON.stringify({ cwd: roleDir, session_id: 's', tool_name: toolName, tool_input: toolInput }), env, stdio: ['pipe', 'pipe', 'pipe'] }).toString();
-    return out ? JSON.parse(out).hookSpecificOutput : null;
-  };
-  const damages = {
-    'without instance': [(m) => { delete m.instance; return m; }, /has no instance/],
-    'with a relative project_root': [(m) => { m.project_root = 'project'; return m; }, /has no absolute project_root/],
-    'naming another instance': [(m) => { m.instance = 'reality-checker'; return m; }, /names another instance \(reality-checker\)/],
-    'missing from DELIVERY_ROLE_DIR': [() => null, /is missing or unreadable in /],
-  };
-  for (const [label, [damage, problem]] of Object.entries(damages)) {
-    const { projectRoot, roleDir } = preparedRole('chief-of-staff');
-    const file = path.join(roleDir, '.delivery-role.json');
-    const m = damage(JSON.parse(fs.readFileSync(file, 'utf8')));
-    if (m) fs.writeFileSync(file, JSON.stringify(m)); else fs.rmSync(file);
-    const env = base(roleDir, { DELIVERY_ROLE: 'chief-of-staff', DELIVERY_ROLE_DIR: roleDir, DELIVERY_PROJECT_ROOT: projectRoot });
-    for (const [tool, input] of [['Write', { file_path: path.join(roleDir, 'notes.md'), content: 'x' }], ['Bash', { command: 'ls' }], ['Read', { file_path: path.join(roleDir, 'CLAUDE.local.md') }], ['mcp__x__list_items', {}]]) {
-      const d = hook(roleDir, tool, input, env);
-      assert.equal(d && d.permissionDecision, 'deny', `${label}: ${tool}`);
-      assert.match(d.permissionDecisionReason, problem, `${label}: ${tool}`);
-      assert.match(d.permissionDecisionReason, /^Role chief-of-staff: this session's role marker [^\n]*nothing that writes or runs is allowed[\s\S]*re-prepared[\s\S]*by Staffing or the steward of (?:host \S+|its host)/, `${label}: ${tool}`);
-    }
-    // the ways out: messaging, and the one literal manifest restore (its root from DELIVERY_PROJECT_ROOT when the marker cannot give it)
-    assert.equal(hook(roleDir, 'SendMessage', { to: 'staffing@example', message: 'x' }, env), null, `${label}: SendMessage`);
-    assert.equal(hook(roleDir, 'mcp__ccd_session_mgmt__send_message', { message: 'x' }, env), null, `${label}: send_message`);
-    assert.equal(hook(roleDir, 'Bash', { command: `git -C ${projectRoot} checkout -- .delivery/team/team.json` }, env), null, `${label}: restore`);
-    assert.equal(hook(roleDir, 'Bash', { command: `git -C ${projectRoot} checkout -- .delivery/team/team.json && ls` }, env).permissionDecision, 'deny', `${label}: restore plus more`);
-    // an operator session in the same directory: no DELIVERY_ROLE, no decision
-    assert.equal(hook(roleDir, 'Write', { file_path: path.join(roleDir, 'notes.md'), content: 'x' }, base(roleDir)), null, `${label}: operator Write`);
-    assert.equal(hook(roleDir, 'Bash', { command: 'ls' }, base(roleDir)), null, `${label}: operator Bash`);
-  }
-  // a sound marker is not touched by this: the lane decides as before
-  const { roleDir } = preparedRole('chief-of-staff');
-  const env = base(roleDir, { DELIVERY_ROLE: 'chief-of-staff', DELIVERY_ROLE_DIR: roleDir });
-  assert.equal(hook(roleDir, 'Bash', { command: 'ls' }, env).permissionDecision, 'allow');
-});
-
-// the same through the role harness: a reality-checker session whose marker the setup damaged
-test('team-runtime-10 c5: through the role harness, a damaged marker stops the session at its next call', () => {
-  const { harness } = require('../../scripts/testing/role-harness.js');
-  const h = harness();
-  const dir = h.roleDir('reality-checker');
-  assert.equal(h.bash('reality-checker', 'ls', { run: false }).deny, null);
-  const file = path.join(dir, '.delivery-role.json');
-  const m = JSON.parse(fs.readFileSync(file, 'utf8'));
-  delete m.instance;
-  fs.writeFileSync(file, JSON.stringify(m));
-  assert.match(h.bash('reality-checker', 'ls', { run: false }).deny || '', /re-prepare/);
-  assert.match(h.tool('reality-checker', 'Write', { file_path: path.join(dir, 'x.md'), content: 'x' }).deny || '', /re-prepare/);
-  assert.equal(h.send('reality-checker', 'SendMessage', { to: 'delivery-lead@example', message: 'my marker is damaged' }).deny, null);
 });
 
 // team-runtime-10 c4: what each brief declares it may write is what the lane lets it write (agreement)

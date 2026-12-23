@@ -61,11 +61,11 @@ why some names appear in both lists.
 | `chief-of-staff` | composed into the Chief of Staff role | does a real source already settle this question |
 | `pr-reviewer` (no edits) | the Delivery Manager, for every pull request before the merge gate | does this head meet its story's criteria, with the suite's output quoted |
 
-The `pr-reviewer` is the one lens with a lane of its own, when the Delivery Manager dispatches it (any other role's dispatch keeps that role's lane). A Delivery Manager runs no product code, so a reviewer that inherited its settings could not run the tests it must quote; with one builder on the team, this subagent is the independent reviewer. Its lane: read everything; check out and test a head only through `review-run.js` (`checkout <pr> <full head sha>`, `test <pr>`), which keeps the clone at `review/pr-<pr>` of the role directory; edit files only in that clone (to break a covered line and see its test fail), never in its `.git/` nor a role marker or team manifest, in any letter case. Everything else is refused, the reviewer's own git writes and `mkdir` included: git run by the reviewer was once pointed outside `review/` through a fake bare repository, so `review-run.js` runs git itself, with the repository and work tree named and discovery, hooks and fsmonitor off.
+The `pr-reviewer` is the one lens with rules of its own. With one builder on the team, this subagent is the independent reviewer. It runs under the settings of the session that dispatched it (that role's permission rules and role gate, and nothing narrower); the rest are rules it keeps itself: read everything; check out and test a head only through `review-run.js` (`checkout <pr> <full head sha>`, `test <pr>`), which keeps the clone at `review/pr-<pr>` of the role directory; edit files only in that clone (to break a covered line and see its test fail), never in its `.git/` nor a role marker or team manifest, in any letter case. It makes no git writes of its own: git run by the reviewer was once pointed outside `review/` through a fake bare repository, so `review-run.js` runs git itself, with the repository and work tree named and discovery, hooks and fsmonitor off.
 
 **A sealed test run has a network of its own**, holding only a loopback, so no test can reach a service on the host, whatever environment its process was started with; a host that cannot create that namespace fails the run with bubblewrap's error and runs nothing. One exception: `review-run.js` keeps the network for another product's test command, whose install step may need it, and the run prints that it did. It is asked for with `--keep-network-for-review`, checked against the parent process being `review-run.js`: that check guards against a mistake and is no security boundary, since a process on the host that could fake it already has the network. No environment variable or `team.json` setting turns it on, and `review-run.js` says when it did not keep it and why. What keeps this plugin's own suite off the host is the runner: started as the suite (no `--` command), under any file name, it refuses to run outside a private network. That check does not see a kept-network command that calls `node --test` on the test files directly. A seal from an older runner records no host namespace and counts as private only with a lone loopback interface, which cannot tell a host that has nothing else. The one exception is an unsealed run the owner recorded (`DELIVERY_TEST_UNSEALED_RECORD`), which carries `DELIVERY_UNSEALED_TEST_RUN=1`: the service directory client then posts nothing, and no session or scope started from that run inherits the mark. `review-run.js test` runs the product's own test command, in whatever language the product is written: `test_command` in `team.json` when the owner sets it (one line of shell, the command CI runs from the repository root, for example `dotnet test`, `./gradlew check`, `cargo test`, `make ci`), otherwise the one the repository's build files name, with its install step where the toolchain needs one (`npm ci && npm test`, `bundle install && ...`): a Makefile `test` target first, else .NET, Rust, Go, Maven, Gradle, sbt, Python, Ruby, Elixir, PHP, Swift, Dart and Flutter, Haskell, Zig, CMake, Node.js and Deno, A repository with several of these and no `make test` is refused with the candidates named, never guessed; `start.js` says at setup which command it found. It runs only in `review/pr-<pr>`, with the role's `DELIVERY_*`, beads and repository-pointing git variables cleared, and takes no extra arguments (a runner's own options can point it outside the clone); `test_timeout_minutes` (default 60) bounds it. Everywhere but Windows it runs through the sealed runner (`scripts/testing/run-tests.js -- <test_command>`), so the product's suite gets a capped private /tmp the OS destroys, like every test run. The lane never lists runners itself: a list locks languages out, and a wildcard was got past with `timeout ... git push`.
 
-What the lane cannot stop: the tests are the pull request's own code (and the reviewer may edit files in its clone), and they run with the role's access. The lane keeps an honest reviewer from writing, pushing or recording by mistake; it is not a sandbox against a hostile pull request. Run the team where a role's credentials can do no more than its work needs.
+What nothing stops: the tests are the pull request's own code (and the reviewer may edit files in its clone), and they run with the role's access. None of this is a sandbox against a hostile pull request. Run the team where a role's credentials can do no more than its work needs.
 
 ## The shipping team's mechanisms
 
@@ -76,13 +76,13 @@ session its role and keep it:
 - **Role briefs**: `roles/*.md`. Project-specific briefs go in the project repo under `.delivery/team/briefs/`.
 - **Experts**: the product's own specialists (infrastructure, security, scalability) as subagent definitions in the project repo under `.delivery/team/experts/<name>.md`, written by Staffing. `prepare-role` copies each into the role session's `.claude/agents/`, keeps a list of what it installed in `.claude/.delivery-managed-agents.json`, removes an expert the project no longer defines, never overwrites an agent the user wrote, and reports a malformed expert (no `name`, a `name` that is not the file name, no `description`) or more than five.
 - **The manifest**: `.delivery/team/team.json` and `hosts.json` in the private project repo (templates in `templates/`). [team-example.md](team-example.md) explains each field.
-- **Session names**: every role session is named `<instance>@<team>`, `<team>` being the manifest's `prefix` without a trailing `-` (`builder@acme`); `start.js` prints and launches with that name, the watchdog's fresh wakes use it, and each role brief lists every peer's under Session. Claude Code session names are shared by every session on the machine, so two teams on one host that both name a session `chief-of-staff` reach each other's: it happened, when a scratch team's join reports reached another team's Chief of Staff. The message routing (`lib/inbox.js`, the Chief of Staff's routing record) reads `<instance>@<team>` back to the instance and treats another team's prefix as no role here. Send to the name `ListAgents` shows for the session, never a bare role name or another team's qualified name; `SendMessage` refuses some of these itself and lists this team's live sessions. The scripts under `hooks/scripts` that check a send (`send-guard.js`) and keep one that found nobody (`route-check.js`) are not registered and enforce nothing: unless the answer to a send says that the message is kept, it reached nobody, and what it said goes as a note on the bead. Where they do run, a message to a role whose session is not running, or that is retired, is kept, and both name who gets it, as `session-address.js` does.
+- **Session names**: every role session is named `<instance>@<team>`, `<team>` being the manifest's `prefix` without a trailing `-` (`builder@acme`); `start.js` prints and launches with that name, the watchdog's fresh wakes use it, and each role brief lists every peer's under Session. Claude Code session names are shared by every session on the machine, so two teams on one host that both name a session `chief-of-staff` reach each other's: it happened, when a scratch team's join reports reached another team's Chief of Staff. The message routing (`lib/inbox.js`, the Chief of Staff's routing record) reads `<instance>@<team>` back to the instance and treats another team's prefix as no role here. Send to the name `ListAgents` shows for the session, never a bare role name or another team's qualified name; `SendMessage` refuses some of these itself and lists this team's live sessions. A send that finds nobody is lost: no hook keeps it, and nothing warns about a wrong name. Read the answer to the send, and where it reached nobody put what it said in a note on the bead. The inbox (`lib/inbox.js`) holds only what the plugin's own scripts queue there (the watchdog, the Delivery Manager's pass, `team-revive.js`); `session-address.js` says who runs and who answers for a retired role.
 - **Reaching a restarted session: `scripts/session-address.js <role>`** (read only; every role). A Remote Control server started with `--name X --spawn same-dir` (the Chief of Staff's unit, a `team-revive.js start`) names its environment X and starts the session in it with no name of its own: the child is run without `--name`, and `claude agents --json` lists it with `nameSource: derived` and a name made from its directory (`chief-of-staff-7f`). The name changes with each restart of the unit ("the recorded session already ran, so it is not reattached again: a new server that stays up"), so a name remembered from before reaches nobody. Claude Code owns that name and the plugin cannot set it on that start path, so `session-address.js` reads the open sessions, finds the one running in the role's directory (as `lib/one-session.js` does for the one-session rule) and prints the name `SendMessage` takes now, or its `uds:` socket address when the name holds an `@`; no session is exit 1 with the way on, and two sessions in one directory give no address unless the roster's own session names one. `--project <root>` from a role session names a product only when its committed team.json says the session's project serves it and the host knows the product (on the host's team list, or with a prepared team folder), the rule `watchdog.js install` follows; which session asks is read from the processes above the command (`lib/session-identity.js`, described under the host job), never from its environment or directory. The socket address is printed beside the name. The role briefs tell a role to run it before a send.
 - **What is being built: `scripts/building.js [--project <root>]... [--json]`** (read only; every role; the Chief of Staff's one answer to a status question). Per product, per bead in progress: its holder, whether that holder's session is working, idle or missing now (the open sessions matched to the holder's role directory), whether the owner paused the team, and the bead's last activity. The first line says in plain words whether anything is being built ("Nothing is being built right now: 2 pieces of work are marked in progress but no builder session is running."); a source it cannot read is said, exit 1. `products.js` stays the record's view (open work, reviews, install state); it does not read sessions.
 - **`scripts/prepare-role.js --project <root> --instance <id>`** creates one directory per role
   instance with its own settings (model, env, actor), a composed `CLAUDE.local.md`, a clone of the
   project repo and, for builders, a worktree of the product repo. The env includes
-  `DELIVERY_ROLE_DIR` (so the hooks still find the role after a `cd`) and, when the project has
+  `DELIVERY_ROLE_DIR` (so scripts still find the role after a `cd`) and, when the project has
   `.beads`, `BEADS_DIR`. It also sets `PATH`: the preparing shell's PATH in its own order (entries
   made absolute), then the usual install places and node's directory. A session started by a
   service manager (systemd, launchd, Remote Control) then still finds bd. A re-prepare refreshes a
@@ -107,7 +107,7 @@ session its role and keep it:
   is refused with one line and nothing is written. It also records the session's own transcript path (derived from the session id), and `team-status.js` and the watchdog read the transcript's modification time as activity as well as `last_seen`, which nothing else refreshes: a session that stays quiet past the staleness window shows `stale` unless it runs `register` again. A role seen within the window with no session of it open (`claude agents --json`) shows `not running`, which is not drift. Under `DELIVERY_WAKE=fork` it
   records a fork beside the open session, as below. Claude Code loads the role's `CLAUDE.local.md` by
   itself.
-- **Hooks.** `hooks/hooks.json` registers one script, `record-invocation.js` (the invocation recorder, non-blocking, writing only with `DELIVERY_LEDGER=1`). The other scripts under `hooks/scripts/` are not registered, are not run by the plugin and enforce nothing; the plugin installs no user-level hook. What does hold is the native permission settings `prepare-role` writes, the role gate below, and the checks the plugin's own scripts make when run.
+- **Hooks.** `hooks/hooks.json` registers one script, `record-invocation.js` (the invocation recorder, non-blocking, writing only with `DELIVERY_LEDGER=1`). `role-gate.js` under `hooks/scripts/` is run from each role folder's own settings (next point). The other files there are no hooks: they hold functions the gate and the scripts use, and refuse nothing themselves. The plugin installs no user-level hook. What does hold is the native permission settings `prepare-role` writes, the role gate below, and the checks the plugin's own scripts make when run.
 - **The role gate.** `prepare-role` writes two hook entries into each role folder's own `.claude/settings.local.json` (`PreToolUse` on shell tools and MCP merge tools, `Stop`), so they bind that role's sessions and no other; hooks you add there are kept. Both run `<project>/.delivery/bin/role-gate.js`, a stub that finds the installed plugin and runs its `hooks/scripts/role-gate.js`. The role is read from the session's processes, never from the command or any variable. A role session is gated, its subagents and background commands with it, and also when Claude Code's background service hosts it; a plain session, hosted or not, is not. Where the role cannot be established (a container, a session started as a role outside its folder), a merge is refused and everything else goes ahead.
   - *Merge.* `gh pr merge` and `gh api -X PUT .../pulls/<n>/merge` run only for the Delivery Manager, only when `merge-gate.js` passes for that pull request at that head, and never while the owner's pause is in force or cannot be read. Any other form (auto-merge, GraphQL, `curl`, an MCP merge tool) is refused with the form to use.
   - *Push.* No role pushes to the default branch of the product repository: it changes by a reviewed merge. Refused is any `git push` that would write it: named (`main`, `HEAD:main`, `+main`), by a pattern, `--all` or `--mirror`, a delete, or a bare push from it or one git is set to send there. The `cd`, `checkout`, `switch`, `branch -m` and `worktree add` calls before the push in the same command are followed, so `git checkout main && git merge team/x && git push` is refused and `git checkout -b team/x && git push -u origin HEAD` is not. `git checkout -` (the branch before), `git checkout -t origin/team/x` and `git checkout team/x` where only one remote has it are followed too. The repository is read from git, by where the push goes and not by the folder's name, so the project's own repository, where the plan is pushed, and every other branch and tag are open. The product is `product_github` and `product_url` in `team.json` and the origin of the product checkouts; its default branch is `product_branch`, else what the checkout says, else `main` and `master`. `$PWD`, `$(pwd)` and `$(git branch --show-current)` are looked up, and `{a,b}` is read as the shell reads it. A push whose repository or branch is not known otherwise (another variable or `$(...)`, `xargs`, a checkout that may not have worked, a git that does not answer within a few seconds) is refused unless the part that is written clears it: write it out and push again. Not seen: a git alias, a script file, a clone made by the same command, `gh pr checkout`, and GitHub's own API. Where the project keeps its plan inside the product repository the two are one repository, and its pushes are not judged.
@@ -150,7 +150,7 @@ session its role and keep it:
 
 ### Lanes
 
-Each role file declares `lane_writes` and `lane_bash` (command groups from `hooks/lane-groups.json`). The lane script (`hooks/scripts/lane.js`) and its guards exist under `hooks/scripts`, but `hooks/hooks.json` registers only `record-invocation.js`, so as guards they are not registered and enforce nothing (the role gate reads command lines with `lane.js`, and judges only merges and story closes). What does hold: the native deny and allow rules `prepare-role.js` writes into each role's `settings.local.json` (the permission settings), the role gate, and the checks scripts make when they are run. Everything else a brief says about lanes is a rule the role keeps itself.
+Each role file declares `lane_writes` and `lane_bash` (command groups from `hooks/lane-groups.json`). No hook judges a command or a write against them: a lane is what the brief asks, and `prepare-role.js` turns the listed commands into allow rules so they do not prompt. `hooks/scripts/lane.js` and `bd-guard.js` still hold the old checks as functions no session runs (the role gate reads command lines with them, and judges only merges, pushes to the default branch and story closes). What does hold: the native deny and allow rules `prepare-role.js` writes into each role's `settings.local.json` (the permission settings), the role gate, and the checks scripts make when they are run. Everything else a brief says about lanes is a rule the role keeps itself.
 
 ### Plan text and the product repository
 
@@ -215,7 +215,7 @@ The catalogue is `judge/questions.json`, versioned per question:
 
 - **Tool:** `node ${CLAUDE_PLUGIN_ROOT}/scripts/judge.js ask <question-id> --state <file|->` prints the
   typed result as JSON (exit 0 answered, 3 skipped or failed, with the reason); `judge.js questions`
-  lists the catalogue; `judge.js stats` summarises the log. Every role's lane has the `judge` group, so
+  lists the catalogue; `judge.js stats` summarises the log. Any role can run it, so
   once the judge is enabled any role can send up to 16,000 characters of filtered text to the provider
   through it; such calls are logged with gate `cli`.
 - **Relay check:** with the judge on, a role can ask `relay_request` of `judge.js ask` about a message it
@@ -257,10 +257,12 @@ The catalogue is `judge/questions.json`, versioned per question:
 
 ### Bead discipline
 
-A live claim cannot be taken, released or closed by someone else; bead structure (top-level
+These are rules the roles keep; nothing refuses the `bd` command that breaks one.
+Nobody takes, releases or closes a live claim of someone else; bead structure (top-level
 creates, re-parenting, dependencies, deletes, labels on beads you do not hold) changes only
 through the Delivery Manager, and so do the `state-*` labels and the gate fields (`ready_hash`,
-`deployed_sha`). Nothing reminds a session that holds a claim and left no note in it. `bd close` no longer checks a reason prefix: a story
+`deployed_sha`). The one thing refused is by the role gate: closing a story, or labelling it
+`state-verified`, without its evidence. Nothing reminds a session that holds a claim and left no note in it. `bd close` no longer checks a reason prefix: a story
 closes on evidence rows (below). These are discipline aids for cooperative agents.
 
 **A push into the shared project folder is refused.** Where a project has no remote, the role clones push
@@ -305,37 +307,34 @@ Gates keep work flowing. Each check has one of three levels:
   scriptable) counts only from the Reality Checker's row, or from a Delivery Manager row that cites a
   verified owner record (`evidence.js add ... --record dec-...`); any other row is a side arm. The scripts take the role from the
   session's role marker and refuse every write without one (they fail closed). Only the Delivery Manager sets
-  (nothing refuses a plain `bd` call by anyone else): the `story` and `state-*` labels, `--set-labels`, the gate fields
+  (a rule each role keeps: nothing refuses a plain `bd` call by anyone else): the `story` and `state-*` labels, `--set-labels`, the gate fields
   (`ready_hash`, `deployed_sha`, `authors`, `story_file`, `surface`, `area`, `roadmap_ref` and the
-  rest, judged on the parsed metadata keys; labels and metadata built by the shell, `$VAR` included,
-  are refused; create-time `--labels` count), releasing or reassigning a claimed story (the Delivery
-  Manager may do so even while the claim is live), and the commands that write around the guard:
-  `bd batch`, `bd sql` other than a read, and `bd vc` and `bd federation` other than their status reads.
-  A claim, or work the Delivery Manager assigns, stamps the assignee in `metadata.authors`; the
-  Delivery Manager is never stamped.
+  rest), releasing or reassigning a claimed story (the Delivery Manager may do so even while the claim is live), and
+  `bd batch`, `bd sql` other than a read, and `bd vc` and `bd federation` other than their status reads. The one label
+  the role gate judges is `state-verified`, on a story.
+  Nothing stamps `metadata.authors` at a claim or an assignment.
 - **Block on divergence.** Only a checkable fact that opens a serious divergence from what was
   agreed: **D1** the agreed criteria or requirements changed (or were deleted) since the story was
-  made ready, checked at claim and at close, or a child bead names a criterion its story does not
+  made ready, checked by the plan (the story is not offered) and at close, or a child bead names a criterion its story does not
   have; **D2** a story or an evidence row names a surface, or a tuple, that is not the one in
   `surface.json`; **D3** a close in any form (`bd close` and its alias `bd done`, `bd update --status closed`,
-  `duplicate`, `supersede`, `bd gate resolve`) without a counting pass row per criterion, a waiver recorded after the deploy, or an
-  evidence file edited by hand. The refusal is two lines: what and why, then the command for the
+  `duplicate`, `supersede`, `bd gate resolve`) of a story without a counting pass row per criterion, a waiver recorded after the deploy, or an
+  evidence file edited by hand; the role gate refuses that close. The refusal is two lines: what and why, then the command for the
   Delivery Manager, or for anyone else "message the Delivery Manager".
-- **Warn and record.** Everything else, including D5 for now: more than `budget.max_unverified`
-  (default 2) merged-but-unverified stories in an area, open or closed, is a warning on claim; the
-  refusal for starting the next wave arrives with waves (phase 2). `bug` and `security` beads are
-  exempt.
+- **Warn and record.** Everything else, including D5 for now. More than `budget.max_unverified`
+  (default 2) merged-but-unverified stories in an area, open or closed, is marked in `/delivery:team`;
+  it holds nothing, and the plan still offers stories there.
 
 **The warnings ledger.** `.delivery/warnings/<instance>.ndjson` in the project repo, one file per
 instance (a session with no role writes `local-<host hash>.ndjson`), so sessions on different hosts
 never write the same file. Append-only: `{type: "warning", id: "w-<instance>-<time><random>", kind,
 rule, bead, detail, raised_by, at}`, and an acknowledgement is a second row
 `{type: "ack", id, acked_by, acked_at, reason}`. An open warning with the same kind, bead and detail
-is not repeated; the check and the append run under a lock file, so parallel hooks do not duplicate a
+is not repeated; the check and the append run under a lock file, so parallel runs do not duplicate a
 finding. `node ${CLAUDE_PLUGIN_ROOT}/scripts/warnings.js list [--open|--overdue] [--json]` shows them
 with counts per kind; `warnings.js ack <w-id> --reason '...'` is the Delivery Manager's.
 `/delivery:team` prints warnings open longer than 24 h first, then the counts and the story states.
-A claim prints at most three warning lines; the ledger holds all of them.
+A plain `bd update --claim` runs no check, so it records and prints no warning.
 
 **The customer surface.** `.delivery/initiatives/<slug>/surface.json`, written in
 `/delivery:architecture` from `templates/surface.json`: `owner_record`, and `surfaces[]` each with
@@ -360,7 +359,7 @@ surface that is not scriptable (it needs a reality check, below); it
 writes nothing. `ready.js <bead> --record` stamps the hash of the criteria and the `requirements`,
 records what is still wrong as warnings and resolves the ready warnings it no longer finds;
 re-recording changed criteria needs `--owner-record <dec-...>` that `operator.js verify` accepts and
-drops an earlier `state-verified`. `ready.js` runs the same check on a claim; nothing runs it on a plain
+drops an earlier `state-verified`. Nothing runs this check on a plain
 `bd update --claim`. With the typed judge on, `shippable_unit` is asked too; a `partial` or
 `no` is a warning, never a block.
 
@@ -368,7 +367,7 @@ drops an earlier `state-verified`. `ready.js` runs the same check on a claim; no
 --result pass|fail --surface <id> --sha <deployed sha> [--run <ref>] [--host|--app|--mode <observed>]`
 appends `ev-<bead>-<n>` rows to `.delivery/evidence/<bead>.ndjson` with the writer's role, actor,
 time and the criterion's own hash. Files rather than bead notes: notes are free text any role can
-append to, while a row here is structured, append-only and readable by the hook without bd. Each row
+append to, while a row here is structured, append-only and readable by the role gate without bd. Each row
 carries `seq` and a hash of the line before it, and evidence.js records the chain head (row count and
 the last line's hash) in the bead's `evidence_head`, so an edited, inserted, deleted or appended line,
 the last one included, refuses the close. Appends take a per-bead lock, so two writers never fork the
@@ -428,14 +427,14 @@ before it), each step
 with an action, the expected observation and what to capture (screenshot, page text, log), a pass
 rule per criterion, and a cap (attempts, default 2, and minutes, default 30). Scripts live in the
 shared project checkout (the project root every role's marker names), which `run-record` reads; no
-lane writes them directly. The Delivery Manager edits one with `reality-check.js refine <bead>
+role edits them by hand (a rule; nothing refuses it). The Delivery Manager edits one with `reality-check.js refine <bead>
 [--criterion <n> (--step <k> | --add-step) | --setup <k>] [--action ..] [--expect ..] [--capture a,b]
 [--pass-rule ..] [--account <name>] [--read-on-screen ..] [--precondition <o-id>]` (an account that
 looks like a secret is refused). A refined group is kept on re-plan while its criterion's wording is
 unchanged. Once the story is deployed, plan also creates
 one child bead per deployed sha (`<bead>-rc-<sha7>`, label `reality-check`, not a story) for the
 Reality Checker, which claims it from `bd ready --label reality-check`. The checker saves captures
-under `.delivery/evidence/artifacts/<bead>/` in its own project clone (where its lane writes) or in the
+under `.delivery/evidence/artifacts/<bead>/` in its own project clone or in the
 shared checkout; `run-record` checks the real path stays inside one of those (no `..`, no symlink
 out), copies the capture into the shared checkout's directory and records that path, so every reader
 finds it. It records each criterion with
@@ -457,7 +456,7 @@ script.
 
 **Command-line surfaces.** A surface declared with `"command_line": true` (a CLI, a library, a service
 driven by commands) has no screen, so the Reality Checker checks it with
-`verify-run.js run <bead> --criterion <n>` (the `verify-run` lane group, the Reality Checker's only).
+`verify-run.js run <bead> --criterion <n>` (the Reality Checker's only: the script refuses every other role).
 The Delivery Manager puts the command in the script step with `reality-check.js refine <bead>
 --criterion <n> --step <k> --command '<shell command>' [--match '<what stdout must show>' [--literal|--regex]
 [--sample '<output>']]`, or, for
@@ -506,13 +505,13 @@ unsets the variable is the Reality Checker's command again; a step refined with 
 Reality Checker's own role variables instead, and only for the one command that needs them,
 `[cd <role directory> &&] node <path>/operator.js sync [--format-check] [--all] [--json]`: refine and the
 runner refuse the mark on any other command, so no row, review or bead is written in the checker's name
-outside its lane. The program is exactly `node`, the script path is absolute and resolves to this
+by another command. The program is exactly `node`, the script path is absolute and resolves to this
 plugin's own `operator.js` (compared by real path, not by name), the `cd` target is the Reality Checker's
 own role directory (checked by the runner, which knows it), and the command holds no newline or other
 control character; `--no-as-role` takes it back), saves the command, sha, stdout, stderr and
 exit code as the capture, decides the result itself (exit 0, and the match found in stdout when the step
 has one), and records the row through `run-record`, so the run cap, the capture rules and the andon on
-a fail all apply. The agent types no result, and the builder's lane has no way to write the row.
+a fail all apply. The agent types no result, and the scripts refuse a builder's row.
 The run cap is checked before the checkout, so an over-cap run executes nothing and writes no capture;
 a criterion with more than one step carrying a command is refused, never partly run. The runner runs
 the source clone at the deployed sha, not the installed artifact, so the version it observes is the
@@ -531,22 +530,17 @@ runs it, and only on a spike whose assumption is `external-host`.
 `/delivery:team` warns when a declared surface only the Reality Checker can verify has no Reality
 Checker on the team.
 
-**Migration and cut stories.** The hard done gate applies to stories the Delivery Manager made ready.
-A story never made ready (one from before 0.22, or on the old checkbox template) closes with a
-`close-not-ready` warning, so in-flight work is never locked out; another bead closed with no
-`--reason` is a `close-no-reason` warning. A story that is cut or replaced closes on the owner's record:
+**Migration and cut stories.** The role gate asks a story for its evidence whether or not the Delivery
+Manager made it ready: one never made ready (from before 0.22, or on the old checkbox template) is refused
+the same way when a criterion has no counting row, or when it has no criteria. A story whose file cannot
+be found on this host is let through. No warning is recorded on a close. A story that is cut or replaced closes on the owner's record:
 `evidence.js cut <bead> --record <dec-...> --reason '...'` sets `state-cut`, then `bd close` or
 `bd supersede`.
 
 **What is cooperative trust.** The gates are discipline aids for cooperative agents, not a security
-boundary. The checks do not unwrap wrappers (`env`, `VAR=`, `command`, an absolute path, `nice`,
-`timeout`, `exec`, `sh -c` and `bash -c --`, `eval`, subshells, command substitutions) and, in a command
-that names bd, refuses to every role but the Delivery Manager and Product Manager what it cannot read: a
-command word built by the shell (`$(which bd)`, `${BD:-bd}`, `"b"d`, `b\d`, a variable), a shell
-reading its script from stdin or a file (`| sh`, `sh -s`, `bash <<EOF`), and a runner that executes an
-argument naming bd (`xargs`, `find -exec`, `parallel`, `watch`). A role whose lane is `any` (builders,
-the Spike Researcher) can always run what no guard sees: a symlink or copy of bd under another name, or
-any program (python, node) that spawns bd. Through those it can write any label or field, and rewrite
+boundary. The role gate reads a close or a `state-verified` label through the common wrappers and refuses one whose
+bead ids are not written out; the forms it does not see are listed under "The role gate". Every other `bd` write is
+open to every role, by any spelling. So a session can write any label or field, and rewrite
 `evidence_head` to match a forged row. The durable control is not the label: a tier-1 fix and a
 verified story also need the evidence and owner-record checks, and the done gate re-verifies a close
 from the evidence chain against its recorded head and from the owner's records, so a state label alone
@@ -556,15 +550,8 @@ starting a script from another role's directory with that role's `DELIVERY_ROLE`
 honest path the easy one, refuse the plain shortcuts the Vault took, and leave a record that an
 independent review can check.
 
-**The check's budget.** The unregistered `bd` check script kept to one 8 s budget inside a 15 s timeout: every bd
-call checks the time left first and gets at most 4 s of it, bead reads are cached, and when the
-budget runs out the command is allowed with a `budget-spent` warning (fail open).
-
-**The judge at the gates.** Advisory only, at most once per command and only while 2.5 s of the
-hook's budget remain. `shippable_unit` warns at the ready gate.
-`divergence` is asked at a close that passed, with the criteria, the surface and the close reason; a
-`serious` answer is a recorded warning and never blocks until it is re-measured on real gate
-summaries. No new catalogue question was added: a criterion-kind question needs labelled cases first,
+**The judge at the gates.** Advisory only. `shippable_unit` warns at the ready gate (`ready.js`). No session asks
+`divergence`: the check that did ran in a hook that is gone. No new catalogue question was added: a criterion-kind question needs labelled cases first,
 so mechanism wording is a word rule. The deployed sha is the one recorded with `evidence.js state`;
 checking it against a health URL is not done yet.
 
@@ -594,19 +581,22 @@ tight; block only on serious divergence, otherwise warn (R-34, R-36, R-41, R-23,
   overrides: `budget.estimate_s|m|l`, `budget.reserve`, `budget.unit_tokens`). Spend is what a script
   can read: cost-weighted tokens from every role transcript since the period start (one unit is 5M
   weighted tokens until a realign recalibrates it; a streamed reply at its largest reading; files read
-  in chunks from where the last scan stopped, within the hook's deadline, the figure marked partial
+  in chunks from where the last scan stopped, within the caller's deadline, the figure marked partial
   when it ran out), counted from the status line's weekly reset, else from the owner's week start
   (`budget.period_start`), else over the last 7 days, and capped by the status line's weekly reading when
   `usage.js statusline` is wired as a role session's statusLine command (subscribers only). The CLI
-  has no usage command and hooks see no usage figures. In-flight work, stories and fix beads alike,
+  has no usage command. In-flight work, stories and fix beads alike,
   keeps its estimate plus reserve (only the reserve once merged). `lean_at` is a share of the weekly
   allowance. Only the plugin's reader writes `.delivery/usage/`; no role writes it (a rule; nothing checks it). `node ${CLAUDE_PLUGIN_ROOT}/scripts/plan.js budget` shows remaining
   against what each current wave still needs; `usage.js show` the raw readings.
-- **The claim check.** At `bd update --claim` on a story or a fix, a ready check (`ready.js`) warns on: a story
-  outside its area's current wave (D5), overlapping files with a story in progress, WIP above the
-  builders or, in lean mode, any second story (R-23, R-31), a new area (nothing built there while other
-  areas hold work) with no recorded reason (R-41), and a story that does not fit inside a wave under
-  way. It refuses only half-built risk, and only under an owner-set budget: a story that would start
+- **What the plan holds.** Nothing checks a plain `bd update --claim`: whoever types it has the bead. The rules here are
+  read by `plan.js select`, `plan.js today` and the Delivery Manager's `watchdog.js pass` (`lib/daily-plan.js`
+  `claimAdmission`), which do not offer what they hold; "held" below means that and no more. A story outside its area's
+  current wave (D5), a file overlap with a story in progress, a new area (nothing built there while other areas hold
+  work) with no recorded reason (R-41) and a story that does not fit inside a wave under way are only noted. Held
+  whatever the budget is a story that needs a reality check in an area where none has passed end to end yet,
+  while another story built there needs one too (R-33). The rest that is held is
+  half-built risk, and only under an owner-set budget: a story that would start
   its wave when the whole wave's estimate plus reserve exceeds what is free after in-flight work (D5); a later-wave
   story when what is left cannot finish the current wave as well (D5); a new area near the limit (D5);
   a new area with no recorded reason at half the budget or less (D1). A recorded reason is the owner's
@@ -618,8 +608,8 @@ tight; block only on serious divergence, otherwise warn (R-34, R-36, R-41, R-23,
   Manager's or a Reality Checker's), or the owner's own report of the defect (a record resting only on
   the owner's words, not a goal decision, scoped to the bead or naming it); a `security` bead with
   `finding:` naming a review finding by id (`.delivery/reviews/<file>#<id>`) or a finding bead
-  (labelled `security` and `finding`); review files are written only by the Delivery Manager, Product
-  Manager and Reality Checker. Never the bead itself. The owner's report must name the defect in the
+  (labelled `security` and `finding`); review files are the Delivery Manager's, Product
+  Manager's and Reality Checker's to write (a rule). Never the bead itself. The owner's report must name the defect in the
   owner's own words, not in the recording agent's statement. The labels and links are the Delivery
   Manager's and Product Manager's to set. Linked fixes skip the wave, lean and new-area rules and must
   fit what is left with their reserve; a label alone is ordinary work with a `fix-unlinked` warning.
@@ -636,8 +626,7 @@ tight; block only on serious divergence, otherwise warn (R-34, R-36, R-41, R-23,
 - **Selection.** `node ${CLAUDE_PLUGIN_ROOT}/scripts/plan.js select [--record]` ranks ready work: tier 1
   linked fixes, tier 2 compounding work by score (verified dependencies 3 each, an area or surface
   with verified work, the current wave and whether it is under way, existing files changed, `reuses:`
-  entries), tier 3 new areas. What may not start now is listed apart with the claim check's own
-  reason, so select offers exactly what a claim allows. With the typed
+  entries), tier 3 new areas. What may not start now is listed apart with its reason. With the typed
   judge on, `builds_on_verified` and `is_fix` are asked as advisory input. `--record` writes tier,
   score and reasons on the chosen bead (`metadata.selection`) and the warnings in the ledger.
 
@@ -651,15 +640,14 @@ divergence, otherwise warn (R-14, R-15, R-16, R-18; D4).
   (`external-host`, `platform`, `data`, `customer`, `internal`), `Criteria` (`<story>#<n>`, space
   separated; a bare story id is every criterion), `Status` (`assumed`, `observed`, `refuted`),
   `Evidence` (an `ev-` row) and `Decision owner` (`DM`, `PM`, or `owner` when the answer decides
-  scope). The Criteria column is the only link between a story and its assumptions. In a role session
-  only `assumptions.js` writes the file: every lane, the Product Manager's and the `any` lanes
-  included, refuses a Write, Edit, redirect, `sed -i`, `cp` or `mv` onto it (best effort, like the goal
-  sheet). Every write takes a lock on the register for its read, check, id allocation and write, so
+  scope). The Criteria column is the only link between a story and its assumptions. Only `assumptions.js`
+  writes the file (a rule: nothing refuses a hand edit, and the gates re-verify every status, below).
+  Every write takes a lock on the register for its read, check, id allocation and write, so
   two sessions never lose each other's rows; a held lock refuses and asks for a retry. `node ${CLAUDE_PLUGIN_ROOT}/scripts/assumptions.js list [--plain] [--json]` reads it;
   `--plain` covers every initiative and is the Chief of Staff's wording ("blocked until we check
   whether ...", "waiting for your decision: ..."), and says "No assumptions recorded." when there is
   no register. `add` is the Product or Delivery Manager's and starts a row `assumed`.
-- **The gates re-verify every status.** At ready and at claim an `observed` or `refuted` row counts only
+- **The gates re-verify every status.** At ready and in the plan an `observed` or `refuted` row counts only
   when its evidence row exists on an intact chain, on a bead of the same initiative, is an observation
   of that assumption (below), and no reopen of the assumption came after it. Otherwise it is treated as
   assumed, with an `assumption-unverified` warning, so a hand edit of the register gains nothing.
@@ -668,13 +656,12 @@ divergence, otherwise warn (R-14, R-15, R-16, R-18; D4).
   acknowledgement live on that spike's chain. A Spikes table row naming the assumption in its
   `Assumption` column gives it its question, decision, decision rule, decision owner and time box (the
   table is read by header; an older four-column table still parses). A spike with no decision rule is a
-  materialise warning; one claimed without its question, decision and decision rule is a claim warning.
-  Only the Delivery Manager removes the `spike` label, and the close gate keys on the protected
-  `assumption` field as well. No one, the Delivery Manager included, deletes a spike while an open story
-  rests on its assumption.
+  materialise warning.
+  Rules the roles keep, which nothing refuses: only the Delivery Manager removes the `spike` label, and no one, the
+  Delivery Manager included, deletes a spike while an open story rests on its assumption.
 - **What observes an assumption.** `assumptions.js probe <spike> --host <where> --observed '<what was
   seen>' --artifact <capture>` appends a probe row to the spike's evidence chain. An `external-host`
-  assumption is observed only by the Reality Checker's probe in the real host (`probe` lane group), never
+  assumption is observed only by the Reality Checker's probe in the real host (the script refuses another role), never
   through a twin. Other kinds may also be probed locally by a builder holding the spike or the Spike
   Researcher. `assumptions.js observe|refute <A-n> --evidence <ev-id>` (Product or Delivery Manager,
   Spike Researcher, or the builder holding the spike) refuses any other row, and a refused settle is a
@@ -689,8 +676,8 @@ divergence, otherwise warn (R-14, R-15, R-16, R-18; D4).
   <links>`, kept as history, and a retire row goes on the spike's chain. The gates honour retired links
   only on a refuted row with that retire row after the refutation; anywhere else they stay live. A
   retired row is not reopened. Then the Delivery Manager re-records ready and the story and its area
-  start again. `reopen`, `retire` and `relink` are the Product Manager's (the `assumptions` lane group;
-  the script checks the role).
+  start again. `reopen`, `retire` and `relink` are the Product Manager's (the script
+  checks the role).
 - **Twins (R-18).** A test double or twin counts as a probe only for an `internal` or `platform`
   assumption, with `--twin <recording>`: a JSON object with `source`, `recorded_at`, `recorded_by` and
   `exchanges` (non-empty request and response pairs), or a HAR file. The probe row keeps the recording's
@@ -698,22 +685,21 @@ divergence, otherwise warn (R-14, R-15, R-16, R-18; D4).
   cooperative trust, like the rest of the record. Any other twin row (no recording, an incomplete one,
   or a `data` or `customer` kind) is kept with `counts: false`, recorded as a `twin-unrecorded`
   warning, and is never a result.
-- **D4 at ready and claim.** A story whose criteria sit on an `external-host` assumption that is
+- **D4 at ready and in the plan.** A story whose criteria sit on an `external-host` assumption that is
   (effectively) `assumed` is not ready (`ready.js`, by bead or with `--story <file> --initiative
-  <slug>`, reports a block and `--record` stamps nothing) and it is reported as not claimable in two lines naming
-  the spike to run. A child bead of that story is refused too, for its `criterion`, or for all of them
-  when it names none, and by its story's area pause unless the child or the story is a fix. Once observed, the claim waits for the decision owner's acknowledgement of that
+  <slug>`, reports a block and `--record` stamps nothing) and the plan does not offer it. A child bead of that story is held too, for its `criterion`, or for all of them
+  when it names none, and by its story's area pause unless the child or the story is a fix. Once observed, the story waits for the decision owner's acknowledgement of that
   result. Every other kind, assumed, refuted or with an unacknowledged spike, is a warning.
 - **The acknowledgement.** `assumptions.js ack <spike> --result <ev-id> --decision '<the decision taken>'
   [--record dec-...]` names the counting result it approves and is newer than it; it counts only for
   that result, so a newer result needs a new one. Only the declared decision owner acknowledges: the
   Delivery Manager for `DM`, the Product Manager for `PM`; for `owner`, either of them citing the
   owner's record scoped to that spike or assumption (its scope names the spike bead, or carries the
-  label `assumption:<A-n>` or `spike:<id>`), re-verified at every claim. A spike that answers an
-  external-host assumption closes only with a result and that acknowledgement (D4); other spikes with
-  decision fields close with a `spike-unacked` warning.
+  label `assumption:<A-n>` or `spike:<id>`), re-verified each time the plan reads it. A spike that answers an
+  external-host assumption is closed only with a result and that acknowledgement (D4), a rule: the role gate judges
+  stories, not spikes. A story resting on it stays held either way.
 - **Refutation and the andon.** A refuted `external-host` assumption stops every story resting on it
-  (D4) and pauses their area: other non-fix stories there are refused while a story rests on it, each
+  (D4) and pauses their area: other non-fix stories there are held while a story rests on it, each
   story read against its own initiative's register, and `bug` and `security` work goes on. `ready.js
   --record` stamps the assumptions it was recorded on (`ready_assumptions`, protected), so a story made
   ready on one that is later refuted is held until the design changes and ready is re-recorded, which
@@ -721,7 +707,7 @@ divergence, otherwise warn (R-14, R-15, R-16, R-18; D4).
   assumption of another kind is a warning, with no area pause.
 - **Not yet.** Probe size and blind-retry warnings (R-17), the `assumption_source` judge question
   (it needs labelled cases first), and the R-01 goal sheet's blocking unknowns. A program that writes
-  the register or the evidence files outside a tool call is not seen by the lanes (cooperative trust); the gates' re-verification is what still holds then.
+  the register or the evidence files another way is not seen (cooperative trust); the gates' re-verification is what still holds then.
 
 ### The plan stays true to what shipped
 
@@ -737,9 +723,9 @@ product, so keeping them current is enforced, not remembered.
     `personas`, `reviews` and the map) is uncommitted or unpushed.
 - **Who keeps it so.** `merge-gate.js merged <pr>` runs `plan-sync.js apply` itself after recording the
   merge: it advances story statuses, rebuilds the feature map from the product's default branch, and
-  commits and pushes the plan. `merge-gate.js check`, and the lane before the Delivery Manager's
-  `gh pr merge`, refuse while `check` reports anything, naming `plan-sync.js apply` as the way out. The
-  Delivery Manager and the Product Manager are told at session start when the plan is behind.
+  commits and pushes the plan. `merge-gate.js check`, and the role gate before the Delivery Manager's
+  `gh pr merge`, refuse while `check` reports anything, naming `plan-sync.js apply` as the way out.
+  Nothing tells a session at its start that the plan is behind.
 - **The feature map** lists what ships (the derived and declared features of `lib/features.js`), what each
   open story reaches through its Files and modules table, and a log of what each merge added and removed.
   It is generated: edit the plan, never the map.
@@ -779,8 +765,8 @@ owner and is reviewed again; gates block only on authority or serious divergence
   command carries the earlier rows too.
 - **Who authored it.** A GitHub fact, not the body a builder wrote: the pull request's head branch,
   `team/<builder instance>` (the worktree branch prepare-role gives each builder). Every bead its
-  `Refs <bead>` lines name must have that builder among its stamped authors (the claim check records
-  them); a bead with no recorded author, another builder's bead, or a branch that is not a builder's
+  `Refs <bead>` lines name must have that builder among its authors (`metadata.authors`, which nothing
+  stamps at a claim any more, and the assignee); a bead with no recorded author, another builder's bead, or a branch that is not a builder's
   is refused at request. `state-merged` goes only on a story whose author is that builder. Without gh
   the Delivery Manager names `--head`, `--branch`, `--bead` and `--lines`, on its word.
 - **Request.** `review.js request <pr> --reviewer <session or subagent id>` (the Delivery Manager)
@@ -855,10 +841,10 @@ owner and is reviewed again; gates block only on authority or serious divergence
   time, is refused. Where gh cannot read the pull request, the check is a warning. The Delivery Manager runs the same check (`merge-gate.js`) before its
   `gh pr merge`, which must name the pull request by number with `-R <product>` (or by its URL in
   that repository) and the full 40-character head with `--match-head-commit`, so GitHub merges
-  exactly what was reviewed; `--admin`, `--auto` and `-a`, in any form, are refused, and so is the
-  Delivery Manager's `gh pr review --approve` (approvals are review rows, not GitHub approvals).
+  exactly what was reviewed; `--admin`, `--auto` and `-a`, in any form, are refused. Approvals are review rows, not GitHub approvals: nothing refuses `gh pr review
+  --approve`, and it counts for nothing here.
   Each refusal is two lines, the second the exact command to run. An error in the check fails
-  closed. `gh workflow run` stays in the Delivery Manager's lane for deploys: a workflow that merges
+  closed. `gh workflow run` is the Delivery Manager's for deploys (a rule): a workflow that merges
   pull requests would sit outside the gate, so none should.
 - **Send-back.** Changes asked, red CI, or a conflict: `review.js send-back <pr> --reason
   conflict|changes|ci [--note '<what>']` appends a note to the beads and prints the message for the
@@ -887,15 +873,14 @@ owner and is reviewed again; gates block only on authority or serious divergence
   change "Import a collection" is reviewed and merged; checking it on the customer's app next"),
   with no pull request or bead ids.
 - **What rests on trust.** No role writes, redirects, `tee`s, `cp`s, `mv`s or `sed -i`s
-  onto `.delivery/reviews/prs/` (a rule; nothing refuses it). An `any` lane (builders, the Spike Researcher) can
-  still run a program that writes the file (`node -e`, `python3 -c`) and append a chained row the gate
-  will count; that is cooperative trust, as for the rest of an `any` lane, and git history shows it.
+  onto `.delivery/reviews/prs/` (a rule; nothing refuses it). Any role can
+  write the file and append a chained row the gate
+  will count; that is cooperative trust, and git history shows it.
   `git stash -u` (or a checkout) in the project checkout can also set aside uncommitted records, so
   the Delivery Manager commits them. Rows the Delivery Manager records for a subagent, a bot or a CI
   run rest on its word: the script checks who is named, not that the subagent ran. Only the exact
   `team/<instance>` branch binds (nothing under it), and no session pushes onto
-  another builder's `team/<instance>` branch, forced or not (a rule; nothing refuses it); a program run from an `any` lane is
-  cooperative trust, as above.
+  another builder's `team/<instance>` branch, forced or not (a rule; nothing refuses it).
 - **Not yet.** `state-merged` is set by `merge-gate.js merged`, not by a hook after the merge; the
   full-run receipt (lane, sha, passed count) R-32 names, 400-line caps on security paths, and a story's
   `split_plan`. The chain's head is not stored outside the
@@ -908,7 +893,7 @@ asked to verify (R-22, R-23, R-24; D3).
 
 - **Area stop (D3).** A counting fail row from a reality check (`reality-check.js run-record`, the
   mechanical pause above) stops its area, never the team: `goal.js show` says "area X stopped", and
-  the idle alarm still counts ready work in other areas. A claim there is refused unless it is
+  the idle alarm still counts ready work in other areas. The plan holds every story there but
   recovery work for a failure in that area: a fix linked to it (a `bug` bead whose `fixes:` names the
   failed row, the failed story's bead or its story id), work on the failed story itself, or the A3's
   own work (`a3: <id>`, which only the Delivery Manager or Product Manager sets). Linked fixes start at
@@ -949,38 +934,36 @@ asked to verify (R-22, R-23, R-24; D3).
     workflow's last red one);
   - for `flaky:`, a proof that is one of the runs recorded for the test, or a run gh lists as not green.
   `a3.js show <a3>` and `a3.js list` read them.
-- **Red main (D3).** The claim check reads CI on the product's main (`gh run list -R <product_github>
+- **Red main (D3).** The plan and the watchdog read CI on the product's main (`gh run list -R <product_github>
   --branch main`; `team.json` `product_branch` overrides the branch) for the required workflows only:
   `team.json` `required_workflows`, or by default the push-triggered workflows that ran on the newest
   main sha (so a manual release or a scheduled job counts only when the team names it). Each counts by
   its latest run with a verdict (cancelled and skipped runs are none) and by when runs finished. When
-  one failed, new claims across the product are refused, except linked fixes and the `ci:main` A3's
-  own work, until every required workflow is green again; an A3 never lifts a red main. The refusal
-  and the status name the repository, branch and red workflows. Where gh cannot read CI, the Delivery
+  one failed, new stories across the product are held, except linked fixes and the `ci:main` A3's
+  own work, until every required workflow is green again; an A3 never lifts a red main. The status
+  names the repository, branch and red workflows. Where gh cannot read CI, the Delivery
   Manager records one row per workflow:
   `node ${CLAUDE_PLUGIN_ROOT}/scripts/andon.js ci red|green --sha <sha> --run <ref> [--workflow <w>]`.
 - **Flaky test (a warning).** `andon.js flaky <test> --sha <sha> --fail-run <ref> --pass-run <ref>
-  [--area <a>]` (any session but the Chief of Staff): the same test failed then passed on one sha. It
-  warns at each claim in its area (or everywhere, with no area) and wants an A3 within 24 h. A record
+  [--area <a>]` (any session but the Chief of Staff): the same test failed then passed on one sha. The
+  status lists it, and it wants an A3 within 24 h. A record
   is confirmed when the Delivery Manager made it or confirms it (`andon.js flaky confirm <test>`).
-  Only a confirmed record that names its area, with no A3 opened within 24 h, refuses claims in that
+  Only a confirmed record that names its area, with no A3 opened within 24 h, holds that
   area (D3), until an A3 is opened; it never stops the whole product.
 - **Fix on fix (a warning).** `merge-gate.js merged <pr>` checks each fix bead the pull request
   carried (labels `bug`, `security` or `finding`): when another merged fix shares its symptom (the
   same `fixes:` or `finding:` target, or an A3 whose class of defect reads the same) within 48 h, it
   creates a spike bead (`<bead>-spike`, label `spike`, with its question, decision and decision rule),
-  records a `chain` row and a `fix-on-fix` warning. Later fix claims on that symptom warn until the
+  records a `chain` row and a `fix-on-fix` warning. The status lists it until the
   Delivery Manager acknowledges it (`andon.js ack <chain row> --reason '<the spike's answer>'`); closing
   the spike bead alone is not an answer. After the answer only fixes merged later pair again. A merge
   recorded without `merge-gate.js merged` is not seen.
 - **Checks of shipped work go on (fbk).** A stop halts new building, never the proving of what is
-  already deployed. None of the three stops (a stopped area, a red main, an overdue flaky test) refuses
-  the Reality Checker's claim of a check of shipped work, or the Delivery Manager's assignment of one
-  to the Reality Checker: a bead labelled `reality-check`, not a story itself, whose checked bead
+  already deployed. None of the three stops (a stopped area, a red main, an overdue flaky test) holds
+  a check of shipped work: a bead labelled `reality-check`, not a story itself, whose checked bead
   (`metadata.reality_check_for`, which must match its parent, or, when it has none, the bead parent)
   is deployed or verified. The `<bead>-rc-<sha>` beads `reality-check.js plan` dispatches are such
-  checks once their story is deployed. Any other session's claim of the same bead is refused, since
-  the label and the parent are anyone's to write; so are a check of unbuilt work, a bug labelled
+  checks once their story is deployed. Still held are a check of unbuilt work, a bug labelled
   `reality-check` that checks nothing, and other work under a shipped story. The watchdog's red-main
   rule for assigned work reads the same check, for work the Reality Checker holds.
 - **The ledger.** `.delivery/andon/<writer>.ndjson`, append-only and chained like the review records
@@ -989,11 +972,8 @@ asked to verify (R-22, R-23, R-24; D3).
   broken in the middle is reported, and its closes and acknowledgements stop counting. Not detected:
   rows cut off the end of a file, or a whole writer's file deleted by a program; git history shows
   both. `andon.js show [--plain] [--json]` reads it.
-- **Flow (R-23, warnings only).** At a claim or assignment of a story: one story in progress and one
-  queued per session (`team.json` `budget.wip_per_session`, default 1 in progress), counted with the
-  status the story ends with and with the earlier stories of the same command; merged, deployed,
-  verified or cut stories have left the builder's hands. In-progress stories at most the team's
-  builders. At `review.js request`, more than `budget.open_prs_per_builder` (default 2) pull requests
+- **Flow (R-23, warnings only).** One story in progress and one queued per session, and in-progress stories at most the
+  team's builders, are rules for whoever assigns: nothing counts them at a claim or an assignment. At `review.js request`, more than `budget.open_prs_per_builder` (default 2) pull requests
   that GitHub still has open for the builder (where gh cannot read them, unmerged requests from the
   last 14 days); one story per pull request and the size cap (R-24) as before.
 - **Status.** `team-status.js` puts stopped areas, a red main, flaky tests, open A3s, fix-on-fix
@@ -1003,7 +983,7 @@ asked to verify (R-22, R-23, R-24; D3).
   sentence; where the linked fix stands).
 - **What rests on trust.** The A3's prose is the Delivery Manager's word; the close row keeps a hash
   of it. CI read from gh is what GitHub reports for the newest 30 runs on the branch, for the
-  repository named in `product_github`. A program run from an `any` lane (`node -e` calling the
+  repository named in `product_github`. A session's own program (`node -e` calling the
   library) could append a chained ledger row or cut rows off a file's end, as for the review records.
 - **Not yet.** Stall and production-probe triggers (R-04); a `split_plan` that waives the size
   warning; flaky run references are checked against gh only when gh lists the run.
@@ -1104,14 +1084,11 @@ The owner runs the enterprise; the Chief of Staff runs the team for the owner (R
   watchdog's idle check, `goal.js show`), only rows up to the recorded head count, so a pass appended by
   hand does not lift it and an edited chain keeps it open. It stops only its area, never the team,
   and lapses when the failure's A3 closes on a proved fix (see Stop the line below). It is kept apart
-  from the owner's pause, so a closing andon never lifts an owner pause. Red CI is read by the claim check (Stop the line), not by this pause.
+  from the owner's pause, so a closing andon never lifts an owner pause. Red CI holds work in the plan (Stop the line), not through this pause.
 - **Not gated yet: new team rules.** R-42 also asks that new process rules need an owner record; there
   is no rules field or change log yet (deferred). Team rules change through the plugin's own release.
-- **The lane.** Every role is refused a direct write, `sed -i` or `perl -i` (also from inside
-  `.delivery`), move or `git checkout -- .delivery/goal.json`; committing it is fine. This is a
-  discipline aid, not a boundary: a role whose lane is `any` (builders, the Spike Researcher) can still
-  write the file through `python3 -c`, `node -e`, `cd .delivery && echo > goal.json`,
-  `git checkout <rev> -- .`, `git reset --hard` and similar, and can write evidence rows by hand. Posing
+- **Hand edits.** `goal.js` writes the file; a hand edit of it, or a hand-written evidence row, is against the rules and
+  nothing refuses one to any role. Posing
   as another role by running a script from that role's directory with its `DELIVERY_ROLE` set no longer
   gives that role (0.65.24): the scripts read the session above the command, so the command acts as its own
   session's role. That holds for a command that stays under its session. It is not a boundary between two
@@ -1143,10 +1120,10 @@ The owner runs the enterprise; the Chief of Staff runs the team for the owner (R
 - **Owner messages are not checked.** No hook reads what the Chief of Staff or the Product Manager writes
   to the owner: orders outside the queue, internal ids, long briefings and unchecked "live" claims are
   theirs to keep out, by their briefs.
-- **Short reasons.** Every block and warning reason from these scripts and the hook libraries is at most two
+- **Short reasons.** Every refusal and warning from these scripts is at most two
   lines and its last line names the exact command or the role to message; `hooks/scripts/reasons.test.js`
   checks it over the scripts' refusals.
-- **Limits.** The queue, like the warnings ledger, is tamper-evident by git history only (see the lane, above).
+- **Limits.** The queue, like the warnings ledger, is tamper-evident by git history only (see Hand edits, above).
 
 ### The Chief of Staff's day
 
@@ -1173,7 +1150,7 @@ judgement in between (`scripts/lib/daily-plan.js`).
   acknowledge, an open spike; an assumption is `<initiative>/<A-n>`, since ids restart per initiative; a
   result the owner decides is two items: the Chief of Staff asks the owner in a question box and records
   it, the Delivery Manager acknowledges citing that record),
-  4) the current wave's next stories by `plan.js select`, admitted only when the claim check would admit
+  4) the current wave's next stories by `plan.js select`, offered only when nothing holds
   them (stop the line, the assumption gate and its area pause: a stopped area offers only its recovery
   work, a red main only fixes), at most three, 5) pull requests waiting for review or merge, with changes requested,
   with a failing build or a damaged review record, all to the Delivery Manager, 6) reality checks
@@ -1186,13 +1163,9 @@ judgement in between (`scripts/lib/daily-plan.js`).
   Spikes: the Spike Researcher, else the Delivery Manager. Reality checks: the Reality Checker, else the
   Delivery Manager.
 - **Routing.** The Chief of Staff sends each item with `SendMessage`, carrying its reference in brackets
-  (`[ex-vault-0n9-4]`, `[vault/A-8]` or its spike, `[#478]`); a plain mention is context, not a send. A
-  PostToolUse hook (`route-check.js`) appends a sent row for each of today's items a Chief of Staff message carries,
-  and records a `misroute` warning (R-06) with one line of context when the recipient's role is not the
-  item's: acceptance to anyone but the Delivery Manager, implementation to the Product Manager, any other
-  mismatch. Warn only. `plan.js routed [--json]` lists today's items not yet sent to their role, and the
-  misroutes. The recipient is read from the manifest's instance names, the roster's session ids, a
-  role's display name, or DM, PM, CoS and RC; anything else is an unknown session.
+  (`[ex-vault-0n9-4]`, `[vault/A-8]` or its spike, `[#478]`); a plain mention is context, not a send. Nothing reads what was
+  sent since the hook that did is gone: a message to the wrong role is not noticed, and `plan.js routed [--json]` lists
+  every item of the day as not yet sent, whatever went out. Use it as the list of what to route, not as a check.
 - **The briefing.** `plan.js brief` renders the owner's briefing, and its second line is `building.js`'s headline (what is really running now: work marked in progress against the open sessions, or "Not known what is being built: could not read ...") for the Chief of Staff's own project and every product it serves (the products on the host's list whose committed team.json names it in `served_by`); with more than one product the line ends "That covers <own> and the product it serves (<names>)", and when the served products could not be listed it ends "That covers <own> only: the products it serves could not be listed (<why>)"; the Chief of Staff replies with the output as printed and says nothing about who is building what from anywhere else. It leads with what shipped since the last
   plan of an earlier day ("since yesterday", or "since <date>" when that plan is older): a count line,
   then one plain line per story or fix (`bug`, `security`) that moved, up to four ("And N more
@@ -1208,13 +1181,9 @@ judgement in between (`scripts/lib/daily-plan.js`).
   the first line with the offer and nothing on what is running; two are the first line, then what is running with the offer on the same line; three and more put the offer on a line of its own), the last words always "Ask for details on any item". The Chief of
   Staff sends it instead of its own summary. The sheet's wave lines count checked
   stories by the same rule.
-- **The lane.** `plan.js today|brief|routed` are in the Chief of Staff's `plan-cos` group; every role is
-  refused a hand write to `.delivery/plans/`, by file tool and by shell, `any` lanes included. The Chief
-  of Staff still has no build, commit, push, merge, infra or app tools. The lane's temporary-directory
-  exemption (scratch files) no longer applies under the project root or inside a role directory: the
-  shared checkout is refused to every role, under tmp or not, and each role writes its own clone.
-- **What rests on trust.** Plan rows are not chained (tamper-evident by git history, like warnings). A
-  sent row means the message tool returned, not that the session acted. The plan says what to do, not
+- **Whose it is.** `plan.js today` refuses every role but the Chief of Staff. Nothing refuses a hand write to
+  `.delivery/plans/`, or to the shared checkout; each role writes its own clone, a rule it keeps.
+- **What rests on trust.** Plan rows are not chained (tamper-evident by git history, like warnings). The plan says what to do, not
   whether it was done: status still comes from beads, evidence and review records.
 - **Not yet.** The Stop reminder when the day's plan is missing (R-02) and `team.json` `owners` with its
   validation (R-06). Stalls come first in the plan: see [The watchdog](#the-watchdog-stalls-and-the-wake).
@@ -1231,7 +1200,7 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
     same id, with its model, but not its permission mode: a session started in auto comes back in
     default (checked on claude 2.1.310, and seen on a real team as a woken builder stopped at approval
     prompts no one could answer), so every wake passes `--permission-mode`; run in the role directory, the role's
-    `.claude/settings.local.json` (model, `DELIVERY_ROLE`, lane permissions) and the plugin's hooks load
+    `.claude/settings.local.json` (model, `DELIVERY_ROLE`, permission rules) and the role gate load
     (the scratch run fired SessionStart; `--resume` with an unknown id exits 1, "No conversation found",
     without calling the API). The resume of a real role session was not exercised live. A `-p` prompt is
     written to the transcript as an SDK prompt, not a typed one, so operator capture never takes it for
@@ -1337,20 +1306,20 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
      team's session name in `claude agents --json`; holding nothing in progress and no open item assigned to
      it; not stopped on the usage limit) is paired with a ready, unassigned builder item of its own (a story,
      a bug or a security bead, never another role's reality check, phase review, drift item or spike, never
-     an epic or a shipped item, and only what the claim check admits, as the plan does: nothing whose
+     an epic or a shipped item, and only what the plan would offer: nothing whose
      criteria changed since it was made ready, with an unknown surface or no planned reality-check script,
      no child naming a criterion its story lacks; in a stopped area
      only its linked fixes, nothing resting on an external-host assumption not yet observed, no later wave
      that would leave the current one half-built, no start the owner-set budget cannot finish, no new area
      near the limit), highest priority first, P0 or not (`assign`, all pairs in one pass). The pairs of one
-     pass are budgeted against each other, as the claim check budgets several starts in one command: each
+     pass are budgeted against each other, each
      counts as started for the next, so a pass gives out no more than could all start. A builder
      named as a reassign target is taken out of the free ones first, so no builder is told two items; when
-     the session list cannot be read no builder is called free, and the pass says so; when the claim check
-     itself cannot be read nothing is offered and the pass says why, and an item it cannot read is named
+     the session list cannot be read no builder is called free, and the pass says so; when what the plan holds
+     cannot be read nothing is offered and the pass says why, and an item it cannot read is named
      and left out; with none free,
      every builder failing, or holding only blocked work that has not moved for `stall_hours`, and top-priority work
-     the claim check admits ready, `add-builder` names `team-role.js add builder --count
+     the plan would offer ready, `add-builder` names `team-role.js add builder --count
      <n+1>` for Staffing to run. Where Staffing is retired, or the team has none, no role session may change the
      roster: the line says so, and gives the commands to run from a shell outside every role session (a retired
      builder whose folder is still prepared is brought back first, else one is added) and what the Chief of Staff,
@@ -1367,8 +1336,8 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   `team-role.js`; with Staffing retired, the Chief of Staff gets the shell commands for the owner's queue) and notes the bead, and the pass after the new builder is on the team assigns it;
   `raise-cap` queues the Chief of Staff one message and notes the bead. "Once per change" is against the
   last pass that carried a team action, so a pass with none in between does not queue it again.
-  Data that cannot be read is one line saying so: no pass row, no note, never a healthy team. The lane
-  lets any role run `pass`; `pass --record` assigns beads, so it needs `bd-structure`, and it is the
+  Data that cannot be read is one line saying so: no pass row, no note, never a healthy team. Any
+  role runs `pass`; `pass --record` assigns beads, and it is the
   manager's alone: no other role runs it, and
   `watchdog.js` refuses it in a role session of another instance.
 - **The wake.** `watchdog.js wake [--dry-run]` wakes, for each due stall, its session: the holder of a
@@ -1410,9 +1379,8 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   236k tokens. The fresh session is named like every role session, `<instance>@<team>` (`--name`), and the next wake resumes it (a
   fresh role session starts near 53k tokens). The check for unrecorded operator input (`operator.js pending`) is
   per session, so a fresh Chief of Staff is told to run `operator.js pending` first.
-- **After a plugin install.** Each installed version lives in its own directory, and the lane judges a
-  script path against the plugin root it runs from, so a conversation that ran an older version
-  remembers paths of an older version. The roster keeps the plugin version each session started or
+- **After a plugin install.** Each installed version lives in its own directory, so a conversation that ran an older version
+  remembers paths that are old or deleted. The roster keeps the plugin version each session started or
   resumed under (`plugin_version`, written by `team-join.js register`; for a session started before
   that, the last plugin path its own commands named). A session not open whose last version is older
   than the one the watchdog runs (the installed one) is woken fresh instead of resumed, told which
@@ -1422,10 +1390,10 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   plugin it gets no wake of any kind, open or not (`Not woken: ... the host manager is moved onto it
   only by a restart of its unit delivery-host-manager.service (when idle), never woken in place`), and
   the start pass's stale-session restart moves it through that unit. A host manager on the installed
-  plugin gets its wake as a message, as every role does. A conversation resumed any other way is told at its start that the plugin moved
+  plugin gets its wake as a message, as every role does. Nothing tells a conversation resumed any other way that the plugin moved
   and where its scripts are now; and a script path from another installed version of
   this plugin is to be run at the current plugin root (delivery-plugin-planning-8wz).
-- **Assigned work runs.** A role holding assigned or claimed work it can start (in progress, or open and ready) whose session has been quiet more than 10 minutes is woken to work it, message or not, never a busy, usage-limited or epic case. A wake for assigned work alone comes at least five minutes after the role's last wake, waits twice as long after each wake that carried the same bead (5, 10, 20 ... minutes), and has a day of its own: 12 such wakes (24 for the Delivery Manager), which never count toward the 48 that messages and handoffs have. Work its holder cannot move is not woken: a bead whose pull request waits for its review (any review state but changes asked or sent back), and an open bead queued behind another bead its holder has in progress. Past `stall_hours` a bead waiting for its review is the Delivery Manager's stall, not its builder's. Work an open owner-queue step names waits for the owner and is not woken. While main is red, open work is woken only when the claim check would let it start (a valid fix, or work of the open `ci:main` A3); work already in progress is still woken. In an area stopped on a failed check only the stop's recovery work is woken (the failed bead or its children, a fix linked through `metadata.fixes`, the stop's A3 work). Past `stall_hours` the in-progress stall wakes it instead, except recovery work in a stopped area, which the stall skips and so keeps its assigned wake. Assigned wakes do not count toward the stall wakes' hourly gate, daily cap or per-stall backoff, and a stall wake that goes out carries the holder's assigned work with it (hjx.1).
+- **Assigned work runs.** A role holding assigned or claimed work it can start (in progress, or open and ready) whose session has been quiet more than 10 minutes is woken to work it, message or not, never a busy, usage-limited or epic case. A wake for assigned work alone comes at least five minutes after the role's last wake, waits twice as long after each wake that carried the same bead (5, 10, 20 ... minutes), and has a day of its own: 12 such wakes (24 for the Delivery Manager), which never count toward the 48 that messages and handoffs have. Work its holder cannot move is not woken: a bead whose pull request waits for its review (any review state but changes asked or sent back), and an open bead queued behind another bead its holder has in progress. Past `stall_hours` a bead waiting for its review is the Delivery Manager's stall, not its builder's. Work an open owner-queue step names waits for the owner and is not woken. While main is red, open work is woken only when the plan would offer it (a valid fix, or work of the open `ci:main` A3); work already in progress is still woken. In an area stopped on a failed check only the stop's recovery work is woken (the failed bead or its children, a fix linked through `metadata.fixes`, the stop's A3 work). Past `stall_hours` the in-progress stall wakes it instead, except recovery work in a stopped area, which the stall skips and so keeps its assigned wake. Assigned wakes do not count toward the stall wakes' hourly gate, daily cap or per-stall backoff, and a stall wake that goes out carries the holder's assigned work with it (hjx.1).
 - **Every wake gives the first turn.** A wake prompt names what woke the role, then gives the same
   first turn a session start gives (`scripts/lib/first-turn.js`): read your in-progress beads, then
   `bd ready`, then your messages; continue what you hold; holding nothing, take the next ready item or
@@ -1451,7 +1419,7 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   (`done_why`); a deploy counts only when recorded after the merge (`merged_at`, a gate field only
   the Delivery Manager's scripts write). Like a message, a handoff is a handover, not a warning in the ledger. A handoff
   in an area stopped on a failed check wakes only for that stop's recovery work (the failed story, a
-  fix linked to it, its A3's work), as the claim check allows; other work there waits for the stop.
+  fix linked to it, its A3's work), as the plan does; other work there waits for the stop.
   The promise, a merged story at its reality check within one watchdog interval with no loop kept by
   hand, holds where the watchdog's host job runs (launchd, systemd or cron). A host with none cannot
   keep it, and `watchdog.js install` refuses there with the way out.
@@ -1538,10 +1506,10 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
 - **The host job: once per host, installed by the Chief of Staff (or the host manager) or from a shell.** `watchdog.js install [--every 15m]` prints
   what it would write and how to remove it; `--apply` writes it; `watchdog.js uninstall` removes it in
   every form (running it again says "Nothing to remove"). The owner has no terminal, so the Chief of Staff and the
-  host manager run `install` and `uninstall` from their own sessions (lane group `watchdog-install`), for their own
+  host manager run `install` and `uninstall` from their own sessions (their allow rules cover it), for their own
   project and, with `--project <root>`, for a product that both (1) has a committed team.json (read from git HEAD, never the working file) naming their project in `served_by` on its chief-of-staff role and
   (2) is a product the host knows: on the host manager's team list, or with a prepared team folder whose role markers name it (a repository that only claims to be served is refused)
-  (the host manager: any team on the host's list). The script refuses every other role and every other project; `session-address.js --project` follows the same rule, `upgrade-teams.js` reads "outside any role session" the same way, and `host-manager.js restart`/`tick`/`run-session`, `team-revive.js start` and `watchdog.js pass --record` judge the role of the session that runs them. With no role session above, the role the command's own variables and directory name (`DELIVERY_ROLE_ID=host-manager node host-manager.js restart`) is judged only where "outside any session" is established (a shell, the host job, a plain session: point 4), where naming a role can only get the command refused; where it is not established (point 7) nothing the command says is read, and these are refused whatever its variables. Since 0.65.24 these scripts decide by the role of the session too: `lib/gate-context.js whoAmI` (the writers that use it: `goal.js`, `owner-queue.js`, `evidence.js`, `ready.js`, `merge-gate.js`, `review.js`, `a3.js`, `andon.js`, `assumptions.js`, `warnings.js`, `wave.js`, `plan.js`, `plan-sync.js`, `reality-check.js`, `verify-run.js`, `surface.js`, `watch.js`, `versions.js`), `operator.js`, `outage-drill.js`, `team-join.js`, `review-run.js`, `prepare-role.js`, `plugin-local.js`, `upgrade-teams.js` and `start.js` (`--migrate --apply`, `--owner-record`). Not every script that writes has such a check: `team-role.js` and `materialise.js` have none (the lane's rules, and for a role's change the owner's record, are what holds them), and `start.js --launch` starts the team's sessions with no caller check of its own (the folders it prepares, the unit `--keep-alive` installs and the host job it installs are each checked by the script that writes them: `prepare-role.js`, `host-manager.js install-role`, `watchdog.js install --apply`). A role session above is that role whatever the command's directory and variables say; a plain session or none is outside any role session, as before; a command that names a role (a role variable, or a role marker in or above its directory) where the session above cannot be read, or is not clear, is refused with the reason. The role variables of a command can only take a role away: `DELIVERY_ROLE_DROPPED=1` (set by `verify-run.js` on the steps it runs) makes a role session's command refused where a role is needed. That variable is a convenience for a caller that means to drop its role, not a protection: the step it is set on can unset it. The hooks read the role from their own process's environment, which the session that runs them set; the session id a script reads from `CLAUDE_CODE_SESSION_ID` (`team-join.js`, `operator.js`'s own transcript) is still the command's to set.
+  (the host manager: any team on the host's list). The script refuses every other role and every other project; `session-address.js --project` follows the same rule, `upgrade-teams.js` reads "outside any role session" the same way, and `host-manager.js restart`/`tick`/`run-session`, `team-revive.js start` and `watchdog.js pass --record` judge the role of the session that runs them. With no role session above, the role the command's own variables and directory name (`DELIVERY_ROLE_ID=host-manager node host-manager.js restart`) is judged only where "outside any session" is established (a shell, the host job, a plain session: point 4), where naming a role can only get the command refused; where it is not established (point 7) nothing the command says is read, and these are refused whatever its variables. Since 0.65.24 these scripts decide by the role of the session too: `lib/gate-context.js whoAmI` (the writers that use it: `goal.js`, `owner-queue.js`, `evidence.js`, `ready.js`, `merge-gate.js`, `review.js`, `a3.js`, `andon.js`, `assumptions.js`, `warnings.js`, `wave.js`, `plan.js`, `plan-sync.js`, `reality-check.js`, `verify-run.js`, `surface.js`, `watch.js`, `versions.js`), `operator.js`, `outage-drill.js`, `team-join.js`, `review-run.js`, `prepare-role.js`, `plugin-local.js`, `upgrade-teams.js` and `start.js` (`--migrate --apply`, `--owner-record`). Not every script that writes has such a check: `team-role.js` and `materialise.js` have none (whose they are is a rule each role keeps), and `start.js --launch` starts the team's sessions with no caller check of its own (the folders it prepares, the unit `--keep-alive` installs and the host job it installs are each checked by the script that writes them: `prepare-role.js`, `host-manager.js install-role`, `watchdog.js install --apply`). A role session above is that role whatever the command's directory and variables say; a plain session or none is outside any role session, as before; a command that names a role (a role variable, or a role marker in or above its directory) where the session above cannot be read, or is not clear, is refused with the reason. The role variables of a command can only take a role away: `DELIVERY_ROLE_DROPPED=1` (set by `verify-run.js` on the steps it runs) makes a role session's command refused where a role is needed. That variable is a convenience for a caller that means to drop its role, not a protection: the step it is set on can unset it. The hooks read the role from their own process's environment, which the session that runs them set; the session id a script reads from `CLAUDE_CODE_SESSION_ID` (`team-join.js`, `operator.js`'s own transcript) is still the command's to set.
   Nothing installs it by itself. `wake` and `run` are refused to every role session, and `install` and
   `uninstall` to every role but those two. Only `check` (and `pass` without `--record`) runs in any role session.
   - **Which session runs the command** is read by the script from the processes above it
@@ -1694,9 +1662,7 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
     form the command line took: it does not read the command line. (2) The native permission settings
     `prepare-role.js` writes in each role folder: the allow rules for the lane's own commands (`watchdog-install`
     for the Chief of Staff and the host manager) and the deny rules, with the session's permission mode. Nothing
-    else: the lane script (`hooks/scripts/lane.js`), which judges a command line in every form (a chain, a
-    wrapper, `bash -c`, `eval`, `$(...)`), is not registered in `hooks/hooks.json` and judges nothing in a live
-    session. The script's check is one against mistakes and the cheap ways round a refusal, not a boundary
+    else judges the command line. The script's check is one against mistakes and the cheap ways round a refusal, not a boundary
     between processes of one account. What it does not stop: a role session that can run any command as the
     owner's user can write the same files itself, load code into node (`NODE_OPTIONS`), run a changed copy of the
     script, have the service manager start a process for it (`systemd-run --user`, a unit file, a timer: it is
@@ -1791,7 +1757,7 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   (hjx.1.6.12, hjx.1.6.12.2).
   The host job runs `start` at each `run`, after the wakes and never while a plugin install is held or
   under way; the sealed test runner starts none. In a role session only the Chief of Staff may run
-  `start` (lane group `team-revive`), and its brief runs `check` each turn; the host manager may too
+  `start`, and its brief runs `check` each turn; the host manager may too
   (below). Any other role session is refused by the script (`team-revive.js`), with the way out. Each host's job covers the roles
   on that host. `--project <root>` names the team to check or start from anywhere, a role directory of
   another team included. An instance of the `host-manager` role is never started here: its session is
@@ -1804,16 +1770,8 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   record's drill row spends it anyway), and a pre-flight
   line naming any leftover `claude` child with both `--print` and `--sdk-url` (a process-group kill can
   leave one, and it must be gone before a reattach). `outage-drill.js run --record <id> --cut-minutes <n>
-  --restart` is the Reality Checker's only: its lane group `outage-drill` runs it, and every other lane,
-  the open ones and the host manager's included, refuses it per command: under the script's name with or
-  without a `.js`, `.cjs` or `.mjs` extension or through a glob that could expand to it, through the
-  launcher, `sh -c`, `env -S`, a word the shell builds at run time, `node -e` code that names the script,
-  behind `sudo`, `doas`, `nice` and the other wrappers, or fed its arguments through `xargs` (which cannot
-  be read, so any drill run behind it is refused). Those roles also never set a role variable
-  (`DELIVERY_ROLE`, `DELIVERY_ROLE_ID`, `DELIVERY_ROLE_DIR`) naming the Reality Checker, set before a
-  command, through `env` or by `export`. `plan` and a mere mention of the run stay open. A copy of the
-  script under another name, or code that loads it some other way, is not seen by the lane. The script
-  also checks its own role: the role session above the command (read as under "Which session runs the
+  --restart` is the Reality Checker's only. Nothing refuses the command line to another role; the script
+  checks its own role: the role session above the command (read as under "Which session runs the
   command"), never the command's directory or role variables, which the caller sets; any role but the
   Reality Checker's, a session that cannot be read, or no role session at all are refused. The
   control is still the consent record, below: without the owner's verified word for this drill on this host,
@@ -1841,20 +1799,11 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   allows only its exact commands, for its own unit names: `systemd-run` with the
   `delivery-drill-restore-*` and `delivery-drill-restart-*` units, `systemctl stop` of those timers, and
   `nmcli networking off` and `on`; never a shell, `systemctl` in general or another unit. Because that
-  rule lets those commands run without a password, every lane, the Reality Checker's and the host
-  manager's included, refuses switching the network off (`nmcli networking off` or `nmcli radio ... off`,
-  under any abbreviation), powering the host off or restarting it (`shutdown`, `poweroff`, `reboot`,
-  `halt`, `telinit`, `init 0` or `6`, the `systemctl` power verbs and `isolate` of such a target, and the
-  `loginctl` power verbs, which often need no `sudo`), with `sudo` or without, and however a value option
-  is placed before the verb: the drill's script runs them itself. It also refuses the scheduler the rule
-  empowers: `systemd-run` as the system manager (not `--user`), and `systemctl` acting on a
-  `delivery-drill-*` unit (starting one, or stopping a running drill's restore), so a lane cannot schedule
-  or cancel a drill itself; a `systemd-run` or `systemctl` carrying a power or network-off command is
-  refused the same way. These refusals read the command behind the wrappers a shell offers
-  (`sudo`, `doas`, `env`, `pkexec`, `run0`, `nice`, `timeout`, `strace`, `watch`, `xargs`, `flock`, and
-  the command `su`, `runuser`, `script` or `find -exec` carries). What they cannot read is a command in a
-  script file the lane never sees, or fed to a shell on its standard input; there the consent record is the
-  control, as it is for the drill's own role check. A schedule that fails cuts nothing and stops the
+  rule lets those commands run without a password, no role types them: switching the network off, powering off or
+  restarting the host, and starting or stopping a `delivery-drill-*` unit are the drill's script's alone. That is a rule.
+  What refuses is only the permission rules: `systemd-run` for every role, and `sudo` for every role but the builder and the Spike Researcher.
+  `nmcli networking off`, `reboot` and `systemctl poweroff` are refused to no role, so give the account that rule only
+  for the drill. A schedule that fails cuts nothing and stops the
   timer made before it and the one that reported failing, which may still have been made, the restart
   first. A cut that exits non-zero or times out may still have taken the network down: it stops only the
   restart timer, runs the restore at once through the same privilege, and keeps the restore timer, so
@@ -1869,7 +1818,7 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   not covered and no option stretches it.
 - **A running role session moves onto a newly installed plugin.** Claude Code loads a plugin's hooks when
   a session starts, so a role session still open when a new version is installed keeps the old
-  version's lane for as long as it runs. `team-revive.js check` names such a session (`Stale:`): open in
+  version's hooks for as long as it runs. `team-revive.js check` names such a session (`Stale:`): open in
   its role directory, the roster's `plugin_version` for that very session older than the installed
   version. `start` restarts it when it is idle between turns, read once at the pass's start and again
   just before the stop: it sends SIGTERM to the session's `claude remote-control` server, waits up to
@@ -2028,9 +1977,8 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
 - **Onboarding a product on the owner's record.** The owner asks the Chief of Staff in chat to onboard a
   product; it records their words and runs `start.js --project <its project repo> --owner-record <dec-...>
   --record-project <its own project root> [--product-repo <path|url>] [--host <name>] [--prefix <p>]`, with
-  no terminal and no typed answer. Only the Chief of Staff's session takes this path (its lane holds
-  `start.js` with `--owner-record` and never `--launch`, `--keep-alive`, `--migrate`, `--check` or
-  `--launcher`); in the owner's own session `start.js` runs as before. The record must verify in the store
+  no terminal and no typed answer. Only the Chief of Staff's session takes this path, and never with
+  `--launch`, `--keep-alive`, `--migrate`, `--check` or `--launcher`; in the owner's own session `start.js` runs as before. The record must verify in the store
   named (a record id is unique only within one store), rest on the owner's own captured words, carry no
   negation, and ask to onboard (`onboard ...`, or setting up a team); it must name the product (the project
   repo's path or folder name, or the product repo's name), and any other path or repository address in it
@@ -2295,31 +2243,14 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   registers it. `host-manager.js directory [--json]` reads this node's entries and their health
   (`GET /api/services/local` and `GET /api/health`), the plugin's own first; it changes nothing and runs
   in any role session.
-- **The host manager's lane.** Its brief writes nothing and runs `read`, `bd-read`, `bd-notes`,
-  `operator-read`, `judge` and the `host-manager` group: `host-manager.js status|directory|restart|tick`,
-  `team-revive.js check|start`, `systemctl --user` reads only (`status`, `is-active`, `show`, which
-  must name a unit, and `list-units`, `list-timers`) where every unit named matches
-  `delivery-watchdog-*.service|.timer|.path` or one of the host manager's three units (a start, stop,
-  restart, enable or reload of those units goes through `host-manager.js`, which reads each unit's
-  entry in the service directory first, never by hand),
-  `amplifier run`, `ps`, `df`, `free`, `uptime`, and `sort` and `uniq` with no option or operand that
-  writes a file. A lane rule's `positional_match` lists those unit globs (with `positional_required`
-  for the commands that act on a unit). Every lane may read the plugin's own user units:
-  `systemctl --user show`, `status`, `is-active` or `list-units` where every unit named matches
-  `delivery-watchdog-*` or `delivery-host-manager*` (a `.service`, `.timer` or `.path`), and
-  `list-units` with no unit (for example `systemctl --user show delivery-host-manager.service -p
-  ActiveState -p TasksMax`). The read is judged strictly: `--user` spelled out, only the options
-  `-p`/`--property`, `-P`, `-t`/`--type`, `--state`, `-n`/`--lines`, `-o`/`--output`, `--no-pager`,
-  `--plain`, `--no-legend`, `-a`/`--all`, `-l`/`--full`, `--value` and `-q`/`--quiet`, and no word the
-  shell builds; the lanes without the `any` group run it through the `read` group. Every other
-  `systemctl --user` command (`start`, `stop`, `restart`, `reload`, `enable`, `disable`, `kill`,
-  `set-property`, `reset-failed`, `daemon-reload`, `mask`, `edit`, `revert` and the rest), and a read of
-  any other unit, stays the host manager's: no other role runs them,
-  `busctl --user`, `systemd-run --user` and `host-manager.js restart|tick|install|run-session`, with the way out (message
-  the host manager); `team-revive.js start`, and `claude remote-control` with `--name`, `--spawn` or
-  `--session-id` (a role session started by hand), are refused to every lane but the Chief of Staff's
-  and the host manager's (`claude remote-control --help` and other claude commands are not). The command
-  after `taskset` and its mask or cpu list is the one judged, as after `nice` or `ionice`.
+- **What the host manager runs.** By its brief it writes nothing and runs `host-manager.js status|directory|restart|tick`,
+  `team-revive.js check|start`, reads of the plugin's own user units (`systemctl --user status`, `is-active`, `show`,
+  `list-units`, `list-timers`), `amplifier run`, `ps`, `df`, `free` and `uptime`. A start, stop or restart of a unit goes
+  through `host-manager.js`, which reads each unit's entry in the service directory first, never by hand. Any role may
+  read the plugin's own units, for example `systemctl --user show delivery-host-manager.service -p ActiveState -p
+  TasksMax`. These are rules the roles keep: nothing refuses `systemctl --user stop`, `busctl --user` or `claude
+  remote-control` to any role. What does refuse: `host-manager.js` and `team-revive.js start` check the role of the
+  session that runs them, and the permission rules refuse `systemd-run` to every role.
 - **Watching GitHub within a budget (R-25).** `watch.js until <text> --every <5m> --max <2h> -- gh <read>`
   repeats a gh read until its output shows `<text>` (a pattern, any case), exit 0, or the time limit
   passes, exit 1. Outside a project its cache is a private folder in the temporary directory (0700,
@@ -2333,12 +2264,12 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   never kept), so a pending check or a rate-limit error is
   shared for the window too; one caller refreshes an entry while the others wait for its result;
   entries older than an hour go and at most 500 stay. The briefs tell roles to use it instead of
-  `while ... sleep`, `watch -n` or a polling Monitor. `watch.js` is in the `gh-read` lane.
+  `while ... sleep`, `watch -n` or a polling Monitor.
 - **What rests on trust.** The transcript format and the `claude agents --json` fields are
   undocumented; a change in them makes the limit stall silent or a wake an alarm only, not wrong. The
   wake log is not chained. A wake means the command started, not that the session acted: the next check
-  still reads the beads. A builder's `any` lane still runs arbitrary code on the host; the lane and the
-  script stop the watchdog paths, not a builder determined to start a session another way.
+  still reads the beads. A builder runs arbitrary code on the host; the
+  script stops the watchdog paths, not a session started another way (`claude --resume`, which nothing refuses).
 - **Not yet.** The typed judge's `stalled` score on notes that do not move (R-04), merged-not-deployed
   over 20 minutes as a stall, a red main as a reason to hold the P0 alarm, a polling warning when the
   command starts rather than from the transcript, and a wake across hosts (each host's job wakes its own
@@ -2348,7 +2279,7 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
 
 The delivery plugin must be installed on the machine; `prepare-role` enables it for the role
 directory. Keep the original project checkout pulled (`git pull --ff-only`) before preparing or
-restarting a role, because the hooks read the manifest there. The roster is per host, so
+restarting a role, because the scripts and the role gate read the manifest there. The roster is per host, so
 `/delivery:team` reports only roles on this host. `prepare-role` does not set a permission mode;
 pass `--permission-mode` when starting the session. What is not automated yet (starting sessions,
 adding hosts, deploy) is listed in [quickstart.md](quickstart.md#what-is-not-automated-yet).
@@ -2406,7 +2337,7 @@ A team whose folders are already prepared can have some of its roles retired, an
 What the tools then do:
 
 - Work a retired role still holds, in progress or not started, is told to the Delivery Manager at the watchdog's next pass (`Held by a retired role: ...`), and so is a pull request sent back to it. `watchdog.js pass` says to reassign or release that work, never to start the role; `building.js` says the holder is retired.
-- A message kept for a retired role goes to the Delivery Manager (for a retired Delivery Manager, to the Chief of Staff). A message sent after the change is kept only when the sending tool's answer says so (see Session names: the hooks that would keep it are not registered), so put what a retired role, or a Chief of Staff whose session is down, needs to know in a note on its bead. One for a Chief of Staff served by another project is put into that project's inbox by the watchdog's pass, naming the product it is from, and that project's watchdog wakes its Chief of Staff with it. Where nobody can be reached the watchdog says `Nobody reads: ...` and keeps the message. `session-address.js <role>` names who answers for a retired role and that session's address, so `session-address.js chief-of-staff` in a served product gives the serving one.
+- A message kept for a retired role goes to the Delivery Manager (for a retired Delivery Manager, to the Chief of Staff). A message a session sends after the change is not kept, so put what a retired role, or a Chief of Staff whose session is down, needs to know in a note on its bead. One for a Chief of Staff served by another project is put into that project's inbox by the watchdog's pass, naming the product it is from, and that project's watchdog wakes its Chief of Staff with it. Where nobody can be reached the watchdog says `Nobody reads: ...` and keeps the message. `session-address.js <role>` names who answers for a retired role and that session's address, so `session-address.js chief-of-staff` in a served product gives the serving one.
 - With Staffing retired nobody on the team changes the roster. When a builder is needed, `watchdog.js pass` gives the shell commands for it.
 - The unit of a retired role, if it is still on, starts nothing and is not restarted by systemd.
 - The serving Chief of Staff reads the product with `--project <root>` on `team-status.js`, `watchdog.js check`, `watchdog.js pass`, `goal.js show`, `goal.js sheet`, `building.js` and `products.js`, and keeps its owner queue with `owner-queue.js list|add|done --project <root>`. A decision step (`--question q-...`) cites the question that the serving Chief of Staff asked, in its own records. `goal.js ask pause off --project <root>` and `set pause off` resume the product after a stop; every other change of `goal.js` is of the caller's own project and refuses another one.
@@ -2516,12 +2447,12 @@ Each question, and each briefing item, starts with the product it belongs to (te
 **Enforcement.**
 - Only the Chief of Staff and the Product Manager may use `AskUserQuestion`, `PushNotification` and `SendUserFile`.
 - Nothing reminds them when a turn leaves an operator input unrecorded or asks the operator to relay (including "approve the permission prompt in X"); a role may ask the judge (`judge.js`) about a message, and its answer is advice.
-- Every role, the unrestricted builder included, runs tests only through the sealed runner (a rule the role keeps; nothing refuses a direct `node --test`, or a test file run with node), because a suite run that way leaves its fixtures in the host's shared /tmp. The sealed form is `node <plugin>/scripts/testing/run-tests.js -- '<command>'`: after `--` the runner runs any command (one word is a shell line as written, several are quoted one by one) through the shell in the current directory, in the same seal with the same caps, inode guard, signal handling and cleanup, and the same unsealed fallback; only `--clock <iso>` goes before `--`. So any product's test command runs sealed, `node --test` included. `run-tests.js` without `--` runs delivery's own suite (`DELIVERY_TEST_FILES` picks files). A run of delivery's own suite with a failure ends with `# failing tests (n):` and one `# not ok - <name> (<file>:<line>)` line per failing top-level test (a failing subtest is named through the top-level test that holds it), so a capture cut short still names what failed; a caller's own `--test-reporter` turns that summary off. Its standard output is TAP whenever it is not a terminal (a pipe or a file), and node's spec reporter on a terminal. The lane reads node's options as node does (options that take a value are read with it, `-i` takes none, redirections are the shell's, apart or attached), and behind that parse sits a fail-safe: the whole command, with backslash-newline continuations joined and every quote and backslash dropped, is refused when `node` or `nodejs` appears as a word followed anywhere by `--test` or a `.test.js`-style file, unless the whole command is exactly the sealed form: optionally `DELIVERY_TEST_FILES=<plain path characters>`, then `node` (or a path ending in `/node`), then the runner's path, each in plain characters or as one single-quoted literal (a plugin under a path with spaces; the reason quotes it so), optionally `--clock <iso>`, and optionally `-- '<command>'` in single quotes, inside which the outer shell expands nothing, so the command, substitutions and newlines included, runs inside the seal. A command that holds a single quote goes in a script file, run as `-- 'sh <file>'`; the refusal says so. The fail-safe has one other exact form: `node <plugin>/scripts/reality-check.js refine ...` (or the same through the project's launcher, `delivery.js reality-check.js refine ...`) whose every argument is made only of plain characters and single-quoted literals. `refine` stores `--command` and `--match` as text and runs neither, so a stored step that runs the test runner is not a test run; with no operator, redirect, substitution or double quote outside the single quotes, the outer shell runs nothing else either. It over-refuses on purpose (`node helper.js --test` is refused): a false refusal costs one retry with the sealed form the reason gives, a false allow fills the host's /tmp. A sealed run started from a directory under the host's /tmp (a review clone, a CI workspace) binds that directory, and the plugin when it lives there, back over the private /tmp, so the checkout stays visible and the rest of the host's /tmp stays hidden; `seal-check.js` proves it in a fresh seal.
+- Every role, the unrestricted builder included, runs tests only through the sealed runner (a rule the role keeps; nothing refuses a direct `node --test`, or a test file run with node), because a suite run that way leaves its fixtures in the host's shared /tmp. The sealed form is `node <plugin>/scripts/testing/run-tests.js -- '<command>'`: after `--` the runner runs any command (one word is a shell line as written, several are quoted one by one) through the shell in the current directory, in the same seal with the same caps, inode guard, signal handling and cleanup, and the same unsealed fallback; only `--clock <iso>` goes before `--`. So any product's test command runs sealed, `node --test` included. `run-tests.js` without `--` runs delivery's own suite (`DELIVERY_TEST_FILES` picks files). A run of delivery's own suite with a failure ends with `# failing tests (n):` and one `# not ok - <name> (<file>:<line>)` line per failing top-level test (a failing subtest is named through the top-level test that holds it), so a capture cut short still names what failed; a caller's own `--test-reporter` turns that summary off. Its standard output is TAP whenever it is not a terminal (a pipe or a file), and node's spec reporter on a terminal. A command that holds a single quote goes in a script file, run as `-- 'sh <file>'`. A sealed run started from a directory under the host's /tmp (a review clone, a CI workspace) binds that directory, and the plugin when it lives there, back over the private /tmp, so the checkout stays visible and the rest of the host's /tmp stays hidden; `seal-check.js` proves it in a fresh seal.
 - **Tests and the clock.** `run-tests.js --clock <iso>` moves the clock of every node process in the run to that instant (`scripts/testing/fake-clock.js`); a clock outside node, such as `git`'s commit times or a process start time read from the kernel, does not move. CI runs the whole suite a second time with the clock 45 days ahead, and the merge gate refuses a pull request while that run, like any check, is red. In the normal suite, `scripts/testing/clock-guard.test.js` is a first line on the builder's machine: it picks the test files that call the calendar getters, cut a month or day key from a date, name a month boundary, read a clock the fake one cannot move (the kernel's boot or process start times), or carry a line `// clock-sensitive` (for a test whose dependence sits in the code it calls), runs them under that 45-day shift and under the last half minute of a year, and fails naming each test that breaks. A file that depends on the date some other way is not picked, so CI's month-ahead run of the whole suite stays the backstop.
-- The team leaves no files in the host's temporary directory: an unrestricted (`any`) lane's shell write whose target is under os.tmpdir(), `$TMPDIR` or `/tmp` (by real path) is refused, and the reason names the role's `scratch/` (or beside the file in its worktree). Judged are redirect targets (`>`, `>>`, `>|`, `&>`, `2>`; not `/dev/null` or `2>&1`), `tee`, `truncate`, `mkdir`, `touch`, the destination of `cp`, `mv`, `ln`, `install` and `rsync`, `dd of=`, `sort -o`, and `mktemp` unless it is given a directory (`-p`, `--tmpdir=`) or a template outside tmp, including inside `$(...)`. Reads from /tmp, `rm` there, writes inside the role directory (its lane patterns decide, even under tmp) and the sealed runner's `-- '<command>'`, which runs in its own private /tmp, are not affected. Best effort: a write inside `sh -c '...'` or through a variable other than `$TMPDIR` and `$HOME` is not followed.
+- The team leaves no files in the host's temporary directory: a role writes under its own `scratch/`, or beside the file in its worktree (a rule; nothing refuses a write to /tmp).
 - Every watchdog run (`watchdog.js run`, the host job) first sweeps the test runs' leftovers from the host's /tmp with `scripts/testing/sweep.js`, and logs what it removed. Nothing is chosen by its name: a test run that is not sealed records the directory it makes, when it makes it, in `$XDG_STATE_HOME/delivery/tmp-created.ndjson` (under `~/.local/state` by default), and forgets it once it has removed it. The sweep removes only a recorded path directly in `/tmp` (whatever TMPDIR says) that is a real directory owned by the user running it, whose recording process is gone, with nothing changed inside for an hour; nothing else is ever touched. Run it by hand with `node scripts/testing/sweep.js [--dry-run] [--min-age <minutes>] [--json]`.
-- Lanes deny writes to the operator store (`.git/delivery-operator/`, in the project and in a role's clone, case-folded and through symlinks), to the legacy `.delivery/operator/`, and git commands that would write the store or push its branch; only the manager lanes include the writer commands. Workers with unrestricted Bash can record or acknowledge only inputs their own session captured; the check is cooperative (it compares a session id the session's own Bash can rewrite).
-- **Owner-approved permission rules.** A role's `team.json` entry may carry `"permissions": [{ "allow": "<permission rule>", "record": "<dec- or ans- record id>" }]`, for example `{ "allow": "Bash(gh pr close:*)", "record": "dec-chief-of-staff-000309" }` on the builder entry. No lane writes a role's settings file, so this is the one way a rule the owner approved reaches it. `prepare-role` writes each rule into `permissions.allow` of every instance of that role only while its record verifies, rests on the owner's own captured words, and is scoped to that role and that command: the record's scope carries the label `permission:<role>=<command>`, the command as the rule names it without `Bash(`, `)` or the trailing `:*` (for the example, `operator.js record ... --scope 'label:permission:builder=gh pr close'`; the operator store refuses a `*` in any scope entry, so the rule itself cannot be the label). The scope is written by the recording agent, so the command must also appear in the record's verified quote of the owner's words, and that quote must carry no negation (`never let builders run gh pr close` approves nothing); the rest of the captured input does not count. A verified record without that label, or whose quote does not name the command or negates it, authorises nothing. A rule must name one specific command, `Bash(<command> <subcommand>:*)` or an exact command. These are refused by the manifest and by prepare-role: a bare tool (`Bash`, `Write`); a wildcard (`Bash(*)`, `mcp__*`); a whole program (`Bash(git:*)`); shell operators, quotes, commas or `=`; a path as the program; a shell, interpreter or wrapper as the first word (`bash`, `sh`, `env`, `sudo`, `xargs`, `node`, `python3`, a versioned one such as `python3.12`, `pwsh`, `tmux`, `screen`, `systemd-run`, `uvx`, `tsx`, `ts-node`, `yarn` and the like, which would run anything); a subcommand that runs another program or a script (`npm`/`pnpm` `exec`, `run`, `dlx`, `x`, `test`, `start`; `uv run`, `pipx run`, `cargo run`, `go run`; `git config`, `git submodule`, `git bisect`; `gh extension`, `gh alias`); a flag as the second word (`Bash(rm -rf:*)`); and a command the role settings deny natively (`git push`, `rm`, `curl`, `wget`, `sudo`, `gh pr merge`), however it is spaced. A rule whose record does not verify, is out of scope, or cites none, is not written, and prepare-role's output names it with the reason. The rules it wrote are listed in `.claude/.delivery-managed-allow.json`, so a rule whose record stops verifying, or that leaves the manifest, is taken out on the next run (even when the role's lane cannot be loaded or the records cannot be read), and an allow rule the user wrote is never touched. The manifest refuses an entry without an `allow` string and a `dec-`/`ans-` record id. Re-run `prepare-role` for each instance after changing it.
+- No role writes the operator store (`.git/delivery-operator/`, in the project and in a role's clone) or the legacy `.delivery/operator/` by hand, or pushes its branch: a rule, and nothing refuses it; `operator.js` verifies the chain when it reads. Workers with unrestricted Bash can record or acknowledge only inputs their own session captured; the check is cooperative (it compares a session id the session's own Bash can rewrite).
+- **Owner-approved permission rules.** A role's `team.json` entry may carry `"permissions": [{ "allow": "<permission rule>", "record": "<dec- or ans- record id>" }]`, for example `{ "allow": "Bash(gh pr close:*)", "record": "dec-chief-of-staff-000309" }` on the builder entry. No role edits a role's settings file (a rule; nothing refuses it), so this is the one way a rule the owner approved reaches it. `prepare-role` writes each rule into `permissions.allow` of every instance of that role only while its record verifies, rests on the owner's own captured words, and is scoped to that role and that command: the record's scope carries the label `permission:<role>=<command>`, the command as the rule names it without `Bash(`, `)` or the trailing `:*` (for the example, `operator.js record ... --scope 'label:permission:builder=gh pr close'`; the operator store refuses a `*` in any scope entry, so the rule itself cannot be the label). The scope is written by the recording agent, so the command must also appear in the record's verified quote of the owner's words, and that quote must carry no negation (`never let builders run gh pr close` approves nothing); the rest of the captured input does not count. A verified record without that label, or whose quote does not name the command or negates it, authorises nothing. A rule must name one specific command, `Bash(<command> <subcommand>:*)` or an exact command. These are refused by the manifest and by prepare-role: a bare tool (`Bash`, `Write`); a wildcard (`Bash(*)`, `mcp__*`); a whole program (`Bash(git:*)`); shell operators, quotes, commas or `=`; a path as the program; a shell, interpreter or wrapper as the first word (`bash`, `sh`, `env`, `sudo`, `xargs`, `node`, `python3`, a versioned one such as `python3.12`, `pwsh`, `tmux`, `screen`, `systemd-run`, `uvx`, `tsx`, `ts-node`, `yarn` and the like, which would run anything); a subcommand that runs another program or a script (`npm`/`pnpm` `exec`, `run`, `dlx`, `x`, `test`, `start`; `uv run`, `pipx run`, `cargo run`, `go run`; `git config`, `git submodule`, `git bisect`; `gh extension`, `gh alias`); a flag as the second word (`Bash(rm -rf:*)`); and a command the role settings deny natively (`git push`, `rm`, `curl`, `wget`, `sudo`, `gh pr merge`), however it is spaced. A rule whose record does not verify, is out of scope, or cites none, is not written, and prepare-role's output names it with the reason. The rules it wrote are listed in `.claude/.delivery-managed-allow.json`, so a rule whose record stops verifying, or that leaves the manifest, is taken out on the next run (even when the role's lane cannot be loaded or the records cannot be read), and an allow rule the user wrote is never touched. The manifest refuses an entry without an `allow` string and a `dec-`/`ans-` record id. Re-run `prepare-role` for each instance after changing it.
 - `prepare-role` pre-allows each manager lane's own commands in `settings.local.json`, so a session does not stop on a prompt only the operator can clear. It also writes the team's permission mode (`team.json` `permission_mode`, auto when unset) as the role's `permissions.defaultMode`, so a session started any way (the owner's Claude app through Remote Control, a typed start command, a fresh wake) never comes up in manual-approve mode; an owner who sets `default` gets it. The allow rules name the plugin's path on the day the role was prepared, so after a plugin update they stop matching: `prepare-role` drops allow rules that name another version's `plugins/cache/<marketplace>/delivery/<version>/` path each time it rewrites the settings, and re-preparing writes the current ones. Nothing else approves them in the meantime.
 
 **Artifacts**, in the `operator/` directory of the private operator store:
