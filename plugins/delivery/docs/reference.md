@@ -752,7 +752,10 @@ owner and is reviewed again; gates block only on authority or serious divergence
   punctuation, and the `delivery-manager` alias. A bot (`copilot`, `claude`, `gemini-code-assist`, `github-actions`, `dependabot`, `renovate`, any `[bot]`
   or `-bot` name, or `--advisory`) is an advisory row: it never satisfies the gate alone unless
   `team.json` sets `"review": { "bots_count": true }`, and then its newer `changes` blocks as well.
-- **The gate.** `node ${CLAUDE_PLUGIN_ROOT}/scripts/merge-gate.js check <pr>` passes only when a
+- **The gate.** While the owner's pause is in force, or cannot be read, `merge-gate.js check <pr>` refuses
+  with the pause as its first line and says to tell the builder that the merge waits for the owner; what else
+  the merge lacks follows, without a command. The role gate reads the pause through the same function.
+  Otherwise `node ${CLAUDE_PLUGIN_ROOT}/scripts/merge-gate.js check <pr>` passes only when a
   passing counted review of the pull request's current head exists, recorded after the last
   send-back, with no newer counted `changes` on that head; CI is green (gh's `statusCheckRollup`:
   every check completed with success, neutral or skipped; pending waits; where gh cannot read the

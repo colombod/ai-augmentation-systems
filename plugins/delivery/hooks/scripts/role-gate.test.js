@@ -117,6 +117,38 @@ test('A: a pause that cannot be read, or not verified, refuses the merge', () =>
   assert.match(s.pre('delivery-lead', MERGE), /pause cannot be read/);
 });
 
+test('A: merge-gate.js check names the pause first, for a reviewed and an unreviewed pull request, and reads it as the hook does', () => {
+  const MG = require('../../scripts/merge-gate.js');
+  const checked = (s) => MG.main(['check', '478'], { who: s.who('delivery-lead'), gh: s.gh, bd: s.bd });
+  const ready = seat();
+  assert.equal(checked(ready).code, 0, checked(ready).out);
+  ready.pause('paused');
+  const r = checked(ready);
+  assert.equal(r.code, 1);
+  const lines = r.out.split('\n');
+  assert.match(lines[0], /^merge-gate: refused: the owner's pause is in force \(.+\)\.$/);
+  assert.match(lines[1], /^Leave PR 478 open and tell the builder that the merge waits for the owner; read the pause with `[^`]*goal\.js show`$/);
+  assert.equal(lines.length, 2, 'nothing else is missing, and no merge command is printed');
+  const none = seat({ passed: false });
+  none.pause('paused');
+  const u = checked(none).out.split('\n');
+  assert.match(u[0], /^merge-gate: refused: the owner's pause is in force/);
+  assert.equal(u[2], 'Not only the pause, for after the owner lifts it: PR 478 has no independent review.');
+  assert.doesNotMatch(u.join('\n'), /review\.js request|gh pr merge/, 'no work is offered that the pause holds too');
+  none.pause('off');
+  assert.match(checked(none).out, /^merge-gate: refused: PR 478 has no independent review\.\n/);
+  // what the hook refuses as unreadable or unverified, check refuses with the same reason
+  const s = seat();
+  const file = path.join(s.root, '.delivery', 'goal.json');
+  for (const text of ['{ not json', '[]', 'null', JSON.stringify({ fields: { pause: { value: 'paused', record: 'dec-chief-of-staff-000009' } } })]) {
+    fs.writeFileSync(file, text);
+    const said = checked(s);
+    const why = /no merge now: (.*)\.$/m.exec(s.pre('delivery-lead', MERGE))[1];
+    assert.equal(said.code, 1, text);
+    assert.equal(said.out.split('\n')[0], `merge-gate: refused: ${why}.`, text);
+  }
+});
+
 test('A: every other role is told to message the Delivery Manager, whatever the review says', () => {
   const s = seat();
   for (const inst of ['builder-1', 'chief-of-staff', 'product-manager', 'staffing']) for (const c of [MERGE, REST]) assert.match(s.pre(inst, c), /Delivery Manager's\.\nMessage the Delivery Manager/, `${inst}: ${c}`);

@@ -42,31 +42,13 @@ const isRead = (words) => {
 const NO_MERGE = /^gh(?: (?:-R|--repo)[ =]\S+)? pr(?: (?:-R|--repo)[ =]\S+)? merge(?: (?:-R|--repo)[ =]\S+| \d+| https:\/\/\S+)* (?:--help|-h|--disable-auto)(?: (?:-R|--repo)[ =]\S+| \d+)*$/;
 const isMerge = (words) => (base(words[0]) === 'gh' && !NO_MERGE.test(words.join(' ')) && require('./lane.js').mergeAttempt(lineOf(words)) && !isRead(words)) || isHttpMerge(words);
 
-// Whether the owner's pause holds the merge: the reason, or null. Read as goal.js reads it, and stricter where that
-// reading would call a pause it cannot check "off": a goal sheet that is there and does not parse, and a pause whose
-// own record cannot be verified now. An entry with no record at all was never the owner's and pauses nothing.
-function pauseProblem(root, { verifyRecord } = {}) {
-  const Goal = lib('goal.js');
-  let text = null;
-  try { text = fs.readFileSync(path.join(root, Goal.GOAL_REL), 'utf8'); } catch (err) { if (err.code !== 'ENOENT') return `the owner's pause cannot be read (${oneLine(err)})`; }
-  if (text === null) return null;
-  let sheet;
-  try { sheet = JSON.parse(text); } catch (err) { return `the owner's pause cannot be read (${Goal.GOAL_REL} is not JSON)`; }
-  if (!sheet || typeof sheet !== 'object' || Array.isArray(sheet)) return `the owner's pause cannot be read (${Goal.GOAL_REL} is not a goal sheet)`;
-  const p = Goal.activePause(root, { verifyRecord, warn: false, maxLookups: 0 });
-  if (p.paused) return `the owner's pause is in force (${p.by})`;
-  const e = sheet.fields && sheet.fields.pause;
-  if (e && e.record && ['paused', 'stopped'].includes(e.value)) return `a pause of the owner's is written and cannot be verified (${oneLine(Goal.resolve(root, 'pause', { verifyRecord, warn: false }).ignored || e.record)})`;
-  return null;
-}
-
 // null, or why the merge is refused and what to do instead
 function mergeProblem(calls, who, { gh, verifyRecord, mcp = false } = {}) {
   const merges = calls.filter(isMerge);
   if (!merges.length && !mcp) return null;
   const R = lib('reviews.js');
   if (who.roleId !== 'delivery-lead') return 'merging a pull request is the Delivery Manager\'s.\nMessage the Delivery Manager with the pull request and its review.';
-  const paused = pauseProblem(who.root, { verifyRecord });
+  const paused = lib('goal.js').mergePause(who.root, { verifyRecord }); // merge-gate.js check reads it the same way
   if (paused) return `no merge now: ${paused}.\nLeave the pull request open and tell whoever asked that it waits for the owner; read it with ${R.cmd('goal.js', 'show', who.root)}`;
   const other = `this form of merge cannot be checked against the review.\nRun ${R.cmd('merge-gate.js', 'check <pr>', who.root)} and the merge command it prints.`;
   if (mcp) return other;
@@ -230,7 +212,7 @@ function stop(event, deps = {}) {
   } catch (err) { return ''; }
 }
 
-module.exports = { pre, stop, pauseProblem, mergeProblem, closeProblem, isMerge, closeOf };
+module.exports = { pre, stop, mergeProblem, closeProblem, isMerge, closeOf };
 
 if (require.main === module) {
   // a throw here is a non-zero exit, which the stub answers (the merge refused, anything else let through)

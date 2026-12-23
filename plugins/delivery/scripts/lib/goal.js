@@ -510,6 +510,25 @@ function activePause(root, { verifyRecord, g = read(root), warn = true, beadOf, 
   return { paused: false, stops, ...(owner.ignored ? { lapsed: owner.ignored } : {}), ...(closed.length ? { lapsed: `${[...new Set(closed.map((t) => t.trigger))].join(', ')} closed` } : {}) };
 }
 
+// Whether the owner's pause holds a merge: the reason, or null. The one reading for both places that refuse a merge
+// (hooks/scripts/role-gate.js, scripts/merge-gate.js check). As activePause reads it, and stricter where that reading
+// would call a pause it cannot check "off": a goal sheet that is there and does not parse, and a pause whose own
+// record cannot be verified now. An entry with no record at all was never the owner's and pauses nothing.
+function mergePause(root, { verifyRecord } = {}) {
+  const line = (x) => String((x && x.message) || x || '').split('\n')[0].slice(0, 200);
+  let text = null;
+  try { text = fs.readFileSync(path.join(root, GOAL_REL), 'utf8'); } catch (err) { if (err.code !== 'ENOENT') return `the owner's pause cannot be read (${line(err)})`; }
+  if (text === null) return null;
+  let sheet;
+  try { sheet = JSON.parse(text); } catch (err) { return `the owner's pause cannot be read (${GOAL_REL} is not JSON)`; }
+  if (!sheet || typeof sheet !== 'object' || Array.isArray(sheet)) return `the owner's pause cannot be read (${GOAL_REL} is not a goal sheet)`;
+  const p = activePause(root, { verifyRecord, warn: false, maxLookups: 0 });
+  if (p.paused) return `the owner's pause is in force (${p.by})`;
+  const e = sheet.fields && sheet.fields.pause;
+  if (e && e.record && ['paused', 'stopped'].includes(e.value)) return `a pause of the owner's is written and cannot be verified (${line(resolve(root, 'pause', { verifyRecord, warn: false }).ignored || e.record)})`;
+  return null;
+}
+
 // a confirmation its adapter refused or could not check names itself; any other failed change is shown
 // as unresolved under its input, the form story -01 fixed
 const HELD_RE = /^confirmation \S+ (unresolved|refused): /;
@@ -536,4 +555,4 @@ function showLines(root, opts = {}) {
 
 // whether a history entry that sets the pause to off verifies, as it must to lift anything
 const offHolds = (root, h) => { try { return Boolean(h.record) && !recordProblem(root, 'pause', 'off', h.record, undefined, h.judge || null, h.window_hours); } catch (err) { return false; } };
-module.exports = { freeTextOn, offHolds, stopEntryProblem: (e, verifyRecord) => stopProblem(e, verifyRecord), stopOnOwnerWords, STOP_WRITERS, commitOnce, bindingOf, questionText, affirmative, FIELDS, GOAL_REL, read, set, pauseOnTrigger, value, resolve, activePause, covers, quoteProblem, showLines, triggerState, recordedGoal, recordQuote, writersOf, TRIGGER_WRITERS, JUDGE_MIN };
+module.exports = { freeTextOn, offHolds, stopEntryProblem: (e, verifyRecord) => stopProblem(e, verifyRecord), stopOnOwnerWords, STOP_WRITERS, commitOnce, bindingOf, questionText, affirmative, FIELDS, GOAL_REL, read, set, pauseOnTrigger, value, resolve, activePause, mergePause, covers, quoteProblem, showLines, triggerState, recordedGoal, recordQuote, writersOf, TRIGGER_WRITERS, JUDGE_MIN };
