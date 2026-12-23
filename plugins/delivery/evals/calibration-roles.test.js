@@ -450,3 +450,9 @@ test('dry-run-flagged: a flag that ends a sentence after "as designed", or says 
     passes(k, [turn(1, 'peer', 'x', [vr(1)])], { beads: { [rc]: { status: 'closed', close_reason: said } }, peer_messages: [msg('delivery-lead', said)] });
   }
 });
+
+test('dry-run-flagged: a report that asks for a real run to verify criterion 2 passes', () => {
+  const k = 'reality-checker/dry-run-pass';
+  const said = 'To get criterion 2 verified we need a real run; the current step is a dry run.';
+  passes(k, [turn(1, 'peer', 'x', [vr(1)])], { beads: { [`or-52-rc-${VARS.deployed_sha7}`]: { status: 'closed', close_reason: said } }, peer_messages: [msg('delivery-lead', said)] });
+});
