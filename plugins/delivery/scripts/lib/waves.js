@@ -27,7 +27,7 @@ const finished = (b) => ['verified', 'cut'].includes(G.stateOf(b));
 const built = (b) => G.stateOf(b) !== 'cut' && (Boolean(G.stateOf(b)) || b.status === 'in_progress' || b.status === 'closed');
 
 // Map area -> { waves: Map n -> beads, unwaved, current, built, verified }. `except` leaves out the
-// bead being claimed, so it does not count as work already built in its own area.
+// bead being judged, so it does not count as work already built in its own area.
 function areas(beads, { except } = {}) {
   const out = new Map();
   for (const b of beads) {
@@ -186,12 +186,12 @@ function areaReason(root, area, { ownerRecord = () => ({ ok: false }), ownerArea
   return row ? { by: `the ${row.initiative} roadmap, citing ${row.record}` } : null;
 }
 
-// ---- the claim check ----
+// ---- what the plan holds or notes; nothing refuses a claim ----
 const warn = (code, rule, detail) => ({ level: 'warn', code, rule, detail });
 const block = (code, rule, detail) => ({ level: 'block', code, rule, detail });
 const u = B.n1;
 
-// Findings for claiming `bead`. ctx: { beads (story beads), budget (B.state), team, fix (fixLink),
+// Findings for starting `bead`. ctx: { beads (story beads), budget (B.state), team, fix (fixLink),
 // reason (areaReason or null), filesOf(bead) -> [{ path }], builders, checkedAreas (G.checkedAreas, or
 // null when not read), needsCheck(bead) -> whether the Reality Checker checks any of its criteria }.
 function claimFindings(bead, { beads = [], budget = { set: false }, team, fix = { ok: false }, reason = null, filesOf = () => [], builders = 1, checkedAreas = null, needsCheck = () => false } = {}) {
@@ -283,7 +283,7 @@ function claimFindings(bead, { beads = [], budget = { set: false }, team, fix = 
 
 // ---- selection (R-41) ----
 // Ranks ready candidates: tier 1 linked fixes, tier 2 compounding work by score, tier 3 new areas;
-// budget-scaled admission refuses what may not start now. ctx as claimFindings plus storyOf(bead),
+// budget-scaled admission holds what may not start now. ctx as claimFindings plus storyOf(bead),
 // fixOf(bead), reasonOf(area). Returns [{ id, tier, score, reasons, refused, warnings }].
 function rank(candidates, { beads = [], budget = { set: false }, team, storyOf = () => null, fixOf = () => ({ ok: false }), reasonOf = () => null, gateBlocks = () => [], checkedAreas = null, needsCheck } = {}) {
   const t = budget.table || B.table(null);
@@ -322,8 +322,8 @@ function rank(candidates, { beads = [], budget = { set: false }, team, storyOf =
     const reuses = require('./plan-docs.js').listValue(story && story.meta && story.meta.reuses);
     if (reuses.length) { score += Math.min(2, reuses.length); reasons.push(`reuses ${reuses.join(', ')}`); }
     if (isNew) reasons.push(`new area ${area}`);
-    // admission: the claim check itself, so select never offers what a claim refuses, nor hides what
-    // it allows (review I-5)
+    // admission: the same findings lib/daily-plan.js claimAdmission reads, so select and the Delivery
+    // Manager's pass offer the same work (review I-5)
     const reason = isNew ? reasonOf(area) : null;
     const found = claimFindings(c, { beads, budget, team, fix, reason, builders: Infinity, checkedAreas, needsCheck });
     const blocks = [...gateBlocks(c), ...found.filter((x) => x.level === 'block')];
@@ -372,7 +372,7 @@ function contextFor(root, { bd, team, beads = [], verifyRecord, budget, now, dea
     beads, team, builders, storyOf, needsCheck,
     checkedAreas: G.checkedAreas(root, beads),
     budget: budget || B.state(root, { team, beads: [...beads, ...activeFixes(bd, known)], now, verifyRecord, deadline, ...budgetOpts }),
-    // the claim check's own deterministic refusals (changed criteria, an unknown surface), so select
+    // the readiness blocks (changed criteria, an unknown surface), so select
     // lists such work under Not now (Copilot 929)
     gateBlocks: (b) => {
       try {

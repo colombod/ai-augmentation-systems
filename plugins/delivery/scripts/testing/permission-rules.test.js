@@ -21,8 +21,11 @@ test('a Bash rule: the prefix with a word boundary, stars in the middle, and Mon
 
 test('any command of a compound line counts, past assignments and wrappers; text and other spellings do not', () => {
   const rule = 'Bash(rm:*)';
-  for (const c of ['cd /tmp && rm -rf x', 'true; rm x', 'ls | rm x', 'ls\nrm x', '(rm x)', 'echo $(rm x)', 'for f in a; do rm $f; done', 'FOO=bar rm x', 'A="b c" timeout 30 rm x', 'nohup rm x &', 'ls 2>&1 && rm x', 'ls | xargs rm']) assert.ok(hit(rule, c), c);
-  for (const c of ['/bin/rm x', "bash -c 'rm x'", 'echo "a; rm x"', "echo '\nrm x'", 'ls # ; rm x', 'command -v rm', 'cat <<EOF\nrm x\nEOF', 'echo $((rm + 1))', 'a=(rm b)', 'git rm x', 'ls "', 'xargs -n1 rm']) assert.ok(!hit(rule, c), c);
+  for (const c of ['cd /tmp && rm -rf x', 'true; rm x', 'ls | rm x', 'ls\nrm x', '(rm x)', 'echo $(rm x)', 'for f in a; do rm $f; done', 'FOO=bar rm x', 'A="b c" timeout 30 rm x', 'nohup rm x &', 'ls 2>&1 && rm x', 'ls | xargs rm',
+    'rm $(ls)', 'echo $(date) && rm x', 'echo $(echo $(rm x)) y', 'echo "$(date)"; rm x', 'rm "$(ls "a b")"', '[[ -n x ]] && rm x', "echo $'a\\'b'; rm x", 'a=(1 2); rm x', 'f() { ls; }; rm x', 'echo ${a:-b}; rm x']) assert.ok(hit(rule, c), c);
+  for (const c of ['/bin/rm x', "bash -c 'rm x'", 'echo "a; rm x"', "echo '\nrm x'", 'ls # ; rm x', 'command -v rm', 'cat <<EOF\nrm x\nEOF', 'echo $((rm + 1))', 'a=(rm b)', 'git rm x', 'ls "', 'xargs -n1 rm',
+    'echo $(date) rm x', 'echo $(date; ls) rm x', 'echo $(echo $(date) rm x)', 'A=$(date) rm x', '[[ -n x || rm ]]', 'if [[ -n x || rm ]]; then ls; fi', 'case $x in ls | rm ) ls;; esac', 'case $x in\nrm ) ls;; esac', "echo $'a\\'; rm x; '", 'a=(\nls\nrm\n)', 'a=(ls rm x)', 'ls !(a|rm |b)', 'echo ${a:-b | rm x}', 'echo "$(echo "a; rm x")"']) assert.ok(!hit(rule, c), c);
+  assert.ok(!hit('Bash(at:*)', 'echo $(date) at noon') && !hit('Bash(at:*)', 'case x in at | z) ls;; esac') && hit('Bash(at:*)', 'echo $(echo x | at now)'));
   assert.deepEqual(subcommands('a && b | (c; d) &'), ['a', 'b', 'c', 'd']);
 });
 

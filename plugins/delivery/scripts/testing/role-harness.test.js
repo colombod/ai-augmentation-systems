@@ -4,8 +4,10 @@
 require('./role-env.js').clearRoleEnv();
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
 const { harness } = require('./role-harness.js');
-const { storyBead } = require('./gate-fixture.js');
+const { storyBead, makeProject } = require('./gate-fixture.js');
 
 const BUILDER = 'builder-1';
 const COS = 'chief-of-staff';
@@ -40,6 +42,46 @@ test('shell commands: what each layer refuses, and the same words where they are
     [BUILDER, 'npm test', []],
   ];
   for (const [inst, command, by] of rows) assert.deepEqual(h.bash(inst, command, { run: false }).by, by, `${inst}: ${command}`);
+});
+
+// The allow rules spare a role a prompt for its own scripts (hooks/lane-groups.json through each brief's lane_bash). One
+// that is lost stops the session until somebody answers; one too many lets a command by without a question.
+test('the scripts each role runs without a prompt: the allow rules prepare-role.js writes, no fewer and no more', () => {
+  const READ = ['team-status', 'team-join register', 'products', 'warnings list', 'surface check show', 'evidence list check', 'goal show sheet', 'owner-queue list', 'reality-check show', 'wave show', 'plan budget select', 'usage show',
+    'assumptions list', 'review list show', 'merge-gate check', 'a3 show list', 'andon show', 'watchdog check pass', 'session-address', 'building', 'operator verify show pending sync ledger find problems refresh'];
+  const WRITE = 'operator record delegate decide revoke ack ask withdraw answer ratify rehost quarantine repair publish';
+  const JUDGE = 'judge ask questions stats';
+  const GOAL = 'goal ask set pause stop';
+  const MAP = ['map features impact blind', 'plan-sync check apply'];
+  const GH = 'watch gh until';
+  const HOST = ['team-revive check start', 'watchdog install uninstall', 'versions', 'upgrade-teams'];
+  const ASSUME = 'assumptions add observe refute ack reopen retire relink';
+  const want = {
+    'chief-of-staff': [...READ, WRITE, JUDGE, GOAL, ...MAP, GH, ...HOST, 'owner-queue add done', 'plan today brief routed', 'start', 'plugin-local install update'],
+    'product-manager': [...READ, WRITE, JUDGE, GOAL, ...MAP, ASSUME, 'review record', 'a3 new close', 'andon flaky'],
+    'delivery-lead': [...READ, WRITE, JUDGE, GOAL, ...MAP, GH, ASSUME, 'materialise', 'warnings ack', 'ready', 'evidence add state waive cut', 'reality-check plan refine', 'wave plan close', 'review request record ci send-back',
+      'merge-gate merged', 'a3 new close', 'andon ci flaky ack'],
+    staffing: [...READ, WRITE, JUDGE, ...MAP, 'team-role add set-cap change remove host', 'prepare-role', 'andon flaky'],
+    'progress-observer': [...READ, WRITE, JUDGE, ...MAP, GH, 'andon flaky'],
+    'reality-checker': [...READ, JUDGE, ...MAP, GH, 'reality-check run-record', 'verify-run run probe', 'assumptions probe', 'a3 new', 'andon flaky', 'outage-drill plan run stop'],
+    'tech-writer': [...READ, ...MAP, GH],
+    'host-manager': [...READ, JUDGE, ...HOST, 'goal stop', 'host-manager status directory restart tick'],
+    builder: [], // these two may run anything, so no rule names a script for them
+    'spike-researcher': [],
+  };
+  const scripts = path.join(__dirname, '..');
+  const root = makeProject();
+  const file = path.join(root, '.delivery', 'team', 'team.json');
+  const team = JSON.parse(fs.readFileSync(file, 'utf8'));
+  for (const id of Object.keys(want)) if (!team.roles.some((r) => r.id === id)) team.roles.push({ id, brief: `delivery/${id}`, host: 'pc', model: 'sonnet' });
+  fs.writeFileSync(file, JSON.stringify(team));
+  const h = harness({ root });
+  assert.deepEqual(Object.keys(want).sort(), fs.readdirSync(path.join(scripts, '..', 'roles')).map((f) => f.replace('.md', '')).sort(), 'every role the plugin ships has its line');
+  for (const [id, lines] of Object.entries(want)) {
+    const rules = lines.flatMap((l) => { const [name, ...subs] = l.split(' '); return (subs.length ? subs : ['']).map((s) => `${name} ${s}`.trim()); });
+    const got = (h.settings(id === 'builder' ? BUILDER : id).permissions.allow || []).filter((r) => r.startsWith(`Bash(node ${scripts}/`)).map((r) => r.slice(`Bash(node ${scripts}/`.length, -':*)'.length).replace('.js', ''));
+    assert.deepEqual(got.sort(), rules.sort(), id);
+  }
 });
 
 test('other tools: the question box, the role marker, browsers', () => {

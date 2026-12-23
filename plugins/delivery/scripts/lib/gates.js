@@ -7,9 +7,8 @@
 // D2 surface, D3 criteria) has level 'block'. D5 (half-built risk) lives in lib/waves.js with the
 // budget; an area over the unverified cap is a warning here. The judge is advisory and never blocks.
 //
-// The hard done gate applies to a story the Delivery Manager made ready (metadata.ready_hash): its
-// agreed criteria. A story never made ready (one written before 0.22, or on the old template) closes
-// with a warning, so in-flight work is never locked out.
+// The done gate (doneCheck) asks every story for its evidence. One the Delivery Manager made ready
+// (metadata.ready_hash) is also held to the criteria agreed then.
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -266,7 +265,7 @@ function scopeDrift(story, bead) {
   return recorded === now ? null : block('criteria-changed', 'D1', `the agreed criteria changed since ready (${recorded}, now ${now})`);
 }
 
-// Checked at claim, beyond readyFindings: D1 (scope drift; a child naming a criterion its story does
+// Read by the plan, beyond readyFindings: D1 (scope drift; a child naming a criterion its story does
 // not have) and the unverified cap (a warning until waves arrive in phase 2).
 function claimDivergence({ story, bead, isStory = Boolean(story), parent = null, parentStory = null, overCap = null }) {
   const f = [];

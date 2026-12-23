@@ -5,48 +5,86 @@
 // code.claude.com/docs/en/permissions, read 2026-12-23), and throws on any other form, so a new kind of rule is never
 // silently taken as matching or not. It is not Claude Code: where the page is unclear, or a case is not handled here, it
 // says "not refused", so a test never claims a refusal that Claude Code might not make. Not handled, though Claude Code
-// does refuse some of them: a command inside "$(...)" within double quotes, inside backquotes, on or after the line of a
-// here-document, behind `timeout`, `nice` or `stdbuf` with options, or after `case`. What Claude Code does not match
-// either, by that page: another spelling of the program (/bin/rm, sh -c 'rm x', git -C . push).
+// does refuse some of them: a command inside "$(...)" within double quotes, inside backquotes, inside a parenthesis that
+// is no subshell (`<(...)`), on or after the line of a here-document, behind `timeout`, `nice` or `stdbuf` with options,
+// or after `case`; and the command that follows an assignment holding a $(...). Reading stops at what this file cannot
+// cut safely: a `case`, a `[[` that a separator splits, and double quotes with quotes of their own inside a $(...). What
+// Claude Code does not match either, by that page: another spelling of the program (/bin/rm, sh -c 'rm x',
+// git -C . push).
 // Allow rules, and the auto mode's classifier for what no rule names, are not judged: "not refused" does not mean that a
 // real session would run the command.
 const path = require('path');
+
+// Stands in a command for a $(...), whose own commands are listed apart, or an array: text no rule names. The words
+// after it still belong to the outer command, so `echo $(date) at noon` runs no `at`.
+const HELD = '\0';
+// what a double-quoted $(...), ${...} or `...` may look like for its closing quote to be found without reading a shell
+const PLAIN_IN_QUOTES = /^(?:\$\([^"'()`\\]*\)|\$\{[^"'{}`\\]*\}|`[^"'`\\]*`)/;
 
 // The commands of a line as the rules see them: cut at the shell's separators outside quotes, subshells and $(...)
 // opened up, comments left out.
 function subcommands(command) {
   const text = String(command == null ? '' : command).replace(/\\\r?\n/g, ' ');
   const out = [];
+  const open = []; // what is open, innermost last: { kind, end, outer }
   let cur = '';
   let q = null;
-  let depth = 0;
-  const cut = () => { if (cur.trim()) out.push(cur.trim()); cur = ''; };
-  for (let i = 0; i < text.length; i++) {
+  let dollar = -1; // where the last `$` that is not escaped nor half of `$$` stands
+  let stop = false;
+  const cut = () => {
+    const one = cur.trim();
+    cur = '';
+    if (!one || stop) return;
+    const plain = unwrapped(one);
+    if (/^case\s/.test(plain) || (/^\[\[\s/.test(plain) && !/\s\]\](?:\s|$)/.test(plain))) stop = true; else out.push(one);
+  };
+  for (let i = 0; i < text.length && !stop; i++) {
     const c = text[i];
-    if (q) {
-      cur += c;
-      if (c === '\\' && q === '"') cur += text[++i] || ''; else if (c === q) q = null;
+    const top = open[open.length - 1];
+    if (q === '"' && (c === '`' || (c === '$' && '({'.includes(text[i + 1] || ' ')))) {
+      const m = PLAIN_IN_QUOTES.exec(text.slice(i));
+      if (!m) { q = null; break; }
+      cur += m[0]; i += m[0].length - 1;
       continue;
     }
+    if (q) {
+      cur += c;
+      if (c === '\\' && q !== "'") cur += text[++i] || ''; else if (c === q[q.length - 1]) q = null;
+      continue;
+    }
+    const expands = dollar === i - 1 && i > 0; // this character follows a live `$`
     if (c === '\\') { cur += c + (text[++i] || ''); continue; }
-    if (c === "'" || c === '"') { q = c; cur += c; continue; }
+    if (c === '$') { if (!expands) dollar = i; cur += c; continue; }
+    if (c === "'" || c === '"') { q = c === "'" && expands ? "$'" : c; cur += c; continue; }
     if (c === '`') break;
     if (c === '<' && text[i + 1] === '<') break;
     if (c === '#' && /(^|\s)$/.test(cur)) { while (i + 1 < text.length && text[i + 1] !== '\n') i++; continue; }
+    if (c === '{' && expands) { open.push({ kind: 'text', end: '}' }); cur += c; continue; }
     if (c === '(') {
       if (text[i + 1] === '(') break; // arithmetic: its words are no commands
-      if (/\$$/.test(cur) || !cur.trim()) { cut(); depth++; continue; }
+      if (expands) { open.push({ kind: 'commands', end: ')', outer: cur.slice(0, -1) + HELD }); cur = ''; continue; }
+      if (!cur.trim()) { open.push({ kind: 'commands', end: ')', outer: '' }); cur = ''; continue; }
+      if (/[\w\]]\+?=$/.test(cur)) { open.push({ kind: 'text', end: ')', outer: cur + HELD }); cur = ''; continue; }
+      open.push({ kind: 'text', end: ')' }); // a function's (), a pattern, <(...)
+      cur += c;
+      continue;
     }
-    if (c === ')' && depth > 0) { cut(); depth--; continue; }
+    if (top && c === top.end) {
+      open.pop();
+      if (top.kind === 'commands') cut();
+      cur = top.outer === undefined ? cur + c : top.outer;
+      continue;
+    }
     if (c === '&' && (/[<>]$/.test(cur) || text[i + 1] === '>')) { cur += c; continue; } // 2>&1, &>file
-    if (';|&\n'.includes(c)) { cut(); continue; }
+    if (';|&\n'.includes(c) && !(top && top.kind === 'text')) { cut(); continue; }
     cur += c;
   }
-  if (!q) cut(); // an open quote: the last command is not complete
+  // an open quote, or an open array or pattern: the last command is not complete
+  if (!q && !open.some((o) => o.kind === 'text')) cut();
   return out;
 }
 
-const ASSIGNMENT = /^[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|[^\s"'])*\s+/;
+const ASSIGNMENT = /^[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|[^\s"'\0])*\s+/;
 const WRAPPER = /^(?:(?:do|then|else|if|while|until|!|\{|time|nohup|noglob|builtin|nice)\s+|command\s+(?!-)|timeout\s+[\d.]+[smhd]?\s+|xargs\s+(?!-))/;
 function unwrapped(command) {
   let text = command;

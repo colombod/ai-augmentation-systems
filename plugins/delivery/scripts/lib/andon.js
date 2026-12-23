@@ -10,7 +10,7 @@
 //   chain    { symptom, prs, beads, spike }           two fixes on one symptom merged within 48 h
 //   ack      { target, reason }                       the Delivery Manager acknowledged a chain's spike
 // Triggers an A3 answers: andon:<failed ev row> (an area stop), ci:main (a red main), flaky:<test>.
-// What stops a claim (D3, serious divergence): an area whose agreed criterion failed its reality
+// What the plan holds (D3, serious divergence): an area whose agreed criterion failed its reality
 // check, until that failure's A3 closes on a proved fix (final: a later deploy stops nothing); a red
 // main (its required workflows), until green or an A3 closed after it went red; a confirmed flaky test
 // in a named area with no A3 opened within 24 h. Linked
@@ -144,7 +144,7 @@ function areaStops(root, { beadOf = () => null, g } = {}) {
     const beadId = /^ev-(.+)-\d+$/.exec(rowId)[1];
     let bead = null;
     try { bead = beadOf(beadId); } catch (err) { bead = null; }
-    // without the bead its area is not known: the claim check cannot place it (it fails open there), but
+    // without the bead its area is not known: the plan cannot place it (nothing is held for it), but
     // the status keeps it, read on its chain alone, so a stop never disappears from view (fail closed)
     if (!bead) {
       const alone = Goal.triggerState(root, trigger, {});
@@ -298,12 +298,12 @@ function fixChain(root, { pr, bd, now, who }) {
     } catch (err) { spike = null; }
     const row = append(root, { type: 'chain', symptom, prs, beads: [...new Set([beadId, ...others.flatMap((m) => [...keysOf(m)].filter(([k]) => k === symptom).map(([, b]) => b))])], spike, by: who.roleId, at }, who.instance);
     require('./warnings.js').record(root, { kind: 'fix-on-fix', rule: 'R-22', bead: beadId, detail: `${subject}: fixes merged in PRs ${prs.join(', ')} within 48 h; spike ${spike || '(not created)'} looks for the cause`, raisedBy: who.instance, instance: who.instance, now: at });
-    lines.push(`fix on fix: ${subject} was fixed in PRs ${prs.join(', ')} within 48 h. ${spike ? `Spike ${spike} created` : 'The spike could not be created (bd)'}: find the cause before another fix. Fix claims on it warn until it is acknowledged (${row.id}: andon.js ack ${row.id} --reason '...').`);
+    lines.push(`fix on fix: ${subject} was fixed in PRs ${prs.join(', ')} within 48 h. ${spike ? `Spike ${spike} created` : 'The spike could not be created (bd)'}: find the cause before another fix. No further fix on it until it is acknowledged (${row.id}: andon.js ack ${row.id} --reason '...').`);
   }
   return lines;
 }
 
-// ---- the claim check ----
+// ---- what the plan holds (lib/daily-plan.js claimAdmission); nothing refuses a claim ----
 const warn = (code, rule, detail, extra = {}) => ({ level: 'warn', code, rule, detail, ...extra });
 const block = (code, rule, detail, extra = {}) => ({ level: 'block', code, rule, detail, ...extra });
 const norm = (id) => String(id || '').trim().toLowerCase().split('/').pop().replace(/@.*$/, '');
@@ -325,16 +325,16 @@ function checksShipped(bead, beadOf = () => null) {
   return Boolean(t) && ['deployed', 'verified'].includes(G.stateOf(t));
 }
 
-// The claim block a red main puts on `bead` (ciState's c), or null: a valid fix (fixLink), the work of
+// The hold a red main puts on `bead` (ciState's c), or null: a valid fix (fixLink), the work of
 // the open ci:main A3 and a check of shipped work the Reality Checker takes (prover) still start. One
-// rule for the claim check and the watchdog's assigned-work wake.
+// rule for the plan and the watchdog's assigned-work wake.
 function ciRedBlock(bead, c, fix = { ok: false }, { beadOf = () => null, prover = false } = {}) {
   const m = (bead && bead.metadata) || {};
   if (!c || !c.red || fix.ok || (c.a3 && m.a3 && String(m.a3) === c.a3.id) || (prover && checksShipped(bead, beadOf))) return null;
   return block('ci-red', 'D3', `CI on ${c.repo ? `${c.repo} ` : ''}${c.branch} is red since ${String(c.since).slice(0, 16)}${c.workflows && c.workflows.length ? ` (${c.workflows.join(', ')})` : ''}: fixes only until every required workflow is green (${c.a3 ? `A3 ${c.a3.id} is open` : 'a3.js new --trigger ci:main'})`);
 }
 
-// Findings for claiming `bead`. ctx: { root, parent, fix (fixLink), stories, beadOf, team, now, ci, builder, starts, wipPerSession,
+// Findings for starting `bead`. ctx: { root, parent, fix (fixLink), stories, beadOf, team, now, ci, builder, starts, wipPerSession,
 // prover (the Reality Checker takes it, or the Delivery Manager assigns it to the Reality Checker) }
 function claimFindings(bead, { root, parent = null, fix = { ok: false }, stories = [], beadOf = () => null, team, now, ci, builder, starts = true, wipPerSession, prover = false } = {}) {
   const f = [];
@@ -356,7 +356,7 @@ function claimFindings(bead, { root, parent = null, fix = { ok: false }, stories
     const next = s.a3 ? `its A3 ${s.a3.id} is open` : `no A3 yet (a3.js new --trigger ${s.trigger})`;
     f.push(block('area-stopped', 'D3', `area ${area} is stopped: ${s.row} failed criterion ${s.criterion} of ${s.bead} on the customer's app; fixes only until its A3 closes on a passing check of the fix (${next})`, { stop: s }));
   }
-  // a red main stops new claims across the product, until green or an A3 closed after it went red
+  // a red main holds new work across the product, until green or an A3 closed after it went red
   const red = ciRedBlock(bead, ci || ciState(root, { team, rows }), fix, { beadOf: look, prover });
   if (red) f.push(red);
   // a flaky test wants an A3 within 24 h: a warning; a stop (D3) only on a named area, once the Delivery
