@@ -1,6 +1,7 @@
 // scripts/push-hook.test.js — a role's push into a shared project folder with no remote, while the tools write their
 // records there (dogfood run 2, finding 1). Real git throughout: what is under test is what git does with the hook.
 require('./testing/role-env.js').clearRoleEnv();
+require('./testing/own-tmp.js');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');

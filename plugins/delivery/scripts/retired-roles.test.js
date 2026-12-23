@@ -4,6 +4,7 @@
 // a builder about to be retired, messages waiting for retired roles, a git remote), and the tools that read the team
 // are run as the sessions that would run them, each a real process with a stand-in session above it.
 require('./testing/role-env.js').clearRoleEnv();
+require('./testing/own-tmp.js');
 process.env.TZ = 'UTC';
 const test = require('node:test');
 const assert = require('node:assert/strict');

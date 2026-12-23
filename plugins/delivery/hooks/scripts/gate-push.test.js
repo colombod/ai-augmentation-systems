@@ -1,6 +1,7 @@
 // hooks/scripts/gate-push.test.js — a role session cannot push to the default branch of the product repository, round
 // the merge gate; the plan's own pushes and every ordinary branch and tag still go. Real git folders, no network.
 require('../../scripts/testing/role-env.js').clearRoleEnv();
+require('../../scripts/testing/own-tmp.js');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
