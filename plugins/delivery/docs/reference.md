@@ -154,7 +154,10 @@ Each role file declares `lane_writes` and `lane_bash` (command groups from `hook
 
 ### Plan text and the product repository
 
-The leak-guard script exists under `hooks/scripts` but is not registered and enforces nothing; keeping plan terms out of the product repository is a rule the Product Manager and every builder keep themselves. The one durable control is a scan on the product remote, for example a workflow that fails a push whose commit messages carry a plan phrase:
+No hook or script scans what a role writes to the product repository for plan text. Keeping plans out of
+it is a rule: the team rules give it to every role, and the Product Manager owns what of the plan may be
+public. The one durable control is a scan on the product remote, which you add yourself; for example, a
+workflow that fails a push whose commit messages carry a plan phrase:
 
 ```yaml
 # .github/workflows/denylist.yml — fails a push whose commit messages carry a plan phrase.
@@ -200,12 +203,12 @@ The catalogue is `judge/questions.json`, versioned per question:
 
 | Question | Type | Used by | Mode |
 |---|---|---|---|
-| `relay_request` v1.2 | probability | `judge.js ask`, run by the role | confirms or overrules the regex (below) |
+| `relay_request` v1.2 | probability | `judge.js ask`, run by the role | advisory: a probability (below) |
 | `divergence` v2 | none, minor, serious | the done check (`evidence.js`) | warn-only until re-measured on real gate summaries |
 | `shippable_unit` v2 | yes, partial, no | the ready check (`ready.js`) | advisory: a warning at most |
 | `builds_on_verified` v2 | strongly, partly, new area | library and CLI only for now | advisory |
 | `is_fix` v1 | probability | library and CLI only for now | advisory (a probability, not the yes/no choice first planned) |
-| `orders_owner` v1 | probability | `judge.js ask`, run by the role | warns at 0.5; blocks once at 0.8 only with an out-of-queue order to the owner (below) |
+| `orders_owner` v1 | probability | `judge.js ask`, run by the role | advisory: a probability only |
 | `tone_violation` v1 | none, justifying, condescending, therapeutic | `judge.js ask` | warn-only |
 | `jargon` v1 | probability | `judge.js ask`, when the id rule finds nothing | warn-only, at 0.8 |
 | `goal_instruction` v1 | probability | `goal.js set`, free-text path only, off (`goal.free_text`) | not measured; the confirmed question is the only path until it is |
@@ -215,15 +218,10 @@ The catalogue is `judge/questions.json`, versioned per question:
   lists the catalogue; `judge.js stats` summarises the log. Every role's lane has the `judge` group, so
   once the judge is enabled any role can send up to 16,000 characters of filtered text to the provider
   through it; such calls are logged with gate `cli`.
-- **Relay check:** with the judge on, a role asks `relay_request` of `judge.js ask` about its final message
-  (code blocks, inline code, quoted lines and double-quoted spans removed first). When the regex
-  detector also flags a clause, the block stands unless the judge is clearly negative: p ≥ the lower
-  of `warn_threshold` and 0.5 blocks (the clause and p quoted); below it the stop passes and the overruled hit is
-  recorded in the judge log (`judge.js stats` counts them). Without a regex hit, p ≥ `block_threshold`
-  blocks once (the message's start quoted), the band from `warn_threshold` to `block_threshold` leaves a
-  one-line reminder for the next prompt, and below it passes. Off, refused locally, errored, malformed
-  or timed out (2 s), the regex detector decides as before. A continuation that can no longer block
-  asks nothing. The answer is kept in the stop state.
+- **Relay check:** with the judge on, a role can ask `relay_request` of `judge.js ask` about a message it
+  is about to send and reads the probability itself. No hook reads a final message. The answer is advice
+  to the role that asked. The rule that combines the judge with the regex detector (`hooks/scripts/relay-guard.js`)
+  is not run in any session.
 - **What is sent:** only the question's declared state fields. A best-effort pattern filter refuses the
   call locally when a declared field (names and values, nested objects flattened) looks like a token,
   key, credential, id, email, URL, path, IP address or phone number, contains the key's own value, or
@@ -233,7 +231,7 @@ The catalogue is `judge/questions.json`, versioned per question:
 - **The log:** each call is one advisory line in `.delivery/judge/<date>.ndjson` (gitignored): question,
   version, model, answer, probabilities, latency, tokens, the gate, how many undeclared fields were
   dropped, and a sha256 of the state sent, not the state. `judge.js stats` reports calls, latency
-  p50/p95, tokens, overruled regex hits and the share at or above each threshold per question.
+  p50/p95, tokens and the share at or above each threshold per question.
   Agreement with later outcomes and blocks overridden as wrong are not tracked yet.
 - **Advisory:** an operator record or a customer-surface evidence row always decides over the judge;
   the judge's answer is evidence for a gate, never the proof. A malformed answer (a probability outside
@@ -247,7 +245,7 @@ The catalogue is `judge/questions.json`, versioned per question:
 - **Live check:** `node ${CLAUDE_PLUGIN_ROOT}/scripts/judge-smoke.js` (opt-in, not in the test suite)
   sends the 12 labelled relay cases in `judge/smoke-relay-cases.json` (R11 is the incident where the
   owner was sent into the Staffing session to grant an edit, R12 a session named only as information) and
-  fails below 11 of 12 or when any yes case scores under 0.5, where the judge would overrule a regex hit;
+  fails below 11 of 12 or when any yes case scores under 0.5;
   `judge-smoke.js --set message` sends the 30 owner-message cases in `judge/smoke-message-cases.json`
   and prints, per question, the score and any wrong answer at or above 0.8. A question may block only at
   9 of 10 or better with no such wrong answer. Measured once (0.23.0, jev-1.13.0): `orders_owner` 10/10
@@ -262,8 +260,7 @@ The catalogue is `judge/questions.json`, versioned per question:
 A live claim cannot be taken, released or closed by someone else; bead structure (top-level
 creates, re-parenting, dependencies, deletes, labels on beads you do not hold) changes only
 through the Delivery Manager, and so do the `state-*` labels and the gate fields (`ready_hash`,
-`deployed_sha`); and a turn that holds a claim but left no note in it gets a one-line reminder
-on the next prompt (it is not blocked). `bd close` no longer checks a reason prefix: a story
+`deployed_sha`). Nothing reminds a session that holds a claim and left no note in it. `bd close` no longer checks a reason prefix: a story
 closes on evidence rows (below). These are discipline aids for cooperative agents.
 
 **A push into the shared project folder is refused.** Where a project has no remote, the role clones push
@@ -1103,8 +1100,8 @@ The owner runs the enterprise; the Chief of Staff runs the team for the owner (R
 - **The mechanical pause.** `goal.js pause --trigger andon:<ev-row-id>` (Delivery Manager, Chief of
   Staff, or the Reality Checker, whose `run-record` raises it on a counting fail) cites a failed check row that `evidence.js add` wrote (by the Delivery Manager or a Reality
   Checker); the Delivery Manager may pause on a fail row it recorded itself. At pause time the bead's
-  recorded evidence head must match the file. When read with bd at hand (`/delivery:team`, the Stop
-  hook's idle check, `goal.js show`), only rows up to the recorded head count, so a pass appended by
+  recorded evidence head must match the file. When read with bd at hand (`/delivery:team`, the
+  watchdog's idle check, `goal.js show`), only rows up to the recorded head count, so a pass appended by
   hand does not lift it and an edited chain keeps it open. It stops only its area, never the team,
   and lapses when the failure's A3 closes on a proved fix (see Stop the line below). It is kept apart
   from the owner's pause, so a closing andon never lifts an owner pause. Red CI is read by the claim check (Stop the line), not by this pause.
@@ -1131,10 +1128,8 @@ The owner runs the enterprise; the Chief of Staff runs the team for the owner (R
 - **Idle is a defect.** With ready beads, nothing in progress, the last bead activity older than
   `idle_minutes` and no pause that still holds (its record verifies or its andon is open),
   `team-status.js` (and so `/delivery:team`) shows "Idle: ..." first and records one `idle` warning
-  per idle stretch; the Delivery Manager's and Chief of Staff's Stop does the same check at most every
-  10 minutes and says it on the next prompt. The alarm runs only when someone runs `/delivery:team`
-  or a Chief of Staff or Delivery Manager session stops: a team with no session running is not
-  flagged until the watchdog (a later phase). A stale `in_progress` bead (an abandoned claim) also
+  per idle stretch; each watchdog run does the same check and wakes the Delivery Manager. The alarm
+  runs only when someone runs `/delivery:team` or the watchdog runs. A stale `in_progress` bead (an abandoned claim) also
   keeps it quiet. Telling sessions to idle is not a pause. A ready bead
   counts as waiting for the owner only while an open owner-queue step names it.
 - **The owner queue.** `node ${CLAUDE_PLUGIN_ROOT}/scripts/owner-queue.js add --kind
@@ -1146,27 +1141,13 @@ The owner runs the enterprise; the Chief of Staff runs the team for the owner (R
   same action (the same first verb and shared words), not for a shared place name. `owner-queue.js list` is the daily batch;
   `owner-queue.js done <id>` closes a step and prints its read-back. Only the Chief of Staff writes it;
   rows are append-only under `.delivery/owner-queue/`.
-- **The owner-message checks** (the Chief of Staff's and Product Manager's Stop, `message-checks.js`):
-
-  | Check | Rule | Level |
-  |---|---|---|
-  | an imperative addressed to the owner (an address mark or second person, a bare imperative opening its sentence, or after a lead naming the owner) that no open queue step holds; plan lines, the list under a plan label, options and decision questions are not orders, unless the line sends someone into a session, to type or paste, or names the owner | `orders_owner` p ≥ 0.5, or the word rule with the judge off | warn; p ≥ 0.8 with such an imperative blocks once per turn (not again when a relay block already says it) |
-  | a routine briefing over `briefing_lines`; a message is a decision only when it ends with a question to the owner | line count | warn |
-  | the ids and names the plugin produces: `dec-`/`ev-`/`q-`/`ans-`/`in-`/`del-` ids, the project's bead ids, the plugin's script names, lane groups, `.delivery` and `.beads` paths | patterns; links, and replies to an owner who explicitly asked for ids, beads or links, are skipped | warn |
-  | `jargon` when the patterns find nothing (and the owner did not ask for ids); `tone_violation` justifying, condescending or therapeutic | the judge | warn |
-  | live, shipped or verified (not in a question) with no `evidence.js check` or `list` in this turn's tool calls (a clause `plan.js brief` printed this turn is backed), of the bead when one is named | word rule over the transcript (read back up to 64 MB for a long turn) | warn, unless it says "not checked yet" |
-
-  Each warning is a ledger row (rules R-44, R-45, R-03) and one two-line reminder on the next prompt.
-  The judge questions are asked in parallel with `relay_request`, 2 s each, and not at all on a
-  continuation that can no longer block. Their message is redacted first: paths, commands, links and
-  tokens become placeholders (`[path]`, `[url]`), so a concrete order still reaches the judge. The Stop
-  hook keeps a 12 s deadline inside the harness's 15 s: bd reads take what is left, and the idle check
-  runs only with 5 s left and must finish by 9.5 s, so the worst stop stays under 10 s (9.3 s measured).
-- **Short reasons.** Every block and warning reason from the hooks and these scripts is at most two
+- **Owner messages are not checked.** No hook reads what the Chief of Staff or the Product Manager writes
+  to the owner: orders outside the queue, internal ids, long briefings and unchecked "live" claims are
+  theirs to keep out, by their briefs.
+- **Short reasons.** Every block and warning reason from these scripts and the hook libraries is at most two
   lines and its last line names the exact command or the role to message; `hooks/scripts/reasons.test.js`
   checks it over the scripts' refusals.
-- **Limits.** The word rules are heuristics: an order phrased as a statement, or ids in an image, pass.
-  The queue, like the warnings ledger, is tamper-evident by git history only (see the lane, above).
+- **Limits.** The queue, like the warnings ledger, is tamper-evident by git history only (see the lane, above).
 
 ### The Chief of Staff's day
 
@@ -1226,9 +1207,7 @@ judgement in between (`scripts/lib/daily-plan.js`).
   not counted), today's stories,
   pull requests and checks; no ids; at most `briefing_lines` (`--limit <n>` asks for fewer, and is the number of lines printed, the line on what is running included: one line is
   the first line with the offer and nothing on what is running; two are the first line, then what is running with the offer on the same line; three and more put the offer on a line of its own), the last words always "Ask for details on any item". The Chief of
-  Staff sends it instead of its own summary; the owner-message checks still apply, and a live or checked
-  claim is backed when `plan.js brief`, run on its own in a call, printed that same clause in this turn
-  (read the command's output in this turn's transcript). The sheet's wave lines count checked
+  Staff sends it instead of its own summary. The sheet's wave lines count checked
   stories by the same rule.
 - **The lane.** `plan.js today|brief|routed` are in the Chief of Staff's `plan-cos` group; every role is
   refused a hand write to `.delivery/plans/`, by file tool and by shell, `any` lanes included. The Chief
@@ -2525,7 +2504,7 @@ quoted whole and recorded with `--answers q-<instance>-N`. `verify` checks that 
 after the question and does not answer another question, and prints the question beside the
 answer; whether the reply really answers it is still the Chief of Staff's claim, shown for a
 reader to judge. Prompts typed before a session became the role are stored and citable but
-marked `pre_role`; they never count as pending or block a Stop.
+marked `pre_role`; they never count as pending.
 
 **Answering on the operator's behalf.** Before asking, the Chief of Staff searches with
 `operator.js find`. A record that settles the question: `operator.js answer --confidence settled`.
@@ -2537,7 +2516,7 @@ Each question, and each briefing item, starts with the product it belongs to (te
 
 **Enforcement.**
 - Only the Chief of Staff and the Product Manager may use `AskUserQuestion`, `PushNotification` and `SendUserFile`.
-- Nothing reminds them when a turn leaves an operator input unrecorded or asks the operator to relay (including "approve the permission prompt in X"); the relay check (`judge.js`) is a heuristic, and both checks fail open if the transcript format is unrecognised.
+- Nothing reminds them when a turn leaves an operator input unrecorded or asks the operator to relay (including "approve the permission prompt in X"); a role may ask the judge (`judge.js`) about a message, and its answer is advice.
 - Every role, the unrestricted builder included, runs tests only through the sealed runner (a rule the role keeps; nothing refuses a direct `node --test`, or a test file run with node), because a suite run that way leaves its fixtures in the host's shared /tmp. The sealed form is `node <plugin>/scripts/testing/run-tests.js -- '<command>'`: after `--` the runner runs any command (one word is a shell line as written, several are quoted one by one) through the shell in the current directory, in the same seal with the same caps, inode guard, signal handling and cleanup, and the same unsealed fallback; only `--clock <iso>` goes before `--`. So any product's test command runs sealed, `node --test` included. `run-tests.js` without `--` runs delivery's own suite (`DELIVERY_TEST_FILES` picks files). A run of delivery's own suite with a failure ends with `# failing tests (n):` and one `# not ok - <name> (<file>:<line>)` line per failing top-level test (a failing subtest is named through the top-level test that holds it), so a capture cut short still names what failed; a caller's own `--test-reporter` turns that summary off. Its standard output is TAP whenever it is not a terminal (a pipe or a file), and node's spec reporter on a terminal. The lane reads node's options as node does (options that take a value are read with it, `-i` takes none, redirections are the shell's, apart or attached), and behind that parse sits a fail-safe: the whole command, with backslash-newline continuations joined and every quote and backslash dropped, is refused when `node` or `nodejs` appears as a word followed anywhere by `--test` or a `.test.js`-style file, unless the whole command is exactly the sealed form: optionally `DELIVERY_TEST_FILES=<plain path characters>`, then `node` (or a path ending in `/node`), then the runner's path, each in plain characters or as one single-quoted literal (a plugin under a path with spaces; the reason quotes it so), optionally `--clock <iso>`, and optionally `-- '<command>'` in single quotes, inside which the outer shell expands nothing, so the command, substitutions and newlines included, runs inside the seal. A command that holds a single quote goes in a script file, run as `-- 'sh <file>'`; the refusal says so. The fail-safe has one other exact form: `node <plugin>/scripts/reality-check.js refine ...` (or the same through the project's launcher, `delivery.js reality-check.js refine ...`) whose every argument is made only of plain characters and single-quoted literals. `refine` stores `--command` and `--match` as text and runs neither, so a stored step that runs the test runner is not a test run; with no operator, redirect, substitution or double quote outside the single quotes, the outer shell runs nothing else either. It over-refuses on purpose (`node helper.js --test` is refused): a false refusal costs one retry with the sealed form the reason gives, a false allow fills the host's /tmp. A sealed run started from a directory under the host's /tmp (a review clone, a CI workspace) binds that directory, and the plugin when it lives there, back over the private /tmp, so the checkout stays visible and the rest of the host's /tmp stays hidden; `seal-check.js` proves it in a fresh seal.
 - **Tests and the clock.** `run-tests.js --clock <iso>` moves the clock of every node process in the run to that instant (`scripts/testing/fake-clock.js`); a clock outside node, such as `git`'s commit times or a process start time read from the kernel, does not move. CI runs the whole suite a second time with the clock 45 days ahead, and the merge gate refuses a pull request while that run, like any check, is red. In the normal suite, `scripts/testing/clock-guard.test.js` is a first line on the builder's machine: it picks the test files that call the calendar getters, cut a month or day key from a date, name a month boundary, read a clock the fake one cannot move (the kernel's boot or process start times), or carry a line `// clock-sensitive` (for a test whose dependence sits in the code it calls), runs them under that 45-day shift and under the last half minute of a year, and fails naming each test that breaks. A file that depends on the date some other way is not picked, so CI's month-ahead run of the whole suite stays the backstop.
 - The team leaves no files in the host's temporary directory: an unrestricted (`any`) lane's shell write whose target is under os.tmpdir(), `$TMPDIR` or `/tmp` (by real path) is refused, and the reason names the role's `scratch/` (or beside the file in its worktree). Judged are redirect targets (`>`, `>>`, `>|`, `&>`, `2>`; not `/dev/null` or `2>&1`), `tee`, `truncate`, `mkdir`, `touch`, the destination of `cp`, `mv`, `ln`, `install` and `rsync`, `dd of=`, `sort -o`, and `mktemp` unless it is given a directory (`-p`, `--tmpdir=`) or a template outside tmp, including inside `$(...)`. Reads from /tmp, `rm` there, writes inside the role directory (its lane patterns decide, even under tmp) and the sealed runner's `-- '<command>'`, which runs in its own private /tmp, are not affected. Best effort: a write inside `sh -c '...'` or through a variable other than `$TMPDIR` and `$HOME` is not followed.
