@@ -940,12 +940,14 @@ test('the watchdog job\'s own warnings about a project are read with the others 
   const Wn = require('./lib/warnings.js');
   const h = host();
   withGit(h, h.garden);
-  const detail = `in the way: ${path.join(require('os').homedir(), 'garden', 'x')}`;
+  // not this machine's own home: a build machine's user (`runner`) is a name pii.js leaves as it is
+  const home = ['', 'home', 'dana'].join('/');
+  const detail = `in the way: ${home}/garden/x`;
   for (let i = 0; i < 3; i++) {
     assert.deepEqual(Wn.resolve(h.garden.root, { bead: null, kinds: ['k'], still: [detail], by: 'watchdog', instance: Wn.JOB, reason: 'gone' }), []);
     Wn.record(h.garden.root, { kind: 'k', detail, raisedBy: 'watchdog', instance: Wn.JOB });
   }
-  assert.deepEqual(Wn.list(h.garden.root).map((w) => [w.kind, Boolean(w.acked_by), w.detail.includes(require('os').homedir())]), [['k', false, false]]);
+  assert.deepEqual(Wn.list(h.garden.root).map((w) => [w.kind, Boolean(w.acked_by), w.detail.includes(home)]), [['k', false, false]]);
   assert.equal(git(h.garden.root, 'status', '--porcelain', '-uall'), '');
   assert.equal(Wn.resolve(h.garden.root, { bead: null, kinds: ['k'], by: 'watchdog', instance: Wn.JOB, reason: 'gone' }).length, 1);
 });
