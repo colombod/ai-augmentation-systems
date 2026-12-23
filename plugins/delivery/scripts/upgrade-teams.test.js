@@ -677,7 +677,7 @@ test('the host\'s hourly look, every folder already on the release: a role retir
   const Wn = require('./lib/warnings.js');
   const h = host({ released: '0.65.19' });
   const g = withGit(h, h.garden);
-  const env = { ...GIT_ENV, DELIVERY_SEALED_RUN: '1', CLAUDE_CONFIG_DIR: h.config, XDG_STATE_HOME: path.join(h.base, 'state') };
+  const env = { ...GIT_ENV, DELIVERY_SEALED_RUN: '1', CLAUDE_CONFIG_DIR: h.config, XDG_CONFIG_HOME: path.join(h.base, '.config'), XDG_STATE_HOME: path.join(h.base, 'state') };
   const fc = fakeClaude(h);
   let prepared = [];
   const prepare = (installPath) => ({ pluginRoot: installPath, prepareRole: (o) => { prepared.push(`${path.basename(o.projectRoot)}/${o.instance}`); h.prepared(path.join(o.teamDir, o.instance), path.basename(o.pluginRoot)); } });
@@ -726,10 +726,11 @@ test('the host\'s hourly look, every folder already on the release: a role retir
 });
 
 // a host whose hourly look runs with fakes for the marketplace and the installs, and real git
+// its own config folder: the home's team list is shared by every test file that runs at the same time
 function hourly(h, { fail } = {}) {
   const watchdog = require('./watchdog.js');
   const Wn = require('./lib/warnings.js');
-  const env = { ...GIT_ENV, DELIVERY_SEALED_RUN: '1', CLAUDE_CONFIG_DIR: h.config, XDG_STATE_HOME: path.join(h.base, 'state') };
+  const env = { ...GIT_ENV, DELIVERY_SEALED_RUN: '1', CLAUDE_CONFIG_DIR: h.config, XDG_CONFIG_HOME: path.join(h.base, '.config'), XDG_STATE_HOME: path.join(h.base, 'state') };
   const fc = fakeClaude(h, { fail });
   const s = { env, fc, now: 0, prepared: [], restarted: [], live: [], refuse: null, projects: undefined, loaded: null };
   const prepare = (installPath) => ({ pluginRoot: installPath, prepareRole: (o) => {
@@ -963,7 +964,6 @@ test('the hourly look brings the projects up to date even when the read of the h
   const file = path.join(h.base, '.config', 'delivery', 'host-teams.json');
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify({ teams: [h.acme.root, h.garden.root] }));
-  s.env.XDG_CONFIG_HOME = path.join(h.base, '.config');
   assert.doesNotMatch(s.look('2026-12-23T10:00:00Z'), /not checked/);
   assert.equal(g.head(h.garden.root), now);
 });
