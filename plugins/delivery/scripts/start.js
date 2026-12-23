@@ -101,6 +101,8 @@ function readJsonFile(file) {
 
 // ---- prerequisites ----
 
+const BEADS_ENV_KEYS = /^BEADS_(DIR|DB|ACTOR)$/;
+
 // Each row: { name, status: 'pass' | 'fail' | 'warn' | 'unknown', detail, fix, hard }.
 // services: the user services' task limits as lib/service-limits.js readServices gives them, in place of
 // reading systemctl (a test)
@@ -154,6 +156,9 @@ function checkPrerequisites({ env = process.env, project, platform = process.pla
 
   if (project) {
     const root = path.resolve(project);
+    // the named project's tracker is read, never the caller's: a role session's BEADS_* variables name its own
+    // project's, and bd prefers them to the directory it runs in
+    const projectEnv = Object.fromEntries(Object.entries(runEnv).filter(([k]) => !BEADS_ENV_KEYS.test(k)));
     if (!fs.existsSync(path.join(root, '.git'))) {
       rows.push({ name: 'project repo remote', status: 'warn', detail: `${root} is not a git repository yet`, fix: 'start.js runs `git init`; add a private remote with `git remote add origin <url>`', hard: false });
     } else {
@@ -163,12 +168,12 @@ function checkPrerequisites({ env = process.env, project, platform = process.pla
         : { name: 'project repo remote', status: 'warn', detail: 'no origin remote', fix: 'add a private remote (`git remote add origin <url>`) so plans are pushed and operator records travel on its delivery-operator branch (sessions need push access to publish them)', hard: false });
     }
     if (bd.ok && fs.existsSync(path.join(root, '.beads'))) {
-      const ids = beadsIssueIds(root, runEnv);
+      const ids = beadsIssueIds(root, projectEnv);
       rows.push(ids
         ? { name: 'beads issues', status: 'pass', detail: `${issuesOf(ids.length)} in ${path.join(root, '.beads')}`, hard: false }
         : { name: 'beads issues', status: 'unknown', detail: 'this machine has no readable database yet', fix: 'run start.js (it fetches the team\'s issues with `bd bootstrap`)', hard: false });
     }
-    if (bd.ok && fs.existsSync(path.join(root, '.beads'))) rows.push(beadsSyncRow(run('bd', ['dolt', 'remote', 'list', '--json'], { cwd: root, env: runEnv })));
+    if (bd.ok && fs.existsSync(path.join(root, '.beads'))) rows.push(beadsSyncRow(run('bd', ['dolt', 'remote', 'list', '--json'], { cwd: root, env: projectEnv })));
   }
   rows.push(sealRow({ env: runEnv }));
   if (platform === 'linux') rows.push(...serviceLimitRows({ project, env: runEnv, services }));
@@ -742,6 +747,18 @@ function scaffold(opts) {
     return { code: 1, out };
   }
   if (uv.status !== 'pass') say(`delivery start: uv is missing (${uv.detail}): a real run would stop here and write nothing. Fix: ${uv.fix}`);
+  // without bd there is no work tracker: onboarding on the owner's record is refused here, before the
+  // first write; plain setup still prepares the role folders and ends unfinished (below)
+  const bdRun = run('bd', ['version'], { env });
+  const noBd = bdRun.ok ? null : bdRun.missing ? 'not found on PATH' : `\`bd version\` failed: ${(bdRun.err || bdRun.out).slice(0, 120)}`;
+  if (onboard && noBd) {
+    const fix = `install beads so \`bd\` is on PATH (${SETUP_DOC}), then run start.js again`;
+    if (!dryRun) {
+      say(`delivery start: refused: bd is missing (${noBd}), and the team's work is tracked in it. Nothing was written. Fix: ${fix}`);
+      return { code: 1, out };
+    }
+    say(`delivery start: bd is missing (${noBd}): a real run would stop here and write nothing. Fix: ${fix}`);
+  }
   const projectRoot = path.resolve(project);
   const host = slug(hostFlag || os.hostname().split('.')[0], 'host');
   if (!hostFlag) say(`delivery start: the host name "${host}" comes from this machine and is committed with the team's files; --host chooses another`);
@@ -955,6 +972,13 @@ function scaffold(opts) {
       }
     }
     prepared.push({ instance, roleDir, host: role.host });
+  }
+
+  // a team with no work tracker is not set up: no success summary, and no session is started
+  if (noBd && !dryRun) {
+    say('');
+    say(`delivery start: not finished: bd is missing (${noBd}), so the team has no work tracker${launch ? ' and no session was started' : ''}. The role folders are prepared. Fix: install beads so \`bd\` is on PATH (${SETUP_DOC}), then run start.js again`);
+    return { code: 1, out };
   }
 
   if (launch) {
