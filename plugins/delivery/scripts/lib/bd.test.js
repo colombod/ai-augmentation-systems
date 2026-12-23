@@ -36,6 +36,24 @@ test('update changes title, adds labels, merges metadata and appends notes', () 
   assert.ok(b.notes.includes('hello'));
 });
 
+// bd refuses the two together, in these words, and writes nothing
+test('metadata set and taken off in one update go as two calls, the keys taken off first', () => {
+  const env = fakeEnv();
+  const bd = makeBd({ env });
+  bd.create({ id: 'ex-s1', title: 't', metadata: { sha: 'a', version: 'v1', kept: 1 } });
+  const raw = require('child_process').spawnSync('bd', ['update', 'ex-s1', '--metadata', '{"sha":"b"}', '--unset-metadata', 'version'], { env, encoding: 'utf8' });
+  assert.equal(raw.status, 1);
+  assert.match(raw.stderr, /cannot combine --metadata with --set-metadata or --unset-metadata/);
+  bd.update('ex-s1', { addLabels: ['state-deployed'], metadata: { sha: 'b' }, unsetMetadata: ['version'] });
+  assert.deepEqual(bd.show('ex-s1').metadata, { sha: 'b', kept: 1 });
+  assert.deepEqual(bd.show('ex-s1').labels, ['state-deployed']);
+  // the second call fails (a value JSON cannot carry): the old build is not left with a new version, nor the reverse
+  bd.update('ex-s1', { metadata: { version: 'v2' } });
+  const loop = {}; loop.self = loop;
+  assert.throws(() => bd.update('ex-s1', { metadata: loop, unsetMetadata: ['version'] }));
+  assert.deepEqual(bd.show('ex-s1').metadata, { sha: 'b', kept: 1 });
+});
+
 test('depAdd is idempotent and depsOf lists blockers', () => {
   const bd = makeBd({ env: fakeEnv() });
   bd.create({ id: 'ex-a', title: 'a' });

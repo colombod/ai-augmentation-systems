@@ -416,7 +416,7 @@ function appendEvidence(root, bead, row, { recorded = null } = {}) {
     let there = true;
     try { lines = fs.readFileSync(file, 'utf8').split('\n').filter((l) => l.trim()); } catch (err) { there = err.code !== 'ENOENT'; }
     if (there && recorded && sha12(lines[recorded.seq - 1] || '') !== recorded.hash) {
-      const err = new Error(`${file} no longer holds row ${recorded.seq} as the bead recorded it (it has ${lines.length}): rows were removed or changed, so nothing is added to it. Restore the file from git or a backup; if the rows are gone for good, move the file aside and record every check again`);
+      const err = new Error(`${file} no longer holds row ${recorded.seq} as the bead recorded it (it has ${lines.length}): rows were removed or changed here, or another host recorded them and holds the file with that row, so nothing is added to it. Bring that file here, or restore this one from git or a backup; if the rows are gone for good, move the file aside and record every check again`);
       err.code = 'EVIDENCE_CHANGED';
       throw err;
     }

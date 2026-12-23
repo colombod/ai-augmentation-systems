@@ -90,6 +90,7 @@ switch (cmd) {
     const id = pos[0];
     const b = s.issues[id];
     if (!b) { process.stderr.write(`fake-bd: no such issue ${id}\n`); process.exit(1); }
+    if (flags.metadata !== undefined && (flags['set-metadata'] || flags['unset-metadata'])) { process.stderr.write('Error: cannot combine --metadata with --set-metadata or --unset-metadata\n'); process.exit(1); }
     if (flags.title) b.title = flags.title;
     if (flags.parent !== undefined) b.parent = flags.parent || null;
     if (flags['add-label']) for (const l of flags['add-label']) if (!b.labels.includes(l)) b.labels.push(l);

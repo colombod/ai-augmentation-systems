@@ -207,8 +207,7 @@ function applyPlanSteps({ plan: planned0, bd, dryRun, initiative, result }) {
     const unsetMetadata = ['model', 'wave'].filter((k) => (b.labels.includes('story') || b.mappedFrom) && (existing.metadata || {})[k] !== undefined && b.metadata[k] === undefined);
     if (!missingLabels.length && !staleLabels.length && !metaDrift && !titleChanged && !parentChanged && !unsetMetadata.length) continue;
     result.commands.push(`update ${b.id}`);
-    // rv-205: --metadata replaces what the bead holds, so the bead's own metadata is copied in first, as
-    // every other writer does; a mapped bead carries merged_pr, deployed_sha, evidence_head and the like
+    // rv-205: the bead's own metadata is copied in first, as every other writer does, so no key depends on how bd takes it; a mapped bead carries merged_pr, deployed_sha, evidence_head and the like
     const merged = metaDrift ? { ...(existing.metadata || {}), ...b.metadata } : undefined;
     if (merged) for (const k of unsetMetadata) delete merged[k];
     if (!dryRun) bd.update(b.id, { title: titleChanged ? b.title : undefined, parent: parentChanged ? b.parent : undefined, addLabels: missingLabels, removeLabels: staleLabels, metadata: merged, unsetMetadata });
@@ -255,7 +254,7 @@ function applyPlanSteps({ plan: planned0, bd, dryRun, initiative, result }) {
   // the record of which deps on a mapped bead are materialise's own, so the next run removes only those
   for (const id of ownChanged) {
     result.commands.push(`record ${id} materialise_deps`);
-    // the bead's metadata as it now stands, with the record changed: --metadata replaces (rv-205)
+    // the bead's metadata as it now stands, with the record changed (rv-205)
     if (!dryRun) bd.update(id, { metadata: { ...((known.get(id) || {}).metadata || {}), materialise_deps: [...own.get(id)].sort() } });
   }
   return result;

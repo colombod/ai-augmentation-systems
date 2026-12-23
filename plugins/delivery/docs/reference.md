@@ -277,8 +277,8 @@ in one line starting "refused by the shared project folder", a push that changes
 there (it names the file: commit it there, pull, push again) and a push that lacks commits the folder has
 (pull, push again). A `push-to-checkout` hook that is not the plugin's is never replaced; the preparation
 warns that it is there. The records stay uncommitted in that folder until somebody commits them there.
-When an evidence file there no longer holds the row its bead recorded last, `evidence.js` adds nothing to it and
-says so: restore the file, or move it aside and record every check again.
+When an evidence file there does not hold the row its bead recorded last (rows were lost, or another host
+recorded them), `evidence.js` adds nothing to it and says so: bring or restore the file with that row, or move it aside and record every check again.
 
 **The same push is refused with "Working directory has unstaged changes".** That is git without the hook: a
 project not yet upgraded to 0.65.28, or a hooks folder outside the project. One file is always modified then:
@@ -396,7 +396,8 @@ can add one by hand: `state-merged` with the pull request and its commit (`merge
 bead merged before those commits were kept counts by its `merged_at`), `state-deployed` with
 `deployed_sha`, `state-verified` with what the done gate asks: for every criterion a passing evidence row
 at that sha, or a waiver. A closed story is judged on what it was closed with, so a criterion added to its
-file later does not reopen it. Evidence files stay on the host that wrote them where the project has a
+file later does not reopen it. That is read from the scope recorded when it was made ready or pinned
+(`ready_hash`, `criteria_hash`): a closed story with neither is judged on its file as it is now. Evidence files stay on the host that wrote them where the project has a
 remote; on another host the head recorded on the bead (`evidence_head`) stands for them. A label
 without its record is shown as "labelled merged, no record", counts as nothing, and opens no later step;
 one with some of the evidence reads "labelled verified, evidence incomplete", and `evidence.js check <bead>`

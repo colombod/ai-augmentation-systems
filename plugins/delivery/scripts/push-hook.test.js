@@ -218,7 +218,7 @@ test('evidence is not added to a file that lost the row the bead recorded; no fi
   assert.equal(add(one).seq, 3, 'the head of the second could not be recorded');
   const all = fs.readFileSync(file, 'utf8');
   fs.writeFileSync(file, `${all.split('\n')[0]}\n`);
-  assert.throws(() => add(two), /no longer holds row 2 as the bead recorded it \(it has 1\).*Restore the file.*move the file aside/);
+  assert.throws(() => add(two), /no longer holds row 2 as the bead recorded it \(it has 1\).*another host recorded them.*restore this one.*move the file aside/);
   fs.writeFileSync(file, all.replace(/"result":"pass"/g, '"result":"fail"'));
   assert.throws(() => add(two), /no longer holds row 2/);
   fs.writeFileSync(file, '');

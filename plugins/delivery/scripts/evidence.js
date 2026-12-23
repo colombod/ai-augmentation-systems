@@ -67,9 +67,12 @@ function record(store, root, id, row, recorded) {
 const headNote = (row) => (row.headProblem ? `\n${row.headProblem}` : '');
 
 // state-verified follows the rows: set when every criterion counts, removed when they no longer do
-function syncVerified(store, bead, inp) {
-  const d = done(bead, inp);
+// again: the deploy recorded again is the one the bead already had. Where this host never had the evidence file, the
+// label then rests on the recorded head (gates.js provenAt), and no missing row here takes it off.
+function syncVerified(store, bead, inp, { root, again = false } = {}) {
   const has = (bead.labels || []).includes(G.STATE.verified);
+  if (has && again && !require('fs').existsSync(G.evidenceFile(root, bead.id)) && G.provenAt(root, bead)) return { ok: true, criteria: [] };
+  const d = done(bead, inp);
   if (d.ok && !d.cut && !has) store.update(bead.id, { addLabels: [G.STATE.verified] });
   if (!d.ok && has) store.update(bead.id, { removeLabels: [G.STATE.verified] });
   return d;
@@ -164,7 +167,7 @@ function run(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyReco
       // read back for the verified label and the check: a failed read is reported, never a throw on null
       const back = require('./lib/bd.js').lookupBead(store, id);
       if (!back.bead) return refuse(`${id} is recorded deployed at ${meta.deployed_sha}, but ${require('./lib/bd.js').lookupProblem(id, back)}, so its verified label and its check were not set up: record the deploy again once bd answers (evidence.js state ${id} deployed --sha ${meta.deployed_sha})`);
-      const d = syncVerified(store, back.bead, inp);
+      const d = syncVerified(store, back.bead, inp, { root: who.root, again: same });
       // the check on the customer's app is the next step: handed to the watchdog (lib/handoff.js), which
       // wakes the Delivery Manager for it at its next pass if this turn ends first
       let handed = '';

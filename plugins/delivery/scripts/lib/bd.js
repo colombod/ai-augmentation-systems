@@ -133,6 +133,9 @@ function makeBd({ cwd, env, timeoutMs } = {}) {
   }
 
   function update(id, { title, parent, addLabels, removeLabels, metadata, unsetMetadata, appendNotes, assignee } = {}) {
+    // bd refuses --metadata together with --unset-metadata. The keys go first: when the second call then fails, the bead
+    // still says what it said, less the values that were about to be out of date (the version of the last build).
+    if (metadata && (unsetMetadata || []).length) { update(id, { unsetMetadata }); unsetMetadata = []; }
     const args = ['update', id];
     if (title) args.push('--title', title);
     if (assignee) args.push('--assignee', assignee);

@@ -162,6 +162,22 @@ test('a closed story is judged on what it was closed with, an open one on the st
   assert.equal(at('closed', null, { steps: [['deploy'], ['pass', '1']] }), short, 'closed without one, the story unchanged');
 });
 
+test('the same deploy recorded again from a host without the evidence file keeps the label; a new build does not', () => {
+  const steps = [['deploy'], ['pass', '1'], ['pass', '2']];
+  const elsewhere = () => recorded({ steps, before: (root, id) => fs.rmSync(G.evidenceFile(root, id)) });
+  const t = elsewhere();
+  const again = t.run('state', 'deployed', '--sha', SHA);
+  assert.match(again.out, /deployed at \S+, verified/);
+  assert.equal(G.stateText(t.bd.show(t.id)), 'verified');
+  const next = elsewhere();
+  assert.match(next.run('state', 'deployed', '--sha', OLD).out, /not verified/);
+  assert.equal(G.stateText(next.bd.show(next.id)), 'deployed');
+  // with the file here its rows decide, as before
+  const here = recorded({ steps: [['deploy'], ['pass', '1']] });
+  here.run('state', 'deployed', '--sha', SHA);
+  assert.equal(G.stateText(here.bd.show(here.id)), 'deployed');
+});
+
 test('a deploy without a version takes the last build\'s version off the bead', () => {
   const t = recorded({ steps: [['deploy']] });
   const version = (...argv) => { assert.equal(t.run('state', 'deployed', '--sha', ...argv).code, 0); return t.bd.show(t.id).metadata.deployed_version; };
