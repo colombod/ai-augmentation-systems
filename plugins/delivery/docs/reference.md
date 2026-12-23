@@ -472,8 +472,9 @@ a fail all apply. The agent types no result, and the builder's lane has no way t
 The run cap is checked before the checkout, so an over-cap run executes nothing and writes no capture;
 a criterion with more than one step carrying a command is refused, never partly run. The runner runs
 the source clone at the deployed sha, not the installed artifact, so the version it observes is the
-clone's sha. The capture is cut at 256 KiB per stream (and says so) and is not redacted: a command that
-prints a secret writes it into the capture.
+clone's sha. A capture over 256 KiB per stream keeps the first 64 KiB and the last 192 KiB, with a line
+between them that says how much is missing. It is not redacted: a command that prints a secret writes it
+into the capture.
 A spike about an external host has no story, script or deploy, so the Reality Checker runs its probe with
 `verify-run.js probe <spike> --step <file> [--minutes <n>]` (default 15): the step file must be committed
 in the project repository and unchanged, its text at HEAD runs with `/bin/sh` on the host in a fresh
