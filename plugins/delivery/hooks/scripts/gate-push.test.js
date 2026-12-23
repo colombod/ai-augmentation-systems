@@ -220,15 +220,22 @@ test('the stub hands a push to the gate, which reads the session from its proces
   const config = path.join(w.base, 'config');
   fs.mkdirSync(config);
   assert.equal(RH.ensureStub(w.root, path.join(__dirname, '..', '..'), config), null);
-  const say = (command, at) => {
+  const say = (command, at, first = null) => {
     const input = JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd: path.join(w.dir('builder-1'), at) });
-    const r = FP.spawnInSession(w.dir('builder-1'), process.execPath, [RH.stubPath(w.root), 'pre'], { env: { PATH: process.env.PATH, HOME: w.base, CLAUDE_CONFIG_DIR: config, TMPDIR: os.tmpdir() }, input, encoding: 'utf8' });
+    const r = FP.spawnInSession(w.dir('builder-1'), process.execPath, [RH.stubPath(w.root), 'pre'], { env: { PATH: `${first ? `${first}${path.delimiter}` : ''}${process.env.PATH}`, HOME: w.base, CLAUDE_CONFIG_DIR: config, TMPDIR: os.tmpdir() }, input, encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
     return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason : null;
   };
   assert.match(say('git push origin HEAD:main', 'product') || '', /would update main of the product repository/);
   assert.equal(say('git push origin HEAD:main', 'project'), null);
   assert.equal(say('git push origin HEAD:team/builder-1', 'product'), null);
+  // a git that hangs: the whole gate answers inside the limit after which the stub would let the push through
+  const hung = path.join(w.base, 'hung');
+  fs.mkdirSync(hung);
+  fs.writeFileSync(path.join(hung, 'git'), '#!/bin/sh\nexec sleep 60\n', { mode: 0o755 });
+  const began = Date.now();
+  assert.match(say('git push origin HEAD:main', 'product', hung) || '', /git did not answer in time/);
+  assert.ok(Date.now() - began < RH.LIMIT_MS.push / 2, `${Date.now() - began} ms`);
 });
 
 test('the reader says which folders cd was given before a call, and lists the words as before', () => {

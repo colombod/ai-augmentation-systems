@@ -190,6 +190,8 @@ function pre(event, deps = {}) {
     if (id.kind !== 'role') throw new Error(id.why || 'the processes above it do not say');
     const env = { ...process.env };
     delete env[SI.DROPPED]; // for a check step (verify-run.js); on a session it would take its gate away
+    // a push is judged by git's own configuration: bringing the project up to its origin first would only hold it
+    if (!merging && !closing) env.DELIVERY_NO_FRESH_ROOT = '1';
     who = lib('gate-context.js').whoAmI({ identity: id, env });
   } catch (err) { return merging ? deny(noRole(oneLine(err))) : ''; }
   if (lost) return deny('this command names a merge and cannot be read: a quote, a bracket or a here-document in it does not close.\nRun the merge as a command of its own, as merge-gate.js check <pr> prints it.');
