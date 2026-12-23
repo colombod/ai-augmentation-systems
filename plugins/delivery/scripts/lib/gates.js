@@ -406,17 +406,24 @@ function headProblem(checked, bead) {
 }
 
 // Append one row under a per-bead lock (strict: never two writers on one chain); returns the row and
-// the new head for the caller to record in the bead.
-function appendEvidence(root, bead, row) {
+// the new head for the caller to record in the bead. recorded: the head the bead holds. A file that no longer has that
+// row lost rows or was changed, and a row added to it would make it look whole again, so it is refused. No file at all is
+// another host's case (provenAt), and rows after the recorded one are an append whose head could not be recorded.
+function appendEvidence(root, bead, row, { recorded = null } = {}) {
   const file = evidenceFile(root, bead);
   return withLock(`${file}.lock`, () => {
     let lines = [];
-    try { lines = fs.readFileSync(file, 'utf8').split('\n').filter((l) => l.trim()); } catch (err) { lines = []; }
+    let there = true;
+    try { lines = fs.readFileSync(file, 'utf8').split('\n').filter((l) => l.trim()); } catch (err) { there = err.code !== 'ENOENT'; }
+    if (there && recorded && sha12(lines[recorded.seq - 1] || '') !== recorded.hash) {
+      const err = new Error(`${file} no longer holds row ${recorded.seq} as the bead recorded it (it has ${lines.length}): rows were removed or changed, so nothing is added to it. Restore the file from git or a backup; if the rows are gone for good, move the file aside and record every check again`);
+      err.code = 'EVIDENCE_CHANGED';
+      throw err;
+    }
     const seq = lines.length + 1;
     const full = { id: `ev-${bead}-${seq}`, bead, seq, prev: lines.length ? sha12(lines[lines.length - 1]) : 'start', ...require('./pii.js').scrubDeep(row) };
     const line = JSON.stringify(full);
     fs.appendFileSync(file, `${line}\n`);
-    require('./publish-records.js').keep(root, [file]);
     // the new head travels with the row, not in it
     return Object.defineProperty(full, 'head', { value: { seq, hash: sha12(line) }, enumerable: false });
   }, { strict: true, waitMs: 2000 });

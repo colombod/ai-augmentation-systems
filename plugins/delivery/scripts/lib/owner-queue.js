@@ -67,12 +67,6 @@ function stepProblem(s, { questionExists } = {}) {
   return {};
 }
 
-function write(root, inst, row) {
-  const file = path.join(dirOf(root), `${inst}.ndjson`);
-  fs.appendFileSync(file, `${JSON.stringify(row)}\n`);
-  require('./publish-records.js').keep(root, [file]);
-}
-
 function add(root, step, { instance, now, questionExists } = {}) {
   const p = stepProblem(step, { questionExists });
   if (p.problem) return { ok: false, error: p.problem, team: p.team || false };
@@ -82,7 +76,7 @@ function add(root, step, { instance, now, questionExists } = {}) {
     ...(step.about ? { about: step.about } : {}), ...(step.question ? { question: step.question } : {}), by: inst, at: now || new Date().toISOString() };
   withLock(path.join(dirOf(root), '.lock'), () => {
     fs.mkdirSync(dirOf(root), { recursive: true });
-    write(root, inst, row);
+    fs.appendFileSync(path.join(dirOf(root), `${inst}.ndjson`), `${JSON.stringify(row)}\n`);
   });
   return { ok: true, row };
 }
@@ -96,7 +90,7 @@ function done(root, id, { instance, now } = {}) {
     const inst = W.instanceOf(instance);
     const row = { type: 'done', id, by: inst, at: now || new Date().toISOString() };
     fs.mkdirSync(dirOf(root), { recursive: true });
-    write(root, inst, row);
+    fs.appendFileSync(path.join(dirOf(root), `${inst}.ndjson`), `${JSON.stringify(row)}\n`);
     return { ok: true, row, step: s };
   });
 }

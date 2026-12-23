@@ -243,13 +243,9 @@ function plan(who, store, id, a, at, verifyRecord) {
 // for an unchanged criterion. Shared by plan, materialise (a planned story gets its script) and the deploy.
 function writeScript(root, bead, inp, { cap = {}, at, by }) {
   const script = buildScript({ bead, story: inp.checkStory, surface: inp.surface, old: readScript(root, bead.id), cap, at, by });
-  saveScript(root, bead.id, script);
-  return script;
-}
-function saveScript(root, id, script) {
   fs.mkdirSync(path.join(root, '.delivery', 'reality-checks'), { recursive: true });
-  fs.writeFileSync(path.join(root, scriptRel(id)), `${JSON.stringify(script, null, 2)}\n`);
-  require('./lib/publish-records.js').keep(root, [scriptRel(id)]);
+  fs.writeFileSync(path.join(root, scriptRel(bead.id)), `${JSON.stringify(script, null, 2)}\n`);
+  return script;
 }
 
 // The check bead for one deployed sha, created once: a new deploy is a new check, the old one stays as
@@ -476,7 +472,7 @@ function refine(who, id, a, at, cwd, check = {}) {
   if (touched) markUnchecked(touched, a, dry.flagged.includes(0));
   s.refined_by = who.instance;
   s.refined_at = at;
-  saveScript(who.root, id, s);
+  fs.writeFileSync(path.join(who.root, scriptRel(id)), `${JSON.stringify(s, null, 2)}\n`);
   return { code: 0, out: [`${scriptRel(id)}: ${changed.join(', ')}`, ...(matchLine ? [matchLine] : []), ...(dryLine ? [dryLine] : []), ...dry.lines].join('\n') };
 }
 
@@ -574,7 +570,7 @@ function refineFrom(who, id, s, a, at, cwd = process.cwd(), check = {}) {
   }
   s.refined_by = who.instance;
   s.refined_at = at;
-  saveScript(who.root, id, s);
+  fs.writeFileSync(path.join(who.root, scriptRel(id)), `${JSON.stringify(s, null, 2)}\n`);
   return { code: 0, out: [`${scriptRel(id)}: ${plan.map(({ n, step }) => `criterion ${n} step ${step.n}`).join(', ')}`, ...plan.map(({ n, step }) => `criterion ${n} step ${step.n} ${MM.describe(step.match, step.match_mode)}`), ...dryLines, ...dry.lines].join('\n') };
 }
 

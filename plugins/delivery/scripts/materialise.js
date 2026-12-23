@@ -370,7 +370,6 @@ function writeDenylist(projectRoot, entries) {
   const file = path.join(projectRoot, '.delivery', 'team', 'denylist.txt');
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, entries.length ? `${entries.join('\n')}\n` : '');
-  require('./lib/publish-records.js').keep(projectRoot, [file]);
   return file;
 }
 

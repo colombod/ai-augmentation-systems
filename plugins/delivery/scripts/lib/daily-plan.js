@@ -310,7 +310,6 @@ function append(root, date, row) {
     const seq = rowsOf(root, date).length + 1;
     const r = { seq, ...row };
     fs.appendFileSync(fileOf(root, date), `${JSON.stringify(r)}\n`);
-    require('./publish-records.js').keep(root, [fileOf(root, date)]);
     return r;
   }, { strict: true });
 }

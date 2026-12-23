@@ -50,9 +50,7 @@ function list(root) {
 
 function append(root, instance, row) {
   fs.mkdirSync(dirOf(root), { recursive: true });
-  const file = path.join(dirOf(root), `${instanceOf(instance)}.ndjson`);
-  fs.appendFileSync(file, `${JSON.stringify(row)}\n`);
-  require('./publish-records.js').keep(root, [file]);
+  fs.appendFileSync(path.join(dirOf(root), `${instanceOf(instance)}.ndjson`), `${JSON.stringify(row)}\n`);
 }
 
 const locked = (root, fn) => withLock(path.join(dirOf(root), '.lock'), fn);

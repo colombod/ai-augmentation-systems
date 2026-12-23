@@ -54,8 +54,8 @@ function done(bead, inp) {
 // written here from one written by hand, the last row included.
 // A bead that cannot be read back is not written to: nothing says it is there, or what it holds.
 // The row stands, the head is left unrecorded, and the caller says so (headProblem).
-function record(store, root, id, row) {
-  const full = G.appendEvidence(root, id, row);
+function record(store, root, id, row, recorded) {
+  const full = G.appendEvidence(root, id, row, { recorded });
   const fresh = require('./lib/bd.js').lookupBead(store, id);
   if (!fresh.bead) {
     full.headProblem = `warning: ${full.id} is written, but ${require('./lib/bd.js').lookupProblem(id, fresh)}, so its evidence_head is not recorded: record it with evidence.js add again once bd answers, or message the Delivery Manager`;
@@ -88,7 +88,10 @@ function unverifiedRecord(who, record, verifyRecord) {
 }
 
 // via: { by: 'reality-check', capture, observed_version, step_hash, overrides } when reality-check.js run-record writes the row
-function main(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyRecord, who: given, via } = {}) {
+function main(argv, opts) {
+  try { return run(argv, opts); } catch (err) { if (err.code === 'EVIDENCE_CHANGED') return refuse(err.message); throw err; }
+}
+function run(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyRecord, who: given, via } = {}) {
   const a = parse(argv);
   const [cmd, id, word] = a._;
   if (!cmd || !id) return { code: 2, out: USAGE };
@@ -191,7 +194,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyRec
     if (!a.record || !a.reason) return { code: 2, out: 'evidence.js: a cut needs --record <dec-...> and --reason <why>' };
     const bad = unverifiedRecord(who, a.record, verifyRecord);
     if (bad) return refuse(bad);
-    const row = record(store, who.root, id, { type: 'cut', record: a.record, reason: a.reason, by, actor, at });
+    const row = record(store, who.root, id, { type: 'cut', record: a.record, reason: a.reason, by, actor, at }, m.evidence_head);
     store.update(id, { addLabels: [G.STATE.cut], removeLabels: [G.STATE.verified] });
     return { code: 0, out: `${row.id}: ${id} cut under ${a.record}; it may close without verification${headNote(row)}` };
   }
@@ -207,7 +210,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyRec
     if (!a.record || !a.risk) return { code: 2, out: 'evidence.js: a waiver needs --record <dec-...> and --risk <the risk accepted>' };
     const bad = unverifiedRecord(who, a.record, verifyRecord);
     if (bad) return refuse(bad);
-    const row = record(store, who.root, id, { type: 'waiver', criterion: c.n, criterion_hash: G.criterionHash(c), record: a.record, risk: a.risk, by, actor, at });
+    const row = record(store, who.root, id, { type: 'waiver', criterion: c.n, criterion_hash: G.criterionHash(c), record: a.record, risk: a.risk, by, actor, at }, m.evidence_head);
     return { code: 0, out: `${row.id}: criterion ${c.n} waived under ${a.record}${headNote(row)}` };
   }
 
@@ -233,7 +236,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyRec
   // R-33: a criterion verified on the surface counts from the Reality Checker's run, or on the owner's record
   if (a.record) { const bad = unverifiedRecord(who, a.record, verifyRecord); if (bad) return refuse(bad); }
   if (!why && !via && !a.record && G.byRealityCheck(c, inp.surface)) { why = `criterion ${c.n} is verified by a reality check (R-33): reality-check.js plan ${id}, then the Reality Checker runs it; or cite the owner's record (--record dec-...)`; gate = 'R-33'; }
-  const row = record(store, who.root, id, { type: 'row', criterion: c.n, criterion_hash: G.criterionHash(c), result: a.result, surface: a.surface, tuple: observed, sha: a.sha, run: a.run || null, by, actor, at, arm: why ? 'side' : 'main', ...(why ? { why } : {}), ...(a.record ? { record: a.record } : {}), ...(via ? { via: via.by, capture: via.capture, observed_version: via.observed_version, ...(via.step_hash ? { step_hash: via.step_hash } : {}), ...(via.overrides && via.overrides.length ? { dry_run_overrides: via.overrides } : {}) } : {}) });
+  const row = record(store, who.root, id, { type: 'row', criterion: c.n, criterion_hash: G.criterionHash(c), result: a.result, surface: a.surface, tuple: observed, sha: a.sha, run: a.run || null, by, actor, at, arm: why ? 'side' : 'main', ...(why ? { why } : {}), ...(a.record ? { record: a.record } : {}), ...(via ? { via: via.by, capture: via.capture, observed_version: via.observed_version, ...(via.step_hash ? { step_hash: via.step_hash } : {}), ...(via.overrides && via.overrides.length ? { dry_run_overrides: via.overrides } : {}) } : {}) }, m.evidence_head);
   if (why) return { ...refuse(`not verification of ${id} (${gate}): ${why}. Kept as side arm ${row.id}.`), row };
   const d = syncVerified(store, bead, { ...inp, rows: [...inp.rows, row] });
   const note = inp.noSurface ? '\nwarning: the story declares no customer surface, so the surface was not checked (R-09)' : '';

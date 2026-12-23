@@ -130,6 +130,24 @@ test('prepareRole refuses an instance that is not in the manifest', () => {
   assert.throws(() => prepareRole({ projectRoot, instance: 'wizard', teamDir, pluginRoot: PLUGIN_ROOT, user: 'tester' }), /unknown instance "wizard"/);
 });
 
+test('a shared folder the roles push into gets the push hook at every preparation, one with a remote does not', () => {
+  const root = scratchProjectRepo();
+  const teamDir = fs.mkdtempSync(path.join(os.tmpdir(), 'team-'));
+  const hook = path.join(root, '.git', 'hooks', 'push-to-checkout');
+  const prepare = () => prepareRole({ projectRoot: root, instance: 'builder-1', teamDir, pluginRoot: PLUGIN_ROOT, refresh: fs.existsSync(path.join(teamDir, 'builder-1')) });
+  prepare();
+  assert.ok(fs.existsSync(hook));
+  fs.rmSync(hook); // a project set up before it, at its next upgrade
+  assert.deepEqual(prepare().files.filter((f) => /push/.test(f)), []);
+  assert.ok(fs.existsSync(hook));
+  fs.writeFileSync(hook, '#!/bin/sh\n');
+  assert.match(prepare().files.join('\n'), /warning: .*push-to-checkout is not the plugin's/);
+  fs.rmSync(hook);
+  git(root, 'remote', 'add', 'origin', 'https://example.invalid/proj.git');
+  prepare();
+  assert.ok(!fs.existsSync(hook));
+});
+
 test('prepareRole rewrites origin to the project remote, or keeps the local path when there is none', () => {
   const withRemote = scratchProjectRepo();
   git(withRemote, 'remote', 'add', 'origin', 'https://example.invalid/proj.git');

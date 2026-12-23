@@ -266,10 +266,23 @@ through the Delivery Manager, and so do the `state-*` labels and the gate fields
 on the next prompt (it is not blocked). `bd close` no longer checks a reason prefix: a story
 closes on evidence rows (below). These are discipline aids for cooperative agents.
 
-**A push into the shared project folder is refused with "Working directory has unstaged changes".** This
-happens where role clones push straight into that folder (no separate remote, and
-`receive.denyCurrentBranch=updateInstead`): git takes such a push only while no tracked file there is
-modified, and `bd init` commits `.beads/interactions.jsonl`, a local log that `bd` writes on every close.
+**A push into the shared project folder is refused.** Where a project has no remote, the role clones push
+straight into that folder. Git allows that once `git config receive.denyCurrentBranch updateInstead` is set
+there (whoever sets the project up does that; no tool of the plugin does). By itself git then takes a push
+only while no tracked file there is modified, and the plugin's own records (warnings, evidence rows, plans)
+are modified there most of the time. So `prepare-role.js`, which set-up and every upgrade run, puts git's
+`push-to-checkout` hook in the folder git takes its hooks from (`.beads/hooks` once `bd` is set up). With it
+a push updates only the files it changes and leaves every other modified or staged file as it is. It refuses,
+in one line starting "refused by the shared project folder", a push that changes a file somebody has modified
+there (it names the file: commit it there, pull, push again) and a push that lacks commits the folder has
+(pull, push again). A `push-to-checkout` hook that is not the plugin's is never replaced; the preparation
+warns that it is there. The records stay uncommitted in that folder until somebody commits them there.
+When an evidence file there no longer holds the row its bead recorded last, `evidence.js` adds nothing to it and
+says so: restore the file, or move it aside and record every check again.
+
+**The same push is refused with "Working directory has unstaged changes".** That is git without the hook: a
+project not yet upgraded to 0.65.28, or a hooks folder outside the project. One file is always modified then:
+`bd init` commits `.beads/interactions.jsonl`, a local log that `bd` writes on every close.
 `start.js` stops tracking that log when it sets a project up; a project set up before 0.65.26 still tracks it.
 See what is modified with `git status` in that folder. When it is only that log, stop tracking it there,
 once and with nothing else staged; the file and its lines stay, and `bd` keeps writing it:
@@ -281,12 +294,8 @@ git add .beads/.gitignore
 git commit -m "beads: keep the local interactions log out of git"
 ```
 
-Each clone then pulls before it pushes. The records the plugin's own tools write there (warnings, evidence
-rows, the check scripts, andon and A3 records, the day's plan, the goal, the owner's steps, waves, the
-denylist, the assumption register) are committed by the tool that writes them, that file alone, so they no
-longer hold a push up; one that is still modified had a commit that failed (no git identity on the host,
-another git at work) and goes with that file's next record, or commit it by hand. Any other modified file
-is somebody's work: commit it or ask whose it is, never discard it. A project whose clones push to a separate remote is not refused for this.
+Each clone then pulls before it pushes. Any other modified file is somebody's work: commit it or ask
+whose it is, never discard it. A project whose clones push to a separate remote is not refused for this.
 
 ### Ready and done gates
 

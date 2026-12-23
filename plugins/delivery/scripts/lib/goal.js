@@ -85,7 +85,6 @@ function write(root, g) {
   const tmp = `${fileOf(root)}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, `${JSON.stringify({ version: 2, fields: g.fields, history: g.history }, null, 2)}\n`);
   fs.renameSync(tmp, fileOf(root));
-  require('./publish-records.js').keep(root, [fileOf(root)]);
 }
 
 // { value } or { error }
