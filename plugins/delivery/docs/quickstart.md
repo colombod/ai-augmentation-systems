@@ -10,7 +10,7 @@ Words used below:
 - **Beads:** work items in the `bd` issue tracker. The team plans, claims and closes work as beads.
 - **Lane:** the files a role may edit and the commands it may run. Two things refuse: the native permission rules prepare-role writes, and the role gate, the hook in each role folder's own settings (merges, pushes to the product's default branch, story closes, and claims of a bead that is held or live with another session). The rest is each role's own rule. The plugin registers no hook that judges your own sessions.
 - **Record id:** the id of one recorded operator decision or answer, such as `dec-chief-of-staff-000004`. Any session can check it with `operator.js verify`.
-- **Steward:** the role on a host that keeps the project checkout pulled and (re)starts role sessions there. On the host where you run `start.js --launch`, the launch starts the roles; on other hosts, run it there.
+- **Steward:** the role on a host that looks after the project checkout (with the watchdog job installed it follows its main branch by itself) and (re)starts role sessions there. On the host where you run `start.js --launch`, the launch starts the roles; on other hosts, run it there.
 
 The planning pipeline (`/delivery:brief` and the rest) works on its own without any of this. See [Which skill do I run when?](../README.md#which-skill-do-i-run-when) in the README.
 
@@ -222,7 +222,7 @@ What the fields mean, as `scripts/lib/manifest.js` checks them:
 - A team on more than one host needs, on each host that is not `cloud`, one role with `"steward": true`. A single-host team needs none.
 - The number of builders may not exceed `budget.builders_cap`. `staleness_hours` is when `/delivery:team` calls a silent session stale.
 
-Commit the manifest. The hooks read it from this checkout, so keep it pulled (`git pull --ff-only`) before preparing or restarting a role.
+Commit the manifest. The hooks read it from this checkout. Once the watchdog job is installed the checkout follows its remote's default branch by itself, hourly ([how](reference.md#every-project-follows-its-main-branch)); until then pull it (`git pull --ff-only`) before preparing or restarting a role.
 
 ## 2. Create the beads database
 

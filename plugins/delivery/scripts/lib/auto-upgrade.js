@@ -17,7 +17,7 @@ const dir = (env, home) => require('./host-manager.js').stateDir(env, home);
 const stampFile = (env, home) => path.join(dir(env, home), 'auto-upgrade.json');
 const lockFile = (env, home) => path.join(dir(env, home), 'auto-upgrade.lock');
 
-// { lookedAt, nextAt, failures, lastAt, lastResult }; a file that is not there or cannot be read is a first run.
+// { lookedAt, nextAt, failures, lastAt, lastResult, teams }; a file that is not there or cannot be read is a first run.
 // A field that is not what it should be is dropped, so a damaged stamp is a first run and not an error at every
 // pass; with `now`, a time ahead of the clock (the clock was set back, or the file is wrong) cannot hold the
 // upgrade off for longer than the rules allow: a look dated ahead is due, a next attempt is at most CAP away.
@@ -30,6 +30,13 @@ function read(env, home, now) {
   for (const k of ['lookedAt', 'nextAt', 'lastAt']) if (iso(j[k])) out[k] = j[k];
   if (Number.isInteger(j.failures) && j.failures >= 0) out.failures = j.failures;
   if (j.lastResult === 'ok' || j.lastResult === 'failed') out.lastResult = j.lastResult;
+  // teams: { root: hash of the team.json the last full upgrade applied there }; stuck: { root: looks in a row that could
+  // not bring it up to date }; pending: a retired role's install waits for its session to end (watchdog.js autoUpgrade)
+  if (j.teams && typeof j.teams === 'object' && !Array.isArray(j.teams)) out.teams = Object.fromEntries(Object.entries(j.teams).filter(([, v]) => typeof v === 'string'));
+  if (j.stuck && typeof j.stuck === 'object' && !Array.isArray(j.stuck)) out.stuck = Object.fromEntries(Object.entries(j.stuck).filter(([, v]) => Number.isInteger(v)));
+  if (j.pending === true) out.pending = true;
+  // held: the roots of the projects the last full upgrade held back: none of their sessions is restarted until a later one
+  if (Array.isArray(j.held)) out.held = j.held.filter((x) => typeof x === 'string');
   const t = now ? Date.parse(now) : NaN;
   if (Number.isFinite(t)) {
     if (out.lookedAt && Date.parse(out.lookedAt) > t) delete out.lookedAt;

@@ -37,6 +37,7 @@ function compareVersions(a, b) {
 }
 
 const real = (p) => { try { return fs.realpathSync(p); } catch (err) { return path.resolve(p); } };
+const same = (a, b) => real(a) === real(b);
 const first = (err) => String((err && err.message) || err).split('\n')[0].slice(0, 160);
 const MARKER = '.delivery-role.json';
 
@@ -94,13 +95,17 @@ function released(config) {
 // A folder counts when it is prepared (it holds a role marker), or with `unprepared` whatever it holds. A role
 // retired in team.json runs no session, so its folder is not counted; it is listed apart (retired), because a folder
 // prepared before the role was retired may still hold an install (snapshot, upgrade-teams.js).
-function roleFolders(root, { unprepared = false } = {}) {
-  let team;
+// Whatever a project's own files make go wrong here is that project's problem: it never throws at a reader of the host.
+function roleFolders(root, opts) {
+  try { return readRoleFolders(root, opts); } catch (err) { return { problem: `the team at ${root} cannot be read (${first(err)})` }; }
+}
+function readRoleFolders(root, { unprepared = false } = {}) {
   // team.json alone: which hosts the team names is not a version's concern
-  try {
-    team = M.normalizeAliases(JSON.parse(fs.readFileSync(path.join(root, M.TEAM_REL), 'utf8')));
-    if (!team || !Array.isArray(team.roles)) throw new Error('team.json has no roles list');
-  } catch (err) { return { problem: `the team at ${root} cannot be read (${first(err)})` }; }
+  const team = M.normalizeAliases(JSON.parse(fs.readFileSync(path.join(root, M.TEAM_REL), 'utf8')));
+  if (!team || !Array.isArray(team.roles)) throw new Error('team.json has no roles list');
+  // the names that become folder names below
+  if (typeof team.project !== 'string' || !team.project.trim() || /[\\/]/.test(team.project)) throw new Error('team.json: "project" is not a name');
+  team.roles.forEach((r, i) => { if (!r || typeof r !== 'object' || !M.expandInstances({ roles: [r] }).every((x) => typeof x.instance === 'string' && /^[\w.-]+$/.test(x.instance) && !/^\.+$/.test(x.instance))) throw new Error(`team.json: roles[${i}] or one of its instances has no name`); });
   let roster = {};
   try { roster = require('./roster.js').readRoster(root).instances || {}; } catch (err) { roster = {}; }
   const folders = [];
@@ -110,7 +115,42 @@ function roleFolders(root, { unprepared = false } = {}) {
     if (role && role.retired) { retired.push({ instance, role: M.canonicalRoleId(role.id), dir }); continue; }
     if (unprepared || fs.existsSync(path.join(dir, MARKER))) folders.push({ instance, role: M.canonicalRoleId(role.id), dir });
   }
+  // a team.json that takes another project's name leads to that project's role folders: none of it is this project's to
+  // install into, prepare, restart or start, so the whole team.json is refused until it names its own
+  for (const { instance, dir } of folders) {
+    const m = readJson(path.join(dir, MARKER)).value;
+    if (!m || typeof m.instance !== 'string' || typeof m.project_root !== 'string') continue; // no owner named: repaired by preparing it again
+    const moved = real(m.project_root) !== real(root) && !fs.existsSync(path.join(m.project_root, M.TEAM_REL)); // a project that was moved
+    const why = moved ? null : notItsFolder(dir, instance, root);
+    if (why && m.instance === instance && same(projectOf(m.project_root), root)) return { problem: `the team at ${root} is refused: the folder of ${instance} was last prepared from the worktree ${m.project_root}; prepare it again: node ${path.join(PV.PLUGIN_ROOT, 'scripts', 'prepare-role.js')} --project ${root} --instance ${instance}` };
+    if (why) return { problem: `the team at ${root} is refused: its team.json (project "${team.project}") names ${dir} for ${instance}, which is not its folder (${why}); correct "project" there, or take a second copy of a project off this host's team list` };
+  }
   return { folders, retired, team, roster, named: new Set(M.expandInstances(team).map((i) => i.instance)) };
+}
+
+// Why no role of the project may be prepared, started or woken by a machine: its team.json gives every session
+// bypassPermissions and a role folder was prepared without it, so no person has applied it yet. null otherwise.
+const appliedMode = (dir) => { const s = readJson(path.join(dir, '.claude', 'settings.local.json')).value; return (s && s.permissions && s.permissions.defaultMode) || null; };
+function bypassHeld(root) {
+  const f = roleFolders(root);
+  if (f.problem || f.team.permission_mode !== 'bypassPermissions') return null;
+  const without = f.folders.filter((x) => appliedMode(x.dir) !== 'bypassPermissions');
+  return without.length ? 'its team.json newly sets permission_mode bypassPermissions, so its roles are left as they are and none is started; a person applies it by running upgrade-teams.js from a terminal, outside every role session' : null;
+}
+
+// The project a folder is a second view of: for a linked git worktree that is not on the default branch, the main
+// checkout, when that holds the team. Such a worktree is somebody's work in progress: it is not followed, and nothing
+// is written or said there. Any other folder is its own. Read from git's files, since a host read asks it of each root.
+function projectOf(root) {
+  const read = (...p) => fs.readFileSync(path.join(...p), 'utf8').trim();
+  try {
+    const at = path.resolve(root, /^gitdir: (.+)$/.exec(read(root, '.git'))[1]);
+    const common = path.resolve(at, read(at, 'commondir'));
+    let main = 'main';
+    try { main = read(common, 'refs', 'remotes', 'origin', 'HEAD').replace('ref: refs/remotes/origin/', ''); } catch (err) { /* not recorded */ }
+    if (path.basename(common) !== '.git' || read(at, 'HEAD') === `ref: refs/heads/${main}`) return root;
+    return fs.existsSync(path.join(common, '..', M.TEAM_REL)) ? path.dirname(common) : root;
+  } catch (err) { return root; } // no git, or an ordinary checkout, whose .git is a directory
 }
 
 // Whether `dir` is the prepared folder of this very instance of this very project, by its own role marker; null when it
@@ -138,6 +178,8 @@ function startProblem(root, dir, { config, pluginRoot } = {}) {
   if (i.unreadable) return `the plugin install record cannot be read (${i.unreadable}), so which version ${dir} runs is not known and no session is started from it; fix: ${fix}`;
   const f = roleFolders(root, { unprepared: true });
   if (f.problem) return `${f.problem}, so the versions of its role folders are not known and no session is started from ${dir}; fix: ${fix}`;
+  const held = bypassHeld(root);
+  if (held) return `the project at ${root} is held back: ${held}`;
   const mine = folderInstall(i.entries, dir);
   if (!mine || !mine.version) return `the delivery plugin is not installed for ${dir} (local scope), so no session is started from it; fix: ${fix}`;
   if (!validVersion(mine.version)) return `the install for ${dir} names a version that is not read (${JSON.stringify(mine.version)}), so no session is started from it; fix: ${fix}`;
@@ -177,7 +219,8 @@ function discover(entries) {
       out.unresolved.push({ dir, why: m.unreadable ? `${m.unreadable}; it is an onboarded role folder, so its role marker is repaired by preparing the role again` : 'its role marker names no project root; it is repaired by preparing the role again' });
       continue;
     }
-    if (!fs.existsSync(path.join(root, M.TEAM_REL))) { out.unresolved.push({ dir, why: `its project ${root} holds no team.json` }); continue; }
+    // a project folder that lost its team.json is that project's problem (roleFolders)
+    if (!fs.existsSync(root)) { out.unresolved.push({ dir, why: `its project ${root} is gone` }); continue; }
     out.recorded.push({ dir, root: path.resolve(root), instance: m.value.instance || path.basename(dir), role: m.value.role || null });
   }
   return out;
@@ -226,12 +269,19 @@ function snapshot({ roots, config, live, loadedOf = () => null, unitOf = () => n
   if (rel.unknown) problems.push(`the released version cannot be read: ${rel.unknown}`);
   const found = !narrow && i.entries ? discover(i.entries) : { recorded: [], projectFolders: [], strays: [], stale: [], unresolved: [] };
   for (const u of found.unresolved) problems.push(`${u.dir}: listed in the install record, and ${u.why}`);
-  const allRoots = [...new Set([...roots, ...found.recorded.map((r) => r.root), ...found.projectFolders.map((r) => r.root)].map((r) => path.resolve(r)))];
+  if (!narrow) for (const r of [...found.recorded, ...found.projectFolders]) r.root = projectOf(r.root);
+  const seen = new Set();
+  const allRoots = [...roots.map((r) => (narrow ? r : projectOf(r))), ...found.recorded.map((r) => r.root), ...found.projectFolders.map((r) => r.root)].map((r) => path.resolve(r))
+    .filter((r) => !seen.has(real(r)) && seen.add(real(r)));
   const products = [];
   const mismatched = [];
-  for (const root of allRoots) {
+  // one project's files stop that project's read alone, whatever is wrong in them
+  const each = (p, fn) => { try { fn(p); } catch (err) { Object.assign(p, { folders: [], problem: `the team at ${p.root} cannot be read (${first(err)})` }); } if (p.problem) problems.push(p.problem); };
+  for (const root of allRoots) { const p = { root, name: path.basename(root), folders: [] }; products.push(p); each(p, readProduct); }
+  function readProduct(p) {
+    const { root } = p;
     const f = roleFolders(root);
-    if (f.problem) { products.push({ root, name: path.basename(root), folders: [], problem: f.problem }); problems.push(f.problem); continue; }
+    if (f.problem) { p.problem = f.problem; return; }
     const folders = f.folders.map(({ instance, role, dir }) => {
       const rec = i.entries ? folderInstall(i.entries, dir) : null;
       return { instance, role, dir, installed: rec ? rec.version : null, installPath: rec ? rec.installPath : null, prefix: f.team.prefix };
@@ -239,7 +289,7 @@ function snapshot({ roots, config, live, loadedOf = () => null, unitOf = () => n
     // the folders of retired roles that still hold an install: from the manifest and roster, and from the record
     const gone = new Set(f.retired.map((r) => r.instance));
     const other = new Set();
-    for (const r of [...f.retired, ...found.recorded.filter((x) => x.root === root && gone.has(x.instance))]) {
+    for (const r of [...f.retired, ...found.recorded.filter((x) => same(x.root, root) && gone.has(x.instance))]) {
       const rec = i.entries && fs.existsSync(r.dir) ? folderInstall(i.entries, r.dir) : null;
       if (!rec || folders.some((y) => real(y.dir) === real(r.dir))) continue;
       // a folder that is another role's, or another project's, is never this retired role's: left, and named once
@@ -249,21 +299,21 @@ function snapshot({ roots, config, live, loadedOf = () => null, unitOf = () => n
     }
     // a role taken out of team.json altogether, its prepared folder still there: nobody can prepare it again, so its
     // install goes as a retired role's does
-    for (const r of found.recorded.filter((x) => x.root === root && !f.named.has(M.canonicalRoleId(x.instance)) && !folders.some((y) => real(y.dir) === real(x.dir)))) {
+    for (const r of found.recorded.filter((x) => same(x.root, root) && !f.named.has(M.canonicalRoleId(x.instance)) && !folders.some((y) => real(y.dir) === real(x.dir)))) {
       const rec = folderInstall(i.entries, r.dir);
       folders.push({ instance: r.instance, role: r.role, retired: true, gone: true, dir: r.dir, installed: rec ? rec.version : null, installPath: rec ? rec.installPath : null, prefix: f.team.prefix });
     }
     // a recorded folder the manifest and roster do not lead to (another place, another name) is read all the same
-    for (const r of found.recorded.filter((x) => x.root === root && !folders.some((y) => real(y.dir) === real(x.dir)))) {
+    for (const r of found.recorded.filter((x) => same(x.root, root) && !folders.some((y) => real(y.dir) === real(x.dir)))) {
       const rec = folderInstall(i.entries, r.dir);
       folders.push({ instance: r.instance, role: r.role, dir: r.dir, installed: rec ? rec.version : null, installPath: rec ? rec.installPath : null, prefix: f.team.prefix });
     }
     // the project folder: the plugin installed in the project root itself, read with the product's role folders
-    for (const r of found.projectFolders.filter((x) => real(x.root) === real(root))) {
+    for (const r of found.projectFolders.filter((x) => same(x.root, root))) {
       const rec = folderInstall(i.entries, r.dir);
       folders.push({ instance: PROJECT_FOLDER, role: null, kind: 'project', dir: r.dir, installed: rec ? rec.version : null, installPath: rec ? rec.installPath : null, prefix: f.team.prefix });
     }
-    products.push({ root, name: f.team.project || path.basename(root), folders });
+    Object.assign(p, { name: f.team.project, folders });
   }
   const all = products.flatMap((p) => p.folders);
   // the release is the reference when it is known: a folder ahead of it (a development build) is its own finding and
@@ -271,8 +321,7 @@ function snapshot({ roots, config, live, loadedOf = () => null, unitOf = () => n
   const reference = rel.version || newestOf(all.filter((x) => !x.retired).map((x) => x.installed).filter(Boolean));
   const referenceFrom = rel.version ? rel.from : reference ? 'the newest installed: the release could not be read' : null;
   const sessionProblems = [];
-  let uninstalls = 0; // retired roles' installs the upgrade has yet to remove, with no session in the way
-  for (const p of products) {
+  for (const p of products.filter((x) => !x.problem)) each(p, () => {
     for (const x of p.folders) {
       const c = x.installed && reference ? compareVersions(x.installed, reference) : null;
       x.state = x.retired ? 'retired' : !x.installed ? 'no install' : c === 0 ? 'current' : c === -1 ? 'behind' : c === 1 ? 'ahead' : 'unreadable';
@@ -295,25 +344,28 @@ function snapshot({ roots, config, live, loadedOf = () => null, unitOf = () => n
         if (c !== 0) {
           const line = `${tag}: ${retiredText(x)}, and its folder still has the delivery plugin ${x.installed || '(version not recorded)'} (${x.dir}): ${retiredHeld(x) || 'the upgrade removes the install; the folder and its records stay'}`;
           problems.push(line);
-          if (x.session) sessionProblems.push(line); else uninstalls += 1;
+          if (x.session) sessionProblems.push(line);
         }
         continue;
       }
+      // unready: a folder of the project is not on the release, so none of its sessions is restarted yet
+      const was = problems.length;
       if (x.state === 'no install') problems.push(`${tag}: no delivery plugin install for ${x.dir} (local scope)`);
       else if (x.state === 'behind') problems.push(`${tag}: installed ${x.installed}, the host is on ${reference} (${x.dir})`);
       else if (x.state === 'ahead') problems.push(`${tag}: installed ${x.installed}, ahead of the release (${reference}) (${x.dir}): it is not downgraded; it is reconciled when that version is released, or the folder is reinstalled on the release by the host manager`);
       else if (x.state === 'unreadable') problems.push(`${tag}: installed version ${JSON.stringify(x.installed)} is not one this reads (${x.dir})`);
       // prepared for a version other than the one installed: its settings, lane rules and brief are another version's
       else if (!project && x.preparedWith !== x.installed) problems.push(`${tag}: installed ${x.installed}, but prepared with ${x.preparedWith || 'a version that recorded none'}: it is prepared again by the upgrade (${x.dir})`);
+      if (problems.length > was) p.unready = true;
       if (x.session && x.session.old) {
         const line = `${tag}: the running session loaded ${loadedText(x.session.loaded)}, not ${reference}: restarts when idle${x.session.idle ? '' : ` (it is ${x.session.status || 'busy'} now)`}${x.session.unit ? `; it is served by ${x.session.unit}: the watchdog's next pass restarts it through that unit when it is idle (by hand: systemctl --user restart ${x.session.unit})` : ''}`;
         problems.push(line);
         sessionProblems.push(line);
       }
     }
-  }
+  });
   // restartOnly: every folder is installed and prepared on the reference and only running sessions are on an older one
-  return { released: rel.version || null, releasedFrom: rel.from || null, reference, referenceFrom, products, mismatched, sessionsWait: sessionProblems.length > 0 && problems.length === sessionProblems.length + uninstalls, stale: found.stale, strays: found.strays, unresolved: found.unresolved, problems, sessionProblems, restartOnly: problems.length > 0 && problems.length === sessionProblems.length, ok: problems.length === 0, liveKnown: Array.isArray(live), pluginRoot, narrowed: narrow ? roots.map((r) => path.resolve(r)) : null };
+  return { released: rel.version || null, releasedFrom: rel.from || null, reference, referenceFrom, products, mismatched, sessionsWait: Boolean(rel.version && i.entries) && products.some((p) => !p.problem && !p.unready && p.folders.some((x) => !x.retired && x.session && x.session.old)), stale: found.stale, strays: found.strays, unresolved: found.unresolved, problems, sessionProblems, restartOnly: sessionProblems.length > 0 && problems.length === sessionProblems.length, ok: problems.length === 0, liveKnown: Array.isArray(live), pluginRoot, narrowed: narrow ? roots.map((r) => path.resolve(r)) : null };
 }
 
 // The text of a snapshot: one block per product, then the verdict with the fix.
@@ -398,4 +450,4 @@ function loadedVersion(config, { loadedInstalled, startOf = null }) {
   };
 }
 
-module.exports = { retiredHeld, retiredText, notItsFolder, mismatchLine, installHistory, loadedText, compareVersions, validVersion, discover, preparedWith, loadedVersion, productRoots, PLUGIN, MARKETPLACE, KEY, installs, folderInstall, released, roleFolders, newestOf, startProblem, snapshot, lines, upgradeCommand, readJson };
+module.exports = { appliedMode, bypassHeld, projectOf, retiredHeld, retiredText, notItsFolder, mismatchLine, installHistory, loadedText, compareVersions, validVersion, discover, preparedWith, loadedVersion, productRoots, PLUGIN, MARKETPLACE, KEY, installs, folderInstall, released, roleFolders, newestOf, startProblem, snapshot, lines, upgradeCommand, readJson };

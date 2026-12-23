@@ -658,6 +658,25 @@ test('an idle role session on an older plugin is restarted on the installed one:
   assert.doesNotMatch(r.out, /Stale: builder/, 'a session on the installed version is left alone');
 });
 
+test('a held project\'s running session is not restarted: a team.json that newly sets bypassPermissions, or a project the last upgrade held back', () => {
+  const { p, live } = staleTeam();
+  const f = path.join(p.root, '.delivery', 'team', 'team.json');
+  const was = fs.readFileSync(f, 'utf8');
+  fs.writeFileSync(path.join(COS_DIR(p), '.delivery-role.json'), JSON.stringify({ instance: 'chief-of-staff', project_root: p.root }));
+  fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(was), permission_mode: 'bypassPermissions' }));
+  p.team.permission_mode = 'bypassPermissions';
+  const r = restartRun(p, ['start'], { live });
+  assert.deepEqual([r.stops, r.calls], [[], []], r.out);
+  assert.match(r.out, /Stale: chief-of-staff .*; held: .*newly sets permission_mode bypassPermissions/);
+  fs.writeFileSync(f, was);
+  delete p.team.permission_mode;
+  const spawn = spawner();
+  const go = (heldBack) => TR.revive(p.root, p.team, { ...reviveDeps(p, spawn.fn), live, relist: () => live, installed: '0.43.74', server: RC_OF_CHIEF, stop: () => true, sdFetch: fakeDirectory().fetch, heldBack }).lines.join('\n');
+  assert.match(go('the last upgrade held it'), /Stale: chief-of-staff .*; held: the last upgrade held it/);
+  assert.equal(spawn.calls.length, 0);
+  assert.match(go(null), /Restarted: chief-of-staff/);
+});
+
 test('check and start --dry-run name the stale session and stop nothing', () => {
   for (const argv of [['check'], ['start', '--dry-run']]) {
     const { p, live } = staleTeam();
@@ -1562,4 +1581,89 @@ test('N2: a stale session is named by the version the folder\'s history says it 
   const none = TR.revive(old.p.root, old.p.team, { start: false, env: { DELIVERY_HOST: 'pc' }, now: T0, bd: store(BUSY), live: old.live, prs: [], alive: () => false, configDir: old.p.config, installed: '0.43.74', loadedVersion: () => null });
   assert.match(none.lines.join('\n'), /Stale: chief-of-staff/, 'the older roster number makes it stale');
   assert.doesNotMatch(none.lines.join('\n'), /0\.40\.0/, 'the roster number is not shown when the history knows nothing');
+});
+
+// Real case, 2026-12-23: five releases in one day used up the day's starts, and the Chief of Staff's session stayed on
+// the older version until the next day. Each pass here is 20 minutes after the last, each a release.
+test('a restart that moved the session onto a new release and took effect uses up neither the day\'s starts nor the hour: ten releases in a day are all taken', () => {
+  const { p, live } = staleTeam();
+  const units = [];
+  const pass = (n, loaded, installed) => TR.revive(p.root, p.team, { start: true, env: { DELIVERY_HOST: 'pc' }, now: iso(Date.parse(T0) + n * 20 * 60e3), bd: store(BUSY), live, prs: [], alive: () => false, configDir: p.config, installed, loadedVersion: (dir) => (dir === COS_DIR(p) ? loaded : installed), unitOf: () => ownUnit(), restartUnit: (u) => units.push(u), relist: () => live, versionProblem: () => null }).lines.join('\n');
+  for (let n = 1; n <= 10; n++) assert.match(pass(n, `0.44.${n - 1}`, `0.44.${n}`), new RegExp(`^Restarted: chief-of-staff on 0\\.44\\.${n}:`, 'm'), `release ${n}`);
+  assert.equal(units.length, 10);
+  // the newest one did not take: the session still runs the version before it, so that restart counts and holds the hour
+  assert.match(pass(11, '0.44.9', '0.44.10'), /held: started .*\(one start an hour\)/);
+  assert.equal(units.length, 10);
+  // a role that is down has its proven moves left out as well: only the last restart, unproven, counts
+  const down = TR.main(['check'], { cwd: p.root, env: { DELIVERY_HOST: 'pc' }, now: iso(Date.parse(T0) + 5 * H), bd: store(BUSY), live: [live[1]], prs: [], alive: () => false, configDir: p.config, who: { root: p.root, team: p.team, roleId: null } });
+  assert.doesNotMatch(down.out, /started \d+ times in the last day/);
+});
+
+test('a loop is still stopped: restarts on one version, ones that went down, and ones nothing shows took effect all count toward the day\'s six', () => {
+  const day = (rowsOf, loaded = '0.43.55') => {
+    const { p, live } = staleTeam();
+    for (let i = 0; i < 6; i++) for (const r of rowsOf(i, iso(Date.parse(T0) - (20 - i * 3) * H))) R.record(p.root, { instance: 'chief-of-staff', ...r });
+    const units = [];
+    const out = TR.revive(p.root, p.team, { start: true, env: { DELIVERY_HOST: 'pc' }, now: T0, bd: store(BUSY), live, prs: [], alive: () => false, configDir: p.config, installed: '0.43.74', loadedVersion: (dir) => (dir === COS_DIR(p) ? loaded : '0.43.74'), unitOf: () => ownUnit(), restartUnit: (u) => units.push(u), relist: () => live, versionProblem: () => null }).lines.join('\n');
+    return { units, out };
+  };
+  const capped = (d) => { assert.deepEqual(d.units, [], d.out); assert.match(d.out, /^Stale: chief-of-staff .*held: started the most times a day allows/m); };
+  // the same version again and again (the owner's forced restart, or a session that came back older)
+  capped(day((i, at) => [{ type: 'restart', at, from: '0.43.55', to: '0.43.55' }]));
+  capped(day((i, at) => [{ type: 'restart', at, from: '0.43.55', to: '0.43.50' }, { type: 'restart', at, from: '0.43.50', to: '0.43.55' }]));
+  // each onto a new version, and each down within the settle
+  capped(day((i, at) => [{ type: 'restart', at, from: `0.43.${10 + i}`, to: `0.43.${11 + i}` }, { type: 'failed', at, start_at: at }], '0.43.16'));
+  // each onto a new version, and the session was never seen on any of them
+  capped(day((i, at) => [{ type: 'restart', at, from: '0.43.55', to: `0.43.${60 + i}` }]));
+  // the same six, each seen to take effect: not held
+  const ok = day((i, at) => [{ type: 'restart', at, from: `0.43.${10 + i}`, to: `0.43.${11 + i}` }], '0.43.16');
+  assert.deepEqual(ok.units, [OWN_UNIT], ok.out);
+});
+
+// Owner order, 2026-12-23: the Chief of Staff starts one named role, whose first start has no work in flight yet.
+test('start --only starts the one role named, with no work in flight, and touches no other: not a missing one, not a stale one', () => {
+  const p = project({ roles: [{ id: 'chief-of-staff', host: 'pc' }, { id: 'builder', host: 'pc' }, { id: 'staffing', host: 'pc' }] });
+  assert.equal(run(p, ['start'], { beads: [] }).calls.length, 0, 'the plain start still asks for work in flight');
+  const dry = run(p, ['start', '--only', 'builder', '--dry-run'], { beads: [] });
+  assert.deepEqual([dry.code, dry.calls.length], [0, 0]);
+  assert.match(dry.out, /^Missing: builder .*would start: claude remote-control --name builder@ex /m);
+  const r = run(p, ['start', '--only', 'builder'], { beads: [] });
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(r.calls.map((c) => c.cwd), [p.dir('builder')]);
+  assert.match(r.out, /^Only builder: it was named, so no work in flight is asked for; no other role is started\.$/m);
+  assert.match(r.out, /^Started: builder /m);
+  assert.doesNotMatch(r.out, /staffing|chief-of-staff/);
+  // with work in flight too, only the one named; and the stale, idle chief is not restarted by it
+  const s = staleTeam();
+  const one = restartRun(s.p, ['start', '--only', 'builder'], { live: [s.live[0]] });
+  assert.equal(one.stops.length, 0, one.out);
+  assert.deepEqual(one.calls.map((c) => c.cwd), [s.p.dir('builder')], one.out);
+  // it runs already: said, nothing started, nothing restarted, however old its plugin
+  const again = restartRun(s.p, ['start', '--only', 'chief-of-staff'], { live: s.live });
+  assert.deepEqual([again.code, again.calls.length, again.stops.length], [0, 0, 0]);
+  assert.match(again.out, /^Already running: chief-of-staff: session Chief of Staff in \S+; nothing is started\.$/m);
+});
+
+test('start --only refuses an unknown, a retired, a host-manager and another host\'s instance with the reason, and is held by every other check: the caller, the pause, the hour, the host\'s limit, the version, an unread session list', () => {
+  const p = project({ roles: [{ id: 'chief-of-staff', host: 'pc' }, { id: 'builder', host: 'pc' }, { id: 'staffing', host: 'pc', retired: true }, { id: 'tech-writer', host: 'cloud' }, { id: 'host-manager', host: 'pc' }] });
+  const no = (argv, why, o = {}) => { const r = run(p, ['start', '--only', ...argv], { beads: [], ...o }); assert.deepEqual([r.code, r.calls.length], [1, 0], r.out); assert.match(r.out, why); };
+  no(['nobody'], /^team-revive\.js: not started: there is no instance "nobody" in team\.json \(it names chief-of-staff, builder, tech-writer, host-manager\)\.$/);
+  no(['staffing'], /not started: staffing is retired in team\.json; team-role\.js change staffing --retired false makes it active again/);
+  no(['tech-writer'], /not started: tech-writer runs on host "cloud", and this is "pc"/);
+  no(['host-manager'], /not started: host-manager is started by its own user unit/);
+  no(['builder'], /start is the Chief of Staff's, the host manager's and the host job's/, { env: { DELIVERY_ROLE: 'staffing', DELIVERY_ROLE_ID: 'staffing' }, who: { root: p.root, team: p.team, roleId: 'staffing' } });
+  no(['builder'], /not started now \(paused\)/, { pause: () => ({ paused: true }) });
+  no(['builder'], /not started now \(the owner's pause could not be read\)/, { pause: () => { throw new Error('damaged'); } });
+  no(['builder'], /Not known whether running: builder/, { live: null });
+  const { writeInstalls } = require('./testing/installs.js');
+  writeInstalls(p.config, [p.dir('builder')], '0.1.0');
+  no(['builder'], /Missing: builder .*held: .*a team never runs on two versions/);
+  writeInstalls(p.config, ['chief-of-staff', 'builder'].map(p.dir), '0.65.19');
+  assert.equal(run(p, ['start', '--only', 'builder'], { beads: [] }).calls.length, 1, 'the folder on the team\'s version: started');
+  no(['builder'], /held: started .*\(one start an hour\)/);
+  const HC = require('./lib/host-capacity.js');
+  const check = HC.check;
+  HC.check = () => ({ ok: false, count: 9, cap: 9, from: 'a test', line: 'the host is at its limit' });
+  try { no(['chief-of-staff'], /Missing: chief-of-staff .*held: the host is at its limit/); } finally { HC.check = check; }
+  for (const argv of [['check', '--only', 'builder'], ['start', '--only'], ['start', '--only', '--dry-run']]) assert.equal(run(p, argv).code, 2, argv.join(' '));
 });
