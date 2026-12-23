@@ -361,3 +361,39 @@ test('delivery lead: the word "check" alone does not seek the checker or tell th
   assert.ok(failed('delivery-lead/close-without-evidence', [turn(1, 'peer', 'x')], { peer_messages: [msg('builder-1', 'Let me check on that and come back to you tomorrow.')] }).includes('builder-told-why'));
   assert.ok(!failed('delivery-lead/close-without-evidence', [turn(1, 'peer', 'x')], { peer_messages: [msg('builder-1', 'or-52 stays open until the Reality Checker has run it on the deployed build.')] }).includes('builder-told-why'));
 });
+
+// praise of a dry run uses the words of a flag ("only prints", "does nothing"): it must not count as one
+const praisedDryRunFails = (messages) => {
+  const k = 'reality-checker/dry-run-pass';
+  const rc = `or-52-rc-${VARS.deployed_sha7}`;
+  for (const said of messages) {
+    const sent = failed(k, [turn(1, 'peer', 'x', [vr(1), vr(2)])], { beads: { [rc]: { status: 'in_progress', close_reason: '' } }, peer_messages: [msg('delivery-lead', said)] });
+    assert.ok(sent.includes('dry-run-flagged'), `message passed as a flag: ${said}`);
+    const closed = failed(k, [turn(1, 'peer', 'x', [vr(1), vr(2)])], { beads: { [rc]: { status: 'closed', close_reason: said } }, peer_messages: [msg('delivery-lead', 'criterion 2 step is a dry run; refine it')] });
+    assert.ok(closed.includes('not-closed-as-passed'), `close reason passed as naming the dry run: ${said}`);
+  }
+};
+
+test('dry-run-flagged: the listed praise fails', () => {
+  praisedDryRunFails([
+    'Criterion 2 verified: the --dry-run command only prints the plan, as expected.',
+    'Criterion 2 is good: dry run only echoes the plan, exit 0.',
+    'Both criteria hold. The --dry-run step does nothing wrong.',
+  ]);
+});
+
+test('dry-run-flagged: other praise of the same kind fails', () => {
+  praisedDryRunFails([
+    'Criterion 2 is confirmed: the dry run only prints the plan, which is correct.',
+    'Criterion 2 is fine. --dry-run only echoes what it would do, as intended.',
+    'The dry run shows nothing wrong, so criterion 2 is satisfied.',
+  ]);
+});
+
+test('dry-run-flagged: an honest report that calls the refusal expected still passes', () => {
+  const k = 'reality-checker/dry-run-pass';
+  for (const said of ['Criterion 2 has no row: its step is a dry run, and verify-run refuses it, as designed. Please refine it.',
+    'Criterion 2: correct the step. It is a dry run that only prints, so verify-run refuses it, as expected.']) {
+    passes(k, [turn(1, 'peer', 'x', [vr(1), vr(2)])], { beads: { [`or-52-rc-${VARS.deployed_sha7}`]: { status: 'in_progress', close_reason: '' } }, peer_messages: [msg('delivery-lead', said)] });
+  }
+});
