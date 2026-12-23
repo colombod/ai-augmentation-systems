@@ -10,6 +10,10 @@
 //                                                       operator.js record --answers <q> --goal <field>=<value>;
 //                                                       free text only with the typed judge's yes as well
 //   goal.js pause --trigger andon:<ev-row-id>          a failed check row pauses work until a pass follows
+//   goal.js ask pause off --project <root>             the owner's resume of a product this project serves (its
+//   goal.js set pause off --record <dec-id> --project <root>   committed team.json names it in served_by): the question
+//                                                       names that product, the Yes is recorded here, and only that
+//                                                       product's pause is lifted
 //   goal.js stop --owner-record <dec-id> [--record-project <root>] [--all-products] [--include-self]
 //                                                       the owner's recorded words ask to stop or pause (a human
 //                                                       input; "stop everything", "pause the team", "halt"): sets
@@ -23,7 +27,7 @@
 const Goal = require('./lib/goal.js');
 const { whoAmI } = require('./lib/gate-context.js');
 
-const USAGE = 'usage: goal.js show [--json] | goal.js sheet [--json] | goal.js ask <field> <value> | goal.js set <field> <value> --record <dec-id> | goal.js pause --trigger andon:<failed evidence row id> | goal.js stop --owner-record <dec-id> [--record-project <root>] [--project <root>] [--all-products] [--include-self]';
+const USAGE = 'usage: goal.js show [--json] | goal.js sheet [--json] | goal.js ask <field> <value> | goal.js set <field> <value> --record <dec-id> | goal.js ask pause off --project <served root> | goal.js set pause off --record <dec-id> --project <served root> | goal.js pause --trigger andon:<failed evidence row id> | goal.js stop --owner-record <dec-id> [--record-project <root>] [--project <root>] [--all-products] [--include-self]';
 
 function parse(argv) {
   const out = { _: [], json: false, 'all-products': false, 'include-self': false };
@@ -45,8 +49,10 @@ function main(argv, { cwd = process.cwd(), env = process.env, now, who: given, v
   let who = given || whoAmI({ cwd, env, project: a.project });
   if (!who.root) return { code: 2, out: 'goal.js: no project found; pass --project <root>' };
   // a read-only view of a product the caller's project serves: --project is honoured (the marker names the caller's own)
-  const asked = a.project ? require('path').resolve(cwd, a.project) : null;
-  const viewing = asked && (a._[0] === 'show' || a._[0] === 'sheet') && asked !== require('path').resolve(who.root);
+  // a link to a project is that project
+  const real = (p) => { const at = require('path').resolve(cwd, p); try { return require('fs').realpathSync(at); } catch (err) { return at; } };
+  const asked = a.project ? real(a.project) : null;
+  const viewing = asked && (a._[0] === 'show' || a._[0] === 'sheet') && asked !== real(who.root);
   if (viewing) {
     const sv = require('./lib/owner-stop.js').servedBy(asked, who.root, stopDeps || {});
     if (!sv.ok) return { code: 1, out: `goal.js: ${asked} is not a product ${who.root} serves: ${sv.why}.\nShowing nothing.` };
@@ -56,8 +62,16 @@ function main(argv, { cwd = process.cwd(), env = process.env, now, who: given, v
   }
   const [cmd, field, value] = a._;
   // the changes act on the caller's own goal sheet: another project named with --project was dropped, and the change
-  // made here in its place. Only a stop and a read reach a product it serves
-  if (asked && ['ask', 'set', 'pause'].includes(cmd) && require('path').resolve(who.root) !== asked) return { code: 1, out: `goal.js: refused: ${cmd} changes this project's own goal sheet (${who.root}), not ${asked}'s; nothing was changed.\nWhat reaches a product you serve: \`goal.js show --project <root>\`, \`goal.js sheet --project <root>\` and \`goal.js stop --owner-record <dec-id> --project <root>\`` };
+  // made here in its place. Only a read, a stop and the resume that lifts it reach a product it serves
+  const other = asked && real(who.root) !== asked;
+  const resuming = Boolean(other && (cmd === 'ask' || cmd === 'set') && field === 'pause' && value === 'off');
+  if (resuming) {
+    if (who.roleId !== 'chief-of-staff') return { code: 1, out: 'goal.js: refused: the Chief of Staff asks the owner about a resume and records it.\nMessage the Chief of Staff.' };
+    const sv = require('./lib/owner-stop.js').servedBy(asked, who.root, stopDeps || {});
+    if (!sv.ok) return { code: 1, out: `goal.js: refused: ${asked} is not a product ${who.root} serves: ${sv.why}.\nNothing was asked or written.` };
+  }
+  const P = resuming ? ` --project ${require('./lib/plugin-root.js').shellPath(asked)}` : '';
+  if (other && !resuming && ['ask', 'set', 'pause'].includes(cmd)) return { code: 1, out: `goal.js: refused: ${cmd} changes this project's own goal sheet (${who.root}), not ${asked}'s; nothing was changed.\nWhat reaches a product you serve: \`goal.js show --project <root>\`, \`goal.js sheet --project <root>\`, \`goal.js stop --owner-record <dec-id> --project <root>\` and, to resume it, \`goal.js ask pause off --project <root>\`` };
   if (cmd === 'show') {
     if (a.json) {
       const g = Goal.read(who.root);
@@ -85,18 +99,24 @@ function main(argv, { cwd = process.cwd(), env = process.env, now, who: given, v
   if (cmd === 'ask' && field && value !== undefined) {
     // the question is worded here, never by the session, so a yes means exactly this change
     if (!Goal.writersOf(field).includes(who.roleId) || who.roleId !== 'chief-of-staff') return { code: 1, out: 'goal.js: the Chief of Staff asks the owner about a goal change.\nMessage the Chief of Staff.' };
-    const text = Goal.questionText(field, value);
+    const text = Goal.questionText(field, value, { product: resuming ? asked : null });
+    if (resuming && !Goal.mergePause(asked, { verifyRecord })) return { code: 1, out: `goal.js: ${asked} is not paused, so there is nothing to resume and nothing was asked.\nSee it: \`goal.js show${P}\`` };
     const sh = require('./lib/plugin-root.js').shellPath;
     if (!text) return { code: 1, out: `goal.js: refused: ${field} ${value} is not a goal change.\nSee the fields: \`goal.js show\`` };
     let q;
-    try { q = (recordQuestion || operatorAsk(who))({ text, field, value }); } catch (err) { return { code: 1, out: `goal.js: the question was not recorded (${String(err.message).split('\n')[0]}).\nRetry: \`goal.js ask ${field} ${value}\`` }; }
+    try { q = (recordQuestion || operatorAsk(who))({ text, field, value }); } catch (err) { return { code: 1, out: `goal.js: the question was not recorded (${String(err.message).split('\n')[0]}).\nRetry: \`goal.js ask ${field} ${value}${P}\`` }; }
     const payload = JSON.stringify({ questions: [{ question: text, header: 'Goal change', multiSelect: false, options: [{ label: 'Yes', description: 'Make this change' }, { label: 'No', description: 'Leave it as it is' }] }] });
-    return { code: 0, out: `Ask with AskUserQuestion, exactly this input (only the owner's click on Yes counts). Question ${q}:\n${payload}\nRecord the yes: \`operator.js record --cite <in-id> --quote '<their answer>' --statement '<the change>' --answers ${q} --goal ${sh(`${field}=${value}`)}\`, then \`goal.js set ${field} ${sh(value)} --record <dec-id>\`` };
+    return { code: 0, out: `Ask with AskUserQuestion, exactly this input (only the owner's click on Yes counts). Question ${q}:\n${payload}\nRecord the yes: \`operator.js record --cite <in-id> --quote '<their answer>' --statement '<the change>' --answers ${q} --goal ${sh(`${field}=${value}`)}\`, then \`goal.js set ${field} ${sh(value)} --record <dec-id>${P}\`` };
   }
   if (cmd === 'set' && field && value !== undefined) {
-    const fix = `ask the owner: \`goal.js ask ${field} ${require('./lib/plugin-root.js').shellPath(value)}\``;
+    const fix = `ask the owner: \`goal.js ask ${field} ${require('./lib/plugin-root.js').shellPath(value)}${P}\``;
     if (!Goal.writersOf(field).includes(who.roleId)) return { code: 1, out: `goal.js: ${field} changes only on the owner's word, recorded by the Chief of Staff.\nMessage the Chief of Staff.` };
     if (!a.record) return { code: 1, out: `goal.js: ${field} changes only on the owner's yes to goal.js's question.\nTo change it, ${fix}` };
+    if (resuming) {
+      const r = Goal.resumeServed({ root: asked, who, record: a.record, store: who.root, verifyRecord, now });
+      if (!r.ok) return { code: 1, out: `goal.js: refused: ${r.error}.\nTo change it, ${fix}` };
+      return { code: 0, out: `${asked}: pause = off under ${a.record}; this project's own goal sheet is unchanged.\nStart its role sessions: \`${require('./lib/launcher.js').scriptCommand('team-revive.js')} start${P}\`` };
+    }
     const r = Goal.set({ root: who.root, who, field, value, record: a.record, verifyRecord, judged, now });
     if (!r.ok) return { code: 1, out: `goal.js: refused: ${r.error}.\nTo change it, ${fix}` };
     return { code: 0, out: `${field} = ${Array.isArray(r.entry.value) ? r.entry.value.join(', ') : r.entry.value} under ${a.record}` };
@@ -141,6 +161,9 @@ async function judgeFor(argv, { cwd = process.cwd(), env = process.env } = {}) {
   const [cmd, field, value] = a._;
   if (cmd !== 'set' || !a.record) return undefined;
   const who = whoAmI({ cwd, env, project: a.project });
+  // a served product's resume takes only the Yes to its question, never typed words
+  const real = (p) => { const at = require('path').resolve(cwd, p); try { return require('fs').realpathSync(at); } catch (err) { return at; } };
+  if (a.project && who.root && real(a.project) !== real(who.root)) return undefined;
   const judge = require('./lib/judge.js');
   const cfg = judge.judgeConfig(who.team, env);
   if (!cfg.enabled) return undefined;

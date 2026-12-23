@@ -150,7 +150,7 @@ test('a team made small: every tool that reads it tells the truth, from the serv
   // who to write to
   const to = dm('session-address.js', COS);
   assert.equal(to.code, 0, to.out);
-  assert.match(to.out, /chief-of-staff is retired here; the Chief of Staff of .*acme serves this project\.\nchief-of-staff: send to "chief-of-staff-7f"/);
+  assert.match(to.out, /chief-of-staff is retired; the Chief of Staff of .*acme, the project that serves this one, answers for it\.\nchief-of-staff: send to "chief-of-staff-7f"/);
   assert.match(dm('session-address.js', 'builder-2').out, /builder-2 is retired; delivery-lead answers for it\.\nNo session of delivery-lead runs now/);
   assert.match(cos('session-address.js', 'staffing', ...at).out, /staffing is retired; delivery-lead answers for it/);
 
@@ -177,6 +177,109 @@ test('a team made small: every tool that reads it tells the truth, from the serv
   const unit = cos('host-manager.js', 'run-session', ...at, '--instance', COS);
   assert.equal(unit.code, 3, unit.out);
   assert.match(unit.out, /chief-of-staff is retired in team\.json .*systemctl --user disable --now delivery-role-chief-of-staff-/);
+});
+
+test('a team made small: the owner pauses and resumes the served project through the serving Chief of Staff alone, and the serving project\'s own state is untouched', { skip: outsideSkip }, () => {
+  const h = host();
+  makeSmall(h);
+  const { acme, garden } = h;
+  const P = ['--project', garden.root];
+  const cos = (...a) => h.run(acme, COS, ...a);
+  // the serving session's transcript, as the harness writes it
+  const tr = path.join(h.base, 'acme.jsonl');
+  fs.writeFileSync(tr, '');
+  fs.writeFileSync(path.join(acme.dir(COS), '.delivery-session'), 'sess-a');
+  fs.writeFileSync(path.join(acme.dir(COS), '.delivery-transcript'), tr);
+  let n = 0;
+  const push = (r) => { n += 1; fs.appendFileSync(tr, `${JSON.stringify({ sessionId: 'sess-a', uuid: `a${n}`, timestamp: new Date().toISOString(), ...r })}\n`); return `a${n}`; };
+  const record = (cite, quote, statement, ...more) => {
+    const r = cos('operator.js', 'record', '--cite', cite, '--quote', quote, '--statement', statement, ...more, '--json');
+    assert.equal(r.code, 0, r.out);
+    return /dec-chief-of-staff-\d+/.exec(r.out)[0];
+  };
+  const work = (...a) => /^work: .*/m.exec(cos('goal.js', 'show', ...a).out)[0];
+
+  push({ type: 'user', origin: { kind: 'human' }, promptId: 'p1', message: { role: 'user', content: 'Pause the team' } });
+  assert.equal(cos('operator.js', 'sync').code, 0);
+  const stop = cos('goal.js', 'stop', '--owner-record', record('in-pc-000001', 'Pause the team', 'stop'), ...P);
+  // the fixture's one role on another host is all it could not stop
+  assert.deepEqual(stop.out.split('\n').filter((l) => /COULD NOT/.test(l)).map((l) => /STOP (\S+): not stopped here/.exec(l)[1]), ['progress-observer'], stop.out);
+  assert.match(stop.out, /\[garden\] paused under dec-/);
+  assert.match(stop.out.split('\n').pop(), /^To resume, tell me to resume/);
+  assert.match(work(...P), /^work: paused \(dec-/);
+  assert.equal(work(), 'work: not paused');
+  // the served project's own Delivery Manager and its watchdog read the pause, and nothing is started
+  assert.match(h.run(garden, DM, 'goal.js', 'show').out, /^work: paused/m);
+  assert.match(h.run(garden, null, 'watchdog.js', 'wake', '--dry-run', ...P).out, /paused/i);
+  const held = cos('team-revive.js', 'start', '--dry-run', ...P).out;
+  assert.match(held, /paused/i);
+
+  const ask = cos('goal.js', 'ask', 'pause', 'off', ...P);
+  assert.equal(ask.code, 0, ask.out);
+  const questions = JSON.parse(ask.out.split('\n').find((l) => l.startsWith('{"questions"'))).questions;
+  assert.equal(questions[0].question, `Resume the work of garden (${garden.root}) now?`);
+  const q = /Question (\S+):/.exec(ask.out)[1];
+  const asked = push({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'tu1', name: 'AskUserQuestion', input: { questions } }] } });
+  push({ type: 'user', promptId: 'p2', sourceToolAssistantUUID: asked, toolUseResult: { questions, answers: { [questions[0].question]: 'Yes' } }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu1', content: 'The user answered: Yes.' }] } });
+  assert.equal(cos('operator.js', 'sync').code, 0);
+  const set = cos('goal.js', 'set', 'pause', 'off', '--record', record('in-pc-000002', 'Yes', 'resume garden', '--answers', q, '--goal', 'pause=off'), ...P);
+  assert.equal(set.code, 0, set.out);
+  assert.equal(work(...P), 'work: not paused');
+  assert.match(h.run(garden, DM, 'goal.js', 'show').out, /^work: not paused/m);
+  const go = cos('team-revive.js', 'start', '--dry-run', ...P).out;
+  assert.match(go, /builder-1/);
+  assert.doesNotMatch(go, /paused/i);
+  assert.equal(work(), 'work: not paused');
+  assert.ok(!fs.existsSync(path.join(acme.root, '.delivery', 'goal.json')), 'the serving project has no goal sheet written');
+  // never the other way round
+  assert.match(h.run(garden, DM, 'goal.js', 'ask', 'pause', 'off', '--project', acme.root).out, /refused: the Chief of Staff asks/);
+});
+
+test('a team made small: a builder the pass wants added, with Staffing retired, is told to the Chief of Staff that serves the project with who can add it and how', () => {
+  const acme = seatedTeam('acme');
+  const garden = seatedTeam('garden', { base: acme.base, servedBy: acme.root });
+  const team = teamOf(garden);
+  const now = '2026-10-13T12:00:00Z';
+  const old = '2026-10-13T06:00:00Z';
+  const beads = [{ id: 'b-1', status: 'in_progress', assignee: 'dev@pc/builder-1', updated_at: old, priority: 1 }];
+  const notes = [];
+  const bd = { list: () => beads, ready: () => [], show: () => null, update: (id, u) => notes.push(u.appendNotes) };
+  const more = { ready: [{ id: 'b-0', status: 'open', priority: 0, labels: ['story'], created_at: old }], claimable: () => true, claimProblem: null };
+  const facts = (t = team) => ({ ...RW.read(garden.root, { bd, now, team: t, live: [] }), ...more });
+  const builder = team.roles.find((r) => r.id === 'builder');
+  delete builder.count;
+  builder.instances = [{ id: 'builder-1' }, { id: 'builder-2', retired: true }];
+  delete team.budget;
+  // Staffing live: its own command, as before
+  assert.deepEqual([facts().roster, RW.pass(facts()).team.to], [null, 'staffing']);
+  team.roles.find((r) => r.id === 'staffing').retired = true;
+  fs.writeFileSync(path.join(garden.root, '.delivery', 'team', 'team.json'), JSON.stringify(team));
+
+  // no builder folder to take up again: a new one, prepared from that shell
+  const fresh = RW.pass(facts()).team;
+  assert.deepEqual([fresh.kind, fresh.to], ['add-builder', COS]);
+  assert.match(fresh.why, /Staffing is retired, and no other role may change the roster/);
+  assert.match(fresh.command, /From a shell outside every role session: `.*team-role\.js add builder --count 2 --project \S+garden`, then `git -C \S+garden push origin HEAD`, then `.*start\.js --project /);
+  // a retired builder whose folder is still prepared comes back instead
+  garden.dir('builder-2');
+  const res = RW.pass(facts());
+  assert.match(res.team.command, /team-role\.js change builder-2 --retired false --project .*Then the Chief of Staff of \S+acme, which serves this project, runs `.*upgrade-teams\.js --project .*team-revive\.js start --project /);
+  assert.equal(RW.record(garden.root, res, { bd, actor: 'dev@pc/delivery-lead' }).team, 'add-builder');
+  assert.ok(notes.some((x) => /told chief-of-staff how builder 2 is added/.test(x)));
+  // and that message reaches the serving Chief of Staff
+  IB.forwardServed(garden.root, team, { deps: { gitShow: () => JSON.stringify(team) } });
+  const got = IB.pending(acme.root)[0];
+  assert.equal(got.to, COS);
+  assert.match(got.entries[0].message, /no role session may take: put it in the owner queue once\. From a shell outside every role session: .*change builder-2 --retired false/);
+  assert.doesNotMatch(got.entries[0].message, /your roster command/);
+
+  // at the cap: the owner's word recorded by the serving Chief of Staff cannot raise it, and that is said
+  const capped = RW.pass({ ...facts(), cap: 1 }).team;
+  assert.equal(capped.kind, 'raise-cap');
+  assert.match(capped.command, /the cap cannot be raised from there\. Free a builder instead, or bring this project's Chief of Staff back first/);
+  // a team with no Staffing at all is told the same way, by its own Chief of Staff
+  const small = { ...team, roles: team.roles.filter((r) => r.id !== 'staffing').map((r) => (r.id === COS ? { id: COS, host: 'pc', model: 'opus' } : r)) };
+  assert.match(RW.pass(facts(small)).team.command, /Then the Chief of Staff runs /);
 });
 
 test('a team made small: the watchdog\'s wake hands the retired builder\'s work and message to the Delivery Manager, and the retired Chief of Staff\'s message to the project that serves it, once', { skip: outsideSkip }, () => {
@@ -206,7 +309,106 @@ test('a team made small: the watchdog\'s wake hands the retired builder\'s work 
   assert.equal(IB.pending(acme.root)[0].entries.length, 1, 'a second pass hands nothing on twice');
 });
 
+// Sent after the change, through the two hooks as a session runs them. Before, the guard said the message was kept, the
+// hook after the send said it was not, and the inbox stayed empty.
+test('a message sent to a retired role is kept and reaches who answers for it, and the guard, the hook after the send and session-address.js say the same', { skip: outsideSkip }, () => {
+  const h = host();
+  makeSmall(h);
+  const { acme, garden } = h;
+  for (const m of IB.pending(garden.root)) IB.markDelivered(garden.root, m.to, m.upTo);
+  const hook = (inst, name, to, more) => {
+    const input = JSON.stringify({ cwd: garden.dir(inst), session_id: 's', tool_name: 'SendMessage', tool_input: { to, summary: 'after', message: `for ${to}` }, ...more });
+    const r = spawnInSession(garden.dir(inst), 'node', [path.join(__dirname, '..', 'hooks', 'scripts', name)], { input, env: { ...process.env, ...GIT_ENV, HOME: path.join(h.base, 'home'), DELIVERY_CLAUDE_SESSIONS_DIR: path.join(h.base, 'none'), DELIVERY_ROLE: inst, DELIVERY_ROLE_DIR: garden.dir(inst), DELIVERY_PROJECT_ROOT: garden.root } });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput.additionalContext : '';
+  };
+  const failed = (to) => [{ type: 'text', text: JSON.stringify({ success: false, message: `No agent named '${to}' is reachable.` }) }];
+  const chief = `chief-of-staff is retired; the Chief of Staff of ${acme.root}, the project that serves this one, answers for it`;
+  const cases = [[DM, COS, chief, /the watchdog hands it to that Chief of Staff at its next run/], [DM, 'chief-of-staff@ex', chief, /the watchdog hands it/], ['builder-1', 'builder-2', 'builder-2 is retired; delivery-lead answers for it', /the watchdog wakes delivery-lead with it at its next run/]];
+  for (const [inst, to, words, then] of cases) {
+    const after = hook(inst, 'route-check.js', to, { hook_event_name: 'PostToolUse', tool_response: failed(to) });
+    assert.ok(after.startsWith(`${words}: the message is kept, and `), after);
+    assert.match(after, then);
+    // the guard has nothing to say about a full name of this team
+    if (!to.includes('@')) assert.ok(hook(inst, 'send-guard.js', to, { hook_event_name: 'PreToolUse' }).includes(`${words}: the send finds no session, is kept, and the watchdog `));
+    assert.ok(h.run(garden, inst, 'session-address.js', to).out.startsWith(`${words}.\n`));
+  }
+  assert.deepEqual(IB.pending(garden.root).map((m) => [m.to, m.entries.map((e) => e.message)]).sort(), [['builder-2', ['for builder-2']], [COS, ['for chief-of-staff', 'for chief-of-staff@ex']]]);
+  // a role that is not running is told of in the same way by session-address.js: the send may be kept, or not
+  assert.match(h.run(garden, DM, 'session-address.js', 'builder-1').out, /No session of builder-1 runs now, so a send to it finds nobody\. If the answer to the send says the message is kept, the watchdog wakes builder-1 with it; if it says nothing of the kind, write what it needs as a note/);
+  const r = h.run(garden, null, 'watchdog.js', 'wake', '--project', garden.root);
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(IB.pending(acme.root).map((m) => [m.to, m.entries.length]), [[COS, 2]]);
+  assert.match(WD.logRows(garden.root).filter((x) => x.type === 'wake' && x.instance === DM).map((x) => x.prompt).join('\n'), /These were sent to builder-2, which is retired; you answer for it\..*for builder-2/);
+  assert.deepEqual(IB.pending(garden.root), []);
+});
+
+test('full inboxes of retired roles do not stop the wake: it carries what one argument can hold and names the files of the rest, which later wakes bring', { skip: outsideSkip }, () => {
+  const h = host();
+  makeSmall(h);
+  const { garden } = h;
+  for (const m of IB.pending(garden.root)) IB.markDelivered(garden.root, m.to, m.upTo);
+  const names = ['builder-2', 'spike-researcher', 'staffing'];
+  // three bytes a character: together past the 128 KiB one argument may have, though not by a count of characters
+  for (const to of names) for (let i = 0; i < 5; i++) IB.queue(garden.root, { to, from: 'builder-1', message: `${to} ${i} ${'\u20ac'.repeat(3900)}` });
+  const got = [];
+  for (let i = 0; i < 3 && IB.pending(garden.root).length; i++) {
+    const before = WD.logRows(garden.root).length;
+    const r = h.run(garden, null, 'watchdog.js', 'wake', '--project', garden.root);
+    assert.equal(r.code, 0, r.out);
+    const w = WD.logRows(garden.root).slice(before).find((x) => x.type === 'wake' && x.instance === DM);
+    assert.ok(w, r.out);
+    got.push(w.prompt);
+    for (let t = 0; t < 100 && WD.pidAlive(w.pid, { since: w.at }); t++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+  }
+  assert.ok(got.length > 1);
+  assert.deepEqual(IB.pending(garden.root), [], 'all of it arrives');
+  for (const p of got) assert.ok(Buffer.byteLength(p) < 120 * 1024);
+  for (const to of names) for (let i = 0; i < 5; i++) assert.equal(got.filter((p) => p.includes(`${to} ${i} \u20ac`)).length, 1, `${to} ${i}`);
+  assert.match(got[0], /did not fit in this message and comes? with a later one; until then they are in: .*inbox\/[a-z-]+\.ndjson/);
+});
+
+test('a decision step for a served product cites the question its serving Chief of Staff asked', { skip: outsideSkip }, () => {
+  const h = host();
+  makeSmall(h);
+  const { acme, garden, run } = h;
+  const q = /q-[\w-]+/.exec(run(acme, COS, 'operator.js', 'ask', '--text', 'Which shop does the garden use?', '--asker', COS).out);
+  assert.ok(q);
+  const add = (id) => run(acme, COS, 'owner-queue.js', 'add', '--kind', 'decision', '--what', 'Choose the shop', '--where', 'the chat', '--steps', 'answer the question', '--about', 'money', '--question', id, '--project', garden.root);
+  const r = add(q[0]);
+  assert.equal(r.code, 0, r.out);
+  assert.match(run(garden, DM, 'owner-queue.js', 'list').out, /Choose the shop/);
+  assert.match(add('q-chief-of-staff-999999').out, /cites the logged question/);
+});
+
 // ---- the pieces ----
+test('role-watch: a retired holder is never told to fix its sent-back pull request, waited for at its limit, or noted for its wakes: its work moves', () => {
+  const x = { instance: 'builder-2', retired: true, beads: ['ex-1'], movable: ['ex-1'], onDm: ['ex-1'], quietOnDm: [], sentBack: [], wasted: 0, fails: ['x'], running: false, moving: false };
+  for (const more of [{ sentBack: [{ pr: 7, beads: ['ex-1'], note: 'n' }] }, { limit: { resetsAt: null } }, { wasted: 99 }]) {
+    for (const free of [[], ['builder-1']]) {
+      const a = RW.actionOf({ ...x, ...more }, { free, top: () => false, dm: DM });
+      assert.equal(a.kind, free.length ? 'reassign' : 'release', JSON.stringify(more));
+      assert.equal(a.message, undefined);
+      if (more.sentBack) assert.match(a.why, /PR 7 was sent back, and whoever takes the work takes its branch over/);
+    }
+  }
+});
+
+test('served_by gives the project it names a right only on a retired Chief of Staff and as an absolute path, whatever link names the project', () => {
+  const OS = require('./lib/owner-stop.js');
+  const acme = seatedTeam('acme');
+  const garden = seatedTeam('garden', { base: acme.base, servedBy: acme.root });
+  const team = teamOf(garden);
+  const by = (own, change) => OS.servedBy(garden.root, own, { gitShow: () => JSON.stringify({ ...team, roles: team.roles.map((r) => (r.id === COS ? { ...r, ...change } : r)) }) });
+  assert.equal(by(acme.root, {}).ok, true);
+  const link = path.join(acme.base, 'link-to-acme');
+  fs.symlinkSync(acme.root, link);
+  assert.equal(by(link, {}).ok, true);
+  assert.equal(by(acme.root, { served_by: link }).ok, true);
+  assert.match(by(acme.root, { retired: undefined }).why, /is not retired, so it has its own Chief of Staff/);
+  assert.match(by(acme.root, { served_by: path.relative(process.cwd(), acme.root) }).why, /must name an absolute path/);
+});
+
 const T = (roles, more = {}) => ({ project: 'garden', prefix: 'ex', roles, ...more });
 const live = [{ id: DM, host: 'pc' }, { id: 'builder', host: 'pc', instances: [{ id: 'builder-1' }, { id: 'builder-2', retired: true }] }];
 
@@ -267,19 +469,13 @@ test('watchdog stalls: work a retired instance holds is told to the Delivery Man
   assert.deepEqual([...new Set(two.map((x) => x.target))], ['delivery-lead-2']);
 });
 
-test('the Delivery Manager\'s pass: a retired holder\'s work is reassigned to a free builder or released, never restarted; a retired Staffing is asked nothing', () => {
+test('the Delivery Manager\'s pass: a retired holder\'s work is reassigned to a free builder or released, never restarted', () => {
   const now = '2026-10-13T12:00:00Z';
   const beads = [{ id: 'b-1', status: 'in_progress', assignee: 'dev@pc/builder-2', updated_at: '2026-10-13T06:00:00Z' }];
   const base = { now, beads, builders: ['builder-1'], retired: { 'builder-2': DM } };
   assert.deepEqual(RW.pass(base).instances.map((x) => [x.action.kind, x.action.beads]), [['release', ['b-1']]]);
   const free = RW.pass({ ...base, sessions: [{ instance: 'builder-1', lastActive: Date.parse(now) }] });
   assert.deepEqual([free.instances[0].action.kind, free.instances[0].action.to], ['reassign', 'builder-1']);
-  const t = seatedTeam('garden');
-  const team = teamOf(t);
-  const bd = { list: () => [], ready: () => [] };
-  assert.equal(RW.read(t.root, { bd, now, team, live: [] }).staffing, 'staffing');
-  team.roles.find((r) => r.id === 'staffing').retired = true;
-  assert.equal(RW.read(t.root, { bd, now, team, live: [] }).staffing, COS);
 });
 
 test('team-role: a Chief of Staff brought back is no longer served by another project', () => {

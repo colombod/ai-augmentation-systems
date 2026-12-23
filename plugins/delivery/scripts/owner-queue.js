@@ -30,6 +30,9 @@ function parse(argv) {
 
 const real = (p) => { try { return fs.realpathSync(p); } catch (err) { return path.resolve(p); } };
 
+// a decision step's question is one its Chief of Staff asked, so it is in the store of that session's own project; for a
+// served product (--project) that is the serving project's store. The product's own store counts too: what its Chief of
+// Staff asked before it was retired is still open there.
 function questionChecker(root) {
   return (id) => {
     try { const r = require('./lib/operator-records.js').getRecord(root, id); return Boolean(r && r.kind === 'question'); } catch (err) { return false; }
@@ -39,6 +42,7 @@ function questionChecker(root) {
 function main(argv, { cwd = process.cwd(), env = process.env, now, who: given, questionExists, deps = {} } = {}) {
   const a = parse(argv);
   let who = given || whoAmI({ cwd, env, project: a.project });
+  const own = who.root;
   // a role session's own project is read from the session, so a --project naming another one was dropped and the
   // caller's own queue shown (or written) in its place. It is honoured for a product this project serves: that
   // product's Chief of Staff is this one, and its open steps are closed from here
@@ -58,7 +62,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, now, who: given, q
   if (cmd !== 'add' && !(cmd === 'done' && id)) return { code: 2, out: USAGE };
   if (who.roleId !== 'chief-of-staff') return { code: 1, out: 'owner-queue.js: the Chief of Staff keeps the owner queue.\nMessage the Chief of Staff with the exact step.' };
   if (cmd === 'add') {
-    const r = Q.add(who.root, a, { instance: who.instance, now, questionExists: questionExists || questionChecker(who.root) });
+    const r = Q.add(who.root, a, { instance: who.instance, now, questionExists: questionExists || ((q) => [...new Set([own, who.root])].some((root) => questionChecker(root)(q))) });
     if (r.ok) return { code: 0, out: `${r.row.id}: queued for the owner's daily batch` };
     return { code: 1, out: `owner-queue.js: refused: ${r.error}.\n${r.team === 'check' ? 'Message the Delivery Manager: it plans a reality check (`reality-check.js plan <bead>`) and the Reality Checker runs it.' : r.team ? 'Message the Delivery Manager: the team does it.' : "Queue it with exact steps: `owner-queue.js add --kind <kind> --what '<one action>' --where '<place>' --steps '<exact steps>'`"}` };
   }

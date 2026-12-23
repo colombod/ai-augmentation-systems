@@ -207,7 +207,7 @@ test('M3: the line on what is running covers the products the Chief of Staff ser
   // the caller's own project alone, as before the fix: nothing, which was false for what the Chief of Staff answers for
   assert.equal(await line(building({})), 'Nothing is being built right now: no work is marked in progress.');
   // the products found on the host's list by their committed served_by (lib/team-versions.js productRoots)
-  const gitShow = (r) => JSON.stringify({ roles: [{ id: 'chief-of-staff', ...(path.resolve(r) === path.resolve(served) ? { served_by: root } : {}) }] });
+  const gitShow = (r) => JSON.stringify({ roles: [{ id: 'chief-of-staff', ...(path.resolve(r) === path.resolve(served) ? { retired: true, served_by: root } : {}) }] });
   assert.equal(await line(building({ rootDeps: { roots: [root, served], gitShow } })), '1 of 1 piece of work in progress has a session working on it now. That covers example and the product it serves (garden).');
   assert.equal(await line(building({ roots: [root, served], live: [] })), 'Nothing is being built right now: 1 piece of work is marked in progress but no builder session is running. That covers example and the product it serves (garden).');
   // a product on the list that this project does not serve is not read

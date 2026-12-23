@@ -29,7 +29,7 @@ function projectFolder(dir) { try { return fs.existsSync(path.join(dir, '.delive
 
 // Which folders a role session may install into: its own role folder, or a role folder (one with a role
 // marker) directly under a `<project>-team/` directory of its own project, or of a product whose team.json
-// names the caller's project as served_by. -> null when allowed, else the reason.
+// names the caller's project as served_by on its retired Chief of Staff. -> null when allowed, else the reason.
 function dirProblem(dir, env, { outside = false } = {}) {
   const target = real(dir);
   const own = env.DELIVERY_ROLE_DIR ? real(env.DELIVERY_ROLE_DIR) : null;
@@ -65,8 +65,9 @@ function dirProblem(dir, env, { outside = false } = {}) {
     } catch (e) { /* the list is unreadable: judged as any caller's below */ }
   }
   try {
-    const { team } = require('./lib/manifest.js').loadManifest(projectRoot);
-    if ((team.roles || []).some((r) => r.served_by && real(r.served_by) === callerProject)) return null;
+    const M = require('./lib/manifest.js');
+    const by = M.servingProject(M.loadManifest(projectRoot).team);
+    if (by && real(by) === callerProject) return null;
   } catch (e) { /* unreadable manifest: not a product the caller serves */ }
   return `refused: ${target} belongs to a project that is neither yours nor one you serve`;
 }
