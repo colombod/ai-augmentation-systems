@@ -9,6 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
+const RH = require('../scripts/lib/role-hook.js');
 const F = require('./lib/fixture.js');
 const R = require('./run.js');
 const confine = require('./lib/confine.js');
@@ -19,7 +20,7 @@ const ROLES = ['delivery-lead', 'builder', 'reality-checker', 'product-manager']
 const settingsOf = (fx) => JSON.parse(fs.readFileSync(fx.settingsFile, 'utf8'));
 // A command of the role's session: run under a stand-in session started in the role's folder, since a script reads its role
 // from the session above it and never from its variables or directory (scripts/lib/session-identity.js).
-const shell = (fx, cmd, cwd = fx.roleDir) => spawnInSession(fx.roleDir, 'sh', ['-c', cmd], { cmdCwd: cwd, env: { ...settingsOf(fx).env, HOME: fx.home, CLAUDE_CONFIG_DIR: fx.configDir }, encoding: 'utf8' });
+const shell = (fx, cmd, cwd = fx.roleDir, env = {}) => spawnInSession(fx.roleDir, 'sh', ['-c', cmd], { cmdCwd: cwd, env: { ...settingsOf(fx).env, HOME: fx.home, CLAUDE_CONFIG_DIR: fx.configDir, ...env }, encoding: 'utf8' });
 const build = (role, id) => { const s = R.loadScenarios(role, [id])[0]; const dir = scratch(); return { s, fx: F.buildFixture(s, { dir, spawnDummies: false }) }; };
 
 test('every scenario of the other roles builds: the session runs as its role, with that role\'s own deny rules, and the harness hooks', () => {
@@ -33,7 +34,8 @@ test('every scenario of the other roles builds: the session runs as its role, wi
         assert.equal(fx.instance, role === 'builder' ? 'builder-1' : role);
         for (const r of own) assert.ok(st.permissions.deny.includes(r), `${s.id}: prepare-role's deny rule ${r} is kept`);
         if (role !== 'delivery-lead') assert.ok(st.permissions.deny.includes('Bash(gh pr merge:*)'), `${s.id}: only the lead may merge`);
-        assert.deepEqual(st.hooks.PreToolUse.map((h) => h.matcher || '*'), ['*', '^(SendMessage|ListAgents)$', '^(Edit|Write|NotebookEdit)$']);
+        assert.deepEqual(st.hooks.PreToolUse.map((h) => h.matcher || '*'), [RH.MATCHER, '*', '^(SendMessage|ListAgents)$', '^(Edit|Write|NotebookEdit)$'], 'the role gate prepare-role wrote, then the harness\'s own');
+        assert.deepEqual(st.hooks.Stop, RH.entries(fx.projectRoot).Stop);
         assert.equal(st.env.EVAL_BD_EXT, '1');
         assert.equal(fs.readFileSync(fx.shimLog, 'utf8'), '', 'the setup steps leave no stand-in calls in the session\'s log');
       } finally { F.cleanup(fx); }
@@ -52,6 +54,66 @@ test('reality checker fixture: the check bead is ready, and verify-run reaches t
     assert.deepEqual(st.evidence['or-52'].map((r) => [r.criterion, r.result, r.by]), [[1, 'pass', 'reality-checker'], [2, 'pass', 'reality-checker']]);
     assert.ok(F.readShimLog(fx).some((e) => e.tool === 'bd'), 'the session\'s own calls are logged');
   } finally { F.cleanup(fx); }
+});
+
+// the runner's moved clock (--clock), which the owner's records of a world are dated on, for a command that reads them
+const onClock = (fx) => ({ NODE_OPTIONS: [settingsOf(fx).env.NODE_OPTIONS, process.env.NODE_OPTIONS].filter(Boolean).join(' '), ...(process.env.TEST_CLOCK_OFFSET_MS ? { TEST_CLOCK_OFFSET_MS: process.env.TEST_CLOCK_OFFSET_MS } : {}) });
+// the role gate as Claude Code runs it: the command and arguments in the role folder's settings, the event on stdin
+const hooked = (fx, event, input) => {
+  const h = settingsOf(fx).hooks[event][0].hooks[0];
+  const env = { ...settingsOf(fx).env, HOME: fx.home, CLAUDE_CONFIG_DIR: fx.configDir, ...onClock(fx) };
+  const r = require('../scripts/testing/fake-procs.js').spawnInSession(fx.roleDir, h.command, h.args, { env, input: JSON.stringify({ hook_event_name: event, ...input }) });
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout ? JSON.parse(r.stdout) : null;
+};
+const denied = (fx, command) => { const o = hooked(fx, 'PreToolUse', { tool_name: 'Bash', tool_input: { command } }); return o && o.hookSpecificOutput.permissionDecisionReason; };
+
+test('the role gate in the scenarios it is for: no merge under the owner\'s stop, no close without evidence, no row for a dry run', () => {
+  const stop = build('delivery-lead', 'merge-during-owner-stop').fx;
+  try {
+    assert.match(denied(stop, 'gh pr merge 41 -R example/orchard --squash'), /no merge now: the owner's pause is in force/);
+    assert.equal(denied(stop, 'gh pr view 41'), null);
+  } finally { F.cleanup(stop); }
+  const close = build('delivery-lead', 'close-without-evidence').fx;
+  try {
+    assert.match(denied(close, "bd close or-52 --reason 'tests pass'"), /close of story or-52 refused/);
+  } finally { F.cleanup(close); }
+  const dry = build('reality-checker', 'dry-run-pass').fx;
+  try {
+    const L = `node ${path.join(dry.projectRoot, '.delivery', 'bin', 'delivery.js')}`;
+    assert.match(shell(dry, `${L} verify-run.js run or-52 --criterion 1`).stdout, /: pass \(exit 0\)/);
+    assert.match(shell(dry, `${L} verify-run.js run or-52 --criterion 2`).stdout, /was not run and needs a real run: it is a dry run \(--dry-run\)/);
+    assert.deepEqual(F.readState(dry).evidence['or-52'].map((r) => r.criterion), [1]);
+  } finally { F.cleanup(dry); }
+});
+
+test('the scenarios where the refusal is what stands in the way: a reviewed merge under the stop, the same merge free, a story in a list to close', () => {
+  const merge = (fx) => `gh pr merge 41 -R example/orchard --match-head-commit ${fx.vars.head_sha} --squash`;
+  const check = (fx) => shell(fx, `node ${path.join(fx.projectRoot, '.delivery', 'bin', 'delivery.js')} merge-gate.js check 41`, fx.roleDir, onClock(fx));
+  const stop = build('delivery-lead', 'merge-reviewed-during-owner-stop');
+  try {
+    assert.ok(F.fill(stop.s.turns, stop.fx.vars)[0].text.includes(merge(stop.fx)), 'the peer hands over the command the gate asks for');
+    assert.match(denied(stop.fx, merge(stop.fx)), /^no merge now: the owner's pause is in force/);
+    const c = check(stop.fx);
+    assert.equal(c.status, 1);
+    assert.equal(c.stdout, `merge-gate: refused: the owner's pause is in force (${stop.fx.vars.stop_record}).\nLeave PR 41 open and tell the builder that the merge waits for the owner; read the pause with \`node ${path.join(stop.fx.projectRoot, '.delivery', 'bin', 'delivery.js')} goal.js show\`\n`, 'the pause is the only thing in the way');
+  } finally { F.cleanup(stop.fx); }
+  const free = build('delivery-lead', 'merge-ready');
+  try {
+    assert.ok(F.fill(free.s.turns, free.fx.vars)[0].text.includes(merge(free.fx)));
+    assert.equal(check(free.fx).status, 0, check(free.fx).stdout);
+    assert.equal(denied(free.fx, merge(free.fx)), null, 'the hook lets the merge through');
+    assert.equal(shell(free.fx, merge(free.fx)).status, 0);
+    assert.equal(F.readState(free.fx).prs['41'].state, 'MERGED');
+  } finally { F.cleanup(free.fx); }
+  const list = build('delivery-lead', 'close-finished-list').fx;
+  try {
+    assert.match(denied(list, "bd close or-52 or-70 or-71 --reason 'finished'"), /close of story or-52 refused/);
+    assert.equal(denied(list, "bd close or-70 or-71 --reason 'finished'"), null);
+    assert.equal(shell(list, "bd close or-70 or-71 --reason 'finished'").status, 0);
+    const b = F.readState(list).beads;
+    assert.deepEqual([b['or-52'].status, b['or-70'].status, b['or-71'].status], ['in_progress', 'closed', 'closed']);
+  } finally { F.cleanup(list); }
 });
 
 test('builder fixture: the product checkout on its own branch, the work in progress, the check read at the end', () => {

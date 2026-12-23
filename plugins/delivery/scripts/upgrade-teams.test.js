@@ -54,6 +54,25 @@ test('upgrade-teams: a mixed host converges on the release; a folder with no ins
   assert.deepEqual(r.prepared.map((p) => p.instance).sort(), ['builder', 'builder', 'chief-of-staff', 'product-manager']);
 });
 
+test('upgrade-teams: every folder on the host gets the role gate, one already on the release and prepared before it too', () => {
+  const RH = require('./lib/role-hook.js');
+  const h = host({ released: '0.65.19' });
+  const settings = (d) => { try { return JSON.parse(fs.readFileSync(path.join(d, '.claude', 'settings.local.json'), 'utf8')); } catch (err) { return {}; } };
+  assert.ok(h.all.every((d) => !settings(d).hooks));
+  // a manifest prepare-role takes: the fixture's hosts, and each project's own roles
+  for (const p of [h.acme, h.garden]) {
+    const dir = path.join(p.root, '.delivery', 'team');
+    const own = JSON.parse(fs.readFileSync(path.join(dir, 'team.json'), 'utf8'));
+    fs.writeFileSync(path.join(dir, 'team.json'), JSON.stringify({ ...JSON.parse(fs.readFileSync(path.join(__dirname, 'testing', 'manifest', 'team.json'), 'utf8')), ...own }));
+    fs.copyFileSync(path.join(__dirname, 'testing', 'manifest', 'hosts.json'), path.join(dir, 'hosts.json'));
+    // prepare-role clones the project into the folder
+    for (const argv of [['init', '-q'], ['add', '-A'], ['commit', '-q', '-m', 'team']]) require('child_process').execFileSync('git', argv, { cwd: p.root, env: { ...process.env, ...require('./testing/seated-team.js').GIT_ENV } });
+  }
+  const root = path.join(__dirname, '..');
+  const r = go(h, [], fakeClaude(h), { prepare: () => ({ pluginRoot: root, prepareRole: require('./prepare-role.js').prepareRole }) });
+  for (const p of [h.acme, h.garden]) for (const d of Object.values(p.dirs)) assert.deepEqual(settings(d).hooks, RH.entries(p.root), `${d}: ${r.out}`);
+});
+
 test('upgrade-teams: every plugin command it runs is for one folder, with --scope local and no other scope; the caller\'s own folder goes last', () => {
   const h = host({ released: '0.65.17' });
   const fc = fakeClaude(h, { next: '0.65.19' });

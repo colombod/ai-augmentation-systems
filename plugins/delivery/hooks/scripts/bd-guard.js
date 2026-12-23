@@ -556,7 +556,7 @@ async function gateChecks({ command, roleId, actor, instance, bd: rawBd, root, t
         out.deny = `Close of ${id} refused (D1): ${drift.detail}.\n${nextStep(roleId, `${script('ready.js')} ${id} --record --owner-record <dec-...>, then new evidence rows`, `${id} criteria-changed`)}`;
         return finish();
       }
-      const done = G.doneCheck({ story: inp.story, bead, rows: inp.rows, surface: inp.surface, noSurface: inp.noSurface, instances: inp.instances, recordOk });
+      const done = G.doneCheck({ story: inp.story, bead, rows: inp.rows, surface: inp.surface, noSurface: inp.noSurface, instances: inp.instances, recordOk, script: inp.checkScript });
       if (!(bead.metadata || {}).ready_hash) {
         add(id, 'close-not-ready', 'R-11', 'closed without the done gate: the story was never made ready (ready.js --record), so no agreed criteria were checked');
         continue;
@@ -577,4 +577,4 @@ async function gateChecks({ command, roleId, actor, instance, bd: rawBd, root, t
   return finish();
 }
 
-module.exports = { bdCalls, parseBd, decideBd, staleHoursOf, gateChecks, budgeted };
+module.exports = { CLOSES, bdCalls, parseBd, decideBd, staleHoursOf, gateChecks, budgeted };

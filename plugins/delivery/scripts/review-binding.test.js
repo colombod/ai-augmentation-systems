@@ -45,7 +45,7 @@ test('B1: the pull request\'s author is the builder whose branch it is; Refs to 
 test('I1: only the reviewer requested for that pull request and head records; the Delivery Manager records only the subagent it asked', () => {
   const h = setup();
   h.review('delivery-lead', 'request 478 --reviewer agent-r1');
-  assert.match(h.rec('builder-2', '').out, /builder-2 was not asked to review PR 478 at a1b2c3d4e5f6\.\nAsk for it: `node \$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/review\.js request 478 --reviewer builder-2`/);
+  assert.match(h.rec('builder-2', '').out, /builder-2 was not asked to review PR 478 at a1b2c3d4e5f6\.\nAsk for it: `node [^`$]+\breview\.js request 478 --reviewer builder-2`/);
   assert.match(h.rec('delivery-lead', '--by agent-r2').out, /agent-r2 was not asked to review PR 478/);
   assert.match(h.rec('delivery-lead', '--by agent-r1', H2).out, /agent-r1 was not asked to review PR 478 at b2c3d4e5f607/);
   assert.equal(h.rec('delivery-lead', '--by agent-r1').code, 0);
@@ -160,7 +160,7 @@ test('Copilot 440 and 449: a stale --head returns the refusal; merged is idempot
   bd.update = () => { throw new Error('bd: database locked'); };
   const first = mergeGate.main(['merged', '478'], { who, bd, gh });
   assert.equal(first.code, 1, first.out);
-  assert.match(first.out, /ex-vault-0n9-3: not marked merged \(bd: database locked\)\.\nRetry: `node \$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/merge-gate\.js merged 478`/);
+  assert.match(first.out, /ex-vault-0n9-3: not marked merged \(bd: database locked\)\.\nRetry: `node [^`$]+\bmerge-gate\.js merged 478`/);
   bd.update = update;
   const again = mergeGate.main(['merged', '478'], { who, bd, gh });
   assert.equal(again.code, 0, again.out);

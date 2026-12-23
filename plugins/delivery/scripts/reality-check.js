@@ -8,7 +8,7 @@
 //       with no story file has the criteria it states pinned (metadata.criteria_hash); after its deploy they
 //       change only under the owner's record (--owner-record), which voids the evidence recorded before it
 //   reality-check.js refine <bead> [--criterion <n> (--step <k> | --add-step) | --setup <k>]
-//       [--action ..] [--expect ..] [--command ..] [--match .. [--literal|--regex] [--sample ..]] [--as-role|--no-as-role] [--capture a,b] [--pass-rule ..] [--account <name>] [--read-on-screen ..]
+//       [--action ..] [--expect ..] [--command ..] [--match .. [--literal|--regex] [--sample ..]] [--as-role|--no-as-role] [--dry-run|--no-dry-run '<why>'] [--capture a,b] [--pass-rule ..] [--account <name>] [--read-on-screen ..]
 //       [--precondition <o-id>]   Delivery Manager: edit the shared script (the only way to change it). A match
 //       is literal text unless --regex makes it a pattern; one holding regex characters needs --literal or
 //       --regex; --sample is output it must be found in (lib/match-mode.js)
@@ -30,9 +30,9 @@ const MM = require('./lib/match-mode.js');
 const { tupleOf, TUPLE } = require('./lib/surface.js');
 const { whoAmI, gateInputs, writerProblem, ownerRecord, recordChecker, EVIDENCE_WRITERS } = require('./lib/gate-context.js');
 
-const USAGE = 'usage: reality-check.js plan <bead> [--attempts <n>] [--minutes <n>] [--owner-record dec-...] | refine <bead> --from <file> [--unchecked <why>] | refine <bead> [--criterion <n> (--step <k>|--add-step) | --setup <k>] [--unchecked <why>] [--action ..] [--expect ..] [--command ..] [--match .. [--literal|--regex] [--sample ..]] [--as-role|--no-as-role] [--capture a,b] [--pass-rule ..] [--account <name>] [--read-on-screen ..] [--precondition <o-id>] | show <bead> | run-record <bead> --criterion <n> --result pass|fail --artifact <path> --observed-version <v> [--host h] [--app a] [--mode m] [--install-artifact x]\n  a --match is literal text by default (found with String.includes); one holding a regex character needs --literal (as written) or --regex (a pattern); --sample <output> refuses a match not found in it';
+const USAGE = 'usage: reality-check.js plan <bead> [--attempts <n>] [--minutes <n>] [--owner-record dec-...] | refine <bead> --from <file> [--unchecked <why>] | refine <bead> [--criterion <n> (--step <k>|--add-step) | --setup <k>] [--unchecked <why>] [--action ..] [--expect ..] [--command ..] [--match .. [--literal|--regex] [--sample ..]] [--as-role|--no-as-role] [--dry-run|--no-dry-run <why>] [--capture a,b] [--pass-rule ..] [--account <name>] [--read-on-screen ..] [--precondition <o-id>] | show <bead> | run-record <bead> --criterion <n> --result pass|fail --artifact <path> --observed-version <v> [--host h] [--app a] [--mode m] [--install-artifact x]\n  a --match is literal text by default (found with String.includes); one holding a regex character needs --literal (as written) or --regex (a pattern); --sample <output> refuses a match not found in it';
 const VALUE = ['--criterion', '--result', '--artifact', '--observed-version', '--attempts', '--minutes', '--project', '--host', '--app', '--mode', '--install-artifact',
-  '--step', '--setup', '--action', '--expect', '--command', '--match', '--sample', '--capture', '--pass-rule', '--account', '--read-on-screen', '--precondition', '--from', '--owner-record', '--unchecked'];
+  '--step', '--setup', '--action', '--expect', '--command', '--match', '--sample', '--capture', '--pass-rule', '--account', '--read-on-screen', '--precondition', '--from', '--owner-record', '--unchecked', '--no-dry-run'];
 // a test account is named, never given: anything that looks like a password or token is refused
 const SECRETISH = /pass(?:word|wd)?|secret|token|api[_-]?key|[:=]\S|\b[A-Za-z0-9+/_-]{24,}\b/i;
 const DEFAULT_CAP = { attempts: 2, minutes: 30 };
@@ -48,6 +48,7 @@ function parse(argv) {
     else if (a === '--literal') out.literal = true;
     else if (a === '--as-role') out.as_role = true;
     else if (a === '--no-as-role') out.as_role = false;
+    else if (a === '--dry-run') out.dry_run = true;
     else if (VALUE.includes(a)) { if (argv[i + 1] === undefined) throw new Error(`${a} needs a value`); out[a.slice(2).replace(/-/g, '_')] = argv[++i]; }
     else if (a.startsWith('--')) throw new Error(`unknown option ${a}`);
     else out._.push(a);
@@ -305,10 +306,12 @@ function publish(root, id, cap) {
 // hashed. Prose (action, expect) is left out: rewording it changes nothing that is run, so it must not
 // read as a changed check. run-record stamps it on each row, so a3.js close can tell whether the failed
 // criterion's check changed between a fail and a later pass on the same build (a3-reality-checker-28).
-// A row does not say which step failed, so the hash covers the criterion's steps.
+// A row does not say which step failed, so the hash covers the criterion's steps. A step declared a dry run, or whose
+// dry run was declared the check itself, adds that and the reason; any other step hashes as it always did.
 const normCommand = (c) => (c ? String(c).trim().replace(/\s+/g, ' ') : null);
 function stepHash(group) {
-  const steps = ((group && group.steps) || []).map((x) => [x.n, normCommand(x.command), x.match || null, x.match_mode || null, x.as_role === true]);
+  const CC = require('./lib/check-command.js');
+  const steps = ((group && group.steps) || []).map((x) => [x.n, normCommand(x.command), x.match || null, x.match_mode || null, x.as_role === true, ...(CC.overrideOf(x) ? [['no-dry-run', CC.overrideOf(x).why]] : x.dry_run === true ? ['dry-run'] : [])]);
   return crypto.createHash('sha256').update(JSON.stringify([steps, (group && group.pass_rule) || null])).digest('hex').slice(0, 12);
 }
 
@@ -340,6 +343,13 @@ function runRecord(who, store, id, a, { cwd, env, now, verifyRecord }) {
   const n = Number(a.criterion);
   const group = (script.criteria || []).find((g) => g.criterion === n);
   if (!group) return refuse(`criterion ${a.criterion} is not in the script (${(script.criteria || []).map((g) => g.criterion).join(', ') || 'none'}): its probe runs as a test`);
+  // a pass typed for a step that is a dry run is no pass (verify-run.js refuses to run one, for the same reason)
+  if (a.result === 'pass') {
+    const CC = require('./lib/check-command.js');
+    const dry = (group.steps || []).map((x) => ({ n: x.n, flag: CC.dryRun(x, group.text) })).find((x) => x.flag);
+    if (dry) return refuse(`criterion ${n} step ${dry.n} is a dry run (${dry.flag}), so it is no pass: not run, needs a real run. Nothing is recorded.\nMessage the Delivery Manager to give the step a command that really does the work (reality-check.js refine ${id} --criterion ${n} --step ${dry.n} --command ...)`);
+  }
+  const overrides = (group.steps || []).map((x) => ({ step: x.n, ...require('./lib/check-command.js').overrideOf(x) })).filter((x) => x.why);
   // the steps that were run must be the ones for this wording of the criterion
   const inp = gateInputs(who.root, bead, { bd: store, team: who.team });
   const current = inp.checkStory && inp.checkStory.criteria.find((c) => c.n === n);
@@ -363,7 +373,7 @@ function runRecord(who, store, id, a, { cwd, env, now, verifyRecord }) {
   const argv = ['add', id, '--criterion', String(n), '--result', a.result, '--surface', script.surface.id, '--sha', m.deployed_sha, '--run', `${script.id}#${capture.path}`];
   // the tuple observed is the script's (what was set up), overridden by what the checker saw
   for (const k of TUPLE) { const v = a[k] !== undefined ? a[k] : script.surface[k]; if (v !== undefined) argv.push(`--${k.replace('_', '-')}`, v); }
-  const r = require('./evidence.js').main(argv, { cwd, env, bd: store, now, verifyRecord, who, via: { by: LABEL, capture, observed_version: seen, step_hash: stepHash(group) } });
+  const r = require('./evidence.js').main(argv, { cwd, env, bd: store, now, verifyRecord, who, via: { by: LABEL, capture, observed_version: seen, step_hash: stepHash(group), overrides } });
   const out = [r.out.replace(/^evidence\.js: /, 'reality-check.js: ')];
   if (retry && r.row) {
     const w = W.record(who.root, { kind: 'reality-retry', rule: 'R-33', bead: id, detail: `criterion ${n} run again on ${String(m.deployed_sha).slice(0, 12)} after a fail, with no new deploy`, raisedBy: who.instance, instance: who.instance, now });
@@ -384,10 +394,14 @@ function refine(who, id, a, at, cwd, check = {}) {
   const s = readScript(who.root, id);
   if (!s) return refuse(`no reality-check script for ${id}: plan it first (reality-check.js plan ${id})`);
   if (a.unchecked !== undefined && !String(a.unchecked).trim()) return refuse('--unchecked needs the reason the command is saved without its check');
+  if (a.no_dry_run !== undefined && !reasonOk(a.no_dry_run)) return refuse(NO_REASON);
+  if (a.no_dry_run !== undefined && a.dry_run) return refuse('--dry-run and --no-dry-run contradict each other: give one');
   if (a.from !== undefined) return refineFrom(who, id, s, a, at, cwd, check);
   let touched = null;
   let matchLine = null;
-  const fields = (step) => {
+  let dryLine = null;
+  const CC = require('./lib/check-command.js');
+  const fields = (step, text) => {
     if (a.action !== undefined) step.action = a.action;
     if (a.expect !== undefined) step.expect = a.expect;
     // a command-line surface: verify-run.js runs this at the deployed sha and decides pass or fail from it
@@ -411,6 +425,11 @@ function refine(who, id, a, at, cwd, check = {}) {
     // clears; --as-role keeps it for this step only, and only for the one form asRoleProblem allows
     if (a.as_role === true) step.as_role = true;
     if (a.as_role === false) delete step.as_role;
+    // a step declared a dry run never counts as a pass (lib/check-command.js dryRun)
+    // --no-dry-run '<why>' declares its dry run the check itself, for the command it has now: a new one is looked at afresh
+    if (a.command !== undefined && step.dry_run === false) CC.clearDryRun(step);
+    if (a.dry_run === true) { CC.clearDryRun(step); step.dry_run = true; }
+    if (a.no_dry_run !== undefined) dryLine = `step ${step.n || a.setup}: ${CC.declareNoDryRun(step, { why: a.no_dry_run, by: who.instance, at, text })}`;
     if (a.capture !== undefined) step.capture = a.capture.split(',').map((x) => x.trim()).filter(Boolean);
     return step.as_role ? asRoleProblem(step.command, { projectRoot: who.root }) : null;
   };
@@ -421,14 +440,14 @@ function refine(who, id, a, at, cwd, check = {}) {
     if (a.add_step) {
       if (!a.action || !a.expect) return { code: 2, out: 'reality-check.js: --add-step needs --action and --expect' };
       const step = { n: g.steps.length + 1, capture: ['screenshot', 'page-text'] };
-      const p = fields(step);
+      const p = fields(step, g.text);
       if (p) return refuse(p);
       g.steps.push(step);
       changed.push(`criterion ${g.criterion} step ${step.n} added`);
     } else if (a.step !== undefined) {
       const step = g.steps.find((x) => x.n === Number(a.step));
       if (!step) return refuse(`criterion ${g.criterion} has no step ${a.step} (1..${g.steps.length})`);
-      const p = fields(step);
+      const p = fields(step, g.text);
       if (p) return refuse(p);
       changed.push(`criterion ${g.criterion} step ${step.n}`);
     }
@@ -448,13 +467,13 @@ function refine(who, id, a, at, cwd, check = {}) {
   if (a.read_on_screen !== undefined) { s.artifact = { ...s.artifact, read_on_screen: a.read_on_screen }; changed.push('version on screen'); }
   if (a.precondition !== undefined) { s.preconditions = [...new Set([...(s.preconditions || []), a.precondition])]; changed.push('preconditions'); }
   if (!changed.length) return { code: 2, out: USAGE };
-  const dry = touched ? checkCommands([{ label: changed[0], step: touched }], a, check) : { lines: [], flagged: [] };
+  const dry = touched ? checkCommands([{ label: changed[0], step: touched, text: ((s.criteria || []).find((x) => x.criterion === Number(a.criterion)) || {}).text }], a, check) : { lines: [], flagged: [] };
   if (dry.refusal) return dry.refusal;
   if (touched) markUnchecked(touched, a, dry.flagged.includes(0));
   s.refined_by = who.instance;
   s.refined_at = at;
   fs.writeFileSync(path.join(who.root, scriptRel(id)), `${JSON.stringify(s, null, 2)}\n`);
-  return { code: 0, out: [`${scriptRel(id)}: ${changed.join(', ')}`, ...(matchLine ? [matchLine] : []), ...dry.lines].join('\n') };
+  return { code: 0, out: [`${scriptRel(id)}: ${changed.join(', ')}`, ...(matchLine ? [matchLine] : []), ...(dryLine ? [dryLine] : []), ...dry.lines].join('\n') };
 }
 
 // Each new command is checked before it is saved, without running it (lib/check-command.js): this lane
@@ -467,13 +486,15 @@ function checkCommands(items, a, { pluginRoot = path.join(__dirname, '..') } = {
   const lines = [];
   const problems = [];
   const flagged = [];
-  items.forEach(({ label, step }, i) => {
+  items.forEach(({ label, step, text }, i) => {
     const mine = CC.testFileProblems(step.command, pluginRoot);
     if (mine.length) flagged.push(i);
     for (const p of mine) problems.push(`${label}: ${p}`);
     if (CC.endsInPipe(step.command)) lines.push(`warning: ${label}: ${CC.PIPE_WARNING}`);
     const chained = CC.exitChained(step.command);
     if (chained.length) lines.push(`warning: ${label}: ${CC.chainWarning(chained)}`);
+    const dryFlag = CC.dryRun(step, text);
+    if (dryFlag) lines.push(`warning: ${label}: it is a dry run (${dryFlag}): the runner will not run it and no pass can rest on it. Give the step a command that really does the work. (Only where the criterion is itself a syntax check or about a dry run: --no-dry-run '<why>', which stays on the evidence.)`);
   });
   if (problems.length && a.unchecked === undefined) {
     return { refusal: refuse(`${problems.join('; ')}; nothing is saved.\nFix the command, or save it as it is with --unchecked '<why it cannot be checked here>'`) };
@@ -481,16 +502,19 @@ function checkCommands(items, a, { pluginRoot = path.join(__dirname, '..') } = {
   if (problems.length) lines.push(`saved unchecked (${String(a.unchecked).trim()}): ${problems.join('; ')}`);
   return { lines, flagged };
 }
+const NO_REASON = '--no-dry-run needs the reason this dry run is itself the check (a syntax check, or a criterion about a dry run); for anything else give the step a command that really does the work';
+const reasonOk = (v) => typeof v === 'string' && /\w/.test(v) && !v.trim().startsWith('--');
 const markUnchecked = (step, a, isFlagged) => { if (isFlagged && a.unchecked !== undefined) step.unchecked = String(a.unchecked).trim(); else delete step.unchecked; };
 
-// refine --from <file>: { "<criterion>": { command, match, [step], [as_role] } }. Drafted commands hold
+// refine --from <file>: { "<criterion>": { command, match, [step], [as_role], [dry_run],
+// [dry_run_why] } } (dry_run false needs its reason, as --no-dry-run does). Drafted commands hold
 // single quotes, which a lane that refuses quote-escaping cannot pass as --command; a file carries them
 // as data. The whole file is checked before anything is written, so a bad entry changes nothing.
 // match_mode (literal or regex) says how match is read, as --literal and --regex do; sample, when given,
 // is output the match must be found in (lib/match-mode.js).
-const FROM_KEYS = new Set(['command', 'match', 'match_mode', 'sample', 'step', 'as_role']);
+const FROM_KEYS = new Set(['command', 'match', 'match_mode', 'sample', 'step', 'as_role', 'dry_run', 'dry_run_why']);
 function refineFrom(who, id, s, a, at, cwd = process.cwd(), check = {}) {
-  const other = ['criterion', 'step', 'setup', 'add_step', 'command', 'match', 'regex', 'literal', 'sample', 'action', 'expect', 'as_role', 'capture', 'pass_rule', 'account', 'read_on_screen', 'precondition'].find((k) => a[k] !== undefined);
+  const other = ['criterion', 'step', 'setup', 'add_step', 'command', 'match', 'regex', 'literal', 'sample', 'action', 'expect', 'as_role', 'dry_run', 'no_dry_run', 'capture', 'pass_rule', 'account', 'read_on_screen', 'precondition'].find((k) => a[k] !== undefined);
   if (other) return { code: 2, out: `reality-check.js: --from takes no other option (got --${other.replace(/_/g, '-')}); run that refine on its own` };
   let text;
   try { text = fs.readFileSync(path.resolve(cwd, a.from), 'utf8'); } catch (e) { return refuse(`cannot read ${a.from} (${e.code || e.message})`); }
@@ -513,6 +537,9 @@ function refineFrom(who, id, s, a, at, cwd = process.cwd(), check = {}) {
     if (chosen.problem) return refuse(`${a.from}: criterion ${n}: ${chosen.problem.replace(/--literal/g, '"match_mode": "literal"').replace(/--regex/g, '"match_mode": "regex"').replace(/--sample/g, 'sample').replace(/--match/g, 'match')}`);
     e.match_mode = chosen.mode;
     if (e.as_role !== undefined && typeof e.as_role !== 'boolean') return refuse(`${a.from}: criterion ${n}: as_role must be true or false`);
+    if (e.dry_run !== undefined && typeof e.dry_run !== 'boolean') return refuse(`${a.from}: criterion ${n}: dry_run must be true or false`);
+    if (e.dry_run === false && !reasonOk(e.dry_run_why)) return refuse(`${a.from}: criterion ${n}: ${NO_REASON.replace('--no-dry-run needs', 'dry_run false needs, in dry_run_why,')}`);
+    if (e.dry_run !== false && e.dry_run_why !== undefined) return refuse(`${a.from}: criterion ${n}: dry_run_why goes with "dry_run": false`);
     const v = require('./lib/launcher.js').versionFree(e.command, who.root);
     if (v.problem) return refuse(`${a.from}: criterion ${n}: ${v.problem}`);
     e.command = v.command;
@@ -526,20 +553,25 @@ function refineFrom(who, id, s, a, at, cwd = process.cwd(), check = {}) {
   }
   if (!plan.length) return refuse(`${a.from} names no criterion`);
   // every command is checked before any is applied: one that is refused changes nothing
-  const dry = checkCommands(plan.map(({ n, step, e }) => ({ label: `criterion ${n} step ${step.n}`, step: { command: e.command, match: e.match } })), a, check);
+  const dry = checkCommands(plan.map(({ n, step, e }) => ({ label: `criterion ${n} step ${step.n}`, step: { command: e.command, match: e.match, ...(e.dry_run === false ? { dry_run: false, dry_run_why: e.dry_run_why, dry_run_by: who.instance } : { dry_run: e.dry_run === true || step.dry_run === true }) }, text: ((s.criteria || []).find((x) => x.criterion === n) || {}).text })), a, check);
   if (dry.refusal) return dry.refusal;
-  for (const { step, e } of plan) {
+  const CC = require('./lib/check-command.js');
+  const dryLines = [];
+  for (const { n, step, e } of plan) {
     step.command = e.command;
     step.match = e.match;
     step.match_mode = e.match_mode;
     if (e.as_role === true) step.as_role = true;
     if (e.as_role === false) delete step.as_role;
+    if (step.dry_run === false || e.dry_run === true) CC.clearDryRun(step);
+    if (e.dry_run === true) step.dry_run = true;
+    if (e.dry_run === false) dryLines.push(`criterion ${n} step ${step.n}: ${CC.declareNoDryRun(step, { why: e.dry_run_why, by: who.instance, at, text: ((s.criteria || []).find((x) => x.criterion === n) || {}).text })}`);
     markUnchecked(step, a, dry.flagged.includes(plan.findIndex((x) => x.step === step)));
   }
   s.refined_by = who.instance;
   s.refined_at = at;
   fs.writeFileSync(path.join(who.root, scriptRel(id)), `${JSON.stringify(s, null, 2)}\n`);
-  return { code: 0, out: [`${scriptRel(id)}: ${plan.map(({ n, step }) => `criterion ${n} step ${step.n}`).join(', ')}`, ...plan.map(({ n, step }) => `criterion ${n} step ${step.n} ${MM.describe(step.match, step.match_mode)}`), ...dry.lines].join('\n') };
+  return { code: 0, out: [`${scriptRel(id)}: ${plan.map(({ n, step }) => `criterion ${n} step ${step.n}`).join(', ')}`, ...plan.map(({ n, step }) => `criterion ${n} step ${step.n} ${MM.describe(step.match, step.match_mode)}`), ...dryLines, ...dry.lines].join('\n') };
 }
 
 // open reality-check beads, for /delivery:team

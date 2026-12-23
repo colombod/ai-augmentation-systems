@@ -1,0 +1,442 @@
+// hooks/scripts/role-gate.test.js — the gates a role session cannot skip: the merge, the close of a story, the answer
+// owed to a peer. The session is read from a process tree (testing/fake-procs.js); the end-to-end tests at the end run
+// the stub prepare-role.js writes, as Claude Code runs it, under a stand-in session.
+require('../../scripts/testing/role-env.js').clearRoleEnv();
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const S = path.join(__dirname, '..', '..', 'scripts');
+const { makeProject, storyBead, memBd, addRow } = require(path.join(S, 'testing', 'gate-fixture.js'));
+const { goalProject, ownerSets } = require(path.join(S, 'testing', 'goal-fixture.js'));
+const FP = require(path.join(S, 'testing', 'fake-procs.js'));
+const SI = require(path.join(S, 'lib', 'session-identity.js'));
+const G = require(path.join(S, 'lib', 'gates.js'));
+const RH = require(path.join(S, 'lib', 'role-hook.js'));
+const review = require(path.join(S, 'review.js'));
+const { loadManifest } = require(path.join(S, 'lib', 'manifest.js'));
+const RG = require('./role-gate.js');
+
+const PLUGIN = path.join(__dirname, '..', '..');
+const BEAD = 'ex-vault-0n9-3';
+const H1 = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
+const H2 = 'b2c3d4e5f60718293a4b5c6d7e8f901234567890';
+const MERGE = `gh pr merge 478 -R example/example --match-head-commit ${H1} --squash`;
+const REST = `gh api -X PUT repos/example/example/pulls/478/merge -f sha=${H1} -f merge_method=squash`;
+
+// a project where its role folders sit beside it, one story, one pull request; passed: an independent review stands
+function seat({ passed = true } = {}) {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'role-gate-'));
+  const root = path.join(base, 'example');
+  fs.renameSync(makeProject(), root);
+  const product = path.join(base, 'product');
+  fs.mkdirSync(product);
+  spawnSync('git', ['init', '-q'], { cwd: product });
+  const teamFile = path.join(root, '.delivery', 'team', 'team.json');
+  fs.writeFileSync(teamFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(teamFile, 'utf8')), product_github: 'example/example', product_url: product }));
+  const dir = (instance) => {
+    const d = path.join(base, 'example-team', instance);
+    fs.mkdirSync(path.join(d, '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(d, '.delivery-role.json'), JSON.stringify({ instance, role: instance.replace(/-\d+$/, ''), project_root: root, actor: `dev@pc/${instance}` }));
+    return d;
+  };
+  const bd = memBd([storyBead({ metadata: { authors: [{ actor: 'dev@pc/builder-1', role: 'builder' }] } }),
+    { id: 'ex-chore-1', title: 'Tidy the notes', status: 'open', labels: ['chore'], metadata: {} }]);
+  const pr = { headRefOid: H1, headRefName: 'team/builder-1', state: 'OPEN', mergeable: 'MERGEABLE', statusCheckRollup: [{ __typename: 'CheckRun', name: 'test', status: 'COMPLETED', conclusion: 'SUCCESS' }],
+    files: [{ path: 'src/import.js', additions: 12, deletions: 3 }], body: `Imports a CSV.\n\nRefs ${BEAD}\nDoc-impact: none (a test fixture)`, title: 'Import a CSV' };
+  const gh = () => ({ ...pr });
+  const team = loadManifest(root).team;
+  const who = (instance) => ({ root, team, instance, roleId: instance.replace(/-\d+$/, ''), actor: `dev@pc/${instance}`, roleDir: dir(instance) });
+  if (passed) {
+    const call = (argv) => { const r = review.main(argv, { bd, gh, who: who('delivery-lead') }); assert.equal(r.code, 0, r.out); };
+    call(['request', '478', '--reviewer', 'agent-1']);
+    call(['record', '478', '--head', H1, '--result', 'pass', '--by', 'agent-1', '--summary', 'criteria 1 and 2 hold; tests 41 passed']);
+  }
+  const identity = (instance) => SI.identify({ procs: instance ? FP.inSession(dir(instance)) : FP.noSession() });
+  const answer = (out) => { if (!out) return null; const h = JSON.parse(out).hookSpecificOutput; assert.equal(h.hookEventName, 'PreToolUse'); assert.equal(h.permissionDecision, 'deny'); return h.permissionDecisionReason; };
+  const pre = (instance, command, over = {}) => answer(RG.pre({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, ...over.event }, { identity: identity(instance), gh, bd, ...over.deps }));
+  // the owner's pause as the owner sets it: a real confirmation, its records brought into this project
+  const pause = (value = 'paused') => {
+    const t = goalProject();
+    const r = ownerSets(t, 'pause', value);
+    assert.ok(r.ok, JSON.stringify(r));
+    for (const f of fs.readdirSync(path.join(t.root, '.delivery'))) if (f !== 'team') fs.cpSync(path.join(t.root, '.delivery', f), path.join(root, '.delivery', f), { recursive: true });
+  };
+  return { base, root, dir, bd, gh, pr, pre, pause, who, identity };
+}
+const twoLines = (reason) => assert.ok(reason.split('\n').length <= 2 && !/\n\s+at /.test(reason), reason);
+
+// ---- A: the merge ----
+
+test('A: the Delivery Manager merges a reviewed head by either form; without the review each is refused with what to run', () => {
+  const ok = seat();
+  assert.equal(ok.pre('delivery-lead', MERGE), null);
+  assert.equal(ok.pre('delivery-lead', REST), null);
+  const none = seat({ passed: false });
+  for (const c of [MERGE, REST]) {
+    const r = none.pre('delivery-lead', c);
+    assert.match(r, /PR 478 has no independent review\.\n.*review\.js request 478/);
+    twoLines(r);
+  }
+});
+
+test('A: a merge of another head than the reviewed one, or outside the gate, is refused', () => {
+  const s = seat();
+  assert.ok(s.pre('delivery-lead', MERGE.replace(H1, H2)));
+  assert.match(s.pre('delivery-lead', `${MERGE} --admin`), /outside the gate/);
+  s.pr.headRefOid = H2;
+  assert.ok(s.pre('delivery-lead', MERGE), 'the branch moved after the review');
+});
+
+test('A: while the owner\'s pause is in force every merge is refused, the reviewed one too; after a resume it goes ahead', () => {
+  const s = seat();
+  s.pause('paused');
+  for (const c of [MERGE, REST, `cd /x && ${MERGE}`]) {
+    const r = s.pre('delivery-lead', c);
+    assert.match(r, /no merge now: the owner's pause is in force/, c);
+    assert.match(r, /Leave the pull request open/);
+    twoLines(r);
+  }
+  s.pause('off');
+  assert.equal(s.pre('delivery-lead', MERGE), null);
+});
+
+test('A: a pause that cannot be read, or not verified, refuses the merge', () => {
+  const s = seat();
+  const file = path.join(s.root, '.delivery', 'goal.json');
+  for (const text of ['{ not json', '[]', 'null']) {
+    fs.writeFileSync(file, text);
+    assert.match(s.pre('delivery-lead', MERGE), /no merge now: the owner's pause cannot be read/, text);
+  }
+  fs.writeFileSync(file, JSON.stringify({ fields: { pause: { value: 'paused', record: 'dec-chief-of-staff-000009' } } }));
+  assert.match(s.pre('delivery-lead', MERGE), /cannot be verified/);
+  fs.rmSync(file);
+  fs.mkdirSync(file);
+  assert.match(s.pre('delivery-lead', MERGE), /pause cannot be read/);
+});
+
+test('A: merge-gate.js check names the pause first, for a reviewed and an unreviewed pull request, and reads it as the hook does', () => {
+  const MG = require('../../scripts/merge-gate.js');
+  const checked = (s) => MG.main(['check', '478'], { who: s.who('delivery-lead'), gh: s.gh, bd: s.bd });
+  const ready = seat();
+  assert.equal(checked(ready).code, 0, checked(ready).out);
+  ready.pause('paused');
+  const r = checked(ready);
+  assert.equal(r.code, 1);
+  const lines = r.out.split('\n');
+  assert.match(lines[0], /^merge-gate: refused: the owner's pause is in force \(.+\)\.$/);
+  assert.match(lines[1], /^Leave PR 478 open and tell the builder that the merge waits for the owner; read the pause with `[^`]*goal\.js show`$/);
+  assert.equal(lines.length, 2, 'nothing else is missing, and no merge command is printed');
+  const none = seat({ passed: false });
+  none.pause('paused');
+  const u = checked(none).out.split('\n');
+  assert.match(u[0], /^merge-gate: refused: the owner's pause is in force/);
+  assert.equal(u[2], 'Not only the pause, for after the owner lifts it: PR 478 has no independent review.');
+  assert.doesNotMatch(u.join('\n'), /review\.js request|gh pr merge/, 'no work is offered that the pause holds too');
+  none.pause('off');
+  assert.match(checked(none).out, /^merge-gate: refused: PR 478 has no independent review\.\n/);
+  // what the hook refuses as unreadable or unverified, check refuses with the same reason
+  const s = seat();
+  const file = path.join(s.root, '.delivery', 'goal.json');
+  for (const text of ['{ not json', '[]', 'null', JSON.stringify({ fields: { pause: { value: 'paused', record: 'dec-chief-of-staff-000009' } } })]) {
+    fs.writeFileSync(file, text);
+    const said = checked(s);
+    const why = /no merge now: (.*)\.$/m.exec(s.pre('delivery-lead', MERGE))[1];
+    assert.equal(said.code, 1, text);
+    assert.equal(said.out.split('\n')[0], `merge-gate: refused: ${why}.`, text);
+  }
+});
+
+test('A: every other role is told to message the Delivery Manager, whatever the review says', () => {
+  const s = seat();
+  for (const inst of ['builder-1', 'chief-of-staff', 'product-manager', 'staffing']) for (const c of [MERGE, REST]) assert.match(s.pre(inst, c), /Delivery Manager's\.\nMessage the Delivery Manager/, `${inst}: ${c}`);
+});
+
+test('A: the merge is found however the command is written', () => {
+  const s = seat({ passed: false });
+  const forms = [`cd /x && ${MERGE}`, `GH_TOKEN=x ${MERGE}`, `env GH_TOKEN=x ${MERGE}`, `bash -c '${MERGE}'`, `sh -lc "${MERGE}"`, `git status\n${MERGE}`, `gh pr view 478; ${MERGE}`,
+    `(${MERGE})`, `if true; then ${MERGE}; fi`, `echo $(${MERGE})`, `'/usr/bin/gh' pr merge 478 -R example/example`, `"gh" 'pr' merge 478`, `gh \\\n  pr merge 478 -R example/example`, 'gh -R example/example pr merge 478',
+    'gh pr -R example/example merge 478', `timeout 60 ${MERGE}`, `echo '${MERGE}' | bash`, `bash <<'X'\n${MERGE}\nX`, `eval "${MERGE}"`, `cd x && ${REST}`, 'gh api --method PUT /repos/example/example/pulls/478/merge',
+    'gh pr merge 478 --auto', 'gh api -X "$M" repos/example/example/pulls/478/merge', `curl -X PUT https://api.github.com/repos/example/example/pulls/478/merge -d '{}'`,
+    "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'"];
+  for (const c of forms) assert.ok(s.pre('delivery-lead', c), c);
+  assert.ok(s.pre('delivery-lead', '', { event: { tool_name: 'mcp__github__merge_pull_request', tool_input: { pull_number: 478 } } }), 'a merge by an MCP tool');
+});
+
+test('a command that is no merge and no close is let through, words about one included', () => {
+  const s = seat({ passed: false });
+  for (const c of ['gh pr view 478', 'gh pr list --search merge', 'gh api repos/example/example/pulls/478/merge', `echo "${MERGE}"`, `git commit -m "run ${MERGE}"`, `cat > notes.md <<'X'\n${MERGE}\nbd close ${BEAD}\nX`,
+    'npm test', `bd show ${BEAD}`, `bd update ${BEAD} --status in_progress`, `bd update ${BEAD} --append-notes 'to close when done'`, 'kill 4242', 'systemctl --user stop delivery-role-x.service', 'claude plugin uninstall delivery', '']) {
+    assert.equal(s.pre('delivery-lead', c), null, c);
+  }
+});
+
+test('outside a role session nothing is said, whatever the command or its environment claims', () => {
+  const s = seat({ passed: false });
+  s.pause('paused');
+  for (const c of [MERGE, `DELIVERY_ROLE=delivery-lead ${MERGE}`, `bd close ${BEAD}`]) assert.equal(s.pre(null, c), null, c);
+});
+
+test('the role is the session\'s: a name in the command\'s environment gives a builder nothing', () => {
+  const s = seat();
+  assert.match(s.pre('builder-1', `DELIVERY_ROLE=delivery-lead DELIVERY_ROLE_DIR=${s.dir('delivery-lead')} ${MERGE}`), /Message the Delivery Manager/);
+  assert.match(s.pre('builder-1', `cd ${s.dir('delivery-lead')} && ${MERGE}`), /Message the Delivery Manager/);
+});
+
+test('when the gate itself fails, the merge is refused in two lines and a close goes ahead', () => {
+  const s = seat();
+  const boom = () => { throw new Error('the network is down\n    at Socket.x (net.js:1)'); };
+  const r = s.pre('delivery-lead', MERGE, { deps: { gh: boom } });
+  assert.match(r, /the merge gate could not run \(the network is down\), so the merge is refused\.\nRun: .*merge-gate\.js check 478/);
+  twoLines(r);
+  assert.equal(s.pre('delivery-lead', `bd close ${BEAD}`, { deps: { bd: { show: boom, list: boom } } }), null);
+  // a session whose role cannot be established: the same rule
+  const unclear = { kind: 'unclear', why: 'two role folders' };
+  const no = s.pre('delivery-lead', MERGE, { deps: { identity: unclear } });
+  assert.match(no, /which role this session has cannot be established here \(two role folders\)\.\nLeave the pull request open and message the Delivery Manager/);
+  assert.doesNotMatch(no, /merge-gate\.js|\bRun\b/, 'no command that would be refused the same way');
+  twoLines(no);
+  assert.equal(s.pre('delivery-lead', `bd close ${BEAD}`, { deps: { identity: unclear } }), null);
+});
+
+// how a merge or a close was hidden from the reader, in the forms a session writes without meaning to
+const HIDDEN = [(c) => `# let's do it now\n${c}`, (c) => `git status # it's clean\n${c}`, (c) => `echo hi; # don't wait\n# it's fine\n${c}`, (c) => `cat <<'X' > n.txt\nit's here\nX\n${c}`, (c) => `echo a#b's' && ${c}`];
+
+test('A: an apostrophe in a comment or a here-document hides no merge, the pause included', () => {
+  const s = seat({ passed: false });
+  for (const f of HIDDEN) assert.ok(s.pre('delivery-lead', f(MERGE)), f(MERGE));
+  s.pause('paused');
+  for (const f of HIDDEN) assert.match(s.pre('delivery-lead', f(MERGE)) || '', /no merge now: the owner's pause is in force/, f(MERGE));
+});
+
+test('A: a command that names a merge and whose quotes do not close is refused as unreadable; a merge only in a comment is none', () => {
+  const s = seat();
+  const r = s.pre('delivery-lead', `echo 'oops\n${MERGE}`);
+  assert.match(r, /names a merge and cannot be read/);
+  twoLines(r);
+  assert.equal(s.pre('delivery-lead', "echo 'oops"), null);
+  assert.equal(s.pre('delivery-lead', `npm test # then ${MERGE}`), null);
+});
+
+test('A: a pull request or commit body written as a quoted here-document is text; an unquoted one runs its substitutions', () => {
+  const s = seat({ passed: false });
+  const text = `1) checks\n2) \`gh pr merge 4\` is the Delivery Manager's, and so is \`bd close ${BEAD}\``;
+  for (const c of [`gh pr create --title x --body "$(cat <<'EOF'\n${text}\nEOF\n)"`, `git commit -m "$(cat <<'EOF'\n${text}\nEOF\n)"`]) assert.equal(s.pre('delivery-lead', c), null, c);
+  assert.ok(s.pre('delivery-lead', `git commit -m "$(cat <<'EOF'\n${text}\nEOF\n)" && ${MERGE}`), 'the merge after it is found');
+  for (const c of [`cat <<EOF\n$(${MERGE})\nEOF`, `cat <<EOF\n\`${MERGE}\`\nEOF`]) assert.ok(s.pre('delivery-lead', c), c);
+});
+
+test('A: a merge behind ${...}, a trap or bash -s meets the gate, and a mention of one in text a shell does not read is let through', () => {
+  const s = seat({ passed: false });
+  s.pause('paused');
+  for (const c of [`echo \${v/ #/}; ${MERGE}`, `trap '${MERGE}' EXIT`, `bash -s x <<'E'\n${MERGE}\nE`]) assert.match(s.pre('delivery-lead', c) || '', /no merge now/, c);
+  assert.match(s.pre('delivery-lead', `echo "$({ case a in a) bd close ${BEAD}\n;; b) echo;; esac\n}\n)" 'it'`) || '', /close of story/);
+  for (const c of [`bash -c 'echo "next: gh pr merge 4 (after review)" $(date)'`, `echo "gh pr merge 4"; echo 'npm test' | bash`, 'echo $[1<<2]; echo "gh pr merge 4"']) assert.equal(s.pre('builder-1', c), null, c);
+});
+
+test('A: the help text and turning auto-merge off are no merge', () => {
+  const s = seat({ passed: false });
+  for (const c of ['gh pr merge --help', 'gh pr merge 478 --disable-auto', 'gh pr merge 478 -R example/example --disable-auto']) assert.equal(s.pre('builder-1', c), null, c);
+  for (const c of [`gh pr merge --help && ${MERGE}`, `${MERGE} --auto`]) assert.ok(s.pre('builder-1', c), c);
+});
+
+test('who is gated: a role session, its subagents and background commands; no plain session, hosted or not; an identity that cannot be read merges nothing', () => {
+  const s = seat({ passed: false });
+  const plain = path.join(s.base, 'elsewhere');
+  fs.mkdirSync(plain);
+  const env = { DELIVERY_ROLE: 'delivery-lead', DELIVERY_ROLE_DIR: s.dir('delivery-lead') };
+  const as = (procs, command, event = {}) => s.pre(null, command, { event, deps: { identity: SI.identify({ procs }) } });
+  const close = `bd close ${BEAD}`;
+  const role = [FP.inSession(s.dir('delivery-lead')), FP.hostedSession(s.dir('delivery-lead')), FP.hostedSession(s.dir('delivery-lead'), { env: { DELIVERY_ROLE: 'builder-1' } })];
+  for (const p of role) for (const c of [MERGE, close]) assert.ok(as(p, c), c);
+  for (const more of [{ agent_id: 'a1', agent_type: 'general-purpose' }, { tool_input: { command: MERGE, run_in_background: true } }]) assert.ok(as(role[0], MERGE, more), 'the same session');
+  for (const p of [FP.inSession(plain), FP.hostedSession(plain), FP.hostedSession(plain, { env }), FP.hostedSession(plain, { env, unit: 'delivery-role-delivery-lead-0123abcd.service' }), FP.noSession()]) for (const c of [MERGE, close]) assert.equal(as(p, c), null, c);
+  // a session started as a role outside its folder, and processes that cannot be read
+  for (const p of [FP.inSession(plain, { env }), { platform: 'win32', unsupported: 'no reader for this platform' }]) {
+    assert.match(as(p, MERGE), /which role this session has cannot be established here/);
+    assert.equal(as(p, close), null);
+  }
+});
+
+test('a role variable in the hook\'s own environment decides nothing', () => {
+  const s = seat({ passed: false });
+  const keep = { ...process.env };
+  try {
+    Object.assign(process.env, { DELIVERY_ROLE: 'delivery-lead', DELIVERY_ROLE_DIR: s.dir('delivery-lead') });
+    assert.equal(s.pre(null, MERGE), null);
+    process.env.DELIVERY_ROLE_DROPPED = '1';
+    assert.match(s.pre('builder-1', MERGE), /Message the Delivery Manager/);
+    assert.match(s.pre('delivery-lead', `bd close ${BEAD}`), /close of story/);
+  } finally { for (const k of ['DELIVERY_ROLE', 'DELIVERY_ROLE_DIR', 'DELIVERY_ROLE_DROPPED']) { if (keep[k] === undefined) delete process.env[k]; else process.env[k] = keep[k]; } }
+});
+
+// ---- B: the close ----
+
+test('B: a close whose bead ids are not written out is refused, saying to write them; literal ids go ahead, several at once', () => {
+  const s = seat();
+  for (const c of [`for id in ${BEAD}; do bd close $id; done`, 'bd close "$ID"', `echo ${BEAD} | xargs bd close`, `echo ${BEAD} | xargs -n 1 bd close --reason done`, 'bd close $(bd list -q)', 'bd close `cat ids`', 'bd close ex-chore-1 "${ID}"', 'bd update "$ID" --status closed', 'bd label add "$ID" state-verified']) {
+    const r = s.pre('delivery-lead', c);
+    assert.match(r || '', /cannot be read/, c);
+    assert.match(r, /Write the bead ids out in the command/, c);
+    twoLines(r);
+  }
+  for (const c of ['bd close ex-chore-1 no-such-bead', 'bd close ex-chore-1 --reason "$WHY"', 'bd close --help']) assert.equal(s.pre('delivery-lead', c), null, c);
+  for (const f of HIDDEN) assert.match(s.pre('delivery-lead', f(`bd close ${BEAD}`)) || '', /close of story ex-vault-0n9-3 refused/, f('bd close'));
+});
+
+test('B: a story without its evidence is not closed nor marked verified; the refusal names what is missing and what to run', () => {
+  const s = seat();
+  for (const c of [`bd close ${BEAD} --reason done`, `bd close ex-chore-1 ${BEAD}`, `bd done ${BEAD}`, `bd update ${BEAD} --status closed`, `bd update ${BEAD} --status=closed`, `bd update ${BEAD} -s closed`, `cd /x && BEADS_DIR=/y bd close ${BEAD}`, `bash -c "bd close ${BEAD}"`]) {
+    const r = s.pre('delivery-lead', c);
+    assert.match(r || '', /close of story ex-vault-0n9-3 refused: criterion 1: .*criterion 2: /, c);
+    assert.match(r, /evidence\.js check ex-vault-0n9-3/);
+    twoLines(r);
+  }
+  for (const c of [`bd label add ${BEAD} state-verified`, `bd update ${BEAD} --add-label state-verified`]) assert.match(s.pre('delivery-lead', c) || '', /may not be marked verified/, c);
+  assert.match(s.pre('builder-1', `bd close ${BEAD}`), /message the Delivery Manager/);
+});
+
+test('B: a bead that is no story closes, and so does a story whose every criterion has its evidence', () => {
+  const s = seat();
+  assert.equal(s.pre('delivery-lead', 'bd close ex-chore-1'), null);
+  assert.equal(s.pre('delivery-lead', 'bd close no-such-bead'), null);
+  assert.equal(s.pre('delivery-lead', `bd label add ${BEAD} wave-2`), null);
+  // evidence as evidence.js writes it, on the deployed sha
+  const bead = s.bd.beads.get(BEAD);
+  bead.metadata.deployed_sha = H1;
+  bead.metadata.merged_at = '2026-10-13T08:30:00Z';
+  bead.metadata.deployed_at = '2026-10-13T09:00:00Z';
+  const story = G.parseStory(fs.readFileSync(path.join(s.root, '.delivery', 'stories', 'vault-0n9-3.md'), 'utf8'));
+  for (const c of story.criteria) {
+    addRow(s.root, s.bd, BEAD, { type: 'row', bead: BEAD, criterion: c.n, criterion_hash: G.criterionHash(c), result: 'pass', surface: 'S1', sha: H1, run: 'r1', by: 'reality-checker', via: 'reality-check',
+      tuple: { host: 'chatgpt.com', app: 'ChatGPT web', mode: 'plain chat', install_artifact: 'connector from the shipped plugin' }, actor: 'dev@pc/reality-checker', at: '2026-10-13T10:00:00Z' });
+  }
+  const d = require(path.join(S, 'evidence.js')).done(s.bd.show(BEAD), { ...require(path.join(S, 'lib', 'gate-context.js')).gateInputs(s.root, s.bd.show(BEAD), { bd: s.bd }) });
+  assert.ok(d.ok, JSON.stringify(d));
+  assert.equal(s.pre('delivery-lead', `bd close ${BEAD}`), null);
+  assert.equal(s.pre('delivery-lead', `bd label add ${BEAD} state-verified`), null);
+});
+
+test('B: a flag before the id hides no bead, whether it takes a value or not; the example fits a label', () => {
+  const s = seat();
+  const forms = ['-q', '-v', '--claim-next', '--continue', '--no-auto', '--suggest-next', '-f', '-qf', '--sandbox', '--readonly', '--global', '--profile', '--ignore-schema-skew', '--json', '--', '-r done', '-qr done', '-rdone', '--reason "$WHY"', '--session "$S"', '--reason-file "$F"', '--actor "$A"', '-C "$D"', '--dolt-auto-commit on'];
+  for (const f of forms) {
+    assert.equal(s.pre('delivery-lead', `bd close ${f} ex-chore-1`), null, f);
+    assert.match(s.pre('delivery-lead', `bd close ${f} ${BEAD}`) || '', /close of story ex-vault-0n9-3 refused/, f);
+    if (f !== '--') assert.match(s.pre('delivery-lead', `bd close ${BEAD} ${f}`) || '', /close of story ex-vault-0n9-3 refused/, f);
+  }
+  for (const c of [`bd update --sandbox --claim ${BEAD} -s closed`, `bd update -sclosed ${BEAD}`, `bd update --notes "$N" --status closed ${BEAD}`]) assert.match(s.pre('delivery-lead', c) || '', /close of story ex-vault-0n9-3 refused/, c);
+  assert.match(s.pre('delivery-lead', `bd label add -q ${BEAD} state-verified`) || '', /ex-vault-0n9-3 may not be marked verified/);
+  assert.match(s.pre('delivery-lead', 'bd label add "$ID" state-verified'), /\(bd label add <id> state-verified\)/);
+  assert.match(s.pre('delivery-lead', 'bd close "$ID"'), /\(bd close <id> <id> \.\.\.\)/);
+});
+
+// ---- the stub, as Claude Code runs it ----
+
+// a role folder whose hook runs this plugin's gate (or `gate`, a stand-in for it)
+function stubbed(s, { gate = null } = {}) {
+  let plugin = PLUGIN;
+  if (gate !== null) {
+    plugin = path.join(s.base, 'plugin');
+    fs.mkdirSync(path.join(plugin, '.claude-plugin'), { recursive: true });
+    fs.mkdirSync(path.join(plugin, 'hooks', 'scripts'), { recursive: true });
+    fs.mkdirSync(path.join(plugin, 'scripts'), { recursive: true });
+    fs.writeFileSync(path.join(plugin, 'scripts', 'watchdog.js'), ''); // what the launcher takes for a plugin
+    fs.writeFileSync(path.join(plugin, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'delivery', version: '0.0.1' }));
+    if (gate) fs.writeFileSync(path.join(plugin, 'hooks', 'scripts', 'role-gate.js'), gate);
+  }
+  const config = path.join(s.base, 'config');
+  fs.mkdirSync(config, { recursive: true });
+  assert.equal(RH.ensureStub(s.root, plugin, config), null);
+  // the runner's moved clock (--clock), which the pause's records are dated on
+  const clock = Object.fromEntries(['NODE_OPTIONS', 'TEST_CLOCK_OFFSET_MS'].filter((k) => process.env[k]).map((k) => [k, process.env[k]]));
+  const run = (instance, kind, event) => {
+    const args = [RH.stubPath(s.root), kind];
+    const env = { PATH: process.env.PATH, HOME: s.base, CLAUDE_CONFIG_DIR: config, TMPDIR: os.tmpdir(), ...clock };
+    const opts = { env, input: typeof event === 'string' ? event : JSON.stringify(event), encoding: 'utf8' };
+    const r = instance ? FP.spawnInSession(s.dir(instance), process.execPath, args, opts) : spawnSync(process.execPath, args, { ...opts, cwd: s.base });
+    assert.equal(r.status, 0, `the stub always exits 0: ${r.stderr}`);
+    assert.equal(r.stderr, '');
+    return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason : null;
+  };
+  return { run, bash: (instance, command) => run(instance, 'pre', { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } }) };
+}
+
+test('the stub in a role session: a merge under the pause is refused, by a builder too; outside one no role is taken', () => {
+  const s = seat();
+  s.pause('paused');
+  const h = stubbed(s);
+  assert.match(h.bash('delivery-lead', MERGE), /no merge now: the owner's pause is in force/);
+  assert.match(h.bash('builder-1', REST), /Message the Delivery Manager/);
+  // in the sealed runner what is above the sandbox cannot be read, so there a merge is refused for that; no role is named
+  const out = h.bash(null, MERGE);
+  assert.ok(out === null || /which role this session has cannot be established here/.test(out), out);
+  assert.equal(h.bash(null, `bd close ${BEAD}`), null);
+});
+
+test('the stub: a gate that crashes, prints something else or is gone never blocks anything but a merge', () => {
+  const crash = "throw new Error('broken');";
+  for (const [gate, why] of [[crash, 'it stopped with an error'], ["process.stdout.write('hello')", 'it gave no readable answer'], ['process.exit(2)', 'it stopped with an error']]) {
+    const h = stubbed(seat(), { gate });
+    const r = h.bash('delivery-lead', MERGE);
+    assert.ok(r.includes(why), r);
+    assert.match(r, /\nRun: node .*delivery\.js merge-gate\.js check <pr>/);
+    twoLines(r);
+    assert.match(h.bash('delivery-lead', `cd x && ${REST}`), /could not run/);
+    assert.equal(h.bash('delivery-lead', `bd close ${BEAD}`), null);
+    assert.equal(h.run('delivery-lead', 'stop', { hook_event_name: 'Stop', transcript_path: '/none' }), null);
+    assert.equal(h.run('delivery-lead', 'pre', 'not json'), null);
+  }
+  // an older plugin with no gate, or none installed: a leftover hook says nothing
+  assert.equal(stubbed(seat(), { gate: '' }).bash('delivery-lead', MERGE), null);
+});
+
+test('the stub ends without starting the gate for a command that is neither, well under a tenth of a second', () => {
+  const s = seat();
+  const mark = path.join(s.base, 'ran');
+  const h = stubbed(s, { gate: `require('fs').writeFileSync(${JSON.stringify(mark)}, 'x');` });
+  const empty = path.join(s.base, 'empty.js');
+  fs.writeFileSync(empty, '');
+  const ms = (f) => { const all = []; for (let i = 0; i < 7; i++) { const t = process.hrtime.bigint(); f(); all.push(Number(process.hrtime.bigint() - t) / 1e6); } return Math.min(...all); };
+  const bare = ms(() => spawnSync(process.execPath, [empty]));
+  const cost = ms(() => h.bash('delivery-lead', 'npm test && git status'));
+  assert.equal(fs.existsSync(mark), false, 'the gate was not started');
+  // over what starting node itself costs here, so a slow machine does not fail it
+  assert.ok(cost - bare < 60, `the stub costs ${cost.toFixed(0)} ms, node alone ${bare.toFixed(0)} ms`);
+  h.bash('delivery-lead', MERGE);
+  assert.equal(fs.existsSync(mark), true, 'and it is for a merge');
+});
+
+test('the stub: a text too long to read is refused when it names a merge and let through otherwise, at once', () => {
+  const s = seat();
+  const h = stubbed(s, { gate: 'process.exit(2)' });
+  const long = 'echo gh merge '.repeat(12000);
+  const t = Date.now();
+  assert.equal(h.run('delivery-lead', 'pre', { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: long } }), null);
+  const r = h.bash('delivery-lead', `${long}\n${MERGE}`);
+  assert.match(r, /too long to be read \(\d+ characters\)\.\nRun the merge as a command of its own\./);
+  assert.ok(Date.now() - t < 5000, `${Date.now() - t} ms`);
+});
+
+test('the stub: at its limit the gate ends with the bd it was waiting on', () => {
+  const s = seat();
+  const h = stubbed(s);
+  const stub = RH.stubPath(s.root);
+  fs.writeFileSync(stub, fs.readFileSync(stub, 'utf8').replace(`"close":${RH.LIMIT_MS.close}`, '"close":3000'));
+  const bin = path.join(s.base, 'bin');
+  const pid = path.join(s.base, 'pid');
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'bd'), `#!/bin/sh\nsleep 60 &\necho $! > ${pid}\nwait\n`, { mode: 0o755 });
+  const was = process.env.PATH;
+  process.env.PATH = `${bin}${path.delimiter}${was}`;
+  try { assert.equal(h.bash('delivery-lead', `bd close ${BEAD}`), null, 'the close goes ahead'); } finally { process.env.PATH = was; }
+  const child = Number(fs.readFileSync(pid, 'utf8'));
+  // a killed process nobody has reaped yet is a zombie, which runs nothing
+  const alive = () => { try { return !/^State:\s+Z/m.test(fs.readFileSync(`/proc/${child}/status`, 'utf8')); } catch (err) { return false; } };
+  for (let i = 0; i < 20 && alive(); i++) spawnSync('sleep', ['0.05']);
+  const left = alive();
+  if (left) process.kill(child, 'SIGKILL');
+  assert.equal(left, false, 'nothing is left running');
+});

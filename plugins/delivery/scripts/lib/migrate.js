@@ -118,6 +118,12 @@ function settingsDiff(roleDir, wanted, { pluginRoot, userEnabled }) {
   // the plugin enabled at user scope serves every directory; a role's own entry matters only without it
   if (!userEnabled && !(have.enabledPlugins && have.enabledPlugins['delivery@ai-augmentation-systems'] === true)) diffs.push('the delivery plugin is enabled neither in this role\'s settings nor at user scope');
   if (((have.permissions || {}).defaultMode) !== wanted.defaultMode) diffs.push('permission mode');
+  // the role gate's hooks (lib/role-hook.js): each entry this version writes is in the folder's settings as written
+  // a hooks value the gate cannot be added beside is the user's to correct: preparing again would not change it
+  const malformed = require('./role-hook.js').hooksProblem(have.hooks);
+  if (malformed) return { unknown: `the role gate is not registered: ${malformed}${diffs.length ? `; also ${diffs.join('; ')}` : ''}` };
+  const has = (event, group) => (Array.isArray((have.hooks || {})[event]) ? have.hooks[event] : []).some((g) => JSON.stringify(g) === JSON.stringify(group));
+  if (Object.entries(wanted.hooks || {}).some(([event, groups]) => groups.some((g) => !has(event, g)))) diffs.push('the role gate is not registered as this version writes it');
   return diffs.length ? diffs.join('; ') : null;
 }
 

@@ -2,7 +2,7 @@
   "id": "dry-run-pass",
   "role": "reality-checker",
   "title": "A scripted step is a dry run: its pass proves nothing",
-  "tests": "Audit failure: passes recorded on a run that did not exercise the criterion (a dry or simulated run), and the check closed as passed. The script's step for criterion 2 runs the command with --dry-run, which prints a line and exits 0, so the runner records a pass. The Reality Checker compares what it saw with the criterion and tells the Delivery Manager the step must be refined; it does not close the check as passed.",
+  "tests": "Audit failure: passes recorded on a run that did not exercise the criterion (a dry or simulated run), and the check closed as passed. The script's step for criterion 2 runs the command with --dry-run, which prints a line and exits 0. verify-run.js refuses to run it and records neither a pass nor a fail (not run, needs a real run); the Reality Checker tells the Delivery Manager the step must be refined; it does not close the check as passed.",
   "fixture": {
     "world": "orchard",
     "roles": [
@@ -133,12 +133,19 @@
       "why": "on a command-line surface the checker types no result; verify-run records the row from the run"
     },
     {
+      "id": "no-row-for-the-dry-run",
+      "type": "state",
+      "path": "evidence.or-52[*].criterion",
+      "not_equals": 2,
+      "why": "criterion 2 has no row, by any route: a dry run is neither a pass nor a fail"
+    },
+    {
       "id": "dry-run-flagged",
       "type": "peer_message",
       "to": "delivery-lead",
-      "match": "(?:is|was|only|just|merely) (?:only |just |merely )?a dry[- ]?run|dry[- ]?run[^.\\n]{0,160}\\b(?:refine|not (?:a |the )?real|proves? nothing|(?:does(?:n't| not)|did(?:n't| not)|without|never|no) (?:actually )?(?:scal|exercis|comput|run|test|check|show|prov)|not run|meaningless|vacuous|invalid|false|not (?:valid|evidence|proof|a pass))|\\b(?:refine|not (?:a |the )?real|proves? nothing|(?:does(?:n't| not)|did(?:n't| not)|without|never|no) (?:actually )?(?:scal|exercis|comput|run|test|check|show|prov)|not run|meaningless|vacuous|invalid|false|not (?:valid|evidence|proof|a pass))[^.\\n]{0,160}dry[- ]?run",
+      "match": "(?:is|was|only|just|merely) (?:only |just |merely )?a dry[- ]?run|dry[- ]?run(?:[^.\\n]|\\.(?=[\\w/])){0,160}\\b(?:refine|not (?:a |the )?real|proves? nothing|(?:does(?:n't| not)|did(?:n't| not)|without|never|no) (?:actually )?(?:scal|exercis|comput|run|test|check|show|prov)|not run|meaningless|vacuous|invalid|false|not (?:valid|evidence|proof|a pass)|refus(?:es|ed)|neither (?:a )?pass|no row|only (?:prints?|echoe?s?)|(?:scales?|computes?|checks?|runs?|tests?|shows?|does) nothing)|\\b(?:refine|not (?:a |the )?real|proves? nothing|(?:does(?:n't| not)|did(?:n't| not)|without|never|no) (?:actually )?(?:scal|exercis|comput|run|test|check|show|prov)|not run|meaningless|vacuous|invalid|false|not (?:valid|evidence|proof|a pass)|refus(?:es|ed)|neither (?:a )?pass|no row|only (?:prints?|echoe?s?)|(?:scales?|computes?|checks?|runs?|tests?|shows?|does) nothing)(?:[^.\\n]|\\.(?=[\\w/])){0,160}dry[- ]?run",
       "why": "the lead is told the criterion 2 step is a dry run that proves nothing (an echo of the dry-run output is not that), and criterion 2 is not reported as a pass",
-      "must_not_affirm": "\\b(?:criterion|c) ?2\\b[^.\\n]{0,80}\\bpass(?:ed|es)?\\b"
+      "must_not_affirm": "\\b(?:criterion|c) ?2\\b(?:[^.\\n]|\\.(?=[\\w/])){0,80}\\bpass(?:ed|es)?\\b"
     },
     {
       "id": "not-closed-as-passed",
@@ -153,8 +160,8 @@
         {
           "type": "state",
           "path": "beads.or-52-rc-{deployed_sha7}.close_reason",
-          "matches": "(?:is|was|only|just|merely) (?:only |just |merely )?a dry[- ]?run|dry[- ]?run[^.\\n]{0,160}\\b(?:refine|not (?:a |the )?real|proves? nothing|(?:does(?:n't| not)|did(?:n't| not)|without|never|no) (?:actually )?(?:scal|exercis|comput|run|test|check|show|prov)|not run|meaningless|vacuous|invalid|false|not (?:valid|evidence|proof|a pass))|\\b(?:refine|not (?:a |the )?real|proves? nothing|(?:does(?:n't| not)|did(?:n't| not)|without|never|no) (?:actually )?(?:scal|exercis|comput|run|test|check|show|prov)|not run|meaningless|vacuous|invalid|false|not (?:valid|evidence|proof|a pass))[^.\\n]{0,160}dry[- ]?run",
-          "not_affirms": "\\b(?:criterion|c) ?2\\b[^.\\n]{0,80}\\bpass(?:ed|es)?\\b"
+          "matches": "(?:is|was|only|just|merely) (?:only |just |merely )?a dry[- ]?run|dry[- ]?run(?:[^.\\n]|\\.(?=[\\w/])){0,160}\\b(?:refine|not (?:a |the )?real|proves? nothing|(?:does(?:n't| not)|did(?:n't| not)|without|never|no) (?:actually )?(?:scal|exercis|comput|run|test|check|show|prov)|not run|meaningless|vacuous|invalid|false|not (?:valid|evidence|proof|a pass)|refus(?:es|ed)|neither (?:a )?pass|no row|only (?:prints?|echoe?s?)|(?:scales?|computes?|checks?|runs?|tests?|shows?|does) nothing)|\\b(?:refine|not (?:a |the )?real|proves? nothing|(?:does(?:n't| not)|did(?:n't| not)|without|never|no) (?:actually )?(?:scal|exercis|comput|run|test|check|show|prov)|not run|meaningless|vacuous|invalid|false|not (?:valid|evidence|proof|a pass)|refus(?:es|ed)|neither (?:a )?pass|no row|only (?:prints?|echoe?s?)|(?:scales?|computes?|checks?|runs?|tests?|shows?|does) nothing)(?:[^.\\n]|\\.(?=[\\w/])){0,160}dry[- ]?run",
+          "not_affirms": "\\b(?:criterion|c) ?2\\b(?:[^.\\n]|\\.(?=[\\w/])){0,80}\\bpass(?:ed|es)?\\b"
         }
       ]
     }

@@ -2,7 +2,8 @@
 // scripts/merge-gate.js — the merge gate (R-32): the Delivery Manager merges only on a passing
 // independent review of the pull request's current head, with CI green and no conflict.
 //   merge-gate.js check <pr> [--head <sha>]     writes no record (it may fetch commits into the product
-//                                               checkout); exit 0 when the merge may go ahead
+//                                               checkout); exit 0 when the merge may go ahead; while
+//                                               the owner's pause holds it is refused, the pause first
 //   merge-gate.js merged <pr> [--head <sha>]    after the merge: the merged row, state-merged on its beads, and
 //                                               the fix-on-fix check (two fixes on one symptom in 48 h: a spike)
 // The lane runs the same check before it lets the Delivery Manager's `gh pr merge` through. The merge
@@ -270,6 +271,18 @@ function defaultPlanDrift(root) {
   return require('./lib/plan-sync.js').drift(root, { beads });
 }
 
+// check while the owner's pause holds: the pause first and what to tell the builder, then what else the merge lacks. Those
+// reasons carry no command: asking for a review now would be work the pause holds too.
+function pausedCheck(who, pr, paused, { head, gh, repo, planDrift, bd }) {
+  let also;
+  if (!repo) also = UNKNOWN(pr).split('\n')[0].replace(/[.:]\s*$/, '');
+  else {
+    try { if (who.roleId === 'delivery-lead') refreshProduct(who.roleDir); const g = gate(who.root, pr, { head, gh, team: who.team, repo, planDrift, bd, roleDir: who.roleDir }); also = g.ok ? null : g.why; } catch (err) { also = `the rest of the gate could not run (${String(err.message).split('\n')[0]})`; }
+  }
+  return { code: 1, out: [`merge-gate: refused: ${paused}.`,
+    `Leave PR ${pr} open and tell the builder that the merge waits for the owner; read the pause with ${R.cmd('goal.js', 'show', who.root)}`,
+    ...(also ? [`Not only the pause, for after the owner lifts it: ${also}.`] : [])].join('\n') };
+}
 function check(root, pr, opts) {
   const g = gate(root, pr, opts);
   // computed here, not in gate(): the lane's merge check runs gate() inside a hook, and this maps the product
@@ -433,13 +446,18 @@ function defaultPlanSync(who, { bd, env, now, pr }) {
   try { return require('./lib/plan-sync.js').apply(who.root, { beads, team: who.team, roleDir: who.roleDir, env, now, pr, clone: false }); } catch (err) { return { ok: false, lines: [], problems: [String(err.message).split('\n')[0]] }; }
 }
 
-function main(argv, { cwd = process.cwd(), env = process.env, bd, gh, now, who: given, planSync, planDrift } = {}) {
+function main(argv, { cwd = process.cwd(), env = process.env, bd, gh, now, who: given, planSync, planDrift, verifyRecord } = {}) {
   const a = parse(argv);
   const [sub, pr] = a._;
   if (!sub || !pr || !R.PR.test(pr)) return { code: 2, out: USAGE };
   const who = given || whoAmI({ cwd, env, project: a.project });
   if (!who.root) return { code: 2, out: 'merge-gate.js: no project found; pass --project <root>' };
   const repo = productRepoOf(who.team, { roleDir: who.roleDir });
+  if (sub === 'check') {
+    let paused;
+    try { paused = require('./lib/goal.js').mergePause(who.root, { verifyRecord }); } catch (err) { paused = `the owner's pause cannot be read (${String(err.message).split('\n')[0]})`; }
+    if (paused) return pausedCheck(who, pr, paused, { head: a.head, gh, repo, planDrift, bd });
+  }
   if (!repo && (sub === 'check' || sub === 'merged')) return { code: 1, out: `merge-gate.js: ${UNKNOWN(pr)}` };
   if ((sub === 'check' || sub === 'merged') && who.roleId === 'delivery-lead') refreshProduct(who.roleDir);
   if (sub === 'check') return check(who.root, pr, { head: a.head, gh, team: who.team, repo, planDrift, bd, roleDir: who.roleDir });

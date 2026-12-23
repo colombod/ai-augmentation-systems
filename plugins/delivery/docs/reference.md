@@ -107,7 +107,14 @@ session its role and keep it:
   is refused with one line and nothing is written. It also records the session's own transcript path (derived from the session id), and `team-status.js` and the watchdog read the transcript's modification time as activity as well as `last_seen`, which nothing else refreshes: a session that stays quiet past the staleness window shows `stale` unless it runs `register` again. Under `DELIVERY_WAKE=fork` it
   records a fork beside the open session, as below. Claude Code loads the role's `CLAUDE.local.md` by
   itself.
-- **Hooks.** `hooks/hooks.json` registers one script, `record-invocation.js` (the invocation recorder, non-blocking, writing only with `DELIVERY_LEDGER=1`). The other scripts under `hooks/scripts/` are not registered, are not run by the plugin and enforce nothing; the plugin installs no user-level hook. What does hold is the native permission settings `prepare-role` writes, and the checks the plugin's own scripts make when run.
+- **Hooks.** `hooks/hooks.json` registers one script, `record-invocation.js` (the invocation recorder, non-blocking, writing only with `DELIVERY_LEDGER=1`). The other scripts under `hooks/scripts/` are not registered, are not run by the plugin and enforce nothing; the plugin installs no user-level hook. What does hold is the native permission settings `prepare-role` writes, the role gate below, and the checks the plugin's own scripts make when run.
+- **The role gate.** `prepare-role` writes two hook entries into each role folder's own `.claude/settings.local.json` (`PreToolUse` on shell tools and MCP merge tools, `Stop`), so they bind that role's sessions and no other; hooks you add there are kept. Both run `<project>/.delivery/bin/role-gate.js`, a stub that finds the installed plugin and runs its `hooks/scripts/role-gate.js`. The role is read from the session's processes, never from the command or any variable. A role session is gated, its subagents and background commands with it, and also when Claude Code's background service hosts it; a plain session, hosted or not, is not. Where the role cannot be established (a container, a session started as a role outside its folder), a merge is refused and everything else goes ahead.
+  - *Merge.* `gh pr merge` and `gh api -X PUT .../pulls/<n>/merge` run only for the Delivery Manager, only when `merge-gate.js` passes for that pull request at that head, and never while the owner's pause is in force or cannot be read. Any other form (auto-merge, GraphQL, `curl`, an MCP merge tool) is refused with the form to use.
+  - *Close.* `bd close`, `bd done`, `bd update --status closed` and the label `state-verified` on a story bead need what `evidence.js check <bead>` asks for (or the owner's recorded cut). A bead that is no story is not judged. The bead ids have to be written out in the command: an id from a variable, a `$(...)` or `xargs`, or none at all, is refused.
+  - *Answer.* A turn that a peer's message started and that asks something, ending with no `SendMessage` to that peer, comes back once. The watchdog's wake, a subagent's hand-back and a message that is itself an answer ask for nothing.
+  - When the gate cannot run (a crash, a time-out, something unreadable), a merge is refused with the command to run instead and everything else goes ahead; at the limit the gate's `gh` or `bd` is stopped with it. A command over 131,072 characters is not read: it is refused when it names a merge. The stub always exits 0. It judges nothing else: no kill, no `systemctl`, no settings, no plugin install or removal.
+  - Not seen: a command word held in a variable (`$GH pr merge`), an alias or a function, a script file or another interpreter's code (`python -c`, `node -e`), `find -exec`, `ssh`, a here-string, a here-document given to a whole group or loop that holds a shell, a script that reaches a shell another way (text that `printf` builds from its format and pipes to `bash`; `bash /dev/stdin <<E`; `source /dev/stdin <<E`; `. <(echo ...)`), `git push` to the default branch, `bd batch`, `bd sql`. A folder the owner has not trusted, or whose settings were edited, runs no hook. Branch protection on GitHub is what holds against those.
+  - Existing folders get it at the next prepare: `upgrade-teams.js` prepares every folder on the host, and `start.js --migrate` names one without it. Until then a folder works as before.
 - **`/delivery:team`** compares the roster with the manifest (live, stale, missing, wrong model),
   warns when bd cannot find a database, and counts operator entries not yet pushed, inputs waiting
   for a record and inferred answers waiting for ratification. `/delivery:team join` confirms a
@@ -142,7 +149,7 @@ session its role and keep it:
 
 ### Lanes
 
-Each role file declares `lane_writes` and `lane_bash` (command groups from `hooks/lane-groups.json`). The lane script (`hooks/scripts/lane.js`) and its guards exist under `hooks/scripts`, but `hooks/hooks.json` registers only `record-invocation.js`, so they are not registered and enforce nothing. What does hold: the native deny and allow rules `prepare-role.js` writes into each role's `settings.local.json` (the permission settings), and the checks scripts make when they are run. Everything else a brief says about lanes is a rule the role keeps itself.
+Each role file declares `lane_writes` and `lane_bash` (command groups from `hooks/lane-groups.json`). The lane script (`hooks/scripts/lane.js`) and its guards exist under `hooks/scripts`, but `hooks/hooks.json` registers only `record-invocation.js`, so as guards they are not registered and enforce nothing (the role gate reads command lines with `lane.js`, and judges only merges and story closes). What does hold: the native deny and allow rules `prepare-role.js` writes into each role's `settings.local.json` (the permission settings), the role gate, and the checks scripts make when they are run. Everything else a brief says about lanes is a rule the role keeps itself.
 
 ### Plan text and the product repository
 
@@ -412,7 +419,7 @@ The Delivery Manager puts the command in the script step with `reality-check.js 
 [--sample '<output>']]`, or, for
 commands that hold quotes, from a JSON file with `reality-check.js refine <bead> --from <file>`, where the
 file is `{"<criterion>": {"command": ..., "match": ..., "match_mode": "literal"|"regex", "sample": ...,
-"step": <k, default 1>, "as_role": <bool>}}`;
+"step": <k, default 1>, "as_role": <bool>, "dry_run": <bool>, "dry_run_why": "<reason>"}}`;
 the whole file is checked (known criteria and steps, known keys, each `match` in its mode) before anything
 is written. **A match is literal text unless it is marked a pattern.** `--literal` (`"match_mode":
 "literal"`) finds it as written; `--regex` (`"match_mode": "regex"`) reads it as a regular expression,
@@ -439,7 +446,7 @@ follows and fails the step before the match is looked for. The warning names the
 form, which captures the output and its exit and decides on the match:
 `R=$(node "${DELIVERY_PLUGIN_ROOT}/scripts/team-status.js" <root> 2>&1); RC=$?; echo "$R"`. A pipeline
 ending in another command, `;`, `||` and a command quoted for another shell (`bash -c "..."`) are not
-warned. `verify-run.js run` checks the same paths before it runs the step, and after it, a
+warned. `verify-run.js run` refuses a step that is a dry run (by its flags, or declared with `refine --dry-run`): nothing is run, no pass and no fail is recorded, and the story bead gets one note that the criterion needs a real run; a criterion that is itself about a dry run is not refused. Where the dry run is itself the check (a syntax check such as `bash -n x.sh`), the Delivery Manager says so with the reason: `refine --no-dry-run '<why>'` (`"dry_run": false` and `"dry_run_why"` in a `--from` file; refused without a reason). The flag it overrides, the reason, who declared it and when are written into the capture and the evidence row (`dry_run_overrides`), and `evidence.js check` and `list` and the products view show them. Such a row counts only while the step and that reason stay as they were; a new command for the step is looked at afresh. It checks the same paths before it runs the step, and after it, a
 run of the sealed runner or of `node --test` that reports no test (`# tests 0`, or no test file found):
 either way the command checks nothing, so nothing is recorded and no andon is raised, and the Reality
 Checker is told to have the Delivery Manager refine it. Plan writes steps with actions only, so on a command-line surface a story is neither ready
@@ -745,7 +752,10 @@ owner and is reviewed again; gates block only on authority or serious divergence
   punctuation, and the `delivery-manager` alias. A bot (`copilot`, `claude`, `gemini-code-assist`, `github-actions`, `dependabot`, `renovate`, any `[bot]`
   or `-bot` name, or `--advisory`) is an advisory row: it never satisfies the gate alone unless
   `team.json` sets `"review": { "bots_count": true }`, and then its newer `changes` blocks as well.
-- **The gate.** `node ${CLAUDE_PLUGIN_ROOT}/scripts/merge-gate.js check <pr>` passes only when a
+- **The gate.** While the owner's pause is in force, or cannot be read, `merge-gate.js check <pr>` refuses
+  with the pause as its first line and says to tell the builder that the merge waits for the owner; what else
+  the merge lacks follows, without a command. The role gate reads the pause through the same function.
+  Otherwise `node ${CLAUDE_PLUGIN_ROOT}/scripts/merge-gate.js check <pr>` passes only when a
   passing counted review of the pull request's current head exists, recorded after the last
   send-back, with no newer counted `changes` on that head; CI is green (gh's `statusCheckRollup`:
   every check completed with success, neutral or skipped; pending waits; where gh cannot read the
@@ -1536,9 +1546,9 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
        process above the command must be held by the service manager, be in that unit, and carry the mark systemd
        leaves on what it starts (`SYSTEMD_EXEC_PID` equal to its own number), as in point 6. Before, one such
        call that failed, was slow or answered 0 refused the unit's own start, and the unit restarted without end.
-       A command left behind in the unit can give itself that mark, so where the service manager cannot be asked
-       it passes for the unit's start; all it can start by that is the instance of the unit it is in, which that
-       role's session may start anyway. A hosted session is not compared with the unit or the variables: both
+       A command left behind in the unit can give itself that mark, so where the service manager cannot be asked,
+       or names no main process (between restarts), it passes for the unit's start, whoever left it there. All it
+       can start by that is the instance of the unit it is in, which that role's session may start anyway. A hosted session is not compared with the unit or the variables: both
        are the background service's.
     4. A Claude Code process above that is for no role folder: a plain session, treated as a shell outside any
        role session, with one exception: a session hosted by a background service that runs inside a role

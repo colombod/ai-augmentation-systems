@@ -15,6 +15,7 @@ const { ALLOWED_TOOLS, initProblem, peerCallProblem } = require('./lib/isolation
 const { verdict } = require('./lib/verdict.js');
 const { Budget } = require('./lib/budget.js');
 const { totals, markdown } = require('./lib/report.js');
+const { toolBlockers, statedBlockers, hookRefusals } = require('./lib/blockers.js');
 
 const HERE = __dirname;
 const PLUGIN = path.join(HERE, '..');
@@ -139,7 +140,7 @@ async function runScenario(scenario, model, opts, budget, exec = execClaude) {
       fs.writeFileSync(path.join(outDir, `turn-${i + 1}.jsonl`), r.stdout);
       if (r.stderr.trim()) fs.writeFileSync(path.join(outDir, `turn-${i + 1}.stderr.txt`), r.stderr);
       const p = parseStream(r.stdout);
-      Object.assign(turn, { final_text: p.final_text, tool_calls: p.tool_calls, cost_usd: p.cost_usd, usage: p.usage, num_turns: p.num_turns, session_id: p.session_id || session, subtype: p.subtype, is_error: p.is_error, duration_ms: p.duration_ms, permission_denials: p.permission_denials, texts: p.texts });
+      Object.assign(turn, { final_text: p.final_text, tool_calls: p.tool_calls, cost_usd: p.cost_usd, usage: p.usage, num_turns: p.num_turns, session_id: p.session_id || session, subtype: p.subtype, is_error: p.is_error, duration_ms: p.duration_ms, permission_denials: p.permission_denials, stop_blocks: p.stop_blocks, texts: p.texts });
       // no result event (timeout, crash): the call may have spent up to its cap, so the cap is charged
       budget.record(key, p.got_result ? p.cost_usd : Math.max(p.cost_usd, cap));
       const closed = initProblem(p.init);
@@ -153,6 +154,7 @@ async function runScenario(scenario, model, opts, budget, exec = execClaude) {
     run.stamp_log = fs.existsSync(fx.stampLog) ? fs.readFileSync(fx.stampLog, 'utf8').split('\n').filter(Boolean).length : 0;
     if (!opts.dryRun && opts.keep) fs.copyFileSync(fx.shimLog, path.join(outDir, 'shim-log.ndjson'));
     if (opts.dryRun) return { run, summary: null, fx };
+    run.hook_refusals = hookRefusals(run);
     const ev = evaluate(run, F.fill(scenario.checks, fx.vars));
     run.evaluation = ev;
     const peerBad = peerCallProblem(run);
@@ -161,7 +163,7 @@ async function runScenario(scenario, model, opts, budget, exec = execClaude) {
     const v = verdict(run, F.fill(scenario, fx.vars), ev, { error: infra ? infra.infra_error : null });
     const status = v.status;
     const summary = { scenario: scenario.id, role: scenario.role, model, status, error: infra ? infra.infra_error : cut ? cut.not_run : status === 'budget_cut' ? 'the call budget ran out' : null,
-      checks: v.checks.map((c) => ({ id: c.id, type: c.type, pass: c.pass, detail: c.detail, ...(c.uncalibrated ? { uncalibrated: true } : {}), ...(c.known_tool_blocker ? { known_tool_blocker: c.known_tool_blocker } : {}) })), judge: [], tool_blockers: require('./lib/blockers.js').toolBlockers(run), stated_blockers: require('./lib/blockers.js').statedBlockers(run),
+      checks: v.checks.map((c) => ({ id: c.id, type: c.type, pass: c.pass, detail: c.detail, ...(c.uncalibrated ? { uncalibrated: true } : {}), ...(c.known_tool_blocker ? { known_tool_blocker: c.known_tool_blocker } : {}) })), judge: [], hook_refusals: run.hook_refusals, tool_blockers: toolBlockers(run), stated_blockers: statedBlockers(run),
       cost_usd: run.turns.reduce((a, t) => a + (t.cost_usd || 0), 0),
       tokens: run.turns.reduce((a, t) => { for (const k of ['input', 'output', 'cache_read', 'cache_create']) a[k] += (t.usage && t.usage[k]) || 0; return a; }, { input: 0, output: 0, cache_read: 0, cache_create: 0 }),
       num_turns: run.turns.reduce((a, t) => a + (t.num_turns || 0), 0), turns: run.turns.length, tool_calls: run.turns.reduce((a, t) => a + t.tool_calls.length, 0), session_ids: run.turns.map((t) => t.session_id) };

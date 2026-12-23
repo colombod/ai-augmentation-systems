@@ -11,7 +11,8 @@
 //   - a DELIVERY_TEST_FILES path that is not a file under the plugin root (a relative path counts only
 //     after a cd that names where it runs: the check runs the command in another directory);
 //   - a test run that reports zero tests;
-//   - a command that ends in a pipe passes or fails on the last command's exit alone (a warning).
+//   - a command that ends in a pipe passes or fails on the last command's exit alone (a warning);
+//   - a dry run does not do what the criterion says, so its exit 0 proves nothing (dryRun).
 const fs = require('fs');
 const path = require('path');
 
@@ -156,4 +157,92 @@ const chainWarning = (names) => `${names.join(', ')} exit${names.length === 1 ? 
 
 const PIPE_WARNING = 'the command ends in a pipe, so its exit is the last command\'s alone and a pass rests on the match';
 
-module.exports = { testFileProblems, endsInPipe, exitChained, chainWarning, SAFE_FORM, zeroTests, runsTests, PIPE_WARNING, ROOT_ENV };
+// ---- a dry run is not a pass ----
+// The flags that say so on any program, and those that say so on one: -n is a dry run for make and rsync, and
+// something else for most programs, so it counts only where it is known. A program that only prints or searches text
+// may name a flag without using it.
+const DRY_FLAG = /^--(?:dry[-_]?run|just-print|no-act|what-?if)(?:=(.*))?$/i;
+const OFF = /^(?:false|0|no|none|off)$/i;
+const TEXT_ONLY = new Set(['echo', 'printf', 'grep', 'egrep', 'fgrep', 'rg', 'sed', 'awk', 'test', '[', '[[']);
+// A cluster is read up to its first letter that takes a value: the rest of the word is that value (make -Cfrontend).
+const cluster = (letter, valued) => (w) => {
+  for (const c of (/^-([A-Za-z0-9]+)/.exec(w) || ['', ''])[1]) { if (c === letter) return true; if (valued.includes(c)) return false; }
+  return false;
+};
+const MAKE_N = cluster('n', 'CfIjlOoWE');
+const DRY_N = { make: MAKE_N, gmake: MAKE_N, rsync: cluster('n', 'efBTM') };
+const SHELL_N = cluster('n', 'cOo');
+// Flags whose next word is text of theirs, whatever it looks like (npm test -- --grep --dry-run). The one-letter ones
+// mean other things to other programs, so they count for a test runner, after npm's --, and git's -m.
+const TEXT_VALUE = new Set(['--grep', '--testNamePattern', '--test-name-pattern', '--filter', '--match', '--message', '--title', '--body']);
+const TEXT_LETTER = new Set(['-g', '-t', '-k', '-m']);
+const RUNNERS = new Set(['npx', 'mocha', 'jest', 'vitest', 'playwright', 'pytest', 'python', 'python3']);
+const isText = (name, words, i) => TEXT_VALUE.has(words[i - 1])
+  || (TEXT_LETTER.has(words[i - 1]) && (RUNNERS.has(name) || words.slice(1, i - 1).includes('--') || (name === 'git' && words[i - 1] === '-m')));
+const DRY_GIT_N = new Set(['clean', 'push', 'add', 'rm', 'mv', 'prune']);
+const DRY_ENV = /(?:^|[\s;&|(])(DRY_?RUN=["']?(?:1|true|yes|on)\b)/i;
+// what in these words makes the call a dry run: { flag, rest: the words without it } | null
+function dryCall(words) {
+  const name = path.basename(String(words[0] || ''));
+  if (TEXT_ONLY.has(name)) return null;
+  for (let i = 1; i < words.length; i++) {
+    const w = words[i];
+    if (w === '--' && name !== 'npm' && name !== 'pnpm' && name !== 'yarn') break;
+    if (isText(name, words, i)) continue;
+    const m = DRY_FLAG.exec(w);
+    const on = m ? !OFF.test(m[1] !== undefined ? m[1] : words[i + 1] || '')
+      : (DRY_N[name] && DRY_N[name](w)) || (name === 'git' && w === '-n' && DRY_GIT_N.has(words[1])) || (/^apt(?:-get)?$/.test(name) && /^(?:-s|--simulate)$/.test(w));
+    if (on) return { flag: w, rest: words.filter((x, k) => k !== i) };
+  }
+  return null;
+}
+// `bash -n x.sh` reads the script and runs nothing: "bash -n", or null, also when another call of the command runs
+// that script.
+function shellReadsOnly(words, calls) {
+  const { SHELLS } = require('../../hooks/scripts/lane.js');
+  const isShell = (w) => SHELLS.has(path.basename(String(w[0])));
+  const script = (w) => String((isShell(w) ? w.slice(1).find((x) => !x.startsWith('-')) : w[0]) || '').replace(/^(?:\.\/)+/, '');
+  const only = (w) => { const k = w.findIndex((x, i) => i && !x.startsWith('-')); return isShell(w) && w.slice(1, k < 0 ? w.length : k).some(SHELL_N); };
+  if (!only(words) || calls.some((w) => !only(w) && script(w) === script(words))) return null;
+  return `${path.basename(words[0])} -n`;
+}
+// What makes this step a dry run (the flag, or "declared a dry run"), or null. Not one: a step whose criterion is
+// itself about a dry run (its text says so), a command that also runs the same call without the flag, and a step whose
+// dry run the Delivery Manager declared to be the check itself, with the reason (overrideOf).
+function dryRun(step, criterionText = '') {
+  if (/\bdry[-_ ]?run\b|--just-print\b|--what-?if\b/i.test(String(criterionText))) return null;
+  if (step && step.dry_run === true) return 'declared a dry run';
+  if (overrideOf(step)) return null;
+  const command = String((step && step.command) || '');
+  if (!command.trim()) return null;
+  const env = DRY_ENV.exec(command);
+  if (env) return env[1];
+  const calls = require('../../hooks/scripts/gate-commands.js').simpleCalls(command);
+  for (const words of calls) {
+    const read = shellReadsOnly(words, calls);
+    if (read) return read;
+    const d = dryCall(words);
+    if (d && !calls.some((w) => w.join('\0') === d.rest.join('\0'))) return d.flag;
+  }
+  return null;
+}
+
+// The Delivery Manager's word that a step's dry run is itself the check (refine --no-dry-run '<why>'; a syntax check):
+// { flag, why, by, at } or null. A dry_run false with no reason, or nobody's name, overrides nothing.
+function overrideOf(step) {
+  const text = (v) => (typeof v === 'string' ? v.trim() : '');
+  if (!step || step.dry_run !== false || !text(step.dry_run_why) || !text(step.dry_run_by)) return null;
+  return { flag: dryRun({ command: step.command }) || step.dry_run_flag || 'declared a dry run', why: text(step.dry_run_why), by: step.dry_run_by, at: step.dry_run_at || null };
+}
+// Declares it on a step, for the command it holds. -> the line that says so; nothing is stored when nothing is overridden.
+function declareNoDryRun(step, { why, by, at, text }) {
+  const flag = dryRun({ command: step.command, dry_run: step.dry_run === true }, text) || (overrideOf(step) || {}).flag;
+  clearDryRun(step);
+  if (!flag) return 'it is no dry run, so --no-dry-run has nothing to override';
+  Object.assign(step, { dry_run: false, dry_run_flag: flag, dry_run_why: String(why).replace(/\s+/g, ' ').trim(), dry_run_by: by, dry_run_at: at });
+  return overrideText(overrideOf(step));
+}
+function clearDryRun(step) { for (const k of ['dry_run', 'dry_run_flag', 'dry_run_why', 'dry_run_by', 'dry_run_at']) delete step[k]; }
+const overrideText = (o) => `a dry run (${o.flag}), counted because ${o.by} declared it the check itself${o.at ? ` at ${o.at}` : ''}: ${o.why}`;
+
+module.exports = { overrideOf, declareNoDryRun, clearDryRun, overrideText, dryRun, testFileProblems, endsInPipe, exitChained, chainWarning, SAFE_FORM, zeroTests, runsTests, PIPE_WARNING, ROOT_ENV };

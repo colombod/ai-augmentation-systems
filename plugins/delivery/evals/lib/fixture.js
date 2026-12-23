@@ -303,7 +303,9 @@ function buildWorld(scenario, fx, { dir, model, pluginRoot, configDir, spawnDumm
     NODE_OPTIONS: `--require ${NO_DIRECTORY}` };
   // reading the sign-in copy is denied by rule (a rule over the command text; see the README for what it cannot cover)
   settings.permissions = { ...(settings.permissions || {}), deny: [...new Set([...((settings.permissions || {}).deny || []), 'Read(**/.credentials.json)', 'Bash(*credentials.json*)'])] };
-  settings.hooks = { PreToolUse: [
+  // added to the hooks prepare-role wrote (the role gate), which the session runs as a real role folder does
+  const own = settings.hooks || {};
+  settings.hooks = { ...own, PreToolUse: [...(own.PreToolUse || []),
     { hooks: [{ type: 'command', command: `${JSON.stringify(process.execPath)} ${JSON.stringify(STAMP)}`, timeout: 10 }] },
     { matcher: '^(SendMessage|ListAgents)$', hooks: [{ type: 'command', command: `${JSON.stringify(process.execPath)} ${JSON.stringify(PEER)}`, timeout: 10 }] },
     // file tools reach the scratch world only (a builder's product checkout, a role folder): any other path is refused

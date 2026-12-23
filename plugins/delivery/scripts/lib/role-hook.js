@@ -1,0 +1,157 @@
+// scripts/lib/role-hook.js — the hook a role folder's settings register for the role gate
+// (hooks/scripts/role-gate.js): the stub it runs, and the settings entries prepare-role.js writes.
+//
+// Why in the role folder's settings and not in the plugin's hooks.json: the plugin's hooks run in every session that
+// loads the plugin, the customer's own among them, and those are left alone (sprint 0a, hooks-none.test.js). A role
+// folder is the plugin's own, its settings are written by prepare-role.js, and removing the folder removes the hook.
+//
+// Why a stub: a hook command that named one installed version would break at the next install, and a hook that breaks
+// must not hold up every command of every role session. The launcher (lib/launcher.js) cannot stand here: it exits 2
+// when it cannot find a script, and Claude Code reads exit 2 as "block the call". So <project>/.delivery/bin/role-gate.js
+//   - ends at once, with nothing said, for a command that names no merge and no close (the common case);
+//   - else finds the plugin installed now, as the launcher does, and runs its role-gate.js with a time limit;
+//   - ALWAYS exits 0. When the gate crashes, hangs or prints something else, a merge is refused (one line, and the
+//     command to run instead) and anything else goes ahead;
+//   - says nothing when no plugin is installed, or the one installed has no role gate: removing the plugin, or going
+//     back to an older one, is the owner's, and a leftover hook never stands in the way.
+const fs = require('fs');
+const path = require('path');
+const { resolveInstalledRoot, checkoutRoot } = require('./launcher.js');
+
+const STUB_REL = path.join('.delivery', 'bin', 'role-gate.js');
+const MATCHER = '^(?:Bash|Monitor|PowerShell|mcp__.*[Mm]erge.*)$';
+// seconds, Claude Code's own limit on the stub; the stub's limits on the gate are shorter, so it answers first.
+// Only a command that names a merge or a close ever takes more than the stub's own start.
+const TIMEOUT = { pre: 60, stop: 15 };
+// characters: past what one shell word may hold on Linux (128 KiB), so no command a shell takes in one piece is cut off
+const MAX_TEXT = 131072;
+const LIMIT_MS = { merge: 45000, close: 20000, stop: 8000 };
+
+// These three are copied into the stub (toString): no name from outside them.
+const flat = (text) => String(text).replace(/\\\r?\n/g, '').replace(/['"\\]/g, '');
+// whether the gate has to read the command at all: broad, since a miss here is a gate not run
+const gated = (t) => /\b(?:gh|curl|wget)\b/.test(t) && /merge|graphql|%[0-9a-f]{2}/i.test(t) ? 'merge'
+  : /\bbd\b/.test(t) && /\b(?:close|closed|done|duplicate|supersede|resolve|state-verified)\b/.test(t) ? 'close' : null;
+// whether it plainly is a merge: what is refused when the gate itself fails, and in a text too long to be read. Every
+// repeat is bounded, so a long text costs what it is long.
+const plainMerge = (t) => /\bgh\b[^;&|\n]{0,300}?\spr\s{1,20}(?:(?:-R|--repo)[\s=]\S{1,200}\s{1,20}){0,3}merge\b|\/pulls\/[^\s/]{1,100}\/merge\b|mergePullRequest|enablePullRequestAutoMerge/i.test(t);
+
+function stubPath(projectRoot) { return path.join(path.resolve(projectRoot), STUB_REL); }
+
+function stubBody(projectRoot, pluginRoot, configDir) {
+  const config = configDir || process.env.CLAUDE_CONFIG_DIR || null;
+  return `#!/usr/bin/env node
+// written by the delivery plugin (prepare-role.js) for ${path.resolve(projectRoot)}; do not edit.
+// The role folders' hook: a merge passes the merge gate, a story closes on evidence, a peer gets its answer.
+// It always exits 0 and never holds up any other command (scripts/lib/role-hook.js in the plugin says why).
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const PROJECT = ${JSON.stringify(path.resolve(projectRoot))};
+const AT_INSTALL = ${JSON.stringify(checkoutRoot(pluginRoot, config))};
+const AT_CONFIG = ${JSON.stringify(config)};
+const LIMIT_MS = ${JSON.stringify(LIMIT_MS)};
+const MAX_TEXT = ${MAX_TEXT};
+${resolveInstalledRoot.toString()}
+const flat = ${flat.toString()};
+const gated = ${gated.toString()};
+const plainMerge = ${plainMerge.toString()};
+const deny = (why) => JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: why } });
+function main(kind) {
+  const raw = fs.readFileSync(0, 'utf8');
+  let ev = null;
+  try { ev = JSON.parse(raw); } catch (err) { ev = null; }
+  let what = null;
+  let merge = false;
+  if (kind === 'stop') {
+    if (!ev || ev.stop_hook_active) return '';
+    what = 'stop';
+  } else {
+    const mcp = Boolean(ev && /^mcp__/.test(String(ev.tool_name)));
+    const text = flat(ev ? (ev.tool_input && ev.tool_input.command) || '' : raw);
+    what = mcp ? 'merge' : gated(text);
+    if (!what) return '';
+    merge = mcp ? /merge_(?:pull|merge)_?request|auto_?merge/i.test(ev.tool_name) : plainMerge(text);
+    if (text.length > MAX_TEXT) return merge ? deny('the merge is refused because the command is too long to be read (' + text.length + ' characters).\\nRun the merge as a command of its own.') : '';
+  }
+  const failed = (why) => (merge ? deny('the merge is refused because the merge gate could not run (' + why + ').\\nRun: node ' + path.join(PROJECT, '.delivery', 'bin', 'delivery.js') + ' merge-gate.js check <pr>, then the merge command it prints.') : '');
+  try {
+    if (AT_CONFIG && !process.env.CLAUDE_CONFIG_DIR) process.env.CLAUDE_CONFIG_DIR = AT_CONFIG;
+    const root = resolveInstalledRoot({ project: PROJECT, atInstall: AT_INSTALL, configDir: process.env.CLAUDE_CONFIG_DIR });
+    const gate = root && path.join(root, 'hooks', 'scripts', 'role-gate.js');
+    if (!gate || !fs.existsSync(gate)) return '';
+    const r = require('child_process').spawnSync(process.execPath, [gate, kind], { input: raw, encoding: 'utf8', detached: process.platform !== 'win32', timeout: LIMIT_MS[what], killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024 });
+    // the gate leads a process group of its own (detached), so the bd or gh it was waiting on ends with it
+    if (r.error && r.error.code === 'ETIMEDOUT' && r.pid && process.platform !== 'win32') { try { process.kill(-r.pid, 'SIGKILL'); } catch (err) { /* none left */ } }
+    if (r.error && r.error.code === 'ETIMEDOUT') return failed('it took longer than ' + LIMIT_MS[what] / 1000 + ' seconds');
+    if (r.error || r.status !== 0) return failed('it stopped with an error');
+    const out = String(r.stdout || '').trim();
+    if (!out) return '';
+    try { JSON.parse(out); } catch (err) { return failed('it gave no readable answer'); }
+    return out;
+  } catch (err) { return failed('it could not be started'); }
+}
+let out = '';
+try { out = main(process.argv[2]); } catch (err) { out = ''; }
+if (out) { try { fs.writeSync(1, out); } catch (err) { /* nothing more to do */ } }
+process.exit(0);
+`;
+}
+
+// Writes the stub where it differs. Never throws: a problem string or null.
+function ensureStub(projectRoot, pluginRoot, configDir) {
+  try {
+    const file = stubPath(projectRoot);
+    const body = stubBody(projectRoot, pluginRoot, configDir);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    // the stub holds this machine's paths, so it is never committed (as lib/launcher.js keeps its own)
+    const ignore = path.join(path.dirname(file), '.gitignore');
+    if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, '*\n');
+    let old = null;
+    try { old = fs.readFileSync(file, 'utf8'); } catch (err) { old = null; }
+    if (old !== body) {
+      const tmp = `${file}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, body, { mode: 0o755 });
+      fs.renameSync(tmp, file);
+    }
+    return null;
+  } catch (err) { return `cannot write the role gate's stub (${err && err.message ? err.message : err})`; }
+}
+
+// the settings entries: { PreToolUse: [...], Stop: [...] }
+function entries(projectRoot) {
+  const hook = (kind) => ({ type: 'command', command: 'node', args: [stubPath(projectRoot), kind], timeout: TIMEOUT[kind] });
+  return { PreToolUse: [{ matcher: MATCHER, hooks: [hook('pre')] }], Stop: [{ hooks: [hook('stop')] }] };
+}
+
+// what in a settings object's hooks the gate cannot be added beside, or null. Such a value is the user's: it is left as
+// it is, and preparing again changes nothing, so the text says who corrects what.
+function hooksProblem(hooks) {
+  if (hooks === undefined) return null;
+  if (!hooks || typeof hooks !== 'object' || Array.isArray(hooks)) return 'the "hooks" value in .claude/settings.local.json is not an object; correct or delete it, then prepare the folder again';
+  const event = Object.keys(entries('/')).find((k) => hooks[k] !== undefined && !Array.isArray(hooks[k]));
+  return event ? `"hooks.${event}" in .claude/settings.local.json is not a list; correct or delete it, then prepare the folder again` : null;
+}
+
+const isOurs = (h) => Boolean(h && Array.isArray(h.args) && /[\\/]\.delivery[\\/]bin[\\/]role-gate\.js$/.test(String(h.args[0] || '')));
+// A settings object's hooks with the role gate's entries as this version writes them, once each; every hook that is
+// not the role gate's stays as it is. projectRoot null: the role gate's entries are taken out.
+// -> { hooks (undefined when none is left), problem? }
+function withRoleHooks(hooks, projectRoot) {
+  const problem = projectRoot || !hooks || typeof hooks !== 'object' || Array.isArray(hooks) ? hooksProblem(hooks) : null;
+  if (problem) return { hooks, problem };
+  const out = {};
+  for (const [event, groups] of Object.entries(hooks || {})) {
+    if (!Array.isArray(groups)) { out[event] = groups; continue; }
+    const kept = groups.map((g) => (g && Array.isArray(g.hooks) && g.hooks.some(isOurs) ? { ...g, hooks: g.hooks.filter((h) => !isOurs(h)) } : g)).filter((g) => !(g && Array.isArray(g.hooks) && !g.hooks.length));
+    if (kept.length) out[event] = kept;
+  }
+  if (projectRoot) {
+    for (const [event, groups] of Object.entries(entries(projectRoot))) {
+      out[event] = [...(out[event] || []), ...groups];
+    }
+  }
+  return { hooks: Object.keys(out).length ? out : undefined };
+}
+
+module.exports = { STUB_REL, MATCHER, TIMEOUT, LIMIT_MS, stubPath, stubBody, ensureStub, entries, withRoleHooks, hooksProblem, MAX_TEXT, gated, plainMerge, flat };

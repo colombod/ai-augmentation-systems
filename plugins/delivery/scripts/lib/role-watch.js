@@ -171,7 +171,7 @@ function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief
     if (Number.isFinite(Number(cap)) && cap !== null && builders.length + 1 > Number(cap)) team = { kind: 'raise-cap', bead: p0[0].id, count: builders.length + 1, to: chief, why: `${why}, and builders_cap ${cap} is reached`,
       command: `Message ${chief} once: one more builder needs the owner to raise builders_cap to ${builders.length + 1} (team-role.js set-cap builders ${builders.length + 1} --record <dec-id>) (--record queues the message)` };
     else team = { kind: 'add-builder', bead: p0[0].id, count: builders.length + 1, to: staffing,
-      why, command: `Message ${staffing} to add one with its roster command (approved, dec-chief-of-staff-000265; the owner is not asked): node \${CLAUDE_PLUGIN_ROOT}/scripts/team-role.js add builder --count ${builders.length + 1}; then assign ${p0[0].id} to the new builder (--record queues the message; the pass after the builder registers assigns it)` };
+      why, command: `Message ${staffing} to add one with its roster command (approved, dec-chief-of-staff-000265; the owner is not asked): ${require('./launcher.js').scriptCommand('team-role.js')} add builder --count ${builders.length + 1}; then assign ${p0[0].id} to the new builder (--record queues the message; the pass after the builder registers assigns it)` };
   }
   return { at: new Date(t).toISOString(), dm, own, instances, team, liveUnknown: liveUnknown && !team && offer.length > 0,
     claimProblem: claimProblem || null, claimErrors };
@@ -302,7 +302,7 @@ function record(root, res, { bd, actor } = {}) {
         I.queue(root, { to: T.to, from: dm, summary: `builders_cap for ${T.bead}`, message: `${dm} here: ${T.why}. One more builder needs the owner to raise builders_cap to ${T.count} (team-role.js set-cap builders ${T.count} --record <dec-id>); please put it in the owner queue once. Staffing adds the builder after it.`, at: res.at });
       } else if (T.kind === 'add-builder') {
         bd.update(T.bead, { appendNotes: `${res.at.slice(0, 10)} ${dm} pass: ${T.why}; asked ${T.to} to add builder ${T.count} through its roster command; the pass after it registers assigns this bead` });
-        I.queue(root, { to: T.to, from: dm, summary: `add a builder for ${T.bead}`, message: `${dm} here: ${T.why}. Add one builder with your roster command (approved, dec-chief-of-staff-000265): node \${CLAUDE_PLUGIN_ROOT}/scripts/team-role.js add builder --count ${T.count}. My next pass assigns ${T.bead} to it.`, at: res.at });
+        I.queue(root, { to: T.to, from: dm, summary: `add a builder for ${T.bead}`, message: `${dm} here: ${T.why}. Add one builder with your roster command (approved, dec-chief-of-staff-000265): ${require('./launcher.js').scriptCommand('team-role.js')} add builder --count ${T.count}. My next pass assigns ${T.bead} to it.`, at: res.at });
       }
       teamDone = T.kind;
       noted.push(...(T.pairs ? T.pairs.map((x) => x.bead) : [T.bead]));

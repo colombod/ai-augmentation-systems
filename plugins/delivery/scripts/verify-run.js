@@ -10,6 +10,8 @@
 // decides pass or fail itself (exit 0, and the step's `match` pattern found in stdout when it has one),
 // and records the row through reality-check.js run-record, so every refusal there applies: the deployed
 // sha, the run cap, a capture that backs one run. The agent running this never types a result.
+// A step that is a dry run (declared, or by its flags: lib/check-command.js dryRun) is not run and not recorded as a
+// pass or a fail: the story bead gets one note that the criterion was not run and needs a real run.
 //
 // scripts/verify-run.js probe <spike> --step <file> [--minutes <n>] — the Reality Checker's runner for a
 // spike about an external host. Why: assumptions.js probe takes an external-host probe from the Reality
@@ -140,6 +142,16 @@ function run(who, store, bead, a, { cwd, env, now, spawn, verifyRecord }) {
   const CC = require('./lib/check-command.js');
   const paths = CC.testFileProblems(step.command, PLUGIN_ROOT);
   if (paths.length) return refuse(`criterion ${n} step ${step.n} cannot check anything: ${paths.join('; ')}. Nothing is recorded. Message the Delivery Manager to refine it (reality-check.js refine ${bead} --criterion ${n} --step ${step.n} --command ...)`);
+  // a dry run prints and exits 0 without doing what the criterion says: no pass can rest on it
+  const dry = CC.dryRun(step, group.text);
+  if (dry) {
+    const note = `reality check ${bead} criterion ${n} at ${sha.slice(0, 12)}: not run, needs a real run (step ${step.n} is a dry run: ${dry})`;
+    let noted = String(b.notes || '').includes(note);
+    if (!noted) { try { store.update(bead, { appendNotes: note }); noted = true; } catch (err) { noted = false; } }
+    return refuse(`criterion ${n} step ${step.n} was not run and needs a real run: it is a dry run (${dry}), which does not do what the criterion says. No pass and no fail is recorded${noted ? `; ${bead} has a note saying so` : ''}.\nMessage the Delivery Manager to give the step a command that really does the work (reality-check.js refine ${bead} --criterion ${n} --step ${step.n} --command '<the command, for real>'), and leave the check open. (Only a criterion that is itself a syntax check or about a dry run is declared so, by the Delivery Manager, with the reason: --no-dry-run '<why>'.)`);
+  }
+  const override = CC.overrideOf(step);
+  const allowed = override ? CC.overrideText(override) : null;
   if (!who.roleDir) return refuse('not in a role directory, so the scratch area (verify/) is not known.');
   // refine refuses --as-role on any other command; checked again here for a script edited by hand, and
   // here alone with the checker's role directory, the only directory a cd in such a step may enter
@@ -178,9 +190,9 @@ function run(who, store, bead, a, { cwd, env, now, spawn, verifyRecord }) {
   const dir = path.join(base, '.delivery', 'evidence', 'artifacts', bead);
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `verify-c${n}-${sha.slice(0, 7)}-${Date.parse(now) || started}.txt`);
-  fs.writeFileSync(file, [`$ ${step.command}`, `sha: ${co.sha}`, `repo: ${co.url}`, `at: ${now}`, `criterion: ${n} step ${step.n}`, step.match ? MM.describe(step.match, mode) : 'match: none', `as role: ${step.as_role ? who.instance : 'no'}`, `result: ${pass ? 'pass' : 'fail'} (${why})`, '', '--- stdout ---', clip(stdout), '--- stderr ---', clip(String(r.stderr || '')), `--- exit ${code === null ? 'signal' : code} after ${Math.round((Date.now() - started) / 1000)}s ---`, ''].join('\n'));
+  fs.writeFileSync(file, [`$ ${step.command}`, `sha: ${co.sha}`, `repo: ${co.url}`, `at: ${now}`, `criterion: ${n} step ${step.n}`, step.match ? MM.describe(step.match, mode) : 'match: none', `as role: ${step.as_role ? who.instance : 'no'}`, ...(allowed ? [`dry run: ${allowed}`] : []), `result: ${pass ? 'pass' : 'fail'} (${why})`, '', '--- stdout ---', clip(stdout), '--- stderr ---', clip(String(r.stderr || '')), `--- exit ${code === null ? 'signal' : code} after ${Math.round((Date.now() - started) / 1000)}s ---`, ''].join('\n'));
   const rec = RC.main(['run-record', bead, '--criterion', String(n), '--result', pass ? 'pass' : 'fail', '--artifact', file, '--observed-version', co.sha], { cwd, env, bd: store, now, verifyRecord, who });
-  return { code: rec.code, out: `verify-run.js: criterion ${n} of ${bead}: \`${step.command}\` in verify/${bead}-${sha.slice(0, 12)} at ${co.sha}: ${pass ? 'pass' : 'fail'} (${why})${hint}\n${rec.out}`, row: rec.row };
+  return { code: rec.code, out: `verify-run.js: criterion ${n} of ${bead}: \`${step.command}\` in verify/${bead}-${sha.slice(0, 12)} at ${co.sha}: ${pass ? 'pass' : 'fail'} (${why})${allowed ? `\nthe step is ${allowed}` : ''}${hint}\n${rec.out}`, row: rec.row };
 }
 
 // What the step file says an exit code means ("Exit 0 = answered; 2 = not signed in (owner step)"), so
