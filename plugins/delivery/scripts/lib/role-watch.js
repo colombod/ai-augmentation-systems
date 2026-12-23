@@ -191,16 +191,18 @@ function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief
 }
 
 // the one action for an instance that fails a check, most specific first
+// give and giveAll: what of movable and beads another builder may take (mayTake); all of it where nobody asked
 function actionOf(x, { free, top, dm }) {
+  const { give = x.movable, giveAll = x.beads } = x;
   // first, whatever else is true of it: a retired role runs no session, so it is never started, waited for or messaged
   if (x.retired) {
     const back = x.sentBack.length ? `; PR ${x.sentBack[0].pr} was sent back, and whoever takes the work takes its branch over` : '';
-    return free.length && x.giveAll.length ? { kind: 'reassign', beads: x.giveAll, to: free[0], why: `${x.instance} is retired in team.json; ${free[0]} is free${back}` }
+    return free.length && giveAll.length ? { kind: 'reassign', beads: giveAll, to: free[0], why: `${x.instance} is retired in team.json; ${free[0]} is free${back}` }
       : { kind: 'release', beads: x.beads, why: `${x.instance} is retired in team.json and ${free.length ? 'what it holds may not start now' : 'no builder is free'}: release it, or reassign it to the builder that takes it next${back}` };
   }
   if (x.limit) {
-    const moveTo = top(x.give) && free.length ? free[0] : null;
-    return moveTo ? { kind: 'reassign', beads: x.give, to: moveTo, why: `it is stopped on the usage limit and holds top-priority work; ${moveTo} is free` }
+    const moveTo = top(give) && free.length ? free[0] : null;
+    return moveTo ? { kind: 'reassign', beads: give, to: moveTo, why: `it is stopped on the usage limit and holds top-priority work; ${moveTo} is free` }
       : { kind: 'report', beads: x.beads, why: `stopped on the usage limit; it is not restarted, the watchdog resumes it ${x.limit.resetsAt ? `at ${W.clock(ms(x.limit.resetsAt))}` : 'once the reset is known'}` };
   }
   if (x.sentBack.length) {
@@ -212,7 +214,7 @@ function actionOf(x, { free, top, dm }) {
   if (x.quietOnly) return { kind: 'note-block', beads: x.quietOnDm, why: `${x.quietOnDm.join(', ')} wait${x.quietOnDm.length > 1 ? '' : 's'} on ${dm}, not on ${x.instance}; ${dm} takes it from its own list first` };
   if (!x.running && !x.moving) return { kind: 'restart', beads: x.movable.length ? x.movable : x.beads, why: `${x.instance} is not running and its work has not moved; start it on ${x.movable[0] || x.beads[0]}` };
   const moveTo = free[0] || null;
-  if (moveTo && x.give.length) return { kind: 'reassign', beads: x.give, to: moveTo, why: `${x.instance} is not moving its work; ${moveTo} is free` };
+  if (moveTo && give.length) return { kind: 'reassign', beads: give, to: moveTo, why: `${x.instance} is not moving its work; ${moveTo} is free` };
   return { kind: 'raise', beads: x.movable.length ? x.movable : x.beads, why: `${x.fails.join('; ')}; ${moveTo ? 'it may not start with another builder now' : 'no builder is free'}, so it goes to the Chief of Staff once, by message, with this note as the record` };
 }
 
