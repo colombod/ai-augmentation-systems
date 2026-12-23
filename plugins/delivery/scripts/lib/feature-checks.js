@@ -106,9 +106,10 @@ function affectedAt(dir, ref, paths, hit, accounted) {
 }
 
 // The checks a pull request must pass: { none } when the product declares no feature; { error, declared }
-// when it cannot be told; else { checks: [{ id, command }], unchecked: [ids], all: why or null }. The
-// check the base declares is the one run, so a change cannot weaken its own. Where what a change
-// affects cannot be told (a file no feature accounts for, an edited register), every check is required.
+// when it cannot be told; else { checks: [{ id, command }], unchecked: [ids], all: why or null, notRun:
+// { ids, why } or null }. The check the base declares is the one run, so a change cannot weaken its own. Where
+// what a change affects cannot be told (a file no feature accounts for, an edited register), every check is
+// required. A plugin's evaluations that no installed copy uses (lib/never-runs.js) affect no feature, as tests do.
 function required(dir, base, head, opts = {}) {
   const { env } = opts;
   const s = start(dir, base, head, opts);
@@ -116,8 +117,9 @@ function required(dir, base, head, opts = {}) {
     const here = declaredChecks(dir, 'HEAD', env);
     return here.declares || here.unreadable ? { error: s.missing, declared: true } : { none: true };
   }
-  // the base as it stands, then where the change started, then the change itself
-  const refs = [s.tip, s.from, head].filter(Boolean);
+  // the base as it stands, then where the change started, then the change itself; a branch cut from the newest base
+  // makes the first two one commit, read once
+  const refs = [...new Map([s.tip, s.from, head].filter(Boolean).map((r) => [C.resolveCommit(dir, r), r])).values()];
   const sides = refs.map((ref) => declaredChecks(dir, ref, env));
   const checks = {};
   for (const side of sides) for (const [id, commands] of Object.entries(side.checks)) if (!checks[id]) checks[id] = commands;
@@ -132,14 +134,19 @@ function required(dir, base, head, opts = {}) {
   const hit = new Set(); const accounted = new Set();
   for (const ref of refs) affectedAt(dir, ref, paths, hit, accounted);
   const registers = paths.filter(isRegister);
-  const unknown = paths.filter((p) => !accounted.has(p) && !HARMLESS.test(p) && C.langOf(p) !== 'doc');
+  const NR = require('./never-runs.js');
+  const loose = paths.filter((p) => !accounted.has(p) && !HARMLESS.test(p) && C.langOf(p) !== 'doc');
+  const used = NR.usedOf(dir, refs, loose.filter(NR.onList));
+  const unknown = loose.filter((p) => !NR.onList(p) || used.has(p));
   const all = registers.length ? `the change edits ${registers.join(', ')}`
     : unknown.length ? `no feature accounts for ${unknown.slice(0, 5).join(', ')}${unknown.length > 5 ? ` and ${unknown.length - 5} more` : ''}, so what they affect is not known` : null;
   const wanted = all ? [...new Set([...hit, ...Object.keys(checks)])] : [...hit];
   // code that exists after the change and that no feature claims: nothing can say what would test it
   const gone = new Set(changed.filter(([s_]) => s_ === 'D').map(([, f]) => f));
   const unplaced = unknown.filter((p) => !gone.has(p) && !isRegister(p) && C.langOf(p) !== 'conf' && !ASSET.test(p));
-  return { checks: wanted.filter((id) => checks[id]).flatMap((id) => checks[id].map((command) => ({ id, command }))), unchecked: [...hit].filter((id) => !checks[id]), unplaced, all };
+  const idle = Object.keys(checks).filter((id) => !wanted.includes(id));
+  const notRun = idle.length ? { ids: idle, why: `no changed file reaches ${idle.length === 1 ? 'it' : 'them'} (${paths.slice(0, 5).join(', ')}${paths.length > 5 ? ` and ${paths.length - 5} more` : ''})` } : null;
+  return { checks: wanted.filter((id) => checks[id]).flatMap((id) => checks[id].map((command) => ({ id, command }))), unchecked: [...hit].filter((id) => !checks[id]), unplaced, all, notRun };
 }
 
-module.exports = { declaredChecks, union, start, reachBetween, required };
+module.exports = { declaredChecks, union, start, changedBetween, reachBetween, required };

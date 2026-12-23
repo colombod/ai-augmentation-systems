@@ -121,14 +121,23 @@ function reviewerBrief(pr, head, req, held) {
     '  Run the product\'s tests on that head and quote their real output. Do not modify code, push, approve on GitHub or merge.',
     ...(held ? [
       '  `review-run.js test` also runs the checks of the features the change affects: a failed one is `changes` unless the story\'s `## Held regressions` table holds that feature for this pull request with its Approval empty (then judge the rest, name the failure, leave it out of `--checked`; the merge check holds it for the owner). A suite failure does not block a pass only when it also fails on the base branch, or the same test fails in a held feature\'s check output and the row\'s Blocker explains it (begin the summary with its name); any other is `changes`. Once approved, the held tests are updated in this pull request: one still failing, or another expectation changed or removed, is `changes`.',
-      '  Quote its `feature-checks:` line.',
+      '  Quote its `feature-checks:` lines.',
     ] : [
-      '  `review-run.js test` also runs the checks of the features the change affects: a failed one is `changes`, and so is a suite failure that is not also on the base branch. Quote its `feature-checks:` line.',
+      '  `review-run.js test` also runs the checks of the features the change affects: a failed one is `changes`, and so is a suite failure that is not also on the base branch. Quote its `feature-checks:` lines.',
     ]),
     '  Report `pass` or `changes` on the first line, then each finding: file:line, what is wrong, why it matters.',
     `Record the outcome: ${R.cmd('review.js', `record ${pr} --head ${head} --result pass|changes${req.session ? '' : ` --by ${req.reviewer}`} --summary '<one line>'`)}`,
     '  With a pass, add `--checked <ids>`: the features whose checks passed, as the `feature-checks:` line names them.',
   ];
+}
+
+// { ids, why } for the declared feature checks this change does not reach, or null: none, or not known here (the
+// merge gate refuses where that matters)
+function checksNotRun(who, view, repo) {
+  try {
+    const dir = require('./merge-gate.js').productOf({ root: who.root, team: who.team, roleDir: who.roleDir, repo });
+    return (dir && require('./lib/feature-checks.js').required(dir, String(view.baseRefName || 'main'), view.headRefOid).notRun) || null;
+  } catch (err) { return null; }
 }
 
 // Bind the pull request to its author by its head branch, and every bead it refs to that author
@@ -215,9 +224,11 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, gh, now, who: 
     let note = '';
     const view = repo ? ghFor(who, gh, repo)(pr) : null;
     if (view && view.headRefOid && !G.shaMatch(view.headRefOid, a.head)) note = `\nnote: PR ${pr} is now at ${R.short(view.headRefOid)}, so this review of ${R.short(a.head)} will not count for the merge: review ${R.short(view.headRefOid)}`;
-    const row = R.append(who.root, pr, { type: 'review', head: a.head, result: a.result, reviewer: by, kind, summary: String(a.summary).slice(0, 500), ...(a.findings ? { findings: a.findings } : {}), ...(a.checked && a.result === 'pass' ? { checked: String(a.checked).split(',').map((x) => x.trim()).filter(Boolean) } : {}), recorded_by: who.instance, ...base }, who.instance);
+    // the declared checks this change does not need, and why, in the record itself
+    const notRun = a.result === 'pass' && view && view.headRefOid && G.shaMatch(view.headRefOid, a.head) ? checksNotRun(who, view, repo) : null;
+    const row = R.append(who.root, pr, { type: 'review', head: a.head, result: a.result, reviewer: by, kind, summary: String(a.summary).slice(0, 500), ...(a.findings ? { findings: a.findings } : {}), ...(a.checked && a.result === 'pass' ? { checked: String(a.checked).split(',').map((x) => x.trim()).filter(Boolean) } : {}), ...(notRun ? { not_run: notRun } : {}), recorded_by: who.instance, ...base }, who.instance);
     const next = a.result === 'pass' ? `Next: ${R.cmd('merge-gate.js', `check ${pr}`)}` : `Next: ${R.cmd('review.js', `send-back ${pr} --reason changes --note '<the findings>'`)}`;
-    return { code: 0, row, out: `${row.id}: ${a.result} by ${by} on ${R.short(a.head)} (${kind}${kind === 'advisory' ? ': does not satisfy the gate alone' : ''})${note}\n${next}${published(row)}` };
+    return { code: 0, row, out: `${row.id}: ${a.result} by ${by} on ${R.short(a.head)} (${kind}${kind === 'advisory' ? ': does not satisfy the gate alone' : ''})${notRun ? `\nchecks not run: ${notRun.ids.join(', ')}: ${notRun.why}` : ''}${note}\n${next}${published(row)}` };
   }
 
   if (sub === 'ci') {

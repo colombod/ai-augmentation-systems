@@ -4,7 +4,7 @@
 // Why a command and not a hook: since 0.44.0 the plugin registers no hook (hooks/hooks.json holds only the
 // ledger recorder), so nothing writes .delivery/team/roster.json for a session that starts. The role
 // session runs this itself at its first step (skills/team, step 4) and then reads `team-status.js`, where
-// its row shows `live` while last_seen is within the staleness window. It writes only the running
+// its row shows `live` while it runs and last_seen is within the staleness window. It writes only the running
 // session's own entry, through lib/roster.js and its lock, and changes nothing from a directory that is
 // not a role directory. Running it again only moves last_seen and the session id (and is the cheap way for a long session to refresh them).
 const fs = require('fs');

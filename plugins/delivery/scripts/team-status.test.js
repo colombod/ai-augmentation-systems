@@ -48,6 +48,56 @@ test('live, stale, extra and wrong_model are reported', () => {
   assert.ok(text.includes('Wrong model: builder-1 expected sonnet, running haiku'));
 });
 
+// A role joins in a print-mode run that ends after its first turn. Its roster entry is minutes old, so the time
+// window alone called four roles live while one session was open.
+test('live needs an open session: a role that joined and whose session ended is not running, which is no drift', () => {
+  const root = scratchProject();
+  const join = (instance, session_id, role_dir, now = NOW) => registerInstance(root, { instance, session_id, host: 'pc', model: { 'chief-of-staff': 'opus', 'product-manager': 'opus' }[instance] || 'sonnet', role_dir, now });
+  join('chief-of-staff', 'a', '/t/chief-of-staff');
+  join('product-manager', 'b', '/t/product-manager');
+  join('delivery-lead', 'c', '/t/delivery-lead');
+  join('builder-1', 'd', '/t/builder-1');
+  join('staffing', 'e', '/t/staffing', '2026-10-12T08:00:00Z');
+  const open = [
+    { sessionId: 'other', cwd: '/t/builder-1/product', status: 'busy' }, // by its folder, under another id
+    { sessionId: 'b', cwd: '/elsewhere', status: 'idle' }, // by its id
+    { sessionId: 'z', cwd: '/another/team/chief-of-staff', name: 'chief-of-staff', status: 'idle' }, // another team's
+  ];
+  const state = (o) => Object.fromEntries(teamStatus(root, { now: NOW, staleHours: 2, ...o }).rows.map((r) => [r.instance, r.state]));
+  const got = state({ open });
+  assert.deepEqual([got['chief-of-staff'], got['product-manager'], got['delivery-lead'], got['builder-1'], got.staffing, got['builder-2']], ['not running', 'live', 'not running', 'live', 'stale', 'missing']);
+  const s = teamStatus(root, { now: NOW, staleHours: 2, open });
+  assert.ok(!JSON.stringify(s.drift).includes('delivery-lead'), 'a turn that ended is not drift');
+  assert.match(renderStatus(s), /\| delivery-lead \| delivery-lead \| pc \| sonnet \| c \| not running \|/);
+  assert.match(renderStatus(s), /^not running: the role joined and its session has ended\./m);
+  assert.doesNotMatch(renderStatus(teamStatus(root, { now: NOW, staleHours: 2, open: [{ sessionId: 'a' }, { sessionId: 'b' }, { sessionId: 'c' }, { sessionId: 'd' }] })), /not running/);
+  // the list is of this host only: a role on another one keeps what the roster says
+  const named = teamStatus(root, { now: NOW, staleHours: 2, open }).rows.find((r) => r.instance === 'builder-2').host;
+  registerInstance(root, { instance: 'delivery-lead', session_id: 'c', host: 'far', model: 'sonnet', role_dir: '/t/delivery-lead', now: NOW });
+  assert.equal(state({ open, host: named })['delivery-lead'], 'live');
+  registerInstance(root, { instance: 'delivery-lead', session_id: 'c', host: named, model: 'sonnet', role_dir: '/t/delivery-lead', now: NOW });
+  assert.equal(state({ open, host: named })['delivery-lead'], 'not running');
+  // the session that runs the command is running, listed or not (/delivery:team join checks its own row)
+  assert.equal(state({ open: [], self: 'c' })['delivery-lead'], 'live');
+  // a list that could not be read claims nothing about sessions, and says so
+  const unread = teamStatus(root, { now: NOW, staleHours: 2, open: null });
+  assert.equal(unread.rows.find((r) => r.instance === 'delivery-lead').state, 'live');
+  assert.match(renderStatus(unread), /^Warning: the open sessions could not be listed \(claude agents --json\), so live means only seen on the roster lately$/m);
+});
+
+test('the command reads the open sessions itself', () => {
+  const root = scratchProject();
+  registerInstance(root, { instance: 'builder-1', session_id: 'd', host: 'pc', model: 'sonnet', role_dir: '/t/builder-1', now: new Date().toISOString() });
+  registerInstance(root, { instance: 'builder-2', session_id: 'e', host: 'pc', model: 'sonnet', role_dir: '/t/builder-2', now: new Date().toISOString() });
+  const bin = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'claude-')), 'claude');
+  fs.writeFileSync(bin, `#!/bin/sh\n[ "$1 $2" = "agents --json" ] && echo '[{"sessionId":"d","cwd":"/t/builder-1","status":"idle"}]'\n`, { mode: 0o755 });
+  const env = { ...process.env, DELIVERY_CLAUDE_BIN: bin };
+  delete env.CLAUDE_CODE_SESSION_ID;
+  const r = require('child_process').spawnSync(process.execPath, [path.join(__dirname, 'team-status.js'), '--project', root], { encoding: 'utf8', env });
+  assert.match(r.stdout, /\| builder-1 \| .* \| live \|/, r.stdout + r.stderr);
+  assert.match(r.stdout, /\| builder-2 \| .* \| not running \|/);
+});
+
 // a role directory whose marker says <model>, or holds <raw> as the marker's text; null writes no marker
 function roleDir(model, raw) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'role-'));

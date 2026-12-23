@@ -101,10 +101,10 @@ session its role and keep it:
   skills run it as step 4, then read `team-status.js`). It writes only that session's own entry through
   `lib/roster.js` and its lock (instance from the role session above the command, read as under "Which
   session runs the command" below, never from the command's directory or variables; session id from
-  `CLAUDE_CODE_SESSION_ID`; host and model from that session's role marker, role directory, plugin version, `joined_at`, `last_seen`), so the row is `live` within
+  `CLAUDE_CODE_SESSION_ID`; host and model from that session's role marker, role directory, plugin version, `joined_at`, `last_seen`), so the row is `live` while it runs, within
   the staleness window; running it again only moves `last_seen` and the session id; no role session above
   the command, a role session that cannot be read, an instance not in `team.json` or a missing session id
-  is refused with one line and nothing is written. It also records the session's own transcript path (derived from the session id), and `team-status.js` and the watchdog read the transcript's modification time as activity as well as `last_seen`, which nothing else refreshes: a session that stays quiet past the staleness window shows `stale` unless it runs `register` again. Under `DELIVERY_WAKE=fork` it
+  is refused with one line and nothing is written. It also records the session's own transcript path (derived from the session id), and `team-status.js` and the watchdog read the transcript's modification time as activity as well as `last_seen`, which nothing else refreshes: a session that stays quiet past the staleness window shows `stale` unless it runs `register` again. A role seen within the window with no session of it open (`claude agents --json`) shows `not running`, which is not drift. Under `DELIVERY_WAKE=fork` it
   records a fork beside the open session, as below. Claude Code loads the role's `CLAUDE.local.md` by
   itself.
 - **Hooks.** `hooks/hooks.json` registers one script, `record-invocation.js` (the invocation recorder, non-blocking, writing only with `DELIVERY_LEDGER=1`). The other scripts under `hooks/scripts/` are not registered, are not run by the plugin and enforce nothing; the plugin installs no user-level hook. What does hold is the native permission settings `prepare-role` writes, the role gate below, and the checks the plugin's own scripts make when run.
@@ -264,6 +264,24 @@ through the Delivery Manager, and so do the `state-*` labels and the gate fields
 `deployed_sha`); and a turn that holds a claim but left no note in it gets a one-line reminder
 on the next prompt (it is not blocked). `bd close` no longer checks a reason prefix: a story
 closes on evidence rows (below). These are discipline aids for cooperative agents.
+
+**A push into the shared project folder is refused with "Working directory has unstaged changes".** This
+happens where role clones push straight into that folder (no separate remote, and
+`receive.denyCurrentBranch=updateInstead`): git takes such a push only while no tracked file there is
+modified, and `bd init` commits `.beads/interactions.jsonl`, a local log that `bd` writes on every close.
+`start.js` stops tracking that log when it sets a project up; a project set up before 0.65.26 still tracks it.
+See what is modified with `git status` in that folder. When it is only that log, stop tracking it there,
+once and with nothing else staged; the file and its lines stay, and `bd` keeps writing it:
+
+```
+printf '\n/interactions.jsonl\n' >> .beads/.gitignore
+git rm --cached .beads/interactions.jsonl
+git add .beads/.gitignore
+git commit -m "beads: keep the local interactions log out of git"
+```
+
+Each clone then pulls before it pushes. Any other modified file is somebody's work: commit it or ask
+whose it is, never discard it. A project whose clones push to a separate remote is not refused for this.
 
 ### Ready and done gates
 
@@ -472,8 +490,9 @@ a fail all apply. The agent types no result, and the builder's lane has no way t
 The run cap is checked before the checkout, so an over-cap run executes nothing and writes no capture;
 a criterion with more than one step carrying a command is refused, never partly run. The runner runs
 the source clone at the deployed sha, not the installed artifact, so the version it observes is the
-clone's sha. The capture is cut at 256 KiB per stream (and says so) and is not redacted: a command that
-prints a secret writes it into the capture.
+clone's sha. A capture over 256 KiB per stream keeps the first 64 KiB and the last 192 KiB, with a line
+between them that says how much is missing. It is not redacted: a command that prints a secret writes it
+into the capture.
 A spike about an external host has no story, script or deploy, so the Reality Checker runs its probe with
 `verify-run.js probe <spike> --step <file> [--minutes <n>]` (default 15): the step file must be committed
 in the project repository and unchanged, its text at HEAD runs with `/bin/sh` on the host in a fresh
@@ -770,12 +789,27 @@ owner and is reviewed again; gates block only on authority or serious divergence
   asked. The marketplace beside the plugins directory (`.claude-plugin/marketplace.json`) carries the
   version an install reads, so when the base branch's marketplace lists the plugin with a version, the
   head's entry must name the same version as the head's plugin.json and be above the base's entry; a
-  marketplace that cannot be read, or that is gone at the head, refuses too. When gh cannot read the pull request or its list of changed files, the gate already stands
+  marketplace that cannot be read, or that is gone at the head, refuses too. One change to a plugin
+  needs no higher version: one that touches only what no installed copy uses, which is the plugin's own
+  `evals/` folder and the `*.test.js` files under its `scripts/` and `hooks/scripts/`, and nothing else
+  (`lib/never-runs.js`). The gate reads the changed files from git in the role's product checkout, where
+  a moved file counts under its old name too, for the plugin it left as well as the one it joined. A
+  listed file still needs the higher version when some file of the repository could use it, at the
+  head, on the base branch or where the change started. The test reads words, not code, and is wide on
+  purpose, since a needless version costs a number and a missed one hides a change from users: any file
+  that has the word `evals` in it, even in a comment, uses every evaluation; any file that names a
+  test file (`a.test`) uses that one; and a file pattern, a test name made at run time, a script that
+  lists its own folder, a symbolic link or a file that cannot be read uses them all. The refusal gives
+  the file and line. Skills, commands, agents, roles, templates and the marketplace count like code. Not
+  counted: documents for people (a plugin's or the repository's `docs/` pages and top-level Markdown
+  files, such as this reference), the team's and CI's own records, and the test runner. A pass
+  without a higher version is printed as a warning line. When gh cannot read the pull request or its list of changed files, the gate already stands
   on the record for the head and CI, and the version step is skipped with it. A new commit changes the head, so the old
   review no longer counts. A change users can see also needs a doc-impact line in its description,
   at the start of a line: `Doc-impact: <the docs it updates>`, with at least one doc file (Markdown,
   a `docs/` tree, a README) changed in the same pull request, or `Doc-impact: none (<why users see
-  no change>)`. Tests, generated files, lockfiles and the team's own record directories need no
+  no change>)`. Tests, generated files, lockfiles, the team's own record directories and a
+  plugin's evaluations that no installed copy uses (as above) need no
   line (a tool users run, such as `scripts/testing/run-tests.js`, still does, and a `.txt` file counts
   as a doc only inside `docs/`), and a pull request that changes only docs is its own doc impact. The line counts from the
   description, from a commit message in the pull request, or from a comment on it by the pull

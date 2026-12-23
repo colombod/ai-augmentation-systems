@@ -393,18 +393,21 @@ test('the stub: a gate that crashes, prints something else or is gone never bloc
   assert.equal(stubbed(seat(), { gate: '' }).bash('delivery-lead', MERGE), null);
 });
 
-test('the stub ends without starting the gate for a command that is neither, well under a tenth of a second', () => {
+test('the stub ends without starting the gate for a command that is neither, in about the time node itself takes', () => {
   const s = seat();
   const mark = path.join(s.base, 'ran');
   const h = stubbed(s, { gate: `require('fs').writeFileSync(${JSON.stringify(mark)}, 'x');` });
   const empty = path.join(s.base, 'empty.js');
   fs.writeFileSync(empty, '');
-  const ms = (f) => { const all = []; for (let i = 0; i < 7; i++) { const t = process.hrtime.bigint(); f(); all.push(Number(process.hrtime.bigint() - t) / 1e6); } return Math.min(...all); };
-  const bare = ms(() => spawnSync(process.execPath, [empty]));
-  const cost = ms(() => h.bash('delivery-lead', 'npm test && git status'));
+  const ms = (f) => { const t = process.hrtime.bigint(); f(); return Number(process.hrtime.bigint() - t) / 1e6; };
+  let [bare, cost] = [Infinity, Infinity];
+  for (let i = 0; i < 7; i++) { // in turn, so both meet the same load
+    bare = Math.min(bare, ms(() => spawnSync(process.execPath, [empty])));
+    cost = Math.min(cost, ms(() => h.bash('delivery-lead', 'npm test && git status')));
+  }
   assert.equal(fs.existsSync(mark), false, 'the gate was not started');
-  // over what starting node itself costs here, so a slow machine does not fail it
-  assert.ok(cost - bare < 60, `the stub costs ${cost.toFixed(0)} ms, node alone ${bare.toFixed(0)} ms`);
+  // measured in starts of node itself, so a busy machine does not fail it
+  assert.ok(cost < 60 + 3 * bare, `the stub costs ${cost.toFixed(0)} ms, node alone ${bare.toFixed(0)} ms`);
   h.bash('delivery-lead', MERGE);
   assert.equal(fs.existsSync(mark), true, 'and it is for a merge');
 });

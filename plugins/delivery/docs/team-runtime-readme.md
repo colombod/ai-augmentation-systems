@@ -27,7 +27,7 @@ delivery gives you a team of Claude Code sessions, one per role, that plan and s
 ### Using the team
 
 - **Talk to the Chief of Staff** for decisions and logistics; talk with the Product Manager about product vision. Both record what you decide. Other sessions send their questions to the Chief of Staff; it answers from what you already decided and asks you the rest once, in one ranked briefing.
-- **See progress** with `/delivery:team` in any session (who is live, stale or missing), or ask the Chief of Staff for a briefing.
+- **See progress** with `/delivery:team` in any session (who is live, not running, stale or missing), or ask the Chief of Staff for a briefing.
 - **Decisions are recorded and verified.** `operator.js ledger` lists every question the team asked you and its answer; a session runs `operator.js verify <record id>` to see your exact words before it acts.
 - **When something blocks,** the refusal names the way out. See [Troubleshooting](quickstart.md#troubleshooting).
 
@@ -190,7 +190,7 @@ Run the skills yourself, in order; each writes under `.delivery/` and gates on t
 | You want to know where the plan stands | `/delivery:status` | any time, read-only |
 | You want a shipping team for a project | `/delivery:start` | team, your own session |
 | A role session has just started | `/delivery:team join` | team, every role session |
-| You want to see who is live, stale or missing | `/delivery:team` | team, read-only |
+| You want to see who is live, not running, stale or missing | `/delivery:team` | team, read-only |
 | The operator spoke, or a session needs an operator decision | `/delivery:decision` | team, the Chief of Staff |
 | The roadmap, stories or spikes changed | `/delivery:materialise <initiative>` | team, the Delivery Manager (anyone with `--check`) |
 

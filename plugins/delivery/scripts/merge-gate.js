@@ -22,6 +22,7 @@ const HELD = require('./lib/held.js');
 const R = require('./lib/reviews.js');
 const G = require('./lib/gates.js');
 const DI = require('./lib/doc-impact.js');
+const NR = require('./lib/never-runs.js');
 const { whoAmI, writerProblem } = require('./lib/gate-context.js');
 const { viewPr, readFileAt, productRepoOf, sameRepo, repoOf, UNKNOWN } = require('./lib/gh-pr.js');
 
@@ -63,10 +64,11 @@ function gate(root, pr, { head: named, gh, team, repo, planDrift, readFile, role
   const req = R.lastRequest(rows);
   const lines = view.unavailable ? (req ? req.lines : null) : R.changedLines(view);
   const warnings = R.scopeWarnings({ pr, lines: lines == null ? NaN : lines, stories: req ? req.stories || [] : [], threshold: sizeThreshold(root) });
+  const unused = unusedBy(view, head, { repo, root, team, roleDir });
   // Docs ship with the change that makes them stale: a change users can see carries a doc-impact line
   // (lib/doc-impact.js). Where gh cannot read the pull request, it is a warning, never a silent pass.
   if (v.ok) {
-    const di = view.unavailable ? { ok: true, warning: 'doc impact not checked: gh cannot read the pull request' } : DI.check(view, { pr });
+    const di = view.unavailable ? { ok: true, warning: 'doc impact not checked: gh cannot read the pull request' } : DI.check(view, { pr, unused });
     if (di.warning) warnings.push({ kind: 'doc-impact', detail: di.warning });
     // 8l1.4.1: a pull request opened before the gate shipped (a fixed time in lib/doc-impact.js, never a
     // record on disk) is warned, not refused, and told how to add the line; one opened after, or with no
@@ -77,8 +79,9 @@ function gate(root, pr, { head: named, gh, team, repo, planDrift, readFile, role
   // The plan must be true to what already shipped before anything more ships (the owner, 2026-10-31:
   // a planning repo and feature map that diverge from the product defeat the product).
   if (v.ok) {
-    const ver = versionStep(pr, view, head, { repo, root, readFile });
-    if (ver) return { ...v, ok: false, why: ver.why, fix: ver.fix, head, warnings, view, rows };
+    const ver = versionStep(pr, view, head, { repo, root, readFile, unused });
+    if (ver.why) return { ...v, ok: false, why: ver.why, fix: ver.fix, head, warnings, view, rows };
+    if (ver.warning) warnings.push({ kind: 'version-not-raised', detail: ver.warning });
     const fc = featureStep(pr, view, head, v.review, rows, { root, team, roleDir, repo, bd, verifyRecord });
     if (fc.refuse) return { ...v, ok: false, ...fc.refuse, head, warnings, view, rows };
     if (fc.warning) warnings.push({ kind: 'feature-unchecked', detail: fc.warning });
@@ -88,15 +91,37 @@ function gate(root, pr, { head: named, gh, team, repo, planDrift, readFile, role
   return { ...v, head, warnings, view, rows };
 }
 
+// The product checkout the commits are read from, or null where only the planning repository is here
+function productOf({ root, team, roleDir, repo }) {
+  const dir = require('./ready.js').productRepo({ root, team, roleDir });
+  return path.resolve(dir) === path.resolve(root) && !isCheckoutOf(root, repo) ? null : dir;
+}
+
+// Asked once and only when needed: what the pull request holds, read from git (lib/never-runs.js), or null when
+// GitHub lists no file that could be one an installed plugin never uses
+function unusedBy(view, head, { repo, root, team, roleDir }) {
+  let got;
+  return () => {
+    if (got !== undefined) return got;
+    if (view.unavailable || !Array.isArray(view.files) || !view.files.some((f) => NR.onList(f.path))) return (got = null);
+    const dir = productOf({ root, team, roleDir, repo });
+    return (got = dir ? NR.read(dir, String(view.baseRefName || 'main'), head) : { problem: `there is no checkout of ${repo} to read here` });
+  };
+}
+
 // A pull request that changes a plugin must raise its version above its base branch's, or the merged
 // change never installs (lib/version-gate.js). Read from GitHub; when the pull request itself could not
 // be read the gate already relies on the record, and says so, so this check is skipped with it.
-function versionStep(pr, view, head, { repo, root, readFile }) {
-  if (view.unavailable || !Array.isArray(view.files)) return null;
+// { why, fix } when it refuses, { warning } when a plugin's version may stay as it is, else {}
+function versionStep(pr, view, head, { repo, root, readFile, unused }) {
+  if (view.unavailable || !Array.isArray(view.files)) return {};
   const read = readFile || ((file, ref) => readFileAt(repo, file, ref, { cwd: root }));
   const baseRef = view.baseRefName || 'main';
-  const r = require('./lib/version-gate.js').checkVersions({ paths: view.files.map((f) => f.path), headRef: head, baseRef, read });
-  if (r.ok) return null;
+  // GitHub names a file moved between plugins by its new path only: the plugin it left is in git's list
+  const got = unused();
+  const paths = [...new Set([...view.files.map((f) => f.path), ...((got && got.changed) || [])])];
+  const r = require('./lib/version-gate.js').checkVersions({ paths, headRef: head, baseRef, read, neverRuns: (dir) => got && NR.pluginVerdict(got, dir) });
+  if (r.ok) return r.unraised ? { warning: `PR ${pr} raises no version of ${r.unraised.join(', ')}: it changes only tests and evaluations, which no installed copy uses` } : {};
   return { why: `PR ${pr}: ${r.why}`, fix: `Send it back to take the next free version above ${baseRef}'s (merge ${baseRef} in, raise the version, push): ${R.cmd('review.js', `send-back ${pr} --reason '${r.base ? `version ${r.head || 'missing'} is not above ${baseRef} ${r.base}` : 'plugin version not checkable'}' --note 'merge ${baseRef} in and take the next free version'`)}` };
 }
 
@@ -135,9 +160,9 @@ function impactStep(pr, view, head, rows, { root, team, roleDir, bd }) {
 function featureStep(pr, view, head, review, rows, { root, team, roleDir, repo, bd, verifyRecord }) {
   const ask = R.cmd('review.js', `request ${pr} --reviewer ${review.reviewer}`);
   let need;
-  const dir = require('./ready.js').productRepo({ root, team, roleDir });
   // read from the planning repository, a product has no feature and every pull request would owe nothing
-  if (path.resolve(dir) === path.resolve(root) && !isCheckoutOf(root, repo)) {
+  const dir = productOf({ root, team, roleDir, repo });
+  if (!dir) {
     return { refuse: { why: `PR ${pr}: there is no checkout of ${repo} to read here, so the features it affects and their checks cannot be told`,
       fix: `Prepare this role's product checkout (\`start.js\` with --product-repo, or an absolute "product_url" in team.json), then check again: ${R.cmd('merge-gate.js', `check ${pr}`)}` } };
   }
@@ -506,7 +531,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, gh, now, who: 
   return { code: 0, out: [...out, ...plan].join('\n') };
 }
 
-module.exports = { main, gate, check, impactStep, ghPrCalls, mergeCommandProblem, handOver };
+module.exports = { main, gate, check, impactStep, productOf, ghPrCalls, mergeCommandProblem, handOver };
 
 if (require.main === module) {
   let r;

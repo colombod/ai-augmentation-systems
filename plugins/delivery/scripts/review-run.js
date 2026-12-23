@@ -192,6 +192,7 @@ function featureChecks(need, run, out) {
   }
   const list = (x) => x.join(',') || 'none';
   out(`feature-checks: passed ${list([...ran].filter((id) => !failed.has(id)))}; failed ${list([...failed])}; affected without a check ${list(need.unchecked)}`);
+  if (need.notRun) out(`feature-checks: not run ${list(need.notRun.ids)}: ${need.notRun.why}`);
   return failed.size ? 1 : 0;
 }
 

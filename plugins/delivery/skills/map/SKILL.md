@@ -31,6 +31,8 @@ view before hitting the code". Every answer comes from `scripts/map.js`, read fr
   and the merge gate refuses until the review records it passing. A pull request that leaves an affected feature without a check is
   refused unless the owner's record waives it (`/delivery:stories` step 3b).
   Every check is run when the change edits the register or has a file no feature accounts for.
+  Tests, and a plugin's evaluations folder that nothing it ships uses, affect no feature by themselves. The reviewer's
+  run and the review record name the checks that were not run, and why.
 
 If `features` lists no declared features for a product whose users do not start from a plugin or a
 bin, declare them first: a map with no features reaches nothing. The Product Manager owns the
