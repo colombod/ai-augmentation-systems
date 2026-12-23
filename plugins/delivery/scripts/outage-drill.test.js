@@ -1,4 +1,4 @@
-// scripts/outage-drill.test.js — the outage drill: the lane gives run to the Reality Checker only, the
+// scripts/outage-drill.test.js — the outage drill: the script gives run to the Reality Checker only, the
 // consent record must verify and is spent by one drill, the restore and the restart are scheduled in
 // system timers before the cut, and plan starts nothing. Every command is a stub: no test cuts the
 // network, schedules a timer or restarts the host.
@@ -384,45 +384,20 @@ test('plan prints the times, the consent and its use, and the leftover-child pre
   assert.match(t.run(['plan', '--record', 'dec-x-1']).out, /consent: dec-x-1 refused: dec-x-1 does not verify/);
 });
 
-test('the lane gives outage-drill.js run to the Reality Checker only, the open lanes included; plan stays open', () => {
-  const { loadPolicy, decideLane } = require('../hooks/scripts/lane.js');
-  const PLUGIN_ROOT = path.join(__dirname, '..');
-  const groups = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'hooks', 'lane-groups.json'), 'utf8'));
-  const laneDir = scratchDir('drill-lane-');
-  const command = `node ${PLUGIN_ROOT}/scripts/outage-drill.js run --record ${REC} --cut-minutes 30 --restart`;
-  const roles = fs.readdirSync(path.join(PLUGIN_ROOT, 'roles')).map((f) => f.replace(/\.md$/, ''));
-  const brief = (role) => fs.readFileSync(path.join(PLUGIN_ROOT, 'roles', `${role}.md`), 'utf8');
-  const open = [];
-  for (const role of roles) {
-    const policy = loadPolicy({ pluginRoot: PLUGIN_ROOT, projectRoot: '/nonexistent', briefRef: `delivery/${role}` });
-    const d = decideLane({ toolName: 'Bash', toolInput: { command }, policy, roleDir: laneDir, groups, pluginRoot: PLUGIN_ROOT, hostHeadless: false });
-    if (role === 'reality-checker') { assert.equal(d.allow, true, d.reason); continue; }
-    assert.equal(d.allow, false, `${role} may not run the drill`);
-    assert.match(d.reason, /the outage drill's run cuts this host's network and restarts it: it is the Reality Checker's/, role);
-    if (/^lane_bash: any$/m.test(brief(role))) {
-      open.push(role);
-      const p = decideLane({ toolName: 'Bash', toolInput: { command: `node ${PLUGIN_ROOT}/scripts/outage-drill.js plan --record ${REC}` }, policy, roleDir: laneDir, groups, pluginRoot: PLUGIN_ROOT, hostHeadless: false });
-      assert.equal(p.allow, true, `${role}: plan`);
-    }
+test('in a role session the script itself refuses run to any role but the Reality Checker; plan stays open', () => {
+  const h = RC_HARNESS;
+  const script = h.script('outage-drill.js');
+  for (const inst of ['builder-1', 'spike-researcher', 'product-manager']) {
+    const r = h.bash(inst, `${script} run --record ${REC} --cut-minutes 30 --restart`);
+    assert.equal(r.code, 1, r.deny || r.out);
+    assert.match(r.out, /run is the Reality Checker's/, inst);
   }
-  assert.deepEqual(open.sort(), ['builder', 'spike-researcher']);
-  // only the Reality Checker's brief holds the group
-  for (const role of roles) assert.equal(/^lane_bash:.*\boutage-drill\b/m.test(brief(role)), role === 'reality-checker', role);
-  // in role sessions, through the real hooks: the open lanes are refused run and keep plan
-  const { harness } = require('./testing/role-harness.js');
-  const h = harness();
-  const script = path.join(__dirname, 'outage-drill.js');
-  const cmd = `node ${script} run --record ${REC} --cut-minutes 30 --restart`;
-  for (const inst of ['builder-1', 'spike-researcher', 'product-manager']) assert.match(String(h.bash(inst, cmd, { run: false }).deny), /outage drill's run/, inst);
-  const plan = h.bash('builder-1', `node ${script} plan`);
-  assert.equal(plan.deny, null);
-  assert.equal(plan.code, 0, plan.out);
+  const plan = h.bash('builder-1', `${script} plan`);
+  assert.equal(plan.code, 0, plan.deny || plan.out);
   assert.match(plan.out, /Outage drill plan \(nothing is started, scheduled or written\)/);
-  assert.equal(h.bash('reality-checker', cmd, { run: false }).deny, null);
-  assert.equal(h.bash('reality-checker', `node ${script} plan`, { run: false }).deny, null);
 });
 
-// main takes an injected who for its tests, so code run past the lane (a file of its own, node -e) could
+// main takes an injected who for its tests, so code of its own (a file, node -e) could
 // name itself the Reality Checker. The script also reads the process's own role session: in a builder's
 // session the run is refused whatever who says; in the Reality Checker's it runs. Every command is a stub.
 test('the script refuses run in any role session but the Reality Checker\'s, whatever role the caller passes', () => {
@@ -454,46 +429,6 @@ test('the script refuses run in any role session but the Reality Checker\'s, wha
   const rc = asRole('reality-checker');
   assert.equal(rc.code, 0, rc.out);
   assert.equal(rc.cmds.length, 3, 'the stubs saw the two schedules and the cut');
-});
-
-// rv-206: the drill is run in every spelling only by the Reality Checker's lane; a role variable set in
-// front of a script cannot make it one; plain mentions (a diff, a cat, a test run of its file) stay open
-test('the lane refuses the drill run in every spelling and role variables naming the Reality Checker in front of a command; plan and mentions stay open', () => {
-  const { loadPolicy, decideLane } = require('../hooks/scripts/lane.js');
-  const PLUGIN_ROOT = path.join(__dirname, '..');
-  const groups = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'hooks', 'lane-groups.json'), 'utf8'));
-  const laneDir = scratchDir('drill-lane2-');
-  const S = `${PLUGIN_ROOT}/scripts`;
-  const R = `run --record ${REC} --cut-minutes 30 --restart`;
-  const decide = (role, command) => decideLane({ toolName: 'Bash', toolInput: { command }, policy: loadPolicy({ pluginRoot: PLUGIN_ROOT, projectRoot: '/nonexistent', briefRef: `delivery/${role}` }), roleDir: laneDir, groups, pluginRoot: PLUGIN_ROOT, hostHeadless: false });
-  const refused = [
-    `node ${S}/outage-drill ${R}`,
-    `node ${S}/outage-drill.cjs ${R}`,
-    `node ${S}/outage-dri*.js ${R}`,
-    `node ${S}/outage-?rill.js ${R}`,
-    `node ${S}/out[a]ge-drill.js ${R}`,
-    `node ${S}/o*.js ${R}`,
-    `DELIVERY_ROLE=reality-checker node ${laneDir}/x.js ${R}`,
-    `env DELIVERY_ROLE=reality-checker DELIVERY_ROLE_DIR=/r node ${laneDir}/x.js run`,
-    `DELIVERY_ROLE_DIR=/elsewhere/reality-checker node ${laneDir}/x.js`,
-    `export DELIVERY_ROLE=reality-checker; node ${laneDir}/x.js run`,
-  ];
-  const allowed = [
-    `node ${S}/outage-drill.js plan --record ${REC}`,
-    `cat ${S}/outage-drill.js`,
-    `DELIVERY_TEST_FILES=${S}/outage-drill.test.js node ${S}/testing/run-tests.js`,
-    `git diff origin/main -- ${S}/outage-drill.js`,
-    `grep -n "networking" ${S}/lib/outage-drill.js`,
-    `DELIVERY_ROLE= node ${laneDir}/x.js`,
-  ];
-  for (const role of ['builder', 'spike-researcher']) {
-    for (const c of refused) {
-      const d = decide(role, c);
-      assert.equal(d.allow, false, `${role}: ${c}`);
-      assert.match(String(d.reason), /outage drill's run/, `${role}: ${c}`);
-    }
-    for (const c of allowed) assert.equal(decide(role, c).allow, true, `${role}: ${c}`);
-  }
 });
 
 // rv-206, 0.65.24: the script takes its role from the role session above it (lib/session-identity.js), never from

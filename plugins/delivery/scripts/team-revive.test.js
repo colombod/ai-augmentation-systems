@@ -1,6 +1,6 @@
 // scripts/team-revive.test.js — the team's missing role sessions come back on the owner's Remote Control
 // links while work is in flight (dec-chief-of-staff-000279): the rules with injected sessions, beads, pull
-// requests and spawn (never a real claude), the guards both ways, the roster's remote id, the lane, and
+// requests and spawn (never a real claude), the guards both ways, the roster's remote id, the role that may start, and
 // the watchdog run that calls it.
 require('./testing/role-env.js').clearRoleEnv();
 process.env.TZ = 'UTC';
@@ -388,17 +388,17 @@ test('the role-context hook passes a Remote Control session\'s link to the roste
   } finally { if (prev === undefined) delete process.env.DELIVERY_ROLE; else process.env.DELIVERY_ROLE = prev; }
 });
 
-test('the lane lets the Chief of Staff run check and start and refuses them to a role without the group; a builder\'s open lane refuses start too', () => {
+test('in a role session the script itself refuses start to a role that does not start sessions; check still runs', () => {
   const { harness } = require('./testing/role-harness.js');
   const h = harness();
-  const cmd = (sub) => `node ${path.join(__dirname, 'team-revive.js')} ${sub}`;
-  assert.equal(h.bash('chief-of-staff', cmd('check'), { run: false }).deny, null);
-  assert.equal(h.bash('chief-of-staff', cmd('start'), { run: false }).deny, null);
-  assert.ok(h.bash('product-manager', cmd('start'), { run: false }).deny, 'the product manager may not start sessions');
-  // the builder's lane runs any command but this one, refused with the way out; check still runs there
-  const b = h.bash('builder-1', cmd('start'));
-  assert.match(String(b.deny), /starting role sessions is the Chief of Staff's and the host manager's/);
-  assert.equal(h.bash('builder-1', cmd('check'), { run: false }).deny, null);
+  const cmd = (sub) => `${h.script('team-revive.js')} ${sub}`;
+  for (const inst of ['product-manager', 'builder-1']) {
+    const r = h.bash(inst, cmd('start'));
+    assert.equal(r.code, 1, r.deny || r.out);
+    assert.match(r.out, /start is the Chief of Staff's, the host manager's and the host job's/, inst);
+  }
+  const check = h.bash('builder-1', cmd('check'));
+  assert.equal(check.code, 0, check.deny || check.out);
 });
 
 test('the watchdog\'s host-job run starts the missing role sessions after its wakes; check does not', () => {
