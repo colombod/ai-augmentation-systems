@@ -294,11 +294,13 @@ test('an existing manifest is never overwritten; an invalid one or a half one is
   assert.match(half.out, /refused: \.delivery\/team\/hosts\.json is missing/);
 });
 
-test('without bd the scaffold still prepares the roles and says how to finish', () => {
+test('plain start: no bd exits non-zero', () => {
   const base = mk('start-nobd-');
   const project = path.join(base, 'acme');
   const r = start(['--project', project, '--host', 'laptop'], { path: bin({ bd: false }) });
-  assert.equal(r.status, 0, r.out);
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /delivery start: not finished: bd is missing \(not found on PATH\), so the team has no work tracker\. The role folders are prepared\. Fix: install beads/);
+  assert.doesNotMatch(r.out, /Start each session|\/delivery:team join/, 'no success summary');
   assert.match(r.out, /beads: skipped: bd is not on PATH\. Install it \(docs\/quickstart\.md, "Setting up beads"\), then run start\.js again/);
   assert.ok(!fs.existsSync(path.join(project, '.beads')));
   const settings = readJson(path.join(base, 'acme-team', 'builder', '.claude', 'settings.local.json'));
@@ -369,7 +371,7 @@ test('final M2: a --product-repo value starting with - is a path, refused cleanl
 test('final I3: after bd is installed and .beads exists, a re-run re-prepares the roles so each gets BEADS_DIR', () => {
   const project = path.join(mk('start-i3-'), 'acme');
   const first = start(['--project', project, '--host', 'laptop'], { path: bin({ bd: false }) });
-  assert.equal(first.status, 0, first.out);
+  assert.equal(first.status, 1, first.out);
   assert.match(first.out, /then run start\.js again: it sets up beads and re-prepares the roles/);
   const teamDir = path.join(path.dirname(project), 'acme-team');
   const envOf = (i) => readJson(path.join(teamDir, i, '.claude', 'settings.local.json')).env;
@@ -470,6 +472,23 @@ test('--check: a beads sync remote passes; an unreadable answer is unknown; no .
   assert.match(syncLine(start(['--check', '--project', beadsProject()], { env: { BD_FAKE_DOLT_REMOTES: 'fail' } }).out),
     /^\[\?\?\?\?\] beads sync: `bd dolt remote list --json` could not be read: fake-bd: dolt remote list failed/);
   assert.equal(syncLine(start(['--check', '--project', productRepo()]).out), '');
+});
+
+test('--check --project reads that project\'s tracker, never the one the caller\'s BEADS variables name', () => {
+  const project = beadsProject();
+  const own = beadsProject();
+  const issue = (id) => ({ id, title: id, type: 'task', status: 'open' });
+  const store = (root, ids) => fs.writeFileSync(path.join(root, '.beads', 'fake-store.json'), JSON.stringify({ issues: Object.fromEntries(ids.map((i) => [i, issue(i)])), deps: [] }));
+  store(project, ['x-1']);
+  store(own, ['y-1', 'y-2', 'y-3']);
+  const binDir = bin();
+  const log = path.join(mk('start-bdlog-'), 'env.log');
+  fs.writeFileSync(path.join(binDir, 'bd'), `#!/bin/sh\necho "$1 DIR=$BEADS_DIR DB=$BEADS_DB ACTOR=$BEADS_ACTOR" >> "${log}"\nexec "${process.execPath}" "${FAKE_BD}" "$@"\n`, { mode: 0o755 });
+  const r = start(['--check', '--project', project], { path: binDir, env: { BD_FAKE_STORE: 'beads-dir', BEADS_DIR: path.join(own, '.beads'), BEADS_DB: path.join(own, '.beads', 'db'), BEADS_ACTOR: 'someone' } });
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, new RegExp(`\\[pass\\] beads issues: 1 issue in ${path.join(project, '.beads')}`));
+  const calls = fs.readFileSync(log, 'utf8').split('\n').filter((l) => /^(list|dolt) /.test(l));
+  assert.deepEqual(calls, ['list DIR= DB= ACTOR=', 'dolt DIR= DB= ACTOR=']);
 });
 
 // ---- beads set up by start.js for any project, on any machine ----
@@ -1466,7 +1485,7 @@ test('start.js --migrate --apply --owner-record with a record that does not veri
 // In process, so the record store can be a fake that answers only for the store it was made for, as the real
 // one does. The environment is the Chief of Staff's: its role variables, its own beads database and project.
 const S = require('./start.js');
-function onboardCase({ quote = 'please onboard garden for me', statement = null, by = 'chief-of-staff', source = 'human', ok = true, role = 'chief-of-staff', home = 'home', uv = true } = {}) {
+function onboardCase({ quote = 'please onboard garden for me', statement = null, by = 'chief-of-staff', source = 'human', ok = true, role = 'chief-of-staff', home = 'home', uv = true, bd = true } = {}) {
   const base = mk('onboard-');
   const project = path.join(base, 'garden');
   const store = path.join(base, 'home-store');
@@ -1474,8 +1493,9 @@ function onboardCase({ quote = 'please onboard garden for me', statement = null,
   const cosBeads = path.join(base, 'cos-own-beads');
   const binDir = bin(uv ? {} : { uv: null });
   const bdLog = path.join(base, 'bd-env.log');
-  // the fake bd, logging the BEADS_DIR it was run with: the Chief of Staff's own database must never reach it
-  fs.writeFileSync(path.join(binDir, 'bd'), `#!/bin/sh\necho "BEADS_DIR=$BEADS_DIR" >> "${bdLog}"\nexec "${process.execPath}" "${FAKE_BD}" "$@"\n`, { mode: 0o755 });
+  // the fake bd (unless the case has none), logging the BEADS_DIR it was run with: the Chief of Staff's own database must never reach it
+  if (bd) fs.writeFileSync(path.join(binDir, 'bd'), `#!/bin/sh\necho "BEADS_DIR=$BEADS_DIR" >> "${bdLog}"\nexec "${process.execPath}" "${FAKE_BD}" "$@"\n`, { mode: 0o755 });
+  else fs.unlinkSync(path.join(binDir, 'bd'));
   const config = claudeConfig({ installed: null });
   const env = {
     ...(process.env.DELIVERY_SEAL_ACTIVE ? { DELIVERY_SEAL_ACTIVE: process.env.DELIVERY_SEAL_ACTIVE } : {}),
@@ -1556,6 +1576,19 @@ test('onboard: no uv refuses before any write', () => {
   const ok = onboardCase();
   assert.equal(ok.go().code, 0);
   assert.ok(fs.existsSync(path.join(ok.project, '.delivery', 'team', 'team.json')));
+});
+
+test('onboard: no bd refuses before any write', () => {
+  const c = onboardCase({ bd: false });
+  const before = c.tree();
+  const r = c.go();
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /refused: bd is missing \(not found on PATH\), and the team's work is tracked in it\. Nothing was written\. Fix: install beads so `bd` is on PATH/);
+  assert.deepEqual(c.tree(), before, 'no team.json, .beads or role folder');
+  assert.deepEqual(c.installs, []);
+  const dry = c.go(['--dry-run']);
+  assert.match(dry.out, /bd is missing \(not found on PATH\): a real run would stop here and write nothing/);
+  assert.deepEqual(c.tree(), before);
 });
 
 test('onboard: a run again changes nothing, and a folder that already has the plugin is not installed again', () => {

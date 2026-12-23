@@ -25,7 +25,7 @@ The planning pipeline (`/delivery:brief` and the rest) works on its own without 
 - A **private project repo**, `<project-root>`. It holds strategy: the plan under `.delivery/`, the team manifest, and your recorded decisions. `start.js` creates it (`git init`) when it does not exist; add a private remote so plans and records are pushed.
 - For an existing product, a **product repo**: a local checkout at `<product-checkout>`, or a clone URL that `start.js` clones next to the project repo as `<project>-product`. It holds code only. Builders get their own worktree of it.
 
-`node <plugin-root>/scripts/start.js --check` checks these and prints the fix for each one missing. It exits 1 when a hard prerequisite (node, git, bd, uv, claude and its version) is missing; the plugin's install state, the project remote, the sealed test runs and Amplifier are rows that warn or inform without failing the run. With `--project <project-root>` it also reports the project repo's remote and the beads database. The rows look like this (versions, paths and memory figures are placeholders; the row text is what `start.js` prints):
+`node <plugin-root>/scripts/start.js --check` checks these and prints the fix for each one missing. It exits 1 when a hard prerequisite (node, git, bd, uv, claude and its version) is missing; the plugin's install state, the project remote, the sealed test runs and Amplifier are rows that warn or inform without failing the run. With `--project <project-root>` it also reports the project repo's remote and the beads database. It reads that project's database, never the one your shell's `BEADS_DIR`, `BEADS_DB` or `BEADS_ACTOR` name. The rows look like this (versions, paths and memory figures are placeholders; the row text is what `start.js` prints):
 
 ```
 delivery prerequisites
@@ -180,7 +180,7 @@ delivery start: <project-root>
 
 With a product checkout, `start.js` also names the command that runs its tests (`product tests: ...`). Each pull request's reviewer runs that command, so it works for a product in any language: it is read from the repository's build files (`dotnet test`, `cargo test`, `go test ./...`, `./gradlew test`, `mix test`, `npm test` and others), or from `"test_command"` in `.delivery/team/team.json` when you set it. Set it when `start.js` says it is not known, or when CI runs something else (`"test_command": "make ci"`).
 
-When `bd` is missing, `start.js` still prepares the roles and says how to finish: install `bd` ([Setting up beads](#setting-up-beads)), then run `start.js` again: it sets up beads and re-prepares each role that lacks `BEADS_DIR`. The steps below are what `start.js` does, for doing them by hand.
+When `bd` is missing, `start.js` still prepares the roles and says how to finish, but ends with exit code 1 and starts no session, because the team has no work tracker yet: install `bd` ([Setting up beads](#setting-up-beads)), then run `start.js` again: it sets up beads and re-prepares each role that lacks `BEADS_DIR`. Onboarding a product on the owner's record writes nothing without `bd`: it is refused, naming the fix. The steps below are what `start.js` does, for doing them by hand.
 
 ## 1. Write the team manifest
 
