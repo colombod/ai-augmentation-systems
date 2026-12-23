@@ -237,6 +237,9 @@ switch (cmd) {
     const dir = require('path').join(process.cwd(), '.beads');
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(require('path').join(dir, 'fake-config.json'), JSON.stringify({ prefix: flags.prefix || null, skipAgents: flags['skip-agents'] === true }));
+    // real bd also writes an ignore file of its own and starts a log it appends to on every close
+    fs.writeFileSync(require('path').join(dir, '.gitignore'), '*.db\n');
+    fs.writeFileSync(require('path').join(dir, 'interactions.jsonl'), '{"id":"int-1"}\n');
     process.stdout.write(`fake-bd init ${flags.prefix || ''}\n`);
     break;
   }

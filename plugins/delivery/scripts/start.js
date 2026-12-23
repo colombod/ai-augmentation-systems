@@ -419,6 +419,29 @@ function commitBeadsFiles({ projectRoot, env, say, paths, message }) {
   say(c.ok ? `  beads: committed ${existing.join(', ')} (${run('git', ['rev-parse', '--short', 'HEAD'], { cwd: projectRoot, env }).out})` : `  beads: could not commit ${existing.join(', ')}: ${(c.err || c.out).slice(0, 200)}`);
 }
 
+// bd init commits .beads/interactions.jsonl and bd then writes to it on every close, so it is always
+// modified, and git refuses a role clone's push into a checked-out project folder while a tracked file is.
+// It is a local log: stop tracking it, keep the file. Moved aside for the commit, because a commit of named
+// paths would take a file that is there again, and a commit of everything staged could take the customer's.
+function untrackBeadsLog({ projectRoot, env, say }) {
+  const log = '.beads/interactions.jsonl';
+  const git = (...args) => run('git', args, { cwd: projectRoot, env });
+  if (!git('ls-files', '--error-unmatch', '--', log).ok) return;
+  const [file, aside, ignore] = [log, `${log}.aside`, '.beads/.gitignore'].map((f) => path.join(projectRoot, f));
+  const had = fs.existsSync(ignore) ? fs.readFileSync(ignore, 'utf8') : '';
+  fs.writeFileSync(ignore, `${had}${had && !had.endsWith('\n') ? '\n' : ''}/interactions.jsonl\n`);
+  const there = fs.existsSync(file);
+  if (there) fs.renameSync(file, aside);
+  let c;
+  try {
+    git('add', '--', '.beads/.gitignore');
+    c = git('commit', '-q', '-m', 'beads: keep the local interactions log out of git (start.js)', '--', '.beads/.gitignore', log);
+  } finally {
+    if (there) fs.renameSync(aside, file);
+  }
+  if (!c.ok) say(`  beads: ${log} is still tracked, so a push into this folder can be refused: ${(c.err || c.out).slice(0, 200)}`);
+}
+
 function setUpBeads({ projectRoot, prefix, env, dryRun, w, say, skipPublish = false }) {
   const bd = (args, timeout = 120000) => run('bd', args, { cwd: projectRoot, env, timeout });
   const hasBeads = fs.existsSync(path.join(projectRoot, '.beads'));
@@ -436,6 +459,7 @@ function setUpBeads({ projectRoot, prefix, env, dryRun, w, say, skipPublish = fa
     const b = bd(['init', '--prefix', prefix, '--non-interactive', '-q', '--skip-agents']);
     if (!b.ok) { say(`  beads: bd init failed: ${(b.err || b.out).slice(0, 300)}`); return; }
     commitBeadsFiles({ projectRoot, env, say, paths: gitignoreWasClean ? ['.beads', '.gitignore'] : ['.beads'], message: 'beads: initialise issue tracking (start.js, bd init)' });
+    untrackBeadsLog({ projectRoot, env, say });
   } else if (!hasDb) {
     say(`  beads: ${hasBeads ? '.beads is here but this machine has no database (a fresh clone)' : 'the project repo already holds the team\'s issues'}; ${w}run bd bootstrap to fetch them from the project repo`);
     if (dryRun) return;

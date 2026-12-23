@@ -269,6 +269,7 @@ closes on evidence rows (below). These are discipline aids for cooperative agent
 happens where role clones push straight into that folder (no separate remote, and
 `receive.denyCurrentBranch=updateInstead`): git takes such a push only while no tracked file there is
 modified, and `bd init` commits `.beads/interactions.jsonl`, a local log that `bd` writes on every close.
+`start.js` stops tracking that log when it sets a project up; a project set up before 0.65.26 still tracks it.
 See what is modified with `git status` in that folder. When it is only that log, stop tracking it there,
 once and with nothing else staged; the file and its lines stay, and `bd` keeps writing it:
 

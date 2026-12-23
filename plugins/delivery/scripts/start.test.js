@@ -597,6 +597,32 @@ test('start: bd init leaves the customer agent files alone and commits only the 
   assert.match(cp.execFileSync(GIT, ['status', '--porcelain'], { cwd: root, encoding: 'utf8' }), /^A  notes\.txt$/m);
 });
 
+test('start: the local log bd writes on every close is not tracked, so a role clone can push into the project folder', () => {
+  const { root } = projectWithOrigin();
+  const git = (cwd, ...args) => cp.execFileSync(GIT, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const r = scaffold(root);
+  assert.equal(r.status, 0, r.out);
+  assert.doesNotMatch(r.out, /is still tracked/);
+  const log = path.join(root, '.beads', 'interactions.jsonl');
+  assert.equal(fs.readFileSync(log, 'utf8'), '{"id":"int-1"}\n', 'the file and its lines stay');
+  assert.equal(git(root, 'ls-files', '--', '.beads/interactions.jsonl'), '');
+  assert.match(fs.readFileSync(path.join(root, '.beads', '.gitignore'), 'utf8'), /^\*\.db\n\/interactions\.jsonl\n$/);
+  fs.appendFileSync(log, '{"id":"int-2"}\n'); // bd close
+  git(root, 'config', 'receive.denyCurrentBranch', 'updateInstead');
+  const clone = path.join(mk('start-role-clone-'), 'project');
+  git(root, 'clone', '-q', root, clone);
+  fs.writeFileSync(path.join(clone, 'plan.md'), 'a plan change\n');
+  git(clone, 'add', 'plan.md');
+  git(clone, '-c', 'user.name=t', '-c', 'user.email=t@t.test', 'commit', '-qm', 'plan');
+  git(root, 'add', '-A'); // whatever else set-up left is committed; the log must not come back with it
+  if (git(root, 'status', '--porcelain').trim()) git(root, '-c', 'user.name=t', '-c', 'user.email=t@t.test', 'commit', '-qm', 'rest');
+  assert.equal(git(root, 'ls-files', '--', '.beads/interactions.jsonl'), '');
+  git(clone, 'pull', '-q', '--rebase');
+  git(clone, 'push', '-q', 'origin', 'HEAD');
+  assert.equal(fs.readFileSync(path.join(root, 'plan.md'), 'utf8'), 'a plan change\n');
+  assert.match(fs.readFileSync(log, 'utf8'), /int-2/);
+});
+
 test('start: a publish refused with HTTP 403 names the network policy and where to publish from; a dry run says it would publish', () => {
   const { root } = projectWithOrigin();
   const dry = start(['--project', root, '--host', 'laptop', '--dry-run']);
