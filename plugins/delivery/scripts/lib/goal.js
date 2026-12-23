@@ -65,7 +65,9 @@ const FOREIGN = new Set('pas ne nicht kein keine non nunca jamais nie niemals le
 const ENGLISH = new Set('the to of and a an is are for at on all our my your until every each after keep set under with it this that we i be go call can now work team scope approval approvals merges need needs'.split(' '));
 // the role that records each field on the owner's word: the Product Manager owns scope changes only
 const WRITERS = { scope_add: ['chief-of-staff', 'product-manager'], scope_remove: ['chief-of-staff', 'product-manager'], area_add: ['chief-of-staff', 'product-manager'] };
-const writersOf = (field) => WRITERS[field] || ['chief-of-staff'];
+// a field of the goal sheet; a name every object has (constructor) is not one
+const isField = (field) => Object.prototype.hasOwnProperty.call(FIELDS, field);
+const writersOf = (field) => (Object.prototype.hasOwnProperty.call(WRITERS, field) ? WRITERS[field] : ['chief-of-staff']);
 // a trigger pause needs an open andon (a failed check row), so the Reality Checker that wrote it may raise it too
 const TRIGGER_WRITERS = ['chief-of-staff', 'delivery-lead', 'reality-checker'];
 const EVIDENCE_WRITERS = ['delivery-lead', 'reality-checker'];
@@ -261,7 +263,7 @@ function bindingOf(root, record, verifyRecord) {
 // product: the root of a product the asking project serves; the one change made there this way is a resume, and its
 // question names the product by name and path (two products may share a name).
 function questionText(field, value, { product = null } = {}) {
-  const p = FIELDS[field] ? parseValue(field, value) : { error: 'unknown field' };
+  const p = isField(field) ? parseValue(field, value) : { error: 'unknown field' };
   if (p.error) return null;
   if (product) return field === 'pause' && p.value === 'off' ? `Resume the work of ${path.basename(product)} (${product}) now?` : null;
   const v = p.value;
@@ -379,7 +381,7 @@ function commit(root, key, entry, { append = false } = {}) {
 // { ok, entry } or { ok: false, error }. who: { root, roleId, instance }. judged: the typed judge's
 // goal_instruction answer ({ p, model }) when the judge is on, else undefined: then the rule alone decides.
 function set({ root, who, field, value: raw, record, verifyRecord, judged, now }) {
-  if (!FIELDS[field]) return { ok: false, error: `unknown field ${field}; fields: ${Object.keys(FIELDS).join(', ')}` };
+  if (!isField(field)) return { ok: false, error: `unknown field ${field}; fields: ${Object.keys(FIELDS).join(', ')}` };
   if (!who || !writersOf(field).includes(who.roleId)) return { ok: false, error: `${field} is recorded by the ${writersOf(field).length > 1 ? 'Chief of Staff or Product Manager' : 'Chief of Staff'}`, notWriter: true };
   const p = parseValue(field, raw);
   if (p.error) return { ok: false, error: p.error };
@@ -598,4 +600,4 @@ function showLines(root, opts = {}) {
 
 // whether a history entry that sets the pause to off verifies, as it must to lift anything
 const offHolds = (root, h) => { try { return Boolean(h.record) && h.value === 'off' && !entryProblem(root, 'pause', h); } catch (err) { return false; } };
-module.exports = { freeTextOn, offHolds, stopEntryProblem: (e, verifyRecord) => entryProblem(null, 'pause', e, verifyRecord), stopOnOwnerWords, resumeServed, STOP_WRITERS, commitOnce, bindingOf, questionText, affirmative, FIELDS, GOAL_REL, read, set, pauseOnTrigger, value, resolve, activePause, mergePause, covers, quoteProblem, showLines, triggerState, recordedGoal, recordQuote, writersOf, TRIGGER_WRITERS, JUDGE_MIN };
+module.exports = { freeTextOn, offHolds, stopEntryProblem: (e, verifyRecord) => entryProblem(null, 'pause', e, verifyRecord), stopOnOwnerWords, resumeServed, STOP_WRITERS, commitOnce, bindingOf, questionText, affirmative, FIELDS, GOAL_REL, read, set, pauseOnTrigger, value, resolve, activePause, mergePause, covers, isField, quoteProblem, showLines, triggerState, recordedGoal, recordQuote, writersOf, TRIGGER_WRITERS, JUDGE_MIN };
