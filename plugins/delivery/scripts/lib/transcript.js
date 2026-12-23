@@ -282,8 +282,9 @@ function readHumanInputs(file, opts = {}) {
       session_id: rec.sessionId || (att && att.sessionId) || null,
       uuid: rec.uuid || null,
       by_person: c.source === 'human' && (rec.type === 'user' ? markedByPromptBox(rec) : speakerAt(rec) === 'person'),
-      // how it came: typed as a message of its own, an offered text taken over, or sent while the session was busy
-      how: rec.type !== 'user' ? 'mid_turn' : !markedByPromptBox(rec) || rec.promptSource === undefined ? null : rec.promptSource === 'suggestion_accepted' ? 'suggested' : 'typed',
+      // how it came: typed as a message of its own, typed in a background session, an offered text taken over, or sent
+      // while the session was busy
+      how: rec.type !== 'user' ? 'mid_turn' : !markedByPromptBox(rec) || rec.promptSource === undefined ? null : rec.promptSource === 'suggestion_accepted' ? 'suggested' : rec.sessionKind === 'bg' && !rec.clientPlatform ? 'background' : 'typed',
       ...(c.source === 'human' && out.lastAssistant ? { after_assistant: out.lastAssistant } : {}),
     });
     // each owner input answers the message before it, once

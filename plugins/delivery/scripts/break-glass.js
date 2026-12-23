@@ -63,7 +63,7 @@ function main(argv, d = {}) {
   if (j.refused) return no(j.refused);
   const job = BG.servingJob(project, d);
   if (!job) return no(`no automatic job is active on this machine, and only that job does it. The Chief of Staff installs one: node ${BG.q(path.join(__dirname, 'watchdog.js'))} install --apply --project ${BG.q(project)}`);
-  if (j.box) return { code: 3, out: `Nothing was done: ${j.why}.\nShow the owner this question box, alone and word for word, then run this same command again:\nQuestion: ${j.box}\nChoices: Yes, No\nOr the owner types, as a new message while this session is idle:\n${BG.sentence(action, j.team, j.instance, j.root)}` };
+  if (j.box) return { code: 3, out: `Nothing was done: ${j.why}.\nShow the owner this question box, alone and word for word, then run this same command again:\nQuestion: ${j.box}\nChoices: Yes, No${j.typed ? `\nOr the owner types, as a new message while this session is idle:\n${BG.sentence(action, j.team, j.instance, j.root)}` : ''}` };
 
   const dir = path.join(job.root, BG.REQUESTS);
   const file = path.join(dir, `${Date.now()}-${crypto.randomBytes(3).toString('hex')}.json`);

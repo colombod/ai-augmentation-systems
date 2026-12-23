@@ -18,7 +18,9 @@ const safe = (s) => String(s || '').replace(/[^A-Za-z0-9._-]/g, '_');
 const file = (root, to) => path.join(root, REL, `${safe(to)}.ndjson`);
 const mark = (root, to) => path.join(root, REL, `${safe(to)}.delivered`);
 
-function queue(root, { to, from, summary, message, at }) {
+// quiet: news that nobody has to act on now. It goes with the role's next wake, and is no reason to wake a role or to
+// start a team (toActOn, lib/watchdog.js stalls).
+function queue(root, { to, from, summary, message, at, quiet = false }) {
   if (!to) return false;
   const dir = path.join(root, REL);
   fs.mkdirSync(dir, { recursive: true });
@@ -28,9 +30,9 @@ function queue(root, { to, from, summary, message, at }) {
   // the stored start never splits a surrogate pair (one character in two code units): it steps back one
   const start = text.slice(0, MAX_TEXT);
   const stored = /[\uD800-\uDBFF]$/.test(start) ? start.slice(0, -1) : start;
-  fs.appendFileSync(file(root, to), `${JSON.stringify({ at: at || new Date().toISOString(), from: from || null, summary: summary ? String(summary).slice(0, 200) : null, message: stored, ...(text.length > stored.length ? { length: text.length } : {}) })}\n`);
+  fs.appendFileSync(file(root, to), `${JSON.stringify({ at: at || new Date().toISOString(), from: from || null, summary: summary ? String(summary).slice(0, 200) : null, message: stored, ...(text.length > stored.length ? { length: text.length } : {}), ...(quiet ? { quiet: true } : {}) })}\n`);
   // the host job starts a run now, not at its next pass (lib/kick.js)
-  require('./kick.js').kick(root, 'a message');
+  if (!quiet) require('./kick.js').kick(root, 'a message');
   return true;
 }
 
@@ -53,6 +55,9 @@ function pending(root) {
   }
   return out;
 }
+
+// of what pending() gives, the messages somebody has to act on
+const toActOn = (list) => list.map((m) => ({ ...m, entries: m.entries.filter((e) => !e.quiet) })).filter((m) => m.entries.length);
 
 function markDelivered(root, to, upTo) {
   fs.mkdirSync(path.join(root, REL), { recursive: true });
@@ -132,7 +137,7 @@ function forwardServed(root, team, { dryRun = false, now, deps = {} } = {}) {
       const name = (team && team.project) || path.basename(root);
       m.entries.forEach((e, i) => {
         const cut = Number(e.length) > String(e.message || '').length ? ` (the first ${String(e.message || '').length} characters of ${e.length})` : '';
-        queue(s.served, { to: there.instance, from: `${e.from || 'unknown'} (${name})`, summary: e.summary, at: now || new Date().toISOString(),
+        queue(s.served, { to: there.instance, from: `${e.from || 'unknown'} (${name})`, summary: e.summary, quiet: e.quiet, at: now || new Date().toISOString(),
           message: `Sent on ${e.at} to ${s.instance} of ${name} (${root}), a project you serve${cut}: ${e.message || ''}` });
         // marked one by one: a run that stops half way hands none on twice but the one it was at
         markDelivered(root, m.to, m.upTo - m.entries.length + i + 1);
@@ -143,4 +148,4 @@ function forwardServed(root, team, { dryRun = false, now, deps = {} } = {}) {
   return lines;
 }
 
-module.exports = { standIn, retiredWord, forwardServed, MAX_TEXT, REL, queue, pending, markDelivered, delivered, resolveTarget };
+module.exports = { standIn, retiredWord, forwardServed, MAX_TEXT, REL, queue, pending, toActOn, markDelivered, delivered, resolveTarget };

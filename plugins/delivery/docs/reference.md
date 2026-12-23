@@ -1375,7 +1375,8 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   that holds the full text, and with more than five held the wake names the lines of the earlier ones.
   One wake holds at most 96 KiB of these (a start takes no argument past 128 KiB): messages, handoffs and send-backs
   first, then blocker reports. The rest is named in the wake by its file or bead, stays undelivered, and comes with a
-  later wake.
+  later wake. A message marked quiet is news nobody has to act on now: it starts no wake and no team, and goes with the
+  role's next wake.
   The hand-over is logged as a wake (mode `message`), so the
   caps and the doubling hold; when the socket does not take it, the line says so and nothing is
   started. The frame format is Claude Code's own and undocumented (read on 2.1.318), and a session in
@@ -2377,9 +2378,9 @@ The session the owner speaks to runs it. It acts on the owner's words in that ch
 - **typed**, as a whole message of its own: `Break glass: start the Builder of my-project` (`stop`, `restart`; "please", "yes" and "now" may stand around it). Any other wording is not it;
 - or **tapped**: without that sentence the command does nothing and prints a question box. The session shows it word for word, and after Yes the same command goes on. Only that question counts, with Yes as its answer.
 
-Either must be the owner's latest message in that chat and less than an hour old. A message sent while the session was at work does not count as typed: the owner sends it again as a new message while the session is idle, or taps the box. One yes is good for one action on one role of one project. If the try fails it may be made again on the same yes, three times at most, until an hour after the owner spoke.
+Either must be the owner's latest message in that chat and less than an hour old. A message sent while the session was at work does not count as typed: the owner sends it again as a new message while the session is idle, or taps the box. Typed words in a background session bring the box; a tap there counts as anywhere. One yes is good for one action on one role of one project. If the try fails it may be made again on the same yes, three times at most, until an hour after the owner spoke.
 
-**Who may carry it:** the Chief of Staff, the Product Manager, the host manager, and any session without a role. Refused: every other role, a session that a program started or drives, one started by another Claude session, a sandbox, and a terminal with no chat (there a person runs `team-revive.js start --only <role>`). A session of the owner's app through Remote Control may; one whose input or whose permission questions go to another program may not. The way the session was started shows this; it does not prove whose hand is at the keyboard.
+**Who may carry it:** the Chief of Staff, the Product Manager, the host manager, and any session without a role. Refused: every other role, a session that a program started or drives, one started by another Claude session, a sandbox, and a terminal with no chat (there a person runs `team-revive.js start --only <role>`). A session of the owner's app through Remote Control may; one whose input or whose permission questions go to another program may not. The way the session was started shows this; it does not prove whose hand is at the keyboard. Where a session is refused for this, the owner says it in a terminal chat, or in the Claude app through Remote Control.
 
 **Who does it:** the automatic job of the project, or of another project on this machine when it has none. The job looks at the owner's words again by itself. With no active job on the machine it is refused, with the command that installs one.
 
@@ -2393,8 +2394,10 @@ Either must be the owner's latest message in that chat and less than an hour old
 | The limit on role sessions of the machine | holds |
 | A unit the plugin did not write, a role of another machine, a retired role | holds |
 
-- **Stop:** the role stays down until an hour after the owner spoke. The automatic job starts and wakes it only after that, or after a later start by break glass. For longer, use the pause.
-- **Restart:** everything a start asks is asked first; only then is the role stopped and started. When it does not come back, the reply begins with that.
+- **Stop:** the role stays down until an hour after the owner spoke. The automatic job starts and wakes it only after that, or after a later start by break glass. That holds also when the stop itself did not go through (the reply says until when), and when the record is damaged, for every stop in it that can still be read. For longer, use the pause.
+- **Restart:** everything a start asks is asked first, who may start sessions and whether another start is under way included; only then is the role stopped and started. When it does not come back, the reply begins with `Down:`, and the record, `status`, the briefing and `look.js` say it was left down.
+- **The reply** says `It still runs a minute later` only when that was read, and otherwise that it could not be read. While a try is under way, or its end was never recorded, `status`, the briefing and `look.js` say how it ended is not recorded yet.
+- **Only the role it names:** the use of break glass wakes and starts nobody else. The Chief of Staff's message about it goes with its next wake and is no reason for one.
 - **The record** is `break-glass/ledger.ndjson` in the machine's state folder of the plugin (`~/.local/state/delivery`), written before anything is changed; when it cannot be read or written, nothing is done. The Chief of Staff gets a message about each use, the next briefing says it, and `look.js` shows the last day. `close` ends an opening before its hour; it never ends a stop.
 - Exit code 0 done, 1 not done, 2 wrong use, 3 the box is to be shown, or the job is not finished yet (`status` says how it ended).
 

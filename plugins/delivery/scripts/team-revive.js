@@ -198,7 +198,7 @@ function gather(root, team, { env = process.env, now, bd, live, prs, alive, host
     inProgress,
     prs: prs !== undefined ? (typeof prs === 'function' ? prs(team) : prs) : openPrs(team, env),
     // one kept for a retired role nobody answers for is no work a start could move (lib/inbox.js standIn)
-    messages: require('./lib/inbox.js').pending(root).filter((m) => !team || !(require('./lib/inbox.js').standIn(team, m.to) || {}).none),
+    messages: require('./lib/inbox.js').toActOn(require('./lib/inbox.js').pending(root)).filter((m) => !team || !(require('./lib/inbox.js').standIn(team, m.to) || {}).none),
     handoffs: require('./lib/handoff.js').pending(root),
     paused,
     rows: R.ledger(root),
@@ -590,8 +590,9 @@ function revivePass(root, team, { start = false, dryRun = false, env = process.e
       failStarts([n]);
     }
   }
-  // a role found running twice is told to Staffing on a start pass, never on a check or a dry run
-  if (start && !dryRun && !restartOnly) { try { tellTwice(root, team, a, { now: f.now }); } catch (err) { /* the next pass tells it */ } }
+  // a role found running twice is told to Staffing on a start pass, never on a check or a dry run, nor by the owner's
+  // break glass, which touches the one role it names (the next pass tells it)
+  if (start && !dryRun && !restartOnly && !f.pastCap) { try { tellTwice(root, team, a, { now: f.now }); } catch (err) { /* the next pass tells it */ } }
   let restarted = {};
   if (start && !dryRun && a.restart && a.stale.length) {
     // restartOnly is the owner's yes for a session on an older plugin: read again here, under the start lock,

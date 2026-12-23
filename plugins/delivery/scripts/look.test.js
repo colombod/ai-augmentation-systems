@@ -425,14 +425,20 @@ test('what break glass did in the last day is said; a role it keeps down is said
   BG.append({ env }, { type: 'done', id: 'bg-1', try: 1 });
   BG.append({ env }, o('bg-2', 'stop', 'builder', t - 60e3));
   BG.append({ env }, o('bg-3', 'start', 'builder', t - 60e3, m.acme.root));
+  BG.append({ env }, o('bg-4', 'restart', 'product-manager', t - 50e3));
+  BG.append({ env }, { type: 'refused', id: 'bg-4', try: 1, after: 'down' });
+  BG.append({ env }, o('bg-5', 'start', 'product-manager', t - 40e3));
+  BG.append({ env }, { type: 'refused', id: 'bg-5', try: 1, after: null });
   m.sessions(m.running.filter((x) => x.sessionId !== 'garden-builder'));
   const r = m.one();
-  assert.match(r.out, /\nBreak glass in the last day: started the Builder of garden at \d\d:\d\d; tried to stop the Builder of garden at \d\d:\d\d, without success\.\n/);
+  assert.match(r.out, /\nBreak glass in the last day: started the Builder of garden at \d\d:\d\d; began to stop the Builder of garden at \d\d:\d\d, and how it ended is not recorded yet; tried to restart the Product Manager of garden at \d\d:\d\d, and left it down: it was stopped and did not start again; tried to start the Product Manager of garden at \d\d:\d\d, without success\.\n/);
   assert.match(r.out, /Why: the owner stopped it by break glass, and it stays down until \d\d:\d\d\.\n   Next: Wait until then, or the owner has it started now\./);
   assert.match(m.look().out, /   Break glass in the last day: started/);
   const file = BG.ledgerFile({ env });
   fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('"builder"', '"tester"'));
-  assert.match(m.one().out, /Could not read what was done by break glass: the record of break glass is damaged/);
+  const damaged = m.one().out;
+  assert.match(damaged, /Could not read what was done by break glass: the record of break glass is damaged/);
+  assert.match(damaged, /Why: the owner stopped it by break glass, and it stays down until/, 'and his stop still holds');
 });
 
 test('no start is offered that would be refused, for the roles that are down nor for a claim one of them holds', () => {

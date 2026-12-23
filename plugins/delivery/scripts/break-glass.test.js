@@ -154,7 +154,7 @@ test('1: another session that says the owner said so is not the owner', () => {
 });
 
 test('2: a run a program started, or drives, may not carry it, whatever its messages say; one of the owner\'s app may', () => {
-  const why = { p: /it is a run a program started, with nobody at it/, s: /its messages come from a program/, q: /its questions are answered by a program/, c: /another Claude session started it/ };
+  const why = { p: /it is a run a program started, with nobody at it/, s: /its messages come from a program/, q: /its questions are answered by a program\. The owner says it in a terminal chat, or in the Claude app through Remote Control\./, c: /another Claude session started it/ };
   for (const [argv, re] of [[['claude', '-p', 'x'], why.p], [['claude', '--print'], why.p], [['claude', '-cp', 'x'], why.p], [['claude --print x'], why.p], [['claude', '--input-format', 'stream-json'], why.s], [['claude', '--input-format=stream-json'], why.s], [['claude', '--sdk-url=x'], why.s], [['claude', '--permission-prompt-tool', 'stdio'], why.q], [['claude', '--permission-prompt-tool=mcp__x'], why.q], [[], /how it was started cannot be read/]]) {
     const m = machine();
     m.session([claude(m.p('plain'), {}, { argv })]);
@@ -408,12 +408,34 @@ test('15: three tries on one yes, and a try that failed may be made again; then 
   assert.equal(n.rows().filter((r) => r.type === 'open').length, 1);
 });
 
-test('16: the prompt a session wrote for one it started in the background is not the owner\'s; the owner\'s next message there is', () => {
+test('16: typed words in a background session bring the box, whatever their place in it; a tap there works, and so does the phone app', () => {
+  for (const promptIndex of [1, 2, 7]) {
+    for (const over of [{}, { promptSource: 'queued' }, { clientPlatform: '' }]) {
+      const m = machine();
+      m.typed(SAY, { sessionKind: 'bg', turnPosition: { promptIndex }, ...over });
+      const r = m.ask();
+      m.nothing(r, promptIndex === 1 ? /the owner has said nothing in this chat/ : /^Nothing was done: this session runs in the background, and there the owner answers the box\./);
+      assert.equal(r.code, 3);
+      assert.match(r.out, /\nChoices: Yes, No$/, 'the sentence is not offered where it does not count');
+      assert.match(m.request(), /^Break glass: Not done: the automatic job looked again, and /, 'the job says the same');
+      m.tap(m.box(), { ago: MIN });
+      works(m, m.ask());
+      assert.equal(m.rows()[0].by, 'box');
+    }
+  }
+  // sent while it was at work: the box too, and no advice to type it again
   const m = machine();
-  m.typed(SAY, { sessionKind: 'bg', turnPosition: { promptIndex: 1 } });
-  m.nothing(m.ask(), /the owner has said nothing in this chat/);
-  m.typed(SAY, { sessionKind: 'bg', turnPosition: { promptIndex: 2 } });
-  works(m, m.ask());
+  m.typed('hello', { sessionKind: 'bg', turnPosition: { promptIndex: 2 } });
+  m.mid(SAY);
+  m.nothing(m.ask(), /^Nothing was done: this session runs in the background/);
+  const n = machine();
+  n.typed('hello', { sessionKind: 'bg', turnPosition: { promptIndex: 2 } });
+  n.typed(SAY, { sessionKind: 'bg', turnPosition: { promptIndex: 3 }, promptSource: 'sdk', clientPlatform: 'ios' });
+  works(n, n.ask());
+  // in a session that is not in the background they count, as ever
+  const o = machine();
+  o.typed(SAY, { sessionKind: 'interactive', turnPosition: { promptIndex: 2 } });
+  works(o, o.ask());
 });
 
 // ---- section 4: what gives way, and (13) what never does ----
@@ -542,7 +564,8 @@ test('stop: what could not be stopped is said, and the role is still kept from b
   m.up(m.garden.root, 'builder', 9001);
   m.stuck = true;
   m.typed('Break glass: stop the Builder of garden');
-  assert.match(m.ask('stop').out, /^Not stopped: the Builder of garden\. Builder .*did not stop/);
+  assert.match(m.ask('stop').out, /^Not stopped: the Builder of garden\. Builder .*did not stop.* It is still kept from being started or woken until \d\d:\d\d\. The yes stays good until/);
+  assert.match(m.run(['status']).out, /: tried to stop the Builder of garden at \d\d:\d\d, without success; open until/);
   assert.match(BG.stoppedUntil(m.garden.root, 'builder', m.jobDeps()), /stays down/);
   // the Chief of Staff too, which the owner's pause leaves running, and only it
   const n = machine();
@@ -561,7 +584,7 @@ test('restart: stopped, then started, past the caps; when the start fails the re
   assert.match(m.ask('restart').out, /^Down: the Builder of garden was stopped and did not start again\. It ended within a minute of its start\. The yes stays good until/);
   assert.deepEqual(m.calls, ['stop 9001', 'start builder in garden-team']);
   assert.equal(m.rows()[1].after, 'down');
-  assert.match(m.run(['status']).out, /tried to restart .*; open until/);
+  assert.match(m.run(['status']).out, /: tried to restart the Builder of garden at \d\d:\d\d, and left it down: it was stopped and did not start again; open until \d\d:\d\d$/);
   m.t += 61 * MIN;
   assert.doesNotMatch(m.run(['status']).out, /open until/, 'its hour is over');
   m.t -= 61 * MIN;
@@ -575,8 +598,176 @@ test('restart: stopped, then started, past the caps; when the start fails the re
   assert.match(n.ask('restart').out, /^Not restarted: .*It runs twice/);
   assert.deepEqual(n.calls, []);
   n.live.pop(); n.stuck = true;
-  assert.match(n.ask('restart').out, /^Not restarted: .*It could not be stopped/);
+  const r = n.ask('restart').out;
+  assert.match(r, /^Not restarted: .*It could not be stopped/);
+  assert.doesNotMatch(r, /still kept/, 'only a stop keeps it down');
   assert.deepEqual(n.calls, ['stop 9001']);
+});
+
+// a change to what the job is handed
+const having = (m, change) => { const make = m.jobDeps; m.jobDeps = () => { const d = make(); change(d); return d; }; return m; };
+const downed = () => { const m = machine(); m.up(m.garden.root, 'builder', 9001); m.typed('Break glass: restart the Builder of garden'); return m; };
+
+test('restart: a start that breaks off after the stop is said as down, in the reply, the record and status; one that had come up is said to be started', () => {
+  const m = having(downed(), (d) => { d.revive.spawn = () => { throw new Error('spawn EAGAIN'); }; });
+  assert.match(m.ask('restart').out, /^Down: the Builder of garden was stopped and did not start again\. The start broke off: spawn EAGAIN\. The yes stays good until \d\d:\d\d, for 2 more tries\.$/);
+  assert.deepEqual([m.calls, m.live], [['stop 9001'], []]);
+  assert.deepEqual([m.rows().at(-1).type, m.rows().at(-1).before, m.rows().at(-1).after], ['refused', 'running', 'down']);
+  const down = /tried to restart the Builder of garden at \d\d:\d\d, and left it down: it was stopped and did not start again/;
+  assert.match(m.run(['status']).out, down);
+  // the next try on the same yes is refused before it does anything: it is still down
+  const make = m.jobDeps;
+  m.jobDeps = () => ({ ...make(), live: () => null });
+  assert.match(m.ask('restart').out, /The open sessions could not be read/);
+  assert.match(BG.toldSince(m.garden.root, 0, { env: m.env }).join(), down);
+  // the fault came after the session did: it runs, and nobody looked a minute later
+  for (const [n, say] of [[downed(), 'Restarted'], [machine(), 'Started']]) {
+    having(n, (d) => { d.revive.settle = () => { throw new Error('ps failed'); }; });
+    if (say === 'Started') n.typed(SAY);
+    assert.match(n.ask(say === 'Started' ? 'start' : 'restart').out, new RegExp(`^${say}: the Builder of garden, \\d\\d:\\d\\d\\. Whether it still runs a minute later could not be read\\.$`));
+    assert.equal(n.rows().at(-1).type, 'done');
+  }
+  // one that ran before and could not be started again was not started by this
+  const o = machine();
+  o.up(o.garden.root, 'builder', 9001);
+  having(o, (d) => { d.env = { ...d.env, DELIVERY_ROLE_ID: 'builder' }; });
+  o.typed(SAY);
+  assert.match(o.ask().out, /^Not started: the Builder of garden\. The start broke off: team-revive\.js: start is the Chief of Staff's/);
+});
+
+test('restart: what would refuse the start is asked before the stop: who may start sessions, and another start at work', () => {
+  const m = having(downed(), (d) => { d.env = { ...d.env, DELIVERY_ROLE_ID: 'builder' }; });
+  assert.match(m.ask('restart').out, /^Not restarted: the Builder of garden\. Team-revive\.js: start is the Chief of Staff's, the host manager's and the host job's/);
+  assert.deepEqual([m.calls, m.live.length], [[], 1], 'it still runs');
+  const n = downed();
+  const lock = R.startLock(n.garden.root);
+  assert.match(n.ask('restart').out, /^Not restarted: the Builder of garden\. Another start is under way\./);
+  assert.deepEqual([n.calls, n.live.length], [[], 1]);
+  lock.release();
+  assert.match(n.ask('restart').out, /^Restarted: /);
+});
+
+test('stop: a stop that breaks off is said, and still keeps the role from being started', () => {
+  const m = having(machine(), (d) => { d.stop.wakeRows = () => { throw new Error('EIO: read'); }; });
+  m.up(m.garden.root, 'builder', 9001);
+  m.typed('Break glass: stop the Builder of garden');
+  assert.match(m.ask('stop').out, /^Not stopped: the Builder of garden\. The stop broke off: EIO: read\. It is still kept from being started or woken until \d\d:\d\d\./);
+});
+
+test('"it still runs a minute later" is said only when that was read: a unit whose state is not known', () => {
+  for (const [state, re] of [['active', /^Started: .* It still runs a minute later\.$/], [null, /^Started: .* Whether it still runs a minute later could not be read\.$/], ['failed', /^Not started: .*was not active 60s after the start/]]) {
+    const m = having(machine(), (d) => {
+      const exec = d.exec;
+      d.exec = (c, a) => { if (a.includes('is-active')) { if (!state) throw new Error('Failed to connect to bus'); return `${state}\n`; } return exec(c, a); };
+      d.revive.unitOf = () => ({ unit: 'delivery-role-builder-1.service', written: true, hand: [], own: ['delivery-role-builder-1.service'] });
+      d.revive.startUnit = (u) => m.calls.push(`unit ${u}`);
+    });
+    m.typed(SAY);
+    assert.match(m.ask().out, re);
+    assert.deepEqual(m.calls, ['unit delivery-role-builder-1.service']);
+  }
+});
+
+test('while a try is under way, its first or a later one, status says how it ended is not recorded yet', () => {
+  const m = machine();
+  let during = null;
+  having(m, (d) => { const settle = d.revive.settle; d.revive.settle = (p) => { during = m.run(['status']).out; return settle(p); }; });
+  m.typed(SAY);
+  m.dies = true;
+  for (let i = 0; i < 2; i++) { m.ask(); assert.match(during, /: began to start the Builder of garden at \d\d:\d\d, and how it ended is not recorded yet; open until/); }
+  assert.match(m.run(['status']).out, /: tried to start the Builder of garden at \d\d:\d\d, without success; open until/);
+});
+
+test('one yes touches one role: the pass after a stop or a start, in either project, starts and wakes nobody else, and the message goes with the next wake', () => {
+  const TR = require('./team-revive.js');
+  const RO = require('./lib/roster.js');
+  // the pass of a project's job: its wakes and its starts, by the code that makes them
+  const pass = (m, root, now = m.t) => {
+    const woke = []; const started = [];
+    const team = BG.teamAt(root);
+    const revive = () => TR.revive(root, team, { start: true, cwd: root, env: m.env, home: m.p('home'), now: iso(now), bd: { list: () => [] }, prs: [], live: m.live, alive: () => false, systemdRun: null, settle: () => new Set(), sdFetch: null, procs: m.atJob(), ps: () => '1 init', cwdOf: () => null, spawn: (b, a, o) => { started.push(path.basename(o.cwd)); return 5; } }).lines;
+    const { out } = watchdog.main(['run'], { cwd: root, env: m.env, home: m.p('home'), now: iso(now), procs: m.atJob(), live: m.live, bd: { list: () => [], show: () => null }, sweep: () => ({ removed: [], failed: [] }), revive, autoUp: () => [], update: {}, exec: m.exec, hostUnit: false, glass: m.jobDeps(), spawn: (b, a, o) => { woke.push({ role: path.basename(o.cwd), said: a.join(' ') }); return 999999999; } });
+    return { woke, started, out };
+  };
+  for (const action of ['stop', 'start']) {
+    for (const project of ['garden', 'acme']) {
+      const m = machine();
+      const { root } = m[project];
+      for (const p of [m.acme, m.garden]) for (const [instance, role_dir] of Object.entries(p.dirs)) RO.registerInstance(p.root, { instance, session_id: `s-${instance}`, host: 'pc', model: 'opus', role_dir, now: iso(m.t - 9 * 60 * MIN) });
+      if (action === 'stop') m.up(root, 'builder');
+      m.typed(`Break glass: ${action} the Builder of ${project}`);
+      assert.equal(m.ask(action, 'builder', root).code, 0);
+      const name = `${action} in ${project}`;
+      for (const p of [m.acme, m.garden]) for (const later of [0, 6 * MIN]) { const r = pass(m, p.root, m.t + later); assert.deepEqual([r.started, r.woke.filter((w) => w.role !== 'builder')], [[], []], `${name}, the pass of ${path.basename(p.root)}\n${r.out}`); }
+      assert.equal(IB.pending(m.acme.root).length, 1, 'the message still waits for the Chief of Staff');
+      // something else wakes it: the message goes along, once
+      IB.queue(m.acme.root, { to: 'product-manager', from: 'x', message: 'ordinary', at: iso(m.t) });
+      const other = pass(m, m.acme.root, m.t + 7 * MIN);
+      assert.deepEqual(other.woke.map((w) => w.role), ['product-manager'], name);
+      assert.doesNotMatch(other.woke[0].said, /Break glass was used/);
+      const WD = require('./lib/watchdog.js');
+      const res = { stalls: [{ kind: 'handoff', key: 'handoff:h1', target: 'chief-of-staff', handoff: 'h1', due: true, line: 'x', prompt: 'the other matter.' }], quiet: WD.read(m.acme.root, { now: iso(m.t), bd: { list: () => [], show: () => null } }).quiet };
+      const [w] = WD.plan(res, { root: m.acme.root, now: iso(m.t) }).wakes;
+      assert.match(w.prompt, /the other matter\.[^]*Break glass was used in /);
+      assert.deepEqual([w.handoffs, w.delivers], [['h1'], [{ to: 'chief-of-staff', upTo: 1 }]]);
+      const [stall] = WD.plan({ ...res, stalls: [{ kind: 'p0', key: 'p0:a-1', target: 'chief-of-staff', due: true, line: 'x', prompt: 'the stall.' }] }, { root: m.acme.root, now: iso(m.t) }).wakes;
+      assert.match(stall.prompt, /the stall\.[^]*Break glass was used in /);
+    }
+  }
+  // an ordinary message to the same role wakes it, carries both, and starts what is missing, as ever
+  const m = machine();
+  RO.registerInstance(m.acme.root, { instance: 'chief-of-staff', session_id: 's-c', host: 'pc', model: 'opus', role_dir: m.acme.dirs['chief-of-staff'], now: iso(m.t - 9 * 60 * MIN) });
+  m.typed(SAY); m.ask();
+  IB.queue(m.acme.root, { to: 'chief-of-staff', from: 'x', message: 'ordinary', at: iso(m.t) });
+  const r = pass(m, m.acme.root);
+  assert.deepEqual(r.woke.map((w) => w.role), ['chief-of-staff']);
+  assert.match(r.woke[0].said, /Break glass was used in [^]*ordinary/);
+  assert.deepEqual(IB.pending(m.acme.root), []);
+  // handed on to the project that answers for a retired Chief of Staff, it stays news
+  const n = machine();
+  IB.queue(n.garden.root, { to: 'chief-of-staff', from: 'break glass (host job)', message: 'news', quiet: true });
+  IB.forwardServed(n.garden.root, BG.teamAt(n.garden.root), { deps: { gitShow: () => JSON.stringify(BG.teamAt(n.garden.root)) } });
+  assert.deepEqual([IB.pending(n.acme.root)[0].entries.map((e) => e.quiet), IB.toActOn(IB.pending(n.acme.root)), require('./lib/kick.js').waiting(n.acme.root)], [[true], [], 0]);
+  // a role that runs twice: Staffing is told by an ordinary pass, not by the owner's word on that role
+  const o = machine();
+  o.up(o.garden.root, 'builder'); o.up(o.garden.root, 'builder');
+  o.typed(SAY);
+  assert.match(o.ask().out, /^Not started: /);
+  assert.deepEqual(IB.pending(o.garden.root), []);
+  pass(o, o.garden.root);
+  assert.equal(IB.pending(o.garden.root).length, 1);
+});
+
+test('a damaged record keeps the owner\'s stops that can be read, and only what stands before the damage lifts one', () => {
+  const stopped = () => { const m = machine(); m.typed(SAY, {}, { ago: 4 * MIN }); m.ask(); m.typed('Break glass: stop the Builder of garden', {}, { ago: 3 * MIN }); assert.match(m.ask('stop').out, /^Stopped/); m.file2 = BG.ledgerFile({ env: m.env }); return m; };
+  const held = (m, instance = 'builder') => BG.stoppedUntil(m.garden.root, instance, m.jobDeps());
+  const change = (m, a, b) => { const text = fs.readFileSync(m.file2, 'utf8'); assert.ok(text.includes(a)); m.write(m.file2, text.replace(a, b)); assert.throws(() => BG.openings(m.jobDeps()), /damaged/); };
+  // before the stop, a row changed; a row that is no row at all; the stop itself changed
+  for (const [a, b] of [['nobody builds', 'somebody'], ['{"type":"open"', '{"type":"op'], ['"stop","role":"builder"', '"stop","role":"product-manager"']]) {
+    const m = stopped();
+    change(m, a, b);
+    assert.match(held(m, b.includes('product-manager') ? 'product-manager' : 'builder'), /stays down until/, b);
+    assert.equal(held({ ...m, garden: m.acme }), null);
+    m.t += 61 * MIN;
+    assert.equal(held(m), null, 'for its hour, as ever');
+  }
+  // rows with nothing in them, and one with no project, take nothing away
+  const n = stopped();
+  change(n, 'nobody builds', 'x');
+  fs.appendFileSync(n.file2, 'null\n7\n{"type":"open","action":"stop","role":"builder"}\n');
+  assert.match(held(n), /stays down/);
+  // a later start by the owner lifts it where the record is whole up to there, and not where it cannot be trusted
+  for (const [where, lifted] of [['after', true], ['before', false]]) {
+    const m = stopped();
+    m.typed(SAY, {}, { ago: 2 * MIN });
+    assert.match(m.ask().out, /^Started/);
+    if (where === 'after') { m.typed('Break glass: stop the Product Manager of garden', {}, { ago: MIN }); m.ask('stop', 'product-manager'); change(m, '"stop","role":"product-manager"', '"stop","role":"tester"'); } else change(m, 'nobody builds', 'x');
+    assert.equal(held(m) === null, lifted, where);
+  }
+  // not readable at all: nothing is known to hold
+  const m = stopped();
+  fs.rmSync(m.file2); fs.mkdirSync(m.file2);
+  assert.equal(held(m), null);
 });
 
 // ---- section 6: what may be broken ----
@@ -598,7 +789,7 @@ test('the project\'s own job is asked first; another one serves; none active is 
   m.serves = m.garden.root;
   m.typed(SAY);
   works(m, m.ask());
-  assert.deepEqual([kicks(m.acme), kicks(m.garden)], [1, 1], 'the message to the Chief of Staff, and the request');
+  assert.deepEqual([kicks(m.acme), kicks(m.garden)], [0, 1], 'the request starts a run; the message to the Chief of Staff does not');
   const n = machine();
   n.active = 'inactive';
   n.typed('hello');
@@ -687,7 +878,7 @@ test('two requests at once on one yes: one goes on. A job that died in the middl
   chain.appendEntry = (...a) => { real(...a); throw new Error('killed'); };
   try { n.request(); } finally { chain.appendEntry = real; }
   assert.deepEqual([n.rows().map((r) => r.type), n.calls], [['open'], []]);
-  assert.match(n.run(['status']).out, /tried to start the Builder of garden at \d\d:\d\d, without success; open until/);
+  assert.match(n.run(['status']).out, /: began to start the Builder of garden at \d\d:\d\d, and how it ended is not recorded yet; open until \d\d:\d\d$/);
   n.jobDeps = () => ({ ...d, alive: () => false });
   works(n, n.ask());
   assert.deepEqual(n.rows().map((r) => r.type), ['open', 'try', 'done']);
