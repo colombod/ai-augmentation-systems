@@ -300,7 +300,7 @@ test('a stop is said with the area it holds, and still said when the tracker doe
   assert.match(r.out, /No new work may start in 1 area: post\.\n   Why: 1 failed check stopped it[^\n]*it has no cause record yet\./);
   addRow(m.garden.root, bd, 'g-1', { type: 'row', criterion: 'letters', result: 'pass', by: 'reality-checker' });
   m.beads([...bd.beads.values()]);
-  assert.match(m.one().out, /the check passes again for 1, which only needs its record closed\./);
+  assert.match(m.one().out, /a later check passed for 1, whose record may still ask for more\.\n[^\n]*close it only when what it asks for is met/);
   m.program('bd', 'exit 1');
   r = m.one();
   assert.match(r.out, /1 stop holds work; which areas is not known without the tracker\./);

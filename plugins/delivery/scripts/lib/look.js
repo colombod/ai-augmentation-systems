@@ -152,11 +152,12 @@ function teamProblems({ root, parts, now, scripts, tilde }) {
       const known = work.stops.filter((x) => x.title);
       const areas = [...by1].sort((a, b) => b[1] - a[1]).map(([k, c]) => `${short(k, 50)}${c > 1 ? ` (${c})` : ''}`);
       const noRecord = work.stops.filter((x) => !x.a3).length;
-      // the check passes again: only the closing of its record is left (lib/goal.js andonState)
+      // a later check passed (lib/goal.js andonState); a record can still ask for more than that, a merged guard or a
+      // whole criterion proven, and only its reader can tell
       const mended = work.stops.filter((x) => x.missing === 'a closed A3').length;
       add(2, known.length ? `No new work may start in ${s(areas.length, 'area')}: ${some(areas, 3)}.` : `${s(n, 'stop')} ${n === 1 ? 'holds' : 'hold'} work; which areas is not known without the tracker.`,
-        `${s(n, 'failed check')} stopped it, and each stop stays until its cause is recorded and a new check passes${noRecord ? `; ${noRecord === n ? (n === 1 ? 'it has' : 'all have') : `${noRecord} have`} no cause record yet` : ''}${mended ? `; the check passes again for ${mended}, which only ${mended === 1 ? 'needs its record' : 'need their records'} closed` : ''}`,
-        'Go through them, and close each one that is mended', by('delivery-lead', 'product-manager'), cmd('a3.js', 'list'));
+        `${s(n, 'failed check')} stopped it, and each stop stays until its cause is recorded and a new check passes${noRecord ? `; ${noRecord === n ? (n === 1 ? 'it has' : 'all have') : `${noRecord} have`} no cause record yet` : ''}${mended ? `; a later check passed for ${mended}, whose ${mended === 1 ? 'record may still ask' : 'records may still ask'} for more` : ''}`,
+        'Read each record, and close it only when what it asks for is met', by('delivery-lead', 'product-manager'), cmd('a3.js', 'list'));
     } else if (t.ok) fine.push('no stop is in force');
     const held = work.claims || [];
     const away = held.filter((c) => c.onTeam);
