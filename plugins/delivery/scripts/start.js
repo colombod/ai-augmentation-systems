@@ -312,14 +312,16 @@ function launchTeam({ projectRoot, prepared, host, permissionMode, prefix, env, 
   const R = require('./lib/team-revive.js');
   const home = env.HOME || os.homedir();
   const starts = [];
+  const opens = {}; // instance -> { unit } or { id }: what the line telling the owner how to open a role names
   for (const { instance, roleDir } of here) {
     // a role a user unit serves is started by that unit alone: a session here would be a second beside it
     const unit = R.remoteControlUnitFor(roleDir, { home });
-    if (unit) { say(`    ${instance}: not started: it is served by the user unit ${unit}, its start path`); continue; }
+    if (unit) { opens[instance] = { unit }; say(`    ${instance}: not started: it is served by the user unit ${unit}, its start path`); continue; }
+    const known = roster[instance] && roster[instance].session_id;
+    if (known) opens[instance] = { id: known };
     const lives = OS.liveOf(instance, { roleDir, live, prefix });
     if (lives === null) { say(`    ${instance}: not started: the open sessions could not be listed (\`${bin} agents --json\`), so a start could put a second session beside a live one`); continue; }
-    if (lives.length) { say(`    ${instance}: already running as ${OS.described(lives)}; not started again`); continue; }
-    const known = roster[instance] && roster[instance].session_id;
+    if (lives.length) { opens[instance] = { id: lives[0].sessionId || known }; say(`    ${instance}: already running as ${OS.described(lives)}; not started again`); continue; }
     if (known) { say(`    ${instance}: already started (session ${known}); the watchdog resumes it when work is due`); continue; }
     // no start from a folder on a different plugin version than the team's newest, or with none installed (owner rule,
     // 2026-12-21: mixed versions are never allowed); a version that cannot be read holds it too
@@ -328,7 +330,10 @@ function launchTeam({ projectRoot, prepared, host, permissionMode, prefix, env, 
     try { versionWhy = dryRun ? null : require('./lib/team-versions.js').startProblem(projectRoot, roleDir, { config: claudeConfigDir(env) }); } catch (err) { versionWhy = `its plugin version could not be read (${String((err && err.message) || err).split('\n')[0].slice(0, 120)})`; }
     if (versionWhy) { say(`    ${instance}: not started: ${versionWhy}`); continue; }
     const args = ['-p', JOIN_PROMPT, ...(permissionMode && permissionMode !== 'default' ? ['--permission-mode', permissionMode] : []), '--name', sessionName(instance, prefix)];
-    starts.push({ instance, roleDir, args });
+    // the session's id is chosen here, so the command that opens it can be printed before it has joined
+    const id = require('crypto').randomUUID();
+    if (!dryRun) args.push('--session-id', id);
+    starts.push({ instance, roleDir, args, id });
   }
   // the host's role-session limit (lib/host-capacity.js, team-runtime-26): the role servers this host runs,
   // across all teams, are counted once, and a launch that would pass the limit starts none of its roles
@@ -340,8 +345,8 @@ function launchTeam({ projectRoot, prepared, host, permissionMode, prefix, env, 
     say(`    ${dryRun ? 'would not start: ' : ''}${cap.line}`);
     if (!dryRun) return { code: 1 };
   }
-  for (const { instance, roleDir, args } of starts) {
-    if (dryRun) { say(`    ${instance}: would start in ${roleDir}: ${bin} ${args.map((a) => (/\s/.test(a) ? JSON.stringify(a) : a)).join(' ')}`); continue; }
+  for (const { instance, roleDir, args, id } of starts) {
+    if (dryRun) { opens[instance] = { id: '<its session id, printed by the real run>' }; say(`    ${instance}: would start in ${roleDir}: ${bin} ${args.map((a) => (/\s/.test(a) ? JSON.stringify(a) : a)).join(' ')}`); continue; }
     const logPath = path.join(projectRoot, '.delivery', 'watchdog', 'logs', `launch-${instance}-${at}.log`);
     // in a scope of its own, never in the cgroup of the shell or service running start.js; a refused scope
     // is started plain once, while the role still has no live session (lib/role-scope.js startRole)
@@ -355,12 +360,13 @@ function launchTeam({ projectRoot, prepared, host, permissionMode, prefix, env, 
     const r = require('./lib/role-scope.js').startRole(process.execPath, [path.join(__dirname, 'lib', 'wake-run.js'), String(2 * 3600e3), bin, ...args],
       { instance, env: require('./lib/fresh-session-env.js').freshSessionEnv(env, { DELIVERY_ROLE: instance, CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: '0' }), cwd: roleDir, logPath, stillMissing });
     if (!r.pid) { say(`    ${instance}: not started: ${r.refused ? `systemd-run refused its scope, and no plain start followed (${r.why})` : r.inUnit ? r.why : 'its start ran nothing'}; log ${path.relative(projectRoot, logPath)}`); continue; }
+    opens[instance] = { id };
     say(`    ${instance}: started (pid ${r.pid}${r.fallbackFrom ? ', a plain start: systemd-run refused its scope' : ''}), joining the team; log ${path.relative(projectRoot, logPath)}`);
     if (r.directoryHeld) say(`    ${instance}: its scope ${r.unit} is not registered with the service directory: ${r.directoryHeld}`);
   }
   if (elsewhere.length) say(`    not on this machine: ${elsewhere.join(', ')}; run start.js --launch on each of those hosts`);
   if (permissionMode === 'default') say('    warning: --permission-mode default: a headless session cannot ask you, so steps your default would ask about are refused');
-  return { code: 0 };
+  return { code: 0, opens };
 }
 
 // --keep-alive also gives the Chief of Staff its own user unit (host-manager.js install-role), before the
@@ -413,6 +419,32 @@ function commitBeadsFiles({ projectRoot, env, say, paths, message }) {
   say(c.ok ? `  beads: committed ${existing.join(', ')} (${run('git', ['rev-parse', '--short', 'HEAD'], { cwd: projectRoot, env }).out})` : `  beads: could not commit ${existing.join(', ')}: ${(c.err || c.out).slice(0, 200)}`);
 }
 
+// bd init commits .beads/interactions.jsonl and bd then writes to it on every close, so it is always
+// modified, and git refuses a role clone's push into a checked-out project folder while a tracked file is.
+// It is a local log: stop tracking it, keep the file. Moved aside for the commit, because a commit of named
+// paths would take a file that is there again, and a commit of everything staged could take the customer's.
+function untrackBeadsLog({ projectRoot, env, say }) {
+  const log = '.beads/interactions.jsonl';
+  const git = (...args) => run('git', args, { cwd: projectRoot, env });
+  if (!git('ls-files', '--error-unmatch', '--', log).ok) return;
+  const [file, aside, ignore] = [log, `${log}.aside`, '.beads/.gitignore'].map((f) => path.join(projectRoot, f));
+  const had = fs.existsSync(ignore) ? fs.readFileSync(ignore, 'utf8') : '';
+  fs.writeFileSync(ignore, `${had}${had && !had.endsWith('\n') ? '\n' : ''}/interactions.jsonl\n`);
+  const there = fs.existsSync(file);
+  if (there) fs.renameSync(file, aside);
+  let c;
+  try {
+    git('add', '--', '.beads/.gitignore');
+    c = git('commit', '-q', '-m', 'beads: keep the local interactions log out of git (start.js)', '--', '.beads/.gitignore', log);
+  } finally {
+    if (there) fs.renameSync(aside, file);
+  }
+  if (c.ok) return;
+  git('reset', '-q', '--', '.beads/.gitignore'); // nothing half done stays staged
+  fs.writeFileSync(ignore, had);
+  say(`  beads: ${log} is still tracked, so a push into this folder can be refused (the steps are in docs/reference.md, "A push into the shared project folder is refused"): ${(c.err || c.out).slice(0, 200)}`);
+}
+
 function setUpBeads({ projectRoot, prefix, env, dryRun, w, say, skipPublish = false }) {
   const bd = (args, timeout = 120000) => run('bd', args, { cwd: projectRoot, env, timeout });
   const hasBeads = fs.existsSync(path.join(projectRoot, '.beads'));
@@ -430,6 +462,7 @@ function setUpBeads({ projectRoot, prefix, env, dryRun, w, say, skipPublish = fa
     const b = bd(['init', '--prefix', prefix, '--non-interactive', '-q', '--skip-agents']);
     if (!b.ok) { say(`  beads: bd init failed: ${(b.err || b.out).slice(0, 300)}`); return; }
     commitBeadsFiles({ projectRoot, env, say, paths: gitignoreWasClean ? ['.beads', '.gitignore'] : ['.beads'], message: 'beads: initialise issue tracking (start.js, bd init)' });
+    untrackBeadsLog({ projectRoot, env, say });
   } else if (!hasDb) {
     say(`  beads: ${hasBeads ? '.beads is here but this machine has no database (a fresh clone)' : 'the project repo already holds the team\'s issues'}; ${w}run bd bootstrap to fetch them from the project repo`);
     if (dryRun) return;
@@ -646,8 +679,43 @@ function formatManifestJson(team) {
   return `{\n${top.join(',\n')},\n  "roles": [\n${roles.map((r) => `    ${JSON.stringify(r)}`).join(',\n')}\n  ]\n}\n`;
 }
 
+const modeFlagOf = (permissionMode) => (permissionMode && permissionMode !== 'default' ? ` --permission-mode ${permissionMode}` : '');
+
+// Who the owner talks to: the team's own Chief of Staff, else its Product Manager, the other role that may
+// record the owner's delegations (lib/operator-records.js DELEGATORS). chief, contact: { instance, role } or
+// undefined; none: why the team has no Chief of Staff of its own, and who to talk to then.
+function ownerContact(team) {
+  const all = expandInstances(team);
+  const active = all.filter((i) => !i.role.retired);
+  const chief = active.find((i) => i.role.id === 'chief-of-staff');
+  const pm = active.find((i) => i.role.id === 'product-manager');
+  const served = all.find((i) => i.role.id === 'chief-of-staff' && i.role.served_by);
+  if (chief) return { chief, contact: chief };
+  if (served) return { none: `The Chief of Staff of ${served.role.served_by} answers for this team: talk to it there.` };
+  if (pm) return { contact: pm, none: 'This team has no Chief of Staff: open the Product Manager session and talk to it.' };
+  return { none: 'This team has no Chief of Staff and no Product Manager: talk to the role you want in its own session.' };
+}
+
+// The lines that tell the owner how to open the session they talk to, after a launch. By session id: a role
+// joins in print mode, and `claude --continue` leaves print-mode sessions out ("No conversation found to
+// continue"). With no id known, a new session of the role is started.
+function talkLines({ team, prepared, host, opens, permissionMode }) {
+  const { chief, contact, none } = ownerContact(team);
+  if (!contact) return [`  ${none}`];
+  const { instance, role } = contact;
+  const name = chief ? 'Chief of Staff' : 'Product Manager';
+  if (role.host !== host) return [`  The ${name} runs on host "${role.host}": start.js --launch there prints the command that opens it.`];
+  const open = opens[instance] || {};
+  if (open.unit) return [`  The ${name} runs under its user unit ${open.unit}: open ${sessionName(instance, team.prefix)} in the Claude app (a second session in its folder would run beside it).`];
+  const { roleDir } = prepared.find((p) => p.instance === instance);
+  const talk = `  Talk to the ${name}${chief ? '' : ' (this team has no Chief of Staff)'}: `;
+  if (!open.id) return [`${talk}${startCommand(roleDir, instance, permissionMode, team.prefix)}`];
+  return [`${talk}cd ${shellQuote(roleDir)} && claude --resume ${shellQuote(open.id)}${modeFlagOf(permissionMode)}`,
+    '  Do it once /delivery:team shows that role as `not running` (its first turn has ended), not while it shows `missing` or `live`: two sessions on one conversation lose messages.'];
+}
+
 function startCommand(roleDir, instance, permissionMode, prefix) {
-  const mode = permissionMode && permissionMode !== 'default' ? ` --permission-mode ${permissionMode}` : '';
+  const mode = modeFlagOf(permissionMode);
   return `cd ${shellQuote(roleDir)} && claude${mode} --name ${shellQuote(sessionName(instance, prefix))}`;
 }
 
@@ -892,13 +960,13 @@ function scaffold(opts) {
   if (launch) {
     const held = pausedBy(projectRoot);
     if (held) { say(`  launch: not started and no unit installed: ${held}`); return { code: 1, out };  }
-    if (keepAlive) installRoleUnit({ projectRoot, env, dryRun, w, say });
+    if (keepAlive && ownerContact(team).chief) installRoleUnit({ projectRoot, env, dryRun, w, say });
     const launched = launchTeam({ projectRoot, prepared, host, permissionMode, prefix: team.prefix, env, dryRun, w, say, team });
     if (keepAlive) keepTeamAlive({ projectRoot, env, dryRun, w, say });
     if (launched.code) return { code: launched.code, out };
     say('');
-    say('The team is starting: each role on this machine runs its first turn in its own role directory and joins the team (/delivery:team join); /delivery:team shows when each is live.');
-    say(`  Talk to the Chief of Staff: cd ${path.join(teamDir, 'chief-of-staff')} && claude --continue${permissionMode && permissionMode !== 'default' ? ` --permission-mode ${permissionMode}` : ''}`);
+    say('The team is starting: each role on this machine runs its first turn in its own role directory and joins the team (/delivery:team join); /delivery:team shows which have joined and which are running.');
+    for (const l of talkLines({ team, prepared, host, opens: launched.opens, permissionMode })) say(l);
     return { code: 0, out, teamDir, prepared, projectRoot };
   }
   if (onboard) {
@@ -908,7 +976,8 @@ function scaffold(opts) {
     return { code: 0, out, teamDir, prepared, projectRoot };
   }
   say('');
-  say(`${dryRun ? 'After a real run, start' : 'Start'} each session in its own terminal, the Chief of Staff first:`);
+  const { chief, none } = ownerContact(team);
+  say(`${dryRun ? 'After a real run, start' : 'Start'} each session in its own terminal${chief ? ', the Chief of Staff first' : ''}:`);
   for (const { instance, roleDir } of prepared) say(`  ${startCommand(roleDir, instance, permissionMode, team.prefix)}`);
   // auto by default: a team whose sessions ask the operator to approve each step puts the operator
   // to work as the team's approver, which is what the team exists to remove (team rule 0). The lane
@@ -919,8 +988,9 @@ function scaffold(opts) {
   say('');
   say('Then:');
   say('  1. In every session, run /delivery:team join.');
-  say('  2. Open the Chief of Staff session and talk to it for decisions and logistics; talk with the Product Manager about product vision.');
-  say('  3. /delivery:team shows who is live; ask the Chief of Staff for the question ledger to see every decision.');
+  say(chief ? '  2. Open the Chief of Staff session and talk to it for decisions and logistics; talk with the Product Manager about product vision.'
+    : `  2. ${none}`);
+  say(`  3. /delivery:team shows who is live${chief ? '; ask the Chief of Staff for the question ledger to see every decision' : ''}.`);
   return { code: 0, out, teamDir, prepared, projectRoot };
 }
 

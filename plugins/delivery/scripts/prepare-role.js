@@ -56,7 +56,9 @@ PLUGIN_SCOPE_DENY.push('Bash(claude plugins:*)');
 const DETACH_DENY = ['systemd-run', 'at', 'batch', 'crontab', 'bwrap', 'unshare', 'nsenter', 'firejail', 'setsid'].map((c) => `Bash(${c}:*)`);
 // A role folder's marker says which role its session is. No session writes one with a file tool, in any
 // folder; prepare-role.js writes it. (A marker written by a program the role runs is not blocked here.)
-const MARKER_DENY = ['Edit(//**/.delivery-role.json)', 'Write(//**/.delivery-role.json)'];
+// The Edit rule alone: Claude Code checks every file-editing tool, Write included, against Edit(path) rules and
+// matches a Write(path) rule against nothing, with a warning in every session that has one.
+const MARKER_DENY = ['Edit(//**/.delivery-role.json)'];
 // An allow rule that names this plugin's versioned cache directory (.../plugins/cache/<m>/delivery/<v>/)
 // goes stale at the next version. -> true when the rule names another version than `current`.
 const CACHE_VERSION = /plugins\/cache\/[^/\s)]+\/delivery\/([^/\s)]+)(?=\/|[\s)*:]|$)/g;

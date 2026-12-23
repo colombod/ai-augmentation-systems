@@ -31,11 +31,11 @@ You are helping the human (the operator) start a team of role sessions for a pro
 
 5. **Real run.** Run the same command without `--dry-run` and show the output verbatim. If it exits non-zero, show the refusal and stop; never work around it. If it says a manifest already exists, that manifest is kept as it is; say so.
 
-6. **The team starts itself.** `--launch` starts every role on this machine in its role directory, in the team's permission mode, and each joins the team in its first turn; `--keep-alive` installs the watchdog job that resumes a role when its work is due. The human starts nothing by hand. Run `/delivery:team` after a minute and show who is live. Roles on another machine start with the same command run there (`--host` that machine's name). Leave out `--launch` only if the human asks to start the sessions themselves; then give them the printed `cd ... && claude ...` lines.
+6. **The team starts itself.** `--launch` starts every role on this machine in its role directory, in the team's permission mode, and each joins the team in its first turn; `--keep-alive` installs the watchdog job that resumes a role when its work is due. The human starts nothing by hand. Run `/delivery:team` after a minute and show who has joined. Give the human the `Talk to ...` line the run printed exactly as printed: it holds the session id, and `claude --continue` does not find a role session. Roles on another machine start with the same command run there (`--host` that machine's name). Leave out `--launch` only if the human asks to start the sessions themselves; then give them the printed `cd ... && claude ...` lines.
 
 7. **How to use the team.** End with these five lines, in your words:
-   - Talk to the Chief of Staff for decisions and logistics, and with the Product Manager about product vision; the other sessions send their questions to the Chief of Staff, not to you.
+   - Talk to the Chief of Staff for decisions and logistics, and with the Product Manager about product vision; the other sessions send their questions to the Chief of Staff, not to you. (When the team has no Chief of Staff, say what the run printed instead.)
    - It answers from what you already decided, and asks you the rest once, in one ranked briefing.
    - Each of your decisions is recorded with your exact words; to see every question and answer, run `node <plugin root>/scripts/operator.js ledger --project <project repo>`, or ask the Chief of Staff.
-   - `/delivery:team`, in any session, shows who is live, stale or missing.
+   - `/delivery:team`, in any session, shows who is live, not running (its turn ended; it is started again when work is due), stale or missing.
    - When something is refused or blocked, the message names the way out; docs/quickstart.md in the plugin has the troubleshooting list.

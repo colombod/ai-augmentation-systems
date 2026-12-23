@@ -38,6 +38,19 @@ test('a change users cannot see needs no line: tests, lockfiles, the team\'s own
   }
 });
 
+test('a plugin\'s evaluations need no line only where git shows that no installed copy uses them', () => {
+  const E = 'plugins/x/evals/scenarios/a.json';
+  const got = (changed, hidden) => () => ({ changed, used: new Map(), hidden: new Set(hidden) });
+  assert.deepEqual(D.check(pr([E], 'Refs ex-1'), { unused: got([E], [E]) }), { ok: true });
+  assert.equal(D.check(pr([E], 'Refs ex-1')).ok, false, 'not asked: still counted');
+  assert.equal(D.check(pr([E], 'Refs ex-1'), { unused: () => ({ problem: 'x' }) }).ok, false, 'not known: still counted');
+  assert.equal(D.check(pr([E], 'Refs ex-1'), { unused: got([E], []) }).ok, false, 'something shipped uses it');
+  assert.match(D.check(pr([E, 'plugins/x/scripts/a.js'], 'Refs ex-1'), { unused: got([E, 'plugins/x/scripts/a.js'], [E]) }).why, /users see \(plugins\/x\/scripts\/a\.js\)/);
+  assert.match(D.check(pr([E], 'Refs ex-1'), { unused: got([E, 'plugins/x/scripts/a.js'], [E]) }).why, /users see \(plugins\/x\/scripts\/a\.js\)/, 'moved there from shipped code');
+  // a product's own folder of that name is not a plugin's
+  assert.equal(D.check(pr(['src/evals/a.json', 'evals/b.json'], 'Refs ex-1'), { unused: () => { throw new Error('not asked'); } }).ok, false);
+});
+
 test('a pull request that changes only docs is its own doc impact', () => {
   assert.equal(D.check(pr(['README.md', 'plugins/x/docs/quickstart.md'], 'Refs ex-1')).ok, true);
 });

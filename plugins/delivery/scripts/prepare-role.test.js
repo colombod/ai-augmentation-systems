@@ -930,7 +930,9 @@ test('callerProblem: the Chief of Staff and the host manager may prepare a folde
 test('every role is denied the commands that start a process outside its session, and writing a role marker', () => {
   const PR = require('./prepare-role.js');
   assert.deepEqual(PR.DETACH_DENY, ['systemd-run', 'at', 'batch', 'crontab', 'bwrap', 'unshare', 'nsenter', 'firejail', 'setsid'].map((c) => `Bash(${c}:*)`));
-  assert.deepEqual(PR.MARKER_DENY, ['Edit(//**/.delivery-role.json)', 'Write(//**/.delivery-role.json)']);
+  // an Edit rule covers every file tool, Write included; a Write(path) rule matches nothing, and Claude Code
+  // warns about it in every session (Claude Code's docs, "Configure permissions")
+  assert.deepEqual(PR.MARKER_DENY, ['Edit(//**/.delivery-role.json)']);
   const projectRoot = scratchProjectRepo();
   const teamDir = fs.mkdtempSync(path.join(os.tmpdir(), 'team-'));
   for (const instance of ['chief-of-staff', 'product-manager', 'delivery-lead', 'builder-1', 'staffing', 'spike-researcher']) {
@@ -940,7 +942,28 @@ test('every role is denied the commands that start a process outside its session
       assert.ok(s.permissions.deny.includes(r), `${instance}: ${r}`);
       assert.ok(!(s.permissions.allow || []).includes(r), `${instance}: ${r} is not also allowed`);
     }
+    assert.deepEqual(s.permissions.deny.filter((r) => r.startsWith('Write(')), [], instance);
   }
+});
+
+test('preparing an existing role folder again takes out the Write marker rule an earlier version wrote, and keeps the user\'s own rules', () => {
+  const old = 'Write(//**/.delivery-role.json)';
+  const projectRoot = scratchProjectRepo();
+  const teamDir = fs.mkdtempSync(path.join(os.tmpdir(), 'team-'));
+  const prep = () => prepareRole({ projectRoot, instance: 'builder-1', teamDir, pluginRoot: PLUGIN_ROOT, user: 'tester' });
+  const { roleDir } = prep();
+  // as 0.65.25 left the folder: the rule in the settings, and in the list of rules prepare-role added itself
+  const add = (f, get) => { const j = JSON.parse(fs.readFileSync(f, 'utf8')); get(j).push(...(f.endsWith('deny.json') ? [old] : [old, 'Edit(//srv/mine/**)'])); fs.writeFileSync(f, JSON.stringify(j)); };
+  const settings = path.join(roleDir, '.claude', 'settings.local.json');
+  const owned = path.join(roleDir, '.claude', '.delivery-managed-deny.json');
+  add(settings, (j) => j.permissions.deny);
+  add(owned, (j) => j.deny);
+  prep();
+  const deny = JSON.parse(fs.readFileSync(settings, 'utf8')).permissions.deny;
+  assert.ok(!deny.includes(old), 'the old rule is gone');
+  assert.ok(deny.includes('Edit(//**/.delivery-role.json)'), 'the marker is still protected');
+  assert.ok(deny.includes('Edit(//srv/mine/**)'), 'the user\'s rule stays');
+  assert.ok(!JSON.parse(fs.readFileSync(owned, 'utf8')).deny.includes(old));
 });
 
 // First finding of the review of 0.65.24: a session is its role's only in the folder the project keeps for it, which

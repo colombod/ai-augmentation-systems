@@ -129,7 +129,7 @@ node <plugin-root>/scripts/start.js --project <project-root> --host laptop --mod
 node <plugin-root>/scripts/start.js --project <project-root> --host laptop --models balanced --product-repo <product-checkout>
 ```
 
-Other flags: `--launch` (start every role on this machine for you: each runs its first turn headless in its role directory, in the team's permission mode, and joins the team; nobody starts a session by hand; a role that already has a live session, in its role directory or under its `<instance>@<team>` name, is not started again, and none is started when Claude Code's list of open sessions cannot be read), `--keep-alive` (with `--launch`: install the watchdog job that resumes a role when its work is due, and wakes a role with any message sent to it while it was not running; on a host with systemd it first installs the Chief of Staff's own user unit, which starts and restarts that session, unless a unit you wrote yourself already serves its directory, which `start.js --check` then names with the fix), `--preset minimal|full` (default `minimal`: Chief of Staff, Product Manager, Delivery Manager, one builder; `full` adds Staffing, the Progress Observer, the Spike Researcher, the Reality Checker and the Technical Writer; the Reality Checker also joins `minimal` when a declared surface is not scriptable, or with `--reality-checker`), `--models quality|balanced|economy` (default `balanced`; see the README's Models section), `--prefix <bd prefix>` (default: the project directory name), `--runner superpowers|attractor|plain` for the builder (default `plain`), `--permission-mode <mode>` (default `auto`: the sessions run without asking you to approve each step, with the native permission rules still refusing some commands; `default` uses your own Claude Code default and may ask), `--team-dir <dir>` and `--user <name>` (passed to `prepare-role`).
+Other flags: `--launch` (start every role on this machine for you: each runs its first turn headless in its role directory, in the team's permission mode, and joins the team; nobody starts a session by hand; a role that already has a live session, in its role directory or under its `<instance>@<team>` name, is not started again, and none is started when Claude Code's list of open sessions cannot be read; the last lines print the command that opens the role you talk to, with its exact session id), `--keep-alive` (with `--launch`: install the watchdog job that resumes a role when its work is due, and wakes a role with any message sent to it while it was not running; on a host with systemd it first installs the Chief of Staff's own user unit, which starts and restarts that session, unless a unit you wrote yourself already serves its directory, which `start.js --check` then names with the fix), `--preset minimal|full` (default `minimal`: Chief of Staff, Product Manager, Delivery Manager, one builder; `full` adds Staffing, the Progress Observer, the Spike Researcher, the Reality Checker and the Technical Writer; the Reality Checker also joins `minimal` when a declared surface is not scriptable, or with `--reality-checker`), `--models quality|balanced|economy` (default `balanced`; see the README's Models section), `--prefix <bd prefix>` (default: the project directory name), `--runner superpowers|attractor|plain` for the builder (default `plain`), `--permission-mode <mode>` (default `auto`: the sessions run without asking you to approve each step, with the native permission rules still refusing some commands; `default` uses your own Claude Code default and may ask), `--team-dir <dir>` and `--user <name>` (passed to `prepare-role`).
 
 The real run, against a throwaway fixture (paths shortened to placeholders):
 
@@ -256,7 +256,7 @@ A role directory holds:
 
 ## 4. Start each session in its role directory
 
-Start the Chief of Staff first, so the others can report to it. In a separate terminal for each role:
+Start the Chief of Staff first, so the others can report to it (a team without one: [below](#a-team-without-a-chief-of-staff)). In a separate terminal for each role:
 
 ```
 cd <team-dir>/chief-of-staff
@@ -301,6 +301,22 @@ No drift.
 ```
 
 To give the team work, plan with the pipeline skills (the Product Manager writes `.delivery/initiatives/<initiative>/`, the Delivery Manager writes stories), then the Delivery Manager runs `/delivery:materialise <initiative>` to turn the roadmap, stories and spikes into beads.
+
+The State column says what each role is doing now:
+
+- `live`: seen within `staleness_hours`, and a session of it is open now.
+- `not running`: seen within `staleness_hours`, and its session has ended. This is normal for a role started by `--launch` or by the watchdog: it runs one headless turn at a time, and the watchdog job (`--keep-alive`) starts it again when its work is due. To open one yourself, run `claude --resume <its Session>` in its role directory. `claude --continue` does not find it: Claude Code leaves headless sessions out of `--continue`. Do not open a role while it is `live`: two sessions on one conversation lose messages.
+- `stale`: not seen within `staleness_hours`. `missing`: never joined.
+
+When the open sessions cannot be listed, a warning says so and `live` then means only that the role was seen lately.
+
+## A team without a Chief of Staff
+
+No preset leaves the Chief of Staff out. Write `team.json` and `hosts.json` yourself ([step 1](#1-write-the-team-manifest)) without the `chief-of-staff` role, commit them, and run `start.js` as usual: it keeps an existing manifest. `--launch` starts every role in it, `--keep-alive` installs the watchdog job and no Chief of Staff unit, and the last lines name the Product Manager as the role to talk to.
+
+- **Who it reports to:** you, through the Product Manager's session, which can record what you type there as a decision or a delegation (`operator.js record`, `operator.js delegate`).
+- **What does not work without one:** the briefing and the question ledger. Only a Chief of Staff can ask you a recorded question or answer one on your behalf (`operator.js ask`, `operator.js answer`), and the other roles' briefs send their questions to it, so read their open questions in their own sessions.
+- **A product another team's Chief of Staff onboarded** is a different case: its own `chief-of-staff` role is retired with `served_by`, and that Chief of Staff answers for it.
 
 ## 6. Your first conversation
 
@@ -470,9 +486,9 @@ For an agent that has been asked to set up a delivery team for a person. Follow 
 4. **Run it and start the team.** Run the same command without `--dry-run`, adding `--launch --keep-alive`.
    - Check `quickstart-launch`: each role on this host prints `started (pid ...), joining the team`, then `keep-alive: watchdog job installed`.
 5. **Confirm the team is live.** Run `node <plugin-root>/scripts/team-status.js --project <project-root>`.
-   - Check `quickstart-live`: every instance row ends in `live`. A role still starting shows another state; wait and run it again rather than starting it a second time.
-   - Only after a role shows live, rerun the step 4 command as a check: that role now prints `already started`, and nothing is created twice. Rerunning it earlier would start the role a second time, because a role is skipped only once it has written its session id.
-6. **Hand over to the person.** Tell them the one command the run printed: `cd <team-dir>/chief-of-staff && claude --continue --permission-mode auto`. From then on they talk to the Chief of Staff; you carry nothing between sessions and ask them nothing a session can do.
+   - Check `quickstart-live`: every instance row ends in `live` or `not running` (it joined, and its first turn has ended). A role still starting shows `missing`; wait and run it again rather than starting it a second time.
+   - Only after a role shows `live` or `not running`, rerun the step 4 command as a check: that role now prints `already started` or `already running`, and nothing is created twice. Rerunning it earlier would start the role a second time, because a role is skipped only once it has written its session id.
+6. **Hand over to the person.** Give them the `Talk to the Chief of Staff` line the run printed, word for word: `cd <team-dir>/chief-of-staff && claude --resume <session-id> --permission-mode auto`, with the exact session id. (Where the Chief of Staff runs under its own user unit, the line names the session to open in the Claude app instead.) From then on they talk to the Chief of Staff; you carry nothing between sessions and ask them nothing a session can do.
 
 The Reality Checker runs the four checks above on the real install after each release; a step whose output no longer matches fails its check and this page is fixed, not the check.
 

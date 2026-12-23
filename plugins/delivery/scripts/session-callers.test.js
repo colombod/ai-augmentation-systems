@@ -25,6 +25,12 @@ function asProcs(procs, fn) {
   SI.useProcsForTests(procs);
   try { return fn(); } finally { SI.useProcsForTests(noSession()); }
 }
+// runs fn with `dir` as the current directory
+function from(dir, fn) {
+  const back = process.cwd();
+  process.chdir(dir);
+  try { return fn(); } finally { process.chdir(back); }
+}
 
 test('whoAmI: a builder\'s session is the builder\'s in another role\'s folder with its variables, and with every role variable blank', () => {
   const t = seatedTeam('example');
@@ -188,7 +194,9 @@ test('what only a run from outside any session may write is refused where "outsi
       // the message names the sandbox or the hosting; with a role variable in a sandbox it names the variable first
       const said = Object.keys(env).length && what !== 'a hosted session in a role unit' ? /is set, and whether a role session runs this command cannot be read|this sandbox is one any session can make/ : why;
       assert.match(PR.callerOf({ procs, cwd: tmp, env }).refused, said, at);
-      assert.throws(() => PR.prepareRole({ projectRoot: t.root, instance: 'builder-1', pluginRoot: path.join(__dirname, '..'), user: 'dev', procs, env }), said, at);
+      // prepareRole judges the directory it runs in, and this suite may run in a checkout inside a role folder, where
+      // the refusal names that folder first: it is asked from the folder the other callers here are given
+      assert.throws(() => from(tmp, () => PR.prepareRole({ projectRoot: t.root, instance: 'builder-1', pluginRoot: path.join(__dirname, '..'), user: 'dev', procs, env })), said, at);
       assert.match(PL.sessionEnv(env, tmp, { procs }).refused, said, at);
       const lines = [];
       assert.equal(PL.main(['install', '--dir', tmp], { env, cwd: tmp, procs, run: never, err: (l) => lines.push(l), out: () => {} }), 2, at);

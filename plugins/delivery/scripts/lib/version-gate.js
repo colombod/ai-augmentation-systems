@@ -10,6 +10,11 @@
 // A plugin is a directory named plugins/<name> (at any depth) whose plugin.json exists on the base
 // branch; a product with no such directory is never asked. A read that fails is a refusal, never a pass.
 //
+// One change needs no higher version: one that touches only files an installed copy never uses, its tests and
+// evaluations (lib/never-runs.js says which, from git; unread or unsure counts as used). There is nothing to install,
+// and such a pull request could otherwise never pass. The caller hands that answer in as neverRuns; without it every
+// change needs a higher version.
+//
 // The marketplace that lists the plugin (.claude-plugin/marketplace.json beside the plugins directory)
 // carries the version too, and an install reads it from there (8l1.5): a head that raised plugin.json
 // but left the marketplace entry at main's version, or gave the two different numbers, passed. So when
@@ -91,9 +96,10 @@ function versionOf(text) {
 }
 
 // read(path, ref) -> { text } | { missing: true } | { unavailable: '<why>' }
-// Returns { ok: true, checked: [{ dir, base, head }] } or { ok: false, why, dir, base, head }.
-function checkVersions({ paths, headRef, baseRef, read }) {
-  const checked = [];
+// neverRuns(dir) -> { ok: true } | { why } | null: whether no installed copy uses what changed in that plugin
+// Returns { ok: true, checked: [{ dir, base, head }], unraised: [dir]? } or { ok: false, why, dir, base, head }.
+function checkVersions({ paths, headRef, baseRef, read, neverRuns }) {
+  const checked = []; const unraised = [];
   for (const dir of pluginDirs(paths)) {
     const file = `${dir}/${MANIFEST}`;
     const b = read(file, baseRef);
@@ -110,13 +116,15 @@ function checkVersions({ paths, headRef, baseRef, read }) {
     const ph = parse(head);
     if (!ph) return { ok: false, dir, base, head, why: `${file} at the head has no valid version (${head === null ? 'none' : JSON.stringify(head)})` };
     if (compare(ph, pb) <= 0) {
-      return { ok: false, dir, base, head, why: `${dir} is at ${head} at the head, not above ${base} on ${baseRef}, so the merged change would never install` };
+      const unused = neverRuns ? neverRuns(dir) : null;
+      if (unused && unused.ok) { unraised.push(dir); continue; }
+      return { ok: false, dir, base, head, why: `${dir} is at ${head} at the head, not above ${base} on ${baseRef}, so the merged change would never install${unused ? ` (it is not tests and evaluations alone: ${unused.why})` : ''}` };
     }
     const market = marketplaceStep({ dir, file, name: nameOf(h.text) || dir.split('/').pop(), head, headRef, baseRef, read });
     if (market) return market;
     checked.push({ dir, base, head });
   }
-  return { ok: true, checked };
+  return { ok: true, checked, ...(unraised.length ? { unraised } : {}) };
 }
 
 module.exports = { checkVersions, pluginDirs, parse, compare, marketplaceOf, MANIFEST, MARKETPLACE };

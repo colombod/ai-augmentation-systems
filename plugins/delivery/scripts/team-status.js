@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// scripts/team-status.js — roster versus manifest: who is live, who is missing, what drifted.
+// scripts/team-status.js — roster versus manifest: who is live, who joined and is not running, who is missing,
+// what drifted.
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { findProjectRoot, loadManifest, expandInstances, manifestWarnings, roleRetired } = require('./lib/manifest.js');
@@ -139,7 +140,10 @@ function servedBy(root, instance) {
   return { name };
 }
 
-function teamStatus(projectRoot, { now, staleHours, bdCheck, host, operatorDeps, storyBeads, checkBeads, idleBd, budget, budgetOpts, bd, gh, ciGh, places } = {}) {
+// open: the sessions open on this host (`claude agents --json`), null when they could not be listed, left out by
+// a caller that did not ask (the roster's times alone are read then). self: the id of the session that runs
+// this, which is running whether or not the list names it.
+function teamStatus(projectRoot, { now, staleHours, open, self, bdCheck, host, operatorDeps, storyBeads, checkBeads, idleBd, budget, budgetOpts, bd, gh, ciGh, places } = {}) {
   const { team, hosts } = loadManifest(projectRoot);
   const roster = readRoster(projectRoot);
   const nowMs = Date.parse(now || new Date().toISOString());
@@ -149,6 +153,12 @@ function teamStatus(projectRoot, { now, staleHours, bdCheck, host, operatorDeps,
   const expected = expandInstances(team);
   const expectedIds = new Set(expected.map((i) => i.instance));
   const served = [];
+  // this host as team.json names it; a name it does not know tells nothing about where a role runs
+  const here = [host, process.env.DELIVERY_HOST, require('os').hostname().split('.')[0]].find((h) => h && expected.some((i) => i.role.host === h));
+  const isOpen = (instance, entry) => !Array.isArray(open) || Boolean(here && entry.host !== here) // another host's sessions are not in this list
+    || Boolean(self && entry.session_id === self)
+    || open.some((s) => s && s.sessionId && (s.sessionId === entry.session_id || s.sessionId === entry.remote_session_id))
+    || require('./lib/one-session.js').liveOf(instance, { roleDir: entry.role_dir, live: open, prefix: team.prefix }).length > 0;
 
   for (const { instance, role } of expected) {
     const entry = roster.instances[instance];
@@ -168,7 +178,9 @@ function teamStatus(projectRoot, { now, staleHours, bdCheck, host, operatorDeps,
       continue;
     }
     // last_seen or the session's own transcript within the window (lib/roster.js isLive)
-    const state = isLive(entry, { now: nowMs, staleMs }) ? 'live' : 'stale';
+    // and a session of the role open now: a role joins, and is woken, in a print-mode run that ends with its turn,
+    // so an entry minutes old says it was there, not that it runs
+    const state = !isLive(entry, { now: nowMs, staleMs }) ? 'stale' : isOpen(instance, entry) ? 'live' : 'not running';
     if (state === 'stale') drift.stale.push(instance);
     if (entry.model !== role.model) {
       // the roster keeps the model the session started with, which stays true until it restarts;
@@ -213,7 +225,7 @@ function teamStatus(projectRoot, { now, staleHours, bdCheck, host, operatorDeps,
   // places: a list (tests) or a function of the team; read here, it changes nothing
   let hostPlaces = null;
   try { hostPlaces = Array.isArray(places) ? places : (typeof places === 'function' ? places : (t) => require('./lib/host-capacity.js').teamPlaces(t, { host }))(team); } catch (err) { hostPlaces = [{ host: host || 'this host', unreadable: String((err && err.message) || err).split('\n')[0] }]; }
-  return { rows, drift, recovered_from: roster.recovered_from, bd_reachable, operator, gates, idle, stalls, reviews, andon, places: hostPlaces, warnings: [...manifestWarnings(team), ...served, ...placement, ...unverifiable] };
+  return { rows, drift, recovered_from: roster.recovered_from, bd_reachable, operator, gates, idle, stalls, reviews, andon, places: hostPlaces, warnings: [...(open === null ? ['the open sessions could not be listed (claude agents --json), so live means only seen on the roster lately'] : []), ...manifestWarnings(team), ...served, ...placement, ...unverifiable] };
 }
 
 // The model a role directory's marker names now, or undefined when there is none to read. Every hook
@@ -270,6 +282,7 @@ function renderStatus({ rows, drift, recovered_from, bd_reachable, operator, gat
   }
   lines.push('| Instance | Role | Host | Model | Session | State |', '|---|---|---|---|---|---|');
   for (const r of rows) lines.push(`| ${r.instance} | ${r.role} | ${r.host} | ${r.model} | ${r.session_id} | ${r.state} |`);
+  if (rows.some((r) => r.state === 'not running')) lines.push('', 'not running: the role joined and its session has ended. The watchdog job (start.js --keep-alive) starts it again when its work is due; to open it yourself, run claude --resume <its Session> in its role folder.');
   lines.push('');
   if (places && places.length) lines.push(...require('./lib/host-capacity.js').placeLines(places), '');
   if (projectRoot) { lines.push(`Manifest: ${projectRoot} at ${manifestRev(projectRoot)}`); lines.push(''); }
@@ -336,7 +349,8 @@ if (require.main === module) {
   const root = idx >= 0 ? path.resolve(process.argv[idx + 1]) : findProjectRoot(process.cwd());
   if (!root) { console.error('team-status: no .delivery/team/team.json found from here; pass --project <root>'); process.exit(2); }
   let status;
-  try { status = teamStatus(root); } catch (err) { console.error(`team-status: ${err.message}`); process.exit(2); }
+  const open = require('./host-manager.js').sessionsNow({ env: process.env });
+  try { status = teamStatus(root, { open, self: process.env.CLAUDE_CODE_SESSION_ID }); } catch (err) { console.error(`team-status: ${err.message}`); process.exit(2); }
   console.log(renderStatus(status, root));
   process.exit(hasDrift(status.drift) ? 1 : 0);
 }
