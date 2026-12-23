@@ -265,6 +265,23 @@ through the Delivery Manager, and so do the `state-*` labels and the gate fields
 on the next prompt (it is not blocked). `bd close` no longer checks a reason prefix: a story
 closes on evidence rows (below). These are discipline aids for cooperative agents.
 
+**A push into the shared project folder is refused with "Working directory has unstaged changes".** This
+happens where role clones push straight into that folder (no separate remote, and
+`receive.denyCurrentBranch=updateInstead`): git takes such a push only while no tracked file there is
+modified, and `bd init` commits `.beads/interactions.jsonl`, a local log that `bd` writes on every close.
+See what is modified with `git status` in that folder. When it is only that log, stop tracking it there,
+once and with nothing else staged; the file and its lines stay, and `bd` keeps writing it:
+
+```
+printf '\n/interactions.jsonl\n' >> .beads/.gitignore
+git rm --cached .beads/interactions.jsonl
+git add .beads/.gitignore
+git commit -m "beads: keep the local interactions log out of git"
+```
+
+Each clone then pulls before it pushes. Any other modified file is somebody's work: commit it or ask
+whose it is, never discard it. A project whose clones push to a separate remote is not refused for this.
+
 ### Ready and done gates
 
 Gates keep work flowing. Each check has one of three levels:
