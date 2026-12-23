@@ -2665,6 +2665,23 @@ test('autoUpgrade (0.65.24): under the owner\'s pause the restart-only run still
   assert.ok(!u.calls[1].noRestart);
 });
 
+test('autoUpgrade: while the next attempt waits after a failure, sessions on an older version are still restarted, and the failure stays open; a kept install says why', () => {
+  const u = upHost();
+  const root = u.project();
+  const read = () => ({ ok: false, sessionsWait: true, problems: ['x'], sessionProblems: ['s'] });
+  u.pass(root, '2026-12-21T10:00:00Z', u.deps(1, { read }));
+  assert.equal(open(root).length, 1);
+  const out = u.pass(root, '2026-12-21T10:05:00Z', u.deps(0, { read })).join('\n');
+  assert.deepEqual(u.calls.map((c) => Boolean(c.restartOnly)), [false, true]);
+  assert.equal(open(root).length, 1, 'a restart does not settle the failed install');
+  assert.match(out, /the next automatic attempt is after/);
+  u.pass(root, '2026-12-21T10:10:00Z', u.deps(0, { read: () => ({ ...read(), sessionsWait: false }) }));
+  assert.equal(u.calls.length, 2, 'with no session waiting nothing runs before its time');
+  const kept = '1 retired role keeps its install because the open sessions could not be listed';
+  const held = u.pass(root, '2026-12-21T13:00:00Z', u.deps(3, { read, upgrade: () => ({ code: 3, failed: [], waiting: ['x'], kept: ['x'], keptText: kept }) })).join('\n');
+  assert.ok(held.includes(`0 session(s) restart when idle, and ${kept}`), held);
+});
+
 test('autoUpgrade: a refresh that fails is said and no upgrade runs that pass; the look is hourly', () => {
   const u = upHost();
   const root = u.project();
@@ -2815,7 +2832,7 @@ function product(h, servedBy, { commit = true, afterCommit = null } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-prod-'));
   fs.mkdirSync(path.join(dir, '.delivery', 'team'), { recursive: true });
   const base = JSON.parse(fs.readFileSync(path.join(h.root, '.delivery', 'team', 'team.json'), 'utf8'));
-  const write = (by) => fs.writeFileSync(path.join(dir, '.delivery', 'team', 'team.json'), JSON.stringify({ ...base, roles: base.roles.map((r) => (by && by[r.id] ? { ...r, served_by: by[r.id] } : r)) }));
+  const write = (by) => fs.writeFileSync(path.join(dir, '.delivery', 'team', 'team.json'), JSON.stringify({ ...base, roles: base.roles.map((r) => (by && by[r.id] ? { ...r, ...(r.id === COS ? { retired: true } : {}), served_by: by[r.id] } : r)) }));
   fs.copyFileSync(path.join(h.root, '.delivery', 'team', 'hosts.json'), path.join(dir, '.delivery', 'team', 'hosts.json'));
   write(servedBy);
   if (commit) {
@@ -3500,6 +3517,42 @@ test('blocked-wake c4: one blocker report after the quiet time, none within 24 h
   } finally { fs.rmSync(where, { recursive: true, force: true }); }
 });
 
+// 40 blockers with long notes were one argument of 175,000 characters, past what a start takes, so nobody was woken
+test('one wake holds no more than one argument can: nine full inboxes and 40 long blockers are brought in several, each named until then', () => {
+  const where = dir6();
+  try {
+    const beads = Array.from({ length: 40 }, (_, i) => bwBead('in progress', { id: `ex-b${i}`, notes: bwNote(bwNow - 3 * H, `item ${i} waits. ${'w'.repeat(4300)}`) }));
+    const messages = Array.from({ length: 9 }, (_, i) => ({ to: i ? `role-${i}` : DM, entries: Array.from({ length: 5 }, (x, k) => ({ from: 'x', message: `m${i}.${k} ${'z'.repeat(3990)}` })), upTo: 5, file: `/in/role-${i}.ndjson` }));
+    const team = { prefix: 'ex', roles: [{ id: 'delivery-lead', host: 'pc' }, ...messages.slice(1).map((m) => ({ id: m.to, host: 'pc', retired: true }))] };
+    const waiting = new Map(messages.map((m) => [m.to, m]));
+    const seen = [];
+    const run = (now) => {
+      const res = WD.stalls({ now: iso(now), team, beads, messages: [...waiting.values()], sessions: [sess6(B2, now - 3 * H), sess6(DM, now - 20 * 60e3)], stallHours: 2 });
+      const p = WD.plan(res, { root: where, now: iso(now), alive: () => false });
+      for (const w of p.wakes.filter((x) => x.target === DM)) {
+        assert.ok(Buffer.byteLength(w.prompt) < WD.PROMPT_BYTES + 8192, `${Buffer.byteLength(w.prompt)} bytes`);
+        for (const d of w.delivers) waiting.delete(d.to);
+        WD.log(where, { type: 'wake', instance: DM, pid: 7, at: iso(now), keys: w.keys });
+        seen.push(w);
+      }
+    };
+    for (let i = 0; i < 6; i++) run(bwNow + i * 1.5 * H);
+    // the messages, told once, go before the blockers, told again until they are cleared
+    const first = seen[0].keys.filter((k) => k.startsWith('message:'));
+    assert.deepEqual(first, ['message:delivery-lead:5', 'message:role-1:5', 'message:role-2:5', 'message:role-3:5']);
+    assert.match(seen[0].prompt, new RegExp(`${49 - seen[0].keys.length} more did not fit in this message and come with a later one; until then they are in: .*/in/role-8\\.ndjson`));
+    assert.match(seen[0].prompt, /ex-b39/);
+    assert.equal(waiting.size, 0);
+    const keys = seen.flatMap((w) => w.keys);
+    assert.equal(new Set(keys).size, 49);
+    assert.equal(keys.length, 49, 'each once');
+    // one that is too long by itself still goes, shortened
+    const one = WD.plan({ stalls: [{ kind: 'quiet', key: 'quiet:x', target: DM, due: true, line: 'l', bead: 'ex-x', prompt: '\u20ac'.repeat(100000) }] }, { root: dir6(), now: iso(bwNow) }).wakes[0];
+    assert.match(one.prompt, /\u20ac \[shortened here\]/);
+    assert.ok(Buffer.byteLength(one.prompt) < WD.PROMPT_BYTES + 8192 && !one.prompt.includes('\uFFFD'));
+  } finally { fs.rmSync(where, { recursive: true, force: true }); }
+});
+
 test('blocked-wake c5: a changed blocker is reported without waiting out the day, within one wake an hour', () => {
   const where = dir6();
   try {
@@ -3611,7 +3664,12 @@ test('blocked-wake c7: "Blocked: none" blocks nothing; bold, bulleted and lower-
   const started = Date.now();
   require('./lib/idle.js').blockerOf({ notes: `2026-11-07${' '.repeat(40000)}x` });
   require('./lib/idle.js').blockerOf({ notes: `2026-11-07 ${'a '.repeat(20000)}` });
+  // a long run of spaces, or of stars, after a word that says there is no blocker
+  for (const pad of [' ', '* ']) for (const word of ['Blocked: none', 'Unblocked: no']) require('./lib/idle.js').blockerOf({ notes: `${word}${pad.repeat(40000)}x` });
   assert.ok(Date.now() - started < 500, `${Date.now() - started} ms`);
+  // a test count is no blocker
+  for (const none of ['2026-11-07 builder-2 test run: Blocked: 0, Passed: 12', 'Blocked: 0', 'Blocked: 0 of 12.']) assert.ok(work(none), none);
+  for (const real of ['0 keys work.', '0, but the key is missing.']) assert.ok(!work(`Blocked: ${real}`), real);
 });
 
 test('blocked-wake c2: the role pass neither restarts nor reassigns blocked work, and offers no blocked top-priority item', () => {

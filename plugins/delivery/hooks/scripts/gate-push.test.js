@@ -183,6 +183,8 @@ test('the branch before, and one only the remote has, are followed as git finds 
   main('git switch - && git switch - && git push');
   git(p, 'checkout', '-q', 'team/y');
   main('git switch - && git push');
+  // the call before may have failed: `-` then goes to the branch before it, here main
+  for (const c of ['git checkout nosuch; git checkout -; git push', 'git checkout --orphan team/o; git checkout -; git push', 'git switch --orphan team/o; git switch -; git push', 'git checkout --orphan team/o && git checkout main && git checkout -; git push']) unread(c);
   // a branch before that is gone since cannot be gone back to
   git(p, 'checkout', '-q', '-b', 'team/gone'); git(p, 'checkout', '-q', 'main'); git(p, 'branch', '-q', '-D', 'team/gone');
   unread('git checkout -; git push');
@@ -194,7 +196,7 @@ test('the branch before, and one only the remote has, are followed as git finds 
   for (const c of ['git checkout team/r && git push', 'git switch team/r && git push origin HEAD', 'git checkout -t origin/team/r && git push', 'git switch --track origin/team/r && git push', 'git checkout --track=direct origin/release && git push']) assert.equal(w.pre(c), null, c);
   main('git checkout team/r && git checkout main && git push');
   // it stays on main where git refuses: the local branch is there, the remote has none, or guessing is off
-  for (const c of ['git checkout -t origin/team/y; git push', 'git checkout -t origin/nosuch; git push', 'git switch --no-guess team/r; git push']) unread(c);
+  for (const c of ['git checkout -t origin/team/y; git push', 'git checkout -t origin/nosuch; git push', 'git checkout -t origin/HEAD; git push', 'git switch --track origin/HEAD; git push origin HEAD', 'git switch --no-guess team/r; git push']) unread(c);
   git(p, 'config', 'checkout.guess', 'false');
   unread('git checkout team/r; git push');
   git(p, 'config', '--unset', 'checkout.guess');

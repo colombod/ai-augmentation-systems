@@ -65,7 +65,7 @@ test('--project inside a role session names a product only when its committed te
     fs.mkdirSync(path.join(d, '.delivery', 'team'), { recursive: true });
     const t = JSON.parse(fs.readFileSync(path.join(h.root, '.delivery', 'team', 'team.json'), 'utf8'));
     t.project = 'orchard'; t.prefix = 'or';
-    fs.writeFileSync(path.join(d, '.delivery', 'team', 'team.json'), JSON.stringify({ ...t, roles: t.roles.map((r) => (servedBy && r.id === 'chief-of-staff' ? { ...r, served_by: h.root } : r)) }));
+    fs.writeFileSync(path.join(d, '.delivery', 'team', 'team.json'), JSON.stringify({ ...t, roles: t.roles.map((r) => (servedBy && r.id === 'chief-of-staff' ? { ...r, retired: true, served_by: h.root } : r)) }));
     fs.copyFileSync(path.join(h.root, '.delivery', 'team', 'hosts.json'), path.join(d, '.delivery', 'team', 'hosts.json'));
     for (const a of [['init', '-q'], ['add', '-A'], ['commit', '-q', '-m', 'p']]) spawnSync('git', ['-C', d, ...a], { env: gitEnv });
     return d;

@@ -16,11 +16,13 @@ const stamp = (b) => Math.max(...['closed_at', 'updated_at', 'created_at'].map((
 // holder's: they neither set nor lift one. Matching the word anywhere caught prose ("no longer blocked").
 const DATE = String.raw`\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?`;
 const MARK = new RegExp(String.raw`^(?:[-*]\s+)?(?:\*\*)?(?:(${DATE})(?:\s+[^\s:][^:\n]*)?:\s*|(${DATE})\s+|[^\s:]+:\s*)?(?:\*\*)?(blocked|unblocked)(?:\*\*)?:(?:\*\*)?(.*)$`, 'i');
-// "Blocked: none so far" says there is no blocker, "Blocked: none of the keys work" names one
-const NONE = /^(?:[-\u2013\u2014]+|n\/a[.!]?|(?:none|nothing|no blockers?|no)(?:\s+(?:so far|yet|(?:right )?now|at the moment|at present|currently|today))?\s*(?:[.!]|[,;](?!\s*(?:but|except|only)\b).*)?)$/i;
+// "Blocked: none so far" and a count of 0 say there is no blocker, "Blocked: none of the keys work" names one
+const NONE = /^(?:[-\u2013\u2014]+|n\/a[.!]?|(?:none|nothing|no blockers?|no|0(?: of \d+)?)(?:\s+(?:so far|yet|(?:right )?now|at the moment|at present|currently|today))?\s*(?:[.!]|[,;](?!\s*(?:but|except|only)\b).*)?)$/i;
 // "Unblocked: no" answers a question and lifts nothing
 const NOT_YET = /^(?:no|not yet)\s*(?:[.,;!].*)?$/i;
-const plain = (w) => w.replace(/^[*_\s]+|[*_\s]+$/g, '');
+// Only the start is read, with each run of spaces as one: these patterns take time that grows with the square of a long run.
+const START_CHARS = 200;
+const plain = (w) => w.replace(/\s+/g, ' ').slice(0, START_CHARS).replace(/^[*_\s]+|[*_\s]+$/g, '');
 const DATED = /^\d{4}-\d{2}-\d{2}/;
 const PASS_NOTE = /^\d{4}-\d{2}-\d{2}\S*\s+[^\s:]+\s+pass:/;
 

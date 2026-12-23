@@ -58,6 +58,37 @@ const shorten = (raw, all, where) => {
   const c = cutAt(s, MESSAGE_CHARS);
   return `${c.replace(/\s+/g, ' ').trimEnd()} [shortened: ${c.length} of ${total} characters; ${where}]`;
 };
+// One wake carries several of these, and all of them are one `claude -p` argument, which Linux bounds at 128 KiB: past
+// it the start fails (E2BIG) at every pass, so nobody is woken. The bound here is in bytes, below that by the room a
+// fresh session's opening and the lines around a wake take. What does not fit is named in the wake and stays undelivered:
+// its key, its messages and its handoffs are left out, so a later wake brings it.
+const PROMPT_BYTES = 96 * 1024;
+const REST_BYTES = 4096;
+const bytes = (s) => Buffer.byteLength(String(s), 'utf8');
+const cutBytes = (s, max) => { let c = Buffer.from(String(s), 'utf8').subarray(0, max).toString('utf8'); while (c.endsWith('\uFFFD')) c = c.slice(0, -1); return c; };
+const NEW_FIRST = (s) => (isHandover(s) && !standing(s) ? 0 : 1);
+function wakeOf(target, stalls, verb) {
+  let left = PROMPT_BYTES;
+  const take = new Set();
+  // what is handed over once (messages, handoffs, send-backs) has its room before what is only reported again
+  for (const s of [...stalls].sort((a, b) => NEW_FIRST(a) - NEW_FIRST(b))) {
+    const n = bytes(s.prompt) + 1;
+    if (take.size && n > left) continue;
+    take.add(s);
+    left -= n;
+  }
+  const go = stalls.filter((s) => take.has(s));
+  const rest = stalls.filter((s) => !take.has(s));
+  const prompts = go.map((s) => (bytes(s.prompt) > PROMPT_BYTES ? `${cutBytes(s.prompt, PROMPT_BYTES)} [shortened here${s.where ? `; the rest is in ${s.where}` : ''}]` : s.prompt));
+  if (rest.length) {
+    const named = [];
+    let room = REST_BYTES;
+    for (const w of new Set(rest.map((s) => s.where || s.bead).filter(Boolean))) { const n = bytes(w) + 2; if (n > room) break; named.push(w); room -= n; }
+    const all = new Set(rest.map((s) => s.where || s.bead).filter(Boolean)).size;
+    prompts.push(`${rest.length} more did not fit in this message and come${rest.length === 1 ? 's' : ''} with a later one${named.length ? `; until then they are in: ${named.join(', ')}${all > named.length ? ` and ${all - named.length} more` : ''}` : ''}.`);
+  }
+  return { target, keys: go.map((s) => s.key), lines: [...go.map((s) => s.line), ...(rest.length ? [`${rest.length} more did not fit in this wake; a later one brings ${rest.length === 1 ? 'it' : 'them'}.`] : [])], delivers: deliversOf(go), handoffs: handoffsOf(go), prompt: wakePrompt(prompts, verb) };
+}
 const P0_HOURS = 1;
 const WAKE_EVERY_MS = 3600e3;
 const DAILY_CAP = 6;
@@ -621,7 +652,7 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
     });
     const earlier = m.entries.length - last.length;
     const lead = earlier > 0 ? `${m.entries.length} messages arrived; the earlier ${earlier} ${earlier > 1 ? `are lines ${first}-${first + earlier - 1}` : `is line ${first}`} of ${where}; the last ${last.length}:` : `Message${m.entries.length > 1 ? 's' : ''} sent to you while your session was not running:`;
-    out.push({ kind: 'message', key: `message:${m.to}:${m.upTo}`, target: st ? st.to : r.to, inbox: m.to, due: true, upTo: m.upTo,
+    out.push({ kind: 'message', key: `message:${m.to}:${m.upTo}`, target: st ? st.to : r.to, inbox: m.to, where, due: true, upTo: m.upTo,
       line: `Waiting: ${m.entries.length} message${m.entries.length > 1 ? 's' : ''} for ${m.to}, ${st ? `which is retired: ${st.to} answers for it` : 'sent while its session was not running'}.`,
       plain: st ? `A message is waiting for ${m.to}, which is retired; ${st.to} is woken to read it.` : `A message is waiting for ${m.to}; it is woken to read it.`,
       detail: `${m.entries.length} undelivered message(s) for ${m.to}`,
@@ -1068,7 +1099,7 @@ function plan(res, { root, now, alive = (pid, since) => pidAlive(pid, { since, n
       return { go: due, holds };
     };
     const holdAll = (g) => { for (const h of g.holds) held.push({ target: w.target, lines: h.items.map((s) => s.line), reason: h.why }); };
-    const handoverWake = (go) => ({ target: w.target, keys: go.map((s) => s.key), lines: go.map((s) => s.line), delivers: deliversOf(go), handoffs: handoffsOf(go), prompt: wakePrompt(go.map((s) => s.prompt), 'did') });
+    const handoverWake = (go) => wakeOf(w.target, go, 'did');
     if (onlyMessages) {
       const g = handover(w.stalls);
       if (g.go.length) wakes.push(handoverWake(g.go));
@@ -1113,7 +1144,7 @@ function plan(res, { root, now, alive = (pid, since) => pidAlive(pid, { since, n
     }
     if (reason) { held.push({ target: w.target, lines, reason }); continue; }
     // the messages a stall wake carries are handed over too, so the next run does not send them again
-    wakes.push({ target: w.target, keys: ok.map((s) => s.key), lines: ok.map((s) => s.line), delivers: deliversOf(ok), handoffs: handoffsOf(ok), prompt: wakePrompt(ok.map((s) => s.prompt), 'started') });
+    wakes.push(wakeOf(w.target, ok, 'started'));
   }
   return { wakes, waiting, held };
 }
@@ -1195,4 +1226,4 @@ function wakeArgs(s, prompt, live, { prefix = null } = {}) {
   return { mode: 'resume', args: ['--resume', s.session, '-p', prompt] };
 }
 
-module.exports = { MESSAGE_CHARS, shorten, FINISH_WINDOW_MS, overdueWakes, stopWake, finishStops, waitingRoles, noteWaiting, waitedRoles, chiefOf, KILL_GRACE_MS, START_SLACK_MS, procReads, reviveStarts, START_SETTLE_MIN, START_FRESH_H, MANAGER_STEP, managerPrs, refusedInstalls, MANAGER_DAILY_CAP, MANAGER_MESSAGE_DAILY_CAP, ASSIGNED_DAILY_CAP, MANAGER_ASSIGNED_DAILY_CAP, reviewFacts, capsOf, ASSIGNED_IDLE_MIN, WAKE_OPENING, wakePrompt, withA3s, FRESH_ABOVE, contextOf, MESSAGE_EVERY_MS, MESSAGE_DAILY_CAP, WAKE_TIMEOUT_H, REL, P0_HOURS, WAKE_EVERY_MS, DAILY_CAP, RESET_GRACE_MIN, MIN_POLL_S, LOG_MAX_BYTES, tailRows, limitOf, waitingUntil, tightPolls, pollEvery, sessions, stalls, pollWarnings, recordAll, read, plan, wakeCommand, log, logRows, rotate, ensureDir, installedJob, installedFile, pidAlive, clock, span };
+module.exports = { MESSAGE_CHARS, PROMPT_BYTES, shorten, FINISH_WINDOW_MS, overdueWakes, stopWake, finishStops, waitingRoles, noteWaiting, waitedRoles, chiefOf, KILL_GRACE_MS, START_SLACK_MS, procReads, reviveStarts, START_SETTLE_MIN, START_FRESH_H, MANAGER_STEP, managerPrs, refusedInstalls, MANAGER_DAILY_CAP, MANAGER_MESSAGE_DAILY_CAP, ASSIGNED_DAILY_CAP, MANAGER_ASSIGNED_DAILY_CAP, reviewFacts, capsOf, ASSIGNED_IDLE_MIN, WAKE_OPENING, wakePrompt, withA3s, FRESH_ABOVE, contextOf, MESSAGE_EVERY_MS, MESSAGE_DAILY_CAP, WAKE_TIMEOUT_H, REL, P0_HOURS, WAKE_EVERY_MS, DAILY_CAP, RESET_GRACE_MIN, MIN_POLL_S, LOG_MAX_BYTES, tailRows, limitOf, waitingUntil, tightPolls, pollEvery, sessions, stalls, pollWarnings, recordAll, read, plan, wakeCommand, log, logRows, rotate, ensureDir, installedJob, installedFile, pidAlive, clock, span };

@@ -112,6 +112,9 @@ function standIn(team, name) {
   return to ? { ...base, to } : served ? { ...base, served } : { ...base, none: true };
 }
 
+// the one sentence said about a retired role by whatever tells a sender where its message goes; null when nobody answers
+const retiredWord = (s) => (s && s.to ? `${s.instance} is retired; ${s.to} answers for it` : s && s.served ? `${s.instance} is retired; the Chief of Staff of ${s.served}, the project that serves this one, answers for it` : null);
+
 // Hand the messages kept for a retired role to the project that answers for it: a product whose Chief of Staff is
 // another project's (served_by) has no session of its own to wake with them, so they go into that project's inbox, and
 // its own host job wakes its Chief of Staff. Only where the committed team.json names that project
@@ -146,4 +149,4 @@ function forwardServed(root, team, { dryRun = false, now, deps = {} } = {}) {
   return lines;
 }
 
-module.exports = { standIn, forwardServed, MAX_TEXT, REL, queue, pending, markDelivered, delivered, unreachableTarget, resolveTarget };
+module.exports = { standIn, retiredWord, forwardServed, MAX_TEXT, REL, queue, pending, markDelivered, delivered, unreachableTarget, resolveTarget };
