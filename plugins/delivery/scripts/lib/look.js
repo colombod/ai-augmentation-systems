@@ -24,6 +24,10 @@ function q(p) {
   return p.startsWith('~/') ? `~/${quoted(p.slice(2))}` : quoted(p);
 }
 
+// `file` kept under a name nothing else has, before a step replaces it: how = 'cp' or 'mv'. mktemp makes the name when the
+// line is run, so running it twice keeps both; when it fails, what follows && is not done.
+const keep = (how, file, now) => `${how} ${q(file)} "$(mktemp ${q(file)}.${new Date(now).toISOString().slice(0, 10)}.XXXXXX)"`;
+
 // level: 1 the team does not work, 2 a part of it does not, 3 it works and this needs somebody
 function teamProblems({ root, parts, now, scripts, tilde }) {
   const v = (k) => (parts[k] && parts[k].ok ? parts[k].v : null);
@@ -48,10 +52,10 @@ function teamProblems({ root, parts, now, scripts, tilde }) {
   // ---- the team file ----
   if (m && m.gone) { add(1, 'The project folder is not on this machine.', `there is no folder ${tilde(root)}`, "Put the folder back, or correct the path. Taking a team off the machine's list has no command yet", TERMINAL); return { problems, fine, dead: true }; }
   if (m && m.none) { add(1, 'There is no team in this folder.', `${tilde(root)} has no .delivery folder`, 'Name the project folder of a team; without --project, look shows every team on this machine', 'you'); return { problems, fine, dead: true }; }
-  const back = m && (m.inGit === 'good' ? `git -C ${q(tilde(root))} checkout HEAD -- .delivery/team/team.json` : null);
+  const back = m && (m.inGit === 'good' ? `${m.absent ? '' : `${keep('cp', tilde(path.join(root, '.delivery', 'team', 'team.json')), now)} && `}git -C ${q(tilde(root))} checkout HEAD -- .delivery/team/team.json` : null);
   if (m && (m.absent || m.damaged)) {
     add(1, m.absent ? 'No role can work: the file that says who is on the team is gone.' : 'No role can work: the file that says who is on the team is damaged.', m.absent ? '.delivery/team/team.json is not in the project folder' : `.delivery/team/team.json cannot be read (${m.damaged})`,
-      back ? "Put back git's last copy; changes to it that were never committed are lost" : `Write it again: ${m.inGit === 'damaged' ? "git's last copy is damaged too" : 'git holds no copy of it'}`, back ? TERMINAL : `the owner with a new team file, at a terminal`, back);
+      back ? `Put back git's last copy${m.absent ? '' : '; the damaged file is kept beside it, for changes that were never committed'}` : `Write it again: ${m.inGit === 'damaged' ? "git's last copy is damaged too" : 'git holds no copy of it'}`, back ? TERMINAL : `the owner with a new team file, at a terminal`, back);
   } else if (m && m.problems.length) add(2, `The team file has ${s(m.problems.length, 'mistake')}.`, m.problems[0], 'Correct .delivery/team/team.json', `the Chief of Staff, or ${TERMINAL}`);
   if (m && m.rosterDamaged) add(2, 'The record of which session holds which role is damaged.', `.delivery/team/roster.json: ${m.rosterDamaged}`, 'Nothing by hand: the next plugin script that reads it sets it aside, and each role writes its line again when it starts', 'the automatic job');
 
@@ -59,8 +63,8 @@ function teamProblems({ root, parts, now, scripts, tilde }) {
   // the reader of the roles asks about the pause as a start does: one of the two is enough to know of it
   const paused = Boolean((pause && pause.paused) || (roles && roles.paused));
   if (pause && pause.paused === null) add(1, 'No change is merged: the pause cannot be read.', `${pause.why}${pause.damaged ? '; the goal, the budget and the stops are in the same file' : ''}`,
-    ...(pause.damaged && pause.inGit === 'good' ? ["Put back git's last copy; what was recorded in it since that commit is lost, a pause or a stop as well", TERMINAL, `git -C ${q(tilde(root))} checkout HEAD -- .delivery/goal.json`]
-      : pause.damaged ? ['Keep a copy of the damaged file, then say again whether the team is paused, and the goal and the budget: the next record writes the file anew', 'the owner, to the Product Manager', `cp ${q(tilde(path.join(root, '.delivery', 'goal.json')))} ${q(tilde(path.join(root, '.delivery', 'goal.json.damaged')))}`]
+    ...(pause.damaged && pause.inGit === 'good' ? ["Put back git's last copy; the damaged file is kept beside it. What was recorded since that commit is not in force then, so the owner says again at once whether the team is paused or stopped", `${TERMINAL}, then the owner`, `${keep('cp', tilde(path.join(root, '.delivery', 'goal.json')), now)} && git -C ${q(tilde(root))} checkout HEAD -- .delivery/goal.json`]
+      : pause.damaged ? ['Keep a copy of the damaged file, then say again whether the team is paused or stopped, and the goal and the budget: the next record writes the file anew', 'the owner, to the Product Manager', keep('cp', tilde(path.join(root, '.delivery', 'goal.json')), now)]
         : ['Say again whether the team is paused; the team then records it', 'the owner, to the Product Manager']));
 
   // ---- the roles ----
@@ -75,7 +79,10 @@ function teamProblems({ root, parts, now, scripts, tilde }) {
     if (r.skip) return { why: r.skip, step: ['Mend that; a start is refused until then', TERMINAL, null] };
     if (r.held) return { why: r.held, step: [/most a day allows/.test(r.held) ? 'Wait: no command goes past the limit' : 'Wait until then, and look again', NOBODY, null] };
     if (r.version && f && f.state === 'ahead') return { why: `the folder of the ${title(r.instance)} has plugin ${f.installed}, which is newer than the release ${ver.reference}, and no session starts from another version`, step: ['Wait until that version is released; nothing takes it back', NOBODY, null] };
-    if (r.version) return { why: f && f.state !== 'current' ? `the folder of the ${title(r.instance)} has ${f.installed ? `plugin ${f.installed}` : 'no plugin'}, the release is ${ver.reference}, and no session starts from another version` : r.version, step: ['Bring the team onto the release', /outside every role session/.test(r.version) ? TERMINAL : boss, cmd('upgrade-teams.js')] };
+    if (/bypassPermissions/.test(r.version || '')) return { why: 'the team file newly lets every role work without asking (permission_mode bypassPermissions), and no role starts until a person has applied that', step: ['Apply it, or take that line out of the team file', TERMINAL, cmd('upgrade-teams.js')] };
+    // an upgrade reads the same record, and mends none
+    if (/(?:cannot|could not) be read/.test(r.version || '')) return { why: r.version, step: ['It needs a repair, and no command makes one', NOBODY, null] };
+    if (r.version) return { why: f && f.state !== 'current' ? `the folder of the ${title(r.instance)} has ${f.installed ? `plugin ${f.installed}` : 'no plugin'}, the release is ${ver.reference}, and no session starts from another version` : r.version, step: ['Bring the team onto the release', boss, cmd('upgrade-teams.js')] };
     if (r.capacity) return { why: r.capacity, step: /could not be counted/.test(r.capacity) ? ['Look again from a normal login on this machine; no start is made without the count', TERMINAL, null] : ['End a role session that is not needed, or raise budget.role_servers_cap in the team file', 'the owner', null] };
     return null;
   };
@@ -88,13 +95,13 @@ function teamProblems({ root, parts, now, scripts, tilde }) {
     const open = (prs && prs.open) || [];
     // the job starts the roles when one of these is there, and says nothing when none could be read
     const flying = roles.waiting.length || open.length || (tracked && work.inProgress);
-    const unsure = [tracked ? null : 'claimed items', prs && prs.open ? null : 'open pull requests of the team'].filter(Boolean);
+    const unsure = [tracked ? null : 'claimed items', prs ? null : 'open pull requests of the team'].filter(Boolean);
     const cause = (no && no.why)
       || (lead.failed ? `the last start of the ${title(lead.instance)} failed: ${lead.failed.why}${lead.failed.log ? `; its log is ${tilde(lead.failed.log)}` : ''}` : null)
       || (job && !job.installed ? 'no automatic job is installed to start them' : null)
       || (flying ? `the automatic job starts them while work is in progress (${roles.waiting[0] || (tracked && work.inProgress ? s(work.inProgress, 'item') : `pull request #${open[0]}`)}), and has not yet`
         : unsure.length ? `the automatic job starts roles only while work is in progress, and whether any is could not be read in full (${unsure.join(', ')})`
-          : 'the automatic job starts roles only while work is in progress, and there is none: no item is claimed and no pull request of the team is open; open items alone start nobody');
+          : `the automatic job starts roles only while work is in progress, and there is none: no item is claimed${prs && prs.open ? ' and no pull request of the team is open' : ''}; open items alone start nobody`);
     const what = up.length ? `${down.length} of ${s(roles.roles.length, 'role')} ${down.length === 1 ? 'does' : 'do'} not run: ${some(down.map((r) => title(r.instance)), 6)}.` : `Nobody is working: none of the ${s(roles.roles.length, 'role')}${roles.elsewhere ? ' of this machine' : ''} runs.`;
     // the ones no start is made for, each with its own reason: "the others the same way" would send somebody into a refusal
     const rest = no ? [] : down.filter((r) => refused(r));
@@ -102,7 +109,7 @@ function teamProblems({ root, parts, now, scripts, tilde }) {
     const step = no ? no.step : [`${lead.failed && lead.failed.log ? 'Read that log, then start' : 'Start'} the ${title(lead.instance)}${can.length > 1 ? ` first, then the ${some(can.filter((r) => r !== lead).map((r) => title(r.instance)), 6)} the same way` : ''}`, boss, start(lead.instance)];
     const room = !no && Number.isInteger(roles.room) && roles.room < can.length ? `; the limit on role sessions leaves room for ${roles.room} more` : '';
     add(!up.length || down.some((r) => r.role === 'delivery-lead') ? 1 : 2, what, `${cause}${also}${room}`, ...step);
-  } else if (roles && roles.roles.length) fine.push(down.length ? `${up.length} of ${s(roles.roles.length, 'role')}${roles.elsewhere ? ' of this machine' : ''} run${paused ? '' : v('prs').open ? ', and no work waits' : ', and no item or message waits'}` : `all ${s(roles.roles.length, 'role')}${roles.elsewhere ? ' of this machine' : ''} run`);
+  } else if (roles && roles.roles.length) fine.push(down.length ? `${up.length} of ${s(roles.roles.length, 'role')}${roles.elsewhere ? ' of this machine' : ''} run${paused ? '' : ', and no work waits'}` : `all ${s(roles.roles.length, 'role')}${roles.elsewhere ? ' of this machine' : ''} run`);
   if (roles && roles.elsewhere) fine.push(`${s(roles.elsewhere, 'role')} of the team ${roles.elsewhere === 1 ? 'belongs' : 'belong'} to another machine, not read from here`);
   for (const r of up.filter((x) => x.twice)) add(2, `The ${title(r.instance)} runs twice.`, r.twice, 'Close one of the two sessions', TERMINAL);
 
@@ -117,7 +124,8 @@ function teamProblems({ root, parts, now, scripts, tilde }) {
     else fine.push(`the automatic job ran ${ago(now - job.last)} ago`);
     if (job.installed && job.timerWhy) add(3, 'Whether the timer of the automatic job is on could not be asked.', job.timerWhy, 'Look again from a normal login on this machine', TERMINAL);
     const u = job.upgrade;
-    const looks = ['Run the upgrade by hand', boss, cmd('upgrade-teams.js')];
+    const record = parts.versions && !parts.versions.ok && /install record/.test(parts.versions.why);
+    const looks = record ? ['The plugin install record needs a repair first, and no command makes one', NOBODY] : ['Run the upgrade by hand', boss, cmd('upgrade-teams.js')];
     if (u.stamp === 'damaged') add(3, 'When the plugin last looked for a new version is not known.', 'its record is damaged', 'Nothing by hand: the next look writes it again', 'the automatic job');
     else if (u.failed) add(3, 'The plugin could not bring itself up to date.', `the last look for a new version failed (${s(u.failures, 'time')} in a row)${u.next ? `; the next try is after ${String(u.next).slice(0, 16).replace('T', ' ')} UTC` : ''}`, ...looks);
     else if (job.installed && u.looked && now - Date.parse(u.looked) > DAY) add(3, `No look for a new version for ${ago(now - Date.parse(u.looked))}.`, 'the automatic job makes one every hour, and did not', ...looks);
@@ -162,6 +170,7 @@ function teamProblems({ root, parts, now, scripts, tilde }) {
   // ---- what holds work ----
   const ci = v('ci');
   if (ci && ci.red) add(1, 'No new build work may start: the build of the main branch is red.', `${some(ci.workflows) || 'a check'} fails on ${ci.branch}${ci.since ? ` since ${String(ci.since).slice(0, 16).replace('T', ' ')} UTC` : ''}`, 'Mend the build; everything else waits for it', by('delivery-lead'), ci.run && ci.repo ? `gh run view ${String(ci.run).replace(/\D/g, '')} -R ${ci.repo}` : null);
+  else if (ci && ci.unwatched) fine.push('the main build is not watched: no GitHub repository is named');
   else if (ci) fine.push('the main build is not red');
   if (work) {
     const t = work.tracker;
@@ -235,7 +244,7 @@ function lookTeam(t, ctx) {
 }
 
 // The machine's own: the list of teams and its copies, and the list of open sessions.
-function lookMachine({ teams, sessions }, { tilde, scripts }) {
+function lookMachine({ teams, sessions }, { tilde, scripts, now }) {
   const problems = [];
   const unread = [];
   const fine = [];
@@ -249,7 +258,7 @@ function lookMachine({ teams, sessions }, { tilde, scripts }) {
       // an install refuses a list it cannot read, so that comes first
       const each = `then install the automatic job of each team again, which puts it on a new list: ${look('<its project folder>')}`;
       problems.push(t.denied ? { level: 2, what: "The machine's list of teams cannot be read.", cause: `this user may not read ${tilde(t.file)}`, ...(t.denied === 'own' ? { next: 'Make it readable again', who: TERMINAL, command: `chmod u+rw ${q(tilde(t.file))}` } : { next: 'Make it readable again; it belongs to another user', who: 'that user, or an administrator of this machine' }) }
-        : { level: 2, what: "The machine's list of teams is damaged.", cause: `${tilde(t.why)}, and no copy of it was kept${names.length ? `; it would hold ${some(names)}` : ''}`, next: `Move the damaged file aside, ${each}`, who: TERMINAL, command: `mv ${q(tilde(t.file))} ${q(`${tilde(t.file)}.damaged`)}` });
+        : { level: 2, what: "The machine's list of teams is damaged.", cause: `${tilde(t.why)}, and no copy of it was kept${names.length ? `; it would hold ${some(names)}` : ''}`, next: `Move the damaged file aside, ${each}`, who: TERMINAL, command: keep('mv', tilde(t.file), now) });
     }
     const put = t.restore ? `Put back the copy ${tilde(t.restore)}. There is no command for it yet` : 'Install the automatic job of each team again, which puts it on the list';
     const who = t.restore ? NOBODY : TERMINAL;

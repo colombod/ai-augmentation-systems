@@ -157,7 +157,7 @@ test('the team file gone, damaged and with a mistake', () => {
   m.write(file, '{ "roles": [');
   let r = m.one();
   assert.match(r.out, /^garden does not work: .*\n\n1\. No role can work: the file that says who is on the team is damaged\./);
-  assert.match(r.out, /Put back git's last copy; changes to it that were never committed are lost\. Who: a person at a terminal\./);
+  assert.match(r.out, /Put back git's last copy; the damaged file is kept beside it, for changes that were never committed\. Who: a person at a terminal\./);
   assert.match(r.out, /checkout HEAD -- \.delivery\/team\/team\.json/);
   assert.match(r.out, /Could not read [^\n]*which roles run[^\n]*: the team file must be mended first\./);
   rest(r.out, 'roles', 'versions', 'ci');
@@ -465,8 +465,12 @@ test('what was not read is never called fine: the folder, the main build, the jo
   const t = JSON.parse(fs.readFileSync(file, 'utf8')); delete t.product_github;
   m.write(file, t);
   r = m.one(m.acme);
-  assert.match(r.out, /Could not read the main build: the team file names no product repository/);
-  assert.doesNotMatch(r.out, /is not red|is fine/);
+  // no repository is named: nothing to read, and nothing wrong
+  assert.match(r.out, /^acme is fine\.[^]*the main build is not watched: no GitHub repository is named/);
+  assert.doesNotMatch(r.out, /is not red|Could not read/);
+  assert.equal(r.code, 0);
+  m.sessions(m.running.filter((x) => x.sessionId !== 'acme-builder'));
+  assert.match(m.one(m.acme).out, /and there is none: no item is claimed; open items alone start nobody\./);
 
   const n = machine();
   const at = (...p) => path.join(n.garden.root, '.delivery', ...p);
@@ -515,16 +519,16 @@ test('a way back is offered only when it is one: git\'s copy is read first, and 
   git('add', '-A'); git('commit', '-q', '-m', 'goal');
   m.write(goal, '{ half');
   let r = m.one();
-  assert.match(r.out, /Put back git's last copy; what was recorded in it since that commit is lost, a pause or a stop as well\. Who: a person at a terminal\.\n   git -C \S*garden checkout HEAD -- \.delivery\/goal\.json/);
+  assert.match(r.out, /Put back git's last copy; the damaged file is kept beside it\. What was recorded since[^\n]* the owner says again at once whether the team is paused or stopped\. Who: a person at a terminal, then the owner\.\n   cp [^\n]* && git -C \S*garden checkout HEAD -- \.delivery\/goal\.json/);
   assert.match(r.out, /Could not read every stop in force: \.delivery\/goal\.json cannot be read/);
   git('commit', '-q', '-am', 'damaged');
   r = m.one();
   assert.doesNotMatch(r.out, /checkout HEAD/);
-  assert.match(r.out, /Keep a copy of the damaged file, then say again whether the team is paused[^\n]*\n   cp /);
+  assert.match(r.out, /Keep a copy of the damaged file, then say again whether the team is paused or stopped[^\n]*\n   cp /);
   m.write(goal, { fields: {} });
   const team = path.join(root, '.delivery', 'team', 'team.json');
   fs.writeFileSync(team, '<<<<<<< HEAD\n{');
-  assert.match(m.one().out, /Put back git's last copy; changes to it that were never committed are lost/);
+  assert.match(m.one().out, /Put back git's last copy; the damaged file is kept/);
   git('commit', '-q', '-am', 'bad merge');
   r = m.one();
   assert.match(r.out, /Write it again: git's last copy is damaged too/);
@@ -543,4 +547,45 @@ test('the Chief of Staff of another project whose team file is damaged is not "n
   assert.equal(plain('Error: spawnSync /usr/bin/gh ENOENT'), 'gh is not installed here');
   m.program('systemctl', 'sleep 30');
   assert.match(m.one().out, /systemctl did not answer in time/);
+});
+
+test('a printed step that replaces or moves a file keeps the old bytes, each time it is run', () => {
+  const m = machine();
+  const { git, root } = m.garden;
+  const kept = (file) => fs.readdirSync(path.dirname(file)).filter((f) => f.startsWith(`${path.basename(file)}.`)).map((f) => fs.readFileSync(path.join(path.dirname(file), f), 'utf8')).sort();
+  const paste = (out, re) => { const l = out.split('\n').find((x) => /^ {3}(cp|mv) /.test(x) && re.test(x)); assert.ok(l, out); execFileSync('bash', ['-c', l], { env: m.env, stdio: 'ignore' }); };
+  const goal = path.join(root, '.delivery', 'goal.json');
+  const team = path.join(root, '.delivery', 'team', 'team.json');
+  m.write(goal, { version: 2, fields: {}, history: [] });
+  git('add', '-A'); git('commit', '-q', '-m', 'goal');
+  for (const [file, re] of [[goal, /goal\.json/], [team, /team\.json/], [m.list, /host-teams/]]) {
+    const good = fs.readFileSync(file, 'utf8');
+    for (const old of ['{ the first', '{ the second']) { fs.writeFileSync(file, old); paste(m.one().out, re); if (file === m.list) assert.equal(fs.existsSync(file), false); else assert.equal(fs.readFileSync(file, 'utf8'), good); }
+    assert.deepEqual(kept(file), ['{ the first', '{ the second']);
+    fs.writeFileSync(file, good);
+  }
+  // git holds no good copy of the goal sheet: only the copy is made
+  fs.writeFileSync(goal, '{ third'); git('commit', '-q', '-am', 'x');
+  paste(m.one().out, /goal\.json/);
+  assert.ok(kept(goal).includes('{ third'));
+});
+
+test('a damaged install record is not "no plugin", and no upgrade is offered for it; an empty answer of bd is no empty tracker', () => {
+  const m = machine();
+  const f = path.join(m.config, 'plugins', 'installed_plugins.json');
+  const good = fs.readFileSync(f, 'utf8');
+  fs.writeFileSync(f, '{');
+  m.sessions(m.running.filter((x) => x.sessionId !== 'garden-builder'));
+  const AU = require('./lib/auto-upgrade.js');
+  m.write(AU.stampFile(m.env, m.at('home')), { lookedAt: new Date().toISOString(), lastResult: 'failed', failures: 3 });
+  const r = m.one();
+  assert.match(r.out, /Could not read the plugin versions: the plugin install record cannot be read/);
+  assert.match(r.out, /1 of 2 roles does not run: Builder\.\n   Why: the plugin install record cannot be read[^\n]*\n   Next: It needs a repair, and no command makes one\. Who: nobody may do this today/);
+  assert.doesNotMatch(r.out, /no plugin|upgrade-teams|start --only/);
+  fs.writeFileSync(f, good);
+  const file = path.join(m.garden.root, '.delivery', 'team', 'team.json');
+  m.write(file, { ...JSON.parse(fs.readFileSync(file, 'utf8')), permission_mode: 'bypassPermissions' });
+  assert.match(m.one().out, /Why: the team file newly lets every role work without asking[^\n]*\n   Next: Apply it, or take that line out of the team file\. Who: a person at a terminal\.\n   node \S*upgrade-teams/);
+  m.program('bd', 'exit 0');
+  assert.match(m.one().out, /the work tracker does not answer\.\n   Why: bd gave an empty answer/);
 });

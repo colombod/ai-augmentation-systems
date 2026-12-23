@@ -110,6 +110,8 @@ const team = {
     const TV = require('./team-versions.js');
     const R = require('./team-revive.js');
     const config = R.configDirOf(env, home);
+    const { unreadable } = TV.installs(config);
+    if (unreadable) throw new Error(`the plugin install record cannot be read (${unreadable})`);
     const loadedOf = TV.loadedVersion(config, { loadedInstalled: require('../team-revive.js').loadedInstalled });
     const s = TV.snapshot({ roots: [root], config, live: Array.isArray(sessions) ? sessions : null, loadedOf, unitOf: (d) => R.remoteControlUnitFor(d, { home }), narrow: true });
     const p = s.products[0] || { folders: [] };
@@ -233,7 +235,7 @@ const team = {
     let gone = null;
     const no = shutIn(root, 'andon');
     const s = AN.ciState(root, { team: t, gh: (repo, branch) => { const r = AN.ghRuns(repo, branch, { cwd: root, timeoutMs: 8000 }); if (r.unavailable) gone = r.unavailable; return r; } });
-    if (!s.red && !s.repo) throw new Error('the team file names no product repository (product_github), so GitHub was not asked');
+    if (!s.red && !s.repo && !no) return { unwatched: true }; // nobody to ask, which is no failed read
     if (!s.red && gone) throw new Error(`GitHub gave no answer (${gone})`);
     if (!s.red && s.source !== 'gh') throw new Error(no || 'GitHub was not read');
     return { red: Boolean(s.red), repo: s.repo, branch: s.branch, since: s.since || null, run: s.run || null, workflows: s.workflows || [] };
@@ -253,8 +255,10 @@ const team = {
   work({ root, sessions, env }) {
     const B = require('./bd.js');
     const AN = require('./andon.js');
+    // no words at all is no answer: an empty tracker says []
+    const said = (t) => { if (!t.trim()) throw new Error('bd gave an empty answer'); return t; };
     const benv = B.bdEnv(root, env);
-    const bd = B.makeBd({ cwd: root, env: benv, run: (args) => sh('bd', ['--readonly', ...args], 9000, { cwd: root, env: benv, killSignal: 'SIGTERM' /* its database puts its files down */ }) });
+    const bd = B.makeBd({ cwd: root, env: benv, run: (args) => said(sh('bd', ['--readonly', ...args], 9000, { cwd: root, env: benv, killSignal: 'SIGTERM' /* its database puts its files down */ })) });
     const out = { tracker: { ok: true }, stops: [], claims: null, open: null, inProgress: null };
     let beads = null;
     try { beads = bd.list({ all: true }) || []; } catch (err) { out.tracker = { ok: false, why: B.readError(err, 9000), timedOut: err.code === 'ETIMEDOUT', missing: err.code === 'ENOENT', none: !fs.existsSync(path.join(root, '.beads')) }; }
