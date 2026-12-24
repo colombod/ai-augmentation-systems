@@ -192,8 +192,8 @@ function problems(x, { printed, itemOf, decided, items, said }) {
   return out;
 }
 
-// review.js look-back [facts|record <items>]; a: its parsed arguments; home: the caller's project, when it serves this one
-function main(a, who, { bd, now = new Date().toISOString(), verifyRecord, publish = R.publish, home = who.root } = {}) {
+// review.js look-back [facts|record <items>]; a: its parsed arguments; who.root: the project looked back at
+function main(a, who, { bd, now = new Date().toISOString(), verifyRecord, publish = R.publish } = {}) {
   const refuse = (why, fix) => ({ code: 1, out: `review.js: ${why}.\n${fix}` });
   const { root } = who;
   if (!who.roleId) return refuse('a look back runs in a role session of the team, and none is active here', 'Run it from one');
@@ -237,7 +237,7 @@ function main(a, who, { bd, now = new Date().toISOString(), verifyRecord, publis
   }
   let given;
   try { given = JSON.parse(fs.readFileSync(a.findings === '-' ? 0 : a.findings, 'utf8')); } catch (err) { return refuse(`the findings are not JSON that can be read (${err.message.split('\n')[0]})`, FORM); }
-  const decided = (id) => [root, home].some((at) => { try { return (verifyRecord || require('./operator-records.js').verifyRecord)(at, id).ok; } catch (err) { return false; } });
+  const decided = (id) => [root, serving(root)].filter(Boolean).some((at) => { try { return (verifyRecord || require('./operator-records.js').verifyRecord)(at, id).ok; } catch (err) { return false; } });
   const wrong = problems(given, { printed: rec.ids, itemOf, decided, items, said: own.said });
   if (wrong.length) return refuse(`not recorded:\n- ${wrong.join('\n- ')}`, 'Correct these and run the same command again');
   const row = R.append(root, CHAIN, { type: CHAIN, items: items.map((b) => b.id), independent: !a.alone, reviewer: by.id, read: given.read, owner_messages: own.said.length, owner: given.owner.map(({ teaches, became }) => ({ teaches, became })),

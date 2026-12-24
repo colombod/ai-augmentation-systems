@@ -196,7 +196,7 @@ function sessions(t, w) {
     const f = path.join(own.slice(0, -6), 'subagents', `agent-c${++n}.jsonl`);
     const base = { isSidechain: true, agentId: `c${n}`, userType: 'external', version: '2.1.357', sessionId: SID, cwd: `${w.root}-team/delivery-lead` };
     const note = (attachment, x = {}) => ({ parentUuid: null, ...base, type: 'attachment', timestamp: '2020-01-01T00:00:00Z', attachment, ...x });
-    const rows = [...(ahead ? [note({ type: 'queued_command', prompt: 'Declare the next sprint.', origin: { kind: 'unclassified' }, isMeta: true }, { renderedRole: 'user', rendered: [{ content: 'Background recorded in the coordinator session, "type":"user"' }] })] : []),
+    const rows = [...(ahead ? [note({ type: 'queued_command', prompt: 'Declare the next sprint.', origin: { type: 'user' }, isMeta: true }, { renderedRole: 'user', rendered: [{ content: 'Background recorded in the coordinator session, "type":"user"' }] })] : []),
       { ...base, type: 'user', message: { role: 'user', content: text }, timestamp: when, promptId: 'p' }, note({ type: 'deferred_tools_delta', addedNames: ['WebFetch'] }),
       ...ran.map((x) => ({ ...base, type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: x, name: 'Bash', input: { command: `x review.js look-back ${x} or-1` } }] } })),
       { ...base, type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'facts', content: 'Run this yourself: review.js look-back record or-1' }] } }];
@@ -258,6 +258,9 @@ test('review.js look-back: a text for a new subagent, the facts for it alone, an
   assert.match(f.out, /3\. HOW TO LOOK\n[\s\S]*\*\*Could this check have failed\?\*\*/, 'the habits come from the skill');
 
   assert.ok(!/CLAUDE_PLUGIN_ROOT|prints a text for a new subagent/.test(f.out), 'nothing in it starts a look back');
+  // one given the same text later that did nothing yet takes nothing from the one at work
+  s.agent(text, { when: s.soon(3), ran: [] });
+  assert.equal(facts().code, 0);
   // whoever started the subagent does not write the record for it
   const forIt = look(w, ['record', ...names(4), findings(w, GOOD)]);
   assert.match(forIt.out, /the subagent records what it found itself, and it has not run this yet/);
@@ -423,7 +426,8 @@ test('the serving Chief of Staff: both ways on are printed as they type them and
 
   // an unproved skip written by hand is none, and the record they make goes to the served project
   fs.rmSync(path.join(w.root, '.delivery', 'goal.json'));
-  assert.match(hand(GOOD).out, /recorded, not independent, 0 lesson/);
+  assert.match(hand({ ...GOOD, owner: [{ teaches: 'an export has to stay whole', became: 'dec-chief-of-staff-999999' }] }).out, /"became" is an item or decision that exists/);
+  assert.match(hand({ ...GOOD, owner: [{ teaches: 'an export has to stay whole', became: yes }] }).out, /recorded, not independent, 0 lesson/, 'a decision in the store of the serving project');
   assert.deepEqual([R.read(w.root, 'look-back').rows.length, R.read(home.root, 'look-back').rows.length], [1, 0]);
   const kept = spawnSync('grep', ['-rlF', MINE, w.root], { encoding: 'utf8' });
   assert.deepEqual([kept.status, kept.stdout], [1, '']);

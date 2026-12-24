@@ -174,7 +174,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, gh, now, who: 
     const same = real(at) === real(who.root);
     const sv = same ? { ok: true } : require('./lib/owner-stop.js').servedBy(at, who.root);
     if (!sv.ok || (!same && who.roleId !== 'chief-of-staff')) return refuse(`${at} is not a product this session serves${sv.why ? `: ${sv.why}` : ', as only a Chief of Staff does'}`, 'Nothing was read or written.');
-    return require('./lib/look-back.js').main(a, same ? who : { ...who, root: at }, { bd, now, home: who.root, publish: (...x) => R.publish(...x, { env }) });
+    return require('./lib/look-back.js').main(a, same ? who : { ...who, root: at }, { bd, now, publish: (...x) => R.publish(...x, { env }) });
   }
   if (!pr || !(R.PR.test(pr) || (sub === 'show' && pr === 'look-back'))) return { code: 2, out: USAGE };
   const { rows, problem } = R.read(who.root, pr);
