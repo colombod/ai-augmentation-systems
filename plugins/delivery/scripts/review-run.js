@@ -21,12 +21,13 @@
 // test <pr> <file>...: the named test files alone, for a second look after a deliberate break, by
 //   team.json test_files_command and test_files, in the same clone and seal. Refused until a whole run
 //   has finished on the checked-out head, started while the clone held no change; a break is reported as
-//   caught only when the same files passed on the unchanged head and a test failed. What was run is
-//   recorded in review/pr-<n>.runs.json, outside the clone, which the isolated code cannot write.
+//   caught only when a test failed and as many tests ran as when the same files passed on the unchanged
+//   head, else it cannot be judged. A team whose test command is this plugin's own runner needs neither
+//   setting. What was run is recorded in review/pr-<n>.runs.json, outside the clone, which the isolated code cannot write.
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { testCommandOf, FIX, namedTestsOf, isTestFile, testsReported } = require('./lib/test-command.js');
+const { testCommandOf, FIX, namedTestsOf, isTestFile, testsReported, runnerProblem } = require('./lib/test-command.js');
 
 // by prefix, as the sealed runner clears them (hjx.1.1.3): a role session sets more of them over time
 const ROLE_VARS = /^(DELIVERY_|BEADS_|BD_)/;
@@ -34,8 +35,6 @@ const ROLE_VARS = /^(DELIVERY_|BEADS_|BD_)/;
 const GIT_REPO_VARS = /^GIT_(DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|COMMON_DIR|NAMESPACE|CONFIG|CONFIG_GLOBAL|CONFIG_SYSTEM|CONFIG_COUNT|CONFIG_KEY_\d+|CONFIG_VALUE_\d+|CONFIG_PARAMETERS|CEILING_DIRECTORIES|DISCOVERY_ACROSS_FILESYSTEM)$/;
 const USAGE = 'usage: review-run.js checkout <pr number> <full head sha> | review-run.js test <pr number> [<test file>...]';
 const NAMED = 'named files only, not the suite';
-// a failure for one of these is not a test that failed
-const LOAD_ERROR = /Cannot find (?:module|package)|MODULE_NOT_FOUND|ModuleNotFoundError|No module named|ImportError|LoadError|cannot load such file|SyntaxError|could not compile|COMPILATION ERROR|\[build failed\]|error(?: CS\d+|\[E\d+\])/;
 const PR = /^[1-9][0-9]{0,8}$/;
 // the full head only: git resolves a ref name before an abbreviated object name, so a tag named
 // like a short sha would check out other code under the reviewed head
@@ -149,12 +148,14 @@ function unchanged(c, spawn, env) {
   return Boolean(r) && r.status === 0 && !String(r.stdout || '').trim();
 }
 
-// What was run on a head, in review/pr-<n>.runs.json: { sha, whole, passed: [named command lines] }
+// What was run on a head, in review/pr-<n>.runs.json: { sha, whole, counts: { named command line that
+// passed on the unchanged head: how many tests ran, or null when the output did not say } }
 const recordFile = (c, pr) => path.join(c.scratch, `pr-${pr}.runs.json`);
 function readRecord(c, pr, sha) {
   let r = null;
   try { const f = recordFile(c, pr); if (fs.lstatSync(f).isFile()) r = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { r = null; }
-  return r && r.sha === sha && Array.isArray(r.passed) ? r : { sha, whole: false, passed: [] };
+  if (!r || r.sha !== sha) return { sha, whole: false, counts: {} };
+  return { sha, whole: r.whole === true, counts: r.counts && typeof r.counts === 'object' ? r.counts : {} };
 }
 function writeRecord(c, pr, record) {
   fs.rmSync(recordFile(c, pr), { recursive: true, force: true });
@@ -198,16 +199,6 @@ function testFilesIn(dir, names, patterns) {
   return { files: [...files].sort() };
 }
 
-// This plugin's runner at an older head adds named files to the whole list. Told from its own text: it
-// reads DELIVERY_TEST_FILES and says nothing of named files.
-function oldRunner(dir, command) {
-  const script = /[^\s'"=]*run-tests\.js/.exec(command);
-  if (!script) return false;
-  let text = '';
-  try { text = fs.readFileSync(path.resolve(dir, script[0]), 'utf8'); } catch (e) { return false; }
-  return text.includes('DELIVERY_TEST_FILES') && !text.includes('--run-named-files');
-}
-
 const fileWord = (f) => `'./${f.replace(/'/g, "'\\''")}'`;
 const minutesOf = (team) => (team && Number.isFinite(Number(team.test_timeout_minutes)) && Number(team.test_timeout_minutes) > 0 ? Number(team.test_timeout_minutes) : 60);
 // the run is shut in the clone: not on Windows, and not inside a seal that cannot be narrowed
@@ -223,13 +214,14 @@ const headOf = (c, spawn, env) => {
 };
 
 function namedTest(pr, c, names, { team, env, spawn, out, err, platform, emit }) {
-  const no = (why) => { err(`review-run: refused: ${why}. Nothing was run.`); return 2; };
+  const no = (why) => { err(`review-run: refused: ${why}${why.endsWith('\n') ? '' : '. '}Nothing was run.`); return 2; };
   if (!isolated(env, platform)) return no('named files run only where the clone is isolated, and here it is not (Windows, or a run already inside a seal). The whole suite stays available');
-  const how = namedTestsOf(team);
+  const how = namedTestsOf(team, c.dir);
   if (how.problem) return no(how.problem);
   const found = testFilesIn(c.dir, names, how.patterns);
   if (found.problem) return no(found.problem);
-  if (oldRunner(c.dir, how.command)) return no('the test runner of this head cannot run named files alone. The whole suite stays available');
+  const runner = runnerProblem(c.dir, how.command);
+  if (runner) return no(`${runner}. The whole suite stays available`);
   const sha = headOf(c, spawn, env);
   const record = readRecord(c, pr, sha);
   if (!record.whole) return no(`no whole run has finished on ${sha}. Run it first, on the clone as checked out: review-run.js test ${pr}`);
@@ -240,26 +232,31 @@ function namedTest(pr, c, names, { team, env, spawn, out, err, platform, emit })
   const minutes = minutesOf(team);
   const { r, text } = runKept(c, pr, spawn, shellOf(c, team, env, platform, command), { cwd: c.dir, env: sealedEnv(env, team), timeout: minutes * 60e3 }, emit);
   const timedOut = Boolean(r.error && r.error.code === 'ETIMEDOUT');
-  const report = testsReported(text);
+  const report = testsReported(text, found.files);
   let code = timedOut || r.status === null ? 1 : r.status;
   if (code === 0 && report && report.ran <= 0) code = 1;
   const passed = code === 0;
   let verdict;
-  if (timedOut) verdict = `stopped after ${minutes} minutes, so it shows nothing`;
+  if (clean && timedOut) verdict = `stopped after ${minutes} minutes, so it shows nothing`;
   else if (clean) {
-    record.passed = record.passed.filter((k) => k !== command);
-    if (passed && report) record.passed.push(command);
+    delete record.counts[command];
+    if (passed && report) record.counts[command] = report.inexact ? null : report.ran;
     writeRecord(c, pr, record);
     verdict = passed ? (report ? 'these files pass on the unchanged head: break a line and run them again' : 'no count of tests run was read, so no break can be judged by these files')
       : 'these files do not pass on the unchanged head, so they cannot show that a break is noticed';
-  } else if (!record.passed.includes(command)) {
+  } else if (!Object.prototype.hasOwnProperty.call(record.counts, command)) {
     verdict = `the break cannot be judged: these files have not passed on the unchanged head. Run review-run.js checkout ${pr} ${sha}, run them, then break the line again`;
-  } else if (passed) {
-    verdict = `the break passed these files, so it is not shown to be caught: run the whole suite (review-run.js test ${pr}) before saying no test catches it`;
-  } else if (report && report.failed > 0 && !LOAD_ERROR.test(text)) {
-    verdict = 'a test failed: the break is caught';
   } else {
-    verdict = 'the break is not caught: the run failed without a test failing (a missing module, a failed install, code that does not load, or no test run)';
+    // a test caught it only when the same tests ran as before and one of them failed
+    const before = record.counts[command];
+    let why = null;
+    if (timedOut) why = `the run was stopped after ${minutes} minutes`;
+    else if (before === null || !report || report.inexact) why = 'how many tests ran cannot be told';
+    else if (report.ran !== before) why = `${report.ran} tests ran and ${before} ran on the unchanged head`;
+    else if (!passed && !report.failed) why = 'the run failed and no test did (a file that does not load, a missing module or a failed install)';
+    if (why) verdict = `the break cannot be judged: ${why}. Run the whole suite (review-run.js test ${pr})`;
+    else if (passed) verdict = `the break passed these files, so it is not shown to be caught: run the whole suite (review-run.js test ${pr}) before saying no test catches it`;
+    else verdict = 'a test failed: the break is caught';
   }
   out(`review-run: ${NAMED}: exit ${code} after ${Math.round((Date.now() - started) / 1000)}s; ${verdict}`);
   return code;
