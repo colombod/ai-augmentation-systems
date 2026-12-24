@@ -706,7 +706,8 @@ tight; block only on serious divergence, otherwise warn (R-34, R-36, R-41, R-23,
   oldest first, with its sign and its item's state, and `record` needs one answer to each: `kept` (it is settled) or
   `changed` (its change, its sign or the item that carries it), both with evidence; `dropped`, with why; `not made yet`,
   with why, only while its item is open; or `too early`, with what is missing and the items finished since the change shipped
-  that could have shown the sign, until three are named. An earlier row is never changed, no lesson is dropped by itself, and
+  that could have shown the sign, until three are named. An item closed with no merge on record is shown as that, and counts
+  from its closing; the lesson's own item and reality checks are no such items. The owner's sentence has at most 200 characters. An earlier row is never changed, no lesson is dropped by itself, and
   no work waits for a lesson. At the next sprint the lines for the owner say what was kept, changed or dropped since the
   last one was declared. Whether an item could have shown a sign is the reader's judgement, which the tool cannot check.
   With `--alone` a role runs both itself and the row says that it was not independent; the Product Manager, the Delivery

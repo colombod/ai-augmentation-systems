@@ -53,8 +53,8 @@ function declare(d, items, fixOf, now) {
   return { at: carried.length || (!fresh.length && d.running) ? stamp(d.last[0]) : now };
 }
 // For the owner, what became of the lessons since the sprint before this list was declared. The list's own stamps do not count, so the
-// same list shown again says it again
-const told = (d, beads, items) => L.told(d.rows, Math.max(0, ...beads.filter((b) => !items.some((i) => i.id === b.id)).map((b) => time(stamp(b)))));
+// same list shown again says it again. at: this list's sprint; one that only adds to an older sprint leaves it to the next
+const told = (d, beads, items, at) => L.told(d.rows, Math.max(0, ...beads.filter((b) => !items.some((i) => i.id === b.id)).map((b) => time(stamp(b)))), time(at));
 // The project whose Chief of Staff answers for this one, or null
 const serving = (root) => { try { const M = require('./manifest.js'); return M.servingProject(M.loadManifest(root).team); } catch (err) { return null; } };
 // A command of the Chief of Staff, as they type it: one who serves this project from another names this one. who: null
@@ -260,12 +260,15 @@ function main(a, who, { bd, now = new Date().toISOString(), verifyRecord, publis
   try { given = JSON.parse(fs.readFileSync(a.findings === '-' ? 0 : a.findings, 'utf8')); } catch (err) { return refuse(`the findings are not JSON that can be read (${err.message.split('\n')[0]})`, FORM); }
   const decided = (id) => [root, serving(root)].filter(Boolean).some((at) => { try { return (verifyRecord || require('./operator-records.js').verifyRecord)(at, id).ok; } catch (err) { return false; } });
   const wrong = problems(given, { printed: rec.ids, itemOf, decided, items, said: own.said, lessons });
-  if (wrong.length) return refuse(`not recorded:\n- ${wrong.join('\n- ')}`, 'Correct these and run the same command again');
+  // the plugin may have been updated since the facts were printed
+  const silent = lessons.some((l) => ![].concat((given && given.judged) || []).some((j) => j && j.lesson === l.id));
+  if (wrong.length) return refuse(`not recorded:\n- ${wrong.join('\n- ')}`, `${silent ? `${L.HOW.join('\n')}\n` : ''}Correct these and run the same command again`);
   const row = R.append(root, CHAIN, { type: CHAIN, items: items.map((b) => b.id), independent: !a.alone, reviewer: by.id, read: given.read, owner_messages: own.said.length, owner: given.owner.map(({ teaches, became }) => ({ teaches, became })),
     unfinished: d.left.map((b) => b.id), judged: L.stored(given.judged, itemOf),
     lessons: given.lessons.map((l) => ({ evidence: l.evidence, cases: new Set(l.evidence.map((e) => rec.ids.get(e))).size, ...Object.fromEntries(TEXTS.map((f) => [f, f === 'role' ? L.plain(l[f]) : l[f]])), item: itemOf(l.item).id, state: 'open' })), by: who.roleId, actor: who.actor || who.instance, at: now }, who.instance);
+  const unpublished = publish(root, CHAIN, who.instance, 'recorded'); // before the notes: a bd that hangs keeps no record back
+  if (base.setTimeout) base.setTimeout(L.NOTE_MS);
   const noted = L.note(row, [...d.rows, row], base.update);
-  const unpublished = publish(root, CHAIN, who.instance, 'recorded');
   return { code: 0, row, out: `${row.id}: recorded${a.alone ? ', not independent' : ''}, ${row.lessons.length} lesson(s)${row.judged.length ? `, ${row.judged.length} earlier one(s) judged` : ''}. These items hold the next sprint no longer.${unfinished ? `\nLeft out, not finished: ${unfinished}.` : ''}${noted.map((x) => `\n${x}`).join('')}${unpublished ? `\n${unpublished}` : ''}` };
 }
 

@@ -359,7 +359,7 @@ async function second(t, more = []) {
   sessions(t, w);
   const as = { role: 'chief-of-staff' };
   const waiting = () => LB.due(w.root, w.bd.list({})).waiting.map((b) => b.id);
-  return { w, file, facts: () => look(w, ['facts', ...waiting(), '--alone'], as).out, answer: (judged, o = {}) => { const ids = waiting(); return look(w, ['record', ...ids, findings(w, { ...GOOD, read: ids, judged, ...o }), '--alone'], as); } };
+  return { w, file, facts: () => look(w, ['facts', ...waiting(), '--alone'], as).out, answer: (judged, o = {}, deps = {}) => { const ids = waiting(); return look(w, ['record', ...ids, findings(w, { ...GOOD, read: ids, judged, ...o }), '--alone'], { ...as, ...deps }); } };
 }
 const OWNER = 'The spending report now counts all the work';
 
@@ -399,11 +399,11 @@ test('too early is an answer until three finished items could have shown the sig
   const early = (could, x = {}) => ({ lesson: L1, now: 'too early', missing: 'no review ran since', could, ...x });
   const next = (id, h) => { w.set(id, { metadata: { declared_at: at(h) } }); w.done([id], h); };
   assert.match(answer([early([]), rest]).out, /\/1: nothing of or-8 has shipped: say "not made yet", "changed" or "dropped"/);
-  w.set('or-8', { status: 'closed', started_at: at(1), closed_at: at(6) });
+  w.set('or-8', { status: 'closed', started_at: at(1), closed_at: at(6), metadata: { merged_at: at(6) } });
   assert.match(answer([{ lesson: L1, now: 'not made yet', why: 'nobody took it' }, rest]).out, /\/1: or-8 is closed, so "not made yet" is no answer/);
   w.done(['or-c-1', 'or-c-2'], 7);
   assert.match(facts(), /Shipped \S+; finished since: or-c-1, or-c-2\.$/m);
-  assert.match(answer([early(['or-1', 'or-c-1']), rest]).out, /names what was not finished after its change shipped: or-1\.$/m);
+  assert.match(answer([early(['or-1', 'or-c-1']), rest]).out, /names what is no later work \(finished after or-8, not that item, not a reality check\): or-1\.$/m);
   assert.match(answer([early(['or-c-1'], { missing: '' }), rest]).out, /"too early" needs "missing"/);
   assert.equal(answer([early(['or-c-1', 'or-c-2']), rest]).code, 0);
   // dropped: not asked again. The chances named count on, however many look backs it takes
@@ -420,14 +420,68 @@ test('too early is an answer until three finished items could have shown the sig
   assert.equal(answer(undefined).code, 0, 'nothing open, nothing asked');
 });
 
+test('an item that was cut has not shipped, one closed with no merge on record is said to be that, and neither it nor a reality check is later work', async (t) => {
+  const { w, facts, answer } = await second(t, [item('or-c-1'), item('or-rc', { labels: ['reality-check'] })]);
+  const [own, early] = [(now) => ({ lesson: L2, now, why: 'decided elsewhere', owner: OWNER }), (could) => ({ lesson: L1, now: 'too early', missing: 'a review', could })];
+  w.set('or-8', { status: 'closed', started_at: at(1), closed_at: at(6), close_reason: 'duplicate of or-9' });
+  w.done(['or-c-1', 'or-rc'], 7);
+  assert.match(facts(), new RegExp(`Its item: or-8 "A cook gets or-8", closed\\. Closed ${at(6).slice(0, 16)}, no merge on record \\(reason given: duplicate of or-9\\); finished since: or-c-1\\.$`, 'm'));
+  assert.match(answer([early(['or-rc', 'or-c-1']), own('dropped')]).out, /no later work [^\n]*: or-rc\.$/m);
+  w.set('or-8', { metadata: { merged_at: at(5) } });
+  assert.match(facts(), /Shipped \S+; finished since: or-c-1\.$/m);
+  assert.match(answer([early(['or-8']), own('dropped')]).out, /no later work [^\n]*: or-8\.$/m, 'merged first, closed later: still not its own chance');
+  w.set('or-8', { labels: ['story', 'state-cut'] });
+  assert.match(facts(), /Its item: or-8 [^\n]*, closed, cut\. Nothing of it has shipped\.$/m);
+  assert.match(answer([early([]), own('dropped')]).out, /nothing of or-8 has shipped: say "changed" or "dropped"\.$/m);
+  w.set('or-8', { labels: ['story'], metadata: { merged_at: undefined } });
+  assert.equal(answer([early(['or-c-1']), own('dropped')]).code, 0);
+});
+
+test('the owner\'s sentence is refused when too long and never cut; "changed" changes something; a missing answer is refused with the forms', async (t) => {
+  const { w, facts, answer } = await second(t);
+  const long = `${'It was shown and then counted with the rest of the work '.repeat(4)}but that is not built yet`;
+  const rest = { lesson: L1, now: 'not made yet', why: 'nobody took it up' };
+  const changed = (x) => ({ lesson: L2, now: 'changed', evidence: ['or-1'], owner: OWNER, ...x });
+  assert.match(facts(), /in at most 200 characters/);
+  const r = answer([rest, changed({ item: 'or-new', owner: long })]).out;
+  assert.match(r, new RegExp(`/2: "owner" has ${long.length} characters: at most 200`));
+  assert.doesNotMatch(r, /Give each one answer/);
+  assert.match(answer([rest, changed({ item: 'or-parent' })]).out, /\/2: "changed" says what changed: a "change", "sign" or "item" that is not the one it has/);
+  assert.match(answer([rest, changed({ change: FIRST.lessons[1].change })]).out, /\/2: "changed" says what changed/);
+  for (const none of [undefined, [rest]]) assert.match(answer(none).out, /\nGive each one answer in "judged"\.[\s\S]*"now": "not made yet"[\s\S]*\nCorrect these and run the same command again$/);
+  const whole = `${'a'.repeat(3)} ${'b '.repeat(97)}c`.trim();
+  assert.equal(answer([rest, changed({ item: 'or-parent', sign: 'the owner sees all of it', owner: whole })]).code, 0);
+  assert.ok((await w.sprint(['or-8'], (Date.now() - T0) / 3600e3 + 1)).out.includes(`changed: ${whole}.`));
+  // an item that is gone is not made later
+  w.bd.beads.delete('or-8');
+  w.set('or-9', { metadata: { declared_at: at(90) } });
+  w.done(['or-9'], 90);
+  const gone = answer([{ lesson: L1, now: 'too early', missing: 'a review', could: [] }, changed({ change: 'count it' })]).out;
+  assert.match(gone, /nothing of or-8 has shipped: say "changed" or "dropped"\.$/m);
+});
+
+test('the owner reads it once: urgent work added to the running sprint leaves it to the next one', async (t) => {
+  const { w, answer } = await second(t, [item('or-run', { metadata: { declared_at: at(0) } }), item('or-p0', { priority: 0 })]);
+  assert.equal(answer([{ lesson: L1, now: 'not made yet', why: 'nobody took it up' }, { lesson: L2, now: 'dropped', why: 'decided elsewhere', owner: OWNER }]).code, 0);
+  const h = (Date.now() - T0) / 3600e3 + 1;
+  assert.doesNotMatch((await w.sprint(['or-p0'], h)).out, /What the team learned/);
+  w.done(['or-run', 'or-p0'], h + 1);
+  assert.match((await w.sprint(['or-8'], h + 2)).out, /What the team learned/);
+  assert.doesNotMatch((await w.sprint(['or-new'], h + 3)).out, /What the team learned/);
+});
+
 test('a lesson is a note on its item; when bd refuses it, that and the command are said, and the record stands', async (t) => {
   const { w, answer } = await second(t);
   const notes = [];
   const update = w.bd.update;
   w.bd.update = (id, x) => { if (x.appendNotes) { notes.push([id, x.appendNotes]); if (id === 'or-9') throw new Error(`bd update ${id} --append-notes ${x.appendNotes}: Error: database is locked`); } return update(id, x); };
   const judged = [{ lesson: L1, now: 'not made yet', why: 'nobody took it up' }, { lesson: L2, now: 'dropped', why: 'decided elsewhere', owner: OWNER }];
-  const r = answer(judged, { lessons: [{ ...LESSON, evidence: ['or-1', 'or-2'] }, { ...LESSON, item: 'or-9' }] });
+  const limits = [];
+  w.bd.setTimeout = (ms) => limits.push(ms);
+  const r = answer(judged, { lessons: [{ ...LESSON, evidence: ['or-1', 'or-2'] }, { ...LESSON, item: 'or-9' }] }, { publish: () => { notes.push('published'); return ''; } });
   assert.equal(r.code, 0, r.out);
+  assert.equal(notes.shift(), 'published', 'before any note');
+  assert.equal(limits.pop(), 30000, 'the limit a refusal names');
   assert.deepEqual(notes[0], ['or-8', 'Lesson rv-look-back-chief-of-staff-1/1 (advice: it changes no rule, rests on 2 cases): someone else adds a counter-example. It helped if: no review sends work back for a wrong rule']);
   assert.equal(notes.length, 2, 'what was not changed is not noted again');
   assert.match(r.out, /^Not noted on or-9: bd refused it \(Error: database is locked\)\. The record stands\. To add it: bd update or-9 --append-notes 'Lesson rv-look-back-chief-of-staff-1\/2 \(advice[^\n]*rests on 1 case\)[^\n]*'$/m);
