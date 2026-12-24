@@ -670,7 +670,8 @@ tight; block only on serious divergence, otherwise warn (R-34, R-36, R-41, R-23,
   to err towards asking the owner; an answer that says it in words it does not know is read as a place.
 - **Looking back at a sprint.** `ready.js --sprint`, run by the Delivery Manager, writes one time on its items
   (`metadata.declared_at`): they are one sprint. A list that shares an item with the last sprint adds to it, and so does
-  a list of urgent work while that sprint runs. While four or more finished items of declared sprints (closed, cut, or
+  a list of urgent work while that sprint runs. But while four finished items wait, a list with more new items than it
+  carries over from the running sprint is a new one, and is refused; naming the whole running sprint makes room. While four or more finished items of declared sprints (closed, cut, or
   set aside after they began) wait for a look back, two things are refused: a new list, and the first `ready.js --record`
   of an item that is in no declared sprint (there the items of a sprint that still runs do not count). Never refused: a claim
   (whoever claims such an item is told), the `--record` of a bug, and priority 0, a linked fix, an item with an `a3` or an
@@ -679,15 +680,18 @@ tight; block only on serious divergence, otherwise warn (R-34, R-36, R-41, R-23,
   that a subagent was given exactly that text and began after the work ended, then prints what the owner wrote since the
   last look back (since a day before the first declaration, when there is none), the reviews, checks and warnings on
   record with their ids, and how to look. The owner's messages come from this machine's transcripts, of the role sessions and
-  of plain sessions inside the project's folder; they are stored nowhere. The first call from a session whose subagent has
-  not run it is refused; after that the tool cannot tell the two apart. `look-back record <items> --findings <file or ->` writes one row to
+  of plain sessions inside the project's folder, and, where another project's Chief of Staff serves this one, from what that
+  project captured of the owner's messages to them, about whatever product. They are printed and stored nowhere; one line
+  says what was not read. `facts` and `record` are refused until the subagent has run each itself; after that the tool cannot
+  tell the subagent from the session that started it. `look-back record <items> --findings <file or ->` writes one row to
   `.delivery/reviews/prs/look-back/` (`review.js show look-back`): the ids read, what the owner's messages teach and what
   became of it, and up to three lessons, each with evidence, cause, change, role, area, sign, state and the open item
-  that carries the change. Refused: ids the facts did not print, an item not read, an empty field, and the owner's own words
-  (six in a row, or a whole message of four or five). No lesson is a valid result.
+  that carries the change. Refused: ids the facts did not print, an item not read, an empty field, a lesson of the owner's when no
+  message of theirs was read, and their own words (six in a row, or a whole message of four or five). No lesson is a valid result.
   With `--alone` a role runs both itself and the row says that it was not independent; the Product Manager, the Delivery
   Manager, Builders and Reality Checkers are refused. The owner skips a look back with a Yes to `goal.js ask look_back
-  skip`, for what was declared until then. The tool cannot tell whether a lesson is wise, nor whether it weakens a check.
+  skip`, for what was declared until then. A Chief of Staff who serves this project from another adds `--project <root>` to
+  either command, as the tool prints it. The tool cannot tell whether a lesson is wise, nor whether it weakens a check.
 
 ### Assumptions and spikes
 

@@ -11,7 +11,7 @@ const R = require('./reviews.js');
 
 const CHAIN = 'look-back';
 const LIMIT = 4;
-const PAGE = 20000; // characters of the owner's messages printed at once
+const LONG = 1000; // characters printed of one of the owner's messages
 const time = (x) => Date.parse(x) || 0;
 const meta = (b) => b.metadata || {};
 const stamp = (b) => meta(b).declared_at || '';
@@ -38,21 +38,38 @@ function late(d, bead, fixOf) {
   const w = stamp(bead) || bead.type === 'bug' || free(bead, fixOf) ? [] : d.waiting.filter((b) => !d.running || !d.last.includes(b));
   return w.length >= LIMIT ? w : [];
 }
-// A list: { held: what it waits for }, or { at: the time to write }. One that shares an item with the last sprint, and
-// urgent work while that sprint runs, add to it
+// A list: { held: what it waits for, runs: the sprint it may be }, or { at: the time to write }. One that shares an item
+// with the last sprint, and urgent work while that sprint runs, add to it. While enough items wait, a list with more new
+// items than it carries over from a running sprint is a new one, else one item left over would keep the hold away for good
 function declare(d, items, fixOf, now) {
-  const urgent = items.every((b) => free(b, fixOf));
-  if (items.some((b) => d.last.some((x) => x.id === b.id)) || (urgent && d.running)) return { at: stamp(d.last[0]) };
-  return !urgent && d.waiting.length >= LIMIT ? { held: d.waiting } : { at: now };
+  const carried = items.filter((b) => d.last.some((x) => x.id === b.id));
+  const fresh = items.filter((b) => !carried.includes(b) && !free(b, fixOf));
+  if (d.waiting.length >= LIMIT && fresh.length > (d.running ? carried.length : 0)) return { held: d.waiting, runs: d.running ? d.last : [] };
+  return { at: carried.length || (!fresh.length && d.running) ? stamp(d.last[0]) : now };
 }
-const holdText = (items, root) => `${items.length} finished items of declared sprints have not been looked back at: ${ids(items)}.\nRun ${R.cmd('review.js', 'look-back', root)} and give what it prints to a new subagent.\nOr the owner skips it: ask the Chief of Staff to run ${R.cmd('goal.js', 'ask look_back skip', root)}, which prints the question for them.`;
+// The project whose Chief of Staff answers for this one, or null
+const serving = (root) => { try { const M = require('./manifest.js'); return M.servingProject(M.loadManifest(root).team); } catch (err) { return null; } };
+// A command of the Chief of Staff, as they type it: one who serves this project from another names this one
+function byChief(script, args, root) {
+  const home = serving(root);
+  return { who: home ? `the Chief of Staff of ${path.basename(home)} (who serves this project)` : 'the Chief of Staff', run: R.cmd(script, `${args}${home ? ` --project ${require('./plugin-root.js').shellPath(root)}` : ''}`, home || root) };
+}
+function holdText(items, root, runs = []) {
+  const skip = byChief('goal.js', 'ask look_back skip', root);
+  return [`${items.length} finished items of declared sprints have not been looked back at: ${ids(items)}.`,
+    `Run ${R.cmd('review.js', 'look-back', root)} and give what it prints to a new subagent.`,
+    `Or the owner skips it: ask ${skip.who} to run ${skip.run}, which prints the question for them.`,
+    ...(runs.length ? [`Only if this list adds to the sprint that still runs (${ids(runs.filter((b) => !ended(b)))}): name that sprint's items too, with no more new ones than those: ${R.cmd('ready.js', `--sprint ${ids(runs, ' ')} <new item>`, root)}`] : [])].join('\n');
+}
 
 // ---- who looks back ----
 const step = (name, items, root, more = '') => R.cmd('review.js', `look-back ${name} ${ids(items, ' ')}${more}`, root);
+const aloneStep = (name, items, root, more = '') => byChief('review.js', `look-back ${name} ${ids(items, ' ')}${more} --alone`, root);
 const brief = (items, root) => `Look back at a finished sprint that you did not write, build, check or manage.\nRun this first and do what it prints: ${step('facts', items, root)}`;
 const flat = (s) => String(s || '').replace(/\s+/g, ' ').trim();
-// The newest subagent of this session given exactly this text: { id, at, asked: it ran the facts itself }, or null
-function critic(text) {
+// The subagent of this session given exactly this text after `ended`: { id, did: it ran look-back <what> itself }, the one
+// that did before a newer one that did not; { early: true } when all began before that; null when there is none
+function critic(text, what, last) {
   const own = require('./transcript.js').ownTranscript();
   const dir = own && path.join(own.slice(0, -'.jsonl'.length), 'subagents');
   const found = [];
@@ -61,19 +78,22 @@ function critic(text) {
   for (const f of names) {
     try {
       const lines = fs.readFileSync(path.join(dir, f), 'utf8').split('\n');
-      const first = JSON.parse(lines[0]);
+      // Claude Code may write what it adds to the prompt (an attachment) before the prompt itself
+      const first = JSON.parse(lines.find((l) => l.includes('"type":"user"') && JSON.parse(l).type === 'user'));
       const said = first.message.content;
-      if (flat(typeof said === 'string' ? said : said.map((c) => c.text || '').join('\n')) === flat(text)) found.push({ id: first.agentId, at: first.timestamp, asked: lines.some((l) => l.includes('"tool_use"') && l.includes('look-back facts')) });
+      if (flat(typeof said === 'string' ? said : said.map((c) => c.text || '').join('\n')) === flat(text)) found.push({ id: first.agentId, at: time(first.timestamp), did: lines.some((l) => l.includes('"tool_use"') && l.includes(`look-back ${what} `)) });
     } catch (err) { /* another one's, or not written yet */ }
   }
-  return found.sort((a, b) => time(b.at) - time(a.at))[0] || null;
+  const late = found.filter((x) => x.at + 10 * 60e3 >= last).sort((a, b) => b.did - a.did || b.at - a.at);
+  return late[0] || (found.length ? { early: true } : null);
 }
 // Without subagents, a role that did none of it. The tracker loses authors, so the roles that do the work are left out whole
 const didIt = (who, items) => ['product-manager', 'delivery-lead', 'builder', 'reality-checker'].includes(who.roleId) || items.some((b) => R.isAuthor(G.authorsOf(b).actors, who.instance));
 
 // ---- what they read ----
 const clip = (s, n) => (s.length > n ? `${s.slice(0, n)} (${s.length - n} more characters)` : s);
-// The owner's own messages after `since`: the role sessions, and the plain sessions inside the project's folder
+// The owner's own messages after `since`: the role sessions, the plain sessions inside the project's folder, and what the
+// project whose Chief of Staff serves this one captured of what was said to them
 function ownerWords(root, since) {
   const T = require('./transcript.js');
   const out = { said: [], sessions: 0, unread: 0 };
@@ -98,6 +118,16 @@ function ownerWords(root, since) {
       } catch (err) { out.unread++; }
     }
   }
+  const home = serving(root);
+  if (home) {
+    const L = require('./operator-log.js');
+    try {
+      const all = L.listInputs(home);
+      const person = L.personCheck(all);
+      if (!L.listHosts(home).length || !L.verifyInputs(home).ok) out.chief = home;
+      for (const i of all.filter((x) => person(x) && (x.role || x.instance) === 'chief-of-staff' && time(x.ts) > since)) { out.shared = true; out.said.push({ at: i.ts, to: 'the Chief of Staff, who also serves other products', text: flat(i.text) }); }
+    } catch (err) { out.chief = home; }
+  }
   out.said.sort((a, b) => time(a.at) - time(b.at));
   return out;
 }
@@ -120,10 +150,10 @@ function records(root, items) {
   if (broken.length) lines.push(`Not read, their review records are damaged: PR ${broken.join(', ')}.`);
   return { lines, ids: printed };
 }
-// the habits, from the one place they are written
+// the habits, from the one place they are written, without how a look back is started
 function habits() {
   const file = path.join(__dirname, '..', '..', 'skills', 'sprint-review', 'SKILL.md');
-  try { return /^## Look back\n([\s\S]*?)(?=^## )/m.exec(fs.readFileSync(file, 'utf8'))[1].trim(); } catch (err) { return `Not read: ${file}`; }
+  try { return /^## Look back\n([\s\S]*?)(?=^## )/m.exec(fs.readFileSync(file, 'utf8'))[1].replace(/^[\s\S]*?(?=^- )/m, '').trim(); } catch (err) { return `Not read: ${file}`; }
 }
 
 // ---- what they hand in ----
@@ -144,6 +174,7 @@ function problems(x, { printed, itemOf, decided, items, said }) {
   real(x.read, 'read');
   const unread = items.filter((b) => !x.read.includes(b.id));
   if (unread.length) out.push(`read lacks ${ids(unread)}: look at every item`);
+  if (x.owner.length && !said.length) out.push('"owner" must be empty: no message of the owner was read');
   if (x.lessons.length > 3) out.push(`${x.lessons.length} lessons: keep the three that matter most`);
   x.owner.map((o) => o || {}).forEach(({ teaches, became }, n) => {
     if (!says(teaches)) out.push(`owner ${n + 1}: "teaches" says in one sentence what it teaches`);
@@ -161,52 +192,58 @@ function problems(x, { printed, itemOf, decided, items, said }) {
   return out;
 }
 
-// review.js look-back [facts|record <items>]; a: its parsed arguments
-function main(a, who, { bd, now = new Date().toISOString(), verifyRecord, publish = R.publish, waitMs = 5000 } = {}) {
+// review.js look-back [facts|record <items>]; a: its parsed arguments; home: the caller's project, when it serves this one
+function main(a, who, { bd, now = new Date().toISOString(), verifyRecord, publish = R.publish, home = who.root } = {}) {
   const refuse = (why, fix) => ({ code: 1, out: `review.js: ${why}.\n${fix}` });
   const { root } = who;
   if (!who.roleId) return refuse('a look back runs in a role session of the team, and none is active here', 'Run it from one');
-  const store = require('./bd.js').timedBd(bd || require('./bd.js').makeBd({ cwd: root }), Date.now() + 30000);
+  const B = require('./bd.js');
+  const base = bd || B.makeBd({ cwd: root, timeoutMs: 60000 });
+  let beads;
+  try { beads = base.list({ all: true }); } catch (err) { return refuse(`the tracker is slow or cannot be read: ${B.readError(err, 60000)}`, 'Nothing was recorded. Run the same command again'); }
+  const store = B.timedBd({ ...base, list: () => beads }, Date.now() + 30000);
   store.preload();
   const itemOf = (id) => { try { return store.show(id); } catch (err) { return null; } };
-  const d = due(root, store.list({ all: true }), { verifyRecord });
+  const d = due(root, beads, { verifyRecord });
   if (d.unread) return refuse(`earlier look backs cannot be read: ${d.unread}`, `Nothing is held meanwhile. Restore them from git: \`git log -p -- ${R.REL}/${CHAIN}/\``);
   const [, what, ...named] = a._;
   if (!d.waiting.length) return { code: 0, out: 'No finished item of a declared sprint waits for a look back.' };
-  if (!what) return { code: 0, out: `Give a new subagent this text, unchanged and with nothing added:\n\n${brief(d.waiting, root)}\n\nIf this session has no subagents, ask a role that did not write, build, check or manage the work, such as the Chief of Staff, to run ${step('facts', d.waiting, root, ' --alone')}. The record then says that it was not independent.` };
+  const other = aloneStep('facts', d.waiting, root);
+  if (!what) return { code: 0, out: `Give a new subagent this text, unchanged and with nothing added:\n\n${brief(d.waiting, root)}\n\nIf this session has no subagents, ask a role that did not write, build, check or manage the work, such as ${other.who}, to run ${other.run}. The record then says that it was not independent.` };
   if (!['facts', 'record'].includes(what) || !named.length || (what === 'record' && !a.findings)) return { code: 2, out: 'usage: review.js look-back | look-back facts <item>... [--alone] | look-back record <item>... --findings <file, or - for stdin> [--alone]' };
   const found = new Set(named.map((id) => (itemOf(id) || {}).id));
   const items = d.waiting.filter((b) => found.has(b.id));
-  if (items.length !== (what === 'facts' ? d.waiting.length : found.size)) return refuse(`${named.join(', ')}: not the items that wait now (${ids(d.waiting)})`, `Tell whoever started you to run ${R.cmd('review.js', 'look-back', root)} again`);
-  const text = brief(items, root);
-  const alone = a.alone ? ' --alone' : '';
-  if (alone && didIt(who, items)) return refuse(`${who.instance} may have written, built, checked or managed this work`, `Ask a role that did not, such as the Chief of Staff, to run ${step('facts', items, root, alone)}`);
-  let by = alone ? { id: who.instance, at: now, asked: true } : critic(text);
-  // Claude Code writes a call into the transcript a moment after it starts
-  for (const end = Date.now() + waitMs; by && !by.asked && Date.now() < end; by = critic(text)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
-  if (!by || time(by.at) + 10 * 60e3 < Math.max(...items.map((b) => time(b.closed_at)))) return refuse(by ? 'the subagent began before the last item was finished' : 'no subagent of this session was given exactly this text', `Start a new one with it and nothing else:\n\n${text}`);
-  if (!by.asked) return refuse('the owner\'s messages are printed to the subagent only, and it has not run this yet', 'If you are the subagent, run it once more');
+  // read by a subagent too, which must not start another one
+  const again = `If you were started for this look back, stop here and report this line. Whoever started it runs ${R.cmd('review.js', 'look-back', root)} and gives what it prints to a new subagent`;
+  if (items.length !== (what === 'facts' ? d.waiting.length : found.size)) return refuse(`${named.join(', ')}: not the items that wait now (${ids(d.waiting)})`, again);
+  if (a.alone && didIt(who, items)) return refuse(`${who.instance} may have written, built, checked or managed this work`, `Ask a role that did not, such as ${other.who}, to run ${other.run}`);
+  const by = a.alone ? { id: who.instance, did: true } : critic(brief(items, root), what, Math.max(...items.map((b) => time(b.closed_at))));
+  if (!by || by.early) return refuse(by ? 'the subagent began before the last item was finished' : 'no subagent of this session was given exactly the text for these items', again);
+  if (!by.did) return refuse(what === 'facts' ? 'the owner\'s messages are printed to the subagent only, and it has not run this yet' : 'the subagent records what it found itself, and it has not run this yet', 'If you are the subagent, run it once more');
   const rec = records(root, items);
   const since = d.since || Math.min(...items.map((b) => time(stamp(b)))) - 24 * 3600e3;
   const own = ownerWords(root, since);
   if (what === 'facts') {
-    const each = Math.max(80, Math.floor(PAGE / (own.said.length || 1)));
+    const hand = ' --findings <file>';
     return { code: 0, out: ['1. THE OWNER FIRST',
-      `${own.said.length} message(s) since ${new Date(since).toISOString().slice(0, 16)}, from ${own.sessions} session(s) on this machine. They are for you alone: do not copy, quote or send them.`,
-      ...own.said.map((s) => `- ${s.at.slice(0, 16)} to ${s.to}: ${clip(s.text, each)}`),
+      `${own.said.length} message(s) since ${new Date(since).toISOString().slice(0, 16)}, from ${own.sessions} session(s) on this machine${own.shared ? ' and from the Chief of Staff who serves this project' : ''}. They are for you alone: do not copy, quote or send them.`,
+      ...(own.shared ? [`That Chief of Staff also serves other products: leave out what is not about ${path.basename(root)}.`] : []),
+      ...own.said.map((s) => `- ${s.at.slice(0, 16)} to ${s.to}: ${clip(s.text, LONG)}`),
       `Not read: sessions on other machines${own.unread ? `, and ${own.unread} here that could not be read` : ''}.`,
+      ...(own.chief ? [`Not read, or not whole: what the owner wrote to the Chief of Staff who serves this project (${own.chief}).`] : []),
       '', '2. WHAT IS ON RECORD (bd show <item> and the pull request hold more)', ...rec.lines, '', '3. HOW TO LOOK', habits(), '', '4. HAND IT IN',
-      `Give this JSON on stdin (--findings - and a heredoc) or in a file: ${step('record', items, root, ` --findings <file>${alone}`)}`, FORM, 'No lesson is a valid result: leave "lessons" empty.'].join('\n') };
+      `Run this yourself, with this JSON on stdin (--findings - and a heredoc) or in a file: ${a.alone ? aloneStep('record', items, root, hand).run : step('record', items, root, hand)}`, FORM,
+      `${own.said.length ? '' : 'Leave "owner" empty: no message was read. '}No lesson is a valid result: leave "lessons" empty.`].join('\n') };
   }
   let given;
   try { given = JSON.parse(fs.readFileSync(a.findings === '-' ? 0 : a.findings, 'utf8')); } catch (err) { return refuse(`the findings are not JSON that can be read (${err.message.split('\n')[0]})`, FORM); }
-  const decided = (id) => { try { return (verifyRecord || require('./operator-records.js').verifyRecord)(root, id).ok; } catch (err) { return false; } };
+  const decided = (id) => [root, home].some((at) => { try { return (verifyRecord || require('./operator-records.js').verifyRecord)(at, id).ok; } catch (err) { return false; } });
   const wrong = problems(given, { printed: rec.ids, itemOf, decided, items, said: own.said });
   if (wrong.length) return refuse(`not recorded:\n- ${wrong.join('\n- ')}`, 'Correct these and run the same command again');
-  const row = R.append(root, CHAIN, { type: CHAIN, items: items.map((b) => b.id), independent: !alone, reviewer: by.id, read: given.read, owner_messages: own.said.length, owner: given.owner.map(({ teaches, became }) => ({ teaches, became })),
+  const row = R.append(root, CHAIN, { type: CHAIN, items: items.map((b) => b.id), independent: !a.alone, reviewer: by.id, read: given.read, owner_messages: own.said.length, owner: given.owner.map(({ teaches, became }) => ({ teaches, became })),
     lessons: given.lessons.map((l) => ({ evidence: l.evidence, ...Object.fromEntries(TEXTS.map((f) => [f, l[f]])), item: itemOf(l.item).id, state: 'open' })), by: who.roleId, actor: who.actor || who.instance, at: now }, who.instance);
   const unpublished = publish(root, CHAIN, who.instance, 'recorded');
-  return { code: 0, row, out: `${row.id}: recorded${alone ? ', not independent' : ''}, ${row.lessons.length} lesson(s). These items hold the next sprint no longer.${unpublished ? `\n${unpublished}` : ''}` };
+  return { code: 0, row, out: `${row.id}: recorded${a.alone ? ', not independent' : ''}, ${row.lessons.length} lesson(s). These items hold the next sprint no longer.${unpublished ? `\n${unpublished}` : ''}` };
 }
 
 module.exports = { due, late, declare, stamp, holdText, main };
