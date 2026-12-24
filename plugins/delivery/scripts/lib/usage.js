@@ -408,9 +408,14 @@ function projectFiles(root) {
     lines[line].add(file);
     for (const sub of transcriptsUnder(path.join(file.slice(0, -'.jsonl'.length), 'subagents'))) lines[line].add(sub);
   }
-  // a subagent whose session's transcript is gone stays with the roles whose folder holds it
+  // a subagent left behind by a removed session goes by the folder it records itself: the directory it
+  // lies in may be another project's too, so one that records none cannot be placed
   for (const f of known) {
-    if (path.basename(path.dirname(f)) === 'subagents' && !fs.existsSync(`${path.dirname(path.dirname(f))}.jsonl`)) lines.roles.add(f);
+    if (path.basename(path.dirname(f)) !== 'subagents' || fs.existsSync(`${path.dirname(path.dirname(f))}.jsonl`)) continue;
+    const cwd = startFolder(f);
+    if (!cwd) unplaced++;
+    const line = cwd && place(cwd);
+    if (line) lines[line].add(f);
   }
   return { roles: [...lines.roles], other: [...lines.other], unplaced };
 }

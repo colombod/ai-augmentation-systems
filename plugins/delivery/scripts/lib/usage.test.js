@@ -505,3 +505,20 @@ test('usage: a count cached by the version before this one is reread without say
   assert.doesNotMatch(show(root, { now: '2026-10-13T00:00:00Z' }), /measure changed/);
   assert.equal(JSON.parse(fs.readFileSync(cache, 'utf8')).v, 5);
 });
+
+test('usage: a subagent left by a removed session goes by the folder it records itself', () => {
+  const w = world();
+  const left = (name, line) => {
+    const file = path.join(w.store, written(w.roleDir), 'removed', 'subagents', `${name}.jsonl`);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, line);
+  };
+  left('role', said(w.roleDir, 1));
+  left('project', said(w.root, 10));
+  // another project whose folder is written the same way
+  left('twin', said(path.join(w.base, 'proj.team', 'builder'), 100));
+  left('none', said(undefined, 10000));
+  const { roles, other, out } = spend(w.root);
+  assert.deepEqual([roles, other], [1001, 10]);
+  assert.match(out, /^1 transcript records no folder and is not counted\.$/m);
+});
