@@ -229,6 +229,14 @@ test('record syncs first, writes the record, appends a bead note through bd, pri
   assert.strictEqual(rec.by.role, 'chief-of-staff');
 });
 
+test('pending says first what to do about words that may ask for a stop', () => {
+  const { cos } = cosFixture([human('stop when the build is red', 6, 'sess-cos')]);
+  const r = run(cos, ['pending']);
+  assert.match(r.lines[0], /^The owner's words in in-pc-000005 may ask for a stop, and nothing new starts until they are settled\.$/);
+  assert.match(r.lines[1], /^Ask now, alone, with AskUserQuestion and exactly this input: \{"questions":/);
+  assert.match(json(run(cos, ['pending', '--json'])).stop, /in-pc-000005/);
+});
+
 test('a record that only orders a stop leaves no note on a bead', () => {
   const { cos } = cosFixture([{ type: 'user', origin: { kind: 'human' }, promptSource: 'typed', sessionKind: 'bg', promptId: 'pb', uuid: 'ub', timestamp: '2099-10-13T10:00:50.000Z', sessionId: 'sess-cos', message: { role: 'user', content: 'stop everything now' } }]);
   const bd = bdStore(['ex-1']);

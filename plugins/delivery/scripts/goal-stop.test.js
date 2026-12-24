@@ -48,6 +48,14 @@ function machine(t, { stopFails = false, units = {} } = {}) {
 const run = (t, argv, deps, who = COS) => goal.main(['stop', ...argv], { who: { root: t.root, ...who }, stopDeps: deps });
 const untouched = (t) => assert.deepEqual(Goal.read(t.root).fields, {});
 
+test('a stop in force holds when its words are read as unclear later; words that are no stop hold nothing', () => {
+  const t = project();
+  assert.equal(run(t, ['--owner-record', ordered(t, 'stop everything')], machine(t).deps).code, 0);
+  const R = require('./lib/operator-records.js');
+  const reads = (quote) => Goal.activePause(t.root, { warn: false, words: false, verifyRecord: (...a) => { const v = R.verifyRecord(...a); return { ...v, chain: v.chain.map((r) => (r.kind === 'decision' ? { ...r, quote } : r)) }; } }).paused;
+  assert.deepEqual([reads('stop everything'), reads('stop the builders'), reads('do not stop')], [true, true, false]);
+});
+
 test('stop: words that do not ask for a stop, or negate it, or are not the owner\'s, write nothing and stop nothing', () => {
   const t = project();
   for (const words of ['do not stop', "don't stop the team", 'never pause anything', 'keep going with the work', 'stop everything if the build is red', 'no longer stop the builders']) {
@@ -61,7 +69,7 @@ test('stop: words that do not ask for a stop, or negate it, or are not the owner
   }
   // a question the store would not record, read from a record all the same
   const asks = (quote) => () => ({ ok: true, chain: [{ kind: 'decision', quote }, { kind: 'input', source: 'human', text: quote }] });
-  assert.match(run(t, ['--owner-record', 'dec-x-000001'], { ...machine(t).deps, verifyRecord: asks('should we stop everything?') }).out, /is a question/);
+  assert.match(run(t, ['--owner-record', 'dec-x-000001'], { ...machine(t).deps, verifyRecord: asks('should we stop everything?') }).out, /is no order to stop or pause the team \(a question/);
   // an id that does not verify, and a record resting on an agent's message
   const m = machine(t);
   assert.equal(run(t, ['--owner-record', 'dec-chief-of-staff-999999'], m.deps).code, 1);
@@ -175,7 +183,7 @@ test('stop: --all-products needs words that say everything, then pauses and stop
   const bad = run(a, ['--owner-record', ordered(a, 'pause the team'), '--all-products'], { ...mA.deps, roots: [a.root, b.root] });
   assert.equal(bad.code, 1);
   assert.match(bad.out, /do not say everything/);
-  assert.deepEqual([Goal.activePause(a.root, { warn: false }).paused, Goal.activePause(b.root, { warn: false }).paused], [false, false]);
+  for (const x of [a, b]) untouched(x);
   const id = ordered(a, 'stop everything');
   const stoppedIn = [];
   const live = { [a.root]: [session(a, 'product-manager', 4001)], [b.root]: [{ ...session(b, 'product-manager', 4101) }] };
@@ -216,17 +224,17 @@ const HM = require('./host-manager.js');
 const verifyAs = (quote, ts = new Date().toISOString()) => () => ({ ok: true, chain: [{ kind: 'decision', quote, statement: 'stop' }, { kind: 'input', source: 'human', text: quote, ts }] });
 const emptyStore = () => { const d = fs.mkdtempSync(path.join(require('os').tmpdir(), 'ow-')); fs.mkdirSync(path.join(d, '.delivery')); return d; };
 
-test('stop words: the phrase table (imperatives accepted; negation within the stop clause, questions, conditions, talk and keep-going refused)', () => {
+test('stop words: a record stops on an order (the table is lib/stop-words.test.js), names the box for words near one, and holds on them once taken', () => {
   const store = emptyStore();
-  const accepted = ['stop', 'Stop', 'stop it', 'stop everything', 'please halt everything', 'pause the team', 'freeze everything', 'shut it down',
-    'Stop everything stop absolutely everything', 'I said stop everything RIGhT now', 'GRT ALL AGENT STOPPED NOW', 'So stop do nothing',
-    'stop everything, do not start anything', 'stop all the agents and do not restart them',
-    'can you stop everything', 'could you pause the team?', 'please can you stop everything', 'stop all agents until I say', 'stop unless I say otherwise', 'stop everything until I tell you', 'will you stop everything', 'can you stop everything?', 'I want all agents stopped', 'get everything stopped'];
-  const refused = ['do not stop', "don't ever stop", 'never stop', "I don't want you to stop", 'unstoppable', 'stop waiting and start the team', 'why did you stop',
-    'stop asking me', 'stop telling me what to do', 'stop talking about the vault', 'stop the build when it is red', 'stop everything and keep working',
-    'how did you stop', 'did you stop the builders', 'when did the team stop', 'stop once the PR merges', 'stop unless the build is green', 'stop until tomorrow', 'stop apologising', 'why did you stop?', 'so why did you stop everything', 'has the team stopped', 'should we stop everything?', 'you stopped everything?', 'everything stopped?', 'you stopped everything', 'everything stopped', 'can you tell me why you stopped', 'can you explain why it stopped', 'i wonder why you stopped', 'I asked why you stopped', 'hows come you stopped', 'how come you stopped'];
-  for (const q of accepted) assert.equal(OW.stopRecordFor('dec-a-000001', store, { verifyRecord: verifyAs(q) }).ok, true, `accept: ${q}`);
-  for (const q of refused) assert.equal(OW.stopRecordFor('dec-a-000001', store, { verifyRecord: verifyAs(q) }).ok, false, `refuse: ${q}`);
+  const of = (q, o) => OW.stopRecordFor('dec-a-000001', store, { verifyRecord: verifyAs(q), ...o });
+  for (const q of ['shut it all down', 'pause the team until tomorrow', 'can you stop everything?']) assert.equal(of(q).ok, true, q);
+  const near = of('stop when the build is red');
+  assert.deepEqual([near.ok, near.ask], [false, true]);
+  assert.match(near.why, /ask the owner now, with AskUserQuestion and this input, and start nothing new until it is answered: \{"questions":/);
+  assert.deepEqual([of('did you stop?').ok, of('did you stop?').ask], [false, undefined]);
+  // one in force, read again: near words hold it, a question does not
+  assert.deepEqual([of('stop when the build is red', { near: true }).ok, of('did you stop?', { near: true }).ok], [true, false]);
+  assert.deepEqual([of('pause the team until tomorrow').value, of('shut it all down').value, of('stop and pause').value], ['paused', 'stopped', 'stopped']);
   // only a decision record
   for (const id of ['ans-a-000001', 'rev-a-000001', 'rat-a-000001', 'in-pc-000001']) assert.match(OW.stopRecordFor(id, store, { verifyRecord: verifyAs('stop') }).why, /not an owner decision record/);
   assert.equal(OW.stopRecordFor('dec-a-000001', store, { verifyRecord: verifyAs('stop everything') }).all, true);

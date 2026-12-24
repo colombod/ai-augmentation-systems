@@ -484,7 +484,7 @@ const STOP_WRITERS = ['chief-of-staff', 'host-manager'];
 function stopProblem(e, verifyRecord) {
   if (!e.record || !e.store) return 'no record or store';
   if (!['paused', 'stopped'].includes(e.value)) return `${e.record} is an owner stop order, which only pauses or stops`;
-  const r = require('./owner-words.js').stopRecordFor(e.record, e.store, { verifyRecord });
+  const r = require('./owner-words.js').stopRecordFor(e.record, e.store, { verifyRecord, near: true });
   return r.ok ? null : r.why;
 }
 // a resume made by the Chief of Staff that serves this project: read again from the store that holds the owner's Yes
@@ -538,9 +538,12 @@ function resumeServed({ root, who, record, store, verifyRecord, now }) {
 // { paused, by, stops } — an owner pause while its record holds. An open andon stops only its area (R-22),
 // never the whole team: it is listed in stops ({ trigger, area }) and does not pause.
 // beadOf(id) gives the bead (from bd) so the andon is read against its recorded evidence head.
-function activePause(root, { verifyRecord, g = read(root), warn = true, beadOf, maxLookups = Infinity } = {}) {
+// The owner's words near a stop hold as a pause does, until they are settled (lib/stop-ask.js); words: false leaves them out.
+function activePause(root, { verifyRecord, g = read(root), warn = true, beadOf, maxLookups = Infinity, words = true } = {}) {
   const owner = resolve(root, 'pause', { g, verifyRecord, warn });
   if (['paused', 'stopped'].includes(owner.value)) return { paused: true, by: owner.from, ...(owner.held ? { held: owner.ignored } : {}) };
+  const said = words ? require('./stop-ask.js').unsettled(root, { g }) : [];
+  if (said.length) return { paused: true, by: `the owner's words in ${said[0].id} may ask for a stop and are not settled yet`, unsettled: said[0].id };
   const triggers = [...(Array.isArray(g.fields.pause_triggers) ? g.fields.pause_triggers : []), ...(g.fields.pause_trigger ? [g.fields.pause_trigger] : [])].filter((t) => t && t.trigger);
   // each distinct trigger once, each bead looked up once, and at most maxLookups bd calls, so the Stop
   // hook's time budget holds (Copilot round 3); past the cap the chain alone is read
@@ -560,15 +563,16 @@ function activePause(root, { verifyRecord, g = read(root), warn = true, beadOf, 
 // (hooks/scripts/role-gate.js, scripts/merge-gate.js check). As activePause reads it, and stricter where that reading
 // would call a pause it cannot check "off": a goal sheet that is there and does not parse, and a pause whose own
 // record cannot be verified now. An entry with no record at all was never the owner's and pauses nothing.
-function mergePause(root, { verifyRecord } = {}) {
+function mergePause(root, { verifyRecord, words = true } = {}) {
   const line = (x) => String((x && x.message) || x || '').split('\n')[0].slice(0, 200);
   let text = null;
   try { text = fs.readFileSync(path.join(root, GOAL_REL), 'utf8'); } catch (err) { if (err.code !== 'ENOENT') return `the owner's pause cannot be read (${line(err)})`; }
-  if (text === null) return null;
+  if (text === null) { const p = activePause(root, { verifyRecord, warn: false, maxLookups: 0, words }); return p.paused ? p.by : null; }
   let sheet;
   try { sheet = JSON.parse(text); } catch (err) { return `the owner's pause cannot be read (${GOAL_REL} is not JSON)`; }
   if (!sheet || typeof sheet !== 'object' || Array.isArray(sheet)) return `the owner's pause cannot be read (${GOAL_REL} is not a goal sheet)`;
-  const p = activePause(root, { verifyRecord, warn: false, maxLookups: 0 });
+  const p = activePause(root, { verifyRecord, warn: false, maxLookups: 0, words });
+  if (p.unsettled) return p.by;
   if (p.paused) return `the owner's pause is in force (${p.by})`;
   const e = sheet.fields && sheet.fields.pause;
   if (e && e.record && ['paused', 'stopped'].includes(e.value)) return `a pause of the owner's is written and cannot be verified (${line(resolve(root, 'pause', { verifyRecord, warn: false }).ignored || e.record)})`;
