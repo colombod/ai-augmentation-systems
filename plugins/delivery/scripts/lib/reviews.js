@@ -155,12 +155,13 @@ function scopeWarnings({ pr, lines, stories, threshold }) {
 // GitHub lists every run of a check on a head, so a failure that passed on a new run is still listed. A
 // check is its workflow name, its own name and the event that started it: a push run and a pull request
 // run test different code. A run stops counting only for a SUCCESS of the same check that started after
-// it had finished. Anything that cannot be told leaves both counting. Commit statuses and runs without a
+// it had finished, in another workflow run (one run can hold two jobs of one name). Anything that cannot be told leaves both counting. Commit statuses and runs without a
 // workflow name always count. gh's list has no event, so it is read from the run its detailsUrl names,
 // and only when that decides something.
 const PASSED = ['SUCCESS', 'NEUTRAL', 'SKIPPED'];
 const RUN_URL = /^https:\/\/github\.com\/((?!\.\.?\/)[\w.-]+\/(?!\.\.?\/)[\w.-]+)\/actions\/runs\/(\d+)(?:\/|$)/;
 const up = (x) => String(x || '').toUpperCase();
+const runId = (c) => (RUN_URL.exec(String(c.detailsUrl || '')) || [])[2];
 
 // The reads of one ciOf call share a time limit: the gate runs inside a hook, which has its own.
 function eventReader({ readMs = 5000, totalMs = 10000 } = {}) {
@@ -187,7 +188,7 @@ function eventReader({ readMs = 5000, totalMs = 10000 } = {}) {
 // { replaced: true } when a later success stands for this failed run; else why it could not be told, if so.
 function replacement(c, rollup, eventOf) {
   if (!c.workflowName || !c.name || up(c.status) !== 'COMPLETED' || PASSED.includes(up(c.conclusion))) return {};
-  const successes = rollup.filter((n) => n.workflowName === c.workflowName && n.name === c.name && up(n.status) === 'COMPLETED' && up(n.conclusion) === 'SUCCESS');
+  const successes = rollup.filter((n) => n.workflowName === c.workflowName && n.name === c.name && up(n.status) === 'COMPLETED' && up(n.conclusion) === 'SUCCESS' && runId(n) && runId(n) !== runId(c));
   if (!successes.length) return {};
   const end = Date.parse(c.completedAt); // gh prints year 1 for a time that is not there
   const starts = successes.map((n) => Date.parse(n.startedAt));
