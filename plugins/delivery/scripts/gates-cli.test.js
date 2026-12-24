@@ -237,20 +237,15 @@ test('ready.js --sprint prints each story\'s share for the one question at decla
   const file = path.join(root, '.delivery', 'stories', 'vault-0n9-3.md');
   const other = path.join(root, '.delivery', 'stories', 'other.md');
   fs.writeFileSync(other, `${STORY}\n## Files and modules\n\n| Path | What to do |\n| :-- | :-- |\n| \`src/b.js\` | modify |\n| src/a.js | modify |\n`);
-  const answers = { draws_on: 'ex-shipped (the card list)', leaves_behind: 'one-off: a player brings the whole collection', reaches: 'the import summary in the chat' };
-  const bd = memBd([storyBead({ metadata: { answers } }), { id: 'ex-shipped', title: 'The card list', status: 'closed', labels: [] },
-    storyBead({ id: 'ex-other', title: 'Skip a broken row', metadata: { story_file: 'other.md', answers: { ...answers, leaves_behind: 'one-off: a player with one bad row still imports the rest', reaches: 'the skipped rows named in the chat' } } })]);
-  const r = await ready.main(['--sprint', file, other, '--project', root], { cwd: root, env, bd });
+  const r = await ready.main(['--sprint', file, other, '--project', root], { cwd: root, env });
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /Read at [0-9a-f]{12} of /);
-  assert.match(r.out, /ex-vault-0n9-3: 1\/2 live features affected: a\n/);
-  assert.match(r.out, /ex-other: at least 1\/2 live features affected: b \(not counted: 1 row\(s\) of its file table\)/);
+  assert.match(r.out, /vault-0n9-3\.md: 1\/2 live features affected: a\n/);
+  assert.match(r.out, /other\.md: at least 1\/2 live features affected: b \(not counted: 1 row\(s\) of its file table\)/);
   assert.match(r.out, /Sprint altogether: at least 2\/2/);
-  assert.match(r.out, /Decide now, take on all that work or prune first \(50% or more\): ex-vault-0n9-3, ex-other/);
-  // the owner reads the same in plain words, with no id
-  assert.match(r.out, /\nHalf of the product or more would change with "Import a collection", "Skip a broken row"\. Take on all that work, or simplify the product first\?\nHow much of the product changes is not fully known for "Skip a broken row"\. Go ahead\?\n/);
+  assert.match(r.out, /Decide now, take on all that work or prune first \(50% or more\): .*vault-0n9-3\.md, .*other\.md/);
   assert.match(r.out, /\nASK THE OWNER/);
-  const json = JSON.parse((await ready.main(['--sprint', file, '--json', '--project', root], { cwd: root, env, bd })).out);
+  const json = JSON.parse((await ready.main(['--sprint', file, '--json', '--project', root], { cwd: root, env })).out);
   assert.equal(json.ask, true);
   assert.equal((await ready.main(['--sprint', file, '--story', other, '--project', root], { cwd: root, env })).code, 2);
   assert.equal((await ready.main(['--sprint', file, '--record', '--project', root], { cwd: root, env })).code, 2);
@@ -263,9 +258,9 @@ test('ready.js --sprint prints each story\'s share for the one question at decla
   fs.writeFileSync(path.join(product, '.delivery', 'features.json'), JSON.stringify({ features: [{ id: 'solo', name: 'solo', anchors: ['src/a.js'] }] }));
   execFileSync('git', ['init', '-q'], { cwd: product });
   g2(product);
-  const apart = await ready.main(['--sprint', file], { cwd: root, env, bd, who: { ...whoFor(root, 'delivery-lead'), roleDir } });
+  const apart = await ready.main(['--sprint', file], { cwd: root, env, bd: memBd([storyBead()]), who: { ...whoFor(root, 'delivery-lead'), roleDir } });
   assert.match(apart.out, /1\/1 live features affected: solo/);
-  assert.equal((await ready.main(['--sprint', path.join(root, 'none.md'), '--project', root], { cwd: root, env, bd })).code, 1);
+  assert.equal((await ready.main(['--sprint', path.join(root, 'none.md'), '--project', root], { cwd: root, env })).code, 1);
   assert.equal((await ready.main(['--sprint', '--project', root], { cwd: root, env })).code, 2);
 });
 

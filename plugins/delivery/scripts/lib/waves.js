@@ -327,7 +327,7 @@ function rank(candidates, { beads = [], budget = { set: false }, team, storyOf =
     // what it draws on, leaves behind and brings to a customer (R-41), compared in that order; size only breaks ties
     const w3 = CW.worth(c, (id) => beads.find((b) => b.id === id) || null, built);
     reasons.push(...w3.reasons);
-    const lacks = CW.lacks(c);
+    const lacks = CW.lacks({ ...c, size: story && story.meta && story.meta.size });
     // admission: the same findings lib/daily-plan.js claimAdmission reads, so select and the Delivery
     // Manager's pass offer the same work (review I-5)
     const reason = isNew ? reasonOf(area) : null;
@@ -337,7 +337,7 @@ function rank(candidates, { beads = [], budget = { set: false }, team, storyOf =
     if (!refused) for (const x of found) if (['new-area', 'new-area-lean', 'outside-wave'].includes(x.code)) warnings.push(x.detail);
     if (reason) reasons.push(`area reason: ${reason.by}`);
     const est = B.estimate(c, { t, team });
-    return { id: c.id, title: c.title, tier, score, reasons, refused, warnings, estimate: est.units, worth: w3.order, ...(lacks.length ? { lacks: `${CW.lackText(lacks)}. Run: ${CW.supply(c.id, lacks)}` } : {}), waits: Boolean(w && x.current && w > x.current) };
+    return { id: c.id, title: c.title, tier, score, reasons, refused, warnings, estimate: est.units, worth: w3.order, ...(lacks.length ? { lacks: CW.lackText(lacks), supply: CW.supply(c.id, lacks) } : {}), waits: Boolean(w && x.current && w > x.current) };
   });
   const by = (p, q) => q.worth.reduce((n, v, i) => n || v - p.worth[i], 0);
   return out.sort((p, q) => (Boolean(p.refused) - Boolean(q.refused)) || ((q.tier === 1) - (p.tier === 1)) || (p.waits - q.waits) || by(p, q) || (p.tier - q.tier) || (q.score - p.score) || (p.estimate - q.estimate) || String(p.id).localeCompare(String(q.id)));
@@ -385,9 +385,7 @@ function contextFor(root, { bd, team, beads = [], verifyRecord, budget, now, dea
       try {
         const inp = C.gateInputs(root, b, { bd, team });
         const isStory = G.isStoryBead(b);
-        // a story made since the question exists (materialise.js marks it) starts with its answers only
-        const m = isStory && b.status === 'open' && (b.metadata || {}).asks_answers ? CW.lacks(b) : [];
-        return [...(m.length ? [block('answers-missing', 'R-41', `${b.id} lacks an answer: ${CW.lackText(m)}`)] : []), ...(isStory && inp.story ? G.readyFindings({ story: inp.story, surfaces: inp.surfaces, surfaceMissing: inp.surfaceMissing, bead: b, checkScript: inp.checkScript }) : []),
+        return [...(isStory && inp.story ? G.readyFindings({ story: inp.story, surfaces: inp.surfaces, surfaceMissing: inp.surfaceMissing, bead: b, checkScript: inp.checkScript }) : []),
           ...G.claimDivergence({ story: isStory ? inp.story : null, isStory, bead: b, parent: inp.parent, parentStory: inp.parentStory })].filter((x) => x.level === 'block');
       } catch (err) { return []; }
     },

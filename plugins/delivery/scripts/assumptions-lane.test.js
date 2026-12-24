@@ -29,7 +29,7 @@ function setup() {
   fs.writeFileSync(A.fileOf(root, 'vault'), register(row('A-8', FILE_HANDOFF, 'external-host', 'vault-0n9-3#1 vault-0n9-3#2')));
   const plan = planGraph({ prefix: 'ex', initiative: 'vault', sha: 'abc1234', roadmap: { phases: [{ number: '1', name: 'Collections', items: [] }] },
     stories: [], spikes: parseSpikes(ARCH), assumptions: A.loadRegister(root, 'vault').rows });
-  const meta = { roadmap_ref: 'vault/roadmap.md@abc1234 phase 1', surface: 'S1', area: 'collection' };
+  const meta = { roadmap_ref: 'vault/roadmap.md@abc1234 phase 1', surface: 'S1', area: 'collection', answers: { draws_on: 'nothing: the first intake', leaves_behind: 'one-off: a player brings a whole collection', reaches: 'the import summary' } };
   const beads = {
     'ex-vault-0n9-3': { id: 'ex-vault-0n9-3', parent: 'ex-vault-ph1', labels: ['roadmap', 'phase-1', 'story'], metadata: { ...meta, story: 'vault-0n9-3', story_file: 'vault-0n9-3.md' } },
     'ex-vault-0n9-4': { id: 'ex-vault-0n9-4', parent: 'ex-vault-ph1', labels: ['roadmap', 'phase-1', 'story'], metadata: { ...meta, story: 'vault-0n9-4', story_file: 'vault-0n9-4.md' } },

@@ -122,7 +122,7 @@ async function main(argv, { cwd = process.cwd(), env = process.env, who: given, 
   const refused = ranked.filter((r) => r.refused);
   if (refused.length) { lines.push('Not now:'); for (const r of refused) lines.push(`- ${r.id}: ${r.refused}`); }
   const asked = ranked.filter((r) => r.lacks);
-  if (asked.length) { lines.push('Answers missing (the Product Manager supplies them; a sprint takes no item without them):'); for (const r of asked) lines.push(`- ${r.id}: ${r.lacks}`); }
+  if (asked.length) { lines.push('Answers missing (the Product Manager supplies them; no item is first made ready without them):'); for (const r of asked) lines.push(`- ${r.id}: ${r.lacks}`, `  Run: ${require('./lib/reviews.js').cmd('ready.js', r.supply.replace(/^ready\.js /, ''), who.root)}`); }
   const warns = ranked.flatMap((r) => r.warnings.map((w) => `${r.id}: ${w}`));
   if (warns.length) { lines.push('Warnings:'); for (const w of warns) lines.push(`- ${w}`); }
   if (!ranked.length) lines.push('Nothing ready.');

@@ -28,6 +28,7 @@ const ARCH = `# Architecture\n\n## Spikes\n\n| # | Question to answer | Decision
 | 1 | What does the tool receive when a player attaches a CSV in ChatGPT plain chat? | how the intake reads the file | an https link: build the download intake; a local path or nothing: change the design to paste-in; no answer in the box: stop | PM | 1 hour | | A-8 |
 | 2 | Does a 5,000-line paste arrive whole? | the paste-in intake | whole: build it; cut: split the paste | DM | 1 hour | | A-10 |\n`;
 const OTHER = STORY.replace('id: vault-0n9-3', 'id: vault-0n9-4').replace('Import a collection by dropping a CSV in the chat', 'Show the collection summary');
+const ANSWERS = { draws_on: 'nothing: the first intake', leaves_behind: 'one-off: a player brings a whole collection', reaches: 'the import summary' };
 // owner records: -30 is scoped to the file hand-off spike, -31 to nothing
 const scoped = (beads) => ({ ok: true, chain: [{ kind: 'decision', scope: { beads, labels: [] } }, { kind: 'input', source: 'human', text: '' }] });
 const VERIFY = (root, id) => (id === 'dec-chief-of-staff-30' ? scoped(['ex-vault-spike-a-8']) : id === 'dec-chief-of-staff-31' ? scoped([]) : { ok: false, error: 'not found' });
@@ -43,8 +44,8 @@ function setup(rows, { arch = ARCH } = {}) {
     stories: [{ id: 'vault-0n9-3', title: 'Import', phase: '1', dependsOn: [], file: 'vault-0n9-3.md' }, { id: 'vault-0n9-4', title: 'Summary', phase: '1', dependsOn: [], file: 'vault-0n9-4.md' }],
     spikes: parseSpikes(arch), assumptions: A.loadRegister(root, 'vault').rows });
   const spikes = plan.beads.filter((b) => b.labels.includes('spike')).map((b) => ({ ...b, status: 'open' }));
-  const bd = memBd([storyBead({ status: 'open', assignee: null, metadata: { story: 'vault-0n9-3' } }),
-    storyBead({ id: 'ex-vault-0n9-4', status: 'open', assignee: null, metadata: { story: 'vault-0n9-4', story_file: 'vault-0n9-4.md' } }), ...spikes]);
+  const bd = memBd([storyBead({ status: 'open', assignee: null, metadata: { story: 'vault-0n9-3', answers: ANSWERS } }),
+    storyBead({ id: 'ex-vault-0n9-4', status: 'open', assignee: null, metadata: { story: 'vault-0n9-4', story_file: 'vault-0n9-4.md', answers: ANSWERS } }), ...spikes]);
   const t = { root, team, plan, bd, verify: VERIFY };
   const v = (...x) => t.verify(...x);
   t.who = (roleId, n = '') => ({ root, team, roleId, instance: `${roleId}${n}`, actor: `dev@pc/${roleId}${n}` });

@@ -3,13 +3,12 @@
 //   ready.js <bead> [--record [--owner-record dec-...]] [--json] [--project <root>]
 //   ready.js --story <story file> [--initiative <slug>] [--json] [--project <root>]
 //   ready.js <bead> --draws-on <..> --leaves <..> --reaches <..> [--name <..>]   why it is worth doing now (lib/compounding.js)
-//   ready.js --sprint <bead or story file>... | --sprint --package <sprint package>  [--owner-record dec-...]
-//            what a sprint declaration puts to the owner, refused while an item lacks an answer; with --package (the
-//            Delivery Manager) the items are the rows of the package's Scope table, and the declaration is written into it
+//   ready.js --sprint <bead or story file>... [--project <root>]   what a sprint puts to the owner: its impact and, in a
+//            role session, one line for each item. Without a role session: story files, and their impact only
 // Missing sections (but for Impact decisions, R-35) and mechanism-worded criteria are warnings, a divergence (D1, D2, D4) is a block:
 // criteria resting on an external-host assumption still assumed, or on a spike result its decision
 // owner has not acknowledged, or on a refuted assumption (the register, lib/assumptions.js).
-// Without --record it only reports. --record (the Delivery Manager's role session) stamps the hash of
+// Without --record it only reports. The first --record of an open item is refused while an answer is missing. --record (the Delivery Manager's role session) stamps the hash of
 // the agreed criteria and requirements that the claim and close checks compare, writes what is still
 // wrong to the ledger and resolves what was fixed; re-recording changed criteria needs a verified
 // owner record and drops an earlier state-verified.
@@ -36,15 +35,15 @@ function forSurface(findings, { root, initiative, story, bead }) {
   return declared ? findings : findings.filter((f) => !CUSTOMER_KINDS.includes(f.code));
 }
 
-const USAGE = 'usage: ready.js <bead> [--record [--owner-record dec-...]] [--json] | ready.js --story <file> [--initiative <slug>] | ready.js <bead> --draws-on <..> --leaves <..> --reaches <..> | ready.js --sprint <bead or story file>... | ready.js --sprint --package <file> [--owner-record dec-...]';
-const ANSWERS = { draws_on: 'draws_on', leaves: 'leaves_behind', reaches: 'reaches', name: 'name' };
+const USAGE = 'usage: ready.js <bead> [--record [--owner-record dec-...]] [--json] | ready.js --story <file> [--initiative <slug>] | ready.js <bead> --draws-on <..> --leaves <..> --reaches <..> [--name <..>] | ready.js --sprint <bead or story file>...';
+const ANSWERS = { draws_on: 'draws_on', leaves: 'leaves_behind', reaches: 'reaches', name: 'name' }; // option -> key in metadata.answers
 
 function parse(argv) {
   const out = { _: [], flags: new Set() };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--record' || a === '--json' || a === '--sprint') out.flags.add(a.slice(2));
-    else if (['--owner-record', '--story', '--initiative', '--project', '--package', '--draws-on', '--leaves', '--reaches', '--name'].includes(a)) { if (argv[i + 1] === undefined) throw new Error(`${a} needs a value`); out[a.slice(2).replace('-', '_')] = argv[++i]; }
+    else if (['--owner-record', '--story', '--initiative', '--project', '--draws-on', '--leaves', '--reaches', '--name'].includes(a)) { if (argv[i + 1] === undefined) throw new Error(`${a} needs a value`); out[a.slice(2).replace('-', '_')] = argv[++i]; }
     else if (a.startsWith('--')) throw new Error(`unknown option ${a}`);
     else out._.push(a);
   }
@@ -62,7 +61,7 @@ function render(id, findings, extra, json) {
   if (json) return JSON.stringify({ id, ready: !findings.some((f) => f.level === 'block'), findings, ...extra }, null, 2);
   const blocks = findings.filter((f) => f.level === 'block');
   const head = blocks.length ? `${id}: not ready (${blocks.length} divergence(s))` : `${id}: ready${findings.length ? ` with ${findings.length} warning(s)` : ''}`;
-  return [head, ...findings.map((f) => `  ${f.level} ${f.rule} ${f.code}: ${f.detail}${f.warning ? ` [${f.warning}]` : ''}`), ...(extra.impact ? [`  ${extra.impact}`] : []), ...(extra.recorded ? [`  recorded criteria hash ${extra.recorded}`] : [])].join('\n');
+  return [head, ...findings.map((f) => `  ${f.level} ${f.rule} ${f.code}: ${f.detail}${f.warning ? ` [${f.warning}]` : ''}`), ...(extra.impact ? [`  ${extra.impact}`] : []), ...(extra.recorded ? [`  recorded criteria hash ${extra.recorded}`] : []), ...(extra.owner ? [`The owner reads: ${extra.owner}`] : []), ...(extra.run ? [`Run: ${extra.run}`] : [])].join('\n');
 }
 
 // What the story's "Files and modules" reach, at the project's HEAD: { sha, features: [{ id, hops }],
@@ -135,11 +134,11 @@ function whatExists(who, store) {
   const beads = store.list({ all: true });
   const byId = new Map(beads.map((b) => [b.id, b]));
   let feats = null;
-  const ctx = { beads, ids: [...byId.keys()], beadOf: (id) => byId.get(id) || null, unread: null };
+  const ctx = { beads, beadOf: (id) => byId.get(id) || null, unread: '' };
   ctx.featureOf = (name) => {
     if (!feats) {
       feats = [];
-      try { feats = require('./lib/features.js').featuresOf(require('./lib/codemap.js').buildMap(productRepo(who), 'HEAD')); } catch (err) { ctx.unread = String(err.message).split('\n')[0]; }
+      try { feats = require('./lib/features.js').featuresOf(require('./lib/codemap.js').buildMap(productRepo(who), 'HEAD')); } catch (err) { ctx.unread = ` (the product's features could not be read: ${String(err.message).split('\n')[0]})`; }
     }
     const want = String(name).toLowerCase();
     const f = feats.find((x) => [x.id, x.name].some((n) => String(n || '').toLowerCase() === want) || String(x.id).toLowerCase().endsWith(`:${want}`));
@@ -148,99 +147,44 @@ function whatExists(who, store) {
   return ctx;
 }
 const cmdOf = (who, line) => require('./lib/reviews.js').cmd('ready.js', line.replace(/^ready\.js /, ''), who.root);
-const unreadLine = (ctx) => (ctx.unread ? [`The product's features could not be read (${ctx.unread}).`] : []);
+const storyPath = (who, b) => { const f = (b.metadata || {}).story_file; return f ? path.join(who.root, '.delivery', 'stories', path.basename(String(f))) : null; };
+// the item with its story's size: one made by hand has no size label
+function sized(who, b) {
+  try { return { ...b, size: G.parseStory(fs.readFileSync(storyPath(who, b), 'utf8')).meta.size }; } catch (err) { return b; }
+}
 
+// --draws-on, --leaves, --reaches, --name: what is right is recorded, what is not is named with everything still missing
 function answer(a, bead, who, store, now) {
   const p = writerProblem(who, ['product-manager', 'delivery-lead']);
   if (p) return { code: 1, out: `ready.js: ${p.replace("the Delivery Manager's", "the Product Manager's or the Delivery Manager's")}` };
   const ctx = whatExists(who, store);
-  const answers = { ...CW.answersOf(bead), ...Object.fromEntries(Object.entries(ANSWERS).filter(([k]) => a[k] !== undefined).map(([k, key]) => [key, a[k].trim()])) };
-  const next = { ...bead, metadata: { ...(bead.metadata || {}), answers } };
-  const given = Object.entries(ANSWERS).filter(([k]) => a[k] !== undefined).map(([, key]) => key);
-  const missing = CW.lacks(next, ctx);
-  const wrong = missing.filter((m) => given.includes(m.ask.key));
-  if (wrong.length) return { code: 1, out: [`ready.js: not recorded on ${bead.id}: ${CW.lackText(wrong)}.`, ...unreadLine(ctx), `Run: ${cmdOf(who, CW.supply(bead.id, wrong))}`].join('\n') };
-  store.update(bead.id, { metadata: { ...next.metadata, answers: { ...answers, at: now || new Date().toISOString(), by: who.instance } } });
-  return { code: 0, out: missing.length ? `${bead.id}: recorded; still missing: ${CW.lackText(missing)}.\nRun: ${cmdOf(who, CW.supply(bead.id, missing))}` : `${bead.id}: recorded. The owner reads: ${CW.sentence(next, ctx)}` };
+  const given = Object.fromEntries(Object.entries(ANSWERS).filter(([k]) => a[k] !== undefined).map(([k, key]) => [key, a[k].trim()]));
+  const withAnswers = (answers) => sized(who, { ...bead, metadata: { ...(bead.metadata || {}), answers } });
+  const wrong = CW.lacks(withAnswers({ ...CW.answersOf(bead), ...given }), { ...ctx, fresh: true }).filter((m) => given[m.ask.key] !== undefined);
+  for (const m of wrong) delete given[m.ask.key];
+  const next = withAnswers({ ...CW.answersOf(bead), ...given, at: now || new Date().toISOString(), by: who.instance });
+  const kept = Object.keys(given).length > 0;
+  if (kept) store.update(bead.id, { metadata: next.metadata });
+  const left = [...wrong, ...CW.lacks(next, ctx).filter((m) => !wrong.some((w) => w.ask.key === m.ask.key))];
+  if (!left.length) return { code: 0, out: `${bead.id}: recorded.\nThe owner reads: ${CW.sentence(next, ctx)}` };
+  return { code: wrong.length ? 1 : 0, out: `${bead.id}: ${kept ? 'recorded, but it still lacks' : 'nothing recorded; it lacks'} ${CW.lackText(left)}${ctx.unread}.\nRun: ${cmdOf(who, CW.supply(bead.id, left))}` };
 }
 
-function declareSprint(a, who, { cwd, bd, now, verifyRecord }) {
-  const file = a.package && path.resolve(cwd, a.package);
-  if (a.story || a.flags.has('record') || Boolean(file) === Boolean(a._.length)) return { code: 2, out: USAGE };
-  const refuse = (...lines) => ({ code: 1, out: lines.join('\n') });
-  if (file) { const p = writerProblem(who); if (p) return refuse(`ready.js: ${p}`); }
-  const store = bd || require('./lib/bd.js').makeBd({ cwd: who.root });
-  let ctx;
-  try { ctx = whatExists(who, store); } catch (err) { return refuse(`ready.js: the sprint is not declared: bd could not be read (${String(err.message).split('\n')[0]}).`); }
-  // an item by its id, or by its story: a file, or the story id
-  const itemOf = (ref) => {
-    const base = path.basename(ref).replace(/\.md$/, '');
-    return ctx.beadOf(ref) || ctx.beads.find((b) => (b.metadata || {}).story_file === `${base}.md`) || ctx.beads.find((b) => (b.metadata || {}).story === base) || null;
-  };
-  let named;
-  if (file) {
-    if (!CW.PACKAGE.test(file.split(path.sep).join('/'))) return refuse(`ready.js: ${a.package} is not a sprint package: .delivery/sprints/<n>-<slug>.md`);
-    let text;
-    try { text = fs.readFileSync(file, 'utf8'); } catch (err) { return refuse(`ready.js: cannot read ${a.package}: write the package first`); }
-    named = CW.scopeRows(text).map((cells) => ({ ref: cells.filter(Boolean).join(' | '), bead: cells.flatMap((c) => c.split(/[\s`,()]+/)).filter(Boolean).map(itemOf).find(Boolean) || null }));
-    if (!named.length) return refuse(`ready.js: ${a.package} names no item: under "## Scope", one table row for each item, with its id or its story file`);
-  } else named = a._.map((ref) => ({ ref, bead: itemOf(ref) }));
-  const unknown = named.filter((n) => !n.bead);
-  const items = [...new Map(named.filter((n) => n.bead).map((n) => [n.bead.id, n.bead])).values()];
-  const same = CW.copied(items);
-  const missing = items.map((b) => { const m = CW.lacks(b, ctx); return { b, m: [...m, ...(same.get(b.id) || []).filter((x) => !m.some((y) => y.ask.key === x.ask.key))] }; }).filter((x) => x.m.length);
-  if (unknown.length || missing.length) {
-    return refuse(`The sprint is not declared: ${unknown.length + missing.length} of ${unknown.length + items.length} items lack an answer.`,
-      ...unknown.map((n) => `- "${n.ref}": no such item (a story gets its item from /delivery:materialise)`),
-      ...missing.flatMap(({ b, m }) => [`- ${b.id}: ${CW.lackText(m)}`, `  Run: ${cmdOf(who, CW.supply(b.id, m))}`]), ...unreadLine(ctx));
-  }
-  const reached = items.some(CW.reachesCustomer);
-  let record = null;
-  if (a.owner_record) {
-    record = require('./lib/gate-context.js').ownerRecord(who.root, a.owner_record, verifyRecord);
-    const scope = record.ok ? (record.head.scope || {}).beads || [] : [];
-    // the owner's word about another sprint says nothing about this one
-    if (record.ok && !items.every((b) => scope.includes(b.id))) record = { ok: false, why: `${a.owner_record} is not about this sprint: record it with --scope ${items.map((b) => `bead:${b.id}`).join(',')}` };
-    if (!record.ok) return refuse(`The sprint is not declared: ${record.why}.`);
-  }
-  const { impact, plain } = impactOf(items, who);
-  const questions = [...plain, ...(reached || record ? [] : ['None of these reaches a customer yet. Go ahead with them anyway, or put something customers can use in the sprint first?'])];
-  const say = [`The next sprint has ${items.length === 1 ? 'one change' : `${items.length} changes`}:`, ...items.map((b) => `- ${CW.sentence(b, ctx)}`), ...questions];
-  const refused = !reached && !record;
-  const last = refused ? `The sprint is not declared: no item reaches a customer. ASK THE OWNER, with the lines "For the owner" and nothing added; then run it again with --owner-record <the record of the answer>, scoped to ${items.map((b) => `bead:${b.id}`).join(',')}.`
-    : impact.ask ? 'ASK THE OWNER before declaring the sprint, with the lines "For the owner" and nothing added.' : 'Nothing to ask the owner. When the sprint is reported to them, use the lines "For the owner".';
-  const lines = [...impact.lines.slice(0, -1), '', 'For the owner:', ...say];
-  if (file && !refused) CW.declare(file, [...lines, ...(a.owner_record ? ['', `Owner's record: ${a.owner_record}`] : [])]);
-  const out = [...lines, '', ...(file && !refused ? [`Declared in ${a.package}: ${items.map((b) => b.id).join(', ')}.`] : []), last];
-  return { code: refused ? 1 : 0, out: a.flags.has('json') ? JSON.stringify({ ...impact, lines: out, owner: say, ask: impact.ask || refused, items: items.map((b) => b.id) }) : out.join('\n') };
-}
-
-// What the sprint reaches: the lines for the package, and the same in plain words for the owner. An item with no story
-// file names no files, so its reach is said to be unread and asks nothing.
-function impactOf(items, who) {
-  const stories = [];
-  const bare = [];
-  for (const b of items) {
-    const f = (b.metadata || {}).story_file;
-    let text = null;
-    try { text = f ? fs.readFileSync(path.join(who.root, '.delivery', 'stories', path.basename(String(f))), 'utf8') : null; } catch (err) { text = ''; }
-    if (text === null) { bare.push(b); continue; }
-    const reach = storyReach(productRepo(who), text);
-    // a row of the file table nobody could read would make the story look smaller than it is
-    const unread = unreadRows(text);
-    if (unread && reach.live) reach.live.uncounted = [...reach.live.uncounted, `${unread} row(s) of its file table`];
-    stories.push({ name: b.id, reach });
-  }
-  const impact = stories.length ? ID.sprint(stories) : { lines: ['Impact for this sprint:', ''], decide: [], unknown: [], ask: false };
-  const at = stories.map((x) => x.reach.sha).find(Boolean);
-  if (at) impact.lines.splice(1, 0, `Read at ${at.slice(0, 12)} of ${path.basename(productRepo(who))}`);
-  if (bare.length) impact.lines.splice(-1, 0, `  no story file, so their reach is not read: ${bare.map((b) => b.id).join(', ')}`);
-  const names = (ids) => items.filter((b) => ids.includes(b.id)).map((b) => `"${CW.nameOf(b)}"`).join(', ');
-  const plain = [];
-  if (impact.decide.length) plain.push(`Half of the product or more would change with ${names(impact.decide)}. Take on all that work, or simplify the product first?`);
-  else if (impact.ask && !impact.unknown.length) plain.push('Together these change half of the product or more. Take on all that work, or simplify the product first?');
-  if (impact.unknown.length) plain.push(`How much of the product changes is not fully known for ${names(impact.unknown)}. Go ahead?`);
-  return { impact, plain };
+// The items of a sprint in a team: { files, say, ask }, or { refused } with every missing answer at once
+function sprintItems(refs, who, store) {
+  const ctx = whatExists(who, store);
+  const named = refs.map((ref) => {
+    const base = path.basename(ref, '.md');
+    return { ref, bead: ctx.beadOf(ref) || ctx.beads.find((b) => path.basename(String((b.metadata || {}).story_file || ''), '.md') === base) || null };
+  });
+  const items = [...new Map(named.filter((n) => n.bead).map((n) => [n.bead.id, sized(who, n.bead)])).values()];
+  const wanting = [...named.filter((n) => !n.bead).map((n) => `- ${n.ref}: no such item, or no item has this story`),
+    ...items.filter(CW.asked).map((b) => ({ b, m: CW.lacks(b, ctx) })).filter((x) => x.m.length).map(({ b, m }) => `- ${b.id}: ${CW.lackText(m)}\n  Run: ${cmdOf(who, CW.supply(b.id, m))}`)];
+  if (wanting.length) return { refused: [`Not ready to put to the owner${ctx.unread}:`, ...wanting].join('\n') };
+  const none = !items.some(CW.reachesCustomer);
+  return { items: items.filter((b) => storyPath(who, b)), bare: items.filter((b) => !storyPath(who, b)).map((b) => b.id), none,
+    say: [`The next sprint has ${items.length === 1 ? 'one change' : `${items.length} changes`}:`, ...items.map((b) => `- ${CW.sentence(b, ctx)}`),
+      ...(none ? ['As far as we know, none of these reaches a customer yet. Go ahead, or first add something customers can use?'] : [])] };
 }
 
 async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyRecord, ask, who: given } = {}) {
@@ -248,7 +192,34 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
   const who = given || whoAmI({ cwd, env, project: a.project });
   if (!who.root) return { code: 2, out: 'ready.js: no project found; pass --project <root>' };
   const deps = { ask };
-  if (a.flags.has('sprint')) return declareSprint(a, who, { cwd, bd, now, verifyRecord });
+  if (a.flags.has('sprint')) {
+    if (!a._.length || a.story || a.flags.has('record')) return { code: 2, out: USAGE };
+    const team = who.roleId ? sprintItems(a._, who, bd || require('./lib/bd.js').makeBd({ cwd: who.root })) : null;
+    if (team && team.refused) return { code: 1, out: team.refused };
+    const stories = [];
+    for (const file of team ? team.items.map((b) => storyPath(who, b)) : a._) {
+      let text;
+      try { text = fs.readFileSync(path.resolve(cwd, file), 'utf8'); } catch (err) { return { code: 1, out: `ready.js: cannot read ${file}: a sprint is not declared on a story that cannot be read` }; }
+      const reach = storyReach(productRepo(who), text);
+      // a row of the file table nobody could read would make the story look smaller than it is
+      const unread = unreadRows(text);
+      if (unread && reach.live) reach.live.uncounted = [...reach.live.uncounted, `${unread} row(s) of its file table`];
+      stories.push({ name: path.relative(cwd, path.resolve(cwd, file)) || file, reach });
+    }
+    const r = ID.sprint(stories);
+    const at = stories.map((x) => x.reach.sha).find(Boolean);
+    if (at) r.lines.splice(1, 0, `Read at ${at.slice(0, 12)} of ${productRepo(who)}`);
+    if (team) {
+      const called = (names) => stories.flatMap((x, i) => (names.includes(x.name) ? [`"${CW.nameOf(team.items[i])}"`] : [])).join(', ');
+      const together = r.ask && !r.decide.length && !r.unknown.length;
+      const say = [...team.say, ...(r.decide.length || together ? [`${together ? 'Together these change half of the product or more' : `Half of the product or more would change with ${called(r.decide)}`}. Take on all that work, or simplify the product first?`] : []),
+        ...(r.unknown.length ? [`How much of the product changes is not fully known for ${called(r.unknown)}. Go ahead?`] : [])];
+      Object.assign(r, { ask: r.ask || team.none, owner: say });
+      r.lines.splice(-1, 1, ...(team.bare.length ? [`No story file, so reach not read: ${team.bare.join(', ')}`] : []), '', 'For the owner:', ...say, '',
+        r.ask ? 'ASK THE OWNER before the sprint starts, with the lines "For the owner" and nothing added.' : 'Nothing to ask the owner. When the sprint is reported to them, use the lines "For the owner".');
+    }
+    return { code: 0, out: a.flags.has('json') ? JSON.stringify(r) : r.lines.join('\n') };
+  }
   if (a.story) {
     const story = G.parseStory(fs.readFileSync(path.resolve(cwd, a.story), 'utf8'));
     const s = a.initiative ? loadSurface(who.root, a.initiative) : { surfaces: [], missing: true, problems: [] };
@@ -295,6 +266,17 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
   const ownerRecord = (rid) => require('./lib/gate-context.js').ownerRecord(who.root, rid, verifyRecord);
   findings.push(...ID.check({ text: storyText, reach, root: who.root, ownerRecord }), ...impact.findings, ...fenceFindings(productRepo(who), reach, storyText, ownerRecord));
   const extra = impact.line ? { impact: impact.line } : {};
+  // why it is worth doing now, asked once: at the first record of an open item, the step every item with a story passes
+  const recording = record && !writerProblem(who);
+  if (CW.asked(bead)) {
+    const item = { ...bead, size: inp.story.meta.size };
+    const ctx = whatExists(who, store);
+    const left = CW.lacks(item, ctx);
+    if (left.length) {
+      findings.push({ level: recording ? 'block' : 'warn', code: 'answers-missing', rule: 'R-41', detail: `${CW.lackText(left)}${ctx.unread}${recording ? '' : ' (--record refuses it)'}` });
+      extra.run = cmdOf(who, CW.supply(id, left));
+    } else extra.owner = CW.sentence(item, ctx);
+  }
   if (record && !findings.some((f) => f.level === 'block')) {
     const wp = writerProblem(who);
     if (wp) return { code: 1, out: `ready.js: ${wp}` };
@@ -304,7 +286,7 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
     if (changed) {
       // the owner's record: a peer agent's message is never one (PR 54 review B-1)
       const v = a.owner_record ? require('./lib/gate-context.js').ownerRecord(who.root, a.owner_record, verifyRecord) : null;
-      if (!v || !v.ok) return { code: 1, out: `ready.js: ${id}'s criteria changed since they were made ready (D1).\nRe-record with an owner record: ready.js ${id} --record --owner-record <dec-...>${v ? ` (${v.why})` : ''}` };
+      if (!v || !v.ok) return { code: 1, out: `ready.js: ${id}'s criteria changed since they were made ready (D1).\nRe-record with an owner record: ${cmdOf(who, `${id} --record --owner-record <dec-...>`)}${v ? ` (${v.why})` : ''}` };
     }
     // the assumptions ready was recorded on: a later refutation holds the story until ready is re-recorded
     const stamp = asm.links.length || m.ready_assumptions ? { ready_assumptions: [...new Set(asm.links.map((l) => l.a.id))] } : {};

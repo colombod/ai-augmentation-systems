@@ -253,21 +253,6 @@ function writes(ref, branches, current) {
   return UNREAD.test(dst) ? 'unread' : 'yes';
 }
 
-// The sprint packages this push would bring to the plan's origin that no declaration stands in (ready.js --sprint
-// --package): those its commits add, and with a commit in the same command those that lie there. One that is on origin
-// already is a sprint under way and is never asked again. What git does not say goes ahead.
-function undeclared(dir, commits) {
-  const CW = require('../../scripts/lib/compounding.js');
-  const top = dir && fs.existsSync(dir) ? git(dir, ['rev-parse', '--show-toplevel']) : null;
-  const base = top && ['origin/HEAD', 'origin/main', 'origin/master', '@{upstream}'].find((r) => git(top, ['rev-parse', '--verify', '--quiet', r]) !== null);
-  if (!base) return [];
-  const list = (out) => (out || '').split('\0').filter((f) => CW.PACKAGE.test(`/${f}`));
-  const added = list(git(top, ['diff', '--name-only', '-z', '-M', '--diff-filter=A', `${base}...HEAD`]));
-  const lying = commits ? list(git(top, ['ls-files', '-z', '--others', '--exclude-standard'])).concat(list(git(top, ['diff', '--name-only', '-z', '-M', '--diff-filter=A', 'HEAD']))) : [];
-  const text = (f) => { if (!commits) return git(top, ['show', `HEAD:${f}`]); try { return fs.readFileSync(path.join(top, f), 'utf8'); } catch (err) { return null; } };
-  return [...new Set([...added, ...lying])].filter((f) => { const t = text(f); return t !== null && !CW.declared(t); });
-}
-
 // null, or why a push in these calls is refused and what to do instead
 function pushProblem(calls, who, { cwd } = {}) {
   let known = null;
@@ -290,10 +275,6 @@ function pushProblem(calls, who, { cwd } = {}) {
     const t = read(p, { dir: at === null ? null : home(state, at).dir, globals,
       current: globals.some((x) => x.startsWith('--git-dir')) && at !== null ? git(at, [...globals, 'symbolic-ref', '--quiet', '--short', 'HEAD']) : branchAt(state, at) });
     if (late) Object.assign(t, { keys: null, bare: t.bare || !p.refs.length }); // what git did not say in time is not known
-    if (t.keys && t.keys.some((k) => known.planning.has(k))) {
-      const [file] = undeclared(at === null ? null : home(state, at).dir, calls.some((c) => (gitOf(c) || {}).verb === 'commit'));
-      if (file) return `the sprint in ${file} is not declared, or its scope changed since.\nRun ${require('../../scripts/lib/reviews.js').cmd('ready.js', `--sprint --package ${file}`, who.root)} as a command of its own, then push: it names every item that lacks an answer and what supplies it.`;
-    }
     if (t.keys && !t.keys.some((k) => known.product.has(k) && !known.planning.has(k))) continue;
     const refs = t.refs.filter((r, i) => r !== 'tag' && t.refs[i - 1] !== 'tag');
     const hits = t.all ? ['yes'] : t.bare ? ['unread'] : refs.map((r) => writes(r, known.branches, t.current)).filter(Boolean);

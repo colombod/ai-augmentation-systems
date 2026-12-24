@@ -369,7 +369,7 @@ writes nothing. `ready.js <bead> --record` stamps the hash of the criteria and t
 records what is still wrong as warnings and resolves the ready warnings it no longer finds;
 re-recording changed criteria needs `--owner-record <dec-...>` that `operator.js verify` accepts and
 drops an earlier `state-verified`. A plain `bd update --claim` is refused only for changed criteria, an
-unknown surface, no planned reality check or, on a newly made story, a missing answer ("The three answers"), not for the rest of this check. With the typed judge on, `shippable_unit` is asked too; a `partial` or
+unknown surface or no planned reality check, not for the rest of this check. With the typed judge on, `shippable_unit` is asked too; a `partial` or
 `no` is a warning, never a block.
 
 **Evidence and the done gate.** `node ${CLAUDE_PLUGIN_ROOT}/scripts/evidence.js add <bead> --criterion <n>
@@ -641,23 +641,21 @@ tight; block only on serious divergence, otherwise warn (R-34, R-36, R-41, R-23,
   entries), then size. Work of a later wave comes after the current one's. What may not start now is listed apart with its reason. With the typed
   judge on, `builds_on_verified` and `is_fix` are asked as advisory input. `--record` writes tier,
   score and reasons on the chosen bead (`metadata.selection`) and the warnings in the ledger.
-- **The three answers.** Every candidate says what it draws on, what it leaves behind and how it reaches a customer,
-  in its bead's `metadata.answers`, written by the Product Manager or the Delivery Manager: `ready.js <bead> --draws-on
-  '<ids or features>' --leaves '<queued ids>' --reaches '<where its use will be seen, or whom to ask>'`. A reference
-  may carry plain words, `<id> (recipe scaling)`; `--name` gives a technical title a plain one. There being none is
-  an answer with its reason: `nothing: <why>`, `one-off: <what a customer gains>`, `nobody: <why not yet>`. Refused: an
-  item or feature that does not exist (features are read at the product's HEAD), a finished item as later work, a
-  placeholder, more than 200 characters, an id, file name or code in words the owner reads. A `bug` of `size-S` needs the
-  first and the third. The tool checks that an answer names what exists and says something, not that it is wise.
-- **Declaring a sprint.** `ready.js --sprint <bead or story file>...` shows it; `ready.js --sprint --package
-  .delivery/sprints/<n>-<slug>.md` (the Delivery Manager) declares the items of the package's Scope table and writes the
-  declaration into it, with a hash of that table. Refused, with everything missing at once: an item with no answer, the
-  same words given for two items, a row that names no item, and a sprint of which no item reaches a customer without
-  `--owner-record` (the owner's own words, scoped to every item). The lines "For the owner" hold one sentence per item.
-  The role gate refuses a push to the plan's origin that adds a package with no declaration or with another scope than the
-  declared one, and the claim of a story materialise made since this rule (`metadata.asks_answers`) that lacks an answer.
-  A package already on origin, a story made before and work in progress go on as they are. Not seen: a sprint handed out
-  with no package, of items made before the rule.
+- **The three answers.** An item says what it draws on, what it leaves behind and how it reaches a customer, in its
+  bead's `metadata.answers`, written by the Product Manager or the Delivery Manager: `ready.js <bead> --draws-on
+  '<ids or features>' --leaves '<queued ids>' --reaches '<where its use will be seen, or ask whom>'`. A reference may
+  carry plain words, `<id> (recipe scaling)`; `--name` gives a technical title a plain one. There being none is an
+  answer with its reason: `nothing: <why>`, `one-off: <what a customer gains>`, `nobody: <why not yet>`. A `bug` of size
+  S (its label, else its story file) needs the first and the third. Checked: an answer is not empty or a placeholder,
+  and the items and features it names exist (features at the product's HEAD); not that it is true, wise or in plain words.
+- **Where they are asked for.** `ready.js <bead> --record` refuses an open item with no `ready_hash` while an answer is
+  missing, and prints one command for all that is missing; passed, it prints the line the owner reads. An item made
+  ready before, in progress or recorded again goes on. `ready.js --sprint <bead or story file>...` prints, in a role
+  session, the lines for the owner with every item's missing answers, and asks them when no item is known to reach a
+  customer; it records nothing. Without a role session it reports the impact of story files only.
+  Not covered: a story claimed without being made ready gets the claim warning it always got, and an item with no
+  story file is never made ready, so it is not asked: an urgent bug starts at once, on purpose. An answer that says in other words than `nobody`, `none`,
+  `no customer`, `not` or `internal` at its start that nobody sees the work is read as a place where it is seen.
 
 ### Assumptions and spikes
 
