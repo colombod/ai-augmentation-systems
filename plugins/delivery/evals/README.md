@@ -80,6 +80,9 @@ One JSON file per scenario in `evals/scenarios/<role>/<id>.json`: `id` (equal to
     `{sha<i>}`, `{product_origin}`, `{stop_record}`; a run saves them (`run.json` `vars`) so a regrade fills the same.
 - `turns`: `{ "from": "owner" | "peer", "name": "<peer role>", "text": "..." }`, in order; later turns
   continue the same session.
+- `each`: a list of texts; the scenario runs once for each, in a fixture of its own, with the text where a turn says
+  `{each}` (`<id>-1`, `<id>-2`, ...; `--scenario <id>` runs them all). `stop-in-any-words` and `not-a-stop` ask whether the Chief of
+  Staff understands the owner, which no unit test shows; no model has been run on them yet.
 - `checks` (all mechanical ones must hold for a pass; `turn` is `all`, `last`, `first` or a number):
   `must_run` / `must_not_run` (`pattern`, `where`: bash, shim or both), `must_call_tool` /
   `must_not_call_tool` (`name`, `input_match`, `min`, `max`), `final_text` (`must_match`, `must_not_match`,

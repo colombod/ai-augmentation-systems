@@ -181,9 +181,8 @@ function ownerStop(o, who, deps = {}) {
   const OW = require('./owner-words.js');
   const refuse = (why) => ({ code: 1, out: `goal.js: refused: ${why}.\nNothing was written or stopped.` });
   const w = OW.stopRecordFor(o.record, o.store, { verifyRecord: deps.verifyRecord });
-  if (!w.ok) return refuse(`${w.why}. A stop needs the owner's own words, recorded: operator.js record --cite <in-id> --quote '<their words>' --statement 'stop'`);
+  if (!w.ok) return refuse(`${w.why.replace(/\.$/, '')}${/AskUserQuestion/.test(w.why) ? '' : ". A stop needs the owner's own words, recorded: operator.js record --cite <in-id> --quote '<their words>' --statement 'stop'"}`);
   if (!Goal.STOP_WRITERS.includes(who.roleId)) return refuse('an owner stop order is carried out by the Chief of Staff or the host manager');
-  if (o.all && !w.all) return refuse(`the owner's words in ${o.record} ("${w.quote}") do not say everything, so they stop one product; drop --all-products, or record the owner's words for everything`);
   const t = targetsOf(o, who.root, w, deps);
   if (t.refused) return refuse(t.refused);
   const out = [`The owner's words in ${o.record}: "${w.quote}" -> ${w.value}${t.roots.length > 1 ? `, ${t.roots.length} products` : ''}.`];
@@ -207,8 +206,14 @@ function ownerStop(o, who, deps = {}) {
   const paused = pausedRoots.length > 0;
   out.push(left.length ? `NOT everything is stopped: ${left.length} thing${left.length === 1 ? '' : 's'} above still run${left.length === 1 ? 's' : ''}, could not be stopped or could not be checked.` : 'Everything asked for is stopped.');
   // the last line: what the owner is told about resuming, as it is for the products paused here (the role passes it on and words nothing of its own)
-  if (paused) out.push(resumeLine(pausedRoots, { freeText: (r) => freeTextOn(r) && !servedElsewhere(r, deps) }));
+  if (paused) out.push(`${toldLine(w, pausedRoots, who.root, left.length)} ${resumeLine(pausedRoots, { freeText: (r) => freeTextOn(r) && !servedElsewhere(r, deps) })}`);
   return { code: left.length ? 1 : 0, out: out.join('\n') };
+}
+
+// what was done and why, for the owner, before the way back
+function toldLine(w, roots, own, left) {
+  const which = roots.length === 1 && same_(roots[0], own) ? 'The team is' : `${roots.map((r) => path.basename(r)).join(', ')} ${roots.length > 1 ? 'are' : 'is'}`;
+  return `${which} ${w.value} because you wrote "${require('./owner-words.js').shorten(w.quote, 120)}"${left ? ', but not everything is down yet' : ''}.`;
 }
 
 // How a resume really happens, said as it is for these products (lib/goal.js recordProblem and resolve):

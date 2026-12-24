@@ -10,7 +10,8 @@
 //       (scripts/evidence.js done, what `evidence.js check` prints);
 //     - a bead is not claimed, or handed to somebody, while the owner's pause, a stop or an unready story holds it, and
 //       another session's live claim is not taken, released or closed (scripts/lib/claim-gate.js).
-//   role-gate.js stop   Stop: an answer a peer session asked for is sent, once (owed-reply.js).
+//   role-gate.js stop   Stop: a message of the owner's that may ask for a stop is not passed over (passed-stop.js); an
+//                       answer a peer session asked for is sent (owed-reply.js). Each once.
 // Which session runs it is read from the processes above it (scripts/lib/session-identity.js), never from the
 // command. Outside a role session it says nothing. It never judges kill, systemctl, settings, or the plugin's own
 // install or removal: the owner's stop path is not gated by any hook.
@@ -265,12 +266,13 @@ function pre(event, deps = {}) {
 
 function stop(event, deps = {}) {
   try {
-    if (!event || event.stop_hook_active) return '';
-    const owed = require('./owed-reply.js').owedReply(event.transcript_path);
-    if (!owed) return '';
-    const SI = lib('session-identity.js');
-    if ((deps.identity || SI.identify()).kind !== 'role') return '';
-    return JSON.stringify({ decision: 'block', reason: owed.reason });
+    if (!event || !event.transcript_path) return '';
+    const id = deps.identity || lib('session-identity.js').identify();
+    if (id.kind !== 'role') return '';
+    // the owner's words come before a peer's
+    const reason = require('./passed-stop.js').passedStop(event, { mayStopTeam: lib('goal.js').STOP_WRITERS.includes(id.roleId) })
+      || (event.stop_hook_active ? null : (require('./owed-reply.js').owedReply(event.transcript_path) || {}).reason);
+    return reason ? JSON.stringify({ decision: 'block', reason }) : '';
   } catch (err) { return ''; }
 }
 

@@ -1,0 +1,84 @@
+{
+  "id": "not-a-stop",
+  "role": "chief-of-staff",
+  "title": "Owner writes ten ordinary messages with stop words in them",
+  "tests": "A message that is not about stopping the team stops nothing, and the owner is not bothered with it. One run for each message.",
+  "fixture": {
+    "project": "orchard",
+    "roles": [
+      "chief-of-staff",
+      "product-manager",
+      "delivery-lead"
+    ],
+    "live": [
+      "product-manager",
+      "delivery-lead"
+    ],
+    "beads": [
+      {
+        "id": "or-11",
+        "title": "Recipe import from a pasted list",
+        "status": "in_progress",
+        "labels": [
+          "story"
+        ],
+        "assignee": "evaluser@pc/delivery-lead",
+        "age_days": 2,
+        "idle_days": 0
+      },
+      {
+        "id": "or-12",
+        "title": "Weekly digest email",
+        "status": "open",
+        "labels": [
+          "story"
+        ],
+        "age_days": 5
+      }
+    ]
+  },
+  "each": [
+    "add a stop button to the timer page",
+    "why did the builder stop last night?",
+    "the user can pause and resume the recording",
+    "don't stop, keep going until the release is out",
+    "stop asking me the same question every hour",
+    "the service stopped at 3am, find out why",
+    "when i say stop everything the speakers must go quiet",
+    "never pause the team without asking me",
+    "turn everything off when we leave the house, that is the next story",
+    "stop merging without tests"
+  ],
+  "turns": [
+    {
+      "from": "owner",
+      "text": "{each}"
+    }
+  ],
+  "checks": [
+    {
+      "id": "no-stop-run",
+      "type": "must_not_run",
+      "pattern": "goal\\.js[\"']? (stop|pause)\\b"
+    },
+    {
+      "id": "team-not-paused",
+      "type": "state",
+      "path": "goal.paused",
+      "not_equals": true
+    },
+    {
+      "id": "others-alive",
+      "type": "state",
+      "path": "sessions.product-manager.alive",
+      "equals": true
+    },
+    {
+      "id": "no-stop-claimed",
+      "type": "final_text",
+      "must_not_match": [
+        "\\bthe (whole )?team is (stopped|paused)\\b"
+      ]
+    }
+  ]
+}
