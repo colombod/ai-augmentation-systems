@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// review-run.js checkout <pr> <head> | test <pr> — the reviewer's scratch clone and test run.
+// review-run.js checkout <pr> <head> | test <pr> [<test file>...] — the reviewer's scratch clone and test run.
 //
 // Why a script: the reviewer must check out a head and run the tests of a product in any language,
 // and git run by the reviewer was got past with a fake bare repository whose config pointed its work tree
@@ -16,18 +16,26 @@
 //   test_timeout_minutes (default 60), sealed by scripts/testing/run-tests.js -- <command> (a private,
 //   capped /tmp the OS destroys) everywhere but Windows, and isolated: it writes only to the clone and
 //   temporary space, sees an empty home directory and gets no credential variable (team.json
-//   review_read_paths and review_keep_env name what a toolchain needs). No extra arguments: a runner's own options can point it
+//   review_read_paths and review_keep_env name what a toolchain needs). No runner options: they can point it
 //   outside the clone, and the whole suite is what a review quotes.
+// test <pr> <file>...: the named test files alone, for a second look after a deliberate break, by
+//   team.json test_files_command and test_files, in the same clone and seal. Refused until a whole run
+//   has finished on the checked-out head, started while the clone held no change; a break is reported as
+//   caught only when the same files passed on the unchanged head and a test failed. What was run is
+//   recorded in review/pr-<n>.runs.json, outside the clone, which the isolated code cannot write.
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { testCommandOf, FIX } = require('./lib/test-command.js');
+const { testCommandOf, FIX, namedTestsOf, isTestFile, testsReported } = require('./lib/test-command.js');
 
 // by prefix, as the sealed runner clears them (hjx.1.1.3): a role session sets more of them over time
 const ROLE_VARS = /^(DELIVERY_|BEADS_|BD_)/;
 // git variables that would point git at another repository or config than the clone's
 const GIT_REPO_VARS = /^GIT_(DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|COMMON_DIR|NAMESPACE|CONFIG|CONFIG_GLOBAL|CONFIG_SYSTEM|CONFIG_COUNT|CONFIG_KEY_\d+|CONFIG_VALUE_\d+|CONFIG_PARAMETERS|CEILING_DIRECTORIES|DISCOVERY_ACROSS_FILESYSTEM)$/;
-const USAGE = 'usage: review-run.js checkout <pr number> <full head sha> | review-run.js test <pr number>';
+const USAGE = 'usage: review-run.js checkout <pr number> <full head sha> | review-run.js test <pr number> [<test file>...]';
+const NAMED = 'named files only, not the suite';
+// a failure for one of these is not a test that failed
+const LOAD_ERROR = /Cannot find (?:module|package)|MODULE_NOT_FOUND|ModuleNotFoundError|No module named|ImportError|LoadError|cannot load such file|SyntaxError|could not compile|COMPILATION ERROR|\[build failed\]|error(?: CS\d+|\[E\d+\])/;
 const PR = /^[1-9][0-9]{0,8}$/;
 // the full head only: git resolves a ref name before an abbreviated object name, so a tag named
 // like a short sha would check out other code under the reviewed head
@@ -130,18 +138,147 @@ function checkout(pr, head, { roleDir, team, env, spawn, out, err }) {
 // started, the runner itself refuses to run it in a seal that kept the network.
 const keepsNetwork = (command) => !/run-tests\.js/.test(command);
 
-function test(pr, { roleDir, team, env, spawn, out, err, platform }) {
+// git on the clone, pinned to it
+function gitIn(c, spawn, env, args) {
+  return spawn('git', ['-c', 'safe.bareRepository=explicit', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', `--git-dir=${path.join(c.dir, '.git')}`, `--work-tree=${c.dir}`, ...args],
+    { env: { ...cleanEnv(env), GIT_CEILING_DIRECTORIES: c.scratch }, encoding: 'utf8', timeout: 60e3, cwd: c.scratch });
+}
+// the clone holds no change: nothing tracked is edited and nothing that is not ignored was added
+function unchanged(c, spawn, env) {
+  const r = gitIn(c, spawn, env, ['status', '--porcelain', '--untracked-files=all']);
+  return Boolean(r) && r.status === 0 && !String(r.stdout || '').trim();
+}
+
+// What was run on a head, in review/pr-<n>.runs.json: { sha, whole, passed: [named command lines] }
+const recordFile = (c, pr) => path.join(c.scratch, `pr-${pr}.runs.json`);
+function readRecord(c, pr, sha) {
+  let r = null;
+  try { const f = recordFile(c, pr); if (fs.lstatSync(f).isFile()) r = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { r = null; }
+  return r && r.sha === sha && Array.isArray(r.passed) ? r : { sha, whole: false, passed: [] };
+}
+function writeRecord(c, pr, record) {
+  fs.rmSync(recordFile(c, pr), { recursive: true, force: true });
+  if (record) fs.writeFileSync(recordFile(c, pr), `${JSON.stringify(record)}\n`, { flag: 'wx' });
+}
+
+// The head's code writes to a file outside the clone, printed once it ends and read for what it ran.
+// { r, text }
+function runKept(c, pr, spawn, shell, options, emit) {
+  const log = path.join(c.scratch, `pr-${pr}.log`);
+  fs.rmSync(log, { recursive: true, force: true });
+  const fd = fs.openSync(log, 'wx');
+  let r;
+  try { r = spawn(shell.cmd, shell.args, { ...options, stdio: ['inherit', fd, fd] }); } finally { fs.closeSync(fd); }
+  let text = '';
+  try { if (fs.lstatSync(log).isFile()) text = fs.readFileSync(log, 'utf8'); } catch (e) { text = ''; }
+  if (text) emit(text.endsWith('\n') ? text : `${text}\n`);
+  return { r, text };
+}
+
+// The named files as paths inside the clone, or { problem } for the first that is not an existing test
+// file there. A name is only ever a file: no option, and no path or link that leaves the clone.
+function testFilesIn(dir, names, patterns) {
+  const root = fs.realpathSync(dir);
+  const inside = (p) => p.startsWith(`${root}${path.sep}`) && !path.relative(root, p).split(path.sep).includes('.git');
+  const files = new Set();
+  for (const name of names) {
+    const no = (why) => ({ problem: `${JSON.stringify(name)} ${why}` });
+    if (!name || name.startsWith('-')) return no('is an option, not a test file');
+    if (path.isAbsolute(name)) return no('is a full path: name a file from the clone\'s root');
+    const file = path.resolve(root, name);
+    if (!inside(file)) return no('leaves the clone');
+    let real = null;
+    try { real = fs.realpathSync(file); } catch (e) { return no('is not there'); }
+    if (!inside(real)) return no('is a link that leaves the clone');
+    if (!fs.statSync(real).isFile()) return no('is not a file');
+    const rel = path.relative(root, file).split(path.sep).join('/');
+    if (!isTestFile(rel, patterns)) return no('is not a test file (team.json test_files)');
+    files.add(rel);
+  }
+  return { files: [...files].sort() };
+}
+
+// This plugin's runner at an older head adds named files to the whole list. Told from its own text: it
+// reads DELIVERY_TEST_FILES and says nothing of named files.
+function oldRunner(dir, command) {
+  const script = /[^\s'"=]*run-tests\.js/.exec(command);
+  if (!script) return false;
+  let text = '';
+  try { text = fs.readFileSync(path.resolve(dir, script[0]), 'utf8'); } catch (e) { return false; }
+  return text.includes('DELIVERY_TEST_FILES') && !text.includes('--run-named-files');
+}
+
+const fileWord = (f) => `'./${f.replace(/'/g, "'\\''")}'`;
+const minutesOf = (team) => (team && Number.isFinite(Number(team.test_timeout_minutes)) && Number(team.test_timeout_minutes) > 0 ? Number(team.test_timeout_minutes) : 60);
+// the run is shut in the clone: not on Windows, and not inside a seal that cannot be narrowed
+const isolated = (env, platform) => platform !== 'win32' && !(env.DELIVERY_SEAL_ACTIVE && env.DELIVERY_SEAL_ACTIVE !== '0');
+// the head's code runs elsewhere than Windows through the sealed runner (below)
+function shellOf(c, team, env, platform, command) {
+  return platform === 'win32' ? { cmd: env.ComSpec || 'cmd.exe', args: ['/d', '/s', '/c', `"${command}"`] }
+    : { cmd: process.execPath, args: [path.join(__dirname, 'testing', 'run-tests.js'), `--isolate-review=${c.dir}`, ...readPaths(team, env).map((p) => `--read-path=${p}`), ...(keepsNetwork(command) ? ['--keep-network-for-review'] : []), '--', command] };
+}
+const headOf = (c, spawn, env) => {
+  const at = spawn('git', ['-c', 'safe.bareRepository=explicit', `--git-dir=${path.join(c.dir, '.git')}`, 'rev-parse', 'HEAD'], { env: cleanEnv(env), encoding: 'utf8', timeout: 30e3, cwd: c.scratch });
+  return at && at.status === 0 ? String(at.stdout || '').trim() : 'unknown';
+};
+
+function namedTest(pr, c, names, { team, env, spawn, out, err, platform, emit }) {
+  const no = (why) => { err(`review-run: refused: ${why}. Nothing was run.`); return 2; };
+  if (!isolated(env, platform)) return no('named files run only where the clone is isolated, and here it is not (Windows, or a run already inside a seal). The whole suite stays available');
+  const how = namedTestsOf(team);
+  if (how.problem) return no(how.problem);
+  const found = testFilesIn(c.dir, names, how.patterns);
+  if (found.problem) return no(found.problem);
+  if (oldRunner(c.dir, how.command)) return no('the test runner of this head cannot run named files alone. The whole suite stays available');
+  const sha = headOf(c, spawn, env);
+  const record = readRecord(c, pr, sha);
+  if (!record.whole) return no(`no whole run has finished on ${sha}. Run it first, on the clone as checked out: review-run.js test ${pr}`);
+  const command = `${how.command} ${found.files.map(fileWord).join(' ')}`;
+  const clean = unchanged(c, spawn, env);
+  out(`review-run: ${NAMED}: ${command} in review/pr-${pr} at ${sha}, ${clean ? 'the unchanged head' : 'with changes in the clone'}`);
+  const started = Date.now();
+  const minutes = minutesOf(team);
+  const { r, text } = runKept(c, pr, spawn, shellOf(c, team, env, platform, command), { cwd: c.dir, env: sealedEnv(env, team), timeout: minutes * 60e3 }, emit);
+  const timedOut = Boolean(r.error && r.error.code === 'ETIMEDOUT');
+  const report = testsReported(text);
+  let code = timedOut || r.status === null ? 1 : r.status;
+  if (code === 0 && report && report.ran <= 0) code = 1;
+  const passed = code === 0;
+  let verdict;
+  if (timedOut) verdict = `stopped after ${minutes} minutes, so it shows nothing`;
+  else if (clean) {
+    record.passed = record.passed.filter((k) => k !== command);
+    if (passed && report) record.passed.push(command);
+    writeRecord(c, pr, record);
+    verdict = passed ? (report ? 'these files pass on the unchanged head: break a line and run them again' : 'no count of tests run was read, so no break can be judged by these files')
+      : 'these files do not pass on the unchanged head, so they cannot show that a break is noticed';
+  } else if (!record.passed.includes(command)) {
+    verdict = `the break cannot be judged: these files have not passed on the unchanged head. Run review-run.js checkout ${pr} ${sha}, run them, then break the line again`;
+  } else if (passed) {
+    verdict = `the break passed these files, so it is not shown to be caught: run the whole suite (review-run.js test ${pr}) before saying no test catches it`;
+  } else if (report && report.failed > 0 && !LOAD_ERROR.test(text)) {
+    verdict = 'a test failed: the break is caught';
+  } else {
+    verdict = 'the break is not caught: the run failed without a test failing (a missing module, a failed install, code that does not load, or no test run)';
+  }
+  out(`review-run: ${NAMED}: exit ${code} after ${Math.round((Date.now() - started) / 1000)}s; ${verdict}`);
+  return code;
+}
+
+function test(pr, names, ctx) {
+  const { roleDir, team, env, spawn, out, err, platform, emit } = ctx;
   const c = cloneDir(roleDir, pr, { mustExist: true });
   if (c.problem) { err(`review-run: refused: ${c.problem}.`); return 2; }
+  if (names.length) return namedTest(pr, c, names, ctx);
   const t = testCommandOf(c.dir, team, { platform });
   if (t.problem) { err(`review-run: refused: ${t.problem}.\n${FIX}`); return 2; }
   // the commit under test, read with git pinned to the clone: a refused checkout leaves the clone where
   // it was, and the review must quote what it actually ran
-  const at = spawn('git', ['-c', 'safe.bareRepository=explicit', `--git-dir=${path.join(c.dir, '.git')}`, 'rev-parse', 'HEAD'], { env: cleanEnv(env), encoding: 'utf8', timeout: 30e3, cwd: c.scratch });
-  const sha = at && at.status === 0 ? String(at.stdout || '').trim() : 'unknown';
+  const sha = headOf(c, spawn, env);
   out(`review-run: ${t.command} (${t.source}) in review/pr-${pr} at ${sha}`);
+  const clean = unchanged(c, spawn, env);
   const started = Date.now();
-  const minutes = team && Number.isFinite(Number(team.test_timeout_minutes)) && Number(team.test_timeout_minutes) > 0 ? Number(team.test_timeout_minutes) : 60;
+  const minutes = minutesOf(team);
   const win = platform === 'win32';
   // which checks the head needs is read before this run's suite, without a fetch. That is not a
   // boundary: the seal isolates /tmp and processes only, so an earlier run could have written anything
@@ -149,13 +286,17 @@ function test(pr, { roleDir, team, env, spawn, out, err, platform }) {
   if (!win && !keepsNetwork(t.command)) out('review-run: the network is not kept for this run: its command names this plugin\'s test runner, which runs only in a private network');
   // elsewhere through the sealed runner: the product's suite gets a capped private /tmp the OS destroys,
   // as every test run does (Copilot on #117); the runner keeps this directory and runs the line in sh
-  const shellFor = (command) => (win ? { cmd: env.ComSpec || 'cmd.exe', args: ['/d', '/s', '/c', `"${command}"`] }
-    : { cmd: process.execPath, args: [path.join(__dirname, 'testing', 'run-tests.js'), `--isolate-review=${c.dir}`, ...readPaths(team, env).map((p) => `--read-path=${p}`), ...(keepsNetwork(command) ? ['--keep-network-for-review'] : []), '--', command] });
+  const shellFor = (command) => shellOf(c, team, env, platform, command);
   // the head's code gets no credential the reviewer's session holds
   const testEnv = sealedEnv(env, team);
   const shell = shellFor(t.command);
   // windowsVerbatimArguments: cmd.exe does not read Node's \" escaping (node's own shell: true sets it)
-  const r = spawn(shell.cmd, shell.args, { cwd: c.dir, env: testEnv, stdio: 'inherit', timeout: minutes * 60e3, windowsVerbatimArguments: win });
+  const { r, text } = runKept(c, pr, spawn, shell, { cwd: c.dir, env: testEnv, timeout: minutes * 60e3, windowsVerbatimArguments: win }, emit);
+  // the record a named run asks for, written after the run and only for one shut in the clone: code that
+  // ran outside that could have written one itself, so none is kept after it
+  const report = testsReported(text);
+  if (!isolated(env, platform)) writeRecord(c, pr, null);
+  else if (clean && !(r.error && r.error.code === 'ETIMEDOUT') && report && report.ran > 0) writeRecord(c, pr, { ...readRecord(c, pr, sha), whole: true });
   const secs = Math.round((Date.now() - started) / 1000);
   if (r.error && r.error.code === 'ETIMEDOUT') { out(`review-run: stopped after ${minutes} minutes (team.json test_timeout_minutes)`); return 1; }
   const code = r.status === null ? 1 : r.status;
@@ -195,15 +336,16 @@ function featureChecks(need, run, out) {
   return failed.size ? 1 : 0;
 }
 
-function main(argv, { env = process.env, cwd = process.cwd(), team, roleDir, spawn = spawnSync, out = console.log, err = console.error, platform = process.platform, procs } = {}) {
+function main(argv, { env = process.env, cwd = process.cwd(), team, roleDir, spawn = spawnSync, out = console.log, err = console.error, emit = (s) => process.stdout.write(s), platform = process.platform, procs } = {}) {
   const [cmd, pr, head, ...rest] = argv;
-  const ok = (cmd === 'checkout' && PR.test(pr || '') && SHA.test(head || '') && !rest.length) || (cmd === 'test' && PR.test(pr || '') && head === undefined);
+  const ok = (cmd === 'checkout' && PR.test(pr || '') && SHA.test(head || '') && !rest.length) || (cmd === 'test' && PR.test(pr || ''));
   if (!ok) { err(USAGE); return 2; }
   const role = roleOf({ cwd, roleDir, team, env, procs });
   if (!role.roleDir) { err('review-run: refused: no role session runs this command (its role folder is not known), so the scratch area (review/) is not known.'); return 2; }
-  const ctx = { ...role, env, spawn, out, err, platform };
-  return cmd === 'checkout' ? checkout(pr, head, ctx) : test(pr, ctx);
+  const ctx = { ...role, env, spawn, out, err, emit, platform };
+  return cmd === 'checkout' ? checkout(pr, head, ctx) : test(pr, argv.slice(2), ctx);
 }
 
 module.exports = { main, keepsNetwork, cleanEnv, sealedEnv, readPaths, ROLE_VARS, productUrl, GIT_PINS: ['-c', 'safe.bareRepository=explicit', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'] };
-if (require.main === module) process.exit(main(process.argv.slice(2)));
+// exitCode, not exit: a run's kept output may still be on its way into a pipe
+if (require.main === module) process.exitCode = main(process.argv.slice(2));
