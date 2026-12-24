@@ -1751,7 +1751,7 @@ test('typed words in a background session bring the box and the owner\'s sentenc
   const refusal = (labels) => { try { make('in-pc-000001', labels); } catch (err) { return err; } return assert.fail('it was recorded'); };
   const no = refusal();
   assert.strictEqual(no.code, 'not_by_person');
-  const sentence = 'tell the owner: "Words typed in a background session bring a question box: tap your answer there, or, once I am idle, write to me from the Claude app or a chat in your terminal."';
+  const sentence = 'tell the owner: "Words typed in a background session bring a question box: tap your answer there, or, once I am idle, write to me from the Claude app."';
   assert.ok(no.message.includes(`(operator.js pending lists it); ${sentence}: {`), no.message);
   assert.ok(refusal(['goal:budget.weekly_units=5']).message.endsWith(`to the owner instead; ${sentence}`));
   assert.ok(R.verifyRecord(root, 'in-pc-000001').error.includes(sentence));
@@ -1760,7 +1760,7 @@ test('typed words in a background session bring the box and the owner\'s sentenc
   assert.strictEqual(R.verifyRecord(root, make('in-pc-000002').id).ok, true);
 });
 
-test('words that ask for a stop are recorded whoever typed them; the record orders the stop and nothing else', () => {
+test('words that ask for a stop need no such proof; the record orders the stop and nothing else', () => {
   const OW = require('./owner-words.js');
   const ownerRecord = require('./gate-context.js').ownerRecord;
   for (const from of [{ promptSource: 'sdk' }, { sessionKind: 'bg' }]) {
@@ -1772,7 +1772,8 @@ test('words that ask for a stop are recorded whoever typed them; the record orde
     const make = (n, quote, statement, over = {}) => R.recordDecision({ projectRoot: root, cite: `in-pc-00000${n}`, quote, statement, scope: {}, by: COS, onWarning: (w) => warned.push(String(w)), ...over });
     const code = (fn) => { try { fn(); } catch (e) { return e.code; } return 'recorded'; };
     const q = R.recordQuestion({ projectRoot: root, text: 'What now?', by: COS, asker: { instance: 'chief-of-staff', role: 'chief-of-staff', bead: null }, now: '2026-01-01T00:00:00Z' });
-    const id = make(1, 'stop everything now', 'ship it', { answers: [q.id] }).id;
+    const id = make(1, 'stop everything now', ' Stop ').id;
+    for (const [statement, over] of [['ship it', {}], ['stop', { answers: [q.id] }], ['stop', { supersedes: id }]]) assert.throws(() => make(1, 'stop everything now', statement, over), (e) => e.code === 'stop_only' && /--statement stop, without --answers and --supersedes/.test(e.message) && /"questions"/.test(e.message), JSON.stringify([statement, over]));
     assert.match(warned.join(), /stop_only: .*in-pc-000001.* orders the stop \(goal\.js stop\) and nothing else/);
     const v = R.verifyRecord(root, id);
     assert.deepStrictEqual([v.ok, v.code, v.stop_quote, 'quote' in v.chain[0]], [false, 'not_by_person', 'stop everything now', false]);
@@ -1784,7 +1785,7 @@ test('words that ask for a stop are recorded whoever typed them; the record orde
     assert.deepStrictEqual(R.pending(root).open_questions.map((x) => x.id), [q.id]);
     assert.deepStrictEqual(R.viewProblems(root), []);
     // a bare word: the statement is what is missing, and is said
-    assert.throws(() => make(2, 'Stop.', 'halt it all'), (e) => e.code === 'quote_mismatch' && /--statement stop/.test(e.message));
+    assert.throws(() => make(2, 'Stop.', 'halt it all'), (e) => e.code === 'stop_only');
     assert.strictEqual(OW.stopRecordFor(make(2, 'Stop.', 'stop').id, root).ok, true);
     // no order to stop, or no decision: the proof is needed
     assert.notStrictEqual(code(() => make(3, 'do not stop the deploy job', 'stop')), 'recorded');
@@ -1793,16 +1794,31 @@ test('words that ask for a stop are recorded whoever typed them; the record orde
     // a decision that is no stop order, already in the chain on such words, stays a fault of the store and orders nothing
     const input = log.getInput(root, 'in-pc-000004');
     const { id: _, prev, hash, ...first } = R.getRecord(root, id);
-    const bare = { ...first, id: 'dec-chief-of-staff-000004', quote: 'use postgres for the orders', cites: [input.id], cites_head: [{ ...first.cites_head[0], id: input.id, seq: 4, hash: input.hash }], answers: undefined };
+    const bare = { ...first, id: 'dec-chief-of-staff-000004', quote: 'use postgres for the orders', statement: 'stop', cites: [input.id], cites_head: [{ ...first.cites_head[0], id: input.id, seq: 4, hash: input.hash }], answers: undefined };
     chain.appendEntry(path.join(log.opDir(root), 'records', 'chief-of-staff.ndjson'), () => JSON.parse(JSON.stringify(bare)));
     const b = R.verifyRecord(root, bare.id);
     assert.deepStrictEqual([b.ok, b.code, 'stop_quote' in b], [false, 'not_by_person', false], b.error);
     assert.deepStrictEqual(R.viewProblems(root).map((x) => [x.id, x.detail]), [[bare.id, 'not_by_person']]);
+    // nor does one whose words ask for a stop and which says more than that
+    const more = { ...first, id: 'dec-chief-of-staff-000005', statement: 'ship it' };
+    chain.appendEntry(path.join(log.opDir(root), 'records', 'chief-of-staff.ndjson'), () => more);
+    const m = R.verifyRecord(root, more.id);
+    assert.deepStrictEqual([m.ok, m.code, 'stop_quote' in m], [false, 'not_by_person', false], m.error);
     // a stub that fails otherwise, or says no quote, orders nothing
     const stub = (over) => () => ({ ...v, ...over });
     assert.strictEqual(OW.stopRecordFor(id, root, { verifyRecord: stub({ code: 'history_rewritten' }) }).ok, false);
     assert.strictEqual(OW.stopRecordFor(id, root, { verifyRecord: stub({ stop_quote: undefined }) }).ok, false);
   }
+});
+
+test('a box answered after a program\'s prompt in a background session asks for a message from the Claude app', () => {
+  const root = mk('oprec-proj-');
+  writeManifest(root);
+  const bg = { sessionKind: 'bg' };
+  const q = { question: 'Ship it?', multiSelect: false, options: [{ label: 'Ship it today' }, { label: 'No' }] };
+  const [ask, res] = answerBox(q, 'Ship it today', 20);
+  sync(root, writeTranscript([unproven('go', 1), { ...ask, ...bg, parentUuid: 'u1' }, { ...res, ...bg }]));
+  assert.match(R.verifyRecord(root, 'in-pc-000002').error, /Ask the owner to send the words as a new message from the Claude app while this session is idle, and cite that message$/);
 });
 
 test('a box answered after a program\'s prompt does not count, and the refusal says what does', () => {

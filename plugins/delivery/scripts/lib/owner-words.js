@@ -84,7 +84,7 @@ function stopWords(quote, statement, id) {
   if (negated) return { ok: false, why: `the owner's quote in ${id} carries a negation ("${q}")` };
   return { ok: true, value: /\b(?:stop(?:ped)?|halt(?:ed)?|shut)\b/.test(lower) ? 'stopped' : 'paused', all: STOP_ALL.test(lower) };
 }
-// The record: words that ask for a stop are obeyed whoever typed them; every other use of the record needs the proof.
+// The record: words that ask for a stop need no such proof; every other use of the record does.
 // -> { ok: false, why } | { ok: true, ...ownerWords, value, all }
 // fresh: { now } also requires the cited input to be recent (STOP_MAX_AGE_MIN): an old order never stops a team today;
 // left out when an order already taken is read again, so it holds until the owner's Yes lifts it.

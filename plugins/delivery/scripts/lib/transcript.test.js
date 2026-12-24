@@ -645,7 +645,7 @@ test('by_person: words typed in a background session bring the box; what the Cla
   assert.deepStrictEqual([e.by_person, 'background' in e], [true, false]);
   assert.strictEqual('background' in entry(chainOf(W.typed())), false);
   assert.strictEqual('background' in entry(chainOf({ ...W.peer(), ...bg })), false, 'another session\'s message is none of the owner\'s');
-  // typed there it proves no one for what follows; the box still counts, also after a program's prompt
+  // typed there it brings the box: what follows does not count, a tap does, also after a program's prompt
   assert.strictEqual(last(chainOf(W.typed(bg), W.mid())), false);
   assert.strictEqual(last(chainOf(W.typed(bg), ...box(2).map((r) => ({ ...r, ...bg })))), true);
   assert.strictEqual(last(chainOf(W.program(), W.typed(bg), ...box(3))), true);

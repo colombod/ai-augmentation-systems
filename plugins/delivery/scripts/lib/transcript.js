@@ -137,7 +137,7 @@ function markedByPromptBox(rec) {
 }
 // Typed words in a background session bring the box: they authorise nothing by themselves (operator-records.js
 // personProblem), whatever they are for. What the Claude app sends there names its platform and counts as anywhere.
-const typedInBackground = (rec) => rec.sessionKind === 'bg' && !rec.clientPlatform;
+const inBackground = (rec) => rec.sessionKind === 'bg' && !rec.clientPlatform;
 // a prompt that a program handed to the run: any the prompt box did not mark and Claude Code did not write itself
 function fromProgram(rec) {
   if (rec.type !== 'user' || markedByPromptBox(rec)) return false;
@@ -148,7 +148,7 @@ function fromProgram(rec) {
 // by line, since two runs can write one file at a time; a compaction starts a new chain and names the old one
 // (logicalParentUuid). Messages from other sessions, wake-ups and notices pass on what stood before them; what was
 // said in one kind of session (entrypoint) says nothing of another that continues it. A message typed in a background
-// session proves no one: a mid-turn message after it does not count, a box answer does.
+// session brings the box: a mid-turn message after it does not count, a box answer does.
 function speakers(buf) {
   const said = new Map();
   for (const l of buf.toString('utf8').split('\n')) {
@@ -156,7 +156,7 @@ function speakers(buf) {
     try { rec = JSON.parse(l); } catch (e) { continue; }
     if (!rec || typeof rec !== 'object' || !rec.uuid) continue;
     let s = said.get(rec.parentUuid || rec.logicalParentUuid) || { by: null };
-    if (markedByPromptBox(rec)) s = { by: typedInBackground(rec) ? null : 'person', entry: rec.entrypoint };
+    if (markedByPromptBox(rec)) s = { by: inBackground(rec) ? null : 'person', entry: rec.entrypoint };
     else if (fromProgram(rec)) s = { by: 'program', entry: rec.entrypoint };
     else if (rec.entrypoint !== undefined && rec.entrypoint !== s.entry) s = { by: null };
     said.set(rec.uuid, s);
@@ -261,6 +261,7 @@ function readHumanInputs(file, opts = {}) {
         if (!used) return;
         out.inputs.push({ line: lineNo, source: marked('human', tur.answers[q.question]), text: tur.answers[q.question], ext_id: `${rec.uuid || lineNo}#q${i}`, timestamp: rec.timestamp || null,
           session_id: rec.sessionId || null, uuid: rec.uuid ? `${rec.uuid}#q${i}` : null, by_person: byPerson,
+          ...(!byPerson && inBackground(rec) ? { background: true } : {}),
           // a delivery.confirmation/1 record: the question, choices and choice mode as the tool_use put
           // them, and the harness's own ids for the question and the answer, so any session can check it
           asked: C.claudeCode({ question: q.question, choices: (used.options || []).map((o) => o && o.label).filter((x) => typeof x === 'string'),
@@ -277,7 +278,7 @@ function readHumanInputs(file, opts = {}) {
     }
     if (!c) continue;
     const att = rec.attachment;
-    const background = c.source === 'human' && typedInBackground(rec);
+    const background = c.source === 'human' && inBackground(rec);
     out.inputs.push({
       line: lineNo,
       source: c.source,
@@ -290,7 +291,7 @@ function readHumanInputs(file, opts = {}) {
       ...(background ? { background: true } : {}),
       // how it came: typed as a message of its own, typed in a background session, an offered text taken over, or sent
       // while the session was busy
-      how: rec.type !== 'user' ? 'mid_turn' : !markedByPromptBox(rec) || rec.promptSource === undefined ? null : rec.promptSource === 'suggestion_accepted' ? 'suggested' : typedInBackground(rec) ? 'background' : 'typed',
+      how: rec.type !== 'user' ? 'mid_turn' : !markedByPromptBox(rec) || rec.promptSource === undefined ? null : rec.promptSource === 'suggestion_accepted' ? 'suggested' : inBackground(rec) ? 'background' : 'typed',
       ...(c.source === 'human' && out.lastAssistant ? { after_assistant: out.lastAssistant } : {}),
     });
     // each owner input answers the message before it, once

@@ -374,12 +374,12 @@ const REHOST_HINT = (inst) => `run operator.js rehost --instance ${inst} --reaso
 // The box offers the owner's words themselves as the answer, so whatever needed them can quote them.
 const NOT_MINE = 'I did not write this';
 // the one sentence for an owner who types in a background session
-const BACKGROUND_HINT = 'tell the owner: "Words typed in a background session bring a question box: tap your answer there, or, once I am idle, write to me from the Claude app or a chat in your terminal."';
+const BACKGROUND_HINT = 'tell the owner: "Words typed in a background session bring a question box: tap your answer there, or, once I am idle, write to me from the Claude app."';
 function personProblem(st, input, rec) {
   if (st.byPerson(input)) return null;
   const say = `${input.id} does not show that a person typed or tapped it, so it stays readable and authorises nothing`;
   // the way that works, for a box that was refused and for an answer to the one below that is
-  const anew = 'ask the owner to send the words as a new message while this session is idle';
+  const anew = `ask the owner to send the words as a new message ${input.background ? 'from the Claude app ' : ''}while this session is idle`;
   const orElse = input.background ? BACKGROUND_HINT : `if the answer is refused too, ${anew}`;
   // a goal field changes on its own question only, so the owner is sent straight to that one
   const goal = ((rec && rec.scope && rec.scope.labels) || []).map((l) => /^goal:([^=]+)=(.*)$/s.exec(l)).find(Boolean);
@@ -460,14 +460,16 @@ function validateCore(st, rec, view, mode) {
     const answering = Array.isArray(rec.answers) && rec.answers.length > 0;
     if (qc.question && !answering) return { err: bad('quote_is_question', `the sentence containing the quote is a question, not an instruction; cite the operator's answer to it (operator.js pending lists inputs), or, when this sentence answers an open question, pass --answers q-...`) };
     // last, so that not_by_person alone means nothing else is wrong with the citation (goal.js keeps a stop on it).
-    // Words that ask for a stop are obeyed whoever typed them: a decision on them may be written, and on every read it
-    // is refused as any other, marked as a stop order (stop), the one thing lib/owner-words.js takes it for.
+    // Words that ask for a stop need no such proof: a decision on them may be written when it says the stop and nothing
+    // else, and on every read it is refused as any other, marked as a stop order (stop), the one thing
+    // lib/owner-words.js takes it for.
     const pp = input.source === 'human' ? personProblem(st, input, rec) : null;
     if (pp) {
       const { stopWords } = require('./owner-words.js');
-      const s = rec.kind === 'decision' ? stopWords(rec.quote, rec.statement, cid) : { ok: false };
-      if (W && !s.ok && rec.kind === 'decision' && stopWords(rec.quote, STOP_STATEMENT, cid).ok) return { err: bad('quote_mismatch', s.why) };
-      if (!W || !s.ok) return { err: bad('not_by_person', pp, s.ok ? { stop: true } : {}) };
+      const asks = rec.kind === 'decision' && stopWords(rec.quote, STOP_STATEMENT, cid).ok;
+      const only = String(rec.statement || '').trim().toLowerCase() === STOP_STATEMENT && !answering && !rec.supersedes;
+      if (W && asks && !only) return { err: bad('stop_only', `on ${cid} only the stop itself may be recorded: operator.js record with --statement ${STOP_STATEMENT}, without --answers and --supersedes, then goal.js stop. For anything else, ${pp}`) };
+      if (!W || !asks) return { err: bad('not_by_person', pp, asks && only ? { stop: true } : {}) };
       st.warn(`stop_only: nothing shows that a person typed ${cid}, so this record orders the stop (goal.js stop) and nothing else`);
     }
     return { input, qc };

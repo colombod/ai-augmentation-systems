@@ -498,7 +498,9 @@ const handlers = {
     if (flags.supersedes) needFresh(ctx);
     const rec = R.recordDecision({ projectRoot: ctx.projectRoot, cite: flags.cite, quote: flags.quote, statement: flags.statement, scope,
       by: ctx.by, answers: csv(flags.answers), supersedes: flags.supersedes || null, refresh: ctx.refreshOnce, noLedger: true, onWarning: ctx.onWarning });
-    const warnings = bdNotes(ctx, rec.scope.beads, `DECISION ${rec.id} (operator ${flags.cite}): ${rec.statement}`);
+    // a record that only orders a stop decides nothing for a bead
+    const stopOnly = 'stop_quote' in R.verifyRecord(ctx.projectRoot, rec.id, { noLedger: true });
+    const warnings = stopOnly ? [] : bdNotes(ctx, rec.scope.beads, `DECISION ${rec.id} (operator ${flags.cite}): ${rec.statement}`);
     return afterWrite(ctx, rec, { warnings });
   },
 
