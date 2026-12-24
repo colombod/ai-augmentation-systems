@@ -532,10 +532,23 @@ function resolve(root, field, { g = read(root), verifyRecord, warn = true } = {}
 // Whether entry h is a resume whose record is missing or damaged, not one that is there and does not count, and not one
 // that a whole chain of records does not hold, or that names a role whose records this store never had.
 const MISSING = ['not_found', 'cited_entry_missing', 'refresh_failed', 'manifest_unavailable', 'unknown_instance', 'chain_invalid', 'truncated', 'history_rewritten'];
+// Whether the store was begun again after entry h was written: the first record it holds of that role is newer than the
+// entry, so what it holds under the entry's id now is another record. A record on the same words of the owner's as the
+// entry (said) is still its own, whatever the clocks of two hosts say.
+function begunAgain(root, h, verifyRecord) {
+  const id = require('./operator-records.js').parseRecordId(h.record);
+  if (!id) return false;
+  const store = h.owner_stop || h.owner_resume ? h.store : root;
+  let first;
+  try { first = JSON.parse(fs.readFileSync(path.join(require('./operator-log.js').opDir(store), 'records', `${id.instance}.ndjson`), 'utf8').split('\n')[0]); } catch (err) { return false; }
+  if (!first || !(Date.parse(first.ts) > Date.parse(h.at))) return false;
+  return !h.said || bindingOf(store, h.record, verifyRecord).said !== h.said;
+}
 function evidenceLost(root, field, h, verifyRecord) {
   if (field !== 'pause' || h.value !== 'off' || !h.record) return false;
   // one written for another product is not this project's resume, whatever became of its record
   if (h.owner_resume && (!h.store || !h.product || real(h.product) !== real(root))) return false;
+  if (begunAgain(root, h, verifyRecord)) return true;
   const OR = require('./operator-records.js');
   const store = h.owner_resume ? h.store : root;
   let v;
@@ -592,10 +605,12 @@ function resumeProblem(root, field, e, verifyRecord, taken = null) {
 // unless its own record speaks against it. That is a record that is there and was revoked or superseded, is no order
 // of the owner's, or decides something else (a No, another value, another question). Words that ask for a stop also
 // make one (stopOnOwnerWords); lifting one needs the proof, and so does every other field (set, resumeServed).
-// -> why it cannot be checked now, or null when its record speaks against it
+// -> why it cannot be checked now, or null when it can be: it counts (no why), or its record speaks against it
 const AGAINST = ['revoked', 'superseded', 'test_input', 'not_human', 'not_operator_word', 'quote_mismatch', 'quote_is_question'];
 function unchecked(root, e, why, verifyRecord) {
-  if (!STOPPED.includes(e.value)) return null;
+  if (!STOPPED.includes(e.value) || !e.record) return null;
+  if (begunAgain(root, e, verifyRecord)) return `the records were begun again after ${e.record}`;
+  if (!why) return null;
   let v;
   try { v = (verifyRecord || require('./operator-records.js').verifyRecord)(e.owner_stop ? e.store : root, e.record); } catch (err) { return firstLine(err) || why; }
   if (!v) return why;
@@ -605,7 +620,7 @@ function unchecked(root, e, why, verifyRecord) {
 // why an entry of the sheet does not count, or null. taken (recordProblem): what a reader may be told about one that does
 const entryProblem = (root, field, e, verifyRecord, taken = {}) => {
   const why = recordOf(root, field, e, verifyRecord, taken);
-  const doubt = why && field === 'pause' ? unchecked(root, e, why, verifyRecord) : null;
+  const doubt = field === 'pause' ? unchecked(root, e, why, verifyRecord) : null;
   if (doubt) taken.unchecked = doubt;
   return doubt ? null : why;
 };

@@ -47,7 +47,8 @@ function teamProblems({ root, parts, now, scripts, tilde }) {
   const chiefUp = Boolean(chief && chief.running);
   const boss = !roles ? `the Chief of Staff, or ${TERMINAL}` : chiefUp ? `the Chief of Staff of ${chief.project}, who is running` : `${TERMINAL} (${!chief ? 'this team has no Chief of Staff' : chief.unread ? `whether its Chief of Staff runs is not known: the team file of ${chief.project} cannot be read` : `the Chief of Staff of ${chief.project} is not running`})`;
   // who writes the owner's stop down (goal.js stop)
-  const scribe = `the owner, to ${chief ? `the Chief of Staff of ${chief.project}` : roles ? 'the host manager' : 'the Chief of Staff'}`;
+  const scribe = `the owner, to the Chief of Staff${chief ? ` of ${chief.project}` : ''}`;
+  const alone = Boolean(roles && !chief);
   // a step only a role of the team may take waits for that role to run
   const runs = (id) => Boolean(roles && roles.roles.some((r) => r.role === id && r.running));
   const by = (...ids) => { const up = ids.find(runs); return up ? `the ${title(up)}, who is running` : `the ${ids.map(title).join(' or the ')}${roles ? `, once started (${ids.length > 1 ? 'neither runs' : 'not running'})` : ''}`; };
@@ -67,7 +68,9 @@ function teamProblems({ root, parts, now, scripts, tilde }) {
   const paused = Boolean((pause && pause.paused) || (roles && roles.paused));
   if (pause && pause.paused === null) add(1, 'No change is merged: the pause cannot be read.', `${pause.why}${pause.damaged ? '; the goal, the budget and the stops are in the same file' : ''}`,
     ...(pause.damaged && pause.inGit === 'good' ? ["Put back git's last copy; the damaged file is kept beside it. What was recorded since that commit is not in force then, so the owner says again at once whether the team is paused or stopped", `${TERMINAL}, then the owner`, `${keep('cp', tilde(path.join(root, '.delivery', 'goal.json')), now)} && git -C ${q(tilde(root))} checkout HEAD -- .delivery/goal.json`]
+      : pause.damaged && alone ? ['Move the damaged file aside: the team then goes on without it. Every setting in it, and any stop, is then gone, and the owner says each again', `the owner, at a terminal (this team has no Chief of Staff)`, keep('mv', tilde(path.join(root, '.delivery', 'goal.json')), now)]
       : pause.damaged ? ['Keep a copy of the damaged file, then say again that the team is paused or stopped: that starts a new file. After it, say whether work resumes, and the goal and the budget', scribe, keep('cp', tilde(path.join(root, '.delivery', 'goal.json')), now)]
+        : alone ? ['Mend what the reason names, then look again', TERMINAL]
         : ['Say again whether the team is paused; the team then records it', scribe]));
 
   // ---- the roles ----

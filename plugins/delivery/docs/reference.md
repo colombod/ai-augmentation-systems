@@ -1148,7 +1148,7 @@ The owner runs the enterprise; the Chief of Staff runs the team for the owner (R
   read after. A pause is not lost with its evidence: where the operator store, `team.json` or the serving project is gone or damaged it
   holds, until a resume that verifies or a record of its own that speaks against it (revoked, a No, another value). A resumed team works
   on in the same case, unless a stop from before the resume verifies then. A `goal.json` that
-  cannot be read holds the team too: `goal.js show` says what is damaged and `look.js` how to put it back; nothing is written over it, except that an order
+  cannot be read holds the team too: `goal.js show` says what is damaged and `look.js` how to put it back: through the Chief of Staff, or on a team without one at a terminal, where the damaged file is moved aside and the owner says its settings and any stop again. Nothing is written over it, except that an order
   to stop starts a new sheet and keeps the damaged one beside it. A `goal.json` that is gone holds nothing. What holds the team is the
   stop, once carried out: while the question box about a stop waits for an answer, work goes on.
 - **Resuming a product you serve.** The serving Chief of Staff runs `goal.js ask pause off --project <served root>`. The

@@ -1042,6 +1042,62 @@ test('reads: a stop that was lifted stays lifted when the store that held both i
   assert.ok(HM.heldByStop(u.root, 'chief-of-staff'));
 });
 
+test('reads: a store that was lost and begun again holds other records under the old ids: a resumed team works on, and a pause holds', () => {
+  const R = require('./lib/operator-records.js');
+  const others = (t, n) => { for (let i = 0; i < n; i++) R.recordDecision({ projectRoot: t.root, cite: t.say(`please paint the shed number ${i}`), quote: 'please paint the shed', statement: 'paint', scope: { beads: [], labels: ['x'], initiatives: [] }, by: COS_BY }); };
+  const rows = {
+    'a stop and its resume are the first records': ['stopped, then resumed', 0, false],
+    'a stop and its resume after another record': ['stopped, then resumed', 1, false],
+    'paused in the box': ['paused in the box', 0, true],
+    'stopped on typed words': ['stopped on typed words', 0, true],
+  };
+  for (const [row, [was, before, paused]] of Object.entries(rows)) {
+    const t = project();
+    others(t, before);
+    HISTORY[was](t);
+    assert.equal(pausedAt(t), paused, row);
+    for (const until = Date.now() + 5; Date.now() < until;);
+    fs.rmSync(LOG.opDir(t.root), { recursive: true });
+    for (const n of [0, 1, 1, 4]) {
+      others(t, n);
+      assert.equal(pausedAt(t), paused, `${row}, ${n} more records`);
+      assert.equal(Boolean(Goal.mergePause(t.root)), paused, row);
+    }
+  }
+});
+
+test('reads: a record made in the same moment as its entry, or on a host whose clock is ahead, is still that entry\'s own', () => {
+  const R = require('./lib/operator-records.js');
+  const dated = (t, at) => { const g = Goal.read(t.root); for (const h of [...g.history, g.fields.pause]) h.at = at; fs.writeFileSync(sheet(t), JSON.stringify(g)); };
+  const first = (t) => JSON.parse(fs.readFileSync(records(t), 'utf8').split('\n')[0]).ts;
+  const revoked = (t) => R.revoke({ projectRoot: t.root, target: Goal.read(t.root).fields.pause.record, cite: t.say('not that one'), quote: 'not that one', statement: 'revoked', by: COS_BY });
+  for (const at of [first, (t) => new Date(Date.parse(first(t)) - 300e3).toISOString()]) {
+    const t = project();
+    HISTORY['stopped on typed words'](t);
+    dated(t, at(t));
+    assert.equal(Goal.resolve(t.root, 'pause', { warn: false }).unchecked, undefined);
+    // a pause and a resume whose own record was revoked are read as before
+    const paused = project();
+    HISTORY['paused in the box'](paused);
+    dated(paused, at(paused));
+    revoked(paused);
+    assert.equal(pausedAt(paused), false);
+    const resumed = project();
+    HISTORY['stopped, then resumed'](resumed);
+    dated(resumed, at(resumed));
+    assert.equal(pausedAt(resumed), false);
+    revoked(resumed);
+    assert.equal(pausedAt(resumed), true);
+  }
+  // the older entries have no time of the words: the same moment is their own record too
+  const old = project();
+  HISTORY['stopped on typed words'](old);
+  const g = Goal.read(old.root);
+  for (const h of [...g.history, g.fields.pause]) { h.at = first(old); delete h.said; }
+  fs.writeFileSync(sheet(old), JSON.stringify(g));
+  assert.equal(Goal.resolve(old.root, 'pause', { warn: false }).unchecked, undefined);
+});
+
 test('reads: a transcript that is gone counts where this store captured it; a pause holds either way', () => {
   for (const [was, value, captured, not] of [['a budget', 'budget.weekly_units', 300, null], ['paused in the box', 'pause', 'paused', 'paused'], ['stopped, then resumed', 'pause', 'off', 'stopped']]) {
     const t = project();

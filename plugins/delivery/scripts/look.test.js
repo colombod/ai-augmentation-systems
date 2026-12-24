@@ -617,6 +617,25 @@ test('the way back from a damaged goal sheet works as written: the one it names 
   }
 });
 
+test('on a team with no Chief of Staff the way back from a damaged goal sheet is a person\'s at a terminal, and works as written', () => {
+  const m = machine();
+  const { root } = m.garden;
+  const team = path.join(root, '.delivery', 'team', 'team.json');
+  const t = JSON.parse(fs.readFileSync(team, 'utf8'));
+  m.write(team, { ...t, roles: t.roles.filter((r) => r.id !== 'chief-of-staff') });
+  const goal = path.join(root, '.delivery', 'goal.json');
+  m.write(goal, '{ half');
+  const { out } = m.one();
+  const named = /Every setting in it, and any stop, is then gone, and the owner says each again\. Who: the owner, at a terminal \(this team has no Chief of Staff\)\.\n {3}(mv .*)/.exec(out);
+  assert.ok(named, out);
+  assert.doesNotMatch(out, /host manager|to the Chief of Staff/);
+  execFileSync('bash', ['-c', named[1]], { env: m.env, stdio: 'ignore' });
+  assert.equal(fs.existsSync(goal), false);
+  assert.deepEqual(fs.readdirSync(path.dirname(goal)).filter((f) => f.startsWith('goal.json.')).map((f) => fs.readFileSync(path.join(path.dirname(goal), f), 'utf8')), ['{ half']);
+  assert.equal(require('./lib/goal.js').mergePause(root), null);
+  assert.doesNotMatch(m.one().out, /the pause cannot be read|paused by the owner/);
+});
+
 test('the Chief of Staff of another project whose team file is damaged is not "no Chief of Staff"; no program error is quoted as node words it', () => {
   const m = machine();
   m.sessions([]);
