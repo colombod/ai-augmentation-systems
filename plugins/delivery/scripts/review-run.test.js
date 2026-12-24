@@ -309,3 +309,191 @@ test('review-run: the head\'s code gets only ordinary variables, and the toolcha
   assert.equal(sealedEnv(env, { review_keep_env: ['DATABASE_URL'] }).DATABASE_URL, 'd');
   assert.deepEqual(readPaths({ review_read_paths: ['~/.cargo', '/opt/sdk', 'relative', 7] }, env), ['/h/.cargo', '/opt/sdk']);
 });
+
+// ---- named test files (459t.14) ----
+// The suite runs inside a seal, where a named run is refused as not isolated, so these cases give an
+// environment without the seal's mark and stand for the sealed runner: the line after -- is run in sh.
+const openEnv = () => { const e = { ...process.env }; delete e.DELIVERY_SEAL_ACTIVE; return e; };
+const inSh = (cmd, args, o) => (cmd === process.execPath ? require('child_process').spawnSync('sh', ['-c', args[args.indexOf('--') + 1]], o) : require('child_process').spawnSync(cmd, args, o));
+const RUN = `"${process.execPath}" --test --test-reporter=tap`;
+function named({ files = {}, team = {} } = {}) {
+  const s = setup(`test:\n\t@${RUN} t/*.test.js\n`);
+  const all = { 'calc.js': 'exports.add = (a, b) => a + b;\n', 't/a.test.js': "require('node:test')('a', () => require('node:assert').equal(require(\"../calc.js\").add(2, 3), 5));\n", 't/b.test.js': "require('node:test')('b', () => {});\n", ...files };
+  for (const [f, body] of Object.entries(all)) { fs.mkdirSync(path.dirname(path.join(s.src, f)), { recursive: true }); fs.writeFileSync(path.join(s.src, f), body); }
+  G(s.src, 'add', '-A'); G(s.src, 'commit', '-qm', 'tests');
+  const head = G(s.src, 'rev-parse', 'HEAD');
+  const full = { ...s.team, test_files_command: RUN, test_files: ['t/**/*.test.js'], ...team };
+  const clone = path.join(s.roleDir, 'review', 'pr-7');
+  const run = (argv, more = {}) => {
+    const c = capture(); const kept = [];
+    const code = main(argv, { env: openEnv(), cwd: s.roleDir, roleDir: s.roleDir, team: full, spawn: inSh, platform: 'linux', ...c, emit: (t) => kept.push(t), ...more });
+    return { code, lines: c.lines, said: c.lines.join('\n'), output: kept.join('') };
+  };
+  const checkout = (sha = head) => assert.equal(run(['checkout', '7', sha]).code, 0);
+  return { ...s, head, full, clone, run, checkout };
+}
+const PHRASE = 'named files only, not the suite';
+const refusedRun = (r, why) => { assert.equal(r.code, 2, r.said); assert.match(r.said, why); assert.match(r.said, /Nothing was run\.$/m); assert.equal(r.output, ''); };
+
+test('named files: refused until a whole run has finished on the head checked out; then run alone and say what they are', () => {
+  const n = named();
+  n.checkout();
+  refusedRun(n.run(['test', '7', 't/a.test.js']), /no whole run has finished on/);
+  const whole = n.run(['test', '7']);
+  assert.equal(whole.code, 0, whole.said + whole.output);
+  assert.match(whole.output, /# tests 2\b/);
+  assert.doesNotMatch(whole.said, new RegExp(PHRASE));
+  const one = n.run(['test', '7', 't/a.test.js']);
+  assert.equal(one.code, 0, one.said + one.output);
+  assert.match(one.output, /# tests 1\b/);
+  assert.ok(one.lines[0].includes(PHRASE) && one.lines[one.lines.length - 1].includes(PHRASE), one.said);
+  // another head: the record is of the one before
+  n.checkout(n.second);
+  refusedRun(n.run(['test', '7', 'a.txt']), /not a test file/);
+  n.checkout(n.head);
+  assert.equal(n.run(['test', '7', 't/a.test.js']).code, 0, 'back on the head that was run whole');
+  G(n.src, 'commit', '-q', '--allow-empty', '-m', 'newer');
+  n.checkout(G(n.src, 'rev-parse', 'HEAD'));
+  refusedRun(n.run(['test', '7', 't/a.test.js']), /no whole run has finished on/);
+});
+
+test('named files: a whole run counts only when it finished, on a clone with no change; failures count', () => {
+  const stopped = { status: null, error: { code: 'ETIMEDOUT' } };
+  const n = named();
+  const none = () => refusedRun(n.run(['test', '7', 't/a.test.js']), /no whole run/);
+  n.checkout();
+  n.run(['test', '7'], { team: { ...n.full, test_command: 'exit 1' } }); // a failed install: no test count
+  none();
+  n.run(['test', '7'], { spawn: (cmd, args, o) => { if (cmd !== process.execPath) return inSh(cmd, args, o); fs.writeSync(o.stdio[1], '# tests 2\n'); return stopped; } });
+  none();
+  fs.writeFileSync(path.join(n.clone, 'calc.js'), 'exports.add = () => 0;\n');
+  assert.notEqual(n.run(['test', '7']).code, 0);
+  none();
+  n.checkout();
+  fs.writeFileSync(path.join(n.clone, 'new.js'), '');
+  n.run(['test', '7']);
+  none();
+  n.checkout();
+  assert.equal(n.run(['test', '7'], { team: { ...n.full, test_command: "echo '# tests 2'; echo '# fail 1'; exit 1" } }).code, 1);
+  assert.equal(n.run(['test', '7', 't/a.test.js']).code, 0, 'a finished run with failures counts');
+});
+
+test('named files: a record written by a run that was not shut in the clone is not believed, and none is kept', () => {
+  const n = named();
+  n.checkout();
+  const record = path.join(n.roleDir, 'review', 'pr-7.runs.json');
+  const forge = `printf '{"sha":"${n.head}","whole":true,"passed":[]}' > ../pr-7.runs.json; echo '# tests 1'`;
+  n.run(['test', '7'], { team: { ...n.full, test_command: forge }, env: { ...openEnv(), DELIVERY_SEAL_ACTIVE: '1' } });
+  assert.ok(!fs.existsSync(record));
+  refusedRun(n.run(['test', '7', 't/a.test.js']), /no whole run/);
+  for (const more of [{ env: { ...openEnv(), DELIVERY_SEAL_ACTIVE: 'token' } }, { platform: 'win32' }]) refusedRun(n.run(['test', '7', 't/a.test.js'], more), /only where the clone is isolated/);
+});
+
+test('named files: a break is caught only after the same files passed unchanged and a test then failed', () => {
+  const n = named();
+  const put = (body) => fs.writeFileSync(path.join(n.clone, 'calc.js'), body);
+  const last = (r) => r.lines[r.lines.length - 1];
+  n.checkout();
+  n.run(['test', '7']);
+  put('exports.add = (a, b) => a - b;\n');
+  assert.match(last(n.run(['test', '7', 't/a.test.js'])), /cannot be judged: these files have not passed on the unchanged head/);
+  n.checkout();
+  assert.match(last(n.run(['test', '7', 't/a.test.js'])), /these files pass on the unchanged head/);
+  put('exports.add = (a, b) => a - b;\n');
+  const broken = n.run(['test', '7', 't/a.test.js']);
+  assert.equal(broken.code, 1);
+  assert.match(last(broken), /a test failed: the break is caught$/);
+  // other files were not run unchanged, so they judge nothing
+  assert.match(last(n.run(['test', '7', 't/a.test.js', 't/b.test.js'])), /cannot be judged/);
+  put("require('a-module-that-is-not-installed');\n");
+  assert.match(last(n.run(['test', '7', 't/a.test.js'])), /the break is not caught: the run failed without a test failing/);
+  put('exports.add = (a, b) => a + b; // changed\n');
+  const passed = n.run(['test', '7', 't/a.test.js']);
+  assert.equal(passed.code, 0);
+  assert.match(last(passed), /not shown to be caught: run the whole suite/);
+});
+
+test('named files: files that already fail on the unchanged head show nothing about a break', () => {
+  const n = named({ files: { 't/red.test.js': "require('node:test')('red', () => { throw new Error('red'); });\n" }, team: { test_command: "echo '# tests 1'" } });
+  n.checkout();
+  n.run(['test', '7']);
+  assert.match(n.run(['test', '7', 't/red.test.js']).said, /do not pass on the unchanged head/);
+  fs.writeFileSync(path.join(n.clone, 'calc.js'), '// changed\n');
+  assert.match(n.run(['test', '7', 't/red.test.js']).said, /cannot be judged/);
+});
+
+test('named files: a run that ran no test fails', () => {
+  const n = named({ team: { test_files_command: "echo '# tests 0' #" } });
+  n.checkout();
+  n.run(['test', '7']);
+  const r = n.run(['test', '7', 't/a.test.js']);
+  assert.equal(r.code, 1, r.said);
+});
+
+test('named files: only an existing test file of the clone, passed as a file name and nothing else', () => {
+  const n = named({ files: { 't/a;touch pwned;$(touch pwned2) \'q.test.js': "require('node:test')('s', () => {});\n", '--rc.test.js': '' }, team: { test_files: ['**/*.test.js'] } });
+  n.checkout();
+  n.run(['test', '7']);
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'rr-out-'));
+  fs.writeFileSync(path.join(outside, 'o.test.js'), '');
+  fs.symlinkSync(path.join(outside, 'o.test.js'), path.join(n.clone, 't/link.test.js'));
+  fs.symlinkSync(outside, path.join(n.clone, 't/linked'));
+  fs.mkdirSync(path.join(n.clone, 't/folder.test.js'));
+  fs.writeFileSync(path.join(n.clone, '.git/x.test.js'), '');
+  const cases = [['--test-name-pattern=x', /is an option/], ['--rc.test.js', /is an option/], ['../outside.test.js', /leaves the clone/],
+    [path.join(n.clone, 't/a.test.js'), /is a full path/], ['t/link.test.js', /link that leaves/], ['t/linked/o.test.js', /link that leaves/],
+    ['t/folder.test.js', /is not a file/], ['t/nope.test.js', /is not there/], ['calc.js', /not a test file/], ['.git/x.test.js', /leaves the clone/], ['', /is an option/]];
+  for (const [name, why] of cases) refusedRun(n.run(['test', '7', 't/a.test.js', name]), why);
+  const shell = n.run(['test', '7', 't/a;touch pwned;$(touch pwned2) \'q.test.js']);
+  assert.equal(shell.code, 0, shell.said + shell.output);
+  for (const f of ['pwned', 'pwned2']) assert.ok(!fs.existsSync(path.join(n.clone, f)), f);
+});
+
+test('named files: a product that does not say how, and a head whose plugin runner cannot, are refused; the whole suite stays', () => {
+  const n = named({ files: { 'old/run-tests.js': '// DELIVERY_TEST_FILES\n' } });
+  n.checkout();
+  n.run(['test', '7']);
+  for (const lacking of [{ test_files_command: undefined }, { test_files: undefined }, { test_files: [] }]) {
+    refusedRun(n.run(['test', '7', 't/a.test.js'], { team: { ...n.full, ...lacking } }), /does not say how its named test files run\. State it once in team\.json: "test_files_command"[\s\S]*"test_files"/);
+  }
+  refusedRun(n.run(['test', '7', 't/a.test.js'], { team: { ...n.full, test_files_command: 'node old/run-tests.js' } }), /cannot run named files alone/);
+  assert.equal(n.run(['test', '7'], { team: { ...n.full, test_files: undefined } }).code, 0);
+});
+
+// the plugin's own runner, nested in this suite's seal
+const runner = (cwd, ...args) => require('child_process').spawnSync(process.execPath, [path.join(__dirname, 'testing', 'run-tests.js'), ...args], { cwd, encoding: 'utf8', env: Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'NODE_TEST_CONTEXT')) });
+
+test('run-tests: named files run alone, each as a file name whatever it holds, and one with no test fails', { skip: !process.env.DELIVERY_SEAL_ACTIVE && !process.env.DELIVERY_UNSEALED_TEST_RUN }, () => {
+  const ok = "require('node:test')('t', () => {});\n";
+  const d = repo({ 'x/b[1]*?{c,d}.test.js': ok, 'x/h|i\\j.test.js': ok, './--test-only.test.js': ok, 'x/empty.test.js': '// none\n', 'x/skip.test.js': "require('node:test').skip('s', () => {});\n", 'x/red.test.js': "require('node:test')('r', () => { throw new Error('r'); });\n" });
+  for (const f of ['x/b[1]*?{c,d}.test.js', 'x/h|i\\j.test.js', './--test-only.test.js']) {
+    const r = runner(d, `./${f}`);
+    assert.equal(r.status, 0, `${f}\n${r.stdout}${r.stderr}`);
+    assert.match(r.stdout, /# tests 1\b/, f);
+  }
+  for (const f of ['x/empty.test.js', 'x/skip.test.js']) {
+    const r = runner(d, `./x/h|i\\j.test.js`, f);
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stderr, new RegExp(`no test ran in ${f.replace('.', '\\.')}`));
+  }
+  assert.equal(runner(d, 'x/red.test.js').status, 1);
+  assert.match(runner(d, 'x/nope.test.js').stderr, /refused: no such test file/);
+  assert.match(runner(d, 'x/red.test.js', '--test-only').stderr, /refused: named test files run alone/);
+});
+
+test('testsReported reads each runner\'s own count, and nothing where there is none', () => {
+  const { testsReported } = require('./lib/test-command.js');
+  const cases = [
+    ['# tests 3\n# fail 1\n# skipped 1\n', { ran: 2, failed: 1 }],
+    ['test result: ok. 4 passed; 0 failed; 0 ignored\ntest result: FAILED. 1 passed; 2 failed;', { ran: 7, failed: 2 }],
+    ['Passed!  - Failed:     0, Passed:     5, Skipped:     0', { ran: 5, failed: 0 }],
+    ['Tests run: 2, Failures: 1, Errors: 0, Skipped: 0\nTests run: 4, Failures: 1, Errors: 1, Skipped: 1', { ran: 3, failed: 2 }],
+    ['Tests:       1 failed, 2 passed, 3 total', { ran: 3, failed: 1 }],
+    ['===== 1 failed, 2 passed in 0.12s =====', { ran: 3, failed: 1 }],
+    ['4 examples, 1 failure', { ran: 4, failed: 1 }],
+    ['ok  \texample.com/a\t0.2s\n--- FAIL: TestX\n', { ran: 2, failed: 1 }],
+    ['ok  \texample.com/a\t0.2s [no tests to run]\n', { ran: 0, failed: 0 }],
+    ['npm ERR! code E404\nBUILD SUCCESSFUL in 3s\n', null],
+  ];
+  for (const [text, want] of cases) assert.deepEqual(testsReported(text), want, text);
+});
