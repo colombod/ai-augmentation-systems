@@ -686,7 +686,7 @@ test('stop and resume: the ids of the serving project\'s records are not mistake
   assert.equal(Goal.value(served.root, 'stall_hours'), 3);
 });
 
-test('stop: doubt about whose words they are never lifts a stop in force; making one and lifting one need the proof', () => {
+test('stop: doubt about whose words they are never lifts a stop in force; a click to make one and to lift one needs the proof', () => {
   const real = require('./lib/operator-records.js').verifyRecord;
   // the same records as a newer plugin reads what an older one stored later: whole, and not shown to be a person's
   const doubt = (...ids) => (root, id, o) => (root && ids.includes(id) ? { ok: false, id, chain: [], notes: [], code: 'not_by_person', error: 'x' } : real(root, id, o));
@@ -751,6 +751,22 @@ test('stop: one taken by a session on the old version, days after the upgrade, s
   log.dropHead(t.root, 'records/chief-of-staff');
   assert.equal(require('./lib/operator-records.js').verifyRecord(t.root, record).code, 'not_by_person');
   assert.equal(Goal.activePause(t.root, { warn: false }).paused, true);
-  // nor can the same words make a new one
-  assert.equal(Goal.stopOnOwnerWords({ root: project().root, who: COS, record, store: t.root }).ok, false);
+  // the words ask for a stop, so they stop another product too
+  assert.equal(Goal.stopOnOwnerWords({ root: project().root, who: COS, record, store: t.root }).ok, true);
+});
+
+test('stop: words typed in a background session stop the team; they lift nothing, and the owner\'s Yes does', () => {
+  const t = project();
+  const record = (words, statement, over = {}) => require('./lib/operator-records.js').recordDecision({ projectRoot: t.root, cite: t.say(words, { sessionKind: 'bg' }), quote: words, statement, scope: { beads: [], labels: [], initiatives: [] }, by: COS_BY, ...over }).id;
+  const stop = record('stop everything', 'stop');
+  const r = Goal.stopOnOwnerWords({ root: t.root, who: COS, record: stop, store: t.root });
+  assert.equal(r.ok, true, r.error);
+  assert.match(Goal.mergePause(t.root), /is in force/);
+  assert.throws(() => record('resume the work now please', 'resume', { scope: { beads: [], labels: ['goal:pause=off'], initiatives: [] } }), (e) => e.code === 'not_by_person');
+  assert.equal(Goal.set({ root: t.root, who: COS, field: 'pause', value: 'off', record: stop }).ok, false);
+  assert.equal(Goal.activePause(t.root, { warn: false }).paused, true);
+  const off = t.confirmAsk('pause', 'off');
+  const yes = Goal.set({ root: t.root, who: COS, field: 'pause', value: 'off', record: off });
+  assert.equal(yes.ok, true, yes.error);
+  assert.equal(Goal.mergePause(t.root), null);
 });

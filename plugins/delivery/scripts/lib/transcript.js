@@ -135,6 +135,9 @@ function markedByPromptBox(rec) {
   if (rec.promptSource === undefined && rec.entrypoint === 'cli' && rec.turnOrigin === 'human' && /^\s*<command-(?:message|name)>/.test(textOf(rec.message && rec.message.content) || '')) return true;
   return PROMPT_BOX.has(rec.promptSource) || (rec.promptSource === 'sdk' && typeof rec.clientPlatform === 'string' && rec.clientPlatform !== '');
 }
+// Typed words in a background session bring the box: they authorise nothing by themselves (operator-records.js
+// personProblem), whatever they are for. What the Claude app sends there names its platform and counts as anywhere.
+const typedInBackground = (rec) => rec.sessionKind === 'bg' && !rec.clientPlatform;
 // a prompt that a program handed to the run: any the prompt box did not mark and Claude Code did not write itself
 function fromProgram(rec) {
   if (rec.type !== 'user' || markedByPromptBox(rec)) return false;
@@ -144,7 +147,8 @@ function fromProgram(rec) {
 // A mid-turn message counts after a person, a box answer unless after a program. Followed from record to parent, not
 // by line, since two runs can write one file at a time; a compaction starts a new chain and names the old one
 // (logicalParentUuid). Messages from other sessions, wake-ups and notices pass on what stood before them; what was
-// said in one kind of session (entrypoint) says nothing of another that continues it.
+// said in one kind of session (entrypoint) says nothing of another that continues it. A message typed in a background
+// session proves no one: a mid-turn message after it does not count, a box answer does.
 function speakers(buf) {
   const said = new Map();
   for (const l of buf.toString('utf8').split('\n')) {
@@ -152,7 +156,7 @@ function speakers(buf) {
     try { rec = JSON.parse(l); } catch (e) { continue; }
     if (!rec || typeof rec !== 'object' || !rec.uuid) continue;
     let s = said.get(rec.parentUuid || rec.logicalParentUuid) || { by: null };
-    if (markedByPromptBox(rec)) s = { by: 'person', entry: rec.entrypoint };
+    if (markedByPromptBox(rec)) s = { by: typedInBackground(rec) ? null : 'person', entry: rec.entrypoint };
     else if (fromProgram(rec)) s = { by: 'program', entry: rec.entrypoint };
     else if (rec.entrypoint !== undefined && rec.entrypoint !== s.entry) s = { by: null };
     said.set(rec.uuid, s);
@@ -273,6 +277,7 @@ function readHumanInputs(file, opts = {}) {
     }
     if (!c) continue;
     const att = rec.attachment;
+    const background = c.source === 'human' && typedInBackground(rec);
     out.inputs.push({
       line: lineNo,
       source: c.source,
@@ -281,10 +286,11 @@ function readHumanInputs(file, opts = {}) {
       timestamp: c.timestamp,
       session_id: rec.sessionId || (att && att.sessionId) || null,
       uuid: rec.uuid || null,
-      by_person: c.source === 'human' && (rec.type === 'user' ? markedByPromptBox(rec) : speakerAt(rec) === 'person'),
+      by_person: c.source === 'human' && !background && (rec.type === 'user' ? markedByPromptBox(rec) : speakerAt(rec) === 'person'),
+      ...(background ? { background: true } : {}),
       // how it came: typed as a message of its own, typed in a background session, an offered text taken over, or sent
       // while the session was busy
-      how: rec.type !== 'user' ? 'mid_turn' : !markedByPromptBox(rec) || rec.promptSource === undefined ? null : rec.promptSource === 'suggestion_accepted' ? 'suggested' : rec.sessionKind === 'bg' && !rec.clientPlatform ? 'background' : 'typed',
+      how: rec.type !== 'user' ? 'mid_turn' : !markedByPromptBox(rec) || rec.promptSource === undefined ? null : rec.promptSource === 'suggestion_accepted' ? 'suggested' : typedInBackground(rec) ? 'background' : 'typed',
       ...(c.source === 'human' && out.lastAssistant ? { after_assistant: out.lastAssistant } : {}),
     });
     // each owner input answers the message before it, once

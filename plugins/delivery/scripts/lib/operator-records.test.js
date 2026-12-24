@@ -1705,42 +1705,104 @@ const answerBox = (q, label, n) => [
 test('words no person is shown to have typed stay readable and authorise nothing; the refusal gives the question once, and its answer counts', () => {
   const root = mk('oprec-proj-');
   writeManifest(root);
-  const recs = [unproven('stop everything now', 1)];
+  const recs = [unproven('ship everything now', 1)];
   const f = writeTranscript(recs);
   sync(root, f);
-  const make = (cite, quote) => R.recordDecision({ projectRoot: root, cite, quote, statement: 'stop', scope: {}, by: COS });
+  const make = (cite, quote) => R.recordDecision({ projectRoot: root, cite, quote, statement: 'ship', scope: {}, by: COS });
   const refusal = (fn) => { try { fn(); } catch (err) { return err; } return assert.fail('it was recorded'); };
-  const no = refusal(() => make('in-pc-000001', 'stop everything'));
+  const no = refusal(() => make('in-pc-000001', 'ship everything'));
   assert.strictEqual(no.code, 'not_by_person');
   assert.match(no.message, /in-pc-000001 does not show that a person typed or tapped it, so it stays readable and authorises nothing\. Ask the owner once[^{]*if the answer is refused too, ask the owner to send the words as a new message while this session is idle: \{/);
-  assert.strictEqual(log.getInput(root, 'in-pc-000001').text, 'stop everything now');
+  assert.strictEqual(log.getInput(root, 'in-pc-000001').text, 'ship everything now');
   const v = R.verifyRecord(root, 'in-pc-000001');
-  assert.deepStrictEqual([v.ok, v.code, v.chain[0].text], [false, 'not_by_person', 'stop everything now']);
+  assert.deepStrictEqual([v.ok, v.code, v.chain[0].text], [false, 'not_by_person', 'ship everything now']);
   const q = JSON.parse(no.message.slice(no.message.indexOf('{'))).questions[0];
-  assert.deepStrictEqual(q.options.map((o) => o.label), ['stop everything', 'I did not write this']);
+  assert.deepStrictEqual(q.options.map((o) => o.label), ['ship everything', 'I did not write this']);
 
   // another question answered, or this one answered after a program's prompt, is no answer to it
-  const [ask, res] = answerBox(q, 'stop everything', 30);
-  sync(root, writeTranscript([unproven('go', 2), { ...ask, parentUuid: 'u2' }, res, ...answerBox({ ...q, question: 'Red?' }, 'stop everything', 31)]));
+  const [ask, res] = answerBox(q, 'ship everything', 30);
+  sync(root, writeTranscript([unproven('go', 2), { ...ask, parentUuid: 'u2' }, res, ...answerBox({ ...q, question: 'Red?' }, 'ship everything', 31)]));
   assert.deepStrictEqual(log.listInputs(root, {}).map((e) => e.by_person), [false, false, false, true]);
-  assert.match(refusal(() => make('in-pc-000001', 'stop everything')).message, /Ask the owner once/);
+  assert.match(refusal(() => make('in-pc-000001', 'ship everything')).message, /Ask the owner once/);
 
-  recs.push(...answerBox(q, 'stop everything', 20));
+  recs.push(...answerBox(q, 'ship everything', 20));
   // no program's prompt before the box: the owner answers in a session of its own
   const f2 = writeTranscript(recs.slice(1));
   sync(root, f2);
   // the answer is the owner's words themselves, so it serves where the first message was to serve
-  const rec = make('in-pc-000005', 'stop everything');
+  const rec = make('in-pc-000005', 'ship everything');
   assert.strictEqual(R.verifyRecord(root, rec.id).ok, true);
-  assert.strictEqual(require('./owner-words.js').stopRecordFor(rec.id, root).ok, true);
-  const again = refusal(() => make('in-pc-000001', 'stop everything')).message;
+  const again = refusal(() => make('in-pc-000001', 'ship everything')).message;
   assert.match(again, /The owner has already answered the question about it, in in-pc-000005: cite that one, with the words given there$/);
   // the owner says no: nobody is sent to cite that
   const other = mk('oprec-proj-');
   writeManifest(other);
   sync(other, f);
   sync(other, writeTranscript(answerBox(q, q.options[1].label, 21)));
-  assert.throws(() => R.recordDecision({ projectRoot: other, cite: 'in-pc-000001', quote: 'stop everything', statement: 'stop', scope: {}, by: COS }), /in in-pc-000002: the owner did not write it, so leave it aside$/);
+  assert.throws(() => R.recordDecision({ projectRoot: other, cite: 'in-pc-000001', quote: 'ship everything', statement: 'ship', scope: {}, by: COS }), /in in-pc-000002: the owner did not write it, so leave it aside$/);
+});
+
+test('typed words in a background session bring the box and the owner\'s sentence; the tap there counts', () => {
+  const root = mk('oprec-proj-');
+  writeManifest(root);
+  const bg = { sessionKind: 'bg' };
+  sync(root, writeTranscript([human('ship everything now', 1, bg)]));
+  const make = (cite, labels = []) => R.recordDecision({ projectRoot: root, cite, quote: 'ship everything', statement: 'ship', scope: { labels }, by: COS });
+  const refusal = (labels) => { try { make('in-pc-000001', labels); } catch (err) { return err; } return assert.fail('it was recorded'); };
+  const no = refusal();
+  assert.strictEqual(no.code, 'not_by_person');
+  const sentence = 'tell the owner: "Words typed in a background session bring a question box: tap your answer there, or, once I am idle, write to me from the Claude app or a chat in your terminal."';
+  assert.ok(no.message.includes(`(operator.js pending lists it); ${sentence}: {`), no.message);
+  assert.ok(refusal(['goal:budget.weekly_units=5']).message.endsWith(`to the owner instead; ${sentence}`));
+  assert.ok(R.verifyRecord(root, 'in-pc-000001').error.includes(sentence));
+  const q = JSON.parse(no.message.slice(no.message.lastIndexOf('{"questions"'))).questions[0];
+  sync(root, writeTranscript(answerBox(q, 'ship everything', 20).map((r) => ({ ...r, ...bg }))));
+  assert.strictEqual(R.verifyRecord(root, make('in-pc-000002').id).ok, true);
+});
+
+test('words that ask for a stop are recorded whoever typed them; the record orders the stop and nothing else', () => {
+  const OW = require('./owner-words.js');
+  const ownerRecord = require('./gate-context.js').ownerRecord;
+  for (const from of [{ promptSource: 'sdk' }, { sessionKind: 'bg' }]) {
+    const root = mk('oprec-proj-');
+    writeManifest(root);
+    const words = ['stop everything now', 'Stop.', 'do not stop the deploy job', 'use postgres for the orders', 'you decide, or stop the billing work'];
+    sync(root, writeTranscript(words.map((w, i) => human(w, i + 1, from))));
+    const warned = [];
+    const make = (n, quote, statement, over = {}) => R.recordDecision({ projectRoot: root, cite: `in-pc-00000${n}`, quote, statement, scope: {}, by: COS, onWarning: (w) => warned.push(String(w)), ...over });
+    const code = (fn) => { try { fn(); } catch (e) { return e.code; } return 'recorded'; };
+    const q = R.recordQuestion({ projectRoot: root, text: 'What now?', by: COS, asker: { instance: 'chief-of-staff', role: 'chief-of-staff', bead: null }, now: '2026-01-01T00:00:00Z' });
+    const id = make(1, 'stop everything now', 'ship it', { answers: [q.id] }).id;
+    assert.match(warned.join(), /stop_only: .*in-pc-000001.* orders the stop \(goal\.js stop\) and nothing else/);
+    const v = R.verifyRecord(root, id);
+    assert.deepStrictEqual([v.ok, v.code, v.stop_quote, 'quote' in v.chain[0]], [false, 'not_by_person', 'stop everything now', false]);
+    assert.strictEqual(ownerRecord(root, id).ok, false);
+    assert.strictEqual(OW.ownerWords(id, root).ok, false);
+    const s = OW.stopRecordFor(id, root);
+    assert.deepStrictEqual([s.ok, s.value, s.all], [true, 'stopped', true]);
+    // it answers no question, and is no fault of the store
+    assert.deepStrictEqual(R.pending(root).open_questions.map((x) => x.id), [q.id]);
+    assert.deepStrictEqual(R.viewProblems(root), []);
+    // a bare word: the statement is what is missing, and is said
+    assert.throws(() => make(2, 'Stop.', 'halt it all'), (e) => e.code === 'quote_mismatch' && /--statement stop/.test(e.message));
+    assert.strictEqual(OW.stopRecordFor(make(2, 'Stop.', 'stop').id, root).ok, true);
+    // no order to stop, or no decision: the proof is needed
+    assert.notStrictEqual(code(() => make(3, 'do not stop the deploy job', 'stop')), 'recorded');
+    assert.strictEqual(code(() => make(4, 'use postgres for the orders', 'stop')), 'not_by_person');
+    assert.strictEqual(code(() => R.recordDelegation({ projectRoot: root, cite: 'in-pc-000005', quote: 'stop the billing work', grant: 'billing', statement: 'stop', scope: { labels: ['billing'] }, by: COS })), 'not_by_person');
+    // a decision that is no stop order, already in the chain on such words, stays a fault of the store and orders nothing
+    const input = log.getInput(root, 'in-pc-000004');
+    const { id: _, prev, hash, ...first } = R.getRecord(root, id);
+    const bare = { ...first, id: 'dec-chief-of-staff-000004', quote: 'use postgres for the orders', cites: [input.id], cites_head: [{ ...first.cites_head[0], id: input.id, seq: 4, hash: input.hash }], answers: undefined };
+    chain.appendEntry(path.join(log.opDir(root), 'records', 'chief-of-staff.ndjson'), () => JSON.parse(JSON.stringify(bare)));
+    const b = R.verifyRecord(root, bare.id);
+    assert.deepStrictEqual([b.ok, b.code, 'stop_quote' in b], [false, 'not_by_person', false], b.error);
+    assert.deepStrictEqual(R.viewProblems(root).map((x) => [x.id, x.detail]), [[bare.id, 'not_by_person']]);
+    // a stub that fails otherwise, or says no quote, orders nothing
+    const stub = (over) => () => ({ ...v, ...over });
+    assert.strictEqual(OW.stopRecordFor(id, root, { verifyRecord: stub({ code: 'history_rewritten' }) }).ok, false);
+    assert.strictEqual(OW.stopRecordFor(id, root, { verifyRecord: stub({ stop_quote: undefined }) }).ok, false);
+  }
 });
 
 test('a box answered after a program\'s prompt does not count, and the refusal says what does', () => {
@@ -1778,7 +1840,7 @@ test('a goal field is sent to its own question, and an answer typed under Other 
   const say = (cite, quote, labels = [], over = {}) => { try { R.recordDecision({ projectRoot: root, cite, quote, statement: 'x', scope: { labels }, by: COS, ...over }); } catch (e) { return [e.code, e.message]; } return assert.fail('recorded'); };
   const [code, text] = say('in-pc-000001', 'set the budget to 5', ['goal:budget.weekly_units=5']);
   assert.strictEqual(code, 'not_by_person');
-  assert.match(text, /Put the question of goal\.js ask budget\.weekly_units "5" to the owner instead\. If the answer is refused too, ask the owner to send the words as a new message while this session is idle, then put it again$/);
+  assert.match(text, /Put the question of goal\.js ask budget\.weekly_units "5" to the owner instead; if the answer is refused too, ask the owner to send the words as a new message while this session is idle, then put it again$/);
   const plain = say('in-pc-000001', 'set the budget to 5')[1];
   const q = JSON.parse(plain.slice(plain.indexOf('{'))).questions[0];
   sync(root, writeTranscript(answerBox(q, 'make it 6 units', 20)));
