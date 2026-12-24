@@ -300,6 +300,7 @@ test('the owner\'s Yes skips it for what was declared until then, and only that'
   fs.writeFileSync(path.join(g.root, '.delivery', 'goal.json'), JSON.stringify({ version: 2, fields: { look_back: { value: 'skip', at: new Date().toISOString() } }, history: [] }));
   assert.equal((await run(['--sprint', 'or-8'])).code, 1);
   fs.rmSync(path.join(g.root, '.delivery', 'goal.json'));
+  assert.equal(require('./lib/goal.js').questionText('look_back', 'skip'), 'Start the next sprint without looking back at the last one?');
   const yes = ownerSets(g, 'look_back', 'skip');
   assert.equal(yes.ok, true, yes.error);
   assert.equal(require('./lib/goal.js').set({ root: g.root, who: { roleId: 'chief-of-staff' }, field: 'look_back', value: 'always', record: 'dec-x' }).error, 'look_back takes only skip');
