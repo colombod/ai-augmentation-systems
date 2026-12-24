@@ -2,7 +2,9 @@
 // scripts/usage.js — the usage readings the budget uses (lib/usage.js).
 //   usage.js show [--project <root>]   weighted tokens from the role transcripts this period, and the
 //                                      status line's weekly reading when a fresh one exists;
-//                                      names each model counted at an assumed rate
+//                                      names whatever was counted at an assumed price, says how
+//                                      many web searches are left out, and once, after an upgrade
+//                                      that changed the measure, that older totals cannot be compared
 //   usage.js statusline                a statusLine command: reads Claude Code's status JSON on stdin,
 //                                      keeps rate_limits.seven_day as .delivery/usage/statusline.json
 //                                      and prints one short line. Opt-in: point a role session's
@@ -26,7 +28,9 @@ function show(root, { now } = {}) {
   const t = U.tokensSince(root, since);
   return [
     `Role transcripts since ${since.slice(0, 16)}: ${Math.round(t.tokens).toLocaleString('en-US')} weighted tokens in ${t.messages} replies across ${t.files} files${t.unreadable ? ` (${t.unreadable} unreadable lines skipped)` : ''}${t.note ? `; ${t.note}` : ''}.`,
-    ...(t.assumed.length ? [`Rate assumed (counted at the Sonnet rate) for a model the rate table does not know: ${t.assumed.join(', ')}.`] : []),
+    ...(t.assumed.length ? [`Prices assumed (the nearest known one) for: ${t.assumed.join(', ')}.`] : []),
+    ...(t.searches ? [`${t.searches} web search${t.searches === 1 ? '' : 'es'}, not in the total: it counts tokens only.`] : []),
+    ...(U.takeMeasureNotice(root) ? ['The measure changed with this version: each kind of token is now counted at its published price, so totals from before cannot be compared. A weekly budget set against the old figures now allows a different amount of work.'] : []),
     snap ? `Status line: ${snap.usedPct}% of the weekly allowance used, resets ${snap.resetsAt.slice(0, 16)} (read ${snap.at.slice(0, 16)}).` : 'Status line: no fresh weekly reading (usage.js statusline is not wired, or the account reports none).',
   ].join('\n');
 }

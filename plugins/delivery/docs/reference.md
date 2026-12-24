@@ -600,10 +600,13 @@ tight; block only on serious divergence, otherwise warn (R-34, R-36, R-41, R-23,
   when it ran out), counted from the status line's weekly reset, else from the owner's week start
   (`budget.period_start`), else over the last 7 days, and capped by the status line's weekly reading when
   `usage.js statusline` is wired as a role session's statusLine command (subscribers only). The CLI
-  has no usage command. Each reply is weighted at its own model's published input price relative to
-  the current Sonnet (the table, its source and the date read are in `scripts/lib/usage.js`); a model
-  the table does not know is counted at the Sonnet rate, and `usage.js show` names it and says the
-  rate is assumed. In-flight work, stories and fix beads alike,
+  has no usage command. Each reply is counted once across the transcripts, each kind of token it
+  records at its model's published price relative to Sonnet 5.6 input (cache reads and the two kinds
+  of cache write apart, fast mode and US-only inference included; the tables, their source and the
+  date read are in `scripts/lib/usage.js`). A model, speed, service tier, place or kind of cache write
+  the tables do not know is counted at the nearest known price, and `usage.js show` names it and says
+  it is assumed. Web searches are not in the total; `show` says how many there were. A compaction's
+  own cost is counted only where the transcript records it as a part of a reply. In-flight work, stories and fix beads alike,
   keeps its estimate plus reserve (only the reserve once merged). `lean_at` is a share of the weekly
   allowance. Only the plugin's reader writes `.delivery/usage/`; no role writes it (a rule; nothing checks it). `node ${CLAUDE_PLUGIN_ROOT}/scripts/plan.js budget` shows remaining
   against what each current wave still needs; `usage.js show` the raw readings.

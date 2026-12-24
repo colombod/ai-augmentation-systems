@@ -9,16 +9,16 @@
 //      field (subscribers only, after the first reply, while the API reports it) holds
 //      seven_day.used_percentage and resets_at. Only a statusLine command sees it, so usage.js
 //      statusline writes a snapshot a role session's status line can feed; nothing else reads it live.
-// Tokens become cost-weighted "sonnet input equivalents" (output 5x, cache writes 1.25x, cache reads
-// 0.1x), then by the model's rate (RATES), the shape of list prices; units are those divided by
-// unit_tokens.
+// Tokens become cost-weighted "Sonnet 5.6 input equivalents": each kind of token a reply records, at
+// its model's published price (RATES and the tables below); units are those divided by unit_tokens.
 const fs = require('fs');
 const path = require('path');
 
-const WEIGHT = { input: 1, cache_creation: 1.25, cache_read: 0.1, output: 5 };
-// Each model's input price as a ratio to the current Sonnet's (Sonnet 5.6, USD 2 per million input
-// tokens). Source: https://platform.claude.com/docs/en/about-claude/pricing, read 2026-12-23.
-// A rate change needs a new CACHE_VERSION below: the cache keeps weighted figures.
+// The published price list, https://platform.claude.com/docs/en/about-claude/pricing, read 2026-12-24.
+// A change to any figure here needs a new CACHE_VERSION below: the cache keeps weighted figures.
+// Every model's output is 5 times its input price, a five-minute cache write 1.25 and a one-hour one 2.
+const WEIGHT = { input: 1, cache_write_5m: 1.25, cache_write_1h: 2, output: 5 };
+// Each model's input price as a ratio to Sonnet 5.6's (USD 2 per million input tokens).
 const RATES = {
   'fable-5-2': 4, 'fable-5-1': 5, 'fable-5': 5, // USD 8, 10, 10
   'mythos-5-2': 4, 'mythos-5-1': 5, 'mythos-5': 5, // USD 8, 10, 10
@@ -29,42 +29,93 @@ const RATES = {
   'sonnet-4-6': 1.5, 'sonnet-4-5': 1.5, 'sonnet-4': 1.5, // USD 3
   'haiku-5-5': 0.05, 'haiku-4-5': 0.5, // USD 0.10, 1
 };
+// A cache read, as a share of the model's input price: 0.1 unless named here (and for an unknown model).
+const CACHE_READ = 0.1;
+const CHEAPER_READ = {
+  'fable-5-2': 0.025, 'fable-5-1': 0.025, 'mythos-5-2': 0.025, 'mythos-5-1': 0.025,
+  'opus-5-6': 0.05, 'opus-5-5': 0.05, 'sonnet-5-6': 0.05, 'sonnet-5-5': 0.05,
+};
 // Haiku 5.5 alone costs more for a long prompt: USD 0.50 over 100,000 input tokens, cached included.
 const LONG_PROMPT = { 'haiku-5-5': { over: 100000, rate: 0.25 } };
+// Fast mode doubles every price, on these models only. US-only inference adds a tenth to every kind of
+// token on Claude 4.6 and later, which is every model here but the older ones.
+const FAST = ['fable-5-2', 'mythos-5-2', 'opus-5-6', 'opus-5-5', 'opus-5'];
+const FAST_TIMES = 2;
+const NO_US_PRICE = ['opus-4-5', 'opus-4-1', 'opus-4', 'sonnet-4-5', 'sonnet-4', 'haiku-4-5'];
+const US_TIMES = 1.1;
 // A family named without a version (a manifest's "opus") is the one Claude Code runs under that name.
-const MODEL = { fable: RATES['fable-5-2'], mythos: RATES['mythos-5-2'], opus: RATES['opus-5-6'], sonnet: RATES['sonnet-5-6'], haiku: RATES['haiku-5-5'] };
+const CURRENT = { fable: 'fable-5-2', mythos: 'mythos-5-2', opus: 'opus-5-6', sonnet: 'sonnet-5-6', haiku: 'haiku-5-5' };
+const MODEL = Object.fromEntries(Object.entries(CURRENT).map(([family, id]) => [family, RATES[id]]));
 const SNAPSHOT_MAX_AGE_MS = 6 * 3600e3;
 const WEEK_MS = 7 * 24 * 3600e3;
 
 const modelKind = (m) => (/fable|mythos|opus|haiku/i.exec(String(m || '')) || ['sonnet'])[0].toLowerCase();
 
-// The rate of a model name as written by the API, Bedrock or Vertex ids, or a bare family; null when
-// the table does not know it, never a guess from the family.
-function rateOf(model, promptTokens = 0) {
+// The table's name for a model as written by the API, Bedrock or Vertex ids, or a bare family; null
+// when the table does not know it, never a guess from the family.
+function versionOf(model) {
   const name = String(model || '').toLowerCase();
   const family = /^(fable|mythos|opus|sonnet|haiku)(\[1m\])?$/.exec(name);
-  if (family) return MODEL[family[1]];
+  if (family) return CURRENT[family[1]];
   const id = /claude-((?:fable|mythos|opus|sonnet|haiku)-\d(?:-\d{1,2})?)(?=$|-\d{8}|-v\d|[@:[])/.exec(name);
-  if (!id || !Object.hasOwn(RATES, id[1])) return null;
-  const long = LONG_PROMPT[id[1]];
-  return long && promptTokens > long.over ? long.rate : RATES[id[1]];
+  return id && Object.hasOwn(RATES, id[1]) ? id[1] : null;
 }
 
-// An unknown model is counted at the Sonnet rate, and scanFile keeps its name so the report can say so.
-function weighted(u, model) {
-  if (!u || typeof u !== 'object') return 0;
-  const n = (k) => (Number.isFinite(u[k]) ? u[k] : 0);
-  const rate = rateOf(model, n('input_tokens') + n('cache_creation_input_tokens') + n('cache_read_input_tokens'));
-  return (n('input_tokens') * WEIGHT.input + n('cache_creation_input_tokens') * WEIGHT.cache_creation
-    + n('cache_read_input_tokens') * WEIGHT.cache_read + n('output_tokens') * WEIGHT.output) * (rate === null ? MODEL.sonnet : rate);
+const printable = (s) => String(s).replace(/[^\x20-\x7e]/g, '?');
+// a field of a reply that changes its price, holding a value the table does not know; absent is the default
+const strange = (value, ...known) => value !== undefined && value !== null && value !== '' && !known.includes(value);
+
+// A reply's weighted tokens, and what had to be assumed to weigh it: whatever is not in the tables is
+// counted at the nearest known price and named. A reply that lists its parts is the sum of them.
+function priced(u, model) {
+  const assumed = new Set();
+  if (!u || typeof u !== 'object') return { w: 0, assumed: [] };
+  let total = 0;
+  for (const part of Array.isArray(u.iterations) && u.iterations.length ? u.iterations : [u]) {
+    const n = (k, of = part) => (of && Number.isFinite(of[k]) ? of[k] : 0);
+    const input = n('input_tokens');
+    const output = n('output_tokens');
+    const read = n('cache_read_input_tokens');
+    const short = n('ephemeral_5m_input_tokens', part && part.cache_creation);
+    const long = n('ephemeral_1h_input_tokens', part && part.cache_creation);
+    const unrecorded = Math.max(0, n('cache_creation_input_tokens') - short - long);
+    const prompt = input + short + long + unrecorded + read;
+    if (!(prompt + output)) continue; // a part that used nothing costs nothing and names nothing
+    const name = printable(part.model || model || '(no model name)');
+    const id = versionOf(part.model || model);
+    if (!id) assumed.add(name);
+    if (unrecorded) assumed.add('cache writes of no recorded kind');
+    if (strange(u.service_tier, 'standard')) assumed.add(`service tier ${printable(u.service_tier)}`);
+    let times = 1;
+    if (u.speed === 'fast') {
+      times *= FAST_TIMES;
+      if (!FAST.includes(id)) assumed.add(`fast mode on ${name}`);
+    } else if (strange(u.speed, 'standard')) assumed.add(`speed ${printable(u.speed)}`);
+    if (u.inference_geo === 'us') {
+      times *= US_TIMES;
+      if (!id || NO_US_PRICE.includes(id)) assumed.add(`US-only inference on ${name}`);
+    } else if (strange(u.inference_geo, 'global', 'not_available')) assumed.add(`inference place ${printable(u.inference_geo)}`);
+    const over = LONG_PROMPT[id];
+    const rate = over && prompt > over.over ? over.rate : RATES[id || CURRENT.sonnet];
+    total += times * rate * (input * WEIGHT.input + (short + unrecorded) * WEIGHT.cache_write_5m + long * WEIGHT.cache_write_1h
+      + read * (CHEAPER_READ[id] || CACHE_READ) + output * WEIGHT.output);
+  }
+  return { w: total, assumed: [...assumed] };
+}
+const weighted = (u, model) => priced(u, model).w;
+
+// A reply is [epoch seconds, weighted, id, assumed, web searches]. Two readings of one reply (streamed
+// lines, or a copy a resumed session made) are one: first written, at its largest reading.
+function sameReply(a, b) {
+  const larger = b[1] >= a[1] ? b : a;
+  return [Math.min(a[0], b[0]), larger[1], a[2], larger[3], Math.max(a[4], b[4])];
 }
 
 // One transcript file, read in chunks from `from.offset` (transcripts only grow), never whole: a file
-// of any size is counted, and a scan cut short by the deadline resumes where it stopped. Each message
-// is [epoch seconds, weighted] at its first line's time, with the model's name third when its rate is
-// not known; a streamed message repeats its id on several
-// lines whose output_tokens grow, so the largest reading per id counts (PR 54 review I-3). Lines of
-// one message are contiguous, so only the last id needs carrying across a resume.
+// of any size is counted, and a scan cut short by the deadline resumes where it stopped. A streamed
+// message repeats its id on several lines whose output_tokens grow, so the largest reading per id
+// counts (PR 54 review I-3). Lines of one message are contiguous, so only the last id needs carrying
+// across a resume.
 // Returns { offset, msgs, tailId, unreadable, done }.
 function scanFile(file, { from = null, deadline = Infinity, chunk = 1 << 20 } = {}) {
   const st = from && Array.isArray(from.msgs) ? { offset: from.offset || 0, msgs: from.msgs.map((m) => [...m]), tailId: from.tailId || null, unreadable: from.unreadable || 0 } : { offset: 0, msgs: [], tailId: null, unreadable: 0 };
@@ -77,12 +128,13 @@ function scanFile(file, { from = null, deadline = Infinity, chunk = 1 << 20 } = 
     try { r = JSON.parse(line); } catch (err) { return 'torn'; }
     const m = r && r.type === 'assistant' && r.message;
     if (!m || !m.usage || !r.timestamp) return null;
-    const w = weighted(m.usage, m.model);
+    const { w, assumed } = priced(m.usage, m.model);
     const key = m.id || r.requestId || r.uuid || null;
-    if (key && ids.has(key)) { const e = st.msgs[ids.get(key)]; e[1] = Math.max(e[1], w); return null; }
-    const entry = [Math.floor(Date.parse(r.timestamp) / 1000), w];
-    if (rateOf(m.model) === null) entry.push(String(m.model || '(no model name)').replace(/[^\x20-\x7e]/g, '?'));
-    st.msgs.push(entry);
+    const tools = m.usage.server_tool_use;
+    const searches = tools && Number.isFinite(tools.web_search_requests) ? tools.web_search_requests : 0;
+    const reply = [Math.floor(Date.parse(r.timestamp) / 1000), w, key, assumed, searches];
+    if (key && ids.has(key)) { const i = ids.get(key); st.msgs[i] = sameReply(st.msgs[i], reply); return null; }
+    st.msgs.push(reply);
     if (key) { ids.set(key, st.msgs.length - 1); st.tailId = key; }
     return null;
   };
@@ -135,7 +187,21 @@ function transcriptFiles(root) {
 }
 
 const cacheFile = (root) => path.join(root, '.delivery', 'usage', 'transcripts.json');
-const CACHE_VERSION = 3;
+const CACHE_VERSION = 4;
+
+// The measure changed with this version, so a total counted before cannot be compared with one counted
+// now. Whoever first finds an older count leaves a note; `usage.js show` says it once.
+const noticeFile = (root) => path.join(root, '.delivery', 'usage', `measure-${CACHE_VERSION}.json`);
+function noteMeasureChanged(root) {
+  try { fs.writeFileSync(noticeFile(root), JSON.stringify({ pending: true }), { flag: 'wx' }); } catch (err) { /* already noted */ }
+}
+function takeMeasureNotice(root) {
+  try {
+    if (!JSON.parse(fs.readFileSync(noticeFile(root), 'utf8')).pending) return false;
+    fs.writeFileSync(noticeFile(root), JSON.stringify({ pending: false }));
+    return true;
+  } catch (err) { return false; }
+}
 
 function saveCache(root, cache) {
   if (!root) return;
@@ -151,21 +217,27 @@ function saveCache(root, cache) {
 // transcripts). Each file resumes from its cached offset when it only grew, and is rescanned when it
 // shrank or was replaced. With a deadline (the hooks pass theirs), the scan stops in time, keeps what
 // it read, and says the figure is partial; the cache is saved as it goes.
-// { tokens, files, messages, unreadable, partial, assumed, note? }, assumed naming each model whose
-// tokens were counted at the Sonnet rate for want of its own.
+// A reply is counted once across the files. { tokens, files, messages, unreadable, partial, assumed,
+// searches, note? }, assumed naming everything counted at an assumed price.
 function tokensSince(root, since, { files, deadline = Infinity, chunk } = {}) {
   const list = files || transcriptFiles(root);
   const t0 = (Date.parse(since || 0) || 0) / 1000;
   let cache = { v: CACHE_VERSION, files: {} };
   try { cache = JSON.parse(fs.readFileSync(cacheFile(root), 'utf8')); } catch (err) { cache = { v: CACHE_VERSION, files: {} }; }
-  if (!cache || cache.v !== CACHE_VERSION || typeof cache.files !== 'object') cache = { v: CACHE_VERSION, files: {} };
+  let outdated = false;
+  if (!cache || cache.v !== CACHE_VERSION || typeof cache.files !== 'object') {
+    outdated = !!cache && cache.v < CACHE_VERSION;
+    cache = { v: CACHE_VERSION, files: {} };
+  }
+  if (outdated) noteMeasureChanged(root);
+  const replies = new Map();
   let tokens = 0;
   let messages = 0;
   let unreadable = 0;
   let partial = false;
   const assumed = new Set();
   let lastSave = Date.now();
-  let dirty = false;
+  let dirty = outdated;
   for (const f of list) {
     let st;
     try { st = fs.statSync(f); } catch (err) { continue; }
@@ -183,19 +255,25 @@ function tokensSince(root, since, { files, deadline = Infinity, chunk } = {}) {
       }
     }
     if (!c) continue;
-    for (const [t, w, unknown] of c.msgs || []) {
-      if (t < t0) continue;
-      tokens += w;
-      messages++;
-      if (unknown && w > 0) assumed.add(unknown); // a reply that used no tokens costs nothing at any rate
-    }
+    (c.msgs || []).forEach((r, i) => {
+      const key = r[2] || `${f}:${i}`;
+      replies.set(key, replies.has(key) ? sameReply(replies.get(key), r) : r);
+    });
     unreadable += c.unreadable || 0;
+  }
+  let searches = 0;
+  for (const [t, w, , names, found] of replies.values()) {
+    if (t < t0) continue;
+    tokens += w;
+    messages++;
+    searches += found;
+    for (const name of names) assumed.add(name);
   }
   if (dirty) saveCache(root, cache);
   const notes = [];
   if (!list.length) notes.push('no role transcripts are known yet (the roster records them)');
   if (partial) notes.push('partial: the scan ran out of time; the rest is read on the next check');
-  return { tokens, files: list.length, messages, unreadable, partial, assumed: [...assumed].sort(), ...(notes.length ? { note: notes.join('; ') } : {}) };
+  return { tokens, files: list.length, messages, unreadable, partial, assumed: [...assumed].sort(), searches, ...(notes.length ? { note: notes.join('; ') } : {}) };
 }
 
 // ---- the status line snapshot ----
@@ -228,4 +306,4 @@ function readSnapshot(root, now) {
   return { usedPct: w.used_percentage, resetsAt: new Date(w.resets_at * 1000).toISOString(), periodStart: new Date(w.resets_at * 1000 - WEEK_MS).toISOString(), at: s.at };
 }
 
-module.exports = { weighted, scanFile, transcriptFiles, tokensSince, snapshotOf, writeSnapshot, readSnapshot, modelKind, WEIGHT, MODEL, WEEK_MS };
+module.exports = { weighted, takeMeasureNotice, scanFile, transcriptFiles, tokensSince, snapshotOf, writeSnapshot, readSnapshot, modelKind, WEIGHT, MODEL, WEEK_MS };
