@@ -700,6 +700,16 @@ tight; block only on serious divergence, otherwise warn (R-34, R-36, R-41, R-23,
   became of it, and up to three lessons, each with evidence, cause, change, role, area, sign, state and the open item
   that carries the change. Refused: ids the facts did not print, an item not read, an empty field, a lesson of the owner's when no
   message of theirs was read, and their own words (six in a row, or a whole message of four or five). No lesson is a valid result.
+  Each lesson is also written as a note on its item: the change, the sign, how many items it rests on, and that it is advice.
+  When bd refuses the note, the record stands and the command that adds it is printed. Declared items that are still open are
+  named with their state, and looked back at once they are finished. The next look back prints every lesson still open,
+  oldest first, with its sign and its item's state, and `record` needs one answer to each: `kept` (it is settled) or
+  `changed` (its change, its sign or the item that carries it), both with evidence; `dropped`, with why; `not made yet`,
+  with why, only while its item is open; or `too early`, with what is missing and the items finished since the change shipped
+  that could have shown the sign, until three are named. An item closed with no merge on record is shown as that, and counts
+  from its closing; the lesson's own item and reality checks are no such items. The owner's sentence has at most 200 characters. An earlier row is never changed, no lesson is dropped by itself, and
+  no work waits for a lesson. At the next sprint the lines for the owner say what was kept, changed or dropped since the
+  last one was declared. Whether an item could have shown a sign is the reader's judgement, which the tool cannot check.
   With `--alone` a role runs both itself and the row says that it was not independent; the Product Manager, the Delivery
   Manager, Builders and Reality Checkers are refused. The owner skips a look back with a Yes to `goal.js ask look_back
   skip`, for what was declared until then. A Chief of Staff who serves this project from another adds `--project <root>` to

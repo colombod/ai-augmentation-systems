@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const G = require('./gates.js');
 const R = require('./reviews.js');
+const L = require('./lessons.js');
 
 const CHAIN = 'look-back';
 const LIMIT = 4;
@@ -21,7 +22,7 @@ const ids = (items, by = ', ') => items.map((b) => b.id).join(by);
 const ended = (b) => (['closed', 'deferred'].includes(b.status) || G.stateOf(b) === 'cut') && Boolean(b.started_at || b.assignee || meta(b).merged_at);
 
 // { waiting: finished items nobody looked back at, last: the newest sprint's items, running: whether it still has work,
-// since: the last look back or skip, unread: why the records cannot be read, and then nothing is held }
+// left: declared items that are still open, since: the last look back or skip, rows: the look backs, unread: why the records cannot be read, and then nothing is held }
 function due(root, beads, { verifyRecord } = {}) {
   const { rows, problem } = R.read(root, CHAIN);
   const Goal = require('./goal.js');
@@ -30,7 +31,7 @@ function due(root, beads, { verifyRecord } = {}) {
   const left = problem ? [] : beads.filter((b) => stamp(b) && time(stamp(b)) >= skip && !rows.some((r) => r.items.includes(b.id) && time(r.at) >= time(stamp(b))));
   const newest = left.map(stamp).sort().pop();
   const last = left.filter((b) => stamp(b) === newest);
-  return { waiting: left.filter(ended), last, running: last.some((b) => !ended(b)), since: Math.max(skip, ...rows.map((r) => time(r.at))), unread: problem };
+  return { waiting: left.filter(ended), left: left.filter((b) => !ended(b) && !['closed', 'deferred'].includes(b.status)), rows, last, running: last.some((b) => !ended(b)), since: Math.max(skip, ...rows.map((r) => time(r.at))), unread: problem };
 }
 // never held: a bug, urgent work, the repair of a red main or a stopped area, a linked fix, and what has no story file
 const free = (b, fixOf) => b.type === 'bug' || b.priority === 0 || Boolean(meta(b).a3) || !meta(b).story_file || fixOf(b).ok;
@@ -51,6 +52,10 @@ function declare(d, items, fixOf, now) {
   if (d.waiting.length >= LIMIT && fresh.length > carried.filter((b) => !ended(b)).length) return { held: d.waiting, runs: d.last.filter((b) => !ended(b)) };
   return { at: carried.length || (!fresh.length && d.running) ? stamp(d.last[0]) : now };
 }
+// For the owner, what became of the lessons since the sprint before this list was declared. The list's own stamps do not count, so the
+// same list shown again says it again. at: this list's sprint; one that carries nothing over and only adds to
+// the running sprint leaves it to the next. Twice is better than never
+const told = (d, beads, items, at) => L.told(d.rows, Math.max(0, ...beads.filter((b) => !items.some((i) => i.id === b.id)).map((b) => time(stamp(b)))), items.some(stamp) ? Infinity : time(at));
 // The project whose Chief of Staff answers for this one, or null
 const serving = (root) => { try { const M = require('./manifest.js'); return M.servingProject(M.loadManifest(root).team); } catch (err) { return null; } };
 // A command of the Chief of Staff, as they type it: one who serves this project from another names this one. who: null
@@ -138,20 +143,20 @@ function ownerWords(root, since) {
   out.said.sort((a, b) => time(a.at) - time(b.at));
   return out;
 }
-// { lines, ids }: the times, reviews, checks and warnings on record for these items
+// { lines, ids: each id printed -> its item }: the times, reviews, checks and warnings on record for these items
 function records(root, items) {
-  const printed = new Set(items.map((b) => b.id));
+  const printed = new Map(items.map((b) => [b.id, b.id]));
   const lines = [];
   const prs = R.listPrs(root).map((pr) => ({ pr, ...R.read(root, pr) }));
   const warned = require('./warnings.js').list(root);
-  const say = (id, text) => { printed.add(id); lines.push(`  ${id}: ${clip(flat(text), 200)}`); };
+  const say = (id, text, item) => { if (!printed.has(id)) printed.set(id, item); lines.push(`  ${id}: ${clip(flat(text), 200)}`); };
   for (const b of items) {
     const m = meta(b);
     const times = Object.entries({ declared: stamp(b), ready: m.ready_at, started: b.started_at, merged: m.merged_at, deployed: m.deployed_at, [b.status]: b.closed_at }).filter(([, t]) => t).map(([k, t]) => `${k} ${t.slice(0, 16)}`);
     lines.push(`- ${b.id} "${b.title}" (${b.type}, by ${G.authorsOf(b).actors.map(R.norm).join(', ') || 'nobody on record'}): ${times.join(', ')}${m.merged_pr ? `; PR ${m.merged_pr}` : ''}${b.closed_at && time(stamp(b)) > time(b.closed_at) ? '. Declared after it was closed: only written down late, nothing to look into' : ''}`);
-    for (const p of prs.filter((x) => String(m.merged_pr) === x.pr || x.rows.some((q) => (q.beads || []).includes(b.id)))) for (const r of p.rows) if (r.type === 'review' || r.type === 'sent-back') say(r.id, r.type === 'review' ? `${r.result} by ${r.reviewer}: ${r.summary}` : `sent back for ${r.reason}: ${r.note || 'no note'}`);
-    for (const r of G.readEvidenceChecked(root, b.id).rows) if (r.type === 'row') say(r.id, `criterion ${r.criterion} ${r.result}, by ${r.by}`);
-    for (const w of warned) if (w.bead === b.id) say(w.id, `${w.kind}: ${w.detail}`);
+    for (const p of prs.filter((x) => String(m.merged_pr) === x.pr || x.rows.some((q) => (q.beads || []).includes(b.id)))) for (const r of p.rows) if (r.type === 'review' || r.type === 'sent-back') say(r.id, r.type === 'review' ? `${r.result} by ${r.reviewer}: ${r.summary}` : `sent back for ${r.reason}: ${r.note || 'no note'}`, b.id);
+    for (const r of G.readEvidenceChecked(root, b.id).rows) if (r.type === 'row') say(r.id, `criterion ${r.criterion} ${r.result}, by ${r.by}`, b.id);
+    for (const w of warned) if (w.bead === b.id) say(w.id, `${w.kind}: ${w.detail}`, b.id);
   }
   const broken = prs.filter((p) => p.problem).map((p) => p.pr);
   if (broken.length) lines.push(`Not read, their review records are damaged: PR ${broken.join(', ')}.`);
@@ -165,7 +170,7 @@ function habits() {
 
 // ---- what they hand in ----
 const TEXTS = ['cause', 'change', 'role', 'area', 'sign'];
-const FORM = '{"read": ["<each id you read>"], "owner": [{"teaches": "<one sentence, in your words>", "became": "<item or decision id, or not done: why>"}], "lessons": [{"evidence": ["<ids>"], "cause": "", "change": "", "role": "<who it is for>", "area": "", "sign": "<what will happen less or more if it helps>", "item": "<the open item that carries the change>"}]}';
+const FORM = '{"read": ["<each id you read>"], "owner": [{"teaches": "<one sentence, in your words>", "became": "<item or decision id, or not done: why>"}], "lessons": [{"evidence": ["<ids>"], "cause": "", "change": "", "role": "<who it is for, such as Delivery Manager>", "area": "", "sign": "<what will happen less or more if it helps>", "item": "<the open item that carries the change>"}]}';
 // the owner's words are not stored: six of them in a row, or a whole message of four or five
 function quotes(text, said) {
   const words = (t) => String(t).toLowerCase().match(/[\p{L}\p{N}']+/gu) || [];
@@ -173,7 +178,7 @@ function quotes(text, said) {
   return said.some((s) => { const w = words(s.text); return w.length > 3 && w.some((_, i) => (i === 0 || i + 6 <= w.length) && t.includes(` ${w.slice(i, i + 6).join(' ')} `)); });
 }
 // Everything wrong with it at once
-function problems(x, { printed, itemOf, decided, items, said }) {
+function problems(x, { printed, itemOf, decided, items, said, lessons }) {
   if (!x || ![x.read, x.owner, x.lessons].every(Array.isArray)) return ['it needs the lists "read", "owner" and "lessons"'];
   const says = (t) => typeof t === 'string' && require('./compounding.js').says(t);
   const out = [];
@@ -195,7 +200,8 @@ function problems(x, { printed, itemOf, decided, items, said }) {
     const b = l.item && itemOf(l.item);
     if (!b || ['closed', 'deferred'].includes(b.status)) out.push(`lesson ${n + 1}: "item" is the open item that carries the change (bd create makes one)`);
   });
-  if ([...x.owner, ...x.lessons].some((o) => o && [...TEXTS, 'teaches', 'became'].some((f) => o[f] && quotes(o[f], said)))) out.push('it repeats the owner\'s own words: say what they teach in yours');
+  out.push(...L.problems(x.judged, lessons, { itemOf, known: (id) => printed.has(id) || Boolean(itemOf(id)) }));
+  if ([...x.owner, ...x.lessons, ...(Array.isArray(x.judged) ? x.judged : [])].some((o) => o && [...TEXTS, 'teaches', 'became', 'why', 'missing', 'owner'].some((f) => o[f] && quotes(o[f], said)))) out.push('it repeats the owner\'s own words: say what they teach in yours');
   return out;
 }
 
@@ -229,9 +235,14 @@ function main(a, who, { bd, now = new Date().toISOString(), verifyRecord, publis
   if (!by || by.early) return refuse(by ? 'the subagent began before the last item was finished' : 'no subagent of this session was given exactly the text for these items', again);
   if (!by.did) return refuse(what === 'facts' ? 'the owner\'s messages are printed to the subagent only, and it has not run this yet' : 'the subagent records what it found itself, and it has not run this yet', 'If you are the subagent, run it once more');
   const rec = records(root, items);
+  const lessons = L.open(d.rows);
+  for (const id of [...lessons.map((l) => l.item), ...d.left.map((b) => b.id)]) if (!rec.ids.has(id)) rec.ids.set(id, id); // printed too
   const since = d.since || Math.min(...items.map((b) => time(stamp(b)))) - 24 * 3600e3;
   const own = ownerWords(root, since);
+  const unfinished = d.left.map((b) => `${b.id} (${[b.status, G.stateOf(b)].filter(Boolean).join(', ')})`).join(', ');
   if (what === 'facts') {
+    let n = 2;
+    const part = (title) => ['', `${++n}. ${title}`];
     const hand = ' --findings <file>';
     return { code: 0, out: ['1. THE OWNER FIRST',
       `${own.said.length} message(s) since ${new Date(since).toISOString().slice(0, 16)}, from ${own.sessions} session(s) on this machine${own.shared ? ' and from the Chief of Staff who serves this project' : ''}. They are for you alone: do not copy, quote or send them.`,
@@ -239,19 +250,27 @@ function main(a, who, { bd, now = new Date().toISOString(), verifyRecord, publis
       ...own.said.map((s) => `- ${s.at.slice(0, 16)} to ${s.to}${s.q ? `, asked "${clip(flat(s.q), 600)}"` : ''}: ${clip(s.text, LONG)}`),
       `Not read: sessions on other machines${own.unread ? `, and ${own.unread} here that could not be read` : ''}.`,
       ...(own.chief ? [`Not read, or not whole: what the owner wrote to the Chief of Staff who serves this project (${own.chief}).`] : []),
-      '', '2. WHAT IS ON RECORD (bd show <item> and the pull request hold more)', ...rec.lines, '', '3. HOW TO LOOK', habits(), '', '4. HAND IT IN',
-      `Run this yourself, with this JSON on stdin (--findings - and a heredoc) or in a file: ${a.alone ? aloneStep('record', items, root, hand).run : step('record', items, root, hand)}`, FORM,
+      '', '2. WHAT IS ON RECORD (bd show <item> and the pull request hold more)', ...rec.lines,
+      ...(unfinished ? [`Declared too, and left out because they are not finished: ${unfinished}. They are looked back at once they are.`] : []),
+      ...(lessons.length ? [...part('LESSONS OF EARLIER LOOK BACKS, STILL OPEN'), ...L.lines(lessons, beads, itemOf), ...L.HOW] : []),
+      ...part('HOW TO LOOK'), habits(), ...part('HAND IT IN'),
+      `Run this yourself, with this JSON on stdin (--findings - and a heredoc) or in a file: ${a.alone ? aloneStep('record', items, root, hand).run : step('record', items, root, hand)}`, lessons.length ? FORM.replace(/\}$/, ', "judged": [<one answer for each open lesson above>]}') : FORM,
       `${own.said.length ? '' : 'Leave "owner" empty: no message was read. '}No lesson is a valid result: leave "lessons" empty.`].join('\n') };
   }
   let given;
   try { given = JSON.parse(fs.readFileSync(a.findings === '-' ? 0 : a.findings, 'utf8')); } catch (err) { return refuse(`the findings are not JSON that can be read (${err.message.split('\n')[0]})`, FORM); }
   const decided = (id) => [root, serving(root)].filter(Boolean).some((at) => { try { return (verifyRecord || require('./operator-records.js').verifyRecord)(at, id).ok; } catch (err) { return false; } });
-  const wrong = problems(given, { printed: rec.ids, itemOf, decided, items, said: own.said });
-  if (wrong.length) return refuse(`not recorded:\n- ${wrong.join('\n- ')}`, 'Correct these and run the same command again');
+  const wrong = problems(given, { printed: rec.ids, itemOf, decided, items, said: own.said, lessons });
+  // the plugin may have been updated since the facts were printed
+  const silent = lessons.some((l) => ![].concat((given && given.judged) || []).some((j) => j && j.lesson === l.id));
+  if (wrong.length) return refuse(`not recorded:\n- ${wrong.join('\n- ')}`, `${silent ? `${L.HOW.join('\n')}\n` : ''}Correct these and run the same command again`);
   const row = R.append(root, CHAIN, { type: CHAIN, items: items.map((b) => b.id), independent: !a.alone, reviewer: by.id, read: given.read, owner_messages: own.said.length, owner: given.owner.map(({ teaches, became }) => ({ teaches, became })),
-    lessons: given.lessons.map((l) => ({ evidence: l.evidence, ...Object.fromEntries(TEXTS.map((f) => [f, l[f]])), item: itemOf(l.item).id, state: 'open' })), by: who.roleId, actor: who.actor || who.instance, at: now }, who.instance);
-  const unpublished = publish(root, CHAIN, who.instance, 'recorded');
-  return { code: 0, row, out: `${row.id}: recorded${a.alone ? ', not independent' : ''}, ${row.lessons.length} lesson(s). These items hold the next sprint no longer.${unpublished ? `\n${unpublished}` : ''}` };
+    unfinished: d.left.map((b) => b.id), judged: L.stored(given.judged, itemOf),
+    lessons: given.lessons.map((l) => ({ evidence: l.evidence, cases: new Set(l.evidence.map((e) => rec.ids.get(e))).size, ...Object.fromEntries(TEXTS.map((f) => [f, f === 'role' ? L.plain(l[f]) : l[f]])), item: itemOf(l.item).id, state: 'open' })), by: who.roleId, actor: who.actor || who.instance, at: now }, who.instance);
+  const unpublished = publish(root, CHAIN, who.instance, 'recorded'); // before the notes: a bd that hangs keeps no record back
+  if (base.setTimeout) base.setTimeout(L.NOTE_MS);
+  const noted = L.note(row, [...d.rows, row], base.update);
+  return { code: 0, row, out: `${row.id}: recorded${a.alone ? ', not independent' : ''}, ${row.lessons.length} lesson(s)${row.judged.length ? `, ${row.judged.length} earlier one(s) judged` : ''}. These items hold the next sprint no longer.${unfinished ? `\nLeft out, not finished: ${unfinished}.` : ''}${noted.map((x) => `\n${x}`).join('')}${unpublished ? `\n${unpublished}` : ''}` };
 }
 
-module.exports = { due, late, declare, stamp, holdText, main };
+module.exports = { told, due, late, declare, stamp, holdText, main };

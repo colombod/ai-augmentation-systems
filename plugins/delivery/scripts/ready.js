@@ -230,7 +230,7 @@ function sprintItems(refs, who, store, { now = new Date().toISOString(), verifyR
   const names = CW.plainNames(items);
   const none = items.every((b) => !CW.unanswered(CW.lacks(b)) && !CW.reachesCustomer(b));
   return { declared, items: items.filter((b) => storyPath(who, b)), names, bare: items.filter((b) => !storyPath(who, b)).map((b) => b.id), none, technical: items.filter(CW.technical).map((b) => b.id),
-    say: [`The next sprint has ${items.length === 1 ? 'one change' : `${items.length} changes`}:`, ...items.map((b) => `- ${CW.sentence(b, ctx, names.get(b.id))}`),
+    say: [`The next sprint has ${items.length === 1 ? 'one change' : `${items.length} changes`}:`, ...items.map((b) => `- ${CW.sentence(b, ctx, names.get(b.id))}`), ...LB.told(past, ctx.beads, items, list.at || now),
       ...(none ? ['None of these reaches a customer yet. Go ahead, or first add something customers can use?'] : [])] };
 }
 

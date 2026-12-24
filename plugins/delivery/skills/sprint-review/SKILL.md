@@ -13,6 +13,8 @@ argument-hint: "[sprint-or-initiative]"
 
 Sprint: **$ARGUMENTS** (defaults to the most recent sprint)
 
+**"Look back at the sprint" means only *Look back* below; the full review is for a finished phase.**
+
 The closing gate of an implementation wave. This decides whether the sprint is **accepted**, and it feeds what it learns back into planning.
 
 ## Conventions
