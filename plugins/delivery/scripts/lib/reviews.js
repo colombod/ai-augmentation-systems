@@ -10,6 +10,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { spawnSync } = require('child_process');
 const { withLock } = require('./lock.js');
 const G = require('./gates.js');
 
@@ -151,29 +152,62 @@ function scopeWarnings({ pr, lines, stories, threshold }) {
   return out;
 }
 
-// GitHub lists every run of a check on a head, so a failure that passed on a new run is still listed. Of
-// one check (workflow name and its own name together) only the newest start counts, and only when that is
-// certain: every run has a start time (gh prints year 1 for none yet) and one is later than all the rest.
-// A commit status, and a run without a workflow name, always counts: nothing says which check it repeats.
-function newestRuns(rollup) {
-  const checks = new Map();
-  for (const c of rollup) {
-    const key = c.workflowName && c.name && c.status ? JSON.stringify([c.workflowName, c.name]) : c;
-    checks.set(key, [...(checks.get(key) || []), c]);
+// GitHub lists every run of a check on a head, so a failure that passed on a new run is still listed. A
+// check is its workflow name, its own name and the event that started it: a push run and a pull request
+// run test different code. A run stops counting only for a SUCCESS of the same check that started after
+// it had finished. Anything that cannot be told leaves both counting. Commit statuses and runs without a
+// workflow name always count. gh's list has no event, so it is read from the run its detailsUrl names,
+// and only when that decides something.
+const PASSED = ['SUCCESS', 'NEUTRAL', 'SKIPPED'];
+const RUN_URL = /^https:\/\/github\.com\/((?!\.\.?\/)[\w.-]+\/(?!\.\.?\/)[\w.-]+)\/actions\/runs\/(\d+)(?:\/|$)/;
+const up = (x) => String(x || '').toUpperCase();
+
+// The reads of one ciOf call share a time limit: the gate runs inside a hook, which has its own.
+function eventReader({ readMs = 5000, totalMs = 10000 } = {}) {
+  const seen = new Map();
+  const until = Date.now() + totalMs;
+  return (c) => {
+    const [, repo, id] = RUN_URL.exec(String(c.detailsUrl || '')) || [];
+    if (!id) return null;
+    if (!seen.has(id)) {
+      const left = until - Date.now();
+      let event = null;
+      if (left > 0) {
+        try {
+          const r = spawnSync('gh', ['api', `repos/${repo}/actions/runs/${id}`], { encoding: 'utf8', timeout: Math.min(left, readMs) });
+          if (r.status === 0) event = JSON.parse(r.stdout).event || null;
+        } catch (err) { event = null; }
+      }
+      seen.set(id, event);
+    }
+    return seen.get(id);
+  };
+}
+
+// { replaced: true } when a later success stands for this failed run; else why it could not be told, if so.
+function replacement(c, rollup, eventOf) {
+  if (!c.workflowName || !c.name || up(c.status) !== 'COMPLETED' || PASSED.includes(up(c.conclusion))) return {};
+  const successes = rollup.filter((n) => n.workflowName === c.workflowName && n.name === c.name && up(n.status) === 'COMPLETED' && up(n.conclusion) === 'SUCCESS');
+  if (!successes.length) return {};
+  const end = Date.parse(c.completedAt); // gh prints year 1 for a time that is not there
+  const starts = successes.map((n) => Date.parse(n.startedAt));
+  const after = successes.filter((n, i) => end > 0 && starts[i] > end);
+  if (!after.length) {
+    if (!(end > 0) || starts.some((t) => !(t > 0))) return { unread: 'when it ran could not be read' };
+    return starts.includes(end) ? { unread: 'the times do not say which run came first' } : {};
   }
-  return [...checks.values()].flatMap((runs) => {
-    const times = runs.map((c) => Date.parse(c.startedAt));
-    const last = Math.max(...times);
-    return times.every((t) => t > 0) && times.filter((t) => t === last).length === 1 ? [runs[times.indexOf(last)]] : runs;
-  });
+  const mine = eventOf(c);
+  const theirs = after.map(eventOf);
+  if (mine && theirs.includes(mine)) return { replaced: true };
+  return !mine || theirs.some((e) => !e) ? { unread: 'the event that started it could not be read' } : {};
 }
 
 // The checks gh reports, as green / pending / red with the names that are not green; none when empty
-function ciOf(rollup) {
+function ciOf(rollup, { eventOf = eventReader() } = {}) {
   if (!Array.isArray(rollup) || !rollup.length) return { state: 'none', names: [] };
   const red = [];
   const pending = [];
-  for (const c of newestRuns(rollup)) {
+  for (const c of rollup) {
     const name = c.name || c.context || 'check';
     if (c.__typename === 'StatusContext' || (c.state && !c.status)) {
       const s = String(c.state || '').toUpperCase();
@@ -182,7 +216,9 @@ function ciOf(rollup) {
       continue;
     }
     if (String(c.status || '').toUpperCase() !== 'COMPLETED') { pending.push(name); continue; }
-    if (!['SUCCESS', 'NEUTRAL', 'SKIPPED'].includes(String(c.conclusion || '').toUpperCase())) red.push(name);
+    if (PASSED.includes(up(c.conclusion))) continue;
+    const { replaced, unread } = replacement(c, rollup, eventOf);
+    if (!replaced) red.push(unread ? `${name}: ${unread}` : name);
   }
   if (red.length) return { state: 'red', names: red };
   if (pending.length) return { state: 'pending', names: pending };

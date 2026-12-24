@@ -126,9 +126,11 @@ function harness({ root = makeProject(), beads = {}, deps = [], prs = null, runs
   const db = () => JSON.parse(fs.readFileSync(store, 'utf8'));
   const setBead = (id, f) => { const s = db(); f(s.issues[id]); fs.writeFileSync(store, JSON.stringify(s, null, 2)); };
   const gh = () => (fs.existsSync(ghStore) ? JSON.parse(fs.readFileSync(ghStore, 'utf8')).prs : {});
+  // what `gh api repos/<repo>/actions/runs/<id>` answers: { "<id>": "<event>" }
+  const setRunEvents = (events) => { const s = JSON.parse(fs.readFileSync(ghStore, 'utf8')); s.run_events = events; fs.writeFileSync(ghStore, JSON.stringify(s, null, 2)); };
   const setPr = (n, f) => { const s = JSON.parse(fs.readFileSync(ghStore, 'utf8')); f(s.prs[n]); fs.writeFileSync(ghStore, JSON.stringify(s, null, 2)); };
   const setRuns = (list) => { const g = JSON.parse(fs.readFileSync(ghStore, 'utf8')); g.runs = list; fs.writeFileSync(ghStore, JSON.stringify(g, null, 2)); };
-  return { root, store, settings: (inst) => roleSettings(root, inst), roleDir, gh, setPr, setRuns, bash, tool: judge, offered, script, db, setBead };
+  return { root, store, settings: (inst) => roleSettings(root, inst), roleDir, gh, setPr, setRunEvents, setRuns, bash, tool: judge, offered, script, db, setBead };
 }
 
 const evIdOf = (out) => (/(ev-[a-z0-9.-]+-\d+)/.exec(out || '') || [])[1];

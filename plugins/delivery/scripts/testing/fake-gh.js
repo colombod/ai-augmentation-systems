@@ -50,6 +50,14 @@ if (group === 'api') {
     fs.writeSync(1, `${JSON.stringify({ type: 'file', path: file, encoding: 'base64', content: Buffer.from(text, 'utf8').toString('base64') })}\n`);
     process.exit(0);
   }
+  // one workflow run, for the event that started it: the store's run_events { "<id>": "<event>" }
+  const ar = /^\/?repos\/([^/]+\/[^/]+)\/actions\/runs\/(\d+)$/.exec(endpoint || '');
+  if (ar) {
+    const event = (s.run_events || {})[ar[2]];
+    if (ar[1].toLowerCase() !== String(s.repo).toLowerCase() || !event) fail('gh: Not Found (HTTP 404)');
+    fs.writeSync(1, `${JSON.stringify({ id: Number(ar[2]), event })}\n`);
+    process.exit(0);
+  }
   // a pull request's comments (the issues endpoint), as GitHub serves them: [{ body }]
   const ic = /^\/?repos\/([^/]+\/[^/]+)\/issues\/(\d+)\/comments(?:\?(.*))?$/.exec(endpoint || '');
   // GitHub pages a list (per_page, default 30) and returns only the page asked for

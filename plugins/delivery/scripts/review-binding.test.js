@@ -126,9 +126,6 @@ test('I5, Copilot 413 and 424: status follows the latest head and the live pull 
   assert.equal(st([req(1, H1), pass(2, H1)], view()), 'ready');
   assert.equal(st([req(1, H1), pass(2, H1)], view({ headRefOid: H2 })), 'stale');
   assert.equal(st([req(1, H1), pass(2, H1)], view({ statusCheckRollup: [{ name: 'e2e', status: 'COMPLETED', conclusion: 'FAILURE' }] })), 'failing');
-  const e2e = (conclusion, startedAt) => ({ workflowName: 'ci', name: 'e2e', status: 'COMPLETED', conclusion, startedAt });
-  const rerun = [e2e('FAILURE', '2026-12-20T14:52:00Z'), e2e('SUCCESS', '2026-12-20T16:42:00Z')];
-  assert.equal(st([req(1, H1), pass(2, H1)], view({ statusCheckRollup: rerun })), 'ready', 'lbwh: a newer pass of the same check replaces the failure');
   // the plain words and team-status read gh when they can
   const h = setup();
   h.review('delivery-lead', 'request 478 --reviewer builder-2');
@@ -137,6 +134,11 @@ test('I5, Copilot 413 and 424: status follows the latest head and the live pull 
   assert.match(h.bash('chief-of-staff', `${h.script('review.js')} list --plain`).out, /^The change "Import a collection" changed after its review and needs review again$/);
   h.setPr(478, (p) => { p.headRefOid = H1; p.statusCheckRollup = [{ name: 'e2e', status: 'COMPLETED', conclusion: 'FAILURE' }]; });
   assert.match(h.bash('chief-of-staff', `${h.script('review.js')} list --plain`).out, /is reviewed, but its build is failing$/);
+  // lbwh: the review state reads a newer pass of the same check as the merge gate does
+  const e2e = (conclusion, hour, id) => ({ workflowName: 'ci', name: 'e2e', status: 'COMPLETED', conclusion, startedAt: `2026-12-20T1${hour}:00:00Z`, completedAt: `2026-12-20T1${hour}:30:00Z`, detailsUrl: `https://github.com/example/example/actions/runs/${id}/job/9` });
+  h.setRunEvents({ 1: 'push', 2: 'push' });
+  h.setPr(478, (p) => { p.statusCheckRollup = [e2e('FAILURE', 1, 1), e2e('SUCCESS', 3, 2)]; });
+  assert.doesNotMatch(h.bash('chief-of-staff', `${h.script('review.js')} list --plain`).out, /failing/);
   const gh = (pr) => ({ number: Number(pr), state: 'OPEN', ...h.gh()[pr] });
   const ts = require('./team-status.js');
   assert.match(ts.renderStatus(ts.teamStatus(h.root, { bdCheck: () => false, gh }), null), /Pull requests: build failing 1 \(#478\)/);

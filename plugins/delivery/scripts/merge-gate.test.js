@@ -906,46 +906,77 @@ test('a contributor\'s own comment on their pull request counts through gh pr vi
   assert.match(h.gate('delivery-lead', 'check 478').out, /refused: PR 478: it changes what users see/);
 });
 
-// lbwh: GitHub lists every run of a check on the head, so a failure that had passed on a new run still blocked
-const run = (conclusion, startedAt, over = {}) => ({ __typename: 'CheckRun', workflowName: 'ci', name: 'lines', status: conclusion ? 'COMPLETED' : 'IN_PROGRESS', conclusion: conclusion || '', ...(startedAt ? { startedAt } : {}), ...over });
-const T1 = '2026-12-20T14:52:00Z';
-const T2 = '2026-12-20T16:42:00Z';
-const reviewed = () => {
+// lbwh: GitHub lists every run of a check on the head, so a failure that had passed on a new run still blocked.
+// One row for each row of story team-runtime-38's table. EVENTS is what `gh api .../actions/runs/<id>` answers; 4 has none.
+const EVENTS = { 1: 'push', 2: 'push', 3: 'pull_request' };
+const ZERO = '0001-01-01T00:00:00Z'; // what gh prints for a time that is not there
+const at = (n) => (n ? `2026-12-20T1${n}:00:00Z` : ZERO);
+const run = (conclusion, from, to, id = 1, over = {}) => ({ __typename: 'CheckRun', workflowName: 'ci', name: 'lines', status: conclusion ? 'COMPLETED' : 'IN_PROGRESS', conclusion, startedAt: at(from), completedAt: at(to), detailsUrl: `https://github.com/example/example/actions/runs/${id}/job/9`, ...over });
+const failed = (from, to, id, over) => run('FAILURE', from, to, id, over);
+const passed = (from, to, id = 2, over) => run('SUCCESS', from, to, id, over);
+const REPLACED = {
+  'failed, then passed, same workflow and name': [[failed(1, 2), passed(3, 4)], 'green'],
+  'passed, then skipped': [[passed(1, 2), run('SKIPPED', 3, 4)], 'green'],
+  'passed, then neutral': [[passed(1, 2), run('NEUTRAL', 3, 4)], 'green'],
+  'failed, then skipped, then passed': [[failed(1, 2), run('SKIPPED', 3, 4), passed(5, 6)], 'green'],
+  'push run failed, then a new push run passed': [[failed(1, 2, 1), passed(3, 4, 2)], 'green'],
+  'all passed, and the event cannot be read': [[passed(1, 2, 4), passed(3, 4, 4)], 'green'],
+};
+const STANDING = {
+  'passed, then failed': [[passed(1, 2), failed(3, 4)], 'red'],
+  'failed, then running': [[failed(1, 2), run('', 3, 0)], 'red'],
+  'passed, then running': [[passed(1, 2), run('', 3, 0)], 'pending'],
+  'failed, then skipped': [[failed(1, 2), run('SKIPPED', 3, 4)], 'red'],
+  'failed, then neutral': [[failed(1, 2), run('NEUTRAL', 3, 4)], 'red'],
+  'failed, then cancelled': [[failed(1, 2), run('CANCELLED', 3, 4)], 'red'],
+  'the same name in another workflow': [[failed(1, 2), passed(3, 4, 2, { workflowName: 'release' })], 'red'],
+  'another check of the same workflow': [[failed(1, 2), passed(3, 4, 2, { name: 'test' })], 'red'],
+  'no workflow to tell two checks apart': [[failed(1, 2, 1, { workflowName: '' }), passed(3, 4, 2, { workflowName: '' })], 'red'],
+  'push run failed, then pull request run passed': [[failed(1, 2, 1), passed(3, 4, 3)], 'red'],
+  'two overlapping runs of one event, the later passed': [[failed(1, 3), passed(2, 4)], 'red'],
+  'failed, then passed, and neither event can be read': [[failed(1, 2, 4), passed(3, 4, 4)], 'red', /lines: the event that started it could not be read/],
+  'the event of the failure cannot be read': [[failed(1, 2, 4), passed(3, 4, 2)], 'red', /lines: the event that started it could not be read/],
+  'the event of the pass cannot be read': [[failed(1, 2, 1), passed(3, 4, 4)], 'red', /lines: the event that started it could not be read/],
+  'the end of the failure missing': [[failed(1, 0), passed(3, 4)], 'red', /lines: when it ran could not be read/],
+  'the start of the pass missing': [[failed(1, 2), passed(0, 4)], 'red', /lines: when it ran could not be read/],
+  'the failure ended as the pass started': [[failed(1, 3), passed(3, 4)], 'red', /lines: the times do not say which run came first/],
+  'a commit status under the same name': [[{ __typename: 'StatusContext', context: 'lines', state: 'FAILURE' }, passed(3, 4)], 'red'],
+};
+const bothWays = (roll) => [roll, [...roll].reverse()];
+
+for (const [name, [roll, state, says]] of Object.entries({ ...REPLACED, ...STANDING })) {
+  test(`checks on one head: ${name}`, () => {
+    for (const listed of bothWays(roll)) {
+      const ci = require('./lib/reviews.js').ciOf(listed, { eventOf: (c) => EVENTS[/runs\/(\d+)/.exec(c.detailsUrl)[1]] || null });
+      assert.equal(ci.state, state);
+      if (says) assert.match(ci.names.join(', '), says);
+    }
+  });
+}
+
+test('checks on one head: the event is read only when a run that is not a pass could be replaced', () => {
+  const reads = (roll) => { let n = 0; require('./lib/reviews.js').ciOf(roll, { eventOf: () => { n += 1; return 'push'; } }); return n; };
+  for (const roll of [[passed(1, 2), passed(3, 4)], [failed(1, 2)], [passed(1, 2), failed(3, 4)], [failed(1, 3), passed(2, 4)], [failed(1, 2), run('SKIPPED', 3, 4)]]) assert.equal(reads(roll), 0, JSON.stringify(roll));
+  assert.ok(reads([failed(1, 2), passed(3, 4)]) > 0);
+});
+
+// the same rows through the merge gate, which reads each event with gh
+const gated = (rows) => {
   const h = setup();
   h.review('delivery-lead', 'request 478 --reviewer agent-7f3a');
   h.pass('delivery-lead', H1, 'agent-7f3a');
-  return (roll) => { h.setPr(478, (p) => { p.statusCheckRollup = roll; }); return h.gate('delivery-lead', 'check 478').out; };
+  h.setRunEvents(EVENTS);
+  const says = { green: /passes at a1b2c3d4e5f6: .*CI green/, red: /CI is red on a1b2c3d4e5f6 \(lines/, pending: /CI is still running/ };
+  for (const [name, [roll, state, more]] of Object.entries(rows)) {
+    for (const listed of bothWays(roll)) {
+      h.setPr(478, (p) => { p.statusCheckRollup = listed; });
+      const out = h.gate('delivery-lead', 'check 478').out;
+      assert.match(out, says[state], name);
+      if (more) assert.match(out, more, name);
+    }
+  }
 };
 
-test('merge gate: a newer pass of the same check replaces the failure', () => {
-  const gate = reviewed();
-  for (const roll of [[run('FAILURE', T1), run('SUCCESS', T2)], [run('SUCCESS', T2), run('FAILURE', T1)], [run('', T1), run('SUCCESS', T2)]]) {
-    assert.match(gate(roll), /passes at a1b2c3d4e5f6: .*CI green/, JSON.stringify(roll));
-  }
-});
+test('merge gate: a newer pass of the same check replaces the failure', () => gated(REPLACED));
 
-test('merge gate: a newer failure, a running check, another workflow and unknown times still block', () => {
-  const gate = reviewed();
-  const red = /CI is red on a1b2c3d4e5f6 \(lines/;
-  const running = /CI is still running/;
-  const zero = '0001-01-01T00:00:00Z'; // what gh prints for a run that has no start time yet
-  const cases = {
-    'passed, then failed': [[run('SUCCESS', T1), run('FAILURE', T2)], red],
-    'failed, then running': [[run('FAILURE', T1), run('', T2)], running],
-    'passed, then running': [[run('SUCCESS', T1), run('', T2)], running],
-    'passed, then queued with no start time': [[run('SUCCESS', T1), run('', zero, { status: 'QUEUED' })], running],
-    'failed, then queued with no start time': [[run('FAILURE', T1), run('', zero, { status: 'QUEUED' })], red],
-    'the same name in another workflow': [[run('FAILURE', T1), run('SUCCESS', T2, { workflowName: 'release' })], red],
-    'another check of the same workflow': [[run('FAILURE', T1), run('SUCCESS', T2, { name: 'test' })], red],
-    'no workflow to tell two checks apart': [[run('FAILURE', T1, { workflowName: '' }), run('SUCCESS', T2, { workflowName: '' })], red],
-    'the older time missing': [[run('FAILURE'), run('SUCCESS', T2)], red],
-    'the newer time missing': [[run('FAILURE', T1), run('SUCCESS')], red],
-    'equal times': [[run('FAILURE', T2), run('SUCCESS', T2)], red],
-    'the newest time shared': [[run('FAILURE', T1), run('SUCCESS', T2), run('SUCCESS', T2)], red],
-    'a commit status under the same name': [[{ __typename: 'StatusContext', context: 'lines', state: 'FAILURE', startedAt: T1 }, run('SUCCESS', T2)], red],
-  };
-  for (const [name, [roll, expected]] of Object.entries(cases)) {
-    assert.match(gate(roll), expected, name);
-    assert.match(gate([...roll].reverse()), expected, `${name}, listed the other way`);
-  }
-});
+test('merge gate: a newer failure, a running check, another workflow and unknown times still block', () => gated(STANDING));

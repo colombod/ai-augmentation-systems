@@ -801,8 +801,9 @@ owner and is reviewed again; gates block only on authority or serious divergence
   Otherwise `node ${CLAUDE_PLUGIN_ROOT}/scripts/merge-gate.js check <pr>` passes only when a
   passing counted review of the pull request's current head exists, recorded after the last
   send-back, with no newer counted `changes` on that head; CI is green (gh's `statusCheckRollup`:
-  every check completed with success, neutral or skipped, and of one check's runs on the head (the same
-  workflow and name) only the newest started counts, every run when that cannot be told; pending waits; where gh cannot read the
+  every check completed with success, neutral or skipped; a failed run stops counting only when the same
+  check (workflow, job and triggering event) succeeded on a run that started after it finished, and the
+  refusal says when that could not be read; pending waits; where gh cannot read the
   checks, or none are configured, the Delivery Manager's `review.js ci <pr> --head <sha> --result
   pass|fail --run <ref>` row stands in); and gh reports the pull request mergeable (`CONFLICTING` is
   sent back, `UNKNOWN` waits: GitHub is still computing). For each plugin the pull request changes (a
