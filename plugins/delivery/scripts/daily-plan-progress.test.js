@@ -50,7 +50,7 @@ test('2ys (1, 2): what shipped since yesterday leads, one plain line per change 
   // the open problems follow what shipped, never before it
   const wait = lines.findIndex((l) => l === 'Waiting on you: 1 step only you can take, in one list.');
   assert.ok(wait > 3, b.out);
-  assert.ok(!lines.some((l) => /Search the collection/.test(l)), 'a story that did not move is not news');
+  assert.deepEqual(lines.filter((l) => /Search the collection/.test(l)).map((l) => l.slice(0, 24)), ['Today the team works on: '.slice(0, 24)], 'a story that did not move is not news, and what shipped is not today\'s work');
   assert.equal(lines[lines.length - 1], 'Ask for details on any item');
   // the plan row records the fix's state, so tomorrow's briefing reads it back
   const row = await plan.main(['today'], { ...d, now: '2026-10-19T09:00:00Z' });
@@ -75,6 +75,18 @@ test('2ys (1): a story checked only by the done gate\'s rule; past four changes 
   assert.equal(lines[5], 'And 2 more changes.');
   const one = DP.brief(DP.facts(root, { bd: d.bd, team: teamOf(root), budget: { set: false }, now: '2026-10-19T08:00:00Z' }), { prev: DP.previous(root, '2026-10-19'), limit: 1 });
   assert.deepEqual(one, ["Since yesterday: 6 changes merged, 1 live, 0 checked on the customer's app. Ask for details on any item"]);
+});
+
+test('the plan and the briefing use the plain name the Product Manager wrote, and call no item without a story one of a wave', async () => {
+  const root = makeProject();
+  const named = (b, name) => ({ ...b, metadata: { ...b.metadata, answers: { draws_on: 'nothing: it broke', leaves_behind: 'one-off: a team that goes on', reaches: 'the status page', name } } });
+  const beads = [named(storyOf('vault-0n9-3', 'Build vault-0n9-3: Import'), 'Bringing your cards in'), named(fixOf('bug-1', '[bug] gate.js race'), 'Two saves at once'), named({ ...fixOf('t-1', 'Tidy watch.js'), labels: [] }, 'A calmer status page')];
+  const d = await sinceYesterday(root, beads, { 'ex-vault-0n9-3': ['merged'], 'ex-bug-1': ['merged'] });
+  const today = (await plan.main(['today'], { ...d, now: '2026-10-19T07:00:00Z' })).out;
+  assert.match(today, /\n4\. Next work:\n[^\n]*ex-t-1/);
+  assert.doesNotMatch(today, /current wave/);
+  const brief = (await plan.main(['brief'], { ...d, now: '2026-10-19T08:00:00Z' })).out;
+  for (const re of [/^Bringing your cards in: merged\.$/m, /^Two saves at once: merged\.$/m, /^Today the team works on: A calmer status page\.$/m]) assert.match(brief, re);
 });
 
 test('2ys (1): against a plan row from before fixes were tracked, no old fix is reported as shipped since then', async () => {
@@ -148,8 +160,8 @@ test('2ys (1, 2): on a busy day what shipped gives way to a count, so the line o
 
 test('2ys (1, 2): with room for one change line and several changes, the count line stands alone, so the line on what waits on the owner stays', async () => {
   const root = makeProject();
-  const beads = Array.from({ length: 6 }, (_, i) => storyOf(`vault-s${i}`, `Build vault-s${i}: Story number ${i}`));
-  const d = await sinceYesterday(root, beads, Object.fromEntries(beads.map((b) => [b.id, ['merged']])));
+  const beads = Array.from({ length: 7 }, (_, i) => storyOf(`vault-s${i}`, `Build vault-s${i}: Story number ${i}`));
+  const d = await sinceYesterday(root, beads, Object.fromEntries(beads.slice(0, 6).map((b) => [b.id, ['merged']])));
   require('./lib/owner-queue.js').add(root, { kind: 'signin', what: 'Sign in to the provider', where: 'the browser', steps: 'open the page and sign in' }, { instance: COS });
   // no host's places: these count the briefing's lines, which must not hang on the machine running them
   const f = DP.facts(root, { bd: d.bd, team: teamOf(root), budget: { set: false }, now: '2026-10-19T08:00:00Z', places: [] });
@@ -157,7 +169,7 @@ test('2ys (1, 2): with room for one change line and several changes, the count l
   assert.deepEqual(lines, [
     "Since yesterday: 6 changes merged, 0 live, 0 checked on the customer's app.",
     'Waiting on you: 1 step only you can take, in one list.',
-    'Today the team works on: Build vault-s0: Story number 0; Build vault-s1: Story number 1, and 1 more.',
+    'Today the team works on: Build vault-s6: Story number 6.',
     'Ask for details on any item',
   ]);
 });
