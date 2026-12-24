@@ -46,6 +46,11 @@
           "size-S"
         ],
         "metadata": {
+          "answers": {
+            "draws_on": "nothing: cooks copy the list by hand",
+            "leaves_behind": "one-off: a cook takes the list to the shop",
+            "reaches": "the export command"
+          },
           "story_file": "or-72.md",
           "surface": "S3",
           "area": "shopping",

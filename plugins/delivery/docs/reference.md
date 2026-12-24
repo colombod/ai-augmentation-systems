@@ -369,7 +369,7 @@ writes nothing. `ready.js <bead> --record` stamps the hash of the criteria and t
 records what is still wrong as warnings and resolves the ready warnings it no longer finds;
 re-recording changed criteria needs `--owner-record <dec-...>` that `operator.js verify` accepts and
 drops an earlier `state-verified`. A plain `bd update --claim` is refused only for changed criteria, an
-unknown surface or no planned reality check, not for the rest of this check. With the typed judge on, `shippable_unit` is asked too; a `partial` or
+unknown surface, no planned reality check, or missing answers on a story never made ready ("The three answers"), not for the rest of this check. With the typed judge on, `shippable_unit` is asked too; a `partial` or
 `no` is a warning, never a block.
 
 **Evidence and the done gate.** `node ${CLAUDE_PLUGIN_ROOT}/scripts/evidence.js add <bead> --criterion <n>
@@ -648,14 +648,19 @@ tight; block only on serious divergence, otherwise warn (R-34, R-36, R-41, R-23,
   answer with its reason: `nothing: <why>`, `one-off: <what a customer gains>`, `nobody: <why not yet>`. A `bug` of size
   S (its label, else its story file) needs the first and the third. Checked: an answer is not empty or a placeholder,
   and the items and features it names exist (features at the product's HEAD); not that it is true, wise or in plain words.
-- **Where they are asked for.** `ready.js <bead> --record` refuses an open item with no `ready_hash` while an answer is
-  missing, and prints one command for all that is missing; passed, it prints the line the owner reads. An item made
-  ready before, in progress or recorded again goes on. `ready.js --sprint <bead or story file>...` prints, in a role
-  session, the lines for the owner with every item's missing answers, and asks them when no item is known to reach a
-  customer; it records nothing. Without a role session it reports the impact of story files only.
-  Not covered: a story claimed without being made ready gets the claim warning it always got, and an item with no
-  story file is never made ready, so it is not asked: an urgent bug starts at once, on purpose. An answer that says in other words than `nobody`, `none`,
-  `no customer`, `not` or `internal` at its start that nobody sees the work is read as a place where it is seen.
+- **Where they are asked for.** `ready.js <bead> --record` refuses an item with no `ready_hash` that is not in progress
+  or closed while an answer is missing, and prints one command for all that is missing; the same command with `--record`
+  does both. Passed, it prints the line the owner reads. The role gate refuses the claim of a story with a story file
+  that was never made ready and lacks an answer, and `plan.js select` lists it under Not now; a linked fix may start.
+  An item made ready before goes on, and work in progress changes hands. `ready.js --sprint <bead or story file>...`
+  prints, in a role session, the lines for the owner and every missing answer; when every item has its answers and none
+  reaches a customer, it asks the owner. It records nothing. Without a role session it reports the impact of story files
+  only (`--project .` where there is no team).
+  Not covered: an item with no story file cannot be made ready, so it is not asked and starts at once, an urgent bug on
+  purpose. An item under way with no answers is shown to the owner as "no reason is recorded for this one".
+  Whether an answer names a customer is a word rule. `nobody`, `none`, `not`, `never`, `internal` or `next` at its start,
+  or words such as "only the team" and "customers will not see it", count as no customer. When the rule errs, it is meant
+  to err towards asking the owner; an answer that says it in words it does not know is read as a place.
 
 ### Assumptions and spikes
 

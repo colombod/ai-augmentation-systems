@@ -1,6 +1,6 @@
 // scripts/compounding.test.js — the three answers an item carries (what it draws on, what it leaves behind, how it
 // reaches a customer): supplied by ready.js, asked for at the first `ready.js <bead> --record`, ranked with by plan.js
-// select, and read by the owner as one line for each item. Fixtures only; the last test runs the real bd where there is one.
+// select, held at the claim of a story never made ready, and read by the owner as one line for each item. Fixtures only; the last test runs the real bd where there is one.
 require('./testing/role-env.js').clearRoleEnv();
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -82,8 +82,11 @@ test('ready.js --record goes on for an item already made ready, in progress or r
     assert.doesNotMatch(r.out, /answers|The owner reads/);
     const s = await run(['--sprint', 'or-80']);
     assert.equal(s.code, 0, s.out);
-    assert.match(s.out, /- Print a recipe card: this was agreed before\./);
+    assert.match(s.out, /- Print a recipe card: no reason is recorded for this one\./);
+    assert.doesNotMatch(s.out, /reaches a customer/, 'what nobody was asked is not put to the owner as a no');
   }
+  // parked is not under way
+  for (const status of ['blocked', 'deferred']) assert.equal((await world([withStory('or-80', 'Print a recipe card', null, { status })]).run(['or-80', '--record'])).code, 1, status);
 });
 
 test('ready.js records answers: short honest ones pass, empty, placeholder and made-up ones do not', async () => {
@@ -96,7 +99,7 @@ test('ready.js records answers: short honest ones pass, empty, placeholder and m
   await no('--leaves', 'or-52', /not queued: it is done/);
   await no('--leaves', 'recipe-list', /not an item that exists/);
   for (const v of ['one-off', 'one-off: n/a', 'one-off: TBD', 'one-off: <what a customer gains by it alone>']) await no('--leaves', v, /gives no reason|says nothing/);
-  for (const v of ['n/a', 'none', 'tbd', '-', '...', 'todo later', 'nobody', 'nobody yet', 'aaaaaaaa', CW.ASKS[2].hint, 'n/a n/a']) await no('--reaches', v, /gives no reason|says nothing/);
+  for (const v of ['n/a', 'none', 'tbd', '-', '...', 'todo later', 'nobody', 'nobody yet', 'ask nobody', 'aaaaaaaa', CW.ASKS[2].hint, 'n/a n/a']) await no('--reaches', v, /gives no reason|says nothing/);
   await no('--reaches', ' ', /missing/);
   for (const v of ['checkout', 'home page', 'ask Maria', 'nobody: team only', '印刷ボタン', 'or-52 on the home page', 'see bin/print.js']) assert.equal((await run(['or-80', '--reaches', v])).code, 0, v);
   // what is right is kept, and one command asks for the rest
@@ -109,6 +112,13 @@ test('ready.js records answers: short honest ones pass, empty, placeholder and m
   await run(['or-90', '--leaves', 'one-off: a week in one sitting', '--reaches', 'home page']);
   assert.equal((await run(['--sprint', 'or-80', 'or-90'])).code, 0);
   assert.equal((await world(beads(), 'builder').run(['or-80', '--draws-on', 'or-52'])).code, 1, 'a builder does not answer for the product');
+  // answers and --record in one command do both
+  const both = world(beads());
+  const one = await both.run(['or-95', '--record', '--draws-on', BUG.draws_on, '--reaches', BUG.reaches]);
+  assert.equal(one.code, 0, one.out);
+  assert.match(one.out, /The owner reads: The export/);
+  assert.ok(both.bd.show('or-95').metadata.ready_hash);
+  assert.match((await both.run(['or-80', '--record', '--draws-on', 'or-52'])).out, /answers-missing: what it leaves behind: missing; how/);
   // a title the owner could not read is asked for in the same round
   const t = world([withStory('or-80', 'Fix race in gate-push.js', null)], 'product-manager');
   assert.match((await t.as('delivery-lead')(['or-80', '--record'])).out, /or-80 --draws-on .* --leaves .* --reaches .* --name "/);
@@ -121,11 +131,15 @@ test('the owner never reads that a customer sees what no customer sees', async (
     assert.match(await reads(v), /^No customer will see it yet: billing ships first\.$/i, v);
     assert.equal(CW.reachesCustomer(item('x', 'X', { metadata: { answers: { reaches: v } } })), false, v);
   }
-  for (const v of ['no customer sees this until billing ships', 'none of the customers see it', 'nobody sees it', 'not visible to customers', 'No customer-facing change', 'internal only']) {
+  for (const v of ['no customer sees this until billing ships', 'none of the customers see it', 'nobody sees it', 'not visible to customers', 'No customer-facing change', 'internal only', 'customers will not see it', 'it is invisible', 'it does not reach a customer', 'a refactoring, no visible change', 'ask nobody, billing ships first']) {
     assert.equal((await reads(v)).toLowerCase(), `${v.toLowerCase()}.`);
     assert.equal(CW.reachesCustomer(item('x', 'X', { metadata: { answers: { reaches: v } } })), false, v);
   }
-  for (const v of ['notes page', 'no-code editor', 'nonetheless page']) assert.match(await reads(v), /^Seen in: /, v);
+  for (const v of ['only the team', 'the team only', 'next release']) {
+    assert.match(await reads(v), /^No customer will see it yet: /, v);
+    assert.equal(CW.reachesCustomer(item('x', 'X', { metadata: { answers: { reaches: v } } })), false, v);
+  }
+  for (const v of ['Nobody has to retype a recipe', 'Not-found page', 'the next button', 'notes page', 'no-code editor', 'nonetheless page']) assert.match(await reads(v), /^Seen in: /, v);
   assert.equal(await reads('ask Maria'), 'We will ask: Maria.');
   assert.equal(await reads('on the home page.'), 'Seen in: the home page.');
   assert.equal(await reads('the page of or-90'), 'Seen in: the page of "Plan a weekly menu".');
@@ -138,11 +152,11 @@ test('ready.js --sprint in a team: one line for each item, no id, and a question
   assert.match(r.out, /or-80\.md: 1\/3 live features affected: recipe-list/);
   assert.equal(owner(r.out), ['The next sprint has 3 changes:',
     '- Print a recipe card: it builds on "recipe scaling"; "Plan a weekly menu" will use it. Seen in: the print button on the recipe page.',
-    '- Plan a weekly menu: it builds on "the recipe list"; it stands on its own (a cook plans the whole week in one sitting). We will ask: the two cooks who asked for a menu.',
+    '- Plan a weekly menu: it builds on "the recipe list"; worth doing by itself: a cook plans the whole week in one sitting. We will ask: the two cooks who asked for a menu.',
     '- The export loses the last line: it repairs "the recipe list". We will ask: the cook who reported it.'].join('\n'));
   assert.match(r.out, /\nNothing to ask the owner\./);
   const none = await world(beads({ card: { ...CARD, reaches: 'nobody yet: billing ships first' } })).run(['--sprint', 'or-80']);
-  assert.match(none.out, /none of these reaches a customer yet\. Go ahead, or first add something customers can use\?\n\nASK THE OWNER/);
+  assert.match(none.out, /None of these reaches a customer yet\. Go ahead, or first add something customers can use\?\n\nASK THE OWNER/);
   // everything missing at once, and an item nobody made
   const lacking = await world(beads({ card: CARD })).run(['--sprint', 'or-80', 'or-90', 'or-95', 'or-404']);
   assert.equal(lacking.code, 1);
@@ -150,9 +164,39 @@ test('ready.js --sprint in a team: one line for each item, no id, and a question
   // a bug that builds on nothing repairs a fault; it does not start something new
   const fault = item('or-95', 'Exports crash', { type: 'bug', labels: ['size-S'], metadata: { answers: { draws_on: 'nothing: it broke last week', reaches: 'checkout' } } });
   assert.equal(CW.sentence(fault, { beadOf: () => null, featureOf: () => null }), 'Exports crash: it repairs a fault (it broke last week). Seen in: checkout.');
+  // one item with no answers on record: it is not known that none reaches a customer
+  const mixed = world([...beads({ card: { ...CARD, reaches: 'nobody yet: billing ships first' } }), withStory('or-81', 'Fix race in gate.js', null, { status: 'in_progress' })]);
+  fs.writeFileSync(path.join(mixed.root, '.delivery', 'stories', 'or-81.md'), story('or-81', 'Fix race'));
+  const some = await mixed.run(['--sprint', 'or-80', 'or-81']);
+  assert.match(some.out, /- A technical change: no reason is recorded for this one\.\n\nNothing to ask the owner\..*\nThe title of or-81 is technical, .*`node .* or-81 --name "/);
+  // work it builds on that is not built says so
+  const next = await world(beads({ card: { ...CARD, draws_on: 'or-90' } })).run(['--sprint', 'or-80']);
+  assert.match(next.out, /it builds on "Plan a weekly menu" \(not built yet\);/);
+  // how much is touched is asked about only where the product has a feature map
+  const bare = world(beads({ card: CARD }));
+  fs.writeFileSync(path.join(bare.root, '.delivery', 'stories', 'or-80.md'), story('or-80', 'Print').replace(/## Files and modules[\s\S]*?(?=## Impact)/, ''));
+  assert.match((await bare.run(['--sprint', 'or-80'])).out, /We could not work out how much of the product these touch: "Print a recipe card"\. Start anyway\?\n\nASK THE OWNER/);
+  fs.rmSync(path.join(bare.root, '.delivery', 'features.json'));
+  const unmapped = await bare.run(['--sprint', 'or-80']);
+  assert.doesNotMatch(unmapped.out, /work out|Not fully known|ASK THE OWNER/);
   // a technical title of other work is never shown
   const odd = item('or-1', 'Fix gate.js', {});
-  assert.match(CW.sentence(item('or-2', 'Print', { metadata: { answers: { ...CARD, draws_on: 'or-1' } } }), { beadOf: (id) => (id === 'or-1' ? odd : null), featureOf: () => null }), /it builds on earlier work/);
+  assert.match(CW.sentence(item('or-2', 'Print', { metadata: { answers: { ...CARD, draws_on: 'or-1' } } }), { beadOf: (id) => (id === 'or-1' ? odd : null), featureOf: () => null }), /it builds on earlier work \(not built yet\);/);
+});
+
+test('a story never made ready is not claimed while it lacks an answer; a linked fix, work under way and a bug with no story file are', () => {
+  const S = (id, over = {}) => ({ id, title: 'Import a collection', status: 'open', assignee: '', labels: ['story'], ...over, metadata: { story_file: 'vault-0n9-3.md', surface: 'S1', area: 'collection', ...(over.metadata || {}) } });
+  const h = harness({ beads: { a: S('ex-a'), b: S('ex-b', { status: 'in_progress', assignee: 'dev@pc/builder-1' }), c: { id: 'ex-c', type: 'bug', labels: ['bug'] }, p: S('ex-p', { status: 'blocked', assignee: 'dev@pc/builder-1' }),
+    d: S('ex-d', { type: 'bug', labels: ['bug', 'story'], metadata: { fixes: 'ex-done' } }), done: shipped(S('ex-done', { status: 'closed' }), 'merged') } });
+  const claim = (inst, id, how = '--claim') => h.bash(inst, `bd update ${id} ${how}`, { run: false }).deny;
+  assert.match(claim('builder-1', 'ex-a'), /claim of ex-a refused: it lacks an answer \(what it draws on: missing; [^\n]*\)\.\nTake other work, and send the Delivery Manager the command that supplies it: `node \S+.* ex-a --draws-on "[^`]+`, then `node .* ex-a --record`\.$/);
+  assert.match(claim('delivery-lead', 'ex-a', '--assignee dev@pc/builder-1'), /\nRun `node .* ex-a --draws-on/);
+  assert.equal(claim('delivery-lead', 'ex-b', '--assignee dev@pc/builder-2'), null, 'work under way changes hands');
+  assert.equal(claim('builder-1', 'ex-p'), null, 'its holder takes blocked work up again');
+  assert.match(claim('builder-2', 'ex-p'), /lacks an answer/);
+  for (const id of ['ex-c', 'ex-d']) assert.equal(claim('builder-1', id), null, id);
+  h.setBead('ex-a', (b) => { b.metadata.answers = CARD; });
+  assert.equal(claim('builder-1', 'ex-a'), null);
 });
 
 test('/delivery:sprint without a team reports the impact of its story files, as before: no tracker, no question about answers', () => {
@@ -240,6 +284,7 @@ test('the real bd: a sprint of bugs with hand-linked story files is stopped at -
     assert.equal(held.code, 1, held.out);
     assert.match(held.out, /answers-missing/);
     const command = printed(held.out);
+    if (!i) assert.match(act('builder-1', `bd update ${id} --claim`).out, /claim of or-1 refused: it lacks an answer/);
     assert.doesNotMatch(command, /--leaves/);
     assert.equal(/--name/.test(command), i === 1);
     // as printed, from the role's folder and from the project, it runs: its own hints are refused as placeholders

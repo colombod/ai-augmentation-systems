@@ -1,6 +1,7 @@
 // scripts/lib/compounding.js — why an item is worth doing now: what it draws on, what it leaves behind, how it reaches a
 // customer. Three answers in the bead's own metadata (`answers`), written by `ready.js <bead> --draws-on ... --leaves ...
-// --reaches ...`, asked for when an item is first made ready (`ready.js <bead> --record`) and ranked with by lib/waves.js.
+// --reaches ...`, asked for when an item is first made ready (`ready.js <bead> --record`) and at the claim of a
+// story that was not (lib/waves.js gateBlocks), and ranked with by lib/waves.js.
 // The owner chooses work that capitalises on earlier investment; size only breaks ties.
 // A tool can check that what an answer names exists and that it is no placeholder, never that it is true or wise.
 const G = require('./gates.js');
@@ -9,7 +10,7 @@ const G = require('./gates.js');
 const ASKS = [
   { key: 'draws_on', flag: '--draws-on', what: 'what it draws on', none: 'nothing|none', hint: "<id or feature it builds on or repairs>, or 'nothing: <why do it now>'" },
   { key: 'leaves_behind', flag: '--leaves', what: 'what it leaves behind', none: 'one[- ]?off|nothing|none', hint: "<queued ids that will use it>, or 'one-off: <what a customer gains by it alone>'" },
-  { key: 'reaches', flag: '--reaches', what: 'how it reaches a customer', none: 'nobody|no[- ]?one|none|nothing|nowhere|never|not|no (?:customer|user)s?|internal|no(?=\\s*(?:[:,;.–—]|-\\s))', hint: "<where its use will be seen>, or 'ask <whom>', or 'nobody: <why not yet>'" },
+  { key: 'reaches', flag: '--reaches', what: 'how it reaches a customer', none: 'nobody|no[- ]?one|none|nothing|nowhere|never|not|no (?:customer|user)s?|internal|no', hint: "<where its use will be seen>, or 'ask <whom>', or 'nobody: <why not yet>'" },
 ];
 const isBug = (b) => b.type === 'bug' || (b.labels || []).includes('bug');
 // b.size: the story file's, for an item made by hand that has no size label
@@ -18,24 +19,28 @@ const isSmall = (b) => { const l = (b.labels || []).filter((x) => /^size-/.test(
 const asksOf = (b) => ASKS.filter((a) => a.key !== 'leaves_behind' || !isBug(b) || !isSmall(b));
 const answersOf = (b) => { const a = ((b && b.metadata) || {}).answers; return a && typeof a === 'object' && !Array.isArray(a) ? a : {}; };
 // An item is asked once, before it is first made ready; what was made ready earlier or is under way goes on
-const asked = (b) => b.status === 'open' && !(b.metadata || {}).ready_hash && !G.stateOf(b);
+const asked = (b) => !['in_progress', 'closed'].includes(b.status) && !(b.metadata || {}).ready_hash && !G.stateOf(b);
 
 // ---- words ----
-const FILLER = /\b(?:n\s*\/\s*a|not applicable|none|nothing|nobody|no|yet|tbd|tba|todo|to do|to be (?:decided|defined|determined)|unknown|later|same as above|as above|see (?:above|bead|story)|placeholder|test|x+|lorem ipsum)\b/giu;
-// a hint left as printed (<...>) says nothing
-const says = (t) => !/<[^>]+>/.test(t) && new Set(String(t || '').replace(FILLER, ' ').toLowerCase().match(/[\p{L}\p{N}]/gu)).size > 1;
+const FILLER = /\b(?:n\s*\/\s*a|not applicable|none|nothing|nobody|no|yet|tbd|tba|todo|to do|to be (?:decided|defined|determined)|unknown|later|same as above|as above|see (?:above|bead|story)|placeholder|test|ask|x+|lorem ipsum)\b/giu;
+// a hint left as printed (<...>), or a TBD in it, says nothing
+const says = (t) => !/<[^>]+>|\btb[da]\b/i.test(t) && new Set(String(t || '').replace(FILLER, ' ').toLowerCase().match(/[\p{L}\p{N}]/gu)).size > 1;
 // what a customer would not say: an id, a file, a flag, code
 const JARGON = /`|https?:|(?:^|\s)--?[a-z]|\b(?:dec|ev|in|rv|a3|q)-[\w-]*\d|\b[\w-]+\.(?:js|ts|tsx|jsx|py|go|rs|rb|java|cs|md|json|ya?ml|sh|sql)\b|\b[\w.-]+\/[\w./-]+\.\w+|\b(?:FR|NFR|PR|ADR)-?\d+|\w_\w|\w\(\)|[a-z]:[a-z]|\b(?=\d*[a-f])(?=[a-f]*\d)[0-9a-f]{7,40}\b/;
 const jargon = (t) => JARGON.test(t);
 
 // 'or-52 (recipe scaling), shopping-list' -> [{ ref, words }]
 const refsOf = (t) => String(t || '').split(/,(?![^(]*\))/).map((x) => /^\s*(.*?)\s*(?:\(([^)]*)\))?\s*$/s.exec(x)).map((m) => ({ ref: m[1], words: (m[2] || '').trim() })).filter((r) => r.ref);
-// The reason in an answer that says there is none ('nobody yet, <why>'), all of it when no mark follows ('no customer sees it'), else null
+// Only the team, or only later: no customer yet
+const NOT_YET = /\b(?:only|just) (?:for )?(?:the |our )?(?:team|staff|developers?|engineers?|us)\b|\b(?:team|staff|developers?|engineers?) only\b|^\W*(?:in |with |after )?(?:the |a )?(?:(?:next|later|future) (?:release|version|sprint|wave|week|month|quarter|year)|later\b)/i;
+// Words for a use nobody sees. A word rule: it takes some answers that do name a place for one that names none, and the owner is then asked
+const UNSEEN = /^\W*(?:nobody|no[- ]?one|none|nothing|nowhere|never|not|internal|no (?:customer|user|visible)s?)\b(?!-| (?:has|have|needs?) to\b)|^\W*(?:we (?:will )?)?ask\W+(?:nobody|no[- ]?one|none)\b|\b(?:not|never|cannot|\w+n['’]t)\b(?!-).*\b(?:see|seen?|sees|notice|reach|reaches|visible|shown|use)\b|\binvisible\b|\b(?:without|no) (?:any )?(?:visible|customer)\b/i;
+// The reason in an answer that says there is none ('nobody yet, <why>'), all of it when it says so in other words, else null
 function without(ask, t) {
   const m = new RegExp(`^["'\\s]*(?:${ask.none})(?![\\p{L}\\p{N}_])(?:\\s+yet\\b)?(.*)$`, 'isu').exec(String(t || ''));
-  if (!m) return null;
-  const mark = /^\s*(?:[:,;.–—]|-+(?=\s|$))\s*|^\s*$/.exec(m[1]);
-  return (mark ? m[1].slice(mark[0].length) : t).trim();
+  const mark = m && /^\s*(?:[:,;.–—]|-+(?=\s|$))\s*|^\s*$/.exec(m[1]);
+  if (mark) return m[1].slice(mark[0].length).trim();
+  return (ask.key === 'reaches' ? NOT_YET.test(t) || UNSEEN.test(t) : m) ? String(t).trim() : null;
 }
 const isDone = (b) => Boolean(b && (b.status === 'closed' || G.stateOf(b)));
 
@@ -58,6 +63,8 @@ function problem(ask, text, bead, { beadOf, featureOf, fresh } = {}) {
 
 const titleOf = (b) => String(b.title || '').replace(/^(?:\s*\[[^\]]*\]\s*)+/, '').replace(/\.\s*$/, '').trim();
 const nameOf = (b) => answersOf(b).name || titleOf(b);
+// the name the owner reads: a technical title is never shown
+const plainName = (b) => (jargon(nameOf(b)) ? 'A technical change' : nameOf(b));
 
 // Everything an item still lacks: [{ ask, why }]; its own name last, when the owner could not read it.
 function lacks(bead, ctx = {}) {
@@ -66,6 +73,7 @@ function lacks(bead, ctx = {}) {
   if (jargon(nameOf(bead)) || !says(nameOf(bead))) out.push({ ask: { key: 'name', flag: '--name', what: 'its name in plain words', hint: '<what it is, as a customer says it>' }, why: 'the owner reads it: no file names or code' });
   return out;
 }
+const unanswered = (missing) => missing.some((m) => m.ask.key !== 'name'); // more than a plain name
 const supply = (id, missing) => `ready.js ${id} ${missing.map((m) => `${m.ask.flag} "${m.ask.hint}"`).join(' ')}`;
 const lackText = (missing) => missing.map((m) => `${m.ask.what}: ${m.why}`).join('; ');
 
@@ -74,21 +82,21 @@ const list = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs[xs
 // What the owner reads of one item, from its answers. An id in the words becomes that item's name.
 function sentence(bead, { beadOf, featureOf }) {
   const a = answersOf(bead);
-  if (lacks(bead).length) return `${nameOf(bead)}: this was agreed before.`;
+  if (unanswered(lacks(bead))) return `${plainName(bead)}: no reason is recorded for this one.`;
   const called = (b) => (jargon(nameOf(b)) ? 'other work' : `"${nameOf(b)}"`);
-  const words = (t) => t.trim().replace(/[.\s]+$/, '').replace(/[\w-]+(?:\.\w+)*/g, (w) => { const b = beadOf(w); return b ? called(b) : w; });
-  const names = (refs, other) => list([...new Set(refs.map(({ ref, words: w }) => { const b = beadOf(ref); const n = w || (b ? nameOf(b) : featureOf(ref)) || ''; return !n || jargon(n) ? other : `"${n}"`; }))]);
+  const words = (t) => t.trim().replace(/[.\s]+$/, '').replace(/\b(?:dec|ev|rv|a3)-[\w-]*\d/g, 'our notes').replace(/[\w-]+(?:\.\w+)*/g, (w) => { const b = beadOf(w); return b ? called(b) : w; });
+  const names = (refs, other) => list([...new Set(refs.map(({ ref, words: w }) => { const b = beadOf(ref); const n = w || (b ? nameOf(b) : featureOf(ref)) || ''; return `${!n || jargon(n) ? other : `"${n}"`}${other === 'earlier work' && b && !isBug(bead) && !(isDone(b) && G.stateOf(b) !== 'cut') ? ' (not built yet)' : ''}`; }))]);
   const parts = asksOf(bead).filter((x) => x.key !== 'reaches').map((ask) => {
     const why = without(ask, a[ask.key]);
     if (ask.key === 'draws_on') return why === null ? `it ${isBug(bead) ? 'repairs' : 'builds on'} ${names(refsOf(a.draws_on), 'earlier work')}` : `it ${isBug(bead) ? 'repairs a fault' : 'is new'} (${words(why)})`;
     const next = why === null ? refsOf(a.leaves_behind).filter((r) => !isDone(beadOf(r.ref))) : [];
-    return why !== null ? `it stands on its own (${words(why)})` : next.length ? `${names(next, 'later work')} will use it` : null;
+    return why !== null ? `worth doing by itself: ${words(why)}` : next.length ? `${names(next, 'later work')} will use it` : null;
   }).filter(Boolean);
   const none = without(ASKS[2], a.reaches);
-  const whom = /^\s*(?:we (?:will )?)?ask:?\s+(.+)$/is.exec(a.reaches);
-  const all = none !== null && none === a.reaches.trim();
+  const whom = /^\s*(?:we (?:will )?)?ask(?:ing)?:?\s+(.+)$/is.exec(a.reaches);
+  const all = none !== null && none === a.reaches.trim() && !NOT_YET.test(none);
   const seen = all ? words(none).replace(/^./u, (c) => c.toUpperCase()) : none !== null ? `No customer will see it yet: ${words(none)}` : whom ? `We will ask: ${words(whom[1])}` : `Seen in: ${words(a.reaches.replace(/^\s*(?:in|on|at)\s+/i, ''))}`;
-  return `${nameOf(bead)}: ${parts.join('; ')}. ${seen}.`;
+  return `${plainName(bead)}: ${parts.join('; ')}. ${seen}.`;
 }
 
 // [draws, leaves, reaches], compared in that order by lib/waves.js rank, with the reasons. known(id): a bead or null.
@@ -108,4 +116,4 @@ function worth(bead, known, built) {
   return { order: [there ? 2 : Number(on.length > 0), next.length ? 2 : Number(alone), Number(seen)], reasons };
 }
 
-module.exports = { ASKS, answersOf, asked, problem, lacks, supply, lackText, reachesCustomer, sentence, nameOf, worth };
+module.exports = { ASKS, answersOf, asked, problem, lacks, unanswered, supply, lackText, reachesCustomer, sentence, plainName, technical: (b) => jargon(nameOf(b)), worth };

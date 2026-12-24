@@ -41,7 +41,7 @@ defect into the implementation run, where it is far more expensive:
 
 ## Ask the owner about impact, once
 
-Before the package is declared, run `node ${CLAUDE_PLUGIN_ROOT}/scripts/ready.js --sprint <each story file in scope>`.
+Before the package is declared, run `node ${CLAUDE_PLUGIN_ROOT}/scripts/ready.js --sprint <each story file in scope> --project .`.
 Follow its last line. `Nothing to ask the owner`: copy what it printed into the package
 and go on. `ASK THE OWNER`: in a team, put the lines under "For the owner" to them word for word. Without one, put what it printed to the owner in one question: each story's share of
 live features, the sprint's altogether, whether to take on all that work or prune first for every story

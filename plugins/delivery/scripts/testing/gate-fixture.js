@@ -70,9 +70,11 @@ function planCheck(root, bead) {
   if (G.checkScriptGap(inp.story, inp.surface, inp.checkScript).length) require('../reality-check.js').writeScript(root, bead, inp, { at: '2026-10-13T08:00:00Z', by: 'delivery-lead' });
 }
 
+// why a story is worth doing now (lib/compounding.js): one never made ready is not claimed without it
+const ANSWERS = { draws_on: 'nothing: the first of its kind', leaves_behind: 'one-off: a player brings a whole collection', reaches: 'the import summary' };
 function storyBead(over = {}) {
   return { id: 'ex-vault-0n9-3', title: 'Import a collection', status: 'in_progress', assignee: 'dev@pc/builder-1', parent: 'ex-vault-ph1', labels: ['roadmap', 'phase-1', 'story'],
-    ...over, metadata: { roadmap_ref: 'vault/roadmap.md@abc1234 phase 1', story_file: 'vault-0n9-3.md', surface: 'S1', area: 'collection', ...(over.metadata || {}) } };
+    ...over, metadata: { roadmap_ref: 'vault/roadmap.md@abc1234 phase 1', story_file: 'vault-0n9-3.md', surface: 'S1', area: 'collection', answers: ANSWERS, ...(over.metadata || {}) } };
 }
 
 // Puts the bead in each state the way the plugin's tools do: the label and the record behind it (the pull
@@ -124,4 +126,4 @@ const ownerSaid = (id, text) => (root, asked) => (asked === id
   ? { ok: true, chain: [{ kind: 'decision', scope: { beads: [], labels: [] }, quote: text }, { kind: 'input', source: 'human', text }], notes: [] }
   : { ok: false, error: 'not found' });
 
-module.exports = { SURFACES, STORY, makeProject, planCheck, storyBead, shipped, memBd, addRow, ownerVerify, ownerSaid };
+module.exports = { SURFACES, STORY, ANSWERS, makeProject, planCheck, storyBead, shipped, memBd, addRow, ownerVerify, ownerSaid };

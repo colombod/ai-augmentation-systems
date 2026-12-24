@@ -375,6 +375,7 @@ function contextFor(root, { bd, team, beads = [], verifyRecord, budget, now, dea
     }
     return covers.get(b.id);
   };
+  const fixOf = (b, story) => fixLink(b, story === undefined ? storyOf(b) : story, { root, beadOf, ownerRecord: (id) => C.ownerRecord(root, id, verifyRecord), byStoryId: (sid) => beads.find((x) => G.isStoryBead(x) && String((x.metadata || {}).story || '') === sid) || null });
   return {
     beads, team, builders, storyOf, needsCheck,
     checkedAreas: G.checkedAreas(root, beads),
@@ -385,11 +386,14 @@ function contextFor(root, { bd, team, beads = [], verifyRecord, budget, now, dea
       try {
         const inp = C.gateInputs(root, b, { bd, team });
         const isStory = G.isStoryBead(b);
-        return [...(isStory && inp.story ? G.readyFindings({ story: inp.story, surfaces: inp.surfaces, surfaceMissing: inp.surfaceMissing, bead: b, checkScript: inp.checkScript }) : []),
+        // never made ready, and it does not say why it is worth doing now; a linked fix does not wait for that
+        const left = isStory && inp.story && CW.asked(b) && !fixOf(b).ok ? CW.lacks({ ...b, size: inp.story.meta.size }) : [];
+        return [...(CW.unanswered(left) ? [{ level: 'block', code: 'answers-missing', rule: 'R-41', detail: `it lacks an answer (${CW.lackText(left)})`, supply: CW.supply(b.id, left) }] : []),
+          ...(isStory && inp.story ? G.readyFindings({ story: inp.story, surfaces: inp.surfaces, surfaceMissing: inp.surfaceMissing, bead: b, checkScript: inp.checkScript }) : []),
           ...G.claimDivergence({ story: isStory ? inp.story : null, isStory, bead: b, parent: inp.parent, parentStory: inp.parentStory })].filter((x) => x.level === 'block');
       } catch (err) { return []; }
     },
-    fixOf: (b, story) => fixLink(b, story === undefined ? storyOf(b) : story, { root, beadOf, ownerRecord: (id) => C.ownerRecord(root, id, verifyRecord), byStoryId: (sid) => beads.find((x) => G.isStoryBead(x) && String((x.metadata || {}).story || '') === sid) || null }),
+    fixOf,
     reasonOf: (area) => areaReason(root, area, { ownerRecord: (id) => C.ownerRecord(root, id, verifyRecord), ownerAreas }),
     filesOf: (b) => ((storyOf(b) || {}).files || []),
   };

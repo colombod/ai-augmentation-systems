@@ -35,7 +35,7 @@ function vault() {
 function bead(id, area, { wave: w, status = 'open', state, size = 'M', labels = [], metadata = {}, assignee } = {}) {
   return shipped({ id: `ex-${id}`, title: id, status, assignee: assignee || (status === 'in_progress' ? 'dev@pc/builder-1' : ''), parent: 'ex-vault-ph1',
     labels: ['story', `size-${size}`, ...(w ? [`wave-${w}`] : []), ...labels],
-    metadata: { story_file: `${id}.md`, story: id, area, ...(w ? { wave: w } : {}), ...metadata } }, ...(state ? [state] : []));
+    metadata: { story_file: `${id}.md`, story: id, area, answers: require('./testing/gate-fixture.js').ANSWERS, ...(w ? { wave: w } : {}), ...metadata } }, ...(state ? [state] : []));
 }
 // one owner-set budget of 100 weekly units, lean at 70% (set once, through the question box)
 let owner = null;

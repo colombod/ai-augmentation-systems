@@ -181,10 +181,10 @@ function sprintItems(refs, who, store) {
   const wanting = [...named.filter((n) => !n.bead).map((n) => `- ${n.ref}: no such item, or no item has this story`),
     ...items.filter(CW.asked).map((b) => ({ b, m: CW.lacks(b, ctx) })).filter((x) => x.m.length).map(({ b, m }) => `- ${b.id}: ${CW.lackText(m)}\n  Run: ${cmdOf(who, CW.supply(b.id, m))}`)];
   if (wanting.length) return { refused: [`Not ready to put to the owner${ctx.unread}:`, ...wanting].join('\n') };
-  const none = !items.some(CW.reachesCustomer);
-  return { items: items.filter((b) => storyPath(who, b)), bare: items.filter((b) => !storyPath(who, b)).map((b) => b.id), none,
+  const none = items.every((b) => !CW.unanswered(CW.lacks(b)) && !CW.reachesCustomer(b));
+  return { items: items.filter((b) => storyPath(who, b)), bare: items.filter((b) => !storyPath(who, b)).map((b) => b.id), none, technical: items.filter(CW.technical).map((b) => b.id),
     say: [`The next sprint has ${items.length === 1 ? 'one change' : `${items.length} changes`}:`, ...items.map((b) => `- ${CW.sentence(b, ctx)}`),
-      ...(none ? ['As far as we know, none of these reaches a customer yet. Go ahead, or first add something customers can use?'] : [])] };
+      ...(none ? ['None of these reaches a customer yet. Go ahead, or first add something customers can use?'] : [])] };
 }
 
 async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyRecord, ask, who: given } = {}) {
@@ -210,13 +210,16 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
     const at = stories.map((x) => x.reach.sha).find(Boolean);
     if (at) r.lines.splice(1, 0, `Read at ${at.slice(0, 12)} of ${productRepo(who)}`);
     if (team) {
-      const called = (names) => stories.flatMap((x, i) => (names.includes(x.name) ? [`"${CW.nameOf(team.items[i])}"`] : [])).join(', ');
+      const called = (names) => stories.flatMap((x, i) => (names.includes(x.name) ? [`"${CW.plainName(team.items[i])}"`] : [])).join(', ');
+      // with no feature map nothing could be worked out, and there is nothing to ask about it
+      if (!fs.existsSync(path.join(productRepo(who), '.delivery', 'features.json'))) Object.assign(r, { unknown: [], lines: r.lines.filter((l) => !l.startsWith('Not fully known')), ask: Boolean(r.decide.length) });
       const together = r.ask && !r.decide.length && !r.unknown.length;
       const say = [...team.say, ...(r.decide.length || together ? [`${together ? 'Together these change half of the product or more' : `Half of the product or more would change with ${called(r.decide)}`}. Take on all that work, or simplify the product first?`] : []),
-        ...(r.unknown.length ? [`How much of the product changes is not fully known for ${called(r.unknown)}. Go ahead?`] : [])];
+        ...(r.unknown.length ? [`We could not work out how much of the product these touch: ${called(r.unknown)}. Start anyway?`] : [])];
       Object.assign(r, { ask: r.ask || team.none, owner: say });
       r.lines.splice(-1, 1, ...(team.bare.length ? [`No story file, so reach not read: ${team.bare.join(', ')}`] : []), '', 'For the owner:', ...say, '',
-        r.ask ? 'ASK THE OWNER before the sprint starts, with the lines "For the owner" and nothing added.' : 'Nothing to ask the owner. When the sprint is reported to them, use the lines "For the owner".');
+        r.ask ? 'ASK THE OWNER before the sprint starts, with the lines "For the owner" and nothing added.' : 'Nothing to ask the owner. When the sprint is reported to them, use the lines "For the owner".',
+        ...team.technical.map((id) => `The title of ${id} is technical, so the owner does not read it. Give it a plain one: ${cmdOf(who, `${id} --name "<what it is, as a customer says it>"`)}`));
     }
     return { code: 0, out: a.flags.has('json') ? JSON.stringify(r) : r.lines.join('\n') };
   }
@@ -246,8 +249,12 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
   const store = bd || require('./lib/bd.js').makeBd({ cwd: who.root });
   const found = require('./lib/bd.js').lookupBead(store, id);
   if (!found.bead) return { code: 1, out: `ready.js: ${require('./lib/bd.js').lookupProblem(id, found)}` };
-  const bead = found.bead;
-  if (Object.keys(ANSWERS).some((k) => a[k] !== undefined)) return answer(a, bead, who, store, now);
+  let bead = found.bead;
+  if (Object.keys(ANSWERS).some((k) => a[k] !== undefined)) {
+    const given = answer(a, bead, who, store, now);
+    if (given.code || !a.flags.has('record')) return given;
+    bead = store.show(id); // --record with it: what still lacks is refused below
+  }
   const inp = gateInputs(who.root, bead, { bd: store, team: who.team });
   if (!inp.story) return { code: 1, out: `ready.js: ${id} has no readable story file (metadata story_file under .delivery/stories/)` };
   const judged = await judgeShippable(inp.story, inp.surface, who, deps).catch(() => null);

@@ -150,6 +150,7 @@ function claimProblem(moves, who, { bd, verifyRecord, ghRuns, now = Date.now(), 
       if (store.missed || !held.length) continue; // a hold read from half the record may be none
       // changed criteria leave the check script behind too: name the change, not what follows from it
       const f = held.find((x) => !x.code.startsWith('reality-check-')) || held[0];
+      if (f.code === 'answers-missing') return `claim of ${id} refused: ${f.detail}.\n${dm ? 'Run' : 'Take other work, and send the Delivery Manager the command that supplies it:'} ${run('ready.js', f.supply.replace(/^ready\.js /, ''))}, then ${run('ready.js', `${id} --record`)}.`;
       const plain = plainOf(f);
       return `claim of ${id} refused: ${clip(f.detail, 240)}.\n${dm ? `Run ${claimFix(f, id, run)}${chained ? '. Run it as a command of its own, then the claim' : ''}` : `Take other work and message the Delivery Manager: ${id} cannot start${plain ? `, ${plain}` : ' until it is made ready again'}`}.`;
     }
