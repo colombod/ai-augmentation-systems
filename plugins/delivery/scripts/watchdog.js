@@ -260,6 +260,7 @@ function wake(root, res, { now, dryRun, env = process.env, live, spawn = spawnWa
     if (!c.skip && c.mode !== 'message' && s && s.roleDir) {
       let why;
       try { why = (versionProblem || ((dir) => require('./lib/team-versions.js').startProblem(root, dir, { config: require('./lib/team-revive.js').configDirOf(env, home) })))(s.roleDir); } catch (err) { why = `its plugin version could not be read (${String((err && err.message) || err).split('\n')[0].slice(0, 120)}), so it is not woken`; }
+      why = why || require('./lib/break-glass.js').stoppedUntil(root, w.target, { env, home, now });
       if (why) c = { skip: why };
     }
     if (c.skip) {
@@ -1056,7 +1057,7 @@ function disagreement(id, cwd, env) {
 }
 
 // procs (tests): the processes above this command (scripts/testing/fake-procs.js); the real ones when left out.
-function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, rows, live, spawn, deliver, platform = process.platform, home: givenHome, exec, has, sweep, lockWaitMs, update = {}, revive, hostUnit, sleep, stopWake, kill: killFn, autoUp, upgradeDeps, user } = {}) {
+function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, rows, live, spawn, deliver, platform = process.platform, home: givenHome, exec, has, sweep, lockWaitMs, update = {}, revive, hostUnit, sleep, stopWake, kill: killFn, autoUp, upgradeDeps, user, glass } = {}) {
   let o;
   try { o = parse(argv); } catch (err) { return { code: 2, out: `watchdog.js: ${err.message}\n${USAGE}` }; }
   const [cmd] = o._;
@@ -1149,6 +1150,9 @@ function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, ro
     // the kicks that started this run (lib/kick.js) are taken before the record is read: one dropped
     // after this point starts the next pass, so nothing it announces is missed
     const kicked = cmd !== 'check' && !o.dryRun ? KICK.take(who.root) : [];
+    // what the owner asked for by break glass comes first; whatever goes wrong there never stops the pass
+    let glassed = [];
+    if (cmd === 'run' && !o.dryRun) { try { glassed = require('./lib/break-glass.js').serve(who.root, { env, home, now, live, exec, sleep, procs, ...glass }); } catch (err) { glassed = [`Break glass: not served (${String(err && err.message || err).split('\n')[0].slice(0, 200)})`]; } }
     const res = check(who.root, { bd, now, team: who.team, rows, record: !(cmd === 'wake' && o.dryRun) });
     // messages kept for a retired role another project answers for (lib/inbox.js forwardServed): handed on by the
     // passes that wake, said by the reads; not under the owner's pause, which wakes nobody
@@ -1241,7 +1245,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, ro
         if (r.removed.length || r.failed.length) swept.push(...S.summary(r, !!o.dryRun).split('\n'));
       } catch (err) { swept.push(`sweep: failed (${String(err && err.message || err).slice(0, 200)})`); }
     }
-    const out = cmd === 'run' ? [`${now || new Date().toISOString()} watchdog`, ...swept, ...checkLines(res), ...woke, ...upgraded, ...revived] : (woke.length ? woke : checkLines(res));
+    const out = cmd === 'run' ? [`${now || new Date().toISOString()} watchdog`, ...glassed, ...swept, ...checkLines(res), ...woke, ...upgraded, ...revived] : (woke.length ? woke : checkLines(res));
     return { code: 0, out: out.join('\n') };
   };
   if (cmd === 'check' || o.dryRun) return go();
