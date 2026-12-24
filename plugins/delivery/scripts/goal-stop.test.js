@@ -1066,6 +1066,37 @@ test('reads: a store that was lost and begun again holds other records under the
   }
 });
 
+test('stop and resume: after the records were lost and begun again, a new order to stop is taken at the first try and so is the resume after it; a Yes already used is not', () => {
+  const R = require('./lib/operator-records.js');
+  for (const where of ['own', 'served']) {
+    for (const before of [0, 1]) {
+      const home = project();
+      const t = where === 'own' ? home : product(home);
+      const P = where === 'own' ? [] : ['--project', t.root];
+      const deps = machine(home).deps;
+      const say = `${where}, ${before} records before`;
+      const stop = () => { const r = run(home, ['--owner-record', ordered(home, 'stop the work now please'), ...P], deps); assert.equal(r.code, 0, `${say}: ${r.out}`); assert.equal(pausedAt(t), true, say); };
+      const set = (id) => at(home, ['set', 'pause', 'off', '--record', id, ...P], deps);
+      const resume = () => { const r = set(yesTo(home, P, deps)); assert.equal(r.code, 0, `${say}: ${r.out}`); assert.equal(pausedAt(t), false, say); };
+      for (let i = 0; i < before; i++) R.recordDecision({ projectRoot: home.root, cite: home.say('please paint the shed'), quote: 'please paint the shed', statement: 'paint', scope: { beads: [], labels: ['x'], initiatives: [] }, by: COS_BY });
+      stop();
+      resume();
+      const { event } = Goal.read(t.root).fields.pause;
+      for (const until = Date.now() + 5; Date.now() < until;);
+      fs.rmSync(LOG.opDir(home.root), { recursive: true });
+      stop();
+      // the session's transcript is captured again, the used Yes with it
+      const again = LOG.listInputs(home.root).find((i) => i.asked && i.asked.event_id === event);
+      const { q } = home.ask('pause', 'off', { text: Goal.questionText('pause', 'off', { product: where === 'own' ? null : t.root }) });
+      const r = set(home.decide(again.id, 'Yes', 'goal:pause=off', [q]));
+      assert.equal(r.code, 1, say);
+      assert.match(r.out, /was already used for pause/);
+      assert.equal(pausedAt(t), true, say);
+      resume();
+    }
+  }
+});
+
 test('reads: a record made in the same moment as its entry, or on a host whose clock is ahead, is still that entry\'s own', () => {
   const R = require('./lib/operator-records.js');
   const dated = (t, at) => { const g = Goal.read(t.root); for (const h of [...g.history, g.fields.pause]) h.at = at; fs.writeFileSync(sheet(t), JSON.stringify(g)); };

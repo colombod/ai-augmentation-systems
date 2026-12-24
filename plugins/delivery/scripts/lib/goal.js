@@ -389,9 +389,10 @@ const beadOfTrigger = (trigger) => { const m = /^andon:ev-(.+)-\d+$/.exec(String
 // What an entry used up, each once: its record, question and owner input, whose ids are unique only within the store
 // that holds them (an entry with a store other than this project's names it: the owner's stop and resume taken by the
 // Chief of Staff that serves this project), and the provider's event, unique everywhere.
+// A store that was begun again gives the ids anew (begunAgain), so there only the event of an older entry stays used.
 function usedKeys(root, h) {
   const from = h.store && real(h.store) !== real(root) ? `${real(h.store)}#` : '';
-  return [...[h.record, h.question, h.input].filter(Boolean).map((x) => `${from}${x}`), ...(h.event ? [`event#${h.event}`] : [])];
+  return [...(begunAgain(root, h) ? [] : [h.record, h.question, h.input]).filter(Boolean).map((x) => `${from}${x}`), ...(h.event ? [`event#${h.event}`] : [])];
 }
 const real = (p) => { try { return fs.realpathSync(p); } catch (err) { return path.resolve(p); } };
 
@@ -637,7 +638,7 @@ function stopOnOwnerWords({ root, who, record, store, verifyRecord, now, include
   if (!who || !STOP_WRITERS.includes(who.roleId)) return { ok: false, error: 'an owner stop order is carried out by the Chief of Staff or the host manager', notWriter: true };
   const w = require('./owner-words.js').stopRecordFor(record, store, { verifyRecord });
   if (!w.ok) return { ok: false, error: w.why };
-  const prior = read(root).history.find((h) => h.field === 'pause' && h.owner_stop && h.record === record && h.store === w.store);
+  const prior = read(root).history.find((h) => h.field === 'pause' && h.owner_stop && h.record === record && h.store === w.store && !begunAgain(root, h));
   if (prior) {
     const cur = resolve(root, 'pause', { verifyRecord, warn: false });
     return cur.from === record && ['paused', 'stopped'].includes(cur.value) ? { ok: true, already: true, entry: prior, words: w } : { ok: false, error: `${record} already stopped this product, and the pause was lifted since; the owner's new words need a new record` };
