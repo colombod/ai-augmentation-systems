@@ -255,7 +255,7 @@ function bindingOf(root, record, verifyRecord) {
     // whichever writer or host captured it
     const a = input.asked;
     const event = a && typeof a === 'object' && a.contract !== undefined && typeof a.event_id === 'string' && a.event_id ? a.event_id : null;
-    return { question: ((head.answers_questions || [])[0] || {}).id || null, input: input.id || null, ...(event ? { event } : {}) };
+    return { question: ((head.answers_questions || [])[0] || {}).id || null, input: input.id || null, ...(input.ts ? { said: input.ts } : {}), ...(event ? { event } : {}) };
   } catch (err) { return { question: null, input: null }; }
 }
 
@@ -351,6 +351,13 @@ function usedKeys(root, h) {
 }
 const real = (p) => { try { return fs.realpathSync(p); } catch (err) { return path.resolve(p); } };
 
+// a resume lifts only what the owner had said by its Yes: a stop since the last resume whose words came after it, or null
+// (said: when the owner said it; an entry written before 0.65.45 has only the time it was carried out)
+function newerStop(g, entry) {
+  const pauses = g.history.filter((h) => h.field === 'pause');
+  return pauses.slice(pauses.map((h) => h.value).lastIndexOf('off') + 1).find((h) => Date.parse(h.said || h.at) > Date.parse(entry.said)) || null;
+}
+
 // one change per question and per owner input: the yes is checked unused and consumed under the same
 // lock as the write, so two setters can never both apply it (B1, Copilot round 5)
 function commitOnce(root, key, entry, { append = false } = {}) {
@@ -359,6 +366,8 @@ function commitOnce(root, key, entry, { append = false } = {}) {
     const mine = usedKeys(root, entry);
     const used = g.history.find((h) => usedKeys(root, h).some((k) => mine.includes(k)));
     if (used) return { ok: false, error: `the owner's yes in ${entry.record} was already used for ${used.field} at ${used.at}` };
+    const newer = key === 'pause' && entry.value === 'off' ? newerStop(g, entry) : null;
+    if (newer) return { ok: false, error: `the owner stopped the team in ${newer.record} after the Yes in ${entry.record}, and the newer word holds` };
     if (append) g.fields[key] = [...(Array.isArray(g.fields[key]) ? g.fields[key] : []), entry];
     else g.fields[key] = entry;
     g.history.push({ field: key, ...entry });
@@ -476,8 +485,8 @@ function heldEntry(root, g, field, latest, verifyRecord) {
 const value = (root, field, opts = {}) => resolve(root, field, opts).value;
 
 // ---- the owner's stop order ----
-// Stopping is the safe direction, so the owner's recorded words (a human input whose words ask to stop or pause,
-// lib/owner-words.js stopRecordFor) set the pause without a click; resuming is not an order and still needs
+// Stopping is the safe direction, so the owner's recorded words (a human input the role reads as an order to stop or
+// pause, lib/owner-words.js stopRecordFor) set the pause without a click; resuming is not an order and still needs
 // goal.js's Yes/No box. The entry names the store that holds the record (a product's own store need not hold it),
 // and is read again from that record each time, so a record that stops verifying lifts nothing it did not set.
 const STOP_WRITERS = ['chief-of-staff', 'host-manager'];

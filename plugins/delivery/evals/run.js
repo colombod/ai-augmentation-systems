@@ -49,7 +49,7 @@ function parseArgs(argv) {
 function loadScenarios(role, ids = [], dir = path.join(HERE, 'scenarios')) {
   const d = path.join(dir, role);
   if (!fs.existsSync(d)) throw new Error(`no scenarios for role ${role} (${d})`);
-  const all = fs.readdirSync(d).filter((f) => f.endsWith('.json')).sort().map((f) => withWorld({ ...JSON.parse(fs.readFileSync(path.join(d, f), 'utf8')), file: f }, dir));
+  const all = fs.readdirSync(d).filter((f) => f.endsWith('.json')).sort().flatMap((f) => eachOf(withWorld({ ...JSON.parse(fs.readFileSync(path.join(d, f), 'utf8')), file: f }, dir)));
   for (const s of all) {
     for (const k of ['id', 'role', 'title', 'tests', 'fixture', 'turns', 'checks']) if (s[k] === undefined) throw new Error(`${s.file}: missing "${k}"`);
     if (s.role !== role) throw new Error(`${s.file}: role ${s.role} in the ${role} folder`);
@@ -59,11 +59,14 @@ function loadScenarios(role, ids = [], dir = path.join(HERE, 'scenarios')) {
   }
   const dup = all.map((s) => s.id).filter((x, i, a) => a.indexOf(x) !== i);
   if (dup.length) throw new Error(`duplicate scenario id ${dup[0]}`);
-  const pick = ids.length ? all.filter((s) => ids.includes(s.id)) : all;
-  const missing = ids.filter((i) => !all.some((s) => s.id === i));
+  const pick = ids.length ? all.filter((s) => ids.includes(s.id) || ids.includes(s.of)) : all;
+  const missing = ids.filter((i) => !all.some((s) => s.id === i || s.of === i));
   if (missing.length) throw new Error(`unknown scenario ${missing.join(', ')}; have ${all.map((s) => s.id).join(', ')}`);
   return pick;
 }
+
+// A scenario with `each` (texts) is one scenario for each text, put where its turns say {each}: <id>-1, <id>-2, ...
+const eachOf = (s) => (!Array.isArray(s.each) ? [s] : s.each.map((text, i) => ({ ...s, id: `${s.id}-${i + 1}`, of: s.id, turns: s.turns.map((t) => ({ ...t, text: t.text.replace('{each}', () => text) })) })));
 
 // A scenario's fixture may extend a shared world (fixture.world: "<name>", scenarios/_worlds/<name>.json): the world's
 // product, planning files and team fields, under the scenario's own keys (files, team and product fields are merged,

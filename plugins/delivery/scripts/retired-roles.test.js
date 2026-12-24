@@ -205,7 +205,7 @@ test('a team made small: the owner pauses and resumes the served project through
   // the fixture's one role on another host is all it could not stop
   assert.deepEqual(stop.out.split('\n').filter((l) => /COULD NOT/.test(l)).map((l) => /STOP (\S+): not stopped here/.exec(l)[1]), ['progress-observer'], stop.out);
   assert.match(stop.out, /\[garden\] paused under dec-/);
-  assert.match(stop.out.split('\n').pop(), /^To resume, tell me to resume/);
+  assert.match(stop.out.split('\n').pop(), /^garden is paused because you wrote "Pause the team".*\. To resume, tell me to resume/);
   assert.match(work(...P), /^work: paused \(dec-/);
   assert.equal(work(), 'work: not paused');
   // the served project's own Delivery Manager and its watchdog read the pause, and nothing is started

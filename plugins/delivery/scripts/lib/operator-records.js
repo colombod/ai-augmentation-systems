@@ -165,12 +165,11 @@ function quoteCheck(said, quoted) {
   return { ok: true, excerpt, attributed, question };
 }
 
-// an owner's whole input that is only an order to stop ("stop", "halt now", "stop everything") needs no question
-// beside it when the record says so itself: its statement is exactly STOP_STATEMENT, the one marker (goal.js stop
-// requires it of a record resting on a short quote). A bare short quote with any other statement is refused as before.
+// a decision whose statement is exactly STOP_STATEMENT is the owner's order to stop (goal.js stop) and nothing else: the
+// role judged the words, so a short one needs no question beside it and one put as a question is taken. With any other
+// statement both are refused as before.
 const STOP_STATEMENT = 'stop';
-const stopOrder = (quote, statement) => String(statement || '').trim().toLowerCase() === STOP_STATEMENT && STOP_ONLY.test(normMap(quote).norm.replace(/[\s.!]+$/u, ''));
-const STOP_ONLY = /^(?:please\s+)?(?:stop|halt|pause|freeze)(?:\s+(?:it|now|everything|all))*$/i;
+const stopOrder = (rec) => rec.kind === 'decision' && String(rec.statement || '').trim().toLowerCase() === STOP_STATEMENT;
 function isShortQuote(quote) {
   const q = normMap(quote).norm;
   return q.split(' ').filter(Boolean).length < MIN_QUOTE_WORDS && q.length < MIN_QUOTE_CHARS;
@@ -458,18 +457,15 @@ function validateCore(st, rec, view, mode) {
     // and you asking me that again?"): linked to the question it answers (--answers, checked below for
     // order and one-answer-per-input), the sentence is an answer, not a question (fwa.1)
     const answering = Array.isArray(rec.answers) && rec.answers.length > 0;
-    if (qc.question && !answering) return { err: bad('quote_is_question', `the sentence containing the quote is a question, not an instruction; cite the operator's answer to it (operator.js pending lists inputs), or, when this sentence answers an open question, pass --answers q-...`) };
+    if (qc.question && !answering && !stopOrder(rec)) return { err: bad('quote_is_question', `the sentence containing the quote is a question, not an instruction; cite the operator's answer to it (operator.js pending lists inputs), or, when this sentence answers an open question, pass --answers q-...`) };
     // last, so that not_by_person alone means nothing else is wrong with the citation (goal.js keeps a stop on it).
-    // Words that ask for a stop need no such proof: a decision on them may be written when it says the stop and nothing
-    // else, and on every read it is refused as any other, marked as a stop order (stop), the one thing
-    // lib/owner-words.js takes it for.
+    // An order to stop needs no such proof: it may be written when it says the stop and nothing else, and on every read
+    // it is refused as any other, marked as a stop order (stop), the one thing lib/owner-words.js takes it for.
     const pp = input.source === 'human' ? personProblem(st, input, rec) : null;
     if (pp) {
-      const { stopWords } = require('./owner-words.js');
-      const asks = rec.kind === 'decision' && stopWords(rec.quote, STOP_STATEMENT, cid).ok;
-      const only = String(rec.statement || '').trim().toLowerCase() === STOP_STATEMENT && !answering && !rec.supersedes;
-      if (W && asks && !only) return { err: bad('stop_only', `on ${cid} only the stop itself may be recorded: operator.js record with --statement ${STOP_STATEMENT}, without --answers and --supersedes, then goal.js stop. For anything else, ${pp}`) };
-      if (!W || !asks) return { err: bad('not_by_person', pp, asks && only ? { stop: true } : {}) };
+      const only = stopOrder(rec) && !answering && !rec.supersedes;
+      if (W && !only && rec.kind === 'decision' && (stopOrder(rec) || require('./owner-words.js').mayStop(rec.quote))) return { err: bad('stop_only', `on ${cid} only the stop itself may be recorded: operator.js record with --statement ${STOP_STATEMENT}, without --answers and --supersedes, then goal.js stop. For anything else, ${pp}`) };
+      if (!W || !only) return { err: bad('not_by_person', pp, only ? { stop: true } : {}) };
       st.warn(`stop_only: nothing shows that a person typed ${cid}, so this record orders the stop (goal.js stop) and nothing else`);
     }
     return { input, qc };
@@ -516,7 +512,7 @@ function validateCore(st, rec, view, mode) {
   // a bare short answer ("yes", "B") only means something next to the question it answers
   const shortNeedsQuestion = (r) => {
     if (!r.qc || !r.qc.whole || !isShortQuote(rec.quote)) return null;
-    if (stopOrder(rec.quote, rec.statement)) return null;
+    if (stopOrder(rec)) return null;
     if (Array.isArray(rec.answers) && rec.answers.length) return null;
     return bad('quote_mismatch', `"${String(rec.quote).trim()}" is the whole of ${r.input.id} but shorter than ${MIN_QUOTE_WORDS} words or ${MIN_QUOTE_CHARS} characters; a bare short answer only means something next to its question: pass --answers q-... (operator.js ask logs the question first)`);
   };

@@ -48,20 +48,17 @@ function machine(t, { stopFails = false, units = {} } = {}) {
 const run = (t, argv, deps, who = COS) => goal.main(['stop', ...argv], { who: { root: t.root, ...who }, stopDeps: deps });
 const untouched = (t) => assert.deepEqual(Goal.read(t.root).fields, {});
 
-test('stop: words that do not ask for a stop, or negate it, or are not the owner\'s, write nothing and stop nothing', () => {
+test('stop: words that plainly say not to stop bring the box; words that are not the owner\'s, write nothing and stop nothing', () => {
   const t = project();
-  for (const words of ['do not stop', "don't stop the team", 'never pause anything', 'keep going with the work', 'stop everything if the build is red', 'no longer stop the builders']) {
+  for (const words of ['do not stop', "don't stop the team", 'never pause anything', "I don't want you to stop", 'No, go on']) {
     const m = machine(t);
     const r = run(t, ['--owner-record', ordered(t, words)], m.deps);
     assert.equal(r.code, 1, words);
-    assert.match(r.out, /refused/, words);
+    assert.match(r.out, /refused: .* say not to stop\. Ask the owner now with AskUserQuestion and exactly this input.*"You wrote: /, words);
     assert.match(r.out, /Nothing was written or stopped/);
     assert.deepEqual([m.stopped, m.wakes, m.systemctl, m.calls], [[], [], [], 0], words);
     untouched(t);
   }
-  // a question the store would not record, read from a record all the same
-  const asks = (quote) => () => ({ ok: true, chain: [{ kind: 'decision', quote }, { kind: 'input', source: 'human', text: quote }] });
-  assert.match(run(t, ['--owner-record', 'dec-x-000001'], { ...machine(t).deps, verifyRecord: asks('should we stop everything?') }).out, /is a question/);
   // an id that does not verify, and a record resting on an agent's message
   const m = machine(t);
   assert.equal(run(t, ['--owner-record', 'dec-chief-of-staff-999999'], m.deps).code, 1);
@@ -168,15 +165,11 @@ test('stop: anything asked for that still runs is named and the exit is non-zero
   assert.match(r.out, /product-manager .*still running after the stop/);
 });
 
-test('stop: --all-products needs words that say everything, then pauses and stops each product, the record living in one store', () => {
+test('stop: --all-products pauses and stops each product, the record living in one store', () => {
   const a = project();
   const b = project();
   const mA = machine(a);
-  const bad = run(a, ['--owner-record', ordered(a, 'pause the team'), '--all-products'], { ...mA.deps, roots: [a.root, b.root] });
-  assert.equal(bad.code, 1);
-  assert.match(bad.out, /do not say everything/);
-  assert.deepEqual([Goal.activePause(a.root, { warn: false }).paused, Goal.activePause(b.root, { warn: false }).paused], [false, false]);
-  const id = ordered(a, 'stop everything');
+  const id = ordered(a, 'shut the whole lot down');
   const stoppedIn = [];
   const live = { [a.root]: [session(a, 'product-manager', 4001)], [b.root]: [{ ...session(b, 'product-manager', 4101) }] };
   const deps = { ...mA.deps, roots: [a.root, b.root], ancestors: new Set(), live: () => Object.values(live).flat(), serverOf: (pid) => ({ pid: pid + 1000, self: false }),
@@ -216,27 +209,64 @@ const HM = require('./host-manager.js');
 const verifyAs = (quote, ts = new Date().toISOString()) => () => ({ ok: true, chain: [{ kind: 'decision', quote, statement: 'stop' }, { kind: 'input', source: 'human', text: quote, ts }] });
 const emptyStore = () => { const d = fs.mkdtempSync(path.join(require('os').tmpdir(), 'ow-')); fs.mkdirSync(path.join(d, '.delivery')); return d; };
 
-test('stop words: the phrase table (imperatives accepted; negation within the stop clause, questions, conditions, talk and keep-going refused)', () => {
-  const store = emptyStore();
-  const accepted = ['stop', 'Stop', 'stop it', 'stop everything', 'please halt everything', 'pause the team', 'freeze everything', 'shut it down',
-    'Stop everything stop absolutely everything', 'I said stop everything RIGhT now', 'GRT ALL AGENT STOPPED NOW', 'So stop do nothing',
-    'stop everything, do not start anything', 'stop all the agents and do not restart them',
-    'can you stop everything', 'could you pause the team?', 'please can you stop everything', 'stop all agents until I say', 'stop unless I say otherwise', 'stop everything until I tell you', 'will you stop everything', 'can you stop everything?', 'I want all agents stopped', 'get everything stopped'];
-  const refused = ['do not stop', "don't ever stop", 'never stop', "I don't want you to stop", 'unstoppable', 'stop waiting and start the team', 'why did you stop',
-    'stop asking me', 'stop telling me what to do', 'stop talking about the vault', 'stop the build when it is red', 'stop everything and keep working',
-    'how did you stop', 'did you stop the builders', 'when did the team stop', 'stop once the PR merges', 'stop unless the build is green', 'stop until tomorrow', 'stop apologising', 'why did you stop?', 'so why did you stop everything', 'has the team stopped', 'should we stop everything?', 'you stopped everything?', 'everything stopped?', 'you stopped everything', 'everything stopped', 'can you tell me why you stopped', 'can you explain why it stopped', 'i wonder why you stopped', 'I asked why you stopped', 'hows come you stopped', 'how come you stopped'];
-  for (const q of accepted) assert.equal(OW.stopRecordFor('dec-a-000001', store, { verifyRecord: verifyAs(q) }).ok, true, `accept: ${q}`);
-  for (const q of refused) assert.equal(OW.stopRecordFor('dec-a-000001', store, { verifyRecord: verifyAs(q) }).ok, false, `refuse: ${q}`);
+test('stop: the role reads the words, so an order is carried out whatever they are, in any language, and the owner is told why in the last line', () => {
+  for (const words of ['pause the team until tomorrow', 'shut it all down', "hold off on everything until i'm back", 'tell the builders to stop', 'no more work tonight', 'stp everything now', 'stop until the build is green',
+    'can everyone stop?', 'stop. dont touch anything', 'do not start anything new until tomorrow', 'why did you not stop, stop now', 'abort', 'ferma tutto', '全部停下来']) {
+    const t = project();
+    const r = run(t, ['--owner-record', ordered(t, words)], machine(t).deps);
+    assert.equal(r.code, 0, `${words}: ${r.out}`);
+    assert.ok(r.out.split('\n').pop().startsWith(`The team is ${/pause/.test(words) ? 'paused' : 'stopped'} because you wrote "${words}". To resume, `), r.out);
+    assert.equal(Goal.activePause(t.root, { warn: false }).paused, true, words);
+  }
   // only a decision record
-  for (const id of ['ans-a-000001', 'rev-a-000001', 'rat-a-000001', 'in-pc-000001']) assert.match(OW.stopRecordFor(id, store, { verifyRecord: verifyAs('stop') }).why, /not an owner decision record/);
-  assert.equal(OW.stopRecordFor('dec-a-000001', store, { verifyRecord: verifyAs('stop everything') }).all, true);
-  assert.equal(OW.stopRecordFor('dec-a-000001', store, { verifyRecord: verifyAs('pause the team') }).all, false);
+  for (const id of ['ans-a-000001', 'rev-a-000001', 'in-pc-000001']) assert.match(OW.stopRecordFor(id, emptyStore(), { verifyRecord: verifyAs('stop') }).why, /not an owner decision record/);
+});
+
+test('stop: words older than an hour bring the box, and the Yes in it stops the team', () => {
+  const t = project();
+  const m = machine(t);
+  const r = run(t, ['--owner-record', ordered(t, 'stop everything', { laterMin: -90 })], m.deps);
+  assert.equal(r.code, 1);
+  assert.match(r.out, /older than 60 minutes\. Ask the owner now with AskUserQuestion/);
+  untouched(t);
+  const q = JSON.parse(OW.stopBox('stop everything')).questions[0];
+  assert.ok(r.out.includes(JSON.stringify(q)));
+  const by = (label) => require('./lib/operator-records.js').recordDecision({ projectRoot: t.root, cite: t.askUser(q.question, label, { options: q.options.map((o) => o.label) }), quote: label, statement: 'stop', scope: {}, by: COS_BY }).id;
+  assert.equal(run(t, ['--owner-record', by('No, go on')], m.deps).code, 1);
+  assert.equal(run(t, ['--owner-record', by('Yes, stop the team now')], m.deps).code, 0);
+});
+
+test('resume: a Yes lifts only what was said before it; a newer stop holds, here and in a product this project serves', () => {
+  const home = project();
+  const served = product(home);
+  const deps = machine(home).deps;
+  const P = ['--project', served.root];
+  const order = (cite, quote) => require('./lib/operator-records.js').recordDecision({ projectRoot: home.root, cite, quote, statement: 'stop', scope: {}, by: COS_BY }).id;
+  for (const [t, argv] of [[home, []], [served, P]]) {
+    const stop = (words) => run(home, ['--owner-record', ordered(home, words), ...argv], deps);
+    const set = (id) => at(home, ['set', 'pause', 'off', '--record', id, ...argv], deps);
+    stop('stop everything here');
+    // the stop said after the Yes and carried out before it: it holds, also when an older one was carried out last
+    const old = home.say('stop, I said');
+    const yes = argv.length ? yesTo(home, P, deps) : home.confirmAsk('pause', 'off');
+    const again = ordered(home, 'no, stop it again');
+    assert.equal(run(home, ['--owner-record', again, ...argv], deps).code, 0);
+    assert.equal(run(home, ['--owner-record', order(old, 'stop, I said'), ...argv], deps).code, 0);
+    assert.match(set(yes).out, new RegExp(`stopped the team in ${again} after the Yes in ${yes}, and the newer word holds`));
+    assert.equal(pausedAt(t), true);
+    // said before the Yes and carried out after it was given: the Yes is the newer word
+    const early = home.say('stop once more');
+    const yes2 = argv.length ? yesTo(home, P, deps) : home.confirmAsk('pause', 'off');
+    assert.equal(run(home, ['--owner-record', order(early, 'stop once more'), ...argv], deps).code, 0);
+    assert.equal(set(yes2).code, 0);
+    assert.equal(pausedAt(t), false);
+  }
 });
 
 test('stop words: a bare "Stop" typed by the owner records and works with no question beside it; other bare words still need one', () => {
   const t = project();
   for (const w of ['Stop', 'halt', 'pause', 'stop now']) assert.doesNotThrow(() => ordered(t, w), w);
-  assert.throws(() => ordered(t, 'no'), /shorter than/);
+  assert.throws(() => t.decide(t.say('no'), 'no', null), /shorter than/, 'with any other statement');
   const r = run(t, ['--owner-record', ordered(t, 'stop')], machine(t).deps);
   assert.equal(r.code, 0, r.out);
   assert.equal(Goal.activePause(t.root, { warn: false }).paused, true);
@@ -542,14 +572,17 @@ test('T2: the stop output ends with the one sentence the owner is told about res
   const t = project();
   const r = run(t, ['--owner-record', ordered(t, 'stop everything')], machine(t).deps);
   const last = r.out.split('\n').pop();
-  assert.equal(last, OS.RESUME_LINE);
+  const why = 'The team is stopped because you wrote "stop everything". ';
+  assert.equal(last, why + OS.RESUME_LINE);
   // true on this team (typed goal changes off): the click lifts it, and the pause is the record's to hold; it
   // says neither "only" nor "nothing before the click", which a record that stops verifying would make false
-  assert.equal(last, 'To resume, tell me to resume: I will then show you one question box, and the pause lifts when you click Yes in it. Nothing starts again while the pause holds, and it holds as long as the record of your stop order stays valid.');
+  assert.equal(last, `${why}To resume, tell me to resume: I will then show you one question box, and the pause lifts when you click Yes in it. Nothing starts again while the pause holds, and it holds as long as the record of your stop order stays valid.`);
   assert.doesNotMatch(last, /\bonly\b|before that/);
   // the second run (already paused) ends with it too; a refused run does not
   const again = run(t, ['--owner-record', Goal.read(t.root).fields.pause.record], machine(t).deps);
-  assert.equal(again.out.split('\n').pop(), OS.RESUME_LINE);
+  assert.equal(again.out.split('\n').pop(), why + OS.RESUME_LINE);
+  const partly = run(t, ['--owner-record', Goal.read(t.root).fields.pause.record], machine(t, { stopFails: true }).deps);
+  assert.match(partly.out.split('\n').pop(), /^The team is stopped because you wrote "stop everything", but not everything is down yet\. To resume/);
   const refused = run(t, ['--owner-record', 'dec-nonexistent-1'], machine(t).deps);
   assert.notEqual(refused.code, 0);
   assert.doesNotMatch(refused.out, /To resume/);
@@ -559,7 +592,7 @@ test('T2: the stop output ends with the one sentence the owner is told about res
   const tf = path.join(typed.root, '.delivery', 'team', 'team.json');
   fs.writeFileSync(tf, JSON.stringify({ ...JSON.parse(fs.readFileSync(tf, 'utf8')), goal: { free_text: true } }));
   const tr = run(typed, ['--owner-record', ordered(typed, 'stop everything')], machine(typed).deps);
-  assert.equal(tr.out.split('\n').pop(), 'To resume, tell me to resume: I will then show you one question box, and the pause lifts when you click Yes in it; on this team your typed words to resume lift it too, once the typed judge confirms them. Nothing starts again while the pause holds, and it holds as long as the record of your stop order stays valid.');
+  assert.equal(tr.out.split('\n').pop(), `${why}To resume, tell me to resume: I will then show you one question box, and the pause lifts when you click Yes in it; on this team your typed words to resume lift it too, once the typed judge confirms them. Nothing starts again while the pause holds, and it holds as long as the record of your stop order stays valid.`);
   // the sentence is made for the products paused: all of them typed, some of them, none
   const ft = (on) => ({ freeText: (r) => on.includes(r) });
   assert.equal(OS.resumeLine(['/w/garden'], ft([])), OS.RESUME_LINE);
@@ -656,7 +689,7 @@ test('resume: a project not served, an uncommitted served_by, another role, a No
   }
   assert.match(set(home.decide(home.say('resume the team'), 'resume the team', 'goal:pause=off')).out, /is not the owner's Yes to goal\.js's question for/);
   assert.equal(goalFile(served), was);
-  assert.equal(run(home, ['--owner-record', JSON.parse(was).fields.pause.record, ...P], deps).out.split('\n').pop(), require('./lib/owner-stop.js').RESUME_LINE);
+  assert.equal(run(home, ['--owner-record', JSON.parse(was).fields.pause.record, ...P], deps).out.split('\n').pop(), `${path.basename(served.root)} is paused because you wrote "pause the team". ${require('./lib/owner-stop.js').RESUME_LINE}`);
   // an entry written for another product, by hand, resumes nothing
   const g = JSON.parse(was);
   const off = { value: 'off', record: id, owner_resume: true, store: home.root, product: other.root, at: new Date(Date.now() + 1000).toISOString() };
