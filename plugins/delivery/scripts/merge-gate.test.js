@@ -645,7 +645,7 @@ test('briefs: the Delivery Manager\'s loop with exact commands; builders never m
   assert.match(read('builder'), /You never merge[\s\S]*never review or record a review of your own pull request/);
   assert.match(read('chief-of-staff'), /review\.js list --plain[\s\S]*reviewed and merged; checking it on the customer's app next/);
   // every review.js and merge-gate.js subcommand the briefs name is one the scripts accept
-  const subs = { 'review.js': ['request', 'record', 'ci', 'send-back', 'show', 'list'], 'merge-gate.js': ['check', 'merged'] };
+  const subs = { 'review.js': ['request', 'record', 'ci', 'send-back', 'show', 'list', 'look-back'], 'merge-gate.js': ['check', 'merged'] };
   for (const r of ['delivery-lead', 'builder', 'chief-of-staff']) {
     for (const m of read(r).matchAll(/(review\.js|merge-gate\.js) ([a-z-]+)/g)) assert.ok(subs[m[1]].includes(m[2]), `${r}: ${m[0]}`);
   }

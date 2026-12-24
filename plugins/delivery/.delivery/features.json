@@ -28,6 +28,7 @@
       "anchors": [
         "plugins/delivery/skills/sprint/SKILL.md",
         "plugins/delivery/scripts/lib/compounding.js",
+        "plugins/delivery/scripts/lib/look-back.js",
         "plugins/delivery/skills/handoff/SKILL.md",
         "plugins/delivery/skills/sprint-review/SKILL.md"
       ]

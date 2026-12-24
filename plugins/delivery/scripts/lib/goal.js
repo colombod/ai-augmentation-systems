@@ -43,6 +43,8 @@ const FIELDS = {
   scope_remove: { kind: 'list', op: 'remove' },
   // a product area the owner agreed to open (R-41): the recorded reason a new-area start needs
   area_add: { kind: 'list', op: 'add', log: 'areas_log' },
+  // the last sprint is not looked back at before the next is declared (lib/look-back.js): for what was declared until then
+  look_back: { kind: 'skip', words: /\blook(?:ing)? back\b/i },
   approvals: { kind: 'text', words: /\b(?:approv\w*|permission|allow\w*|sign[- ]off|consent)\b/i },
 };
 const PAUSE_VALUES = ['paused', 'stopped', 'off'];
@@ -101,6 +103,7 @@ function parseValue(field, raw) {
   }
   if (f.kind === 'time') { const t = Date.parse(s); return Number.isFinite(t) ? { value: new Date(t).toISOString() } : { error: `${field} must be a date and time (2026-10-13T12:00:00Z)` }; }
   if (f.kind === 'pause') return PAUSE_VALUES.includes(s) ? { value: s } : { error: `pause is one of ${PAUSE_VALUES.join(', ')}` };
+  if (f.kind === 'skip') return s === 'skip' ? { value: s } : { error: `${field} takes only skip` };
   if (f.kind === 'list') {
     const items = s.split(',').map((x) => x.trim()).filter(Boolean);
     return items.length ? { value: items } : { error: 'scope needs at least one item' };
@@ -287,6 +290,7 @@ function questionText(field, value, { product = null } = {}) {
     scope_add: `Add ${items} to the scope?`,
     scope_remove: `Remove ${items} from the scope?`,
     area_add: `Open ${items} as a new product area?`,
+    look_back: 'Start the next sprint without looking back at the last one?',
     approvals: `Set the approval policy to: ${v}?`,
   }[field];
 }

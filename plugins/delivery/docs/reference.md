@@ -658,7 +658,7 @@ tight; block only on serious divergence, otherwise warn (R-34, R-36, R-41, R-23,
   that was never made ready and lacks an answer, and `plan.js select` lists it under Not now; a linked fix may start.
   An item made ready before goes on, and work in progress changes hands. `ready.js --sprint <bead or story file>...`
   prints, in a role session, the lines for the owner and every missing answer; when every item has its answers and none
-  reaches a customer, it asks the owner. It records nothing. Without a role session it reports the impact of story files
+  reaches a customer, it asks the owner. The Delivery Manager's run declares the sprint (below). Without a role session it reports the impact of story files
   only (`--project .` where there is no team). Names that read the same are numbered, `A technical change (1)`.
   Not refused: an item with no story file cannot be made ready, so it starts at once. Whoever claims one with no answers
   is told so in one line, with the command that supplies them, and `plan.js select` lists what is ready; so is a child
@@ -668,6 +668,26 @@ tight; block only on serious divergence, otherwise warn (R-34, R-36, R-41, R-23,
   Whether an answer names a customer is a word rule. `nobody`, `none`, `not`, `never`, `internal` or `next` at its start,
   or words such as "only the team" and "customers will not see it", count as no customer. When the rule errs, it is meant
   to err towards asking the owner; an answer that says it in words it does not know is read as a place.
+- **Looking back at a sprint.** `ready.js --sprint`, run by the Delivery Manager, writes one time on its items
+  (`metadata.declared_at`): they are one sprint. A list that shares an item with the last sprint adds to it, and so does
+  a list of urgent work while that sprint runs. While four or more finished items of declared sprints (closed, cut, or
+  set aside after they began) wait for a look back, two things are refused: a new list, and the first `ready.js --record`
+  of an item that is in no declared sprint (there the items of a sprint that still runs do not count). Never refused: a claim
+  (whoever claims such an item is told), the `--record` of a bug, and priority 0, a linked fix, an item with an `a3` or an
+  item with no story file, alone or in a list of nothing else. With nothing declared nothing waits, so an upgrade holds nobody.
+  `review.js look-back` prints a text for a new subagent. `look-back facts <items>` checks in this session's transcripts
+  that a subagent was given exactly that text and began after the work ended, then prints what the owner wrote since the
+  last look back (since a day before the first declaration, when there is none), the reviews, checks and warnings on
+  record with their ids, and how to look. The owner's messages come from this machine's transcripts, of the role sessions and
+  of plain sessions inside the project's folder; they are stored nowhere. The first call from a session whose subagent has
+  not run it is refused; after that the tool cannot tell the two apart. `look-back record <items> --findings <file or ->` writes one row to
+  `.delivery/reviews/prs/look-back/` (`review.js show look-back`): the ids read, what the owner's messages teach and what
+  became of it, and up to three lessons, each with evidence, cause, change, role, area, sign, state and the open item
+  that carries the change. Refused: ids the facts did not print, an item not read, an empty field, and the owner's own words
+  (six in a row, or a whole message of four or five). No lesson is a valid result.
+  With `--alone` a role runs both itself and the row says that it was not independent; the Product Manager, the Delivery
+  Manager, Builders and Reality Checkers are refused. The owner skips a look back with a Yes to `goal.js ask look_back
+  skip`, for what was declared until then. The tool cannot tell whether a lesson is wise, nor whether it weakens a check.
 
 ### Assumptions and spikes
 
@@ -1034,7 +1054,7 @@ The owner runs the enterprise; the Chief of Staff runs the team for the owner (R
 - **Constraints only on the owner's yes.** `.delivery/goal.json` holds the fields that constrain the
   work: `budget.weekly_units`, `budget.usage_envelope`, `budget.lean_at`, the estimate overrides
   (`budget.estimate_s|m|l`, `budget.reserve`, `budget.unit_tokens`), `area_add` (a product area the
-  owner agreed to open), `pause` (paused, stopped,
+  owner agreed to open), `look_back` (`skip`: the next sprint starts without one), `pause` (paused, stopped,
   off), the scope (changed by `scope_add` and `scope_remove`), `approvals`, `idle_minutes` (30) and
   `briefing_lines` (12). The scope is the list of product areas the team builds toward: an add puts
   items in, a remove takes them out, and a remove can never add.
