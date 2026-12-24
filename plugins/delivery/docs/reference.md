@@ -680,7 +680,7 @@ tight; block only on serious divergence, otherwise warn (R-34, R-36, R-41, R-23,
   are from sprints before the running one. While four or more finished items of declared sprints (closed, cut, or
   set aside after they began) wait for a look back, two things are refused: a new list, and the first `ready.js --record`
   of an item that is in no declared sprint (there the items of a sprint that still runs do not count). Never refused: a claim
-  (whoever claims such an item is told), the `--record` of a bug, and priority 0, a linked fix, an item with an `a3` or an
+  (whoever claims such an item is told), and a bug, priority 0, a linked fix, an item with an `a3` or an
   item with no story file, alone or in a list of nothing else. With nothing declared nothing waits, so an upgrade holds nobody.
   `review.js look-back` prints a text for a new subagent. `look-back facts <items>` checks in this session's transcripts
   that a subagent was given exactly that text and began after the work ended, then prints what the owner wrote since the

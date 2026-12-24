@@ -120,6 +120,22 @@ test('one urgent item declared alone lets no new story in, by the list or by --r
   assert.equal((await w.sprint(['or-p0', 'or-p1'], 7)).code, 0);
 });
 
+test('a list of bugs goes while others wait, is a sprint of its own, and holds the next stories once done', async () => {
+  const bugs = names(4, 'or-b');
+  const w = await four([...bugs.map((id) => item(id, { type: 'bug' })), item('or-b-5', { type: 'bug' })]);
+  assert.equal((await w.sprint(bugs, 6)).code, 0);
+  assert.deepEqual(bugs.map(w.stamp), bugs.map(() => at(6)));
+  // the stories beside bugs are what holds a list
+  assert.equal((await w.sprint(['or-b-5', 'or-8'], 7)).code, 1);
+  assert.equal(w.stamp('or-b-5'), undefined);
+  w.done(bugs, 8);
+  assert.deepEqual(LB.due(w.root, w.bd.list({})).waiting.map((b) => b.id).sort(), [...names(4), ...bugs].sort());
+  // the bugs alone hold it too
+  for (const id of names(4)) w.set(id, { metadata: { declared_at: undefined } });
+  const r = await w.sprint(['or-8'], 9);
+  assert.match(r.out, /^Not declared: 4 finished items [^\n]*: or-b-1, or-b-2, or-b-3, or-b-4\./);
+});
+
 test('nothing declared, nothing due; items dropped before anyone began them teach nothing', async () => {
   const w = world(names(12).map((id) => item(id)));
   w.done(names(9), 1); // an older version's work
@@ -238,7 +254,7 @@ test('review.js look-back: a text for a new subagent, the facts for it alone, an
   const ROLE = 'I asked for the shopping list twice now';
   s.write(w.root, 'bbbbbbbb-1', [s.said(PLAIN, s.soon())]);
   s.write(path.join(w.root, 'sub'), 'bbbbbbbb-2', [s.said('from a folder inside it', s.soon(61))]);
-  const Q = 'Which export do you want first?';
+  const Q = `${'The export can be printed or saved. '.repeat(14)}Which export do you want first?`;
   s.write(w.root, 'bbbbbbbb-1', [{ type: 'assistant', uuid: 'q1', timestamp: s.soon(), message: { role: 'assistant', content: [{ type: 'tool_use', id: 'tq', name: 'AskUserQuestion', input: { questions: [{ question: Q, header: 'Export', multiSelect: false, options: [{ label: 'The printed one', description: 'x' }, { label: 'The file', description: 'x' }] }] } }] } },
     { type: 'user', uuid: 'q2', promptId: 'pq', timestamp: s.soon(63), sourceToolAssistantUUID: 'q1', toolUseResult: { questions: [{ question: Q }], answers: { [Q]: 'The printed one' } }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tq', content: `The user answered: "${Q}"="The printed one".` }] } }]);
   s.write(`${w.root}-other`, 'bbbbbbbb-3', [s.said('another project altogether', s.soon())]);
@@ -267,7 +283,7 @@ test('review.js look-back: a text for a new subagent, the facts for it alone, an
   assert.equal(f.code, 0, f.out);
   assert.match(f.out, /^1\. THE OWNER FIRST\n4 message\(s\) since /);
   for (const m of [PLAIN, ROLE, 'from a folder inside it']) assert.ok(f.out.includes(m), m);
-  assert.match(f.out, /to a plain session, asked "Which export do you want first\?": The printed one$/m);
+  assert.match(f.out, /to a plain session, asked "The export can [^"]*Which export do you want first\?": The printed one$/m);
   assert.match(f.out, /\*\*Try to prove one pass wrong\*\*[\s\S]*\*\*Say where the time went\*\*/);
   assert.match(f.out, /^- or-1 .*closed \S+$/m);
   assert.ok(!/another project altogether|a peer said this|: go$/m.test(f.out));
@@ -500,7 +516,7 @@ test('two real sequences: the sprint after four finished items is held, everythi
   const claims = (w, id) => claimProblem([{ kind: 'claim', ids: [id], to: null }], w.who('builder', 'builder-1'), { bd: w.bd, notes: [], ghRuns: () => ({ runs: [] }), sessions: [] });
   const play = async (w, steps) => { for (const [h, ids, code, finish = []] of steps) { for (const id of ids) if (w.bd.show(id).status === 'open') assert.equal(claims(w, id), null, id); assert.equal((await w.sprint(ids, h)).code, code, ids.join()); w.done(finish, h + 0.5); } };
   // four bugs together: three closed, one set aside after a review
-  const a = world([...names(4).map((id) => item(id, { type: 'bug' })), item('or-8', { type: 'bug' })]);
+  const a = world([...names(4).map((id) => item(id, { type: 'bug' })), item('or-8')]);
   await play(a, [[0, names(4), 0, names(3)]]);
   a.set('or-4', { status: 'deferred', started_at: at(1) });
   await play(a, [[8, ['or-8'], 1]]);

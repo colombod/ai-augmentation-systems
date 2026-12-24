@@ -32,11 +32,11 @@ function due(root, beads, { verifyRecord } = {}) {
   const last = left.filter((b) => stamp(b) === newest);
   return { waiting: left.filter(ended), last, running: last.some((b) => !ended(b)), since: Math.max(skip, ...rows.map((r) => time(r.at))), unread: problem };
 }
-// never held: urgent work, the repair of a red main or a stopped area, a linked fix, and what has no story file
-const free = (b, fixOf) => b.priority === 0 || Boolean(meta(b).a3) || !meta(b).story_file || fixOf(b).ok;
+// never held: a bug, urgent work, the repair of a red main or a stopped area, a linked fix, and what has no story file
+const free = (b, fixOf) => b.type === 'bug' || b.priority === 0 || Boolean(meta(b).a3) || !meta(b).story_file || fixOf(b).ok;
 // What one new item waits for, or []: nothing for an item of a declared sprint, nor for the sake of a sprint still running
 function late(d, bead, fixOf) {
-  const w = stamp(bead) || bead.type === 'bug' || free(bead, fixOf) ? [] : d.waiting.filter((b) => !d.running || !d.last.includes(b));
+  const w = stamp(bead) || free(bead, fixOf) ? [] : d.waiting.filter((b) => !d.running || !d.last.includes(b));
   return w.length >= LIMIT ? w : [];
 }
 // A list: { held: what it waits for, runs: the sprint it may be }, or { at: the time to write }. One that shares an item
@@ -236,7 +236,7 @@ function main(a, who, { bd, now = new Date().toISOString(), verifyRecord, publis
     return { code: 0, out: ['1. THE OWNER FIRST',
       `${own.said.length} message(s) since ${new Date(since).toISOString().slice(0, 16)}, from ${own.sessions} session(s) on this machine${own.shared ? ' and from the Chief of Staff who serves this project' : ''}. They are for you alone: do not copy, quote or send them.`,
       ...(own.shared ? [`That Chief of Staff also serves other products: leave out what is not about ${path.basename(root)}.`] : []),
-      ...own.said.map((s) => `- ${s.at.slice(0, 16)} to ${s.to}${s.q ? `, asked "${clip(flat(s.q), 300)}"` : ''}: ${clip(s.text, LONG)}`),
+      ...own.said.map((s) => `- ${s.at.slice(0, 16)} to ${s.to}${s.q ? `, asked "${clip(flat(s.q), 600)}"` : ''}: ${clip(s.text, LONG)}`),
       `Not read: sessions on other machines${own.unread ? `, and ${own.unread} here that could not be read` : ''}.`,
       ...(own.chief ? [`Not read, or not whole: what the owner wrote to the Chief of Staff who serves this project (${own.chief}).`] : []),
       '', '2. WHAT IS ON RECORD (bd show <item> and the pull request hold more)', ...rec.lines, '', '3. HOW TO LOOK', habits(), '', '4. HAND IT IN',
