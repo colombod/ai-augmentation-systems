@@ -466,11 +466,24 @@ test('a short id that the list alone cannot place is left to bd', () => {
   const two = T(['old-1', 'old-2', 'old-702', 'ex-702'], { id: 'ex-702' });
   assert.equal(two.s.show('702').id, 'ex-702');
   assert.deepEqual(two.asked, ['702']);
-  assert.equal(two.s.show('2').id, 'old-2');
+  // nor is `2` taken for old-2 because most ids begin so: bd may close another bead than the one judged here
+  two.s.show('2');
+  assert.deepEqual(two.asked, ['702', '2']);
   const one = T(['ex-1', 'ex-2', 'old-702'], null);
   assert.equal(one.s.show('702'), null);
   for (const id of ['a', 'b', 'c', 'd']) one.s.show(id);
   assert.deepEqual(one.asked, ['702', 'a', 'b', 'c', 'd'], 'and never taken for gone unasked');
+});
+
+test('where most ids have a prefix that is not the tracker\'s own, a short id is judged as the bead bd acts on', () => {
+  const list = ['zz-1', 'zz-2', 'zz-3', 'zz-4', 'zz-5', 'zz-area-1', 'or-9'].map((id) => ({ id, title: id, labels: ['chore'], status: 'open', type: 'bug' }));
+  list.push(storyBead({ id: 'or-area-12', status: 'open', assignee: '', metadata: { ready_hash: 'changed' } }), { id: 'ex-vault-ph1', type: 'epic' });
+  const h = harness({ beads: Object.fromEntries(list.map((b) => [b.id, b])) });
+  fs.writeFileSync(h.store, JSON.stringify({ ...h.db(), prefix: 'or' }));
+  const ask = (c) => h.bash('builder-1', c, { run: false }).deny;
+  assert.match(ask('bd close area-1') || '', /close of story area-1 refused/);
+  assert.match(ask('bd update area-1 --claim') || '', /claim of area-1 refused: the agreed criteria changed/);
+  assert.equal(ask('bd close zz-area-1'), null, 'the whole id is the other bead');
 });
 
 test('what could not be read is named: the rest of the tracker, GitHub alone, or another session of a release', () => {

@@ -224,8 +224,9 @@ function timedBd(bd, deadline) {
     missed: false,
     why: null,
     fail(err) { r.missed = true; r.why = timedOut(err) || /timed out/.test(err.message) ? null : readError(err); },
-    // bd takes `8yno.5` for `<prefix>-8yno.5` before anything else it could stand for, and so does this. Any other word (a
-    // part of an id, one that is gone or that `bd list` leaves out) only bd can place, so bd is asked for it alone.
+    // bd takes `8yno.5` for `<prefix>-8yno.5` before anything else it could stand for, and so does this where every id has that
+    // prefix. Any other word (a part of an id, one that is gone or that `bd list` leaves out) only bd can place, so bd is
+    // asked for it alone.
     show(id) {
       if (!seen.has(id) && all && seen.has(prefix + id) && all.filter((b) => b.id.endsWith(`-${id}`)).length === 1) return seen.get(prefix + id);
       if (!seen.has(id)) seen.set(id, call(() => { const x = lookupBead(bd, id); if (x.error) throw new Error(x.error); return x.bead || null; }));
@@ -238,9 +239,10 @@ function timedBd(bd, deadline) {
       if (all) return;
       const was = [r.missed, r.why];
       try { all = call(() => bd.list({ all: true }) || [], LIST_MS); } catch (err) { [r.missed, r.why] = was; return; }
-      const n = new Map(); // the tracker's prefix: the one most ids have
+      const n = new Map(); // the tracker's prefix: the one most ids have, if all begin with it; else which is bd's own is not to be told from here
       for (const b of all) if (b && b.id) { if (!seen.has(b.id)) seen.set(b.id, b); const p = b.id.slice(0, b.id.lastIndexOf('-') + 1); n.set(p, (n.get(p) || 0) + 1); }
       prefix = [...n].sort((a, b) => b[1] - a[1]).map(([p]) => p)[0] || '';
+      if (!all.every((b) => b && b.id && b.id.startsWith(prefix))) prefix = '';
     },
   };
   return r;

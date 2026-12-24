@@ -64,15 +64,19 @@ const [cmd, ...rest] = process.argv.slice(2);
 const { pos, flags } = parse(rest);
 const s = load();
 
-// as bd 1.1.2 places the id it is given: the whole id, then the tracker's prefix with it, then the one id it is a part of;
-// null when it is none, and bd's own words when it fits several
+// as bd 1.1.2 places the id it is given: the whole id, then the tracker's prefix with it, then the one id it is a part of,
+// past the tracker's prefix, or past the last dash of an id with another. The store's prefix is the tracker's, else the first id's.
+// Null when it is none, and bd's own words when it fits several
 function placed(id) {
   if (!id || s.issues[id]) return id;
   const ids = Object.keys(s.issues);
-  const prefix = `${(ids[0] || '').split('-')[0]}-`;
+  const prefix = `${s.prefix || (ids[0] || '').split('-')[0]}-`;
   if (s.issues[prefix + id]) return prefix + id;
   const part = id.startsWith(prefix) ? id.slice(prefix.length) : id;
-  const hits = part ? ids.filter((x) => x.startsWith(prefix) && x.slice(prefix.length).includes(part)) : [];
+  const past = (x) => x.slice(x.startsWith(prefix) ? prefix.length : x.lastIndexOf('-') + 1);
+  const whole = ids.find((x) => past(x) === part);
+  if (whole) return whole;
+  const hits = part ? ids.filter((x) => past(x).includes(part)) : [];
   if (hits.length > 1) process.stderr.write(`Error fetching ${id}: ambiguous ID "${id}" matches ${hits.length} issues: [${hits.join(' ')}]\nUse more characters to disambiguate\n`);
   return hits.length === 1 ? hits[0] : null;
 }
