@@ -53,8 +53,9 @@ function declare(d, items, fixOf, now) {
   return { at: carried.length || (!fresh.length && d.running) ? stamp(d.last[0]) : now };
 }
 // For the owner, what became of the lessons since the sprint before this list was declared. The list's own stamps do not count, so the
-// same list shown again says it again. at: this list's sprint; one that only adds to an older sprint leaves it to the next
-const told = (d, beads, items, at) => L.told(d.rows, Math.max(0, ...beads.filter((b) => !items.some((i) => i.id === b.id)).map((b) => time(stamp(b)))), time(at));
+// same list shown again says it again. at: this list's sprint; one that carries nothing over and only adds to
+// the running sprint leaves it to the next. Twice is better than never
+const told = (d, beads, items, at) => L.told(d.rows, Math.max(0, ...beads.filter((b) => !items.some((i) => i.id === b.id)).map((b) => time(stamp(b)))), items.some(stamp) ? Infinity : time(at));
 // The project whose Chief of Staff answers for this one, or null
 const serving = (root) => { try { const M = require('./manifest.js'); return M.servingProject(M.loadManifest(root).team); } catch (err) { return null; } };
 // A command of the Chief of Staff, as they type it: one who serves this project from another names this one. who: null

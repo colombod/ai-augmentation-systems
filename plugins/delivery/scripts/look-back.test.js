@@ -470,6 +470,26 @@ test('the owner reads it once: urgent work added to the running sprint leaves it
   assert.doesNotMatch((await w.sprint(['or-new'], h + 3)).out, /What the team learned/);
 });
 
+test('the owner reads it with the next sprint when that carries an unfinished item over', async (t) => {
+  const { w, answer } = await second(t, [item('or-run', { metadata: { declared_at: at(0) } }), item('or-p0', { priority: 0 })]);
+  assert.equal(answer([{ lesson: L1, now: 'not made yet', why: 'nobody took it up' }, { lesson: L2, now: 'dropped', why: 'decided elsewhere', owner: OWNER }]).code, 0);
+  const h = (Date.now() - T0) / 3600e3 + 1;
+  assert.doesNotMatch((await w.sprint(['or-p0'], h)).out, /What the team learned/);
+  const next = await w.sprint(['or-run', 'or-8'], h + 1);
+  assert.match(next.out, /with what was declared before: or-run, or-8\.[\s\S]*What the team learned/);
+  assert.equal(w.stamp('or-8'), at(0), 'the list keeps the older time');
+});
+
+test('after a note that bd does not answer in time no other is tried, and the command for each is printed', async (t) => {
+  const { w, answer } = await second(t);
+  let calls = 0;
+  w.bd.update = () => { calls++; throw Object.assign(new Error('spawnSync bd ETIMEDOUT'), { code: 'ETIMEDOUT' }); };
+  const r = answer([{ lesson: L1, now: 'not made yet', why: 'nobody took it up' }, { lesson: L2, now: 'dropped', why: 'decided elsewhere', owner: OWNER }], { lessons: [LESSON, { ...LESSON, item: 'or-9' }] });
+  assert.deepEqual([r.code, calls], [0, 1]);
+  assert.match(r.out, /^Not noted on or-8: bd refused it \(bd did not answer within 30 s \(timed out\)\)\. The record stands\. To add it: bd update or-8 /m);
+  assert.match(r.out, /^Not noted on or-9: not tried after that\. The record stands\. To add it: bd update or-9 --append-notes 'Lesson /m);
+});
+
 test('a lesson is a note on its item; when bd refuses it, that and the command are said, and the record stands', async (t) => {
   const { w, answer } = await second(t);
   const notes = [];

@@ -115,12 +115,17 @@ const NOTE_MS = 30000; // for each bd call
 function note(row, rows, update) {
   const { shellPath } = require('./plugin-root.js');
   const changed = (row.judged || []).filter((j) => j.now === 'changed').map((j) => j.lesson);
+  let late = false; // bd did not answer in time once: it is not waited for again
   return all(rows).filter((l) => l.open && (l.id.startsWith(`${row.id}/`) || changed.includes(l.id))).flatMap((l) => {
     const text = `Lesson ${l.id} (advice: it changes no rule${cases(l.cases)}): ${flat(l.change).replace(/\.$/, '')}. It helped if: ${flat(l.sign)}`;
+    const byHand = `The record stands. To add it: bd update ${l.item} --append-notes ${shellPath(text)}`;
+    if (late) return [`Not noted on ${l.item}: not tried after that. ${byHand}`];
     try { update(l.item, { appendNotes: text }); return [`Noted on ${l.item}: lesson ${l.id}.`]; } catch (err) {
       // bd's error repeats the command, note and all: only what follows it is the reason
       const e = Object.assign(new Error(String(err.message).split(`${text}: `).pop()), { code: err.code, signal: err.signal });
-      return [`Not noted on ${l.item}: bd refused it (${require('./bd.js').readError(e, NOTE_MS)}). The record stands. To add it: bd update ${l.item} --append-notes ${shellPath(text)}`];
+      const why = require('./bd.js').readError(e, NOTE_MS);
+      late = /timed out/.test(why);
+      return [`Not noted on ${l.item}: bd refused it (${why}). ${byHand}`];
     }
   });
 }
