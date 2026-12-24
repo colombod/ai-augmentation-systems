@@ -55,17 +55,18 @@ test('the scripts each role runs without a prompt: the allow rules prepare-role.
   const MAP = ['map features impact blind', 'plan-sync check apply'];
   const GH = 'watch gh until';
   const HOST = ['team-revive check start', 'watchdog install uninstall', 'versions', 'upgrade-teams'];
+  const GLASS = 'break-glass start stop restart status close';
   const ASSUME = 'assumptions add observe refute ack reopen retire relink';
   const want = {
-    'chief-of-staff': [...READ, WRITE, JUDGE, GOAL, ...MAP, GH, ...HOST, 'owner-queue add done', 'plan today brief routed', 'start', 'plugin-local install update'],
-    'product-manager': [...READ, WRITE, JUDGE, GOAL, ...MAP, ASSUME, 'review record', 'a3 new close', 'andon flaky'],
+    'chief-of-staff': [...READ, WRITE, JUDGE, GOAL, ...MAP, GH, ...HOST, GLASS, 'owner-queue add done', 'plan today brief routed', 'start', 'plugin-local install update'],
+    'product-manager': [...READ, WRITE, JUDGE, GOAL, ...MAP, ASSUME, GLASS, 'review record', 'a3 new close', 'andon flaky'],
     'delivery-lead': [...READ, WRITE, JUDGE, GOAL, ...MAP, GH, ASSUME, 'materialise', 'warnings ack', 'ready', 'evidence add state waive cut', 'reality-check plan refine', 'wave plan close', 'review request record ci send-back',
       'merge-gate merged', 'a3 new close', 'andon ci flaky ack'],
     staffing: [...READ, WRITE, JUDGE, ...MAP, 'team-role add set-cap change remove host', 'prepare-role', 'andon flaky'],
     'progress-observer': [...READ, WRITE, JUDGE, ...MAP, GH, 'andon flaky'],
     'reality-checker': [...READ, JUDGE, ...MAP, GH, 'reality-check run-record', 'verify-run run probe', 'assumptions probe', 'a3 new', 'andon flaky', 'outage-drill plan run stop'],
     'tech-writer': [...READ, ...MAP, GH],
-    'host-manager': [...READ, JUDGE, ...HOST, 'goal stop', 'host-manager status directory restart tick'],
+    'host-manager': [...READ, JUDGE, ...HOST, GLASS, 'goal stop', 'host-manager status directory restart tick'],
     builder: [], // these two may run anything, so no rule names a script for them
     'spike-researcher': [],
   };

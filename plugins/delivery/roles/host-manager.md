@@ -3,7 +3,7 @@ id: host-manager
 touches_code: false
 default_model: opus
 mode: default
-lane_bash: read, bd-read, bd-notes, operator-read, judge, host-manager, watchdog-install, team-versions
+lane_bash: read, bd-read, bd-notes, operator-read, judge, host-manager, break-glass, watchdog-install, team-versions
 lane_mcp: mcp__ccd_session_mgmt__send_message, mcp__ccd_session_mgmt__list_*, mcp__ccd_session_mgmt__get_session, mcp__ccd_session_mgmt__search_session_transcripts
 ---
 

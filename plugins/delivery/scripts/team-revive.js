@@ -170,7 +170,7 @@ function loadedInstalled(config, installed, dir, pid) {
 }
 
 // The facts the rules read, each from its own source; deps replace any of them in a test.
-function gather(root, team, { env = process.env, now, bd, live, prs, alive, hostname, home, configDir, pause, installed, server, unitOf, loaded, loadedVersion, one } = {}) {
+function gather(root, team, { env = process.env, now, bd, live, prs, alive, hostname, home, configDir, pause, installed, server, unitOf, loaded, loadedVersion, one, pastCap } = {}) {
   const config = configDir || R.configDirOf(env, home);
   const bin = env.DELIVERY_CLAUDE_BIN || 'claude';
   const store = bd || require('./lib/bd.js').makeBd({ cwd: root, env: require('./lib/bd.js').bdEnv(root, env), timeoutMs: 15000 });
@@ -183,6 +183,9 @@ function gather(root, team, { env = process.env, now, bd, live, prs, alive, host
   return {
     root,
     one,
+    // the owner's break glass (lib/break-glass.js): the named role is started past the caps on starts, and nothing else is lifted
+    pastCap: Boolean(one && pastCap),
+    stoppedUntil: (instance) => require('./lib/break-glass.js').stoppedUntil(root, instance, { env, home, now }),
     now: now || new Date().toISOString(),
     host: R.hostOf(env, hostname !== undefined ? hostname : os.hostname()),
     team,
@@ -195,7 +198,7 @@ function gather(root, team, { env = process.env, now, bd, live, prs, alive, host
     inProgress,
     prs: prs !== undefined ? (typeof prs === 'function' ? prs(team) : prs) : openPrs(team, env),
     // one kept for a retired role nobody answers for is no work a start could move (lib/inbox.js standIn)
-    messages: require('./lib/inbox.js').pending(root).filter((m) => !team || !(require('./lib/inbox.js').standIn(team, m.to) || {}).none),
+    messages: require('./lib/inbox.js').toActOn(require('./lib/inbox.js').pending(root)).filter((m) => !team || !(require('./lib/inbox.js').standIn(team, m.to) || {}).none),
     handoffs: require('./lib/handoff.js').pending(root),
     paused,
     rows: R.ledger(root),
@@ -587,8 +590,9 @@ function revivePass(root, team, { start = false, dryRun = false, env = process.e
       failStarts([n]);
     }
   }
-  // a role found running twice is told to Staffing on a start pass, never on a check or a dry run
-  if (start && !dryRun && !restartOnly) { try { tellTwice(root, team, a, { now: f.now }); } catch (err) { /* the next pass tells it */ } }
+  // a role found running twice is told to Staffing on a start pass, never on a check or a dry run, nor by the owner's
+  // break glass, which touches the one role it names (the next pass tells it)
+  if (start && !dryRun && !restartOnly && !f.pastCap) { try { tellTwice(root, team, a, { now: f.now }); } catch (err) { /* the next pass tells it */ } }
   let restarted = {};
   if (start && !dryRun && a.restart && a.stale.length) {
     // restartOnly is the owner's yes for a session on an older plugin: read again here, under the start lock,
@@ -678,7 +682,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, ...deps } = {}) {
   return { code, out: r.lines.join('\n') };
 }
 
-module.exports = { openPrs, psAll, RC_SERVER, loadedInstalled, spawnRemote, startOwnUnit, unitOps, unitSettleOf, tellTwice, main, revive, gather, startEnv, refusal, callerRefusal, serverAlive, serverOf, stopServer, systemdRunOf, settleStarts, exited, systemdRunRefused };
+module.exports = { namedProblem, openPrs, psAll, RC_SERVER, loadedInstalled, spawnRemote, startOwnUnit, unitOps, unitSettleOf, tellTwice, main, revive, gather, startEnv, refusal, callerRefusal, serverAlive, serverOf, stopServer, systemdRunOf, settleStarts, exited, systemdRunRefused };
 
 if (require.main === module) {
   let r;
