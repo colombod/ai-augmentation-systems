@@ -23,6 +23,8 @@ const waveOf = (b) => {
   return l ? Number(l.slice(5)) : null;
 };
 const areaOf = (b) => G.areaOf(b);
+// an item with no area of its own is grouped by its parent's id, or by none: that is no area anyone opened
+const namesArea = (b) => Boolean(b.metadata && b.metadata.area);
 const finished = (b) => ['verified', 'cut'].includes(G.stateOf(b));
 // built: anything started, merged, deployed, verified or closed (a cut is not built)
 const built = (b) => G.stateOf(b) !== 'cut' && (Boolean(G.stateOf(b)) || b.status === 'in_progress' || b.status === 'closed');
@@ -177,13 +179,13 @@ function roadmapAreas(root) {
 }
 
 // the roadmap row's record must be the owner's and must name the area it is cited for (review m-6)
-const namesArea = (r, area) => new RegExp(`(?<![\\p{L}\\p{N}])${String(area).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'iu').test(r.text || '');
+const recordNames = (r, area) => new RegExp(`(?<![\\p{L}\\p{N}])${String(area).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'iu').test(r.text || '');
 function areaReason(root, area, { ownerRecord = () => ({ ok: false }), ownerAreas } = {}) {
   const want = String(area).toLowerCase();
   let owned = ownerAreas;
   if (owned === undefined) { try { owned = require('./goal.js').value(root, 'areas', { warn: false }); } catch (err) { owned = null; } }
   if ((owned || []).some((a) => String(a).toLowerCase() === want)) return { by: 'the owner (goal.js area_add)' };
-  const row = roadmapAreas(root).find((r) => { if (r.area.toLowerCase() !== want || !r.reason || !r.record) return false; const rec = ownerRecord(r.record); return rec.ok && namesArea(rec, area); });
+  const row = roadmapAreas(root).find((r) => { if (r.area.toLowerCase() !== want || !r.reason || !r.record) return false; const rec = ownerRecord(r.record); return rec.ok && recordNames(rec, area); });
   return row ? { by: `the ${row.initiative} roadmap, citing ${row.record}` } : null;
 }
 
@@ -217,7 +219,7 @@ function claimFindings(bead, { beads = [], budget = { set: false }, team, fix = 
 
   // waves (R-36, D5)
   const fullNeed = (list) => list.filter((b) => !finished(b)).reduce((n, b) => n + B.estimate(b, { t, team }).units * (1 + t.reserve), 0);
-  if (x.order.length && !tier1 && !already) {
+  if (x.order.length && !tier1 && !already && (w || area !== 'none')) {
     const cur = x.current;
     if (cur && (!w || w > cur)) {
       const curStories = x.waves.get(cur);
@@ -253,7 +255,7 @@ function claimFindings(bead, { beads = [], budget = { set: false }, team, fix = 
   const areaF = [];
   // new areas (R-41): only when other areas already hold built work (front-hopping)
   const elsewhere = [...A.values()].some((y) => y.area !== area && y.built);
-  if (!x.built && elsewhere && !tier1 && !already) {
+  if (namesArea(bead) && !x.built && elsewhere && !tier1 && !already) {
     if (budget.set && budget.nearLimit) areaF.push(block('new-area-near-limit', 'D5', `${area} is a new area and the budget is near the limit (${B.units(budget.remaining)} of ${u(budget.total)} left): only linked fixes start`));
     else if (!reason && budget.set && budget.half) areaF.push({ ...block('new-area', 'D1', `${area} is a new area with no recorded reason and half or less of the budget is left (${B.units(budget.remaining)} of ${u(budget.total)})`), area });
     else if (!reason) areaF.push(warn('new-area', 'R-41', `${area} is a new area with no recorded reason (goal.js ask area_add ${area}, or a roadmap Areas row citing an owner record)`));
@@ -283,11 +285,13 @@ function claimFindings(bead, { beads = [], budget = { set: false }, team, fix = 
 }
 
 // ---- selection (R-41) ----
-// Ranks ready candidates: tier 1 linked fixes, then the rest by what they draw on, leave behind and bring to a customer
-// (lib/compounding.js), a later wave after the current one; equal there, tier 2 before tier 3 (new areas), score, size;
+// Ranks ready candidates: tier 1 linked fixes, then what has its answers, by what it draws on, leaves behind and brings to
+// a customer (lib/compounding.js), then what has not; a later wave after the current one; equal there, the Product Manager's
+// priority, tier 2 before tier 3 (new areas), score, size;
 // budget-scaled admission holds what may not start now. ctx as claimFindings plus storyOf(bead),
-// fixOf(bead), reasonOf(area). Returns [{ id, tier, score, reasons, refused, warnings }].
-function rank(candidates, { beads = [], budget = { set: false }, team, storyOf = () => null, fixOf = () => ({ ok: false }), reasonOf = () => null, gateBlocks = () => [], checkedAreas = null, needsCheck } = {}) {
+// fixOf(bead), reasonOf(area). Returns [{ id, tier, score, reasons, refused, warnings }];
+// ask: it lacks an answer it is ranked by, held: something else than that refuses it. beadOf: any item, story or not.
+function rank(candidates, { beads = [], budget = { set: false }, team, storyOf = () => null, fixOf = () => ({ ok: false }), reasonOf = () => null, gateBlocks = () => [], checkedAreas = null, needsCheck, beadOf = (id) => beads.find((b) => b.id === id) || null } = {}) {
   const t = budget.table || B.table(null);
   const A = areas(beads);
   const verified = beads.filter((b) => G.stateOf(b) === 'verified');
@@ -300,16 +304,19 @@ function rank(candidates, { beads = [], budget = { set: false }, team, storyOf =
     const reasons = [];
     const warnings = [];
     if (fix.labelled && !fix.ok) warnings.push(`${fix.why}: ranked as ordinary work`);
-    const area = areaOf(c);
-    const x = A.get(area) || { built: false, current: null, waves: new Map() };
-    const isNew = !x.built && builtAny;
+    // work under a story with an area is in that area
+    let at = c;
+    for (let i = 0; at && !namesArea(at) && i < 6; i++) at = at.parent ? beadOf(at.parent) : null;
+    const area = areaOf(at || c);
+    const x = (area !== 'none' && A.get(area)) || { built: false, current: null, waves: new Map() };
+    const isNew = namesArea(c) && !x.built && builtAny;
     const tier = fix.ok ? 1 : isNew ? 3 : 2;
     if (fix.ok) reasons.push(`${fix.kind} with ${fix.kind === 'bug' ? 'fixes' : 'finding'} ${fix.link}`);
     let score = 0;
     const deps = require('./plan-docs.js').listValue(story && story.meta && story.meta.depends_on);
     const vdeps = deps.filter((d) => G.stateOf(byStory.get(d) || {}) === 'verified');
     if (vdeps.length) { score += 3 * vdeps.length; reasons.push(`builds on verified ${vdeps.join(', ')}`); }
-    if (x.verified) { score += 2; reasons.push(`area ${area} has ${x.verified} verified`); }
+    if (x.verified) { score += 2; if (at) reasons.push(`area ${area} has ${x.verified} verified`); }
     if (c.metadata && vSurfaces.has(c.metadata.surface)) { score += 1; reasons.push(`same surface ${c.metadata.surface} as verified work`); }
     const w = waveOf(c);
     let waveStarted = false;
@@ -325,7 +332,7 @@ function rank(candidates, { beads = [], budget = { set: false }, team, storyOf =
     if (reuses.length) { score += Math.min(2, reuses.length); reasons.push(`reuses ${reuses.join(', ')}`); }
     if (isNew) reasons.push(`new area ${area}`);
     // what it draws on, leaves behind and brings to a customer (R-41), compared in that order; size only breaks ties
-    const w3 = CW.worth(c, (id) => beads.find((b) => b.id === id) || null, built);
+    const w3 = CW.worth(c, beadOf, built);
     reasons.push(...w3.reasons);
     const lacks = CW.lacks({ ...c, size: story && story.meta && story.meta.size });
     // admission: the same findings lib/daily-plan.js claimAdmission reads, so select and the Delivery
@@ -333,14 +340,15 @@ function rank(candidates, { beads = [], budget = { set: false }, team, storyOf =
     const reason = isNew ? reasonOf(area) : null;
     const found = claimFindings(c, { beads, budget, team, fix, reason, builders: Infinity, checkedAreas, needsCheck });
     const blocks = [...gateBlocks(c), ...found.filter((x) => x.level === 'block')];
+    const ask = tier !== 1 && CW.unanswered(lacks);
     const refused = blocks.length ? blocks.map((x) => `${x.detail} (${x.rule})`).join('; ') : null;
     if (!refused) for (const x of found) if (['new-area', 'new-area-lean', 'outside-wave'].includes(x.code)) warnings.push(x.detail);
     if (reason) reasons.push(`area reason: ${reason.by}`);
     const est = B.estimate(c, { t, team });
-    return { id: c.id, title: c.title, tier, score, reasons, refused, warnings, estimate: est.units, worth: w3.order, ...(lacks.length ? { lacks: CW.lackText(lacks), supply: CW.supply(c.id, lacks) } : {}), waits: Boolean(w && x.current && w > x.current) };
+    return { id: c.id, title: c.title, priority: c.priority ?? 2, tier, score, reasons, refused, held: blocks.some((x) => x.code !== 'answers-missing'), ask, warnings, estimate: est.units, worth: w3.order, ...(lacks.length ? { lacks: CW.lackText(lacks), supply: CW.supply(c.id, lacks) } : {}), waits: Boolean(w && x.current && w > x.current) };
   });
   const by = (p, q) => q.worth.reduce((n, v, i) => n || v - p.worth[i], 0);
-  return out.sort((p, q) => (Boolean(p.refused) - Boolean(q.refused)) || ((q.tier === 1) - (p.tier === 1)) || (p.waits - q.waits) || by(p, q) || (p.tier - q.tier) || (q.score - p.score) || (p.estimate - q.estimate) || String(p.id).localeCompare(String(q.id)));
+  return out.sort((p, q) => (p.held - q.held) || ((q.tier === 1) - (p.tier === 1)) || (p.waits - q.waits) || (p.ask - q.ask) || by(p, q) || (p.priority - q.priority) || (p.tier - q.tier) || (q.score - p.score) || (p.estimate - q.estimate) || String(p.id).localeCompare(String(q.id)));
 }
 
 // Fix beads in progress that are not stories: they hold budget too (Copilot 726)
@@ -377,7 +385,7 @@ function contextFor(root, { bd, team, beads = [], verifyRecord, budget, now, dea
   };
   const fixOf = (b, story) => fixLink(b, story === undefined ? storyOf(b) : story, { root, beadOf, ownerRecord: (id) => C.ownerRecord(root, id, verifyRecord), byStoryId: (sid) => beads.find((x) => G.isStoryBead(x) && String((x.metadata || {}).story || '') === sid) || null });
   return {
-    beads, team, builders, storyOf, needsCheck,
+    beads, team, builders, storyOf, needsCheck, beadOf,
     checkedAreas: G.checkedAreas(root, beads),
     budget: budget || B.state(root, { team, beads: [...beads, ...activeFixes(bd, known)], now, verifyRecord, deadline, ...budgetOpts }),
     // the readiness blocks (changed criteria, an unknown surface), so select
@@ -401,28 +409,37 @@ function contextFor(root, { bd, team, beads = [], verifyRecord, budget, now, dea
   };
 }
 
-// Open, unclaimed story or fix beads that are not finished: what select ranks.
-const candidate = (b) => b && b.status === 'open' && !b.assignee && !finished(b) && (G.isStoryBead(b) || FIX_LABELS.some((l) => (b.labels || []).includes(l)));
+// A story, or work labelled a fix: what the plan offers unasked. Anything else is offered once it has its answers.
+const planned = (b) => G.isStoryBead(b) || FIX_LABELS.some((l) => (b.labels || []).includes(l));
+const offered = (r, b) => !r.refused && (!r.ask || planned(b));
 
-// What select ranks: bd's own readiness (no open blocker) when the store has it; fix beads need not be
-// stories. { ranked, unasked, byId }; plan.js select and the daily plan (lib/daily-plan.js) read the same ranking.
-function selectRanked(bd, stories, ctx) {
-  let pool;
-  let readyIds = null;
-  try {
-    if (typeof bd.ready === 'function') { pool = bd.ready(); readyIds = new Set(pool.map((b) => b.id)); } else pool = bd.list({});
-  } catch (err) { pool = []; readyIds = new Set(); }
-  const seen = new Set(stories.map((b) => b.id));
-  const candidates = [...stories, ...pool.filter((b) => !seen.has(b.id))].filter(candidate).filter((b) => !readyIds || readyIds.has(b.id));
-  // what is ranked carries its own missing answers
-  let unasked = pool.filter((b) => b.status === 'open' && !b.assignee && !candidate(b) && ctx.unasked && ctx.unasked(b));
-  if (unasked.length) {
-    // one with work under it is not itself built
-    let parents = new Set();
-    try { parents = new Set(bd.list({ all: true }).map((b) => b.parent)); } catch (err) { /* listed all the same */ }
-    unasked = unasked.filter((b) => !parents.has(b.id));
-  }
-  return { ranked: rank(candidates, ctx), unasked, byId: new Map(candidates.map((b) => [b.id, b])) };
+// Why an open item is not next work, or null. bd copies a parent's labels to a new child, so under a parent that carries
+// one of a kind it is no word on the child: a follow-up of shipped work is work. A state on record always counts.
+const LEFT = { shipped: 'shipped, only a check or its close is left', held: 'held by someone', role: 'a spike, a check, a decision or docs, which its own role takes', parts: 'a group, or work with open work under it, which is listed by itself', waits: 'waits for other work' };
+function leftOut(b, { parent, hasParts, ready }) {
+  const own = (list) => (b.labels || []).some((l) => list.includes(l)) && !((parent && parent.labels) || []).some((l) => list.includes(l));
+  const states = Object.values(G.STATE);
+  if (G.stateOf(b) || own(states)) return 'shipped';
+  if (b.assignee) return 'held';
+  if (['epic', 'decision'].includes(b.type) || (!(b.metadata || {}).story_file && hasParts)) return b.type === 'decision' ? 'role' : 'parts';
+  if (!planned(b) && own(CW.NO_CHANGE.filter((l) => !states.includes(l)))) return 'role';
+  return ready ? null : 'waits';
 }
 
-module.exports = { currentWave, selectRanked, contextFor, waveOf, areas, waveLine, overlap, fixLink, roadmapAreas, areaReason, claimFindings, rank, candidate, FIX_LABELS, finished, built };
+// Every open item is ranked or left out by a reason: { ranked, left: { reason: [bead] }, deferred: how many, byId }.
+// plan.js select and the daily plan (lib/daily-plan.js) read the same ranking. ready: bd's own (no open blocker).
+function selectRanked(bd, stories, ctx) {
+  const known = new Map([...bd.list({ all: true }), ...stories].map((b) => [b.id, b]));
+  const readyIds = typeof bd.ready === 'function' ? new Set(bd.ready().map((b) => b.id)) : null;
+  const all = [...known.values()];
+  const parents = new Set(all.filter((b) => ['open', 'in_progress', 'blocked'].includes(b.status)).map((b) => b.parent));
+  const candidates = [];
+  const left = {};
+  for (const b of all.filter((x) => ['open', 'blocked'].includes(x.status))) {
+    const why = leftOut(b, { parent: known.get(b.parent), hasParts: parents.has(b.id), ready: b.status === 'open' && (!readyIds || readyIds.has(b.id)) });
+    if (why) (left[why] = left[why] || []).push(b); else candidates.push(b);
+  }
+  return { ranked: rank(candidates, ctx), left, deferred: all.filter((b) => b.status === 'deferred').length, byId: new Map(candidates.map((b) => [b.id, b])) };
+}
+
+module.exports = { currentWave, selectRanked, contextFor, waveOf, areas, waveLine, overlap, fixLink, roadmapAreas, areaReason, claimFindings, rank, planned, offered, LEFT, FIX_LABELS, finished, built };

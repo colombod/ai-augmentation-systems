@@ -130,4 +130,4 @@ function worth(bead, known, built) {
   return { order: [there ? 2 : Number(on.length > 0), next.length ? 2 : Number(alone), Number(seen)], reasons };
 }
 
-module.exports = { ASKS, says, answersOf, asked, problem, lacks, unanswered, unasked, supply, lackText, reachesCustomer, sentence, plainNames, technical: (b) => jargon(nameOf(b)), worth };
+module.exports = { ASKS, NO_CHANGE, says, answersOf, asked, problem, lacks, unanswered, unasked, supply, lackText, reachesCustomer, sentence, plainNames, technical: (b) => jargon(nameOf(b)), worth };

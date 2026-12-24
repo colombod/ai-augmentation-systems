@@ -105,7 +105,7 @@ test('ready.js records answers: short honest ones pass, empty, placeholder and m
   // what is right is kept, and one command asks for the rest
   const part = await run(['or-90', '--draws-on', 'recipe-list', '--leaves', 'or-404']);
   assert.equal(part.code, 1);
-  assert.match(part.out, /or-90: recorded, but it still lacks what it leaves behind: "or-404" is not an item that exists; how it reaches a customer: missing\.\nRun: `node \S+.* or-90 --leaves "[^"]+" --reaches "[^"]+"`$/);
+  assert.match(part.out, /^or-90: not complete\. Still missing: what it leaves behind: "or-404" is not an item that exists; how it reaches a customer\.\nRun: `node \S+.* or-90 --leaves "[^"]+" --reaches "[^"]+"`$/);
   assert.equal(bd.show('or-90').metadata.answers.draws_on, 'recipe-list');
   // two items may share the place where use is seen
   await run(['or-80', '--draws-on', 'or-52', '--leaves', 'or-90', '--reaches', 'home page']);
@@ -214,13 +214,13 @@ test('an item with no story file and no answers is claimed, but not in silence: 
   assert.match(claim('delivery-lead', 'ex-a', '--assignee dev@pc/builder-1'), /worth doing now\. Supply it: `node /);
   for (const id of ['ex-bug', 'ex-spike', 'ex-epic', 'ex-ok', 'ex-fix', 'ex-built', 'ex-dec', 'ex-deck']) assert.equal(claim('builder-1', id), null, id);
   const select = () => h.bash('delivery-lead', `${h.script('plan.js')} select`).out;
-  assert.match(select(), /\nNo story file and no answers[^\n]*\(1\): ex-a\n {2}Run for each: `node \S+.* <item> --draws-on "/);
-  assert.match(select(), /\n- ex-kid: what it draws on: missing[^\n]*\n {2}Run: `node /);
+  assert.match(select(), /\nAnswer these next [^\n]*\n- ex-a "Tidy the import page" \(P1\)\n(?:- [^\n]*\n)* {2}Run for each: `node \S+.* <item> --draws-on "/);
+  assert.match(select(), /\nAnswer these next [^\n]*\n(?:- [^\n]*\n)*- ex-kid "/);
   // the command as it is printed ends it
   const r = h.bash('delivery-lead', `${h.script('ready.js')} ex-a --draws-on 'ex-sec' --leaves 'one-off: a player finds the import' --reaches 'the import page'`);
   assert.equal(r.code, 0, r.out);
   assert.equal(claim('builder-1', 'ex-a'), null);
-  assert.doesNotMatch(select(), /No story file|ex-a: what it/);
+  assert.match(select(), /\n\d\. ex-a "[^\n]*draws on ex-sec; one-off; reaches a customer/);
 });
 
 test('/delivery:sprint without a team reports the impact of its story files, as before: no tracker, no question about answers', () => {
@@ -254,16 +254,64 @@ test('plan.js select ranks by what an item draws on, then what it leaves, then i
   assert.deepEqual(JSON.parse(await select('--json')).ranked.map((x) => x.id), ['or-5', 'or-7', 'or-4', 'or-3', 'or-6', 'or-2', 'or-1']);
   const text = await select();
   assert.match(text, /or-7 .*draws on or-52; one-off; reaches a customer/);
-  assert.match(text, /Answers missing[^\n]*\n- or-1: what it draws on: missing; [^\n]*\n {2}Run: `node \/\S+(?: ready\.js|\/ready\.js) or-1 --draws-on/);
-  assert.equal((text.match(/^- or-\d+: what it/gm) || []).length, 1);
+  assert.match(text, /\nNot asked about yet \(1\): P2: 1\n/, 'five answered items are enough to choose from');
+  assert.doesNotMatch(text, /Answer these next|Run for each/);
   // a linked fix stays first, a later wave stays behind the current one
   const t1 = W.rank([list[4], item('or-9', 'fix', { labels: ['bug'], metadata: { fixes: 'or-52' } })], { beads: list, fixOf: (b) => ({ ok: b.id === 'or-9', kind: 'bug', link: 'or-52' }) });
   assert.equal(t1[0].id, 'or-9');
   const waved = (id, n, a) => ({ ...st(id, 'S', a), metadata: { area: 'recipes', wave: n, ...(a ? { answers: a } : {}) } });
   const two = [waved('or-11', 1, NEW), waved('or-12', 2, { ...NEW, draws_on: 'or-52' })];
   assert.deepEqual(W.rank(two, { beads: [base, ...two] }).map((x) => x.id), ['or-11', 'or-12']);
+  // half an answer does not pass a whole one; between equals the priority decides, before the size
+  assert.deepEqual(W.rank([st('or-14', 'S', { draws_on: 'or-52' }), { ...st('or-15', 'S', NEW), priority: 2 }, { ...st('or-16', 'L', NEW), priority: 1 }], { beads: list }).map((x) => x.id), ['or-16', 'or-15', 'or-14']);
   // a small bug whose size only its story names is not asked what it leaves
   assert.doesNotMatch(W.rank([item('or-13', 'Crash', { type: 'bug' })], { beads: [], storyOf: () => ({ meta: { size: 'S' } }) })[0].supply, /--leaves/);
+});
+
+test('choosing work as the Product Manager meets it: no product checkout, most items with no story, labels copied from shipped parents', () => {
+  const free = (id, title, over = {}) => ({ id, title, status: 'open', assignee: '', ...over });
+  const h = harness({ beads: {
+    epic: free('ex-9', 'The import', { type: 'epic', labels: ['roadmap'] }),
+    done: shipped(free('ex-9.1', 'Import a collection', { status: 'closed', parent: 'ex-9', labels: ['story', 'wave-1'], metadata: { area: 'collection' } }), 'verified'),
+    repair: free('ex-9.1.1', 'The last card is lost', { type: 'bug', parent: 'ex-9.1', labels: ['story', 'wave-1', 'bug', 'state-merged', 'state-verified'] }), // as bd create --parent leaves it
+    other: free('ex-9.2', 'Swap two cards', { parent: 'ex-9', labels: ['story'], metadata: { area: 'trading' } }),
+    bug: free('ex-b1', 'The menu hides', { type: 'bug' }), urgent: free('ex-p0', 'Nobody can sign in', { type: 'bug', priority: 0 }),
+    ...Object.fromEntries([1, 2, 3, 4, 5, 6].map((n) => [`t${n}`, free(`ex-t${n}`, `Tidy page ${n}`, { priority: 2 })])),
+    old: free('ex-old', 'Done long ago', { labels: ['state-merged'] }), check: shipped(free('ex-chk', 'Waits for its check', { labels: ['story'] }), 'deployed'),
+    held: free('ex-held', 'Taken', { assignee: 'dev@pc/builder-1' }), spike: free('ex-sp', 'Can it', { labels: ['spike'] }), later: free('ex-late', 'After the menu'),
+    d1: free('ex-d1', 'One day', { status: 'deferred' }), d2: free('ex-d2', 'One day too', { status: 'deferred' }) }, deps: [{ id: 'ex-late', blockedBy: ['ex-b1'] }] });
+  fs.rmSync(path.join(h.roleDir('product-manager'), 'product'), { recursive: true });
+  fs.writeFileSync(path.join(h.root, '.delivery', 'feature-map.json'), JSON.stringify({ features: [{ id: 'independent-review', name: 'Independent review', kind: 'declared', source: 'declared', anchors: [] }, { id: 'app:agent:x', kind: 'agent', source: 'derived', anchors: [] }] }));
+  const pm = (script, args) => { const r = h.bash('product-manager', `${h.script(script)} ${args}`); assert.equal(r.deny, null, args); return r; };
+  const first = pm('plan.js', 'select').out;
+  assert.doesNotMatch(first, /ex-9\.1\.1[^\n]*new area/, 'the repair of shipped work');
+  assert.match(first, /\nNo item has its answers yet\. Answer these next [^\n]*\n- ex-p0 "Nobody can sign in" \(P0\)\n/);
+  assert.match(first, /\n- ex-9\.2 "Swap two cards" \(new area, P1\)\n/, 'an area somebody named and nothing was built in');
+  assert.equal((first.match(/^- ex-\S+ "/gm) || []).length, 5, 'a few, not all');
+  assert.equal((first.match(/Run for each|--draws-on/g) || []).length, 2, 'the command once');
+  assert.match(first, /\n {2}Features it may draw on: independent-review, or a skill, command or role by its name\nNot asked about yet \(5\): P2: t2, t3, t4, t5, t6\n/);
+  assert.match(first, /\nLeft out:\n- shipped[^\n]*\(2\): old, chk\n- held by someone \(1\): held\n- a spike[^\n]*\(1\): sp\n- a group[^\n]*\(1\): 9\n- waits for other work \(1\): late\n- deferred \(2\)\n/);
+  for (const id of Object.keys(h.db().issues).filter((x) => !/^ex-(?:d\d|9\.1)$/.test(x))) assert.match(first, new RegExp(`\\b(?:ex-)?${id.slice(3).replace('.', '\\.')}\\b`), id);
+  // an item with no story ranks as soon as it is answered, with an id as the list prints it and a feature of the map
+  const part = pm('ready.js', 'ex-t6 --draws-on magic --leaves "t5 (the last page)"');
+  assert.equal(part.code, 1);
+  assert.match(part.out, /^ex-t6: not complete\. Still missing: what it draws on: "magic" is not an item or a feature that exists; how it reaches a customer\.\nFeatures it may draw on: independent-review, [^\n]*\nRun: /);
+  const done = pm('ready.js', 'ex-t6 --draws-on independent-review --reaches "the front page"');
+  assert.equal(done.code, 0, done.out);
+  assert.equal(done.out, 'ex-t6: complete.\nThe owner reads: Tidy page 6: it builds on "Independent review"; "the last page" will use it. Seen in: the front page.');
+  assert.equal(h.db().issues['ex-t6'].metadata.answers.leaves_behind, 'ex-t5 (the last page)');
+  const second = pm('plan.js', 'select').out;
+  assert.match(second, /:\n1\. ex-t6 "Tidy page 6" \(P2\): draws on independent-review; ex-t5 will use it; reaches a customer\nAnswer these next/);
+  assert.equal((second.match(/^- ex-\S+ "/gm) || []).length, 4, 'one less is asked');
+  // work drawn on that nobody built is no investment, story or not
+  pm('ready.js', 'ex-t5 --draws-on t4 --leaves "one-off: a page people can read" --reaches "the front page"');
+  assert.match(pm('plan.js', 'select').out, /\n2\. ex-t5 [^\n]*draws on ex-t4 \(not built yet\)/);
+  // finished work gets a plain name and no other question
+  assert.equal(pm('ready.js', 'ex-9.1 --name "Bringing your cards in"').out, 'ex-9.1: complete.\nThe owner reads: Bringing your cards in');
+  // the Delivery Manager's record takes what was answered or planned, never an item nobody chose
+  const none = harness({ beads: { a: free('ex-a', 'Tidy') } });
+  assert.doesNotMatch(none.bash('delivery-lead', `${none.script('plan.js')} select --record`).out, /Recorded the selection/);
+  assert.match(h.bash('delivery-lead', `${h.script('plan.js')} select --record`).out, /Recorded the selection on ex-t6\./);
 });
 
 const realBd = (process.env.PATH || '').split(path.delimiter).map((d) => path.join(d, 'bd')).find((f) => fs.existsSync(f) && !f.startsWith(path.join(__dirname, 'testing')));

@@ -131,19 +131,44 @@ function reachLines(r) {
   return lines.join('\n');
 }
 
+// The features an answer may name. The map each merge writes into the project comes first: a role without a product checkout
+// has nothing else to read. What it does not hold is looked for in the product's code, where the role has it.
+function shippedFeatures(who) {
+  const F = require('./lib/features.js');
+  let kept = [];
+  try { kept = JSON.parse(fs.readFileSync(path.join(who.root, require('./lib/plan-sync.js').MAP_JSON), 'utf8')).features || []; } catch (err) { /* no merge wrote one yet */ }
+  const repo = productRepo(who);
+  const live = () => (kept.length && repo === who.root ? [] : F.featuresOf(require('./lib/codemap.js').buildMap(repo, 'HEAD')));
+  return { kept, live };
+}
+// one line of them: those the team declared, else what the code shows
+function featureLine(who) {
+  try {
+    const { kept, live } = shippedFeatures(who);
+    const all = kept.length ? kept : live();
+    const own = all.filter((f) => f.source === 'declared');
+    const ids = (own.length ? own : all).map((f) => f.id);
+    return ids.length ? [`Features it may draw on: ${ids.slice(0, 12).join(', ')}${all.length > Math.min(ids.length, 12) ? ', or a skill, command or role by its name' : ''}`] : [];
+  } catch (err) { return []; }
+}
+
 // What an answer may name, read once: every item, and the product's features only when a name is no item
 function whatExists(who, store) {
   const beads = store.list({ all: true });
   const byId = new Map(beads.map((b) => [b.id, b]));
   let feats = null;
+  let live = null;
   const ctx = { beads, beadOf: (id) => byId.get(id) || null, unread: '' };
   ctx.featureOf = (name) => {
-    if (!feats) {
-      feats = [];
-      try { feats = require('./lib/features.js').featuresOf(require('./lib/codemap.js').buildMap(productRepo(who), 'HEAD')); } catch (err) { ctx.unread = ` (the product's features could not be read: ${String(err.message).split('\n')[0]})`; }
-    }
+    if (!feats) { const s = shippedFeatures(who); feats = s.kept; live = s.live; }
     const want = String(name).toLowerCase();
-    const f = feats.find((x) => [x.id, x.name].some((n) => String(n || '').toLowerCase() === want) || String(x.id).toLowerCase().endsWith(`:${want}`));
+    const find = () => feats.find((x) => [x.id, x.name].some((n) => String(n || '').toLowerCase() === want) || String(x.id).toLowerCase().endsWith(`:${want}`));
+    let f = find();
+    if (!f && live) {
+      try { feats = [...feats, ...live()]; } catch (err) { ctx.unread = ` (the product's features could not be read: ${String(err.message).split('\n')[0]})`; }
+      live = null;
+      f = find();
+    }
     return f ? f.name || f.id : null;
   };
   return ctx;
@@ -161,15 +186,20 @@ function answer(a, bead, who, store, now) {
   if (p) return { code: 1, out: `ready.js: ${p.replace("the Delivery Manager's", "the Product Manager's or the Delivery Manager's")}` };
   const ctx = whatExists(who, store);
   const given = Object.fromEntries(Object.entries(ANSWERS).filter(([k]) => a[k] !== undefined).map(([k, key]) => [key, a[k].trim()]));
+  // plan.js prints ids without the project's prefix; an answer keeps the whole id
+  const whole = (id) => (!ctx.beadOf(id) && ctx.beadOf(`${who.team && who.team.prefix}-${id}`) ? `${who.team.prefix}-${id}` : id);
+  for (const k of ['draws_on', 'leaves_behind']) if (given[k]) given[k] = given[k].replace(/(^|,)(\s*)([^\s,(]+)(?=\s*(?:[(,]|$))/g, (m, sep, gap, id) => sep + gap + whole(id));
   const withAnswers = (answers) => sized(who, { ...bead, metadata: { ...(bead.metadata || {}), answers } });
   const wrong = CW.lacks(withAnswers({ ...CW.answersOf(bead), ...given }), { ...ctx, fresh: true }).filter((m) => given[m.ask.key] !== undefined);
   for (const m of wrong) delete given[m.ask.key];
   const next = withAnswers({ ...CW.answersOf(bead), ...given, at: now || new Date().toISOString(), by: who.instance });
   const kept = Object.keys(given).length > 0;
   if (kept) store.update(bead.id, { metadata: next.metadata });
-  const left = [...wrong, ...CW.lacks(next, ctx).filter((m) => !wrong.some((w) => w.ask.key === m.ask.key))];
-  if (!left.length) return { code: 0, out: `${bead.id}: recorded.\nThe owner reads: ${CW.sentence(next, ctx)}` };
-  return { code: wrong.length ? 1 : 0, out: `${bead.id}: ${kept ? 'recorded, but it still lacks' : 'nothing recorded; it lacks'} ${CW.lackText(left)}${ctx.unread}.\nRun: ${cmdOf(who, CW.supply(bead.id, left))}` };
+  // a finished item is asked for nothing but its name, which the owner reads where other work builds on it
+  const finished = bead.status === 'closed' || G.stateOf(bead);
+  const left = [...wrong, ...CW.lacks(next, ctx).filter((m) => !wrong.some((w) => w.ask.key === m.ask.key) && (!finished || m.ask.key === 'name'))];
+  if (!left.length) return { code: 0, out: `${bead.id}: complete.\nThe owner reads: ${finished ? CW.answersOf(next).name || next.title : CW.sentence(next, ctx)}` };
+  return { code: wrong.length ? 1 : 0, out: [`${bead.id}: not complete. Still missing: ${left.map((m) => `${m.ask.what}${m.why === 'missing' ? '' : `: ${m.why}`}`).join('; ')}${ctx.unread}.`, ...(left.some((m) => m.ask.key === 'draws_on') ? featureLine(who) : []), `Run: ${cmdOf(who, CW.supply(bead.id, left))}`].join('\n') };
 }
 
 // whether an item repairs shipped work (lib/waves.js fixLink)
@@ -333,7 +363,7 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
   return { code: findings.some((f) => f.level === 'block') ? 1 : 0, out: render(id, findings, extra, a.flags.has('json')) };
 }
 
-module.exports = { main, productRepo, reachOf };
+module.exports = { main, productRepo, reachOf, featureLine };
 
 if (require.main === module) {
   main(process.argv.slice(2)).then((r) => { process.stdout.write(`${r.out}\n`); process.exitCode = r.code; },

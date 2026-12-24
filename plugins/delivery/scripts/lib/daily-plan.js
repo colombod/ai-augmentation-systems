@@ -210,7 +210,7 @@ function facts(root, { bd, team, now, gh, ci, budget, budgetOpts, verifyRecord, 
     const b = byId.get(r.id) || known.get(r.id);
     return Boolean(b) && admits(b);
   };
-  const next = ranked.filter((r) => !r.refused && admitted(r)).slice(0, 3);
+  const next = ranked.filter((r) => W.offered(r, byId.get(r.id)) && admitted(r)).slice(0, 3);
   const prs = must(() => require('../team-status.js').reviewStatus(root, { team, gh }), 'the review records');
   // checked on the customer's app: the done gate's own verdict on the evidence (B1)
   const recordOk = C.recordChecker(root, verifyRecord);
