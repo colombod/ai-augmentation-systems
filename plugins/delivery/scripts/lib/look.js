@@ -65,7 +65,7 @@ function teamProblems({ root, parts, now, scripts, tilde }) {
   const paused = Boolean((pause && pause.paused) || (roles && roles.paused));
   if (pause && pause.paused === null) add(1, 'No change is merged: the pause cannot be read.', `${pause.why}${pause.damaged ? '; the goal, the budget and the stops are in the same file' : ''}`,
     ...(pause.damaged && pause.inGit === 'good' ? ["Put back git's last copy; the damaged file is kept beside it. What was recorded since that commit is not in force then, so the owner says again at once whether the team is paused or stopped", `${TERMINAL}, then the owner`, `${keep('cp', tilde(path.join(root, '.delivery', 'goal.json')), now)} && git -C ${q(tilde(root))} checkout HEAD -- .delivery/goal.json`]
-      : pause.damaged ? ['Keep a copy of the damaged file, then say again whether the team is paused or stopped, and the goal and the budget: the next record writes the file anew', 'the owner, to the Product Manager', keep('cp', tilde(path.join(root, '.delivery', 'goal.json')), now)]
+      : pause.damaged ? ['Keep a copy of the damaged file, then say again that the team is paused or stopped: that starts a new file. After it, say whether work resumes, and the goal and the budget', 'the owner, to the Product Manager', keep('cp', tilde(path.join(root, '.delivery', 'goal.json')), now)]
         : ['Say again whether the team is paused; the team then records it', 'the owner, to the Product Manager']));
 
   // ---- the roles ----

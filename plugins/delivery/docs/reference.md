@@ -1104,7 +1104,9 @@ The owner runs the enterprise; the Chief of Staff runs the team for the owner (R
 - **Who sets what.** The Chief of Staff sets every field; the Product Manager sets scope changes only.
   Other roles, and sessions without a role, are refused. Every read checks the record again: a revoked
   record, or a value written by hand, falls back to unset (or the default) with a `goal-unverified`
-  warning. `goal.js show` prints each field with its record, and whether work is paused.
+  warning. A change is made only with the session transcript that shows the owner's Yes. Claude Code removes
+  transcripts (after 30 days, unless `cleanupPeriodDays` says otherwise); an entry already in the sheet then counts
+  on the question and the answer the operator store keeps, and `goal.js show` says so. `goal.js show` prints each field with its record, and whether work is paused.
 - **The owner's stop order.** Stopping is the safe direction, so it needs no click:
   `goal.js stop --owner-record <dec-id> [--record-project <root>] [--project <served product>] [--all-products] [--include-self]`
   (Chief of Staff or host manager) acts on the owner's recorded words (a human input that verifies, `lib/owner-words.js
@@ -1114,9 +1116,13 @@ The owner runs the enterprise; the Chief of Staff runs the team for the owner (R
   record, then stops the product's running role sessions and wakes (a Remote Control session by its server, a session a
   unit the plugin wrote by that unit; a unit the plugin did not write is named, never changed), keeping the calling session
   unless `--include-self`. `--project` names a product whose committed manifest says your project serves it (`served_by` on its retired Chief of Staff; not with `--all-products`); every product's Chief of Staff is kept up (so its pause can be lifted) unless `--include-self`; a bare one-word quote records as a stop only with the statement `stop`; words that say everything cover your project and every product it serves, and `--all-products` every product on the host. A unit the plugin wrote is stopped even with no live session, and `run-session` starts nothing for a stopped team (the Chief of Staff's unit only when the stop used `--include-self`); `start.js --launch` installs and starts nothing while stopped. It prints
-  what it stopped and what it could not, and exits 1 if anything asked for still runs. Its last line, whenever it paused a product, is what the owner is told: that the team is stopped, on which of their words, and how to resume (`owner-stop.js toldLine` and `resumeLine`: a resume is the owner's Yes in the question box `goal.js ask pause off` puts up; on a team whose team.json sets `goal.free_text` the sentence adds that his typed words to resume lift the pause too, once the typed judge confirms them; and it says the pause holds as long as the record of the stop order stays valid, since a record that is revoked or stops verifying no longer holds it; for products your project serves it says there is one question box for each, and typed words lift none of them); the Chief of Staff passes it on as printed. The start pass, its restarts and
+  what it stopped and what it could not, and exits 1 if anything asked for still runs. Its last line, whenever it paused a product, is what the owner is told: that the team is stopped, on which of their words, and how to resume (`owner-stop.js toldLine` and `resumeLine`: a resume is the owner's Yes in the question box `goal.js ask pause off` puts up; on a team whose team.json sets `goal.free_text` the sentence adds that his typed words to resume lift the pause too, once the typed judge confirms them; and it says the pause holds until then; for products your project serves it says there is one question box for each, and typed words lift none of them); the Chief of Staff passes it on as printed. The start pass, its restarts and
   the watchdog's wakes read the pause, so nothing comes back; resuming still takes the Yes in goal.js's question box. A Yes lifts
-  only what the owner had said before it: a stop on newer words holds, and `goal.js set pause off` says so. What holds the team is the
+  only what the owner had said before it: a stop on newer words holds, when a resume is set (`goal.js set pause off` says so) and on every
+  read after. A pause is not lost with its evidence: where the operator store, `team.json` or the serving project is gone or damaged it
+  holds, until a resume that verifies or a record of its own that speaks against it (revoked, a No, another value). A `goal.json` that
+  cannot be read holds the team too: `goal.js show` says what is damaged and `look.js` how to put it back; nothing is written over it, except that an order
+  to stop starts a new sheet and keeps the damaged one beside it. A `goal.json` that is gone holds nothing. What holds the team is the
   stop, once carried out: while the question box about a stop waits for an answer, work goes on.
 - **Resuming a product you serve.** The serving Chief of Staff runs `goal.js ask pause off --project <served root>`. The
   question names the product and its folder ("Resume the work of garden (/srv/garden) now?"), so one Yes resumes one

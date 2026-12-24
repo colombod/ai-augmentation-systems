@@ -51,6 +51,7 @@ function fieldsOf(asked) {
 
 // { verdict: 'verified'|'refused'|'unresolved', reason?, question? } for the confirmation on an operator input.
 // question: on a verified /1, the question as the provider's own transcript shows it, with nothing taken out.
+// gone: true on an unresolved /1 whose transcript is not here, or is here and cannot be opened.
 // /0 passes here as stored: the checks on its fields are the caller's, unchanged.
 function check(root, input, { adapters = ADAPTERS } = {}) {
   const asked = input && input.asked;
@@ -128,9 +129,9 @@ function claudeAdapter(root, input, asked) {
   if (!m || m[1] !== ref.result_uuid) return refused(`its event_id ${JSON.stringify(asked.event_id)} is not claude:<result_uuid>#q<n> for its native_ref`);
   const tref = asked.provenance.transcript_ref || {};
   const file = findTranscript(root, tref.file);
-  if (!file) return { verdict: 'unresolved', reason: `its transcript ${JSON.stringify(tref.file === undefined ? null : tref.file)} is not readable from this host` };
+  if (!file) return { verdict: 'unresolved', gone: true, reason: `its transcript ${JSON.stringify(tref.file === undefined ? null : tref.file)} is not readable from this host` };
   let recs;
-  try { recs = recordsOf(file, [ref.assistant_uuid, ref.result_uuid]); } catch (err) { return { verdict: 'unresolved', reason: `its transcript ${tref.file} could not be read (${err.code || err.message})` }; }
+  try { recs = recordsOf(file, [ref.assistant_uuid, ref.result_uuid]); } catch (err) { return { verdict: 'unresolved', gone: true, reason: `its transcript ${tref.file} could not be read (${err.code || err.message})` }; }
   const ask = recs.get(ref.assistant_uuid);
   const res = recs.get(ref.result_uuid);
   const blocks = (r) => (r && r.rec.message && Array.isArray(r.rec.message.content) ? r.rec.message.content : []);

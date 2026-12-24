@@ -180,11 +180,11 @@ test('stop: --all-products pauses and stops each product, the record living in o
   // b's own store holds no such record, yet its pause verifies against the store the entry names
   assert.equal(Goal.activePause(b.root, { warn: false }).paused, true);
   assert.equal(Goal.activePause(b.root, { warn: false }).by, id);
-  // a pause entry naming a store whose record no longer asks to stop is ignored
+  // the project that holds the record is gone: the pause holds
   const g = Goal.read(b.root);
   g.fields.pause.store = path.join(b.root, 'elsewhere');
   fs.writeFileSync(path.join(b.root, '.delivery', 'goal.json'), JSON.stringify(g));
-  assert.equal(Goal.activePause(b.root, { warn: false }).paused, false);
+  assert.equal(Goal.activePause(b.root, { warn: false }).paused, true);
 });
 
 test('stop: while the pause holds, the start pass, its restarts and the watchdog\'s wakes all stand down', () => {
@@ -576,7 +576,7 @@ test('T2: the stop output ends with the one sentence the owner is told about res
   assert.equal(last, why + OS.RESUME_LINE);
   // true on this team (typed goal changes off): the click lifts it, and the pause is the record's to hold; it
   // says neither "only" nor "nothing before the click", which a record that stops verifying would make false
-  assert.equal(last, `${why}To resume, tell me to resume: I will then show you one question box, and the pause lifts when you click Yes in it. Nothing starts again while the pause holds, and it holds as long as the record of your stop order stays valid.`);
+  assert.equal(last, `${why}To resume, tell me to resume: I will then show you one question box, and the pause lifts when you click Yes in it. Nothing starts again while the pause holds, and it holds until then.`);
   assert.doesNotMatch(last, /\bonly\b|before that/);
   // the second run (already paused) ends with it too; a refused run does not
   const again = run(t, ['--owner-record', Goal.read(t.root).fields.pause.record], machine(t).deps);
@@ -592,7 +592,7 @@ test('T2: the stop output ends with the one sentence the owner is told about res
   const tf = path.join(typed.root, '.delivery', 'team', 'team.json');
   fs.writeFileSync(tf, JSON.stringify({ ...JSON.parse(fs.readFileSync(tf, 'utf8')), goal: { free_text: true } }));
   const tr = run(typed, ['--owner-record', ordered(typed, 'stop everything')], machine(typed).deps);
-  assert.equal(tr.out.split('\n').pop(), `${why}To resume, tell me to resume: I will then show you one question box, and the pause lifts when you click Yes in it; on this team your typed words to resume lift it too, once the typed judge confirms them. Nothing starts again while the pause holds, and it holds as long as the record of your stop order stays valid.`);
+  assert.equal(tr.out.split('\n').pop(), `${why}To resume, tell me to resume: I will then show you one question box, and the pause lifts when you click Yes in it; on this team your typed words to resume lift it too, once the typed judge confirms them. Nothing starts again while the pause holds, and it holds until then.`);
   // the sentence is made for the products paused: all of them typed, some of them, none
   const ft = (on) => ({ freeText: (r) => on.includes(r) });
   assert.equal(OS.resumeLine(['/w/garden'], ft([])), OS.RESUME_LINE);
@@ -723,7 +723,7 @@ test('stop: doubt about whose words they are never lifts a stop in force; a clic
   const real = require('./lib/operator-records.js').verifyRecord;
   // the same records as a newer plugin reads what an older one stored later: whole, and not shown to be a person's
   const doubt = (...ids) => (root, id, o) => (root && ids.includes(id) ? { ok: false, id, chain: [], notes: [], code: 'not_by_person', error: 'x' } : real(root, id, o));
-  const other = (id) => (root, rid, o) => (rid === id ? { ok: false, id, chain: [], notes: [], code: 'history_rewritten', error: 'x' } : real(root, rid, o));
+  const other = (id, code = 'not_human') => (root, rid, o) => (rid === id ? { ok: false, id, chain: [], notes: [], code, error: 'x' } : real(root, rid, o));
   const paused = (t, verifyRecord) => Boolean(Goal.activePause(t.root, { verifyRecord, warn: false }).paused);
   const typed = (t) => { const record = ordered(t, 'stop everything'); return { record, set: (verifyRecord) => Goal.stopOnOwnerWords({ root: t.root, who: COS, record, store: t.root, verifyRecord }) }; };
   const click = (t) => { const record = t.confirmAsk('pause', 'paused'); return { record, set: (verifyRecord) => Goal.set({ root: t.root, who: COS, field: 'pause', value: 'paused', record, verifyRecord }) }; };
@@ -735,7 +735,8 @@ test('stop: doubt about whose words they are never lifts a stop in force; a clic
     assert.equal(s.set().ok, true);
     assert.equal(paused(t, doubt(s.record)), true);
     assert.match(Goal.mergePause(t.root, { verifyRecord: doubt(s.record) }), /is in force/);
-    assert.equal(paused(t, other(s.record)), false, 'any other fault is read as before');
+    for (const code of ['history_rewritten', 'chain_invalid', 'truncated', 'not_found', 'manifest_unavailable']) assert.equal(paused(t, other(s.record, code)), true, code);
+    for (const code of ['not_human', 'test_input', 'quote_mismatch', 'superseded']) assert.equal(paused(t, other(s.record, code)), false, code);
     // a Yes to resume that is in doubt lifts nothing, whether the stop under it is in doubt or not; a proven one does
     const off = t.confirmAsk('pause', 'off');
     assert.equal(Goal.set({ root: t.root, who: COS, field: 'pause', value: 'off', record: off, verifyRecord: doubt(off) }).ok, false);
@@ -878,4 +879,177 @@ test('resume: a capture from before the confirmation contract counts only where 
   const r = resume(inHome(home, scratch(), 'mara'));
   assert.equal(r.ok, false);
   assert.match(r.error, /did not answer goal\.js's question in a Yes\/No question box/);
+});
+
+// ---- what a read makes of a pause, a resume and the other fields when their evidence is gone ----
+const LOG = require('./lib/operator-log.js');
+const { ownerSets } = require('./testing/goal-fixture.js');
+const records = (t) => path.join(LOG.opDir(t.root), 'records', 'chief-of-staff.ndjson');
+const inputs = (t) => { const d = path.join(LOG.opDir(t.root), 'inputs', 'pc'); return path.join(d, fs.readdirSync(d).find((f) => f.endsWith('.ndjson'))); };
+const rewrite = (file, from, to) => { const s = fs.readFileSync(file, 'utf8'); assert.ok(s.includes(from)); fs.writeFileSync(file, s.replace(from, to)); };
+const sheet = (t) => path.join(t.root, '.delivery', 'goal.json');
+// a file that is there and may not be opened (the sealed runner is root, whom no file mode stops); returns the way back
+function refuse(file) {
+  const was = { readFileSync: fs.readFileSync, openSync: fs.openSync };
+  for (const k of Object.keys(was)) fs[k] = (p, ...a) => { if (p === file) throw Object.assign(new Error(`EACCES: permission denied, open '${file}'`), { code: 'EACCES' }); return was[k](p, ...a); };
+  return () => Object.assign(fs, was);
+}
+const HISTORY = {
+  'never paused': () => {},
+  'paused in the box': (t) => ownerSets(t, 'pause', 'paused'),
+  'stopped on typed words': (t) => Goal.stopOnOwnerWords({ root: t.root, who: COS, record: ordered(t, 'stop everything'), store: t.root }),
+  'stopped, then resumed': (t) => { HISTORY['stopped on typed words'](t); return ownerSets(t, 'pause', 'off'); },
+  'stopped, resumed, paused': (t) => { HISTORY['stopped, then resumed'](t); return ownerSets(t, 'pause', 'paused'); },
+};
+// what is gone -> [how, whether a resumed team works on]
+const GONE = {
+  nothing: [() => {}, true],
+  'the transcript': [(t) => fs.unlinkSync(t.tr), true],
+  'the right to read the transcript': [(t) => { fs.utimesSync(t.tr, 1, 1); return refuse(t.tr); }, true],
+  'the store': [(t) => fs.rmSync(LOG.opDir(t.root), { recursive: true }), false],
+  'the right to read the records': [(t) => refuse(records(t)), false],
+  'a whole record line': [(t) => rewrite(records(t), '"kind"', '"kinD"'), false],
+  'a whole input line': [(t) => rewrite(inputs(t), '"text"', '"texT"'), false],
+  'team.json': [(t) => fs.unlinkSync(path.join(t.root, '.delivery', 'team', 'team.json')), false],
+  'a whole goal sheet': [(t) => fs.appendFileSync(sheet(t), '<<<'), false],
+};
+test('reads: a pause holds whatever evidence is gone, a resume holds without its transcript, and a team never paused is held by nothing missing', () => {
+  for (const [gone, [take, works]] of Object.entries(GONE)) {
+    for (const [was, make] of Object.entries(HISTORY)) {
+      const t = project();
+      const made = make(t);
+      if (made) assert.equal(made.ok, true, made.error);
+      if (was === 'never paused' && gone !== 'nothing') {
+        // a fresh project, and one that has other settings and records
+        if (gone === 'the store') assert.equal(pausedAt(t), false);
+        ownerSets(t, 'idle_minutes', '40');
+      }
+      const back = take(t);
+      const expected = was === 'never paused' ? gone === 'a whole goal sheet' : was === 'stopped, then resumed' ? !works : true;
+      const say = `${was}; gone: ${gone}`;
+      try {
+        assert.equal(pausedAt(t), expected, say);
+        assert.equal(Boolean(Goal.mergePause(t.root)), expected, `merges, ${say}`);
+      } finally { if (typeof back === 'function') back(); }
+    }
+  }
+});
+
+test('reads: with the transcript gone every field set before keeps its value and show says so; a change still needs the transcript', () => {
+  const t = project();
+  for (const [f, v] of [['budget.weekly_units', '300'], ['approvals', 'owner merges'], ['scope_add', 'garden, shed'], ['scope_remove', 'shed'], ['area_add', 'greenhouse'], ['pause', 'paused'], ['pause', 'off']]) assert.equal(ownerSets(t, f, v).ok, true, f);
+  const values = () => ['budget.weekly_units', 'approvals', 'scope', 'areas', 'pause'].map((f) => Goal.value(t.root, f, { warn: false }));
+  const set = [300, 'owner merges', ['garden'], ['greenhouse'], 'off'];
+  assert.deepEqual(values(), set);
+  assert.ok(!Goal.showLines(t.root).some((l) => /transcript/.test(l)));
+  const yes = t.confirmAsk('stall_hours', '5');
+  fs.unlinkSync(t.tr);
+  assert.deepEqual(values(), set);
+  for (const f of ['budget.weekly_units', 'approvals', 'scope', 'areas', 'pause']) assert.match(Goal.showLines(t.root).find((l) => l.startsWith(`${f}:`)), / \(checked when it was set; its transcript has since been removed\)$/, f);
+  assert.ok(!/transcript/.test(Goal.showLines(t.root).find((l) => l.startsWith('idle_minutes:'))));
+  const r = Goal.set({ root: t.root, who: COS, field: 'stall_hours', value: '5', record: yes });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /unresolved: its transcript/);
+  // every other check still runs on the entry: a box that showed another question
+  const u = project();
+  const { q } = u.ask('stall_hours', '5');
+  const record = u.decide(u.askUser('Is it five hours?', 'Yes'), 'Yes', 'goal:stall_hours=5', [q]);
+  const e = { value: 5, record, ...Goal.bindingOf(u.root, record), window_hours: 24, by: 'chief-of-staff', at: new Date().toISOString() };
+  fs.unlinkSync(u.tr);
+  fs.writeFileSync(sheet(u), JSON.stringify({ version: 2, fields: { stall_hours: e }, history: [{ field: 'stall_hours', ...e }] }));
+  assert.equal(Goal.value(u.root, 'stall_hours', { warn: false }), 2);
+  // and another value in the sheet than the one the owner said Yes to
+  const g = Goal.read(t.root);
+  for (const e of [g.fields['budget.weekly_units'], g.history.find((h) => h.field === 'budget.weekly_units')]) e.value = 900;
+  fs.writeFileSync(sheet(t), JSON.stringify(g));
+  assert.equal(Goal.value(t.root, 'budget.weekly_units', { warn: false }), null);
+});
+
+test('reads: a served product under a home folder stays resumed when the transcript is gone, stays that product\'s resume alone, and is held once the serving project is gone', () => {
+  const home = project();
+  const base = scratch();
+  const [one, two] = [inHome(home, base, 'mara'), inHome(home, base, 'noor')];
+  const deps = machine(home).deps;
+  for (const p of [one, two]) assert.equal(run(home, ['--owner-record', ordered(home, 'pause the team'), '--project', p.root], deps).code, 0);
+  const { q, shown } = askIn(home, one, deps);
+  const id = home.decide(home.askUser(shown, 'Yes'), 'Yes', 'goal:pause=off', [q]);
+  assert.equal(at(home, ['set', 'pause', 'off', '--record', id, '--project', one.root], deps).code, 0);
+  fs.unlinkSync(home.tr);
+  assert.deepEqual([pausedAt(one), pausedAt(two)], [false, true]);
+  fs.copyFileSync(sheet(one), sheet(two));
+  assert.equal(pausedAt(two), true);
+  assert.equal(at(home, ['set', 'pause', 'off', '--record', id, '--project', two.root], deps).code, 1);
+  fs.renameSync(home.root, `${home.root}-moved`);
+  assert.deepEqual([pausedAt(one), pausedAt(two)], [true, true]);
+});
+
+test('reads: a pause in the history holds where the field was taken out of the sheet, or something else was put in its place', () => {
+  const t = project();
+  HISTORY['stopped, resumed, paused'](t);
+  const g = Goal.read(t.root);
+  const stop = g.fields.pause.record;
+  for (const pause of [undefined, g.history.find((h) => h.value === 'off'), { value: 'off' }]) {
+    fs.writeFileSync(sheet(t), JSON.stringify({ version: 2, fields: { pause }, history: g.history }));
+    const p = Goal.activePause(t.root, { warn: false });
+    assert.deepEqual([p.paused, p.by], [true, stop]);
+  }
+});
+
+test('reads: a pause whose own record speaks against it holds nobody', () => {
+  const R = require('./lib/operator-records.js');
+  const revoked = project();
+  ownerSets(revoked, 'pause', 'paused');
+  R.revoke({ projectRoot: revoked.root, target: Goal.read(revoked.root).fields.pause.record, cite: revoked.say('resume work'), quote: 'resume work', statement: 'revoked', by: COS_BY });
+  fs.unlinkSync(revoked.tr);
+  assert.equal(pausedAt(revoked), false);
+  // a No, and a Yes to another value, written into the sheet as a pause
+  for (const [asked, answer] of [['paused', 'No'], ['off', 'Yes']]) {
+    const t = project();
+    const record = t.confirmAsk('pause', asked, { answer });
+    const e = { value: 'paused', record, ...Goal.bindingOf(t.root, record), window_hours: 24, by: 'chief-of-staff', at: new Date().toISOString() };
+    fs.writeFileSync(sheet(t), JSON.stringify({ version: 2, fields: { pause: e }, history: [{ field: 'pause', ...e }] }));
+    for (const take of [() => {}, () => fs.unlinkSync(t.tr)]) { take(); assert.equal(pausedAt(t), false, `${asked} ${answer}`); }
+  }
+});
+
+test('reads: a stop on words said after the Yes wins over the resume, as it does when the resume is set', () => {
+  const t = project();
+  HISTORY['stopped on typed words'](t);
+  const yes = t.confirmAsk('pause', 'off');
+  HISTORY['stopped on typed words'](t);
+  assert.match(Goal.set({ root: t.root, who: COS, field: 'pause', value: 'off', record: yes }).error, /the newer word holds/);
+  const g = Goal.read(t.root);
+  const e = { value: 'off', record: yes, ...Goal.bindingOf(t.root, yes), window_hours: 24, by: 'chief-of-staff', at: new Date().toISOString() };
+  const written = (over) => { const x = { ...e, ...over }; fs.writeFileSync(sheet(t), JSON.stringify({ version: 2, fields: { pause: x }, history: [...g.history, { field: 'pause', ...x }] })); };
+  for (const over of [{}, { said: new Date(Date.now() + 9e6).toISOString() }]) {
+    written(over);
+    assert.match(Goal.activePause(t.root, { warn: false }).held, /the owner stopped the team in dec-\S+ after the Yes in dec-\S+, and the newer word holds/);
+    assert.equal(Goal.offHolds(t.root, Goal.read(t.root).fields.pause), false);
+  }
+  fs.writeFileSync(sheet(t), JSON.stringify({ version: 2, ...g }));
+  assert.equal(ownerSets(t, 'pause', 'off').ok, true);
+  assert.equal(pausedAt(t), false);
+});
+
+test('a damaged goal sheet holds the team, says what is damaged and how to repair it, is never written over, and an order to stop starts a new one', () => {
+  for (const text of ['{ half', '', '[]', '{"fields":[]}', '{"history":{}}', '{"history":[null]}']) {
+    const t = project();
+    ownerSets(t, 'pause', 'paused');
+    fs.writeFileSync(sheet(t), text);
+    const p = Goal.activePause(t.root, { warn: false });
+    assert.equal(p.paused, true, text);
+    assert.match(Goal.mergePause(t.root), /^the owner's pause cannot be read \(\.delivery\/goal\.json is not /);
+    assert.match(p.by, /^the goal sheet cannot be read: \.delivery\/goal\.json is not (JSON|a goal sheet); look\.js names the way to put it back; [^\n]*$/);
+    assert.match(goal.main(['show'], { who: { root: t.root, ...COS }, bd: { show: () => null } }).out, /^the goal sheet cannot be read: /m);
+    for (const [f, v] of [['pause', 'off'], ['idle_minutes', '40']]) assert.match(ownerSets(t, f, v).error, /cannot be read .* so nothing is written over it/);
+    assert.equal(fs.readFileSync(sheet(t), 'utf8'), text);
+    assert.equal(HM.heldByStop(t.root, 'chief-of-staff'), null, 'the way to the owner stays open');
+    assert.equal(run(t, ['--owner-record', ordered(t, 'stop everything')], machine(t).deps).code, 0);
+    assert.equal(Goal.read(t.root).damaged, undefined);
+    assert.equal(pausedAt(t), true);
+    const kept = fs.readdirSync(path.join(t.root, '.delivery')).filter((f) => f.startsWith('goal.json.damaged-'));
+    assert.deepEqual(kept.map((f) => fs.readFileSync(path.join(t.root, '.delivery', f), 'utf8')), [text]);
+    assert.equal(ownerSets(t, 'pause', 'off').ok, true);
+    assert.equal(pausedAt(t), false);
+  }
 });

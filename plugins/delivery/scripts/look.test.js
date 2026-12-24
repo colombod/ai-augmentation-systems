@@ -578,7 +578,7 @@ test('a way back is offered only when it is one: git\'s copy is read first, and 
   git('commit', '-q', '-am', 'damaged');
   r = m.one();
   assert.doesNotMatch(r.out, /checkout HEAD/);
-  assert.match(r.out, /Keep a copy of the damaged file, then say again whether the team is paused or stopped[^\n]*\n   cp /);
+  assert.match(r.out, /Keep a copy of the damaged file, then say again that the team is paused or stopped: that starts a new file\.[^\n]*\n   cp /);
   m.write(goal, { fields: {} });
   const team = path.join(root, '.delivery', 'team', 'team.json');
   fs.writeFileSync(team, '<<<<<<< HEAD\n{');
