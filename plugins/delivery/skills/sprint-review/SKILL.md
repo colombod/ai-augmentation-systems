@@ -71,6 +71,8 @@ In a team, `node ${CLAUDE_PLUGIN_ROOT}/scripts/review.js look-back` prints a tex
 - **The owner first.** Where did they correct, repeat themselves or ask why? Each time teaches something: it becomes a change, or a reason why not.
 - **Read what happened, not what was reported**: records, transcripts, the code. Compare what was promised with what exists.
 - **Doubt the conclusion, your own first.** What would have to be true for it to be wrong? Look for that.
+- **Try to prove one pass wrong**: the item whose pass matters most to the owner. Open the change itself, work through what it does on one real case of theirs, at real size, and compare with the truth. A note that it passed, or that names a remaining fault, is where you start, not the answer.
+- **Say where the time went**: from the recorded times, the longest wait, what it waited for, and what would have avoided it.
 - **Could this check have failed?** One that cannot fail proves nothing. Was it tried where the team works, and at the size of real use?
 - **A fault that came back** needs another method, not another repair.
 - **Say what you got wrong**, and what rests on one case.

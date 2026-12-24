@@ -3,7 +3,8 @@
 // one time are one sprint. While LIMIT finished items of declared sprints wait, a new list and the first
 // `ready.js --record` of a new item are refused; a claim never is, it is only told. The way on is a look back
 // (`review.js look-back`, done by a new subagent, whose own transcript shows what it was given and when it began) or the
-// owner's Yes to skip it. The owner's messages are read from this machine's transcripts each time and written nowhere.
+// owner's Yes to skip it. The owner's messages are read from this machine's transcripts each time and
+// written by this plugin to no project, tracker, record or log (Claude Code's own transcript of the reader holds them).
 const fs = require('fs');
 const path = require('path');
 const G = require('./gates.js');
@@ -39,27 +40,33 @@ function late(d, bead, fixOf) {
   return w.length >= LIMIT ? w : [];
 }
 // A list: { held: what it waits for, runs: the sprint it may be }, or { at: the time to write }. One that shares an item
-// with the last sprint, and urgent work while that sprint runs, add to it. While enough items wait, a list with more new
-// items than it carries over from a running sprint is a new one, else one item left over would keep the hold away for good
+// with the last sprint, and urgent work while that sprint runs, add to it. While enough items wait, new items are held as
+// late() holds one, and a list with more of them than it carries over unfinished is a new sprint: else one item left over,
+// or one urgent item declared alone, would keep the hold away for good
 function declare(d, items, fixOf, now) {
   const carried = items.filter((b) => d.last.some((x) => x.id === b.id));
   const fresh = items.filter((b) => !carried.includes(b) && !free(b, fixOf));
-  if (d.waiting.length >= LIMIT && fresh.length > (d.running ? carried.length : 0)) return { held: d.waiting, runs: d.running ? d.last : [] };
+  const older = d.waiting.filter((b) => !d.running || !d.last.includes(b));
+  if (fresh.length && older.length >= LIMIT) return { held: d.waiting, runs: [] };
+  if (d.waiting.length >= LIMIT && fresh.length > carried.filter((b) => !ended(b)).length) return { held: d.waiting, runs: d.last.filter((b) => !ended(b)) };
   return { at: carried.length || (!fresh.length && d.running) ? stamp(d.last[0]) : now };
 }
 // The project whose Chief of Staff answers for this one, or null
 const serving = (root) => { try { const M = require('./manifest.js'); return M.servingProject(M.loadManifest(root).team); } catch (err) { return null; } };
-// A command of the Chief of Staff, as they type it: one who serves this project from another names this one
+// A command of the Chief of Staff, as they type it: one who serves this project from another names this one. who: null
+// when that other project is not there
 function byChief(script, args, root) {
   const home = serving(root);
+  if (home && !fs.existsSync(path.join(home, '.delivery', 'team'))) return { who: null, home, run: R.cmd(script, args, root) };
   return { who: home ? `the Chief of Staff of ${path.basename(home)} (who serves this project)` : 'the Chief of Staff', run: R.cmd(script, `${args}${home ? ` --project ${require('./plugin-root.js').shellPath(root)}` : ''}`, home || root) };
 }
 function holdText(items, root, runs = []) {
   const skip = byChief('goal.js', 'ask look_back skip', root);
   return [`${items.length} finished items of declared sprints have not been looked back at: ${ids(items)}.`,
     `Run ${R.cmd('review.js', 'look-back', root)} and give what it prints to a new subagent.`,
-    `Or the owner skips it: ask ${skip.who} to run ${skip.run}, which prints the question for them.`,
-    ...(runs.length ? [`Only if this list adds to the sprint that still runs (${ids(runs.filter((b) => !ended(b)))}): name that sprint's items too, with no more new ones than those: ${R.cmd('ready.js', `--sprint ${ids(runs, ' ')} <new item>`, root)}`] : [])].join('\n');
+    skip.who ? `Or the owner skips it: ask ${skip.who} to run ${skip.run}, which prints the question for them.`
+      : `The owner cannot skip it now: the Chief of Staff's project that .delivery/team/team.json names in served_by is not there (${skip.home}).`,
+    ...(runs.length ? [`Only if this list adds to the sprint that still runs (${ids(runs)}): name what it still has to do, with no more new items than those: ${R.cmd('ready.js', `--sprint ${ids(runs, ' ')} <new item>`, root)}`] : [])].join('\n');
 }
 
 // ---- who looks back ----
@@ -112,7 +119,7 @@ function ownerWords(root, since) {
         if (T.formatStatus(read) !== 'ok') throw new Error('unknown format');
         out.sessions++;
         for (const i of read.inputs.filter((x) => x.source === 'human' && time(x.timestamp) > Math.max(since, time(T.startedAt(f))))) {
-          if (!seen.has(i.timestamp + i.text)) out.said.push({ at: i.timestamp, to: roles.has(dir) ? path.basename(dir).split('-team-').pop() : 'a plain session', text: flat(i.text) });
+          if (!seen.has(i.timestamp + i.text)) out.said.push({ at: i.timestamp, to: roles.has(dir) ? path.basename(dir).split('-team-').pop() : 'a plain session', q: i.asked && i.asked.question, text: flat(i.text) });
           seen.add(i.timestamp + i.text);
         }
       } catch (err) { out.unread++; }
@@ -125,7 +132,7 @@ function ownerWords(root, since) {
       const all = L.listInputs(home);
       const person = L.personCheck(all);
       if (!L.listHosts(home).length || !L.verifyInputs(home).ok) out.chief = home;
-      for (const i of all.filter((x) => person(x) && (x.role || x.instance) === 'chief-of-staff' && time(x.ts) > since)) { out.shared = true; out.said.push({ at: i.ts, to: 'the Chief of Staff, who also serves other products', text: flat(i.text) }); }
+      for (const i of all.filter((x) => person(x) && (x.role || x.instance) === 'chief-of-staff' && time(x.ts) > since)) { out.shared = true; out.said.push({ at: i.ts, to: 'the Chief of Staff, who also serves other products', q: i.asked && i.asked.question, text: flat(i.text) }); }
     } catch (err) { out.chief = home; }
   }
   out.said.sort((a, b) => time(a.at) - time(b.at));
@@ -141,7 +148,7 @@ function records(root, items) {
   for (const b of items) {
     const m = meta(b);
     const times = Object.entries({ declared: stamp(b), ready: m.ready_at, started: b.started_at, merged: m.merged_at, deployed: m.deployed_at, [b.status]: b.closed_at }).filter(([, t]) => t).map(([k, t]) => `${k} ${t.slice(0, 16)}`);
-    lines.push(`- ${b.id} "${b.title}" (${b.type}, by ${G.authorsOf(b).actors.map(R.norm).join(', ') || 'nobody on record'}): ${times.join(', ')}${m.merged_pr ? `; PR ${m.merged_pr}` : ''}`);
+    lines.push(`- ${b.id} "${b.title}" (${b.type}, by ${G.authorsOf(b).actors.map(R.norm).join(', ') || 'nobody on record'}): ${times.join(', ')}${m.merged_pr ? `; PR ${m.merged_pr}` : ''}${b.closed_at && time(stamp(b)) > time(b.closed_at) ? '. Declared after it was closed: only written down late, nothing to look into' : ''}`);
     for (const p of prs.filter((x) => String(m.merged_pr) === x.pr || x.rows.some((q) => (q.beads || []).includes(b.id)))) for (const r of p.rows) if (r.type === 'review' || r.type === 'sent-back') say(r.id, r.type === 'review' ? `${r.result} by ${r.reviewer}: ${r.summary}` : `sent back for ${r.reason}: ${r.note || 'no note'}`);
     for (const r of G.readEvidenceChecked(root, b.id).rows) if (r.type === 'row') say(r.id, `criterion ${r.criterion} ${r.result}, by ${r.by}`);
     for (const w of warned) if (w.bead === b.id) say(w.id, `${w.kind}: ${w.detail}`);
@@ -209,14 +216,15 @@ function main(a, who, { bd, now = new Date().toISOString(), verifyRecord, publis
   const [, what, ...named] = a._;
   if (!d.waiting.length) return { code: 0, out: 'No finished item of a declared sprint waits for a look back.' };
   const other = aloneStep('facts', d.waiting, root);
-  if (!what) return { code: 0, out: `Give a new subagent this text, unchanged and with nothing added:\n\n${brief(d.waiting, root)}\n\nIf this session has no subagents, ask a role that did not write, build, check or manage the work, such as ${other.who}, to run ${other.run}. The record then says that it was not independent.` };
+  const someone = `a role that did not write, build, check or manage the work${other.who ? `, such as ${other.who},` : ''}`;
+  if (!what) return { code: 0, out: `If this session has no subagents, ask ${someone} to run ${other.run}. The record then says that it was not independent.\nElse give a new subagent the two lines between the marks, unchanged and with nothing added:\n\n----- the text for the subagent begins -----\n${brief(d.waiting, root)}\n----- the text for the subagent ends -----` };
   if (!['facts', 'record'].includes(what) || !named.length || (what === 'record' && !a.findings)) return { code: 2, out: 'usage: review.js look-back | look-back facts <item>... [--alone] | look-back record <item>... --findings <file, or - for stdin> [--alone]' };
   const found = new Set(named.map((id) => (itemOf(id) || {}).id));
   const items = d.waiting.filter((b) => found.has(b.id));
   // read by a subagent too, which must not start another one
   const again = `If you were started for this look back, stop here and report this line. Whoever started it runs ${R.cmd('review.js', 'look-back', root)} and gives what it prints to a new subagent`;
   if (items.length !== (what === 'facts' ? d.waiting.length : found.size)) return refuse(`${named.join(', ')}: not the items that wait now (${ids(d.waiting)})`, again);
-  if (a.alone && didIt(who, items)) return refuse(`${who.instance} may have written, built, checked or managed this work`, `Ask a role that did not, such as ${other.who}, to run ${other.run}`);
+  if (a.alone && didIt(who, items)) return refuse(`${who.instance} may have written, built, checked or managed this work`, `Ask ${someone} to run ${other.run}`);
   const by = a.alone ? { id: who.instance, did: true } : critic(brief(items, root), what, Math.max(...items.map((b) => time(b.closed_at))));
   if (!by || by.early) return refuse(by ? 'the subagent began before the last item was finished' : 'no subagent of this session was given exactly the text for these items', again);
   if (!by.did) return refuse(what === 'facts' ? 'the owner\'s messages are printed to the subagent only, and it has not run this yet' : 'the subagent records what it found itself, and it has not run this yet', 'If you are the subagent, run it once more');
@@ -228,7 +236,7 @@ function main(a, who, { bd, now = new Date().toISOString(), verifyRecord, publis
     return { code: 0, out: ['1. THE OWNER FIRST',
       `${own.said.length} message(s) since ${new Date(since).toISOString().slice(0, 16)}, from ${own.sessions} session(s) on this machine${own.shared ? ' and from the Chief of Staff who serves this project' : ''}. They are for you alone: do not copy, quote or send them.`,
       ...(own.shared ? [`That Chief of Staff also serves other products: leave out what is not about ${path.basename(root)}.`] : []),
-      ...own.said.map((s) => `- ${s.at.slice(0, 16)} to ${s.to}: ${clip(s.text, LONG)}`),
+      ...own.said.map((s) => `- ${s.at.slice(0, 16)} to ${s.to}${s.q ? `, asked "${clip(flat(s.q), 300)}"` : ''}: ${clip(s.text, LONG)}`),
       `Not read: sessions on other machines${own.unread ? `, and ${own.unread} here that could not be read` : ''}.`,
       ...(own.chief ? [`Not read, or not whole: what the owner wrote to the Chief of Staff who serves this project (${own.chief}).`] : []),
       '', '2. WHAT IS ON RECORD (bd show <item> and the pull request hold more)', ...rec.lines, '', '3. HOW TO LOOK', habits(), '', '4. HAND IT IN',

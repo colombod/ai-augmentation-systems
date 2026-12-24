@@ -675,8 +675,9 @@ tight; block only on serious divergence, otherwise warn (R-34, R-36, R-41, R-23,
   to err towards asking the owner; an answer that says it in words it does not know is read as a place.
 - **Looking back at a sprint.** `ready.js --sprint`, run by the Delivery Manager, writes one time on its items
   (`metadata.declared_at`): they are one sprint. A list that shares an item with the last sprint adds to it, and so does
-  a list of urgent work while that sprint runs. But while four finished items wait, a list with more new items than it
-  carries over from the running sprint is a new one, and is refused; naming the whole running sprint makes room. While four or more finished items of declared sprints (closed, cut, or
+  a list of urgent work while that sprint runs. But while four finished items wait, a list with more new items than
+  unfinished ones it carries over from the running sprint is a new one, and is refused; so is any new item while four of them
+  are from sprints before the running one. While four or more finished items of declared sprints (closed, cut, or
   set aside after they began) wait for a look back, two things are refused: a new list, and the first `ready.js --record`
   of an item that is in no declared sprint (there the items of a sprint that still runs do not count). Never refused: a claim
   (whoever claims such an item is told), the `--record` of a bug, and priority 0, a linked fix, an item with an `a3` or an
@@ -686,8 +687,9 @@ tight; block only on serious divergence, otherwise warn (R-34, R-36, R-41, R-23,
   last look back (since a day before the first declaration, when there is none), the reviews, checks and warnings on
   record with their ids, and how to look. The owner's messages come from this machine's transcripts, of the role sessions and
   of plain sessions inside the project's folder, and, where another project's Chief of Staff serves this one, from what that
-  project captured of the owner's messages to them, about whatever product. They are printed and stored nowhere; one line
-  says what was not read. `facts` and `record` are refused until the subagent has run each itself; after that the tool cannot
+  project captured of the owner's messages to them, about whatever product. An answer to a question box is printed with its question.
+  They are printed only: this plugin writes them to no project, tracker, record or log, but Claude Code's own transcript of
+  whoever reads them holds them. One line says what was not read. `facts` and `record` are refused until the subagent has run each itself; after that the tool cannot
   tell the subagent from the session that started it. `look-back record <items> --findings <file or ->` writes one row to
   `.delivery/reviews/prs/look-back/` (`review.js show look-back`): the ids read, what the owner's messages teach and what
   became of it, and up to three lessons, each with evidence, cause, change, role, area, sign, state and the open item

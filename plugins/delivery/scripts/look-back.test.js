@@ -88,13 +88,14 @@ test('one item left over does not hold the hold away: a list with more new items
   w.done(names(4), 4);
   const r = await w.sprint(['or-5', 'or-n-1', 'or-n-2'], 5);
   assert.equal(r.code, 1);
-  assert.match(r.out, /^Only if this list adds to the sprint that still runs \(or-5\): name that sprint's items too, with no more new ones than those: `node \S+(?: ready\.js|ready\.js) --sprint or-1 or-2 or-3 or-4 or-5 <new item>`$/m);
+  assert.match(r.out, /^Only if this list adds to the sprint that still runs \(or-5\): name what it still has to do, with no more new items than those: `node \S+(?: ready\.js|ready\.js) --sprint or-5 <new item>`$/m);
   assert.equal(w.stamp('or-n-1'), undefined);
-  assert.equal((await w.sprint([...names(5), 'or-n-1', 'or-n-2'], 6)).code, 0, 'what it says goes');
-  assert.equal(w.stamp('or-n-2'), at(0));
+  assert.equal((await w.sprint([...names(5), 'or-n-1', 'or-n-2'], 6)).code, 1, 'finished items named again make no room');
+  assert.equal((await w.sprint(['or-5', 'or-n-1'], 6)).code, 0, 'what it says goes');
+  assert.equal(w.stamp('or-n-1'), at(0));
   assert.equal((await w.sprint(['or-5', 'or-p0', 'or-n-3'], 6)).code, 0, 'urgent work does not count as new');
   // once nothing of it runs, no list adds to it; the same list shown again is no new one
-  w.done(['or-5', 'or-n-1', 'or-n-2', 'or-n-3', 'or-p0'], 7);
+  w.done(['or-5', 'or-n-1', 'or-n-3', 'or-p0'], 7);
   const over = await w.sprint(['or-1', 'or-n-4'], 8);
   assert.equal(over.code, 1);
   assert.doesNotMatch(over.out, /Only if this list adds/);
@@ -105,6 +106,18 @@ test('one item left over does not hold the hold away: a list with more new items
   v.done(names(3), 1);
   assert.equal((await v.sprint(['or-4', ...names(4, 'or-n')], 2)).code, 0);
   assert.equal(v.stamp('or-n-4'), at(0));
+});
+
+test('one urgent item declared alone lets no new story in, by the list or by --record', async () => {
+  const w = await four([item('or-p0', { priority: 0 }), item('or-p1', { priority: 0 })]);
+  assert.equal((await w.sprint(['or-p0'], 6)).code, 0);
+  for (const list of [['or-p0', 'or-8'], ['or-p0', 'or-p1', 'or-8']]) {
+    const r = await w.sprint(list, 7);
+    assert.equal(r.code, 1, list.join());
+    assert.doesNotMatch(r.out, /Only if this list adds/);
+  }
+  assert.equal((await w.record('or-8', 7)).code, 1);
+  assert.equal((await w.sprint(['or-p0', 'or-p1'], 7)).code, 0);
 });
 
 test('nothing declared, nothing due; items dropped before anyone began them teach nothing', async () => {
@@ -210,7 +223,7 @@ const look = (w, argv, { role = 'delivery-lead', instance, ...deps } = {}) => {
   const a = { _: ['look-back', ...argv.filter((x) => !x.startsWith('--') && !/\.json$/.test(x))], alone: argv.includes('--alone'), findings: argv.find((x) => /\.json$/.test(x)) };
   return LB.main(a, w.who(role, instance), { bd: w.bd, publish: () => '', ...deps });
 };
-const textOf = (out) => /nothing added:\n\n([\s\S]*?)\n\nIf this session/.exec(out)[1];
+const textOf = (out) => /\n----- the text for the subagent begins -----\n([\s\S]*?)\n----- the text for the subagent ends -----$/.exec(out)[1];
 const findings = (w, x) => { const f = path.join(w.root, '..', `${path.basename(w.root)}-f.json`); fs.writeFileSync(f, JSON.stringify(x)); return f; };
 const LESSON = { evidence: ['or-1'], cause: 'the story and its test share one idea', change: 'someone else adds a counter-example', role: 'product-manager', area: 'recipes', sign: 'no review sends work back for a wrong rule', item: 'or-8' };
 const GOOD = { read: names(4), owner: [], lessons: [] };
@@ -225,6 +238,9 @@ test('review.js look-back: a text for a new subagent, the facts for it alone, an
   const ROLE = 'I asked for the shopping list twice now';
   s.write(w.root, 'bbbbbbbb-1', [s.said(PLAIN, s.soon())]);
   s.write(path.join(w.root, 'sub'), 'bbbbbbbb-2', [s.said('from a folder inside it', s.soon(61))]);
+  const Q = 'Which export do you want first?';
+  s.write(w.root, 'bbbbbbbb-1', [{ type: 'assistant', uuid: 'q1', timestamp: s.soon(), message: { role: 'assistant', content: [{ type: 'tool_use', id: 'tq', name: 'AskUserQuestion', input: { questions: [{ question: Q, header: 'Export', multiSelect: false, options: [{ label: 'The printed one', description: 'x' }, { label: 'The file', description: 'x' }] }] } }] } },
+    { type: 'user', uuid: 'q2', promptId: 'pq', timestamp: s.soon(63), sourceToolAssistantUUID: 'q1', toolUseResult: { questions: [{ question: Q }], answers: { [Q]: 'The printed one' } }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tq', content: `The user answered: "${Q}"="The printed one".` }] } }]);
   s.write(`${w.root}-other`, 'bbbbbbbb-3', [s.said('another project altogether', s.soon())]);
   s.write(`${w.root}-team/delivery-lead`, SID, [s.said(ROLE, s.soon(62)), { type: 'user', origin: { kind: 'peer' }, isMeta: true, uuid: 'p', timestamp: s.soon(), message: { role: 'user', content: 'a peer said this' } }]);
   R.append(w.root, 7, { type: 'request', beads: ['or-2'], at: at(3) }, 'delivery-lead');
@@ -249,8 +265,11 @@ test('review.js look-back: a text for a new subagent, the facts for it alone, an
   const by = s.agent(text, { when: s.soon(2), ran: ['facts'], ahead: true });
   const f = facts();
   assert.equal(f.code, 0, f.out);
-  assert.match(f.out, /^1\. THE OWNER FIRST\n3 message\(s\) since /);
+  assert.match(f.out, /^1\. THE OWNER FIRST\n4 message\(s\) since /);
   for (const m of [PLAIN, ROLE, 'from a folder inside it']) assert.ok(f.out.includes(m), m);
+  assert.match(f.out, /to a plain session, asked "Which export do you want first\?": The printed one$/m);
+  assert.match(f.out, /\*\*Try to prove one pass wrong\*\*[\s\S]*\*\*Say where the time went\*\*/);
+  assert.match(f.out, /^- or-1 .*closed \S+$/m);
   assert.ok(!/another project altogether|a peer said this|: go$/m.test(f.out));
   assert.match(f.out, /^Not read: sessions on other machines\.$/m);
   assert.match(f.out, /^ {2}rv-7-delivery-lead-2: changes by r1: the count is wrong for one line$/m);
@@ -277,7 +296,7 @@ test('review.js look-back: a text for a new subagent, the facts for it alone, an
   const ok = look(w, ['record', ...names(4), findings(w, { read: [...names(4), 'rv-7-delivery-lead-2'], owner: [{ teaches: `cooks at ${['', 'home', 'someone', 'x'].join('/')} notice a missing line at once`, became: 'or-9' }, { teaches: 'an answer has to stay found', became: 'not done: the list ships next' }], lessons: [{ ...LESSON, evidence: ['ev-or-3-1'], state: 'proven', words: PLAIN }] })], { now: s.soon(100) });
   assert.equal(ok.code, 0, ok.out);
   const [row] = R.read(w.root, 'look-back').rows;
-  assert.deepEqual([row.id, row.items, row.independent, row.reviewer, row.owner_messages], ['rv-look-back-delivery-lead-1', names(4), true, by, 3]);
+  assert.deepEqual([row.id, row.items, row.independent, row.reviewer, row.owner_messages], ['rv-look-back-delivery-lead-1', names(4), true, by, 4]);
   assert.deepEqual(row.lessons, [{ evidence: ['ev-or-3-1'], cause: LESSON.cause, change: LESSON.change, role: LESSON.role, area: LESSON.area, sign: LESSON.sign, item: 'or-8', state: 'open' }]);
   assert.equal(row.owner[0].teaches, 'cooks at ~/x notice a missing line at once', 'scrubbed');
   // no message of the owner's anywhere in the project
@@ -319,6 +338,15 @@ test('a slow tracker is said, with no usage line, and a list that takes longer t
   assert.equal(before, 0, 'the one list has its own time limit, not a hook\'s');
 });
 
+test('an item declared after it was closed is said to be, so nobody looks into it', async (t) => {
+  const w = await four();
+  sessions(t, w);
+  w.set('or-1', { metadata: { declared_at: at(6) } });
+  const out = look(w, ['facts', ...names(4), '--alone'], { role: 'chief-of-staff' }).out;
+  assert.match(out, /^- or-1 .*\. Declared after it was closed: only written down late, nothing to look into$/m);
+  assert.equal(out.match(/Declared after it was closed/g).length, 1);
+});
+
 test('without subagents a role that did none of the work runs it, and the record says so', async (t) => {
   const w = await four();
   const s = sessions(t, w);
@@ -327,7 +355,7 @@ test('without subagents a role that did none of the work runs it, and the record
   for (const role of ['delivery-lead', 'product-manager', 'builder', 'reality-checker', 'tech-writer']) {
     const r = look(w, ['facts', ...names(4), '--alone'], { role });
     assert.equal(r.code, 1, role);
-    assert.match(r.out, /may have written, built, checked or managed this work\.\nAsk a role that did not, such as the Chief of Staff, to run `node .* --alone`/);
+    assert.match(r.out, /may have written, built, checked or managed this work\.\nAsk a role that did not write, build, check or manage the work, such as the Chief of Staff, to run `node .* --alone`/);
   }
   const f = look(w, ['facts', ...names(4), '--alone'], { role: 'chief-of-staff' });
   assert.match(f.out, /the totals are still wrong on my phone/);
@@ -440,8 +468,31 @@ test('what the owner told the serving Chief of Staff and cannot be read is said 
   const team = JSON.parse(fs.readFileSync(file, 'utf8'));
   assert.doesNotMatch(look(w, ['facts', ...names(4)]).out, /Chief of Staff who serves/);
   fs.writeFileSync(file, JSON.stringify({ ...team, roles: [...team.roles.filter((r) => r.id !== 'chief-of-staff'), { id: 'chief-of-staff', brief: 'delivery/chief-of-staff', host: 'pc', model: 'opus', retired: true, served_by: '/nowhere/kitchen' }] }));
+  // nobody who cannot be reached is named, and the way that is left is
+  const held = (await w.sprint(['or-8'], 9)).out;
+  assert.match(held, /review\.js look-back` and give what it prints[^\n]*\nThe owner cannot skip it now: the Chief of Staff's project that \.delivery\/team\/team\.json names in served_by is not there \(\/nowhere\/kitchen\)\.$/);
+  for (const o of [held, look(w, []).out]) assert.doesNotMatch(o, /ask the Chief of Staff|such as/);
   const out = look(w, ['facts', ...names(4)]).out;
   assert.match(out, /^Not read, or not whole: what the owner wrote to the Chief of Staff who serves this project \(\/nowhere\/kitchen\)\.$/m);
+});
+
+test('the owner\'s Yes skips it for a product whose path the store saves filtered', async () => {
+  const goal = require('./goal.js');
+  const { scrub } = require('./lib/pii.js');
+  const home = goalProject();
+  const served = path.join(fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lb-'))), 'cooks+', 'home', 'someone', 'orchard');
+  fs.mkdirSync(path.join(served, '.delivery', 'team'), { recursive: true });
+  fs.writeFileSync(path.join(served, '.delivery', 'team', 'team.json'), JSON.stringify({ project: 'orchard', prefix: 'or', roles: [{ id: 'chief-of-staff', retired: true, served_by: home.root }] }));
+  git(served, 'init', '-q'); git(served, 'add', '-A'); git(served, 'commit', '-qm', 'x');
+  assert.notEqual(scrub(served), served);
+  // operator.js ask stores the question filtered; the owner reads it whole
+  const run = (argv) => goal.main([...argv, '--project', served], { cwd: home.root, env: {}, who: { root: home.root, team: TEAM, roleId: 'chief-of-staff', instance: 'chief-of-staff' }, recordQuestion: ({ text }) => home.ask('look_back', 'skip', { text: scrub(text) }).q });
+  const asked = run(['ask', 'look_back', 'skip']);
+  assert.equal(asked.code, 0, asked.out);
+  const yes = home.decide(home.askUser(JSON.parse(asked.out.split('\n')[1]).questions[0].question, 'Yes'), 'Yes', 'goal:look_back=skip', [/Question (\S+):/.exec(asked.out)[1]]);
+  const set = run(['set', 'look_back', 'skip', '--record', yes]);
+  assert.equal(set.code, 0, set.out);
+  assert.equal(require('./lib/goal.js').value(served, 'look_back'), 'skip');
 });
 
 // the lists two real teams gave ready.js --sprint, in their order, with the times shortened to hours
