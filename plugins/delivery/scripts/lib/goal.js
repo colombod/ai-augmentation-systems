@@ -204,7 +204,10 @@ function recordProblem(root, field, value, record, verifyRecord, judge, windowHo
   const asked = Array.isArray(head.answers_questions) ? head.answers_questions : [];
   if (asked.length) {
     const text = questionText(field, value, { product });
-    if (text === null || asked.length !== 1 || asked[0].text !== text) return `${record} answers a question that is not goal.js's question for ${field} = ${shown(value)} (goal.js ask ${field} <value>)`;
+    // operator.js stores the question without home folders, addresses or keys (pii.js), so the two are compared that
+    // way; which product the owner was asked about is read below, from the question as the box showed it
+    const { scrub } = require('./pii.js');
+    if (text === null || asked.length !== 1 || scrub(asked[0].text) !== scrub(text)) return `${record} answers a question that is not goal.js's question for ${field} = ${shown(value)} (goal.js ask ${field} <value>)`;
     const input = (v.chain || []).find((h) => h.kind === 'input') || {};
     // the only proof the owner was shown it: a question box answer to that exact text, with exactly the
     // options Yes and No, single choice, and Yes chosen. A typed yes never counts: the question in a
@@ -217,7 +220,10 @@ function recordProblem(root, field, value, record, verifyRecord, judge, windowHo
     if (c.verdict === 'unresolved') return `confirmation ${input.id} unresolved: ${c.reason}`;
     if (c.verdict !== 'verified') return `confirmation ${input.id} refused: ${c.reason}`;
     const a = C.fieldsOf(input.asked);
-    const box = a.question === text && same(a.choices, ['Yes', 'No']) && a.multiSelect === false;
+    // the owner's Yes counts for the question they were shown, whole: a /1 confirmation gives it from this machine's own
+    // transcript, where nothing was taken out of a path; a capture from before the contract, only as it was stored
+    if (c.major !== 0 && scrub(a.question) === scrub(text) && c.question !== text) return `the question the owner answered in ${record} is not goal.js's question for ${field} = ${shown(value)}${product ? ` for ${product}` : ''}: ask that one (goal.js ask ${field} <value>${product ? ` --project ${product}` : ''})`;
+    const box = (c.major === 0 ? a.question : c.question) === text && same(a.choices, ['Yes', 'No']) && a.multiSelect === false;
     if (!box) return `the owner did not answer goal.js's question in a Yes/No question box (AskUserQuestion with the input goal.js ask prints) in ${record}`;
     if (input.text !== 'Yes' || (c.major !== 0 && a.answer !== 'Yes')) return `the owner's answer in ${record} is not Yes`;
     // a /1 record that names what it may decide decides only that
