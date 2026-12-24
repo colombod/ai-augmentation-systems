@@ -659,7 +659,7 @@ tight; block only on serious divergence, otherwise warn (R-34, R-36, R-41, R-23,
   '<ids or features>' --leaves '<queued ids>' --reaches '<where its use will be seen, or ask whom>'`. A reference may
   carry plain words, `<id> (recipe scaling)`; `--name` gives a technical title a plain one, on a finished item too. There being none is an
   answer with its reason: `nothing: <why>`, `one-off: <what a customer gains>`, `nobody: <why not yet>`. A `bug` of size
-  S (its label, else its story file) needs the first and the third. Checked: an answer is not empty or a placeholder,
+  S (its label, else its story file) needs the first and the third, and ranks as a one-off for the second. Checked: an answer is not empty or a placeholder,
   and the items and features it names exist (features of `.delivery/feature-map.json`, which each merge writes, so a role without a product
   checkout can name them; what it lacks is looked for at the HEAD of the role's product checkout); not that it is true, wise or in plain words.
 - **Where they are asked for.** `ready.js <bead> --record` refuses an item with no `ready_hash` that is not in progress

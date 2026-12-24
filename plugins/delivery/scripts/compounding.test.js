@@ -267,6 +267,12 @@ test('plan.js select ranks by what an item draws on, then what it leaves, then i
   const unbuilt = { ...st('or-18', 'S', { draws_on: 'or-70', leaves_behind: 'or-71', reaches: 'nobody: the page ships next month' }), priority: 4 };
   const parked = item('or-71', 'Later', { status: 'deferred' });
   assert.deepEqual(W.rank([unbuilt, outage], { beads: [...list, parked] }).map((x) => [x.id, x.worth]), [['or-17', [0, 1, 1]], ['or-18', [0, 1, 0]]]);
+  // a small bug is not punished for the question it is not asked, also when only its story says how small it is; unanswered it gains nothing
+  const small = (a) => item('or-20', 'Nobody can sign in', { type: 'bug', priority: 0, metadata: { answers: a } });
+  const alone = { ...st('or-21', 'S', { draws_on: `nothing: ${why}`, leaves_behind: `one-off: ${why}`, reaches: 'nobody: the page ships next month' }), priority: 4 };
+  const S = { beads: list, storyOf: (b) => (b.id === 'or-20' ? { meta: { size: 'S' } } : null) };
+  assert.deepEqual(W.rank([alone, small({ draws_on: 'nothing: it broke today', reaches: 'the sign-in page' })], S).map((x) => [x.id, x.worth]), [['or-20', [0, 1, 1]], ['or-21', [0, 1, 0]]]);
+  assert.deepEqual(W.rank([small()], S)[0].worth, [0, 0, 0]);
   // a P0 waits for no question; its answers then give it its place
   const p0 = (a) => ({ ...st('or-19', 'S', a), priority: 0 });
   assert.deepEqual([undefined, NEW].map((a) => W.rank([list[7], p0(a)], { beads: list })[0].id), ['or-19', 'or-7']);

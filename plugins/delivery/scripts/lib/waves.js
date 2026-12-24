@@ -333,7 +333,7 @@ function rank(candidates, { beads = [], budget = { set: false }, team, storyOf =
     if (reuses.length) { score += Math.min(2, reuses.length); reasons.push(`reuses ${reuses.join(', ')}`); }
     if (isNew) reasons.push(`new area ${area}`);
     // what it draws on, leaves behind and brings to a customer (R-41), compared in that order; size only breaks ties
-    const w3 = CW.worth(c, beadOf, built);
+    const w3 = CW.worth({ ...c, size: story && story.meta && story.meta.size }, beadOf, built);
     reasons.push(...w3.reasons);
     const lacks = CW.lacks({ ...c, size: story && story.meta && story.meta.size });
     // admission: the same findings lib/daily-plan.js claimAdmission reads, so select and the Delivery
