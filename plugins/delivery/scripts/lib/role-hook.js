@@ -76,10 +76,16 @@ function main(kind) {
     merge = mcp ? /merge_(?:pull|merge)_?request|auto_?merge/i.test(ev.tool_name) : plainMerge(text);
     if (text.length > MAX_TEXT) return merge ? deny('the merge is refused because the command is too long to be read (' + text.length + ' characters).\\nRun the merge as a command of its own.') : '';
   }
-  const failed = (why) => (merge ? deny('the merge is refused because the merge gate could not run (' + why + ').\\nRun: node ' + path.join(PROJECT, '.delivery', 'bin', 'delivery.js') + ' merge-gate.js check <pr>, then the merge command it prints.') : '');
+  const failed = (why) => (merge ? deny('the merge is refused because the merge gate could not run (' + why + ').\\nRun: node ' + path.join(PROJECT, '.delivery', 'bin', 'delivery.js') + ' merge-gate.js check <pr>, then the merge command it prints.') : kind === 'stop' ? '' : unchecked(why));
+  // never silent: the session is told, and the plan and the team status show it (lib/warnings.js uncheckedLines)
+  let root = null;
+  const unchecked = (why) => {
+    try { const W = require(path.join(root, 'scripts', 'lib', 'warnings.js')); W.record(PROJECT, { kind: W.UNCHECKED, detail: 'a ' + what + ' went ahead: the role gate could not run (' + why + ')' }); } catch (err) { /* told below all the same */ }
+    return JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: 'Not checked: the role gate could not run (' + why + '). The ' + what + " goes ahead, and the Delivery Manager's plan lists it." } });
+  };
   try {
     if (AT_CONFIG && !process.env.CLAUDE_CONFIG_DIR) process.env.CLAUDE_CONFIG_DIR = AT_CONFIG;
-    const root = resolveInstalledRoot({ project: PROJECT, atInstall: AT_INSTALL, configDir: process.env.CLAUDE_CONFIG_DIR });
+    root = resolveInstalledRoot({ project: PROJECT, atInstall: AT_INSTALL, configDir: process.env.CLAUDE_CONFIG_DIR });
     const gate = root && path.join(root, 'hooks', 'scripts', 'role-gate.js');
     if (!gate || !fs.existsSync(gate)) return '';
     const r = require('child_process').spawnSync(process.execPath, [gate, kind], { input: raw, encoding: 'utf8', detached: process.platform !== 'win32', timeout: LIMIT_MS[what], killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024 });

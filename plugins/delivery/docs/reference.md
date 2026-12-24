@@ -119,9 +119,9 @@ session its role and keep it:
 
     `bd create --parent` copies the parent's labels, `story` with them: a bead under a story that names no `story_file` is read as work under it, here, at its close and in the plan.
 
-    Waves, budget and new areas stay warnings. The ids have to be written out, as for a close, so `bd ready --claim` and `bd close --claim-next` are refused. When bd, GitHub or the facts cannot be read in 9 seconds, the claim goes ahead, as a close does: it can be taken back. The pause does not need bd.
+    Waves, budget and new areas stay warnings. The ids have to be written out, as for a close, so `bd ready --claim` and `bd close --claim-next` are refused. The gate reads the whole tracker in one `bd list` and answers from it, so its size costs no more reads. When bd, GitHub or the facts cannot be read in 9 seconds (14 for a close), the command goes ahead: it can be taken back. It is not silent: the session is told in one line what was not checked, and it is recorded in the warnings ledger (kind `unchecked`), which `plan.js select` and the team status list until the Delivery Manager acknowledges it. The pause does not need bd.
   - *Answer.* A turn that a peer's message started and that asks something, ending with no `SendMessage` to that peer, comes back once. The watchdog's wake, a subagent's hand-back and a message that is itself an answer ask for nothing.
-  - When the gate cannot run (a crash, a time-out, something unreadable), a merge is refused with the command to run instead and everything else goes ahead; at the limit the gate's `gh` or `bd` is stopped with it. A command over 131,072 characters is not read: it is refused when it names a merge. The stub always exits 0. It judges nothing else: no kill, no `systemctl`, no settings, no plugin install or removal.
+  - When the gate cannot run (a crash, a time-out, something unreadable), a merge is refused with the command to run instead and everything else goes ahead, told and recorded as above; at the limit the gate's `gh` or `bd` is stopped with it. A command over 131,072 characters is not read: it is refused when it names a merge. The stub always exits 0. It judges nothing else: no kill, no `systemctl`, no settings, no plugin install or removal.
   - Not seen: a command word held in a variable (`$GH pr merge`), an alias or a function, a script file or another interpreter's code (`python -c`, `node -e`), `find -exec`, `ssh`, a here-string, a here-document given to a whole group or loop that holds a shell, a script that reaches a shell another way (text that `printf` builds from its format and pipes to `bash`; `bash /dev/stdin <<E`; `source /dev/stdin <<E`; `. <(echo ...)`), a git alias, `GIT_DIR=` before a push, a branch written through GitHub's own API, `bd batch`, `bd sql`, `bd create --assignee`, `bd defer`. A folder the owner has not trusted, or whose settings were edited, runs no hook. Branch protection on GitHub is what holds against those.
   - Existing folders get it at the next prepare: `upgrade-teams.js` prepares every folder on the host, and `start.js --migrate` names one without it. Until then a folder works as before.
 - **`/delivery:team`** compares the roster with the manifest (live, stale, missing, wrong model),
@@ -655,9 +655,11 @@ tight; block only on serious divergence, otherwise warn (R-34, R-36, R-41, R-23,
   An item made ready before goes on, and work in progress changes hands. `ready.js --sprint <bead or story file>...`
   prints, in a role session, the lines for the owner and every missing answer; when every item has its answers and none
   reaches a customer, it asks the owner. It records nothing. Without a role session it reports the impact of story files
-  only (`--project .` where there is no team).
-  Not covered: an item with no story file cannot be made ready, so it is not asked and starts at once, an urgent bug on
-  purpose. An item under way with no answers is shown to the owner as "no reason is recorded for this one".
+  only (`--project .` where there is no team). Names that read the same are numbered, `A technical change (1)`.
+  Not refused: an item with no story file cannot be made ready, so it starts at once. Whoever claims one with no answers
+  is told so in one line, with the command that supplies them, and `plan.js select` lists what is ready; so is a child
+  that only inherited its `story` label. Not told: a bug (urgent ones start at once on purpose), a linked fix, an epic, and
+  `spike`, `docs`, `phase-review`, `drift` and `reality-check` items. An item under way with no answers is shown to the owner as "no reason is recorded for this one".
   Whether an answer names a customer is a word rule. `nobody`, `none`, `not`, `never`, `internal` or `next` at its start,
   or words such as "only the team" and "customers will not see it", count as no customer. When the rule errs, it is meant
   to err towards asking the owner; an answer that says it in words it does not know is read as a place.

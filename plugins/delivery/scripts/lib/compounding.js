@@ -66,12 +66,26 @@ const nameOf = (b) => answersOf(b).name || titleOf(b);
 // the name the owner reads: a technical title is never shown
 const plainName = (b) => (jargon(nameOf(b)) ? 'A technical change' : nameOf(b));
 
+// The names of several items the owner reads together: two that read the same are numbered. Map id -> name
+function plainNames(items) {
+  const all = items.map(plainName);
+  return new Map(items.map((b, i) => [b.id, all.filter((n) => n === all[i]).length > 1 ? `${all[i]} (${all.slice(0, i + 1).filter((n) => n === all[i]).length})` : all[i]]));
+}
+
 // Everything an item still lacks: [{ ask, why }]; its own name last, when the owner could not read it.
 function lacks(bead, ctx = {}) {
   const a = answersOf(bead);
   const out = asksOf(bead).map((ask) => ({ ask, why: problem(ask, a[ask.key], bead, ctx) })).filter((x) => x.why);
   if (jargon(nameOf(bead)) || !says(nameOf(bead))) out.push({ ask: { key: 'name', flag: '--name', what: 'its name in plain words', hint: '<what it is, as a customer says it>' }, why: 'the owner reads it: no file names or code' });
   return out;
+}
+// Work of a team that is no change to a product
+const NO_CHANGE = ['spike', 'phase-review', 'drift', 'docs', 'reality-check'];
+// The command that answers for an item nothing else asks, or null: it has no story file, so it is never made ready. A bug starts at once.
+function unasked(b) {
+  if (!asked(b) || (b.metadata || {}).story_file || isBug(b) || b.type === 'epic' || (b.labels || []).some((l) => NO_CHANGE.includes(l))) return null;
+  const left = lacks(b);
+  return unanswered(left) ? supply(b.id, left) : null;
 }
 const unanswered = (missing) => missing.some((m) => m.ask.key !== 'name'); // more than a plain name
 const supply = (id, missing) => `ready.js ${id} ${missing.map((m) => `${m.ask.flag} "${m.ask.hint}"`).join(' ')}`;
@@ -80,9 +94,9 @@ const lackText = (missing) => missing.map((m) => `${m.ask.what}: ${m.why}`).join
 const reachesCustomer = (b) => { const t = answersOf(b).reaches; return !problem(ASKS[2], t, b) && without(ASKS[2], t) === null; };
 const list = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}` : xs[0]);
 // What the owner reads of one item, from its answers. An id in the words becomes that item's name.
-function sentence(bead, { beadOf, featureOf }) {
+function sentence(bead, { beadOf, featureOf }, name = plainName(bead)) {
   const a = answersOf(bead);
-  if (unanswered(lacks(bead))) return `${plainName(bead)}: no reason is recorded for this one.`;
+  if (unanswered(lacks(bead))) return `${name}: no reason is recorded for this one.`;
   const called = (b) => (jargon(nameOf(b)) ? 'other work' : `"${nameOf(b)}"`);
   const words = (t) => t.trim().replace(/[.\s]+$/, '').replace(/\b(?:dec|ev|rv|a3)-[\w-]*\d/g, 'our notes').replace(/[\w-]+(?:\.\w+)*/g, (w) => { const b = beadOf(w); return b ? called(b) : w; });
   const names = (refs, other) => list([...new Set(refs.map(({ ref, words: w }) => { const b = beadOf(ref); const n = w || (b ? nameOf(b) : featureOf(ref)) || ''; return `${!n || jargon(n) ? other : `"${n}"`}${other === 'earlier work' && b && !isBug(bead) && !(isDone(b) && G.stateOf(b) !== 'cut') ? ' (not built yet)' : ''}`; }))]);
@@ -96,7 +110,7 @@ function sentence(bead, { beadOf, featureOf }) {
   const whom = /^\s*(?:we (?:will )?)?ask(?:ing)?:?\s+(.+)$/is.exec(a.reaches);
   const all = none !== null && none === a.reaches.trim() && !NOT_YET.test(none);
   const seen = all ? words(none).replace(/^./u, (c) => c.toUpperCase()) : none !== null ? `No customer will see it yet: ${words(none)}` : whom ? `We will ask: ${words(whom[1])}` : `Seen in: ${words(a.reaches.replace(/^\s*(?:in|on|at)\s+/i, ''))}`;
-  return `${plainName(bead)}: ${parts.join('; ')}. ${seen}.`;
+  return `${name}: ${parts.join('; ')}. ${seen}.`;
 }
 
 // [draws, leaves, reaches], compared in that order by lib/waves.js rank, with the reasons. known(id): a bead or null.
@@ -116,4 +130,4 @@ function worth(bead, known, built) {
   return { order: [there ? 2 : Number(on.length > 0), next.length ? 2 : Number(alone), Number(seen)], reasons };
 }
 
-module.exports = { ASKS, answersOf, asked, problem, lacks, unanswered, supply, lackText, reachesCustomer, sentence, plainName, technical: (b) => jargon(nameOf(b)), worth };
+module.exports = { ASKS, answersOf, asked, problem, lacks, unanswered, unasked, supply, lackText, reachesCustomer, sentence, plainNames, technical: (b) => jargon(nameOf(b)), worth };

@@ -56,6 +56,10 @@ function remoteStore(url) {
 
 function out(obj) { process.stdout.write(`${JSON.stringify(obj)}\n`); }
 
+// BD_FAKE_DELAY_MS: each call takes this long, as the real one does on a busy host; BD_FAKE_CALLS: a file that gets a line for each
+if (process.env.BD_FAKE_CALLS) fs.appendFileSync(process.env.BD_FAKE_CALLS, `${process.argv.slice(2).join(' ')}\n`);
+if (process.env.BD_FAKE_DELAY_MS) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.BD_FAKE_DELAY_MS));
+
 const [cmd, ...rest] = process.argv.slice(2);
 const { pos, flags } = parse(rest);
 const s = load();

@@ -11,8 +11,8 @@
 // Not refused: a claim that changes nothing (the holder's own, again); under live, the Delivery Manager, whose brief is to
 // assign, release and close.
 // What cannot be read goes ahead (fail open), as a close does: a claim can be taken back, and bd hanging must not stop a
-// team. The pause is the exception, as for a merge: it is read from a file, and a pause that is written and cannot be
-// verified still holds.
+// team. What was not checked goes into notes, which the role gate says and records. The pause is the exception, as for a
+// merge: it is read from a file, and a pause that is written and cannot be verified still holds.
 const fs = require('fs');
 const G = require('./gates.js');
 
@@ -82,44 +82,26 @@ function liveClaim(bead, { root, team, now = Date.now(), sessions } = {}) {
   return s.waitUntil > now || resets > now ? live(Math.max(moved, past(bead.updated_at), 0)) : null;
 }
 
-// bd held to a deadline. A read that failed or ran out of time sets missed: what follows from it is no ground to refuse.
-function reader(bd, deadline) {
-  const seen = new Map();
-  const r = { missed: false };
-  const call = (fn) => {
-    const left = deadline - Date.now();
-    if (left < 100) { r.missed = true; throw new Error('the claim check ran out of time'); }
-    if (typeof bd.setTimeout === 'function') bd.setTimeout(Math.min(CALL_MS, left));
-    try { return fn(); } catch (err) { r.missed = true; throw err; }
-  };
-  r.show = (id) => {
-    if (!seen.has(id)) seen.set(id, call(() => { const x = require('./bd.js').lookupBead(bd, id); if (x.error) throw new Error(x.error); return x.bead || null; }));
-    return seen.get(id);
-  };
-  r.list = (o) => call(() => bd.list(o));
-  // many ids in one read: one bd call for each would run out of time, and what is not read goes ahead
-  r.preload = () => { for (const b of r.list({ all: true }) || []) if (b && b.id && !seen.has(b.id)) seen.set(b.id, b); };
-  return r;
-}
-
 // a note of one's own may be the last move: written first, it holds the release up for the whole window
 const ONE = 'Of a dead claim, write the note in the release itself: bd update <id> --append-notes "<why>" --status open.';
 const ME = Symbol('the session itself');
 // moves: [{ kind: 'claim' | 'release' | 'close', ids, to }] in the command's order; to: the assignee a claim names, ME for
 // the session's own, null when it names none. who: lib/gate-context.js whoAmI. null, or the refusal: what holds it, then what to do
 // instead (R-46). chained: the line runs more than the moves, so the way through may stand in it already, not yet run.
-function claimProblem(moves, who, { bd, verifyRecord, ghRuns, now = Date.now(), started = Date.now(), sessions, chained = false } = {}) {
+// notes: gets { id, unchecked: what was not checked } or { id, tell: a line for whoever claims it }.
+function claimProblem(moves, who, { bd, verifyRecord, ghRuns, now = Date.now(), started = Date.now(), sessions, chained = false, notes = [], store: given } = {}) {
   const run = (script, args) => require('./reviews.js').cmd(script, args, who.root);
   const deadline = started + BUDGET_MS;
-  const store = reader(bd || require('./bd.js').makeBd({ cwd: who.root, timeoutMs: CALL_MS }), deadline);
+  const store = given || require('./bd.js').timedBd(bd || require('./bd.js').makeBd({ cwd: who.root, timeoutMs: CALL_MS }), deadline);
   const dm = who.roleId === DM;
   let paused;
   let plan = null;
-  if (new Set(moves.flatMap((m) => m.ids)).size > 4) { try { store.preload(); } catch (err) { store.missed = false; } }
+  let ciLate = false;
+  if (moves.some((m) => m.kind === 'claim') || new Set(moves.flatMap((m) => m.ids)).size > 4) store.preload();
   for (const { kind, ids, to } of moves) {
     for (const id of ids) {
       let bead = null;
-      try { bead = store.show(id); } catch (err) { bead = null; }
+      try { bead = store.show(id); } catch (err) { notes.push({ id, unchecked: kind === 'claim' ? 'whether another session has it, or something holds it' : 'whether another session has it' }); }
       const holder = bead && bead.status === 'in_progress' && bead.assignee ? instanceOf(bead.assignee) : null;
       const target = to === ME ? who.instance : to ? instanceOf(to) : null;
       if (kind === 'claim') {
@@ -130,14 +112,20 @@ function claimProblem(moves, who, { bd, verifyRecord, ghRuns, now = Date.now(), 
       if (!bead) continue;
       const live = !dm && holder && holder !== who.instance ? liveClaim(bead, { root: who.root, team: who.team, now, sessions }) : null;
       if (live) return `${kind} of ${id} refused: ${live.holder} has it in progress and is live (last move ${live.minutes} min ago).\n${kind === 'claim' ? 'Take other work' : 'Leave it as it is'}, or message the Delivery Manager, who releases and reassigns claims.${kind === 'claim' ? '' : ` ${ONE}`}`;
-      if (kind !== 'claim' || store.missed) continue;
+      if (kind !== 'claim') continue;
       let held = [];
+      let ask = null;
       try {
         if (!plan) {
           const AN = require('./andon.js');
           const team = who.team;
           const stories = store.list({ label: 'story', all: true });
-          const gh = ghRuns || ((repo, branch) => { const left = deadline - Date.now(); return left > 500 ? AN.ghRuns(repo, branch, { cwd: who.root, timeoutMs: Math.min(CALL_MS, left) }) : { unavailable: 'no time left' }; });
+          const gh = (...a) => {
+            const left = deadline - Date.now();
+            const r = ghRuns ? ghRuns(...a) : left > 500 ? AN.ghRuns(...a, { cwd: who.root, timeoutMs: Math.min(CALL_MS, left) }) : { unavailable: 'no time left' };
+            ciLate = /no time left|ETIMEDOUT/.test(r.unavailable || '');
+            return r;
+          };
           // no budget reading: it decides nothing here, and it reads every transcript
           const ctx = require('./waves.js').contextFor(who.root, { bd: store, team, beads: stories, verifyRecord, budget: { set: false } });
           plan = require('./daily-plan.js').claimReader(who.root, { bd: store, team, now: new Date(now).toISOString(), stories, ctx, ci: AN.ciState(who.root, { team, gh }), verifyRecord });
@@ -146,8 +134,12 @@ function claimProblem(moves, who, { bd, verifyRecord, ghRuns, now = Date.now(), 
         try { instances = require('./manifest.js').expandInstances(who.team); } catch (err) { instances = []; }
         const taker = target || instanceOf(bead.assignee) || who.instance;
         held = plan.refuses(bead, { taker, role: taker === who.instance ? who.roleId : G.roleOfActor(taker, instances) });
+        ask = held.length ? null : plan.unasked(bead);
       } catch (err) { store.missed = true; }
-      if (store.missed || !held.length) continue; // a hold read from half the record may be none
+      if (store.missed) { notes.push({ id, unchecked: 'whether a stop, a red main, changed criteria or a missing answer holds it' }); continue; } // a hold read from half the record may be none
+      if (ciLate && !held.length) notes.push({ id, unchecked: 'whether the main build is red' });
+      if (ask) notes.push({ id, tell: `${id} has no story file and does not say why it is worth doing now. ${dm ? 'Supply it' : 'Go on, and send the Delivery Manager the command that supplies it'}: ${run('ready.js', ask.replace(/^ready\.js /, ''))}` });
+      if (!held.length) continue;
       // changed criteria leave the check script behind too: name the change, not what follows from it
       const f = held.find((x) => !x.code.startsWith('reality-check-')) || held[0];
       if (f.code === 'answers-missing') return `claim of ${id} refused: ${f.detail}.\n${dm ? 'Run' : 'Take other work, and send the Delivery Manager the command that supplies it:'} ${run('ready.js', f.supply.replace(/^ready\.js /, ''))}, then ${run('ready.js', `${id} --record`)}.`;

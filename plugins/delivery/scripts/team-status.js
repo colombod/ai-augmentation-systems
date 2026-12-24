@@ -314,6 +314,7 @@ function renderStatus({ rows, drift, recovered_from, bd_reachable, operator, gat
   if (gates) {
     const kinds = Object.entries(gates.warnings.byKind).map(([k, n]) => `${k} ${n}`).join(', ');
     lines.push(`Warnings open: ${gates.warnings.open}${kinds ? ` (${kinds})` : ''}; acknowledged: ${gates.warnings.acked}`);
+    if (projectRoot) lines.push(...require('./lib/warnings.js').uncheckedLines(projectRoot));
     if (gates.states) {
       lines.push(`Stories: merged ${gates.states.merged}, deployed ${gates.states.deployed}, verified ${gates.states.verified} (merged and deployed are not verified)`);
       const bare = gates.states.unrecorded || [];

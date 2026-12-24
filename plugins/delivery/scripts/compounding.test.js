@@ -169,6 +169,12 @@ test('ready.js --sprint in a team: one line for each item, no id, and a question
   fs.writeFileSync(path.join(mixed.root, '.delivery', 'stories', 'or-81.md'), story('or-81', 'Fix race'));
   const some = await mixed.run(['--sprint', 'or-80', 'or-81']);
   assert.match(some.out, /- A technical change: no reason is recorded for this one\.\n\nNothing to ask the owner\..*\nThe title of or-81 is technical, .*`node .* or-81 --name "/);
+  // two technical titles do not read the same twice, in the question about how much changes either
+  const twin = world([...beads({ card: CARD }), ...['or-81', 'or-82'].map((id) => withStory(id, `Fix ${id}.js`, { ...CARD, draws_on: 'recipe-list' }, { status: 'in_progress' }))]);
+  for (const id of ['or-81', 'or-82']) fs.writeFileSync(path.join(twin.root, '.delivery', 'stories', `${id}.md`), story(id, 'Fix').replace(/## Files and modules[\s\S]*?(?=## Impact)/, ''));
+  const two = owner((await twin.run(['--sprint', 'or-80', 'or-81', 'or-82'])).out);
+  assert.match(two, /\n- Print a recipe card: .*\n- A technical change \(1\): it builds on .*\n- A technical change \(2\): it builds on /);
+  assert.match(two, /these touch: "A technical change \(1\)", "A technical change \(2\)"\./);
   // work it builds on that is not built says so
   const next = await world(beads({ card: { ...CARD, draws_on: 'or-90' } })).run(['--sprint', 'or-80']);
   assert.match(next.out, /it builds on "Plan a weekly menu" \(not built yet\);/);
@@ -197,6 +203,24 @@ test('a story never made ready is not claimed while it lacks an answer; a linked
   for (const id of ['ex-c', 'ex-d']) assert.equal(claim('builder-1', id), null, id);
   h.setBead('ex-a', (b) => { b.metadata.answers = CARD; });
   assert.equal(claim('builder-1', 'ex-a'), null);
+});
+
+test('an item with no story file and no answers is claimed, but not in silence: one line for the builder, and the plan lists it', () => {
+  const free = (id, over = {}) => ({ id, title: 'Tidy the import page', status: 'open', assignee: '', ...over });
+  const h = harness({ beads: { a: free('ex-a'), st: free('ex-st', { labels: ['story'], metadata: { story_file: 'vault-0n9-3.md', surface: 'S1', area: 'collection', answers: CARD } }), kid: free('ex-kid', { labels: ['story'], parent: 'ex-st' }),
+    bug: free('ex-bug', { type: 'bug' }), spike: free('ex-spike', { labels: ['spike'] }), epic: free('ex-epic', { type: 'epic' }), ok: free('ex-ok', { metadata: { answers: CARD } }), fix: free('ex-fix', { labels: ['security'], metadata: { finding: 'ex-sec' } }), sec: free('ex-sec', { status: 'closed', labels: ['security', 'finding'] }) } });
+  const claim = (inst, id, how = '--claim') => { const r = h.bash(inst, `bd update ${id} ${how}`, { run: false }); assert.equal(r.deny, null, id); return r.told; };
+  for (const id of ['ex-a', 'ex-kid']) assert.match(claim('builder-1', id), new RegExp(`^${id} has no story file and does not say why it is worth doing now\\. Go on, and send the Delivery Manager the command that supplies it: \`node .* ${id} --draws-on [^\\n]*\`$`));
+  assert.match(claim('delivery-lead', 'ex-a', '--assignee dev@pc/builder-1'), /worth doing now\. Supply it: `node /);
+  for (const id of ['ex-bug', 'ex-spike', 'ex-epic', 'ex-ok', 'ex-fix']) assert.equal(claim('builder-1', id), null, id);
+  const select = () => h.bash('delivery-lead', `${h.script('plan.js')} select`).out;
+  assert.match(select(), /\nNo story file and no answers[^\n]*\(1\): ex-a\n {2}Run for each: `node \S+.* <item> --draws-on "/);
+  assert.match(select(), /\n- ex-kid: what it draws on: missing[^\n]*\n {2}Run: `node /);
+  // the command as it is printed ends it
+  const r = h.bash('delivery-lead', `${h.script('ready.js')} ex-a --draws-on 'ex-sec' --leaves 'one-off: a player finds the import' --reaches 'the import page'`);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(claim('builder-1', 'ex-a'), null);
+  assert.doesNotMatch(select(), /No story file|ex-a: what it/);
 });
 
 test('/delivery:sprint without a team reports the impact of its story files, as before: no tracker, no question about answers', () => {

@@ -82,13 +82,14 @@ function harness({ root = makeProject(), beads = {}, deps = [], prs = null, runs
   };
   const env = (inst) => ({ ...process.env, DELIVERY_ROLE: inst, DELIVERY_ROLE_DIR: roleDir(inst), BD_FAKE_STORE: store, GH_FAKE_STORE: ghStore, PATH: `${__dirname}${path.delimiter}${process.env.PATH}`,
     BEADS_ACTOR: `dev@pc/${inst}`, CLAUDE_PLUGIN_ROOT: P, TYPESAFE_API_KEY: 'fake', DELIVERY_JUDGE_ENDPOINT: 'http://127.0.0.1:9' });
-  // -> { deny: null | '<layer>: <reason>', by: [layer] }
+  // -> { deny: null | '<layer>: <reason>', by: [layer], told: what the session is told when the call goes ahead }
   const judge = (inst, toolName, toolInput) => {
     const cwd = roleDir(inst);
     const settings = roleSettings(root, inst);
     const problem = require('../lib/role-hook.js').ensureStub(root, P);
     if (problem) throw new Error(problem);
     const refusals = [];
+    let told = null;
     const event = JSON.stringify({ hook_event_name: 'PreToolUse', session_id: 's', tool_name: toolName, tool_input: toolInput, cwd });
     for (const group of settings.hooks.PreToolUse) {
       if (!new RegExp(group.matcher).test(toolName)) continue;
@@ -96,12 +97,13 @@ function harness({ root = makeProject(), beads = {}, deps = [], prs = null, runs
         const r = spawnInSession(cwd, h.command, h.args, { env: env(inst), input: event, timeout: h.timeout * 1000 });
         if (r.status !== 0) throw new Error(`the role's hook ended with ${r.status}: ${r.stderr}`); // the stub always exits 0
         const said = r.stdout.trim() ? JSON.parse(r.stdout).hookSpecificOutput : {};
+        if (said.additionalContext) told = said.additionalContext;
         if (said.permissionDecision === 'deny') refusals.push({ layer: 'role gate', why: said.permissionDecisionReason });
       }
     }
     const rule = refusingRule(settings, toolName, toolInput);
     if (rule) refusals.push({ layer: 'permission rule', why: rule });
-    return { deny: refusals.length ? `${refusals[0].layer}: ${refusals[0].why}` : null, by: refusals.map((x) => x.layer) };
+    return { deny: refusals.length ? `${refusals[0].layer}: ${refusals[0].why}` : null, by: refusals.map((x) => x.layer), told };
   };
   // the call judged, then the command itself when nothing refuses it
   const bash = (inst, command, { run = true } = {}) => {

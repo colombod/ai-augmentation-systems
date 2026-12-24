@@ -182,6 +182,9 @@ function makeBd({ cwd, env, timeoutMs, run } = {}) {
 // again, so a tracker that hangs costs one time limit. A bead the list does not hold is asked for alone, at most
 // MISSING times. Read only: it has no write.
 const MISSING = 3;
+// as `bd list` filters: without all, closed beads are left out
+const listed = (beads, { label, all, assignee, status } = {}) => beads.filter((b) => (status ? String(status).split(',').includes(b.status) : all || b.status !== 'closed')
+  && (!label || (b.labels || []).includes(label)) && (!assignee || b.assignee === assignee));
 function onceBd(store) {
   const kept = {};
   const once = (k, fn) => { if (!kept[k]) { try { kept[k] = { value: fn() }; } catch (err) { kept[k] = { err }; } } if (kept[k].err) throw kept[k].err; return kept[k].value; };
@@ -189,9 +192,7 @@ function onceBd(store) {
   const byId = () => once('byId', () => new Map(all().map((b) => [b.id, b])));
   let asked = 0;
   return {
-    // as `bd list` filters: without all, closed beads are left out
-    list: ({ label, all: closedToo, assignee, status } = {}) => all().filter((b) => (status ? String(status).split(',').includes(b.status) : closedToo || b.status !== 'closed')
-      && (!label || (b.labels || []).includes(label)) && (!assignee || b.assignee === assignee)),
+    list: (o) => listed(all(), o),
     ready: () => once('ready', () => { all(); return store.ready() || []; }),
     show(id) {
       let m;
@@ -202,4 +203,38 @@ function onceBd(store) {
   };
 }
 
-module.exports = { makeBd, onceBd, bdEnv, lookupBead, lookupProblem, readError, NOT_FOUND };
+// bd held to a deadline, for a check inside a hook. A read that failed or ran out of time throws and sets missed: what
+// follows from it is no ground to refuse, and whoever asked says what was not checked.
+const CALL_MS = 4000;
+const LIST_MS = 6000;
+function timedBd(bd, deadline) {
+  const seen = new Map();
+  let all = null;
+  let alone = 0;
+  const call = (fn, most = CALL_MS) => {
+    const left = deadline - Date.now();
+    if (left < 100) { r.missed = true; throw new Error('the check ran out of time'); }
+    if (typeof bd.setTimeout === 'function') bd.setTimeout(Math.min(most, left));
+    try { return fn(); } catch (err) { r.missed = true; throw err; }
+  };
+  const r = {
+    missed: false,
+    show(id) {
+      if (!seen.has(id) && all && alone++ >= MISSING) return null; // not in the whole list: deleted, so few are asked for alone
+      if (!seen.has(id)) seen.set(id, call(() => { const x = lookupBead(bd, id); if (x.error) throw new Error(x.error); return x.bead || null; }));
+      return seen.get(id);
+    },
+    list: (o) => (all ? listed(all, o) : call(() => bd.list(o))),
+    // The whole tracker in one read, which show and list are then served from: with several hundred items a bd call for
+    // each bead ran out of time, and what is not read goes ahead. A list that fails leaves each to be read by itself.
+    preload() {
+      if (all) return;
+      const was = r.missed;
+      try { all = call(() => bd.list({ all: true }) || [], LIST_MS); } catch (err) { r.missed = was; return; }
+      for (const b of all) if (b && b.id && !seen.has(b.id)) seen.set(b.id, b);
+    },
+  };
+  return r;
+}
+
+module.exports = { makeBd, onceBd, timedBd, listed, bdEnv, lookupBead, lookupProblem, readError, NOT_FOUND };

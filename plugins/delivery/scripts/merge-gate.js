@@ -280,10 +280,14 @@ function refreshProduct(roleDir) {
 function storiesOn(rows, root, bd) {
   const req = R.lastRequest(rows) || {};
   const texts = []; const notes = [];
-  let store = bd;
-  for (const id of new Set([...(req.stories || []), ...(req.beads || [])])) {
+  const ids = new Set([...(req.stories || []), ...(req.beads || [])]);
+  const store = bd || (ids.size ? require('./lib/bd.js').makeBd({ cwd: root, timeoutMs: 10000 }) : null);
+  let known = new Map();
+  // several in one read: the role gate has 45 seconds for the whole merge
+  if (ids.size > 1) { try { known = new Map(store.list({ all: true }).map((b) => [b.id, b])); } catch (err) { /* each by itself */ } }
+  for (const id of ids) {
     let file = null;
-    try { store = store || require('./lib/bd.js').makeBd({ cwd: root, timeoutMs: 10000 }); file = ((store.show(id) || {}).metadata || {}).story_file; } catch (err) { notes.push(`Bead ${id} was not read.`); }
+    try { file = ((known.get(id) || store.show(id) || {}).metadata || {}).story_file; } catch (err) { notes.push(`Bead ${id} was not read.`); }
     if (!file || path.basename(String(file)) !== String(file)) continue;
     try { texts.push(fs.readFileSync(path.join(root, '.delivery', 'stories', String(file)), 'utf8')); } catch (err) { notes.push(`Story file ${file} was not read.`); }
   }

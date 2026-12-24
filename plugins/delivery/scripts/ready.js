@@ -181,9 +181,10 @@ function sprintItems(refs, who, store) {
   const wanting = [...named.filter((n) => !n.bead).map((n) => `- ${n.ref}: no such item, or no item has this story`),
     ...items.filter(CW.asked).map((b) => ({ b, m: CW.lacks(b, ctx) })).filter((x) => x.m.length).map(({ b, m }) => `- ${b.id}: ${CW.lackText(m)}\n  Run: ${cmdOf(who, CW.supply(b.id, m))}`)];
   if (wanting.length) return { refused: [`Not ready to put to the owner${ctx.unread}:`, ...wanting].join('\n') };
+  const names = CW.plainNames(items);
   const none = items.every((b) => !CW.unanswered(CW.lacks(b)) && !CW.reachesCustomer(b));
-  return { items: items.filter((b) => storyPath(who, b)), bare: items.filter((b) => !storyPath(who, b)).map((b) => b.id), none, technical: items.filter(CW.technical).map((b) => b.id),
-    say: [`The next sprint has ${items.length === 1 ? 'one change' : `${items.length} changes`}:`, ...items.map((b) => `- ${CW.sentence(b, ctx)}`),
+  return { items: items.filter((b) => storyPath(who, b)), names, bare: items.filter((b) => !storyPath(who, b)).map((b) => b.id), none, technical: items.filter(CW.technical).map((b) => b.id),
+    say: [`The next sprint has ${items.length === 1 ? 'one change' : `${items.length} changes`}:`, ...items.map((b) => `- ${CW.sentence(b, ctx, names.get(b.id))}`),
       ...(none ? ['None of these reaches a customer yet. Go ahead, or first add something customers can use?'] : [])] };
 }
 
@@ -210,7 +211,7 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
     const at = stories.map((x) => x.reach.sha).find(Boolean);
     if (at) r.lines.splice(1, 0, `Read at ${at.slice(0, 12)} of ${productRepo(who)}`);
     if (team) {
-      const called = (names) => stories.flatMap((x, i) => (names.includes(x.name) ? [`"${CW.plainName(team.items[i])}"`] : [])).join(', ');
+      const called = (names) => stories.flatMap((x, i) => (names.includes(x.name) ? [`"${team.names.get(team.items[i].id)}"`] : [])).join(', ');
       // with no feature map nothing could be worked out, and there is nothing to ask about it
       if (!fs.existsSync(path.join(productRepo(who), '.delivery', 'features.json'))) Object.assign(r, { unknown: [], lines: r.lines.filter((l) => !l.startsWith('Not fully known')), ask: Boolean(r.decide.length) });
       const together = r.ask && !r.decide.length && !r.unknown.length;

@@ -394,6 +394,8 @@ function contextFor(root, { bd, team, beads = [], verifyRecord, budget, now, dea
       } catch (err) { return []; }
     },
     fixOf,
+    // the command that answers for an item no gate asks (lib/compounding.js), or null
+    unasked: (b) => { const cmd = CW.unasked(b); return cmd && !fixOf(b).ok ? cmd : null; },
     reasonOf: (area) => areaReason(root, area, { ownerRecord: (id) => C.ownerRecord(root, id, verifyRecord), ownerAreas }),
     filesOf: (b) => ((storyOf(b) || {}).files || []),
   };
@@ -403,7 +405,7 @@ function contextFor(root, { bd, team, beads = [], verifyRecord, budget, now, dea
 const candidate = (b) => b && b.status === 'open' && !b.assignee && !finished(b) && (G.isStoryBead(b) || FIX_LABELS.some((l) => (b.labels || []).includes(l)));
 
 // What select ranks: bd's own readiness (no open blocker) when the store has it; fix beads need not be
-// stories. { ranked, byId }; plan.js select and the daily plan (lib/daily-plan.js) read the same ranking.
+// stories. { ranked, unasked, byId }; plan.js select and the daily plan (lib/daily-plan.js) read the same ranking.
 function selectRanked(bd, stories, ctx) {
   let pool;
   let readyIds = null;
@@ -412,7 +414,9 @@ function selectRanked(bd, stories, ctx) {
   } catch (err) { pool = []; readyIds = new Set(); }
   const seen = new Set(stories.map((b) => b.id));
   const candidates = [...stories, ...pool.filter((b) => !seen.has(b.id))].filter(candidate).filter((b) => !readyIds || readyIds.has(b.id));
-  return { ranked: rank(candidates, ctx), byId: new Map(candidates.map((b) => [b.id, b])) };
+  // what is ranked carries its own missing answers
+  const unasked = pool.filter((b) => b.status === 'open' && !b.assignee && !candidate(b) && ctx.unasked && ctx.unasked(b));
+  return { ranked: rank(candidates, ctx), unasked, byId: new Map(candidates.map((b) => [b.id, b])) };
 }
 
 module.exports = { currentWave, selectRanked, contextFor, waveOf, areas, waveLine, overlap, fixLink, roadmapAreas, areaReason, claimFindings, rank, candidate, FIX_LABELS, finished, built };
