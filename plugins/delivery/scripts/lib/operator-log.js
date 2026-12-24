@@ -251,6 +251,8 @@ function appendLocked(projectRoot, host, inputs, idx, { sessionId, instance, rol
         // whether a person typed or tapped it (lib/transcript.js); on every entry from 0.65.35 on, so an entry
         // without it was stored by an older plugin (personCheck)
         by_person: inp.by_person === true,
+        // came in a background session: what the owner is told to do instead (operator-records.js personProblem)
+        ...(inp.background === true ? { background: true } : {}),
         text: t.text,
         text_sha256: sha256(full),
         ext_id: extId,

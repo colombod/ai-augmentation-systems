@@ -115,10 +115,12 @@ function writerProblem(who, allowed = ['delivery-lead']) {
 // The owner's record: it verifies, and every captured input it rests on is the owner's own words
 // (source human). A peer agent's message is captured as an input too and verifies as one, but it is
 // never the owner. { ok, why, head, text, goal } where head is the record (or the input) itself.
-function ownerRecord(root, id, verifyRecord) {
+// stop: read for an order to stop only, which holds on words no person is shown to have typed (stop_quote).
+function ownerRecord(root, id, verifyRecord, { stop = false } = {}) {
   let v;
   try { v = (verifyRecord || require('./operator-records.js').verifyRecord)(root, id); } catch (err) { v = null; }
-  if (!v || !v.ok) return { ok: false, why: `${id} does not verify (${v ? v.error || v.code : 'no result'})` };
+  const unproven = Boolean(stop && v && !v.ok && v.code === 'not_by_person' && v.stop_quote);
+  if (!v || !(v.ok || unproven)) return { ok: false, why: `${id} does not verify (${v ? v.error || v.code : 'no result'})` };
   const chain = Array.isArray(v.chain) ? v.chain : [];
   const inputs = chain.filter((h) => h && h.kind === 'input');
   const notOwner = inputs.find((h) => h.source !== 'human');
@@ -130,7 +132,7 @@ function ownerRecord(root, id, verifyRecord) {
   // scope the recording agent wrote (PR 54 re-review I-a)
   // quote alone is the span the store checked against the input for a negation around it; text adds the
   // whole captured inputs, which may say anything else (PR 184 re-review: "never let builders run X")
-  return { ok: true, head, inputs, quote: String(head.quote || ''), text: [head.quote, ...inputs.map((h) => h.text)].filter(Boolean).join(' '), goal: labels.some((l) => /^goal:/.test(String(l))) };
+  return { ok: true, head, inputs, quote: String((unproven ? v.stop_quote : head.quote) || ''), text: [head.quote, ...inputs.map((h) => h.text)].filter(Boolean).join(' '), goal: labels.some((l) => /^goal:/.test(String(l))) };
 }
 
 // recordOk(id) for the gates: a cut, waiver or reason must cite the owner's record, still verifying.

@@ -173,7 +173,7 @@ function judge(r, d = {}) {
   const T = require('./transcript.js');
   const { inputs } = T.readHumanInputs(session.file);
   // typed words in a background session bring the box; a tap counts there as anywhere
-  const background = inputs.some((i) => i.how === 'background');
+  const background = inputs.some((i) => i.background || i.how === 'background');
   const ask = (why) => ({ ...mine, box, why, typed: !background });
   const last = inputs.filter((i) => i.source === 'human').pop();
   if (!last) return ask('the owner has said nothing in this chat');
@@ -186,7 +186,7 @@ function judge(r, d = {}) {
   const tapped = Boolean(a) && a.question === box && a.answer === 'Yes' && !a.multi_select && String(a.choices) === 'Yes,No';
   if (!says && !tapped) return ask("the owner's latest message in this chat is not these words");
   if (says && twin) return ask('two projects here have that name');
-  if (says && (last.how === 'background' || (background && last.how === 'mid_turn'))) return ask('this session runs in the background, and there the owner answers the box');
+  if (says && (last.background || (background && last.how === 'mid_turn'))) return ask('this session runs in the background, and there the owner answers the box');
   if (says && last.how === 'mid_turn') return ask(`the owner's words came while this session was at work, and then nothing shows that a person typed them. Or the owner may ${IDLE}`);
   if (!last.by_person || (says && last.how !== 'typed')) return ask('nothing shows that a person typed those words');
   const said = Date.parse(last.timestamp);

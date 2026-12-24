@@ -373,22 +373,25 @@ const REHOST_HINT = (inst) => `run operator.js rehost --instance ${inst} --reaso
 // Null, or what to tell the role: the words stay readable, and the question that makes them count, to be put once.
 // The box offers the owner's words themselves as the answer, so whatever needed them can quote them.
 const NOT_MINE = 'I did not write this';
+// the one sentence for an owner who types in a background session
+const BACKGROUND_HINT = 'tell the owner: "Words typed in a background session bring a question box: tap your answer there, or, once I am idle, write to me from the Claude app."';
 function personProblem(st, input, rec) {
   if (st.byPerson(input)) return null;
   const say = `${input.id} does not show that a person typed or tapped it, so it stays readable and authorises nothing`;
   // the way that works, for a box that was refused and for an answer to the one below that is
-  const anew = 'ask the owner to send the words as a new message while this session is idle';
+  const anew = `ask the owner to send the words as a new message ${input.background ? 'from the Claude app ' : ''}while this session is idle`;
+  const orElse = input.background ? BACKGROUND_HINT : `if the answer is refused too, ${anew}`;
   // a goal field changes on its own question only, so the owner is sent straight to that one
   const goal = ((rec && rec.scope && rec.scope.labels) || []).map((l) => /^goal:([^=]+)=(.*)$/s.exec(l)).find(Boolean);
   const field = goal && `the question of goal.js ask ${goal[1]} ${JSON.stringify(goal[2])}`;
   if (input.asked) return `${say}: its question box was answered after a program's prompt. ${anew[0].toUpperCase()}${anew.slice(1)}${field ? `, then put ${field} again` : ', and cite that message'}`;
-  if (field) return `${say}. Put ${field} to the owner instead. If the answer is refused too, ${anew}, then put it again`;
+  if (field) return `${say}. Put ${field} to the owner instead; ${orElse}${input.background ? '' : ', then put it again'}`;
   const words = normalizeWs(String((rec && rec.quote) || input.text)).trim().slice(0, 300);
   const box = { questions: [{ question: `A message reached the team without proof that you wrote it. Is this what you want: "${words}"`, header: 'Your words', multiSelect: false,
     options: [{ label: words, description: 'Yes, these are my words' }, { label: NOT_MINE, description: 'The team leaves it aside' }] }] };
   const done = st.inputs().filter((e) => e.asked && e.asked.question === box.questions[0].question && st.byPerson(e)).pop();
   if (done) return `${say}. The owner has already answered the question about it, in ${done.id}: ${done.text === NOT_MINE ? 'the owner did not write it, so leave it aside' : 'cite that one, with the words given there'}`;
-  return `${say}. Ask the owner once, with AskUserQuestion and this input, then cite the answer (operator.js pending lists it); if the answer is refused too, ${anew}: ${JSON.stringify(box)}`;
+  return `${say}. Ask the owner once, with AskUserQuestion and this input, then cite the answer (operator.js pending lists it); ${orElse}: ${JSON.stringify(box)}`;
 }
 
 // THE rules. Called before a record is appended (mode 'write') and again for every record on read
@@ -456,8 +459,19 @@ function validateCore(st, rec, view, mode) {
     // order and one-answer-per-input), the sentence is an answer, not a question (fwa.1)
     const answering = Array.isArray(rec.answers) && rec.answers.length > 0;
     if (qc.question && !answering) return { err: bad('quote_is_question', `the sentence containing the quote is a question, not an instruction; cite the operator's answer to it (operator.js pending lists inputs), or, when this sentence answers an open question, pass --answers q-...`) };
-    // last, so that not_by_person alone means nothing else is wrong with the citation (goal.js keeps a stop on it)
-    if (input.source === 'human') { const pp = personProblem(st, input, rec); if (pp) return { err: bad('not_by_person', pp) }; }
+    // last, so that not_by_person alone means nothing else is wrong with the citation (goal.js keeps a stop on it).
+    // Words that ask for a stop need no such proof: a decision on them may be written when it says the stop and nothing
+    // else, and on every read it is refused as any other, marked as a stop order (stop), the one thing
+    // lib/owner-words.js takes it for.
+    const pp = input.source === 'human' ? personProblem(st, input, rec) : null;
+    if (pp) {
+      const { stopWords } = require('./owner-words.js');
+      const asks = rec.kind === 'decision' && stopWords(rec.quote, STOP_STATEMENT, cid).ok;
+      const only = String(rec.statement || '').trim().toLowerCase() === STOP_STATEMENT && !answering && !rec.supersedes;
+      if (W && asks && !only) return { err: bad('stop_only', `on ${cid} only the stop itself may be recorded: operator.js record with --statement ${STOP_STATEMENT}, without --answers and --supersedes, then goal.js stop. For anything else, ${pp}`) };
+      if (!W || !asks) return { err: bad('not_by_person', pp, asks && only ? { stop: true } : {}) };
+      st.warn(`stop_only: nothing shows that a person typed ${cid}, so this record orders the stop (goal.js stop) and nothing else`);
+    }
     return { input, qc };
   };
 
@@ -972,7 +986,8 @@ function makeStore(root, opts = {}) {
         const res = validateRecord(st, rec, view, 'read');
         if (res) {
           st.invalid.set(rec.id, res);
-          problems.push({ id: rec.id, file: `records/${p.instance}`, line: lines.get(rec.id), code: 'record_invalid', detail: res.code,
+          // a stop order on unproven words is written on purpose: no fault of the store
+          if (!res.stop) problems.push({ id: rec.id, file: `records/${p.instance}`, line: lines.get(rec.id), code: 'record_invalid', detail: res.code,
             reason: `${res.code}: ${res.message}`, error: `${res.code}: ${res.message}` });
         } else view.add(rec);
       };
@@ -1610,7 +1625,7 @@ function verifyRecord(projectRoot, id, opts = {}) {
     return finish();
   }
   const why = st.invalid.get(id);
-  if (why) { fail(why.code, why.message, { at: why.at }); return finish(); }
+  if (why) { fail(why.code, why.message, { at: why.at, ...(why.stop ? { stop_quote: rec.quote } : {}) }); return finish(); }
   const chainProblem = st.problems().find((x) => x.file === `records/${p.instance}`);
   fail(chainProblem ? chainProblem.code : 'record_invalid', chainProblem ? chainProblem.error : `${id} is not valid`);
   return finish();

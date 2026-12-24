@@ -52,7 +52,7 @@ function machine() {
   m.n = 0;
   m.add = (rec, { ago = 2 * MIN } = {}) => { m.n += 1; fs.appendFileSync(m.file, `${JSON.stringify({ sessionId: 'session-0001', timestamp: iso(m.t - ago), entrypoint: 'cli', uuid: `u${m.n}`, parentUuid: m.n > 1 ? `u${m.n - 1}` : null, ...rec })}\n`); };
   m.typed = (content, over = {}, o) => m.add({ type: 'user', origin: { kind: 'human' }, promptSource: 'typed', turnOrigin: 'human', message: { role: 'user', content }, ...over }, o);
-  m.mid = (prompt, o) => m.add({ type: 'attachment', attachment: { type: 'queued_command', prompt, commandMode: 'prompt', origin: { kind: 'human' }, humanTurn: true, delivery_id: `d${m.n}` } }, o);
+  m.mid = (prompt, { sessionKind, ...o } = {}) => m.add({ sessionKind, type: 'attachment', attachment: { type: 'queued_command', prompt, commandMode: 'prompt', origin: { kind: 'human' }, humanTurn: true, delivery_id: `d${m.n}` } }, o);
   m.tap = (question, { answer = 'Yes', options = ['Yes', 'No'], multiSelect = false, ...o } = {}) => {
     m.add({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: `t${m.n}`, name: 'AskUserQuestion', input: { questions: [{ question, multiSelect, options: options.map((label) => ({ label })) }] } }] } }, o);
     m.add({ type: 'user', sourceToolAssistantUUID: `u${m.n}`, toolUseResult: { questions: [{ question }], answers: { [question]: answer } }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `t${m.n - 1}`, content: answer }] } }, o);
@@ -438,6 +438,13 @@ test('16: typed words in a background session bring the box', () => {
   n.typed('hello', { sessionKind: 'bg', turnPosition: { promptIndex: 2 } });
   n.typed(SAY, { sessionKind: 'bg', turnPosition: { promptIndex: 3 }, promptSource: 'sdk', clientPlatform: 'ios' });
   works(n, n.ask());
+  // the same where all that came before was sent from the Claude app
+  const k = machine();
+  k.typed('hello', { sessionKind: 'bg', promptSource: 'sdk', clientPlatform: 'ios' });
+  k.mid(SAY, { sessionKind: 'bg' });
+  const kr = k.ask();
+  k.nothing(kr, /^Nothing was done: this session runs in the background/);
+  assert.match(kr.out, /\nChoices: Yes, No$/, 'no advice to type it there');
   // in a session that is not in the background they count, as ever
   const o = machine();
   o.typed(SAY, { sessionKind: 'interactive', turnPosition: { promptIndex: 2 } });

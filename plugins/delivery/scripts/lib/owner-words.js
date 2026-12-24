@@ -14,14 +14,15 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
+const norm = (s) => String(s || '').normalize('NFKC').replace(/[‘’ʼ]/g, "'");
+// stop: for an order to stop only (gate-context.js ownerRecord)
 // -> { ok: false, why } | { ok: true, id, store, quote, statement, host }
-function ownerWords(id, store, { verifyRecord, negation = true } = {}) {
+function ownerWords(id, store, { verifyRecord, negation = true, stop = false } = {}) {
   if (!store) return { ok: false, why: `${id}: name the project whose operator records hold it (--record-project <root>); a record id is only unique within one store` };
   const root = path.resolve(store);
   if (!fs.existsSync(path.join(root, '.delivery'))) return { ok: false, why: `${id}: ${root} holds no .delivery directory, so it is no record store` };
-  const v = require('./gate-context.js').ownerRecord(root, String(id), verifyRecord);
+  const v = require('./gate-context.js').ownerRecord(root, String(id), verifyRecord, { stop });
   if (!v.ok) return { ok: false, why: v.why };
-  const norm = (s) => String(s || '').normalize('NFKC').replace(/[‘’ʼ]/g, "'");
   const quote = norm(v.quote);
   let negated = negation;
   if (negation) try { negated = require('./operator-records.js').hasNegation(quote.toLowerCase(), { before: false }); } catch (err) { negated = true; }
@@ -56,17 +57,13 @@ const STOP_TALK = /\bstop(?:ped)?\s+(?:\w+\s+)?(?:asking|telling|talking|saying|
 const STOP_KEEP_GOING = /\b(?:keep|keeps|continue|carry\s+on|go\s+on)\s+(?:working|going|on|building|running|the work)\b|\bcontinue\b/i;
 const STOP_ALL = /\b(?:everything|everywhere|all|every\s+(?:product|project|team))\b/i;
 const clausesOf = (q) => q.split(/[,;.!\n]+|\s+(?:and|but|then)\s+/i).map((c) => c.trim()).filter(Boolean);
-// -> { ok: false, why } | { ok: true, ...ownerWords, value: 'stopped' | 'paused', all: whether the words say everything }
-// fresh: { now } also requires the cited input to be recent (STOP_MAX_AGE_MIN): an old order never stops a team today;
-// left out when an order already taken is read again, so it holds until the owner's Yes lifts it.
-function stopRecordFor(id, store, { verifyRecord, fresh } = {}) {
-  if (!/^dec-/.test(String(id))) return { ok: false, why: `${id} is not an owner decision record (dec-...)` };
-  const w = ownerWords(id, store, { verifyRecord, negation: false });
-  if (!w.ok) return w;
-  const q = w.quote;
+// The words alone: does this quote order a stop? id only names it in the refusal.
+// -> { ok: false, why } | { ok: true, value: 'stopped' | 'paused', all: whether the words say everything }
+function stopWords(quote, statement, id) {
+  const q = norm(quote);
   const lower = q.toLowerCase();
   const OR = require('./operator-records.js');
-  if (OR.isShortQuote(q) && w.statement.trim().toLowerCase() !== OR.STOP_STATEMENT) return { ok: false, why: `the owner's quote in ${id} ("${q}") is a bare short word; a stop on it is recorded with the statement "${OR.STOP_STATEMENT}" (operator.js record --statement ${OR.STOP_STATEMENT})` };
+  if (OR.isShortQuote(q) && norm(statement).trim().toLowerCase() !== OR.STOP_STATEMENT) return { ok: false, why: `the owner's quote in ${id} ("${q}") is a bare short word; a stop on it is recorded with the statement "${OR.STOP_STATEMENT}" (operator.js record --statement ${OR.STOP_STATEMENT})` };
   if (!STOP_ASKS.test(lower)) return { ok: false, why: `the owner's quote in ${id} ("${q}") does not ask to stop or pause` };
   const not = (what) => ({ ok: false, why: `the owner's quote in ${id} ("${q}") is ${what}, not an order to stop` });
   if (STOP_TALK.test(lower)) return not('about what a role says, not about the team');
@@ -85,12 +82,24 @@ function stopRecordFor(id, store, { verifyRecord, fresh } = {}) {
   let negated = true;
   try { negated = stops.some((c) => hasNegation(c.replace(new RegExp(STOP_VERB_SRC, 'gi'), ' ').replace(/\bnothing\b/g, ' '), { before: false })); } catch (err) { negated = true; }
   if (negated) return { ok: false, why: `the owner's quote in ${id} carries a negation ("${q}")` };
+  return { ok: true, value: /\b(?:stop(?:ped)?|halt(?:ed)?|shut)\b/.test(lower) ? 'stopped' : 'paused', all: STOP_ALL.test(lower) };
+}
+// The record: words that ask for a stop need no such proof; every other use of the record does.
+// -> { ok: false, why } | { ok: true, ...ownerWords, value, all }
+// fresh: { now } also requires the cited input to be recent (STOP_MAX_AGE_MIN): an old order never stops a team today;
+// left out when an order already taken is read again, so it holds until the owner's Yes lifts it.
+function stopRecordFor(id, store, { verifyRecord, fresh } = {}) {
+  if (!/^dec-/.test(String(id))) return { ok: false, why: `${id} is not an owner decision record (dec-...)` };
+  const w = ownerWords(id, store, { verifyRecord, negation: false, stop: true });
+  if (!w.ok) return w;
+  const s = stopWords(w.quote, w.statement, id);
+  if (!s.ok) return s;
   if (fresh) {
     const t = (w.inputs || []).map((h) => Date.parse(h.ts)).filter((x) => Number.isFinite(x));
     const now = Date.parse(fresh.now || new Date().toISOString());
     if (!t.length || now - Math.min(...t) > STOP_MAX_AGE_MIN * 60e3) return { ok: false, why: `the owner's words in ${id} are older than ${STOP_MAX_AGE_MIN} minutes; an old order does not stop the team now: record what the owner says now` };
   }
-  return { ...w, value: /\b(?:stop(?:ped)?|halt(?:ed)?|shut)\b/.test(lower) ? 'stopped' : 'paused', all: STOP_ALL.test(lower) };
+  return { ...w, ...s };
 }
 
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -126,4 +135,4 @@ function onboardRecordFor(id, store, { project, productRepo, verifyRecord, home 
   return { ...w, ok: true, step: 'onboard', project: projectRoot, names, preset: pick('preset'), models: pick('models') };
 }
 
-module.exports = { ownerWords, onboardRecordFor, stopRecordFor, STOP_MAX_AGE_MIN };
+module.exports = { ownerWords, onboardRecordFor, stopRecordFor, stopWords, STOP_MAX_AGE_MIN };
