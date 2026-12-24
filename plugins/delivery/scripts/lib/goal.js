@@ -209,8 +209,8 @@ function recordedGoal(rec) {
 // product: the root of a product this store's project serves, when the change is made there (resumeServed): then only
 // the Yes to the question that names that product counts, so no yes given for one project ever changes another.
 // taken: an object when an entry already in the goal sheet is read again (null when a change is made). The transcript
-// was checked when the change was made; once it is no longer here, the entry counts on the question and the answer the
-// operator store keeps, every other check as before, and taken.gone is set.
+// was checked when the change was made; once one captured here is gone, the entry counts on the question and the answer
+// the operator store keeps, every other check as before, and taken.gone is set.
 function recordProblem(root, field, value, record, verifyRecord, judge, windowHours, product = null, taken = null) {
   if (!/^dec-/.test(String(record || ''))) return 'it needs an owner decision record (dec-...)';
   let v;
@@ -248,6 +248,7 @@ function recordProblem(root, field, value, record, verifyRecord, judge, windowHo
     if (c.verdict === 'unresolved') return `confirmation ${input.id} unresolved: ${c.reason}`;
     if (c.verdict !== 'verified') return `confirmation ${input.id} refused: ${c.reason}`;
     const L = require('./operator-log.js');
+    if (c.major === 0 && !taken) return `confirmation ${input.id} unresolved: a capture with no contract makes no change`;
     if (c.major === 0 && !L.beforeContract(L.listInputs(root))(input)) return `confirmation ${input.id} unresolved: a capture with no contract counts where it was stored before the store's first one under the contract`;
     const a = C.fieldsOf(input.asked);
     // the owner's Yes counts for the question they were shown, whole: a /1 confirmation gives it from this machine's own
@@ -519,23 +520,50 @@ function resolve(root, field, { g = read(root), verifyRecord, warn = true } = {}
   // change. The value comes from the history, the record of changes, never from g.fields, so a hand-put
   // entry (not genuine above) still falls to the default. A revoked record fails recordProblem like any
   // other, so revocation steps back to the verified value before it, or to the default.
-  // A pause in the history is not lifted by a hand-put entry either.
+  // A pause in the history is not lifted by a hand-put entry either. A resume whose evidence is only missing or damaged
+  // keeps the team at work, unless a stop before it verifies now.
   let held = genuine ? heldEntry(root, g, field, g.history.lastIndexOf(latest), verifyRecord) : null;
   if (!genuine && field === 'pause') { held = heldEntry(root, g, field, g.history.length, verifyRecord); if (held && !STOPPED.includes(held.value)) held = null; }
   if (held) return { value: held.value, from: held.record, held: true, ignored: why, input: e.input || e.record };
+  if (genuine && evidenceLost(root, field, latest, verifyRecord)) return { value: e.value, from: e.record, unchecked: why };
   return { value: fallback, from: 'default', ignored: why };
 }
 
+// Whether entry h is a resume whose record is missing or damaged, not one that is there and does not count, and not one
+// that a whole chain of records does not hold, or that names a role whose records this store never had.
+const MISSING = ['not_found', 'cited_entry_missing', 'refresh_failed', 'manifest_unavailable', 'unknown_instance', 'chain_invalid', 'truncated', 'history_rewritten'];
+function evidenceLost(root, field, h, verifyRecord) {
+  if (field !== 'pause' || h.value !== 'off' || !h.record) return false;
+  // one written for another product is not this project's resume, whatever became of its record
+  if (h.owner_resume && (!h.store || !h.product || real(h.product) !== real(root))) return false;
+  const OR = require('./operator-records.js');
+  const store = h.owner_resume ? h.store : root;
+  let v;
+  try { v = (verifyRecord || OR.verifyRecord)(store, h.record); } catch (err) { return true; }
+  if (!v) return true;
+  if (v.ok || !MISSING.includes(v.code)) return false;
+  if (v.code !== 'not_found') return true;
+  const id = OR.parseRecordId(h.record);
+  if (!id) return false;
+  const heads = require('./operator-log.js').readHeads(store);
+  if (Object.keys(heads).length && !heads[`records/${id.instance}`]) return false;
+  try { return !OR.verifyRecordsFile(store, id.instance, { setHead: false }).ok; } catch (err) { return true; }
+}
+
 // The newest history entry for `field` before position `at` that still verifies, or null. A yes applies
-// once: an entry sharing its record, question or input with an earlier history entry is skipped.
+// once: an entry sharing its record, question or input with an earlier history entry is skipped. Before a resume whose
+// evidence is lost, only a stop that verifies now counts, not one that cannot be checked.
 function heldEntry(root, g, field, at, verifyRecord) {
   const keysOf = (h) => usedKeys(root, h);
+  let proven = Boolean(g.history[at]) && evidenceLost(root, field, g.history[at], verifyRecord);
   for (let i = at - 1; i >= 0; i--) {
     const h = g.history[i];
     if (h.field !== field || !h.record || h.value === undefined) continue;
     const keys = keysOf(h);
     if (g.history.slice(0, i).some((o) => keysOf(o).some((k) => keys.includes(k)))) continue;
-    if (!changeProblem(root, g, field, h, verifyRecord)) return h;
+    const taken = {};
+    if (!changeProblem(root, g, field, h, verifyRecord, taken) && !(proven && taken.unchecked)) return h;
+    proven = proven || evidenceLost(root, field, h, verifyRecord);
   }
   return null;
 }
@@ -684,4 +712,12 @@ function showLines(root, opts = {}) {
 
 // whether a history entry that sets the pause to off verifies, as it must to lift anything
 const offHolds = (root, h) => { try { const g = read(root); return Boolean(h.record) && h.value === 'off' && !changeProblem(root, g, 'pause', g.history.find((x) => x.field === 'pause' && x.record === h.record && x.at === h.at) || h); } catch (err) { return false; } };
-module.exports = { freeTextOn, offHolds, stopEntryProblem: (e, verifyRecord) => entryProblem(null, 'pause', e, verifyRecord), stopOnOwnerWords, resumeServed, STOP_WRITERS, commitOnce, bindingOf, questionText, SERVED, affirmative, FIELDS, GOAL_REL, read, set, pauseOnTrigger, value, resolve, activePause, mergePause, covers, isField, quoteProblem, showLines, triggerState, recordedGoal, recordQuote, writersOf, TRIGGER_WRITERS, JUDGE_MIN };
+// whether the stop h of the history still stands, whatever came after it: as heldEntry reads it
+const stopStands = (root, h) => {
+  const taken = {};
+  if (entryProblem(root, 'pause', h, undefined, taken)) return false;
+  const { history } = read(root);
+  const at = history.findIndex((x) => x.field === 'pause' && x.record === h.record && x.at === h.at);
+  return !(taken.unchecked && history.slice(at + 1).some((x) => x.field === 'pause' && evidenceLost(root, 'pause', x)));
+};
+module.exports = { freeTextOn, offHolds, stopStands, stopEntryProblem: (e, verifyRecord) => entryProblem(null, 'pause', e, verifyRecord), stopOnOwnerWords, resumeServed, STOP_WRITERS, commitOnce, bindingOf, questionText, SERVED, affirmative, FIELDS, GOAL_REL, read, set, pauseOnTrigger, value, resolve, activePause, mergePause, covers, isField, quoteProblem, showLines, triggerState, recordedGoal, recordQuote, writersOf, TRIGGER_WRITERS, JUDGE_MIN };

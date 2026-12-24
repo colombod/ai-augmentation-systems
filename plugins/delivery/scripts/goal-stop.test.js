@@ -744,6 +744,15 @@ test('stop: doubt about whose words they are never lifts a stop in force; a clic
     assert.equal(paused(t, doubt(off)), true);
     assert.equal(paused(t, doubt(off, s.record)), true);
     assert.equal(paused(t, doubt(s.record)), false);
+    // a Yes whose record is damaged or out of reach keeps the team at work, unless the stop before it verifies now
+    const lost = (code, ...ids) => (root, id, o) => (ids.includes(id) ? { ok: false, id, chain: [], notes: [], code, error: 'x' } : real(root, id, o));
+    for (const code of ['chain_invalid', 'truncated', 'history_rewritten', 'manifest_unavailable', 'unknown_instance', 'cited_entry_missing', 'refresh_failed']) {
+      assert.equal(paused(t, lost(code, off)), true, code);
+      assert.equal(paused(t, lost(code, off, s.record)), false, code);
+      assert.equal(Goal.resolve(t.root, 'pause', { verifyRecord: lost(code, off, s.record), warn: false }).from, off, code);
+    }
+    // one that a whole chain of records does not hold never was
+    assert.equal(paused(t, lost('not_found', off, s.record)), true);
   }
   // the hold of the Chief of Staff's own unit reads the same entry
   const t = project();
@@ -869,16 +878,23 @@ test('resume: a Yes counts only for the product its question box named, also whe
   assert.deepEqual([pausedAt(one), pausedAt(two)], [false, true]);
 });
 
-test('resume: a capture from before the confirmation contract counts only where its stored question names the product whole', () => {
+test('resume: a capture from before the confirmation contract counts, in the sheet, only where its stored question names the product whole; it makes no resume', () => {
   const home = project();
   const old = (stored) => () => ({ ok: true, notes: [], chain: [
     { kind: 'decision', quote: 'Yes', scope: { labels: ['goal:pause=off'] }, answers_questions: [{ id: 'q-1', text: stored, minutes_before_answer: 1 }] },
     { kind: 'input', id: 'in-1', source: 'human', text: 'Yes', asked: { question: stored, options: ['Yes', 'No'], multiSelect: false, via: 'AskUserQuestion' } }] });
-  const resume = (p) => Goal.resumeServed({ root: p.root, who: COS, record: 'dec-chief-of-staff-000001', store: home.root, verifyRecord: old(scrub(Goal.questionText('pause', 'off', { product: p.root }))) });
-  assert.equal(resume(product(home)).ok, true);
+  const record = 'dec-chief-of-staff-000001';
+  const resume = (p) => {
+    const verifyRecord = old(scrub(Goal.questionText('pause', 'off', { product: p.root })));
+    assert.match(Goal.resumeServed({ root: p.root, who: COS, record, store: home.root, verifyRecord }).error, /a capture with no contract makes no change/);
+    const e = { value: 'off', record, window_hours: 24, owner_resume: true, store: home.root, product: p.root, by: 'chief-of-staff', at: new Date().toISOString() };
+    fs.writeFileSync(sheet(p), JSON.stringify({ version: 2, fields: { pause: e }, history: [{ field: 'pause', ...e }] }));
+    return Goal.resolve(p.root, 'pause', { verifyRecord, warn: false });
+  };
+  assert.equal(resume(product(home)).from, record);
   const r = resume(inHome(home, scratch(), 'mara'));
-  assert.equal(r.ok, false);
-  assert.match(r.error, /did not answer goal\.js's question in a Yes\/No question box/);
+  assert.equal(r.from, 'default');
+  assert.match(r.ignored, /did not answer goal\.js's question in a Yes\/No question box/);
 });
 
 // ---- what a read makes of a pause, a resume and the other fields when their evidence is gone ----
@@ -901,20 +917,23 @@ const HISTORY = {
   'stopped, then resumed': (t) => { HISTORY['stopped on typed words'](t); return ownerSets(t, 'pause', 'off'); },
   'stopped, resumed, paused': (t) => { HISTORY['stopped, then resumed'](t); return ownerSets(t, 'pause', 'paused'); },
 };
-// what is gone -> [how, whether a resumed team works on and a skipped look back stays skipped]
+const teamFile = (t) => path.join(t.root, '.delivery', 'team', 'team.json');
+const cursors = (t) => { const d = path.join(LOG.opDir(t.root), 'cursors'); return fs.readdirSync(d).map((f) => path.join(d, f)).filter((f) => JSON.parse(fs.readFileSync(f, 'utf8')).transcript); };
+// what is gone -> [how, whether a skipped look back stays skipped, whether a resumed team works on where that differs]
 const GONE = {
   nothing: [() => {}, true],
   'the transcript': [(t) => fs.unlinkSync(t.tr), true],
   'the right to read the transcript': [(t) => { fs.utimesSync(t.tr, 1, 1); return refuse(t.tr); }, true],
-  'the store': [(t) => fs.rmSync(LOG.opDir(t.root), { recursive: true }), false],
-  'the right to read the records': [(t) => refuse(records(t)), false],
-  'a whole record line': [(t) => rewrite(records(t), '"kind"', '"kinD"'), false],
-  'a whole input line': [(t) => rewrite(inputs(t), '"text"', '"texT"'), false],
-  'team.json': [(t) => fs.unlinkSync(path.join(t.root, '.delivery', 'team', 'team.json')), false],
+  'the store': [(t) => fs.rmSync(LOG.opDir(t.root), { recursive: true }), false, true],
+  'the right to read the records': [(t) => refuse(records(t)), false, true],
+  'a whole record line': [(t) => rewrite(records(t), '"kind"', '"kinD"'), false, true],
+  'a whole input line': [(t) => rewrite(inputs(t), '"text"', '"texT"'), false, true],
+  'team.json': [(t) => fs.unlinkSync(teamFile(t)), false, true],
+  'a team.json without conflict markers': [(t) => fs.writeFileSync(teamFile(t), `<<<<<<< HEAD\n${fs.readFileSync(teamFile(t), 'utf8')}`), false, true],
   'a whole goal sheet': [(t) => fs.appendFileSync(sheet(t), '<<<'), false],
 };
-test('reads: a pause holds whatever evidence is gone, a resume holds without its transcript, and a team never paused is held by nothing missing', () => {
-  for (const [gone, [take, works]] of Object.entries(GONE)) {
+test('reads: a pause holds whatever evidence is gone, a resume holds without its evidence, and a team never paused is held by nothing missing', () => {
+  for (const [gone, [take, skips, works = skips]] of Object.entries(GONE)) {
     for (const [was, make] of Object.entries(HISTORY)) {
       const t = project();
       const made = make(t);
@@ -931,7 +950,7 @@ test('reads: a pause holds whatever evidence is gone, a resume holds without its
       try {
         assert.equal(pausedAt(t), expected, say);
         assert.equal(Boolean(Goal.mergePause(t.root)), expected, `merges, ${say}`);
-        if (was === 'never paused') assert.equal(Goal.value(t.root, 'look_back', { warn: false }), works ? 'skip' : null, `look back, ${say}`);
+        if (was === 'never paused') assert.equal(Goal.value(t.root, 'look_back', { warn: false }), skips ? 'skip' : null, `look back, ${say}`);
       } finally { if (typeof back === 'function') back(); }
     }
   }
@@ -967,12 +986,12 @@ test('reads: with the transcript gone every field set before keeps its value and
   assert.equal(Goal.value(t.root, 'budget.weekly_units', { warn: false }), null);
 });
 
-test('reads: a served product under a home folder stays resumed when the transcript is gone, stays that product\'s resume alone, and is held once the serving project is gone', () => {
+test('reads: a served product under a home folder stays resumed when the transcript is gone, stays that product\'s resume alone, and works on once the serving project is gone; one that is stopped stays stopped', () => {
   const home = project();
   const base = scratch();
-  const [one, two] = [inHome(home, base, 'mara'), inHome(home, base, 'noor')];
+  const [one, two, three] = ['mara', 'noor', 'kim'].map((n) => inHome(home, base, n));
   const deps = machine(home).deps;
-  for (const p of [one, two]) assert.equal(run(home, ['--owner-record', ordered(home, 'pause the team'), '--project', p.root], deps).code, 0);
+  for (const p of [one, two, three]) assert.equal(run(home, ['--owner-record', ordered(home, 'pause the team'), '--project', p.root], deps).code, 0);
   const { q, shown } = askIn(home, one, deps);
   const id = home.decide(home.askUser(shown, 'Yes'), 'Yes', 'goal:pause=off', [q]);
   assert.equal(at(home, ['set', 'pause', 'off', '--record', id, '--project', one.root], deps).code, 0);
@@ -982,7 +1001,58 @@ test('reads: a served product under a home folder stays resumed when the transcr
   assert.equal(pausedAt(two), true);
   assert.equal(at(home, ['set', 'pause', 'off', '--record', id, '--project', two.root], deps).code, 1);
   fs.renameSync(home.root, `${home.root}-moved`);
-  assert.deepEqual([pausedAt(one), pausedAt(two)], [true, true]);
+  assert.deepEqual([one, two, three].map(pausedAt), [false, true, true]);
+  assert.match(Goal.showLines(one.root).find((l) => l.startsWith('pause:')), /^pause: off \(dec-\S+, \S+\) \(it holds; its record cannot be checked now: /);
+});
+
+test('reads: a resume that names a record that never was lifts nothing, also where the stop cannot be checked', () => {
+  for (const record of ['dec-chief-of-staff-000099', 'dec-product-manager-000001', 'dec-1']) {
+    const home = project();
+    const served = product(home);
+    assert.equal(ownerSets(served, 'stall_hours', 3).ok, true);
+    assert.equal(Goal.stopOnOwnerWords({ root: served.root, who: COS, record: ordered(home, 'stop everything'), store: home.root }).ok, true);
+    const g = Goal.read(served.root);
+    const e = { value: 'off', record, by: 'chief-of-staff', at: new Date().toISOString() };
+    fs.writeFileSync(sheet(served), JSON.stringify({ ...g, fields: { ...g.fields, pause: e }, history: [...g.history, { field: 'pause', ...e }] }));
+    assert.equal(pausedAt(served), true);
+    fs.renameSync(home.root, `${home.root}-moved`);
+    assert.equal(pausedAt(served), true, record);
+  }
+});
+
+test('reads: a stop that was lifted stays lifted when the store that held both is gone, and a later stop is read on its own', () => {
+  const R = require('./lib/operator-records.js');
+  const manager = project();
+  const t = project();
+  assert.equal(Goal.stopOnOwnerWords({ root: t.root, who: COS, record: ordered(t, 'stop everything'), store: t.root, includeSelf: true }).ok, true);
+  assert.equal(ownerSets(t, 'pause', 'off').ok, true);
+  const later = ordered(manager, 'stop everything');
+  assert.equal(Goal.stopOnOwnerWords({ root: t.root, who: COS, record: later, store: manager.root }).ok, true);
+  assert.equal(HM.heldByStop(t.root, 'chief-of-staff'), null);
+  fs.rmSync(LOG.opDir(t.root), { recursive: true });
+  assert.equal(pausedAt(t), true);
+  assert.equal(HM.heldByStop(t.root, 'chief-of-staff'), null, 'the Chief of Staff was stopped by the lifted one only');
+  // the later one turns out not to be the owner's: the team works, as it did before it
+  const verifyRecord = (root, id, o) => (root === manager.root ? { ok: false, id, chain: [], notes: [], code: 'not_human', error: 'x' } : R.verifyRecord(root, id, o));
+  assert.equal(Goal.activePause(t.root, { verifyRecord, warn: false }).paused, false);
+  // one that was not lifted holds the Chief of Staff's unit too
+  const u = project();
+  assert.equal(Goal.stopOnOwnerWords({ root: u.root, who: COS, record: ordered(u, 'stop everything'), store: u.root, includeSelf: true }).ok, true);
+  fs.rmSync(LOG.opDir(u.root), { recursive: true });
+  assert.ok(HM.heldByStop(u.root, 'chief-of-staff'));
+});
+
+test('reads: a transcript that is gone counts where this store captured it; a pause holds either way', () => {
+  for (const [was, value, captured, not] of [['a budget', 'budget.weekly_units', 300, null], ['paused in the box', 'pause', 'paused', 'paused'], ['stopped, then resumed', 'pause', 'off', 'stopped']]) {
+    const t = project();
+    if (HISTORY[was]) HISTORY[was](t); else ownerSets(t, value, 300);
+    const names = cursors(t);
+    assert.ok(names.length);
+    fs.unlinkSync(t.tr);
+    assert.equal(Goal.value(t.root, value, { warn: false }), captured, was);
+    for (const f of names) fs.writeFileSync(f, JSON.stringify({ transcript: path.join(path.dirname(t.tr), 'other.jsonl') }));
+    assert.equal(Goal.value(t.root, value, { warn: false }), not, was);
+  }
 });
 
 test('reads: a pause in the history holds where the field was taken out of the sheet, or something else was put in its place', () => {
@@ -1066,11 +1136,20 @@ function oldCapture(t, text, { host = 'pc', captured = Date.now() } = {}) {
     session_id: 's1', instance: 'chief-of-staff', role: 'chief-of-staff', source: 'human', text: 'Yes', text_sha256: require('crypto').createHash('sha256').update('Yes').digest('hex'), ext_id: `old-${seq}`, uuid: null, transcript_ref: null,
     asked: { via: 'AskUserQuestion', question: text, options: ['Yes', 'No'], multiSelect: false } }).id;
 }
-test('a capture from before the confirmation contract counts where the store was that old when it was stored', () => {
+test('a capture from before the confirmation contract makes no change; an entry of the sheet that rests on one counts where the store was that old when it was stored', () => {
   const yes = (t, o) => { const { q, text } = t.ask('idle_minutes', '40'); return t.decide(oldCapture(t, text, o), 'Yes', 'goal:idle_minutes=40', [q]); };
-  const set = (t, record) => Goal.set({ root: t.root, who: COS, field: 'idle_minutes', value: '40', record });
+  // refused when set; then the entry as an earlier version wrote it
+  const written = (t, record) => {
+    const r = Goal.set({ root: t.root, who: COS, field: 'idle_minutes', value: '40', record });
+    assert.equal(r.ok, false);
+    assert.match(r.error, /unresolved: a capture with no contract makes no change/);
+    const g = Goal.read(t.root);
+    const e = { value: 40, record, ...Goal.bindingOf(t.root, record), window_hours: 24, by: 'chief-of-staff', at: new Date().toISOString() };
+    fs.writeFileSync(sheet(t), JSON.stringify({ version: 2, fields: { ...g.fields, idle_minutes: e }, history: [...g.history, { field: 'idle_minutes', ...e }] }));
+    return Goal.resolve(t.root, 'idle_minutes', { warn: false });
+  };
   const old = project();
-  assert.equal(set(old, yes(old)).ok, true);
+  assert.equal(written(old, yes(old)).value, 40);
   // the store goes on under the contract: the older one counts as before
   assert.equal(ownerSets(old, 'briefing_lines', '9').ok, true);
   assert.equal(Goal.value(old.root, 'idle_minutes', { warn: false }), 40);
@@ -1079,9 +1158,9 @@ test('a capture from before the confirmation contract counts where the store was
     for (const o of [{}, { captured: Date.now() - 9e8 }]) {
       const t = project();
       first(t);
-      const r = set(t, yes(t, o));
-      assert.equal(r.ok, false);
-      assert.match(r.error, /unresolved: a capture with no contract counts where it was stored before the store's first one under the contract/);
+      const r = written(t, yes(t, o));
+      assert.equal(r.from, 'default');
+      assert.match(r.ignored, /unresolved: a capture with no contract counts where it was stored before the store's first one under the contract/);
     }
   }
   const entries = (list) => list.map(([host, seq, at, more]) => ({ id: `in-${host}-00000${seq}`, host, captured_at: at, ...more }));

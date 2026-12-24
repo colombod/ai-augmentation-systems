@@ -74,8 +74,7 @@ function check(root, input, { adapters = ADAPTERS } = {}) {
 // The session transcript named by transcript_ref, found through this project's capture cursors, which
 // record each captured transcript's full path. The cursors are in the operator store (lib/operator-store.js:
 // under the git directory for a project in a git repository), and a project that predates the store may
-// still hold them in <project>/.delivery/operator, so both are read, the store first. null when no cursor
-// here names it or it is not readable.
+// still hold them in <project>/.delivery/operator, so both are read, the store first.
 function cursorDirs(root) {
   const dirs = [];
   try { dirs.push(path.join(require('./operator-store.js').operatorDir(root), 'cursors')); } catch (err) { /* the legacy folder below */ }
@@ -83,8 +82,10 @@ function cursorDirs(root) {
   if (!dirs.includes(legacy)) dirs.push(legacy);
   return dirs;
 }
-function findTranscript(root, file) {
-  if (typeof file !== 'string' || !file || path.basename(file) !== file) return null;
+// every path the cursors give for it, whether it is still there or not
+function capturedAt(root, file) {
+  const paths = [];
+  if (typeof file !== 'string' || !file || path.basename(file) !== file) return paths;
   for (const cursors of cursorDirs(root)) {
     let names = [];
     try { names = fs.readdirSync(cursors); } catch (err) { names = []; }
@@ -92,11 +93,13 @@ function findTranscript(root, file) {
       let c = null;
       try { c = JSON.parse(fs.readFileSync(path.join(cursors, n), 'utf8')); } catch (err) { continue; }
       if (!c || typeof c.transcript !== 'string' || path.basename(c.transcript) !== file) continue;
-      try { if (fs.statSync(c.transcript).isFile()) return c.transcript; } catch (err) { /* next */ }
+      paths.push(c.transcript);
     }
   }
-  return null;
+  return paths;
 }
+// null when no cursor here names it or it is not readable
+const findTranscript = (root, file) => capturedAt(root, file).find((p) => { try { return fs.statSync(p).isFile(); } catch (err) { return false; } }) || null;
 
 // The transcript records carrying any of the uuids, by uuid, with their line numbers. A line is parsed only
 // when its text holds one of them, so a large transcript costs one read. Cached by path, size and mtime.
@@ -129,7 +132,7 @@ function claudeAdapter(root, input, asked) {
   if (!m || m[1] !== ref.result_uuid) return refused(`its event_id ${JSON.stringify(asked.event_id)} is not claude:<result_uuid>#q<n> for its native_ref`);
   const tref = asked.provenance.transcript_ref || {};
   const file = findTranscript(root, tref.file);
-  if (!file) return { verdict: 'unresolved', gone: true, reason: `its transcript ${JSON.stringify(tref.file === undefined ? null : tref.file)} is not readable from this host` };
+  if (!file) return { verdict: 'unresolved', gone: capturedAt(root, tref.file).length > 0, reason: `its transcript ${JSON.stringify(tref.file === undefined ? null : tref.file)} is not readable from this host` };
   let recs;
   try { recs = recordsOf(file, [ref.assistant_uuid, ref.result_uuid]); } catch (err) { return { verdict: 'unresolved', gone: true, reason: `its transcript ${tref.file} could not be read (${err.code || err.message})` }; }
   const ask = recs.get(ref.assistant_uuid);

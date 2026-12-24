@@ -589,6 +589,34 @@ test('a way back is offered only when it is one: git\'s copy is read first, and 
   assert.doesNotMatch(r.out, /checkout HEAD/);
 });
 
+test('the way back from a damaged goal sheet works as written: the one it names takes the owner\'s stop, for its own team and for one it serves', () => {
+  const log = require('./lib/operator-log.js');
+  const m = machine();
+  const stopDeps = { env: { DELIVERY_HOST: 'pc' }, live: () => [], ancestors: new Set(), serverOf: () => null, stop: () => true, settleMs: 0, exec: () => '', unitOf: () => null, wakeRows: () => [], wakeAlive: () => false, stopWake: () => [] };
+  for (const p of [m.acme, m.garden]) {
+    const goal = path.join(p.root, '.delivery', 'goal.json');
+    m.write(goal, '{ half');
+    const { out } = m.one(p);
+    const named = /that starts a new file\.[^\n]*Who: the owner, to the Chief of Staff of (\w+)\.\n {3}(cp .*)/.exec(out);
+    assert.ok(named, out);
+    execFileSync('bash', ['-c', named[2]], { env: m.env, stdio: 'ignore' });
+    const home = m[named[1]];
+    // the owner says it to that Chief of Staff, who records it and stops the team
+    const by = { instance: 'chief-of-staff', role: 'chief-of-staff', session_id: 's1', host: 'pc' };
+    const tr = m.at(`${p.name}.jsonl`);
+    m.write(tr, `${J({ sessionId: 's1', type: 'user', origin: { kind: 'human' }, promptSource: 'typed', promptId: p.name, uuid: p.name, timestamp: new Date().toISOString(), message: { role: 'user', content: 'stop the team now' } })}\n`);
+    log.syncTranscript({ projectRoot: home.root, transcriptPath: tr, sessionId: 's1', instance: by.instance, role: by.role, host: 'pc', now: new Date() });
+    const cite = log.listInputs(home.root, { source: 'human' }).pop().id;
+    const { id } = require('./lib/operator-records.js').recordDecision({ projectRoot: home.root, cite, quote: 'stop the team now', statement: 'stop', scope: { beads: [], labels: [], initiatives: [] }, by });
+    const stop = (roleId, root) => require('./goal.js').main(['stop', '--owner-record', id, ...(root === p.root ? [] : ['--project', p.root])], { who: { root, roleId, instance: roleId }, stopDeps });
+    assert.equal(stop('product-manager', p.root).code, 1);
+    const r = stop('chief-of-staff', home.root);
+    assert.equal(r.code, 0, r.out);
+    assert.equal(JSON.parse(fs.readFileSync(goal, 'utf8')).fields.pause.value, 'stopped');
+    assert.doesNotMatch(m.one(p).out, /the pause cannot be read/);
+  }
+});
+
 test('the Chief of Staff of another project whose team file is damaged is not "no Chief of Staff"; no program error is quoted as node words it', () => {
   const m = machine();
   m.sessions([]);

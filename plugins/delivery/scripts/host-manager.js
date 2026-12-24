@@ -974,7 +974,7 @@ function heldByStop(root, role, { Goal = require('./lib/goal.js') } = {}) {
       const pauses = g.history.filter((h) => h.field === 'pause');
       // only an `off` that verifies lifts the pause, so only that one ends the hold
       const lifts = pauses.map((h, i) => (h.value === 'off' && Goal.offHolds(root, h) ? i : -1));
-      const inForce = pauses.slice(Math.max(-1, ...lifts) + 1).some((h) => h.owner_stop && h.include_self && !Goal.stopEntryProblem(h));
+      const inForce = pauses.slice(Math.max(-1, ...lifts) + 1).some((h) => h.owner_stop && h.include_self && Goal.stopStands(root, h));
       return inForce ? (p.by || 'the owner') : null;
     }
     return p.by || 'the owner';

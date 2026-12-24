@@ -1131,7 +1131,7 @@ The owner runs the enterprise; the Chief of Staff runs the team for the owner (R
   Other roles, and sessions without a role, are refused. Every read checks the record again: a revoked
   record, or a value written by hand, falls back to unset (or the default) with a `goal-unverified`
   warning. A change is made only with the session transcript that shows the owner's Yes. Claude Code removes
-  transcripts (after 30 days, unless `cleanupPeriodDays` says otherwise); an entry already in the sheet then counts
+  transcripts (after 30 days, unless `cleanupPeriodDays` says otherwise); an entry already in the sheet, whose transcript was captured here, then counts
   on the question and the answer the operator store keeps, and `goal.js show` says so. `goal.js show` prints each field with its record, and whether work is paused.
 - **The owner's stop order.** Stopping is the safe direction, so it needs no click:
   `goal.js stop --owner-record <dec-id> [--record-project <root>] [--project <served product>] [--all-products] [--include-self]`
@@ -1146,7 +1146,8 @@ The owner runs the enterprise; the Chief of Staff runs the team for the owner (R
   the watchdog's wakes read the pause, so nothing comes back; resuming still takes the Yes in goal.js's question box. A Yes lifts
   only what the owner had said before it: a stop on newer words holds, when a resume is set (`goal.js set pause off` says so) and on every
   read after. A pause is not lost with its evidence: where the operator store, `team.json` or the serving project is gone or damaged it
-  holds, until a resume that verifies or a record of its own that speaks against it (revoked, a No, another value). A `goal.json` that
+  holds, until a resume that verifies or a record of its own that speaks against it (revoked, a No, another value). A resumed team works
+  on in the same case, unless a stop from before the resume verifies then. A `goal.json` that
   cannot be read holds the team too: `goal.js show` says what is damaged and `look.js` how to put it back; nothing is written over it, except that an order
   to stop starts a new sheet and keeps the damaged one beside it. A `goal.json` that is gone holds nothing. What holds the team is the
   stop, once carried out: while the question box about a stop waits for an answer, work goes on.
@@ -1156,8 +1157,7 @@ The owner runs the enterprise; the Chief of Staff runs the team for the owner (R
   sheet only and prints the command that starts its roles. The question, the Yes and the record stay in the serving
   project's records, and the product's reads check them there each time. Records
   keep a question without the name of a home folder's owner; the Yes is checked against the question as the box showed it,
-  whole, so it counts for the product that box named and no other. A capture
-  from before the confirmation contract counts where it was stored before the store's first one under the contract. It takes a product whose committed `served_by`
+  whole, so it counts for the product that box named and no other. Captures from before the contract make no change. It takes a product whose committed `served_by`
   names your project, and one that is paused; every other project, and every other field, is refused.
 - **The mechanical pause.** `goal.js pause --trigger andon:<ev-row-id>` (Delivery Manager, Chief of
   Staff, or the Reality Checker, whose `run-record` raises it on a counting fail) cites a failed check row that `evidence.js add` wrote (by the Delivery Manager or a Reality
