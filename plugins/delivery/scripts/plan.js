@@ -17,6 +17,7 @@
 // Exit codes: 0 ok; 1 refused; 2 usage.
 const W = require('./lib/waves.js');
 const B = require('./lib/budget.js');
+const U = require('./lib/usage.js');
 const { whoAmI, writerProblem } = require('./lib/gate-context.js');
 
 const USAGE = 'usage: plan.js budget [--json] | plan.js select [--record] [--json] | plan.js today [--json] | plan.js brief [--limit <lines>] | plan.js routed [--json]';
@@ -31,7 +32,7 @@ function budgetLines(st, A, team) {
     if (st.nearLimit) lines.push('Near the limit: finish what is in flight; only linked fixes that fit start.');
     else if (st.lean) lines.push('Lean mode: one story at a time team-wide, no new builders, finish the current wave.');
   } else lines.push('Budget: not set by the owner, so budget checks only warn (the Chief of Staff asks: goal.js ask budget.weekly_units <n>).');
-  lines.push(`Estimates: S ${t.units.S}, M ${t.units.M}, L ${t.units.L} units on sonnet (opus x1.7, haiku x0.35), reserve ${Math.round(t.reserve * 100)}%${t.overridden.length ? ` (owner-set: ${t.overridden.join(', ')})` : ' (seed values)'}.`);
+  lines.push(`Estimates: S ${t.units.S}, M ${t.units.M}, L ${t.units.L} units on sonnet (opus x${U.MODEL.opus}, haiku x${U.MODEL.haiku}), reserve ${Math.round(t.reserve * 100)}%${t.overridden.length ? ` (owner-set: ${t.overridden.join(', ')})` : ' (seed values)'}.`);
   for (const x of A.values()) {
     if (!x.current) continue;
     const stories = x.waves.get(x.current);
