@@ -9,6 +9,9 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const U = require('./usage.js');
 const { statusline, show } = require('../usage.js');
+const plan = require('../plan.js');
+const { BUDGET_SCOPE } = require('./budget.js');
+const { goalProject, ownerSets } = require('../testing/goal-fixture.js');
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'usage-'));
 // no test reads the transcripts of the machine it runs on
@@ -413,13 +416,36 @@ test('usage: where a session started decides, not where it went, and all its rep
   assert.equal(spend(w.root).other, 11100);
 });
 
-test('usage: a long first line still tells the folder, and a transcript with none is not counted but told', () => {
+test('usage: the folder is read however long the first message before it is, and a transcript with none is not counted but told', () => {
   const w = world();
-  w.session(w.root, 'long', JSON.stringify({ type: 'user', cwd: w.root, message: { content: 'x'.repeat(40000) } }), said(w.root, 5));
+  const long = (folder) => JSON.stringify({ type: 'user', message: { content: 'x'.repeat(200000) }, cwd: folder });
+  w.session(w.root, 'long', long(w.root), said(w.root, 5));
+  // the last line, with no newline after it
+  w.session(w.root, 'only', said(w.root, 20, { id: 'only' }));
   w.session(w.root, 'none', said(undefined, 100));
   const { other, out } = spend(w.root);
-  assert.equal(other, 5);
+  assert.equal(other, 25);
   assert.match(out, /^1 transcript records no folder and is not counted\.$/m);
+});
+
+test('usage: a folder named inside a message is not the session\'s folder, in a long line too', () => {
+  const w = world();
+  const away = path.join(w.base, 'away');
+  const nested = JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', input: { cwd: w.root } }], padding: 'x'.repeat(200000) }, cwd: away });
+  w.session(away, 'nested', nested, said(away, 5));
+  w.session(away, 'cut', JSON.stringify({ type: 'user', message: { input: { cwd: w.root }, content: 'x'.repeat(200000) } }).slice(0, -10));
+  assert.equal(spend(w.root).other, 0);
+});
+
+test('usage: a project of its own under the team folder\'s name is not the roles', () => {
+  const w = world();
+  const sibling = path.join(w.base, 'proj-team');
+  fs.mkdirSync(path.join(sibling, '.delivery', 'team'), { recursive: true });
+  fs.writeFileSync(path.join(sibling, '.delivery', 'team', 'team.json'), '{}');
+  w.session(sibling, 'a', said(sibling, 1));
+  w.session(path.join(sibling, 'src'), 'b', said(path.join(sibling, 'src'), 10));
+  const { roles, other } = spend(w.root);
+  assert.deepEqual([roles, other], [1000, 0]);
 });
 
 test('usage: a reply of a role session copied into another folder counts once, with the roles', () => {
@@ -458,4 +484,24 @@ test('usage: the budget counts the roster\'s role transcripts only, and show say
   w.session(w.root, 'big', said(w.root, 9000000));
   assert.equal(U.tokensSince(w.root, '2026-10-06T00:00:00Z').tokens, 1000);
   assert.match(spend(w.root).out, /budget .* roles/);
+});
+
+test('usage: plan.js budget says it counts the roles only', async () => {
+  const t = goalProject();
+  ownerSets(t, 'budget.weekly_units', 1000);
+  const who = { root: t.root, team: null, roleId: null, instance: null };
+  const out = (await plan.main(['budget'], { cwd: t.root, who, bd: { list: () => [], show: () => null } })).out;
+  assert.ok(out.split('\n').includes(BUDGET_SCOPE), out);
+  assert.match(BUDGET_SCOPE, /budget .*only.*roles/);
+});
+
+test('usage: a count cached by the version before this one is reread without saying the measure changed', () => {
+  const root = tmp();
+  const [f] = readingFiles(reply('a', AT, { input_tokens: 10 }));
+  team(root, [f]);
+  const cache = path.join(root, '.delivery', 'usage', 'transcripts.json');
+  fs.mkdirSync(path.dirname(cache), { recursive: true });
+  fs.writeFileSync(cache, JSON.stringify({ v: 4, files: {} }));
+  assert.doesNotMatch(show(root, { now: '2026-10-13T00:00:00Z' }), /measure changed/);
+  assert.equal(JSON.parse(fs.readFileSync(cache, 'utf8')).v, 5);
 });

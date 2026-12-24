@@ -292,28 +292,33 @@ function tokensSince(root, since, { files, deadline = Infinity, chunk, seen } = 
 // A session is on the project when it started in the project folder or below it, in a worktree git
 // lists for the project, or in a role folder. Its transcript records the folder; the name of the
 // directory the transcript lies in does not tell two folders apart, so it is never read as one.
-const HEAD_BYTES = 24 * 1024;
-
-function startFolder(file) {
-  let head;
+// The folder of the first line that records one as its own field, however long the lines before it
+// are: a session's first message can be large and written ahead of the folder. A "cwd" inside a
+// message or a tool's input is not the session's.
+function startFolder(file, chunk = 64 * 1024) {
+  let fd;
+  try { fd = fs.openSync(file, 'r'); } catch (err) { return null; }
+  const folder = (line) => {
+    if (!line.includes('"cwd"')) return null;
+    try {
+      const r = JSON.parse(line.toString('utf8'));
+      return r && typeof r.cwd === 'string' && r.cwd ? r.cwd : null;
+    } catch (err) { return null; }
+  };
   try {
-    const fd = fs.openSync(file, 'r');
-    try {
-      const buf = Buffer.alloc(HEAD_BYTES);
-      head = buf.toString('utf8', 0, fs.readSync(fd, buf, 0, HEAD_BYTES, 0));
-    } finally { fs.closeSync(fd); }
-  } catch (err) { return null; }
-  for (const line of head.split('\n')) {
-    try {
-      const r = JSON.parse(line);
-      if (r && typeof r.cwd === 'string' && r.cwd) return r.cwd;
-    } catch (err) {
-      // a line longer than what was read: an unescaped "cwd" in it can only be a key
-      const m = /"cwd":("(?:[^"\\]|\\.)*")/.exec(line);
-      if (m) return JSON.parse(m[1]) || null;
+    const buf = Buffer.alloc(chunk);
+    let parts = [];
+    for (let pos = 0, n; (n = fs.readSync(fd, buf, 0, chunk, pos)) > 0; pos += n) {
+      let from = 0;
+      for (let nl; (nl = buf.subarray(0, n).indexOf(10, from)) >= 0; from = nl + 1) {
+        const found = folder(Buffer.concat([...parts, buf.subarray(from, nl)]));
+        if (found) return found;
+        parts = [];
+      }
+      parts.push(Buffer.from(buf.subarray(from, n)));
     }
-  }
-  return null;
+    return folder(Buffer.concat(parts));
+  } catch (err) { return null; } finally { fs.closeSync(fd); }
 }
 
 // the real path, also of a folder that is gone: what still exists of it is resolved
@@ -342,7 +347,10 @@ function placer(root, roster) {
   const top = real(path.resolve(root));
   const team = readJson(path.join(top, '.delivery', 'team', 'team.json'));
   // the folder the team's role folders are made in, beside the project
-  const roleDirs = new Set(team && team.project ? [path.join(path.dirname(top), `${team.project}-team`)] : []);
+  const roleDirs = new Set();
+  const teamDir = team && team.project ? path.join(path.dirname(top), `${team.project}-team`) : null;
+  // unless a project of its own lives there under that name
+  if (teamDir && !fs.existsSync(path.join(teamDir, '.delivery', 'team', 'team.json'))) roleDirs.add(teamDir);
   for (const dir of [...Object.values(roster.instances || {}).map((e) => e && e.role_dir), ...Object.values(roster.role_dirs || {})]) {
     if (typeof dir === 'string' && dir) roleDirs.add(real(path.resolve(top, dir)));
   }
@@ -372,8 +380,8 @@ const transcriptsUnder = (dir) => dirEntries(dir).flatMap((e) => {
 });
 
 // The transcripts of the report's two lines: { roles, other, unplaced }, unplaced counting the
-// transcripts that record no folder. Of a session that is not the project's, only the first
-// HEAD_BYTES are read, and nothing is kept. The budget does not use this: it counts transcriptFiles.
+// transcripts that record no folder. Of a session that is not the project's, only the lines up to the
+// first that records its folder are read, and nothing is kept. The budget does not use this: it counts transcriptFiles.
 function projectFiles(root) {
   let roster = { instances: {} };
   try { roster = require('./roster.js').readRoster(root); } catch (err) { roster = { instances: {} }; }

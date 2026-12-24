@@ -615,10 +615,10 @@ tight; block only on serious divergence, otherwise warn (R-34, R-36, R-41, R-23,
   project. A session is on the project when it started in the project folder or below it, or in a worktree `git
   worktree list` shows for the project today; all its replies count, with its subagents', wherever it went later.
   A session started in or below a role folder, also of a role no longer on the team, is on the roles line. The
-  folder is the one the transcript records (read from its first 24 KB; a transcript recording none is not
-  counted and `show` says how many). A project inside this one is not counted, and neither are a removed
+  folder is the one the transcript records (on the first line that has it as a field of its own, however long
+  the lines before it; a transcript recording none is not counted and `show` says how many). A project inside this one is not counted, and neither are a removed
   worktree outside the project folder, a product checkout elsewhere or a removed transcript. Of a session that
-  is not the project's, only those first bytes are read, and nothing is kept or shown. A model named as a
+  is not the project's, only the lines up to that one are read, and nothing is kept or shown. A model named as a
   regional cloud name (Bedrock, Vertex) is counted at the global price and named as assumed, without account
   numbers. The budget and what is left still count only the transcripts of the roles the roster names.
 - **What the plan holds.** The role gate refuses no claim for the rules here: whoever types `bd update --claim` has the bead. They are
