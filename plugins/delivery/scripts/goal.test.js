@@ -180,6 +180,37 @@ test('R-42 goal.js ask prints the AskUserQuestion payload and records the questi
   assert.equal(goal.main(['ask', 'budget.weekly_units', '5'], { who: who(root, 'builder'), recordQuestion: () => 'q' }).code, 1);
 });
 
+const askAs = (field, value, roleId = 'chief-of-staff') => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'goal-'));
+  const calls = [];
+  const r = goal.main(['ask', field, value], { who: who(root, roleId), recordQuestion: (args) => { calls.push(args); return 'q'; } });
+  return { ...r, calls };
+};
+
+test('goal ask: the number of builders names set-cap', () => {
+  for (const field of ['builders_cap', 'budget.builders_cap']) {
+    const r = askAs(field, '2');
+    assert.equal(r.code, 1, r.out);
+    assert.ok(r.out.startsWith(`goal.js: refused: ${field} is not a goal setting, so nothing was asked. `), r.out);
+    assert.match(r.out, /team-role\.js['"]? set-cap builders 2 --record <dec-id>`/);
+    assert.equal(r.out.split('\n').length, 1);
+    assert.deepEqual(r.calls, []);
+  }
+  assert.match(askAs('builders_cap', 'more').out, /set-cap builders <n> --record <dec-id>/);
+  assert.match(askAs('builders_cap', '2', 'builder').out, /\nMessage the Chief of Staff\.$/);
+});
+
+test('goal ask: an unknown field is refused and asks nothing', () => {
+  for (const field of ['nonsense', 'constructor', 'toString', '__proto__']) {
+    const r = askAs(field, '2');
+    assert.equal(r.code, 1, r.out);
+    assert.equal(r.out, `goal.js: refused: ${field} is not a goal setting, so nothing was asked. The settings are: ${Object.keys(Goal.FIELDS).join(', ')}.`);
+    assert.deepEqual(r.calls, []);
+    assert.equal(Goal.questionText(field, '2'), null);
+    assert.equal(set('/nowhere', field, '2', 'dec-x-1').error, `unknown field ${field}; fields: ${Object.keys(Goal.FIELDS).join(', ')}`);
+  }
+});
+
 test('R-42 I6: every field is re-checked when read: a revoked record or a hand-written value falls back with a warning', () => {
   const t = project();
   const id = t.confirmAsk('budget.usage_envelope', '30');

@@ -15,6 +15,12 @@ const R = require('./lib/team-revive.js');
 const IB = require('./lib/inbox.js');
 const watchdog = require('./watchdog.js');
 
+// a start reads the folder this process runs in: the tests run from one that is no role's folder, wherever the
+// repository is checked out, and go back after
+const savedCwd = process.cwd();
+process.chdir(fs.mkdtempSync(path.join(require('os').tmpdir(), 'break-glass-test-cwd-')));
+test.after(() => process.chdir(savedCwd));
+
 const MIN = 60e3;
 const iso = (t) => new Date(t).toISOString();
 const SAY = 'Break glass: start the Builder of garden';
