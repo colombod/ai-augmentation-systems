@@ -1122,7 +1122,9 @@ The owner runs the enterprise; the Chief of Staff runs the team for the owner (R
   question names the product and its folder ("Resume the work of garden (/srv/garden) now?"), so one Yes resumes one
   product; `goal.js set pause off --record <dec-id> --project <served root>` then writes the resume to that product's goal
   sheet only and prints the command that starts its roles. The question, the Yes and the record stay in the serving
-  project's records, and the product's reads check them there each time. It takes a product whose committed `served_by`
+  project's records, and the product's reads check them there each time. Records
+  keep a question without the name of a home folder's owner; the Yes is checked against the question as the box showed it,
+  whole, so it counts for the product that box named and no other. It takes a product whose committed `served_by`
   names your project, and one that is paused; every other project, and every other field, is refused.
 - **The mechanical pause.** `goal.js pause --trigger andon:<ev-row-id>` (Delivery Manager, Chief of
   Staff, or the Reality Checker, whose `run-record` raises it on a counting fail) cites a failed check row that `evidence.js add` wrote (by the Delivery Manager or a Reality

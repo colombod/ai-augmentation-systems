@@ -803,3 +803,79 @@ test('stop: words typed in a background session stop the team; they lift nothing
   assert.equal(yes.ok, true, yes.error);
   assert.equal(Goal.mergePause(t.root), null);
 });
+
+// ---- a product under a home folder: operator.js stores the question with the folder's owner taken out (lib/pii.js) ----
+const { scrub } = require('./lib/pii.js');
+// a served product in <a scratch folder>/home/<account>/garden, a path the filter changes
+function inHome(home, base, account) {
+  const t = product(home);
+  const root = path.join(base, 'home', account, 'garden');
+  fs.mkdirSync(path.dirname(root), { recursive: true });
+  fs.renameSync(t.root, root);
+  assert.notEqual(scrub(root), root, 'the filter changes this path');
+  return { ...t, root };
+}
+const scratch = () => path.join(fs.mkdtempSync(path.join(require('os').tmpdir(), 'goal-home-')), 'disk=');
+// goal.js ask as it runs for real: the question is recorded as operator.js records it, the box shows it whole
+function askIn(home, p, deps) {
+  let stored = null;
+  const r = goal.main(['ask', 'pause', 'off', '--project', p.root], { who: { root: home.root, ...COS }, stopDeps: deps, recordQuestion: ({ text }) => { stored = scrub(text); return home.ask('pause', 'off', { text: stored }).q; } });
+  assert.equal(r.code, 0, r.out);
+  const shown = JSON.parse(r.out.split('\n')[1]).questions[0].question;
+  assert.equal(shown, `Resume the work of garden (${p.root}) now?`);
+  assert.equal(stored, `Resume the work of garden (${scrub(p.root)}) now?`);
+  return { q: /Question (\S+):/.exec(r.out)[1], shown };
+}
+
+test('resume: a served product under a home folder is stopped, asked about and resumed on the owner\'s Yes, whose record holds the question without the folder\'s owner', () => {
+  const home = project();
+  const served = inHome(home, scratch(), 'mara');
+  const deps = machine(home).deps;
+  const P = ['--project', served.root];
+  assert.equal(run(home, ['--owner-record', ordered(home, 'pause the team'), ...P], deps).code, 0);
+  assert.equal(pausedAt(served), true);
+  const { q, shown } = askIn(home, served, deps);
+  // a No to the same box resumes nothing
+  const no = at(home, ['set', 'pause', 'off', '--record', home.decide(home.askUser(shown, 'No'), 'No', 'goal:pause=off', [q]), ...P], deps);
+  assert.equal(no.code, 1);
+  assert.match(no.out, /is not Yes/);
+  const again = askIn(home, served, deps);
+  const input = home.askUser(again.shown, 'Yes');
+  const kept = require('./lib/operator-log.js').listInputs(home.root, { source: 'human' }).find((i) => i.id === input);
+  assert.equal(kept.asked.question, scrub(shown), 'the capture is stored filtered too');
+  const id = home.decide(input, 'Yes', 'goal:pause=off', [again.q]);
+  const r = at(home, ['set', 'pause', 'off', '--record', id, ...P], deps);
+  assert.equal(r.code, 0, r.out);
+  // and each later read of the product finds the same Yes
+  assert.equal(pausedAt(served), false);
+  assert.equal(Goal.mergePause(served.root), null);
+});
+
+test('resume: a Yes counts only for the product its question box named, also where two products are stored under one name', () => {
+  const home = project();
+  const base = scratch();
+  const [one, two] = [inHome(home, base, 'mara'), inHome(home, base, 'noor')];
+  assert.equal(scrub(one.root), scrub(two.root));
+  const deps = machine(home).deps;
+  for (const p of [one, two]) assert.equal(run(home, ['--owner-record', ordered(home, 'pause the team'), '--project', p.root], deps).code, 0);
+  const { q, shown } = askIn(home, one, deps);
+  const id = home.decide(home.askUser(shown, 'Yes'), 'Yes', 'goal:pause=off', [q]);
+  const r = at(home, ['set', 'pause', 'off', '--record', id, '--project', two.root], deps);
+  assert.equal(r.code, 1);
+  assert.ok(r.out.includes(`is not goal.js's question for pause = off for ${two.root}: ask that one (goal.js ask pause <value> --project ${two.root})`), r.out);
+  assert.deepEqual([pausedAt(one), pausedAt(two)], [true, true]);
+  assert.equal(at(home, ['set', 'pause', 'off', '--record', id, '--project', one.root], deps).code, 0);
+  assert.deepEqual([pausedAt(one), pausedAt(two)], [false, true]);
+});
+
+test('resume: a capture from before the confirmation contract counts only where its stored question names the product whole', () => {
+  const home = project();
+  const old = (stored) => () => ({ ok: true, notes: [], chain: [
+    { kind: 'decision', quote: 'Yes', scope: { labels: ['goal:pause=off'] }, answers_questions: [{ id: 'q-1', text: stored, minutes_before_answer: 1 }] },
+    { kind: 'input', id: 'in-1', source: 'human', text: 'Yes', asked: { question: stored, options: ['Yes', 'No'], multiSelect: false, via: 'AskUserQuestion' } }] });
+  const resume = (p) => Goal.resumeServed({ root: p.root, who: COS, record: 'dec-chief-of-staff-000001', store: home.root, verifyRecord: old(scrub(Goal.questionText('pause', 'off', { product: p.root }))) });
+  assert.equal(resume(product(home)).ok, true);
+  const r = resume(inHome(home, scratch(), 'mara'));
+  assert.equal(r.ok, false);
+  assert.match(r.error, /did not answer goal\.js's question in a Yes\/No question box/);
+});
