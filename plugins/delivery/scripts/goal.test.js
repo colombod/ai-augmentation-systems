@@ -574,7 +574,7 @@ test('portable-confirmations-03 c1: a Yes in the question box sets the pause and
   const { tool_use_id: tu, assistant_uuid: au, result_uuid: ru } = a.provenance.native_ref;
   assert.ok(recs.some((r) => r.uuid === au && r.message.content.some((b) => b.type === 'tool_use' && b.id === tu)), 'assistant_uuid and tool_use_id in the transcript');
   assert.ok(recs.some((r) => r.uuid === ru && r.message.content.some((b) => b.type === 'tool_result' && b.tool_use_id === tu)), 'result_uuid in the transcript');
-  assert.deepEqual(C.check(t.root, inputOf(v)), { verdict: 'verified', major: 1 });
+  assert.deepEqual(C.check(t.root, inputOf(v)), { verdict: 'verified', question: "Pause the team's work now?", major: 1 });
 });
 
 test('portable-confirmations-03 c2: a pause set by a persisted delivery.confirmation/0 chain reads as on the base commit', () => {

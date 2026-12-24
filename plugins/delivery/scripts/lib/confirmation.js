@@ -49,7 +49,8 @@ function fieldsOf(asked) {
   return { question: asked.question, choices: asked.choices, multiSelect: asked.multi_select, answer: asked.answer };
 }
 
-// { verdict: 'verified'|'refused'|'unresolved', reason? } for the confirmation on an operator input.
+// { verdict: 'verified'|'refused'|'unresolved', reason?, question? } for the confirmation on an operator input.
+// question: on a verified /1, the question as the provider's own transcript shows it, with nothing taken out.
 // /0 passes here as stored: the checks on its fields are the caller's, unchanged.
 function check(root, input, { adapters = ADAPTERS } = {}) {
   const asked = input && input.asked;
@@ -151,7 +152,8 @@ function claudeAdapter(root, input, asked) {
   if (!same(given, asked.answer)) return refused(`its answer differs from the transcript's (${JSON.stringify(given === undefined ? null : scrub(given))})`);
   if (asked.asked_at !== (ask.rec.timestamp || null) || asked.answered_at !== (res.rec.timestamp || null)) return refused('its asked_at or answered_at differs from the transcript\'s');
   if (input.session_id && res.rec.sessionId && input.session_id !== res.rec.sessionId) return refused(`its session ${input.session_id} is not the transcript's (${res.rec.sessionId})`);
-  return { verdict: 'verified' };
+  // the question as the owner saw it: the stored one has home folders, addresses and keys taken out
+  return { verdict: 'verified', question: shown.question };
 }
 
 const ADAPTERS = Object.freeze({ 'claude-code': claudeAdapter });
