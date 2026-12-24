@@ -36,7 +36,7 @@ function goalProject({ freeText = false, git = false } = {}) {
     const all = log.listInputs(root, { source: 'human' });
     return all[all.length - 1].id;
   };
-  const say = (text, { laterMin } = {}) => { push({ type: 'user', origin: { kind: 'human' }, promptSource: 'typed', promptId: `p${k}`, uuid: `u${k}`, timestamp: ts(laterMin), message: { role: 'user', content: text } }); return sync(); };
+  const say = (text, { laterMin, sessionKind } = {}) => { push({ type: 'user', origin: { kind: 'human' }, promptSource: 'typed', sessionKind, promptId: `p${k}`, uuid: `u${k}`, timestamp: ts(laterMin), message: { role: 'user', content: text } }); return sync(); };
   const cos = (text) => push({ type: 'assistant', uuid: `a${k}`, timestamp: ts(), message: { role: 'assistant', content: [{ type: 'text', text }] } });
   // the harness's AskUserQuestion: the tool_use, then its tool_result with the owner's selection
   const askUser = (question, answer, { laterMin, options = ['Yes', 'No'], multiSelect = false } = {}) => {

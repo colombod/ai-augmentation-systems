@@ -629,7 +629,9 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
       detail: `self-update ${r.version} refused for ${r.target}: ${r.why || 'no reason recorded'}`,
       prompt: `The self-update of plugin ${r.version} was refused for ${where}: ${r.why || 'no reason recorded'}. Settle it now: record the gate row it names (a merged row with its merge commit), or have the stale install removed so the user install applies; the next host-job pass installs it.` });
   }
-  // messages sent to a role while its session was not running (lib/inbox.js): its next turn starts with them
+  // messages sent to a role while its session was not running (lib/inbox.js): its next turn starts with them; where all
+  // that wait for it are quiet they are no stall, and go with a wake made for another reason (plan)
+  const quiet = [];
   for (const m of messages.filter((x) => x && x.to && x.entries && x.entries.length)) {
     // "steward" goes to the steward role; a name no role on the team answers to wakes nobody,
     // rather than being reported at every run
@@ -654,7 +656,7 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
     });
     const earlier = m.entries.length - last.length;
     const lead = earlier > 0 ? `${m.entries.length} messages arrived; the earlier ${earlier} ${earlier > 1 ? `are lines ${first}-${first + earlier - 1}` : `is line ${first}`} of ${where}; the last ${last.length}:` : `Message${m.entries.length > 1 ? 's' : ''} sent to you while your session was not running:`;
-    out.push({ kind: 'message', key: `message:${m.to}:${m.upTo}`, target: st ? st.to : r.to, inbox: m.to, where, due: true, upTo: m.upTo,
+    (m.entries.every((e) => e.quiet) ? quiet : out).push({ kind: 'message', key: `message:${m.to}:${m.upTo}`, target: st ? st.to : r.to, inbox: m.to, where, due: true, upTo: m.upTo,
       line: `Waiting: ${m.entries.length} message${m.entries.length > 1 ? 's' : ''} for ${m.to}, ${st ? `which is retired: ${st.to} answers for it` : 'sent while its session was not running'}.`,
       plain: st ? `A message is waiting for ${m.to}, which is retired; ${st.to} is woken to read it.` : `A message is waiting for ${m.to}; it is woken to read it.`,
       detail: `${m.entries.length} undelivered message(s) for ${m.to}`,
@@ -701,7 +703,7 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
       plain: r.step === 'deploy' ? 'A merged item is handed to the Delivery Manager to deploy.' : 'A deployed item is handed to the Delivery Manager for its check on the customer\'s app.',
       detail: `${r.step} handed to ${target} at ${r.at}`, prompt: HO.prompt(r, b) });
   }
-  return { stalls: out, handoffsDone };
+  return { stalls: out, quiet, handoffsDone };
 }
 
 // R-25: a role whose transcript shows gh polled in a loop faster than every 4 minutes
@@ -1065,6 +1067,7 @@ function plan(res, { root, now, alive = (pid, since) => pidAlive(pid, { since, n
   }
   const wakes = [];
   const held = [];
+  const wakeWith = (target, go, verb) => wakeOf(target, [...go, ...(res.quiet || []).filter((s) => s.target === target)], verb);
   for (const w of by.values()) {
     const mine = rows.filter((r) => r.instance === w.target).sort((a, b) => ms(a.at) - ms(b.at));
     const cap = capsOf(w.target);
@@ -1106,7 +1109,7 @@ function plan(res, { root, now, alive = (pid, since) => pidAlive(pid, { since, n
       return { go: due, holds };
     };
     const holdAll = (g) => { for (const h of g.holds) held.push({ target: w.target, lines: h.items.map((s) => s.line), reason: h.why }); };
-    const handoverWake = (go) => wakeOf(w.target, go, 'did');
+    const handoverWake = (go) => wakeWith(w.target, go, 'did');
     if (onlyMessages) {
       const g = handover(w.stalls);
       if (g.go.length) wakes.push(handoverWake(g.go));
@@ -1151,7 +1154,7 @@ function plan(res, { root, now, alive = (pid, since) => pidAlive(pid, { since, n
     }
     if (reason) { held.push({ target: w.target, lines, reason }); continue; }
     // the messages a stall wake carries are handed over too, so the next run does not send them again
-    wakes.push(wakeOf(w.target, ok, 'started'));
+    wakes.push(wakeWith(w.target, ok, 'started'));
   }
   return { wakes, waiting, held };
 }

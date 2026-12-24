@@ -1379,7 +1379,8 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   that holds the full text, and with more than five held the wake names the lines of the earlier ones.
   One wake holds at most 96 KiB of these (a start takes no argument past 128 KiB): messages, handoffs and send-backs
   first, then blocker reports. The rest is named in the wake by its file or bead, stays undelivered, and comes with a
-  later wake.
+  later wake. A message marked quiet is news nobody has to act on now: it starts no wake and no team, and goes with the
+  role's next wake.
   The hand-over is logged as a wake (mode `message`), so the
   caps and the doubling hold; when the socket does not take it, the line says so and nothing is
   started. The frame format is Claude Code's own and undocumented (read on 2.1.318), and a session in
@@ -2348,7 +2349,7 @@ node <plugin>/scripts/look.js [--project <root>] [--json]
 
 Anybody may run it, from any folder and any session: it needs no role, no permission and no file of the project. It changes nothing. Without `--project` it shows every team on this machine in short: the machine's list of teams, the teams that have an automatic job here, and the teams a kept copy of the list names.
 
-The first line is the whole answer. Then come the problems, the worst first, each with why, the one next step, who may take it, and the command. What is in order is one line at the end. `Who: nobody may do this today` means that no command makes that repair yet, or that a limit forbids it.
+The first line is the whole answer. Then come the problems, the worst first, each with why, the one next step, who may take it, and the command. What is in order is one line at the end. `Who: nobody may do this today` means that no command makes that repair yet, or that a limit forbids it. Where the owner's own word is enough, the exact sentence to type is printed under the problem (see [Break glass](#break-glass-break-glassjs)).
 
 ```
 garden does not work: 2 problems.
@@ -2365,6 +2366,44 @@ garden does not work: 2 problems.
 - Exit code 0 when nothing is wrong, 1 when there is a problem or a part could not be read, 2 for a wrong option.
 
 `/delivery:team` (`team-status.js`) is the other view: every role with its session and state, reviews, waves and budget. It asks the tracker three times and GitHub at most twice, all at once, however long the project's history is. A source that does not answer within 10 seconds is named first (`Not read: ...`), and the rest is printed.
+
+### Break glass: `break-glass.js`
+
+The owner has one role started, stopped or restarted at once, from any chat of theirs on the machine, also when the Chief of Staff is down.
+
+```
+node <plugin>/scripts/break-glass.js start|stop|restart <role> --project <root> --why "<reason>"
+node <plugin>/scripts/break-glass.js status
+node <plugin>/scripts/break-glass.js close <id>
+```
+
+The session the owner speaks to runs it. It acts on the owner's words in that chat and on nothing else:
+
+- **typed**, as a whole message of its own: `Break glass: start the Builder of my-project` (`stop`, `restart`; "please", "yes" and "now" may stand around it). Any other wording is not it;
+- or **tapped**: without that sentence the command does nothing and prints a question box. The session shows it word for word, and after Yes the same command goes on. Only that question counts, with Yes as its answer.
+
+Either must be the owner's latest message in that chat and less than an hour old. A message sent while the session was at work does not count as typed: the owner sends it again as a new message while the session is idle, or taps the box. Typed words in a background session bring the box; a tap there counts as anywhere. One yes is good for one action on one role of one project. If the try fails it may be made again on the same yes, three times at most, until an hour after the owner spoke.
+
+**Who may carry it:** the Chief of Staff, the Product Manager, the host manager, and any session without a role. Refused: every other role, a session that a program started or drives, one started by another Claude session, a sandbox, and a terminal with no chat (there a person runs `team-revive.js start --only <role>`). A session of the owner's app through Remote Control may; one whose input or whose permission questions go to another program may not. The way the session was started shows this; it does not prove whose hand is at the keyboard. Where a session is refused for this, the owner says it in a terminal chat, or in the Claude app through Remote Control.
+
+**Who does it:** the automatic job of the project, or of another project on this machine when it has none. The job looks at the owner's words again by itself. With no active job on the machine it is refused, with the command that installs one.
+
+| | Break glass |
+|---|---|
+| The limits on starts (one an hour, six a day) | lifted, for the named role |
+| Work in progress | not asked |
+| The owner's pause | holds a start and a restart, also when it cannot be read; a stop goes on |
+| The plugin version of the role's folder | holds |
+| A role that runs already, or twice; sessions that cannot be read | holds |
+| The limit on role sessions of the machine | holds |
+| A unit the plugin did not write, a role of another machine, a retired role | holds |
+
+- **Stop:** the role stays down until an hour after the owner spoke. The automatic job starts and wakes it only after that, or after a later start by break glass. That holds also when the stop itself did not go through (the reply says until when), and when the record is damaged, for every stop in it that can still be read. When the record cannot be read at all, no stop can be honoured, and `look.js` says so. For longer, use the pause.
+- **Restart:** everything a start asks is asked first, who may start sessions and whether another start is under way included; only then is the role stopped and started. A role that was down is only started. When it does not come back, the reply begins with `Down:`.
+- **The reply** says how the role is after the try, from a new look at its sessions, its last server and its unit, not from which step failed: it runs, it is `Down:`, or `Not known whether` it still runs or came up. The record, `status`, the briefing and `look.js` say the same. `It still runs a minute later` stands there only when that was read. While a try is under way, or its end was never recorded, `status`, the briefing and `look.js` say how it ended is not recorded yet.
+- **Only the role it names:** the use of break glass wakes and starts nobody else. The Chief of Staff's message about it goes with its next wake and is no reason for one.
+- **The record** is `break-glass/ledger.ndjson` in the machine's state folder of the plugin (`~/.local/state/delivery`), written before anything is changed; when it cannot be read or written, nothing is done. The Chief of Staff gets a message about each use, the next briefing says it, and `look.js` shows the last day. `close` ends an opening before its hour; it never ends a stop.
+- Exit code 0 done, 1 not done, 2 wrong use, 3 the box is to be shown, or the job is not finished yet (`status` says how it ended).
 
 ### Every team on one version: `versions.js` and `upgrade-teams.js`
 
@@ -2484,15 +2523,21 @@ verifiable id is information; the reply asks the sender for the id, never the op
 
 **What counts as the owner's word.** What Claude Code marks as typed or tapped by a person: a message written in
 the terminal, on a phone, in the desktop app or on the web, one sent while the role works, and an answer in a
-question box. Words from a program's prompt do not count, even when they say they are the owner's. They are kept
+question box. Words from a program's prompt do not count, even when they say they are the owner's. Typed words in a background
+session bring the box: the owner taps the answer there, or, once the session is idle, writes from the Claude app,
+and the refusal prints that sentence for the owner. Words that do not count are kept
 and `operator.js show` prints them, but no record can rest on them: `record` and `verify` refuse them with
 `not_by_person`. That holds for everything the owner's word decides: decisions and delegations, stop and resume,
 the budget, the scope and the other goal fields, onboarding, the front door, waivers and every gate that asks
 for the owner's record. The refusal prints one question for the question box, with the words themselves as the
 answer to tap; the Chief of Staff puts it to the owner once and records the answer instead. For a goal field it
 names that field's own question. What works then is that the owner sends the words as a new message while the
-session is idle. A stop in force is never lifted by such doubt: it holds until the owner lifts it. Records made
-before 0.65.35 stay valid. Bring every machine of a team onto the new version within a day; what the owner says
+session is idle (from the Claude app, when the session runs in the background). A stop in force is never lifted by such doubt: it holds until the owner lifts it. Words that
+ask for a stop need no such proof: `record` takes a decision on them, with a warning, and `goal.js stop` carries it
+out. That record orders the stop and nothing else: its statement is `stop`, it takes no `--answers` and no
+`--supersedes`, it leaves no note on a bead, `verify` refuses it, and resuming needs the owner's Yes. Words older than
+60 minutes stop nothing. Records made
+before 0.65.35 stay valid, and so does every record made on words that counted when they were stored. Bring every machine of a team onto the new version within a day; what the owner says
 to an older one later is asked again.
 
 **Test inputs.** During a check the Reality Checker never asks the operator for an input; it types a

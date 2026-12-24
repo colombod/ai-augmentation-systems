@@ -234,7 +234,8 @@ test('roles that do not run: the cause that holds them, who may start them, and 
   only();
   const job = path.join(m.garden.root, '.delivery', 'watchdog', 'installed.json');
   fs.renameSync(job, `${job}.away`);
-  assert.match(m.one().out, /none of the 2 roles runs\.\n   Why: no automatic job is installed to start them\./);
+  const jobless = m.one().out;
+  assert.match(jobless, /none of the 2 roles runs\.\n   Why: no automatic job is installed to start them\.\n   Next: Start the Product Manager[^\n]*\n   node [^\n]*\n   Or the owner types this, [^\n]*:\n   Break glass: start the Product Manager of garden\n/, 'the job of the other team would do it');
   fs.renameSync(`${job}.away`, job);
   r = m.one();
   assert.match(r.out, /^garden does not work: .*\n\n1\. Nobody is working: none of the 2 roles runs\./);
@@ -251,7 +252,13 @@ test('roles that do not run: the cause that holds them, who may start them, and 
   const row = (h, instance) => J({ type: 'start', instance, at: new Date(Date.now() - h * 3600 * 1000).toISOString(), pid: 999999 });
   m.write(R.ledgerFile(m.garden.root), `${[7, 6, 5, 4, 3, 2].flatMap((h) => [row(h, 'product-manager'), row(h, 'builder')]).join('\n')}\n`);
   r = m.one();
-  assert.match(r.out, /started 6 times in the last day, the most a day allows[^\n]*\n   Next: Wait: no command goes past the limit\. Who: nobody may do this today\./);
+  assert.match(r.out, /started 6 times in the last day, the most a day allows[^\n]*\n   Next: Wait until then, or the owner has it started now\. Who: the owner\.\n   Or the owner types this, [^\n]*while it is idle:\n   Break glass: start the Product Manager of garden\n/);
+  // no job of this machine is active, so nobody would carry it out: no sentence, and the way to one
+  m.program('systemctl', 'echo LoadState=loaded; echo ActiveState=inactive');
+  r = m.one();
+  assert.match(r.out, /Next: Install the automatic job; through it the owner can have the role started before then\. Who: a person at a terminal[^\n]*\n   node \S*watchdog\.js install --apply /);
+  assert.doesNotMatch(r.out, /Break glass:/);
+  m.program('systemctl', 'echo LoadState=loaded; echo ActiveState=active');
   // the cap on role sessions, no start held by itself
   fs.rmSync(R.ledgerFile(m.garden.root));
   const file = path.join(m.garden.root, '.delivery', 'team', 'team.json');
@@ -267,6 +274,7 @@ test('a role folder on an old version, or with no plugin: who is off the release
   m.sessions([]);
   r = m.one();
   assert.match(r.out, /Why: the folder of the Product Manager has no plugin, the release is 0\.65\.19, and no session starts from another version/);
+  assert.doesNotMatch(r.out, /Break glass:/, 'the owner\'s word would not lift that');
 });
 
 test('the project folder behind its remote, on another branch, and with a change of its own', () => {
@@ -349,7 +357,7 @@ test('--json gives the same findings; a wrong option is a usage error; no part a
   const j = JSON.parse(m.look('--json', '--project', m.garden.root).out);
   assert.equal(j.ok, false);
   assert.equal(j.teams[0].name, 'garden');
-  assert.deepEqual(Object.keys(j.teams[0].problems[0]), ['level', 'what', 'cause', 'next', 'who', 'command']);
+  assert.deepEqual(Object.keys(j.teams[0].problems[0]), ['level', 'what', 'cause', 'next', 'who', 'command', 'say']);
   assert.equal(fs.readFileSync(m.at('calls'), 'utf8').trim().split('\n').length, 1);
   assert.match(fs.readFileSync(m.at('calls'), 'utf8'), /^--readonly list /);
   for (const a of [['--what'], ['--project'], ['--project', '--json']]) { const r = m.look(...a); assert.equal(r.code, 2); assert.match(r.err, /usage: look\.js/); }
@@ -405,6 +413,37 @@ test('a damaged list with no copy: the steps printed work one after the other; a
   assert.deepEqual(HM.readHostTeams(m.list).teams, [m.garden.root]);
 });
 
+test('what break glass did in the last day is said; a role it keeps down is said with the hour; a damaged record is named', () => {
+  const m = machine();
+  const BG = require('./lib/break-glass.js');
+  const env = { XDG_STATE_HOME: m.at('state') };
+  const t = Date.now();
+  const iso = (x) => new Date(x).toISOString();
+  const o = (id, action, role, from, project = m.garden.root) => ({ type: 'open', id, action, role, project, team: 'garden', at: iso(from), ends: iso(from + 3600e3) });
+  BG.append({ env }, o('bg-old', 'start', 'builder', t - 25 * 3600e3));
+  BG.append({ env }, o('bg-1', 'start', 'builder', t - 2 * 3600e3));
+  BG.append({ env }, { type: 'done', id: 'bg-1', try: 1 });
+  BG.append({ env }, o('bg-2', 'stop', 'builder', t - 60e3));
+  BG.append({ env }, o('bg-3', 'start', 'builder', t - 60e3, m.acme.root));
+  BG.append({ env }, o('bg-4', 'restart', 'product-manager', t - 50e3));
+  BG.append({ env }, { type: 'refused', id: 'bg-4', try: 1, how: 'left_down', after: 'down' });
+  BG.append({ env }, o('bg-5', 'start', 'product-manager', t - 40e3));
+  BG.append({ env }, { type: 'refused', id: 'bg-5', try: 1, after: null });
+  m.sessions(m.running.filter((x) => x.sessionId !== 'garden-builder'));
+  const r = m.one();
+  assert.match(r.out, /\nBreak glass in the last day: started the Builder of garden at \d\d:\d\d; began to stop the Builder of garden at \d\d:\d\d, and how it ended is not recorded yet; tried to restart the Product Manager of garden at \d\d:\d\d, and left it down: it was stopped and did not start again; tried to start the Product Manager of garden at \d\d:\d\d, without success\.\n/);
+  assert.match(r.out, /Why: the owner stopped it by break glass, and it stays down until \d\d:\d\d\.\n   Next: Wait until then, or the owner has it started now\./);
+  assert.match(m.look().out, /   Break glass in the last day: started/);
+  const file = BG.ledgerFile({ env });
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('"builder"', '"tester"'));
+  const damaged = m.one().out;
+  assert.match(damaged, /Could not read what was done by break glass: the record of break glass is damaged/);
+  assert.match(damaged, /Why: the owner stopped it by break glass, and it stays down until/, 'and his stop still holds');
+  assert.doesNotMatch(damaged, /may not be holding/);
+  fs.rmSync(file); fs.mkdirSync(file);
+  assert.match(m.one().out, /Could not read what was done by break glass: the record of break glass cannot be read \(EISDIR[^\n]*; a stop made by break glass may not be holding\.\n/);
+});
+
 test('no start is offered that would be refused, for the roles that are down nor for a claim one of them holds', () => {
   const m = machine();
   const R = require('./lib/team-revive.js');
@@ -414,7 +453,7 @@ test('no start is offered that would be refused, for the roles that are down nor
   const starts = (instance) => `${[7, 6, 5, 4, 3, 2].map((h) => J({ type: 'start', instance, at: new Date(Date.now() - h * 3600e3).toISOString(), pid: 999999 })).join('\n')}\n`;
   m.write(R.ledgerFile(m.garden.root), starts('builder'));
   let r = m.one();
-  assert.match(r.out, /Who: nobody may do this today\./);
+  assert.match(r.out, /Who: the owner\.\n   Or the owner types this, [^\n]*\n   Break glass: start the Builder of garden\n/);
   assert.match(r.out, /1 item waits for a role that does not run/);
   assert.doesNotMatch(r.out, /start --only/);
   // one of two held back: the other is offered, and the first is not "the same way"

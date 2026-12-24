@@ -36,7 +36,8 @@ const same_ = (a, b) => real_(a) === real_(b);
 
 // One product: its pause is written by the caller; this stops what runs. -> { lines, asked, left }
 // own: this product is the caller's own project (its Chief of Staff or host manager session is the caller's).
-function stopProduct(root, { who, includeSelf, own, deps }) {
+// only: the one instance to stop, the Chief of Staff too (lib/break-glass.js); the others are left as they are.
+function stopProduct(root, { who, includeSelf, own, only, deps }) {
   const M = require('./manifest.js');
   const R = require('./team-revive.js');
   const WD = require('./watchdog.js');
@@ -51,7 +52,7 @@ function stopProduct(root, { who, includeSelf, own, deps }) {
   const host = R.hostOf(env, deps.hostname !== undefined ? deps.hostname : os.hostname());
   const settleMs = deps.settleMs !== undefined ? deps.settleMs : 3000;
   const roster = (() => { try { return require('./roster.js').readRoster(root).instances || {}; } catch (err) { return {}; } })();
-  const all = M.expandInstances(team).filter((i) => !(i.role && i.role.retired) && M.canonicalRoleId(i.role.id) !== 'host-manager');
+  const all = M.expandInstances(team).filter((i) => !(i.role && i.role.retired) && M.canonicalRoleId(i.role.id) !== 'host-manager' && (!only || i.instance === only));
   for (const i of all.filter((x) => x.role.host !== host)) left.push(`${i.instance}: not stopped here: on host ${i.role.host}; stop it from that host`);
   const instances = all.filter((i) => i.role.host === host)
     .map(({ instance, role }) => ({ instance, role: M.canonicalRoleId(role.id), roleDir: (roster[instance] && roster[instance].role_dir) || path.join(root, '..', `${team.project}-team`, instance) }));
@@ -67,6 +68,7 @@ function stopProduct(root, { who, includeSelf, own, deps }) {
   const stoppedWakes = [];
   for (const r of newest.values()) {
     const inst = instances.find((i) => i.instance === r.instance);
+    if (only && !inst) continue;
     if (inst && kept(inst) && !includeSelf) continue;
     if (!alive(r)) continue;
     const what = `wake of ${r.instance || 'a role'} (pid ${r.pid})`;
