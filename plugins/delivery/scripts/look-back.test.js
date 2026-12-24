@@ -412,6 +412,10 @@ test('the owner\'s Yes skips it for what was declared until then, and only that'
   const next = await run(['--sprint', 'or-8']);
   assert.equal(next.code, 0, next.out);
   assert.deepEqual(LB.due(g.root, w.bd.list({})).last.map((b) => b.id), ['or-8'], 'what is declared after the skip counts again');
+  // the transcript that holds the Yes is removed later: the skip stands
+  const before = LB.due(g.root, w.bd.list({}));
+  fs.unlinkSync(g.tr);
+  assert.deepEqual(LB.due(g.root, w.bd.list({})), before);
 });
 
 // ---- a project whose Chief of Staff lives in another one ----
@@ -508,6 +512,8 @@ test('the owner\'s Yes skips it for a product whose path the store saves filtere
   const yes = home.decide(home.askUser(JSON.parse(asked.out.split('\n')[1]).questions[0].question, 'Yes'), 'Yes', 'goal:look_back=skip', [/Question (\S+):/.exec(asked.out)[1]]);
   const set = run(['set', 'look_back', 'skip', '--record', yes]);
   assert.equal(set.code, 0, set.out);
+  assert.equal(require('./lib/goal.js').value(served, 'look_back'), 'skip');
+  fs.unlinkSync(home.tr);
   assert.equal(require('./lib/goal.js').value(served, 'look_back'), 'skip');
 });
 

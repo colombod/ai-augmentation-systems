@@ -232,8 +232,9 @@ const team = {
     // stricter than activePause: a sheet that does not parse, or a pause that does not verify, is said and not taken as none
     const hold = Goal.mergePause(root, {});
     if (!hold) return { paused: false };
+    const { damaged } = Goal.read(root);
     const p = Goal.activePause(root, { warn: false, maxLookups: 0 });
-    if (!p.paused) return { paused: null, why: hold, damaged: / is not (?:JSON|a goal sheet)\)/.test(hold), inGit: gitCopy(root, GOAL, (g) => typeof g === 'object') };
+    if (damaged || !p.paused) return { paused: null, why: hold, damaged: / is not (?:JSON|a goal sheet)$/.test(damaged || ''), inGit: gitCopy(root, GOAL, (g) => typeof g === 'object') };
     const e = Goal.read(root).fields.pause || {};
     return { paused: true, stopped: e.value === 'stopped', since: e.at || null };
   },
