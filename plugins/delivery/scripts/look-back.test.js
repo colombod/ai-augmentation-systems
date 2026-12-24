@@ -313,7 +313,8 @@ test('review.js look-back: a text for a new subagent, the facts for it alone, an
   assert.equal(ok.code, 0, ok.out);
   const [row] = R.read(w.root, 'look-back').rows;
   assert.deepEqual([row.id, row.items, row.independent, row.reviewer, row.owner_messages], ['rv-look-back-delivery-lead-1', names(4), true, by, 4]);
-  assert.deepEqual(row.lessons, [{ evidence: ['ev-or-3-1'], cause: LESSON.cause, change: LESSON.change, role: LESSON.role, area: LESSON.area, sign: LESSON.sign, item: 'or-8', state: 'open' }]);
+  assert.deepEqual(row.lessons, [{ evidence: ['ev-or-3-1'], cases: 1, cause: LESSON.cause, change: LESSON.change, role: 'Product Manager', area: LESSON.area, sign: LESSON.sign, item: 'or-8', state: 'open' }]);
+  assert.match(ok.out, /^Noted on or-8: lesson rv-look-back-delivery-lead-1\/1\.$/m);
   assert.equal(row.owner[0].teaches, 'cooks at ~/x notice a missing line at once', 'scrubbed');
   // no message of the owner's anywhere in the project
   const kept = spawnSync('grep', ['-rlF', '-e', PLAIN, '-e', ROLE, w.root], { encoding: 'utf8' });
@@ -341,6 +342,94 @@ test('no lesson is a valid result when every item was read; what is no JSON or n
   assert.match(look(w, ['facts', ...names(4)]).out, /Leave "owner" empty: no message was read\./);
   assert.match(record({ ...GOOD, owner: [{ teaches: 'an answer has to stay found', became: 'or-9' }] }).out, /"owner" must be empty: no message of the owner was read/);
   assert.equal(record(GOOD).code, 0);
+});
+
+// ---- what becomes of a lesson ----
+// the first row a real team recorded, with version 0.65.50; ids, names and paths are made up
+const FIRST = { id: 'rv-look-back-delivery-lead-1', pr: null, n: 1, prev: 'start', type: 'look-back', items: ['or-m', 'or-u'], independent: true, reviewer: 'a1', read: ['or-m', 'or-u', 'rv-40-delivery-lead-3', 'ev-or-u-1'], owner_messages: 2,
+  owner: [{ teaches: 'A user needs one place to understand the parts.', became: 'or-9' }],
+  lessons: [{ evidence: ['or-m', 'rv-40-delivery-lead-3', 'ev-or-m-1'], cause: 'Named runs need two settings, and this team has neither.', change: 'Set the two keys for this team, and make the plugin supply or ask for them.', role: 'Delivery Manager', area: 'team-runtime', sign: 'A review of a plugin pull request runs named files after its one full run; second full runs stop', item: 'or-8', state: 'open' },
+    { evidence: ['or-u', 'ev-or-u-1'], cause: 'The spending report counts role transcripts only.', change: 'Product Manager to decide whether work on a product by other sessions counts.', role: 'Product Manager', area: 'team-runtime', sign: 'The owner is not shown a fraction of a product\'s cost as its cost', item: 'or-parent', state: 'open' }], by: 'delivery-lead', actor: 'dev@pc/delivery-lead', at: at(-1) };
+const [L1, L2] = [1, 2].map((n) => `${FIRST.id}/${n}`);
+async function second(t, more = []) {
+  const w = await four([item('or-parent', { type: 'feature' }), item('or-new'), ...more]);
+  const file = R.fileOf(w.root, 'look-back', 'delivery-lead');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${JSON.stringify(FIRST)}\n`);
+  sessions(t, w);
+  const as = { role: 'chief-of-staff' };
+  const waiting = () => LB.due(w.root, w.bd.list({})).waiting.map((b) => b.id);
+  return { w, file, facts: () => look(w, ['facts', ...waiting(), '--alone'], as).out, answer: (judged, o = {}) => { const ids = waiting(); return look(w, ['record', ...ids, findings(w, { ...GOOD, read: ids, judged, ...o }), '--alone'], as); } };
+}
+const OWNER = 'The spending report now counts all the work';
+
+test('the next look back prints the lessons an older version recorded, and needs one answer to each; the owner reads what came of them once', async (t) => {
+  const { w, file, facts, answer } = await second(t, [item('or-late', { metadata: { declared_at: at(0) } })]);
+  const f = facts();
+  assert.match(f, /^3\. LESSONS OF EARLIER LOOK BACKS, STILL OPEN\n- rv-look-back-delivery-lead-1\/1 \(\S+, for the Delivery Manager\): Set the two keys[^\n]*\n {2}Its sign: A review of a plugin[^\n]*\n {2}Its item: or-8 "A cook gets or-8", open\. Nothing of it has shipped\.\n- rv-look-back-delivery-lead-1\/2 /m);
+  assert.match(f, /^4\. HOW TO LOOK$[\s\S]*^5\. HAND IT IN$[\s\S]*"judged": \[<one answer/m);
+  assert.match(f, /^Declared too, and left out because they are not finished: or-late \(open\)\./m);
+  assert.match(answer(undefined).out, /"judged" is missing: one answer for each open lesson \(rv-look-back-delivery-lead-1\/1, rv-look-back-delivery-lead-1\/2\)/);
+  const bad = answer([{ lesson: L1, now: 'kept', owner: OWNER }, { lesson: L2, now: 'changed', evidence: ['or-nowhere'], owner: 'see `goal.js`' }, { lesson: 'rv-x/1', now: 'kept' }]);
+  for (const re of [/\/1: "kept" needs evidence/, /\/2: its evidence names what does not exist here: or-nowhere/, /\/2: "changed" says what changed/, /\/2: "owner" is one plain sentence/, /"rv-x\/1", which is no open lesson/]) assert.match(bad.out, re);
+  assert.equal(R.read(w.root, 'look-back').rows.length, 1);
+  const before = fs.readFileSync(file, 'utf8');
+  const ok = answer([{ lesson: L1, now: 'not made yet', why: 'nobody has taken it up' }, { lesson: L2, now: 'changed', item: 'or-new', evidence: ['or-new'], owner: OWNER, why: 'not stored' }]);
+  assert.equal(ok.code, 0, ok.out);
+  assert.match(ok.out, /, 2 earlier one\(s\) judged\.[^\n]*\nLeft out, not finished: or-late \(open\)\.\nNoted on or-new: lesson rv-look-back-delivery-lead-1\/2\.$/);
+  assert.equal(fs.readFileSync(file, 'utf8'), before, 'the older row is as it was');
+  const row = R.read(w.root, 'look-back').rows[1];
+  assert.deepEqual([row.unfinished, row.judged], [['or-late'], [{ lesson: L1, now: 'not made yet', why: 'nobody has taken it up' }, { lesson: L2, now: 'changed', evidence: ['or-new'], owner: OWNER, item: 'or-new' }]]);
+  // the owner reads it with the next sprint, again when the same list is shown again, and not with the one after
+  const line = new RegExp(`^What the team learned from earlier sprints: changed: ${OWNER}\\.$`, 'm');
+  const h = (Date.now() - T0) / 3600e3 + 1;
+  assert.match((await w.sprint(['or-8'], h)).out, line);
+  assert.match((await w.sprint(['or-8'], h + 1)).out, line);
+  assert.doesNotMatch((await w.sprint(['or-9'], h + 2)).out, /What the team learned/);
+  // the changed one names its new item at the next look back
+  w.done(['or-late'], h + 3);
+  assert.match(facts(), /\/2 [^\n]*\n[^\n]*\n {2}Its item: or-new /);
+});
+
+test('too early is an answer until three finished items could have shown the sign; not made yet only while the item is open', async (t) => {
+  const { w, facts, answer } = await second(t, [...names(4, 'or-c').map((id) => item(id)), item('or-x')]);
+  const rest = { lesson: L2, now: 'dropped', why: 'decided and done elsewhere', owner: OWNER };
+  const early = (could, x = {}) => ({ lesson: L1, now: 'too early', missing: 'no review ran since', could, ...x });
+  const next = (id, h) => { w.set(id, { metadata: { declared_at: at(h) } }); w.done([id], h); };
+  assert.match(answer([early([]), rest]).out, /\/1: nothing of or-8 has shipped: say "not made yet", "changed" or "dropped"/);
+  w.set('or-8', { status: 'closed', started_at: at(1), closed_at: at(6) });
+  assert.match(answer([{ lesson: L1, now: 'not made yet', why: 'nobody took it' }, rest]).out, /\/1: or-8 is closed, so "not made yet" is no answer/);
+  w.done(['or-c-1', 'or-c-2'], 7);
+  assert.match(facts(), /Shipped \S+; finished since: or-c-1, or-c-2\.$/m);
+  assert.match(answer([early(['or-1', 'or-c-1']), rest]).out, /names what was not finished after its change shipped: or-1\.$/m);
+  assert.match(answer([early(['or-c-1'], { missing: '' }), rest]).out, /"too early" needs "missing"/);
+  assert.equal(answer([early(['or-c-1', 'or-c-2']), rest]).code, 0);
+  // dropped: not asked again. The chances named count on, however many look backs it takes
+  next('or-x', 30);
+  assert.match(facts(), /Named before as chances to show the sign: or-c-1, or-c-2$/m);
+  assert.ok(!facts().includes(L2));
+  assert.equal(answer([early(['or-c-1'])]).code, 0, 'the same one is no new chance');
+  next('or-x', 40);
+  w.done(['or-c-3'], 41);
+  assert.match(answer([early(['or-c-3'])]).out, /3 finished items could have shown its sign \(or-c-1, or-c-2, or-c-3\), so it is not too early: kept, changed or dropped/);
+  assert.equal(answer([{ lesson: L1, now: 'kept', evidence: ['or-c-3'], owner: 'Reviews no longer repeat the whole check' }]).code, 0);
+  next('or-x', 50);
+  assert.doesNotMatch(facts(), /LESSONS OF EARLIER|"judged"/);
+  assert.equal(answer(undefined).code, 0, 'nothing open, nothing asked');
+});
+
+test('a lesson is a note on its item; when bd refuses it, that and the command are said, and the record stands', async (t) => {
+  const { w, answer } = await second(t);
+  const notes = [];
+  const update = w.bd.update;
+  w.bd.update = (id, x) => { if (x.appendNotes) { notes.push([id, x.appendNotes]); if (id === 'or-9') throw new Error(`bd update ${id} --append-notes ${x.appendNotes}: Error: database is locked`); } return update(id, x); };
+  const judged = [{ lesson: L1, now: 'not made yet', why: 'nobody took it up' }, { lesson: L2, now: 'dropped', why: 'decided elsewhere', owner: OWNER }];
+  const r = answer(judged, { lessons: [{ ...LESSON, evidence: ['or-1', 'or-2'] }, { ...LESSON, item: 'or-9' }] });
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(notes[0], ['or-8', 'Lesson rv-look-back-chief-of-staff-1/1 (advice: it changes no rule, rests on 2 cases): someone else adds a counter-example. It helped if: no review sends work back for a wrong rule']);
+  assert.equal(notes.length, 2, 'what was not changed is not noted again');
+  assert.match(r.out, /^Not noted on or-9: bd refused it \(Error: database is locked\)\. The record stands\. To add it: bd update or-9 --append-notes 'Lesson rv-look-back-chief-of-staff-1\/2 \(advice[^\n]*rests on 1 case\)[^\n]*'$/m);
+  assert.equal(R.read(w.root, 'look-back').rows.length, 2);
 });
 
 test('a slow tracker is said, with no usage line, and a list that takes longer than a hook waits is read', async () => {
