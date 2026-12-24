@@ -495,7 +495,8 @@ function resumeProblem(root, e, verifyRecord) {
   return recordProblem(e.store, 'pause', 'off', e.record, verifyRecord, null, e.window_hours, e.product);
 }
 // Doubt about whose words they are never lifts a stop: a pause already in force whose record fails only for that holds
-// until the owner's Yes. Making one or lifting one needs the proof (set, stopOnOwnerWords, resumeServed).
+// until the owner's Yes. Words that ask for a stop also make one (stopOnOwnerWords); lifting one needs the proof, and so
+// does every other field (set, resumeServed).
 function onlyDoubted(root, e, verifyRecord) {
   if (!['paused', 'stopped'].includes(e.value)) return false;
   try { return (verifyRecord || require('./operator-records.js').verifyRecord)(e.owner_stop ? e.store : root, e.record).code === 'not_by_person'; } catch (err) { return false; }

@@ -86,13 +86,13 @@ const json = (r) => JSON.parse(r.out);
 const posing = (rd, args, opts = {}) => run({ ...rd, instance: null }, args, { session: mk('opcli-plain-'), cmdCwd: rd.dir, cmdEnv: { DELIVERY_ROLE: rd.instance, DELIVERY_ROLE_DIR: rd.dir }, ...opts });
 
 // chief-of-staff session: 1 human, 2 peer, system dropped, 3 human, 4 human
-function cosFixture() {
+function cosFixture(more = []) {
   const root = project();
   const cos = roleDir(root, 'chief-of-staff', 'chief-of-staff', 'pc', 'sess-cos', [
     human('Use Postgres for the orders service, keep Redis out.', 1, 'sess-cos'),
     peer(2, 'sess-cos'), sysRem(3, 'sess-cos'),
     human('You decide the naming of things in billing, at most twice.', 4, 'sess-cos'),
-    human('Revoke that: no more delegated naming.', 5, 'sess-cos'),
+    human('Revoke that: no more delegated naming.', 5, 'sess-cos'), ...more,
   ]);
   return { root, cos };
 }
@@ -227,6 +227,15 @@ test('record syncs first, writes the record, appends a bead note through bd, pri
   assert.deepStrictEqual(rec.scope, { beads: ['ex-1'], labels: [], initiatives: ['orders'] });
   assert.strictEqual(rec.by.session_id, 'sess-cos');
   assert.strictEqual(rec.by.role, 'chief-of-staff');
+});
+
+test('a record that only orders a stop leaves no note on a bead', () => {
+  const { cos } = cosFixture([{ type: 'user', origin: { kind: 'human' }, promptSource: 'typed', sessionKind: 'bg', promptId: 'pb', uuid: 'ub', timestamp: '2099-10-13T10:00:50.000Z', sessionId: 'sess-cos', message: { role: 'user', content: 'stop everything now' } }]);
+  const bd = bdStore(['ex-1']);
+  const r = run(cos, ['record', '--cite', 'in-pc-000005', '--quote', 'stop everything now', '--statement', 'stop', '--scope', 'bead:ex-1'], { bd });
+  assert.strictEqual(r.status, 0, r.err + r.out);
+  assert.match(r.out, /warning: stop_only: /);
+  assert.doesNotMatch(fs.readFileSync(bd, 'utf8'), /DECISION/);
 });
 
 test('an unreachable bead is a warning, not an error; a non-git project reports unpublished', () => {

@@ -2522,15 +2522,21 @@ verifiable id is information; the reply asks the sender for the id, never the op
 
 **What counts as the owner's word.** What Claude Code marks as typed or tapped by a person: a message written in
 the terminal, on a phone, in the desktop app or on the web, one sent while the role works, and an answer in a
-question box. Words from a program's prompt do not count, even when they say they are the owner's. They are kept
+question box. Words from a program's prompt do not count, even when they say they are the owner's. Typed words in a background
+session bring the box: the owner taps the answer there, or, once the session is idle, writes from the Claude app,
+and the refusal prints that sentence for the owner. Words that do not count are kept
 and `operator.js show` prints them, but no record can rest on them: `record` and `verify` refuse them with
 `not_by_person`. That holds for everything the owner's word decides: decisions and delegations, stop and resume,
 the budget, the scope and the other goal fields, onboarding, the front door, waivers and every gate that asks
 for the owner's record. The refusal prints one question for the question box, with the words themselves as the
 answer to tap; the Chief of Staff puts it to the owner once and records the answer instead. For a goal field it
 names that field's own question. What works then is that the owner sends the words as a new message while the
-session is idle. A stop in force is never lifted by such doubt: it holds until the owner lifts it. Records made
-before 0.65.35 stay valid. Bring every machine of a team onto the new version within a day; what the owner says
+session is idle (from the Claude app, when the session runs in the background). A stop in force is never lifted by such doubt: it holds until the owner lifts it. Words that
+ask for a stop need no such proof: `record` takes a decision on them, with a warning, and `goal.js stop` carries it
+out. That record orders the stop and nothing else: its statement is `stop`, it takes no `--answers` and no
+`--supersedes`, it leaves no note on a bead, `verify` refuses it, and resuming needs the owner's Yes. Words older than
+60 minutes stop nothing. Records made
+before 0.65.35 stay valid, and so does every record made on words that counted when they were stored. Bring every machine of a team onto the new version within a day; what the owner says
 to an older one later is asked again.
 
 **Test inputs.** During a check the Reality Checker never asks the operator for an input; it types a
