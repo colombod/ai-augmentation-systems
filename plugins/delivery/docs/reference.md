@@ -645,11 +645,12 @@ tight; block only on serious divergence, otherwise warn (R-34, R-36, R-41, R-23,
   `From the host session (operator tooling, not the owner): ...`. The owner can still quote the
   marker, since only an opening counts.
 - **Selection.** `node ${CLAUDE_PLUGIN_ROOT}/scripts/plan.js select [--record]` ranks ready work, with a story or without: tier 1
-  linked fixes, then what has the three answers below, compared in order, then what lacks them; between equals, the item's priority, tier 2 before tier 3 (new areas), then score (verified dependencies 3 each, an area or surface
+  linked fixes, then what has the three answers below, compared in order, then what lacks them (a P0 that lacks them comes first: it waits for no question); between equals, the item's priority, tier 2 before tier 3 (new areas), then score (verified dependencies 3 each, an area or surface
   with verified work, the current wave and whether it is under way, existing files changed, `reuses:`
   entries), then size. Work of a later wave comes after the current one's. What may not start now is listed apart with its reason, and every other open item under the
   reason it is left out: shipped (a state on record, or a state label that is not a copy of its parent's), held by someone,
-  another role's, open work under it, waiting for other work; deferred ones are counted. An area is one the item names
+  another role's, open work under it, waiting for other work; deferred ones are counted, and those that have their answers named. What is not built yet is worth no more to draw on than
+  nothing, and a deferred item is not work that will use a result. An area is one the item names
   itself: work whose only group is its parent is never a new area. Answers are asked for until five items have them, and always for P0. With the typed
   judge on, `builds_on_verified` and `is_fix` are asked as advisory input. `--record` writes tier,
   score and reasons on the chosen bead (`metadata.selection`) and the warnings in the ledger.
@@ -1229,7 +1230,8 @@ judgement in between (`scripts/lib/daily-plan.js`).
   acknowledge, an open spike; an assumption is `<initiative>/<A-n>`, since ids restart per initiative; a
   result the owner decides is two items: the Chief of Staff asks the owner in a question box and records
   it, the Delivery Manager acknowledges citing that record),
-  4) the current wave's next stories by `plan.js select`, offered only when nothing holds
+  4) the next work by `plan.js select` (stories, linked fixes, urgent bugs, and other items that have their answers), under
+  the plain name the Product Manager wrote where there is one, offered only when nothing holds
   them (stop the line, the assumption gate and its area pause: a stopped area offers only its recovery
   work, a red main only fixes), at most three, 5) pull requests waiting for review or merge, with changes requested,
   with a failing build or a damaged review record, all to the Delivery Manager, 6) reality checks

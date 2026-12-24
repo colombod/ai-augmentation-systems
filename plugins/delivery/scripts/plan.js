@@ -10,8 +10,8 @@
 //                                      what may start now. --record (the Delivery Manager) writes the
 //                                      score and reasons on the chosen bead and the warnings in the ledger
 //   plan.js today [--json]             the Chief of Staff's ranked plan for the day, from the record only:
-//                                      owner steps due, stops, blocking unknowns, the current wave's next
-//                                      stories (select), pull requests waiting, reality checks pending; each
+//                                      owner steps due, stops, blocking unknowns, the next work
+//                                      (select), pull requests waiting, reality checks pending; each
 //                                      item names its role and its one action. Appends the dated plan record
 //   plan.js brief [--limit <n>]        the owner's briefing in plain words: outcome first, no ids, at most
 //                                      briefing_lines, ending "Ask for details on any item"
@@ -123,7 +123,7 @@ async function main(argv, { cwd = process.cwd(), env = process.env, who: given, 
       try { store.update(chosen.id, { metadata: { ...(b.metadata || {}), selection } }); recorded = chosen.id; } catch (err) { return { code: 1, out: `plan.js: the selection was not recorded on ${chosen.id} (${String(err.message).split('\n')[0]}).\nRetry: \`plan.js select --record\`` }; }
     }
   }
-  if (json) return { code: 0, out: JSON.stringify({ budget: st.set ? { level: st.level, remaining: st.remaining, free: st.free } : null, chosen: chosen && chosen.id, recorded, ranked, left: Object.fromEntries(Object.entries(left).map(([k, v]) => [k, v.map((b) => b.id)])), deferred }, null, 2) };
+  if (json) return { code: 0, out: JSON.stringify({ budget: st.set ? { level: st.level, remaining: st.remaining, free: st.free } : null, chosen: chosen && chosen.id, recorded, ranked, left: Object.fromEntries(Object.entries(left).map(([k, v]) => [k, v.map((b) => b.id)])), deferred: deferred.map((b) => b.id) }, null, 2) };
   const lines = [`Selection (${st.set ? `budget ${st.level}, ${B.units(st.free)} free` : 'no owner-set budget: nothing is refused on budget'}):`];
   const own = who.team && who.team.prefix ? `${who.team.prefix}-` : '';
   const ids = (list) => list.map((b) => (own && b.id.startsWith(own) ? b.id.slice(own.length) : b.id)).join(', ');
@@ -147,7 +147,8 @@ async function main(argv, { cwd = process.cwd(), env = process.env, who: given, 
   const refused = ranked.filter((r) => r.held);
   if (refused.length) { lines.push('Not now:'); for (const r of refused) lines.push(`- ${r.id}: ${r.refused}`); }
   const out = Object.keys(W.LEFT).filter((k) => left[k]);
-  if (out.length || deferred) lines.push('Left out:', ...out.map((k) => `- ${W.LEFT[k]} (${left[k].length}): ${ids(left[k])}`), ...(deferred ? [`- deferred (${deferred})`] : []));
+  const parked = deferred.filter((b) => !CW.unanswered(CW.lacks(b)));
+  if (out.length || deferred.length) lines.push('Left out:', ...out.map((k) => `- ${W.LEFT[k]} (${left[k].length}): ${ids(left[k])}`), ...(deferred.length ? [`- deferred (${deferred.length})${parked.length ? `, with their answers: ${ids(parked)}` : ''}`] : []));
   lines.push(...require('./lib/warnings.js').uncheckedLines(who.root));
   const warns = [...next.slice(0, SHOWN), ...few].flatMap((r) => r.warnings.map((w) => `${r.id}: ${w}`));
   if (warns.length) { lines.push('Warnings:'); for (const w of warns) lines.push(`- ${w}`); }

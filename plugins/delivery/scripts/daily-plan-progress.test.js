@@ -77,6 +77,18 @@ test('2ys (1): a story checked only by the done gate\'s rule; past four changes 
   assert.deepEqual(one, ["Since yesterday: 6 changes merged, 1 live, 0 checked on the customer's app. Ask for details on any item"]);
 });
 
+test('the plan and the briefing use the plain name the Product Manager wrote, and call no item without a story one of a wave', async () => {
+  const root = makeProject();
+  const named = (b, name) => ({ ...b, metadata: { ...b.metadata, answers: { draws_on: 'nothing: it broke', leaves_behind: 'one-off: a team that goes on', reaches: 'the status page', name } } });
+  const beads = [named(storyOf('vault-0n9-3', 'Build vault-0n9-3: Import'), 'Bringing your cards in'), named(fixOf('bug-1', '[bug] gate.js race'), 'Two saves at once'), named({ ...fixOf('t-1', 'Tidy watch.js'), labels: [] }, 'A calmer status page')];
+  const d = await sinceYesterday(root, beads, { 'ex-vault-0n9-3': ['merged'], 'ex-bug-1': ['merged'] });
+  const today = (await plan.main(['today'], { ...d, now: '2026-10-19T07:00:00Z' })).out;
+  assert.match(today, /\n4\. Next work:\n[^\n]*ex-t-1/);
+  assert.doesNotMatch(today, /current wave/);
+  const brief = (await plan.main(['brief'], { ...d, now: '2026-10-19T08:00:00Z' })).out;
+  for (const re of [/^Bringing your cards in: merged\.$/m, /^Two saves at once: merged\.$/m, /^Today the team works on: A calmer status page\.$/m]) assert.match(brief, re);
+});
+
 test('2ys (1): against a plan row from before fixes were tracked, no old fix is reported as shipped since then', async () => {
   const root = makeProject();
   const beads = [storyOf('vault-0n9-4', 'Build vault-0n9-4: Show the collection summary'), shipped(fixOf('bug-old', '[bug] Merged weeks ago', [], 'closed'), 'merged', 'deployed')];

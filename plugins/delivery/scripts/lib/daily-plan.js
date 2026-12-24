@@ -19,7 +19,7 @@ const { withLock } = require('./lock.js');
 const G = require('./gates.js');
 
 const REL = path.join('.delivery', 'plans');
-const SECTIONS = ['Owner steps due', 'Stops', 'Blocking unknowns', 'Next stories of the current wave', 'Pull requests waiting for review or merge', 'Reality checks pending'];
+const SECTIONS = ['Owner steps due', 'Stops', 'Blocking unknowns', 'Next work', 'Pull requests waiting for review or merge', 'Reality checks pending'];
 const COS = 'chief-of-staff';
 const DM = 'delivery-lead';
 const ROLE_WORD = { 'chief-of-staff': 'Chief of Staff', 'delivery-lead': 'Delivery Manager', 'product-manager': 'Product Manager', 'reality-checker': 'Reality Checker', 'spike-researcher': 'Spike Researcher', builder: 'builder', staffing: 'Staffing', 'progress-observer': 'Progress Observer', 'tech-writer': 'Technical Writer', 'host-manager': 'host manager' };
@@ -308,7 +308,7 @@ function items(f) {
   for (const r of f.next) {
     const b = f.known.get(r.id) || {};
     const w = W.waveOf(b);
-    out.push(item(4, 'story', 'assign', r.id, `assign ${r.id} to a builder${w ? ` (wave ${w} of ${G.areaOf(b)})` : ''}`, f.titles.get(String((b.metadata || {}).story || '')) || r.title || b.title || 'a story', t));
+    out.push(item(4, 'story', 'assign', r.id, `assign ${r.id} to a builder${w ? ` (wave ${w} of ${G.areaOf(b)})` : ''}`, r.name || f.titles.get(String((b.metadata || {}).story || '')) || r.title || b.title || 'a story', t));
   }
   const prs = f.prs || {};
   for (const n of [...(prs['waiting for review'] || [])]) out.push(item(5, 'pr', 'review', `#${n}`, `dispatch an independent review of PR #${n} (review.js request)`, 'a change waiting for review', t));
@@ -432,6 +432,7 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const SHIPPED_LINES = 4;
 const WORD = { 1: 'merged', 2: 'live', 3: 'checked on the customer\'s app' };
 const plainTitle = (t) => String(t || '').replace(/^(?:\s*\[[^\]]*\]\s*)+/, '').replace(/^Build [\w-]+:\s*/, '').trim();
+const named = (b) => require('./compounding.js').answersOf(b).name; // the plain name the Product Manager wrote
 function shipped(f, prev) {
   const before = (prev && prev.states) || {};
   // a plan row from before fixes were tracked names none, so no fix counts as shipped against it
@@ -442,13 +443,13 @@ function shipped(f, prev) {
     const was = RANK[before[b.id] || 'open'] || 0;
     // checked only by the done gate's own verdict on the evidence (B1); otherwise it is at most live
     const reached = now === 3 && !f.checked(b) ? Math.min(now, 2) : now;
-    if (now >= 1 && was < reached) out.push({ title: f.titles.get(String((b.metadata || {}).story || '')) || plainTitle(b.title), now, was, reached });
+    if (now >= 1 && was < reached) out.push({ title: named(b) || f.titles.get(String((b.metadata || {}).story || '')) || plainTitle(b.title), now, was, reached });
   }
   for (const b of f.fixes || []) {
     if (!fixesTracked && !(b.id in before)) continue;
     const now = RANK[G.stateOf(b) || 'open'];
     const was = RANK[before[b.id] || 'open'] || 0;
-    if (now >= 1 && was < now) out.push({ title: plainTitle(b.title), now, was, reached: now });
+    if (now >= 1 && was < now) out.push({ title: named(b) || plainTitle(b.title), now, was, reached: now });
   }
   return out.sort((a, b) => b.reached - a.reached);
 }

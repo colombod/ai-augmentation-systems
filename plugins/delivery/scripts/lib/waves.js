@@ -286,7 +286,8 @@ function claimFindings(bead, { beads = [], budget = { set: false }, team, fix = 
 
 // ---- selection (R-41) ----
 // Ranks ready candidates: tier 1 linked fixes, then what has its answers, by what it draws on, leaves behind and brings to
-// a customer (lib/compounding.js), then what has not; a later wave after the current one; equal there, the Product Manager's
+// a customer (lib/compounding.js), then what has not, but for a P0, which waits for no
+// question; a later wave after the current one; equal there, the Product Manager's
 // priority, tier 2 before tier 3 (new areas), score, size;
 // budget-scaled admission holds what may not start now. ctx as claimFindings plus storyOf(bead),
 // fixOf(bead), reasonOf(area). Returns [{ id, tier, score, reasons, refused, warnings }];
@@ -345,10 +346,11 @@ function rank(candidates, { beads = [], budget = { set: false }, team, storyOf =
     if (!refused) for (const x of found) if (['new-area', 'new-area-lean', 'outside-wave'].includes(x.code)) warnings.push(x.detail);
     if (reason) reasons.push(`area reason: ${reason.by}`);
     const est = B.estimate(c, { t, team });
-    return { id: c.id, title: c.title, priority: c.priority ?? 2, tier, score, reasons, refused, held: blocks.some((x) => x.code !== 'answers-missing'), ask, warnings, estimate: est.units, worth: w3.order, ...(lacks.length ? { lacks: CW.lackText(lacks), supply: CW.supply(c.id, lacks) } : {}), waits: Boolean(w && x.current && w > x.current) };
+    return { id: c.id, title: c.title, name: CW.answersOf(c).name, priority: c.priority ?? 2, tier, score, reasons, refused, held: blocks.some((x) => x.code !== 'answers-missing'), ask, warnings, estimate: est.units, worth: w3.order, ...(lacks.length ? { lacks: CW.lackText(lacks), supply: CW.supply(c.id, lacks) } : {}), waits: Boolean(w && x.current && w > x.current) };
   });
+  const turn = (r) => (!r.ask ? 1 : r.priority === 0 ? 0 : 2);
   const by = (p, q) => q.worth.reduce((n, v, i) => n || v - p.worth[i], 0);
-  return out.sort((p, q) => (p.held - q.held) || ((q.tier === 1) - (p.tier === 1)) || (p.waits - q.waits) || (p.ask - q.ask) || by(p, q) || (p.priority - q.priority) || (p.tier - q.tier) || (q.score - p.score) || (p.estimate - q.estimate) || String(p.id).localeCompare(String(q.id)));
+  return out.sort((p, q) => (p.held - q.held) || ((q.tier === 1) - (p.tier === 1)) || (p.waits - q.waits) || (turn(p) - turn(q)) || by(p, q) || (p.priority - q.priority) || (p.tier - q.tier) || (q.score - p.score) || (p.estimate - q.estimate) || String(p.id).localeCompare(String(q.id)));
 }
 
 // Fix beads in progress that are not stories: they hold budget too (Copilot 726)
@@ -409,9 +411,10 @@ function contextFor(root, { bd, team, beads = [], verifyRecord, budget, now, dea
   };
 }
 
-// A story, or work labelled a fix: what the plan offers unasked. Anything else is offered once it has its answers.
+// A story, or work labelled a fix: what the plan offers unasked, as it does an urgent bug. Anything else is offered once it
+// has its answers.
 const planned = (b) => G.isStoryBead(b) || FIX_LABELS.some((l) => (b.labels || []).includes(l));
-const offered = (r, b) => !r.refused && (!r.ask || planned(b));
+const offered = (r, b) => !r.refused && (!r.ask || planned(b) || (r.priority === 0 && CW.isBug(b)));
 
 // Why an open item is not next work, or null. bd copies a parent's labels to a new child, so under a parent that carries
 // one of a kind it is no word on the child: a follow-up of shipped work is work. A state on record always counts.
@@ -426,7 +429,7 @@ function leftOut(b, { parent, hasParts, ready }) {
   return ready ? null : 'waits';
 }
 
-// Every open item is ranked or left out by a reason: { ranked, left: { reason: [bead] }, deferred: how many, byId }.
+// Every open item is ranked or left out by a reason: { ranked, left: { reason: [bead] }, deferred: [bead], byId }.
 // plan.js select and the daily plan (lib/daily-plan.js) read the same ranking. ready: bd's own (no open blocker).
 function selectRanked(bd, stories, ctx) {
   const known = new Map([...bd.list({ all: true }), ...stories].map((b) => [b.id, b]));
@@ -439,7 +442,7 @@ function selectRanked(bd, stories, ctx) {
     const why = leftOut(b, { parent: known.get(b.parent), hasParts: parents.has(b.id), ready: b.status === 'open' && (!readyIds || readyIds.has(b.id)) });
     if (why) (left[why] = left[why] || []).push(b); else candidates.push(b);
   }
-  return { ranked: rank(candidates, ctx), left, deferred: all.filter((b) => b.status === 'deferred').length, byId: new Map(candidates.map((b) => [b.id, b])) };
+  return { ranked: rank(candidates, ctx), left, deferred: all.filter((b) => b.status === 'deferred'), byId: new Map(candidates.map((b) => [b.id, b])) };
 }
 
 module.exports = { currentWave, selectRanked, contextFor, waveOf, areas, waveLine, overlap, fixLink, roadmapAreas, areaReason, claimFindings, rank, planned, offered, LEFT, FIX_LABELS, finished, built };
