@@ -34,7 +34,7 @@ test('R-34 measurable: a streamed reply counts once, cost-weighted by kind and m
   fs.mkdirSync(path.join(dir, 's1', 'subagents'), { recursive: true });
   fs.writeFileSync(path.join(dir, 's1', 'subagents', 'agent-1.jsonl'), reply('m4', '2026-10-12T12:30:00Z', { input_tokens: 7 }));
   team(root, [a]);
-  const one = 1000 + 0.1 * 10000 + 5 * 100; // 2500 sonnet input equivalents
+  const one = 1000 + 0.05 * 10000 + 5 * 100; // 2000 sonnet input equivalents; Opus 5.6 is twice that
   const r = U.tokensSince(root, '2026-10-05T00:00:00Z');
   assert.equal(r.files, 3);
   assert.equal(Math.round(r.tokens * 100) / 100, one + one * 2 + 50 + 7);
@@ -74,7 +74,7 @@ test('PR 54 I-3: a streamed reply counts at its largest reading, as Claude Code 
   ].join('\n') + '\n');
   const r = U.tokensSince(root, '2026-10-01T00:00:00Z', { files: [f] });
   assert.equal(r.messages, 1);
-  assert.equal(r.tokens, 3 + 1.25 * 2000 + 0.1 * 40000 + 5 * 24335);
+  assert.equal(r.tokens, 3 + 1.25 * 2000 + 0.05 * 40000 + 5 * 24335);
 });
 
 test('PR 54 Copilot 637: the period start cuts at the message time, not the hour', () => {
@@ -170,4 +170,133 @@ test('usage: replies counted before a rate change are counted again', () => {
   fs.mkdirSync(path.join(root, '.delivery', 'usage'), { recursive: true });
   fs.writeFileSync(path.join(root, '.delivery', 'usage', 'transcripts.json'), JSON.stringify({ v: 2, files: { [f]: { size: st.size, mtimeMs: st.mtimeMs, offset: st.size, msgs: [[Date.parse(AT) / 1000, 1000]], tailId: 'a', unreadable: 0, done: true } } }));
   assert.equal(U.tokensSince(root, SINCE, { files: [f] }).tokens, 4000);
+});
+
+// 702.1: every kind of token at its published price (story team-runtime-39's table, one test per row)
+const split = (w5, w1) => ({ cache_creation_input_tokens: w5 + w1, cache_creation: { ephemeral_5m_input_tokens: w5, ephemeral_1h_input_tokens: w1 } });
+const R = { input_tokens: 1000, ...split(2000, 3000), cache_read_input_tokens: 100000, output_tokens: 100 };
+const AS_SONNET = 1000 + 1.25 * 2000 + 2 * 3000 + 0.1 * 100000 + 5 * 100; // on a model that reads its cache at 0.1
+const readingFiles = (...texts) => {
+  const dir = tmp();
+  return texts.map((t, i) => { const f = path.join(dir, `${i}.jsonl`); fs.writeFileSync(f, `${t}\n`); return f; });
+};
+
+test('usage: a cache read costs its model\'s published share of the input price', () => {
+  const read = { cache_read_input_tokens: 1000000 };
+  const share = { 'claude-fable-5-2': [4, 0.025], 'claude-mythos-5-1': [5, 0.025], 'claude-fable-5': [5, 0.1], 'claude-opus-5-6': [2, 0.05], 'claude-opus-5-5': [2, 0.05], 'claude-opus-5': [2.5, 0.1], 'claude-sonnet-5-6': [1, 0.05], 'claude-sonnet-5': [1, 0.1], 'claude-haiku-4-5': [0.5, 0.1], 'made-up-model-x': [1, 0.1] };
+  for (const [model, [rate, of]] of Object.entries(share)) assert.equal(Math.round(spent(model, read).tokens), Math.round(1000000 * rate * of), model);
+});
+
+test('usage: a one-hour cache write costs 2 and a five-minute one 1.25, in one reply', () => {
+  const r = spent('claude-sonnet-5', split(2000, 3000));
+  assert.deepEqual([r.tokens, r.assumed], [1.25 * 2000 + 2 * 3000, []]);
+});
+
+test('usage: cache writes of no recorded kind are counted at the five-minute price and named', () => {
+  for (const u of [{ cache_creation_input_tokens: 1000 }, { cache_creation_input_tokens: 1000, cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 0 } }]) {
+    const r = spent('claude-sonnet-5', u);
+    assert.deepEqual([r.tokens, r.assumed], [1250, ['cache writes of no recorded kind']]);
+  }
+});
+
+test('usage: a fast reply costs twice, a US-only one 1.1 times, both 2.2 times', () => {
+  const cost = (model, more) => spent(model, { input_tokens: 1000, ...more });
+  const tokens = (model, more) => { const r = cost(model, more); assert.deepEqual(r.assumed, [], JSON.stringify([model, more])); return Math.round(r.tokens); };
+  for (const [model, rate] of [['claude-fable-5-2', 4], ['claude-mythos-5-2', 4], ['claude-opus-5-6', 2], ['claude-opus-5-5', 2], ['claude-opus-5', 2.5]]) {
+    assert.equal(tokens(model, { speed: 'fast' }), 1000 * rate * 2, model);
+    assert.equal(tokens(model, { inference_geo: 'us' }), Math.round(1000 * rate * 1.1), model);
+    assert.equal(tokens(model, { speed: 'fast', inference_geo: 'us' }), Math.round(1000 * rate * 2.2), model);
+  }
+  assert.equal(tokens('claude-opus-4-6', { inference_geo: 'us' }), Math.round(2500 * 1.1));
+  assert.equal(tokens('claude-sonnet-5-6', { speed: 'standard', inference_geo: 'global', service_tier: 'standard' }), 1000);
+  assert.equal(tokens('claude-haiku-4-5', { inference_geo: 'not_available' }), 500);
+  // no published price: counted at the nearest one, and named
+  for (const [model, more, total, name] of [
+    ['claude-sonnet-5-6', { speed: 'fast' }, 2000, 'fast mode on claude-sonnet-5-6'],
+    ['claude-haiku-4-5', { inference_geo: 'us' }, 550, 'US-only inference on claude-haiku-4-5'],
+  ]) {
+    const r = cost(model, more);
+    assert.deepEqual([Math.round(r.tokens), r.assumed], [total, [name]]);
+  }
+});
+
+test('usage: a made-up speed, service tier or place is counted as standard and named', () => {
+  for (const [field, name] of [['speed', 'speed made-up-x'], ['service_tier', 'service tier made-up-x'], ['inference_geo', 'inference place made-up-x']]) {
+    const r = spent('claude-sonnet-5-6', { input_tokens: 1000, [field]: 'made-up-x' });
+    assert.deepEqual([r.tokens, r.assumed], [1000, [name]]);
+  }
+});
+
+test('usage: one reply written on several lines, or copied into two files, counts once across the project', () => {
+  const line = (out, at = AT) => reply('same', at, { output_tokens: out }, 'claude-sonnet-5-6');
+  const files = readingFiles([line(1), line(100)].join('\n'), line(100, '2026-10-12T11:00:00Z'), line(3));
+  const r = U.tokensSince(tmp(), SINCE, { files });
+  assert.deepEqual([r.tokens, r.messages], [500, 1]);
+  // it happened when it was first written: a later copy does not bring an old reply into the period
+  const old = readingFiles(line(100, '2026-09-01T10:00:00Z'), line(100));
+  assert.equal(U.tokensSince(tmp(), SINCE, { files: old }).tokens, 0);
+});
+
+test('usage: a reply that lists its parts is weighed as the sum of them, each at its own model', () => {
+  const none = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+  const parts = [{ type: 'compaction', ...R }, { type: 'message', ...R }];
+  assert.equal(spent('claude-sonnet-5', { ...none, iterations: parts }).tokens, 2 * AS_SONNET);
+  assert.equal(spent('claude-sonnet-5', { ...R, iterations: parts }).tokens, 2 * AS_SONNET, 'not the figures above the parts');
+  assert.equal(spent('claude-sonnet-5', { ...R, iterations: [] }).tokens, AS_SONNET);
+  assert.equal(spent('claude-sonnet-5', { iterations: [{ type: 'message', ...R }, { type: 'advisor_message', model: 'claude-haiku-4-5', ...R }] }).tokens, AS_SONNET * 1.5);
+});
+
+test('usage: a reply that used no tokens is never named', () => {
+  const r = spent('<synthetic>', { input_tokens: 0, output_tokens: 0, speed: null, service_tier: 'made-up-x', inference_geo: 'made-up-y' });
+  assert.deepEqual([r.tokens, r.assumed], [0, []]);
+});
+
+test('usage: a cache written by the version before is counted again, and show says once that the measure changed', () => {
+  const root = tmp();
+  const f = path.join(tmp(), 'r.jsonl');
+  fs.writeFileSync(f, `${reply('a', AT, { cache_read_input_tokens: 100000 }, 'claude-opus-5-6')}\n`);
+  team(root, [f]);
+  const st = fs.statSync(f);
+  const cache = path.join(root, '.delivery', 'usage', 'transcripts.json');
+  fs.mkdirSync(path.dirname(cache), { recursive: true });
+  fs.writeFileSync(cache, JSON.stringify({ v: 3, files: { [f]: { size: st.size, mtimeMs: st.mtimeMs, offset: st.size, msgs: [[Date.parse(AT) / 1000, 20000]], tailId: 'a', unreadable: 0, done: true } } }));
+  // a budget check reads first: the notice still reaches the report
+  assert.equal(U.tokensSince(root, SINCE).tokens, 10000);
+  const now = { now: '2026-10-13T00:00:00Z' };
+  const first = show(root, now);
+  assert.match(first, /measure changed.*cannot be compared/);
+  assert.match(first, /weekly budget/);
+  assert.doesNotMatch(first, /assum/i);
+  assert.doesNotMatch(show(root, now), /measure changed/);
+  // a session still on the version before writes its own count again: not a second notice
+  fs.writeFileSync(cache, JSON.stringify({ v: 3, files: {} }));
+  assert.doesNotMatch(show(root, now), /measure changed/);
+  // a project that was never counted has nothing to compare with
+  const fresh = tmp();
+  team(fresh, [f]);
+  assert.doesNotMatch(show(fresh, now), /measure changed/);
+});
+
+test('usage: web searches are not in the total, and show says how many there were', () => {
+  const root = tmp();
+  const searched = (id, n) => reply(id, AT, { input_tokens: 10, server_tool_use: { web_search_requests: n } }, 'claude-sonnet-5-6');
+  const [f, g] = readingFiles([searched('a', 1), searched('a', 2), searched('b', 3)].join('\n'), searched('a', 2));
+  team(root, [f, g]);
+  const out = show(root, { now: '2026-10-13T00:00:00Z' });
+  assert.match(out, /: 20 weighted tokens/);
+  assert.match(out, /5 web searches, not in the total/);
+  const none = tmp();
+  team(none, readingFiles(searched('c', 0)));
+  assert.doesNotMatch(show(none, { now: '2026-10-13T00:00:00Z' }), /web search/);
+});
+
+test('usage: show names everything counted at an assumed price, and nothing when every price is known', () => {
+  const root = tmp();
+  const known = reply('k', AT, R, 'claude-opus-5-6');
+  team(root, readingFiles([known, reply('a', AT, { input_tokens: 5, speed: 'made-up-speed' }, 'claude-opus-5-6'), reply('b', AT, { cache_creation_input_tokens: 5 }, 'made-up-model-x')].join('\n')));
+  const line = show(root, { now: '2026-10-13T00:00:00Z' }).split('\n').find((l) => /assum/i.test(l));
+  for (const name of ['made-up-model-x', 'made-up-speed', 'cache writes of no recorded kind']) assert.ok(line.includes(name), `${name}: ${line}`);
+  const plain = tmp();
+  team(plain, readingFiles(known));
+  assert.doesNotMatch(show(plain, { now: '2026-10-13T00:00:00Z' }), /assum/i);
 });
