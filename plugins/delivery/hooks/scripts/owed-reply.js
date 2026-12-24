@@ -60,8 +60,8 @@ function reaches(to, peer) {
   return a === b || a.replace(/-[0-9a-z]{1,4}$/, '') === b.replace(/-[0-9a-z]{1,4}$/, '');
 }
 
-// The turn that is ending: { peer: { from, name, body } | null, sent: [to] } | null when it cannot be read
-function lastTurn(file) {
+// The session's latest records, a subagent's left out; null when the transcript cannot be read
+function records(file) {
   let text;
   let cut = false;
   try {
@@ -73,12 +73,18 @@ function lastTurn(file) {
     try { fs.readSync(fd, buf, 0, len, size - len); } finally { fs.closeSync(fd); }
     text = buf.toString('utf8');
   } catch (err) { return null; }
+  return text.split('\n').flatMap((l, i) => {
+    if (!l.trim() || (cut && i === 0)) return [];
+    try { const rec = JSON.parse(l); return rec && typeof rec === 'object' && !rec.isSidechain ? [rec] : []; } catch (err) { return []; }
+  });
+}
+
+// The turn that is ending: { peer: { from, name, body } | null, sent: [to] } | null when it cannot be read
+function lastTurn(file) {
+  const all = records(file);
+  if (!all) return null;
   let turn = null;
-  text.split('\n').forEach((l, i) => {
-    if (!l.trim() || (cut && i === 0)) return;
-    let rec;
-    try { rec = JSON.parse(l); } catch (err) { return; }
-    if (!rec || typeof rec !== 'object' || rec.isSidechain) return;
+  all.forEach((rec) => {
     if (rec.type === 'assistant') {
       for (const b of (rec.message && Array.isArray(rec.message.content) ? rec.message.content : [])) {
         if (turn && b && b.type === 'tool_use' && SENDERS.has(b.name)) turn.sent.push(String((b.input && (b.input.to || b.input.session_id)) || ''));
@@ -107,4 +113,4 @@ function owedReply(file) {
   } catch (err) { return null; }
 }
 
-module.exports = { owedReply, asksSomething, reaches, lastTurn };
+module.exports = { records, SENDERS, owedReply, asksSomething, reaches, lastTurn };

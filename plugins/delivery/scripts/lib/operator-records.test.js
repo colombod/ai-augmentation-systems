@@ -127,6 +127,7 @@ test('recordDecision stores a record citing the input, whitespace and case toler
 test('recordDecision refuses non-human, mismatched, short and empty input, and other sessions', () => {
   const root = fixture();
   assert.strictEqual(codeOf(() => decide(root, { cite: 'in-pc-000002', quote: 'use mysql' })), 'not_human');
+  assert.strictEqual(codeOf(() => decide(root, { cite: 'in-pc-000002', quote: 'use mysql', statement: 'stop' })), 'not_human', 'nor as an order to stop');
   assert.strictEqual(codeOf(() => decide(root, { cite: 'in-pc-009999' })), 'not_found');
   assert.strictEqual(codeOf(() => decide(root, { quote: 'use mysql for orders' })), 'quote_mismatch');
   assert.strictEqual(codeOf(() => decide(root, { quote: 'us' })), 'quote_mismatch');
@@ -1787,20 +1788,21 @@ test('words that ask for a stop need no such proof; the record orders the stop a
     // a bare word: the statement is what is missing, and is said
     assert.throws(() => make(2, 'Stop.', 'halt it all'), (e) => e.code === 'stop_only');
     assert.strictEqual(OW.stopRecordFor(make(2, 'Stop.', 'stop').id, root).ok, true);
+    // the role reads the words, so any may be recorded as the stop, and orders nothing else; words that say not to stop bring the box
+    assert.match(OW.stopRecordFor(make(3, 'do not stop the deploy job', 'stop').id, root).why, /say not to stop\. Ask the owner now with AskUserQuestion/);
     // no order to stop, or no decision: the proof is needed
-    assert.notStrictEqual(code(() => make(3, 'do not stop the deploy job', 'stop')), 'recorded');
-    assert.strictEqual(code(() => make(4, 'use postgres for the orders', 'stop')), 'not_by_person');
+    assert.strictEqual(code(() => make(4, 'use postgres for the orders', 'use postgres')), 'not_by_person');
     assert.strictEqual(code(() => R.recordDelegation({ projectRoot: root, cite: 'in-pc-000005', quote: 'stop the billing work', grant: 'billing', statement: 'stop', scope: { labels: ['billing'] }, by: COS })), 'not_by_person');
     // a decision that is no stop order, already in the chain on such words, stays a fault of the store and orders nothing
     const input = log.getInput(root, 'in-pc-000004');
     const { id: _, prev, hash, ...first } = R.getRecord(root, id);
-    const bare = { ...first, id: 'dec-chief-of-staff-000004', quote: 'use postgres for the orders', statement: 'stop', cites: [input.id], cites_head: [{ ...first.cites_head[0], id: input.id, seq: 4, hash: input.hash }], answers: undefined };
+    const bare = { ...first, id: 'dec-chief-of-staff-000005', quote: 'use postgres for the orders', statement: 'use postgres', cites: [input.id], cites_head: [{ ...first.cites_head[0], id: input.id, seq: 4, hash: input.hash }], answers: undefined };
     chain.appendEntry(path.join(log.opDir(root), 'records', 'chief-of-staff.ndjson'), () => JSON.parse(JSON.stringify(bare)));
     const b = R.verifyRecord(root, bare.id);
     assert.deepStrictEqual([b.ok, b.code, 'stop_quote' in b], [false, 'not_by_person', false], b.error);
     assert.deepStrictEqual(R.viewProblems(root).map((x) => [x.id, x.detail]), [[bare.id, 'not_by_person']]);
     // nor does one whose words ask for a stop and which says more than that
-    const more = { ...first, id: 'dec-chief-of-staff-000005', statement: 'ship it' };
+    const more = { ...first, id: 'dec-chief-of-staff-000006', statement: 'ship it' };
     chain.appendEntry(path.join(log.opDir(root), 'records', 'chief-of-staff.ndjson'), () => more);
     const m = R.verifyRecord(root, more.id);
     assert.deepStrictEqual([m.ok, m.code, 'stop_quote' in m], [false, 'not_by_person', false], m.error);

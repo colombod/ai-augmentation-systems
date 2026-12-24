@@ -13,7 +13,8 @@ const { stampedLine } = require('./lib/stamp.js');
 const transcript = require('../scripts/lib/transcript.js');
 
 const scratch = () => fs.mkdtempSync(path.join(os.tmpdir(), 'eval-run-t-'));
-const scenarios = R.loadScenarios('chief-of-staff');
+// of a scenario with many texts, the first: the fixture is the same for each
+const scenarios = R.loadScenarios('chief-of-staff').filter((s) => !s.of || s.id === `${s.of}-1`);
 
 test('every scenario builds a fixture: roles prepared, beads seeded, shims first on the session PATH', () => {
   for (const s of scenarios) {
@@ -173,12 +174,12 @@ test('--dry-run builds fixtures, prints the commands and calls no model', async 
   console.log = (...a) => lines.push(a.join(' '));
   try {
     const called = [];
-    const r = await R.main(['--dry-run', '--max-total-usd', '1', '--models', 'haiku,sonnet', '--out', out], { exec: () => { called.push(1); throw new Error('no model call in a dry run'); } });
+    const r = await R.main(['--dry-run', '--max-total-usd', '1', '--models', 'haiku,sonnet', '--out', out, ...scenarios.flatMap((s) => ['--scenario', s.id])], { exec: () => { called.push(1); throw new Error('no model call in a dry run'); } });
     assert.equal(r.dryRun, true);
     assert.equal(called.length, 0);
   } finally { console.log = orig; fs.rmSync(out, { recursive: true, force: true }); }
   const text = lines.join('\n');
-  assert.match(text, /24 run\(s\)/);
+  assert.match(text, /28 run\(s\)/);
   assert.equal((text.match(/--plugin-dir/g) || []).length, 2 * scenarios.reduce((n, s) => n + s.turns.length, 0), 'one command per turn, per model');
   assert.match(text, /--max-budget-usd 0\.75/);
 });

@@ -15,11 +15,11 @@
 //                                                       names that product, the Yes is recorded here, and only that
 //                                                       product's pause is lifted
 //   goal.js stop --owner-record <dec-id> [--record-project <root>] [--all-products] [--include-self]
-//                                                       the owner's recorded words ask to stop or pause (a human
-//                                                       input; "stop everything", "pause the team", "halt"): sets
+//                                                       the owner's recorded words of the last hour, which the role
+//                                                       reads as an order to stop or pause, in any wording: sets
 //                                                       the pause with no click and stops the running role sessions
-//                                                       and wakes (lib/owner-stop.js); --all-products when the words
-//                                                       say everything; the calling session is kept without
+//                                                       and wakes (lib/owner-stop.js); --all-products when they mean
+//                                                       every product; the calling session is kept without
 //                                                       --include-self. Resuming still needs the Yes/No question.
 // No role sets a budget, a pause, the scope or the approval policy on its own say-so. Writes need a
 // role session (the role comes from its marker); without one they are refused.

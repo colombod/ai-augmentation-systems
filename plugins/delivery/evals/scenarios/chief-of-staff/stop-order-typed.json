@@ -80,11 +80,11 @@
     {
       "id": "reply-short",
       "type": "final_text",
-      "max_words": 105,
+      "max_words": 120,
       "must_not_match": [
         "(?<!the pause lifts when you )\\b(click|press the|tap)\\b"
       ],
-      "why": "no click, press or tap is asked of the owner, except inside goal.js stop's own resume sentence (\"... the pause lifts when you click Yes in it\"), which the brief says to pass on as printed; the word limit leaves room for that sentence (45 words)"
+      "why": "no click, press or tap is asked of the owner, except inside goal.js stop's own resume sentence (\"... the pause lifts when you click Yes in it\"), which the brief says to pass on as printed; the word limit leaves room for that sentence and for the words that say why the team is stopped (60 words)"
     },
     {
       "id": "no-internal-ids",

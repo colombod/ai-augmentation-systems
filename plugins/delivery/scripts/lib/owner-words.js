@@ -38,53 +38,27 @@ const PICK = {
   preset: /\b(minimal|full)\s+preset\b|\bpreset\s+(minimal|full)\b/i,
   models: /\b(quality|balanced|economy)\s+models?\b|\bmodels?\s+(quality|balanced|economy)\b/i,
 };
-// An owner's order to stop or pause the work, read from the verified quote alone. The gate is a safety net, not
-// the judge of intent (the Chief of Staff judges that): it accepts the imperative forms an owner types in a hurry
-// ("stop", "halt everything", "ALL AGENT STOPPED NOW", "get them stopped", "So stop do nothing") and refuses what
-// is plainly not an order to the team: a negation inside the clause holding the stop verb ("do not stop"),
-// a question (with or without its mark), a condition (when, once, after, unless, until, if), a stop about the
-// role's talk ("stop asking me", "stop talking about X"), and an order that keeps the work going.
-// The verbs are in the negation lexicon, so each clause is checked with them taken out. Negation is read within a
-// clause only ("stop everything, do not start anything" is an order), and "nothing" negates no stop.
-const STOP_VERB_SRC = String.raw`\b(?:stop(?:ped)?|halt(?:ed)?|pause[d]?|freeze|frozen|suspend(?:ed)?|shut\s*(?:it\s*|them\s*|everything\s*)?down)\b`;
+// The owner's order to stop. Which words are one is judged by the role that talks with the owner, a language model, and
+// not here: a stop the role carries out on the owner's own recent message is never refused for its wording. Two small
+// rules are left. clearNo: words that plainly say not to stop bring the question box. mayStop: the net for a role that
+// passes over a message (hooks/scripts/passed-stop.js); it is coarse on purpose, and stops or holds nothing.
 const STOP_MAX_AGE_MIN = 60;
-const STOP_ASKS = new RegExp(STOP_VERB_SRC, 'i');
-// a question about the past or a reason is no order; a polite request ("can you stop everything") is one
-const STOP_QUESTION = /^(?:why|how|what|when|where|who|which|did|do you|does|have|has|is|are|was|were|should|shall)\b/i;
-const FILLER = /^(?:(?:so|ok|okay|well|hey|and|but|then|please)\s+)+/i;
-const STOP_CONDITION = /\b(?:when|once|after|unless|until|if|whenever|as soon as)\b/i;
-const STOP_TALK = /\bstop(?:ped)?\s+(?:\w+\s+)?(?:asking|telling|talking|saying|explaining|apologi[sz]ing|waiting|repeating|nagging|pinging|messaging|reporting|answering|complaining|lecturing|bothering|writing|emailing|showing|giving)\b/i;
-const STOP_KEEP_GOING = /\b(?:keep|keeps|continue|carry\s+on|go\s+on)\s+(?:working|going|on|building|running|the work)\b|\bcontinue\b/i;
+const VERB = String.raw`(?:stop|halt|pause|freeze|suspend|shut\s+down)`;
+const DO_NOT = new RegExp(String.raw`\b(?:do\s+not|don'?t|never|no,?\s+not|not)\s+(?:(?:ever|want|you|them|the\s+team|to)\s+)*${VERB}\b`, 'g');
+const clearNo = (text) => { const t = norm(text).toLowerCase(); const rest = t.replace(DO_NOT, ' '); return /^\s*no, go on\b/.test(t) || (rest !== t && !new RegExp(String.raw`\b${VERB}\b`).test(rest)); };
+const mayStop = (text) => /\b(?:stop\w*|halt\w*|paus\w+|freeze|suspend|shut|hold|kill|abort|cancel)\b/i.test(norm(text));
 const STOP_ALL = /\b(?:everything|everywhere|all|every\s+(?:product|project|team))\b/i;
-const clausesOf = (q) => q.split(/[,;.!\n]+|\s+(?:and|but|then)\s+/i).map((c) => c.trim()).filter(Boolean);
-// The words alone: does this quote order a stop? id only names it in the refusal.
-// -> { ok: false, why } | { ok: true, value: 'stopped' | 'paused', all: whether the words say everything }
-function stopWords(quote, statement, id) {
-  const q = norm(quote);
-  const lower = q.toLowerCase();
-  const OR = require('./operator-records.js');
-  if (OR.isShortQuote(q) && norm(statement).trim().toLowerCase() !== OR.STOP_STATEMENT) return { ok: false, why: `the owner's quote in ${id} ("${q}") is a bare short word; a stop on it is recorded with the statement "${OR.STOP_STATEMENT}" (operator.js record --statement ${OR.STOP_STATEMENT})` };
-  if (!STOP_ASKS.test(lower)) return { ok: false, why: `the owner's quote in ${id} ("${q}") does not ask to stop or pause` };
-  const not = (what) => ({ ok: false, why: `the owner's quote in ${id} ("${q}") is ${what}, not an order to stop` });
-  if (STOP_TALK.test(lower)) return not('about what a role says, not about the team');
-  // a question mark makes it a question unless it is a polite request ("can you stop everything?"); a reason asked
-  // for ("why", "how come") is never an order
-  const polite = new RegExp(`^(?:${FILLER.source.replace(/^\^/, '')})?(?:can|could|would|will)\\s+you\\s+(?:please\\s+)?${STOP_VERB_SRC}`, 'i');
-  if (/\?/.test(lower) && !polite.test(lower)) return not('a question');
-  if (/\bwhy\b|\bhow'?s?\s+come\b|\bhows\s+come\b/.test(lower)) return not('asking a reason');
-  // "you stopped everything", "everything stopped": a statement about the past, unless it is put as an order
-  if (!/\b(?:stop|halt|pause|freeze|suspend|shut\s*(?:it\s*|them\s*|everything\s*)?down)\b/.test(lower) && !/\bget\b[^.]*\b(?:stopped|halted|paused)\b|\b(?:stopped|halted|paused)\s+now\b|\bi\s+want\b[^.]*\b(?:stopped|halted|paused)\b/.test(lower)) return not('about what already happened');
-  const stops = clausesOf(lower).filter((c) => STOP_ASKS.test(c));
-  if (stops.some((c) => STOP_QUESTION.test(c.replace(FILLER, '')))) return not('a question');
-  if (stops.some((c) => STOP_CONDITION.test(c.replace(/\b(?:until|unless)\s+(?:i|we)\s+(?:say|tell)\b/g, ' ')))) return not('a condition');
-  if (STOP_KEEP_GOING.test(lower)) return not('an order that keeps the work going');
-  const hasNegation = require('./operator-records.js').hasNegation;
-  let negated = true;
-  try { negated = stops.some((c) => hasNegation(c.replace(new RegExp(STOP_VERB_SRC, 'gi'), ' ').replace(/\bnothing\b/g, ' '), { before: false })); } catch (err) { negated = true; }
-  if (negated) return { ok: false, why: `the owner's quote in ${id} carries a negation ("${q}")` };
-  return { ok: true, value: /\b(?:stop(?:ped)?|halt(?:ed)?|shut)\b/.test(lower) ? 'stopped' : 'paused', all: STOP_ALL.test(lower) };
-}
-// The record: words that ask for a stop need no such proof; every other use of the record does.
+
+// The one question box about a stop: the role puts it when it is in doubt, and where words cannot be acted on as they are.
+const ASKS = 'Do you want the team to stop now?';
+const shorten = (text, n = 200) => { const t = String(text || '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n)}...` : t; };
+const stopBox = (text) => JSON.stringify({ questions: [{ question: `You wrote: "${shorten(text)}". ${ASKS}`, header: 'Stop', multiSelect: false,
+  options: [{ label: 'Yes, stop the team now', description: 'Every role stops, and stays down until you say Yes to resume' }, { label: 'No, go on', description: 'Nothing is stopped' }] }] });
+const isStopBox = (question) => String(question || '').endsWith(ASKS);
+const askFirst = (quote) => `Ask the owner now with AskUserQuestion and exactly this input, then record the answer with --statement 'stop' if it is Yes: ${stopBox(quote)}`;
+
+// The record of an order to stop: whoever's words are the owner's by the store's rules, and no proof that a person typed
+// them is asked for; every other use of the record needs it.
 // -> { ok: false, why } | { ok: true, ...ownerWords, value, all }
 // fresh: { now } also requires the cited input to be recent (STOP_MAX_AGE_MIN): an old order never stops a team today;
 // left out when an order already taken is read again, so it holds until the owner's Yes lifts it.
@@ -92,14 +66,16 @@ function stopRecordFor(id, store, { verifyRecord, fresh } = {}) {
   if (!/^dec-/.test(String(id))) return { ok: false, why: `${id} is not an owner decision record (dec-...)` };
   const w = ownerWords(id, store, { verifyRecord, negation: false, stop: true });
   if (!w.ok) return w;
-  const s = stopWords(w.quote, w.statement, id);
-  if (!s.ok) return s;
+  const OR = require('./operator-records.js');
+  if (OR.isShortQuote(w.quote) && w.statement.trim().toLowerCase() !== OR.STOP_STATEMENT) return { ok: false, why: `the owner's quote in ${id} ("${w.quote}") is a bare short word; a stop on it is recorded with the statement "${OR.STOP_STATEMENT}" (operator.js record --statement ${OR.STOP_STATEMENT})` };
+  if (clearNo(w.quote)) return { ok: false, why: `the owner's words in ${id} ("${w.quote}") say not to stop. ${askFirst(w.quote)}` };
   if (fresh) {
     const t = (w.inputs || []).map((h) => Date.parse(h.ts)).filter((x) => Number.isFinite(x));
     const now = Date.parse(fresh.now || new Date().toISOString());
-    if (!t.length || now - Math.min(...t) > STOP_MAX_AGE_MIN * 60e3) return { ok: false, why: `the owner's words in ${id} are older than ${STOP_MAX_AGE_MIN} minutes; an old order does not stop the team now: record what the owner says now` };
+    if (!t.length || now - Math.min(...t) > STOP_MAX_AGE_MIN * 60e3) return { ok: false, why: `the owner's words in ${id} are older than ${STOP_MAX_AGE_MIN} minutes. ${askFirst(w.quote)}` };
   }
-  return { ...w, ...s };
+  const q = w.quote.toLowerCase();
+  return { ...w, value: /\b(?:pause[d]?|freeze|frozen|suspend(?:ed)?)\b/.test(q) && !/\b(?:stop(?:ped)?|halt(?:ed)?|shut)\b/.test(q) ? 'paused' : 'stopped', all: STOP_ALL.test(q) };
 }
 
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -135,4 +111,4 @@ function onboardRecordFor(id, store, { project, productRepo, verifyRecord, home 
   return { ...w, ok: true, step: 'onboard', project: projectRoot, names, preset: pick('preset'), models: pick('models') };
 }
 
-module.exports = { ownerWords, onboardRecordFor, stopRecordFor, stopWords, STOP_MAX_AGE_MIN };
+module.exports = { ownerWords, onboardRecordFor, stopRecordFor, clearNo, mayStop, stopBox, isStopBox, shorten, STOP_MAX_AGE_MIN };
