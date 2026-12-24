@@ -25,6 +25,7 @@ const clip = (s, n) => (s.length > n ? `${s.slice(0, n - 3).trimEnd()}...` : s);
 // What the Delivery Manager runs to lift a finding. run(script, args): the command as this caller prints it.
 function claimFix(f, id, run) {
   if (f.rule === 'D2') return `set the story's surface: to an id in surface.json, then ${run('ready.js', `${id} --record`)}`;
+  if (f.code === 'answers-missing') return run('ready.js', `${id} --draws-on "<..>" --leaves "<..>" --reaches "<..>"`);
   if (f.code === 'outside-wave' || f.code === 'wave-half-built') return `${run('wave.js', 'show')}, then finish the current wave or cut its rest on the owner's record (evidence.js cut)`;
   if (f.code === 'budget-short' || f.code === 'fix-over-budget' || f.code === 'new-area-near-limit') return `${run('plan.js', 'budget')}, then re-cut ${id} smaller or defer it`;
   if (f.code === 'new-area') return `${run('plan.js', 'select')} for compounding work; a new area needs the owner's reason (the Chief of Staff: goal.js ask area_add ${f.area || '<area>'})`;
@@ -51,6 +52,7 @@ const PLAIN = {
   'area-andon': (f) => `its area is paused on refuted ${f.assumption}`,
   'area-stopped': (f) => `area ${f.stop.area} is stopped until the failed check's cause is fixed and proved`,
   'ci-red': 'the main build is red, so only fixes start', 'flaky-overdue': "a flaky test's root-cause note is late",
+  'answers-missing': 'it does not say yet what it builds on, what will use it or how it reaches a customer',
   'reality-check-script': 'its reality check has no planned script', 'reality-check-command': 'the steps of its reality check name no command to run',
 };
 const plainOf = (f) => (typeof PLAIN[f.code] === 'function' ? PLAIN[f.code](f) : PLAIN[f.code]);

@@ -39,15 +39,20 @@ defect into the implementation run, where it is far more expensive:
 - **A story in scope depends on a story outside it** that is not `done` — report it, and either widen the scope or drop that story.
 - **Acceptance criteria that are not falsifiable** — the external runner cannot self-verify against prose. Send it back to `/delivery:stories`.
 
-## Ask the owner about impact, once
+## Declare it, and ask the owner once
 
-Before the package is declared, run `node ${CLAUDE_PLUGIN_ROOT}/scripts/ready.js --sprint <each story file in scope>`.
-Follow its last line. `Nothing to ask the owner about impact`: copy what it printed into the package
-and go on. `ASK THE OWNER`: put what it printed to the owner in one question: each story's share of
-live features, the sprint's altogether, whether to take on all that work or prune first for every story
-or sprint at 50% or more (`/delivery:catalogue` shows what could be pruned), and which shares are not
-known and why. Record the answer verbatim (`/delivery:decision`) in the package under "Impact decided
-at declaration". The sprint is not declared until it is answered.
+Every item says what it draws on, what it leaves behind and how it reaches a customer. Those are the
+Product Manager's answers; they stand on the item itself, never only in the package. While you scope, `node
+${CLAUDE_PLUGIN_ROOT}/scripts/ready.js --sprint <bead or story file>...` shows what is missing.
+
+When the package is written, declare it: `node ${CLAUDE_PLUGIN_ROOT}/scripts/ready.js --sprint --package
+.delivery/sprints/<n>-<slug>.md`. It reads the items from the Scope table, refuses while one lacks an
+answer (naming the command that supplies it) or none reaches a customer, and else writes the declaration
+into the package. Follow its last line. `ASK THE OWNER`: put the lines under "For the owner" to them word
+for word, as one question, and record the answer (`/delivery:decision`; `/delivery:catalogue` shows what
+could be pruned). When no item reaches a customer, only that record declares the sprint
+(`--owner-record <dec-...>`, scoped to its items). The sprint is not declared until it is answered.
+In a team, the role gate refuses the push of a package that is not declared, or whose Scope changed since.
 
 Once declared, the sprint runs without further impact questions: a change that widens is told to the
 owner and goes on within what was approved. Only a regression that cannot be fixed stops its story,

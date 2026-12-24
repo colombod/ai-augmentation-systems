@@ -64,7 +64,7 @@ Ask the user for any constraints not given in `$ARGUMENTS`: team size and compos
 - **Sizing** in relative terms with a confidence label per item. Never a single-point date for unscoped work.
 - **Risks** with mitigations and owners
 - **Cut list per phase** — what gets dropped first if the phase runs late, decided now rather than under pressure
-- **Waves inside each phase**, per product area: the smallest set of shippable stories that delivers a verified increment on the customer surface, each wave building on the one before. Publication (store or directory submissions, a launch) is a wave of its own after the wave it publishes. Every area in play goes in the `## Areas` table; a new one carries a reason citing the owner's record. Prefer work that builds on verified work (`node ${CLAUDE_PLUGIN_ROOT}/scripts/plan.js select`)
+- **Waves inside each phase**, per product area: the smallest set of shippable stories that delivers a verified increment on the customer surface, each wave building on the one before. Publication (store or directory submissions, a launch) is a wave of its own after the wave it publishes. Every area in play goes in the `## Areas` table; a new one carries a reason citing the owner's record. Order them by what each story draws on that exists, what later work will use it, and how it reaches a customer; size only between equals (`node ${CLAUDE_PLUGIN_ROOT}/scripts/plan.js select` ranks the queued ones by those answers)
 
 **2. Reconcile value against real cost — the second prioritisation pass.** `prioritization.md` ranked requirements on value with pre-architecture effort guesses. Now the architecture has revealed what things actually cost, so re-check the staging against real numbers.
 

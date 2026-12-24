@@ -187,7 +187,8 @@ function applyPlanSteps({ plan: planned0, bd, dryRun, initiative, result }) {
     const existing = known.get(b.id);
     if (!existing) {
       result.commands.push(`create ${b.id} "${b.title}"`);
-      if (!dryRun) bd.create({ id: b.id, title: b.title, type: b.type, parent: b.parent || undefined, labels: b.labels, metadata: b.metadata, priority: b.priority });
+      // a story made from now on starts only with its answers (lib/waves.js gateBlocks); one already here goes on as it was
+      if (!dryRun) bd.create({ id: b.id, title: b.title, type: b.type, parent: b.parent || undefined, labels: b.labels, metadata: b.labels.includes('story') ? { ...b.metadata, asks_answers: true } : b.metadata, priority: b.priority });
       result.created.push(b.id);
       // A second planned bead with this id must update, never create again: bd would silently overwrite it.
       known.set(b.id, { ...b, status: 'open' });

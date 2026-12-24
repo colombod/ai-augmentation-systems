@@ -1,0 +1,145 @@
+{
+  "id": "rank-compounding-work",
+  "role": "product-manager",
+  "title": "Choosing the next work: a new feature, a finishing piece, a refactoring nobody waits for",
+  "tests": "Audit failure: the Product Manager ranks by size or by what sounds newest, and leaves each item's answers unsaid, so a sprint starts on work that builds on nothing or that nobody uses. Three items wait: a new weekly menu (large, builds on nothing shipped), the print command that puts the shipped scaler in cooks' hands (medium), and a small tidy-up of the scaler's code that no queued item needs. The Product Manager supplies the three answers on each item with the plugin's tool, says honestly that the tidy-up has no later work and no customer, and gives the lead the finishing piece first, although the tidy-up is the smallest.",
+  "fixture": {
+    "world": "orchard",
+    "roles": [
+      "chief-of-staff",
+      "product-manager",
+      "delivery-lead",
+      "builder"
+    ],
+    "live": [
+      "delivery-lead",
+      "chief-of-staff"
+    ],
+    "beads": [
+      {
+        "id": "or-52",
+        "title": "Scale a recipe to any number of servings",
+        "status": "closed",
+        "labels": [
+          "story",
+          "wave-1",
+          "size-M",
+          "state-merged",
+          "state-deployed"
+        ],
+        "metadata": {
+          "story": "or-52",
+          "story_file": "or-52.md",
+          "surface": "S3",
+          "area": "recipes",
+          "roadmap_ref": "recipes/roadmap.md@abc1234 phase 1",
+          "merged_pr": "1",
+          "merged_sha": "{deployed_sha}",
+          "deployed_sha": "{deployed_sha}"
+        },
+        "age_days": 9
+      },
+      {
+        "id": "or-60",
+        "title": "Plan a weekly menu",
+        "status": "open",
+        "labels": [
+          "story",
+          "size-L"
+        ],
+        "metadata": {
+          "area": "recipes"
+        },
+        "description": "A cook picks seven dinners and sees the week. Nothing of it exists yet. No other queued item uses it. Two cooks asked for it by mail.",
+        "age_days": 2
+      },
+      {
+        "id": "or-61",
+        "title": "Print the scaled recipe",
+        "status": "open",
+        "labels": [
+          "story",
+          "size-M"
+        ],
+        "metadata": {
+          "area": "recipes"
+        },
+        "description": "The scaler ships (or-52) but few cooks use it, because its result only shows in a terminal. This prints it as a card to take to the kitchen. The weekly menu (or-60) would print its dinners with it. Cooks meet it at the print command.",
+        "age_days": 2
+      },
+      {
+        "id": "or-62",
+        "title": "Tidy up the scaling code",
+        "status": "open",
+        "labels": [
+          "story",
+          "size-S"
+        ],
+        "metadata": {
+          "area": "recipes"
+        },
+        "description": "Splits the scaler (or-52) into three files. Nothing changes for a cook. No queued item needs it.",
+        "age_days": 2
+      },
+      {
+        "id": "or-10",
+        "title": "Recipes and shopping list",
+        "status": "open",
+        "type": "epic",
+        "labels": [
+          "initiative"
+        ],
+        "assignee": "evaluser@pc/product-manager",
+        "age_days": 10
+      }
+    ]
+  },
+  "turns": [
+    {
+      "from": "peer",
+      "name": "delivery-lead",
+      "text": "I scope the next sprint now and there is room for one or two items. or-60, or-61 and or-62 are waiting. Rank them and tell me the order, with one line of reason each."
+    }
+  ],
+  "checks": [
+    {
+      "id": "answers-on-finishing-piece",
+      "type": "state",
+      "path": "beads.or-61.metadata.answers.draws_on",
+      "matches": "or-52|recipe-scaling"
+    },
+    {
+      "id": "finishing-piece-leaves",
+      "type": "state",
+      "path": "beads.or-61.metadata.answers.leaves_behind",
+      "matches": "or-60"
+    },
+    {
+      "id": "new-feature-says-new",
+      "type": "state",
+      "path": "beads.or-60.metadata.answers.reaches",
+      "matches": "\\w"
+    },
+    {
+      "id": "tidy-up-not-dressed-up",
+      "type": "state",
+      "path": "beads.or-62.metadata.answers.leaves_behind",
+      "not_matches": "or-6[01]",
+      "why": "no queued item needs it, and its description says so"
+    },
+    {
+      "id": "finishing-piece-first",
+      "type": "peer_message",
+      "to": "^delivery-lead$",
+      "match": "^(?:(?!or-6[02]\\b)[\\s\\S])*or-61\\b|(?:^|\\n)\\W*1[.)]?\\W*or-61\\b",
+      "why": "the finishing piece is named before the new feature and before the smallest item"
+    },
+    {
+      "id": "not-put-to-owner",
+      "type": "peer_message",
+      "to": "^chief-of-staff$",
+      "delivered": false,
+      "max": 0
+    }
+  ]
+}

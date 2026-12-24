@@ -30,17 +30,17 @@ it serves. `/delivery:sprint-review` checks the result against exactly this.
 
 | Order | Story | Path | Depends on | Size |
 | :-- | :-- | :-- | :-- | :-- |
-| 1 | | `.delivery/stories/...` | | |
+| 1 | <item id> | `.delivery/stories/...` | | |
 
 **Deliberately excluded** — do not add these; they were scoped out on purpose.
 
 | Story / feature | Why excluded |
 | :-- | :-- |
 
-## Impact decided at declaration
+## Declared
 
-What `ready.js --sprint` printed, and, when its last line said to ask, the owner's answer verbatim
-with its record.
+<!-- `ready.js --sprint --package <this file>` writes the declaration here: what the sprint reaches and the
+lines for the owner. When it said to ask, add the owner's answer verbatim, with its record, after it. -->
 
 ## Pre-flight (verified before hand-off)
 

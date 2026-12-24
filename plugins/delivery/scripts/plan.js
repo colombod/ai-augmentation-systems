@@ -2,8 +2,9 @@
 // scripts/plan.js — what the team can still finish, and what to start next (R-34, R-41, R-31).
 //   plan.js budget [--json]            remaining against needed: the owner-set budget, spend so far,
 //                                      in-flight work, and each area's current wave with its reserve
-//   plan.js select [--record] [--json] ranks ready work: linked fixes and security fixes first, then
-//                                      compounding work by score, then new areas; the budget decides
+//   plan.js select [--record] [--json] ranks ready work: linked fixes and security fixes first, then by what
+//                                      each item draws on, leaves behind and brings to a customer
+//                                      (lib/compounding.js), then score and size; the budget decides
 //                                      what may start now. --record (the Delivery Manager) writes the
 //                                      score and reasons on the chosen bead and the warnings in the ledger
 //   plan.js today [--json]             the Chief of Staff's ranked plan for the day, from the record only:
@@ -120,6 +121,8 @@ async function main(argv, { cwd = process.cwd(), env = process.env, who: given, 
   ranked.filter((r) => !r.refused).forEach((r, i) => lines.push(`${i + 1}. ${r.id} tier ${r.tier} (${tierName[r.tier]}), score ${r.score}${r.reasons.length ? `: ${r.reasons.join('; ')}` : ''}`));
   const refused = ranked.filter((r) => r.refused);
   if (refused.length) { lines.push('Not now:'); for (const r of refused) lines.push(`- ${r.id}: ${r.refused}`); }
+  const asked = ranked.filter((r) => r.lacks);
+  if (asked.length) { lines.push('Answers missing (the Product Manager supplies them; a sprint takes no item without them):'); for (const r of asked) lines.push(`- ${r.id}: ${r.lacks}`); }
   const warns = ranked.flatMap((r) => r.warnings.map((w) => `${r.id}: ${w}`));
   if (warns.length) { lines.push('Warnings:'); for (const w of warns) lines.push(`- ${w}`); }
   if (!ranked.length) lines.push('Nothing ready.');
