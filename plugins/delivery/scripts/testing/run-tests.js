@@ -41,6 +41,36 @@ function testFiles(root) {
   return files.sort();
 }
 
+// Test files named on the command line run alone, never added to the whole list. review-run.js reads this
+// name in a head's runner to tell that it does so.
+const NAMED_FILES_ONLY = '--run-named-files';
+const namedFiles = (rest) => rest.filter((a) => !a.startsWith('-') && a.endsWith('.test.js'));
+// These files run through node:test's run(), which takes each as a file name: `node --test` reads its
+// arguments as patterns, so a name holding [ or * matched other files, or none and still passed. A file
+// in which no test ran fails the run: node itself reports an empty file as one test passed.
+function runNamed(files) {
+  const { run } = require('node:test');
+  const { tap } = require('node:test/reporters');
+  const paths = files.map((f) => path.resolve(f));
+  const ran = new Set();
+  let failed = false;
+  const events = run({ files: paths, concurrency: true });
+  const seen = (d) => {
+    const file = d.file && path.resolve(d.file);
+    // the entry node adds for the file itself is named by its path
+    if (!file || d.skip !== undefined || d.todo !== undefined || (d.details && d.details.type === 'suite') || path.resolve(d.name) === file) return;
+    ran.add(file);
+  };
+  events.on('test:pass', seen);
+  events.on('test:fail', (d) => { seen(d); if (d.todo === undefined) failed = true; });
+  events.compose(tap).pipe(process.stdout);
+  process.on('beforeExit', () => {
+    const none = paths.filter((p) => !ran.has(p));
+    if (none.length && !failed) process.stderr.write(`run-tests: no test ran in ${none.map((p) => path.relative(process.cwd(), p)).join(', ')}\n`);
+    process.exitCode = failed || none.length ? 1 : 0;
+  });
+}
+
 // --clock <iso> is the runner's own; the rest pass through to `node --test`, or after -- are a command
 // review-run.js alone may ask for this, for another product's test command whose install step needs the
 // network. It is a word on this runner's own command line, before the --: no environment variable and no
@@ -112,7 +142,7 @@ function clockEnv(clock, env) {
   return { TEST_CLOCK_OFFSET_MS: String(Date.parse(clock) - realNow), NODE_OPTIONS: opts.includes(preload) ? opts : `${opts} ${preload}`.trim() };
 }
 
-module.exports = { cleanEnv, testFiles, splitArgs, clockEnv, shellLine };
+module.exports = { cleanEnv, testFiles, splitArgs, clockEnv, shellLine, NAMED_FILES_ONLY };
 
 // ---- the sealed run (hjx, dec-chief-of-staff-000014) ----
 // A run leaves nothing in the host's /tmp, whatever happens to it. The suite runs inside bubblewrap
@@ -341,7 +371,12 @@ function failingTests(tap) {
 }
 module.exports.failingTests = failingTests;
 
-if (require.main === module) {
+if (require.main === module && process.argv[2] === NAMED_FILES_ONLY) {
+  // the runner's own child, inside what the run that started it sealed or the owner recorded as unsealed
+  const p = process.env.DELIVERY_UNSEALED_TEST_RUN ? null : sealProblem({ sealActive: process.env.DELIVERY_SEAL_ACTIVE });
+  if (p) { process.stderr.write(`run-tests: refused: ${NAMED_FILES_ONLY} is the runner's own, and this is not a sealed run (${p}). Nothing was run.\n`); process.exit(2); }
+  runNamed(process.argv.slice(3));
+} else if (require.main === module) {
   const root = path.join(__dirname, '..', '..');
   // the tests make their fixtures with mkdtemp and leave them: thousands of directories with git
   // repositories in them each run, which filled a 39 GB disk over a day of runs. The suite gets a
@@ -349,10 +384,16 @@ if (require.main === module) {
   const os = require('os');
   const { clock, rest, command, keepNetwork, isolate } = splitArgs(process.argv.slice(2));
   const cap = caps(process.env);
-  const files = command ? [] : process.env.DELIVERY_TEST_FILES ? process.env.DELIVERY_TEST_FILES.split(path.delimiter) : testFiles(root);
+  const named = command ? [] : namedFiles(rest);
+  const files = command || named.length ? [] : process.env.DELIVERY_TEST_FILES ? process.env.DELIVERY_TEST_FILES.split(path.delimiter) : testFiles(root);
   // already inside a seal (the suite's own tests run this runner): no nested sandbox, which the host
   // refuses; a private directory inside the sealed /tmp instead
   const refuse = (why) => { process.stderr.write(`run-tests: refused: ${why}. Nothing was run.\n`); process.exit(2); };
+  if (named.length) {
+    if (named.length !== rest.length) refuse(`named test files run alone, with no other argument: ${rest.filter((a) => !named.includes(a)).join(' ')}`);
+    const gone = named.filter((f) => !fs.existsSync(f) || !fs.statSync(f).isFile());
+    if (gone.length) refuse(`no such test file: ${gone.join(', ')}`);
+  }
   const sealedRun = process.env.DELIVERY_SEALED_RUN;
   const sealActive = process.env.DELIVERY_SEAL_ACTIVE;
   // the sealed child proves its own seal; a nested run proves the one it is in
@@ -448,11 +489,11 @@ if (require.main === module) {
   // 3k4.1.2.2.1: a capture cut short named no failing test. The suite also reports as TAP into a file
   // of the run's own (the terminal keeps the reporter it would get), and the runner closes with every
   // failing test read from it. A caller that picks its own reporters keeps them as they are.
-  const tapFile = !command && !rest.some((a) => /^--test-reporter/.test(a)) ? path.join(tmp, '.run-tests-tap') : null;
+  const tapFile = !command && !named.length && !rest.some((a) => /^--test-reporter/.test(a)) ? path.join(tmp, '.run-tests-tap') : null;
   const reporters = tapFile ? [`--test-reporter=${process.stdout.isTTY ? 'spec' : 'tap'}`, '--test-reporter-destination=stdout', '--test-reporter=tap', `--test-reporter-destination=${tapFile}`] : [];
   const child = command
     ? spawn(shellLine(command), { env, stdio: 'inherit', detached: true, shell: true })
-    : spawn(process.execPath, ['--test', ...reporters, ...rest, ...files], { env, stdio: 'inherit', detached: true });
+    : spawn(process.execPath, named.length ? [__filename, NAMED_FILES_ONLY, ...named] : ['--test', ...reporters, ...rest, ...files], { env, stdio: 'inherit', detached: true });
   let over = null;
   const guard = setInterval(() => {
     const used = guardCount(tmp, sealed, cap.inodes);

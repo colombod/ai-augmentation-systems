@@ -65,4 +65,54 @@ function testCommandOf(dir, team, { platform = process.platform } = {}) {
 
 const FIX = 'Set it once: "test_command" in .delivery/team/team.json, the command CI runs from the repository root on a fresh clone, install step included (for example "dotnet test", "./gradlew check", "npm ci && npm test", "make test")';
 
-module.exports = { testCommandOf, ECOSYSTEMS, FIX };
+// A reviewer's narrower run (review-run.js test <pr> <file>...). The owner states, beside test_command,
+// how named files run (team.json test_files_command: install step included, the names added at its end)
+// and which files are tests (team.json test_files: patterns). Neither is guessed: many runners do not
+// choose tests by file, and a command that ignored the names would run everything under their label.
+const NAMED_FIX = 'This product does not say how its named test files run. State it once in team.json: "test_files_command" (the command, install step included; the file names are added at its end) and "test_files" (patterns that say which files are tests, for example ["tests/**/*_test.py"]). A language with no test files to name keeps the whole suite: review-run.js test <pr>';
+function namedTestsOf(team) {
+  const command = team && typeof team.test_files_command === 'string' ? team.test_files_command.trim() : '';
+  const patterns = (team && Array.isArray(team.test_files) ? team.test_files : []).filter((p) => typeof p === 'string' && p);
+  return command && patterns.length ? { command, patterns } : { problem: NAMED_FIX };
+}
+// "**/" is any number of folders, "*" and "?" stay inside one
+function globToRegExp(glob) {
+  const body = glob.replace(/\*\*\/|\*\*|\*|\?|[.+^${}()|[\]\\]/g, (m) => (m === '**/' ? '(?:[\\s\\S]*/)?' : m === '**' ? '[\\s\\S]*' : m === '*' ? '[^/]*' : m === '?' ? '[^/]' : `\\${m}`));
+  return new RegExp(`^${body}$`);
+}
+const isTestFile = (rel, patterns) => patterns.some((p) => globToRegExp(p).test(rel));
+
+// What a test runner's output says it ran: { ran, failed }, or null when no runner's summary is in it.
+// ran leaves out skipped and todo tests.
+function testsReported(output) {
+  const text = String(output).replace(/\x1b\[[0-9;]*m/g, '');
+  const all = (re) => [...text.matchAll(re)];
+  const sum = (ms, i) => ms.reduce((n, m) => n + Number(m[i] || 0), 0);
+  const count = (re) => sum(all(re), 1);
+  let m = all(/^(?:#|\u2139) tests (\d+)\s*$/gm); // node
+  if (m.length) return { ran: sum(m, 1) - count(/^(?:#|\u2139) skipped (\d+)/gm) - count(/^(?:#|\u2139) todo (\d+)/gm), failed: count(/^(?:#|\u2139) fail (\d+)/gm) };
+  m = all(/test result: \w+\. (\d+) passed; (\d+) failed/g); // cargo
+  if (m.length) return { ran: sum(m, 1) + sum(m, 2), failed: sum(m, 2) };
+  m = all(/(?:Passed|Failed)!\s+- Failed:\s+(\d+), Passed:\s+(\d+)/g); // dotnet
+  if (m.length) return { ran: sum(m, 1) + sum(m, 2), failed: sum(m, 1) };
+  m = all(/Tests run: (\d+), Failures: (\d+), Errors: (\d+)(?:, Skipped: (\d+))?/g).slice(-1); // maven: the last is the total
+  if (m.length) return { ran: sum(m, 1) - sum(m, 4), failed: sum(m, 2) + sum(m, 3) };
+  m = all(/^Tests:\s+(.*\btotal)\s*$|^\s*Tests\s{2,}(.*\(\d+\))\s*$/gm); // jest, vitest
+  if (m.length) { const line = m.map((x) => x[1] || x[2]).join(' '); const n = (w) => sum([...line.matchAll(new RegExp(`(\\d+) ${w}`, 'g'))], 1); return { ran: n('passed') + n('failed'), failed: n('failed') }; }
+  m = all(/^=*\s*((?:\d+ [a-z]+, )*\d+ [a-z]+) in [\d.]+s\b/gm); // pytest
+  if (m.length) { const line = m.map((x) => x[1]).join(', '); const n = (w) => sum([...line.matchAll(new RegExp(`(\\d+) ${w}`, 'g'))], 1); return { ran: n('passed') + n('failed'), failed: n('failed') }; }
+  m = all(/(\d+) (?:examples?|tests?|runs?), (?:\d+ assertions, )?(\d+) failures?/g); // rspec, minitest, ExUnit
+  if (m.length) return { ran: sum(m, 1), failed: sum(m, 2) };
+  m = all(/Executed (\d+) tests?, with (\d+) failures?/g).slice(-1); // swift
+  if (m.length) return { ran: sum(m, 1), failed: sum(m, 2) };
+  m = all(/(\d+) tests failed out of (\d+)/g); // ctest
+  if (m.length) return { ran: sum(m, 2), failed: sum(m, 1) };
+  m = all(/^OK \((\d+) tests?, \d+ assertions?\)|^Tests: (\d+), Assertions: \d+(?:, Errors: (\d+))?(?:, Failures: (\d+))?/gm); // phpunit
+  if (m.length) return { ran: sum(m, 1) + sum(m, 2), failed: sum(m, 3) + sum(m, 4) };
+  const ok = all(/^ok\s+\S+\s+(?:[\d.]+s|\(cached\))(.*)$/gm).filter((x) => !/\[no tests/.test(x[1])); // go
+  const failed = all(/^\s*--- FAIL: /gm).length;
+  if (ok.length || failed || /^\?\s+\S+\s+\[no test files\]|\[no tests to run\]/m.test(text)) return { ran: ok.length + failed, failed };
+  return null;
+}
+
+module.exports = { testCommandOf, ECOSYSTEMS, FIX, namedTestsOf, isTestFile, testsReported, NAMED_FIX };
