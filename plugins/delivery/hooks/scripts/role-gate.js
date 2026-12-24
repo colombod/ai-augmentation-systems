@@ -10,8 +10,7 @@
 //       (scripts/evidence.js done, what `evidence.js check` prints);
 //     - a bead is not claimed, or handed to somebody, while the owner's pause, a stop or an unready story holds it, and
 //       another session's live claim is not taken, released or closed (scripts/lib/claim-gate.js).
-//   role-gate.js stop   Stop: words of the owner's that ask for a stop, or may, are acted on or asked about in this turn
-//                       (scripts/lib/stop-ask.js); an answer a peer session asked for is sent, once (owed-reply.js).
+//   role-gate.js stop   Stop: an answer a peer session asked for is sent, once (owed-reply.js).
 // Which session runs it is read from the processes above it (scripts/lib/session-identity.js), never from the
 // command. Outside a role session it says nothing. It never judges kill, systemctl, settings, or the plugin's own
 // install or removal: the owner's stop path is not gated by any hook.
@@ -240,8 +239,6 @@ function pre(event, deps = {}) {
     if (!merging && !closing && !moving) env.DELIVERY_NO_FRESH_ROOT = '1';
     who = lib('gate-context.js').whoAmI({ identity: id, env });
   } catch (err) { return merging ? deny(noRole(oneLine(err))) : ''; }
-  // the owner's words said in this very turn hold a merge and a claim too (lib/stop-ask.js)
-  if (merging || moving) heard(who, event);
   if (lost) return deny('this command names a merge and cannot be read: a quote, a bracket or a here-document in it does not close.\nRun the merge as a command of its own, as merge-gate.js check <pr> prints it.');
   if (merging) {
     let p;
@@ -266,24 +263,9 @@ function pre(event, deps = {}) {
   return '';
 }
 
-const heard = (who, event) => lib('stop-ask.js').catchUp(who, { transcript: event.transcript_path, sessionId: event.session_id });
-// words of the owner's that ask for a stop, or may, end no turn unanswered: null, or what this session does now
-function stopDue(event, deps) {
-  try {
-    if (!event.transcript_path || !event.session_id) return null;
-    const id = deps.identity || lib('session-identity.js').identify();
-    if (id.kind !== 'role') return null;
-    const who = { root: id.projectRoot, team: id.team, roleId: id.roleId, instance: id.instance };
-    heard(who, event);
-    return lib('stop-ask.js').due(who);
-  } catch (err) { return null; }
-}
-
 function stop(event, deps = {}) {
   try {
     if (!event || event.stop_hook_active) return '';
-    const words = stopDue(event, deps);
-    if (words) return JSON.stringify({ decision: 'block', reason: words });
     const owed = require('./owed-reply.js').owedReply(event.transcript_path);
     if (!owed) return '';
     const SI = lib('session-identity.js');

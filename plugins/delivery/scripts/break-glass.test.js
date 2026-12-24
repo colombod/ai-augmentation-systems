@@ -470,14 +470,6 @@ test('13: the owner\'s pause holds a start and a restart, also when it cannot be
   m.write(path.join(m.garden.root, T), { fields: {} });
   m.typed(SAY);
   works(m, m.ask());
-  // words that may ask for a stop and wait for their answer hold no action the owner names
-  const n = machine();
-  const said = n.p('said.jsonl');
-  fs.writeFileSync(said, `${JSON.stringify({ type: 'user', origin: { kind: 'human' }, promptSource: 'typed', uuid: 'w1', sessionId: 'w', timestamp: new Date().toISOString(), message: { role: 'user', content: 'stop that' } })}\n`);
-  require('./lib/operator-log.js').syncTranscript({ projectRoot: n.garden.root, transcriptPath: said, sessionId: 'w', instance: 'chief-of-staff', role: 'chief-of-staff', host: 'pc' });
-  assert.equal(require('./lib/goal.js').activePause(n.garden.root, { warn: false }).paused, true);
-  n.typed(SAY);
-  works(n, n.ask());
 });
 
 test('what a start asks holds as on every day: version, running already, twice, sessions unread, the machine\'s limit, a foreign unit', () => {

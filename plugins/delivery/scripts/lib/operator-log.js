@@ -237,8 +237,6 @@ function appendLocked(projectRoot, host, inputs, idx, { sessionId, instance, rol
     const prevFile = latest && latest !== target ? path.join(dir, latest) : null;
     const full = scrub(inp.text);
     const t = truncateText(full);
-    const preRole = Boolean(roleSince && Date.parse(inp.timestamp || now.toISOString()) < Date.parse(roleSince));
-    const stop = require('./stop-ask.js').markOf(inp, now);
     const stored = chain.appendEntry(path.join(dir, target), (last) => {
       const seq = last ? (parseId(last.id) || { seq: 0 }).seq + 1 : 1;
       const e = {
@@ -255,8 +253,6 @@ function appendLocked(projectRoot, host, inputs, idx, { sessionId, instance, rol
         by_person: inp.by_person === true,
         // came in a background session: what the owner is told to do instead (operator-records.js personProblem)
         ...(inp.background === true ? { background: true } : {}),
-        // whether these words ask for a stop, or may (lib/stop-ask.js): nothing new starts until that is settled
-        ...(preRole || !stop ? {} : { stop }),
         text: t.text,
         text_sha256: sha256(full),
         ext_id: extId,
@@ -270,7 +266,7 @@ function appendLocked(projectRoot, host, inputs, idx, { sessionId, instance, rol
       if (inp.after_assistant) e.after_assistant = scrubDeep(inp.after_assistant);
       // a prompt typed before this session became the role (a resumed or adopted session): kept
       // and citable, never pending (see roleSince)
-      if (preRole) e.pre_role = true;
+      if (roleSince && Date.parse(e.ts) < Date.parse(roleSince)) e.pre_role = true;
       return e;
     }, { alreadyLocked: true, prevFile });
     for (const k of keys) idx.map.set(k, stored.id);

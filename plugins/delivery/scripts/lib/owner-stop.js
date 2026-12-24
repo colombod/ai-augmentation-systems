@@ -205,7 +205,6 @@ function ownerStop(o, who, deps = {}) {
   }
   out.push(...summary);
   const paused = pausedRoots.length > 0;
-  if (paused) require('./stop-ask.js').carriedOut(w.store, (w.inputs || []).map((h) => h.id));
   out.push(left.length ? `NOT everything is stopped: ${left.length} thing${left.length === 1 ? '' : 's'} above still run${left.length === 1 ? 's' : ''}, could not be stopped or could not be checked.` : 'Everything asked for is stopped.');
   // the last line: what the owner is told about resuming, as it is for the products paused here (the role passes it on and words nothing of its own)
   if (paused) out.push(resumeLine(pausedRoots, { freeText: (r) => freeTextOn(r) && !servedElsewhere(r, deps) }));

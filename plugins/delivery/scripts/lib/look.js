@@ -242,8 +242,7 @@ function lookTeam(t, ctx) {
   const since = r.paused && r.paused.since ? ` since ${String(r.paused.since).slice(0, 10)}` : '';
   const count = problems.length ? `${s(problems.length, 'problem')}` : '';
   let state = worst === 1 ? `does not work: ${count}` : worst && unread.length ? `has ${count}` : worst === 2 ? `works only in part: ${count}` : worst === 3 ? `works; ${s(problems.length, 'thing')} to put right` : unread.length ? 'shows no problem in what could be read' : 'is fine';
-  if (r.paused && r.paused.unsettled) state = `starts nothing: words of the owner's may ask for a stop, and the session that heard them asks${problems.length ? `; ${count} besides` : ''}`;
-  else if (r.paused) state = `is ${r.paused.stopped ? 'stopped' : 'paused'} by the owner${since}, so nothing starts${problems.length ? `; ${count} besides` : ''}`;
+  if (r.paused) state = `is ${r.paused.stopped ? 'stopped' : 'paused'} by the owner${since}, so nothing starts${problems.length ? `; ${count} besides` : ''}`;
   if (unread.length && problems.length) state += `, and ${s(unread.reduce((n, u) => n + u.parts.length, 0), 'part')} could not be read${worst === 1 || r.paused ? '' : ', so whether it works is not known'}`;
   return { root: t.root, name, headline: `${name} ${state}.`, level: worst, paused: Boolean(r.paused), problems, unread, fine: r.fine, used: r.used || [] };
 }

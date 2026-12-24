@@ -120,10 +120,6 @@ session its role and keep it:
     `bd create --parent` copies the parent's labels, `story` with them: a bead under a story that names no `story_file` is read as work under it, here, at its close and in the plan.
 
     Waves, budget and new areas stay warnings. The ids have to be written out, as for a close, so `bd ready --claim` and `bd close --claim-next` are refused. When bd, GitHub or the facts cannot be read in 9 seconds, the claim goes ahead, as a close does: it can be taken back. The pause does not need bd.
-  - *Stop words.* A turn does not end in silence on words of the owner's that ask for a stop, or may ("What counts as a stop"):
-    it comes back with the commands that carry the stop out, or with the exact question box to put, at every turn until that is
-    settled. A role that carries out no stop is told to send the input id to the Chief of Staff. Claims and merges in
-    the same turn are held too.
   - *Answer.* A turn that a peer's message started and that asks something, ending with no `SendMessage` to that peer, comes back once. The watchdog's wake, a subagent's hand-back and a message that is itself an answer ask for nothing.
   - When the gate cannot run (a crash, a time-out, something unreadable), a merge is refused with the command to run instead and everything else goes ahead; at the limit the gate's `gh` or `bd` is stopped with it. A command over 131,072 characters is not read: it is refused when it names a merge. The stub always exits 0. It judges nothing else: no kill, no `systemctl`, no settings, no plugin install or removal.
   - Not seen: a command word held in a variable (`$GH pr merge`), an alias or a function, a script file or another interpreter's code (`python -c`, `node -e`), `find -exec`, `ssh`, a here-string, a here-document given to a whole group or loop that holds a shell, a script that reaches a shell another way (text that `printf` builds from its format and pipes to `bash`; `bash /dev/stdin <<E`; `source /dev/stdin <<E`; `. <(echo ...)`), a git alias, `GIT_DIR=` before a push, a branch written through GitHub's own API, `bd batch`, `bd sql`, `bd create --assignee`, `bd defer`. A folder the owner has not trusted, or whose settings were edited, runs no hook. Branch protection on GitHub is what holds against those.
@@ -1080,30 +1076,13 @@ The owner runs the enterprise; the Chief of Staff runs the team for the owner (R
 - **The owner's stop order.** Stopping is the safe direction, so it needs no click:
   `goal.js stop --owner-record <dec-id> [--record-project <root>] [--project <served product>] [--all-products] [--include-self]`
   (Chief of Staff or host manager) reads the owner's recorded words (a human input that verifies, in
-  `lib/owner-words.js stopRecordFor`, by the rule under "What counts as a stop" below; words that are none, or not clear, are refused
-  and nothing is written). It sets `pause` to stopped or paused under that
+  `lib/owner-words.js stopRecordFor`: "stop everything", "stop", "pause the team", "halt"; a negation, a question or a
+  condition, "do not stop", is refused and nothing is written). It sets `pause` to stopped or paused under that
   record, then stops the product's running role sessions and wakes (a Remote Control session by its server, a session a
   unit the plugin wrote by that unit; a unit the plugin did not write is named, never changed), keeping the calling session
   unless `--include-self`. `--project` names a product whose committed manifest says your project serves it (`served_by` on its retired Chief of Staff; not with `--all-products`); every product's Chief of Staff is kept up (so its pause can be lifted) unless `--include-self`; a bare one-word quote records as a stop only with the statement `stop`; words that say everything cover your project and every product it serves, and `--all-products` every product on the host. The cited input must be under 60 minutes old. A unit the plugin wrote is stopped even with no live session, and `run-session` starts nothing for a stopped team (the Chief of Staff's unit only when the stop used `--include-self`); `start.js --launch` installs and starts nothing while stopped. It prints
   what it stopped and what it could not, and exits 1 if anything asked for still runs. Its last line, whenever it paused a product, is the one sentence the owner is told about resuming (`owner-stop.js resumeLine`: a resume is the owner's Yes in the question box `goal.js ask pause off` puts up; on a team whose team.json sets `goal.free_text` the sentence adds that his typed words to resume lift the pause too, once the typed judge confirms them; and it says the pause holds as long as the record of the stop order stays valid, since a record that is revoked or stops verifying no longer holds it; for products your project serves it says there is one question box for each, and typed words lift none of them); the Chief of Staff passes it on as printed. The start pass, its restarts and
   the watchdog's wakes read the pause, so nothing comes back; resuming still takes the Yes in goal.js's question box.
-- **What counts as a stop.** One rule, `lib/stop-words.js`, with its table of sentences in `lib/stop-words.test.js`. It reads
-  clause by clause and leaves out what stands in quotation marks:
-  - *A stop*: an order about the work as a whole, however it is worded ("stop", "shut it all down", "turn everything off",
-    "pause the team until tomorrow"). An end time changes nothing: the team stops now, the words are kept in the record as
-    they were said, and the owner's Yes resumes it. Nothing resumes by itself.
-  - *Asked*: words near a stop that are not clear ("hold on", "stop that"), and a stop with a condition or a later start
-    ("stop when the build is red").
-  - *None*: a question ("did you stop?"), a denial ("do not stop"), a report ("the build stopped"), one named item
-    ("stop working on the login page"), and quoted words. All work on a bare name ("stop all work on orchard") is a stop, since the name may be the project's.
-
-  When a message is read into the operator log, the first two are marked on the input (`stop`: `stop` or `ask`). An order read more than an
-  hour late is asked; after a day it is past. A choice tapped in another question is that question's answer, and is not marked.
-  From the mark until it is settled, the project starts nothing new: starts, restarts, wakes, claims and merges hold as
-  they do under a pause. It is settled by the stop carried out, by a later change of the pause, or by a person's answer
-  in the question box. An acknowledgement does not settle it, and it does not expire. The Chief of Staff's own session, and what break glass names, are not held.
-  The session that heard the words gets the commands or the exact question box from the role gate when it ends its turn
-  (*Stop words* under "The role gate"), and first in `operator.js pending`.
 - **Resuming a product you serve.** The serving Chief of Staff runs `goal.js ask pause off --project <served root>`. The
   question names the product and its folder ("Resume the work of garden (/srv/garden) now?"), so one Yes resumes one
   product; `goal.js set pause off --record <dec-id> --project <served root>` then writes the resume to that product's goal

@@ -166,7 +166,7 @@ function judge(r, d = {}) {
   const R = require('./team-revive.js');
   const no = require('../team-revive.js').namedProblem(team, instance, R.hostOf(envOf(d), d.hostname || os.hostname()));
   if (no) return { refused: no };
-  const pause = r.action === 'stop' ? null : require('./goal.js').mergePause(root, { words: false }); // the owner names this one action: words of theirs that wait for an answer do not hold it
+  const pause = r.action === 'stop' ? null : require('./goal.js').mergePause(root, {});
   if (pause) return { refused: `${pause}, and break glass does not lift it` };
   const mine = { team, root, instance, session };
   const box = question({ ...r, ...mine, why: short(r.why.replace(/\s+/g, ' ').trim(), 200) }, d);

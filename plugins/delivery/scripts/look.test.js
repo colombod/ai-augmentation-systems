@@ -328,11 +328,6 @@ test('the owner\'s pause leads, and roles at rest under it are no problem; one t
   assert.equal(t.headline, 'garden is paused by the owner since 2026-01-02, so nothing starts.');
   assert.deepEqual(t.problems, []);
   assert.ok(t.fine.includes('1 claimed item waits for the pause to end'), t.fine.join('; '));
-  const g = require('./testing/goal-fixture.js').goalProject();
-  g.say('stop that');
-  const w = require('./lib/look-parts.js').team.pause({ root: g.root });
-  assert.deepEqual(w, { paused: true, stopped: false, since: null, unsettled: true });
-  assert.equal(L.lookTeam({ root: '/x/garden', parts: { manifest: ok({ name: 'garden', problems: [] }), pause: ok(w), roles, work } }, { now: Date.now(), scripts: '/s', tilde: (p) => p }).headline, "garden starts nothing: words of the owner's may ask for a stop, and the session that heard them asks.");
 });
 
 test('a red main build holds everything, and the build not read is said', () => {

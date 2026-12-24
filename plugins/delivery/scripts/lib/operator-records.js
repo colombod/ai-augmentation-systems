@@ -169,7 +169,8 @@ function quoteCheck(said, quoted) {
 // beside it when the record says so itself: its statement is exactly STOP_STATEMENT, the one marker (goal.js stop
 // requires it of a record resting on a short quote). A bare short quote with any other statement is refused as before.
 const STOP_STATEMENT = 'stop';
-const stopOrder = (quote, statement) => String(statement || '').trim().toLowerCase() === STOP_STATEMENT && require('./owner-words.js').stopWords(quote, statement).ok;
+const stopOrder = (quote, statement) => String(statement || '').trim().toLowerCase() === STOP_STATEMENT && STOP_ONLY.test(normMap(quote).norm.replace(/[\s.!]+$/u, ''));
+const STOP_ONLY = /^(?:please\s+)?(?:stop|halt|pause|freeze)(?:\s+(?:it|now|everything|all))*$/i;
 function isShortQuote(quote) {
   const q = normMap(quote).norm;
   return q.split(' ').filter(Boolean).length < MIN_QUOTE_WORDS && q.length < MIN_QUOTE_CHARS;
@@ -457,7 +458,7 @@ function validateCore(st, rec, view, mode) {
     // and you asking me that again?"): linked to the question it answers (--answers, checked below for
     // order and one-answer-per-input), the sentence is an answer, not a question (fwa.1)
     const answering = Array.isArray(rec.answers) && rec.answers.length > 0;
-    if (qc.question && !answering && !(rec.kind === 'decision' && stopOrder(rec.quote, rec.statement))) return { err: bad('quote_is_question', `the sentence containing the quote is a question, not an instruction; cite the operator's answer to it (operator.js pending lists inputs), or, when this sentence answers an open question, pass --answers q-...`) };
+    if (qc.question && !answering) return { err: bad('quote_is_question', `the sentence containing the quote is a question, not an instruction; cite the operator's answer to it (operator.js pending lists inputs), or, when this sentence answers an open question, pass --answers q-...`) };
     // last, so that not_by_person alone means nothing else is wrong with the citation (goal.js keeps a stop on it).
     // Words that ask for a stop need no such proof: a decision on them may be written when it says the stop and nothing
     // else, and on every read it is refused as any other, marked as a stop order (stop), the one thing

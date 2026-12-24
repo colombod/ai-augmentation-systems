@@ -177,7 +177,7 @@ function gather(root, team, { env = process.env, now, bd, live, prs, alive, host
   let inProgress;
   try { inProgress = store.list({ status: 'in_progress' }) || []; } catch (err) { inProgress = { unreadable: String(err.message || err).split('\n')[0].slice(0, 160) }; }
   let paused;
-  try { paused = Boolean((pause || ((r) => require('./lib/goal.js').activePause(r, { warn: false, words: !(one && pastCap) })))(root).paused); } catch (err) { paused = { unreadable: String(err.message || err).split('\n')[0].slice(0, 160) }; }
+  try { paused = Boolean((pause || ((r) => require('./lib/goal.js').activePause(r, { warn: false })))(root).paused); } catch (err) { paused = { unreadable: String(err.message || err).split('\n')[0].slice(0, 160) }; }
   let roster = {};
   try { roster = require('./lib/roster.js').readRoster(root).instances || {}; } catch (err) { roster = {}; }
   return {
@@ -672,8 +672,6 @@ function main(argv, { cwd = process.cwd(), env = process.env, ...deps } = {}) {
   }
   if (cmd === 'start') { const no = refusal(cwd, env, who, { procs: rest.procs }); if (no) return { code: 1, out: no }; }
   if (!who.root) return { code: 2, out: 'team-revive.js: no project found; pass --project <root>' };
-  // the owner's words said in this very turn hold a start too (lib/stop-ask.js)
-  if (cmd === 'start' && who.instance) require('./lib/stop-ask.js').catchUp(who, { transcript: require('./lib/transcript.js').ownTranscript(env), sessionId: env.CLAUDE_CODE_SESSION_ID });
   const one = o.only ? require('./lib/manifest.js').canonicalRoleId(o.only) : undefined;
   if (one) { const no = namedProblem(who.team, one, R.hostOf(env, rest.hostname !== undefined ? rest.hostname : os.hostname())); if (no) return { code: 1, out: `team-revive.js: not started: ${no}.` }; }
   const r = revive(who.root, who.team, { start: cmd === 'start', dryRun: o.dryRun, env, cwd, one, ...rest });

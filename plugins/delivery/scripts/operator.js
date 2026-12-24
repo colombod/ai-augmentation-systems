@@ -650,9 +650,6 @@ const handlers = {
     for (const d of dv) p.problems.push(divergedProblem(ctx, d));
     const warnings = readWarnings(ctx, p.problems);
     const lines = unread ? [`warning: this session's latest words are not read: ${unread}`] : [];
-    // the owner's words that ask for a stop, or may, come before all else
-    const stopNow = ctx.by ? require('./lib/stop-ask.js').due({ root: ctx.projectRoot, instance: ctx.by.instance, roleId: ctx.by.role }) : null;
-    if (stopNow) lines.unshift(stopNow);
     // ids handed out must be visible to other hosts: say so when this host cannot push
     let unpub = { count: 0 };
     if (ctx.by) {
@@ -691,7 +688,7 @@ const handlers = {
       for (const a of p.acked) lines.push(`  ${a.input}${a.test === true ? '  [test]' : ''}  ${a.reason}  (${a.id})`);
     }
     if (!lines.length) lines.push('nothing pending');
-    out(ctx, { ...p, ...(stopNow ? { stop: stopNow } : {}), unpublished: unpub.count, warnings }, [...lines, ...warnings.map((w) => `warning: ${w}`)]);
+    out(ctx, { ...p, unpublished: unpub.count, warnings }, [...lines, ...warnings.map((w) => `warning: ${w}`)]);
     return p.problems.length ? 1 : 0;
   },
 

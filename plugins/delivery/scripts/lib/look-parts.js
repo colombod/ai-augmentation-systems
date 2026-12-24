@@ -235,7 +235,7 @@ const team = {
     const p = Goal.activePause(root, { warn: false, maxLookups: 0 });
     if (!p.paused) return { paused: null, why: hold, damaged: / is not (?:JSON|a goal sheet)\)/.test(hold), inGit: gitCopy(root, GOAL, (g) => typeof g === 'object') };
     const e = Goal.read(root).fields.pause || {};
-    return { paused: true, stopped: e.value === 'stopped', since: p.unsettled ? null : e.at || null, ...(p.unsettled ? { unsettled: true } : {}) };
+    return { paused: true, stopped: e.value === 'stopped', since: e.at || null };
   },
 
   // a red main build holds every start that builds the product; read from GitHub, or from the record without it
