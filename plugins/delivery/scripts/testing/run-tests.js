@@ -44,6 +44,8 @@ function testFiles(root) {
 // Test files named on the command line run alone, never added to the whole list. review-run.js reads this
 // name in a head's runner to tell that it does so.
 const NAMED_FILES_ONLY = '--run-named-files';
+// the pattern of the files it takes by name, for a team that runs them with no setting of its own
+const NAMED_PATTERNS = ['**/*.test.js'];
 const namedFiles = (rest) => rest.filter((a) => !a.startsWith('-') && a.endsWith('.test.js'));
 // These files run through node:test's run(), which takes each as a file name: `node --test` reads its
 // arguments as patterns, so a name holding [ or * matched other files, or none and still passed. A file
@@ -348,6 +350,7 @@ module.exports.mountAt = mountAt;
 module.exports.sealProblem = sealProblem;
 module.exports.ownerOptOut = ownerOptOut;
 module.exports.SEAL_FILE = SEAL_FILE;
+module.exports.NAMED_PATTERNS = NAMED_PATTERNS;
 
 // the top-level tests a TAP stream says failed, with the file:line node:test gives each; a subtest's
 // failure fails its parent, which is the one named. A TODO test's failure fails nothing.

@@ -10,6 +10,8 @@
 //   node team-role.js host change <name> [--kind ..] [--bd ..] [--headless ..] [--desktop-apps ..]
 //   node team-role.js host remove <name>
 //   node team-role.js set-cap builders <n> --record <dec-id> [--project <root>] [--dry-run]
+//   node team-role.js set-named-tests --command <c> --files <pattern> [--files <p>] [--project <root>] [--dry-run]
+//     how review-run.js runs named test files: both values, each pattern checked against the product
 //
 // team.json is a work recipe: it is changed through a command that validates it, never by a free-form
 // edit (owner decision dec-chief-of-staff-000177), a rule every role keeps itself: nothing
@@ -53,7 +55,8 @@ const USAGE = 'usage: team-role.js add <role-id> [--host <name>] [--model opus|s
   + '       team-role.js change <instance> [--model <m>] [--host <h>] [--brief <b>] [--retired true|false] [--project <root>] [--dry-run]\n'
   + '       team-role.js remove <instance> [--project <root>] [--dry-run]\n'
   + '       team-role.js host add|change|remove <name> [--kind pc|ssh|cloud] [--bd native|wrapper|remote] [--headless true|false] [--desktop-apps true|false] [--project <root>] [--dry-run]\n'
-  + '       team-role.js set-cap builders <n> --record <dec-id> [--project <root>] [--dry-run]';
+  + '       team-role.js set-cap builders <n> --record <dec-id> [--project <root>] [--dry-run]\n'
+  + '       team-role.js set-named-tests --command <command> --files <pattern> [--files <pattern>] [--project <root>] [--dry-run]';
 
 function shippedRole(id) {
   const file = path.join(PLUGIN_ROOT, 'roles', `${id}.md`);
@@ -101,7 +104,7 @@ function instancesTable(team) {
 // Validate the changed manifest, then write and commit the one file changed (team.json, or hosts.json for
 // a host verb) alone: every verb ends here. `line` holds one line per change.
 const PAST = { add: 'added', set: 'set', change: 'changed', retire: 'retired', remove: 'removed', bring: 'brought' };
-function writeManifest(projectRoot, { team, hosts, rel = TEAM_REL }, { line, subject, branch, dryRun, clone }) {
+function writeManifest(projectRoot, { team, hosts, rel = TEAM_REL }, { line, subject, branch, dryRun, clone, next }) {
   const file = path.basename(rel);
   const problems = validateManifest(JSON.parse(JSON.stringify(team)), hosts);
   if (problems.length) return { code: 1, out: `team-role: the change would make ${file} invalid:\n  ${problems.join('\n  ')}` };
@@ -116,8 +119,8 @@ function writeManifest(projectRoot, { team, hosts, rel = TEAM_REL }, { line, sub
   }
   // a retired role has no folder to prepare: a session of it still open is ended by whoever may, and the upgrade then
   // takes the plugin out of the folder it had
-  const then = /^retire /m.test(line) ? 'its folder and records stay: once no session of it is open, upgrade-teams.js removes the plugin from that folder' : clone ? 'start.js prepares the role once it is there' : 'prepare its directory with start.js';
-  const listing = rel === TEAM_REL ? `\n${instancesTable(team)}` : `\nhosts: ${Object.keys(hosts.hosts).join(', ')}`;
+  const then = next || (/^retire /m.test(line) ? 'its folder and records stay: once no session of it is open, upgrade-teams.js removes the plugin from that folder' : clone ? 'start.js prepares the role once it is there' : 'prepare its directory with start.js');
+  const listing = next ? '' : rel === TEAM_REL ? `\n${instancesTable(team)}` : `\nhosts: ${Object.keys(hosts.hosts).join(', ')}`;
   if (clone) return { code: 0, out: `${done}; committed in your clone. Publish it: git -C ${projectRoot} push origin HEAD:staffing/${branch}, then message the Delivery Manager to merge it into the default branch; ${then}.${listing}` };
   return { code: 0, out: `${done}; committed. ${then[0].toUpperCase()}${then.slice(1)}.${listing}` };
 }
@@ -371,12 +374,64 @@ function setCap(projectRoot, what, rawN, { record, verifyRecord, recordRoot, dry
     { line: `set builders_cap to ${n} under ${record}`, subject: `team: builders_cap ${n} under ${record}`, branch: `builders-cap-${n}`, dryRun, clone });
 }
 
+// The files of the product's default branch, or { problem }. Cloned without a checkout into a temporary
+// folder, removed again: nothing of the product runs.
+function productFiles(url) {
+  const tmp = fs.mkdtempSync(path.join(require('os').tmpdir(), 'team-role-product-'));
+  const env = { ...require('./review-run.js').cleanEnv(process.env), GIT_TERMINAL_PROMPT: '0' };
+  const git = (args) => execFileSync('git', ['-c', 'safe.bareRepository=explicit', ...args], { env, encoding: 'utf8', stdio: 'pipe', timeout: 600e3, maxBuffer: 256 * 1024 * 1024 });
+  try {
+    const dir = path.join(tmp, 'product');
+    git(['clone', '--quiet', '--no-checkout', '--depth', '1', '--', url, dir]);
+    return { files: git([`--git-dir=${path.join(dir, '.git')}`, 'ls-tree', '-r', '-z', '--name-only', 'HEAD']).split('\0').filter(Boolean) };
+  } catch (err) {
+    return { problem: String(err.stderr || err.message).trim().split('\n').slice(-1)[0].slice(0, 300) };
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+}
+
+// set-named-tests: how review-run.js runs named test files. Both values or neither is written.
+// The product is read before the lock, which another change would take for abandoned after a long clone, and
+// team.json is read again under it, so a change made meanwhile is kept.
+function setNamedTests(projectRoot, command, patterns, { roleDir, dryRun, clone = false, listFiles = productFiles } = {}) {
+  const c = String(command || '').trim();
+  if (!c || /[\r\n\0]/.test(c) || /^<.*>$/.test(c)) return refuse('command', 'give --command, the one line that runs the named test files; their names are added at its end');
+  if (!patterns.length || patterns.some((p) => !p)) return refuse('files', 'give --files, a pattern of the product\'s test files, for example "tests/**/*_test.py"');
+  const urlOf = (team) => require('./review-run.js').productUrl(team, roleDir || projectRoot);
+  const url = urlOf(readTeam(projectRoot).team);
+  if (!url) return refuse('files', 'the product repository is not known, so the patterns cannot be checked: set "product_url" in team.json (start.js --product-repo)');
+  const product = listFiles(url);
+  if (product.problem) return refuse('files', `the product could not be read to check the patterns (${product.problem})`);
+  const { isTestFile } = require('./lib/test-command.js');
+  const none = patterns.filter((p) => !product.files.some((f) => isTestFile(f, [p])));
+  if (none.length) return refuse('files', `no file of the product matches ${none.map((p) => JSON.stringify(p)).join(', ')} (patterns are from the repository's root; "**/" is any folders)`);
+  return locked(projectRoot, () => {
+    const { team, hosts } = readTeam(projectRoot);
+    if (urlOf(team) !== url) return refuse('files', 'the product repository in team.json changed while it was being checked; run the command again');
+    if (team.test_files_command === c && JSON.stringify(team.test_files) === JSON.stringify(patterns)) return { code: 1, out: 'team-role: the named tests already are as asked; nothing to change' };
+    return writeTeam(projectRoot, { ...team, test_files_command: c, test_files: patterns }, hosts,
+      { line: `set named test files to run by ${JSON.stringify(c)} for ${patterns.join(', ')}`, subject: 'team: how named test files run', branch: 'named-tests', dryRun, clone, next: 'a review reads it once it is in the shared project' });
+  });
+}
+
 // every write runs under the lock (two changes at once leave valid JSON holding both)
 const lockedFn = (fn) => (projectRoot, ...args) => locked(projectRoot, () => fn(projectRoot, ...args));
 module.exports = {
-  addRole: lockedFn(addRole), setCap: lockedFn(setCap), changeInstance: lockedFn(changeInstance), removeInstance: lockedFn(removeInstance), hostVerb: lockedFn(hostVerb),
+  addRole: lockedFn(addRole), setCap: lockedFn(setCap), setNamedTests, changeInstance: lockedFn(changeInstance), removeInstance: lockedFn(removeInstance), hostVerb: lockedFn(hostVerb),
   shippedRole, writeRoot, roleDirOf, HOST_FIELDS,
 };
+
+// set-named-tests takes these flags and nothing else, each with its value; only --files more than once
+function namedArgsOk(args) {
+  const seen = new Set();
+  for (let i = 0; i < args.length; i++) {
+    const flag = args[i];
+    if (flag === '--dry-run') continue;
+    if (!['--command', '--files', '--project'].includes(flag) || (flag !== '--files' && seen.has(flag))) return false;
+    seen.add(flag);
+    if (args[i + 1] === undefined || args[++i].startsWith('--')) return false;
+  }
+  return true;
+}
 
 if (require.main === module) {
   const argv = process.argv.slice(2);
@@ -386,8 +441,10 @@ if (require.main === module) {
   const word = (x) => Boolean(x) && !x.startsWith('-');
   const usable = (['add', 'change', 'remove'].includes(verb) && word(a1))
     || (verb === 'host' && ['add', 'change', 'remove'].includes(a1) && word(a2))
-    || (verb === 'set-cap' && word(a1) && a2 !== undefined && !a2.startsWith('-'));
-  if (!usable) { process.stderr.write(`${USAGE}\n`); process.exit(2); }
+    || (verb === 'set-cap' && word(a1) && a2 !== undefined && !a2.startsWith('-'))
+    || verb === 'set-named-tests';
+  const every = (k) => argv.flatMap((v, i) => (v === `--${k}` ? [argv[i + 1]] : []));
+  if (!usable || (verb === 'set-named-tests' && !namedArgsOk(argv.slice(1)))) { process.stderr.write(`${USAGE}\n`); process.exit(2); }
   const { root, clone } = writeRoot(process.cwd(), { project: opt('project') });
   if (!root || !fs.existsSync(path.join(root, TEAM_REL))) { process.stderr.write(`team-role: no team.json found${clone ? ` in your clone (${root}); prepare-role makes it` : '; pass --project <root>'}\n`); process.exit(1); }
   const dryRun = argv.includes('--dry-run');
@@ -397,6 +454,7 @@ if (require.main === module) {
     : verb === 'change' ? E.changeInstance(root, a1, { host: opt('host'), model: opt('model'), brief: opt('brief'), retired: opt('retired'), ...common })
       : verb === 'remove' ? E.removeInstance(root, a1, common)
         : verb === 'host' ? E.hostVerb(root, a1, a2, Object.fromEntries(Object.keys(HOST_FIELDS).map((k) => [k, opt(k.replace(/_/g, '-'))])), common)
+          : verb === 'set-named-tests' ? E.setNamedTests(root, opt('command'), every('files'), { roleDir: roleDirOf(process.cwd()), ...common })
           : E.setCap(root, a1, a2, { record: opt('record'), recordRoot: clone ? markerProject(process.cwd()) : root, ...common });
   (r.code ? process.stderr : process.stdout).write(`${r.out}\n`);
   process.exit(r.code);

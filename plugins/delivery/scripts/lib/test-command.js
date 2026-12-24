@@ -69,11 +69,40 @@ const FIX = 'Set it once: "test_command" in .delivery/team/team.json, the comman
 // how named files run (team.json test_files_command: install step included, the names added at its end)
 // and which files are tests (team.json test_files: patterns). Neither is guessed: many runners do not
 // choose tests by file, and a command that ignored the names would run everything under their label.
-const NAMED_FIX = 'This product does not say how its named test files run. State it once in team.json: "test_files_command" (the command, install step included; the file names are added at its end) and "test_files" (patterns that say which files are tests, for example ["tests/**/*_test.py"]). A language with no test files to name keeps the whole suite: review-run.js test <pr>';
-function namedTestsOf(team) {
+// A command ready to fill in: the values are checked before they are written (team-role.js).
+const SETTER = path.join(__dirname, '..', 'team-role.js');
+const NAMED_FIX = `this product does not say how its named test files run ("test_files_command" and "test_files" in team.json). The Delivery Manager sets both with this one command, not the reviewer:\n  node ${/\s/.test(SETTER) ? `"${SETTER}"` : SETTER} set-named-tests --command '<command that runs named test files, install step included>' --files '<pattern of the test files>'\nA language with no test files to name keeps the whole suite: review-run.js test <pr>\n`;
+
+// This plugin's own runner takes named files. A test command that is exactly it needs no setting.
+const NAMED_FLAG = '--run-named-files';
+const OWN_COMMAND = /^node\s+((?:[^\s'"=;&|<>$`()]*\/)?run-tests\.js)$/;
+const OWN_PATH = /(?:^|\/)scripts\/testing\/run-tests\.js$/;
+const fileText = (file) => { try { return fs.statSync(file).isFile() ? fs.readFileSync(file, 'utf8') : null; } catch (err) { return null; } };
+// Why the runner a named command starts at this head cannot be given file names, or null. Another product's
+// file that only shares the name is left alone.
+function runnerProblem(dir, command) {
+  const script = /[^\s'"=]*run-tests\.js/.exec(command);
+  if (!script) return null;
+  const cd = /^\s*cd\s+([^\s'"&;|]+)\s*&&/.exec(command);
+  const rel = path.join(cd ? cd[1] : '', script[0]);
+  const text = fileText(path.resolve(dir, rel));
+  if (text === null) return OWN_PATH.test(rel.split(path.sep).join('/')) ? 'this plugin\'s test runner cannot be read at this head, so it cannot be told to run named files alone' : null;
+  // an older head of this plugin adds named files to the whole list
+  return text.includes('DELIVERY_TEST_FILES') && !text.includes(NAMED_FLAG) ? 'the test runner of this head cannot run named files alone' : null;
+}
+
+function namedTestsOf(team, dir) {
   const command = team && typeof team.test_files_command === 'string' ? team.test_files_command.trim() : '';
   const patterns = (team && Array.isArray(team.test_files) ? team.test_files : []).filter((p) => typeof p === 'string' && p);
-  return command && patterns.length ? { command, patterns } : { problem: NAMED_FIX };
+  if (command && patterns.length) return { command, patterns };
+  const suite = team && typeof team.test_command === 'string' ? team.test_command.trim() : '';
+  const own = !command && !patterns.length && dir ? OWN_COMMAND.exec(suite) : null;
+  if (own) {
+    const text = fileText(path.resolve(dir, own[1]));
+    // unreadable at the plugin's own place: runnerProblem says so
+    if (text === null ? OWN_PATH.test(own[1]) : text.includes(NAMED_FLAG)) return { command: suite, patterns: require('../testing/run-tests.js').NAMED_PATTERNS };
+  }
+  return { problem: NAMED_FIX };
 }
 // "**/" is any number of folders, "*" and "?" stay inside one
 function globToRegExp(glob) {
@@ -82,15 +111,32 @@ function globToRegExp(glob) {
 }
 const isTestFile = (rel, patterns) => patterns.some((p) => globToRegExp(p).test(rel));
 
+// How many top-level entries of node's output (tap or spec) are a test file itself, by its name
+function fileEntries(text, files) {
+  const passed = new Set();
+  const failed = new Set();
+  for (const m of text.matchAll(/^(?:(not )?ok \d+ - (.+?)|([\u2714\u2716]) (.+?) \([\d.]+m?s\))\s*$/gm)) {
+    const name = (m[2] ? m[2].replace(/\\([\\#])/g, '$1') : m[4]).split(path.sep).join('/').replace(/^\.\//, '');
+    if (files.some((f) => name === f || name.endsWith(`/${f}`) || (/\.[cm]?[jt]s$/.test(name) && f.endsWith(`/${name}`)))) (m[1] || m[3] === '\u2716' ? failed : passed).add(name);
+  }
+  return { passed: passed.size, failed: failed.size };
+}
+
 // What a test runner's output says it ran: { ran, failed }, or null when no runner's summary is in it.
-// ran leaves out skipped and todo tests.
-function testsReported(output) {
+// ran leaves out skipped and todo tests; inexact marks an output that does not count its tests. files: the
+// test files named. Node reports a file that does not load as a failed test, and one whose tests never ran
+// as a passed test, each under the file's own name: neither is a test.
+function testsReported(output, files = []) {
   const text = String(output).replace(/\x1b\[[0-9;]*m/g, '');
   const all = (re) => [...text.matchAll(re)];
   const sum = (ms, i) => ms.reduce((n, m) => n + Number(m[i] || 0), 0);
   const count = (re) => sum(all(re), 1);
   let m = all(/^(?:#|\u2139) tests (\d+)\s*$/gm); // node
-  if (m.length) return { ran: sum(m, 1) - count(/^(?:#|\u2139) skipped (\d+)/gm) - count(/^(?:#|\u2139) todo (\d+)/gm), failed: count(/^(?:#|\u2139) fail (\d+)/gm) };
+  if (m.length) {
+    const own = fileEntries(text, files);
+    const less = (n, by) => Math.max(0, n - by);
+    return { ran: less(sum(m, 1) - count(/^(?:#|\u2139) skipped (\d+)/gm) - count(/^(?:#|\u2139) todo (\d+)/gm), own.passed + own.failed), failed: less(count(/^(?:#|\u2139) fail (\d+)/gm), own.failed) };
+  }
   m = all(/test result: \w+\. (\d+) passed; (\d+) failed/g); // cargo
   if (m.length) return { ran: sum(m, 1) + sum(m, 2), failed: sum(m, 2) };
   m = all(/(?:Passed|Failed)!\s+- Failed:\s+(\d+), Passed:\s+(\d+)/g); // dotnet
@@ -109,10 +155,12 @@ function testsReported(output) {
   if (m.length) return { ran: sum(m, 2), failed: sum(m, 1) };
   m = all(/^OK \((\d+) tests?, \d+ assertions?\)|^Tests: (\d+), Assertions: \d+(?:, Errors: (\d+))?(?:, Failures: (\d+))?/gm); // phpunit
   if (m.length) return { ran: sum(m, 1) + sum(m, 2), failed: sum(m, 3) + sum(m, 4) };
+  // go counts packages unless -v lists each test
+  if (/^=== RUN /m.test(text)) return { ran: all(/^\s*--- (?:PASS|FAIL): /gm).length, failed: all(/^\s*--- FAIL: /gm).length };
   const ok = all(/^ok\s+\S+\s+(?:[\d.]+s|\(cached\))(.*)$/gm).filter((x) => !/\[no tests/.test(x[1])); // go
   const failed = all(/^\s*--- FAIL: /gm).length;
-  if (ok.length || failed || /^\?\s+\S+\s+\[no test files\]|\[no tests to run\]/m.test(text)) return { ran: ok.length + failed, failed };
+  if (ok.length || failed || /^\?\s+\S+\s+\[no test files\]|\[no tests to run\]/m.test(text)) return { ran: ok.length + failed, failed, inexact: true };
   return null;
 }
 
-module.exports = { testCommandOf, ECOSYSTEMS, FIX, namedTestsOf, isTestFile, testsReported, NAMED_FIX };
+module.exports = { testCommandOf, ECOSYSTEMS, FIX, namedTestsOf, isTestFile, testsReported, runnerProblem, NAMED_FIX };
