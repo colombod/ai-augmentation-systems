@@ -905,3 +905,47 @@ test('a contributor\'s own comment on their pull request counts through gh pr vi
   h.setPr(478, (p) => { p.comments[0].author = { login: 'someone-else' }; });
   assert.match(h.gate('delivery-lead', 'check 478').out, /refused: PR 478: it changes what users see/);
 });
+
+// lbwh: GitHub lists every run of a check on the head, so a failure that had passed on a new run still blocked
+const run = (conclusion, startedAt, over = {}) => ({ __typename: 'CheckRun', workflowName: 'ci', name: 'lines', status: conclusion ? 'COMPLETED' : 'IN_PROGRESS', conclusion: conclusion || '', ...(startedAt ? { startedAt } : {}), ...over });
+const T1 = '2026-12-20T14:52:00Z';
+const T2 = '2026-12-20T16:42:00Z';
+const reviewed = () => {
+  const h = setup();
+  h.review('delivery-lead', 'request 478 --reviewer agent-7f3a');
+  h.pass('delivery-lead', H1, 'agent-7f3a');
+  return (roll) => { h.setPr(478, (p) => { p.statusCheckRollup = roll; }); return h.gate('delivery-lead', 'check 478').out; };
+};
+
+test('merge gate: a newer pass of the same check replaces the failure', () => {
+  const gate = reviewed();
+  for (const roll of [[run('FAILURE', T1), run('SUCCESS', T2)], [run('SUCCESS', T2), run('FAILURE', T1)], [run('', T1), run('SUCCESS', T2)]]) {
+    assert.match(gate(roll), /passes at a1b2c3d4e5f6: .*CI green/, JSON.stringify(roll));
+  }
+});
+
+test('merge gate: a newer failure, a running check, another workflow and unknown times still block', () => {
+  const gate = reviewed();
+  const red = /CI is red on a1b2c3d4e5f6 \(lines/;
+  const running = /CI is still running/;
+  const zero = '0001-01-01T00:00:00Z'; // what gh prints for a run that has no start time yet
+  const cases = {
+    'passed, then failed': [[run('SUCCESS', T1), run('FAILURE', T2)], red],
+    'failed, then running': [[run('FAILURE', T1), run('', T2)], running],
+    'passed, then running': [[run('SUCCESS', T1), run('', T2)], running],
+    'passed, then queued with no start time': [[run('SUCCESS', T1), run('', zero, { status: 'QUEUED' })], running],
+    'failed, then queued with no start time': [[run('FAILURE', T1), run('', zero, { status: 'QUEUED' })], red],
+    'the same name in another workflow': [[run('FAILURE', T1), run('SUCCESS', T2, { workflowName: 'release' })], red],
+    'another check of the same workflow': [[run('FAILURE', T1), run('SUCCESS', T2, { name: 'test' })], red],
+    'no workflow to tell two checks apart': [[run('FAILURE', T1, { workflowName: '' }), run('SUCCESS', T2, { workflowName: '' })], red],
+    'the older time missing': [[run('FAILURE'), run('SUCCESS', T2)], red],
+    'the newer time missing': [[run('FAILURE', T1), run('SUCCESS')], red],
+    'equal times': [[run('FAILURE', T2), run('SUCCESS', T2)], red],
+    'the newest time shared': [[run('FAILURE', T1), run('SUCCESS', T2), run('SUCCESS', T2)], red],
+    'a commit status under the same name': [[{ __typename: 'StatusContext', context: 'lines', state: 'FAILURE', startedAt: T1 }, run('SUCCESS', T2)], red],
+  };
+  for (const [name, [roll, expected]] of Object.entries(cases)) {
+    assert.match(gate(roll), expected, name);
+    assert.match(gate([...roll].reverse()), expected, `${name}, listed the other way`);
+  }
+});

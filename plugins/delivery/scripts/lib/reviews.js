@@ -151,12 +151,29 @@ function scopeWarnings({ pr, lines, stories, threshold }) {
   return out;
 }
 
+// GitHub lists every run of a check on a head, so a failure that passed on a new run is still listed. Of
+// one check (workflow name and its own name together) only the newest start counts, and only when that is
+// certain: every run has a start time (gh prints year 1 for none yet) and one is later than all the rest.
+// A commit status, and a run without a workflow name, always counts: nothing says which check it repeats.
+function newestRuns(rollup) {
+  const checks = new Map();
+  for (const c of rollup) {
+    const key = c.workflowName && c.name && c.status ? JSON.stringify([c.workflowName, c.name]) : c;
+    checks.set(key, [...(checks.get(key) || []), c]);
+  }
+  return [...checks.values()].flatMap((runs) => {
+    const times = runs.map((c) => Date.parse(c.startedAt));
+    const last = Math.max(...times);
+    return times.every((t) => t > 0) && times.filter((t) => t === last).length === 1 ? [runs[times.indexOf(last)]] : runs;
+  });
+}
+
 // The checks gh reports, as green / pending / red with the names that are not green; none when empty
 function ciOf(rollup) {
   if (!Array.isArray(rollup) || !rollup.length) return { state: 'none', names: [] };
   const red = [];
   const pending = [];
-  for (const c of rollup) {
+  for (const c of newestRuns(rollup)) {
     const name = c.name || c.context || 'check';
     if (c.__typename === 'StatusContext' || (c.state && !c.status)) {
       const s = String(c.state || '').toUpperCase();

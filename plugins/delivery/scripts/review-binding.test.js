@@ -126,6 +126,9 @@ test('I5, Copilot 413 and 424: status follows the latest head and the live pull 
   assert.equal(st([req(1, H1), pass(2, H1)], view()), 'ready');
   assert.equal(st([req(1, H1), pass(2, H1)], view({ headRefOid: H2 })), 'stale');
   assert.equal(st([req(1, H1), pass(2, H1)], view({ statusCheckRollup: [{ name: 'e2e', status: 'COMPLETED', conclusion: 'FAILURE' }] })), 'failing');
+  const e2e = (conclusion, startedAt) => ({ workflowName: 'ci', name: 'e2e', status: 'COMPLETED', conclusion, startedAt });
+  const rerun = [e2e('FAILURE', '2026-12-20T14:52:00Z'), e2e('SUCCESS', '2026-12-20T16:42:00Z')];
+  assert.equal(st([req(1, H1), pass(2, H1)], view({ statusCheckRollup: rerun })), 'ready', 'lbwh: a newer pass of the same check replaces the failure');
   // the plain words and team-status read gh when they can
   const h = setup();
   h.review('delivery-lead', 'request 478 --reviewer builder-2');
