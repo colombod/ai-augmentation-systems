@@ -390,29 +390,48 @@ function productFiles(url) {
 }
 
 // set-named-tests: how review-run.js runs named test files. Both values or neither is written.
-function setNamedTests(projectRoot, command, patterns, { roleDir, dryRun, clone = false } = {}) {
+// The product is read before the lock, which another change would take for abandoned after a long clone, and
+// team.json is read again under it, so a change made meanwhile is kept.
+function setNamedTests(projectRoot, command, patterns, { roleDir, dryRun, clone = false, listFiles = productFiles } = {}) {
   const c = String(command || '').trim();
   if (!c || /[\r\n\0]/.test(c) || /^<.*>$/.test(c)) return refuse('command', 'give --command, the one line that runs the named test files; their names are added at its end');
   if (!patterns.length || patterns.some((p) => !p)) return refuse('files', 'give --files, a pattern of the product\'s test files, for example "tests/**/*_test.py"');
-  const { team, hosts } = readTeam(projectRoot);
-  const url = require('./review-run.js').productUrl(team, roleDir || projectRoot);
+  const urlOf = (team) => require('./review-run.js').productUrl(team, roleDir || projectRoot);
+  const url = urlOf(readTeam(projectRoot).team);
   if (!url) return refuse('files', 'the product repository is not known, so the patterns cannot be checked: set "product_url" in team.json (start.js --product-repo)');
-  const product = productFiles(url);
+  const product = listFiles(url);
   if (product.problem) return refuse('files', `the product could not be read to check the patterns (${product.problem})`);
   const { isTestFile } = require('./lib/test-command.js');
   const none = patterns.filter((p) => !product.files.some((f) => isTestFile(f, [p])));
   if (none.length) return refuse('files', `no file of the product matches ${none.map((p) => JSON.stringify(p)).join(', ')} (patterns are from the repository's root; "**/" is any folders)`);
-  if (team.test_files_command === c && JSON.stringify(team.test_files) === JSON.stringify(patterns)) return { code: 1, out: 'team-role: the named tests already are as asked; nothing to change' };
-  return writeTeam(projectRoot, { ...team, test_files_command: c, test_files: patterns }, hosts,
-    { line: `set named test files to run by ${JSON.stringify(c)} for ${patterns.join(', ')}`, subject: 'team: how named test files run', branch: 'named-tests', dryRun, clone, next: 'a review reads it once it is in the shared project' });
+  return locked(projectRoot, () => {
+    const { team, hosts } = readTeam(projectRoot);
+    if (urlOf(team) !== url) return refuse('files', 'the product repository in team.json changed while it was being checked; run the command again');
+    if (team.test_files_command === c && JSON.stringify(team.test_files) === JSON.stringify(patterns)) return { code: 1, out: 'team-role: the named tests already are as asked; nothing to change' };
+    return writeTeam(projectRoot, { ...team, test_files_command: c, test_files: patterns }, hosts,
+      { line: `set named test files to run by ${JSON.stringify(c)} for ${patterns.join(', ')}`, subject: 'team: how named test files run', branch: 'named-tests', dryRun, clone, next: 'a review reads it once it is in the shared project' });
+  });
 }
 
 // every write runs under the lock (two changes at once leave valid JSON holding both)
 const lockedFn = (fn) => (projectRoot, ...args) => locked(projectRoot, () => fn(projectRoot, ...args));
 module.exports = {
-  addRole: lockedFn(addRole), setCap: lockedFn(setCap), setNamedTests: lockedFn(setNamedTests), changeInstance: lockedFn(changeInstance), removeInstance: lockedFn(removeInstance), hostVerb: lockedFn(hostVerb),
+  addRole: lockedFn(addRole), setCap: lockedFn(setCap), setNamedTests, changeInstance: lockedFn(changeInstance), removeInstance: lockedFn(removeInstance), hostVerb: lockedFn(hostVerb),
   shippedRole, writeRoot, roleDirOf, HOST_FIELDS,
 };
+
+// set-named-tests takes these flags and nothing else, each with its value; only --files more than once
+function namedArgsOk(args) {
+  const seen = new Set();
+  for (let i = 0; i < args.length; i++) {
+    const flag = args[i];
+    if (flag === '--dry-run') continue;
+    if (!['--command', '--files', '--project'].includes(flag) || (flag !== '--files' && seen.has(flag))) return false;
+    seen.add(flag);
+    if (args[i + 1] === undefined || args[++i].startsWith('--')) return false;
+  }
+  return true;
+}
 
 if (require.main === module) {
   const argv = process.argv.slice(2);
@@ -424,8 +443,8 @@ if (require.main === module) {
     || (verb === 'host' && ['add', 'change', 'remove'].includes(a1) && word(a2))
     || (verb === 'set-cap' && word(a1) && a2 !== undefined && !a2.startsWith('-'))
     || verb === 'set-named-tests';
-  const every = (k) => argv.flatMap((v, i) => (v === `--${k}` && argv[i + 1] !== undefined && !argv[i + 1].startsWith('--') ? [argv[i + 1]] : []));
-  if (!usable) { process.stderr.write(`${USAGE}\n`); process.exit(2); }
+  const every = (k) => argv.flatMap((v, i) => (v === `--${k}` ? [argv[i + 1]] : []));
+  if (!usable || (verb === 'set-named-tests' && !namedArgsOk(argv.slice(1)))) { process.stderr.write(`${USAGE}\n`); process.exit(2); }
   const { root, clone } = writeRoot(process.cwd(), { project: opt('project') });
   if (!root || !fs.existsSync(path.join(root, TEAM_REL))) { process.stderr.write(`team-role: no team.json found${clone ? ` in your clone (${root}); prepare-role makes it` : '; pass --project <root>'}\n`); process.exit(1); }
   const dryRun = argv.includes('--dry-run');

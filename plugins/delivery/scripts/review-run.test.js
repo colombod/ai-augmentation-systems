@@ -411,7 +411,7 @@ test('named files: a break is caught only after the same files passed unchanged 
   // loaded by the file itself: no test failed, the file did
   n.checkout();
   fs.writeFileSync(path.join(n.clone, 't/a.test.js'), "require('a-module-that-is-not-installed');\n");
-  assert.match(last(n.run(['test', '7', 't/a.test.js'])), /cannot be judged: the run failed and no test did.*whole suite/);
+  assert.match(last(n.run(['test', '7', 't/a.test.js'])), /cannot be judged: 0 tests ran and 1 ran.*whole suite/);
   n.checkout();
   put('exports.add = (a, b) => a + b; // changed\n');
   const passed = n.run(['test', '7', 't/a.test.js']);
@@ -460,7 +460,7 @@ test('named files: a product that does not say how, and a head whose plugin runn
   n.checkout();
   n.run(['test', '7']);
   for (const lacking of [{ test_files_command: undefined }, { test_files: undefined }, { test_files: [] }]) {
-    refusedRun(n.run(['test', '7', 't/a.test.js'], { team: { ...n.full, ...lacking } }), /does not say how its named test files run[\s\S]*"test_files_command"[\s\S]*"test_files"[\s\S]*Delivery Manager[\s\S]*not the reviewer:\n  node [^\n]*team-role\.js set-named-tests --project '<[^>]*>' --command '<[^>]*>' --files '<[^>]*>'\n/);
+    refusedRun(n.run(['test', '7', 't/a.test.js'], { team: { ...n.full, ...lacking } }), /does not say how its named test files run[\s\S]*"test_files_command"[\s\S]*"test_files"[\s\S]*Delivery Manager[\s\S]*not the reviewer:\n  node [^\n]*team-role\.js set-named-tests --command '<[^>]*>' --files '<[^>]*>'\n/);
   }
   refusedRun(n.run(['test', '7', 't/a.test.js'], { team: { ...n.full, test_files_command: 'node old/run-tests.js' } }), /cannot run named files alone/);
   assert.equal(n.run(['test', '7'], { team: { ...n.full, test_files: undefined } }).code, 0);
@@ -526,10 +526,10 @@ test('named files: a break is caught only when a test failed and as many ran as 
   const unjudged = (line, why) => { assert.match(line, why); assert.match(line, /cannot be judged.*Run the whole suite/); assert.doesNotMatch(line, /caught/); };
   const wrong = 'exports.add = () => 0;\n';
   assert.match(judge('t/two.test.js', 'calc.js', wrong), /a test failed: the break is caught$/);
-  unjudged(judge('t/one.test.js', 'one.js', '{;\n'), /no test did/);
-  unjudged(judge('t/one.test.js', 'one.js', "require('a-module-that-is-not-installed');\n"), /no test did/);
-  unjudged(judge('t/two.test.js', 'calc.js', '{;\n'), /1 tests ran and 2 ran on the unchanged head/);
-  unjudged(judge('t/two.test.js', 'calc.js', 'exports.add = () => process.exit(1);\n'), /1 tests ran and 2/);
+  unjudged(judge('t/one.test.js', 'one.js', '{;\n'), /0 tests ran and 1 ran/);
+  unjudged(judge('t/one.test.js', 'one.js', "require('a-module-that-is-not-installed');\n"), /0 tests ran and 1 ran/);
+  unjudged(judge('t/two.test.js', 'calc.js', '{;\n'), /0 tests ran and 2 ran on the unchanged head/);
+  unjudged(judge('t/two.test.js', 'calc.js', 'exports.add = () => process.exit(1);\n'), /0 tests ran and 2/);
   unjudged(judge('t/sub.test.js', 'calc.js', wrong), /1 tests ran and 2/);
   unjudged(judge('t/two.test.js', 't/two.test.js', two("test('a', () => {});\ntest('b', () => {});\ntest('c', () => { throw new Error('c'); });")), /3 tests ran and 2/);
   unjudged(judge('t/two.test.js', 't/two.test.js', two("test('a', () => {});")), /1 tests ran and 2/);
@@ -544,6 +544,9 @@ test('named files: no count of tests, on either run, cannot be judged', () => {
   last();
   put('exit 1\n');
   assert.match(last(), /cannot be judged: how many tests ran cannot be told/);
+  // the same count, a failed run and no failed test
+  put("echo '# tests 1'\nexit 1\n");
+  assert.match(last(), /cannot be judged: the run failed and no test did.*whole suite/);
   // go without -v counts packages, not tests
   n.checkout();
   put("printf 'ok  \\texample.com/a\\t0.2s\\n'\n");
@@ -558,11 +561,15 @@ test('testsReported: a test file that failed to load is not a failed test, in no
   const { testsReported } = require('./lib/test-command.js');
   const files = ['pkg/t/a#1.test.js'];
   for (const name of ['pkg/t/a\\#1.test.js', './pkg/t/a\\#1.test.js', '/w/pr-7/pkg/t/a\\#1.test.js', 't/a\\#1.test.js']) {
-    assert.deepEqual(testsReported(`not ok 1 - ${name}\n# tests 1\n# fail 1\n`, files), { ran: 1, failed: 0 }, name);
+    assert.deepEqual(testsReported(`not ok 1 - ${name}\n# tests 1\n# fail 1\n`, files), { ran: 0, failed: 0 }, name);
   }
   const spec = '\u2716 pkg/t/a#1.test.js (29.5ms)\n\u2139 tests 2\n\u2139 fail 2\n\u2716 failing tests:\n\u2716 pkg/t/a#1.test.js (29.5ms)\n';
-  assert.deepEqual(testsReported(spec, files), { ran: 2, failed: 1 });
+  assert.deepEqual(testsReported(spec, files), { ran: 1, failed: 1 });
   assert.deepEqual(testsReported('not ok 1 - adds\n# tests 1\n# fail 1\n', files), { ran: 1, failed: 1 });
+  // a file whose tests never ran is reported as one passed test
+  assert.deepEqual(testsReported('ok 1 - pkg/t/a\\#1.test.js\n# tests 1\n# pass 1\n', files), { ran: 0, failed: 0 });
+  assert.deepEqual(testsReported('\u2714 ./pkg/t/a#1.test.js (90.1ms)\n\u2139 tests 1\n\u2139 pass 1\n', files), { ran: 0, failed: 0 });
+  assert.deepEqual(testsReported('ok 1 - adds\n# tests 1\n# pass 1\n', files), { ran: 1, failed: 0 });
 });
 
 test('named files: this plugin\'s own runner needs no setting; another file of its name does', () => {
@@ -610,9 +617,64 @@ test('set-named-tests writes both values after checking them against the product
     assert.match(r.stderr, why);
     assert.equal(fs.readFileSync(file, 'utf8'), before);
   }
+  for (const a of [['--command', 'pytest', '--files', 'readme', 'extra'], ['--command', 'pytest', '--files'], ['--command', '--files', 'readme'], ['--command', 'a', '--command', 'b', '--files', 'readme'],
+    ['--command', 'pytest', '--files', 'readme', '--force'], ['readme', '--command', 'pytest', '--files', 'readme'], ['--command=pytest', '--files', 'readme']]) {
+    const r = set(...a);
+    assert.equal(r.status, 2, a.join(' '));
+    assert.match(r.stderr, /^usage:/);
+    assert.equal(fs.readFileSync(file, 'utf8'), before);
+  }
+  const lines = set('--command', 'pytest\nrm -rf x', '--files', 'readme');
+  assert.match(lines.stderr, /command: give --command, the one line/);
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
   const ok = set('--command', 'pytest', '--files', 'tests/**/*_test.py', '--files', 'readme');
   assert.equal(ok.status, 0, ok.stderr);
   const team = JSON.parse(fs.readFileSync(file, 'utf8'));
   assert.deepEqual([team.test_files_command, team.test_files], ['pytest', ['tests/**/*_test.py', 'readme']]);
   assert.equal(G(project, 'status', '--porcelain', '--', '.delivery/team/team.json'), '');
+});
+
+test('set-named-tests: an unknown or unreadable product is refused, and a change made while it is read is kept', () => {
+  const { setNamedTests } = require('./team-role.js');
+  const roles = [{ id: 'delivery-lead', brief: 'delivery/delivery-lead', host: 'pc', model: 'opus' }];
+  const project = repo({ '.delivery/team/team.json': '{}', '.delivery/team/hosts.json': '{ "hosts": { "pc": { "kind": "pc", "bd": "native", "headless": false, "desktop_apps": true } } }' });
+  G(project, 'init', '-q', '-b', 'main'); G(project, 'config', 'user.name', 't'); G(project, 'config', 'user.email', 't@t');
+  const file = path.join(project, '.delivery/team/team.json');
+  const write = (more) => { const t = { project: 'p', prefix: 'x', bd_host: 'pc', roles, ...more }; fs.writeFileSync(file, JSON.stringify(t)); return fs.readFileSync(file, 'utf8'); };
+  const kept = (more, why) => {
+    const before = write(more);
+    const r = setNamedTests(project, 'pytest', ['a'], {});
+    assert.match(r.out, why);
+    assert.equal(r.code, 1);
+    assert.equal(fs.readFileSync(file, 'utf8'), before);
+  };
+  kept({}, /product repository is not known/);
+  kept({ product_url: path.join(project, 'no-such-repository') }, /product could not be read to check the patterns/);
+  write({ product_url: '/p' });
+  const r = setNamedTests(project, 'pytest', ['a'], { listFiles: () => { write({ product_url: '/p', test_timeout_minutes: 7 }); return { files: ['a'] }; } });
+  assert.equal(r.code, 0, r.out);
+  const team = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.deepEqual([team.test_timeout_minutes, team.test_files_command], [7, 'pytest']);
+  write({ product_url: '/p' });
+  assert.match(setNamedTests(project, 'pytest', ['a'], { listFiles: () => { write({ product_url: '/other' }); return { files: ['a'] }; } }).out, /changed while it was being checked/);
+});
+
+test('named files: a one-test file whose test never ran is not a passed break, and a stopped run cannot be judged', () => {
+  for (const reporter of ['tap', 'spec']) {
+    const command = `"${process.execPath}" --test --test-reporter=${reporter}`;
+    const n = named({ files: { 't/one.test.js': "require(\"../one.js\");\nrequire('node:test')('one', () => {});\n", 'one.js': '' }, team: { test_files_command: command } });
+    n.checkout();
+    n.run(['test', '7']);
+    assert.equal(n.run(['test', '7', 't/one.test.js']).code, 0, reporter);
+    fs.writeFileSync(path.join(n.clone, 'one.js'), 'process.exit(0);\n');
+    const r = n.run(['test', '7', 't/one.test.js']);
+    assert.equal(r.code, 1, `${reporter}\n${r.output}`);
+    assert.match(r.lines[r.lines.length - 1], /cannot be judged: 0 tests ran and 1 ran on the unchanged head.*Run the whole suite/, reporter);
+    const stopped = { status: null, error: { code: 'ETIMEDOUT' } };
+    const t = n.run(['test', '7', 't/one.test.js'], { spawn: (cmd, args, o) => (cmd === process.execPath ? stopped : inSh(cmd, args, o)) });
+    assert.match(t.lines[t.lines.length - 1], /cannot be judged: the run was stopped after 60 minutes.*Run the whole suite/);
+    n.checkout();
+    const c = n.run(['test', '7', 't/one.test.js'], { spawn: (cmd, args, o) => (cmd === process.execPath ? stopped : inSh(cmd, args, o)) });
+    assert.match(c.lines[c.lines.length - 1], /stopped after 60 minutes, so it shows nothing/);
+  }
 });

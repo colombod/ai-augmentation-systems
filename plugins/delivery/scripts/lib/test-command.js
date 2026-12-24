@@ -71,7 +71,7 @@ const FIX = 'Set it once: "test_command" in .delivery/team/team.json, the comman
 // choose tests by file, and a command that ignored the names would run everything under their label.
 // A command ready to fill in: the values are checked before they are written (team-role.js).
 const SETTER = path.join(__dirname, '..', 'team-role.js');
-const NAMED_FIX = `this product does not say how its named test files run ("test_files_command" and "test_files" in team.json). The Delivery Manager sets both with this one command, not the reviewer:\n  node ${/\s/.test(SETTER) ? `"${SETTER}"` : SETTER} set-named-tests --project '<planning project root>' --command '<command that runs named test files, install step included>' --files '<pattern of the test files>'\nA language with no test files to name keeps the whole suite: review-run.js test <pr>\n`;
+const NAMED_FIX = `this product does not say how its named test files run ("test_files_command" and "test_files" in team.json). The Delivery Manager sets both with this one command, not the reviewer:\n  node ${/\s/.test(SETTER) ? `"${SETTER}"` : SETTER} set-named-tests --command '<command that runs named test files, install step included>' --files '<pattern of the test files>'\nA language with no test files to name keeps the whole suite: review-run.js test <pr>\n`;
 
 // This plugin's own runner takes named files. A test command that is exactly it needs no setting.
 const NAMED_FLAG = '--run-named-files';
@@ -111,26 +111,32 @@ function globToRegExp(glob) {
 }
 const isTestFile = (rel, patterns) => patterns.some((p) => globToRegExp(p).test(rel));
 
-// The failed entries of node's output (tap or spec) that are a test file itself, by its name
-function filesFailed(text, files) {
-  const names = new Set();
-  for (const m of text.matchAll(/^(?:not ok \d+ - (.+?)|\u2716 (.+?) \([\d.]+m?s\))\s*$/gm)) {
-    const name = (m[1] ? m[1].replace(/\\([\\#])/g, '$1') : m[2]).split(path.sep).join('/').replace(/^\.\//, '');
-    if (files.some((f) => name === f || name.endsWith(`/${f}`) || (/\.[cm]?[jt]s$/.test(name) && f.endsWith(`/${name}`)))) names.add(name);
+// How many top-level entries of node's output (tap or spec) are a test file itself, by its name
+function fileEntries(text, files) {
+  const passed = new Set();
+  const failed = new Set();
+  for (const m of text.matchAll(/^(?:(not )?ok \d+ - (.+?)|([\u2714\u2716]) (.+?) \([\d.]+m?s\))\s*$/gm)) {
+    const name = (m[2] ? m[2].replace(/\\([\\#])/g, '$1') : m[4]).split(path.sep).join('/').replace(/^\.\//, '');
+    if (files.some((f) => name === f || name.endsWith(`/${f}`) || (/\.[cm]?[jt]s$/.test(name) && f.endsWith(`/${name}`)))) (m[1] || m[3] === '\u2716' ? failed : passed).add(name);
   }
-  return names.size;
+  return { passed: passed.size, failed: failed.size };
 }
 
 // What a test runner's output says it ran: { ran, failed }, or null when no runner's summary is in it.
 // ran leaves out skipped and todo tests; inexact marks an output that does not count its tests. files: the
-// test files named, since node reports one that does not load as a failed test with the file's own name.
+// test files named. Node reports a file that does not load as a failed test, and one whose tests never ran
+// as a passed test, each under the file's own name: neither is a test.
 function testsReported(output, files = []) {
   const text = String(output).replace(/\x1b\[[0-9;]*m/g, '');
   const all = (re) => [...text.matchAll(re)];
   const sum = (ms, i) => ms.reduce((n, m) => n + Number(m[i] || 0), 0);
   const count = (re) => sum(all(re), 1);
   let m = all(/^(?:#|\u2139) tests (\d+)\s*$/gm); // node
-  if (m.length) return { ran: sum(m, 1) - count(/^(?:#|\u2139) skipped (\d+)/gm) - count(/^(?:#|\u2139) todo (\d+)/gm), failed: Math.max(0, count(/^(?:#|\u2139) fail (\d+)/gm) - filesFailed(text, files)) };
+  if (m.length) {
+    const own = fileEntries(text, files);
+    const less = (n, by) => Math.max(0, n - by);
+    return { ran: less(sum(m, 1) - count(/^(?:#|\u2139) skipped (\d+)/gm) - count(/^(?:#|\u2139) todo (\d+)/gm), own.passed + own.failed), failed: less(count(/^(?:#|\u2139) fail (\d+)/gm), own.failed) };
+  }
   m = all(/test result: \w+\. (\d+) passed; (\d+) failed/g); // cargo
   if (m.length) return { ran: sum(m, 1) + sum(m, 2), failed: sum(m, 2) };
   m = all(/(?:Passed|Failed)!\s+- Failed:\s+(\d+), Passed:\s+(\d+)/g); // dotnet
