@@ -208,11 +208,11 @@ test('a story never made ready is not claimed while it lacks an answer; a linked
 test('an item with no story file and no answers is claimed, but not in silence: one line for the builder, and the plan lists it', () => {
   const free = (id, over = {}) => ({ id, title: 'Tidy the import page', status: 'open', assignee: '', ...over });
   const h = harness({ beads: { a: free('ex-a'), st: free('ex-st', { labels: ['story'], metadata: { story_file: 'vault-0n9-3.md', surface: 'S1', area: 'collection', answers: CARD } }), kid: free('ex-kid', { labels: ['story'], parent: 'ex-st' }),
-    bug: free('ex-bug', { type: 'bug' }), spike: free('ex-spike', { labels: ['spike'] }), epic: free('ex-epic', { type: 'epic' }), ok: free('ex-ok', { metadata: { answers: CARD } }), fix: free('ex-fix', { labels: ['security'], metadata: { finding: 'ex-sec' } }), sec: free('ex-sec', { status: 'closed', labels: ['security', 'finding'] }) } });
+    bug: free('ex-bug', { type: 'bug' }), spike: free('ex-spike', { labels: ['spike'] }), epic: free('ex-epic', { type: 'epic' }), up: free('ex-up'), below: free('ex-below', { type: 'bug', parent: 'ex-up', status: 'blocked' }), built: free('ex-built', { labels: ['state-merged'] }), dec: free('ex-dec', { type: 'decision' }), deck: free('ex-deck', { labels: ['decision'] }), ok: free('ex-ok', { metadata: { answers: CARD } }), fix: free('ex-fix', { labels: ['security'], metadata: { finding: 'ex-sec' } }), sec: free('ex-sec', { status: 'closed', labels: ['security', 'finding'] }) } });
   const claim = (inst, id, how = '--claim') => { const r = h.bash(inst, `bd update ${id} ${how}`, { run: false }); assert.equal(r.deny, null, id); return r.told; };
   for (const id of ['ex-a', 'ex-kid']) assert.match(claim('builder-1', id), new RegExp(`^${id} has no story file and does not say why it is worth doing now\\. Go on, and send the Delivery Manager the command that supplies it: \`node .* ${id} --draws-on [^\\n]*\`$`));
   assert.match(claim('delivery-lead', 'ex-a', '--assignee dev@pc/builder-1'), /worth doing now\. Supply it: `node /);
-  for (const id of ['ex-bug', 'ex-spike', 'ex-epic', 'ex-ok', 'ex-fix']) assert.equal(claim('builder-1', id), null, id);
+  for (const id of ['ex-bug', 'ex-spike', 'ex-epic', 'ex-ok', 'ex-fix', 'ex-built', 'ex-dec', 'ex-deck']) assert.equal(claim('builder-1', id), null, id);
   const select = () => h.bash('delivery-lead', `${h.script('plan.js')} select`).out;
   assert.match(select(), /\nNo story file and no answers[^\n]*\(1\): ex-a\n {2}Run for each: `node \S+.* <item> --draws-on "/);
   assert.match(select(), /\n- ex-kid: what it draws on: missing[^\n]*\n {2}Run: `node /);

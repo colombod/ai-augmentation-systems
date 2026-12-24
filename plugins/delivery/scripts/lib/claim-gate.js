@@ -88,7 +88,7 @@ const ME = Symbol('the session itself');
 // moves: [{ kind: 'claim' | 'release' | 'close', ids, to }] in the command's order; to: the assignee a claim names, ME for
 // the session's own, null when it names none. who: lib/gate-context.js whoAmI. null, or the refusal: what holds it, then what to do
 // instead (R-46). chained: the line runs more than the moves, so the way through may stand in it already, not yet run.
-// notes: gets { id, unchecked: what was not checked } or { id, tell: a line for whoever claims it }.
+// notes: gets { id, unchecked: what was not checked, why: null for want of time } or { id, tell: a line for whoever claims it }.
 function claimProblem(moves, who, { bd, verifyRecord, ghRuns, now = Date.now(), started = Date.now(), sessions, chained = false, notes = [], store: given } = {}) {
   const run = (script, args) => require('./reviews.js').cmd(script, args, who.root);
   const deadline = started + BUDGET_MS;
@@ -96,12 +96,11 @@ function claimProblem(moves, who, { bd, verifyRecord, ghRuns, now = Date.now(), 
   const dm = who.roleId === DM;
   let paused;
   let plan = null;
-  let ciLate = false;
+  let ciWhy; // why GitHub gave no answer, null for want of time
   if (moves.some((m) => m.kind === 'claim') || new Set(moves.flatMap((m) => m.ids)).size > 4) store.preload();
   for (const { kind, ids, to } of moves) {
     for (const id of ids) {
-      let bead = null;
-      try { bead = store.show(id); } catch (err) { notes.push({ id, unchecked: kind === 'claim' ? 'whether another session has it, or something holds it' : 'whether another session has it' }); }
+      const bead = require('./bd.js').namedBead(store, id, `whether another session has it${kind === 'claim' ? ', or something holds it' : ''}`, notes);
       const holder = bead && bead.status === 'in_progress' && bead.assignee ? instanceOf(bead.assignee) : null;
       const target = to === ME ? who.instance : to ? instanceOf(to) : null;
       if (kind === 'claim') {
@@ -123,21 +122,23 @@ function claimProblem(moves, who, { bd, verifyRecord, ghRuns, now = Date.now(), 
           const gh = (...a) => {
             const left = deadline - Date.now();
             const r = ghRuns ? ghRuns(...a) : left > 500 ? AN.ghRuns(...a, { cwd: who.root, timeoutMs: Math.min(CALL_MS, left) }) : { unavailable: 'no time left' };
-            ciLate = /no time left|ETIMEDOUT/.test(r.unavailable || '');
+            if (r.unavailable) ciWhy = /no time left|ETIMEDOUT/.test(r.unavailable) ? null : `GitHub gave no answer (${r.unavailable.replace(/[.\s]+$/, '')})`;
             return r;
           };
           // no budget reading: it decides nothing here, and it reads every transcript
           const ctx = require('./waves.js').contextFor(who.root, { bd: store, team, beads: stories, verifyRecord, budget: { set: false } });
-          plan = require('./daily-plan.js').claimReader(who.root, { bd: store, team, now: new Date(now).toISOString(), stories, ctx, ci: AN.ciState(who.root, { team, gh }), verifyRecord });
+          const ci = AN.ciState(who.root, { team, gh });
+          if (ciWhy && ci.source === 'recorded') ciWhy = undefined; // the Delivery Manager's record of the build stands in
+          plan = require('./daily-plan.js').claimReader(who.root, { bd: store, team, now: new Date(now).toISOString(), stories, ctx, ci, verifyRecord });
         }
         let instances = [];
         try { instances = require('./manifest.js').expandInstances(who.team); } catch (err) { instances = []; }
         const taker = target || instanceOf(bead.assignee) || who.instance;
         held = plan.refuses(bead, { taker, role: taker === who.instance ? who.roleId : G.roleOfActor(taker, instances) });
         ask = held.length ? null : plan.unasked(bead);
-      } catch (err) { store.missed = true; }
-      if (store.missed) { notes.push({ id, unchecked: 'whether a stop, a red main, changed criteria or a missing answer holds it' }); continue; } // a hold read from half the record may be none
-      if (ciLate && !held.length) notes.push({ id, unchecked: 'whether the main build is red' });
+      } catch (err) { if (!store.missed) store.fail(err); }
+      if (store.missed) { notes.push({ id, unchecked: 'whether a stop, a red main, changed criteria or a missing answer holds it', why: store.why }); continue; } // a hold read from half the record may be none
+      if (ciWhy !== undefined && !held.length) notes.push({ id, unchecked: 'whether the main build is red', why: ciWhy });
       if (ask) notes.push({ id, tell: `${id} has no story file and does not say why it is worth doing now. ${dm ? 'Supply it' : 'Go on, and send the Delivery Manager the command that supplies it'}: ${run('ready.js', ask.replace(/^ready\.js /, ''))}` });
       if (!held.length) continue;
       // changed criteria leave the check script behind too: name the change, not what follows from it

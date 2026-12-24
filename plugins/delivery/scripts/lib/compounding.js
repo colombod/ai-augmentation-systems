@@ -79,11 +79,11 @@ function lacks(bead, ctx = {}) {
   if (jargon(nameOf(bead)) || !says(nameOf(bead))) out.push({ ask: { key: 'name', flag: '--name', what: 'its name in plain words', hint: '<what it is, as a customer says it>' }, why: 'the owner reads it: no file names or code' });
   return out;
 }
-// Work of a team that is no change to a product
-const NO_CHANGE = ['spike', 'phase-review', 'drift', 'docs', 'reality-check'];
+// Work of a team that is no change to a product, or is built already
+const NO_CHANGE = ['spike', 'phase-review', 'drift', 'docs', 'reality-check', 'decision', ...Object.values(G.STATE)];
 // The command that answers for an item nothing else asks, or null: it has no story file, so it is never made ready. A bug starts at once.
 function unasked(b) {
-  if (!asked(b) || (b.metadata || {}).story_file || isBug(b) || b.type === 'epic' || (b.labels || []).some((l) => NO_CHANGE.includes(l))) return null;
+  if (!asked(b) || (b.metadata || {}).story_file || isBug(b) || ['epic', 'decision'].includes(b.type) || (b.labels || []).some((l) => NO_CHANGE.includes(l))) return null;
   const left = lacks(b);
   return unanswered(left) ? supply(b.id, left) : null;
 }

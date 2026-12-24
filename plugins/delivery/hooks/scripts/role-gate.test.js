@@ -193,7 +193,7 @@ test('when the gate itself fails, the merge is refused in two lines and a close 
   assert.match(r, /the merge gate could not run \(the network is down\), so the merge is refused\.\nRun: .*merge-gate\.js check 478/);
   twoLines(r);
   assert.equal(s.pre('delivery-lead', `bd close ${BEAD}`, { deps: { bd: { show: boom, list: boom } } }), null);
-  assert.match(s.said.join(), new RegExp(`^Not checked, since it could not be read in time: ${BEAD}: whether it has the evidence its close needs\\. It goes ahead, and the Delivery Manager's plan lists it\\.$`));
+  assert.match(s.said.join(), new RegExp(`^Not checked, since the network is down: ${BEAD}: whether it has the evidence its close needs\\. It goes ahead, and the Delivery Manager's plan lists it\\.$`));
   // a session whose role cannot be established: the same rule
   const unclear = { kind: 'unclear', why: 'two role folders' };
   const no = s.pre('delivery-lead', MERGE, { deps: { identity: unclear } });
@@ -350,6 +350,7 @@ function stubbed(s, { gate = null } = {}) {
     fs.mkdirSync(path.join(plugin, 'scripts'), { recursive: true });
     fs.writeFileSync(path.join(plugin, 'scripts', 'watchdog.js'), ''); // what the launcher takes for a plugin
     fs.writeFileSync(path.join(plugin, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'delivery', version: '0.0.1' }));
+    fs.symlinkSync(path.join(S, 'lib'), path.join(plugin, 'scripts', 'lib'));
     if (gate) fs.writeFileSync(path.join(plugin, 'hooks', 'scripts', 'role-gate.js'), gate);
   }
   const config = path.join(s.base, 'config');
@@ -396,6 +397,12 @@ test('the stub: a gate that crashes, prints something else or is gone never bloc
     assert.equal(h.bash('delivery-lead', 'git push origin main'), null, 'a gate that is broken must not stop every push of every role');
     assert.equal(h.bash('delivery-lead', `bd close ${BEAD}`), null);
     assert.deepEqual(s.said, ['push', 'close'].map((x) => `Not checked: the role gate could not run (${why}). The ${x} goes ahead, and the Delivery Manager's plan lists it.`));
+    // the row names who and what: three that broke are three rows
+    for (const c of ['bd close -q ex-a.1 --reason "done in pr-7"', 'bd update ex-b --status in_progress && bd update 8yno.5 --claim', 'bd assign ex-c builder-2']) assert.equal(h.bash('builder-1', c), null);
+    const W = require(path.join(S, 'lib', 'warnings.js'));
+    const rows = W.list(s.root).map((w) => w.detail);
+    for (const x of ['delivery-lead went ahead with a push', `delivery-lead went ahead with a close of ${BEAD}`, 'builder-1 went ahead with a close of ex-a.1', 'builder-1 went ahead with a claim of ex-b, 8yno.5', 'builder-1 went ahead with a claim of ex-c']) assert.ok(rows.includes(`${x}: the role gate could not run (${why})`), `${x}\n${rows.join('\n')}`);
+    assert.equal(rows.length, 5);
     assert.equal(h.run('delivery-lead', 'stop', { hook_event_name: 'Stop', transcript_path: '/none' }), null);
     assert.equal(h.run('delivery-lead', 'pre', 'not json'), null);
   }

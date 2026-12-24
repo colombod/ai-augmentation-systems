@@ -417,11 +417,11 @@ test('a slow bd with 700 items: the claim, the start and a close of many are sti
     assert.match(slow(1200, () => h.bash(inst, c, { run: false })).deny || '', why, c);
     assert.deepEqual(calls(), ['list --json --limit 0 --all'], c);
   }
-  // beads that are gone cost a few reads, not the check
+  // a bead that is gone is asked for by itself, however many there are
   const goal = path.join(h.root, '.delivery', 'goal.json');
   fs.writeFileSync(goal, fs.readFileSync(goal, 'utf8').replaceAll('ev-ex-s', 'ev-ex-gone'));
-  slow(1200, () => asks(h).no('builder-1', `bd update ${ID} --claim`, /criteria changed/));
-  assert.equal(calls().length, 4);
+  slow(0, () => asks(h).no('builder-1', `bd update ${ID} --claim`, /criteria changed/));
+  assert.equal(calls().length, 13);
   // one bead alone is still released on reading it alone
   slow(0, () => asks(h).yes('builder-1', 'bd update ex-s4 --status open'));
   assert.deepEqual(calls(), ['show ex-s4 --json']);
@@ -432,7 +432,7 @@ test('a bd too slow for the check: the claim goes ahead, the builder is told in 
   const r = slow(30000, () => h.bash('builder-1', `bd update ${ID} --claim`, { run: false }));
   assert.equal(r.deny, null);
   assert.equal(r.told, `Not checked, since it could not be read in time: ${ID}: whether another session has it, or something holds it. It goes ahead, and the Delivery Manager's plan lists it.`);
-  const shown = new RegExp(`^Went ahead unchecked: 1 \\(look at each, then warnings\\.js ack <id> --reason '\\.\\.\\.'\\)\\n- w-builder-1-\\S+ builder-1 went ahead with ${ID}: whether`, 'm');
+  const shown = new RegExp(`^Went ahead unchecked: 1 \\(look at each, then warnings\\.js ack <id> --reason '\\.\\.\\.'\\)\\n- w-builder-1-\\S+ builder-1 went ahead unchecked, since it could not be read in time: ${ID}: whether`, 'm');
   assert.match(h.bash(DM, `${h.script('plan.js')} select`).out, shown);
   const T = require('../team-status.js');
   assert.match(T.renderStatus(T.teamStatus(h.root, { storyBeads: () => [] }), h.root), shown);
@@ -440,6 +440,37 @@ test('a bd too slow for the check: the claim goes ahead, the builder is told in 
   assert.equal(w.bead, ID);
   assert.equal(h.bash(DM, `${h.script('warnings.js')} ack ${w.id} --reason 'ready and free'`).code, 0);
   assert.doesNotMatch(h.bash(DM, `${h.script('plan.js')} select`).out, /unchecked/);
+});
+
+test('a short id is the bead bd takes it for, however many stand before it; one that fits several is said to be unchecked', () => {
+  const chore = (id) => ({ id, title: id, labels: ['chore'], status: 'open', type: 'bug' });
+  const list = [{ id: 'ex-vault-ph1', type: 'epic' }, chore('ex-702'), chore('ex-702.1'), chore('ex-l1.6'), chore('ex-l1.3.4'), storyBead({ id: 'ex-8yno.5', status: 'open', assignee: '', metadata: { ready_hash: 'changed' } }), chore('ex-8yno.51'), chore('ex-8yno'), storyBead({ id: 'ex-q8z7', status: 'open', assignee: '', metadata: { ready_hash: 'changed' } })];
+  const h = harness({ beads: Object.fromEntries(list.map((b) => [b.id, b])) });
+  const calls = path.join(h.root, 'calls.log');
+  const ask = (c) => { fs.rmSync(calls, { force: true }); process.env.BD_FAKE_CALLS = calls; try { return h.bash('builder-1', c, { run: false }); } finally { delete process.env.BD_FAKE_CALLS; } };
+  const lookups = () => fs.readFileSync(calls, 'utf8').split('\n').filter((l) => l.startsWith('show')).length;
+  for (const [verb, end, why] of [['close', '', /close of story 8yno\.5 refused/], ['update', ' --claim', /claim of 8yno\.5 refused: the agreed criteria changed/]]) {
+    assert.match(ask(`bd ${verb} 702.1 l1.6 l1.3.4 8yno.5${end}`).deny || '', why);
+    assert.equal(lookups(), 0, 'each is in the list under its whole id');
+    assert.match(ask(`bd ${verb} made-1 made-2 made-3 8yno.5${end}`).deny || '', why);
+    assert.match(ask(`bd ${verb} made-1 made-2 made-3 made-4 q8${end}`).deny || '', /q8 refused/, 'a part of one id, which only bd can place');
+    const r = ask(`bd ${verb} yno${end}`);
+    assert.equal(r.deny, null);
+    assert.match(r.told, /^Not checked, since Error fetching yno: ambiguous ID "yno" matches 3 issues: [^\n]*: yno: whether [^\n]* It goes ahead/);
+    assert.match(ask(`bd ${verb} yno 8yno.5${end}`).deny || '', why, 'and hides nothing of the next');
+  }
+});
+test('a short id that the list alone cannot place is left to bd', () => {
+  const T = (ids, answer) => { const asked = []; const s = BD.timedBd({ list: () => ids.map((id) => ({ id })), show: (id) => { asked.push(id); return answer; } }, Date.now() + 9000); s.preload(); return { s, asked }; };
+  // two projects in one tracker: which prefix is bd's own is its to say
+  const two = T(['old-1', 'old-2', 'old-702', 'ex-702'], { id: 'ex-702' });
+  assert.equal(two.s.show('702').id, 'ex-702');
+  assert.deepEqual(two.asked, ['702']);
+  assert.equal(two.s.show('2').id, 'old-2');
+  const one = T(['ex-1', 'ex-2', 'old-702'], null);
+  assert.equal(one.s.show('702'), null);
+  for (const id of ['a', 'b', 'c', 'd']) one.s.show(id);
+  assert.deepEqual(one.asked, ['702', 'a', 'b', 'c', 'd'], 'and never taken for gone unasked');
 });
 
 test('what could not be read is named: the rest of the tracker, GitHub alone, or another session of a release', () => {
@@ -450,10 +481,25 @@ test('what could not be read is named: the rest of the tracker, GitHub alone, or
   const good = memBd([G1, { id: 'ex-vault-ph1', labels: ['roadmap'] }]);
   const down = () => { throw new Error('bd is down'); };
   const notes = (kind, bd, unavailable = 'no gh') => { const n = []; assert.equal(CG.claimProblem([{ kind, ids: [ID], to: CG.ME }], who, { bd, notes: n, sessions: [], ghRuns: () => ({ unavailable }) }), null); return n; };
+  assert.deepEqual(notes('claim', good), [{ id: ID, unchecked: 'whether the main build is red', why: 'GitHub gave no answer (no gh)' }]);
+  assert.deepEqual(notes('claim', { ...good, list: down }), [{ id: ID, unchecked: 'whether a stop, a red main, changed criteria or a missing answer holds it', why: 'bd is down' }]);
+  assert.deepEqual(notes('claim', good, 'spawnSync gh ETIMEDOUT'), [{ id: ID, unchecked: 'whether the main build is red', why: null }]);
+  assert.deepEqual(notes('release', { show: down, list: down }), [{ id: ID, unchecked: 'whether another session has it', why: 'bd is down' }]);
+  const late = () => { throw Object.assign(new Error('spawnSync bd ETIMEDOUT'), { code: 'ETIMEDOUT' }); };
+  assert.equal(notes('release', { show: late, list: late })[0].why, null);
+  // what the Delivery Manager recorded of the build stands in for GitHub
+  require('./andon.js').append(root, { type: 'ci', result: 'green', sha: 'd478aa11' }, DM);
   assert.deepEqual(notes('claim', good), []);
-  assert.deepEqual(notes('claim', { ...good, list: down }), [{ id: ID, unchecked: 'whether a stop, a red main, changed criteria or a missing answer holds it' }]);
-  assert.deepEqual(notes('claim', good, 'spawnSync gh ETIMEDOUT'), [{ id: ID, unchecked: 'whether the main build is red' }]);
-  assert.deepEqual(notes('release', { show: down, list: down }), [{ id: ID, unchecked: 'whether another session has it' }]);
+});
+test('GitHub that refuses at once is said in the same line as one that is slow, and bd in its own words', () => {
+  const h = harness({ runs: [], beads: { 'ex-1': { id: 'ex-1', type: 'bug' } } });
+  const f = path.join(h.root, 'gh-store.json');
+  fs.rmSync(f);
+  assert.match(h.bash('builder-1', 'bd update ex-1 --claim', { run: false }).told || '', /^Not checked, since GitHub gave no answer \([^\n]+\): ex-1: whether the main build is red\. It goes ahead, and the Delivery Manager's plan lists it\.$/);
+  fs.writeFileSync(h.store, '{ broken');
+  const told = h.bash('builder-1', 'bd update ex-1 --claim', { run: false }).told;
+  assert.match(told, /^Not checked, since [^\n]*(?:JSON|SyntaxError)[^\n]*: ex-1: whether another session has it/);
+  assert.doesNotMatch(told, /in time/);
 });
 
 // ---- the command line ----
@@ -541,6 +587,7 @@ test('the real bd: its own answers give the same refusals, and a claim that is l
   const kept = (b) => ['id', 'title', 'type', 'status', 'assignee', 'parent', 'labels', 'metadata', 'description', 'acceptance_criteria', 'updated_at', 'started_at'].map((k) => b[k]);
   for (const b of real.list({ all: true })) assert.deepEqual(kept(b), kept(real.show(b.id)), b.id);
   assert.match(ask(`bd update ${ID} --claim`), /the agreed criteria changed since ready/);
+  assert.match(ask(`bd update no-1 no-2 no-3 no-4 ${ID.slice(3)} --claim`) || '', /claim of vault-0n9-3 refused: the agreed criteria changed/, 'its short id');
   for (const c of ['bd update ex-t --claim', 'bd update ex-t --status open', 'bd close ex-t', `bd assign ex-t ${B1}`]) assert.match(ask(c) || '', /builder-2 has it in progress and is live \(last move 0 min ago\)/, c);
   for (const id of ['ex-free', 'ex-spike', 'ex-gone']) assert.equal(ask(`bd update ${id} --claim`), null, id);
   spawnSync(realBd, ['update', 'ex-free', '--claim'], { cwd: root, env: { ...env, BEADS_ACTOR: B1 } });

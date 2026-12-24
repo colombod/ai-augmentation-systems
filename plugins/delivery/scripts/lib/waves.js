@@ -415,7 +415,13 @@ function selectRanked(bd, stories, ctx) {
   const seen = new Set(stories.map((b) => b.id));
   const candidates = [...stories, ...pool.filter((b) => !seen.has(b.id))].filter(candidate).filter((b) => !readyIds || readyIds.has(b.id));
   // what is ranked carries its own missing answers
-  const unasked = pool.filter((b) => b.status === 'open' && !b.assignee && !candidate(b) && ctx.unasked && ctx.unasked(b));
+  let unasked = pool.filter((b) => b.status === 'open' && !b.assignee && !candidate(b) && ctx.unasked && ctx.unasked(b));
+  if (unasked.length) {
+    // one with work under it is not itself built
+    let parents = new Set();
+    try { parents = new Set(bd.list({ all: true }).map((b) => b.parent)); } catch (err) { /* listed all the same */ }
+    unasked = unasked.filter((b) => !parents.has(b.id));
+  }
   return { ranked: rank(candidates, ctx), unasked, byId: new Map(candidates.map((b) => [b.id, b])) };
 }
 

@@ -155,16 +155,15 @@ function closeProblem(calls, who, { bd, verifyRecord, started = Date.now(), note
   store.preload();
   for (const { ids, verified } of wanted) {
     for (const id of ids) {
-      let bead = null;
-      const blindly = () => notes.push({ id, unchecked: 'whether it has the evidence its close needs' });
-      try { bead = store.show(id); } catch (err) { blindly(); }
+      const what = 'whether it has the evidence its close needs';
+      let bead = lib('bd.js').namedBead(store, id, what, notes);
       // a child takes its parent's labels from bd create --parent, and is no story for it
       if (bead && bead.parent && G.isStoryBead(bead) && !(bead.metadata || {}).story_file) { let up = null; try { up = store.show(bead.parent); } catch (err) { up = null; } bead = G.childAsRead(bead, up); }
       if (!bead || !G.isStoryBead(bead) || (bead.status === 'closed' && !verified)) continue;
       const inp = { ...C.gateInputs(who.root, bead, { bd: store, team: who.team }), recordOk: C.recordChecker(who.root, verifyRecord) };
       if ((bead.metadata || {}).story_file && !inp.story) continue;
       const d = require(path.join(SCRIPTS, 'evidence.js')).done(bead, inp);
-      if (d.ok) { if (store.missed) blindly(); continue; }
+      if (d.ok) { if (store.missed) notes.push({ id, unchecked: what, why: store.why }); continue; }
       const open = (d.criteria || []).filter((c) => !c.row && !c.waiver);
       const why = d.problem || (d.empty ? 'it has no acceptance criteria to show evidence for' : `${open.slice(0, 3).map((c) => `criterion ${c.n}: ${c.why}`).join('; ')}${open.length > 3 ? `; and ${open.length - 3} more` : ''}`);
       const next = who.roleId === 'delivery-lead'
@@ -253,7 +252,7 @@ function pre(event, deps = {}) {
     if (p) return deny(p);
   }
   const notes = [];
-  const broke = (what, err) => { notes.push({ id: `this ${what}`, unchecked: oneLine(err) }); return null; };
+  const broke = (what, err) => { notes.push({ id: `this ${what}`, unchecked: 'whether it may go ahead', why: oneLine(err) }); return null; };
   if (pushing) {
     let p = null;
     try { p = pushProblem(calls, who, { cwd: event.cwd }); } catch (err) { p = broke('push', err); }
@@ -277,14 +276,20 @@ function pre(event, deps = {}) {
 // The command goes ahead. What was not checked is said to the session in one line and recorded, where the Delivery
 // Manager's plan and the team status show it (lib/warnings.js uncheckedLines).
 function goAhead(notes, who) {
-  const by = new Map();
-  for (const n of notes) if (n.unchecked) by.set(n.unchecked, new Set(by.get(n.unchecked)).add(n.id));
-  const what = [...by].map(([text, ids]) => `${[...ids].slice(0, 5).join(', ')}${ids.size > 5 ? ` and ${ids.size - 5} more` : ''}: ${text}`).join('; ');
+  const by = new Map(); // why -> what -> ids
+  for (const n of notes.filter((x) => x.unchecked)) {
+    const why = String(n.why || 'it could not be read in time').replace(/[.\s]+$/, '');
+    const texts = by.get(why) || by.set(why, new Map()).get(why);
+    texts.set(n.unchecked, new Set(texts.get(n.unchecked)).add(n.id));
+  }
+  const named = (ids) => `${[...ids].slice(0, 5).join(', ')}${ids.size > 5 ? ` and ${ids.size - 5} more` : ''}`;
+  const what = [...by].map(([why, texts]) => `since ${why}: ${[...texts].map(([text, ids]) => `${named(ids)}: ${text}`).join('; ')}`).join('; ');
+  const beads = new Set(notes.filter((n) => n.unchecked).map((n) => n.id));
   const lines = [...new Set(notes.map((n) => n.tell).filter(Boolean))];
   if (what) {
-    lines.unshift(`Not checked, since it could not be read in time: ${what}. It goes ahead, and the Delivery Manager's plan lists it.`);
+    lines.unshift(`Not checked, ${what}. It goes ahead, and the Delivery Manager's plan lists it.`);
     const W = lib('warnings.js');
-    W.record(who.root, { kind: W.UNCHECKED, bead: by.size === 1 && [...by.values()][0].size === 1 ? [...[...by.values()][0]][0] : null, detail: `${who.instance} went ahead with ${what}`, raisedBy: who.instance, instance: who.instance });
+    W.record(who.root, { kind: W.UNCHECKED, bead: beads.size === 1 ? [...beads][0] : null, detail: `${who.instance} went ahead unchecked, ${what}`, raisedBy: who.instance, instance: who.instance });
   }
   return lines.length ? JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: lines.join('\n') } }) : '';
 }
