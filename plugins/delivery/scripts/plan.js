@@ -2,14 +2,16 @@
 // scripts/plan.js — what the team can still finish, and what to start next (R-34, R-41, R-31).
 //   plan.js budget [--json]            remaining against needed: the owner-set budget, spend so far,
 //                                      in-flight work, and each area's current wave with its reserve
-//   plan.js select [--record] [--json] ranks ready work: linked fixes and security fixes first, then by what
+//   plan.js select [--record] [--json] ranks every open item that could be next, or says why it is left
+//                                      out: linked fixes and security fixes first, then by what
 //                                      each item draws on, leaves behind and brings to a customer
-//                                      (lib/compounding.js), then score and size; the budget decides
+//                                      (lib/compounding.js), then priority, score and size; it asks for the
+//                                      answers of a few unanswered items at a time; the budget decides
 //                                      what may start now. --record (the Delivery Manager) writes the
 //                                      score and reasons on the chosen bead and the warnings in the ledger
 //   plan.js today [--json]             the Chief of Staff's ranked plan for the day, from the record only:
-//                                      owner steps due, stops, blocking unknowns, the current wave's next
-//                                      stories (select), pull requests waiting, reality checks pending; each
+//                                      owner steps due, stops, blocking unknowns, the next work
+//                                      (select), pull requests waiting, reality checks pending; each
 //                                      item names its role and its one action. Appends the dated plan record
 //   plan.js brief [--limit <n>]        the owner's briefing in plain words: outcome first, no ids, at most
 //                                      briefing_lines, ending "Ask for details on any item"
@@ -23,6 +25,9 @@ const { whoAmI, writerProblem } = require('./lib/gate-context.js');
 
 const USAGE = 'usage: plan.js budget [--json] | plan.js select [--record] [--json] | plan.js today [--json] | plan.js brief [--limit <lines>] | plan.js routed [--json]';
 const n1 = B.n1;
+const CW = require('./lib/compounding.js');
+const SHOWN = 10; // ranked items told in full
+const FEW = 5; // items with their answers that are enough to choose from
 
 function budgetLines(st, A, team) {
   const t = st.table;
@@ -78,7 +83,9 @@ async function main(argv, { cwd = process.cwd(), env = process.env, who: given, 
   }
 
   // select
-  const { ranked, unasked, byId } = W.selectRanked(bd, stories, ctx);
+  let sel;
+  try { sel = W.selectRanked(bd, stories, ctx); } catch (err) { return { code: 1, out: `plan.js: bd could not be read (${String(err.message).split('\n')[0]}).\nCheck: \`bd where\`` }; }
+  const { ranked, left, deferred, byId } = sel;
   // the typed judge, advisory: is_fix on labelled fixes, builds_on_verified on the top three
   const J = require('./lib/judge.js');
   const cfg = J.judgeConfig(who.team, env);
@@ -105,28 +112,45 @@ async function main(argv, { cwd = process.cwd(), env = process.env, who: given, 
       } catch (err) { /* advisory */ }
     }
   }
-  const chosen = ranked.find((r) => !r.refused) || null;
+  const chosen = ranked.find((r) => W.offered(r, byId.get(r.id))) || null;
   let recorded = null;
   if (recordIt) {
     const Wn = require('./lib/warnings.js');
-    for (const r of ranked) for (const w of r.warnings) Wn.record(who.root, { kind: 'selection', rule: 'R-41', bead: r.id, detail: w, raisedBy: who.instance, instance: who.instance, now });
+    for (const r of ranked.filter((x) => W.planned(byId.get(x.id)))) for (const w of r.warnings) Wn.record(who.root, { kind: 'selection', rule: 'R-41', bead: r.id, detail: w, raisedBy: who.instance, instance: who.instance, now });
     if (chosen) {
       const b = byId.get(chosen.id);
       const selection = { tier: chosen.tier, score: chosen.score, reasons: chosen.reasons, ...(chosen.judge ? { judge: chosen.judge } : {}), budget: st.set ? st.level : 'not set', at: now || new Date().toISOString(), by: who.instance || null };
       try { store.update(chosen.id, { metadata: { ...(b.metadata || {}), selection } }); recorded = chosen.id; } catch (err) { return { code: 1, out: `plan.js: the selection was not recorded on ${chosen.id} (${String(err.message).split('\n')[0]}).\nRetry: \`plan.js select --record\`` }; }
     }
   }
-  if (json) return { code: 0, out: JSON.stringify({ budget: st.set ? { level: st.level, remaining: st.remaining, free: st.free } : null, chosen: chosen && chosen.id, recorded, ranked, unasked: unasked.map((b) => b.id) }, null, 2) };
+  if (json) return { code: 0, out: JSON.stringify({ budget: st.set ? { level: st.level, remaining: st.remaining, free: st.free } : null, chosen: chosen && chosen.id, recorded, ranked, left: Object.fromEntries(Object.entries(left).map(([k, v]) => [k, v.map((b) => b.id)])), deferred: deferred.map((b) => b.id) }, null, 2) };
   const lines = [`Selection (${st.set ? `budget ${st.level}, ${B.units(st.free)} free` : 'no owner-set budget: nothing is refused on budget'}):`];
-  const tierName = { 1: 'fix', 2: 'compounding', 3: 'new area' };
-  ranked.filter((r) => !r.refused).forEach((r, i) => lines.push(`${i + 1}. ${r.id} tier ${r.tier} (${tierName[r.tier]}), score ${r.score}${r.reasons.length ? `: ${r.reasons.join('; ')}` : ''}`));
-  const refused = ranked.filter((r) => r.refused);
+  const own = who.team && who.team.prefix ? `${who.team.prefix}-` : '';
+  const ids = (list) => list.map((b) => (own && b.id.startsWith(own) ? b.id.slice(own.length) : b.id)).join(', ');
+  const called = (r) => `${r.id} "${r.title}" (${[...(r.tier === 1 ? ['fix'] : r.tier === 3 ? ['new area'] : []), `P${r.priority}`].join(', ')})`;
+  const next = ranked.filter((r) => !r.refused && !r.ask);
+  next.slice(0, SHOWN).forEach((r, i) => lines.push(`${i + 1}. ${called(r)}${r.reasons.length ? `: ${r.reasons.join('; ')}` : ''}`));
+  if (next.length > SHOWN) lines.push(`Then: ${ids(next.slice(SHOWN))}`);
+  const asks = ranked.filter((r) => r.ask && !r.held);
+  // a few are enough to choose from: while they wait nobody is asked about more, but for the most urgent
+  const few = asks.filter((r, i) => i < FEW - next.filter((x) => x.tier !== 1).length || r.priority === 0);
+  if (few.length) {
+    lines.push(`${next.length ? '' : 'No item has its answers yet. '}Answer these next (the Product Manager); the answers rank them:`);
+    for (const r of few) {
+      const say = r.worth.some(Boolean) ? [r.lacks] : [...(r.supply.includes('--leaves') ? [] : ['a small bug needs no --leaves']), ...(r.supply.includes('--name') ? ['its title is technical: add --name "<what it is, as a customer says it>"'] : [])];
+      lines.push(`- ${called(r)}${say.length ? `: ${say.join('; ')}` : ''}`);
+    }
+    lines.push(`  Run for each: ${require('./lib/reviews.js').cmd('ready.js', CW.supply('<item>', CW.ASKS.map((ask) => ({ ask }))).replace(/^ready\.js /, ''), who.root)}`, ...require('./ready.js').featureLine(who).map((l) => `  ${l}`));
+  }
+  const later = asks.filter((r) => !few.includes(r));
+  if (later.length) lines.push(`Not asked about yet (${later.length}): ${[...new Set(later.map((r) => r.priority))].sort().map((p) => `P${p}: ${ids(later.filter((r) => r.priority === p))}`).join('; ')}`);
+  const refused = ranked.filter((r) => r.held);
   if (refused.length) { lines.push('Not now:'); for (const r of refused) lines.push(`- ${r.id}: ${r.refused}`); }
-  const asked = ranked.filter((r) => r.lacks);
-  if (asked.length) { lines.push('Answers missing (the Product Manager supplies them; no item is first made ready without them):'); for (const r of asked) lines.push(`- ${r.id}: ${r.lacks}`, `  Run: ${require('./lib/reviews.js').cmd('ready.js', r.supply.replace(/^ready\.js /, ''), who.root)}`); }
-  if (unasked.length) lines.push(`No story file and no answers, so nothing asks for them (${unasked.length}): ${unasked.map((b) => b.id).join(', ')}`, `  Run for each: ${require('./lib/reviews.js').cmd('ready.js', ctx.unasked(unasked[0]).replace(/^ready\.js \S+/, '<item>'), who.root)}`);
+  const out = Object.keys(W.LEFT).filter((k) => left[k]);
+  const parked = deferred.filter((b) => !CW.unanswered(CW.lacks(b)));
+  if (out.length || deferred.length) lines.push('Left out:', ...out.map((k) => `- ${W.LEFT[k]} (${left[k].length}): ${ids(left[k])}`), ...(deferred.length ? [`- deferred (${deferred.length})${parked.length ? `, with their answers: ${ids(parked)}` : ''}`] : []));
   lines.push(...require('./lib/warnings.js').uncheckedLines(who.root));
-  const warns = ranked.flatMap((r) => r.warnings.map((w) => `${r.id}: ${w}`));
+  const warns = [...next.slice(0, SHOWN), ...few].flatMap((r) => r.warnings.map((w) => `${r.id}: ${w}`));
   if (warns.length) { lines.push('Warnings:'); for (const w of warns) lines.push(`- ${w}`); }
   if (!ranked.length) lines.push('Nothing ready.');
   if (recorded) lines.push(`Recorded the selection on ${recorded}.`);

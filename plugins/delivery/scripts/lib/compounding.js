@@ -122,12 +122,13 @@ function worth(bead, known, built) {
   const on = refs(draws);
   const there = on.some((id) => { const b = known(id); return !b || built(b); }); // what is not built yet is no investment to draw on
   if (on.length) reasons.push(`draws on ${on.join(', ')}${there ? '' : ' (not built yet)'}`);
-  const next = refs(leaves).filter((id) => !isDone(known(id)));
+  const next = refs(leaves).filter((id) => { const b = known(id); return !isDone(b) && !(b && b.status === 'deferred'); });
   const alone = !next.length && !problem(leaves, a.leaves_behind, bead);
   if (next.length) reasons.push(`${next.join(', ')} will use it`); else if (alone) reasons.push('one-off');
+  const spared = !asksOf(bead).includes(leaves) && !unanswered(lacks(bead)); // a small bug is not asked, and scores as a one-off
   const seen = reachesCustomer(bead);
   if (seen) reasons.push('reaches a customer');
-  return { order: [there ? 2 : Number(on.length > 0), next.length ? 2 : Number(alone), Number(seen)], reasons };
+  return { order: [there ? 2 : 0, next.length ? 2 : Number(alone || spared), Number(seen)], reasons };
 }
 
-module.exports = { ASKS, says, jargon, answersOf, asked, problem, lacks, unanswered, unasked, supply, lackText, reachesCustomer, sentence, plainNames, technical: (b) => jargon(nameOf(b)), worth };
+module.exports = { isBug, ASKS, NO_CHANGE, says, jargon, answersOf, asked, problem, lacks, unanswered, unasked, supply, lackText, reachesCustomer, sentence, plainNames, technical: (b) => jargon(nameOf(b)), worth };

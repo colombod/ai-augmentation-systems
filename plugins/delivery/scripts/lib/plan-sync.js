@@ -110,7 +110,7 @@ function featureMap(root, { repo, ref }, { previous, pr = null, stories = [], at
   const C = require('./codemap.js');
   const F = require('./features.js');
   const map = C.buildMap(repo, ref);
-  const features = F.featuresOf(map).map((f) => ({ id: f.id, kind: f.kind, source: f.source, anchors: f.anchors }));
+  const features = F.featuresOf(map).map((f) => ({ id: f.id, ...(f.name ? { name: f.name } : {}), kind: f.kind, source: f.source, anchors: f.anchors }));
   const planned = [];
   for (const s of stories) {
     if (['done', 'superseded'].includes(s.status)) continue;

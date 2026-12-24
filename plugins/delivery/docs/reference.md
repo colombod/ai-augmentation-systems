@@ -644,19 +644,24 @@ tight; block only on serious divergence, otherwise warn (R-34, R-36, R-41, R-23,
   `(operator tooling, not the owner):`, for example
   `From the host session (operator tooling, not the owner): ...`. The owner can still quote the
   marker, since only an opening counts.
-- **Selection.** `node ${CLAUDE_PLUGIN_ROOT}/scripts/plan.js select [--record]` ranks ready work: tier 1
-  linked fixes, then the rest by the three answers below, compared in order; between equals, tier 2 before tier 3 (new areas), then score (verified dependencies 3 each, an area or surface
+- **Selection.** `node ${CLAUDE_PLUGIN_ROOT}/scripts/plan.js select [--record]` ranks ready work, with a story or without: tier 1
+  linked fixes, then what has the three answers below, compared in order, then what lacks them (a P0 that lacks them comes first: it waits for no question); between equals, the item's priority, tier 2 before tier 3 (new areas), then score (verified dependencies 3 each, an area or surface
   with verified work, the current wave and whether it is under way, existing files changed, `reuses:`
-  entries), then size. Work of a later wave comes after the current one's. What may not start now is listed apart with its reason. With the typed
+  entries), then size. Work of a later wave comes after the current one's. What may not start now is listed apart with its reason, and every other open item under the
+  reason it is left out: shipped (a state on record, or a state label that is not a copy of its parent's), held by someone,
+  another role's, open work under it, waiting for other work; deferred ones are counted, and those that have their answers named. What is not built yet is worth no more to draw on than
+  nothing, and a deferred item is not work that will use a result. An area is one the item names
+  itself: work whose only group is its parent is never a new area. Answers are asked for until five items have them, and always for P0. With the typed
   judge on, `builds_on_verified` and `is_fix` are asked as advisory input. `--record` writes tier,
   score and reasons on the chosen bead (`metadata.selection`) and the warnings in the ledger.
 - **The three answers.** An item says what it draws on, what it leaves behind and how it reaches a customer, in its
   bead's `metadata.answers`, written by the Product Manager or the Delivery Manager: `ready.js <bead> --draws-on
   '<ids or features>' --leaves '<queued ids>' --reaches '<where its use will be seen, or ask whom>'`. A reference may
-  carry plain words, `<id> (recipe scaling)`; `--name` gives a technical title a plain one. There being none is an
+  carry plain words, `<id> (recipe scaling)`; `--name` gives a technical title a plain one, on a finished item too. There being none is an
   answer with its reason: `nothing: <why>`, `one-off: <what a customer gains>`, `nobody: <why not yet>`. A `bug` of size
-  S (its label, else its story file) needs the first and the third. Checked: an answer is not empty or a placeholder,
-  and the items and features it names exist (features at the product's HEAD); not that it is true, wise or in plain words.
+  S (its label, else its story file) needs the first and the third, and ranks as a one-off for the second. Checked: an answer is not empty or a placeholder,
+  and the items and features it names exist (features of `.delivery/feature-map.json`, which each merge writes, so a role without a product
+  checkout can name them; what it lacks is looked for at the HEAD of the role's product checkout); not that it is true, wise or in plain words.
 - **Where they are asked for.** `ready.js <bead> --record` refuses an item with no `ready_hash` that is not in progress
   or closed while an answer is missing, and prints one command for all that is missing; the same command with `--record`
   does both. Passed, it prints the line the owner reads. The role gate refuses the claim of a story with a story file
@@ -666,8 +671,8 @@ tight; block only on serious divergence, otherwise warn (R-34, R-36, R-41, R-23,
   reaches a customer, it asks the owner. The Delivery Manager's run declares the sprint (below). Without a role session it reports the impact of story files
   only (`--project .` where there is no team). Names that read the same are numbered, `A technical change (1)`.
   Not refused: an item with no story file cannot be made ready, so it starts at once. Whoever claims one with no answers
-  is told so in one line, with the command that supplies them, and `plan.js select` lists what is ready; so is a child
-  that only inherited its `story` label. The plan leaves out an item with others under it. Not told: a bug (urgent ones
+  is told so in one line, with the command that supplies them; so is a child
+  that only inherited its `story` label. Not told: a bug (urgent ones
   start at once on purpose), a linked fix, an epic, a decision, what is labelled merged, deployed or verified, and
   `spike`, `docs`, `phase-review`, `drift` and `reality-check` items. An item under way with no answers is shown to the owner as "no reason is recorded for this one".
   Whether an answer names a customer is a word rule. `nobody`, `none`, `not`, `never`, `internal` or `next` at its start,
@@ -1241,7 +1246,8 @@ judgement in between (`scripts/lib/daily-plan.js`).
   acknowledge, an open spike; an assumption is `<initiative>/<A-n>`, since ids restart per initiative; a
   result the owner decides is two items: the Chief of Staff asks the owner in a question box and records
   it, the Delivery Manager acknowledges citing that record),
-  4) the current wave's next stories by `plan.js select`, offered only when nothing holds
+  4) the next work by `plan.js select` (stories, linked fixes, urgent bugs, and other items that have their answers), under
+  the plain name the Product Manager wrote where there is one, offered only when nothing holds
   them (stop the line, the assumption gate and its area pause: a stopped area offers only its recovery
   work, a red main only fixes), at most three, 5) pull requests waiting for review or merge, with changes requested,
   with a failing build or a damaged review record, all to the Delivery Manager, 6) reality checks
