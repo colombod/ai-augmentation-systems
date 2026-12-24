@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // scripts/usage.js — the usage readings the budget uses (lib/usage.js).
 //   usage.js show [--project <root>]   weighted tokens from the role transcripts this period, and the
-//                                      status line's weekly reading when a fresh one exists
+//                                      status line's weekly reading when a fresh one exists;
+//                                      names each model counted at an assumed rate
 //   usage.js statusline                a statusLine command: reads Claude Code's status JSON on stdin,
 //                                      keeps rate_limits.seven_day as .delivery/usage/statusline.json
 //                                      and prints one short line. Opt-in: point a role session's
@@ -25,6 +26,7 @@ function show(root, { now } = {}) {
   const t = U.tokensSince(root, since);
   return [
     `Role transcripts since ${since.slice(0, 16)}: ${Math.round(t.tokens).toLocaleString('en-US')} weighted tokens in ${t.messages} replies across ${t.files} files${t.unreadable ? ` (${t.unreadable} unreadable lines skipped)` : ''}${t.note ? `; ${t.note}` : ''}.`,
+    ...(t.assumed.length ? [`Rate assumed (counted at the Sonnet rate) for a model the rate table does not know: ${t.assumed.join(', ')}.`] : []),
     snap ? `Status line: ${snap.usedPct}% of the weekly allowance used, resets ${snap.resetsAt.slice(0, 16)} (read ${snap.at.slice(0, 16)}).` : 'Status line: no fresh weekly reading (usage.js statusline is not wired, or the account reports none).',
   ].join('\n');
 }
