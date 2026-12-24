@@ -1053,3 +1053,36 @@ test('a damaged goal sheet holds the team, says what is damaged and how to repai
     assert.equal(pausedAt(t), false);
   }
 });
+
+// an input in the form stored before the confirmation contract, added to the chain of a host
+function oldCapture(t, text, { host = 'pc', captured = Date.now() } = {}) {
+  const dir = path.join(LOG.opDir(t.root), 'inputs', host);
+  fs.mkdirSync(dir, { recursive: true });
+  const seq = LOG.listInputs(t.root).filter((e) => e.host === host).length + 1;
+  const name = fs.readdirSync(dir).find((f) => f.endsWith('.ndjson')) || '2026-12.ndjson';
+  return require('./lib/chain.js').appendEntry(path.join(dir, name), { id: `in-${host}-${String(seq).padStart(6, '0')}`, host, ts: new Date(Date.now() + 30 * 60e3).toISOString(), captured_at: new Date(captured).toISOString(),
+    session_id: 's1', instance: 'chief-of-staff', role: 'chief-of-staff', source: 'human', text: 'Yes', text_sha256: require('crypto').createHash('sha256').update('Yes').digest('hex'), ext_id: `old-${seq}`, uuid: null, transcript_ref: null,
+    asked: { via: 'AskUserQuestion', question: text, options: ['Yes', 'No'], multiSelect: false } }).id;
+}
+test('a capture from before the confirmation contract counts where the store was that old when it was stored', () => {
+  const yes = (t, o) => { const { q, text } = t.ask('idle_minutes', '40'); return t.decide(oldCapture(t, text, o), 'Yes', 'goal:idle_minutes=40', [q]); };
+  const set = (t, record) => Goal.set({ root: t.root, who: COS, field: 'idle_minutes', value: '40', record });
+  const old = project();
+  assert.equal(set(old, yes(old)).ok, true);
+  // the store goes on under the contract: the older one counts as before
+  assert.equal(ownerSets(old, 'briefing_lines', '9').ok, true);
+  assert.equal(Goal.value(old.root, 'idle_minutes', { warn: false }), 40);
+  // stored after the first one under the contract, or after an input with the later by_person mark: by the order of the chain, and by time across hosts
+  for (const first of [(t) => ownerSets(t, 'briefing_lines', '9'), (t) => t.say('good morning')]) {
+    for (const o of [{}, { captured: Date.now() - 9e8 }]) {
+      const t = project();
+      first(t);
+      const r = set(t, yes(t, o));
+      assert.equal(r.ok, false);
+      assert.match(r.error, /unresolved: a capture with no contract counts where it was stored before the store's first one under the contract/);
+    }
+  }
+  const entries = (list) => list.map(([host, seq, at, more]) => ({ id: `in-${host}-00000${seq}`, host, captured_at: at, ...more }));
+  const [a, b, c] = entries([['pc', 1, '2026-11-01T00:00:00Z', { asked: { via: 'AskUserQuestion' } }], ['mini', 1, '2026-11-02T00:00:00Z', { asked: { contract: 'delivery.confirmation/1' } }], ['pc', 2, '2026-11-03T00:00:00Z', { asked: { via: 'AskUserQuestion' } }]]);
+  assert.deepEqual([a, c].map(LOG.beforeContract([a, b, c])), [true, false]);
+});

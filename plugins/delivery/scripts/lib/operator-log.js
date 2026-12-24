@@ -407,6 +407,21 @@ function personCheck(entries) {
   };
 }
 
+// Whether a stored question box answer dates from before the confirmation contract (lib/confirmation.js): (entry) =>
+// true or false. It does when it was stored before the store's first entry that is under the contract or carries
+// by_person, which came later. The chain's order wins here too: an entry that stands after such a one is not older.
+function beforeContract(entries) {
+  const seqOf = (e) => (parseId(e.id) || { seq: 0 }).seq;
+  const first = new Map();
+  let from = Infinity;
+  for (const e of entries) {
+    if (!((e.asked && e.asked.contract !== undefined) || typeof e.by_person === 'boolean')) continue;
+    if (!(first.get(e.host) <= seqOf(e))) first.set(e.host, seqOf(e));
+    from = Math.min(from, Date.parse(e.captured_at) || Infinity);
+  }
+  return (e) => !(first.get(e.host) <= seqOf(e)) && !(Date.parse(e.captured_at) >= from);
+}
+
 // Chain, sequence and text checks for one host, without consulting heads.
 function verifyHostRaw(projectRoot, host) {
   let prev = '0';
@@ -565,4 +580,4 @@ function unpublished(projectRoot, opts = {}) {
   return store.unpublished(projectRoot, { filter });
 }
 
-module.exports = { roleBoundary, roleSince, headsProblem, unpublished, dropHead, lastPublishReason, syncTranscript, recordInputs, getInput, listInputs, personCheck, verifyInputs, publish, refresh, safeHost, parseId, listHosts, readHeads, setHead, opDir };
+module.exports = { roleBoundary, roleSince, headsProblem, unpublished, dropHead, lastPublishReason, syncTranscript, recordInputs, getInput, listInputs, personCheck, beforeContract, verifyInputs, publish, refresh, safeHost, parseId, listHosts, readHeads, setHead, opDir };

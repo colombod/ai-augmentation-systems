@@ -244,6 +244,8 @@ function recordProblem(root, field, value, record, verifyRecord, judge, windowHo
     }
     if (c.verdict === 'unresolved') return `confirmation ${input.id} unresolved: ${c.reason}`;
     if (c.verdict !== 'verified') return `confirmation ${input.id} refused: ${c.reason}`;
+    const L = require('./operator-log.js');
+    if (c.major === 0 && !L.beforeContract(L.listInputs(root))(input)) return `confirmation ${input.id} unresolved: a capture with no contract counts where it was stored before the store's first one under the contract`;
     const a = C.fieldsOf(input.asked);
     // the owner's Yes counts for the question they were shown, whole: a /1 confirmation gives it from this machine's own
     // transcript, where nothing was taken out of a path; a capture from before the contract, only as it was stored
