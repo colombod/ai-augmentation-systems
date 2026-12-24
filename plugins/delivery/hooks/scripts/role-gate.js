@@ -10,6 +10,7 @@
 //       (scripts/evidence.js done, what `evidence.js check` prints);
 //     - a bead is not claimed, or handed to somebody, while the owner's pause, a stop or an unready story holds it, and
 //       another session's live claim is not taken, released or closed (scripts/lib/claim-gate.js).
+//     What goes ahead without its check is told to the session in one line and recorded (goAhead).
 //   role-gate.js stop   Stop: a message of the owner's that may ask for a stop is not passed over (passed-stop.js); an
 //                       answer a peer session asked for is sent (owed-reply.js). Each once.
 // Which session runs it is read from the processes above it (scripts/lib/session-identity.js), never from the
@@ -135,8 +136,12 @@ function closeOf(words) {
   return null;
 }
 
+// The tracker for one command, held to a deadline that the stub's own limit leaves room for (lib/role-hook.js LIMIT_MS)
+const CLOSE_MS = 14000;
+const storeFor = (who, bd, started, closing) => { const B = lib('bd.js'); return B.timedBd(bd || B.makeBd({ cwd: who.root }), started + (closing ? CLOSE_MS : lib('claim-gate.js').BUDGET_MS)); };
+
 // null, or why the story may not close. A bead or story file that cannot be read goes ahead (fail open).
-function closeProblem(calls, who, { bd, verifyRecord } = {}) {
+function closeProblem(calls, who, { bd, verifyRecord, started = Date.now(), notes = [], store = storeFor(who, bd, started, true) } = {}) {
   const wanted = calls.map(closeOf).filter(Boolean);
   if (!wanted.length) return null;
   const blind = wanted.filter((w) => !w.named);
@@ -147,18 +152,18 @@ function closeProblem(calls, who, { bd, verifyRecord } = {}) {
   const G = lib('gates.js');
   const C = lib('gate-context.js');
   const R = lib('reviews.js');
-  const store = bd || lib('bd.js').makeBd({ cwd: who.root, timeoutMs: 5000 });
+  store.preload();
   for (const { ids, verified } of wanted) {
     for (const id of ids) {
-      let bead = null;
-      try { bead = store.show(id); } catch (err) { bead = null; }
+      const what = 'whether it has the evidence its close needs';
+      let bead = lib('bd.js').namedBead(store, id, what, notes);
       // a child takes its parent's labels from bd create --parent, and is no story for it
       if (bead && bead.parent && G.isStoryBead(bead) && !(bead.metadata || {}).story_file) { let up = null; try { up = store.show(bead.parent); } catch (err) { up = null; } bead = G.childAsRead(bead, up); }
       if (!bead || !G.isStoryBead(bead) || (bead.status === 'closed' && !verified)) continue;
       const inp = { ...C.gateInputs(who.root, bead, { bd: store, team: who.team }), recordOk: C.recordChecker(who.root, verifyRecord) };
       if ((bead.metadata || {}).story_file && !inp.story) continue;
       const d = require(path.join(SCRIPTS, 'evidence.js')).done(bead, inp);
-      if (d.ok) continue;
+      if (d.ok) { if (store.missed) notes.push({ id, unchecked: what, why: store.why }); continue; }
       const open = (d.criteria || []).filter((c) => !c.row && !c.waiver);
       const why = d.problem || (d.empty ? 'it has no acceptance criteria to show evidence for' : `${open.slice(0, 3).map((c) => `criterion ${c.n}: ${c.why}`).join('; ')}${open.length > 3 ? `; and ${open.length - 3} more` : ''}`);
       const next = who.roleId === 'delivery-lead'
@@ -193,12 +198,12 @@ function moveOf(words) {
 }
 
 // null, or why a bead may not be taken, released or closed by this session
-function claimProblem(calls, who, { bd, verifyRecord, ghRuns, sessions, started } = {}) {
+function claimProblem(calls, who, deps = {}) {
   const moves = calls.map(moveOf).filter((m) => m && (m.kind === 'claim' || who.roleId !== 'delivery-lead'));
   if (!moves.length) return null;
   // a close that names no bead was refused above
   if (moves.some((m) => !m.named && m.kind !== 'close')) return 'which beads this claims or releases cannot be read, so whether one is held or stopped cannot be checked.\nWrite the bead ids out in the command (bd update <id> <id> --claim): no variable, no $(...), no xargs, no bead left for bd to pick.';
-  return lib('claim-gate.js').claimProblem(moves, who, { bd, verifyRecord, ghRuns, sessions, started, chained: calls.length > moves.length });
+  return lib('claim-gate.js').claimProblem(moves, who, { ...deps, chained: calls.length > moves.length });
 }
 
 // ---- the hook ----
@@ -246,22 +251,47 @@ function pre(event, deps = {}) {
     try { p = mergeProblem(calls, who, { ...deps, mcp }); } catch (err) { p = unread(oneLine(err)); }
     if (p) return deny(p);
   }
+  const notes = [];
+  const broke = (what, err) => { notes.push({ id: `this ${what}`, unchecked: 'whether it may go ahead', why: oneLine(err) }); return null; };
   if (pushing) {
     let p = null;
-    try { p = pushProblem(calls, who, { cwd: event.cwd }); } catch (err) { p = null; }
+    try { p = pushProblem(calls, who, { cwd: event.cwd }); } catch (err) { p = broke('push', err); }
     if (p) return deny(p);
   }
+  // one reading of the tracker for both
+  const asked = { ...deps, started, notes, store: storeFor(who, deps.bd, started, closing) };
   if (closing) {
     let p = null;
-    try { p = closeProblem(calls, who, deps); } catch (err) { p = null; }
+    try { p = closeProblem(calls, who, asked); } catch (err) { p = broke('close', err); }
     if (p) return deny(p);
   }
   if (moving) {
     let p = null;
-    try { p = claimProblem(calls, who, { ...deps, started }); } catch (err) { p = null; }
+    try { p = claimProblem(calls, who, asked); } catch (err) { p = broke('claim', err); }
     if (p) return deny(p);
   }
-  return '';
+  return goAhead(notes, who);
+}
+
+// The command goes ahead. What was not checked is said to the session in one line and recorded, where the Delivery
+// Manager's plan and the team status show it (lib/warnings.js uncheckedLines).
+function goAhead(notes, who) {
+  const by = new Map(); // why -> what -> ids
+  for (const n of notes.filter((x) => x.unchecked)) {
+    const why = String(n.why || 'it could not be read in time').replace(/[.\s]+$/, '');
+    const texts = by.get(why) || by.set(why, new Map()).get(why);
+    texts.set(n.unchecked, new Set(texts.get(n.unchecked)).add(n.id));
+  }
+  const named = (ids) => `${[...ids].slice(0, 5).join(', ')}${ids.size > 5 ? ` and ${ids.size - 5} more` : ''}`;
+  const what = [...by].map(([why, texts]) => `since ${why}: ${[...texts].map(([text, ids]) => `${named(ids)}: ${text}`).join('; ')}`).join('; ');
+  const beads = new Set(notes.filter((n) => n.unchecked).map((n) => n.id));
+  const lines = [...new Set(notes.map((n) => n.tell).filter(Boolean))];
+  if (what) {
+    lines.unshift(`Not checked, ${what}. It goes ahead, and the Delivery Manager's plan lists it.`);
+    const W = lib('warnings.js');
+    W.record(who.root, { kind: W.UNCHECKED, bead: beads.size === 1 ? [...beads][0] : null, detail: `${who.instance} went ahead unchecked, ${what}`, raisedBy: who.instance, instance: who.instance });
+  }
+  return lines.length ? JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: lines.join('\n') } }) : '';
 }
 
 function stop(event, deps = {}) {

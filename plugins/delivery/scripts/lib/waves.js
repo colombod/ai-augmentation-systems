@@ -13,6 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const G = require('./gates.js');
 const B = require('./budget.js');
+const CW = require('./compounding.js');
 
 const FIX_LABELS = ['bug', 'security'];
 const waveOf = (b) => {
@@ -282,7 +283,8 @@ function claimFindings(bead, { beads = [], budget = { set: false }, team, fix = 
 }
 
 // ---- selection (R-41) ----
-// Ranks ready candidates: tier 1 linked fixes, tier 2 compounding work by score, tier 3 new areas;
+// Ranks ready candidates: tier 1 linked fixes, then the rest by what they draw on, leave behind and bring to a customer
+// (lib/compounding.js), a later wave after the current one; equal there, tier 2 before tier 3 (new areas), score, size;
 // budget-scaled admission holds what may not start now. ctx as claimFindings plus storyOf(bead),
 // fixOf(bead), reasonOf(area). Returns [{ id, tier, score, reasons, refused, warnings }].
 function rank(candidates, { beads = [], budget = { set: false }, team, storyOf = () => null, fixOf = () => ({ ok: false }), reasonOf = () => null, gateBlocks = () => [], checkedAreas = null, needsCheck } = {}) {
@@ -322,6 +324,10 @@ function rank(candidates, { beads = [], budget = { set: false }, team, storyOf =
     const reuses = require('./plan-docs.js').listValue(story && story.meta && story.meta.reuses);
     if (reuses.length) { score += Math.min(2, reuses.length); reasons.push(`reuses ${reuses.join(', ')}`); }
     if (isNew) reasons.push(`new area ${area}`);
+    // what it draws on, leaves behind and brings to a customer (R-41), compared in that order; size only breaks ties
+    const w3 = CW.worth(c, (id) => beads.find((b) => b.id === id) || null, built);
+    reasons.push(...w3.reasons);
+    const lacks = CW.lacks({ ...c, size: story && story.meta && story.meta.size });
     // admission: the same findings lib/daily-plan.js claimAdmission reads, so select and the Delivery
     // Manager's pass offer the same work (review I-5)
     const reason = isNew ? reasonOf(area) : null;
@@ -331,9 +337,10 @@ function rank(candidates, { beads = [], budget = { set: false }, team, storyOf =
     if (!refused) for (const x of found) if (['new-area', 'new-area-lean', 'outside-wave'].includes(x.code)) warnings.push(x.detail);
     if (reason) reasons.push(`area reason: ${reason.by}`);
     const est = B.estimate(c, { t, team });
-    return { id: c.id, title: c.title, tier, score, reasons, refused, warnings, estimate: est.units };
+    return { id: c.id, title: c.title, tier, score, reasons, refused, warnings, estimate: est.units, worth: w3.order, ...(lacks.length ? { lacks: CW.lackText(lacks), supply: CW.supply(c.id, lacks) } : {}), waits: Boolean(w && x.current && w > x.current) };
   });
-  return out.sort((p, q) => (Boolean(p.refused) - Boolean(q.refused)) || (p.tier - q.tier) || (q.score - p.score) || String(p.id).localeCompare(String(q.id)));
+  const by = (p, q) => q.worth.reduce((n, v, i) => n || v - p.worth[i], 0);
+  return out.sort((p, q) => (Boolean(p.refused) - Boolean(q.refused)) || ((q.tier === 1) - (p.tier === 1)) || (p.waits - q.waits) || by(p, q) || (p.tier - q.tier) || (q.score - p.score) || (p.estimate - q.estimate) || String(p.id).localeCompare(String(q.id)));
 }
 
 // Fix beads in progress that are not stories: they hold budget too (Copilot 726)
@@ -368,6 +375,7 @@ function contextFor(root, { bd, team, beads = [], verifyRecord, budget, now, dea
     }
     return covers.get(b.id);
   };
+  const fixOf = (b, story) => fixLink(b, story === undefined ? storyOf(b) : story, { root, beadOf, ownerRecord: (id) => C.ownerRecord(root, id, verifyRecord), byStoryId: (sid) => beads.find((x) => G.isStoryBead(x) && String((x.metadata || {}).story || '') === sid) || null });
   return {
     beads, team, builders, storyOf, needsCheck,
     checkedAreas: G.checkedAreas(root, beads),
@@ -378,11 +386,16 @@ function contextFor(root, { bd, team, beads = [], verifyRecord, budget, now, dea
       try {
         const inp = C.gateInputs(root, b, { bd, team });
         const isStory = G.isStoryBead(b);
-        return [...(isStory && inp.story ? G.readyFindings({ story: inp.story, surfaces: inp.surfaces, surfaceMissing: inp.surfaceMissing, bead: b, checkScript: inp.checkScript }) : []),
+        // never made ready, and it does not say why it is worth doing now; a linked fix does not wait for that
+        const left = isStory && inp.story && CW.asked(b) && !fixOf(b).ok ? CW.lacks({ ...b, size: inp.story.meta.size }) : [];
+        return [...(CW.unanswered(left) ? [{ level: 'block', code: 'answers-missing', rule: 'R-41', detail: `it lacks an answer (${CW.lackText(left)})`, supply: CW.supply(b.id, left) }] : []),
+          ...(isStory && inp.story ? G.readyFindings({ story: inp.story, surfaces: inp.surfaces, surfaceMissing: inp.surfaceMissing, bead: b, checkScript: inp.checkScript }) : []),
           ...G.claimDivergence({ story: isStory ? inp.story : null, isStory, bead: b, parent: inp.parent, parentStory: inp.parentStory })].filter((x) => x.level === 'block');
       } catch (err) { return []; }
     },
-    fixOf: (b, story) => fixLink(b, story === undefined ? storyOf(b) : story, { root, beadOf, ownerRecord: (id) => C.ownerRecord(root, id, verifyRecord), byStoryId: (sid) => beads.find((x) => G.isStoryBead(x) && String((x.metadata || {}).story || '') === sid) || null }),
+    fixOf,
+    // the command that answers for an item no gate asks (lib/compounding.js), or null
+    unasked: (b) => { const cmd = CW.unasked(b); return cmd && !fixOf(b).ok ? cmd : null; },
     reasonOf: (area) => areaReason(root, area, { ownerRecord: (id) => C.ownerRecord(root, id, verifyRecord), ownerAreas }),
     filesOf: (b) => ((storyOf(b) || {}).files || []),
   };
@@ -392,7 +405,7 @@ function contextFor(root, { bd, team, beads = [], verifyRecord, budget, now, dea
 const candidate = (b) => b && b.status === 'open' && !b.assignee && !finished(b) && (G.isStoryBead(b) || FIX_LABELS.some((l) => (b.labels || []).includes(l)));
 
 // What select ranks: bd's own readiness (no open blocker) when the store has it; fix beads need not be
-// stories. { ranked, byId }; plan.js select and the daily plan (lib/daily-plan.js) read the same ranking.
+// stories. { ranked, unasked, byId }; plan.js select and the daily plan (lib/daily-plan.js) read the same ranking.
 function selectRanked(bd, stories, ctx) {
   let pool;
   let readyIds = null;
@@ -401,7 +414,15 @@ function selectRanked(bd, stories, ctx) {
   } catch (err) { pool = []; readyIds = new Set(); }
   const seen = new Set(stories.map((b) => b.id));
   const candidates = [...stories, ...pool.filter((b) => !seen.has(b.id))].filter(candidate).filter((b) => !readyIds || readyIds.has(b.id));
-  return { ranked: rank(candidates, ctx), byId: new Map(candidates.map((b) => [b.id, b])) };
+  // what is ranked carries its own missing answers
+  let unasked = pool.filter((b) => b.status === 'open' && !b.assignee && !candidate(b) && ctx.unasked && ctx.unasked(b));
+  if (unasked.length) {
+    // one with work under it is not itself built
+    let parents = new Set();
+    try { parents = new Set(bd.list({ all: true }).map((b) => b.parent)); } catch (err) { /* listed all the same */ }
+    unasked = unasked.filter((b) => !parents.has(b.id));
+  }
+  return { ranked: rank(candidates, ctx), unasked, byId: new Map(candidates.map((b) => [b.id, b])) };
 }
 
 module.exports = { currentWave, selectRanked, contextFor, waveOf, areas, waveLine, overlap, fixLink, roadmapAreas, areaReason, claimFindings, rank, candidate, FIX_LABELS, finished, built };

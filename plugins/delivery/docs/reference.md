@@ -119,13 +119,13 @@ session its role and keep it:
 
     `bd create --parent` copies the parent's labels, `story` with them: a bead under a story that names no `story_file` is read as work under it, here, at its close and in the plan.
 
-    Waves, budget and new areas stay warnings. The ids have to be written out, as for a close, so `bd ready --claim` and `bd close --claim-next` are refused. When bd, GitHub or the facts cannot be read in 9 seconds, the claim goes ahead, as a close does: it can be taken back. The pause does not need bd.
+    Waves, budget and new areas stay warnings. The ids have to be written out, as for a close, so `bd ready --claim` and `bd close --claim-next` are refused. The gate reads the whole tracker in one `bd list` and answers from it, so its size costs no more reads. A short id (`8yno.5`) is the bead `bd` takes it for; what the list cannot place is asked of `bd` by itself, and an id that fits several counts as not read. When bd, GitHub or the facts cannot be read in 9 seconds (14 for a close), the command goes ahead: it can be taken back. It is not silent: the session is told in one line what was not checked and why (no time, or what `bd` or GitHub answered, such as a `gh` that is not signed in while no build state is recorded), and it is recorded in the warnings ledger (kind `unchecked`), which `plan.js select` and the team status list until the Delivery Manager acknowledges it. The pause does not need bd.
   - *A stop passed over.* A turn that heard words of the owner's that may ask for a stop (a short list of verbs, coarse on purpose:
     `owner-words.js mayStop`) and did nothing about them comes back once for each message, with three ways on: carry the stop
     out (a role that may not: send it to the Chief of Staff), ask with the question box, or go on because it was not about stopping the
     team. It holds and marks nothing. A turn that carried a stop out and did not tell the owner comes back once too.
   - *Answer.* A turn that a peer's message started and that asks something, ending with no `SendMessage` to that peer, comes back once. The watchdog's wake, a subagent's hand-back and a message that is itself an answer ask for nothing.
-  - When the gate cannot run (a crash, a time-out, something unreadable), a merge is refused with the command to run instead and everything else goes ahead; at the limit the gate's `gh` or `bd` is stopped with it. A command over 131,072 characters is not read: it is refused when it names a merge. The stub always exits 0. It judges nothing else: no kill, no `systemctl`, no settings, no plugin install or removal.
+  - When the gate cannot run (a crash, a time-out, something unreadable), a merge is refused with the command to run instead and everything else goes ahead, told and recorded as above with the role and the ids the command names; at the limit the gate's `gh` or `bd` is stopped with it. A command over 131,072 characters is not read: it is refused when it names a merge. The stub always exits 0. It judges nothing else: no kill, no `systemctl`, no settings, no plugin install or removal.
   - Not seen: a command word held in a variable (`$GH pr merge`), an alias or a function, a script file or another interpreter's code (`python -c`, `node -e`), `find -exec`, `ssh`, a here-string, a here-document given to a whole group or loop that holds a shell, a script that reaches a shell another way (text that `printf` builds from its format and pipes to `bash`; `bash /dev/stdin <<E`; `source /dev/stdin <<E`; `. <(echo ...)`), a git alias, `GIT_DIR=` before a push, a branch written through GitHub's own API, `bd batch`, `bd sql`, `bd create --assignee`, `bd defer`. A folder the owner has not trusted, or whose settings were edited, runs no hook. Branch protection on GitHub is what holds against those.
   - Existing folders get it at the next prepare: `upgrade-teams.js` prepares every folder on the host, and `start.js --migrate` names one without it. Until then a folder works as before.
 - **`/delivery:team`** compares the roster with the manifest (live, stale, missing, wrong model),
@@ -373,7 +373,7 @@ writes nothing. `ready.js <bead> --record` stamps the hash of the criteria and t
 records what is still wrong as warnings and resolves the ready warnings it no longer finds;
 re-recording changed criteria needs `--owner-record <dec-...>` that `operator.js verify` accepts and
 drops an earlier `state-verified`. A plain `bd update --claim` is refused only for changed criteria, an
-unknown surface or no planned reality check, not for the rest of this check. With the typed judge on, `shippable_unit` is asked too; a `partial` or
+unknown surface, no planned reality check, or missing answers on a story never made ready ("The three answers"), not for the rest of this check. With the typed judge on, `shippable_unit` is asked too; a `partial` or
 `no` is a warning, never a block.
 
 **Evidence and the done gate.** `node ${CLAUDE_PLUGIN_ROOT}/scripts/evidence.js add <bead> --criterion <n>
@@ -640,11 +640,34 @@ tight; block only on serious divergence, otherwise warn (R-34, R-36, R-41, R-23,
   `From the host session (operator tooling, not the owner): ...`. The owner can still quote the
   marker, since only an opening counts.
 - **Selection.** `node ${CLAUDE_PLUGIN_ROOT}/scripts/plan.js select [--record]` ranks ready work: tier 1
-  linked fixes, tier 2 compounding work by score (verified dependencies 3 each, an area or surface
+  linked fixes, then the rest by the three answers below, compared in order; between equals, tier 2 before tier 3 (new areas), then score (verified dependencies 3 each, an area or surface
   with verified work, the current wave and whether it is under way, existing files changed, `reuses:`
-  entries), tier 3 new areas. What may not start now is listed apart with its reason. With the typed
+  entries), then size. Work of a later wave comes after the current one's. What may not start now is listed apart with its reason. With the typed
   judge on, `builds_on_verified` and `is_fix` are asked as advisory input. `--record` writes tier,
   score and reasons on the chosen bead (`metadata.selection`) and the warnings in the ledger.
+- **The three answers.** An item says what it draws on, what it leaves behind and how it reaches a customer, in its
+  bead's `metadata.answers`, written by the Product Manager or the Delivery Manager: `ready.js <bead> --draws-on
+  '<ids or features>' --leaves '<queued ids>' --reaches '<where its use will be seen, or ask whom>'`. A reference may
+  carry plain words, `<id> (recipe scaling)`; `--name` gives a technical title a plain one. There being none is an
+  answer with its reason: `nothing: <why>`, `one-off: <what a customer gains>`, `nobody: <why not yet>`. A `bug` of size
+  S (its label, else its story file) needs the first and the third. Checked: an answer is not empty or a placeholder,
+  and the items and features it names exist (features at the product's HEAD); not that it is true, wise or in plain words.
+- **Where they are asked for.** `ready.js <bead> --record` refuses an item with no `ready_hash` that is not in progress
+  or closed while an answer is missing, and prints one command for all that is missing; the same command with `--record`
+  does both. Passed, it prints the line the owner reads. The role gate refuses the claim of a story with a story file
+  that was never made ready and lacks an answer, and `plan.js select` lists it under Not now; a linked fix may start.
+  An item made ready before goes on, and work in progress changes hands. `ready.js --sprint <bead or story file>...`
+  prints, in a role session, the lines for the owner and every missing answer; when every item has its answers and none
+  reaches a customer, it asks the owner. It records nothing. Without a role session it reports the impact of story files
+  only (`--project .` where there is no team). Names that read the same are numbered, `A technical change (1)`.
+  Not refused: an item with no story file cannot be made ready, so it starts at once. Whoever claims one with no answers
+  is told so in one line, with the command that supplies them, and `plan.js select` lists what is ready; so is a child
+  that only inherited its `story` label. The plan leaves out an item with others under it. Not told: a bug (urgent ones
+  start at once on purpose), a linked fix, an epic, a decision, what is labelled merged, deployed or verified, and
+  `spike`, `docs`, `phase-review`, `drift` and `reality-check` items. An item under way with no answers is shown to the owner as "no reason is recorded for this one".
+  Whether an answer names a customer is a word rule. `nobody`, `none`, `not`, `never`, `internal` or `next` at its start,
+  or words such as "only the team" and "customers will not see it", count as no customer. When the rule errs, it is meant
+  to err towards asking the owner; an answer that says it in words it does not know is read as a place.
 
 ### Assumptions and spikes
 

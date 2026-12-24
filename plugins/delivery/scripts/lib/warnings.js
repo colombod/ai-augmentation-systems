@@ -117,4 +117,12 @@ function summary(warnings, now) {
   return { total: warnings.length, open: open.length, acked: warnings.length - open.length, byKind, overdue };
 }
 
-module.exports = { JOB, record, ack, resolve, list, summary, dirOf, instanceOf, OVERDUE_HOURS };
+// What the role gate let through because it could not read enough to check it (hooks/scripts/role-gate.js, lib/role-hook.js)
+const UNCHECKED = 'unchecked';
+// the lines of the plan and the team status, or none
+function uncheckedLines(root) {
+  const open = list(root).filter((w) => !w.acked_by && w.kind === UNCHECKED);
+  return open.length ? [`Went ahead unchecked: ${open.length} (look at each, then warnings.js ack <id> --reason '...')`, ...open.slice(-10).map((w) => `- ${w.id} ${w.detail}`)] : [];
+}
+
+module.exports = { JOB, UNCHECKED, uncheckedLines, record, ack, resolve, list, summary, dirOf, instanceOf, OVERDUE_HOURS };

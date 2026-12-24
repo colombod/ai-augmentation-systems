@@ -258,7 +258,7 @@ test('ready.js --sprint prints each story\'s share for the one question at decla
   fs.writeFileSync(path.join(product, '.delivery', 'features.json'), JSON.stringify({ features: [{ id: 'solo', name: 'solo', anchors: ['src/a.js'] }] }));
   execFileSync('git', ['init', '-q'], { cwd: product });
   g2(product);
-  const apart = await ready.main(['--sprint', file], { cwd: root, env, who: { ...whoFor(root, 'delivery-lead'), roleDir } });
+  const apart = await ready.main(['--sprint', file], { cwd: root, env, bd: memBd([storyBead()]), who: { ...whoFor(root, 'delivery-lead'), roleDir } });
   assert.match(apart.out, /1\/1 live features affected: solo/);
   assert.equal((await ready.main(['--sprint', path.join(root, 'none.md'), '--project', root], { cwd: root, env })).code, 1);
   assert.equal((await ready.main(['--sprint', '--project', root], { cwd: root, env })).code, 2);

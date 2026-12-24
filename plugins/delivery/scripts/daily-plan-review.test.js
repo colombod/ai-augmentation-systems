@@ -20,7 +20,7 @@ const goal = require('./goal.js');
 
 const COS = 'chief-of-staff';
 const SHA = 'd478aa11';
-const meta = (story, area = 'collection', extra = {}) => ({ roadmap_ref: 'vault/roadmap.md@abc1234 phase 1', surface: 'S1', area, story, story_file: `${story}.md`, ...extra });
+const meta = (story, area = 'collection', extra = {}) => ({ roadmap_ref: 'vault/roadmap.md@abc1234 phase 1', surface: 'S1', area, story, story_file: `${story}.md`, answers: require('./testing/gate-fixture.js').ANSWERS, ...extra });
 const storyOf = (id, title, area = 'collection', extra = {}) => ({ id: `ex-${id}`, title, status: 'open', parent: 'ex-vault-ph1', labels: ['roadmap', 'phase-1', 'story', 'wave-1'], ...extra, metadata: meta(id, area, extra.metadata) });
 const teamOf = (root) => JSON.parse(fs.readFileSync(path.join(root, '.delivery', 'team', 'team.json'), 'utf8'));
 const who = (root, roleId = COS) => ({ root, team: teamOf(root), roleId, instance: roleId });

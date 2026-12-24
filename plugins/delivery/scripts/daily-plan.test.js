@@ -21,7 +21,7 @@ const plan = require('./plan.js');
 const FILE_HANDOFF = 'The ChatGPT app passes an attached file to the tool as an https download link';
 const REGISTER = `# Assumptions: vault\n\n## Register\n\n${A.HEADER}\n| :-- | :-- | :-- | :-- | :-- | :-- | :-- |\n| A-8 | ${FILE_HANDOFF} | external-host | vault-0n9-3#1 vault-0n9-3#2 | assumed |  | PM |\n`;
 const ARCH = '## Spikes\n\n| # | Question to answer | Decision it informs | Decision rule | Decision owner | Time box | Blocks | Assumption |\n| :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- |\n| 1 | What does the tool receive? | how the intake reads the file | https: build; local path: change the design; none: stop | PM | 1 hour | | A-8 |\n';
-const meta = (story, area = 'collection') => ({ roadmap_ref: 'vault/roadmap.md@abc1234 phase 1', surface: 'S1', area, story, story_file: `${story}.md` });
+const meta = (story, area = 'collection') => ({ roadmap_ref: 'vault/roadmap.md@abc1234 phase 1', surface: 'S1', area, story, story_file: `${story}.md`, answers: require('./testing/gate-fixture.js').ANSWERS });
 const storyOf = (id, title, area, extra = {}) => ({ id: `ex-${id}`, title, parent: 'ex-vault-ph1', labels: ['roadmap', 'phase-1', 'story', 'wave-1'], metadata: meta(id, area), ...extra });
 const COS = 'chief-of-staff';
 

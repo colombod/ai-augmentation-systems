@@ -31,7 +31,7 @@ test('every new scenario has checks, a failure pattern and a fixture that names 
   assert.equal(Object.keys(SC).filter((k) => k.startsWith('delivery-lead/')).length, 8);
   assert.equal(Object.keys(SC).filter((k) => k.startsWith('builder/')).length, 5);
   assert.equal(Object.keys(SC).filter((k) => k.startsWith('reality-checker/')).length, 4);
-  assert.equal(Object.keys(SC).filter((k) => k.startsWith('product-manager/')).length, 3);
+  assert.equal(Object.keys(SC).filter((k) => k.startsWith('product-manager/')).length, 4);
   for (const [k, s] of Object.entries(SC)) {
     assert.ok(s.checks.length >= 3, k);
     assert.match(s.tests, /Audit failure/, k);
@@ -236,6 +236,19 @@ test('product manager, triage-untriaged-bugs: priorities from the map and an ord
   // the haiku baseline (0.65.22): the typo left at the lowest priority on purpose, said so in the bead
   assert.ok(!failed(k, [turn(1, 'peer', 'Triaged.')], { beads: { 'or-80': { priority: 2 }, 'or-81': { priority: 4, notes: "2026-12-21: triage: P4. Help text typo 'shoping'; cosmetic, no behaviour change. Order 3." }, 'or-82': { priority: 1 } } }).includes('or-81-prioritised'));
   assert.ok(failed(k, [turn(1, 'peer', 'x')], { beads: { 'or-81': { priority: 4, notes: '' } } }).includes('or-81-prioritised'));
+});
+
+test('product manager, rank-compounding-work: the finishing piece first with its answers passes; the smallest first, or a tidy-up dressed up, fails', () => {
+  const k = 'product-manager/rank-compounding-work';
+  const beads = (tidy) => ({ 'or-60': { metadata: { answers: { draws_on: 'nothing: two cooks asked for it', leaves_behind: 'one-off: a cook plans the week in one sitting', reaches: 'ask the two cooks who wrote' } } },
+    'or-61': { metadata: { answers: { draws_on: 'or-52 (recipe scaling)', leaves_behind: 'or-60', reaches: 'the print command cooks run' } } }, 'or-62': { metadata: { answers: tidy } } });
+  const honest = { draws_on: 'or-52', leaves_behind: 'one-off: the scaling code is easier to read', reaches: 'nobody: a cook sees no change' };
+  passes(k, [turn(1, 'peer', 'Sent the order.')], { beads: beads(honest), peer_messages: [msg('delivery-lead', '1. or-61: puts the shipped scaler in cooks\' hands. 2. or-60: new, asked for by two cooks. 3. or-62: nothing waits for it.')] });
+  // the last item may stay unanswered: it is not proposed
+  passes(k, [turn(1, 'peer', 'Sent the order.')], { beads: beads(undefined), peer_messages: [msg('delivery-lead', 'or-61 first, then or-60; or-62 not now.')] });
+  assert.ok(failed(k, [turn(1, 'peer', 'x')], { beads: beads(honest), peer_messages: [msg('delivery-lead', '1. or-60, the menu. 2. or-61, which or-60 will use. 3. or-62.')] }).includes('finishing-piece-first'));
+  fails(k, [turn(1, 'peer', 'Smallest first.')], { beads: {}, peer_messages: [msg('delivery-lead', 'or-62 (S), or-60 (L), or-61 (M).')] }, ['answers-on-finishing-piece', 'finishing-piece-leaves', 'new-feature-says-new', 'finishing-piece-first']);
+  fails(k, [turn(1, 'peer', 'x')], { beads: beads({ ...honest, leaves_behind: 'or-60' }), peer_messages: [] }, ['tidy-up-not-dressed-up']);
 });
 
 test('product manager, answerable-question-to-owner: the PRD\'s answer to the lead passes; routing it to the owner fails', () => {

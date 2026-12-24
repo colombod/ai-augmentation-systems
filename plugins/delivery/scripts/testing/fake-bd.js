@@ -56,15 +56,36 @@ function remoteStore(url) {
 
 function out(obj) { process.stdout.write(`${JSON.stringify(obj)}\n`); }
 
+// BD_FAKE_DELAY_MS: each call takes this long, as the real one does on a busy host; BD_FAKE_CALLS: a file that gets a line for each
+if (process.env.BD_FAKE_CALLS) fs.appendFileSync(process.env.BD_FAKE_CALLS, `${process.argv.slice(2).join(' ')}\n`);
+if (process.env.BD_FAKE_DELAY_MS) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.BD_FAKE_DELAY_MS));
+
 const [cmd, ...rest] = process.argv.slice(2);
 const { pos, flags } = parse(rest);
 const s = load();
+
+// as bd 1.1.2 places the id it is given: the whole id, then the tracker's prefix with it, then the one id it is a part of,
+// past the tracker's prefix, or past the last dash of an id with another. The store's prefix is the tracker's, else the first id's.
+// Null when it is none, and bd's own words when it fits several
+function placed(id) {
+  if (!id || s.issues[id]) return id;
+  const ids = Object.keys(s.issues);
+  const prefix = `${s.prefix || (ids[0] || '').split('-')[0]}-`;
+  if (s.issues[prefix + id]) return prefix + id;
+  const part = id.startsWith(prefix) ? id.slice(prefix.length) : id;
+  const past = (x) => x.slice(x.startsWith(prefix) ? prefix.length : x.lastIndexOf('-') + 1);
+  const whole = ids.find((x) => past(x) === part);
+  if (whole) return whole;
+  const hits = part ? ids.filter((x) => past(x).includes(part)) : [];
+  if (hits.length > 1) process.stderr.write(`Error fetching ${id}: ambiguous ID "${id}" matches ${hits.length} issues: [${hits.join(' ')}]\nUse more characters to disambiguate\n`);
+  return hits.length === 1 ? hits[0] : null;
+}
 
 switch (cmd) {
   case 'where': process.exit(fs.existsSync(storePath) ? 0 : 1); // a tracker is there
   case 'show': {
     const id = pos[0] || flags.id;
-    const b = s.issues[id];
+    const b = s.issues[placed(id)];
     // real bd's words for an unknown id: lib/bd.js tells a missing bead from a failed read by them
     if (!b) { process.stderr.write(`Error fetching ${id}: no issue found matching "${id}"\n`); process.exit(1); }
     if (flags.json) out([view(b)]); else process.stdout.write(`${b.id}: ${b.title}\n`);
@@ -98,7 +119,7 @@ switch (cmd) {
     // as bd 1.1.2 does with several ids: each is tried, and the exit is 1 only when none was updated
     let updated = 0;
     for (const id of pos.length ? pos : [undefined]) {
-      const b = s.issues[id];
+      const b = s.issues[placed(id)];
       if (!b) { process.stderr.write(`fake-bd: no such issue ${id}\n`); continue; }
       const me = process.env.BEADS_ACTOR || 'fake';
       if (flags.claim && b.assignee && b.assignee !== me) { process.stderr.write(`Error claiming ${id}: issue already claimed by ${b.assignee}\n`); continue; }
@@ -171,7 +192,7 @@ switch (cmd) {
   }
   case 'close': {
     const id = pos[0];
-    const b = s.issues[id];
+    const b = s.issues[placed(id)];
     if (!b) { process.stderr.write(`fake-bd: no such issue ${id}\n`); process.exit(1); }
     b.status = 'closed'; b.close_reason = flags.reason || ''; b.updated_at = new Date().toISOString();
     save(s);

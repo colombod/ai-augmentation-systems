@@ -2,8 +2,9 @@
 // scripts/plan.js — what the team can still finish, and what to start next (R-34, R-41, R-31).
 //   plan.js budget [--json]            remaining against needed: the owner-set budget, spend so far,
 //                                      in-flight work, and each area's current wave with its reserve
-//   plan.js select [--record] [--json] ranks ready work: linked fixes and security fixes first, then
-//                                      compounding work by score, then new areas; the budget decides
+//   plan.js select [--record] [--json] ranks ready work: linked fixes and security fixes first, then by what
+//                                      each item draws on, leaves behind and brings to a customer
+//                                      (lib/compounding.js), then score and size; the budget decides
 //                                      what may start now. --record (the Delivery Manager) writes the
 //                                      score and reasons on the chosen bead and the warnings in the ledger
 //   plan.js today [--json]             the Chief of Staff's ranked plan for the day, from the record only:
@@ -63,7 +64,8 @@ async function main(argv, { cwd = process.cwd(), env = process.env, who: given, 
   if (['today', 'brief', 'routed'].includes(cmd)) return daily(cmd, who, { bd: givenBd, now, budget, budgetOpts, gh, ci, json, limit, pending, building, env });
   if (!['budget', 'select'].includes(cmd)) return { code: 2, out: USAGE };
   if (recordIt) { const p = writerProblem(who); if (p) return { code: 1, out: `plan.js: ${p}` }; }
-  const bd = givenBd || require('./lib/bd.js').makeBd({ cwd: who.root });
+  const store = givenBd || require('./lib/bd.js').makeBd({ cwd: who.root });
+  const bd = givenBd || require('./lib/bd.js').onceBd(store); // a bd call for each bead took minutes on several hundred
   let stories;
   try { stories = bd.list({ label: 'story', all: true }); } catch (err) { return { code: 1, out: `plan.js: bd could not be read (${String(err.message).split('\n')[0]}).\nCheck: \`bd where\`` }; }
   const ctx = W.contextFor(who.root, { bd, team: who.team, beads: stories, budget, now, budgetOpts });
@@ -76,7 +78,7 @@ async function main(argv, { cwd = process.cwd(), env = process.env, who: given, 
   }
 
   // select
-  const { ranked, byId } = W.selectRanked(bd, stories, ctx);
+  const { ranked, unasked, byId } = W.selectRanked(bd, stories, ctx);
   // the typed judge, advisory: is_fix on labelled fixes, builds_on_verified on the top three
   const J = require('./lib/judge.js');
   const cfg = J.judgeConfig(who.team, env);
@@ -111,15 +113,19 @@ async function main(argv, { cwd = process.cwd(), env = process.env, who: given, 
     if (chosen) {
       const b = byId.get(chosen.id);
       const selection = { tier: chosen.tier, score: chosen.score, reasons: chosen.reasons, ...(chosen.judge ? { judge: chosen.judge } : {}), budget: st.set ? st.level : 'not set', at: now || new Date().toISOString(), by: who.instance || null };
-      try { bd.update(chosen.id, { metadata: { ...(b.metadata || {}), selection } }); recorded = chosen.id; } catch (err) { return { code: 1, out: `plan.js: the selection was not recorded on ${chosen.id} (${String(err.message).split('\n')[0]}).\nRetry: \`plan.js select --record\`` }; }
+      try { store.update(chosen.id, { metadata: { ...(b.metadata || {}), selection } }); recorded = chosen.id; } catch (err) { return { code: 1, out: `plan.js: the selection was not recorded on ${chosen.id} (${String(err.message).split('\n')[0]}).\nRetry: \`plan.js select --record\`` }; }
     }
   }
-  if (json) return { code: 0, out: JSON.stringify({ budget: st.set ? { level: st.level, remaining: st.remaining, free: st.free } : null, chosen: chosen && chosen.id, recorded, ranked }, null, 2) };
+  if (json) return { code: 0, out: JSON.stringify({ budget: st.set ? { level: st.level, remaining: st.remaining, free: st.free } : null, chosen: chosen && chosen.id, recorded, ranked, unasked: unasked.map((b) => b.id) }, null, 2) };
   const lines = [`Selection (${st.set ? `budget ${st.level}, ${B.units(st.free)} free` : 'no owner-set budget: nothing is refused on budget'}):`];
   const tierName = { 1: 'fix', 2: 'compounding', 3: 'new area' };
   ranked.filter((r) => !r.refused).forEach((r, i) => lines.push(`${i + 1}. ${r.id} tier ${r.tier} (${tierName[r.tier]}), score ${r.score}${r.reasons.length ? `: ${r.reasons.join('; ')}` : ''}`));
   const refused = ranked.filter((r) => r.refused);
   if (refused.length) { lines.push('Not now:'); for (const r of refused) lines.push(`- ${r.id}: ${r.refused}`); }
+  const asked = ranked.filter((r) => r.lacks);
+  if (asked.length) { lines.push('Answers missing (the Product Manager supplies them; no item is first made ready without them):'); for (const r of asked) lines.push(`- ${r.id}: ${r.lacks}`, `  Run: ${require('./lib/reviews.js').cmd('ready.js', r.supply.replace(/^ready\.js /, ''), who.root)}`); }
+  if (unasked.length) lines.push(`No story file and no answers, so nothing asks for them (${unasked.length}): ${unasked.map((b) => b.id).join(', ')}`, `  Run for each: ${require('./lib/reviews.js').cmd('ready.js', ctx.unasked(unasked[0]).replace(/^ready\.js \S+/, '<item>'), who.root)}`);
+  lines.push(...require('./lib/warnings.js').uncheckedLines(who.root));
   const warns = ranked.flatMap((r) => r.warnings.map((w) => `${r.id}: ${w}`));
   if (warns.length) { lines.push('Warnings:'); for (const w of warns) lines.push(`- ${w}`); }
   if (!ranked.length) lines.push('Nothing ready.');
@@ -186,7 +192,7 @@ function daily(cmd, who, { bd: givenBd, now, budget, budgetOpts, gh, ci, json, l
     return { code: 0, out: lines.join('\n') };
   }
   if (cmd === 'today' && who.roleId !== 'chief-of-staff') return { code: 1, out: 'plan.js: the Chief of Staff writes the day\'s plan.\nMessage the Chief of Staff, or read it: `plan.js routed`' };
-  const bd = givenBd || require('./lib/bd.js').makeBd({ cwd: who.root });
+  const bd = givenBd || require('./lib/bd.js').onceBd(require('./lib/bd.js').makeBd({ cwd: who.root }));
   let f;
   // a record that cannot be read refuses the plan and the brief: no snapshot from a failed read (B2)
   try { f = DP.facts(who.root, { bd, team: who.team, now, gh, ci, budget, budgetOpts, pending }); } catch (err) {

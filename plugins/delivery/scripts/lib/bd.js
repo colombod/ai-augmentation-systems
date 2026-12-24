@@ -5,6 +5,8 @@ const { execFileSync } = require('child_process');
 
 // bd's answer for an id no issue matches (bd show prints it on stderr and in its JSON, exit 1)
 const NOT_FOUND = /no issues? found matching/i;
+// ... and for a short id that fits several, which bd then leaves alone (it ends with NOT_FOUND's words too)
+const AMBIGUOUS = /ambiguous ID .*matches \d+ issues/i;
 
 // A read that timed out: execFileSync kills it and says ETIMEDOUT (exec() keeps the code and signal, so a
 // warning bd printed first does not hide it)
@@ -104,6 +106,7 @@ function makeBd({ cwd, env, timeoutMs, run } = {}) {
         const b = one(json(['show', id, '--json']));
         return b ? { bead: normalise(b) } : { missing: true };
       } catch (err) {
+        if (AMBIGUOUS.test(err.message)) return { error: readError(err) };
         if (NOT_FOUND.test(String((err && err.message) || ''))) return { missing: true };
         last = err;
         if (timedOut(err)) break;
@@ -182,6 +185,9 @@ function makeBd({ cwd, env, timeoutMs, run } = {}) {
 // again, so a tracker that hangs costs one time limit. A bead the list does not hold is asked for alone, at most
 // MISSING times. Read only: it has no write.
 const MISSING = 3;
+// as `bd list` filters: without all, closed beads are left out
+const listed = (beads, { label, all, assignee, status } = {}) => beads.filter((b) => (status ? String(status).split(',').includes(b.status) : all || b.status !== 'closed')
+  && (!label || (b.labels || []).includes(label)) && (!assignee || b.assignee === assignee));
 function onceBd(store) {
   const kept = {};
   const once = (k, fn) => { if (!kept[k]) { try { kept[k] = { value: fn() }; } catch (err) { kept[k] = { err }; } } if (kept[k].err) throw kept[k].err; return kept[k].value; };
@@ -189,9 +195,7 @@ function onceBd(store) {
   const byId = () => once('byId', () => new Map(all().map((b) => [b.id, b])));
   let asked = 0;
   return {
-    // as `bd list` filters: without all, closed beads are left out
-    list: ({ label, all: closedToo, assignee, status } = {}) => all().filter((b) => (status ? String(status).split(',').includes(b.status) : closedToo || b.status !== 'closed')
-      && (!label || (b.labels || []).includes(label)) && (!assignee || b.assignee === assignee)),
+    list: (o) => listed(all(), o),
     ready: () => once('ready', () => { all(); return store.ready() || []; }),
     show(id) {
       let m;
@@ -202,4 +206,52 @@ function onceBd(store) {
   };
 }
 
-module.exports = { makeBd, onceBd, bdEnv, lookupBead, lookupProblem, readError, NOT_FOUND };
+// bd held to a deadline, for a check inside a hook. A read that failed or ran out of time throws and sets missed: what
+// follows from it is no ground to refuse, and whoever asked says what was not checked, and why: null for want of time.
+const CALL_MS = 4000;
+const LIST_MS = 6000;
+function timedBd(bd, deadline) {
+  const seen = new Map();
+  let all = null;
+  let prefix = '';
+  const call = (fn, most = CALL_MS) => {
+    const left = deadline - Date.now();
+    if (left < 100) { r.fail(new Error('timed out')); throw new Error('the check ran out of time'); }
+    if (typeof bd.setTimeout === 'function') bd.setTimeout(Math.min(most, left));
+    try { return fn(); } catch (err) { r.fail(err); throw err; }
+  };
+  const r = {
+    missed: false,
+    why: null,
+    fail(err) { r.missed = true; r.why = timedOut(err) || /timed out/.test(err.message) ? null : readError(err); },
+    // bd takes `8yno.5` for `<prefix>-8yno.5` before anything else it could stand for, and so does this where every id has that
+    // prefix. Any other word (a part of an id, one that is gone or that `bd list` leaves out) only bd can place, so bd is
+    // asked for it alone.
+    show(id) {
+      if (!seen.has(id) && all && seen.has(prefix + id) && all.filter((b) => b.id.endsWith(`-${id}`)).length === 1) return seen.get(prefix + id);
+      if (!seen.has(id)) seen.set(id, call(() => { const x = lookupBead(bd, id); if (x.error) throw new Error(x.error); return x.bead || null; }));
+      return seen.get(id);
+    },
+    list: (o) => (all ? listed(all, o) : call(() => bd.list(o))),
+    // The whole tracker in one read, which show and list are then served from: with several hundred items a bd call for
+    // each bead ran out of time, and what is not read goes ahead. A list that fails leaves each to be read by itself.
+    preload() {
+      if (all) return;
+      const was = [r.missed, r.why];
+      try { all = call(() => bd.list({ all: true }) || [], LIST_MS); } catch (err) { [r.missed, r.why] = was; return; }
+      const n = new Map(); // the tracker's prefix: the one most ids have, if all begin with it; else which is bd's own is not to be told from here
+      for (const b of all) if (b && b.id) { if (!seen.has(b.id)) seen.set(b.id, b); const p = b.id.slice(0, b.id.lastIndexOf('-') + 1); n.set(p, (n.get(p) || 0) + 1); }
+      prefix = [...n].sort((a, b) => b[1] - a[1]).map(([p]) => p)[0] || '';
+      if (!all.every((b) => b && b.id && b.id.startsWith(prefix))) prefix = '';
+    },
+  };
+  return r;
+}
+// The bead a command names, or null with a note of what was not checked. Such a read stands for itself: an id only bd
+// cannot place leaves what is said of the others whole.
+function namedBead(store, id, unchecked, notes) {
+  const was = [store.missed, store.why];
+  try { return store.show(id); } catch (err) { notes.push({ id, unchecked, why: store.why }); [store.missed, store.why] = was; return null; }
+}
+
+module.exports = { namedBead, makeBd, onceBd, timedBd, listed, bdEnv, lookupBead, lookupProblem, readError, NOT_FOUND };

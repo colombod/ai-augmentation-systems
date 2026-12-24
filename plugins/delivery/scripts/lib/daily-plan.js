@@ -154,10 +154,10 @@ function claimReader(root, { bd, team, now, stories, beadOf, ctx, ci, verifyReco
       ...(story && !started ? [A.areaAndon(b, all, rows)].filter(Boolean) : []),
       ...(!story && parent && G.isStoryBead(parent) ? parentGates(b, parent, started) : []),
       // the ready gate (lib/gates.js readyFindings and claimDivergence), as waves.rank reads it (rv-221 round 2)
-      ...(c.gateBlocks ? c.gateBlocks(b) : [])])];
+      ...(c.gateBlocks ? c.gateBlocks(b).filter((f) => !started || f.code !== 'answers-missing') : [])])];
   };
   const refuses = (b, o) => holds(b, o).filter((f) => !PLAN_ONLY.has(f.code));
-  return { holds, refuses, admits: (b, taken = []) => Boolean(b) && !holds(b).length && !waveBlocks(b, taken).length };
+  return { holds, refuses, unasked: (b) => (c.unasked ? c.unasked(b) : null), admits: (b, taken = []) => Boolean(b) && !holds(b).length && !waveBlocks(b, taken).length };
 }
 const claimAdmission = (root, deps) => claimReader(root, deps).admits;
 

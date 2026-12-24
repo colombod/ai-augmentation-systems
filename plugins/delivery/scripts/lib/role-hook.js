@@ -38,6 +38,18 @@ const gated = (t) => /\b(?:gh|curl|wget)\b/.test(t) && /merge|graphql|%[0-9a-f]{
 // repeat is bounded, so a long text costs what it is long.
 const plainMerge = (t) => /\bgh\b[^;&|\n]{0,300}?\spr\s{1,20}(?:(?:-R|--repo)[\s=]\S{1,200}\s{1,20}){0,3}merge\b|\/pulls\/[^\s/]{1,100}\/merge\b|mergePullRequest|enablePullRequestAutoMerge/i.test(t);
 
+// The beads the bd calls of a command name, as far as a plain look tells: what a gate that broke could not say itself.
+function idsIn(command) {
+  const plain = String(command).replace(/\\\r?\n/g, ' ').replace(/"[^"]*\s[^"]*"|'[^']*\s[^']*'/g, '_').replace(/['"]/g, '');
+  const out = new Set();
+  for (const m of plain.matchAll(/\bbd\s([^;&|\n]*)/g)) {
+    const words = m[1].split(/\s+/).filter((w, i, all) => !/^-/.test(w) && !/^(?:-(?![qf]$)[a-z]|--(?!claim$|json$|force$|quiet$)[\w-]+)$/.test(all[i - 1] || ''));
+    const ids = words.filter((w) => /^[A-Za-z0-9][\w.:-]*$/.test(w) && /[\d-]/.test(w));
+    for (const id of words[0] === 'assign' ? ids.slice(0, 1) : ids) out.add(id);
+  }
+  return [...out].slice(0, 10);
+}
+
 function stubPath(projectRoot) { return path.join(path.resolve(projectRoot), STUB_REL); }
 
 function stubBody(projectRoot, pluginRoot, configDir) {
@@ -58,6 +70,7 @@ ${resolveInstalledRoot.toString()}
 const flat = ${flat.toString()};
 const gated = ${gated.toString()};
 const plainMerge = ${plainMerge.toString()};
+const idsIn = ${idsIn.toString()};
 const deny = (why) => JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: why } });
 function main(kind) {
   const raw = fs.readFileSync(0, 'utf8');
@@ -76,10 +89,25 @@ function main(kind) {
     merge = mcp ? /merge_(?:pull|merge)_?request|auto_?merge/i.test(ev.tool_name) : plainMerge(text);
     if (text.length > MAX_TEXT) return merge ? deny('the merge is refused because the command is too long to be read (' + text.length + ' characters).\\nRun the merge as a command of its own.') : '';
   }
-  const failed = (why) => (merge ? deny('the merge is refused because the merge gate could not run (' + why + ').\\nRun: node ' + path.join(PROJECT, '.delivery', 'bin', 'delivery.js') + ' merge-gate.js check <pr>, then the merge command it prints.') : '');
+  const failed = (why) => (merge ? deny('the merge is refused because the merge gate could not run (' + why + ').\\nRun: node ' + path.join(PROJECT, '.delivery', 'bin', 'delivery.js') + ' merge-gate.js check <pr>, then the merge command it prints.') : kind === 'stop' ? '' : unchecked(why));
+  // A gate that was started and failed: the session is told, and the plan and the team status show it (lib/warnings.js
+  // uncheckedLines). Nothing is said at a turn's end, for a command too long to be read that is no merge, and where no
+  // plugin or an older one with no gate is installed.
+  let root = null;
+  const unchecked = (why) => {
+    const ids = idsIn((ev && ev.tool_input && ev.tool_input.command) || '');
+    try {
+      const lib = (name) => require(path.join(root, 'scripts', 'lib', name));
+      let who = null;
+      try { who = lib('session-identity.js').identify().instance; } catch (err) { /* the row says it is not known */ }
+      const W = lib('warnings.js');
+      W.record(PROJECT, { kind: W.UNCHECKED, bead: ids.length === 1 ? ids[0] : null, instance: who, detail: (who || 'a session whose role is not known') + ' went ahead with a ' + what + (ids.length ? ' of ' + ids.join(', ') : '') + ': the role gate could not run (' + why + ')' });
+    } catch (err) { /* told below all the same */ }
+    return JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: 'Not checked: the role gate could not run (' + why + '). The ' + what + " goes ahead, and the Delivery Manager's plan lists it." } });
+  };
   try {
     if (AT_CONFIG && !process.env.CLAUDE_CONFIG_DIR) process.env.CLAUDE_CONFIG_DIR = AT_CONFIG;
-    const root = resolveInstalledRoot({ project: PROJECT, atInstall: AT_INSTALL, configDir: process.env.CLAUDE_CONFIG_DIR });
+    root = resolveInstalledRoot({ project: PROJECT, atInstall: AT_INSTALL, configDir: process.env.CLAUDE_CONFIG_DIR });
     const gate = root && path.join(root, 'hooks', 'scripts', 'role-gate.js');
     if (!gate || !fs.existsSync(gate)) return '';
     const r = require('child_process').spawnSync(process.execPath, [gate, kind], { input: raw, encoding: 'utf8', detached: process.platform !== 'win32', timeout: LIMIT_MS[what], killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024 });
@@ -156,4 +184,4 @@ function withRoleHooks(hooks, projectRoot) {
   return { hooks: Object.keys(out).length ? out : undefined };
 }
 
-module.exports = { STUB_REL, MATCHER, TIMEOUT, LIMIT_MS, stubPath, stubBody, ensureStub, entries, withRoleHooks, hooksProblem, MAX_TEXT, gated, plainMerge, flat };
+module.exports = { idsIn, STUB_REL, MATCHER, TIMEOUT, LIMIT_MS, stubPath, stubBody, ensureStub, entries, withRoleHooks, hooksProblem, MAX_TEXT, gated, plainMerge, flat };

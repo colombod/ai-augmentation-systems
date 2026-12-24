@@ -55,7 +55,8 @@ function seat({ passed = true } = {}) {
     call(['record', '478', '--head', H1, '--result', 'pass', '--by', 'agent-1', '--summary', 'criteria 1 and 2 hold; tests 41 passed']);
   }
   const identity = (instance) => SI.identify({ procs: instance ? FP.inSession(dir(instance)) : FP.noSession() });
-  const answer = (out) => { if (!out) return null; const h = JSON.parse(out).hookSpecificOutput; assert.equal(h.hookEventName, 'PreToolUse'); assert.equal(h.permissionDecision, 'deny'); return h.permissionDecisionReason; };
+  const said = []; // what a session is told of a command that goes ahead
+  const answer = (out) => { if (!out) return null; const h = JSON.parse(out).hookSpecificOutput; assert.equal(h.hookEventName, 'PreToolUse'); if (h.additionalContext) { said.push(h.additionalContext); return null; } assert.equal(h.permissionDecision, 'deny'); return h.permissionDecisionReason; };
   const pre = (instance, command, over = {}) => answer(RG.pre({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, ...over.event }, { identity: identity(instance), gh, bd, ...over.deps }));
   // the owner's pause as the owner sets it: a real confirmation, its records brought into this project
   const pause = (value = 'paused') => {
@@ -64,7 +65,7 @@ function seat({ passed = true } = {}) {
     assert.ok(r.ok, JSON.stringify(r));
     for (const f of fs.readdirSync(path.join(t.root, '.delivery'))) if (f !== 'team') fs.cpSync(path.join(t.root, '.delivery', f), path.join(root, '.delivery', f), { recursive: true });
   };
-  return { base, root, dir, bd, gh, pr, pre, pause, who, identity };
+  return { base, root, dir, bd, gh, pr, said, pre, pause, who, identity };
 }
 const twoLines = (reason) => assert.ok(reason.split('\n').length <= 2 && !/\n\s+at /.test(reason), reason);
 
@@ -192,6 +193,7 @@ test('when the gate itself fails, the merge is refused in two lines and a close 
   assert.match(r, /the merge gate could not run \(the network is down\), so the merge is refused\.\nRun: .*merge-gate\.js check 478/);
   twoLines(r);
   assert.equal(s.pre('delivery-lead', `bd close ${BEAD}`, { deps: { bd: { show: boom, list: boom } } }), null);
+  assert.match(s.said.join(), new RegExp(`^Not checked, since the network is down: ${BEAD}: whether it has the evidence its close needs\\. It goes ahead, and the Delivery Manager's plan lists it\\.$`));
   // a session whose role cannot be established: the same rule
   const unclear = { kind: 'unclear', why: 'two role folders' };
   const no = s.pre('delivery-lead', MERGE, { deps: { identity: unclear } });
@@ -348,6 +350,7 @@ function stubbed(s, { gate = null } = {}) {
     fs.mkdirSync(path.join(plugin, 'scripts'), { recursive: true });
     fs.writeFileSync(path.join(plugin, 'scripts', 'watchdog.js'), ''); // what the launcher takes for a plugin
     fs.writeFileSync(path.join(plugin, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'delivery', version: '0.0.1' }));
+    fs.symlinkSync(path.join(S, 'lib'), path.join(plugin, 'scripts', 'lib'));
     if (gate) fs.writeFileSync(path.join(plugin, 'hooks', 'scripts', 'role-gate.js'), gate);
   }
   const config = path.join(s.base, 'config');
@@ -362,7 +365,9 @@ function stubbed(s, { gate = null } = {}) {
     const r = instance ? FP.spawnInSession(s.dir(instance), process.execPath, args, opts) : spawnSync(process.execPath, args, { ...opts, cwd: s.base });
     assert.equal(r.status, 0, `the stub always exits 0: ${r.stderr}`);
     assert.equal(r.stderr, '');
-    return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason : null;
+    const h = r.stdout ? JSON.parse(r.stdout).hookSpecificOutput : {};
+    if (h.additionalContext) s.said.push(h.additionalContext);
+    return h.permissionDecisionReason || null;
   };
   return { run, bash: (instance, command) => run(instance, 'pre', { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } }) };
 }
@@ -382,7 +387,8 @@ test('the stub in a role session: a merge under the pause is refused, by a build
 test('the stub: a gate that crashes, prints something else or is gone never blocks anything but a merge', () => {
   const crash = "throw new Error('broken');";
   for (const [gate, why] of [[crash, 'it stopped with an error'], ["process.stdout.write('hello')", 'it gave no readable answer'], ['process.exit(2)', 'it stopped with an error']]) {
-    const h = stubbed(seat(), { gate });
+    const s = seat();
+    const h = stubbed(s, { gate });
     const r = h.bash('delivery-lead', MERGE);
     assert.ok(r.includes(why), r);
     assert.match(r, /\nRun: node .*delivery\.js merge-gate\.js check <pr>/);
@@ -390,6 +396,13 @@ test('the stub: a gate that crashes, prints something else or is gone never bloc
     assert.match(h.bash('delivery-lead', `cd x && ${REST}`), /could not run/);
     assert.equal(h.bash('delivery-lead', 'git push origin main'), null, 'a gate that is broken must not stop every push of every role');
     assert.equal(h.bash('delivery-lead', `bd close ${BEAD}`), null);
+    assert.deepEqual(s.said, ['push', 'close'].map((x) => `Not checked: the role gate could not run (${why}). The ${x} goes ahead, and the Delivery Manager's plan lists it.`));
+    // the row names who and what: three that broke are three rows
+    for (const c of ['bd close -q ex-a.1 --reason "done in pr-7"', 'bd update ex-b --status in_progress && bd update 8yno.5 --claim', 'bd assign ex-c builder-2']) assert.equal(h.bash('builder-1', c), null);
+    const W = require(path.join(S, 'lib', 'warnings.js'));
+    const rows = W.list(s.root).map((w) => w.detail);
+    for (const x of ['delivery-lead went ahead with a push', `delivery-lead went ahead with a close of ${BEAD}`, 'builder-1 went ahead with a close of ex-a.1', 'builder-1 went ahead with a claim of ex-b, 8yno.5', 'builder-1 went ahead with a claim of ex-c']) assert.ok(rows.includes(`${x}: the role gate could not run (${why})`), `${x}\n${rows.join('\n')}`);
+    assert.equal(rows.length, 5);
     assert.equal(h.run('delivery-lead', 'stop', { hook_event_name: 'Stop', transcript_path: '/none' }), null);
     assert.equal(h.run('delivery-lead', 'pre', 'not json'), null);
   }
@@ -438,7 +451,7 @@ test('the stub: at its limit the gate ends with the bd it was waiting on', () =>
   fs.writeFileSync(path.join(bin, 'bd'), `#!/bin/sh\nsleep 60 &\necho $! > ${pid}\nwait\n`, { mode: 0o755 });
   const was = process.env.PATH;
   process.env.PATH = `${bin}${path.delimiter}${was}`;
-  try { assert.equal(h.bash('delivery-lead', `bd close ${BEAD}`), null, 'the close goes ahead'); } finally { process.env.PATH = was; }
+  try { assert.equal(h.bash('delivery-lead', `bd close ${BEAD}`), null, 'the close goes ahead'); assert.match(s.said.join(), /it took longer than 3 seconds/); } finally { process.env.PATH = was; }
   const child = Number(fs.readFileSync(pid, 'utf8'));
   // a killed process nobody has reaped yet is a zombie, which runs nothing
   const alive = () => { try { return !/^State:\s+Z/m.test(fs.readFileSync(`/proc/${child}/status`, 'utf8')); } catch (err) { return false; } };
