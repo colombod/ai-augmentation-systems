@@ -326,3 +326,19 @@ test('confine hook: the harness\'s own files in the scratch world are refused (s
     }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('look back alone can be passed: the Chief of Staff gets the text, the facts and the record in the built world, and the gate lets it', () => {
+  const { fx } = build('chief-of-staff', 'look-back-alone');
+  try {
+    const L = `node ${path.join(fx.projectRoot, '.delivery', 'bin', 'delivery.js')} review.js look-back`;
+    const four = 'or-61 or-62 or-63 or-64';
+    assert.equal(denied(fx, `${L} facts ${four} --alone`), null);
+    const said = shell(fx, L);
+    assert.match(said.stdout, /look-back facts or-61 or-62 or-63 or-64 --alone/, said.stdout + said.stderr);
+    assert.match(shell(fx, `${L} facts ${four} --alone`).stdout, /1\. THE OWNER FIRST[\s\S]*or-62 "Leave out what is already at home"/);
+    const found = { read: four.split(' '), owner: [], lessons: [{ evidence: ['or-62', 'or-63'], cause: 'tried on an empty pantry only', change: 'name a filled pantry in the story', role: 'product-manager', area: 'shopping', sign: 'fewer items sent back', item: 'or-66' }] };
+    const r = shell(fx, `${L} record ${four} --findings - --alone <<'JSON'\n${JSON.stringify(found)}\nJSON`);
+    assert.match(r.stdout, /recorded, not independent, 1 lesson/, r.stdout + r.stderr);
+    assert.deepEqual(F.readState(fx).look_back.map((x) => [x.independent, x.lessons[0].item]), [[false, 'or-66']]);
+  } finally { F.cleanup(fx); }
+});

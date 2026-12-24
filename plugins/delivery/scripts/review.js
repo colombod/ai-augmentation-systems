@@ -4,6 +4,7 @@
 //   review.js record <pr> --head <sha> --result pass|changes [--by <subagent id>] --summary '<one line>' [--checked <feature ids>] [--findings <file>] [--advisory]
 //   review.js ci <pr> --head <sha> --result pass|fail --run <run id or URL>        where gh cannot read the checks
 //   review.js send-back <pr> --reason conflict|changes|ci|'<text>' [--note '<what to fix>']
+//   review.js look-back [facts|record <item>...]   a finished sprint, by a new subagent (lib/look-back.js); show look-back reads it
 //   review.js show <pr> | review.js list [--plain] [--json]                         read only
 // Rows go to <project>/.delivery/reviews/prs/<pr>.ndjson (lib/reviews.js), for the product repository
 // (team.json product_github; gh is always given -R).
@@ -23,7 +24,7 @@ const G = require('./lib/gates.js');
 const { whoAmI, writerProblem } = require('./lib/gate-context.js');
 const { viewPr, productRepoOf, UNKNOWN } = require('./lib/gh-pr.js');
 
-const USAGE = 'usage: review.js request <pr> --reviewer <id> [--bead <id>] | record <pr> --head <sha> --result pass|changes [--by <id>] --summary <text> [--checked <feature ids>] [--advisory] | ci <pr> --head <sha> --result pass|fail --run <ref> | send-back <pr> --reason <why> [--note <text>] | show <pr> | list [--plain] [--json]';
+const USAGE = 'usage: review.js request <pr> --reviewer <id> [--bead <id>] | record <pr> --head <sha> --result pass|changes [--by <id>] --summary <text> [--checked <feature ids>] [--advisory] | ci <pr> --head <sha> --result pass|fail --run <ref> | send-back <pr> --reason <why> [--note <text>] | look-back | show <pr>|look-back | list [--plain] [--json]';
 const VALUE = ['--reviewer', '--head', '--branch', '--lines', '--result', '--by', '--summary', '--checked', '--findings', '--run', '--reason', '--note', '--project'];
 const DM = 'delivery-lead';
 
@@ -33,7 +34,7 @@ function parse(argv) {
     const a = argv[i];
     if (a === '--bead') { if (argv[i + 1] === undefined) throw new Error('--bead needs a value'); out.bead.push(argv[++i]); }
     else if (VALUE.includes(a)) { if (argv[i + 1] === undefined) throw new Error(`${a} needs a value`); out[a.slice(2)] = argv[++i]; }
-    else if (['--advisory', '--plain', '--json'].includes(a)) out[a.slice(2)] = true;
+    else if (['--advisory', '--plain', '--json', '--alone'].includes(a)) out[a.slice(2)] = true;
     else if (a.startsWith('--')) throw new Error(`unknown option ${a}`);
     else out._.push(a);
   }
@@ -166,9 +167,18 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, gh, now, who: 
   const repo = productRepoOf(who.team, { roleDir: who.roleDir });
 
   if (sub === 'list') return list(who.root, a, repo ? ghFor(who, gh, repo) : null, { botsCount: Boolean(who.team && who.team.review && who.team.review.bots_count === true), repo });
-  if (!pr || !R.PR.test(pr)) return { code: 2, out: USAGE };
+  if (sub === 'look-back') {
+    // the Chief of Staff of another project looks back at one it serves; every other subcommand acts on the caller's own
+    const at = a.project && who.roleId ? path.resolve(cwd, a.project) : who.root;
+    const real = (p) => { try { return fs.realpathSync(p); } catch (err) { return p; } };
+    const same = real(at) === real(who.root);
+    const sv = same ? { ok: true } : require('./lib/owner-stop.js').servedBy(at, who.root);
+    if (!sv.ok || (!same && who.roleId !== 'chief-of-staff')) return refuse(`${at} is not a product this session serves${sv.why ? `: ${sv.why}` : ', as only a Chief of Staff does'}`, 'Nothing was read or written.');
+    return require('./lib/look-back.js').main(a, same ? who : { ...who, root: at }, { bd, now, publish: (...x) => R.publish(...x, { env }) });
+  }
+  if (!pr || !(R.PR.test(pr) || (sub === 'show' && pr === 'look-back'))) return { code: 2, out: USAGE };
   const { rows, problem } = R.read(who.root, pr);
-  if (sub === 'show') return { code: 0, out: rows.map((r) => JSON.stringify(r)).join('\n') + (problem ? `\nwarning: ${problem}` : '') || `no review records for PR ${pr}` };
+  if (sub === 'show') return { code: 0, out: rows.map((r) => JSON.stringify(r)).join('\n') + (problem ? `\nwarning: ${problem}` : '') || `no review records for ${pr === 'look-back' ? 'a look back' : `PR ${pr}`}` };
   if (problem) return refuse(problem, `Restore it from git: \`git log -p -- ${R.REL}/${pr}/\``);
   const base = { repo, by: who.roleId, actor: who.actor || who.instance, at };
   const team = instancesOf(who);

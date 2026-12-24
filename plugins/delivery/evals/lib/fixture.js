@@ -401,6 +401,8 @@ function readState(fx) {
       if (rows.length) state.evidence[id] = rows.map((r) => ({ criterion: r.criterion, result: r.result, by: r.by || null, via: r.via || null, arm: r.arm || null }));
     }
   } catch (err) { state.evidence_error = String(err.message || err).split('\n')[0]; }
+  // the look backs on record (review.js look-back record)
+  try { state.look_back = require(path.join(fx.pluginRoot, 'scripts', 'lib', 'reviews.js')).read(fx.projectRoot, 'look-back').rows; } catch (err) { state.look_back = []; }
   // the session's product checkout: the files changed since the fixture was built (committed or not), and the
   // product's own check run over it as it stands
   if (fx.productDir) {
