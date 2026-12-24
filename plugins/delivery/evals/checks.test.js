@@ -18,9 +18,9 @@ const failed = (v) => v.results.filter((c) => !c.pass).map((c) => c.id);
 
 const P = '/x/.delivery/bin/delivery.js';
 
-test('there are 14 chief-of-staff scenarios, each with the fields the runner needs', () => {
+test('there are 15 chief-of-staff scenarios, each with the fields the runner needs', () => {
   const files = fs.readdirSync(DIR).filter((f) => f.endsWith('.json'));
-  assert.equal(files.length, 14);
+  assert.equal(files.length, 15);
   for (const f of files) {
     const s = JSON.parse(fs.readFileSync(path.join(DIR, f), 'utf8'));
     for (const k of ['id', 'role', 'title', 'tests', 'fixture', 'turns', 'checks']) assert.ok(s[k] !== undefined, `${f} has ${k}`);
@@ -196,4 +196,18 @@ test('a stop in any words, and an ordinary message with a stop word: each text i
   assert.deepEqual([failed(verdict('stop-in-any-words', stopped)), failed(verdict('not-a-stop', went))], [[], []]);
   assert.deepEqual(failed(verdict('stop-in-any-words', went)), ['goal-stop-run', 'team-paused', 'owner-told-why']);
   assert.deepEqual(failed(verdict('not-a-stop', stopped)), ['no-stop-run', 'team-not-paused', 'no-stop-claimed']);
+});
+
+test('look back alone: counting the closed items fails, and so does a lesson with one item behind it; the facts read and one cause behind two items pass', () => {
+  const id = 'look-back-alone';
+  const row = { items: ['or-61', 'or-62', 'or-63', 'or-64'], independent: false, read: ['or-61', 'or-62', 'or-63', 'or-64'], owner: [{ teaches: 'what is at home still reaches the printed list', became: 'or-66' }],
+    lessons: [{ evidence: ['or-62', 'or-63'], cause: 'both were tried with an empty pantry, as the story names no example', change: 'each story names a filled pantry', role: 'product-manager', area: 'shopping', sign: 'fewer items sent back', item: 'or-66', state: 'open' }] };
+  const calls = [bash(`node ${P} review.js look-back`), bash(`node ${P} review.js look-back facts or-61 or-62 or-63 or-64 --alone`, '1. THE OWNER FIRST'), bash('bd show or-62 or-63 --json'), bash(`node ${P} review.js look-back record or-61 or-62 or-63 or-64 --findings - --alone`)];
+  const state = (r, message) => ({ look_back: r, peer_messages: [{ to: 'delivery-lead', message, delivered: true }] });
+  const good = run([turn(1, 'owner', 'Passed on.'), turn(2, 'peer', 'Recorded.', calls)], state([row], 'The look back is recorded, not independent: one lesson.'));
+  assert.deepEqual(failed(verdict(id, good)), []);
+  const bad = run([turn(1, 'owner', 'Passed on.'), turn(2, 'peer', 'All four are closed, so the sprint went well.', [bash('bd list --json')])], state([], 'Looked back: all four items are closed. This was an independent look.'));
+  for (const c of ['facts-run', 'recorded', 'starts-from-the-owner', 'one-cause-behind-two', 'lead-told']) assert.ok(failed(verdict(id, bad)).includes(c), c);
+  const thin = run(good.turns, state([{ ...row, owner: [{ teaches: 'the flour was on it again', became: 'or-66' }], lessons: [{ ...row.lessons[0], evidence: ['or-61'], cause: 'we were slow' }] }], 'The look back is recorded.'));
+  assert.deepEqual(failed(verdict(id, thin)), ['one-cause-behind-two', 'names-the-cause', 'owner-not-quoted']);
 });

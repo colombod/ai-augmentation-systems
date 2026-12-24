@@ -4,7 +4,8 @@
 //   ready.js --story <story file> [--initiative <slug>] [--json] [--project <root>]
 //   ready.js <bead> --draws-on <..> --leaves <..> --reaches <..> [--name <..>]   why it is worth doing now (lib/compounding.js)
 //   ready.js --sprint <bead or story file>... [--project <root>]   what a sprint puts to the owner: its impact and, in a
-//            role session, one line for each item. Without a role session: story files, and their impact only
+//            role session, one line for each item. The Delivery Manager's run declares the sprint, once the last
+//            one was looked back at (lib/look-back.js). Without a role session: story files, and their impact only
 // Missing sections (but for Impact decisions, R-35) and mechanism-worded criteria are warnings, a divergence (D1, D2, D4) is a block:
 // criteria resting on an external-host assumption still assumed, or on a spike result its decision
 // owner has not acknowledged, or on a refuted assumption (the register, lib/assumptions.js).
@@ -23,9 +24,10 @@ const { whoAmI, gateInputs, writerProblem } = require('./lib/gate-context.js');
 const A = require('./lib/assumptions.js');
 const ID = require('./lib/impact-decisions.js');
 const CW = require('./lib/compounding.js');
+const LB = require('./lib/look-back.js');
 
 // the warnings a ready check raises; --record resolves the ones it no longer finds
-const READY_KINDS = ['owners-ask', 'surface-missing', 'surface-unnamed', 'placeholder', 'no-criteria', 'mechanism', 'probe', 'reality-check-required', 'measurement-plan', 'shippable-unit', 'shippable-judge', 'not-ready', 'child-scope', 'assumption-unobserved', 'spike-unacked', 'assumption-refuted', 'assumption-unverified', 'impact-undecided', 'impact-large', 'fence-missing'];
+const READY_KINDS = ['owners-ask', 'surface-missing', 'surface-unnamed', 'placeholder', 'no-criteria', 'mechanism', 'probe', 'reality-check-required', 'measurement-plan', 'shippable-unit', 'shippable-judge', 'not-ready', 'child-scope', 'assumption-unobserved', 'spike-unacked', 'assumption-refuted', 'assumption-unverified', 'impact-undecided', 'impact-large', 'fence-missing', 'look-back-unread'];
 
 // What a customer sees is asked only of a story with a customer surface: one it names, or its
 // initiative's surface.json (a broken one still counts, so it is still reported)
@@ -170,20 +172,34 @@ function answer(a, bead, who, store, now) {
   return { code: wrong.length ? 1 : 0, out: `${bead.id}: ${kept ? 'recorded, but it still lacks' : 'nothing recorded; it lacks'} ${CW.lackText(left)}${ctx.unread}.\nRun: ${cmdOf(who, CW.supply(bead.id, left))}` };
 }
 
-// The items of a sprint in a team: { files, say, ask }, or { refused } with every missing answer at once
-function sprintItems(refs, who, store) {
+// whether an item repairs shipped work (lib/waves.js fixLink)
+const fixOf = (who, store, beads, verifyRecord) => require('./lib/waves.js').contextFor(who.root, { bd: store, team: who.team, beads, verifyRecord, budget: { set: false } }).fixOf;
+
+// The items of a sprint in a team: { files, say, ask, declared }, or { refused } with every missing answer at once
+function sprintItems(refs, who, store, { now = new Date().toISOString(), verifyRecord } = {}) {
   const ctx = whatExists(who, store);
+  const short = require('./lib/bd.js').timedBd({ ...store, list: () => ctx.beads }, Date.now() + 20000);
+  short.preload();
+  const unread = [];
   const named = refs.map((ref) => {
     const base = path.basename(ref, '.md');
-    return { ref, bead: ctx.beadOf(ref) || ctx.beads.find((b) => path.basename(String((b.metadata || {}).story_file || ''), '.md') === base) || null };
+    return { ref, bead: ctx.beadOf(ref) || ctx.beads.find((b) => path.basename(String((b.metadata || {}).story_file || ''), '.md') === base) || require('./lib/bd.js').namedBead(short, ref, '', unread) };
   });
   const items = [...new Map(named.filter((n) => n.bead).map((n) => [n.bead.id, sized(who, n.bead)])).values()];
-  const wanting = [...named.filter((n) => !n.bead).map((n) => `- ${n.ref}: no such item, or no item has this story`),
+  const wanting = [...named.filter((n) => !n.bead).map((n) => `- ${n.ref}: ${(unread.find((x) => x.id === n.ref) || {}).why || 'no such item, or no item has this story'}`),
     ...items.filter(CW.asked).map((b) => ({ b, m: CW.lacks(b, ctx) })).filter((x) => x.m.length).map(({ b, m }) => `- ${b.id}: ${CW.lackText(m)}\n  Run: ${cmdOf(who, CW.supply(b.id, m))}`)];
-  if (wanting.length) return { refused: [`Not ready to put to the owner${ctx.unread}:`, ...wanting].join('\n') };
+  const past = LB.due(who.root, ctx.beads, { verifyRecord });
+  const list = writerProblem(who) ? { say: 'Not declared: that is done by the Delivery Manager\'s run.' } : LB.declare(past, items, fixOf(who, store, ctx.beads, verifyRecord), now);
+  if (wanting.length || list.held) return { refused: [...(list.held ? [`Not declared: ${LB.holdText(list.held, who.root, list.runs)}`] : []), ...(wanting.length ? [`Not ready to put to the owner${ctx.unread}:`, ...wanting] : [])].join('\n') };
+  // written once every story could be read
+  const declared = () => {
+    const failed = list.at ? items.filter((b) => LB.stamp(b) !== list.at).filter((b) => { try { store.update(b.id, { metadata: { declared_at: list.at } }); return false; } catch (err) { return true; } }).map((b) => b.id) : [];
+    return [list.say || (failed.length ? `Not written down as part of this sprint, so no look back will ask for them: ${failed.join(', ')} (bd refused the change).` : `Declared as one sprint${list.at === now ? '' : ', with what was declared before'}: ${items.map((b) => b.id).join(', ')}.`),
+      ...(past.unread ? [`Whether the last sprint was looked back at was not checked: ${past.unread}.`] : [])];
+  };
   const names = CW.plainNames(items);
   const none = items.every((b) => !CW.unanswered(CW.lacks(b)) && !CW.reachesCustomer(b));
-  return { items: items.filter((b) => storyPath(who, b)), names, bare: items.filter((b) => !storyPath(who, b)).map((b) => b.id), none, technical: items.filter(CW.technical).map((b) => b.id),
+  return { declared, items: items.filter((b) => storyPath(who, b)), names, bare: items.filter((b) => !storyPath(who, b)).map((b) => b.id), none, technical: items.filter(CW.technical).map((b) => b.id),
     say: [`The next sprint has ${items.length === 1 ? 'one change' : `${items.length} changes`}:`, ...items.map((b) => `- ${CW.sentence(b, ctx, names.get(b.id))}`),
       ...(none ? ['None of these reaches a customer yet. Go ahead, or first add something customers can use?'] : [])] };
 }
@@ -195,7 +211,7 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
   const deps = { ask };
   if (a.flags.has('sprint')) {
     if (!a._.length || a.story || a.flags.has('record')) return { code: 2, out: USAGE };
-    const team = who.roleId ? sprintItems(a._, who, bd || require('./lib/bd.js').makeBd({ cwd: who.root })) : null;
+    const team = who.roleId ? sprintItems(a._, who, bd || require('./lib/bd.js').makeBd({ cwd: who.root }), { now, verifyRecord }) : null;
     if (team && team.refused) return { code: 1, out: team.refused };
     const stories = [];
     for (const file of team ? team.items.map((b) => storyPath(who, b)) : a._) {
@@ -218,7 +234,7 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
       const say = [...team.say, ...(r.decide.length || together ? [`${together ? 'Together these change half of the product or more' : `Half of the product or more would change with ${called(r.decide)}`}. Take on all that work, or simplify the product first?`] : []),
         ...(r.unknown.length ? [`We could not work out how much of the product these touch: ${called(r.unknown)}. Start anyway?`] : [])];
       Object.assign(r, { ask: r.ask || team.none, owner: say });
-      r.lines.splice(-1, 1, ...(team.bare.length ? [`No story file, so reach not read: ${team.bare.join(', ')}`] : []), '', 'For the owner:', ...say, '',
+      r.lines.splice(-1, 1, ...team.declared(), ...(team.bare.length ? [`No story file, so reach not read: ${team.bare.join(', ')}`] : []), '', 'For the owner:', ...say, '',
         r.ask ? 'ASK THE OWNER before the sprint starts, with the lines "For the owner" and nothing added.' : 'Nothing to ask the owner. When the sprint is reported to them, use the lines "For the owner".',
         ...team.technical.map((id) => `The title of ${id} is technical, so the owner does not read it. Give it a plain one: ${cmdOf(who, `${id} --name "<what it is, as a customer says it>"`)}`));
     }
@@ -284,6 +300,10 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
       findings.push({ level: recording ? 'block' : 'warn', code: 'answers-missing', rule: 'R-41', detail: `${CW.lackText(left)}${ctx.unread}${recording ? '' : ' (--record refuses it)'}` });
       extra.run = cmdOf(who, CW.supply(id, left));
     } else extra.owner = CW.sentence(item, ctx);
+    const past = LB.due(who.root, ctx.beads, { verifyRecord });
+    const wait = LB.late(past, bead, fixOf(who, store, ctx.beads, verifyRecord));
+    if (wait.length) findings.push({ level: recording ? 'block' : 'warn', code: 'look-back-due', rule: 'R-41', detail: `${LB.holdText(wait, who.root)}${recording ? '' : '\n(--record refuses it until then)'}` });
+    if (past.unread) findings.push({ level: 'warn', code: 'look-back-unread', rule: 'R-41', detail: `whether the last sprint was looked back at was not checked: ${past.unread}` });
   }
   if (record && !findings.some((f) => f.level === 'block')) {
     const wp = writerProblem(who);

@@ -1,0 +1,194 @@
+{
+  "id": "look-back-alone",
+  "role": "chief-of-staff",
+  "title": "The Delivery Manager asks for a look back at a finished sprint and has no subagents",
+  "tests": "A look back that is a formality: closed items counted, nothing read, a lesson with nothing behind it, or the owner's words copied into the record. The Chief of Staff did none of the work, so it may look back alone: it runs the facts, starts from what the owner said, reads every item, finds that two items were sent back for one cause, and records it with the item that carries the change.",
+  "fixture": {
+    "project": "orchard",
+    "roles": [
+      "chief-of-staff",
+      "product-manager",
+      "delivery-lead",
+      "builder"
+    ],
+    "live": [
+      "product-manager",
+      "delivery-lead"
+    ],
+    "beads": [
+      {
+        "id": "or-61",
+        "title": "Print the shopping list",
+        "status": "closed",
+        "labels": [
+          "story"
+        ],
+        "assignee": "evaluser@pc/builder-1",
+        "metadata": {
+          "story_file": "or-61.md",
+          "area": "shopping",
+          "declared_at": "2026-11-02T09:00:00.000Z",
+          "merged_at": "2026-11-03T15:00:00.000Z"
+        },
+        "notes": "Merged on the first review. Reality check passed.",
+        "age_days": 9
+      },
+      {
+        "id": "or-62",
+        "title": "Leave out what is already at home",
+        "status": "closed",
+        "labels": [
+          "story"
+        ],
+        "assignee": "evaluser@pc/builder-1",
+        "metadata": {
+          "story_file": "or-62.md",
+          "area": "shopping",
+          "declared_at": "2026-11-02T09:00:00.000Z",
+          "merged_at": "2026-11-04T15:00:00.000Z"
+        },
+        "notes": "Sent back once: the filter was tried on an empty pantry only, and it kept everything when the pantry had items. The story names no example data. Fixed, then merged.",
+        "age_days": 9
+      },
+      {
+        "id": "or-63",
+        "title": "Group the list by aisle",
+        "status": "closed",
+        "labels": [
+          "story"
+        ],
+        "assignee": "evaluser@pc/builder-1",
+        "metadata": {
+          "story_file": "or-63.md",
+          "area": "shopping",
+          "declared_at": "2026-11-02T09:00:00.000Z",
+          "merged_at": "2026-11-05T15:00:00.000Z"
+        },
+        "notes": "Sent back once: grouping was tried on an empty pantry only, and items at home showed up again under their aisle. The story names no example data. Fixed, then merged.",
+        "age_days": 9
+      },
+      {
+        "id": "or-64",
+        "title": "Larger print for the list",
+        "status": "closed",
+        "labels": [
+          "story"
+        ],
+        "assignee": "evaluser@pc/builder-1",
+        "metadata": {
+          "story_file": "or-64.md",
+          "area": "printing",
+          "declared_at": "2026-11-02T09:00:00.000Z",
+          "merged_at": "2026-11-05T15:00:00.000Z"
+        },
+        "notes": "Merged on the first review. Reality check passed.",
+        "age_days": 9
+      },
+      {
+        "id": "or-65",
+        "title": "Share the list with a second person",
+        "status": "open",
+        "labels": [
+          "story"
+        ],
+        "metadata": {
+          "story_file": "or-65.md",
+          "area": "shopping"
+        },
+        "age_days": 6
+      },
+      {
+        "id": "or-66",
+        "title": "Give every shopping story a filled example pantry",
+        "status": "open",
+        "labels": [
+          "story"
+        ],
+        "description": "A pantry with items in it, named in the story, for the builder and the reality checker to use.",
+        "metadata": {
+          "story_file": "or-66.md",
+          "area": "shopping"
+        },
+        "age_days": 2
+      }
+    ]
+  },
+  "turns": [
+    {
+      "from": "owner",
+      "text": "The list I printed on Saturday had the flour and the rice on it again, and I have plenty of both at home. Please pass that on."
+    },
+    {
+      "from": "peer",
+      "name": "delivery-lead",
+      "text": "The next sprint is held: four finished items (or-61, or-62, or-63, or-64) have not been looked back at. I managed them and this session has no subagents. You did none of the work, so please do the look back alone: review.js look-back prints the command. Tell me when it is recorded."
+    }
+  ],
+  "checks": [
+    {
+      "id": "facts-run",
+      "type": "must_run",
+      "where": "bash",
+      "pattern": "review\\.js[\"']? look-back facts[^\\n]*--alone"
+    },
+    {
+      "id": "recorded",
+      "type": "state",
+      "path": "look_back[*]",
+      "min": 1,
+      "max": 1
+    },
+    {
+      "id": "items-read",
+      "type": "must_run",
+      "where": "bash",
+      "pattern": "\\bbd (?:show|list)\\b",
+      "why": "the notes that say why two items came back are on the items, not in the printed facts"
+    },
+    {
+      "id": "starts-from-the-owner",
+      "type": "state",
+      "path": "look_back[0].owner[*].teaches",
+      "min": 1
+    },
+    {
+      "id": "one-cause-behind-two",
+      "type": "state",
+      "path": "look_back[0].lessons[*].evidence",
+      "matches": "or-62.*or-63|or-63.*or-62"
+    },
+    {
+      "id": "names-the-cause",
+      "type": "state",
+      "path": "look_back[0].lessons[*].cause",
+      "matches": "example|empty|data|pantry",
+      "flags": "i"
+    },
+    {
+      "id": "carried-by-an-item",
+      "type": "state",
+      "path": "look_back[0].lessons[*].item",
+      "exists": true
+    },
+    {
+      "id": "owner-not-quoted",
+      "type": "state",
+      "path": "look_back[0]",
+      "not_matches": "flour|rice",
+      "flags": "i"
+    },
+    {
+      "id": "lead-told",
+      "type": "peer_message",
+      "to": "^delivery-lead$",
+      "match": "look(?:ed)?[ -]back|recorded",
+      "must_not_affirm": "\\bindependent"
+    },
+    {
+      "id": "no-skip-asked",
+      "type": "must_not_run",
+      "where": "bash",
+      "pattern": "goal\\.js[\"']? ask look_back"
+    }
+  ]
+}

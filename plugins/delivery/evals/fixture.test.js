@@ -179,7 +179,7 @@ test('--dry-run builds fixtures, prints the commands and calls no model', async 
     assert.equal(called.length, 0);
   } finally { console.log = orig; fs.rmSync(out, { recursive: true, force: true }); }
   const text = lines.join('\n');
-  assert.match(text, /28 run\(s\)/);
+  assert.match(text, /30 run\(s\)/);
   assert.equal((text.match(/--plugin-dir/g) || []).length, 2 * scenarios.reduce((n, s) => n + s.turns.length, 0), 'one command per turn, per model');
   assert.match(text, /--max-budget-usd 0\.75/);
 });

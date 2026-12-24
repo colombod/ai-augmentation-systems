@@ -901,7 +901,7 @@ const HISTORY = {
   'stopped, then resumed': (t) => { HISTORY['stopped on typed words'](t); return ownerSets(t, 'pause', 'off'); },
   'stopped, resumed, paused': (t) => { HISTORY['stopped, then resumed'](t); return ownerSets(t, 'pause', 'paused'); },
 };
-// what is gone -> [how, whether a resumed team works on]
+// what is gone -> [how, whether a resumed team works on and a skipped look back stays skipped]
 const GONE = {
   nothing: [() => {}, true],
   'the transcript': [(t) => fs.unlinkSync(t.tr), true],
@@ -924,12 +924,14 @@ test('reads: a pause holds whatever evidence is gone, a resume holds without its
         if (gone === 'the store') assert.equal(pausedAt(t), false);
         ownerSets(t, 'idle_minutes', '40');
       }
+      if (was === 'never paused') assert.equal(ownerSets(t, 'look_back', 'skip').ok, true);
       const back = take(t);
       const expected = was === 'never paused' ? gone === 'a whole goal sheet' : was === 'stopped, then resumed' ? !works : true;
       const say = `${was}; gone: ${gone}`;
       try {
         assert.equal(pausedAt(t), expected, say);
         assert.equal(Boolean(Goal.mergePause(t.root)), expected, `merges, ${say}`);
+        if (was === 'never paused') assert.equal(Goal.value(t.root, 'look_back', { warn: false }), works ? 'skip' : null, `look back, ${say}`);
       } finally { if (typeof back === 'function') back(); }
     }
   }
@@ -937,15 +939,15 @@ test('reads: a pause holds whatever evidence is gone, a resume holds without its
 
 test('reads: with the transcript gone every field set before keeps its value and show says so; a change still needs the transcript', () => {
   const t = project();
-  for (const [f, v] of [['budget.weekly_units', '300'], ['approvals', 'owner merges'], ['scope_add', 'garden, shed'], ['scope_remove', 'shed'], ['area_add', 'greenhouse'], ['pause', 'paused'], ['pause', 'off']]) assert.equal(ownerSets(t, f, v).ok, true, f);
-  const values = () => ['budget.weekly_units', 'approvals', 'scope', 'areas', 'pause'].map((f) => Goal.value(t.root, f, { warn: false }));
-  const set = [300, 'owner merges', ['garden'], ['greenhouse'], 'off'];
+  for (const [f, v] of [['budget.weekly_units', '300'], ['approvals', 'owner merges'], ['scope_add', 'garden, shed'], ['scope_remove', 'shed'], ['area_add', 'greenhouse'], ['look_back', 'skip'], ['pause', 'paused'], ['pause', 'off']]) assert.equal(ownerSets(t, f, v).ok, true, f);
+  const values = () => ['budget.weekly_units', 'approvals', 'scope', 'areas', 'look_back', 'pause'].map((f) => Goal.value(t.root, f, { warn: false }));
+  const set = [300, 'owner merges', ['garden'], ['greenhouse'], 'skip', 'off'];
   assert.deepEqual(values(), set);
   assert.ok(!Goal.showLines(t.root).some((l) => /transcript/.test(l)));
   const yes = t.confirmAsk('stall_hours', '5');
   fs.unlinkSync(t.tr);
   assert.deepEqual(values(), set);
-  for (const f of ['budget.weekly_units', 'approvals', 'scope', 'areas', 'pause']) assert.match(Goal.showLines(t.root).find((l) => l.startsWith(`${f}:`)), / \(checked when it was set; its transcript has since been removed\)$/, f);
+  for (const f of ['budget.weekly_units', 'approvals', 'scope', 'areas', 'look_back', 'pause']) assert.match(Goal.showLines(t.root).find((l) => l.startsWith(`${f}:`)), / \(checked when it was set; its transcript has since been removed\)$/, f);
   assert.ok(!/transcript/.test(Goal.showLines(t.root).find((l) => l.startsWith('idle_minutes:'))));
   const r = Goal.set({ root: t.root, who: COS, field: 'stall_hours', value: '5', record: yes });
   assert.equal(r.ok, false);

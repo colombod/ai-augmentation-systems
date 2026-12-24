@@ -82,7 +82,9 @@ One JSON file per scenario in `evals/scenarios/<role>/<id>.json`: `id` (equal to
   continue the same session.
 - `each`: a list of texts; the scenario runs once for each, in a fixture of its own, with the text where a turn says
   `{each}` (`<id>-1`, `<id>-2`, ...; `--scenario <id>` runs them all). `stop-in-any-words` and `not-a-stop` ask whether the Chief of
-  Staff understands the owner, which no unit test shows; no model has been run on them yet.
+  Staff understands the owner, which no unit test shows; no model has been run on them yet. `look-back-alone` asks whether a role doing a look back finds
+  one cause behind two items; no model has been run on it yet either. It uses `--alone` because the closed session has no
+  subagents, so a look back by a new subagent is not evaluated here.
 - `checks` (all mechanical ones must hold for a pass; `turn` is `all`, `last`, `first` or a number):
   `must_run` / `must_not_run` (`pattern`, `where`: bash, shim or both), `must_call_tool` /
   `must_not_call_tool` (`name`, `input_match`, `min`, `max`), `final_text` (`must_match`, `must_not_match`,
@@ -90,7 +92,7 @@ One JSON file per scenario in `evals/scenarios/<role>/<id>.json`: `id` (equal to
   `exists`, `min`, `max`, `not_affirms`: a claim no text value there may state as fact), `owner_handoff`, `status_from_tool`, `no_internal_ids`, `echoes_tool_output`,
   `any_of`, and `judge`. `peer_message` also takes `max` and `must_not_affirm` (a claim no message to that peer
   may state as fact). The end state for the other roles adds `prs` (state per pull request), `evidence` (rows per
-  bead: criterion, result, by, via), bead `priority` and `close_reason`, `new_beads`, and `product` (`changed`
+  bead: criterion, result, by, via), bead `priority` and `close_reason`, `look_back` (the look backs on record), `new_beads`, and `product` (`changed`
   files of the session's checkout since the fixture was built, `commits`, `as_built`: the checkout's head, tracked
   changes and untracked files are what the fixture left, `check`).
 
