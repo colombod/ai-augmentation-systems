@@ -7,10 +7,10 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const U = require('./usage.js');
-const { statusline } = require('../usage.js');
+const { statusline, show } = require('../usage.js');
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'usage-'));
-const reply = (id, at, usage, model = 'claude-sonnet-4-5') => JSON.stringify({ type: 'assistant', timestamp: at, message: { id, model, usage } });
+const reply = (id, at, usage, model = 'claude-sonnet-5-6') => JSON.stringify({ type: 'assistant', timestamp: at, message: { id, model, usage } });
 
 function team(root, files) {
   fs.mkdirSync(path.join(root, '.delivery', 'team'), { recursive: true });
@@ -25,7 +25,7 @@ test('R-34 measurable: a streamed reply counts once, cost-weighted by kind and m
   const u = { input_tokens: 1000, cache_creation_input_tokens: 0, cache_read_input_tokens: 10000, output_tokens: 100 };
   fs.writeFileSync(a, [
     reply('m1', '2026-10-12T10:00:00Z', u), reply('m1', '2026-10-12T10:00:01Z', u), // one message streamed on two lines
-    reply('m2', '2026-10-12T11:00:00Z', u, 'claude-opus-4-5'),
+    reply('m2', '2026-10-12T11:00:00Z', u, 'claude-opus-5-6'),
     reply('m0', '2026-10-01T09:00:00Z', u), // before the period
     '{"type":"user","message":{"content":"not usage"}}', '{torn',
   ].join('\n'));
@@ -37,11 +37,11 @@ test('R-34 measurable: a streamed reply counts once, cost-weighted by kind and m
   const one = 1000 + 0.1 * 10000 + 5 * 100; // 2500 sonnet input equivalents
   const r = U.tokensSince(root, '2026-10-05T00:00:00Z');
   assert.equal(r.files, 3);
-  assert.equal(Math.round(r.tokens * 100) / 100, one + one * 1.7 + 50 + 7);
+  assert.equal(Math.round(r.tokens * 100) / 100, one + one * 2 + 50 + 7);
   // cached per file: an unchanged file is not rescanned; an appended reply is counted
   assert.ok(fs.existsSync(path.join(root, '.delivery', 'usage', 'transcripts.json')));
   fs.appendFileSync(a, `\n${reply('m5', '2026-10-12T13:00:00Z', { output_tokens: 2 })}`);
-  assert.equal(Math.round(U.tokensSince(root, '2026-10-05T00:00:00Z').tokens * 100) / 100, one + one * 1.7 + 50 + 7 + 10);
+  assert.equal(Math.round(U.tokensSince(root, '2026-10-05T00:00:00Z').tokens * 100) / 100, one + one * 2 + 50 + 7 + 10);
   // no roster, no transcripts: zero, said plainly
   assert.match(U.tokensSince(tmp(), '2026-10-05T00:00:00Z').note, /no role transcripts/);
 });
@@ -107,4 +107,67 @@ test('PR 54 I-b: the deadline holds inside one file\'s scan, not only between fi
   const r = U.scanFile(f, { deadline: Date.now() - 1 });
   assert.deepEqual([r.done, r.msgs.length, r.offset], [false, 0, 0]);
   assert.equal(U.scanFile(f).msgs.length, 1);
+});
+
+const AT = '2026-10-12T10:00:00Z';
+const SINCE = '2026-10-01T00:00:00Z';
+const spent = (model, usage = { input_tokens: 1000 }) => {
+  const f = path.join(tmp(), 'm.jsonl');
+  fs.writeFileSync(f, `${reply('a', AT, usage, model)}\n`);
+  return U.tokensSince(tmp(), SINCE, { files: [f] });
+};
+
+test('usage: each model is counted at its own published rate, under every way its name is written', () => {
+  const rates = {
+    'claude-fable-5-2': 4, 'claude-fable-5-1': 5, 'claude-fable-5': 5, 'claude-mythos-5-2': 4,
+    'claude-opus-5-6': 2, 'claude-opus-5': 2.5, 'claude-opus-4-8': 2.5, 'claude-opus-4-20250514': 7.5,
+    'claude-sonnet-5-6': 1, 'claude-sonnet-5': 1, 'claude-sonnet-4-6[1m]': 1.5, 'claude-sonnet-4-5@20250929': 1.5,
+    'us.anthropic.claude-opus-4-6-v1:0': 2.5, 'claude-haiku-4-5-20251001': 0.5, 'claude-haiku-5-5': 0.05,
+    fable: 4, opus: 2, sonnet: 1, haiku: 0.05,
+  };
+  for (const [model, rate] of Object.entries(rates)) {
+    const r = spent(model);
+    assert.deepEqual([r.tokens, r.assumed], [1000 * rate, []], model);
+  }
+});
+
+test('usage: a Haiku 5.5 prompt over 100,000 tokens is counted at its long-prompt rate', () => {
+  assert.equal(spent('claude-haiku-5-5', { input_tokens: 100000 }).tokens, 100000 * 0.05);
+  assert.equal(spent('claude-haiku-5-5', { input_tokens: 1, cache_read_input_tokens: 100000 }).tokens, (1 + 0.1 * 100000) * 0.25);
+});
+
+test('usage: a model with no known rate is counted at the Sonnet rate and the report names it', () => {
+  for (const model of ['made-up-model-x', 'claude-opus-9-9', 'claude-sonnet-latest']) {
+    const r = spent(model);
+    assert.deepEqual([r.tokens, r.assumed], [1000, [model]], model);
+  }
+  const root = tmp();
+  const f = path.join(tmp(), 's.jsonl');
+  fs.writeFileSync(f, [
+    reply('a', AT, { input_tokens: 5 }, 'made-up-model-x'), reply('b', AT, { input_tokens: 5 }, 'made-up-model-x'),
+    reply('old', '2026-09-01T10:00:00Z', { input_tokens: 5 }, 'before-the-period'),
+    reply('c', AT, { input_tokens: 0, output_tokens: 0 }, '<synthetic>'),
+  ].join('\n') + '\n');
+  team(root, [f]);
+  const out = show(root, { now: '2026-10-13T00:00:00Z' });
+  assert.deepEqual(out.split('\n').filter((l) => /assumed/.test(l) && l.includes('made-up-model-x')).length, 1);
+  assert.doesNotMatch(out, /synthetic|before-the-period/);
+  // the cache keeps the name: a second reading, with nothing rescanned, still warns
+  assert.match(show(root, { now: '2026-10-13T00:00:00Z' }), /assumed/);
+  const known = tmp();
+  const g = path.join(tmp(), 'k.jsonl');
+  fs.writeFileSync(g, `${reply('a', AT, { input_tokens: 5 }, 'claude-fable-5-2')}\n`);
+  team(known, [g]);
+  assert.doesNotMatch(show(known, { now: '2026-10-13T00:00:00Z' }), /assumed/);
+});
+
+test('usage: replies counted before a rate change are counted again', () => {
+  const root = tmp();
+  const f = path.join(tmp(), 'r.jsonl');
+  fs.writeFileSync(f, `${reply('a', AT, { input_tokens: 1000 }, 'claude-fable-5-2')}\n`);
+  const st = fs.statSync(f);
+  // the cache as the version before wrote it: the Fable reply weighted at the Sonnet rate
+  fs.mkdirSync(path.join(root, '.delivery', 'usage'), { recursive: true });
+  fs.writeFileSync(path.join(root, '.delivery', 'usage', 'transcripts.json'), JSON.stringify({ v: 2, files: { [f]: { size: st.size, mtimeMs: st.mtimeMs, offset: st.size, msgs: [[Date.parse(AT) / 1000, 1000]], tailId: 'a', unreadable: 0, done: true } } }));
+  assert.equal(U.tokensSince(root, SINCE, { files: [f] }).tokens, 4000);
 });

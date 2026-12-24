@@ -441,7 +441,7 @@ test('Copilot 947 and m-a: a fix merged but not verified keeps its reserve, in p
   assert.match(wave.main(['plan'], { who, bd, budgetOpts: used }).out, /47\.6 units free/);
   const s = renderStatus(teamStatus(t.root, { bdCheck: () => true, bd, storyBeads: () => beads, checkBeads: () => [], idleBd: { list: () => [], ready: () => [] }, budgetOpts: used, now: NOW }));
   // team-status reads the project's own team.json, which has no builder: size-L costs on opus there
-  assert.match(s, /45\.9 units free/);
+  assert.match(s, /45\.2 units free/);
 });
 
 test('m-b: a partial spend reading is flagged in the claim warnings and in team-status', async () => {

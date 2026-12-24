@@ -32,8 +32,8 @@ test('R-34: on the owner\'s weekly units, remaining is what the transcripts leav
   ];
   const plenty = B.state(t.root, { beads, usedTokens: unitsOf(40), snapshot: null });
   assert.deepEqual([plenty.set, plenty.total, Math.round(plenty.remaining), plenty.half, plenty.lean, plenty.nearLimit], [true, 100, 60, false, false, false]);
-  // size-L is dispatched on the large model, opus by default: 8 x 1.7 x 0.3 once merged
-  assert.equal(Math.round(plenty.inflightNeed * 100) / 100, 3.9 + 4.08);
+  // size-L is dispatched on the large model, opus by default: 8 x 2 x 0.3 once merged
+  assert.equal(Math.round(plenty.inflightNeed * 100) / 100, 3.9 + 4.8);
   assert.equal(plenty.level, 'more than half left');
   // 10-12 23:00, about 85% of the week used: lean, and half or less left
   const late = B.state(t.root, { beads, usedTokens: unitsOf(85), snapshot: null });
@@ -49,9 +49,9 @@ test('R-34: on the owner\'s weekly units, remaining is what the transcripts leav
 
 test('R-34 estimates: size and model with the seed table; the owner overrides an entry through its goal field', () => {
   const team = { roles: [{ id: 'builder', model: 'sonnet' }] };
-  assert.deepEqual(B.estimate(story('a', { labels: ['size-L'], metadata: { model: 'opus' } }), { team }), { units: 8 * 1.7, hours: 16, size: 'L', model: 'opus', unsized: false });
+  assert.deepEqual(B.estimate(story('a', { labels: ['size-L'], metadata: { model: 'opus' } }), { team }), { units: 8 * 2, hours: 16, size: 'L', model: 'opus', unsized: false });
   assert.equal(B.estimate(story('b'), { team }).unsized, true, 'no size label: estimated as M and said so');
-  assert.equal(B.estimate(story('c', { labels: ['size-S'] }), { team: { roles: [{ id: 'builder', model: 'haiku' }] } }).units, 0.35);
+  assert.equal(B.estimate(story('c', { labels: ['size-S'] }), { team: { roles: [{ id: 'builder', model: 'haiku' }] } }).units, 0.05);
   const t = goalProject();
   assert.equal(ownerSets(t, 'budget.estimate_s', 2).ok, true);
   assert.equal(ownerSets(t, 'budget.reserve', 40).ok, true);
