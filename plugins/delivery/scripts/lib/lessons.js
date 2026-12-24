@@ -55,7 +55,7 @@ const HOW = ['Give each one answer in "judged". Look at its item and at what was
   '- {"lesson": "<id>", "now": "dropped", "why": "", "owner": "<one plain sentence>"}',
   '- {"lesson": "<id>", "now": "not made yet", "why": ""}: only while its item is open',
   `- {"lesson": "<id>", "now": "too early", "missing": "<what would show it>", "could": ["<each item finished since it shipped that could have shown the sign>"]}: only until ${CHANCES} such items are named, with those named before`,
-  'Evidence is an id printed here or any item. The owner reads "owner": say what the lesson was and what became of it, with no id, file name or term of ours.'];
+  'In "judged", evidence is an id printed here or any item; in "read" and "lessons" only an id printed here. The owner reads "owner": say what the lesson was and what became of it, with no id, file name or term of ours.'];
 
 // What is wrong with the answers, all at once. known(id): it was printed, or is an item
 function problems(judged, list, { itemOf, known }) {

@@ -235,6 +235,7 @@ function main(a, who, { bd, now = new Date().toISOString(), verifyRecord, publis
   if (!by.did) return refuse(what === 'facts' ? 'the owner\'s messages are printed to the subagent only, and it has not run this yet' : 'the subagent records what it found itself, and it has not run this yet', 'If you are the subagent, run it once more');
   const rec = records(root, items);
   const lessons = L.open(d.rows);
+  for (const id of [...lessons.map((l) => l.item), ...d.left.map((b) => b.id)]) if (!rec.ids.has(id)) rec.ids.set(id, id); // printed too
   const since = d.since || Math.min(...items.map((b) => time(stamp(b)))) - 24 * 3600e3;
   const own = ownerWords(root, since);
   const unfinished = d.left.map((b) => `${b.id} (${[b.status, G.stateOf(b)].filter(Boolean).join(', ')})`).join(', ');

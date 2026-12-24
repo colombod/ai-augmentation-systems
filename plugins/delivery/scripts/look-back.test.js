@@ -373,6 +373,8 @@ test('the next look back prints the lessons an older version recorded, and needs
   const bad = answer([{ lesson: L1, now: 'kept', owner: OWNER }, { lesson: L2, now: 'changed', evidence: ['or-nowhere'], owner: 'see `goal.js`' }, { lesson: 'rv-x/1', now: 'kept' }]);
   for (const re of [/\/1: "kept" needs evidence/, /\/2: its evidence names what does not exist here: or-nowhere/, /\/2: "changed" says what changed/, /\/2: "owner" is one plain sentence/, /"rv-x\/1", which is no open lesson/]) assert.match(bad.out, re);
   assert.equal(R.read(w.root, 'look-back').rows.length, 1);
+  // what the new parts print may be named as read; an item they do not print may not
+  assert.match(answer([], { read: [...names(4), 'or-8', 'or-parent', 'or-late', 'or-9'] }).out, /read names what the facts did not print: or-9$/m);
   const before = fs.readFileSync(file, 'utf8');
   const ok = answer([{ lesson: L1, now: 'not made yet', why: 'nobody has taken it up' }, { lesson: L2, now: 'changed', item: 'or-new', evidence: ['or-new'], owner: OWNER, why: 'not stored' }]);
   assert.equal(ok.code, 0, ok.out);
