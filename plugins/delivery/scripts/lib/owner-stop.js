@@ -231,7 +231,7 @@ function resumeLine(roots = [], { freeText = freeTextOn } = {}) {
   const typed = roots.filter((r) => freeText(r));
   const where = !typed.length ? null : typed.length === roots.length ? (roots.length === 1 ? 'on this team' : 'for these products') : `for ${typed.map((r) => path.basename(r)).join(', ')}`;
   const box = roots.length > 1 ? 'one question box for each product, and a product\'s pause lifts when you click Yes in its box' : 'one question box, and the pause lifts when you click Yes in it';
-  return `To resume, tell me to resume: I will then show you ${box}${where ? `; ${where} your typed words to resume lift it too, once the typed judge confirms them` : ''}. Nothing starts again while the pause holds, and it holds as long as the record of your stop order stays valid.`;
+  return `To resume, tell me to resume: I will then show you ${box}${where ? `; ${where} your typed words to resume lift it too, once the typed judge confirms them` : ''}. Nothing starts again while the pause holds, and it holds until then.`;
 }
 // whether the team at root takes the owner's typed words for a goal change (lib/goal.js: team.json goal.free_text)
 const freeTextOn = (root) => require('./goal.js').freeTextOn(root);

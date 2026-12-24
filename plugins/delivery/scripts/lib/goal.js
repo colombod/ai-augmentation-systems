@@ -12,7 +12,8 @@
 // metadata is already reserved to the Delivery Manager; the goal bead (phase 6) can point here.
 //
 // Every read re-checks the record: a revoked record, or a value written by hand with no record, falls
-// back to unset (or the default) with a warning. The plugin ships no budget figure.
+// back to unset (or the default) with a warning. A transcript that is gone since, and a pause whose evidence is, are
+// read as recordProblem and unchecked say. The plugin ships no budget figure.
 const fs = require('fs');
 const path = require('path');
 const { withLock } = require('./lock.js');
@@ -48,6 +49,7 @@ const FIELDS = {
   approvals: { kind: 'text', words: /\b(?:approv\w*|permission|allow\w*|sign[- ]off|consent)\b/i },
 };
 const PAUSE_VALUES = ['paused', 'stopped', 'off'];
+const STOPPED = ['paused', 'stopped'];
 // a pause or a resume is a verb addressed to the work or the team ("freeze the design" is not one)
 const WORK = String.raw`(?:all|everything|the team|the work|work(?:ing)?|the builders?|the sessions?|all sessions|the project)`;
 const SAY = {
@@ -77,11 +79,30 @@ const JUDGE_MIN = 0.8;
 
 const fileOf = (root) => path.join(root, GOAL_REL);
 
+// The sheet as it stands: { fields, history }, both empty where the project has none. damaged: why it cannot be read; the pause holds then (activePause).
 function read(root) {
-  try {
-    const g = JSON.parse(fs.readFileSync(fileOf(root), 'utf8'));
-    return g && typeof g === 'object' ? { fields: g.fields || {}, history: Array.isArray(g.history) ? g.history : [] } : { fields: {}, history: [] };
-  } catch (err) { return { fields: {}, history: [] }; }
+  const none = { fields: {}, history: [] };
+  let text;
+  try { text = fs.readFileSync(fileOf(root), 'utf8'); } catch (err) {
+    return err.code === 'ENOENT' ? none : { ...none, damaged: err.code || firstLine(err) };
+  }
+  let g;
+  try { g = JSON.parse(text); } catch (err) { return { ...none, damaged: `${GOAL_REL} is not JSON` }; }
+  const isObject = (x) => Boolean(x) && typeof x === 'object' && !Array.isArray(x);
+  if (!isObject(g) || !isObject(g.fields || {}) || !Array.isArray(g.history || []) || !(g.history || []).every(isObject)) return { ...none, damaged: `${GOAL_REL} is not a goal sheet` };
+  return { fields: g.fields || {}, history: g.history || [] };
+}
+const firstLine = (x) => String((x && x.message) || x || '').split('\n')[0].slice(0, 200);
+// what a reader is told about a damaged sheet, on one line
+const REPAIR = `look.js names the way to put it back; an order to stop still works and starts a new sheet beside a copy of the damaged one`;
+
+// Before a write: a damaged sheet is never written over. Only a pause starts a new one, and the damaged file is kept.
+function writable(root, pausing) {
+  const g = read(root);
+  if (!g.damaged) return { g };
+  if (!pausing) return { error: `the goal sheet cannot be read (${g.damaged}), so nothing is written over it: ${REPAIR}` };
+  fs.renameSync(fileOf(root), `${fileOf(root)}.damaged-${Date.now()}`);
+  return { g: { fields: {}, history: [] } };
 }
 
 function write(root, g) {
@@ -187,7 +208,10 @@ function recordedGoal(rec) {
 // judge: the typed judge's goal_instruction answer kept with the entry ({ p, model }) or null.
 // product: the root of a product this store's project serves, when the change is made there (resumeServed): then only
 // the Yes to the question that names that product counts, so no yes given for one project ever changes another.
-function recordProblem(root, field, value, record, verifyRecord, judge, windowHours, product = null) {
+// taken: an object when an entry already in the goal sheet is read again (null when a change is made). The transcript
+// was checked when the change was made; once one captured here is gone, the entry counts on the question and the answer
+// the operator store keeps, every other check as before, and taken.gone is set.
+function recordProblem(root, field, value, record, verifyRecord, judge, windowHours, product = null, taken = null) {
   if (!/^dec-/.test(String(record || ''))) return 'it needs an owner decision record (dec-...)';
   let v;
   try { v = (verifyRecord || require('./operator-records.js').verifyRecord)(root, record); } catch (err) { v = null; }
@@ -216,9 +240,16 @@ function recordProblem(root, field, value, record, verifyRecord, judge, windowHo
     // verified by its provider's adapter, and refused or unresolved decides nothing.
     const C = require('./confirmation.js');
     if (!input.asked || (input.asked.contract === undefined && C.majorOf(input.asked) !== 0)) return `the owner did not answer goal.js's question in a Yes/No question box (AskUserQuestion with the input goal.js ask prints) in ${record}`;
-    const c = C.check(root, input);
+    let c = C.check(root, input);
+    if (taken && c.gone && scrub(input.asked.question) === scrub(text)) {
+      c = { verdict: 'verified', major: c.major, question: text };
+      taken.gone = true;
+    }
     if (c.verdict === 'unresolved') return `confirmation ${input.id} unresolved: ${c.reason}`;
     if (c.verdict !== 'verified') return `confirmation ${input.id} refused: ${c.reason}`;
+    const L = require('./operator-log.js');
+    if (c.major === 0 && !taken) return `confirmation ${input.id} unresolved: a capture with no contract makes no change`;
+    if (c.major === 0 && !L.beforeContract(L.listInputs(root))(input)) return `confirmation ${input.id} unresolved: a capture with no contract counts where it was stored before the store's first one under the contract`;
     const a = C.fieldsOf(input.asked);
     // the owner's Yes counts for the question they were shown, whole: a /1 confirmation gives it from this machine's own
     // transcript, where nothing was taken out of a path; a capture from before the contract, only as it was stored
@@ -358,9 +389,10 @@ const beadOfTrigger = (trigger) => { const m = /^andon:ev-(.+)-\d+$/.exec(String
 // What an entry used up, each once: its record, question and owner input, whose ids are unique only within the store
 // that holds them (an entry with a store other than this project's names it: the owner's stop and resume taken by the
 // Chief of Staff that serves this project), and the provider's event, unique everywhere.
+// A store that was begun again gives the ids anew (begunAgain), so there only the event of an older entry stays used.
 function usedKeys(root, h) {
   const from = h.store && real(h.store) !== real(root) ? `${real(h.store)}#` : '';
-  return [...[h.record, h.question, h.input].filter(Boolean).map((x) => `${from}${x}`), ...(h.event ? [`event#${h.event}`] : [])];
+  return [...(begunAgain(root, h) ? [] : [h.record, h.question, h.input]).filter(Boolean).map((x) => `${from}${x}`), ...(h.event ? [`event#${h.event}`] : [])];
 }
 const real = (p) => { try { return fs.realpathSync(p); } catch (err) { return path.resolve(p); } };
 
@@ -371,11 +403,20 @@ function newerStop(g, entry) {
   return pauses.slice(pauses.map((h) => h.value).lastIndexOf('off') + 1).find((h) => Date.parse(h.said || h.at) > Date.parse(entry.said)) || null;
 }
 
+// The same rule when the sheet is read again: a stop written before the resume h, on words said after its Yes, that
+// still stands; or null. When the Yes was said is read from its record.
+function newerStopThan(root, g, h, verifyRecord) {
+  const said = Date.parse(bindingOf(h.store || root, h.record, verifyRecord).said || h.said);
+  const at = g.history.lastIndexOf(h);
+  return g.history.slice(0, at < 0 ? undefined : at).reverse().find((s) => s.field === 'pause' && s.record && STOPPED.includes(s.value) && Date.parse(s.said || s.at) > said && !entryProblem(root, 'pause', s, verifyRecord)) || null;
+}
+
 // one change per question and per owner input: the yes is checked unused and consumed under the same
 // lock as the write, so two setters can never both apply it (B1, Copilot round 5)
 function commitOnce(root, key, entry, { append = false } = {}) {
   return withLock(path.join(root, '.delivery', '.goal.lock'), () => {
-    const g = read(root);
+    const { g, error } = writable(root, key === 'pause' && STOPPED.includes(entry.value));
+    if (error) return { ok: false, error };
     const mine = usedKeys(root, entry);
     const used = g.history.find((h) => usedKeys(root, h).some((k) => mine.includes(k)));
     if (used) return { ok: false, error: `the owner's yes in ${entry.record} was already used for ${used.field} at ${used.at}` };
@@ -391,12 +432,13 @@ function commitOnce(root, key, entry, { append = false } = {}) {
 
 function commit(root, key, entry, { append = false } = {}) {
   return withLock(path.join(root, '.delivery', '.goal.lock'), () => {
-    const g = read(root);
+    const { g, error } = writable(root, false);
+    if (error) return { ok: false, error };
     if (append) g.fields[key] = [...(Array.isArray(g.fields[key]) ? g.fields[key] : []), entry];
     else g.fields[key] = entry;
     g.history.push({ field: key, ...entry });
     write(root, g);
-    return entry;
+    return { ok: true, entry };
   }, { strict: true });
 }
 
@@ -414,7 +456,7 @@ function set({ root, who, field, value: raw, record, verifyRecord, judged, now }
   const windowHours = field === 'answer_window_hours' ? 24 : answerWindowHours(root, verifyRecord);
   const entry = { value: p.value, record, ...bind, window_hours: windowHours, by: who.instance, at: now || new Date().toISOString(), ...(judge ? { judge } : {}) };
   const r = FIELDS[field].op ? commitOnce(root, FIELDS[field].log || 'scope_log', { op: FIELDS[field].op, ...entry }, { append: true }) : commitOnce(root, field, entry);
-  if (!r.ok) return { ok: false, error: `${r.error}; ask the owner again (goal.js ask ${field} <value>)` };
+  if (!r.ok) return { ok: false, error: read(root).damaged ? r.error : `${r.error}; ask the owner again (goal.js ask ${field} <value>)` };
   return { ok: true, entry: r.entry };
 }
 
@@ -424,7 +466,7 @@ function pauseOnTrigger({ root, who, trigger, bead, now }) {
   const t = triggerState(root, trigger, { bead, atPause: true });
   if (!t.open) return { ok: false, error: t.why };
   // every open andon is kept: passing one never lifts another (Copilot)
-  return { ok: true, entry: commit(root, 'pause_triggers', { value: 'paused', trigger, by: who.instance, at: now || new Date().toISOString() }, { append: true }) };
+  return commit(root, 'pause_triggers', { value: 'paused', trigger, by: who.instance, at: now || new Date().toISOString() }, { append: true });
 }
 
 // Unverified entries: a record that no longer holds, or a value written with no record. Each is
@@ -440,27 +482,29 @@ function resolveScope(root, { g, verifyRecord, warn, logKey = 'scope_log', addFi
   const items = [];
   const ignored = [];
   const seen = new Set();
+  const taken = {};
   for (const e of log) {
     const field = e.op === 'remove' ? 'scope_remove' : addField;
     // a yes applies once: a second entry on the same question or input is ignored
     const keys = [e.record, e.question, e.input, e.event].filter(Boolean);
     const dup = keys.some((x) => seen.has(x));
     keys.forEach((x) => seen.add(x));
-    const why = dup ? `${e.record} was already applied` : e.record ? recordProblem(root, field, e.value, e.record, verifyRecord, e.judge || null, e.window_hours) : 'no owner record';
+    const why = dup ? `${e.record} was already applied` : e.record ? recordProblem(root, field, e.value, e.record, verifyRecord, e.judge || null, e.window_hours, null, taken) : 'no owner record';
     if (why) { ignored.push(why); if (warn) warnUnverified(root, field, why); continue; }
     for (const it of e.value || []) {
       const at = items.findIndex((x) => x.toLowerCase() === String(it).toLowerCase());
       if (e.op === 'remove') { if (at >= 0) items.splice(at, 1); } else if (at < 0) items.push(it);
     }
   }
-  return { value: log.length ? items : null, from: log.length ? `${logKey === 'scope_log' ? 'scope' : 'area'} changes` : 'default', ...(ignored.length ? { ignored: ignored.join('; ') } : {}) };
+  return { value: log.length ? items : null, from: log.length ? `${logKey === 'scope_log' ? 'scope' : 'area'} changes` : 'default', ...(ignored.length ? { ignored: ignored.join('; ') } : {}), ...(taken.gone ? { gone: true } : {}) };
 }
 
 // { value, from, ignored? } — the owner-set value only while its record holds; else the default or null.
 function resolve(root, field, { g = read(root), verifyRecord, warn = true } = {}) {
   if (field === 'scope') return resolveScope(root, { g, verifyRecord, warn });
   if (field === 'areas') return resolveScope(root, { g, verifyRecord, warn, logKey: 'areas_log', addField: 'area_add' });
-  const e = g.fields[field];
+  // the newest pause in the history stands in for one missing from the fields
+  const e = g.fields[field] || (field === 'pause' ? [...g.history].reverse().find((h) => h.field === 'pause') : undefined);
   const fallback = FIELDS[field] && FIELDS[field].default !== undefined ? FIELDS[field].default : null;
   if (!e || e.value === undefined) return { value: fallback, from: 'default' };
   // only the latest change to a field counts: an older entry put back by hand never re-applies
@@ -468,30 +512,72 @@ function resolve(root, field, { g = read(root), verifyRecord, warn = true } = {}
   let why = e.record ? null : 'no owner record';
   if (!why && (!latest || latest.record !== e.record || latest.at !== e.at)) why = `${e.record} is not the latest change to ${field}`;
   const genuine = !why;
-  if (!why) why = entryProblem(root, field, e, verifyRecord);
-  if (!why) return { value: e.value, from: e.record };
+  const taken = {};
+  if (!why) why = changeProblem(root, g, field, latest, verifyRecord, taken);
+  if (!why) return { value: e.value, from: e.record, ...taken };
   if (warn) warnUnverified(root, field, why);
   // A latest change whose confirmation this session cannot accept leaves the field where the newest
   // verified change put it, never at the default: a pause the owner set is not lifted by an unresolved
   // change. The value comes from the history, the record of changes, never from g.fields, so a hand-put
   // entry (not genuine above) still falls to the default. A revoked record fails recordProblem like any
   // other, so revocation steps back to the verified value before it, or to the default.
-  const held = genuine ? heldEntry(root, g, field, latest, verifyRecord) : null;
+  // A pause in the history is not lifted by a hand-put entry either. A resume whose evidence is only missing or damaged
+  // keeps the team at work, unless a stop before it verifies now.
+  let held = genuine ? heldEntry(root, g, field, g.history.lastIndexOf(latest), verifyRecord) : null;
+  if (!genuine && field === 'pause') { held = heldEntry(root, g, field, g.history.length, verifyRecord); if (held && !STOPPED.includes(held.value)) held = null; }
   if (held) return { value: held.value, from: held.record, held: true, ignored: why, input: e.input || e.record };
+  if (genuine && evidenceLost(root, field, latest, verifyRecord)) return { value: e.value, from: e.record, unchecked: why };
   return { value: fallback, from: 'default', ignored: why };
 }
 
-// The newest history entry for `field` older than `latest` that still verifies, or null. A yes applies
-// once: an entry sharing its record, question or input with an earlier history entry is skipped.
-function heldEntry(root, g, field, latest, verifyRecord) {
-  const at = g.history.lastIndexOf(latest);
+// Whether entry h is a resume whose record is missing or damaged, not one that is there and does not count, and not one
+// that a whole chain of records does not hold, or that names a role whose records this store never had.
+const MISSING = ['not_found', 'cited_entry_missing', 'refresh_failed', 'manifest_unavailable', 'unknown_instance', 'chain_invalid', 'truncated', 'history_rewritten'];
+// Whether the store was begun again after entry h was written: the first record it holds of that role is newer than the
+// entry, so what it holds under the entry's id now is another record. A record on the same words of the owner's as the
+// entry (said) is still its own, whatever the clocks of two hosts say.
+function begunAgain(root, h, verifyRecord) {
+  const id = require('./operator-records.js').parseRecordId(h.record);
+  if (!id) return false;
+  const store = h.owner_stop || h.owner_resume ? h.store : root;
+  let first;
+  try { first = JSON.parse(fs.readFileSync(path.join(require('./operator-log.js').opDir(store), 'records', `${id.instance}.ndjson`), 'utf8').split('\n')[0]); } catch (err) { return false; }
+  if (!first || !(Date.parse(first.ts) > Date.parse(h.at))) return false;
+  return !h.said || bindingOf(store, h.record, verifyRecord).said !== h.said;
+}
+function evidenceLost(root, field, h, verifyRecord) {
+  if (field !== 'pause' || h.value !== 'off' || !h.record) return false;
+  // one written for another product is not this project's resume, whatever became of its record
+  if (h.owner_resume && (!h.store || !h.product || real(h.product) !== real(root))) return false;
+  if (begunAgain(root, h, verifyRecord)) return true;
+  const OR = require('./operator-records.js');
+  const store = h.owner_resume ? h.store : root;
+  let v;
+  try { v = (verifyRecord || OR.verifyRecord)(store, h.record); } catch (err) { return true; }
+  if (!v) return true;
+  if (v.ok || !MISSING.includes(v.code)) return false;
+  if (v.code !== 'not_found') return true;
+  const id = OR.parseRecordId(h.record);
+  if (!id) return false;
+  const heads = require('./operator-log.js').readHeads(store);
+  if (Object.keys(heads).length && !heads[`records/${id.instance}`]) return false;
+  try { return !OR.verifyRecordsFile(store, id.instance, { setHead: false }).ok; } catch (err) { return true; }
+}
+
+// The newest history entry for `field` before position `at` that still verifies, or null. A yes applies
+// once: an entry sharing its record, question or input with an earlier history entry is skipped. Before a resume whose
+// evidence is lost, only a stop that verifies now counts, not one that cannot be checked.
+function heldEntry(root, g, field, at, verifyRecord) {
   const keysOf = (h) => usedKeys(root, h);
+  let proven = Boolean(g.history[at]) && evidenceLost(root, field, g.history[at], verifyRecord);
   for (let i = at - 1; i >= 0; i--) {
     const h = g.history[i];
     if (h.field !== field || !h.record || h.value === undefined) continue;
     const keys = keysOf(h);
     if (g.history.slice(0, i).some((o) => keysOf(o).some((k) => keys.includes(k)))) continue;
-    if (!entryProblem(root, field, h, verifyRecord)) return h;
+    const taken = {};
+    if (!changeProblem(root, g, field, h, verifyRecord, taken) && !(proven && taken.unchecked)) return h;
+    proven = proven || evidenceLost(root, field, h, verifyRecord);
   }
   return null;
 }
@@ -510,28 +596,49 @@ function stopProblem(e, verifyRecord) {
   return r.ok ? null : r.why;
 }
 // a resume made by the Chief of Staff that serves this project: read again from the store that holds the owner's Yes
-function resumeProblem(root, field, e, verifyRecord) {
+function resumeProblem(root, field, e, verifyRecord, taken = null) {
   if (!e.record || !e.store || !e.product) return 'no record, store or product';
   if (e.value !== SERVED[field]) return `${e.record} is the owner's Yes to ${field === 'pause' ? 'a resume, which only lifts a pause' : 'skipping a look back, and nothing else'}`;
   if (real(e.product) !== real(root)) return `${e.record} is for ${e.product}, not this project`;
-  return recordProblem(e.store, field, SERVED[field], e.record, verifyRecord, null, e.window_hours, e.product);
+  return recordProblem(e.store, field, SERVED[field], e.record, verifyRecord, null, e.window_hours, e.product, taken);
 }
-// Doubt about whose words they are never lifts a stop: a pause already in force whose record fails only for that holds
-// until the owner's Yes. Words that ask for a stop also make one (stopOnOwnerWords); lifting one needs the proof, and so
-// does every other field (set, resumeServed).
-function onlyDoubted(root, e, verifyRecord) {
-  if (!['paused', 'stopped'].includes(e.value)) return false;
-  try { return (verifyRecord || require('./operator-records.js').verifyRecord)(e.owner_stop ? e.store : root, e.record).code === 'not_by_person'; } catch (err) { return false; }
+// A stop of the owner's is not lost because its evidence is missing or cannot be checked: a pause in the sheet holds
+// unless its own record speaks against it. That is a record that is there and was revoked or superseded, is no order
+// of the owner's, or decides something else (a No, another value, another question). Words that ask for a stop also
+// make one (stopOnOwnerWords); lifting one needs the proof, and so does every other field (set, resumeServed).
+// -> why it cannot be checked now, or null when it can be: it counts (no why), or its record speaks against it
+const AGAINST = ['revoked', 'superseded', 'test_input', 'not_human', 'not_operator_word', 'quote_mismatch', 'quote_is_question'];
+function unchecked(root, e, why, verifyRecord) {
+  if (!STOPPED.includes(e.value) || !e.record) return null;
+  if (begunAgain(root, e, verifyRecord)) return `the records were begun again after ${e.record}`;
+  if (!why) return null;
+  let v;
+  try { v = (verifyRecord || require('./operator-records.js').verifyRecord)(e.owner_stop ? e.store : root, e.record); } catch (err) { return firstLine(err) || why; }
+  if (!v) return why;
+  if (!v.ok) return AGAINST.includes(v.code) ? null : why;
+  return /^confirmation \S+ unresolved: /.test(why) ? why : null;
 }
-const entryProblem = (root, field, e, verifyRecord) => { const why = recordOf(root, field, e, verifyRecord); return why && onlyDoubted(root, e, verifyRecord) ? null : why; };
-const recordOf = (root, field, e, verifyRecord) => (e.owner_stop && field === 'pause' ? stopProblem(e, verifyRecord) : e.owner_resume && SERVED[field] ? resumeProblem(root, field, e, verifyRecord) : recordProblem(root, field, e.value, e.record, verifyRecord, e.judge || null, e.window_hours));
+// why an entry of the sheet does not count, or null. taken (recordProblem): what a reader may be told about one that does
+const entryProblem = (root, field, e, verifyRecord, taken = {}) => {
+  const why = recordOf(root, field, e, verifyRecord, taken);
+  const doubt = field === 'pause' ? unchecked(root, e, why, verifyRecord) : null;
+  if (doubt) taken.unchecked = doubt;
+  return doubt ? null : why;
+};
+const recordOf = (root, field, e, verifyRecord, taken) => (e.owner_stop && field === 'pause' ? stopProblem(e, verifyRecord) : e.owner_resume && SERVED[field] ? resumeProblem(root, field, e, verifyRecord, taken) : recordProblem(root, field, e.value, e.record, verifyRecord, e.judge || null, e.window_hours, null, taken));
+// the same for an entry h of the history of g: a resume does not count against a newer stop either
+function changeProblem(root, g, field, h, verifyRecord, taken) {
+  const why = entryProblem(root, field, h, verifyRecord, taken);
+  const newer = !why && field === 'pause' && h.value === 'off' ? newerStopThan(root, g, h, verifyRecord) : null;
+  return newer ? `the owner stopped the team in ${newer.record} after the Yes in ${h.record}, and the newer word holds` : why;
+}
 
 // { ok, entry, already?, words } or { ok: false, error }. store: the project whose operator records hold `record`.
 function stopOnOwnerWords({ root, who, record, store, verifyRecord, now, includeSelf = false }) {
   if (!who || !STOP_WRITERS.includes(who.roleId)) return { ok: false, error: 'an owner stop order is carried out by the Chief of Staff or the host manager', notWriter: true };
   const w = require('./owner-words.js').stopRecordFor(record, store, { verifyRecord });
   if (!w.ok) return { ok: false, error: w.why };
-  const prior = read(root).history.find((h) => h.field === 'pause' && h.owner_stop && h.record === record && h.store === w.store);
+  const prior = read(root).history.find((h) => h.field === 'pause' && h.owner_stop && h.record === record && h.store === w.store && !begunAgain(root, h));
   if (prior) {
     const cur = resolve(root, 'pause', { verifyRecord, warn: false });
     return cur.from === record && ['paused', 'stopped'].includes(cur.value) ? { ok: true, already: true, entry: prior, words: w } : { ok: false, error: `${record} already stopped this product, and the pause was lifted since; the owner's new words need a new record` };
@@ -561,6 +668,7 @@ function resumeServed({ root, who, record, store, verifyRecord, now, field = 'pa
 // never the whole team: it is listed in stops ({ trigger, area }) and does not pause.
 // beadOf(id) gives the bead (from bd) so the andon is read against its recorded evidence head.
 function activePause(root, { verifyRecord, g = read(root), warn = true, beadOf, maxLookups = Infinity } = {}) {
+  if (g.damaged) return { paused: true, by: `the goal sheet cannot be read: ${g.damaged}; ${REPAIR}`, damaged: g.damaged };
   const owner = resolve(root, 'pause', { g, verifyRecord, warn });
   if (['paused', 'stopped'].includes(owner.value)) return { paused: true, by: owner.from, ...(owner.held ? { held: owner.ignored } : {}) };
   const triggers = [...(Array.isArray(g.fields.pause_triggers) ? g.fields.pause_triggers : []), ...(g.fields.pause_trigger ? [g.fields.pause_trigger] : [])].filter((t) => t && t.trigger);
@@ -579,21 +687,15 @@ function activePause(root, { verifyRecord, g = read(root), warn = true, beadOf, 
 }
 
 // Whether the owner's pause holds a merge: the reason, or null. The one reading for both places that refuse a merge
-// (hooks/scripts/role-gate.js, scripts/merge-gate.js check). As activePause reads it, and stricter where that reading
-// would call a pause it cannot check "off": a goal sheet that is there and does not parse, and a pause whose own
-// record cannot be verified now. An entry with no record at all was never the owner's and pauses nothing.
+// (hooks/scripts/role-gate.js, scripts/merge-gate.js check). As activePause reads it, and stricter in one thing: a pause
+// written last whose own record speaks against it holds merges until the owner's next word. An entry with no record at all was never the owner's and pauses nothing.
 function mergePause(root, { verifyRecord } = {}) {
-  const line = (x) => String((x && x.message) || x || '').split('\n')[0].slice(0, 200);
-  let text = null;
-  try { text = fs.readFileSync(path.join(root, GOAL_REL), 'utf8'); } catch (err) { if (err.code !== 'ENOENT') return `the owner's pause cannot be read (${line(err)})`; }
-  if (text === null) return null;
-  let sheet;
-  try { sheet = JSON.parse(text); } catch (err) { return `the owner's pause cannot be read (${GOAL_REL} is not JSON)`; }
-  if (!sheet || typeof sheet !== 'object' || Array.isArray(sheet)) return `the owner's pause cannot be read (${GOAL_REL} is not a goal sheet)`;
-  const p = activePause(root, { verifyRecord, warn: false, maxLookups: 0 });
+  const g = read(root);
+  if (g.damaged) return `the owner's pause cannot be read (${g.damaged})`;
+  const p = activePause(root, { g, verifyRecord, warn: false, maxLookups: 0 });
   if (p.paused) return `the owner's pause is in force (${p.by})`;
-  const e = sheet.fields && sheet.fields.pause;
-  if (e && e.record && ['paused', 'stopped'].includes(e.value)) return `a pause of the owner's is written and cannot be verified (${line(resolve(root, 'pause', { verifyRecord, warn: false }).ignored || e.record)})`;
+  const e = g.fields.pause;
+  if (e && e.record && ['paused', 'stopped'].includes(e.value)) return `a pause of the owner's is written and cannot be verified (${firstLine(resolve(root, 'pause', { g, verifyRecord, warn: false }).ignored || e.record)})`;
   return null;
 }
 
@@ -603,7 +705,7 @@ const HELD_RE = /^confirmation \S+ (unresolved|refused): /;
 const SHOWN = [...Object.keys(FIELDS).filter((f) => !FIELDS[f].op), 'scope', 'areas'];
 function showLines(root, opts = {}) {
   const g = read(root);
-  const lines = [];
+  const lines = g.damaged ? [`the goal sheet cannot be read: ${g.damaged}; ${REPAIR}`] : [];
   for (const field of SHOWN) {
     const r = resolve(root, field, { ...opts, g });
     const e = field === 'scope' || field === 'areas' ? null : g.fields[field];
@@ -613,6 +715,9 @@ function showLines(root, opts = {}) {
     else if (e) s = `${shown(r.value)} (${r.from}, ${e.at})`;
     else if (r.value === null) s = field.startsWith('budget.') ? 'not set by the owner (budget checks only warn)' : 'not set';
     else s = `${shown(r.value)} (${r.from === 'default' ? 'default' : r.from})`;
+    // the change was checked against the owner's session when it was made
+    if (r.gone) s += ' (checked when it was set; its transcript has since been removed)';
+    if (r.unchecked) s += ` (it holds; its record cannot be checked now: ${r.unchecked})`;
     lines.push(`${field}: ${s}`);
   }
   const p = activePause(root, { ...opts, g, warn: false });
@@ -622,5 +727,13 @@ function showLines(root, opts = {}) {
 }
 
 // whether a history entry that sets the pause to off verifies, as it must to lift anything
-const offHolds = (root, h) => { try { return Boolean(h.record) && h.value === 'off' && !entryProblem(root, 'pause', h); } catch (err) { return false; } };
-module.exports = { freeTextOn, offHolds, stopEntryProblem: (e, verifyRecord) => entryProblem(null, 'pause', e, verifyRecord), stopOnOwnerWords, resumeServed, STOP_WRITERS, commitOnce, bindingOf, questionText, SERVED, affirmative, FIELDS, GOAL_REL, read, set, pauseOnTrigger, value, resolve, activePause, mergePause, covers, isField, quoteProblem, showLines, triggerState, recordedGoal, recordQuote, writersOf, TRIGGER_WRITERS, JUDGE_MIN };
+const offHolds = (root, h) => { try { const g = read(root); return Boolean(h.record) && h.value === 'off' && !changeProblem(root, g, 'pause', g.history.find((x) => x.field === 'pause' && x.record === h.record && x.at === h.at) || h); } catch (err) { return false; } };
+// whether the stop h of the history still stands, whatever came after it: as heldEntry reads it
+const stopStands = (root, h) => {
+  const taken = {};
+  if (entryProblem(root, 'pause', h, undefined, taken)) return false;
+  const { history } = read(root);
+  const at = history.findIndex((x) => x.field === 'pause' && x.record === h.record && x.at === h.at);
+  return !(taken.unchecked && history.slice(at + 1).some((x) => x.field === 'pause' && evidenceLost(root, 'pause', x)));
+};
+module.exports = { freeTextOn, offHolds, stopStands, stopEntryProblem: (e, verifyRecord) => entryProblem(null, 'pause', e, verifyRecord), stopOnOwnerWords, resumeServed, STOP_WRITERS, commitOnce, bindingOf, questionText, SERVED, affirmative, FIELDS, GOAL_REL, read, set, pauseOnTrigger, value, resolve, activePause, mergePause, covers, isField, quoteProblem, showLines, triggerState, recordedGoal, recordQuote, writersOf, TRIGGER_WRITERS, JUDGE_MIN };
