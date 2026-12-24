@@ -103,7 +103,7 @@ test('the brief says on its first line what the owner had done by break glass si
   open('bg-1', '2026-10-16T07:00:00Z', root);
   open('bg-2', '2026-10-16T09:00:00Z', root);
   open('bg-3', '2026-10-16T09:00:00Z', makeProject());
-  for (const [id, row] of [['bg-4', null], ['bg-5', { type: 'refused', id: 'bg-5', after: 'down' }]]) { BG.append({ env }, { type: 'open', id, action: 'restart', role: 'builder-2', project: root, team: 'ex', at: '2026-10-16T09:30:00Z', ends: '2026-10-16T09:30:00Z' }); if (row) BG.append({ env }, row); }
+  for (const [id, row] of [['bg-4', null], ['bg-5', { type: 'refused', id: 'bg-5', how: 'left_down', after: 'down' }]]) { BG.append({ env }, { type: 'open', id, action: 'restart', role: 'builder-2', project: root, team: 'ex', at: '2026-10-16T09:30:00Z', ends: '2026-10-16T09:30:00Z' }); if (row) BG.append({ env }, row); }
   for (const extra of [{}, { building: { live: [], roots: [root] } }]) {
     Object.assign(d, extra);
     for (const a of [[], ['--limit', '1'], ['--limit', '2']]) { const l = await brief('2026-10-17T08:00:00Z', ...a); assert.match(l[0], / Break glass, on your word: restarted the Builder 1 of ex at \d\d:\d\d; began to restart the Builder 2 of ex at \d\d:\d\d, and how it ended is not recorded yet; tried to restart the Builder 2 of ex at \d\d:\d\d, and left it down: it was stopped and did not start again\./, a.join()); if (a[1]) assert.ok(l.length <= Number(a[1])); }

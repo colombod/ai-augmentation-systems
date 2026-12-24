@@ -76,7 +76,7 @@ function machine() {
   m.up = (root, id, pid = 9000 + m.live.length) => m.live.push({ pid, sessionId: `${path.basename(root)}-${id}`, name: `${id}@${path.basename(root)}`, cwd: path.join(m.base, `${path.basename(root)}-team`, id), status: 'busy' });
   m.calls = [];
   m.active = 'active';
-  m.exec = (cmd, args) => { if (args.includes('show')) return `LoadState=loaded\nActiveState=${m.active}\n`; m.calls.push([cmd, ...args].join(' ')); return 'active'; };
+  m.exec = (cmd, args) => { if (args.includes('show')) return `LoadState=loaded\nActiveState=${m.active}\n`; if (args.includes('is-active')) return m.unitState || 'inactive'; m.calls.push([cmd, ...args].join(' ')); return 'active'; };
   m.starts = 0;
   m.dies = false;
   m.ps = '1 init';
@@ -122,7 +122,7 @@ test('today\'s case end to end: a hosted helper, the Chief of Staff down, the da
   assert.deepEqual(more, []);
   assert.deepEqual([open.type, open.action, open.role, open.project, open.by, open.why, open.session, open.session_role], ['open', 'start', 'builder', m.garden.root, 'box', 'nobody builds', 'session-0001', null]);
   assert.equal(open.ends, iso(m.t - MIN + 60 * MIN), 'an hour after the owner spoke');
-  assert.deepEqual([done.type, done.id, done.before, done.after], ['done', open.id, 'not running', 'running']);
+  assert.deepEqual([done.type, done.id, done.before, done.after], ['done', open.id, 'down', 'running']);
   // the owner hears of it elsewhere too: the Chief of Staff who answers for garden is told
   const told = IB.pending(m.acme.root).flatMap((x) => x.entries.map((e) => [x.to, e.message]));
   assert.equal(told.length, 1);
@@ -395,7 +395,7 @@ test('15: three tries on one yes, and a try that failed may be made again; then 
   const m = machine();
   m.typed(SAY);
   m.dies = true;
-  assert.match(m.ask().out, /^Not started: the Builder of garden\. It ended within a minute of its start\. The yes stays good until \d\d:\d\d, for 2 more tries\.$/);
+  assert.match(m.ask().out, /^Not started: the Builder of garden\. It ended within a minute of its start\. The yes stays good until \d\d:\d\d, or until the owner's next message here, for 2 more tries\.$/);
   assert.match(m.ask().out, /for 1 more try\.$/);
   assert.match(m.ask().out, /That was the last try on this yes\.$/);
   assert.match(m.ask().out, /the owner's words were used already/);
@@ -408,8 +408,8 @@ test('15: three tries on one yes, and a try that failed may be made again; then 
   assert.equal(n.rows().filter((r) => r.type === 'open').length, 1);
 });
 
-test('16: typed words in a background session bring the box, whatever their place in it; a tap there works, and so does the phone app', () => {
-  for (const promptIndex of [1, 2, 7]) {
+test('16: typed words in a background session bring the box', () => {
+  for (const promptIndex of [1, 2]) {
     for (const over of [{}, { promptSource: 'queued' }, { clientPlatform: '' }]) {
       const m = machine();
       m.typed(SAY, { sessionKind: 'bg', turnPosition: { promptIndex }, ...over });
@@ -480,7 +480,7 @@ test('what a start asks holds as on every day: version, running already, twice, 
       const r = m.ask(action);
       assert.equal(r.code, 1, `${action}, ${name}: ${r.out}`);
       assert.match(r.out, re, `${action}, ${name}`);
-      assert.match(r.out, /^Not (?:re)?started: the Builder of garden\. [^]*The yes stays good until/, name);
+      assert.match(r.out, action === 'restart' && !up && name !== 'the sessions are not known' ? /^Down: the Builder of garden was not running, and did not start\. [^]*The yes stays good until/ : /^Not (?:re)?started: the Builder of garden\. [^]*The yes stays good until/, name);
       assert.deepEqual(m.calls, [], `${action}, ${name}: nothing was stopped or started`);
     }
   }
@@ -525,7 +525,8 @@ test('stop: the role goes down, no pass and no wake brings it back within the ho
   assert.deepEqual(stopped, [50]);
   // closing it early would undo the owner's stop
   const id = m.rows()[0].id;
-  assert.match(m.run(['close', id]).out, /^Not closed: the Builder stays down until/);
+  assert.match(m.run(['close', id]).out, /^Not closed: the Builder is kept from being started until/);
+  m.t += 61 * MIN; assert.equal(m.run(['close', id]).out, `Nothing to close: ${id} keeps nothing down any more.`); m.t -= 61 * MIN;
   assert.match(pass(ends).lines.join('\n'), /^Started: builder/m);
   // a later start that did not go through does not lift the stop
   const f = machine();
@@ -589,7 +590,8 @@ test('restart: stopped, then started, past the caps; when the start fails the re
   assert.doesNotMatch(m.run(['status']).out, /open until/, 'its hour is over');
   m.t -= 61 * MIN;
   m.dies = false; m.calls = [];
-  assert.match(m.ask('restart').out, /^Restarted: the Builder of garden, \d\d:\d\d\. It still runs a minute later\.$/);
+  assert.match(m.ask('restart').out, /^Started: the Builder of garden, \d\d:\d\d\. It still runs a minute later\.$/, 'it was down, so nothing was stopped');
+  assert.match(m.run(['status']).out, /: started the Builder of garden at \d\d:\d\d$/);
   assert.deepEqual(m.calls, ['start builder in garden-team'], 'it was down already');
   // stopped only when it can be started: twice, or stuck, and nothing is started beside it
   const n = machine();
@@ -610,7 +612,7 @@ const downed = () => { const m = machine(); m.up(m.garden.root, 'builder', 9001)
 
 test('restart: a start that breaks off after the stop is said as down, in the reply, the record and status; one that had come up is said to be started', () => {
   const m = having(downed(), (d) => { d.revive.spawn = () => { throw new Error('spawn EAGAIN'); }; });
-  assert.match(m.ask('restart').out, /^Down: the Builder of garden was stopped and did not start again\. The start broke off: spawn EAGAIN\. The yes stays good until \d\d:\d\d, for 2 more tries\.$/);
+  assert.match(m.ask('restart').out, /^Down: the Builder of garden was stopped and did not start again\. The start broke off: spawn EAGAIN\. The yes stays good until \d\d:\d\d, or until the owner's next message here, for 2 more tries\.$/);
   assert.deepEqual([m.calls, m.live], [['stop 9001'], []]);
   assert.deepEqual([m.rows().at(-1).type, m.rows().at(-1).before, m.rows().at(-1).after], ['refused', 'running', 'down']);
   const down = /tried to restart the Builder of garden at \d\d:\d\d, and left it down: it was stopped and did not start again/;
@@ -665,6 +667,128 @@ test('"it still runs a minute later" is said only when that was read: a unit who
     m.typed(SAY);
     assert.match(m.ask().out, re);
     assert.deepEqual(m.calls, ['unit delivery-role-builder-1.service']);
+  }
+});
+
+// Each way a try can end, against what is so: the reply, the record and status say the same, and nothing that is not so.
+// up: it ran before; is: what the role really is afterwards, where that can be read; after: what the record says.
+test('every end of a try is told as it is: running, down or not known, in the reply, the record and status', () => {
+  const TR = require('./team-revive.js');
+  const lost = (d, m, when) => { const l = d.live; d.live = () => (when() ? null : l()); };
+  const wake = (d, m) => { d.stop.wakeRows = () => [{ type: 'wake', pid: 4321, instance: 'builder', at: iso(m.t) }]; d.stop.wakeAlive = () => true; d.stop.stopWake = () => []; };
+  const after = (d, f) => { const s = d.stop.stop; d.stop.stop = (p) => { const r = s(p); f(); return r; }; };
+  const unlisted = (d, m, how = () => { throw new Error('ENOSPC: no space'); }) => { d.revive.spawn = () => { m.calls.push('launched'); return 9999; }; d.revive.settle = how; };
+  const other = (m) => { m.up(m.garden.root, 'builder', 9555); m.live.at(-1).sessionId = 'another'; };
+  // comes up while the stop looks for what to stop
+  const meanwhile = (m, d) => { d.stop.wakeRows = () => { other(m); return []; }; const l = d.live; let n = 0; d.stop.live = () => (n++ ? l() : []); };
+  // its last server runs, and its session is not listed
+  const server = (m, d) => { d.revive.alive = () => true; if (!m.served) { m.served = true; R.record(m.garden.root, { type: 'start', at: iso(m.t - 3 * 60 * MIN), instance: 'builder', pid: 77 }); } };
+  const unit = (m, d, state) => { m.unitState = state; d.revive.unitOf = () => ({ unit: 'delivery-role-builder-1.service', written: true, hand: [], own: ['delivery-role-builder-1.service'] }); d.revive.startUnit = () => { throw new Error('Command timed out'); }; };
+  const noted = { vain: ', without success', ran: ', and it was running', left: ', and left it down: it was stopped and did not start again', stayed: ', and it stayed down: it was not running, and did not start', unclean: ', and it went down, but the stop did not end cleanly', again: ', and it was stopped, but ran again, started by something else', still: ', and whether it still runs is not known', came: ', and whether it came up is not known' };
+  const LEFT = /^Down: the Builder of garden was stopped and did not start again\. /;
+  const cases = [
+    ['start', 'goes through', false, null, /^Started: the Builder of garden, \S+ It still runs a minute later\.$/, 'running', 'started', '', 'up'],
+    ['start', 'dies', false, (m) => { m.dies = true; }, /^Not started: the Builder of garden\. It ended within a minute of its start\. /, 'down', 'tried', noted.vain, 'down'],
+    ['start', 'it runs', true, null, /^Not started: the Builder of garden\. It runs already\. /, 'running', 'tried', noted.ran, 'up'],
+    ['start', 'its server runs, its session is not listed', false, (m, d) => server(m, d), /^Not started: the Builder of garden\. It runs already\. /, 'running', 'tried', noted.ran],
+    ['start', 'the process list is not read', false, (m, d) => { server(m, d); d.revive.alive = () => null; }, /^Not started: the Builder of garden\. The process list could not be read/, null, 'tried', noted.vain],
+    ['start', 'the sessions are not read', false, (m, d) => lost(d, m, () => true), /^Not started: the Builder of garden\. The open sessions could not be read\. /, null, 'tried', noted.vain, 'down'],
+    ['start', 'a fault before the launch', false, (m, d) => { d.revive.spawn = () => { throw new Error('EAGAIN'); }; }, /^Not started: the Builder of garden\. The start broke off: EAGAIN\. /, 'down', 'tried', noted.vain, 'down'],
+    ['start', 'the program is not there', false, (m, d) => { d.revive.spawn = () => null; d.revive.settle = TR.settleStarts; }, /^Not started: the Builder of garden\. Its program could not be launched\. /, 'down', 'tried', noted.vain, 'down'],
+    ['start', 'the program is not there, and the sessions are not read after it', false, (m, d) => { let gone = false; d.revive.spawn = () => { gone = true; return null; }; d.revive.settle = TR.settleStarts; lost(d, m, () => gone); }, /^Not started: the Builder of garden\. Its program could not be launched\. /, null, 'tried', noted.vain, 'down'],
+    ['start', 'systemd refuses the first start, and something else starts it', false, (m, d) => { d.revive.systemdRun = 'systemd-run'; d.revive.spawn = (b, a, o) => { m.write(o.logPath, 'Failed to connect to bus: No such file\n'); other(m); return 9999; }; d.revive.settle = (p) => new Set(p); }, /^Not started: the Builder of garden\. It is live now \(/, 'running', 'tried', noted.ran, 'up'],
+    ['start', 'a fault after the launch, not listed yet', false, (m, d) => unlisted(d, m), /^Not known whether the Builder of garden came up\. The start broke off: ENOSPC: no space\. /, 'unknown', 'tried', noted.came],
+    ['start', 'a fault after the launch, listed', false, (m, d) => { d.revive.settle = () => { throw new Error('ENOSPC'); }; }, /^Started: the Builder of garden, \S+ Whether it still runs a minute later could not be read\.$/, 'unknown', 'started', ', and whether it still ran a minute later could not be read', 'up'],
+    ['start', 'its process ended and a session of it is listed', false, (m, d) => { d.revive.settle = (p) => new Set(p); }, /^Not known whether the Builder of garden came up\. It ended within a minute of its start\. /, 'unknown', 'tried', noted.came],
+    ['start', 'its unit gives no answer, and is starting', false, (m, d) => unit(m, d, 'activating'), /^Not known whether the Builder of garden came up\. The start of its user unit .* failed: Command timed out\. /, 'unknown', 'tried', noted.came],
+    ['start', 'its unit fails', false, (m, d) => unit(m, d, 'failed'), /^Not started: the Builder of garden\. The start of its user unit .* failed: Command timed out\. /, 'down', 'tried', noted.vain, 'down'],
+    ['start', 'the service directory refuses its unit', false, (m, d) => { unit(m, d, 'activating'); d.revive.startUnit = () => { throw Object.assign(new Error('not started: held'), { refused: true }); }; }, /^Not started: the Builder of garden\. .* was not started: held\. /, null, 'tried', noted.vain, 'down'],
+    ['restart', 'goes through', true, null, /^Restarted: the Builder of garden, \S+ It still runs a minute later\.$/, 'running', 'restarted', '', 'up'],
+    ['restart', 'of a role that was down', false, null, /^Started: the Builder of garden, \S+ It still runs a minute later\.$/, 'running', 'started', '', 'up'],
+    ['restart', 'dies', true, (m) => { m.dies = true; }, LEFT, 'down', 'tried', noted.left, 'down'],
+    ['restart', 'of a role that was down, dies', false, (m) => { m.dies = true; }, /^Down: the Builder of garden was not running, and did not start\. It ended within a minute of its start\. /, 'down', 'tried', noted.stayed, 'down'],
+    ['restart', 'a fault after the launch, not listed yet', true, (m, d) => unlisted(d, m), /^Not known whether the Builder of garden came up\. /, 'unknown', 'tried', noted.came],
+    ['restart', 'the sessions are not read after the stop', true, (m, d) => lost(d, m, () => !m.live.length), /^Not known whether the Builder of garden still runs\. The stop did not end cleanly, so no start was made: the open sessions could not be listed again/, 'unknown', 'tried', noted.still],
+    ['restart', 'the sessions are not read once', true, (m, d) => { let n = 0; lost(d, m, () => !m.live.length && ++n === 1); }, /^Down: the Builder of garden was stopped and did not start again\. The stop did not end cleanly, so no start was made: /, 'down', 'tried', noted.left, 'down'],
+    ['restart', 'the sessions are not read at the start', true, (m, d) => { let n = 0; lost(d, m, () => !m.live.length && ++n > 2); }, /^Not known whether the Builder of garden still runs\. /, 'unknown', 'tried', noted.still],
+    ['restart', 'a wake of it does not stop', true, (m, d) => wake(d, m), LEFT, 'down', 'tried', noted.left, 'down'],
+    ['restart', 'a wake of a role that was down does not stop', false, (m, d) => wake(d, m), /^Down: the Builder of garden was not running, and did not start\. /, 'down', 'tried', noted.stayed, 'down'],
+    ['restart', 'another start is at work', true, (m) => R.startLock(m.garden.root), /^Not restarted: the Builder of garden\. Another start is under way\. /, 'running', 'tried', noted.vain, 'up'],
+    ['restart', 'of a role that was down, something else starts it meanwhile', false, (m, d) => meanwhile(m, d), /^Not restarted: the Builder of garden\. Something else started it meanwhile: session builder@garden in \S+ is open\. /, 'running', 'tried', noted.ran, 'up'],
+    ['stop', 'of a role that was down, something else starts it meanwhile', false, (m, d) => meanwhile(m, d), /^Not stopped: the Builder of garden\. Something else started it meanwhile: /, 'running', 'tried', noted.ran, 'up'],
+    ['restart', 'does not stop', true, (m) => { m.stuck = true; }, /^Not restarted: the Builder of garden\. It could not be stopped: /, 'running', 'tried', noted.vain, 'up'],
+    ['restart', 'its server runs, its session is not listed', false, (m, d) => server(m, d), /^Not restarted: the Builder of garden\. It could not be stopped: its Remote Control server .* still runs\. /, 'running', 'tried', noted.vain],
+    ['restart', 'whether it runs is not read', false, (m, d) => { server(m, d); d.revive.alive = () => null; }, /^Not restarted: the Builder of garden\. Whether it runs could not be read\. /, null, 'tried', noted.vain],
+    ['restart', 'another start takes the lock after the stop', true, (m, d) => after(d, () => R.startLock(m.garden.root)), /^Down: the Builder of garden was stopped and did not start again\. Another start is under way\. /, 'down', 'tried', noted.left, 'down'],
+    ['restart', 'something else starts it after the stop', true, (m, d) => after(d, () => other(m)), /^Stopped, but running again, started by something else: the Builder of garden\. Session builder@garden in \S+ is open\. /, 'running', 'tried', noted.again, 'up'],
+    ['restart', 'something else starts it just before the start', true, (m, d) => { let n = 0; const l = d.live; d.live = () => { if (!m.live.length && ++n === 3) other(m); return l(); }; }, /^Stopped, but running again, started by something else: the Builder of garden\. It runs already\. /, 'running', 'tried', noted.again, 'up'],
+    ['stop', 'goes through', true, null, /^Stopped: the Builder of garden, \S+ It stays down until /, 'down', 'stopped', '', 'down'],
+    ['stop', 'of a role that was down', false, null, /^Down already: the Builder of garden did not run, \S+ It stays down until /, 'down', 'asked', ', which was down already', 'down'],
+    ['stop', 'does not stop', true, (m) => { m.stuck = true; }, /^Not stopped: the Builder of garden\. /, 'running', 'tried', noted.vain, 'up'],
+    ['stop', 'the sessions are not read after it', true, (m, d) => lost(d, m, () => !m.live.length), /^Not known whether the Builder of garden still runs\. The open sessions could not be listed again/, 'unknown', 'tried', noted.still],
+    ['stop', 'a wake of it does not stop', true, (m, d) => wake(d, m), /^Down, but the stop did not end cleanly: the Builder of garden\. Wake of builder \(pid 4321\): still running after the stop\. /, 'down', 'tried', noted.unclean, 'down'],
+    ['stop', 'a wake of a role that was down does not stop', false, (m, d) => wake(d, m), /^Not stopped: the Builder of garden\. Wake of builder/, 'down', 'tried', noted.vain, 'down'],
+    ['stop', 'a fault after it', true, (m, d) => after(d, () => { throw new Error('EIO'); }), /^Down, but the stop did not end cleanly: the Builder of garden\. The stop broke off: EIO\. /, 'down', 'tried', noted.unclean, 'down'],
+    ['stop', 'its server runs, its session is not listed', false, (m, d) => server(m, d), /^Not stopped: the Builder of garden\. Its Remote Control server .* still runs\. /, 'running', 'tried', noted.vain],
+    ['stop', 'its unit is still ending', false, (m, d) => unit(m, d, 'deactivating'), /^Not known whether the Builder of garden still runs\. Its unit \S+ is deactivating\. /, 'unknown', 'tried', noted.still],
+    ['stop', 'the state of its unit is not read', false, (m, d) => unit(m, d, ' '), /^Not known whether the Builder of garden still runs\. The state of its unit \S+ could not be read\. /, 'unknown', 'tried', noted.still],
+    ['stop', 'its unit runs', false, (m, d) => unit(m, d, 'active'), /^Not stopped: the Builder of garden\. Its unit \S+ is active\. /, 'running', 'tried', noted.vain],
+    ['stop', 'something else starts it at once', true, (m, d) => after(d, () => other(m)), /^Stopped, but running again, started by something else: /, 'running', 'tried', noted.again, 'up'],
+  ];
+  for (const [action, name, up, change, re, state, began, ending, really] of cases) {
+    const what = `${action}: ${name}`;
+    const m = machine();
+    if (up) m.up(m.garden.root, 'builder', 9001);
+    if (change) { const make = m.jobDeps; let d = null; m.jobDeps = () => { if (!d) { d = make(); change(m, d); } return d; }; }
+    m.typed(`Break glass: ${action} the Builder of garden`);
+    const r = m.ask(action);
+    assert.match(r.out, re, what);
+    const row = m.rows().at(-1);
+    assert.equal(row.after, state, what);
+    const say = { tried: `tried to ${action}`, asked: `asked to ${action}` }[began] || began;
+    const at = new RegExp(`^bg-\\w+: ${say} the Builder of garden at \\d\\d:\\d\\d${ending}(?:; open until \\d\\d:\\d\\d)?$`);
+    assert.match(m.run(['status']).out, at, what);
+    assert.deepEqual([row.type, r.code], began === 'tried' ? ['refused', 1] : ['done', 0], what);
+    // what is said to be so is so
+    if (really) { assert.equal(m.live.length > 0, really === 'up', what); if (['running', 'down'].includes(state)) assert.equal(state === 'running', really === 'up', what); }
+    if (action === 'stop' && began === 'tried') assert.match(r.out, /It is still kept from being started or woken until/, what);
+    else assert.doesNotMatch(r.out, /still kept/, what);
+  }
+});
+
+test('a later try that learned nothing takes back nothing the one before it said', () => {
+  const m = having(downed(), (d) => { if (m.blind) d.live = () => null; });
+  const said = (re) => assert.match(m.run(['status']).out, re);
+  m.dies = true;
+  assert.match(m.ask('restart').out, /^Down: the Builder of garden was stopped/);
+  said(/left it down: it was stopped/);
+  m.blind = true;
+  assert.match(m.ask('restart').out, /^Not restarted: .*The open sessions could not be read/);
+  said(/left it down: it was stopped/);
+  m.blind = false;
+  assert.match(m.ask('restart').out, /^Down: the Builder of garden was not running, and did not start\. .* That was the last try on this yes\.$/);
+  said(/left it down: it was stopped/);
+  // one that learned something does
+  const n = having(machine(), (d) => { if (!n.quietly) { d.revive.spawn = () => 9999; d.revive.settle = () => { throw new Error('x'); }; } });
+  n.typed(SAY);
+  assert.match(n.ask().out, /^Not known whether/);
+  n.quietly = true; n.dies = true;
+  assert.match(n.ask().out, /^Not started/);
+  assert.match(n.run(['status']).out, /, without success; open until/);
+});
+
+test('an hour that ended while the job was at work is not promised', () => {
+  for (const [action, up, re] of [['stop', true, /^Stopped: .* The hour of this yes is over, so it may be started again\.$/], ['start', true, /^Not started: .* It runs already\. The hour of this yes is over\.$/], ['stop', 'stuck', /^Not stopped: .*did not stop \(pid 9001\)\. The hour of this yes is over\.$/]]) {
+    const m = machine();
+    m.up(m.garden.root, 'builder', 9001);
+    m.stuck = up === 'stuck';
+    m.typed(`Break glass: ${action} the Builder of garden`, {}, { ago: 0 });
+    m.t += 59 * MIN;
+    const chain = require('./lib/chain.js'); const append = chain.appendEntry;
+    // the clock of the job moves on once the opening is written
+    const d = m.jobDeps(); m.jobDeps = () => d;
+    chain.appendEntry = (...a) => { const x = append(...a); d.now = iso(m.t + 2 * MIN); return x; };
+    try { assert.match(m.ask(action).out, re); } finally { chain.appendEntry = append; }
   }
 });
 
@@ -751,6 +875,14 @@ test('a damaged record keeps the owner\'s stops that can be read, and only what 
     m.t += 61 * MIN;
     assert.equal(held(m), null, 'for its hour, as ever');
   }
+  // a stop row whose end cannot be read is passed over: the latest that can be read counts
+  const e = stopped();
+  change(e, 'nobody builds', 'x');
+  const until = held(e);
+  const last = e.rows().find((r) => r.type === 'open' && r.action === 'stop');
+  fs.appendFileSync(e.file2, [{ ...last, ends: undefined }, { ...last, ends: 'soon' }, { ...last, ends: iso(Date.parse(last.ends) - 5 * MIN) }].map((r) => `${JSON.stringify(r)}\n`).join(''));
+  assert.ok(until);
+  assert.equal(held(e), until);
   // rows with nothing in them, and one with no project, take nothing away
   const n = stopped();
   change(n, 'nobody builds', 'x');

@@ -33,7 +33,7 @@ function status(d) {
 function close(id, d) {
   const o = BG.openings(d).find((x) => x.id === id);
   if (!o) return { code: 1, out: `There is no opening ${id}.` };
-  if (o.action === 'stop') return { code: 1, out: `Not closed: the ${o.name} stays down until ${BG.hm(Date.parse(o.ends))}, or until the owner has it started by break glass.` };
+  if (o.action === 'stop') return { code: 1, out: BG.stoppedUntil(o.project, o.role, d) ? `Not closed: the ${o.name} is kept from being started until ${BG.hm(Date.parse(o.ends))}, or until the owner has it started by break glass.` : `Nothing to close: ${id} keeps nothing down any more.` };
   if (!BG.spent(o, BG.at(d))) BG.append(d, { type: 'close', id, at: new Date(BG.at(d)).toISOString(), why: 'asked' });
   return { code: 0, out: `Closed: ${id}.` };
 }

@@ -39,16 +39,17 @@ const ledgerFile = (d) => path.join(HM.stateHome(envOf(d), homeOf(d)), 'delivery
 function record(d) {
   const file = ledgerFile(d);
   let text;
-  try { text = fs.readFileSync(file, 'utf8'); } catch (err) { if (err.code === 'ENOENT') return { list: [], rest: [] }; throw new Error(`the record of break glass cannot be read (${err.code || first(err)}: ${file})`); }
+  try { text = fs.readFileSync(file, 'utf8'); } catch (err) { if (err.code === 'ENOENT') return { list: [], rest: [] }; throw Object.assign(new Error(`the record of break glass cannot be read (${err.code || first(err)}: ${file})`), { unread: true }); }
   const lines = text.split('\n').filter((l) => l.trim());
   const v = require('./chain.js').verifyChain(file);
   const all = new Map();
   for (const l of lines.slice(0, v.count)) {
     const r = JSON.parse(l);
     const o = all.get(r.id);
-    if (r.type === 'open') all.set(r.id, { ...r, tries: 1, trying: r.job, last: null, down: false, done: false, closed: false });
+    if (r.type === 'open') all.set(r.id, { ...r, tries: 1, trying: r.job, last: null, how: null, done: false, closed: false });
     else if (o && r.type === 'try') Object.assign(o, { tries: r.try, trying: r.job });
-    else if (o && ['done', 'refused'].includes(r.type)) Object.assign(o, { trying: null, last: r, done: r.type === 'done', down: r.type !== 'done' && (o.down || r.after === 'down') });
+    // a later try that learned nothing of the role, or found it as the try before had left it, takes nothing back
+    else if (o && ['done', 'refused'].includes(r.type)) Object.assign(o, { trying: null, last: r, done: r.type === 'done', how: r.type !== 'done' && o.how && (!r.after || (r.how === 'stayed_down' && o.how === 'left_down')) ? o.how : r.how });
     else if (o && r.type === 'close') o.closed = true;
   }
   const rest = lines.slice(v.count).flatMap((l) => { try { return [JSON.parse(l) || {}]; } catch (err) { return []; } });
@@ -71,7 +72,7 @@ function stoppedUntil(root, instance, d = {}) {
     const r = record(d);
     for (const o of [...r.list, ...r.rest]) {
       if (o.role !== instance || typeof o.project !== 'string' || real(o.project) !== real(root)) continue;
-      if (o.action === 'stop') hold = Date.parse(o.ends); else if (o.done) hold = null;
+      if (o.action === 'stop') hold = Math.max(hold, Date.parse(o.ends) || 0); else if (o.done) hold = null;
     }
   } catch (err) { return null; }
   return hold && at(d) < hold ? `the owner stopped it by break glass, and it stays down until ${hm(hold)}` : null;
@@ -219,73 +220,139 @@ function open(j, r, d) {
   return out;
 }
 
-// -> { done, why?, lines, before, after }: the one action, by the code that starts and stops roles every day
+// How a try can end: what the owner reads first (who: "the Builder of garden"), and what told() adds in status, the
+// briefing and look. The record keeps the name, so all of them say the same.
+const ENDS = {
+  done: [(who, a) => `${title(ACTIONS[a])}: ${who}`, ''],
+  unseen: [(who, a) => `${title(ACTIONS[a])}: ${who}`, ', and whether it still ran a minute later could not be read'],
+  was_down: [(who) => `Down already: ${who} did not run`, ', which was down already'],
+  in_vain: [(who, a) => `Not ${ACTIONS[a]}: ${who}`, ', without success'],
+  runs: [(who, a) => `Not ${ACTIONS[a]}: ${who}`, ', and it was running'],
+  left_down: [(who) => `Down: ${who} was stopped and did not start again`, ', and left it down: it was stopped and did not start again'],
+  stayed_down: [(who) => `Down: ${who} was not running, and did not start`, ', and it stayed down: it was not running, and did not start'],
+  unclean: [(who) => `Down, but the stop did not end cleanly: ${who}`, ', and it went down, but the stop did not end cleanly'],
+  runs_again: [(who) => `Stopped, but running again, started by something else: ${who}`, ', and it was stopped, but ran again, started by something else'],
+  still_unknown: [(who) => `Not known whether ${who} still runs`, ', and whether it still runs is not known'],
+  came_unknown: [(who) => `Not known whether ${who} came up`, ', and whether it came up is not known'],
+};
+// a restart of a role that was not running is a start
+const verb = (action, before) => (action === 'restart' && before !== 'running' ? 'start' : action);
+
+// -> { how (ENDS), done, why, lines, before, after }: the one action, by the code that starts and stops roles every
+// day. before and after: running, down or unknown; after is null where nothing new was learned of the role. Each end
+// that is not clean is judged by a new look at the role, never by which step failed.
 function act(action, { root, team, instance }, d) {
   const R = require('./team-revive.js');
   const TR = require('../team-revive.js');
   const HC = require('./host-capacity.js');
   const env = envOf(d);
+  const given = d.revive || {};
   const exec = d.exec || ((c, a) => require('child_process').execFileSync(c, a, { encoding: 'utf8', timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'] }));
   const live = () => (typeof d.live === 'function' ? d.live() : d.live !== undefined ? d.live : require('../watchdog.js').liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env));
   // whether the look a minute after a start gave an answer (team-revive.js unitSettleOf gives none when systemd does not)
   let seen = true;
-  const settle = (d.revive || {}).unitSettle || TR.unitSettleOf(exec, d.sleep);
+  const settle = given.unitSettle || TR.unitSettleOf(exec, d.sleep);
   const unitSettle = (unit) => { seen = false; const up = settle(unit); seen = up === true; return up; };
-  const base = () => ({ start: true, one: instance, pastCap: true, cwd: root, env, home: d.home, now: d.now, bd: { list: () => [] }, prs: [], live: live(), relist: live, hostname: d.hostname, procs: d.procs, ...TR.unitOps(root, { exec, now: d.now, sdFetch: d.sdFetch }), ...d.revive, unitSettle });
-  // every check a start makes, with the role taken as not running
-  const it = TR.revive(root, team, { ...base(), dryRun: true, live: [], alive: () => false }).a.instances[0];
-  const open_ = live();
-  if (!it || !Array.isArray(open_)) return { done: false, why: 'the open sessions could not be read', lines: [] };
-  const runs = (list) => require('./one-session.js').liveOf(instance, { roleDir: it.roleDir, live: list, prefix: team.prefix });
-  const running = runs(open_);
-  const before = running.length ? 'running' : 'not running';
-  const end = (done, why, lines) => ({ done, why, lines: lines.map((l) => short(l, 400)).slice(0, 12), before });
-  const stop = () => { try { return halt(); } catch (err) { return { lines: [], left: [`the stop broke off: ${first(err)}`] }; } };
-  const halt = () => require('./owner-stop.js').stopProduct(root, { who: {}, includeSelf: true, only: instance, deps: { env, home: d.home, hostname: d.hostname, exec, live, ...d.stop } });
-  const start = () => {
-    let r;
-    try { r = TR.revive(root, team, base()); } catch (err) {
-      // it may have come up before the fault: what is listed now, and was not before, was started
-      let up = [];
-      try { if (action === 'restart' || !running.length) up = runs(live()) || []; } catch (e) { /* not known, so not said to run */ }
-      if (up.length) return { ...end(true, null, [`The start broke off: ${first(err)}`]), seen: false };
-      return end(false, `the start broke off: ${first(err)}`, []);
-    }
-    const s = r.started[instance];
-    const i = r.a.instances[0] || {};
-    if (s && !s.why && !s.failed && !s.fallbackHeld) return { ...end(true, null, r.lines), seen };
-    return end(false, (s && (s.why || s.fallbackHeld)) || (s && s.failed ? 'it ended within a minute of its start' : null) || (i.running ? 'it runs already' : null) || i.skip || i.held || (r.a.locked ? 'another start is under way' : r.a.unreadable[0]) || 'the start did not go through', r.lines);
+  // whether a process was launched, or a unit asked to start
+  let launched = false;
+  const ops = TR.unitOps(root, { exec, now: d.now, sdFetch: d.sdFetch });
+  const spawn = (...a) => { const pid = (given.spawn || TR.spawnRemote)(...a); launched = Boolean(pid); return pid; };
+  const startUnit = (unit) => { launched = true; try { return (given.startUnit || ops.startUnit)(unit); } catch (err) { if (err && err.refused) launched = false; throw err; } };
+  const base = (list) => ({ start: true, one: instance, pastCap: true, cwd: root, env, home: d.home, now: d.now, bd: { list: () => [] }, prs: [], live: list, relist: live, hostname: d.hostname, procs: d.procs, ...ops, settle: TR.settleStarts, ...given, spawn, startUnit, unitSettle });
+  const sessions = (list) => require('./one-session.js').liveOf(instance, { roleDir: it.roleDir, live: list, prefix: team.prefix }).map((x) => x.sessionId || x.pid);
+  // the role as it is now: { is: 'running' | 'down' | 'unknown', why, open: its sessions }, by them, its last server and its unit
+  const look = () => {
+    try {
+      const list = live();
+      if (!Array.isArray(list)) return { is: 'unknown', why: 'the open sessions could not be read' };
+      let blind = false;
+      const alive = (pid) => { const a = (given.alive || TR.serverAlive)(pid); blind = blind || a === null; return a; };
+      const i = TR.revive(root, team, { ...base(list), dryRun: true, alive }).a.instances[0];
+      if (i.running) return { is: 'running', open: sessions(list), why: `${i.running}${/still runs$/.test(i.running) ? '' : ' is open'}` };
+      if (blind) return { is: 'unknown', why: 'the process list could not be read' };
+      if (!i.unit) return { is: 'down' };
+      let state;
+      try { state = String(exec('systemctl', ['--user', 'is-active', i.unit]) || ''); } catch (err) { state = String((err && err.stdout) || ''); }
+      state = state.trim().split('\n')[0];
+      return /^(?:inactive|failed)$/.test(state) ? { is: 'down' } : { is: state === 'active' ? 'running' : 'unknown', why: /^[a-z]+$/.test(state) ? `its unit ${i.unit} is ${state}` : `the state of its unit ${i.unit} could not be read` };
+    } catch (err) { return { is: 'unknown', why: first(err) }; }
   };
+
+  // every check a start makes, with the role taken as not running
+  const it = TR.revive(root, team, { ...base([]), dryRun: true, alive: () => false }).a.instances[0];
+  const open_ = live();
+  if (!it || !Array.isArray(open_)) return { how: 'in_vain', done: false, why: 'the open sessions could not be read', lines: [] };
+  const mine = sessions(open_);
+  const before = look().is;
+  const end = (how, after, why, lines = []) => ({ how, done: ['done', 'unseen', 'was_down'].includes(how), why: why || null, lines: lines.map((l) => short(l, 400)).slice(0, 12), before, after });
+
+  // the stop: { ok, now, why, lines }; ok only where nothing is left to say and the role is seen down
+  const stop = () => {
+    let s;
+    try { s = require('./owner-stop.js').stopProduct(root, { who: {}, includeSelf: true, only: instance, deps: { env, home: d.home, hostname: d.hostname, exec, live, ...d.stop } }); } catch (err) { s = { lines: [], left: [`the stop broke off: ${first(err)}`] }; }
+    const now = look();
+    // what was there is gone, or nothing was, and a session of it is open: something else started it meanwhile
+    const again = !s.left.length && (now.open || []).length > 0 && (mine.length ? 'runs_again' : before === 'down' ? 'runs' : null);
+    return { ok: !s.left.length && now.is === 'down', now: now.is, again, why: s.left[0] || (again === 'runs' ? `something else started it meanwhile: ${now.why}` : now.why), lines: s.lines, all: [...s.lines, ...s.left] };
+  };
+  const start = () => {
+    let r = null;
+    let why;
+    try { r = TR.revive(root, team, base(live())); } catch (err) { why = `the start broke off: ${first(err)}`; }
+    const lines = r ? r.lines : [why];
+    const s = (r && r.started[instance]) || null;
+    if (s && !s.why && !s.failed && !s.fallbackHeld) return end(seen ? 'done' : 'unseen', seen ? 'running' : 'unknown', null, lines);
+    const i = (r && r.a.instances[0]) || {};
+    why = why || (s && (s.why || s.fallbackHeld)) || (s && s.failed ? (s.pid ? 'it ended within a minute of its start' : 'its program could not be launched') : null) || (i.running ? 'it runs already' : null) || i.skip || i.held || (r.a.locked ? 'another start is under way' : r.a.unreadable[0]) || 'the start did not go through';
+    const now = look().is;
+    // systemd refused that start before the program ran
+    if (s && s.fallbackHeld) launched = false;
+    // it broke off, and the role runs now and did not before: started
+    if (!r && launched && now === 'running') return end('unseen', 'unknown', null, lines);
+    // launched, and neither seen to end nor seen to run
+    if (launched && (!r || now !== 'down')) return end('came_unknown', 'unknown', why, lines);
+    if (now === 'unknown') return action === 'start' ? end('in_vain', null, why, lines) : end('still_unknown', now, why, lines);
+    if (now === 'running') return end(action === 'restart' && before === 'running' ? 'runs_again' : 'runs', now, why, lines);
+    return end(action === 'start' ? 'in_vain' : before === 'running' ? 'left_down' : 'stayed_down', now, why, lines);
+  };
+
   if (action === 'start') return start();
-  if (action === 'stop') { const s = stop(); return end(!s.left.length, s.left[0] || null, [...s.lines, ...s.left]); }
-  const count = HC.serversRunning({ ps: (d.revive || {}).ps, cwdOf: (d.revive || {}).cwdOf });
-  const room = HC.check({ team, running: Number.isInteger(count.count) ? { count: count.count - HC.ownServers(count, { dir: it.roleDir, cwdOf: (d.revive || {}).cwdOf }).length } : count, what: instance });
+  if (action === 'stop') {
+    const s = stop();
+    if (s.ok) return end(before !== 'running' && !s.lines.length ? 'was_down' : 'done', 'down', null, s.all);
+    return end(s.again ? s.again : s.now === 'unknown' ? 'still_unknown' : s.now === 'down' && before !== 'down' ? 'unclean' : 'in_vain', s.now, s.why, s.all);
+  }
+  const count = HC.serversRunning({ ps: given.ps, cwdOf: given.cwdOf });
+  const room = HC.check({ team, running: Number.isInteger(count.count) ? { count: count.count - HC.ownServers(count, { dir: it.roleDir, cwdOf: given.cwdOf }).length } : count, what: instance });
   // the start's own refusals, asked while the role still runs: which session or job this is, and another start at work
   const barred = () => {
     const by = TR.callerRefusal(process.cwd(), process.env) || TR.callerRefusal(root, env);
     if (by) return by;
-    const lock = require('./team-revive.js').startLock(root);
+    const lock = R.startLock(root);
     if (lock.held) return 'another start is under way';
     lock.release();
     return null;
   };
-  const no = it.skip || it.held || barred() || (running.length > 1 ? 'it runs twice, and one session must end first' : null) || (room.ok ? null : room.line);
-  if (no) return end(false, no, []);
+  const no = it.skip || it.held || barred() || (mine.length > 1 ? 'it runs twice, and one session must end first' : null) || (room.ok ? null : room.line) || (before === 'unknown' ? 'whether it runs could not be read' : null);
+  if (no) return before === 'down' ? end('stayed_down', before, no) : end('in_vain', before === 'running' ? before : null, no);
   const s = stop();
-  if (s.left.length) return end(false, `it could not be stopped: ${s.left[0]}`, [...s.lines, ...s.left]);
-  const up = start();
-  return up.done ? up : { ...up, after: 'down' };
+  if (s.ok) return start();
+  if (s.again) return end(s.again, s.now, s.why, s.all);
+  if (s.now === 'running') return end('in_vain', s.now, `it could not be stopped: ${s.why}`, s.all);
+  return end(s.now === 'unknown' ? 'still_unknown' : before === 'running' ? 'left_down' : 'stayed_down', s.now, `the stop did not end cleanly, so no start was made: ${s.why}`, s.all);
 }
 
 // What the owner reads, on a phone
 function reply(action, j, o, r, now) {
-  const who = `the ${title(j.instance)} of ${j.team.project || path.basename(j.root)}`;
-  if (r.done) return `${title(ACTIONS[action])}: ${who}, ${hm(now)}. ${action === 'stop' ? `It stays down until ${hm(Date.parse(o.ends))}.` : r.seen === false ? 'Whether it still runs a minute later could not be read.' : 'It still runs a minute later.'}`;
+  const lead = ENDS[r.how][0](`the ${title(j.instance)} of ${j.team.project || path.basename(j.root)}`, verb(action, r.done ? r.before : 'running'));
+  const ends = Date.parse(o.ends);
+  const over = now >= ends;
+  if (r.done) return `${lead}, ${hm(now)}. ${action === 'stop' ? (over ? 'The hour of this yes is over, so it may be started again.' : `It stays down until ${hm(ends)}.`) : r.how === 'unseen' ? 'Whether it still runs a minute later could not be read.' : 'It still runs a minute later.'}`;
   const left = TRIES - o.try;
-  const again = left > 0 ? ` The yes stays good until ${hm(Date.parse(o.ends))}, for ${left} more ${left === 1 ? 'try' : 'tries'}.` : ' That was the last try on this yes.';
+  const again = over ? ' The hour of this yes is over.' : left > 0 ? ` The yes stays good until ${hm(ends)}, or until the owner's next message here, for ${left} more ${left === 1 ? 'try' : 'tries'}.` : ' That was the last try on this yes.';
   const why = `${r.why.charAt(0).toUpperCase()}${r.why.slice(1).replace(/\.$/, '')}`;
-  const kept = action === 'stop' ? ` It is still kept from being started or woken until ${hm(Date.parse(o.ends))}.` : '';
-  return `${r.after === 'down' ? `Down: ${who} was stopped and did not start again` : `Not ${ACTIONS[action]}: ${who}`}. ${short(why, 400)}.${kept}${again}`;
+  const kept = action === 'stop' && !over ? ` It is still kept from being started or woken until ${hm(ends)}.` : '';
+  return `${lead}. ${short(why, 400)}.${kept}${again}`;
 }
 
 function handle(r, d) {
@@ -295,11 +362,11 @@ function handle(r, d) {
   try { o = open(j, r, d); } catch (err) { return { ok: false, text: `Not done: the record of break glass could not be written, and without it nothing is done (${first(err)}).` }; }
   if (o.refused) return { ok: false, text: `Not done: ${o.refused}.` };
   let done;
-  try { done = act(r.action, j, d); } catch (err) { done = { done: false, why: first(err), lines: [] }; }
+  try { done = act(r.action, j, d); } catch (err) { done = { how: 'in_vain', done: false, why: first(err), lines: [] }; } // before any change: what changes something answers for itself
   const now = at(d);
   const text = reply(r.action, j, o, done, now);
   const extra = [];
-  try { append(d, { type: done.done ? 'done' : 'refused', id: o.id, try: o.try, at: new Date(now).toISOString(), before: done.before || null, after: done.done ? (r.action === 'stop' ? 'not running' : 'running') : done.after || null, why: done.why || null, lines: done.lines }); } catch (err) { extra.push(`How it ended could not be recorded (${first(err)}).`); }
+  try { append(d, { type: done.done ? 'done' : 'refused', id: o.id, try: o.try, at: new Date(now).toISOString(), how: done.how, before: done.before || null, after: done.after || null, why: done.why, lines: done.lines }); } catch (err) { extra.push(`How it ended could not be recorded (${first(err)}).`); }
   // told to the Chief of Staff as well, which shows a use the owner did not ask for; quiet: it goes with its next wake,
   // and is itself no reason to wake or start anybody, since one yes touches only the role it names
   try {
@@ -346,11 +413,12 @@ function servingJob(project, d) {
   return later;
 }
 
-// one plain clause for status, the briefing and look: done, not known yet, left down, or tried in vain
+// one plain clause for status, the briefing and look, in the words of ENDS
 function told(o) {
   const open_ = !o.done && (!o.last || o.trying);
-  const how = o.done ? '' : open_ ? ', and how it ended is not recorded yet' : o.down ? ', and left it down: it was stopped and did not start again' : ', without success';
-  return `${o.done ? ACTIONS[o.action] : `${open_ ? 'began' : 'tried'} to ${o.action}`} the ${o.name || title(o.role)} of ${o.team || path.basename(o.project)} at ${hm(Date.parse(o.at))}${how}`;
+  const how = Object.hasOwn(ENDS, o.how || '') ? o.how : o.done ? 'done' : 'in_vain';
+  const did = how === 'was_down' ? 'asked to stop' : o.done ? ACTIONS[verb(o.action, o.last.before || 'running')] : `${open_ ? 'began' : 'tried'} to ${o.action}`;
+  return `${did} the ${o.name || title(o.role)} of ${o.team || path.basename(o.project)} at ${hm(Date.parse(o.at))}${open_ ? ', and how it ended is not recorded yet' : ENDS[how][1]}`;
 }
 
 // what was opened since `since` for this project or one its Chief of Staff answers for

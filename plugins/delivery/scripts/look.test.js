@@ -426,7 +426,7 @@ test('what break glass did in the last day is said; a role it keeps down is said
   BG.append({ env }, o('bg-2', 'stop', 'builder', t - 60e3));
   BG.append({ env }, o('bg-3', 'start', 'builder', t - 60e3, m.acme.root));
   BG.append({ env }, o('bg-4', 'restart', 'product-manager', t - 50e3));
-  BG.append({ env }, { type: 'refused', id: 'bg-4', try: 1, after: 'down' });
+  BG.append({ env }, { type: 'refused', id: 'bg-4', try: 1, how: 'left_down', after: 'down' });
   BG.append({ env }, o('bg-5', 'start', 'product-manager', t - 40e3));
   BG.append({ env }, { type: 'refused', id: 'bg-5', try: 1, after: null });
   m.sessions(m.running.filter((x) => x.sessionId !== 'garden-builder'));
@@ -439,6 +439,9 @@ test('what break glass did in the last day is said; a role it keeps down is said
   const damaged = m.one().out;
   assert.match(damaged, /Could not read what was done by break glass: the record of break glass is damaged/);
   assert.match(damaged, /Why: the owner stopped it by break glass, and it stays down until/, 'and his stop still holds');
+  assert.doesNotMatch(damaged, /may not be holding/);
+  fs.rmSync(file); fs.mkdirSync(file);
+  assert.match(m.one().out, /Could not read what was done by break glass: the record of break glass cannot be read \(EISDIR[^\n]*; a stop made by break glass may not be holding\.\n/);
 });
 
 test('no start is offered that would be refused, for the roles that are down nor for a claim one of them holds', () => {
