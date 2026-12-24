@@ -6,10 +6,13 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { execFileSync } = require('child_process');
 const U = require('./usage.js');
 const { statusline, show } = require('../usage.js');
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'usage-'));
+// no test reads the transcripts of the machine it runs on
+process.env.CLAUDE_CONFIG_DIR = tmp();
 const reply = (id, at, usage, model = 'claude-sonnet-5-6') => JSON.stringify({ type: 'assistant', timestamp: at, message: { id, model, usage } });
 
 function team(root, files) {
@@ -127,7 +130,9 @@ test('usage: each model is counted at its own published rate, under every way it
   };
   for (const [model, rate] of Object.entries(rates)) {
     const r = spent(model);
-    assert.deepEqual([r.tokens, r.assumed], [1000 * rate, []], model);
+    // a cloud name that can stand for one region is priced the same and named as assumed
+    const regional = /@|^us\./.test(model) ? [`${model} (a regional cloud name, counted at the global price)`] : [];
+    assert.deepEqual([r.tokens, r.assumed], [1000 * rate, regional], model);
   }
 });
 
@@ -299,4 +304,158 @@ test('usage: show names everything counted at an assumed price, and nothing when
   const plain = tmp();
   team(plain, readingFiles(known));
   assert.doesNotMatch(show(plain, { now: '2026-10-13T00:00:00Z' }), /assum/i);
+});
+
+// ---- every session on the project ----
+const AT2 = '2026-10-12T10:00:00Z';
+const NOW2 = { now: '2026-10-13T00:00:00Z' };
+let replies = 0;
+const said = (cwd, tokens, { id = `p${replies++}`, model = 'claude-sonnet-5-6' } = {}) => JSON.stringify({ type: 'assistant', cwd, timestamp: AT2, message: { id, model, usage: { input_tokens: tokens } } });
+const written = (dir) => dir.replace(/[^A-Za-z0-9]/g, '-');
+
+// a project with a git repository, one role on the roster and a store of transcripts of its own
+function world() {
+  const base = fs.realpathSync(tmp());
+  const root = path.join(base, 'proj');
+  fs.mkdirSync(root);
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
+  const git = (...a) => execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { env: { ...env, GIT_CONFIG_GLOBAL: '/dev/null' }, stdio: 'ignore' });
+  git('init', '-q');
+  git('commit', '-q', '--allow-empty', '-m', 'x');
+  process.env.CLAUDE_CONFIG_DIR = path.join(base, 'config');
+  const store = path.join(base, 'config', 'projects');
+  const session = (folder, name, ...lines) => {
+    const file = path.join(store, written(folder), `${name}.jsonl`);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, lines.join('\n'));
+    return file;
+  };
+  const roleDir = path.join(base, 'proj-team', 'builder');
+  const roster = (more = {}) => {
+    fs.mkdirSync(path.join(root, '.delivery', 'team'), { recursive: true });
+    fs.writeFileSync(path.join(root, '.delivery', 'team', 'team.json'), JSON.stringify({ project: 'proj' }));
+    const role = session(roleDir, 'role', said(roleDir, 1000, { id: 'role-reply' }));
+    fs.writeFileSync(path.join(root, '.delivery', 'team', 'roster.json'), JSON.stringify({ instances: { builder: { session_id: 'role', role_dir: roleDir, transcript_path: role } }, ...more }));
+  };
+  roster();
+  return { base, root, git, session, roster, roleDir, store };
+}
+
+function spend(root) {
+  const out = show(root, NOW2);
+  const of = (re) => Number(new RegExp(`^${re}.*?: ([\\d,]+) weighted`, 'm').exec(out)[1].replace(/,/g, ''));
+  return { out, roles: of('Role transcripts'), other: of('Other sessions'), total: of('Total') };
+}
+
+test('usage: show has the roles, the other sessions and their sum on lines of their own, in dollars, not a bill', () => {
+  const w = world();
+  w.session(w.root, 'here', said(w.root, 500000));
+  const { out, roles, other, total } = spend(w.root);
+  assert.deepEqual([roles, other, total], [1000, 500000, 501000]);
+  assert.match(out, /^Role transcripts since 2026-10-06T00:00: .*, USD 0\.002\.$/m);
+  assert.match(out, /^Other sessions on this project: .*, USD 1\.00\.$/m);
+  assert.match(out, /^Total: 501,000 weighted tokens, USD 1\.002 at published prices\. This is not a bill\.$/m);
+});
+
+test('usage: a session counts when it started in the project folder, below it, or in a worktree of it, listed or removed below it', () => {
+  const w = world();
+  const tree = path.join(w.base, 'elsewhere');
+  w.git('worktree', 'add', '-q', '--detach', tree);
+  w.session(w.root, 'a', said(w.root, 1));
+  w.session(path.join(w.root, 'docs'), 'b', said(path.join(w.root, 'docs'), 10));
+  // a worktree counts also where the folders around it are another project's role folder
+  fs.writeFileSync(path.join(w.base, '.delivery-role.json'), JSON.stringify({ project_root: path.join(w.base, 'other-project') }));
+  w.session(tree, 'c', said(path.join(tree, 'sub'), 100));
+  w.session(path.join(w.root, 'gone'), 'd', said(path.join(w.root, 'gone', 'tree'), 10000));
+  // a folder reached by another path to the same place
+  fs.symlinkSync(w.root, path.join(w.base, 'link'));
+  w.session(path.join(w.base, 'link'), 'e', said(path.join(w.base, 'link'), 100000));
+  assert.equal(spend(w.root).other, 110111);
+});
+
+test('usage: a role folder, its subfolders and the folder of a role no longer on the team are the roles', () => {
+  const w = world();
+  const sub = path.join(w.roleDir, 'product');
+  const departed = path.join(w.base, 'proj-team', 'gone-role');
+  const kept = path.join(w.base, 'kept-role');
+  w.roster({ role_dirs: { extra: kept } });
+  w.session(sub, 'a', said(sub, 1));
+  w.session(departed, 'b', said(departed, 10));
+  w.session(kept, 'c', said(kept, 100));
+  const { roles, other } = spend(w.root);
+  assert.deepEqual([roles, other], [1111, 0]);
+});
+
+test('usage: another project is never counted, inside this one, beside it, or written the same way', () => {
+  const w = world();
+  const inner = path.join(w.root, 'inner');
+  fs.mkdirSync(path.join(inner, '.delivery', 'team'), { recursive: true });
+  fs.writeFileSync(path.join(inner, '.delivery', 'team', 'team.json'), '{}');
+  w.session(inner, 'a', said(path.join(inner, 'src'), 1));
+  w.session(`${w.root}-two`, 'b', said(`${w.root}-two`, 10));
+  // the same directory name as the project's own transcripts, told apart by the folder recorded
+  w.session(w.root, 'twin', said(path.join(w.base, 'pro.j'), 100));
+  w.session(w.roleDir, 'twin-of-role', said(path.join(w.base, 'proj.team', 'builder'), 1000));
+  const { roles, other, out } = spend(w.root);
+  assert.deepEqual([roles, other], [1000, 0]);
+  const kept = fs.readFileSync(path.join(w.root, '.delivery', 'usage', 'transcripts.json'), 'utf8');
+  for (const name of ['a.jsonl', 'b.jsonl', 'twin.jsonl', 'twin-of-role.jsonl']) assert.ok(!kept.includes(name) && !out.includes(name), name);
+});
+
+test('usage: where a session started decides, not where it went, and all its replies and subagents count', () => {
+  const w = world();
+  const away = path.join(w.base, 'away');
+  w.session(away, 'in', said(away, 1), said(w.root, 10));
+  const out = w.session(w.root, 'out', said(w.root, 100), said(away, 1000));
+  const sub = path.join(out.slice(0, -'.jsonl'.length), 'subagents', 'workflows', 'w1');
+  fs.mkdirSync(sub, { recursive: true });
+  fs.writeFileSync(path.join(sub, 'agent.jsonl'), said(away, 10000));
+  assert.equal(spend(w.root).other, 11100);
+});
+
+test('usage: a long first line still tells the folder, and a transcript with none is not counted but told', () => {
+  const w = world();
+  w.session(w.root, 'long', JSON.stringify({ type: 'user', cwd: w.root, message: { content: 'x'.repeat(40000) } }), said(w.root, 5));
+  w.session(w.root, 'none', said(undefined, 100));
+  const { other, out } = spend(w.root);
+  assert.equal(other, 5);
+  assert.match(out, /^1 transcript records no folder and is not counted\.$/m);
+});
+
+test('usage: a reply of a role session copied into another folder counts once, with the roles', () => {
+  const w = world();
+  w.session(w.root, 'copy', said(w.root, 1000, { id: 'role-reply' }), said(w.root, 7));
+  const { roles, other, total } = spend(w.root);
+  assert.deepEqual([roles, other, total], [1000, 7, 1007]);
+});
+
+test('usage: a project folder inside a larger repository does not take that repository\'s checkouts', () => {
+  const w = world();
+  const inner = path.join(w.root, 'team-project');
+  fs.mkdirSync(inner);
+  w.session(w.root, 'above', said(w.root, 100));
+  assert.equal(U.projectFiles(inner).other.length, 0);
+});
+
+test('usage: a regional cloud name is counted at the global price and named as assumed, without an account number', () => {
+  const w = world();
+  const arn = 'arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.anthropic.claude-sonnet-5-6-v1:0';
+  w.session(w.root, 'a', said(w.root, 10, { model: arn }), said(w.root, 10, { model: 'claude-sonnet-5-6@20260101' }), said(w.root, 10, { model: 'global.anthropic.claude-sonnet-5-6-v1:0' }));
+  const { other, out } = spend(w.root);
+  w.session(w.root, 'b', said(w.root, 10, { model: 'projects/an-org/locations/europe-west1/publishers/anthropic/models/claude-sonnet-5-6@20260101' }), said(w.root, 10, { model: 'anthropic.claude-sonnet-5-6:123456789012' }));
+  assert.equal(spend(w.root).other, 50);
+  assert.doesNotMatch(spend(w.root).out, /an-org|123456789012/);
+  const line = out.split('\n').find((l) => l.startsWith('Prices assumed'));
+  assert.match(line, /us\.anthropic\.claude-sonnet-5-6-v1:0 \(a regional cloud name, counted at the global price\)/);
+  assert.match(line, /claude-sonnet-5-6@20260101 \(a regional/);
+  assert.doesNotMatch(line, /global\.anthropic/);
+  assert.doesNotMatch(out, /123456789012/);
+  assert.doesNotMatch(fs.readFileSync(path.join(w.root, '.delivery', 'usage', 'transcripts.json'), 'utf8'), /123456789012/);
+});
+
+test('usage: the budget counts the roster\'s role transcripts only, and show says so', () => {
+  const w = world();
+  w.session(w.root, 'big', said(w.root, 9000000));
+  assert.equal(U.tokensSince(w.root, '2026-10-06T00:00:00Z').tokens, 1000);
+  assert.match(spend(w.root).out, /budget .* roles/);
 });

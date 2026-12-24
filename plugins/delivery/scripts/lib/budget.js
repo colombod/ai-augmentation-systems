@@ -119,8 +119,10 @@ function state(root, { team, beads = [], now, verifyRecord, usedTokens, snapshot
   return out;
 }
 
+const BUDGET_SCOPE = 'The budget and what is left count only the transcripts of the roles the roster names, not other sessions on this project; a fresh weekly reading covers the whole account and still lowers what is left.';
+
 const n1 = (x) => (Math.round(x * 10) / 10).toString();
 // a figure for people: never a negative amount (review m-2)
 const units = (x) => (x > 0.05 ? `${n1(x)} units` : 'no units');
 
-module.exports = { SEED, table, estimate, sizeOf, modelOf, stillNeeds, inFlight, isWork, state, n1, units };
+module.exports = { SEED, table, estimate, sizeOf, modelOf, stillNeeds, inFlight, isWork, state, n1, units, BUDGET_SCOPE };
