@@ -12,7 +12,9 @@
 // Tokens become cost-weighted "Sonnet 5.6 input equivalents": each kind of token a reply records, at
 // its model's published price (RATES and the tables below); units are those divided by unit_tokens.
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const { execFileSync } = require('child_process');
 
 // The published price list, https://platform.claude.com/docs/en/about-claude/pricing, read 2026-12-24.
 // A change to any figure here needs a new CACHE_VERSION below: the cache keeps weighted figures.
@@ -62,6 +64,10 @@ function versionOf(model) {
 }
 
 const printable = (s) => String(s).replace(/[^\x20-\x7e]/g, '?');
+// a model's name as told to people: a cloud resource name is cut to its last part, and no account number stays
+const shortName = (s) => printable(s).split('/').pop().replace(/\d{12}/g, '(number)');
+// a cloud name that can stand for one region, whose price this table does not hold
+const regionalName = (s) => /@|anthropic\./i.test(s) && !/(^|\/)global\.anthropic\./i.test(s);
 // a field of a reply that changes its price, holding a value the table does not know; absent is the default
 const strange = (value, ...known) => value !== undefined && value !== null && value !== '' && !known.includes(value);
 
@@ -81,9 +87,11 @@ function priced(u, model) {
     const unrecorded = Math.max(0, n('cache_creation_input_tokens') - short - long);
     const prompt = input + short + long + unrecorded + read;
     if (!(prompt + output)) continue; // a part that used nothing costs nothing and names nothing
-    const name = printable(part.model || model || '(no model name)');
+    const raw = String(part.model || model || '(no model name)');
+    const name = shortName(raw);
     const id = versionOf(part.model || model);
     if (!id) assumed.add(name);
+    else if (regionalName(raw)) assumed.add(`${name} (a regional cloud name, counted at the global price)`);
     if (unrecorded) assumed.add('cache writes of no recorded kind');
     if (strange(u.service_tier, 'standard')) assumed.add(`service tier ${printable(u.service_tier)}`);
     let times = 1;
@@ -187,11 +195,13 @@ function transcriptFiles(root) {
 }
 
 const cacheFile = (root) => path.join(root, '.delivery', 'usage', 'transcripts.json');
-const CACHE_VERSION = 4;
+const CACHE_VERSION = 5;
+// the version at which the figures last changed: only a count older than this cannot be compared
+const MEASURE_VERSION = 4;
 
 // The measure changed with this version, so a total counted before cannot be compared with one counted
 // now. Whoever first finds an older count leaves a note; `usage.js show` says it once.
-const noticeFile = (root) => path.join(root, '.delivery', 'usage', `measure-${CACHE_VERSION}.json`);
+const noticeFile = (root) => path.join(root, '.delivery', 'usage', `measure-${MEASURE_VERSION}.json`);
 function noteMeasureChanged(root) {
   try { fs.writeFileSync(noticeFile(root), JSON.stringify({ pending: true }), { flag: 'wx' }); } catch (err) { /* already noted */ }
 }
@@ -219,14 +229,14 @@ function saveCache(root, cache) {
 // it read, and says the figure is partial; the cache is saved as it goes.
 // A reply is counted once across the files. { tokens, files, messages, unreadable, partial, assumed,
 // searches, note? }, assumed naming everything counted at an assumed price.
-function tokensSince(root, since, { files, deadline = Infinity, chunk } = {}) {
+function tokensSince(root, since, { files, deadline = Infinity, chunk, seen } = {}) {
   const list = files || transcriptFiles(root);
   const t0 = (Date.parse(since || 0) || 0) / 1000;
   let cache = { v: CACHE_VERSION, files: {} };
   try { cache = JSON.parse(fs.readFileSync(cacheFile(root), 'utf8')); } catch (err) { cache = { v: CACHE_VERSION, files: {} }; }
   let outdated = false;
   if (!cache || cache.v !== CACHE_VERSION || typeof cache.files !== 'object') {
-    outdated = !!cache && cache.v < CACHE_VERSION;
+    outdated = !!cache && cache.v < MEASURE_VERSION;
     cache = { v: CACHE_VERSION, files: {} };
   }
   if (outdated) noteMeasureChanged(root);
@@ -262,7 +272,9 @@ function tokensSince(root, since, { files, deadline = Infinity, chunk } = {}) {
     unreadable += c.unreadable || 0;
   }
   let searches = 0;
-  for (const [t, w, , names, found] of replies.values()) {
+  for (const [key, [t, w, , names, found]] of replies) {
+    // `seen` holds the replies an earlier call counted or passed over: each belongs to that call alone
+    if (seen) { if (seen.has(key)) continue; seen.add(key); }
     if (t < t0) continue;
     tokens += w;
     messages++;
@@ -274,6 +286,138 @@ function tokensSince(root, since, { files, deadline = Infinity, chunk } = {}) {
   if (!list.length) notes.push('no role transcripts are known yet (the roster records them)');
   if (partial) notes.push('partial: the scan ran out of time; the rest is read on the next check');
   return { tokens, files: list.length, messages, unreadable, partial, assumed: [...assumed].sort(), searches, ...(notes.length ? { note: notes.join('; ') } : {}) };
+}
+
+// ---- every session on the project ----
+// A session is on the project when it started in the project folder or below it, in a worktree git
+// lists for the project, or in a role folder. Its transcript records the folder; the name of the
+// directory the transcript lies in does not tell two folders apart, so it is never read as one.
+// The folder of the first line that records one as its own field, however long the lines before it
+// are: a session's first message can be large and written ahead of the folder. A "cwd" inside a
+// message or a tool's input is not the session's.
+function startFolder(file, chunk = 64 * 1024) {
+  let fd;
+  try { fd = fs.openSync(file, 'r'); } catch (err) { return null; }
+  const folder = (line) => {
+    if (!line.includes('"cwd"')) return null;
+    try {
+      const r = JSON.parse(line.toString('utf8'));
+      return r && typeof r.cwd === 'string' && r.cwd ? r.cwd : null;
+    } catch (err) { return null; }
+  };
+  try {
+    const buf = Buffer.alloc(chunk);
+    let parts = [];
+    for (let pos = 0, n; (n = fs.readSync(fd, buf, 0, chunk, pos)) > 0; pos += n) {
+      let from = 0;
+      for (let nl; (nl = buf.subarray(0, n).indexOf(10, from)) >= 0; from = nl + 1) {
+        const found = folder(Buffer.concat([...parts, buf.subarray(from, nl)]));
+        if (found) return found;
+        parts = [];
+      }
+      parts.push(Buffer.from(buf.subarray(from, n)));
+    }
+    return folder(Buffer.concat(parts));
+  } catch (err) { return null; } finally { fs.closeSync(fd); }
+}
+
+// the real path, also of a folder that is gone: what still exists of it is resolved
+function real(dir) {
+  try { return fs.realpathSync(dir); } catch (err) {
+    const up = path.dirname(dir);
+    return up === dir ? dir : path.join(real(up), path.basename(dir));
+  }
+}
+
+const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (err) { return null; } };
+
+// The project's worktrees, when the project folder is itself one of them: a project folder inside a
+// larger repository does not take that repository's checkouts.
+function worktreesOf(root) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
+  try {
+    const out = execFileSync('git', ['-C', root, 'worktree', 'list', '--porcelain'], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 10000 });
+    const dirs = out.split('\n').filter((l) => l.startsWith('worktree ')).map((l) => real(l.slice(9)));
+    return dirs.includes(root) ? dirs : [];
+  } catch (err) { return []; }
+}
+
+// 'roles', 'other', or null for a folder that is not this project's. The nearest project wins.
+function placer(root, roster) {
+  const top = real(path.resolve(root));
+  const team = readJson(path.join(top, '.delivery', 'team', 'team.json'));
+  // the folder the team's role folders are made in, beside the project
+  const roleDirs = new Set();
+  const teamDir = team && team.project ? path.join(path.dirname(top), `${team.project}-team`) : null;
+  // unless a project of its own lives there under that name
+  if (teamDir && !fs.existsSync(path.join(teamDir, '.delivery', 'team', 'team.json'))) roleDirs.add(teamDir);
+  for (const dir of [...Object.values(roster.instances || {}).map((e) => e && e.role_dir), ...Object.values(roster.role_dirs || {})]) {
+    if (typeof dir === 'string' && dir) roleDirs.add(real(path.resolve(top, dir)));
+  }
+  const trees = new Set(worktreesOf(top));
+  return (cwd) => {
+    let inTree = false;
+    for (let dir = real(cwd); ; dir = path.dirname(dir)) {
+      if (dir === top) return 'other';
+      if (roleDirs.has(dir)) return 'roles';
+      const marker = readJson(path.join(dir, '.delivery-role.json'));
+      if (marker && marker.project_root) {
+        if (real(marker.project_root) === top) return 'roles';
+        break;
+      }
+      if (trees.has(dir)) inTree = true;
+      else if (fs.existsSync(path.join(dir, '.delivery', 'team', 'team.json'))) break;
+      if (path.dirname(dir) === dir) break;
+    }
+    return inTree ? 'other' : null;
+  };
+}
+
+const dirEntries = (dir) => { try { return fs.readdirSync(dir, { withFileTypes: true }); } catch (err) { return []; } };
+const transcriptsUnder = (dir) => dirEntries(dir).flatMap((e) => {
+  if (e.isDirectory()) return transcriptsUnder(path.join(dir, e.name));
+  return e.name.endsWith('.jsonl') ? [path.join(dir, e.name)] : [];
+});
+
+// The transcripts of the report's two lines: { roles, other, unplaced }, unplaced counting the
+// transcripts that record no folder. Of a session that is not the project's, only the lines up to the
+// first that records its folder are read, and nothing is kept. The budget does not use this: it counts transcriptFiles.
+function projectFiles(root) {
+  let roster = { instances: {} };
+  try { roster = require('./roster.js').readRoster(root); } catch (err) { roster = { instances: {} }; }
+  const named = new Set(Object.values(roster.instances || {}).map((e) => e && e.transcript_path).filter((p) => typeof p === 'string' && p));
+  const known = new Set(transcriptFiles(root));
+  const stores = new Set([path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects')]);
+  for (const p of named) if (path.basename(path.dirname(path.dirname(p))) === 'projects') stores.add(path.dirname(path.dirname(p)));
+  const sessions = new Set([...known].filter((f) => path.basename(path.dirname(f)) !== 'subagents'));
+  for (const store of stores) {
+    for (const d of dirEntries(store)) {
+      for (const e of dirEntries(path.join(store, d.name))) if (e.isFile() && e.name.endsWith('.jsonl')) sessions.add(path.join(store, d.name, e.name));
+    }
+  }
+  const place = placer(root, roster);
+  const lines = { roles: new Set(), other: new Set() };
+  let unplaced = 0;
+  for (const file of sessions) {
+    const cwd = startFolder(file);
+    let line;
+    if (named.has(file) || (!cwd && known.has(file))) line = 'roles';
+    else if (cwd) line = place(cwd);
+    else unplaced++;
+    if (!line) continue;
+    lines[line].add(file);
+    for (const sub of transcriptsUnder(path.join(file.slice(0, -'.jsonl'.length), 'subagents'))) lines[line].add(sub);
+  }
+  // a subagent left behind by a removed session goes by the folder it records itself: the directory it
+  // lies in may be another project's too, so one that records none cannot be placed
+  for (const f of known) {
+    if (path.basename(path.dirname(f)) !== 'subagents' || fs.existsSync(`${path.dirname(path.dirname(f))}.jsonl`)) continue;
+    const cwd = startFolder(f);
+    if (!cwd) unplaced++;
+    const line = cwd && place(cwd);
+    if (line) lines[line].add(f);
+  }
+  return { roles: [...lines.roles], other: [...lines.other], unplaced };
 }
 
 // ---- the status line snapshot ----
@@ -306,4 +450,4 @@ function readSnapshot(root, now) {
   return { usedPct: w.used_percentage, resetsAt: new Date(w.resets_at * 1000).toISOString(), periodStart: new Date(w.resets_at * 1000 - WEEK_MS).toISOString(), at: s.at };
 }
 
-module.exports = { weighted, takeMeasureNotice, scanFile, transcriptFiles, tokensSince, snapshotOf, writeSnapshot, readSnapshot, modelKind, WEIGHT, MODEL, WEEK_MS };
+module.exports = { weighted, takeMeasureNotice, scanFile, transcriptFiles, projectFiles, tokensSince, snapshotOf, writeSnapshot, readSnapshot, modelKind, WEIGHT, MODEL, WEEK_MS };

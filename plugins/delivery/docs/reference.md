@@ -610,6 +610,19 @@ tight; block only on serious divergence, otherwise warn (R-34, R-36, R-41, R-23,
   keeps its estimate plus reserve (only the reserve once merged). `lean_at` is a share of the weekly
   allowance. Only the plugin's reader writes `.delivery/usage/`; no role writes it (a rule; nothing checks it). `node ${CLAUDE_PLUGIN_ROOT}/scripts/plan.js budget` shows remaining
   against what each current wave still needs; `usage.js show` the raw readings.
+- **The spending report.** `usage.js show` gives the period's work on two lines and their sum, each in weighted
+  tokens and in US dollars at the published prices (not a bill): the team's roles, and other sessions on the
+  project. A session is on the project when it started in the project folder or below it, or in a worktree `git
+  worktree list` shows for the project today; all its replies count, with its subagents', wherever it went later.
+  A session started in or below a role folder, also of a role no longer on the team, is on the roles line. The
+  folder is the one the transcript records (on the first line that has it as a field of its own, however long
+  the lines before it; a transcript recording none is not counted and `show` says how many). Another project is
+  recognised by its own `.delivery/team/team.json`, or by a role folder's `.delivery-role.json` naming another
+  project root; the nearest one wins. A project inside this one is not counted, and neither are a removed
+  worktree outside the project folder, a product checkout elsewhere or a removed transcript. Of a session that
+  is not the project's, only the lines up to that one are read, and nothing is kept or shown. A model named as a
+  regional cloud name (Bedrock, Vertex) is counted at the global price and named as assumed, without account
+  numbers. The budget and what is left still count only the transcripts of the roles the roster names.
 - **What the plan holds.** The role gate refuses no claim for the rules here: whoever types `bd update --claim` has the bead. They are
   read by `plan.js select`, `plan.js today` and the Delivery Manager's `watchdog.js pass` (`lib/daily-plan.js`
   `claimAdmission`), which do not offer what they hold; "held" below means that and no more. A story outside its area's

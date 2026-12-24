@@ -34,6 +34,7 @@ function budgetLines(st, A, team) {
   const lines = [];
   if (st.set) {
     lines.push(`Budget: ${B.units(st.remaining)} of ${n1(st.total)} left (${n1(st.weeklyPct)}% of the week used; counted from ${st.source}); work already started holds ${n1(st.inflightNeed)}, so ${B.units(st.free)} free. Level: ${st.level}${st.leanAt !== null ? `; lean at ${st.leanAt}% of the week` : ''}.`);
+    lines.push(B.BUDGET_SCOPE);
     if (st.partial) lines.push('The spend figure is partial: the transcript scan ran out of time and finishes on the next check.');
     if (st.nearLimit) lines.push('Near the limit: finish what is in flight; only linked fixes that fit start.');
     else if (st.lean) lines.push('Lean mode: one story at a time team-wide, no new builders, finish the current wave.');
