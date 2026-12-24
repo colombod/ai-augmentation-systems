@@ -608,7 +608,7 @@ test('set-named-tests writes both values after checking them against the product
   G(project, 'config', 'user.name', 't'); G(project, 'config', 'user.email', 't@t');
   const file = path.join(project, '.delivery/team/team.json');
   const before = fs.readFileSync(file, 'utf8');
-  const set = (...a) => require('child_process').spawnSync(process.execPath, [path.join(__dirname, 'team-role.js'), 'set-named-tests', ...a, '--project', project], { cwd: project, encoding: 'utf8' });
+  const set = (...a) => require('child_process').spawnSync(process.execPath, [path.join(__dirname, 'team-role.js'), 'set-named-tests', '--project', project, ...a], { cwd: project, encoding: 'utf8' });
   for (const [a, why] of [[['--command', 'pytest', '--files', 'nowhere/**'], /files: no file of the product matches "nowhere\/\*\*"/],
     [['--command', 'pytest', '--files', 'tests/*.py', '--files', 'x*'], /matches "x\*"/], [['--command', 'pytest'], /files: give --files/], [['--files', 'tests/*.py'], /command: give --command/],
     [['--command', '<command>', '--files', 'tests/*.py'], /command: give --command/]]) {
@@ -618,7 +618,7 @@ test('set-named-tests writes both values after checking them against the product
     assert.equal(fs.readFileSync(file, 'utf8'), before);
   }
   for (const a of [['--command', 'pytest', '--files', 'readme', 'extra'], ['--command', 'pytest', '--files'], ['--command', '--files', 'readme'], ['--command', 'a', '--command', 'b', '--files', 'readme'],
-    ['--command', 'pytest', '--files', 'readme', '--force'], ['readme', '--command', 'pytest', '--files', 'readme'], ['--command=pytest', '--files', 'readme']]) {
+    ['--command', 'pytest', '--files', 'readme', '--force', 'x'], ['--command', 'pytest', '--files', 'readme', '--files'], ['readme', '--command', 'pytest', '--files', 'readme'], ['--command=pytest', '--files', 'readme']]) {
     const r = set(...a);
     assert.equal(r.status, 2, a.join(' '));
     assert.match(r.stderr, /^usage:/);
