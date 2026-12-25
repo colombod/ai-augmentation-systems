@@ -13,6 +13,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { shellPath } = require('./plugin-root.js');
+const { readTarget, SOURCE } = require('./version-target.js');
 
 const LAUNCHER_REL = path.join('.delivery', 'bin', 'delivery.js');
 // a script name the launcher runs: one file directly under scripts/, never a path (no testing/, no ..)
@@ -25,8 +26,10 @@ const SCRIPT_NAME = /^[a-z0-9][a-z0-9-]*\.js$/;
 // local to the project wins, then the user's own, then the newest version (an older install local to one
 // role directory is never chosen: the job once ran 0.43.0 after 0.43.3 shipped). Falls back to atInstall
 // when it still exists.
-// This function's source is copied into the watchdog job shim and the launcher (toString), so it must
-// stay self-contained: only fs, os and path, no other module-level name.
+// While the machine is held on a version (lib/version-target.js), a folder's install of that version comes before all of
+// this, so that one folder left behind does not keep the other version going.
+// This function's source is copied into the watchdog job shim, the launcher and the role gate's stub (RESOLVER), so it
+// must stay self-contained: only fs, os and path, and readTarget, which is copied with it.
 function resolveInstalledRoot({ project, atInstall, configDir }) {
   const ok = (p) => !!p && fs.existsSync(path.join(p, 'scripts', 'watchdog.js'));
   const cache = path.join(configDir || path.join(os.homedir(), '.claude'), 'plugins');
@@ -34,12 +37,15 @@ function resolveInstalledRoot({ project, atInstall, configDir }) {
   const ver = (v) => String(v || '').split('.').map((n) => parseInt(n, 10) || 0);
   const newestFirst = (a, b) => { const x = ver(a), y = ver(b); for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (y[i] || 0) - (x[i] || 0); return 0; };
   let best = null;
+  const held = (readTarget() || {}).version;
   try {
     const j = JSON.parse(fs.readFileSync(path.join(cache, 'installed_plugins.json'), 'utf8'));
     for (const [k, v] of Object.entries(j.plugins || j)) {
       if (!/^delivery@/.test(k)) continue;
       const rank = (e) => (e.projectPath && project && path.resolve(e.projectPath) === path.resolve(project) ? 0 : e.scope === 'user' ? 1 : 2);
       const found = (Array.isArray(v) ? v : [v]).filter((e) => e && ok(e.installPath)).sort((a, b) => rank(a) - rank(b) || newestFirst(a.version, b.version));
+      const level = held && found.find((e) => e.version === held);
+      if (level) return level.installPath;
       if (found.length) { best = found[0]; break; }
     }
   } catch (err) { /* fall back below */ }
@@ -52,6 +58,8 @@ function resolveInstalledRoot({ project, atInstall, configDir }) {
   if (best) return best.installPath;
   return ok(atInstall) ? atInstall : null;
 }
+
+const RESOLVER = `${SOURCE}\n${resolveInstalledRoot}`;
 
 const configOf = (configDir) => configDir || process.env.CLAUDE_CONFIG_DIR || null;
 // A checkout is embedded (it does not move); a cache install is not (it moves at every install, and
@@ -78,7 +86,7 @@ const PROJECT = ${JSON.stringify(path.resolve(projectRoot))};
 const AT_INSTALL = ${JSON.stringify(checkoutRoot(pluginRoot, config))};
 const AT_CONFIG = ${JSON.stringify(config)};
 if (AT_CONFIG && !process.env.CLAUDE_CONFIG_DIR) process.env.CLAUDE_CONFIG_DIR = AT_CONFIG;
-${resolveInstalledRoot.toString()}
+${RESOLVER}
 const name = process.argv[2];
 if (!name || !${SCRIPT_NAME.toString()}.test(name)) { console.error('delivery launcher: name one plugin script, as: node ' + process.argv[1] + ' operator.js verify <id>'); process.exit(2); }
 const root = resolveInstalledRoot({ project: PROJECT, atInstall: AT_INSTALL, configDir: process.env.CLAUDE_CONFIG_DIR });
@@ -195,4 +203,4 @@ function versionFree(command, projectRoot) {
   return { command: out, problem: null };
 }
 
-module.exports = { LAUNCHER_REL, SCRIPT_NAME, ROOT_ENV, VERSIONED, resolveInstalledRoot, checkoutRoot, launcherPath, launcherBody, ensureLauncher, resolveLauncher, launcherCommand, scriptCommand, versionFree };
+module.exports = { LAUNCHER_REL, SCRIPT_NAME, ROOT_ENV, VERSIONED, RESOLVER, resolveInstalledRoot, checkoutRoot, launcherPath, launcherBody, ensureLauncher, resolveLauncher, launcherCommand, scriptCommand, versionFree };

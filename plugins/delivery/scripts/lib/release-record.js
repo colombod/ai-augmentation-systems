@@ -13,7 +13,7 @@ const { sameRepo, repoOf } = require('./gh-pr.js');
 const M = require('./manifest.js');
 
 const PR_OF = /\(#(\d+)\)\s*$/;
-const git = (clone, args, timeout = 60e3) => execFileSync('git', ['-C', clone, '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'gc.auto=0', '-c', 'maintenance.auto=false', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', SSH_ASKPASS_REQUIRE: 'never' } }).trim();
+const git = (clone, args, timeout = 60e3, env = {}) => execFileSync('git', ['-C', clone, '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'gc.auto=0', '-c', 'maintenance.auto=false', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', SSH_ASKPASS_REQUIRE: 'never', ...env } }).trim();
 const ghExec = (args, cwd, timeout = 30e3) => execFileSync('gh', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout });
 
 // The marketplace the host installs from, as its last refresh left it: { clone, repo, src }, or null when it names none.
@@ -168,7 +168,9 @@ function tellOutside({ config, roots, file, now, exec = ghExec, clock = Date.now
       save();
     } catch (err) { lines.push(`${repo}: its new changes were not compared with the review record (${String(err.message).split('\n')[0].slice(0, 160)}); the next look tries again.`); }
   };
-  if (m) one(m.repo, () => ({ clone: m.clone, sha: git(m.clone, ['rev-parse', 'HEAD']), paths: [m.src, '.claude-plugin'] }));
+  // while the machine is held on a version, the marketplace's copy stands on that commit and says nothing of main
+  const held = require('./version-target.js').readTarget();
+  if (m && !(held && !held.ignored)) one(m.repo, () => ({ clone: m.clone, sha: git(m.clone, ['rev-parse', 'HEAD']), paths: [m.src, '.claude-plugin'] }));
   for (const root of roots) {
     let repo = '';
     try { repo = String(M.loadManifest(root).team.product_github || '').trim(); } catch (err) { /* said by the upgrade */ }
@@ -235,4 +237,4 @@ function tellInstalled({ config, roots, released, told, on, now, beadOf = readBe
   } catch (err) { return { told, lines: [`Release ${released} is installed, and its Delivery Manager could not be told (${String(err.message).split('\n')[0].slice(0, 160)}); the next look tries again.`] }; }
 }
 
-module.exports = { tellOutside, tellInstalled };
+module.exports = { git, marketplace, tellOutside, tellInstalled };

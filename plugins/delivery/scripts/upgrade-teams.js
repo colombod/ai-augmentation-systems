@@ -11,6 +11,8 @@
 //   0. bring each project's shared checkout up to its remote's default branch, and the project checkouts of the roles
 //      with no session open (followProjects): team.json and the briefs the steps below read are then the current ones;
 //   1. refresh the marketplace (claude plugin marketplace update), then read the released version;
+//      While the owner's "go back" holds the machine on a version (lib/version-target.js) there is no refresh: the
+//      marketplace's copy is put on that commit, and every folder goes to it, down as well as up;
 //   2. for each role folder, install (no install yet) or update (an older one) the plugin for that folder alone,
 //      through plugin-local.js, which always passes --scope local and judges the folder: never another scope;
 //   3. prepare the folder again with the new version's own prepare-role.js, so its settings, lane rules and brief
@@ -39,6 +41,7 @@ const TV = require('./lib/team-versions.js');
 const PV = require('./lib/plugin-version.js');
 const R = require('./lib/team-revive.js');
 const PL = require('./plugin-local.js');
+const VT = require('./lib/version-target.js');
 
 const USAGE = 'usage: upgrade-teams.js [--project <root>] [--dry-run] [--no-restart] [--json]   (--all-products is accepted: the whole host is the default)';
 
@@ -176,10 +179,17 @@ function upgrade(o, { clock = Date.now, env = process.env, cwd = process.cwd(), 
   const callerDir = who.roleDir || env.DELIVERY_ROLE_DIR || null;
   const runOpts = { ...(run ? { run } : {}), ...(bin ? { bin } : {}), outside, ...(identity ? { identity } : {}) };
 
-  // 1. the release
+  // 1. the release, or the version the owner went back to
+  const hold = VT.readTarget();
+  const target = hold && hold.commit ? hold : null;
+  if (hold && hold.ignored) say(hold.ignored);
   if (o.dryRun) say('dry run: the marketplace is not refreshed and nothing is installed, prepared or restarted');
   else if (o.restartOnly) say('restart pass: no refresh, install or prepare, only the sessions on an older version');
-  else {
+  else if (target || (hold && hold.bad)) {
+    const why = target && VT.aim(conf, target);
+    if (why) { say(`the machine is to be on ${target.version} and cannot be brought there: ${why}; no folder was changed`); return { code: 1, lines, failed: [...failed, { folder: `go back to ${target.version}`, why }], waiting }; }
+    say('the marketplace is not refreshed while the machine is held on a version');
+  } else {
     const rf = PL.refreshMarketplace({ env, cwd, ...(run ? { run } : {}), ...(bin ? { bin } : {}) });
     if (!rf.ok) { say(`the marketplace was not refreshed: ${rf.why}; no folder was changed, so what is released is not known`); return { code: 1, lines, failed: [...failed, { folder: 'marketplace', why: rf.why }], waiting }; }
     say(`marketplace refreshed${rf.said ? `: ${rf.said}` : ''}`);
@@ -237,6 +247,9 @@ function upgrade(o, { clock = Date.now, env = process.env, cwd = process.cwd(), 
   const outLine = (s) => { say(`    ${s}`); };
   const held = (root) => failed.some((f) => f.team === root && !f.uninstall) || Boolean(o.restartOnly && before.has(real(root)));
   const stopped = new Set(); // the projects whose install failed: the next one there would most likely fail, or hang, as well
+  const stop = (root) => { if (!target) stopped.add(root); }; // going back, every folder is tried
+  // asked before each install: the target is still the one this run began with, and the marketplace's copy stands on it
+  const offTarget = () => (JSON.stringify(VT.readTarget()) !== JSON.stringify(hold) ? 'which version this machine is held on changed during this run' : target && VT.aim(conf, target));
   // a team.json that newly gives every session bypassPermissions is applied by a person's own run, never by the watchdog's or a role session's
   if (unattended) for (const root of new Set(items.map((x) => x.root))) { const why = TV.bypassHeld(root); if (why) { failed.push({ folder: root, why, team: root }); say(`${root}: ${why}`); } }
   const whole = new Set(failed.map((f) => f.team));
@@ -274,16 +287,20 @@ function upgrade(o, { clock = Date.now, env = process.env, cwd = process.cwd(), 
         continue;
       }
       const cmp = rec && rec.version ? TV.compareVersions(rec.version, rel.version) : null;
-      const verb = !rec ? 'install' : cmp === 0 ? null : cmp === 1 ? null : 'update';
-      if (rec && cmp === 1) { failed.push({ folder: tag, why: `installed ${rec.version}, which is newer than the released ${rel.version}; it is not downgraded`, team: it.root }); say(`${tag}: installed ${rec.version} is newer than the released ${rel.version}; left as it is`); continue; }
+      const verb = !rec ? 'install' : cmp === 0 || (cmp === 1 && !target) ? null : 'update';
+      if (rec && cmp === 1 && !target) { failed.push({ folder: tag, why: `installed ${rec.version}, which is newer than the released ${rel.version}; it is not downgraded`, team: it.root }); say(`${tag}: installed ${rec.version} is newer than the released ${rel.version}; left as it is`); continue; }
       if (o.dryRun) { say(`${tag}: ${verb ? `would ${verb} ${rel.version} (${rec ? `now ${rec.version}` : 'no install'})` : `already on ${rel.version}`}, then prepare again`); continue; }
       if (verb) {
+        const off = offTarget();
+        if (off) { failed.push({ folder: tag, why: off, team: it.root }); say(`${tag}: not changed: ${off}`); continue; }
         const code = PL.main([verb, '--dir', it.dir], { env, cwd, out: outLine, err: outLine, ...runOpts });
-        if (code) { failed.push({ folder: tag, why: `plugin-local.js ${verb} exited ${code}`, team: it.root }); stopped.add(it.root); say(`${tag}: ${verb} FAILED (exit ${code})`); continue; }
+        if (code) { failed.push({ folder: tag, why: `plugin-local.js ${verb} exited ${code}`, team: it.root }); stop(it.root); say(`${tag}: ${verb} FAILED (exit ${code})`); continue; }
         const i1 = TV.installs(conf);
         const r1 = i1.entries ? TV.folderInstall(i1.entries, it.dir) : null;
-        if (!r1 || r1.version !== rel.version) { failed.push({ folder: tag, why: `after the ${verb} the folder holds ${r1 && r1.version ? r1.version : 'no install'}, not ${rel.version}`, team: it.root }); stopped.add(it.root); say(`${tag}: ${verb} ran but the folder holds ${r1 && r1.version ? r1.version : 'no install'}, not ${rel.version}`); continue; }
-        say(`${tag}: ${verb === 'install' ? 'installed' : 'updated'} ${rel.version}`);
+        if (!r1 || r1.version !== rel.version) { failed.push({ folder: tag, why: `after the ${verb} the folder holds ${r1 && r1.version ? r1.version : 'no install'}, not ${rel.version}`, team: it.root }); stop(it.root); say(`${tag}: ${verb} ran but the folder holds ${r1 && r1.version ? r1.version : 'no install'}, not ${rel.version}`); continue; }
+        const unlike = target && VT.aim(conf, target);
+        if (unlike) { failed.push({ folder: tag, why: unlike, team: it.root }); say(`${tag}: ${verb} FAILED: ${unlike}`); continue; }
+        say(`${tag}: ${verb === 'install' ? 'installed' : cmp === 1 ? 'taken back to' : 'updated'} ${rel.version}`);
       } else say(`${tag}: already on ${rel.version}`);
       // a project folder holds the plugin only: there is no role to prepare
       if (it.project) continue;
@@ -298,7 +315,7 @@ function upgrade(o, { clock = Date.now, env = process.env, cwd = process.cwd(), 
       // copy is not the released content (an old copy filed under the same version) the marker shows it, and it is said
       if (pw !== rel.version) throw new Error(`the installed copy at ${p.pluginRoot} did not record ${rel.version} (it recorded ${pw || 'none'}): an old copy of the same version?`);
       say(`${tag}: prepared for ${rel.version}`);
-    } catch (err) { if (step === 'the install') stopped.add(it.root); failed.push({ folder: tag, why: `${step} failed: ${first(err)}`, team: it.root }); say(`${tag}: ${step} FAILED: ${first(err)}`); }
+    } catch (err) { if (step === 'the install') stop(it.root); failed.push({ folder: tag, why: `${step} failed: ${first(err)}`, team: it.root }); say(`${tag}: ${step} FAILED: ${first(err)}`); }
   }
 
   if (o.dryRun) return { code: 0, lines, failed, waiting, left };
@@ -315,7 +332,15 @@ function upgrade(o, { clock = Date.now, env = process.env, cwd = process.cwd(), 
 
   // 4. the sessions on an old version: restarted when idle, the caller's own never here
   const unitOf = reviveDeps.unitOf || ((d) => R.remoteControlUnitFor(d, { home }));
-  const snap = TV.snapshot({ roots: t.roots, config: conf, live: liveNow(), narrow, unitOf, loadedOf: reviveDeps.loadedOf || TV.loadedVersion(conf, { loadedInstalled: require('./team-revive.js').loadedInstalled }) });
+  const now = liveNow();
+  const snap = TV.snapshot({ roots: t.roots, config: conf, live: now, narrow, unitOf, loadedOf: reviveDeps.loadedOf || TV.loadedVersion(conf, { loadedInstalled: require('./team-revive.js').loadedInstalled }) });
+  // going back: every folder that still has another version, whatever held it, with the sessions open in it
+  const inside = require('./lib/one-session.js').inside;
+  const remains = !target ? [] : (TV.installs(conf).entries || []).filter((e) => e.scope === 'local' && e.projectPath && e.version !== target.version && fs.existsSync(e.projectPath) && !(found.strays || []).some((x) => same(x.dir, e.projectPath))).map((e) => {
+    const at = now && now.filter((s) => s && s.cwd && inside(real(s.cwd), real(e.projectPath)));
+    return `still on ${e.version}: ${e.projectPath} (${!at ? 'the open sessions could not be listed' : at.length ? `a session is open there: ${at.map((s) => `${s.status || 'status not known'}${s.pid ? `, pid ${s.pid}` : ''}`).join('; ')}` : 'no session is open there'}; none is started from it)`;
+  });
+  remains.forEach(say);
   const pausedOf = reviveDeps.pausedOf || ((root) => { try { return Boolean(require('./lib/goal.js').activePause(root, { warn: false }).paused); } catch (err) { return true; } });
   let selfLine = null;
   // a retired role's folder that still holds its install: never restarted, named until its session is gone
@@ -366,12 +391,12 @@ function upgrade(o, { clock = Date.now, env = process.env, cwd = process.cwd(), 
   }
   if (selfLine) { waiting.push('this session restarts last'); say(`This session runs an older version. It is restarted last, when it is idle, by: ${selfLine}`); }
   const keptText = kept.length ? `${kept.length} retired role${kept.length === 1 ? ' keeps its install' : 's keep their installs'} ${snap.liveKnown ? 'until no session or server runs there' : 'because the open sessions could not be listed'}` : null;
-  if (failed.length) return notUpgraded({ kept, keptText, left, selfRestart: selfLine });
+  if (failed.length) return notUpgraded({ remains, kept, keptText, left, selfRestart: selfLine });
   if (waiting.length) {
     say('');
     const n = waiting.length - kept.length;
     say(`Every role folder${kept.length ? ' of a role that is not retired' : ''} is on ${rel.version}.${n ? ` ${n} session${n === 1 ? '' : 's'} still run${n === 1 ? 's' : ''} an older one and restart${n === 1 ? 's' : ''} when idle.` : ''}${keptText ? ` ${keptText}.` : ''} versions.js reports it until done: run this command again later.`);
-    return { code: 3, lines, failed, waiting, kept, keptText, left, selfRestart: selfLine };
+    return { code: 3, lines, failed, waiting, remains, kept, keptText, left, selfRestart: selfLine };
   }
   say('');
   if (left.length) {

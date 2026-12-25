@@ -495,6 +495,9 @@ function prepareRole({ projectRoot, instance, teamDir, pluginRoot, productRepo, 
   // the brief names plugin scripts through the project's launcher, which survives plugin installs; when
   // it cannot be written the brief falls back to the absolute plugin root (lib/launcher.js)
   const launcherProblem = require('./lib/launcher.js').ensureLauncher(projectRoot, pluginRoot);
+  // the project's job finds the plugin by a copy of the same source: it changes in the same upgrade
+  const jobProblem = require('./watchdog.js').refreshShim(projectRoot);
+  if (jobProblem) files.push(`warning: ${jobProblem}`);
   const rules = fs.readFileSync(path.join(pluginRoot, 'templates', 'team-rules.md'), 'utf8');
   const briefFile = path.join(roleDir, 'CLAUDE.local.md');
   fs.writeFileSync(briefFile, composeBrief({ team, hosts, instance, role, brief, rules, pluginRoot, projectRoot: launcherProblem ? null : projectRoot }));

@@ -17,7 +17,7 @@
 //     back to an older one, is the owner's, and a leftover hook never stands in the way.
 const fs = require('fs');
 const path = require('path');
-const { resolveInstalledRoot, checkoutRoot } = require('./launcher.js');
+const { RESOLVER, checkoutRoot } = require('./launcher.js');
 
 const STUB_REL = path.join('.delivery', 'bin', 'role-gate.js');
 const MATCHER = '^(?:Bash|Monitor|PowerShell|AskUserQuestion|mcp__.*[Mm]erge.*)$';
@@ -67,7 +67,7 @@ const AT_INSTALL = ${JSON.stringify(checkoutRoot(pluginRoot, config))};
 const AT_CONFIG = ${JSON.stringify(config)};
 const LIMIT_MS = ${JSON.stringify(LIMIT_MS)};
 const MAX_TEXT = ${MAX_TEXT};
-${resolveInstalledRoot.toString()}
+${RESOLVER}
 const flat = ${flat.toString()};
 const gated = ${gated.toString()};
 const plainMerge = ${plainMerge.toString()};

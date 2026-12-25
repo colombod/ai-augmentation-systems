@@ -1380,7 +1380,7 @@ function launcherCase() {
   const env = { ...process.env, CLAUDE_CONFIG_DIR: cfg };
   for (const k of ['DELIVERY_ROLE', 'DELIVERY_ROLE_ID', 'DELIVERY_ROLE_DIR']) delete env[k];
   // the launcher as 0.65.10 wrote it from the checkout: the same text but the resolver it embedded
-  const oldText = () => L.launcherBody(proj, stale, cfg).replace(L.resolveInstalledRoot.toString(), OLD_RESOLVE);
+  const oldText = () => L.launcherBody(proj, stale, cfg).replace(L.RESOLVER, OLD_RESOLVE);
   const writeOld = () => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, oldText()); };
   const run = () => cp.spawnSync(process.execPath, [file, 'echo.js'], { encoding: 'utf8', env }).stdout.trim();
   const go = (args, extra = {}) => { let out = ''; const code = require('./start.js').main(['--launcher', '--project', proj, ...args], { env, write: (x) => { out += x; }, pluginRoot: installed, cwd: tmp, ...extra }); return { code, out }; };
