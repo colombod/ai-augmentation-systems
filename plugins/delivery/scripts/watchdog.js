@@ -89,9 +89,9 @@ function roleContext(cwd, env, { procs, identity, writes = false } = {}) {
   return (writes ? SI.hidden(id) : null) || SI.signs(cwd, env);
 }
 
-function check(root, { bd, now, team, rows, record = true }) {
+function check(root, { bd, now, team, rows, record = true, live, pulls }) {
   const store = bd || require('./lib/bd.js').makeBd({ cwd: root, timeoutMs: 10000 });
-  const res = WD.read(root, { bd: store, now, team, rows });
+  const res = WD.read(root, { bd: store, now, team, rows, live, pulls });
   if (record && !res.unreadable) WD.recordAll(root, res, res.polls, { now });
   // a handed-over step the record shows taken is closed here, with no wake (lib/handoff.js); a file
   // another writer holds is left for the next pass, which closes it then: the pass itself goes on
@@ -101,13 +101,31 @@ function check(root, { bd, now, team, rows, record = true }) {
   return res;
 }
 
+// The automatic job in one line, so a person can see that it is alive: when it last ran and what that pass did
+// (written at the end of each run), or that it is not installed.
+const PASS_FILE = 'last-pass.json';
+function jobLine(root) {
+  let last = null;
+  try { last = JSON.parse(fs.readFileSync(path.join(root, WD.REL, PASS_FILE), 'utf8')); } catch (err) { last = null; }
+  const ran = last && Number.isFinite(Date.parse(last.at)) ? `last ran at ${WD.clock(Date.parse(last.at))} and ${last.did}` : null;
+  if (!WD.installedJob(root)) return `The automatic job is not installed here, so it wakes nobody${ran ? `; it ${ran}` : ''}.`;
+  return ran ? `The automatic job ${ran}.` : 'The automatic job is installed. No pass recorded yet.';
+}
+function notePass(root, res, woke, { now, first }) {
+  const who = woke.map((l) => (/^Woke (\S+)/.exec(l) || [])[1]).filter(Boolean);
+  const did = res.unreadable ? 'could not read the record' : res.paused ? 'woke nobody: the owner has paused the work'
+    : `${who.length ? `woke ${[...new Set(who)].join(', ')}` : 'woke nobody'} (${res.stalls.length} waiting, ${(res.unreadableParts || []).length} not readable)`;
+  if (!first && !who.length) return; // a second look within one run: what the first one did stands
+  try { fs.writeFileSync(path.join(root, WD.REL, PASS_FILE), `${JSON.stringify({ at: now || new Date().toISOString(), did })}\n`); } catch (err) { /* the pass itself went on */ }
+}
+
 function checkLines(res) {
   if (res.unreadable) return [`Watchdog: the record could not be read (${res.unreadable}); no stall is reported. Check: bd where`];
   if (res.paused) return [`Paused by the owner (${res.paused === true ? 'a verified pause' : res.paused}): no stall is raised and nobody is woken.`];
   const lines = res.stalls.map((s) => s.line);
   lines.push(...res.polls.map((p) => p.line));
   // a part of the record that could not be read is said, so the pass never reads as "work is moving" (bqj)
-  for (const p of res.unreadableParts || []) lines.push(`Unreadable: ${p}; a stall waiting on it is not known.`);
+  lines.push(...WD.unreadLines(res));
   lines.push(...(res.handedOn || []));
   if (res.note) lines.push(`Note: ${res.note}.`);
   return lines.length ? lines : ['No stall: work is moving.'];
@@ -115,12 +133,12 @@ function checkLines(res) {
 
 // The Delivery Manager's pass: read-only unless --record, which keeps the pass row and notes each
 // action on the bead it names. Unreadable data is a line that says so, never a healthy team.
-function rolePass(root, o, { bd, now, team, rows, env = {}, live, caller }) {
+function rolePass(root, o, { bd, now, team, rows, env = {}, live, caller, pulls }) {
   const RW = require('./lib/role-watch.js');
   const store = bd || require('./lib/bd.js').makeBd({ cwd: root, timeoutMs: 10000 });
   // the sessions open on this host decide which builders are live (lib/one-session.js liveOf)
   const open = live !== undefined ? live : liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env);
-  const facts = RW.read(root, { bd: store, now, team, rows, live: open });
+  const facts = RW.read(root, { bd: store, now, team, rows, live: open, pulls });
   // the record notes, assigns and messages as the manager: a role session of another instance only reads
   // the pass (nothing else refuses it)
   // caller: the instance of the role session that runs this, read from the processes above it (main); the
@@ -1057,7 +1075,7 @@ function disagreement(id, cwd, env) {
 }
 
 // procs (tests): the processes above this command (scripts/testing/fake-procs.js); the real ones when left out.
-function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, rows, live, spawn, deliver, platform = process.platform, home: givenHome, exec, has, sweep, lockWaitMs, update = {}, revive, hostUnit, sleep, stopWake, kill: killFn, autoUp, upgradeDeps, user, glass } = {}) {
+function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, rows, live, spawn, deliver, platform = process.platform, home: givenHome, exec, has, sweep, lockWaitMs, update = {}, revive, hostUnit, sleep, stopWake, kill: killFn, autoUp, upgradeDeps, user, glass, pulls } = {}) {
   let o;
   try { o = parse(argv); } catch (err) { return { code: 2, out: `watchdog.js: ${err.message}\n${USAGE}` }; }
   const [cmd] = o._;
@@ -1139,7 +1157,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, ro
     }
   }
   if (!root) return { code: 2, out: 'watchdog.js: no project found; pass --project <root>' };
-  if (cmd === 'pass') return rolePass(root, o, { bd, now, team: who.team, rows, env, live, ...(id && id.kind === 'role' ? { caller: id.instance } : {}) });
+  if (cmd === 'pass') return rolePass(root, o, { bd, now, team: who.team, rows, env, live, pulls, ...(id && id.kind === 'role' ? { caller: id.instance } : {}) });
   if (cmd === 'install') return withNotes(install(root, o, { platform, home, env: jobEnv, exec, has, sdFetch: (hostUnit || {}).sdFetch, ...(live !== undefined ? { live } : {}), ...(user ? { user } : {}) }));
   if (cmd === 'uninstall') return withNotes(uninstall(root, { platform, home, env: jobEnv, exec, has }));
   const state = { installed: false };
@@ -1153,13 +1171,13 @@ function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, ro
     // what the owner asked for by break glass comes first; whatever goes wrong there never stops the pass
     let glassed = [];
     if (cmd === 'run' && !o.dryRun) { try { glassed = require('./lib/break-glass.js').serve(who.root, { env, home, now, live, exec, sleep, procs, ...glass }); } catch (err) { glassed = [`Break glass: not served (${String(err && err.message || err).split('\n')[0].slice(0, 200)})`]; } }
-    const res = check(who.root, { bd, now, team: who.team, rows, record: !(cmd === 'wake' && o.dryRun) });
+    const res = check(who.root, { bd, now, team: who.team, rows, record: !(cmd === 'wake' && o.dryRun), live: live !== undefined ? live : liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env), pulls });
     // messages kept for a retired role another project answers for (lib/inbox.js forwardServed): handed on by the
     // passes that wake, said by the reads; not under the owner's pause, which wakes nobody
     res.handedOn = res.paused || res.unreadable ? [] : (() => { try { return require('./lib/inbox.js').forwardServed(who.root, who.team, { now, dryRun: cmd === 'check' || !!o.dryRun }); } catch (err) { return [`Messages for retired roles: not read (${String(err.message).split('\n')[0]}).`]; } })();
     if (cmd === 'check') {
       if (o.json) return { code: 0, out: JSON.stringify({ paused: res.paused || null, stalls: res.stalls, polls: res.polls, unreadable: res.unreadable || null, unreadable_parts: res.unreadableParts || [], handed_on: res.handedOn }, null, 2) };
-      return { code: 0, out: checkLines(res).join('\n') };
+      return { code: 0, out: [...checkLines(res), jobLine(who.root)].join('\n') };
     }
     // The plugin the gate merged is installed before this pass wakes anyone (lib/self-update.js). Before,
     // not after: a wake started first is a run in progress the install must not go under, and this
@@ -1245,6 +1263,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, ro
         if (r.removed.length || r.failed.length) swept.push(...S.summary(r, !!o.dryRun).split('\n'));
       } catch (err) { swept.push(`sweep: failed (${String(err && err.message || err).slice(0, 200)})`); }
     }
+    if (cmd === 'run' && !o.dryRun) notePass(who.root, res, woke, { now, first });
     const out = cmd === 'run' ? [`${now || new Date().toISOString()} watchdog`, ...glassed, ...swept, ...checkLines(res), ...woke, ...upgraded, ...revived] : (woke.length ? woke : checkLines(res));
     return { code: 0, out: out.join('\n') };
   };

@@ -735,6 +735,12 @@ test('--launch skips a role already on the roster, starts nothing for other host
   require('./lib/roster.js').registerInstance(project, { instance: 'chief-of-staff', session_id: 'sess-cos-1', host: 'laptop', model: 'opus', role_dir: '/x', now: new Date().toISOString() });
   const r = start(['--project', project, '--host', 'laptop', '--launch'], { env: { DELIVERY_CLAUDE_BIN: rec.bin } });
   assert.match(r.out, /chief-of-staff: already started \(session sess-cos-1\)/);
+  // the session named is its newest, not the one that registered weeks ago
+  const cfg = claudeConfig();
+  const cos = path.join(path.dirname(project), 'acme-team', 'chief-of-staff');
+  require('./lib/roster.js').registerInstance(project, { instance: 'chief-of-staff', session_id: 'sess-cos-1', host: 'laptop', model: 'opus', role_dir: cos, now: '2026-01-01T00:00:00Z' });
+  require('./testing/transcript-at.js').transcriptAt(cfg, cos, 'sess-cos-2', Date.now() - 60e3);
+  assert.match(start(['--project', project, '--host', 'laptop', '--launch', '--dry-run'], { config: cfg, env: { DELIVERY_CLAUDE_BIN: rec.bin } }).out, /chief-of-staff: already started \(session sess-cos-2\)/);
   assert.ok(waitFor(['product-manager', 'delivery-lead', 'builder'].map((i) => path.join(rec.dir, `${i}.json`))), r.out);
   assert.ok(!fs.existsSync(path.join(rec.dir, 'chief-of-staff.json')), 'a started role is not started twice');
   const other = start(['--project', project, '--host', 'elsewhere', '--launch'], { env: { DELIVERY_CLAUDE_BIN: rec.bin } });

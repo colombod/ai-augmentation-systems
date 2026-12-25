@@ -273,6 +273,7 @@ test('idle session with a stale roster entry is a stale holder row', () => {
   const hoursAgo = (h) => new Date(Date.now() - h * 3600 * 1000).toISOString();
   const roster = (instances) => { fs.mkdirSync(path.join(m.root, '.delivery', 'team'), { recursive: true }); fs.writeFileSync(path.join(m.root, '.delivery', 'team', 'roster.json'), JSON.stringify({ instances })); };
   roster({ builder: { session_id: 's1', plugin_version: VERSION, last_seen: hoursAgo(3) } });
+  require('./testing/transcript-at.js').transcriptAt(m.env.CLAUDE_CONFIG_DIR, m.dir('builder'), 's1', Date.parse(hoursAgo(3)));
   const live = [{ sessionId: 's1', name: 'builder@alpha', cwd: m.dir('builder'), status: 'idle' }];
   const text = readOnly(m, { live });
   const l = line(text, 'role session builder');
@@ -299,6 +300,14 @@ test('idle session with a stale roster entry is a stale holder row', () => {
     assert.doesNotMatch(t, /not registered/, label);
     assert.match(t, /role session builder: by you: start\.js --project .* --migrate --apply replaces it on your typed yes/, label);
   }
+  // a roster weeks old names another session: the one that runs worked an hour ago, so it is not stale, and the plugin
+  // version the roster holds is not said to be its own
+  roster({ builder: { session_id: 's0', plugin_version: '0.1.0', last_seen: hoursAgo(700) } });
+  require('./testing/transcript-at.js').transcriptAt(m.env.CLAUDE_CONFIG_DIR, m.dir('builder'), 's1', Date.parse(hoursAgo(1)));
+  const mine = line(readOnly(m, { live }), 'role session builder');
+  assert.match(mine, /not registered .*the roster names an earlier session, so the plugin version it runs is not known/);
+  assert.doesNotMatch(mine, /stale holder|older plugin/);
+  require('./testing/transcript-at.js').transcriptAt(m.env.CLAUDE_CONFIG_DIR, m.dir('builder'), 's1', Date.parse(hoursAgo(3)));
   // live on the roster, or busy: no stale holder row
   roster({ builder: { session_id: 's1', plugin_version: VERSION, last_seen: hoursAgo(1) } });
   assert.doesNotMatch(readOnly(m, { live }), /stale holder/);
