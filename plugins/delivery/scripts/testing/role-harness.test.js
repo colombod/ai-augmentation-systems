@@ -58,7 +58,7 @@ test('the scripts each role runs without a prompt: the allow rules prepare-role.
   const GLASS = 'break-glass start stop restart status close';
   const ASSUME = 'assumptions add observe refute ack reopen retire relink';
   const want = {
-    'chief-of-staff': [...READ, WRITE, JUDGE, GOAL, ...MAP, GH, ...HOST, GLASS, 'owner-queue add done', 'plan today brief routed', 'review look-back', 'start', 'plugin-local install update'],
+    'chief-of-staff': [...READ, WRITE, JUDGE, GOAL, ...MAP, GH, ...HOST, GLASS, 'owner-queue add done withdraw', 'plan today brief routed', 'review look-back', 'start', 'plugin-local install update'],
     'product-manager': [...READ, WRITE, JUDGE, GOAL, ...MAP, ASSUME, 'ready', GLASS, 'review record', 'a3 new close', 'andon flaky'],
     'delivery-lead': [...READ, WRITE, JUDGE, GOAL, ...MAP, GH, ASSUME, 'materialise', 'warnings ack', 'ready', 'evidence add state waive cut', 'reality-check plan refine', 'wave plan close', 'review request record ci send-back look-back',
       'merge-gate merged', 'a3 new close', 'andon ci flaky ack'],
