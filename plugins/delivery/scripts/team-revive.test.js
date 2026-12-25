@@ -1718,6 +1718,19 @@ test('what holds a restart: a run or an agent still going, not one that ended, w
   assert.equal(held([...run, told(at, '<status>stopped</status>\n<summary>The container running this session was restarted before background work reported back: "npm test" (task b1).</summary>')]), false);
   assert.equal(held([...run, { type: 'assistant', timestamp: iso(at), message: { content: [{ type: 'tool_use', id: 's1', name: 'TaskStop', input: { task_id: 'b1' } }] } }]), false);
   assert.equal(held(background(at, 'b1', { timeout: 2 * MIN })), false);
+  // moved there when its time ran out, or for a message: it goes on past the limit it was given
+  for (const how of [{ timedOutAfterMs: 2 * MIN }, { backgroundedToDeliverMessage: true }]) {
+    const [use, result] = background(at, 'b1', { timeout: 2 * MIN, run_in_background: undefined });
+    assert.equal(held([use, { ...result, toolUseResult: { ...result.toolUseResult, ...how } }]), true);
+  }
+  // an agent that ended and was written to again goes on; its next end counts
+  const end = told(at, '<task-id>a1</task-id>\n<status>completed</status>');
+  const more = [{ type: 'assistant', timestamp: iso(at), message: { content: [{ type: 'tool_use', id: 'm1', name: 'SendMessage', input: { to: 'a1', summary: 'Review the new head' } }] } },
+    { type: 'user', timestamp: iso(at), toolUseResult: { success: true, resumedAgentId: 'a1' }, message: { content: [{ type: 'tool_result', tool_use_id: 'm1' }] } }];
+  const agent = background(at, 'a1', { command: undefined, description: 'Review it' }, 'Agent');
+  assert.equal(held([...agent, end]), false);
+  assert.equal(held([...agent, end, ...more]), true);
+  assert.equal(held([...agent, end, ...more, end]), false);
   assert.equal(held(run, { startedAt: NOW0 - MIN }), false);
   assert.equal(held(background(at, 'b1', { command: 'node scripts/watch.js until merged --max 1h' })), false, 'a wait loses nothing');
   // it began far before the end of a long transcript
@@ -1741,6 +1754,17 @@ test('updates one after another do not move the bound on, the owner\'s restart d
   const o = withRun(background(NOW0 - 5 * MIN, 'b1'));
   const r = TR.revive(o.p.root, o.p.team, { start: true, force: ['chief-of-staff'], env: { DELIVERY_HOST: 'pc' }, now: T0, bd: store(BUSY), live: o.live, prs: [], alive: () => false, configDir: o.p.config, installed: '0.43.74', server: RC_OF_CHIEF, stop: () => true, spawn: () => 4001, sdFetch: fakeDirectory().fetch });
   assert.match(r.lines.join('\n'), /Restarted: chief-of-staff .*cut off in the background: npm test/);
+  // so is a role that holds no work, in a restart the owner asked for; a caller that does not say so waits
+  const all = (more) => { const w = withRun(background(NOW0 - 5 * MIN, 'b1')); return TR.revive(w.p.root, w.p.team, { start: true, env: { DELIVERY_HOST: 'pc' }, now: T0, bd: store([]), live: w.live, prs: [], alive: () => false, configDir: w.p.config, installed: '0.43.74', server: RC_OF_CHIEF, stop: () => true, spawn: () => 4001, sdFetch: fakeDirectory().fetch, ...more }).lines.join('\n'); };
+  assert.match(all({ asked: true }), /Restarted: chief-of-staff .*cut off in the background: npm test/);
+  assert.match(all({}), /held: it is idle, and it left this going/);
+  // a restart whose new server does not start says in its row what it cut off
+  const d = withRun(background(NOW0 - 5 * MIN, 'b1'), { installed: NOW0 - 3 * H });
+  restartRun(d.p, ['start'], { live: d.live, spawnThrows: 'ENOENT' });
+  assert.deepEqual(R.ledger(d.p.root).find((x) => x.type === 'restart-failed').cut, ['npm test']);
+  const u = withRun(background(NOW0 - 5 * MIN, 'b1'), { installed: NOW0 - 3 * H });
+  TR.revive(u.p.root, u.p.team, { start: true, env: { DELIVERY_HOST: 'pc' }, now: T0, bd: store(BUSY), live: u.live, prs: [], alive: () => false, configDir: u.p.config, installed: '0.43.74', unitOf: () => ({ unit: 'r.service', written: true, hand: [], own: ['r.service'] }), restartUnit: () => { throw new Error('timed out'); } });
+  assert.deepEqual(R.ledger(u.p.root).find((x) => x.type === 'restart-failed').cut, ['npm test']);
   // nothing to read: restarted, and said
   const n = waits(null);
   assert.equal(n.stops.length, 1, n.out);
@@ -1769,6 +1793,7 @@ test('whether a reattached session joined is read from what it wrote, not from t
   const q = project({ roles: [{ id: 'builder', host: 'pc' }] });
   register(q, 'builder', { remote_session_id: 'session_y' });
   const again = (min) => run(q, ['start'], { now: iso(at(min)) });
+  transcriptAt(q.config, q.dir('builder'), 'sess-builder', at(-9), { rows: [{ type: 'assistant', entrypoint: 'remote-control' }] });
   again(0);
   // a wake of the role in between is another session, and says nothing about the link
   transcriptAt(q.config, q.dir('builder'), 'a-wake', at(5), { rows: [{ type: 'assistant', entrypoint: 'sdk-cli' }] });
@@ -1779,6 +1804,26 @@ test('whether a reattached session joined is read from what it wrote, not from t
   const third = again(122);
   assert.deepEqual(third.calls[0].args.slice(3, 5), ['--spawn', 'same-dir'], third.out);
   assert.match(third.out, /its reattach to session_y never joined/);
+});
+
+test('a wake that wrote last hides no join: the newest transcript that is not a wake\'s is read, and where none can be, the link is kept', () => {
+  const at = (min) => NOW0 + min * MIN;
+  const row = (min, entrypoint) => ({ type: 'assistant', timestamp: iso(at(min)), entrypoint });
+  // files: { id: [minute, rows] } written after a second reattach in a row; the third start's arguments
+  const third = (files) => {
+    const p = project({ roles: [{ id: 'builder', host: 'pc' }] });
+    register(p, 'builder', { remote_session_id: 'session_z' });
+    for (const m of [0, 61]) R.record(p.root, { type: 'start', at: iso(at(m)), instance: 'builder', pid: 1, session_id: 'session_z' });
+    for (const [id, [m, rows]] of Object.entries(files)) transcriptAt(p.config, p.dir('builder'), id, at(m), { rows });
+    return run(p, ['start'], { now: iso(at(130)) }).out;
+  };
+  const wake = [70, [row(70, 'sdk-cli')]];
+  assert.match(third({ own: [65, [row(65, 'remote-control')]], wake }), /its reattach to session_z ran and ended/, 'joined, wrote, then a wake');
+  assert.match(third({ own: [-9, [row(-9, 'remote-control')]], wake }), /never joined/, 'it wrote nothing since, and that can be read');
+  assert.match(third({ own: [70, [row(65, 'remote-control'), row(70, 'sdk-cli')]] }), /ran and ended/, 'a wake resumed the same transcript');
+  const kept = /whether its last reattach to it joined is not known, so the link is kept/;
+  assert.match(third({ own: [70, [row(-9, 'remote-control'), row(70, 'sdk-cli')]] }), kept, 'a join with no turn is hidden by it');
+  assert.match(third({ wake }), kept, 'only a wake wrote');
 });
 
 test('a restart onto a version that did not take is seen without the roster', () => {

@@ -313,7 +313,7 @@ function restart(deps = {}, before, o = {}) {
     refused[root] = {};
     let r;
     try {
-      r = TR.revive(root, t.team, { start: true, cwd: deps.cwd, env: deps.env || process.env, home: deps.home, live: before.live, relist: () => sessionsNow(deps), only: want, ...(force.length ? { force } : {}), ...opsOf(root), unitSettle, sdFetch: sdf, ...(deps.spawn ? { spawn: deps.spawn } : {}), ...(deps.stop ? { stop: deps.stop } : {}), ...(deps.teamDeps ? deps.teamDeps(root) : {}) });
+      r = TR.revive(root, t.team, { start: true, cwd: deps.cwd, env: deps.env || process.env, home: deps.home, live: before.live, relist: () => sessionsNow(deps), only: want, ...(force.length ? { force } : {}), asked: Boolean(o.everyTeam), ...opsOf(root), unitSettle, sdFetch: sdf, ...(deps.spawn ? { spawn: deps.spawn } : {}), ...(deps.stop ? { stop: deps.stop } : {}), ...(deps.teamDeps ? deps.teamDeps(root) : {}) });
     } catch (err) { for (const i of want) refused[root][i] = `the start failed: ${firstLine(err)}`; for (const i of force) (unforced[root] = unforced[root] || {})[i] = `the restart pass failed: ${firstLine(err)}`; continue; }
     started[root] = {};
     // a start that exited within its settle is recorded failed by the start pass: named, not waited for
@@ -456,12 +456,15 @@ function roleDirOf(root, team, instance) {
 // the unit's restarts. -> { args, roleDir, sessionId, dropped, why, modeSkip }
 const SESSION_ROW = 'host-manager-session';
 const ROLE_SESSION_ROW = 'role-unit-session';
-function sessionArgs(root, team, instance, { env, home, host, name = `${instance}@${host}`, row = SESSION_ROW }) {
+function sessionArgs(root, team, instance, { env, home, host, name = `${instance}@${host}`, row = SESSION_ROW, now }) {
   const { roleDir, remote } = roleDirOf(root, team, instance);
   const pointer = R.pointerOf(R.configDirOf(env, home), roleDir);
   const recorded = (pointer && pointer.sessionId) || (/^[A-Za-z0-9_-]{1,128}$/.test(String(remote || '')) ? remote : null);
   const starts = R.ledger(root).filter((r) => r.type === row && r.instance === instance);
-  const l = R.linkFor(recorded, starts, R.lastSeen(root, team, { env, config: R.configDirOf(env, home) })(instance));
+  // the unit brings its session back RESTART_SEC after it ended: a start that soon after the last one says that one exited at once
+  const last = starts[starts.length - 1];
+  const gone = Boolean(last) && Date.parse(now || new Date().toISOString()) - Date.parse(last.at) <= R.SETTLE_MS + RESTART_SEC * 1000;
+  const l = R.linkFor(recorded, starts, R.lastSeen(root, team, { env, config: R.configDirOf(env, home) })(instance), gone);
   // a unit keeps its session up, the owner's channel among them, so a team.json that newly sets bypassPermissions does
   // not keep it down: until a person applies it, the session starts in the mode its folder was prepared with
   const TV = require('./lib/team-versions.js');
@@ -996,7 +999,7 @@ function runSession(root, o, { env = process.env, home = os.homedir(), hostname,
   if (heldBy) return { code: ALREADY_RUNNING, out: `host-manager.js: ${hm.instance} is not started: the owner stopped the team (${heldBy}); the unit does not restart it. The owner's Yes to goal.js's resume question lifts it.` };
   const name = unitSessionName(team, hm, host);
   const row = M.canonicalRoleId(hm.role.id) === HM.ROLE ? SESSION_ROW : ROLE_SESSION_ROW;
-  const a = sessionArgs(root, team, hm.instance, { env, home, host, name, row });
+  const a = sessionArgs(root, team, hm.instance, { env, home, host, name, row, now });
   if (a.modeSkip) return { code: 1, out: `host-manager.js: ${a.modeSkip}; no session started.` };
   // One live session per role (lib/one-session.js, hjx.1.6.17): a host-manager session already live in its
   // role directory or under its own name <instance>@<host> is never given a second one beside it, and

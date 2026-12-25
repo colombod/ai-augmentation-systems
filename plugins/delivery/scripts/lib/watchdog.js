@@ -233,32 +233,36 @@ function asksOwner(rows) {
 const WATCH_WAIT = /\bwatch\.js['"]?\s+until\b/;
 
 // What it left running in the background with no word yet that it ended: a role whose test run is under way ends its
-// turn and is told when the run ends, so it waits as it does in watch.js. A run's own time limit bounds it
-// (BUSY_MAX_H where it names none), so a run that never reports holds nobody back for ever. The word of its end
-// names it by either tag, or by neither: after a restart Claude Code says only "(task <id>)".
+// turn and is told when the run ends, so it waits as it does in watch.js. The time limit of a run it asked to have in
+// the background bounds it, else BUSY_MAX_H, so a run that never reports holds nobody back for ever. A command that was
+// moved there (its limit ran out, or a message came) goes on past the limit it was given. The word of its end names it
+// by either tag, or by neither: after a restart Claude Code says only "(task <id>)". An agent that is written to
+// again goes on under its own id, so only a word after that ends it.
 // -> [{ id, at, until, limited, agent, wait: it is a watch.js wait, what: one short line }]
 function backgroundRuns(rows) {
   const uses = new Map();
-  const stopped = new Set();
-  let ended = '';
-  for (const r of rows || []) {
+  const ends = [];
+  (rows || []).forEach((r, n) => {
     const c = r && r.message && r.message.content;
-    if (Array.isArray(c)) for (const b of c) if (b && b.type === 'tool_use' && b.input) { uses.set(b.id, b.input); if (/^(TaskStop|KillShell)$/.test(b.name)) stopped.add(b.input.task_id || b.input.shell_id); }
-    if (r && r.type !== 'assistant' && JSON.stringify(r).includes('<task-notification>')) ended += JSON.stringify(r);
-  }
-  const out = [];
-  for (const r of rows || []) {
+    if (Array.isArray(c)) for (const b of c) if (b && b.type === 'tool_use' && b.input) { uses.set(b.id, b.input); if (/^(TaskStop|KillShell)$/.test(b.name)) ends.push({ n, stop: b.input.task_id || b.input.shell_id }); }
+    if (r && r.type !== 'assistant' && JSON.stringify(r).includes('<task-notification>')) ends.push({ n, text: JSON.stringify(r) });
+  });
+  const out = new Map();
+  (rows || []).forEach((r, n) => {
     const c = r && r.message && r.message.content;
     const use = r && r.toolUseResult && Array.isArray(c) && c[0] && c[0].tool_use_id;
-    const agent = Boolean(use && r.toolUseResult.status === 'async_launched');
-    const id = use && (agent ? r.toolUseResult.agentId : r.toolUseResult.backgroundTaskId);
-    if (!id || stopped.has(id) || [`<tool-use-id>${use}<`, `<task-id>${id}<`, `(task ${id})`].some((x) => ended.includes(x))) continue;
+    const u = use ? r.toolUseResult : {};
+    const agent = u.resumedAgentId || (u.status === 'async_launched' && u.agentId) || null;
+    const id = agent || u.backgroundTaskId;
+    if (!id) return;
+    out.delete(id);
+    if (ends.some((e) => (!agent || e.n > n) && (e.text ? [`<tool-use-id>${use}<`, `<task-id>${id}<`, `(task ${id})`].some((x) => e.text.includes(x)) : e.stop === id))) return;
     const input = uses.get(use) || {};
-    const limit = Number(input.timeout);
-    const what = String(input.description || input.command || (agent ? 'an agent' : 'a command')).replace(/\s+/g, ' ').trim();
-    out.push({ id, at: ms(r.timestamp), until: ms(r.timestamp) + (limit > 0 ? limit : BUSY_MAX_H * 3600e3), limited: limit > 0, agent, wait: WATCH_WAIT.test(String(input.command || '')), what: what.length > 80 ? `${what.slice(0, 77)}...` : what });
-  }
-  return out;
+    const limit = input.run_in_background ? Number(input.timeout) : 0;
+    const what = String(input.description || input.command || input.summary || (agent ? 'an agent' : 'a command')).replace(/\s+/g, ' ').trim();
+    out.set(id, { id, at: ms(r.timestamp), until: ms(r.timestamp) + (limit > 0 ? limit : BUSY_MAX_H * 3600e3), limited: limit > 0, agent: Boolean(agent), wait: WATCH_WAIT.test(String(input.command || '')), what: what.length > 80 ? `${what.slice(0, 77)}...` : what });
+  });
+  return [...out.values()];
 }
 const backgroundUntil = (rows) => Math.max(-Infinity, ...backgroundRuns(rows).filter((x) => !x.agent).map((x) => x.until));
 
@@ -267,7 +271,7 @@ const backgroundUntil = (rows) => Math.max(-Infinity, ...backgroundRuns(rows).fi
 function runRows(file, max = 64 * 1024 * 1024) {
   try {
     if (fs.statSync(file).size > max) return null;
-    return fs.readFileSync(file, 'utf8').split('\n').filter((l) => /backgroundTaskId|async_launched|<task-notification>|"name":"(?:Bash|Agent|Task|TaskStop|KillShell)"/.test(l))
+    return fs.readFileSync(file, 'utf8').split('\n').filter((l) => /backgroundTaskId|async_launched|resumedAgentId|<task-notification>|"name":"(?:Bash|Agent|Task|TaskStop|KillShell|SendMessage)"/.test(l))
       .flatMap((l) => { try { return [JSON.parse(l)]; } catch (err) { return []; } });
   } catch (err) { return null; }
 }

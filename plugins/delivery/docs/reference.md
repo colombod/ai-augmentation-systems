@@ -1880,8 +1880,8 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   undocumented: when they cannot be read the start is a new link. Whether a reattached session joined is read
   from the role's transcript, which it writes to as it joins, not from the roster, which no role writes any more. A
   reattach whose session never joined is not tried again; the next start makes a new link. "Never joined" needs
-  evidence: the start exited at once, or two starts in a row after which nothing was written. When it is not known
-  the link is kept, and the line says so. One start per instance an hour, six a day (a restart that moved a session onto a new release and took effect
+  evidence: the start exited at once, or two starts in a row after which nothing was written. A wake's transcript is
+  passed over, and where only wakes wrote it is not known. When it is not known the link is kept, and the line says so. One start per instance an hour, six a day (a restart that moved a session onto a new release and took effect
   is not one of them, below); an instance whose last started server still runs is
   not started again, and one whose process list cannot be read (`ps` fails) is neither counted running
   nor started: the check names it. A start pass holds `revive.lock` in the watchdog directory, so the
@@ -1991,7 +1991,10 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   `restart-waits` row). The next pass after the bound restarts the session. What it cut off is in the `restart` row (`cut`) and
   on the "Restarted:" line; Claude Code itself tells a reattached session, and one that takes no turn is told in its first
   wake. The whole transcript is read, up to 64 MB; when it cannot be read, or is longer, the session is restarted and a
-  "Not known:" line says so. A `watch.js until` wait left in the background is not waited for: it loses no work. The owner's own restart or stop waits for no run.
+  "Not known:" line says so. A command that was moved to the background when its time ran out counts for 2 hours, not for the limit it
+  has used up. A `watch.js until` wait left in the background is not waited for: it loses no work. The owner's own restart (`host-manager.js restart`, the
+  confirmed ones of `start.js --migrate --apply`) or stop waits for no run, whether or not the role holds work;
+  `--down-only` and every automatic pass wait.
   A restart onto
   a version whose session still records the older one afterwards is not tried again. The owner's pause
   holds restarts; work in flight is not needed.

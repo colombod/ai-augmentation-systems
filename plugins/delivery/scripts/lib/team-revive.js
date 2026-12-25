@@ -342,6 +342,7 @@ function moves(starts, rows, running = null) {
 // version; every other rule below still holds (idle, its server, its recorded link, the caps). unit: the
 // user unit that serves its role directory (remoteControlUnitFor); such a session is restarted only
 // through that unit (by any pass but one run inside that very session), never stopped and started again in a scope here.
+// f.asked: the owner asked for this pass (host-manager.js restart), so no session of it waits for a background run.
 // st.busy: the status that holds it (not idle between turns).
 // served: unitServing's { hand, own } (or a unit's name, taken as one the plugin did not write). The plugin
 // restarts only a unit it wrote: one it did not write is named with its fix and never restarted, stopped
@@ -407,7 +408,7 @@ function staleOf(f, { e, open, starts, last, t, team, name, instance = null, id 
   const bg = open.status === 'idle' ? runsHold(f, { instance: id, roleDir, open, last, t }) : {};
   if (older && lastTry && seenBy(f, id, e).at > ms(lastTry.at)) st.held = `restarted ${WD.clock(ms(lastTry.at))} onto ${f.installed}, and it still runs ${st.version || 'an older version (not recorded)'}; not tried again`;
   else if (open.status !== 'idle') { st.busy = open.status || 'busy'; st.held = `it is ${st.busy}; it is restarted only when idle between turns`; }
-  else if (bg.why && !forced) { st.held = bg.why; st.waits = bg; }
+  else if (bg.why && !forced && !f.asked) { st.held = bg.why; st.waits = bg; }
   // a start or restart whose unit or process was down within the settle window (a 'failed' row names it)
   // does not hold the hour: it is retried at the next pass, and the daily cap below still counts it
   else if (last && !(older && moved.has(last)) && !(f.rows || []).some((r) => r.type === 'failed' && r.instance === last.instance && r.start_at === last.at) && t - ms(last.at) < START_EVERY_MS) st.held = `started ${WD.clock(ms(last.at))}; the next start is after ${WD.clock(ms(last.at) + START_EVERY_MS)} (one start an hour)`;
@@ -438,19 +439,35 @@ function runsHold(f, { instance, roleDir, open, last, t }) {
   return { ...out, until, first: !first, why: `it is idle, and it left this going in the background: ${going.map((r) => r.what).join('; ')} (since ${WD.clock(Math.min(...going.map((r) => r.at)))}); it is restarted when that ends, or at the first pass after ${WD.clock(until)}` };
 }
 
-// When a role's Remote Control session last wrote, from its transcripts (lib/roster.js current): no role registers any
-// more, so the roster's own last_seen stands still. A reattached session writes to its transcript as it joins, before
-// any turn. A wake's session (claude -p) is not the one a start brings up, so it says nothing here.
-// -> (instance) => { at: ms or -Infinity, unread: why or null }
+// When a role's Remote Control session last wrote, from its transcripts: no role registers any more, so the roster's
+// own last_seen stands still. A reattached session writes to its transcript as it joins, before any turn. A wake's
+// session (claude -p) is not the one a start brings up, so its transcript is passed over; one resumed in the same
+// transcript hides a join that had no turn yet, so then only a turn from before the wake is known.
+// -> (instance) => { at: ms or -Infinity, unread: why it is not known whether anything was written since, or null }
+function ownWrite(file, at) {
+  const last = (WD.tailRows(file) || []).filter((r) => r.entrypoint).pop();
+  if (!last || last.entrypoint !== 'sdk-cli') return { at };
+  try {
+    const own = fs.readFileSync(file, 'utf8').split('\n').filter((l) => /"entrypoint":"(?!sdk-cli")/.test(l)).pop();
+    return own ? { at: ms(JSON.parse(own).timestamp), hidden: 'a wake wrote to the same transcript after it' } : null;
+  } catch (err) { return { at: -Infinity, hidden: 'its transcript could not be read' }; }
+}
 function lastSeen(root, team, { live, env = process.env, config } = {}) {
+  const RO = require('./roster.js');
+  const at = config ? { ...env, CLAUDE_CONFIG_DIR: config } : env;
   let now = {};
+  let was = {};
   let why = null;
-  try { now = require('./roster.js').current(root, { team, live, env: config ? { ...env, CLAUDE_CONFIG_DIR: config } : env }).instances || {}; } catch (err) { why = String(err.message || err).split('\n')[0]; }
+  try { was = RO.readRoster(root).instances || {}; now = RO.current(root, { team, live, env: at }).instances || {}; } catch (err) { why = String(err.message || err).split('\n')[0]; }
   return (instance) => {
     const e = now[instance] || {};
-    const by = typeof e.transcript_path === 'string' ? (WD.tailRows(e.transcript_path) || []).filter((r) => r.entrypoint).pop() : null;
-    const at = by && by.entrypoint === 'sdk-cli' ? NaN : ms(e.last_seen);
-    return { at: Number.isFinite(at) ? at : -Infinity, unread: why || e.unread || null };
+    const files = new Set(typeof e.transcript_path === 'string' ? [e.transcript_path] : []);
+    for (const d of e.role_dir ? RO.transcriptDirs(e.role_dir, at) : []) { try { for (const n of fs.readdirSync(d)) if (n.endsWith('.jsonl')) files.add(path.join(d, n)); } catch (err) { /* none there; an unreadable one is e.unread */ } }
+    const byTime = [...files].flatMap((file) => { try { return [{ file, at: fs.statSync(file).mtimeMs }]; } catch (err) { return []; } }).sort((a, b) => b.at - a.at);
+    let own = null;
+    for (const x of byTime) if ((own = ownWrite(x.file, x.at))) break;
+    const seen = Math.max(own && Number.isFinite(own.at) ? own.at : -Infinity, Number.isFinite(ms((was[instance] || {}).last_seen)) ? ms(was[instance].last_seen) : -Infinity);
+    return { at: seen, unread: why || e.unread || (own ? own.hidden : 'no transcript of its own was found') || null };
   };
 }
 const seenBy = (f, instance, e) => (f.seen ? f.seen(instance) : { at: Number.isFinite(ms(e.last_seen)) ? ms(e.last_seen) : -Infinity, unread: null });
