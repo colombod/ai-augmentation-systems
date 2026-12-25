@@ -59,6 +59,7 @@ const PROCESS_FILES = {
   'scripts/amplifier.js': 'the amplifier command line it hands a machine problem to',
   'scripts/catalogue.js': 'git, to read when a feature was added and last changed',
   'scripts/goal.js': 'operator.js ask, through node',
+  'scripts/testing/first-setup-proof.js': 'gh, to read the CI runs of the first setup and their logs',
   'scripts/host-manager.js': 'systemctl and which; it reads the sessions through the watchdog',
   'scripts/lib/front-door.js': 'git init and one empty commit in the front door\'s own directory (worktree mode needs a repository)',
   'scripts/lib/andon.js': 'gh, to read CI runs',
