@@ -1821,6 +1821,8 @@ test('a wake that wrote last hides no join: the newest transcript that is not a 
   assert.match(third({ own: [65, [row(65, 'remote-control')]], wake }), /its reattach to session_z ran and ended/, 'joined, wrote, then a wake');
   assert.match(third({ own: [-9, [row(-9, 'remote-control')]], wake }), /never joined/, 'it wrote nothing since, and that can be read');
   assert.match(third({ own: [70, [row(65, 'remote-control'), row(70, 'sdk-cli')]] }), /ran and ended/, 'a wake resumed the same transcript');
+  // a wake resumed an older transcript of the role, which is now the newest: the real one still counts
+  assert.match(third({ own: [65, [row(65, 'remote-control')]], older: [70, [row(-90, 'remote-control'), row(70, 'sdk-cli')]] }), /ran and ended/);
   const kept = /whether its last reattach to it joined is not known, so the link is kept/;
   assert.match(third({ own: [70, [row(-9, 'remote-control'), row(70, 'sdk-cli')]] }), kept, 'a join with no turn is hidden by it');
   assert.match(third({ wake }), kept, 'only a wake wrote');

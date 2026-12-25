@@ -61,6 +61,8 @@ const RESTART_SEC = 30;
 // limit is failed until the watchdog's next pass (every 15 minutes) resets it and starts it again.
 const RESTART_STEPS = 5;
 const RESTART_MAX_DELAY = '30min';
+const RESTART_MAX_MS = 32 * 60e3; // that wait, and the start itself
+const DEAD_STARTS = 5;
 const START_LIMIT_INTERVAL = '15min';
 const START_LIMIT_BURST = 5;
 // run-session's exit when a host-manager session is already live: a success the unit does not restart
@@ -461,17 +463,26 @@ function sessionArgs(root, team, instance, { env, home, host, name = `${instance
   const pointer = R.pointerOf(R.configDirOf(env, home), roleDir);
   const recorded = (pointer && pointer.sessionId) || (/^[A-Za-z0-9_-]{1,128}$/.test(String(remote || '')) ? remote : null);
   const starts = R.ledger(root).filter((r) => r.type === row && r.instance === instance);
-  // the unit brings its session back RESTART_SEC after it ended: a start that soon after the last one says that one exited at once
-  const last = starts[starts.length - 1];
-  const gone = Boolean(last) && Date.parse(now || new Date().toISOString()) - Date.parse(last.at) <= R.SETTLE_MS + RESTART_SEC * 1000;
-  const l = R.linkFor(recorded, starts, R.lastSeen(root, team, { env, config: R.configDirOf(env, home) })(instance), gone);
+  const t = Date.parse(now || new Date().toISOString());
+  const seen = R.lastSeen(root, team, { env, config: R.configDirOf(env, home) })(instance);
+  // where no transcript says whether it joined, a dead link is not tried for ever: DEAD_STARTS starts on it in a row
+  // with nothing written, each within the unit's longest wait of the next, going on for longer than an outage does
+  let n = 0;
+  for (let next = t; n < starts.length; n++) {
+    const r = starts[starts.length - 1 - n];
+    const at = Date.parse(r.at);
+    if (r.session_id !== recorded || seen.at > at || !(next - at >= 0 && next - at <= RESTART_MAX_MS)) break;
+    next = at;
+  }
+  const dead = n >= DEAD_STARTS && t - Date.parse(starts[starts.length - n].at) > R.SILENT_FOR_MS;
+  const l = R.linkFor(recorded, starts, seen, dead, t);
   // a unit keeps its session up, the owner's channel among them, so a team.json that newly sets bypassPermissions does
   // not keep it down: until a person applies it, the session starts in the mode its folder was prepared with
   const TV = require('./lib/team-versions.js');
   const m = R.modeOf(TV.bypassHeld(root) ? { ...team, permission_mode: TV.appliedMode(roleDir) || 'auto' } : team);
   const args = ['remote-control', '--name', name, ...(l.remoteId ? ['--session-id', l.remoteId] : R.STAY_UP), ...(m.mode ? ['--permission-mode', m.mode] : [])];
   const dropped = l.staleId || l.endedId || null;
-  return { args, roleDir, sessionId: l.remoteId, dropped, why: l.staleId ? 'never joined' : l.endedId ? 'already ran' : null, modeSkip: m.skip || null };
+  return { args, roleDir, sessionId: l.remoteId, dropped, why: l.staleId ? (dead ? `never joined in ${n} starts in a row` : 'never joined') : l.endedId ? 'already ran' : null, modeSkip: m.skip || null };
 }
 
 function unitFiles(root, team, instance, { env, home, host, roleDir }) {

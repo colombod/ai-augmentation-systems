@@ -464,10 +464,19 @@ function lastSeen(root, team, { live, env = process.env, config } = {}) {
     const files = new Set(typeof e.transcript_path === 'string' ? [e.transcript_path] : []);
     for (const d of e.role_dir ? RO.transcriptDirs(e.role_dir, at) : []) { try { for (const n of fs.readdirSync(d)) if (n.endsWith('.jsonl')) files.add(path.join(d, n)); } catch (err) { /* none there; an unreadable one is e.unread */ } }
     const byTime = [...files].flatMap((file) => { try { return [{ file, at: fs.statSync(file).mtimeMs }]; } catch (err) { return []; } }).sort((a, b) => b.at - a.at);
-    let own = null;
-    for (const x of byTime) if ((own = ownWrite(x.file, x.at))) break;
-    const seen = Math.max(own && Number.isFinite(own.at) ? own.at : -Infinity, Number.isFinite(ms((was[instance] || {}).last_seen)) ? ms(was[instance].last_seen) : -Infinity);
-    return { at: seen, unread: why || e.unread || (own ? own.hidden : 'no transcript of its own was found') || null };
+    let seen = -Infinity;
+    let hidden = null;
+    let none = true;
+    // the latest over all of them: a file holds nothing later than its own time, so the older ones are left unread
+    for (const x of byTime) {
+      if (x.at <= seen) break;
+      const own = ownWrite(x.file, x.at);
+      if (!own) continue;
+      none = false;
+      if (Number.isFinite(own.at)) seen = Math.max(seen, own.at);
+      hidden = hidden || own.hidden || null;
+    }
+    return { at: Math.max(seen, ms((was[instance] || {}).last_seen)), unread: why || e.unread || (none ? 'no transcript of its own was found' : hidden) };
   };
 }
 const seenBy = (f, instance, e) => (f.seen ? f.seen(instance) : { at: Number.isFinite(ms(e.last_seen)) ? ms(e.last_seen) : -Infinity, unread: null });
@@ -476,18 +485,20 @@ const seenBy = (f, instance, e) => (f.seen ? f.seen(instance) : { at: Number.isF
 // roster), the instance's earlier starts (rows with session_id), seen: when its session last wrote (lastSeen),
 // and gone: the last start exited at once. A link is dropped on evidence, never on a guess:
 //   - a reattach whose session never joined (its start exited at once, or two in a row after which nothing
-//     was written) is not tried again: the owner gets a new link rather than none (staleId);
+//     was written, the first more than SILENT_FOR_MS ago: a network outage ends starts too, and is over by then) is
+//     not tried again: the owner gets a new link rather than none (staleId);
 //   - one that left no trace otherwise may have joined: the link is kept (unsure);
 //   - a reattach is claude's single-session mode ("exits when complete": --session-id takes no --spawn),
 //     so one that joined has ended after its task; reattaching that link again would end the same way,
 //     so the role then gets a server that stays up (STAY_UP), on a new link (endedId).
 // -> { remoteId, unsure? } to reattach, or { remoteId: null, staleId | endedId } for a new server that stays up
-function linkFor(remoteId, starts, seen = { at: -Infinity }, gone = false) {
+const SILENT_FOR_MS = 30 * 60e3;
+function linkFor(remoteId, starts, seen, gone, t) {
   if (!remoteId) return { remoteId: null };
   const last = starts[starts.length - 1] || null;
   if (last && last.session_id === remoteId && !(seen.at > ms(last.at))) {
     const before = starts[starts.length - 2];
-    const twice = Boolean(before && before.session_id === remoteId && !(seen.at > ms(before.at)) && !seen.unread);
+    const twice = Boolean(before && before.session_id === remoteId && !(seen.at > ms(before.at)) && !seen.unread && t - ms(before.at) > SILENT_FOR_MS);
     return gone || twice ? { remoteId: null, staleId: remoteId } : { remoteId, unsure: true };
   }
   if (starts.some((r) => r.session_id === remoteId)) return { remoteId: null, endedId: remoteId };
@@ -579,7 +590,7 @@ function assess(f) {
       else if (unit && own) it.viaUnit = unit;
       else if (unit && served.own && served.own.length) it.skip = `it is served by the user unit ${unit}, which the delivery plugin did not write, and by the plugin's own ${served.own.join(', ')}: two start paths for one role directory; stop and disable ${unit} (the plugin never changes it), and the plugin's own unit is its start path`;
       else if (unit) it.skip = `it is served by the user unit ${unit}, which is its start path, so no scope is started beside it; the plugin does not start a unit it did not write: start that unit, or replace it with the plugin's own`;
-      else { const l = linkFor(it.remoteId, starts, seen, Boolean(failed)); it.remoteId = l.remoteId; if (l.unsure) it.unsure = true; if (l.staleId) it.staleId = l.staleId; if (l.endedId) it.endedId = l.endedId; }
+      else { const l = linkFor(it.remoteId, starts, seen, Boolean(failed), t); it.remoteId = l.remoteId; if (l.unsure) it.unsure = true; if (l.staleId) it.staleId = l.staleId; if (l.endedId) it.endedId = l.endedId; }
       const m = modeOf(team);
       if (!it.skip && m.skip) it.skip = m.skip;
       it.mode = m.mode || null;
@@ -731,4 +742,4 @@ function lines(a, { bin = 'claude', started = null, restarted = null, dryRun = f
   return out;
 }
 
-module.exports = { HOST_MANAGER_UNIT, unitFix, unitActivity, servingUnits, unitServing, runsRoleSession, remoteControlUnitFor, unitDirOf, STAY_UP, linkFor, lastSeen, runsHold, LEDGER, ledgerFile, SETTLE_MS, SCOPE_LIMITS, scopedCommand, LOCK, lockFile, LOCK_STALE_MS, startLock, START_EVERY_MS, DAILY_CAP, RC_MODES, hostOf, configDirOf, projectKey, pointerOf, bridgeSessions, remoteSessionOf, ledger, record, modeOf, staleOf, assess, lines, shown };
+module.exports = { HOST_MANAGER_UNIT, unitFix, unitActivity, servingUnits, unitServing, runsRoleSession, remoteControlUnitFor, unitDirOf, STAY_UP, linkFor, SILENT_FOR_MS, lastSeen, runsHold, LEDGER, ledgerFile, SETTLE_MS, SCOPE_LIMITS, scopedCommand, LOCK, lockFile, LOCK_STALE_MS, startLock, START_EVERY_MS, DAILY_CAP, RC_MODES, hostOf, configDirOf, projectKey, pointerOf, bridgeSessions, remoteSessionOf, ledger, record, modeOf, staleOf, assess, lines, shown };
