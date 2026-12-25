@@ -36,7 +36,15 @@ if (group === 'api') {
     if (a === '-X' || a === '--method') method = String(args[++i]).toUpperCase();
     else if (['-f', '-F', '--field', '--raw-field'].includes(a)) { const kv = args[++i]; const k = kv.indexOf('='); fields[kv.slice(0, k)] = kv.slice(k + 1); }
     else if (a === '-H' || a === '--header') i++;
+    else if (a === '--jq') i++;
     else if (!a.startsWith('-')) endpoint = a;
+  }
+  // the numbers of the open pull requests, one a line, as `--jq '.[].number'` prints them
+  const op = /^repos\/([^/]+\/[^/]+)\/pulls\?state=open&/.exec(endpoint || '');
+  if (op) {
+    if (op[1].toLowerCase() !== String(s.repo).toLowerCase()) fail('gh: Not Found (HTTP 404)');
+    fs.writeSync(1, Object.entries(s.prs || {}).filter(([, p]) => (p.state || 'OPEN') === 'OPEN').map(([n]) => `${n}\n`).join(''));
+    process.exit(0);
   }
   method = method || (Object.keys(fields).length ? 'POST' : 'GET');
   // contents/<path>?ref=<ref>: the store's contents { "<ref>": { "<path>": "<text>" } }; contents_down fails every read

@@ -45,7 +45,7 @@ const beadOfKey = (k) => { const m = /^(assigned|quiet|evidence):([^:]+)/.exec(S
 // drift item, a spike) nor an epic
 const BUILDER_LABELS = ['story', 'bug', 'security'];
 const OTHER_LANES = ['reality-check', 'phase-review', 'drift', 'spike'];
-function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief-of-staff', cap, builders = [], beads = [], ready = [], sessions = [], wakes = [], prs = [], handoffs = [], messages = [], stallHours = 2, alive = () => false, caps = W.capsOf, live, prefix = null, claimable = () => true, mayTake = () => true, claimProblem = null, openSteps = [], retired = {}, roster = null } = {}) {
+function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief-of-staff', cap, builders = [], beads = [], ready = [], sessions = [], wakes = [], prs = [], handoffs = [], messages = [], stallHours = 2, alive = () => false, caps = W.capsOf, live, prefix = null, claimable = () => true, mayTake = () => true, claimProblem = null, openSteps = [], retired = {}, roster = null, unread = [], uncheckable = () => false, pm = null } = {}) {
   const t = ms(now || new Date().toISOString());
   const byId = new Map(beads.filter(Boolean).map((b) => [b.id, b]));
   const G = require('./gates.js');
@@ -57,11 +57,13 @@ function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief
 
   // ---- 1. the Delivery Manager's own waiting work ----
   const own = [];
+  // no reality check can be planned of an item without criteria, so what is asked for is the criteria
+  const asks = (id, check) => (uncheckable(byId.get(id)) ? `it has no criteria, so no reality check can be planned: ask ${pm || 'the owner'} to write them ("Done when:" in its description)` : check);
   const known = new Set(sessions.map((s) => s.instance));
-  for (const h of handoffs.filter((r) => r && (r.to === dm || !known.has(r.to)))) own.push({ kind: 'handoff', ref: h.bead, line: `${h.bead}: ${h.step === 'deploy' ? `PR ${h.pr || '?'} is merged; deploy it and record it` : 'deployed; dispatch its reality check'}` });
+  for (const h of handoffs.filter((r) => r && (r.to === dm || !known.has(r.to)))) own.push({ kind: 'handoff', ref: h.bead, line: `${h.bead}: ${h.step === 'deploy' ? `PR ${h.pr || '?'} is merged; deploy it and record it` : `deployed; ${asks(h.bead, 'dispatch its reality check')}`}` });
   for (const m of messages.filter((x) => x && (x.to === dm || retired[x.to] === dm) && x.entries && x.entries.length)) own.push({ kind: 'message', ref: m.to, line: `${m.entries.length} message${m.entries.length > 1 ? 's' : ''} waiting for ${m.to === dm ? 'you' : `${m.to}, which is retired: you answer for it`}; read and act on them` });
   for (const p of prs.filter((x) => PR_DM[x.state])) own.push({ kind: 'pr', ref: `PR ${p.pr}`, line: `PR ${p.pr} (${(p.beads || []).join(', ') || 'no bead'}) is ${p.state}: ${PR_DM[p.state]}` });
-  for (const b of beads.filter((x) => x && x.status === 'in_progress' && shipped(x) && !blocked(x)).filter((x) => !own.some((o) => o.ref === x.id))) own.push({ kind: 'evidence', ref: b.id, line: `${b.id} is ${G.stateOf(b)}: ${G.stateOf(b) === 'merged' ? 'deploy it and record it' : 'dispatch its reality check or record its evidence'}` });
+  for (const b of beads.filter((x) => x && x.status === 'in_progress' && shipped(x) && !blocked(x)).filter((x) => !own.some((o) => o.ref === x.id))) own.push({ kind: 'evidence', ref: b.id, line: `${b.id} is ${G.stateOf(b)}: ${G.stateOf(b) === 'merged' ? 'deploy it and record it' : asks(b.id, 'dispatch its reality check or record its evidence')}` });
 
   // ---- 2. every role instance holding in-progress work ----
   const holding = new Map();
@@ -78,6 +80,8 @@ function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief
     const last = mine[mine.length - 1];
     const lastActive = s && Number.isFinite(s.lastActive) ? s.lastActive : -Infinity;
     const limit = s && s.limit && lastActive <= ms(s.limit.at) + 60e3 ? s.limit : null;
+    // what it did last could not be read: it is neither called idle nor restarted (459t.29)
+    const dark = Boolean(s && s.unread) && !(t - lastActive <= RUNNING_MIN * 60e3);
     const running = Boolean(s) && !limit && ((last && alive(last.pid, last.at)) || t - lastActive <= RUNNING_MIN * 60e3);
     // held work that waits on the Delivery Manager (a review, a merge, a deploy or a check) is not the holder's to move
     // blocked work is nobody's to move: it is never restarted or reassigned (the watchdog reports it)
@@ -106,11 +110,11 @@ function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief
     if (limit) fails.push(`stopped on the usage limit${limit.resetsAt ? `, resumes ${W.clock(ms(limit.resetsAt))}` : ', reset time unknown'}`);
     if (sentBack.length) fails.push(`a review result waits for it (PR ${sentBack.map((p) => p.pr).join(', ')} sent back)`);
     if (wasted >= WASTED_MAX && !blockedOnly) fails.push(`${wasted} wakes today found nothing to do (cap ${caps(instance).messages})`);
-    if (movable.length && !moving && !limit) fails.push(`nothing moved for ${W.span((t - lastMove) / 60000)} (limit ${stallHours} h)`);
+    if (movable.length && !moving && !limit && !dark) fails.push(`nothing moved for ${W.span((t - lastMove) / 60000)} (limit ${stallHours} h)`);
     // only when nothing else fails: any other failure already notes every held bead
     const quietOnly = !fails.length && quietOnDm.length > 0;
     if (quietOnly) fails.push(`${quietOnDm.map((b) => b.id).join(', ')} wait on ${dm} past ${stallHours} h`);
-    instances.push({ instance, retired: instance in retired, blockedOnly, beads: (active.length ? active : held).map((b) => b.id), onDm: onDm.map((b) => b.id), quietOnDm: quietOnDm.map((b) => b.id), quietOnly, movable: movable.map((b) => b.id), give: giving(movable), giveAll: giving(active.length ? active : held), running, moving, wasted, wakesToday: today.length, limit, sentBack, fails });
+    instances.push({ instance, dark: dark ? s.unread : null, open: Boolean(s && s.open), waits: Boolean(s && s.waits), retired: instance in retired, blockedOnly, beads: (active.length ? active : held).map((b) => b.id), onDm: onDm.map((b) => b.id), quietOnDm: quietOnDm.map((b) => b.id), quietOnly, movable: movable.map((b) => b.id), give: giving(movable), giveAll: giving(active.length ? active : held), running, moving, wasted, wakesToday: today.length, limit, sentBack, fails });
   }
 
   // ---- 3. one action for each failing instance, and the team's ----
@@ -186,7 +190,7 @@ function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief
     else team = { kind: 'add-builder', bead: p0[0].id, count: builders.length + 1, to: staffing,
       why, command: `Message ${staffing} to add one with its roster command (approved, dec-chief-of-staff-000265; the owner is not asked): ${require('./launcher.js').scriptCommand('team-role.js')} add builder --count ${builders.length + 1}; then assign ${p0[0].id} to the new builder (--record queues the message; the pass after the builder registers assigns it)` };
   }
-  return { at: new Date(t).toISOString(), dm, own, instances, team, liveUnknown: liveUnknown && !team && offer.length > 0,
+  return { at: new Date(t).toISOString(), dm, own, instances, team, liveUnknown: liveUnknown && !team && offer.length > 0, unread,
     claimProblem: claimProblem || null, claimErrors };
 }
 
@@ -212,7 +216,7 @@ function actionOf(x, { free, top, dm }) {
   }
   if (x.wasted >= WASTED_MAX && x.onDm.length) return { kind: 'note-block', beads: x.onDm, why: `${x.instance} is woken for work that waits on ${dm} (${x.onDm.join(', ')}); ${dm} moves it, so the wakes stop` };
   if (x.quietOnly) return { kind: 'note-block', beads: x.quietOnDm, why: `${x.quietOnDm.join(', ')} wait${x.quietOnDm.length > 1 ? '' : 's'} on ${dm}, not on ${x.instance}; ${dm} takes it from its own list first` };
-  if (!x.running && !x.moving) return { kind: 'restart', beads: x.movable.length ? x.movable : x.beads, why: `${x.instance} is not running and its work has not moved; start it on ${x.movable[0] || x.beads[0]}` };
+  if (!x.running && !x.moving && !x.dark) return { kind: 'restart', beads: x.movable.length ? x.movable : x.beads, why: `${x.instance} is ${x.open ? 'idle' : 'not running'} and its work has not moved; start it on ${x.movable[0] || x.beads[0]}` };
   const moveTo = free[0] || null;
   if (moveTo && give.length) return { kind: 'reassign', beads: give, to: moveTo, why: `${x.instance} is not moving its work; ${moveTo} is free` };
   return { kind: 'raise', beads: x.movable.length ? x.movable : x.beads, why: `${x.fails.join('; ')}; ${moveTo ? 'it may not start with another builder now' : 'no builder is free'}, so it goes to the Chief of Staff once, by message, with this note as the record` };
@@ -257,7 +261,7 @@ function rosterByHand(root, expanded) {
 }
 
 // facts from the project's record, or { unreadable } with what could not be read
-function read(root, { bd, now, team, rows, live } = {}) {
+function read(root, { bd, now, team, rows, live, pulls } = {}) {
   try {
     const M = require('./manifest.js');
     const t = team || M.loadManifest(root).team;
@@ -266,18 +270,26 @@ function read(root, { bd, now, team, rows, live } = {}) {
     const chief = (expanded.find((i) => i.role.id === 'chief-of-staff' && !i.role.retired) || {}).instance || 'chief-of-staff';
     const staffing = (expanded.find((i) => i.role.id === 'staffing' && !i.role.retired) || {}).instance || 'staffing';
     const roster = rosterByHand(root, expanded);
+    const sessions = W.sessions(root, { team: t, rows, live, now });
+    const pm = (expanded.find((i) => i.role.id === 'product-manager' && !i.role.retired) || {}).instance || null;
+    const uncheckable = (b) => !((b && b.metadata) || {}).story_file && !require('./gates.js').storyFromBead(b);
     const cap = t.budget && t.budget.builders_cap !== undefined ? t.budget.builders_cap : undefined;
     const builders = expanded.filter((i) => i.role.id === 'builder' && !i.role.retired).map((i) => i.instance);
     const beads = bd.list({ all: true }) || [];
     const ready = bd.ready() || [];
+    // a closed pull request is no work, and one whose state cannot be read is said, not offered (lib/watchdog.js openOnly)
+    const unread = [];
+    const { prs } = W.openOnly({ prs: prsOf(root) }, { root, team: t, beads, pulls, parts: unread, sessions });
     // the claim check the plan uses: an item it refuses is never offered; one it cannot read offers nothing
     let claimable = () => false;
     let mayTake = () => true;
     let claimProblem = null;
-    try { const r = require('./daily-plan.js').claimReader(root, { bd, team: t, now }); claimable = r.admits; mayTake = (b) => !r.refuses(b, { role: 'builder' }).length; } catch (err) { claimProblem = String(err.message).split('\n')[0]; }
+    // the items in hand: a bd process for each made one pass take minutes
+    const byId = new Map(beads.map((b) => [b.id, b]));
+    try { const r = require('./daily-plan.js').claimReader(root, { bd, team: t, now, beadOf: (id) => byId.get(id) || bd.show(id) || null }); claimable = r.admits; mayTake = (b) => !r.refuses(b, { role: 'builder' }).length; } catch (err) { claimProblem = String(err.message).split('\n')[0]; }
     // each retired instance and the live role of this team that answers for it, or null (lib/inbox.js standIn)
     const retired = Object.fromEntries(expanded.filter((i) => i.role.retired).map((i) => [i.instance, (require('./inbox.js').standIn(t, i.instance) || {}).to || null]));
-    return { retired, roster, now, dm, staffing, chief, cap, builders, beads, ready, sessions: W.sessions(root, { team: t, rows }), wakes: W.logRows(root).filter((r) => r.type === 'wake'), prs: prsOf(root),
+    return { retired, roster, now, dm, staffing, chief, cap, builders, beads, ready, sessions, wakes: W.logRows(root).filter((r) => r.type === 'wake'), prs, unread, uncheckable, pm,
       handoffs: require('./handoff.js').pending(root), messages: require('./inbox.js').pending(root), stallHours: require('./goal.js').value(root, 'stall_hours'), alive: (pid, since) => W.pidAlive(pid, { since, now }),
       live, prefix: t.prefix || null, claimable, mayTake, claimProblem, openSteps: require('./owner-queue.js').open(root) };
   } catch (err) { return { unreadable: String(err.message).split('\n')[0] }; }
@@ -291,11 +303,12 @@ function lines(res) {
   out.push(...res.own.map((o) => `   - ${o.line}`));
   out.push(res.instances.length ? `2. Role instances holding work (${res.instances.length}):` : '2. Role instances holding work: none.');
   for (const x of res.instances) {
-    out.push(`   - ${x.instance}: running ${x.running ? 'yes' : 'no'}, moving ${x.moving ? 'yes' : 'no'}, wasted wakes ${x.wasted} of ${x.wakesToday} today; holds ${x.beads.join(', ')}${x.onDm.length ? ` (waiting on you: ${x.onDm.join(', ')})` : ''}`);
+    out.push(`   - ${x.instance}: running ${x.dark ? `not known (${x.dark})` : x.waits ? 'yes, waiting for an answer' : x.running ? 'yes' : x.open ? 'yes, idle' : 'no'}, moving ${x.moving ? 'yes' : 'no'}, wasted wakes ${x.wasted} of ${x.wakesToday} today; holds ${x.beads.join(', ')}${x.onDm.length ? ` (waiting on you: ${x.onDm.join(', ')})` : ''}`);
     if (x.action) out.push(`     fails: ${x.fails.join('; ')}`, `     action: ${x.action.kind}${x.action.to ? ` to ${x.action.to}` : ''}: ${x.action.why}${x.action.message ? `. Message ${x.instance}: "${x.action.message}"` : ''}`);
   }
   if (res.team) out.push(`3. Team: ${res.team.kind}: ${res.team.why}. ${res.team.command}`);
   else if (res.liveUnknown) out.push('3. Team: ready work waits, but no builder is called free: the open sessions could not be read (`claude agents --json`); check them, then pass again.');
+  for (const p of res.unread || []) out.push(`   Unreadable: ${p}; what waits on it is not known.`);
   // the claim check could not be built: nothing is offered, and the pass says why (rv-221)
   if (res.claimProblem) out.push(`   No ready item is offered: the claim check could not be read (${res.claimProblem}); check it with plan.js today, then pass again.`);
   for (const e of res.claimErrors || []) out.push(`   ${e.bead} is not offered: the claim check could not read it (${e.error}).`);

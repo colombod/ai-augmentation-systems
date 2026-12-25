@@ -197,4 +197,77 @@ function isLive(entry, { now = Date.now(), staleMs } = {}) {
   return Number.isFinite(seen) && at - seen <= staleMs;
 }
 
-module.exports = { isLive, setRemoteSession, sessionLocator, recordFork, readRoster, writeRoster, registerInstance, touchInstance, setTranscriptPath, withRosterLock, ROSTER_REL, setPreparedDir, preparedDir };
+// ---- who runs now, read and not registered ----
+// The roster is written only when a session registers itself, a command its brief tells it to run; none did for
+// weeks, and the watchdog called working roles silent (459t.29). So a reader that asks who runs, or when a role
+// last did something, asks here: the roster, with each live role's entry replaced by what this host shows of the
+// session in its folder. Claude Code keeps a session's transcript under projects/<its folder, signs as '-'>.
+const projectsDir = (env) => path.join(env.CLAUDE_CONFIG_DIR || path.join(env.HOME || require('os').homedir(), '.claude'), 'projects');
+const real = (p) => { try { return fs.realpathSync(p); } catch (err) { return p; } };
+// where the sessions of a role folder keep their transcripts: started in it, or in its product checkout
+function transcriptDirs(roleDir, env = process.env) {
+  const at = [roleDir, path.join(roleDir, 'product')].flatMap((d) => [path.resolve(d), real(d)]);
+  return [...new Set(at)].map((d) => path.join(projectsDir(env), d.replace(/[^A-Za-z0-9]/g, '-')));
+}
+const mtime = (f) => { try { return fs.statSync(f).mtimeMs; } catch (err) { return -Infinity; } };
+// a session's last write, its subagents' included: a role that waits for its own reviewer is not idle
+function lastWrite(file) {
+  const sub = path.join(file.replace(/\.jsonl$/, ''), 'subagents');
+  let names = [];
+  try { names = fs.readdirSync(sub); } catch (err) { /* it has none */ }
+  return Math.max(mtime(file), ...names.filter((n) => n.endsWith('.jsonl')).map((n) => mtime(path.join(sub, n))));
+}
+// live: `claude agents --json` rows; null when they could not be read; undefined when the caller did not ask, and
+// the newest transcript then says which session is the role's. Nothing is written. An entry read here carries, beside
+// the roster's fields: read (true), status (its running session's, null when none runs, undefined when not asked),
+// and unread, what could not be read of it: such a role is neither idle nor at work, and a reader says so.
+// What was recorded of another session (its model, its plugin version) is left out, never passed on as this one's.
+function current(projectRoot, { team, live, env = process.env } = {}) {
+  const roster = readRoster(projectRoot);
+  let t = team;
+  let expanded = [];
+  try { const M = require('./manifest.js'); t = t || M.loadManifest(projectRoot).team; expanded = M.expandInstances(t); } catch (err) { return roster; }
+  const instances = { ...roster.instances };
+  for (const { instance, role } of expanded.filter((i) => !i.role.retired)) {
+    const e = instances[instance] && typeof instances[instance] === 'object' ? instances[instance] : null;
+    const dirs = roster.role_dirs && typeof roster.role_dirs === 'object' ? roster.role_dirs : {};
+    const roleDir = (e && e.role_dir) || (typeof dirs[instance] === 'string' && dirs[instance]) || path.join(projectRoot, '..', `${t.project}-team`, instance);
+    if (!fs.existsSync(roleDir)) continue; // another host's role, or one never prepared: the roster is all there is
+    let unread = null;
+    let found = 0;
+    const forks = new Set((Array.isArray(e && e.forks) ? e.forks : []).map((f) => f && f.session_id));
+    const files = [];
+    for (const dir of transcriptDirs(roleDir, env)) {
+      try { for (const n of fs.readdirSync(dir)) if (n.endsWith('.jsonl')) files.push({ id: n.slice(0, -6), file: path.join(dir, n) }); found++; } catch (err) {
+        if (err.code !== 'ENOENT') unread = `the folder of its transcripts could not be read (${err.code})`;
+      }
+    }
+    if (e && typeof e.transcript_path === 'string' && e.transcript_path && !files.some((f) => f.file === e.transcript_path)) files.push({ id: e.session_id, file: e.transcript_path });
+    const open = require('./one-session.js').liveOf(instance, { roleDir, live, prefix: t.prefix });
+    const own = (open || []).filter((s) => s.sessionId && !forks.has(s.sessionId));
+    let pick = null;
+    if (own.length) {
+      pick = own.map((s) => {
+        const f = files.find((x) => x.id === s.sessionId);
+        return { id: s.sessionId, file: f ? f.file : null, at: Math.max(f ? lastWrite(f.file) : -Infinity, Number(s.startedAt) || -Infinity), status: s.status || 'unknown' };
+      }).sort((a, b) => (b.status === 'busy') - (a.status === 'busy') || (a.at === b.at ? (b.id === (e || {}).session_id) - (a.id === (e || {}).session_id) : b.at > a.at ? 1 : -1))[0];
+      // a folder that is there and holds no file of it says the session has had no turn yet; no folder says nothing
+      if (!pick.file && !found) unread = unread || 'its session runs, and no transcript of it was found';
+    } else {
+      const last = files.filter((f) => !forks.has(f.id)).map((f) => ({ ...f, at: mtime(f.file) })).filter((f) => Number.isFinite(f.at)).sort((a, b) => b.at - a.at)[0];
+      // a session registered since then has written nothing yet: it is the newer one
+      if (last && !(e && e.session_id !== last.id && Date.parse(e.last_seen) > last.at)) pick = { ...last, at: lastWrite(last.file) };
+    }
+    if (live === null) unread = 'the open sessions could not be listed (claude agents --json)';
+    if (!pick && !e) continue; // nothing on this host says it ever ran
+    const same = Boolean(e) && (!pick || e.session_id === pick.id);
+    const seen = Math.max(same && Number.isFinite(Date.parse(e.last_seen)) ? Date.parse(e.last_seen) : -Infinity, pick ? pick.at : -Infinity);
+    const { model, plugin_version, session_id, transcript_path, last_seen, ...rest } = e || { host: role.host };
+    instances[instance] = { ...rest, role_dir: roleDir, ...(same ? { model, plugin_version } : {}), session_id: pick ? pick.id : session_id,
+      transcript_path: pick ? pick.file : transcript_path, last_seen: Number.isFinite(seen) ? new Date(seen).toISOString() : last_seen,
+      read: true, registered: same, status: Array.isArray(live) ? (own.length ? pick.status : null) : undefined, ...(unread ? { unread } : {}) };
+  }
+  return { ...roster, instances };
+}
+
+module.exports = { current, transcriptDirs, isLive, setRemoteSession, sessionLocator, recordFork, readRoster, writeRoster, registerInstance, touchInstance, setTranscriptPath, withRosterLock, ROSTER_REL, setPreparedDir, preparedDir };

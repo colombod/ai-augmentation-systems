@@ -5,7 +5,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const B = require('./lib/bd.js');
 const { findProjectRoot, loadManifest, expandInstances, manifestWarnings, roleRetired } = require('./lib/manifest.js');
-const { readRoster, isLive } = require('./lib/roster.js');
+const { current, isLive } = require('./lib/roster.js');
 const fs = require('fs');
 
 // Can bd find a database from the project root? Role directories need BEADS_DIR (prepare-role
@@ -152,7 +152,8 @@ function servedBy(root, instance) {
 // what the caller could not read in time, a line each.
 function teamStatus(projectRoot, { now, staleHours, open, self, bdCheck, host, operatorDeps, storyBeads, checkBeads, idleBd, budget, budgetOpts, bd, gh, ciGh, places, store: given, unread = [] } = {}) {
   const { team, hosts } = loadManifest(projectRoot);
-  const roster = readRoster(projectRoot);
+  // the session each role runs now, and when it last did something, as this host shows them (lib/roster.js current)
+  const roster = current(projectRoot, { team, live: open });
   const nowMs = Date.parse(now || new Date().toISOString());
   const staleMs = (staleHours ?? (team.budget && team.budget.staleness_hours) ?? 2) * 3600 * 1000;
   const drift = { missing: [], extra: [], wrong_model: [], stale: [] };
@@ -189,13 +190,13 @@ function teamStatus(projectRoot, { now, staleHours, open, self, bdCheck, host, o
     // so an entry minutes old says it was there, not that it runs
     const state = !isLive(entry, { now: nowMs, staleMs }) ? 'stale' : isOpen(instance, entry) ? 'live' : 'not running';
     if (state === 'stale') drift.stale.push(instance);
-    if (entry.model !== role.model) {
+    if (entry.model !== undefined && entry.model !== role.model) {
       // the roster keeps the model the session started with, which stays true until it restarts;
       // the marker says whether prepare-role has already fixed it, so the step left is a restart
       const marker = markerModel(entry.role_dir);
       drift.wrong_model.push(marker === undefined ? { instance, expected: role.model, actual: entry.model } : { instance, expected: role.model, actual: entry.model, marker });
     }
-    rows.push({ instance, role: role.id, host: entry.host, model: entry.model, session_id: entry.session_id, last_seen: entry.last_seen, state });
+    rows.push({ instance, role: role.id, host: entry.host, model: entry.model || 'not recorded', session_id: entry.session_id, last_seen: entry.last_seen, state });
   }
   for (const instance of Object.keys(roster.instances)) {
     if (!expectedIds.has(instance)) drift.extra.push(instance);
@@ -214,7 +215,7 @@ function teamStatus(projectRoot, { now, staleHours, open, self, bdCheck, host, o
   if (bd_reachable || idleBd) {
     try {
       const WD = require('./lib/watchdog.js');
-      const res = WD.read(projectRoot, { bd: idleBd || store, now, team, ci });
+      const res = WD.read(projectRoot, { bd: idleBd || store, now, team, ci, live: open });
       if (!res.unreadable) WD.recordAll(projectRoot, res, res.polls, { now });
       stalls = [...res.stalls.filter((s) => s.kind !== 'idle').map((s) => s.line), ...res.polls.map((p) => p.line), ...(res.paused || res.unreadable ? [] : require('./lib/inbox.js').forwardServed(projectRoot, team, { dryRun: true }))];
     } catch (err) { stalls = []; }

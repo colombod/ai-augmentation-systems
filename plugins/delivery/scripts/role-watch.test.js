@@ -302,11 +302,11 @@ test('watchdog.js pass runs in a role session, reads the roster and the wake log
   const env = { ...process.env, DELIVERY_ROLE: DM, BD_FAKE_STORE: h.store, PATH: `${path.join(__dirname, 'testing')}${path.delimiter}${process.env.PATH}` };
   const bd = require('./lib/bd.js').makeBd({ cwd: h.root, env });
   // read-only first: the fake bd stamps a note with the real clock, which would move the bead
-  const json = JSON.parse(watchdog.main(['pass', '--json'], { cwd: h.root, env, now: '2026-11-03T02:00:00Z', live: null, bd }).out);
+  const json = JSON.parse(watchdog.main(['pass', '--json'], { cwd: h.root, env, now: '2026-11-03T02:00:00Z', live: [], bd }).out);
   assert.deepEqual(json.instances.map((x) => [x.instance, x.running, x.moving, x.wasted]), [['builder-1', false, false, 1], ['builder-2', true, true, 0]]);
   assert.equal(json.noted, null, 'without --record nothing is written');
   assert.ok(!fs.existsSync(RW.file(h.root)));
-  const out = watchdog.main(['pass', '--record'], { cwd: h.root, env, now: '2026-11-03T02:00:00Z', live: null, bd });
+  const out = watchdog.main(['pass', '--record'], { cwd: h.root, env, now: '2026-11-03T02:00:00Z', live: [], bd });
   assert.equal(out.code, 0, out.out);
   assert.match(out.out, /^1\. Yours first: nothing waits on you\.$/m);
   assert.match(out.out, /- builder-1: running no, moving no, wasted wakes 1 of 1 today; holds ex-a$/m);
