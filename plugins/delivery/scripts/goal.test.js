@@ -958,11 +958,16 @@ test('new work off: nobody is asked to start, and it is shown', async () => {
   const team = JSON.parse(fs.readFileSync(path.join(t.root, '.delivery', 'team', 'team.json'), 'utf8'));
   const p0 = WD.read(t.root, { bd, team, installed: true }).stalls.filter((s) => s.kind === 'p0').map((s) => s.bead);
   assert.deepEqual(p0, ['x-bug']);
+  // the idle wake of the automatic job: none for held work
+  const idleBeads = [item('x-task', { priority: 2 })];
+  const idleBd = { ...memBd(idleBeads), ready: () => idleBeads };
+  assert.deepEqual(WD.read(t.root, { bd: idleBd, team, installed: true }).stalls.filter((s) => s.kind === 'idle'), []);
   // the plan says why nothing new is offered, and a sprint is planned but not declared
   const project = makeProject();
   const s = goalProject({ root: project });
   assert.equal(ownerSets(s, 'new_work', 'off').ok, true);
-  const plan = memBd([storyBead({ status: 'open', assignee: '' })]);
+  fs.writeFileSync(path.join(project, '.delivery', 'initiatives', 'vault', 'assumptions.md'), ASSUMED);
+  const plan = memBd([storyBead({ status: 'open', assignee: '', metadata: { story: 'vault-0n9-3' } }), { id: 'ex-spike', title: 'how long', status: 'open', labels: ['spike'], metadata: {} }]);
   plan.ready = () => plan.list();
   const spec = { who: { root: project, roleId: 'delivery-lead', instance: 'delivery-lead', team: JSON.parse(fs.readFileSync(path.join(project, '.delivery', 'team', 'team.json'), 'utf8')) }, bd: plan };
   const selected = await require('./plan.js').main(['select'], { ...spec, budget: { set: false } });
@@ -973,6 +978,9 @@ test('new work off: nobody is asked to start, and it is shown', async () => {
   const DP = require('./lib/daily-plan.js');
   const facts = DP.facts(project, { bd: plan, team: spec.who.team, gh: () => ({ unavailable: 'no' }), ci: { red: false }, pending: () => ({ open_questions: [], problems: [] }) });
   assert.deepEqual(facts.next, []);
+  const asked = (f) => DP.items(f).filter((i) => ['spike', 'probe'].includes(i.fn)).map((i) => i.key);
+  assert.deepEqual(asked(facts), [], 'no spike and no probe is asked for while nothing under way waits');
+  assert.equal(asked({ ...facts, switched: new Set() }).length, 2);
   assert.match(DP.items(facts).find((i) => i.kind === 'new-work').action, /^start nothing new \(the owner switched new work off on /);
   // goal.js show, and the sheet read beside it
   const out = goal.main(['show'], { who: who(t.root, null), bd: { show: () => null } }).out;

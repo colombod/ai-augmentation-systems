@@ -101,11 +101,13 @@ function recordIdle(root, s, { instance, now } = {}) {
 }
 
 // the ready items the owner's new work switch lets start (lib/daily-plan.js newWorkHold)
-function newOnly(root, { bd, beads, beadOf, now }, ready) {
+function newOnly(root, { bd, beads, beadOf, now, call }, ready) {
+  // every read of the tracker keeps to the idle check's deadline
+  const timed = (store) => ({ ...store, show: (id) => call(() => store.show(id)), list: (o) => call(() => store.list(o)) });
   let team = null;
   try { team = require('./manifest.js').loadManifest(root).team; } catch (err) { team = null; }
   const byId = new Map(beads.map((b) => [b.id, b]));
-  const hold = require('./daily-plan.js').newWorkHold(root, { bd, team, now, all: beads.filter(require('./gates.js').isStoryBead), show: (id) => byId.get(id) || beadOf(id) });
+  const hold = require('./daily-plan.js').newWorkHold(root, { bd: timed(bd), team, now, all: beads.filter(require('./gates.js').isStoryBead), show: (id) => byId.get(id) || beadOf(id) });
   return ready.filter((b) => !hold(byId.get(b.id) || b));
 }
 
@@ -126,7 +128,7 @@ function readIdle(root, { bd, now, deadline = Infinity } = {}) {
     const ready = call(() => bd.ready());
     const beadOf = (id) => { try { return call(() => bd.show(id)); } catch (err) { return null; } };
     // the owner switched new work off: nobody is told to start what it holds
-    const startable = Goal.newWork(root).off ? newOnly(root, { bd, beads, beadOf, now }, ready) : ready;
+    const startable = Goal.newWork(root).off ? newOnly(root, { bd, beads, beadOf, now, call }, ready) : ready;
     if (ready.length && !startable.length) return { idle: false, why: 'new-work-off' };
     return idleState({ beads, ready: startable, now, idleMinutes: Goal.value(root, 'idle_minutes'), pause: Goal.activePause(root, { beadOf, maxLookups: 2 }), openSteps: Q.open(root) });
   } catch (err) { return { idle: false, why: 'unreadable' }; }

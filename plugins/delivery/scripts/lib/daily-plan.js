@@ -140,7 +140,7 @@ function newWorkHold(root, { bd, team, all, show, fixOf, regs, now, verifyRecord
   return (bead) => {
     if (!state) state = Goal.newWork(root, { verifyRecord });
     if (!state.off || !bead || goesOn(bead)) return null;
-    return { level: 'block', code: 'new-work-off', rule: 'R-42', detail: `${Goal.newWorkOffLine(state)}, and ${bead.id} has not started` };
+    return { level: 'block', code: 'new-work-off', damaged: Boolean(state.damaged), rule: 'R-42', detail: `${Goal.newWorkOffLine(state)}, and ${bead.id} has not started` };
   };
 }
 
@@ -263,6 +263,13 @@ function facts(root, { bd, team, now, gh, ci, budget, budgetOpts, verifyRecord, 
   }
   const covered = new Set(unknowns.map((u) => u.spike));
   const openSpikes = spikes.filter((b) => b.status !== 'closed' && !covered.has(b.id));
+  // the owner's switch: a spike or a probe nobody has begun is not asked for either
+  const newWork = require('./goal.js').newWork(root, { verifyRecord });
+  const switched = new Set();
+  if (newWork.off) {
+    const hold = newWorkHold(root, { bd, team, all: stories, show: beadOf, regs, now, verifyRecord });
+    for (const id of new Set([...openSpikes.map((b) => b.id), ...unknowns.map((u) => u.spike)])) if (hold(beadOf(id) || { id, labels: ['spike'] })) switched.add(id);
+  }
   const queue = must(() => Q.open(root), 'the owner queue');
   // a question is waiting on the owner while it is open (pending() drops answered and withdrawn ones)
   // and the work it is about is not finished: once every bead in its scope is closed, the question is
@@ -308,7 +315,7 @@ function facts(root, { bd, team, now, gh, ci, budget, budgetOpts, verifyRecord, 
   const unreadableStalls = watch && (watch.unreadable || (watch.unreadableParts || []).join('; '));
   // the free session places per host (team-runtime-27): a list, or read here; never throws
   const hostPlaces = Array.isArray(places) ? places : safe(() => require('./host-capacity.js').teamPlaces(team), []);
-  return { root, now, team, places: hostPlaces, stalls: (watch && watch.stalls) || [], stalls_paused: (watch && watch.paused) || null, stalls_unreadable: unreadableStalls || null, restarts, stories, fixes: fixBeads.filter((b) => !known.has(b.id)), titles, spikes: openSpikes, checks, andon, unknowns, queue, questions, budget: ctx.budget, areas: W.areas(stories), next, known, prs, held, storyOf: ctx.storyOf, checked, newWork: require('./goal.js').newWork(root, { verifyRecord }) };
+  return { root, now, team, places: hostPlaces, stalls: (watch && watch.stalls) || [], stalls_paused: (watch && watch.paused) || null, stalls_unreadable: unreadableStalls || null, restarts, stories, fixes: fixBeads.filter((b) => !known.has(b.id)), titles, spikes: openSpikes, checks, andon, unknowns, queue, questions, budget: ctx.budget, areas: W.areas(stories), next, known, prs, held, storyOf: ctx.storyOf, checked, newWork, switched };
 }
 
 // ---- the plan for the day ----
@@ -373,9 +380,9 @@ function items(f) {
     } else if (a.status === 'observed') {
       const fn = a.owner === 'product-manager' ? 'decide_pm' : 'decide';
       out.push(item(3, 'unknown', fn, ref, `${a.id} of ${u.slug} was observed on ${u.spike}: its decision owner acknowledges the result (assumptions.js ack ${u.spike} --result ${a.evidence} --decision '<decision>')`, u.plain[0], t, [ref, u.spike]));
-    } else out.push(item(3, 'unknown', 'probe', ref, `${a.id} of ${u.slug} is still assumed: dispatch the Reality Checker's probe in the real host on spike ${u.spike} before any story on it`, u.plain[0], t, [ref, u.spike]));
+    } else if (!(f.switched || new Set()).has(u.spike)) out.push(item(3, 'unknown', 'probe', ref, `${a.id} of ${u.slug} is still assumed: dispatch the Reality Checker's probe in the real host on spike ${u.spike} before any story on it`, u.plain[0], t, [ref, u.spike]));
   }
-  for (const b of f.spikes) out.push(item(3, 'spike', 'spike', b.id, `run spike ${b.id}: ${b.title || ''}`.trim(), `${b.title || 'A technical question'}: being checked`, t));
+  for (const b of f.spikes.filter((x) => !(f.switched || new Set()).has(x.id))) out.push(item(3, 'spike', 'spike', b.id, `run spike ${b.id}: ${b.title || ''}`.trim(), `${b.title || 'A technical question'}: being checked`, t));
   // why the plan offers no new work: the owner's switch
   if (f.newWork && f.newWork.off) out.push(item(4, 'new-work', 'assign', 'new-work', `start nothing new (${require('./goal.js').newWorkOffLine(f.newWork)}): only what is under way, urgent repairs and items the owner names`, 'New work is switched off: the team finishes what it has', t));
   for (const r of f.next) {

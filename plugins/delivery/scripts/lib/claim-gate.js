@@ -149,6 +149,8 @@ function claimProblem(moves, who, { bd, verifyRecord, ghRuns, now = Date.now(), 
       if (!held.length) continue;
       // changed criteria leave the check script behind too: name the change, not what follows from it
       const f = held.find((x) => !x.code.startsWith('reality-check-')) || held[0];
+      // no record of the owner's can admit an item while the sheet cannot be read
+      if (f.code === 'new-work-off' && f.damaged) return `claim of ${id} refused: ${clip(f.detail, 240)}.\n${dm ? `The goal sheet has to be put back first: ${run('look.js', '--answer')}` : 'Take other work and message the Delivery Manager: the goal sheet has to be put back first'}.`;
       if (f.code === 'new-work-off') return `claim of ${id} refused: ${f.detail}.\n${dm ? `Start nothing new: the owner can admit it in a record with --scope bead:${id}, or switch new work on: ${run('goal.js', 'show')}` : `Take other work and message the Delivery Manager: ${id} waits for the owner to name it (--scope bead:${id}) or switch new work on`}.`;
       if (f.code === 'answers-missing') return `claim of ${id} refused: ${f.detail}.\n${dm ? 'Run' : 'Take other work, and send the Delivery Manager the command that supplies it:'} ${run('ready.js', f.supply.replace(/^ready\.js /, ''))}, then ${run('ready.js', `${id} --record`)}.`;
       const plain = plainOf(f);

@@ -447,7 +447,8 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
       detail: `${s.instance} stopped on the usage limit; resets ${s.limit.resetsAt || 'unknown'}`,
       prompt: `The usage limit has reset. Continue where you stopped${held.length ? `: ${held.join(', ')} (bd show ${held[0]})` : ': bd ready'}.` });
   }
-  const idle = I.idleState({ beads, ready, now, idleMinutes, pause, openSteps });
+  // what the owner's switch holds is not work to start
+  const idle = I.idleState({ beads, ready: ready.filter((b) => !switchedOff(b)), now, idleMinutes, pause, openSteps });
   if (idle.idle) {
     out.push({ kind: 'idle', key: `idle:${idle.since}`, target: dm, due: true, idle,
       line: I.idleLine(idle).split('\n')[0], plain: `Nobody is working although work is ready (for ${span(idle.minutes)}); the Delivery Manager starts it first.`, detail: `ready work (${idle.ready.slice(0, 3).join(', ')}) and nothing in progress since ${idle.since || 'unknown'}`,
@@ -988,7 +989,9 @@ function read(root, { bd, now, team, rows, installed, pause: given, ci, live, pu
     const dark = list.filter((s) => s.unread && !(t - s.lastActive <= ASSIGNED_IDLE_MIN * 60e3));
     for (const why of new Set(dark.map((s) => s.unread))) parts.push(`what ${dark.filter((s) => s.unread === why).map((s) => s.instance).join(', ')} did last (${why})`);
     const uncheckable = (b) => { try { const st = require('./gates.js').storyFromBead(b); return !st && !(b.metadata || {}).story_file; } catch (err) { return false; } };
-    const switchedOff = (b) => { try { return refusals(b).some((f) => f.code === 'new-work-off'); } catch (err) { return false; } };
+    // asked only while the switch is off, so an idle check with it on reads nothing more
+    const off = Goal.newWork(root).off;
+    const switchedOff = (b) => { try { return off && refusals(b).some((f) => f.code === 'new-work-off'); } catch (err) { return false; } };
     const res = stalls({ prs, uncheckable, claimable, passes, switchedOff, beads, ready, now, team, starts: reviveStarts(root), idleMinutes: Goal.value(root, 'idle_minutes'), stallHours: Goal.value(root, 'stall_hours'),
       pause: withA3s(root, given || Goal.activePause(root, { beadOf, maxLookups: 4 })), openSteps: Q.open(root), sessions: list, installed: installed !== undefined ? installed : Boolean(installedJob(root)), messages: require('./inbox.js').pending(root), handoffs: require('./handoff.js').pending(root), reviews, wakes: logRows(root).filter((r) => r.type === 'wake').map((r) => ({ at: r.at, keys: r.keys || [] })), woken: logRows(root).filter((r) => r.type === 'wake').flatMap((r) => r.keys || []).filter((k) => /^review:/.test(String(k))) });
     // a verified pause silences the polling warnings too
