@@ -23,9 +23,12 @@ function installedCopy() {
   return { base, dest };
 }
 
-test('8wz.6: verify-run and reality-check pass from an installed-layout copy of the plugin', () => {
-  const { base, dest } = installedCopy();
-  assert.ok(require('./lib/launcher.js').VERSIONED.test(dest), `the copy is laid out as an install: ${dest}`);
+// how many cases the files declare: a copy that registers fewer has not run them, and one that registers none
+// still exits 0 with a pass for the file itself, so "some pass and no fail" proves nothing
+const declared = () => FILES.reduce((n, f) => n + (fs.readFileSync(path.join(PLUGIN_ROOT, 'scripts', f), 'utf8').match(/^test\(/gm) || []).length, 0);
+
+// run the files from a copy and require that every declared case passed there
+function passesFrom({ base, dest }) {
   const env = { ...process.env };
   // run as a top-level test process, not as a child reporting to this one
   delete env.NODE_TEST_CONTEXT;
@@ -34,4 +37,18 @@ test('8wz.6: verify-run and reality-check pass from an installed-layout copy of 
   const failed = (r.stdout.match(/^not ok \d+ - .*$/gm) || []).join('\n');
   assert.equal(r.status, 0, `failed from the installed layout:\n${failed || String(r.stderr).slice(-2000)}`);
   assert.match(r.stdout, /^# fail 0$/m);
+  assert.equal(Number((/^# pass (\d+)$/m.exec(r.stdout) || [])[1]), declared(), 'cases passed from the installed layout, against those declared');
+}
+
+test('8wz.6: verify-run and reality-check pass from an installed-layout copy of the plugin', () => {
+  const copy = installedCopy();
+  assert.ok(require('./lib/launcher.js').VERSIONED.test(copy.dest), `the copy is laid out as an install: ${copy.dest}`);
+  passesFrom(copy);
+});
+
+test('8wz.6.1: a copy whose files register no tests does not pass', () => {
+  const copy = installedCopy();
+  for (const f of FILES) fs.writeFileSync(path.join(copy.dest, 'scripts', f), '');
+  assert.ok(declared() > 0);
+  assert.throws(() => passesFrom(copy), /against those declared/);
 });
