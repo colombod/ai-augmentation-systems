@@ -618,7 +618,7 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
     // its holder goes on writing, so it is not stalled, and nobody is woken nor the work moved; that the item says
     // nothing is told, or work going nowhere would show nowhere
     const still = (t - Math.max(ms(b.updated_at), ms(b.created_at))) / 60000;
-    if (h && !h.unread && !h.waits && !limited.has(h.instance) && still > UNMOVED_TIMES * stallHours * 60 && t - h.lastActive <= stallHours * 3600e3 && !out.some((s) => s.bead === b.id)) {
+    if (h && !h.unread && !h.waits && !limited.has(h.instance) && still > UNMOVED_TIMES * stallHours * 60 && t - h.lastActive <= ASSIGNED_IDLE_MIN * 60e3 && !out.some((s) => s.bead === b.id)) {
       out.push({ kind: 'unmoved', key: `unmoved:${b.id}`, bead: b.id, target: dm, due: true, noWake: true,
         line: unmovedLine(h.instance, b.id, still),
         plain: `A team member is at work, and its item has had no recorded step for ${span(still)}.`,

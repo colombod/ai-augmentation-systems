@@ -405,6 +405,17 @@ test('a role that goes on writing while its item says nothing is said past three
   }
   const five = run(5);
   assert.deepEqual([five.r.stalls, five.p.instances[0].unmoved], [[], []]);
+  // a role idle since a wake that changed nothing is not active: it is a stall, and it is woken again
+  for (const m of [70, 100]) {
+    const t = team();
+    t.setBead('ex-a', (b) => { b.updated_at = b.created_at = iso(NOW - 9 * H); });
+    WD.log(t.root, { type: 'wake', at: iso(NOW - m * MIN), instance: 'builder-1', keys: ['assigned:ex-a'], pid: 0 });
+    wrote(t, 'builder-1', 'new', NOW - (m - 5) * MIN, [say(NOW - (m - 5) * MIN)]);
+    const r = check(t, [open(t, 'builder-1', 'new', 'idle', NOW - 90 * H)]);
+    assert.match(lines(r), /^Stalled: ex-a is in progress with builder-1/m, `${m} minutes`);
+    assert.doesNotMatch(lines(r), /No step recorded/);
+    assert.deepEqual(WD.plan(r, { root: t.root, now: iso(NOW), alive: () => false }).wakes.map((w) => w.target), ['builder-1'], `${m} minutes`);
+  }
   // one that stopped is a stall, and one that waits for an answer has its own line: never both
   for (const [at, status, kind] of [[NOW - 7 * H, 'idle', 'quiet'], [NOW - 3 * H, 'waiting', 'waits'], [NOW - 40 * MIN, 'idle', 'assigned']]) assert.deepEqual(run(7, at, status).r.stalls.map((s) => s.kind), [kind]);
 });
