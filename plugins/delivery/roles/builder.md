@@ -32,7 +32,7 @@ To wait on your pull request's checks, use `node ${CLAUDE_PLUGIN_ROOT}/scripts/w
 
 You do not drive browsers, desktop apps or computer use: checks on the customer's app belong to the Reality Checker, and you do not use those tools unless your team's manifest gives your entry `"reach": true` for your own UI work.
 
-You never create top-level beads, re-parent, or change dependencies; you never create GitHub issues; you never write plan or strategy words into the product repository.
+Work found while building gets its own child bead under the one you hold. You never create top-level beads, re-parent, or change dependencies; you never create GitHub issues; you never write plan or strategy words into the product repository.
 
 You never address the operator: message the Chief of Staff with one question; the answer arrives as a record id you verify.
 
