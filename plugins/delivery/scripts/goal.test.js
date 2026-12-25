@@ -15,6 +15,14 @@ const W = require('./lib/warnings.js');
 const G = require('./lib/gates.js');
 const { manifestWarnings } = require('./lib/manifest.js');
 
+// a peer agent's message captured into the inputs, the way the hooks capture any session input
+function peerInput(root, text) {
+  const tr = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'peer-')), 't.jsonl');
+  fs.writeFileSync(tr, `${JSON.stringify({ sessionId: 's9', type: 'user', origin: { kind: 'peer' }, uuid: 'pu1', promptId: 'pp1', timestamp: new Date(Date.now() + 120e3).toISOString(), message: { role: 'user', content: text } })}\n`);
+  log.syncTranscript({ projectRoot: root, transcriptPath: tr, sessionId: 's9', instance: 'builder-1', role: 'builder', host: 'pc', now: new Date() });
+  return log.listInputs(root, {}).find((i) => i.source === 'peer').id;
+}
+
 process.env.GIT_CONFIG_GLOBAL = '/dev/null';
 process.env.GIT_CONFIG_NOSYSTEM = '1';
 const PLUGIN_ROOT = path.join(__dirname, '..');
@@ -768,4 +776,214 @@ test('portable-confirmations-03 c4: a record that names delivery.confirmation/0 
   assert.equal(C.majorOf({ ...forged, contract: 'delivery.confirmation/1' }), 1);
   // a major with a leading zero is no contract at all
   assert.deepEqual(C.check(t.root, { asked: { ...forged, contract: 'delivery.confirmation/01' } }), { verdict: 'refused', reason: 'its contract "delivery.confirmation/01" is malformed' });
+});
+
+// ---- the new work switch (team-runtime-49) ----
+const bug = (id, metadata, over = {}) => ({ id, title: `Fix ${id}`, labels: ['bug'], ...over, metadata: { area: 'collection', ...metadata } });
+const { harness } = require('./testing/role-harness.js');
+const { makeProject, storyBead, memBd } = require('./testing/gate-fixture.js');
+const { ownerSets, goalProject } = require('./testing/goal-fixture.js');
+const { reasonProblems } = require('./lib/short-reason.js');
+const WD = require('./lib/watchdog.js');
+const I = require('./lib/idle.js');
+const B1 = 'dev@pc/builder-1';
+const AGO = () => new Date(Date.now() - 3600e3).toISOString();
+const story = (id, over = {}) => ({ id, title: `Story ${id}`, parent: 'ex-vault-ph1', labels: ['roadmap', 'phase-1', 'story'], ...over, metadata: { surface: 'S1', area: 'collection', ...(over.metadata || {}) } });
+const shippedStory = (id) => story(id, { status: 'closed', started_at: AGO(), labels: ['story', 'state-merged', 'state-deployed'], metadata: { merged_pr: '1', merged_sha: 'd4', deployed_sha: 'd4' } });
+const ASSUMED = '# Assumption register\n\n| Id | Statement | Kind | Criteria | Status | Evidence | Decision owner |\n| :-- | :-- | :-- | :-- | :-- | :-- | :-- |\n| A-8 | The host passes a dropped file as a link | external-host | vault-0n9-3#1 | assumed |  | DM |\n';
+
+// a project with a role session's gate (testing/role-harness.js) and the owner's records in it
+function switchable(beads, { assumption = false } = {}) {
+  const root = makeProject();
+  if (assumption) fs.writeFileSync(path.join(root, '.delivery', 'initiatives', 'vault', 'assumptions.md'), ASSUMED);
+  const h = harness({ root, beads });
+  const t = goalProject({ root });
+  const to = (value) => { const r = ownerSets(t, 'new_work', value); assert.equal(r.ok, true, r.error); return r.entry; };
+  const claim = (id, inst = 'builder-1') => h.bash(inst, `bd update ${id} --claim`, { run: false }).deny;
+  // a record of the owner's that names an item, on words of their own
+  const names = (id, words) => R.recordDecision({ projectRoot: root, cite: t.say(words), quote: words, statement: 'start this one', scope: { beads: [id], labels: [], initiatives: [] }, by: GOAL_COS }).id;
+  return { root, h, t, to, claim, names };
+}
+const GOAL_COS = require('./testing/goal-fixture.js').COS;
+const refused = (deny, id) => {
+  assert.match(String(deny), new RegExp(`^role gate: claim of ${id} refused: the owner switched new work off on [^ ]+ \\(dec-chief-of-staff-\\d+\\), and ${id} has not started\\.\\n`), id);
+  const said = deny.replace(/^role gate: /, '');
+  assert.deepEqual(reasonProblems(said), [], said);
+  assert.equal(said.split('\n').length, 2, said);
+};
+
+test('new work off: starts nothing and finishes what runs', () => {
+  const w = switchable({
+    'ex-new': story('ex-new'), 'ex-kid-of-new': { id: 'ex-kid-of-new', parent: 'ex-new', labels: [] },
+    'ex-docs': { id: 'ex-docs', labels: ['docs'] }, 'ex-spike': { id: 'ex-spike', labels: ['spike'] },
+    'ex-run': story('ex-run', { status: 'in_progress', assignee: B1, started_at: AGO() }), 'ex-kid': { id: 'ex-kid', parent: 'ex-run', labels: [] },
+    'ex-released': story('ex-released', { started_at: AGO(), notes: 'released: its role died' }),
+    'ex-shipped': shippedStory('ex-shipped'), 'ex-check': { id: 'ex-check', parent: 'ex-shipped', labels: ['reality-check'], metadata: { reality_check_for: 'ex-shipped' } },
+    'ex-check-new': { id: 'ex-check-new', parent: 'ex-new', labels: ['reality-check'], metadata: { reality_check_for: 'ex-new' } },
+    'ex-check-apart': { id: 'ex-check-apart', labels: ['reality-check'], metadata: { reality_check_for: 'ex-shipped' } },
+    'ex-found': bug('ex-found', {}, { parent: 'ex-shipped', labels: ['bug'] }),
+  });
+  assert.equal(w.claim('ex-new'), null, 'a product without a goal sheet is on');
+  w.to('off');
+  for (const id of ['ex-new', 'ex-kid-of-new', 'ex-docs', 'ex-spike', 'ex-check-new']) refused(w.claim(id), id);
+  assert.match(w.claim('ex-new'), /ex-new waits for the owner to name it \(--scope bead:ex-new\) or switch new work on\.$/);
+  assert.match(String(w.h.bash('delivery-lead', `bd update ex-new --assignee ${B1}`, { run: false }).deny), /has not started/, 'no assignment either');
+  assert.equal(w.h.offered('ex-new'), false);
+  for (const id of ['ex-run', 'ex-kid', 'ex-released', 'ex-found']) assert.equal(w.claim(id, id === 'ex-run' ? 'builder-1' : 'builder-2'), null, id);
+  for (const id of ['ex-check', 'ex-check-apart']) assert.equal(w.claim(id, 'reality-checker'), null, `the check made after a deploy goes on: ${id}`);
+  w.to('on');
+  assert.equal(w.claim('ex-new'), null);
+  assert.equal(ownerSets(w.t, 'pause', 'paused').ok, true);
+  assert.match(w.claim('ex-new'), /the owner's pause is in force/, 'the pause stands above the switch');
+});
+
+test('new work off: urgent repairs and the item the owner names go on', () => {
+  const w = switchable({
+    'ex-ship': shippedStory('ex-ship'),
+    'ex-fix': bug('ex-fix', { fixes: 'ex-ship' }), 'ex-p0': bug('ex-p0', {}, { priority: 0 }), 'ex-p1': bug('ex-p1', {}, { priority: 1 }),
+    'ex-p0-task': { id: 'ex-p0-task', priority: 0, labels: [] }, 'ex-sec': { id: 'ex-sec', labels: ['security'], metadata: { area: 'collection' } },
+    'ex-named': story('ex-named'), 'ex-early': story('ex-early'), 'ex-next': story('ex-next'),
+    'ex-vault-0n9-3': storyBead({ status: 'in_progress', started_at: AGO(), metadata: { story: 'vault-0n9-3' } }),
+    'ex-vault-spike-a-8': { id: 'ex-vault-spike-a-8', labels: ['spike'], metadata: { assumption: 'A-8' } },
+  }, { assumption: true });
+  w.names('ex-early', 'start ex-early too');
+  w.to('off');
+  for (const id of ['ex-fix', 'ex-p0', 'ex-sec', 'ex-vault-spike-a-8']) assert.equal(w.claim(id), null, id);
+  for (const id of ['ex-p1', 'ex-p0-task', 'ex-named', 'ex-early']) refused(w.claim(id), id);
+  w.names('ex-named', 'start ex-named now');
+  assert.equal(w.claim('ex-named'), null);
+  for (const id of ['ex-early', 'ex-next']) refused(w.claim(id), id);
+  w.names('ex-next', 'do not start ex-next');
+  refused(w.claim('ex-next'), 'ex-next');
+});
+
+test('new work off: the check a held change keeps on the item goes on, linked in the register or not', () => {
+  const held = (over) => story('ex-held', { ...over, metadata: { roadmap_ref: 'vault/roadmap.md@abc1234 phase 1', before_check: { record: 'dec-x', waits: ['A-8'], check_on: 'the host' } } });
+  const spike = { id: 'ex-vault-spike-a-8', labels: ['spike'], metadata: { assumption: 'A-8' } };
+  const w = switchable({ 'ex-held': held({ status: 'in_progress', assignee: B1, started_at: AGO() }), 'ex-vault-spike-a-8': spike }, { assumption: false });
+  fs.writeFileSync(path.join(w.root, '.delivery', 'initiatives', 'vault', 'assumptions.md'), ASSUMED.replace('vault-0n9-3#1', 'vault-other#1'));
+  w.to('off');
+  assert.equal(w.claim('ex-vault-spike-a-8'), null);
+  w.h.setBead('ex-held', (b) => { b.status = 'open'; b.assignee = ''; delete b.started_at; });
+  refused(w.claim('ex-vault-spike-a-8'), 'ex-vault-spike-a-8');
+});
+
+test('new work off: the spike a held change waits for is held while nothing under way waits', () => {
+  const w = switchable({ 'ex-vault-0n9-3': storyBead({ status: 'open', assignee: '', metadata: { story: 'vault-0n9-3' } }), 'ex-vault-spike-a-8': { id: 'ex-vault-spike-a-8', labels: ['spike'], metadata: { assumption: 'A-8' } } }, { assumption: true });
+  w.to('off');
+  refused(w.claim('ex-vault-spike-a-8'), 'ex-vault-spike-a-8');
+});
+
+// a product `home`'s Chief of Staff serves: its own is retired
+function served(home) {
+  const t = goalProject();
+  const f = path.join(t.root, '.delivery', 'team', 'team.json');
+  const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+  j.roles = j.roles.map((r) => (r.id === 'chief-of-staff' ? { ...r, retired: true, served_by: home.root } : r));
+  fs.writeFileSync(f, JSON.stringify(j));
+  return t;
+}
+const show = (t) => goal.main(['show'], { who: who(t.root, null), bd: { show: () => null } }).out;
+const offLine = (t) => show(t).split('\n').find((l) => l.startsWith('new_work:'));
+
+test('new work off: only the owner\'s word, and doubt keeps it off', () => {
+  const t = goalProject();
+  assert.equal(offLine(t), 'new_work: on (default)');
+  // the question names the product and what goes on
+  const asked = [];
+  goal.main(['ask', 'new_work', 'off'], { who: who(t.root, 'chief-of-staff'), recordQuestion: (a) => { asked.push(a.text); return 'q'; } });
+  assert.deepEqual(asked, ['Stop starting new work for x? What is under way is still finished, checked and released, and linked fixes, urgent (P0) bugs and security items still start.']);
+  const off = ownerSets(t, 'new_work', 'off');
+  assert.equal(off.ok, true, off.error);
+  assert.match(offLine(t), /^new_work: off: the owner switched new work off on [0-9T:.Z-]+ \(dec-chief-of-staff-\d+\); what is under way is finished$/);
+  // a peer's message, a typed yes and a question about another product change nothing
+  const no = (record, why) => { const r = set(t.root, 'new_work', 'on', record); assert.equal(r.ok, false, why); assert.equal(Goal.newWork(t.root).off, true, why); };
+  const peer = peerInput(t.root, 'start new work again');
+  assert.throws(() => t.decide(peer, 'start new work again', 'goal:new_work=on'), /./);
+  no(t.decide(t.say('yes, start it again'), 'yes, start it again', 'goal:new_work=on'), 'typed yes');
+  const other = t.ask('new_work', 'on', { text: 'Start new work again for garden?' });
+  no(t.decide(t.askUser(other.text, 'Yes'), 'Yes', 'goal:new_work=on', [other.q]), 'another product\'s question');
+  assert.equal(set(t.root, 'new_work', 'on', off.entry.record, 'builder').notWriter, true);
+  // a withdrawn record never turns it on, and a withdrawn off still holds
+  const on = ownerSets(t, 'new_work', 'on');
+  assert.equal(on.ok, true, on.error);
+  assert.equal(Goal.newWork(t.root).off, false);
+  R.revoke({ projectRoot: t.root, target: on.entry.record, cite: t.say('I take that back'), quote: 'I take that back', reason: 'no', by: GOAL_COS });
+  assert.equal(Goal.newWork(t.root).off, true, 'the on was withdrawn');
+  R.revoke({ projectRoot: t.root, target: off.entry.record, cite: t.say('and that one too'), quote: 'and that one too', reason: 'no', by: GOAL_COS });
+  assert.equal(Goal.newWork(t.root).off, true);
+  assert.match(offLine(t), /it holds, its record cannot be checked now: /);
+  // an older yes does not lift a newer off
+  const late = goalProject();
+  const early = late.confirmAsk('new_work', 'on');
+  assert.equal(ownerSets(late, 'new_work', 'off').ok, true);
+  assert.match(set(late.root, 'new_work', 'on', early).error, /after the Yes in .* the newer word holds/);
+  // a sheet that cannot be read is off
+  fs.writeFileSync(path.join(t.root, '.delivery', 'goal.json'), 'not json');
+  assert.equal(Goal.newWork(t.root).off, true);
+  assert.match(offLine(t), /^new_work: off: new work is off: the goal sheet cannot be read/);
+});
+
+test('new work off: a served product is stopped and started by the same words and result', () => {
+  const home = goalProject();
+  const p = served(home);
+  const deps = { gitShow: (root) => fs.readFileSync(path.join(root, '.delivery', 'team', 'team.json'), 'utf8') };
+  const at = (argv) => goal.main(argv, { who: { root: home.root, roleId: 'chief-of-staff', instance: 'chief-of-staff' }, stopDeps: deps, recordQuestion: ({ text }) => home.ask('new_work', argv[2], { text }).q });
+  for (const value of ['off', 'on']) {
+    const P = ['--project', p.root];
+    const r = at(['ask', 'new_work', value, ...P]);
+    assert.equal(r.code, 0, r.out);
+    const text = JSON.parse(r.out.split('\n')[1]).questions[0].question;
+    assert.match(text, new RegExp(`${value === 'off' ? '^Stop starting new work' : '^Start new work again'} for ${path.basename(p.root)} \\(`));
+    const q = /Question (\S+):/.exec(r.out)[1];
+    const id = home.decide(home.askUser(text, 'Yes'), 'Yes', `goal:new_work=${value}`, [q]);
+    const s = at(['set', 'new_work', value, '--record', id, ...P]);
+    assert.equal(s.code, 0, s.out);
+    assert.equal(Goal.newWork(p.root).off, value === 'off', value);
+    assert.equal(Goal.newWork(home.root).off, false, 'the serving project keeps its own');
+  }
+});
+
+test('new work off: nobody is asked to start, and it is shown', async () => {
+  const t = goalProject();
+  assert.equal(ownerSets(t, 'new_work', 'off').ok, true);
+  const old = new Date(Date.now() - 5 * 3600e3).toISOString();
+  const item = (id, over = {}) => ({ id, title: id, status: 'open', priority: 0, labels: [], assignee: '', metadata: {}, created_at: old, updated_at: old, ...over });
+  const beads = [item('x-task'), item('x-bug', { labels: ['bug'] })];
+  const bd = { ...memBd(beads), ready: () => beads };
+  // idle: only the urgent bug is work to start
+  assert.deepEqual(I.readIdle(t.root, { bd }).ready, ['x-bug']);
+  assert.equal(I.readIdle(t.root, { bd: { ...bd, list: () => [beads[0]], ready: () => [beads[0]] } }).why, 'new-work-off');
+  // the reminder for urgent items: the bug, never the task
+  const team = JSON.parse(fs.readFileSync(path.join(t.root, '.delivery', 'team', 'team.json'), 'utf8'));
+  const p0 = WD.read(t.root, { bd, team, installed: true }).stalls.filter((s) => s.kind === 'p0').map((s) => s.bead);
+  assert.deepEqual(p0, ['x-bug']);
+  // the idle wake of the automatic job: none for held work
+  const idleBeads = [item('x-task', { priority: 2 })];
+  const idleBd = { ...memBd(idleBeads), ready: () => idleBeads };
+  assert.deepEqual(WD.read(t.root, { bd: idleBd, team, installed: true }).stalls.filter((s) => s.kind === 'idle'), []);
+  // the plan says why nothing new is offered, and a sprint is planned but not declared
+  const project = makeProject();
+  const s = goalProject({ root: project });
+  assert.equal(ownerSets(s, 'new_work', 'off').ok, true);
+  fs.writeFileSync(path.join(project, '.delivery', 'initiatives', 'vault', 'assumptions.md'), ASSUMED);
+  const plan = memBd([storyBead({ status: 'open', assignee: '', metadata: { story: 'vault-0n9-3' } }), { id: 'ex-spike', title: 'how long', status: 'open', labels: ['spike'], metadata: {} }]);
+  plan.ready = () => plan.list();
+  const spec = { who: { root: project, roleId: 'delivery-lead', instance: 'delivery-lead', team: JSON.parse(fs.readFileSync(path.join(project, '.delivery', 'team', 'team.json'), 'utf8')) }, bd: plan };
+  const selected = await require('./plan.js').main(['select'], { ...spec, budget: { set: false } });
+  assert.match(selected.out, /New work is off: the owner switched new work off on .*\nNot now:\n- ex-vault-0n9-3: .*has not started \(R-42\)/s);
+  const sprint = await require('./ready.js').main(['--sprint', 'ex-vault-0n9-3'], spec);
+  assert.match(sprint.out, /Not declared: the owner switched new work off on [^\n]*The sprint is planned; declare it once new work is on\./);
+  assert.equal(plan.show('ex-vault-0n9-3').metadata.declared_at, undefined);
+  const DP = require('./lib/daily-plan.js');
+  const facts = DP.facts(project, { bd: plan, team: spec.who.team, gh: () => ({ unavailable: 'no' }), ci: { red: false }, pending: () => ({ open_questions: [], problems: [] }) });
+  assert.deepEqual(facts.next, []);
+  const asked = (f) => DP.items(f).filter((i) => ['spike', 'probe'].includes(i.fn)).map((i) => i.key);
+  assert.deepEqual(asked(facts), [], 'no spike and no probe is asked for while nothing under way waits');
+  assert.equal(asked({ ...facts, switched: new Set() }).length, 2);
+  assert.match(DP.items(facts).find((i) => i.kind === 'new-work').action, /^start nothing new \(the owner switched new work off on /);
+  // goal.js show, and the sheet read beside it
+  const out = goal.main(['show'], { who: who(t.root, null), bd: { show: () => null } }).out;
+  const sheet = JSON.parse(fs.readFileSync(path.join(t.root, '.delivery', 'goal.json'), 'utf8')).fields.new_work;
+  assert.ok(out.includes(`new_work: off: the owner switched new work off on ${sheet.at} (${sheet.record}); what is under way is finished`), out);
 });
