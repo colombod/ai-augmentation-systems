@@ -60,6 +60,7 @@ const PROCESS_FILES = {
   'scripts/catalogue.js': 'git, to read when a feature was added and last changed',
   'scripts/goal.js': 'operator.js ask, through node',
   'scripts/testing/first-setup-proof.js': 'gh, to read the CI runs of the first setup and their logs',
+  'scripts/testing/version-moves.js': 'git, curl, and the claude, upgrade-teams.js and job of the made-up machine CI moves from version to version',
   'scripts/host-manager.js': 'systemctl and which; it reads the sessions through the watchdog',
   'scripts/lib/front-door.js': 'git init and one empty commit in the front door\'s own directory (worktree mode needs a repository)',
   'scripts/lib/andon.js': 'gh, to read CI runs',
@@ -119,6 +120,7 @@ const PROCESS_FILES = {
   'scripts/watchdog.js': 'claude agents (a read), and the wake through startRole',
 };
 const SESSION_FILES = {
+  'scripts/testing/version-moves.js': 'starts none: its claude lets only the plugin commands and the list of sessions through, and a session asked for fails the run',
   'hooks/scripts/lane.js': 'names claude and remote-control to judge a command; it runs only git',
   'scripts/host-manager.js': 'reads the sessions (claude agents) through the watchdog; runs systemctl',
   'scripts/lib/session-identity.js': 'names claude to recognise a Claude Code process above a command; it runs only ps and lsof',

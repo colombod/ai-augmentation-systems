@@ -184,7 +184,7 @@ function sessionStartText(input, pluginRoot, deps = {}) {
   let moved = '';
   try {
     const was = (readRoster(marker.project_root).instances[marker.instance] || {}).plugin_version;
-    if (input.source === 'resume' && was && version && PV.compare(was, version) === -1) {
+    if (input.source === 'resume' && was && version && was !== version) {
       // the launcher, not the version directory: naming the new version's directory breaks at the next install
       const how = launcherProject ? `as \`${require('../../scripts/lib/launcher.js').launcherCommand(launcherProject, '<script>.js')} ...\`, which runs the installed version` : `at ${pluginRoot || PLUGIN_ROOT}/scripts/`;
       moved = `The delivery plugin is now ${version} (this conversation ran ${was}): script paths remembered from ${was} are refused. Name every plugin script ${how} from now on.\n\n`;

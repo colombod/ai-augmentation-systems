@@ -47,9 +47,9 @@ function main(argv, { cwd = process.cwd(), env = process.env, who: given, config
   const t = TV.productRoots({ own, project: o.project, all: !o.project, hostManager: who.roleId === 'host-manager', deps: { env, home, ...rootDeps } });
   if (t.refused) return { code: 1, out: `versions.js: ${t.refused}` };
   const open = live !== undefined ? live : require('./watchdog.js').liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env);
-  const loaded = loadedOf || TV.loadedVersion(conf, { loadedInstalled: require('./team-revive.js').loadedInstalled });
+  const loaded = loadedOf || TV.loadedVersion(conf, { loadedInstalled: require('./team-revive.js').loadedInstalled, env, home });
   const unitOf = givenUnit || ((d) => R.remoteControlUnitFor(d, { home }));
-  const s = TV.snapshot({ roots: t.roots, config: conf, live: open, loadedOf: loaded, unitOf, narrow: Boolean(o.project) });
+  const s = TV.snapshot({ roots: t.roots, config: conf, env, home, live: open, loadedOf: loaded, unitOf, narrow: Boolean(o.project) });
   for (const l of t.left) s.problems.push(l);
   s.ok = s.problems.length === 0;
   const fix = `node ${path.join(__dirname, 'upgrade-teams.js')}${o.project ? ` --project ${path.resolve(o.project)}` : ''}`;

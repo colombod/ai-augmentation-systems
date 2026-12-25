@@ -1300,9 +1300,10 @@ const FRESH_ABOVE = 120000;
 // unit: the user unit that serves the role directory (lib/team-revive.js remoteControlUnitFor), or none.
 // Such a role is started only by its unit: a wake that would start a session (resume, continue, fresh) is
 // a second start path beside it, so it is skipped; a live session still gets the wake as a message.
-function wakeCommand(s, prompt, live, mode = 'auto', { freshAbove = FRESH_ABOVE, installed = null, prefix = null, unit = null } = {}) {
+function wakeCommand(s, prompt, live, mode = 'auto', { freshAbove = FRESH_ABOVE, installed = null, held = false, prefix = null, unit = null } = {}) {
   const m = mode && mode !== 'default' ? ['--permission-mode', mode] : [];
-  const older = Boolean(installed) && require('./plugin-version.js').compare(s && s.pluginVersion, installed) === -1;
+  // or newer, while the machine is held on a version
+  const older = Boolean(installed) && require('./team-versions.js').isOld(require('./plugin-version.js').compare(s && s.pluginVersion, installed), held);
   // the host manager's session is its unit's (delivery-host-manager.service): on an older plugin it is
   // moved onto the installed one only by a restart of that unit when idle (team-revive's stale-session
   // restart), never woken in place, as a message, a resume or a fresh session beside the unit
