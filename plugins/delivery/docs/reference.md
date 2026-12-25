@@ -1347,6 +1347,9 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   - a bead in progress with no bead update and no activity of its holder's session for more than `stall_hours` (a goal field, 2 by default, owner-set like the others;
     `goal.js ask stall_hours <n>`), unless the holder is inside a `watch.js until` wait within the
     `--max` it declared; a verified or cut story wakes its holder to close it;
+  - an item in progress with no update for three times `stall_hours` while its holder goes on writing ("No step recorded:
+    <role> is active, and <item> has had no update for 7.0 h."): said here and in the pass below, and nobody is woken
+    and no work is moved for it;
   - a story merged or deployed, waiting on its evidence rows, with no bead update for `stall_hours`:
     it goes to the Delivery Manager (deploy it, dispatch its reality check, record its evidence), never
     to its builder, who has nothing to continue;

@@ -125,6 +125,9 @@ const MIN_POLL_S = 240;
 const WAKE_TIMEOUT_H = 2;
 const LOG_MAX_BYTES = 1 << 20;
 const BUSY_MAX_H = 2;
+// a role that works on may leave its item without a recorded step this many times stall_hours before it is said
+const UNMOVED_TIMES = 3;
+const unmovedLine = (who, bead, minutes) => `No step recorded: ${who} is active, and ${bead} has had no update for ${span(minutes)}.`;
 const ASKING_MS = 24 * 3600e3;
 const DM = 'delivery-lead';
 // the review record states (lib/reviews.js stateOf, read without gh) that wait on the Delivery Manager
@@ -612,6 +615,16 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
     }
     if (retiredHolder(b)) continue; // told above
     const h = holderOf(b, list);
+    // its holder goes on writing, so it is not stalled, and nobody is woken nor the work moved; that the item says
+    // nothing is told, or work going nowhere would show nowhere
+    const still = (t - Math.max(ms(b.updated_at), ms(b.created_at))) / 60000;
+    if (h && !h.unread && !h.waits && !limited.has(h.instance) && still > UNMOVED_TIMES * stallHours * 60 && t - h.lastActive <= stallHours * 3600e3 && !out.some((s) => s.bead === b.id)) {
+      out.push({ kind: 'unmoved', key: `unmoved:${b.id}`, bead: b.id, target: dm, due: true, noWake: true,
+        line: unmovedLine(h.instance, b.id, still),
+        plain: `A team member is at work, and its item has had no recorded step for ${span(still)}.`,
+        detail: `${h.instance} active at ${new Date(h.lastActive).toISOString()}; no update of ${b.id}`, prompt: '' });
+      continue;
+    }
     if (h && (h.unread || h.busy || limited.has(h.instance) || h.waitUntil > t)) continue;
     // (a holder inside a watch.js wait is waiting within the limit it declared)
     const last = Math.max(ms(b.updated_at), ms(b.created_at), activeFor(b, h));
@@ -1370,4 +1383,4 @@ function wakeArgs(s, prompt, live, { prefix = null } = {}) {
   return { mode: 'resume', args: ['--resume', s.session, '-p', prompt] };
 }
 
-module.exports = { openOnly, unreadLines, asksOwner, MESSAGE_CHARS, PROMPT_BYTES, shorten, FINISH_WINDOW_MS, overdueWakes, stopWake, finishStops, waitingRoles, noteWaiting, waitedRoles, chiefOf, KILL_GRACE_MS, START_SLACK_MS, procReads, reviveStarts, START_SETTLE_MIN, START_FRESH_H, MANAGER_STEP, managerPrs, refusedInstalls, MANAGER_DAILY_CAP, MANAGER_MESSAGE_DAILY_CAP, ASSIGNED_DAILY_CAP, MANAGER_ASSIGNED_DAILY_CAP, reviewFacts, capsOf, ASSIGNED_IDLE_MIN, WAKE_OPENING, wakePrompt, withA3s, FRESH_ABOVE, contextOf, MESSAGE_EVERY_MS, MESSAGE_DAILY_CAP, WAKE_TIMEOUT_H, REL, P0_HOURS, WAKE_EVERY_MS, DAILY_CAP, RESET_GRACE_MIN, MIN_POLL_S, LOG_MAX_BYTES, tailRows, limitOf, waitingUntil, tightPolls, pollEvery, sessions, stalls, pollWarnings, recordAll, read, plan, wakeCommand, log, logRows, rotate, ensureDir, installedJob, installedFile, pidAlive, clock, span };
+module.exports = { UNMOVED_TIMES, unmovedLine, openOnly, unreadLines, asksOwner, MESSAGE_CHARS, PROMPT_BYTES, shorten, FINISH_WINDOW_MS, overdueWakes, stopWake, finishStops, waitingRoles, noteWaiting, waitedRoles, chiefOf, KILL_GRACE_MS, START_SLACK_MS, procReads, reviveStarts, START_SETTLE_MIN, START_FRESH_H, MANAGER_STEP, managerPrs, refusedInstalls, MANAGER_DAILY_CAP, MANAGER_MESSAGE_DAILY_CAP, ASSIGNED_DAILY_CAP, MANAGER_ASSIGNED_DAILY_CAP, reviewFacts, capsOf, ASSIGNED_IDLE_MIN, WAKE_OPENING, wakePrompt, withA3s, FRESH_ABOVE, contextOf, MESSAGE_EVERY_MS, MESSAGE_DAILY_CAP, WAKE_TIMEOUT_H, REL, P0_HOURS, WAKE_EVERY_MS, DAILY_CAP, RESET_GRACE_MIN, MIN_POLL_S, LOG_MAX_BYTES, tailRows, limitOf, waitingUntil, tightPolls, pollEvery, sessions, stalls, pollWarnings, recordAll, read, plan, wakeCommand, log, logRows, rotate, ensureDir, installedJob, installedFile, pidAlive, clock, span };

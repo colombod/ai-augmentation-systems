@@ -248,10 +248,11 @@ test('nobody is woken twice for the same work: a role that took its turn is told
   WD.log(h.root, { type: 'wake', at: iso(NOW - 20 * 24 * H), instance: 'builder-1', keys: ['assigned:ex-a'], pid: 0 });
   h.setBead('ex-a', (b) => { b.updated_at = b.created_at = iso(NOW - 20 * 24 * H); });
   wrote(h, 'builder-1', 'new', NOW - 5 * MIN);
-  assert.deepEqual(check(h, [open(h, 'builder-1', 'new')]).stalls, []);
+  const kinds = (status) => check(h, [open(h, 'builder-1', 'new', status)]).stalls.map((s) => s.kind);
+  assert.deepEqual(kinds(), ['unmoved'], 'said, and it wakes nobody');
   // nor is a role in a turn, though it was woken for that work within the hour
   WD.log(h.root, { type: 'wake', at: iso(NOW - H), instance: 'builder-1', keys: ['assigned:ex-a'], pid: 0 });
-  assert.deepEqual(check(h, [open(h, 'builder-1', 'new', 'busy')]).stalls, []);
+  assert.deepEqual(kinds('busy'), ['unmoved']);
   wrote(h, 'builder-1', 'new', NOW - 5 * H);
   assert.match(check(h, [open(h, 'builder-1', 'new')]).stalls[0].line, /^Stalled: ex-a is in progress with builder-1, and nothing has moved for 5\.0 h/);
 });
@@ -359,4 +360,51 @@ test('no test file reaches the claude of the machine: a stand-in is first on its
   assert.equal(process.env.PATH, was);
   assert.equal(was.split(path.delimiter)[0], path.join(__dirname, 'testing', 'bin'));
   assert.deepEqual(watchdog.liveSessions('claude', process.env), []);
+});
+
+test('the stand-ins refuse what no test meant: a filter gh is not asked with, and a start of claude', () => {
+  const { spawnSync } = require('child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stand-'));
+  const store = path.join(dir, 's.json');
+  fs.writeFileSync(store, JSON.stringify({ repo: 'acme/app', prs: { 1: { state: 'OPEN', headRefOid: 'b'.repeat(40) }, 2: { state: 'MERGED', mergeCommit: { oid: 'c'.repeat(40) } } } }));
+  const run = (bin, args, env = {}) => spawnSync(path.join(__dirname, 'testing', bin), args, { encoding: 'utf8', env: { ...process.env, GH_FAKE_STORE: store, ...env } });
+  // what gh prints of a filter whose backslashes were lost is the text of it: it never passes for the answer
+  const pulls = ['api', 'repos/acme/app/pulls?state=open&per_page=100'];
+  for (const args of [[...pulls, '--jq', '.[] | "(.number) (.head.sha)"'], ['pr', 'view', '1', '-R', 'acme/app', '--json', 'state', '-q', '.state'], ['pr', 'list', '-R', 'acme/app', '--jq=.[].number'], ['run', 'list', '-R', 'acme/app', '--jq', '.'], [...pulls, '--template', '{{.}}']]) {
+    const r = run('gh', args);
+    assert.deepEqual([r.status, r.stdout], [1, ''], args.join(' '));
+    assert.match(r.stderr, /unknown filter/);
+  }
+  assert.equal(JSON.parse(run('gh', pulls).stdout)[0].head.sha, 'b'.repeat(40), 'without a filter, what GitHub sends');
+  assert.equal(run('gh', ['api', 'repos/acme/app/pulls/2', '--jq', '.merge_commit_sha']).stdout, `${'c'.repeat(40)}\n`);
+  const claude = (env) => run(path.join('bin', 'claude'), ['--resume', 'x', '-p', 'go'], env);
+  const no = claude({});
+  assert.deepEqual([no.status, no.stdout], [1, '']);
+  assert.match(no.stderr, /no test expects this call/);
+  assert.equal(claude({ FAKE_CLAUDE_LOG: path.join(dir, 'log') }).status, 0);
+});
+
+test('a role that goes on writing while its item says nothing is said past three times the stall limit, and nothing else is done', () => {
+  const h = team();
+  const run = (hours, at = NOW - MIN, status = 'idle') => {
+    h.setBead('ex-a', (b) => { b.updated_at = b.created_at = iso(NOW - hours * H); });
+    wrote(h, 'builder-1', 'new', at);
+    wrote(h, 'builder-2', 'b2', NOW - MIN);
+    const live = [open(h, 'builder-1', 'new', status, NOW - 90 * H), open(h, 'builder-2', 'b2')];
+    return { r: check(h, live), p: RW.pass(RW.read(h.root, { bd: store(h), now: iso(NOW), live })) };
+  };
+  const said = /No step recorded: builder-1 is active, and ex-a has had no update for 7\.0 h\./;
+  for (const status of ['idle', 'busy']) {
+    const { r, p } = run(7, NOW - MIN, status);
+    assert.match(lines(r), said);
+    assert.match(RW.lines(p).join('\n'), said);
+    assert.deepEqual([p.instances[0].action, p.instances[0].fails], [undefined, []]);
+    assert.deepEqual(WD.plan(r, { root: h.root, now: iso(NOW), alive: () => false }).wakes, []);
+    WD.recordAll(h.root, r, [], { now: iso(NOW) });
+    assert.deepEqual(require('./lib/warnings.js').list(h.root), []);
+  }
+  const five = run(5);
+  assert.deepEqual([five.r.stalls, five.p.instances[0].unmoved], [[], []]);
+  // one that stopped is a stall, and one that waits for an answer has its own line: never both
+  for (const [at, status, kind] of [[NOW - 7 * H, 'idle', 'quiet'], [NOW - 3 * H, 'waiting', 'waits'], [NOW - 40 * MIN, 'idle', 'assigned']]) assert.deepEqual(run(7, at, status).r.stalls.map((s) => s.kind), [kind]);
 });

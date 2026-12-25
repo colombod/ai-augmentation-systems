@@ -62,11 +62,11 @@ function viewPr(pr, { repo, cwd, timeoutMs = 6000 } = {}) {
   return rest.unavailable ? { unavailable: `${why}; through REST: ${rest.unavailable}` } : rest;
 }
 
-// The numbers of the open pull requests of a repository, a Set, or { unavailable: '<why>' }. One request for each hundred,
+// The open pull requests of a repository, a Map of number to head (null where GitHub names none), or { unavailable: '<why>' }. One request for each hundred,
 // through REST, which every host with gh reaches.
 function openPulls(repo, { cwd, timeoutMs = 8000 } = {}) {
   if (!repo) return { unavailable: 'the product repository is not known: start.js --product-repo records it' };
-  const r = spawnSync('gh', ['api', '--paginate', `repos/${repo}/pulls?state=open&per_page=100`, '--jq', '.[] | "\(.number) \(.head.sha)"'], { cwd, encoding: 'utf8', timeout: timeoutMs });
+  const r = spawnSync('gh', ['api', '--paginate', `repos/${repo}/pulls?state=open&per_page=100`, '--jq', '.[] | "\\(.number) \\(.head.sha)"'], { cwd, encoding: 'utf8', timeout: timeoutMs });
   if (r.error) return { unavailable: r.error.code === 'ENOENT' ? 'gh is not installed' : r.error.code === 'ETIMEDOUT' ? 'GitHub did not answer in time' : r.error.message };
   if (r.status !== 0) return { unavailable: firstLine(r) };
   const lines = r.stdout.split('\n').filter(Boolean);
