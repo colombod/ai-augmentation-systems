@@ -460,10 +460,8 @@ function sessionArgs(root, team, instance, { env, home, host, name = `${instance
   const { roleDir, remote } = roleDirOf(root, team, instance);
   const pointer = R.pointerOf(R.configDirOf(env, home), roleDir);
   const recorded = (pointer && pointer.sessionId) || (/^[A-Za-z0-9_-]{1,128}$/.test(String(remote || '')) ? remote : null);
-  let entry = {};
-  try { entry = require('./lib/roster.js').readRoster(root).instances[instance] || {}; } catch (err) { entry = {}; }
   const starts = R.ledger(root).filter((r) => r.type === row && r.instance === instance);
-  const l = R.linkFor(recorded, starts, entry);
+  const l = R.linkFor(recorded, starts, R.lastSeen(root, team, { env, config: R.configDirOf(env, home) })(instance));
   // a unit keeps its session up, the owner's channel among them, so a team.json that newly sets bypassPermissions does
   // not keep it down: until a person applies it, the session starts in the mode its folder was prepared with
   const TV = require('./lib/team-versions.js');

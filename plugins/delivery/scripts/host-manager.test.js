@@ -1209,11 +1209,15 @@ test('run-session, which the unit runs, starts by team-revive\'s rules: a server
   run();
   assert.deepEqual(calls[1].argv, reattach('session_hm1'));
   assert.equal(rows()[1].session_id, 'session_hm1');
-  // the same id again, and its session never joined (the roster saw nothing since that start): dropped, a server that stays up
+  // the same id again, and nothing says whether its session joined: the link is kept, once
+  now = iso(Date.parse(T0) + 90e3);
+  run();
+  assert.deepEqual(calls.splice(2, 1)[0].argv, reattach('session_hm1'));
+  // two starts in a row after which nothing was written: it never joined; dropped, a server that stays up
   now = iso(Date.parse(T0) + 2 * MIN);
   const again = run();
   assert.deepEqual(calls[2].argv, STAY_UP);
-  assert.equal(rows()[2].dropped, 'session_hm1');
+  assert.equal(rows()[3].dropped, 'session_hm1');
   assert.match(again.out, /session_hm1 never joined/);
   // a new id that was reattached, joined and ran its task: not reattached again
   fs.writeFileSync(path.join(d, 'bridge-pointer.json'), JSON.stringify({ sessionId: 'session_hm2', pid: 1 }));
@@ -1224,7 +1228,7 @@ test('run-session, which the unit runs, starts by team-revive\'s rules: a server
   now = iso(Date.parse(T0) + 5 * MIN);
   const ran = run();
   assert.deepEqual(calls[4].argv, STAY_UP);
-  assert.equal(rows()[4].dropped, 'session_hm2');
+  assert.equal(rows()[5].dropped, 'session_hm2');
   assert.match(ran.out, /session_hm2 already ran/);
   // no pointer, but the roster records an id not yet tried: that one
   fs.rmSync(path.join(d, 'bridge-pointer.json'));

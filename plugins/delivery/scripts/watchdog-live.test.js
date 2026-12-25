@@ -84,6 +84,9 @@ test('a role in a turn, waiting for a run it left in the background, or for the 
   assert.equal(quiet(run(30 * MIN)), false, 'past its own time limit it holds nobody back');
   const ended = { type: 'user', timestamp: iso(at), message: { content: '<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>t1</tool-use-id>\n<status>completed</status>' } };
   assert.equal(quiet([...run(H), ended]), false);
+  // after a restart Claude Code names the run it lost by neither tag
+  const lost = { type: 'user', timestamp: iso(at), message: { content: '<task-notification>\n<status>stopped</status>\n<summary>The container running this session was restarted before background work reported back: "suite" (task b1).</summary>' } };
+  assert.equal(quiet([...run(H), lost]), false);
   // a session that ended with its question or its run open waits for nobody
   wrote(h, 'builder-1', 'new', at, [use(at, 'q1', 'AskUserQuestion', { questions: [] }), ...run(H)]);
   assert.equal(check(h, []).stalls.length, 1);

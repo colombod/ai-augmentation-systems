@@ -230,26 +230,46 @@ function asksOwner(rows) {
     && r.message.content.some((b) => b && b.type === 'tool_use' && b.name === 'AskUserQuestion' && b.id && !done.has(b.id)));
 }
 
-// How long a command it left running in the background may still go on, or -Infinity: a role whose test run is under
-// way ends its turn and is told when the run ends, so it waits as it does in watch.js. The run's own time limit
-// bounds it (BUSY_MAX_H where it names none), so a run that never reports holds nobody back for ever.
-function backgroundUntil(rows) {
+const WATCH_WAIT = /\bwatch\.js['"]?\s+until\b/;
+
+// What it left running in the background with no word yet that it ended: a role whose test run is under way ends its
+// turn and is told when the run ends, so it waits as it does in watch.js. A run's own time limit bounds it
+// (BUSY_MAX_H where it names none), so a run that never reports holds nobody back for ever. The word of its end
+// names it by either tag, or by neither: after a restart Claude Code says only "(task <id>)".
+// -> [{ id, at, until, limited, agent, wait: it is a watch.js wait, what: one short line }]
+function backgroundRuns(rows) {
   const uses = new Map();
+  const stopped = new Set();
   let ended = '';
   for (const r of rows || []) {
     const c = r && r.message && r.message.content;
-    if (Array.isArray(c)) for (const b of c) if (b && b.type === 'tool_use' && b.input) uses.set(b.id, b.input);
+    if (Array.isArray(c)) for (const b of c) if (b && b.type === 'tool_use' && b.input) { uses.set(b.id, b.input); if (/^(TaskStop|KillShell)$/.test(b.name)) stopped.add(b.input.task_id || b.input.shell_id); }
     if (r && r.type !== 'assistant' && JSON.stringify(r).includes('<task-notification>')) ended += JSON.stringify(r);
   }
-  let until = -Infinity;
+  const out = [];
   for (const r of rows || []) {
     const c = r && r.message && r.message.content;
-    const id = r && r.toolUseResult && r.toolUseResult.backgroundTaskId && Array.isArray(c) && c[0] && c[0].tool_use_id;
-    if (!id || ended.includes(`<tool-use-id>${id}<`)) continue;
-    const limit = Number((uses.get(id) || {}).timeout);
-    until = Math.max(until, ms(r.timestamp) + (limit > 0 ? limit : BUSY_MAX_H * 3600e3));
+    const use = r && r.toolUseResult && Array.isArray(c) && c[0] && c[0].tool_use_id;
+    const agent = Boolean(use && r.toolUseResult.status === 'async_launched');
+    const id = use && (agent ? r.toolUseResult.agentId : r.toolUseResult.backgroundTaskId);
+    if (!id || stopped.has(id) || [`<tool-use-id>${use}<`, `<task-id>${id}<`, `(task ${id})`].some((x) => ended.includes(x))) continue;
+    const input = uses.get(use) || {};
+    const limit = Number(input.timeout);
+    const what = String(input.description || input.command || (agent ? 'an agent' : 'a command')).replace(/\s+/g, ' ').trim();
+    out.push({ id, at: ms(r.timestamp), until: ms(r.timestamp) + (limit > 0 ? limit : BUSY_MAX_H * 3600e3), limited: limit > 0, agent, wait: WATCH_WAIT.test(String(input.command || '')), what: what.length > 80 ? `${what.slice(0, 77)}...` : what });
   }
-  return until;
+  return out;
+}
+const backgroundUntil = (rows) => Math.max(-Infinity, ...backgroundRuns(rows).filter((x) => !x.agent).map((x) => x.until));
+
+// The rows backgroundRuns reads, from the whole transcript and not its tail: only the lines that can matter are
+// parsed (40 MB in a third of a second). -> rows, or null when it cannot be read or is longer than max
+function runRows(file, max = 64 * 1024 * 1024) {
+  try {
+    if (fs.statSync(file).size > max) return null;
+    return fs.readFileSync(file, 'utf8').split('\n').filter((l) => /backgroundTaskId|async_launched|<task-notification>|"name":"(?:Bash|Agent|Task|TaskStop|KillShell)"/.test(l))
+      .flatMap((l) => { try { return [JSON.parse(l)]; } catch (err) { return []; } });
+  } catch (err) { return null; }
 }
 
 // The end of a watch.js wait still running (its result not written yet), or -Infinity.
@@ -257,7 +277,7 @@ function waitingUntil(rows) {
   const done = resultIds(rows);
   let until = -Infinity;
   for (const u of toolUses(rows)) {
-    if (!/\bwatch\.js['"]?\s+until\b/.test(u.command) || (u.id && done.has(u.id))) continue;
+    if (!WATCH_WAIT.test(u.command) || (u.id && done.has(u.id))) continue;
     const m = /--max\s+(\d+(?:\.\d+)?)(s|m|h)?\b/.exec(u.command);
     if (m) until = Math.max(until, ms(u.at) + Number(m[1]) * { s: 1, m: 60, h: 3600 }[m[2] || 's'] * 1000);
   }
@@ -540,7 +560,7 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
       line: `Started with no turn: ${r.instance} was started by the team revive at ${clock(at)} and has done nothing since.`,
       plain: 'A team member restarted after an outage is given its first turn, so it picks its work up.',
       detail: `revive start at ${r.at}; no turn since (last turn ${Number.isFinite(turned) ? new Date(turned).toISOString() : 'none read'})`,
-      prompt: `Your session was started by the team revive at ${clock(at)} and has had no turn yet.` });
+      prompt: `Your session was started by the team revive at ${clock(at)} and has had no turn yet.${Array.isArray(r.cut) && r.cut.length ? ` The restart cut off what you had going in the background: ${r.cut.join('; ')}. Its result is lost: run git status and git diff in your working copy before you go on.` : ''}` });
   }
   // hjx.1.6.12 criterion 4: idle with ready work is a stall within one pass. The idle rule above
   // (lib/idle.js) fires only when nothing at all is in progress, so a builder idle beside ready stories
@@ -1383,4 +1403,4 @@ function wakeArgs(s, prompt, live, { prefix = null } = {}) {
   return { mode: 'resume', args: ['--resume', s.session, '-p', prompt] };
 }
 
-module.exports = { UNMOVED_TIMES, unmovedLine, openOnly, unreadLines, asksOwner, MESSAGE_CHARS, PROMPT_BYTES, shorten, FINISH_WINDOW_MS, overdueWakes, stopWake, finishStops, waitingRoles, noteWaiting, waitedRoles, chiefOf, KILL_GRACE_MS, START_SLACK_MS, procReads, reviveStarts, START_SETTLE_MIN, START_FRESH_H, MANAGER_STEP, managerPrs, refusedInstalls, MANAGER_DAILY_CAP, MANAGER_MESSAGE_DAILY_CAP, ASSIGNED_DAILY_CAP, MANAGER_ASSIGNED_DAILY_CAP, reviewFacts, capsOf, ASSIGNED_IDLE_MIN, WAKE_OPENING, wakePrompt, withA3s, FRESH_ABOVE, contextOf, MESSAGE_EVERY_MS, MESSAGE_DAILY_CAP, WAKE_TIMEOUT_H, REL, P0_HOURS, WAKE_EVERY_MS, DAILY_CAP, RESET_GRACE_MIN, MIN_POLL_S, LOG_MAX_BYTES, tailRows, limitOf, waitingUntil, tightPolls, pollEvery, sessions, stalls, pollWarnings, recordAll, read, plan, wakeCommand, log, logRows, rotate, ensureDir, installedJob, installedFile, pidAlive, clock, span };
+module.exports = { backgroundRuns, runRows, UNMOVED_TIMES, unmovedLine, openOnly, unreadLines, asksOwner, MESSAGE_CHARS, PROMPT_BYTES, shorten, FINISH_WINDOW_MS, overdueWakes, stopWake, finishStops, waitingRoles, noteWaiting, waitedRoles, chiefOf, KILL_GRACE_MS, START_SLACK_MS, procReads, reviveStarts, START_SETTLE_MIN, START_FRESH_H, MANAGER_STEP, managerPrs, refusedInstalls, MANAGER_DAILY_CAP, MANAGER_MESSAGE_DAILY_CAP, ASSIGNED_DAILY_CAP, MANAGER_ASSIGNED_DAILY_CAP, reviewFacts, capsOf, ASSIGNED_IDLE_MIN, WAKE_OPENING, wakePrompt, withA3s, FRESH_ABOVE, contextOf, MESSAGE_EVERY_MS, MESSAGE_DAILY_CAP, WAKE_TIMEOUT_H, REL, P0_HOURS, WAKE_EVERY_MS, DAILY_CAP, RESET_GRACE_MIN, MIN_POLL_S, LOG_MAX_BYTES, tailRows, limitOf, waitingUntil, tightPolls, pollEvery, sessions, stalls, pollWarnings, recordAll, read, plan, wakeCommand, log, logRows, rotate, ensureDir, installedJob, installedFile, pidAlive, clock, span };
