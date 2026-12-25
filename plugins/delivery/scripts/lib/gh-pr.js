@@ -8,7 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
-const FIELDS = 'number,state,mergedAt,mergeCommit,headRefOid,headRefName,baseRefName,mergeable,statusCheckRollup,additions,deletions,files,body,title,createdAt,comments,commits,author';
+const FIELDS = 'number,state,mergedAt,mergeCommit,headRefOid,headRefName,baseRefName,mergeable,statusCheckRollup,additions,deletions,files,body,title,createdAt,comments,commits,author,isCrossRepository';
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 // owner/name from a GitHub remote URL (git@github.com:o/r.git, https://github.com/o/r, a PR URL)
@@ -162,6 +162,7 @@ function viewPrRest(pr, { repo, cwd, timeoutMs = 6000 } = {}) {
     headRefOid: sha || null,
     headRefName: (pull.head && pull.head.ref) || null,
     baseRefName: (pull.base && pull.base.ref) || null,
+    isCrossRepository: Boolean(pull.head && pull.base && pull.base.repo && (!pull.head.repo || !sameRepo(pull.head.repo.full_name, pull.base.repo.full_name))),
     mergeable: MERGEABLE(pull.mergeable),
     statusCheckRollup: rollup,
     additions: pull.additions,
