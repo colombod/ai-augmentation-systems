@@ -378,7 +378,10 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
       if (!v || !v.ok) return { code: 1, out: !changed ? `ready.js: ${id} is not recorded: ${v.why}.\nCite a record of the owner's words about it, or none: ${cmdOf(who, `${id} --record`)}` : `ready.js: ${id}'s criteria changed since they were made ready (D1).\nRe-record with an owner record: ${cmdOf(who, `${id} --record --owner-record <dec-...>`)}${v ? ` (${v.why})` : ''}` };
     }
     // the assumptions ready was recorded on: a later refutation holds the story until ready is re-recorded
-    const stamp = asm.links.length || m.ready_assumptions ? { ready_assumptions: [...new Set(asm.links.map((l) => l.a.id))] } : {};
+    const retired = (w) => asm.rows.some((r) => r.id === w && r.status === 'refuted' && r.retired.length && !r.unverified);
+    // what the owner's permission waits for counts as recorded on too, linked or not, until it is retired
+    const waits = (BC.permitOf(bead) || { waits: [] }).waits.filter((w) => !retired(w));
+    const stamp = asm.links.length || waits.length || m.ready_assumptions ? { ready_assumptions: [...new Set([...asm.links.map((l) => l.a.id), ...waits])] } : {};
     store.update(id, { metadata: { ...m, ready_hash: hash, ready_at: now || new Date().toISOString(), ...(a.owner_record ? { ready_record: a.owner_record } : {}), ...(v && v.from ? citedFrom(bead, a.owner_record, v) : {}), ...(early && early.from ? citedFrom({ metadata: { ...m, ...(v && v.from ? citedFrom(bead, a.owner_record, v) : {}) } }, early.permit.record, early) : {}), ...stamp } });
     // new agreed criteria need new evidence: an earlier verification no longer stands
     if (changed && (bead.labels || []).includes(G.STATE.verified)) store.update(id, { removeLabels: [G.STATE.verified] });

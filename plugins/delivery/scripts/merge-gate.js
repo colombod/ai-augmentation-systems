@@ -103,7 +103,7 @@ function holdStep(pr, view, head, rows, { root, team, roleDir, repo, bd, verifyR
   const req = R.lastRequest(rows) || {};
   const h = BC.mergeHold(root, [...(req.stories || []), ...(req.beads || [])], { bd, team, verifyRecord });
   if (!h.cannot && !h.holds.length) return null;
-  if (BC.isRevert(productOf({ root, team, roleDir, repo }), String(view.baseRefName || 'main'), head)) return null;
+  if (BC.isRevert(productOf({ root, team, roleDir, repo }), String(view.baseRefName || 'main'), head, BC.mergedCommits(root))) return null;
   const again = `then check again: ${R.cmd('merge-gate.js', `check ${pr}`)}`;
   if (h.cannot) return { why: `PR ${pr}: whether it waits for a check cannot be told: ${h.cannot}`, fix: `Make that readable, ${again}` };
   return { why: `PR ${pr} is held: ${BC.holdText(h)}`, fix: `Do not merge or deploy it. Send the spike to the role that runs it; once its decision owner has accepted the answer (assumptions.js ack), ${again}. A refuted answer stops it until the design changes` };

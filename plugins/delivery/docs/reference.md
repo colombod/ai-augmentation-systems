@@ -823,8 +823,8 @@ divergence, otherwise warn (R-14, R-15, R-16, R-18; D4).
   not lift it. An accepted answer does, or another record of the owner for that item: what an item waits
   for is changed only with a record it has not used before. A refuted answer stops the item until the
   Product Manager retires the assumption and ready is recorded again on the changed design. A register
-  with a damaged row refuses as one that cannot be read. Not held: the exact revert of one merged commit
-  (its message says "This reverts commit <sha>"; taking back a revert is not one), and, for what is
+  with a damaged row refuses as one that cannot be read. Not held: the exact revert of one recorded merged
+  pull request (its message says "This reverts commit <sha>"; taking back a revert is not one), and, for what is
   above it, a bug linked to a shipped story or a failed check on one. The day's plan, the
   Delivery Manager's pass and the automatic job name the check a held pull request waits for, and never
   ask for its merge.

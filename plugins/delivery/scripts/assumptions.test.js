@@ -589,30 +589,40 @@ test('before check: only the exact reverse of a merged commit goes on as a rever
   const git = (...x) => require('child_process').execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...x], { cwd: dir, encoding: 'utf8' }).trim();
   const put = (f, body) => fs.writeFileSync(path.join(dir, f), body);
   const commit = (message) => { git('add', '-A'); git('commit', '-qm', message); return git('rev-parse', 'HEAD'); };
+  // every commit so far counts as a recorded merge, so each refusal below is for its own reason
+  const every = () => git('log', '--all', '--format=%H').split('\n');
   git('init', '-q'); git('checkout', '-q', '-b', 'main');
   put('a.js', 'one\n'); commit('first');
   put('a.js', 'one\ntwo\n'); const merged = commit('second');
   git('checkout', '-q', '-b', 'back'); git('revert', '--no-edit', merged); const back = git('rev-parse', 'HEAD');
-  assert.equal(BC.isRevert(dir, 'main', back), true);
+  assert.equal(BC.isRevert(dir, 'main', back, [merged]), true);
   put('b.js', 'new work\n'); const more = commit('more beside the revert');
-  assert.equal(BC.isRevert(dir, 'main', more), false);
+  assert.equal(BC.isRevert(dir, 'main', more, every()), false);
   // not the same to the byte
   git('checkout', '-q', '-b', 'spaced', 'main'); git('revert', '--no-edit', merged); put('a.js', 'one  \n'); git('add', '-A'); git('commit', '-q', '--amend', '--no-edit');
-  assert.equal(BC.isRevert(dir, 'main', git('rev-parse', 'HEAD')), false);
+  assert.equal(BC.isRevert(dir, 'main', git('rev-parse', 'HEAD'), every()), false);
   // taking the revert back brings the work in again, whatever the revert was called
   for (const message of ['Revert "second"', 'take it out']) {
     git('checkout', '-q', '-B', 'base', 'main'); git('revert', '--no-edit', merged); git('commit', '-q', '--amend', '-m', message);
     const out = git('rev-parse', 'HEAD');
     git('checkout', '-q', '-B', 'reland', 'base'); git('revert', '--no-edit', out);
-    assert.equal(BC.isRevert(dir, 'base', git('rev-parse', 'HEAD')), false, message);
+    assert.equal(BC.isRevert(dir, 'base', git('rev-parse', 'HEAD'), every()), false, message);
   }
   // nor when other work landed in between, so the tree matches nothing before it
   git('checkout', '-q', '-B', 'base', 'main'); put('c.js', 'other\n'); commit('third'); git('revert', '--no-edit', merged);
   const later = git('rev-parse', 'HEAD');
   git('checkout', '-q', '-B', 'reland', 'base'); git('revert', '--no-edit', later);
-  assert.equal(BC.isRevert(dir, 'base', git('rev-parse', 'HEAD')), false, 'the message says it is a revert');
+  assert.equal(BC.isRevert(dir, 'base', git('rev-parse', 'HEAD'), every()), false, 'the message says it is a revert');
+  // only a recorded merge is taken back: a commit nobody merged as a pull request is not
+  assert.equal(BC.isRevert(dir, 'main', back, []), false);
+  // a back-out merged as a pull request, whatever it was called, is not taken back after other work either
+  git('checkout', '-q', '-B', 'base2', 'main'); put('e.js', 'x\n'); commit('unrelated'); git('revert', '--no-edit', merged); git('commit', '-q', '--amend', '-m', 'take it out again');
+  const apart = git('rev-parse', 'HEAD');
+  git('checkout', '-q', '-B', 'reland', 'base2'); git('revert', '--no-edit', apart);
+  assert.equal(BC.isRevert(dir, 'base2', git('rev-parse', 'HEAD'), [merged, apart]), false, 'a recorded back-out');
+  assert.equal(BC.isRevert(dir, 'base2', git('rev-parse', 'HEAD'), [apart]), true, 'nothing recorded that it backs out');
   git('checkout', '-q', '-b', 'says', 'main'); put('a.js', 'one\nthree\n'); const lie = commit(`Revert "second"\n\nThis reverts commit ${merged}.`);
-  assert.equal(BC.isRevert(dir, 'main', lie), false);
+  assert.equal(BC.isRevert(dir, 'main', lie, every()), false);
   assert.equal(BC.isRevert(null, 'main', back), false);
 });
 
@@ -663,5 +673,26 @@ test('before check: a damaged register is not nothing to wait for', () => {
     fs.writeFileSync(A.fileOf(t.root, 'vault'), text);
     assert.match(String(holds(t).cannot), /the register of vault is damaged/, name);
   }
+});
+
+test('before check: the owner\'s wait on an assumption the item does not link also lasts until ready is recorded again', async () => {
+  const t = withRecords(setup([row('A-8', 'The host opens a local path', 'external-host', 'vault-0n9-4#1')]));
+  assert.equal((await early(t, 'dec-chief-of-staff-40')).code, 0);
+  assert.deepEqual(t.bd.show(EARLY).metadata.ready_assumptions, ['A-8']);
+  const q = t.rcProbe('a local path');
+  assert.equal(t.run('product-manager', ['refute', 'A-8', '--evidence', q.row.id]).code, 0);
+  assert.equal(t.run('product-manager', ['retire', 'A-8', '--reason', 'the design changed']).code, 0);
+  assert.match(holds(t).holds[0].why, /was refuted/);
+  const again = await t.ready(EARLY);
+  assert.equal(again.code, 0, again.out);
+  assert.deepEqual(holds(t), { holds: [], cannot: null });
+});
+
+test('before check: the recorded merges are the commits a revert may take back', () => {
+  const root = fs.mkdtempSync(path.join(require('os').tmpdir(), 'merged-'));
+  const R = require('./lib/reviews.js');
+  R.append(root, '7', { type: 'merged', merge_commit: 'a'.repeat(40) }, 'delivery-lead');
+  R.append(root, '8', { type: 'request', head: 'b'.repeat(40) }, 'delivery-lead');
+  assert.deepEqual(BC.mergedCommits(root), ['a'.repeat(40)]);
 });
 

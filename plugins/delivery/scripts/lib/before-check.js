@@ -141,26 +141,43 @@ const runner = (h) => (h.external ? 'the Reality Checker (assumptions.js probe, 
 const holdLine = (h) => `${h.item} waits for ${h.id}, which ${h.why}${h.statement ? ` ("${h.statement}")` : ''}: spike ${h.spike}, run by ${runner(h)}`;
 const holdText = ({ holds, cannot }) => (cannot || holds.map(holdLine).join('; '));
 
-// Whether the pull request only takes a merged commit back: its tree is exactly the base with the commit it names
-// ("This reverts commit <sha>") undone, to the byte. Taking back a revert, or a commit that restored an earlier
-// state, brings work in and is not one. Anything that cannot be read is not a revert.
-function isRevert(dir, base, head) {
+// the commits the recorded merges of pull requests put on the base
+function mergedCommits(root) {
+  const R = require('./reviews.js');
+  return R.listPrs(root).flatMap((pr) => R.read(root, pr).rows || []).filter((r) => r.type === 'merged' && r.merge_commit).map((r) => r.merge_commit);
+}
+
+// Whether the pull request only takes a merged pull request back: its tree is exactly the base with the commit it
+// names ("This reverts commit <sha>") undone, to the byte, and that commit is one of `merged` (mergedCommits). A
+// merged commit that itself took one of those back, or restored an earlier state, brings work in when undone and is
+// not one, whatever its message says. Anything that cannot be read is not a revert.
+function isRevert(dir, base, head, merged = []) {
   if (!dir) return false;
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'revert-index-'));
   const git = (args, input) => spawnSync('git', ['-C', dir, '-c', 'diff.noprefix=false', '-c', 'diff.mnemonicPrefix=false', '-c', 'apply.ignoreWhitespace=no', ...args],
     { encoding: 'buffer', timeout: 10000, input, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, GIT_INDEX_FILE: path.join(tmp, 'index') } });
   const out = (args) => { const r = git(args); return r.status === 0 ? String(r.stdout).trim() : ''; };
+  const before = (a, b) => git(['merge-base', '--is-ancestor', a, b]).status === 0;
+  const paths = (c) => out(['diff', '--name-only', '--no-renames', `${c}^`, c]);
+  // the tree of `onto` with commit c undone, or '' where it does not undo cleanly
+  const undone = (c, onto) => {
+    const diff = git(['diff', '--binary', '--full-index', '--no-renames', '--no-ext-diff', '--no-textconv', '--no-color', `${c}^`, c]);
+    if (diff.status !== 0 || git(['read-tree', onto]).status !== 0 || git(['apply', '--cached', '-R', '--whitespace=nowarn'], diff.stdout).status !== 0) return '';
+    return out(['write-tree']);
+  };
   try {
     const at = require('./feature-checks.js').start(dir, base, head);
     if (!at.from) return false;
     const [named] = [...out(['log', '--format=%B', `${at.from}..${head}`]).matchAll(/This reverts commit ([0-9a-f]{40})/g)].map((m) => m[1]);
-    if (!named || git(['merge-base', '--is-ancestor', named, at.from]).status !== 0) return false;
+    const shas = merged.map((s) => out(['rev-parse', '--verify', '-q', `${s}^{commit}`])).filter(Boolean);
+    if (!named || !shas.includes(named) || !before(named, at.from)) return false;
     if (/revert|reapply/i.test(out(['log', '-1', '--format=%B', named]))) return false;
-    if (out(['log', '-n', '1000', '--format=%T', `${named}^`]).split('\n').includes(out(['rev-parse', `${named}^{tree}`]))) return false;
-    const diff = git(['diff', '--binary', '--full-index', '--no-renames', '--no-ext-diff', '--no-textconv', '--no-color', `${named}^`, named]);
-    if (diff.status !== 0 || git(['read-tree', at.from]).status !== 0 || git(['apply', '--cached', '-R', '--whitespace=nowarn'], diff.stdout).status !== 0) return false;
-    const tree = out(['write-tree']);
-    return Boolean(tree) && tree === out(['rev-parse', `${head}^{tree}`]);
+    const tree = out(['rev-parse', `${named}^{tree}`]);
+    if (out(['log', '-n', '1000', '--format=%T', `${named}^`]).split('\n').includes(tree)) return false;
+    const touched = paths(named);
+    if (shas.some((s) => s !== named && paths(s) === touched && before(s, `${named}^`) && undone(s, `${named}^`) === tree)) return false;
+    const result = undone(named, at.from);
+    return Boolean(result) && result === out(['rev-parse', `${head}^{tree}`]);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 }
 
@@ -173,4 +190,4 @@ function markHeld(root, prs, deps) {
   });
 }
 
-module.exports = { LABEL, permitOf, recordStands, eased, mergeHold, holdText, holdLine, isRevert, markHeld };
+module.exports = { LABEL, permitOf, recordStands, eased, mergeHold, holdText, holdLine, mergedCommits, isRevert, markHeld };
