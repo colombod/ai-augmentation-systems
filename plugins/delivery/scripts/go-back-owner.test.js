@@ -734,7 +734,7 @@ test('earlier versions that worked here and cannot be held are not told as none'
   const m = machine({ hours: 0 });
   put(path.join(path.dirname(m.s.file), 'good.json'), { list: [{ version: '0.65.0', commit: m.s.old, src: 'plugins/delivery', ran: 2 * HOUR }] });
   m.typed(BACK);
-  m.nothing(m.back(), /^Not done: the earlier versions that worked here cannot be held, so there is none to go back to; going back is possible from the next release on\. It runs 0\.99\.2\.$/);
+  m.nothing(m.back(), /^Not done: the earlier versions that worked here are from before "go back" existed, so there is none to go back to yet; it is possible from the next release on\. It runs 0\.99\.2\.$/);
 });
 
 test('a second try that has begun is told as begun, not with the refusal of the first', () => {
