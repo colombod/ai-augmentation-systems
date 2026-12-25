@@ -185,8 +185,9 @@ function areaReason(root, area, { ownerRecord = () => ({ ok: false }), ownerArea
   let owned = ownerAreas;
   if (owned === undefined) { try { owned = require('./goal.js').value(root, 'areas', { warn: false }); } catch (err) { owned = null; } }
   if ((owned || []).some((a) => String(a).toLowerCase() === want)) return { by: 'the owner (goal.js area_add)' };
-  const row = roadmapAreas(root).find((r) => { if (r.area.toLowerCase() !== want || !r.reason || !r.record) return false; const rec = ownerRecord(r.record); return rec.ok && recordNames(rec, area); });
-  return row ? { by: `the ${row.initiative} roadmap, citing ${row.record}` } : null;
+  let no = null;
+  const row = roadmapAreas(root).find((r) => { if (r.area.toLowerCase() !== want || !r.reason || !r.record) return false; const rec = ownerRecord(r.record); if (!rec.ok || !recordNames(rec, area)) return false; const why = require('./gate-context.js').cannotAdd(r.record, rec); no = no || why; return !why; });
+  return row ? { by: `the ${row.initiative} roadmap, citing ${row.record}` } : no ? { no } : null;
 }
 
 // ---- what the plan holds or notes; the role gate refuses no claim for these ----
@@ -195,9 +196,11 @@ const block = (code, rule, detail) => ({ level: 'block', code, rule, detail });
 const u = B.n1;
 
 // Findings for starting `bead`. ctx: { beads (story beads), budget (B.state), team, fix (fixLink),
-// reason (areaReason or null), filesOf(bead) -> [{ path }], builders, checkedAreas (G.checkedAreas, or
+// reason (areaReason: { by }, { no: why its record is none } or null), filesOf(bead) -> [{ path }], builders, checkedAreas (G.checkedAreas, or
 // null when not read), needsCheck(bead) -> whether the Reality Checker checks any of its criteria }.
 function claimFindings(bead, { beads = [], budget = { set: false }, team, fix = { ok: false }, reason = null, filesOf = () => [], builders = 1, checkedAreas = null, needsCheck = () => false } = {}) {
+  const no = reason && reason.no ? `: ${reason.no}` : '';
+  if (no) reason = null;
   const f = [];
   const t = budget.table || B.table(null);
   const est = B.estimate(bead, { t, team });
@@ -257,8 +260,8 @@ function claimFindings(bead, { beads = [], budget = { set: false }, team, fix = 
   const elsewhere = [...A.values()].some((y) => y.area !== area && y.built);
   if (namesArea(bead) && !x.built && elsewhere && !tier1 && !already) {
     if (budget.set && budget.nearLimit) areaF.push(block('new-area-near-limit', 'D5', `${area} is a new area and the budget is near the limit (${B.units(budget.remaining)} of ${u(budget.total)} left): only linked fixes start`));
-    else if (!reason && budget.set && budget.half) areaF.push({ ...block('new-area', 'D1', `${area} is a new area with no recorded reason and half or less of the budget is left (${B.units(budget.remaining)} of ${u(budget.total)})`), area });
-    else if (!reason) areaF.push(warn('new-area', 'R-41', `${area} is a new area with no recorded reason (goal.js ask area_add ${area}, or a roadmap Areas row citing an owner record)`));
+    else if (!reason && budget.set && budget.half) areaF.push({ ...block('new-area', 'D1', `${area} is a new area with no recorded reason and half or less of the budget is left (${B.units(budget.remaining)} of ${u(budget.total)})${no}`), area });
+    else if (!reason) areaF.push(warn('new-area', 'R-41', `${area} is a new area with no recorded reason (goal.js ask area_add ${area}, or a roadmap Areas row citing an owner record)${no}`));
     else if (budget.lean) areaF.push(warn('new-area-lean', 'R-31', `${area} is a new area (reason: ${reason.by}) started in lean mode`));
   }
   // budget-aware start (R-34): only an owner-set budget can refuse
@@ -344,7 +347,7 @@ function rank(candidates, { beads = [], budget = { set: false }, team, storyOf =
     const ask = tier !== 1 && CW.unanswered(lacks);
     const refused = blocks.length ? blocks.map((x) => `${x.detail} (${x.rule})`).join('; ') : null;
     if (!refused) for (const x of found) if (['new-area', 'new-area-lean', 'outside-wave'].includes(x.code)) warnings.push(x.detail);
-    if (reason) reasons.push(`area reason: ${reason.by}`);
+    if (reason && reason.by) reasons.push(`area reason: ${reason.by}`);
     const est = B.estimate(c, { t, team });
     return { id: c.id, title: c.title, name: CW.answersOf(c).name, priority: c.priority ?? 2, tier, score, reasons, refused, held: blocks.some((x) => x.code !== 'answers-missing'), ask, warnings, estimate: est.units, worth: w3.order, ...(lacks.length ? { lacks: CW.lackText(lacks), supply: CW.supply(c.id, lacks) } : {}), waits: Boolean(w && x.current && w > x.current) };
   });

@@ -205,3 +205,53 @@ test('a tap stored without the words added to it is read again from its transcri
     else { fs.rmSync(s.tr); assert.equal(s.counts(s.rec(cite, 'Ship it').id).ok, true); }
   }
 });
+
+test('a typed answer is read before it counts: by the words the record quotes, and only what is clear is held', () => {
+  const s = setup();
+  const q = s.ask('Paint the shed?', 'x-1', { options: ['Yes', 'No'] });
+  const typed = (text, quote = text, o = { answers: [q] }) => s.counts(s.rec(s.say(text), quote, null, o).id);
+  // [the words, in answer to a logged question, with no question]: no: authorises nothing; asks: a question; warn: counts, and record says to read it
+  const table = [
+    ...['no', 'Not today', 'No thanks.', 'no, not now', "please don't", 'dont do it', 'never do this', "I don't want this", 'No, leave it as it is', 'nope, sorry', 'sorry, no', 'hold off',
+      'wait until Friday', 'nah', 'nein', 'No, do not paint the door', 'No, leave the door alone', 'no keep the old one', 'No, not the red one',
+      'definitely not', 'absolutely not', 'Of course not.', "I'd rather not", 'I said no', "let's not", 'No - leave it', 'No — not that one'].map((t) => [t, 'no', 'no']),
+    ...['Do not paint this', "please don't paint it", 'dont paint the door', "Don't build this story", 'Do not test on Safari', 'Never paint on a Friday', "Don't ask them"].map((t) => [t, 'no', 'warn']),
+    ...['is it safe?', 'why?', 'can you explain?', 'could you describe it?', 'and what does it cost?', 'What does it cost?'].map((t) => [t, 'asks']),
+    ...['Why not?', 'What if you just did it?', 'What about painting it now?', 'What are you waiting for?', 'I said yes already, why ask again?', 'Can you just do it?', 'could you please go on?'].map((t) => [t, 'warn']),
+    ...["Don't forget to tag it", 'Do not delay', "don't bother asking", "Don't wait", "Don't worry about it", "I don't mind", "don't see why not", "I don't see a problem", 'I do not care which', "Don't worry, it does not", 'No need to wait, paint it', "Don't hold it, go", 'No problem', 'No, use blue', 'No, keep going', 'Wait, paint it'].map((t) => [t, 'warn', 'warn']),
+    ...['Yes, when it is dry', 'ok once it is dry', 'yes if the rain stops', 'what does it cost', 'how long'].map((t) => [t, 'warn', 'counts']),
+    ...['yes', 'Yes, paint it when it is dry', 'later', 'Paint it, dry or not', 'And why not', 'It is ok no primer', 'Keep it green'].map((t) => [t, 'counts', 'counts']),
+  ];
+  const how = (t, answered) => { const w = R.typedWords(t, { answered }); return !w ? 'counts' : w.unsure ? 'warn' : w.no === 'a question' ? 'asks' : 'no'; };
+  for (const [t, answer, alone] of table) {
+    assert.equal(how(t, true), answer, t);
+    if (alone) assert.equal(how(t, false), alone, `${t}, with no question`);
+    const r = typed(t);
+    assert.equal(r.ok, !['no', 'asks'].includes(answer), t);
+    if (!r.ok) assert.match(r.why, answer === 'no' ? /^the owner's words in dec-\S+ \(".*"\) are a no, which authorises nothing$/ : /are a question/, t);
+  }
+  const both = 'Paint the shed on the left. Do not touch the fence';
+  assert.equal(typed(both, both, {}).ok, true);
+  assert.equal(typed('Some of the doors were painted and some of the doors were not', undefined, {}).ok, true, 'a report that answers no question');
+  assert.equal(s.counts(s.rec(s.say(both), 'Do not touch the fence', null, { answers: [q] }).id).ok, false, 'the quote counts, not the whole message');
+  // an option that approves is the yes, whatever its words
+  const other = s.ask('Anything against it?', 'x-1', { approves: ['No'], options: ['Yes', 'No'] });
+  assert.equal(typed('no', 'no', { answers: [other] }).ok, true);
+  // what is recorded of a no holds: a stop, taking back, and the record itself
+  const no = s.rec(s.say('Do not varnish it'), 'Do not varnish it');
+  assert.equal(R.verifyRecord(s.root, no.id).ok, true);
+  const ends = s.rec(s.say('Do not go on'), 'Do not go on', null, { statement: 'stop' });
+  assert.equal(s.counts(ends.id, { stop: true }).ok, true);
+  const yes = s.rec(s.say('Paint the door green'), 'Paint the door green');
+  R.revoke({ projectRoot: s.root, cite: s.say('Do not paint it'), quote: 'Do not paint it', target: yes.id, by: COS });
+  assert.equal(s.counts(yes.id).takenBack, true);
+});
+
+test('a typed no ratifies nothing, and a typed yes does', () => {
+  const s = setup();
+  const dec = s.rec(s.say('Paint the door green'), 'Paint the door green');
+  const ans = R.recordAnswer({ projectRoot: s.root, cites: [dec.id], question: 'The shed too?', answer: 'Yes', confidence: 'inferred', rationale: 'The same paint, easy to undo.', scope: beads('x-1'), by: COS, now: new Date(Date.now() + 90e3) });
+  const ratify = (t) => R.ratify({ projectRoot: s.root, cite: s.say(t, { laterMin: 5 }), quote: t, target: ans.id, by: COS });
+  for (const t of ['No, do not paint the door', 'please do not paint the shed']) assert.throws(() => ratify(t), (e) => e.code === 'answer_is_no' && e.message.includes(`${ans.id} stays unratified`), t);
+  assert.ok(ratify('Yes, paint the shed too').id);
+});

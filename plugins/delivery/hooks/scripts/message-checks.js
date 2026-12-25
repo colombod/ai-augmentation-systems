@@ -216,18 +216,20 @@ function messageFindings({ message, owner, commands, outputs, role, judged = {},
   const warnings = [];
   if (!RG.OPERATOR_FACING.has(role) || typeof message !== 'string' || !message.trim()) return { candidates, warnings };
   const Q = require('../../scripts/lib/owner-queue.js');
-  const orders = ownerImperatives(message, { parties }).filter((c) => !Q.allQueued(c, openSteps));
+  // the sentence the plugin itself wrote for a step refused in a role's session passes, word for word
+  const own = openSteps.filter((s) => s.refusal).reduce((m, s) => m.split(s.steps).join(' '), message);
+  const orders = ownerImperatives(own, { parties }).filter((c) => !Q.allQueued(c, openSteps));
   const o = judged.orders_owner;
   const p = o && typeof o.p === 'number' ? o.p : null;
   const block = judged.block_threshold || 0.8;
   if (p !== null && p >= block && orders.length && (ordersMode === undefined ? catalogueMode('orders_owner') : ordersMode) !== 'warn-only') {
     candidates.push({ kind: 'orders', reason: `You told the owner to do something: "${orders[0].slice(0, 80)}". Do it through the team, or queue a real owner step:\n\`${queueCmd} add --kind <signin|consent|payment|secret|account|decision> --what '...' --where '...' --steps '...'\``, detail: orders[0] });
-  } else if (p !== null ? p >= 0.5 : orders.length) {
+  } else if (p !== null && (own === message || orders.length) ? p >= 0.5 : orders.length) {
     warnings.push({ kind: 'orders-owner', rule: 'R-44', detail: `told the owner to act outside the owner queue${orders[0] ? `: "${orders[0].slice(0, 120)}"` : ''}${p !== null ? ` (judge p ${p.toFixed(2)})` : ''}` });
   }
   const n = lineCount(message);
   if (n > briefingLines && isBriefing(message)) warnings.push({ kind: 'briefing-length', rule: 'R-45', detail: `a routine briefing of ${n} lines (limit ${briefingLines})` });
-  const ids = idTokens(message, { prefix, owner });
+  const ids = idTokens(own, { prefix, owner });
   if (ids.length) warnings.push({ kind: 'jargon', rule: 'R-45', detail: `internal ids or names in an owner message: ${ids.slice(0, 8).join(', ')}` });
   const j = judged.jargon;
   if (!ids.length && !ownerAskedIds(owner) && j && typeof j.p === 'number' && j.p >= (catalogueField('jargon', 'warn_at') || 0.5)) warnings.push({ kind: 'jargon', rule: 'R-45', detail: `the judge rates the owner message as jargon (p ${j.p.toFixed(2)})` });
