@@ -78,9 +78,9 @@ test('hjx.1.5.4: every script with a main block sets module.exports before it ru
   assert.deepEqual(late, []);
 });
 
-// Every member read straight from a relative require, require('./x').name or const { a, b: c } = require('./x'), is one the
+// Every member read straight from a relative require, as .name after it or as const { a, b: c } = before it, is one the
 // module exports. A lazy read of a name it lacks fails only when that line runs, and a test that injects it never does.
-// Not covered: a read through a variable (const X = require('./x'); X.name), by a computed name, or from a nested pattern
+// Not covered: a read through a variable that holds the module, by a computed name, or from a nested pattern
 // (const { a: { b } } = ...); a require whose path is put together; a package or a node module; the test files.
 function readsOf(text) {
   const REQ = String.raw`require\((?<q>['"])(?<rel>\.{1,2}\/[^'"]+)\k<q>\)`;
