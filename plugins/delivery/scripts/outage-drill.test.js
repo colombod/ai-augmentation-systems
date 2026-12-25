@@ -178,7 +178,7 @@ test('only a record scoped to a drill on this host, whose owner words name the c
   const asked = (answer, question = 'May the team cut the network on pc for 30 minutes and restart the machine once?') => ({ contract: 'delivery.confirmation/1', question, choices: ['Yes, once (Recommended)', 'No'], multi_select: false, answer });
   const ok = setup();
   assert.equal(ok.run(RUN, { verifyRecord: drillRecord({ quote: 'Yes, once (Recommended)', asked: asked('Yes, once (Recommended)') }) }).code, 0, 'a yes to a confirmation that names both is consent');
-  refused(drillRecord({ quote: 'No', asked: asked('No') }), /carry a negation/);
+  refused(drillRecord({ quote: 'No', asked: asked('No') }), /\("No"\) is a no/);
   refused(drillRecord({ quote: 'Yes, once (Recommended)', asked: asked('Yes, once (Recommended)', 'May the team restart the machine once?') }), /do not name the network cut/);
   // a yes to a question that negates the cut or the restart is no consent to the drill, as negated owner words are not
   for (const q of ['May the team cut the network on pc for 30 minutes, but do not restart the machine?', 'May the team restart the machine once, without cutting the network?',

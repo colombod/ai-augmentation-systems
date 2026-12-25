@@ -34,6 +34,27 @@ test('a process started between install N and install N+1 reads N; one started a
   assert.equal(TV.loadedText(PV.OLDER_UNRECORDED), 'an older version (not recorded)');
 });
 
+test('a session runs the older of the install and the preparation in force when it began', () => {
+  const first = { version: '0.65.20', at: '2026-12-15T07:00:00Z', prepared: '2026-12-15T07:01:00Z' };
+  const cfgOf = (dir) => config(dir, '0.65.21', T('2026-12-21T09:00:00Z'));
+  const at = (dir, iso) => TV.loadedVersion(cfgOf(dir), { loadedInstalled: () => true })({ dir }, { pid: 1, startedAt: T(iso) }, '0.65.21');
+  // installed, not prepared yet
+  const before = folder([first]);
+  assert.equal(at(before, '2026-12-21T09:30:00Z'), '0.65.20');
+  // prepared an hour after the install
+  const after = folder([first, { version: '0.65.21', at: '2026-12-21T09:00:00Z', prepared: '2026-12-21T10:00:00Z' }]);
+  assert.equal(at(after, '2026-12-21T09:30:00Z'), '0.65.20', 'installed and not yet prepared when it began');
+  assert.equal(at(after, '2026-12-21T10:00:01Z'), '0.65.21');
+  assert.equal(at(folder([{ ...first, prepared: '2026-12-15T08:00:00Z' }]), '2026-12-15T07:30:00Z'), PV.OLDER_UNRECORDED, 'before the first preparation on record');
+  // put back on an older version and prepared for the newer one: the install is the older
+  const back = folder([{ version: '0.65.22', at: '2026-12-20T09:00:00Z', prepared: '2026-12-20T09:00:00Z' }]);
+  assert.equal(at(back, '2026-12-21T09:30:00Z'), '0.65.21');
+  // no history: what the folder is prepared with bounds it
+  const none = folder([]);
+  fs.writeFileSync(path.join(none, '.delivery-role.json'), JSON.stringify({ instance: 'chief-of-staff', prepared_with: '0.65.20' }));
+  assert.equal(at(none, '2026-12-21T09:30:00Z'), '0.65.20');
+});
+
 test('with no history: began after the install is the installed version, began before it is an older one not recorded, and nothing to go by is not known', () => {
   const dir = folder([]);
   const cfg = config(dir, '0.65.21', T('2026-12-21T09:00:00Z'));
@@ -68,12 +89,15 @@ test('prepare-role records one history entry per version a folder is prepared on
   const prep = () => prepareRole({ projectRoot: root, instance: 'chief-of-staff', teamDir, pluginRoot: path.join(__dirname, '..'), user: 'tester', env });
   prep();
   const history = () => TV.installHistory(dir);
-  assert.deepEqual(history(), [{ version, at: new Date(installedAt).toISOString() }]);
+  const [h1] = history();
+  assert.deepEqual([h1.version, h1.at], [version, new Date(installedAt).toISOString()]);
+  assert.ok(Date.parse(h1.prepared) > installedAt + 2 * 3600e3, 'and the time of the preparation');
   prep();
   assert.equal(history().length, 1, 'the same version prepared again adds nothing');
   const m = JSON.parse(fs.readFileSync(path.join(dir, '.delivery-role.json'), 'utf8'));
-  m.plugin_installs = [{ version: '0.0.1', at: '2026-01-01T00:00:00Z' }];
-  fs.writeFileSync(path.join(dir, '.delivery-role.json'), JSON.stringify(m));
-  prep();
-  assert.deepEqual(history().map((h) => h.version), ['0.0.1', version]);
+  const again = (over) => { fs.writeFileSync(path.join(dir, '.delivery-role.json'), JSON.stringify({ ...m, ...over })); prep(); return history(); };
+  const h2 = again({ prepared_with: '0.0.1', plugin_installs: [{ version: '0.0.1', at: '2026-01-01T00:00:00Z' }] });
+  assert.deepEqual(h2.map((h) => [h.version, Boolean(h.prepared)]), [['0.0.1', false], [version, true]]);
+  // a folder prepared with this version already, by one that kept no history: this preparation changed nothing
+  assert.deepEqual(again({ plugin_installs: undefined }).map((h) => [h.version, Boolean(h.prepared)]), [[version, false]]);
 });

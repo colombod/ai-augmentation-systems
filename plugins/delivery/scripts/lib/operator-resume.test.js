@@ -82,3 +82,37 @@ test('after a resume onto a new plugin version, an index written by the version 
   assert.strictEqual(sync(root, resumed, 'sess-2').added, 1);
   assert.deepStrictEqual(texts(root), ['one', 'two', 'three']);
 });
+
+// A resume's copies share one promptId, and so does the next new input. A copy the log does not hold yet is
+// captured under that promptId, which must not make the new input look like it was captured already.
+test('a copy the log was missing does not take the next new input that shares its promptId with it', () => {
+  const root = mk('opres-proj-');
+  const one = human('one', 1, 'sess-1');
+  const missed = human('missed', 2, 'sess-1');
+  sync(root, transcript([one]), 'sess-1');
+  const resumed = transcript([copied(one, 'sess-2', 'r-1'), copied(missed, 'sess-2', 'r-1'), human('new', 3, 'sess-2', { promptId: 'r-1' })]);
+  assert.strictEqual(sync(root, resumed, 'sess-2').added, 2);
+  assert.deepStrictEqual(texts(root), ['one', 'missed', 'new']);
+});
+
+// an input stored without its record's uuid is still known by the promptId it was stored under
+test('an input stored with no uuid is not captured again from the record that carries its promptId', () => {
+  const root = mk('opres-proj-');
+  const { uuid, ...bare } = human('one', 1, 'sess-1');
+  assert.strictEqual(sync(root, transcript([bare]), 'sess-1').added, 1);
+  // also over an index the version before wrote, which did not mark such an input
+  const curDir = path.join(root, '.delivery', 'operator', 'cursors');
+  const file = path.join(curDir, fs.readdirSync(curDir).find((f) => /^inputs-index-/.test(f)));
+  const [{ id }] = log.listInputs(root);
+  fs.writeFileSync(file, JSON.stringify({ format: 2, last_id: id, map: { p1: id } }));
+  assert.strictEqual(sync(root, transcript([human('one', 1, 'sess-1')]), 'sess-1').added, 0);
+});
+
+// a delivery id is one message's own, unlike a promptId: it still finds the input under another record uuid
+test('a message sent mid-turn is one input by its delivery id', () => {
+  const root = mk('opres-proj-');
+  const mid = (uuid) => ({ type: 'attachment', uuid, sessionId: 'sess-1', timestamp: '2026-11-04T08:37:01.000Z',
+    attachment: { type: 'queued_command', commandMode: 'prompt', prompt: 'one', origin: { kind: 'human' }, delivery_id: 'd1' } });
+  assert.strictEqual(sync(root, transcript([mid('u1')]), 'sess-1').added, 1);
+  assert.strictEqual(sync(root, transcript([mid('u9')]), 'sess-1').added, 0);
+});

@@ -521,7 +521,7 @@ test('R-32 R-12: the normal path: request, a pass on the current head, CI green,
   assert.match(done.out, /rv-478-delivery-lead-2: PR 478 merged at a1b2c3d4e5f6\nex-vault-0n9-3: merged \(478\), not verified\nex-vault-0n9-3: its deploy is handed to the watchdog, which wakes delivery-lead for it if this turn ends first/);
   assert.ok(h.db().issues[BEAD].labels.includes('state-merged'));
   assert.equal(h.db().issues[BEAD].metadata.merged_pr, '478');
-  // the merge commit GitHub put on main is recorded, so the self-update can bind a commit to its merge
+  // the merge commit GitHub put on main is recorded, so a release's commits can be bound to their merges (lib/release-record.js)
   assert.equal(require('./lib/reviews.js').read(h.root, 478).rows.find((r) => r.type === 'merged').merge_commit, 'e'.repeat(40));
   // dlv-4oj: the deploy is the next step, handed to the watchdog so it is not left to the two-hour stall
   const HO = require('./lib/handoff.js');

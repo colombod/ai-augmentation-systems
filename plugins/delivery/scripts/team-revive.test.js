@@ -407,7 +407,7 @@ test('the watchdog\'s host-job run starts the missing role sessions after its wa
   const seen = [];
   const revive = (root, o) => { seen.push({ root, ...o }); return ['Started: builder (pid 1): x.']; };
   const env = { ...process.env, DELIVERY_ROLE: '', DELIVERY_ROLE_ID: '', DELIVERY_ROLE_DIR: '' };
-  const deps = { cwd: p.root, env, now: T0, live: [], bd: store(BUSY), spawn: () => 1, sweep: () => ({ removed: [], failed: [] }), update: { configDir: fs.mkdtempSync(path.join(os.tmpdir(), 'no-install-')) }, revive };
+  const deps = { cwd: p.root, env, now: T0, live: [], bd: store(BUSY), spawn: () => 1, sweep: () => ({ removed: [], failed: [] }), revive };
   const r = watchdog.main(['run', '--project', p.root], deps);
   assert.equal(seen.length, 1, r.out);
   assert.equal(seen[0].root, p.root);
@@ -785,6 +785,21 @@ test('the owner pause holds a restart; a restart onto a version that did not tak
   const r3 = restartRun(c.p, ['start'], { live: c.live });
   assert.equal(r3.stops.length, 0, r3.out);
   assert.match(r3.out, /held: started .*one start an hour/);
+});
+
+test('a folder not yet prepared for the installed version: its session waits for that, and a restart made before it does not count as tried', () => {
+  const mark = (p, m) => fs.writeFileSync(path.join(p.dir('chief-of-staff'), '.delivery-role.json'), JSON.stringify({ instance: 'chief-of-staff', role: 'chief-of-staff', project_root: p.root, ...m }));
+  const old = { version: '0.43.55', at: iso(Date.parse(T0) - 48 * H) };
+  const tried = (p) => { R.record(p.root, { type: 'restart', at: iso(Date.parse(T0) - 2 * H), instance: 'chief-of-staff', pid: 1, session_id: 'session_cos', from: '0.43.55', to: '0.43.74' }); register(p, 'chief-of-staff', { plugin_version: '0.43.55', now: iso(Date.parse(T0) - 1.5 * H) }); };
+  const a = staleTeam();
+  tried(a.p);
+  mark(a.p, { prepared_with: '0.43.55', plugin_installs: [old] });
+  const r = restartRun(a.p, ['start'], { live: a.live });
+  assert.equal(r.stops.length, 0, r.out);
+  assert.match(r.out, /held: its folder is prepared with 0\.43\.55, so a restart would bring that back; it is restarted once the upgrade has prepared the folder for 0\.43\.74/);
+  mark(a.p, { prepared_with: '0.43.74', plugin_installs: [old, { version: '0.43.74', at: iso(Date.parse(T0) - 3 * H), prepared: iso(Date.parse(T0) - H) }] });
+  const r2 = restartRun(a.p, ['start'], { live: a.live });
+  assert.equal(r2.stops.length, 1, r2.out);
 });
 
 test('serverOf finds the claude remote-control parent of a session, and knows when this process runs inside it', () => {

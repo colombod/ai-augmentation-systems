@@ -140,7 +140,6 @@ function teamProblems({ root, parts, now, scripts, tilde }) {
     else if (u.failed) add(3, 'The plugin could not bring itself up to date.', `the last look for a new version failed (${s(u.failures, 'time')} in a row)${u.next ? `; the next try is after ${String(u.next).slice(0, 16).replace('T', ' ')} UTC` : ''}`, ...looks);
     else if (job.installed && u.looked && now - Date.parse(u.looked) > DAY) add(3, `No look for a new version for ${ago(now - Date.parse(u.looked))}.`, 'the automatic job makes one every hour, and did not', ...looks);
     for (const w of job.warnings) if (w.kind === 'project-held' || !u.failed) add(3, w.kind === 'project-held' ? 'This team is held back from upgrades.' : 'An upgrade of this team was not finished.', w.detail, ...(w.kind === 'project-held' ? ['Mend what it names; the next hourly look then goes on', TERMINAL] : looks));
-    for (const r of job.refused.slice(0, 1)) add(3, `Version ${r.version} was not installed.`, r.why || 'the automatic job refused it', 'Merge the release through its review, so that the job may take it', 'the Delivery Manager of the plugin');
   }
 
   // ---- versions ----

@@ -116,6 +116,8 @@ function classifyRecord(record) {
   return {
     source, text,
     ext_id: record.promptId || record.uuid || null,
+    // the ext_id is a promptId, which other records can carry too: with a uuid it does not identify this input
+    ...(record.promptId ? { by_prompt: true } : {}),
     timestamp: record.timestamp || null,
     origin,
   };
@@ -162,6 +164,71 @@ function speakers(buf) {
     said.set(rec.uuid, s);
   }
   return said;
+}
+
+// Whether the owner wrote or tapped in this session within `ms`: true, false, or null where it cannot be told (no
+// file, nothing dated in it, words with no origin). It only decides whether a question box may open, so words that prove
+// nothing (typed in a background session) count here; what a program, another session or the harness wrote does not.
+const HERE_MS = 10 * 60e3;
+// a message with no words, such as a picture: whose it is, as classifyRecord says it of one with words
+function wordless(rec) {
+  const a = rec.type === 'attachment' ? rec.attachment : null;
+  if (a ? a.type !== 'queued_command' || a.commandMode !== 'prompt' : rec.type !== 'user') return null;
+  if (((a || rec).origin || {}).kind !== 'human') return null;
+  return { source: isBackgroundStartPrompt(rec) ? 'tool' : 'human', timestamp: (a && a.timestamp) || rec.timestamp || null };
+}
+function ownerHere(file, { now = Date.now(), ms = HERE_MS } = {}) {
+  let lines;
+  try { lines = fs.readFileSync(file, 'utf8').split('\n'); } catch (err) { return null; }
+  let dated = false;
+  let unclear = false;
+  // from the end, to an hour before: two runs may write one file, so the lines are not strictly in order
+  for (let i = lines.length - 1; i >= 0; i--) {
+    let rec;
+    try { rec = JSON.parse(lines[i]); } catch (err) { continue; }
+    if (!rec || typeof rec !== 'object' || !['user', 'assistant', 'attachment'].includes(rec.type)) continue;
+    const c = classifyRecord(rec) || wordless(rec);
+    const at = Date.parse((c && c.timestamp) || rec.timestamp);
+    if (Number.isNaN(at)) continue;
+    dated = true;
+    if (now - at > ms + 3600e3) break;
+    if (now - at > ms) continue;
+    const tap = rec.type === 'user' && rec.toolUseResult;
+    if (tap && Array.isArray(tap.questions) && tap.answers && Object.keys(tap.answers).length && !C.besides(tap).closed) return true;
+    if (!c || rec.isMeta === true || rec.isCompactSummary === true) continue;
+    // stamped human, with no word on how it came: not told apart from the owner's, unless a program is named
+    const program = fromProgram(rec) && (rec.promptSource !== undefined || rec.turnOrigin === 'sdk' || rec.turnOrigin === 'host_synthetic' || rec.hostSaysNotTyped === true);
+    if ((c.source === 'human' && !program) || (c.source === 'system' && markedByPromptBox(rec))) return true;
+    if (c.source === 'unknown') unclear = true;
+  }
+  return dated && !unclear ? false : null;
+}
+
+// The questions the owner set aside in this session, as put: a box they closed without answering, or an answer that
+// begins "not now" or "later". A box a rule or a program refused, or a message closed, was not set aside.
+const LATER = /^\W*(?:not now|later)\b/i;
+function setAside(file) {
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch (err) { return []; }
+  const asks = new Map();
+  const out = new Set();
+  for (const l of text.split('\n')) {
+    if (!l.includes('AskUserQuestion') && !l.includes('tool_result')) continue;
+    let rec;
+    try { rec = JSON.parse(l); } catch (err) { continue; }
+    for (const b of rec && rec.message && Array.isArray(rec.message.content) ? rec.message.content : []) {
+      if (b && b.type === 'tool_use' && b.name === 'AskUserQuestion' && b.input && Array.isArray(b.input.questions)) asks.set(b.id, b.input.questions.map((q) => q && q.question).filter((q) => typeof q === 'string'));
+      if (!b || b.type !== 'tool_result' || !asks.has(b.tool_use_id)) continue;
+      const r = rec.toolUseResult;
+      const closed = ['user-rejected', 'interrupted'].includes(rec.toolDenialKind) || (typeof r === 'string' && /^(?:User rejected tool use|(?:Error: )?Denied by user)$/.test(r.trim()));
+      const box = r && typeof r === 'object' ? r : {};
+      for (const q of asks.get(b.tool_use_id)) {
+        const later = LATER.test(String((box.answers || {})[q] || box.response || ''));
+        if (closed || later || ['dismissed', 'skipped'].includes(((box.annotations || {})[q] || {}).unanswered)) out.add(q);
+      }
+    }
+  }
+  return [...out];
 }
 
 // Where this session's own transcript is. No hook is registered to hand it over, and none is needed:
@@ -266,7 +333,7 @@ function readHumanInputs(file, opts = {}) {
           // them, and the harness's own ids for the question and the answer, so any session can check it
           asked: C.claudeCode({ question: q.question, choices: (used.options || []).map((o) => o && o.label).filter((x) => typeof x === 'string'),
             multiSelect: used.multiSelect === true, answer: tur.answers[q.question], toolUseId: block.tool_use_id, assistantUuid: inv.uuid, resultUuid: rec.uuid || null,
-            index: i, askedAt: inv.ts, answeredAt: rec.timestamp || null, file: path.basename(file), line: lineNo }) });
+            index: i, askedAt: inv.ts, answeredAt: rec.timestamp || null, file: path.basename(file), line: lineNo, more: C.besides(tur, q.question) }) });
       });
       continue;
     }
@@ -284,6 +351,7 @@ function readHumanInputs(file, opts = {}) {
       source: c.source,
       text: c.text,
       ext_id: c.ext_id,
+      ...(c.by_prompt ? { by_prompt: true } : {}),
       timestamp: c.timestamp,
       session_id: rec.sessionId || (att && att.sessionId) || null,
       uuid: rec.uuid || null,
@@ -358,4 +426,4 @@ function turnIn(file, size, maxBytes) {
   return out;
 }
 
-module.exports = { ownSessionId, ownTranscript, startedAt, classifyRecord, readHumanInputs, formatStatus, currentTurn, WAKE_OPENING, RELAY_MARKER, TEST_MARKER, marked };
+module.exports = { ownerHere, HERE_MS, setAside, ownSessionId, ownTranscript, startedAt, classifyRecord, readHumanInputs, formatStatus, currentTurn, WAKE_OPENING, RELAY_MARKER, TEST_MARKER, marked };

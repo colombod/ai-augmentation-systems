@@ -411,7 +411,7 @@ You were not asked anything.
 ```
 [chief-of-staff]$ operator.js find --scope bead:acme-12 --text 'cancelled'
 nothing found
-[chief-of-staff]$ operator.js ask --text 'Should the CSV export include cancelled orders?' --asker builder --bead acme-12 --options 'A: leave them out|B: include them, flagged' --recommendation 'B'
+[chief-of-staff]$ operator.js ask --text 'Should the CSV export include cancelled orders?' --asker builder --bead acme-12 --options 'A: leave them out|B: include them, flagged' --approves 'A: leave them out|B: include them, flagged' --recommendation 'B'
 q-chief-of-staff-000003
 put it to the owner as: acme: Should the CSV export include cancelled orders?
 [chief-of-staff]$ operator.js ledger --status open
@@ -428,7 +428,7 @@ put it to the owner as: acme: Should the CSV export include cancelled orders?
 added 1 (ok)
 [chief-of-staff]$ operator.js pending
 Open questions (1):
-  q-chief-of-staff-000003  Should the CSV export include cancelled orders? (bead acme-12) [recommended: B]
+  q-chief-of-staff-000003  Should the CSV export include cancelled orders? (bead acme-12) [recommended: B]; asked <time>, waits 2 min, not put to the owner yet
 Operator inputs with no record or ack (1):
   in-laptop-000002  <time>  "B"
 [chief-of-staff]$ operator.js record --cite in-laptop-000002 --quote 'B' --statement 'The CSV export includes cancelled orders, flagged' --scope bead:acme-12 --answers q-chief-of-staff-000003

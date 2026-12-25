@@ -11,7 +11,7 @@ const ok = (v) => ({ ok: true, v });
 const CTX = { now: Date.parse('2026-01-10T00:00:00Z'), scripts: '/s', tilde: (p) => p };
 const role = (instance, running, more = {}) => ({ instance, role: instance, running, ...more });
 const upgrade = { stamp: null, failed: false, looked: null };
-const job = (more = {}) => ok({ installed: true, damaged: false, last: CTX.now - 60e3, every: 900, timer: 'running', timerWhy: null, upgrade, warnings: [], refused: [], ...more });
+const job = (more = {}) => ok({ installed: true, damaged: false, last: CTX.now - 60e3, every: 900, timer: 'running', timerWhy: null, upgrade, warnings: [], ...more });
 const roles = (...list) => ok({ roles: list, chief: { project: 'garden', running: list.some((r) => r.instance === 'chief-of-staff' && r.running) }, waiting: [], elsewhere: 0, none: null, paused: false, room: null });
 const work = (more = {}) => ok({ tracker: { ok: true }, open: 1, inProgress: 0, unheld: 0, away: 0, claims: [], stops: [], unread: [], ledger: null, ...more });
 const UP = roles(role('chief-of-staff', true), role('delivery-lead', true), role('builder', true));

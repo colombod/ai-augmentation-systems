@@ -80,7 +80,7 @@ const PROCESS_FILES = {
   'hooks/scripts/gate-push.js': 'git, to read where a push goes',
   'scripts/lib/role-scope.js': 'the role-session start itself: systemd-run, or the plain start',
   'scripts/lib/start-apart.js': 'starts the one command role-scope.js or team-revive.js gives it, as nobody\'s child',
-  'scripts/lib/self-update.js': 'git, gh and `claude plugin`, which start no role session',
+  'scripts/lib/release-record.js': 'git and gh, to read which changes a release holds; it starts no session',
   'scripts/lib/service-directory.js': 'its own file, through node, for one bounded request to the service directory on 127.0.0.1:8085 (the plugin\'s code is synchronous); it starts no session',
   'scripts/lib/session-message.js': 'the socket client that delivers a message to a running session',
   'scripts/lib/team-revive.js': 'systemctl --user is-enabled and is-active, the reads that tell whether a unit the plugin did not write still serves a role directory',
@@ -121,7 +121,6 @@ const SESSION_FILES = {
   'hooks/scripts/lane.js': 'names claude and remote-control to judge a command; it runs only git',
   'scripts/host-manager.js': 'reads the sessions (claude agents) through the watchdog; runs systemctl',
   'scripts/lib/session-identity.js': 'names claude to recognise a Claude Code process above a command; it runs only ps and lsof',
-  'scripts/lib/self-update.js': 'runs `claude plugin` to update the install; no session',
   'scripts/plugin-local.js': 'runs `claude plugin` at local scope in a role folder; no session',
   'scripts/lib/front-door.js': 'names claude remote-control in the front door unit\'s ExecStart; it runs only git',
   'scripts/start.js': '--launch starts each role through startRole',
@@ -148,7 +147,6 @@ const UNIT_STARTS = {
 };
 const ALLOWED = {
   'scripts/host-manager.js#execFileSync(cmd, args': 'the host manager\'s systemctl runner: its cmd is a parameter, only systemctl and which; the file names claude elsewhere',
-  'scripts/lib/self-update.js#execFileSync(bin, args': 'self-update\'s exec of gh and `claude plugin`, which start no role session',
   'scripts/team-revive.js#spawn(bin, args': 'spawnRemote, the primitive every revive start calls with a roleCommand result',
   'scripts/team-revive.js#spawn(bin, was.args': 'the plain start after systemd-run refused the scope, taken once the sessions are listed again (PR 189)',
   'scripts/watchdog.js#spawn(bin, c.args': 'wake()\'s injected spawner, whose default is spawnWake, which starts through startRole',

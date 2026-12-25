@@ -12,6 +12,7 @@
 //   - else finds the plugin installed now, as the launcher does, and runs its role-gate.js with a time limit;
 //   - ALWAYS exits 0. When the gate crashes, hangs or prints something else, a merge is refused (one line, and the
 //     command to run instead) and anything else goes ahead;
+//   - hands a question box over too (the Chief of Staff opens one only while the owner is there); when the gate fails, it opens;
 //   - says nothing when no plugin is installed, or the one installed has no role gate: removing the plugin, or going
 //     back to an older one, is the owner's, and a leftover hook never stands in the way.
 const fs = require('fs');
@@ -19,13 +20,13 @@ const path = require('path');
 const { resolveInstalledRoot, checkoutRoot } = require('./launcher.js');
 
 const STUB_REL = path.join('.delivery', 'bin', 'role-gate.js');
-const MATCHER = '^(?:Bash|Monitor|PowerShell|mcp__.*[Mm]erge.*)$';
+const MATCHER = '^(?:Bash|Monitor|PowerShell|AskUserQuestion|mcp__.*[Mm]erge.*)$';
 // seconds, Claude Code's own limit on the stub; the stub's limits on the gate are shorter, so it answers first.
 // Only a command that names a merge, a push, a close or a claim ever takes more than the stub's own start.
 const TIMEOUT = { pre: 60, stop: 15 };
 // characters: past what one shell word may hold on Linux (128 KiB), so no command a shell takes in one piece is cut off
 const MAX_TEXT = 131072;
-const LIMIT_MS = { merge: 45000, close: 20000, push: 20000, claim: 15000, stop: 8000 };
+const LIMIT_MS = { merge: 45000, close: 20000, push: 20000, claim: 15000, question: 8000, stop: 8000 };
 
 // These three are copied into the stub (toString): no name from outside them.
 const flat = (text) => String(text).replace(/\\\r?\n/g, '').replace(/['"\\]/g, '');
@@ -56,7 +57,7 @@ function stubBody(projectRoot, pluginRoot, configDir) {
   const config = configDir || process.env.CLAUDE_CONFIG_DIR || null;
   return `#!/usr/bin/env node
 // written by the delivery plugin (prepare-role.js) for ${path.resolve(projectRoot)}; do not edit.
-// The role folders' hook: a merge passes the merge gate, the product's default branch is not pushed to, a story closes on evidence, a bead that is held is not claimed, a peer gets its answer.
+// The role folders' hook: a merge passes the merge gate, the product's default branch is not pushed to, a story closes on evidence, a bead that is held is not claimed, a question box opens only while the owner is there, a peer gets its answer.
 // It always exits 0 and never holds up any other command (scripts/lib/role-hook.js in the plugin says why).
 const fs = require('fs');
 const os = require('os');
@@ -81,6 +82,8 @@ function main(kind) {
   if (kind === 'stop') {
     if (!ev || ev.stop_hook_active) return '';
     what = 'stop';
+  } else if (ev && ev.tool_name === 'AskUserQuestion') {
+    what = 'question';
   } else {
     const mcp = Boolean(ev && /^mcp__/.test(String(ev.tool_name)));
     const text = flat(ev ? (ev.tool_input && ev.tool_input.command) || '' : raw);
@@ -89,7 +92,7 @@ function main(kind) {
     merge = mcp ? /merge_(?:pull|merge)_?request|auto_?merge/i.test(ev.tool_name) : plainMerge(text);
     if (text.length > MAX_TEXT) return merge ? deny('the merge is refused because the command is too long to be read (' + text.length + ' characters).\\nRun the merge as a command of its own.') : '';
   }
-  const failed = (why) => (merge ? deny('the merge is refused because the merge gate could not run (' + why + ').\\nRun: node ' + path.join(PROJECT, '.delivery', 'bin', 'delivery.js') + ' merge-gate.js check <pr>, then the merge command it prints.') : kind === 'stop' ? '' : unchecked(why));
+  const failed = (why) => (merge ? deny('the merge is refused because the merge gate could not run (' + why + ').\\nRun: node ' + path.join(PROJECT, '.delivery', 'bin', 'delivery.js') + ' merge-gate.js check <pr>, then the merge command it prints.') : kind === 'stop' || what === 'question' ? '' : unchecked(why));
   // A gate that was started and failed: the session is told, and the plan and the team status show it (lib/warnings.js
   // uncheckedLines). Nothing is said at a turn's end, for a command too long to be read that is no merge, and where no
   // plugin or an older one with no gate is installed.

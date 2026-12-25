@@ -10,9 +10,6 @@
 //   p0     a top-priority (P0) bead ready (open, not blocked, not an epic) and unclaimed for over an hour
 //   limit  a role session whose transcript ends on a usage limit: the wake is due at the reset time
 //          plus RESET_GRACE_MIN, and the plan says when the team resumes (only if the job is installed)
-//   install  the job's self-update refused a version for an install (lib/self-update.js) and no later
-//          install of it or a newer one went through: that install runs an old plugin until the Delivery
-//          Manager settles the refusal, so it is a stall, never a healthy team (bqj.2)
 // Open beads in an area stopped on a failed check (an open andon) wait for their fix and raise no stall; work in
 // progress there goes on, as the role gate has it (lib/daily-plan.js claimReader). It
 // never pauses or blocks anything: each stall is a plain line, a warning in the ledger and, for the
@@ -390,7 +387,7 @@ const typeOf = (b) => b.type || b.issue_type || null;
 // ---- the stalls ----
 // facts: { beads, ready, now, idleMinutes, stallHours, pause, openSteps, sessions, team, installed }
 // { paused?, stalls: [{ kind, key, bead?, target, line, plain, detail, prompt, due, scheduled?, wakeAt? }] }
-function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2, pause = { paused: false }, openSteps = [], sessions: list = [], team, installed = true, messages = [], handoffs = [], prs = [], reviews = [], woken = [], wakes = [], refusedInstalls: refused = [], claimable = () => true, passes = () => false, starts = [], uncheckable = () => false } = {}) {
+function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2, pause = { paused: false }, openSteps = [], sessions: list = [], team, installed = true, messages = [], handoffs = [], prs = [], reviews = [], woken = [], wakes = [], claimable = () => true, passes = () => false, starts = [], uncheckable = () => false } = {}) {
   const t = ms(now || new Date().toISOString());
   if (pause && pause.paused) return { paused: pause.by || true, stalls: [] };
   const out = [];
@@ -741,18 +738,6 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
         prompt: `PR ${p.pr}${(p.beads || []).length ? ` (${p.beads.join(', ')})` : ''} ${step.what}. Take it now, before anything else: ${step.next(p.pr)}.` });
     }
   }
-  // bqj.2: a refused self-update stands until a later install covers it. The job retries it every pass
-  // on its own, so the stall is what is left: the Delivery Manager settles the refusal (the gate row it
-  // names, or the stale install), and the briefing says part of the team runs an old plugin meanwhile.
-  // The key holds the version and the install, so a newer refusal is new work and the same one backs off.
-  for (const r of refused.filter((x) => x && x.version)) {
-    const where = r.target === 'user' ? 'the user install' : `the install ${String(r.target).replace(/^\S+ /, '')}`;
-    out.push({ kind: 'install', key: `install:${r.version}:${r.target}`, target: dm, due: true,
-      line: `Install refused: plugin ${r.version} for ${where} (still on ${r.from || 'an older version'}) since ${clock(ms(r.at))}: ${r.why || 'no reason recorded'}.`,
-      plain: 'An update of the team\'s plugin was refused, so part of the team still runs an older version; the Delivery Manager is asked to settle it.',
-      detail: `self-update ${r.version} refused for ${r.target}: ${r.why || 'no reason recorded'}`,
-      prompt: `The self-update of plugin ${r.version} was refused for ${where}: ${r.why || 'no reason recorded'}. Settle it now: record the gate row it names (a merged row with its merge commit), or have the stale install removed so the user install applies; the next host-job pass installs it.` });
-  }
   // messages sent to a role while its session was not running (lib/inbox.js): its next turn starts with them; where all
   // that wait for it are quiet they are no stall, and go with a wake made for another reason (plan)
   const quiet = [];
@@ -860,7 +845,7 @@ function pollWarnings(list) {
     line: `Polling: ${s.instance} ran ${s.polls.length} gh polling loop${s.polls.length > 1 ? 's' : ''} every ${Math.min(...s.polls.map((p) => p.every))} s; use watch.js (at least every 4 min, with an exit and a time limit).` }));
 }
 
-const KIND = { idle: 'idle', quiet: 'stall', criteria: 'stall', p0: 'p0-unclaimed', limit: 'usage-limit', manager: 'stall', install: 'install-refused', unclaimed: 'idle-role' };
+const KIND = { idle: 'idle', quiet: 'stall', criteria: 'stall', p0: 'p0-unclaimed', limit: 'usage-limit', manager: 'stall', unclaimed: 'idle-role' };
 // no fixed instance: each host appends to its own ledger file, as team-status does (review on aaea37c)
 function recordAll(root, res, polls, { now, instance } = {}) {
   for (const s of res.stalls) {
@@ -1001,43 +986,10 @@ function read(root, { bd, now, team, rows, installed, pause: given, ci, live, pu
     for (const why of new Set(dark.map((s) => s.unread))) parts.push(`what ${dark.filter((s) => s.unread === why).map((s) => s.instance).join(', ')} did last (${why})`);
     const uncheckable = (b) => { try { const st = require('./gates.js').storyFromBead(b); return !st && !(b.metadata || {}).story_file; } catch (err) { return false; } };
     const res = stalls({ prs, uncheckable, claimable, passes, beads, ready, now, team, starts: reviveStarts(root), idleMinutes: Goal.value(root, 'idle_minutes'), stallHours: Goal.value(root, 'stall_hours'),
-      pause: withA3s(root, given || Goal.activePause(root, { beadOf, maxLookups: 4 })), openSteps: Q.open(root), sessions: list, installed: installed !== undefined ? installed : Boolean(installedJob(root)), messages: require('./inbox.js').pending(root), handoffs: require('./handoff.js').pending(root), reviews, wakes: logRows(root).filter((r) => r.type === 'wake').map((r) => ({ at: r.at, keys: r.keys || [] })), refusedInstalls: refusedInstalls(logRows(root), { installs: require('./self-update.js').installTargets('delivery') }), woken: logRows(root).filter((r) => r.type === 'wake').flatMap((r) => r.keys || []).filter((k) => /^review:/.test(String(k))) });
+      pause: withA3s(root, given || Goal.activePause(root, { beadOf, maxLookups: 4 })), openSteps: Q.open(root), sessions: list, installed: installed !== undefined ? installed : Boolean(installedJob(root)), messages: require('./inbox.js').pending(root), handoffs: require('./handoff.js').pending(root), reviews, wakes: logRows(root).filter((r) => r.type === 'wake').map((r) => ({ at: r.at, keys: r.keys || [] })), woken: logRows(root).filter((r) => r.type === 'wake').flatMap((r) => r.keys || []).filter((k) => /^review:/.test(String(k))) });
     // a verified pause silences the polling warnings too
     return { ...res, polls: res.paused ? [] : pollWarnings(list), sessions: list, ...(parts.length ? { unreadableParts: parts } : {}) };
   } catch (err) { return { stalls: [], polls: [], sessions: [], unreadable: String(err.message).split('\n')[0] }; }
-}
-
-// The self-update refusals still standing (bqj.2), from the job's log: per install the latest refusal,
-// unless a later installed row of its version or a newer one names that install. An installed row from
-// before installs were named covers the user install only, so an older row never hides a refusal.
-// `installs` are the installs recorded now (self-update.js installTargets: { target, version }, or a
-// bare target): a refusal for one no longer there ends, since removing the stale install is one way to
-// settle it and no install will name it again; so does one whose install is recorded at the refused
-// version or newer, since an update outside the job (`claude plugin update`) writes no installed row
-// (rv-167). Unknown (null) keeps every refusal: an unreadable record never reads as healthy, and an
-// install with no recorded version keeps its refusal.
-function refusedInstalls(rows, { installs = null } = {}) {
-  const { compare } = require('./plugin-version.js');
-  const ups = rows.filter((r) => r && r.type === 'self-update');
-  const latest = new Map();
-  for (const r of ups.filter((x) => x.result === 'refused')) {
-    const target = r.target || 'user';
-    const was = latest.get(target);
-    if (!was || ms(r.at) >= ms(was.at)) latest.set(target, { target, key: r.key || null, version: r.version, from: r.from || null, why: r.why || null, at: r.at, pr: r.pr || null });
-  }
-  const covers = (i, target) => (Array.isArray(i.targets) ? i.targets.includes(target) : target === 'user' && (!i.scope || i.scope === 'user'));
-  const now = Array.isArray(installs) ? installs.map((i) => (typeof i === 'string' ? { target: i, version: null } : i)).filter((i) => i && i.target) : null;
-  // a refusal names the plugin key it was refused for ('<name>@<marketplace>'), and only that key's
-  // installs settle it: a same-named plugin from another marketplace at a higher version never does. A
-  // refusal from before keys were recorded is matched only while the record holds one key for the name;
-  // with two it cannot be told apart and stands (rv-167-delivery-lead-14)
-  const keys = now ? new Set(now.map((i) => i.key || null)) : new Set();
-  const ambiguous = (r) => !r.key && keys.size > 1;
-  const mine = (r) => now.filter((i) => i.target === r.target && (!r.key || i.key === r.key));
-  // compare is null for a version it cannot read: only 0 or 1 (at or past the refused one) settles it
-  const atOrPast = (a, b) => [0, 1].includes(compare(String(a), String(b)));
-  const caughtUp = (r) => mine(r).some((i) => i.version && atOrPast(i.version, r.version));
-  return [...latest.values()].filter((r) => !now || ambiguous(r) || (mine(r).length > 0 && !caughtUp(r))).filter((r) => !ups.some((i) => i.result === 'installed' && ms(i.at) > ms(r.at) && covers(i, r.target) && atOrPast(i.version, r.version)));
 }
 
 // The pull requests the review records show waiting on the Delivery Manager, read without gh: { pr,
@@ -1106,7 +1058,7 @@ const procReads = {
 };
 
 // hjx.1.6.20.1: a wake still running past its timeout plus the kill grace outlived its supervisor's own
-// stop, and held every install (and every wake, since none starts during a hold) with no end. Such a
+// stop, and holds every later wake of its role with no end. Such a
 // wake is ended by the host job: each wake pid, by its newest row, that is still that wake (pidAlive)
 // and older than the bound. [{ pid, at, instance }]
 function overdueWakes(rows, { now = Date.now(), alive = (pid, since) => pidAlive(pid, { since, now }) } = {}) {
@@ -1126,42 +1078,7 @@ function stopWake(pid, { kill = process.kill.bind(process), children = childPids
   try { kill(pid, signal); sent.push(pid); } catch (err) { /* gone */ }
   return sent;
 }
-// The roles waiting through an install hold: each one quiet with in-progress work it holds, as an assigned
-// stall on a bead in progress, or a quiet stall (in progress past stall_hours) aimed at its holder; the
-// hold bound is longer than stall_hours, so a long hold's waiting roles are mostly quiet ones. [{ instance, beads }]
-function waitingRoles(res) {
-  const by = new Map();
-  for (const s of (res && res.stalls) || []) {
-    const detail = String(s.detail || '');
-    const assigned = s.kind === 'assigned' && /^in_progress\b/.test(detail);
-    const quiet = s.kind === 'quiet' && /^in progress with /.test(detail) && detail.slice('in progress with '.length).split(';')[0].split('/').pop() === s.target;
-    if (!assigned && !quiet) continue;
-    if (!by.has(s.target)) by.set(s.target, []);
-    by.get(s.target).push(s.bead);
-  }
-  return [...by].map(([instance, beads]) => ({ instance, beads }));
-}
-// kept once per change, so the run after the hold knows whom to wake first
-function noteWaiting(root, waiting, now) {
-  const last = logRows(root).filter((r) => r.type === 'held-waiting').pop();
-  const names = waiting.map((x) => x.instance).sort();
-  if (last && JSON.stringify((last.roles || []).slice().sort()) === JSON.stringify(names)) return false;
-  log(root, { type: 'held-waiting', at: now || new Date().toISOString(), roles: names });
-  return true;
-}
-// the roles named by the newest held-waiting row, once the hold it was written in has ended (an install or
-// a stopped wake since), within a day
-function waitedRoles(rows, now) {
-  const t = ms(now || new Date().toISOString());
-  const all = rows || [];
-  const i = all.map((r) => r && r.type).lastIndexOf('held-waiting');
-  if (i < 0 || t - ms(all[i].at) > 24 * 3600e3) return new Set();
-  const ended = all.slice(i + 1).some((r) => r && ((r.type === 'self-update' && r.result === 'installed') || r.type === 'wake-stopped'));
-  // a wake since then means the first run after the hold has gone: nobody is put first twice
-  const woken = all.slice(i + 1).some((r) => r && r.type === 'wake');
-  return ended && !woken ? new Set(all[i].roles || []) : new Set();
-}
-// the team's Chief of Staff instance, for the owner's alert
+// the team's Chief of Staff instance
 function chiefOf(team) {
   try { const i = require('./manifest.js').expandInstances(team).find((x) => x.role.id === 'chief-of-staff' && !x.role.retired); return i ? i.instance : 'chief-of-staff'; } catch (err) { return 'chief-of-staff'; }
 }
@@ -1207,8 +1124,7 @@ function childPids(pid) {
 // its row written). A pid the system gave to another program after the wake ended is not ours, nor is
 // a later wake on the same pid. When neither the command nor the start can be read, the pid is kept
 // only within the wake timeout plus the kill grace of its row (wake-run.js may live that long), so an
-// unreadable pid never holds installs and wakes with no end (hjx.1.6.20: a reused pid held every install
-// for 91 hours). With no row time, as before.
+// unreadable pid never holds wakes with no end (hjx.1.6.20). With no row time, as before.
 function pidAlive(pid, { since = null, now = Date.now(), proc = procReads } = {}) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   if (!proc.exists(pid)) return false;
@@ -1435,4 +1351,4 @@ function wakeArgs(s, prompt, live, { prefix = null } = {}) {
   return { mode: 'resume', args: ['--resume', s.session, '-p', prompt] };
 }
 
-module.exports = { backgroundRuns, runRows, UNMOVED_TIMES, unmovedLine, openOnly, unreadLines, asksOwner, MESSAGE_CHARS, PROMPT_BYTES, shorten, FINISH_WINDOW_MS, overdueWakes, stopWake, finishStops, waitingRoles, noteWaiting, waitedRoles, chiefOf, KILL_GRACE_MS, START_SLACK_MS, procReads, reviveStarts, START_SETTLE_MIN, START_FRESH_H, MANAGER_STEP, managerPrs, refusedInstalls, MANAGER_DAILY_CAP, MANAGER_MESSAGE_DAILY_CAP, ASSIGNED_DAILY_CAP, MANAGER_ASSIGNED_DAILY_CAP, reviewFacts, capsOf, ASSIGNED_IDLE_MIN, WAKE_OPENING, wakePrompt, withA3s, FRESH_ABOVE, contextOf, MESSAGE_EVERY_MS, MESSAGE_DAILY_CAP, WAKE_TIMEOUT_H, REL, P0_HOURS, WAKE_EVERY_MS, DAILY_CAP, RESET_GRACE_MIN, MIN_POLL_S, LOG_MAX_BYTES, tailRows, limitOf, waitingUntil, tightPolls, pollEvery, sessions, stalls, pollWarnings, recordAll, read, plan, wakeCommand, log, logRows, rotate, ensureDir, installedJob, installedFile, pidAlive, clock, span };
+module.exports = { backgroundRuns, runRows, UNMOVED_TIMES, unmovedLine, openOnly, unreadLines, asksOwner, MESSAGE_CHARS, PROMPT_BYTES, shorten, FINISH_WINDOW_MS, overdueWakes, stopWake, finishStops, chiefOf, KILL_GRACE_MS, START_SLACK_MS, procReads, reviveStarts, START_SETTLE_MIN, START_FRESH_H, MANAGER_STEP, managerPrs, MANAGER_DAILY_CAP, MANAGER_MESSAGE_DAILY_CAP, ASSIGNED_DAILY_CAP, MANAGER_ASSIGNED_DAILY_CAP, reviewFacts, capsOf, ASSIGNED_IDLE_MIN, WAKE_OPENING, wakePrompt, withA3s, FRESH_ABOVE, contextOf, MESSAGE_EVERY_MS, MESSAGE_DAILY_CAP, WAKE_TIMEOUT_H, REL, P0_HOURS, WAKE_EVERY_MS, DAILY_CAP, RESET_GRACE_MIN, MIN_POLL_S, LOG_MAX_BYTES, tailRows, limitOf, waitingUntil, tightPolls, pollEvery, sessions, stalls, pollWarnings, recordAll, read, plan, wakeCommand, log, logRows, rotate, ensureDir, installedJob, installedFile, pidAlive, clock, span };

@@ -421,14 +421,14 @@ test('questions, answers, ledger, withdrawal and ratification through the CLI', 
   const nope = run(builder, ['ask', '--text', 'Which db?', '--asker', 'builder-1', '--json']);
   assert.strictEqual(json(nope).code, 'not_allowed');
   const ask = run(cos, ['ask', '--text', 'Which database should orders use?', '--asker', 'builder-1', '--bead', 'ex-1',
-    '--options', 'Postgres|MySQL', '--recommendation', 'Postgres']);
+    '--options', 'Postgres|MySQL', '--approves', 'Postgres|MySQL', '--recommendation', 'Postgres']);
   assert.strictEqual(ask.status, 0, ask.out + ask.err);
   const qid = ask.lines[0];
   assert.strictEqual(qid, 'q-chief-of-staff-000001');
   const open = json(run(cos, ['ledger', '--status', 'open', '--json'])).rows;
   assert.strictEqual(open.length, 1);
   assert.strictEqual(open[0].asker.bead, 'ex-1');
-  assert.deepStrictEqual(open[0].question.options, ['Postgres', 'MySQL']);
+  assert.deepStrictEqual(open[0].question.options, ['Postgres [approves]', 'MySQL [approves]']);
   assert.strictEqual(run(cos, ['ledger']).status, 0);
   assert.match(run(cos, ['ledger']).out, /Which database should orders use\?/);
 
@@ -968,8 +968,8 @@ test('ask prints the question to put to the owner prefixed with its product, and
   assert.strictEqual(j.product, 'example');
   assert.strictEqual(j.record.text, 'Which phase first?', 'the record keeps the question as asked');
   const pend = run(cos, ['pending']).out;
-  assert.match(pend, /^  q-chief-of-staff-\d+  example: Ship it friday\?$/m);
-  assert.match(pend, /^  q-chief-of-staff-\d+  example: Which phase first\?$/m);
+  assert.match(pend, /^  q-chief-of-staff-\d+  example: Ship it friday\?; asked \d{4}-\d\d-\d\d \d\d:\d\d UTC, waits \d+ min, not put to the owner yet$/m);
+  assert.match(pend, /^  q-chief-of-staff-\d+  example: Which phase first\?; asked \d{4}-\d\d-\d\d \d\d:\d\d UTC, waits \d+ min, not put to the owner yet$/m);
   // a project whose team.json names no product falls back to its directory name
   const tj = path.join(root, '.delivery', 'team', 'team.json');
   const t = JSON.parse(fs.readFileSync(tj, 'utf8')); delete t.project; fs.writeFileSync(tj, JSON.stringify(t));
@@ -1354,4 +1354,294 @@ test('the test mark is part of the hashed input: removing it breaks the inputs c
   const v = run(cos, ['verify', 'in-pc-000001', '--json']);
   assert.strictEqual(v.status, 1, 'the chain no longer verifies');
   assert.notStrictEqual(json(v).code, 'test_input');
+});
+
+// ---- a question waits without holding the session (lib/open-questions.js) ----
+const ago = (min) => new Date(Date.now() - min * 60e3).toISOString();
+const waits = (min) => { const s = liveSession(SID, [{ ...human('Please go on with the export.', 1, SID), timestamp: ago(min) }]); return { ...s, op: (...a) => run(s.cos, a, { env: s.env }) }; };
+const Q1 = 'Should the export hold cancelled orders?';
+
+test('put: the question is logged once and one short message for the phone is printed once; pending says since when and that it was put', () => {
+  const s = waits(60);
+  const r = s.op('put', '--text', `example: ${Q1}`, '--options', 'Leave out|Include');
+  assert.strictEqual(r.status, 0, r.out + r.err);
+  assert.match(r.out, /^(q-chief-of-staff-\d+) waits for the owner\. Send exactly this with PushNotification, once, then go on with your other work:$/m);
+  assert.strictEqual(r.lines[1], `example: ${Q1} Write in this chat to answer.`);
+  assert.match(r.out, /If it cannot be sent, or nothing confirms it, name the question in the next briefing/);
+  const id = r.lines[0].split(' ')[0];
+  for (const again of [['put', '--text', Q1], ['put', '--question', id]]) {
+    const x = s.op(...again);
+    assert.strictEqual(x.status, 0, x.out + x.err);
+    assert.match(x.out, new RegExp(`^${id} is with the owner: .*Send no second push`));
+    assert.doesNotMatch(x.out, /PushNotification/);
+  }
+  const p = json(s.op('pending', '--json'));
+  assert.deepStrictEqual(p.open_questions.map((q) => q.id), [id], 'logged once');
+  assert.ok(p.open_questions[0].put_at);
+  const text = s.op('pending').out;
+  assert.match(text, /; asked \S+ \S+ UTC, waits \d+ min, put to the owner \S+ \S+ UTC, no answer yet$/m);
+  assert.doesNotMatch(text, /AskUserQuestion/, 'the owner is away: no box is offered');
+  s.op('withdraw', '--question', id, '--reason', 'no longer needed');
+  assert.match(s.op('put', '--question', id).err, /is not open, so nothing is put to the owner/);
+});
+
+test('put: a long question is cut for the phone, and only the Chief of Staff puts one', () => {
+  const s = waits(60);
+  const r = s.op('put', '--text', `Which of these ${'very '.repeat(80)}long ways?`);
+  assert.ok(r.lines[1].length <= 180, r.lines[1]);
+  assert.match(r.lines[1], /\.\.\. Write in this chat to answer\.$/);
+  const b = roleDir(s.root, 'builder-1', 'builder', 'pc', 'sess-b', []);
+  const x = run(b, ['put', '--text', Q1]);
+  assert.strictEqual(x.status, 1);
+  assert.match(x.err + x.out, /only the chief of staff puts questions/);
+});
+
+const asker = (s) => (t, o, ...more) => json(s.op('ask', '--text', t, '--asker', 'chief-of-staff', ...(o ? ['--options', o] : []), ...more, '--json')).id;
+const putter = (s) => (...a) => { const id = asker(s)(...a); const r = s.op('put', '--question', id); assert.strictEqual(r.status, 0, r.out + r.err); return id; };
+test('pending: when the owner is there the questions put to them are one box, oldest first, four at most, and it names those it leaves out', () => {
+  const s = waits(1);
+  const ask = putter(s);
+  const later = asker(s)('For the briefing?', 'A|B');
+  const gone = ask('Not needed?', 'A|B');
+  const ids = [ask('One?', 'A|B'), ask('Two?', 'Yes|No'), ask('In words?'), ask('Three?', 'A|B|C'), ask('Four?', 'A|B'), ask('Five?', 'A|B')];
+  s.op('withdraw', '--question', gone, '--reason', 'no longer needed');
+  const lines = s.op('pending').out.split('\n');
+  const at = lines.findIndex((l) => l.startsWith('Ask with AskUserQuestion, exactly this input'));
+  assert.match(lines[at - 1], /^The owner is here and questions wait for them\. Answer their own message first\. Then withdraw/);
+  assert.ok(lines[at].includes(`(${[ids[0], ids[1], ids[3], ids[4]].join(', ')},`), lines[at]);
+  const box = JSON.parse(lines[at + 1]);
+  assert.deepStrictEqual(box.questions.map((q) => q.question), ['example: One?', 'Two?', 'example: Three?', 'example: Four?'], 'a Yes/No question keeps the text goal.js compares');
+  assert.deepStrictEqual(box.questions[1].options.map((o) => o.label), ['Yes', 'No']);
+  assert.match(lines[at + 2], new RegExp(`^Ask in words.*: ${ids[2]}$`));
+  assert.strictEqual(lines[at + 3], `Not in this box: ${ids[5]} (the next box); ${later} (for the briefing, not put to the owner yet)`);
+});
+
+const boxed = (question, answer, n, over, labels = ['A', 'B']) => {
+  const qs = [{ question, header: 'example', multiSelect: false, options: labels.map((label) => ({ label, description: label })) }];
+  const at = (sec) => new Date(Date.now() + n * 60e3 + sec * 1e3).toISOString();
+  return [{ type: 'assistant', uuid: `ba${n}`, timestamp: at(0), sessionId: SID, message: { role: 'assistant', content: [{ type: 'tool_use', id: `bt${n}`, name: 'AskUserQuestion', input: { questions: qs } }] } },
+    { type: 'user', uuid: `br${n}`, timestamp: at(5), sessionId: SID, sourceToolAssistantUUID: `ba${n}`, toolUseResult: { questions: qs, answers: { [question]: answer } }, ...over, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `bt${n}`, content: 'answered' }] } }];
+};
+const tap = (s, ...a) => fs.appendFileSync(path.join(s.env.CLAUDE_CONFIG_DIR, 'projects', '-some-directory', `${SID}.jsonl`), boxed(...a).map((r) => `${JSON.stringify(r)}\n`).join(''));
+test('a tap on the box of one question is not recorded as the answer to another; on its own it counts', () => {
+  const s = waits(1);
+  const [a, b] = ['Keep the old import?', 'Delete the test account?'].map((t) => putter(s)(t, 'A|B'));
+  tap(s, 'example: Keep the old import?', 'A', 1);
+  const input = json(s.op('pending', '--json')).inputs.pop().id;
+  const offered = s.op('pending').out.split('\n').find((l) => l.startsWith('Ask with AskUserQuestion'));
+  assert.ok(offered.includes(`(${b},`), 'the one just tapped is not put again: ' + offered);
+  const rec = (q) => s.op('record', '--cite', input, '--quote', 'A', '--statement', 'Do A', '--answers', q);
+  const wrong = rec(b);
+  assert.strictEqual(wrong.status, 1, wrong.out);
+  assert.match(wrong.err + wrong.out, new RegExp(`${input} is a tap on a box with other words than ${b}.*Record it with --answers ${a}`));
+  const given = s.op('delegate', '--cite', input, '--quote', 'A', '--statement', 'Do A', '--grant', 'accounts', '--answers', b);
+  assert.strictEqual(given.status, 1, given.out);
+  assert.match(given.err + given.out, /is a tap on a box with other words than/);
+  // a box whose words were never logged: the answer is kept with both texts, and no gate counts it as the owner's yes
+  tap(s, 'example: Something else?', 'B', 2);
+  const other = json(s.op('pending', '--json')).inputs.pop().id;
+  assert.notStrictEqual(other, input);
+  assert.match(s.op('delegate', '--cite', other, '--quote', 'B', '--statement', 'Do B', '--grant', 'accounts', '--scope', 'bead:ex-1', '--answers', b).err, new RegExp(`Put ${b} to the owner in its own words`), 'a standing permission is refused');
+  const C = require('./lib/gate-context.js');
+  const kept = s.op('record', '--cite', other, '--quote', 'B', '--statement', 'Do B', '--answers', b);
+  assert.strictEqual(kept.status, 0, kept.out + kept.err);
+  assert.match(kept.out, new RegExp(`warning: the owner saw other words than ${b}: "example: Something else\\?"; logged: "Delete the test account\\?"\\. If the answer is not about`));
+  const id = kept.lines[0];
+  assert.match(s.op('verify', id).out, new RegExp(`answers ${b}: "Delete the test account\\?".*\\n    the owner saw: "example: Something else\\?"`));
+  assert.match(C.ownerRecord(s.root, id).why, /rests on an answer to a question box with other words than the logged question/);
+  assert.strictEqual(C.ownerRecord(s.root, id, undefined, { stop: true }).ok, true, 'an order to stop holds');
+  assert.match(C.ownerRecord(s.root, json(s.op('answer', '--cite', id, '--question', 'Which?', '--answer', 'B', '--confidence', 'inferred', '--rationale', 'The same choice again, easy to undo.', '--json')).id).why, new RegExp(`rests on ${id}, an answer to a question box with other words`));
+  const right = rec(a);
+  assert.strictEqual(right.status, 0, right.out + right.err);
+  assert.doesNotMatch(right.out, /other words/);
+  assert.strictEqual(C.ownerRecord(s.root, right.lines[0]).ok, true);
+  assert.doesNotMatch(s.op('verify', right.lines[0]).out, /the owner saw/);
+  assert.deepStrictEqual(json(s.op('pending', '--json')).open_questions, []);
+});
+
+test('ask --approves names the options that say yes, the box shows the options plain, and pending says when a tap does not count by itself', () => {
+  const s = waits(1);
+  const r = s.op('put', '--text', 'Ship it now?', '--options', 'A|B', '--approves', 'A');
+  assert.strictEqual(r.status, 0, r.out + r.err);
+  const lines = s.op('pending').out.split('\n');
+  const box = JSON.parse(lines[lines.findIndex((l) => l.startsWith('Ask with AskUserQuestion')) + 1]);
+  assert.deepStrictEqual(box.questions[0].options.map((o) => o.label), ['A', 'B']);
+  assert.match(s.op('ask', '--text', 'Q?', '--asker', 'chief-of-staff', '--options', 'A|B', '--approves', 'C').err, /--approves names "C", which is not one of --options/);
+  const qs = box.questions;
+  tap(s, 'example: Ship it now?', 'A', 1, { toolUseResult: { questions: qs, answers: { 'example: Ship it now?': 'A' }, annotations: { 'example: Ship it now?': { notes: 'after lunch' } } } });
+  assert.match(s.op('pending').out, /"A"  does not count by itself: the owner added words to the answer \("after lunch"\)\. Ask the owner again/);
+});
+
+// one tap, then what record says of it
+const G = require('./lib/gate-context.js');
+const taps = (s, labels, n = 0) => { return (question, answer, ...flags) => {
+  tap(s, `example: ${question}`, answer, ++n, {}, labels);
+  const cite = json(s.op('pending', '--json')).inputs.pop().id;
+  return s.op(flags[0] === 'delegate' ? 'delegate' : 'record', '--cite', cite, '--quote', answer, '--statement', 'Do it', '--scope', 'bead:ex-1', ...flags.slice(flags[0] === 'delegate' ? 1 : 0));
+}; };
+const opens = (s) => json(s.op('pending', '--json')).open_questions.map((q) => q.id);
+
+test('a question about an item says which options approve; Yes and No say it themselves', () => {
+  const s = waits(1);
+  for (const cmd of ['ask', 'put']) for (const item of [['--bead', 'ex-1'], ['--scope', 'label:garden']]) {
+    const r = s.op(cmd, '--text', 'Red or blue?', '--asker', 'chief-of-staff', '--options', 'A|B', ...item);
+    assert.notStrictEqual(r.status, 0, cmd);
+    assert.match(r.err, /--approves is needed for a question about an item: name the options that say yes to what is asked/);
+  }
+  assert.deepStrictEqual(opens(s), []);
+  for (const more of [['--options', 'Yes|No'], ['--options', 'A|B', '--approves', 'A|B'], []]) assert.strictEqual(s.op('ask', '--text', `Paint ${more.length}?`, '--asker', 'chief-of-staff', '--bead', 'ex-1', ...more).status, 0);
+  // one logged before that was asked for: record says to read the answer
+  const R = require('./lib/operator-records.js');
+  const by = { instance: 'chief-of-staff', role: 'chief-of-staff', session_id: SID, host: 'pc' };
+  R.recordQuestion({ projectRoot: s.root, text: 'Older?', asker: { instance: 'chief-of-staff' }, scope: { beads: ['ex-1'], labels: [], initiatives: [] }, options: ['A', 'B'], by });
+  const r = taps(s)('Older?', 'A');
+  assert.match(r.out, /warning: q-chief-of-staff-\d+ was logged without --approves, .* whether "A" is a yes: act on it only if/);
+  assert.strictEqual(G.ownerRecord(s.root, r.lines[0]).ok, true);
+});
+
+test('words typed in place of an option: record says at once that they are not the yes yet, and the question stays open; a plain yes counts', () => {
+  const s = waits(1);
+  const answer = taps(s);
+  const paint = asker(s)('Paint it?', 'A|B', '--approves', 'A', '--bead', 'ex-1');
+  const r = answer('Paint it?', 'Yes please, today', '--answers', paint);
+  assert.strictEqual(r.status, 0, r.out + r.err);
+  assert.match(r.out, new RegExp(`warning: the owner wrote "Yes please, today" in place of an option, and that does not count as the yes to ${paint} yet, so ${paint} stays open\\. Ask again now, with what they wrote in the question`));
+  assert.deepStrictEqual(opens(s), [paint]);
+  assert.strictEqual(G.ownerRecord(s.root, r.lines[0]).ok, false);
+  assert.match(answer('Paint it?', 'Yes please, today', 'delegate', '--grant', 'paint').err, /"Yes please, today" is not an option of .* that approves \(A\)/);
+  assert.match(answer('Paint it?', 'B', 'delegate', '--grant', 'paint').err, /"B" is not an option/);
+  assert.match(answer('Paint it?', 'Yes.').out, /does not count as the yes to .* yet/, 'no option begins with Yes');
+  assert.strictEqual(G.ownerRecord(s.root, answer('Paint it?', 'A').lines[0]).ok, true);
+  assert.deepStrictEqual(opens(s), []);
+  // Yes and No say it themselves, without --approves
+  const plain = asker(s)('Oil it?', 'Yes|No', '--bead', 'ex-1');
+  for (const t of ['Wait until Friday', 'What does it cost?', 'later', 'No, keep it']) {
+    const w = answer('Oil it?', t);
+    assert.match(w.out, new RegExp(`does not count as the yes to ${plain} yet`), t);
+    assert.strictEqual(G.ownerRecord(s.root, w.lines[0]).ok, false, t);
+    assert.match(answer('Oil it?', t, 'delegate', '--grant', 'oil').err, /is not an option of .* that approves \(Yes\)/, t);
+  }
+  assert.deepStrictEqual(opens(s), [plain]);
+  const yes = taps(s, ['Yes', 'No'], 20)('Oil it?', 'yes.');
+  assert.doesNotMatch(yes.out, /warning: the owner wrote/);
+  assert.strictEqual(G.ownerRecord(s.root, yes.lines[0]).ok, true);
+  assert.deepStrictEqual(opens(s), []);
+  // a no, typed or tapped, settles the question
+  for (const no of ['No', 'B']) {
+    const q = asker(s)(`Varnish it ${no}?`, 'A|B', '--approves', 'A', '--bead', 'ex-1');
+    assert.doesNotMatch(answer(`Varnish it ${no}?`, no, '--answers', q).out, /warning: the owner wrote/);
+  }
+  assert.deepStrictEqual(opens(s), []);
+});
+
+test('an answer counts for a logged question, with and without --answers; an order to stop needs none', () => {
+  const s = waits(1);
+  const answer = taps(s);
+  asker(s)('Paint it?', 'A|B', '--approves', 'A', '--bead', 'ex-1');
+  const r = answer('Sand it?', 'Sand all of it today');
+  assert.match(r.out, /warning: in-pc-\d+ answers a box whose question is not logged: "example: Sand it\?"/);
+  assert.match(G.ownerRecord(s.root, r.lines[0]).why, /other words than the logged question/);
+  // an older record of the same tap has no mark: recorded again, it is the same thing and gets one
+  const first = answer('Oil it?', 'Oil all of it today').lines[0];
+  const R = require('./lib/operator-records.js');
+  const { cites: [cite], by } = R.getRecord(s.root, first);
+  R.revoke({ projectRoot: s.root, cite, quote: 'Oil all of it today', target: first, by });
+  const scope = { beads: ['ex-1'], labels: [], initiatives: [] };
+  R.recordDecision({ projectRoot: s.root, cite, quote: 'Oil all of it today', statement: 'Do it', scope, by });
+  const twice = s.op('record', '--cite', cite, '--quote', 'Oil all of it today', '--statement', 'Do it', '--scope', 'bead:ex-1');
+  assert.strictEqual(twice.status, 0, twice.out + twice.err);
+  const d = answer('Sand it?', 'Sand all of it today', 'delegate', '--grant', 'sand');
+  assert.strictEqual(d.status, 1, d.out);
+  assert.match(d.err, /question is not logged.*Put it to the owner in a box with the logged words/);
+  const ok = answer('Paint it?', 'A');
+  assert.doesNotMatch(ok.out, /not logged/);
+  assert.strictEqual(G.ownerRecord(s.root, ok.lines[0]).ok, true);
+  tap(s, 'You wrote: "enough". Do you want the team to stop now?', 'A', 9);
+  const stop = s.op('record', '--cite', json(s.op('pending', '--json')).inputs.pop().id, '--quote', 'A', '--statement', 'stop');
+  assert.strictEqual(stop.status, 0, stop.out + stop.err);
+  assert.doesNotMatch(stop.out, /warning/);
+  assert.strictEqual(G.ownerRecord(s.root, stop.lines[0], undefined, { stop: true }).ok, true);
+  assert.match(G.ownerRecord(s.root, stop.lines[0]).why, /is an order to stop, which authorises nothing else/);
+});
+
+test('questions with the same words are each put and each named; pending offers one of them at a time', () => {
+  const s = waits(1);
+  const [a, b] = ['ex-1', 'ex-2'].map((bead) => asker(s)('Ship it?', 'A|B', '--approves', 'A', '--bead', bead));
+  assert.match(s.op('put', '--text', 'Ship it?').err, new RegExp(`2 open questions have these words: ${b} \\(bead ex-2\\), ${a} \\(bead ex-1\\); name one`));
+  assert.match(s.op('put', '--question', a).out, new RegExp(`^${a} waits for the owner\\. Send exactly this`));
+  assert.match(s.op('put', '--text', 'Ship it?', '--bead', 'ex-2').out, new RegExp(`^${b} waits for the owner\\. Send exactly this`), 'the second is sent too');
+  const third = s.op('put', '--text', 'Ship it?', '--bead', 'ex-3', '--options', 'A|B', '--approves', 'A');
+  assert.match(third.out, /waits for the owner\. Send exactly this/, 'another item is another question');
+  const c = third.lines[0].split(' ')[0];
+  const out = s.op('pending').out;
+  assert.ok(out.includes(`(${a}, in this order`), out);
+  assert.ok(out.includes(`Not in this box: ${b} (the same words as ${a}, so after it); ${c} (the same words as ${a}, so after it)`), out);
+});
+
+test('a box counts for the oldest question with its words that was open then', () => {
+  const OQ = require('./lib/open-questions.js');
+  const root = project();
+  const at = (m) => new Date(Date.parse('2026-10-13T10:00:00Z') + m * 60e3).toISOString();
+  const qs = (closed) => [{ id: 'q-1', text: 'Same?', ts: at(0), closed_at: closed }, { id: 'q-2', text: 'Same?', ts: at(1), closed_at: null }];
+  const put = (closed, row) => { const st = OQ.putStates(root, qs(closed), [{ type: 'put', how: 'box', key: OQ.keyOf(root, 'example: Same?'), at: at(5), ...row }]); return qs().map((q) => !!st(q).put_at); };
+  assert.deepStrictEqual(put(null), [true, false]);
+  assert.deepStrictEqual(put(at(9)), [true, false], 'answered after the box');
+  assert.deepStrictEqual(put(at(3)), [false, true], 'answered before the box');
+  assert.deepStrictEqual(put(null, { id: 'q-2' }), [false, true], 'the id decides where it is known');
+});
+
+test('put refuses text the records would change, and logs nothing', () => {
+  const s = waits(60);
+  const r = s.op('put', '--text', `Write to ${['jo', 'acme-shop.com'].join('@')}?`);
+  assert.strictEqual(r.status, 1, r.out);
+  assert.match(r.err, /the records leave out part of --text/);
+  assert.deepStrictEqual(json(s.op('pending', '--json')).open_questions, []);
+});
+
+test('a box the owner dismissed or answered with not now is not offered again in that conversation; the question stays listed', () => {
+  const s = waits(1);
+  const [a, b, c] = ['One?', 'Two?', 'Three?'].map((t) => putter(s)(t, 'A|B'));
+  tap(s, 'example: One?', 'A', 1, { toolUseResult: 'User rejected tool use', toolDenialKind: 'user-rejected' });
+  tap(s, 'example: Two?', 'Not now, please', 2);
+  // refused by a rule or closed by a message: the owner decided nothing
+  tap(s, 'example: Three?', 'A', 3, { toolUseResult: 'Error: PreToolUse:AskUserQuestion hook error', toolDenialKind: 'permission-rule' });
+  assert.strictEqual(s.op('ack', '--input', json(s.op('pending', '--json')).inputs.pop().id, '--reason', 'not now').status, 0);
+  const out = s.op('pending').out;
+  assert.ok(out.includes(`(${c}, in this order`), out);
+  assert.match(out, new RegExp(`^Not in this box: ${a} \\(the owner set it aside in this conversation: again in the next briefing, or when they ask\\); ${b} \\(the owner set it aside`, 'm'));
+  assert.strictEqual(json(s.op('pending', '--json')).open_questions.length, 3);
+});
+
+test('an owner-queue entry that cannot be read stops neither pending nor put', () => {
+  const s = waits(60);
+  const dir = path.join(s.root, '.delivery', 'owner-queue');
+  fs.mkdirSync(path.join(dir, 'old.ndjson'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'a.ndjson'), 'null\n7\n{"type":\n');
+  const r = s.op('put', '--text', Q1);
+  assert.strictEqual(r.status, 0, r.out + r.err);
+  assert.match(s.op('pending').out, /put to the owner .*no answer yet$/m);
+  // its own file: the message is still printed, with a word on what could not be noted
+  fs.rmSync(path.join(dir, 'chief-of-staff.ndjson')); fs.mkdirSync(path.join(dir, 'chief-of-staff.ndjson'));
+  const x = s.op('put', '--text', 'Another?');
+  assert.strictEqual(x.status, 0, x.out + x.err);
+  assert.match(x.out, /Send exactly this with PushNotification[^]*warning: that it was put could not be noted/);
+  assert.strictEqual(s.op('pending').status, 0);
+});
+
+test('pending in a project another project\'s Chief of Staff serves lists the questions open there', () => {
+  const s = waits(60);
+  s.op('put', '--text', Q1);
+  const served = project();
+  const tf = path.join(served, '.delivery', 'team', 'team.json');
+  const t = JSON.parse(fs.readFileSync(tf, 'utf8'));
+  t.roles = t.roles.map((r) => (r.id === 'chief-of-staff' ? { ...r, retired: true, served_by: s.root } : r));
+  fs.writeFileSync(tf, JSON.stringify(t));
+  gitProject(served);
+  cp.spawnSync('git', ['add', '-A'], { cwd: served }); cp.spawnSync('git', ['commit', '-qm', 'team'], { cwd: served });
+  const dm = roleDir(served, 'delivery-lead', 'delivery-lead', 'pc', 'sess-dm', []);
+  const r = run(dm, ['pending']);
+  assert.match(r.out, /^Open questions with the Chief of Staff of example \(1\):\n  q-chief-of-staff-\d+  Should the export hold cancelled orders\?; asked .*put to the owner .*no answer yet$/m, r.out + r.err);
+  assert.strictEqual(json(run(dm, ['pending', '--json'])).serving.open_questions.length, 1);
+  fs.renameSync(s.root, `${s.root}-gone`);
+  assert.match(run(dm, ['pending']).out, /could not be read: it is not there/);
 });

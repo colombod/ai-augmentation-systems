@@ -132,6 +132,21 @@ const replacedBy = (id, v) => {
 };
 const doneAt = (bead) => (bead && bead.status === 'closed' && bead.closed_at) || null;
 
+// Why a tapped answer is not the owner's yes, or null: read whole, with what the owner added to it. Where the logged question
+// says which options approve, one of those was chosen in the box with that question's words; else a plain no is no yes.
+function tapProblem(id, input, citer) {
+  if (!input.asked || typeof input.asked !== 'object') return null;
+  const C = require('./confirmation.js');
+  const why = C.unread(input.asked);
+  if (why) return `${id} rests on ${input.id}, which does not count by itself: ${why}. ${C.ASK_AGAIN}`;
+  const R = require('./operator-records.js');
+  const q = ((citer && citer.answers_questions) || []).find((x) => Array.isArray(x.approves));
+  const said = `the owner's answer in ${id} ("${R.flatOption(input.text)}")`;
+  if (!q) return R.plainNo(input.text) ? `${said} is a no` : null;
+  if (q.shown) return `${id} answers ${q.id}, and the box the owner tapped had other words`;
+  return R.saysYes(q.approves, input) ? null : `${said} is not one of the options of ${q.id} that approve (${q.approves.join(', ')})`;
+}
+
 // What a verified record rests on: every captured input is the owner's own words (source human). A peer agent's
 // message is captured as an input too and verifies as one, but it is never the owner.
 function ownersWords(id, v, { stop = false, done = null } = {}) {
@@ -146,6 +161,12 @@ function ownersWords(id, v, { stop = false, done = null } = {}) {
   // an order to stop holds until the owner says to go on (lib/goal.js), whatever became of its record
   const back = stop ? null : takenBack(id, v, { done });
   if (back) return { ok: false, takenBack: true, replacedBy: replacedBy(id, v), head, why: back };
+  const order = !stop && chain.find((h) => h && require('./operator-records.js').stopOrder(h));
+  if (order) return { ok: false, head, why: `${id} ${order === head ? 'is' : `rests on ${order.id},`} an order to stop, which authorises nothing else: record the owner's words about this item in their own record` };
+  const other = !stop && chain.find((h) => h && h.scope && (h.scope.labels || []).includes(require('./operator-records.js').OTHER_WORDS));
+  if (other) return { ok: false, head, why: `${id} rests on ${other === head ? 'an answer' : `${other.id}, an answer`} to a question box with other words than the logged question: put that question to the owner in its logged words` };
+  const no = stop ? null : inputs.map((h) => tapProblem(id, h, chain.find((c) => c && c.id === h.cited_by))).find(Boolean);
+  if (no) return { ok: false, head, why: no };
   const labels = (head.scope && head.scope.labels) || [];
   // only the owner's own words: the verified quote and the captured input, never the statement or the
   // scope the recording agent wrote (PR 54 re-review I-a)

@@ -176,6 +176,181 @@ test('a commit made there while the hook is at work, before or after it updates 
   }
 });
 
+// The folder's hook run by real pushes with something done at a chosen moment of the next one: `git` is shell that stands
+// in for git while the hook runs, `after` runs when it has ended and git has not moved the branch yet. `tool` commits a
+// record; `tries` shortens how long the hook waits, where only its giving up matters.
+function at(root, { git: standIn = '', after = '', tries = 30 }) {
+  const hook = path.join(root, '.git', 'hooks', 'push-to-checkout');
+  fs.writeFileSync(`${hook}.real`, fs.readFileSync(hook, 'utf8').replace('tries=30', `tries=${tries}`), { mode: 0o755 });
+  fs.writeFileSync(hook, `#!/bin/sh
+mv "$0.real" "$0.now"; cp "$0.now" "$0.next"; mv "$0.next" "$0"
+tool() { echo '{}' >> '${root}/${EV}'; (unset GIT_DIR GIT_WORK_TREE; cd '${root}' && command git commit -qm records -- ${EV}); }
+${standIn}
+${after ? `( . "$0.now" ); code=$?; ${after}; exit $code` : '. "$0.now"'}
+`, { mode: 0o755 });
+}
+const AFTER_READ_TREE = (then) => `git() { command git "$@" || return; if [ "$1" = read-tree ] && [ ! -e "$0.once" ]; then : > "$0.once"; ${then}
+fi; }`;
+// a push of a new, a changed and a removed file, and a name git would quote
+function change(clone, text) {
+  for (const f of ['plan.md', 'a.txt', 'd\u00e9 1.txt']) fs.appendFileSync(path.join(clone, f), text);
+  fs.rmSync(path.join(clone, 'c.txt'), { force: true });
+  git(clone, 'add', '-A'); git(clone, 'commit', '-qm', 'plan');
+  return run(clone, 'push', 'origin', 'HEAD:main');
+}
+const state = (root) => run(root, 'status', '--porcelain').stdout + run(root, 'diff', 'HEAD').stdout;
+const status = (root) => run(root, 'status', '--porcelain').stdout;
+// a folder in which a push of change() was refused after its files were written, and what it brought
+function refused(how = { after: 'tool' }) {
+  const f = folder();
+  at(f.root, how);
+  assert.equal(change(f.clone, 'x\n').status, 1);
+  f.sent = git(f.clone, 'rev-parse', 'HEAD');
+  git(f.clone, 'pull', '-q', '--rebase');
+  return f;
+}
+const record = (root) => path.join(root, '.git', 'delivery-push');
+
+test('a push refused after it wrote its files leaves nothing: they are taken out at once, or by the next push', () => {
+  const lock = '"$GIT_WORK_TREE/.git/index.lock"';
+  const windows = {
+    'HEAD moves after the last check': { after: 'tool', left: true },
+    'the commit still holds the index for a moment': { git: AFTER_READ_TREE(`tool; : > ${lock}; (sleep 0.5; rm ${lock}) >/dev/null 2>&1 &`) },
+    'the commit holds the index longer than the hook waits': { git: AFTER_READ_TREE(`tool; : > ${lock}`), after: `rm ${lock}`, left: true, tries: 2 },
+    'the hook is killed': { git: AFTER_READ_TREE('kill -9 $$'), left: true },
+  };
+  const wrong = [];
+  for (const [name, w] of Object.entries(windows)) {
+    const { root, clone } = refused(w);
+    fs.writeFileSync(path.join(root, 'b.txt'), 'mine\n');
+    if (w.left) assert.notEqual(status(root), ' M b.txt\n', `${name}: the window was hit`);
+    else if (status(root) !== ' M b.txt\n') wrong.push(`${name}: left ${status(root)}`);
+    const q = change(clone, 'more\n');
+    if (q.status !== 0 || status(root) !== ' M b.txt\n') { wrong.push(`${name}: next push ${q.stderr.trim()} left ${status(root)}`); continue; }
+    assert.equal(fs.readFileSync(path.join(root, 'a.txt'), 'utf8'), 'one\nx\nmore\n', name);
+    assert.ok(!fs.existsSync(path.join(root, 'c.txt')), name);
+    if (name !== 'the hook is killed') assert.equal(rows(root).length, 2, `${name}: the tool's commit is whole`);
+  }
+  assert.deepEqual(wrong, []);
+});
+
+test('a file of a refused push that was edited or deleted there since stays so, and is named with that push, also after a later one landed', () => {
+  const edits = {
+    edited: (root) => fs.appendFileSync(path.join(root, 'a.txt'), 'mine\n'),
+    staged: (root) => { fs.appendFileSync(path.join(root, 'a.txt'), 'mine\n'); git(root, 'add', 'a.txt'); },
+    deleted: (root) => fs.rmSync(path.join(root, 'a.txt')),
+  };
+  for (const [name, edit] of Object.entries(edits)) {
+    const { base, root, sent } = refused();
+    edit(root);
+    const before = state(root);
+    const other = path.join(base, 'other');
+    git(base, 'clone', '-q', root, other); identify(other);
+    const said = new RegExp(`: a\\.txt has changes there that nobody committed \\(the refused push ${sent} wrote it too\\), and`);
+    const p = push(other, 'a.txt', 'theirs\n');
+    assert.match(p.stderr, said, name);
+    assert.equal(state(root), before, name);
+    git(other, 'reset', '-q', '--hard', 'HEAD~1');
+    assert.equal(push(other, 'other.md').status, 0, name);
+    assert.equal(state(root), before, `${name}: a push of another file lands and leaves it`);
+    assert.match(push(other, 'a.txt', 'theirs\n').stderr, said, `${name}: after a later push landed`);
+    assert.equal(state(root), before, name);
+    if (name !== 'edited') continue;
+    // committed there, it is settled: a new edit is not put down to that push
+    git(root, 'add', '-A'); git(root, 'commit', '-qm', 'settled');
+    git(other, 'reset', '-q', '--hard', 'HEAD~1'); git(other, 'pull', '-q', '--rebase');
+    assert.equal(push(other, 'other.md').status, 0, name);
+    fs.writeFileSync(path.join(root, 'a.txt'), 'new\n'); git(root, 'add', 'a.txt');
+    assert.match(push(other, 'a.txt', 'theirs\n').stderr, /a\.txt has changes there that nobody committed, and/, name);
+  }
+});
+
+test('a staged change that is just what a refused push brought is taken out; one that a landed push brought stays', () => {
+  const one = folder();
+  fs.writeFileSync(path.join(one.root, 'a.txt'), 'one\nx\n'); git(one.root, 'add', 'a.txt');
+  at(one.root, { git: AFTER_READ_TREE('tool') });
+  assert.equal(change(one.clone, 'x\n').status, 1);
+  assert.equal(status(one.root), '');
+  assert.equal(git(one.clone, 'show', 'HEAD:a.txt'), 'one\nx', 'the pusher has it');
+  // it landed and was taken back there, its change kept staged
+  const two = folder();
+  assert.equal(push(two.clone, 'a.txt', 'x\n').status, 0);
+  git(two.root, 'reset', '-q', '--soft', 'HEAD~1');
+  git(two.clone, 'reset', '-q', '--hard', 'HEAD~1');
+  const p = push(two.clone);
+  assert.equal(p.status, 0, p.stderr);
+  assert.equal(status(two.root), 'M  a.txt\n');
+});
+
+test('what somebody staged in a file the refused push never touched stays staged, also when that push had it so', () => {
+  for (const name of ['an older text', 'a file brought back']) {
+    const { base, root, clone } = folder();
+    at(root, { after: 'tool' });
+    assert.equal(push(clone, 'a.txt', 'x\n').status, 1);
+    fs.appendFileSync(path.join(root, 'a.txt'), 'mine\n'); // so what that push left stays
+    const other = path.join(base, 'other');
+    git(base, 'clone', '-q', root, other); identify(other);
+    if (name === 'an older text') fs.writeFileSync(path.join(other, 'b.txt'), 'two\n');
+    else fs.rmSync(path.join(other, 'b.txt'));
+    assert.equal(push(other, 'other.md').status, 0, name);
+    fs.writeFileSync(path.join(root, 'a.txt'), 'one\nx\n'); // the edit is put back
+    fs.writeFileSync(path.join(root, 'b.txt'), 'one\n'); git(root, 'add', 'b.txt');
+    const before = state(root);
+    assert.equal(push(other, 'other.md').status, 0, name);
+    assert.equal(state(root), before, name);
+    git(root, 'commit', '-qm', 'mine', '--', 'b.txt');
+    git(other, 'pull', '-q', '--rebase');
+    assert.equal(push(other, 'other.md').status, 0, name);
+    assert.equal(status(root), '', `${name}: once it is committed, what the refused push left is taken out`);
+  }
+});
+
+test('a refused push whose commit git has since thrown away is forgotten without a word', () => {
+  const { root, clone, sent } = refused();
+  git(root, 'reflog', 'expire', '--expire=now', '--all'); git(root, 'prune', '--expire=now');
+  assert.notEqual(run(root, 'cat-file', '-e', sent).status, 0);
+  const p = run(clone, 'push', 'origin', 'HEAD:main');
+  assert.equal(p.status, 0, p.stderr);
+  assert.doesNotMatch(p.stderr, /fatal|bad object/);
+  assert.ok(!fs.readFileSync(record(root), 'utf8').includes(sent));
+});
+
+test('a damaged or unreadable record of a refused push means that nothing is touched', () => {
+  const damage = {
+    cut: (f) => fs.writeFileSync(f, fs.readFileSync(f, 'utf8').slice(0, -3)),
+    'cut in a commit': (f) => fs.writeFileSync(f, fs.readFileSync(f, 'utf8').slice(0, 60)),
+    'one bad line': (f) => fs.appendFileSync(f, 'x\n'),
+    empty: (f) => fs.writeFileSync(f, ''),
+    unreadable: (f) => { fs.rmSync(f); fs.symlinkSync('nowhere', f); },
+  };
+  const { root, clone } = refused();
+  const [whole, before] = [fs.readFileSync(record(root), 'utf8'), state(root)];
+  for (const [name, spoil] of Object.entries(damage)) {
+    fs.rmSync(record(root));
+    fs.writeFileSync(record(root), whole);
+    spoil(record(root));
+    assert.match(change(clone, 'more\n').stderr, /has changes there that nobody committed, and/, name);
+    assert.equal(state(root), before, name);
+  }
+  fs.writeFileSync(record(root), whole);
+  assert.equal(run(clone, 'push', 'origin', 'HEAD:main').status, 0, 'the whole one is acted on');
+});
+
+test('a push that comes while another is landing waits, is refused, and leaves the files of that one', () => {
+  const { base, root, clone } = folder();
+  const other = path.join(base, 'other');
+  git(base, 'clone', '-q', root, other); identify(other);
+  fs.writeFileSync(path.join(other, 'other.md'), 'y\n'); git(other, 'add', '-A'); git(other, 'commit', '-qm', 'other');
+  at(root, { tries: 3, after: `(unset GIT_DIR GIT_WORK_TREE; cd '${other}' && git push origin HEAD:main) > '${base}/said' 2>&1` });
+  const p = change(clone, 'x\n');
+  assert.equal(p.status, 0, p.stderr);
+  assert.match(fs.readFileSync(path.join(base, 'said'), 'utf8'), /another push is landing there: push again in a moment/);
+  assert.equal(status(root), '');
+  git(other, 'pull', '-q', '--rebase');
+  assert.equal(run(other, 'push', 'origin', 'HEAD:main').status, 0);
+  assert.equal(status(root), '');
+});
+
 test('the hook goes where git looks, is not listed as a change there, and is put back or brought up to date', () => {
   const { root, clone } = folder({ hooksPath: '.beads/hooks' });
   const file = path.join(root, '.beads', 'hooks', 'push-to-checkout');

@@ -2,7 +2,7 @@
 //
 // Why: an installed plugin updates only when its version moves. Two pull requests had both bumped to
 // the same version; the second merged after the first had already put that version on main, so main
-// held new code at a version already installed, and the self-update saw nothing to install. A change
+// held new code at a version already installed, and the upgrade saw nothing to install. A change
 // that never installs is never checked on the customer's surface either. So the gate reads, for each
 // plugin the pull request touches, `.claude-plugin/plugin.json` at the pull request's head and on its
 // base branch, and refuses unless the head's version is greater.
