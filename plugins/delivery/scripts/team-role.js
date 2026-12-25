@@ -342,7 +342,7 @@ function setBuilderCount(projectRoot, id, rawCount, { team, hosts, roles, host, 
 
 
 // Why `record` cannot raise the cap, or null: it must verify, stand, and be the owner's own decision.
-function capRecordProblem(root, record, verifyRecord) {
+function capRecordProblem(root, record, verifyRecord, raises) {
   if (!/^dec-/.test(String(record || ''))) return 'the cap changes only on an owner decision record: --record <dec-id>';
   const verify = verifyRecord || require('./lib/operator-records.js').verifyRecord;
   let v = null; // what this project's own store says
@@ -358,7 +358,7 @@ function capRecordProblem(root, record, verifyRecord) {
   const labels = (owner.head.scope && owner.head.scope.labels) || [];
   const words = [owner.head.statement, owner.text].filter(Boolean).join(' ');
   if (!labels.includes('budget:builders_cap') && !/\bbuilders?\b/i.test(words)) return `${record} is not about the builders (no budget:builders_cap scope, and its words do not name builders)`;
-  return null;
+  return raises ? require('./lib/gate-context.js').cannotAdd(record, owner) : null;
 }
 
 // recordRoot: where the operator records live. In a role session that is the shared project the role
@@ -367,9 +367,9 @@ function setCap(projectRoot, what, rawN, { record, verifyRecord, recordRoot, dry
   if (what !== 'builders') return { code: 1, out: `team-role: set-cap takes builders, not ${what}` };
   const n = countArg(rawN);
   if (n === null) return { code: 1, out: `team-role: the cap must be a whole number from 1, not ${rawN}` };
-  const why = capRecordProblem(recordRoot || projectRoot, record, verifyRecord);
-  if (why) return { code: 1, out: `team-role: builders_cap stays as it is: ${why}` };
   const { team, hosts } = readTeam(projectRoot);
+  const why = capRecordProblem(recordRoot || projectRoot, record, verifyRecord, n > (capOf(team) ?? Infinity));
+  if (why) return { code: 1, out: `team-role: builders_cap stays as it is: ${why}` };
   if (capOf(team) === n) return { code: 1, out: `team-role: builders_cap is already ${n}` };
   return writeTeam(projectRoot, { ...team, budget: { ...(team.budget || {}), builders_cap: n } }, hosts,
     { line: `set builders_cap to ${n} under ${record}`, subject: `team: builders_cap ${n} under ${record}`, branch: `builders-cap-${n}`, dryRun, clone });

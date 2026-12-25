@@ -25,6 +25,22 @@ const A_LOOK = /\b(?:tell me|let me know|confirm|check|make sure|ensure|verify|s
 const A_SECRET = /\b(?:sk|pk|rk)[-_](?:live|test)[-_]?[A-Za-z0-9]{8,}|\bgh[pousr]_[A-Za-z0-9]{20,}|\bAKIA[A-Z0-9]{12,}|\b(?:password|passwd|pwd|secret|token|api[_-]?key)\s*[:=]\s*\S{4,}|=\s*[A-Za-z0-9+/_-]{24,}/i;
 // A relay: going into another session to act there, or carrying a word to another role
 const A_RELAY = /\b(?:open|go to|switch to)\b[^.;]{0,40}\bsession\b|\b(?:type|paste|enter|reply|approve|click|press)\b[^.;]{0,30}\b(?:in|into|inside)\s+(?:the\s+)?(?:[\w-]+\s+){0,4}(?:session|tab|pane)\b|\btell the [\w-]+|\breply in\b/i;
+// Claude Code's own permission check refusing a step in a session, in its words. It goes by what the owner said in that
+// session, so this one relay is the owner's step.
+const A_REFUSAL = /denied by the Claude Code auto mode classifier/i;
+
+// in a refused step's --what: anything that could close the quoted words and add a second instruction (an
+// apostrophe inside a word is not a quote)
+const A_QUOTE = /["`“”«»„\n\r\u2028\u2029]|(?<!\p{L})['‘’]|['‘’](?!\p{L})/u;
+
+// what the owner said yes to, from the record: the question, their words and the date
+function saidYes({ head, inputs, quote }) {
+  const flat = (t) => String(t || '').replace(/\s+/g, ' ').trim();
+  const asked = ((head.answers_questions || [])[0] || {}).text || ((inputs.find((h) => h.asked) || {}).asked || {}).question;
+  const words = flat(inputs.map((h) => h.text).filter(Boolean).join(' / ') || quote);
+  const day = String((inputs[0] || head).ts || head.ts || '').slice(0, 10);
+  return `${asked ? `You were asked "${flat(asked)}" and answered` : 'You said'} "${words}" on ${day}.`;
+}
 
 function dirOf(root) { return path.join(root, '.delivery', 'owner-queue'); }
 const newId = (inst) => `o-${inst}-${Date.now().toString(36)}${crypto.randomBytes(2).toString('hex')}`;
@@ -60,7 +76,7 @@ function stepProblem(s, { questionExists } = {}) {
   for (const k of ['what', 'where', 'steps']) if (!s[k] || !String(s[k]).trim()) return { problem: `--${k} is required: the owner gets the exact steps, not a summary` };
   // the destination counts too: "Approve the edit" in "the builder session" is a relay (Copilot round 5)
   const text = `${s.what} ${s.where} ${s.steps}`;
-  if (A_RELAY.test(text) || /\b(?:in|inside|into|on) (?:the )?(?:[\w-]+ ){0,4}(?:session|tab|pane)\b/i.test(String(s.where))) return { problem: 'that is a relay into another session, not an owner step: that session does it itself', team: true };
+  if (A_RELAY.test(text) || /\b(?:in|inside|into|on) (?:the )?(?:[\w-]+ ){0,4}(?:session|tab|pane)\b/i.test(String(s.where)) || /^\s*(?:the )?(?:[\w-]+ ){0,4}session\b/i.test(String(s.where))) return { problem: 'that is a relay into another session, not an owner step: that session does it itself. Only a step Claude Code\'s permission check refused there is listed: --kind consent with --role, --refusal "<its exact text>" and --record <the owner\'s yes>', team: true };
   if (A_SECRET.test(text)) return { problem: 'a step names where a secret goes, never the secret itself: take it out of the step (and rotate it if it was real)' };
   if (A_CHECK.test(text) || A_LOOK.test(text)) return { problem: 'that is a check of whether something works, not an owner step: the Reality Checker or a builder runs it', team: 'check' };
   if (s.kind === 'decision') {
@@ -70,18 +86,60 @@ function stepProblem(s, { questionExists } = {}) {
   return {};
 }
 
-function add(root, step, { instance, now, questionExists } = {}) {
-  const p = stepProblem(step, { questionExists });
+// A step refused in a role's session: { problem } or the step with the where and steps the plugin writes itself
+function refusedStep(root, s, { env = process.env, verifyRecord } = {}) {
+  const no = (problem) => ({ problem, team: 'refused' });
+  const missing = ['role', 'refusal', 'record', 'bead'].filter((k) => !String(s[k] || '').trim());
+  if (missing.length) return no(`a step refused in a role's session needs ${missing.map((k) => `--${k}`).join(', ')}`);
+  if (s.kind !== 'consent') return no('a step refused in a role\'s session is --kind consent');
+  if (s.where || s.steps) return no('leave out --where and --steps: the plugin writes them');
+  if (!A_REFUSAL.test(s.refusal)) return no('--refusal is not a refusal by Claude Code\'s permission check ("... denied by the Claude Code auto mode classifier ..."): give its exact text');
+  if (A_QUOTE.test(String(s.what))) return no('--what is one plain sentence about the change: no quote marks, backticks or line breaks');
+  if (s.expect) return no('leave out --expect: the step says only what the record and the plugin say');
+  // the caller's own words pass every other check of a step
+  const p = stepProblem({ ...s, where: '-', steps: '-' });
+  if (p.problem) return p;
+  if (A_SECRET.test(s.refusal)) return no('take the secret out of --refusal: a step never holds the secret itself');
+  const { team } = require('./manifest.js').loadManifest(root);
+  const t = require('./inbox.js').resolveTarget(team, s.role);
+  if (t.unknown) return no(`--role ${s.role} is not a live role of this project (${t.names.join(', ')})`);
+  const G = require('./gate-context.js');
+  const yes = G.ownerRecord(root, s.record, verifyRecord, { about: { items: [s.bead] } });
+  if (!yes.ok || require('./operator-records.js').plainNo(yes.quote)) {
+    // a scope the gate would have relabelled is not offered here: the yes may have been about something else
+    const why = String(yes.why || `${s.record} is a no`).replace(/\s*\(record the owner's words again[^)]*\)/, ': ask the owner about this change');
+    return no(`--record is not the owner's yes: ${why}`);
+  }
+  if (G.unnamed(yes.head.scope, [s.bead]).length) return no(`--record is not the owner's yes to this change: ${s.record} is not about ${s.bead}, its scope does not name it: ask the owner about this change`);
+  const said = saidYes(yes);
+  if (A_SECRET.test(said)) return no(`the words of ${s.record} hold a secret, which a step never does: ask the owner about this change`);
+  // the link: the Remote Control session claude last recorded for the role's directory, else the roster's
+  const R = require('./team-revive.js');
+  const e = require('./roster.js').readRoster(root).instances[t.to] || {};
+  const pointer = R.pointerOf(R.configDirOf(env), e.role_dir || path.join(root, '..', `${team.project}-team`, t.to));
+  const id = String((pointer && pointer.sessionId) || e.remote_session_id || '');
+  const chat = `the chat "${require('./session-name.js').sessionName(t.to, team.prefix)}" in the Claude app`;
+  return { ...s, role: t.to, where: /^session_[A-Za-z0-9]+$/.test(id) ? `${chat}, https://claude.ai/code/${id}` : chat,
+    steps: `${said} Open ${chat} and write there: "Yes, go ahead with this: ${String(s.what).trim().replace(/[.!]+$/, '')}."` };
+}
+
+function add(root, given, { instance, now, questionExists, env, verifyRecord } = {}) {
+  const refused = Boolean(given.role || given.refusal || given.record);
+  const step = refused ? refusedStep(root, given, { env, verifyRecord }) : given;
+  const p = refused ? step : stepProblem(step, { questionExists });
   if (p.problem) return { ok: false, error: p.problem, team: p.team || false };
   const inst = W.instanceOf(instance);
   const row = { type: 'step', id: newId(inst), kind: step.kind, what: step.what, where: step.where, steps: step.steps,
     ...(step.expect ? { expect: step.expect } : {}), ...(step.check ? { check: step.check } : {}), ...(step.bead ? { bead: step.bead } : {}),
-    ...(step.about ? { about: step.about } : {}), ...(step.question ? { question: step.question } : {}), by: inst, at: now || new Date().toISOString() };
-  withLock(path.join(dirOf(root), '.lock'), () => {
+    ...(step.about ? { about: step.about } : {}), ...(step.question ? { question: step.question } : {}),
+    ...(refused ? { role: step.role, refusal: step.refusal, record: step.record } : {}), by: inst, at: now || new Date().toISOString() };
+  return withLock(path.join(dirOf(root), '.lock'), () => {
+    const twin = refused && open(root).find((s) => s.role === row.role && s.bead === row.bead);
+    if (twin) return { ok: false, team: 'refused', error: `${twin.id} is already open for ${row.role} and ${row.bead}: close it with done before adding another` };
     fs.mkdirSync(dirOf(root), { recursive: true });
     fs.appendFileSync(path.join(dirOf(root), `${inst}.ndjson`), `${JSON.stringify(row)}\n`);
+    return { ok: true, row };
   });
-  return { ok: true, row };
 }
 
 function done(root, id, { instance, now } = {}) {
