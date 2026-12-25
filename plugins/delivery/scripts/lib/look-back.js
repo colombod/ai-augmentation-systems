@@ -260,8 +260,9 @@ function main(a, who, { bd, now = new Date().toISOString(), verifyRecord, publis
   let given;
   try { given = JSON.parse(fs.readFileSync(a.findings === '-' ? 0 : a.findings, 'utf8')); } catch (err) { return refuse(`the findings are not JSON that can be read (${err.message.split('\n')[0]})`, FORM); }
   const decided = (id) => {
-    try { if ((verifyRecord || require('./operator-records.js').verifyRecord)(root, id).ok) return true; } catch (err) { /* not here */ }
-    return Boolean((require('./gate-context.js').servingRecord(root, id, verifyRecord) || {}).ok);
+    const C = require('./gate-context.js');
+    try { const v = (verifyRecord || require('./operator-records.js').verifyRecord)(root, id); if (v.ok) return !C.takenBack(id, v); } catch (err) { /* not here */ }
+    return Boolean((C.servingRecord(root, id, verifyRecord) || {}).ok);
   };
   const wrong = problems(given, { printed: rec.ids, itemOf, decided, items, said: own.said, lessons });
   // the plugin may have been updated since the facts were printed

@@ -204,7 +204,7 @@ function recordedGoal(rec) {
 }
 
 // null when the record is an owner decision made for this change (its goal label names this field and
-// value), it verifies, is neither revoked nor superseded, and its quote states the value; else the reason.
+// value), it verifies, was not taken back or replaced, and its quote states the value; else the reason.
 // judge: the typed judge's goal_instruction answer kept with the entry ({ p, model }) or null.
 // product: the root of a product this store's project serves, when the change is made there (resumeServed): then only
 // the Yes to the question that names that product counts, so no yes given for one project ever changes another.
@@ -216,7 +216,8 @@ function recordProblem(root, field, value, record, verifyRecord, judge, windowHo
   let v;
   try { v = (verifyRecord || require('./operator-records.js').verifyRecord)(root, record); } catch (err) { v = null; }
   if (!v || !v.ok) return `${record} does not verify (${v ? v.code || v.error : 'no result'})`;
-  if ((v.notes || []).some((n) => /revoked|superseded/.test(n))) return `${record} was revoked or superseded`;
+  const back = require('./gate-context.js').takenBack(record, v);
+  if (back) return back;
   const head = (v.chain || [])[0] || {};
   if (head.kind !== 'decision') return `${record} is not an owner decision`;
   // only a decision citing the owner's own words: one taken under a delegation is not the owner's yes (Copilot round 4)

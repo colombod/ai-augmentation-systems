@@ -292,10 +292,12 @@ function registers(root, { bd, verifyRecord } = {}) {
   const ownerOk = (() => {
     const seen = new Map();
     return (rec, spikeId, aId, bead) => {
-      const from = require('./gate-context.js').citedFrom(bead || {}).record_from[rec];
-      const k = `${rec} ${spikeId} ${aId} ${from}`;
+      const C = require('./gate-context.js');
+      const from = C.citedFrom(bead || {}).record_from[rec];
+      const done = C.doneAt(bead);
+      const k = `${rec} ${spikeId} ${aId} ${from} ${done}`;
       if (!seen.has(k)) {
-        const r = require('./gate-context.js').ownerRecord(root, rec, verifyRecord, { about: { items: [spikeId] }, from });
+        const r = C.ownerRecord(root, rec, verifyRecord, { about: { items: [spikeId] }, from, done });
         seen.set(k, r.ok && scopedTo(r.head, spikeId, aId));
       }
       return seen.get(k);

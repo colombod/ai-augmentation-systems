@@ -217,7 +217,7 @@ test('R-42 I6: every field is re-checked when read: a revoked record or a hand-w
   assert.equal(set(t.root, 'budget.usage_envelope', '30', id).ok, true);
   R.revoke({ projectRoot: t.root, target: id, cite: t.say('forget the envelope'), quote: 'forget the envelope', statement: 'revoked', by: COS });
   assert.equal(Goal.value(t.root, 'budget.usage_envelope'), null);
-  assert.match(goal.main(['show'], { who: who(t.root, null), bd: { show: () => null } }).out, /budget\.usage_envelope: not set; the written value is ignored: .*revoked/);
+  assert.match(goal.main(['show'], { who: who(t.root, null), bd: { show: () => null } }).out, /budget\.usage_envelope: not set; the written value is ignored: .*taken back by the owner \(rev-/);
   const g = Goal.read(t.root);
   g.fields.idle_minutes = { value: 999999 };
   fs.writeFileSync(path.join(t.root, '.delivery', 'goal.json'), JSON.stringify(g));
@@ -475,7 +475,7 @@ test('portable-confirmations-01: revoking a verified pause steps back to the ver
   R.revoke({ projectRoot: a.root, target: recA, cite: a.say('resume work'), quote: 'resume work', statement: 'revoked', by: COS });
   const ra = Goal.resolve(a.root, 'pause', { warn: false });
   assert.deepEqual([ra.value, ra.from, ra.held], ['off', 'default', undefined]);
-  assert.match(ra.ignored, /revoked/);
+  assert.match(ra.ignored, /taken back by the owner \(rev-/);
   assert.equal(Goal.activePause(a.root, { warn: false }).paused, false);
   // off, then paused, the pause revoked: back to the verified off
   const b = project();

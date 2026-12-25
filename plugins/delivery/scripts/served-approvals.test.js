@@ -230,7 +230,7 @@ test('a mark is held to its project: the record made later in the other store ch
   assert.deepEqual([cite(second).from, read(second, 'house').ok], ['house', true]);
   assert.match(read(second, 'barn').why, /was taken from the records of the project barn, and \S+ serves this one now/);
   t.record({ beads: [ID] }, { supersedes: second });
-  assert.match(read(second, 'house').why, /was revoked or superseded/);
+  assert.match(read(second, 'house').why, /was replaced by a later decision of the owner's \(dec-chief-of-staff-\d+\).*, in the operator records of /);
   assert.match(cite(second).why, /is not about ex-vault-0n9-3, and \S+, whose Chief of Staff/, 'a record of theirs that does not hold rescues nothing');
   commit(root, (x) => ({ ...x, roles: x.roles.map((r) => (r.id === 'chief-of-staff' ? { ...r, retired: false, served_by: undefined } : r)) }));
   assert.match(read(second, 'house').why, /no other project serves this one now/);
@@ -277,7 +277,7 @@ test('items that cannot be told apart, a superseded record, another role\'s, a p
   const peer = (r, i) => { const v = R.verifyRecord(r, i); return v.ok ? { ...v, chain: v.chain.map((h) => (h.kind === 'input' ? { ...h, source: 'agent' } : h)) } : v; };
   assert.match(t.says(id, undefined, peer).why, /rests on a agent message, not the owner's words, in the operator records of/);
   const newer = t.record({ beads: [ID] }, { supersedes: id });
-  assert.match(t.says(id).why, /was revoked or superseded in the operator records of/);
+  assert.match(t.says(id).why, /was replaced by a later decision of the owner's \(dec-chief-of-staff-\d+\).*, in the operator records of /);
   assert.equal(t.says(newer).ok, true);
   // the owner's words to another role of that project
   const log = require('./lib/operator-log.js');
@@ -356,12 +356,97 @@ test('a fix, a spike\'s answer and a story\'s waived check take the serving reco
   assert.equal(ownerOk(t.record({ beads: ['ex-vault-spike-a-8'] }), 'ex-vault-spike-a-8', 'A-8'), true);
 });
 
+const NO = 'No, take that back';
+const revoke = (p, target) => R.revoke({ projectRoot: p.root, target, cite: p.say(NO), quote: NO, by: COS }).id;
+
+test('a decision the owner took back or replaced no longer counts, here as in the serving project', () => {
+  for (const served of [false, true]) {
+    const t = two({ served, ownRecords: 3 });
+    const { root } = t.product;
+    const ev = (...argv) => require('./evidence.js').main(argv, { cwd: root, env: {}, bd: t.bd, who: t.who('delivery-lead') });
+    const [cut, other] = t.own;
+    assert.equal(ev('cut', ID, '--record', cut, '--reason', 'x').code, 0);
+    assert.match(ev('check', ID).out, /^cut \(/);
+    const rev = revoke(t.product, cut);
+    const why = new RegExp(`${cut} was taken back by the owner \\(${rev}\\)`);
+    assert.doesNotMatch(ev('check', ID).out, /^cut \(/, 'the stored one');
+    const again = ev('cut', ID, '--record', cut, '--reason', 'x');
+    assert.equal(again.code, 1);
+    assert.match(again.out, why, 'cited now');
+    assert.match(C.ownerRecord(root, cut).why, why, 'no use given');
+    assert.match(t.says(cut, { not: 'x' }).why, why, 'a use of its own records only');
+    const next = words(t.product, { beads: [ID] }, { supersedes: other });
+    assert.match(t.says(other).why, new RegExp(`^${other} was replaced by a later decision of the owner's \\(${next}\\): cite that one if it says this too$`));
+    assert.equal(t.says(next).ok, true);
+    // an order to stop holds until the owner says to go on
+    assert.equal(C.ownerRecord(root, cut, undefined, { stop: true }).ok, true);
+    // a goal and a look back ask the same check
+    assert.match(require('./lib/goal.js').set({ root, who: { root, roleId: 'chief-of-staff', instance: 'chief-of-staff' }, field: 'look_back', value: 'skip', record: cut }).error, why);
+  }
+  const t = two();
+  const theirs = t.record({ beads: [ID] });
+  const rev = revoke(t.home, theirs);
+  assert.match(t.says(theirs).why, new RegExp(`^${theirs} was taken back by the owner \\(${rev}\\), in the operator records of `));
+});
+
+test('work closed before the owner took the decision back stays as it is; closed after it, the decision does not count', () => {
+  const t = two({ ownRecords: 1 });
+  const { root } = t.product;
+  const [id] = t.own;
+  const theirs = [t.record({ beads: ['house-1'] }), t.record({ beads: [ID] })][1];
+  revoke(t.product, id);
+  revoke(t.home, theirs);
+  const at = (min) => new Date(Date.now() + min * 60e3).toISOString();
+  const A = require('./lib/assumptions.js').registers(root, { bd: t.bd });
+  for (const [rec, metadata] of [[id, {}], [theirs, { record_from: { [theirs]: 'house' } }]]) {
+    const read = (bead) => { const b = { id: ID, metadata, ...bead }; const both = [C.recordChecker(root, undefined, b)(rec), A.ownerOk(rec, ID, null, b)]; assert.equal(both[0], both[1], rec); return both[0]; };
+    assert.equal(read({ status: 'closed', closed_at: '2020-01-01T00:00:00Z' }), true);
+    assert.equal(read({ status: 'closed', closed_at: at(1e6) }), false);
+    assert.equal(read({ status: 'in_progress', closed_at: '2020-01-01T00:00:00Z' }), false, 'opened again');
+    assert.equal(read({ status: 'closed' }), false, 'no time known');
+  }
+});
+
+test('a number both stores hold, this project\'s own taken back: only a record of theirs that names the item is taken, and only when cited now', () => {
+  const t = two({ ownRecords: 2, ownScope: { beads: ['ex-old'] } });
+  t.record({ beads: [ID] });
+  t.record({ beads: ['house-1'] });
+  for (const id of t.own) revoke(t.product, id);
+  const cite = (id, item) => C.ownerRecord(t.product.root, id, undefined, { about: { items: [item] }, citing: { id: item, metadata: {} } });
+  assert.equal(cite(t.own[0], ID).home, t.home.root);
+  assert.match(t.says(t.own[0]).why, /was taken back by the owner/, 'stored, without a mark');
+  assert.match(cite(t.own[0], 'ex-old').why, /was taken back by the owner/);
+  assert.match(cite(t.own[1], ID).why, /was taken back by the owner/);
+});
+
+test('a decision made under a permission the owner took back since does not count, and the reason names both', () => {
+  const v = { ok: true, chain: [{ id: 'dec-a-2', kind: 'decision' }, { kind: 'input', source: 'human', text: 'x' }], notes: ['in-1 is linked as the answer to 2 questions', 'del-a-1 was revoked by rev-a-3 at 2026-01-02T00:00:00Z (after it was used; it was valid when made)'] };
+  assert.equal(C.ownerRecord('/x', 'dec-a-2', () => v).why, 'dec-a-2 rests on del-a-1, which was taken back by the owner (rev-a-3)');
+  assert.equal(C.ownerRecord('/x', 'dec-a-2', () => ({ ...v, notes: v.notes.slice(0, 1) })).ok, true);
+});
+
+test('this project\'s own records file gone while records were in it: said to be damaged, not "not here"', () => {
+  const t = two({ ownRecords: 1 });
+  for (let i = 0; i < 2; i++) t.record({ beads: [ID] });
+  const theirs = 'dec-chief-of-staff-000002';
+  assert.equal(t.says(theirs).ok, true);
+  assert.equal(R.verifyRecord(t.product.root, t.own[0]).ok, true); // a reader records the head
+  fs.rmSync(path.join(require('./lib/operator-log.js').opDir(t.product.root), 'records', 'chief-of-staff.ndjson'));
+  assert.match(t.says(theirs).why, /this project's own operator records could not be read whole \(records\/chief-of-staff: the file is missing, and records were in it\), so those of \S+ are not asked/);
+});
+
 test('a held regression approved on the serving record says whose record it is', () => {
   const HELD = require('./lib/held.js');
   const row = { id: 'F-1', blocker: 'x', why: 'x', impact: 'x', around: 'x', approval: 'dec-chief-of-staff-000001' };
   const at = (v) => HELD.standing('F-1', [row], { pr: 7, ownerRecord: () => ({ ok: true, inputs: [HELD.sentence('F-1', 7)], ...v }) });
   assert.equal(at({}).record, 'dec-chief-of-staff-000001');
   assert.equal(at({ home: '/x/house' }).record, 'dec-chief-of-staff-000001 (in the operator records of /x/house, whose Chief of Staff serves this project)');
+});
+
+test('whether a record was taken back is judged in one place', () => {
+  const found = [];
+  for (const dir of ['scripts', 'scripts/lib', 'hooks/scripts']) for (const f of fs.readdirSync(path.join(__dirname, '..', dir)).filter((x) => x.endsWith('.js') && !x.endsWith('.test.js'))) if (/revoked\|superseded/.test(fs.readFileSync(path.join(__dirname, '..', dir, f), 'utf8'))) found.push(f);
+  assert.deepEqual(found, ['gate-context.js']);
 });
 
 test('every gate that asks for the owner\'s record says what it is about', () => {

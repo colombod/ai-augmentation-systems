@@ -251,7 +251,7 @@ test('team-role set-cap builders: a revoked record, an agent\'s words and a bare
   assert.equal(p.team().budget.builders_cap, 4);
   p.git('reset', '-q', '--hard', 'HEAD~1');
   const cases = [
-    [v({ notes: ['revoked by dec-x-2'] }), /dec-x-1 was revoked or superseded/],
+    [v({ notes: ['revoked by dec-x-2'] }), /dec-x-1 was taken back by the owner \(dec-x-2\)/],
     [v({ chain: [{ kind: 'decision', quote: 'yes' }, { kind: 'input', source: 'agent', text: 'raise it' }] }), /rests on a agent message, not the owner's words/],
     [v({ chain: [{ kind: 'decision', quote: 'yes' }] }), /rests on no captured input from the owner/],
     [v({ chain: [{ kind: 'question', quote: 'yes' }, human] }), /dec-x-1 is not an owner decision/],

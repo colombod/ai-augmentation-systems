@@ -35,7 +35,7 @@
 // the next free builder-<k>, and a lower count retires the newest. It refuses a count above
 // budget.builders_cap, naming the cap. The cap is the
 // owner's to raise: `set-cap builders <n>` takes a decision record and writes the cap only when that
-// record verifies as the owner's own decision (lib/gate-context.js ownerRecord), not revoked or superseded.
+// record verifies as the owner's own decision (lib/gate-context.js ownerRecord), not taken back or replaced.
 //
 // Where it writes: in a role session (a directory holding .delivery-role.json), the role's own clone
 // (<role dir>/project), never the shared checkout the marker and DELIVERY_PROJECT_ROOT name: every role
@@ -349,7 +349,6 @@ function capRecordProblem(root, record, verifyRecord) {
   const owner = require('./lib/gate-context.js').ownerRecord(root, record, (at, id) => { const r = verify(at, id); if (at === root) v = r; return r; }, { about: { project: true } });
   if (!owner.home) {
     if (!v || !v.ok) return `${record} does not verify (${v ? v.code || v.error : 'no result'})`;
-    if ((v.notes || []).some((x) => /revoked|superseded/.test(x))) return `${record} was revoked or superseded`;
   }
   if (!owner.ok) return owner.why;
   if (owner.head.kind !== 'decision') return `${record} is not an owner decision`;
