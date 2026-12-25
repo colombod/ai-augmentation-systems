@@ -161,18 +161,17 @@ async function main(argv, { cwd = process.cwd(), env = process.env, who: given, 
 // ---- the Chief of Staff's day (lib/daily-plan.js) ----
 // The headline of building.js for what this Chief of Staff answers for: its own project and each product it serves
 // (the products on this host's list whose committed team.json names it in served_by, as upgrade-teams.js and the
-// owner's stop read them): beads in progress against the sessions that are open. "Nothing is being built" said of
+// owner's stop read them): beads in progress against the sessions that are open (open: the list, as daily() read it). "Nothing is being built" said of
 // the caller's project alone was false while a served product's builder worked. With more than one product the
 // line names them; when the served products could not be listed it names the one project it read and says why.
 // A read that fails is said, never skipped. building: { live, roots, rootDeps, ...deps } for a test (roots: the
 // products to read, the caller's own first; rootDeps: the host list to find them in; neither: the caller's own
 // alone); a test run without `building` has no line.
-function buildingLine(who, { bd, now, building = {}, env }) {
+function buildingLine(who, { bd, now, building = {}, open, env }) {
   const B = require('./building.js');
   const path = require('path');
   try {
-    let live = building.live;
-    if (live === undefined) live = require('./watchdog.js').liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env);
+    const live = building.live !== undefined ? building.live : open;
     const at = now ? Date.parse(now) : Date.now();
     let roots = [who.root];
     let unlisted = null;
@@ -218,9 +217,13 @@ function daily(cmd, who, { bd: givenBd, now, budget, budgetOpts, gh, ci, json, l
   }
   if (cmd === 'today' && who.roleId !== 'chief-of-staff') return { code: 1, out: 'plan.js: the Chief of Staff writes the day\'s plan.\nMessage the Chief of Staff, or read it: `plan.js routed`' };
   const bd = givenBd || require('./lib/bd.js').onceBd(require('./lib/bd.js').makeBd({ cwd: who.root }));
+  // the open sessions, read once: for the stalls, and for what is being built. A test run that hands in none reads none
+  // (it would read this host's real ones).
+  const quietRun = building === undefined && require('./lib/service-directory.js').isTestRun(env);
+  const live = building && building.live !== undefined ? building.live : quietRun ? undefined : require('./watchdog.js').liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env);
   let f;
   // a record that cannot be read refuses the plan and the brief: no snapshot from a failed read (B2)
-  try { f = DP.facts(who.root, { bd, team: who.team, now, gh, ci, budget, budgetOpts, pending }); } catch (err) {
+  try { f = DP.facts(who.root, { bd, team: who.team, now, gh, ci, budget, budgetOpts, pending, live }); } catch (err) {
     if (!(err instanceof DP.ReadError)) throw err;
     return { code: 1, out: `plan.js: ${err.message}.\nCheck: \`${err.hint}\`` };
   }
@@ -232,14 +235,14 @@ function daily(cmd, who, { bd: givenBd, now, budget, budgetOpts, gh, ci, json, l
     // what is really running now (building.js's first line) is part of the brief, so the reply is the brief as
     // printed and nothing about what is being built is added from memory; it takes one of the lines. A test run
     // that does not inject `building` gets the brief without it (it would read this host's real sessions).
-    if (building === undefined && require('./lib/service-directory.js').isTestRun(env)) return { code: 0, out: withGlass(DP.brief(f, { prev: DP.previous(who.root, DP.today(now)), limit })).join('\n') };
+    if (quietRun) return { code: 0, out: withGlass(DP.brief(f, { prev: DP.previous(who.root, DP.today(now)), limit })).join('\n') };
     // The limit is the number of lines printed, the line on what is running included. One line: the outcome
     // line with the offer, and nothing on what is running (there is no line for it, and none is added). Two: the
     // outcome, then what is running with the offer on the same line. Three and more: outcome, what is running,
     // then the rest, the offer last.
     const prev = DP.previous(who.root, DP.today(now));
     if (limit === 1) return { code: 0, out: withGlass(DP.brief(f, { prev, limit: 1 })).join('\n') };
-    const say = buildingLine(who, { bd, now, building: building || {}, env });
+    const say = buildingLine(who, { bd, now, building: building || {}, open: live, env });
     const lines = withGlass(DP.brief(f, { prev, limit: Math.max(2, limit - 1) }));
     if (limit === 2) return { code: 0, out: [lines[0], `${say} ${lines[lines.length - 1]}`].join('\n') };
     return { code: 0, out: [lines[0], say, ...lines.slice(1)].join('\n') };

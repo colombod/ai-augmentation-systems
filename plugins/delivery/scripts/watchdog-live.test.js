@@ -422,3 +422,132 @@ test('a role that goes on writing while its item says nothing is said past three
   // one that stopped is a stall, and one that waits for an answer has its own line: never both
   for (const [at, status, kind] of [[NOW - 7 * H, 'idle', 'quiet'], [NOW - 3 * H, 'waiting', 'waits'], [NOW - 40 * MIN, 'idle', 'assigned']]) assert.deepEqual(run(7, at, status).r.stalls.map((s) => s.kind), [kind]);
 });
+
+test('after an update a role is woken only where something waits for it; the others are one line together, and a session that is gone still shows', () => {
+  const at = NOW - 15 * MIN;
+  const cos = 'chief-of-staff';
+  // the update restarted these at `at`; each has an open session with no turn since. more: what waits
+  const after = ({ beads = [], sessions = {}, rows = {}, facts = {}, tell, quiet } = {}) => {
+    const h = team(beads);
+    if (tell) require('./lib/inbox.js').queue(h.root, { to: tell, from: 'x', summary: 's', message: 'look at this', at: iso(NOW - 5 * MIN), quiet });
+    const live = [];
+    for (const i of [DM, 'builder-1', 'builder-2', cos]) {
+      fs.mkdirSync(h.roleDir(i), { recursive: true });
+      require('./lib/team-revive.js').record(h.root, { type: 'restart', at: iso(at), instance: i, pid: 1, session_id: `session_${i}`, from: '0.1.0', to: '0.2.0', ...rows[i] });
+      wrote(h, i, `s-${i}`, at + 6e3, [say(NOW - 9 * H)]);
+      if (sessions[i] !== null) live.push(open(h, i, `s-${i}`, sessions[i] || 'idle', at + 4e3));
+    }
+    const r = check(h, live, facts);
+    return { r, started: r.stalls.filter((s) => s.kind === 'started').map((s) => s.target), wakes: WD.plan(r, { root: h.root, now: iso(NOW), alive: () => false }).wakes, text: lines(r) };
+  };
+  const calm = (...who) => `Restarted with no turn since: ${who.join(', ')}. Nothing assigned to them can move now, no message is kept for them and no run of theirs was lost, so they are not woken.`;
+  const none = after();
+  assert.deepEqual([none.r.stalls, none.wakes], [[], []]);
+  assert.equal(none.text, `No stall: work is moving.\n${calm(DM, 'builder-1', 'builder-2', cos)}`);
+  // work it can move, a lost run, a message: that role alone, in one wake; the rest stay on the line
+  const one = (o, who, also) => {
+    const x = after(o);
+    assert.deepEqual(x.wakes.map((w) => w.target), [who], x.text);
+    assert.deepEqual(x.started, [who]);
+    assert.equal(x.wakes[0].prompt.split('has had no turn yet').length, 2, 'told of its restart once');
+    assert.match(x.wakes[0].prompt, also);
+    assert.ok(x.text.endsWith(calm(...[DM, 'builder-1', 'builder-2', cos].filter((i) => i !== who))), x.text);
+  };
+  one({ beads: [held('ex-a')] }, 'builder-1', /ex-a is assigned to you and waiting/);
+  one({ rows: { 'builder-1': { cut: ['Run the suite'] } } }, 'builder-1', /cut off what you had going in the background: Run the suite/);
+  one({ tell: 'builder-2' }, 'builder-2', /look at this/);
+  // what an earlier wake told a role comes again at its own pace, not at each update; a role that was down is told all
+  const lead = (type, told) => { const r = WD.stalls({ now: iso(NOW), beads: [held('ex-a', 'builder-1', { notes: 'Blocked: waits for a key', updated_at: iso(NOW - 5 * H), created_at: iso(NOW - 5 * H) })], wakes: told ? [{ at: iso(NOW - 3 * H), keys: told }] : [], starts: [{ type, instance: DM, at: iso(at) }], sessions: [{ instance: DM, role: DM, open: 'idle', lastTurn: NOW - 2 * H, lastActive: at }] }); return [r.stalls.map((s) => s.kind), r.calm]; };
+  const key = WD.stalls({ now: iso(NOW), beads: [held('ex-a', 'builder-1', { notes: 'Blocked: waits for a key', updated_at: iso(NOW - 5 * H), created_at: iso(NOW - 5 * H) })], sessions: [{ instance: DM, role: DM }] }).stalls[0].key;
+  assert.match(key, /^blocked:ex-a:/);
+  assert.deepEqual(lead('restart'), [['started', 'quiet'], undefined]);
+  assert.deepEqual(lead('restart', [key]), [['quiet'], undefined], 'its own line says it, and the one line does not say that nothing waits');
+  assert.deepEqual(lead('start', [key]), [['started', 'quiet'], undefined]);
+  // work nobody can move, or that waits for its review, is nothing to wake its holder for
+  assert.deepEqual(after({ beads: [held('ex-a', 'builder-1', { notes: `Blocked: waits for a key ${iso(NOW - 30 * MIN)}` })] }).started, []);
+  // restarted minutes ago, so the rules that wait ten minutes are silent yet: what waits still counts
+  const soon = (beads, ready = []) => WD.stalls({ now: iso(NOW), beads, ready, starts: [{ type: 'restart', instance: 'builder-1', at: iso(NOW - 5 * MIN) }], sessions: [{ instance: 'builder-1', role: 'builder', open: 'idle', lastTurn: NOW - H, lastActive: NOW - 5 * MIN }] });
+  const story = { id: 'ex-s', status: 'open', labels: ['story'], updated_at: iso(NOW - H) };
+  assert.deepEqual(soon([held('ex-a')]).stalls.map((s) => s.kind), ['started']);
+  assert.deepEqual(soon([story, held('ex-z', 'builder-9')], [story]).stalls.map((s) => s.kind), ['started']);
+  assert.deepEqual(soon([held('ex-z', 'builder-9')]).stalls, []);
+  // a session that ended at its start, and one nobody could look for, are told and handled as before
+  const dead = after({ sessions: { 'builder-1': null } });
+  assert.deepEqual([dead.started, dead.wakes.map((w) => w.target)], [['builder-1'], ['builder-1']]);
+  assert.match(dead.text, /^Started with no turn: builder-1 was started by the team revive at .* and has done nothing since\.$/m);
+  assert.ok(dead.text.endsWith(calm(DM, 'builder-2', cos)), dead.text);
+  // one that is busy, or whose status is not known, keeps its own line: nobody can say that it only waits
+  for (const status of ['busy', 'starting']) {
+    const x = after({ sessions: { [cos]: status } });
+    assert.deepEqual(x.started, [cos], status);
+    assert.match(x.text, /^Started with no turn: chief-of-staff was started by the team revive at .* and has done nothing since\.$/m);
+    assert.ok(x.text.endsWith(calm(DM, 'builder-1', 'builder-2')), x.text);
+  }
+  // a quiet message is no reason to wake a role, but its first turn is where it goes: the line never says that none is kept
+  one({ tell: 'builder-2', quiet: true }, 'builder-2', /look at this/);
+});
+
+test('after an update a Reality Checker is woken for a ready check it may claim, asked for as its own; not for one it cannot, nor for a blocked one it holds', () => {
+  const check = (id, more = {}) => ({ id, status: 'open', labels: ['reality-check'], updated_at: iso(NOW - H), created_at: iso(NOW - H), ...more });
+  const RC = 'reality-checker';
+  const run = ({ beads, ready = beads.filter((b) => b.status === 'open'), claimable, who = [RC] }) => {
+    const r = WD.stalls({ now: iso(NOW), beads, ready, ...(claimable ? { claimable } : {}), starts: who.map((i) => ({ type: 'restart', instance: i, at: iso(NOW - 15 * MIN) })), sessions: who.map((i) => ({ instance: i, role: i.startsWith(RC) ? RC : 'builder', open: 'idle', lastTurn: NOW - 9 * H, lastActive: NOW - 15 * MIN })) });
+    return r.stalls.filter((s) => s.kind === 'started').map((s) => s.target);
+  };
+  assert.deepEqual(run({ beads: [check('ex-c')] }), [RC]);
+  assert.deepEqual(run({ beads: [check('ex-c')], who: ['builder-1'] }), [], 'a check is no work for a builder');
+  const asked = [];
+  assert.deepEqual(run({ beads: [check('ex-c'), check('ex-d')], claimable: (b, role) => { asked.push([b.id, role]); return b.id === 'ex-d'; } }), [RC]);
+  assert.deepEqual(asked, [['ex-c', RC], ['ex-d', RC]]);
+  for (const beads of [[], [check('ex-c', { assignee: 'dev@pc/other' })], [check('ex-c', { status: 'closed' })], [check('ex-c', { notes: `Blocked: waits for a key ${iso(NOW - 30 * MIN)}` })]]) assert.deepEqual(run({ beads }), [], JSON.stringify(beads));
+  assert.deepEqual(run({ beads: [check('ex-c')], ready: [] }), [], 'one that waits on another item');
+  assert.deepEqual(run({ beads: [check('ex-c')], claimable: () => false }), []);
+  // holding one that cannot move, with another ready
+  const stuck = check('ex-h', { status: 'in_progress', assignee: `dev@pc/${RC}`, notes: `Blocked: waits for a key ${iso(NOW - 30 * MIN)}` });
+  assert.deepEqual(run({ beads: [stuck, check('ex-c')] }), [RC]);
+  assert.deepEqual(run({ beads: [stuck] }), []);
+  // one check is a reason for one of them
+  assert.deepEqual(run({ beads: [check('ex-c')], who: [`${RC}-1`, `${RC}-2`] }), [`${RC}-1`]);
+});
+
+test('a second update before the role\'s next turn does not forget the run the first cut off', () => {
+  const role = (starts, more = {}) => {
+    const r = WD.stalls({ now: iso(NOW), beads: [], starts: starts.map(([min, cut, type = 'restart']) => ({ type, instance: DM, at: iso(NOW - min * MIN), ...(cut ? { cut } : {}) })), sessions: [{ instance: DM, role: DM, open: 'idle', lastTurn: NOW - 9 * H, lastActive: NOW - 15 * MIN, ...more }], ...(more.wakes ? { wakes: more.wakes } : {}) });
+    return r.stalls.filter((s) => s.kind === 'started').map((s) => (/in the background: (.*?)\. Its result/.exec(s.prompt) || [])[1]);
+  };
+  assert.deepEqual(role([[40, ['Run the suite']], [15]]), ['Run the suite']);
+  assert.deepEqual(role([[40, ['Run the suite']], [15, ['Watch the build']]]), ['Run the suite; Watch the build']);
+  assert.deepEqual(role([[40, ['Run the suite'], 'start'], [15, ['Run the suite']]]), ['Run the suite'], 'named once');
+  assert.deepEqual(role([[40, ['Run the suite']], [15]], { lastTurn: NOW - 30 * MIN }), [], 'it had a turn after that one');
+  // with no turn to read: what a wake told it is not told again, nor one of days ago
+  const none = { lastTurn: -Infinity };
+  assert.deepEqual(role([[40, ['Run the suite']], [15]], none), ['Run the suite']);
+  assert.deepEqual(role([[40, ['Run the suite']], [15]], { ...none, wakes: [{ at: iso(NOW - 35 * MIN), keys: [`started:${DM}:${iso(NOW - 40 * MIN)}`] }] }), []);
+  assert.deepEqual(role([[72 * 60, ['Run the suite']], [15]], none), []);
+});
+
+test('the day\'s plan reads the same open sessions as check: a role with nothing waiting is no stall in it', async () => {
+  const h = team([]);
+  for (const i of [DM, 'chief-of-staff']) {
+    fs.mkdirSync(h.roleDir(i), { recursive: true });
+    require('./lib/team-revive.js').record(h.root, { type: 'restart', at: iso(NOW - 15 * MIN), instance: i, pid: 1, session_id: `session_${i}`, from: '0.1.0', to: '0.2.0' });
+    wrote(h, i, `s-${i}`, NOW - 15 * MIN, [say(NOW - 9 * H)]);
+  }
+  const live = [DM, 'chief-of-staff'].map((i) => open(h, i, `s-${i}`, 'idle', NOW - 15 * MIN));
+  assert.match(lines(check(h, live)), /^Restarted with no turn since: /m);
+  const who = { root: h.root, team: require('./lib/manifest.js').loadManifest(h.root).team, roleId: 'chief-of-staff', instance: 'chief-of-staff' };
+  const today = async (more) => { const r = await require('./plan.js').main(['today'], { who, bd: store(h), budget: { set: false }, ci: { red: false }, now: iso(NOW), ...more }); assert.equal(r.code, 0, r.out); return r.out; };
+  assert.doesNotMatch(await today({ building: { live } }), /Started with no turn/);
+  assert.match(await today({ building: { live: live.slice(0, 1) } }), /chief-of-staff was started by the team revive/, 'one that is not open is still a stall there');
+});
+
+test('whether a ready check may be claimed is asked for as the Reality Checker\'s, not as a builder\'s', () => {
+  const RC = 'reality-checker';
+  const shipped = { id: 'ex-s', title: 'S', status: 'in_progress', labels: ['story', 'state-deployed'], metadata: { deployed_sha: 'd478aa11' }, updated_at: iso(NOW - MIN), created_at: iso(NOW - H) };
+  const h = team([shipped, { id: 'ex-c', title: 'Check S', status: 'open', parent: 'ex-s', labels: ['reality-check'], metadata: { reality_check_for: 'ex-s' }, updated_at: iso(NOW - H), created_at: iso(NOW - H) }]);
+  fs.mkdirSync(h.roleDir(RC), { recursive: true });
+  require('./lib/team-revive.js').record(h.root, { type: 'restart', at: iso(NOW - 15 * MIN), instance: RC, pid: 1, session_id: 'session_r', from: '0.1.0', to: '0.2.0' });
+  wrote(h, RC, 's-r', NOW - 15 * MIN, [say(NOW - 9 * H)]);
+  const r = check(h, [open(h, RC, 's-r', 'idle', NOW - 15 * MIN)], { ci: { red: true, since: iso(NOW - H) } });
+  assert.deepEqual(r.stalls.filter((s) => s.kind === 'started').map((s) => s.target), [RC], lines(r));
+});
