@@ -31,7 +31,7 @@ test('R-44: a sign-in step with exact steps is queued, shown in the daily batch 
   assert.equal(added.code, 0, added.out);
   const id = added.out.split(':')[0];
   const batch = run(root, 'chief-of-staff', ['list']).out.split('\n');
-  assert.deepEqual(batch.slice(0, 3), ['1 thing only you can do today:', '1. Sign in to the Vault website in Edge (Edge on your PC)', '   Steps: Open the Vault website and sign in with any method you use']);
+  assert.deepEqual(batch.slice(0, 3), ['1 thing only you can do today:', '1. Sign in to the Vault website in Edge (Edge on your PC), open 0 min', '   Steps: Open the Vault website and sign in with any method you use']);
   const done = run(root, 'chief-of-staff', ['done', id]);
   assert.match(done.out, /Check it now: curl -s https:\/\/example\.com\/health/);
   assert.equal(run(root, 'chief-of-staff', ['done', id]).code, 1);
@@ -111,7 +111,6 @@ test('459t.48: without the refusal, the owner\'s yes and a live role the relay s
   const no = (over, why, extra) => { const r = s.add(over, extra); assert.equal(r.code, 1, r.out); assert.match(r.out, why); };
   no({ role: null }, /needs --role/);
   no({ refusal: null }, /needs --refusal/);
-  no({ record: null }, /needs --record/);
   no({ bead: null }, /needs --bead/);
   no({ record: s.record('yes, put the old cart page live', ['x-2']) }, /not the owner's yes to this change: .* is not about x-1, its scope does not name it: ask the owner about this change/);
   no({ kind: 'account' }, /is --kind consent/);
@@ -130,7 +129,7 @@ test('459t.48: without the refusal, the owner\'s yes and a live role the relay s
   // the relay written by hand is still refused, and the refusal names the way in
   const hand = s.add({ role: null, refusal: null, record: null }, ['--where', 'in the builder session', '--steps', 'type yes']);
   assert.equal(hand.code, 1);
-  assert.match(hand.out, /relay into another session.*--role, --refusal .* and --record/);
+  assert.match(hand.out, /relay into another session.*--role, --refusal .* and --bead/);
 });
 
 test('459t.48: a second open step for the same role and item is refused and names the open one', () => {
@@ -138,7 +137,7 @@ test('459t.48: a second open step for the same role and item is refused and name
   const first = s.add().out.split(':')[0];
   const again = s.add();
   assert.equal(again.code, 1, again.out);
-  assert.ok(again.out.includes(`${first} is already open for product-manager and x-1`), again.out);
+  assert.ok(again.out.includes(`${first} is already open for product-manager (x-1)`), again.out);
   assert.equal(s.open().length, 1);
   assert.equal(run(s.root, 'chief-of-staff', ['done', first]).code, 0);
   assert.equal(s.add().code, 0, 'a closed step is no bar');
@@ -351,4 +350,61 @@ test('459t.56: what has the owner use a shell is refused, and a web step passes'
     [what, 'the Terminal app of the card provider', steps], [what, where, 'Claude app: open Settings'], [what, where, 'Run claude.ai in the browser']]) {
     assert.deepEqual(step(w, at, how), {}, `${w} | ${at} | ${how}`);
   }
+});
+
+// 459t.48: asked once, in the chat that does the step
+test('459t.48: without a record the step is the question, and the phone line asks it with the step\'s product and the link', () => {
+  const s = linked();
+  const r = s.add({ record: null });
+  assert.equal(r.code, 0, r.out);
+  const [row] = s.open();
+  assert.equal(row.phone, `x: Put the new search page on the live site? Answer Yes or No in the chat at this link: ${LINK}`);
+  assert.equal(row.steps, 'Claude Code holds this until you say yes in that chat. Open the chat "product-manager@x" in the Claude app and answer the question at the end of its last message with Yes or No.');
+  assert.ok(r.out.includes(`\nFor their phone: ${row.phone}\n`), r.out);
+  assert.equal(row.record, undefined);
+  const bare = refusedSetup();
+  bare.add({ record: null });
+  assert.equal(bare.open()[0].phone, 'x: Put the new search page on the live site? Answer Yes or No in the chat product-manager@x');
+});
+
+test('459t.48: the question on the phone is at most 200 characters, never cut, and holds no personal data', () => {
+  const s = linked();
+  const room = 200 - `x: ? Answer Yes or No in the chat at this link: ${LINK}`.length;
+  const long = s.add({ record: null, what: 'a'.repeat(room + 1) });
+  assert.equal(long.code, 1, long.out);
+  assert.match(long.out, new RegExp(`at most ${room} characters fit`));
+  const personal = s.add({ record: null, what: `Send the list to ${['someone', 'somewhere.net'].join('@')}` });
+  assert.equal(personal.code, 1, personal.out);
+  assert.match(personal.out, /holds personal data/);
+  assert.deepEqual(s.open(), []);
+  assert.equal(s.add({ record: null, what: 'a'.repeat(room) }).code, 0);
+  assert.equal(s.open()[0].phone.length, 200);
+});
+
+test('459t.48: one open refused step per role, whatever the item, and list says how long it is open', () => {
+  const s = refusedSetup();
+  const first = s.add({ record: null }).out.split(':')[0];
+  const other = s.add({ record: null, bead: 'x-2' });
+  assert.equal(other.code, 1, other.out);
+  assert.ok(other.out.includes(`${first} is already open for product-manager (x-1)`), other.out);
+  const later = (min) => new Date(Date.parse(s.open()[0].at) + min * 60000).toISOString();
+  for (const [min, said] of [[5, '5 min'], [185, '3 h'], [3 * 1440, '3 days']]) {
+    for (const argv of [['list'], ['list', '--all']]) assert.match(run(s.root, 'chief-of-staff', argv, { now: later(min) }).out, new RegExp(`open ${said}`), argv.join(' '));
+  }
+});
+
+test('459t.48: personal data in --what is refused with a record too', () => {
+  const s = refusedSetup();
+  const r = s.add({ what: `Send the list to ${['someone', 'somewhere.net'].join('@')}` });
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /holds personal data/);
+});
+
+test('459t.48: a relay into a named chat is a relay too, and a web chat is not', () => {
+  const Q = require('./lib/owner-queue.js');
+  const step = (where, steps) => Q.stepProblem({ kind: 'account', what: 'Approve the change', where, steps });
+  assert.match(String(step('the chat "delivery-lead@prod" in the Claude app', 'answer Yes there').problem), /relay/);
+  assert.match(String(step('Claude app', 'answer Yes in chat builder-1@ex').problem), /relay/);
+  for (const [where, steps] of [['the support chat on the provider site', 'ask to close the account'], ['the provider chat', `write from your address`], ['claude.ai chat', 'open a chat and sign in'],
+    ['the provider site', `Use the chat ${['support', 'provider.net'].join('@')} links to`]]) assert.deepEqual(step(where, steps), {}, where);
 });

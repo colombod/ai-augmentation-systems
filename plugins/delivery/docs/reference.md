@@ -512,7 +512,11 @@ is refused, so a match naming text the output never shows is caught before a run
 names each match's mode (`match (literal): ...` or `match (regex): /.../`), and so does the run's capture.
 `verify-run.js` reads the match in the mode stored with the step; a step refined before modes passes when
 its text is found as written or its pattern matches, so regex characters in it cannot fail a passing run
-and the patterns already stored keep working. Each new command is checked without being run (refine runs no product code): it refuses, and
+and the patterns already stored keep working. A pattern holds when it matches the whole of stdout or,
+when it starts with `^`, one non-blank line by itself: `^0$` means "some line is 0", not "stdout is 0"
+(for that, check the whole in the command). A pattern with a negative lookaround, a negated class (`[^`,
+`\S`, `\D`, `\W`) or a line break is read against the whole only, and a `$` with no `^` before it is the
+end of stdout. Refine says which for an anchored pattern. Each new command is checked without being run (refine runs no product code): it refuses, and
 saves nothing, a command whose `DELIVERY_TEST_FILES` names a path that is not a file under the plugin
 root (a relative path counts only after a `cd` that says where it runs; otherwise name it
 `${DELIVERY_PLUGIN_ROOT}/...`); with `--from`, one refused command keeps every other one in the file from
@@ -1280,8 +1284,8 @@ The owner runs the enterprise; the Chief of Staff runs the team for the owner (R
   connection inside an owner-only step is fine. A step that has the owner use a terminal or a shell, or type a shell command, is refused
   (a `secret` step excepted), and an open one is marked in `list`. One relay is listed: a step that Claude Code's own permission
   check refused in a role's session, because only the owner can say yes there. `add --kind consent --what
-  '<the change>' --role <role> --refusal '<exact text>' --record <dec-id> --bead <id>` takes it when the text is that
-  check's refusal, the record is the owner's yes scoped to that item, the role is live and no step is already open for that role and item; the plugin writes what the owner said yes to (from the record), the chat to open and
+  '<the change>' --role <role> --refusal '<exact text>' [--record <dec-id>] --bead <id>` takes it when the text is that
+  check's refusal, a record, when given, is the owner's yes scoped to that item, the role is live and no other such step is open for that role. Without a record the step is the question itself: the owner answers Yes or No in that chat, and the phone line names the step's product and the change (nothing cut, no personal data); the plugin writes what the owner said yes to (from the record), the chat to open and
   the words to write there. It also prints a line for the phone with the same words and the link (at most 200
   characters; a `--what` that does not fit is refused with the room there is) and whether a session of the role runs now. `done` closes it once the role reports it. `owner-queue.js list` is the daily batch;
   `owner-queue.js done <id>` closes a step and prints its read-back. `withdraw <id> --reason '<why>'` takes an open step off the queue

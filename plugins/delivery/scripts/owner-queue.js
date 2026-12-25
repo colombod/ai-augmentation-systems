@@ -3,7 +3,7 @@
 //   owner-queue.js add --kind signin|consent|payment|secret|account|decision --what '<one action>'
 //     --where '<app or place>' --steps '<exact steps>' [--expect '<what they see>'] [--check '<read-back command>']
 //     [--bead <id>] [--about scope|money|irreversible --question q-...]   (decision steps)
-//   owner-queue.js add --kind consent --what '<the change>' --role <role> --refusal '<exact text>' --record <dec-id> --bead <id>
+//   owner-queue.js add --kind consent --what '<the change>' --role <role> --refusal '<exact text>' [--record <dec-id>] --bead <id>
 //     a step Claude Code's permission check refused in that role's session: the plugin writes --where and --steps
 //   owner-queue.js list [--all] [--json]      the daily batch: every open step with its exact steps
 //   owner-queue.js done <o-id>                after the owner says done; prints the read-back to run
@@ -16,7 +16,7 @@ const path = require('path');
 const Q = require('./lib/owner-queue.js');
 const { whoAmI } = require('./lib/gate-context.js');
 
-const USAGE = "usage: owner-queue.js add --kind <kind> --what '<one action>' --where '<place>' --steps '<exact steps>' [--expect ..] [--check ..] [--bead ..] [--about .. --question q-..] | add --kind consent --what '<the change>' --role <role> --refusal '<exact text>' --record <dec-id> --bead <id> | list [--all] [--json] | done <o-id> | withdraw <o-id> --reason '<why>'   (each: [--project <a product you serve>])";
+const USAGE = "usage: owner-queue.js add --kind <kind> --what '<one action>' --where '<place>' --steps '<exact steps>' [--expect ..] [--check ..] [--bead ..] [--about .. --question q-..] | add --kind consent --what '<the change>' --role <role> --refusal '<exact text>' [--record <dec-id>] --bead <id> | list [--all] [--json] | done <o-id> | withdraw <o-id> --reason '<why>'   (each: [--project <a product you serve>])";
 const VALUE = ['--kind', '--what', '--where', '--steps', '--expect', '--check', '--bead', '--about', '--question', '--role', '--refusal', '--record', '--reason', '--project'];
 
 function parse(argv) {
@@ -60,7 +60,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, now, who: given, q
   if (cmd === 'list') {
     const steps = a.all ? Q.list(who.root) : Q.open(who.root);
     if (a.json) return { code: 0, out: JSON.stringify(steps, null, 2) };
-    return { code: 0, out: (a.all ? steps.map((s) => `${s.id}  ${s.kind}  ${s.withdrawn_at ? `withdrawn ${s.withdrawn_at} by ${s.withdrawn_by}: ${s.withdrawn_why}` : s.done_at ? `done ${s.done_at}` : 'open'}  ${s.what}${!s.done_at && !s.withdrawn_at && Q.needsTerminal(s) ? Q.TERMINAL_MARK : ''}`) : Q.batchLines(steps)).join('\n') };
+    return { code: 0, out: (a.all ? steps.map((s) => `${s.id}  ${s.kind}  ${s.withdrawn_at ? `withdrawn ${s.withdrawn_at} by ${s.withdrawn_by}: ${s.withdrawn_why}` : s.done_at ? `done ${s.done_at}` : `open ${Q.age(s.at, now)}`}  ${s.what}${!s.done_at && !s.withdrawn_at && Q.needsTerminal(s) ? Q.TERMINAL_MARK : ''}`) : Q.batchLines(steps, now)).join('\n') };
   }
   if (cmd !== 'add' && !(['done', 'withdraw'].includes(cmd) && id)) return { code: 2, out: USAGE };
   if (cmd === 'withdraw' && who.roleId) {
