@@ -3,8 +3,7 @@
 // gate holds it) or "none". The role gate asks before a deploy whether the owner's pause holds (hooks/scripts/role-gate.js).
 // A match: a call whose program has the first word's name and whose other words follow in order, whatever stands between.
 // npx <program> is read as the program, a shell running a script as the script; a dry run is no deploy. With services
-// named, a call that names other ones only is no deploy. What the gate's reader does not see (a command held in a
-// variable, inside a script or ssh) is not seen here either.
+// named, a call that names other ones only is no deploy. It reads the command as written: it prevents a mistake, not intent.
 const path = require('path');
 
 const name = (w) => path.basename(String(w || ''));

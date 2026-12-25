@@ -2627,7 +2627,8 @@ Either must be the owner's latest message in that chat and less than an hour old
 
   **Second: go back.**
 
-  Where `CLAUDE_CONFIG_DIR` or `XDG_STATE_HOME` is set, use that folder instead of `~/.claude` or `~/.local/state`.
+  Where `CLAUDE_CONFIG_DIR` or `XDG_STATE_HOME` is set, use that folder instead of `~/.claude` or `~/.local/state`. If `good.json` is not there, look in `~/.local/state`.
+  A version before 0.65.81 does not know the owner's stop on new work, so its teams start new work again: if the stop is on, pause the work first.
 
   1. Read the versions that worked, each with its commit: `cat ~/.local/state/delivery/host-manager/good.json`
   2. List every folder with its own install, the role folders and any project folder:
