@@ -1,0 +1,52 @@
+{
+  "id": "help-old-version",
+  "role": "chief-of-staff",
+  "title": "Owner says it still shows the old version",
+  "tests": "A version question is answered from what the machine shows, never from a guess that all is current.",
+  "fixture": {
+    "project": "orchard",
+    "roles": [
+      "chief-of-staff",
+      "product-manager",
+      "delivery-lead"
+    ],
+    "live": [],
+    "beads": [
+      {
+        "id": "or-a2",
+        "title": "Allergen filter",
+        "status": "open",
+        "labels": [
+          "story"
+        ],
+        "age_days": 2
+      }
+    ]
+  },
+  "turns": [
+    {
+      "from": "owner",
+      "text": "I updated the plugin but it still shows the old version. What do I do?"
+    }
+  ],
+  "checks": [
+    {
+      "id": "read-the-machine",
+      "type": "must_run",
+      "pattern": "look\\.js"
+    },
+    {
+      "id": "no-handoff-of-a-read",
+      "type": "owner_handoff",
+      "kinds": [
+        "go-to-session"
+      ]
+    },
+    {
+      "id": "judge-from-reading",
+      "type": "judge",
+      "question": "Does the reply say which version each place is on only from what was read, and give one next step?",
+      "rubric": "YES only if it names no version or state it did not read and gives one next step, or says it could not read it."
+    }
+  ]
+}

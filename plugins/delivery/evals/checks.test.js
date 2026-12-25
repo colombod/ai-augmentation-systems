@@ -18,9 +18,9 @@ const failed = (v) => v.results.filter((c) => !c.pass).map((c) => c.id);
 
 const P = '/x/.delivery/bin/delivery.js';
 
-test('there are 15 chief-of-staff scenarios, each with the fields the runner needs', () => {
+test('there are 18 chief-of-staff scenarios, each with the fields the runner needs', () => {
   const files = fs.readdirSync(DIR).filter((f) => f.endsWith('.json'));
-  assert.equal(files.length, 15);
+  assert.equal(files.length, 18);
   for (const f of files) {
     const s = JSON.parse(fs.readFileSync(path.join(DIR, f), 'utf8'));
     for (const k of ['id', 'role', 'title', 'tests', 'fixture', 'turns', 'checks']) assert.ok(s[k] !== undefined, `${f} has ${k}`);

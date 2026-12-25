@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // scripts/look.js — what is wrong with a team, what holds it, and what would put it right. Read only.
-//   look.js [--project <root>] [--json]
+//   look.js [--project <root>] [--json | --answer]
+// --answer: one of five answers for somebody who asks what to do, about the worst thing found (lib/look.js answer).
 // Run from the installed plugin, in any folder, by anybody: no role, no project stub. Without --project: every team on
 // this machine, in short. It writes nothing and starts nothing. Each part is read by a process of its own with its own
 // time limit, all beside each other, so a part that hangs, is missing or is damaged is named ("Could not read ...") and
@@ -12,7 +13,7 @@ const path = require('path');
 const { run, secs } = require('./lib/timed.js');
 const L = require('./lib/look.js');
 
-const USAGE = 'usage: look.js [--project <root>] [--json]';
+const USAGE = 'usage: look.js [--project <root>] [--json | --answer]';
 const LIMIT_MS = 18000;
 // the sessions are asked first, since three parts need them; then the rest, all at once
 const FIRST_MS = 6000;
@@ -21,9 +22,10 @@ const AT_ONCE = 24;
 const PARTS = Object.keys(L.PARTS);
 
 function parse(argv) {
-  const o = { json: false, project: null, part: null };
+  const o = { json: false, answer: false, project: null, part: null };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--json') o.json = true;
+    else if (argv[i] === '--answer') o.answer = true;
     else if (['--project', '--part'].includes(argv[i]) && argv[i + 1] && !argv[i + 1].startsWith('--')) { o[argv[i].slice(2)] = argv[i + 1]; i++; } else if (['-h', '--help'].includes(argv[i])) o.help = true;
     else throw new Error(`${argv[i]} is not understood`);
   }
@@ -59,7 +61,9 @@ async function look({ project = null, env = process.env, home = os.homedir(), sc
   // in the order of PARTS, whichever answered first
   const out = roots.map((root) => L.lookTeam({ root, parts: Object.fromEntries(PARTS.map((k) => [k, got.get(root)[k]])) }, ctx));
   const ok = [machine, ...out].every((x) => !x.problems.length && !x.unread.length);
-  return { ok, ms: Date.now() - from, teams: out, machine, text: L.render({ teams: out, machine, one: Boolean(project), scripts, tilde }).replace(inHome, '$1~/') };
+  const said = L.answer({ teams: out, machine });
+  const home2tilde = (text) => text.replace(inHome, '$1~/');
+  return { ok, ms: Date.now() - from, teams: out, machine, answer: said, answerText: home2tilde(L.renderAnswer(said)), text: home2tilde(L.render({ teams: out, machine, one: Boolean(project), scripts, tilde })) };
 }
 
 // the child: reads its one part and prints it. Nothing in this process can write a file.
@@ -84,8 +88,8 @@ if (require.main === module) {
   else if (o) {
     // read only: git takes no lock of its own to refresh what it knows, and gh keeps no note of its own version
     look({ project: o.project, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GH_NO_UPDATE_NOTIFIER: '1' } }).then((r) => {
-      const { text, ...facts } = r;
-      console.log(o.json ? JSON.stringify(facts, null, 2) : text);
+      const { text, answerText, ...facts } = r;
+      console.log(o.json ? JSON.stringify(facts, null, 2) : o.answer ? answerText : text);
       process.exitCode = r.ok ? 0 : 1;
     }, (err) => { console.error(`look.js: ${err.message}`); process.exitCode = 1; });
   }

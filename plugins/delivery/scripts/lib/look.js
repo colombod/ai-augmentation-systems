@@ -53,6 +53,12 @@ function teamProblems({ root, parts, now, scripts, tilde }) {
   const runs = (id) => Boolean(roles && roles.roles.some((r) => r.role === id && r.running));
   const by = (...ids) => { const up = ids.find(runs); return up ? `the ${title(up)}, who is running` : `the ${ids.map(title).join(' or the ')}${roles ? `, once started (${ids.length > 1 ? 'neither runs' : 'not running'})` : ''}`; };
 
+  // What help says in place of a step that installs the automatic job: today the job reads working sessions as silent,
+  // so installing it is not offered to somebody who asks what to do.
+  // a team may be served by another project's Chief of Staff, which `by` does not see
+  const instead = (next, who = chiefUp ? boss : by('chief-of-staff')) => { Object.assign(problems[problems.length - 1], { instead: { next, who } }); };
+  const byHand = 'The team does not wake by itself; leave it to a session of the team';
+
   // ---- the team file ----
   if (m && m.gone) { add(1, 'The project folder is not on this machine.', `there is no folder ${tilde(root)}`, "Put the folder back, or correct the path. Taking a team off the machine's list has no command yet", TERMINAL); return { problems, fine, dead: true }; }
   if (m && m.none) { add(1, 'There is no team in this folder.', `${tilde(root)} has no .delivery folder`, 'Name the project folder of a team; without --project, look shows every team on this machine', 'you'); return { problems, fine, dead: true }; }
@@ -118,6 +124,7 @@ function teamProblems({ root, parts, now, scripts, tilde }) {
     const room = !no && Number.isInteger(roles.room) && roles.room < can.length ? `; the limit on role sessions leaves room for ${roles.room} more` : '';
     add(!up.length || down.some((r) => r.role === 'delivery-lead') ? 1 : 2, what, `${cause}${also}${room}`, ...step);
     if (glass && glass.served && (!no || no.say)) problems[problems.length - 1].say = glass.say[lead.instance];
+    if (no && no.say && !glass.served) instead('Wait until then, and look again', NOBODY);
   } else if (roles && roles.roles.length) fine.push(down.length ? `${up.length} of ${s(roles.roles.length, 'role')}${roles.elsewhere ? ' of this machine' : ''} run${paused ? '' : ', and no work waits'}` : `all ${s(roles.roles.length, 'role')}${roles.elsewhere ? ' of this machine' : ''} run`);
   if (roles && roles.elsewhere) fine.push(`${s(roles.elsewhere, 'role')} of the team ${roles.elsewhere === 1 ? 'belongs' : 'belong'} to another machine, not read from here`);
   for (const r of up.filter((x) => x.twice)) add(2, `The ${title(r.instance)} runs twice.`, r.twice, 'Close one of the two sessions', TERMINAL);
@@ -131,6 +138,7 @@ function teamProblems({ root, parts, now, scripts, tilde }) {
     else if (job.timer && job.timer !== 'running') add(2, 'Nothing wakes, starts or upgrades this team by itself.', `the timer of its automatic job is ${job.timer === 'absent' ? 'not known to systemd' : 'stopped'}; ${pass}`, 'Install it again', ...again.slice(1));
     else if (silent || job.last === null) add(2, 'The automatic job does not run.', `${job.timer ? 'its timer is on, and ' : ''}${pass}`, 'Install it again', ...again.slice(1));
     else fine.push(`the automatic job ran ${ago(now - job.last)} ago`);
+    if (!job.installed || silent || job.last === null || (job.timer && job.timer !== 'running')) instead(byHand);
     if (job.installed && job.timerWhy) add(3, 'Whether the timer of the automatic job is on could not be asked.', job.timerWhy, 'Look again from a normal login on this machine', TERMINAL);
     const u = job.upgrade;
     const record = parts.versions && !parts.versions.ok && /install record/.test(parts.versions.why);
@@ -173,6 +181,7 @@ function teamProblems({ root, parts, now, scripts, tilde }) {
       add(3, `The project folder is not the same as the remote's ${fo.main}.`, `${fo.why ? `${stopAt(fo.why)} Now ` : ''}${off.join(', ')}${at}`,
         own ? `Publish or set aside what is only here, then go back to ${fo.main}` : fo.why ? 'Clear what it names; the hourly look then brings it up to date' : job && !job.installed ? 'Install the automatic job, which brings it up to date' : 'Nothing by hand: the hourly look brings it up to date',
         own || fo.why ? TERMINAL : job && !job.installed ? boss : 'the automatic job', own || fo.why ? `git -C ${q(tilde(root))} status` : null);
+      if (!own && !fo.why && job && !job.installed) instead('Leave it to a session of the team, which brings it up to date');
     } else fine.push(`the project folder is up to date with its remote${at || ', as last fetched; when that was is not known'}`);
   }
 
@@ -317,4 +326,48 @@ function render({ teams, machine, one, scripts, tilde }) {
   return out.join('\n');
 }
 
-module.exports = { q, title, lookTeam, lookMachine, render, PARTS };
+// ---- one answer, for somebody who asks what to do (look.js --answer, the help skill) ----
+// The choice among the five is made here, not by the model that words it.
+const ANSWERS = {
+  normal: 'This is normal.',
+  do: 'Do this one thing.',
+  session: 'A session of the team does this.',
+  unread: 'I could not read part of this, so whether anything is wrong is not known.',
+  nothing: 'I found nothing wrong in what I could read.',
+};
+const NOT_PROOF = 'That is not a proof that nothing is wrong, and reporting a fault from here is not possible yet.';
+
+// who takes the step: a session or the job of the team, or a person
+function kindOf(who) {
+  if (who === 'the automatic job') return 'normal';
+  return /^(the (Chief of Staff|Delivery Manager|Product Manager)\b|as said there)/.test(who) ? 'session' : 'do';
+}
+
+// From what lookTeam and lookMachine found: { kind, team, problem, pause, others, unread, read }. The worst problem of
+// all leads, the machine's beside the teams'; a pause the owner gave leads unless something stops the team altogether.
+function answer({ teams, machine }) {
+  const found = [...teams.flatMap((t) => t.problems.map((p) => ({ p, t }))), ...machine.problems.map((p) => ({ p, t: null }))].sort((a, b) => a.p.level - b.p.level);
+  const unread = [...machine.unread.map((u) => u.line), ...teams.flatMap((t) => t.unread.map((u) => (teams.length > 1 ? `${t.name}: ${u.line}` : u.line)))];
+  const paused = teams.find((t) => t.paused);
+  const top = found[0];
+  const pauseLeads = Boolean(paused) && !(top && top.p.level === 1);
+  const problem = !pauseLeads && top ? { ...top.p, ...(top.p.instead ? { ...top.p.instead, command: undefined, say: undefined } : {}) } : null;
+  if (problem) delete problem.instead;
+  const kind = pauseLeads ? 'normal' : problem ? kindOf(problem.who) : unread.length ? 'unread' : 'nothing';
+  const team = pauseLeads ? paused.name : top && top.t ? top.t.name : teams.length === 1 ? teams[0].name : null;
+  const read = kind === 'nothing' ? [...teams.flatMap((t) => (teams.length > 1 ? [`${t.name}: ${t.fine.join('; ')}`] : t.fine)), ...machine.fine] : [];
+  return { kind, team, teams: teams.length, problem, pause: paused ? paused.headline : null, others: found.length - (problem ? 1 : 0), unread, read };
+}
+
+function renderAnswer(a) {
+  const out = [ANSWERS[a.kind]];
+  if (a.pause) out.push(a.kind === 'normal' && !a.problem ? `${a.pause} That is the owner's own word, and the team waits until the owner lifts it.` : `${a.pause} The pause itself is normal.`);
+  const p = a.problem;
+  if (p) out.push(`${a.team ? `${a.team}: ` : ''}${p.what}`, `Why: ${stopAt(p.cause)}`, `Next: ${stopAt(p.next)} Who: ${stopAt(p.who)}`, ...(p.command ? [`  ${p.command}`] : []), ...(p.say ? ['Or the owner types this, as a new message to the Chief of Staff, the Product Manager or any session without a role on this machine, while it is idle:', `  ${p.say}`] : []));
+  if (a.others) out.push(`${s(a.others, 'other problem')} ${a.others === 1 ? 'was' : 'were'} found.`);
+  if (a.unread.length) out.push(...a.unread);
+  if (a.kind === 'nothing') out.push(...(a.teams ? [`Read: ${a.read.join('; ')}.`] : ['No team is known on this machine.']), NOT_PROOF);
+  return out.join('\n');
+}
+
+module.exports = { q, title, lookTeam, lookMachine, render, answer, renderAnswer, PARTS };
