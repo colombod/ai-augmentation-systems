@@ -128,7 +128,9 @@ function checkLines(res) {
   lines.push(...WD.unreadLines(res));
   lines.push(...(res.handedOn || []));
   if (res.note) lines.push(`Note: ${res.note}.`);
-  return lines.length ? lines : ['No stall: work is moving.'];
+  if (!lines.length) lines.push('No stall: work is moving.');
+  if (res.calm) lines.push(res.calm); // said, and it is no stall
+  return lines;
 }
 
 // The Delivery Manager's pass: read-only unless --record, which keeps the pass row and notes each
@@ -1176,7 +1178,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, ro
     // passes that wake, said by the reads; not under the owner's pause, which wakes nobody
     res.handedOn = res.paused || res.unreadable ? [] : (() => { try { return require('./lib/inbox.js').forwardServed(who.root, who.team, { now, dryRun: cmd === 'check' || !!o.dryRun }); } catch (err) { return [`Messages for retired roles: not read (${String(err.message).split('\n')[0]}).`]; } })();
     if (cmd === 'check') {
-      if (o.json) return { code: 0, out: JSON.stringify({ paused: res.paused || null, stalls: res.stalls, polls: res.polls, unreadable: res.unreadable || null, unreadable_parts: res.unreadableParts || [], handed_on: res.handedOn }, null, 2) };
+      if (o.json) return { code: 0, out: JSON.stringify({ paused: res.paused || null, stalls: res.stalls, polls: res.polls, calm: res.calm || null, unreadable: res.unreadable || null, unreadable_parts: res.unreadableParts || [], handed_on: res.handedOn }, null, 2) };
       return { code: 0, out: [...checkLines(res), jobLine(who.root)].join('\n') };
     }
     // The plugin the gate merged is installed before this pass wakes anyone (lib/self-update.js). Before,

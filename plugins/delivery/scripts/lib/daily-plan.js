@@ -164,7 +164,7 @@ const claimAdmission = (root, deps) => claimReader(root, deps).admits;
 // Everything the sheet, the plan and the brief read. deps: bd (lib/bd.js store), team, now, gh (for
 // pull requests), ci (the main build state), budget, verifyRecord. Throws a ReadError when bd, the owner
 // queue, the operator records or the review records cannot be read, so no view stands on a guess.
-function facts(root, { bd, team, now, gh, ci, budget, budgetOpts, verifyRecord, pending, places } = {}) {
+function facts(root, { bd, team, now, gh, ci, budget, budgetOpts, verifyRecord, pending, places, live } = {}) {
   const W = require('./waves.js');
   const A = require('./assumptions.js');
   const AN = require('./andon.js');
@@ -220,8 +220,9 @@ function facts(root, { bd, team, now, gh, ci, budget, budgetOpts, verifyRecord, 
     const d = G.doneCheck({ story: inp.checkStory, bead: b, rows: inp.rows, surface: inp.surface, noSurface: inp.noSurface, instances: inp.instances, recordOk, script: inp.checkScript });
     return d.ok && !d.cut;
   }, false);
-  // stalls first (R-04, R-43): the watchdog's own reading of the record; it fails open, never refuses the view
-  const watch = safe(() => require('./watchdog.js').read(root, { bd, now, team }), { stalls: [], unreadable: 'the watchdog could not run' });
+  // stalls first (R-04, R-43): the watchdog's own reading of the record, with the open sessions as
+  // `watchdog.js check` reads it (live), so the two say the same; it fails open, never refuses the view
+  const watch = safe(() => require('./watchdog.js').read(root, { bd, now, team, live }), { stalls: [], unreadable: 'the watchdog could not run' });
   // what the watchdog recovered by itself, for the briefing to report (bqj): its restarts this week
   const restarts = safe(() => require('./watchdog.js').logRows(root).filter((r) => r && r.type === 'wake' && Array.isArray(r.keys) && r.keys.some(isRecovery)), []);
   // a merged plugin version held past its bound (lib/self-update.js HOLD_BOUND_MS) and still not
