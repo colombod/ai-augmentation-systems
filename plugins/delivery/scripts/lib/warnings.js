@@ -119,10 +119,15 @@ function summary(warnings, now) {
 
 // What the role gate let through because it could not read enough to check it (hooks/scripts/role-gate.js, lib/role-hook.js)
 const UNCHECKED = 'unchecked';
+// a deploy run while the owner's pause was in force, as a way back or a restart (role-gate.js)
+const UNDER_PAUSE = 'under-pause';
 // the lines of the plan and the team status, or none
 function uncheckedLines(root) {
-  const open = list(root).filter((w) => !w.acked_by && w.kind === UNCHECKED);
-  return open.length ? [`Went ahead unchecked: ${open.length} (look at each, then warnings.js ack <id> --reason '...')`, ...open.slice(-10).map((w) => `- ${w.id} ${w.detail}`)] : [];
+  const all = list(root).filter((w) => !w.acked_by);
+  return [[UNCHECKED, 'Went ahead unchecked'], [UNDER_PAUSE, 'Went ahead under the pause']].flatMap(([kind, title]) => {
+    const open = all.filter((w) => w.kind === kind);
+    return open.length ? [`${title}: ${open.length} (look at each, then warnings.js ack <id> --reason '...')`, ...open.slice(-10).map((w) => `- ${w.id} ${w.detail}`)] : [];
+  });
 }
 
-module.exports = { JOB, UNCHECKED, uncheckedLines, record, ack, resolve, list, summary, dirOf, instanceOf, OVERDUE_HOURS };
+module.exports = { JOB, UNCHECKED, UNDER_PAUSE, uncheckedLines, record, ack, resolve, list, summary, dirOf, instanceOf, OVERDUE_HOURS };

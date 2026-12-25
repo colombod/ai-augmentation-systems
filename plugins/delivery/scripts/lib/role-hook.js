@@ -96,7 +96,6 @@ function main(kind) {
   try { ev = JSON.parse(raw); } catch (err) { ev = null; }
   let what = null;
   let merge = false;
-  let said = null; // what the session is told when the gate fails
   if (kind === 'stop') {
     if (!ev || ev.stop_hook_active) return '';
     what = 'stop';
@@ -119,7 +118,6 @@ function main(kind) {
     const other = mcp ? 'merge' : gated(text);
     what = other || (deploy ? 'deploy' : null);
     if (!what) return '';
-    said = deploy && other ? other + ' and a deploy' : what;
     merge = mcp ? /merge_(?:pull|merge)_?request|auto_?merge/i.test(ev.tool_name) : plainMerge(text);
     if (text.length > MAX_TEXT) return merge ? deny('the merge is refused because the command is too long to be read (' + text.length + ' characters).\\nRun the merge as a command of its own.') : '';
   }
@@ -135,9 +133,9 @@ function main(kind) {
       let who = null;
       try { who = lib('session-identity.js').identify().instance; } catch (err) { /* the row says it is not known */ }
       const W = lib('warnings.js');
-      W.record(PROJECT, { kind: W.UNCHECKED, bead: ids.length === 1 ? ids[0] : null, instance: who, detail: (who || 'a session whose role is not known') + ' went ahead with a ' + (said || what) + (ids.length ? ' of ' + ids.join(', ') : '') + ': the role gate could not run (' + why + ')' });
+      W.record(PROJECT, { kind: W.UNCHECKED, bead: ids.length === 1 ? ids[0] : null, instance: who, detail: (who || 'a session whose role is not known') + ' went ahead with a ' + what + (ids.length ? ' of ' + ids.join(', ') : '') + ': the role gate could not run (' + why + ')' });
     } catch (err) { /* told below all the same */ }
-    return JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: 'Not checked: the role gate could not run (' + why + '). The ' + (said || what) + " goes ahead, and the Delivery Manager's plan lists it." } });
+    return JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: 'Not checked: the role gate could not run (' + why + '). The ' + what + " goes ahead, and the Delivery Manager's plan lists it." } });
   };
   try {
     if (AT_CONFIG && !process.env.CLAUDE_CONFIG_DIR) process.env.CLAUDE_CONFIG_DIR = AT_CONFIG;

@@ -41,6 +41,6 @@ function deploysIn(command, list) {
 const valid = (v) => v === 'merge' || v === 'none' || (Array.isArray(v) && v.length > 0 && v.every((e) => e && typeof e.words === 'string' && e.words.trim() && !/[\r\n]/.test(e.words)
   && (e.services === undefined || (Array.isArray(e.services) && e.services.length > 0 && e.services.every((s) => typeof s === 'string' && s)))));
 // how a role names it, for the texts that ask for it
-const how = (root) => `${require('./reviews.js').cmd('team-role.js', "set-deploy '<words>' --like '<a real deploy command>'", root)} (\`set-deploy merge\` when merging is the deploy, \`set-deploy none\` when there is none)`;
+const how = (root) => `${require('./reviews.js').cmd('team-role.js', "set-deploy '<words>' [--services a,b] --like '<a real deploy command>'", root)} (--services where other services are started with the same words; \`set-deploy merge\` when merging is the deploy, \`set-deploy none\` when there is none)`;
 
 module.exports = { deploysIn, valid, how };

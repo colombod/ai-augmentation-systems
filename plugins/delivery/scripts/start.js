@@ -863,7 +863,6 @@ function scaffold(opts) {
     const t = require('./lib/test-command.js').testCommandOf(productCheckout, team);
     say(t.problem ? `  product tests: not known: ${t.problem}.\n    ${require('./lib/test-command.js').FIX}` : `  product tests: \`${t.command}\` (${t.source}); reviewers run it on each pull request`);
   }
-  if (!team.deploy_command) say(`  deploy command: not named. The Delivery Manager names it before the first deploy is recorded: ${require('./lib/deploy-command.js').how()}`);
   // the GitHub repository the review records and the merge gate read (R-32): from the checkout's origin
   const github = productCheckout && fs.existsSync(path.join(productCheckout, '.git')) ? githubOf(productCheckout) : (productRepo && isUrl(productRepo) ? require('./lib/gh-pr.js').repoOf(productRepo) : null);
   if (github) {

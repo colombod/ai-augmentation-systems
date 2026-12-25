@@ -12,7 +12,7 @@
 //       another session's live claim is not taken, released or closed (scripts/lib/claim-gate.js).
 //     What goes ahead without its check is told to the session in one line and recorded (goAhead).
 //     - a deploy the project named (team.json deploy_command) is not run while the owner's pause is in force, unless the
-//       call's description says it goes back or restarts (lib/deploy-command.js).
+//       call's description starts by saying it goes back or restarts (lib/deploy-command.js).
 //   role-gate.js stop   Stop: a message of the owner's that may ask for a stop is not passed over (passed-stop.js); an
 //                       answer a peer session asked for is sent (owed-reply.js). Each once.
 // Which session runs it is read from the processes above it (scripts/lib/session-identity.js), never from the
@@ -74,17 +74,19 @@ function mergeProblem(calls, who, { gh, verifyRecord, mcp = false } = {}) {
 }
 
 // ---- the deploy ----
-const GOING_BACK = /\b(?:going back to|restarting)\s+(?:version\s+)?(?=[\w.+-]*\d)[A-Za-z0-9][\w.+-]*[A-Za-z0-9]/i;
+// at the start of the description, so that a sentence which only mentions going back is none; the version is a word with a
+// digit, however it is quoted
+const GOING_BACK = /^\s*(?:going back to|restarting)\s+(?:(?:the|version|commit|image|build)\s+)*[`"'<#]?(?=[^\s`"'>]*\d)\w[\w.:\/+-]*/i;
 
 // null, or why a deploy the project named is refused: only while the owner's pause is in force or cannot be verified. The
 // way through is in the call's description, so the command stays the one the owner said yes to; it goes on record.
 function deployProblem(deploys, who, { description, verifyRecord, notes = [] } = {}) {
   const paused = lib('goal.js').mergePause(who.root, { verifyRecord });
   if (!paused) return null;
-  const said = GOING_BACK.exec(String(description || ''));
-  if (!said) return `no deploy now: ${paused}.\nLeave what runs as it is${who.roleId === 'delivery-lead' ? '' : ' and tell the Delivery Manager'}: the deploy waits for the owner. If you are putting back a version that already ran live, or starting the present one again, run the same command again, unchanged, with \`going back to <that version>\` or \`restarting <that version>\` in the Bash call's DESCRIPTION.`;
+  const said = (GOING_BACK.exec(String(description || '')) || [''])[0].trim();
+  if (!said) return `no deploy now: ${paused}.\nLeave what runs as it is${who.roleId === 'delivery-lead' ? '' : ' and tell the Delivery Manager'}: the deploy waits for the owner. If you are putting back a version that already ran live, or starting the present one again, run the same command again, unchanged, with the Bash call's DESCRIPTION starting with \`going back to <that version>\` or \`restarting <that version>\`, for example \`going back to 620beb7\`.`;
   // written when the whole command goes ahead (goAhead): a chain refused for something else runs no deploy
-  notes.push({ deployed: `${who.instance} ran a deploy (${deploys.map((d) => d.words).join(', ')}) under the owner's pause, saying "${said[0]}", at ${new Date().toISOString()}`, tell: `It goes ahead under the owner's pause as "${said[0]}", and the Delivery Manager's plan lists it.` });
+  notes.push({ deployed: `${who.instance} ran a deploy (${deploys.map((d) => d.words).join(', ')}) under the owner's pause, saying "${said}", at ${new Date().toISOString()}`, tell: `It goes ahead under the owner's pause as "${said}", and the Delivery Manager's plan lists it.` });
   return null;
 }
 
@@ -342,7 +344,7 @@ function goAhead(notes, who) {
   const lines = [...new Set(notes.map((n) => n.tell).filter(Boolean))];
   for (const { deployed } of notes.filter((n) => n.deployed)) {
     const W = lib('warnings.js');
-    W.record(who.root, { kind: W.UNCHECKED, detail: deployed, raisedBy: who.instance, instance: who.instance });
+    W.record(who.root, { kind: W.UNDER_PAUSE, detail: deployed, raisedBy: who.instance, instance: who.instance });
   }
   if (what) {
     lines.unshift(`Not checked, ${what}. It goes ahead, and the Delivery Manager's plan lists it.`);

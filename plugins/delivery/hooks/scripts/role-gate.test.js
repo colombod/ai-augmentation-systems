@@ -576,7 +576,7 @@ test('deploy: refused under the pause, goes ahead as a way back said in the desc
   for (const d of [undefined, 'Deploy the fix', 'restarting the service']) {
     const r = bash(s, CHAIN, d);
     assert.match(r, /^no deploy now: the owner's pause is in force \(.+\)\.\nLeave what runs as it is and tell the Delivery Manager/, d);
-    assert.match(r, /`going back to <that version>` or `restarting <that version>` in the Bash call's DESCRIPTION/);
+    assert.match(r, /the Bash call's DESCRIPTION starting with `going back to <that version>` or `restarting <that version>`/);
   }
   assert.doesNotMatch(bash(s, CHAIN, 'Deploy', 'delivery-lead'), /tell the Delivery Manager/);
   assert.match(bash(s, `${CHAIN} && bd close ${BEAD}`, 'Deploy'), /no deploy now/, 'a chain that also closes a bead');
@@ -587,6 +587,7 @@ test('deploy: refused under the pause, goes ahead as a way back said in the desc
   assert.equal(bash(s, CHAIN, 'Going back to 620beb7 after the fault'), null);
   assert.equal(bash(s, RESTART, 'restarting v1.4.2 for approved settings'), null);
   assert.equal(W.uncheckedLines(s.root).length, 3);
+  assert.match(W.uncheckedLines(s.root)[0], /^Went ahead under the pause: 2 \(/);
   assert.match(W.list(s.root)[0].detail, /^builder-1 ran a deploy \(docker compose up\) under the owner's pause, saying "Going back to 620beb7", at /);
   assert.match(s.said.at(-1), /goes ahead under the owner's pause as "restarting v1\.4\.2"/);
   assert.equal(bash(s, 'docker compose -f test.yml up -d db', 'Test stack'), null);
@@ -620,7 +621,7 @@ test('deploy: through the stub; a broken gate or team.json lets it pass, on reco
   assert.equal(h.bash('builder-1', CHAIN), null);
   assert.equal(h.bash('builder-1', `${CHAIN} && bd close ${BEAD}`), null);
   assert.match(s.said[0], /The deploy goes ahead/);
-  assert.match(s.said[1], /The close and a deploy goes ahead/);
+  assert.match(s.said[1], /The close goes ahead/);
   const W = require(path.join(S, 'lib', 'warnings.js'));
   assert.ok(W.list(s.root).some((w) => w.detail === 'builder-1 went ahead with a deploy: the role gate could not run (it stopped with an error)'));
   const before = W.list(s.root).length;
@@ -638,7 +639,7 @@ test('deploy: not recorded as deployed until the command is named; the wake and 
   const deployed = () => evidence.main(['state', BEAD, 'deployed', '--sha', H1], { bd: s.bd, who: { ...s.who('delivery-lead'), team: loadManifest(s.root).team } });
   const r = deployed();
   assert.equal(r.code, 1);
-  assert.match(r.out, /is not marked deployed: the project has not named its deploy command.*team-role\.js set-deploy '<words>' --like/);
+  assert.match(r.out, /is not marked deployed: the project has not named its deploy command.*team-role\.js set-deploy '<words>' \[--services a,b\] --like.*--services where other services are started with the same words/);
   const HO = require(path.join(S, 'lib', 'handoff.js'));
   const row = { bead: BEAD, step: 'deploy', pr: '478' };
   assert.match(HO.prompt(row, null, loadManifest(s.root).team), /^First name the project's deploy command.*set-deploy.*PR 478 is merged/s);
@@ -662,10 +663,59 @@ test('deploy: not recorded as deployed until the command is named; the wake and 
   teamWith(s, [{ services: [] }]);
   const { team, hosts } = loadManifest(s.root);
   assert.match(require(path.join(S, 'lib', 'manifest.js')).validateManifest(team, hosts).join(), /"deploy_command" must be/);
-  const START = require(path.join(S, 'start.js'));
+});
+
+test('deploy: the way back starts the description, however the version is written', () => {
+  const s = seat();
+  teamWith(s, NAMED);
+  s.pause('paused');
+  for (const d of ['going back to 620beb7', 'Going back to commit 620beb7', 'going back to the image home-x:rollback-620beb7', 'Going back to 7', 'restarting `v1.4.2`', 'going back to "620beb7"', 'going back to <620beb7>', "restarting version '2.0'", '  Restarting build #41 for settings']) assert.equal(bash(s, CHAIN, d), null, d);
+  for (const d of ["Deploy with going back to 1.2.3's settings", 'Deploy 524492c; not going back to 620beb7', 'restarting the service', 'going back to <that version>']) assert.match(String(bash(s, CHAIN, d)), /^no deploy now/, d);
+  assert.match(bash(s, CHAIN, 'Deploy'), /DESCRIPTION starting with `going back to <that version>` or `restarting <that version>`, for example `going back to 620beb7`\.$/);
+  const t = Date.now();
+  for (const d of [`restarting ${'the '.repeat(100000)}`, `${' '.repeat(100000)}going back to x`, `going back to ${' '.repeat(100000)}`, `restarting ${'a'.repeat(100000)}`]) assert.ok(bash(s, CHAIN, d), d.slice(0, 20));
+  assert.ok(Date.now() - t < 3000, `${Date.now() - t} ms`);
+});
+
+test('deploy: a name just published counts at once, and the Delivery Manager is told to push it itself', () => {
+  const s = seat();
   teamWith(s, undefined);
-  const said = () => START.scaffold({ project: s.root, dryRun: true, env: { PATH: process.env.PATH, HOME: s.base } }).out.join('\n');
-  assert.match(said(), /deploy command: not named\..*team-role\.js set-deploy/);
-  teamWith(s, 'merge');
-  assert.doesNotMatch(said(), /deploy command/);
+  const git = (cwd, ...a) => { const r = spawnSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { encoding: 'utf8' }); assert.equal(r.status, 0, `${a.join(' ')}: ${r.stderr}`); return r.stdout; };
+  git(s.root, 'init', '-q', '-b', 'main');
+  git(s.root, 'add', '-A');
+  git(s.root, 'commit', '-q', '-m', 'project');
+  const origin = path.join(s.base, 'origin.git');
+  git(s.base, 'clone', '-q', '--bare', s.root, origin);
+  git(s.root, 'remote', 'add', 'origin', origin);
+  git(s.root, 'fetch', '-q', 'origin');
+  git(s.root, 'branch', '-q', '--set-upstream-to=origin/main');
+  const clone = path.join(s.dir('delivery-lead'), 'project');
+  git(s.base, 'clone', '-q', origin, clone);
+  for (const [k, v] of [['user.name', 't'], ['user.email', 't@example.com']]) git(clone, 'config', k, v);
+  const before = loadManifest(s.root).team;
+  require(path.join(S, 'lib', 'gate-context.js')).freshRoot(s.root); // a gate read it just now
+  const r = spawnSync(process.execPath, [path.join(S, 'team-role.js'), 'set-deploy', 'merge'], { cwd: s.dir('delivery-lead'), encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout.includes(`Publish it: git -C ${clone} push origin HEAD:main`), r.stdout);
+  assert.doesNotMatch(r.stdout, /message the Delivery Manager/);
+  git(clone, 'push', '-q', 'origin', 'HEAD:main');
+  const out = require(path.join(S, 'evidence.js')).main(['state', BEAD, 'deployed', '--sha', H1], { bd: s.bd, who: { ...s.who('delivery-lead'), team: before } }).out;
+  assert.doesNotMatch(out, /deploy command/);
+});
+
+test('deploy: a gate that takes too long lets the deploy pass, on record', () => {
+  const s = seat();
+  teamWith(s, NAMED);
+  s.pause('paused');
+  const h = stubbed(s, { gate: 'setTimeout(() => {}, 20000);' });
+  const stub = RH.stubPath(s.root);
+  fs.writeFileSync(stub, fs.readFileSync(stub, 'utf8').replace('"deploy":15000', '"deploy":300'));
+  assert.equal(h.bash('builder-1', CHAIN), null);
+  assert.deepEqual(require(path.join(S, 'lib', 'warnings.js')).list(s.root).map((w) => w.detail), ['builder-1 went ahead with a deploy: the role gate could not run (it took longer than 0.3 seconds)']);
+});
+
+test('deploy: the reference names no way round the check', () => {
+  const bullet = fs.readFileSync(path.join(PLUGIN, 'docs', 'reference.md'), 'utf8').split('\n').find((l) => l.startsWith('  - *Deploy.*'));
+  assert.match(bullet, /It reads the command as written; it prevents a mistake, not intent\./);
+  assert.doesNotMatch(bullet, /Not seen|\$C|ssh|make target/);
 });
