@@ -155,10 +155,11 @@ test('a role session with a recorded Remote Control session is reattached to it 
   assert.equal(RO.readRoster(q.root).instances.builder.remote_session_id, 'session_pointer');
 });
 
-test('a reattach whose session never joined is not tried again: the next start makes a new link', () => {
+test('a reattach whose start exited at once never joined, and is not tried again: the next start makes a new link', () => {
   const p = project();
   register(p, 'builder', { remote_session_id: 'session_gone' });
   run(p, ['start'], { live: [{ cwd: p.dir('chief-of-staff') }] });
+  R.record(p.root, { type: 'failed', at: T0, instance: 'builder', start_at: R.ledger(p.root)[0].at });
   const later = iso(Date.parse(T0) + H);
   const b = run(p, ['start'], { live: [{ cwd: p.dir('chief-of-staff') }], now: later });
   assert.deepEqual(b.calls[0].args.slice(3, 7), ['--spawn', 'same-dir', '--capacity', '1']);
@@ -1666,4 +1667,172 @@ test('start --only refuses an unknown, a retired, a host-manager and another hos
   HC.check = () => ({ ok: false, count: 9, cap: 9, from: 'a test', line: 'the host is at its limit' });
   try { no(['chief-of-staff'], /Missing: chief-of-staff .*held: the host is at its limit/); } finally { HC.check = check; }
   for (const argv of [['check', '--only', 'builder'], ['start', '--only'], ['start', '--only', '--dry-run']]) assert.equal(run(p, argv).code, 2, argv.join(' '));
+});
+
+// A role ends its turn with its test run going in the background and is told when the run ends, so its session is
+// idle meanwhile. A restart for an update cut such a run off and left the role's deliberate test error in its source.
+const { transcriptAt } = require('./testing/transcript-at.js');
+const NOW0 = Date.parse(T0);
+const MIN = 60e3;
+const background = (at, id, input = {}, name = 'Bash') => [
+  { type: 'assistant', timestamp: iso(at), message: { content: [{ type: 'tool_use', id: `t-${id}`, name, input: { command: 'npm test', run_in_background: true, ...input } }] } },
+  { type: 'user', timestamp: iso(at), toolUseResult: name === 'Agent' ? { status: 'async_launched', agentId: id } : { backgroundTaskId: id }, message: { content: [{ type: 'tool_result', tool_use_id: `t-${id}` }] } }];
+const told = (at, text) => ({ type: 'user', timestamp: iso(at), message: { content: `<task-notification>\n${text}\n</task-notification>` } });
+// an idle chief on an older plugin, whose update was installed at `installed`, with these transcript rows
+function withRun(rows, { installed = NOW0 - 10 * MIN, startedAt } = {}) {
+  const { p, live } = staleTeam();
+  const f = path.join(p.config, 'plugins', 'installed_plugins.json');
+  fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replaceAll('2026-01-01T00:00:00.000Z', iso(installed)));
+  const cos = live.find((s) => s.cwd === COS_DIR(p));
+  if (startedAt) cos.startedAt = startedAt;
+  if (rows) transcriptAt(p.config, COS_DIR(p), cos.sessionId, NOW0 - 5 * MIN, { rows });
+  return { p, live, cos };
+}
+const waits = (rows, opts) => { const { p, live } = withRun(rows, opts); const r = restartRun(p, ['start'], { live }); return { ...r, p, live, row: R.ledger(p.root).find((x) => x.type === 'restart') }; };
+
+test('a restart for an update waits while the idle session has a run going in the background, says for what and until when, and never past two hours from the install', () => {
+  const a = waits(background(NOW0 - 5 * MIN, 'b1', { description: 'Run the suite' }));
+  assert.deepEqual(a.stops, [], a.out);
+  assert.match(a.out, /Stale: chief-of-staff .*held: it is idle, and it left this going in the background: Run the suite \(since 2026-11-04 08:55 UTC\); it is restarted when that ends, or at the first pass after 2026-11-04 10:50 UTC\./);
+  // the bound has passed: restarted, and the row names what was cut off
+  const b = waits(background(NOW0 - 5 * MIN, 'b1', { description: 'Run the suite' }), { installed: NOW0 - 2 * H });
+  assert.deepEqual(b.stops, [[5000, 5100]], b.out);
+  assert.deepEqual(b.row.cut, ['Run the suite']);
+  assert.match(b.out, /Restarted: chief-of-staff .*cut off in the background: Run the suite/);
+  // it began between the pass's two reads
+  const c = withRun([{}]);
+  const r = restartRun(c.p, ['start'], { live: c.live, relist: () => { transcriptAt(c.p.config, COS_DIR(c.p), c.cos.sessionId, NOW0, { rows: background(NOW0, 'b2') }); return c.live; } });
+  assert.deepEqual(r.stops, [], r.out);
+  assert.match(r.out, /not restarted: it is idle, and it left this going in the background: npm test/);
+});
+
+test('what holds a restart: a run or an agent still going, not one that ended, was stopped, is past its own limit, died with an earlier process, or only waits', () => {
+  const at = NOW0 - 5 * MIN;
+  const held = (rows, opts) => waits(rows, opts).stops.length === 0;
+  const run = background(at, 'b1');
+  assert.equal(held(run), true);
+  assert.equal(held(background(at, 'a1', { command: undefined, description: 'Review it' }, 'Agent')), true);
+  assert.equal(held([...run, told(at, '<task-id>b1</task-id>\n<tool-use-id>t-b1</tool-use-id>\n<status>completed</status>')]), false);
+  assert.equal(held([...run, told(at, '<task-id>b1</task-id>\n<status>killed</status>')]), false);
+  // Claude Code's own words after a restart name neither tag
+  assert.equal(held([...run, told(at, '<status>stopped</status>\n<summary>The container running this session was restarted before background work reported back: "npm test" (task b1).</summary>')]), false);
+  assert.equal(held([...run, { type: 'assistant', timestamp: iso(at), message: { content: [{ type: 'tool_use', id: 's1', name: 'TaskStop', input: { task_id: 'b1' } }] } }]), false);
+  assert.equal(held(background(at, 'b1', { timeout: 2 * MIN })), false);
+  // moved there when its time ran out, or for a message: it goes on past the limit it was given
+  for (const how of [{ timedOutAfterMs: 2 * MIN }, { backgroundedToDeliverMessage: true }]) {
+    const [use, result] = background(at, 'b1', { timeout: 2 * MIN, run_in_background: undefined });
+    assert.equal(held([use, { ...result, toolUseResult: { ...result.toolUseResult, ...how } }]), true);
+  }
+  // an agent that ended and was written to again goes on; its next end counts
+  const end = told(at, '<task-id>a1</task-id>\n<status>completed</status>');
+  const more = [{ type: 'assistant', timestamp: iso(at), message: { content: [{ type: 'tool_use', id: 'm1', name: 'SendMessage', input: { to: 'a1', summary: 'Review the new head' } }] } },
+    { type: 'user', timestamp: iso(at), toolUseResult: { success: true, resumedAgentId: 'a1' }, message: { content: [{ type: 'tool_result', tool_use_id: 'm1' }] } }];
+  const agent = background(at, 'a1', { command: undefined, description: 'Review it' }, 'Agent');
+  assert.equal(held([...agent, end]), false);
+  assert.equal(held([...agent, end, ...more]), true);
+  assert.equal(held([...agent, end, ...more, end]), false);
+  assert.equal(held(run, { startedAt: NOW0 - MIN }), false);
+  assert.equal(held(background(at, 'b1', { command: 'node scripts/watch.js until merged --max 1h' })), false, 'a wait loses nothing');
+  // it began far before the end of a long transcript
+  const long = Array.from({ length: 1200 }, () => ({ type: 'assistant', timestamp: iso(at), message: { content: [{ type: 'text', text: 'x'.repeat(1000) }] } }));
+  assert.equal(held([...run, ...long]), true);
+});
+
+test('updates one after another do not move the bound on, the owner\'s restart does not wait, and a transcript that is not there is said', () => {
+  const a = waits(background(NOW0 - 5 * MIN, 'b1'));
+  const w = R.ledger(a.p.root).filter((x) => x.type === 'restart-waits');
+  assert.deepEqual(w.map((x) => [x.instance, x.until]), [['chief-of-staff', iso(NOW0 + 110 * MIN)]]);
+  // a newer update ninety minutes on; the bound stays the first one's
+  const f = path.join(a.p.config, 'plugins', 'installed_plugins.json');
+  fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replaceAll(iso(NOW0 - 10 * MIN), iso(NOW0 + 90 * MIN)));
+  const later = (t) => TR.revive(a.p.root, a.p.team, { start: true, env: { DELIVERY_HOST: 'pc' }, now: iso(t), bd: store(BUSY), live: a.live, prs: [], alive: () => false, configDir: a.p.config, installed: '0.43.74', server: RC_OF_CHIEF, stop: () => true, spawn: () => 4001, sdFetch: fakeDirectory().fetch });
+  transcriptAt(a.p.config, COS_DIR(a.p), 'sess-chief-of-staff', NOW0, { rows: background(NOW0 + 90 * MIN, 'b2') });
+  assert.match(later(NOW0 + 100 * MIN).lines.join('\n'), /or at the first pass after 2026-11-04 10:50 UTC/);
+  assert.equal(R.ledger(a.p.root).filter((x) => x.type === 'restart-waits').length, 1, 'said once in the ledger');
+  assert.match(later(NOW0 + 111 * MIN).lines.join('\n'), /Restarted: chief-of-staff/);
+  // the owner asked
+  const o = withRun(background(NOW0 - 5 * MIN, 'b1'));
+  const r = TR.revive(o.p.root, o.p.team, { start: true, force: ['chief-of-staff'], env: { DELIVERY_HOST: 'pc' }, now: T0, bd: store(BUSY), live: o.live, prs: [], alive: () => false, configDir: o.p.config, installed: '0.43.74', server: RC_OF_CHIEF, stop: () => true, spawn: () => 4001, sdFetch: fakeDirectory().fetch });
+  assert.match(r.lines.join('\n'), /Restarted: chief-of-staff .*cut off in the background: npm test/);
+  // so is a role that holds no work, in a restart the owner asked for; a caller that does not say so waits
+  const all = (more) => { const w = withRun(background(NOW0 - 5 * MIN, 'b1')); return TR.revive(w.p.root, w.p.team, { start: true, env: { DELIVERY_HOST: 'pc' }, now: T0, bd: store([]), live: w.live, prs: [], alive: () => false, configDir: w.p.config, installed: '0.43.74', server: RC_OF_CHIEF, stop: () => true, spawn: () => 4001, sdFetch: fakeDirectory().fetch, ...more }).lines.join('\n'); };
+  assert.match(all({ asked: true }), /Restarted: chief-of-staff .*cut off in the background: npm test/);
+  assert.match(all({}), /held: it is idle, and it left this going/);
+  // a restart whose new server does not start says in its row what it cut off
+  const d = withRun(background(NOW0 - 5 * MIN, 'b1'), { installed: NOW0 - 3 * H });
+  restartRun(d.p, ['start'], { live: d.live, spawnThrows: 'ENOENT' });
+  assert.deepEqual(R.ledger(d.p.root).find((x) => x.type === 'restart-failed').cut, ['npm test']);
+  const u = withRun(background(NOW0 - 5 * MIN, 'b1'), { installed: NOW0 - 3 * H });
+  TR.revive(u.p.root, u.p.team, { start: true, env: { DELIVERY_HOST: 'pc' }, now: T0, bd: store(BUSY), live: u.live, prs: [], alive: () => false, configDir: u.p.config, installed: '0.43.74', unitOf: () => ({ unit: 'r.service', written: true, hand: [], own: ['r.service'] }), restartUnit: () => { throw new Error('timed out'); } });
+  assert.deepEqual(R.ledger(u.p.root).find((x) => x.type === 'restart-failed').cut, ['npm test']);
+  // nothing to read: restarted, and said
+  const n = waits(null);
+  assert.equal(n.stops.length, 1, n.out);
+  assert.match(n.out, /^Not known: whether chief-of-staff had a run going in the background when it was restarted \(its transcript was not found\)\.$/m);
+  // its folder is there and holds nothing of it: it has had no turn, so nothing to say
+  const z = withRun(null);
+  transcriptAt(z.p.config, COS_DIR(z.p), 'an-older-one', NOW0 - 9 * H);
+  const fresh = restartRun(z.p, ['start'], { live: z.live });
+  assert.equal(fresh.stops.length, 1, fresh.out);
+  assert.doesNotMatch(fresh.out, /Not known/);
+});
+
+test('whether a reattached session joined is read from what it wrote, not from the roster, and a link is dropped on evidence only', () => {
+  const p = project({ roles: [{ id: 'builder', host: 'pc' }] });
+  register(p, 'builder', { remote_session_id: 'session_x' });
+  const at = (min) => NOW0 + min * MIN;
+  const go = (min) => run(p, ['start'], { now: iso(at(min)) });
+  assert.deepEqual(go(0).calls[0].args.slice(3, 5), ['--session-id', 'session_x']);
+  const wrote = (min, rows) => transcriptAt(p.config, p.dir('builder'), 'sess-builder', at(min), { rows });
+  // it joined, worked and ended, and no role registers any more: started again at once, and the line is true
+  wrote(5, [{ type: 'assistant', entrypoint: 'remote-control' }]);
+  const b = go(10);
+  assert.equal(b.calls.length, 1, b.out);
+  assert.match(b.out, /its reattach to session_x ran and ended/);
+  // a start that left no trace: not known, so the link is kept once more and that is said
+  const q = project({ roles: [{ id: 'builder', host: 'pc' }] });
+  register(q, 'builder', { remote_session_id: 'session_y' });
+  const again = (min) => run(q, ['start'], { now: iso(at(min)) });
+  transcriptAt(q.config, q.dir('builder'), 'sess-builder', at(-9), { rows: [{ type: 'assistant', entrypoint: 'remote-control' }] });
+  again(0);
+  // a wake of the role in between is another session, and says nothing about the link
+  transcriptAt(q.config, q.dir('builder'), 'a-wake', at(5), { rows: [{ type: 'assistant', entrypoint: 'sdk-cli' }] });
+  const second = again(61);
+  assert.deepEqual(second.calls[0].args.slice(3, 5), ['--session-id', 'session_y'], second.out);
+  assert.match(second.out, /whether its last reattach to it joined is not known, so the link is kept/);
+  // twice with nothing written is evidence
+  const third = again(122);
+  assert.deepEqual(third.calls[0].args.slice(3, 5), ['--spawn', 'same-dir'], third.out);
+  assert.match(third.out, /its reattach to session_y never joined/);
+});
+
+test('a wake that wrote last hides no join: the newest transcript that is not a wake\'s is read, and where none can be, the link is kept', () => {
+  const at = (min) => NOW0 + min * MIN;
+  const row = (min, entrypoint) => ({ type: 'assistant', timestamp: iso(at(min)), entrypoint });
+  // files: { id: [minute, rows] } written after a second reattach in a row; the third start's arguments
+  const third = (files) => {
+    const p = project({ roles: [{ id: 'builder', host: 'pc' }] });
+    register(p, 'builder', { remote_session_id: 'session_z' });
+    for (const m of [0, 61]) R.record(p.root, { type: 'start', at: iso(at(m)), instance: 'builder', pid: 1, session_id: 'session_z' });
+    for (const [id, [m, rows]] of Object.entries(files)) transcriptAt(p.config, p.dir('builder'), id, at(m), { rows });
+    return run(p, ['start'], { now: iso(at(130)) }).out;
+  };
+  const wake = [70, [row(70, 'sdk-cli')]];
+  assert.match(third({ own: [65, [row(65, 'remote-control')]], wake }), /its reattach to session_z ran and ended/, 'joined, wrote, then a wake');
+  assert.match(third({ own: [-9, [row(-9, 'remote-control')]], wake }), /never joined/, 'it wrote nothing since, and that can be read');
+  assert.match(third({ own: [70, [row(65, 'remote-control'), row(70, 'sdk-cli')]] }), /ran and ended/, 'a wake resumed the same transcript');
+  // a wake resumed an older transcript of the role, which is now the newest: the real one still counts
+  assert.match(third({ own: [65, [row(65, 'remote-control')]], older: [70, [row(-90, 'remote-control'), row(70, 'sdk-cli')]] }), /ran and ended/);
+  const kept = /whether its last reattach to it joined is not known, so the link is kept/;
+  assert.match(third({ own: [70, [row(-9, 'remote-control'), row(70, 'sdk-cli')]] }), kept, 'a join with no turn is hidden by it');
+  assert.match(third({ wake }), kept, 'only a wake wrote');
+});
+
+test('a restart onto a version that did not take is seen without the roster', () => {
+  const { p, live } = withRun([{}], { installed: NOW0 - 3 * H });
+  register(p, 'chief-of-staff', { plugin_version: '0.43.55', now: iso(NOW0 - 9 * H) });
+  R.record(p.root, { type: 'restart', at: iso(NOW0 - 2 * H), instance: 'chief-of-staff', pid: 1, session_id: 'session_cos', from: '0.43.55', to: '0.43.74' });
+  const r = restartRun(p, ['start'], { live });
+  assert.deepEqual(r.stops, [], r.out);
+  assert.match(r.out, /it still runs 0\.43\.55; not tried again/);
 });

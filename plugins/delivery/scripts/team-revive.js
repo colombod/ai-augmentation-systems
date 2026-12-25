@@ -178,8 +178,11 @@ function gather(root, team, { env = process.env, now, bd, live, prs, alive, host
   try { inProgress = store.list({ status: 'in_progress' }) || []; } catch (err) { inProgress = { unreadable: String(err.message || err).split('\n')[0].slice(0, 160) }; }
   let paused;
   try { paused = Boolean((pause || ((r) => require('./lib/goal.js').activePause(r, { warn: false })))(root).paused); } catch (err) { paused = { unreadable: String(err.message || err).split('\n')[0].slice(0, 160) }; }
+  const RO = require('./lib/roster.js');
+  const TV = require('./lib/team-versions.js');
+  const open = live !== undefined ? live : require('./watchdog.js').liveSessions(bin, env);
   let roster = {};
-  try { roster = require('./lib/roster.js').readRoster(root).instances || {}; } catch (err) { roster = {}; }
+  try { roster = RO.readRoster(root).instances || {}; } catch (err) { roster = {}; }
   return {
     root,
     one,
@@ -190,7 +193,18 @@ function gather(root, team, { env = process.env, now, bd, live, prs, alive, host
     host: R.hostOf(env, hostname !== undefined ? hostname : os.hostname()),
     team,
     roster,
-    live: live !== undefined ? live : require('./watchdog.js').liveSessions(bin, env),
+    live: open,
+    // when each role's session last wrote, and what a session left going in the background (lib/team-revive.js runsHold)
+    seen: R.lastSeen(root, team, { live: open, env, config }),
+    runsOf: (dir, s) => {
+      const dirs = [dir, s.cwd].filter(Boolean).flatMap((d) => RO.transcriptDirs(d, { ...env, CLAUDE_CONFIG_DIR: config }));
+      const file = dirs.map((d) => path.join(d, `${s.sessionId}.jsonl`)).find((x) => fs.existsSync(x));
+      // a folder that is there and holds no file of it: it has had no turn yet (lib/roster.js current)
+      if (!file && dirs.some((d) => fs.existsSync(d))) return { runs: [] };
+      const rows = file ? WD.runRows(file) : null;
+      return rows ? { runs: WD.backgroundRuns(rows) } : { unread: file ? 'its transcript could not be read whole' : 'its transcript was not found' };
+    },
+    installedAt: (dir) => { const i = TV.installs(config); return ((i.entries && TV.folderInstall(i.entries, dir)) || {}).updatedAt || null; },
     bridges: R.bridgeSessions(config),
     pointer: (dir) => R.pointerOf(config, dir),
     defaultDir: (instance) => path.join(root, '..', `${team && team.project}-team`, instance),
@@ -349,6 +363,9 @@ function restartStale(root, f, a, { env, bin, spawn, stop, relist, systemdRun = 
   const out = {};
   const SD = require('./lib/service-directory.js');
   const sdFetch = SD.passFetch(givenFetch);
+  // a wait's bound is kept from its first pass on, so a newer update does not move it on (lib/team-revive.js runsHold)
+  const waits = (i, w) => { if (w.first) R.record(root, { type: 'restart-waits', at: f.now, instance: i.instance, session: i.stale.session, until: new Date(w.until).toISOString(), for: w.cut }); };
+  for (const i of a.stale) if (i.stale.waits) waits(i, i.stale.waits);
   for (const i of a.stale.filter((x) => !x.stale.skip && !x.stale.held)) {
     const st = i.stale;
     const now = relist();
@@ -360,6 +377,11 @@ function restartStale(root, f, a, { env, bin, spawn, stop, relist, systemdRun = 
     // live session of the instance means the new one would be a second
     const others = (OS.liveOf(i.instance, { roleDir: i.roleDir, live: now, prefix: f.team && f.team.prefix }) || []).filter((x) => x.sessionId !== st.session);
     if (others.length) { out[i.instance] = { why: `another session of it is live (${OS.described(others)}); a restart would leave two` }; continue; }
+    // what it has going in the background, read again as late as its status; the owner's own restart does not wait
+    const bg = R.runsHold(f, { instance: i.instance, roleDir: i.roleDir, open: row, last: f.rows.filter((r) => (r.type === 'start' || r.type === 'restart') && r.instance === i.instance).pop() || null, t: Date.parse(f.now) });
+    if (bg.why && !st.forced && !f.asked) { waits(i, bg); out[i.instance] = { why: bg.why }; continue; }
+    const lost = bg.cut && bg.cut.length ? { cut: bg.cut } : {};
+    const said = { ...lost, ...(bg.unread ? { unread: bg.unread } : {}) };
     // the row's time is when this session has stopped, read as the stop returns, not when the pass began:
     // restarts run one after another with a settle between, and a reply the old session gives before its
     // own stop must not read as a turn since the restart, or it never gets its first-turn wake
@@ -376,15 +398,15 @@ function restartStale(root, f, a, { env, bin, spawn, stop, relist, systemdRun = 
           continue;
         }
         const why = String(err.message || err).trim().split('\n')[0].slice(0, 200);
-        R.record(root, { type: 'restart-failed', at, instance: i.instance, unit: st.unit, stopped: 'maybe', from: st.version, to: st.installed, error: why, ...forced, ...(st.underPause ? { under_pause: true } : {}) });
+        R.record(root, { type: 'restart-failed', at, instance: i.instance, unit: st.unit, stopped: 'maybe', from: st.version, to: st.installed, error: why, ...lost, ...forced, ...(st.underPause ? { under_pause: true } : {}) });
         // a restart that failed may have stopped the unit's session first: said so, never as nothing changed
         out[i.instance] = { why: `systemctl --user restart ${st.unit} failed: ${why}`, stopped: 'maybe' };
         continue;
       }
       at = stamp();
-      R.record(root, { type: 'restart', at, instance: i.instance, unit: st.unit, via: 'unit', session_id: st.remoteId, from_session: st.session, from: st.version, to: st.installed, ...forced, ...(st.underPause ? { under_pause: true } : {}) });
+      R.record(root, { type: 'restart', at, instance: i.instance, unit: st.unit, via: 'unit', session_id: st.remoteId, from_session: st.session, from: st.version, to: st.installed, ...lost, ...forced, ...(st.underPause ? { under_pause: true } : {}) });
       const down = settleUnit(root, unitSettle, { instance: i.instance, unit: st.unit, at, what: 'restart', touchLock });
-      out[i.instance] = down ? { why: `${down}; a failed start, retried at the next pass within the daily cap`, failed: true } : { unit: st.unit };
+      out[i.instance] = down ? { why: `${down}; a failed start, retried at the next pass within the daily cap`, failed: true } : { unit: st.unit, ...said };
       continue;
     }
     // with no systemd-run to give the new session a scope it would be a plain child, which is not made from inside a
@@ -412,13 +434,13 @@ function restartStale(root, f, a, { env, bin, spawn, stop, relist, systemdRun = 
     const cmd = require('./lib/role-scope.js').roleCommand(bin, st.args, { instance: i.instance, at, systemdRun });
     try { pid = spawn(cmd.bin, cmd.args, { cwd: i.roleDir, env: startEnv(env, i.instance), logPath }); } catch (err) {
       // its server is already stopped: the row says so, the caps count it, and the next pass starts the missing session
-      R.record(root, { type: 'restart-failed', at, instance: i.instance, server: st.server, stopped: st.server, from: st.version, to: st.installed, error: err.message, ...forced });
+      R.record(root, { type: 'restart-failed', at, instance: i.instance, server: st.server, stopped: st.server, from: st.version, to: st.installed, error: err.message, ...lost, ...forced });
       out[i.instance] = { why: `its Remote Control server stopped, and the new one did not start: ${err.message}`, stopped: true };
       continue;
     }
-    R.record(root, { type: 'restart', at, instance: i.instance, pid, args: st.args, ...(cmd.unit ? { unit: cmd.unit } : {}), session_id: st.remoteId, mode: st.mode, from: st.version, to: st.installed, stopped: st.server, log: path.relative(root, logPath), ...forced });
+    R.record(root, { type: 'restart', at, instance: i.instance, pid, args: st.args, ...(cmd.unit ? { unit: cmd.unit } : {}), session_id: st.remoteId, mode: st.mode, from: st.version, to: st.installed, stopped: st.server, log: path.relative(root, logPath), ...lost, ...forced });
     if (cmd.unit) registerScope(root, cmd.unit, sdFetch, at);
-    out[i.instance] = { pid, log: path.relative(root, logPath) };
+    out[i.instance] = { pid, log: path.relative(root, logPath), ...said };
   }
   return out;
 }
@@ -448,6 +470,8 @@ function tellTwice(root, team, a, { now, queue = (r, m) => require('./lib/inbox.
 // work and leaves an idle one down); unset, every missing instance
 // force: the running instances the owner's restart restarts onto the installed plugin even when they run
 // it already (lib/team-revive.js assess), through restartStale and its safeties; unset, only stale ones.
+// asked: the owner asked for this pass (host-manager.js restart): no session of it waits for a run it left in the
+// background, forced or not; no automatic pass sets it.
 // restartUnit(unit): how a role a user unit serves is restarted (the host manager's systemctl)
 // replaceOnly: [instance] as restartOnly, for a stale holder the owner confirmed: restarted whatever plugin it runs.
 // restartOnly: [instance] the owner confirmed one by one (start.js --migrate --apply): the pass restarts
@@ -456,7 +480,7 @@ function tellTwice(root, team, a, { now, queue = (r, m) => require('./lib/inbox.
 // A start pass spawns every missing instance, then waits SETTLE_MS (settle) for any that exit at once: those
 // get a 'failed' row, are named Failed, and the next pass retries them (lib/team-revive.js assess). settle is
 // the real wait only with the real spawn; a test that injects spawn injects settle too, or gets none.
-function revivePass(root, team, { start = false, dryRun = false, env = process.env, spawn = spawnRemote, stop = stopServer, relist, settle, systemdRun, only = null, force = null, restartOnly: olderOnly = null, replaceOnly = null, restartUnit = null, startUnit = null, unitSettle = null, touchLock = null, clock, heldBack = null, ...deps } = {}) {
+function revivePass(root, team, { start = false, dryRun = false, env = process.env, spawn = spawnRemote, stop = stopServer, relist, settle, systemdRun, only = null, force = null, asked = false, restartOnly: olderOnly = null, replaceOnly = null, restartUnit = null, startUnit = null, unitSettle = null, touchLock = null, clock, heldBack = null, ...deps } = {}) {
   // a restart's time: the clock itself. A caller that fixes the time runs from it, by what its clock has
   // moved since before the reads below, which can take seconds; with no clock its time has stopped
   const tick = clock || Date.now;
@@ -467,6 +491,7 @@ function revivePass(root, team, { start = false, dryRun = false, env = process.e
   const restartOnly = olderOnly || replaceOnly;
   const f = gather(root, team, { env, ...deps });
   if (force) f.force = force;
+  f.asked = asked === true;
   const a = R.assess(f);
   // No start from a role folder on a different plugin version than the team's newest, or with none installed (owner
   // rule, 2026-12-21: mixed versions are never allowed): the missing role is held, with the command that fixes it.

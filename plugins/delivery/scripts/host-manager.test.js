@@ -414,6 +414,30 @@ test('the owner\'s restart with nothing down: every running role holding work is
   assert.doesNotMatch(r.out, /nothing was restarted|Nothing to restart/i);
 });
 
+test('the owner\'s restart does not wait for a run left in the background, of a role with no work and of the host manager too; --down-only and the tick wait', () => {
+  const { transcriptAt } = require('./testing/transcript-at.js');
+  const go = (argv) => {
+    const m = machine({ alphaRoles: HM_ROLES });
+    hostManagerUnit(m);
+    const file = path.join(m.config, 'plugins', 'installed_plugins.json');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replaceAll('2026-01-01T00:00:00.000Z', ago(10)));
+    for (const [instance, pid] of [['chief-of-staff', 72], ['host-manager', 90]]) {
+      const s = runningRole(m, m.alpha, instance, { pid, version: '1.1.0' });
+      transcriptAt(m.config, s.dir, s.sessionId, Date.parse(ago(5)), { rows: [
+        { type: 'assistant', timestamp: ago(5), message: { content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'npm test', run_in_background: true } }] } },
+        { type: 'user', timestamp: ago(5), toolUseResult: { backgroundTaskId: 'b1' }, message: { content: [{ type: 'tool_result', tool_use_id: 't1' }] } }] });
+    }
+    // a pass runs at all: its outcome is read from the ledger
+    if (argv) m.run(argv);
+    else require('./team-revive.js').revive(m.alpha.root, m.alpha.team, { start: true, cwd: m.base, env: { DELIVERY_HOST: 'pc', PATH: '/usr/bin', DELIVERY_CLAUDE_BIN: NO_CLAUDE }, home: m.home, live: m.live, relist: () => m.live, restartUnit: () => {}, spawn: () => 1, stop: () => true, sdFetch: m.deps().sdFetch, ...m.deps().teamDeps(m.alpha.root) });
+    const rows = (type) => R.ledger(m.alpha.root).filter((x) => x.type === type).map((x) => x.instance).sort();
+    return { cut: rows('restart'), waits: rows('restart-waits') };
+  };
+  assert.deepEqual(go(['restart']), { cut: ['chief-of-staff', 'host-manager'], waits: [] });
+  assert.deepEqual(go(null), { cut: [], waits: ['chief-of-staff', 'host-manager'] }, 'the automatic pass waits');
+  for (const argv of [['restart', '--down-only'], ['tick']]) assert.deepEqual(go(argv).cut, [], argv.join(' '));
+});
+
 test('the owner\'s restart reads after the restart: a restarted role whose new session is not listed is not back, and the stopped session is never taken for it', () => {
   const m = machine({ beads: WORK_B });
   runningRole(m, m.alpha, 'builder', { pid: 72 });
@@ -1182,6 +1206,35 @@ test('run-session starts in the mode its folder was prepared with while a team.j
   assert.equal(mode('bypassPermissions'), 'bypassPermissions');
 });
 
+test('run-session drops a link only when its session never joined for longer than an outage: not after one failed start, a quick second restart, a clock set back or twenty minutes without a network', () => {
+  const { transcriptAt } = require('./testing/transcript-at.js');
+  // starts at these minutes on one recorded link; own: the role's transcript, last written before them. -> which reattached it
+  const starts = (mins, own = true) => {
+    const m = machine({ alphaRoles: HM_ROLES });
+    const dir = m.alpha.dir('host-manager');
+    const d = path.join(m.config, 'projects', R.projectKey(dir));
+    fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(path.join(d, 'bridge-pointer.json'), JSON.stringify({ sessionId: 'session_hm1', pid: 1 }));
+    if (own) transcriptAt(m.config, dir, 'own', Date.parse(T0) - 300 * MIN);
+    const kept = [];
+    let out = '';
+    for (const min of mins) out = m.run(['run-session', '--project', m.alpha.root, '--instance', 'host-manager'], { env: { DELIVERY_HOST: 'pc', PATH: '/usr/bin', USER: 'dev', CLAUDE_CONFIG_DIR: m.config, DELIVERY_ROLE: 'host-manager' }, who: { roleId: 'host-manager' }, execve: (file, argv) => { kept.push(argv.includes('session_hm1')); }, resolveBin: (b) => `/opt/bin/${b}`, now: iso(Date.parse(T0) + min * MIN) }).out;
+    return { kept, out };
+  };
+  const outage = [0, 0.5, 1.6, 4.2, 10];
+  for (const own of [true, false]) {
+    for (const mins of [[0, 0.5], [0, 0.05], [0, -60], [0, 0.5, -60], outage, [...outage, 23]]) assert.ok(starts(mins, own).kept.every(Boolean), `${mins} ${own}`);
+    // a dead link goes in the end, and it is said
+    const dead = starts([...outage, 23, 53], own);
+    assert.deepEqual(dead.kept, [true, true, true, true, true, true, false], String(own));
+    assert.match(dead.out, /session_hm1 never joined in 6 starts in a row, so it is not reattached again/);
+  }
+  // starts far apart with no transcript to read say nothing
+  assert.ok(starts([0, 200, 400, 600, 800, 1000], false).kept.every(Boolean));
+  // nor do starts from after a clock that was set back
+  assert.ok(starts([0, 25, 50, 75, 100, 40], false).kept.every(Boolean));
+});
+
 test('run-session, which the unit runs, starts by team-revive\'s rules: a server that stays up when nothing is recorded, a recorded session reattached once, and a server that stays up again once that session never joined or already ran', () => {
   const m = machine({ alphaRoles: [{ id: 'chief-of-staff', host: 'pc' }, { id: 'host-manager', host: 'pc' }] });
   const env = { DELIVERY_HOST: 'pc', PATH: '/usr/bin', USER: 'dev', CLAUDE_CONFIG_DIR: m.config, DELIVERY_ROLE: 'host-manager' };
@@ -1209,22 +1262,26 @@ test('run-session, which the unit runs, starts by team-revive\'s rules: a server
   run();
   assert.deepEqual(calls[1].argv, reattach('session_hm1'));
   assert.equal(rows()[1].session_id, 'session_hm1');
-  // the same id again, and its session never joined (the roster saw nothing since that start): dropped, a server that stays up
-  now = iso(Date.parse(T0) + 2 * MIN);
+  // the same id again and again, and its session never joined (its transcript says nothing since): dropped, a server that stays up
+  require('./testing/transcript-at.js').transcriptAt(m.config, m.alpha.dir('host-manager'), 'own', Date.parse(T0) - 60 * MIN);
+  now = iso(Date.parse(T0) + 20 * MIN);
+  run();
+  assert.deepEqual(calls.splice(2, 1)[0].argv, reattach('session_hm1'));
+  now = iso(Date.parse(T0) + 40 * MIN);
   const again = run();
   assert.deepEqual(calls[2].argv, STAY_UP);
-  assert.equal(rows()[2].dropped, 'session_hm1');
+  assert.equal(rows()[3].dropped, 'session_hm1');
   assert.match(again.out, /session_hm1 never joined/);
   // a new id that was reattached, joined and ran its task: not reattached again
   fs.writeFileSync(path.join(d, 'bridge-pointer.json'), JSON.stringify({ sessionId: 'session_hm2', pid: 1 }));
-  now = iso(Date.parse(T0) + 3 * MIN);
+  now = iso(Date.parse(T0) + 43 * MIN);
   run();
   assert.deepEqual(calls[3].argv, reattach('session_hm2'));
-  joined(iso(Date.parse(T0) + 4 * MIN));
-  now = iso(Date.parse(T0) + 5 * MIN);
+  joined(iso(Date.parse(T0) + 44 * MIN));
+  now = iso(Date.parse(T0) + 45 * MIN);
   const ran = run();
   assert.deepEqual(calls[4].argv, STAY_UP);
-  assert.equal(rows()[4].dropped, 'session_hm2');
+  assert.equal(rows()[5].dropped, 'session_hm2');
   assert.match(ran.out, /session_hm2 already ran/);
   // no pointer, but the roster records an id not yet tried: that one
   fs.rmSync(path.join(d, 'bridge-pointer.json'));

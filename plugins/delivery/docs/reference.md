@@ -1879,9 +1879,16 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   `bridge-pointer.json` claude keeps for the directory under `projects/`, else the roster's
   `remote_session_id`; a start copies a newer one into the roster, and a session started under Remote
   Control (`CLAUDE_CODE_ENVIRONMENT_KIND=bridge`) records its own at its start. Both files are claude's,
-  undocumented: when they cannot be read the start is a new link. A reattach whose session never joined
-  (its roster `last_seen` did not move past the start) is not tried again; the next start makes a new
-  link. One start per instance an hour, six a day (a restart that moved a session onto a new release and took effect
+  undocumented: when they cannot be read the start is a new link. Whether a reattached session joined is read
+  from the role's transcript, which it writes to as it joins, not from the roster, which no role writes any more. A
+  reattach whose session never joined is not tried again; the next start makes a new link. "Never joined" needs
+  evidence: the start exited at once, or two starts in a row after which nothing was written, the first more than 30
+  minutes ago, so a role served by its own unit does not lose its link to a network outage of up to about 15 minutes; a
+  longer one can cost it, because a role whose link is dead would otherwise stay away for more than an hour. A role that
+  team-revive starts loses it on one start that exits at once, also in an outage. A role served by its own unit has no
+  proof that a start exited; after five such starts in a row over more than 30 minutes its link is dropped, also
+  where no transcript says anything. A wake's transcript is
+  passed over, and where only wakes wrote it is not known. When it is not known the link is kept, and the line says so. One start per instance an hour, six a day (a restart that moved a session onto a new release and took effect
   is not one of them, below); an instance whose last started server still runs is
   not started again, and one whose process list cannot be read (`ps` fails) is neither counted running
   nor started: the check names it. A start pass holds `revive.lock` in the watchdog directory, so the
@@ -1985,6 +1992,16 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   version, by the session open now or by a later restart that found it there. So any number of releases in a day
   are all taken, a second one within the hour included, while a loop on one version, a restart that went down and
   one nothing shows took effect all still count, and the owner's restart of a current session still waits the hour.
+  A session whose turn has ended may have left a run going in the background, a test run or an agent. A restart for an
+  update waits for it, and the line says for what and until when: at most 2 hours from the install of the update, or from
+  the first pass that waited where that time is not known, and an update that follows does not move the bound on (a
+  `restart-waits` row). The next pass after the bound restarts the session. What it cut off is in the `restart` row (`cut`) and
+  on the "Restarted:" line; Claude Code itself tells a reattached session, and one that takes no turn is told in its first
+  wake. The whole transcript is read, up to 64 MB; when it cannot be read, or is longer, the session is restarted and a
+  "Not known:" line says so. A command that was moved to the background when its time ran out counts for 2 hours, not for the limit it
+  has used up. A `watch.js until` wait left in the background is not waited for: it loses no work. The owner's own restart (`host-manager.js restart`, the
+  confirmed ones of `start.js --migrate --apply`) or stop waits for no run, whether or not the role holds work;
+  `--down-only` and every automatic pass wait.
   A restart onto
   a version whose session still records the older one afterwards is not tried again. The owner's pause
   holds restarts; work in flight is not needed.
