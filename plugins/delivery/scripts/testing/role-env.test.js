@@ -182,8 +182,41 @@ test('an unsealed run gets one temporary directory of its own, so its fixtures d
   const first = env.TMPDIR;
   clearRoleEnv(env, { outerSeal: () => false, ownTmp: true });
   assert.equal(env.TMPDIR, first, 'a second call in the same run keeps the same directory');
-  // a sealed run is left alone: its /tmp is already private
-  const sealed = { PATH: process.env.PATH, DELIVERY_SEALED_RUN: '1' };
-  clearRoleEnv(sealed, { ownTmp: true });
-  assert.equal(sealed.TMPDIR, undefined);
+});
+
+test('7hnh: a sealed run\'s test process has a directory of its own too, removed when it ends, so the run\'s /tmp does not fill up', () => {
+  const fs = require('fs'); const os = require('os'); const path = require('path');
+  const { spawnSync } = require('child_process');
+  const outer = fs.mkdtempSync(path.join(os.tmpdir(), 'te-'));
+  // outside this process's own directory by name, so the child does not take it for one it inherited
+  const base = fs.mkdtempSync('/tmp/te-base-');
+  try {
+    const script = path.join(outer, 'child.js');
+    fs.writeFileSync(script, `
+      const R = require(${JSON.stringify(path.join(__dirname, 'role-env.js'))});
+      R.clearRoleEnv();
+      const first = process.env.TMPDIR;
+      R.clearRoleEnv();
+      const fs = require('fs'); const os = require('os'); const path = require('path');
+      const made = fs.mkdtempSync(path.join(os.tmpdir(), 'fixture-'));
+      fs.writeFileSync(path.join(made, 'f'), 'x');
+      const inner = require('child_process').execFileSync(process.execPath, ['-e', ${JSON.stringify(`require(${JSON.stringify(path.join(__dirname, 'role-env.js'))}).clearRoleEnv(); process.stdout.write(process.env.TMPDIR)`)}], { encoding: 'utf8' });
+      process.stdout.write(JSON.stringify({ first, second: process.env.TMPDIR, made, inner, there: fs.existsSync(path.join(made, 'f')), registry: process.env.DELIVERY_TMP_REGISTRY, seal: process.env.DELIVERY_SEAL_ACTIVE }));
+    `);
+    const env = { ...process.env, TMPDIR: base, DELIVERY_SEAL_ACTIVE: 'tok', DELIVERY_TMP_REGISTRY: '/tmp/.delivery-tmp-registry' };
+    const r = spawnSync(process.execPath, [script], { encoding: 'utf8', env });
+    assert.equal(r.status, 0, r.stderr);
+    const out = JSON.parse(r.stdout);
+    assert.equal(path.dirname(out.first), base);
+    assert.match(path.basename(out.first), /^delivery-test-/);
+    assert.equal(out.second, out.first, 'a second call keeps the directory');
+    assert.equal(out.inner, out.first, 'a process it starts shares it, and does not remove it');
+    assert.ok(out.there && out.made.startsWith(`${out.first}/`), 'a fixture lands in it, and is still there after that process ended');
+    assert.equal(out.registry, '/tmp/.delivery-tmp-registry');
+    assert.equal(out.seal, 'tok');
+    assert.deepEqual(fs.readdirSync(base), [], 'nothing is left once the process has ended');
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+    fs.rmSync(outer, { recursive: true, force: true });
+  }
 });
