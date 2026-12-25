@@ -296,7 +296,11 @@ are modified there most of the time. So `prepare-role.js`, which set-up and ever
 a push updates only the files it changes and leaves every other modified or staged file as it is. It refuses,
 in one line starting "refused by the shared project folder", a push that changes a file somebody has modified
 there (it names the file and says to ask the team whose edit it is first, then to have it committed there, pull, and push again) and a push that lacks commits the folder has
-(pull, push again). A `push-to-checkout` hook that is not the plugin's is never replaced; the preparation
+(pull, push again). When a tool commits there while a push arrives, that push is refused, and the files it had
+already written are taken out at once or by the next push. A staged change that is exactly what the refused push
+brought is taken out too: its content is in the pusher's commit. When a file of that push has been edited or deleted there since, or
+somebody has staged another file just as that push had it, nothing is taken out, and a push that changes one of its files is refused in a line that names the file and the refused push.
+A `push-to-checkout` hook that is not the plugin's is never replaced; the preparation
 warns that it is there, and so it does when `core.hooksPath` is a relative path, which git does not find when a push arrives (it prints the command that sets it whole). The records stay uncommitted in that folder until somebody commits them there.
 When an evidence file there does not hold the row its bead recorded last (rows were lost, or another host
 recorded them), `evidence.js` adds nothing to it and says so: bring or restore the file with that row, or move it aside and record every check again.

@@ -15,19 +15,46 @@ ${MARK}
 refuse() { echo "refused by the shared project folder: $1" >&2; exit 1; }
 behind="it has commits yours does not: git pull --rebase in your clone, then push again"
 folder=$(git rev-parse --show-toplevel)
+# git moves the branch after this hook ends, and refuses to if a tool committed here in between. So each push is recorded
+# before it writes (the commit it began from, the one it brings, its process), and the next push undoes one that did not land.
+mark=$(git rev-parse --absolute-git-dir)/delivery-push left='' tries=30
+save() { printf '%s\\n' "$left" "$1" > "$mark.$$" && mv -f "$mark.$$" "$mark" || refuse "$mark cannot be written"; }
+wrote() { git -c core.quotePath=false diff-tree -r --name-only "$1" "$2"; }
+again() { n=$((n + 1)); [ $n -lt $tries ] && { sleep 0.1 2>/dev/null || sleep 1; }; }
+undo() { # takes nothing out when a file of that push was edited or deleted here since, or another is staged as it was then
+  git update-index -q --refresh >/dev/null 2>&1
+  names=$(wrote "$1" "$2") && [ -z "$({ echo "$names"; git -c core.quotePath=false diff-files --name-only; } | sort | uniq -d)" ] || return 1
+  [ -z "$({ git -c core.quotePath=false diff-index --cached --name-only HEAD --; d=$(git -c core.quotePath=false diff-index --cached --name-only "$2" --); printf '%s\\n' "$d" "$d" "$names" "$names"; } | sort | uniq -u)" ] || return 1
+  n=0; until why=$(git read-tree -u -m "$2" HEAD 2>&1); do case $why in *index.lock*) again || return 1 ;; *) return 1 ;; esac; done
+}
+old=$(cat "$mark" 2>/dev/null)
+printf '%s\\n' "$old" | grep -qvE '^([0-9a-f]{40,64} [0-9a-f]{40,64} [0-9]+ [.])?$' && old= # none, or damaged: touch nothing
+while read -r began brought pid end; do
+  [ -n "$end" ] && git cat-file -e "$brought" 2>/dev/null || continue # gone after a git gc: nothing to go by
+  n=0; while [ "$(git rev-parse HEAD)" = "$began" ] && kill -0 "$pid" 2>/dev/null && [ -z "$(find "$mark" -mmin +1)" ]; do again || refuse "another push is landing there: push again in a moment"; done
+  # the branch's own log, for one that landed and was taken back since: HEAD's log lists refused pushes too
+  git merge-base --is-ancestor "$brought" HEAD 2>/dev/null || git rev-list -g "$(git symbolic-ref -q HEAD)" -- 2>/dev/null | grep -q "$brought" ||
+    undo "$began" "$brought" || left="$left
+$began $brought $pid ."
+done <<END
+$old
+END
 # A tool may commit here while this runs, so the commit it began from is read once: judged against the newer one,
 # read-tree would take the tool's commit out of the files again.
 from=$(git rev-parse HEAD) && git merge-base --is-ancestor "$from" "$1" || refuse "$behind"
 git update-index -q --refresh >/dev/null 2>&1
+save "$from $1 $PPID ."
 if why=$(LC_ALL=C git read-tree -u -m "$from" "$1" 2>&1); then
   [ "$(git rev-parse HEAD)" = "$from" ] && exit 0
-  git read-tree -u -m "$1" HEAD # git will refuse the push now: take its files out again
+  undo "$from" "$1" && save '' # git will refuse the push now: take its files out again
   refuse "$behind"
 fi
+save ''
 case $why in *index.lock*) refuse "another git is at work there: push again in a moment" ;; esac
 file=$(printf '%s\\n' "$why" | sed -n "s/^[^']*'\\(.*\\)'.*/\\1/p" | head -n 1)
 [ -n "$file" ] || refuse "$(printf '%s' "$why" | head -n 1)"
-refuse "$file has changes there that nobody committed, and this push changes it too: ask the team whose edit it is before anything else, then have it committed there (git -C '$folder' add -- '$file' && git -C '$folder' commit -m records -- '$file'), then git pull --rebase in your clone and push again"
+also=$(echo "$left" | while read -r began brought end; do [ -n "$end" ] && wrote "$began" "$brought" | grep -qxF -e "$file" && echo " (the refused push $brought wrote it too)"; done)
+refuse "$file has changes there that nobody committed$also, and this push changes it too: ask the team whose edit it is before anything else, then have it committed there (git -C '$folder' add -- '$file' && git -C '$folder' commit -m records -- '$file'), then git pull --rebase in your clone and push again"
 `;
 
 // Puts the hook in place, or rewrites an older one of ours. git: (dir, ...args) => output, throwing on failure.
