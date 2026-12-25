@@ -39,11 +39,11 @@ if (group === 'api') {
     else if (a === '--jq') i++;
     else if (!a.startsWith('-')) endpoint = a;
   }
-  // the numbers of the open pull requests, one a line, as `--jq '.[].number'` prints them
+  // the open pull requests, one a line with its head, as lib/gh-pr.js openPulls asks for them
   const op = /^repos\/([^/]+\/[^/]+)\/pulls\?state=open&/.exec(endpoint || '');
   if (op) {
     if (op[1].toLowerCase() !== String(s.repo).toLowerCase()) fail('gh: Not Found (HTTP 404)');
-    fs.writeSync(1, Object.entries(s.prs || {}).filter(([, p]) => (p.state || 'OPEN') === 'OPEN').map(([n]) => `${n}\n`).join(''));
+    fs.writeSync(1, Object.entries(s.prs || {}).filter(([, p]) => (p.state || 'OPEN') === 'OPEN').map(([n, p]) => `${n} ${p.headRefOid || null}\n`).join(''));
     process.exit(0);
   }
   method = method || (Object.keys(fields).length ? 'POST' : 'GET');
