@@ -7,6 +7,8 @@
 //   evidence.js waive <bead> --criterion <n> --record <dec-...> --risk '<risk accepted>'
 //   evidence.js cut <bead> --record <dec-...> --reason '<why the story is not delivered>'
 //   evidence.js list <bead> | evidence.js check <bead>       read only
+//   evidence.js sprint-line [<item>]      the line the owner has not been told yet (lib/sprint-line.js); after closing an item
+//   evidence.js told [<item> ...] [--ended <item>,...]       that line was sent
 // Rows go to <project>/.delivery/evidence/<bead>.ndjson: append-only and hash-chained, with the
 // writer's role (from the session marker), actor, time and the criterion's own hash. Writes need a
 // role session: rows by the Delivery Manager, or by a Reality Checker through reality-check.js run-record
@@ -19,8 +21,8 @@ const G = require('./lib/gates.js');
 const { tupleOf, sameTuple, describe, TUPLE } = require('./lib/surface.js');
 const { whoAmI, gateInputs, writerProblem, recordChecker, EVIDENCE_WRITERS } = require('./lib/gate-context.js');
 
-const USAGE = 'usage: evidence.js add <bead> --criterion <n> --result pass|fail --surface <id> --sha <sha> [--run <ref>] | state <bead> merged --pr <n> [--sha <sha>] | state <bead> deployed --sha <sha> [--version <v>] | waive <bead> --criterion <n> --record <dec-...> --risk <text> | cut <bead> --record <dec-...> --reason <text> | list <bead> | check <bead>';
-const VALUE = ['--criterion', '--result', '--surface', '--sha', '--run', '--pr', '--record', '--risk', '--reason', '--project', '--host', '--app', '--mode', '--install-artifact', '--version'];
+const USAGE = 'usage: evidence.js add <bead> --criterion <n> --result pass|fail --surface <id> --sha <sha> [--run <ref>] | state <bead> merged --pr <n> [--sha <sha>] | state <bead> deployed --sha <sha> [--version <v>] | waive <bead> --criterion <n> --record <dec-...> --risk <text> | cut <bead> --record <dec-...> --reason <text> | list <bead> | check <bead> | sprint-line [<item>] | told [<item> ...] [--ended <item>,...]';
+const VALUE = ['--criterion', '--result', '--surface', '--sha', '--run', '--pr', '--record', '--risk', '--reason', '--project', '--host', '--app', '--mode', '--install-artifact', '--version', '--ended'];
 
 function parse(argv) {
   const out = { _: [] };
@@ -105,22 +107,38 @@ function citedRecord(who, bead, record, verifyRecord, store) {
 function main(argv, opts) {
   try { return run(argv, opts); } catch (err) { if (err.code === 'EVIDENCE_CHANGED') return refuse(err.message); throw err; }
 }
-function run(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyRecord, who: given, via } = {}) {
+function run(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyRecord, who: given, via, live, roster } = {}) {
   const a = parse(argv);
   const [cmd, id, word] = a._;
-  if (!cmd || !id) return { code: 2, out: USAGE };
+  const sprint = cmd === 'sprint-line' || cmd === 'told';
+  if (!cmd || (!id && !sprint)) return { code: 2, out: USAGE };
   const who = given || whoAmI({ cwd, env, project: a.project });
   if (!who.root) return { code: 2, out: 'evidence.js: no project found; pass --project <root>' };
   // writes fail closed: the role comes from the session marker, and no marker means no write
   const reading = cmd === 'list' || cmd === 'check';
-  const wp = reading ? null : writerProblem(who, cmd === 'add' ? EVIDENCE_WRITERS : ['delivery-lead']);
+  const wp = reading ? null : writerProblem(who, cmd === 'add' ? EVIDENCE_WRITERS : sprint ? ['delivery-lead', 'chief-of-staff'] : ['delivery-lead']);
   if (wp) return refuse(wp);
   const store = bd || require('./lib/bd.js').makeBd({ cwd: who.root });
-  const found = require('./lib/bd.js').lookupBead(store, id);
-  if (!found.bead) return refuse(require('./lib/bd.js').lookupProblem(id, found));
-  const bead = found.bead;
-  const inp = { ...gateInputs(who.root, bead, { bd: store, team: who.team }), recordOk: recordChecker(who.root, verifyRecord, bead) };
   const at = now || new Date().toISOString();
+  const SL = require('./lib/sprint-line.js');
+  // the line for the owner, after the step `about` belongs to; a fault in it never undoes what the step recorded
+  const sprintLine = (about) => {
+    try {
+      return SL.message(who.root, store, { about, team: who.team, at, verifyRecord, ...(live === undefined ? {} : { address: (r, t) => SL.chief(r, t, { live, roster }) }) });
+    } catch (err) { return [`warning: the line for the owner about this sprint was not made (${String(err.message).split('\n')[0]}): ${require('./lib/reviews.js').cmd('evidence.js', 'sprint-line', who.root)}`]; }
+  };
+  if (cmd === 'told') {
+    const items = a._.slice(1);
+    const ended = a.ended ? a.ended.split(',').filter(Boolean) : [];
+    if (!items.length && !ended.length) return { code: 2, out: USAGE };
+    const r = SL.told(store, items, ended, at);
+    return r.unknown ? refuse(`nothing is marked: not an item of a sprint: ${r.unknown.join(', ')}`) : { code: 0, out: `marked as told: ${r.marked.join(', ')}` };
+  }
+  const found = id ? require('./lib/bd.js').lookupBead(store, id) : {};
+  if (id && !found.bead) return refuse(require('./lib/bd.js').lookupProblem(id, found));
+  const bead = found.bead;
+  if (cmd === 'sprint-line') return { code: 0, out: sprintLine(bead).join('\n') || 'nothing to tell the owner' };
+  const inp = { ...gateInputs(who.root, bead, { bd: store, team: who.team }), recordOk: recordChecker(who.root, verifyRecord, bead) };
   const m = bead.metadata || {};
 
   if (cmd === 'list') return { code: 0, out: inp.rows.map((r) => JSON.stringify(r)).join('\n') || `no evidence for ${id}` };
@@ -199,7 +217,7 @@ function run(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyReco
       // a bead checked on a surface with no story to plan from (a bug or a fix): no script can be planned
       // for it, so nothing would ever run its check; say so rather than pass in silence (7k3.1.1)
       if (!d.ok && !inp.checkStory && inp.surface) checks.push(`warning: ${id} names surface ${inp.surface.id} but has no readable story file and states no criteria of its own (a "Done when:" paragraph in its description), so no reality-check script can be planned for it and its check on the customer's app cannot run. Give it a story file (story_file), or check it by hand with evidence.js add`);
-      return { code: 0, out: [`${id}: deployed at ${meta.deployed_sha}, ${d.ok ? 'verified' : 'not verified'}${handed}`, ...checks].join('\n') };
+      return { code: 0, out: [`${id}: deployed at ${meta.deployed_sha}, ${d.ok ? 'verified' : 'not verified'}${handed}`, ...checks, ...sprintLine(back.bead)].join('\n') };
     }
     return badFlag(`state must be merged or deployed (${got(word)})`);
   }
@@ -210,7 +228,8 @@ function run(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyReco
     if (cited.bad) return refuse(cited.bad);
     const row = record(store, who.root, id, { type: 'cut', record: a.record, reason: a.reason, by, actor, at }, m.evidence_head);
     store.update(id, { addLabels: [G.STATE.cut], removeLabels: [G.STATE.verified] });
-    return { code: 0, out: `${row.id}: ${id} cut under ${a.record}${cited.whose}; it may close without verification${headNote(row)}` };
+    const said = sprintLine(require('./lib/bd.js').lookupBead(store, id).bead || bead);
+    return { code: 0, out: [`${row.id}: ${id} cut under ${a.record}${cited.whose}; it may close without verification${headNote(row)}`, ...said].join('\n') };
   }
 
   const criteria = inp.checkStory ? inp.checkStory.criteria : [];

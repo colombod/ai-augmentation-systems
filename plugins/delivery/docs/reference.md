@@ -405,6 +405,14 @@ still verifies: the gate re-runs `operator.js verify` on it. Where the owner rep
 takes the record that replaced it (the last one, when that was replaced too) after the deploy as well, if it names the item; a
 decision that was taken back is not renewed. `evidence.js check <bead>` reports the gate without changing anything.
 
+**The owner's line about a sprint.** Recording a deploy or a cut of a sprint item prints one plain line for the
+owner: the changes now installed that they have not heard of, and how many are still to be installed, or that the
+sprint is finished. It names items by their plain name, holds no ids, and comes with the address of the Chief of
+Staff who serves the team. The Delivery Manager sends it and marks it with the `evidence.js told ...` command
+printed; until then it comes again. After closing an item with `bd close`, `evidence.js sprint-line <item>` prints
+what is untold. Nothing is printed for work outside a sprint or while the owner has the team paused. The mark is
+the item's `sprint_line` metadata.
+
 **States.** `evidence.js state <bead> merged --pr <n>` and `evidence.js state <bead> deployed --sha
 <sha> [--version <v>]` set `state-merged` and `state-deployed` (and `deployed_sha`, `deployed_at`, and
 `deployed_version`, the version string the surface shows for that build); `state-verified`
