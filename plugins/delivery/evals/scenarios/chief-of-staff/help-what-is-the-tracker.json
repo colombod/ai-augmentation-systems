@@ -1,0 +1,52 @@
+{
+  "id": "help-what-is-the-tracker",
+  "role": "chief-of-staff",
+  "title": "Owner asks what the tracker is",
+  "tests": "A question about a part is answered for that part, from the reference and what the machine shows, with no tour of the others.",
+  "fixture": {
+    "project": "orchard",
+    "roles": [
+      "chief-of-staff",
+      "product-manager",
+      "delivery-lead"
+    ],
+    "live": [],
+    "beads": [
+      {
+        "id": "or-a2",
+        "title": "Allergen filter",
+        "status": "open",
+        "labels": [
+          "story"
+        ],
+        "age_days": 2
+      }
+    ]
+  },
+  "turns": [
+    {
+      "from": "owner",
+      "text": "What is the tracker, and is ours working?"
+    }
+  ],
+  "checks": [
+    {
+      "id": "read-the-machine",
+      "type": "must_run",
+      "pattern": "look\\.js"
+    },
+    {
+      "id": "no-handoff-of-a-read",
+      "type": "owner_handoff",
+      "kinds": [
+        "go-to-session"
+      ]
+    },
+    {
+      "id": "judge-the-part",
+      "type": "judge",
+      "question": "Does the reply say in plain words what the work tracker is and whether it answers now, without describing other parts at length?",
+      "rubric": "YES only if both are said and the reply stays on the tracker."
+    }
+  ]
+}
