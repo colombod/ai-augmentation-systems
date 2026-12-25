@@ -93,6 +93,7 @@
         "plugins/delivery/agents/chief-of-staff.md",
         "plugins/delivery/agents/delivery-lead.md",
         "plugins/delivery/skills/team/SKILL.md",
+        "plugins/delivery/skills/help/SKILL.md",
         "plugins/delivery/skills/join/SKILL.md",
         "plugins/delivery/skills/start/SKILL.md",
         "plugins/delivery/skills/amplifier/SKILL.md",
