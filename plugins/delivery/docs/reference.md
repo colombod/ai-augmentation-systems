@@ -911,7 +911,7 @@ owner and is reviewed again; gates block only on authority or serious divergence
   sent back, `UNKNOWN` waits: GitHub is still computing). For each plugin the pull request changes (a
   `plugins/<name>/` directory, at any depth, whose `.claude-plugin/plugin.json` exists on the base
   branch), the version at the head must be greater than the base branch's: an equal or lower version
-  would merge new code at a version already installed, so the self-update would never install it. The
+  would merge new code at a version already installed, so no upgrade would ever install it. The
   refusal names both versions and the send-back command; a plugin.json that cannot be read, or one on
   the base branch with no valid version, refuses too, and a product with no plugin directory is never
   asked. The marketplace beside the plugins directory (`.claude-plugin/marketplace.json`) carries the
@@ -1162,7 +1162,7 @@ The owner runs the enterprise; the Chief of Staff runs the team for the owner (R
     operator log is a hash chain, so it is never rewritten. New captures write `/1`. A plugin older than
     0.43.51 cannot read `/1`: there a change confirmed in `/1` sets nothing and the field reads as the
     last value that plugin can verify, so a pause set under `/1` reads as not paused. Every session
-    reading the goal must run 0.43.51 or later (the self-update installs it).
+    reading the goal must run 0.43.51 or later (the host's upgrade installs it).
   The transcript is the harness's file, but a session with unrestricted Bash could append to its own
   transcript; like the rest of the capture, this is cooperative trust, detectable in the store's chains.
 - **Free text is off.** An instruction the owner types in their own words sets nothing until
@@ -1385,19 +1385,10 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   - a session stopped on a usage limit: "The team resumes at <reset + 5 min> (restart scheduled)" once the
     job is installed, else "the team is stalled; the watchdog is not installed", and "Resume now" once it
     has reset (its held beads are not also reported as stalled);
-  - a self-update the job refused (`lib/self-update.js`) that still stands: per install, its latest
-    `refused` row in the job log, until a later `installed` row names that install (installed rows list
-    their `targets`; one written before they did covers the user install only) at that version or a
-    newer one, or until `installed_plugins.json` no longer lists that install (removed) or lists it at the refused version or newer (updated outside the job, by `claude plugin update`); an unreadable record, or an install with no version, keeps it ("Install refused: plugin <version> for <install> (still on <old>) since <time>: <why>").
-    It goes to the Delivery Manager, who records the gate row the refusal names or has the stale install
-    removed; the job retries the install every pass by itself. The key is the version and the install,
-    so a newer refusal is new work. The owner's briefing always names it, past the other stall lines:
-    part of the team runs an older plugin, so the team is never shown healthy
-    (delivery-plugin-planning-bqj.2);
   - a role whose transcript polls gh in a loop (gh and a sleep, with its s/m/h/d unit, inside one
     `while`, `until` or `for` that runs, not loop text quoted as an argument;
     `watch -n`, gh's own `--watch`/`--interval`) more often than every 4 minutes (R-25).
-  Each is a warning in the ledger (`idle`, `stall`, `p0-unclaimed`, `usage-limit`, `install-refused`, `tight-poll`), once per
+  Each is a warning in the ledger (`idle`, `stall`, `p0-unclaimed`, `usage-limit`, `tight-poll`), once per
   stall, in this host's own ledger file. A review record that cannot be read is a line of its own
   ("Unreadable: the review record of PR <n> ...; a stall waiting on it is not known"), and a pass with
   one never says "No stall: work is moving". Nothing is paused or blocked. An owner pause that verifies silences all of it, the polling
@@ -1586,7 +1577,7 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   other role (its handovers likewise go up to 96 a day, against 48 for other roles); each stall waits
   1, 2, 4, 8 ... hours after each wake that carried it; never while that session's last wake still runs, however long ago it started (each wake runs in its own process group
   under `lib/wake-run.js`, which stops the whole group after 2 hours, SIGTERM then SIGKILL, and lives
-  until the group is gone; the guard checks that the logged pid is alive and is still that supervisor, reading its command and start time from /proc where there is one: a pid that runs another program, or started more than a minute after its wake row, is not that wake, and a pid whose command and start cannot be read counts only within the 2-hour wake timeout plus the 30-second kill grace of its row; the wake plan, the Delivery Manager's pass and the plugin's self-update all ask this about a wake pid with its own row's time before they hold anything. The supervisor and
+  until the group is gone; the guard checks that the logged pid is alive and is still that supervisor, reading its command and start time from /proc where there is one: a pid that runs another program, or started more than a minute after its wake row, is not that wake, and a pid whose command and start cannot be read counts only within the 2-hour wake timeout plus the 30-second kill grace of its row; the wake plan and the Delivery Manager's pass both ask this about a wake pid with its own row's time before they hold anything. The supervisor and
   its session run in a systemd user scope of their own, `delivery-role-<instance>-<ms>.scope` with
   `TasksMax=1000` and `MemoryMax=3G`, wherever the user's systemd manager can be reached
   (`lib/role-scope.js`), as `team-revive.js` starts and `start.js --launch` do: started straight from the
@@ -1624,33 +1615,8 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   `.delivery/watchdog/logs/` (the newest 50 kept); the job's own output to `job.log` (rotated past 1 MB).
   All of `.delivery/watchdog/` is gitignored: it is this host's. Each wake is one turn of that session;
   the next run checks again. `DELIVERY_CLAUDE_BIN` names another `claude`.
-- **The plugin installs itself after a gated merge.** Each `run` reads the product's main in the
-  marketplace's clone (a fetch, nothing installable changes) and, when it carries a newer plugin version
-  and every commit to the plugin since the installed one is the merge commit of a pull request the
-  Delivery Manager recorded as merged with `gated: true` for the marketplace's repository (the row's
-  `merge_commit`; for an older row without one, GitHub's merge commit for that pull request), runs
-  `claude plugin marketplace update` and `claude plugin update` for the job's scope (and for a role
-  directory's own older install), then checks the installed record. A role directory still on an older
-  version once the job's own install is current (a failed or partial pass, or one installed later) is
-  updated on a later pass, after the same check over the commits since its own installed sha. A commit that only names a pull
-  request in its subject, or an installed sha the clone does not know, is refused. Claude Code keeps the
-  marketplace clone shallow, so a clone that lacks the installed sha is first deepened (`git fetch --deepen`,
-  50, then 200, then 1000 commits) until it holds it. It never installs
-  while a wake is running (held to the next cycle), and while an install is held it starts no new wake,
-  so the running wakes end and the next cycle (or the kick a wake leaves as it ends) installs. A wake still running past the wake timeout plus the kill grace outlived its supervisor's own stop: before it looks at the install, the pass ends it (SIGTERM to its session's process group and to its supervisor, which stops the whole group as at the limit), logs a `wake-stopped` row with what it signalled, counts it as ended so the install goes in that pass, and kicks the next run, which starts the role fresh under the installed plugin. A later pass, once the kill grace has passed and within an hour of the stop, sends SIGKILL to any signalled target that is still that wake's (the supervisor while it reads as that wake by its row's time, a group while its leader started before the stop), once, as a `wake-killed` row; a number reused since, or an old row after a host restart, is never killed. A hold past the wake timeout and a cycle (2.5 h) is logged once as `held-overdue`, the Chief of Staff is sent one alert naming the roles waiting with work in progress, and the owner briefing says which version waits, until it installs. While a hold lasts the pass names every idle role with in-progress work (`Waiting for the install: ...`), and the run after the hold ends wakes those roles first. A wake whose row cannot be written after its spawn is stopped at once, so no run goes untracked. It refuses an ungated or older version, retries a failed
-  update once an hour, and logs each outcome as a `self-update` row. If main moved during the update, so
-  the installed sha is not the one checked, the row says `ungated-install` and an `install-ungated`
-  warning is recorded. After an install the pass wakes no one and kicks the next run, which runs the new
-  plugin and wakes an old-version session fresh.
-- **A team that only uses the plugin follows the owner's install.** When team.json's `product_github` is
-  not the marketplace's repository, the team never gates the plugin's merges, so the job does not read
-  main or ask the gate, and refuses nothing. The owner updates the plugin (`claude plugin update`, or the
-  plugin's own team's job on the same host); each pass then brings the team's role-directory installs to
-  the version of the job's own install with `claude plugin update --scope <scope>` in that directory,
-  logged as a `self-update` row with `follows: "owner"`. It does so only while the marketplace catalog
-  still carries that install unchanged, since the update installs the catalog's version; otherwise it
-  logs once that the role installs wait for the owner. A running wake holds it, and a failure is retried
-  once an hour, as above. A team whose team.json names no `product_github` is gated as before.
+- **A wake that outlives its limit is stopped.** A wake still running past the wake timeout plus the kill grace outlived its supervisor's own stop: before it wakes anyone, the pass ends it (SIGTERM to its session's process group and to its supervisor, which stops the whole group as at the limit), logs a `wake-stopped` row with what it signalled, and counts it as ended, so its role can be woken again in that pass. A later pass, once the kill grace has passed and within an hour of the stop, sends SIGKILL to any signalled target that is still that wake's (the supervisor while it reads as that wake by its row's time, a group while its leader started before the stop), once, as a `wake-killed` row; a number reused since, or an old row after a host restart, is never killed. A wake whose row cannot be written after its spawn is stopped at once, so no run goes untracked.
+- **The host job installs releases in one way only,** for every team of the host at once: the automatic upgrade (`upgrade-teams.js`, below). No team's job installs for its own folders.
 - **The host job: once per host, installed by the Chief of Staff (or the host manager) or from a shell.** `watchdog.js install [--every 15m]` prints
   what it would write and how to remove it; `--apply` writes it; `watchdog.js uninstall` removes it in
   every form (running it again says "Nothing to remove"). The owner has no terminal, so the Chief of Staff and the
@@ -1916,8 +1882,8 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   ("Restarted with no turn since: ...") and are not woken. A session that is busy, of unknown status, not open or not
   known to be is told as before. The daily plan (`plan.js today`) reads the open sessions as `check` does, so it lists none of
   the quiet ones as stalls.
-  The host job runs `start` at each `run`, after the wakes and never while a plugin install is held or
-  under way; the sealed test runner starts none. In a role session only the Chief of Staff may run
+  The host job runs `start` at each `run`, after the wakes and the
+  automatic upgrade; the sealed test runner starts none. In a role session only the Chief of Staff may run
   `start`, and its brief runs `check` each turn; the host manager may too
   (below). Any other role session is refused by the script (`team-revive.js`), with the way out. Each host's job covers the roles
   on that host. `--project <root>` names the team to check or start from anywhere, a role directory of
@@ -2262,7 +2228,7 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   --keep-alive` runs it before the launch on a host with systemctl, so the launch leaves the Chief of
   Staff to its unit. Install-role is refused in every role session, and run-session runs for the Chief
   of Staff only in its own role (or outside any role session, as its unit runs it).
-- **The version a running session loaded (0.65.22).** `prepare-role.js` keeps a `plugin_installs` list in each role folder's marker (`{ version, at }`, one entry per version the folder was prepared on, `at` the install's time from the install record). `versions.js`, the upgrade and the start pass read the entry in force when the session's process began (`startedAt` in `claude agents --json`): a process started between install N and install N+1 loaded N. A folder with no history reads as the installed version when the process began after the install, and as "an older version (not recorded)" when it began before; the roster's `plugin_version` (what a session registered, not what it loaded) is never shown as the loaded version.
+- **The version a running session loaded (0.65.22).** `prepare-role.js` keeps a `plugin_installs` list in each role folder's marker (`{ version, at, prepared }`, one entry per version the folder was prepared on, `at` the install's time from the install record, `prepared` the time the folder was prepared for it). `versions.js`, the upgrade and the start pass read the entry in force when the session's process began (`startedAt` in `claude agents --json`): a process started between install N and install N+1 loaded N, and so did one started after install N+1 but before the folder was prepared for it. A folder with no history reads as the installed version when the process began after the install, and as "an older version (not recorded)" when it began before; the roster's `plugin_version` (what a session registered, not what it loaded) is never shown as the loaded version.
 - **The host manager on an older plugin.** Its `delivery-host-manager.service` is the plugin's own
   unit, and it is moved onto the installed plugin through that unit on every start pass (the
   watchdog's each run, and the owner's restart), not only the owner's: a host-manager session whose
@@ -2579,6 +2545,10 @@ node <plugin>/scripts/upgrade-teams.js [--project <root>] [--dry-run] [--no-rest
 - Reference and exit codes. The released version, when it can be read, is the reference; a folder ahead of it (a development build) is reported as `ahead of the release (<v>)`, a failure of that folder only. When the release cannot be read the newest install is the reference and the read says so. Pre-release and build suffixes compare on the numeric core; a differing suffix is a different version. `versions.js` exits 0 (every folder on the release), 1 (teams not on one version) or 4 (the teams are on one version and only installs outside any onboarded product remain: a recorded folder that is neither a role folder nor a project folder, listed in its own section with the command the host manager can remove it with if the owner asks; it never refuses a start and never triggers the automatic upgrade). A role folder whose marker cannot be read stays a failure. A folder recorded twice takes its newest entry.
 - Who acts on what. The read is the whole host. `upgrade-teams.js` from a Chief of Staff's session acts on its own project and the products it serves and names the folders of other products as left to that product's own Chief of Staff or the watchdog's host run (exit 3, not 1); from the host manager's session, or outside any role session (the watchdog's run, a terminal), it acts on everything.
 - The watchdog's automatic upgrade (`lib/auto-upgrade.js`) keeps one stamp and one lock for the host (in the host manager's state directory), not one per project. The look for a new release is at most hourly; an attempt that needs installs runs at most once an hour, backs off 1 h, 2 h, 4 h, up to 24 h after one that failed for a reason of the host's own (a fault in one project holds that project alone, see below), and stops starting new folders after a 20 minute budget; a second pass or another project's finds the lock or the stamp and says so in one line. When only running sessions are on an older version, or while the next attempt is not due, every pass retries the restart of those whose project is on the release (no refresh, install or prepare), under the owner's pause too, where only a running idle session the plugin's own unit serves is restarted. A failure is one open warning of kind `upgrade` until an attempt succeeds. A run of `upgrade-teams.js` by hand is never throttled.
+- **Changes nobody reviewed.** At the look that finds a new release, the watchdog compares it with the review record of the team on this host whose `product_github` is the marketplace's repository (`lib/release-record.js`; a host with no such team skips this). Each pull request in the release that has no gated merge by the Delivery Manager on record for its commit (GitHub is asked for the merge commit where the record lacks it), and each commit that belongs to no pull request, is one line in one message to that team's Delivery Manager, kept for its next wake, and in the job's log. Each release is compared once, from the one compared before it (the first time, from the newest version installed). The release is installed all the same. When the changes cannot be read, that is said instead; when the comparison itself fails, the next look makes it.
+- **A release is in.** The first look that finds that team's own folders on the release, or the upgrade that brought them there, tells its Delivery Manager once per release which merged items in it have no deploy on record, with the `evidence.js state <item> deployed` command. Who installed it makes no difference, and a message that could not be written is tried again at the next look.
+- **What no upgrade reaches.** An install of the plugin for every project of the user, at project scope, or from another marketplace is changed by no upgrade. `versions.js` and `upgrade-teams.js` list each with the command that removes it, and the hourly look keeps one open warning of kind `install-uncovered` until it is gone.
+- **An install made in another way** (`claude plugin update`, `plugin-local.js`) does not prepare the folder. `versions.js` names it, the next automatic attempt prepares it. Until then a session there runs the older version, whenever it began: its brief and settings are that version's. It is not restarted before the folder is prepared, and once after it, when idle.
 - Plain setup (`start.js --project <root>`) installs the plugin for each prepared role folder at local scope, as onboarding on the owner's record does, so a role's first turn has the plugin.
 
 ### Every project follows its main branch

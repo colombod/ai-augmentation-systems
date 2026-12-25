@@ -1,6 +1,6 @@
 // scripts/lib/product-view.js — the work in flight of each product, read only from records that exist:
 // beads (bd), the product repository's open pull requests (gh), the Claude Code install record
-// (installed_plugins.json, read the way lib/self-update.js and lib/launcher.js read it), the evidence
+// (installed_plugins.json, read the way lib/team-versions.js and lib/launcher.js read it), the evidence
 // ledger (the done gate evidence.js check applies), the owner queue and the open operator questions.
 // It writes nothing, reads no message and keeps no store of its own.
 //

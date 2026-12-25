@@ -223,7 +223,6 @@ const team = {
     const shutW = shutIn(root, 'warnings');
     if (shutW) out.unread = [{ what: 'the warnings of the team', why: shutW }];
     out.warnings = W.list(root).filter((w) => !w.acked_by && ['project-held', 'upgrade'].includes(w.kind)).map((w) => ({ kind: w.kind, detail: w.detail, at: w.at }));
-    out.refused = WD.refusedInstalls(WD.logRows(root), { installs: require('./self-update.js').installTargets('delivery') }).map((r) => ({ version: r.version, why: r.why }));
     return out;
   },
 

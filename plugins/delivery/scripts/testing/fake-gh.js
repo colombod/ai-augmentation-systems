@@ -159,7 +159,7 @@ if (cmd === 'view') {
 }
 const at = args.indexOf('--match-head-commit');
 if (at >= 0 && args[at + 1] !== pr.headRefOid) fail('Head branch was modified. Review and try the merge again.');
-// the squash commit GitHub made on the base: the merge-gate records it, self-update binds to it
+// the squash commit GitHub made on the base: the merge-gate records it, lib/release-record.js binds to it
 Object.assign(pr, { state: 'MERGED', mergeCommit: { oid: 'e'.repeat(40) } });
 fs.writeFileSync(store, JSON.stringify(s, null, 2));
 process.stdout.write(`✓ Merged pull request #${n}\n`);

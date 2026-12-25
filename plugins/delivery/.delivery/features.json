@@ -87,7 +87,7 @@
     {
       "id": "standing-team-runtime",
       "check": "node plugins/delivery/scripts/testing/run-tests.js --test-name-pattern '^merge-gate|merge is refused|^R-32|^migrate: '",
-      "name": "The standing team: role sessions, watchdog, host manager, self-update, revive",
+      "name": "The standing team: role sessions, watchdog, host manager, automatic upgrade, revive",
       "anchors": [
         "plugins/delivery/roles/*.md",
         "plugins/delivery/agents/chief-of-staff.md",

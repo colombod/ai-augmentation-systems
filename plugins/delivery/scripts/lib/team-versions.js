@@ -48,7 +48,7 @@ function readJson(file) {
   try { return { value: JSON.parse(text) }; } catch (err) { return { unreadable: `${file} is not JSON` }; }
 }
 
-// The records of this plugin in installed_plugins.json: [{ scope, projectPath, version, installPath }].
+// The records of this plugin in installed_plugins.json: [{ scope, projectPath, version, installPath, sha }].
 // A missing file is no install at all; one that cannot be read is { unreadable }.
 function installs(config) {
   const r = readJson(path.join(config, 'plugins', 'installed_plugins.json'));
@@ -58,7 +58,7 @@ function installs(config) {
   const list = plugins && typeof plugins === 'object' ? plugins[KEY] : null;
   if (list !== undefined && list !== null && !Array.isArray(list) && typeof list !== 'object') return { unreadable: 'installed_plugins.json lists the delivery plugin in a form that is not read' };
   const entries = (Array.isArray(list) ? list : list ? [list] : []).filter((e) => e && typeof e === 'object')
-    .map((e) => ({ scope: e.scope || 'user', projectPath: typeof e.projectPath === 'string' ? e.projectPath : null, version: typeof e.version === 'string' ? e.version : null, installPath: typeof e.installPath === 'string' ? e.installPath : null, updatedAt: Number.isFinite(Date.parse(e.lastUpdated)) ? Date.parse(e.lastUpdated) : null }));
+    .map((e) => ({ scope: e.scope || 'user', projectPath: typeof e.projectPath === 'string' ? e.projectPath : null, version: typeof e.version === 'string' ? e.version : null, installPath: typeof e.installPath === 'string' ? e.installPath : null, sha: /^[0-9a-f]{40}$/.test(e.gitCommitSha) ? e.gitCommitSha : null, updatedAt: Number.isFinite(Date.parse(e.lastUpdated)) ? Date.parse(e.lastUpdated) : null }));
   return { entries };
 }
 
@@ -67,6 +67,17 @@ function installs(config) {
 // A folder recorded twice takes the newest entry, not the last one written.
 const folderInstall = (entries, dir) => entries.filter((e) => e.scope === 'local' && e.projectPath && real(e.projectPath) === real(dir))
   .reduce((best, e) => (!best || (e.version && (!best.version || compareVersions(e.version, best.version) !== -1)) ? e : best), null);
+
+// The installs no upgrade reaches, one line each: one that is not a folder's own (the upgrade changes the local scope
+// alone), and one from another marketplace. Named, so that none stays behind unseen.
+function uncovered(config) {
+  const v = readJson(path.join(config, 'plugins', 'installed_plugins.json')).value;
+  const plugins = (v && (v.plugins || v)) || {};
+  return Object.keys(plugins).filter((k) => k.split('@')[0] === PLUGIN).flatMap((k) => [].concat(plugins[k]).filter((e) => e && typeof e === 'object' && !(k === KEY && e.scope === 'local' && e.projectPath)).map((e) => {
+    const scope = e.scope || 'user';
+    return `${k} ${e.version || '(version not recorded)'} is installed ${scope === 'user' ? 'for every project of this user' : `for ${e.projectPath || 'a folder the record does not name'} (${scope} scope)`}, which no upgrade changes. To remove it, from a terminal: ${e.projectPath && scope !== 'user' ? `cd ${e.projectPath} && ` : ''}claude plugin uninstall ${k} --scope ${scope}`;
+  }));
+}
 
 // The version the marketplace carries now: its clone's catalog entry for the plugin, else the newest version
 // directory in the plugin cache. -> { version, from } | { unknown: why }. Refresh the marketplace first
@@ -229,11 +240,12 @@ function discover(entries) {
 // What a role folder was last prepared with (its marker's prepared_with), or null when the marker records none
 // The installs a role folder has had, newest last: [{ version, at }] from its marker's plugin_installs, which
 // prepare-role.js extends whenever a folder is prepared on another version (at: when that version was installed
-// there, else when it was prepared). [] when the marker has none.
+// there, else when it was prepared; prepared: when the folder changed to it, where that is recorded). [] when the
+// marker has none.
 function installHistory(dir) {
   const m = readJson(path.join(dir, MARKER));
   const h = m.value && Array.isArray(m.value.plugin_installs) ? m.value.plugin_installs : [];
-  return h.filter((x) => x && typeof x.version === 'string' && Number.isFinite(Date.parse(x.at))).map((x) => ({ version: x.version, at: x.at })).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  return h.filter((x) => x && typeof x.version === 'string' && Number.isFinite(Date.parse(x.at))).map((x) => ({ version: x.version, at: x.at, ...(Number.isFinite(Date.parse(x.prepared)) ? { prepared: x.prepared } : {}) })).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 
 function preparedWith(dir) {
@@ -365,7 +377,7 @@ function snapshot({ roots, config, live, loadedOf = () => null, unitOf = () => n
     }
   });
   // restartOnly: every folder is installed and prepared on the reference and only running sessions are on an older one
-  return { released: rel.version || null, releasedFrom: rel.from || null, reference, referenceFrom, products, mismatched, sessionsWait: Boolean(rel.version && i.entries) && products.some((p) => !p.problem && !p.unready && p.folders.some((x) => !x.retired && x.session && x.session.old)), stale: found.stale, strays: found.strays, unresolved: found.unresolved, problems, sessionProblems, restartOnly: sessionProblems.length > 0 && problems.length === sessionProblems.length, ok: problems.length === 0, liveKnown: Array.isArray(live), pluginRoot, narrowed: narrow ? roots.map((r) => path.resolve(r)) : null };
+  return { released: rel.version || null, releasedFrom: rel.from || null, reference, referenceFrom, products, mismatched, sessionsWait: Boolean(rel.version && i.entries) && products.some((p) => !p.problem && !p.unready && p.folders.some((x) => !x.retired && x.session && x.session.old)), stale: found.stale, strays: found.strays, uncovered: narrow ? [] : uncovered(config), unresolved: found.unresolved, problems, sessionProblems, restartOnly: sessionProblems.length > 0 && problems.length === sessionProblems.length, ok: problems.length === 0, liveKnown: Array.isArray(live), pluginRoot, narrowed: narrow ? roots.map((r) => path.resolve(r)) : null };
 }
 
 // The text of a snapshot: one block per product, then the verdict with the fix.
@@ -389,6 +401,7 @@ function lines(s, { fix } = {}) {
     out.push('', 'installed outside any onboarded product (not a role folder and not a project folder; not counted against the teams):');
     for (const x of s.strays) out.push(`  ${x.dir}  installed ${x.version || 'unknown'}; the host manager can remove it with: ${x.remove}, if the owner asks for it`);
   }
+  if (s.uncovered && s.uncovered.length) out.push('', 'not reached by any upgrade (not counted against the teams):', ...s.uncovered.map((l) => `  ${l}`));
   if (s.stale && s.stale.length) out.push('', `stale records (the install record lists a folder that no longer exists; not a failure): ${s.stale.join(', ')}`);
   if (!s.liveKnown) out.push('', 'the open sessions could not be listed (claude agents --json): which version each session loaded is not known');
   out.push('');
@@ -428,8 +441,9 @@ function productRoots({ own, project, all, hostManager = false, deps = {} }) {
 }
 
 // The version a running session loaded. The folder's install history (installHistory) is read at the time the
-// session's process began: the entry in force then is the version it loaded (process started between install N
-// and install N+1 reads N). With no history, the installed version when the process began after the folder's
+// session's process began: the older of the install and the preparation in force then is the version it runs (process
+// started between install N and install N+1 reads N, and so does one started after install N+1 and before the folder
+// was prepared for it: its brief and settings are N's). With no history, the installed version when the process began after the folder's
 // install (lib/team-revive.js loadedInstalled); when it began before that install, PV.OLDER_UNRECORDED (older,
 // the version never recorded: the roster's plugin_version says what a session registered, not what it loaded,
 // and is not read); null when nothing tells.
@@ -438,13 +452,19 @@ function loadedVersion(config, { loadedInstalled, startOf = null }) {
   return (folder, session, installed) => {
     const began = Number.isFinite(session.startedAt) ? session.startedAt : (session.pid && startOf ? startOf(session.pid) : null);
     const hist = installHistory(folder.dir);
-    if (Number.isFinite(began) && hist.length) {
-      const inForce = hist.filter((h) => Date.parse(h.at) <= began).pop();
-      if (inForce) return inForce.version;
-    }
-    if (installed && loadedInstalled(config, installed, folder.dir, session.pid)) return installed;
     const rec = installs(config);
     const own = rec.entries ? folderInstall(rec.entries, folder.dir) : null;
+    // an install the folder was not prepared again for (made outside upgrade-teams.js) is not in the history yet
+    const last = hist[hist.length - 1];
+    const put = own && own.version && Number.isFinite(own.updatedAt) && last && own.version !== last.version && own.updatedAt > Date.parse(last.at) ? [{ version: own.version, at: own.updatedAt }] : [];
+    const older = (a, b) => (a && compareVersions(a, b) === -1 ? a : b);
+    if (Number.isFinite(began) && hist.length) {
+      const inForce = (list, when) => list.filter((h) => new Date(when(h)).getTime() <= began).pop();
+      const loaded = inForce([...hist, ...put], (h) => h.at);
+      const ready = inForce(hist, (h) => h.prepared || h.at);
+      if (loaded) return ready ? older(ready.version, loaded.version) : PV.OLDER_UNRECORDED;
+    }
+    if (installed && loadedInstalled(config, installed, folder.dir, session.pid)) return older(preparedWith(folder.dir), installed);
     if (installed && Number.isFinite(began) && own && Number.isFinite(own.updatedAt) && began <= own.updatedAt) return PV.OLDER_UNRECORDED;
     return null;
   };
