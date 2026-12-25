@@ -737,6 +737,17 @@ test('earlier versions that worked here and cannot be held are not told as none'
   m.nothing(m.back(), /^Not done: the earlier versions that worked here are from before "go back" existed, so there is none to go back to yet; it is possible from the next release on\. It runs 0\.99\.2\.$/);
 });
 
+test('while the machine is held, an earlier version from before "go back" is not promised for the next release', () => {
+  const m = machine();
+  const good = path.join(path.dirname(m.s.file), 'good.json');
+  put(good, { ...json(good), list: [...json(good).list, { version: '0.65.0', commit: m.s.twin, src: 'plugins/delivery', ran: 2 * HOUR }] });
+  m.typed(BACK, {}, { ago: MIN });
+  assert.equal(m.back('0.99.1').code, 0);
+  m.later(5);
+  m.typed(BACK, {}, { ago: MIN });
+  m.nothing(m.back(), /^Not done: it already runs the oldest version kept here that worked \(0\.99\.1\)\.$/, '0.99.1');
+});
+
 test('a second try that has begun is told as begun, not with the refusal of the first', () => {
   const m = machine();
   m.typed(BACK, {}, { ago: MIN });

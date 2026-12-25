@@ -93,7 +93,7 @@ function judge(r, d = {}) {
       if (!all.length) {
         const oldest = `it already runs the oldest version kept here that worked (${now})`;
         if (VT.proven(now, host) && r.version && TV.compareVersions(r.version, now) === 1) return { refused: `${oldest}. From here only "install the newest" leads up again` };
-        if (VT.belowFloor(now, host)) return { refused: `the earlier versions that worked here are from before "go back" existed, so there is none to go back to yet; it is possible from the next release on. It runs ${now}` };
+        if (!hold && VT.belowFloor(now, host)) return { refused: `the earlier versions that worked here are from before "go back" existed, so there is none to go back to yet; it is possible from the next release on. It runs ${now}` };
         return { refused: VT.proven(now, host) ? oldest : `no earlier version has run here for an hour without a failure, so there is none to go back to. It runs ${now}` };
       }
       const list = all.filter((g) => !r.version || g.version === r.version);

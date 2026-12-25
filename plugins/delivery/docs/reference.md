@@ -2604,7 +2604,8 @@ Either must be the owner's latest message in that chat and less than an hour old
   2. Stop every timer and path, and the host manager's pass, which starts stopped jobs again:
      `systemctl --user stop 'delivery-watchdog-*.timer' 'delivery-watchdog-*.path' delivery-host-manager-tick.timer`
      (`delivery-host-manager-tick.timer not loaded` means there is none.)
-  3. Repeat step 1 until no `.service` shows `activating`: a run under way can still install.
+  3. Repeat step 1 until no `.service` shows `activating` (a run under way can still install) and no `.timer` or
+     `.path` shows `active`. If one does, do step 2 again.
   4. Ask no session to update or restart the plugin until you are done.
   5. After a restart of the machine or a new login, do step 2 again.
 
@@ -2612,6 +2613,8 @@ Either must be the owner's latest message in that chat and less than an hour old
   With cron (Linux without systemd): run `crontab -e` and put `#` in front of every line that ends in `# delivery-watchdog <id>`.
 
   **Second: go back.**
+
+  Where `CLAUDE_CONFIG_DIR` or `XDG_STATE_HOME` is set, use that folder instead of `~/.claude` or `~/.local/state`.
 
   1. Read the versions that worked, each with its commit: `cat ~/.local/state/delivery/host-manager/good.json`
   2. List every folder with its own install, the role folders and any project folder:
