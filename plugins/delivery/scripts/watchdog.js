@@ -305,8 +305,8 @@ const UNREAD_SUMMARY = 'a team record cannot be read';
 function wakeForUnread(root, { team, now, live, ...deps }) {
   try {
     if (require('./lib/goal.js').activePause(root, { warn: false }).paused) return [];
-    const chief = WD.chiefOf(team);
-    const messages = require('./lib/inbox.js').pending(root).filter((m) => m.to === chief && m.entries.some((e) => e.summary === UNREAD_SUMMARY));
+    // only the Chief of Staff is ever sent this summary, so it picks their inbox
+    const messages = require('./lib/inbox.js').pending(root).filter((m) => m.entries.some((e) => e.summary === UNREAD_SUMMARY));
     if (!messages.length) return [];
     const sessions = WD.sessions(root, { team, live, now });
     const stalls = WD.stalls({ sessions, messages, team, now }).stalls.filter((s) => s.kind === 'message');

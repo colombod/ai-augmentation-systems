@@ -3625,6 +3625,11 @@ test('unread record: kept for a Chief of Staff that is not running, a pass start
   assert.deepEqual(IB.pending(w.h.root), [], 'handed over');
   run(30);
   assert.equal(spawned.list.length, 1, 'once');
+  // `watchdog.js wake` says the state as well as whom it woke
+  const by = watched();
+  by.live = [];
+  by.run(0, ['wake']);
+  assert.match(by.run(15, ['wake']).out, /state is unknown[\s\S]*Woke chief-of-staff/);
 
   // nothing else wakes for an unread record, and a pause or a dry run holds the message
   const other = watched();
