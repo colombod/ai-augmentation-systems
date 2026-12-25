@@ -35,6 +35,10 @@ function read(env, home, now) {
   if (j.teams && typeof j.teams === 'object' && !Array.isArray(j.teams)) out.teams = Object.fromEntries(Object.entries(j.teams).filter(([, v]) => typeof v === 'string'));
   if (j.stuck && typeof j.stuck === 'object' && !Array.isArray(j.stuck)) out.stuck = Object.fromEntries(Object.entries(j.stuck).filter(([, v]) => Number.isInteger(v)));
   if (j.pending === true) out.pending = true;
+  // checked: the release last compared with the review record of the team that builds the plugin (lib/release-record.js)
+  if (j.checked && typeof j.checked.version === 'string' && /^[0-9a-f]{40}$/.test(j.checked.sha)) out.checked = { version: j.checked.version, sha: j.checked.sha };
+  // told: the release that team's Delivery Manager was told is installed
+  if (typeof j.told === 'string') out.told = j.told;
   // held: the roots of the projects the last full upgrade held back: none of their sessions is restarted until a later one
   if (Array.isArray(j.held)) out.held = j.held.filter((x) => typeof x === 'string');
   const t = now ? Date.parse(now) : NaN;

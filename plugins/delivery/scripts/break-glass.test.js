@@ -120,7 +120,7 @@ test('today\'s case end to end: a hosted helper, the Chief of Staff down, the da
   // the whole pass of the job, as the machine starts it
   m.serves = null;
   let pass = null;
-  const r = m.run(['start', 'builder', '--project', m.garden.root, '--why', 'nobody builds'], { sleep: () => { pass = pass || watchdog.main(['run'], { cwd: m.acme.root, env: m.env, home: m.p('home'), now: iso(m.t), procs: m.atJob(), live: [], bd: { list: () => [] }, sweep: () => ({ removed: [], failed: [] }), revive: () => [], autoUp: () => [], update: {}, exec: m.exec, hostUnit: false, spawn: () => null, glass: m.jobDeps() }); } });
+  const r = m.run(['start', 'builder', '--project', m.garden.root, '--why', 'nobody builds'], { sleep: () => { pass = pass || watchdog.main(['run'], { cwd: m.acme.root, env: m.env, home: m.p('home'), now: iso(m.t), procs: m.atJob(), live: [], bd: { list: () => [] }, sweep: () => ({ removed: [], failed: [] }), revive: () => [], autoUp: () => [], exec: m.exec, hostUnit: false, spawn: () => null, glass: m.jobDeps() }); } });
   works(m, r);
   assert.equal(r.out, `Started: the Builder of garden, ${BG.hm(m.t)}. It still runs a minute later.`);
   assert.match(pass.out, /watchdog\nBreak glass: Started: the Builder of garden/);
@@ -823,7 +823,7 @@ test('one yes touches one role: the pass after a stop or a start, in either proj
     const woke = []; const started = [];
     const team = BG.teamAt(root);
     const revive = () => TR.revive(root, team, { start: true, cwd: root, env: m.env, home: m.p('home'), now: iso(now), bd: { list: () => [] }, prs: [], live: m.live, alive: () => false, systemdRun: null, settle: () => new Set(), sdFetch: null, procs: m.atJob(), ps: () => '1 init', cwdOf: () => null, spawn: (b, a, o) => { started.push(path.basename(o.cwd)); return 5; } }).lines;
-    const { out } = watchdog.main(['run'], { cwd: root, env: m.env, home: m.p('home'), now: iso(now), procs: m.atJob(), live: m.live, bd: { list: () => [], show: () => null }, sweep: () => ({ removed: [], failed: [] }), revive, autoUp: () => [], update: {}, exec: m.exec, hostUnit: false, glass: m.jobDeps(), spawn: (b, a, o) => { woke.push({ role: path.basename(o.cwd), said: a.join(' ') }); return 999999999; } });
+    const { out } = watchdog.main(['run'], { cwd: root, env: m.env, home: m.p('home'), now: iso(now), procs: m.atJob(), live: m.live, bd: { list: () => [], show: () => null }, sweep: () => ({ removed: [], failed: [] }), revive, autoUp: () => [], exec: m.exec, hostUnit: false, glass: m.jobDeps(), spawn: (b, a, o) => { woke.push({ role: path.basename(o.cwd), said: a.join(' ') }); return 999999999; } });
     return { woke, started, out };
   };
   for (const action of ['stop', 'start']) {

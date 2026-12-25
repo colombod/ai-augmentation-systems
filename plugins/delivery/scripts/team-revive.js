@@ -217,7 +217,7 @@ function gather(root, team, { env = process.env, now, bd, live, prs, alive, host
     paused,
     rows: R.ledger(root),
     alive: alive || serverAlive,
-    // the installed plugin: the host job runs it (watchdog.js self-update installs before a pass wakes anyone)
+    // the installed plugin: the host job runs it (watchdog.js autoUpgrade)
     installed: installed !== undefined ? installed : require('./lib/plugin-version.js').runningVersion(),
     serverOf: server || serverOf,
     // the version a session loaded, from the folder's install history at its process start (lib/team-versions.js

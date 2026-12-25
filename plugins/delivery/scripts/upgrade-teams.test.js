@@ -739,10 +739,38 @@ function hourly(h, { fail } = {}) {
     s.prepared.push(name); h.prepared(path.join(o.teamDir, o.instance), path.basename(o.pluginRoot));
   } });
   const revive = (root, team, o) => { s.restarted.push(...o.restartOnly.map((i) => `${path.basename(root)}/${i}`)); return { restarted: Object.fromEntries(o.restartOnly.map((i) => [i, { pid: 1 }])) }; };
-  s.look = (at) => { s.prepared = []; s.restarted = []; return watchdog.autoUpgrade(h.acme.root, { env, home: h.base, now: at, dryRun: false, deps: { live: s.live, loadedOf: () => s.loaded, paused: false, refresh: () => ({ ok: true }), projects: s.projects, read: s.read, upgradeDeps: { clock: () => s.now, run: (bin, argv, opts) => { if (s.takes) s.now += s.takes(opts.cwd, argv[1]); return fc.run(bin, argv, opts); }, bin: 'fakeclaude', prepare, revive, live: s.live, rootDeps: h.rootDeps, runDeps: { ps: () => '' }, reviveDeps: { loadedOf: () => s.loaded, pausedOf: () => false, unitOf: () => null } } } }).join('\n'); };
+  s.look = (at) => { s.prepared = []; s.restarted = []; return watchdog.autoUpgrade(h.acme.root, { env, home: h.base, now: at, dryRun: false, deps: { live: s.live, loadedOf: s.loadedOf || (() => s.loaded), paused: false, refresh: () => ({ ok: true }), projects: s.projects, read: s.read, upgradeDeps: { clock: () => s.now, run: (bin, argv, opts) => { if (s.takes) s.now += s.takes(opts.cwd, argv[1]); return fc.run(bin, argv, opts); }, bin: 'fakeclaude', prepare, revive, live: s.live, rootDeps: h.rootDeps, runDeps: { ps: () => '' }, reviveDeps: { loadedOf: s.loadedOf || (() => s.loaded), pausedOf: () => false, unitOf: () => null } } } }).join('\n'); };
   s.open = (p, kind) => Wn.list(p.root).filter((w) => w.kind === kind && !w.acked_by).map((w) => w.detail);
   return s;
 }
+
+test('a folder an install outside the upgrade left on the release but prepared with the version before: the next look prepares it, and restarts only the session that began before the install', () => {
+  const h = host({ released: '0.65.19' });
+  const s = hourly(h);
+  s.look('2026-12-23T08:00:00Z');
+  // the install of two folders at 09:28, with no prepare-role after it, as the retired route of the plugin's own team made it
+  const { 'chief-of-staff': cos, builder } = h.acme.dirs;
+  const at = '2026-12-23T09:28:30.000Z';
+  const ip = path.join(h.config, 'plugins', 'installed_plugins.json');
+  const j = JSON.parse(fs.readFileSync(ip, 'utf8'));
+  for (const e of Object.values(j.plugins)[0]) if ([cos, builder].includes(e.projectPath)) e.lastUpdated = at;
+  fs.writeFileSync(ip, JSON.stringify(j));
+  for (const d of [cos, builder]) { const f = path.join(d, '.delivery-role.json'); fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), prepared_with: '0.65.18', plugin_installs: [{ version: '0.65.18', at: '2026-12-22T00:00:00.000Z' }] })); }
+  // one session was restarted after it, the other was not
+  const startedAt = (iso) => Date.parse(iso);
+  s.live = [{ cwd: builder, sessionId: 'new', status: 'idle', pid: 1, startedAt: startedAt('2026-12-23T09:29:21Z') }, { cwd: cos, sessionId: 'old', status: 'idle', pid: 2, startedAt: startedAt('2026-12-23T07:00:00Z') }];
+  s.loadedOf = TV.loadedVersion(h.config, { loadedInstalled: () => false });
+  const now = () => V.main([], { who: who(h), config: h.config, live: s.live, loadedOf: s.loadedOf, rootDeps: h.rootDeps, env: {} });
+  const before = now();
+  assert.match(before.out, /acme\/builder: installed 0\.65\.19, but prepared with 0\.65\.18/);
+  assert.doesNotMatch(before.out, /acme\/builder[^\n]*loaded 0\.65\.18/, 'the restarted session runs what was installed when it began');
+  s.look('2026-12-23T10:00:01Z');
+  assert.deepEqual(s.prepared.sort(), ['acme/builder', 'acme/chief-of-staff']);
+  assert.deepEqual(s.restarted, ['acme/chief-of-staff']);
+  s.live[1].startedAt = startedAt('2026-12-23T10:01:00Z');
+  const after = now();
+  assert.equal(after.code, 0, after.out);
+});
 
 test('a team.json that takes another project\'s name touches none of that project\'s role folders: it is refused whole, with a warning in it, by hand and at the hourly look, and the others go on', () => {
   const h = host({ released: '0.65.19' });

@@ -20,8 +20,8 @@
 //                                                   to the role's live session; logged in .delivery/watchdog/
 //   watchdog.js run [--project <root>]              sweep test leftovers, check, then wake, under one lock: what the host job runs
 //                                                   Each run then starts the team's missing role sessions while work is in flight (team-revive.js)
-//                                                   Each run also installs the plugin main carries when it is newer and every
-//                                                   change to it passed the team's gate, never under a running wake (lib/self-update.js)
+//                                                   Each run also brings every team of the host onto the released plugin, at
+//                                                   most hourly (autoUpgrade below), the one route that installs a release
 //                                                   Each run installs the host manager's units when they are missing and this
 //                                                   team has a prepared host-manager instance on this host (host-manager.js
 //                                                   install, one row in revive.ndjson), and starts its unit when it is down
@@ -244,8 +244,8 @@ const HEADLESS_WAIT = { CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: '0' };
 const endedPids = (kicks) => new Set(kicks.map((k) => Number((/a wake ended \(pid (\d+)\)/.exec(k) || [])[1])).filter((n) => n > 0));
 
 // A wake pid still running, as the host job asks it: not one whose wake ended in this run (its kick
-// said so), and that wake by its row's time (lib/watchdog.js pidAlive). One check for the wake plan and
-// the plugin's self-update, so both read a reused or unreadable pid the same way (hjx.1.6.20).
+// said so), and that wake by its row's time (lib/watchdog.js pidAlive). It reads a reused or
+// unreadable pid the way lib/watchdog.js does (hjx.1.6.20).
 function wakeAlive(ended, now) {
   return (pid, since) => !ended.has(pid) && WD.pidAlive(pid, { since, now });
 }
@@ -258,9 +258,6 @@ function wake(root, res, { now, dryRun, env = process.env, live, spawn = spawnWa
   // given its clock (a test, a replay) keeps that clock exactly, so its gates read as it set them.
   const spawnStamp = () => (now ? at : new Date().toISOString());
   const p = WD.plan(res, { root, now: at, alive: wakeAlive(ended, at) });
-  // the roles that waited with work in progress through an install hold are woken first (hjx.1.6.20.1)
-  const firstUp = WD.waitedRoles(WD.logRows(root), at);
-  if (firstUp.size) p.wakes.sort((a, b) => Number(firstUp.has(b.target)) - Number(firstUp.has(a.target)));
   const lines = [];
   const bin = env.DELIVERY_CLAUDE_BIN || 'claude';
   const open = p.wakes.length ? (live !== undefined ? live : liveSessions(bin, env)) : null;
@@ -791,9 +788,12 @@ const teamHash = (root) => { try { return require('crypto').createHash('sha256')
 // alone: an open warning of kind `project-held` in it, no restart of its sessions, and it does not count as applied, so
 // every look tries it again. It is no failed attempt: the others go on and nothing backs off. Only what is the host's own
 // (the marketplace, the install record, its team list) fails an attempt (upgrade-teams.js upgrade, `failed`).
+// It is the only route that installs a release on the host. What the look says to the team that builds the plugin about
+// the release (changes with no gated merge on record; that it is installed) is lib/release-record.js; an install it cannot
+// reach is an open warning of kind `install-uncovered`.
 // What it did is a row in the job's log (`upgrade`); a failure is an open warning of kind
 // `upgrade` (the plan and the owner's brief show open warnings) until a later attempt succeeds. A run inside a test run
-// does nothing unless a test hands it fakes. deps (tests): refresh, upgrade, upgradeDeps, read, live, loadedOf, projects.
+// does nothing unless a test hands it fakes. deps (tests): refresh, upgrade, upgradeDeps, read, live, loadedOf, projects, gh, beadOf.
 const STUCK = 3;
 function autoUpgrade(root, { env, home, now, dryRun, deps = {} }) {
   const injected = Boolean(deps.upgrade || deps.upgradeDeps || deps.refresh || deps.read);
@@ -866,6 +866,14 @@ function autoUpgrade(root, { env, home, now, dryRun, deps = {} }) {
       WD.log(root, { type: 'upgrade', result: 'looked', at, refreshed: Boolean(rf.ok), ...(rf.ok ? {} : { why: rf.why }) });
       if (!rf.ok) { lines.push(`Upgrade: the marketplace was not refreshed (${rf.why}); a new release is not looked for until it is.`); return lines; }
       snap = readHost();
+      for (const r of rootsOf()) tell(r, 'install-refused'); // raised by a job that no longer installs, so nothing else ends it
+      tell(root, 'install-uncovered', 'mixed versions are never allowed', (snap.uncovered || []).join('; '));
+      if (snap.released) {
+        const u = require('./lib/release-record.js').tellUnreviewed({ config: conf, roots: rootsOf(), released: snap.released, checked: state.checked, now: at, ...(deps.gh ? { exec: deps.gh } : {}) });
+        lines.push(...u.lines);
+        if (u.lines.length) WD.log(root, { type: 'upgrade', result: 'compared', at, version: snap.released, lines: u.lines.slice(0, 40) });
+        if (u.checked) { state = { ...state, checked: u.checked }; AU.write(env, home, state); }
+      }
     }
     changed = changedTeams();
     if ((changed.length || state.pending) && AU.due(state.nextAt, at)) return runUpgrade({ followed: true });
@@ -908,6 +916,13 @@ function autoUpgrade(root, { env, home, now, dryRun, deps = {} }) {
         AU.write(env, home, { ...AU.afterAttempt(AU.read(env, home, at), { ok: result !== 'failed', now: at }), ...(result !== 'failed' ? { held: still, teams: applied, pending: Boolean((r.kept || []).length || faults.some((f) => f.uninstall)) } : {}) });
         // a project this run did not get to keeps what was said of it
         holds(faults, result === 'failed' ? rootsOf().filter((x) => !held.has(x)) : unreached);
+        if (result !== 'failed' && snap.released) {
+          const was = (snap.products || []).filter((p) => p.folders.some((f) => f.state === 'behind')).map((p) => path.resolve(p.root));
+          const st = AU.read(env, home, at);
+          const u = require('./lib/release-record.js').tellInstalled({ config: conf, roots: rootsOf(), released: snap.released, told: st.told, now: at, behind: (x) => was.includes(x) && !back.has(x), ...(deps.beadOf ? { beadOf: deps.beadOf } : {}) });
+          lines.push(...u.lines);
+          if (u.told !== st.told) AU.write(env, home, { ...st, told: u.told });
+        }
       }
       for (const k of new Set(faults.map((f) => f.team))) lines.push(`Upgrade: the project ${path.basename(k)} is held back: ${said(faults.filter((f) => f.team === k))}`);
       if (result === 'failed') {
@@ -1077,7 +1092,7 @@ function disagreement(id, cwd, env) {
 }
 
 // procs (tests): the processes above this command (scripts/testing/fake-procs.js); the real ones when left out.
-function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, rows, live, spawn, deliver, platform = process.platform, home: givenHome, exec, has, sweep, lockWaitMs, update = {}, revive, hostUnit, sleep, stopWake, kill: killFn, autoUp, upgradeDeps, user, glass, pulls } = {}) {
+function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, rows, live, spawn, deliver, platform = process.platform, home: givenHome, exec, has, sweep, lockWaitMs, revive, hostUnit, sleep, stopWake, kill: killFn, autoUp, upgradeDeps, user, glass, pulls } = {}) {
   let o;
   try { o = parse(argv); } catch (err) { return { code: 2, out: `watchdog.js: ${err.message}\n${USAGE}` }; }
   const [cmd] = o._;
@@ -1162,7 +1177,6 @@ function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, ro
   if (cmd === 'pass') return rolePass(root, o, { bd, now, team: who.team, rows, env, live, pulls, ...(id && id.kind === 'role' ? { caller: id.instance } : {}) });
   if (cmd === 'install') return withNotes(install(root, o, { platform, home, env: jobEnv, exec, has, sdFetch: (hostUnit || {}).sdFetch, ...(live !== undefined ? { live } : {}), ...(user ? { user } : {}) }));
   if (cmd === 'uninstall') return withNotes(uninstall(root, { platform, home, env: jobEnv, exec, has }));
-  const state = { installed: false };
   const go = ({ first = true } = {}) => {
     // one directory for this pass (the wakes' scopes, the host manager's start, the directory pass): after
     // a request that cannot reach it, the rest of the pass does not wait again
@@ -1181,16 +1195,8 @@ function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, ro
       if (o.json) return { code: 0, out: JSON.stringify({ paused: res.paused || null, stalls: res.stalls, polls: res.polls, calm: res.calm || null, unreadable: res.unreadable || null, unreadable_parts: res.unreadableParts || [], handed_on: res.handedOn }, null, 2) };
       return { code: 0, out: [...checkLines(res), jobLine(who.root)].join('\n') };
     }
-    // The plugin the gate merged is installed before this pass wakes anyone (lib/self-update.js). Before,
-    // not after: a wake started first is a run in progress the install must not go under, and this
-    // process runs the old plugin, so its wakes would carry the old version as installed and resume
-    // sessions 8wz must start fresh. After an install the pass wakes no one and kicks: the next run
-    // starts in a new process under the new plugin, whose wakes start the old-version sessions fresh.
-    // a pass taken for a kick looks again while an install is held: the kick is often the held-for wake
-    // ending, and installing then beats waiting for the next cycle
-    // hjx.1.6.20.1: a wake still running past its time limit plus the kill grace outlived its supervisor's
-    // stop and would hold the install (and with it every wake) with no end: it is ended first, so this
-    // pass can install, and its role starts fresh at the next run under the installed plugin
+    // hjx.1.6.20.1: a wake still running past its time limit plus the kill grace outlived its supervisor's stop, and
+    // would hold every wake of its role with no end: it is ended first, so this pass can wake its role
     const ended = new Set(endedPids(kicked));
     const stoppedLines = [];
     if (cmd === 'run' && first && !o.dryRun) {
@@ -1204,38 +1210,16 @@ function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, ro
         const signalled = (stopWake || WD.stopWake)(w.pid) || [];
         ended.add(w.pid);
         WD.log(who.root, { type: 'wake-stopped', at: stopAt, pid: w.pid, instance: w.instance, wake_at: w.at, signalled, why: 'ran past its time limit plus the kill grace' });
-        stoppedLines.push(`Stopped: ${w.instance || 'a role'}'s wake (pid ${w.pid}, started ${w.at}) ran past its time limit plus the kill grace; the role starts fresh at the next run.`);
+        stoppedLines.push(`Stopped: ${w.instance || 'a role'}'s wake (pid ${w.pid}, started ${w.at}) ran past its time limit plus the kill grace; the role can be woken again.`);
       }
     }
-    const updated = cmd === 'run' && (first || state.held) ? require('./lib/self-update.js').selfUpdate(who.root, { pluginRoot: PLUGIN_ROOT, env, now, dryRun: !!o.dryRun, alive: wakeAlive(ended, now), roleDirs: (res.sessions || []).map((s) => s.roleDir).filter(Boolean), ...update }) : { lines: [], installed: false };
-    if (updated.installed) { KICK.kick(who.root, `plugin ${updated.version} installed`); state.installed = true; }
-    // a hold ended by stopping a hung wake goes to the next run at once, as an install does
-    else if (stoppedLines.length) KICK.kick(who.root, 'a hung wake was ended');
-    state.held = !!updated.held;
-    // while an install is held no wake starts (0ba.6): the roles waiting with work in progress are named
-    // each pass and in the owner's alert, and the run that follows the hold wakes them first
-    const waitingLines = [];
-    if (updated.held) {
-      const waiting = WD.waitingRoles(res);
-      if (waiting.length) {
-        waitingLines.push(`Waiting for the install: ${waiting.map((x) => `${x.instance} (${x.beads.join(', ')})`).join('; ')}; woken first once it is in.`);
-        if (!o.dryRun) WD.noteWaiting(who.root, waiting, now);
-      }
-      if (updated.overdueNew && !o.dryRun) {
-        const chief = WD.chiefOf(who.team);
-        require('./lib/inbox.js').queue(who.root, { to: chief, from: 'watchdog', summary: `${updated.held} held past its bound`,
-          message: `The watchdog (a host job) here: ${updated.held} has waited to install since ${updated.heldSince}, past the bound, because a run has not stopped. No wake starts until it is in${waiting.length ? `; waiting with work in progress: ${waiting.map((x) => `${x.instance} (${x.beads.join(', ')})`).join('; ')}` : ''}. The host job ends a wake past its time limit and installs at the next pass; put this in the owner queue once if it is still held then.`, at: now });
-      }
-    }
-    // a held install starts no wake: one started now is another run the install must wait for, and with
-    // wakes back to back it never went (delivery-plugin-planning-0ba.6)
-    const woke = [...stoppedLines, ...res.handedOn, ...updated.lines, ...waitingLines, ...(updated.installed ? ['Wakes wait for the next run, which starts under the plugin just installed.'] : updated.held ? [`No new wake starts until ${updated.held} is installed: the running wakes end first.`] : wake(who.root, res, { now, dryRun: o.dryRun, env, live, spawn, home, ended, sdFetch: passSd, ...(deliver ? { deliver } : {}), ...(stopWake ? { stopWake } : {}) }))];
+    const woke = [...stoppedLines, ...res.handedOn, ...wake(who.root, res, { now, dryRun: o.dryRun, env, live, spawn, home, ended, sdFetch: passSd, ...(deliver ? { deliver } : {}), ...(stopWake ? { stopWake } : {}) })];
     // every cycle, the test runs' leftovers in the host's temp directory go (dec-chief-of-staff-000211):
     // a server is never left for a restart or a person to clean; a failing sweep never stops the wakes
-    // after the wakes, so a role a wake now runs is seen running; never under an install (the next run's)
+    // after the wakes, so a role a wake now runs is seen running
     let revived = [];
     let upgraded = [];
-    if (cmd === 'run' && first && !updated.installed && !updated.held) {
+    if (cmd === 'run' && first) {
       upgraded = (autoUp || autoUpgrade)(who.root, { env, home, now, dryRun: !!o.dryRun, deps: upgradeDeps });
       try { revived = (revive || defaultRevive)(who.root, { team: who.team, env, now, dryRun: !!o.dryRun, bd, live, exec, sleep }).map((l) => `Team: ${l}`); } catch (err) { revived = [`Team: the missing role sessions were not checked (${String(err && err.message || err).split('\n')[0].slice(0, 200)})`]; }
     }
@@ -1274,8 +1258,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, ro
   // under the same lock, a few at most: the scheduler starts a new run for any left after that
   const drain = () => {
     const outs = [go()];
-    // after an install this process still holds the old plugin: the kick it left starts a new one
-    for (let i = 0; i < KICK_PASSES - 1 && !state.installed && KICK.waiting(who.root); i++) outs.push(go({ first: false }));
+    for (let i = 0; i < KICK_PASSES - 1 && KICK.waiting(who.root); i++) outs.push(go({ first: false }));
     return { code: 0, out: outs.map((x) => x.out).join('\n') };
   };
   const r = withRunLock(who.root, drain, { waitMs: KICK.waiting(who.root) ? (lockWaitMs !== undefined ? lockWaitMs : KICK_LOCK_WAIT_MS) : 0 });
