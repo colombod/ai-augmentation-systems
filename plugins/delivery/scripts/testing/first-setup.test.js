@@ -25,7 +25,11 @@ if (require.main === module) {
   fs.mkdirSync(path.join(P, '.delivery/team'), { recursive: true });
   fs.mkdirSync(path.join(P, '.beads'));
   fs.writeFileSync(path.join(P, '.delivery/team/team.json'), JSON.stringify({ roles: PRESETS.minimal.map((id) => ({ id })) }));
+  fs.writeFileSync(path.join(P, '.delivery/team/hosts.json'), '{}');
   execFileSync('git', ['add', '.delivery'], { cwd: P }); execFileSync('git', ['commit', '-qm', 'team'], { cwd: P });
+  // as the real setup leaves it: a file of its own beside the team file, not committed
+  fs.writeFileSync(path.join(P, '.delivery/team/.gitignore'), 'x');
+  if (process.env.FAKE_EDIT_AFTER) fs.appendFileSync(path.join(P, '.delivery/team/team.json'), ' ');
   for (const id of PRESETS.minimal.filter((r) => r !== process.env.FAKE_SKIP_ROLE)) { fs.mkdirSync(P + '-team/' + id, { recursive: true }); fs.writeFileSync(P + '-team/' + id + '/.delivery-role.json', '{}'); }
 }
 function spawn(c) { return require('child_process').spawnSync('sh', ['-c', 'command -v ' + c]).status; }
@@ -111,6 +115,7 @@ test('first-setup: a wrong checksum fails and names the tool; a download that ke
 test('first-setup: uv found in the part without it, no refusal, or a missing role folder fail the run', posix, () => {
   assert.match(last(world({ uvOnPath: true }).run()), /failed for .*: uv is found in the part without uv$/);
   assert.match(last(world().run({ env: { FAKE_NO_REFUSAL: '1' } })), /failed for .*: setup without uv did not refuse$/);
+  assert.match(last(world().run({ env: { FAKE_EDIT_AFTER: '1' } })), /failed for .*: the team file is not committed$/);
   const r = world().run({ env: { FAKE_SKIP_ROLE: 'builder' } });
   assert.equal(r.code, 1, r.out);
   assert.match(last(r), /the role folder of builder is missing$/);
