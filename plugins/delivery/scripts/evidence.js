@@ -164,6 +164,8 @@ function run(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyReco
     }
     if (word === 'deployed' && !SHA.test(a.sha || '')) return SHA_FLAG(a.sha);
     if (word === 'deployed') {
+      // without a name, nothing checks a deploy against the owner's pause; "merge" and "none" are names too
+      if (!who.team || !who.team.deploy_command) return refuse(`${id} is not marked deployed: the project has not named its deploy command, so nothing checks a deploy against the owner's pause. Name it once: ${require('./lib/deploy-command.js').how(who.root)}. Publish that change as it says, then record the deploy again.`);
       // criteria the bead states itself are pinned at deploy, so cutting one later cannot verify it. Every
       // deploy, the first and any again, checks them against what was recorded: the pin, the script's step
       // groups and the evidence rows; on drift nothing is marked, and no script is rewritten from the cut list
