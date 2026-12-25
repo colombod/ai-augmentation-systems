@@ -399,12 +399,79 @@ test('work closed before the owner took the decision back stays as it is; closed
   const at = (min) => new Date(Date.now() + min * 60e3).toISOString();
   const A = require('./lib/assumptions.js').registers(root, { bd: t.bd });
   for (const [rec, metadata] of [[id, {}], [theirs, { record_from: { [theirs]: 'house' } }]]) {
-    const read = (bead) => { const b = { id: ID, metadata, ...bead }; const both = [C.recordChecker(root, undefined, b)(rec), A.ownerOk(rec, ID, null, b)]; assert.equal(both[0], both[1], rec); return both[0]; };
+    const read = (bead) => { const b = { id: ID, metadata, ...bead }; assert.equal(A.ownerOk(rec, ID, null, b), false, 'a spike: its stories may still start'); return C.recordChecker(root, undefined, b)(rec); };
     assert.equal(read({ status: 'closed', closed_at: '2020-01-01T00:00:00Z' }), true);
     assert.equal(read({ status: 'closed', closed_at: at(1e6) }), false);
     assert.equal(read({ status: 'in_progress', closed_at: '2020-01-01T00:00:00Z' }), false, 'opened again');
     assert.equal(read({ status: 'closed' }), false, 'no time known');
   }
+});
+
+test('a waiver whose decision was replaced after the deploy is renewed under the later record, and under no other', async () => {
+  const wait = () => new Promise((r) => { setTimeout(r, 5); });
+  for (const served of [false, true]) {
+    const t = two({ served });
+    const { root } = t.product;
+    const home = served ? t.home : t.product; // where this item's decisions are recorded
+    const say = (scope, o) => words(home, scope, o);
+    const ev = (...argv) => require('./evidence.js').main(argv, { cwd: root, env: {}, bd: t.bd, who: t.who('delivery-lead') });
+    const waive = (n, record) => ev('waive', ID, '--criterion', String(n), '--record', record, '--risk', 'x');
+    const first = say({ beads: [ID] });
+    const second = say({ beads: [ID] });
+    assert.equal(waive(1, first).code, 0);
+    assert.equal(waive(2, second).code, 0);
+    await wait();
+    t.bd.update(ID, { addLabels: ['state-deployed'], metadata: { ...t.bd.show(ID).metadata, deployed_sha: 'd478aa11', deployed_at: new Date().toISOString() } });
+    await wait();
+    assert.equal(ev('check', ID).code, 0);
+    const free = say({ beads: [ID] });
+    assert.match(waive(1, free).out, /past its gate \(D3\)/, 'the decision it was given on stands');
+    // replaced by one about something else: not this item's
+    const off = say({ beads: ['ex-other'] }, { supersedes: first });
+    assert.match(waive(1, off).out, /past its gate \(D3\); a waiver comes before the deploy, and after it only under the record that replaced the one it was given on, where that names the item\. To stop/);
+    const mid = say({ beads: [ID] }, { supersedes: second });
+    const last = say({ beads: [ID] }, { supersedes: mid });
+    const check = ev('check', ID);
+    assert.match(check.out, new RegExp(`criterion 2: no pass row; the waiver ev-\\S+ does not count: .*${second} was replaced by a later decision of the owner's \\(${mid}\\)`));
+    for (const id of [free, mid, second]) assert.equal(waive(2, id).code, 1, id);
+    assert.equal(waive(1, last).code, 1, 'the record that replaced the waiver of another criterion');
+    const item = t.bd.beads.get(ID);
+    const { status } = item;
+    item.status = 'closed';
+    assert.match(waive(2, last).out, /past its gate/, 'closed: nothing is added');
+    item.status = status;
+    const row = waive(2, last);
+    assert.equal(row.code, 0, row.out);
+    assert.match(ev('check', ID).out, /criterion 2: waived ev-/);
+    assert.equal(G.readEvidence(root, ID).some((r) => 'replaces' in r), false);
+    // the item is verified once nothing else is open
+    const own = { ...t.bd.show(ID) };
+    assert.equal((own.labels || []).includes('state-verified'), false, 'criterion 1 is open');
+    const again = say({ beads: [ID] }, { supersedes: off });
+    if (!served) {
+      assert.equal(waive(1, again).code, 0);
+      assert.equal(t.bd.show(ID).labels.includes('state-verified'), true);
+    }
+    // taken back: nothing renews it, and an item closed before that keeps its waiver
+    const closed = new Date().toISOString();
+    await wait();
+    revoke(home, last);
+    const shut = { ...item, status: 'closed', closed_at: closed };
+    const c2 = G.parseStory(STORY).criteria.find((x) => x.n === 2);
+    assert.equal(G.waiversOf(G.readEvidence(root, ID), c2, item.metadata, C.recordChecker(root, undefined, shut)).renews(last), true);
+    const later = say({ beads: [ID] });
+    assert.match(ev('check', ID).out, /criterion 2: no pass row/);
+    assert.equal(waive(2, later).code, 1);
+  }
+});
+
+test('a waiver is not renewed where its decision was taken back as well, or where what it rests on was replaced', () => {
+  const v = (...notes) => ({ ok: true, chain: [{ kind: 'decision', scope: { beads: [ID] } }, { kind: 'input', source: 'human', text: 'x' }], notes });
+  const to = (...notes) => C.recordChecker('/x', (root, id) => (id === 'dec-a-1' ? v(...notes) : v()), { id: ID }).replacement('dec-a-1');
+  assert.equal(to('dec-a-1 was superseded by dec-a-2 at 2026-01-02T00:00:00Z'), 'dec-a-2');
+  assert.equal(to('dec-a-1 was superseded by dec-a-2 at 2026-01-02T00:00:00Z', 'dec-a-1 was revoked by rev-a-3 at 2026-01-03T00:00:00Z'), null);
+  assert.equal(to('del-a-1 was superseded by dec-a-2 at 2026-01-02T00:00:00Z'), null);
+  assert.equal(to(), null);
 });
 
 test('a number both stores hold, this project\'s own taken back: only a record of theirs that names the item is taken, and only when cited now', () => {

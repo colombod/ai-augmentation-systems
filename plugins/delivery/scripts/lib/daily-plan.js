@@ -183,10 +183,10 @@ function facts(root, { bd, team, now, gh, ci, budget, budgetOpts, verifyRecord, 
   const regs = A.registers(root, { bd, verifyRecord });
   const unknowns = [];
   for (const slug of initiatives(root)) {
-    for (const a of regs.rowsFor(slug).filter((x) => x.kind === 'external-host' && (x.status !== 'observed' || !x.acked) && x.criteria.length)) {
+    for (const a of regs.rowsFor(slug).filter((x) => x.kind === 'external-host' && (x.status !== 'observed' || !x.acked) && A.waiting(x, slug, stories).length)) {
       const spike = a.spike || A.spikeIdFor((team && team.prefix) || 'x', slug, a.id);
       // assumption ids restart per initiative: the item is <initiative>/<id>, its spike an alias
-      unknowns.push({ a, slug, spike, plain: a.criteria.map((c) => A.plainLine(titles.get(c.story) || 'A story not yet written up', a)) });
+      unknowns.push({ a, slug, spike, plain: A.waiting(a, slug, stories).map((c) => A.plainLine(titles.get(c.story) || 'A story not yet written up', a)) });
     }
   }
   const covered = new Set(unknowns.map((u) => u.spike));

@@ -220,11 +220,14 @@ function run(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyReco
   if (!c) return badFlag(`--criterion must name one of ${id}'s criteria: ${id} has no criterion ${a.criterion} (${listed})`);
 
   if (cmd === 'waive') {
-    if (['deployed', 'verified'].includes(G.stateOf(bead)) || bead.status === 'closed') return refuse(`criterion ${c.n} of ${id} is past its gate (D3); a waiver comes before the deploy. To stop the story: evidence.js cut ${id} --record <dec-...> --reason '<why>'`);
+    const late = ['deployed', 'verified'].includes(G.stateOf(bead)) || bead.status === 'closed';
+    const given = G.waiversOf(inp.rows, c, m, inp.recordOk);
+    if (late && (bead.status === 'closed' || !a.record || !given.renews(a.record))) return refuse(`criterion ${c.n} of ${id} is past its gate (D3); a waiver comes before the deploy${given.early.length ? ', and after it only under the record that replaced the one it was given on, where that names the item' : ''}. To stop the story: evidence.js cut ${id} --record <dec-...> --reason '<why>'`);
     if (!a.record || !a.risk) return { code: 2, out: 'evidence.js: a waiver needs --record <dec-...> and --risk <the risk accepted>' };
     const cited = citedRecord(who, bead, a.record, verifyRecord, store);
     if (cited.bad) return refuse(cited.bad);
     const row = record(store, who.root, id, { type: 'waiver', criterion: c.n, criterion_hash: G.criterionHash(c), record: a.record, risk: a.risk, by, actor, at }, m.evidence_head);
+    if (late) syncVerified(store, bead, { ...inp, rows: [...inp.rows, row] });
     return { code: 0, out: `${row.id}: criterion ${c.n} waived under ${a.record}${cited.whose}${headNote(row)}` };
   }
 

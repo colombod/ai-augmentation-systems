@@ -294,10 +294,10 @@ function registers(root, { bd, verifyRecord } = {}) {
     return (rec, spikeId, aId, bead) => {
       const C = require('./gate-context.js');
       const from = C.citedFrom(bead || {}).record_from[rec];
-      const done = C.doneAt(bead);
-      const k = `${rec} ${spikeId} ${aId} ${from} ${done}`;
+      const k = `${rec} ${spikeId} ${aId} ${from}`;
       if (!seen.has(k)) {
-        const r = C.ownerRecord(root, rec, verifyRecord, { about: { items: [spikeId] }, from, done });
+        // as it stands now, also for a closed spike: this is asked for the stories that are still to start
+        const r = C.ownerRecord(root, rec, verifyRecord, { about: { items: [spikeId] }, from });
         seen.set(k, r.ok && scopedTo(r.head, spikeId, aId));
       }
       return seen.get(k);
@@ -329,6 +329,8 @@ function forStory(root, bead, { bd, team, verifyRecord, storyId, atClaim = false
 
 // The Chief of Staff's lines: what waits on a check of the outside world, or on a decision
 const lowerFirst = (s) => (/^[A-Z][a-z]*(?=\s|$)/.test(s) ? s[0].toLowerCase() + s.slice(1) : s);
+// the criteria that wait on an assumption: one that was observed waits on a decision only, and a closed story on none
+const waiting = (a, slug, stories) => (a.status !== 'observed' ? a.criteria : a.criteria.filter((c) => !stories.some((b) => b.status === 'closed' && G.initiativeOf(b) === slug && String((b.metadata || {}).story) === c.story)));
 function plainLine(title, a) {
   const what = lowerFirst(String(a.statement || '').replace(/\.\s*$/, ''));
   if (a.status === 'refuted') return `${title}: on hold until the design changes: we checked, and it is not true that ${what}`;
@@ -337,4 +339,4 @@ function plainLine(title, a) {
 }
 
 module.exports = { KINDS, STATUSES, HEADER, PROBERS, ACKERS, TWIN_KINDS, OWNER_WORD, fileOf, ownerOf, criteriaOf, parseRegister, loadRegister, renderRow, writeRow, nextId, linksFor,
-  spikeIdFor, prefixOf, forStory, registers, verifyRows, evidenceOf, ackOf, decisionOwner, scopedTo, latestResult, readRecording, recordingProblem, observationProblem, spikeState, storyFindings, andonOf, areaAndon, plainLine };
+  spikeIdFor, prefixOf, forStory, registers, verifyRows, evidenceOf, ackOf, decisionOwner, scopedTo, latestResult, readRecording, recordingProblem, observationProblem, spikeState, storyFindings, andonOf, areaAndon, plainLine, waiting };

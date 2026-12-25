@@ -81,10 +81,11 @@ function list(root, a, store, verifyRecord) {
     if (!slugs.length) return { code: 0, out: 'No assumptions recorded.' };
     const titles = new Map(parseStories(path.join(root, '.delivery', 'stories')).map((s) => [s.id, s.title]));
     const R = A.registers(root, { bd: store, verifyRecord });
+    const stories = store.list({ label: 'story', all: true }) || [];
     const lines = [];
     for (const slug of slugs) {
       for (const r of R.rowsFor(slug).filter((x) => x.kind === 'external-host' && (x.status !== 'observed' || !x.acked))) {
-        for (const c of r.criteria) lines.push(A.plainLine(titles.get(c.story) || 'A story not yet written up', r));
+        for (const c of A.waiting(r, slug, stories)) lines.push(A.plainLine(titles.get(c.story) || 'A story not yet written up', r));
       }
     }
     return { code: 0, out: lines.join('\n') || 'Nothing is waiting on a check of the outside world or on a decision about one.' };

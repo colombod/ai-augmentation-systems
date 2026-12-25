@@ -125,6 +125,11 @@ function takenBack(id, v, { done = null } = {}) {
   }
   return null;
 }
+// The record that replaced this one, or null: only where that is all that happened to it, and to what it rests on.
+const replacedBy = (id, v) => {
+  const said = ((v && v.ok && v.notes) || []).map((n) => /^(?:(\S+) was )?(revoked|superseded)(?: by (\S+))?/.exec(n)).filter(Boolean);
+  return said.length && said.every(([, on, how]) => on === id && how === 'superseded') ? said[0][3] || null : null;
+};
 const doneAt = (bead) => (bead && bead.status === 'closed' && bead.closed_at) || null;
 
 // What a verified record rests on: every captured input is the owner's own words (source human). A peer agent's
@@ -140,7 +145,7 @@ function ownersWords(id, v, { stop = false, done = null } = {}) {
   const head = chain[0] || {};
   // an order to stop holds until the owner says to go on (lib/goal.js), whatever became of its record
   const back = stop ? null : takenBack(id, v, { done });
-  if (back) return { ok: false, takenBack: true, head, why: back };
+  if (back) return { ok: false, takenBack: true, replacedBy: replacedBy(id, v), head, why: back };
   const labels = (head.scope && head.scope.labels) || [];
   // only the owner's own words: the verified quote and the captured input, never the statement or the
   // scope the recording agent wrote (PR 54 re-review I-a)
@@ -218,7 +223,7 @@ function servingRecord(root, id, verifyRecord, about = null, done = null) {
   let v;
   try { v = (verifyRecord || require('./operator-records.js').verifyRecord)(e.home, id); } catch (err) { v = null; }
   const w = ownersWords(id, v, { done });
-  return w.ok ? { ...w, home: e.home, from: e.team.prefix } : not(`${w.why}, in the operator records of ${e.home}`);
+  return w.ok ? { ...w, home: e.home, from: e.team.prefix } : { ...not(`${w.why}, in the operator records of ${e.home}`), from: e.team.prefix, replacedBy: w.replacedBy };
 }
 // whether this project's own store is whole and holds no such record ({ absent }), or cannot be read whole ({ damaged: why }):
 // a record here that does not hold, or records here that cannot be read, are never answered from another store
@@ -252,7 +257,7 @@ function ownerRecord(root, id, verifyRecord, { stop = false, about = null, citin
   if (!about || from === HERE) return own;
   if (from) {
     const r = servingRecord(root, id, verifyRecord, about, done);
-    return r && r.ok && r.from === from ? r : { ok: false, why: `${id} was taken from the records of the project ${from}, and ${!r ? 'no other project serves this one now' : r.ok ? `${r.home} serves this one now` : r.why}` };
+    return r && r.ok && r.from === from ? r : { ok: false, replacedBy: r && r.from === from ? r.replacedBy : null, why: `${id} was taken from the records of the project ${from}, and ${!r ? 'no other project serves this one now' : r.ok ? `${r.home} serves this one now` : r.why}` };
   }
   if (own.ok || own.takenBack) {
     if (about.not) return own;
@@ -282,7 +287,9 @@ const citedFrom = (bead, id, v) => ({ record_from: { ...(bead.metadata || {}).re
 const whose = (v) => (!v || !v.ok ? '' : v.home ? ` (in the operator records of ${v.home}, whose Chief of Staff serves this project)` : v.alsoIn ? ` (this project's own record; ${v.alsoIn} has another with that number)` : '');
 
 // recordOk(id) for the gates: a cut, waiver or reason must cite the owner's record, still verifying. bead: the item
-// the gate asks about, with its marks. recordOk.whose(id): whose().
+// the gate asks about, with its marks. recordOk.whose(id): whose(). recordOk.why(id): why it does not count.
+// recordOk.replacement(id): the record that replaced it since, in the project it was read from, the last where that was
+// replaced too; null unless it counts and names the item.
 function recordChecker(root, verifyRecord, bead) {
   const seen = new Map();
   const read = (id) => {
@@ -291,7 +298,14 @@ function recordChecker(root, verifyRecord, bead) {
     if (!seen.has(key)) seen.set(key, ownerRecord(root, id, verifyRecord, { about: { items: [bead && bead.id] }, from, done: doneAt(bead) }));
     return seen.get(key);
   };
-  return Object.assign((id) => Boolean(id) && read(id).ok, { whose: (id) => (id ? whose(read(id)) : '') });
+  const replacement = (id) => {
+    let r = read(id);
+    const from = citedFrom(bead || {}).record_from[id] || (r.home ? r.from : HERE);
+    let last = null;
+    while (!r.ok && r.replacedBy && r.replacedBy !== last) { last = r.replacedBy; r = ownerRecord(root, last, verifyRecord, { about: { items: [bead && bead.id] }, from, done: doneAt(bead) }); }
+    return last && r.ok && !unnamed(r.head.scope, [bead && bead.id]).length ? last : null;
+  };
+  return Object.assign((id) => Boolean(id) && read(id).ok, { whose: (id) => (id ? whose(read(id)) : ''), why: (id) => read(id).why, replacement });
 }
 
 const maxUnverified = (team) => { const v = team && team.budget ? team.budget.max_unverified : undefined; return Number.isInteger(v) && v >= 0 ? v : G.DEFAULT_MAX_UNVERIFIED; };
