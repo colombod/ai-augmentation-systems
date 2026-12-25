@@ -116,6 +116,8 @@ function classifyRecord(record) {
   return {
     source, text,
     ext_id: record.promptId || record.uuid || null,
+    // the ext_id is a promptId, which other records can carry too: with a uuid it does not identify this input
+    ...(record.promptId ? { by_prompt: true } : {}),
     timestamp: record.timestamp || null,
     origin,
   };
@@ -284,6 +286,7 @@ function readHumanInputs(file, opts = {}) {
       source: c.source,
       text: c.text,
       ext_id: c.ext_id,
+      ...(c.by_prompt ? { by_prompt: true } : {}),
       timestamp: c.timestamp,
       session_id: rec.sessionId || (att && att.sessionId) || null,
       uuid: rec.uuid || null,
