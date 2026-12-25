@@ -76,6 +76,74 @@ function ownerQuestions(root, pending) {
   return p.open_questions || [];
 }
 
+// The owner's new work switch (lib/goal.js newWork): off holds every item nobody has begun. -> (bead) => the finding, or
+// null when new work is on or the item goes on. What goes on, since it is under way: an item the tracker says was started
+// (also one released since), what hangs under a started story or fix, its review, deploy and check, the spike a started
+// story waits for; and, urgent or asked for: a linked fix, a P0 bug, a security item, and one the owner names in a record
+// newer than the switch (scope bead:<id>). all: the story beads; show(id): a bead; fixOf: lib/waves.js fixLink.
+function newWorkHold(root, { bd, team, all, show, fixOf, regs, now, verifyRecord } = {}) {
+  const Goal = require('./goal.js');
+  let state = null;
+  let stories = all || null;
+  let fix = fixOf || null;
+  let registers = regs || null;
+  const list = () => stories || (stories = safe(() => bd.list({ label: 'story', all: true }), []) || []);
+  const look = show || ((id) => list().find((b) => b.id === id) || safe(() => bd.show(id), null));
+  const begun = (x) => Boolean(x && (x.started_at || x.status === 'in_progress' || G.stateOf(x)));
+  const has = (x, label) => (x.labels || []).includes(label);
+  const fixWork = (x) => require('./waves.js').FIX_LABELS.some((l) => has(x, l));
+  const isFix = (x) => {
+    if (!fix) fix = require('./waves.js').contextFor(root, { bd, team, beads: list(), now, verifyRecord, budget: { set: false } }).fixOf;
+    return Boolean((safe(() => fix(x), null) || {}).ok);
+  };
+  const above = (b) => {
+    const out = [];
+    for (let x = b; x && x.parent && out.length < 6 && !out.some((y) => y.id === x.parent);) { x = look(x.parent); if (x) out.push(x); }
+    return out;
+  };
+  // the check a held change waits for: an assumption a started story rests on in the register, or one a started item was
+  // let start before (lib/before-check.js keeps it on the item, linked in the register or not)
+  const waitedFor = (spike) => {
+    if (!registers) registers = require('./assumptions.js').registers(root, { bd, verifyRecord });
+    const A = require('./assumptions.js');
+    const prefix = (team && team.prefix) || 'x';
+    const BC = require('./before-check.js');
+    let early = null;
+    const startedEarly = () => early || (early = (safe(() => bd.list({ all: true }), null) || list()).filter((x) => begun(x) && BC.permitOf(x)));
+    return initiatives(root).some((slug) => safe(() => registers.rowsFor(slug), []).some((a) => (a.spike === spike.id || A.spikeIdFor(prefix, slug, a.id) === spike.id)
+      && (startedEarly().some((x) => G.initiativeOf(x) === slug && BC.permitOf(x).waits.includes(a.id)) || A.waiting(a, slug, list()).some((c) => list().some((s) => begun(s) && G.initiativeOf(s) === slug && String((s.metadata || {}).story) === c.story)))));
+  };
+  // a record of the owner's that names this item and was said after the switch admits it, and only it
+  const named = (bead) => {
+    const C = require('./gate-context.js');
+    const OR = require('./operator-records.js');
+    const since = Date.parse(state.said || state.since);
+    const home = safe(() => require('./manifest.js').servingProject(require('./owner-stop.js').committedTeam(root)), null);
+    const ids = [root, ...(home && path.resolve(home) !== path.resolve(root) ? [home] : [])]
+      .flatMap((store) => safe(() => OR.listRecords(store), []).filter((r) => r.kind === 'decision' && ((r.scope || {}).beads || []).includes(bead.id)).map((r) => r.id));
+    return [...new Set(ids)].some((id) => {
+      const r = safe(() => C.ownerRecord(root, id, verifyRecord, { about: { items: [bead.id] } }), null);
+      if (!r || !r.ok || r.goal || C.cannotAdd(id, r)) return false;
+      return Date.parse(((r.inputs || [])[0] || {}).ts) > since;
+    });
+  };
+  const goesOn = (bead) => {
+    if (begun(bead) || has(bead, 'security') || (Number(bead.priority) === 0 && require('./compounding.js').isBug(bead))) return true;
+    const up = above(bead);
+    if (up.some((x) => (G.isStoryBead(x) || fixWork(x)) && begun(x))) return true;
+    const checked = String((bead.metadata || {}).reality_check_for || bead.parent || '');
+    if (has(bead, 'reality-check') && checked && begun(look(checked))) return true;
+    if (isFix(bead) || up.some((x) => !G.isStoryBead(x) && isFix(x))) return true;
+    if (has(bead, 'spike') && waitedFor(bead)) return true;
+    return named(bead);
+  };
+  return (bead) => {
+    if (!state) state = Goal.newWork(root, { verifyRecord });
+    if (!state.off || !bead || goesOn(bead)) return null;
+    return { level: 'block', code: 'new-work-off', damaged: Boolean(state.damaged), rule: 'R-42', detail: `${Goal.newWorkOffLine(state)}, and ${bead.id} has not started` };
+  };
+}
+
 // What holds a bead from being started, for the plan, the Delivery Manager's pass (lib/role-watch.js) and the role gate
 // (lib/claim-gate.js): one reading, so the gate never refuses a claim of what the plan offers. Two parts:
 //   holds(bead, { taker, role })  the stop-the-line findings (a stopped area and a red main take only fixes), the assumption gate, the area pause on a refuted external assumption, each story read
@@ -136,20 +204,24 @@ function claimReader(root, { bd, team, now, stories, beadOf, ctx, ci, verifyReco
   const isRepair = (x) => !G.isStoryBead(x) && AN.passesStops(x, c.fixOf(x), open || (open = AN.openA3s(root)));
   const instanceOf = (x) => String((x && x.assignee) || '').split('/').pop();
   const blocking = (list) => list.filter((x) => x.level === 'block');
+  const off = newWorkHold(root, { bd, team, all, show, fixOf: c.fixOf, regs, now, verifyRecord });
   const holds = (asked, { taker = null, role = null } = {}) => {
-    if (G.stateOf(asked) || (asked.labels || []).some((l) => NOT_BUILDING.includes(l))) return [];
+    if (G.stateOf(asked)) return [];
+    // the owner's switch holds every kind of item; what follows is for the ones that build
+    const switched = [off(asked)].filter(Boolean);
+    if ((asked.labels || []).some((l) => NOT_BUILDING.includes(l))) return switched;
     const prover = role === 'reality-checker';
-    if (prover && AN.checksShipped(asked, show)) return [];
+    if (prover && AN.checksShipped(asked, show)) return switched;
     const up = above(asked);
     const b = G.childAsRead(asked, asked.parent ? show(asked.parent) : null);
     const story = G.isStoryBead(b);
-    if (role === 'product-manager' && !story && !W.FIX_LABELS.some((l) => (b.labels || []).includes(l))) return [];
+    if (role === 'product-manager' && !story && !W.FIX_LABELS.some((l) => (b.labels || []).includes(l))) return switched;
     const started = b.status === 'in_progress' || Boolean(taker) && ((b.status === 'blocked' && instanceOf(b) === taker)
       || (!story && up.some((x) => G.isStoryBead(x) && x.status === 'in_progress' && instanceOf(x) === taker)));
     const parent = story ? up[0] || null : up.find((x) => G.isStoryBead(x)) || up[0] || null;
     const stopsOf = (x) => blocking(AN.claimFindings(x, { root, parent, fix: c.fixOf(x), stories: all, beadOf: show, team, now, ci: ciState(), prover }));
     const stops = started || (!story && up.some(isRepair)) ? [] : stopsOf(b);
-    return [...stops, ...blocking([
+    return [...switched, ...stops, ...blocking([
       ...(story ? A.forStory(root, b, { bd, team, verifyRecord, atClaim: true, regs, storyId: storyIdOf(b) }).findings : []),
       ...(story && !started ? [A.areaAndon(b, all, rows)].filter(Boolean) : []),
       ...(!story && parent && G.isStoryBead(parent) ? parentGates(b, parent, started) : []),
@@ -191,6 +263,13 @@ function facts(root, { bd, team, now, gh, ci, budget, budgetOpts, verifyRecord, 
   }
   const covered = new Set(unknowns.map((u) => u.spike));
   const openSpikes = spikes.filter((b) => b.status !== 'closed' && !covered.has(b.id));
+  // the owner's switch: a spike or a probe nobody has begun is not asked for either
+  const newWork = require('./goal.js').newWork(root, { verifyRecord });
+  const switched = new Set();
+  if (newWork.off) {
+    const hold = newWorkHold(root, { bd, team, all: stories, show: beadOf, regs, now, verifyRecord });
+    for (const id of new Set([...openSpikes.map((b) => b.id), ...unknowns.map((u) => u.spike)])) if (hold(beadOf(id) || { id, labels: ['spike'] })) switched.add(id);
+  }
   const queue = must(() => Q.open(root), 'the owner queue');
   // a question is waiting on the owner while it is open (pending() drops answered and withdrawn ones)
   // and the work it is about is not finished: once every bead in its scope is closed, the question is
@@ -236,7 +315,7 @@ function facts(root, { bd, team, now, gh, ci, budget, budgetOpts, verifyRecord, 
   const unreadableStalls = watch && (watch.unreadable || (watch.unreadableParts || []).join('; '));
   // the free session places per host (team-runtime-27): a list, or read here; never throws
   const hostPlaces = Array.isArray(places) ? places : safe(() => require('./host-capacity.js').teamPlaces(team), []);
-  return { root, now, team, places: hostPlaces, stalls: (watch && watch.stalls) || [], stalls_paused: (watch && watch.paused) || null, stalls_unreadable: unreadableStalls || null, restarts, stories, fixes: fixBeads.filter((b) => !known.has(b.id)), titles, spikes: openSpikes, checks, andon, unknowns, queue, questions, budget: ctx.budget, areas: W.areas(stories), next, known, prs, held, storyOf: ctx.storyOf, checked };
+  return { root, now, team, places: hostPlaces, stalls: (watch && watch.stalls) || [], stalls_paused: (watch && watch.paused) || null, stalls_unreadable: unreadableStalls || null, restarts, stories, fixes: fixBeads.filter((b) => !known.has(b.id)), titles, spikes: openSpikes, checks, andon, unknowns, queue, questions, budget: ctx.budget, areas: W.areas(stories), next, known, prs, held, storyOf: ctx.storyOf, checked, newWork, switched };
 }
 
 // ---- the plan for the day ----
@@ -301,9 +380,11 @@ function items(f) {
     } else if (a.status === 'observed') {
       const fn = a.owner === 'product-manager' ? 'decide_pm' : 'decide';
       out.push(item(3, 'unknown', fn, ref, `${a.id} of ${u.slug} was observed on ${u.spike}: its decision owner acknowledges the result (assumptions.js ack ${u.spike} --result ${a.evidence} --decision '<decision>')`, u.plain[0], t, [ref, u.spike]));
-    } else out.push(item(3, 'unknown', 'probe', ref, `${a.id} of ${u.slug} is still assumed: dispatch the Reality Checker's probe in the real host on spike ${u.spike} before any story on it`, u.plain[0], t, [ref, u.spike]));
+    } else if (!(f.switched || new Set()).has(u.spike)) out.push(item(3, 'unknown', 'probe', ref, `${a.id} of ${u.slug} is still assumed: dispatch the Reality Checker's probe in the real host on spike ${u.spike} before any story on it`, u.plain[0], t, [ref, u.spike]));
   }
-  for (const b of f.spikes) out.push(item(3, 'spike', 'spike', b.id, `run spike ${b.id}: ${b.title || ''}`.trim(), `${b.title || 'A technical question'}: being checked`, t));
+  for (const b of f.spikes.filter((x) => !(f.switched || new Set()).has(x.id))) out.push(item(3, 'spike', 'spike', b.id, `run spike ${b.id}: ${b.title || ''}`.trim(), `${b.title || 'A technical question'}: being checked`, t));
+  // why the plan offers no new work: the owner's switch
+  if (f.newWork && f.newWork.off) out.push(item(4, 'new-work', 'assign', 'new-work', `start nothing new (${require('./goal.js').newWorkOffLine(f.newWork)}): only what is under way, urgent repairs and items the owner names`, 'New work is switched off: the team finishes what it has', t));
   for (const r of f.next) {
     const b = f.known.get(r.id) || {};
     const w = W.waveOf(b);
@@ -570,4 +651,4 @@ function sheet(f, { verifyRecord } = {}) {
   return out;
 }
 
-module.exports = { claimReader, claimAdmission, ownerQuestions, restartLine, isRecovery, resumesAt, stallItems, ReadError, REL, SECTIONS, ROUTES, ACCEPTANCE, IMPLEMENTATION, ROLE_WORD, routeOf, facts, items, record, latest, previous, rowsOf, recipient, carries, noteSent, unrouted, brief, sheet, today };
+module.exports = { newWorkHold, claimReader, claimAdmission, ownerQuestions, restartLine, isRecovery, resumesAt, stallItems, ReadError, REL, SECTIONS, ROUTES, ACCEPTANCE, IMPLEMENTATION, ROLE_WORD, routeOf, facts, items, record, latest, previous, rowsOf, recipient, carries, noteSent, unrouted, brief, sheet, today };

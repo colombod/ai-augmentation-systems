@@ -63,16 +63,17 @@ function main(argv, { cwd = process.cwd(), env = process.env, now, who: given, v
   }
   const [cmd, field, value] = a._;
   // the changes act on the caller's own goal sheet: another project named with --project was dropped, and the change
-  // made here in its place. Only a read, a stop, the resume that lifts it and a skipped look back (lib/goal.js SERVED) reach a product it serves
+  // made here in its place. Only a read, a stop, and what lib/goal.js SERVED names (a resume, a skipped look back, the new
+  // work switch) reach a product it serves
   const other = asked && real(who.root) !== asked;
-  const resuming = Boolean(other && (cmd === 'ask' || cmd === 'set') && Goal.SERVED[field] && value === Goal.SERVED[field]);
+  const resuming = Boolean(other && (cmd === 'ask' || cmd === 'set') && Goal.isServed(field, value));
   if (resuming) {
     if (who.roleId !== 'chief-of-staff') return { code: 1, out: 'goal.js: refused: the Chief of Staff asks the owner about it and records the answer.\nMessage the Chief of Staff.' };
     const sv = require('./lib/owner-stop.js').servedBy(asked, who.root, stopDeps || {});
     if (!sv.ok) return { code: 1, out: `goal.js: refused: ${asked} is not a product ${who.root} serves: ${sv.why}.\nNothing was asked or written.` };
   }
   const P = resuming ? ` --project ${require('./lib/plugin-root.js').shellPath(asked)}` : '';
-  if (other && !resuming && ['ask', 'set', 'pause'].includes(cmd)) return { code: 1, out: `goal.js: refused: ${cmd} changes this project's own goal sheet (${who.root}), not ${asked}'s; nothing was changed.\nWhat reaches a product you serve: \`goal.js show --project <root>\`, \`goal.js sheet --project <root>\`, \`goal.js stop --owner-record <dec-id> --project <root>\` and, to resume it, \`goal.js ask pause off --project <root>\`, or to skip its look back, \`goal.js ask look_back skip --project <root>\`` };
+  if (other && !resuming && ['ask', 'set', 'pause'].includes(cmd)) return { code: 1, out: `goal.js: refused: ${cmd} changes this project's own goal sheet (${who.root}), not ${asked}'s; nothing was changed.\nWhat reaches a product you serve: \`goal.js show --project <root>\`, \`goal.js sheet --project <root>\`, \`goal.js stop --owner-record <dec-id> --project <root>\` and, to resume it, \`goal.js ask pause off --project <root>\`, to skip its look back, \`goal.js ask look_back skip --project <root>\`, or to stop or start its new work, \`goal.js ask new_work off|on --project <root>\`` };
   if (cmd === 'show') {
     if (a.json) {
       const g = Goal.read(who.root);
@@ -106,7 +107,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, now, who: given, v
         ? ` The number of builders is changed on the owner's recorded words with \`${require('./lib/launcher.js').scriptCommand('team-role.js', who.root)} set-cap builders ${/^[1-9]\d*$/.test(value) ? value : '<n>'} --record <dec-id>\`.` : '';
       return { code: 1, out: `goal.js: refused: ${field} is not a goal setting, so nothing was asked. The settings are: ${Object.keys(Goal.FIELDS).join(', ')}.${builders}` };
     }
-    const text = Goal.questionText(field, value, { product: resuming ? asked : null });
+    const text = Goal.questionText(field, value, { product: resuming ? asked : null, name: Goal.projectName(who.root) });
     if (resuming && field === 'pause' && !Goal.mergePause(asked, { verifyRecord })) return { code: 1, out: `goal.js: ${asked} is not paused, so there is nothing to resume and nothing was asked.\nSee it: \`goal.js show${P}\`` };
     const sh = require('./lib/plugin-root.js').shellPath;
     if (!text) return { code: 1, out: `goal.js: refused: ${field} ${value} is not a goal change.\nSee the fields: \`goal.js show\`` };
@@ -120,7 +121,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, now, who: given, v
     if (!Goal.writersOf(field).includes(who.roleId)) return { code: 1, out: `goal.js: ${field} changes only on the owner's word, recorded by the Chief of Staff.\nMessage the Chief of Staff.` };
     if (!a.record) return { code: 1, out: `goal.js: ${field} changes only on the owner's yes to goal.js's question.\nTo change it, ${fix}` };
     if (resuming) {
-      const r = Goal.resumeServed({ field, root: asked, who, record: a.record, store: who.root, verifyRecord, now });
+      const r = Goal.resumeServed({ field, value, root: asked, who, record: a.record, store: who.root, verifyRecord, now });
       if (!r.ok) return { code: 1, out: `goal.js: refused: ${r.error}.\nTo change it, ${fix}` };
       return { code: 0, out: `${asked}: ${field} = ${value} under ${a.record}; this project's own goal sheet is unchanged.${field === 'pause' ? `\nStart its role sessions: \`${require('./lib/launcher.js').scriptCommand('team-revive.js')} start${P}\`` : ''}` };
     }

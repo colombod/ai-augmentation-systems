@@ -39,6 +39,8 @@ const FIELDS = {
   // the pull request size over which review.js and merge-gate.js warn (R-24); never a block
   pr_size_lines: { kind: 'number', unit: /^lines?$/, words: /^(?:pr|prs|pull|requests?|size|cap|limit|changed|warn|over)$/, default: 600 },
   pause: { kind: 'pause', default: 'off' },
+  // whether the team starts work it has not begun (newWork below): off leaves what is under way to finish
+  new_work: { kind: 'switch', default: 'on', words: /\bnew work\b/i },
   // the scope is what the team builds toward; it changes by explicit adds and removes, never wholesale
   scope_add: { kind: 'list', op: 'add' },
   scope_remove: { kind: 'list', op: 'remove' },
@@ -124,6 +126,7 @@ function parseValue(field, raw) {
   }
   if (f.kind === 'time') { const t = Date.parse(s); return Number.isFinite(t) ? { value: new Date(t).toISOString() } : { error: `${field} must be a date and time (2026-10-13T12:00:00Z)` }; }
   if (f.kind === 'pause') return PAUSE_VALUES.includes(s) ? { value: s } : { error: `pause is one of ${PAUSE_VALUES.join(', ')}` };
+  if (f.kind === 'switch') return ['on', 'off'].includes(s) ? { value: s } : { error: `${field} is on or off` };
   if (f.kind === 'skip') return s === 'skip' ? { value: s } : { error: `${field} takes only skip` };
   if (f.kind === 'list') {
     const items = s.split(',').map((x) => x.trim()).filter(Boolean);
@@ -228,7 +231,7 @@ function recordProblem(root, field, value, record, verifyRecord, judge, windowHo
   // the primary path: a yes to the question goal.js worded for exactly this change, which the owner saw
   const asked = Array.isArray(head.answers_questions) ? head.answers_questions : [];
   if (asked.length) {
-    const text = questionText(field, value, { product });
+    const text = questionText(field, value, { product, name: projectName(root) });
     // operator.js stores the question without home folders, addresses or keys (pii.js), so the two are compared that
     // way; which product the owner was asked about is read below, from the question as the box showed it
     const { scrub } = require('./pii.js');
@@ -301,14 +304,23 @@ function bindingOf(root, record, verifyRecord) {
 }
 
 // What the Chief of Staff of a project may change in a product it serves, on the owner's Yes to a question naming it
-const SERVED = { pause: 'off', look_back: 'skip' };
+const SERVED = { pause: ['off'], look_back: ['skip'], new_work: ['on', 'off'] };
+const isServed = (field, value) => Object.prototype.hasOwnProperty.call(SERVED, field) && SERVED[field].includes(value);
+// the project's name as its team.json gives it, for a question that says which product it is about: the same from
+// every path the project is read by
+const projectName = (root) => { try { return JSON.parse(fs.readFileSync(path.join(root, '.delivery', 'team', 'team.json'), 'utf8')).project || null; } catch (err) { return null; } };
 // The canonical question for a change, in plain words. The owner's whole answer must be a yes.
 // product: the root of a product the asking project serves; a change made there this way is one of SERVED, and its
-// question names the product by name and path (two products may share a name).
-function questionText(field, value, { product = null } = {}) {
+// question names the product by name and path (two products may share a name). name: the asking project's own, for a
+// question that says which product it is about.
+function questionText(field, value, { product = null, name = null } = {}) {
   const p = isField(field) ? parseValue(field, value) : { error: 'unknown field' };
   if (p.error) return null;
-  if (product && SERVED[field] !== p.value) return null;
+  if (product && !isServed(field, p.value)) return null;
+  if (field === 'new_work') {
+    const who = product ? ` for ${path.basename(product)} (${product})` : name ? ` for ${name}` : '';
+    return p.value === 'off' ? `Stop starting new work${who}? What is under way is still finished, checked and released, and linked fixes, urgent (P0) bugs and security items still start.` : `Start new work again${who}?`;
+  }
   if (product) return field === 'pause' ? `Resume the work of ${path.basename(product)} (${product}) now?` : `Start the next sprint of ${path.basename(product)} (${product}) without looking back at the last one?`;
   const v = p.value;
   const items = Array.isArray(v) ? (v.length > 1 ? `${v.slice(0, -1).join(', ')} and ${v[v.length - 1]}` : v[0]) : v;
@@ -402,9 +414,9 @@ const real = (p) => { try { return fs.realpathSync(p); } catch (err) { return pa
 
 // a resume lifts only what the owner had said by its Yes: a stop since the last resume whose words came after it, or null
 // (said: when the owner said it; an entry written before 0.65.45 has only the time it was carried out)
-function newerStop(g, entry) {
-  const pauses = g.history.filter((h) => h.field === 'pause');
-  return pauses.slice(pauses.map((h) => h.value).lastIndexOf('off') + 1).find((h) => Date.parse(h.said || h.at) > Date.parse(entry.said)) || null;
+function newerStop(g, entry, field = 'pause', lift = 'off') {
+  const changes = g.history.filter((h) => h.field === field);
+  return changes.slice(changes.map((h) => h.value).lastIndexOf(lift) + 1).find((h) => Date.parse(h.said || h.at) > Date.parse(entry.said)) || null;
 }
 
 // The same rule when the sheet is read again: a stop written before the resume h, on words said after its Yes, that
@@ -426,6 +438,8 @@ function commitOnce(root, key, entry, { append = false } = {}) {
     if (used) return { ok: false, error: `the owner's yes in ${entry.record} was already used for ${used.field} at ${used.at}` };
     const newer = key === 'pause' && entry.value === 'off' ? newerStop(g, entry) : null;
     if (newer) return { ok: false, error: `the owner stopped the team in ${newer.record} after the Yes in ${entry.record}, and the newer word holds` };
+    const off = key === 'new_work' && entry.value === 'on' ? newerStop(g, entry, 'new_work', 'on') : null;
+    if (off) return { ok: false, error: `the owner switched new work off in ${off.record} after the Yes in ${entry.record}, and the newer word holds` };
     if (append) g.fields[key] = [...(Array.isArray(g.fields[key]) ? g.fields[key] : []), entry];
     else g.fields[key] = entry;
     g.history.push({ field: key, ...entry });
@@ -507,6 +521,10 @@ function resolveScope(root, { g, verifyRecord, warn, logKey = 'scope_log', addFi
 function resolve(root, field, { g = read(root), verifyRecord, warn = true } = {}) {
   if (field === 'scope') return resolveScope(root, { g, verifyRecord, warn });
   if (field === 'areas') return resolveScope(root, { g, verifyRecord, warn, logKey: 'areas_log', addField: 'area_add' });
+  if (field === 'new_work') {
+    const n = newWork(root, { g, verifyRecord });
+    return { value: n.off ? 'off' : 'on', from: n.by || 'default', ...(n.unchecked ? { unchecked: n.unchecked } : {}) };
+  }
   // the newest pause in the history stands in for one missing from the fields
   const e = g.fields[field] || (field === 'pause' ? [...g.history].reverse().find((h) => h.field === 'pause') : undefined);
   const fallback = FIELDS[field] && FIELDS[field].default !== undefined ? FIELDS[field].default : null;
@@ -587,6 +605,26 @@ function heldEntry(root, g, field, at, verifyRecord) {
 }
 const value = (root, field, opts = {}) => resolve(root, field, opts).value;
 
+// Whether the owner switched new work off: { off, by, since, unchecked? }. Read from the history, newest first, and doubt
+// keeps it off: an off counts whatever became of its record, an on only while its record holds. A sheet that cannot be
+// read is off.
+function newWork(root, { g = read(root), verifyRecord } = {}) {
+  if (g.damaged) return { off: true, by: `the goal sheet cannot be read: ${g.damaged}; ${REPAIR}`, damaged: g.damaged };
+  const changes = g.history.filter((h) => h.field === 'new_work');
+  const written = g.fields.new_work;
+  if (written && written.value === 'off' && !changes.some((h) => h.record === written.record && h.at === written.at)) return { off: true, by: written.record || 'no owner record', since: written.at, said: written.said, unchecked: 'it is not in the history of changes' };
+  for (let i = changes.length - 1; i >= 0; i--) {
+    const h = changes[i];
+    if (h.value !== 'on' && h.value !== 'off') continue;
+    const why = changeProblem(root, g, 'new_work', h, verifyRecord, {});
+    if (h.value === 'off') return { off: true, by: h.record || 'no owner record', since: h.at, said: h.said, ...(why ? { unchecked: why } : {}) };
+    if (!why) return { off: false, by: h.record, since: h.at };
+  }
+  return { off: false };
+}
+// the one wording of the switch, for goal.js show, a refusal and the plan
+const newWorkOffLine = (n) => (n.damaged ? `new work is off: ${n.by}` : `the owner switched new work off${n.since ? ` on ${n.since}` : ''} (${n.by})`);
+
 // ---- the owner's stop order ----
 // Stopping is the safe direction, so the owner's recorded words (a human input the role reads as an order to stop or
 // pause, lib/owner-words.js stopRecordFor) set the pause without a click; resuming is not an order and still needs
@@ -602,9 +640,9 @@ function stopProblem(e, verifyRecord) {
 // a resume made by the Chief of Staff that serves this project: read again from the store that holds the owner's Yes
 function resumeProblem(root, field, e, verifyRecord, taken = null) {
   if (!e.record || !e.store || !e.product) return 'no record, store or product';
-  if (e.value !== SERVED[field]) return `${e.record} is the owner's Yes to ${field === 'pause' ? 'a resume, which only lifts a pause' : 'skipping a look back, and nothing else'}`;
+  if (!isServed(field, e.value)) return `${e.record} is the owner's Yes to ${field === 'pause' ? 'a resume, which only lifts a pause' : field === 'new_work' ? 'the new work switch, on or off' : 'skipping a look back, and nothing else'}`;
   if (real(e.product) !== real(root)) return `${e.record} is for ${e.product}, not this project`;
-  return recordProblem(e.store, field, SERVED[field], e.record, verifyRecord, null, e.window_hours, e.product, taken);
+  return recordProblem(e.store, field, e.value, e.record, verifyRecord, null, e.window_hours, e.product, taken);
 }
 // A stop of the owner's is not lost because its evidence is missing or cannot be checked: a pause in the sheet holds
 // unless its own record speaks against it. That is a record that is there and was revoked or superseded, is no order
@@ -629,7 +667,7 @@ const entryProblem = (root, field, e, verifyRecord, taken = {}) => {
   if (doubt) taken.unchecked = doubt;
   return doubt ? null : why;
 };
-const recordOf = (root, field, e, verifyRecord, taken) => (e.owner_stop && field === 'pause' ? stopProblem(e, verifyRecord) : e.owner_resume && SERVED[field] ? resumeProblem(root, field, e, verifyRecord, taken) : recordProblem(root, field, e.value, e.record, verifyRecord, e.judge || null, e.window_hours, null, taken));
+const recordOf = (root, field, e, verifyRecord, taken) => (e.owner_stop && field === 'pause' ? stopProblem(e, verifyRecord) : e.owner_resume && isServed(field, e.value) ? resumeProblem(root, field, e, verifyRecord, taken) : recordProblem(root, field, e.value, e.record, verifyRecord, e.judge || null, e.window_hours, null, taken));
 // the same for an entry h of the history of g: a resume does not count against a newer stop either
 function changeProblem(root, g, field, h, verifyRecord, taken) {
   const why = entryProblem(root, field, h, verifyRecord, taken);
@@ -658,11 +696,11 @@ function stopOnOwnerWords({ root, who, record, store, verifyRecord, now, include
 // The owner's resume (or skipped look back, SERVED) of a product another project serves: his Yes to the question goal.js worded for that product,
 // recorded by the serving Chief of Staff in its own store. The caller has checked that store's project serves root
 // (lib/owner-stop.js servedBy). Only root's goal sheet is written. -> { ok, entry } or { ok: false, error }
-function resumeServed({ root, who, record, store, verifyRecord, now, field = 'pause' }) {
+function resumeServed({ root, who, record, store, verifyRecord, now, field = 'pause', value: to = SERVED[field][0] }) {
   if (!who || !writersOf(field).includes(who.roleId)) return { ok: false, error: 'it is recorded by the Chief of Staff', notWriter: true };
   const product = path.resolve(root);
   const hours = answerWindowHours(root, verifyRecord);
-  const entry = { value: SERVED[field], record, ...bindingOf(store, record, verifyRecord), window_hours: hours, owner_resume: true, store: path.resolve(store), product, by: who.instance, at: now || new Date().toISOString() };
+  const entry = { value: to, record, ...bindingOf(store, record, verifyRecord), window_hours: hours, owner_resume: true, store: path.resolve(store), product, by: who.instance, at: now || new Date().toISOString() };
   const why = resumeProblem(root, field, entry, verifyRecord);
   if (why) return { ok: false, error: why };
   return commitOnce(root, field, entry);
@@ -711,6 +749,11 @@ function showLines(root, opts = {}) {
   const g = read(root);
   const lines = g.damaged ? [`the goal sheet cannot be read: ${g.damaged}; ${REPAIR}`] : [];
   for (const field of SHOWN) {
+    if (field === 'new_work') {
+      const n = newWork(root, { ...opts, g });
+      lines.push(`new_work: ${n.off ? `off: ${newWorkOffLine(n)}${n.unchecked ? `; it holds, its record cannot be checked now: ${n.unchecked}` : ''}; what is under way is finished` : n.by ? `on (${n.by}, ${n.since})` : 'on (default)'}`);
+      continue;
+    }
     const r = resolve(root, field, { ...opts, g });
     const e = field === 'scope' || field === 'areas' ? null : g.fields[field];
     let s;
@@ -740,4 +783,4 @@ const stopStands = (root, h) => {
   const at = history.findIndex((x) => x.field === 'pause' && x.record === h.record && x.at === h.at);
   return !(taken.unchecked && history.slice(at + 1).some((x) => x.field === 'pause' && evidenceLost(root, 'pause', x)));
 };
-module.exports = { freeTextOn, offHolds, stopStands, stopEntryProblem: (e, verifyRecord) => entryProblem(null, 'pause', e, verifyRecord), stopOnOwnerWords, resumeServed, STOP_WRITERS, commitOnce, bindingOf, questionText, SERVED, affirmative, FIELDS, GOAL_REL, read, set, pauseOnTrigger, value, resolve, activePause, mergePause, covers, isField, quoteProblem, showLines, triggerState, recordedGoal, recordQuote, writersOf, TRIGGER_WRITERS, JUDGE_MIN };
+module.exports = { projectName, newWork, newWorkOffLine, isServed, freeTextOn, offHolds, stopStands, stopEntryProblem: (e, verifyRecord) => entryProblem(null, 'pause', e, verifyRecord), stopOnOwnerWords, resumeServed, STOP_WRITERS, commitOnce, bindingOf, questionText, SERVED, affirmative, FIELDS, GOAL_REL, read, set, pauseOnTrigger, value, resolve, activePause, mergePause, covers, isField, quoteProblem, showLines, triggerState, recordedGoal, recordQuote, writersOf, TRIGGER_WRITERS, JUDGE_MIN };
