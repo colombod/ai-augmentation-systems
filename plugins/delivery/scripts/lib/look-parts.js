@@ -272,7 +272,7 @@ const team = {
     const bd = B.makeBd({ cwd: root, env: benv, run: (args) => said(sh('bd', ['--readonly', ...args], 9000, { cwd: root, env: benv, killSignal: 'SIGTERM' /* its database puts its files down */ })) });
     const out = { tracker: { ok: true }, stops: [], claims: null, open: null, inProgress: null };
     let beads = null;
-    try { beads = bd.list({ all: true }) || []; } catch (err) { const why = B.readError(err, 9000); out.tracker = { ok: false, why, timedOut: /\(timed out\)$/.test(why), missing: err.code === 'ENOENT', none: !fs.existsSync(path.join(root, '.beads')) }; }
+    try { beads = bd.list({ all: true }) || []; } catch (err) { out.tracker = { ok: false, why: B.readError(err, 9000), timedOut: err.code === 'ETIMEDOUT', missing: err.code === 'ENOENT', none: !fs.existsSync(path.join(root, '.beads')) }; }
     const byId = new Map((beads || []).map((b) => [b.id, b]));
     // the stops are read from the goal sheet, the evidence and the records of causes: one of them unread hides a stop
     let sheet = null;

@@ -331,6 +331,11 @@ test('a stop on work of no area is not said as an area called none, and a tracke
   const slow = m.one().out;
   assert.match(slow, /The work tracker is slow, so what it holds was not read\.\n {3}Why: bd did not answer within 9 s \(timed out\)/);
   assert.doesNotMatch(slow, /does not answer/);
+  // a server that cannot be reached answers at once, with an error of its own: that is not slow
+  m.program('bd', 'echo "Error: dial tcp 127.0.0.1:1: connect: connection timed out" >&2; exit 1');
+  const unreachable = m.one().out;
+  assert.match(unreachable, /the work tracker does not answer\./);
+  assert.doesNotMatch(unreachable, /is slow/);
 });
 
 test('the owner\'s pause leads, and roles at rest under it are no problem; one that cannot be read is', () => {
