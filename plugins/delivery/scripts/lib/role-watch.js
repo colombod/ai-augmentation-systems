@@ -62,7 +62,7 @@ function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief
   const known = new Set(sessions.map((s) => s.instance));
   for (const h of handoffs.filter((r) => r && (r.to === dm || !known.has(r.to)))) own.push({ kind: 'handoff', ref: h.bead, line: `${h.bead}: ${h.step === 'deploy' ? `PR ${h.pr || '?'} is merged; deploy it and record it` : `deployed; ${asks(h.bead, 'dispatch its reality check')}`}` });
   for (const m of messages.filter((x) => x && (x.to === dm || retired[x.to] === dm) && x.entries && x.entries.length)) own.push({ kind: 'message', ref: m.to, line: `${m.entries.length} message${m.entries.length > 1 ? 's' : ''} waiting for ${m.to === dm ? 'you' : `${m.to}, which is retired: you answer for it`}; read and act on them` });
-  for (const p of prs.filter((x) => PR_DM[x.state])) own.push({ kind: 'pr', ref: `PR ${p.pr}`, line: `PR ${p.pr} (${(p.beads || []).join(', ') || 'no bead'}) is ${p.state}: ${PR_DM[p.state]}` });
+  for (const p of prs.filter((x) => PR_DM[x.state])) own.push({ kind: 'pr', ref: `PR ${p.pr}`, line: `PR ${p.pr} (${(p.beads || []).join(', ') || 'no bead'}) is ${p.state}${p.held ? ` and held, not to be merged: ${p.held}. Send that check to the role that runs it` : `: ${PR_DM[p.state]}`}` });
   for (const b of beads.filter((x) => x && x.status === 'in_progress' && shipped(x) && !blocked(x)).filter((x) => !own.some((o) => o.ref === x.id))) own.push({ kind: 'evidence', ref: b.id, line: `${b.id} is ${G.stateOf(b)}: ${G.stateOf(b) === 'merged' ? 'deploy it and record it' : asks(b.id, 'dispatch its reality check or record its evidence')}` });
 
   // ---- 2. every role instance holding in-progress work ----
@@ -283,7 +283,8 @@ function read(root, { bd, now, team, rows, live, pulls } = {}) {
     const ready = bd.ready() || [];
     // a closed pull request is no work, and one whose state cannot be read is said, not offered (lib/watchdog.js openOnly)
     const unread = [];
-    const { prs } = W.openOnly({ prs: prsOf(root) }, { root, team: t, beads, pulls, parts: unread, sessions });
+    const open = W.openOnly({ prs: prsOf(root) }, { root, team: t, beads, pulls, parts: unread, sessions }).prs;
+    const prs = require('./before-check.js').markHeld(root, open, { bd, team: t });
     // the claim check the plan uses: an item it refuses is never offered; one it cannot read offers nothing
     let claimable = () => false;
     let mayTake = () => true;

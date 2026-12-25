@@ -28,7 +28,7 @@ function claimFix(f, id, run) {
   if (f.code === 'outside-wave' || f.code === 'wave-half-built') return `${run('wave.js', 'show')}, then finish the current wave or cut its rest on the owner's record (evidence.js cut)`;
   if (f.code === 'budget-short' || f.code === 'fix-over-budget' || f.code === 'new-area-near-limit') return `${run('plan.js', 'budget')}, then re-cut ${id} smaller or defer it`;
   if (f.code === 'new-area') return `${run('plan.js', 'select')} for compounding work; a new area needs the owner's reason (the Chief of Staff: goal.js ask area_add ${f.area || '<area>'})`;
-  if (f.code === 'assumption-unobserved') return `bd show ${f.spike}, then dispatch it to the Reality Checker to probe the real host (assumptions.js probe)`;
+  if (f.code === 'assumption-unobserved') return `bd show ${f.spike}, then dispatch it to the Reality Checker to probe the real host (assumptions.js probe); where the owner said to build now and release after the check, ${run('ready.js', `${id} --record --before-check <dec-...> --waits-for ${f.assumption} --check-on '<where>'`)}`;
   if (f.code === 'spike-unacked') return `${run('assumptions.js', `ack ${f.spike} --result <ev-id> --decision '<the decision taken>'`)} (its decision owner)`;
   if (f.code === 'assumption-refuted' || f.code === 'area-andon') return `${run('ready.js', `${id} --record`)}, once the Product Manager has changed the design and the register`;
   if (f.code === 'area-stopped') return `${run('andon.js', 'show')}, then fix the failure (a bug bead with fixes: ${f.stop.row}), prove it on the deployed version and close its A3 (${run('a3.js', 'close <a3> --fix <bead> --proof <pass row>')})`;

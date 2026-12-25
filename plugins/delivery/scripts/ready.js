@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // scripts/ready.js — the ready gate (R-10, R-19, R-35) on one story.
 //   ready.js <bead> [--record [--owner-record dec-...]] [--json] [--project <root>]
+//   ready.js <bead> --record --before-check dec-... --waits-for A-1,A-2 --check-on '<where the check runs before the release>'
+//            the owner said "build now, release after the check" (lib/before-check.js): it may start, its merge waits
 //   ready.js --story <story file> [--initiative <slug>] [--json] [--project <root>]
 //   ready.js <bead> --draws-on <..> --leaves <..> --reaches <..> [--name <..>]   why it is worth doing now (lib/compounding.js)
 //   ready.js --sprint <bead or story file>... [--project <root>]   what a sprint puts to the owner: its impact and, in a
@@ -25,9 +27,10 @@ const A = require('./lib/assumptions.js');
 const ID = require('./lib/impact-decisions.js');
 const CW = require('./lib/compounding.js');
 const LB = require('./lib/look-back.js');
+const BC = require('./lib/before-check.js');
 
 // the warnings a ready check raises; --record resolves the ones it no longer finds
-const READY_KINDS = ['owners-ask', 'surface-missing', 'surface-unnamed', 'placeholder', 'no-criteria', 'mechanism', 'probe', 'reality-check-required', 'measurement-plan', 'shippable-unit', 'shippable-judge', 'not-ready', 'child-scope', 'assumption-unobserved', 'spike-unacked', 'assumption-refuted', 'assumption-unverified', 'impact-undecided', 'impact-large', 'fence-missing', 'look-back-unread'];
+const READY_KINDS = ['owners-ask', 'surface-missing', 'surface-unnamed', 'placeholder', 'no-criteria', 'mechanism', 'probe', 'reality-check-required', 'measurement-plan', 'shippable-unit', 'shippable-judge', 'not-ready', 'child-scope', 'assumption-unobserved', 'spike-unacked', 'assumption-refuted', 'assumption-unverified', 'impact-undecided', 'impact-large', 'fence-missing', 'look-back-unread', 'before-check'];
 
 // What a customer sees is asked only of a story with a customer surface: one it names, or its
 // initiative's surface.json (a broken one still counts, so it is still reported)
@@ -37,7 +40,7 @@ function forSurface(findings, { root, initiative, story, bead }) {
   return declared ? findings : findings.filter((f) => !CUSTOMER_KINDS.includes(f.code));
 }
 
-const USAGE = 'usage: ready.js <bead> [--record [--owner-record dec-...]] [--json] | ready.js --story <file> [--initiative <slug>] | ready.js <bead> --draws-on <..> --leaves <..> --reaches <..> [--name <..>] | ready.js --sprint <bead or story file>...';
+const USAGE = 'usage: ready.js <bead> [--record [--owner-record dec-...] [--before-check dec-... --waits-for A-n,... --check-on <where>]] [--json] | ready.js --story <file> [--initiative <slug>] | ready.js <bead> --draws-on <..> --leaves <..> --reaches <..> [--name <..>] | ready.js --sprint <bead or story file>...';
 const ANSWERS = { draws_on: 'draws_on', leaves: 'leaves_behind', reaches: 'reaches', name: 'name' }; // option -> key in metadata.answers
 
 function parse(argv) {
@@ -45,7 +48,7 @@ function parse(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--record' || a === '--json' || a === '--sprint') out.flags.add(a.slice(2));
-    else if (['--owner-record', '--story', '--initiative', '--project', '--draws-on', '--leaves', '--reaches', '--name'].includes(a)) { if (argv[i + 1] === undefined) throw new Error(`${a} needs a value`); out[a.slice(2).replace('-', '_')] = argv[++i]; }
+    else if (['--owner-record', '--story', '--initiative', '--project', '--draws-on', '--leaves', '--reaches', '--name', '--before-check', '--waits-for', '--check-on'].includes(a)) { if (argv[i + 1] === undefined) throw new Error(`${a} needs a value`); out[a.slice(2).replace(/-/g, '_')] = argv[++i]; }
     else if (a.startsWith('--')) throw new Error(`unknown option ${a}`);
     else out._.push(a);
   }
@@ -202,6 +205,25 @@ function answer(a, bead, who, store, now) {
   return { code: wrong.length ? 1 : 0, out: [`${bead.id}: not complete. Still missing: ${left.map((m) => `${m.ask.what}${m.why === 'missing' ? '' : `: ${m.why}`}`).join('; ')}${ctx.unread}.`, ...(left.some((m) => m.ask.key === 'draws_on') ? featureLine(who) : []), `Run: ${cmdOf(who, CW.supply(bead.id, left))}`].join('\n') };
 }
 
+// --before-check: { permit, from } to store on the item, or { refused }. The record must stand now; the check has to be
+// runnable before the release, since the hold is on the merge and a merge can reach the customer by itself.
+function beforeCheck(a, bead, who, { verifyRecord, initiative }) {
+  if (!a.flags.has('record') || !a.before_check || a.waits_for === undefined) return { refused: '--before-check, --waits-for and --check-on go together with --record' };
+  if (!String(a.check_on || '').trim()) return { refused: "--check-on is missing: say where the check runs before the release. When it can only run on a released build, split the item, or ask the owner" };
+  const waits = [...new Set(a.waits_for.split(/[\s,]+/).filter(Boolean))];
+  const known = initiative ? A.loadRegister(who.root, initiative).rows.map((r) => r.id) : [];
+  const unknown = waits.filter((w) => !known.includes(w));
+  if (!waits.length || unknown.length) return { refused: `--waits-for names ${waits.length ? `${unknown.join(', ')}, which ${unknown.length > 1 ? 'are' : 'is'} not` : 'nothing'} in the assumption register${initiative ? ` of ${initiative}` : ''}` };
+  const stands = BC.recordStands(who.root, bead, a.before_check, { verifyRecord, citing: bead });
+  if (!stands.ok) return { refused: stands.why };
+  // what the item waits for changes only on a record of the owner it has not used, or one yes would lift the hold
+  const old = BC.permitOf(bead);
+  const used = old ? [...new Set([...((bead.metadata.before_check || {}).records || []), old.record])] : [];
+  const same = old && old.waits.length === waits.length && waits.every((w) => old.waits.includes(w));
+  if (old && !same && used.includes(a.before_check)) return { refused: `${bead.id} already waits for ${old.waits.join(', ')}, and ${a.before_check} was used for it: changing that takes another record of the owner's words about it` };
+  return { permit: { record: a.before_check, records: [...new Set([...used, a.before_check])], waits, check_on: a.check_on.trim() }, from: stands.from, ok: true };
+}
+
 // whether an item repairs shipped work (lib/waves.js fixLink)
 const fixOf = (who, store, beads, verifyRecord) => require('./lib/waves.js').contextFor(who.root, { bd: store, team: who.team, beads, verifyRecord, budget: { set: false } }).fixOf;
 
@@ -309,6 +331,12 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
   // the pre-check reports only; nothing was claimed, so not-ready and scope drift are not findings here
   const findings = [...forSurface(G.readyFindings({ story: inp.story, surfaces: inp.surfaces, surfaceMissing: inp.surfaceMissing, bead, judged, checkScript: inp.checkScript }), { root: who.root, initiative: inp.initiative, story: inp.story, bead }),
     ...G.claimDivergence({ story: inp.story, bead, parent: inp.parent, parentStory: inp.parentStory }).filter((f) => f.code !== 'not-ready' && f.code !== 'criteria-changed')];
+  let early = null;
+  if ([a.before_check, a.waits_for, a.check_on].some((x) => x !== undefined)) {
+    early = beforeCheck(a, bead, who, { verifyRecord, initiative: inp.initiative });
+    if (early.refused) return { code: 1, out: `ready.js: ${id} is not recorded: ${early.refused}` };
+    bead = { ...bead, metadata: { ...(bead.metadata || {}), before_check: early.permit } };
+  }
   const asm = A.forStory(who.root, bead, { bd: store, team: who.team, verifyRecord, storyId: (bead.metadata || {}).story || String(inp.story.meta.id || '') });
   findings.push(...asm.findings);
   // what the story does to the features it reaches: each decided before it is ready
@@ -350,8 +378,11 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
       if (!v || !v.ok) return { code: 1, out: !changed ? `ready.js: ${id} is not recorded: ${v.why}.\nCite a record of the owner's words about it, or none: ${cmdOf(who, `${id} --record`)}` : `ready.js: ${id}'s criteria changed since they were made ready (D1).\nRe-record with an owner record: ${cmdOf(who, `${id} --record --owner-record <dec-...>`)}${v ? ` (${v.why})` : ''}` };
     }
     // the assumptions ready was recorded on: a later refutation holds the story until ready is re-recorded
-    const stamp = asm.links.length || m.ready_assumptions ? { ready_assumptions: [...new Set(asm.links.map((l) => l.a.id))] } : {};
-    store.update(id, { metadata: { ...m, ready_hash: hash, ready_at: now || new Date().toISOString(), ...(a.owner_record ? { ready_record: a.owner_record } : {}), ...(v && v.from ? citedFrom(bead, a.owner_record, v) : {}), ...stamp } });
+    const retired = (w) => asm.rows.some((r) => r.id === w && r.status === 'refuted' && r.retired.length && !r.unverified);
+    // what the owner's permission waits for counts as recorded on too, linked or not, until it is retired
+    const waits = (BC.permitOf(bead) || { waits: [] }).waits.filter((w) => !retired(w));
+    const stamp = asm.links.length || waits.length || m.ready_assumptions ? { ready_assumptions: [...new Set([...asm.links.map((l) => l.a.id), ...waits])] } : {};
+    store.update(id, { metadata: { ...m, ready_hash: hash, ready_at: now || new Date().toISOString(), ...(a.owner_record ? { ready_record: a.owner_record } : {}), ...(v && v.from ? citedFrom(bead, a.owner_record, v) : {}), ...(early && early.from ? citedFrom({ metadata: { ...m, ...(v && v.from ? citedFrom(bead, a.owner_record, v) : {}) } }, early.permit.record, early) : {}), ...stamp } });
     // new agreed criteria need new evidence: an earlier verification no longer stands
     if (changed && (bead.labels || []).includes(G.STATE.verified)) store.update(id, { removeLabels: [G.STATE.verified] });
     // what is still wrong stays in the ledger; what was fixed is resolved

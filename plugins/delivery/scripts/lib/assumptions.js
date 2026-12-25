@@ -84,7 +84,9 @@ function parseRegister(text) {
   return { rows, problems, table: { start, end }, lines };
 }
 
-const loadRegister = (root, slug) => { try { return parseRegister(fs.readFileSync(fileOf(root, slug), 'utf8')); } catch (err) { return { rows: [], problems: [], table: null, missing: true }; } };
+// missing: no register to read. unreadable: there is one (or cannot be told) and it could not be read, which a gate
+// that must not take silence for "nothing to wait for" asks (lib/before-check.js)
+const loadRegister = (root, slug) => { try { return parseRegister(fs.readFileSync(fileOf(root, slug), 'utf8')); } catch (err) { return { rows: [], problems: [], table: null, missing: true, ...(err.code === 'ENOENT' ? {} : { unreadable: err.code || err.message }) }; } };
 
 const esc = (s) => String(s || '').replace(/\|/g, '\\|');
 const renderCriteria = (cs) => cs.map((c) => (c.ns.length ? c.ns.map((n) => `${c.story}#${n}`).join(' ') : c.story)).join(' ');
@@ -324,7 +326,8 @@ function forStory(root, bead, { bd, team, verifyRecord, storyId, atClaim = false
   const prefix = prefixOf(bead, team);
   const n = criterion === null || criterion === undefined || criterion === '' ? null : Number(criterion);
   const links = linksFor(rows, id).filter((l) => n === null || !l.ns.length || l.ns.includes(n));
-  return { rows, links, findings: storyFindings({ links, spikeOf: (a) => spikeIdFor(prefix, slug, a.id), stamp: atClaim && n === null ? m.ready_assumptions : null, rows }) };
+  const found = storyFindings({ links, spikeOf: (a) => spikeIdFor(prefix, slug, a.id), stamp: atClaim && n === null ? m.ready_assumptions : null, rows });
+  return { rows, links, findings: require('./before-check.js').eased(root, bead, found, { verifyRecord }) };
 }
 
 // The Chief of Staff's lines: what waits on a check of the outside world, or on a decision
