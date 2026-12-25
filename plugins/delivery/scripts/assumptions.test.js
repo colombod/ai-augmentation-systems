@@ -241,6 +241,33 @@ test('R-16: a spike that decides scope is acknowledged only on the owner\'s reco
   assert.match((await t.claim('ex-vault-0n9-3')).deny, /no acknowledgement of its result from its decision owner \(owner\)/);
 });
 
+test('a story starts on the owner\'s decision as it stands, also once its spike is closed; a finished one is left alone', async () => {
+  const t = setup([row('A-8', FILE_HANDOFF, 'external-host', 'vault-0n9-3 vault-0n9-4', 'assumed', '', 'owner')], { arch: '' });
+  const p = t.rcProbe('an https link');
+  assert.equal(t.run('product-manager', ['observe', 'A-8', '--evidence', p.row.id]).code, 0);
+  const ack = (rec) => t.run('delivery-lead', ['ack', 'ex-vault-spike-a-8', '--result', p.row.id, '--decision', 'keep it', '--record', rec]);
+  assert.equal(ack('dec-chief-of-staff-30').code, 0);
+  t.bd.update('ex-vault-spike-a-8', { status: 'closed' });
+  Object.assign(t.bd.beads.get('ex-vault-spike-a-8'), { status: 'closed', closed_at: '2026-10-14T09:00:00Z' });
+  assert.equal((await t.claim('ex-vault-0n9-3')).deny, null);
+  // the first story is finished, then the owner decides anew
+  const done = t.bd.beads.get('ex-vault-0n9-3');
+  Object.assign(done, { status: 'in_progress', metadata: { ...done.metadata, story: 'vault-0n9-3', deployed_sha: 'd478aa11', deployed_at: '2026-10-14T10:00:00Z' } });
+  const plain = () => t.run('chief-of-staff', ['list', '--plain']).out;
+  t.verify = (root, id) => (id === 'dec-chief-of-staff-30' ? { ...scoped(['ex-vault-spike-a-8']), notes: [`${id} was superseded by dec-chief-of-staff-32 at 2026-10-15T09:00:00Z`] } : id === 'dec-chief-of-staff-32' ? scoped(['ex-vault-spike-a-8']) : { ok: false });
+  assert.match((await t.claim('ex-vault-0n9-4')).deny, /no acknowledgement of its result from its decision owner \(owner\)/);
+  assert.match((await t.ready('ex-vault-0n9-4')).out, /no acknowledgement of its result from its decision owner \(owner\)/);
+  assert.doesNotMatch(String((await t.dm("bd close ex-vault-0n9-3 --reason 'x'")).deny), /D4|acknowledg/, 'the close of a story already built does not ask');
+  assert.equal(plain().split('\n').length, 2);
+  done.status = 'closed';
+  assert.equal(plain().split('\n').length, 1, 'a closed story waits on no decision');
+  const b = t.bd.show('ex-vault-0n9-3');
+  assert.deepEqual([b.status, b.labels], ['closed', done.labels]);
+  // the newer decision is acknowledged on the closed spike as on an open one
+  assert.equal(ack('dec-chief-of-staff-32').code, 0);
+  assert.doesNotMatch(String((await t.claim('ex-vault-0n9-4')).deny), /acknowledgement/);
+});
+
 test('R-16 replay: "prove before building" overruled: the cancelled probe; the spike closes only with a result and its acknowledgement', async () => {
   const t = setup([A8()]);
   const close = () => t.dm('bd close ex-vault-spike-a-8 --reason "cancelled: build on the docs"');

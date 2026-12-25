@@ -79,6 +79,20 @@ test('R1 (10-12 14:09): the local-path probe result puts the file hand-off in th
   assert.deepEqual(json.find((x) => x.section === 'Done means').sources, ['ex-vault-0n9-3', 'ex-vault-0n9-4']);
 });
 
+test('an answered question about the outside world waits for its decision only while a story on it is open', () => {
+  const h = vault();
+  fs.writeFileSync(A.fileOf(h.root, 'vault'), REGISTER.replace('vault-0n9-3#2', 'vault-0n9-4'));
+  const ev = h.probe('an https link');
+  assert.equal(h.bash('product-manager', `${h.script('assumptions.js')} observe A-8 --evidence ${ev}`).code, 0);
+  const waits = () => [h.bash(COS, `${h.script('goal.js')} sheet`).out, h.plan(COS, 'today').out].map((t) => (t.match(/decision on the check|\[vault\/A-8\]/g) || []).length);
+  const close = (id) => h.setBead(id, (b) => { b.status = 'closed'; });
+  assert.deepEqual(waits(), [2, 1]);
+  close('ex-vault-0n9-3');
+  assert.deepEqual(waits(), [1, 1]);
+  close('ex-vault-0n9-4');
+  assert.deepEqual(waits(), [0, 0]);
+});
+
 test('Copilot 800: an owner-decided result: the Chief of Staff asks the owner in the question box, the Delivery Manager acknowledges with the record', () => {
   const h = vault();
   fs.writeFileSync(A.fileOf(h.root, 'vault'), REGISTER.replace('| assumed |  | PM |', '| assumed |  | owner |'));
