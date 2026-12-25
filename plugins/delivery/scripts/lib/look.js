@@ -94,7 +94,8 @@ function teamProblems({ root, parts, now, scripts, tilde }) {
     if (r.capacity) return { why: r.capacity, step: /could not be counted/.test(r.capacity) ? ['Look again from a normal login on this machine; no start is made without the count', TERMINAL, null] : ['End a role session that is not needed, or raise budget.role_servers_cap in the team file', 'the owner', null] };
     return null;
   };
-  if (roles && down.length && !paused && busy) {
+  // with no role running and no work waiting nothing is wrong, and somebody who asks still gets the way to start one
+  if (roles && down.length && !paused && (busy || !up.length)) {
     const can = down.filter((r) => !refused(r));
     const pick = (l) => l.find((r) => r.role === 'delivery-lead') || l[0];
     const lead = pick(can) || pick(down);
@@ -118,6 +119,7 @@ function teamProblems({ root, parts, now, scripts, tilde }) {
     const room = !no && Number.isInteger(roles.room) && roles.room < can.length ? `; the limit on role sessions leaves room for ${roles.room} more` : '';
     add(!up.length || down.some((r) => r.role === 'delivery-lead') ? 1 : 2, what, `${cause}${also}${room}`, ...step);
     if (glass && glass.served && (!no || no.say)) problems[problems.length - 1].say = glass.say[lead.instance];
+    if (!busy) { Object.assign(problems[problems.length - 1], { level: 2, atRest: true }); fine.push(`0 of ${s(roles.roles.length, 'role')}${roles.elsewhere ? ' of this machine' : ''} run, and no work waits`); }
   } else if (roles && roles.roles.length) fine.push(down.length ? `${up.length} of ${s(roles.roles.length, 'role')}${roles.elsewhere ? ' of this machine' : ''} run${paused ? '' : ', and no work waits'}` : `all ${s(roles.roles.length, 'role')}${roles.elsewhere ? ' of this machine' : ''} run`);
   if (roles && roles.elsewhere) fine.push(`${s(roles.elsewhere, 'role')} of the team ${roles.elsewhere === 1 ? 'belongs' : 'belong'} to another machine, not read from here`);
   for (const r of up.filter((x) => x.twice)) add(2, `The ${title(r.instance)} runs twice.`, r.twice, 'Close one of the two sessions', TERMINAL);
@@ -241,7 +243,8 @@ function lookTeam(t, ctx) {
   const m = t.parts.manifest && t.parts.manifest.ok ? t.parts.manifest.v : null;
   const name = (m && m.name) || path.basename(t.root);
   const r = teamProblems({ ...t, ...ctx });
-  const problems = r.problems.sort((a, b) => a.level - b.level);
+  const problems = r.problems.filter((p) => !p.atRest).sort((a, b) => a.level - b.level);
+  const idle = r.problems.find((p) => p.atRest);
   const unread = r.dead ? [] : unreadOf(t.parts, Boolean(m && (m.absent || m.damaged)));
   const worst = problems.length ? problems[0].level : 0;
   const since = r.paused && r.paused.since ? ` since ${String(r.paused.since).slice(0, 10)}` : '';
@@ -249,7 +252,7 @@ function lookTeam(t, ctx) {
   let state = worst === 1 ? `does not work: ${count}` : worst && unread.length ? `has ${count}` : worst === 2 ? `works only in part: ${count}` : worst === 3 ? `works; ${s(problems.length, 'thing')} to put right` : unread.length ? 'shows no problem in what could be read' : 'is fine';
   if (r.paused) state = `is ${r.paused.stopped ? 'stopped' : 'paused'} by the owner${since}, so nothing starts${problems.length ? `; ${count} besides` : ''}`;
   if (unread.length && problems.length) state += `, and ${s(unread.reduce((n, u) => n + u.parts.length, 0), 'part')} could not be read${worst === 1 || r.paused ? '' : ', so whether it works is not known'}`;
-  return { root: t.root, name, headline: `${name} ${state}.`, level: worst, paused: Boolean(r.paused), problems, unread, fine: r.fine, used: r.used || [] };
+  return { root: t.root, name, headline: `${name} ${state}.`, level: worst, paused: Boolean(r.paused), problems, ...(idle ? { idle } : {}), unread, fine: r.fine, used: r.used || [] };
 }
 
 // The machine's own: the list of teams and its copies, and the list of open sessions.
@@ -317,4 +320,68 @@ function render({ teams, machine, one, scripts, tilde }) {
   return out.join('\n');
 }
 
-module.exports = { q, title, lookTeam, lookMachine, render, PARTS };
+// ---- one answer, for somebody who asks what to do (look.js --answer, the help skill) ----
+// The choice among the six is made here, not by the model that words it.
+const ANSWERS = {
+  normal: 'This is normal.',
+  do: 'Do this one thing.',
+  session: 'A session of the team does this.',
+  nobody: 'There is nothing you can do about this yet.',
+  unread: 'I could not read part of this, so whether anything is wrong is not known.',
+  nothing: 'I found nothing wrong in what I could read.',
+};
+const NOT_PROOF = 'That is not a proof that nothing is wrong, and reporting a fault from here is not possible yet.';
+
+// who takes the step: nobody, a session or the job of the team, or a person
+function kindOf(who) {
+  // a step that may be nobody's only "if it stays" is still one to take now: look again
+  if (who.startsWith(NOBODY) && !who.endsWith('if it stays')) return 'nobody';
+  if (who === 'the automatic job') return 'normal';
+  return /^(the (Chief of Staff|Delivery Manager|Product Manager)\b|as said there)/.test(who) ? 'session' : 'do';
+}
+
+// From what lookTeam and lookMachine found: { kind, team, problem, rest, pauses, others, unread, read }. The worst
+// problem leads, the machine's beside the teams'. What needs nothing from anybody comes after every problem that does
+// and after what was not read. A pause the owner gave outranks what its own team shows, short of that team not working.
+function answer({ teams, machine }) {
+  const many = teams.length > 1;
+  const found = [...teams.flatMap((t) => t.problems.map((p) => ({ p, t }))), ...machine.problems.map((p) => ({ p, t: null }))].sort((a, b) => a.p.level - b.p.level || (kindOf(a.p.who) === 'nobody') - (kindOf(b.p.who) === 'nobody'));
+  const unread = [...machine.unread.map((u) => u.line), ...teams.flatMap((t) => t.unread.map((u) => (many ? `${t.name}: ${u.line}` : u.line)))];
+  const paused = teams.filter((t) => t.paused);
+  const counted = found.filter((x) => !(x.t && x.t.paused && x.p.level > 1));
+  // the start step of a team at rest is no problem: it comes after every real problem of another team or the machine
+  const resting = teams.filter((t) => t.idle).map((t) => ({ p: t.idle, t }));
+  const start = resting.find((r) => !counted.some((x) => kindOf(x.p.who) !== 'normal' && (x.t !== r.t || x.p.level === 1)));
+  const own = start ? counted.some((x) => x.t === start.t && kindOf(x.p.who) !== 'normal') : false;
+  const top = start ? undefined : counted.find((x) => kindOf(x.p.who) !== 'normal') || (unread.length || paused.length ? undefined : counted[0]);
+  const kind = own ? kindOf(start.p.who) : top ? kindOf(top.p.who) : unread.length ? 'unread' : start ? 'nothing' : paused.length ? 'normal' : 'nothing';
+  const onlyStart = (x, wrong) => ({ ...x, p: { ...x.p, startOnly: `${wrong ? 'No work waits' : 'Nothing is wrong: no work waits'}, and that step is only for starting work.` } });
+  const lead = start ? onlyStart(start, own || unread.length) : top;
+  // what was read and is in order where the problem is
+  const meanwhile = (t) => [...(t ? [t] : teams).flatMap((x) => x.fine), ...machine.fine].join('; ') || 'nothing that was read is known to work';
+  const shown = (x) => ({ ...x.p, ...(kindOf(x.p.who) === 'nobody' ? { meanwhile: meanwhile(x.t) } : {}) });
+  const named = (x) => ({ ...shown(x), ...(many && x.t ? { team: x.t.name } : {}) });
+  const read = kind === 'nothing' ? [...teams.flatMap((t) => (many ? [`${t.name}: ${t.fine.join('; ')}`] : t.fine)), ...machine.fine] : [];
+  const team = lead && lead.t ? lead.t.name : teams.length === 1 ? teams[0].name : null;
+  const rest = [...found.filter((x) => x !== top), ...resting.filter((r) => r !== start).map((r) => onlyStart(r, true))];
+  return { kind, team, teams: teams.length, problem: lead ? shown(lead) : null, rest: rest.map(named), pauses: paused.map((t) => t.headline), others: found.length - (top ? 1 : 0), unread, read };
+}
+
+// meanwhile: what works while nobody may take the step; said only for that
+const stepLines = (p, team) => [`${team ? `${team}: ` : ''}${p.what}`, `Why: ${stopAt(p.cause)}`,
+  ...(kindOf(p.who) === 'nobody' ? [`Why nobody should take the step now: ${stopAt(p.next)}`, `Meanwhile: ${stopAt(p.meanwhile)}`]
+    : [`Next: ${stopAt(p.next)} Who: ${stopAt(p.who)}`, ...(p.command ? [`  ${p.command}`] : []), ...(p.say ? ['Or the owner types this, as a new message to the Chief of Staff, the Product Manager or any session without a role on this machine, while it is idle:', `  ${p.say}`] : [])]), ...(p.startOnly ? [p.startOnly] : [])];
+
+// all: every other problem too, in the same words
+function renderAnswer(a, { all = false } = {}) {
+  const out = [ANSWERS[a.kind]];
+  for (const headline of a.pauses) out.push(a.kind === 'normal' && !a.problem ? `${headline} That is the owner's own word, and the team waits until the owner lifts it.` : `${headline} The pause itself is normal.`);
+  if (a.problem) out.push(...stepLines(a.problem, a.team));
+  if (a.others) out.push(`${s(a.others, 'other problem')} ${a.others === 1 ? 'was' : 'were'} found.`);
+  if (all) for (const p of a.rest) out.push('', ...stepLines(p, p.team));
+  if (a.unread.length) out.push(...(all ? [''] : []), ...a.unread);
+  if (a.kind === 'nothing') out.push(...(a.teams ? [`Read: ${a.read.join('; ')}.`] : ['No team is known on this machine.']), NOT_PROOF);
+  return out.join('\n');
+}
+
+module.exports = { q, title, lookTeam, lookMachine, render, answer, renderAnswer, PARTS };

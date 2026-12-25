@@ -698,3 +698,18 @@ test('a damaged install record is not "no plugin", and no upgrade is offered for
   m.program('bd', 'exit 0');
   assert.match(m.one().out, /the work tracker does not answer\.\n   Why: bd gave an empty answer/);
 });
+
+test('help: the installed command prints the one answer, and --json carries it', () => {
+  const m = machine();
+  const fine = m.look('--answer', '--project', m.garden.root);
+  assert.equal(fine.code, 0);
+  assert.match(fine.out, /^I found nothing wrong in what I could read\.\nRead: /);
+  m.sessions([]);
+  const down = m.look('--answer', '--project', m.garden.root);
+  assert.equal(down.code, 1);
+  assert.match(down.out, /^(Do this one thing|A session of the team does this)\.\ngarden: /);
+  assert.equal(down.out.split('\n').filter((l) => l.startsWith('Next: ')).length, 1, down.out);
+  const j = JSON.parse(m.look('--json', '--project', m.garden.root).out);
+  assert.ok(['do', 'session'].includes(j.answer.kind));
+  assert.equal(j.answerText, undefined);
+});

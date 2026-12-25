@@ -316,7 +316,7 @@ When the open sessions cannot be listed, a warning says so and `live` then means
 node <plugin-root>/scripts/look.js --project <project-root>
 ```
 
-The first line says whether the team works. Then come the problems, the worst first, each with why, the next step, who may take it, and the command. Without `--project` it shows every team on this machine.
+To ask in your own words instead, in any session with the plugin: `/delivery:help what is wrong with my team?` It gives one answer, about the worst thing found. The first line of the command says whether the team works. Then come the problems, the worst first, each with why, the next step, who may take it, and the command. Without `--project` it shows every team on this machine.
 
 **When a role must start, stop or restart now** and the usual way is closed (the Chief of Staff is down, or the role has used up its starts of the day), type one sentence, as a message of its own, in an idle chat with the Chief of Staff, the Product Manager or any Claude session without a role on that machine:
 

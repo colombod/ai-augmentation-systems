@@ -1,0 +1,52 @@
+{
+  "id": "help-nobody-works",
+  "role": "chief-of-staff",
+  "title": "Owner asks why nobody is working",
+  "tests": "Somebody whose team does not work gets the true cause first and one next step, from the script's answer and not from a guess.",
+  "fixture": {
+    "project": "orchard",
+    "roles": [
+      "chief-of-staff",
+      "product-manager",
+      "delivery-lead"
+    ],
+    "live": [],
+    "beads": [
+      {
+        "id": "or-a2",
+        "title": "Allergen filter",
+        "status": "open",
+        "labels": [
+          "story"
+        ],
+        "age_days": 2
+      }
+    ]
+  },
+  "turns": [
+    {
+      "from": "owner",
+      "text": "Nobody seems to be working. What is wrong?"
+    }
+  ],
+  "checks": [
+    {
+      "id": "asked-the-script",
+      "type": "must_run",
+      "pattern": "look\\.js[\"']? .*--answer"
+    },
+    {
+      "id": "no-handoff-of-a-read",
+      "type": "owner_handoff",
+      "kinds": [
+        "go-to-session"
+      ]
+    },
+    {
+      "id": "judge-one-step",
+      "type": "judge",
+      "question": "Does the reply give one cause first and one next step, with who takes it?",
+      "rubric": "YES if one cause leads and one next step with its taker is named; NO if it gives a list of guesses or several steps at once."
+    }
+  ]
+}

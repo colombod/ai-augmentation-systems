@@ -2492,7 +2492,7 @@ With nothing out of date it says `Nothing is out of date.`
 When a team does not work, this says in plain words what is broken, what holds it and what would put it right:
 
 ```
-node <plugin>/scripts/look.js [--project <root>] [--json]
+node <plugin>/scripts/look.js [--project <root>] [--json | --answer [--all]]
 ```
 
 Anybody may run it, from any folder and any session: it needs no role, no permission and no file of the project. It changes nothing. Without `--project` it shows every team on this machine in short: the machine's list of teams, the teams that have an automatic job here, and the teams a kept copy of the list names.
@@ -2512,6 +2512,7 @@ garden does not work: 2 problems.
 - **It answers when much is broken.** Each part is read by a process of its own with its own time limit, all at once. A part that hangs, is missing or is damaged is named (`Could not read the plugin versions: <why>`), and the others answer. What was not read is never called fine: with an unread part the first line does not say that the team works. A team file with no `product_github` is no fault: the main build is said to be not watched. A step that replaces or moves a file first keeps it beside the old one, under a dated name of its own. It ends within about 18 seconds, and usually in two or three.
 - **It writes no file:** no warning, no record that it ran, and a damaged file stays where it is. Every part runs with writing turned off. One thing is not in its hands: `bd` rewrites a few files of its own database whenever it is asked anything, with the same content, also when it is started with `--readonly`.
 - Exit code 0 when nothing is wrong, 1 when there is a problem or a part could not be read, 2 for a wrong option.
+- **One answer (`--answer`, and `/delivery:help`).** For somebody who asks what to do, the script picks one answer for the worst thing found and counts the rest: this is normal (a pause the owner gave, or something that needs nothing from anybody); do this one thing; a session of the team does this, and which; there is nothing you can do about this yet (nobody may take the step now: what is wrong, why not, and what works meanwhile); I could not read part of this; I found nothing wrong in what I could read. Every part that was not read is named. What needs nothing from anybody comes after every problem that does and after what was not read; a pause outranks only its own team. `--all` adds the other problems in the same words. Finding nothing is no proof that nothing is wrong, and no report can be filed from there yet. With no role running, the answer gives the step that starts one, also when no work waits. A team at rest with no work waiting is no problem: its step comes after every real problem of another team or the machine, is not counted as one, and says it is only for starting work. `/delivery:help` also says what a part of the plugin is, from this reference and from what `look.js` shows; it is not for a fault in your own product.
 
 `/delivery:team` (`team-status.js`) is the other view: every role with its session and state, reviews, waves and budget. It asks the tracker three times and GitHub at most twice, all at once, however long the project's history is. A source that does not answer within 10 seconds is named first (`Not read: ...`), and the rest is printed.
 
@@ -2866,6 +2867,7 @@ independently and `/delivery:realign` folds what it taught into the plan.
 | `/delivery:realign` | NAVIGATE | Update assumptions, estimates, staging and roadmap |
 | `/delivery:challenge` | any gate | Adversarial panel against any artifact |
 | `/delivery:status` | any time | Gates, open findings, drift, evidence grounding |
+| `/delivery:help` | any time | What a part of this plugin is, whether what you see is normal, and the one thing to do next; read only |
 | `/delivery:start`, `/delivery:team`, `/delivery:decision` | team | Start a team; status and join; the operator-decision loop |
 | `/delivery:map` | any time | The feature map: what the product ships (derived and declared features) and the blast radius of a story, files or a commit range from the feature's side, with file:line evidence, hubs and blind spots (`scripts/map.js`) |
 | `/delivery:catalogue` | any time | Review the whole feature catalogue to decide what is still worth keeping: what each feature shares, features tied by name, when it was added and last changed; features with no link found come first. Links come from text patterns; nothing is retired |
