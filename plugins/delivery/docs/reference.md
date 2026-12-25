@@ -513,8 +513,10 @@ names each match's mode (`match (literal): ...` or `match (regex): /.../`), and 
 `verify-run.js` reads the match in the mode stored with the step; a step refined before modes passes when
 its text is found as written or its pattern matches, so regex characters in it cannot fail a passing run
 and the patterns already stored keep working. A pattern holds when it matches the whole of stdout or,
-when it is anchored with `^` or `$`, one non-blank line by itself; a pattern with a negative lookaround
-is read against the whole only. Refine says so for an anchored pattern. Each new command is checked without being run (refine runs no product code): it refuses, and
+when it starts with `^`, one non-blank line by itself: `^0$` means "some line is 0", not "stdout is 0"
+(for that, check the whole in the command). A pattern with a negative lookaround, a negated class (`[^`,
+`\S`, `\D`, `\W`) or a line break is read against the whole only, and a `$` with no `^` before it is the
+end of stdout. Refine says which for an anchored pattern. Each new command is checked without being run (refine runs no product code): it refuses, and
 saves nothing, a command whose `DELIVERY_TEST_FILES` names a path that is not a file under the plugin
 root (a relative path counts only after a `cd` that says where it runs; otherwise name it
 `${DELIVERY_PLUGIN_ROOT}/...`); with `--from`, one refused command keeps every other one in the file from

@@ -235,7 +235,21 @@ test('match: an anchored pattern holds on a line of its own, and on the whole te
     // "nowhere is there a failure" is about all of it too: one clean line must not answer for the rest
     assert.equal(MM.matches('^(?![\\s\\S]*FAIL)', mode, 'ok\nFAIL one\n'), false);
     assert.equal(MM.matches('(?<!FAIL[\\s\\S]*)^done$', mode, 'FAIL one\ndone\n'), false);
+    // a pattern that speaks of the whole output is not answered by one line that happens to be clean
+    for (const all of ['^[^F]*$', '^(?=ok)[^F]*$', '^\\S*$', '^\\D+$', '^\\W*$', '^ok\\n?$']) assert.equal(MM.matches(all, mode, all.includes('\\W') ? '--\nFAIL 1\n' : 'ok\nFAIL 1\n'), false, all);
+    assert.equal(MM.matches('^\\[\\^x\\]$', mode, 'a\n[^x]\n'), true, 'an escaped bracket is not a class');
+    assert.equal(MM.matches('^\\[ok\\]$', mode, 'a\n[ok]\n'), true);
+    // a $ with no ^ is the end of the output, as before: an earlier line ending in "ok" does not answer it
+    for (const end of ['ok$', 'ok\\n?$']) {
+      assert.equal(MM.matches(end, mode, 'ok\nFAIL\n'), false, end);
+      assert.equal(MM.matches(end, mode, 'FAIL\nok'), true, end);
+    }
+    for (const all of ['^(?!.*FAIL)done$', '^(?<!x)done$', '^done\n?$']) assert.equal(MM.matches(all, mode, 'x\nFAIL\ndone\nmore\n'), false, JSON.stringify(all));
+    assert.equal(MM.matches('^a\\(?!$', mode, 'z\na!\n'), true, 'an escaped bracket opens no lookaround');
+    // ^0$ means "some line is 0"
+    assert.equal(MM.matches('^0$', mode, '3\n0\n'), true);
   }
+  assert.match(MM.anchorNote('ok$', 'regex'), /the whole output only/);
   assert.equal(MM.matches('^c1 pass$', 'literal', 'c1 pass\n'), false, 'literal text holds no anchors');
 });
 
@@ -243,7 +257,7 @@ test('match: refine says that an anchored pattern holds per line, and a run pass
   const s = ready();
   const r = s.dm('refine', ID, '--criterion', '1', '--step', '1', '--command', 'printf "building\\nc1 parts 1-2 pass\\ndone\\n"', '--match', '^c1 parts 1-2 pass$', '--regex');
   assert.equal(r.code, 0, r.out);
-  assert.match(r.out, /anchored: .*each line/);
+  assert.match(r.out, /anchored: .*any one line of it by itself/);
   assert.match(s.verify(1).out, /: pass \(exit 0\)/);
   for (const [match, flag] of [['c1 parts 1-2 pass', '--literal'], ['price \\$5 [^x]', '--regex'], ['^literal', '--literal']]) {
     const q = ready().dm('refine', ID, '--criterion', '1', '--step', '1', '--command', 'sh tool.sh', '--match', match, flag);

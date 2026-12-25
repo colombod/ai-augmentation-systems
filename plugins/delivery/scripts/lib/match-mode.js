@@ -23,10 +23,13 @@ function pattern(match) {
 
 // an anchor is a ^ or $ that is not escaped and not inside a character class
 const anchored = (match) => /[\^$]/.test(String(match).replace(/\\.|\[(?:\\.|[^\]\\])*\]/g, ''));
-// a pattern that says something is nowhere ((?! or (?<!) speaks of the whole output: one line cannot answer it
-const perLine = (match) => anchored(match) && !/\(\?<?!/.test(match);
+// A pattern is read line by line only when it picks a line by its start (^) and says nothing about the rest of the
+// output. A negative lookaround, a negated class ([^ \S \D \W) or a line break in it speaks of the whole output,
+// where one clean line must not answer for the others; a $ with no ^ before it stays the end of the output.
+const SPEAKS_OF_ALL = /\\[SDWnr]|\(\?<?!|\[\^|[\r\n]/;
+const perLine = (match) => String(match).startsWith('^') && !SPEAKS_OF_ALL.test(String(match).replace(/\\[^SDWnr]/g, ''));
 
-// A pattern holds on the whole text, or, when it is anchored, on one printed line by itself (blank lines are not
+// A pattern holds on the whole text, or, read line by line, on one printed line by itself (blank lines are not
 // lines of output, so "printed nothing" stays about all of it).
 function holds(match, t) {
   const re = pattern(match);
@@ -35,7 +38,7 @@ function holds(match, t) {
 
 // What refine says about an anchored pattern, or null
 const anchorNote = (match, mode) => (mode === 'regex' && anchored(match)
-  ? `anchored: ^ and $ are read against the whole output and then ${perLine(match) ? 'against each line by itself' : 'no line by itself, because the pattern holds a negative lookaround'}` : null);
+  ? `anchored: ${perLine(match) ? 'it holds on the whole output, or on any one line of it by itself' : 'it is read against the whole output only (it is read line by line only when it starts with ^ and has no negative lookaround, negated class or line break)'}` : null);
 
 // Whether text shows the match, read in its mode.
 function matches(match, mode, text) {
