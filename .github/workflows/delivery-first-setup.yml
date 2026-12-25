@@ -13,6 +13,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/delivery-first-setup.yml'
+      - 'plugins/delivery/scripts/testing/first-setup*'
 
 permissions:
   contents: read

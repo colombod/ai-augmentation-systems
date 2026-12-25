@@ -68,7 +68,10 @@ ROOT="$HOME/.claude/plugins/cache/$MARKET/delivery/$VERSION"
 [ -d "$ROOT" ] || fail "version $VERSION is not installed"
 mkdir -p "$W/want" && git -C "$SRC" archive "$SHA" "$PLUGIN" | tar -xf - -C "$W/want" || fail "the commit's files could not be read"
 # every file of the commit, and no other but what Claude Code marks its copy with
-differs=$(diff -rq --no-dereference "$W/want/$PLUGIN" "$ROOT" | grep -v "^Only in $ROOT: \.in_use" | head -5)
+differs=$(diff -rq --no-dereference "$W/want/$PLUGIN" "$ROOT")
+# 1 is "they differ"; anything above means nothing was compared
+[ "$?" -le 1 ] || fail "the installed files could not be compared with the commit"
+differs=$(printf '%s' "$differs" | grep -v "^Only in $ROOT: \.in_use" | head -5)
 [ -z "$differs" ] || { echo "$differs"; fail "the installed files are not those of the commit"; }
 say "installed commit $SHA version $VERSION"
 step installed

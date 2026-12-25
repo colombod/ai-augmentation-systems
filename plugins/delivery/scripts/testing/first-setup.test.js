@@ -23,16 +23,21 @@ const PRESETS = { minimal: ['chief-of-staff', 'builder'] };
 module.exports = { PRESETS };
 if (require.main === module) {
   const P = process.argv[process.argv.indexOf('--project') + 1];
-  if (spawn('uv') !== 0 && !process.env.FAKE_NO_REFUSAL) { console.log('delivery start: refused: uv is missing (not found on PATH). Fix: install uv: see its page'); process.exit(1); }
+  if (spawn('uv') !== 0 && !process.env.FAKE_NO_REFUSAL) {
+    if (process.env.FAKE_REFUSAL_WRITES) fs.mkdirSync(path.join(P, process.env.FAKE_REFUSAL_WRITES), { recursive: true });
+    if (process.env.FAKE_REFUSAL_WRITES === 'stray') fs.writeFileSync(path.join(P, 'stray', 'f'), 'x');
+    console.log('delivery start: refused: uv is missing (not found on PATH). ' + (process.env.FAKE_REFUSAL_BARE ? '' : 'Fix: install uv: see its page')); process.exit(1);
+  }
   fs.mkdirSync(path.join(P, '.delivery/team'), { recursive: true });
-  fs.mkdirSync(path.join(P, '.beads'));
-  fs.writeFileSync(path.join(P, '.delivery/team/team.json'), JSON.stringify({ roles: PRESETS.minimal.map((id) => ({ id })) }));
+  if (!process.env.FAKE_NO_TRACKER) fs.mkdirSync(path.join(P, '.beads'));
+  fs.writeFileSync(path.join(P, '.delivery/team/team.json'), JSON.stringify({ roles: PRESETS.minimal.filter((r) => r !== process.env.FAKE_NOT_IN_TEAM).map((id) => ({ id })) }));
   fs.writeFileSync(path.join(P, '.delivery/team/hosts.json'), '{}');
   execFileSync('git', ['add', '.delivery'], { cwd: P }); execFileSync('git', ['commit', '-qm', 'team'], { cwd: P });
   // as the real setup leaves it: a file of its own beside the team file, not committed
   fs.writeFileSync(path.join(P, '.delivery/team/.gitignore'), 'x');
   if (process.env.FAKE_EDIT_AFTER) fs.appendFileSync(path.join(P, '.delivery/team/team.json'), ' ');
   for (const id of PRESETS.minimal.filter((r) => r !== process.env.FAKE_SKIP_ROLE)) { fs.mkdirSync(P + '-team/' + id, { recursive: true }); fs.writeFileSync(P + '-team/' + id + '/.delivery-role.json', '{}'); }
+  if (process.env.FAKE_EXIT_AFTER) process.exit(1);
 }
 function spawn(c) { return require('child_process').spawnSync('sh', ['-c', 'command -v ' + c]).status; }
 `;
@@ -45,7 +50,7 @@ mkdir -p "$to" && cp -R "$src/." "$to" && mkdir "$to/.in_use" && [ -z "$FAKE_ALT
 `;
 
 // a made-up repository, the pinned tools as files here, and the script run on them
-function world({ uvOnPath = false } = {}) {
+function world({ uvOnPath = false, broken = [] } = {}) {
   const d = tmp();
   const src = path.join(d, 'src');
   put(src, `${PLUGIN}/.claude-plugin/plugin.json`, '{ "version": "9.9.9" }');
@@ -53,7 +58,7 @@ function world({ uvOnPath = false } = {}) {
   put(src, `${PLUGIN}/scripts/lib/manifest.js`, 'module.exports.expandInstances = (t) => t.roles.map((r) => ({ instance: r.id, role: r }));');
   const git = (...a) => execFileSync('git', a, { cwd: src, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } }).trim();
   git('init', '-q', '-b', 'main'); git('add', '-A'); git('commit', '-qm', 'one');
-  const tools = { claude: CLAUDE, bd: '#!/bin/sh\necho "bd $*: 0 issues"\n', dolt: '#!/bin/sh\n', uv: '#!/bin/sh\necho uv 0\n' };
+  const tools = { claude: CLAUDE, bd: '#!/bin/sh\necho "bd $*: 0 issues"\n[ -z "$FAKE_BD_FAILS" ]\n', dolt: '#!/bin/sh\n', uv: '#!/bin/sh\necho uv 0\n' };
   const pins = {};
   for (const [name, body] of Object.entries(tools)) {
     put(d, `dl/${name}`, body, 0o755);
@@ -68,7 +73,8 @@ function world({ uvOnPath = false } = {}) {
     fs.mkdirSync(bin, { recursive: true });
     for (const t of ['bash', 'sh', 'git', 'curl', 'sha256sum', 'tar', 'install', 'diff', 'grep', 'head', 'cat', 'mkdir', 'mktemp', 'rm', 'cp', 'dirname', 'sleep', 'gzip']) {
       const real = spawnSync('sh', ['-c', `command -v ${t}`], { encoding: 'utf8' }).stdout.trim();
-      if (real && !fs.existsSync(path.join(bin, t))) fs.symlinkSync(real, path.join(bin, t));
+      if (broken.includes(t)) put(bin, t, '#!/bin/sh\nexit 2\n', 0o755);
+      else if (real && !fs.existsSync(path.join(bin, t))) fs.symlinkSync(real, path.join(bin, t));
     }
     if (!fs.existsSync(path.join(bin, 'node'))) fs.symlinkSync(process.execPath, path.join(bin, 'node'));
     const r = spawnSync('bash', [path.join(__dirname, 'first-setup.sh'), src, commit], { encoding: 'utf8', env: { PATH: uvOnPath ? `${path.join(d, 'host')}:${bin}` : bin, TMPDIR: d, FIRST_SETUP_PINS: path.join(d, 'pins'), FIRST_SETUP_WAIT: '0', ...env } });
@@ -123,6 +129,25 @@ test('first-setup: uv found in the part without it, no refusal, or a missing rol
   assert.match(last(r), /the role folder of builder is missing$/);
 });
 
+test('first-setup: a setup or a tracker that does not do its part fails the run, and says which', posix, () => {
+  for (const [env, why] of [
+    [{ FAKE_REFUSAL_BARE: '1' }, /the refusal without uv does not name uv and how to install it$/],
+    [{ FAKE_REFUSAL_WRITES: '.delivery' }, /setup without uv wrote first-project\/\.delivery$/],
+    [{ FAKE_REFUSAL_WRITES: 'stray' }, /setup without uv changed the project$/],
+    [{ FAKE_EXIT_AFTER: '1' }, /setup with uv did not finish$/],
+    [{ FAKE_NOT_IN_TEAM: 'builder' }, /the team does not hold every role of the preset$/],
+    [{ FAKE_NO_TRACKER: '1' }, /there is no work tracker$/],
+    [{ FAKE_BD_FAILS: '1' }, /the work tracker does not answer$/],
+  ]) {
+    const r = world().run({ env });
+    assert.equal(r.code, 1, r.out);
+    assert.match(last(r), why);
+  }
+  const r = world({ broken: ['diff'] }).run();
+  assert.equal(r.code, 1, r.out);
+  assert.match(last(r), /the installed files could not be compared with the commit$/);
+});
+
 test('first-setup: another commit, a failed run and a missing step are no proof', () => {
   const sha = 'b'.repeat(40);
   const other = 'c'.repeat(40);
@@ -158,4 +183,6 @@ test('first-setup: the job asks for no secret and no write access', { skip: !fs.
   assert.equal((text.match(/^\s*permissions:/gm) || []).length, 1);
   assert.doesNotMatch(text, /secrets\b|github\.token|GITHUB_TOKEN|: *write\b|write-all|pull_request_target/);
   assert.match(text, /persist-credentials: false/);
+  // a pull request that changes the job, its script or its pins runs it before the merge
+  assert.match(text, /^ {2}pull_request:\n {4}paths:\n(?: {6}- .*\n)* {6}- 'plugins\/delivery\/scripts\/testing\/first-setup\*'$/m);
 });
