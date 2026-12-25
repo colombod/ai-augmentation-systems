@@ -167,24 +167,43 @@ async function main(argv, { cwd = process.cwd(), env = process.env, who: given, 
 // A read that fails is said, never skipped. building: { live, roots, rootDeps, ...deps } for a test (roots: the
 // products to read, the caller's own first; rootDeps: the host list to find them in; neither: the caller's own
 // alone); a test run without `building` has no line.
+// the caller's own project and the products it serves; unlisted: why those could not be listed
+function productsOf(who, { building = {}, env }) {
+  if (building.roots) return { roots: building.roots, unlisted: null };
+  // a test that hands in the open sessions reads no host list: it names the products itself (roots), gives the
+  // host list to read (rootDeps, as lib/team-versions.js productRoots takes it), or reads its own alone
+  if (building.live !== undefined && !building.rootDeps) return { roots: [who.root], unlisted: null };
+  try {
+    const t = require('./lib/team-versions.js').productRoots({ own: who.root, all: false, deps: { env, ...(building.rootDeps || {}) } });
+    return { roots: t.roots && t.roots.length ? t.roots : [who.root], unlisted: t.refused || (t.left && t.left[0]) || null };
+  } catch (err) { return { roots: [who.root], unlisted: String(err && err.message).split('\n')[0].slice(0, 100) }; }
+}
+
+// the steps the served products hold for a yes, each with its product, and the products whose queue cannot be read
+function servedHeld(who, roots) {
+  const path = require('path');
+  const Q = require('./lib/owner-queue.js');
+  const held = [];
+  const unread = [];
+  for (const r of roots.filter((x) => path.resolve(x) !== path.resolve(who.root))) {
+    let product = path.basename(r);
+    try {
+      product = require('./lib/manifest.js').loadManifest(r).team.project;
+      // the queue's reader takes a folder it cannot list as empty, so that is asked first
+      try { require('fs').readdirSync(Q.dirOf(r)); } catch (err) { if (err.code !== 'ENOENT') throw err; }
+      held.push(...Q.open(r).filter((s) => s.refusal).map((s) => ({ ...s, product })));
+    } catch (err) { unread.push(product); }
+  }
+  return { held, unread };
+}
+
 function buildingLine(who, { bd, now, building = {}, open, env }) {
   const B = require('./building.js');
   const path = require('path');
   try {
     const live = building.live !== undefined ? building.live : open;
     const at = now ? Date.parse(now) : Date.now();
-    let roots = [who.root];
-    let unlisted = null;
-    if (building.roots) roots = building.roots;
-    // a test that hands in the open sessions reads no host list: it names the products itself (roots), gives the
-    // host list to read (rootDeps, as lib/team-versions.js productRoots takes it), or reads its own alone
-    else if (building.live === undefined || building.rootDeps) {
-      try {
-        const t = require('./lib/team-versions.js').productRoots({ own: who.root, all: false, deps: { env, ...(building.rootDeps || {}) } });
-        if (t.roots && t.roots.length) roots = t.roots;
-        if (t.refused || (t.left && t.left.length)) unlisted = t.refused || t.left[0];
-      } catch (err) { unlisted = String(err && err.message).split('\n')[0].slice(0, 100); }
-    }
+    const { roots, unlisted } = productsOf(who, { building, env });
     // the caller's own project reads through the store the brief already holds; a served product through its own
     const products = roots.map((r) => B.readProduct(r, live, at, { bd: (x) => (path.resolve(x) === path.resolve(who.root) ? bd : require('./lib/bd.js').makeBd({ cwd: x, timeoutMs: 15000 })), ...building }));
     const head = B.headline(products);
@@ -242,6 +261,7 @@ function daily(cmd, who, { bd: givenBd, now, budget, budgetOpts, gh, ci, json, l
     // then the rest, the offer last.
     const prev = DP.previous(who.root, DP.today(now));
     if (limit === 1) return { code: 0, out: withGlass(DP.brief(f, { prev, limit: 1 })).join('\n') };
+    f.served = servedHeld(who, productsOf(who, { building: building || {}, env }).roots);
     const say = buildingLine(who, { bd, now, building: building || {}, open: live, env });
     const lines = withGlass(DP.brief(f, { prev, limit: Math.max(2, limit - 1) }));
     if (limit === 2) return { code: 0, out: [lines[0], `${say} ${lines[lines.length - 1]}`].join('\n') };
