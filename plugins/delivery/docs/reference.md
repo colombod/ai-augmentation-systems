@@ -1264,12 +1264,15 @@ The owner runs the enterprise; the Chief of Staff runs the team for the owner (R
   '<exact steps>' [--expect '<what they see>'] [--check '<read-back>'] [--bead <id>]` (decisions also
   `--about scope|money|irreversible --question q-...`). A check of whether something works, or a relay
   into another session in any wording, is refused whatever the kind; retrying a sign-in or testing a
-  connection inside an owner-only step is fine. One relay is listed: a step that Claude Code's own permission
+  connection inside an owner-only step is fine. A step that has the owner use a terminal or a shell, or type a shell command, is refused
+  (a `secret` step excepted), and an open one is marked in `list`. One relay is listed: a step that Claude Code's own permission
   check refused in a role's session, because only the owner can say yes there. `add --kind consent --what
   '<the change>' --role <role> --refusal '<exact text>' --record <dec-id> --bead <id>` takes it when the text is that
   check's refusal, the record is the owner's yes scoped to that item, the role is live and no step is already open for that role and item; the plugin writes what the owner said yes to (from the record), the chat to open and
-  the words to write there, and `done` closes it once the role reports it. `owner-queue.js list` is the daily batch;
-  `owner-queue.js done <id>` closes a step and prints its read-back. Only the Chief of Staff writes it;
+  the words to write there. It also prints a line for the phone with the same words and the link (at most 200
+  characters; a `--what` that does not fit is refused with the room there is) and whether a session of the role runs now. `done` closes it once the role reports it. `owner-queue.js list` is the daily batch;
+  `owner-queue.js done <id>` closes a step and prints its read-back. `withdraw <id> --reason '<why>'` takes an open step off the queue
+  and `list --all` keeps it with who, when and why. Only the Chief of Staff writes it, and whoever added a step may withdraw it;
   rows are append-only under `.delivery/owner-queue/`.
 - **Owner messages are not checked.** No hook reads what the Chief of Staff or the Product Manager writes
   to the owner: orders outside the queue, internal ids, long briefings and unchecked "live" claims are
