@@ -606,6 +606,11 @@ test('before check: only the exact reverse of a merged commit goes on as a rever
     git('checkout', '-q', '-B', 'reland', 'base'); git('revert', '--no-edit', out);
     assert.equal(BC.isRevert(dir, 'base', git('rev-parse', 'HEAD')), false, message);
   }
+  // nor when other work landed in between, so the tree matches nothing before it
+  git('checkout', '-q', '-B', 'base', 'main'); put('c.js', 'other\n'); commit('third'); git('revert', '--no-edit', merged);
+  const later = git('rev-parse', 'HEAD');
+  git('checkout', '-q', '-B', 'reland', 'base'); git('revert', '--no-edit', later);
+  assert.equal(BC.isRevert(dir, 'base', git('rev-parse', 'HEAD')), false, 'the message says it is a revert');
   git('checkout', '-q', '-b', 'says', 'main'); put('a.js', 'one\nthree\n'); const lie = commit(`Revert "second"\n\nThis reverts commit ${merged}.`);
   assert.equal(BC.isRevert(dir, 'main', lie), false);
   assert.equal(BC.isRevert(null, 'main', back), false);
@@ -645,9 +650,9 @@ test('before check: only a fix of shipped work goes past what is above it, never
   t.bd = memBd([storyBead({ metadata: { story: 'vault-0n9-3' } }), done,
     under('ex-report', ['bug'], { fixes: 'dec-chief-of-staff-30' }), under('ex-found', ['security', 'finding'], { finding: 'ex-sec' }),
     { id: 'ex-sec', title: 'sec', status: 'open', labels: ['security', 'finding'], metadata: {} },
-    storyBead({ id: 'ex-own', labels: ['story', 'bug'], metadata: { story: 'vault-0n9-3', fixes: 'ex-done', before_check: { record: 'dec-chief-of-staff-40', waits: ['A-8'] } } })]);
+    storyBead({ id: 'ex-own', parent: EARLY, labels: ['story', 'bug'], metadata: { story: 'vault-0n9-3', fixes: 'ex-done', before_check: { record: 'dec-chief-of-staff-40', waits: ['A-8'] } } })]);
   for (const id of ['ex-report', 'ex-found']) assert.deepEqual(holds(t, id).holds.map((h) => h.item), [EARLY], id);
-  assert.deepEqual(holds(t, 'ex-own').holds.map((h) => h.item), ['ex-own']);
+  assert.deepEqual(holds(t, 'ex-own').holds.map((h) => h.item), ['ex-own', EARLY]);
 });
 
 test('before check: a damaged register is not nothing to wait for', () => {

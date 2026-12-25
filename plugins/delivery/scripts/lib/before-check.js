@@ -98,9 +98,8 @@ function ownHolds(root, bead, { regs, team }) {
 // owner's report or a security finding shows no shipped work, and an item the owner let start early is never one.
 function repairsShipped(root, bead, { read, store }) {
   if (permitOf(bead)) return false;
-  const link = String((bead.metadata || {}).fixes || '');
-  if (/^(dec|in)-/.test(link)) return false;
   const only = { ...bead, labels: (bead.labels || []).filter((l) => l === 'bug') };
+  // no owner record is offered to the check, so a link to one (a report) shows no shipped work
   const fix = require('./waves.js').fixLink(only, null, { root, beadOf: read, byStoryId: (sid) => (store.list({ label: 'story', all: true }) || []).find((x) => String((x.metadata || {}).story || '') === sid) || null });
   if (!fix.ok) return false;
   const proof = /^ev-(.+)-\d+$/.exec(fix.link);
