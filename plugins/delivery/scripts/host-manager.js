@@ -212,7 +212,7 @@ function confirmAll(read, want, old = {}) {
     for (const i of instances) {
       if (!t || !t.facts) { out[root][i] = { state: 'unread' }; continue; }
       const entry = (t.facts.roster || {})[i] || {};
-      out[root][i] = HM.confirmation({ live: t.facts.live, entry, roleDir: entry.role_dir || t.facts.defaultDir(i), installed: t.facts.installed, old: (old[root] || {})[i] || null });
+      out[root][i] = HM.confirmation({ live: t.facts.live, entry, roleDir: entry.role_dir || t.facts.defaultDir(i), installed: t.facts.installed, held: t.facts.held, old: (old[root] || {})[i] || null });
     }
   }
   return out;

@@ -71,6 +71,15 @@ function judge(root, pr, repo, sha, pull, botsCount) {
   return { why: 'no review and merge of it is on record' };
 }
 
+// Whether the last change of a release, commit `sha` as read in the git folder `dir`, is on record as reviewed: true,
+// false, or null on a machine whose teams do not keep that record.
+function reviewed({ roots, repo, dir, sha }) {
+  const team = builderOf(roots, repo);
+  if (!team) return null;
+  const pr = Number((PR_OF.exec(git(dir, ['show', '-s', '--format=%s', sha]).trim()) || [])[1]);
+  return Boolean(pr && judge(team.root, pr, repo, sha, null, team.botsCount).settled);
+}
+
 const CHANGES = 15; // told in one message
 const ASKS = 20; // questions to GitHub in one look
 const LOOK_MS = 120e3; // one look, every product in it
@@ -237,4 +246,4 @@ function tellInstalled({ config, roots, released, told, on, now, beadOf = readBe
   } catch (err) { return { told, lines: [`Release ${released} is installed, and its Delivery Manager could not be told (${String(err.message).split('\n')[0].slice(0, 160)}); the next look tries again.`] }; }
 }
 
-module.exports = { git, marketplace, tellOutside, tellInstalled };
+module.exports = { git, marketplace, reviewed, tellOutside, tellInstalled };

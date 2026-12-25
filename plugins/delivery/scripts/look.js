@@ -44,7 +44,7 @@ async function part(name, { root, sessions, ms, env }) {
 async function look({ project = null, all = false, env = process.env, home = os.homedir(), scripts = __dirname } = {}) {
   const from = Date.now();
   const left = () => LIMIT_MS - (Date.now() - from);
-  const [teams, sessions] = await Promise.all(['teams', 'sessions'].map((name) => part(name, { env, ms: FIRST_MS })));
+  const [teams, sessions, held] = await Promise.all(['teams', 'sessions', 'held'].map((name) => part(name, { env, ms: FIRST_MS })));
   const roots = project ? [path.resolve(project)] : teams.ok ? teams.v.roots : [];
   const jobs = roots.flatMap((root) => PARTS.map((name) => ({ root, name })));
   const got = new Map(roots.map((r) => [r, {}]));
@@ -59,13 +59,14 @@ async function look({ project = null, all = false, env = process.env, home = os.
   // the home folder in a reason some library gave; in quotes a shell would not take "~" for it, so there it stays
   const inHome = new RegExp(`(^|[\\s(=])${home.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/`, 'gm');
   const ctx = { now: Date.now(), scripts, tilde };
-  const machine = L.lookMachine({ teams, sessions }, ctx);
+  const machine = L.lookMachine({ teams, sessions, held }, ctx);
   // in the order of PARTS, whichever answered first
   const out = roots.map((root) => L.lookTeam({ root, parts: Object.fromEntries(PARTS.map((k) => [k, got.get(root)[k]])) }, ctx));
   const ok = [machine, ...out].every((x) => !x.problems.length && !x.unread.length);
   const said = L.answer({ teams: out, machine });
   const home2tilde = (text) => text.replace(inHome, '$1~/');
-  return { ok, ms: Date.now() - from, teams: out, machine, answer: said, answerText: home2tilde(L.renderAnswer(said, { all })), text: home2tilde(L.render({ teams: out, machine, one: Boolean(project), scripts, tilde })) };
+  const first = (text) => (held.ok && held.v ? `${held.v}\n${text}` : text);
+  return { ok, ms: Date.now() - from, teams: out, machine, answer: said, answerText: first(home2tilde(L.renderAnswer(said, { all }))), text: first(home2tilde(L.render({ teams: out, machine, one: Boolean(project), scripts, tilde }))) };
 }
 
 // the child: reads its one part and prints it. Nothing in this process can write a file.

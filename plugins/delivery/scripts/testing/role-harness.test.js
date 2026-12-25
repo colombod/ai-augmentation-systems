@@ -55,7 +55,7 @@ test('the scripts each role runs without a prompt: the allow rules prepare-role.
   const MAP = ['map features impact blind', 'plan-sync check apply'];
   const GH = 'watch gh until';
   const HOST = ['team-revive check start', 'watchdog install uninstall', 'versions', 'upgrade-teams'];
-  const GLASS = 'break-glass start stop restart status close';
+  const GLASS = 'break-glass start stop restart go-back newest status close';
   const ASSUME = 'assumptions add observe refute ack reopen retire relink';
   const want = {
     'chief-of-staff': [...READ, WRITE, JUDGE, GOAL, ...MAP, GH, ...HOST, GLASS, 'owner-queue add done withdraw', 'plan today brief routed', 'review look-back', 'start', 'plugin-local install update'],

@@ -264,7 +264,7 @@ function lookTeam(t, ctx) {
 }
 
 // The machine's own: the list of teams and its copies, and the list of open sessions.
-function lookMachine({ teams, sessions }, { tilde, scripts, now }) {
+function lookMachine({ teams, sessions, held = { ok: true } }, { tilde, scripts, now }) {
   const problems = [];
   const unread = [];
   const fine = [];
@@ -289,6 +289,7 @@ function lookMachine({ teams, sessions }, { tilde, scripts, now }) {
     else if (t.lost.length) add(2, `The machine's list of teams has lost ${some(names)}.`, `${tilde(t.file)} holds ${s(t.teams.length, 'team')}; ${t.restore ? 'a kept copy holds more' : 'more have an automatic job here'}`);
     else fine.push(t.state === 'missing' ? 'this machine has no list of teams, and nothing says it had one' : `the list of teams holds ${t.teams.length}, ${t.backups ? `with ${s(t.backups, 'copy', 'copies')} kept` : 'with no copy kept yet (the next team added makes one)'}`);
   }
+  if (!held.ok) unread.push({ parts: ['held'], why: held.why, line: `Could not read whether the machine is held on a version: ${stopAt(held.why)}` });
   if (!sessions.ok) unread.push({ parts: ['sessions'], why: sessions.why, line: `Could not read which sessions are open: ${stopAt(sessions.why)}` });
   return { problems, unread, fine };
 }
