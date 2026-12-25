@@ -1,0 +1,236 @@
+// scripts/lib/go-back.js — the owner's two requests about the whole machine: go back to an earlier version of the plugin
+// that worked here, and install the newest one, which ends a hold. The words are judged, recorded and carried as for a
+// role (lib/break-glass.js); the held version itself is lib/version-target.js's, and the installs are the upgrade's.
+// The yes names the version that is gone to, and the job works out everything else in the question again.
+const fs = require('fs');
+const path = require('path');
+const BG = require('./break-glass.js');
+const VT = require('./version-target.js');
+const TV = require('./team-versions.js');
+
+const LOCK_MS = 100e3; // under the time the command waits for its answer
+const hostOf = (d) => ({ env: BG.envOf(d), home: BG.homeOf(d) });
+const configOf = (d) => require('./team-revive.js').configDirOf(BG.envOf(d), BG.homeOf(d));
+const iso = (t) => new Date(t).toISOString();
+const many = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
+// the machine's own time zone, so that the command and the job word one question alike
+const zone = () => { try { return /zoneinfo\/(.+)$/.exec(fs.realpathSync('/etc/localtime'))[1]; } catch (err) { return undefined; } };
+const day = (t) => { const p = (o) => new Date(t).toLocaleString('en-GB', { timeZone: zone(), ...o }); return `${p({ day: 'numeric', month: 'short' })}, ${p({ hour: '2-digit', minute: '2-digit' })}`; };
+
+// what the machine is held on: { version, since (ms), opening }, or null. A file that cannot be matched holds it too.
+function holdOf(d) {
+  const t = VT.readTarget(BG.envOf(d), BG.homeOf(d));
+  return t && !t.ignored ? VT.targetFile(hostOf(d)) : null;
+}
+const snapshot = (d, live = [], more = {}) => TV.snapshot({ roots: BG.projects(d), config: configOf(d), live, ...hostOf(d), ...more });
+const foldersOf = (snap) => snap.products.flatMap((p) => p.folders.filter((f) => !f.retired).map((f) => ({ ...f, team: p.name, root: p.root })));
+const isMachine = (o) => Boolean(o.target);
+
+// ---- the question ----
+const GO = 'Break glass: go back to the delivery plugin of ';
+const NEWEST = 'Break glass: install the newest delivery plugin (';
+const REASON = " The session's reason: ";
+const isBox = (text) => [GO, NEWEST].some((x) => String(text).startsWith(x)) && String(text).includes(REASON);
+const sentence = (action, version) => (action === 'go-back' ? `Break glass: go back to ${version}` : 'Break glass: install the newest version');
+function saysIt(text, action, version) {
+  const what = action === 'go-back' ? `go back to (?:version )?${version.replace(/\./g, '\\.')}` : 'install the newest(?: (?:version|delivery plugin))?';
+  return new RegExp(`^(?:(?:please|yes|ok|okay)[,.:]? )*break (?:the )?glass[:,.]? ${what}(?:,? (?:now|please))*[.!]?$`, 'i').test(String(text).trim());
+}
+const oldFiles = (d) => BG.projects(d).flatMap((root) => require('./launcher.js').oldTexts(root).map((file) => ({ root, file })));
+function goBox(g, r, d) {
+  const n = BG.projects(d).length;
+  const made = require('./release-record.js').git(VT.keptIn(hostOf(d)), ['show', '-s', '--format=%cI', g.commit]);
+  const old = oldFiles(d).length;
+  return `${GO}${day(made)} (${g.version})? It ran here for ${many(Math.floor(g.ran / BG.HOUR), 'hour')} without a failure. ${n === 1 ? 'The one project here goes back and stays' : `All ${n} projects go back and stay`} there until you say "install the newest". Open sessions restart when idle.${old ? ` ${many(old, 'file')} of the plugin in these projects ${old === 1 ? 'was changed and is' : 'were changed and are'} written anew; the old text is kept beside it.` : ''}${REASON}${BG.plainWhy(r.why)}`;
+}
+const REVIEWED = { true: 'Its last change was reviewed.', false: 'It is not on record as reviewed.', null: 'Whether its last change was reviewed is not known here.' };
+function newestBox(n, hold, reviewed, r) {
+  return `${NEWEST}${n.version}) now?${hold ? ` This ends the hold on ${hold.version || 'an earlier version'}.` : ''} ${REVIEWED[reviewed]}${REASON}${BG.plainWhy(r.why)}`;
+}
+
+// ---- the judgement, in the session and again in the job ----
+// -> { ok, target, session, proof } | { refused } | { box, why } | { under: the opening already being done }
+function judge(r, d = {}) {
+  if (!r || !['go-back', 'newest'].includes(r.action) || typeof r.why !== 'string' || !(r.version === undefined || (r.action === 'go-back' && TV.validVersion(r.version)))) return { refused: 'the request is not complete' };
+  const session = BG.sessionAt(r.pid, d);
+  if (session.refused) return session;
+  const host = hostOf(d);
+  const hold = holdOf(d);
+  let options;
+  try {
+    // the same one, not over yet: how it goes is the answer, and no yes is used
+    let last = null;
+    try { last = current(d); } catch (err) { /* a damaged record tells nothing of it */ }
+    const doing = last && last.action === r.action ? last : null;
+    if (r.action === 'go-back') {
+      const none = VT.FLOOR ? null : VT.problem();
+      if (none) return { refused: none };
+      if (doing && (!r.version || r.version === doing.target.version)) return { under: doing };
+      const now = (hold && hold.version) || TV.newestOf(foldersOf(snapshot(d)).map((f) => f.installed).filter(Boolean));
+      if (!now) return { refused: 'which version runs here cannot be read' };
+      const all = VT.goodOnes(now, host);
+      if (!all.length) return { refused: VT.proven(now, host) ? `it already runs the oldest version kept here that worked (${now})` : `no earlier version has run here for an hour without a failure, so there is none to go back to. It runs ${now}` };
+      const list = all.filter((g) => !r.version || g.version === r.version);
+      if (!list.length) return { refused: `${r.version} is not kept here as an earlier version that worked. Kept: ${all.map((g) => g.version).join(', ')}` };
+      options = list.map((g) => ({ mine: { session, target: { commit: g.commit, version: g.version } }, box: goBox(g, r, d), says: (text) => saysIt(text, r.action, g.version) }));
+    } else {
+      let n;
+      try { n = VT.newest(configOf(d), host); } catch (err) { return { refused: `the newest version could not be read (${BG.first(err)})` }; }
+      if (doing && doing.target.version === n.version) return { under: doing };
+      const on = hold ? [] : foldersOf(snapshot(d));
+      if (on.length && on.every((f) => f.installed && TV.compareVersions(f.installed, n.version) >= 0)) return { refused: `it runs the newest already (${n.version})` };
+      const reviewed = require('./release-record.js').reviewed({ roots: BG.projects(d), repo: n.repo, dir: n.dir, sha: n.commit });
+      options = [{ mine: { session, target: { commit: n.commit, version: n.version } }, box: newestBox(n, hold, reviewed, r), says: (text) => saysIt(text, r.action), boxOnly: !reviewed && 'the newest version is not on record as reviewed, and then the owner answers the box' }];
+    }
+  } catch (err) { return { refused: BG.first(err) }; }
+  // of a damaged record, what can still be read
+  let read = null;
+  const rows = () => { if (!read) { const x = BG.record(d); read = [...x.list, ...x.rest.filter((o) => o.type === 'open')]; } return read; };
+  // words older than the last thing done to the machine began or ended something before it, and count no more
+  const since = (key) => Math.max(0, ...rows().filter((o) => isMachine(o) && o.words_key !== key).map((o) => Date.parse(o.at)), hold && !rows().some((o) => o.id === hold.opening && o.words_key === key) ? hold.since : 0);
+  const j = BG.spoken(session, options, d, rows, since);
+  if (j.refused || !j.target) return j;
+  const why = r.action === 'go-back' ? VT.problem(configOf(d), j.target, host) : null;
+  return why ? { refused: why } : j;
+}
+
+// ---- the job's side ----
+// A new record in the place of a damaged one: the stops still in force go along, and the damaged file stays beside it.
+// { file, swap }: swap puts it in place in one step and returns what undoes that.
+function renew(rec, d) {
+  const real = BG.ledgerFile(d);
+  const stamp = iso(BG.at(d)).replace(/[:.]/g, '-');
+  const file = `${real}.new-${process.pid}`;
+  const aside = `${real}.damaged-${stamp}`;
+  fs.rmSync(file, { force: true });
+  const to = { ...d, ledger: file };
+  BG.append(to, { type: 'renewed', at: iso(BG.at(d)), was: path.basename(aside), why: rec.damaged });
+  const bare = ({ hash, prev, tries, trying, last, how, done, closed, ...o }) => o;
+  for (const o of [...rec.list, ...rec.rest]) {
+    if (o.action !== 'stop' || !(Date.parse(o.ends) > BG.at(d)) || typeof o.project !== 'string' || !BG.stoppedUntil(o.project, o.role, d)) continue;
+    BG.append(to, bare(o));
+    if (o.last) BG.append(to, bare(o.last));
+  }
+  return { file, to, swap: () => { fs.copyFileSync(real, aside); fs.renameSync(file, real); return () => { fs.copyFileSync(aside, `${real}.tmp`); fs.renameSync(`${real}.tmp`, real); }; } };
+}
+// The files that would not know the hold are written anew by their own writers, each with its old text kept beside it.
+function rewrite(d) {
+  const { PLUGIN_ROOT } = require('./plugin-version.js');
+  const config = BG.envOf(d).CLAUDE_CONFIG_DIR || null;
+  for (const { root, file } of oldFiles(d)) {
+    fs.copyFileSync(file, `${file}.old-${iso(BG.at(d)).replace(/[:.]/g, '-')}`);
+    if (path.basename(file) === 'job.js') { fs.writeFileSync(`${file}.tmp`, require('../watchdog.js').shimBody(root, PLUGIN_ROOT, config), { mode: 0o755 }); fs.renameSync(`${file}.tmp`, file); } else {
+      const why = path.basename(file) === 'role-gate.js' ? require('./role-hook.js').ensureStub(root, PLUGIN_ROOT, config) : require('./launcher.js').ensureLauncher(root, PLUGIN_ROOT, config);
+      if (why) throw new Error(why);
+    }
+  }
+  const left = oldFiles(d);
+  if (left.length) throw new Error(`${left[0].file} does not know which version the machine is held on, and could not be written anew`);
+}
+
+const began = (o) => `${o.action === 'go-back' ? 'Going back to' : 'Installing'} ${o.target.version} began, ${BG.hm(Date.parse(o.at))}.`;
+// With the host's upgrade lock held. The opening is on record before anything is changed. The new hold stands before an
+// earlier one is closed, so that no moment is without one.
+function begin(j, r, d) {
+  const host = hostOf(d);
+  const now = iso(BG.at(d));
+  const rec = BG.record(d);
+  const fresh = rec.damaged ? renew(rec, d) : null;
+  const to = fresh ? fresh.to : d;
+  try {
+    const o = BG.open(j, r, to);
+    if (o.refused) return { ok: false, text: `Not done: ${o.refused}.` };
+    const end = (list) => { for (const x of list) if (x.action === 'go-back' && !x.closed && x.id !== o.id) BG.append(to, { type: 'close', id: x.id, at: now, by: o.id }); };
+    if (r.action === 'go-back') {
+      let why;
+      try { rewrite(d); why = VT.setTarget(configOf(d), { ...j.target, reason: BG.plainWhy(r.why), opening: o.id, since: now }, host, fresh && fresh.swap); } catch (err) { why = BG.first(err); }
+      if (why) {
+        const text = `Not done: ${why.replace(/\.$/, '')}. The version stays as it was.`;
+        if (!fresh) BG.append(d, { type: 'refused', id: o.id, try: o.try, at: now, text });
+        return { ok: false, text };
+      }
+      if (!fresh) end(BG.openings(d));
+    } else {
+      end(BG.openings(to));
+      if (fresh) fresh.swap();
+      VT.endTarget(host);
+    }
+    if (d.asked) d.asked.machine = true;
+    return { ok: true, began: true, id: o.id, text: [began({ ...j, action: r.action, at: now }), fresh ? 'The record of break glass was damaged: a new one is begun, and the old one is kept beside it.' : ''].filter(Boolean).join(' ') };
+  } finally { if (fresh) fs.rmSync(fresh.file, { force: true }); }
+}
+function handle(r, d) {
+  const AU = require('./auto-upgrade.js');
+  const { env, home } = hostOf(d);
+  const no = (why) => ({ ok: false, text: `Not done: ${why}.` });
+  const again = (j) => (j.under ? { ok: true, began: true, id: j.under.id, text: began(j.under) } : no(j.refused || `the automatic job looked again, and ${j.why}`));
+  let j = judge(r, d);
+  if (!j.ok) return again(j);
+  const sleep = d.sleep || ((ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms));
+  const take = () => AU.take(env, home, { now: iso(BG.at(d)) });
+  let lock = take();
+  for (let waited = 0; lock.held && waited < LOCK_MS; waited += 2000) { sleep(2000); lock = take(); }
+  if (lock.held) return no('an update is under way. The yes was not used: ask again in some minutes');
+  try {
+    // what the upgrade before it changed is read again
+    j = judge(r, d);
+    return j.ok ? begin(j, r, d) : again(j);
+  } catch (err) { return no(BG.first(err)); } finally { lock.release(); }
+}
+
+// ---- how it went ----
+// The last request about the machine that is not over: a hold that is not level yet, or an install that is not done
+function current(d) {
+  const o = BG.openings(d).filter(isMachine).pop();
+  if (!o || o.done || o.closed) return null;
+  const hold = holdOf(d);
+  return (o.action === 'go-back' ? hold && hold.opening === o.id : !hold && BG.at(d) - Date.parse(o.at) < 24 * BG.HOUR) ? o : null;
+}
+// After each pass's upgrade, whichever project's: the end is recorded once. failed: ["<project>/<instance>: why"] of
+// that upgrade. -> lines for the job's log
+function finish(d, failed = []) {
+  const o = current(d);
+  if (!o) return [];
+  const R = require('./team-revive.js');
+  const host = hostOf(d);
+  const live = typeof d.live === 'function' ? d.live() : d.live !== undefined ? d.live : require('../watchdog.js').liveSessions(host.env.DELIVERY_CLAUDE_BIN || 'claude', host.env);
+  const snap = snapshot(d, live || [], { loadedOf: d.loadedOf || TV.loadedVersion(configOf(d), { loadedInstalled: R.loadedInstalled, ...host }) });
+  const all = foldersOf(snap);
+  const there = (f) => { const c = f.installed ? TV.compareVersions(f.installed, o.target.version) : null; return c === 0 || (c === 1 && o.action === 'newest'); };
+  const left = all.filter((f) => !there(f));
+  const unread = snap.products.filter((p) => p.problem).map((p) => p.problem);
+  const done = all.length > 0 && !left.length && !unread.length;
+  const v = done && o.action === 'newest' ? TV.newestOf(all.map((f) => f.installed)) : o.target.version;
+  const { title } = require('./look.js');
+  const count = `${all.length - left.length} of ${many(all.length, 'folder')}`;
+  let text;
+  if (done) {
+    const old = all.map((f) => f.session).filter((s) => s && s.old);
+    const idle = old.filter((s) => s.idle).length;
+    const was = [...new Set(old.map((s) => s.loaded))];
+    const parts = [idle && `${idle} ${idle === 1 ? 'restarts' : 'restart'} when idle`, old.length - idle && `${old.length - idle} ${old.length - idle === 1 ? 'is' : 'are'} at work`].filter(Boolean).join(', ');
+    text = `Done: ${v} on ${count}.${old.length ? ` ${many(old.length, 'session')} still ${old.length === 1 ? 'runs' : 'run'} ${was.length === 1 && TV.validVersion(was[0]) ? was[0] : 'another version'}: ${parts}.` : ''}${o.action === 'go-back' ? ' It is held until you say: install the newest.' : ''}`;
+  } else {
+    if (!failed.length && !unread.length) return []; // the upgrade has not come to them yet
+    const x = left[0];
+    const why = x && (failed.find((f) => f.startsWith(`${x.team}/${x.instance}: `)) || failed.find((f) => f.startsWith(`${x.root}: `)) || '').replace(/^\S+: /, '');
+    text = `Not done: ${count}.${x ? ` The ${title(x.instance)}'s of ${x.team} failed${why ? ` (${BG.short(why, 160)})` : ''}; it starts nothing, and every pass tries again.` : ` ${BG.short(unread[0], 200)}.`}${left.length > 1 ? ` So did ${left.length - 1} more.` : ''}`;
+  }
+  let wrote = null;
+  BG.append(d, () => { const now = BG.openings(d).find((y) => y.id === o.id); return now.done || now.closed || (now.last && now.last.text === text) ? null : (wrote = { type: done ? 'done' : 'refused', id: o.id, at: iso(BG.at(d)), text }); });
+  return wrote ? [`Break glass: ${text}`] : [];
+}
+// what became of the opening `id`: { text, done } once the job has said it, else null
+function endOf(id, d) {
+  const o = BG.openings(d).find((x) => x.id === id);
+  return o && o.last ? { text: o.last.text, done: o.done } : null;
+}
+// one plain clause for status, the briefing and look
+function told(o) {
+  const v = o.target.version;
+  const at_ = BG.hm(Date.parse(o.at));
+  const how = o.done ? '' : o.last ? ', and it is not done everywhere yet' : ', and how it ended is not recorded yet';
+  return o.action === 'go-back' ? `${o.done ? 'went' : 'began to go'} back to version ${v} at ${at_}${how}` : `${o.done ? 'installed' : 'began to install'} the newest version, ${v}, at ${at_}${how}`;
+}
+
+module.exports = { judge, handle, finish, current, endOf, holdOf, told, began, sentence, saysIt, isBox };

@@ -241,7 +241,7 @@ function duration(msec) {
 // old: the session a restart stopped ({ sessionId, pid }): still listed, it is not the one that came back
 // (by its pid when known, else by its id), so a restart is never confirmed by the session it replaced.
 // -> { state: 'back' | 'unlisted' | 'unrecorded' | 'older' | 'unread' | 'noinstalled', version, installed }
-function confirmation({ live, entry, roleDir, installed, old = null }) {
+function confirmation({ live, entry, roleDir, installed, held = false, old = null }) {
   if (!Array.isArray(live)) return { state: 'unread', installed };
   const isOld = (x) => Boolean(old) && (old.pid ? x.pid === old.pid : Boolean(old.sessionId) && x.sessionId === old.sessionId);
   const row = live.find((x) => x && x.cwd && path.resolve(x.cwd) === path.resolve(roleDir) && !isOld(x));
@@ -252,7 +252,8 @@ function confirmation({ live, entry, roleDir, installed, old = null }) {
   if (!installed) return { state: 'noinstalled', version, installed };
   const c = PV.compare(version, installed);
   if (c === null) return { state: 'unrecorded', installed };
-  return c ? { state: 'older', than: c < 0 ? 'an older' : 'a newer', version, installed } : { state: 'back', version, installed };
+  // a newer one is wrong only while the machine is held on a version
+  return require('./team-versions.js').isOld(c, held) ? { state: 'older', than: c < 0 ? 'an older' : 'a newer', version, installed } : { state: 'back', version, installed };
 }
 // still to wait for: a session not listed yet, or listed but not yet recorded by its own start
 const waiting = (c) => c.state === 'unlisted' || c.state === 'unrecorded';

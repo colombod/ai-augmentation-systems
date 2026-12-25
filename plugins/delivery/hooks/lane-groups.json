@@ -183,7 +183,7 @@
     { "first": "node", "arg_prefix": "${CLAUDE_PLUGIN_ROOT}/scripts/team-revive.js", "sub": ["check", "start"] }
   ],
   "break-glass": [
-    { "first": "node", "arg_prefix": "${CLAUDE_PLUGIN_ROOT}/scripts/break-glass.js", "sub": ["start", "stop", "restart", "status", "close"] }
+    { "first": "node", "arg_prefix": "${CLAUDE_PLUGIN_ROOT}/scripts/break-glass.js", "sub": ["start", "stop", "restart", "go-back", "newest", "status", "close"] }
   ],
   "team-versions": [
     { "first": "node", "arg_prefix": "${CLAUDE_PLUGIN_ROOT}/scripts/versions.js" },

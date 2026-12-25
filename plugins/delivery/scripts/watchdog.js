@@ -1241,7 +1241,8 @@ function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, ro
     const kicked = cmd !== 'check' && !o.dryRun ? KICK.take(who.root) : [];
     // what the owner asked for by break glass comes first; whatever goes wrong there never stops the pass
     let glassed = [];
-    if (cmd === 'run' && !o.dryRun) { try { glassed = require('./lib/break-glass.js').serve(who.root, { env, home, now, live, exec, sleep, procs, ...glass }); } catch (err) { glassed = [`Break glass: not served (${String(err && err.message || err).split('\n')[0].slice(0, 200)})`]; } }
+    const asked = {}; // machine: a request about the whole machine was begun, and this pass makes its installs
+    if (cmd === 'run' && !o.dryRun) { try { glassed = require('./lib/break-glass.js').serve(who.root, { env, home, now, live, exec, sleep, procs, asked, ...glass }); } catch (err) { glassed = [`Break glass: not served (${String(err && err.message || err).split('\n')[0].slice(0, 200)})`]; } }
     const res = check(who.root, { bd, now, team: who.team, rows, record: !(cmd === 'wake' && o.dryRun), live: live !== undefined ? live : liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env), pulls });
     // messages kept for a retired role another project answers for (lib/inbox.js forwardServed): handed on by the
     // passes that wake, said by the reads; not under the owner's pause, which wakes nobody
@@ -1274,8 +1275,11 @@ function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, ro
     // after the wakes, so a role a wake now runs is seen running
     let revived = [];
     let upgraded = [];
-    if (cmd === 'run' && first) {
+    if (cmd === 'run' && (first || asked.machine)) {
       upgraded = (autoUp || autoUpgrade)(who.root, { env, home, now, dryRun: !!o.dryRun, broke: Boolean(mark && mark.broke), deps: upgradeDeps });
+      if (!o.dryRun) { try { glassed.push(...require('./lib/go-back.js').finish({ env, home, now, live, ...glass }, (WD.logRows(who.root).filter((r) => r.type === 'upgrade' && r.failed).pop() || {}).failed)); } catch (err) { glassed.push(`Break glass: how the last request about the version ended is not known (${String((err && err.message) || err).split('\n')[0].slice(0, 200)}).`); } }
+    }
+    if (cmd === 'run' && first) {
       try { revived = (revive || defaultRevive)(who.root, { team: who.team, env, now, dryRun: !!o.dryRun, bd, live, exec, sleep }).map((l) => `Team: ${l}`); } catch (err) { revived = [`Team: the missing role sessions were not checked (${String(err && err.message || err).split('\n')[0].slice(0, 200)})`]; }
     }
     let swept = kicked.length ? [`Kicked: ${kicked.length} (${[...new Set(kicked.map((k) => k.replace(/^\S+\s*/, '').replace(/ \(pid \d+\)$/, '') || 'a kick'))].join('; ').slice(0, 300)})`] : [];

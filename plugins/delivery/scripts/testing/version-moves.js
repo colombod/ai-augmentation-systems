@@ -62,7 +62,7 @@ const LEDGER = at('home', '.local', 'state', 'delivery', 'break-glass', 'ledger.
 const TARGET = at('home', '.local', 'state', 'delivery', 'host-manager', 'target.json');
 const row = (v, r) => lib(v, `require(S + '/lib/chain.js').appendEntry(${JSON.stringify(LEDGER)}, ${JSON.stringify(r)})`);
 const hold = (runs, to, id) => {
-  row(runs, { type: 'open', id, action: 'go-back', at: new Date().toISOString(), target: { commit: commits[to], version: to } });
+  row(runs, { type: 'open', id, action: 'go-back', words_key: id, at: new Date().toISOString(), target: { commit: commits[to], version: to } });
   const why = lib(runs, `console.log(VT.setTarget(${JSON.stringify(at('home', '.claude'))}, ${JSON.stringify({ commit: commits[to], version: to, reason: 'made up', opening: id, since: new Date().toISOString() })}))`);
   check(why === 'null', `the target ${to} was not set: ${why}`);
 };

@@ -2,7 +2,8 @@
 // one tap, in any chat of theirs on this machine; the automatic job (watchdog.js run) checks those words again itself,
 // does that one thing and records it. The power is in the owner's words, never in the session that carries them, so it
 // works while the Chief of Staff is down. Only the caps on starts give way, for the named role; the owner's pause, the
-// plugin version, the limit on sessions and everything else a start asks stay as they are.
+// plugin version, the limit on sessions and everything else a start asks stay as they are. The two requests about the whole
+// machine (go back to a version that worked, install the newest) are lib/go-back.js's, on the same words and record.
 //
 // What a session hands over is a pointer (action, role, project, its process), never a proof: judge() reads the
 // session's own transcript, once in the session for a quick answer and again in the job, where it counts.
@@ -32,7 +33,8 @@ const homeOf = (d) => d.home || os.homedir();
 const envOf = (d) => d.env || process.env;
 
 // ---- the record: one chained file on the machine, outside every project ----
-const ledgerFile = (d) => path.join(HM.stateHome(envOf(d), homeOf(d)), 'delivery', 'break-glass', 'ledger.ndjson');
+// (d.ledger: the one being written to take a damaged one's place)
+const ledgerFile = (d) => d.ledger || path.join(HM.stateHome(envOf(d), homeOf(d)), 'delivery', 'break-glass', 'ledger.ndjson');
 // Every opening with what became of it, up to where the record is whole; damaged: why it is not whole to the end, and
 // rest: the rows that can still be read after that. A torn last line is what a crash leaves, and the next write sets it
 // aside. Throws when the file cannot be read.
@@ -96,7 +98,7 @@ const HOW = { start: ', once, within the hour, past the limits on starts?', stop
 function question({ action, team, instance, root, why }, d) {
   return `Break glass: ${action} the ${title(instance)} (${instance}) of ${team.project} (${place(root, d)})${HOW[action]} The session's reason: ${why}`;
 }
-const isBox = (text) => Object.keys(HOW).some((a) => String(text).startsWith(`Break glass: ${a} the `) && String(text).includes(`)${HOW[a]} The session's reason: `));
+const isBox = (text) => require('./go-back.js').isBox(text) || Object.keys(HOW).some((a) => String(text).startsWith(`Break glass: ${a} the `) && String(text).includes(`)${HOW[a]} The session's reason: `));
 
 // ---- the session ----
 const words = (p) => { const a = Array.isArray(p.argv) ? p.argv.map(String) : []; return a.length === 1 ? a[0].split(/\s+/) : a; };
@@ -153,7 +155,6 @@ const teamAt = (root) => { try { const { team } = M.loadManifest(root); return t
 // ---- the one judgement ----
 // -> { ok, team, root, instance, session, proof } | { refused } | { box: question, why } (no words that count: ask)
 function judge(r, d = {}) {
-  const now = at(d);
   if (!r || !Object.hasOwn(ACTIONS, r.action) || typeof r.role !== 'string' || typeof r.project !== 'string' || !path.isAbsolute(r.project) || typeof r.why !== 'string') return { refused: 'the request is not complete' };
   const session = sessionAt(r.pid, d);
   if (session.refused) return session;
@@ -169,23 +170,32 @@ function judge(r, d = {}) {
   const pause = r.action === 'stop' ? null : require('./goal.js').mergePause(root, {});
   if (pause) return { refused: `${pause}, and break glass does not lift it` };
   const mine = { team, root, instance, session };
-  const box = question({ ...r, ...mine, why: short(r.why.replace(/\s+/g, ' ').trim(), 200) }, d);
-  const T = require('./transcript.js');
-  const { inputs } = T.readHumanInputs(session.file);
-  // typed words in a background session bring the box; a tap counts there as anywhere
-  const background = inputs.some((i) => i.background || i.how === 'background');
-  const ask = (why) => ({ ...mine, box, why, typed: !background });
-  const last = inputs.filter((i) => i.source === 'human').pop();
-  if (!last) return ask('the owner has said nothing in this chat');
   // two projects of one name: the sentence does not say which
   const names = (x, t) => [t && t.project, path.basename(x)].filter(Boolean).map((n) => n.toLowerCase());
   const own = names(root, team);
   const twin = roots.some((x) => x !== root && names(x, teamAt(x)).some((n) => own.includes(n)));
-  const says = saysIt(last.text, r.action, namesOf(team, instance), own);
-  const a = last.asked;
-  const tapped = Boolean(a) && !require('./confirmation.js').unread(a) && a.question === box && a.answer === 'Yes' && !a.multi_select && String(a.choices) === 'Yes,No';
-  if (!says && !tapped) return ask("the owner's latest message in this chat is not these words");
-  if (says && twin) return ask('two projects here have that name');
+  return spoken(session, [{ mine, box: question({ ...r, ...mine, why: plainWhy(r.why) }, d), says: (text) => saysIt(text, r.action, namesOf(team, instance), own), boxOnly: twin && 'two projects here have that name' }], d, () => openings(d));
+}
+const plainWhy = (why) => short(why.replace(/\s+/g, ' ').trim(), 200);
+// Whether the owner's latest message in the session is a yes to one of `options`: { mine, box: its question, says(text): the
+// sentence typed, boxOnly: why the sentence is not enough }. rows: the openings on record. since: words up to that time
+// do not count, but for a further try of the opening they were first used for.
+function spoken(session, options, d, rows, since = () => 0) {
+  const now = at(d);
+  const T = require('./transcript.js');
+  const { inputs } = T.readHumanInputs(session.file);
+  // typed words in a background session bring the box; a tap counts there as anywhere
+  const background = inputs.some((i) => i.background || i.how === 'background');
+  const last = inputs.filter((i) => i.source === 'human').pop();
+  const a = last && last.asked;
+  const yes = (o) => Boolean(a) && !require('./confirmation.js').unread(a) && a.question === o.box && a.answer === 'Yes' && !a.multi_select && String(a.choices) === 'Yes,No';
+  const chosen = (last && options.find((o) => o.says(last.text) || yes(o))) || options[0];
+  const { mine, box } = chosen;
+  const ask = (why) => ({ ...mine, box, why, typed: !background && !chosen.boxOnly });
+  if (!last) return ask('the owner has said nothing in this chat');
+  const says = chosen.says(last.text);
+  if (!says && !yes(chosen)) return ask("the owner's latest message in this chat is not these words");
+  if (says && chosen.boxOnly) return ask(chosen.boxOnly);
   if (says && (last.background || (background && last.how === 'mid_turn'))) return ask('this session runs in the background, and there the owner answers the box');
   if (says && last.how === 'mid_turn') return ask(`the owner's words came while this session was at work, and then nothing shows that a person typed them. Or the owner may ${IDLE}`);
   if (!last.by_person || (says && last.how !== 'typed')) return ask('nothing shows that a person typed those words');
@@ -195,11 +205,13 @@ function judge(r, d = {}) {
   if (!(now - said < HOUR && said - now < 60e3)) return ask("the owner's words are more than an hour old");
   const key = crypto.createHash('sha256').update(JSON.stringify([last.timestamp, last.text, a ? a.question : null])).digest('hex');
   let used;
-  try { used = openings(d).find((o) => o.words_key === key); } catch (err) { return { refused: first(err) }; }
+  try { used = rows().find((o) => o.words_key === key); } catch (err) { return { refused: first(err) }; }
   if (used && spent(used, now)) return ask("the owner's words were used already");
+  if (said <= since(key)) return ask("the owner's words are older than what was last done on this machine");
   return { ok: true, ...mine, proof: { by: a ? 'box' : 'typed', quote: a ? `${a.question} ${a.answer}` : last.text, said_at: last.timestamp, words_key: key } };
 }
-const sameAct = (o, action, root, instance) => o.action === action && o.role === instance && real(o.project) === real(root);
+// j.target: a request about the whole machine, which names a version and no role
+const sameAct = (o, action, j) => o.action === action && (j.target ? Boolean(o.target) && o.target.version === j.target.version : o.role === j.instance && real(o.project || '') === real(j.root));
 
 // ---- the job's side ----
 // The opening is written before anything is changed, under the record's own lock: of two requests on the same words one
@@ -210,12 +222,12 @@ function open(j, r, d) {
   let out;
   append(d, () => {
     const o = openings(d).find((x) => x.words_key === j.proof.words_key);
-    if (o && (spent(o, now) || !sameAct(o, r.action, j.root, j.instance))) { out = { refused: "the owner's words were used already" }; return null; }
+    if (o && (spent(o, now) || !sameAct(o, r.action, j))) { out = { refused: "the owner's words were used already" }; return null; }
     if (o && o.trying && alive(o.trying)) { out = { refused: 'the same request is being done now' }; return null; }
     const job = process.pid;
     out = o ? { id: o.id, ends: o.ends, try: o.tries + 1 } : { id: `bg-${crypto.randomBytes(4).toString('hex')}`, ends: new Date(Date.parse(j.proof.said_at) + HOUR).toISOString(), try: 1 };
     if (o) return { type: 'try', id: o.id, try: out.try, at: new Date(now).toISOString(), job };
-    return { type: 'open', id: out.id, at: new Date(now).toISOString(), ends: out.ends, action: r.action, role: j.instance, name: title(j.instance), project: j.root, team: j.team.project || null, why: short(r.why, 200), ...j.proof, session: j.session.id, session_role: j.session.role, version: require('./plugin-version.js').runningVersion(), job };
+    return { type: 'open', id: out.id, at: new Date(now).toISOString(), ends: out.ends, action: r.action, ...(j.target ? { target: j.target } : { role: j.instance, name: title(j.instance), project: j.root, team: j.team.project || null }), why: short(r.why, 200), ...j.proof, session: j.session.id, session_role: j.session.role, version: require('./plugin-version.js').runningVersion(), job };
   });
   return out;
 }
@@ -356,6 +368,7 @@ function reply(action, j, o, r, now) {
 }
 
 function handle(r, d) {
+  if (r && r.kind === 'machine') return require('./go-back.js').handle(r, d);
   const j = judge(r, d);
   if (j.refused || j.box) return { ok: false, text: `Not done: ${j.refused || `the automatic job looked again, and ${j.why}`}.` };
   let o;
@@ -415,6 +428,7 @@ function servingJob(project, d) {
 
 // one plain clause for status, the briefing and look, in the words of ENDS
 function told(o) {
+  if (o.target) return require('./go-back.js').told(o);
   const open_ = !o.done && (!o.last || o.trying);
   const how = Object.hasOwn(ENDS, o.how || '') ? o.how : o.done ? 'done' : 'in_vain';
   const did = how === 'was_down' ? 'asked to stop' : o.done ? ACTIONS[verb(o.action, o.last.before || 'running')] : `${open_ ? 'began' : 'tried'} to ${o.action}`;
@@ -423,7 +437,7 @@ function told(o) {
 
 // what was opened since `since` for this project or one its Chief of Staff answers for
 function toldSince(root, since, d = {}) {
-  return openings(d).filter((o) => Date.parse(o.at) >= since && [o.project, M.servingProject(teamAt(o.project))].some((x) => x && real(x) === real(root))).map(told);
+  return openings(d).filter((o) => Date.parse(o.at) >= since && !o.target && [o.project, M.servingProject(teamAt(o.project))].some((x) => x && real(x) === real(root))).map(told);
 }
 
-module.exports = { open, toldSince, teamAt, HOUR, IDLE, REQUESTS, ACTIONS, judge, serve, servingJob, sessionsFrom, sessionAt, openings, spent, append, stoppedUntil, sentence, saysIt, namesOf, question, isBox, put, told, at, hm, first, ledgerFile, q };
+module.exports = { open, record, spoken, plainWhy, projects, real, append, first, homeOf, envOf, short, place, toldSince, teamAt, HOUR, IDLE, REQUESTS, ACTIONS, judge, serve, servingJob, sessionsFrom, sessionAt, openings, spent, stoppedUntil, sentence, saysIt, namesOf, question, isBox, put, told, at, hm, ledgerFile, q };
