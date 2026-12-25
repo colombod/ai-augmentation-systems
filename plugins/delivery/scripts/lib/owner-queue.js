@@ -29,6 +29,15 @@ const A_RELAY = /\b(?:open|go to|switch to)\b[^.;]{0,40}\bsession\b|\b(?:type|pa
 // session, so this one relay is the owner's step.
 const A_REFUSAL = /denied by the Claude Code auto mode classifier/i;
 
+// a step that has the owner use a shell: an agent does that. Web pages named "terminal" or "claude.ai" pass, and so does
+// a secret step, whose value only the owner holds. Said (open, in, use a shell), as a command at a line start, or as the place
+const A_IN_SHELL = /\b(?:open|in|use)[ \t]+(?:(?:a|an|the|your|new)[ \t]+)*(?:terminal(?![ \t]*\d)|shell|powershell|command prompt)\b/i;
+const A_COMMAND = /```|(?:^|\n|`)[ \t]*(?:(?:\$|[-*]|\d+[.)])[ \t]*)?(?:[Rr]un:?[ \t]+)?(?:claude|npm|sudo|ssh|curl|node|bash|systemctl)[ \t]+[\w.\/~-]/;
+const A_SHELL_PLACE = /^\s*(?:(?:a|the|your)\s+)?(?:own\s+)?(?:terminal|shell|powershell|command prompt)(?:\s+(?:app|window))?(?:\s+on\s.*)?\s*$/i;
+const needsTerminal = (s) => !s.refusal && s.kind !== 'secret'
+  && (A_SHELL_PLACE.test(String(s.where || '')) || [s.what, s.where, s.steps].some((t) => A_IN_SHELL.test(String(t || '')) || A_COMMAND.test(String(t || ''))));
+const TERMINAL_MARK = ' [needs a terminal: withdraw or have an agent do it]';
+
 // in a refused step's --what: anything that could close the quoted words and add a second instruction (an
 // apostrophe inside a word is not a quote)
 const A_QUOTE = /["`“”«»„\n\r\u2028\u2029]|(?<!\p{L})['‘’]|['‘’](?!\p{L})/u;
@@ -65,10 +74,11 @@ function rows(root, { unreadable } = {}) {
 function list(root) {
   const all = rows(root);
   const done = new Map(all.filter((r) => r.type === 'done').map((r) => [r.id, r]));
-  return all.filter((r) => r.type === 'step').map((s) => (done.has(s.id) ? { ...s, done_at: done.get(s.id).at, done_by: done.get(s.id).by } : s))
+  const gone = new Map(all.filter((r) => r.type === 'withdraw').map((r) => [r.id, { withdrawn_at: r.at, withdrawn_by: r.by, withdrawn_why: r.reason }]));
+  return all.filter((r) => r.type === 'step').map((s) => ({ ...s, ...(done.has(s.id) ? { done_at: done.get(s.id).at, done_by: done.get(s.id).by } : {}), ...gone.get(s.id) }))
     .sort((a, b) => String(a.at).localeCompare(String(b.at)));
 }
-const open = (root) => list(root).filter((s) => !s.done_at);
+const open = (root) => list(root).filter((s) => !s.done_at && !s.withdrawn_at);
 
 // { problem } or {} for a candidate step
 function stepProblem(s, { questionExists } = {}) {
@@ -77,6 +87,7 @@ function stepProblem(s, { questionExists } = {}) {
   // the destination counts too: "Approve the edit" in "the builder session" is a relay (Copilot round 5)
   const text = `${s.what} ${s.where} ${s.steps}`;
   if (A_RELAY.test(text) || /\b(?:in|inside|into|on) (?:the )?(?:[\w-]+ ){0,4}(?:session|tab|pane)\b/i.test(String(s.where)) || /^\s*(?:the )?(?:[\w-]+ ){0,4}session\b/i.test(String(s.where))) return { problem: 'that is a relay into another session, not an owner step: that session does it itself. Only a step Claude Code\'s permission check refused there is listed: --kind consent with --role, --refusal "<its exact text>" and --record <the owner\'s yes>', team: true };
+  if (needsTerminal({ kind: s.kind, what: s.what, where: s.where, steps: s.steps })) return { problem: 'that has the owner run a command in a terminal: an agent runs it. What only they can do, say for a phone: the app or web page to open and what to tap or fill in there', team: 'refused' };
   if (A_SECRET.test(text)) return { problem: 'a step names where a secret goes, never the secret itself: take it out of the step (and rotate it if it was real)' };
   if (A_CHECK.test(text) || A_LOOK.test(text)) return { problem: 'that is a check of whether something works, not an owner step: the Reality Checker or a builder runs it', team: 'check' };
   if (s.kind === 'decision') {
@@ -87,7 +98,7 @@ function stepProblem(s, { questionExists } = {}) {
 }
 
 // A step refused in a role's session: { problem } or the step with the where and steps the plugin writes itself
-function refusedStep(root, s, { env = process.env, verifyRecord } = {}) {
+function refusedStep(root, s, { env = process.env, verifyRecord, live } = {}) {
   const no = (problem) => ({ problem, team: 'refused' });
   const missing = ['role', 'refusal', 'record', 'bead'].filter((k) => !String(s[k] || '').trim());
   if (missing.length) return no(`a step refused in a role's session needs ${missing.map((k) => `--${k}`).join(', ')}`);
@@ -113,43 +124,75 @@ function refusedStep(root, s, { env = process.env, verifyRecord } = {}) {
   if (G.unnamed(yes.head.scope, [s.bead]).length) return no(`--record is not the owner's yes to this change: ${s.record} is not about ${s.bead}, its scope does not name it: ask the owner about this change`);
   const said = saidYes(yes);
   if (A_SECRET.test(said)) return no(`the words of ${s.record} hold a secret, which a step never does: ask the owner about this change`);
-  // the link: the Remote Control session claude last recorded for the role's directory, else the roster's
+  // the role's session as it runs now (session-address.js's own reading), and the link: that session's Remote Control id,
+  // else the one claude last recorded for the role's directory, else the roster's. A role of another host is not read here
   const R = require('./team-revive.js');
-  const e = require('./roster.js').readRoster(root).instances[t.to] || {};
-  const pointer = R.pointerOf(R.configDirOf(env), e.role_dir || path.join(root, '..', `${team.project}-team`, t.to));
-  const id = String((pointer && pointer.sessionId) || e.remote_session_id || '');
-  const chat = `the chat "${require('./session-name.js').sessionName(t.to, team.prefix)}" in the Claude app`;
-  return { ...s, role: t.to, where: /^session_[A-Za-z0-9]+$/.test(id) ? `${chat}, https://claude.ai/code/${id}` : chat,
-    steps: `${said} Open ${chat} and write there: "Yes, go ahead with this: ${String(s.what).trim().replace(/[.!]+$/, '')}."` };
+  const roster = require('./roster.js').readRoster(root).instances || {};
+  const e = roster[t.to] || {};
+  const host = require('./manifest.js').expandInstances(team).find((i) => i.instance === t.to).role.host;
+  const away = Boolean(host) && host !== R.hostOf(env);
+  const seen = away ? {} : require('../session-address.js').resolve(root, team, t.to, { roster, live: live !== undefined ? live : require('../watchdog.js').liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env) });
+  const x = seen.chosen;
+  const files = x ? R.bridgeSessions(R.configDirOf(env)) : [];
+  // by session id; by pid only where one side names no session, so a leftover file of that pid is not taken
+  const bridge = x && (files.find((b) => x.sessionId && b.sessionId === x.sessionId) || files.find((b) => x.pid && b.pid === x.pid && !(b.sessionId && x.sessionId)));
+  const pointer = away ? null : R.pointerOf(R.configDirOf(env), e.role_dir || path.join(root, '..', `${team.project}-team`, t.to));
+  const id = String((bridge && bridge.bridgeSessionId) || (pointer && pointer.sessionId) || e.remote_session_id || '');
+  const link = /^session_[A-Za-z0-9]+$/.test(id) ? `https://claude.ai/code/${id}` : '';
+  const name = require('./session-name.js').sessionName(t.to, team.prefix);
+  const chat = `the chat "${name}" in the Claude app`;
+  // the words to write name the whole change, the same in the step and on the phone, which holds 200 characters
+  const change = String(s.what).trim().replace(/[.!]+$/, '');
+  const words = `Yes, go ahead with this: ${change}`;
+  const phone = `Chat ${name}: write "${words}"${link ? ` ${link}` : ''}`;
+  if (phone.length > 200) return no(`--what is too long for the phone: at most ${Math.max(0, change.length - (phone.length - 200))} characters fit, so say the change shorter`);
+  const unsure = link ? '; the link is the last one recorded, not checked' : '';
+  const checked = away ? `Not checked: ${t.to} runs on ${host}.` : x ? `Checked now: ${t.to} has a running session${bridge && link ? ', and the link is that session\'s' : unsure}.`
+    : seen.ambiguous ? `Not checked: ${t.to} runs ${seen.sessions.length} sessions and none is the roster's own${unsure}.`
+      : seen.error ? 'Not checked: the open sessions cannot be read now.' : `No session of ${t.to} runs now: start it (team-revive.js start) before the owner writes there.`;
+  return { ...s, role: t.to, where: link ? `${chat}, ${link}` : chat, phone,
+    checked: `${checked} Another name in session-address.js output is an address for agents, not what the phone shows.`,
+    steps: `${said} Open ${chat} and write there: "${words}".` };
 }
 
-function add(root, given, { instance, now, questionExists, env, verifyRecord } = {}) {
+function add(root, given, { instance, now, questionExists, env, verifyRecord, live } = {}) {
   const refused = Boolean(given.role || given.refusal || given.record);
-  const step = refused ? refusedStep(root, given, { env, verifyRecord }) : given;
+  const step = refused ? refusedStep(root, given, { env, verifyRecord, live }) : given;
   const p = refused ? step : stepProblem(step, { questionExists });
   if (p.problem) return { ok: false, error: p.problem, team: p.team || false };
   const inst = W.instanceOf(instance);
   const row = { type: 'step', id: newId(inst), kind: step.kind, what: step.what, where: step.where, steps: step.steps,
     ...(step.expect ? { expect: step.expect } : {}), ...(step.check ? { check: step.check } : {}), ...(step.bead ? { bead: step.bead } : {}),
     ...(step.about ? { about: step.about } : {}), ...(step.question ? { question: step.question } : {}),
-    ...(refused ? { role: step.role, refusal: step.refusal, record: step.record } : {}), by: inst, at: now || new Date().toISOString() };
+    ...(refused ? { role: step.role, refusal: step.refusal, record: step.record, phone: step.phone } : {}), by: inst, at: now || new Date().toISOString() };
   return withLock(path.join(dirOf(root), '.lock'), () => {
     const twin = refused && open(root).find((s) => s.role === row.role && s.bead === row.bead);
-    if (twin) return { ok: false, team: 'refused', error: `${twin.id} is already open for ${row.role} and ${row.bead}: close it with done before adding another` };
+    if (twin) return { ok: false, team: 'refused', error: `${twin.id} is already open for ${row.role} and ${row.bead}: close it with done or withdraw before adding another` };
     fs.mkdirSync(dirOf(root), { recursive: true });
     fs.appendFileSync(path.join(dirOf(root), `${inst}.ndjson`), `${JSON.stringify(row)}\n`);
-    return { ok: true, row };
+    return { ok: true, row, checked: step.checked };
   });
 }
 
-function done(root, id, { instance, now } = {}) {
+function done(root, id, opts) { return close(root, id, 'done', opts); }
+
+// a step that is no longer right leaves the queue with its reason, by whoever added it or the Chief of Staff
+function withdraw(root, id, reason, opts) {
+  if (!String(reason || '').trim()) return { ok: false, error: '--reason is required: say why the step is withdrawn' };
+  if (A_SECRET.test(reason)) return { ok: false, error: 'take the secret out of --reason' };
+  return close(root, id, 'withdraw', opts, { reason: String(reason).trim() });
+}
+
+function close(root, id, type, { instance, now, chief = true } = {}, extra = {}) {
   // under the lock: two sessions closing the same step write one done row
   return withLock(path.join(dirOf(root), '.lock'), () => {
     const s = list(root).find((x) => x.id === id);
     if (!s) return { ok: false, error: `no owner step ${id}` };
     if (s.done_at) return { ok: false, error: `${id} was done at ${s.done_at}` };
+    if (s.withdrawn_at) return { ok: false, error: `${id} was withdrawn at ${s.withdrawn_at}` };
     const inst = W.instanceOf(instance);
-    const row = { type: 'done', id, by: inst, at: now || new Date().toISOString() };
+    if (!chief && s.by !== inst) return { ok: false, error: `${id} is withdrawn by ${s.by}, who added it, or by the Chief of Staff` };
+    const row = { type, id, by: inst, at: now || new Date().toISOString(), ...extra };
     fs.mkdirSync(dirOf(root), { recursive: true });
     fs.appendFileSync(path.join(dirOf(root), `${inst}.ndjson`), `${JSON.stringify(row)}\n`);
     return { ok: true, row, step: s };
@@ -162,7 +205,7 @@ function batchLines(steps) {
   const order = (s) => KINDS.indexOf(s.kind);
   const lines = [`${steps.length} thing${steps.length > 1 ? 's' : ''} only you can do today:`];
   [...steps].sort((a, b) => order(a) - order(b)).forEach((s, i) => {
-    lines.push(`${i + 1}. ${s.what} (${s.where})`);
+    lines.push(`${i + 1}. ${s.what} (${s.where})${needsTerminal(s) ? TERMINAL_MARK : ''}`);
     lines.push(`   Steps: ${s.steps}`);
     if (s.expect) lines.push(`   You should see: ${s.expect}`);
   });
@@ -202,4 +245,4 @@ function allQueued(clause, steps) {
   return parts.length > 0 && parts.every((p) => inQueue(p, steps));
 }
 
-module.exports = { allQueued, KINDS, DECISION_ABOUT, list, open, add, done, batchLines, inQueue, stepProblem, dirOf, rows };
+module.exports = { allQueued, KINDS, DECISION_ABOUT, list, open, add, done, withdraw, needsTerminal, TERMINAL_MARK, batchLines, inQueue, stepProblem, dirOf, rows };
