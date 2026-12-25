@@ -1,7 +1,15 @@
 name: delivery first setup
 
-# Trial: how the role-folder guard sees a hosted machine, printed and nothing else.
+# Each change to the plugin on main: install that commit on a new hosted machine and run a first
+# setup, without uv and with it (plugins/delivery/scripts/testing/first-setup.sh). No secret, and no
+# token beyond reading this public repository. Its log is public.
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'plugins/delivery/**'
+      - '.claude-plugin/marketplace.json'
+      - '.github/workflows/delivery-first-setup.yml'
   pull_request:
     paths:
       - '.github/workflows/delivery-first-setup.yml'
@@ -10,27 +18,21 @@ permissions:
   contents: read
 
 jobs:
-  guard:
-    name: how the guard sees this machine
+  first-setup:
+    name: first setup on a new machine
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
 
-      - name: Print the guard's reading
-        run: |
-          mkdir "$RUNNER_TEMP/empty"
-          node -e '
-            const S = require(process.argv[1]);
-            const procs = S.defaultProcs();
-            const id = S.identify({ procs });
-            const writes = S.judge(id, process.argv[2], process.env, { writes: true });
-            console.log(`guard: kind=${id.kind} selfMade=${Boolean(id.selfMade)} ownUserNs=${procs.ownUserNs()} firstIsHost=${procs.firstIsHost()} outside=${S.outside(id)}`);
-            console.log(`guard: a role folder may ${writes.outside ? "" : "not "}be written${writes.refused ? `: ${writes.refused}` : ""}`);
-            if (!writes.outside) process.exit(1);
-          ' "$GITHUB_WORKSPACE/plugins/delivery/scripts/lib/session-identity.js" "$RUNNER_TEMP/empty"
+      - name: First setup
+        env:
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: bash plugins/delivery/scripts/testing/first-setup.sh "$GITHUB_WORKSPACE" "$COMMIT"
