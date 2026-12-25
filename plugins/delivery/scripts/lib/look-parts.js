@@ -281,8 +281,8 @@ const team = {
     const ledger = AN.read(root);
     if (ledger.problem) out.ledger = ledger.problem;
     out.stops = AN.areaStops(root, { beadOf: (id) => byId.get(id) || null }).map((s) => ({ area: s.area, name: s.areaName, title: s.unreadable ? null : s.title, a3: Boolean(s.a3), missing: s.missing }));
-    // an area is a bead id where nobody named it: its title says more
-    for (const s of out.stops) { const a = s.name ? null : byId.get(s.area); s.label = s.name || (a && a.title) || s.area; }
+    // an area is a bead id where nobody named it: its title says more. One with neither has no name to print
+    for (const s of out.stops) { const a = s.name ? null : byId.get(s.area); s.label = s.name || (a && a.title) || null; if (s.label === 'none') s.label = null; }
     if (!beads) return out;
     out.open = beads.filter((b) => b.status === 'open').length;
     out.inProgress = beads.filter((b) => b.status === 'in_progress').length;
