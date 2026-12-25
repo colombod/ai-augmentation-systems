@@ -3539,6 +3539,11 @@ test('unread record: one slow answer is no outage', () => {
   assert.equal(WD.logRows(w.h.root).some((x) => /^record-/.test(x.type)), false);
 });
 
+// every message ever kept for a role, handed over or not
+const kept = (root, to) => {
+  try { return fs.readFileSync(path.join(root, require('./lib/inbox.js').REL, `${to}.ndjson`), 'utf8').split('\n').filter(Boolean); } catch (err) { return []; }
+};
+
 test('unread record: told once per outage, to whoever serves the team', () => {
   const IB = require('./lib/inbox.js');
   const w = watched();
@@ -3560,9 +3565,7 @@ test('unread record: told once per outage, to whoever serves the team', () => {
   const off = watched();
   off.live = [];
   off.run(0); off.run(15); off.run(30);
-  assert.equal(IB.pending(off.h.root).length, 1);
-  assert.equal(IB.pending(off.h.root)[0].entries.length, 1);
-  assert.equal(IB.pending(off.h.root)[0].to, COS);
+  assert.equal(kept(off.h.root, COS).length, 1);
 
   // neither sent nor kept: the next pass tries again
   const lost = watched();
@@ -3574,7 +3577,7 @@ test('unread record: told once per outage, to whoever serves the team', () => {
   assert.match(lost.run(15).out, /could not be told.*tries again/);
   fs.rmSync(box);
   lost.run(30);
-  assert.equal(IB.pending(lost.h.root).length, 1);
+  assert.equal(kept(lost.h.root, COS).length, 1);
 
   // the owner has the team paused: nothing is sent, the words stay, and it is told when the pause ends
   const held = watched();
@@ -3602,5 +3605,52 @@ test('unread record: told once per outage, to whoever serves the team', () => {
   far.down = true; far.live = []; far.run(45); far.run(60);
   assert.equal(IB.pending(other.root).length, 1, 'kept in the serving project');
   assert.deepEqual(IB.pending(far.h.root), []);
+});
+
+test('unread record: kept for a Chief of Staff that is not running, a pass starts it without the tracker', () => {
+  const IB = require('./lib/inbox.js');
+  const w = watched();
+  w.live = [];
+  markInstalled(w.h);
+  const spawned = spawner();
+  const run = (m, argv) => w.run(m, argv, { spawn: spawned });
+  run(0);
+  assert.equal(spawned.list.length, 0, 'nobody is woken before it is told');
+  const r = run(15);
+  assert.match(r.out, /Kept for chief-of-staff/);
+  assert.match(r.out, /Woke chief-of-staff/);
+  assert.equal(spawned.list.length, 1);
+  assert.equal(spawned.list[0].role, COS);
+  assert.match(spawned.list[0].args.join(' '), /could not read the team's record/);
+  assert.deepEqual(IB.pending(w.h.root), [], 'handed over');
+  run(30);
+  assert.equal(spawned.list.length, 1, 'once');
+
+  // nothing else wakes for an unread record, and a pause or a dry run holds the message
+  const other = watched();
+  other.live = [];
+  IB.queue(other.h.root, { to: DM, from: 'watchdog', summary: 'deploy', message: 'deploy it', at: minutes(0) });
+  IB.queue(other.h.root, { to: COS, from: DM, summary: 'news', message: 'hello', at: minutes(0) });
+  const quiet = spawner();
+  other.run(0, ['run'], { spawn: quiet });
+  assert.equal(quiet.list.length, 0, 'a message about other things waits for a readable record');
+  const goal = path.join(other.h.root, '.delivery', 'goal.json');
+  other.run(15, ['run', '--dry-run'], { spawn: quiet });
+  IB.queue(other.h.root, { to: COS, from: 'watchdog', summary: 'a team record cannot be read', message: 'from a served team', at: minutes(16) });
+  const before = fs.existsSync(goal) ? fs.readFileSync(goal, 'utf8') : null;
+  fs.writeFileSync(goal, '{ damaged');
+  other.run(17, ['run'], { spawn: quiet });
+  other.run(18, ['run', '--dry-run'], { spawn: quiet });
+  assert.equal(quiet.list.length, 0, 'paused');
+  if (before === null) fs.rmSync(goal); else fs.writeFileSync(goal, before);
+  other.run(19, ['run', '--dry-run'], { spawn: quiet });
+  assert.equal(quiet.list.length, 0, 'a dry run');
+  // the serving project's own record unread too: what a served team kept here still arrives, with what waits beside it
+  other.run(20, ['run'], { spawn: quiet });
+  assert.equal(quiet.list.length, 1);
+  assert.equal(quiet.list[0].role, COS);
+  assert.match(quiet.list[0].args.join(' '), /from a served team/);
+  assert.match(quiet.list[0].args.join(' '), /hello/);
+  assert.deepEqual(IB.pending(other.h.root).map((p) => p.to), [DM]);
 });
 

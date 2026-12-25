@@ -291,10 +291,27 @@ function tellUnread(root, res, { team, now, env = process.env, live, deliver = d
       const s = dir ? (live || []).find((x) => x && x.cwd === dir && x.pid) : null;
       sent = Boolean(s) && deliver(require('./lib/session-message.js').socketOf(Number(s.pid), env), message).ok;
     } catch (err) { sent = false; }
-    if (!sent) { require('./lib/inbox.js').queue(there, { to: chief, from: 'watchdog', summary: 'a team record cannot be read', message, at }); how = 'kept'; }
+    if (!sent) { require('./lib/inbox.js').queue(there, { to: chief, from: 'watchdog', summary: UNREAD_SUMMARY, message, at }); how = 'kept'; }
     WD.log(root, { type: 'record-told', at, to: chief, project: there, how });
-    return how === 'message' ? `Told ${chief} that the record cannot be read.` : `Kept for ${chief}'s next start: the record cannot be read.`;
+    if (how === 'message') return `Told ${chief} that the record cannot be read.`;
+    return `Kept for ${chief}${served ? ` in the inbox of ${served}` : ''}: the record cannot be read. ${served ? 'The automatic job there' : 'This job'} wakes or starts that session with it.`;
   } catch (err) { return `${chief} could not be told that the record cannot be read (${String(err.message || err).split('\n')[0].slice(0, 200)}); the next pass tries again.`; }
+}
+
+// A message kept for the Chief of Staff about a record nobody can read (this team's, or a served one's) cannot wait
+// for a pass that reads: that pass may be days away. This one wakes or starts them from the inbox and the roster
+// alone, with whatever else waits for them; no other role and no work is woken for. -> [line]
+const UNREAD_SUMMARY = 'a team record cannot be read';
+function wakeForUnread(root, { team, now, live, ...deps }) {
+  try {
+    if (require('./lib/goal.js').activePause(root, { warn: false }).paused) return [];
+    const chief = WD.chiefOf(team);
+    const messages = require('./lib/inbox.js').pending(root).filter((m) => m.to === chief && m.entries.some((e) => e.summary === UNREAD_SUMMARY));
+    if (!messages.length) return [];
+    const sessions = WD.sessions(root, { team, live, now });
+    const stalls = WD.stalls({ sessions, messages, team, now }).stalls.filter((s) => s.kind === 'message');
+    return wake(root, { stalls, sessions }, { now, live, ...deps }).filter((l) => l !== 'Nothing to wake.');
+  } catch (err) { return [`${UNREAD_SUMMARY}: the message kept for the Chief of Staff was not handed over (${String(err.message || err).split('\n')[0].slice(0, 200)}); the next pass tries again.`]; }
 }
 
 function wake(root, res, { now, dryRun, env = process.env, live, spawn = spawnWake, ended = new Set(), deliver = defaultDeliver, stopWake = WD.stopWake, home = os.homedir(), sdFetch, versionProblem }) {
@@ -1281,6 +1298,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, ro
       }
     }
     const woke = [...stoppedLines, ...res.handedOn, ...wake(who.root, res, { now, dryRun: o.dryRun, env, live, spawn, home, ended, sdFetch: passSd, ...(deliver ? { deliver } : {}), ...(stopWake ? { stopWake } : {}) })];
+    if (res.unreadable && cmd !== 'check' && !o.dryRun && first) woke.push(...wakeForUnread(who.root, { team: who.team, now, env, live: open, spawn, home, ended, sdFetch: passSd, ...(deliver ? { deliver } : {}), ...(stopWake ? { stopWake } : {}) }));
     // every cycle, the test runs' leftovers in the host's temp directory go (dec-chief-of-staff-000211):
     // a server is never left for a restart or a person to clean; a failing sweep never stops the wakes
     // after the wakes, so a role a wake now runs is seen running
@@ -1317,7 +1335,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, ro
       } catch (err) { swept.push(`sweep: failed (${String(err && err.message || err).slice(0, 200)})`); }
     }
     if (cmd === 'run' && !o.dryRun) notePass(who.root, res, woke, { now, first });
-    const out = cmd === 'run' ? [`${now || new Date().toISOString()} watchdog`, ...glassed, ...swept, ...checkLines(res), ...woke, ...upgraded, ...revived] : (woke.length ? woke : checkLines(res));
+    const out = cmd === 'run' ? [`${now || new Date().toISOString()} watchdog`, ...glassed, ...swept, ...checkLines(res), ...woke, ...upgraded, ...revived] : res.unreadable ? [...checkLines(res), ...woke] : (woke.length ? woke : checkLines(res));
     return { code: 0, out: out.join('\n') };
   };
   if (cmd === 'check' || o.dryRun) return go();
