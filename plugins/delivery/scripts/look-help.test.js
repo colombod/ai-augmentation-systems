@@ -196,6 +196,9 @@ test('help: a team at rest comes after every real problem of another team or the
     assert.match(a.problem.what, /has lost garden/);
     assert.equal(a.others, 0);
   }
+  // what needs nothing from anybody is no real problem
+  const waits = { ...NONE, problems: [{ level: 2, what: 'w', cause: 'c', next: 'Nothing', who: 'the automatic job' }] };
+  assert.match(L.answer({ teams: [resting, fine], machine: waits }).problem.what, /Nobody is working/);
   // with a part unread, the step is still given and nothing is not said to be wrong
   const unread = team('garden', { work: { ok: false, why: 'x' } });
   for (const teams of [[resting, unread], [unread, resting]]) {
