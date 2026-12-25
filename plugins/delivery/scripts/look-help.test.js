@@ -150,6 +150,11 @@ test('help: the automatic job is never offered for install, and the step is one 
   const behind = answerFor({ job: noJob, folder: ok({ git: true, remote: true, main: 'main', branch: 'main', behind: 2, ahead: 0, why: null, fetched: null }) });
   assert.match(L.renderAnswer(behind, { all: true }), /Next: Leave it to a session of the team, which brings it up to date\./);
   assert.doesNotMatch(L.renderAnswer(behind, { all: true }), offers);
+  // and who it is left to: the Chief of Staff who runs, else a role of the team that does
+  const off = { job: noJob, folder: ok({ git: true, remote: true, main: 'main', branch: 'main', behind: 2, ahead: 0, why: null, fetched: null }) };
+  const who = (r) => answerFor({ ...off, roles: r }).rest.concat(answerFor({ ...off, roles: r }).problem).find((p) => /not the same/.test(p.what)).who;
+  assert.equal(who(roles(role('chief-of-staff', true), role('delivery-lead', true))), 'the Chief of Staff of garden, who is running');
+  assert.equal(who(lead), 'the Delivery Manager, who is running');
   // a start that is held, and the job that would let the owner lift it is not served: waiting, which nobody does
   const held = roles(role('chief-of-staff', true), role('delivery-lead', false, { held: 'it has had the most a day allows' }));
   held.v.waiting = ['ex-1'];
