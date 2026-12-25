@@ -239,13 +239,18 @@ function featureStep(pr, view, head, review, rows, { root, team, roleDir, repo, 
 // the approval, else { approved: [{ id, record, row }] }
 // affected: the features this pull request reaches, or null where that is not yet known
 function heldOf(pr, rows, { root, bd, verifyRecord, affected = null }) {
-  const { texts, notes, citing } = storiesOn(rows, root, bd);
+  const own = storiesOn(rows, root, bd);
+  // what an outside pull request says it is about: a regression held there for this pull request holds it
+  const said = storiesOn(rows, root, bd, { beads: (R.lastRequest(rows) || {}).refs });
+  const notes = [...own.notes, ...said.notes];
+  const citing = (rid) => [...new Set([...own.citing(rid), ...said.citing(rid)])];
   // a story that cannot be read may hold a regression: never taken as holding none
   if (notes.length) {
     return { refuse: { why: `PR ${pr}: whether a regression is held cannot be told. ${notes.join(' ')}`, fix: `Make the pull request's beads and story files readable, then check again: ${R.cmd('merge-gate.js', `check ${pr}`)}` } };
   }
-  const held = texts.flatMap((t) => HELD.parseHeld(t))
-    .filter((r) => (r.pr ? r.pr === String(pr) : affected === null || affected.includes(r.id)));
+  const held = own.texts.flatMap((t) => HELD.parseHeld(t))
+    .filter((r) => (r.pr ? r.pr === String(pr) : affected === null || affected.includes(r.id)))
+    .concat(said.texts.flatMap((t) => HELD.parseHeld(t)).filter((r) => r.pr === String(pr)));
   // the verified record, with the owner's own messages it rests on
   const ownerWords = (rid) => {
     const verdict = require('./lib/gate-context.js').ownerRecord(root, rid, verifyRecord, { about: { items: citing(rid) } });
@@ -295,8 +300,7 @@ function refreshProduct(roleDir) {
 }
 
 // the story files of the beads the review request names: { texts, notes, citing(record) -> the beads whose story cites it }
-function storiesOn(rows, root, bd) {
-  const req = R.lastRequest(rows) || {};
+function storiesOn(rows, root, bd, req = R.lastRequest(rows) || {}) {
   const texts = []; const notes = []; const of = [];
   const ids = new Set([...(req.stories || []), ...(req.beads || [])]);
   const store = bd || (ids.size ? require('./lib/bd.js').makeBd({ cwd: root, timeoutMs: 10000 }) : null);
@@ -524,9 +528,13 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, gh, now, who: 
     if (!head) return { code: 2, out: `merge-gate.js: gh cannot read PR ${pr} (${view.unavailable}); name the merged head: merge-gate.js merged ${pr} --head <sha>` };
     // a merge without a passing review on its head (outside the gate) is recorded, and is a warning
     const v = R.evaluate(pr, rows, { head, ci: { state: 'green', names: [] }, mergeable: null, botsCount: botsCountOf(who.team), repo });
-    // merge_commit is the commit the merge put on the base: a release's change counts as
-    // gated only when it is one of these (lib/release-record.js), so a direct push that names the pull request in its subject is not taken for it
-    row = R.append(who.root, pr, { type: 'merged', repo, head, merged_at: view.mergedAt || null, merge_commit: (view.mergeCommit && view.mergeCommit.oid) || null, beads: req ? req.beads || [] : [], gated: v.ok, by: who.roleId, actor: who.actor || who.instance, at }, who.instance);
+    // a review made after the merge settles the change, and the gate did not let it in
+    // (open: GitHub said at the review that it was not merged yet; only without that note are two machines' clocks compared)
+    const late = Boolean(v.ok && (v.review.reviewed_after_merge || (!v.review.open && Date.parse(v.review.at) > Date.parse(view.mergedAt))));
+    if (v.ok && !late && v.review.origin && !v.review.open && !view.mergedAt) return { code: 1, out: `merge-gate.js: when PR ${pr} was merged is not known${view.unavailable ? ` (gh: ${view.unavailable})` : ''}, so neither is whether its review came before; the merge is not recorded.\nOnce GitHub answers: ${R.cmd('merge-gate.js', `merged ${pr}`)}` };
+    // merge_commit is the commit the merge put on the base: a change on main counts as
+    // settled only when it is one of these (lib/release-record.js), so a direct push that names the pull request in its subject is not taken for it
+    row = R.append(who.root, pr, { type: 'merged', repo, head, merged_at: view.mergedAt || null, merge_commit: (view.mergeCommit && view.mergeCommit.oid) || null, beads: req ? req.beads || [] : [], gated: v.ok && !late, ...(late ? { reviewed_after_merge: true } : {}), by: who.roleId, actor: who.actor || who.instance, at }, who.instance);
     out.push(`${row.id}: PR ${pr} merged at ${R.short(head)}`);
     const unpublished = R.publish(who.root, pr, who.instance, 'merged', { env });
     if (unpublished) out.push(unpublished);

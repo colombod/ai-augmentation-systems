@@ -78,14 +78,33 @@ test('hjx.1.5.4: every script with a main block sets module.exports before it ru
   assert.deepEqual(late, []);
 });
 
-// Every lazy require of liveSessions names a module that exports it.
-test('hjx.1.5.4: every require(...).liveSessions in the scripts resolves to an exported function', () => {
+// Every member read straight from a relative require, require('./x').name or const { a, b: c } = require('./x'), is one the
+// module exports. A lazy read of a name it lacks fails only when that line runs, and a test that injects it never does.
+// Not covered: a read through a variable (const X = require('./x'); X.name), by a computed name, or from a nested pattern
+// (const { a: { b } } = ...); a require whose path is put together; a package or a node module; the test files.
+function readsOf(text) {
+  const REQ = String.raw`require\((?<q>['"])(?<rel>\.{1,2}\/[^'"]+)\k<q>\)`;
+  const direct = [...text.matchAll(new RegExp(`${REQ}\\.(?<name>[A-Za-z_$][\\w$]*)`, 'g'))].map(({ groups: g }) => ({ rel: g.rel, name: g.name }));
+  const destructured = [...text.matchAll(new RegExp(`(?:const|let|var)\\s*\\{(?<names>[^{}]*)\\}\\s*=\\s*${REQ}(?!\\s*[.\\[(])`, 'g'))]
+    .flatMap(({ groups: g }) => g.names.replace(/\/\/.*$/gm, '').split(',').map((x) => x.split(/[:=]/)[0].trim()).filter((x) => x && !x.startsWith('...')).map((name) => ({ rel: g.rel, name })));
+  return { direct, destructured };
+}
+const missing = (reads) => reads.filter((r) => !(r.name in require(path.resolve(path.dirname(r.from), r.rel)))).map((r) => `${path.relative(path.join(SCRIPTS, '..'), r.from)} reads ${r.name} of ${r.rel}`);
+
+test('hjx.1.5.4: every member read from a relative require in the scripts and hooks is exported by that module', () => {
   const files = [SCRIPTS, path.join(SCRIPTS, 'lib'), HOOKS]
     .flatMap((d) => fs.readdirSync(d).filter((f) => f.endsWith('.js') && !f.endsWith('.test.js')).map((f) => path.join(d, f)));
-  const sites = [];
-  for (const f of files) {
-    for (const m of fs.readFileSync(f, 'utf8').matchAll(/require\((['"])(\.{1,2}\/[^'"]+)\1\)\.liveSessions\b/g)) sites.push({ from: f, target: path.resolve(path.dirname(f), m[2]) });
-  }
-  assert.ok(sites.length >= 1, 'the call site in team-revive.js is found');
-  for (const s of sites) assert.equal(typeof require(s.target).liveSessions, 'function', `${path.basename(s.from)} -> ${s.target}`);
+  const found = files.map((from) => { const r = readsOf(fs.readFileSync(from, 'utf8')); return { direct: r.direct.map((x) => ({ from, ...x })), destructured: r.destructured.map((x) => ({ from, ...x })) }; });
+  const direct = found.flatMap((x) => x.direct);
+  const destructured = found.flatMap((x) => x.destructured);
+  assert.ok(direct.length >= 500 && direct.some((r) => r.name === 'liveSessions'), `the scan found the direct reads (${direct.length})`);
+  assert.ok(destructured.length >= 100 && destructured.some((r) => r.name === 'whoAmI'), `the scan found the destructured reads (${destructured.length})`);
+  assert.deepEqual(missing([...direct, ...destructured]), []);
+});
+
+test('the scan names a missing member, read directly or destructured', () => {
+  const text = "const {\n  read, // one, two\n  goneA: a,\n  evaluate = 1, ...rest\n} = require('./lib/reviews.js');\nrequire(\"./lib/reviews.js\").goneB(); require('./lib/reviews.js').read();\nconst { x } = require('./lib/reviews.js').read;\n";
+  const { direct, destructured } = readsOf(text);
+  assert.deepEqual(destructured.map((r) => r.name), ['read', 'goneA', 'evaluate']);
+  assert.deepEqual(missing([...direct, ...destructured].map((r) => ({ from: __filename, ...r }))).map((l) => /reads (\w+) of/.exec(l)[1]), ['goneB', 'goneA']);
 });
