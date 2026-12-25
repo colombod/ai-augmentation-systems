@@ -54,6 +54,32 @@ PLUGIN_SCOPE_DENY.push('Bash(claude plugins:*)');
 // lane included. Not blocked, as with the plugin rules above: a role that reaches one of them through another
 // program (a script, an interpreter, `env`, a shell it starts). It stops the one-line form, not the class.
 const DETACH_DENY = ['systemd-run', 'at', 'batch', 'crontab', 'bwrap', 'unshare', 'nsenter', 'firejail', 'setsid'].map((c) => `Bash(${c}:*)`);
+// A container or virtual machine engine the account may use gives the same power as the machine's administrator, which
+// every role is refused. By name and by the usual full paths, reading included: any of its commands gives that power. As
+// above, a role that reaches one through another program is not stopped.
+const CONTAINER_PROGRAMS = ['docker', 'docker-compose', 'podman', 'podman-compose', 'nerdctl', 'buildah', 'ctr', 'runc', 'crun', 'incus', 'lxc', 'lxd', 'kvm', 'virsh', 'virt-install', 'dockerd', 'containerd'];
+const PROGRAM_DIRS = ['', '/usr/bin/', '/usr/local/bin/', '/bin/', '/usr/sbin/', '/sbin/', '/snap/bin/'];
+const CONTAINER_DENY = PROGRAM_DIRS.flatMap((d) => [...CONTAINER_PROGRAMS.map((c) => `Bash(${d}${c}:*)`), `Bash(${d}qemu-system-*)`]);
+// A product that is built or run in containers keeps them for these roles, on the owner's word only: team.json
+// "containers": { "record": "<dec- or ans- id>" }, a record that verifies, stands and carries the label below. Anything
+// else is no yes: the rules are written.
+const CONTAINER_ROLES = new Set(['builder', 'delivery-lead', 'reality-checker']);
+const CONTAINER_LABEL = 'containers:allowed';
+function containersAllowed(projectRoot, team, verifyRecord) {
+  const entry = team.containers;
+  if (entry === undefined) return { allowed: false, why: null };
+  const no = (why) => ({ allowed: false, why });
+  const record = entry && typeof entry.record === 'string' ? entry.record : '';
+  if (!/^(dec|ans)-.+-\d{6,}$/.test(record)) return no('team.json "containers" cites no owner record');
+  try {
+    const v = require('./lib/gate-context.js').ownerRecord(projectRoot, record, verifyRecord, { about: { project: true } });
+    if (!v.ok) return no(v.why);
+    const labels = (v.head && v.head.scope && v.head.scope.labels) || [];
+    if (!labels.includes(CONTAINER_LABEL)) return no(`${record} is not scoped to this: its scope needs the label ${CONTAINER_LABEL}`);
+    if (quoteNegated(v.quote)) return no(`the owner's quote in ${record} carries a negation, so it is no yes`);
+  } catch (err) { return no(`${record} could not be checked (${err.message})`); }
+  return { allowed: true, why: null };
+}
 // A role folder's marker says which role its session is. No session writes one with a file tool, in any
 // folder; prepare-role.js writes it. (A marker written by a program the role runs is not blocked here.)
 // The Edit rule alone: Claude Code checks every file-editing tool, Write included, against Edit(path) rules and
@@ -429,12 +455,16 @@ function prepareRole({ projectRoot, instance, teamDir, pluginRoot, productRepo, 
     // every run: a rule the role now needs is taken out again; the user's other rules stay.
     const operatorFacing = OPERATOR_FACING_ROLES.has(role.id);
     const unrestricted = policy.bash.includes('any');
+    const containers = CONTAINER_ROLES.has(role.id) ? containersAllowed(projectRoot, team, verifyRecord) : { allowed: false, why: null };
+    if (containers.why) files.push(`warning: container programs stay refused: ${containers.why}`);
+    const exempt = containers.allowed;
     const want = [
       ...(operatorFacing ? [] : OPERATOR_CHANNEL_TOOLS),
       ...(unrestricted ? [] : LANE_BACKSTOP_DENY.filter((r) => !laneRules.includes(r))),
       ...(role.id === 'delivery-lead' ? [] : MERGE_DENY),
       ...PLUGIN_SCOPE_DENY,
       ...DETACH_DENY,
+      ...(exempt ? [] : CONTAINER_DENY),
       ...MARKER_DENY,
       ...reachDeny(policy.reach || reachOf(role)),
     ];
@@ -552,7 +582,7 @@ function parseArgs(argv) {
 }
 
 // exported before the CLI runs: prepareRole calls ownerApproved through module.exports (a test seam)
-module.exports = { wantedSettings, rolePath, reachDeny, REACH_DENY, OPERATOR_CHANNEL_TOOLS, LANE_BACKSTOP_DENY, MERGE_DENY, prepareRole, markerProblem, callerProblem, callerOf, ownerApproved, permissionLabel, DETACH_DENY, MARKER_DENY, PLUGIN_SCOPE_DENY, staleVersionRule, currentPluginVersion };
+module.exports = { wantedSettings, rolePath, reachDeny, REACH_DENY, OPERATOR_CHANNEL_TOOLS, LANE_BACKSTOP_DENY, MERGE_DENY, prepareRole, markerProblem, callerProblem, callerOf, ownerApproved, permissionLabel, DETACH_DENY, CONTAINER_DENY, CONTAINER_PROGRAMS, MARKER_DENY, PLUGIN_SCOPE_DENY, staleVersionRule, currentPluginVersion };
 
 if (require.main === module) {
   const args = parseArgs(process.argv.slice(2));

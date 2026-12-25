@@ -290,7 +290,7 @@ test('hardening a/b: native deny rules per role, idempotent, keeping the user\'s
   // no role here has a reach lane: browser, desktop and computer-use servers are denied to all (R-05)
   const R = require('./prepare-role.js').REACH_DENY;
   assert.deepEqual(R, ['mcp__Claude_Browser', 'mcp__claude-in-chrome', 'mcp__computer-use', 'mcp__Claude_Code_iOS_Simulator', 'mcp__playwright', 'mcp__chrome-devtools', 'mcp__puppeteer']);
-  const PD = [...require('./prepare-role.js').PLUGIN_SCOPE_DENY, ...require('./prepare-role.js').DETACH_DENY, ...require('./prepare-role.js').MARKER_DENY];
+  const PD = [...require('./prepare-role.js').PLUGIN_SCOPE_DENY, ...require('./prepare-role.js').DETACH_DENY, ...require('./prepare-role.js').CONTAINER_DENY, ...require('./prepare-role.js').MARKER_DENY];
   const deny = (instance) => denyAll(instance).filter((r) => !R.includes(r) && !PD.includes(r));
   for (const i of ['chief-of-staff', 'product-manager', 'delivery-lead', 'builder-1']) assert.deepEqual(denyAll(i).filter((r) => R.includes(r)), R.slice().sort(), i);
   assert.deepEqual(deny('chief-of-staff'), ['Bash(curl:*)', M, MR, 'Bash(git push:*)', 'Bash(rm:*)', 'Bash(sudo:*)', 'Bash(wget:*)'].sort());
@@ -1022,4 +1022,101 @@ test('a role prepared with --team-dir is recognised in that folder from its firs
     assert.equal(SI.identify({ procs: FP.inSession(roleDir) }).kind, 'unclear');
     assert.equal(SI.identify({ procs: FP.inSession(path.join(usual, 'builder-1')) }).kind, 'role');
   } finally { fs.rmSync(usual, { recursive: true, force: true }); }
+});
+
+// 8yno.7: the container and virtual machine programs
+const YES = 'dec-chief-of-staff-000340';
+const YES_SAID = ownerSaid(['containers:allowed'], 'Yes, keep containers for these three');
+// as Claude Code reads a rule: `cmd:*` is the command alone or followed by words, a trailing * any ending
+const refuses = (deny, command) => deny.some((r) => {
+  const m = /^Bash\((.*)\)$/.exec(r);
+  if (!m) return false;
+  if (m[1].endsWith(':*')) { const c = m[1].slice(0, -2); return command === c || command.startsWith(`${c} `); }
+  return m[1].endsWith('*') ? command.startsWith(m[1].slice(0, -1)) : command === m[1];
+});
+function containerWorld({ entry, verifyRecord, add } = {}) {
+  const projectRoot = scratchProjectRepo();
+  const file = path.join(projectRoot, '.delivery', 'team', 'team.json');
+  const set = (containers) => {
+    const team = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (add && !team.roles.some((r) => r.id === add.id)) team.roles.push({ ...add, host: team.roles[0].host });
+    if (containers === undefined) delete team.containers; else team.containers = containers;
+    fs.writeFileSync(file, JSON.stringify(team, null, 2));
+  };
+  set(entry);
+  const teamDir = fs.mkdtempSync(path.join(os.tmpdir(), 'team-'));
+  const prep = (instance) => {
+    const { roleDir, files } = prepareRole({ projectRoot, instance, teamDir, pluginRoot: PLUGIN_ROOT, user: 'tester', verifyRecord });
+    const sf = path.join(roleDir, '.claude', 'settings.local.json');
+    return { sf, files, deny: JSON.parse(fs.readFileSync(sf, 'utf8')).permissions.deny || [] };
+  };
+  return { set, prep };
+}
+const EVERY = ['chief-of-staff', 'product-manager', 'delivery-lead', 'builder-1', 'spike-researcher', 'staffing', 'progress-observer'];
+const EXEMPT = ['delivery-lead', 'builder-1'];
+
+test('containers: every role is refused each program by name and by each usual path, and not a command that only names one', () => {
+  const PR = require('./prepare-role.js');
+  const names = ['docker', 'docker-compose', 'podman', 'podman-compose', 'nerdctl', 'buildah', 'ctr', 'runc', 'crun', 'incus', 'lxc', 'lxd', 'kvm', 'virsh', 'virt-install', 'dockerd', 'containerd', 'qemu-system-x86_64', 'qemu-system-aarch64'];
+  const dirs = ['', '/usr/bin/', '/usr/local/bin/', '/bin/', '/usr/sbin/', '/sbin/', '/snap/bin/'];
+  const w = containerWorld();
+  for (const role of EVERY) {
+    const { deny } = w.prep(role);
+    for (const d of dirs) for (const n of names) assert.ok(refuses(deny, `${d}${n} --version`), `${role}: ${d}${n}`);
+    for (const fine of ['echo docker', 'grep -r podman docs', 'git log --grep=incus', 'dockerfile-lint Dockerfile', 'lxc-notes', 'bd show docker']) assert.ok(!refuses(deny, fine), `${role}: ${fine}`);
+  }
+  assert.ok(PR.CONTAINER_DENY.includes('Bash(docker:*)'));
+});
+
+test('containers: the owner\'s verified yes leaves the rules out for the three roles only, and taking it back brings them back', () => {
+  const w = containerWorld({ entry: { record: YES }, verifyRecord: fakeVerify([YES], YES_SAID) });
+  const mine = ['Bash(docker:*)', 'Bash(npm publish:*)'];
+  for (const role of EVERY) assert.equal(refuses(w.prep(role).deny, 'docker ps'), !EXEMPT.includes(role), role);
+  // the owner's own rules stay, with the yes and without it
+  const b = w.prep('builder-1');
+  const s = JSON.parse(fs.readFileSync(b.sf, 'utf8'));
+  s.permissions.deny.push(...mine);
+  fs.writeFileSync(b.sf, JSON.stringify(s));
+  for (const r of mine) assert.ok(w.prep('builder-1').deny.includes(r), r);
+  assert.ok(!refuses(w.prep('builder-1').deny, 'podman ps'));
+  w.set(undefined);
+  for (const role of EXEMPT) assert.ok(refuses(w.prep(role).deny, 'podman ps'), role);
+  for (const r of mine) assert.ok(w.prep('builder-1').deny.includes(r), r);
+});
+
+test('containers: a Reality Checker keeps them on the yes, and is refused without it', () => {
+  const w = containerWorld({ entry: { record: YES }, verifyRecord: fakeVerify([YES], YES_SAID), add: { id: 'reality-checker', brief: 'delivery/reality-checker', host: 'pc', model: 'sonnet' } });
+  assert.ok(!refuses(w.prep('reality-checker').deny, 'docker ps'));
+  w.set(undefined);
+  assert.ok(refuses(w.prep('reality-checker').deny, 'docker ps'));
+});
+
+test('containers: a yes without a record, with a false one, or written by hand is not believed', () => {
+  const said = ownerSaid(['containers:allowed'], 'No, do not keep containers for them');
+  const cases = [
+    [true, fakeVerify([YES], YES_SAID), 'a bare yes'],
+    [{}, fakeVerify([YES], YES_SAID), 'no record'],
+    [{ record: 'yes' }, fakeVerify([YES], YES_SAID), 'not an id'],
+    [{ record: YES }, fakeVerify([]), 'does not verify'],
+    [{ record: YES }, fakeVerify([YES], ownerSaid(['containers:no'], 'Yes, keep containers')), 'another label'],
+    [{ record: YES }, fakeVerify([YES], said), 'the owner said no'],
+    [{ record: YES }, fakeVerify([YES], { ok: true, chain: [{ kind: 'record', quote: 'Yes, keep containers', scope: { beads: [], labels: ['containers:allowed'], initiatives: [] } }, { kind: 'input', source: 'agent', text: 'Yes, keep containers' }] }), 'labelled, and no words of the owner'],
+    [{ record: YES }, fakeVerify([YES], { ...YES_SAID, notes: ['superseded by dec-chief-of-staff-000999'] }), 'replaced by a later decision'],
+  ];
+  for (const [entry, verifyRecord, what] of cases) {
+    const w = containerWorld({ entry, verifyRecord });
+    for (const role of EXEMPT) {
+      const r = w.prep(role);
+      assert.ok(refuses(r.deny, 'docker ps'), `${what}: ${role}`);
+      assert.ok(r.files.some((f) => /^warning: container programs stay refused: /.test(f)), `${what}: ${r.files.join('\n')}`);
+    }
+  }
+});
+
+test('containers: one team\'s yes leaves another team its rules', () => {
+  const verifyRecord = fakeVerify([YES], YES_SAID);
+  const allowed = containerWorld({ entry: { record: YES }, verifyRecord });
+  const other = containerWorld({ verifyRecord });
+  assert.ok(!refuses(allowed.prep('builder-1').deny, 'docker ps'));
+  assert.ok(refuses(other.prep('builder-1').deny, 'docker ps'));
 });
