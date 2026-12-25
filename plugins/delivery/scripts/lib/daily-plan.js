@@ -183,10 +183,10 @@ function facts(root, { bd, team, now, gh, ci, budget, budgetOpts, verifyRecord, 
   const regs = A.registers(root, { bd, verifyRecord });
   const unknowns = [];
   for (const slug of initiatives(root)) {
-    for (const a of regs.rowsFor(slug).filter((x) => x.kind === 'external-host' && (x.status !== 'observed' || !x.acked) && x.criteria.length)) {
+    for (const a of regs.rowsFor(slug).filter((x) => x.kind === 'external-host' && (x.status !== 'observed' || !x.acked) && A.waiting(x, slug, stories).length)) {
       const spike = a.spike || A.spikeIdFor((team && team.prefix) || 'x', slug, a.id);
       // assumption ids restart per initiative: the item is <initiative>/<id>, its spike an alias
-      unknowns.push({ a, slug, spike, plain: a.criteria.map((c) => A.plainLine(titles.get(c.story) || 'A story not yet written up', a)) });
+      unknowns.push({ a, slug, spike, plain: A.waiting(a, slug, stories).map((c) => A.plainLine(titles.get(c.story) || 'A story not yet written up', a)) });
     }
   }
   const covered = new Set(unknowns.map((u) => u.spike));
@@ -249,7 +249,7 @@ function roleOfInstance(team, instance) {
   return i ? i.role.id : DM;
 }
 // section 0: stalls due now, each routed to the session the watchdog wakes for it
-const stallRef = (s) => s.bead || (s.kind === 'limit' ? `limit:${s.target}` : s.kind);
+const stallRef = (s) => s.bead || (['limit', 'waits'].includes(s.kind) ? `${s.kind}:${s.target}` : s.kind);
 function stallItems(f) {
   return (f.stalls || []).filter((s) => !s.scheduled).map((s) => ({ section: 0, kind: 'stall', fn: 'stall', ref: stallRef(s), key: `stall:${stallRef(s)}`, role: roleOfInstance(f.team, s.target), instance: s.target, action: s.line, plain: s.plain, match: [stallRef(s)] }));
 }

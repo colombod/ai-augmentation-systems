@@ -179,6 +179,8 @@ function transcriptFiles(root) {
   let roster = { instances: {} };
   try { roster = require('./roster.js').readRoster(root); } catch (err) { roster = { instances: {} }; }
   const dirs = new Set(Object.values(roster.instances || {}).map((e) => e && e.transcript_path).filter((p) => typeof p === 'string' && p).map((p) => path.dirname(p)));
+  // and the folders of the roles that never registered, found as every reader finds them (lib/roster.js)
+  try { const RO = require('./roster.js'); for (const e of Object.values(RO.current(root).instances)) if (e.read && !e.registered) for (const d of RO.transcriptDirs(e.role_dir)) dirs.add(d); } catch (err) { /* the roster's own */ }
   const files = [];
   for (const dir of dirs) {
     let names = [];

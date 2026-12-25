@@ -763,7 +763,7 @@ function installRole(root, o = {}, { env = process.env, home = os.homedir(), exe
   // a stale holder (idle, the only open session, not live on the roster) does not hold the start back: the
   // unit starts now and its run-session replaces that session (team-runtime-25), the owner told first
   let roster = null;
-  try { const r = require('./lib/roster.js').readRoster(root); roster = r.recovered_from ? null : r.instances; } catch (err) { roster = null; }
+  try { const r = require('./lib/roster.js').current(root, { team: t.team, live: listed, env: { ...env, HOME: home } }); roster = r.recovered_from ? null : r.instances; } catch (err) { roster = null; }
   const holder = Array.isArray(lives) && lives.length && roster ? OS.staleHolder(t.x.instance, { sessions: lives, roster, staleMs: OS.staleMsOf(root), now: now ? Date.parse(now) : Date.now() }) : null;
   // a start that adds a server (no session of it open) is counted against the host's role-session limit
   // first (lib/host-capacity.js): over it, or with no count, the unit is enabled and not started now
@@ -924,9 +924,9 @@ function staleReplace(root, { hm, a, running, match, already, name, row, env, li
   const RO = require('./lib/roster.js');
   const nowMs = now ? Date.parse(now) : Date.now();
   const staleMs = OS.staleMsOf(root);
-  const rosterNow = () => { const r = RO.readRoster(root); return r.recovered_from ? null : r.instances; };
+  const rosterNow = (open) => { const r = RO.current(root, { live: open, env: { ...env, HOME: home } }); return r.recovered_from ? null : r.instances; };
   let roster = null;
-  try { roster = rosterNow(); } catch (err) { roster = null; }
+  try { roster = rosterNow(running); } catch (err) { roster = null; }
   if (!roster) return null;
   const s = OS.staleHolder(hm.instance, { sessions: running, roster, staleMs, now: nowMs });
   if (!s) return null;
@@ -946,7 +946,7 @@ function staleReplace(root, { hm, a, running, match, already, name, row, env, li
   const again = sessionsNow({ env, live });
   if (!Array.isArray(again)) return keep('the open sessions could not be listed again just before the stop');
   let rosterAgain = null;
-  try { rosterAgain = rosterNow(); } catch (err) { rosterAgain = null; }
+  try { rosterAgain = rosterNow(again); } catch (err) { rosterAgain = null; }
   if (!rosterAgain) return keep('the roster could not be read again just before the stop');
   const still = OS.staleHolder(hm.instance, { sessions: again.filter(match), roster: rosterAgain, staleMs, now: nowMs });
   if (!still || still.sessionId !== s.sessionId) return keep('on a fresh read it is no longer the only open session idle and not live on the roster');

@@ -170,9 +170,9 @@ const scopedTo = (head, spikeId, aId) => {
   return (sc.beads || []).includes(spikeId) || (sc.labels || []).some((l) => l === `assumption:${aId}` || l === `spike:${spikeId}`);
 };
 // the acknowledgement of `row` (a result on this chain): newer than it, naming it, by its decision owner
-function ackOf(rows, row, owner, { ownerOk = () => false, spikeId, aId } = {}) {
+function ackOf(rows, row, owner, { ownerOk = () => false, bead, aId } = {}) {
   return rows.find((r) => r.type === 'ack' && r.result === row.id && r.seq > row.seq
-    && (owner === 'owner' ? Boolean(r.record) && ownerOk(r.record, spikeId, aId) : owner ? r.by === owner : ACKERS.includes(r.by))) || null;
+    && (owner === 'owner' ? Boolean(r.record) && ownerOk(r.record, bead.id, aId, bead) : owner ? r.by === owner : ACKERS.includes(r.by))) || null;
 }
 const latestResult = (rows) => [...rows].reverse().find((r) => r.type === 'probe' && r.counts !== false) || null;
 
@@ -208,7 +208,7 @@ function verifyRows(root, bd, slug, rows, { ownerOk } = {}) {
     const a = (a0.retired || []).length && !retiredOk ? { ...live, unverified: `${a0.id}'s links are marked retired with no retire row, so they stay live` } : { ...a0 };
     if (ev.why) return { ...a, status: 'assumed', unverified: `${a.id} says ${a.status}, but ${ev.why}; treated as assumed` };
     const owner = decisionOwner(a, ev.bead);
-    return { ...a, owner, spike: ev.bead.id, acked: Boolean(ackOf(ev.rows, ev.row, owner, { ownerOk, spikeId: ev.bead.id, aId: a.id })) };
+    return { ...a, owner, spike: ev.bead.id, acked: Boolean(ackOf(ev.rows, ev.row, owner, { ownerOk, bead: ev.bead, aId: a.id })) };
   });
 }
 
@@ -226,7 +226,7 @@ function spikeState(root, bead, { a = null, slug = null, bd = null, ownerOk } = 
     if (!ev.why && ev.bead.id === bead.id) result = ev.row;
   }
   const owner = a ? decisionOwner(a, bead) : ownerOf((bead.metadata || {}).decision_owner);
-  const acked = Boolean(result && ackOf(rows, result, owner, { ownerOk, spikeId: bead.id, aId: a ? a.id : null }));
+  const acked = Boolean(result && ackOf(rows, result, owner, { ownerOk, bead, aId: a ? a.id : null }));
   return { id: bead.id, exists: true, result, acked, owner, problem, rows };
 }
 
@@ -291,10 +291,13 @@ function registers(root, { bd, verifyRecord } = {}) {
   const cache = new Map();
   const ownerOk = (() => {
     const seen = new Map();
-    return (rec, spikeId, aId) => {
-      const k = `${rec} ${spikeId} ${aId}`;
+    return (rec, spikeId, aId, bead) => {
+      const C = require('./gate-context.js');
+      const from = C.citedFrom(bead || {}).record_from[rec];
+      const k = `${rec} ${spikeId} ${aId} ${from}`;
       if (!seen.has(k)) {
-        const r = require('./gate-context.js').ownerRecord(root, rec, verifyRecord, { about: { items: [spikeId] } });
+        // as it stands now, also for a closed spike: this is asked for the stories that are still to start
+        const r = C.ownerRecord(root, rec, verifyRecord, { about: { items: [spikeId] }, from });
         seen.set(k, r.ok && scopedTo(r.head, spikeId, aId));
       }
       return seen.get(k);
@@ -326,6 +329,8 @@ function forStory(root, bead, { bd, team, verifyRecord, storyId, atClaim = false
 
 // The Chief of Staff's lines: what waits on a check of the outside world, or on a decision
 const lowerFirst = (s) => (/^[A-Z][a-z]*(?=\s|$)/.test(s) ? s[0].toLowerCase() + s.slice(1) : s);
+// the criteria that wait on an assumption: one that was observed waits on a decision only, and a closed story on none
+const waiting = (a, slug, stories) => (a.status !== 'observed' ? a.criteria : a.criteria.filter((c) => !stories.some((b) => b.status === 'closed' && G.initiativeOf(b) === slug && String((b.metadata || {}).story) === c.story)));
 function plainLine(title, a) {
   const what = lowerFirst(String(a.statement || '').replace(/\.\s*$/, ''));
   if (a.status === 'refuted') return `${title}: on hold until the design changes: we checked, and it is not true that ${what}`;
@@ -334,4 +339,4 @@ function plainLine(title, a) {
 }
 
 module.exports = { KINDS, STATUSES, HEADER, PROBERS, ACKERS, TWIN_KINDS, OWNER_WORD, fileOf, ownerOf, criteriaOf, parseRegister, loadRegister, renderRow, writeRow, nextId, linksFor,
-  spikeIdFor, prefixOf, forStory, registers, verifyRows, evidenceOf, ackOf, decisionOwner, scopedTo, latestResult, readRecording, recordingProblem, observationProblem, spikeState, storyFindings, andonOf, areaAndon, plainLine };
+  spikeIdFor, prefixOf, forStory, registers, verifyRows, evidenceOf, ackOf, decisionOwner, scopedTo, latestResult, readRecording, recordingProblem, observationProblem, spikeState, storyFindings, andonOf, areaAndon, plainLine, waiting };

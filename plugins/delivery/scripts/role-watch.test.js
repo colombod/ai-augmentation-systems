@@ -249,25 +249,31 @@ test('a session stopped on the usage limit is reported with its resume time, not
   assert.deepEqual([of(free, 'builder-1').action.kind, of(free, 'builder-1').action.to], ['reassign', 'builder-3']);
 });
 
-test('a holder that is not running and has not moved its own work is restarted; one still running is raised', () => {
+test('a holder that is not running and has not moved its own work is restarted; one whose wake still runs and writes nothing is raised; one at work is left to it', () => {
   const now = '2026-11-03T02:00:00Z';
   const beads = [{ id: 'ex-a', status: 'in_progress', assignee: 'dev@pc/builder-1', updated_at: '2026-11-02T22:00:00Z' }];
   assert.equal(of(RW.pass(facts({ now, beads, prs: [] })), 'builder-1').action.kind, 'restart');
-  const sessions = sessionsAt('2026-11-03T01:58:00Z');
+  // it wrote two minutes ago: at work, whatever its item says
+  const at = of(RW.pass(facts({ now, beads, prs: [], sessions: withB3(sessionsAt('2026-11-03T01:58:00Z'), now), builders: ['builder-1', 'builder-3'] })), 'builder-1');
+  assert.deepEqual([at.moving, at.fails], [true, []]);
+  const sessions = sessionsAt(EVENING);
+  const wake = { wakes: [{ type: 'wake', at: '2026-11-03T01:00:00Z', instance: 'builder-1', keys: [], pid: 7 }], alive: () => true };
   // the only builder: nobody can take it, so the blocker is raised
-  const running = of(RW.pass(facts({ now, beads, prs: [], sessions, builders: ['builder-1'] })), 'builder-1');
+  const running = of(RW.pass(facts({ now, beads, prs: [], sessions, ...wake, builders: ['builder-1'] })), 'builder-1');
   assert.equal(running.running, true);
   assert.equal(running.action.kind, 'raise');
   // a free builder takes it instead
-  const handed = of(RW.pass(facts({ now, beads, prs: [], sessions: withB3(sessions, now), builders: ['builder-1', 'builder-3'] })), 'builder-1');
+  const handed = of(RW.pass(facts({ now, beads, prs: [], sessions: withB3(sessions, now), ...wake, builders: ['builder-1', 'builder-3'] })), 'builder-1');
   assert.deepEqual([handed.action.kind, handed.action.to], ['reassign', 'builder-3']);
 });
 
 test('the pass names no reassignment the role gate would refuse: what another builder may not take stays, is released or is raised', () => {
   const now = '2026-11-03T02:00:00Z';
   const held = (id, status = 'in_progress') => ({ id, status, priority: 0, assignee: 'dev@pc/builder-1', updated_at: '2026-11-02T22:00:00Z' });
-  const sessions = withB3(sessionsAt('2026-11-03T01:58:00Z'), now);
-  const act = (over) => of(RW.pass(facts({ now, prs: [], sessions, builders: ['builder-1', 'builder-3'], ...over })), 'builder-1').action;
+  const sessions = withB3(sessionsAt(EVENING), now);
+  // a wake of it still runs and writes nothing
+  const wake = { wakes: [{ type: 'wake', at: '2026-11-03T01:00:00Z', instance: 'builder-1', keys: [], pid: 7 }], alive: () => true };
+  const act = (over) => of(RW.pass(facts({ now, prs: [], sessions, ...wake, builders: ['builder-1', 'builder-3'], ...over })), 'builder-1').action;
   const only = { mayTake: (b) => b.id === 'ex-a' };
   const none = { mayTake: () => false };
   const beads = [held('ex-a'), held('ex-b')];
@@ -302,11 +308,11 @@ test('watchdog.js pass runs in a role session, reads the roster and the wake log
   const env = { ...process.env, DELIVERY_ROLE: DM, BD_FAKE_STORE: h.store, PATH: `${path.join(__dirname, 'testing')}${path.delimiter}${process.env.PATH}` };
   const bd = require('./lib/bd.js').makeBd({ cwd: h.root, env });
   // read-only first: the fake bd stamps a note with the real clock, which would move the bead
-  const json = JSON.parse(watchdog.main(['pass', '--json'], { cwd: h.root, env, now: '2026-11-03T02:00:00Z', live: null, bd }).out);
+  const json = JSON.parse(watchdog.main(['pass', '--json'], { cwd: h.root, env, now: '2026-11-03T02:00:00Z', live: [], bd }).out);
   assert.deepEqual(json.instances.map((x) => [x.instance, x.running, x.moving, x.wasted]), [['builder-1', false, false, 1], ['builder-2', true, true, 0]]);
   assert.equal(json.noted, null, 'without --record nothing is written');
   assert.ok(!fs.existsSync(RW.file(h.root)));
-  const out = watchdog.main(['pass', '--record'], { cwd: h.root, env, now: '2026-11-03T02:00:00Z', live: null, bd });
+  const out = watchdog.main(['pass', '--record'], { cwd: h.root, env, now: '2026-11-03T02:00:00Z', live: [], bd });
   assert.equal(out.code, 0, out.out);
   assert.match(out.out, /^1\. Yours first: nothing waits on you\.$/m);
   assert.match(out.out, /- builder-1: running no, moving no, wasted wakes 1 of 1 today; holds ex-a$/m);

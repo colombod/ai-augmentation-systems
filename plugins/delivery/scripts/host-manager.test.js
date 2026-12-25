@@ -2516,13 +2516,17 @@ const otherServers = (n, extra = []) => () => ['  1 /sbin/init', ...Array.from({
 // team-runtime-25: a stale holder (the role's only open session, idle, not live on the roster within the quiet
 // time, stall_hours, 2 h by default) no longer holds the Chief of Staff's unit back: its run-session replaces
 // it, the owner told first that unread messages are lost. A busy or live session keeps exit 3 as before.
-function staleHolderRun({ status = 'idle', seen = 'old', again, list, serverCg = '0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-term-1.scope\n', cap, ps } = {}) {
+// when the open session last did something, for a run with the machine's Claude configuration or its home's
+function wroteAt(m, at) { for (const c of [m.config, path.join(m.home, '.claude')]) require('./testing/transcript-at.js').transcriptAt(c, m.alpha.dir('chief-of-staff'), 'c-old', at); }
+const OLD = Date.parse(T0) - 3 * 3600 * 1000;
+function staleHolderRun({ status = 'idle', seen = 'old', again, list, wrote, serverCg = '0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-term-1.scope\n', cap, ps } = {}) {
   const m = machine();
   if (cap) capServers(m, cap);
   const env = { DELIVERY_HOST: 'pc', PATH: '/usr/bin', USER: 'dev', CLAUDE_CONFIG_DIR: m.config, DELIVERY_ROLE: 'chief-of-staff' };
   const old = { sessionId: 'c-old', pid: 7100, cwd: m.alpha.dir('chief-of-staff'), name: 'chief-of-staff@alpha', status };
   // its roster entry: last seen three hours before now (older than the 2 h window), or now
   if (seen) require('./lib/roster.js').registerInstance(m.alpha.root, { instance: 'chief-of-staff', session_id: 'c-old', host: 'pc', role_dir: m.alpha.dir('chief-of-staff'), now: seen === 'old' ? new Date(Date.parse(T0) - 3 * 3600 * 1000).toISOString() : T0 });
+  if (wrote !== null) wroteAt(m, wrote || (seen && seen !== 'old' ? Date.parse(T0) : OLD));
   const reads = list !== undefined ? [list] : [[old], again === undefined ? [old] : again];
   let k = 0;
   const order = [];
@@ -2584,11 +2588,29 @@ test('unreadable session list replaces nothing', () => {
   assert.deepEqual([t.order, t.replaced], [[], []]);
 });
 
+test('an idle session that worked an hour ago is not replaced though the roster is weeks old; nor is one nobody can read', () => {
+  const recent = staleHolderRun({ wrote: Date.parse(T0) - 3600 * 1000 });
+  assert.equal(recent.r.code, 3, recent.r.out);
+  assert.deepEqual([recent.order, recent.replaced], [[], []]);
+  const unread = staleHolderRun({ wrote: null });
+  assert.equal(unread.r.code, 3, unread.r.out);
+  assert.deepEqual([unread.order, unread.replaced], [[], []]);
+  const m = machine();
+  cosMarker(m);
+  wroteAt(m, Date.parse(T0) - 3600 * 1000);
+  require('./lib/roster.js').registerInstance(m.alpha.root, { instance: 'chief-of-staff', session_id: 'c-older', host: 'pc', role_dir: m.alpha.dir('chief-of-staff'), now: new Date(OLD).toISOString() });
+  const warned = [];
+  const r = m.run(['install-role', '--project', m.alpha.root], { live: [{ sessionId: 'c-old', cwd: m.alpha.dir('chief-of-staff'), name: 'chief-of-staff@alpha', status: 'idle' }], now: T0, warn: (l) => warned.push(l) });
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(warned, [], 'nobody is told that it will be replaced');
+});
+
 test('install-role starts the unit past a stale holder and says what is lost', () => {
   const m = machine();
   cosMarker(m);
   const holder = [{ sessionId: 'c-old', cwd: m.alpha.dir('chief-of-staff'), name: 'chief-of-staff@alpha', status: 'idle' }];
   require('./lib/roster.js').registerInstance(m.alpha.root, { instance: 'chief-of-staff', session_id: 'c-old', host: 'pc', role_dir: m.alpha.dir('chief-of-staff'), now: new Date(Date.parse(T0) - 3 * 3600 * 1000).toISOString() });
+  wroteAt(m, OLD);
   // the warning is said before the unit is started, never only in the result afterwards
   const warned = [];
   const r = m.run(['install-role', '--project', m.alpha.root], { live: holder, now: T0, warn: (l) => warned.push({ line: l, calls: m.sd.calls.slice() }) });
@@ -2654,6 +2676,7 @@ test('stale replace at the limit', () => {
   capServers(m, 3);
   const holder = [{ sessionId: 'c-old', cwd: m.alpha.dir('chief-of-staff'), name: 'chief-of-staff@alpha', status: 'idle' }];
   require('./lib/roster.js').registerInstance(m.alpha.root, { instance: 'chief-of-staff', session_id: 'c-old', host: 'pc', role_dir: m.alpha.dir('chief-of-staff'), now: new Date(Date.parse(T0) - 3 * 3600 * 1000).toISOString() });
+  wroteAt(m, OLD);
   const r = m.run(['install-role', '--project', m.alpha.root], { live: holder, now: T0, ps: otherServers(3), warn: () => {} });
   assert.equal(r.code, 0, r.out);
   assert.ok(m.sd.calls.includes(`systemctl --user enable --now ${cosUnit(m)}`), m.sd.calls.join(' | '));

@@ -41,7 +41,8 @@ function described(sessions) {
 // the role's one Remote Control place without doing the team's work. Each open session of the instance as
 // { session, kind }: 'busy' (not idle between turns), 'live' (idle, its roster entry live) or 'stale'.
 // null when the open sessions could not be listed: nothing is a stale holder then.
-// roster: the roster's instances map; staleMs: the window (staleMsOf); now: ms or an ISO time; sessions:
+// An entry that could not be read (unread) is never stale: nothing is stopped on a guess.
+// roster: the roster's instances map, as lib/roster.js current reads it (what is registered may be weeks old); staleMs: the window (staleMsOf); now: ms or an ISO time; sessions:
 // the instance's open sessions when the caller matched them itself (run-session matches by its unit's
 // session name too), in place of liveOf over live.
 function holders(instance, { roleDir, live, prefix = null, roster = {}, staleMs, now = Date.now(), sessions } = {}) {
@@ -52,7 +53,7 @@ function holders(instance, { roleDir, live, prefix = null, roster = {}, staleMs,
   return mine.map((s) => {
     if (s.status !== 'idle') return { session: s, kind: 'busy' };
     const own = Boolean(e) && Boolean(s.sessionId) && (e.session_id === s.sessionId || e.remote_session_id === s.sessionId);
-    return { session: s, kind: own && RO.isLive(e, { now, staleMs }) ? 'live' : 'stale' };
+    return { session: s, kind: (own && RO.isLive(e, { now, staleMs })) || (e && e.unread) ? 'live' : 'stale' };
   });
 }
 

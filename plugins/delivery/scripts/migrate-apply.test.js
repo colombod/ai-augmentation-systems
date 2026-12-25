@@ -392,7 +392,7 @@ function staleRevive() {
 }
 test('stale holder step asks and defaults to no', async () => {
   const holder = (m) => [{ sessionId: 's1', cwd: m.dir('builder'), status: 'idle' }];
-  const setup = () => { const m = machine({ ids: ['builder'], stale: [] }); m.roster({ builder: { session_id: 's1', plugin_version: VERSION, role_dir: m.dir('builder'), last_seen: new Date(Date.now() - 3 * 3600 * 1000).toISOString() } }); return m; };
+  const setup = () => { const m = machine({ ids: ['builder'], stale: [] }); m.roster({ builder: { session_id: 's1', plugin_version: VERSION, role_dir: m.dir('builder'), last_seen: new Date(Date.now() - 3 * 3600 * 1000).toISOString() } }); require('./testing/transcript-at.js').transcriptAt(m.env.CLAUDE_CONFIG_DIR, m.dir('builder'), 's1', Date.now() - 3 * 3600 * 1000); return m; };
   const LOST = 'Messages sent to builder that it has not read yet are lost when it is replaced; the new session starts without them.';
   // an empty line, "yes please", "no": only the plan is read, nothing is replaced
   for (const answer of ['', 'yes please', 'no']) {
@@ -417,6 +417,7 @@ test('stale holder step asks and defaults to no', async () => {
   for (const [label, instances] of [['no entry', () => ({})], ['no session id', (mm) => ({ builder: { plugin_version: VERSION, role_dir: mm.dir('builder') } })]]) {
     const m3 = machine({ ids: ['builder'], stale: [] });
     m3.roster(instances(m3));
+    require('./testing/transcript-at.js').transcriptAt(m3.env.CLAUDE_CONFIG_DIR, m3.dir('builder'), 's1', Date.now() - 3 * 3600 * 1000);
     const rv3 = staleRevive();
     const r3 = await m3.run(['y'], { live: holder(m3), relist: () => holder(m3), revive: rv3.fn, reviveOps: () => ({}) });
     assert.deepEqual(r3.asked.map((x) => x.trim()), ['Replace builder? [y/N]'], label);

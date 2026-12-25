@@ -308,6 +308,9 @@ test('review.js look-back: a text for a new subagent, the facts for it alone, an
   for (const re of [/read names what the facts did not print: rv-99/, /read lacks or-2, or-3, or-4/, /4 lessons/, /owner 1: "teaches"/, /owner 1: "became"/, /lesson 1 lacks cause/, /lesson 1: "item" is the open item/, /evidence of lesson 2 names .*ev-made-up-1/, /repeats the owner's own words/]) assert.match(bad.out, re);
   assert.equal(R.read(w.root, 'look-back').rows.length, 0);
   assert.equal((await w.sprint(['or-8'], 9)).code, 1);
+  // a decision of this project's own exists for it only while the owner has not taken it back
+  const became = (notes) => /owner 1: "became"/.test(look(w, ['record', ...names(4), findings(w, { read: [], owner: [{ teaches: 'an answer has to stay found', became: 'dec-x-1' }], lessons: [] })], { verifyRecord: () => ({ ok: true, notes }) }).out);
+  assert.deepEqual([became([]), became(['dec-x-1 was revoked by rev-x-2 at 2026-10-13T09:00:00Z'])], [false, true]);
 
   const ok = look(w, ['record', ...names(4), findings(w, { read: [...names(4), 'rv-7-delivery-lead-2'], owner: [{ teaches: `cooks at ${['', 'home', 'someone', 'x'].join('/')} notice a missing line at once`, became: 'or-9' }, { teaches: 'an answer has to stay found', became: 'not done: the list ships next' }], lessons: [{ ...LESSON, evidence: ['ev-or-3-1'], state: 'proven', words: PLAIN }] })], { now: s.soon(100) });
   assert.equal(ok.code, 0, ok.out);
