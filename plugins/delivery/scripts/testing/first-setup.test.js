@@ -132,6 +132,7 @@ test('first-setup: another commit, a failed run and a missing step are no proof'
   assert.equal(of([]), 'not proven');
   assert.equal(of([{ ...done, headSha: other }]), 'not proven');
   assert.equal(of([{ ...done, status: 'in_progress', conclusion: '' }]), 'not proven');
+  assert.match(P.verdict(sha, [{ ...done, status: 'in_progress', conclusion: '' }], () => '').why, /has not finished/);
   for (const conclusion of ['cancelled', 'timed_out', 'skipped']) assert.equal(of([{ ...done, conclusion }]), 'not proven', conclusion);
   assert.equal(of([{ ...done, conclusion: 'failure' }]), 'failed');
   // the newest run of the commit speaks for it
