@@ -135,7 +135,15 @@ function stopProduct(root, { who, includeSelf, own, only, deps }) {
 const TEAM_FILE = '.delivery/team/team.json';
 // The team.json a project committed (git HEAD), parsed; throws when there is none to read.
 function committedTeam(root, deps = {}) {
-  const show = deps.gitShow || ((r) => require('child_process').execFileSync('git', ['-C', r, 'show', `HEAD:${TEAM_FILE}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 10000 }));
+  // the git and the environment lib/session-identity.js reads a committed manifest with: no variable of the command's
+  const show = deps.gitShow || ((r) => {
+    const SI = require('./session-identity.js');
+    const bin = SI.trustedGit(process.env.PATH);
+    if (!bin) throw new Error('there is no git here');
+    const out = SI.gitRunner(bin)(r, ['show', `HEAD:./${TEAM_FILE}`]);
+    if (out.status !== 0) throw new Error(out.stderr.trim() || 'git did not run');
+    return out.stdout;
+  });
   const team = JSON.parse(show(root));
   if (!team || typeof team !== 'object' || Array.isArray(team)) throw new Error('not an object');
   return team;

@@ -50,7 +50,7 @@ function defaultGit(args) {
 
 function defaultCheckOf(root, bead, { bd, team, verifyRecord }) {
   const C = require('./gate-context.js');
-  const inp = { ...C.gateInputs(root, bead, { bd, team }), recordOk: C.recordChecker(root, verifyRecord) };
+  const inp = { ...C.gateInputs(root, bead, { bd, team }), recordOk: C.recordChecker(root, verifyRecord, bead) };
   return require('../evidence.js').done(bead, inp);
 }
 

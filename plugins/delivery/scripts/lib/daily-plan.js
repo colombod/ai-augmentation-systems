@@ -213,8 +213,8 @@ function facts(root, { bd, team, now, gh, ci, budget, budgetOpts, verifyRecord, 
   const next = ranked.filter((r) => W.offered(r, byId.get(r.id)) && admitted(r)).slice(0, 3);
   const prs = must(() => require('../team-status.js').reviewStatus(root, { team, gh }), 'the review records');
   // checked on the customer's app: the done gate's own verdict on the evidence (B1)
-  const recordOk = C.recordChecker(root, verifyRecord);
   const checked = (b) => G.stateOf(b) === 'verified' && safe(() => {
+    const recordOk = C.recordChecker(root, verifyRecord, b);
     const inp = C.gateInputs(root, b, { team });
     if (inp.evidenceProblem || G.scopeDrift(inp.story, b) || G.beadCriteriaDrift(inp.checkStory, b, inp.checkScript, inp.rows, recordOk)) return false;
     const d = G.doneCheck({ story: inp.checkStory, bead: b, rows: inp.rows, surface: inp.surface, noSurface: inp.noSurface, instances: inp.instances, recordOk, script: inp.checkScript });

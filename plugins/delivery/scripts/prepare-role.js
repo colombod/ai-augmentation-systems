@@ -110,7 +110,7 @@ function ownerApproved(projectRoot, role, verifyRecord) {
     const broad = permissionRuleProblem(allow);
     if (broad) { out.refused.push({ allow, why: broad }); continue; }
     if (!p.record) { out.refused.push({ allow, why: 'it cites no owner record' }); continue; }
-    const v = ownerRecord(projectRoot, String(p.record), verifyRecord);
+    const v = ownerRecord(projectRoot, String(p.record), verifyRecord, { about: { project: true } });
     if (!v.ok) { out.refused.push({ allow, why: v.why }); continue; }
     const want = permissionLabel(role.id, allow);
     const labels = (v.head && v.head.scope && Array.isArray(v.head.scope.labels)) ? v.head.scope.labels : [];

@@ -68,7 +68,7 @@ const negated = (q) => { let neg; try { ({ hasNegation: neg } = require('./lib/o
 function consent(root, id, verifyRecord, host) {
   const verify = verifyRecord || require('./lib/operator-records.js').verifyRecord;
   let chain = [];
-  const v = ownerRecord(root, id, (r, i) => { const out = verify(r, i, { noLedger: true }); chain = (out && Array.isArray(out.chain)) ? out.chain : []; return out; });
+  const v = ownerRecord(root, id, (r, i) => { const out = verify(r, i, { noLedger: true }); chain = (out && Array.isArray(out.chain)) ? out.chain : []; return out; }, { about: { not: 'a drill rests on a record of this project\'s own, which one yes cannot give to two projects' } });
   if (!v.ok) return v;
   const want = DRILL_LABEL(host);
   const labels = (v.head && v.head.scope && Array.isArray(v.head.scope.labels)) ? v.head.scope.labels : [];
@@ -272,7 +272,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, now, verifyRecord,
 }
 
 // Exports come first so a module that requires this file sees them even while main runs.
-module.exports = { main, parse };
+module.exports = { main, parse, consent };
 
 if (require.main === module) {
   let r;

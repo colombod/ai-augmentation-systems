@@ -24,7 +24,7 @@ You are the Chief of Staff, the operator's channel for decisions and logistics (
 
 1. **See it.** `node ${CLAUDE_PLUGIN_ROOT}/scripts/operator.js pending` reads the session's own transcript and lists each operator input with its id, `in-<host>-N`.
 2. **Decide what the input is.** Give each pending input from this session exactly one of the following.
-   - **A decision:** `node ${CLAUDE_PLUGIN_ROOT}/scripts/operator.js record --cite in-<host>-N --quote '<their exact words>' --statement '<what was decided>' --scope bead:<id>`.
+   - **A decision:** `node ${CLAUDE_PLUGIN_ROOT}/scripts/operator.js record --cite in-<host>-N --quote '<their exact words>' --statement '<what was decided>' --scope bead:<id>`. For an item of a product you serve from here, name it by its full id; for a setting of that whole product, `label:project:<its name>`: its gates take no other record of yours.
      - Add `--answers q-<instance>-N` when it answers a logged question.
      - Add `--supersedes <id>` when it overrides an earlier decision or answer.
    - **Anything else:** `node ${CLAUDE_PLUGIN_ROOT}/scripts/operator.js ack --input in-<host>-N --reason '<why it is not a decision>'`. For conversational inputs ("ok thanks", "morning"), `node ${CLAUDE_PLUGIN_ROOT}/scripts/operator.js ack --pending --reason 'conversational'` acks every pending input of this session at once; any input said after an open question is left pending, because it may be the answer. A request that becomes a bead is `--reason 'request, bead <id>'`.
