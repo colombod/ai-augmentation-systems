@@ -1,4 +1,5 @@
 // The watchdog reads who works from this host, not from what sessions registered weeks ago (459t.29).
+require('./testing/role-env.js').clearRoleEnv();
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -121,7 +122,14 @@ test('what could not be read is said: the role is called neither idle nor fine, 
   require('./lib/reviews.js').append(g.root, 1, { type: 'request', at: iso(NOW - 24 * H), by: DM, head: 'a'.repeat(40), beads: ['ex-pr'], owner: 'builder-1' }, { instance: DM });
   const kinds = (live) => check(g, live, { pulls: new Set([1]) }).stalls.map((s) => s.kind).sort();
   assert.deepEqual(kinds([]), ['manager', 'quiet', 'unclaimed']);
-  assert.deepEqual(kinds(null), []);
+  // that the pull request waits is known without the sessions: it is said, nobody is woken for it, and no stall is recorded
+  assert.deepEqual(kinds(null), ['manager']);
+  const waits = check(g, null, { pulls: new Set([1]) });
+  assert.match(lines(waits), /^Waiting on the Delivery Manager: PR 1 waits for its independent review; whether its session works could not be read\.$/m);
+  assert.doesNotMatch(waits.stalls[0].plain, /stopped|restarted/);
+  assert.deepEqual(WD.plan(waits, { root: g.root, now: iso(NOW), alive: () => false }), { wakes: [], waiting: [], held: [] });
+  WD.recordAll(g.root, waits, [], { now: iso(NOW) });
+  assert.deepEqual(require('./lib/warnings.js').list(g.root), []);
   // a turn just taken is known without the list
   wrote(h, 'builder-1', 'new', NOW - 2 * MIN);
   assert.doesNotMatch(parts(check(h, null)), /builder-1/);
@@ -163,6 +171,28 @@ test('a closed pull request is no work; where GitHub cannot be read that is said
   assert.deepEqual(asked, []);
 });
 
+test('a pull request pushed to after it was sent back waits for a review of its new head, not for its builder', () => {
+  const R = require('./lib/reviews.js');
+  const h = team([held('ex-1', 'builder-1', { updated_at: iso(NOW - 9 * H), created_at: iso(NOW - 9 * H) })]);
+  wrote(h, 'builder-1', 'new', NOW - 40 * MIN);
+  wrote(h, DM, 'dm', NOW - 40 * MIN);
+  const row = (type, more) => R.append(h.root, 1, { type, at: iso(NOW - 24 * H), by: DM, head: 'a'.repeat(40), ...more }, { instance: DM });
+  row('request', { beads: ['ex-1'], owner: 'builder-1' });
+  row('sent-back', { owners: ['builder-1'], reason: 'changes' });
+  const run = (head) => check(h, [open(h, 'builder-1', 'new'), open(h, DM, 'dm')], { pulls: new Map([[1, head]]) });
+  const told = (r) => r.stalls.map((s) => [s.kind, s.target]).filter(([k]) => ['review', 'manager'].includes(k));
+  for (const same of ['a'.repeat(40), null]) assert.deepEqual(told(run(same)), [['review', 'builder-1']], 'the head sent back, or one not known: the builder\'s');
+  const r = run('b'.repeat(40));
+  assert.deepEqual(told(r), [['manager', DM]]);
+  assert.match(lines(r), /^Waiting on the Delivery Manager: PR 1 was sent back, has new commits since and waits for a review of them, and its session/m);
+  assert.match(r.stalls.find((s) => s.kind === 'manager').prompt, /ask for a review of its new head \(review\.js request 1\)/);
+  assert.deepEqual(r.stalls.filter((s) => s.target === 'builder-1'), [], 'its builder is not woken for it');
+  const pass = (head) => RW.pass(RW.read(h.root, { bd: store(h), now: iso(NOW), live: [], pulls: new Map([[1, head]]) }));
+  assert.match(RW.lines(pass('b'.repeat(40))).join('\n'), /PR 1 \(ex-1\) is stale: ask for a review of its new head/);
+  assert.deepEqual(pass('b'.repeat(40)).instances[0].onDm, ['ex-1']);
+  assert.deepEqual(pass('a'.repeat(40)).instances[0].onDm, []);
+});
+
 test('the open pull requests are read from GitHub in one request, or the reason is given', () => {
   const P = require('./lib/gh-pr.js');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-'));
@@ -170,8 +200,8 @@ test('the open pull requests are read from GitHub in one request, or the reason 
   Object.assign(process.env, { PATH: `${path.join(__dirname, 'testing')}${path.delimiter}${process.env.PATH}`, GH_FAKE_STORE: path.join(dir, 's.json'), GH_FAKE_LOG: path.join(dir, 'log') });
   try {
     assert.match(P.openPulls('acme/app').unavailable, /not logged in/);
-    fs.writeFileSync(process.env.GH_FAKE_STORE, JSON.stringify({ repo: 'acme/app', prs: { 1: { state: 'OPEN' }, 2: { state: 'CLOSED' }, 3: { state: 'MERGED' } } }));
-    assert.deepEqual([...P.openPulls('acme/app')], [1]);
+    fs.writeFileSync(process.env.GH_FAKE_STORE, JSON.stringify({ repo: 'acme/app', prs: { 1: { state: 'OPEN', headRefOid: 'b'.repeat(40) }, 2: { state: 'CLOSED' }, 3: { state: 'MERGED' }, 4: { state: 'OPEN' } } }));
+    assert.deepEqual([...P.openPulls('acme/app')], [[1, 'b'.repeat(40)], [4, null]], 'each with its head, null where none is known');
     assert.equal(fs.readFileSync(process.env.GH_FAKE_LOG, 'utf8').trim().split('\n').length, 1);
     assert.match(P.openPulls(null).unavailable, /the product repository is not known/);
   } finally { process.env = was; }
@@ -212,6 +242,8 @@ test('nobody is woken twice for the same work: a role that took its turn is told
   };
   assert.deepEqual(passes((at) => (at.length ? NOW + at[at.length - 1] * MIN + MIN : -Infinity)), [0, 120, 360]);
   assert.deepEqual(passes(() => -Infinity).slice(0, 3), [0, 15, 30]);
+  // the first two wakes missed, the third taken: 2 hours, then 4, not 8 at once
+  assert.deepEqual(passes((at) => (at.length > 2 ? NOW + at[at.length - 1] * MIN + MIN : -Infinity)).slice(0, 4), [0, 15, 30, 150]);
   // its own turn, hours after a wake, is activity: a wake of weeks ago does not make it silent since then
   WD.log(h.root, { type: 'wake', at: iso(NOW - 20 * 24 * H), instance: 'builder-1', keys: ['assigned:ex-a'], pid: 0 });
   h.setBead('ex-a', (b) => { b.updated_at = b.created_at = iso(NOW - 20 * 24 * H); });
@@ -254,7 +286,77 @@ test('check says in one line whether the automatic job is alive and what its las
   assert.match(watchdog.main(['check'], deps).out, /^The automatic job is not installed here, so it wakes nobody\.$/m);
   WD.ensureDir(h.root);
   fs.writeFileSync(path.join(h.root, WD.REL, 'installed.json'), JSON.stringify({ kind: 'cron' }));
-  assert.match(watchdog.main(['check'], deps).out, /^The automatic job is installed and has not finished a pass yet\.$/m);
+  assert.match(watchdog.main(['check'], deps).out, /^The automatic job is installed\. No pass recorded yet\.$/m);
   watchdog.main(['run'], deps);
   assert.match(watchdog.main(['check'], deps).out, /^The automatic job last ran at 2026-11-20 12:00 \S+ and woke nobody \(0 waiting, 0 not readable\)\.$/m);
+});
+
+test('the pass moves no work away from a builder that is at work or waits for an answer, though its item has not moved', () => {
+  const old = { updated_at: iso(NOW - 3 * H), created_at: iso(NOW - 9 * H) };
+  const h = team([held('ex-a', 'builder-1', old)]);
+  const pass = (at, status) => {
+    wrote(h, 'builder-1', 'new', at);
+    wrote(h, 'builder-2', 'b2', NOW - H);
+    const p = RW.pass(RW.read(h.root, { bd: store(h), now: iso(NOW), live: [open(h, 'builder-1', 'new', status, NOW - 90 * H), open(h, 'builder-2', 'b2')] }));
+    return { action: (p.instances[0].action || {}).kind || null, lines: RW.lines(p).join('\n') };
+  };
+  assert.equal(pass(NOW - MIN, 'busy').action, null);
+  assert.equal(pass(NOW - 30 * MIN, 'busy').action, null, 'a long command writes nothing meanwhile');
+  assert.equal(pass(NOW - 3 * MIN, 'idle').action, null, 'between two turns');
+  assert.equal(pass(NOW - H, 'idle').action, 'restart', 'one that stopped is still acted on');
+  const w = pass(NOW - 30 * H, 'waiting');
+  assert.equal(w.action, null);
+  assert.match(w.lines, /builder-1: running yes, has waited 30\.0 h for an answer, moving once it is answered/);
+  // nor for wakes that found nothing to do meanwhile
+  for (const m of [50, 40, 30]) WD.log(h.root, { type: 'wake', at: iso(NOW - m * MIN), instance: 'builder-1', keys: ['assigned:ex-a'], pid: 0 });
+  assert.deepEqual([pass(NOW - MIN, 'busy').action, pass(NOW - 3 * H, 'waiting').action], [null, null]);
+});
+
+test('a role that has waited past the stall limit for an answer is said, never read as moving work, and nobody is woken or recorded', () => {
+  const h = team([held('ex-a', 'builder-1', { updated_at: iso(NOW - 40 * H), created_at: iso(NOW - 40 * H) }), held('ex-pr', 'nobody', { status: 'open' })]);
+  require('./lib/reviews.js').append(h.root, 1, { type: 'request', at: iso(NOW - 24 * H), by: DM, head: 'a'.repeat(40), beads: ['ex-pr'], owner: 'builder-2' }, { instance: DM });
+  const run = (hours, dm) => {
+    wrote(h, 'builder-1', 'new', NOW - hours * H);
+    wrote(h, DM, 'dm', dm ? NOW - dm * H : NOW - MIN);
+    return check(h, [open(h, 'builder-1', 'new', 'waiting', NOW - 90 * H), open(h, DM, 'dm', dm ? 'waiting' : 'idle', NOW - 90 * H)], { pulls: new Set([1]) });
+  };
+  assert.deepEqual(run(1).stalls, []);
+  for (const [hours, text] of [[3, '3.0'], [30, '30.0']]) assert.equal(lines(run(hours)), `Waiting for an answer: builder-1 has waited ${text} h for an answer in its session; ex-a waits with it.`);
+  const r = run(3, 20);
+  assert.match(lines(r), /^Waiting for an answer: delivery-lead has waited 20\.0 h for an answer in its session\.$/m);
+  assert.match(lines(r), /^Waiting on the Delivery Manager: PR 1 waits for its independent review; its session waits for an answer itself\.$/m);
+  assert.doesNotMatch(lines(r), /No stall/);
+  assert.deepEqual(WD.plan(r, { root: h.root, now: iso(NOW), alive: () => false }), { wakes: [], waiting: [], held: [] });
+  WD.recordAll(h.root, r, [], { now: iso(NOW) });
+  assert.deepEqual(require('./lib/warnings.js').list(h.root), []);
+});
+
+test('the team status says what could not be read: the open sessions, GitHub', () => {
+  const h = team([held('ex-pr', 'builder-1', { status: 'open' })]);
+  wrote(h, 'builder-1', 'new', NOW - 40 * MIN);
+  require('./lib/reviews.js').append(h.root, 1, { type: 'request', at: iso(NOW - 24 * H), by: DM, head: 'a'.repeat(40), beads: ['ex-pr'], owner: 'builder-1' }, { instance: DM });
+  const TS = require('./team-status.js');
+  const s = TS.teamStatus(h.root, { now: iso(NOW), open: null, bdCheck: () => true, bd: store(h), store: store(h), idleBd: store(h), places: [] });
+  const text = TS.renderStatus(s, h.root);
+  assert.match(text, /^Unreadable: what .*builder-1.* did last \(the open sessions could not be listed/m);
+  assert.match(text, /^Unreadable: whether PR 1 is still open \(/m);
+});
+
+test('a session started in a subfolder of its role is read by its own transcript', () => {
+  const h = team();
+  wrote(h, 'builder-1', 'before', NOW - 9 * H);
+  wrote(h, 'builder-1', 'new', NOW - MIN, undefined, 'product/web');
+  const s = { ...open(h, 'builder-1', 'new'), cwd: path.join(h.roleDir('builder-1'), 'product', 'web') };
+  assert.deepEqual(check(h, [s]).stalls, []);
+  const e = RO.current(h.root, { live: [s] }).instances['builder-1'];
+  assert.deepEqual([e.session_id, e.last_seen, e.unread], ['new', iso(NOW - MIN), undefined]);
+});
+
+test('no test file reaches the claude of the machine: a stand-in is first on its PATH, and once', () => {
+  const RE = require('./testing/role-env.js');
+  const was = process.env.PATH;
+  RE.clearRoleEnv();
+  assert.equal(process.env.PATH, was);
+  assert.equal(was.split(path.delimiter)[0], path.join(__dirname, 'testing', 'bin'));
+  assert.deepEqual(watchdog.liveSessions('claude', process.env), []);
 });

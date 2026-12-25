@@ -91,7 +91,9 @@ function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief
     // what the role gate would let another builder have: the pass names no reassignment that is then refused
     const giving = (list) => list.filter((b) => { try { return mayTake(b); } catch (err) { return true; } }).map((b) => b.id);
     const lastMove = Math.max(...(active.length ? active : held).map((b) => Math.max(ms(b.updated_at), ms(b.created_at))));
-    const moving = Boolean(s && s.waitUntil > t) || t - lastMove <= stallHours * 3600e3;
+    // at work: waiting for something, or active in the last minutes (a turn that runs is activity now, lib/watchdog.js). Its item says nothing until its next
+    // step is recorded, and work given to another meanwhile would be done twice
+    const moving = Boolean(s && !limit && (s.waitUntil > t || t - lastActive <= RUNNING_MIN * 60e3)) || t - lastMove <= stallHours * 3600e3;
     // a wake that named beads none of which was updated after it found nothing to do; message, handoff
     // and usage-limit wakes carry their own work and never count
     const today = mine.filter((r) => t - ms(r.at) < DAY);
@@ -109,12 +111,12 @@ function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief
     if (!s && !blockedOnly) fails.push(instance in retired ? 'retired in team.json, so it runs no session' : 'not on this host\'s roster');
     if (limit) fails.push(`stopped on the usage limit${limit.resetsAt ? `, resumes ${W.clock(ms(limit.resetsAt))}` : ', reset time unknown'}`);
     if (sentBack.length) fails.push(`a review result waits for it (PR ${sentBack.map((p) => p.pr).join(', ')} sent back)`);
-    if (wasted >= WASTED_MAX && !blockedOnly) fails.push(`${wasted} wakes today found nothing to do (cap ${caps(instance).messages})`);
+    if (wasted >= WASTED_MAX && !blockedOnly && !(s && (s.busy || s.waits))) fails.push(`${wasted} wakes today found nothing to do (cap ${caps(instance).messages})`);
     if (movable.length && !moving && !limit && !dark) fails.push(`nothing moved for ${W.span((t - lastMove) / 60000)} (limit ${stallHours} h)`);
     // only when nothing else fails: any other failure already notes every held bead
     const quietOnly = !fails.length && quietOnDm.length > 0;
     if (quietOnly) fails.push(`${quietOnDm.map((b) => b.id).join(', ')} wait on ${dm} past ${stallHours} h`);
-    instances.push({ instance, dark: dark ? s.unread : null, open: Boolean(s && s.open), waits: Boolean(s && s.waits), retired: instance in retired, blockedOnly, beads: (active.length ? active : held).map((b) => b.id), onDm: onDm.map((b) => b.id), quietOnDm: quietOnDm.map((b) => b.id), quietOnly, movable: movable.map((b) => b.id), give: giving(movable), giveAll: giving(active.length ? active : held), running, moving, wasted, wakesToday: today.length, limit, sentBack, fails });
+    instances.push({ instance, dark: dark ? s.unread : null, open: Boolean(s && s.open), waits: s && s.waits ? W.span((t - lastActive) / 60000) : null, retired: instance in retired, blockedOnly, beads: (active.length ? active : held).map((b) => b.id), onDm: onDm.map((b) => b.id), quietOnDm: quietOnDm.map((b) => b.id), quietOnly, movable: movable.map((b) => b.id), give: giving(movable), giveAll: giving(active.length ? active : held), running, moving, wasted, wakesToday: today.length, limit, sentBack, fails });
   }
 
   // ---- 3. one action for each failing instance, and the team's ----
@@ -229,7 +231,7 @@ function prsOf(root) {
     const { rows, problem } = R.read(root, pr);
     const req = R.lastRequest(rows);
     const sent = [...rows].reverse().find((r) => r.type === 'sent-back') || null;
-    return { pr: Number(pr), state: problem ? 'damaged' : R.stateOf(rows, null), beads: (req && req.beads) || [], sentBackAt: sent && sent.at, note: sent && sent.note };
+    return { pr: Number(pr), state: problem ? 'damaged' : R.stateOf(rows, null), beads: (req && req.beads) || [], sentBackAt: sent && sent.at, sentHead: (sent && sent.head) || (req && req.head) || null, note: sent && sent.note };
   });
 }
 
@@ -303,7 +305,7 @@ function lines(res) {
   out.push(...res.own.map((o) => `   - ${o.line}`));
   out.push(res.instances.length ? `2. Role instances holding work (${res.instances.length}):` : '2. Role instances holding work: none.');
   for (const x of res.instances) {
-    out.push(`   - ${x.instance}: running ${x.dark ? `not known (${x.dark})` : x.waits ? 'yes, waiting for an answer' : x.running ? 'yes' : x.open ? 'yes, idle' : 'no'}, moving ${x.moving ? 'yes' : 'no'}, wasted wakes ${x.wasted} of ${x.wakesToday} today; holds ${x.beads.join(', ')}${x.onDm.length ? ` (waiting on you: ${x.onDm.join(', ')})` : ''}`);
+    out.push(`   - ${x.instance}: running ${x.dark ? `not known (${x.dark})` : x.waits ? `yes, has waited ${x.waits} for an answer` : x.running ? 'yes' : x.open ? 'yes, idle' : 'no'}, moving ${x.waits ? 'once it is answered' : x.moving ? 'yes' : 'no'}, wasted wakes ${x.wasted} of ${x.wakesToday} today; holds ${x.beads.join(', ')}${x.onDm.length ? ` (waiting on you: ${x.onDm.join(', ')})` : ''}`);
     if (x.action) out.push(`     fails: ${x.fails.join('; ')}`, `     action: ${x.action.kind}${x.action.to ? ` to ${x.action.to}` : ''}: ${x.action.why}${x.action.message ? `. Message ${x.instance}: "${x.action.message}"` : ''}`);
   }
   if (res.team) out.push(`3. Team: ${res.team.kind}: ${res.team.why}. ${res.team.command}`);

@@ -1340,7 +1340,8 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
 - **The stalls.** `watchdog.js check [--json]` reads beads, the goal sheet, the owner queue, the
   sessions of the roles on this host (see "Who runs now" above) and their transcripts, and reports, in plain lines.
   A role is not quiet while its turn runs, while a command it left in the background is within its time limit, or while it
-  waits for the owner's answer to a question box or a permission. The last line says when the automatic job last ran
+  waits for a person's answer to a question box or a permission. Past `stall_hours` such a wait is said ("Waiting for an
+  answer: <role> has waited 3.0 h for an answer in its session"); nobody is woken for it, since a wake answers nothing. The last line says when the automatic job last ran
   and what it did, or that it is not installed. The stalls:
   - idle: ready work and nothing in progress for more than `idle_minutes`, as above;
   - a bead in progress with no bead update and no activity of its holder's session for more than `stall_hours` (a goal field, 2 by default, owner-set like the others;
@@ -1354,14 +1355,17 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   - work waiting on the Delivery Manager itself while its session has been quiet more than 10 minutes:
     a pull request whose review record (`.delivery/reviews/prs/`) shows a passing
     review waiting for the merge, a review asked for with no verdict, or a verdict (changes, red CI) to
-    send back ("Waiting on the Delivery Manager: PR <n> ..."); never while it is working, inside its own
+    send back, or new commits pushed after it was sent back (its head on GitHub is no longer the one sent back:
+    a review of the new head is due, and its builder is not woken) ("Waiting on the Delivery Manager: PR <n> ..."); never while it is working, inside its own
     `watch.js` wait, on its usage limit (the limit stall says when it resumes) or not on this host's
     roster. The key is the record's last row: the first wake for it goes at once, past the stall hour
     and both daily caps, so a stopped Delivery Manager is restarted within one cycle; the same row
     again is a stall like any other (an hour apart, then the doubling wait), and a new row is new work.
+    Where its session could not be read, or itself waits for an answer, the line still says that the pull request waits, and nobody is woken for it.
     A record stops counting when every bead it names is closed, or the pull request is no longer open on GitHub
     (one request a pass, only while a review is in question; the same for a pull request sent back, and in the
-    pass below). When GitHub cannot be read, the line says so and those pull requests are offered to nobody. It
+    pass below). When GitHub cannot be read, the line says so and those pull requests are offered to nobody. `check` and
+    the team status both print what could not be read. It
     never expires by age;
   - a deployed item with no story file and no criteria of its own: no reality check of it can be planned, so none
     is asked for, and the Product Manager is told to write its criteria, once a day while it lasts;
@@ -1414,7 +1418,8 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   2. each role instance other than the manager holding a bead in progress: running (its last wake still
      runs, or its session was active in the last 10 minutes; never while stopped on a usage limit; an open
      session that is idle, one that waits for an answer and one that could not be read are named so),
-     moving (a held bead updated within `stall_hours`, or a `watch.js until` wait), and wasted wakes
+     moving (a held bead updated within `stall_hours`, a turn that runs, activity in the last 10 minutes, or a wait: for
+     `watch.js until` or for an answer; its work is not given to another builder), and wasted wakes
      (wakes in the last 24 h that named beads, none of which was updated after the wake). A held bead
      whose pull request waits on the manager, or that is merged or deployed, is not the holder's to move,
      and blocked work (above) is nobody's: the pass neither restarts its holder nor reassigns it, and offers no

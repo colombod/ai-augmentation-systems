@@ -237,14 +237,20 @@ function current(projectRoot, { team, live, env = process.env } = {}) {
     let found = 0;
     const forks = new Set((Array.isArray(e && e.forks) ? e.forks : []).map((f) => f && f.session_id));
     const files = [];
-    for (const dir of transcriptDirs(roleDir, env)) {
+    const open = require('./one-session.js').liveOf(instance, { roleDir, live, prefix: t.prefix });
+    const own = (open || []).filter((s) => s.sessionId && !forks.has(s.sessionId));
+    const at = transcriptDirs(roleDir, env);
+    for (const dir of at) {
       try { for (const n of fs.readdirSync(dir)) if (n.endsWith('.jsonl')) files.push({ id: n.slice(0, -6), file: path.join(dir, n) }); found++; } catch (err) {
         if (err.code !== 'ENOENT') unread = `the folder of its transcripts could not be read (${err.code})`;
       }
     }
+    // a session started in another folder of the role keeps its transcript under that folder's name
+    for (const s of own.filter((x) => x.cwd && !files.some((f) => f.id === x.sessionId))) {
+      const dir = transcriptDirs(s.cwd, env).find((d) => !at.includes(d) && fs.existsSync(path.join(d, `${s.sessionId}.jsonl`)));
+      if (dir) files.push({ id: s.sessionId, file: path.join(dir, `${s.sessionId}.jsonl`) });
+    }
     if (e && typeof e.transcript_path === 'string' && e.transcript_path && !files.some((f) => f.file === e.transcript_path)) files.push({ id: e.session_id, file: e.transcript_path });
-    const open = require('./one-session.js').liveOf(instance, { roleDir, live, prefix: t.prefix });
-    const own = (open || []).filter((s) => s.sessionId && !forks.has(s.sessionId));
     let pick = null;
     if (own.length) {
       pick = own.map((s) => {

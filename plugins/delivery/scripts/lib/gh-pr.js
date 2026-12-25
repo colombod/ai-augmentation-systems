@@ -66,11 +66,11 @@ function viewPr(pr, { repo, cwd, timeoutMs = 6000 } = {}) {
 // through REST, which every host with gh reaches.
 function openPulls(repo, { cwd, timeoutMs = 8000 } = {}) {
   if (!repo) return { unavailable: 'the product repository is not known: start.js --product-repo records it' };
-  const r = spawnSync('gh', ['api', '--paginate', `repos/${repo}/pulls?state=open&per_page=100`, '--jq', '.[].number'], { cwd, encoding: 'utf8', timeout: timeoutMs });
+  const r = spawnSync('gh', ['api', '--paginate', `repos/${repo}/pulls?state=open&per_page=100`, '--jq', '.[] | "\(.number) \(.head.sha)"'], { cwd, encoding: 'utf8', timeout: timeoutMs });
   if (r.error) return { unavailable: r.error.code === 'ENOENT' ? 'gh is not installed' : r.error.code === 'ETIMEDOUT' ? 'GitHub did not answer in time' : r.error.message };
   if (r.status !== 0) return { unavailable: firstLine(r) };
   const lines = r.stdout.split('\n').filter(Boolean);
-  return lines.every((l) => /^\d+$/.test(l)) ? new Set(lines.map(Number)) : { unavailable: 'gh gave no list of pull requests' };
+  return lines.every((l) => /^\d+ \S+$/.test(l)) ? new Map(lines.map((l) => l.split(' ')).map(([n, sha]) => [Number(n), /^[0-9a-f]{40}$/.test(sha) ? sha : null])) : { unavailable: 'gh gave no list of pull requests' };
 }
 
 function ghApi(endpoint, { cwd, timeoutMs }) {

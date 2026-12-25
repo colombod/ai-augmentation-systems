@@ -249,7 +249,7 @@ function roleOfInstance(team, instance) {
   return i ? i.role.id : DM;
 }
 // section 0: stalls due now, each routed to the session the watchdog wakes for it
-const stallRef = (s) => s.bead || (s.kind === 'limit' ? `limit:${s.target}` : s.kind);
+const stallRef = (s) => s.bead || (['limit', 'waits'].includes(s.kind) ? `${s.kind}:${s.target}` : s.kind);
 function stallItems(f) {
   return (f.stalls || []).filter((s) => !s.scheduled).map((s) => ({ section: 0, kind: 'stall', fn: 'stall', ref: stallRef(s), key: `stall:${stallRef(s)}`, role: roleOfInstance(f.team, s.target), instance: s.target, action: s.line, plain: s.plain, match: [stallRef(s)] }));
 }

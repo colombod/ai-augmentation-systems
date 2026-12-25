@@ -109,7 +109,7 @@ function jobLine(root) {
   try { last = JSON.parse(fs.readFileSync(path.join(root, WD.REL, PASS_FILE), 'utf8')); } catch (err) { last = null; }
   const ran = last && Number.isFinite(Date.parse(last.at)) ? `last ran at ${WD.clock(Date.parse(last.at))} and ${last.did}` : null;
   if (!WD.installedJob(root)) return `The automatic job is not installed here, so it wakes nobody${ran ? `; it ${ran}` : ''}.`;
-  return `The automatic job ${ran || 'is installed and has not finished a pass yet'}.`;
+  return ran ? `The automatic job ${ran}.` : 'The automatic job is installed. No pass recorded yet.';
 }
 function notePass(root, res, woke, { now, first }) {
   const who = woke.map((l) => (/^Woke (\S+)/.exec(l) || [])[1]).filter(Boolean);
@@ -125,7 +125,7 @@ function checkLines(res) {
   const lines = res.stalls.map((s) => s.line);
   lines.push(...res.polls.map((p) => p.line));
   // a part of the record that could not be read is said, so the pass never reads as "work is moving" (bqj)
-  for (const p of res.unreadableParts || []) lines.push(`Unreadable: ${p}; a stall waiting on it is not known.`);
+  lines.push(...WD.unreadLines(res));
   lines.push(...(res.handedOn || []));
   if (res.note) lines.push(`Note: ${res.note}.`);
   return lines.length ? lines : ['No stall: work is moving.'];

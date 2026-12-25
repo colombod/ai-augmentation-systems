@@ -134,6 +134,7 @@ const MANAGER_STEP = {
   waiting: { what: 'waits for its independent review', plain: 'waits for its review', next: (pr) => `dispatch its reviewer (review.js request ${pr})` },
   changes: { what: 'has a review asking for changes', plain: 'has review findings to send back', next: (pr) => `send it back to its owner (review.js send-back ${pr} --reason changes)` },
   failing: { what: 'has a passing review but red CI', plain: 'has a failing build to send back', next: (pr) => `send it back to its owner (review.js send-back ${pr} --reason ci)` },
+  stale: { what: 'was sent back, has new commits since and waits for a review of them', plain: 'was corrected after its review and waits for a new one', next: (pr) => `ask for a review of its new head (review.js request ${pr})` },
 };
 
 const ms = (x) => { const t = Date.parse(x); return Number.isNaN(t) ? -Infinity : t; };
@@ -287,7 +288,8 @@ function tightPolls(rows) {
 
 // ---- the sessions on the roster, with their last activity and their transcript's word ----
 // Who holds each role now and when it last did something come from this host, not from what a session registered
-// (lib/roster.js current; live: the open sessions, when the caller listed them). waits: for a person's answer.
+// (lib/roster.js current; live: the open sessions, when the caller listed them). waits: for a person's answer, since
+// lastActive (it writes nothing meanwhile).
 // unread: what could not be read of it, so nothing is said of its being idle.
 function sessions(root, { team, rows = tailRows, live, now, env } = {}) {
   const at = Number.isFinite(ms(now)) ? ms(now) : Date.now();
@@ -652,15 +654,29 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
       detail: `P0 open and unclaimed since ${b.created_at || b.updated_at}`,
       prompt: `Top-priority ${b.id} has waited ${span(minutes)} unclaimed. Assign it to a builder now (bd show ${b.id}).` });
   }
+  // A role that waits for a person's answer is not woken: a wake answers nothing. Past stall_hours it is said, or a
+  // question nobody saw would read as work that moves.
+  for (const s of list.filter((x) => x && x.waits && !x.unread && !limited.has(x.instance))) {
+    const minutes = (t - s.lastActive) / 60000;
+    if (!(minutes > stallHours * 60)) continue;
+    const with_ = beads.filter((b) => b && b.status === 'in_progress' && holderOf(b, [s])).map((b) => b.id);
+    out.push({ kind: 'waits', key: `waits:${s.instance}`, target: s.instance, due: true, noWake: true,
+      line: `Waiting for an answer: ${s.instance} has waited ${span(minutes)} for an answer in its session${with_.length ? `; ${with_.join(', ')} ${with_.length > 1 ? 'wait' : 'waits'} with it` : ''}.`,
+      plain: `A team member has waited ${span(minutes)} for an answer in its session, and goes on once it has one.`,
+      detail: `${s.instance} waits for an answer since ${Number.isFinite(s.lastActive) ? new Date(s.lastActive).toISOString() : 'unknown'}`, prompt: '' });
+  }
   // Work waiting on the Delivery Manager itself (bqj, dec-chief-of-staff-000266): a pull request whose
   // review passed and waits for the merge, a review asked for with no verdict yet, or a verdict to send
   // back. Its session stopped with that waiting stalled the whole team three times (7ax), and nothing
   // woke it but a message or the two-hour quiet rule. Read from the review records alone; the key is
   // the record's last row, so a new row (a verdict, a send-back) is new work and the same row is the
   // same stall: plan() wakes for a key at once the first time and backs it off like a stall after that.
+  // That the work waits is known from the review record and GitHub, so it is said also where the Delivery Manager's own
+  // session could not be read or waits for an answer: then without calling it stopped, and nobody is woken for it.
   const dmSession = list.find((s) => s.instance === dm) || null;
   const dmQuiet = dmSession ? (t - (Number.isFinite(dmSession.lastActive) ? dmSession.lastActive : -Infinity)) / 60000 : 0;
-  if (dmSession && !dmSession.unread && !limited.has(dm) && !(dmSession.waitUntil > t) && dmQuiet > ASSIGNED_IDLE_MIN) {
+  const dmCannot = !dmSession ? null : dmSession.unread ? 'whether its session works could not be read' : dmSession.waits ? 'its session waits for an answer itself' : null;
+  if (dmSession && !limited.has(dm) && (dmCannot || !(dmSession.waitUntil > t)) && dmQuiet > ASSIGNED_IDLE_MIN) {
     for (const p of prs.filter((x) => x && x.pr && MANAGER_STEP[x.state])) {
       // no age cut-off: an old record with its bead open is still work stuck on the Delivery Manager, while
       // its pull request is open (openOnly).
@@ -672,9 +688,9 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
       const open = named.filter((x) => x.status !== 'closed');
       if (open.length && open.every(blocked) && carriedKeys.has(`manager:${p.pr}:${p.last || p.state}`)) continue;
       const step = MANAGER_STEP[p.state];
-      out.push({ kind: 'manager', key: `manager:${p.pr}:${p.last || p.state}`, bead: (p.beads || [])[0], pr: p.pr, target: dm, due: true,
-        line: `Waiting on the Delivery Manager: PR ${p.pr} ${step.what}, and its session has been quiet for ${span(dmQuiet)}.`,
-        plain: `A change ${step.plain}; the Delivery Manager was stopped and is restarted to take it.`,
+      out.push({ kind: 'manager', key: `manager:${p.pr}:${p.last || p.state}`, bead: (p.beads || [])[0], pr: p.pr, target: dm, due: true, ...(dmCannot ? { noWake: true } : {}),
+        line: `Waiting on the Delivery Manager: PR ${p.pr} ${step.what}${dmCannot ? `; ${dmCannot}` : `, and its session has been quiet for ${span(dmQuiet)}`}.`,
+        plain: `A change ${step.plain}; ${dmSession.unread ? 'whether the Delivery Manager is working on it could not be read' : dmCannot ? 'the Delivery Manager waits for an answer itself' : 'the Delivery Manager was stopped and is restarted to take it'}.`,
         detail: `PR ${p.pr} ${p.state}; ${dm} quiet since ${Number.isFinite(dmSession.lastActive) ? new Date(dmSession.lastActive).toISOString() : 'unknown'}`,
         prompt: `PR ${p.pr}${(p.beads || []).length ? ` (${p.beads.join(', ')})` : ''} ${step.what}. Take it now, before anything else: ${step.next(p.pr)}.` });
     }
@@ -770,6 +786,9 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
   return { stalls: out, quiet, handoffsDone };
 }
 
+// what a read could not see, in lines: said wherever its stalls are shown, so a failed read never looks like none
+const unreadLines = (res) => (res.unreadableParts || []).map((p) => `Unreadable: ${p}; a stall waiting on it is not known.`);
+
 // R-25: a role whose transcript shows gh polled in a loop faster than every 4 minutes
 function pollWarnings(list) {
   return list.filter((s) => s.polls && s.polls.length).map((s) => ({ instance: s.instance, every: Math.min(...s.polls.map((p) => p.every)), count: s.polls.length,
@@ -784,6 +803,7 @@ function recordAll(root, res, polls, { now, instance } = {}) {
     // refuses a row with no kind, so this skip is the first of two guards
     // an idle builder is both: woken like assigned work, and kept as a warning, so idle is never quiet (hjx.1.6.12)
     if (isHandover(s) && s.kind !== 'unclaimed') continue;
+    if (s.noWake) continue; // said while it lasts; not known to be a stall, or a person's to end
     if (s.kind === 'idle') I.recordIdle(root, s.idle, { now, instance });
     else W.record(root, { kind: KIND[s.kind], rule: 'R-04', bead: s.bead, detail: s.detail, raisedBy: instance || 'watchdog', instance, now });
   }
@@ -823,7 +843,7 @@ function reviewFacts(root) {
       const req = R.lastRequest(rows);
       const sb = [...rows].reverse().find((r) => r.type === 'sent-back') || null;
       const owners = sb && sb.owners && sb.owners.length ? sb.owners : req ? (req.owner ? [req.owner] : (req.authors || [])) : [];
-      return { pr: String(pr), state: R.stateOf(rows, null), beads: (req && req.beads) || [], owners: [...new Set(owners.map(R.norm))], sentBack: sb ? { id: sb.id, at: sb.at, reason: sb.reason || null, note: sb.note || null } : null };
+      return { pr: String(pr), state: R.stateOf(rows, null), beads: (req && req.beads) || [], owners: [...new Set(owners.map(R.norm))], sentHead: (sb && sb.head) || (req && req.head) || null, sentBack: sb ? { id: sb.id, at: sb.at, reason: sb.reason || null, note: sb.note || null } : null };
     }).filter(Boolean);
   } catch (err) { return []; }
 }
@@ -837,18 +857,25 @@ function openOnly({ prs = [], reviews = [] }, { root, team, beads = [], pulls, p
   const asked = [...new Set([...prs, ...reviews].filter(live).map((r) => Number(r.pr)))].sort((a, b) => a - b);
   if (!asked.length) return { prs: [], reviews: reviews.filter((r) => r.state === 'merged') };
   let got = pulls;
-  if (!(got instanceof Set)) {
+  const listed = (x) => Boolean(x) && typeof x.has === 'function';
+  if (!listed(got)) {
     try {
       const P = require('./gh-pr.js');
       const roleDir = (list.find((s) => s.roleDir && fs.existsSync(path.join(s.roleDir, 'product'))) || {}).roleDir;
       got = (pulls || P.openPulls)(P.productRepoOf(team, { roleDir }), { cwd: root });
     } catch (err) { got = { unavailable: String(err.message).split('\n')[0] }; }
   }
-  if (!(got instanceof Set)) {
+  if (!listed(got)) {
     parts.push(`whether PR ${asked.join(', ')} ${asked.length > 1 ? 'are' : 'is'} still open (${(got && got.unavailable) || 'GitHub gave no answer'})`);
     return { prs: [], reviews: reviews.filter((r) => r.state === 'merged' || live(r)).map((r) => (r.state === 'merged' ? r : { ...r, unread: true })) };
   }
-  return { prs: prs.filter((r) => live(r) && got.has(Number(r.pr))), reviews: reviews.filter((r) => r.state === 'merged' || (live(r) && got.has(Number(r.pr)))) };
+  // one sent back whose open head is another than the one sent back has been pushed to since: it waits for a review of
+  // that head (stale), no longer for its builder
+  const pushed = (r) => {
+    const head = r.state === 'sent-back' && typeof got.get === 'function' ? got.get(Number(r.pr)) : null;
+    return head && r.sentHead && !require('./gates.js').shaMatch(head, r.sentHead) ? { ...r, state: 'stale' } : r;
+  };
+  return { prs: prs.filter((r) => live(r) && got.has(Number(r.pr))).map(pushed), reviews: reviews.filter((r) => r.state === 'merged' || (live(r) && got.has(Number(r.pr)))).map(pushed) };
 }
 
 // Read the record for a project: beads from bd (a lib/bd.js store), the goal sheet, the owner queue,
@@ -868,7 +895,7 @@ function reviveStarts(root) {
 
 // ci: the state of the main build when the caller has read it (lib/andon.js ciState), else read when a claim is asked about
 // live: the open sessions (`claude agents --json`), null when they could not be listed, left out when the caller did not
-// ask. pulls: the pull requests open on GitHub, a Set or a reader (lib/gh-pr.js openPulls), asked only when one is in question
+// ask. pulls: the pull requests open on GitHub, number to head (a Map; a Set where the heads are not known) or a reader (lib/gh-pr.js openPulls), asked only when one is in question
 function read(root, { bd, now, team, rows, installed, pause: given, ci, live, pulls } = {}) {
   try {
     const Goal = require('./goal.js');
@@ -901,6 +928,8 @@ function read(root, { bd, now, team, rows, installed, pause: given, ci, live, pu
     const passes = (b) => { try { return !refusals(b).length; } catch (err) { return false; } };
     const parts = [];
     const { prs, reviews } = openOnly({ prs: managerPrs(root, parts), reviews: reviewFacts(root) }, { root, team, beads, pulls, parts, sessions: list });
+    // from the review rows alone a pull request sent back is its builder's; the head on GitHub says it is not any more
+    prs.push(...reviews.filter((r) => r.state === 'stale').map((r) => ({ pr: Number(r.pr), state: r.state, beads: r.beads, last: r.sentBack && r.sentBack.id })));
     const t = Number.isFinite(ms(now)) ? ms(now) : Date.now();
     // a role nobody could read is not idle and not at work: it is named with the reason, once for each reason
     const dark = list.filter((s) => s.unread && !(t - s.lastActive <= ASSIGNED_IDLE_MIN * 60e3));
@@ -1154,6 +1183,7 @@ function plan(res, { root, now, alive = (pid, since) => pidAlive(pid, { since, n
   const by = new Map();
   const waiting = [];
   for (const s of res.stalls) {
+    if (s.noWake) continue; // said, and nobody is woken: its session waits for a person, or could not be read
     if (!s.due) { waiting.push(s); continue; }
     if (limitedUntil.has(s.target)) { waiting.push({ ...s, wakeAt: limitedUntil.get(s.target) }); continue; }
     const w = by.get(s.target) || { target: s.target, stalls: [] };
@@ -1202,8 +1232,11 @@ function plan(res, { root, now, alive = (pid, since) => pidAlive(pid, { since, n
         // a role that took a turn since was told: it is not told the same again at the next passes, only once
         // the stall limit has gone by, then twice that. One that took none may have missed it, and is tried sooner
         const s0 = (res.sessions || []).find((x) => x.instance === w.target);
-        const step = s0 && s0.lastTurn > told ? TOLD_AGAIN_MS : MESSAGE_EVERY_MS;
-        return t - told < step * 2 ** (k.length - 1);
+        if (!(s0 && s0.lastTurn > told)) return t - told < MESSAGE_EVERY_MS * 2 ** (k.length - 1);
+        // doubled for each time it was told again already, not for the wakes tried sooner before a turn came of them
+        let again = 0;
+        while (again < k.length - 1 && ms(k[k.length - 1 - again].at) - ms(k[k.length - 2 - again].at) >= TOLD_AGAIN_MS) again++;
+        return t - told < TOLD_AGAIN_MS * 2 ** again;
       };
       const due = asg.filter((s) => !backoff(s));
       if (due.length < asg.length) holds.push({ items: asg.filter((s) => !due.includes(s)), why: 'woken for this assigned work already; waiting longer before the next try' });
@@ -1337,4 +1370,4 @@ function wakeArgs(s, prompt, live, { prefix = null } = {}) {
   return { mode: 'resume', args: ['--resume', s.session, '-p', prompt] };
 }
 
-module.exports = { openOnly, asksOwner, MESSAGE_CHARS, PROMPT_BYTES, shorten, FINISH_WINDOW_MS, overdueWakes, stopWake, finishStops, waitingRoles, noteWaiting, waitedRoles, chiefOf, KILL_GRACE_MS, START_SLACK_MS, procReads, reviveStarts, START_SETTLE_MIN, START_FRESH_H, MANAGER_STEP, managerPrs, refusedInstalls, MANAGER_DAILY_CAP, MANAGER_MESSAGE_DAILY_CAP, ASSIGNED_DAILY_CAP, MANAGER_ASSIGNED_DAILY_CAP, reviewFacts, capsOf, ASSIGNED_IDLE_MIN, WAKE_OPENING, wakePrompt, withA3s, FRESH_ABOVE, contextOf, MESSAGE_EVERY_MS, MESSAGE_DAILY_CAP, WAKE_TIMEOUT_H, REL, P0_HOURS, WAKE_EVERY_MS, DAILY_CAP, RESET_GRACE_MIN, MIN_POLL_S, LOG_MAX_BYTES, tailRows, limitOf, waitingUntil, tightPolls, pollEvery, sessions, stalls, pollWarnings, recordAll, read, plan, wakeCommand, log, logRows, rotate, ensureDir, installedJob, installedFile, pidAlive, clock, span };
+module.exports = { openOnly, unreadLines, asksOwner, MESSAGE_CHARS, PROMPT_BYTES, shorten, FINISH_WINDOW_MS, overdueWakes, stopWake, finishStops, waitingRoles, noteWaiting, waitedRoles, chiefOf, KILL_GRACE_MS, START_SLACK_MS, procReads, reviveStarts, START_SETTLE_MIN, START_FRESH_H, MANAGER_STEP, managerPrs, refusedInstalls, MANAGER_DAILY_CAP, MANAGER_MESSAGE_DAILY_CAP, ASSIGNED_DAILY_CAP, MANAGER_ASSIGNED_DAILY_CAP, reviewFacts, capsOf, ASSIGNED_IDLE_MIN, WAKE_OPENING, wakePrompt, withA3s, FRESH_ABOVE, contextOf, MESSAGE_EVERY_MS, MESSAGE_DAILY_CAP, WAKE_TIMEOUT_H, REL, P0_HOURS, WAKE_EVERY_MS, DAILY_CAP, RESET_GRACE_MIN, MIN_POLL_S, LOG_MAX_BYTES, tailRows, limitOf, waitingUntil, tightPolls, pollEvery, sessions, stalls, pollWarnings, recordAll, read, plan, wakeCommand, log, logRows, rotate, ensureDir, installedJob, installedFile, pidAlive, clock, span };
