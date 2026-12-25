@@ -1206,7 +1206,7 @@ test('run-session starts in the mode its folder was prepared with while a team.j
   assert.equal(mode('bypassPermissions'), 'bypassPermissions');
 });
 
-test('run-session drops a link only when its session never joined for longer than an outage: not after one failed start, a quick second restart, a clock set back or ten minutes without a network', () => {
+test('run-session drops a link only when its session never joined for longer than an outage: not after one failed start, a quick second restart, a clock set back or twenty minutes without a network', () => {
   const { transcriptAt } = require('./testing/transcript-at.js');
   // starts at these minutes on one recorded link; own: the role's transcript, last written before them. -> which reattached it
   const starts = (mins, own = true) => {
@@ -1223,7 +1223,7 @@ test('run-session drops a link only when its session never joined for longer tha
   };
   const outage = [0, 0.5, 1.6, 4.2, 10];
   for (const own of [true, false]) {
-    for (const mins of [[0, 0.5], [0, 0.05], [0, -60], [0, 0.5, -60], outage]) assert.ok(starts(mins, own).kept.every(Boolean), `${mins} ${own}`);
+    for (const mins of [[0, 0.5], [0, 0.05], [0, -60], [0, 0.5, -60], outage, [...outage, 23]]) assert.ok(starts(mins, own).kept.every(Boolean), `${mins} ${own}`);
     // a dead link goes in the end, and it is said
     const dead = starts([...outage, 23, 53], own);
     assert.deepEqual(dead.kept, [true, true, true, true, true, true, false], String(own));

@@ -1881,8 +1881,10 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   from the role's transcript, which it writes to as it joins, not from the roster, which no role writes any more. A
   reattach whose session never joined is not tried again; the next start makes a new link. "Never joined" needs
   evidence: the start exited at once, or two starts in a row after which nothing was written, the first more than 30
-  minutes ago, so a network outage does not cost the link. A role served by its own unit has no proof that a start exited; where no
-  transcript says anything either, its link is dropped after five such starts in a row over more than 30 minutes. A wake's transcript is
+  minutes ago, so a network outage of up to about 20 minutes does not cost the link; a longer one can, because a
+  role whose link is dead would otherwise stay away for more than an hour. A role served by its own unit has no
+  proof that a start exited; after five such starts in a row over more than 30 minutes its link is dropped, also
+  where no transcript says anything. A wake's transcript is
   passed over, and where only wakes wrote it is not known. When it is not known the link is kept, and the line says so. One start per instance an hour, six a day (a restart that moved a session onto a new release and took effect
   is not one of them, below); an instance whose last started server still runs is
   not started again, and one whose process list cannot be read (`ps` fails) is neither counted running
