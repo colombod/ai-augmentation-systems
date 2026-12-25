@@ -10,6 +10,11 @@ const os = require('os');
 const path = require('path');
 const { execFileSync, spawnSync } = require('child_process');
 const { appendEntry } = require('./lib/chain.js');
+// the plugin as it is once a version can be gone back to: the lowest one is set in the text, here and in the marketplace
+const withFloor = (text) => { assert.match(text, /^const FLOOR = .*;$/m); return text.replace(/^const FLOOR = .*;$/m, "const FLOOR = '0.65.72';"); };
+const TARGET = path.join('scripts', 'lib', 'version-target.js');
+const load = require.extensions['.js'];
+require.extensions['.js'] = (m, file) => (file === path.join(__dirname, '..', TARGET) ? m._compile(withFloor(fs.readFileSync(file, 'utf8')), file) : load(m, file));
 const VT = require('./lib/version-target.js');
 const TV = require('./lib/team-versions.js');
 const FP = require('./testing/fake-procs.js');
@@ -50,6 +55,7 @@ function market() {
   const src = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'market-')), 'src');
   const to = path.join(src, 'plugins', 'delivery');
   for (const d of ['.claude-plugin', 'hooks', 'roles', 'scripts', 'skills', 'agents', 'templates', 'references']) fs.cpSync(path.join(PLUGIN, d), path.join(to, d), { recursive: true, filter: (f) => !/\.test\.js$/.test(f) });
+  put(path.join(to, TARGET), withFloor(fs.readFileSync(path.join(to, TARGET), 'utf8')));
   git(path.dirname(src), 'init', '-q', '-b', 'main', src);
   const at = (version, text) => {
     put(path.join(to, '.claude-plugin', 'plugin.json'), { name: 'delivery', version });
@@ -119,7 +125,7 @@ test('go back: every folder goes down to the target with no refresh, prepared by
   assert.equal(TV.installs(s.config).entries[0].sha, s.old);
   assert.equal(TV.startProblem(s.roots.acme, s.dirs['acme/chief-of-staff'], { config: s.config }), null);
   // versions.js, as a program
-  const v = spawnSync(process.execPath, [path.join(__dirname, 'versions.js')], { cwd: s.base, env: s.env, encoding: 'utf8' });
+  const v = spawnSync(process.execPath, [path.join(s.config, 'plugins', 'cache', 'ai-augmentation-systems', 'delivery', '0.99.1', 'scripts', 'versions.js')], { cwd: s.base, env: s.env, encoding: 'utf8' });
   assert.match(v.stdout + v.stderr, /released: 0\.99\.1 \(the version the owner went back to\)/);
   // the owner ends it
   appendEntry(s.ledger, { type: 'close', id: 'bg-1' });
@@ -484,11 +490,29 @@ test('a machine taken back: a resumed conversation, a restarted session, a wake 
   assert.equal(of(), s.old);
 });
 
-// PLACEHOLDER until the number is known: this fails while the floor is below the version that first ships it.
-test('the floor is the version that first ships it, or later, and never above this one', () => {
+test('with no floor no target is set or taken up; what worked is kept all the same', () => {
+  const s = machine();
+  const text = `const VT = require(${JSON.stringify(path.join(__dirname, 'lib', 'version-target.js'))}); const c = ${JSON.stringify(s.config)}; const t = { commit: ${JSON.stringify(s.old)}, version: '0.99.1' };
+    const snap = { released: '0.99.2', products: [{ folders: [{ installed: '0.99.2' }] }] };
+    console.log(JSON.stringify([VT.FLOOR, VT.problem(c, t), VT.setTarget(c, { ...t, reason: 'x', opening: 'bg-1', since: '' }), VT.passed(c, { snap, failed: false, at: '2026-12-25T10:00:00Z' }), VT.readTarget()]));`;
+  const run = () => { const r = spawnSync(process.execPath, ['-e', text], { env: s.env, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return JSON.parse(r.stdout); };
+  const none = 'no version of the plugin can be gone back to yet';
+  const real = /^const FLOOR = null;$/m.test(fs.readFileSync(path.join(__dirname, 'lib', 'version-target.js'), 'utf8'));
+  if (!real) return; // a floor is set: the next test holds it to its number
+  assert.deepEqual(run(), [null, none, none, ['A copy of version 0.99.2 is kept: every folder is on it.'], null]);
+  assert.ok(!fs.existsSync(s.file));
+  // a file that an opening on record names is ignored too
+  assert.equal(s.back(), null);
+  assert.match(run()[4].ignored, /is ignored: no version of the plugin can be gone back to yet/);
+});
+
+test('the floor is null while nothing sets a target, and a number from the version on that does', () => {
+  const floor = /^const FLOOR = (.*);$/m.exec(fs.readFileSync(path.join(PLUGIN, TARGET), 'utf8'))[1].replace(/'/g, '');
+  const setting = fs.readdirSync(__dirname, { recursive: true }).filter((f) => /\.js$/.test(f) && !/\.test\.js$|^testing/.test(f) && f !== path.join('lib', 'version-target.js') && /\bsetTarget\b/.test(fs.readFileSync(path.join(__dirname, f), 'utf8')));
+  if (!setting.length) { assert.equal(floor, 'null'); return; }
   const here = json(path.join(PLUGIN, '.claude-plugin', 'plugin.json')).version;
-  assert.equal(TV.compareVersions(VT.FLOOR, '0.65.73'), 1, `FLOOR is ${VT.FLOOR}, and 0.65.73 does not know the target`);
-  assert.notEqual(TV.compareVersions(VT.FLOOR, here), 1);
+  assert.equal(TV.compareVersions(floor, '0.65.73'), 1, `${setting.join(', ')} sets a target, and the lowest version is ${floor}: set FLOOR to the version that ships it`);
+  assert.notEqual(TV.compareVersions(floor, here), 1);
 });
 
 test('a pass leaves no mark when it ends, and one found is a pass that broke off', () => {

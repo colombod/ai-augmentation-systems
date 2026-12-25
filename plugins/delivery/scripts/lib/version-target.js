@@ -12,9 +12,10 @@ const path = require('path');
 const crypto = require('crypto');
 const { canonicalize, canonical, hashEntry } = require('./chain.js');
 
-// The machine cannot go back below this version, because an older one does not know the target and would install the
-// newest again. PLACEHOLDER: set it to the version that ships this file.
-const FLOOR = '0.65.72';
+// The machine cannot go back below this version, because an older one does not know the target, or has no way for the
+// owner to end it. null: no version can be gone back to yet, and no target is taken up.
+const FLOOR = null;
+const NO_FLOOR = 'no version of the plugin can be gone back to yet';
 
 // -> null (no target) | { commit, version, reason, opening, since } | { ignored: why } | { bad: why }
 // The one reader. Its source is copied into the launcher, the job's file and the role gate's stub (SOURCE below).
@@ -42,10 +43,11 @@ function readTarget(env = process.env, home = os.homedir()) {
   }
   if (!row && !whole) return bad('cannot be matched: the record of break glass is damaged');
   if (!row || !row.target || row.target.commit !== t.commit || row.target.version !== t.version) return ignored('no opening of break glass on record names it');
+  if (!FLOOR) return ignored(NO_FLOOR);
   if (num(t.version) < num(FLOOR)) return ignored('it names a version below ' + FLOOR + ', which cannot be gone back to');
   return { commit: t.commit, version: t.version, reason: String(t.reason || ''), opening: t.opening, since: t.since || row.at };
 }
-const SOURCE = [`const crypto = require('crypto');\nconst FLOOR = ${JSON.stringify(FLOOR)};`, canonicalize, canonical, hashEntry, readTarget].map(String).join('\n');
+const SOURCE = [`const crypto = require('crypto');\nconst FLOOR = ${JSON.stringify(FLOOR)};\nconst NO_FLOOR = ${JSON.stringify(NO_FLOOR)};`, canonicalize, canonical, hashEntry, readTarget].map(String).join('\n');
 // the version a session should run: the target's, else that of the plugin that runs this
 const wanted = (env, home) => (readTarget(env, home) || {}).version || require('./plugin-version.js').runningVersion();
 
@@ -100,6 +102,7 @@ function unlike(m, commit, dir, fix = false) {
 // Why the target cannot be gone to, or null: its commit is here, holds that version, and no folder has the same version
 // from another commit (the installer would do nothing there). Changes no install.
 function problem(config, t, host) {
+  if (!FLOOR) return NO_FLOOR;
   try {
     const m = copyOf(config);
     bring(m, t.commit, host);
