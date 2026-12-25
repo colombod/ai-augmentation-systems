@@ -1246,7 +1246,11 @@ The owner runs the enterprise; the Chief of Staff runs the team for the owner (R
   '<exact steps>' [--expect '<what they see>'] [--check '<read-back>'] [--bead <id>]` (decisions also
   `--about scope|money|irreversible --question q-...`). A check of whether something works, or a relay
   into another session in any wording, is refused whatever the kind; retrying a sign-in or testing a
-  connection inside an owner-only step is fine. `owner-queue.js list` is the daily batch;
+  connection inside an owner-only step is fine. One relay is listed: a step that Claude Code's own permission
+  check refused in a role's session, because only the owner can say yes there. `add --kind consent --what
+  '<the change>' --role <role> --refusal '<exact text>' --record <dec-id> --bead <id>` takes it when the text is that
+  check's refusal, the record is the owner's yes scoped to that item, the role is live and no step is already open for that role and item; the plugin writes what the owner said yes to (from the record), the chat to open and
+  the words to write there, and `done` closes it once the role reports it. `owner-queue.js list` is the daily batch;
   `owner-queue.js done <id>` closes a step and prints its read-back. Only the Chief of Staff writes it;
   rows are append-only under `.delivery/owner-queue/`.
 - **Owner messages are not checked.** No hook reads what the Chief of Staff or the Product Manager writes
@@ -2736,6 +2740,12 @@ without `--answers`, `record` says so and keeps the decision, `verify` shows wha
 gate counts it as the owner's yes; a delegation is refused.
 The upgrade prepares every role folder again, which adds the hook. If the owner leaves while a box is open, it still
 holds the session.
+
+**A typed answer is read before it counts.** Of words typed in the chat, the part the record quotes is read. A no authorises and
+ratifies nothing, and neither does a question in answer to a logged question, which stays open; `record` says so at once.
+Where the words only begin with a "no" or a "not", `record` tells the role to read them. Words that say what not
+to do may lower the cap on builders; they raise no cap and open no new area. An order to stop, taking back a
+decision and the record of the no itself work as before.
 
 **A tapped answer is read in full before it counts.** The input keeps the option, the words the owner added to it, and
 whether the box closed by itself. An answer with added words, or from a box that closed by itself, authorises nothing alone:

@@ -667,7 +667,7 @@ test('8l1.3.4.1.1: only the owner\'s quote counts, and a negated quote approves 
   for (const quote of ['never let builders run gh pr close', 'do not let builders run gh pr close', "builders shouldn't run gh pr close", 'builders run gh pr close? no']) {
     const got = run(withInput(quote, quote));
     assert.deepEqual(got.rules, [], quote);
-    assert.match(got.refused[0].why, /the owner's quote in dec-chief-of-staff-000309 carries a negation/, quote);
+    assert.match(got.refused[0].why, /the owner's (?:quote in dec-chief-of-staff-000309 carries a negation|words in dec-chief-of-staff-000309 .* are a no)/, quote);
   }
   // the command in the quote, with no negation: written, whatever else the input says around it
   assert.deepEqual(run(withInput('let builders run gh pr close on superseded pull requests', 'let builders run gh pr close on superseded pull requests. thanks')).rules, [CLOSE]);

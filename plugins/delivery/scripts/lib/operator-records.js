@@ -115,6 +115,34 @@ function saysYes(approves, input) {
   return typed.length > 0 && /^yes\b/i.test(yes[0]) && choicesIn(input).includes(yes[0]) && !others.some((w) => w[0] === 'yes' || typed.some((t) => w.includes(t)));
 }
 
+// What the owner's words say that were typed in the chat, as a record quotes them: { no } where they authorise nothing, a
+// refusal or, in answer to a logged question, a question of their own; { unsure } where the reader has to tell, with order
+// for "do not <verb>" that answers no question, for it may approve leaving something out; else null.
+const LEAD = /^(?:(?:please|sorry|well|i|and|but|so)\b[\s,]*)+/;
+const GO_ON = /^(?:do not|don't|dont) (?:mind|see|care|wait|worry|hesitate|forget|delay|hold|bother asking)\b/;
+const REFUSES = /^(?:no|nope|nah|nein|never|no thanks|no thank you|no way|not (?:now|today|tonight|yet|this week)|(?:hold off|wait)(?: .*)?|(?:do not|don't|dont|never)(?: (?:do|want) (?:it|this|that))?)$/;
+const ORDERS = /^(?:do not|don't|dont|never(?! mind)) /;
+const LEAVES = /^(?:(?:leave|keep(?! going| on\b| at it)) |not (?!a problem))/;
+const ASKS = /^(?:what(?! about| if)|how(?! about)|why(?! not)|when|who|where|which|is|are|was|do|does|did|can|could|will|would|should|shall|has|have)\b(?!.*\bwaiting\b)[^.!?]*\?$/;
+const ENDS_NO = /(?<!\b(?:why|or|if) )\b(?:not|no)$/;
+const REQUEST = /^(?:can|could|will|would) you (?:(?:just|please) )*(?:do|go)\b/;
+const TO_READ = /^(?:(?:what|how|who|where|which)\b|(?:yes|yep|y|ok|okay)[\s,]+(?:when|if|after|once|unless|until)\b)/;
+function typedWords(quote, { answered = false, approves = [] } = {}) {
+  const t = flatOption(quote).normalize('NFKC').toLowerCase().replace(/[‘’ʼ]/g, "'");
+  if (approves.some((a) => flatOption(a).toLowerCase() === t)) return null;
+  const said = t.replace(LEAD, '') || t;
+  if (answered && ASKS.test(said) && !REQUEST.test(said)) return { no: 'a question' };
+  const parts = said.replace(/^(no|nope|nah|nein) (?=(?:leave|keep|not|do not|don't|dont)\b)/, '$1, ').split(/[,;:.!?()]|\s[-–—]+\s/)
+    .map((p) => p.trim().replace(LEAD, '').replace(/(?:^|\s+)(?:please|thanks|thank you|sorry)$/, '')).filter(Boolean);
+  const is = (re) => (p) => re.test(p) && !GO_ON.test(p);
+  if (ENDS_NO.test(parts[parts.length - 1] || '') && !parts.some((p) => GO_ON.test(p)) && (answered || said.split(' ').length <= 6)) return { no: 'a no' };
+  const order = parts.length > 0 && parts.every((p, n) => is(REFUSES)(p) || is(ORDERS)(p) || (n > 0 && LEAVES.test(p))) && (parts.some(is(REFUSES)) || !require('./owner-words.js').mayStop(t));
+  if (order && (answered || parts.some(is(REFUSES)))) return { no: 'a no' };
+  if (order || /^(?:no|nope|nah|nein|not|never|do not|don't|dont|cannot|hold off|wait)\b/.test(said)) return { unsure: 'begin with a "no" or a "not"', order };
+  if (!answered) return null;
+  return t.endsWith('?') ? { unsure: 'end in a question' } : TO_READ.test(said) ? { unsure: 'may ask something or set a condition' } : null;
+}
+
 // The input words that carry a quote: every occurrence of the normalised quote in the input.
 // Returns { ok:false, code, message } or { ok:true, excerpt, attributed, question } where excerpt is
 // the containing sentence with the quoted span as «...».
@@ -639,7 +667,8 @@ function validateCore(st, rec, view, mode) {
       const t = d.r;
       const hc = hashCheck(t.id, t.hash);
       if (hc) return hc;
-      if (W && rec.kind === 'ratification' && r.input.asked && plainNo(r.input.text)) return bad('answer_is_no', `${r.input.id} ("${r.input.text}") is a no, so it ratifies nothing; ${t.id} stays unratified. Record what the owner decided instead${t.kind === 'answer' ? ` (operator.js record --supersedes ${t.id})` : ` (operator.js revoke --target ${t.id})`}`);
+      const words = r.input.asked ? r.input.text : rec.quote;
+      if (W && rec.kind === 'ratification' && (r.input.asked ? plainNo(words) : (typedWords(words, { answered: true }) || {}).no === 'a no')) return bad('answer_is_no', `${r.input.id} ("${words}") is a no, so it ratifies nothing; ${t.id} stays unratified. Record what the owner decided instead${t.kind === 'answer' ? ` (operator.js record --supersedes ${t.id})` : ` (operator.js revoke --target ${t.id})`}`);
       if (W && rec.kind === 'ratification' && r.input.asked) {
         const q = boxQuestion(st, view, r.input, t.scope);
         const log1 = `log the question about ${t.id} (operator.js ask --approves '<the options that say yes>') and put it to the owner in those words`;
@@ -1945,7 +1974,7 @@ function writeLedger(projectRoot) {
 }
 
 module.exports = {
-  OperatorError, normalizeWs, quoteCheck, hasNegation, plainNo, stopOrder, yesNo, isTyped, saysYes, flatOption, askedIn, isShortQuote, STOP_STATEMENT, OTHER_WORDS, NOT_YET, excerptFor, highStakesLabels, machineId,
+  OperatorError, normalizeWs, quoteCheck, hasNegation, plainNo, stopOrder, yesNo, isTyped, typedWords, saysYes, flatOption, askedIn, isShortQuote, STOP_STATEMENT, OTHER_WORDS, NOT_YET, excerptFor, highStakesLabels, machineId,
   recordDecision, recordAnswer, ratify, recordDelegation, decideUnder, revoke, recordQuestion, withdraw, ack, recordRehost,
   quarantine, repairChain,
   verifyRecord, verifyRecordsFile, find, pending, ledger, renderLedger, writeLedger, listRecords, getRecord, viewProblems,

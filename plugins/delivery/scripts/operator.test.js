@@ -1564,6 +1564,23 @@ test('an answer counts for a logged question, with and without --answers; an ord
   assert.match(G.ownerRecord(s.root, stop.lines[0]).why, /is an order to stop, which authorises nothing else/);
 });
 
+test('record says at once what words typed in the chat do not authorise, and what only the reader can tell', () => {
+  const s = waits(1);
+  let n = 60;
+  const typed = (text, cmd, ...more) => {
+    fs.appendFileSync(path.join(s.env.CLAUDE_CONFIG_DIR, 'projects', '-some-directory', `${SID}.jsonl`), `${JSON.stringify(human(text, ++n, SID))}\n`);
+    return s.op(cmd, '--cite', json(s.op('pending', '--json')).inputs.find((x) => x.text === text).id, '--quote', text, '--statement', 'Paint it', '--scope', 'bead:ex-1', ...more);
+  };
+  const q = asker(s)('Paint it?', 'Yes|No', '--bead', 'ex-1');
+  assert.match(typed('What does the paint cost?', 'record', '--answers', q).out, /warning: "What does the paint cost\?" is a question: the record keeps it, and no gate counts it as the owner's yes/);
+  assert.deepStrictEqual(opens(s), [q], 'the question stays open');
+  assert.match(typed('No, leave this door alone', 'record').out, /is a no: the record keeps it/);
+  assert.match(typed('Do not paint this door', 'record').out, /warning: the owner's words begin with a "no" or a "not": act on this record as a yes only if/);
+  for (const t of ["please don't paint it", 'dont paint the door', 'No, leave the door alone']) assert.match(typed(t, 'delegate', '--grant', 'paint').err, /is a no, so it delegates nothing/, t);
+  assert.doesNotMatch(typed('Paint the door green now', 'record').out, /warning: (?:the owner's words|")/);
+  assert.doesNotMatch(typed('Do not go on today', 'record', '--statement', 'stop').out, /is a no/);
+});
+
 test('questions with the same words are each put and each named; pending offers one of them at a time', () => {
   const s = waits(1);
   const [a, b] = ['ex-1', 'ex-2'].map((bead) => asker(s)('Ship it?', 'A|B', '--approves', 'A', '--bead', bead));

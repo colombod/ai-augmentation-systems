@@ -3,6 +3,8 @@
 //   owner-queue.js add --kind signin|consent|payment|secret|account|decision --what '<one action>'
 //     --where '<app or place>' --steps '<exact steps>' [--expect '<what they see>'] [--check '<read-back command>']
 //     [--bead <id>] [--about scope|money|irreversible --question q-...]   (decision steps)
+//   owner-queue.js add --kind consent --what '<the change>' --role <role> --refusal '<exact text>' --record <dec-id> --bead <id>
+//     a step Claude Code's permission check refused in that role's session: the plugin writes --where and --steps
 //   owner-queue.js list [--all] [--json]      the daily batch: every open step with its exact steps
 //   owner-queue.js done <o-id>                after the owner says done; prints the read-back to run
 //   [--project <root>] on each: a product this project serves (its team.json names it in served_by)
@@ -13,8 +15,8 @@ const path = require('path');
 const Q = require('./lib/owner-queue.js');
 const { whoAmI } = require('./lib/gate-context.js');
 
-const USAGE = "usage: owner-queue.js add --kind <kind> --what '<one action>' --where '<place>' --steps '<exact steps>' [--expect ..] [--check ..] [--bead ..] [--about .. --question q-..] | list [--all] [--json] | done <o-id>   (each: [--project <a product you serve>])";
-const VALUE = ['--kind', '--what', '--where', '--steps', '--expect', '--check', '--bead', '--about', '--question', '--project'];
+const USAGE = "usage: owner-queue.js add --kind <kind> --what '<one action>' --where '<place>' --steps '<exact steps>' [--expect ..] [--check ..] [--bead ..] [--about .. --question q-..] | add --kind consent --what '<the change>' --role <role> --refusal '<exact text>' --record <dec-id> --bead <id> | list [--all] [--json] | done <o-id>   (each: [--project <a product you serve>])";
+const VALUE = ['--kind', '--what', '--where', '--steps', '--expect', '--check', '--bead', '--about', '--question', '--role', '--refusal', '--record', '--project'];
 
 function parse(argv) {
   const out = { _: [], all: false, json: false };
@@ -62,9 +64,9 @@ function main(argv, { cwd = process.cwd(), env = process.env, now, who: given, q
   if (cmd !== 'add' && !(cmd === 'done' && id)) return { code: 2, out: USAGE };
   if (who.roleId !== 'chief-of-staff') return { code: 1, out: 'owner-queue.js: the Chief of Staff keeps the owner queue.\nMessage the Chief of Staff with the exact step.' };
   if (cmd === 'add') {
-    const r = Q.add(who.root, a, { instance: who.instance, now, questionExists: questionExists || ((q) => [...new Set([own, who.root])].some((root) => questionChecker(root)(q))) });
-    if (r.ok) return { code: 0, out: `${r.row.id}: queued for the owner's daily batch` };
-    return { code: 1, out: `owner-queue.js: refused: ${r.error}.\n${r.team === 'check' ? 'Message the Delivery Manager: it plans a reality check (`reality-check.js plan <bead>`) and the Reality Checker runs it.' : r.team ? 'Message the Delivery Manager: the team does it.' : "Queue it with exact steps: `owner-queue.js add --kind <kind> --what '<one action>' --where '<place>' --steps '<exact steps>'`"}` };
+    const r = Q.add(who.root, a, { instance: who.instance, now, env, verifyRecord: deps.verifyRecord, questionExists: questionExists || ((q) => [...new Set([own, who.root])].some((root) => questionChecker(root)(q))) });
+    if (r.ok) return { code: 0, out: r.row.refusal ? `${r.row.id}: queued. Tell the owner now: ${r.row.steps} (${r.row.where})\nWhen ${r.row.role} reports it done: owner-queue.js done ${r.row.id}` : `${r.row.id}: queued for the owner's daily batch` };
+    return { code: 1, out: `owner-queue.js: refused: ${r.error}.${r.team === 'refused' ? '' : `\n${r.team === 'check' ? 'Message the Delivery Manager: it plans a reality check (`reality-check.js plan <bead>`) and the Reality Checker runs it.' : r.team ? 'Message the Delivery Manager: the team does it.' : "Queue it with exact steps: `owner-queue.js add --kind <kind> --what '<one action>' --where '<place>' --steps '<exact steps>'`"}`}` };
   }
   const r = Q.done(who.root, id, { instance: who.instance, now });
   if (!r.ok) return { code: 1, out: `owner-queue.js: ${r.error}.\nSee the open steps: \`owner-queue.js list --all\`` };

@@ -111,6 +111,11 @@ test('R-41 replay, store submissions and landing page while the upload chain was
   assert.deepEqual(W.areaReason(t.root, 'landing', { ownerRecord: rec('build a landing page for the beta'), ownerAreas: [] }), { by: 'the vault roadmap, citing dec-chief-of-staff-41' });
   assert.equal(W.areaReason(t.root, 'landing', { ownerRecord: () => ({ ok: false }), ownerAreas: [] }), null, 'a record that does not verify is no reason');
   assert.equal(W.areaReason(t.root, 'landing', { ownerRecord: rec('set the weekly budget to 100 units'), ownerAreas: [] }), null, 'a record about something else is no reason for this area');
+  // words that say what not to do open nothing, and the claim says what to do
+  const shut = W.areaReason(t.root, 'landing', { ownerRecord: (id) => ({ ...rec('Do not open landing as a new area')(id), quote: 'Do not open landing as a new area' }), ownerAreas: [] });
+  assert.match(shut.no, /say what not to do, so they add nothing: ask the owner for this in its own question/);
+  const found = W.claimFindings(bead('l-1', 'landing', { wave: 1, size: 'S' }), { beads, budget: budgetAt(60, beads), reason: shut });
+  assert.match(found.find((x) => x.code === 'new-area').detail, /landing is a new area with no recorded reason .*: the owner's words in dec-chief-of-staff-41 \("Do not open landing/);
 });
 
 test('R-41 replay, 10-12 evening at 85%: the sign-in refresh fix with its fixes link ranks first and lean mode does not hold it; an unlinked bug ranks as ordinary work with a warning', async () => {

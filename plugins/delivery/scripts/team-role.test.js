@@ -176,7 +176,7 @@ test('team-role add builder --count: refuses above builders_cap, naming it, and 
 });
 
 // set-cap: the owner's decision, recorded and verifying, is the only way the cap moves
-function capProject() {
+function capProject(more = () => null) {
   const { goalProject } = require('./testing/goal-fixture.js');
   const g = goalProject();
   const git = (...a) => execFileSync('git', a, { cwd: g.root, stdio: 'pipe' }).toString();
@@ -184,13 +184,25 @@ function capProject() {
   // decisions the owner made: about something else, and about the cap in words that do not name it
   const unrelated = g.decide(g.say('Yes, only through a validated command.'), 'Yes, only through a validated command.');
   const labelled = g.decide(g.say('Yes, raise it.'), 'Yes, raise it.', 'budget:builders_cap');
+  const extra = more(g);
   git('init', '-q'); git('config', 'user.email', 't@t'); git('config', 'user.name', 't');
   fs.copyFileSync(path.join(MANIFEST_FIXTURE, 'team.json'), path.join(g.root, '.delivery', 'team', 'team.json'));
   fs.copyFileSync(path.join(MANIFEST_FIXTURE, 'hosts.json'), path.join(g.root, '.delivery', 'team', 'hosts.json'));
   git('add', '--', path.join('.delivery', 'team')); git('commit', '-q', '-m', 'init');
-  const p = { root: g.root, git, team: () => JSON.parse(fs.readFileSync(path.join(g.root, '.delivery', 'team', 'team.json'), 'utf8')) };
+  const p = { root: g.root, git, extra, team: () => JSON.parse(fs.readFileSync(path.join(g.root, '.delivery', 'team', 'team.json'), 'utf8')) };
   return { p, dec, unrelated, labelled };
 }
+
+test('team-role set-cap builders: words that say what not to do lower the cap and never raise it', () => {
+  const { p } = capProject((g) => g.decide(g.say('Do not add more builders'), 'Do not add more builders'));
+  const dec = p.extra;
+  const up = cli(p.root, 'set-cap', 'builders', '5', '--record', dec);
+  assert.equal(up.status, 1);
+  assert.match(up.stderr + up.stdout, /builders_cap stays as it is: the owner's words in dec-\S+ \("Do not add more builders"\) say what not to do, so they add nothing: ask the owner for this in its own question/);
+  assert.equal(p.team().budget.builders_cap, 3);
+  const down = cli(p.root, 'set-cap', 'builders', '2', '--record', dec);
+  assert.equal(p.team().budget.builders_cap, 2, down.stderr);
+});
 
 test('team-role set-cap builders: raises builders_cap on a verifying owner decision, committing team.json alone', () => {
   const { p, dec } = capProject();

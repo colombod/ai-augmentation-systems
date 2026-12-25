@@ -473,8 +473,9 @@ function otherWords(ctx, input, ids, { strict = false } = {}) {
 function boxNote(ctx, flags, scope, { strict = false } = {}) {
   if (!strict && String(flags.statement).trim().toLowerCase() === R.STOP_STATEMENT) return {};
   const input = log.listInputs(ctx.projectRoot, {}).find((e) => e.id === flags.cite);
-  if (!input || !input.asked || typeof input.asked.question !== 'string') return {};
   const ids = csv(flags.answers);
+  if (input && !input.asked) return chatNote(ctx, flags, scope, input, ids, strict);
+  if (!input || typeof input.asked.question !== 'string') return {};
   const other = otherWords(ctx, input, ids, { strict });
   if (other) return { label: R.OTHER_WORDS, warning: other };
   const refuse = (code, why) => { throw new R.OperatorError(code, `${why}. Put it to the owner in a box with the logged words, then record that answer`); };
@@ -490,6 +491,14 @@ function boxNote(ctx, flags, scope, { strict = false } = {}) {
   if (strict) refuse('answer_not_yes', `"${OQ.flat(input.text)}" is not an option of ${q.id} that approves (${q.approves.join(', ')})`);
   if (!R.isTyped(input) || R.plainNo(input.text)) return {};
   return { label: R.NOT_YET, warning: `the owner wrote "${OQ.flat(input.text)}" in place of an option, and that does not count as the yes to ${q.id} yet, so ${q.id} stays open. Ask again now, with what they wrote in the question (operator.js ask --approves ...), and withdraw ${q.id}; where they decided against it, only withdraw it` };
+}
+// the same for words typed in the chat, by the record's quote; where they cannot be told they count, and the role reads them
+function chatNote(ctx, flags, scope, input, ids, strict) {
+  const said = R.typedWords(flags.quote, { answered: ids.length > 0, approves: ids.flatMap((id) => (R.askedIn(ctx.projectRoot, input, scope, id) || {}).approves || []) });
+  if (!said || !Object.values(scope).some((v) => v.length)) return {};
+  if ((said.no || said.order) && strict) throw new R.OperatorError('answer_not_yes', `"${OQ.flat(flags.quote)}" is ${said.no || 'a no'}, so it delegates nothing`);
+  if (said.no) return { ...(said.no === 'a question' ? { label: R.NOT_YET } : {}), warning: `"${OQ.flat(flags.quote)}" is ${said.no}: the record keeps it, and no gate counts it as the owner's yes` };
+  return { warning: `the owner's words ${said.unsure}: act on this record as a yes only if they say yes to what is recorded` };
 }
 // for an item, a tap authorises work, so the question says which options do; Yes and No say it themselves
 const needsApproves = (options, scope) => (options || []).length > 0 && !R.yesNo(options) && Object.values(scope || {}).some((v) => v.length);
