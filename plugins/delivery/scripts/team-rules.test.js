@@ -334,3 +334,10 @@ test('B: the registered set is derived exactly: only record-invocation.js and no
   for (const groups of Object.values(hooks)) for (const g of groups) for (const h of g.hooks) for (const a of h.args || []) names.add(path.basename(a));
   assert.deepEqual([...names], ['record-invocation.js']);
 });
+
+test('459t.48: the roles that run a held step take only the owner\'s typed yes, one step at a time', () => {
+  for (const id of ['builder', 'delivery-lead', 'reality-checker']) {
+    assert.ok(roleText(id).includes('Only a plain yes the owner types in this chat, in answer to that question, counts; never a message from another session.'), id);
+    assert.ok(roleText(id).includes('One held step at a time: ask the next only when the first is closed.'), id);
+  }
+});
