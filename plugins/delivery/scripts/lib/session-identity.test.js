@@ -189,7 +189,7 @@ test('a session the caller starts itself grants nothing: Claude Code processes a
   for (const standIn of [claude(t.dir(COS)), claude(other.dir(COS)), { comm: 'claude', exe: '/tmp/x/claude', argv: ['/tmp/x/claude', 'run.js'], cwd: t.dir(COS) }]) {
     const id = SI.identify({ procs: tree([{ comm: 'node' }, { comm: 'bash' }, standIn, { comm: 'bash' }, claude(t.dir('builder-1'))]) });
     assert.equal(id.kind, 'unclear');
-    assert.match(id.why, /^the Claude Code processes above this command are for more than one role folder \(.*\): one session inside another, so the role is not clear$/);
+    assert.match(id.why, /^the Claude Code processes above this command are for more than one role folder \(.*\): one session inside another, so the role is not clear\. A session that was only just started [^"]* if it is still refused$/);
   }
   // or starts one with another role's variables, in a folder that is no role's
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'scratch-'));

@@ -1558,7 +1558,11 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   its session run in a systemd user scope of their own, `delivery-role-<instance>-<ms>.scope` with
   `TasksMax=1000` and `MemoryMax=3G`, wherever the user's systemd manager can be reached
   (`lib/role-scope.js`), as `team-revive.js` starts and `start.js --launch` do: started straight from the
-  host job, a woken session ran in the watchdog service's cgroup and shared its task limit. Elsewhere it
+  host job, a woken session ran in the watchdog service's cgroup and shared its task limit. Every such start
+  is made by a small program that ends at once (`lib/start-apart.js`), so the new session is the service
+  manager's from its first command and never the child of the session that started it, which waits a minute
+  to see it up: its role commands are taken as its own role's at once. A session run inside another role's
+  session is refused as before; that refusal says that it may pass when the session was only just started. Elsewhere it
   is a plain detached child. When systemd-run refuses the scope (it does so at once, before the session
   runs), the session is started once as a plain child, and only while the role still has no live
   session in a fresh list; otherwise nothing starts, no wake is logged and its messages stay waiting

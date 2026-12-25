@@ -674,7 +674,7 @@ function identify({ procs = defaultProcs(), git } = {}) {
     if (!hosted && !startedAs && env && (env.DELIVERY_ROLE || env.DELIVERY_ROLE_ID || env.DELIVERY_ROLE_DIR)) startedAs = { s, env };
   }
   const dirs = [...new Set(claims.map((c) => real(c.roleDir)))];
-  if (dirs.length > 1) return { kind: 'unclear', why: `the Claude Code processes above this command are for more than one role folder (${claims.map((c) => `${c.roleDir}, process ${c.pid}, by ${c.via}`).join('; ')}): one session inside another, so the role is not clear` };
+  if (dirs.length > 1) return { kind: 'unclear', why: `the Claude Code processes above this command are for more than one role folder (${claims.map((c) => `${c.roleDir}, process ${c.pid}, by ${c.via}`).join('; ')}): one session inside another, so the role is not clear. A session that was only just started can stand under the one that started it for a minute: run the same command again then, and tell the Chief of Staff if it is still refused` };
   if (dirs.length === 1) {
     // the nearest one that says it: the session this command belongs to
     const c = claims[0];

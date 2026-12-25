@@ -66,9 +66,9 @@ const REFUSE_WAIT_MS = 3000;
 // wake logged as woken and --launch saying started, with nothing running (rv-202).
 // No plain start is made from inside a role session's unit (plainStartProblem): { pid: null, inUnit: true, why },
 // with refused naming the scope when systemd-run refused one.
-// deps (tests): spawn (child_process.spawn), settle(pids) -> Set of pids that exited, procs.
+// deps (tests): spawn (lib/start-apart.js), settle(pids) -> Set of pids that exited, procs.
 // sdFetch: the service directory's (lib/service-directory.js); a scoped start that runs is registered there.
-function startRole(bin, args, { instance, env = process.env, cwd, logPath, systemdRun, stillMissing = () => true, spawn = require('child_process').spawn, settle, sdFetch, procs } = {}) {
+function startRole(bin, args, { instance, env = process.env, cwd, logPath, systemdRun, stillMissing = () => true, spawn = require('./start-apart.js').spawn, settle, sdFetch, procs } = {}) {
   fs.mkdirSync(path.dirname(logPath), { recursive: true });
   const run = (b, a) => {
     const fd = fs.openSync(logPath, 'a');
