@@ -550,6 +550,11 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
     if (!had || ms(r.at) > ms(had.at)) newestStart.set(r.instance, r);
   }
   const carriedKeys = new Set((wakes || []).flatMap((w) => (w && w.keys) || []));
+  // the runs lost to every start since the role's last turn, not only the newest: a second update before that turn would
+  // else forget what the first cut off. Where no turn can be read, a start an earlier wake told it of is left out.
+  const turnedOf = (h) => (h.lastTurn !== undefined ? h.lastTurn : h.lastActive);
+  const cutOf = (h) => [...new Set((starts || []).filter((r) => r && ['start', 'restart'].includes(r.type) && r.instance === h.instance && Array.isArray(r.cut)
+    && t - ms(r.at) <= START_FRESH_H * 3600e3 && (Number.isFinite(turnedOf(h)) ? turnedOf(h) < ms(r.at) : !carriedKeys.has(`started:${r.instance}:${r.at}`))).flatMap((r) => r.cut))];
   for (const r of newestStart.values()) {
     const at = ms(r.at);
     const age = (t - at) / 60000;
@@ -559,15 +564,16 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
     // judged by a turn taken since the start, never by last_seen or the transcript's mtime: the start's
     // own registration (team-join.js register) moves both past it before any turn (hjx.1.6.12.2). A session listed without
     // a turn reading (lastTurn undefined) falls back to its last activity, as before.
-    const turned = h.lastTurn !== undefined ? h.lastTurn : h.lastActive;
+    const turned = turnedOf(h);
     if (Number.isFinite(turned) && turned >= at) continue;
+    const cut = cutOf(h);
     const key = `started:${r.instance}:${r.at}`;
     if (carriedKeys.has(key)) continue;
     out.push({ kind: 'started', key, target: r.instance, due: true,
       line: `Started with no turn: ${r.instance} was started by the team revive at ${clock(at)} and has done nothing since.`,
       plain: 'A team member restarted after an outage is given its first turn, so it picks its work up.',
       detail: `revive start at ${r.at}; no turn since (last turn ${Number.isFinite(turned) ? new Date(turned).toISOString() : 'none read'})`,
-      prompt: `Your session was started by the team revive at ${clock(at)} and has had no turn yet.${Array.isArray(r.cut) && r.cut.length ? ` The restart cut off what you had going in the background: ${r.cut.join('; ')}. Its result is lost: run git status and git diff in your working copy before you go on.` : ''}` });
+      prompt: `Your session was started by the team revive at ${clock(at)} and has had no turn yet.${cut.length ? ` The restart cut off what you had going in the background: ${cut.join('; ')}. Its result is lost: run git status and git diff in your working copy before you go on.` : ''}` });
   }
   // hjx.1.6.12 criterion 4: idle with ready work is a stall within one pass. The idle rule above
   // (lib/idle.js) fires only when nothing at all is in progress, so a builder idle beside ready stories
@@ -824,18 +830,25 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
       detail: `${r.step} handed to ${target} at ${r.at}`, prompt: HO.prompt(r, b) });
   }
   // a started session with no turn is woken when a run was cut off, when it holds work it can move, when a ready item is
-  // left for a builder, or when anything here wakes it; after an update's restart only by what no wake told it yet, since
-  // the rest comes again at its own pace. A session that is not open, or not known to be, died at its start or never came
-  // up: that is told and handled as a stall.
+  // left for a builder or a ready check for a Reality Checker, when a message is kept for it (a quiet one too: its first
+  // turn is where that goes), or when anything here wakes it; after an update's restart only by what no wake told it yet,
+  // since the rest comes again at its own pace. Only a session known to be open and idle is left alone: one that is busy,
+  // of unknown status, not open or not known to be is told and handled as a stall.
   const others = (h) => out.filter((s) => s.kind !== 'started' && s.target === h.instance && s.due && !s.noWake);
-  const waitsFor = (h) => { const r = newestStart.get(h.instance); return Boolean(Array.isArray(r.cut) && r.cut.length)
+  const waitsFor = (h) => { const r = newestStart.get(h.instance); return cutOf(h).length > 0 || quiet.some((s) => s.target === h.instance)
     || others(h).some((s) => r.type === 'start' || !carriedKeys.has(s.key))
     || assigned.some((b) => (holderOf(b, list) || {}).instance === h.instance && movable(b, h) && (b.status === 'in_progress' || claimable(b))); };
-  const offered = (h) => { if (h.role === 'builder' && !holdsWork(h)) while (nextOffer < offer.length) if (claimable(offer[nextOffer++])) return true; return false; };
-  const idleStarts = out.filter((s) => s.kind === 'started').map((s) => ({ s, h: list.find((x) => x && x.instance === s.target) })).filter(({ h }) => h.open && !waitsFor(h) && !offered(h));
+  // not holdsWork for a Reality Checker: that counts a check it cannot move, and what it can move is asked first (waitsFor)
+  const checks = (ready || []).filter((b) => b && b.status === 'open' && !b.assignee && hasLabel(b, 'reality-check') && !blocked(b) && !held(b));
+  const offered = (h) => {
+    if (h.role === 'builder' && !holdsWork(h)) while (nextOffer < offer.length) if (claimable(offer[nextOffer++])) return true;
+    if (h.role === 'reality-checker') while (checks.length) if (claimable(checks.shift(), 'reality-checker')) return true;
+    return false;
+  };
+  const idleStarts = out.filter((s) => s.kind === 'started').map((s) => ({ s, h: list.find((x) => x && x.instance === s.target) })).filter(({ h }) => h.open === 'idle' && !waitsFor(h) && !offered(h));
   // one that has its own lines above is not on this one
-  const calm = idleStarts.filter(({ h }) => h.open === 'idle' && !others(h).length).map(({ h }) => h.instance);
-  return { stalls: out.filter((s) => !idleStarts.some((x) => x.s === s)), quiet, handoffsDone, ...(calm.length ? { calm: `Restarted with no turn since: ${calm.join(', ')}. No work they can take, no message and no lost run waits for them, so they are not woken.` } : {}) };
+  const calm = idleStarts.filter(({ h }) => !others(h).length).map(({ h }) => h.instance);
+  return { stalls: out.filter((s) => !idleStarts.some((x) => x.s === s)), quiet, handoffsDone, ...(calm.length ? { calm: `Restarted with no turn since: ${calm.join(', ')}. Nothing assigned to them can move now, no message is kept for them and no run of theirs was lost, so they are not woken.` } : {}) };
 }
 
 // what a read could not see, in lines: said wherever its stalls are shown, so a failed read never looks like none
@@ -964,9 +977,9 @@ function read(root, { bd, now, team, rows, installed, pause: given, ci, live, pu
     };
     const list = sessions(root, { team, rows, live, now });
     // the claim check the role gate asks, for work not yet started: built once per pass and only when asked, so CI is
-    // read only then. An offered item is asked for as a builder's. Fails open.
+    // read only then. An offered item is asked for as a builder's, a check as the Reality Checker's. Fails open.
     let reader;
-    const refusals = (b) => {
+    const refusals = (b, role = 'builder') => {
       const G = require('./gates.js');
       if (reader === undefined) {
         const stories = beads.filter(G.isStoryBead);
@@ -974,9 +987,9 @@ function read(root, { bd, now, team, rows, installed, pause: given, ci, live, pu
       }
       let insts = [];
       try { insts = require('./manifest.js').expandInstances(team); } catch (err) { insts = []; }
-      return reader.refuses(b, b.assignee ? { taker: String(b.assignee).split('/').pop(), role: G.roleOfActor(b.assignee, insts) } : { role: 'builder' });
+      return reader.refuses(b, b.assignee ? { taker: String(b.assignee).split('/').pop(), role: G.roleOfActor(b.assignee, insts) } : { role });
     };
-    const claimable = (b) => { try { return !refusals(b).length; } catch (err) { return true; } };
+    const claimable = (b, role) => { try { return !refusals(b, role).length; } catch (err) { return true; } };
     const passes = (b) => { try { return !refusals(b).length; } catch (err) { return false; } };
     const parts = [];
     const { prs, reviews } = openOnly({ prs: managerPrs(root, parts), reviews: reviewFacts(root) }, { root, team, beads, pulls, parts, sessions: list });

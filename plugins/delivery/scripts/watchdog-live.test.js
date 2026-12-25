@@ -427,9 +427,9 @@ test('after an update a role is woken only where something waits for it; the oth
   const at = NOW - 15 * MIN;
   const cos = 'chief-of-staff';
   // the update restarted these at `at`; each has an open session with no turn since. more: what waits
-  const after = ({ beads = [], sessions = {}, rows = {}, facts = {}, tell } = {}) => {
+  const after = ({ beads = [], sessions = {}, rows = {}, facts = {}, tell, quiet } = {}) => {
     const h = team(beads);
-    if (tell) require('./lib/inbox.js').queue(h.root, { to: tell, from: 'x', summary: 's', message: 'look at this', at: iso(NOW - 5 * MIN) });
+    if (tell) require('./lib/inbox.js').queue(h.root, { to: tell, from: 'x', summary: 's', message: 'look at this', at: iso(NOW - 5 * MIN), quiet });
     const live = [];
     for (const i of [DM, 'builder-1', 'builder-2', cos]) {
       fs.mkdirSync(h.roleDir(i), { recursive: true });
@@ -440,7 +440,7 @@ test('after an update a role is woken only where something waits for it; the oth
     const r = check(h, live, facts);
     return { r, started: r.stalls.filter((s) => s.kind === 'started').map((s) => s.target), wakes: WD.plan(r, { root: h.root, now: iso(NOW), alive: () => false }).wakes, text: lines(r) };
   };
-  const calm = (...who) => `Restarted with no turn since: ${who.join(', ')}. No work they can take, no message and no lost run waits for them, so they are not woken.`;
+  const calm = (...who) => `Restarted with no turn since: ${who.join(', ')}. Nothing assigned to them can move now, no message is kept for them and no run of theirs was lost, so they are not woken.`;
   const none = after();
   assert.deepEqual([none.r.stalls, none.wakes], [[], []]);
   assert.equal(none.text, `No stall: work is moving.\n${calm(DM, 'builder-1', 'builder-2', cos)}`);
@@ -476,6 +476,78 @@ test('after an update a role is woken only where something waits for it; the oth
   assert.deepEqual([dead.started, dead.wakes.map((w) => w.target)], [['builder-1'], ['builder-1']]);
   assert.match(dead.text, /^Started with no turn: builder-1 was started by the team revive at .* and has done nothing since\.$/m);
   assert.ok(dead.text.endsWith(calm(DM, 'builder-2', cos)), dead.text);
-  // one in its first turn is on neither
-  assert.ok(after({ sessions: { [cos]: 'busy' } }).text.endsWith(calm(DM, 'builder-1', 'builder-2')));
+  // one that is busy, or whose status is not known, keeps its own line: nobody can say that it only waits
+  for (const status of ['busy', 'starting']) {
+    const x = after({ sessions: { [cos]: status } });
+    assert.deepEqual(x.started, [cos], status);
+    assert.match(x.text, /^Started with no turn: chief-of-staff was started by the team revive at .* and has done nothing since\.$/m);
+    assert.ok(x.text.endsWith(calm(DM, 'builder-1', 'builder-2')), x.text);
+  }
+  // a quiet message is no reason to wake a role, but its first turn is where it goes: the line never says that none is kept
+  one({ tell: 'builder-2', quiet: true }, 'builder-2', /look at this/);
+});
+
+test('after an update a Reality Checker is woken for a ready check it may claim, asked for as its own; not for one it cannot, nor for a blocked one it holds', () => {
+  const check = (id, more = {}) => ({ id, status: 'open', labels: ['reality-check'], updated_at: iso(NOW - H), created_at: iso(NOW - H), ...more });
+  const RC = 'reality-checker';
+  const run = ({ beads, ready = beads.filter((b) => b.status === 'open'), claimable, who = [RC] }) => {
+    const r = WD.stalls({ now: iso(NOW), beads, ready, ...(claimable ? { claimable } : {}), starts: who.map((i) => ({ type: 'restart', instance: i, at: iso(NOW - 15 * MIN) })), sessions: who.map((i) => ({ instance: i, role: i.startsWith(RC) ? RC : 'builder', open: 'idle', lastTurn: NOW - 9 * H, lastActive: NOW - 15 * MIN })) });
+    return r.stalls.filter((s) => s.kind === 'started').map((s) => s.target);
+  };
+  assert.deepEqual(run({ beads: [check('ex-c')] }), [RC]);
+  assert.deepEqual(run({ beads: [check('ex-c')], who: ['builder-1'] }), [], 'a check is no work for a builder');
+  const asked = [];
+  assert.deepEqual(run({ beads: [check('ex-c'), check('ex-d')], claimable: (b, role) => { asked.push([b.id, role]); return b.id === 'ex-d'; } }), [RC]);
+  assert.deepEqual(asked, [['ex-c', RC], ['ex-d', RC]]);
+  for (const beads of [[], [check('ex-c', { assignee: 'dev@pc/other' })], [check('ex-c', { status: 'closed' })], [check('ex-c', { notes: `Blocked: waits for a key ${iso(NOW - 30 * MIN)}` })]]) assert.deepEqual(run({ beads }), [], JSON.stringify(beads));
+  assert.deepEqual(run({ beads: [check('ex-c')], ready: [] }), [], 'one that waits on another item');
+  assert.deepEqual(run({ beads: [check('ex-c')], claimable: () => false }), []);
+  // holding one that cannot move, with another ready
+  const stuck = check('ex-h', { status: 'in_progress', assignee: `dev@pc/${RC}`, notes: `Blocked: waits for a key ${iso(NOW - 30 * MIN)}` });
+  assert.deepEqual(run({ beads: [stuck, check('ex-c')] }), [RC]);
+  assert.deepEqual(run({ beads: [stuck] }), []);
+  // one check is a reason for one of them
+  assert.deepEqual(run({ beads: [check('ex-c')], who: [`${RC}-1`, `${RC}-2`] }), [`${RC}-1`]);
+});
+
+test('a second update before the role\'s next turn does not forget the run the first cut off', () => {
+  const role = (starts, more = {}) => {
+    const r = WD.stalls({ now: iso(NOW), beads: [], starts: starts.map(([min, cut, type = 'restart']) => ({ type, instance: DM, at: iso(NOW - min * MIN), ...(cut ? { cut } : {}) })), sessions: [{ instance: DM, role: DM, open: 'idle', lastTurn: NOW - 9 * H, lastActive: NOW - 15 * MIN, ...more }], ...(more.wakes ? { wakes: more.wakes } : {}) });
+    return r.stalls.filter((s) => s.kind === 'started').map((s) => (/in the background: (.*?)\. Its result/.exec(s.prompt) || [])[1]);
+  };
+  assert.deepEqual(role([[40, ['Run the suite']], [15]]), ['Run the suite']);
+  assert.deepEqual(role([[40, ['Run the suite']], [15, ['Watch the build']]]), ['Run the suite; Watch the build']);
+  assert.deepEqual(role([[40, ['Run the suite'], 'start'], [15, ['Run the suite']]]), ['Run the suite'], 'named once');
+  assert.deepEqual(role([[40, ['Run the suite']], [15]], { lastTurn: NOW - 30 * MIN }), [], 'it had a turn after that one');
+  // with no turn to read: what a wake told it is not told again, nor one of days ago
+  const none = { lastTurn: -Infinity };
+  assert.deepEqual(role([[40, ['Run the suite']], [15]], none), ['Run the suite']);
+  assert.deepEqual(role([[40, ['Run the suite']], [15]], { ...none, wakes: [{ at: iso(NOW - 35 * MIN), keys: [`started:${DM}:${iso(NOW - 40 * MIN)}`] }] }), []);
+  assert.deepEqual(role([[72 * 60, ['Run the suite']], [15]], none), []);
+});
+
+test('the day\'s plan reads the same open sessions as check: a role with nothing waiting is no stall in it', async () => {
+  const h = team([]);
+  for (const i of [DM, 'chief-of-staff']) {
+    fs.mkdirSync(h.roleDir(i), { recursive: true });
+    require('./lib/team-revive.js').record(h.root, { type: 'restart', at: iso(NOW - 15 * MIN), instance: i, pid: 1, session_id: `session_${i}`, from: '0.1.0', to: '0.2.0' });
+    wrote(h, i, `s-${i}`, NOW - 15 * MIN, [say(NOW - 9 * H)]);
+  }
+  const live = [DM, 'chief-of-staff'].map((i) => open(h, i, `s-${i}`, 'idle', NOW - 15 * MIN));
+  assert.match(lines(check(h, live)), /^Restarted with no turn since: /m);
+  const who = { root: h.root, team: require('./lib/manifest.js').loadManifest(h.root).team, roleId: 'chief-of-staff', instance: 'chief-of-staff' };
+  const today = async (more) => { const r = await require('./plan.js').main(['today'], { who, bd: store(h), budget: { set: false }, ci: { red: false }, now: iso(NOW), ...more }); assert.equal(r.code, 0, r.out); return r.out; };
+  assert.doesNotMatch(await today({ building: { live } }), /Started with no turn/);
+  assert.match(await today({ building: { live: live.slice(0, 1) } }), /chief-of-staff was started by the team revive/, 'one that is not open is still a stall there');
+});
+
+test('whether a ready check may be claimed is asked for as the Reality Checker\'s, not as a builder\'s', () => {
+  const RC = 'reality-checker';
+  const shipped = { id: 'ex-s', title: 'S', status: 'in_progress', labels: ['story', 'state-deployed'], metadata: { deployed_sha: 'd478aa11' }, updated_at: iso(NOW - MIN), created_at: iso(NOW - H) };
+  const h = team([shipped, { id: 'ex-c', title: 'Check S', status: 'open', parent: 'ex-s', labels: ['reality-check'], metadata: { reality_check_for: 'ex-s' }, updated_at: iso(NOW - H), created_at: iso(NOW - H) }]);
+  fs.mkdirSync(h.roleDir(RC), { recursive: true });
+  require('./lib/team-revive.js').record(h.root, { type: 'restart', at: iso(NOW - 15 * MIN), instance: RC, pid: 1, session_id: 'session_r', from: '0.1.0', to: '0.2.0' });
+  wrote(h, RC, 's-r', NOW - 15 * MIN, [say(NOW - 9 * H)]);
+  const r = check(h, [open(h, RC, 's-r', 'idle', NOW - 15 * MIN)], { ci: { red: true, since: iso(NOW - H) } });
+  assert.deepEqual(r.stalls.filter((s) => s.kind === 'started').map((s) => s.target), [RC], lines(r));
 });
