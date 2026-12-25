@@ -31,7 +31,7 @@ List the decisions taken under a delegation in the next briefing, one line each.
 - The operator withdraws a delegation or a decision:
   `operator.js revoke --cite in-<host>-N --quote '<their words>' --target del-<instance>-N|dec-<instance>-N`
 
-The cited input must be said after the record it ratifies or revokes.
+The cited input must be said after the record it ratifies or revokes. A tap ratifies when it is an option that approves, in the box of a logged question: log it with `operator.js ask ... --approves`.
 
 ## Questions nobody needs any more
 
@@ -41,7 +41,9 @@ The cited input must be said after the record it ratifies or revokes.
 
 - `operator.js show <id>`: one record or input, as stored.
 - `operator.js ledger [--bead <id>] [--status open|answered|withdrawn]`: every question, its asker, its status, the answering record and the operator's words. `operator/LEDGER.md` in the operator store is the same view, regenerated after each write.
-- `operator.js pending [--since 24h] [--all]`: inputs without a record or ack, open questions, inferred answers awaiting ratification, and delegations awaiting a glance.
+- `operator.js put --question <q-id>`, or `--text '<question>' [--options 'A|B' --approves 'A'] [--bead <id>]` (the Chief of Staff): the question waits for the operator as text. It is logged where it is not yet, and the command prints one short message for their phone, once per question. The same words for another item are another question: name the item with `--bead`. Text the records would change (a home folder, an email address, an access key) is refused.
+- `operator.js ask ... --options 'A|B' [--approves 'A']`: `--approves` names the options that say yes to what is asked, each written as in `--options`, all of them where each lets the work go on. A question about an item needs it, unless its options are Yes and No. A tapped answer to that question authorises something only when it is one of them; `record` says at once when the owner typed something else, and the question then stays open.
+- `operator.js pending [--since 24h] [--all]`: inputs without a record or ack, open questions (since when each waits, and whether it was put to the operator), inferred answers awaiting ratification, and delegations awaiting a glance. Any role may read it. In a project served by another project's Chief of Staff it also lists the questions open there. For the Chief of Staff, while the operator is there, it prints a question box with up to four of the questions already put to them, to offer once their own message is answered, and names each question the box leaves out, with the reason.
 
 ## Capture and distribution
 

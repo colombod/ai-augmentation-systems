@@ -13,8 +13,7 @@ const SEAL_VARS = ['DELIVERY_SEAL_ACTIVE', 'DELIVERY_SEALED_RUN', 'DELIVERY_TMP_
 
 // The Claude configuration becomes a fresh empty directory too (hjx.1.1.4). Run from the installed
 // plugin, as a reality check runs it, this plugin sits under the host's <config>/plugins/cache, and every
-// watchdog run a test made then ran the real self-update against the host's install (lib/self-update.js
-// findInstall): it fetched the host's marketplace clone and read its installed versions, so a run woke
+// watchdog run a test made then read the host's own install record and marketplace, so a run woke
 // differently whenever the host's main was ahead, and slowly. From a checkout (CI, the sealed runner)
 // the plugin is under no configuration, which is what this makes every run see.
 // Each call's configuration directory, removed when the test process exits (rv-220): an unsealed run from a

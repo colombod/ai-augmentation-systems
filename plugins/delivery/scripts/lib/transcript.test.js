@@ -672,3 +672,38 @@ test('by_person: the message before is found when the read starts after it', () 
     assert.deepStrictEqual(b.inputs.map((i) => i.by_person), [want]);
   }
 });
+
+test('ownerHere: the owner\'s words and taps of the last ten minutes count; other sessions, wakes, schedules and programs do not', () => {
+  const now = Date.parse('2026-10-13T12:00:00.000Z');
+  const at = (min) => new Date(now - min * 60e3).toISOString();
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'here-')), 't.jsonl');
+  const here = (...recs) => { fs.writeFileSync(file, recs.map((r) => (typeof r === 'string' ? r : JSON.stringify(r))).join('\n')); return t.ownerHere(file, { now }); };
+  const old = { ...R.humanString(), timestamp: at(30) };
+  const with_ = (r, min, over = {}) => ({ ...r, timestamp: at(min), ...over });
+  const text = (o) => ({ type: 'user', uuid: 'x', timestamp: at(1), message: { role: 'user', content: 'some words here' }, ...o });
+  assert.strictEqual(here(old), false);
+  assert.strictEqual(here(with_(R.humanString(), 9)), true);
+  assert.strictEqual(here(with_(R.humanString(), 11)), false);
+  assert.strictEqual(here(old, text({ origin: { kind: 'human' }, promptSource: 'sdk', clientPlatform: 'ios' })), true, 'from the Claude app');
+  assert.strictEqual(here(old, text({ origin: { kind: 'human' }, promptSource: 'typed', sessionKind: 'bg', turnPosition: { promptIndex: 2 } })), true, 'typed in a background session');
+  assert.strictEqual(here(old, { ...R.queued(), attachment: { ...R.queued().attachment, timestamp: at(2) } }), true, 'sent while the session worked');
+  // a message that is only a picture
+  const picture = { role: 'user', content: [{ type: 'image', source: { type: 'base64', data: 'x' } }] };
+  assert.strictEqual(here(old, text({ origin: { kind: 'human' }, promptSource: 'typed', message: picture })), true, 'a picture');
+  assert.strictEqual(here(old, { ...R.queued(), attachment: { ...R.queued().attachment, prompt: picture.content, timestamp: at(2) } }), true, 'a picture sent while the session worked');
+  for (const o of [{ promptSource: 'sdk' }, { turnOrigin: 'sdk' }, { promptSource: 'typed', sessionKind: 'bg', turnPosition: { promptIndex: 1 } }, { isMeta: true }]) assert.strictEqual(here(old, text({ origin: { kind: 'human' }, message: picture, ...o })), false, 'a picture from a program');
+  const tap = (answers) => text({ toolUseResult: { questions: [{ question: 'Q?' }], answers }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'b', content: 'x' }] } });
+  assert.strictEqual(here(old, tap({ 'Q?': 'A' })), true);
+  assert.strictEqual(here(old, tap({})), false, 'a box nobody answered');
+  for (const [name, r] of Object.entries({
+    peer: with_(R.peer(), 1), notice: with_(R.taskNote(), 1), reminder: text({ isMeta: true }),
+    schedule: text({ isMeta: true, promptSource: 'system', clientPlatform: 'scheduled_trigger' }),
+    wake: text({ promptSource: 'sdk' }), program: text({ origin: { kind: 'human' }, turnOrigin: 'sdk' }), handed: text({ origin: { kind: 'human' }, promptSource: 'sdk' }),
+    relay: text({ origin: { kind: 'human' }, promptSource: 'typed', message: { role: 'user', content: `From the host session ${t.RELAY_MARKER}): go on` } }),
+    summary: text({ isCompactSummary: true }), own: { type: 'assistant', timestamp: at(1), message: { role: 'assistant', content: [{ type: 'text', text: 'hi' }] } },
+  })) assert.strictEqual(here(old, r), false, name);
+  // what cannot be told is null, never false
+  assert.strictEqual(here(old, text({})), null, 'words with no origin');
+  assert.strictEqual(here('not json', '{}'), null);
+  assert.strictEqual(t.ownerHere(path.join(path.dirname(file), 'none.jsonl'), { now }), null);
+});

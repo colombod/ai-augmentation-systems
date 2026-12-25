@@ -27,8 +27,7 @@ test('hjx.1.1.2: it clears exactly what the sealed runner clears, apart from the
 });
 
 // hjx.1.1.4: run from the installed plugin (a reality check), this plugin sits under the host's
-// <config>/plugins/cache, so every watchdog run a test made ran the real self-update against the host's
-// install: it fetched the marketplace clone and read the host's installed versions, and the tests woke
+// <config>/plugins/cache, so every watchdog run a test made read the host's install record and marketplace, and the tests woke
 // differently whenever the host's main was ahead (dlv-2ex, B2, 45, 50 not ok in turn).
 const fs = require('fs');
 const os = require('os');
@@ -48,51 +47,15 @@ test('hjx.1.1.4: the Claude configuration is a fresh empty directory, never the 
   assert.notEqual(clearRoleEnv({}).CLAUDE_CONFIG_DIR, dir, 'each call its own directory');
 });
 
-// rv-220: the installed layout the bug needs, built here (scratch/repro-installed.sh made deterministic): the
-// plugin under <config>/plugins/cache, installed_plugins.json naming it, and a marketplace clone whose
-// origin's main is a version ahead. Under the host's configuration the self-update a watchdog run starts
-// fetches that clone; under the cleared environment it finds no install and fetches nothing.
-function installedLayout() {
-  const { execFileSync } = require('child_process');
-  const W = fs.mkdtempSync(path.join(os.tmpdir(), 'installed-'));
-  const C = path.join(W, 'claude');
-  const P = path.join(C, 'plugins', 'cache', 'ai-augmentation-systems', 'delivery', '0.43.85');
-  fs.mkdirSync(P, { recursive: true });
-  const O = path.join(W, 'origin');
-  const g = (dir, ...args) => execFileSync('git', ['-C', dir, '-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { stdio: 'ignore' });
-  fs.mkdirSync(path.join(O, '.claude-plugin'), { recursive: true });
-  fs.mkdirSync(path.join(O, 'plugins', 'delivery', '.claude-plugin'), { recursive: true });
-  fs.writeFileSync(path.join(O, '.claude-plugin', 'marketplace.json'), JSON.stringify({ name: 'ai-augmentation-systems', plugins: [{ name: 'delivery', source: './plugins/delivery' }] }));
-  const manifest = path.join(O, 'plugins', 'delivery', '.claude-plugin', 'plugin.json');
-  fs.writeFileSync(manifest, JSON.stringify({ name: 'delivery', version: '0.43.85' }));
-  execFileSync('git', ['init', '-q', '-b', 'main', O], { stdio: 'ignore' });
-  g(O, 'add', '-A');
-  g(O, 'commit', '-qm', 'base');
-  const base = execFileSync('git', ['-C', O, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-  const M = path.join(C, 'plugins', 'marketplaces', 'ai-augmentation-systems');
-  execFileSync('git', ['clone', '-q', O, M], { stdio: 'ignore' });
-  fs.writeFileSync(manifest, JSON.stringify({ name: 'delivery', version: '0.43.99' }));
-  g(O, 'commit', '-qam', 'delivery 0.43.99 (#999)');
-  fs.writeFileSync(path.join(C, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'delivery@ai-augmentation-systems': [{ scope: 'user', installPath: P, version: '0.43.85', gitCommitSha: base }] } }));
-  fs.writeFileSync(path.join(C, 'plugins', 'known_marketplaces.json'), JSON.stringify({ 'ai-augmentation-systems': { source: { source: 'github', repo: 'colombod/ai-augmentation-systems' }, installLocation: M } }));
-  return { W, C, P, fetched: () => fs.existsSync(path.join(M, '.git', 'FETCH_HEAD')) };
-}
-
-test('hjx.1.1.4: from an installed layout, the host\'s configuration makes the self-update fetch the marketplace; the cleared one makes it fetch nothing', () => {
-  const SU = require('../lib/self-update.js');
-  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'project-'));
-  // the bug: run from <config>/plugins/cache with the host's configuration, the self-update reaches its install
-  const host = installedLayout();
-  const ranHost = [];
-  SU.selfUpdate(project, { pluginRoot: host.P, env: { CLAUDE_CONFIG_DIR: host.C }, exec: (bin, args) => { ranHost.push([bin, ...args]); return ''; } });
-  assert.equal(host.fetched(), true, 'under the host configuration the marketplace clone is fetched');
-  // the fix: the same layout, the environment cleared as every test file clears it
-  const cleared = installedLayout();
-  const ran = [];
-  const r = SU.selfUpdate(project, { pluginRoot: cleared.P, env: clearRoleEnv({ CLAUDE_CONFIG_DIR: cleared.C }), exec: (bin, args) => { ran.push([bin, ...args]); return ''; } });
-  assert.deepEqual(r, { lines: [], installed: false });
-  assert.equal(cleared.fetched(), false, 'the cleared environment fetches nothing');
-  assert.deepEqual(ran, [], 'and runs nothing');
+test('hjx.1.1.4: under the host\'s configuration the install record and the release are read; under the cleared one there are none', () => {
+  const TV = require('../lib/team-versions.js');
+  const { writeInstalls, writeMarketplace } = require('./installs.js');
+  const host = fs.mkdtempSync(path.join(os.tmpdir(), 'installed-'));
+  writeInstalls(host, ['/a/role'], '0.65.18');
+  writeMarketplace(host, '0.65.19');
+  const read = (env) => { const c = require('../lib/team-revive.js').configDirOf(env, os.homedir()); return [(TV.installs(c).entries || []).length, TV.released(c).version || null]; };
+  assert.deepEqual(read({ CLAUDE_CONFIG_DIR: host }), [1, '0.65.19']);
+  assert.deepEqual(read(clearRoleEnv({ CLAUDE_CONFIG_DIR: host })), [0, null]);
 });
 
 test('rv-220: the configuration directories a test process makes are gone when it exits', () => {

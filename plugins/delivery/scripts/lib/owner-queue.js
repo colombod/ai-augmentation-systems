@@ -29,14 +29,17 @@ const A_RELAY = /\b(?:open|go to|switch to)\b[^.;]{0,40}\bsession\b|\b(?:type|pa
 function dirOf(root) { return path.join(root, '.delivery', 'owner-queue'); }
 const newId = (inst) => `o-${inst}-${Date.now().toString(36)}${crypto.randomBytes(2).toString('hex')}`;
 
-function rows(root) {
+// a file that cannot be read stops the reader, or is left out with { unreadable: 'skip' }
+function rows(root, { unreadable } = {}) {
   let files = [];
   try { files = fs.readdirSync(dirOf(root)).filter((f) => f.endsWith('.ndjson')).sort(); } catch (err) { return []; }
   const out = [];
   for (const f of files) {
-    for (const l of fs.readFileSync(path.join(dirOf(root), f), 'utf8').split('\n')) {
+    let text = '';
+    try { text = fs.readFileSync(path.join(dirOf(root), f), 'utf8'); } catch (err) { if (unreadable !== 'skip') throw err; }
+    for (const l of text.split('\n')) {
       if (!l.trim()) continue;
-      try { out.push(JSON.parse(l)); } catch (err) { /* a torn line is skipped */ }
+      try { const r = JSON.parse(l); if (r && typeof r === 'object') out.push(r); } catch (err) { /* a torn line is skipped */ }
     }
   }
   return out;
@@ -141,4 +144,4 @@ function allQueued(clause, steps) {
   return parts.length > 0 && parts.every((p) => inQueue(p, steps));
 }
 
-module.exports = { allQueued, KINDS, DECISION_ABOUT, list, open, add, done, batchLines, inQueue, stepProblem, dirOf };
+module.exports = { allQueued, KINDS, DECISION_ABOUT, list, open, add, done, batchLines, inQueue, stepProblem, dirOf, rows };

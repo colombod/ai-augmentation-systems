@@ -225,20 +225,10 @@ function facts(root, { bd, team, now, gh, ci, budget, budgetOpts, verifyRecord, 
   const watch = safe(() => require('./watchdog.js').read(root, { bd, now, team, live }), { stalls: [], unreadable: 'the watchdog could not run' });
   // what the watchdog recovered by itself, for the briefing to report (bqj): its restarts this week
   const restarts = safe(() => require('./watchdog.js').logRows(root).filter((r) => r && r.type === 'wake' && Array.isArray(r.keys) && r.keys.some(isRecovery)), []);
-  // a merged plugin version held past its bound (lib/self-update.js HOLD_BOUND_MS) and still not
-  // installed: the install the team runs on is stuck, which the owner hears (0ba.5)
-  const installHold = safe(() => installHoldOf(root), null);
   const unreadableStalls = watch && (watch.unreadable || (watch.unreadableParts || []).join('; '));
   // the free session places per host (team-runtime-27): a list, or read here; never throws
   const hostPlaces = Array.isArray(places) ? places : safe(() => require('./host-capacity.js').teamPlaces(team), []);
-  return { root, now, team, places: hostPlaces, stalls: (watch && watch.stalls) || [], stalls_paused: (watch && watch.paused) || null, stalls_unreadable: unreadableStalls || null, restarts, installHold, stories, fixes: fixBeads.filter((b) => !known.has(b.id)), titles, spikes: openSpikes, checks, andon, unknowns, queue, questions, budget: ctx.budget, areas: W.areas(stories), next, known, prs, storyOf: ctx.storyOf, checked };
-}
-
-// the last self-update hold past its bound with no install since: a newer version installed ends it too
-function installHoldOf(root) {
-  const su = require('./watchdog.js').logRows(root).filter((r) => r && r.type === 'self-update');
-  const over = su.filter((r) => r.result === 'held-overdue').pop();
-  return over && !su.some((r) => ['installed', 'ungated-install'].includes(r.result) && Date.parse(r.at) >= Date.parse(over.at)) ? over : null;
+  return { root, now, team, places: hostPlaces, stalls: (watch && watch.stalls) || [], stalls_paused: (watch && watch.paused) || null, stalls_unreadable: unreadableStalls || null, restarts, stories, fixes: fixBeads.filter((b) => !known.has(b.id)), titles, spikes: openSpikes, checks, andon, unknowns, queue, questions, budget: ctx.budget, areas: W.areas(stories), next, known, prs, storyOf: ctx.storyOf, checked };
 }
 
 // ---- the plan for the day ----
@@ -284,7 +274,7 @@ function items(f) {
   const out = [...stallItems(f)];
   const W = require('./waves.js');
   for (const s of f.queue) out.push(item(1, 'owner-step', 'owner_steps', s.id, `give the owner today's batch (owner-queue.js list): ${s.what}`, s.what, t));
-  for (const q of f.questions) out.push(item(1, 'owner-question', 'owner_questions', q.id, `put the question to the owner once, with options: ${q.text}`, q.text, t));
+  for (const q of f.questions) out.push(item(1, 'owner-question', 'owner_questions', q.id, q.put_at ? `wait for the owner's answer, do not ask again (it is offered in a box once their next message is answered): ${q.text}` : `put the question to the owner once, with options: ${q.text}`, q.text, t));
   const AN = require('./andon.js');
   for (const s of f.andon.stops) {
     const what = s.unreadable ? `a stop on ${s.row} could not be read: check it (bd show ${s.bead})` : `the ${s.areaName || s.area} area is stopped on ${s.row}: ${s.a3 ? `finish A3 ${s.a3.id}` : 'open the A3'} and route the linked fix (a3.js, andon.js show)`;
@@ -298,7 +288,7 @@ function items(f) {
     else if (a.status === 'observed' && a.owner === 'owner') {
       // the owner decides: the Chief of Staff asks in the question box and records it; the Delivery
       // Manager, who can run assumptions.js ack, acknowledges citing that record (Copilot 800)
-      out.push(item(3, 'owner-decision', 'decide_spike', ref, `ask the owner to decide on the result of ${a.id} of ${u.slug} in a question box (operator.js ask), record the answer scoped to ${u.spike}, then send the record to the Delivery Manager`, u.plain[0], t, [ref, u.spike]));
+      out.push(item(3, 'owner-decision', 'decide_spike', ref, `ask the owner to decide on the result of ${a.id} of ${u.slug} in a question box (operator.js ask with --approves for the options that let the work go on), record the answer scoped to ${u.spike}, then send the record to the Delivery Manager`, u.plain[0], t, [ref, u.spike]));
       out.push(item(3, 'unknown', 'decide', ref, `once the Chief of Staff sends the owner's record: assumptions.js ack ${u.spike} --result ${a.evidence} --decision '<the owner's decision>' --record <dec-id>`, u.plain[0], t, [ref, u.spike]));
     } else if (a.status === 'observed') {
       const fn = a.owner === 'product-manager' ? 'decide_pm' : 'decide';
@@ -474,14 +464,9 @@ function brief(f, { prev, limit = 12 } = {}) {
   const r = resumesAt(f);
   if (r) problems.push(`The team resumes at ${require('./watchdog.js').clock(Date.parse(r))}, when the usage limit resets (restart scheduled).`);
   problems.push(...[...new Set(stallItems(f).map((x) => x.plain))].slice(0, r ? 1 : 2));
-  // a refused plugin install is always named (bqj.2): the team is not healthy while part of it runs an
-  // older plugin, however many other stalls lead the list
-  const refusedInstall = (f.stalls || []).find((x) => x.kind === 'install');
-  if (refusedInstall && !problems.includes(refusedInstall.plain)) problems.push(refusedInstall.plain);
   // a stall the plugin recovered by itself is still reported; a record it could not read is never healthy
   const restarted = restartLine(f, prev);
   if (restarted) problems.push(restarted);
-  if (f.installHold) problems.push(`Version ${f.installHold.version} of the plugin was merged but has waited since ${require('./watchdog.js').clock(Date.parse(f.installHold.since))} to install, because a run has not stopped.`);
   if (f.stalls_unreadable) problems.push('The plugin could not read part of the team\'s record, so a stall there is not known yet.');
   problems.push(...AN.plainLines(f.andon).slice(0, 2));
   // the plan's blocking unknowns in the owner's words: assumptions and open technical spikes (Copilot 509)
@@ -568,4 +553,4 @@ function sheet(f, { verifyRecord } = {}) {
   return out;
 }
 
-module.exports = { claimReader, claimAdmission, ownerQuestions, installHoldOf, restartLine, isRecovery, resumesAt, stallItems, ReadError, REL, SECTIONS, ROUTES, ACCEPTANCE, IMPLEMENTATION, ROLE_WORD, routeOf, facts, items, record, latest, previous, rowsOf, recipient, carries, noteSent, unrouted, brief, sheet, today };
+module.exports = { claimReader, claimAdmission, ownerQuestions, restartLine, isRecovery, resumesAt, stallItems, ReadError, REL, SECTIONS, ROUTES, ACCEPTANCE, IMPLEMENTATION, ROLE_WORD, routeOf, facts, items, record, latest, previous, rowsOf, recipient, carries, noteSent, unrouted, brief, sheet, today };

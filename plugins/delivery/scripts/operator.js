@@ -13,11 +13,13 @@ const { readRoster } = require('./lib/roster.js');
 const transcript = require('./lib/transcript.js');
 const log = require('./lib/operator-log.js');
 const R = require('./lib/operator-records.js');
+const OQ = require('./lib/open-questions.js');
+const C = require('./lib/confirmation.js');
 
 class UsageError extends Error {}
 
 const BOOLEAN_FLAGS = new Set(['json', 'force', 'all', 'format-check', 'help', 'pending', 'adopt-remote']);
-const COMMANDS = ['publish', 'refresh', 'sync', 'record', 'delegate', 'decide', 'revoke', 'ack', 'ask', 'withdraw', 'answer', 'ratify',
+const COMMANDS = ['publish', 'refresh', 'sync', 'record', 'delegate', 'decide', 'revoke', 'ack', 'ask', 'put', 'withdraw', 'answer', 'ratify',
   'find', 'ledger', 'pending', 'verify', 'show', 'problems', 'quarantine', 'repair', 'rehost'];
 
 const USAGE = `usage: operator.js <command> [options]   (all commands: --project <root> --json)
@@ -28,7 +30,8 @@ const USAGE = `usage: operator.js <command> [options]   (all commands: --project
   revoke --cite in-N --quote "<...>" --target ID
   ack --input in-N --reason "<why this input is not a decision>"
   ack --pending --reason 'conversational'   every pending input of this session that may not answer an open question
-  ask --text "<question>" --asker <instance> [--bead ID] [--options "A|B"] [--recommendation "<...>"] [--scope ...]
+  ask --text "<question>" --asker <instance> [--bead ID] [--options "A|B"] [--approves "A"] [--recommendation "<...>"] [--scope ...]
+  put --question q-N | --text "<question>" [--options "A|B"] [--approves "A"] [--bead ID]   the question waits for the owner as text: logged once, one message for their phone
   withdraw --question q-N --reason "<...>"
   answer --cite dec-N[,del-M,...] --question "<...>" --answer "<...>" --confidence settled|inferred [--rationale "<...>"] [--scope ...] [--answers q-N] [--supersedes ID]
   ratify --cite in-N --quote "<...>" --target ans-N|del-N
@@ -359,6 +362,7 @@ function refuseIfFormatUnrecognised(ctx, syncRes, cite) {
 // ---- output ----
 
 function out(ctx, jsonObj, lines) {
+  if (ctx.quiet) return;
   if (ctx.json) process.stdout.write(JSON.stringify(jsonObj) + '\n');
   else process.stdout.write(lines.join('\n') + '\n');
 }
@@ -407,6 +411,88 @@ function bdNotes(ctx, beads, text) {
   }
   return warnings;
 }
+
+// the owner is there and questions already put to them wait: the box to offer once their own message is answered
+function boxLines(ctx, p) {
+  // a tap that is not recorded yet has answered its question
+  const tapped = new Set(p.inputs.filter((i) => i.asked && typeof i.asked.question === 'string').map((i) => OQ.keyOf(ctx.projectRoot, i.asked.question)));
+  const waiting = p.open_questions.filter((q) => q.put_at).reverse();
+  if (!waiting.length || !ctx.by || ctx.by.role !== 'chief-of-staff') return [];
+  const file = transcript.ownTranscript();
+  if (transcript.ownerHere(file) !== true) return [];
+  const aside = new Set(transcript.setAside(file).map((t) => OQ.keyOf(ctx.projectRoot, t)));
+  const left = [];
+  const open = waiting.filter((q) => {
+    const key = OQ.keyOf(ctx.projectRoot, q.text);
+    const why = tapped.has(key) ? 'a tap on it is not recorded yet' : aside.has(key) ? 'the owner set it aside in this conversation: again in the next briefing, or when they ask' : null;
+    if (why) left.push({ id: q.id, why });
+    return !why;
+  });
+  const b = OQ.boxOf(ctx.projectRoot, open);
+  left.push(...b.left, ...p.open_questions.filter((q) => !q.put_at).reverse().map((q) => ({ id: q.id, why: 'for the briefing, not put to the owner yet' })));
+  const lines = open.length ? [`The owner is here and questions wait for them. Answer their own message first. Then withdraw what is no longer needed (operator.js withdraw --question <id> --reason '<why>'), record what their message already answers, and offer the rest.`] : [];
+  if (b.input) lines.push(`Ask with AskUserQuestion, exactly this input less those (${b.ids.join(', ')}, in this order; record each answer with its own --answers):`, JSON.stringify(b.input));
+  if (b.words.length) lines.push(`Ask in words, a box takes two to four choices: ${b.words.map((q) => q.id).join(', ')}`);
+  if (left.length) lines.push(`Not in ${b.input ? 'this' : 'a'} box: ${left.map((l) => `${l.id} (${l.why})`).join('; ')}`);
+  return lines;
+}
+// a team whose Chief of Staff is another project's: its questions are logged there. Read only
+function servingQuestions(root) {
+  let home = null;
+  try { home = require('./lib/manifest.js').servingProject(require('./lib/owner-stop.js').committedTeam(root)); } catch (e) { return null; }
+  if (!home || real(home) === real(root)) return null;
+  try {
+    if (!fs.existsSync(home)) throw new Error('it is not there');
+    const p = R.pending(home, { noLedger: true });
+    const lines = [`Open questions with the Chief of Staff of ${productName(home)} (${p.open_questions.length}):`, ...p.open_questions.map((q) => `  ${q.id}  ${q.text}${q.asker && q.asker.bead ? ` (bead ${q.asker.bead})` : ''}; ${OQ.waitText(q)}`)];
+    if (p.problems.length) lines.push(`  this list may lack some: ${p.problems.length} of that project's records could not be read`);
+    return { home, questions: p.open_questions, lines };
+  } catch (e) { return { home, questions: null, lines: [`warning: the questions with the Chief of Staff of ${home} could not be read: ${String(e.message).split('\n')[0]}`] }; }
+}
+// A tap on one question's box is not taken as the answer to another. Where the box had words that were never logged, a
+// decision is kept with OTHER_WORDS in its scope: both texts can be read (verify), and no gate takes it for the owner's yes
+// (gate-context.js ownersWords). A standing permission is refused. -> what to print, null where the words are the same
+function otherWords(ctx, input, ids, { strict = false } = {}) {
+  const root = ctx.projectRoot;
+  const cite = input.id;
+  const key = OQ.keyOf(root, input.asked.question);
+  for (const id of ids) {
+    const q = R.getRecord(root, id) || (ctx.refreshOnce() && R.getRecord(root, id));
+    if (!q || q.kind !== 'question' || OQ.keyOf(root, q.text) === key) continue; // one that is not there is refused as such
+    const same = R.ledger(root, {}).map((r) => ({ ...r.question, status: r.status })).filter((x) => OQ.keyOf(root, x.text) === key);
+    const own = same.filter((x) => x.status === 'open').pop() || same[0];
+    if (!own && !strict) return `the owner saw other words than ${id}: "${OQ.flat(input.asked.question)}"; logged: "${OQ.flat(q.text)}". If the answer is not about ${id}, take this record back. No gate counts it as the owner's yes for an item: for that, put the question in its logged words`;
+    throw new R.OperatorError('other_question', `${cite} is a tap on a box with other words than ${id}, so it does not answer ${id}. ${own && own.status !== 'withdrawn' ? `Record it with --answers ${own.id}` : `Put ${id} to the owner in its own words, then record that answer`}`);
+  }
+  return null;
+}
+
+// What to note on a record that cites a tap: { label, warning }, {} where there is nothing. A question that was never logged
+// says neither what was asked nor which options approve; and the owner's typed words in place of an option are told to
+// be no yes when they are recorded, not when the work is at a gate. An order to stop needs none of this.
+function boxNote(ctx, flags, scope, { strict = false } = {}) {
+  if (!strict && String(flags.statement).trim().toLowerCase() === R.STOP_STATEMENT) return {};
+  const input = log.listInputs(ctx.projectRoot, {}).find((e) => e.id === flags.cite);
+  if (!input || !input.asked || typeof input.asked.question !== 'string') return {};
+  const ids = csv(flags.answers);
+  const other = otherWords(ctx, input, ids, { strict });
+  if (other) return { label: R.OTHER_WORDS, warning: other };
+  const refuse = (code, why) => { throw new R.OperatorError(code, `${why}. Put it to the owner in a box with the logged words, then record that answer`); };
+  const q = ids.length ? R.askedIn(ctx.projectRoot, input, scope, ids[0]) : R.askedIn(ctx.projectRoot, input, scope) || (ctx.refreshOnce() && R.askedIn(ctx.projectRoot, input, scope));
+  if (!q) {
+    if (ids.length) return {}; // the store says what is wrong with it
+    const why = `${input.id} answers a box whose question is not logged: "${OQ.flat(input.asked.question)}"`;
+    if (strict) refuse('question_not_logged', why);
+    return { label: R.OTHER_WORDS, warning: `${why}. No gate counts it as the owner's yes for an item: for that, the Chief of Staff logs the question (operator.js ask) and puts it to the owner in those words` };
+  }
+  if (!q.approves) return needsApproves(q.options, q.scope) ? { warning: `${q.id} was logged without --approves, so nothing here says whether "${OQ.flat(input.text)}" is a yes: act on it only if it says yes to what was asked` } : {};
+  if (R.saysYes(q.approves, input)) return {};
+  if (strict) refuse('answer_not_yes', `"${OQ.flat(input.text)}" is not an option of ${q.id} that approves (${q.approves.join(', ')})`);
+  if (!R.isTyped(input) || R.plainNo(input.text)) return {};
+  return { label: R.NOT_YET, warning: `the owner wrote "${OQ.flat(input.text)}" in place of an option, and that does not count as the yes to ${q.id} yet, so ${q.id} stays open. Ask again now, with what they wrote in the question (operator.js ask --approves ...), and withdraw ${q.id}; where they decided against it, only withdraw it` };
+}
+// for an item, a tap authorises work, so the question says which options do; Yes and No say it themselves
+const needsApproves = (options, scope) => (options || []).length > 0 && !R.yesNo(options) && Object.values(scope || {}).some((v) => v.length);
 
 // ack --pending: one command for the conversational inputs of this session. An input captured after
 // the oldest open question may be the operator's answer to it, so it is left for a record (or an
@@ -496,12 +582,14 @@ const handlers = {
     const s = syncCurrent(ctx, flags, flags.cite);
     refuseIfFormatUnrecognised(ctx, s, flags.cite);
     if (flags.supersedes) needFresh(ctx);
+    const note = boxNote(ctx, flags, scope);
+    if (note.label) scope.labels.push(note.label);
     const rec = R.recordDecision({ projectRoot: ctx.projectRoot, cite: flags.cite, quote: flags.quote, statement: flags.statement, scope,
       by: ctx.by, answers: csv(flags.answers), supersedes: flags.supersedes || null, refresh: ctx.refreshOnce, noLedger: true, onWarning: ctx.onWarning });
     // a record that only orders a stop decides nothing for a bead
     const stopOnly = 'stop_quote' in R.verifyRecord(ctx.projectRoot, rec.id, { noLedger: true });
     const warnings = stopOnly ? [] : bdNotes(ctx, rec.scope.beads, `DECISION ${rec.id} (operator ${flags.cite}): ${rec.statement}`);
-    return afterWrite(ctx, rec, { warnings });
+    return afterWrite(ctx, rec, { warnings: note.warning ? [note.warning, ...warnings] : warnings });
   },
 
   delegate(ctx, flags) {
@@ -516,6 +604,7 @@ const handlers = {
     needNotDiverged(ctx);
     const s = syncCurrent(ctx, flags, flags.cite);
     refuseIfFormatUnrecognised(ctx, s, flags.cite);
+    boxNote(ctx, flags, scope, { strict: true });
     const rec = R.recordDelegation({ projectRoot: ctx.projectRoot, cite: flags.cite, quote: flags.quote, statement: flags.statement, scope,
       grant: flags.grant, limits: { until: flags.until || null, max_uses: maxUses }, by: ctx.by, answers: csv(flags.answers), refresh: ctx.refreshOnce, noLedger: true, onWarning: ctx.onWarning });
     return afterWrite(ctx, rec);
@@ -561,14 +650,49 @@ const handlers = {
     flags.asker = canonicalRoleId(flags.asker); // delivery-manager is the display name of delivery-lead
     const scope = parseScope(flags.scope);
     if (flags.bead && !scope.beads.includes(flags.bead)) scope.beads.push(flags.bead);
+    const options = (flags.options || '').split('|').map((s) => s.trim()).filter(Boolean);
+    if (flags.approves === undefined && needsApproves(options, scope)) throw new UsageError("--approves is needed for a question about an item: name the options that say yes to what is asked, each as in --options, '<option>|<option>' (all of them where each lets the work go on)");
     requireWriter(ctx);
     needNotDiverged(ctx);
     let role = null;
     try { const f = expandInstances(ctx.valid.team).find((i) => i.instance === flags.asker); role = f ? f.role.id : null; } catch (e) { role = null; }
     const rec = R.recordQuestion({ projectRoot: ctx.projectRoot, text: flags.text, asker: { instance: flags.asker, role, bead: flags.bead || null },
-      scope, options: flags.options ? flags.options.split('|').map((s) => s.trim()).filter(Boolean) : [],
+      scope, options,
+      ...(flags.approves !== undefined ? { approves: flags.approves.split('|') } : {}),
       recommendation: flags.recommendation || null, by: ctx.by, noLedger: true });
     return afterWrite(ctx, rec, { product: productName(ctx.projectRoot) }, [`put it to the owner as: ${productName(ctx.projectRoot)}: ${rec.text}`]);
+  },
+
+  // the question waits as text: logged where it is not yet, and one message for the owner's phone, once
+  put(ctx, flags) {
+    if (!flags.question) need(flags, 'text');
+    requireWriter(ctx);
+    if (ctx.by.role !== 'chief-of-staff') throw new R.OperatorError('not_allowed', 'only the chief of staff puts questions to the operator; message the chief of staff with the one question (SendMessage)');
+    const root = ctx.projectRoot;
+    // the same words for another item are another question
+    const item = parseScope(flags.scope);
+    if (flags.bead) item.beads.push(flags.bead);
+    const covers = (x) => ['beads', 'labels', 'initiatives'].every((k) => (item[k] || []).every((v) => ((x.scope || {})[k] || []).includes(v)));
+    const find = () => {
+      const open = R.pending(root, { refresh: ctx.refreshOnce, noLedger: true }).open_questions;
+      if (flags.question) return open.find((x) => x.id === flags.question);
+      const same = open.filter((x) => OQ.keyOf(root, x.text) === OQ.keyOf(root, flags.text) && covers(x));
+      if (same.length > 1) throw new R.OperatorError('which_question', `${same.length} open questions have these words: ${same.map((x) => `${x.id}${x.asker && x.asker.bead ? ` (bead ${x.asker.bead})` : ''}`).join(', ')}; name one with --question`);
+      return same[0];
+    };
+    let q = find();
+    if (!q && !flags.question) {
+      ctx.quiet = true;
+      try { handlers.ask(ctx, { ...flags, asker: flags.asker || ctx.by.instance }); } finally { ctx.quiet = false; }
+      q = find();
+    }
+    if (!q) throw new R.OperatorError('not_open', `${flags.question || 'the question'} is not open, so nothing is put to the owner (operator.js ledger shows its status)`);
+    if (q.pushed_at) return out(ctx, { ok: true, id: q.id, put_at: q.put_at, push: null }, [`${q.id} is with the owner: ${OQ.waitText(q)}. Send no second push. Go on with your other work.`]);
+    let warnings = [];
+    try { OQ.mark(root, q.text, 'push', { id: q.id, instance: ctx.instance }); } catch (err) { warnings = [`that it was put could not be noted (${String(err.message).split('\n')[0]}), so pending will not say it: send no second push for ${q.id}`]; }
+    const push = OQ.pushText(root, q.text);
+    return out(ctx, { ok: true, id: q.id, push, warnings }, [`${q.id} waits for the owner. Send exactly this with PushNotification, once, then go on with your other work:`, push,
+      'If it cannot be sent, or nothing confirms it, name the question in the next briefing.', ...warnings.map((w) => `warning: ${w}`)]);
   },
 
   withdraw(ctx, flags) {
@@ -661,8 +785,11 @@ const handlers = {
     if (p.open_questions.length) {
       lines.push(`Open questions (${p.open_questions.length}):`);
       const product = productName(ctx.projectRoot);
-      for (const q of p.open_questions) lines.push(`  ${q.id}  ${product}: ${q.text}${q.asker && q.asker.bead ? ` (bead ${q.asker.bead})` : ''}${q.recommendation ? ` [recommended: ${q.recommendation}]` : ''}`);
+      for (const q of p.open_questions) lines.push(`  ${q.id}  ${product}: ${q.text}${q.asker && q.asker.bead ? ` (bead ${q.asker.bead})` : ''}${q.recommendation ? ` [recommended: ${q.recommendation}]` : ''}; ${OQ.waitText(q)}`);
     }
+    lines.push(...boxLines(ctx, p));
+    const served = servingQuestions(ctx.projectRoot);
+    if (served) lines.push(...served.lines);
     if (p.unratified_answers.length) {
       lines.push(`Inferred answers awaiting ratification (${p.unratified_answers.length}):`);
       for (const a of p.unratified_answers) lines.push(`  ${a.id}  ${a.answer} (rationale: ${a.rationale})`);
@@ -681,14 +808,14 @@ const handlers = {
     }
     if (p.inputs.length) {
       lines.push(`Operator inputs with no record or ack (${p.inputs.length}):`);
-      for (const i of p.inputs) lines.push(`  ${i.id}  ${i.ts}  ${quoted(i.text.length > 100 ? i.text.slice(0, 100) + '...' : i.text)}`);
+      for (const i of p.inputs) lines.push(`  ${i.id}  ${i.ts}  ${quoted(i.text.length > 100 ? i.text.slice(0, 100) + '...' : i.text)}${C.unread(i.asked) ? `  does not count by itself: ${C.unread(i.asked)}. ${C.ASK_AGAIN}` : ''}`);
     }
     if (p.acked) {
       lines.push(`Acknowledged inputs (${p.acked.length}):`);
       for (const a of p.acked) lines.push(`  ${a.input}${a.test === true ? '  [test]' : ''}  ${a.reason}  (${a.id})`);
     }
     if (!lines.length) lines.push('nothing pending');
-    out(ctx, { ...p, unpublished: unpub.count, warnings }, [...lines, ...warnings.map((w) => `warning: ${w}`)]);
+    out(ctx, { ...p, ...(served ? { serving: { project: served.home, open_questions: served.questions } } : {}), unpublished: unpub.count, warnings }, [...lines, ...warnings.map((w) => `warning: ${w}`)]);
     return p.problems.length ? 1 : 0;
   },
 
@@ -718,6 +845,7 @@ const handlers = {
         for (const q of h.answers_questions || []) {
           const when = q.ts ? ` (asked ${q.ts}${q.minutes_before_answer !== undefined ? `, ${q.minutes_before_answer} minutes before the answer` : ''})` : '';
           lines.push(`    answers ${q.id}: ${q.text ? quoted(q.text) : '(question not found)'}${when}`);
+          if (q.shown) lines.push(`    the owner saw: ${quoted(q.shown)}`);
         }
       }
     }
@@ -837,7 +965,11 @@ function main(argv, { procs } = {}) {
   try {
     const { flags, pos } = parseArgs(argv.slice(1));
     // free text goes into records that are pushed: it names no person or key, as the captured words do not
-    for (const k of ['quote', 'statement', 'question', 'answer', 'rationale', 'reason', 'grant', 'text', 'recommendation', 'options']) if (typeof flags[k] === 'string') flags[k] = require('./lib/pii.js').scrub(flags[k]);
+    for (const k of ['quote', 'statement', 'question', 'answer', 'rationale', 'reason', 'grant', 'text', 'recommendation', 'options', 'approves']) if (typeof flags[k] === 'string') {
+      const kept = require('./lib/pii.js').scrub(flags[k]);
+      if (kept !== flags[k] && cmd === 'put') throw new R.OperatorError('not_kept', `the records leave out part of --${k} (a home folder, an email address or an access key), so the owner would not read the question as written; ask it without that part`);
+      flags[k] = kept;
+    }
     ctx.json = !!flags.json;
     ctx = buildContext(flags, { procs });
     return handlers[cmd](ctx, flags, pos);

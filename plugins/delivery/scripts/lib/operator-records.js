@@ -22,6 +22,8 @@ class OperatorError extends Error {
   }
 }
 
+const C = require('./confirmation.js');
+
 const PREFIX_KIND = { dec: 'decision', del: 'delegation', ans: 'answer', q: 'question', rev: 'revocation', rat: 'ratification', ack: 'ack', wd: 'withdrawal', rh: 'rehost' };
 const KIND_PREFIX = Object.fromEntries(Object.entries(PREFIX_KIND).map(([p, k]) => [k, p]));
 const SCOPE_KEYS = ['beads', 'labels', 'initiatives'];
@@ -31,6 +33,10 @@ const MAX_ANSWER_DEPTH = 2;
 const DELEGATORS = new Set(['chief-of-staff', 'product-manager']);
 const MIN_RATIONALE = 20;
 const MAX_DEPTH = 25;
+// in the scope of a decision whose question box had other words than the logged question it is recorded as answering
+const OTHER_WORDS = 'box:other-words';
+// in the scope of a decision on typed words that are not the yes yet: its question stays open
+const NOT_YET = 'answer:not-yet';
 const INSTANCE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 const pad = (n) => String(n).padStart(6, '0');
@@ -82,6 +88,31 @@ function hasNegation(segment, { before }) {
   const joined = ` ${toks.join(' ')} `;
   if (NEG_PHRASES.some((ph) => joined.includes(` ${ph} `))) return true;
   return toks.some((t) => NEG_TOKENS.has(t) || /n't$/.test(t));
+}
+
+// An answer that says nothing but no ("No", "Not now", "Do not paint it"), by the same rules. An answer that goes on ("No, use
+// blue") may be the choice that approves, and one about stopping is left to the rules for a stop: neither is one here.
+function plainNo(answer) {
+  const t = String(answer || '').normalize('NFKC').toLowerCase().replace(/[‘’ʼ]/g, "'").replace(/\(recommended\)/g, ' ');
+  if (require('./owner-words.js').mayStop(t)) return false;
+  const parts = t.split(/[,;:.!?()]/).map((s) => s.trim().split(/\s+/).filter(Boolean)).filter((w) => w.length);
+  const no = (w) => (w.length === 1 || w[1] === 'not' || /n't$/.test(w[0]) || NEG_PHRASES.some((p) => `${w.join(' ')} `.startsWith(`${p} `)))
+    && hasNegation(w.slice(0, 2).join(' '), { before: false });
+  return parts.length > 0 && parts.every(no);
+}
+
+// Whether the answer in a box is the yes: each option chosen is one that approves, or the owner typed a plain yes (goal.js
+// affirmative) where one option approves, it alone begins with Yes, and no other option has the words typed ("Go on"). isTyped: words in place of an option.
+const flatOption = (s) => String(s || '').replace(/\s*\(recommended\)\s*$/i, '').replace(/\s+/g, ' ').trim();
+const chosen = (input) => (input.asked.multi_select ? String(input.text).split(', ') : [input.text]).map(flatOption);
+const choicesIn = (input) => (C.fieldsOf(input.asked).choices || []).map(flatOption);
+const isTyped = (input) => !chosen(input).every((c) => choicesIn(input).includes(c));
+function saysYes(approves, input) {
+  const yes = approves.map(flatOption);
+  if (chosen(input).every((c) => yes.includes(c))) return true;
+  const typed = yes.length === 1 && isTyped(input) ? require('./goal.js').affirmative(input.text) : [];
+  const others = choicesIn(input).filter((c) => c !== yes[0]).map((c) => c.toLowerCase().split(/[^\p{L}\p{N}]+/u));
+  return typed.length > 0 && /^yes\b/i.test(yes[0]) && choicesIn(input).includes(yes[0]) && !others.some((w) => w[0] === 'yes' || typed.some((t) => w.includes(t)));
 }
 
 // The input words that carry a quote: every occurrence of the normalised quote in the input.
@@ -333,8 +364,9 @@ function scopeTerms(scope) {
   return out;
 }
 
+const settles = (view, r) => !(view.revokedBy.get(r.id) || []).length && !((r.scope || {}).labels || []).includes(NOT_YET);
 function questionStatus(view, q) {
-  const answering = (view.answersByQ.get(q.id) || []).filter((r) => !(view.revokedBy.get(r.id) || []).length);
+  const answering = (view.answersByQ.get(q.id) || []).filter((r) => settles(view, r));
   if (answering.length) return 'answered';
   if ((view.withdrawnQ.get(q.id) || []).length) return 'withdrawn';
   return 'open';
@@ -468,7 +500,20 @@ function validateCore(st, rec, view, mode) {
       if (!W || !only) return { err: bad('not_by_person', pp, only ? { stop: true } : {}) };
       st.warn(`stop_only: nothing shows that a person typed ${cid}, so this record orders the stop (goal.js stop) and nothing else`);
     }
+    const asked = stopOrder(rec) || rec.kind === 'revocation' ? null : input.asked;
+    const why = C.unread(asked) || (W && asked ? C.unreadThere(st.root, asked) : null);
+    if (why) return { err: bad('answer_unread', `${cid} does not count by itself: ${why}. ${C.ASK_AGAIN}`) };
+    const more = W && asked && ['decision', 'delegation'].includes(rec.kind) ? sameThing(input) : null;
+    if (more) return { err: more };
     return { input, qc };
+  };
+  // what one tap decided once is not used for something else
+  const sameThing = (input) => {
+    const qs = (Array.isArray(rec.answers) ? rec.answers : []).map(get).filter(Boolean);
+    const first = view.list.find((x) => x.id !== rec.id && ['decision', 'delegation'].includes(x.kind) && !x.under && (x.cites || [])[0] === input.id
+      && !stopOrder(x) && x.id !== rec.supersedes && !(view.revokedBy.get(x.id) || []).length && !(view.supersededBy.get(x.id) || []).length);
+    const beyond = first ? missingFrom(rec.scope, scopeUnion([first.scope, { labels: [OTHER_WORDS, NOT_YET] }, ...qs.map((q) => q.scope)])) : [];
+    return beyond.length ? bad('input_already_used', `${input.id} is already recorded as ${first.id}, which does not name ${beyond.join(', ')}. Ask the owner about ${beyond.join(', ')} in its own question, or replace that record with --supersedes ${first.id}`) : null;
   };
 
   const text = (v, name) => (typeof v === 'string' && v.trim() ? null : bad('empty', `${name} must not be empty`));
@@ -504,6 +549,8 @@ function validateCore(st, rec, view, mode) {
         } else if (!scopeIntersects(sc, q.scope)) {
           return bad('scope_mismatch', `the scope of this ${kindOfRec} does not overlap the scope of question ${qid}; add --scope with the beads, labels or initiatives it concerns (operator.js ledger shows the question's scope)`);
         }
+        const beyond = W && input && input.asked && !stopOrder(rec) ? otherItems(sc, q) : [];
+        if (beyond.length) return bad('scope_mismatch', `question ${qid} does not name ${beyond.join(', ')}, so its answer does not decide that: leave it out of --scope, or ask the owner about it in its own question`);
       }
     }
     return null;
@@ -592,6 +639,15 @@ function validateCore(st, rec, view, mode) {
       const t = d.r;
       const hc = hashCheck(t.id, t.hash);
       if (hc) return hc;
+      if (W && rec.kind === 'ratification' && r.input.asked && plainNo(r.input.text)) return bad('answer_is_no', `${r.input.id} ("${r.input.text}") is a no, so it ratifies nothing; ${t.id} stays unratified. Record what the owner decided instead${t.kind === 'answer' ? ` (operator.js record --supersedes ${t.id})` : ` (operator.js revoke --target ${t.id})`}`);
+      if (W && rec.kind === 'ratification' && r.input.asked) {
+        const q = boxQuestion(st, view, r.input, t.scope);
+        const log1 = `log the question about ${t.id} (operator.js ask --approves '<the options that say yes>') and put it to the owner in those words`;
+        if (!q) return bad('question_not_logged', `${r.input.id} answers a box whose question is not logged; ${log1}`);
+        if (!saysYes(choicesOf(q, 'approves').approves || ['Yes'], r.input)) return bad('answer_not_yes', `${r.input.id} ("${r.input.text}") is not an option of ${q.id} that approves, so it ratifies nothing; ${log1}`);
+        const beyond = scopeIsEmpty(q.scope) ? [] : otherItems(t.scope, q);
+        if (beyond.length) return bad('scope_mismatch', `${q.id} does not name ${beyond.join(', ')}, which ${t.id} is about; ${log1}`);
+      }
       if (rec.kind === 'revocation') {
         if (!['delegation', 'decision'].includes(t.kind)) return bad('invalid_target', `${t.id} is ${aWord(t.kind)}; only delegations and decisions can be revoked`);
         if (tooEarly(view.revokedBy.get(t.id)).length) return bad('already_revoked', `${t.id} is already revoked`);
@@ -1135,6 +1191,14 @@ function missingFrom(inner, outer) {
   return out;
 }
 
+// What a scope names that the question does not, in its scope or its words. A label of the form kind:value says what sort of
+// record it is, for a gate that reads the owner's words as well; only project:, spike: and
+// assumption: among those name an item, and a question about the bead of a spike is about spike:<it>.
+function otherItems(scope, q) {
+  const said = String(q.text).split(/[^\w.-]+/).map((w) => w.replace(/[.-]+$/, ''));
+  return missingFrom(scope, q.scope).filter((x) => !/^label:(?!(?:project|spike|assumption):)[^:]+:/.test(x) && ![...said, ...((q.scope || {}).beads || [])].includes(x.replace(/^(?:label:(?:spike|assumption)|[a-z]+):/, '')));
+}
+
 // ---- argument shaping ----
 
 function needText(v, name) {
@@ -1226,6 +1290,28 @@ function needInput(st, cite) {
   return input;
 }
 
+// the logged question whose words a tapped box showed: asked before the tap and not withdrawn; where several items have
+// the same words, the one this record is about, else the oldest that is open
+function boxQuestion(st, view, input, scope) {
+  if (!input || !input.asked || typeof input.asked.question !== 'string') return null;
+  const OQ = require('./open-questions.js');
+  const key = OQ.keyOf(st.root, input.asked.question);
+  const same = view.list.filter((q) => q.kind === 'question' && Date.parse(q.ts) < Date.parse(input.ts) && questionStatus(view, q) !== 'withdrawn' && OQ.keyOf(st.root, q.text) === key).sort(byOrder);
+  return same.find((q) => scopeIntersects(scope || {}, q.scope)) || same.find((q) => questionStatus(view, q) === 'open') || same[0] || null;
+}
+// the logged question an answer in a box is for, as it reads, or null: the one named, else the one whose words the box had
+function askedIn(projectRoot, input, scope, id) {
+  const st = makeStore(projectRoot, { noLedger: true });
+  const q = id ? st.view().byId.get(id) : boxQuestion(st, st.view(), input, scope);
+  return q && { ...q, ...choicesOf(q, 'approves', 'options') };
+}
+// the questions a record answers: those named, else the one whose box was tapped
+function answersOf(st, o, input, scope) {
+  if (Array.isArray(o.answers) && o.answers.length) return o.answers;
+  const q = stopOrder({ kind: 'decision', statement: o.statement }) ? null : boxQuestion(st, st.view(), input, scope);
+  return q ? [q.id] : [];
+}
+
 function recordDecision(o) {
   const st = makeStore(o.projectRoot, o);
   const by = needBy(o.by);
@@ -1233,7 +1319,7 @@ function recordDecision(o) {
   const input = st.input(o.cite);
   const scope = normScope(o.scope);
   const fields = { kind: 'decision', statement: o.statement.trim(), quote: o.quote, cites: [o.cite], cites_head: input ? [inputHead(input)] : [], scope, supersedes: o.supersedes || null };
-  const answers = Array.isArray(o.answers) ? o.answers : [];
+  const answers = answersOf(st, o, input, scope);
   if (answers.length) fields.answers = answers;
   const rec = commit(st, by, fields, [...answers, o.supersedes]);
   afterWrite(o);
@@ -1267,7 +1353,7 @@ function recordDelegation(o) {
   }
   const fields = { kind: 'delegation', statement: o.statement.trim(), grant: o.grant.trim(), quote: o.quote, cites: [o.cite],
     cites_head: input ? [inputHead(input)] : [], scope, limits: { until, max_uses: maxUses }, supersedes: null };
-  const answers = Array.isArray(o.answers) ? o.answers : [];
+  const answers = answersOf(st, o, input, scope);
   if (answers.length) fields.answers = answers;
   const rec = commit(st, by, fields, answers);
   afterWrite(o);
@@ -1347,6 +1433,19 @@ function ack(o) {
   return rec;
 }
 
+// Which options of a question approve is written on the option itself, so that every version of the plugin reads the
+// question. choicesOf gives the options as the owner reads them, and those that approve: the marked ones, or Yes where the
+// options are Yes and No; {} where neither tells.
+const APPROVES = ' [approves]';
+const yesNo = (options) => Array.isArray(options) && [...options].sort().join('|') === 'No|Yes';
+function choicesOf(q, ...want) {
+  const plain = yesNo(q && q.options);
+  const all = (q && Array.isArray(q.options) ? q.options : []).map((x) => ({ text: x.endsWith(APPROVES) ? x.slice(0, -APPROVES.length) : x, yes: plain ? x === 'Yes' : x.endsWith(APPROVES) }));
+  if (!all.some((x) => x.yes)) return {};
+  const out = { options: all.map((x) => x.text), approves: all.filter((x) => x.yes).map((x) => x.text) };
+  return Object.fromEntries(want.map((k) => [k, out[k]]));
+}
+
 function recordQuestion(o) {
   const st = makeStore(o.projectRoot, o);
   const by = needBy(o.by);
@@ -1365,7 +1464,11 @@ function recordQuestion(o) {
   if (o.options !== undefined && o.options !== null && (!Array.isArray(o.options) || o.options.some((x) => typeof x !== 'string'))) throw new OperatorError('invalid_question', 'options must be an array of strings (--options "A|B|C")');
   const options = (o.options || []).map((x) => x.trim()).filter(Boolean);
   if (o.recommendation !== undefined && o.recommendation !== null && typeof o.recommendation !== 'string') throw new OperatorError('invalid_question', 'recommendation must be a string');
-  const rec = commit(st, by, { kind: 'question', text: o.text.trim(), asker, scope: normScope(o.scope), options,
+  const approves = (o.approves || []).map((x) => x.trim()).filter(Boolean);
+  const odd = approves.find((x) => !options.includes(x));
+  if (odd) throw new OperatorError('invalid_question', `--approves names "${odd}", which is not one of --options`);
+  if (o.approves && !approves.length) throw new OperatorError('invalid_question', '--approves names at least one of --options, or is left out');
+  const rec = commit(st, by, { kind: 'question', text: o.text.trim(), asker, scope: normScope(o.scope), options: options.map((x) => (approves.includes(x) ? x + APPROVES : x)),
     recommendation: o.recommendation && o.recommendation.trim() ? o.recommendation.trim() : null, cites: [], cites_head: [], supersedes: null });
   afterWrite(o);
   return rec;
@@ -1580,7 +1683,12 @@ function verifyRecord(projectRoot, id, opts = {}) {
       const said = r.quote && Array.isArray(r.cites) ? st.localInput(r.cites[0]) : null;
       h.answers_questions = r.answers.map((qid) => {
         const q = IXV.byId.get(qid) || st.findRecord(qid);
-        const out = { id: qid, text: q && q.kind === 'question' ? q.text : null, ts: q ? q.ts : null };
+        const out = { id: qid, text: q && q.kind === 'question' ? q.text : null, ts: q ? q.ts : null, ...choicesOf(q, 'approves') };
+        const OQ = require('./open-questions.js');
+        if (out.text && said && said.asked && typeof said.asked.question === 'string' && OQ.keyOf(st.root, said.asked.question) !== OQ.keyOf(st.root, out.text)) {
+          out.shown = said.asked.question;
+          if (yesNo(q.options)) delete out.approves; // that Yes is for the logged words
+        }
         if (q && said) out.minutes_before_answer = Math.round((Date.parse(said.ts) - Date.parse(q.ts)) / 60000);
         return out;
       });
@@ -1696,9 +1804,12 @@ function pending(projectRoot, o = {}) {
   const inputs = log.listInputs(projectRoot, { source: 'human', since: o.since || undefined, sessionId: o.sessionId || undefined })
     // pre-role prompts (typed before the session became the role) are citable but never pending
     .filter((e) => !handled.has(e.id) && !e.pre_role);
+  const OQ = require('./open-questions.js');
+  const closing = (q) => [...(view.answersByQ.get(q.id) || []), ...(view.withdrawnQ.get(q.id) || [])].filter((r) => settles(view, r)).map((r) => r.ts).sort((a, b) => Date.parse(a) - Date.parse(b))[0];
+  const putState = OQ.putStates(projectRoot, st.all().filter((r) => r.kind === 'question').sort(byOrder).map((q) => ({ id: q.id, text: q.text, ts: q.ts, closed_at: closing(q) || null })));
   const open = st.all().filter((r) => r.kind === 'question' && questionStatus(view, r) === 'open')
     .sort((a, b) => -byOrder(a, b))
-    .map((q) => ({ id: q.id, text: q.text, asker: q.asker, scope: q.scope, options: q.options, recommendation: q.recommendation, ts: q.ts }));
+    .map((q) => ({ id: q.id, text: q.text, asker: q.asker, scope: q.scope, options: q.options, ...choicesOf(q, 'approves', 'options'), recommendation: q.recommendation, ts: q.ts, ...putState(q) }));
   const unratifiedAll = st.all().filter((r) => r.kind === 'answer' && r.confidence === 'inferred'
     && !isRatified(view, r) && !(view.supersededBy.get(r.id) || []).length)
     .sort((a, b) => -byOrder(a, b));
@@ -1834,7 +1945,7 @@ function writeLedger(projectRoot) {
 }
 
 module.exports = {
-  OperatorError, normalizeWs, quoteCheck, hasNegation, isShortQuote, STOP_STATEMENT, excerptFor, highStakesLabels, machineId,
+  OperatorError, normalizeWs, quoteCheck, hasNegation, plainNo, stopOrder, yesNo, isTyped, saysYes, flatOption, askedIn, isShortQuote, STOP_STATEMENT, OTHER_WORDS, NOT_YET, excerptFor, highStakesLabels, machineId,
   recordDecision, recordAnswer, ratify, recordDelegation, decideUnder, revoke, recordQuestion, withdraw, ack, recordRehost,
   quarantine, repairChain,
   verifyRecord, verifyRecordsFile, find, pending, ledger, renderLedger, writeLedger, listRecords, getRecord, viewProblems,

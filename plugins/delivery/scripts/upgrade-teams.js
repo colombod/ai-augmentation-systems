@@ -218,6 +218,7 @@ function upgrade(o, { clock = Date.now, env = process.env, cwd = process.cwd(), 
     for (const x of pr.folders) items.push({ instance: x.instance, role: x.role, dir: x.dir, root: pr.root, product: pr.name, project: x.kind === 'project', retired: Boolean(x.retired), gone: Boolean(x.gone) });
   }
   for (const x of found.strays || []) say(`${x.dir}: the plugin ${x.version || ''} is installed there, outside any onboarded product; it is not changed here, and the host manager can remove it with: ${x.remove}, if the owner asks for it`);
+  for (const l of found.uncovered || []) say(l);
   for (const x of found.mismatched || []) if (!mine || mine.has(real(x.root))) say(TV.mismatchLine(x));
   if (found.stale && found.stale.length) say(`stale records (listed in the install record, folder gone; not a failure): ${found.stale.join(', ')}`);
   const began = clock();
