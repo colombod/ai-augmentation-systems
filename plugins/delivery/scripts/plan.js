@@ -212,14 +212,18 @@ function buildingLine(who, { bd, now, building = {}, open, env }) {
   } catch (err) { return `Not known what is being built: could not read it (${String(err && err.message).split('\n')[0].slice(0, 100)}).`; }
 }
 
-// the owner's break glass since the last briefing, his team's and those it serves; '' when there was none
+// the owner's break glass since the last briefing, his team's and those it serves, and the version the machine is held on
+// (said in one project of the machine); '' when there is neither
 function glassLine(root, prev, { now, env }) {
+  let held = '';
+  try { held = require('./lib/go-back.js').heldFor(root, { now, env }) || ''; } catch (err) { held = `Whether this machine is held on a version is not known: ${String(err && err.message).split('\n')[0].slice(0, 160)}.`; }
+  if (held) held = ` ${held}`;
   try {
     const BG = require('./lib/break-glass.js');
     const t = now ? Date.parse(now) : Date.now();
     const l = BG.toldSince(root, (prev && Date.parse(prev.at)) || t - 24 * BG.HOUR, { now, env });
-    return l.length ? ` Break glass, on your word: ${l.join('; ')}.` : '';
-  } catch (err) { return ` Whether break glass was used is not known: ${String(err && err.message).split('\n')[0].slice(0, 160)}.`; }
+    return l.length ? `${held} Break glass, on your word: ${l.join('; ')}.` : held;
+  } catch (err) { return `${held} Whether break glass was used is not known: ${String(err && err.message).split('\n')[0].slice(0, 160)}.`; }
 }
 
 const ROUTE_HINT = 'Send each item to its role with SendMessage, carrying its reference in [brackets]; `plan.js routed` lists what is not sent yet.';

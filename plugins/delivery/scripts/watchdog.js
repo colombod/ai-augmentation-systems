@@ -910,6 +910,8 @@ function upgradePass(root, { env, home, now, dryRun, deps = {} }, looked) {
       AU.write(env, home, state);
       // a refresh would put the marketplace's copy back on the newest
       const still = Boolean(held && !held.ignored);
+      // what the newest is while the machine is held, for the line that says so and the question to the owner
+      if (target) { try { require('./lib/version-target.js').newest(conf, { env, home }); } catch (err) { lines.push(`Upgrade: the newest version could not be read (${String((err && err.message) || err).split('\n')[0].slice(0, 160)}); the machine stays on ${target.version}.`); } }
       const rf = still ? { ok: true } : (deps.refresh || require('./plugin-local.js').refreshMarketplace)({ env });
       WD.log(root, { type: 'upgrade', result: 'looked', at, refreshed: Boolean(rf.ok && !still), ...(rf.ok ? {} : { why: rf.why }) });
       if (!rf.ok) { lines.push(`Upgrade: the marketplace was not refreshed (${rf.why}); a new release is not looked for until it is.`); return lines; }
@@ -1277,7 +1279,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, ro
     let upgraded = [];
     if (cmd === 'run' && (first || asked.machine)) {
       upgraded = (autoUp || autoUpgrade)(who.root, { env, home, now, dryRun: !!o.dryRun, broke: Boolean(mark && mark.broke), deps: upgradeDeps });
-      if (!o.dryRun) { try { glassed.push(...require('./lib/go-back.js').finish({ env, home, now, live, ...glass }, (WD.logRows(who.root).filter((r) => r.type === 'upgrade' && r.failed).pop() || {}).failed)); } catch (err) { glassed.push(`Break glass: how the last request about the version ended is not known (${String((err && err.message) || err).split('\n')[0].slice(0, 200)}).`); } }
+      if (!o.dryRun) { try { glassed.push(...require('./lib/go-back.js').finish({ env, home, now, live, ...glass }, (WD.logRows(who.root).filter((r) => r.type === 'upgrade' && r.failed).pop() || {}).failed), ...require('./lib/go-back.js').tell({ env, home, now, ...glass })); } catch (err) { glassed.push(`Break glass: how the last request about the version ended is not known (${String((err && err.message) || err).split('\n')[0].slice(0, 200)}).`); } }
     }
     if (cmd === 'run' && first) {
       try { revived = (revive || defaultRevive)(who.root, { team: who.team, env, now, dryRun: !!o.dryRun, bd, live, exec, sleep }).map((l) => `Team: ${l}`); } catch (err) { revived = [`Team: the missing role sessions were not checked (${String(err && err.message || err).split('\n')[0].slice(0, 200)})`]; }

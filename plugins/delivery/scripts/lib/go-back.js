@@ -23,6 +23,7 @@ function holdOf(d) {
   return t && !t.ignored ? VT.targetFile(hostOf(d)) : null;
 }
 const snapshot = (d, live = [], more = {}) => TV.snapshot({ roots: BG.projects(d), config: configOf(d), live, ...hostOf(d), ...more });
+const liveOf = (d) => (typeof d.live === 'function' ? d.live() : d.live !== undefined ? d.live : require('../watchdog.js').liveSessions(BG.envOf(d).DELIVERY_CLAUDE_BIN || 'claude', BG.envOf(d))) || [];
 const foldersOf = (snap) => snap.products.flatMap((p) => p.folders.filter((f) => !f.retired).map((f) => ({ ...f, team: p.name, root: p.root })));
 const isMachine = (o) => Boolean(o.target);
 
@@ -72,7 +73,7 @@ function judge(r, d = {}) {
       if (!all.length) return { refused: VT.proven(now, host) ? `it already runs the oldest version kept here that worked (${now})` : `no earlier version has run here for an hour without a failure, so there is none to go back to. It runs ${now}` };
       const list = all.filter((g) => !r.version || g.version === r.version);
       if (!list.length) return { refused: `${r.version} is not kept here as an earlier version that worked. Kept: ${all.map((g) => g.version).join(', ')}` };
-      options = list.map((g) => ({ mine: { session, target: { commit: g.commit, version: g.version } }, box: goBox(g, r, d), says: (text) => saysIt(text, r.action, g.version) }));
+      options = list.map((g) => ({ mine: { session, target: { commit: g.commit, version: g.version }, from: now }, box: goBox(g, r, d), says: (text) => saysIt(text, r.action, g.version) }));
     } else {
       let n;
       try { n = VT.newest(configOf(d), host); } catch (err) { return { refused: `the newest version could not be read (${BG.first(err)})` }; }
@@ -193,8 +194,7 @@ function finish(d, failed = []) {
   if (!o) return [];
   const R = require('./team-revive.js');
   const host = hostOf(d);
-  const live = typeof d.live === 'function' ? d.live() : d.live !== undefined ? d.live : require('../watchdog.js').liveSessions(host.env.DELIVERY_CLAUDE_BIN || 'claude', host.env);
-  const snap = snapshot(d, live || [], { loadedOf: d.loadedOf || TV.loadedVersion(configOf(d), { loadedInstalled: R.loadedInstalled, ...host }) });
+  const snap = snapshot(d, liveOf(d), { loadedOf: d.loadedOf || TV.loadedVersion(configOf(d), { loadedInstalled: R.loadedInstalled, ...host }) });
   const all = foldersOf(snap);
   const there = (f) => { const c = f.installed ? TV.compareVersions(f.installed, o.target.version) : null; return c === 0 || (c === 1 && o.action === 'newest'); };
   const left = all.filter((f) => !there(f));
@@ -225,6 +225,69 @@ function endOf(id, d) {
   const o = BG.openings(d).find((x) => x.id === id);
   return o && o.last ? { text: o.last.text, done: o.done } : null;
 }
+// ---- what the owner hears ----
+// The one line said while the machine is held, or null. The newest is the one the hourly look read last: nothing is fetched.
+function heldLine(d) {
+  const hold = holdOf(d);
+  if (!hold) return null;
+  const t = VT.readTarget(BG.envOf(d), BG.homeOf(d));
+  if (t && t.bad) return 'Which version this machine is held on cannot be read, so nothing is installed. The owner says "install the newest" to put that right.';
+  let newer = '';
+  try { const n = VT.newest(configOf(d), hostOf(d), { fetch: false }).version; if (TV.compareVersions(n, hold.version) === 1) newer = `; the newest is ${n}`; } catch (err) { /* not read yet */ }
+  return `Held on ${hold.version} since ${day(hold.since).split(',')[0]}, on your word${newer}.`;
+}
+// The one project whose Chief of Staff tells the owner of this machine's version: { root, chief }, or null
+function teller(d) {
+  const M = require('./manifest.js');
+  const { chiefOf } = require('./watchdog.js');
+  const all = BG.projects(d).map((root) => ({ root, team: BG.teamAt(root) })).filter((x) => x.team).map((x) => ({ root: x.root, chief: chiefOf(x.team), served: M.servingProject(x.team) })).filter((x) => x.chief);
+  return all.find((x) => !x.served) || all[0] || null;
+}
+// the held line for the one project that tells it, else null
+const heldFor = (root, d) => { const line = heldLine(d); const to = line && teller(d); return !to || BG.real(to.root) === BG.real(root) ? line : null; };
+// After each pass: each begin and end is told to the owner once, whoever asked for it; and while the machine is held, a
+// version newer than the one that was left is asked about, once for each and at most once a day. -> lines for the log
+function tell(d) {
+  const rows = BG.openings(d).filter(isMachine);
+  const o = rows[rows.length - 1];
+  const to = o && teller(d);
+  if (!to) return [];
+  const file = path.join(require('./host-manager.js').stateDir(BG.envOf(d), BG.homeOf(d)), 'version-told.json');
+  const now = BG.at(d);
+  // a role that is open is woken with it; one that is not is not started for it, nor its team: the briefing and look.js say it
+  const send = (summary, message) => require('./inbox.js').queue(to.root, { to: to.chief, from: 'break glass (host job)', at: iso(now), summary, message, quiet: !foldersOf(snapshot(d, liveOf(d))).some((f) => f.root === to.root && f.instance === to.chief && f.session) });
+  // the jobs of two projects end at the same time
+  return require('./lock.js').withLock(`${file}.lock`, () => {
+    let s = {};
+    try { s = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch (err) { s = {}; }
+    const out = [];
+    const save = () => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(`${file}.tmp`, JSON.stringify(s)); fs.renameSync(`${file}.tmp`, file); };
+    const text = o.last ? o.last.text : began(o);
+    if (!(s.id === o.id && s.text === text) && (current(d) || now - Date.parse(o.last ? o.last.at : o.at) < 24 * BG.HOUR)) {
+      send(`the version of the plugin on this machine: ${o.action}`, `Tell the owner now, in one line: ${s.id === o.id || !o.last ? '' : `${began(o)} `}${text} It was asked for in ${o.session_role ? `the session of ${o.session_role}` : 'a session without a role'}, on the owner's words "${o.quote}". If the owner says they did not ask for it, tell the host manager.`);
+      Object.assign(s, { id: o.id, text });
+      save();
+      out.push(`Break glass: ${to.chief} is told to pass it on to the owner.`);
+    }
+    const hold = holdOf(d);
+    if (hold && o.done && !(s.asked && now - Date.parse(s.asked.at) < 24 * BG.HOUR)) {
+      const from = rows.map((x) => x.action).lastIndexOf('newest') + 1;
+      const left = TV.newestOf(rows.slice(from).map((x) => x.from).filter(Boolean));
+      let n = null;
+      try { n = VT.newest(configOf(d), hostOf(d), { fetch: false }); } catch (err) { n = null; }
+      if (n && left && TV.compareVersions(n.version, left) === 1 && (s.asked || {}).version !== n.version) {
+        const reviewed = require('./release-record.js').reviewed({ roots: BG.projects(d), repo: n.repo, dir: n.dir, sha: n.commit });
+        if (reviewed !== false) {
+          send(`version ${n.version} is out while this machine is held on ${hold.version}`, `Ask the owner once whether to install version ${n.version} of the plugin. It is newer than ${left}, which the owner left; the machine is held on ${hold.version}. ${REVIEWED[reviewed]} Run ${require('./launcher.js').scriptCommand('break-glass.js', to.root)} newest --why 'a newer version is out', and show the owner the question box it prints, word for word. Until the owner answers Yes nothing newer is installed.`);
+          s.asked = { version: n.version, at: iso(now) };
+          save();
+          out.push(`Break glass: ${to.chief} is told to ask the owner about version ${n.version}.`);
+        }
+      }
+    }
+    return out;
+  }, { waitMs: 10e3, staleMs: 60e3, strict: true });
+}
 // one plain clause for status, the briefing and look
 function told(o) {
   const v = o.target.version;
@@ -233,4 +296,4 @@ function told(o) {
   return o.action === 'go-back' ? `${o.done ? 'went' : 'began to go'} back to version ${v} at ${at_}${how}` : `${o.done ? 'installed' : 'began to install'} the newest version, ${v}, at ${at_}${how}`;
 }
 
-module.exports = { judge, handle, finish, current, endOf, holdOf, told, began, sentence, saysIt, isBox };
+module.exports = { judge, handle, finish, tell, teller, heldLine, heldFor, current, endOf, holdOf, told, began, sentence, saysIt, isBox };

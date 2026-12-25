@@ -2586,6 +2586,8 @@ Either must be the owner's latest message in that chat and less than an hour old
 - From one hold to another, the new one stands before the earlier one is closed; when it cannot be set, the earlier one is put back.
 - A launcher, job file or role gate that somebody changed by hand would not know the hold. The box then says that such files are written anew; the old text stays beside each, as `<file>.old-<time>`.
 - When the record is damaged, nothing is installed while a hold cannot be matched. The owner's yes still works: the damaged file is kept beside the record as `ledger.ndjson.damaged-<time>`, a new record is begun, and the stops still in force are carried over.
+- The owner is told once of every begin and end, whoever asked for it: one Chief of Staff of the machine (of the first project that has its own) gets a message to pass on, with the words it rests on and what to do when the owner did not ask. An open session is woken with it; nobody is started for it, and the next briefing says it.
+- While the machine is held, `status`, that Chief of Staff's briefing and the first line of `look.js` say `Held on 0.65.74 since 25 Dec, on your word; the newest is 0.65.77.` The hourly look reads what the newest is and installs nothing. When it is newer than the version that was left, and not known as not reviewed, that Chief of Staff is asked to show the owner the box for `newest`: once for each version, and at most once a day.
 - All this is done by the automatic job. A release whose job does not load cannot be left this way: somebody has to repair it at a terminal.
 
 ### Every team on one version: `versions.js` and `upgrade-teams.js`

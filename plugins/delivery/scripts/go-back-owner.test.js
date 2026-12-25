@@ -94,7 +94,7 @@ test('one tap takes the whole machine back and holds it, the next one ends that 
   assert.deepEqual([open.type, open.action, open.target, open.by, open.why, more], ['open', 'go-back', { commit: m.s.old, version: '0.99.1' }, 'box', 'the newest one is wrong', []]);
   assert.deepEqual([end.type, end.id], ['done', open.id]);
   assert.equal(json(m.s.file).opening, open.id);
-  assert.match(m.run(['status']).out, /^bg-[0-9a-f]{8}: went back to version 0\.99\.1 at \d\d:\d\d$/);
+  assert.match(m.run(['status']).out, /^Held on 0\.99\.1 since \d+ \w+, on your word; the newest is 0\.99\.2\.\nbg-[0-9a-f]{8}: went back to version 0\.99\.1 at \d\d:\d\d$/);
   // it stays, an hour after the yes too, and nobody but the owner ends it
   m.later(90);
   m.pass(); m.pass(m.s.roots.garden);
@@ -415,10 +415,102 @@ test('a role\'s request and one about the machine do not take each other\'s word
   const m = machine();
   m.typed(BACK, {}, { ago: MIN });
   assert.equal(m.back().code, 0);
-  assert.deepEqual(BG.toldSince(m.s.roots.acme, 0, m.jobDeps()), []);
+  assert.deepEqual(BG.toldSince(m.s.roots.garden, 0, m.jobDeps()), []);
+  assert.match(BG.toldSince(m.s.roots.acme, 0, m.jobDeps()).join(), /^went back to version 0\.99\.1 at \d\d:\d\d$/);
   assert.equal(BG.stoppedUntil(m.s.roots.acme, 'chief-of-staff', m.jobDeps()), null);
   const { words_key } = m.rows()[0];
   const j = { root: m.s.roots.acme, instance: 'chief-of-staff', team: {}, session: {}, proof: { words_key, said_at: iso(m.t) } };
   assert.match(BG.open(j, { action: 'start', why: 'x' }, m.jobDeps()).refused, /used already/);
   assert.ok(TV.validVersion(GB.holdOf(m.jobDeps()).version));
+});
+
+// ---- what the owner hears ----
+const inbox = (m, name) => { try { return fs.readFileSync(path.join(m.s.roots[name], '.delivery', 'watchdog', 'inbox', 'chief-of-staff.ndjson'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((x) => /break glass/.test(x.from)); } catch (err) { return []; } };
+
+test('each begin and end is told to the owner once, by one Chief of Staff of the machine, whoever asked for it', () => {
+  const m = machine();
+  m.live = [{ pid: 9000, sessionId: 'x', cwd: m.s.dirs['acme/chief-of-staff'], status: 'idle', name: 'x' }];
+  m.typed(BACK, {}, { ago: MIN });
+  assert.equal(m.back().code, 0);
+  m.pass(m.s.roots.garden); m.pass();
+  assert.deepEqual([inbox(m, 'acme').length, inbox(m, 'garden').length], [1, 0]);
+  const [x] = inbox(m, 'acme');
+  assert.ok(!x.quiet, 'an open role is woken');
+  assert.match(x.message, /^Tell the owner now, in one line: Going back to 0\.99\.1 began, \d\d:\d\d\. Done: 0\.99\.1 on 4 of 4 folders\. It is held until you say: install the newest\. It was asked for in .+, on the owner's words "Break glass: go back to 0\.99\.1"\. If the owner says they did not ask for it, tell the host manager\.$/);
+  m.live = [];
+  m.later(90);
+  m.pass();
+  m.typed('hello');
+  m.tap(m.box(m.newest()), { ago: 0 });
+  assert.equal(m.newest().code, 0);
+  m.pass(m.s.roots.garden);
+  assert.deepEqual(inbox(m, 'acme').slice(1).map((y) => y.summary), ['the version of the plugin on this machine: newest']);
+  assert.equal(inbox(m, 'acme')[1].quiet, true, 'nobody is started for it');
+  assert.match(inbox(m, 'acme')[1].message, /Installing 0\.99\.2 began, .* Done: 0\.99\.2 on 4 of 4 folders\./);
+});
+
+test('while held: one line in status, in one briefing and first in look.js, with the newest version once it is known', () => {
+  const m = machine();
+  try {
+    assert.equal(GB.heldLine(m.jobDeps()), null);
+    m.typed(BACK, {}, { ago: MIN });
+    assert.equal(m.back().code, 0);
+    publish(m, '0.99.3');
+    m.later(90);
+    m.pass();
+    assert.deepEqual(m.s.on(), m.s.all('0.99.1'));
+    const line = /^Held on 0\.99\.1 since \d+ \w+, on your word; the newest is 0\.99\.3\.$/;
+    assert.match(m.run(['status']).out.split('\n')[0], line);
+    assert.equal(GB.teller(m.jobDeps()).root, m.s.roots.acme);
+    const told = (name) => BG.toldSince(m.s.roots[name], 0, m.jobDeps()).join();
+    assert.match(told('acme'), /^went back to version 0\.99\.1 at /);
+    assert.equal(told('garden'), '');
+    // the installed program, and its parts as programs of their own
+    for (const more of [[], ['--answer']]) {
+      const r = require('child_process').spawnSync(process.execPath, [path.join(m.s.config, 'plugins', 'cache', 'ai-augmentation-systems', 'delivery', '0.99.1', 'scripts', 'look.js'), '--project', m.s.roots.garden, ...more], { env: m.s.env, encoding: 'utf8' });
+      assert.match(r.stdout.split('\n')[0], line, r.stderr);
+    }
+    // a file that cannot be read says so, and is no hold on a made-up version
+    fs.writeFileSync(m.s.file, '{');
+    assert.match(m.run(['status']).out, /^Which version this machine is held on cannot be read, so nothing is installed\./);
+  } finally { restore(m); }
+});
+
+test('a version newer than the one that was left is asked about once, at most one a day, and not when it is known as not reviewed', () => {
+  const m = machine();
+  try {
+    m.typed(BACK, {}, { ago: MIN });
+    assert.equal(m.back().code, 0);
+    const asks = () => inbox(m, 'acme').filter((x) => /while this machine is held/.test(x.summary)).map((x) => /Ask the owner once whether to install version (\S+) /.exec(x.message)[1]);
+    const hour = () => { m.later(65); m.pass(m.s.roots.garden); m.pass(); };
+    hour();
+    assert.deepEqual(asks(), [], 'the one that was left is no news');
+    publish(m, '0.99.3', { pr: 7 });
+    hour(); hour();
+    assert.deepEqual(asks(), ['0.99.3']);
+    const { message } = inbox(m, 'acme').pop();
+    assert.match(message, /It is newer than 0\.99\.2, which the owner left; the machine is held on 0\.99\.1\. Its last change was reviewed\. Run .*break-glass\.js.* newest --why 'a newer version is out', and show the owner the question box/);
+    publish(m, '0.99.4', { pr: 8 });
+    hour();
+    assert.deepEqual(asks(), ['0.99.3'], 'one a day');
+    m.later(24 * 60);
+    publish(m, '0.99.5');
+    hour();
+    assert.deepEqual(asks(), ['0.99.3'], 'not reviewed');
+    publish(m, '0.99.6', { pr: 9 });
+    hour();
+    assert.deepEqual(asks(), ['0.99.3', '0.99.6']);
+    m.later(25 * 60);
+    hour();
+    assert.deepEqual(asks(), ['0.99.3', '0.99.6'], 'once for each');
+    assert.deepEqual(m.s.on(), m.s.all('0.99.1'));
+  } finally { restore(m); }
+});
+
+test('the briefing says the hold in the one project whose Chief of Staff tells it', () => {
+  const m = machine();
+  m.typed(BACK, {}, { ago: MIN });
+  assert.equal(m.back().code, 0);
+  assert.match(GB.heldFor(m.s.roots.acme, m.jobDeps()), /^Held on 0\.99\.1 since /);
+  assert.equal(GB.heldFor(m.s.roots.garden, m.jobDeps()), null);
 });

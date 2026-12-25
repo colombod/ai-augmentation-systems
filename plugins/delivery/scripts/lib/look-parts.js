@@ -61,6 +61,9 @@ const sh = (cmd, args, timeout = 5000, o = {}) => require('child_process').execF
 
 // ---- the machine ----
 const machine = {
+  // the version the owner went back to, in one line, or null
+  held({ env, home }) { return require('./go-back.js').heldLine({ env, home }); },
+
   // the list of teams, its copies, and what the list has lost
   teams({ env, home }) {
     const HM = require('./host-manager.js');

@@ -34,7 +34,8 @@ function status(d) {
   const now = BG.at(d);
   const list = BG.openings(d).filter((o) => now - Date.parse(o.at) < 24 * BG.HOUR);
   // still being done: look again later
-  return { code: GB.current(d) ? 3 : 0, out: list.length ? list.map((o) => `${o.id}: ${BG.told(o)}${o.target || BG.spent(o, now) ? '' : `; open until ${BG.hm(Date.parse(o.ends))}`}`).join('\n') : 'Break glass was not used in the last day.' };
+  const held = GB.heldLine(d);
+  return { code: GB.current(d) ? 3 : 0, out: (held ? `${held}\n` : '') + (list.length ? list.map((o) => `${o.id}: ${BG.told(o)}${o.target || BG.spent(o, now) ? '' : `; open until ${BG.hm(Date.parse(o.ends))}`}`).join('\n') : 'Break glass was not used in the last day.') };
 }
 function close(id, d) {
   const o = BG.openings(d).find((x) => x.id === id);

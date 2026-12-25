@@ -165,6 +165,11 @@ function productRows(root, deps) {
   try { team = M.loadManifest(root).team; if (!team || !Array.isArray(team.roles)) throw new Error('team.json has no roles list'); } catch (err) {
     return { name: path.basename(root), rows: [row('team', 'unknown', `the team at ${root} cannot be read (${first(err)}); nothing else was checked`)] };
   }
+  // held on an earlier version, a session on a newer one is as much behind
+  const TV = require('./team-versions.js');
+  const target = require('./version-target.js').readTarget(env, home);
+  const held = Boolean(target && target.version);
+  let ran;
   const here = R.hostOf(env);
   const onHost = M.expandInstances(team).filter((i) => !(i.role && i.role.retired) && i.role.host === here);
   const mine = onHost.filter((i) => ID.test(String(i.instance)));
@@ -244,7 +249,7 @@ function productRows(root, deps) {
         else if (!e || !e.session_id) rows.push(row(`role session ${instance}`, 'not registered', `it is running${state ? ` (${state})` : ''} but is not on the roster: it started before the plugin registered sessions`, restart, { kind: 'unregistered', instance, state }));
         // what the roster records is another session's, so the version this one runs is not known
         else if (!lives.some((s) => [e.session_id, e.remote_session_id].includes(s.sessionId))) rows.push(row(`role session ${instance}`, 'not registered', `it is running${state ? ` (${state})` : ''} and the roster names an earlier session, so the plugin version it runs is not known`, restart, { kind: 'unregistered', instance, state }));
-        else if (installed && PV.compare(e.plugin_version || '0.0.0', installed) === -1) rows.push(row(`role session ${instance}`, 'older session', `it runs an older plugin (version not recorded), installed is ${installed}${state ? ` (${state})` : ''}`, restart, { kind: 'session', instance, idle, state, served }));
+        else if (installed && TV.isOld(ran = PV.compare(e.plugin_version || '0.0.0', installed), held)) rows.push(row(`role session ${instance}`, 'older session', `it runs ${ran === 1 ? 'a newer' : 'an older'} plugin (version not recorded), installed is ${installed}${state ? ` (${state})` : ''}`, restart, { kind: 'session', instance, idle, state, served }));
       }
     }
   }

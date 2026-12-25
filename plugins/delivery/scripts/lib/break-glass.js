@@ -210,7 +210,7 @@ function spoken(session, options, d, rows, since = () => 0) {
   if (said <= since(key)) return ask("the owner's words are older than what was last done on this machine");
   return { ok: true, ...mine, proof: { by: a ? 'box' : 'typed', quote: a ? `${a.question} ${a.answer}` : last.text, said_at: last.timestamp, words_key: key } };
 }
-// j.target: a request about the whole machine, which names a version and no role
+// j.target: a request about the whole machine, which names a version and no role; j.from: what it ran before
 const sameAct = (o, action, j) => o.action === action && (j.target ? Boolean(o.target) && o.target.version === j.target.version : o.role === j.instance && real(o.project || '') === real(j.root));
 
 // ---- the job's side ----
@@ -227,7 +227,7 @@ function open(j, r, d) {
     const job = process.pid;
     out = o ? { id: o.id, ends: o.ends, try: o.tries + 1 } : { id: `bg-${crypto.randomBytes(4).toString('hex')}`, ends: new Date(Date.parse(j.proof.said_at) + HOUR).toISOString(), try: 1 };
     if (o) return { type: 'try', id: o.id, try: out.try, at: new Date(now).toISOString(), job };
-    return { type: 'open', id: out.id, at: new Date(now).toISOString(), ends: out.ends, action: r.action, ...(j.target ? { target: j.target } : { role: j.instance, name: title(j.instance), project: j.root, team: j.team.project || null }), why: short(r.why, 200), ...j.proof, session: j.session.id, session_role: j.session.role, version: require('./plugin-version.js').runningVersion(), job };
+    return { type: 'open', id: out.id, at: new Date(now).toISOString(), ends: out.ends, action: r.action, ...(j.target ? { target: j.target, ...(j.from ? { from: j.from } : {}) } : { role: j.instance, name: title(j.instance), project: j.root, team: j.team.project || null }), why: short(r.why, 200), ...j.proof, session: j.session.id, session_role: j.session.role, version: require('./plugin-version.js').runningVersion(), job };
   });
   return out;
 }
@@ -435,9 +435,10 @@ function told(o) {
   return `${did} the ${o.name || title(o.role)} of ${o.team || path.basename(o.project)} at ${hm(Date.parse(o.at))}${open_ ? ', and how it ended is not recorded yet' : ENDS[how][1]}`;
 }
 
-// what was opened since `since` for this project or one its Chief of Staff answers for
+// what was opened since `since` for this project or one its Chief of Staff answers for; what was done to the whole
+// machine is told in one project
 function toldSince(root, since, d = {}) {
-  return openings(d).filter((o) => Date.parse(o.at) >= since && !o.target && [o.project, M.servingProject(teamAt(o.project))].some((x) => x && real(x) === real(root))).map(told);
+  return openings(d).filter((o) => Date.parse(o.at) >= since && (o.target ? ((require('./go-back.js').teller(d) || {}).root || root) === root : [o.project, M.servingProject(teamAt(o.project))].some((x) => x && real(x) === real(root)))).map(told);
 }
 
 module.exports = { open, record, spoken, plainWhy, projects, real, append, first, homeOf, envOf, short, place, toldSince, teamAt, HOUR, IDLE, REQUESTS, ACTIONS, judge, serve, servingJob, sessionsFrom, sessionAt, openings, spent, stoppedUntil, sentence, saysIt, namesOf, question, isBox, put, told, at, hm, ledgerFile, q };
