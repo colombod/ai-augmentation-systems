@@ -820,9 +820,12 @@ divergence, otherwise warn (R-14, R-15, R-16, R-18; D4).
   refuses a pull request while an assumption that a bead of it, or one above it, waits for, or an
   external-host one linked to it, is not observed with its answer accepted, whether the item was made
   ready or not, and also when the register cannot be read. Withdrawing the record or moving a link does
-  not lift it; an accepted answer does, or a later record of the owner that waits for something else. A
-  refuted answer stops the item. Not held: the exact revert of one merged commit (its message says
-  "This reverts commit <sha>") and a linked fix of something already shipped. The day's plan, the
+  not lift it. An accepted answer does, or another record of the owner for that item: what an item waits
+  for is changed only with a record it has not used before. A refuted answer stops the item until the
+  Product Manager retires the assumption and ready is recorded again on the changed design. A register
+  with a damaged row refuses as one that cannot be read. Not held: the exact revert of one merged commit
+  (its message says "This reverts commit <sha>"; taking back a revert is not one), and, for what is
+  above it, a bug linked to a shipped story or a failed check on one. The day's plan, the
   Delivery Manager's pass and the automatic job name the check a held pull request waits for, and never
   ask for its merge.
 - **The acknowledgement.** `assumptions.js ack <spike> --result <ev-id> --decision '<the decision taken>'

@@ -216,7 +216,12 @@ function beforeCheck(a, bead, who, { verifyRecord, initiative }) {
   if (!waits.length || unknown.length) return { refused: `--waits-for names ${waits.length ? `${unknown.join(', ')}, which ${unknown.length > 1 ? 'are' : 'is'} not` : 'nothing'} in the assumption register${initiative ? ` of ${initiative}` : ''}` };
   const stands = BC.recordStands(who.root, bead, a.before_check, { verifyRecord, citing: bead });
   if (!stands.ok) return { refused: stands.why };
-  return { permit: { record: a.before_check, waits, check_on: a.check_on.trim() }, from: stands.from, ok: true };
+  // what the item waits for changes only on a record of the owner it has not used, or one yes would lift the hold
+  const old = BC.permitOf(bead);
+  const used = old ? [...new Set([...((bead.metadata.before_check || {}).records || []), old.record])] : [];
+  const same = old && old.waits.length === waits.length && waits.every((w) => old.waits.includes(w));
+  if (old && !same && used.includes(a.before_check)) return { refused: `${bead.id} already waits for ${old.waits.join(', ')}, and ${a.before_check} was used for it: changing that takes another record of the owner's words about it` };
+  return { permit: { record: a.before_check, records: [...new Set([...used, a.before_check])], waits, check_on: a.check_on.trim() }, from: stands.from, ok: true };
 }
 
 // whether an item repairs shipped work (lib/waves.js fixLink)

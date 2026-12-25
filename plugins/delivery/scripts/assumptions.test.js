@@ -467,7 +467,7 @@ test("before check: only the owner's yes for this item lets it start", async () 
   const ok = await early(t, 'dec-chief-of-staff-40');
   assert.equal(ok.code, 0, ok.out);
   assert.match(ok.out, /warn D4 before-check: A-8 has no accepted answer/);
-  assert.deepEqual(t.bd.show(EARLY).metadata.before_check, { record: 'dec-chief-of-staff-40', waits: ['A-8'], check_on: 'the Reality Checker in ChatGPT, on a local build' });
+  assert.deepEqual(t.bd.show(EARLY).metadata.before_check, { record: 'dec-chief-of-staff-40', records: ['dec-chief-of-staff-40'], waits: ['A-8'], check_on: 'the Reality Checker in ChatGPT, on a local build' });
   assert.equal(admits(t), true);
   // the record taken back: no new start, and the release is still held
   t.verify = (root, id) => (id === 'dec-chief-of-staff-40' ? EARLY_RECORDS['dec-chief-of-staff-43'] : VERIFY(root, id));
@@ -596,7 +596,67 @@ test('before check: only the exact reverse of a merged commit goes on as a rever
   assert.equal(BC.isRevert(dir, 'main', back), true);
   put('b.js', 'new work\n'); const more = commit('more beside the revert');
   assert.equal(BC.isRevert(dir, 'main', more), false);
+  // not the same to the byte
+  git('checkout', '-q', '-b', 'spaced', 'main'); git('revert', '--no-edit', merged); put('a.js', 'one  \n'); git('add', '-A'); git('commit', '-q', '--amend', '--no-edit');
+  assert.equal(BC.isRevert(dir, 'main', git('rev-parse', 'HEAD')), false);
+  // taking the revert back brings the work in again, whatever the revert was called
+  for (const message of ['Revert "second"', 'take it out']) {
+    git('checkout', '-q', '-B', 'base', 'main'); git('revert', '--no-edit', merged); git('commit', '-q', '--amend', '-m', message);
+    const out = git('rev-parse', 'HEAD');
+    git('checkout', '-q', '-B', 'reland', 'base'); git('revert', '--no-edit', out);
+    assert.equal(BC.isRevert(dir, 'base', git('rev-parse', 'HEAD')), false, message);
+  }
   git('checkout', '-q', '-b', 'says', 'main'); put('a.js', 'one\nthree\n'); const lie = commit(`Revert "second"\n\nThis reverts commit ${merged}.`);
   assert.equal(BC.isRevert(dir, 'main', lie), false);
   assert.equal(BC.isRevert(null, 'main', back), false);
 });
+
+test('before check: what an item waits for changes only on a record it has not used', async () => {
+  const two = [A8(), row('A-9', 'The host keeps the file for an hour', 'internal', 'vault-0n9-4#1', 'assumed', '', 'PM')];
+  const t = withRecords(setup(two));
+  const waits = (list) => ['--waits-for', list, '--check-on', 'x'];
+  assert.equal((await early(t, 'dec-chief-of-staff-40', waits('A-8,A-9'))).code, 0);
+  for (const list of ['A-9', 'A-8', 'none']) assert.equal((await early(t, 'dec-chief-of-staff-40', waits(list))).code, 1, list);
+  assert.match((await early(t, 'dec-chief-of-staff-40', waits('A-9'))).out, /takes another record of the owner's words/);
+  assert.equal((await early(t, 'dec-chief-of-staff-40', waits('A-9,A-8'))).code, 0, 'the same list again');
+  EARLY_RECORDS['dec-chief-of-staff-44'] = ownerRec([EARLY], ['before-check']);
+  assert.equal((await early(t, 'dec-chief-of-staff-44', waits('A-8'))).code, 0);
+  assert.deepEqual(t.bd.show(EARLY).metadata.before_check.records, ['dec-chief-of-staff-40', 'dec-chief-of-staff-44']);
+  // the earlier one does not come back to change it again
+  assert.equal((await early(t, 'dec-chief-of-staff-40', waits('A-9'))).code, 1);
+});
+
+test('before check: a retired refutation lets the item go once ready is recorded again', async () => {
+  const t = withRecords(setup([A8()]));
+  assert.equal((await early(t, 'dec-chief-of-staff-40')).code, 0);
+  const q = t.rcProbe('a local path');
+  assert.equal(t.run('product-manager', ['refute', 'A-8', '--evidence', q.row.id]).code, 0);
+  assert.equal(t.run('product-manager', ['retire', 'A-8', '--reason', 'the file is pasted in instead']).code, 0);
+  assert.match(holds(t).holds[0].why, /was refuted/, 'not before the changed design is made ready');
+  const again = await t.ready(EARLY);
+  assert.equal(again.code, 0, again.out);
+  assert.deepEqual(holds(t), { holds: [], cannot: null });
+});
+
+test('before check: only a fix of shipped work goes past what is above it, never an item with its own permit', () => {
+  const t = setup([A8()]);
+  const done = storyBead({ id: 'ex-done', status: 'closed', labels: ['story', 'state-merged'], metadata: { story_file: 'vault-0n9-4.md', story: 'vault-0n9-4', merged_pr: '1', merged_sha: 'd478aa11' } });
+  const under = (id, labels, metadata) => ({ id, title: id, parent: EARLY, status: 'open', labels, metadata });
+  t.bd = memBd([storyBead({ metadata: { story: 'vault-0n9-3' } }), done,
+    under('ex-report', ['bug'], { fixes: 'dec-chief-of-staff-30' }), under('ex-found', ['security', 'finding'], { finding: 'ex-sec' }),
+    { id: 'ex-sec', title: 'sec', status: 'open', labels: ['security', 'finding'], metadata: {} },
+    storyBead({ id: 'ex-own', labels: ['story', 'bug'], metadata: { story: 'vault-0n9-3', fixes: 'ex-done', before_check: { record: 'dec-chief-of-staff-40', waits: ['A-8'] } } })]);
+  for (const id of ['ex-report', 'ex-found']) assert.deepEqual(holds(t, id).holds.map((h) => h.item), [EARLY], id);
+  assert.deepEqual(holds(t, 'ex-own').holds.map((h) => h.item), ['ex-own']);
+});
+
+test('before check: a damaged register is not nothing to wait for', () => {
+  const good = register(A8());
+  for (const [name, text] of [['empty', ''], ['a kind nobody knows', good.replace('| external-host |', '| external host |')],
+    ['a row cut off from the table', good.replace('| A-8 |', '\n| A-8 |')], ['a row without its first bar', good.replace('| A-8 |', 'A-8 |')]]) {
+    const t = setup([A8()]);
+    fs.writeFileSync(A.fileOf(t.root, 'vault'), text);
+    assert.match(String(holds(t).cannot), /the register of vault is damaged/, name);
+  }
+});
+

@@ -6,8 +6,10 @@
 // register's refusals for those assumptions into warnings, only while the record still verifies, names the item
 // and carries the label before-check. The hold is what the merge gate asks: it covers every assumption the item
 // waits for and every external-host one linked to it, and it stays when the record is withdrawn or a link is
-// moved. Only an accepted answer lifts it (or a later record of the owner that waits for something else).
+// moved. Only an accepted answer lifts it, another record of the owner that waits for something else, or, for a
+// refuted assumption, its retirement by the Product Manager once ready is recorded again on the changed design.
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const G = require('./gates.js');
@@ -56,6 +58,20 @@ const hasRegister = (root) => {
   try { return fs.readdirSync(path.join(root, '.delivery', 'initiatives')).some((slug) => fs.existsSync(A.fileOf(root, slug))); } catch (err) { return false; }
 };
 
+// Why the register cannot be trusted to say what there is to wait for, or null: a damaged row read as no row would
+// let a held change through
+function damage(reg) {
+  if (!reg.lines.join('').trim()) return 'it is empty';
+  if (reg.problems.length) return reg.problems[0];
+  const read = new Set(reg.rows.map((r) => r.id));
+  const lost = reg.lines.map((l) => /^\s*\|?\s*(A-\d+)\s*\|/.exec(l)).filter(Boolean).find((m) => !read.has(m[1]));
+  return lost ? `the row of ${lost[1]} is outside its table` : null;
+}
+
+// a refuted assumption the Product Manager retired (with the retire row behind it) no longer holds an item whose
+// ready was recorded again since, as it no longer stops its start
+const retiredFor = (bead, a) => a.status === 'refuted' && !a.unverified && (a.retired || []).length > 0 && !((bead.metadata || {}).ready_assumptions || []).includes(a.id);
+
 // what one item itself waits for: { holds: [{ item, id, why, spike, external, statement }] } or { cannot }
 function ownHolds(root, bead, { regs, team }) {
   const p = permitOf(bead);
@@ -64,19 +80,35 @@ function ownHolds(root, bead, { regs, team }) {
   const reg = A.loadRegister(root, slug);
   if (reg.unreadable) return { cannot: `the register of ${slug} cannot be read (${reg.unreadable})` };
   if (reg.missing) return p ? { cannot: `${bead.id} waits for a check, and the register of ${slug} is not there` } : { holds: [] };
+  const damaged = damage(reg);
+  if (damaged) return { cannot: `the register of ${slug} is damaged: ${damaged}` };
   const rows = regs.rowsFor(slug);
   const linked = A.linksFor(rows, storyIdOf(root, bead)).filter((l) => l.a.kind === 'external-host').map((l) => l.a.id);
   const holds = [];
   for (const id of new Set([...(p ? p.waits : []), ...linked])) {
     const a = rows.find((r) => r.id === id);
+    if (a && retiredFor(bead, a)) continue;
     const why = !a ? 'is not in the register' : a.status === 'refuted' ? 'was refuted' : a.status !== 'observed' ? 'has not been observed' : !a.acked ? 'has an answer its decision owner has not accepted' : null;
     if (why) holds.push({ item: bead.id, id, why, spike: (a && a.spike) || A.spikeIdFor(A.prefixOf(bead, team), slug, id), external: !a || a.kind === 'external-host', statement: a ? a.statement : '' });
   }
   return { holds };
 }
 
-// What holds the merge of work on these beads: each bead and everything above it. A linked repair of something
-// already shipped is not held. -> { holds, cannot } (cannot: why it could not be told, which refuses too)
+// A repair of work that has shipped: a bug whose fixes link names a shipped story, or a failed check on one. An
+// owner's report or a security finding shows no shipped work, and an item the owner let start early is never one.
+function repairsShipped(root, bead, { read, store }) {
+  if (permitOf(bead)) return false;
+  const link = String((bead.metadata || {}).fixes || '');
+  if (/^(dec|in)-/.test(link)) return false;
+  const only = { ...bead, labels: (bead.labels || []).filter((l) => l === 'bug') };
+  const fix = require('./waves.js').fixLink(only, null, { root, beadOf: read, byStoryId: (sid) => (store.list({ label: 'story', all: true }) || []).find((x) => String((x.metadata || {}).story || '') === sid) || null });
+  if (!fix.ok) return false;
+  const proof = /^ev-(.+)-\d+$/.exec(fix.link);
+  return !proof || ['merged', 'deployed', 'verified'].includes(G.stateOf(read(proof[1]) || {}));
+}
+
+// What holds the merge of work on these beads: each bead and everything above it. A repair of shipped work is not
+// held by what is above it, only by what it waits for itself. -> { holds, cannot } (cannot: why it could not be told, which refuses too)
 function mergeHold(root, ids, { bd, team, verifyRecord, regs } = {}) {
   const none = { holds: [], cannot: null };
   if (!ids || !ids.length) return none;
@@ -92,14 +124,11 @@ function mergeHold(root, ids, { bd, team, verifyRecord, regs } = {}) {
   };
   const holds = [];
   try {
-    const W = require('./waves.js');
     for (const id of new Set(ids)) {
       const bead = read(id);
       if (!bead) continue;
-      const fix = W.fixLink(bead, null, { root, beadOf: read, ownerRecord: (rec, item) => require('./gate-context.js').ownerRecord(root, rec, verifyRecord, { about: { items: [item.id] } }),
-        byStoryId: (sid) => (store.list({ label: 'story', all: true }) || []).find((x) => String((x.metadata || {}).story || '') === sid) || null });
-      if (fix.ok) continue;
-      for (let x = bead, n = 0; x && n < DEPTH; n++, x = x.parent ? read(x.parent) : null) {
+      const depth = repairsShipped(root, bead, { read, store }) ? 1 : DEPTH;
+      for (let x = bead, n = 0; x && n < depth; n++, x = x.parent ? read(x.parent) : null) {
         const own = ownHolds(root, x, { regs: R, team });
         if (own.cannot) return { holds: [], cannot: own.cannot };
         holds.push(...own.holds.filter((h) => !holds.some((o) => o.item === h.item && o.id === h.id)));
@@ -113,21 +142,27 @@ const runner = (h) => (h.external ? 'the Reality Checker (assumptions.js probe, 
 const holdLine = (h) => `${h.item} waits for ${h.id}, which ${h.why}${h.statement ? ` ("${h.statement}")` : ''}: spike ${h.spike}, run by ${runner(h)}`;
 const holdText = ({ holds, cannot }) => (cannot || holds.map(holdLine).join('; '));
 
-// Whether the pull request only takes a merged commit back: the same change as the reverse of the commit it
-// names ("This reverts commit <sha>"), read from git. Anything that cannot be read is not a revert.
+// Whether the pull request only takes a merged commit back: its tree is exactly the base with the commit it names
+// ("This reverts commit <sha>") undone, to the byte. Taking back a revert, or a commit that restored an earlier
+// state, brings work in and is not one. Anything that cannot be read is not a revert.
 function isRevert(dir, base, head) {
   if (!dir) return false;
-  const git = (args, input) => spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8', timeout: 10000, input, maxBuffer: 64 * 1024 * 1024 });
-  const at = require('./feature-checks.js').start(dir, base, head);
-  if (!at.from) return false;
-  const named = [...new Set([...String(git(['log', '--format=%B', `${at.from}..${head}`]).stdout || '').matchAll(/This reverts commit ([0-9a-f]{40})/g)].map((m) => m[1]))];
-  if (!named.length || git(['merge-base', '--is-ancestor', named[0], at.from]).status !== 0) return false;
-  const patch = (args) => {
-    const diff = git(args);
-    return diff.status === 0 && diff.stdout ? String(git(['patch-id', '--stable'], diff.stdout).stdout || '').split(' ')[0] : '';
-  };
-  const mine = patch(['diff', '--no-color', '--binary', at.from, head]);
-  return Boolean(mine) && mine === patch(['diff', '--no-color', '--binary', named[0], `${named[0]}^`]);
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'revert-index-'));
+  const git = (args, input) => spawnSync('git', ['-C', dir, '-c', 'diff.noprefix=false', '-c', 'diff.mnemonicPrefix=false', '-c', 'apply.ignoreWhitespace=no', ...args],
+    { encoding: 'buffer', timeout: 10000, input, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, GIT_INDEX_FILE: path.join(tmp, 'index') } });
+  const out = (args) => { const r = git(args); return r.status === 0 ? String(r.stdout).trim() : ''; };
+  try {
+    const at = require('./feature-checks.js').start(dir, base, head);
+    if (!at.from) return false;
+    const [named] = [...out(['log', '--format=%B', `${at.from}..${head}`]).matchAll(/This reverts commit ([0-9a-f]{40})/g)].map((m) => m[1]);
+    if (!named || git(['merge-base', '--is-ancestor', named, at.from]).status !== 0) return false;
+    if (/revert|reapply/i.test(out(['log', '-1', '--format=%B', named]))) return false;
+    if (out(['log', '-n', '1000', '--format=%T', `${named}^`]).split('\n').includes(out(['rev-parse', `${named}^{tree}`]))) return false;
+    const diff = git(['diff', '--binary', '--full-index', '--no-renames', '--no-ext-diff', '--no-textconv', '--no-color', `${named}^`, named]);
+    if (diff.status !== 0 || git(['read-tree', at.from]).status !== 0 || git(['apply', '--cached', '-R', '--whitespace=nowarn'], diff.stdout).status !== 0) return false;
+    const tree = out(['write-tree']);
+    return Boolean(tree) && tree === out(['rev-parse', `${head}^{tree}`]);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 }
 
 // mark the pull requests that would be offered for a merge with what holds them: prs [{ pr, state, beads }]
