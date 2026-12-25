@@ -65,8 +65,18 @@ function checkout() {
   git(dir, 'checkout', '-q', '--detach'); git(dir, 'branch', '-qD', 'main');
   return Object.assign(shared, { dir, sha: git(dir, 'rev-parse', 'HEAD') });
 }
-function moves({ fault, sum, gone, commit } = {}) {
-  const c = checkout();
+// the same commit with one program that ends in an error when it is loaded
+function broken(file) {
+  const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'moves-broken-')), 'checkout');
+  const git = (...a) => execFileSync('git', a, { env: { ...process.env, ...require('./seated-team.js').GIT_ENV, GIT_CONFIG_GLOBAL: '/dev/null' }, encoding: 'utf8' }).trim();
+  fs.cpSync(checkout().dir, dir, { recursive: true });
+  const f = path.join(dir, 'plugins', 'delivery', 'scripts', file);
+  fs.writeFileSync(f, `${fs.readFileSync(f, 'utf8')}\nthrow new Error('made up: ${file}');\n`);
+  git('-C', dir, 'commit', '-qam', 'broken');
+  return { dir, sha: git('-C', dir, 'rev-parse', 'HEAD') };
+}
+function moves({ fault, sum, gone, commit, load } = {}) {
+  const c = load ? broken(load) : checkout();
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'moves-'));
   const body = claude(fault);
   fs.writeFileSync(path.join(d, 'claude'), body);
@@ -86,7 +96,7 @@ test('version moves: the whole machine goes up, down and up again, each step by 
   const r = moves();
   assert.equal(r.code, 0, r.out);
   assert.equal(r.last, `version-moves: proven for ${r.sha}`);
-  assert.deepEqual(r.ok, ['tool', 'up-without-a-target', 'a-target-nobody-opened', 'down-with-one-folder-failing', 'held-over-a-later-pass', 'a-held-project', 'no-network', 'up-by-the-job']);
+  assert.deepEqual(r.ok, ['tool', 'the-way-back-loads', 'up-without-a-target', 'a-target-nobody-opened', 'down-with-one-folder-failing', 'held-over-a-later-pass', 'a-held-project', 'no-network', 'up-by-the-job']);
 });
 
 test('version moves: a claude that no longer renews first, or no longer installs without a transport, fails the run and says what rests on it', linux, () => {
@@ -99,6 +109,15 @@ test('version moves: a claude that no longer renews first, or no longer installs
     assert.equal(r.code, 1, r.out);
     assert.match(r.last, why);
     assert.deepEqual(r.ok, []);
+  }
+});
+
+test('version moves: a release whose break glass command or automatic job does not load is stopped, and the run says which', linux, () => {
+  for (const [load, what] of [['break-glass.js', 'the break glass command'], ['watchdog.js', 'the automatic job']]) {
+    const r = moves({ load });
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, new RegExp(`^version-moves: failed for ${r.sha}: ${what} \\(scripts/${load}\\) of this commit does not load or answer: `, 'm'));
+    assert.deepEqual(r.ok, ['tool']);
   }
 });
 

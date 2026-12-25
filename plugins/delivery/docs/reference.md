@@ -2588,7 +2588,15 @@ Either must be the owner's latest message in that chat and less than an hour old
 - When the record is damaged, nothing is installed while a hold cannot be matched. The owner's yes still works: the damaged file is kept beside the record as `ledger.ndjson.damaged-<time>`, a new record is begun, and the stops still in force are carried over. No words from before the new record count after it, for a role neither, because what the damaged one held may not all be known.
 - The owner is told once of every begin and end, whoever asked for it: one Chief of Staff of the machine (of the first project that has its own) gets a message to pass on, with the words it rests on and what to do when the owner did not ask. An open session is woken with it; nobody is started for it, and the next briefing says it.
 - While the machine is held, `status`, that Chief of Staff's briefing and the first line of `look.js` say `Held on 0.65.74 since 25 Dec, on your word; the newest is 0.65.77.` The hourly look reads what the newest is and installs nothing. When it is newer than the version that was left, and not known as not reviewed, that Chief of Staff is asked to show the owner the box for `newest`: once for each version, and at most once a day.
-- All this is done by the automatic job. A release whose job does not load cannot be left this way: somebody has to repair it at a terminal.
+- All this is done by the automatic job. If the job of an installed release cannot load, going back needs a terminal. `~/.local/state/delivery/host-manager/good.json` lists the versions that worked, each with its commit; put the marketplace's copy on that commit, then run the last command in each role folder:
+
+  ```
+  cd ~/.claude/plugins/marketplaces/ai-augmentation-systems
+  git fetch --depth=1 ~/.local/state/delivery/host-manager/good.git <commit> && git reset --hard <commit>
+  GIT_ALLOW_PROTOCOL=none claude plugin update delivery@ai-augmentation-systems --scope local
+  ```
+
+  CI runs both programs from an installed copy of each release (`testing/version-moves.js`) and stops one that does not load.
 
 ### Every team on one version: `versions.js` and `upgrade-teams.js`
 
