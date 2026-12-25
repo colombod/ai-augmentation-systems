@@ -567,8 +567,15 @@ function brief(f, { prev, limit = 12 } = {}) {
   problems.push(...require('./host-capacity.js').briefLines(f.places));
   const waits = [];
   if (f.queue.length) waits.push(`${plural(f.queue.length, 'step')} only you can take, in one list`);
+  // a step held for a yes is named, with how long it has been open
+  const served = f.served || { held: [], unread: [] };
+  const held = [...f.queue.filter((x) => x.refusal), ...served.held];
+  for (const s of held.slice(0, 2)) waits.push(`your yes for: ${s.product ? `${s.product}: ` : ''}${s.what} (open ${require('./owner-queue.js').age(s.at, f.now)})`);
+  if (held.length > 2) waits.push(`${held.length - 2} more held for your yes`);
   if (f.questions.length) waits.push(`${plural(f.questions.length, 'decision')} for you`);
-  problems.push(waits.length ? `Waiting on you: ${waits.join('; ')}.` : 'Nothing is waiting on you.');
+  // a served product's queue that cannot be read is said on the same line, so no limit on lines drops it
+  const unread = served.unread.length ? `; whether ${served.unread.join(', ')} holds a step for you could not be read` : '';
+  problems.push(waits.length ? `Waiting on you: ${waits.join('; ')}${unread}.` : `Nothing is waiting on you${unread ? ` here${unread}` : ''}.`);
   const waitsAt = problems.length;
   const next = items(f).filter((x) => x.section === 4).map((x) => x.plain);
   if (next.length) problems.push(`Today the team works on: ${next.slice(0, 2).join('; ')}${next.length > 2 ? `, and ${next.length - 2} more` : ''}.`);

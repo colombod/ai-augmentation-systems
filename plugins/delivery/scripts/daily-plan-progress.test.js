@@ -254,3 +254,30 @@ test('L3: plan.js brief --limit <n> prints at most n lines: one is the outcome w
     assert.equal(lines[lines.length - 1], 'Ask for details on any item');
   }
 });
+
+test('459t.48: a briefing names a step held for a yes, with how long it is open', () => {
+  const root = makeProject();
+  require('fs').mkdirSync(require('path').join(root, '.delivery', 'owner-queue'), { recursive: true });
+  require('fs').writeFileSync(require('path').join(root, '.delivery', 'owner-queue', 'chief-of-staff.ndjson'),
+    `${JSON.stringify({ type: 'step', id: 'o-1', kind: 'consent', what: 'Put the search page live', refusal: 'refused', role: 'builder-1', at: '2026-10-19T05:00:00Z' })}\n`);
+  const f = DP.facts(root, { bd: deps(root, []).bd, team: teamOf(root), budget: { set: false }, now: '2026-10-19T08:00:00Z', places: [] });
+  assert.ok(DP.brief(f, {}).includes('Waiting on you: 1 step only you can take, in one list; your yes for: Put the search page live (open 3 h).'));
+});
+
+test('459t.48: a briefing names a step a served product holds, with its product, and says when its queue cannot be read', async () => {
+  const fs = require('fs');
+  const root = makeProject();
+  const served = makeProject();
+  const tf = path.join(served, '.delivery', 'team', 'team.json');
+  fs.writeFileSync(tf, JSON.stringify({ ...JSON.parse(fs.readFileSync(tf, 'utf8')), project: 'garden' }));
+  const d = deps(root, []);
+  const dir = path.join(served, '.delivery', 'owner-queue');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'chief-of-staff.ndjson'), `${JSON.stringify({ type: 'step', id: 'o-1', kind: 'consent', what: 'Put the search page live', refusal: 'refused', role: 'builder-1', at: '2026-10-19T05:00:00Z' })}\n`);
+  const brief = async () => (await plan.main(['brief'], { ...d, now: '2026-10-19T08:00:00Z', building: { roots: [root, served], live: [], bd: () => ({ list: () => [] }), roster: () => ({}) } })).out;
+  assert.match(await brief(), /^Waiting on you: your yes for: garden: Put the search page live \(open 3 h\)\.$/m);
+  fs.rmSync(dir, { recursive: true });
+  assert.match(await brief(), /^Nothing is waiting on you\.$/m);
+  fs.writeFileSync(dir, 'not a folder');
+  assert.match(await brief(), /^Nothing is waiting on you here; whether garden holds a step for you could not be read\.$/m);
+});

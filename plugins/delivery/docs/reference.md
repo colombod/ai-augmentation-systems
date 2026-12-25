@@ -1296,8 +1296,8 @@ The owner runs the enterprise; the Chief of Staff runs the team for the owner (R
   connection inside an owner-only step is fine. A step that has the owner use a terminal or a shell, or type a shell command, is refused
   (a `secret` step excepted), and an open one is marked in `list`. One relay is listed: a step that Claude Code's own permission
   check refused in a role's session, because only the owner can say yes there. `add --kind consent --what
-  '<the change>' --role <role> --refusal '<exact text>' --record <dec-id> --bead <id>` takes it when the text is that
-  check's refusal, the record is the owner's yes scoped to that item, the role is live and no step is already open for that role and item; the plugin writes what the owner said yes to (from the record), the chat to open and
+  '<the change>' --role <role> --refusal '<exact text>' [--record <dec-id>] --bead <id>` takes it when the text is that
+  check's refusal, a record, when given, is the owner's yes scoped to that item, the role is live and no other such step is open for that role. Without a record the step is the question itself: the owner answers Yes or No in that chat, and the phone line names the step's product and the change (nothing cut, no personal data); the plugin writes what the owner said yes to (from the record), the chat to open and
   the words to write there. It also prints a line for the phone with the same words and the link (at most 200
   characters; a `--what` that does not fit is refused with the room there is) and whether a session of the role runs now. `done` closes it once the role reports it. `owner-queue.js list` is the daily batch;
   `owner-queue.js done <id>` closes a step and prints its read-back. `withdraw <id> --reason '<why>'` takes an open step off the queue
