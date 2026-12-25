@@ -219,6 +219,39 @@ test('run: a literal match with parentheses passes on the line it names, and a s
   assert.match(r.verify(1).out, /: fail \(exit 0 but stdout does not show the match \(literal\): Kicked: 1 \(a message\)\)/);
 });
 
+// hjx.1.6.14.1 (A3 a3-reality-checker-19): an anchored match on one line of several was tested against the whole
+// output and could never hold.
+test('match: an anchored pattern holds on a line of its own, and on the whole text as before', () => {
+  const MM = require('./lib/match-mode.js');
+  const out = 'building\nc1 parts 1-2 pass\ndone\n';
+  for (const mode of ['regex', undefined]) {
+    assert.equal(MM.matches('^c1 parts 1-2 pass$', mode, out), true, String(mode));
+    assert.equal(MM.matches('^c1 parts 1-2 pass$', mode, 'building\r\nc1 parts 1-2 pass\r\n'), true, 'CRLF');
+    assert.equal(MM.matches('^building[\\s\\S]*done\\n$', mode, out), true, 'the whole text');
+    assert.equal(MM.matches('^parts 1-2 pass$', mode, out), false, 'not a whole line');
+    // blank lines and the end of the last line are not lines of output: "printed nothing" stays about all of it
+    assert.equal(MM.matches('^$', mode, 'x\n\ny\n'), false);
+    assert.equal(MM.matches('^\\s*$', mode, 'x\n  \ny\n'), false);
+    // "nowhere is there a failure" is about all of it too: one clean line must not answer for the rest
+    assert.equal(MM.matches('^(?![\\s\\S]*FAIL)', mode, 'ok\nFAIL one\n'), false);
+    assert.equal(MM.matches('(?<!FAIL[\\s\\S]*)^done$', mode, 'FAIL one\ndone\n'), false);
+  }
+  assert.equal(MM.matches('^c1 pass$', 'literal', 'c1 pass\n'), false, 'literal text holds no anchors');
+});
+
+test('match: refine says that an anchored pattern holds per line, and a run passes on that line', () => {
+  const s = ready();
+  const r = s.dm('refine', ID, '--criterion', '1', '--step', '1', '--command', 'printf "building\\nc1 parts 1-2 pass\\ndone\\n"', '--match', '^c1 parts 1-2 pass$', '--regex');
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /anchored: .*each line/);
+  assert.match(s.verify(1).out, /: pass \(exit 0\)/);
+  for (const [match, flag] of [['c1 parts 1-2 pass', '--literal'], ['price \\$5 [^x]', '--regex'], ['^literal', '--literal']]) {
+    const q = ready().dm('refine', ID, '--criterion', '1', '--step', '1', '--command', 'sh tool.sh', '--match', match, flag);
+    assert.equal(q.code, 0, q.out);
+    assert.doesNotMatch(q.out, /anchored/, match);
+  }
+});
+
 // 8l1.4.1.2: a command that checks nothing is not a fail of the product: no row, no andon, back to refine.
 // `true run-tests.js` stands for a command that runs the sealed runner (rv-217 F2: only such a command, or
 // node --test, is judged by its test count)

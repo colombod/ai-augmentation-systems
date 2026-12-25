@@ -21,14 +21,28 @@ function pattern(match) {
   try { return new RegExp(match); } catch (err) { return null; }
 }
 
+// an anchor is a ^ or $ that is not escaped and not inside a character class
+const anchored = (match) => /[\^$]/.test(String(match).replace(/\\.|\[(?:\\.|[^\]\\])*\]/g, ''));
+// a pattern that says something is nowhere ((?! or (?<!) speaks of the whole output: one line cannot answer it
+const perLine = (match) => anchored(match) && !/\(\?<?!/.test(match);
+
+// A pattern holds on the whole text, or, when it is anchored, on one printed line by itself (blank lines are not
+// lines of output, so "printed nothing" stays about all of it).
+function holds(match, t) {
+  const re = pattern(match);
+  return !!re && (re.test(t) || (perLine(match) && t.split(/\r?\n/).some((l) => l.trim() && re.test(l))));
+}
+
+// What refine says about an anchored pattern, or null
+const anchorNote = (match, mode) => (mode === 'regex' && anchored(match)
+  ? `anchored: ^ and $ are read against the whole output and then ${perLine(match) ? 'against each line by itself' : 'no line by itself, because the pattern holds a negative lookaround'}` : null);
+
 // Whether text shows the match, read in its mode.
 function matches(match, mode, text) {
   const t = String(text == null ? '' : text);
   if (mode === 'literal') return t.includes(match);
-  if (mode === 'regex') { const re = pattern(match); return !!re && re.test(t); }
-  if (t.includes(match)) return true;
-  const re = pattern(match);
-  return !!re && re.test(t);
+  if (mode === 'regex') return holds(match, t);
+  return t.includes(match) || holds(match, t);
 }
 
 // How a refine reads a new match: { mode } or { problem }. regex and literal are the refine's flags;
@@ -52,4 +66,4 @@ function choose(match, { regex = false, literal = false, sample } = {}) {
 // One line for the refine's output and the run's capture.
 const describe = (match, mode) => (mode === 'regex' ? `match (regex): /${match}/` : mode === 'literal' ? `match (literal): ${match}` : `match (stored before modes, text or pattern): ${match}`);
 
-module.exports = { MODES, escapeRegex, specials, matches, choose, describe };
+module.exports = { MODES, escapeRegex, specials, matches, choose, describe, anchorNote };

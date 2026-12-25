@@ -512,7 +512,9 @@ is refused, so a match naming text the output never shows is caught before a run
 names each match's mode (`match (literal): ...` or `match (regex): /.../`), and so does the run's capture.
 `verify-run.js` reads the match in the mode stored with the step; a step refined before modes passes when
 its text is found as written or its pattern matches, so regex characters in it cannot fail a passing run
-and the patterns already stored keep working. Each new command is checked without being run (refine runs no product code): it refuses, and
+and the patterns already stored keep working. A pattern holds when it matches the whole of stdout or,
+when it is anchored with `^` or `$`, one non-blank line by itself; a pattern with a negative lookaround
+is read against the whole only. Refine says so for an anchored pattern. Each new command is checked without being run (refine runs no product code): it refuses, and
 saves nothing, a command whose `DELIVERY_TEST_FILES` names a path that is not a file under the plugin
 root (a relative path counts only after a `cd` that says where it runs; otherwise name it
 `${DELIVERY_PLUGIN_ROOT}/...`); with `--from`, one refused command keeps every other one in the file from
