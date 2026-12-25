@@ -240,11 +240,12 @@ function discover(entries) {
 // What a role folder was last prepared with (its marker's prepared_with), or null when the marker records none
 // The installs a role folder has had, newest last: [{ version, at }] from its marker's plugin_installs, which
 // prepare-role.js extends whenever a folder is prepared on another version (at: when that version was installed
-// there, else when it was prepared). [] when the marker has none.
+// there, else when it was prepared; prepared: when the folder changed to it, where that is recorded). [] when the
+// marker has none.
 function installHistory(dir) {
   const m = readJson(path.join(dir, MARKER));
   const h = m.value && Array.isArray(m.value.plugin_installs) ? m.value.plugin_installs : [];
-  return h.filter((x) => x && typeof x.version === 'string' && Number.isFinite(Date.parse(x.at))).map((x) => ({ version: x.version, at: x.at })).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  return h.filter((x) => x && typeof x.version === 'string' && Number.isFinite(Date.parse(x.at))).map((x) => ({ version: x.version, at: x.at, ...(Number.isFinite(Date.parse(x.prepared)) ? { prepared: x.prepared } : {}) })).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 
 function preparedWith(dir) {
@@ -440,8 +441,9 @@ function productRoots({ own, project, all, hostManager = false, deps = {} }) {
 }
 
 // The version a running session loaded. The folder's install history (installHistory) is read at the time the
-// session's process began: the entry in force then is the version it loaded (process started between install N
-// and install N+1 reads N). With no history, the installed version when the process began after the folder's
+// session's process began: the older of the install and the preparation in force then is the version it runs (process
+// started between install N and install N+1 reads N, and so does one started after install N+1 and before the folder
+// was prepared for it: its brief and settings are N's). With no history, the installed version when the process began after the folder's
 // install (lib/team-revive.js loadedInstalled); when it began before that install, PV.OLDER_UNRECORDED (older,
 // the version never recorded: the roster's plugin_version says what a session registered, not what it loaded,
 // and is not read); null when nothing tells.
@@ -453,12 +455,16 @@ function loadedVersion(config, { loadedInstalled, startOf = null }) {
     const rec = installs(config);
     const own = rec.entries ? folderInstall(rec.entries, folder.dir) : null;
     // an install the folder was not prepared again for (made outside upgrade-teams.js) is not in the history yet
-    if (own && own.version && Number.isFinite(own.updatedAt) && hist.length && own.version !== hist[hist.length - 1].version && own.updatedAt > Date.parse(hist[hist.length - 1].at)) hist.push({ version: own.version, at: new Date(own.updatedAt).toISOString() });
+    const last = hist[hist.length - 1];
+    const put = own && own.version && Number.isFinite(own.updatedAt) && last && own.version !== last.version && own.updatedAt > Date.parse(last.at) ? [{ version: own.version, at: own.updatedAt }] : [];
+    const older = (a, b) => (a && compareVersions(a, b) === -1 ? a : b);
     if (Number.isFinite(began) && hist.length) {
-      const inForce = hist.filter((h) => Date.parse(h.at) <= began).pop();
-      if (inForce) return inForce.version;
+      const inForce = (list, when) => list.filter((h) => new Date(when(h)).getTime() <= began).pop();
+      const loaded = inForce([...hist, ...put], (h) => h.at);
+      const ready = inForce(hist, (h) => h.prepared || h.at);
+      if (loaded) return ready ? older(ready.version, loaded.version) : PV.OLDER_UNRECORDED;
     }
-    if (installed && loadedInstalled(config, installed, folder.dir, session.pid)) return installed;
+    if (installed && loadedInstalled(config, installed, folder.dir, session.pid)) return older(preparedWith(folder.dir), installed);
     if (installed && Number.isFinite(began) && own && Number.isFinite(own.updatedAt) && began <= own.updatedAt) return PV.OLDER_UNRECORDED;
     return null;
   };

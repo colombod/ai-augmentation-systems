@@ -867,12 +867,16 @@ function autoUpgrade(root, { env, home, now, dryRun, deps = {} }) {
       if (!rf.ok) { lines.push(`Upgrade: the marketplace was not refreshed (${rf.why}); a new release is not looked for until it is.`); return lines; }
       snap = readHost();
       for (const r of rootsOf()) tell(r, 'install-refused'); // raised by a job that no longer installs, so nothing else ends it
-      tell(root, 'install-uncovered', 'mixed versions are never allowed', (snap.uncovered || []).join('; '));
+      // one warning for the host, kept in the project whose ledger has it, whichever project's pass makes the look
+      const has = (r) => { try { return W.list(r).some((w) => w.kind === 'install-uncovered' && !w.acked_by); } catch (err) { return false; } };
+      const keeps = rootsOf().find(has) || path.resolve(root);
+      for (const r of new Set([keeps, ...rootsOf()])) tell(r, 'install-uncovered', 'mixed versions are never allowed', r === keeps ? (snap.uncovered || []).join('; ') : null);
       if (snap.released) {
         const u = require('./lib/release-record.js').tellUnreviewed({ config: conf, roots: rootsOf(), released: snap.released, checked: state.checked, now: at, ...(deps.gh ? { exec: deps.gh } : {}) });
         lines.push(...u.lines);
         if (u.lines.length) WD.log(root, { type: 'upgrade', result: 'compared', at, version: snap.released, lines: u.lines.slice(0, 40) });
         if (u.checked) { state = { ...state, checked: u.checked }; AU.write(env, home, state); }
+        tellInstalled(snap);
       }
     }
     changed = changedTeams();
@@ -886,6 +890,15 @@ function autoUpgrade(root, { env, home, now, dryRun, deps = {} }) {
     if (!AU.due(state.nextAt, at)) return [...lines, `Upgrade: the teams are not on one version; the next automatic attempt is after ${state.nextAt}${state.failures ? ` (${state.failures} earlier attempt${state.failures === 1 ? '' : 's'} failed)` : ''}.`];
     return runUpgrade({ followed: true });
 
+    // a look and a full upgrade both ask, so an install by hand or a message that failed is told at the next look
+    function tellInstalled(host) {
+      const st = AU.read(env, home, at);
+      if (!host.released || st.told === host.released) return;
+      const on = (host.products || []).filter((p) => { const f = (p.folders || []).filter((x) => !x.retired); return f.length && f.every((x) => x.state === 'current'); }).map((p) => path.resolve(p.root));
+      const u = require('./lib/release-record.js').tellInstalled({ config: conf, roots: rootsOf(), released: host.released, told: st.told, now: at, on, ...(deps.beadOf ? { beadOf: deps.beadOf } : {}) });
+      lines.push(...u.lines);
+      if (u.told !== st.told) { state = { ...state, told: u.told }; AU.write(env, home, { ...st, told: u.told }); }
+    }
     // said in each project that its own files or folders hold back, and ended in every other
     function text(f) { return f.folder === f.team ? f.why : `${f.folder}: ${f.why}`; }
     function holds(faults, unreached = []) {
@@ -916,13 +929,7 @@ function autoUpgrade(root, { env, home, now, dryRun, deps = {} }) {
         AU.write(env, home, { ...AU.afterAttempt(AU.read(env, home, at), { ok: result !== 'failed', now: at }), ...(result !== 'failed' ? { held: still, teams: applied, pending: Boolean((r.kept || []).length || faults.some((f) => f.uninstall)) } : {}) });
         // a project this run did not get to keeps what was said of it
         holds(faults, result === 'failed' ? rootsOf().filter((x) => !held.has(x)) : unreached);
-        if (result !== 'failed' && snap.released) {
-          const was = (snap.products || []).filter((p) => p.folders.some((f) => f.state === 'behind')).map((p) => path.resolve(p.root));
-          const st = AU.read(env, home, at);
-          const u = require('./lib/release-record.js').tellInstalled({ config: conf, roots: rootsOf(), released: snap.released, told: st.told, now: at, behind: (x) => was.includes(x) && !back.has(x), ...(deps.beadOf ? { beadOf: deps.beadOf } : {}) });
-          lines.push(...u.lines);
-          if (u.told !== st.told) AU.write(env, home, { ...st, told: u.told });
-        }
+        if (result !== 'failed') { let host = {}; try { host = readHost(); } catch (err) { /* the next look asks again */ } tellInstalled(host); }
       }
       for (const k of new Set(faults.map((f) => f.team))) lines.push(`Upgrade: the project ${path.basename(k)} is held back: ${said(faults.filter((f) => f.team === k))}`);
       if (result === 'failed') {

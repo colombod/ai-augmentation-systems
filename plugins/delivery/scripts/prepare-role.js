@@ -238,7 +238,8 @@ function prepareRole({ projectRoot, instance, teamDir, pluginRoot, productRepo, 
   // loaded version is the entry in force when its process began (lib/team-versions.js loadedVersion).
   try {
     let prior = [];
-    try { const pm = JSON.parse(fs.readFileSync(markerFile, 'utf8')); prior = Array.isArray(pm.plugin_installs) ? pm.plugin_installs.filter((x) => x && typeof x.version === 'string' && Number.isFinite(Date.parse(x.at))) : []; } catch (err) { prior = []; }
+    let was = null; // the version the folder was prepared with until now
+    try { const pm = JSON.parse(fs.readFileSync(markerFile, 'utf8')); was = pm.prepared_with || null; prior = Array.isArray(pm.plugin_installs) ? pm.plugin_installs.filter((x) => x && typeof x.version === 'string' && Number.isFinite(Date.parse(x.at))) : []; } catch (err) { prior = []; }
     const last = prior[prior.length - 1];
     if (marker.prepared_with && (!last || last.version !== marker.prepared_with)) {
       let at = marker.prepared_at;
@@ -248,7 +249,8 @@ function prepareRole({ projectRoot, instance, teamDir, pluginRoot, productRepo, 
         const own = TV.folderInstall(TV.installs(conf).entries || [], roleDir);
         if (own && own.version === marker.prepared_with && Number.isFinite(own.updatedAt) && own.updatedAt <= Date.parse(marker.prepared_at)) at = new Date(own.updatedAt).toISOString();
       } catch (err) { /* the preparation time stands */ }
-      prior.push({ version: marker.prepared_with, at });
+      // prepared: when the folder changed to this version; a session that began before it has the older brief and settings
+      prior.push({ version: marker.prepared_with, at, ...(was !== marker.prepared_with ? { prepared: marker.prepared_at } : {}) });
     }
     marker.plugin_installs = prior.slice(-20);
   } catch (err) { /* a folder without a history reads as one that has none */ }

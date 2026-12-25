@@ -154,6 +154,24 @@ test('a wake inside its time limit is not ended; the other roles are woken meanw
   } finally { r.stop(); }
 });
 
+test('through the run: a live pid holds its role only when it is that wake\'s, by the time of its row', (t) => {
+  const r = hungSupervisor(t);
+  if (!r) return;
+  try {
+    // the row is from long before this process began: the pid was given to another; then the wake it is
+    for (const [at, woken] of [[r.started - 3 * 3600e3, true], [r.started + 1000, false]]) {
+      const h = harness({});
+      WD.log(h.root, { type: 'wake', at: new Date(at).toISOString(), instance: 'builder-2', pid: r.sup.pid });
+      registerInstance(h.root, { instance: 'builder-2', session_id: 'sess-b2', host: 'pc', model: 'sonnet', role_dir: h.roleDir('builder-2'), now: later(-9 * 3600e3) });
+      IB.queue(h.root, { to: 'builder-2', from: 'delivery-lead', summary: 'x', message: 'for builder-2', at: T0 });
+      const { out, woke } = jobRun(h, new Date(r.started + 5000).toISOString());
+      assert.equal(woke.includes('builder-2'), woken, out);
+      assert.doesNotMatch(out, /Stopped:/);
+    }
+    assert.ok(!gone(r.sup.pid, 300));
+  } finally { r.stop(); }
+});
+
 test('a wake whose row cannot be written is stopped, never left running untracked; with its row it runs', (t) => {
   if (process.getuid && process.getuid() === 0) { t.skip('a read-only file does not stop root'); return; }
   const run = (h, stops) => {

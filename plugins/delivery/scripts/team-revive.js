@@ -205,6 +205,8 @@ function gather(root, team, { env = process.env, now, bd, live, prs, alive, host
       return rows ? { runs: WD.backgroundRuns(rows) } : { unread: file ? 'its transcript could not be read whole' : 'its transcript was not found' };
     },
     installedAt: (dir) => { const i = TV.installs(config); return ((i.entries && TV.folderInstall(i.entries, dir)) || {}).updatedAt || null; },
+    // what the folder is prepared with, and since when where that is recorded
+    prepared: (dir) => ({ version: TV.preparedWith(dir), at: Date.parse((TV.installHistory(dir).pop() || {}).prepared) }),
     bridges: R.bridgeSessions(config),
     pointer: (dir) => R.pointerOf(config, dir),
     defaultDir: (instance) => path.join(root, '..', `${team && team.project}-team`, instance),

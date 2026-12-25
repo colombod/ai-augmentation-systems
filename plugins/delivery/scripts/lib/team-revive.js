@@ -395,18 +395,21 @@ function staleOf(f, { e, open, starts, last, t, team, name, instance = null, id 
   // a unit restart whose session it meant to replace is still the one open did not take (the unit's
   // run-session found it live and exited 3): it is not a restart onto this version, so it holds nothing
   // beyond the start caps, and a later pass tries again
-  const tried = starts.filter((r) => r.type === 'restart' && r.to === f.installed && !(r.via === 'unit' && r.from_session && r.from_session === open.sessionId));
+  // nor is one made before the folder was prepared for this version: it brought the older brief and settings back
+  const prepared = (f.prepared && roleDir && f.prepared(roleDir)) || {};
+  const tried = starts.filter((r) => r.type === 'restart' && r.to === f.installed && !(Number.isFinite(prepared.at) && ms(r.at) < prepared.at) && !(r.via === 'unit' && r.from_session && r.from_session === open.sessionId));
   const lastTry = tried[tried.length - 1];
   // any restart made onto this version, taken or not: under the owner's pause it is made once (assess), where
   // without the pause a later pass tries again within the caps. One that failed to be made (a restart-failed row:
   // systemctl answered with an error) is not such a restart: it used up the version's one attempt, and one
   // passing error of the service manager then left the session on the older plugin for as long as the pause
   // held. It is held by the caps below like any start: one an hour, and the day's cap.
-  const made = starts.filter((r) => r.type === 'restart' && r.to === f.installed);
+  const made = starts.filter((r) => r.type === 'restart' && r.to === f.installed && !(Number.isFinite(prepared.at) && ms(r.at) < prepared.at));
   if (made.length) st.triedAt = made[made.length - 1].at;
   const moved = moves(starts, f.rows, version);
   const bg = open.status === 'idle' ? runsHold(f, { instance: id, roleDir, open, last, t }) : {};
-  if (older && lastTry && seenBy(f, id, e).at > ms(lastTry.at)) st.held = `restarted ${WD.clock(ms(lastTry.at))} onto ${f.installed}, and it still runs ${st.version || 'an older version (not recorded)'}; not tried again`;
+  if (older && !forced && prepared.version && PV.compare(prepared.version, f.installed) === -1) st.held = `its folder is prepared with ${prepared.version}, so a restart would bring that back; it is restarted once the upgrade has prepared the folder for ${f.installed}`;
+  else if (older && lastTry && seenBy(f, id, e).at > ms(lastTry.at)) st.held = `restarted ${WD.clock(ms(lastTry.at))} onto ${f.installed}, and it still runs ${st.version || 'an older version (not recorded)'}; not tried again`;
   else if (open.status !== 'idle') { st.busy = open.status || 'busy'; st.held = `it is ${st.busy}; it is restarted only when idle between turns`; }
   else if (bg.why && !forced && !f.asked) { st.held = bg.why; st.waits = bg; }
   // a start or restart whose unit or process was down within the settle window (a 'failed' row names it)
