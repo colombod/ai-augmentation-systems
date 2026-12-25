@@ -272,7 +272,7 @@ const team = {
     const bd = B.makeBd({ cwd: root, env: benv, run: (args) => said(sh('bd', ['--readonly', ...args], 9000, { cwd: root, env: benv, killSignal: 'SIGTERM' /* its database puts its files down */ })) });
     const out = { tracker: { ok: true }, stops: [], claims: null, open: null, inProgress: null };
     let beads = null;
-    try { beads = bd.list({ all: true }) || []; } catch (err) { out.tracker = { ok: false, why: B.readError(err, 9000), timedOut: err.code === 'ETIMEDOUT', missing: err.code === 'ENOENT', none: !fs.existsSync(path.join(root, '.beads')) }; }
+    try { beads = bd.list({ all: true }) || []; } catch (err) { const why = B.readError(err, 9000); out.tracker = { ok: false, why, timedOut: /\(timed out\)$/.test(why), missing: err.code === 'ENOENT', none: !fs.existsSync(path.join(root, '.beads')) }; }
     const byId = new Map((beads || []).map((b) => [b.id, b]));
     // the stops are read from the goal sheet, the evidence and the records of causes: one of them unread hides a stop
     let sheet = null;
@@ -282,8 +282,8 @@ const team = {
     const ledger = AN.read(root);
     if (ledger.problem) out.ledger = ledger.problem;
     out.stops = AN.areaStops(root, { beadOf: (id) => byId.get(id) || null }).map((s) => ({ area: s.area, name: s.areaName, title: s.unreadable ? null : s.title, a3: Boolean(s.a3), missing: s.missing }));
-    // an area is a bead id where nobody named it: its title says more
-    for (const s of out.stops) { const a = s.name ? null : byId.get(s.area); s.label = s.name || (a && a.title) || s.area; }
+    // an area is a bead id where nobody named it: its title says more. One with neither has no name to print
+    for (const s of out.stops) { const a = s.name ? null : byId.get(s.area); s.label = s.name || (a && a.title) || null; if (s.label === 'none') s.label = null; }
     if (!beads) return out;
     out.open = beads.filter((b) => b.status === 'open').length;
     out.inProgress = beads.filter((b) => b.status === 'in_progress').length;

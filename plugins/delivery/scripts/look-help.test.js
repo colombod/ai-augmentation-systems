@@ -211,3 +211,20 @@ test('help: a team at rest comes after every real problem of another team or the
   const paused = team('garden', { pause: ok({ paused: true, since: null }) });
   for (const teams of [[resting, paused], [paused, resting]]) assert.match(L.answer({ teams, machine: NONE }).problem.what, /Nobody is working/);
 });
+
+test('help: an area is named whole or only counted, and one without a name is never called none', () => {
+  const long = 'After a connectivity or power loss, every team comes back and takes up its work';
+  const stop = (area, label) => ({ area, label, title: 'a', a3: null, missing: 'a closed A3' });
+  const of = (...stops) => answerFor({ work: work({ stops }) }).problem.what;
+  assert.equal(of(stop('post', 'post'), stop('ex-1', long), stop('none', null), stop('none', null)), 'No new work may start in 2 areas: post and 1 more. 2 failed checks hold work that is in no named area.');
+  assert.equal(of(stop('ex-1', long), stop('ex-2', null)), 'No new work may start in 2 areas that no short name is recorded for.');
+  assert.equal(of(stop('none', null)), '1 failed check holds work that is in no named area.');
+  assert.equal(of(stop('a', 'alpha'), stop('a', 'alpha'), stop('b', 'beta'), stop('c', 'gamma'), stop('d', 'delta')), 'No new work may start in 4 areas: alpha (2), beta, gamma and 1 more.');
+});
+
+test('help: a tracker that is only slow is called slow, is a step somebody can take, and does not stop the team', () => {
+  const a = answerFor({ work: work({ tracker: { ok: false, timedOut: true, why: 'bd did not answer within 9 s (timed out)' } }) });
+  assert.match(a.text, /^Do this one thing\.\ngarden: The work tracker is slow, so what it holds was not read\./);
+  assert.doesNotMatch(a.text, /does not answer|nobody may|can be read, claimed/);
+  assert.equal(a.problem.level, 2);
+});

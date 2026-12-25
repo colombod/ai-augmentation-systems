@@ -137,9 +137,11 @@ test('everything that can hang hangs: every team is still named, within the limi
   m.program('bd', 'exec sleep 60');
   const r = m.look();
   assert.ok(r.ms < 20000, `${r.ms} ms`);
-  assert.match(r.out, /^2 of 2 teams on this machine do not work\./);
+  // a tracker that runs out of time is slow, not dead: no team is called broken on that alone
+  assert.match(r.out, /^Not everything could be read, so whether every team on this machine works is not known\./);
+  assert.doesNotMatch(r.out, /does not answer/);
   assert.match(r.out, /Why: bd did not answer within 9 s/);
-  for (const t of ['acme', 'garden']) assert.match(r.out, new RegExp(`^${t} does not work`, 'm'));
+  for (const t of ['acme', 'garden']) assert.match(r.out, new RegExp(`^${t}\\b`, 'm'));
   assert.match(r.out, /Could not read which sessions are open: no answer within 6 s/);
   assert.match(r.out, /Could not read which roles run: the open sessions are not known/);
   assert.equal(r.code, 1);
@@ -313,6 +315,22 @@ test('a stop is said with the area it holds, and still said when the tracker doe
   m.program('bd', 'exit 1');
   r = m.one();
   assert.match(r.out, /1 stop holds work; which areas is not known without the tracker\./);
+});
+
+test('a stop on work of no area is not said as an area called none, and a tracker that runs out of time is slow', () => {
+  const m = machine();
+  const bd = memBd([{ id: 'g-1', title: 'Letters arrive', status: 'open', labels: [], metadata: { story: '1' } }]);
+  addRow(m.garden.root, bd, 'g-1', { type: 'row', criterion: 'letters', result: 'fail', by: 'reality-checker' });
+  m.beads([...bd.beads.values()]);
+  m.write(path.join(m.garden.root, '.delivery', 'goal.json'), { fields: { pause_triggers: [{ trigger: 'andon:ev-g-1-1', value: 'x' }] } });
+  const r = m.one();
+  assert.match(r.out, /1 failed check holds work that is in no named area\./);
+  assert.doesNotMatch(r.out, /\bnone\b/);
+  // bd killed at its time limit, as it is when the machine is busy
+  m.program('bd', 'exec sleep 30');
+  const slow = m.one().out;
+  assert.match(slow, /The work tracker is slow, so what it holds was not read\.\n {3}Why: bd did not answer within 9 s \(timed out\)/);
+  assert.doesNotMatch(slow, /does not answer/);
 });
 
 test('the owner\'s pause leads, and roles at rest under it are no problem; one that cannot be read is', () => {

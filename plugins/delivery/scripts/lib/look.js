@@ -8,7 +8,6 @@ const s = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const ago = (t) => { const m = Math.max(0, Math.round(t / MIN)); return m < 90 ? s(m, 'minute') : m < 48 * 60 ? s(Math.round(m / 60), 'hour') : s(Math.round(m / 1440), 'day'); };
 const some = (list, n = 4) => (list.length <= n ? list.join(', ') : `${list.slice(0, n).join(', ')} and ${list.length - n} more`);
 const stopAt = (x) => (/[.!?]$/.test(x) ? x : `${x}.`);
-const short = (x, n = 60) => (String(x).length <= n ? String(x) : `${String(x).slice(0, n - 3).trimEnd()}...`);
 // 'builder-2' is Builder 2; the id 'delivery-lead' is the Delivery Manager
 const title = (i) => String(i).replace(/^delivery-lead/, 'delivery-manager').split('-').map((w) => (w === 'of' ? w : w.charAt(0).toUpperCase() + w.slice(1))).join(' ');
 
@@ -187,23 +186,33 @@ function teamProblems({ root, parts, now, scripts, tilde }) {
     const t = work.tracker;
     if (!t.ok) {
       const what = 'No work can be read, claimed or finished: the work tracker does not answer.';
+      // slow is not dead: nothing says it cannot be used, only that this look did not get its answer
       if (t.none) add(1, what, 'there is no .beads folder in the project', 'Put the folder back from a copy; no command does it', NOBODY);
       else if (t.missing) add(1, what, 'the program bd is not on this machine, or not on the PATH', 'Install bd, or put it on the PATH', TERMINAL);
-      else if (t.timedOut) add(1, what, t.why, 'Look again in a minute: another program may hold it. If it stays, no command mends it', `${NOBODY}, if it stays`);
+      else if (t.timedOut) add(2, 'The work tracker is slow, so what it holds was not read.', t.why, 'Look again in a minute: the machine may be busy, or another program holds the tracker. If it stays this way, no command mends it', 'you');
       else add(1, what, t.why, 'It needs a repair, and no command makes one', NOBODY);
     } else fine.push(`the tracker answers (${s(work.open, 'open item')}, ${work.inProgress} in progress${work.unheld ? `, ${work.unheld} of them with nobody named` : ''})`);
     if (work.ledger) add(2, 'The record of stops cannot be read in full.', work.ledger, 'It needs a repair, and no command makes one', NOBODY);
     if (work.stops.length) {
       const n = work.stops.length;
+      // a name is printed whole or not at all: a title too long to be one is only counted, as an area without a name is
+      const nameOf = (x) => (x.label && x.label.length <= 60 ? x.label : null);
       const by1 = new Map();
-      for (const x of work.stops) by1.set(x.label, (by1.get(x.label) || 0) + 1);
+      for (const x of work.stops) if (nameOf(x)) by1.set(nameOf(x), (by1.get(nameOf(x)) || 0) + 1);
+      const nameless = new Set(work.stops.filter((x) => !nameOf(x) && x.area && x.area !== 'none').map((x) => x.area)).size;
+      const loose = work.stops.filter((x) => !nameOf(x) && (!x.area || x.area === 'none')).length;
       const known = work.stops.filter((x) => x.title);
-      const areas = [...by1].sort((a, b) => b[1] - a[1]).map(([k, c]) => `${short(k, 50)}${c > 1 ? ` (${c})` : ''}`);
+      const areas = [...by1].sort((a, b) => b[1] - a[1]).map(([k, c]) => `${k}${c > 1 ? ` (${c})` : ''}`);
+      const count = areas.length + nameless;
+      const named = areas.slice(0, 3);
+      const listed3 = named.length ? `: ${named.join(', ')}${count > named.length ? ` and ${count - named.length} more` : ''}` : '';
+      const held0 = `${s(loose, 'failed check')} ${loose === 1 ? 'holds' : 'hold'} work that is in no named area`;
+      const where = !count ? `${held0}.` : `No new work may start in ${s(count, 'area')}${named.length ? listed3 : ' that no short name is recorded for'}.${loose ? ` ${held0.charAt(0).toUpperCase()}${held0.slice(1)}.` : ''}`;
       const noRecord = work.stops.filter((x) => !x.a3).length;
       // a later check passed (lib/goal.js andonState); a record can still ask for more than that, a merged guard or a
       // whole criterion proven, and only its reader can tell
       const mended = work.stops.filter((x) => x.missing === 'a closed A3').length;
-      add(2, known.length ? `No new work may start in ${s(areas.length, 'area')}: ${some(areas, 3)}.` : `${s(n, 'stop')} ${n === 1 ? 'holds' : 'hold'} work; which areas is not known without the tracker.`,
+      add(2, known.length ? where : `${s(n, 'stop')} ${n === 1 ? 'holds' : 'hold'} work; which areas is not known without the tracker.`,
         `${s(n, 'failed check')} stopped it, and each stop stays until its cause is recorded and a new check passes${noRecord ? `; ${noRecord === n ? (n === 1 ? 'it has' : 'all have') : `${noRecord} have`} no cause record yet` : ''}${mended ? `; a later check passed for ${mended}, whose ${mended === 1 ? 'record may still ask' : 'records may still ask'} for more` : ''}`,
         'Read each record, and close it only when what it asks for is met', by('delivery-lead', 'product-manager'), cmd('a3.js', 'list'));
     } else if (t.ok && !(work.unread || []).length && !work.ledger) fine.push('no stop is in force');
@@ -334,8 +343,7 @@ const NOT_PROOF = 'That is not a proof that nothing is wrong, and reporting a fa
 
 // who takes the step: nobody, a session or the job of the team, or a person
 function kindOf(who) {
-  // a step that may be nobody's only "if it stays" is still one to take now: look again
-  if (who.startsWith(NOBODY) && !who.endsWith('if it stays')) return 'nobody';
+  if (who.startsWith(NOBODY)) return 'nobody';
   if (who === 'the automatic job') return 'normal';
   return /^(the (Chief of Staff|Delivery Manager|Product Manager)\b|as said there)/.test(who) ? 'session' : 'do';
 }
