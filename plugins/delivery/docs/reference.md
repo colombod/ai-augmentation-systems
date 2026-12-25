@@ -1443,7 +1443,8 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   is woken for work. The Chief of Staff who serves the team, in this project or another (`served_by`), is
   told once per outage: at the first failed pass at least 10 minutes after the outage's first, with no good
   pass between. It goes to that session's socket, else into the serving project's inbox, and the
-  automatic job there wakes or starts that session with it even while its own record cannot be read. An owner
+  automatic job there wakes or starts that session with it even while its own record cannot be read (only a
+  session on the roster is woken, and one on a usage limit not before its reset). An owner
   pause holds the message until it ends; `check` and `--dry-run` tell nobody. Nothing is paused or blocked. An owner pause that verifies silences all of it, the polling
   warnings included; an open andon (a failed check row) silences idle, quiet and P0 stalls for beads in
   its area only (they wait for its fix); a message telling the team to stop is not a pause. `plan.js

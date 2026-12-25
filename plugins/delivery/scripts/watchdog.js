@@ -294,7 +294,7 @@ function tellUnread(root, res, { team, now, env = process.env, live, deliver = d
     if (!sent) { require('./lib/inbox.js').queue(there, { to: chief, from: 'watchdog', summary: UNREAD_SUMMARY, message, at }); how = 'kept'; }
     WD.log(root, { type: 'record-told', at, to: chief, project: there, how });
     if (how === 'message') return `Told ${chief} that the record cannot be read.`;
-    return `Kept for ${chief}${served ? ` in the inbox of ${served}` : ''}: the record cannot be read. ${served ? 'The automatic job there' : 'This job'} wakes or starts that session with it.`;
+    return `Kept for ${chief}${served ? ` in the inbox of ${served}` : ''}: the record cannot be read. ${served ? 'The automatic job there' : 'This job'} wakes or starts that session with it, if it is on the roster.`;
   } catch (err) { return `${chief} could not be told that the record cannot be read (${String(err.message || err).split('\n')[0].slice(0, 200)}); the next pass tries again.`; }
 }
 
@@ -309,7 +309,9 @@ function wakeForUnread(root, { team, now, live, ...deps }) {
     const messages = require('./lib/inbox.js').pending(root).filter((m) => m.entries.some((e) => e.summary === UNREAD_SUMMARY));
     if (!messages.length) return [];
     const sessions = WD.sessions(root, { team, live, now });
-    const stalls = WD.stalls({ sessions, messages, team, now }).stalls.filter((s) => s.kind === 'message');
+    // a usage limit not yet over goes along: without it the session is woken before the reset, and the message is
+    // marked handed over to a turn that never runs
+    const stalls = WD.stalls({ sessions, messages, team, now }).stalls.filter((s) => s.kind === 'message' || (s.kind === 'limit' && !s.due));
     return wake(root, { stalls, sessions }, { now, live, ...deps }).filter((l) => l !== 'Nothing to wake.');
   } catch (err) { return [`${UNREAD_SUMMARY}: the message kept for the Chief of Staff was not handed over (${String(err.message || err).split('\n')[0].slice(0, 200)}); the next pass tries again.`]; }
 }

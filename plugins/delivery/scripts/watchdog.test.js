@@ -3625,6 +3625,19 @@ test('unread record: kept for a Chief of Staff that is not running, a pass start
   assert.deepEqual(IB.pending(w.h.root), [], 'handed over');
   run(30);
   assert.equal(spawned.list.length, 1, 'once');
+  // on a usage limit: not before the reset, and the message waits for the wake that follows it
+  const spent = watched();
+  spent.live = [];
+  markInstalled(spent.h);
+  session(spent.h, COS, { seen: minutes(-1), rows: [reply(minutes(-2)), limitRow(minutes(-1), minutes(120))] });
+  const later = spawner();
+  const at15 = [0, 15, 30].map((m) => spent.run(m, ['run'], { spawn: later }).out);
+  assert.equal(later.list.length, 0, at15.join('\n'));
+  assert.match(at15[1], /Kept for chief-of-staff: .*if it is on the roster\.[\s\S]*Scheduled: chief-of-staff at/);
+  assert.equal(IB.pending(spent.h.root).length, 1, 'still waiting');
+  assert.match(spent.run(130, ['run'], { spawn: later }).out, /Woke chief-of-staff/);
+  assert.match(later.list[0].args.join(' '), /could not read the team's record/);
+  assert.deepEqual(IB.pending(spent.h.root), []);
   // `watchdog.js wake` says the state as well as whom it woke
   const by = watched();
   by.live = [];
