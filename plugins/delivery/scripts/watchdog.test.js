@@ -3500,3 +3500,175 @@ test('blocked-wake c2: the role pass reads the owner steps from the project', ()
   assert.ok(r.ok, r.error);
   assert.deepEqual(RW.read(h.root, { bd: { list: () => [], ready: () => [] }, now: iso(bwNow) }).openSteps.map((s) => s.bead), ['ex-1']);
 });
+
+// hjx.1.6.25: a pass that cannot read the record knows nothing about the team, so quiet would read as healthy.
+const slowBd = () => { throw Object.assign(new Error('bd list: spawnSync bd ETIMEDOUT'), { code: 'ETIMEDOUT' }); };
+// a tracker that answers after `seconds` while `down()` is false, and never while it is true
+const tracker = (h, down = () => false, seconds = 1) => {
+  const tries = [];
+  return { tries, storeFor: (ms) => { tries.push(ms); return down() || ms < seconds * 1000 ? { list: slowBd, ready: slowBd, show: slowBd } : memStore(h); } };
+};
+const minutes = (m) => iso(Date.parse('2026-12-25T09:00:00Z') + m * 60e3);
+// a team with its Chief of Staff on the roster; run(minute) is one pass of the host job
+function watched({ down = true, seconds, serving } = {}) {
+  const h = harness({});
+  const chiefs = serving || h;
+  session(chiefs, COS, { seen: minutes(0) });
+  const w = { h, down, sent: [], live: [{ sessionId: 'sess-cos', cwd: chiefs.roleDir(COS), status: 'idle', pid: 4321 }], answer: { ok: true } };
+  w.tracker = tracker(h, () => w.down, seconds);
+  const deliver = (socket, m) => { if (w.answer.ok) w.sent.push({ socket, m }); return w.answer; };
+  w.run = (m, argv = ['run'], more = {}) => at(h, minutes(m), argv, { spawn: spawner(), bd: undefined, storeFor: w.tracker.storeFor, live: w.live, deliver, env: { ...fakeEnv(h), XDG_RUNTIME_DIR: '/r' }, ...more });
+  return w;
+}
+
+test('unread record: unknown, never quiet', () => {
+  const w = watched();
+  for (const argv of [['run'], ['check'], ['run', '--dry-run'], ['wake']]) {
+    const r = w.run(0, argv);
+    assert.match(r.out, /the record could not be read after a second try \(bd list: spawnSync bd ETIMEDOUT\).*the team's state is unknown/, argv.join(' '));
+    assert.doesNotMatch(r.out, /no stall|work is moving/i, argv.join(' '));
+  }
+  assert.match(w.run(1, ['check']).out, /The automatic job .*could not read the record, so the team's state is unknown|last ran at .*state is unknown/);
+});
+
+test('unread record: one slow answer is no outage', () => {
+  const w = watched({ down: false, seconds: 13 });
+  for (const [m, argv] of [[0, ['run']], [15, ['run']], [16, ['check']]]) assert.doesNotMatch(w.run(m, argv).out, /could not be read|state is unknown/);
+  assert.deepEqual(w.tracker.tries.slice(0, 2), [10000, 30000], 'the second try waits longer');
+  assert.deepEqual(w.sent, []);
+  assert.equal(WD.logRows(w.h.root).some((x) => /^record-/.test(x.type)), false);
+});
+
+// every message ever kept for a role, handed over or not
+const kept = (root, to) => {
+  try { return fs.readFileSync(path.join(root, require('./lib/inbox.js').REL, `${to}.ndjson`), 'utf8').split('\n').filter(Boolean); } catch (err) { return []; }
+};
+
+test('unread record: told once per outage, to whoever serves the team', () => {
+  const IB = require('./lib/inbox.js');
+  const w = watched();
+  // looking changes no count, and passes within a minute are one outage a minute old
+  w.run(-30, ['check']);
+  w.run(-30, ['run', '--dry-run']);
+  for (const m of [0, 0.3, 0.6]) w.run(m);
+  assert.equal(w.sent.length, 0, 'not yet');
+  assert.match(w.run(15).out, /Told chief-of-staff that the record cannot be read/);
+  w.run(30);
+  assert.equal(w.sent.length, 1, 'once for this outage');
+  assert.equal(w.sent[0].socket, '/r/cc-socks/4321.sock');
+  assert.match(w.sent[0].m, /could not read .*record.*state is unknown/);
+  w.down = false; w.run(45);
+  w.down = true; w.run(60); w.run(75);
+  assert.equal(w.sent.length, 2, 'told again for a new outage, and only then');
+
+  // the Chief of Staff is not running: kept for its next start
+  const off = watched();
+  off.live = [];
+  off.run(0); off.run(15); off.run(30);
+  assert.equal(kept(off.h.root, COS).length, 1);
+
+  // neither sent nor kept: the next pass tries again
+  const lost = watched();
+  lost.answer = { ok: false, why: 'ECONNREFUSED' };
+  WD.ensureDir(lost.h.root);
+  const box = path.join(lost.h.root, IB.REL);
+  fs.writeFileSync(box, 'not a folder');
+  lost.run(0);
+  assert.match(lost.run(15).out, /could not be told.*tries again/);
+  fs.rmSync(box);
+  lost.run(30);
+  assert.equal(kept(lost.h.root, COS).length, 1);
+
+  // the owner has the team paused: nothing is sent, the words stay, and it is told when the pause ends
+  const held = watched();
+  const goal = path.join(held.h.root, '.delivery', 'goal.json');
+  const before = fs.existsSync(goal) ? fs.readFileSync(goal, 'utf8') : null;
+  fs.writeFileSync(goal, '{ damaged');
+  held.run(0);
+  assert.match(held.run(15).out, /state is unknown/);
+  assert.equal(held.sent.length, 0);
+  if (before === null) fs.rmSync(goal); else fs.writeFileSync(goal, before);
+  held.run(30);
+  assert.equal(held.sent.length, 1);
+
+  // the Chief of Staff of another project serves this team: reached there while this record is still unread
+  const other = harness({});
+  const far = watched({ serving: other });
+  const file = path.join(far.h.root, '.delivery', 'team', 'team.json');
+  const team = JSON.parse(fs.readFileSync(file, 'utf8'));
+  fs.writeFileSync(file, JSON.stringify({ ...team, roles: team.roles.map((r) => (r.id === COS ? { ...r, retired: true, served_by: other.root } : r)) }));
+  for (const a of [['init', '-q'], ['add', '-A'], ['commit', '-q', '-m', 'p']]) spawnSync('git', ['-C', far.h.root, ...a], { env: gitEnv });
+  far.run(0); far.run(15);
+  assert.equal(far.sent.length, 1);
+  assert.match(far.sent[0].m, new RegExp(esc(far.h.root)), 'it says which team');
+  far.down = false; far.run(30);
+  far.down = true; far.live = []; far.run(45); far.run(60);
+  assert.equal(IB.pending(other.root).length, 1, 'kept in the serving project');
+  assert.deepEqual(IB.pending(far.h.root), []);
+});
+
+test('unread record: kept for a Chief of Staff that is not running, a pass starts it without the tracker', () => {
+  const IB = require('./lib/inbox.js');
+  const w = watched();
+  w.live = [];
+  markInstalled(w.h);
+  const spawned = spawner();
+  const run = (m, argv) => w.run(m, argv, { spawn: spawned });
+  run(0);
+  assert.equal(spawned.list.length, 0, 'nobody is woken before it is told');
+  const r = run(15);
+  assert.match(r.out, /Kept for chief-of-staff/);
+  assert.match(r.out, /Woke chief-of-staff/);
+  assert.equal(spawned.list.length, 1);
+  assert.equal(spawned.list[0].role, COS);
+  assert.match(spawned.list[0].args.join(' '), /could not read the team's record/);
+  assert.deepEqual(IB.pending(w.h.root), [], 'handed over');
+  run(30);
+  assert.equal(spawned.list.length, 1, 'once');
+  // on a usage limit: not before the reset, and the message waits for the wake that follows it
+  const spent = watched();
+  spent.live = [];
+  markInstalled(spent.h);
+  session(spent.h, COS, { seen: minutes(-1), rows: [reply(minutes(-2)), limitRow(minutes(-1), minutes(120))] });
+  const later = spawner();
+  const at15 = [0, 15, 30].map((m) => spent.run(m, ['run'], { spawn: later }).out);
+  assert.equal(later.list.length, 0, at15.join('\n'));
+  assert.match(at15[1], /Kept for chief-of-staff: .*if it is on the roster\.[\s\S]*Scheduled: chief-of-staff at/);
+  assert.equal(IB.pending(spent.h.root).length, 1, 'still waiting');
+  assert.match(spent.run(130, ['run'], { spawn: later }).out, /Woke chief-of-staff/);
+  assert.match(later.list[0].args.join(' '), /could not read the team's record/);
+  assert.deepEqual(IB.pending(spent.h.root), []);
+  // `watchdog.js wake` says the state as well as whom it woke
+  const by = watched();
+  by.live = [];
+  by.run(0, ['wake']);
+  assert.match(by.run(15, ['wake']).out, /state is unknown[\s\S]*Woke chief-of-staff/);
+
+  // nothing else wakes for an unread record, and a pause or a dry run holds the message
+  const other = watched();
+  other.live = [];
+  IB.queue(other.h.root, { to: DM, from: 'watchdog', summary: 'deploy', message: 'deploy it', at: minutes(0) });
+  IB.queue(other.h.root, { to: COS, from: DM, summary: 'news', message: 'hello', at: minutes(0) });
+  const quiet = spawner();
+  other.run(0, ['run'], { spawn: quiet });
+  assert.equal(quiet.list.length, 0, 'a message about other things waits for a readable record');
+  const goal = path.join(other.h.root, '.delivery', 'goal.json');
+  other.run(15, ['run', '--dry-run'], { spawn: quiet });
+  IB.queue(other.h.root, { to: COS, from: 'watchdog', summary: 'a team record cannot be read', message: 'from a served team', at: minutes(16) });
+  const before = fs.existsSync(goal) ? fs.readFileSync(goal, 'utf8') : null;
+  fs.writeFileSync(goal, '{ damaged');
+  other.run(17, ['run'], { spawn: quiet });
+  other.run(18, ['run', '--dry-run'], { spawn: quiet });
+  assert.equal(quiet.list.length, 0, 'paused');
+  if (before === null) fs.rmSync(goal); else fs.writeFileSync(goal, before);
+  other.run(19, ['run', '--dry-run'], { spawn: quiet });
+  assert.equal(quiet.list.length, 0, 'a dry run');
+  // the serving project's own record unread too: what a served team kept here still arrives, with what waits beside it
+  other.run(20, ['run'], { spawn: quiet });
+  assert.equal(quiet.list.length, 1);
+  assert.equal(quiet.list[0].role, COS);
+  assert.match(quiet.list[0].args.join(' '), /from a served team/);
+  assert.match(quiet.list[0].args.join(' '), /hello/);
+  assert.deepEqual(IB.pending(other.h.root).map((p) => p.to), [DM]);
+});
+

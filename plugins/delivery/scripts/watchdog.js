@@ -89,9 +89,16 @@ function roleContext(cwd, env, { procs, identity, writes = false } = {}) {
   return (writes ? SI.hidden(id) : null) || SI.signs(cwd, env);
 }
 
-function check(root, { bd, now, team, rows, record = true, live, pulls }) {
-  const store = bd || require('./lib/bd.js').makeBd({ cwd: root, timeoutMs: 10000 });
-  const res = WD.read(root, { bd: store, now, team, rows, live, pulls });
+// A read of the record that fails is tried once more in the same pass, and the second try waits longer: a slow
+// tracker fails a second try with the same limit for the same reason (hjx.1.6.25)
+const READ_MS = [10000, 30000];
+function check(root, { bd, storeFor, now, team, rows, record = true, live, pulls }) {
+  const open = storeFor || ((timeoutMs) => bd || require('./lib/bd.js').makeBd({ cwd: root, timeoutMs }));
+  let res;
+  for (const ms of READ_MS) {
+    res = WD.read(root, { bd: open(ms), now, team, rows, live, pulls });
+    if (!res.unreadable) break;
+  }
   if (record && !res.unreadable) WD.recordAll(root, res, res.polls, { now });
   // a handed-over step the record shows taken is closed here, with no wake (lib/handoff.js); a file
   // another writer holds is left for the next pass, which closes it then: the pass itself goes on
@@ -113,14 +120,15 @@ function jobLine(root) {
 }
 function notePass(root, res, woke, { now, first }) {
   const who = woke.map((l) => (/^Woke (\S+)/.exec(l) || [])[1]).filter(Boolean);
-  const did = res.unreadable ? 'could not read the record' : res.paused ? 'woke nobody: the owner has paused the work'
+  const did = res.unreadable ? "could not read the record, so the team's state is unknown" : res.paused ? 'woke nobody: the owner has paused the work'
     : `${who.length ? `woke ${[...new Set(who)].join(', ')}` : 'woke nobody'} (${res.stalls.length} waiting, ${(res.unreadableParts || []).length} not readable)`;
   if (!first && !who.length) return; // a second look within one run: what the first one did stands
   try { fs.writeFileSync(path.join(root, WD.REL, PASS_FILE), `${JSON.stringify({ at: now || new Date().toISOString(), did })}\n`); } catch (err) { /* the pass itself went on */ }
 }
 
 function checkLines(res) {
-  if (res.unreadable) return [`Watchdog: the record could not be read (${res.unreadable}); no stall is reported. Check: bd where`];
+  // quiet is a failure: a pass that read nothing cannot say the team is fine, or that nothing has stalled
+  if (res.unreadable) return [`Watchdog: the record could not be read after a second try (${res.unreadable}), so the team's state is unknown: whether anything is waiting cannot be said. Check: bd where`, ...(res.told ? [res.told] : [])];
   if (res.paused) return [`Paused by the owner (${res.paused === true ? 'a verified pause' : res.paused}): no stall is raised and nobody is woken.`];
   const lines = res.stalls.map((s) => s.line);
   lines.push(...res.polls.map((p) => p.line));
@@ -248,6 +256,64 @@ const endedPids = (kicks) => new Set(kicks.map((k) => Number((/a wake ended \(pi
 // unreadable pid the way lib/watchdog.js does (hjx.1.6.20).
 function wakeAlive(ended, now) {
   return (pid, since) => !ended.has(pid) && WD.pidAlive(pid, { since, now });
+}
+
+// The Chief of Staff who serves the team, in this project or another (served_by), hears once per outage that the
+// record cannot be read: at the first failed pass at least 10 minutes after the outage's first, by time and not by
+// count, since messages and installs start passes too. A good pass ends the outage. Nothing here reads the tracker:
+// the pause is read by itself and the message goes to the live session, else into that project's inbox.
+// -> a line for the pass, or null
+const OUTAGE_MS = 10 * 60e3;
+function tellUnread(root, res, { team, now, env = process.env, live, deliver = defaultDeliver }) {
+  const at = now || new Date().toISOString();
+  const rows = WD.logRows(root).filter((r) => /^record-(unreadable|told|readable)$/.test(r.type));
+  const since = rows.slice(rows.map((r) => r.type).lastIndexOf('record-readable') + 1);
+  if (!res.unreadable) {
+    if (since.length) WD.log(root, { type: 'record-readable', at });
+    return null;
+  }
+  const first = since.find((r) => r.type === 'record-unreadable');
+  if (!first) { WD.log(root, { type: 'record-unreadable', at, why: res.unreadable }); return null; }
+  if (since.some((r) => r.type === 'record-told') || Date.parse(at) - Date.parse(first.at) < OUTAGE_MS) return null;
+  if (require('./lib/goal.js').activePause(root, { warn: false }).paused) return null;
+  let chief = 'the Chief of Staff';
+  try {
+    const M = require('./lib/manifest.js');
+    const served = M.servingProject(team);
+    if (served) { const ok = require('./lib/owner-stop.js').servedBy(root, served); if (!ok.ok) throw new Error(ok.why); }
+    const there = served || root;
+    chief = WD.chiefOf(served ? M.loadManifest(served).team : team);
+    const message = `The watchdog (a host job) of the team at ${root}: it could not read the team's record since ${WD.clock(Date.parse(first.at))} (${res.unreadable}), so the team's state is unknown: it cannot say whether anything is waiting, and it wakes nobody there until it can read it. Check: bd where, in that folder.`;
+    let how = 'message';
+    let sent = false;
+    try {
+      const dir = (require('./lib/roster.js').readRoster(there).instances[chief] || {}).role_dir;
+      const s = dir ? (live || []).find((x) => x && x.cwd === dir && x.pid) : null;
+      sent = Boolean(s) && deliver(require('./lib/session-message.js').socketOf(Number(s.pid), env), message).ok;
+    } catch (err) { sent = false; }
+    if (!sent) { require('./lib/inbox.js').queue(there, { to: chief, from: 'watchdog', summary: UNREAD_SUMMARY, message, at }); how = 'kept'; }
+    WD.log(root, { type: 'record-told', at, to: chief, project: there, how });
+    if (how === 'message') return `Told ${chief} that the record cannot be read.`;
+    return `Kept for ${chief}${served ? ` in the inbox of ${served}` : ''}: the record cannot be read. ${served ? 'The automatic job there' : 'This job'} wakes or starts that session with it, if it is on the roster.`;
+  } catch (err) { return `${chief} could not be told that the record cannot be read (${String(err.message || err).split('\n')[0].slice(0, 200)}); the next pass tries again.`; }
+}
+
+// A message kept for the Chief of Staff about a record nobody can read (this team's, or a served one's) cannot wait
+// for a pass that reads: that pass may be days away. This one wakes or starts them from the inbox and the roster
+// alone, with whatever else waits for them; no other role and no work is woken for. -> [line]
+const UNREAD_SUMMARY = 'a team record cannot be read';
+function wakeForUnread(root, { team, now, live, ...deps }) {
+  try {
+    if (require('./lib/goal.js').activePause(root, { warn: false }).paused) return [];
+    // only the Chief of Staff is ever sent this summary, so it picks their inbox
+    const messages = require('./lib/inbox.js').pending(root).filter((m) => m.entries.some((e) => e.summary === UNREAD_SUMMARY));
+    if (!messages.length) return [];
+    const sessions = WD.sessions(root, { team, live, now });
+    // a usage limit not yet over goes along: without it the session is woken before the reset, and the message is
+    // marked handed over to a turn that never runs
+    const stalls = WD.stalls({ sessions, messages, team, now }).stalls.filter((s) => s.kind === 'message' || (s.kind === 'limit' && !s.due));
+    return wake(root, { stalls, sessions }, { now, live, ...deps }).filter((l) => l !== 'Nothing to wake.');
+  } catch (err) { return [`${UNREAD_SUMMARY}: the message kept for the Chief of Staff was not handed over (${String(err.message || err).split('\n')[0].slice(0, 200)}); the next pass tries again.`]; }
 }
 
 function wake(root, res, { now, dryRun, env = process.env, live, spawn = spawnWake, ended = new Set(), deliver = defaultDeliver, stopWake = WD.stopWake, home = os.homedir(), sdFetch, versionProblem }) {
@@ -1148,7 +1214,7 @@ function disagreement(id, cwd, env) {
 }
 
 // procs (tests): the processes above this command (scripts/testing/fake-procs.js); the real ones when left out.
-function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, rows, live, spawn, deliver, platform = process.platform, home: givenHome, exec, has, sweep, lockWaitMs, revive, hostUnit, sleep, stopWake, kill: killFn, autoUp, upgradeDeps, user, glass, pulls } = {}) {
+function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, rows, live, spawn, deliver, platform = process.platform, home: givenHome, exec, has, sweep, lockWaitMs, revive, hostUnit, sleep, stopWake, kill: killFn, autoUp, upgradeDeps, user, glass, pulls, storeFor } = {}) {
   let o;
   try { o = parse(argv); } catch (err) { return { code: 2, out: `watchdog.js: ${err.message}\n${USAGE}` }; }
   const [cmd] = o._;
@@ -1247,7 +1313,10 @@ function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, ro
     let glassed = [];
     const asked = {}; // machine: a request about the whole machine was begun, and this pass makes its installs
     if (cmd === 'run' && !o.dryRun) { try { glassed = require('./lib/break-glass.js').serve(who.root, { env, home, now, live, exec, sleep, procs, asked, ...glass }); } catch (err) { glassed = [`Break glass: not served (${String(err && err.message || err).split('\n')[0].slice(0, 200)})`]; } }
-    const res = check(who.root, { bd, now, team: who.team, rows, record: !(cmd === 'wake' && o.dryRun), live: live !== undefined ? live : liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env), pulls });
+    const open = live !== undefined ? live : liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env);
+    const res = check(who.root, { bd, storeFor, now, team: who.team, rows, record: !(cmd === 'wake' && o.dryRun), live: open, pulls });
+    // looking (check, a dry run) tells nobody and changes no count
+    if (cmd !== 'check' && !o.dryRun && first) res.told = tellUnread(who.root, res, { team: who.team, now, env, live: open, ...(deliver ? { deliver } : {}) });
     // messages kept for a retired role another project answers for (lib/inbox.js forwardServed): handed on by the
     // passes that wake, said by the reads; not under the owner's pause, which wakes nobody
     res.handedOn = res.paused || res.unreadable ? [] : (() => { try { return require('./lib/inbox.js').forwardServed(who.root, who.team, { now, dryRun: cmd === 'check' || !!o.dryRun }); } catch (err) { return [`Messages for retired roles: not read (${String(err.message).split('\n')[0]}).`]; } })();
@@ -1274,6 +1343,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, ro
       }
     }
     const woke = [...stoppedLines, ...res.handedOn, ...wake(who.root, res, { now, dryRun: o.dryRun, env, live, spawn, home, ended, sdFetch: passSd, ...(deliver ? { deliver } : {}), ...(stopWake ? { stopWake } : {}) })];
+    if (res.unreadable && cmd !== 'check' && !o.dryRun && first) woke.push(...wakeForUnread(who.root, { team: who.team, now, env, live: open, spawn, home, ended, sdFetch: passSd, ...(deliver ? { deliver } : {}), ...(stopWake ? { stopWake } : {}) }));
     // every cycle, the test runs' leftovers in the host's temp directory go (dec-chief-of-staff-000211):
     // a server is never left for a restart or a person to clean; a failing sweep never stops the wakes
     // after the wakes, so a role a wake now runs is seen running
@@ -1317,7 +1387,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, ro
     }
     if (cmd === 'run' && !o.dryRun) notePass(who.root, res, woke, { now, first });
     if (mark) mark.close();
-    const out = cmd === 'run' ? [`${now || new Date().toISOString()} watchdog`, ...glassed, ...swept, ...checkLines(res), ...woke, ...upgraded, ...revived] : (woke.length ? woke : checkLines(res));
+    const out = cmd === 'run' ? [`${now || new Date().toISOString()} watchdog`, ...glassed, ...swept, ...checkLines(res), ...woke, ...upgraded, ...revived] : res.unreadable ? [...checkLines(res), ...woke] : (woke.length ? woke : checkLines(res));
     return { code: 0, out: out.join('\n') };
   };
   if (cmd === 'check' || o.dryRun) return go();
