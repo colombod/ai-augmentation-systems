@@ -20,7 +20,7 @@ const path = require('path');
 const G = require('./lib/gates.js');
 const W = require('./lib/warnings.js');
 const { loadSurface } = require('./lib/surface.js');
-const { whoAmI, gateInputs, writerProblem } = require('./lib/gate-context.js');
+const { whoAmI, gateInputs, writerProblem, citedFrom, whose } = require('./lib/gate-context.js');
 const A = require('./lib/assumptions.js');
 const ID = require('./lib/impact-decisions.js');
 const CW = require('./lib/compounding.js');
@@ -63,7 +63,7 @@ function render(id, findings, extra, json) {
   if (json) return JSON.stringify({ id, ready: !findings.some((f) => f.level === 'block'), findings, ...extra }, null, 2);
   const blocks = findings.filter((f) => f.level === 'block');
   const head = blocks.length ? `${id}: not ready (${blocks.length} divergence(s))` : `${id}: ready${findings.length ? ` with ${findings.length} warning(s)` : ''}`;
-  return [head, ...findings.map((f) => `  ${f.level} ${f.rule} ${f.code}: ${f.detail}${f.warning ? ` [${f.warning}]` : ''}`), ...(extra.impact ? [`  ${extra.impact}`] : []), ...(extra.recorded ? [`  recorded criteria hash ${extra.recorded}`] : []), ...(extra.owner ? [`The owner reads: ${extra.owner}`] : []), ...(extra.run ? [`Run: ${extra.run}`] : [])].join('\n');
+  return [head, ...findings.map((f) => `  ${f.level} ${f.rule} ${f.code}: ${f.detail}${f.warning ? ` [${f.warning}]` : ''}`), ...(extra.impact ? [`  ${extra.impact}`] : []), ...(extra.owner_record ? [`  under ${extra.owner_record}`] : []), ...(extra.recorded ? [`  recorded criteria hash ${extra.recorded}`] : []), ...(extra.owner ? [`The owner reads: ${extra.owner}`] : []), ...(extra.run ? [`Run: ${extra.run}`] : [])].join('\n');
 }
 
 // What the story's "Files and modules" reach, at the project's HEAD: { sha, features: [{ id, hops }],
@@ -342,15 +342,16 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
     const hash = G.storyHash(inp.story);
     const m = bead.metadata || {};
     const changed = m.ready_hash && m.ready_hash !== hash;
+    let v = null;
     // a record given with unchanged criteria is stored as theirs too, so it is checked as well
     if (changed || (a.owner_record && a.owner_record !== m.ready_record)) {
       // the owner's record: a peer agent's message is never one (PR 54 review B-1)
-      const v = a.owner_record ? require('./lib/gate-context.js').ownerRecord(who.root, a.owner_record, verifyRecord, { about, citing: true }) : null;
+      v = a.owner_record ? require('./lib/gate-context.js').ownerRecord(who.root, a.owner_record, verifyRecord, { about, citing: bead }) : null;
       if (!v || !v.ok) return { code: 1, out: !changed ? `ready.js: ${id} is not recorded: ${v.why}.\nCite a record of the owner's words about it, or none: ${cmdOf(who, `${id} --record`)}` : `ready.js: ${id}'s criteria changed since they were made ready (D1).\nRe-record with an owner record: ${cmdOf(who, `${id} --record --owner-record <dec-...>`)}${v ? ` (${v.why})` : ''}` };
     }
     // the assumptions ready was recorded on: a later refutation holds the story until ready is re-recorded
     const stamp = asm.links.length || m.ready_assumptions ? { ready_assumptions: [...new Set(asm.links.map((l) => l.a.id))] } : {};
-    store.update(id, { metadata: { ...m, ready_hash: hash, ready_at: now || new Date().toISOString(), ...(a.owner_record ? { ready_record: a.owner_record } : {}), ...stamp } });
+    store.update(id, { metadata: { ...m, ready_hash: hash, ready_at: now || new Date().toISOString(), ...(a.owner_record ? { ready_record: a.owner_record } : {}), ...(v && v.from ? citedFrom(bead, a.owner_record, v) : {}), ...stamp } });
     // new agreed criteria need new evidence: an earlier verification no longer stands
     if (changed && (bead.labels || []).includes(G.STATE.verified)) store.update(id, { removeLabels: [G.STATE.verified] });
     // what is still wrong stays in the ledger; what was fixed is resolved
@@ -361,6 +362,7 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
     }
     W.resolve(who.root, { bead: id, kinds: READY_KINDS, still: warns.map((f) => f.detail), by: who.instance, instance: who.instance, reason: 'resolved: ready.js --record found it fixed', now });
     extra.recorded = hash;
+    if (whose(v)) extra.owner_record = `${a.owner_record}${whose(v)}`;
   }
   return { code: findings.some((f) => f.level === 'block') ? 1 : 0, out: render(id, findings, extra, a.flags.has('json')) };
 }

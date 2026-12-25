@@ -201,18 +201,18 @@ function servingRecord(root, id, verifyRecord, about = null) {
   try { v = (verifyRecord || require('./operator-records.js').verifyRecord)(e.home, id); } catch (err) { v = null; }
   if (v && v.ok && (v.notes || []).some((n) => /revoked|superseded/.test(n))) return not(`${id} was revoked or superseded in the operator records of ${e.home}`);
   const w = ownersWords(id, v);
-  return w.ok ? { ...w, home: e.home } : not(`${w.why}, in the operator records of ${e.home}`);
+  return w.ok ? { ...w, home: e.home, from: e.team.prefix } : not(`${w.why}, in the operator records of ${e.home}`);
 }
-// whether this project's own store is whole and holds no such record: a record here that does not hold, or records here
-// that cannot be read, are never answered from another store
+// whether this project's own store is whole and holds no such record ({ absent }), or cannot be read whole ({ damaged: why }):
+// a record here that does not hold, or records here that cannot be read, are never answered from another store
 function notHere(root, id) {
   const R = require('./operator-records.js');
   const p = R.parseRecordId(id);
   try {
-    if (!p || R.getRecord(root, id)) return false;
+    if (!p || R.getRecord(root, id)) return {};
     const v = R.verifyRecordsFile(root, p.instance, { setHead: false });
-    return v.ok || v.code === 'not_found';
-  } catch (err) { return false; }
+    return v.ok || v.code === 'not_found' ? { absent: true } : { damaged: v.error || v.code };
+  } catch (err) { return { damaged: String(err.message).split('\n')[0].slice(0, 160) }; }
 }
 
 // The owner's record: { ok, why, head, inputs, quote, text, goal } (ownersWords) where head is the record (or the
@@ -220,34 +220,57 @@ function notHere(root, id) {
 // stop: read for an order to stop only, which holds on words no person is shown to have typed (stop_quote).
 // about: what the record is used for (aboutProblem). Given, a record that is not in this project's store is looked for
 // in that of the Chief of Staff who serves it; without it only this project's own store is read.
-// citing: the record is cited now, by the command that asks (citedProblem). A citation already stored is read without it:
-// it was taken when only this project's records counted, and it keeps its answer.
-function ownerRecord(root, id, verifyRecord, { stop = false, about = null, citing = false } = {}) {
+// citing: the item whose record is cited now, by the command that asks. Where both stores have the number, the one record
+// that names the item is taken (this project's own, or else the serving one), and the answer's from says which project's
+// it is: the command keeps that on the item (citedFrom).
+// from: that mark, read back: the record of that project and no other. A stored citation without one is read as it was
+// before there were marks, so a record made later in the other store never changes what it rests on.
+function ownerRecord(root, id, verifyRecord, { stop = false, about = null, citing = null, from = null } = {}) {
   let v;
   try { v = (verifyRecord || require('./operator-records.js').verifyRecord)(root, id); } catch (err) { v = null; }
   const own = ownersWords(id, v, { stop });
-  if (!about) return own;
+  if (!about || from === HERE) return own;
+  if (from) {
+    const r = servingRecord(root, id, verifyRecord, about);
+    return r && r.ok && r.from === from ? r : { ok: false, why: `${id} was taken from the records of the project ${from}, and ${!r ? 'no other project serves this one now' : r.ok ? `${r.home} serves this one now` : r.why}` };
+  }
   if (own.ok) {
     if (about.not) return own;
     const other = servingRecord(root, id, verifyRecord, about);
+    if (other && other.ok && citing && about.items && unnamed(own.head.scope, about.items).length) {
+      // an earlier citation on this item means this project's record, and one number has one meaning on an item
+      return citedFrom(citing).record_from[id] !== other.from && JSON.stringify([citing.metadata, G.readEvidence(root, citing.id)]).includes(id)
+        ? { ok: false, home: other.home, why: `${citing.id} already cites ${id} as this project's own record, and the one that names it is in ${other.home}: record the owner's words again there, and cite the id that gives` } : other;
+    }
     if (other && other.ok) return { ok: false, home: other.home, why: `${id} is a record of this project and another one in ${other.home}, and either could be meant: record the owner's words again, for an id that only one of them has (the same input may be recorded more than once; where the next id is in both too, once more)` };
     const why = citing && citedProblem(id, own.head, about.items || [], other);
-    return why ? { ok: false, home: other.home, why } : own;
+    return why ? { ok: false, home: other.home, why } : citing && other ? { ...own, from: HERE, ...(other.missing || other.unread ? {} : { alsoIn: other.home }) } : own;
   }
-  if ((v && v.ok) || !notHere(root, id)) return own;
+  const here = v && v.ok ? {} : notHere(root, id);
+  if (!here.absent && !here.damaged) return own;
   const other = servingRecord(root, id, verifyRecord, about);
+  if (other && here.damaged) return { ok: false, why: `${own.why}: this project's own operator records could not be read whole (${here.damaged}), so those of ${other.home} are not asked` };
   return !other ? own : other.missing ? { ...other, why: `${own.why}; ${other.why}` } : other;
 }
 
+// The item's metadata record_from: { <record id>: the prefix of the project it was taken from, or HERE for this one's own }.
+// With an id and ownerRecord's answer, that citation is added.
+const HERE = '.';
+const citedFrom = (bead, id, v) => ({ record_from: { ...(bead.metadata || {}).record_from, ...(v && v.ok && v.from ? { [id]: v.from } : {}) } });
+// Which project's record was taken, for beside its id: a reader who looks the number up has to find the right one
+const whose = (v) => (!v || !v.ok ? '' : v.home ? ` (in the operator records of ${v.home}, whose Chief of Staff serves this project)` : v.alsoIn ? ` (this project's own record; ${v.alsoIn} has another with that number)` : '');
+
 // recordOk(id) for the gates: a cut, waiver or reason must cite the owner's record, still verifying. bead: the item
-// the gate asks about.
+// the gate asks about, with its marks. recordOk.whose(id): whose().
 function recordChecker(root, verifyRecord, bead) {
   const seen = new Map();
-  return (id) => {
-    if (!id) return false;
-    if (!seen.has(id)) seen.set(id, ownerRecord(root, id, verifyRecord, { about: { items: [bead && bead.id] } }).ok);
-    return seen.get(id);
+  const read = (id) => {
+    const from = citedFrom(bead || {}).record_from[id];
+    const key = `${id} ${from}`;
+    if (!seen.has(key)) seen.set(key, ownerRecord(root, id, verifyRecord, { about: { items: [bead && bead.id] }, from }));
+    return seen.get(key);
   };
+  return Object.assign((id) => Boolean(id) && read(id).ok, { whose: (id) => (id ? whose(read(id)) : '') });
 }
 
 const maxUnverified = (team) => { const v = team && team.budget ? team.budget.max_unverified : undefined; return Number.isInteger(v) && v >= 0 ? v : G.DEFAULT_MAX_UNVERIFIED; };
@@ -292,4 +315,4 @@ function sessionMarker(cwd, env = process.env) {
   return own;
 }
 
-module.exports = { sessionMarker, markerAt, freshRoot, whoAmI, outsideWho, identityError, IDENTITY_REFUSED, readStory, gateInputs, maxUnverified, writerProblem, recordChecker, ownerRecord, servingRecord, EVIDENCE_WRITERS };
+module.exports = { sessionMarker, markerAt, freshRoot, whoAmI, outsideWho, identityError, IDENTITY_REFUSED, readStory, gateInputs, maxUnverified, writerProblem, recordChecker, ownerRecord, servingRecord, citedFrom, whose, EVIDENCE_WRITERS };

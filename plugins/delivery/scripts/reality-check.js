@@ -28,7 +28,7 @@ const G = require('./lib/gates.js');
 const W = require('./lib/warnings.js');
 const MM = require('./lib/match-mode.js');
 const { tupleOf, TUPLE } = require('./lib/surface.js');
-const { whoAmI, gateInputs, writerProblem, ownerRecord, recordChecker, EVIDENCE_WRITERS } = require('./lib/gate-context.js');
+const { whoAmI, gateInputs, writerProblem, ownerRecord, recordChecker, citedFrom, whose, EVIDENCE_WRITERS } = require('./lib/gate-context.js');
 
 const USAGE = 'usage: reality-check.js plan <bead> [--attempts <n>] [--minutes <n>] [--owner-record dec-...] | refine <bead> --from <file> [--unchecked <why>] | refine <bead> [--criterion <n> (--step <k>|--add-step) | --setup <k>] [--unchecked <why>] [--action ..] [--expect ..] [--command ..] [--match .. [--literal|--regex] [--sample ..]] [--as-role|--no-as-role] [--dry-run|--no-dry-run <why>] [--capture a,b] [--pass-rule ..] [--account <name>] [--read-on-screen ..] [--precondition <o-id>] | show <bead> | run-record <bead> --criterion <n> --result pass|fail --artifact <path> --observed-version <v> [--host h] [--app a] [--mode m] [--install-artifact x]\n  a --match is literal text by default (found with String.includes); one holding a regex character needs --literal (as written) or --regex (a pattern); --sample <output> refuses a match not found in it';
 const VALUE = ['--criterion', '--result', '--artifact', '--observed-version', '--attempts', '--minutes', '--project', '--host', '--app', '--mode', '--install-artifact',
@@ -203,6 +203,7 @@ function plan(who, store, id, a, at, verifyRecord) {
   // planned in the script or named by an evidence row is refused, and the script keeps its groups. A
   // deliberate change goes through the owner's record, which re-pins and voids the evidence before it.
   const bm = bead.metadata || {};
+  let under = null;
   if (a.owner_record !== undefined && !inp.checkStory.fromBead) return refuse(`${id}'s criteria come from its story file: re-record them with ready.js ${id} --record --owner-record ${a.owner_record}`);
   // a pinned bead that now names a story file plans from that story only once it was made ready under the
   // owner's record after the pin
@@ -216,9 +217,10 @@ function plan(who, store, id, a, at, verifyRecord) {
     const pin = { criteria_hash: hash, ...(bm.criteria_hash === hash && bm.criteria_pinned_at ? {} : { criteria_pinned_at: at }) };
     if (a.owner_record !== undefined) {
       // the owner's record: a peer agent's message is never one (as ready.js re-records changed criteria)
-      const v = ownerRecord(who.root, a.owner_record, verifyRecord, { about: { items: [bead.id] }, citing: true });
+      const v = ownerRecord(who.root, a.owner_record, verifyRecord, { about: { items: [bead.id] }, citing: bead });
       if (!v.ok) return refuse(`${id}'s criteria are not re-pinned: ${v.why}`);
-      store.update(id, { metadata: { ...bm, criteria_hash: hash, criteria_record: a.owner_record, criteria_restamped_at: at } });
+      store.update(id, { metadata: { ...bm, criteria_hash: hash, criteria_record: a.owner_record, criteria_restamped_at: at, ...(v.from ? citedFrom(bead, a.owner_record, v) : {}) } });
+      under = `${a.owner_record}${whose(v)}`;
       // new criteria need new evidence: an earlier verification no longer stands
       if ((bead.labels || []).includes(G.STATE.verified)) store.update(id, { removeLabels: [G.STATE.verified] });
     } else if (bm.deployed_sha) {
@@ -228,7 +230,7 @@ function plan(who, store, id, a, at, verifyRecord) {
     } else store.update(id, { metadata: { ...bm, ...pin } });
   }
   const script = writeScript(who.root, bead, inp, { cap, at, by: who.instance });
-  const lines = [`${scriptRel(id)}: ${groups.length} criterion group(s) on ${inp.surface.id}, cap ${script.cap.attempts} attempts and ${script.cap.minutes} minutes`];
+  const lines = [`${scriptRel(id)}: ${groups.length} criterion group(s) on ${inp.surface.id}, cap ${script.cap.attempts} attempts and ${script.cap.minutes} minutes`, ...(under ? [`criteria re-pinned under ${under}`] : [])];
   for (const w of versionedSteps(script)) lines.push(`warning: ${w} names one installed version of the plugin, which the next install deletes: refine it version-free (reality-check.js refine ${id} ... --command)`);
   const sha = (bead.metadata || {}).deployed_sha;
   if (!sha) {

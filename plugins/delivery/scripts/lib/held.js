@@ -50,7 +50,7 @@ function standing(id, rows, { pr, ownerRecord }) {
       best = { state: 'waiting', row, why: `${record} holds no message of theirs reading "${sentence(id, pr)}"` };
       continue;
     }
-    return { state: 'approved', row, record };
+    return { state: 'approved', row, record: `${record}${require('./gate-context.js').whose(v)}` };
   }
   return best;
 }

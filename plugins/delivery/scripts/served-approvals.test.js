@@ -9,6 +9,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const R = require('./lib/operator-records.js');
 const C = require('./lib/gate-context.js');
+const G = require('./lib/gates.js');
 const { loadManifest } = require('./lib/manifest.js');
 const { goalProject, COS } = require('./testing/goal-fixture.js');
 const { STORY, makeProject, planCheck, storyBead, memBd } = require('./testing/gate-fixture.js');
@@ -112,6 +113,8 @@ test('an id both stores hold: this project\'s own record stands unless the other
   const both = t.says(second);
   assert.equal(both.ok, false);
   assert.match(both.why, /is a record of this project and another one in \S+, and either could be meant/);
+  const now = C.ownerRecord(t.product.root, second, undefined, { about: { items: [ID] }, citing: { id: ID, metadata: {} } });
+  assert.deepEqual([now.ok, now.why], [false, both.why], 'cited now: both name it, so neither is taken');
   // a record here that was taken back is not answered by the other store
   const bad = t.record({ beads: [ID] });
   const third = words(t.product, { beads: [ID] });
@@ -125,7 +128,7 @@ test('a number both stores hold: a record cited now has to name the item, and a 
   const { root } = t.product;
   const [both, alone] = t.own;
   assert.equal(t.record({ beads: ['house-2d6'] }), both);
-  const cite = (id, items = [ID]) => C.ownerRecord(root, id, undefined, { about: { items }, citing: true });
+  const cite = (id, items = [ID]) => C.ownerRecord(root, id, undefined, { about: { items }, citing: { id: items[0], metadata: {} } });
   const why = new RegExp(`^${both} of this project is not about ${ID}, and \\S+, whose Chief of Staff serves this project, has a record with that number too, .*Ask that Chief of Staff to record the owner's words about it with --scope bead:${ID}, and cite the id that gives`);
   assert.match(cite(both).why, why);
   assert.equal(cite(both, ['ex-old']).ok, true, 'it names the item');
@@ -164,6 +167,95 @@ test('a number both stores hold: a record cited now has to name the item, and a 
   assert.match(cite(alone).why, /is not about ex-vault-0n9-3, and whether \S+ has a record with that number too is not known: .* could not be read/);
   assert.equal(cite(alone, ['ex-old']).ok, true);
   assert.equal(t.says(alone).ok, true);
+});
+
+test('only the serving record names the item: cited now it is taken, said to be theirs, and kept so on the item', async () => {
+  const t = two({ ownRecords: 3, ownScope: { beads: ['ex-old'] } });
+  const { root } = t.product;
+  const [cut, waived, ready] = t.own;
+  for (const id of t.own) assert.equal(t.record({ beads: [ID] }), id);
+  const dm = { cwd: root, env: {}, bd: t.bd, who: t.who('delivery-lead') };
+  const ev = (...argv) => require('./evidence.js').main(argv, dm);
+  const theirs = (id) => new RegExp(`${id} \\(in the operator records of \\S+${path.basename(t.home.root)}, whose Chief of Staff serves this project\\)`);
+  assert.equal(t.says(cut).ok, false, 'a stored citation without a mark: refused, as before');
+  const w = ev('waive', ID, '--criterion', '1', '--record', waived, '--risk', 'x');
+  assert.equal(w.code, 0, w.out);
+  assert.match(w.out, theirs(waived));
+  assert.match(ev('check', ID).out, theirs(waived), 'the later read');
+  const r = await require('./ready.js').main([ID, '--record', '--owner-record', ready], dm);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, theirs(ready));
+  assert.deepEqual(t.bd.show(ID).metadata.record_from, { [waived]: 'house', [ready]: 'house' });
+  assert.equal(C.recordChecker(root, undefined, t.bd.show(ID))(ready), true);
+  assert.match(ev('cut', ID, '--record', cut, '--reason', 'x').out, theirs(cut));
+  assert.match(ev('check', ID).out, theirs(cut));
+  assert.equal(G.readEvidence(root, ID).some((x) => 'record_from' in x), false, 'the evidence keeps its shape');
+  // a criterion of its own, and a spike's answer
+  t.bd.create({ id: 'ex-un-1', title: 'x', labels: ['bug'], metadata: { surface: 'S1', initiative: 'vault', criteria: ['A player drops a CSV and sees the import summary.'] } });
+  t.bd.create({ id: 'ex-spike-1', title: 'x', labels: ['spike'], metadata: { decision_owner: 'owner', decision_rule: 'x' } });
+  const t2 = [words(t.home, { beads: ['ex-un-1', 'ex-spike-1'] }), words(t.product, { beads: ['ex-old'] })];
+  assert.equal(t2[0], t2[1]);
+  const plan = require('./reality-check.js').main(['plan', 'ex-un-1', '--owner-record', t2[0]], dm);
+  assert.match(plan.out, theirs(t2[0]));
+  const un = t.bd.show('ex-un-1');
+  assert.deepEqual([un.metadata.record_from, C.recordChecker(root, undefined, un)(t2[0])], [{ [t2[0]]: 'house' }, true]);
+  const { addRow } = require('./testing/gate-fixture.js');
+  const row = addRow(root, t.bd, 'ex-spike-1', { type: 'probe', observed: 'x', by: 'reality-checker', actor: 't@pc/reality-checker', at: '2026-10-13T09:00:00Z' });
+  const ack = require('./assumptions.js').main(['ack', 'ex-spike-1', '--result', row.id, '--decision', 'x', '--record', t2[0]], { ...dm, who: t.who('product-manager') });
+  assert.match(ack.out, theirs(t2[0]));
+  const A = require('./lib/assumptions.js');
+  assert.equal(A.spikeState(root, t.bd.show('ex-spike-1'), { ownerOk: A.registers(root, { bd: t.bd }).ownerOk }).acked, true);
+});
+
+test('a mark is held to its project: the record made later in the other store changes nothing, and one that stops holding is refused', () => {
+  const t = two({ ownRecords: 3, ownScope: { beads: ['ex-old'] } });
+  const { root } = t.product;
+  const read = (id, from) => C.ownerRecord(root, id, undefined, { about: { items: [ID] }, from });
+  const cite = (id, bead) => C.ownerRecord(root, id, undefined, { about: { items: [ID] }, citing: bead || { id: ID, metadata: {} } });
+  const [, first, second] = t.own;
+  t.record({ beads: ['house-1'] });
+  // cited while only this project has the number; the other store gets it later, naming the item
+  const mine = cite(first);
+  assert.deepEqual([mine.ok, mine.from, mine.home], [true, '.', undefined]);
+  t.record({ beads: [ID] });
+  assert.equal(read(first, mine.from).ok, true);
+  assert.equal(read(first, mine.from).home, undefined);
+  assert.equal(t.says(first).ok, false, 'without a mark: as before');
+  // an item that already cites the number means its own project's; the other meaning is not added
+  for (const metadata of [{ fixes: first }, { ready_record: first, record_from: { [first]: '.' } }]) assert.match(cite(first, { id: ID, metadata }).why, /already cites \S+ as this project's own record/);
+  assert.equal(cite(first, { id: ID, metadata: { ready_record: first, record_from: { [first]: 'house' } } }).ok, true);
+  // theirs, later taken back
+  const theirs = t.record({ beads: [ID] });
+  assert.equal(theirs, second);
+  assert.deepEqual([cite(second).from, read(second, 'house').ok], ['house', true]);
+  assert.match(read(second, 'barn').why, /was taken from the records of the project barn, and \S+ serves this one now/);
+  t.record({ beads: [ID] }, { supersedes: second });
+  assert.match(read(second, 'house').why, /was revoked or superseded/);
+  assert.match(cite(second).why, /is not about ex-vault-0n9-3, and \S+, whose Chief of Staff/, 'a record of theirs that does not hold rescues nothing');
+  commit(root, (x) => ({ ...x, roles: x.roles.map((r) => (r.id === 'chief-of-staff' ? { ...r, retired: false, served_by: undefined } : r)) }));
+  assert.match(read(second, 'house').why, /no other project serves this one now/);
+});
+
+test('this project\'s own record or store that does not hold is said, and never answered from the other one', () => {
+  const t = two({ ownRecords: 2, ownScope: { beads: ['ex-old'] } });
+  for (let i = 0; i < 3; i++) t.record({ beads: [ID] });
+  const chain = path.join(require('./lib/operator-log.js').opDir(t.product.root), 'records', 'chief-of-staff.ndjson');
+  const cite = (id) => C.ownerRecord(t.product.root, id, undefined, { about: { items: [ID] }, citing: { id: ID, metadata: {} } });
+  assert.equal(cite('dec-chief-of-staff-000003').home, t.home.root, 'a number only the serving project has');
+  fs.writeFileSync(chain, fs.readFileSync(chain, 'utf8').replace('the promise changes', 'the promise stays'));
+  for (const id of t.own) { assert.equal(cite(id).ok, false); assert.match(cite(id).why, /^\S+ does not verify \(records\/chief-of-staff: /); }
+  assert.match(cite('dec-chief-of-staff-000003').why, /this project's own operator records could not be read whole \(.*\), so those of \S+ are not asked/);
+});
+
+test('a team with its own Chief of Staff cites as before: any record of the owner\'s, no mark, nothing said', async () => {
+  const t = two({ ownRecords: 1, ownScope: { beads: ['ex-old'] }, served: false });
+  t.record({ beads: [ID] });
+  const dm = { cwd: t.product.root, env: {}, bd: t.bd, who: t.who('delivery-lead') };
+  const r = require('./evidence.js').main(['cut', ID, '--record', t.own[0], '--reason', 'x'], dm);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, new RegExp(`cut under ${t.own[0]}; it may close`));
+  assert.equal(t.bd.show(ID).metadata.record_from, undefined);
+  assert.match(require('./evidence.js').main(['check', ID], dm).out, /^cut \(ev-[\w-]+\): closes/);
 });
 
 test('an id refused because both stores name the item: the same words recorded again, until the number is in one store', () => {
@@ -264,6 +356,14 @@ test('a fix, a spike\'s answer and a story\'s waived check take the serving reco
   assert.equal(ownerOk(t.record({ beads: ['ex-vault-spike-a-8'] }), 'ex-vault-spike-a-8', 'A-8'), true);
 });
 
+test('a held regression approved on the serving record says whose record it is', () => {
+  const HELD = require('./lib/held.js');
+  const row = { id: 'F-1', blocker: 'x', why: 'x', impact: 'x', around: 'x', approval: 'dec-chief-of-staff-000001' };
+  const at = (v) => HELD.standing('F-1', [row], { pr: 7, ownerRecord: () => ({ ok: true, inputs: [HELD.sentence('F-1', 7)], ...v }) });
+  assert.equal(at({}).record, 'dec-chief-of-staff-000001');
+  assert.equal(at({ home: '/x/house' }).record, 'dec-chief-of-staff-000001 (in the operator records of /x/house, whose Chief of Staff serves this project)');
+});
+
 test('every gate that asks for the owner\'s record says what it is about', () => {
   const top = path.join(__dirname, '..');
   const own = ['scripts/lib/owner-words.js', 'scripts/testing/run-tests.js', 'scripts/lib/gate-context.js']; // read one store, on purpose
@@ -271,7 +371,7 @@ test('every gate that asks for the owner\'s record says what it is about', () =>
   for (const dir of ['scripts', 'scripts/lib', 'scripts/testing', 'hooks/scripts']) {
     for (const f of fs.readdirSync(path.join(top, dir)).filter((x) => x.endsWith('.js') && !x.endsWith('.test.js') && !own.includes(`${dir}/${x}`))) {
       fs.readFileSync(path.join(top, dir, f), 'utf8').split('\n').forEach((l, n) => {
-        for (const m of l.matchAll(/\brecordChecker\(([^)]*)\)/g)) if (m[1].split(',').length < 3) bare.push(`${dir}/${f}:${n + 1}`);
+        for (const m of l.matchAll(/\brecordChecker\(([^)]*)\)/g)) if (m[1].split(',').length < 3 || /^\s*\{/.test(m[1].split(',')[2])) bare.push(`${dir}/${f}:${n + 1}`); // the item itself: it holds the marks
         if (/(?:gate-context\.js'\)|\bC)\.ownerRecord\(|\bownerRecord\((?:root|projectRoot|who\.root), /.test(l) && !/\babout\b/.test(l)) bare.push(`${dir}/${f}:${n + 1}`);
       });
     }

@@ -170,9 +170,9 @@ const scopedTo = (head, spikeId, aId) => {
   return (sc.beads || []).includes(spikeId) || (sc.labels || []).some((l) => l === `assumption:${aId}` || l === `spike:${spikeId}`);
 };
 // the acknowledgement of `row` (a result on this chain): newer than it, naming it, by its decision owner
-function ackOf(rows, row, owner, { ownerOk = () => false, spikeId, aId } = {}) {
+function ackOf(rows, row, owner, { ownerOk = () => false, bead, aId } = {}) {
   return rows.find((r) => r.type === 'ack' && r.result === row.id && r.seq > row.seq
-    && (owner === 'owner' ? Boolean(r.record) && ownerOk(r.record, spikeId, aId) : owner ? r.by === owner : ACKERS.includes(r.by))) || null;
+    && (owner === 'owner' ? Boolean(r.record) && ownerOk(r.record, bead.id, aId, bead) : owner ? r.by === owner : ACKERS.includes(r.by))) || null;
 }
 const latestResult = (rows) => [...rows].reverse().find((r) => r.type === 'probe' && r.counts !== false) || null;
 
@@ -208,7 +208,7 @@ function verifyRows(root, bd, slug, rows, { ownerOk } = {}) {
     const a = (a0.retired || []).length && !retiredOk ? { ...live, unverified: `${a0.id}'s links are marked retired with no retire row, so they stay live` } : { ...a0 };
     if (ev.why) return { ...a, status: 'assumed', unverified: `${a.id} says ${a.status}, but ${ev.why}; treated as assumed` };
     const owner = decisionOwner(a, ev.bead);
-    return { ...a, owner, spike: ev.bead.id, acked: Boolean(ackOf(ev.rows, ev.row, owner, { ownerOk, spikeId: ev.bead.id, aId: a.id })) };
+    return { ...a, owner, spike: ev.bead.id, acked: Boolean(ackOf(ev.rows, ev.row, owner, { ownerOk, bead: ev.bead, aId: a.id })) };
   });
 }
 
@@ -226,7 +226,7 @@ function spikeState(root, bead, { a = null, slug = null, bd = null, ownerOk } = 
     if (!ev.why && ev.bead.id === bead.id) result = ev.row;
   }
   const owner = a ? decisionOwner(a, bead) : ownerOf((bead.metadata || {}).decision_owner);
-  const acked = Boolean(result && ackOf(rows, result, owner, { ownerOk, spikeId: bead.id, aId: a ? a.id : null }));
+  const acked = Boolean(result && ackOf(rows, result, owner, { ownerOk, bead, aId: a ? a.id : null }));
   return { id: bead.id, exists: true, result, acked, owner, problem, rows };
 }
 
@@ -291,10 +291,11 @@ function registers(root, { bd, verifyRecord } = {}) {
   const cache = new Map();
   const ownerOk = (() => {
     const seen = new Map();
-    return (rec, spikeId, aId) => {
-      const k = `${rec} ${spikeId} ${aId}`;
+    return (rec, spikeId, aId, bead) => {
+      const from = require('./gate-context.js').citedFrom(bead || {}).record_from[rec];
+      const k = `${rec} ${spikeId} ${aId} ${from}`;
       if (!seen.has(k)) {
-        const r = require('./gate-context.js').ownerRecord(root, rec, verifyRecord, { about: { items: [spikeId] } });
+        const r = require('./gate-context.js').ownerRecord(root, rec, verifyRecord, { about: { items: [spikeId] }, from });
         seen.set(k, r.ok && scopedTo(r.head, spikeId, aId));
       }
       return seen.get(k);

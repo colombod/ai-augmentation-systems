@@ -47,7 +47,11 @@ function done(bead, inp) {
   if (drift) return { ok: false, criteria: [], problem: `${drift.detail} (D1)` };
   const cut = G.beadCriteriaDrift(inp.checkStory, bead, inp.checkScript, inp.rows, inp.recordOk);
   if (cut) return { ok: false, criteria: [], problem: `${cut.detail} (D1)` };
-  return G.doneCheck({ story: inp.checkStory, bead, rows: inp.rows, surface: inp.surface, noSurface: inp.noSurface, instances: inp.instances, recordOk: inp.recordOk, script: inp.checkScript });
+  const d = G.doneCheck({ story: inp.checkStory, bead, rows: inp.rows, surface: inp.surface, noSurface: inp.noSurface, instances: inp.instances, recordOk: inp.recordOk, script: inp.checkScript });
+  // beside a row that cites a record of the other project: which one (gate-context.js whose)
+  const whose = (rowId) => { const r = rowId && inp.rows.find((x) => x.id === rowId); const w = r && r.record && inp.recordOk && inp.recordOk.whose ? inp.recordOk.whose(r.record) : ''; return w && `, ${r.record}${w}`; };
+  for (const x of [d, ...d.criteria]) { const w = whose(x.cut || x.row || x.waiver); if (w) x.whose = w; }
+  return d;
 }
 
 // Append a row and record the new chain head in the bead (evidence_head), so the gate can tell a row
@@ -83,14 +87,18 @@ function syncVerified(store, bead, inp, { root, again = false } = {}) {
 
 function doneText(d) {
   if (d.problem) return d.problem;
-  if (d.cut) return `cut (${d.cut}): closes without verification`;
+  if (d.cut) return `cut (${d.cut}${d.whose || ''}): closes without verification`;
   if (d.empty) return 'the story has no acceptance criteria';
-  return d.criteria.map((c) => `criterion ${c.n}: ${c.row ? `pass ${c.row}${c.note ? `, ${c.note}` : ''}` : c.waiver ? `waived ${c.waiver}` : c.why}`).join('\n') + (d.ok ? '\nall criteria verified: state-verified' : '');
+  return d.criteria.map((c) => `criterion ${c.n}: ${c.row ? `pass ${c.row}${c.note ? `, ${c.note}` : ''}` : c.waiver ? `waived ${c.waiver}` : c.why}${c.whose || ''}`).join('\n') + (d.ok ? '\nall criteria verified: state-verified' : '');
 }
 
-function unverifiedRecord(who, bead, record, verifyRecord) {
-  const r = require('./lib/gate-context.js').ownerRecord(who.root, record, verifyRecord, { about: { items: [bead.id] }, citing: true });
-  return r.ok ? null : `${r.why}: cite the owner's record`;
+// the owner's record a row is about to cite: { bad } or { whose }, with the project it was taken from kept on the item
+function citedRecord(who, bead, record, verifyRecord, store) {
+  const C = require('./lib/gate-context.js');
+  const r = C.ownerRecord(who.root, record, verifyRecord, { about: { items: [bead.id] }, citing: bead });
+  if (!r.ok) return { bad: `${r.why}: cite the owner's record` };
+  if (r.from) { bead.metadata = { ...bead.metadata, ...C.citedFrom(bead, record, r) }; store.update(bead.id, { metadata: C.citedFrom(bead, record, r) }); }
+  return { whose: C.whose(r) };
 }
 
 // via: { by: 'reality-check', capture, observed_version, step_hash, overrides } when reality-check.js run-record writes the row
@@ -198,11 +206,11 @@ function run(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyReco
 
   if (cmd === 'cut') {
     if (!a.record || !a.reason) return { code: 2, out: 'evidence.js: a cut needs --record <dec-...> and --reason <why>' };
-    const bad = unverifiedRecord(who, bead, a.record, verifyRecord);
-    if (bad) return refuse(bad);
+    const cited = citedRecord(who, bead, a.record, verifyRecord, store);
+    if (cited.bad) return refuse(cited.bad);
     const row = record(store, who.root, id, { type: 'cut', record: a.record, reason: a.reason, by, actor, at }, m.evidence_head);
     store.update(id, { addLabels: [G.STATE.cut], removeLabels: [G.STATE.verified] });
-    return { code: 0, out: `${row.id}: ${id} cut under ${a.record}; it may close without verification${headNote(row)}` };
+    return { code: 0, out: `${row.id}: ${id} cut under ${a.record}${cited.whose}; it may close without verification${headNote(row)}` };
   }
 
   const criteria = inp.checkStory ? inp.checkStory.criteria : [];
@@ -214,10 +222,10 @@ function run(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyReco
   if (cmd === 'waive') {
     if (['deployed', 'verified'].includes(G.stateOf(bead)) || bead.status === 'closed') return refuse(`criterion ${c.n} of ${id} is past its gate (D3); a waiver comes before the deploy. To stop the story: evidence.js cut ${id} --record <dec-...> --reason '<why>'`);
     if (!a.record || !a.risk) return { code: 2, out: 'evidence.js: a waiver needs --record <dec-...> and --risk <the risk accepted>' };
-    const bad = unverifiedRecord(who, bead, a.record, verifyRecord);
-    if (bad) return refuse(bad);
+    const cited = citedRecord(who, bead, a.record, verifyRecord, store);
+    if (cited.bad) return refuse(cited.bad);
     const row = record(store, who.root, id, { type: 'waiver', criterion: c.n, criterion_hash: G.criterionHash(c), record: a.record, risk: a.risk, by, actor, at }, m.evidence_head);
-    return { code: 0, out: `${row.id}: criterion ${c.n} waived under ${a.record}${headNote(row)}` };
+    return { code: 0, out: `${row.id}: criterion ${c.n} waived under ${a.record}${cited.whose}${headNote(row)}` };
   }
 
   if (cmd !== 'add') return { code: 2, out: USAGE };
@@ -240,7 +248,7 @@ function run(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyReco
   }
   if (!why && !G.shaMatch(a.sha, m.deployed_sha)) { why = `on ${a.sha}, not the deployed ${m.deployed_sha}`; gate = 'D3'; }
   // R-33: a criterion verified on the surface counts from the Reality Checker's run, or on the owner's record
-  if (a.record) { const bad = unverifiedRecord(who, bead, a.record, verifyRecord); if (bad) return refuse(bad); }
+  if (a.record) { const { bad } = citedRecord(who, bead, a.record, verifyRecord, store); if (bad) return refuse(bad); }
   if (!why && !via && !a.record && G.byRealityCheck(c, inp.surface)) { why = `criterion ${c.n} is verified by a reality check (R-33): reality-check.js plan ${id}, then the Reality Checker runs it; or cite the owner's record (--record dec-...)`; gate = 'R-33'; }
   const row = record(store, who.root, id, { type: 'row', criterion: c.n, criterion_hash: G.criterionHash(c), result: a.result, surface: a.surface, tuple: observed, sha: a.sha, run: a.run || null, by, actor, at, arm: why ? 'side' : 'main', ...(why ? { why } : {}), ...(a.record ? { record: a.record } : {}), ...(via ? { via: via.by, capture: via.capture, observed_version: via.observed_version, ...(via.step_hash ? { step_hash: via.step_hash } : {}), ...(via.overrides && via.overrides.length ? { dry_run_overrides: via.overrides } : {}) } : {}) }, m.evidence_head);
   if (why) return { ...refuse(`not verification of ${id} (${gate}): ${why}. Kept as side arm ${row.id}.`), row };
