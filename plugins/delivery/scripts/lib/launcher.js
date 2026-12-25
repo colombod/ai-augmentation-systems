@@ -59,6 +59,11 @@ function resolveInstalledRoot({ project, atInstall, configDir }) {
   return ok(atInstall) ? atInstall : null;
 }
 
+// The files of a project that find the plugin and do not know the version the machine is held on yet: written by an older
+// version, or changed by hand. A target is set only when there is none.
+const oldTexts = (root) => [LAUNCHER_REL, path.join('.delivery', 'watchdog', 'job.js'), path.join('.delivery', 'bin', 'role-gate.js')].map((f) => path.join(root, f))
+  .filter((f) => { try { return !fs.readFileSync(f, 'utf8').includes('function readTarget('); } catch (err) { return err.code !== 'ENOENT'; } });
+
 const RESOLVER = `${SOURCE}\n${resolveInstalledRoot}`;
 
 const configOf = (configDir) => configDir || process.env.CLAUDE_CONFIG_DIR || null;
@@ -203,4 +208,4 @@ function versionFree(command, projectRoot) {
   return { command: out, problem: null };
 }
 
-module.exports = { LAUNCHER_REL, SCRIPT_NAME, ROOT_ENV, VERSIONED, RESOLVER, resolveInstalledRoot, checkoutRoot, launcherPath, launcherBody, ensureLauncher, resolveLauncher, launcherCommand, scriptCommand, versionFree };
+module.exports = { LAUNCHER_REL, SCRIPT_NAME, ROOT_ENV, VERSIONED, RESOLVER, oldTexts, resolveInstalledRoot, checkoutRoot, launcherPath, launcherBody, ensureLauncher, resolveLauncher, launcherCommand, scriptCommand, versionFree };

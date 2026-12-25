@@ -122,13 +122,15 @@ function sessionEnv(env, cwd, { identity, procs } = {}) {
   return { env: out };
 }
 
-function main(args, { run = spawnSync, env: given = process.env, bin = testBin(given), cwd = process.cwd(), out = (s) => console.log(s), err = (s) => console.error(s), outside = false, retired = false, identity, procs } = {}) {
+function main(args, { run = spawnSync, env: given = process.env, bin = testBin(given), cwd = process.cwd(), out = (s) => console.log(s), err = (s) => console.error(s), outside = false, retired = false, offline = false, identity, procs } = {}) {
   const se = sessionEnv(given, cwd, { identity, procs });
   if (se.refused) { err(se.refused); return 2; }
   const p = plan(args, cwd, se.env, { outside, retired });
   if (p.error) { err(p.error); return 2; }
   out(`running in ${p.cwd}: ${bin} ${p.argv.join(' ')}`);
-  const r = run(bin, p.argv, { cwd: p.cwd, stdio: 'inherit', timeout: 180000 });
+  // offline (upgrade-teams.js, while the machine is held on a version): both verbs first renew the marketplace's copy, which
+  // would put it back on the newest; with no transport git leaves it as it is, and what it holds is installed
+  const r = run(bin, p.argv, { cwd: p.cwd, stdio: 'inherit', timeout: 180000, ...(offline ? { env: { ...process.env, GIT_ALLOW_PROTOCOL: 'none' } } : {}) });
   return r.status === 0 ? 0 : (r.status || 1);
 }
 

@@ -335,7 +335,7 @@ function launchTeam({ projectRoot, prepared, host, permissionMode, prefix, env, 
     // 2026-12-21: mixed versions are never allowed); a version that cannot be read holds it too
     // (a dry run installs nothing, so its folders hold no install yet: the check is the real launch's)
     let versionWhy;
-    try { versionWhy = dryRun ? null : require('./lib/team-versions.js').startProblem(projectRoot, roleDir, { config: claudeConfigDir(env) }); } catch (err) { versionWhy = `its plugin version could not be read (${String((err && err.message) || err).split('\n')[0].slice(0, 120)})`; }
+    try { versionWhy = dryRun ? null : require('./lib/team-versions.js').startProblem(projectRoot, roleDir, { config: claudeConfigDir(env), env }); } catch (err) { versionWhy = `its plugin version could not be read (${String((err && err.message) || err).split('\n')[0].slice(0, 120)})`; }
     if (versionWhy) { say(`    ${instance}: not started: ${versionWhy}`); continue; }
     const args = ['-p', JOIN_PROMPT, ...(permissionMode && permissionMode !== 'default' ? ['--permission-mode', permissionMode] : []), '--name', sessionName(instance, prefix)];
     // the session's id is chosen here, so the command that opens it can be printed before it has joined

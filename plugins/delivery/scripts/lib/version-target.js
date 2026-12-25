@@ -5,6 +5,7 @@
 //     ignored and said. One that cannot be read or matched stops every install, up and down, and refuses no start;
 //   - no command writes it: setTarget and endTarget are for break glass, in the job, with the host's upgrade lock held;
 //   - the versions that worked (good.json) are written by the job, each with a copy of its commit outside the plugin cache.
+// host: { env, home } of the machine that is read and written, in every function here; the process's own when not given.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -17,8 +18,8 @@ const FLOOR = '0.65.72';
 
 // -> null (no target) | { commit, version, reason, opening, since } | { ignored: why } | { bad: why }
 // The one reader. Its source is copied into the launcher, the job's file and the role gate's stub (SOURCE below).
-function readTarget() {
-  const base = path.join(process.env.XDG_STATE_HOME || path.join(os.homedir(), '.local', 'state'), 'delivery');
+function readTarget(env = process.env, home = os.homedir()) {
+  const base = path.join(env.XDG_STATE_HOME || path.join(home, '.local', 'state'), 'delivery');
   const file = path.join(base, 'host-manager', 'target.json');
   const bad = (why) => ({ bad: 'nothing is installed, because the file that says which version this machine is held on ' + why + ' (' + file + ')' });
   const ignored = (why) => ({ ignored: 'the file that says which version this machine is held on is ignored: ' + why + ' (' + file + ')' });
@@ -46,14 +47,17 @@ function readTarget() {
 }
 const SOURCE = [`const crypto = require('crypto');\nconst FLOOR = ${JSON.stringify(FLOOR)};`, canonicalize, canonical, hashEntry, readTarget].map(String).join('\n');
 // the version a session should run: the target's, else that of the plugin that runs this
-const wanted = () => (readTarget() || {}).version || require('./plugin-version.js').runningVersion();
+const wanted = (env, home) => (readTarget(env, home) || {}).version || require('./plugin-version.js').runningVersion();
 
 const RR = () => require('./release-record.js');
-const stateDir = () => require('./host-manager.js').stateDir(process.env, os.homedir());
+const stateDir = (host = {}) => require('./host-manager.js').stateDir(host.env, host.home);
 const first = (err) => String((err && (err.stderr || err.message)) || err).trim().split('\n')[0].slice(0, 200);
 const load = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch (err) { return {}; } };
-const goodFile = () => path.join(stateDir(), 'good.json');
-const save = (file, v) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(`${file}.tmp`, JSON.stringify(v)); fs.renameSync(`${file}.tmp`, file); };
+const goodFile = (host) => path.join(stateDir(host), 'good.json');
+const keptIn = (host) => path.join(stateDir(host), 'good.git');
+// the jobs of two projects write these files at the same time
+const locked = (host, fn) => require('./lock.js').withLock(`${goodFile(host)}.lock`, fn, { waitMs: 60e3, staleMs: 600e3, strict: true });
+const save = (file, v) => { const tmp = `${file}.${process.pid}-${crypto.randomBytes(4).toString('hex')}`; fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(tmp, JSON.stringify(v)); fs.renameSync(tmp, file); };
 
 // the marketplace's copy: only a git copy Claude Code keeps itself, never a person's checkout named as a marketplace
 function copyOf(config) {
@@ -63,12 +67,19 @@ function copyOf(config) {
   return m;
 }
 // brings a commit into the copy: from a version kept here, else from the network
-function bring(m, commit) {
+function bring(m, commit, host) {
   let why = null;
-  for (const from of [...(load(goodFile()).good || []).filter((g) => g.commit === commit).map((g) => g.files), 'origin', null]) {
+  for (const from of [keptIn(host), 'origin', null]) {
     try { RR().git(m.clone, ['cat-file', '-e', `${commit}^{commit}`]); return; } catch (err) { if (!from) throw new Error(`commit ${commit.slice(0, 12)} could not be fetched (${why})`); }
     try { RR().git(m.clone, ['fetch', '--quiet', '--depth=1', '--no-tags', '--no-write-fetch-head', from, commit], 120e3); } catch (err) { why = first(err); }
   }
+}
+// keeps a commit in the store of kept versions, one bare repository of its own
+function keep(m, commit, host) {
+  bring(m, commit, host);
+  const to = keptIn(host);
+  if (!fs.existsSync(path.join(to, 'HEAD'))) { fs.mkdirSync(to, { recursive: true }); RR().git(to, ['init', '--quiet', '--bare']); }
+  RR().git(to, ['fetch', '--quiet', '--depth=1', '--no-tags', '--no-write-fetch-head', m.clone, `+${commit}:refs/good/${commit}`], 120e3);
 }
 // The files of an installed copy that are not as the commit has them; with fix they are put back, and what still differs
 // is returned. Claude Code reuses a cached copy of a version without looking at it. Its own two marks are left out.
@@ -88,10 +99,10 @@ function unlike(m, commit, dir, fix = false) {
 
 // Why the target cannot be gone to, or null: its commit is here, holds that version, and no folder has the same version
 // from another commit (the installer would do nothing there). Changes no install.
-function problem(config, t) {
+function problem(config, t, host) {
   try {
     const m = copyOf(config);
-    bring(m, t.commit);
+    bring(m, t.commit, host);
     const v = JSON.parse(RR().git(m.clone, ['show', `${t.commit}:${m.src}/.claude-plugin/plugin.json`])).version;
     if (v !== t.version) return `commit ${t.commit.slice(0, 12)} holds version ${v}, not ${t.version}`;
     const TV = require('./team-versions.js');
@@ -101,8 +112,8 @@ function problem(config, t) {
 }
 // Asked before every install: the marketplace's copy stands on the target's commit, and a cached copy of that version is
 // as the commit has it. -> why not, or null
-function aim(config, t) {
-  const why = problem(config, t);
+function aim(config, t, host) {
+  const why = problem(config, t, host);
   if (why) return why;
   try {
     const m = copyOf(config);
@@ -115,73 +126,83 @@ function aim(config, t) {
 }
 
 // For break glass in the job: after its opening, which carries target: { commit, version }, is on the record. -> why not, or null
-function setTarget(config, { commit, version, reason, opening, since }) {
-  const why = problem(config, { commit, version });
+function setTarget(config, { commit, version, reason, opening, since }, host = {}) {
+  const why = problem(config, { commit, version }, host);
   if (why) return why;
-  const file = path.join(stateDir(), 'target.json');
-  save(file, { commit, version, reason, opening, since });
-  const t = readTarget();
+  const file = path.join(stateDir(host), 'target.json');
+  // its own copy first: from here on it can be reached with no network
+  try { locked(host, () => { keep(copyOf(config), commit, host); save(file, { commit, version, reason, opening, since }); }); } catch (err) { return first(err); }
+  const t = readTarget(host.env, host.home);
   if (t && t.commit === commit) return null;
   fs.rmSync(file, { force: true });
   return (t && (t.ignored || t.bad)) || 'the target could not be read back';
 }
 // For break glass in the job: after its opening is closed. The next look is due at once.
-function endTarget() {
-  fs.rmSync(path.join(stateDir(), 'target.json'), { force: true });
+function endTarget({ env = process.env, home = os.homedir() } = {}) {
+  fs.rmSync(path.join(stateDir({ env, home }), 'target.json'), { force: true });
   const AU = require('./auto-upgrade.js');
-  const { lookedAt, nextAt, failures, ...rest } = AU.read(process.env, os.homedir());
-  AU.write(process.env, os.homedir(), rest);
+  const { lookedAt, nextAt, failures, ...rest } = AU.read(env, home);
+  AU.write(env, home, rest);
 }
 
 // ---- the versions that worked ----
-const DAY = 24 * 3600e3;
-const GAP = 2 * 3600e3; // passes further apart than this (the machine slept) count for nothing between them
+const HOUR = 3600e3;
+const GAP = 2 * HOUR; // passes further apart than this (the machine slept) count for nothing between them
 // One pass of a project's job, from its start: its mark is taken away at its end, so one that is found belongs to a pass
 // that broke off.
-function openPass(root) {
-  const file = path.join(stateDir(), 'passes', crypto.createHash('sha256').update(root).digest('hex').slice(0, 16));
+function openPass(root, host) {
+  const file = path.join(stateDir(host), 'passes', crypto.createHash('sha256').update(root).digest('hex').slice(0, 16));
   const broke = fs.existsSync(file);
   save(file, { root });
   return { broke, close: () => fs.rmSync(file, { force: true }) };
 }
 // A pass is over. snap: the read of the host; failed: an upgrade in it failed, or the pass before broke off. A version
-// that every folder was level on for a full day of passes with none failed is kept, and so is the one before it. -> [line]
-function passed(config, { snap, failed, at }) {
-  const s = load(goodFile());
+// that every folder is level on is kept from its first such pass, once its files are compared with its commit, with the
+// longest time it ran without a failure (ran). Kept: the present one, the newest earlier one that ran for an hour, and
+// of the others the one that ran longest. -> [line]
+const passed = (config, { snap, failed, at }, host = {}) => locked(host, () => {
+  const s = load(goodFile(host));
+  const list = s.list || [];
   const folders = snap ? (snap.products || []).flatMap((p) => p.folders) : [];
   const v = snap && snap.released;
   const level = !failed && v && folders.length && !snap.products.some((p) => p.problem || p.unready) && folders.every((x) => x.installed === v);
-  if (!level) { if (s.now) save(goodFile(), { ...s, now: null }); return []; }
-  const here = require('./team-versions.js').installs(config).entries.filter((e) => e.version === v && e.sha);
-  const goes = s.now && s.now.version === v && here.some((e) => e.sha === s.now.commit);
-  const e = here.filter((x) => !goes || x.sha === s.now.commit).pop();
+  if (!level) { if (s.now) save(goodFile(host), { ...s, now: null }); return []; }
+  const TV = require('./team-versions.js');
+  const here = TV.installs(config).entries.filter((e) => e.version === v && e.sha);
+  const e = here.find((x) => x.sha === s.now) || here.pop();
   if (!e) return [];
-  const gap = goes ? Date.parse(at) - Date.parse(s.now.last) : 0;
-  s.now = goes ? { ...s.now, last: at, ran: s.now.ran + (gap > 0 && gap <= GAP ? gap : 0) } : { version: v, commit: e.sha, since: at, last: at, ran: 0 };
-  const list = s.good || [];
   const out = [];
-  if (s.now.ran >= DAY && !(list[0] && list[0].commit === e.sha)) {
+  let g = list.find((x) => x.commit === e.sha);
+  if (!g) {
     try {
       const m = copyOf(config);
-      bring(m, e.sha);
+      keep(m, e.sha, host);
       const off = unlike(m, e.sha, e.installPath);
       if (off.length) throw new Error(`its installed files differ from commit ${e.sha.slice(0, 12)}: ${off.slice(0, 3).join(', ')}`);
-      const files = path.join(stateDir(), 'good', e.sha);
-      fs.rmSync(files, { recursive: true, force: true });
-      fs.mkdirSync(files, { recursive: true });
-      for (const a of [['init', '--quiet'], ['fetch', '--quiet', '--depth=1', m.clone, e.sha], ['checkout', '--quiet', '--detach', e.sha]]) RR().git(files, a, 120e3);
-      s.good = [{ version: v, commit: e.sha, src: m.src, since: s.now.since, at, files }, ...list.filter((x) => x.commit !== e.sha)].slice(0, 2);
-      for (const x of list) if (!s.good.some((y) => y.commit === x.commit)) fs.rmSync(x.files, { recursive: true, force: true });
-      out.push(`Version ${v} worked on every folder for a full day of passes: a copy of it is kept to go back to.`);
-    } catch (err) { out.push(`Version ${v} worked for a full day, and no copy of it could be kept (${first(err)}); the next pass tries again.`); }
+      g = { version: v, commit: e.sha, src: m.src, since: at, ran: 0 };
+      out.push(`A copy of version ${v} is kept: every folder is on it.`);
+    } catch (err) { return [`No copy of version ${v} could be kept to go back to (${first(err)}); the next pass tries again.`]; }
   }
-  save(goodFile(), s);
+  const gap = s.now === g.commit ? Date.parse(at) - Date.parse(g.last) : 0;
+  g.run = s.now === g.commit ? g.run + (gap > 0 && gap <= GAP ? gap : 0) : 0;
+  Object.assign(g, { last: at, ran: Math.max(g.ran, g.run) });
+  const earlier = list.filter((x) => TV.compareVersions(x.version, v) === -1).sort((a, b) => TV.compareVersions(b.version, a.version));
+  const newest = earlier.find((x) => x.ran >= HOUR);
+  const longest = earlier.filter((x) => x !== newest).sort((a, b) => b.ran - a.ran)[0];
+  save(goodFile(host), { now: g.commit, list: [g, newest, longest].filter(Boolean) });
+  const stay = [g, newest, longest, readTarget(host.env, host.home)].map((x) => x && x.commit);
+  const gone = RR().git(keptIn(host), ['for-each-ref', '--format=%(refname)', 'refs/good']).split('\n').filter((r) => r && !stay.includes(path.basename(r)));
+  for (const r of gone) RR().git(keptIn(host), ['update-ref', '-d', r]);
+  if (gone.length) RR().git(keptIn(host), ['gc', '--quiet', '--prune=now'], 120e3);
   return out;
-}
-// The last version that worked and is not `now`, the one that runs: { version, commit, since, at, files, src } whose kept copy is
-// still as its commit has it, or null.
-function lastGood(now) {
-  return (load(goodFile()).good || []).find((g) => { try { return g.version !== now && RR().git(g.files, ['rev-parse', 'HEAD']) === g.commit && !RR().git(g.files, ['status', '--porcelain']); } catch (err) { return false; } }) || null;
+});
+// The version to go back to from `now`: the newest earlier one that ran here for an hour or more without a failure and
+// whose copy is still kept: { version, commit, src, since, last, ran (ms) }, or { none: why }.
+function lastGood(now, host = {}) {
+  const TV = require('./team-versions.js');
+  const has = (g) => { try { RR().git(keptIn(host), ['cat-file', '-e', `${g.commit}^{tree}`]); return true; } catch (err) { return false; } };
+  return (load(goodFile(host)).list || []).filter((g) => g.ran >= HOUR && TV.compareVersions(g.version, now) === -1 && TV.compareVersions(g.version, FLOOR) !== -1)
+    .sort((a, b) => TV.compareVersions(b.version, a.version)).find(has) || { none: `no version earlier than ${now} has run here for an hour without a failure, so there is none to go back to` };
 }
 
 module.exports = { FLOOR, SOURCE, readTarget, wanted, problem, aim, setTarget, endTarget, openPass, passed, lastGood };

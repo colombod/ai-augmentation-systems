@@ -117,7 +117,7 @@ function unsettled({ team, repo, clone, since, sha, paths = [], look }) {
 // file of its own, { seen: { repo: commit }, telling: { repo: { from, n } } }: a repository not in it is looked at from
 // today's commit on. `telling` is written before a message and taken away after it, so a job that is stopped in between
 // tells the same changes once more and then goes on. -> [line]
-function tellOutside({ config, roots, file, now, exec = ghExec, clock = Date.now }) {
+function tellOutside({ config, roots, file, now, env, home, exec = ghExec, clock = Date.now }) {
   const lines = [];
   const until = clock() + LOOK_MS;
   const look = {
@@ -169,7 +169,7 @@ function tellOutside({ config, roots, file, now, exec = ghExec, clock = Date.now
     } catch (err) { lines.push(`${repo}: its new changes were not compared with the review record (${String(err.message).split('\n')[0].slice(0, 160)}); the next look tries again.`); }
   };
   // while the machine is held on a version, the marketplace's copy stands on that commit and says nothing of main
-  const held = require('./version-target.js').readTarget();
+  const held = require('./version-target.js').readTarget(env, home);
   if (m && !(held && !held.ignored)) one(m.repo, () => ({ clone: m.clone, sha: git(m.clone, ['rev-parse', 'HEAD']), paths: [m.src, '.claude-plugin'] }));
   for (const root of roots) {
     let repo = '';

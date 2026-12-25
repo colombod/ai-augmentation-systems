@@ -1298,7 +1298,8 @@ const FRESH_ABOVE = 120000;
 // a second start path beside it, so it is skipped; a live session still gets the wake as a message.
 function wakeCommand(s, prompt, live, mode = 'auto', { freshAbove = FRESH_ABOVE, installed = null, prefix = null, unit = null } = {}) {
   const m = mode && mode !== 'default' ? ['--permission-mode', mode] : [];
-  const older = Boolean(installed) && require('./plugin-version.js').compare(s && s.pluginVersion, installed) === -1;
+  const c = installed ? require('./plugin-version.js').compare(s && s.pluginVersion, installed) : 0;
+  const older = c === -1 || c === 1; // or newer, on a machine that was taken back
   // the host manager's session is its unit's (delivery-host-manager.service): on an older plugin it is
   // moved onto the installed one only by a restart of that unit when idle (team-revive's stale-session
   // restart), never woken in place, as a message, a resume or a fresh session beside the unit

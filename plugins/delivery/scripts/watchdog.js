@@ -265,7 +265,7 @@ function wake(root, res, { now, dryRun, env = process.env, live, spawn = spawnWa
   const manifest = p.wakes.length ? teamOf(root) : null;
   const limitProblem = freshAboveProblem(manifest);
   // the version this job runs is the installed one (the job runs the user's current plugin, 0.43.4)
-  const installed = require('./lib/plugin-version.js').runningVersion();
+  const installed = require('./lib/version-target.js').wanted(env, home);
   if (limitProblem) lines.push(`Warning: ${limitProblem}.`);
   for (const w of p.wakes) {
     const s = res.sessions.find((x) => x.instance === w.target) || null;
@@ -276,7 +276,7 @@ function wake(root, res, { now, dryRun, env = process.env, live, spawn = spawnWa
     // a version that cannot be read holds it too. A message to a session already live starts nothing, so it goes on.
     if (!c.skip && c.mode !== 'message' && s && s.roleDir) {
       let why;
-      try { why = (versionProblem || ((dir) => require('./lib/team-versions.js').startProblem(root, dir, { config: require('./lib/team-revive.js').configDirOf(env, home) })))(s.roleDir); } catch (err) { why = `its plugin version could not be read (${String((err && err.message) || err).split('\n')[0].slice(0, 120)}), so it is not woken`; }
+      try { why = (versionProblem || ((dir) => require('./lib/team-versions.js').startProblem(root, dir, { config: require('./lib/team-revive.js').configDirOf(env, home), env, home })))(s.roleDir); } catch (err) { why = `its plugin version could not be read (${String((err && err.message) || err).split('\n')[0].slice(0, 120)}), so it is not woken`; }
       why = why || require('./lib/break-glass.js').stoppedUntil(root, w.target, { env, home, now });
       if (why) c = { skip: why };
     }
@@ -432,6 +432,7 @@ function refreshShim(root) {
   try {
     const old = fs.readFileSync(file, 'utf8');
     const was = (name) => JSON.parse(new RegExp(`^const ${name} = (.*);$`, 'm').exec(old)[1]);
+    if (!/^const AT_CONFIG = /m.test(old)) return "the watchdog's job file is left as it is: its text is not the plugin's";
     const body = shimBody(was('PROJECT'), was('AT_INSTALL'), was('AT_CONFIG'));
     if (old === body) return null;
     const why = P.linkProblem(file) || P.bodyProblem(old, { kind: 'shim', root, current: body });
@@ -820,12 +821,12 @@ function autoUpgrade(root, o) {
   const lines = upgradePass(root, o, looked);
   const { env, home, deps = {} } = o;
   // the version that every folder is on, and has worked on for a day, is kept to go back to
-  if (looked.began) { try { lines.push(...VT.passed(looked.began.conf, { snap: looked.snap, failed: looked.failed || o.broke, at: looked.began.at })); } catch (err) { lines.push(`Which version works was not recorded (${String((err && err.message) || err).split('\n')[0].slice(0, 160)}).`); } }
+  if (looked.began) { try { lines.push(...VT.passed(looked.began.conf, { snap: looked.snap, failed: looked.failed || o.broke, at: looked.began.at }, { env, home })); } catch (err) { lines.push(`Which version works was not recorded (${String((err && err.message) || err).split('\n')[0].slice(0, 160)}).`); } }
   if (!looked.roots) return lines;
   // after the installs, with the host's upgrade lock given back: nothing waits for it
   let said;
   try {
-    said = RR.tellOutside({ config: looked.config, roots: looked.roots(), file: path.join(require('./lib/host-manager.js').stateDir(env, home), 'outside-changes.json'), now: looked.at, ...(deps.gh ? { exec: deps.gh } : {}), ...(deps.clock ? { clock: deps.clock } : {}) });
+    said = RR.tellOutside({ config: looked.config, env, home, roots: looked.roots(), file: path.join(require('./lib/host-manager.js').stateDir(env, home), 'outside-changes.json'), now: looked.at, ...(deps.gh ? { exec: deps.gh } : {}), ...(deps.clock ? { clock: deps.clock } : {}) });
     if (said.length) require('./lib/watchdog.js').log(root, { type: 'upgrade', result: 'compared', at: looked.at, lines: said.slice(0, 40) });
   } catch (err) { said = [`New changes on main were not compared with the review record (${String((err && err.message) || err).split('\n')[0].slice(0, 160)}); the next look tries again.`]; }
   return [...lines, ...said];
@@ -841,7 +842,7 @@ function upgradePass(root, { env, home, now, dryRun, deps = {} }, looked) {
   const at = now || new Date().toISOString();
   const conf = R.configDirOf(env, home);
   const lines = [];
-  const held = require('./lib/version-target.js').readTarget();
+  const held = require('./lib/version-target.js').readTarget(env, home);
   const target = held && held.commit ? held : null;
   if (held && !target) lines.push(`Upgrade: ${held.bad || held.ignored}.`);
   // the retry delay is not for a version the owner went back to
@@ -851,8 +852,8 @@ function upgradePass(root, { env, home, now, dryRun, deps = {} }, looked) {
     let state = AU.read(env, home, at);
     const t = TV.productRoots({ own: root, all: true, hostManager: true, deps: { env, home } });
     const live = deps.live !== undefined ? deps.live : liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env);
-    const loadedOf = deps.loadedOf || TV.loadedVersion(conf, { loadedInstalled: R.loadedInstalled });
-    const readHost = () => { looked.snap = null; looked.snap = (deps.read || TV.snapshot)({ roots: t.roots, config: conf, live, loadedOf }); return looked.snap; };
+    const loadedOf = deps.loadedOf || TV.loadedVersion(conf, { loadedInstalled: R.loadedInstalled, env, home });
+    const readHost = () => { looked.snap = null; looked.snap = (deps.read || TV.snapshot)({ roots: t.roots, config: conf, env, home, live, loadedOf }); return looked.snap; };
     looked.began = { at, conf };
     let snap;
     // a read that fails must not keep the look from bringing in what repairs it
@@ -1233,9 +1234,9 @@ function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, ro
     const passSd = require('./lib/service-directory.js').passFetch((hostUnit || {}).sdFetch);
     // the kicks that started this run (lib/kick.js) are taken before the record is read: one dropped
     // after this point starts the next pass, so nothing it announces is missed
-    // what a pass that broke off leaves behind is found by the next one
+    // what a pass that broke off leaves behind is found by the next one; a test names the home it is written in
     let mark = null;
-    if (cmd === 'run' && first && !o.dryRun) { try { mark = require('./lib/version-target.js').openPass(who.root); } catch (err) { /* the pass goes on without it */ } }
+    if (cmd === 'run' && first && !o.dryRun && (givenHome || !require('./lib/service-directory.js').isTestRun({ ...process.env, ...env }))) { try { mark = require('./lib/version-target.js').openPass(who.root, { env, home }); } catch (err) { /* the pass goes on without it */ } }
     const kicked = cmd !== 'check' && !o.dryRun ? KICK.take(who.root) : [];
     // what the owner asked for by break glass comes first; whatever goes wrong there never stops the pass
     let glassed = [];

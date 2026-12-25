@@ -221,15 +221,15 @@ function gather(root, team, { env = process.env, now, bd, live, prs, alive, host
     rows: R.ledger(root),
     alive: alive || serverAlive,
     // the installed plugin: the host job runs it (watchdog.js autoUpgrade)
-    installed: installed !== undefined ? installed : VT.wanted(),
-    held: Boolean((VT.readTarget() || {}).commit), // the machine is held on a version: a session on any other is old
+    installed: installed !== undefined ? installed : VT.wanted(env, home),
+    held: Boolean((VT.readTarget(env, home) || {}).commit), // the machine is held on a version: a session on any other is old
     serverOf: server || serverOf,
     // the version a session loaded, from the folder's install history at its process start (lib/team-versions.js
     // loadedVersion); a test run, or one that injects only `loaded`, keeps the roster's reading (its pids are no processes)
-    loadedVersion: loadedVersion !== undefined ? loadedVersion : (loaded || require('./lib/service-directory.js').isTestRun({ ...process.env, ...env })) ? undefined : ((dir, open) => require('./lib/team-versions.js').loadedVersion(config, { loadedInstalled })({ dir }, open, installed !== undefined ? installed : VT.wanted())),
+    loadedVersion: loadedVersion !== undefined ? loadedVersion : (loaded || require('./lib/service-directory.js').isTestRun({ ...process.env, ...env })) ? undefined : ((dir, open) => require('./lib/team-versions.js').loadedVersion(config, { loadedInstalled })({ dir }, open, installed !== undefined ? installed : VT.wanted(env, home))),
     // the instance of the session that runs this pass: a unit-served session is never restarted from inside itself
     callerInstance: env.DELIVERY_ROLE || null,
-    loadedInstalled: loaded || ((dir, pid) => loadedInstalled(config, installed !== undefined ? installed : VT.wanted(), dir, pid)),
+    loadedInstalled: loaded || ((dir, pid) => loadedInstalled(config, installed !== undefined ? installed : VT.wanted(env, home), dir, pid)),
     // the user unit that serves a role directory (lib/team-revive.js remoteControlUnitFor), under home
     // and whether it is the plugin's own (lib/team-revive.js unitServing)
     unitOf: unitOf || ((dir) => R.unitServing(dir, { home })),
@@ -500,7 +500,7 @@ function revivePass(root, team, { start = false, dryRun = false, env = process.e
   // No start from a role folder on a different plugin version than the team's newest, or with none installed (owner
   // rule, 2026-12-21: mixed versions are never allowed): the missing role is held, with the command that fixes it.
   // A version that cannot be read holds it too. The same read serves check and a dry run, so they say it as well.
-  const versionProblem = deps.versionProblem || ((dir) => require('./lib/team-versions.js').startProblem(root, dir, { config: deps.configDir || R.configDirOf(env, deps.home) }));
+  const versionProblem = deps.versionProblem || ((dir) => require('./lib/team-versions.js').startProblem(root, dir, { config: deps.configDir || R.configDirOf(env, deps.home), env, home: deps.home }));
   // A restart asks the same, and also whether the watchdog's last upgrade held the project back (heldBack): a session
   // that runs is left as it is, not brought back in a mode or from a folder that nobody has put right.
   for (const i of [...a.missing, ...(a.stale || []).map((x) => ({ roleDir: x.roleDir, stale: x.stale }))]) {

@@ -83,10 +83,10 @@ function uncovered(config) {
 // directory in the plugin cache. -> { version, from } | { unknown: why }. Refresh the marketplace first
 // (upgrade-teams.js does) or this is what was fetched last. While the machine is held on a version (lib/version-target.js)
 // that is the answer, with `target`; a target that cannot be read makes the release unknown.
-function released(config) {
-  const held = require('./version-target.js').readTarget();
+function released(config, { env, home } = {}) {
+  const held = require('./version-target.js').readTarget(env, home);
   if (held && held.commit) return { version: held.version, from: 'the version the owner went back to', target: held };
-  return held && held.bad ? { unknown: held.bad } : marketplaceVersion(config);
+  return held && held.bad ? { unknown: held.bad, bad: true } : marketplaceVersion(config);
 }
 function marketplaceVersion(config) {
   const known = readJson(path.join(config, 'plugins', 'known_marketplaces.json'));
@@ -192,7 +192,7 @@ const upgradeCommand = (root, pluginRoot = PV.PLUGIN_ROOT) => `node ${path.join(
 // must be on the released version (when the release cannot be read: the newest installed across the team's
 // folders): a team never runs on two versions.
 // Fails closed: a record, a team or a version that cannot be read is a reason.
-function startProblem(root, dir, { config, pluginRoot } = {}) {
+function startProblem(root, dir, { config, pluginRoot, env, home } = {}) {
   const fix = upgradeCommand(root, pluginRoot);
   const i = installs(config);
   if (i.unreadable) return `the plugin install record cannot be read (${i.unreadable}), so which version ${dir} runs is not known and no session is started from it; fix: ${fix}`;
@@ -204,7 +204,8 @@ function startProblem(root, dir, { config, pluginRoot } = {}) {
   if (!mine || !mine.version) return `the delivery plugin is not installed for ${dir} (local scope), so no session is started from it; fix: ${fix}`;
   if (!validVersion(mine.version)) return `the install for ${dir} names a version that is not read (${JSON.stringify(mine.version)}), so no session is started from it; fix: ${fix}`;
   // the release is the reference when it is known; else the newest install across the team's folders
-  const rel = released(config);
+  const rel = released(config, { env, home });
+  if (rel.bad) return null; // which version is the right one is not known: no start is refused for it
   const versions = f.folders.map((x) => (folderInstall(i.entries, x.dir) || {}).version).filter(Boolean);
   const newest = rel.version || newestOf([...versions, mine.version]);
   const c = compareVersions(mine.version, newest);
@@ -282,11 +283,11 @@ const retiredHeld = (x) => (x.session ? `a session is still open there (${x.sess
 // how a folder whose role runs no more is named: retired in team.json, or no longer in it
 const retiredText = (x) => (x.gone ? 'no longer in team.json' : 'retired in team.json');
 const loadedText = (v) => (v === PV.OLDER_UNRECORDED ? 'an older version (not recorded)' : v);
-function snapshot({ roots, config, live, loadedOf = () => null, unitOf = () => null, pluginRoot, narrow = false }) {
+function snapshot({ roots, config, live, loadedOf = () => null, unitOf = () => null, pluginRoot, narrow = false, env, home }) {
   const problems = [];
   const i = installs(config);
   if (i.unreadable) problems.push(i.unreadable);
-  const rel = released(config);
+  const rel = released(config, { env, home });
   if (rel.unknown) problems.push(`the released version cannot be read: ${rel.unknown}`);
   const found = !narrow && i.entries ? discover(i.entries) : { recorded: [], projectFolders: [], strays: [], stale: [], unresolved: [] };
   for (const u of found.unresolved) problems.push(`${u.dir}: listed in the install record, and ${u.why}`);
@@ -457,7 +458,7 @@ function productRoots({ own, project, all, hostManager = false, deps = {} }) {
 // the version never recorded: the roster's plugin_version says what a session registered, not what it loaded,
 // and is not read); null when nothing tells.
 // startOf(pid): the process start in ms, for a session list that gives no startedAt (none: the legacy reading).
-function loadedVersion(config, { loadedInstalled, startOf = null }) {
+function loadedVersion(config, { loadedInstalled, startOf = null, env, home }) {
   return (folder, session, installed) => {
     const began = Number.isFinite(session.startedAt) ? session.startedAt : (session.pid && startOf ? startOf(session.pid) : null);
     const hist = installHistory(folder.dir);
@@ -467,7 +468,7 @@ function loadedVersion(config, { loadedInstalled, startOf = null }) {
     const last = hist[hist.length - 1];
     const put = own && own.version && Number.isFinite(own.updatedAt) && last && own.version !== last.version && own.updatedAt > Date.parse(last.at) ? [{ version: own.version, at: own.updatedAt }] : [];
     // the older of the two; while the machine is held on a version, the one that is not that version
-    const target = (require('./version-target.js').readTarget() || {}).version;
+    const target = (require('./version-target.js').readTarget(env, home) || {}).version;
     const older = (a, b) => (a && (compareVersions(a, b) === -1 ? a !== target : target && b === target) ? a : b);
     if (Number.isFinite(began) && hist.length) {
       const inForce = (list, when) => list.filter((h) => new Date(when(h)).getTime() <= began).pop();

@@ -80,7 +80,10 @@ function installOf(root, team, { readFile, configDir }) {
   const all = [];
   for (const key of keys) for (const e of [].concat(plugins[key] || [])) if (e && typeof e === 'object' && e.gitCommitSha) all.push({ key, e });
   if (!all.length) return { unavailable: `the install record has no install of a plugin from ${repo}` };
-  all.sort((a, b) => rank(a.e) - rank(b.e) || -(compare(a.e.version, b.e.version) || 0) || byStr(a.key, b.key) || byStr(String(a.e.gitCommitSha), String(b.e.gitCommitSha)));
+  // on a machine that was taken back, a folder left on the newer version does not speak for it
+  const held = (require('./version-target.js').readTarget() || {}).version;
+  const off = (x) => Number(Boolean(held) && x.key.startsWith('delivery@') && x.e.version !== held);
+  all.sort((a, b) => off(a) - off(b) || rank(a.e) - rank(b.e) || -(compare(a.e.version, b.e.version) || 0) || byStr(a.key, b.key) || byStr(String(a.e.gitCommitSha), String(b.e.gitCommitSha)));
   const { key, e } = all[0];
   const market = markets[key.split('@')[1]] || {};
   return { key, version: e.version || null, sha: e.gitCommitSha, clone: market.installLocation || null, file };

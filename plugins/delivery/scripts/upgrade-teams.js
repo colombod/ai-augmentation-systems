@@ -180,13 +180,13 @@ function upgrade(o, { clock = Date.now, env = process.env, cwd = process.cwd(), 
   const runOpts = { ...(run ? { run } : {}), ...(bin ? { bin } : {}), outside, ...(identity ? { identity } : {}) };
 
   // 1. the release, or the version the owner went back to
-  const hold = VT.readTarget();
+  const hold = VT.readTarget(env, home);
   const target = hold && hold.commit ? hold : null;
   if (hold && hold.ignored) say(hold.ignored);
   if (o.dryRun) say('dry run: the marketplace is not refreshed and nothing is installed, prepared or restarted');
   else if (o.restartOnly) say('restart pass: no refresh, install or prepare, only the sessions on an older version');
   else if (target || (hold && hold.bad)) {
-    const why = target && VT.aim(conf, target);
+    const why = target && VT.aim(conf, target, { env, home });
     if (why) { say(`the machine is to be on ${target.version} and cannot be brought there: ${why}; no folder was changed`); return { code: 1, lines, failed: [...failed, { folder: `go back to ${target.version}`, why }], waiting }; }
     say('the marketplace is not refreshed while the machine is held on a version');
   } else {
@@ -194,14 +194,14 @@ function upgrade(o, { clock = Date.now, env = process.env, cwd = process.cwd(), 
     if (!rf.ok) { say(`the marketplace was not refreshed: ${rf.why}; no folder was changed, so what is released is not known`); return { code: 1, lines, failed: [...failed, { folder: 'marketplace', why: rf.why }], waiting }; }
     say(`marketplace refreshed${rf.said ? `: ${rf.said}` : ''}`);
   }
-  const rel = TV.released(conf);
+  const rel = TV.released(conf, { env, home });
   if (rel.unknown) { say(`the released version cannot be read: ${rel.unknown}; no folder was changed`); return { code: 1, lines, failed: [...failed, { folder: 'marketplace', why: rel.unknown }], waiting }; }
   say(`released: ${rel.version} (${rel.from})`);
 
   // 2. and 3. each role folder the host holds, the caller's own last: the manifests' and every one the install record lists
   const items = [];
   const left = [];
-  let found = TV.snapshot({ roots: t.roots, config: conf, live: [], narrow });
+  let found = TV.snapshot({ roots: t.roots, config: conf, env, home, live: [], narrow });
   // the host manager's run, and one outside a role session, act on everything; a Chief of Staff's on its own project
   // and the products it serves: the rest is named and left to that product's own Chief of Staff or the host run
   const actsOnAll = narrow || outside || who.roleId === 'host-manager';
@@ -211,7 +211,7 @@ function upgrade(o, { clock = Date.now, env = process.env, cwd = process.cwd(), 
   if (!o.dryRun && !o.restartOnly && !o.followed) {
     const fp = followProjects(found.products.map((p) => p.root).filter((r) => !mine || mine.has(real(r))), { env, live: liveNow, allowBypass: !unattended });
     fp.lines.forEach(say);
-    if (fp.projects.some((p) => p.state === 'updated')) found = TV.snapshot({ roots: t.roots, config: conf, live: [], narrow });
+    if (fp.projects.some((p) => p.state === 'updated')) found = TV.snapshot({ roots: t.roots, config: conf, env, home, live: [], narrow });
   }
   const leftTo = 'left to that product\'s own Chief of Staff or the watchdog\'s host run';
   for (const u of found.unresolved || []) {
@@ -249,7 +249,7 @@ function upgrade(o, { clock = Date.now, env = process.env, cwd = process.cwd(), 
   const stopped = new Set(); // the projects whose install failed: the next one there would most likely fail, or hang, as well
   const stop = (root) => { if (!target) stopped.add(root); }; // going back, every folder is tried
   // asked before each install: the target is still the one this run began with, and the marketplace's copy stands on it
-  const offTarget = () => (JSON.stringify(VT.readTarget()) !== JSON.stringify(hold) ? 'which version this machine is held on changed during this run' : target && VT.aim(conf, target));
+  const offTarget = () => (JSON.stringify(VT.readTarget(env, home)) !== JSON.stringify(hold) ? 'which version this machine is held on changed during this run' : target && VT.aim(conf, target, { env, home }));
   // a team.json that newly gives every session bypassPermissions is applied by a person's own run, never by the watchdog's or a role session's
   if (unattended) for (const root of new Set(items.map((x) => x.root))) { const why = TV.bypassHeld(root); if (why) { failed.push({ folder: root, why, team: root }); say(`${root}: ${why}`); } }
   const whole = new Set(failed.map((f) => f.team));
@@ -293,12 +293,12 @@ function upgrade(o, { clock = Date.now, env = process.env, cwd = process.cwd(), 
       if (verb) {
         const off = offTarget();
         if (off) { failed.push({ folder: tag, why: off, team: it.root }); say(`${tag}: not changed: ${off}`); continue; }
-        const code = PL.main([verb, '--dir', it.dir], { env, cwd, out: outLine, err: outLine, ...runOpts });
+        const code = PL.main([verb, '--dir', it.dir], { env, cwd, out: outLine, err: outLine, ...runOpts, offline: Boolean(target) });
         if (code) { failed.push({ folder: tag, why: `plugin-local.js ${verb} exited ${code}`, team: it.root }); stop(it.root); say(`${tag}: ${verb} FAILED (exit ${code})`); continue; }
         const i1 = TV.installs(conf);
         const r1 = i1.entries ? TV.folderInstall(i1.entries, it.dir) : null;
         if (!r1 || r1.version !== rel.version) { failed.push({ folder: tag, why: `after the ${verb} the folder holds ${r1 && r1.version ? r1.version : 'no install'}, not ${rel.version}`, team: it.root }); stop(it.root); say(`${tag}: ${verb} ran but the folder holds ${r1 && r1.version ? r1.version : 'no install'}, not ${rel.version}`); continue; }
-        const unlike = target && VT.aim(conf, target);
+        const unlike = target && VT.aim(conf, target, { env, home });
         if (unlike) { failed.push({ folder: tag, why: unlike, team: it.root }); say(`${tag}: ${verb} FAILED: ${unlike}`); continue; }
         say(`${tag}: ${verb === 'install' ? 'installed' : cmp === 1 ? 'taken back to' : 'updated'} ${rel.version}`);
       } else say(`${tag}: already on ${rel.version}`);
@@ -309,7 +309,8 @@ function upgrade(o, { clock = Date.now, env = process.env, cwd = process.cwd(), 
       const now = TV.folderInstall(TV.installs(conf).entries || [], it.dir);
       step = 'prepare-role';
       const p = prepare(now && now.installPath);
-      p.prepareRole({ projectRoot: it.root, instance: it.instance, teamDir: path.dirname(it.dir), pluginRoot: p.pluginRoot, env, refresh: true, ...(identity ? { identity } : {}) });
+      const done = p.prepareRole({ projectRoot: it.root, instance: it.instance, teamDir: path.dirname(it.dir), pluginRoot: p.pluginRoot, env, refresh: true, ...(identity ? { identity } : {}) });
+      for (const w of ((done && done.files) || []).filter((x) => /^warning: /.test(x))) say(`${tag}: ${w}`);
       const pw = TV.preparedWith(it.dir);
       // prepare-role runs from the copy Claude Code loads in that folder, whose rules must be the ones written; when that
       // copy is not the released content (an old copy filed under the same version) the marker shows it, and it is said
@@ -333,7 +334,7 @@ function upgrade(o, { clock = Date.now, env = process.env, cwd = process.cwd(), 
   // 4. the sessions on an old version: restarted when idle, the caller's own never here
   const unitOf = reviveDeps.unitOf || ((d) => R.remoteControlUnitFor(d, { home }));
   const now = liveNow();
-  const snap = TV.snapshot({ roots: t.roots, config: conf, live: now, narrow, unitOf, loadedOf: reviveDeps.loadedOf || TV.loadedVersion(conf, { loadedInstalled: require('./team-revive.js').loadedInstalled }) });
+  const snap = TV.snapshot({ roots: t.roots, config: conf, env, home, live: now, narrow, unitOf, loadedOf: reviveDeps.loadedOf || TV.loadedVersion(conf, { loadedInstalled: require('./team-revive.js').loadedInstalled, env, home }) });
   // going back: every folder that still has another version, whatever held it, with the sessions open in it
   const inside = require('./lib/one-session.js').inside;
   const remains = !target ? [] : (TV.installs(conf).entries || []).filter((e) => e.scope === 'local' && e.projectPath && e.version !== target.version && fs.existsSync(e.projectPath) && !(found.strays || []).some((x) => same(x.dir, e.projectPath))).map((e) => {
