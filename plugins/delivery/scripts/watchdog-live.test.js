@@ -422,3 +422,60 @@ test('a role that goes on writing while its item says nothing is said past three
   // one that stopped is a stall, and one that waits for an answer has its own line: never both
   for (const [at, status, kind] of [[NOW - 7 * H, 'idle', 'quiet'], [NOW - 3 * H, 'waiting', 'waits'], [NOW - 40 * MIN, 'idle', 'assigned']]) assert.deepEqual(run(7, at, status).r.stalls.map((s) => s.kind), [kind]);
 });
+
+test('after an update a role is woken only where something waits for it; the others are one line together, and a session that is gone still shows', () => {
+  const at = NOW - 15 * MIN;
+  const cos = 'chief-of-staff';
+  // the update restarted these at `at`; each has an open session with no turn since. more: what waits
+  const after = ({ beads = [], sessions = {}, rows = {}, facts = {}, tell } = {}) => {
+    const h = team(beads);
+    if (tell) require('./lib/inbox.js').queue(h.root, { to: tell, from: 'x', summary: 's', message: 'look at this', at: iso(NOW - 5 * MIN) });
+    const live = [];
+    for (const i of [DM, 'builder-1', 'builder-2', cos]) {
+      fs.mkdirSync(h.roleDir(i), { recursive: true });
+      require('./lib/team-revive.js').record(h.root, { type: 'restart', at: iso(at), instance: i, pid: 1, session_id: `session_${i}`, from: '0.1.0', to: '0.2.0', ...rows[i] });
+      wrote(h, i, `s-${i}`, at + 6e3, [say(NOW - 9 * H)]);
+      if (sessions[i] !== null) live.push(open(h, i, `s-${i}`, sessions[i] || 'idle', at + 4e3));
+    }
+    const r = check(h, live, facts);
+    return { r, started: r.stalls.filter((s) => s.kind === 'started').map((s) => s.target), wakes: WD.plan(r, { root: h.root, now: iso(NOW), alive: () => false }).wakes, text: lines(r) };
+  };
+  const calm = (...who) => `Restarted with no turn since: ${who.join(', ')}. No work they can take, no message and no lost run waits for them, so they are not woken.`;
+  const none = after();
+  assert.deepEqual([none.r.stalls, none.wakes], [[], []]);
+  assert.equal(none.text, `No stall: work is moving.\n${calm(DM, 'builder-1', 'builder-2', cos)}`);
+  // work it can move, a lost run, a message: that role alone, in one wake; the rest stay on the line
+  const one = (o, who, also) => {
+    const x = after(o);
+    assert.deepEqual(x.wakes.map((w) => w.target), [who], x.text);
+    assert.deepEqual(x.started, [who]);
+    assert.equal(x.wakes[0].prompt.split('has had no turn yet').length, 2, 'told of its restart once');
+    assert.match(x.wakes[0].prompt, also);
+    assert.ok(x.text.endsWith(calm(...[DM, 'builder-1', 'builder-2', cos].filter((i) => i !== who))), x.text);
+  };
+  one({ beads: [held('ex-a')] }, 'builder-1', /ex-a is assigned to you and waiting/);
+  one({ rows: { 'builder-1': { cut: ['Run the suite'] } } }, 'builder-1', /cut off what you had going in the background: Run the suite/);
+  one({ tell: 'builder-2' }, 'builder-2', /look at this/);
+  // what an earlier wake told a role comes again at its own pace, not at each update; a role that was down is told all
+  const lead = (type, told) => { const r = WD.stalls({ now: iso(NOW), beads: [held('ex-a', 'builder-1', { notes: 'Blocked: waits for a key', updated_at: iso(NOW - 5 * H), created_at: iso(NOW - 5 * H) })], wakes: told ? [{ at: iso(NOW - 3 * H), keys: told }] : [], starts: [{ type, instance: DM, at: iso(at) }], sessions: [{ instance: DM, role: DM, open: 'idle', lastTurn: NOW - 2 * H, lastActive: at }] }); return [r.stalls.map((s) => s.kind), r.calm]; };
+  const key = WD.stalls({ now: iso(NOW), beads: [held('ex-a', 'builder-1', { notes: 'Blocked: waits for a key', updated_at: iso(NOW - 5 * H), created_at: iso(NOW - 5 * H) })], sessions: [{ instance: DM, role: DM }] }).stalls[0].key;
+  assert.match(key, /^blocked:ex-a:/);
+  assert.deepEqual(lead('restart'), [['started', 'quiet'], undefined]);
+  assert.deepEqual(lead('restart', [key]), [['quiet'], undefined], 'its own line says it, and the one line does not say that nothing waits');
+  assert.deepEqual(lead('start', [key]), [['started', 'quiet'], undefined]);
+  // work nobody can move, or that waits for its review, is nothing to wake its holder for
+  assert.deepEqual(after({ beads: [held('ex-a', 'builder-1', { notes: `Blocked: waits for a key ${iso(NOW - 30 * MIN)}` })] }).started, []);
+  // restarted minutes ago, so the rules that wait ten minutes are silent yet: what waits still counts
+  const soon = (beads, ready = []) => WD.stalls({ now: iso(NOW), beads, ready, starts: [{ type: 'restart', instance: 'builder-1', at: iso(NOW - 5 * MIN) }], sessions: [{ instance: 'builder-1', role: 'builder', open: 'idle', lastTurn: NOW - H, lastActive: NOW - 5 * MIN }] });
+  const story = { id: 'ex-s', status: 'open', labels: ['story'], updated_at: iso(NOW - H) };
+  assert.deepEqual(soon([held('ex-a')]).stalls.map((s) => s.kind), ['started']);
+  assert.deepEqual(soon([story, held('ex-z', 'builder-9')], [story]).stalls.map((s) => s.kind), ['started']);
+  assert.deepEqual(soon([held('ex-z', 'builder-9')]).stalls, []);
+  // a session that ended at its start, and one nobody could look for, are told and handled as before
+  const dead = after({ sessions: { 'builder-1': null } });
+  assert.deepEqual([dead.started, dead.wakes.map((w) => w.target)], [['builder-1'], ['builder-1']]);
+  assert.match(dead.text, /^Started with no turn: builder-1 was started by the team revive at .* and has done nothing since\.$/m);
+  assert.ok(dead.text.endsWith(calm(DM, 'builder-2', cos)), dead.text);
+  // one in its first turn is on neither
+  assert.ok(after({ sessions: { [cos]: 'busy' } }).text.endsWith(calm(DM, 'builder-1', 'builder-2')));
+});

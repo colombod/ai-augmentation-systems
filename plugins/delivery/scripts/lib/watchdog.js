@@ -515,11 +515,13 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
     return Number.isFinite(w) && a >= w && a - w <= WAKE_TIMEOUT_H * 3600e3 ? -Infinity : a;
   };
   const busyWith = (b, h) => b.status === 'open' && beads.some((x) => x && x.id !== b.id && x.status === 'in_progress' && !waitingEvidence(x) && typeOf(x) !== 'epic' && (holderOf(x, list) || {}).instance === h.instance);
-  for (const b of beads.filter((x) => x && x.assignee && !held(x) && !waiting.has(x.id) && !waitingEvidence(x) && typeOf(x) !== 'epic'
-    && (x.status === 'in_progress' || (x.status === 'open' && readySet.has(x.id))))) {
+  const assigned = beads.filter((x) => x && x.assignee && !held(x) && !waiting.has(x.id) && !waitingEvidence(x) && typeOf(x) !== 'epic'
+    && (x.status === 'in_progress' || (x.status === 'open' && readySet.has(x.id))));
+  const movable = (b, h) => !(reviewing(b) || busyWith(b, h) || blocked(b));
+  for (const b of assigned) {
     const h = holderOf(b, list);
     if (!h || h.unread || limited.has(h.instance) || (h.waitUntil && h.waitUntil > t)) continue;
-    if (reviewing(b) || busyWith(b, h) || blocked(b)) continue;
+    if (!movable(b, h)) continue;
     const quiet = (t - (Number.isFinite(h.lastActive) ? h.lastActive : -Infinity)) / 60000;
     if (!(quiet > ASSIGNED_IDLE_MIN)) continue;
     // an open bead must still be one its holder may claim: bd ready knows nothing of a red main, which
@@ -538,7 +540,8 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
   // (lib/team-revive.js, a start row in revive.ndjson) comes up with no turn and sat idle with ready work.
   // Its newest start, once it has had time to come up and while the session has not been active since,
   // is a handover: one wake, keyed on that start, carrying the first turn (wakePrompt). An older start is
-  // the revive's own to retry, not a first turn.
+  // the revive's own to retry, not a first turn. An update restarts every role, so one whose session is open and for
+  // whom nothing waits is not woken for it: that is decided below, once all that waits is known (idleStarts).
   const newestStart = new Map();
   for (const r of starts || []) {
     // a restart onto the installed plugin (lib/team-revive.js staleOf) also brings a session up with no turn
@@ -820,7 +823,19 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
       plain: r.step === 'deploy' ? 'A merged item is handed to the Delivery Manager to deploy.' : 'A deployed item is handed to the Delivery Manager for its check on the customer\'s app.',
       detail: `${r.step} handed to ${target} at ${r.at}`, prompt: HO.prompt(r, b) });
   }
-  return { stalls: out, quiet, handoffsDone };
+  // a started session with no turn is woken when a run was cut off, when it holds work it can move, when a ready item is
+  // left for a builder, or when anything here wakes it; after an update's restart only by what no wake told it yet, since
+  // the rest comes again at its own pace. A session that is not open, or not known to be, died at its start or never came
+  // up: that is told and handled as a stall.
+  const others = (h) => out.filter((s) => s.kind !== 'started' && s.target === h.instance && s.due && !s.noWake);
+  const waitsFor = (h) => { const r = newestStart.get(h.instance); return Boolean(Array.isArray(r.cut) && r.cut.length)
+    || others(h).some((s) => r.type === 'start' || !carriedKeys.has(s.key))
+    || assigned.some((b) => (holderOf(b, list) || {}).instance === h.instance && movable(b, h) && (b.status === 'in_progress' || claimable(b))); };
+  const offered = (h) => { if (h.role === 'builder' && !holdsWork(h)) while (nextOffer < offer.length) if (claimable(offer[nextOffer++])) return true; return false; };
+  const idleStarts = out.filter((s) => s.kind === 'started').map((s) => ({ s, h: list.find((x) => x && x.instance === s.target) })).filter(({ h }) => h.open && !waitsFor(h) && !offered(h));
+  // one that has its own lines above is not on this one
+  const calm = idleStarts.filter(({ h }) => h.open === 'idle' && !others(h).length).map(({ h }) => h.instance);
+  return { stalls: out.filter((s) => !idleStarts.some((x) => x.s === s)), quiet, handoffsDone, ...(calm.length ? { calm: `Restarted with no turn since: ${calm.join(', ')}. No work they can take, no message and no lost run waits for them, so they are not woken.` } : {}) };
 }
 
 // what a read could not see, in lines: said wherever its stalls are shown, so a failed read never looks like none

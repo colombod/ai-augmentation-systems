@@ -1902,7 +1902,11 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   minutes to six hours old, whose session has taken no turn since (no reply in its transcript after the
   start; its own registration moving `last_seen` or touching the transcript does not count), wakes
   that session once (keyed on the start) with the first turn, not held by the hourly stall gate
-  (hjx.1.6.12, hjx.1.6.12.2).
+  (hjx.1.6.12, hjx.1.6.12.2), when something waits for it: a run the restart cut off, work it can move, a ready
+  item for a builder, or anything else this pass has for it (a message, a handoff, a stall). An update restarts
+  every role, so after a restart a stall that an earlier wake told it does not count: it comes again at its own pace. The ones whose session is open and for whom nothing waits are named together on one line
+  ("Restarted with no turn since: ...") and are not woken. A session that is not open, or not known to be,
+  died at its start or never came up: it is told and woken as before.
   The host job runs `start` at each `run`, after the wakes and never while a plugin install is held or
   under way; the sealed test runner starts none. In a role session only the Chief of Staff may run
   `start`, and its brief runs `check` each turn; the host manager may too
