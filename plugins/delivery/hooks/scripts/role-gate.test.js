@@ -601,6 +601,10 @@ test('deploy: a pause that cannot be verified or read refuses too', () => {
   const s = seat();
   teamWith(s, NAMED);
   const file = path.join(s.root, '.delivery', 'goal.json');
+  // a stopped area, a red main and "no new work" are not the owner's pause
+  const stops = [{ value: 'paused', trigger: 'ci:main' }, { value: 'paused', trigger: `andon:ev-${BEAD}-1` }];
+  fs.writeFileSync(file, JSON.stringify({ fields: { pause_triggers: stops, new_work: { value: 'off', record: 'dec-chief-of-staff-000009' } }, history: [] }));
+  assert.equal(bash(s, CHAIN), null);
   fs.writeFileSync(file, JSON.stringify({ fields: { pause: { value: 'paused', record: 'dec-chief-of-staff-000009' } } }));
   assert.match(bash(s, CHAIN), /no deploy now: a pause of the owner's is written and cannot be verified/);
   fs.writeFileSync(file, '{ not json');
