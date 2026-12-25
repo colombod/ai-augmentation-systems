@@ -335,7 +335,7 @@ function launchTeam({ projectRoot, prepared, host, permissionMode, prefix, env, 
     // 2026-12-21: mixed versions are never allowed); a version that cannot be read holds it too
     // (a dry run installs nothing, so its folders hold no install yet: the check is the real launch's)
     let versionWhy;
-    try { versionWhy = dryRun ? null : require('./lib/team-versions.js').startProblem(projectRoot, roleDir, { config: claudeConfigDir(env) }); } catch (err) { versionWhy = `its plugin version could not be read (${String((err && err.message) || err).split('\n')[0].slice(0, 120)})`; }
+    try { versionWhy = dryRun ? null : require('./lib/team-versions.js').startProblem(projectRoot, roleDir, { config: claudeConfigDir(env), env }); } catch (err) { versionWhy = `its plugin version could not be read (${String((err && err.message) || err).split('\n')[0].slice(0, 120)})`; }
     if (versionWhy) { say(`    ${instance}: not started: ${versionWhy}`); continue; }
     const args = ['-p', JOIN_PROMPT, ...(permissionMode && permissionMode !== 'default' ? ['--permission-mode', permissionMode] : []), '--name', sessionName(instance, prefix)];
     // the session's id is chosen here, so the command that opens it can be printed before it has joined
@@ -1093,7 +1093,10 @@ function installForFolder(roleDir, { env = process.env, exec } = {}) {
   const entries = (listed && listed.plugins && listed.plugins[PLUGIN_ID]) || [];
   if (entries.some((e) => e && e.scope === 'local' && e.projectPath && path.resolve(e.projectPath) === path.resolve(roleDir))) return { ok: true, out: `${PLUGIN_ID} already installed for this folder` };
   const bin = env.DELIVERY_CLAUDE_BIN || 'claude';
-  const r = (exec || run)(bin, ['plugin', 'install', PLUGIN_ID, '--scope', 'local'], { cwd: roleDir, env, timeout: 180000 });
+  // while the machine is held on a version, a new folder gets that one (lib/version-target.js)
+  const at = require('./lib/version-target.js').forInstall(claudeConfigDir(env), { env, home: env.HOME || os.homedir() });
+  if (at.why) return { ok: false, out: at.why };
+  const r = (exec || run)(bin, ['plugin', 'install', PLUGIN_ID, '--scope', 'local'], { cwd: roleDir, env: { ...env, ...at.env }, timeout: 180000 });
   return r.ok ? { ok: true, out: `${PLUGIN_ID} installed for this folder only (local scope)` } : { ok: false, out: `${bin} plugin install ${PLUGIN_ID} --scope local failed in ${roleDir}: ${String(r.err || r.out).split('\n')[0].slice(0, 300)}` };
 }
 

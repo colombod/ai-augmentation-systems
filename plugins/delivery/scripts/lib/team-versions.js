@@ -81,8 +81,14 @@ function uncovered(config) {
 
 // The version the marketplace carries now: its clone's catalog entry for the plugin, else the newest version
 // directory in the plugin cache. -> { version, from } | { unknown: why }. Refresh the marketplace first
-// (upgrade-teams.js does) or this is what was fetched last.
-function released(config) {
+// (upgrade-teams.js does) or this is what was fetched last. While the machine is held on a version (lib/version-target.js)
+// that is the answer, with `target`; a target that cannot be read makes the release unknown.
+function released(config, { env, home } = {}) {
+  const held = require('./version-target.js').readTarget(env, home);
+  if (held && held.commit) return { version: held.version, from: 'the version the owner went back to', target: held };
+  return held && held.bad ? { unknown: held.bad, bad: true } : marketplaceVersion(config);
+}
+function marketplaceVersion(config) {
   const known = readJson(path.join(config, 'plugins', 'known_marketplaces.json'));
   if (known.unreadable) return { unknown: known.unreadable };
   const loc = known.value && known.value[MARKETPLACE] && known.value[MARKETPLACE].installLocation;
@@ -174,6 +180,9 @@ function notItsFolder(dir, instance, root) {
   return `its role marker says it is ${m.value.instance} of ${m.value.project_root}`;
 }
 
+// Whether a version that compares as `c` with the one to run is old: lower than it, or, while the machine is held on a
+// version, any other.
+const isOld = (c, held) => c === -1 || Boolean(held && c === 1);
 const newestOf = (versions) => versions.filter(validVersion).sort(compareVersions).pop() || null;
 
 // The command that fixes a mixed or missing version for one product.
@@ -183,7 +192,7 @@ const upgradeCommand = (root, pluginRoot = PV.PLUGIN_ROOT) => `node ${path.join(
 // must be on the released version (when the release cannot be read: the newest installed across the team's
 // folders): a team never runs on two versions.
 // Fails closed: a record, a team or a version that cannot be read is a reason.
-function startProblem(root, dir, { config, pluginRoot } = {}) {
+function startProblem(root, dir, { config, pluginRoot, env, home } = {}) {
   const fix = upgradeCommand(root, pluginRoot);
   const i = installs(config);
   if (i.unreadable) return `the plugin install record cannot be read (${i.unreadable}), so which version ${dir} runs is not known and no session is started from it; fix: ${fix}`;
@@ -195,12 +204,13 @@ function startProblem(root, dir, { config, pluginRoot } = {}) {
   if (!mine || !mine.version) return `the delivery plugin is not installed for ${dir} (local scope), so no session is started from it; fix: ${fix}`;
   if (!validVersion(mine.version)) return `the install for ${dir} names a version that is not read (${JSON.stringify(mine.version)}), so no session is started from it; fix: ${fix}`;
   // the release is the reference when it is known; else the newest install across the team's folders
-  const rel = released(config);
+  const rel = released(config, { env, home });
+  if (rel.bad) return null; // which version is the right one is not known: no start is refused for it
   const versions = f.folders.map((x) => (folderInstall(i.entries, x.dir) || {}).version).filter(Boolean);
   const newest = rel.version || newestOf([...versions, mine.version]);
   const c = compareVersions(mine.version, newest);
-  if (c === 1) return `${dir} has the delivery plugin ${mine.version}, ahead of the release (${newest}): a team never runs on two versions, so no session is started from it; fix: ${fix}`;
-  if (c !== 0) return `${dir} has the delivery plugin ${mine.version} while the team's ${rel.version ? 'release' : 'newest install'} is ${newest}: a team never runs on two versions, so no session is started from it; fix: ${fix}`;
+  if (c === 1 && !rel.target) return `${dir} has the delivery plugin ${mine.version}, ahead of the release (${newest}): a team never runs on two versions, so no session is started from it; fix: ${fix}`;
+  if (c !== 0) return `${dir} has the delivery plugin ${mine.version} while ${rel.target ? 'the version the owner went back to' : `the team's ${rel.version ? 'release' : 'newest install'}`} is ${newest}: a team never runs on two versions, so no session is started from it; fix: ${fix}`;
   return null;
 }
 
@@ -273,11 +283,11 @@ const retiredHeld = (x) => (x.session ? `a session is still open there (${x.sess
 // how a folder whose role runs no more is named: retired in team.json, or no longer in it
 const retiredText = (x) => (x.gone ? 'no longer in team.json' : 'retired in team.json');
 const loadedText = (v) => (v === PV.OLDER_UNRECORDED ? 'an older version (not recorded)' : v);
-function snapshot({ roots, config, live, loadedOf = () => null, unitOf = () => null, pluginRoot, narrow = false }) {
+function snapshot({ roots, config, live, loadedOf = () => null, unitOf = () => null, pluginRoot, narrow = false, env, home }) {
   const problems = [];
   const i = installs(config);
   if (i.unreadable) problems.push(i.unreadable);
-  const rel = released(config);
+  const rel = released(config, { env, home });
   if (rel.unknown) problems.push(`the released version cannot be read: ${rel.unknown}`);
   const found = !narrow && i.entries ? discover(i.entries) : { recorded: [], projectFolders: [], strays: [], stale: [], unresolved: [] };
   for (const u of found.unresolved) problems.push(`${u.dir}: listed in the install record, and ${u.why}`);
@@ -336,7 +346,7 @@ function snapshot({ roots, config, live, loadedOf = () => null, unitOf = () => n
   for (const p of products.filter((x) => !x.problem)) each(p, () => {
     for (const x of p.folders) {
       const c = x.installed && reference ? compareVersions(x.installed, reference) : null;
-      x.state = x.retired ? 'retired' : !x.installed ? 'no install' : c === 0 ? 'current' : c === -1 ? 'behind' : c === 1 ? 'ahead' : 'unreadable';
+      x.state = x.retired ? 'retired' : !x.installed ? 'no install' : c === 0 ? 'current' : c === -1 || (c === 1 && rel.target) ? 'behind' : c === 1 ? 'ahead' : 'unreadable';
       const project = x.kind === 'project';
       x.preparedWith = project ? null : preparedWith(x.dir);
       const sessions = project ? [] : OS.liveOf(x.instance, { roleDir: x.dir, live, prefix: x.prefix });
@@ -346,7 +356,7 @@ function snapshot({ roots, config, live, loadedOf = () => null, unitOf = () => n
         try { loaded = loadedOf(x, s, x.installed, p.root); } catch (err) { loaded = null; }
         let unit = null;
         try { unit = unitOf(x.dir) || null; } catch (err) { unit = null; }
-        x.session = { status: s.status || null, idle: s.status === 'idle', loaded, old: Boolean(loaded && reference && (loaded === PV.OLDER_UNRECORDED || compareVersions(loaded, reference) === -1)), pid: s.pid || null, sessionId: s.sessionId || null, unit };
+        x.session = { status: s.status || null, idle: s.status === 'idle', loaded, old: Boolean(loaded && reference && (loaded === PV.OLDER_UNRECORDED || isOld(compareVersions(loaded, reference), rel.target))), pid: s.pid || null, sessionId: s.sessionId || null, unit };
       } else x.session = null;
       delete x.prefix;
       const tag = `${p.name}/${x.instance}`;
@@ -448,7 +458,7 @@ function productRoots({ own, project, all, hostManager = false, deps = {} }) {
 // the version never recorded: the roster's plugin_version says what a session registered, not what it loaded,
 // and is not read); null when nothing tells.
 // startOf(pid): the process start in ms, for a session list that gives no startedAt (none: the legacy reading).
-function loadedVersion(config, { loadedInstalled, startOf = null }) {
+function loadedVersion(config, { loadedInstalled, startOf = null, env, home }) {
   return (folder, session, installed) => {
     const began = Number.isFinite(session.startedAt) ? session.startedAt : (session.pid && startOf ? startOf(session.pid) : null);
     const hist = installHistory(folder.dir);
@@ -457,7 +467,9 @@ function loadedVersion(config, { loadedInstalled, startOf = null }) {
     // an install the folder was not prepared again for (made outside upgrade-teams.js) is not in the history yet
     const last = hist[hist.length - 1];
     const put = own && own.version && Number.isFinite(own.updatedAt) && last && own.version !== last.version && own.updatedAt > Date.parse(last.at) ? [{ version: own.version, at: own.updatedAt }] : [];
-    const older = (a, b) => (a && compareVersions(a, b) === -1 ? a : b);
+    // the older of the two; while the machine is held on a version, the one that is not that version
+    const target = (require('./version-target.js').readTarget(env, home) || {}).version;
+    const older = (a, b) => (a && (compareVersions(a, b) === -1 ? a !== target : target && b === target) ? a : b);
     if (Number.isFinite(began) && hist.length) {
       const inForce = (list, when) => list.filter((h) => new Date(when(h)).getTime() <= began).pop();
       const loaded = inForce([...hist, ...put], (h) => h.at);
@@ -470,4 +482,4 @@ function loadedVersion(config, { loadedInstalled, startOf = null }) {
   };
 }
 
-module.exports = { appliedMode, bypassHeld, projectOf, retiredHeld, retiredText, notItsFolder, mismatchLine, installHistory, loadedText, compareVersions, validVersion, discover, preparedWith, loadedVersion, productRoots, PLUGIN, MARKETPLACE, KEY, installs, folderInstall, released, roleFolders, newestOf, startProblem, snapshot, lines, upgradeCommand, readJson };
+module.exports = { appliedMode, bypassHeld, projectOf, retiredHeld, retiredText, notItsFolder, mismatchLine, installHistory, loadedText, compareVersions, validVersion, discover, preparedWith, loadedVersion, productRoots, PLUGIN, MARKETPLACE, KEY, installs, folderInstall, released, roleFolders, newestOf, isOld, startProblem, snapshot, lines, upgradeCommand, readJson };
