@@ -326,6 +326,8 @@ Break glass: start the Builder of my-project
 
 Or say it in your own words, and tap Yes in the question box the session shows. The reply is one line: `Started: the Builder of my-project, 20:14. It still runs a minute later.` It lifts the limit on starts for that one role and nothing else: your pause, the plugin version and the limit on sessions hold as always. See [Break glass](reference.md#break-glass-break-glassjs).
 
+**When a new version of the plugin is wrong**, say in the same chat that you want to go back, and tap Yes in the box. Every project on the machine returns to the last version that ran here for an hour without a failure, and stays there until you say "install the newest". Your Chief of Staff tells you when it is done, and asks you when a newer version is out.
+
 ## A team without a Chief of Staff
 
 No preset leaves the Chief of Staff out. Write `team.json` and `hosts.json` yourself ([step 1](#1-write-the-team-manifest)) without the `chief-of-staff` role, commit them, and run `start.js` as usual: it keeps an existing manifest. `--launch` starts every role in it, `--keep-alive` installs the watchdog job and no Chief of Staff unit, and the last lines name the Product Manager as the role to talk to.

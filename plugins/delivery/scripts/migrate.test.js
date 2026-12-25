@@ -263,6 +263,13 @@ test('migrate: a session on an older plugin, and one never registered, are liste
   assert.match(line(text, 'role session builder'), /older session.*version not recorded.*installed is/);
   assert.match(line(text, 'role session chief-of-staff'), /not registered/);
   assert.match(text, /systemctl --user restart delivery-role-chief-of-staff-/);
+  // one on a newer version is behind only while the machine is held on an earlier one
+  fs.writeFileSync(path.join(m.root, '.delivery', 'team', 'roster.json'), JSON.stringify({ instances: { builder: { session_id: 's1', plugin_version: '99.0.0', last_seen: new Date().toISOString() } } }));
+  assert.doesNotMatch(m.report({ live }), /role session builder +older session/);
+  const VT = require('./lib/version-target.js');
+  const real = VT.readTarget;
+  VT.readTarget = () => ({ version: '0.1.0' });
+  try { assert.match(line(m.report({ live }), 'role session builder'), /older session.*runs a newer plugin/); } finally { VT.readTarget = real; }
 });
 
 // team-runtime-25: an idle session whose roster entry was last seen longer ago than the quiet time (stall_hours,

@@ -61,6 +61,9 @@ const sh = (cmd, args, timeout = 5000, o = {}) => require('child_process').execF
 
 // ---- the machine ----
 const machine = {
+  // the version the owner went back to, in one line, or null
+  held({ env, home }) { return require('./go-back.js').heldLine({ env, home }); },
+
   // the list of teams, its copies, and what the list has lost
   teams({ env, home }) {
     const HM = require('./host-manager.js');
@@ -174,7 +177,7 @@ const team = {
     const BG = require('./break-glass.js');
     const t = teamOf(root);
     const out = { served: Boolean(BG.servingJob(root, { env, home, exec: (c, a) => sh(c, a, 2500) })), say: Object.fromEntries(require('./manifest.js').expandInstances(t).map((i) => [i.instance, BG.sentence('start', t, i.instance, root)])), used: [] };
-    try { out.used = BG.openings({ env, home }).filter((o) => real(o.project) === real(root) && Date.now() - Date.parse(o.at) < 24 * BG.HOUR).map(BG.told); } catch (err) { out.unread = [{ what: 'what was done by break glass', why: `${first(err)}${err.unread ? '; a stop made by break glass may not be holding' : ''}` }]; }
+    try { out.used = BG.openings({ env, home }).filter((o) => !o.target && real(o.project) === real(root) && Date.now() - Date.parse(o.at) < 24 * BG.HOUR).map(BG.told); } catch (err) { out.unread = [{ what: 'what was done by break glass', why: `${first(err)}${err.unread ? '; a stop made by break glass may not be holding' : ''}` }]; }
     return out;
   },
 

@@ -62,13 +62,13 @@ const LEDGER = at('home', '.local', 'state', 'delivery', 'break-glass', 'ledger.
 const TARGET = at('home', '.local', 'state', 'delivery', 'host-manager', 'target.json');
 const row = (v, r) => lib(v, `require(S + '/lib/chain.js').appendEntry(${JSON.stringify(LEDGER)}, ${JSON.stringify(r)})`);
 const hold = (runs, to, id) => {
-  row(runs, { type: 'open', id, action: 'go-back', at: new Date().toISOString(), target: { commit: commits[to], version: to } });
+  row(runs, { type: 'open', id, action: 'go-back', words_key: id, at: new Date().toISOString(), target: { commit: commits[to], version: to } });
   const why = lib(runs, `console.log(VT.setTarget(${JSON.stringify(at('home', '.claude'))}, ${JSON.stringify({ commit: commits[to], version: to, reason: 'made up', opening: id, since: new Date().toISOString() })}))`);
   check(why === 'null', `the target ${to} was not set: ${why}`);
 };
 const end = (runs, id) => { row(runs, { type: 'close', id, at: new Date().toISOString() }); lib(runs, 'VT.endTarget()'); };
 const upgrade = (v) => run('node', [path.join(scripts(v), 'upgrade-teams.js')]);
-const job = () => { const r = run('node', [path.join(roots.acme, '.delivery', 'watchdog', 'job.js')]); check(r.code === 0, 'the job file failed'); return r; };
+const job = () => { const r = run('node', [path.join(roots.acme, '.delivery', 'watchdog', 'job.js')]); check(r.code === 0, `the automatic job failed, run by its job file: ${r.out.trim().slice(0, 600)}`); return r; };
 
 function tools() {
   let bin = process.env.VERSION_MOVES_CLAUDE;
@@ -150,6 +150,12 @@ const steps = {
     check(plugin('uninstall').code === 0, 'claude plugin uninstall failed');
     fs.rmSync(dir, { recursive: true });
     publish(A);
+  },
+  // the two programs a wrong release is left with, from the installed copy: when one does not load, only a terminal helps
+  'the-way-back-loads': () => {
+    const program = (what, file, args, says) => { const r = run('node', [path.join(scripts(A), file), ...args], { cwd: roots.acme }); check(r.code === 0 && says.test(r.out), `${what} (scripts/${file}) of this commit does not load or answer: ${r.out.trim().slice(0, 600)}`); };
+    program('the break glass command', 'break-glass.js', ['status'], /^Break glass was not used in the last day\.$/m);
+    program('the automatic job', 'watchdog.js', ['check'], /^No stall|^Watchdog: /m);
   },
   'up-without-a-target': () => {
     check(run('node', [path.join(clone, PLUGIN, 'scripts', 'upgrade-teams.js')]).code === 0, 'the first install by upgrade-teams.js failed');

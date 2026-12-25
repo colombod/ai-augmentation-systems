@@ -2558,10 +2558,12 @@ garden does not work: 2 problems.
 
 ### Break glass: `break-glass.js`
 
-The owner has one role started, stopped or restarted at once, from any chat of theirs on the machine, also when the Chief of Staff is down.
+The owner has one role started, stopped or restarted at once, or the whole machine taken to another version of the plugin, from any chat of theirs on the machine, also when the Chief of Staff is down.
 
 ```
 node <plugin>/scripts/break-glass.js start|stop|restart <role> --project <root> --why "<reason>"
+node <plugin>/scripts/break-glass.js go-back [<version>] --why "<reason>"
+node <plugin>/scripts/break-glass.js newest --why "<reason>"
 node <plugin>/scripts/break-glass.js status
 node <plugin>/scripts/break-glass.js close <id>
 ```
@@ -2591,8 +2593,64 @@ Either must be the owner's latest message in that chat and less than an hour old
 - **Restart:** everything a start asks is asked first, who may start sessions and whether another start is under way included; only then is the role stopped and started. A role that was down is only started. When it does not come back, the reply begins with `Down:`.
 - **The reply** says how the role is after the try, from a new look at its sessions, its last server and its unit, not from which step failed: it runs, it is `Down:`, or `Not known whether` it still runs or came up. The record, `status`, the briefing and `look.js` say the same. `It still runs a minute later` stands there only when that was read. While a try is under way, or its end was never recorded, `status`, the briefing and `look.js` say how it ended is not recorded yet.
 - **Only the role it names:** the use of break glass wakes and starts nobody else. The Chief of Staff's message about it goes with its next wake and is no reason for one.
-- **The record** is `break-glass/ledger.ndjson` in the machine's state folder of the plugin (`~/.local/state/delivery`), written before anything is changed; when it cannot be read or written, nothing is done. The Chief of Staff gets a message about each use, the next briefing says it, and `look.js` shows the last day. `close` ends an opening before its hour; it never ends a stop.
+- **The record** is `break-glass/ledger.ndjson` in the machine's state folder of the plugin (`~/.local/state/delivery`), written before anything is changed; when it cannot be read or written, nothing is done. The Chief of Staff gets a message about each use, the next briefing says it, and `look.js` shows the last day. `close` ends an opening before its hour; it never ends a stop or a held version.
 - Exit code 0 done, 1 not done, 2 wrong use, 3 the box is to be shown, or the job is not finished yet (`status` says how it ended).
+
+**The version of the plugin, for the whole machine.** `go-back` takes every project to an earlier version that worked here and holds it there; `newest` installs the newest one, and ends a hold. The words count as above, with these differences:
+
+- The sentences are `Break glass: go back to <version>` and `Break glass: install the newest version`. When the last change of the newest version is not on record as reviewed on this machine, that sentence is not enough and the box is needed; the box says so.
+- The yes names the version that is gone to. `go-back` takes the newest earlier version that ran here for an hour or more without a failure (`good.json`, below), or the one named in the command if it is kept as well. The job asks again whether it is kept and worked. When the newest version changed before the job ran, it asks again.
+- There is no box when there is nothing to do: no earlier version has worked here, the oldest kept one runs already, or the newest one does. While `FLOOR` is `null` (below) no version can be gone back to, and the command says so.
+- Words older than what was last done to the version of the machine count no more, so an old yes in another chat neither begins nor ends a hold. When the date of what was last done cannot be used (there is none, or it is ahead of the clock), nothing can be compared with it: then only a new answer to the box counts, and the box says so. Nobody but the owner ends one: `close` refuses it.
+- The job takes the lock of the automatic upgrade first and waits up to 100 seconds for it; when an update is under way longer, nothing is done and the yes stays good. The same pass then makes the installs. The reply says that it began and, when that comes in time, how it ended: on how many folders, which one failed and why, and how many sessions still run the other version. `status` exits 3 until it is over. The same command, run again meanwhile, says how it goes and uses no yes. `Not done` means that nothing was changed, or that this pass could not bring every folder there and the next one tries again; a step that failed after the change is said beside `began`. A folder that fails is tried at every pass.
+- From one hold to another, the new one stands before the earlier one is closed; when it cannot be set, the earlier one is put back.
+- A launcher, job file or role gate that somebody changed by hand would not know the hold. The box then says that such files are written anew; the old text stays beside each, as `<file>.old-<time>`.
+- When the record is damaged, nothing is installed while a hold cannot be matched. The owner's yes still works: the damaged file is kept beside the record as `ledger.ndjson.damaged-<time>`, a new record is begun, and the stops still in force are carried over. No words from before the new record count after it, for a role neither, because what the damaged one held may not all be known.
+- The owner is told once of every begin and end, whoever asked for it: one Chief of Staff of the machine (of the first project that has its own) gets a message to pass on, with the words it rests on and what to do when the owner did not ask. An open session is woken with it; nobody is started for it, and the next briefing says it.
+- While the machine is held, `status`, that Chief of Staff's briefing and the first line of `look.js` say `Held on 0.65.74 since 25 Dec, on your word; the newest is 0.65.77.` The hourly look reads what the newest is and installs nothing. When it is newer than the version that was left, and not known as not reviewed, that Chief of Staff is asked to show the owner the box for `newest`: once for each version, and at most once a day.
+- All this is done by the automatic job. If the job of an installed release cannot load, going back needs a terminal. The hourly job installs the newest release again, so follow the three parts in this order.
+
+  **First: stop the automatic jobs of ALL projects on this machine** (Linux with systemd):
+
+  1. List them: `systemctl --user list-units --all 'delivery-watchdog-*' 'delivery-host-manager-tick.*'`
+  2. Stop every timer and path, and the host manager's pass, which starts stopped jobs again:
+     `systemctl --user stop 'delivery-watchdog-*.timer' 'delivery-watchdog-*.path' delivery-host-manager-tick.timer`
+     (`delivery-host-manager-tick.timer not loaded` means there is none.)
+  3. Repeat step 1 until no `.service` shows `activating` (a run under way can still install) and no `.timer` or
+     `.path` shows `active`. If one does, do step 2 again.
+  4. Ask no session to update or restart the plugin until you are done.
+  5. After a restart of the machine or a new login, do step 2 again.
+
+  On macOS the jobs are launchd agents. Stop them all: `for f in ~/Library/LaunchAgents/com.delivery-plugin.watchdog.*.plist; do launchctl bootout gui/$(id -u) "$f"; done`
+  With cron (Linux without systemd): run `crontab -e` and put `#` in front of every line that ends in `# delivery-watchdog <id>`.
+
+  **Second: go back.**
+
+  Where `CLAUDE_CONFIG_DIR` or `XDG_STATE_HOME` is set, use that folder instead of `~/.claude` or `~/.local/state`.
+
+  1. Read the versions that worked, each with its commit: `cat ~/.local/state/delivery/host-manager/good.json`
+  2. List every folder with its own install, the role folders and any project folder:
+     `node -e 'for (const e of require(process.env.HOME + "/.claude/plugins/installed_plugins.json").plugins["delivery@ai-augmentation-systems"]) console.log(e.version, e.projectPath)'`
+  3. Go to the marketplace's copy: `cd ~/.claude/plugins/marketplaces/ai-augmentation-systems`
+  4. Fetch the commit: `git fetch --depth=1 ~/.local/state/delivery/host-manager/good.git <commit>`
+  5. Put the copy on it: `git reset --hard <commit>`
+  6. Go to a folder from step 2: `cd <folder>`
+  7. Install there: `GIT_ALLOW_PROTOCOL=none claude plugin update delivery@ai-augmentation-systems --scope local`
+  8. Do steps 6 and 7 for every folder from step 2.
+  9. Run the command of step 2 again: every line must show the version you chose. (In a wrong folder step 7 says `already at the latest version` and exits 0.)
+  10. Restart the open sessions: each keeps the version it started with.
+
+  **Third: start the jobs again, only after a repaired release is out.** They install the newest release, so started earlier they bring the broken one back.
+
+  1. Go to the units: `cd ~/.config/systemd/user`
+  2. Start them: `systemctl --user start delivery-watchdog-*.timer delivery-watchdog-*.path delivery-host-manager-tick.timer`
+     (Leave out the last name if there was none.)
+  3. Check that the timers and paths show `active`: `systemctl --user list-units 'delivery-watchdog-*'`
+
+  On macOS: `for f in ~/Library/LaunchAgents/com.delivery-plugin.watchdog.*.plist; do launchctl bootstrap gui/$(id -u) "$f"; done`
+  With cron: run `crontab -e` and take the `#` away again.
+
+  CI runs both programs from an installed copy of each release (`testing/version-moves.js`) and stops one that does not load.
 
 ### Every team on one version: `versions.js` and `upgrade-teams.js`
 
@@ -2609,8 +2667,8 @@ node <plugin>/scripts/upgrade-teams.js [--project <root>] [--dry-run] [--no-rest
 - No session is started or woken from a role folder on a different version than the released one (the newest installed across that team's folders when the release cannot be read; the `versions.js` read compares across the whole host), or with no install: `team-revive.js start` holds that role (`held: ...`), `start.js --launch` says `not started: ...`, and the watchdog's wake of a session that would start a process says `Not woken: ...`, each with the `upgrade-teams.js` command that fixes it. A version that cannot be read holds the start too. A message to a session already live starts nothing and still goes through.
 - Whole host by default: both scripts take every local-scope entry of the install record as well as the team lists (`--project` narrows and says so). A folder holding the plugin with no role marker that is a project root (it holds `.delivery/team/team.json`, where the quickstart installs it) is that project's `(project folder)`: read and upgraded like a role folder, with no `prepare-role`. A recorded folder that is neither fails with its path and the `claude plugin uninstall ... --scope local` command that removes that install; one that no longer exists is a stale record, said and not a failure. A role folder records the version it was last prepared with (`prepared_with`); the read fails one prepared with another version than the installed one. The watchdog runs the upgrade by itself when the read fails; under the owner's pause the only session it restarts is one already running and idle on an older version that the plugin's own unit serves (it starts no work).
 - Reference and exit codes. The released version, when it can be read, is the reference; a folder ahead of it (a development build) is reported as `ahead of the release (<v>)`, a failure of that folder only. When the release cannot be read the newest install is the reference and the read says so. Pre-release and build suffixes compare on the numeric core; a differing suffix is a different version. `versions.js` exits 0 (every folder on the release), 1 (teams not on one version) or 4 (the teams are on one version and only installs outside any onboarded product remain: a recorded folder that is neither a role folder nor a project folder, listed in its own section with the command the host manager can remove it with if the owner asks; it never refuses a start and never triggers the automatic upgrade). A role folder whose marker cannot be read stays a failure. A folder recorded twice takes its newest entry.
-- **The machine held on one version.** `target.json` in the host manager's state directory names a commit and a version that every folder is brought to, down as well as up, and held on until the owner ends it. No command writes it, and nothing in this version opens one yet: it is there first, because a machine can only go back to a version that knows it (`FLOOR` in `lib/version-target.js` is the lowest one). While `FLOOR` is `null` no version can be gone back to: every target file is ignored, and none is set.
-  - It counts only while an opening of break glass on the chained record names the same commit and version and is not closed. Any other file is ignored, and `upgrade-teams.js` and the watchdog's log say so. A file that cannot be read or matched stops every install, up and down, and one line says it; while that lasts no start is refused for its version, since which one is right is not known. With no file everything is as described here without it.
+- **The machine held on one version.** `target.json` in the host manager's state directory names a commit and a version that every folder is brought to, down as well as up, and held on until the owner ends it. Only the owner's words write it ([Break glass](#break-glass-break-glassjs)), through the automatic job. A machine can only go back to a version in which the owner can end the hold (`FLOOR` in `lib/version-target.js` is the lowest one; a release that writes a file in a form earlier versions cannot read raises it). A version is gone back to only when its own `FLOOR`, read from the kept commit, is a number not above its own. A release that changes `FLOOR` sets it to that release's number (a test compares it with main). While `FLOOR` is `null` no version can be gone back to: every target file is ignored, and none is set.
+  - It counts only while a `go-back` opening of break glass on the chained record, with the owner's words, names the same commit and version and is not closed. Any other file is ignored, and `upgrade-teams.js` and the watchdog's log say so. A file that cannot be read or matched stops every install, up and down, and one line says it; while that lasts no start is refused for its version, since which one is right is not known. With no file everything is as described here without it.
   - While it holds, it is the reference: `versions.js` prints it as `the version the owner went back to`, no session starts from a folder on another version, and a session on any other version, newer or older, restarts when idle. The launcher, the watchdog's job file and the role gate run a folder's install of that version whatever else is installed, so one folder left behind does not keep the other version going. `prepare-role` rewrites these three, so they change in the same upgrade; one that somebody changed by hand is left as it is, and the upgrade's output says so.
   - The marketplace is not refreshed, neither by the watchdog nor by the installs themselves (`claude plugin install` and `update` renew its copy first, so while the machine is held they run with no git transport). An install by `plugin-local.js` or by a setup (`start.js`) does the same, so a folder made meanwhile gets that version too. Its copy is put on the commit, checked again before each install, and never touched when it is a person's own checkout. The installed files are compared with the commit and put right where they differ, since Claude Code reuses a cached version without looking at it. A commit whose version number the folders already have from another commit is refused: it needs a number of its own.
   - The retry delay does not apply: every pass of the watchdog tries what is not level. A folder that fails does not stop the others. Each folder that stays on another version (a failed install, a project held back, a retired role) is named with the sessions open in it.

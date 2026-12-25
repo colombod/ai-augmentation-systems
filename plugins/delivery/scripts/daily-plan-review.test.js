@@ -111,6 +111,10 @@ test('the brief says on its first line what the owner had done by break glass si
   assert.match((await brief('2026-10-18T08:00:00Z'))[0], /Break glass, on your word/, 'since the last plan, however long ago');
   await plan.main(['today'], { ...d, now: '2026-10-17T07:00:00Z' });
   assert.doesNotMatch((await brief('2026-10-18T08:00:00Z')).join(), /Break glass/, 'told once');
+  const GB = require('./lib/go-back.js');
+  const real = GB.heldFor;
+  GB.heldFor = () => 'Held on 1.2.3 since 16 Oct, on your word.';
+  try { for (const a of [[], ['--limit', '1']]) assert.match((await brief('2026-10-18T08:00:00Z', ...a))[0], / Held on 1\.2\.3 since 16 Oct, on your word\.$/); } finally { GB.heldFor = real; }
   fs.writeFileSync(BG.ledgerFile({ env }), '{"type":"x"}\n{}\n{}\n');
   assert.match((await brief('2026-10-18T08:00:00Z'))[0], /Whether break glass was used is not known: the record of break glass is damaged/);
 });
