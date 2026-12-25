@@ -488,6 +488,18 @@ test('the floor is null, or the number of a version that lets the owner end the 
   assert.notEqual(TV.compareVersions(floor, here), 1);
 });
 
+// raised by hand in the release that needs it, and to nothing but that release's own number
+test('a floor that is not the one on main is this version\'s own number', (t) => {
+  const file = path.join('plugins', 'delivery', TARGET).split(path.sep).join('/');
+  const g = (...a) => spawnSync('git', a, { cwd: PLUGIN, encoding: 'utf8' });
+  const read = (text) => (/^const FLOOR = (.*);$/m.exec(text) || [])[1];
+  const main = g('rev-parse', '--verify', 'origin/main^{commit}');
+  if (main.status !== 0) { assert.ok(!process.env.GITHUB_ACTIONS, `main cannot be read, and CI has to: ${main.stderr}`); t.skip('the main branch cannot be read here'); return; }
+  const mine = read(fs.readFileSync(path.join(PLUGIN, TARGET), 'utf8'));
+  assert.ok(mine);
+  if (mine !== (read(g('show', `origin/main:${file}`).stdout) || 'null')) assert.equal(mine, `'${json(path.join(PLUGIN, '.claude-plugin', 'plugin.json')).version}'`);
+});
+
 test('a pass leaves no mark when it ends, and one found is a pass that broke off', () => {
   const s = machine();
   const marks = path.join(path.dirname(s.file), 'passes');

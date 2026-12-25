@@ -821,6 +821,7 @@ function autoUpgrade(root, o) {
   const looked = {};
   const lines = upgradePass(root, o, looked);
   const { env, home, deps = {} } = o;
+  if (o.own) o.own.failed = looked.faults || [];
   // the version that every folder is on, and has worked on for a day, is kept to go back to
   if (looked.began) { try { lines.push(...VT.passed(looked.began.conf, { snap: looked.snap, failed: looked.failed || o.broke, at: looked.began.at }, { env, home })); } catch (err) { lines.push(`Which version works was not recorded (${String((err && err.message) || err).split('\n')[0].slice(0, 160)}).`); } }
   if (!looked.roots) return lines;
@@ -957,6 +958,7 @@ function upgradePass(root, { env, home, now, dryRun, deps = {} }, looked) {
       const r = (deps.upgrade || require('./upgrade-teams.js').upgrade)({ project: null, dryRun: false, budgetMs, unattended: true, changed, held: state.held || [], ...opts }, { env: { ...env, DELIVERY_ROLE: '', DELIVERY_PROJECT_ROOT: '' }, cwd: root, home, who: { root, roleId: null }, config: conf, ...(deps.upgradeDeps || {}) });
       const failed = r.failed || [];
       looked.failed = looked.failed || failed.length > 0;
+      looked.faults = [...(looked.faults || []), ...failed.map((f) => `${f.folder}: ${f.why}`)].slice(0, 20);
       const faults = failed.filter((f) => f.team && !f.unreached);
       const unreached = failed.filter((f) => f.unreached).map((f) => f.team);
       const back = new Set([...failed.map((f) => f.team), ...(opts.restartOnly ? state.held || [] : [])].filter(Boolean));
@@ -1278,8 +1280,9 @@ function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, ro
     let revived = [];
     let upgraded = [];
     if (cmd === 'run' && (first || asked.machine)) {
-      upgraded = (autoUp || autoUpgrade)(who.root, { env, home, now, dryRun: !!o.dryRun, broke: Boolean(mark && mark.broke), deps: upgradeDeps });
-      if (!o.dryRun) { try { glassed.push(...require('./lib/go-back.js').finish({ env, home, now, live, ...glass }, (WD.logRows(who.root).filter((r) => r.type === 'upgrade' && r.failed).pop() || {}).failed), ...require('./lib/go-back.js').tell({ env, home, now, ...glass })); } catch (err) { glassed.push(`Break glass: how the last request about the version ended is not known (${String((err && err.message) || err).split('\n')[0].slice(0, 200)}).`); } }
+      const own = { failed: [] }; // what this pass's own upgrade could not do
+      upgraded = (autoUp || autoUpgrade)(who.root, { env, home, now, dryRun: !!o.dryRun, broke: Boolean(mark && mark.broke), deps: upgradeDeps, own });
+      if (!o.dryRun) { try { glassed.push(...require('./lib/go-back.js').finish({ env, home, now, live, ...glass }, own.failed), ...require('./lib/go-back.js').tell({ env, home, now, ...glass })); } catch (err) { glassed.push(`Break glass: how the last request about the version ended is not known (${String((err && err.message) || err).split('\n')[0].slice(0, 200)}).`); } }
     }
     if (cmd === 'run' && first) {
       try { revived = (revive || defaultRevive)(who.root, { team: who.team, env, now, dryRun: !!o.dryRun, bd, live, exec, sleep }).map((l) => `Team: ${l}`); } catch (err) { revived = [`Team: the missing role sessions were not checked (${String(err && err.message || err).split('\n')[0].slice(0, 200)})`]; }

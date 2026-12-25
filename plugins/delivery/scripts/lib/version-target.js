@@ -66,7 +66,7 @@ const save = (file, v) => { const tmp = `${file}.${process.pid}-${crypto.randomB
 function copyOf(config) {
   const m = RR().marketplace(config);
   const real = (p) => { try { return fs.realpathSync(p); } catch (err) { return path.resolve(p); } };
-  if (!m || !real(m.clone).startsWith(real(path.join(config, 'plugins', 'marketplaces')) + path.sep)) throw new Error('the marketplace is not a copy that Claude Code keeps from a git repository');
+  if (!m || !real(m.clone).startsWith(real(path.join(config, 'plugins', 'marketplaces')) + path.sep)) throw Object.assign(new Error('this machine has no copy of the plugin\'s marketplace that updates come from (none is on record, or it is a folder of somebody\'s own)'), { market: true });
   return m;
 }
 const store = (host) => { const to = keptIn(host); if (!fs.existsSync(path.join(to, 'HEAD'))) { fs.mkdirSync(to, { recursive: true }); RR().git(to, ['init', '--quiet', '--bare']); } return to; };
@@ -109,7 +109,11 @@ function problem(config, t, host) {
     locked(host, () => keep(m, t.commit, host));
     const v = JSON.parse(RR().git(keptIn(host), ['show', `${t.commit}:${m.src}/.claude-plugin/plugin.json`])).version;
     if (v !== t.version) return `commit ${t.commit.slice(0, 12)} holds version ${v}, not ${t.version}`;
+    // held there, that version goes by its own text
+    let floor = null;
+    try { [, floor] = /^const FLOOR = '(\d+\.\d+\.\d+)';$/m.exec(RR().git(keptIn(host), ['show', `${t.commit}:${m.src}/scripts/lib/version-target.js`])); } catch (err) { /* none, or not a number */ }
     const TV = require('./team-versions.js');
+    if (!floor || TV.compareVersions(t.version, floor) === -1) return `version ${t.version} does not know how to be held, so it cannot be gone back to`;
     const other = (TV.installs(config).entries || []).find((e) => e.version === t.version && e.sha !== t.commit && fs.existsSync(e.installPath || '') && unlike(m, t.commit, e.installPath, host).length);
     return other ? `${other.projectPath} has ${t.version} from another commit (${(other.sha || 'not recorded').slice(0, 12)}), and the installer does not tell two commits of one version apart: that commit needs a version number of its own` : null;
   } catch (err) { return first(err); }
@@ -192,10 +196,10 @@ function setTarget(config, { commit, version, reason, opening, since }, host = {
 }
 // For break glass in the job: after its opening is closed. The next look is due at once.
 function endTarget({ env = process.env, home = os.homedir() } = {}) {
-  fs.rmSync(path.join(stateDir({ env, home }), 'target.json'), { force: true });
   const AU = require('./auto-upgrade.js');
   const { lookedAt, nextAt, failures, ...rest } = AU.read(env, home);
   AU.write(env, home, rest);
+  fs.rmSync(path.join(stateDir({ env, home }), 'target.json'), { force: true });
 }
 
 // ---- the versions that worked ----
@@ -258,8 +262,17 @@ function goodOnes(now, host = {}) {
     .sort((a, b) => TV.compareVersions(b.version, a.version)).filter(has);
 }
 // the newest of them, or { none: why }
+// earlier ones that worked whose copy is gone; with config each is fetched again first, where that can be done
+function lostOnes(now, host = {}, config = null) {
+  const TV = require('./team-versions.js');
+  const gone = () => { const has = goodOnes(now, host); return (load(goodFile(host)).list || []).filter((g) => g.ran >= HOUR && TV.compareVersions(g.version, now) === -1 && TV.compareVersions(g.version, FLOOR) !== -1 && !has.some((x) => x.commit === g.commit)); };
+  const was = gone();
+  if (!was.length || !config) return was;
+  for (const g of was) { try { const m = copyOf(config); locked(host, () => keep(m, g.commit, host)); } catch (err) { /* it stays gone */ } }
+  return gone();
+}
 const lastGood = (now, host) => goodOnes(now, host)[0] || { none: `no version earlier than ${now} has run here for an hour without a failure, so there is none to go back to` };
 // whether `version` itself ran here for an hour without a failure
 const proven = (version, host = {}) => (load(goodFile(host)).list || []).some((g) => g.version === version && g.ran >= HOUR);
 
-module.exports = { FLOOR, SOURCE, readTarget, wanted, problem, aim, NO_TRANSPORT, forInstall, newest, targetFile, setTarget, endTarget, openPass, passed, goodOnes, proven, keptIn, lastGood };
+module.exports = { FLOOR, SOURCE, readTarget, wanted, problem, aim, NO_TRANSPORT, forInstall, newest, targetFile, setTarget, endTarget, openPass, passed, goodOnes, lostOnes, proven, keptIn, lastGood };

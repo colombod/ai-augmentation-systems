@@ -386,7 +386,7 @@ test('no network: a kept version is gone back to all the same; the newest cannot
     assert.equal(m.back().code, 0);
     m.later(5);
     m.typed(NEWEST, {}, { ago: MIN });
-    m.nothing(m.newest(), /^Not done: the newest version could not be read \(/, '0.99.1');
+    m.nothing(m.newest(), /^Not done: the newest version could not be fetched\. The machine stays on 0\.99\.1\. /, '0.99.1');
     assert.equal(VT.readTarget().version, '0.99.1');
   } finally { fs.renameSync(`${m.s.src}.off`, m.s.src); }
 });
@@ -513,4 +513,218 @@ test('the briefing says the hold in the one project whose Chief of Staff tells i
   assert.equal(m.back().code, 0);
   assert.match(GB.heldFor(m.s.roots.acme, m.jobDeps()), /^Held on 0\.99\.1 since /);
   assert.equal(GB.heldFor(m.s.roots.garden, m.jobDeps()), null);
+});
+
+// ---- dates that cannot be compared ----
+const role = (m, action = 'start') => m.run([action, 'product-manager', '--project', m.s.roots.garden, '--why', 'x']);
+test('a row on the record without a usable date lets no word from before the hold end it', () => {
+  const m = machine();
+  m.typed(BACK, {}, { ago: MIN });
+  assert.equal(m.back().code, 0);
+  BG.append(m.jobDeps(), { type: 'open', id: 'bg-7', action: 'newest', at: 'soon', target: { version: '0.99.2', commit: m.s.now }, words_key: 'other' });
+  m.typed('hello');
+  const q = m.box(m.newest());
+  m.tap(q, { ago: 2 * MIN });
+  m.nothing(m.newest(), /older than what was last done/, '0.99.1');
+  m.later(1);
+  m.tap(q, { ago: 0 });
+  assert.equal(m.newest().code, 0);
+});
+
+test('a date ahead of the clock locks nobody out: only a new answer to the box counts, and it says why', () => {
+  for (const which of ['row', 'file']) {
+    const m = machine();
+    try {
+      m.typed(BACK, {}, { ago: MIN });
+      assert.equal(m.back().code, 0);
+      m.later(3);
+      publish(m, '0.99.3', { pr: 7 });
+      m.typed('hello');
+      const before = m.box(m.newest());
+      const row = { type: 'open', id: 'bg-7', action: 'newest', at: iso(m.t + 72 * HOUR), target: { version: '0.99.2', commit: m.s.now }, words_key: 'other' };
+      if (which === 'row') BG.append(m.jobDeps(), row);
+      else {
+        // the opening is on the part of the record that cannot be read, and the file has a date somebody changed
+        put(m.s.file, { ...json(m.s.file), since: iso(m.t + 72 * HOUR) });
+        const l = fs.readFileSync(m.s.ledger, 'utf8').trim().split('\n');
+        put(m.s.ledger, `${[l[0].replace('"open"', '"0pen"'), ...l.slice(1), l[1]].join('\n')}\n`);
+      }
+      m.typed(NEWEST, {}, { ago: 0 });
+      const r = m.newest();
+      m.nothing(r, /date of what was last done here cannot be used \(there is none, or it is ahead of the clock\)/, '0.99.1');
+      assert.doesNotMatch(r.out, /Or the owner types/);
+      m.tap(before, { ago: 0 });
+      m.nothing(m.newest(), /is not these words/, '0.99.1');
+      const q = m.box(r);
+      assert.match(q, /was reviewed\. The date of what was last done here cannot be used, so only an answer to this question counts \[[0-9a-f]{8}\]\. The session's reason: /);
+      m.tap(q, { ago: 0 });
+      const done = m.newest();
+      assert.equal(done.code, 0, done.out);
+      assert.deepEqual(m.s.on(), m.s.all('0.99.3'));
+    } finally { restore(m); }
+  }
+});
+
+test('the date in the file of a hold does not make up for a later row without one', () => {
+  const m = machine();
+  m.typed(BACK, {}, { ago: MIN });
+  assert.equal(m.back().code, 0);
+  m.later(3);
+  m.typed('hello');
+  const before = m.box(m.newest());
+  // the hold's own opening cannot be read, and what was done after it has no date
+  const l = fs.readFileSync(m.s.ledger, 'utf8').trim().split('\n');
+  put(m.s.ledger, `${[l[0].replace('"open"', '"0pen"'), ...l.slice(1), JSON.stringify({ type: 'open', id: 'bg-7', action: 'newest', at: 'soon', target: { version: '0.99.2' }, words_key: 'other' })].join('\n')}\n`);
+  m.tap(before, { ago: 0 });
+  const r = m.newest();
+  m.nothing(r, /is not these words; the date of what was last done here cannot be used/, '0.99.1');
+  m.tap(m.box(r), { ago: 0 });
+  assert.equal(m.newest().code, 0);
+});
+
+test('an opening with no usable end is over after its hour', () => {
+  const m = machine();
+  const now = m.t;
+  assert.equal(BG.spent({ tries: 1, at: iso(now - 2 * HOUR), ends: 'later' }, now), true);
+  assert.equal(BG.spent({ tries: 1, at: 'x', ends: 'later' }, now), true);
+  assert.equal(BG.spent({ tries: 1, at: iso(now - 1), ends: iso(now + 5) }, now), false);
+});
+
+// ---- how it ended ----
+test('the end of an earlier try is not told as the end of this one', () => {
+  const m = machine();
+  m.typed(BACK, {}, { ago: MIN });
+  const real = VT.setTarget;
+  VT.setTarget = () => 'the disk is full';
+  try { m.nothing(m.back(), /^Not done: the disk is full\. The version stays as it was\.$/); } finally { VT.setTarget = real; }
+  // the command looks between the job's answer and the installs
+  let n = 0;
+  const looks = (over) => m.run(['go-back', '--why', 'the newest one is wrong'], { waitMs: 5000, sleep: () => { n += 1; if (n === 1) BG.serve(m.s.roots.acme, m.jobDeps()); if (n === 3) m.pass(); }, ...over });
+  const r = looks();
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /^Going back to 0\.99\.1 began, .*\nDone: 0\.99\.1 on 4 of 4 folders/);
+  assert.deepEqual(m.rows().map((x) => x.type), ['open', 'refused', 'try', 'done']);
+});
+
+test('only what this pass could not do is told as its failure, to the owner through the one teller as well', () => {
+  const m = machine();
+  require('./lib/watchdog.js').log(m.s.roots.garden, { type: 'upgrade', result: 'failed', at: iso(m.t - 90 * 24 * HOUR), failed: ['garden/product-manager: the disk was full'] });
+  m.typed(BACK, {}, { ago: MIN });
+  BG.serve(m.s.roots.acme, m.jobDeps());
+  put(path.join(m.s.roots.acme, BG.REQUESTS, '1-ab.json'), { kind: 'machine', action: 'go-back', pid: SESSION, why: 'x' });
+  assert.match(BG.serve(m.s.roots.acme, m.jobDeps()).join(), /Going back to 0\.99\.1 began/);
+  // the other project's pass comes first, and an upgrade is under way there
+  const lock = require('./lib/auto-upgrade.js').take(m.s.env, m.s.base, { now: iso(m.t) });
+  const out = m.pass(m.s.roots.garden);
+  lock.release();
+  assert.doesNotMatch(out, /Not done/);
+  assert.deepEqual(m.rows().map((x) => x.type), ['open']);
+  assert.doesNotMatch(inbox(m, 'acme').map((x) => x.message).join('\n'), /Not done|disk/);
+  assert.match(m.pass(m.s.roots.garden), /Done: 0\.99\.1 on 4 of 4 folders/);
+  assert.match(inbox(m, 'acme').pop().message, /Done: 0\.99\.1 on 4 of 4 folders/);
+});
+
+test('an error after the change is told as begun, with what is left; one before it as not done', () => {
+  const m = machine();
+  const breaks = (f, fn) => { const real = f[0][f[1]]; f[0][f[1]] = f[2](real); try { return fn(); } finally { f[0][f[1]] = real; } };
+  m.typed(BACK, {}, { ago: MIN });
+  assert.equal(m.back().code, 0);
+  // the new hold stands, and closing the one before it fails
+  const good = path.join(path.dirname(m.s.file), 'good.json');
+  put(path.join(m.s.src, 'plugins', 'delivery', '.claude-plugin', 'plugin.json'), { name: 'delivery', version: '0.99.0' });
+  git(m.s.src, 'commit', '-qam', 'older');
+  const older = git(m.s.src, 'rev-parse', 'HEAD');
+  git(path.join(path.dirname(good), 'good.git'), 'fetch', '-q', m.s.src, `+${older}:refs/good/${older}`);
+  restore(m);
+  put(good, { ...json(good), list: [...json(good).list, { version: '0.99.0', commit: older, src: 'plugins/delivery', ran: 2 * HOUR }] });
+  m.later(5);
+  m.typed('Break glass: go back to 0.99.0', {}, { ago: MIN });
+  const noClose = (real) => (d, row) => { if (row.type === 'close') throw new Error('the disk is full'); return real(d, row); };
+  const r = breaks([BG, 'append', noClose], () => m.back());
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /^Going back to 0\.99\.0 began, \d\d:\d\d\. One step after it is left \(the disk is full\)/);
+  assert.deepEqual(m.s.on(), m.s.all('0.99.0'));
+  // the hold is over, and its file cannot be removed
+  m.later(5);
+  m.typed('hello');
+  m.tap(m.box(m.newest()), { ago: 0 });
+  const up = breaks([VT, 'endTarget', (real) => () => { real(); throw new Error('the disk is full'); }], () => m.newest());
+  assert.match(up.out, /^Installing 0\.99\.2 began, .*One step after it is left/);
+  assert.equal(up.code, 0, up.out);
+  // nothing was changed: said so by status as well, and no installs are waited for
+  m.later(5);
+  m.typed('Break glass: go back to 0.99.0', {}, { ago: MIN });
+  const no = breaks([VT, 'setTarget', () => () => 'the disk is full'], () => m.back());
+  assert.match(no.out, /^Not done: the disk is full\. The version stays as it was\.$/);
+  const st = m.run(['status']);
+  assert.equal(st.code, 0);
+  assert.match(st.out.split('\n').pop(), /: tried to go back to version 0\.99\.0 at \d\d:\d\d, and nothing was changed$/);
+  assert.doesNotMatch(inbox(m, 'acme').pop().message, /began/);
+});
+
+test('after a damaged record is begun anew, no word from before it counts for a role', () => {
+  const m = machine();
+  const start = 'Break glass: start the Product Manager of garden';
+  m.typed(start, {}, { ago: 5 * MIN });
+  const j = BG.judge({ action: 'start', role: 'product-manager', project: m.s.roots.garden, pid: SESSION, why: 'x' }, m.jobDeps());
+  assert.equal(j.ok, true, JSON.stringify(j));
+  BG.append(m.jobDeps(), { type: 'open', id: 'bg-1', action: 'start', role: 'product-manager', project: m.s.roots.garden, at: iso(m.t - 4 * MIN), ends: iso(m.t + 50 * MIN), ...j.proof });
+  BG.append(m.jobDeps(), { type: 'done', id: 'bg-1' });
+  fs.appendFileSync(m.s.ledger, '{"not": "a row"}\n{"nor": "this"}\n');
+  const words = fs.readFileSync(m.file, 'utf8');
+  m.typed(BACK, {}, { ago: MIN });
+  assert.match(m.back().out, /a new one is begun/);
+  fs.writeFileSync(m.file, words);
+  const again = role(m);
+  assert.match(again.out, /the owner's words are older than what was last done on this machine/);
+  m.later(1);
+  m.typed(start, {}, { ago: 0 });
+  assert.equal(BG.judge({ action: 'start', role: 'product-manager', project: m.s.roots.garden, pid: SESSION, why: 'x' }, m.jobDeps()).ok, true);
+});
+
+// ---- the way out ----
+test('what stands in the way is said in plain words, with what the machine stays on and the next step', () => {
+  const plain = (out) => { assert.doesNotMatch(out, /git |fatal|Command failed|ENOENT|\/tmp|\.json/); return out; };
+  // the kept copy is gone: fetched again, and without the network said so
+  const m = machine();
+  const copies = path.join(path.dirname(m.s.file), 'good.git');
+  fs.rmSync(copies, { recursive: true });
+  // nor is it in the marketplace's copy any more
+  for (const f of ['ORIG_HEAD', 'FETCH_HEAD']) fs.rmSync(path.join(m.s.clone, '.git', f), { force: true });
+  git(m.s.clone, 'reflog', 'expire', '--expire=now', '--expire-unreachable=now', '--all'); git(m.s.clone, 'gc', '-q', '--prune=now');
+  m.typed('go');
+  const off = `${m.s.src}.off`;
+  fs.renameSync(m.s.src, off);
+  try {
+    m.nothing(m.back(), /^Not done: version 0\.99\.1 worked here, but the copy kept of it is gone and could not be fetched again\. The machine stays on 0\.99\.2\. Try again when the network is back, or ask for the newest version\.$/);
+    assert.match(plain(m.newest().out), /^Not done: the newest version could not be fetched\. The machine stays on 0\.99\.2\. Try again when the network is back\.$/);
+  } finally { fs.renameSync(off, m.s.src); }
+  m.box(m.back());
+  const known = path.join(m.s.config, 'plugins', 'known_marketplaces.json');
+  const was = fs.readFileSync(known, 'utf8');
+  put(known, {});
+  for (const r of [m.newest(), m.back()]) assert.match(plain(r.out), /^Not done: this machine has no copy of the plugin's marketplace that updates come from .*Ask the host manager to add the marketplace of the plugin again; then say it once more\.$/);
+  put(known, was);
+  // a damaged record
+  put(m.s.ledger, '{"not": "a row"}\n{"nor": "this"}\n');
+  const st = m.run(['status']);
+  assert.equal(st.code, 1);
+  assert.match(plain(st.out), /^The record of break glass is damaged, so what was done is not listed\. .*Ask the host manager to look at it/);
+  put(m.s.file, { version: '0.99.1', commit: m.s.old, opening: 'bg-1' });
+  assert.match(plain(m.run(['status']).out), /^Which version this machine is held on cannot be read, so nothing is installed\. The owner says "install the newest" to put that right\.\nThe record/);
+});
+
+test('a version that does not know by its own text how to be held cannot be gone back to', () => {
+  const m = machine();
+  const file = path.join(m.s.src, 'plugins', 'delivery', 'scripts', 'lib', 'version-target.js');
+  try {
+    for (const floor of ['null', "'9.0.0'", 'FLOORS']) {
+      put(file, fs.readFileSync(file, 'utf8').replace(/^const FLOOR = .*;$/m, `const FLOOR = ${floor};`));
+      const commit = publish(m, '0.99.1');
+      git(m.s.src, 'config', 'uploadpack.allowAnySHA1InWant', 'true');
+      assert.match(VT.problem(m.s.config, { commit, version: '0.99.1' }), /^version 0\.99\.1 does not know how to be held/, floor);
+    }
+    fs.rmSync(file);
+    assert.match(VT.problem(m.s.config, { commit: publish(m, '0.99.1'), version: '0.99.1' }), /does not know how to be held/);
+  } finally { restore(m); }
 });

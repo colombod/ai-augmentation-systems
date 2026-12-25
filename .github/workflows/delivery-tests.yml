@@ -35,6 +35,10 @@ jobs:
       - name: Seal check
         run: node plugins/delivery/scripts/testing/seal-check.js
 
+      # go-back.test.js compares the lowest version a machine can go back to with the one on main.
+      - name: Fetch main
+        run: git fetch --quiet --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+
       # No package.json, no dependencies -- every test uses only Node
       # builtins. run-tests.js finds every scripts/**/*.test.js and
       # hooks/scripts/*.test.js and clears the role variables first, so CI,
