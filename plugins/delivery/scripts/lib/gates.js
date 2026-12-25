@@ -524,6 +524,14 @@ function rowProblem(row, { c, script = null, surface, noSurface, sha, deployedAt
   return null;
 }
 
+// A criterion's waivers in its present wording, those from before the deploy, and whether one under `record` renews one
+// of these: a waiver comes before the deploy, and after it only under the record that replaced the one it was given on.
+function waiversOf(rows, c, m, recordOk) {
+  const all = rows.filter((r) => r.type === 'waiver' && Number(r.criterion) === c.n && r.criterion_hash === criterionHash(c));
+  const early = all.filter((r) => !m.deployed_at || r.at < m.deployed_at);
+  return { all, early, renews: (record) => Boolean(recordOk.replacement) && early.some((r) => recordOk.replacement(r.record) === record) };
+}
+
 // The done gate: { ok, criteria: [{ n, row|waiver, why }], cut?, noSurface? }.
 // recordOk(id): whether an owner record still verifies; a cut or waiver citing one that does not is
 // ignored (re-verified at the gate, not only when it was written).
@@ -536,7 +544,8 @@ function doneCheck({ story, bead, rows = [], surface, noSurface = false, instanc
   if (!story || !story.criteria.length) return { ok: false, criteria: [], empty: true };
   const ctx = { surface, noSurface, sha: m.deployed_sha || null, deployedAt: m.deployed_at || null, ...(m.criteria_hash && !story.fromBead ? { repinnedAt: m.ready_at || null, repinnedBy: m.ready_record || null } : { repinnedAt: m.criteria_restamped_at || null, repinnedBy: m.criteria_record || null }), authors: authorsOf(bead, instances), recordOk, script };
   const out = story.criteria.map((c) => {
-    const waiver = rows.find((r) => r.type === 'waiver' && Number(r.criterion) === c.n && r.criterion_hash === criterionHash(c) && (!m.deployed_at || r.at < m.deployed_at) && recordOk(r.record));
+    const w = waiversOf(rows, c, m, recordOk);
+    const waiver = w.all.find((r) => recordOk(r.record) && (w.early.includes(r) || w.renews(r.record)));
     if (waiver) return { n: c.n, waiver: waiver.id };
     const mine = rows.filter((r) => r.type === 'row' && Number(r.criterion) === c.n);
     // the latest row that would count as a pass decides: a fail after a pass un-verifies (and no later change to a
@@ -546,7 +555,8 @@ function doneCheck({ story, bead, rows = [], surface, noSurface = false, instanc
     if (last && last.result !== 'pass') return { n: c.n, why: `${last.id} is a ${last.result}, the latest run on the deployed sha` };
     if (last) return { n: c.n, row: last.id, ...(overridden(last) ? { note: last.dry_run_overrides.map((o) => `step ${o.step}: ${require('./check-command.js').overrideText(o)}`).join('; ') } : {}) };
     const why = mine.length ? rowProblem(mine[mine.length - 1], { ...ctx, c }) : `no pass row${ctx.sha ? '' : ', no deployed sha'}`;
-    return { n: c.n, why };
+    const off = !mine.length && recordOk.why && w.early[w.early.length - 1];
+    return { n: c.n, why: off ? `${why}; the waiver ${off.id} does not count: ${recordOk.why(off.record)}` : why };
   });
   return { ok: out.every((x) => x.row || x.waiver), criteria: out, noSurface };
 }
@@ -554,4 +564,4 @@ function doneCheck({ story, bead, rows = [], surface, noSurface = false, instanc
 const initiativeOf = (bead) => { const m = /^([a-z0-9][a-z0-9-]*)\//.exec(String((bead && bead.metadata && bead.metadata.roadmap_ref) || '')); return m ? m[1] : null; };
 
 module.exports = { byRealityCheck, checkCovered, checkedAreas, checkScriptGap, checkScriptCommandless, parseStory, storyFromBead, beadCriteriaDrift, storyHash, criterionHash, storySurface, isStoryBead, isStoryChild, childAsRead, readyFindings, shippableState, scopeDrift, claimDivergence, stateOf, unrecorded, stateText, provenAt, stateCounts, unverifiedOver, areaOf,
-  readEvidence, readEvidenceChecked, headProblem, appendEvidence, evidenceFile, roleOfActor, authorsOf, shaMatch, rowProblem, doneCheck, initiativeOf, STATE, DEFAULT_MAX_UNVERIFIED };
+  readEvidence, readEvidenceChecked, headProblem, appendEvidence, evidenceFile, roleOfActor, authorsOf, shaMatch, rowProblem, waiversOf, doneCheck, initiativeOf, STATE, DEFAULT_MAX_UNVERIFIED };

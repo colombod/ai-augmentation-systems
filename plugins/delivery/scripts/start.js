@@ -316,13 +316,16 @@ function launchTeam({ projectRoot, prepared, host, permissionMode, prefix, env, 
   try { const j = listed.ok ? JSON.parse(listed.out) : null; live = Array.isArray(j) ? j : null; } catch (err) { live = null; }
   const R = require('./lib/team-revive.js');
   const home = env.HOME || os.homedir();
+  let now = {};
+  try { now = require('./lib/roster.js').current(projectRoot, { live, env, ...(team ? { team } : {}) }).instances; } catch (err) { now = {}; }
   const starts = [];
   const opens = {}; // instance -> { unit } or { id }: what the line telling the owner how to open a role names
   for (const { instance, roleDir } of here) {
     // a role a user unit serves is started by that unit alone: a session here would be a second beside it
     const unit = R.remoteControlUnitFor(roleDir, { home });
     if (unit) { opens[instance] = { unit }; say(`    ${instance}: not started: it is served by the user unit ${unit}, its start path`); continue; }
-    const known = roster[instance] && roster[instance].session_id;
+    // a role that joined, by the session that is its newest now (lib/roster.js current)
+    const known = roster[instance] && roster[instance].session_id && (now[instance] || roster[instance]).session_id;
     if (known) opens[instance] = { id: known };
     const lives = OS.liveOf(instance, { roleDir, live, prefix });
     if (lives === null) { say(`    ${instance}: not started: the open sessions could not be listed (\`${bin} agents --json\`), so a start could put a second session beside a live one`); continue; }

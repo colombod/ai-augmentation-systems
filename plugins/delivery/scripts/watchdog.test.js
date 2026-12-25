@@ -989,7 +989,7 @@ test('a merged or deployed story wakes the Delivery Manager, not its builder; ve
     [[], 'builder-1', /Continue it now/],
   ]) {
     // each label with its record, as lib/bd.js reads the bead (proven: its evidence rows pass)
-    const metadata = labels.length ? { merged_pr: '1', merged_sha: 'd478aa11', deployed_sha: 'd478aa11' } : {};
+    const metadata = labels.length ? { merged_pr: '1', merged_sha: 'd478aa11', deployed_sha: 'd478aa11', criteria: ['it answers'] } : {};
     const h = harness({ beads: { 'ex-s': { id: 'ex-s', status: 'in_progress', assignee: 'dev@pc/builder-1', labels, metadata, proven: true, updated_at: iso(Date.parse(t0) - 9 * H) } } });
     session(h, 'builder-1', { seen: iso(Date.parse(t0) - 9 * H) });
     session(h, DM, { seen: iso(Date.parse(t0) - 9 * H) });
@@ -1227,7 +1227,7 @@ test('dlv-4oj: a merged story\'s deploy and a deployed story\'s check wake the D
   }
   // the check: deployed, no reality check yet -> woken with the dispatch; the child bead for that sha -> done
   {
-    const h = fresh(['state-merged', 'state-deployed'], { deployed_sha: SHA });
+    const h = fresh(['state-merged', 'state-deployed'], { deployed_sha: SHA, criteria: ['it answers'] });
     HO.queue(h.root, { bead: 'ex-s', step: 'check', to: DM, sha: SHA, at: t0 });
     const spawn = spawner();
     const r = at(h, t0, ['run'], { spawn, bd: memStore(h) });
@@ -1293,7 +1293,7 @@ test('dlv-4oj: a merged story\'s deploy and a deployed story\'s check wake the D
     assert.match(r.out, /Woke delivery-lead .*\(its handoff stays open until the next pass: handoffs\.ndjson\.lock is held by another writer; retry in a moment\)/);
     assert.equal(HO.pending(h.root).length, 1, 'not handed over yet');
     fs.unlinkSync(path.join(h.root, HO.REL, `${HO.FILE}.lock`));
-    h.setBead('ex-s', (b) => { b.labels = ['state-merged', 'state-deployed']; b.metadata = { deployed_sha: SHA }; });
+    h.setBead('ex-s', (b) => { b.labels = ['state-merged', 'state-deployed']; b.metadata = { deployed_sha: SHA, criteria: ['it answers'] }; });
     HO.queue(h.root, { bead: 'ex-s', step: 'check', to: DM, sha: SHA, at: iso(Date.parse(t0) + 6 * 60e3) });
     fs.writeFileSync(path.join(h.root, HO.REL, `${HO.FILE}.lock`), '1');
     const r2 = at(h, iso(Date.parse(t0) + 6 * 60e3), ['run'], { spawn, bd: memStore(h) });
@@ -1771,10 +1771,15 @@ test('bqj TR-5: the Delivery Manager stopped while a merge waits on it is restar
   session(h, DM, { seen: iso(now - 45 * 60e3) });
   session(h, 'builder-1', { seen: iso(now - 60e3) });
   reviewRows(h.root, 1, ['request', 'pass'], iso(now - 40 * 60e3));
+  // the pull request is open on GitHub, which is where a closed one is known (lib/watchdog.js openOnly)
+  const tj = path.join(h.root, '.delivery', 'team', 'team.json');
+  fs.writeFileSync(tj, JSON.stringify({ ...JSON.parse(fs.readFileSync(tj, 'utf8')), product_github: 'acme/app' }));
+  fs.writeFileSync(path.join(h.root, 'gh-store.json'), JSON.stringify({ repo: 'acme/app', prs: { 1: { state: 'OPEN' } } }));
+  const gh = { GH_FAKE_STORE: path.join(h.root, 'gh-store.json') };
   // nothing is said to it: no message, no handoff; the record alone
   assert.match(h.bash(DM, `${h.script('watchdog.js')} check`).out, /^Waiting on the Delivery Manager: PR 1 has a passing review and waits for its merge/m);
   const log = scratchLog();
-  const run = hostJob(h, ['run'], claudeEnv(log));
+  const run = hostJob(h, ['run'], { ...claudeEnv(log), ...gh });
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout, /^Woke delivery-lead \(resume of sess-delivery-lead\): Waiting on the Delivery Manager: PR 1/m);
   const [c] = calls(log);
@@ -1785,7 +1790,7 @@ test('bqj TR-5: the Delivery Manager stopped while a merge waits on it is restar
   assert.match(brief, /^The plugin restarted stopped sessions on its own: the Delivery Manager once when a merge or review waited on it\.$/m, brief);
   assert.doesNotMatch(brief, /PR 1|ex-pr-1|delivery-lead/, 'no internal ids in the owner\'s briefing');
   // the next run, with the session still quiet, does not wake it again within the hour
-  assert.doesNotMatch(hostJob(h, ['run'], claudeEnv(log)).stdout, /^Woke delivery-lead/m);
+  assert.doesNotMatch(hostJob(h, ['run'], { ...claudeEnv(log), ...gh }).stdout, /^Woke delivery-lead/m);
 });
 
 test('bqj: the briefing never shows a team healthy when the watchdog could not read the record', () => {

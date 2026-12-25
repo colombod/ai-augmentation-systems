@@ -47,6 +47,10 @@ test('a session the revive started and that has had no turn since is woken once,
     assert.equal(p.wakes.length, 1, JSON.stringify(p));
     assert.ok(p.wakes[0].prompt.includes(FT.FIRST_TURN), p.wakes[0].prompt);
     assert.match(p.wakes[0].prompt, /started by the team revive/);
+    assert.doesNotMatch(p.wakes[0].prompt, /cut off/);
+    // a restart that cut a run off names it and the next step
+    const cut = WD.stalls({ now: iso(NOW), sessions: [b3(NOW - 3600e3)], starts: [{ ...start(at), type: 'restart', cut: ['Run the suite'] }] });
+    assert.match(WD.plan(cut, { root, now: iso(NOW), alive: () => false }).wakes[0].prompt, /cut off what you had going in the background: Run the suite\. Its result is lost: run git status and git diff/);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 

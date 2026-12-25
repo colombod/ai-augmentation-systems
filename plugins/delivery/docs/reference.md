@@ -109,6 +109,14 @@ session its role and keep it:
   is refused with one line and nothing is written. It also records the session's own transcript path (derived from the session id), and `team-status.js` and the watchdog read the transcript's modification time as activity as well as `last_seen`, which nothing else refreshes: a session that stays quiet past the staleness window shows `stale` unless it runs `register` again. A role seen within the window with no session of it open (`claude agents --json`) shows `not running`, which is not drift. Under `DELIVERY_WAKE=fork` it
   records a fork beside the open session, as below. Claude Code loads the role's `CLAUDE.local.md` by
   itself.
+- **Who runs now, without registering.** A session that never ran `register` was invisible, and working roles read
+  as silent for weeks. So the readers that ask who runs, or when a role last did something, use `lib/roster.js`
+  `current`: for each role with a folder on this host, the session open in it (`claude agents --json`, as
+  `session-address.js` finds it), else the one with the newest transcript, and as its last activity the newest
+  write of that transcript or of its subagents'. The roster's model and plugin version are left out when they are another
+  session's. It writes nothing. What cannot be read (the session list, a transcript) is said with the reason, and
+  such a role is called neither idle nor at work. The watchdog, `team-status.js`, `look.js`, the claim check, the
+  spending report, the replacement of a stale holder, `start.js --migrate` and `start.js --launch` read it so.
 - **Hooks.** `hooks/hooks.json` registers one script, `record-invocation.js` (the invocation recorder, non-blocking, writing only with `DELIVERY_LEDGER=1`). `role-gate.js` under `hooks/scripts/` is run from each role folder's own settings (next point). The other files there are no hooks: they hold functions the gate and the scripts use, and refuse nothing themselves. The plugin installs no user-level hook. What does hold is the native permission settings `prepare-role` writes, the role gate below, and the checks the plugin's own scripts make when run.
 - **The role gate.** `prepare-role` writes two hook entries into each role folder's own `.claude/settings.local.json` (`PreToolUse` on shell tools and MCP merge tools, `Stop`), so they bind that role's sessions and no other; hooks you add there are kept. Both run `<project>/.delivery/bin/role-gate.js`, a stub that finds the installed plugin and runs its `hooks/scripts/role-gate.js`. The role is read from the session's processes, never from the command or any variable. A role session is gated, its subagents and background commands with it, and also when Claude Code's background service hosts it; a plain session, hosted or not, is not. Where the role cannot be established (a container, a session started as a role outside its folder), a merge is refused and everything else goes ahead.
   - *Merge.* `gh pr merge` and `gh api -X PUT .../pulls/<n>/merge` run only for the Delivery Manager, only when `merge-gate.js` passes for that pull request at that head, and never while the owner's pause is in force or cannot be read. Any other form (auto-merge, GraphQL, `curl`, an MCP merge tool) is refused with the form to use.
@@ -322,7 +330,7 @@ Gates keep work flowing. Each check has one of three levels:
   verified owner record (`evidence.js add ... --record dec-...`); any other row is a side arm. The scripts take the role from the
   session's role marker and refuse every write without one (they fail closed). Only the Delivery Manager sets
   (a rule each role keeps: nothing refuses a plain `bd` call by anyone else): the `story` and `state-*` labels, `--set-labels`, the gate fields
-  (`ready_hash`, `deployed_sha`, `authors`, `story_file`, `surface`, `area`, `roadmap_ref` and the
+  (`ready_hash`, `record_from`, `deployed_sha`, `authors`, `story_file`, `surface`, `area`, `roadmap_ref` and the
   rest), releasing or reassigning a claimed story (while the claim is live the role gate refuses it to anyone else), and
   `bd batch`, `bd sql` other than a read, and `bd vc` and `bd federation` other than their status reads. The one label
   the role gate judges is `state-verified`, on a story.
@@ -332,7 +340,7 @@ Gates keep work flowing. Each check has one of three levels:
   made ready, checked by the plan (the story is not offered), at claim and at close, or a child bead names a criterion its story does not
   have; **D2** a story or an evidence row names a surface, or a tuple, that is not the one in
   `surface.json`; **D3** a close in any form (`bd close` and its alias `bd done`, `bd update --status closed`,
-  `duplicate`, `supersede`, `bd gate resolve`) of a story without a counting pass row per criterion, a waiver recorded after the deploy, or an
+  `duplicate`, `supersede`, `bd gate resolve`) of a story without a counting pass row per criterion, a waiver recorded after the deploy (but for the renewal below), or an
   evidence file edited by hand; the role gate refuses that close, and the claim of a story under D1 or D2. The refusal is two lines: what and why, then the command for the
   Delivery Manager, or for anyone else "message the Delivery Manager".
 - **Warn and record.** Everything else, including D5 for now. More than `budget.max_unverified`
@@ -393,7 +401,9 @@ recorded after that deploy, by a role and an actor that are not among the story'
 criterion a reality check verifies, from that check (or on the owner's record). Of the rows that would
 count, the latest decides: a fail after a pass un-verifies the story. Anything
 else is a side arm or does not count. A waiver counts when recorded before the deploy and a cut counts at all only while its owner record
-still verifies: the gate re-runs `operator.js verify` on it. `evidence.js check <bead>` reports the gate without changing anything.
+still verifies: the gate re-runs `operator.js verify` on it. Where the owner replaced the decision behind such a waiver, `evidence.js waive`
+takes the record that replaced it (the last one, when that was replaced too) after the deploy as well, if it names the item; a
+decision that was taken back is not renewed. `evidence.js check <bead>` reports the gate without changing anything.
 
 **States.** `evidence.js state <bead> merged --pr <n>` and `evidence.js state <bead> deployed --sha
 <sha> [--version <v>]` set `state-merged` and `state-deployed` (and `deployed_sha`, `deployed_at`, and
@@ -1329,29 +1339,41 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
     as such) and `rateLimitType` (`five_hour`, `seven_day`), text "You've hit your weekly limit · resets
     ...". The row is not documented: the reader fails open, line by line (a torn or empty line is
     skipped; an impossible reset time is "not known").
-- **The stalls.** `watchdog.js check [--json]` reads beads, the goal sheet, the owner queue, the roster
-  and each role's transcript on this host, and reports, in plain lines:
+- **The stalls.** `watchdog.js check [--json]` reads beads, the goal sheet, the owner queue, the
+  sessions of the roles on this host (see "Who runs now" above) and their transcripts, and reports, in plain lines.
+  A role is not quiet while its turn runs, while a command it left in the background is within its time limit, or while it
+  waits for a person's answer to a question box or a permission. Past `stall_hours` such a wait is said ("Waiting for an
+  answer: <role> has waited 3.0 h for an answer in its session"); nobody is woken for it, since a wake answers nothing. The last line says when the automatic job last ran
+  and what it did, or that it is not installed. The stalls:
   - idle: ready work and nothing in progress for more than `idle_minutes`, as above;
-  - a bead in progress with no bead update and no activity of its holder's session (roster `last_seen`,
-    transcript time) for more than `stall_hours` (a goal field, 2 by default, owner-set like the others;
+  - a bead in progress with no bead update and no activity of its holder's session for more than `stall_hours` (a goal field, 2 by default, owner-set like the others;
     `goal.js ask stall_hours <n>`), unless the holder is inside a `watch.js until` wait within the
     `--max` it declared; a verified or cut story wakes its holder to close it;
+  - an item in progress with no update for three times `stall_hours` while its holder goes on writing ("No step recorded:
+    <role> is active, and <item> has had no update for 7.0 h."): said here and in the pass below, and nobody is woken
+    and no work is moved for it;
   - a story merged or deployed, waiting on its evidence rows, with no bead update for `stall_hours`:
     it goes to the Delivery Manager (deploy it, dispatch its reality check, record its evidence), never
     to its builder, who has nothing to continue;
   - a top-priority (P0) bead that can be taken now (in `bd ready`: open, not blocked, not an epic) and
     unclaimed for more than an hour;
   - work waiting on the Delivery Manager itself while its session has been quiet more than 10 minutes:
-    a pull request whose review record (`.delivery/reviews/prs/`, read without gh) shows a passing
+    a pull request whose review record (`.delivery/reviews/prs/`) shows a passing
     review waiting for the merge, a review asked for with no verdict, or a verdict (changes, red CI) to
-    send back ("Waiting on the Delivery Manager: PR <n> ..."); never while it is working, inside its own
+    send back, or new commits pushed after it was sent back (its head on GitHub is no longer the one sent back:
+    a review of the new head is due, and its builder is not woken) ("Waiting on the Delivery Manager: PR <n> ..."); never while it is working, inside its own
     `watch.js` wait, on its usage limit (the limit stall says when it resumes) or not on this host's
     roster. The key is the record's last row: the first wake for it goes at once, past the stall hour
     and both daily caps, so a stopped Delivery Manager is restarted within one cycle; the same row
     again is a stall like any other (an hour apart, then the doubling wait), and a new row is new work.
-    A record stops counting only when every bead it names is closed (a pull request merged or closed on
-    GitHub without a merged row ends that way); it never expires by age, so an old record with an open
-    bead stays a stall (delivery-plugin-planning-bqj);
+    Where its session could not be read, or itself waits for an answer, the line still says that the pull request waits, and nobody is woken for it.
+    A record stops counting when every bead it names is closed, or the pull request is no longer open on GitHub
+    (one request a pass, only while a review is in question; the same for a pull request sent back, and in the
+    pass below). When GitHub cannot be read, the line says so and those pull requests are offered to nobody. `check` and
+    the team status both print what could not be read. It
+    never expires by age;
+  - a deployed item with no story file and no criteria of its own: no reality check of it can be planned, so none
+    is asked for, and the Product Manager is told to write its criteria, once a day while it lasts;
   - a session stopped on a usage limit: "The team resumes at <reset + 5 min> (restart scheduled)" once the
     job is installed, else "the team is stalled; the watchdog is not installed", and "Resume now" once it
     has reset (its held beads are not also reported as stalled);
@@ -1399,8 +1421,10 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
      state (`waiting`, `stale`, `changes`, `failing`, `passed`, `ready`, `damaged`) is the manager's to
      move, a merged or deployed bead in progress;
   2. each role instance other than the manager holding a bead in progress: running (its last wake still
-     runs, or its session was active in the last 10 minutes; never while stopped on a usage limit),
-     moving (a held bead updated within `stall_hours`, or a `watch.js until` wait), and wasted wakes
+     runs, or its session was active in the last 10 minutes; never while stopped on a usage limit; an open
+     session that is idle, one that waits for an answer and one that could not be read are named so),
+     moving (a held bead updated within `stall_hours`, a turn that runs, activity in the last 10 minutes, or a wait: for
+     `watch.js until` or for an answer; its work is not given to another builder), and wasted wakes
      (wakes in the last 24 h that named beads, none of which was updated after the wake). A held bead
      whose pull request waits on the manager, or that is merged or deployed, is not the holder's to move,
      and blocked work (above) is nobody's: the pass neither restarts its holder nor reassigns it, and offers no
@@ -1468,7 +1492,7 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   id the roster has. A role with a live session is never given a second one. A busy one is left to
   work; an idle one is handed the wake as a message on its own socket
   (`<runtime dir>/cc-socks/<pid>.sock`, `lib/session-message.js`), sent under the host job's name,
-  `Watchdog (a host job, not the owner)`. A message held for a role while its session was not running
+  `Watchdog (a host job, not the owner)`. A message kept for a role
   is kept whole in its inbox file, `watchdog/inbox/<role>.ndjson` among the project's records
   (`lib/inbox.js`), up to 65536 UTF-16 code units, with its real length past that (the sender is told
   only part was kept), and reaches the role whole in its wake up to 4000 code units; a longer one, a
@@ -1505,7 +1529,7 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   plugin gets its wake as a message, as every role does. Nothing tells a conversation resumed any other way that the plugin moved
   and where its scripts are now; and a script path from another installed version of
   this plugin is to be run at the current plugin root (delivery-plugin-planning-8wz).
-- **Assigned work runs.** A role holding assigned or claimed work it can start (in progress, or open and ready) whose session has been quiet more than 10 minutes is woken to work it, message or not, never a busy, usage-limited or epic case. A wake for assigned work alone comes at least five minutes after the role's last wake, waits twice as long after each wake that carried the same bead (5, 10, 20 ... minutes), and has a day of its own: 12 such wakes (24 for the Delivery Manager), which never count toward the 48 that messages and handoffs have. Work its holder cannot move is not woken: a bead whose pull request waits for its review (any review state but changes asked or sent back), and an open bead queued behind another bead its holder has in progress. Past `stall_hours` a bead waiting for its review is the Delivery Manager's stall, not its builder's. Work an open owner-queue step names waits for the owner and is not woken. While main is red or its area is stopped, open work is woken only when the role gate would let its holder claim it (a repair); work already in progress is still woken. Past `stall_hours` the in-progress stall wakes it instead. Assigned wakes do not count toward the stall wakes' hourly gate, daily cap or per-stall backoff, and a stall wake that goes out carries the holder's assigned work with it (hjx.1).
+- **Assigned work runs.** A role holding assigned or claimed work it can start (in progress, or open and ready) whose session has been quiet more than 10 minutes is woken to work it, message or not, never a busy, usage-limited or epic case. A wake for assigned work alone comes at least five minutes after the role's last wake, waits twice as long after each wake that carried the same bead (5, 10, 20 ... minutes); once its holder took a turn after such a wake it was told, and the next is 2 hours later, then 4, and has a day of its own: 12 such wakes (24 for the Delivery Manager), which never count toward the 48 that messages and handoffs have. Work its holder cannot move is not woken: a bead whose pull request waits for its review (any review state but changes asked or sent back), and an open bead queued behind another bead its holder has in progress. Past `stall_hours` a bead waiting for its review is the Delivery Manager's stall, not its builder's. Work an open owner-queue step names waits for the owner and is not woken. While main is red or its area is stopped, open work is woken only when the role gate would let its holder claim it (a repair); work already in progress is still woken. Past `stall_hours` the in-progress stall wakes it instead. Assigned wakes do not count toward the stall wakes' hourly gate, daily cap or per-stall backoff, and a stall wake that goes out carries the holder's assigned work with it (hjx.1).
 - **Every wake gives the first turn.** A wake prompt names what woke the role, then gives the same
   first turn a session start gives (`scripts/lib/first-turn.js`): read your in-progress beads, then
   `bd ready`, then your messages; continue what you hold; holding nothing, take the next ready item or
@@ -1855,9 +1879,16 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   `bridge-pointer.json` claude keeps for the directory under `projects/`, else the roster's
   `remote_session_id`; a start copies a newer one into the roster, and a session started under Remote
   Control (`CLAUDE_CODE_ENVIRONMENT_KIND=bridge`) records its own at its start. Both files are claude's,
-  undocumented: when they cannot be read the start is a new link. A reattach whose session never joined
-  (its roster `last_seen` did not move past the start) is not tried again; the next start makes a new
-  link. One start per instance an hour, six a day (a restart that moved a session onto a new release and took effect
+  undocumented: when they cannot be read the start is a new link. Whether a reattached session joined is read
+  from the role's transcript, which it writes to as it joins, not from the roster, which no role writes any more. A
+  reattach whose session never joined is not tried again; the next start makes a new link. "Never joined" needs
+  evidence: the start exited at once, or two starts in a row after which nothing was written, the first more than 30
+  minutes ago, so a role served by its own unit does not lose its link to a network outage of up to about 15 minutes; a
+  longer one can cost it, because a role whose link is dead would otherwise stay away for more than an hour. A role that
+  team-revive starts loses it on one start that exits at once, also in an outage. A role served by its own unit has no
+  proof that a start exited; after five such starts in a row over more than 30 minutes its link is dropped, also
+  where no transcript says anything. A wake's transcript is
+  passed over, and where only wakes wrote it is not known. When it is not known the link is kept, and the line says so. One start per instance an hour, six a day (a restart that moved a session onto a new release and took effect
   is not one of them, below); an instance whose last started server still runs is
   not started again, and one whose process list cannot be read (`ps` fails) is neither counted running
   nor started: the check names it. A start pass holds `revive.lock` in the watchdog directory, so the
@@ -1961,6 +1992,16 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   version, by the session open now or by a later restart that found it there. So any number of releases in a day
   are all taken, a second one within the hour included, while a loop on one version, a restart that went down and
   one nothing shows took effect all still count, and the owner's restart of a current session still waits the hour.
+  A session whose turn has ended may have left a run going in the background, a test run or an agent. A restart for an
+  update waits for it, and the line says for what and until when: at most 2 hours from the install of the update, or from
+  the first pass that waited where that time is not known, and an update that follows does not move the bound on (a
+  `restart-waits` row). The next pass after the bound restarts the session. What it cut off is in the `restart` row (`cut`) and
+  on the "Restarted:" line; Claude Code itself tells a reattached session, and one that takes no turn is told in its first
+  wake. The whole transcript is read, up to 64 MB; when it cannot be read, or is longer, the session is restarted and a
+  "Not known:" line says so. A command that was moved to the background when its time ran out counts for 2 hours, not for the limit it
+  has used up. A `watch.js until` wait left in the background is not waited for: it loses no work. The owner's own restart (`host-manager.js restart`, the
+  confirmed ones of `start.js --migrate --apply`) or stop waits for no run, whether or not the role holds work;
+  `--down-only` and every automatic pass wait.
   A restart onto
   a version whose session still records the older one afterwards is not tried again. The owner's pause
   holds restarts; work in flight is not needed.
@@ -2563,7 +2604,8 @@ What the tools then do:
 - With Staffing retired nobody on the team changes the roster. When a builder is needed, `watchdog.js pass` gives the shell commands for it.
 - The unit of a retired role, if it is still on, starts nothing and is not restarted by systemd.
 - The serving Chief of Staff reads the product with `--project <root>` on `team-status.js`, `watchdog.js check`, `watchdog.js pass`, `goal.js show`, `goal.js sheet`, `building.js` and `products.js`, and keeps its owner queue with `owner-queue.js list|add|done --project <root>`. A decision step (`--question q-...`) cites the question that the serving Chief of Staff asked, in its own records. `goal.js ask pause off --project <root>` and `set pause off` resume the product after a stop; every other change of `goal.js` is of the caller's own project and refuses another one.
-- Wherever a gate of the product asks for the owner's record (`ready.js`, `reality-check.js` and `evidence.js` with a record, the merge gate, `assumptions.js ack`, the claim and close checks, `prepare-role.js`, `team-role.js set-cap`, a new area on a roadmap), the serving Chief of Staff's record of the owner's words is taken as well as one of the product's own (`lib/gate-context.js` ownerRecord). The serving project is the one the committed `team.json` names, and only its Chief of Staff's records count. Because one owner says yes to both projects there, the record has to say what it is about: `--scope bead:<the item's full id>`, or `--scope label:project:<the product's name>` for a setting of the whole product, beside any label that setting asks for. A refusal says which of the two is missing; record the owner's words again with it. A record taken back or superseded, one that rests on another session's message, an id that both stores hold for the same item, and projects that share a prefix or a name are refused. Records that cannot be read are said to be so. An outage drill, an order to stop and `goal.js` keep their own rules.
+- Wherever a gate of the product asks for the owner's record (`ready.js`, `reality-check.js` and `evidence.js` with a record, the merge gate, `assumptions.js ack`, the claim and close checks, `prepare-role.js`, `team-role.js set-cap`, a new area on a roadmap), the serving Chief of Staff's record of the owner's words is taken as well as one of the product's own (`lib/gate-context.js` ownerRecord). The serving project is the one the committed `team.json` names, and only its Chief of Staff's records count. Because one owner says yes to both projects there, the record has to say what it is about: `--scope bead:<the item's full id>`, or `--scope label:project:<the product's name>` for a setting of the whole product, beside any label that setting asks for. A refusal says which of the two is missing; record the owner's words again with it. A record that rests on another session's message, and projects that share a prefix or a name are refused. Records that cannot be read are said to be so. When a command cites a record (`ready.js`, `reality-check.js` and `evidence.js` with a record, `assumptions.js ack`) and both stores hold that number, the one that names the item is taken, the product's own or the serving Chief of Staff's; where neither names it, or the serving store cannot be read and the product's own does not, it is refused. Where both name it, it is refused too: record the owner's words again (the same input may be recorded more than once), until the number is in one store only. The command says whose record it took and keeps that on the item (`record_from` in its metadata), so a record made later in the other store never changes what a citation rests on. A citation stored without that mark is read as before it. A product's own record that does not verify, or records of its own that cannot be read whole, are never answered from the serving store. An outage drill, an order to stop and `goal.js` keep their own rules.
+- In every project, served or not, a record that the owner took back (`operator.js revoke`) or replaced (`--supersedes`), or that rests on such a one, no longer counts wherever a gate reads it, also where it is cited already. The refusal names the later record; when that one says the same thing, cite it instead. An item that was closed before the owner said so stays as it is; a story that has not started yet is judged on the decision as it stands now, also where the spike it rests on is closed. A pause that rests on an order to stop holds until the owner says to go on.
 - What the retired Chief of Staff recorded still verifies (`operator.js verify <id>`), because the role stays in `team.json`.
 
 Bringing the project's own Chief of Staff back (`team-role.js change chief-of-staff --retired false`) also takes `served_by` out.

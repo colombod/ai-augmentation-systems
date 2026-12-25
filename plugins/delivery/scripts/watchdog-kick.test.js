@@ -32,7 +32,7 @@ const memStore = (h) => { const b = Object.values(h.db().issues); return { list:
 const spawner = () => { const list = []; const fn = (bin, args, o) => { list.push({ args, role: o.env.DELIVERY_ROLE, kick: o.env.DELIVERY_WAKE_KICK }); return 999999999; }; fn.list = list; return fn; };
 const fakeEnv = (h) => ({ ...process.env, DELIVERY_ROLE: '', BD_FAKE_STORE: h.store, PATH: `${path.join(__dirname, 'testing')}${path.delimiter}${process.env.PATH}` });
 const at = (h, now, argv, deps = {}) => watchdog.main(argv, { cwd: h.root, env: fakeEnv(h), now, live: [], sweep: () => ({ removed: [], failed: [] }), ...deps });
-const deployed = (id) => ({ id, status: 'in_progress', assignee: 'dev@pc/builder-1', labels: ['state-merged', 'state-deployed'], metadata: { deployed_sha: SHA }, updated_at: '2026-11-02T07:25:00Z' });
+const deployed = (id) => ({ id, status: 'in_progress', assignee: 'dev@pc/builder-1', labels: ['state-merged', 'state-deployed'], metadata: { deployed_sha: SHA, criteria: ['it answers'] }, updated_at: '2026-11-02T07:25:00Z' });
 
 test('a queued message or handoff drops a kick; the run takes it before reading the record and wakes at once; check takes none', () => {
   const t0 = '2026-11-02T07:25:25Z';

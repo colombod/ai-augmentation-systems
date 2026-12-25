@@ -413,7 +413,7 @@ async function applyMigrate(roots, deps, io) {
             let live = null;
             try { live = deps.relist ? deps.relist() : require('../host-manager.js').sessionsNow({ env }); } catch (err) { live = null; }
             let roster = null;
-            try { const rr = require('./roster.js').readRoster(root); roster = rr.recovered_from ? null : rr.instances; } catch (err) { roster = null; }
+            try { const rr = require('./roster.js').current(root, { team, live, env: { ...env, ...(deps.home ? { HOME: deps.home } : {}) } }); roster = rr.recovered_from ? null : rr.instances; } catch (err) { roster = null; }
             const roleDir = (roster && roster[instance] && roster[instance].role_dir) || path.join(root, '..', `${team.project}-team`, instance);
             const still = roster ? OS.staleHolder(instance, { roleDir, live, prefix: team.prefix, roster, staleMs: OS.staleMsOf(root), now: deps.now ? Date.parse(deps.now) : Date.now() }) : null;
             if (!still || still.sessionId !== r.act.session) { refused(`${instance}: it changed while the question was open (${live === null ? 'the open sessions could not be listed again' : roster === null ? 'the roster could not be read again' : 'it is no longer a stale holder'}); nothing was changed`); continue; }

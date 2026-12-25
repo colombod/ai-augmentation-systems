@@ -226,6 +226,7 @@ function productRows(root, deps) {
   if (prepared.length) {
     if (live === null || live === undefined) rows.push(row('role sessions', 'unknown', 'the open sessions could not be listed (claude agents --json), so none was compared'));
     else {
+      const seen = attempt(() => require('./roster.js').current(root, { team, live, env: { ...env, HOME: home } }).instances).value || roster;
       for (const { instance } of prepared) {
         const lives = OS.liveOf(instance, { roleDir: dirOf(instance), live, prefix: team.prefix });
         if (!lives.length) continue;
@@ -237,9 +238,12 @@ function productRows(root, deps) {
         // a stale holder (team-runtime-25): its one session idle and not live on the roster, so it holds the
         // role's one place doing nothing; its own row, whatever plugin it runs, offered by --apply on a yes
         // no roster entry, or one with no session id, is no live entry either: the same session run-session replaces
-        const holder = !rr.unknown ? OS.staleHolder(instance, { sessions: lives, roster, staleMs, now: nowMs }) : null;
+        // who holds the role now is read from this host: the roster may name a session of weeks ago (lib/roster.js current)
+        const holder = !rr.unknown ? OS.staleHolder(instance, { sessions: lives, roster: seen, staleMs, now: nowMs }) : null;
         if (holder) rows.push(row(`role session ${instance}`, 'stale holder', `${OS.described([holder])} is idle and not live on the roster (${!e ? 'it is not on the roster' : !e.session_id ? 'its roster entry names no session' : e.session_id !== holder.sessionId ? 'the roster names another session' : `nothing it wrote in the last ${staleMs / 3600000} h`}), so it holds ${instance}'s one place doing no work. ${OS.lostWarning(instance)}`, `by you: start.js --project ${root} --migrate --apply replaces it on your typed yes${served ? ` (through ${served})` : ''}`, { kind: 'stale', instance, session: holder.sessionId, served }));
         else if (!e || !e.session_id) rows.push(row(`role session ${instance}`, 'not registered', `it is running${state ? ` (${state})` : ''} but is not on the roster: it started before the plugin registered sessions`, restart, { kind: 'unregistered', instance, state }));
+        // what the roster records is another session's, so the version this one runs is not known
+        else if (!lives.some((s) => [e.session_id, e.remote_session_id].includes(s.sessionId))) rows.push(row(`role session ${instance}`, 'not registered', `it is running${state ? ` (${state})` : ''} and the roster names an earlier session, so the plugin version it runs is not known`, restart, { kind: 'unregistered', instance, state }));
         else if (installed && PV.compare(e.plugin_version || '0.0.0', installed) === -1) rows.push(row(`role session ${instance}`, 'older session', `it runs an older plugin (version not recorded), installed is ${installed}${state ? ` (${state})` : ''}`, restart, { kind: 'session', instance, idle, state, served }));
       }
     }

@@ -297,7 +297,7 @@ const team = {
     const insts = M.expandInstances(t);
     let roster = {};
     try { roster = require('./roster.js').readRoster(root).instances || {}; } catch (err) { roster = {}; }
-    const known = require('./watchdog.js').sessions(root, { team: t });
+    const known = require('./watchdog.js').sessions(root, { team: t, live: sessions, env });
     const mine = beads.filter((b) => b.status === 'in_progress' && b.assignee);
     out.away = 0;
     out.unheld = beads.filter((b) => b.status === 'in_progress' && !b.assignee).length;

@@ -342,11 +342,12 @@ function moves(starts, rows, running = null) {
 // version; every other rule below still holds (idle, its server, its recorded link, the caps). unit: the
 // user unit that serves its role directory (remoteControlUnitFor); such a session is restarted only
 // through that unit (by any pass but one run inside that very session), never stopped and started again in a scope here.
+// f.asked: the owner asked for this pass (host-manager.js restart), so no session of it waits for a background run.
 // st.busy: the status that holds it (not idle between turns).
 // served: unitServing's { hand, own } (or a unit's name, taken as one the plugin did not write). The plugin
 // restarts only a unit it wrote: one it did not write is named with its fix and never restarted, stopped
 // or started, and with both on one directory neither is restarted.
-function staleOf(f, { e, open, starts, last, t, team, name, instance = null, same, forced = false, unit = null, served = null, role = null, roleDir = null }) {
+function staleOf(f, { e, open, starts, last, t, team, name, instance = null, id = instance, same, forced = false, unit = null, served = null, role = null, roleDir = null }) {
   // the roster's version is what the session registered; a process started after the install loaded the installed hooks
   // the version it loaded, from the folder's install history at the time its process began (f.loadedVersion,
   // lib/team-versions.js): a version, PV.OLDER_UNRECORDED (began before the current install, version never
@@ -404,8 +405,10 @@ function staleOf(f, { e, open, starts, last, t, team, name, instance = null, sam
   const made = starts.filter((r) => r.type === 'restart' && r.to === f.installed);
   if (made.length) st.triedAt = made[made.length - 1].at;
   const moved = moves(starts, f.rows, version);
-  if (older && lastTry && ms(e.last_seen) > ms(lastTry.at)) st.held = `restarted ${WD.clock(ms(lastTry.at))} onto ${f.installed}, and it still runs ${st.version || 'an older version (not recorded)'}; not tried again`;
+  const bg = open.status === 'idle' ? runsHold(f, { instance: id, roleDir, open, last, t }) : {};
+  if (older && lastTry && seenBy(f, id, e).at > ms(lastTry.at)) st.held = `restarted ${WD.clock(ms(lastTry.at))} onto ${f.installed}, and it still runs ${st.version || 'an older version (not recorded)'}; not tried again`;
   else if (open.status !== 'idle') { st.busy = open.status || 'busy'; st.held = `it is ${st.busy}; it is restarted only when idle between turns`; }
+  else if (bg.why && !forced && !f.asked) { st.held = bg.why; st.waits = bg; }
   // a start or restart whose unit or process was down within the settle window (a 'failed' row names it)
   // does not hold the hour: it is retried at the next pass, and the daily cap below still counts it
   else if (last && !(older && moved.has(last)) && !(f.rows || []).some((r) => r.type === 'failed' && r.instance === last.instance && r.start_at === last.at) && t - ms(last.at) < START_EVERY_MS) st.held = `started ${WD.clock(ms(last.at))}; the next start is after ${WD.clock(ms(last.at) + START_EVERY_MS)} (one start an hour)`;
@@ -414,19 +417,90 @@ function staleOf(f, { e, open, starts, last, t, team, name, instance = null, sam
   return st;
 }
 
+// What a session left going in the background, read before a restart stops it: the turn has ended, the run has not, and
+// a restart cuts it off (one left a role's deliberate test error in its source). A restart for an update waits for it,
+// up to RUN_WAIT_MS from the install, so versions do not stay mixed; the first wait's bound holds across the updates
+// that follow it (its restart-waits row). A watch.js wait loses nothing and is not waited for.
+// f.runsOf(roleDir, open): { runs } | { unread: why }; f.installedAt(roleDir): ms or null.
+// -> { why, until, first } to wait, or {}; cut: what a stop now cuts off; unread: why that is not known
+const RUN_WAIT_MS = 2 * 3600e3;
+function runsHold(f, { instance, roleDir, open, last, t }) {
+  const got = f.runsOf ? f.runsOf(roleDir, open) : { runs: [] };
+  if (!got.runs) return { unread: got.unread };
+  const began = Number(open.startedAt) || -Infinity;
+  const left = got.runs.filter((r) => !r.wait && r.at >= began);
+  const going = left.filter((r) => r.until > t);
+  const out = { cut: left.filter((r) => r.until > t || !r.limited).map((r) => r.what) };
+  if (!going.length) return out;
+  const first = (f.rows || []).find((r) => r.type === 'restart-waits' && r.instance === instance && r.session === open.sessionId && !(last && ms(r.at) < ms(last.at)));
+  const since = f.installedAt ? f.installedAt(roleDir) : null;
+  const until = Math.min(first ? ms(first.until) : Infinity, (Number.isFinite(since) ? since : t) + RUN_WAIT_MS);
+  if (t >= until) return out;
+  return { ...out, until, first: !first, why: `it is idle, and it left this going in the background: ${going.map((r) => r.what).join('; ')} (since ${WD.clock(Math.min(...going.map((r) => r.at)))}); it is restarted when that ends, or at the first pass after ${WD.clock(until)}` };
+}
+
+// When a role's Remote Control session last wrote, from its transcripts: no role registers any more, so the roster's
+// own last_seen stands still. A reattached session writes to its transcript as it joins, before any turn. A wake's
+// session (claude -p) is not the one a start brings up, so its transcript is passed over; one resumed in the same
+// transcript hides a join that had no turn yet, so then only a turn from before the wake is known.
+// -> (instance) => { at: ms or -Infinity, unread: why it is not known whether anything was written since, or null }
+function ownWrite(file, at) {
+  const last = (WD.tailRows(file) || []).filter((r) => r.entrypoint).pop();
+  if (!last || last.entrypoint !== 'sdk-cli') return { at };
+  try {
+    const own = fs.readFileSync(file, 'utf8').split('\n').filter((l) => /"entrypoint":"(?!sdk-cli")/.test(l)).pop();
+    return own ? { at: ms(JSON.parse(own).timestamp), hidden: 'a wake wrote to the same transcript after it' } : null;
+  } catch (err) { return { at: -Infinity, hidden: 'its transcript could not be read' }; }
+}
+function lastSeen(root, team, { live, env = process.env, config } = {}) {
+  const RO = require('./roster.js');
+  const at = config ? { ...env, CLAUDE_CONFIG_DIR: config } : env;
+  let now = {};
+  let was = {};
+  let why = null;
+  try { was = RO.readRoster(root).instances || {}; now = RO.current(root, { team, live, env: at }).instances || {}; } catch (err) { why = String(err.message || err).split('\n')[0]; }
+  return (instance) => {
+    const e = now[instance] || {};
+    const files = new Set(typeof e.transcript_path === 'string' ? [e.transcript_path] : []);
+    for (const d of e.role_dir ? RO.transcriptDirs(e.role_dir, at) : []) { try { for (const n of fs.readdirSync(d)) if (n.endsWith('.jsonl')) files.add(path.join(d, n)); } catch (err) { /* none there; an unreadable one is e.unread */ } }
+    const byTime = [...files].flatMap((file) => { try { return [{ file, at: fs.statSync(file).mtimeMs }]; } catch (err) { return []; } }).sort((a, b) => b.at - a.at);
+    let seen = -Infinity;
+    let hidden = null;
+    let none = true;
+    // the latest over all of them: a file holds nothing later than its own time, so the older ones are left unread
+    for (const x of byTime) {
+      if (x.at <= seen) break;
+      const own = ownWrite(x.file, x.at);
+      if (!own) continue;
+      none = false;
+      if (Number.isFinite(own.at)) seen = Math.max(seen, own.at);
+      hidden = hidden || own.hidden || null;
+    }
+    return { at: Math.max(seen, ms((was[instance] || {}).last_seen)), unread: why || e.unread || (none ? 'no transcript of its own was found' : hidden) };
+  };
+}
+const seenBy = (f, instance, e) => (f.seen ? f.seen(instance) : { at: Number.isFinite(ms(e.last_seen)) ? ms(e.last_seen) : -Infinity, unread: null });
+
 // Which recorded Remote Control session a start reattaches: remoteId (from claude's pointer, else the
-// roster), the instance's earlier starts (rows with session_id) and its roster entry e. A link is
-// reattached once:
-//   - a reattach whose session never joined (the roster's last_seen did not move past it) is not tried
-//     again: the id is gone or refused, and the owner gets a new link rather than none (staleId);
+// roster), the instance's earlier starts (rows with session_id), seen: when its session last wrote (lastSeen),
+// and gone: the last start exited at once. A link is dropped on evidence, never on a guess:
+//   - a reattach whose session never joined (its start exited at once, or two in a row after which nothing
+//     was written, the first more than SILENT_FOR_MS ago: a network outage ends starts too, and is over by then) is
+//     not tried again: the owner gets a new link rather than none (staleId);
+//   - one that left no trace otherwise may have joined: the link is kept (unsure);
 //   - a reattach is claude's single-session mode ("exits when complete": --session-id takes no --spawn),
 //     so one that joined has ended after its task; reattaching that link again would end the same way,
 //     so the role then gets a server that stays up (STAY_UP), on a new link (endedId).
-// -> { remoteId } to reattach, or { remoteId: null, staleId | endedId } for a new server that stays up
-function linkFor(remoteId, starts, e = {}) {
+// -> { remoteId, unsure? } to reattach, or { remoteId: null, staleId | endedId } for a new server that stays up
+const SILENT_FOR_MS = 30 * 60e3;
+function linkFor(remoteId, starts, seen, gone, t) {
   if (!remoteId) return { remoteId: null };
   const last = starts[starts.length - 1] || null;
-  if (last && last.session_id === remoteId && ms(e.last_seen) < ms(last.at)) return { remoteId: null, staleId: remoteId };
+  if (last && last.session_id === remoteId && !(seen.at > ms(last.at))) {
+    const before = starts[starts.length - 2];
+    const twice = Boolean(before && before.session_id === remoteId && !(seen.at > ms(before.at)) && !seen.unread && t - ms(before.at) > SILENT_FOR_MS);
+    return gone || twice ? { remoteId: null, staleId: remoteId } : { remoteId, unsure: true };
+  }
   if (starts.some((r) => r.session_id === remoteId)) return { remoteId: null, endedId: remoteId };
   return { remoteId };
 }
@@ -508,14 +582,15 @@ function assess(f) {
     const pointer = f.pointer(roleDir);
     it.remoteId = (bridge && bridge.bridgeSessionId) || (pointer && pointer.sessionId) || (ID_RE.test(String(e.remote_session_id || '')) ? e.remote_session_id : null);
     if (!it.running) {
-      // its last start's session joined (the roster's last_seen moved past the start) and its server is gone:
+      // its last start's session joined (it wrote after the start) and its server is gone:
       // it ran and ended, so it is started again at once, not after the hour that holds a start that died
-      const ran = Boolean(last) && ms(e.last_seen) > ms(last.at);
+      const seen = seenBy(f, instance, e);
+      const ran = Boolean(last) && seen.at > ms(last.at);
       if (!f.exists(roleDir)) it.skip = `its role directory ${roleDir} is not on this host (prepare-role.js prepares it)`;
       else if (unit && own) it.viaUnit = unit;
       else if (unit && served.own && served.own.length) it.skip = `it is served by the user unit ${unit}, which the delivery plugin did not write, and by the plugin's own ${served.own.join(', ')}: two start paths for one role directory; stop and disable ${unit} (the plugin never changes it), and the plugin's own unit is its start path`;
       else if (unit) it.skip = `it is served by the user unit ${unit}, which is its start path, so no scope is started beside it; the plugin does not start a unit it did not write: start that unit, or replace it with the plugin's own`;
-      else { const l = linkFor(it.remoteId, starts, e); it.remoteId = l.remoteId; if (l.staleId) it.staleId = l.staleId; if (l.endedId) it.endedId = l.endedId; }
+      else { const l = linkFor(it.remoteId, starts, seen, Boolean(failed), t); it.remoteId = l.remoteId; if (l.unsure) it.unsure = true; if (l.staleId) it.staleId = l.staleId; if (l.endedId) it.endedId = l.endedId; }
       const m = modeOf(team);
       if (!it.skip && m.skip) it.skip = m.skip;
       it.mode = m.mode || null;
@@ -553,7 +628,7 @@ function assess(f) {
     const sv = f.unitOf ? f.unitOf(roleDir) : null;
     const served = typeof sv === 'string' ? { unit: sv, written: false, hand: [sv], own: [] } : sv;
     const ownUnit = Boolean(served && (served.own || []).includes(HOST_MANAGER_UNIT));
-    const st = staleOf(f, { e, open, starts, last: starts[starts.length - 1] || null, t, team, name: `${instance}@${f.host}`, same, served: served ? { hand: served.hand || [], own: ownUnit ? [HOST_MANAGER_UNIT] : [] } : null, role: 'host-manager' });
+    const st = staleOf(f, { e, open, starts, last: starts[starts.length - 1] || null, t, team, name: `${instance}@${f.host}`, id: instance, roleDir, same, served: served ? { hand: served.hand || [], own: ownUnit ? [HOST_MANAGER_UNIT] : [] } : null, role: 'host-manager' });
     if (!st) continue;
     if (!ownUnit && !(served && (served.hand || []).length)) { st.skip = `its unit ${HOST_MANAGER_UNIT} is not installed on this host for ${roleDir}, and only that unit restarts it (host-manager.js install writes it)`; st.held = null; }
     if (lives.length > 1 && !st.skip) st.skip = `it runs twice (${OS.described(lives)}); one must end first`;
@@ -619,7 +694,7 @@ function lines(a, { bin = 'claude', started = null, restarted = null, dryRun = f
     const why = `no session in ${i.roleDir}`;
     if (i.skip) { out.push(`Missing: ${i.instance} (${why}); not started: ${i.skip}.`); continue; }
     if (i.held) { out.push(`Missing: ${i.instance} (${why}); held: ${i.held}.`); continue; }
-    const how = `${i.failed ? `retry after a failed start (${i.failed}): ` : ''}${shown(bin, i.args || [])} in ${i.roleDir}${i.remoteId ? `, reattaching Remote Control session ${i.remoteId}` : ', a new Remote Control session'}${i.staleId ? ` (its reattach to ${i.staleId} never joined)` : ''}${i.endedId ? ` (its reattach to ${i.endedId} ran and ended, as a single-session server does after its task)` : ''}`;
+    const how = `${i.failed ? `retry after a failed start (${i.failed}): ` : ''}${shown(bin, i.args || [])} in ${i.roleDir}${i.remoteId ? `, reattaching Remote Control session ${i.remoteId}${i.unsure ? ' (whether its last reattach to it joined is not known, so the link is kept)' : ''}` : ', a new Remote Control session'}${i.staleId ? ` (its reattach to ${i.staleId} never joined)` : ''}${i.endedId ? ` (its reattach to ${i.endedId} ran and ended, as a single-session server does after its task)` : ''}`;
     const s = started && started[i.instance];
     // held at the host's role-session limit by this pass (lib/host-capacity.js): nothing was started
     // or because this pass runs inside a role session's unit with no scope to start it in (lib/role-scope.js)
@@ -649,11 +724,13 @@ function lines(a, { bin = 'claude', started = null, restarted = null, dryRun = f
     if (st.held) { out.push(`${tag}: ${what}; held: ${st.held}.`); continue; }
     const how = st.unit ? `systemctl --user restart ${st.unit}, the user unit that serves ${i.roleDir}` : `stop its Remote Control server (pid ${st.server}), then ${shown(bin, st.args)} in ${i.roleDir}, reattaching Remote Control session ${st.remoteId}`;
     const r = restarted && restarted[i.instance];
-    if (r && r.unit) out.push(`Restarted: ${i.instance} on ${st.installed}: ${how}${st.underPause ? ' (under the owner\'s pause: it was running and idle, and the restart starts no work)' : ''}.`);
-    else if (r && r.pid) out.push(`Restarted: ${i.instance} on ${st.installed} (pid ${r.pid}): ${how}; log ${r.log}.`);
+    const lost = r && r.cut && r.cut.length ? `; cut off in the background: ${r.cut.join('; ')}` : '';
+    if (r && r.unit) out.push(`Restarted: ${i.instance} on ${st.installed}: ${how}${lost}${st.underPause ? ' (under the owner\'s pause: it was running and idle, and the restart starts no work)' : ''}.`);
+    else if (r && r.pid) out.push(`Restarted: ${i.instance} on ${st.installed} (pid ${r.pid}): ${how}${lost}; log ${r.log}.`);
     else if (r) out.push(`${tag}: ${what}; not restarted: ${r.why}.`);
     else if (a.restart) out.push(`${tag}: ${what}; ${dryRun ? 'would restart' : 'restart runs'}${st.underPause ? ' under the owner\'s pause (it is running and idle; the restart starts no work)' : ''}: ${how}.`);
     else out.push(`${tag}: ${what}; not restarted now (${a.pauseUnreadable ? 'the owner\'s pause could not be read' : 'the open sessions could not be read'}); restart would ${how}.`);
+    if (r && r.unread) out.push(`Not known: whether ${i.instance} had a run going in the background when it was restarted (${r.unread}).`);
   }
   for (const i of a.instances.filter((x) => x.twice)) out.push(`Running twice: ${i.instance}: ${i.twice}. One session per role: Staffing is told (on a start pass) and names the one that stays; nothing more is started for it.`);
   const unknown = a.instances.filter((i) => i.running === 'not known');
@@ -665,4 +742,4 @@ function lines(a, { bin = 'claude', started = null, restarted = null, dryRun = f
   return out;
 }
 
-module.exports = { HOST_MANAGER_UNIT, unitFix, unitActivity, servingUnits, unitServing, runsRoleSession, remoteControlUnitFor, unitDirOf, STAY_UP, linkFor, LEDGER, ledgerFile, SETTLE_MS, SCOPE_LIMITS, scopedCommand, LOCK, lockFile, LOCK_STALE_MS, startLock, START_EVERY_MS, DAILY_CAP, RC_MODES, hostOf, configDirOf, projectKey, pointerOf, bridgeSessions, remoteSessionOf, ledger, record, modeOf, staleOf, assess, lines, shown };
+module.exports = { HOST_MANAGER_UNIT, unitFix, unitActivity, servingUnits, unitServing, runsRoleSession, remoteControlUnitFor, unitDirOf, STAY_UP, linkFor, SILENT_FOR_MS, lastSeen, runsHold, LEDGER, ledgerFile, SETTLE_MS, SCOPE_LIMITS, scopedCommand, LOCK, lockFile, LOCK_STALE_MS, startLock, START_EVERY_MS, DAILY_CAP, RC_MODES, hostOf, configDirOf, projectKey, pointerOf, bridgeSessions, remoteSessionOf, ledger, record, modeOf, staleOf, assess, lines, shown };

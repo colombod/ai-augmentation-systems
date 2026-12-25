@@ -61,6 +61,8 @@ const RESTART_SEC = 30;
 // limit is failed until the watchdog's next pass (every 15 minutes) resets it and starts it again.
 const RESTART_STEPS = 5;
 const RESTART_MAX_DELAY = '30min';
+const RESTART_MAX_MS = 32 * 60e3; // that wait, and the start itself
+const DEAD_STARTS = 5;
 const START_LIMIT_INTERVAL = '15min';
 const START_LIMIT_BURST = 5;
 // run-session's exit when a host-manager session is already live: a success the unit does not restart
@@ -313,7 +315,7 @@ function restart(deps = {}, before, o = {}) {
     refused[root] = {};
     let r;
     try {
-      r = TR.revive(root, t.team, { start: true, cwd: deps.cwd, env: deps.env || process.env, home: deps.home, live: before.live, relist: () => sessionsNow(deps), only: want, ...(force.length ? { force } : {}), ...opsOf(root), unitSettle, sdFetch: sdf, ...(deps.spawn ? { spawn: deps.spawn } : {}), ...(deps.stop ? { stop: deps.stop } : {}), ...(deps.teamDeps ? deps.teamDeps(root) : {}) });
+      r = TR.revive(root, t.team, { start: true, cwd: deps.cwd, env: deps.env || process.env, home: deps.home, live: before.live, relist: () => sessionsNow(deps), only: want, ...(force.length ? { force } : {}), asked: Boolean(o.everyTeam), ...opsOf(root), unitSettle, sdFetch: sdf, ...(deps.spawn ? { spawn: deps.spawn } : {}), ...(deps.stop ? { stop: deps.stop } : {}), ...(deps.teamDeps ? deps.teamDeps(root) : {}) });
     } catch (err) { for (const i of want) refused[root][i] = `the start failed: ${firstLine(err)}`; for (const i of force) (unforced[root] = unforced[root] || {})[i] = `the restart pass failed: ${firstLine(err)}`; continue; }
     started[root] = {};
     // a start that exited within its settle is recorded failed by the start pass: named, not waited for
@@ -456,21 +458,31 @@ function roleDirOf(root, team, instance) {
 // the unit's restarts. -> { args, roleDir, sessionId, dropped, why, modeSkip }
 const SESSION_ROW = 'host-manager-session';
 const ROLE_SESSION_ROW = 'role-unit-session';
-function sessionArgs(root, team, instance, { env, home, host, name = `${instance}@${host}`, row = SESSION_ROW }) {
+function sessionArgs(root, team, instance, { env, home, host, name = `${instance}@${host}`, row = SESSION_ROW, now }) {
   const { roleDir, remote } = roleDirOf(root, team, instance);
   const pointer = R.pointerOf(R.configDirOf(env, home), roleDir);
   const recorded = (pointer && pointer.sessionId) || (/^[A-Za-z0-9_-]{1,128}$/.test(String(remote || '')) ? remote : null);
-  let entry = {};
-  try { entry = require('./lib/roster.js').readRoster(root).instances[instance] || {}; } catch (err) { entry = {}; }
   const starts = R.ledger(root).filter((r) => r.type === row && r.instance === instance);
-  const l = R.linkFor(recorded, starts, entry);
+  const t = Date.parse(now || new Date().toISOString());
+  const seen = R.lastSeen(root, team, { env, config: R.configDirOf(env, home) })(instance);
+  // where no transcript says whether it joined, a dead link is not tried for ever: DEAD_STARTS starts on it in a row
+  // with nothing written, each within the unit's longest wait of the next, going on for longer than an outage does
+  let n = 0;
+  for (let next = t; n < starts.length; n++) {
+    const r = starts[starts.length - 1 - n];
+    const at = Date.parse(r.at);
+    if (r.session_id !== recorded || seen.at > at || !(next - at >= 0 && next - at <= RESTART_MAX_MS)) break;
+    next = at;
+  }
+  const dead = n >= DEAD_STARTS && t - Date.parse(starts[starts.length - n].at) > R.SILENT_FOR_MS;
+  const l = R.linkFor(recorded, starts, seen, dead, t);
   // a unit keeps its session up, the owner's channel among them, so a team.json that newly sets bypassPermissions does
   // not keep it down: until a person applies it, the session starts in the mode its folder was prepared with
   const TV = require('./lib/team-versions.js');
   const m = R.modeOf(TV.bypassHeld(root) ? { ...team, permission_mode: TV.appliedMode(roleDir) || 'auto' } : team);
   const args = ['remote-control', '--name', name, ...(l.remoteId ? ['--session-id', l.remoteId] : R.STAY_UP), ...(m.mode ? ['--permission-mode', m.mode] : [])];
   const dropped = l.staleId || l.endedId || null;
-  return { args, roleDir, sessionId: l.remoteId, dropped, why: l.staleId ? 'never joined' : l.endedId ? 'already ran' : null, modeSkip: m.skip || null };
+  return { args, roleDir, sessionId: l.remoteId, dropped, why: l.staleId ? (dead ? `never joined in ${n} starts in a row` : 'never joined') : l.endedId ? 'already ran' : null, modeSkip: m.skip || null };
 }
 
 function unitFiles(root, team, instance, { env, home, host, roleDir }) {
@@ -763,7 +775,7 @@ function installRole(root, o = {}, { env = process.env, home = os.homedir(), exe
   // a stale holder (idle, the only open session, not live on the roster) does not hold the start back: the
   // unit starts now and its run-session replaces that session (team-runtime-25), the owner told first
   let roster = null;
-  try { const r = require('./lib/roster.js').readRoster(root); roster = r.recovered_from ? null : r.instances; } catch (err) { roster = null; }
+  try { const r = require('./lib/roster.js').current(root, { team: t.team, live: listed, env: { ...env, HOME: home } }); roster = r.recovered_from ? null : r.instances; } catch (err) { roster = null; }
   const holder = Array.isArray(lives) && lives.length && roster ? OS.staleHolder(t.x.instance, { sessions: lives, roster, staleMs: OS.staleMsOf(root), now: now ? Date.parse(now) : Date.now() }) : null;
   // a start that adds a server (no session of it open) is counted against the host's role-session limit
   // first (lib/host-capacity.js): over it, or with no count, the unit is enabled and not started now
@@ -924,9 +936,9 @@ function staleReplace(root, { hm, a, running, match, already, name, row, env, li
   const RO = require('./lib/roster.js');
   const nowMs = now ? Date.parse(now) : Date.now();
   const staleMs = OS.staleMsOf(root);
-  const rosterNow = () => { const r = RO.readRoster(root); return r.recovered_from ? null : r.instances; };
+  const rosterNow = (open) => { const r = RO.current(root, { live: open, env: { ...env, HOME: home } }); return r.recovered_from ? null : r.instances; };
   let roster = null;
-  try { roster = rosterNow(); } catch (err) { roster = null; }
+  try { roster = rosterNow(running); } catch (err) { roster = null; }
   if (!roster) return null;
   const s = OS.staleHolder(hm.instance, { sessions: running, roster, staleMs, now: nowMs });
   if (!s) return null;
@@ -946,7 +958,7 @@ function staleReplace(root, { hm, a, running, match, already, name, row, env, li
   const again = sessionsNow({ env, live });
   if (!Array.isArray(again)) return keep('the open sessions could not be listed again just before the stop');
   let rosterAgain = null;
-  try { rosterAgain = rosterNow(); } catch (err) { rosterAgain = null; }
+  try { rosterAgain = rosterNow(again); } catch (err) { rosterAgain = null; }
   if (!rosterAgain) return keep('the roster could not be read again just before the stop');
   const still = OS.staleHolder(hm.instance, { sessions: again.filter(match), roster: rosterAgain, staleMs, now: nowMs });
   if (!still || still.sessionId !== s.sessionId) return keep('on a fresh read it is no longer the only open session idle and not live on the roster');
@@ -998,7 +1010,7 @@ function runSession(root, o, { env = process.env, home = os.homedir(), hostname,
   if (heldBy) return { code: ALREADY_RUNNING, out: `host-manager.js: ${hm.instance} is not started: the owner stopped the team (${heldBy}); the unit does not restart it. The owner's Yes to goal.js's resume question lifts it.` };
   const name = unitSessionName(team, hm, host);
   const row = M.canonicalRoleId(hm.role.id) === HM.ROLE ? SESSION_ROW : ROLE_SESSION_ROW;
-  const a = sessionArgs(root, team, hm.instance, { env, home, host, name, row });
+  const a = sessionArgs(root, team, hm.instance, { env, home, host, name, row, now });
   if (a.modeSkip) return { code: 1, out: `host-manager.js: ${a.modeSkip}; no session started.` };
   // One live session per role (lib/one-session.js, hjx.1.6.17): a host-manager session already live in its
   // role directory or under its own name <instance>@<host> is never given a second one beside it, and

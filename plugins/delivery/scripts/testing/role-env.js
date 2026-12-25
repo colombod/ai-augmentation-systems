@@ -94,6 +94,12 @@ function clearRoleEnv(env = process.env, { outerSeal = env === process.env ? ado
   // have that session above it. A test that means a session gives its own process tree (testing/fake-procs.js).
   // Set in code, for this process only, and honoured only while node runs a test file.
   if (env === process.env) require('../lib/session-identity.js').useProcsForTests(require('./fake-procs.js').noSession());
+  // Nor does a test file start the host's `claude` or read its open sessions: a result then depended on who worked on
+  // the machine, and on there being a `claude` at all (CI has none). A stand-in comes first on the PATH; a test that
+  // means another puts its own before it.
+  const bin = require('path').join(__dirname, 'bin');
+  const sep = require('path').delimiter;
+  if (env === process.env && !String(env.PATH || '').split(sep).includes(bin)) env.PATH = `${bin}${sep}${env.PATH || ''}`;
   env.CLAUDE_CONFIG_DIR = fs.mkdtempSync(require('path').join(require('os').tmpdir(), 'claude-config-'));
   made.add(env.CLAUDE_CONFIG_DIR);
   reapOnExit();

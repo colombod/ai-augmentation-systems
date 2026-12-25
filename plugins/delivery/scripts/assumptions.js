@@ -30,7 +30,7 @@ const crypto = require('crypto');
 const A = require('./lib/assumptions.js');
 const G = require('./lib/gates.js');
 const W = require('./lib/warnings.js');
-const { whoAmI, ownerRecord } = require('./lib/gate-context.js');
+const { whoAmI, ownerRecord, citedFrom, whose } = require('./lib/gate-context.js');
 const { parseStories } = require('./lib/plan-docs.js');
 const { withLock } = require('./lib/lock.js');
 
@@ -81,10 +81,11 @@ function list(root, a, store, verifyRecord) {
     if (!slugs.length) return { code: 0, out: 'No assumptions recorded.' };
     const titles = new Map(parseStories(path.join(root, '.delivery', 'stories')).map((s) => [s.id, s.title]));
     const R = A.registers(root, { bd: store, verifyRecord });
+    const stories = store.list({ label: 'story', all: true }) || [];
     const lines = [];
     for (const slug of slugs) {
       for (const r of R.rowsFor(slug).filter((x) => x.kind === 'external-host' && (x.status !== 'observed' || !x.acked))) {
-        for (const c of r.criteria) lines.push(A.plainLine(titles.get(c.story) || 'A story not yet written up', r));
+        for (const c of A.waiting(r, slug, stories)) lines.push(A.plainLine(titles.get(c.story) || 'A story not yet written up', r));
       }
     }
     return { code: 0, out: lines.join('\n') || 'Nothing is waiting on a check of the outside world or on a decision about one.' };
@@ -262,13 +263,15 @@ function ack(root, who, store, id, a, verifyRecord, now) {
   const res = st.rows.find((r) => r.id === a.result);
   if (!res || res.type !== 'probe' || res.counts === false) return refuse(`${a.result} is not a counting result on ${id}.`, `Probe first: \`assumptions.js probe ${id} ...\`, then acknowledge that row.`);
   const owner = asm ? A.decisionOwner(asm, bead) : A.ownerOf(m.decision_owner);
+  let v = null;
   if (owner === 'owner') {
-    const v = a.record ? ownerRecord(root, a.record, verifyRecord, { about: { items: [bead.id || id] } }) : null;
+    v = a.record ? ownerRecord(root, a.record, verifyRecord, { about: { items: [bead.id || id] }, citing: bead }) : null;
     const why = !v ? "cite the owner's record (--record dec-...)" : !v.ok ? v.why : !A.scopedTo(v.head, id, asm ? asm.id : null) ? `${a.record} is not scoped to ${id}${asm ? ` or ${asm.id}` : ''}` : null;
     if (why) return refuse(`${id} decides scope, so its decision owner is the owner: ${why}.`, 'Message the Chief of Staff to put the result and its decision rule to the owner.');
   } else if (owner && owner !== who.roleId) return refuse(`${id}'s decision owner is the ${ROLE_WORD[owner]}, so the acknowledgement is theirs.`, `Message the ${ROLE_WORD[owner]} with ${a.result}; \`assumptions.js ack\` is theirs to run.`);
+  if (v && v.from) store.update(id, { metadata: citedFrom(bead, a.record, v) });
   const full = appendRow(root, store, id, { type: 'ack', assumption: asm ? asm.id : null, result: a.result, decision: a.decision, ...(a.record ? { record: a.record } : {}), by: who.roleId, actor: who.actor || who.instance, at: now || new Date().toISOString() });
-  return { code: 0, row: full, out: `${full.id}: ${a.result} on ${id} acknowledged: ${a.decision}. Dependent stories may start once their assumptions are observed; close the spike with bd close ${id} --reason '<the answer, ${full.id}>'` };
+  return { code: 0, row: full, out: `${full.id}: ${a.result} on ${id} acknowledged: ${a.decision}${whose(v) && `, under ${a.record}${whose(v)}`}. Dependent stories may start once their assumptions are observed; close the spike with bd close ${id} --reason '<the answer, ${full.id}>'` };
 }
 
 function main(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyRecord, who: given } = {}) {
