@@ -240,6 +240,16 @@ test('459t.56: the command says whether the role\'s session runs now, and takes 
   assert.match(o.row.where, /session_running1$/);
 });
 
+test('459t.56: the command reads the running sessions itself, from claude', () => {
+  const s = refusedSetup();
+  const seen = path.join(s.env.CLAUDE_CONFIG_DIR, 'asked');
+  const bin = path.join(s.env.CLAUDE_CONFIG_DIR, 'claude');
+  fs.writeFileSync(bin, `#!/bin/sh\necho "$@" >> '${seen}'\necho '[]'\n`, { mode: 0o755 });
+  const r = require('./lib/owner-queue.js').add(s.root, { kind: 'consent', what: 'Put the new search page live', role: 'product-manager', refusal: REFUSAL, record: s.yes, bead: 'x-1' }, { instance: 'chief-of-staff', env: { ...process.env, ...s.env, DELIVERY_CLAUDE_BIN: bin } });
+  assert.equal(r.ok, true, r.error);
+  assert.match(fs.readFileSync(seen, 'utf8'), /^agents --json$/m);
+});
+
 test('459t.56: withdraw takes an open step off the list and keeps who, when and why', () => {
   const root = project();
   const id = run(root, 'chief-of-staff', SIGN_IN).out.split(':')[0];

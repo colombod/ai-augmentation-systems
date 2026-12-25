@@ -131,7 +131,7 @@ function refusedStep(root, s, { env = process.env, verifyRecord, live } = {}) {
   const e = roster[t.to] || {};
   const host = require('./manifest.js').expandInstances(team).find((i) => i.instance === t.to).role.host;
   const away = Boolean(host) && host !== R.hostOf(env);
-  const seen = away ? {} : require('../session-address.js').resolve(root, team, t.to, { roster, live: live !== undefined ? live : require('./watchdog.js').liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env) });
+  const seen = away ? {} : require('../session-address.js').resolve(root, team, t.to, { roster, live: live !== undefined ? live : require('../watchdog.js').liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env) });
   const x = seen.chosen;
   const files = x ? R.bridgeSessions(R.configDirOf(env)) : [];
   // by session id; by pid only where one side names no session, so a leftover file of that pid is not taken
