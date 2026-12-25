@@ -295,7 +295,7 @@ function claimFindings(bead, { beads = [], budget = { set: false }, team, fix = 
 // budget-scaled admission holds what may not start now. ctx as claimFindings plus storyOf(bead),
 // fixOf(bead), reasonOf(area). Returns [{ id, tier, score, reasons, refused, warnings }];
 // ask: it lacks an answer it is ranked by, held: something else than that refuses it. beadOf: any item, story or not.
-function rank(candidates, { beads = [], budget = { set: false }, team, storyOf = () => null, fixOf = () => ({ ok: false }), reasonOf = () => null, gateBlocks = () => [], checkedAreas = null, needsCheck, beadOf = (id) => beads.find((b) => b.id === id) || null } = {}) {
+function rank(candidates, { beads = [], budget = { set: false }, team, storyOf = () => null, fixOf = () => ({ ok: false }), reasonOf = () => null, gateBlocks = () => [], startHeld = () => null, checkedAreas = null, needsCheck, beadOf = (id) => beads.find((b) => b.id === id) || null } = {}) {
   const t = budget.table || B.table(null);
   const A = areas(beads);
   const verified = beads.filter((b) => G.stateOf(b) === 'verified');
@@ -343,7 +343,7 @@ function rank(candidates, { beads = [], budget = { set: false }, team, storyOf =
     // Manager's pass offer the same work (review I-5)
     const reason = isNew ? reasonOf(area) : null;
     const found = claimFindings(c, { beads, budget, team, fix, reason, builders: Infinity, checkedAreas, needsCheck });
-    const blocks = [...gateBlocks(c), ...found.filter((x) => x.level === 'block')];
+    const blocks = [...[startHeld(c)].filter(Boolean), ...gateBlocks(c), ...found.filter((x) => x.level === 'block')];
     const ask = tier !== 1 && CW.unanswered(lacks);
     const refused = blocks.length ? blocks.map((x) => `${x.detail} (${x.rule})`).join('; ') : null;
     if (!refused) for (const x of found) if (['new-area', 'new-area-lean', 'outside-wave'].includes(x.code)) warnings.push(x.detail);
@@ -389,8 +389,11 @@ function contextFor(root, { bd, team, beads = [], verifyRecord, budget, now, dea
     return covers.get(b.id);
   };
   const fixOf = (b, story) => fixLink(b, story === undefined ? storyOf(b) : story, { root, beadOf, ownerRecord: (id, item) => C.ownerRecord(root, id, verifyRecord, { about: { items: [item.id] } }), byStoryId: (sid) => beads.find((x) => G.isStoryBead(x) && String((x.metadata || {}).story || '') === sid) || null });
+  let hold = null;
   return {
     beads, team, builders, storyOf, needsCheck, beadOf,
+    // the owner's new work switch (lib/daily-plan.js newWorkHold), so select says why nothing is offered
+    startHeld: (b) => (hold || (hold = require('./daily-plan.js').newWorkHold(root, { bd, team, all: beads, show: beadOf, fixOf, now, verifyRecord })))(b),
     checkedAreas: G.checkedAreas(root, beads),
     budget: budget || B.state(root, { team, beads: [...beads, ...activeFixes(bd, known)], now, verifyRecord, deadline, ...budgetOpts }),
     // the readiness blocks (changed criteria, an unknown surface), so select

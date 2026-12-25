@@ -100,6 +100,17 @@ function recordIdle(root, s, { instance, now } = {}) {
   return W.record(root, { kind: 'idle', rule: 'R-43', detail: `ready work (${s.ready.slice(0, 3).join(', ')}) and nothing in progress since ${s.since || 'unknown'}`, raisedBy: instance, instance, now });
 }
 
+// the ready items the owner's new work switch lets start (lib/daily-plan.js newWorkHold)
+function newOnly(root, { bd, beads, beadOf, now, call }, ready) {
+  // every read of the tracker keeps to the idle check's deadline
+  const timed = (store) => ({ ...store, show: (id) => call(() => store.show(id)), list: (o) => call(() => store.list(o)) });
+  let team = null;
+  try { team = require('./manifest.js').loadManifest(root).team; } catch (err) { team = null; }
+  const byId = new Map(beads.map((b) => [b.id, b]));
+  const hold = require('./daily-plan.js').newWorkHold(root, { bd: timed(bd), team, now, all: beads.filter(require('./gates.js').isStoryBead), show: (id) => byId.get(id) || beadOf(id) });
+  return ready.filter((b) => !hold(byId.get(b.id) || b));
+}
+
 // Read the beads and the pause for a project; bd is a lib/bd.js store. Fails open (not idle).
 // deadline (ms): every bd call, the trigger lookups included, gets only what is left of it (Copilot
 // round 4), and none starts with less than 300 ms left.
@@ -116,7 +127,10 @@ function readIdle(root, { bd, now, deadline = Infinity } = {}) {
     const beads = call(() => bd.list({ all: true }));
     const ready = call(() => bd.ready());
     const beadOf = (id) => { try { return call(() => bd.show(id)); } catch (err) { return null; } };
-    return idleState({ beads, ready, now, idleMinutes: Goal.value(root, 'idle_minutes'), pause: Goal.activePause(root, { beadOf, maxLookups: 2 }), openSteps: Q.open(root) });
+    // the owner switched new work off: nobody is told to start what it holds
+    const startable = Goal.newWork(root).off ? newOnly(root, { bd, beads, beadOf, now, call }, ready) : ready;
+    if (ready.length && !startable.length) return { idle: false, why: 'new-work-off' };
+    return idleState({ beads, ready: startable, now, idleMinutes: Goal.value(root, 'idle_minutes'), pause: Goal.activePause(root, { beadOf, maxLookups: 2 }), openSteps: Q.open(root) });
   } catch (err) { return { idle: false, why: 'unreadable' }; }
 }
 

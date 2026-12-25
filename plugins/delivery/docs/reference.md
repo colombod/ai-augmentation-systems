@@ -1151,7 +1151,7 @@ The owner runs the enterprise; the Chief of Staff runs the team for the owner (R
   work: `budget.weekly_units`, `budget.usage_envelope`, `budget.lean_at`, the estimate overrides
   (`budget.estimate_s|m|l`, `budget.reserve`, `budget.unit_tokens`), `area_add` (a product area the
   owner agreed to open), `look_back` (`skip`: the next sprint starts without one), `pause` (paused, stopped,
-  off), the scope (changed by `scope_add` and `scope_remove`), `approvals`, `idle_minutes` (30) and
+  off), `new_work` (on, or off: below), the scope (changed by `scope_add` and `scope_remove`), `approvals`, `idle_minutes` (30) and
   `briefing_lines` (12). The scope is the list of product areas the team builds toward: an add puts
   items in, a remove takes them out, and a remove can never add.
 - **The confirmed question (the only path).** In plain words for the owner: the Chief of Staff asks you
@@ -1244,6 +1244,18 @@ The owner runs the enterprise; the Chief of Staff runs the team for the owner (R
   keep a question without the name of a home folder's owner; the Yes is checked against the question as the box showed it,
   whole, so it counts for the product that box named and no other. Captures from before the contract make no change. It takes a product whose committed `served_by`
   names your project, and one that is paused; every other project, and every other field, is refused.
+- **Stopping new work without pausing (`new_work`).** The owner says "start nothing new" for one product and the team
+  finishes what it has. The Chief of Staff runs `goal.js ask new_work off` (`on` to start again; `--project <served root>`
+  for a product it serves, both directions), and only the owner's Yes in the question box changes it. It is on until the
+  owner says otherwise. While it is off no item that has not started is offered, assigned, claimed, or a reason to wake a
+  role, a sprint may be planned and is not declared, and `plan.js select` says why. What goes on, since it is under way:
+  an item the tracker has started (also one released from a role that died), what hangs under a started story or fix, its
+  review, deploy and check (also a check made only then), and the spike a started story waits for. Also: a linked fix, a
+  P0 bug and a security item. The owner can admit one more item with a record of theirs that names it (`operator.js
+  record --scope bead:<id>`) and is newer than the switch; it admits that item only. The switch is not a pause: merges and
+  checks go on, and the pause stands above it. Doubt keeps it off: an off counts whatever became of its record, an on only
+  while its record holds, and a goal sheet that cannot be read is off. `goal.js show` prints it as `new_work: off: the
+  owner switched new work off on <time> (<record>); what is under way is finished`, or `new_work: on (default)`.
 - **The mechanical pause.** `goal.js pause --trigger andon:<ev-row-id>` (Delivery Manager, Chief of
   Staff, or the Reality Checker, whose `run-record` raises it on a counting fail) cites a failed check row that `evidence.js add` wrote (by the Delivery Manager or a Reality
   Checker); the Delivery Manager may pause on a fail row it recorded itself. At pause time the bead's
