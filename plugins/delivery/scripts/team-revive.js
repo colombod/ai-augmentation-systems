@@ -37,6 +37,7 @@ const path = require('path');
 const R = require('./lib/team-revive.js');
 const OS = require('./lib/one-session.js');
 const WD = require('./lib/watchdog.js');
+const VT = require('./lib/version-target.js');
 const { whoAmI } = require('./lib/gate-context.js');
 
 const USAGE = 'usage: team-revive.js check [--json] | team-revive.js start [--dry-run] [--only <instance>]   (each takes --project <root>)';
@@ -220,14 +221,15 @@ function gather(root, team, { env = process.env, now, bd, live, prs, alive, host
     rows: R.ledger(root),
     alive: alive || serverAlive,
     // the installed plugin: the host job runs it (watchdog.js autoUpgrade)
-    installed: installed !== undefined ? installed : require('./lib/plugin-version.js').runningVersion(),
+    installed: installed !== undefined ? installed : VT.wanted(env, home),
+    held: Boolean((VT.readTarget(env, home) || {}).commit), // the machine is held on a version: a session on any other is old
     serverOf: server || serverOf,
     // the version a session loaded, from the folder's install history at its process start (lib/team-versions.js
     // loadedVersion); a test run, or one that injects only `loaded`, keeps the roster's reading (its pids are no processes)
-    loadedVersion: loadedVersion !== undefined ? loadedVersion : (loaded || require('./lib/service-directory.js').isTestRun({ ...process.env, ...env })) ? undefined : ((dir, open) => require('./lib/team-versions.js').loadedVersion(config, { loadedInstalled })({ dir }, open, installed !== undefined ? installed : require('./lib/plugin-version.js').runningVersion())),
+    loadedVersion: loadedVersion !== undefined ? loadedVersion : (loaded || require('./lib/service-directory.js').isTestRun({ ...process.env, ...env })) ? undefined : ((dir, open) => require('./lib/team-versions.js').loadedVersion(config, { loadedInstalled })({ dir }, open, installed !== undefined ? installed : VT.wanted(env, home))),
     // the instance of the session that runs this pass: a unit-served session is never restarted from inside itself
     callerInstance: env.DELIVERY_ROLE || null,
-    loadedInstalled: loaded || ((dir, pid) => loadedInstalled(config, installed !== undefined ? installed : require('./lib/plugin-version.js').runningVersion(), dir, pid)),
+    loadedInstalled: loaded || ((dir, pid) => loadedInstalled(config, installed !== undefined ? installed : VT.wanted(env, home), dir, pid)),
     // the user unit that serves a role directory (lib/team-revive.js remoteControlUnitFor), under home
     // and whether it is the plugin's own (lib/team-revive.js unitServing)
     unitOf: unitOf || ((dir) => R.unitServing(dir, { home })),
@@ -498,7 +500,7 @@ function revivePass(root, team, { start = false, dryRun = false, env = process.e
   // No start from a role folder on a different plugin version than the team's newest, or with none installed (owner
   // rule, 2026-12-21: mixed versions are never allowed): the missing role is held, with the command that fixes it.
   // A version that cannot be read holds it too. The same read serves check and a dry run, so they say it as well.
-  const versionProblem = deps.versionProblem || ((dir) => require('./lib/team-versions.js').startProblem(root, dir, { config: deps.configDir || R.configDirOf(env, deps.home) }));
+  const versionProblem = deps.versionProblem || ((dir) => require('./lib/team-versions.js').startProblem(root, dir, { config: deps.configDir || R.configDirOf(env, deps.home), env, home: deps.home }));
   // A restart asks the same, and also whether the watchdog's last upgrade held the project back (heldBack): a session
   // that runs is left as it is, not brought back in a mode or from a folder that nobody has put right.
   for (const i of [...a.missing, ...(a.stale || []).map((x) => ({ roleDir: x.roleDir, stale: x.stale }))]) {
@@ -625,10 +627,8 @@ function revivePass(root, team, { start = false, dryRun = false, env = process.e
   if (start && !dryRun && a.restart && a.stale.length) {
     // restartOnly is the owner's yes for a session on an older plugin: read again here, under the start lock,
     // one that already runs the installed plugin (another pass restarted it meanwhile) is not restarted, force or not
-    const PV = require('./lib/plugin-version.js');
-    const older = (st) => Boolean(st.olderUnrecorded || (st.version && st.installed && PV.compare(st.version, st.installed) === -1));
-    const current = replaceOnly ? [] : olderOnly ? a.stale.filter((x) => olderOnly.includes(x.instance) && !older(x.stale)) : [];
-    const targets = replaceOnly ? { ...a, stale: a.stale.filter((x) => replaceOnly.includes(x.instance)) } : olderOnly ? { ...a, stale: a.stale.filter((x) => olderOnly.includes(x.instance) && older(x.stale)) } : a;
+    const current = replaceOnly ? [] : olderOnly ? a.stale.filter((x) => olderOnly.includes(x.instance) && !x.stale.older) : [];
+    const targets = replaceOnly ? { ...a, stale: a.stale.filter((x) => replaceOnly.includes(x.instance)) } : olderOnly ? { ...a, stale: a.stale.filter((x) => olderOnly.includes(x.instance) && x.stale.older) } : a;
     // a role the plugin's own unit serves is restarted through it, after the unit's service-directory entry is read (unitOps), with no restart the caller made too
     const unitRestart = restartUnit || (targets.stale.some((x) => x.stale && x.stale.unit) ? unitOps(root, { exec: deps.unitExec || unitCommand, sdFetch: deps.sdFetch, now: f.now }).restartUnit : null);
     restarted = restartStale(root, f, targets, { env, bin, spawn, stop, relist: again, systemdRun: sdRun, restartUnit: unitRestart, unitSettle, touchLock, sdFetch: deps.sdFetch, stamp, procs: deps.procs });

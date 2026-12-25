@@ -1,0 +1,70 @@
+name: delivery version moves
+
+# The plugin of one commit moves a whole machine from version to version with the real `claude plugin`
+# commands: up, held on an earlier version, and up again (plugins/delivery/scripts/testing/version-moves.js).
+# No secret, no sign-in, and no token beyond reading this public repository. Its log is public.
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/delivery-version-moves.yml'
+      - 'plugins/delivery/scripts/testing/version-moves*'
+      - 'plugins/delivery/scripts/testing/first-setup-pins.txt'
+      - 'plugins/delivery/scripts/upgrade-teams.js'
+      - 'plugins/delivery/scripts/plugin-local.js'
+      - 'plugins/delivery/scripts/watchdog.js'
+      - 'plugins/delivery/scripts/start.js'
+      - 'plugins/delivery/scripts/prepare-role.js'
+      - 'plugins/delivery/scripts/lib/role-hook.js'
+      - 'plugins/delivery/scripts/lib/version-target.js'
+      - 'plugins/delivery/scripts/lib/team-versions.js'
+      - 'plugins/delivery/scripts/lib/launcher.js'
+      - 'plugins/delivery/scripts/lib/auto-upgrade.js'
+      - 'plugins/delivery/scripts/lib/release-record.js'
+      - 'plugins/delivery/scripts/lib/chain.js'
+  pull_request:
+    paths:
+      - '.github/workflows/delivery-version-moves.yml'
+      - 'plugins/delivery/scripts/testing/version-moves*'
+      - 'plugins/delivery/scripts/testing/first-setup-pins.txt'
+      - 'plugins/delivery/scripts/upgrade-teams.js'
+      - 'plugins/delivery/scripts/plugin-local.js'
+      - 'plugins/delivery/scripts/watchdog.js'
+      - 'plugins/delivery/scripts/start.js'
+      - 'plugins/delivery/scripts/prepare-role.js'
+      - 'plugins/delivery/scripts/lib/role-hook.js'
+      - 'plugins/delivery/scripts/lib/version-target.js'
+      - 'plugins/delivery/scripts/lib/team-versions.js'
+      - 'plugins/delivery/scripts/lib/launcher.js'
+      - 'plugins/delivery/scripts/lib/auto-upgrade.js'
+      - 'plugins/delivery/scripts/lib/release-record.js'
+      - 'plugins/delivery/scripts/lib/chain.js'
+  workflow_dispatch:
+    inputs:
+      claude:
+        description: 'another version of claude than the pinned one, as 1.2.3 or latest'
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  version-moves:
+    name: every folder from version to version
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Version moves
+        env:
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+          VERSION_MOVES_CLAUDE: ${{ inputs.claude }}
+        run: node plugins/delivery/scripts/testing/version-moves.js "$GITHUB_WORKSPACE" "$COMMIT"

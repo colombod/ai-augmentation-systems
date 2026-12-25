@@ -27,6 +27,7 @@ const SN = require('./session-name.js');
 const M = require('./manifest.js');
 const OS = require('./one-session.js');
 const PV = require('./plugin-version.js');
+const isOld = (c, held) => require('./team-versions.js').isOld(c, held);
 
 const LEDGER = 'revive.ndjson';
 const ledgerFile = (root) => path.join(root, WD.REL, LEDGER);
@@ -358,15 +359,15 @@ function staleOf(f, { e, open, starts, last, t, team, name, instance = null, id 
   let version = null;
   let older;
   if (L === PV.OLDER_UNRECORDED) older = Boolean(f.installed);
-  else if (typeof L === 'string') { version = L; older = Boolean(f.installed && PV.compare(L, f.installed) === -1); }
+  else if (typeof L === 'string') { version = L; older = Boolean(f.installed && isOld(PV.compare(L, f.installed), f.held)); }
   else {
-    older = Boolean(f.installed && sameSession && PV.compare(e.plugin_version, f.installed) === -1 && !(f.loadedInstalled && f.loadedInstalled(roleDir, open.pid)));
+    older = Boolean(f.installed && sameSession && isOld(PV.compare(e.plugin_version, f.installed), f.held) && !(f.loadedInstalled && f.loadedInstalled(roleDir, open.pid)));
     if (L === undefined) version = sameSession ? e.plugin_version || null : null;
   }
   if (!older && !forced) return null;
   const hand = served && typeof served === 'object' ? served.hand || [] : unit ? [unit] : [];
   const own = served && typeof served === 'object' ? served.own || [] : [];
-  const st = { version, ...(older && !version ? { olderUnrecorded: true } : {}), installed: f.installed || null, session: open.sessionId, pid: open.pid || null, server: null, remoteId: null, skip: null, held: null, ...(forced ? { forced: true } : {}), ...(!hand.length && own.length ? { unit: own[0] } : {}) };
+  const st = { version, older, ...(older && !version ? { olderUnrecorded: true } : {}), installed: f.installed || null, session: open.sessionId, pid: open.pid || null, server: null, remoteId: null, skip: null, held: null, ...(forced ? { forced: true } : {}), ...(!hand.length && own.length ? { unit: own[0] } : {}) };
   const bridge = (f.bridges || []).find((s) => same(s.cwd) && (!s.sessionId || s.sessionId === open.sessionId));
   st.remoteId = bridge ? bridge.bridgeSessionId : null;
   const m = modeOf(team);
@@ -408,7 +409,7 @@ function staleOf(f, { e, open, starts, last, t, team, name, instance = null, id 
   if (made.length) st.triedAt = made[made.length - 1].at;
   const moved = moves(starts, f.rows, version);
   const bg = open.status === 'idle' ? runsHold(f, { instance: id, roleDir, open, last, t }) : {};
-  if (older && !forced && prepared.version && PV.compare(prepared.version, f.installed) === -1) st.held = `its folder is prepared with ${prepared.version}, so a restart would bring that back; it is restarted once the upgrade has prepared the folder for ${f.installed}`;
+  if (older && !forced && prepared.version && isOld(PV.compare(prepared.version, f.installed), f.held)) st.held = `its folder is prepared with ${prepared.version}, so a restart would bring that back; it is restarted once the upgrade has prepared the folder for ${f.installed}`;
   else if (older && lastTry && seenBy(f, id, e).at > ms(lastTry.at)) st.held = `restarted ${WD.clock(ms(lastTry.at))} onto ${f.installed}, and it still runs ${st.version || 'an older version (not recorded)'}; not tried again`;
   else if (open.status !== 'idle') { st.busy = open.status || 'busy'; st.held = `it is ${st.busy}; it is restarted only when idle between turns`; }
   else if (bg.why && !forced && !f.asked) { st.held = bg.why; st.waits = bg; }
@@ -654,7 +655,7 @@ function assess(f) {
     for (const i of out.stale) {
       const st = i.stale;
       if (st.skip || st.held) continue;
-      const older = Boolean(st.olderUnrecorded || (st.version && st.installed && PV.compare(st.version, st.installed) === -1));
+      const older = st.older;
       // ... once for an installed version: a restart that did not take (the unit found its session live and left
       // it) is not made again while the pause holds. Without this it repeated each hour up to the day's cap, each
       // one a restart of the owner's only channel under his pause (tenth finding of the review of 0.65.24). A
@@ -720,7 +721,7 @@ function lines(a, { bin = 'claude', started = null, restarted = null, dryRun = f
   }
   for (const i of a.stale || []) {
     const st = i.stale;
-    const older = st.olderUnrecorded || (st.version && st.installed && PV.compare(st.version, st.installed) === -1);
+    const { older } = st;
     const what = older || !st.forced ? `${i.instance} runs ${st.olderUnrecorded ? 'an older version of the delivery plugin (not recorded)' : `the delivery plugin ${st.version}`} and ${st.installed} is installed` : `${i.instance}, restart asked by the owner, runs the delivery plugin ${st.version || '(not recorded)'} and ${st.installed || '(not known)'} is installed`;
     const tag = older || !st.forced ? 'Stale' : 'Restart';
     if (st.skip) { out.push(`${tag}: ${what}; not restarted: ${st.skip}.`); continue; }

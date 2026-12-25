@@ -252,7 +252,7 @@ function confirmation({ live, entry, roleDir, installed, old = null }) {
   if (!installed) return { state: 'noinstalled', version, installed };
   const c = PV.compare(version, installed);
   if (c === null) return { state: 'unrecorded', installed };
-  return c < 0 ? { state: 'older', version, installed } : { state: 'back', version, installed };
+  return c ? { state: 'older', than: c < 0 ? 'an older' : 'a newer', version, installed } : { state: 'back', version, installed };
 }
 // still to wait for: a session not listed yet, or listed but not yet recorded by its own start
 const waiting = (c) => c.state === 'unlisted' || c.state === 'unrecorded';
@@ -305,7 +305,7 @@ function restartLines(before, after, plan, o = {}) {
       const how = s && s.unitStart ? `started through its user unit ${s.unit}` : s ? `started (pid ${s.pid})` : '';
       if (c.state === 'back') out.push(`Back: ${name} ${i} is running, listed, on the installed plugin ${c.version}.`);
       else if (s && c.state === 'unlisted') out.push(`Not back: ${name} ${i}: ${how} but not listed after ${duration(waited)}.`);
-      else if (s && c.state === 'older') out.push(`Not back: ${name} ${i}: running an older plugin (version not recorded, installed ${c.installed}).`);
+      else if (s && c.state === 'older') out.push(`Not back: ${name} ${i}: running ${c.than} plugin (version not recorded, installed ${c.installed}).`);
       else if (s && c.state === 'unrecorded') out.push(`Not back: ${name} ${i}: ${how} and listed, but its session recorded no plugin version after ${duration(waited)}, so it is not known to run the installed ${c.installed || 'plugin'}.`);
       else if (s && c.state === 'noinstalled') out.push(`Not back: ${name} ${i}: ${how} and listed on ${c.version}, but the installed plugin version could not be read.`);
       else if (s) out.push(`Not back: ${name} ${i}: ${how}, but the session list could not be read after the restart.`);
@@ -317,15 +317,15 @@ function restartLines(before, after, plan, o = {}) {
     for (const [i, r] of Object.entries(byInstance)) {
       // a session on an older plugin is named with both versions, as before; a forced restart of one on
       // the installed plugin is what the owner asked, and its Back line says the version
-      const older = Boolean(r.from && r.to && PV.compare(r.from, r.to) === -1);
-      const was = older || !r.forced ? `it ran the older plugin ${r.from || 'unknown'}, installed ${r.to || 'unknown'}` : null;
+      const older = Boolean(r.from && r.to && PV.compare(r.from, r.to));
+      const was = older || !r.forced ? `it ran the ${PV.compare(r.from, r.to) === 1 ? 'newer' : 'older'} plugin ${r.from || 'unknown'}, installed ${r.to || 'unknown'}` : null;
       const how = r.unit ? `restarted through its user unit ${r.unit}` : `restarted (pid ${r.pid})`;
       if (r.pid || r.unit) {
         if (was) out.push(`Restarted: ${name} ${i} (${r.unit ? `through its user unit ${r.unit}` : `pid ${r.pid}`}): ${was}.`);
         const c = (restartConfirmed[root] || {})[i] || { state: 'unread' };
         if (c.state === 'back') out.push(`Back: ${name} ${i} is back on ${c.version}: ${how}, listed in its role directory.`);
         else if (c.state === 'unlisted') out.push(`Not back: ${name} ${i}: ${how} but its new session is not listed after ${duration(waited)}.`);
-        else if (c.state === 'older') out.push(`Not back: ${name} ${i}: ${how}, and it runs an older plugin (version not recorded, installed ${c.installed}).`);
+        else if (c.state === 'older') out.push(`Not back: ${name} ${i}: ${how}, and it runs ${c.than} plugin (version not recorded, installed ${c.installed}).`);
         else if (c.state === 'unrecorded') out.push(`Not back: ${name} ${i}: ${how} and listed, but its session recorded no plugin version after ${duration(waited)}, so it is not known to run the installed ${c.installed || 'plugin'}.`);
         else if (c.state === 'noinstalled') out.push(`Not back: ${name} ${i}: ${how} and listed on ${c.version}, but the installed plugin version could not be read.`);
         else out.push(`Not back: ${name} ${i}: ${how}, but the session list could not be read after the restart.`);

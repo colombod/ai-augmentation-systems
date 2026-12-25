@@ -301,6 +301,9 @@ test('sessionStartText records the plugin version and tells a resumed older conv
   assert.ok(!moved.includes(`${PLUGIN_ROOT}/scripts/`), moved);
   assert.equal(L.resolveLauncher(projectRoot, PLUGIN_ROOT), path.resolve(PLUGIN_ROOT));
   assert.equal(JSON.parse(fs.readFileSync(rosterFile, 'utf8')).instances['delivery-lead'].plugin_version, now, 'recorded at the resume');
+  // a machine that was taken back: the conversation ran a newer one
+  setVersion('99.0.0');
+  assert.ok(start('resume').startsWith(`The delivery plugin is now ${now} (this conversation ran 99.0.0)`));
   // an install usually rewrites the brief too: the line leads the restated role
   setVersion('0.1.0');
   const brief = path.join(roleDir, 'CLAUDE.local.md');
