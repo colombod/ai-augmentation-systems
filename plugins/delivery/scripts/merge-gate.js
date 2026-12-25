@@ -22,6 +22,7 @@ const HELD = require('./lib/held.js');
 const R = require('./lib/reviews.js');
 const G = require('./lib/gates.js');
 const DI = require('./lib/doc-impact.js');
+const BC = require('./lib/before-check.js');
 const NR = require('./lib/never-runs.js');
 const { whoAmI, writerProblem } = require('./lib/gate-context.js');
 const { viewPr, readFileAt, productRepoOf, sameRepo, repoOf, UNKNOWN } = require('./lib/gh-pr.js');
@@ -76,6 +77,11 @@ function gate(root, pr, { head: named, gh, team, repo, planDrift, readFile, role
     if (!di.ok && DI.openedBefore(view)) warnings.push({ kind: 'doc-impact', detail: `PR ${pr} was opened before the doc-impact gate shipped (${DI.GATE_SHIPPED}), so it is not refused: ${di.why}; ${di.fix}` });
     else if (!di.ok) return { ...v, ok: false, why: `PR ${pr}: ${di.why}`, fix: `${di.fix}, then check again: ${R.cmd('merge-gate.js', `check ${pr}`)}`, head, warnings, view, rows };
   }
+  // Work the owner let start before a check, or that rests on an outside one, is not merged before the answer
+  if (v.ok) {
+    const held = holdStep(pr, view, head, rows, { root, team, roleDir, repo, bd, verifyRecord });
+    if (held) return { ...v, ok: false, ...held, head, warnings, view, rows };
+  }
   // The plan must be true to what already shipped before anything more ships (the owner, 2026-10-31:
   // a planning repo and feature map that diverge from the product defeat the product).
   if (v.ok) {
@@ -89,6 +95,18 @@ function gate(root, pr, { head: named, gh, team, repo, planDrift, readFile, role
     if (d.length) return { ...v, ok: false, why: `the plan is behind what shipped: ${d[0].detail}${d.length > 1 ? ` (and ${d.length - 1} more)` : ''}`, fix: `Bring it up to date: ${R.cmd('plan-sync.js', 'apply')}, then check again`, head, warnings, view, rows };
   }
   return { ...v, head, warnings, view, rows };
+}
+
+// { why, fix } when a bead of this pull request, or one above it, waits for a check (lib/before-check.js); a
+// revert of something merged is not held
+function holdStep(pr, view, head, rows, { root, team, roleDir, repo, bd, verifyRecord }) {
+  const req = R.lastRequest(rows) || {};
+  const h = BC.mergeHold(root, [...(req.stories || []), ...(req.beads || [])], { bd, team, verifyRecord });
+  if (!h.cannot && !h.holds.length) return null;
+  if (BC.isRevert(productOf({ root, team, roleDir, repo }), String(view.baseRefName || 'main'), head)) return null;
+  const again = `then check again: ${R.cmd('merge-gate.js', `check ${pr}`)}`;
+  if (h.cannot) return { why: `PR ${pr}: whether it waits for a check cannot be told: ${h.cannot}`, fix: `Make that readable, ${again}` };
+  return { why: `PR ${pr} is held: ${BC.holdText(h)}`, fix: `Do not merge or deploy it. Send the spike to the role that runs it; once its decision owner has accepted the answer (assumptions.js ack), ${again}. A refuted answer stops it until the design changes` };
 }
 
 // The product checkout the commits are read from, or null where only the planning repository is here

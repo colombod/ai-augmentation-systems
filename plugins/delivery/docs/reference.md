@@ -810,6 +810,21 @@ divergence, otherwise warn (R-14, R-15, R-16, R-18; D4).
   <slug>`, reports a block and `--record` stamps nothing) and the plan does not offer it. A child bead of that story is held too, for its `criterion`, or for all of them
   when it names none, and by its story's area pause unless the child or the story is a fix. Once observed, the story waits for the decision owner's acknowledgement of that
   result. Every other kind, assumed, refuted or with an unacknowledged spike, is a warning.
+- **Build now, release after the check.** The owner may let an item start while an assumption it rests on
+  has not answered. `ready.js <item> --record --before-check <dec-...> --waits-for <A-n,...> --check-on
+  '<where the check runs before the release>'` records it on the item (`before_check`). The record must
+  verify, name the item and carry the label `before-check`; no other yes counts. While it stands, the
+  refusals for the assumptions it names are warnings, and any other open one blocks as before.
+  `--check-on` is required: when the check can only run on a released build, split the item or ask the
+  owner. The hold is on the merge, since a merge can reach the customer by itself: the merge gate
+  refuses a pull request while an assumption that a bead of it, or one above it, waits for, or an
+  external-host one linked to it, is not observed with its answer accepted, whether the item was made
+  ready or not, and also when the register cannot be read. Withdrawing the record or moving a link does
+  not lift it; an accepted answer does, or a later record of the owner that waits for something else. A
+  refuted answer stops the item. Not held: the exact revert of one merged commit (its message says
+  "This reverts commit <sha>") and a linked fix of something already shipped. The day's plan, the
+  Delivery Manager's pass and the automatic job name the check a held pull request waits for, and never
+  ask for its merge.
 - **The acknowledgement.** `assumptions.js ack <spike> --result <ev-id> --decision '<the decision taken>'
   [--record dec-...]` names the counting result it approves and is newer than it; it counts only for
   that result, so a newer result needs a new one. Only the declared decision owner acknowledges: the

@@ -98,6 +98,7 @@ const PROCESS_FILES = {
   'scripts/team-revive.js': 'ps, and the revive\'s Remote Control starts through roleCommand',
   'scripts/team-role.js': 'git, for a role\'s worktree',
   'scripts/team-status.js': 'bd and git, for the roster',
+  'scripts/lib/before-check.js': 'git, to read whether a pull request only reverts a merged commit',
   'scripts/lib/break-glass.js': 'systemctl show, stop and start of a role\'s own unit; the start itself is team-revive.js\'s',
   'scripts/lib/look-parts.js': 'git, bd and systemctl show, to read',
   'scripts/lib/timed.js': 'the program its caller names, with a time limit: the reads of look.js and team-status.js',

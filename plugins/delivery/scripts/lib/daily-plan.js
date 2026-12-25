@@ -212,6 +212,14 @@ function facts(root, { bd, team, now, gh, ci, budget, budgetOpts, verifyRecord, 
   };
   const next = ranked.filter((r) => W.offered(r, byId.get(r.id)) && admitted(r)).slice(0, 3);
   const prs = must(() => require('../team-status.js').reviewStatus(root, { team, gh }), 'the review records');
+  // which pull requests offered for a merge are held until a check answers (lib/before-check.js)
+  const held = safe(() => {
+    const R = require('./reviews.js');
+    const BC = require('./before-check.js');
+    const offered = [...((prs || {})['ready to merge'] || []), ...((prs || {})['review passed'] || [])];
+    const marked = BC.markHeld(root, offered.map((pr) => ({ pr, state: 'passed', beads: (R.lastRequest(R.read(root, pr).rows) || {}).beads || [] })), { bd, team, verifyRecord });
+    return Object.fromEntries(marked.filter((p) => p.held).map((p) => [p.pr, p.held]));
+  }, {});
   // checked on the customer's app: the done gate's own verdict on the evidence (B1)
   const checked = (b) => G.stateOf(b) === 'verified' && safe(() => {
     const recordOk = C.recordChecker(root, verifyRecord, b);
@@ -228,7 +236,7 @@ function facts(root, { bd, team, now, gh, ci, budget, budgetOpts, verifyRecord, 
   const unreadableStalls = watch && (watch.unreadable || (watch.unreadableParts || []).join('; '));
   // the free session places per host (team-runtime-27): a list, or read here; never throws
   const hostPlaces = Array.isArray(places) ? places : safe(() => require('./host-capacity.js').teamPlaces(team), []);
-  return { root, now, team, places: hostPlaces, stalls: (watch && watch.stalls) || [], stalls_paused: (watch && watch.paused) || null, stalls_unreadable: unreadableStalls || null, restarts, stories, fixes: fixBeads.filter((b) => !known.has(b.id)), titles, spikes: openSpikes, checks, andon, unknowns, queue, questions, budget: ctx.budget, areas: W.areas(stories), next, known, prs, storyOf: ctx.storyOf, checked };
+  return { root, now, team, places: hostPlaces, stalls: (watch && watch.stalls) || [], stalls_paused: (watch && watch.paused) || null, stalls_unreadable: unreadableStalls || null, restarts, stories, fixes: fixBeads.filter((b) => !known.has(b.id)), titles, spikes: openSpikes, checks, andon, unknowns, queue, questions, budget: ctx.budget, areas: W.areas(stories), next, known, prs, held, storyOf: ctx.storyOf, checked };
 }
 
 // ---- the plan for the day ----
@@ -303,7 +311,9 @@ function items(f) {
   }
   const prs = f.prs || {};
   for (const n of [...(prs['waiting for review'] || [])]) out.push(item(5, 'pr', 'review', `#${n}`, `dispatch an independent review of PR #${n} (review.js request)`, 'a change waiting for review', t));
-  for (const n of [...(prs['ready to merge'] || []), ...(prs['review passed'] || [])]) out.push(item(5, 'pr', 'merge', `#${n}`, `merge PR #${n} through the merge gate`, 'a reviewed change waiting to be merged', t));
+  for (const n of [...(prs['ready to merge'] || []), ...(prs['review passed'] || [])]) out.push((f.held || {})[n]
+    ? item(5, 'pr', 'probe', `#${n}`, `do not merge PR #${n}, it is held: ${f.held[n]}. Send that check to the role that runs it`, 'a reviewed change held until a check answers', t)
+    : item(5, 'pr', 'merge', `#${n}`, `merge PR #${n} through the merge gate`, 'a reviewed change waiting to be merged', t));
   for (const n of prs['changes requested'] || []) out.push(item(5, 'pr', 'review', `#${n}`, `PR #${n} has changes requested: send the findings to its builder (review.js send-back)`, 'a change going back to its builder', t));
   for (const n of prs['build failing'] || []) out.push(item(5, 'pr', 'review', `#${n}`, `the build of PR #${n} is failing: route it to its builder`, 'a change whose build is failing', t));
   for (const n of prs['review record damaged'] || []) out.push(item(5, 'pr', 'review', `#${n}`, `the review record of PR #${n} is damaged: check it (review.js show ${n})`, 'a change whose review record needs a check', t));

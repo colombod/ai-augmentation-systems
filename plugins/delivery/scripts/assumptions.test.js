@@ -430,3 +430,173 @@ test('register parsing: criteria lists, malformed rows as problems, HAR recordin
   assert.match(A.observationProblem(local, { id: 'A-8', kind: 'external-host' }), /not the Reality Checker's probe of the real host/);
   assert.equal(A.observationProblem(local, { id: 'A-8', kind: 'internal' }), null);
 });
+
+// ---- "build now, release after the check" (lib/before-check.js) ----
+const BC = require('./lib/before-check.js');
+const EARLY = 'ex-vault-0n9-3';
+const ownerRec = (beads, labels) => ({ ok: true, chain: [{ kind: 'decision', scope: { beads, labels } }, { kind: 'input', source: 'human', text: '' }] });
+const EARLY_RECORDS = {
+  'dec-chief-of-staff-40': ownerRec([EARLY], ['before-check']),
+  'dec-chief-of-staff-41': ownerRec([EARLY], []), // a yes, or a no, to something else
+  'dec-chief-of-staff-42': ownerRec(['ex-vault-0n9-4'], ['before-check']),
+  'dec-chief-of-staff-43': { ok: false, error: 'revoked' },
+};
+const withRecords = (t) => { t.verify = (root, id) => EARLY_RECORDS[id] || VERIFY(root, id); return t; };
+const early = (t, record, more = ['--waits-for', 'A-8', '--check-on', 'the Reality Checker in ChatGPT, on a local build']) =>
+  ready([EARLY, '--record', '--before-check', record, ...more], { bd: t.bd, who: t.who('delivery-lead'), verifyRecord: (...x) => t.verify(...x) });
+const admits = (t) => require('./lib/daily-plan.js').claimReader(t.root, { bd: t.bd, team: t.team, verifyRecord: (...x) => t.verify(...x), ci: { red: false } }).admits(t.bd.show(EARLY));
+const holds = (t, id = EARLY) => BC.mergeHold(t.root, [id], { bd: t.bd, team: t.team, verifyRecord: (...x) => t.verify(...x) });
+
+test("before check: only the owner's yes for this item lets it start", async () => {
+  const t = withRecords(setup([A8()]));
+  const plain = await t.ready(EARLY);
+  assert.equal(plain.code, 1);
+  assert.match(plain.out, /block D4 assumption-unobserved/);
+  assert.equal(admits(t), false);
+  for (const [record, why] of [['dec-chief-of-staff-99', /does not verify/], ['dec-chief-of-staff-43', /does not verify/], ['dec-chief-of-staff-41', /not labelled before-check/], ['dec-chief-of-staff-42', /does not name ex-vault-0n9-3/]]) {
+    const r = await early(t, record);
+    assert.equal(r.code, 1, record);
+    assert.match(r.out, why, record);
+    assert.equal(t.bd.show(EARLY).metadata.before_check, undefined, record);
+  }
+  const unsaid = await early(t, 'dec-chief-of-staff-40', ['--waits-for', 'A-8']);
+  assert.equal(unsaid.code, 1);
+  assert.match(unsaid.out, /--check-on is missing.*split the item, or ask the owner/);
+  const unknown = await early(t, 'dec-chief-of-staff-40', ['--waits-for', 'A-77', '--check-on', 'x']);
+  assert.match(unknown.out, /A-77, which is not in the assumption register/);
+  const ok = await early(t, 'dec-chief-of-staff-40');
+  assert.equal(ok.code, 0, ok.out);
+  assert.match(ok.out, /warn D4 before-check: A-8 has no accepted answer/);
+  assert.deepEqual(t.bd.show(EARLY).metadata.before_check, { record: 'dec-chief-of-staff-40', waits: ['A-8'], check_on: 'the Reality Checker in ChatGPT, on a local build' });
+  assert.equal(admits(t), true);
+  // the record taken back: no new start, and the release is still held
+  t.verify = (root, id) => (id === 'dec-chief-of-staff-40' ? EARLY_RECORDS['dec-chief-of-staff-43'] : VERIFY(root, id));
+  assert.equal(admits(t), false);
+  assert.deepEqual(holds(t).holds.map((h) => h.id), ['A-8']);
+});
+
+test('before check: an open assumption the record does not cover still blocks, and holds', async () => {
+  const other = row('A-9', 'The host keeps the file for an hour', 'external-host', 'vault-0n9-3#1', 'assumed', '', 'PM');
+  const t = withRecords(setup([A8(), other]));
+  const r = await early(t, 'dec-chief-of-staff-40');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /block D4 assumption-unobserved: .*A-9/);
+  assert.doesNotMatch(r.out, /block D4 .*A-8/);
+  assert.deepEqual(holds(t).holds.map((h) => h.id), ['A-8', 'A-9']);
+});
+
+// the merge, as the Delivery Manager's session meets it: the role gate with a fake gh
+function mergeSetup({ link = 'vault-0n9-3#1', metadata = {}, beads = {} } = {}) {
+  const { harness } = require('./testing/role-harness.js');
+  const H1 = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
+  const pr = { headRefOid: H1, headRefName: 'team/builder-1', mergeable: 'MERGEABLE', statusCheckRollup: [{ __typename: 'CheckRun', name: 'test', status: 'COMPLETED', conclusion: 'SUCCESS' }],
+    files: [{ path: 'src/import.js', additions: 12, deletions: 3 }], title: 'Import a dropped CSV', body: `Imports a CSV.\n\nRefs ${EARLY}\nDoc-impact: none (a test fixture)` };
+  const h = harness({ beads: { [EARLY]: storyBead({ metadata: { story: 'vault-0n9-3', authors: [{ actor: 'dev@pc/builder-1', role: 'builder' }], ...metadata } }), ...beads }, prs: { 478: pr } });
+  h.write = (where) => fs.writeFileSync(A.fileOf(h.root, 'vault'), register(row('A-8', FILE_HANDOFF, 'external-host', where)));
+  h.write(link);
+  h.head = H1;
+  h.review = (inst, args) => h.bash(inst, `${h.script('review.js')} ${args}`);
+  h.passed = () => { h.review('delivery-lead', 'request 478 --reviewer builder-2'); h.review('builder-2', `record 478 --head ${H1} --result pass --summary 'criteria hold; tests pass'`); };
+  h.merge = () => h.bash('delivery-lead', `gh pr merge 478 -R example/example --match-head-commit ${H1} --squash`);
+  return h;
+}
+
+test('before check: merge waits for the answer', () => {
+  // never made ready, and linked in the register
+  const h = mergeSetup();
+  h.passed();
+  const r = h.merge();
+  assert.match(r.deny || '', /merge of PR 478 refused: PR 478 is held: ex-vault-0n9-3 waits for A-8, which has not been observed .*spike ex-vault-spike-a-8, run by the Reality Checker/);
+  assert.notEqual(h.gh()[478].state, 'MERGED');
+  // the link moved to another story: what the owner's record covers still holds it
+  const moved = mergeSetup({ link: 'vault-0n9-4#1', metadata: { before_check: { record: 'dec-chief-of-staff-40', waits: ['A-8'], check_on: 'x' } } });
+  moved.passed();
+  assert.match(moved.merge().deny || '', /PR 478 is held: ex-vault-0n9-3 waits for A-8/);
+  // a story that rests on nothing outside goes on as before
+  const free = mergeSetup({ link: 'vault-0n9-4#1' });
+  free.passed();
+  assert.equal(free.merge().deny, null);
+  // a register that cannot be read is not "nothing to wait for"
+  const dark = mergeSetup({ link: 'vault-0n9-4#1' });
+  dark.passed();
+  fs.rmSync(A.fileOf(dark.root, 'vault'));
+  fs.mkdirSync(A.fileOf(dark.root, 'vault'));
+  assert.match(dark.merge().deny || '', /whether it waits for a check cannot be told: the register of vault cannot be read/);
+});
+
+test('before check: a bug under the held story is held with it, a linked fix of merged work is not', () => {
+  const t = setup([A8()]);
+  const shippedStory = storyBead({ id: 'ex-done', status: 'closed', labels: ['story', 'state-merged'], metadata: { story_file: 'vault-0n9-4.md', story: 'vault-0n9-4', merged_pr: '1', merged_sha: 'd478aa11' } });
+  t.bd = memBd([storyBead({ metadata: { story: 'vault-0n9-3' } }), shippedStory,
+    { id: 'ex-under', title: 'bug under', parent: EARLY, status: 'open', labels: ['bug'], metadata: { fixes: EARLY } },
+    { id: 'ex-repair', title: 'repair', parent: EARLY, status: 'open', labels: ['bug'], metadata: { fixes: 'ex-done' } }]);
+  assert.deepEqual(holds(t, 'ex-under').holds.map((h) => h.item), [EARLY]);
+  assert.deepEqual(holds(t, 'ex-repair').holds, []);
+});
+
+test('before check: an accepted answer releases, a refuted one stops', async () => {
+  const t = withRecords(setup([A8()]));
+  assert.equal((await early(t, 'dec-chief-of-staff-40')).code, 0);
+  const p = t.rcProbe('an https download link');
+  assert.equal(t.run('product-manager', ['observe', 'A-8', '--evidence', p.row.id]).code, 0);
+  assert.match(holds(t).holds[0].why, /has not accepted/);
+  assert.equal(t.run('product-manager', ['ack', 'ex-vault-spike-a-8', '--result', p.row.id, '--decision', 'build the download intake']).code, 0);
+  assert.deepEqual(holds(t), { holds: [], cannot: null });
+  assert.equal(admits(t), true);
+
+  const no = withRecords(setup([A8()]));
+  assert.equal((await early(no, 'dec-chief-of-staff-40')).code, 0);
+  const q = no.rcProbe('a local path');
+  assert.equal(no.run('product-manager', ['refute', 'A-8', '--evidence', q.row.id]).code, 0);
+  assert.match(holds(no).holds[0].why, /was refuted/);
+  assert.equal(admits(no), false);
+});
+
+test('before check: the automatic job names the check, not the merge', () => {
+  const h = mergeSetup();
+  h.passed();
+  const team = loadManifest(h.root).team;
+  const bd = require('./lib/bd.js').makeBd({ cwd: h.root });
+  const env = { ...process.env };
+  process.env.BD_FAKE_STORE = h.store;
+  process.env.PATH = `${path.join(__dirname, 'testing')}${path.delimiter}${process.env.PATH}`;
+  try {
+    const pulls = () => new Map([[478, h.head]]);
+    require('./lib/roster.js').registerInstance(h.root, { instance: 'delivery-lead', session_id: 'gone', host: 'pc', model: 'sonnet', role_dir: h.roleDir('delivery-lead'), now: '2026-01-01T00:00:00Z' });
+    const job = require('./lib/watchdog.js').read(h.root, { bd, team, live: [], pulls, now: new Date().toISOString(), installed: true });
+    const said = job.stalls.filter((s) => s.kind === 'manager').map((s) => `${s.line} ${s.prompt}`).join('\n');
+    assert.match(said, /PR 478 has a passing review and is held until a check answers/, JSON.stringify(job));
+    assert.match(said, /do not merge it: .*waits for A-8.*spike ex-vault-spike-a-8/);
+    assert.doesNotMatch(said, /then merge it/);
+    const pass = require('./lib/role-watch.js');
+    const lines = pass.lines(pass.pass(pass.read(h.root, { bd, team, live: [], pulls, now: new Date().toISOString() }))).join('\n');
+    assert.match(lines, /PR 478 .* held, not to be merged: .*waits for A-8/);
+    assert.doesNotMatch(lines, /PR 478 .*merge it \(merge-gate/);
+    const day = require('./lib/daily-plan.js');
+    const plan = day.items({ ...day.facts(h.root, { bd, team, live: [], now: new Date().toISOString() }), prs: { 'review passed': [478] }, held: { 478: 'it waits for A-8' } });
+    assert.ok(plan.some((i) => /do not merge PR #478, it is held: it waits for A-8/.test(i.action)), JSON.stringify(plan.map((i) => i.action)));
+    assert.ok(!plan.some((i) => /merge PR #478 through/.test(i.action)));
+    const facts = day.facts(h.root, { bd, team, live: [], now: new Date().toISOString(), gh: () => h.gh()[478] });
+    assert.match(facts.held[478] || '', /waits for A-8/, JSON.stringify(facts.prs));
+  } finally {
+    process.env.PATH = env.PATH;
+    delete process.env.BD_FAKE_STORE;
+  }
+});
+
+test('before check: only the exact reverse of a merged commit goes on as a revert', () => {
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'revert-'));
+  const git = (...x) => require('child_process').execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...x], { cwd: dir, encoding: 'utf8' }).trim();
+  const put = (f, body) => fs.writeFileSync(path.join(dir, f), body);
+  const commit = (message) => { git('add', '-A'); git('commit', '-qm', message); return git('rev-parse', 'HEAD'); };
+  git('init', '-q'); git('checkout', '-q', '-b', 'main');
+  put('a.js', 'one\n'); commit('first');
+  put('a.js', 'one\ntwo\n'); const merged = commit('second');
+  git('checkout', '-q', '-b', 'back'); git('revert', '--no-edit', merged); const back = git('rev-parse', 'HEAD');
+  assert.equal(BC.isRevert(dir, 'main', back), true);
+  put('b.js', 'new work\n'); const more = commit('more beside the revert');
+  assert.equal(BC.isRevert(dir, 'main', more), false);
+  git('checkout', '-q', '-b', 'says', 'main'); put('a.js', 'one\nthree\n'); const lie = commit(`Revert "second"\n\nThis reverts commit ${merged}.`);
+  assert.equal(BC.isRevert(dir, 'main', lie), false);
+  assert.equal(BC.isRevert(null, 'main', back), false);
+});
