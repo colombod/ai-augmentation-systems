@@ -15,7 +15,7 @@ const { canonicalize, canonical, hashEntry } = require('./chain.js');
 // The machine cannot go back below this version, because an older one does not know the target, or has no way for the
 // owner to end it. null: no version can be gone back to yet, and no target is taken up. A release that writes a file of
 // the plugin in a form the versions before it cannot read raises this to its own number.
-const FLOOR = null;
+const FLOOR = '0.65.82';
 const NO_FLOOR = 'no version of the plugin can be gone back to yet';
 
 // -> null (no target) | { commit, version, reason, opening, since } | { ignored: why } | { bad: why }
