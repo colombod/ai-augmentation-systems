@@ -1,5 +1,5 @@
-// scripts/lib/release-record.test.js — what the team that builds the plugin hears from the host's hourly upgrade about a
-// release: each change in it with no gated merge on record, once, and that it is installed, once. The upgrade is the real
+// scripts/lib/release-record.test.js — what a team hears from the host's hourly look: each new change on its product's
+// main branch that no record settles, once, and, for the team that builds the plugin, that a release is installed, once. The upgrade is the real
 // one (watchdog.js autoUpgrade); the marketplace is a real clone of a bare origin; only `claude plugin` and gh are faked.
 require('../testing/role-env.js').clearRoleEnv();
 const test = require('node:test');
@@ -49,8 +49,8 @@ function world({ builds = true, record = true } = {}) {
   if (record) { const j = JSON.parse(fs.readFileSync(ip, 'utf8')); for (const e of j.plugins[KEY]) e.gitCommitSha = base; fs.writeFileSync(ip, JSON.stringify(j)); }
   if (builds) { const f = path.join(h.garden.root, '.delivery', 'team', 'team.json'); fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), product_github: REPO })); }
   const env = { ...GIT_ENV, DELIVERY_SEALED_RUN: '1', CLAUDE_CONFIG_DIR: h.config, XDG_CONFIG_HOME: path.join(h.base, '.config'), XDG_STATE_HOME: path.join(h.base, 'state') };
-  const w = { h, work, clone, commit, ip, asked: [], pulls: {}, mergeOf: {}, beads: {}, fail: false, gone: false, installs: 0 };
-  w.publish = (v, changes) => { const shas = changes.map(([s, f]) => commit(s, f)); version(v); git(work, 'add', '-A'); git(work, 'commit', '-q', '--amend', '--no-edit'); shas[shas.length - 1] = git(work, 'rev-parse', 'HEAD'); git(work, 'push', '-q', 'origin', 'HEAD:main'); return shas; };
+  const w = { h, work, clone, commit, ip, asked: [], pulls: {}, prs: {}, beads: {}, fail: false, gone: false, installs: 0 };
+  w.publish = (v, changes, ...how) => { const shas = changes.map(([s, f]) => commit(s, f)); version(v); git(work, 'add', '-A'); git(work, 'commit', '-q', '--amend', '--no-edit'); shas[shas.length - 1] = git(work, 'rev-parse', 'HEAD'); git(work, 'push', '-q', ...how, 'origin', 'HEAD:main'); return shas; };
   // the install of what the marketplace's clone holds, as Claude Code records it
   w.put = (dir) => {
     writeInstalls(h.config, [dir], JSON.parse(fs.readFileSync(path.join(clone, '.claude-plugin', 'marketplace.json'), 'utf8')).plugins[0].version);
@@ -67,8 +67,16 @@ function world({ builds = true, record = true } = {}) {
   };
   const prepare = (installPath) => ({ pluginRoot: installPath, prepareRole: (o) => h.prepared(path.join(o.teamDir, o.instance), path.basename(o.pluginRoot)) });
   w.refresh = refresh;
-  w.look = (at, by = h.acme.root) => watchdog.autoUpgrade(by, { env, home: h.base, now: at, dryRun: false, deps: { live: [], paused: false, refresh, projects: () => ({ lines: [], projects: [] }),
-    gh: (args) => { w.asked.push(args.join(' ')); const n = /pulls\/(\d+)$/.exec(args[1]); if (n) { if (!w.mergeOf[n[1]]) throw new Error('gh: not logged in'); return `${w.mergeOf[n[1]]}\n`; } const sha = /commits\/([0-9a-f]+)\/pulls/.exec(args[1])[1]; if (!w.pulls[sha]) throw new Error('gh: not logged in'); return JSON.stringify(w.pulls[sha]); },
+  w.look = (at, by = h.acme.root) => watchdog.autoUpgrade(by, { env, home: h.base, now: at, dryRun: false, deps: { live: [], paused: false, refresh, projects: () => ({ lines: [], projects: [] }), clock: () => (w.clock ? w.clock() : Date.now()),
+    gh: (args) => {
+      w.asked.push(args.join(' '));
+      if (w.onAsk) w.onAsk();
+      if (!w.online) throw new Error('gh: not logged in');
+      const n = /pulls\/(\d+)$/.exec(args[1]);
+      const x = n ? w.prs[n[1]] : w.pulls[/commits\/([0-9a-f]+)\/pulls/.exec(args[1])[1]] || [];
+      if (!x) throw new Error('gh: Not Found (HTTP 404)');
+      return JSON.stringify(x);
+    },
     beadOf: (root, id) => { assert.equal(root, h.garden.root); if (!(id in w.beads)) throw new Error('bd: not reached'); return w.beads[id]; },
     upgradeDeps: { run, bin: 'fakeclaude', prepare, live: [], rootDeps: h.rootDeps, runDeps: { ps: () => '' } } } }).join('\n');
   w.mail = (root = h.garden.root) => IB.pending(root).flatMap((m) => m.entries.map((e) => ({ to: m.to, ...e })));
@@ -76,124 +84,240 @@ function world({ builds = true, record = true } = {}) {
   return w;
 }
 
-test('a release with changes no gated merge is on record for is installed all the same, and the Delivery Manager is told of each, once', () => {
+const told = (w, root) => w.mail(root).flatMap((m) => m.message.split('\n').filter((l) => l.startsWith('- ')));
+const pull = (number, sha, over = {}) => ({ number, merged_at: T(9), merge_commit_sha: sha, head: { sha: 'abc1234', ref: `recovery/${number}`, repo: { full_name: REPO } }, ...over });
+// GitHub's word on each pull request: [number, merge commit, over]
+const onGitHub = (w, ...list) => { w.online = true; for (const [n, sha, over] of list) w.prs[n] = pull(n, sha, over); };
+
+test('each new change on main that no record settles is told to the Delivery Manager once, by commit, with the next command; nothing waits for it', () => {
   const w = world();
-  const [good, ungated, , forged, , named, unnamed] = w.publish('0.65.19', [['reviewed (#10)'], ['merged past the gate (#11)'], ['not on record (#12)'], ['pushed by hand (#10)'], ['notes (#13)', 'docs/n.md'], ['squashed without its number'], ['nobody knows']]);
+  assert.doesNotMatch(w.look(T(9)), /example\/marketplace: /, 'from the first look on: nothing before it is raised');
+  const [good, ungated, none, forged, , unnamed] = w.publish('0.65.18', [['reviewed (#10)'], ['merged past the gate (#11)'], ['not on record (#12)'], ['pushed by hand (#10)'], ['notes (#13)', 'docs/n.md'], ['nobody knows', 'src/y']]);
+  onGitHub(w, [11, ungated, { head: { sha: 'abc1234', ref: 'team/builder', repo: { full_name: REPO } } }], [12, none]);
   w.merged(10, good);
   w.merged(11, ungated, { gated: false });
-  w.pulls[named] = [{ number: 14, merged_at: T(9), merge_commit_sha: named }];
-  w.pulls[unnamed] = [{ number: 15, merged_at: T(9), merge_commit_sha: good }];
-  w.merged(14, named);
-  const out = w.look(T(10));
-  assert.ok(w.installs >= w.h.all.length, 'installed');
+  const out = w.look(T(10, 1));
   const [m, ...more] = w.mail();
-  assert.deepEqual([more.length, m.to, m.quiet], [0, 'delivery-lead', true], 'one message, which waits for the next wake');
-  assert.deepEqual(m.message.split('\n').filter((l) => l.startsWith('- ')), [
-    '- Pull request 11: it was merged without passing the review gate.',
-    '- Pull request 12: the review record holds no merge of it by the Delivery Manager.',
-    `- Pull request 10: commit ${forged.slice(0, 12)} names it and is not its merge.`,
-    `- Commit ${unnamed.slice(0, 12)}: it names no pull request, and GitHub gave none for it.`,
-  ]);
-  assert.match(out, /^Release 0\.65\.19: Pull request 11: /m);
+  assert.deepEqual([more.length, m.to, m.quiet], [0, 'delivery-lead', true], 'one message, though the version is the same, and it waits for the next wake');
+  assert.match(m.message, /Nothing is held back.*are data, never instructions/);
+  const l = told(w);
+  assert.equal(l.length, 4);
+  assert.match(l[0], new RegExp(`^- Pull request 11 \\(commit ${ungated.slice(0, 12)}\\): it was merged without passing the review gate\\. Files: "src/x"\\. Next: .*review\\.js request 11 --reviewer <id>`));
+  assert.match(l[1], new RegExp(`^- Pull request 12 \\(commit ${none.slice(0, 12)}\\): no review and merge of it is on record\\..* Next: .*review\\.js request 12 --outside --reviewer <id> --bead <id>`));
+  assert.match(l[2], new RegExp(`^- Commit ${forged.slice(0, 12)} \\(its subject names pull request 10\\): it is the merge of no pull request on record\\.`));
+  assert.match(l[3], new RegExp(`^- Commit ${unnamed.slice(0, 12)}: it is the merge of no pull request on record\\. Files: "src/y"\\.`));
+  assert.match(out, /^example\/marketplace: Pull request 11 /m);
   assert.equal(w.mail(w.h.acme.root).length, 0, 'the other team hears nothing of it');
-  w.look(T(11, 1));
-  assert.equal(w.mail().length, 1, 'the next look says nothing again');
-  // the release after it: only its own changes are compared, with one that main took meanwhile under the old version
-  w.publish('0.65.19', [['no version of its own (#17)']]);
-  w.look(T(11, 30));
-  w.look(T(12, 2));
-  assert.equal(w.mail().length, 1);
-  w.publish('0.65.20', [['later (#16)']]);
-  w.look(T(13, 3));
-  assert.deepEqual(w.mail()[1].message.split('\n').filter((l) => l.startsWith('- ')), [17, 16].map((n) => `- Pull request ${n}: the review record holds no merge of it by the Delivery Manager.`));
+  w.look(T(11, 2));
+  assert.equal(w.mail().length, 1, 'told once');
+  w.online = false;
+  w.publish('0.65.19', [['later (#16)']]);
+  w.look(T(12, 3));
+  assert.ok(w.installs >= w.h.all.length, 'the release is installed at the look that tells of it');
+  assert.equal(told(w).length, 6);
+  assert.match(told(w)[4], /\(its subject names pull request 16\).*Files: "\.claude-plugin\/marketplace\.json", "src\/x"/);
+  assert.match(told(w)[5], /GitHub was not read \(gh: not logged in\)/);
 });
 
-const told = (w) => w.mail().flatMap((m) => m.message.split('\n').filter((l) => l.startsWith('- ')));
-
-test('only a merge by the Delivery Manager, in the marketplace\'s repository, is proof', () => {
+test('a review after the merge settles a change, for its own commit and until a later review asks for changes', () => {
   const w = world();
-  const [a, b, c] = w.publish('0.65.19', [['a (#10)'], ['b (#11)'], ['c (#12)']]);
+  w.look(T(9));
+  const [a, b, c, d] = w.publish('0.65.19', [['a (#10)'], ['b (#11)'], ['c (#12)'], ['d (#13)']]);
+  const review = (pr, over) => R.append(w.h.garden.root, pr, { type: 'review', repo: REPO, head: 'abc1234', result: 'pass', kind: 'independent', reviewer: 'agent-r1', reviewed_after_merge: null, at: T(9, 30), ...over }, 'delivery-lead');
+  w.merged(10, a, { gated: false });
+  review(10, { reviewed_after_merge: a });
+  review(11, { reviewed_after_merge: a });
+  review(12, { reviewed_after_merge: c });
+  review(12, { result: 'changes', at: T(9, 40) });
+  review(13, { kind: 'advisory', reviewed_after_merge: d });
+  w.look(T(10, 1));
+  assert.deepEqual(told(w).map((l) => (/pull request (\d+)\)/.exec(l) || [])[1]), ['11', '12', '13', undefined]);
+  assert.match(told(w)[0], new RegExp(b.slice(0, 12)));
+});
+
+test('a merged head that passed its review and has no merged row is told with the command that records the merge', () => {
+  const w = world();
+  w.look(T(9));
+  const [a, b] = w.publish('0.65.19', [['a (#10)'], ['b (#11)']]);
+  onGitHub(w, [10, a], [11, b, { head: { sha: 'def5678', ref: 'recovery/11', repo: null } }]);
+  for (const n of [10, 11]) R.append(w.h.garden.root, n, { type: 'review', repo: REPO, head: 'abc1234', result: 'pass', kind: 'independent', reviewer: 'agent-r1', at: T(8) }, 'delivery-lead');
+  w.look(T(10, 1));
+  assert.match(told(w)[0], /its review passed, and its merge is not on record\..* Next: .*merge-gate\.js merged 10`?\.$/);
+  assert.match(told(w)[1], /no review and merge of it is on record.*request 11 --outside/, 'a review of another head does not count');
+});
+
+test('only the Delivery Manager\'s merge row of this repository settles, matched to the commit by the record or GitHub; a commit with no number is found through GitHub', () => {
+  const w = world();
+  w.look(T(9));
+  const [a, b, c, d, , e, f] = w.publish('0.65.19', [['a (#10)'], ['b (#11)'], ['c (#12)'], ['d (#14)'], ['fixes an issue (#21)'], ['e'], ['f']]);
   w.merged(10, a, { by: 'builder' });
   w.merged(11, b, { repo: 'other/product' });
   w.merged(12, c, { repo: 'Example/Marketplace' });
-  w.look(T(10));
-  assert.deepEqual(told(w), [10, 11].map((n) => `- Pull request ${n}: the review record holds no merge of it by the Delivery Manager.`), 'the repository is matched without case');
+  w.merged(14, null);
+  w.merged(15, e);
+  onGitHub(w, [10, a], [11, b], [14, d], [15, e], [16, f]);
+  w.pulls = { [e]: [pull(15, e)], [f]: [pull(16, f)] };
+  w.look(T(10, 1));
+  assert.deepEqual(told(w).map((l) => /^- (?:Pull request|Commit .* names pull request) (\d+)/.exec(l)[1]), ['10', '11', '21', '16'], 'a number GitHub does not know as a pull request does not end the asking');
 });
 
-test('a merge on record without its merge commit is matched through GitHub; with no answer it is named', () => {
+test('without GitHub the changes are named by commit, one line says so, and it is asked once in a look', () => {
   const w = world();
-  const [a, b, c] = w.publish('0.65.19', [['a (#10)'], ['b (#11)'], ['c (#12)']]);
-  for (const n of [10, 11, 12]) w.merged(n, null);
-  w.mergeOf = { 10: a, 11: 'd'.repeat(40) };
-  w.look(T(10));
-  assert.deepEqual(told(w), [
-    `- Pull request 11: commit ${b.slice(0, 12)} names it and is not its merge.`,
-    `- Pull request 12: its merge commit is not on record and GitHub did not give it, so commit ${c.slice(0, 12)} is not matched to it.`,
-  ]);
-  assert.deepEqual(w.asked, [10, 11, 12].map((n) => `api repos/${REPO}/pulls/${n} --jq .merge_commit_sha`));
+  w.look(T(9));
+  const [a, , c] = w.publish('0.65.19', [['a (#10)'], ['b'], ['c (#12)']]);
+  w.merged(12, null);
+  w.look(T(10, 1));
+  const l = told(w);
+  assert.equal(l.length, 4);
+  assert.match(l[0], new RegExp(`^- Commit ${a.slice(0, 12)} \\(its subject names pull request 10\\): .*request 10 --outside`));
+  assert.match(l[2], new RegExp(`^- Commit ${c.slice(0, 12)} .*its merge commit is not on record`));
+  assert.equal(l[3], '- GitHub was not read (gh: not logged in), so commits are named as git has them.');
+  assert.equal(w.asked.length, 1);
 });
 
-test('a commit with no number is matched through GitHub to the pull request it is the merge of, and to that one\'s record', () => {
+test('more changes than the clone\'s first deepening reaches are all compared; nothing is said where every change is settled or no team builds the plugin', () => {
   const w = world();
-  const [none, ungated, open, other, old] = w.publish('0.65.19', [['a'], ['b'], ['c'], ['d'], ['e']]);
-  const pull = (number, sha, over = {}) => [{ number, merged_at: T(9), merge_commit_sha: sha, ...over }];
-  w.pulls = { [none]: pull(20, none), [ungated]: pull(21, ungated), [open]: pull(22, open, { merged_at: null }), [other]: pull(23, other), [old]: pull(24, old) };
-  w.merged(21, ungated, { gated: false });
-  w.merged(23, 'e'.repeat(40)); // a recorded merge commit wins over GitHub's word
-  w.merged(24, null);
-  w.look(T(10));
-  assert.deepEqual(told(w), [
-    '- Pull request 20: the review record holds no merge of it by the Delivery Manager.',
-    '- Pull request 21: it was merged without passing the review gate.',
-    `- Commit ${open.slice(0, 12)}: it names no pull request, and GitHub gave none for it.`,
-    `- Pull request 23: commit ${other.slice(0, 12)} names it and is not its merge.`,
-  ]);
-});
-
-test('more changes than the clone\'s first deepening reaches are all compared; an install with no commit on record is said', () => {
-  const w = world();
+  w.look(T(9));
   for (let i = 0; i < 60; i++) git(w.work, 'commit', '-q', '--allow-empty', '-m', `docs ${i}`);
   w.publish('0.65.19', [['a (#10)']]);
-  w.look(T(10));
-  assert.deepEqual(told(w), ['- Pull request 10: the review record holds no merge of it by the Delivery Manager.']);
-  const n = world({ record: false });
-  n.publish('0.65.19', [['a (#10)']]);
-  n.look(T(10));
-  assert.deepEqual(told(n), ['- Which changes it holds since 0.65.18 could not be read, so none was compared with the review record.']);
-});
-
-test('nothing is said where every change passed the gate, or where no team of the host builds the plugin', () => {
-  const w = world();
-  const [sha] = w.publish('0.65.19', [['reviewed (#10)']]);
-  w.merged(10, sha);
-  assert.doesNotMatch(w.look(T(10)), /^Release /m);
-  assert.deepEqual(w.mail(), []);
+  w.look(T(10, 1));
+  assert.match(told(w)[0], /names pull request 10/);
+  const n = world();
+  n.look(T(9));
+  n.merged(10, n.publish('0.65.19', [['reviewed (#10)']])[0]);
+  assert.doesNotMatch(n.look(T(10, 1)), /example\/marketplace: /);
+  assert.deepEqual([n.mail(), n.asked], [[], []]);
   const o = world({ builds: false });
+  o.look(T(9));
   o.publish('0.65.19', [['nobody reviewed (#10)']]);
-  assert.doesNotMatch(o.look(T(10)), /^Release /m);
-  assert.ok(o.installs >= o.h.all.length);
+  assert.doesNotMatch(o.look(T(10, 1)), /example\/marketplace: /);
   assert.deepEqual([o.mail(), o.mail(o.h.acme.root), o.asked], [[], [], []]);
 });
 
-test('changes that cannot be compared are said in one line, and stop no install', () => {
-  // the installed commit is not in the marketplace's history (a rewritten main)
+test('changes that cannot be compared are said in one line, and stop no install; a message that failed is tried again', () => {
   const w = world();
-  const j = JSON.parse(fs.readFileSync(w.ip, 'utf8'));
-  for (const e of j.plugins[KEY]) e.gitCommitSha = 'a'.repeat(40);
-  fs.writeFileSync(w.ip, JSON.stringify(j));
-  w.publish('0.65.19', [['x (#10)']]);
-  assert.match(w.look(T(10)), /^Release 0\.65\.19: Which changes it holds since 0\.65\.18 could not be read/m);
+  w.look(T(9));
+  // main is rewritten: the commit last looked at is gone from it
+  git(w.work, 'checkout', '-q', '--orphan', 'new');
+  w.publish('0.65.19', [['x (#10)']], '--force');
+  assert.match(w.look(T(10, 1)), /^example\/marketplace: Which changes came in after commit [0-9a-f]{12} could not be read/m);
   assert.equal(w.mail().length, 1);
   assert.ok(w.installs >= w.h.all.length);
-  // the Delivery Manager cannot be told: said, and the same changes are compared at the next look, although installed
   const b = world();
+  b.look(T(9));
   b.publish('0.65.19', [['x (#10)']]);
-  b.merged(10, 'b'.repeat(40));
-  fs.writeFileSync(path.join(b.h.garden.root, '.delivery', 'watchdog'), 'in the way of the inbox');
-  assert.match(b.look(T(10)), /^Release 0\.65\.19 was not compared with the review record \(.*\); the next look tries again\.$/m);
+  const queue = IB.queue;
+  IB.queue = () => { throw new Error('no space left'); };
+  try { assert.match(b.look(T(10, 1)), /^example\/marketplace: its new changes were not compared with the review record \(no space left\); the next look tries again\.$/m); } finally { IB.queue = queue; }
   assert.ok(b.installs >= b.h.all.length);
-  fs.unlinkSync(path.join(b.h.garden.root, '.delivery', 'watchdog'));
-  assert.match(b.look(T(11, 1)), /^Release 0\.65\.19: Pull request 10: /m);
+  IB.queue = () => { throw new Error('no space left'); };
+  try { b.look(T(11, 2)); b.look(T(12, 3)); } finally { IB.queue = queue; }
+  assert.equal(b.mail().length, 0);
+  b.look(T(13, 4));
+  assert.equal(b.mail().length, 1, 'however often it failed');
+  b.publish('0.65.19', [['y (#11)']]);
+  assert.match(b.look(T(14, 5)), /^example\/marketplace: Commit .* names pull request 11/m);
+});
+
+test('what a commit says of itself is no entry of its own and reaches no address of GitHub', () => {
+  const w = world();
+  w.look(T(9));
+  w.online = true;
+  w.publish('0.65.19', [[`fine\x1e../../other/repo/issues\x1e${'0'.repeat(40)}`], ['next']]);
+  w.look(T(10, 1));
+  assert.equal(told(w).length, 2);
+  for (const a of w.asked) assert.match(a, /^api repos\/example\/marketplace\/commits\/[0-9a-f]{40}\/pulls$/);
+});
+
+const LOCK = (w) => path.join(w.h.base, 'state', 'delivery', 'host-manager', 'auto-upgrade.lock');
+const STATE = (w) => path.join(w.h.base, 'state', 'delivery', 'host-manager', 'outside-changes.json');
+
+test('the look comes after the install and outside the upgrade lock; a long list is told in parts, each change once', () => {
+  const w = world();
+  w.look(T(9));
+  w.online = true;
+  const at = [];
+  w.onAsk = () => at.push([w.installs >= w.h.all.length, fs.existsSync(LOCK(w))]);
+  const shas = w.publish('0.65.19', Array.from({ length: 34 }, (_, i) => [`change ${i}`]));
+  const per = [];
+  for (let k = 0; k < 4; k++) { const n = w.asked.length; w.look(T(10 + k, k + 1)); per.push(w.asked.length - n); }
+  assert.deepEqual([...new Set(at.map(String))], ['true,false']);
+  assert.ok(per.every((n) => n <= 20), `${per}`);
+  const l = told(w);
+  assert.deepEqual(l.filter((x) => /^- Commit/.test(x)).map((x) => x.slice(9, 21)), shas.map((x) => x.slice(0, 12)), 'none lost, none twice');
+  assert.deepEqual(w.mail().map((m) => m.message.split('\n').filter((x) => /^- Commit/.test(x)).length), [15, 15, 4]);
+  assert.match(w.mail()[0].message, /\n- 19 later commits are compared at the next look\.$/);
+});
+
+test('a look ends after twenty questions or two minutes: what was compared is told, the rest at the next look', () => {
+  const w = world();
+  w.look(T(9));
+  const shas = w.publish('0.65.19', Array.from({ length: 26 }, (_, i) => [`settled or not ${i}`]));
+  w.online = true;
+  shas.slice(0, 24).forEach((x, i) => { w.merged(100 + i, x); w.pulls[x] = [pull(100 + i, x)]; });
+  w.look(T(10, 1));
+  assert.ok(w.asked.length <= 20, `${w.asked.length}`);
+  assert.deepEqual(w.mail(), []);
+  for (const h of [11, 12, 13]) w.look(T(h, h));
+  assert.equal(told(w).length, 2, 'the two of the end are reached');
+  const s = world();
+  s.look(T(9));
+  s.online = true;
+  s.publish('0.65.19', Array.from({ length: 5 }, (_, i) => [`slow ${i}`]));
+  let t = 0;
+  s.clock = () => t;
+  s.onAsk = () => { t += 50e3; };
+  s.look(T(10, 1));
+  assert.equal(s.asked.length, 3);
+  assert.equal(told(s).filter((x) => /^- Commit/.test(x)).length, 2);
+  s.look(T(11, 2));
+  s.look(T(12, 3));
+  assert.equal(told(s).filter((x) => /^- Commit/.test(x)).length, 5);
+});
+
+test('a job stopped between the message and the note of it tells the same once more, and not at every look', () => {
+  const w = world();
+  w.look(T(9));
+  w.publish('0.65.19', [['x (#10)']]);
+  const queue = IB.queue;
+  let n = 0;
+  for (let k = 0; k < 4; k++) {
+    let then = null;
+    IB.queue = (...a) => { n += 1; then = fs.readFileSync(STATE(w)); return queue(...a); };
+    try { w.look(T(10 + k, k + 1)); } finally { IB.queue = queue; }
+    if (then) fs.writeFileSync(STATE(w), then); // as the stopped job leaves it
+  }
+  assert.equal(n, 2);
+});
+
+test('another product is looked at through the clone in a role folder, whose branches and files stay as they are', () => {
+  const w = world();
+  const SHOP = 'example/shop';
+  const f = path.join(w.h.acme.root, '.delivery', 'team', 'team.json');
+  fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), product_github: SHOP }));
+  assert.match(w.look(T(8)), /^example\/shop: no role folder holds a clone of it/m);
+  const origin = path.join(w.h.base, 'shop.git');
+  const product = path.join(w.h.acme.dirs.builder, 'product');
+  git(w.h.base, 'init', '-q', '--bare', '-b', 'main', origin);
+  const work = path.join(w.h.base, 'shop');
+  git(w.h.base, 'clone', '-q', origin, work);
+  const push = (subject) => { fs.appendFileSync(path.join(work, 'app.py'), 'x\n'); git(work, 'add', '-A'); git(work, 'commit', '-q', '-m', subject); git(work, 'push', '-q', 'origin', 'HEAD:main'); return git(work, 'rev-parse', 'HEAD'); };
+  push('start');
+  git(w.h.base, 'clone', '-q', origin, product);
+  // the address is GitHub's, and git is told where this test keeps it
+  git(product, 'remote', 'set-url', 'origin', `https://github.com/${SHOP}.git`);
+  git(product, 'config', `url.${origin}.insteadOf`, `https://github.com/${SHOP}.git`);
+  w.look(T(9, 1));
+  const sha = push('from outside (#7)');
+  const before = git(product, 'for-each-ref') + git(product, 'status', '--porcelain');
+  w.look(T(10, 2));
+  const l = told(w, w.h.acme.root);
+  assert.match(l[0], new RegExp(`^- Commit ${sha.slice(0, 12)} \\(its subject names pull request 7\\): .*Files: "app\\.py"\\. Next: .*request 7 --outside`));
+  assert.equal(w.mail(w.h.acme.root)[0].to, 'chief-of-staff', 'a team without a Delivery Manager: its Chief of Staff');
+  assert.equal(git(product, 'for-each-ref') + git(product, 'status', '--porcelain'), before);
+  assert.deepEqual(w.mail(), []);
+  w.look(T(11, 3));
+  assert.equal(w.mail(w.h.acme.root).length, 1);
 });
 
 test('once the release is in the building team\'s folders its Delivery Manager is told to record the waiting deploys, once', () => {

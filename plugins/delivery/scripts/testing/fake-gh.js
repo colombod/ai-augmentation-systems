@@ -118,7 +118,7 @@ if (group === 'api') {
     out({ sha: 'f'.repeat(40), merged: true, message: 'Pull Request successfully merged' });
   }
   const conflicting = String(pr.mergeable || '').toUpperCase() === 'CONFLICTING';
-  out({ number: Number(m[3]), state: pr.state === 'MERGED' ? 'closed' : 'open', merged: pr.state === 'MERGED', merged_at: pr.mergedAt || null, merge_commit_sha: (pr.mergeCommit && pr.mergeCommit.oid) || null, head: { sha: pr.headRefOid, ref: pr.headRefName },
+  out({ number: Number(m[3]), state: pr.state === 'MERGED' ? 'closed' : 'open', merged: pr.state === 'MERGED', merged_at: pr.mergedAt || null, merge_commit_sha: (pr.mergeCommit && pr.mergeCommit.oid) || null, head: { sha: pr.headRefOid, ref: pr.headRefName, repo: { full_name: pr.isCrossRepository ? 'someone/fork' : m[1] } }, base: { ref: pr.baseRefName, repo: { full_name: m[1] } },
     mergeable: String(pr.mergeable || '').toUpperCase() === 'MERGEABLE' ? true : conflicting ? false : null, additions: pr.additions, deletions: pr.deletions, body: pr.body, title: pr.title, created_at: pr.createdAt || null, user: { login: (pr.author && pr.author.login) || null } });
 }
 if (group === 'run' && cmd === 'list') {

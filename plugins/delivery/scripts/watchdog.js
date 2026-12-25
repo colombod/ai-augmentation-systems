@@ -789,13 +789,28 @@ const teamHash = (root) => { try { return require('crypto').createHash('sha256')
 // every look tries it again. It is no failed attempt: the others go on and nothing backs off. Only what is the host's own
 // (the marketplace, the install record, its team list) fails an attempt (upgrade-teams.js upgrade, `failed`).
 // It is the only route that installs a release on the host. What the look says to the team that builds the plugin about
-// the release (changes with no gated merge on record; that it is installed) is lib/release-record.js; an install it cannot
+// the release (new changes no record settles; that it is installed) is lib/release-record.js; an install it cannot
 // reach is an open warning of kind `install-uncovered`.
 // What it did is a row in the job's log (`upgrade`); a failure is an open warning of kind
 // `upgrade` (the plan and the owner's brief show open warnings) until a later attempt succeeds. A run inside a test run
 // does nothing unless a test hands it fakes. deps (tests): refresh, upgrade, upgradeDeps, read, live, loadedOf, projects, gh, beadOf.
 const STUCK = 3;
-function autoUpgrade(root, { env, home, now, dryRun, deps = {} }) {
+function autoUpgrade(root, o) {
+  const RR = require('./lib/release-record.js'); // read before the install, which may replace this plugin's folder
+  const looked = {};
+  const lines = upgradePass(root, o, looked);
+  if (!looked.roots) return lines;
+  // after the installs, with the host's upgrade lock given back: nothing waits for it
+  const { env, home, deps = {} } = o;
+  let said;
+  try {
+    said = RR.tellOutside({ config: looked.config, roots: looked.roots(), file: path.join(require('./lib/host-manager.js').stateDir(env, home), 'outside-changes.json'), now: looked.at, ...(deps.gh ? { exec: deps.gh } : {}), ...(deps.clock ? { clock: deps.clock } : {}) });
+    if (said.length) require('./lib/watchdog.js').log(root, { type: 'upgrade', result: 'compared', at: looked.at, lines: said.slice(0, 40) });
+  } catch (err) { said = [`New changes on main were not compared with the review record (${String((err && err.message) || err).split('\n')[0].slice(0, 160)}); the next look tries again.`]; }
+  return [...lines, ...said];
+}
+// looked: filled in when this pass made the hourly look (at, config, roots())
+function upgradePass(root, { env, home, now, dryRun, deps = {} }, looked) {
   const injected = Boolean(deps.upgrade || deps.upgradeDeps || deps.refresh || deps.read);
   if (dryRun || (!injected && require('./lib/service-directory.js').isTestRun(env))) return [];
   const TV = require('./lib/team-versions.js');
@@ -851,6 +866,7 @@ function autoUpgrade(root, { env, home, now, dryRun, deps = {} }) {
     state = AU.read(env, home, at); // another pass may have stamped while the lock was taken
     if (AU.due(state.lookedAt && AU.plus(state.lookedAt, AU.HOUR), at)) {
       state = { ...state, lookedAt: at };
+      Object.assign(looked, { at, config: conf, roots: rootsOf });
       AU.write(env, home, state);
       const fp = (deps.projects || require('./upgrade-teams.js').followProjects)(rootsOf(), { env, now: at, live: () => (deps.live !== undefined ? deps.live : liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env)) });
       lines.push(...fp.lines);
@@ -871,13 +887,7 @@ function autoUpgrade(root, { env, home, now, dryRun, deps = {} }) {
       const has = (r) => { try { return W.list(r).some((w) => w.kind === 'install-uncovered' && !w.acked_by); } catch (err) { return false; } };
       const keeps = rootsOf().find(has) || path.resolve(root);
       for (const r of new Set([keeps, ...rootsOf()])) tell(r, 'install-uncovered', 'mixed versions are never allowed', r === keeps ? (snap.uncovered || []).join('; ') : null);
-      if (snap.released) {
-        const u = require('./lib/release-record.js').tellUnreviewed({ config: conf, roots: rootsOf(), released: snap.released, checked: state.checked, now: at, ...(deps.gh ? { exec: deps.gh } : {}) });
-        lines.push(...u.lines);
-        if (u.lines.length) WD.log(root, { type: 'upgrade', result: 'compared', at, version: snap.released, lines: u.lines.slice(0, 40) });
-        if (u.checked) { state = { ...state, checked: u.checked }; AU.write(env, home, state); }
-        tellInstalled(snap);
-      }
+      if (snap.released) tellInstalled(snap);
     }
     changed = changedTeams();
     if ((changed.length || state.pending) && AU.due(state.nextAt, at)) return runUpgrade({ followed: true });

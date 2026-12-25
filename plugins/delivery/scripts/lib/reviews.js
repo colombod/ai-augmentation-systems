@@ -226,7 +226,7 @@ const short = (s) => String(s || '').slice(0, 12);
 // known. With live gh facts (view): the head moved ("stale"), the build failing, or ready to merge.
 function stateOf(allRows, live, { botsCount = false, repo } = {}) {
   const rows = ofRepo(allRows, repo);
-  if (rows.some((r) => r.type === 'merged')) return 'merged';
+  if (rows.some((r) => r.type === 'merged' || r.reviewed_after_merge)) return 'merged';
   const cut = cutOf(rows);
   const last = [...rows].reverse().find((r) => ['request', 'review', 'sent-back'].includes(r.type));
   if (!last) return 'waiting';
