@@ -857,6 +857,17 @@ test('new work off: urgent repairs and the item the owner names go on', () => {
   refused(w.claim('ex-next'), 'ex-next');
 });
 
+test('new work off: the check a held change keeps on the item goes on, linked in the register or not', () => {
+  const held = (over) => story('ex-held', { ...over, metadata: { roadmap_ref: 'vault/roadmap.md@abc1234 phase 1', before_check: { record: 'dec-x', waits: ['A-8'], check_on: 'the host' } } });
+  const spike = { id: 'ex-vault-spike-a-8', labels: ['spike'], metadata: { assumption: 'A-8' } };
+  const w = switchable({ 'ex-held': held({ status: 'in_progress', assignee: B1, started_at: AGO() }), 'ex-vault-spike-a-8': spike }, { assumption: false });
+  fs.writeFileSync(path.join(w.root, '.delivery', 'initiatives', 'vault', 'assumptions.md'), ASSUMED.replace('vault-0n9-3#1', 'vault-other#1'));
+  w.to('off');
+  assert.equal(w.claim('ex-vault-spike-a-8'), null);
+  w.h.setBead('ex-held', (b) => { b.status = 'open'; b.assignee = ''; delete b.started_at; });
+  refused(w.claim('ex-vault-spike-a-8'), 'ex-vault-spike-a-8');
+});
+
 test('new work off: the spike a held change waits for is held while nothing under way waits', () => {
   const w = switchable({ 'ex-vault-0n9-3': storyBead({ status: 'open', assignee: '', metadata: { story: 'vault-0n9-3' } }), 'ex-vault-spike-a-8': { id: 'ex-vault-spike-a-8', labels: ['spike'], metadata: { assumption: 'A-8' } } }, { assumption: true });
   w.to('off');

@@ -730,7 +730,8 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
       // the first wake for a new review record is a handover; a repeat on blocked work is waiting on review
       const open = named.filter((x) => x.status !== 'closed');
       if (open.length && open.every(blocked) && carriedKeys.has(`manager:${p.pr}:${p.last || p.state}`)) continue;
-      const step = MANAGER_STEP[p.state];
+      // a held change is never offered for its merge: the check it waits for is what moves it
+      const step = p.held ? { what: 'has a passing review and is held until a check answers', plain: 'passed its review and is held until a check answers', next: () => `do not merge it: ${p.held}. Send that check to the role that runs it` } : MANAGER_STEP[p.state];
       out.push({ kind: 'manager', key: `manager:${p.pr}:${p.last || p.state}`, bead: (p.beads || [])[0], pr: p.pr, target: dm, due: true, ...(dmCannot ? { noWake: true } : {}),
         line: `Waiting on the Delivery Manager: PR ${p.pr} ${step.what}${dmCannot ? `; ${dmCannot}` : `, and its session has been quiet for ${span(dmQuiet)}`}.`,
         plain: `A change ${step.plain}; ${dmSession.unread ? 'whether the Delivery Manager is working on it could not be read' : dmCannot ? 'the Delivery Manager waits for an answer itself' : 'the Delivery Manager was stopped and is restarted to take it'}.`,
@@ -977,7 +978,9 @@ function read(root, { bd, now, team, rows, installed, pause: given, ci, live, pu
     const claimable = (b, role) => { try { return !refusals(b, role).length; } catch (err) { return true; } };
     const passes = (b) => { try { return !refusals(b).length; } catch (err) { return false; } };
     const parts = [];
-    const { prs, reviews } = openOnly({ prs: managerPrs(root, parts), reviews: reviewFacts(root) }, { root, team, beads, pulls, parts, sessions: list });
+    const open = openOnly({ prs: managerPrs(root, parts), reviews: reviewFacts(root) }, { root, team, beads, pulls, parts, sessions: list });
+    const prs = require('./before-check.js').markHeld(root, open.prs, { bd, team });
+    const { reviews } = open;
     // from the review rows alone a pull request sent back is its builder's; the head on GitHub says it is not any more
     prs.push(...reviews.filter((r) => r.state === 'stale').map((r) => ({ pr: Number(r.pr), state: r.state, beads: r.beads, last: r.sentBack && r.sentBack.id })));
     const t = Number.isFinite(ms(now)) ? ms(now) : Date.now();
