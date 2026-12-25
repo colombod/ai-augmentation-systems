@@ -421,7 +421,7 @@ function refine(who, id, a, at, cwd, check = {}) {
       if (c.problem) return c.problem;
       step.match = a.match;
       step.match_mode = c.mode;
-      matchLine = MM.describe(step.match, step.match_mode);
+      matchLine = [MM.describe(step.match, step.match_mode), MM.anchorNote(step.match, step.match_mode)].filter(Boolean).join('\n');
     } else if (a.regex || a.literal || a.sample !== undefined) return `--regex, --literal and --sample go with --match, which sets the step's match`;
     // operator.js sync writes as a role, so it needs the checker's identity, which the runner otherwise
     // clears; --as-role keeps it for this step only, and only for the one form asRoleProblem allows
@@ -573,7 +573,7 @@ function refineFrom(who, id, s, a, at, cwd = process.cwd(), check = {}) {
   s.refined_by = who.instance;
   s.refined_at = at;
   fs.writeFileSync(path.join(who.root, scriptRel(id)), `${JSON.stringify(s, null, 2)}\n`);
-  return { code: 0, out: [`${scriptRel(id)}: ${plan.map(({ n, step }) => `criterion ${n} step ${step.n}`).join(', ')}`, ...plan.map(({ n, step }) => `criterion ${n} step ${step.n} ${MM.describe(step.match, step.match_mode)}`), ...dryLines, ...dry.lines].join('\n') };
+  return { code: 0, out: [`${scriptRel(id)}: ${plan.map(({ n, step }) => `criterion ${n} step ${step.n}`).join(', ')}`, ...plan.map(({ n, step }) => [`criterion ${n} step ${step.n} ${MM.describe(step.match, step.match_mode)}`, MM.anchorNote(step.match, step.match_mode)].filter(Boolean).join('; ')), ...dryLines, ...dry.lines].join('\n') };
 }
 
 // open reality-check beads, for /delivery:team
