@@ -26,10 +26,9 @@ test('help: each cause gets its answer, the worst first', () => {
   // the automatic job missing, alone: said, and never as something to install
   for (const missing of [job({ installed: false, last: null }), job({ timer: 'stopped' }), job({ last: CTX.now - 86400e3 }), job({ last: null })]) {
     const a = answerFor({ job: missing });
-    assert.equal(a.kind, 'nobody');
-    assert.match(a.text, /^There is nothing you can do about this yet\.\ngarden: (Nothing wakes, starts or upgrades this team by itself|The automatic job does not run)\.\nWhy: .*\nWhy nobody should take the step now: Putting the job back now would wake roles that are working/);
-    assert.match(a.text, /^Meanwhile: the team does not wake by itself; a session of the team starts roles \(the Chief of Staff of garden, who is running\)\.$/m);
-    assert.doesNotMatch(a.text, /Do this one thing|install --apply|Install|^Next:/m);
+    assert.equal(a.kind, 'session');
+    assert.match(a.text, /^A session of the team does this\.\ngarden: (Nothing wakes, starts or upgrades this team by itself|The automatic job does not run)\./);
+    assert.match(a.text, /^Next: Install it( again)?\. Who: the Chief of Staff of garden, who is running\.\n  node \/s\/watchdog\.js install --apply --project \/x\/garden$/m);
   }
   // a role down with work waiting
   const down = roles(role('chief-of-staff', true), role('delivery-lead', false), role('builder', true));
@@ -56,10 +55,14 @@ test('help: each cause gets its answer, the worst first', () => {
   assert.match(none.text, /^There is nothing you can do about this yet\.\n/);
   assert.match(none.text, /^Why nobody should take the step now: Put the folder back from a copy; no command does it\.\nMeanwhile: .*the main build|^Meanwhile: .*the automatic job ran/m);
   assert.doesNotMatch(none.text, /Do this one thing|is fine|all is well/i);
-  // at the same level a step somebody can take leads
-  const tie = answerFor({ job: job({ installed: false, last: null }), work: work({ stops: [stop] }) });
+  // at the same level a step somebody can take leads, though the other was found first
+  const tie = answerFor({ work: work({ ledger: 'half a line', stops: [stop] }) });
   assert.equal(tie.kind, 'session');
   assert.match(tie.problem.what, /No new work may start/);
+  // a tracker that did not answer in time: looking again is a step
+  const late = answerFor({ work: work({ tracker: { ok: false, timedOut: true, why: 'no answer within 8 s' } }) });
+  assert.equal(late.kind, 'do');
+  assert.match(late.text, /^Next: Look again in a minute/m);
   // what needs nothing from anybody is normal alone, and comes after anything that needs somebody or was not read
   const roster = { manifest: ok({ name: 'garden', problems: [], rosterDamaged: 'half a file' }) };
   assert.equal(answerFor(roster).kind, 'normal');
@@ -77,7 +80,7 @@ test('help: each cause gets its answer, the worst first', () => {
   // a team served by another project's Chief of Staff, who runs
   const served = roles(role('delivery-lead', true), role('builder', true));
   served.v.chief = { project: 'home', running: true };
-  assert.match(answerFor({ roles: served, job: job({ installed: false, last: null }) }).text, /a session of the team starts roles \(the Chief of Staff of home, who is running\)\./);
+  assert.match(answerFor({ roles: served, job: job({ installed: false, last: null }) }).text, /Who: the Chief of Staff of home, who is running\./);
 });
 
 test('help: a pause the owner gave is normal; one that cannot be verified is not', () => {
@@ -104,7 +107,7 @@ test('help: an unread part is named and nothing-wrong is not said for it', () =>
   assert.doesNotMatch(a.text, /nothing wrong|is fine|are fine|all is well/i);
   // with a problem beside it, the problem is answered and the unread part is still named
   const both = answerFor({ job: job({ installed: false, last: null }), ci: { ok: false, why: 'gh is not there' } });
-  assert.equal(both.kind, 'nobody');
+  assert.equal(both.kind, 'session');
   assert.match(both.text, /^Could not read the main build: gh is not there\.$/m);
   const machine = answerFor({}, { problems: [], unread: [{ line: 'Could not read which sessions are open: x.' }], fine: [] });
   assert.equal(machine.kind, 'unread');
@@ -128,47 +131,32 @@ test('help: the skill names only commands that exist, keeps to the plugin and ch
   for (const f of [['roles', 'chief-of-staff.md'], ['skills', 'team', 'SKILL.md'], ['docs', 'quickstart.md']]) assert.match(read(...f), /\/delivery:help/, f.join('/'));
 });
 
-test('help: the automatic job is never offered for install, and the step is one somebody can take', () => {
-  const noJob = job({ installed: false, last: null });
-  const offers = /install --apply|[Ii]nstall (it|the automatic job)/;
-  // no session runs: start the Chief of Staff, or the lead role of a team with none
+test('help: with no role running the answer gives the step that starts one', () => {
   const rest = roles(role('chief-of-staff', false), role('delivery-lead', false));
-  rest.v.chief = { project: 'garden', root: '/x/garden', instance: 'chief-of-staff', running: false };
-  const a = answerFor({ job: noJob, roles: rest, work: work({ open: 0 }), prs: ok({ open: [] }) });
-  const jobStep = a.rest.concat(a.problem).find((p) => /Nothing wakes/.test(p.what));
-  assert.equal(jobStep.next, 'Start the Chief of Staff of garden, and leave the rest to that session');
-  assert.match(jobStep.command, /team-revive\.js start --only chief-of-staff --project \/x\/garden$/);
-  const none = roles(role('delivery-lead', false));
-  none.v.chief = null;
-  const alone = answerFor({ job: noJob, roles: none, work: work({ open: 0 }), prs: ok({ open: [] }) });
-  assert.match(alone.rest.concat(alone.problem).find((p) => /Nothing wakes/.test(p.what)).command, /start --only delivery-lead/);
-  // no Chief of Staff, but a role runs
-  const lead = roles(role('delivery-lead', true));
-  lead.v.chief = null;
-  assert.match(answerFor({ job: noJob, roles: lead }).text, /^Meanwhile: the team does not wake by itself; a session of the team starts roles\.$/m);
-  // a project folder behind its remote with no job: brought up to date by a session, not by installing
-  const behind = answerFor({ job: noJob, folder: ok({ git: true, remote: true, main: 'main', branch: 'main', behind: 2, ahead: 0, why: null, fetched: null }) });
-  assert.match(L.renderAnswer(behind, { all: true }), /Next: Leave it to a session of the team, which brings it up to date\./);
-  assert.doesNotMatch(L.renderAnswer(behind, { all: true }), offers);
-  // and who it is left to: the Chief of Staff who runs, else a role of the team that does
-  const off = { job: noJob, folder: ok({ git: true, remote: true, main: 'main', branch: 'main', behind: 2, ahead: 0, why: null, fetched: null }) };
-  const who = (r) => answerFor({ ...off, roles: r }).rest.concat(answerFor({ ...off, roles: r }).problem).find((p) => /not the same/.test(p.what)).who;
-  assert.equal(who(roles(role('chief-of-staff', true), role('delivery-lead', true))), 'the Chief of Staff of garden, who is running');
-  assert.equal(who(lead), 'the Delivery Manager, who is running');
-  // a start that is held, and the job that would let the owner lift it is not served: waiting, which nobody does
-  const held = roles(role('chief-of-staff', true), role('delivery-lead', false, { held: 'it has had the most a day allows' }));
-  held.v.waiting = ['ex-1'];
-  const wait = answerFor({ roles: held, glass: ok({ served: false, say: {}, used: [] }), work: work({ inProgress: 1 }) });
-  assert.equal(wait.kind, 'nobody');
-  assert.match(wait.text, /Why nobody should take the step now: A limit on starts holds it until then/);
-  assert.doesNotMatch(wait.text, offers);
-  // the machine's own list of teams, gone, damaged or shorter: none of its steps installs a job
-  for (const t of [{ state: 'missing', backups: 0, lost: ['/x/a'] }, { state: 'unreadable', restore: null, denied: null, why: 'x', lost: ['/x/a'] }, { state: 'ok', lost: ['/x/a'], teams: [] }]) {
-    const machine = L.lookMachine({ teams: ok({ file: '/x/list', restore: null, ...t }), sessions: ok([]) }, CTX);
-    const m = answerFor({}, machine);
-    assert.equal(m.kind, 'do', t.state);
-    assert.doesNotMatch(L.renderAnswer(m, { all: true }), offers, t.state);
-  }
+  const atRest = { roles: rest, work: work({ open: 0 }), prs: ok({ open: [] }) };
+  // no work waits: nothing is wrong with the list, and the person still gets the step
+  const a = answerFor(atRest);
+  assert.equal(a.kind, 'do');
+  assert.match(a.text, /Nobody is working: none of the 2 roles runs\./);
+  assert.match(a.text, /^  node \/s\/team-revive\.js start --only delivery-lead --project \/x\/garden$/m);
+  const team = L.lookTeam({ root: '/x/garden', parts: { ...FINE, ...atRest } }, CTX);
+  assert.deepEqual(team.problems, []);
+  assert.equal(team.headline, 'garden is fine.');
+  assert.ok(team.fine.some((f) => /0 of 2 roles run, and no work waits/.test(f)), team.fine.join(';'));
+  // it leads over the missing job, which alone starts nobody while no work waits
+  assert.match(answerFor({ ...atRest, job: job({ installed: false, last: null }) }).problem.what, /Nobody is working/);
+  // and not under the owner's pause
+  assert.equal(answerFor({ ...atRest, pause: ok({ paused: true, since: null }) }).kind, 'normal');
+});
+
+test('help: what works meanwhile is that of the problem\'s own team', () => {
+  const team = (name, parts) => L.lookTeam({ root: `/x/${name}`, parts: { ...FINE, manifest: ok({ name, problems: [] }), ...parts } }, CTX);
+  const gone = { work: work({ tracker: { ok: false, none: true } }) };
+  const a = L.answer({ teams: [team('acme', gone), team('garden', { ...gone, ci: ok({ red: false }) })], machine: NONE });
+  const [first, second] = [a.problem, ...a.rest];
+  assert.doesNotMatch(first.meanwhile, /main build/);
+  assert.match(second.meanwhile, /the main build is not red/);
+  assert.match(L.renderAnswer(a, { all: true }).split('garden: ')[1], /Meanwhile: .*the main build is not red/);
 });
 
 test('help: a pause outranks only its own team', () => {

@@ -23,7 +23,6 @@ Run `node ${CLAUDE_PLUGIN_ROOT}/scripts/look.js --answer --project <root>`. The 
 - Say every "Could not read" line. Never say that all is well when a part was not read.
 - Add no cause, step or reassurance of your own. Do not say the plugin has a fault because nothing was found.
 - When other problems were counted and the person wants them, run the same command with `--all` added and give its list.
-- Never offer to install the automatic job, whatever you read elsewhere: the team does not wake by itself, and the answer says who takes it.
 
 ## "What is this part?"
 
