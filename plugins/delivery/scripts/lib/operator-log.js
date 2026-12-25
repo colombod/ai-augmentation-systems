@@ -100,15 +100,25 @@ function dedupeKey(e) {
 // A human input is also known by its transcript record uuid. Resuming a session copies its earlier
 // messages into the new session's transcript with the same uuid and timestamp but a new promptId (one per
 // file, or none), so a key on promptId alone took every copy for a new input. The uuid is the message's
-// identity; the promptId key stays so inputs stored before this still match.
+// identity.
 function dedupeKeys(e) {
   const a = e.asked;
   const ev = a && typeof a === 'object' && a.contract !== undefined && typeof a.event_id === 'string' && a.event_id ? `event:${a.event_id}` : null;
   const uid = e.source === 'human' && e.uuid ? `uuid:${e.uuid}` : null;
-  return [dedupeKey(e), uid, ev].filter(Boolean);
+  // an input stored without a uuid is known by its ext_id alone: marked, so that a promptId can find it
+  const bare = e.source === 'human' && !e.uuid && e.ext_id ? `bare:${e.ext_id}` : null;
+  return [dedupeKey(e), uid, bare, ev].filter(Boolean);
+}
+// The keys under which a record read now counts as stored. A promptId is shared: a resume gives one to all
+// its copies and to the next new input. So a human record that has a uuid is matched by its promptId only
+// against inputs stored without a uuid, or a copy the log was missing would take the new input with it.
+function knownKeys(inp, extId) {
+  const keys = dedupeKeys({ source: inp.source, ext_id: extId, uuid: inp.uuid, asked: inp.asked });
+  if (!(inp.source === 'human' && inp.uuid && inp.by_prompt)) return keys;
+  return keys.map((k) => (k === extId ? `bare:${extId}` : k));
 }
 // the index's key scheme: an index written under another (by an older plugin) is rebuilt from the log
-const INDEX_FORMAT = 2;
+const INDEX_FORMAT = 3;
 
 function loadIndex(root, host) {
   const file = path.join(opDir(root), 'cursors', `inputs-index-${host}.json`);
@@ -229,7 +239,7 @@ function appendLocked(projectRoot, host, inputs, idx, { sessionId, instance, rol
     if (inp.source === 'system') continue;
     const extId = inp.ext_id || `${sessionId}:${inp.line}`;
     const keys = dedupeKeys({ source: inp.source, ext_id: extId, uuid: inp.uuid, asked: inp.asked });
-    if (keys.some((k) => idx.map.has(k))) continue;
+    if (knownKeys(inp, extId).some((k) => idx.map.has(k))) continue;
     const files = monthFiles(projectRoot, host);
     const latest = files.length ? files[files.length - 1] : null;
     // never write into an older month than the newest existing file: keep one linear chain
