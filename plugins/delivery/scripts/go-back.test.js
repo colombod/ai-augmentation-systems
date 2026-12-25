@@ -97,7 +97,7 @@ function machine() {
   s.open = (id, target) => appendEntry(s.ledger, { type: 'open', id, at: '2026-12-25T10:00:00Z', action: 'go-back', target });
   // what break glass does: the opening, then the target
   s.back = (commit = m.old, version = '0.99.1', id = 'bg-1') => { s.open(id, { commit, version }); return VT.setTarget(config, { commit, version, reason: 'the newest one is wrong', opening: id, since: '2026-12-25T10:00:00Z' }); };
-  s.pass = (at, deps = {}) => require('./watchdog.js').autoUpgrade(roots.acme, { env, home: base, now: at, deps: { upgradeDeps: { runDeps: { exec: () => 'inactive', ps: () => '' }, bin: path.join(base, 'bin', 'claude') }, ...deps } }).join('\n');
+  s.pass = (at, deps = {}) => require('./watchdog.js').autoUpgrade(roots.acme, { env, home: base, now: at, deps: { upgradeDeps: { identity: { kind: 'none' }, runDeps: { exec: () => 'inactive', ps: () => '' }, bin: path.join(base, 'bin', 'claude') }, ...deps } }).join('\n');
   const r = s.upgrade();
   assert.equal(r.code, 0, r.out);
   assert.deepEqual(s.on(), s.all('0.99.2'));
@@ -322,4 +322,107 @@ test('while the machine is held, the hourly look compares no change of the plugi
   s.back(); s.upgrade();
   assert.equal(git(s.clone, 'rev-parse', 'HEAD'), s.old);
   assert.equal(look(), s.now);
+});
+
+// ---- the last version that worked ----
+const quarter = (n) => new Date(Date.parse('2026-12-25T10:00:00Z') + n * 15 * 60e3).toISOString();
+
+test('a version every folder was level on for a full day of passes is kept, with a copy that needs no network; a failure or a pass that broke off starts the day again', () => {
+  const s = machine();
+  const good = () => { try { return json(path.join(path.dirname(s.file), 'good.json')); } catch (err) { return {}; } };
+  const passes = (from, to, deps) => { let out = ''; for (let n = from; n <= to; n++) out = s.pass(quarter(n), deps); return out; };
+  // four hours of passes, a night asleep, then on: the night does not count
+  passes(0, 16);
+  assert.equal(good().now.ran, 4 * 3600e3);
+  s.pass(quarter(60));
+  assert.equal(good().now.ran, 4 * 3600e3);
+  // one folder is not level: the day starts again
+  const f = path.join(s.config, 'plugins', 'installed_plugins.json');
+  const level = fs.readFileSync(f, 'utf8');
+  fs.writeFileSync(f, level.replace('"version":"0.99.2"', '"version":"0.99.1"'));
+  put(path.join(s.config, 'fail.json'), Object.values(s.dirs));
+  s.pass(quarter(61));
+  assert.equal(good().now, null);
+  fs.writeFileSync(f, level);
+  put(path.join(s.config, 'fail.json'), []);
+  // a pass that broke off, as the job tells it
+  passes(62, 63);
+  assert.ok(good().now.ran > 0);
+  const watchdog = require('./watchdog.js');
+  watchdog.autoUpgrade(s.roots.acme, { env: s.env, home: s.base, now: quarter(64), broke: true, deps: { upgradeDeps: {} } });
+  assert.equal(good().now, null);
+  // an upgrade that fails ends the count, though every folder is on the version
+  passes(65, 68);
+  assert.ok(good().now.ran > 0);
+  const tj = path.join(s.roots.acme, '.delivery', 'team', 'team.json');
+  put(tj, { ...json(tj), note: 'changed' });
+  let failed = 0;
+  for (let n = 69; n <= 73; n++) { if (/cannot prepare/.test(s.pass(quarter(n), { upgradeDeps: { identity: { kind: 'none' }, prepare: () => { throw new Error('cannot prepare'); }, runDeps: { exec: () => 'inactive', ps: () => '' }, bin: path.join(s.base, 'bin', 'claude') } }))) { failed++; assert.equal(good().now, null); } }
+  assert.ok(failed);
+  assert.deepEqual(s.on(), s.all('0.99.2'));
+  const from = 74;
+  passes(from, from + 1);
+  const start = (Date.parse(good().now.since) - Date.parse(quarter(0))) / 900e3;
+  passes(from + 2, start + 95);
+  assert.equal(VT.lastGood(), null, 'not a full day yet');
+  assert.match(s.pass(quarter(start + 96)), /Version 0\.99\.2 worked on every folder for a full day of passes/);
+  const g = VT.lastGood();
+  assert.deepEqual([g.version, g.commit, fs.existsSync(path.join(g.files, g.src, 'scripts', 'watchdog.js'))], ['0.99.2', s.now, true]);
+  assert.equal(VT.lastGood('0.99.2'), null, 'not the one that runs');
+  assert.doesNotMatch(s.pass(quarter(start + 97)), /worked on every folder/, 'said once');
+  // it is gone back to with no network and with a marketplace copy that has lost the commit
+  s.back(); s.upgrade();
+  fs.rmSync(s.clone, { recursive: true });
+  git(s.base, 'clone', '-q', '--depth', '1', '--revision', s.old, `file://${s.src}`, s.clone);
+  fs.renameSync(s.src, `${s.src}.off`);
+  try { assert.equal(s.back(s.now, '0.99.2', 'bg-2'), null); assert.equal(s.upgrade().code, 0); } finally { fs.renameSync(`${s.src}.off`, s.src); }
+  assert.deepEqual(s.on(), s.all('0.99.2'));
+  // a copy somebody changed is not offered
+  fs.appendFileSync(path.join(g.files, g.src, 'README.md'), 'x');
+  assert.equal(VT.lastGood(), null);
+});
+
+test('the two last versions that worked are kept; installed files that are not the commit\'s keep nothing', () => {
+  const s = machine();
+  const snap = (v) => ({ released: v, products: [{ folders: [{ installed: v }] }] });
+  const day = (v, from) => { const out = []; for (let n = from; n <= from + 96; n++) out.push(...VT.passed(s.config, { snap: snap(v), failed: false, at: quarter(n) })); return out.join(); };
+  const older = path.join(path.dirname(s.file), 'good', 'c'.repeat(40));
+  put(path.join(older, 'x'), '');
+  put(path.join(path.dirname(s.file), 'good.json'), { good: [{ version: '0.99.0', commit: 'c'.repeat(40), files: older }] });
+  assert.match(day('0.99.2', 0), /worked on every folder/);
+  assert.ok(fs.existsSync(older));
+  s.back(); s.upgrade();
+  const file = path.join(s.config, 'plugins', 'cache', 'ai-augmentation-systems', 'delivery', '0.99.1', 'README.md');
+  fs.writeFileSync(file, 'altered');
+  assert.match(day('0.99.1', 200), /no copy of it could be kept \(its installed files differ .*README\.md/);
+  fs.writeFileSync(file, 'old');
+  assert.match(day('0.99.1', 400), /worked on every folder/);
+  assert.equal(VT.lastGood().version, '0.99.1');
+  assert.equal(VT.lastGood('0.99.1').version, '0.99.2');
+  // one folder on another version ends the count, though nothing failed
+  const now = () => json(path.join(path.dirname(s.file), 'good.json')).now;
+  assert.equal(now().version, '0.99.1');
+  VT.passed(s.config, { snap: { released: '0.99.1', products: [{ folders: [{ installed: '0.99.1' }, { installed: '0.99.2' }] }] }, failed: false, at: quarter(497) });
+  assert.equal(now(), null);
+  const list = [s.old, s.now, 'c'.repeat(40)].map((commit) => ({ commit }));
+  assert.equal(list.filter((x) => fs.existsSync(path.join(path.dirname(s.file), 'good', x.commit))).length, 2);
+});
+
+test('the job as a program: a pass leaves no mark when it ends, and one found is a pass that broke off', () => {
+  const s = machine();
+  const run = () => spawnSync(process.execPath, [path.join(__dirname, 'watchdog.js'), 'run', '--project', s.roots.acme], { cwd: s.base, env: s.env, encoding: 'utf8' });
+  const marks = path.join(path.dirname(s.file), 'passes');
+  const r = run();
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(fs.readdirSync(marks), []);
+  // the pass tells its upgrade part of it, once
+  const told = [];
+  const pass = () => require('./watchdog.js').main(['run', '--project', s.roots.acme], { cwd: s.base, env: s.env, home: s.base, procs: FP.noSession(), live: [], hostUnit: false, revive: () => [], autoUp: (root, o) => { told.push(o.broke); return []; } });
+  VT.openPass(s.roots.acme);
+  pass(); pass();
+  assert.deepEqual(told, [true, false]);
+  const one = VT.openPass(s.roots.acme);
+  assert.equal(one.broke, false);
+  assert.equal(VT.openPass(s.roots.acme).broke, true);
+  assert.equal(VT.openPass(s.roots.garden).broke, false, 'each project has its own');
 });

@@ -814,12 +814,15 @@ const teamHash = (root) => { try { return require('crypto').createHash('sha256')
 // does nothing unless a test hands it fakes. deps (tests): refresh, upgrade, upgradeDeps, read, live, loadedOf, projects, gh, beadOf.
 const STUCK = 3;
 function autoUpgrade(root, o) {
-  const RR = require('./lib/release-record.js'); // read before the install, which may replace this plugin's folder
+  const VT = require('./lib/version-target.js');
+  const RR = require('./lib/release-record.js'); // both read before the install, which may replace this plugin's folder
   const looked = {};
   const lines = upgradePass(root, o, looked);
+  const { env, home, deps = {} } = o;
+  // the version that every folder is on, and has worked on for a day, is kept to go back to
+  if (looked.began) { try { lines.push(...VT.passed(looked.began.conf, { snap: looked.snap, failed: looked.failed || o.broke, at: looked.began.at })); } catch (err) { lines.push(`Which version works was not recorded (${String((err && err.message) || err).split('\n')[0].slice(0, 160)}).`); } }
   if (!looked.roots) return lines;
   // after the installs, with the host's upgrade lock given back: nothing waits for it
-  const { env, home, deps = {} } = o;
   let said;
   try {
     said = RR.tellOutside({ config: looked.config, roots: looked.roots(), file: path.join(require('./lib/host-manager.js').stateDir(env, home), 'outside-changes.json'), now: looked.at, ...(deps.gh ? { exec: deps.gh } : {}), ...(deps.clock ? { clock: deps.clock } : {}) });
@@ -849,7 +852,8 @@ function upgradePass(root, { env, home, now, dryRun, deps = {} }, looked) {
     const t = TV.productRoots({ own: root, all: true, hostManager: true, deps: { env, home } });
     const live = deps.live !== undefined ? deps.live : liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env);
     const loadedOf = deps.loadedOf || TV.loadedVersion(conf, { loadedInstalled: R.loadedInstalled });
-    const readHost = () => (deps.read || TV.snapshot)({ roots: t.roots, config: conf, live, loadedOf });
+    const readHost = () => { looked.snap = null; looked.snap = (deps.read || TV.snapshot)({ roots: t.roots, config: conf, live, loadedOf }); return looked.snap; };
+    looked.began = { at, conf };
     let snap;
     // a read that fails must not keep the look from bringing in what repairs it
     try { snap = readHost(); } catch (err) { snap = { ok: false }; }
@@ -948,6 +952,7 @@ function upgradePass(root, { env, home, now, dryRun, deps = {} }, looked) {
       const budgetMs = deps.budgetMs || AU.BUDGET_MS;
       const r = (deps.upgrade || require('./upgrade-teams.js').upgrade)({ project: null, dryRun: false, budgetMs, unattended: true, changed, held: state.held || [], ...opts }, { env: { ...env, DELIVERY_ROLE: '', DELIVERY_PROJECT_ROOT: '' }, cwd: root, home, who: { root, roleId: null }, config: conf, ...(deps.upgradeDeps || {}) });
       const failed = r.failed || [];
+      looked.failed = looked.failed || failed.length > 0;
       const faults = failed.filter((f) => f.team && !f.unreached);
       const unreached = failed.filter((f) => f.unreached).map((f) => f.team);
       const back = new Set([...failed.map((f) => f.team), ...(opts.restartOnly ? state.held || [] : [])].filter(Boolean));
@@ -1228,6 +1233,9 @@ function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, ro
     const passSd = require('./lib/service-directory.js').passFetch((hostUnit || {}).sdFetch);
     // the kicks that started this run (lib/kick.js) are taken before the record is read: one dropped
     // after this point starts the next pass, so nothing it announces is missed
+    // what a pass that broke off leaves behind is found by the next one
+    let mark = null;
+    if (cmd === 'run' && first && !o.dryRun) { try { mark = require('./lib/version-target.js').openPass(who.root); } catch (err) { /* the pass goes on without it */ } }
     const kicked = cmd !== 'check' && !o.dryRun ? KICK.take(who.root) : [];
     // what the owner asked for by break glass comes first; whatever goes wrong there never stops the pass
     let glassed = [];
@@ -1265,7 +1273,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, ro
     let revived = [];
     let upgraded = [];
     if (cmd === 'run' && first) {
-      upgraded = (autoUp || autoUpgrade)(who.root, { env, home, now, dryRun: !!o.dryRun, deps: upgradeDeps });
+      upgraded = (autoUp || autoUpgrade)(who.root, { env, home, now, dryRun: !!o.dryRun, broke: Boolean(mark && mark.broke), deps: upgradeDeps });
       try { revived = (revive || defaultRevive)(who.root, { team: who.team, env, now, dryRun: !!o.dryRun, bd, live, exec, sleep }).map((l) => `Team: ${l}`); } catch (err) { revived = [`Team: the missing role sessions were not checked (${String(err && err.message || err).split('\n')[0].slice(0, 200)})`]; }
     }
     let swept = kicked.length ? [`Kicked: ${kicked.length} (${[...new Set(kicked.map((k) => k.replace(/^\S+\s*/, '').replace(/ \(pid \d+\)$/, '') || 'a kick'))].join('; ').slice(0, 300)})`] : [];
@@ -1297,6 +1305,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, ro
       } catch (err) { swept.push(`sweep: failed (${String(err && err.message || err).slice(0, 200)})`); }
     }
     if (cmd === 'run' && !o.dryRun) notePass(who.root, res, woke, { now, first });
+    if (mark) mark.close();
     const out = cmd === 'run' ? [`${now || new Date().toISOString()} watchdog`, ...glassed, ...swept, ...checkLines(res), ...woke, ...upgraded, ...revived] : (woke.length ? woke : checkLines(res));
     return { code: 0, out: out.join('\n') };
   };
