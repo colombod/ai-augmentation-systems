@@ -39,11 +39,11 @@ function goalProject({ freeText = false, git = false } = {}) {
   const say = (text, { laterMin, sessionKind } = {}) => { push({ type: 'user', origin: { kind: 'human' }, promptSource: 'typed', sessionKind, promptId: `p${k}`, uuid: `u${k}`, timestamp: ts(laterMin), message: { role: 'user', content: text } }); return sync(); };
   const cos = (text) => push({ type: 'assistant', uuid: `a${k}`, timestamp: ts(), message: { role: 'assistant', content: [{ type: 'text', text }] } });
   // the harness's AskUserQuestion: the tool_use, then its tool_result with the owner's selection
-  const askUser = (question, answer, { laterMin, options = ['Yes', 'No'], multiSelect = false } = {}) => {
+  const askUser = (question, answer, { laterMin, options = ['Yes', 'No'], multiSelect = false, more = {} } = {}) => {
     const n = k;
     const questions = [{ question, header: 'Goal change', multiSelect, options: options.map((label) => ({ label, description: label })) }];
     push({ type: 'assistant', uuid: `ask${n}`, timestamp: ts(), message: { role: 'assistant', content: [{ type: 'tool_use', id: `tu${n}`, name: 'AskUserQuestion', input: { questions } }] } });
-    push({ type: 'user', uuid: `res${n}`, promptId: `pr${n}`, timestamp: ts(laterMin), sourceToolAssistantUUID: `ask${n}`, toolUseResult: { questions, answers: { [question]: answer } },
+    push({ type: 'user', uuid: `res${n}`, promptId: `pr${n}`, timestamp: ts(laterMin), sourceToolAssistantUUID: `ask${n}`, toolUseResult: { questions, answers: { [question]: answer }, ...more },
       message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `tu${n}`, content: `The user answered: "${question}"="${answer}".` }] } });
     return sync();
   };

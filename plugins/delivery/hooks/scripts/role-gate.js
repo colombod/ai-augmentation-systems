@@ -213,10 +213,29 @@ const deny = (reason) => JSON.stringify({ hookSpecificOutput: { hookEventName: '
 const noRole = (reason) => { const why = String(reason).replace(/[.;,]?\s*Run it as\b.*$/s, ''); return `the merge is refused: which role this session has cannot be established here (${why}).\nLeave the pull request open and message the Delivery Manager with it; the Delivery Manager merges from its own role session, outside any container.`; };
 const unread = (why) => `the merge is refused because the merge gate could not run (${why}).\nRun merge-gate.js check <pr> to see why, then the merge command it prints.`;
 
+// A question box holds its session until the owner answers, so the Chief of Staff's opens only while the owner is there
+// and has read the words that are logged (lib/open-questions.js). Whatever cannot be told, the records that cannot be read
+// included, lets it open: a question that is lost is worse than a held session.
+function question(event, deps) {
+  try {
+    const id = deps.identity || lib('session-identity.js').identify();
+    if (id.kind !== 'role' || id.roleId !== 'chief-of-staff') return '';
+    const asked = ((event.tool_input || {}).questions || []).filter((q) => q && typeof q.question === 'string' && q.question.trim());
+    const OQ = lib('open-questions.js');
+    if (asked.length && lib('transcript.js').ownerHere(event.transcript_path) === false) return deny(OQ.refusal(id.projectRoot, asked));
+    let logged = null;
+    try { logged = OQ.loggedOf(id.projectRoot, asked); } catch (err) { /* it opens */ }
+    if (logged && logged.missing.length) return deny(OQ.logFirst(id.projectRoot, logged.missing, id.instance));
+    for (const q of asked) OQ.mark(id.projectRoot, q.question, 'box', { id: logged && logged.id(q), instance: id.instance });
+  } catch (err) { /* it opens */ }
+  return '';
+}
+
 // deps (tests): identity, gh, bd, verifyRecord, ghRuns, sessions
 function pre(event, deps = {}) {
   const started = Date.now();
   const name = String((event && event.tool_name) || '');
+  if (name === 'AskUserQuestion') return question(event, deps);
   const mcp = MCP_MERGE.test(name);
   const command = mcp ? '' : require('./lane.js').shellCommandOf(name, (event && event.tool_input) || {});
   if (command === null) return '';

@@ -264,3 +264,11 @@ test('Copilot 810: the goal sheet\'s wave line counts checked stories by the don
   const good = makeProject();
   assert.match(await sheetOf(good, [verified(good)]), /^Current wave: collection: all 1 wave\(s\) checked on the customer's app$/m);
 });
+
+test('a question already put to the owner is waited for in the plan, never asked again', () => {
+  const root = makeProject();
+  const f = { team: teamOf(root), queue: [], questions: [{ id: 'q-a-1', text: 'One?', put_at: null }, { id: 'q-a-2', text: 'Two?', put_at: '2026-10-13T10:00:00.000Z' }], andon: { stops: [], ci: {} }, unknowns: [], spikes: [], next: [], checks: [], known: new Map(), titles: new Map(), prs: {} };
+  const q = DP.items(f).filter((r) => r.kind === 'owner-question').map((r) => JSON.stringify(r));
+  assert.match(q[0], /put the question to the owner once, with options: One\?/);
+  assert.match(q[1], /wait for the owner's answer, do not ask again/);
+});

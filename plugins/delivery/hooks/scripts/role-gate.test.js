@@ -460,3 +460,87 @@ test('the stub: at its limit the gate ends with the bd it was waiting on', () =>
   if (left) process.kill(child, 'SIGKILL');
   assert.equal(left, false, 'nothing is left running');
 });
+
+// ---- the question box ----
+const said = (s, min, over = {}) => {
+  const f = path.join(s.base, `t-${min}-${Object.keys(over).length}.jsonl`);
+  fs.writeFileSync(f, `${JSON.stringify({ type: 'user', uuid: 'u1', origin: { kind: 'human' }, promptSource: 'typed', timestamp: new Date(Date.now() - min * 60e3).toISOString(), message: { role: 'user', content: 'go on with it' }, ...over })}\n`);
+  return f;
+};
+const BOX = { questions: [{ question: "Keep the owner's list?", header: 'List', multiSelect: false, options: [{ label: 'Yes', description: '' }, { label: 'No', description: '' }] }] };
+const box = (transcript_path, tool_input = BOX) => ({ hook_event_name: 'PreToolUse', tool_name: 'AskUserQuestion', tool_input, transcript_path });
+
+test('a box of the Chief of Staff opens while the owner is there; else it is refused with the one command to run, the same every time', () => {
+  const s = seat({ passed: false });
+  const h = stubbed(s);
+  const Q = require(path.join(S, 'lib', 'owner-queue.js'));
+  const puts = () => Q.rows(s.root).filter((r) => r.type === 'put');
+  const away = said(s, 11);
+  const no = h.run('chief-of-staff', 'pre', box(away));
+  assert.match(no, /^The owner has not written here in the last 10 minutes, and an open box would hold this session until they answer\.\nRun this instead, then go on with your other work: .*operator\.js put --text 'Keep the owner'\\''s list\?' --options 'Yes\|No'$/);
+  twoLines(no);
+  assert.equal(h.run('chief-of-staff', 'pre', box(away)), no);
+  assert.equal(puts().length, 0);
+  // a message from another session does not bring the owner back
+  assert.equal(h.run('chief-of-staff', 'pre', box(said(s, 1, { isMeta: true, origin: { kind: 'peer', from: 'x' } }))), no);
+  assert.equal(puts().length, 0);
+});
+
+test('a box opens when its questions are logged in the same words; else one refusal names them all, and after the printed command the same box opens', () => {
+  const s = seat({ passed: false });
+  const h = stubbed(s);
+  const Q = require(path.join(S, 'lib', 'owner-queue.js'));
+  const R = require(path.join(S, 'lib', 'operator-records.js'));
+  const here = said(s, 2);
+  const q = (question, ...labels) => ({ question, header: 'x', multiSelect: false, options: labels.map((label) => ({ label, description: '' })) });
+  // prints as Claude Code shows it: the text goes to the shell unchanged
+  const three = { questions: [...BOX.questions, q('example: Pay $5 for "the `old` map"?\nIt is\\n rare.', "Yes, it's fine", 'No'), q('Which colour?', 'Red|pink', 'Blue')] };
+  const no = h.run('chief-of-staff', 'pre', box(here, three));
+  assert.match(no, /^A tap counts for the question whose words the owner saw, and 3 questions of this box are not logged in these words\.\nRun this \(add --bead <id> for the item it is about, and --approves '<the options that say yes>'\), then open the same box again: /);
+  const [, , last, ...rest] = no.split('\n');
+  assert.deepEqual([last, rest], ['If this command fails, ask in words in the chat.', []]);
+  const cmd = no.split('\n')[1].split('then open the same box again: ')[1];
+  const ran = FP.spawnInSession(s.dir('chief-of-staff'), 'sh', ['-c', cmd], { env: { PATH: process.env.PATH, HOME: s.base, TMPDIR: os.tmpdir(), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }, encoding: 'utf8' });
+  assert.equal(ran.status, 0, ran.stdout + ran.stderr);
+  const open = R.pending(s.root, { noLedger: true }).open_questions.reverse();
+  assert.deepEqual(open.map((x) => x.options), [['Yes', 'No'], ["Yes, it's fine", 'No'], ['Red/pink', 'Blue']]);
+  assert.equal(h.run('chief-of-staff', 'pre', box(here, three)), null, 'the same box opens at once');
+  assert.deepEqual(Q.rows(s.root).filter((r) => r.type === 'put').map((r) => [r.how, r.id]), open.map((x) => ['box', x.id]), 'noted by id');
+  // other words are another question, and so is one that was withdrawn
+  assert.match(h.run('chief-of-staff', 'pre', box(here, { questions: [three.questions[0], q('Which color?', 'Red', 'Blue')] })), /this question is not logged .*: \S.* --text 'Which color\?' --options 'Red\|Blue'\nIf this/s);
+  R.withdraw({ projectRoot: s.root, question: open[0].id, reason: 'not needed', by: { instance: 'chief-of-staff', role: 'chief-of-staff', session_id: 's', host: 'pc' }, noLedger: true });
+  assert.match(h.run('chief-of-staff', 'pre', box(here)), /not logged in these words/);
+});
+
+test('the boxes about a stop and of break glass open without a log, and any box opens when the records cannot all be read', () => {
+  const s = seat({ passed: false });
+  const h = stubbed(s);
+  const here = said(s, 2);
+  assert.equal(h.run('chief-of-staff', 'pre', box(here, JSON.parse(require(path.join(S, 'lib', 'owner-words.js')).stopBox('no more tonight')))), null);
+  const one = (question) => ({ questions: [{ ...BOX.questions[0], question }] });
+  const glass = ['start', 'stop', 'restart'].map((action) => require(path.join(S, 'lib', 'break-glass.js')).question({ action, team: { project: 'example (old)' }, instance: 'builder', root: s.root, why: 'nobody builds' }, {}));
+  for (const q of [...glass, 'example: You wrote: "enough". Then: "no more". Do you want the team to stop now?']) assert.equal(h.run('chief-of-staff', 'pre', box(here, one(q))), null, q);
+  for (const q of ['Paint the door red? Do you want the team to stop now?', 'Break glass: paint the door?']) assert.match(h.run('chief-of-staff', 'pre', box(here, one(q))), /not logged/, q);
+  assert.match(h.run('chief-of-staff', 'pre', box(here)), /not logged/);
+  const dir = path.join(require(path.join(S, 'lib', 'operator-log.js')).opDir(s.root), 'records');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'chief-of-staff.ndjson'), '{"torn\n');
+  assert.equal(h.run('chief-of-staff', 'pre', box(here)), null, 'a damaged chain');
+  fs.rmSync(path.join(dir, 'chief-of-staff.ndjson')); fs.mkdirSync(path.join(dir, 'chief-of-staff.ndjson'));
+  assert.equal(h.run('chief-of-staff', 'pre', box(here)), null, 'a file that cannot be read');
+});
+
+test('a box opens for any other role, outside a role session, and whenever the hook cannot tell', () => {
+  const s = seat({ passed: false });
+  const h = stubbed(s);
+  const away = said(s, 60);
+  assert.equal(h.run('product-manager', 'pre', box(away)), null);
+  assert.equal(h.run(null, 'pre', box(away)), null);
+  assert.match(h.run('chief-of-staff', 'pre', box(path.join(s.base, 'none.jsonl'))), /not logged in these words/, 'whether the owner is there cannot be told: the words are still logged first');
+  assert.match(h.run('chief-of-staff', 'pre', box(undefined)), /not logged in these words/, 'whether the owner is there cannot be told: the words are still logged first');
+  assert.equal(h.run('chief-of-staff', 'pre', box(away, { questions: 'x' })), null);
+  const broken = seat({ passed: false });
+  const b = stubbed(broken, { gate: "throw new Error('broken');" });
+  assert.equal(b.run('chief-of-staff', 'pre', box(said(broken, 60))), null);
+  assert.deepEqual(broken.said, [], 'nothing is said of it');
+});

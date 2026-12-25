@@ -53,9 +53,9 @@ function machine() {
   m.add = (rec, { ago = 2 * MIN } = {}) => { m.n += 1; fs.appendFileSync(m.file, `${JSON.stringify({ sessionId: 'session-0001', timestamp: iso(m.t - ago), entrypoint: 'cli', uuid: `u${m.n}`, parentUuid: m.n > 1 ? `u${m.n - 1}` : null, ...rec })}\n`); };
   m.typed = (content, over = {}, o) => m.add({ type: 'user', origin: { kind: 'human' }, promptSource: 'typed', turnOrigin: 'human', message: { role: 'user', content }, ...over }, o);
   m.mid = (prompt, { sessionKind, ...o } = {}) => m.add({ sessionKind, type: 'attachment', attachment: { type: 'queued_command', prompt, commandMode: 'prompt', origin: { kind: 'human' }, humanTurn: true, delivery_id: `d${m.n}` } }, o);
-  m.tap = (question, { answer = 'Yes', options = ['Yes', 'No'], multiSelect = false, ...o } = {}) => {
+  m.tap = (question, { answer = 'Yes', options = ['Yes', 'No'], multiSelect = false, more = {}, ...o } = {}) => {
     m.add({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: `t${m.n}`, name: 'AskUserQuestion', input: { questions: [{ question, multiSelect, options: options.map((label) => ({ label })) }] } }] } }, o);
-    m.add({ type: 'user', sourceToolAssistantUUID: `u${m.n}`, toolUseResult: { questions: [{ question }], answers: { [question]: answer } }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `t${m.n - 1}`, content: answer }] } }, o);
+    m.add({ type: 'user', sourceToolAssistantUUID: `u${m.n}`, toolUseResult: { questions: [{ question }], answers: { [question]: answer }, ...more }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `t${m.n - 1}`, content: answer }] } }, o);
   };
 
   // the processes: the session (6000) under what holds it, and beside them the command or the job
@@ -321,11 +321,12 @@ test('two Builders, or two projects of one name: the sentence must say which, or
   works(n, n.ask());
 });
 
-test('10: a yes counts only to the question the command worded, with its own two answers', () => {
+test('10: a yes counts only to the question the command worded, with its own two answers and nothing added', () => {
   const m = machine();
   m.typed('go');
   const q = m.box();
-  for (const [question, o] of [['Continue?', {}], [`${q} `, {}], [q.replace('Builder', 'Product Manager'), {}], [q, { answer: 'No' }], [q, { answer: 'yes' }], [q, { options: ['Yes', 'Yes, always', 'No'] }], [q, { options: ['Yes'] }], [q, { multiSelect: true }]]) { m.tap(question, o); m.nothing(m.ask(), /is not these words/); }
+  for (const [question, o] of [['Continue?', {}], [`${q} `, {}], [q.replace('Builder', 'Product Manager'), {}], [q, { answer: 'No' }], [q, { answer: 'yes' }], [q, { options: ['Yes', 'Yes, always', 'No'] }], [q, { options: ['Yes'] }], [q, { multiSelect: true }],
+    [q, { more: { response: 'after lunch' } }], [q, { more: { annotations: { [q]: { notes: 'after lunch' } } } }], [q, { more: { afkTimeoutMs: 60000 } }]]) { m.tap(question, o); m.nothing(m.ask(), /is not these words/); }
   m.tap(q);
   // the reason is part of the question: another reason is another question
   m.nothing(m.ask('start', 'builder', m.garden.root, 'something else'), /is not these words/);
