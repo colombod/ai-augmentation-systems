@@ -23,7 +23,7 @@ const answerFor = (parts, machine = NONE) => {
 };
 
 test('help: each cause gets its answer, the worst first', () => {
-  // the automatic job missing, alone: said, and never as something to install
+  // the automatic job missing or not running, alone: a session's step, which is to install it again
   for (const missing of [job({ installed: false, last: null }), job({ timer: 'stopped' }), job({ last: CTX.now - 86400e3 }), job({ last: null })]) {
     const a = answerFor({ job: missing });
     assert.equal(a.kind, 'session');
@@ -136,7 +136,11 @@ test('help: with no role running the answer gives the step that starts one', () 
   const atRest = { roles: rest, work: work({ open: 0 }), prs: ok({ open: [] }) };
   // no work waits: nothing is wrong with the list, and the person still gets the step
   const a = answerFor(atRest);
-  assert.equal(a.kind, 'do');
+  assert.equal(a.kind, 'nothing');
+  assert.equal(a.others, 0);
+  assert.match(a.text, /^I found nothing wrong/);
+  assert.match(a.text, /^Nothing is wrong: no work waits, and that step is only for starting work\.$/m);
+  assert.doesNotMatch(a.text, /other problem/);
   assert.match(a.text, /Nobody is working: none of the 2 roles runs\./);
   assert.match(a.text, /^  node \/s\/team-revive\.js start --only delivery-lead --project \/x\/garden$/m);
   const team = L.lookTeam({ root: '/x/garden', parts: { ...FINE, ...atRest } }, CTX);
@@ -171,4 +175,36 @@ test('help: a pause outranks only its own team', () => {
   const b = L.answer({ teams: [resting, team('garden', { work: { ok: false, why: 'x' } })], machine: NONE });
   assert.equal(b.kind, 'unread');
   assert.equal(L.answer({ teams: [resting, team('garden', {})], machine: NONE }).kind, 'normal');
+});
+
+test('help: a team at rest comes after every real problem of another team or the machine, in either order', () => {
+  const team = (name, parts) => L.lookTeam({ root: `/x/${name}`, parts: { ...FINE, manifest: ok({ name, problems: [] }), ...parts } }, CTX);
+  const resting = team('acme', { roles: roles(role('delivery-lead', false)), work: work({ open: 0 }), prs: ok({ open: [] }) });
+  const broken = team('garden', { work: work({ stops: [{ label: 'area:auth', title: 'a', a3: null, missing: 'x' }] }) });
+  for (const teams of [[resting, broken], [broken, resting]]) {
+    const a = L.answer({ teams, machine: NONE });
+    assert.equal(a.team, 'garden');
+    assert.match(a.problem.what, /No new work may start/);
+    assert.equal(a.others, 0);
+    assert.doesNotMatch(L.renderAnswer(a), /other problem|Nobody is working/);
+    assert.match(L.renderAnswer(a, { all: true }), /acme: Nobody is working[\s\S]*No work waits, and that step is only for starting work\./);
+  }
+  const lost = { ...NONE, problems: [{ level: 2, what: "The machine's list of teams has lost garden.", cause: 'c', next: 'Put it back', who: 'the owner, in a terminal' }] };
+  const fine = team('garden', {});
+  for (const teams of [[resting, fine], [fine, resting]]) {
+    const a = L.answer({ teams, machine: lost });
+    assert.match(a.problem.what, /has lost garden/);
+    assert.equal(a.others, 0);
+  }
+  // with a part unread, the step is still given and nothing is not said to be wrong
+  const unread = team('garden', { work: { ok: false, why: 'x' } });
+  for (const teams of [[resting, unread], [unread, resting]]) {
+    const a = L.answer({ teams, machine: NONE });
+    assert.equal(a.kind, 'unread');
+    assert.match(a.problem.what, /Nobody is working/);
+    assert.doesNotMatch(L.renderAnswer(a), /Nothing is wrong/);
+  }
+  // alone among teams with nothing wrong, and beside another team's pause, the step still leads
+  const paused = team('garden', { pause: ok({ paused: true, since: null }) });
+  for (const teams of [[resting, paused], [paused, resting]]) assert.match(L.answer({ teams, machine: NONE }).problem.what, /Nobody is working/);
 });

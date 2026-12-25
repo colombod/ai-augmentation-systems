@@ -345,25 +345,32 @@ function kindOf(who) {
 // and after what was not read. A pause the owner gave outranks what its own team shows, short of that team not working.
 function answer({ teams, machine }) {
   const many = teams.length > 1;
-  const found = [...teams.flatMap((t) => [...(t.idle ? [t.idle] : []), ...t.problems].map((p) => ({ p, t }))), ...machine.problems.map((p) => ({ p, t: null }))].sort((a, b) => a.p.level - b.p.level || (kindOf(a.p.who) === 'nobody') - (kindOf(b.p.who) === 'nobody'));
+  const found = [...teams.flatMap((t) => t.problems.map((p) => ({ p, t }))), ...machine.problems.map((p) => ({ p, t: null }))].sort((a, b) => a.p.level - b.p.level || (kindOf(a.p.who) === 'nobody') - (kindOf(b.p.who) === 'nobody'));
   const unread = [...machine.unread.map((u) => u.line), ...teams.flatMap((t) => t.unread.map((u) => (many ? `${t.name}: ${u.line}` : u.line)))];
   const paused = teams.filter((t) => t.paused);
   const counted = found.filter((x) => !(x.t && x.t.paused && x.p.level > 1));
-  const top = counted.find((x) => kindOf(x.p.who) !== 'normal') || (unread.length || paused.length ? undefined : counted[0]);
-  const kind = top ? kindOf(top.p.who) : unread.length ? 'unread' : paused.length ? 'normal' : 'nothing';
+  // the start step of a team at rest is no problem: it comes after every real problem of another team or the machine
+  const resting = teams.filter((t) => t.idle).map((t) => ({ p: t.idle, t }));
+  const start = resting.find((r) => !counted.some((x) => kindOf(x.p.who) !== 'normal' && (x.t !== r.t || x.p.level === 1)));
+  const own = start ? counted.some((x) => x.t === start.t && kindOf(x.p.who) !== 'normal') : false;
+  const top = start ? undefined : counted.find((x) => kindOf(x.p.who) !== 'normal') || (unread.length || paused.length ? undefined : counted[0]);
+  const kind = own ? kindOf(start.p.who) : top ? kindOf(top.p.who) : unread.length ? 'unread' : start ? 'nothing' : paused.length ? 'normal' : 'nothing';
+  const onlyStart = (x, wrong) => ({ ...x, p: { ...x.p, startOnly: `${wrong ? 'No work waits' : 'Nothing is wrong: no work waits'}, and that step is only for starting work.` } });
+  const lead = start ? onlyStart(start, own || unread.length) : top;
   // what was read and is in order where the problem is
   const meanwhile = (t) => [...(t ? [t] : teams).flatMap((x) => x.fine), ...machine.fine].join('; ') || 'nothing that was read is known to work';
   const shown = (x) => ({ ...x.p, ...(kindOf(x.p.who) === 'nobody' ? { meanwhile: meanwhile(x.t) } : {}) });
   const named = (x) => ({ ...shown(x), ...(many && x.t ? { team: x.t.name } : {}) });
   const read = kind === 'nothing' ? [...teams.flatMap((t) => (many ? [`${t.name}: ${t.fine.join('; ')}`] : t.fine)), ...machine.fine] : [];
-  const team = top && top.t ? top.t.name : teams.length === 1 ? teams[0].name : null;
-  return { kind, team, teams: teams.length, problem: top ? shown(top) : null, rest: found.filter((x) => x !== top).map(named), pauses: paused.map((t) => t.headline), others: found.length - (top ? 1 : 0), unread, read };
+  const team = lead && lead.t ? lead.t.name : teams.length === 1 ? teams[0].name : null;
+  const rest = [...found.filter((x) => x !== top), ...resting.filter((r) => r !== start).map((r) => onlyStart(r, true))];
+  return { kind, team, teams: teams.length, problem: lead ? shown(lead) : null, rest: rest.map(named), pauses: paused.map((t) => t.headline), others: found.length - (top ? 1 : 0), unread, read };
 }
 
 // meanwhile: what works while nobody may take the step; said only for that
 const stepLines = (p, team) => [`${team ? `${team}: ` : ''}${p.what}`, `Why: ${stopAt(p.cause)}`,
   ...(kindOf(p.who) === 'nobody' ? [`Why nobody should take the step now: ${stopAt(p.next)}`, `Meanwhile: ${stopAt(p.meanwhile)}`]
-    : [`Next: ${stopAt(p.next)} Who: ${stopAt(p.who)}`, ...(p.command ? [`  ${p.command}`] : []), ...(p.say ? ['Or the owner types this, as a new message to the Chief of Staff, the Product Manager or any session without a role on this machine, while it is idle:', `  ${p.say}`] : [])])];
+    : [`Next: ${stopAt(p.next)} Who: ${stopAt(p.who)}`, ...(p.command ? [`  ${p.command}`] : []), ...(p.say ? ['Or the owner types this, as a new message to the Chief of Staff, the Product Manager or any session without a role on this machine, while it is idle:', `  ${p.say}`] : [])]), ...(p.startOnly ? [p.startOnly] : [])];
 
 // all: every other problem too, in the same words
 function renderAnswer(a, { all = false } = {}) {
