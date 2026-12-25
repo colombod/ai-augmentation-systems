@@ -78,16 +78,19 @@ function clearRoleEnv(env = process.env, { outerSeal = env === process.env ? ado
   const fs = require('fs');
   if (!SEAL_VARS.some((k) => env[k] !== undefined) && !outerSeal(env)) {
     env.DELIVERY_UNSEALED_TEST_RUN = '1';
-    // An unsealed run has no private /tmp to be thrown away with it, and the fixtures tests make there
-    // (thousands of directories a suite) stayed: run file by file on a host they used up every inode of
-    // its /tmp. So such a run gets one temporary directory of its own, which every fixture of this
-    // process and of the processes it starts lands in (os.tmpdir() reads TMPDIR), removed when it exits.
-    // (a process started by such a run inherits the directory and makes none of its own)
-    if (ownTmp && !/(^|\/)delivery-test-[^/]+(\/|$)/.test(String(env.TMPDIR || ''))) {
-      const own = fs.mkdtempSync(require('path').join(require('os').tmpdir(), 'delivery-test-'));
-      env.TMPDIR = own;
-      made.add(own);
-    }
+  }
+  // Every test process gets one temporary directory of its own, which every fixture of this process and of the
+  // processes it starts lands in (os.tmpdir() reads TMPDIR), removed when it exits. An unsealed run has no
+  // private /tmp to be thrown away with it: run file by file on a host, the suite used up every inode of its
+  // /tmp. A sealed run's /tmp has a cap on inodes, and with every file's folders kept to the end of the run the
+  // suite passed it as it grew; now only the files running at the same time count. What must stay in /tmp
+  // itself (the seal's token, the sweep's registry) is named there in full and does not follow TMPDIR.
+  // A process started by a test process inherits the directory and makes none of its own. One that is killed
+  // leaves its directory to the run's /tmp, or on a host to whoever clears that.
+  if (ownTmp && !/(^|\/)delivery-test-[^/]+(\/|$)/.test(String(env.TMPDIR || ''))) {
+    const own = fs.mkdtempSync(require('path').join(require('os').tmpdir(), 'delivery-test-'));
+    env.TMPDIR = own;
+    made.add(own);
   }
   // Nor is a test file's process a command of the session that started the run: which session runs a command is
   // read from the processes above it (lib/session-identity.js), and a test file started from a role session would
