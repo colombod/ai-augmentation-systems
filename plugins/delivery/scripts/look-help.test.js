@@ -145,6 +145,8 @@ test('help: with no role running the answer gives the step that starts one', () 
   assert.ok(team.fine.some((f) => /0 of 2 roles run, and no work waits/.test(f)), team.fine.join(';'));
   // it leads over the missing job, which alone starts nobody while no work waits
   assert.match(answerFor({ ...atRest, job: job({ installed: false, last: null }) }).problem.what, /Nobody is working/);
+  // what stops the team altogether still leads
+  assert.match(answerFor({ ...atRest, ci: ok({ red: true, workflows: [], branch: 'main' }) }).problem.what, /the build of the main branch is red/);
   // and not under the owner's pause
   assert.equal(answerFor({ ...atRest, pause: ok({ paused: true, since: null }) }).kind, 'normal');
 });
