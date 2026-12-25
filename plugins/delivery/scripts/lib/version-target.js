@@ -272,7 +272,9 @@ function lostOnes(now, host = {}, config = null) {
   return gone();
 }
 const lastGood = (now, host) => goodOnes(now, host)[0] || { none: `no version earlier than ${now} has run here for an hour without a failure, so there is none to go back to` };
+// whether an earlier one ran here for an hour and is below the lowest one that can be held
+const belowFloor = (now, host = {}) => { const TV = require('./team-versions.js'); return (load(goodFile(host)).list || []).some((g) => g.ran >= HOUR && TV.compareVersions(g.version, now) === -1 && TV.compareVersions(g.version, FLOOR) === -1); };
 // whether `version` itself ran here for an hour without a failure
 const proven = (version, host = {}) => (load(goodFile(host)).list || []).some((g) => g.version === version && g.ran >= HOUR);
 
-module.exports = { FLOOR, SOURCE, readTarget, wanted, problem, aim, NO_TRANSPORT, forInstall, newest, targetFile, setTarget, endTarget, openPass, passed, goodOnes, lostOnes, proven, keptIn, lastGood };
+module.exports = { FLOOR, SOURCE, readTarget, wanted, problem, aim, NO_TRANSPORT, forInstall, newest, targetFile, setTarget, endTarget, openPass, passed, goodOnes, lostOnes, proven, belowFloor, keptIn, lastGood };

@@ -90,7 +90,12 @@ function judge(r, d = {}) {
       const lost = VT.lostOnes(now, host, configOf(d)).map((g) => g.version);
       const all = VT.goodOnes(now, host);
       if (lost.length && (r.version ? lost.includes(r.version) : !all.length)) return { refused: `version ${r.version || lost[0]} worked here, but the copy kept of it is gone and could not be fetched again. The machine stays on ${now}. Try again when the network is back, or ask for the newest version` };
-      if (!all.length) return { refused: VT.proven(now, host) ? `it already runs the oldest version kept here that worked (${now})` : `no earlier version has run here for an hour without a failure, so there is none to go back to. It runs ${now}` };
+      if (!all.length) {
+        const oldest = `it already runs the oldest version kept here that worked (${now})`;
+        if (VT.proven(now, host) && r.version && TV.compareVersions(r.version, now) === 1) return { refused: `${oldest}. From here only "install the newest" leads up again` };
+        if (VT.belowFloor(now, host)) return { refused: `the earlier versions that worked here cannot be held, so there is none to go back to; going back is possible from the next release on. It runs ${now}` };
+        return { refused: VT.proven(now, host) ? oldest : `no earlier version has run here for an hour without a failure, so there is none to go back to. It runs ${now}` };
+      }
       const list = all.filter((g) => !r.version || g.version === r.version);
       if (!list.length) return { refused: `${r.version} is not kept here as an earlier version that worked. Kept: ${all.map((g) => g.version).join(', ')}` };
       options = list.map((g) => ({ mine: { session, target: { commit: g.commit, version: g.version }, from: now }, box: goBox(g, r, d, mark), undated, says: (text) => saysIt(text, r.action, g.version) }));
@@ -283,9 +288,9 @@ function tell(d) {
     try { s = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch (err) { s = {}; }
     const out = [];
     const save = () => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(`${file}.tmp`, JSON.stringify(s)); fs.renameSync(`${file}.tmp`, file); };
-    const text = o.last ? o.last.text : began(o);
+    const text = o.last && !o.trying ? o.last.text : began(o);
     if (!(s.id === o.id && s.text === text) && (current(d) || now - Date.parse(o.last ? o.last.at : o.at) < 24 * BG.HOUR)) {
-      send(`the version of the plugin on this machine: ${o.action}`, `Tell the owner now, in one line: ${s.id === o.id || !o.last || undone(o) ? '' : `${began(o)} `}${text} It was asked for in ${o.session_role ? `the session of ${o.session_role}` : 'a session without a role'}, on the owner's words "${o.quote}". If the owner says they did not ask for it, tell the host manager.`);
+      send(`the version of the plugin on this machine: ${o.action}`, `Tell the owner now, in one line: ${s.id === o.id || !o.last || o.trying || undone(o) ? '' : `${began(o)} `}${text} It was asked for in ${o.session_role ? `the session of ${o.session_role}` : 'a session without a role'}, on the owner's words "${o.quote}". If the owner says they did not ask for it, tell the host manager.`);
       Object.assign(s, { id: o.id, text });
       save();
       out.push(`Break glass: ${to.chief} is told to pass it on to the owner.`);

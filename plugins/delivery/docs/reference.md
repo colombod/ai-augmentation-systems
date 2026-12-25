@@ -2596,13 +2596,44 @@ Either must be the owner's latest message in that chat and less than an hour old
 - When the record is damaged, nothing is installed while a hold cannot be matched. The owner's yes still works: the damaged file is kept beside the record as `ledger.ndjson.damaged-<time>`, a new record is begun, and the stops still in force are carried over. No words from before the new record count after it, for a role neither, because what the damaged one held may not all be known.
 - The owner is told once of every begin and end, whoever asked for it: one Chief of Staff of the machine (of the first project that has its own) gets a message to pass on, with the words it rests on and what to do when the owner did not ask. An open session is woken with it; nobody is started for it, and the next briefing says it.
 - While the machine is held, `status`, that Chief of Staff's briefing and the first line of `look.js` say `Held on 0.65.74 since 25 Dec, on your word; the newest is 0.65.77.` The hourly look reads what the newest is and installs nothing. When it is newer than the version that was left, and not known as not reviewed, that Chief of Staff is asked to show the owner the box for `newest`: once for each version, and at most once a day.
-- All this is done by the automatic job. If the job of an installed release cannot load, going back needs a terminal. `~/.local/state/delivery/host-manager/good.json` lists the versions that worked, each with its commit; put the marketplace's copy on that commit, then run the last command in each role folder:
+- All this is done by the automatic job. If the job of an installed release cannot load, going back needs a terminal. The hourly job installs the newest release again, so follow the three parts in this order.
 
-  ```
-  cd ~/.claude/plugins/marketplaces/ai-augmentation-systems
-  git fetch --depth=1 ~/.local/state/delivery/host-manager/good.git <commit> && git reset --hard <commit>
-  GIT_ALLOW_PROTOCOL=none claude plugin update delivery@ai-augmentation-systems --scope local
-  ```
+  **First: stop the automatic jobs of ALL projects on this machine** (Linux with systemd):
+
+  1. List them: `systemctl --user list-units --all 'delivery-watchdog-*' 'delivery-host-manager-tick.*'`
+  2. Stop every timer and path, and the host manager's pass, which starts stopped jobs again:
+     `systemctl --user stop 'delivery-watchdog-*.timer' 'delivery-watchdog-*.path' delivery-host-manager-tick.timer`
+     (`delivery-host-manager-tick.timer not loaded` means there is none.)
+  3. Repeat step 1 until no `.service` shows `activating`: a run under way can still install.
+  4. Ask no session to update or restart the plugin until you are done.
+  5. After a restart of the machine or a new login, do step 2 again.
+
+  On macOS the jobs are launchd agents. Stop them all: `for f in ~/Library/LaunchAgents/com.delivery-plugin.watchdog.*.plist; do launchctl bootout gui/$(id -u) "$f"; done`
+  With cron (Linux without systemd): run `crontab -e` and put `#` in front of every line that ends in `# delivery-watchdog <id>`.
+
+  **Second: go back.**
+
+  1. Read the versions that worked, each with its commit: `cat ~/.local/state/delivery/host-manager/good.json`
+  2. List every folder with its own install, the role folders and any project folder:
+     `node -e 'for (const e of require(process.env.HOME + "/.claude/plugins/installed_plugins.json").plugins["delivery@ai-augmentation-systems"]) console.log(e.version, e.projectPath)'`
+  3. Go to the marketplace's copy: `cd ~/.claude/plugins/marketplaces/ai-augmentation-systems`
+  4. Fetch the commit: `git fetch --depth=1 ~/.local/state/delivery/host-manager/good.git <commit>`
+  5. Put the copy on it: `git reset --hard <commit>`
+  6. Go to a folder from step 2: `cd <folder>`
+  7. Install there: `GIT_ALLOW_PROTOCOL=none claude plugin update delivery@ai-augmentation-systems --scope local`
+  8. Do steps 6 and 7 for every folder from step 2.
+  9. Run the command of step 2 again: every line must show the version you chose. (In a wrong folder step 7 says `already at the latest version` and exits 0.)
+  10. Restart the open sessions: each keeps the version it started with.
+
+  **Third: start the jobs again, only after a repaired release is out.** They install the newest release, so started earlier they bring the broken one back.
+
+  1. Go to the units: `cd ~/.config/systemd/user`
+  2. Start them: `systemctl --user start delivery-watchdog-*.timer delivery-watchdog-*.path delivery-host-manager-tick.timer`
+     (Leave out the last name if there was none.)
+  3. Check that the timers and paths show `active`: `systemctl --user list-units 'delivery-watchdog-*'`
+
+  On macOS: `for f in ~/Library/LaunchAgents/com.delivery-plugin.watchdog.*.plist; do launchctl bootstrap gui/$(id -u) "$f"; done`
+  With cron: run `crontab -e` and take the `#` away again.
 
   CI runs both programs from an installed copy of each release (`testing/version-moves.js`) and stops one that does not load.
 

@@ -728,3 +728,40 @@ test('a version that does not know by its own text how to be held cannot be gone
     assert.match(VT.problem(m.s.config, { commit: publish(m, '0.99.1'), version: '0.99.1' }), /does not know how to be held/);
   } finally { restore(m); }
 });
+
+// ---- what a refusal and the line to the owner say ----
+test('earlier versions that worked here and cannot be held are not told as none', () => {
+  const m = machine({ hours: 0 });
+  put(path.join(path.dirname(m.s.file), 'good.json'), { list: [{ version: '0.65.0', commit: m.s.old, src: 'plugins/delivery', ran: 2 * HOUR }] });
+  m.typed(BACK);
+  m.nothing(m.back(), /^Not done: the earlier versions that worked here cannot be held, so there is none to go back to; going back is possible from the next release on\. It runs 0\.99\.2\.$/);
+});
+
+test('a second try that has begun is told as begun, not with the refusal of the first', () => {
+  const m = machine();
+  m.typed(BACK, {}, { ago: MIN });
+  const ask = () => { put(path.join(m.s.roots.acme, BG.REQUESTS, '1-ab.json'), { kind: 'machine', action: 'go-back', pid: SESSION, why: 'x' }); return BG.serve(m.s.roots.acme, m.jobDeps()).join('\n'); };
+  const real = VT.setTarget;
+  VT.setTarget = () => 'the disk is full';
+  try { assert.match(ask(), /Not done: the disk is full/); } finally { VT.setTarget = real; }
+  assert.match(ask(), /Going back to 0\.99\.1 began/);
+  assert.equal(VT.readTarget().version, '0.99.1');
+  GB.tell(m.jobDeps());
+  assert.match(inbox(m, 'acme').pop().message, /^Tell the owner now, in one line: Going back to 0\.99\.1 began, \d\d:\d\d\. It was asked for in /);
+});
+
+test('held on the oldest one and asked for a later one: only "install the newest" leads up again', () => {
+  const m = machine();
+  const good = path.join(path.dirname(m.s.file), 'good.json');
+  put(path.join(m.s.src, 'plugins', 'delivery', '.claude-plugin', 'plugin.json'), { name: 'delivery', version: '0.99.0' });
+  git(m.s.src, 'commit', '-qam', 'older');
+  const older = git(m.s.src, 'rev-parse', 'HEAD');
+  git(path.join(path.dirname(good), 'good.git'), 'fetch', '-q', m.s.src, `+${older}:refs/good/${older}`);
+  restore(m);
+  put(good, { ...json(good), list: [...json(good).list, { version: '0.99.0', commit: older, src: 'plugins/delivery', ran: 2 * HOUR }] });
+  m.typed('Break glass: go back to 0.99.0', {}, { ago: MIN });
+  assert.equal(m.back('0.99.0').code, 0);
+  m.later(5);
+  m.typed(BACK, {}, { ago: MIN });
+  m.nothing(m.back('0.99.1'), /^Not done: it already runs the oldest version kept here that worked \(0\.99\.0\)\. From here only "install the newest" leads up again\.$/, '0.99.0');
+});
