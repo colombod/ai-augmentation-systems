@@ -387,7 +387,7 @@ const typeOf = (b) => b.type || b.issue_type || null;
 // ---- the stalls ----
 // facts: { beads, ready, now, idleMinutes, stallHours, pause, openSteps, sessions, team, installed }
 // { paused?, stalls: [{ kind, key, bead?, target, line, plain, detail, prompt, due, scheduled?, wakeAt? }] }
-function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2, pause = { paused: false }, openSteps = [], sessions: list = [], team, installed = true, messages = [], handoffs = [], prs = [], reviews = [], woken = [], wakes = [], claimable = () => true, passes = () => false, starts = [], uncheckable = () => false } = {}) {
+function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2, pause = { paused: false }, openSteps = [], sessions: list = [], team, installed = true, messages = [], handoffs = [], prs = [], reviews = [], woken = [], wakes = [], claimable = () => true, passes = () => false, starts = [], uncheckable = () => false, switchedOff = () => false } = {}) {
   const t = ms(now || new Date().toISOString());
   if (pause && pause.paused) return { paused: pause.by || true, stalls: [] };
   const out = [];
@@ -688,7 +688,7 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
   }
   // a P0 counts when it can be taken now: ready (not blocked), not an epic, not in a stopped area
   const readyIds = new Set(ready.map((b) => b && b.id));
-  for (const b of beads.filter((x) => x && x.status === 'open' && Number(x.priority) === 0 && !x.assignee && readyIds.has(x.id) && typeOf(x) !== 'epic' && !held(x) && !blocked(x))) {
+  for (const b of beads.filter((x) => x && x.status === 'open' && Number(x.priority) === 0 && !x.assignee && readyIds.has(x.id) && typeOf(x) !== 'epic' && !held(x) && !blocked(x) && !switchedOff(x))) {
     const minutes = (t - ms(b.created_at || b.updated_at)) / 60000;
     if (!(minutes > P0_HOURS * 60)) continue;
     out.push({ kind: 'p0', key: `p0:${b.id}`, bead: b.id, target: dm, due: true,
@@ -985,7 +985,8 @@ function read(root, { bd, now, team, rows, installed, pause: given, ci, live, pu
     const dark = list.filter((s) => s.unread && !(t - s.lastActive <= ASSIGNED_IDLE_MIN * 60e3));
     for (const why of new Set(dark.map((s) => s.unread))) parts.push(`what ${dark.filter((s) => s.unread === why).map((s) => s.instance).join(', ')} did last (${why})`);
     const uncheckable = (b) => { try { const st = require('./gates.js').storyFromBead(b); return !st && !(b.metadata || {}).story_file; } catch (err) { return false; } };
-    const res = stalls({ prs, uncheckable, claimable, passes, beads, ready, now, team, starts: reviveStarts(root), idleMinutes: Goal.value(root, 'idle_minutes'), stallHours: Goal.value(root, 'stall_hours'),
+    const switchedOff = (b) => { try { return refusals(b).some((f) => f.code === 'new-work-off'); } catch (err) { return false; } };
+    const res = stalls({ prs, uncheckable, claimable, passes, switchedOff, beads, ready, now, team, starts: reviveStarts(root), idleMinutes: Goal.value(root, 'idle_minutes'), stallHours: Goal.value(root, 'stall_hours'),
       pause: withA3s(root, given || Goal.activePause(root, { beadOf, maxLookups: 4 })), openSteps: Q.open(root), sessions: list, installed: installed !== undefined ? installed : Boolean(installedJob(root)), messages: require('./inbox.js').pending(root), handoffs: require('./handoff.js').pending(root), reviews, wakes: logRows(root).filter((r) => r.type === 'wake').map((r) => ({ at: r.at, keys: r.keys || [] })), woken: logRows(root).filter((r) => r.type === 'wake').flatMap((r) => r.keys || []).filter((k) => /^review:/.test(String(k))) });
     // a verified pause silences the polling warnings too
     return { ...res, polls: res.paused ? [] : pollWarnings(list), sessions: list, ...(parts.length ? { unreadableParts: parts } : {}) };

@@ -219,7 +219,10 @@ function sprintItems(refs, who, store, { now = new Date().toISOString(), verifyR
   const wanting = [...named.filter((n) => !n.bead).map((n) => `- ${n.ref}: ${(unread.find((x) => x.id === n.ref) || {}).why || 'no such item, or no item has this story'}`),
     ...items.filter(CW.asked).map((b) => ({ b, m: CW.lacks(b, ctx) })).filter((x) => x.m.length).map(({ b, m }) => `- ${b.id}: ${CW.lackText(m)}\n  Run: ${cmdOf(who, CW.supply(b.id, m))}`)];
   const past = LB.due(who.root, ctx.beads, { verifyRecord });
-  const list = writerProblem(who) ? { say: 'Not declared: that is done by the Delivery Manager\'s run.' } : LB.declare(past, items, fixOf(who, store, ctx.beads, verifyRecord), now);
+  const Goal = require('./lib/goal.js');
+  const switched = Goal.newWork(who.root, { verifyRecord });
+  // a sprint may be planned while new work is off, not started
+  const list = writerProblem(who) ? { say: 'Not declared: that is done by the Delivery Manager\'s run.' } : switched.off ? { say: `Not declared: ${Goal.newWorkOffLine(switched)}. The sprint is planned; declare it once new work is on.` } : LB.declare(past, items, fixOf(who, store, ctx.beads, verifyRecord), now);
   if (wanting.length || list.held) return { refused: [...(list.held ? [`Not declared: ${LB.holdText(list.held, who.root, list.runs)}`] : []), ...(wanting.length ? [`Not ready to put to the owner${ctx.unread}:`, ...wanting] : [])].join('\n') };
   // written once every story could be read
   const declared = () => {

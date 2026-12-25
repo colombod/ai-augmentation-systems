@@ -126,6 +126,9 @@ async function main(argv, { cwd = process.cwd(), env = process.env, who: given, 
   }
   if (json) return { code: 0, out: JSON.stringify({ budget: st.set ? { level: st.level, remaining: st.remaining, free: st.free } : null, chosen: chosen && chosen.id, recorded, ranked, left: Object.fromEntries(Object.entries(left).map(([k, v]) => [k, v.map((b) => b.id)])), deferred: deferred.map((b) => b.id) }, null, 2) };
   const lines = [`Selection (${st.set ? `budget ${st.level}, ${B.units(st.free)} free` : 'no owner-set budget: nothing is refused on budget'}):`];
+  const G = require('./lib/goal.js');
+  const switched = G.newWork(who.root);
+  if (switched.off) lines.push(`New work is off: ${G.newWorkOffLine(switched)}. Only what is under way, urgent repairs and items the owner names are offered.`);
   const own = who.team && who.team.prefix ? `${who.team.prefix}-` : '';
   const ids = (list) => list.map((b) => (own && b.id.startsWith(own) ? b.id.slice(own.length) : b.id)).join(', ');
   const called = (r) => `${r.id} "${r.title}" (${[...(r.tier === 1 ? ['fix'] : r.tier === 3 ? ['new area'] : []), `P${r.priority}`].join(', ')})`;

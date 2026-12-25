@@ -16,15 +16,16 @@ const COS = { instance: 'chief-of-staff', role: 'chief-of-staff', session_id: SI
 // A project and the Chief of Staff's session transcript. Owner inputs are captured the way the hooks
 // capture them (operator-log syncTranscript), timestamped a minute after now so that a question
 // recorded now comes before them, one second apart.
-function goalProject({ freeText = false, git = false } = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'goal-'));
+// root: a project that is already there, whose team.json is kept
+function goalProject({ freeText = false, git = false, root: given } = {}) {
+  const root = given || fs.mkdtempSync(path.join(os.tmpdir(), 'goal-'));
   // a project in a git repository keeps its operator store (and the capture cursors) under the git directory
   if (git) require('child_process').execFileSync('git', ['init', '-q'], { cwd: root });
   fs.mkdirSync(path.join(root, '.delivery', 'team'), { recursive: true });
-  fs.writeFileSync(path.join(root, '.delivery', 'team', 'team.json'), JSON.stringify({ project: 'x', prefix: 'x', bd_host: 'pc', roles: [
+  if (!given) fs.writeFileSync(path.join(root, '.delivery', 'team', 'team.json'), JSON.stringify({ project: 'x', prefix: 'x', bd_host: 'pc', roles: [
     { id: 'chief-of-staff', brief: 'delivery/chief-of-staff', host: 'pc', model: 'opus' }, { id: 'product-manager', brief: 'delivery/product-manager', host: 'pc', model: 'opus' }],
     ...(freeText ? { goal: { free_text: true } } : {}) }));
-  fs.writeFileSync(path.join(root, '.delivery', 'team', 'hosts.json'), JSON.stringify({ hosts: { pc: { kind: 'pc' } } }));
+  if (!given) fs.writeFileSync(path.join(root, '.delivery', 'team', 'hosts.json'), JSON.stringify({ hosts: { pc: { kind: 'pc' } } }));
   const tr = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'goal-tr-')), 't.jsonl');
   fs.writeFileSync(tr, '');
   const t0 = Date.now() + 60e3;
@@ -48,7 +49,7 @@ function goalProject({ freeText = false, git = false } = {}) {
     return sync();
   };
   const ask = (field, value, { text } = {}) => {
-    const t = text || Goal.questionText(field, value);
+    const t = text || Goal.questionText(field, value, { name: Goal.projectName(root) });
     return { q: R.recordQuestion({ projectRoot: root, text: t, asker: { instance: 'chief-of-staff' }, options: ['Yes', 'No'], by: COS }).id, text: t };
   };
   const decide = (input, quote, label, answers) => R.recordDecision({ projectRoot: root, cite: input, quote, statement: 'owner decision',
