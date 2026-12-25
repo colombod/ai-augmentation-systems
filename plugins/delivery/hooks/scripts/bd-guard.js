@@ -337,7 +337,6 @@ async function gateChecks({ command, roleId, actor, instance, bd: rawBd, root, t
   if (!root) return out;
   const end = deadline || Date.now() + 8000;
   const bd = budgeted(rawBd, end);
-  const recordOk = recordChecker(root, verifyRecord);
   let asked = false;
   let ci = null;
   // who holds which story after the earlier claims of this command (R-23 WIP, Copilot 884)
@@ -432,7 +431,7 @@ async function gateChecks({ command, roleId, actor, instance, bd: rawBd, root, t
           const C = require('../../scripts/lib/gate-context.js');
           const beadOf = (x) => lookup(bd, x);
           const byStoryId = (sid) => (stories || []).find((s) => String((s.metadata || {}).story || '') === sid) || null;
-          const fix = require('../../scripts/lib/waves.js').fixLink(bead, null, { root, beadOf, ownerRecord: (r) => C.ownerRecord(root, r, verifyRecord), byStoryId });
+          const fix = require('../../scripts/lib/waves.js').fixLink(bead, null, { root, beadOf, ownerRecord: (r, item) => C.ownerRecord(root, r, verifyRecord, { about: { items: [item.id] } }), byStoryId });
           if (!ci) {
             const left = end - Date.now() - JUDGE_RESERVE_MS;
             ci = AN.ciState(root, { team, gh: (repo, branch) => (left > 1000 ? AN.ghRuns(repo, branch, { cwd: root, timeoutMs: Math.min(4000, left - 500) }) : { unavailable: 'no time left' }) });
@@ -495,6 +494,7 @@ async function gateChecks({ command, roleId, actor, instance, bd: rawBd, root, t
         out.deny = `Close of ${id} refused (D3): its evidence file does not match what evidence.js wrote: ${inp.evidenceProblem}.\n${nextStep(roleId, `restore .delivery/evidence/${id}.ndjson to its last evidence.js write (the bead's evidence_head names the row), then ${script('evidence.js')} check ${id}`, `${id} evidence-edited`)}`;
         return finish();
       }
+      const recordOk = recordChecker(root, verifyRecord, bead);
       if (inp.rows.some((r) => r.type === 'cut' && recordOk(r.record))) continue;
       const drift = G.scopeDrift(inp.story, bead);
       if (drift) {

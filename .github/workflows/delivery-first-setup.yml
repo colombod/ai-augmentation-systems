@@ -1,0 +1,39 @@
+name: delivery first setup
+
+# Each change to the plugin on main: install that commit on a new hosted machine and run a first
+# setup, without uv and with it (plugins/delivery/scripts/testing/first-setup.sh). No secret, and no
+# token beyond reading this public repository. Its log is public.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'plugins/delivery/**'
+      - '.claude-plugin/marketplace.json'
+      - '.github/workflows/delivery-first-setup.yml'
+  pull_request:
+    paths:
+      - '.github/workflows/delivery-first-setup.yml'
+      - 'plugins/delivery/scripts/testing/first-setup*'
+
+permissions:
+  contents: read
+
+jobs:
+  first-setup:
+    name: first setup on a new machine
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: First setup
+        env:
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: bash plugins/delivery/scripts/testing/first-setup.sh "$GITHUB_WORKSPACE" "$COMMIT"

@@ -294,6 +294,23 @@ test('merge-gate: a regression that cannot be fixed is held until the owner appr
   const merges = approved();
   assert.equal(merges.ok, true, merges.why);
   assert.match(merges.warnings.map((w) => w.detail).join(), /ships a known regression the owner approved: import \(dec-chief-of-staff-60; blocker: the parser drops quotes/);
+  // the same words said to the Chief of Staff of the project that serves this one count when their record names the item
+  const home = require('./testing/goal-fixture.js').goalProject({ git: true });
+  const said = 'I approve shipping the import regression in PR 478';
+  const record = (beads) => require('./lib/operator-records.js').recordDecision({ projectRoot: home.root, cite: home.say(said), quote: said, statement: 'x', scope: { beads, labels: [], initiatives: [] }, by: require('./testing/goal-fixture.js').COS }).id;
+  const teamJson = path.join(h.root, '.delivery', 'team', 'team.json');
+  const kept = fs.readFileSync(teamJson, 'utf8');
+  const served = JSON.parse(kept);
+  Object.assign(served.roles.find((r) => r.id === 'chief-of-staff'), { retired: true, served_by: home.root });
+  fs.writeFileSync(teamJson, JSON.stringify(served));
+  for (const x of [['init', '-q'], ['add', '--', '.delivery/team/team.json'], ['commit', '-qm', 'served']]) execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...x], { cwd: h.root });
+  const real = () => mergeGate.gate(h.root, '478', { gh: () => h.gh()[478], repo: 'example/example', team: loadManifest(h.root).team, roleDir: h.roleDir('delivery-lead'), planDrift: () => [], bd: { show: () => ({ metadata: { story_file: 'vault-0n9-3.md' } }) } });
+  hold(row(record(['x-9'])));
+  assert.match(real().why, new RegExp(`waits for the owner's very explicit approval: dec-\\S+, recorded by the Chief of Staff of \\S+, is not about ${BEAD}: its scope has to name it`));
+  hold(row(record([BEAD])));
+  { const g = real(); assert.equal(g.ok, true, g.why); }
+  fs.rmSync(path.join(h.root, '.git'), { recursive: true });
+  fs.writeFileSync(teamJson, kept);
   // a test rewritten to pass is no approval
   hold(row(''));
   assert.match(check().out, /PR 478 is held: import/);

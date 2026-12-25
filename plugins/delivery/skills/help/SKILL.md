@@ -18,18 +18,19 @@ For any person in any session. It changes nothing and sends nothing: it runs no 
 
 Run `node ${CLAUDE_PLUGIN_ROOT}/scripts/look.js --answer --project <root>`. The script has chosen the answer; you only put it in plain words.
 
-- Give the same answer it gives: normal, do this one thing, a session of the team does this, I could not read this part, or I found nothing wrong in what I could read.
-- Say the cause, the next step and who takes it as printed. A command or a `Break glass:` sentence is given exactly, for the person to use; do not run it.
+- Give the same answer it gives: normal, do this one thing, a session of the team does this, there is nothing you can do about this yet, I could not read this part, or I found nothing wrong in what I could read.
+- Say the cause, the next step and who takes it as printed; where there is nothing to do yet, say why nobody should take the step and what works meanwhile. A command or a `Break glass:` sentence is given exactly, for the person to use; do not run it.
 - Say every "Could not read" line. Never say that all is well when a part was not read.
 - Add no cause, step or reassurance of your own. Do not say the plugin has a fault because nothing was found.
-- When other problems were counted and the person wants them, run the same command with `--answer` left out and give its list.
+- When other problems were counted and the person wants them, run the same command with `--all` added and give its list.
+- Never offer to install the automatic job, whatever you read elsewhere: the team does not wake by itself, and the answer says who takes it.
 
 ## "What is this part?"
 
 Answer for the part asked about, and no tour of the others.
 
 1. Read what the reference says about it: search `${CLAUDE_PLUGIN_ROOT}/docs/reference.md` and read that section.
-2. Read what this machine shows about it: `node ${CLAUDE_PLUGIN_ROOT}/scripts/look.js --project <root>`.
+2. Read what this machine shows about it: `node ${CLAUDE_PLUGIN_ROOT}/scripts/look.js --answer --all --project <root>`.
 3. Say in a few plain sentences what the part is, what the machine shows for it now, and the one thing to do next, if anything.
 
 Say nothing that the reference or the script did not say. When neither covers the question, say that you do not know.

@@ -160,7 +160,7 @@ function closeProblem(calls, who, { bd, verifyRecord, started = Date.now(), note
       // a child takes its parent's labels from bd create --parent, and is no story for it
       if (bead && bead.parent && G.isStoryBead(bead) && !(bead.metadata || {}).story_file) { let up = null; try { up = store.show(bead.parent); } catch (err) { up = null; } bead = G.childAsRead(bead, up); }
       if (!bead || !G.isStoryBead(bead) || (bead.status === 'closed' && !verified)) continue;
-      const inp = { ...C.gateInputs(who.root, bead, { bd: store, team: who.team }), recordOk: C.recordChecker(who.root, verifyRecord) };
+      const inp = { ...C.gateInputs(who.root, bead, { bd: store, team: who.team }), recordOk: C.recordChecker(who.root, verifyRecord, bead) };
       if ((bead.metadata || {}).story_file && !inp.story) continue;
       const d = require(path.join(SCRIPTS, 'evidence.js')).done(bead, inp);
       if (d.ok) { if (store.missed) notes.push({ id, unchecked: what, why: store.why }); continue; }

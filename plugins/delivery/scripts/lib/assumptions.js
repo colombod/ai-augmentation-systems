@@ -294,7 +294,7 @@ function registers(root, { bd, verifyRecord } = {}) {
     return (rec, spikeId, aId) => {
       const k = `${rec} ${spikeId} ${aId}`;
       if (!seen.has(k)) {
-        const r = require('./gate-context.js').ownerRecord(root, rec, verifyRecord);
+        const r = require('./gate-context.js').ownerRecord(root, rec, verifyRecord, { about: { items: [spikeId] } });
         seen.set(k, r.ok && scopedTo(r.head, spikeId, aId));
       }
       return seen.get(k);

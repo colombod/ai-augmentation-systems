@@ -1558,7 +1558,11 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   its session run in a systemd user scope of their own, `delivery-role-<instance>-<ms>.scope` with
   `TasksMax=1000` and `MemoryMax=3G`, wherever the user's systemd manager can be reached
   (`lib/role-scope.js`), as `team-revive.js` starts and `start.js --launch` do: started straight from the
-  host job, a woken session ran in the watchdog service's cgroup and shared its task limit. Elsewhere it
+  host job, a woken session ran in the watchdog service's cgroup and shared its task limit. Every such start
+  is made by a small program that ends at once (`lib/start-apart.js`), so the new session is the service
+  manager's from its first command and never the child of the session that started it, which waits a minute
+  to see it up: its role commands are taken as its own role's at once. A session run inside another role's
+  session is refused as before; that refusal says that it may pass when the session was only just started. Elsewhere it
   is a plain detached child. When systemd-run refuses the scope (it does so at once, before the session
   runs), the session is started once as a plain child, and only while the role still has no live
   session in a fresh list; otherwise nothing starts, no wake is logged and its messages stay waiting
@@ -2442,7 +2446,7 @@ With nothing out of date it says `Nothing is out of date.`
 When a team does not work, this says in plain words what is broken, what holds it and what would put it right:
 
 ```
-node <plugin>/scripts/look.js [--project <root>] [--json | --answer]
+node <plugin>/scripts/look.js [--project <root>] [--json | --answer [--all]]
 ```
 
 Anybody may run it, from any folder and any session: it needs no role, no permission and no file of the project. It changes nothing. Without `--project` it shows every team on this machine in short: the machine's list of teams, the teams that have an automatic job here, and the teams a kept copy of the list names.
@@ -2462,7 +2466,7 @@ garden does not work: 2 problems.
 - **It answers when much is broken.** Each part is read by a process of its own with its own time limit, all at once. A part that hangs, is missing or is damaged is named (`Could not read the plugin versions: <why>`), and the others answer. What was not read is never called fine: with an unread part the first line does not say that the team works. A team file with no `product_github` is no fault: the main build is said to be not watched. A step that replaces or moves a file first keeps it beside the old one, under a dated name of its own. It ends within about 18 seconds, and usually in two or three.
 - **It writes no file:** no warning, no record that it ran, and a damaged file stays where it is. Every part runs with writing turned off. One thing is not in its hands: `bd` rewrites a few files of its own database whenever it is asked anything, with the same content, also when it is started with `--readonly`.
 - Exit code 0 when nothing is wrong, 1 when there is a problem or a part could not be read, 2 for a wrong option.
-- **One answer (`--answer`, and `/delivery:help`).** For somebody who asks what to do, the script picks one of five for the worst thing found and counts the rest: this is normal (a pause the owner gave, or something that needs nothing from anybody); do this one thing; a session of the team does this, and which; I could not read part of this; I found nothing wrong in what I could read. Every part that was not read is named. Finding nothing is no proof that nothing is wrong, and no report can be filed from there yet. A step that would install the automatic job is not offered there: the answer says that the team does not wake by itself and that a session of the team handles it. `/delivery:help` also says what a part of the plugin is, from this reference and from what `look.js` shows; it is not for a fault in your own product.
+- **One answer (`--answer`, and `/delivery:help`).** For somebody who asks what to do, the script picks one answer for the worst thing found and counts the rest: this is normal (a pause the owner gave, or something that needs nothing from anybody); do this one thing; a session of the team does this, and which; there is nothing you can do about this yet (nobody may take the step now: what is wrong, why not, and what works meanwhile); I could not read part of this; I found nothing wrong in what I could read. Every part that was not read is named. What needs nothing from anybody comes after every problem that does and after what was not read; a pause outranks only its own team. `--all` adds the other problems in the same words. Finding nothing is no proof that nothing is wrong, and no report can be filed from there yet. A step that would install the automatic job is not offered there: there is nothing you can do about that fault yet, the team does not wake by itself and a session of the team starts roles; with no session running, the answer says which role to start. `/delivery:help` also says what a part of the plugin is, from this reference and from what `look.js` shows; it is not for a fault in your own product.
 
 `/delivery:team` (`team-status.js`) is the other view: every role with its session and state, reviews, waves and budget. It asks the tracker three times and GitHub at most twice, all at once, however long the project's history is. A source that does not answer within 10 seconds is named first (`Not read: ...`), and the rest is printed.
 
@@ -2559,6 +2563,7 @@ What the tools then do:
 - With Staffing retired nobody on the team changes the roster. When a builder is needed, `watchdog.js pass` gives the shell commands for it.
 - The unit of a retired role, if it is still on, starts nothing and is not restarted by systemd.
 - The serving Chief of Staff reads the product with `--project <root>` on `team-status.js`, `watchdog.js check`, `watchdog.js pass`, `goal.js show`, `goal.js sheet`, `building.js` and `products.js`, and keeps its owner queue with `owner-queue.js list|add|done --project <root>`. A decision step (`--question q-...`) cites the question that the serving Chief of Staff asked, in its own records. `goal.js ask pause off --project <root>` and `set pause off` resume the product after a stop; every other change of `goal.js` is of the caller's own project and refuses another one.
+- Wherever a gate of the product asks for the owner's record (`ready.js`, `reality-check.js` and `evidence.js` with a record, the merge gate, `assumptions.js ack`, the claim and close checks, `prepare-role.js`, `team-role.js set-cap`, a new area on a roadmap), the serving Chief of Staff's record of the owner's words is taken as well as one of the product's own (`lib/gate-context.js` ownerRecord). The serving project is the one the committed `team.json` names, and only its Chief of Staff's records count. Because one owner says yes to both projects there, the record has to say what it is about: `--scope bead:<the item's full id>`, or `--scope label:project:<the product's name>` for a setting of the whole product, beside any label that setting asks for. A refusal says which of the two is missing; record the owner's words again with it. A record taken back or superseded, one that rests on another session's message, an id that both stores hold for the same item, and projects that share a prefix or a name are refused. Records that cannot be read are said to be so. An outage drill, an order to stop and `goal.js` keep their own rules.
 - What the retired Chief of Staff recorded still verifies (`operator.js verify <id>`), because the role stays in `team.json`.
 
 Bringing the project's own Chief of Staff back (`team-role.js change chief-of-staff --retired false`) also takes `served_by` out.

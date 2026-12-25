@@ -110,7 +110,7 @@ function oneLink(bead, kind, { root, beadOf, ownerRecord, byStoryId = () => null
   if (link === bead.id) return no(`${key} names the bead itself`);
   if (kind === 'bug') {
     if (/^(dec|in)-/.test(link)) {
-      const r = ownerRecord(link);
+      const r = ownerRecord(link, bead);
       if (!r.ok) return no(`fixes ${r.why}`);
       if (r.goal) return no(`fixes ${link}, a goal decision, not a report of this defect`);
       return namesBead(r, bead) ? yes() : no(`fixes ${link}, whose owner's words do not name this defect`);
@@ -385,7 +385,7 @@ function contextFor(root, { bd, team, beads = [], verifyRecord, budget, now, dea
     }
     return covers.get(b.id);
   };
-  const fixOf = (b, story) => fixLink(b, story === undefined ? storyOf(b) : story, { root, beadOf, ownerRecord: (id) => C.ownerRecord(root, id, verifyRecord), byStoryId: (sid) => beads.find((x) => G.isStoryBead(x) && String((x.metadata || {}).story || '') === sid) || null });
+  const fixOf = (b, story) => fixLink(b, story === undefined ? storyOf(b) : story, { root, beadOf, ownerRecord: (id, item) => C.ownerRecord(root, id, verifyRecord, { about: { items: [item.id] } }), byStoryId: (sid) => beads.find((x) => G.isStoryBead(x) && String((x.metadata || {}).story || '') === sid) || null });
   return {
     beads, team, builders, storyOf, needsCheck, beadOf,
     checkedAreas: G.checkedAreas(root, beads),
@@ -406,7 +406,7 @@ function contextFor(root, { bd, team, beads = [], verifyRecord, budget, now, dea
     fixOf,
     // the command that answers for an item no gate asks (lib/compounding.js), or null
     unasked: (b) => { const cmd = CW.unasked(b); return cmd && !fixOf(b).ok ? cmd : null; },
-    reasonOf: (area) => areaReason(root, area, { ownerRecord: (id) => C.ownerRecord(root, id, verifyRecord), ownerAreas }),
+    reasonOf: (area) => areaReason(root, area, { ownerRecord: (id) => C.ownerRecord(root, id, verifyRecord, { about: { project: true } }), ownerAreas }),
     filesOf: (b) => ((storyOf(b) || {}).files || []),
   };
 }

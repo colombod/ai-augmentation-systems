@@ -88,12 +88,12 @@ function andonProof(who, store, f, proof) {
   if (inp.evidenceProblem) return [`the evidence of ${f.beadId} does not match what evidence.js wrote: ${inp.evidenceProblem}`, `Restore .delivery/evidence/${f.beadId}.ndjson to its last evidence.js write, then close`];
   // the criteria the done gate reads (evidence.js done): the story, or for a bead with no story file the
   // criteria it states itself, pinned at deploy; a pinned list cut since then proves nothing
-  const drift = G.beadCriteriaDrift(inp.checkStory, f.bead || { id: f.beadId }, inp.checkScript, inp.rows, C.recordChecker(who.root));
+  const drift = G.beadCriteriaDrift(inp.checkStory, f.bead || { id: f.beadId }, inp.checkScript, inp.rows, C.recordChecker(who.root, undefined, { id: f.beadId }));
   if (drift) return [`the criteria of ${f.beadId} changed: ${drift.detail}`, 'Message the Delivery Manager: the failure needs re-reading against the criteria'];
   const c = inp.checkStory && inp.checkStory.criteria.find((x) => x.n === Number(f.row.criterion));
   if (!c) return [`criterion ${f.row.criterion} of ${f.beadId} is not in its ${inp.story ? 'story' : 'stated criteria'} any more`, `Message the Delivery Manager: the failure needs re-reading against ${inp.story ? 'the story' : 'the criteria the bead states'}`];
   const bm = (f.bead && f.bead.metadata) || {};
-  const why = G.rowProblem(pass, { c, surface: inp.surface, noSurface: inp.noSurface, script: inp.checkScript, sha: bm.deployed_sha, deployedAt: bm.deployed_at, repinnedAt: bm.criteria_restamped_at || null, repinnedBy: bm.criteria_record || null, authors: G.authorsOf(f.bead || {}, inp.instances), recordOk: C.recordChecker(who.root) });
+  const why = G.rowProblem(pass, { c, surface: inp.surface, noSurface: inp.noSurface, script: inp.checkScript, sha: bm.deployed_sha, deployedAt: bm.deployed_at, repinnedAt: bm.criteria_restamped_at || null, repinnedBy: bm.criteria_record || null, authors: G.authorsOf(f.bead || {}, inp.instances), recordOk: C.recordChecker(who.root, undefined, { id: f.beadId }) });
   return why ? [why, again] : null;
 }
 

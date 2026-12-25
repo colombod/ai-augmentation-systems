@@ -1,0 +1,7 @@
+# The tools a first setup needs, at pinned versions. first-setup.sh checks each download against the
+# sha256 here. dolt publishes no checksum file for this release; its sum was taken from the release archive.
+# name version sha256 program-in-the-download (- = the download is the program) url
+claude 2.1.348 4b9d91c439fe61367d06c797a894a59838b82b8b381425660361cf04cfcc5257 - https://downloads.claude.ai/claude-code-releases/2.1.348/linux-x64/claude
+bd 1.1.2 a72d71ed374955dc9f83a0f90b54bd7b6a0016709dd1676ae2e368651ed401c2 bd https://github.com/gastownhall/beads/releases/download/v1.1.2/beads_1.1.2_linux_amd64.tar.gz
+dolt 2.2.3 ffafa7cc172cada5f77ca3fb96306545ddac44a111625f75f870306c7f197301 dolt-linux-amd64/bin/dolt https://github.com/dolthub/dolt/releases/download/v2.2.3/dolt-linux-amd64.tar.gz
+uv 0.14.0 5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9 uv-x86_64-unknown-linux-gnu/uv https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-unknown-linux-gnu.tar.gz

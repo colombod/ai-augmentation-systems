@@ -112,13 +112,9 @@ function writerProblem(who, allowed = ['delivery-lead']) {
   return null;
 }
 
-// The owner's record: it verifies, and every captured input it rests on is the owner's own words
-// (source human). A peer agent's message is captured as an input too and verifies as one, but it is
-// never the owner. { ok, why, head, text, goal } where head is the record (or the input) itself.
-// stop: read for an order to stop only, which holds on words no person is shown to have typed (stop_quote).
-function ownerRecord(root, id, verifyRecord, { stop = false } = {}) {
-  let v;
-  try { v = (verifyRecord || require('./operator-records.js').verifyRecord)(root, id); } catch (err) { v = null; }
+// What a verified record rests on: every captured input is the owner's own words (source human). A peer agent's
+// message is captured as an input too and verifies as one, but it is never the owner.
+function ownersWords(id, v, { stop = false } = {}) {
   const unproven = Boolean(stop && v && !v.ok && v.code === 'not_by_person' && v.stop_quote);
   if (!v || !(v.ok || unproven)) return { ok: false, why: `${id} does not verify (${v ? v.error || v.code : 'no result'})` };
   const chain = Array.isArray(v.chain) ? v.chain : [];
@@ -135,12 +131,107 @@ function ownerRecord(root, id, verifyRecord, { stop = false } = {}) {
   return { ok: true, head, inputs, quote: String((unproven ? v.stop_quote : head.quote) || ''), text: [head.quote, ...inputs.map((h) => h.text)].filter(Boolean).join(' '), goal: labels.some((l) => /^goal:/.test(String(l))) };
 }
 
-// recordOk(id) for the gates: a cut, waiver or reason must cite the owner's record, still verifying.
-function recordChecker(root, verifyRecord) {
+// ---- the record of a Chief of Staff who serves this project from another one ----
+// The project is the one the committed team.json names in served_by (lib/owner-stop.js committedTeam), nothing else.
+// Record ids are unique within one store only, so a record read there also has to say what it is about, by the item's
+// full id or this project's name in its scope (aboutProblem). -> null when no other project serves this one, else
+// { home, missing } | { home, why } | { home, raw, team, own, damaged }; only a record of its Chief of Staff's is read.
+function servingEntry(root, id) {
+  const M = require('./manifest.js');
+  const R = require('./operator-records.js');
+  const p = R.parseRecordId(id);
+  let own; let home = null;
+  try { own = p && require('./owner-stop.js').committedTeam(root); home = own && M.servingProject(own); } catch (err) { return null; }
+  if (!home || path.resolve(home) === path.resolve(root)) return null;
+  const unread = (err) => ({ home, why: `the operator records of ${home}, whose Chief of Staff serves this project, could not be read (${String((err && err.message) || err).split('\n')[0].slice(0, 160)})` });
+  try {
+    if (!fs.existsSync(home)) return unread('it is not there');
+    const team = loadManifest(home).team;
+    const there = fs.readdirSync(path.join(require('./operator-log.js').opDir(home), 'records')).includes(`${p.instance}.ndjson`);
+    if (!there) return { home, missing: true };
+    // the whole chain is read only where it decides: the id is not in it, or its record is about to be taken
+    const damaged = () => { const v = R.verifyRecordsFile(home, p.instance, { setHead: false }); return v.ok ? null : unread(v.error || v.code); };
+    const raw = R.getRecord(home, id);
+    if (!raw) return damaged() || { home, missing: true };
+    const writer = expandInstances(team).find((i) => i.instance === p.instance);
+    if (!writer || M.canonicalRoleId(writer.role.id) !== 'chief-of-staff') return { home, why: `${id} is not a record of the Chief of Staff of ${home}, and only theirs count here` };
+    return { home, raw, team, own, damaged: () => { try { return damaged(); } catch (err) { return unread(err); } } };
+  } catch (err) { return unread(err); }
+}
+// about: { items: [bead ids] }, all of which the record has to name; { project: true }, a setting of the whole project;
+// { not: why }, a use only this project's own records serve. -> null, or what the record would have to name
+function aboutProblem({ home, raw, team, own }, id, about) {
+  const from = `${id}, recorded by the Chief of Staff of ${home},`;
+  if (about.not) return `${from} does not count here: ${about.not}`;
+  const scope = raw.scope || {};
+  if (about.project) {
+    if (!own.project || own.project === team.project) return `${from} does not count here: both projects are named ${own.project}, so it cannot say which one it is about`;
+    const label = `project:${own.project}`;
+    return (scope.labels || []).includes(label) ? null : `${from} is not about this project: its scope has to name ${label} (record the owner's words again with --scope label:${label} beside the labels it has)`;
+  }
+  const items = (about.items || []).filter(Boolean).map(String);
+  if (!items.length) return `${from} counts only for an item it names, and no item is known here`;
+  if (!own.prefix || own.prefix === team.prefix) return `${from} does not count here: both projects give their items the prefix ${own.prefix}, so it cannot say whose item it is about`;
+  const foreign = items.find((i) => !i.startsWith(`${own.prefix}-`));
+  if (foreign) return `${from} does not count here: ${foreign} does not carry this project's prefix (${own.prefix}-)`;
+  const lacks = items.filter((i) => !(scope.beads || []).includes(i));
+  return lacks.length ? `${from} is not about ${lacks.join(', ')}: its scope has to name it (record the owner's words again with --scope ${lacks.map((i) => `bead:${i}`).join(',')})` : null;
+}
+// The record of that Chief of Staff, verified in the store it is in and standing. -> null when no other project serves
+// this one, else ownersWords' answer with home, or { ok: false, home, why, missing? }. Without about (look-back.js, which
+// asks only whether a decision was made) what it is about is not asked.
+function servingRecord(root, id, verifyRecord, about = null) {
+  const e = servingEntry(root, id);
+  if (!e || !e.raw) return e && { ok: false, home: e.home, missing: e.missing, why: e.why || `${id} is not in the operator records of ${e.home} either, whose Chief of Staff serves this project` };
+  const not = (why) => ({ ok: false, home: e.home, why });
+  const off = about && aboutProblem(e, id, about);
+  const bad = off ? null : e.damaged();
+  if (off || bad) return not(off || bad.why);
+  let v;
+  try { v = (verifyRecord || require('./operator-records.js').verifyRecord)(e.home, id); } catch (err) { v = null; }
+  if (v && v.ok && (v.notes || []).some((n) => /revoked|superseded/.test(n))) return not(`${id} was revoked or superseded in the operator records of ${e.home}`);
+  const w = ownersWords(id, v);
+  return w.ok ? { ...w, home: e.home } : not(`${w.why}, in the operator records of ${e.home}`);
+}
+// whether this project's own store is whole and holds no such record: a record here that does not hold, or records here
+// that cannot be read, are never answered from another store
+function notHere(root, id) {
+  const R = require('./operator-records.js');
+  const p = R.parseRecordId(id);
+  try {
+    if (!p || R.getRecord(root, id)) return false;
+    const v = R.verifyRecordsFile(root, p.instance, { setHead: false });
+    return v.ok || v.code === 'not_found';
+  } catch (err) { return false; }
+}
+
+// The owner's record: { ok, why, head, inputs, quote, text, goal } (ownersWords) where head is the record (or the
+// input) itself, and home the project it was read from when that is not this one.
+// stop: read for an order to stop only, which holds on words no person is shown to have typed (stop_quote).
+// about: what the record is used for (aboutProblem). Given, a record that is not in this project's store is looked for
+// in that of the Chief of Staff who serves it; without it only this project's own store is read.
+function ownerRecord(root, id, verifyRecord, { stop = false, about = null } = {}) {
+  let v;
+  try { v = (verifyRecord || require('./operator-records.js').verifyRecord)(root, id); } catch (err) { v = null; }
+  const own = ownersWords(id, v, { stop });
+  if (!about) return own;
+  if (own.ok) {
+    if (about.not) return own;
+    const other = servingRecord(root, id, verifyRecord, about);
+    return other && other.ok ? { ok: false, home: other.home, why: `${id} is a record of this project and another one in ${other.home}, and either could be meant: record the owner's words again, for an id that only one of them has` } : own;
+  }
+  if ((v && v.ok) || !notHere(root, id)) return own;
+  const other = servingRecord(root, id, verifyRecord, about);
+  return !other ? own : other.missing ? { ...other, why: `${own.why}; ${other.why}` } : other;
+}
+
+// recordOk(id) for the gates: a cut, waiver or reason must cite the owner's record, still verifying. bead: the item
+// the gate asks about.
+function recordChecker(root, verifyRecord, bead) {
   const seen = new Map();
   return (id) => {
     if (!id) return false;
-    if (!seen.has(id)) seen.set(id, ownerRecord(root, id, verifyRecord).ok);
+    if (!seen.has(id)) seen.set(id, ownerRecord(root, id, verifyRecord, { about: { items: [bead && bead.id] } }).ok);
     return seen.get(id);
   };
 }
@@ -187,4 +278,4 @@ function sessionMarker(cwd, env = process.env) {
   return own;
 }
 
-module.exports = { sessionMarker, markerAt, freshRoot, whoAmI, outsideWho, identityError, IDENTITY_REFUSED, readStory, gateInputs, maxUnverified, writerProblem, recordChecker, ownerRecord, EVIDENCE_WRITERS };
+module.exports = { sessionMarker, markerAt, freshRoot, whoAmI, outsideWho, identityError, IDENTITY_REFUSED, readStory, gateInputs, maxUnverified, writerProblem, recordChecker, ownerRecord, servingRecord, EVIDENCE_WRITERS };
