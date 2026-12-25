@@ -89,7 +89,8 @@ step without-uv
 export PATH="$W/uvbin:$PATH"
 say "part 2: setup with uv"
 setup || fail "setup with uv did not finish"
-git -C "$P" ls-files --error-unmatch .delivery/team/team.json >/dev/null 2>&1 && [ -z "$(git -C "$P" status --porcelain -- .delivery/team)" ] || fail "the team file is not committed"
+dirty=$(git -C "$P" status --porcelain --untracked-files=all -- .delivery/team)
+git -C "$P" ls-files --error-unmatch .delivery/team/team.json >/dev/null 2>&1 && [ -z "$dirty" ] || { echo "$dirty"; git -C "$P" log --oneline -8; fail "the team file is not committed"; }
 roles=$(node -e '
   const [root, project] = process.argv.slice(1);
   const { PRESETS } = require(`${root}/scripts/start.js`);
