@@ -11,6 +11,8 @@
 //     - a bead is not claimed, or handed to somebody, while the owner's pause, a stop or an unready story holds it, and
 //       another session's live claim is not taken, released or closed (scripts/lib/claim-gate.js).
 //     What goes ahead without its check is told to the session in one line and recorded (goAhead).
+//     - a deploy the project named (team.json deploy_command) is not run while the owner's pause is in force, unless the
+//       call's description says it goes back or restarts (lib/deploy-command.js).
 //   role-gate.js stop   Stop: a message of the owner's that may ask for a stop is not passed over (passed-stop.js); an
 //                       answer a peer session asked for is sent (owed-reply.js). Each once.
 // Which session runs it is read from the processes above it (scripts/lib/session-identity.js), never from the
@@ -68,6 +70,21 @@ function mergeProblem(calls, who, { gh, verifyRecord, mcp = false } = {}) {
     // only the two forms the gate parses were checked: auto-merge, GraphQL, curl and the rest were not
     if (!isRestMerge(words) && !MG.ghPrCalls(line).some((c) => c.sub === 'merge')) return other;
   }
+  return null;
+}
+
+// ---- the deploy ----
+const GOING_BACK = /\b(?:going back to|restarting)\s+(?:version\s+)?(?=[\w.+-]*\d)[A-Za-z0-9][\w.+-]*[A-Za-z0-9]/i;
+
+// null, or why a deploy the project named is refused: only while the owner's pause is in force or cannot be verified. The
+// way through is in the call's description, so the command stays the one the owner said yes to; it goes on record.
+function deployProblem(deploys, who, { description, verifyRecord, notes = [] } = {}) {
+  const paused = lib('goal.js').mergePause(who.root, { verifyRecord });
+  if (!paused) return null;
+  const said = GOING_BACK.exec(String(description || ''));
+  if (!said) return `no deploy now: ${paused}.\nLeave what runs as it is${who.roleId === 'delivery-lead' ? '' : ' and tell the Delivery Manager'}: the deploy waits for the owner. If you are putting back a version that already ran live, or starting the present one again, run the same command again, unchanged, with \`going back to <that version>\` or \`restarting <that version>\` in the Bash call's DESCRIPTION.`;
+  // written when the whole command goes ahead (goAhead): a chain refused for something else runs no deploy
+  notes.push({ deployed: `${who.instance} ran a deploy (${deploys.map((d) => d.words).join(', ')}) under the owner's pause, saying "${said[0]}", at ${new Date().toISOString()}`, tell: `It goes ahead under the owner's pause as "${said[0]}", and the Delivery Manager's plan lists it.` });
   return null;
 }
 
@@ -247,23 +264,36 @@ function pre(event, deps = {}) {
   const closing = calls.some(closeOf);
   const pushing = calls.some(pushOf);
   const moving = calls.some(moveOf);
-  if (!merging && !closing && !pushing && !moving) return '';
+  const other = merging || closing || pushing || moving;
   // The session's own identity, from the processes above this hook (session-identity.js), its subagents' and background
   // commands' included: they are the same session. No variable counts, neither one on the command nor one the session
   // carries. A role session is gated; a plain session, hosted by the background service or not, and no session are not.
   // Anything else cannot be decided: a merge is refused, a close, a claim and a push go ahead.
   let who;
+  let deploys = [];
+  let at = null; // whose deploy, should who.* not be readable
   try {
     const SI = lib('session-identity.js');
     const id = deps.identity || SI.identify();
+    // the words that make a deploy are the project's own, so which project it is comes first
+    if (id.kind === 'role' && command) {
+      let team = null;
+      try { team = lib('manifest.js').loadManifest(id.projectRoot).team; } catch (err) { team = null; } // the stub records it
+      at = { root: id.projectRoot, instance: id.instance };
+      if (team) deploys = lib('deploy-command.js').deploysIn(command, team.deploy_command);
+    }
+    if (!other && !deploys.length) return '';
     if (id.kind === 'plain' || id.kind === 'none') return '';
     if (id.kind !== 'role') throw new Error(id.why || 'the processes above it do not say');
     const env = { ...process.env };
     delete env[SI.DROPPED]; // for a check step (verify-run.js); on a session it would take its gate away
     // a push is judged by git's own configuration: bringing the project up to its origin first would only hold it
-    if (!merging && !closing && !moving) env.DELIVERY_NO_FRESH_ROOT = '1';
+    if (!merging && !closing && !moving && !deploys.length) env.DELIVERY_NO_FRESH_ROOT = '1';
     who = lib('gate-context.js').whoAmI({ identity: id, env });
-  } catch (err) { return merging ? deny(noRole(oneLine(err))) : ''; }
+  } catch (err) {
+    if (merging) return deny(noRole(oneLine(err)));
+    return deploys.length ? goAhead([{ id: 'this deploy', unchecked: 'whether it may go ahead', why: oneLine(err) }], at) : '';
+  }
   if (lost) return deny('this command names a merge and cannot be read: a quote, a bracket or a here-document in it does not close.\nRun the merge as a command of its own, as merge-gate.js check <pr> prints it.');
   if (merging) {
     let p;
@@ -272,6 +302,11 @@ function pre(event, deps = {}) {
   }
   const notes = [];
   const broke = (what, err) => { notes.push({ id: `this ${what}`, unchecked: 'whether it may go ahead', why: oneLine(err) }); return null; };
+  if (deploys.length) {
+    let p = null;
+    try { p = deployProblem(deploys, who, { ...deps, notes, description: event.tool_input.description }); } catch (err) { p = broke('deploy', err); }
+    if (p) return deny(p);
+  }
   if (pushing) {
     let p = null;
     try { p = pushProblem(calls, who, { cwd: event.cwd }); } catch (err) { p = broke('push', err); }
@@ -305,6 +340,10 @@ function goAhead(notes, who) {
   const what = [...by].map(([why, texts]) => `since ${why}: ${[...texts].map(([text, ids]) => `${named(ids)}: ${text}`).join('; ')}`).join('; ');
   const beads = new Set(notes.filter((n) => n.unchecked).map((n) => n.id));
   const lines = [...new Set(notes.map((n) => n.tell).filter(Boolean))];
+  for (const { deployed } of notes.filter((n) => n.deployed)) {
+    const W = lib('warnings.js');
+    W.record(who.root, { kind: W.UNCHECKED, detail: deployed, raisedBy: who.instance, instance: who.instance });
+  }
   if (what) {
     lines.unshift(`Not checked, ${what}. It goes ahead, and the Delivery Manager's plan lists it.`);
     const W = lib('warnings.js');
@@ -325,7 +364,7 @@ function stop(event, deps = {}) {
   } catch (err) { return ''; }
 }
 
-module.exports = { pre, stop, mergeProblem, closeProblem, claimProblem, isMerge, closeOf, moveOf };
+module.exports = { pre, stop, deployProblem, mergeProblem, closeProblem, claimProblem, isMerge, closeOf, moveOf };
 
 if (require.main === module) {
   // a throw here is a non-zero exit, which the stub answers (the merge refused, anything else let through)
