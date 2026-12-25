@@ -71,11 +71,14 @@ function moves({ fault, sum, gone, commit } = {}) {
   const body = claude(fault);
   fs.writeFileSync(path.join(d, 'claude'), body);
   fs.writeFileSync(path.join(d, 'pins'), `claude 1.0.0 ${sum || crypto.createHash('sha256').update(body).digest('hex')} - file://${d}/${gone ? 'gone' : 'claude'}\n`);
-  const env = { ...process.env, RUNNER_TEMP: d, VERSION_MOVES_PINS: path.join(d, 'pins'), VERSION_MOVES_WAIT: '0' };
+  const env = { ...process.env, RUNNER_TEMP: d, VERSION_MOVES_PINS: path.join(d, 'pins'), VERSION_MOVES_WAIT: '0', VERSION_MOVES_PRELOAD: path.join(d, 'no-directory.js') };
   delete env.VERSION_MOVES_CLAUDE;
+  // the script's programs carry no mark of a test run (some of what it proves is off under one), so the request to the
+  // service directory is stopped here: another test file of the same run listens on that port and counts what it hears
+  fs.writeFileSync(env.VERSION_MOVES_PRELOAD, "if (/service-directory\\.js$/.test(process.argv[1] || '')) { console.log('{\"error\":\"no directory in this test\"}'); process.exit(0); }\n");
   const r = spawnSync(process.execPath, [path.join(__dirname, 'version-moves.js'), c.dir, commit || c.sha], { env, encoding: 'utf8', maxBuffer: 64 << 20 });
   const out = `${r.stdout}${r.stderr}`;
-  assert.deepEqual(fs.readdirSync(d).sort(), ['claude', 'pins'], 'what it made is removed');
+  assert.deepEqual(fs.readdirSync(d).sort(), ['claude', 'no-directory.js', 'pins'], 'what it made is removed');
   return { code: r.status, out, sha: c.sha, last: out.trim().split('\n').pop(), ok: [...out.matchAll(/^version-moves: step (\S+) ok$/gm)].map((m) => m[1]) };
 }
 

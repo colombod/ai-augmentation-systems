@@ -29,7 +29,7 @@ const put = (f, v, mode) => { fs.mkdirSync(path.dirname(f), { recursive: true })
 const json = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
 
 // a machine nobody has used: an empty home, and only these programs on PATH, so no service manager is reached
-const env = { HOME: at('home'), PATH: at('bin'), TMPDIR: at('tmp'), LANG: 'C.UTF-8', DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_PLUGIN_PREFER_HTTPS: '1', DELIVERY_HOST: 'pc' };
+const env = { HOME: at('home'), PATH: at('bin'), TMPDIR: at('tmp'), LANG: 'C.UTF-8', DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_PLUGIN_PREFER_HTTPS: '1', DELIVERY_HOST: 'pc', ...(process.env.VERSION_MOVES_PRELOAD ? { NODE_OPTIONS: `--require=${process.env.VERSION_MOVES_PRELOAD}` } : {}) };
 const run = (cmd, args, { cwd = W, more = {}, quiet = false } = {}) => {
   const r = spawnSync(cmd, args, { cwd, env: { ...env, ...more }, encoding: 'utf8', timeout: 600e3, maxBuffer: 64 << 20 });
   const out = `${r.stdout || ''}${r.stderr || ''}${r.error ? r.error.message : ''}`;
