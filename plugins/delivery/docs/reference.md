@@ -1558,7 +1558,11 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   its session run in a systemd user scope of their own, `delivery-role-<instance>-<ms>.scope` with
   `TasksMax=1000` and `MemoryMax=3G`, wherever the user's systemd manager can be reached
   (`lib/role-scope.js`), as `team-revive.js` starts and `start.js --launch` do: started straight from the
-  host job, a woken session ran in the watchdog service's cgroup and shared its task limit. Elsewhere it
+  host job, a woken session ran in the watchdog service's cgroup and shared its task limit. Every such start
+  is made by a small program that ends at once (`lib/start-apart.js`), so the new session is the service
+  manager's from its first command and never the child of the session that started it, which waits a minute
+  to see it up: its role commands are taken as its own role's at once. A session run inside another role's
+  session is refused as before; that refusal says that it may pass when the session was only just started. Elsewhere it
   is a plain detached child. When systemd-run refuses the scope (it does so at once, before the session
   runs), the session is started once as a plain child, and only while the role still has no live
   session in a fresh list; otherwise nothing starts, no wake is logged and its messages stay waiting
@@ -2558,6 +2562,7 @@ What the tools then do:
 - With Staffing retired nobody on the team changes the roster. When a builder is needed, `watchdog.js pass` gives the shell commands for it.
 - The unit of a retired role, if it is still on, starts nothing and is not restarted by systemd.
 - The serving Chief of Staff reads the product with `--project <root>` on `team-status.js`, `watchdog.js check`, `watchdog.js pass`, `goal.js show`, `goal.js sheet`, `building.js` and `products.js`, and keeps its owner queue with `owner-queue.js list|add|done --project <root>`. A decision step (`--question q-...`) cites the question that the serving Chief of Staff asked, in its own records. `goal.js ask pause off --project <root>` and `set pause off` resume the product after a stop; every other change of `goal.js` is of the caller's own project and refuses another one.
+- Wherever a gate of the product asks for the owner's record (`ready.js`, `reality-check.js` and `evidence.js` with a record, the merge gate, `assumptions.js ack`, the claim and close checks, `prepare-role.js`, `team-role.js set-cap`, a new area on a roadmap), the serving Chief of Staff's record of the owner's words is taken as well as one of the product's own (`lib/gate-context.js` ownerRecord). The serving project is the one the committed `team.json` names, and only its Chief of Staff's records count. Because one owner says yes to both projects there, the record has to say what it is about: `--scope bead:<the item's full id>`, or `--scope label:project:<the product's name>` for a setting of the whole product, beside any label that setting asks for. A refusal says which of the two is missing; record the owner's words again with it. A record taken back or superseded, one that rests on another session's message, an id that both stores hold for the same item, and projects that share a prefix or a name are refused. Records that cannot be read are said to be so. An outage drill, an order to stop and `goal.js` keep their own rules.
 - What the retired Chief of Staff recorded still verifies (`operator.js verify <id>`), because the role stays in `team.json`.
 
 Bringing the project's own Chief of Staff back (`team-role.js change chief-of-staff --retired false`) also takes `served_by` out.

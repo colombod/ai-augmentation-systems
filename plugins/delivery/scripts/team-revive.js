@@ -230,11 +230,12 @@ function startEnv(env, instance) {
 }
 
 // Detached, its output in a log: a Remote Control server lives as long as its session, never bounded by
-// the wake's two-hour limit (lib/wake-run.js), and outlives the run or the session that started it.
+// the wake's two-hour limit (lib/wake-run.js), and outlives the run or the session that started it. It is never the
+// child of that session, which waits here a minute (lib/start-apart.js).
 function spawnRemote(bin, args, { cwd, env, logPath }) {
   fs.mkdirSync(path.dirname(logPath), { recursive: true });
   const fd = fs.openSync(logPath, 'a');
-  const child = require('child_process').spawn(bin, args, { cwd, env: require('./lib/fresh-session-env.js').withoutTestRunMark(env), detached: true, stdio: ['ignore', fd, fd] });
+  const child = require('./lib/start-apart.js').spawn(bin, args, { cwd, env: require('./lib/fresh-session-env.js').withoutTestRunMark(env), detached: true, stdio: ['ignore', fd, fd] });
   child.on('error', (err) => { try { fs.appendFileSync(logPath, `team-revive: could not start ${bin}: ${err.message}\n`); } catch (e) { /* the log is best effort */ } });
   child.unref();
   fs.closeSync(fd);

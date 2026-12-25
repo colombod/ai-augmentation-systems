@@ -344,11 +344,13 @@ function setBuilderCount(projectRoot, id, rawCount, { team, hosts, roles, host, 
 // Why `record` cannot raise the cap, or null: it must verify, stand, and be the owner's own decision.
 function capRecordProblem(root, record, verifyRecord) {
   if (!/^dec-/.test(String(record || ''))) return 'the cap changes only on an owner decision record: --record <dec-id>';
-  let v;
-  try { v = (verifyRecord || require('./lib/operator-records.js').verifyRecord)(root, record); } catch (err) { v = null; }
-  if (!v || !v.ok) return `${record} does not verify (${v ? v.code || v.error : 'no result'})`;
-  if ((v.notes || []).some((x) => /revoked|superseded/.test(x))) return `${record} was revoked or superseded`;
-  const owner = require('./lib/gate-context.js').ownerRecord(root, record, () => v);
+  const verify = verifyRecord || require('./lib/operator-records.js').verifyRecord;
+  let v = null; // what this project's own store says
+  const owner = require('./lib/gate-context.js').ownerRecord(root, record, (at, id) => { const r = verify(at, id); if (at === root) v = r; return r; }, { about: { project: true } });
+  if (!owner.home) {
+    if (!v || !v.ok) return `${record} does not verify (${v ? v.code || v.error : 'no result'})`;
+    if ((v.notes || []).some((x) => /revoked|superseded/.test(x))) return `${record} was revoked or superseded`;
+  }
   if (!owner.ok) return owner.why;
   if (owner.head.kind !== 'decision') return `${record} is not an owner decision`;
   // The authority is the owner's input (ownerRecord); this only checks the decision is about the builders,

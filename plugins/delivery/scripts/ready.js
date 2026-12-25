@@ -286,7 +286,7 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
     // decided (R-35); a fault in the map reads reach-not-computed
     const storyText = fs.readFileSync(path.resolve(cwd, a.story), 'utf8');
     const reach = storyReach(productRepo(who), storyText);
-    const ownerRecord = (rid) => require('./lib/gate-context.js').ownerRecord(who.root, rid, verifyRecord);
+    const ownerRecord = (rid) => require('./lib/gate-context.js').ownerRecord(who.root, rid, verifyRecord, { about: { items: [] } });
     findings.push(...ID.check({ text: storyText, reach, root: who.root, ownerRecord }), ...ID.share(reach).findings, ...fenceFindings(productRepo(who), reach, storyText, ownerRecord));
     const out = render(path.basename(a.story), findings, { hash: G.storyHash(story) }, a.flags.has('json'));
     return { code: findings.some((f) => f.level === 'block') ? 1 : 0, out: a.flags.has('json') ? JSON.stringify({ ...JSON.parse(out), reach }) : `${out}\n${reachLines(reach)}` };
@@ -317,7 +317,8 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
   try { storyText = fs.readFileSync(path.join(who.root, '.delivery', 'stories', String(sf)), 'utf8'); } catch (err) { storyText = ''; }
   const reach = storyReach(productRepo(who), storyText);
   const impact = ID.share(reach);
-  const ownerRecord = (rid) => require('./lib/gate-context.js').ownerRecord(who.root, rid, verifyRecord);
+  const about = { items: [bead.id] };
+  const ownerRecord = (rid) => require('./lib/gate-context.js').ownerRecord(who.root, rid, verifyRecord, { about });
   findings.push(...ID.check({ text: storyText, reach, root: who.root, ownerRecord }), ...impact.findings, ...fenceFindings(productRepo(who), reach, storyText, ownerRecord));
   const extra = impact.line ? { impact: impact.line } : {};
   // why it is worth doing now, asked once: at the first record of an open item, the step every item with a story passes
@@ -343,7 +344,7 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
     const changed = m.ready_hash && m.ready_hash !== hash;
     if (changed) {
       // the owner's record: a peer agent's message is never one (PR 54 review B-1)
-      const v = a.owner_record ? require('./lib/gate-context.js').ownerRecord(who.root, a.owner_record, verifyRecord) : null;
+      const v = a.owner_record ? require('./lib/gate-context.js').ownerRecord(who.root, a.owner_record, verifyRecord, { about }) : null;
       if (!v || !v.ok) return { code: 1, out: `ready.js: ${id}'s criteria changed since they were made ready (D1).\nRe-record with an owner record: ${cmdOf(who, `${id} --record --owner-record <dec-...>`)}${v ? ` (${v.why})` : ''}` };
     }
     // the assumptions ready was recorded on: a later refutation holds the story until ready is re-recorded

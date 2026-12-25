@@ -1,0 +1,225 @@
+// scripts/served-approvals.test.js — a gate in a project whose Chief of Staff works in another one takes that Chief of
+// Staff's record of the owner's words, when the record names the item it is used for. Two projects with real git, real
+// operator records (testing/goal-fixture.js) and the real scripts; only the tracker is in memory.
+require('./testing/role-env.js').clearRoleEnv();
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const { execFileSync } = require('child_process');
+const R = require('./lib/operator-records.js');
+const C = require('./lib/gate-context.js');
+const { loadManifest } = require('./lib/manifest.js');
+const { goalProject, COS } = require('./testing/goal-fixture.js');
+const { STORY, makeProject, planCheck, storyBead, memBd } = require('./testing/gate-fixture.js');
+
+const ID = 'ex-vault-0n9-3';
+const YES = 'Yes, change what this story promises';
+const git = (root, ...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: root, encoding: 'utf8', stdio: 'pipe' });
+const teamFile = (root) => path.join(root, '.delivery', 'team', 'team.json');
+const team = (root) => JSON.parse(fs.readFileSync(teamFile(root), 'utf8'));
+const commit = (root, change) => { const t = team(root); fs.writeFileSync(teamFile(root), JSON.stringify(change(t) || t)); git(root, 'add', '--', '.delivery/team'); git(root, 'commit', '-q', '-m', 'team'); };
+const words = (p, scope = {}, o = {}) => R.recordDecision({ projectRoot: p.root, cite: p.say(YES), quote: YES, statement: 'the promise changes', scope: { beads: [], labels: [], initiatives: [], ...scope }, by: COS, ...o }).id;
+
+// home serves the product 'example' (prefix ex). ownRecords: records the product's own Chief of Staff made before
+function two({ ownRecords = 0, served = true } = {}) {
+  const home = goalProject({ git: true });
+  const product = goalProject({ git: true });
+  const own = [];
+  for (let i = 0; i < ownRecords; i++) own.push(words(product, { beads: [ID] }));
+  fs.cpSync(path.join(makeProject(), '.delivery'), path.join(product.root, '.delivery'), { recursive: true });
+  commit(home.root, (t) => ({ ...t, project: 'house', prefix: 'house' }));
+  const roles = (t) => t.roles.map((r) => (r.id === 'chief-of-staff' && served ? { ...r, retired: true, served_by: home.root } : r));
+  commit(product.root, (t) => ({ ...t, roles: roles(t) }));
+  const bd = memBd([storyBead({ assignee: 't@pc/builder-1' })]);
+  const who = (instance) => ({ root: product.root, team: loadManifest(product.root).team, instance, roleId: instance.replace(/-\d+$/, ''), actor: `t@pc/${instance}` });
+  const at = (root, id, about = { items: [ID] }, verify) => C.ownerRecord(root, id, verify, { about });
+  return { home, product, own, bd, who, says: (id, about, verify) => at(product.root, id, about, verify), record: (scope, o) => words(home, scope, o) };
+}
+
+test('ready.js records changed criteria on the serving Chief of Staff\'s record that names the item, and on no other yes of theirs', async () => {
+  const t = two();
+  const { root } = t.product;
+  const run = (...extra) => require('./ready.js').main([ID, '--record', ...extra], { cwd: root, env: {}, bd: t.bd, who: t.who('delivery-lead') });
+  assert.equal((await run()).code, 0);
+  fs.writeFileSync(path.join(root, '.delivery', 'stories', 'vault-0n9-3.md'), STORY.replace('with the card count', 'with the card count and the deck name'));
+  planCheck(root, t.bd.show(ID));
+  const other = await run('--owner-record', t.record({ beads: ['house-2d6'] }));
+  assert.equal(other.code, 1);
+  assert.match(other.out, new RegExp(`is not about ${ID}: its scope has to name it \\(record the owner's words again with --scope bead:${ID}\\)`));
+  const both = t.record({ beads: ['house-2d6', ID], labels: ['anything:else'] });
+  const done = await run('--owner-record', both);
+  assert.equal(done.code, 0, done.out);
+  assert.equal(t.bd.show(ID).metadata.ready_record, both);
+  // the gates that read the stored record later agree, and only for that item
+  assert.equal(C.recordChecker(root, undefined, { id: ID })(both), true);
+  assert.equal(C.recordChecker(root, undefined, { id: 'ex-other' })(both), false);
+  assert.equal(C.recordChecker(root)(both), false, 'no item known');
+});
+
+test('a story is cut on the serving record that names it', async () => {
+  const t = two();
+  const { root } = t.product;
+  const ev = (...argv) => require('./evidence.js').main(argv, { cwd: root, env: {}, bd: t.bd, who: t.who('delivery-lead') });
+  const [good, bad] = [t.record({ beads: [ID] }), t.record({ beads: ['house-2d6'] })];
+  const cut = (id) => ev('cut', ID, '--record', id, '--reason', 'not worth it now');
+  assert.match(cut(bad).out, /is not about ex-vault-0n9-3/);
+  assert.equal(cut(good).code, 0, cut(good).out);
+  assert.match(ev('check', ID).out, /^cut \(/);
+  // and the item then closes: the gate a role's own command meets reads the same record
+  const { gateChecks } = require('../hooks/scripts/bd-guard.js');
+  const shut = (command) => gateChecks({ command, roleId: 'delivery-lead', actor: 't@pc/delivery-lead', instance: 'delivery-lead', bd: t.bd, root, team: team(root) });
+  const closed = await shut(`bd close ${ID} --reason 'cut'`);
+  assert.deepEqual([closed.deny, closed.warnings], [null, []]);
+});
+
+test('only the serving project the committed team.json names is read, and nothing when the product has its own Chief of Staff', () => {
+  const t = two({ served: false });
+  const id = t.record({ beads: [ID] });
+  const plain = new RegExp(`^${id} does not verify \\(record ${id} was not found[^)]*\\)\\)$`);
+  assert.match(t.says(id).why, plain, 'its own Chief of Staff');
+  const { root } = t.product;
+  const by = (served_by, retired = true) => (x) => ({ ...x, roles: x.roles.map((r) => (r.id === 'chief-of-staff' ? { ...r, retired, served_by } : r)) });
+  const before = fs.readFileSync(teamFile(root), 'utf8');
+  fs.writeFileSync(teamFile(root), JSON.stringify(by(t.home.root)(team(root))));
+  assert.match(t.says(id).why, plain, 'named in the working file only');
+  // no variable of the command's names another repository
+  const other = two();
+  process.env.GIT_DIR = path.join(other.product.root, '.git');
+  try { assert.match(t.says(id).why, plain); } finally { delete process.env.GIT_DIR; }
+  fs.writeFileSync(teamFile(root), before);
+  commit(root, by(t.home.root, false));
+  assert.match(t.says(id).why, plain, 'beside a Chief of Staff of its own');
+  other.record({ beads: ['ex-b'] });
+  words(t.home, { beads: [ID] });
+  const last = words(t.home, { beads: [ID] });
+  commit(root, by(other.home.root));
+  assert.match(t.says(last).why, /is not in the operator records of \S+ either, whose Chief of Staff serves this project$/, 'a third project');
+  commit(root, by(t.home.root));
+  assert.equal(t.says(id).ok, true);
+  assert.equal(t.says(id).home, t.home.root);
+  assert.equal(C.servingRecord(root, id).ok, true, 'a look back asks only whether it was decided');
+  // a caller that does not say what the record is for keeps to its own store
+  assert.match(C.ownerRecord(root, id).why, plain);
+});
+
+test('an id both stores hold: this project\'s own record stands unless the other one names the item too', () => {
+  const t = two({ ownRecords: 2 });
+  const [first, second] = [t.record({ beads: ['house-2d6'] }), t.record({ beads: [ID] })];
+  assert.deepEqual([first, second], t.own, 'the same ids');
+  const own = t.says(first);
+  assert.deepEqual([own.ok, own.home], [true, undefined]);
+  const both = t.says(second);
+  assert.equal(both.ok, false);
+  assert.match(both.why, /is a record of this project and another one in \S+, and either could be meant/);
+  // a record here that was taken back is not answered by the other store
+  const bad = t.record({ beads: [ID] });
+  const third = words(t.product, { beads: [ID] });
+  assert.equal(third, bad);
+  assert.equal(t.says(third, undefined, (r, i) => (r === t.product.root ? { ok: false, error: 'revoked' } : R.verifyRecord(r, i))).ok, false);
+});
+
+test('items that cannot be told apart, a superseded record, another role\'s, a peer\'s message: refused', () => {
+  const t = two();
+  const id = t.record({ beads: [ID, 'house-9', '0n9-3'], labels: ['project:example'] });
+  assert.equal(t.says(id).ok, true);
+  assert.match(t.says(id, { items: ['house-9'] }).why, /house-9 does not carry this project's prefix \(ex-\)/);
+  assert.match(t.says(id, { items: ['0n9-3'] }).why, /does not carry this project's prefix/);
+  assert.match(t.says(id, { items: [ID, 'ex-b'] }).why, /is not about ex-b: /, 'every item it is used for');
+  assert.match(t.says(id, { items: [] }).why, /counts only for an item it names, and no item is known here/);
+  const peer = (r, i) => { const v = R.verifyRecord(r, i); return v.ok ? { ...v, chain: v.chain.map((h) => (h.kind === 'input' ? { ...h, source: 'agent' } : h)) } : v; };
+  assert.match(t.says(id, undefined, peer).why, /rests on a agent message, not the owner's words, in the operator records of/);
+  const newer = t.record({ beads: [ID] }, { supersedes: id });
+  assert.match(t.says(id).why, /was revoked or superseded in the operator records of/);
+  assert.equal(t.says(newer).ok, true);
+  // the owner's words to another role of that project
+  const log = require('./lib/operator-log.js');
+  const tr = path.join(t.home.root, 'pm.jsonl');
+  fs.writeFileSync(tr, `${JSON.stringify({ sessionId: 's2', type: 'user', origin: { kind: 'human' }, promptSource: 'typed', promptId: 'q1', uuid: 'v1', timestamp: new Date(Date.now() + 3600e3).toISOString(), message: { role: 'user', content: YES } })}\n`);
+  log.syncTranscript({ projectRoot: t.home.root, transcriptPath: tr, sessionId: 's2', instance: 'product-manager', role: 'product-manager', host: 'pc', now: new Date() });
+  const heard = log.listInputs(t.home.root, { source: 'human' }).filter((i) => i.session_id === 's2').pop().id;
+  const pm = R.recordDecision({ projectRoot: t.home.root, cite: heard, quote: YES, statement: 'x', scope: { beads: [ID], labels: [], initiatives: [] }, by: { ...COS, session_id: 's2', instance: 'product-manager', role: 'product-manager' } }).id;
+  assert.equal(R.verifyRecord(t.home.root, pm).ok, true);
+  assert.match(t.says(pm).why, /is not a record of the Chief of Staff of/);
+  // both projects with one prefix, or one name
+  assert.equal(t.says(newer, { items: [ID] }).ok, true);
+  commit(t.home.root, (x) => ({ ...x, prefix: 'ex', project: 'example' }));
+  assert.match(t.says(newer).why, /both projects give their items the prefix ex/);
+  assert.match(t.says(newer, { project: true }).why, /both projects are named example/);
+});
+
+test('a serving store that cannot be read says so, and is never "not found"', () => {
+  const t = two();
+  const id = t.record({ beads: [ID] });
+  const chain = path.join(require('./lib/operator-log.js').opDir(t.home.root), 'records', 'chief-of-staff.ndjson');
+  const whole = fs.readFileSync(chain, 'utf8');
+  const unread = () => { const r = t.says(id); assert.equal(r.ok, false); assert.match(r.why, /^the operator records of \S+, whose Chief of Staff serves this project, could not be read \(/); assert.doesNotMatch(r.why, /not found|not in/); };
+  fs.writeFileSync(chain, whole.replace('the promise changes', 'the promise stays'));
+  unread();
+  fs.writeFileSync(chain, whole);
+  assert.equal(t.says(id).ok, true);
+  const tf = fs.readFileSync(teamFile(t.home.root), 'utf8');
+  fs.writeFileSync(teamFile(t.home.root), '{');
+  unread();
+  fs.writeFileSync(teamFile(t.home.root), tf);
+  fs.renameSync(path.dirname(chain), `${path.dirname(chain)}-away`);
+  unread();
+  fs.renameSync(t.home.root, `${t.home.root}-away`);
+  unread();
+});
+
+test('a setting of the whole project takes the serving record that names the project; an outage drill takes none', () => {
+  const t = two();
+  const { root } = t.product;
+  const say = (text, labels) => R.recordDecision({ projectRoot: t.home.root, cite: t.home.say(text), quote: text, statement: 'x', scope: { beads: [], labels, initiatives: [] }, by: COS }).id;
+  // a role's extra command
+  const rule = (record) => require('./prepare-role.js').ownerApproved(root, { id: 'builder', permissions: [{ allow: 'Bash(gh pr close:*)', record }] });
+  const CLOSE = 'Yes, let builders run gh pr close';
+  assert.match(rule(say(CLOSE, ['permission:builder=gh pr close'])).refused[0].why, /is not about this project: its scope has to name project:example \(record the owner's words again with --scope label:project:example/);
+  assert.deepEqual(rule(say(CLOSE, ['permission:builder=gh pr close', 'project:example'])).rules, ['Bash(gh pr close:*)']);
+  assert.match(rule(say(CLOSE, ['project:example'])).refused[0].why, /is not scoped to this rule/);
+  // the cap on builders
+  const cap = (record) => require('./team-role.js').setCap(root, 'builders', '4', { record, dryRun: true });
+  assert.match(cap(say('Yes, run four builders.', [])).out, /builders_cap stays as it is: .*its scope has to name project:example/);
+  assert.match(cap(say('Yes, tidy the plans.', ['project:example'])).out, /is not about the builders/);
+  const four = say('Yes, run four builders.', ['project:example']);
+  assert.match(cap(four).out, new RegExp(`would set builders_cap to 4 under ${four}`));
+  assert.match(cap('dec-chief-of-staff-999999').out, /999999 is not in the operator records of|does not verify/);
+  // a new area, on a roadmap's row
+  const W = require('./lib/waves.js');
+  const area = (record) => { fs.writeFileSync(path.join(root, '.delivery', 'initiatives', 'vault', 'roadmap.md'), `## Areas\n\n| Area | Reason | Record |\n| - | - | - |\n| pantry | asked for | ${record} |\n`); return W.contextFor(root, { bd: t.bd, team: team(root), beads: [], budget: { set: false } }).reasonOf('pantry'); };
+  assert.equal(area(say('Yes, open the pantry area.', [])), null);
+  assert.ok(area(say('Yes, open the pantry area.', ['project:example'])));
+  // the drill
+  const drill = require('./outage-drill.js').consent(root, say('Yes, cut the network and restart the machine', ['outage-drill:pc', 'project:example']), undefined, 'pc');
+  assert.match(drill.why, /does not count here: a drill rests on a record of this project's own/);
+});
+
+test('a fix, a spike\'s answer and a story\'s waived check take the serving record that names the item', () => {
+  const t = two();
+  const { root } = t.product;
+  const bug = { id: 'ex-bug-1', title: 'The recipe export drops a line', status: 'open', labels: ['bug'], metadata: {} };
+  const said = 'the recipe export drops a line again today';
+  const dec = (beads) => R.recordDecision({ projectRoot: t.home.root, cite: t.home.say(said), quote: said, statement: 'x', scope: { beads, labels: [], initiatives: [] }, by: COS }).id;
+  const fix = (record) => require('./lib/waves.js').contextFor(root, { bd: t.bd, team: team(root), beads: [], budget: { set: false } }).fixOf({ ...bug, metadata: { fixes: record } });
+  assert.match(fix(dec([])).why, /is not about ex-bug-1/);
+  assert.equal(fix(dec(['ex-bug-1'])).ok, true);
+  const { ownerOk } = require('./lib/assumptions.js').registers(root, { bd: t.bd });
+  assert.equal(ownerOk(t.record({ labels: ['A-8'] }), 'ex-vault-spike-a-8', 'A-8'), false, 'an assumption\'s number is not one project\'s');
+  assert.equal(ownerOk(t.record({ beads: ['ex-vault-spike-a-8'] }), 'ex-vault-spike-a-8', 'A-8'), true);
+});
+
+test('every gate that asks for the owner\'s record says what it is about', () => {
+  const top = path.join(__dirname, '..');
+  const own = ['scripts/lib/owner-words.js', 'scripts/testing/run-tests.js', 'scripts/lib/gate-context.js']; // read one store, on purpose
+  const bare = [];
+  for (const dir of ['scripts', 'scripts/lib', 'scripts/testing', 'hooks/scripts']) {
+    for (const f of fs.readdirSync(path.join(top, dir)).filter((x) => x.endsWith('.js') && !x.endsWith('.test.js') && !own.includes(`${dir}/${x}`))) {
+      fs.readFileSync(path.join(top, dir, f), 'utf8').split('\n').forEach((l, n) => {
+        for (const m of l.matchAll(/\brecordChecker\(([^)]*)\)/g)) if (m[1].split(',').length < 3) bare.push(`${dir}/${f}:${n + 1}`);
+        if (/(?:gate-context\.js'\)|\bC)\.ownerRecord\(|\bownerRecord\((?:root|projectRoot|who\.root), /.test(l) && !/\babout\b/.test(l)) bare.push(`${dir}/${f}:${n + 1}`);
+      });
+    }
+  }
+  assert.deepEqual(bare, []);
+});
