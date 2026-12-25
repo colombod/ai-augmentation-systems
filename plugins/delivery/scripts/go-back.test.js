@@ -543,11 +543,18 @@ test('a machine taken back: a resumed conversation, a restarted session, a wake 
   const c = (v) => HM.confirmation({ live: [{ cwd: '/r', sessionId: 'a' }], entry: { plugin_version: v, session_id: 'a' }, roleDir: '/r', installed: '0.99.1' });
   assert.deepEqual([c('0.99.2').state, c('0.99.2').than, c('0.99.1').state], ['older', 'a newer', 'back']);
   const WD = require('./lib/watchdog.js');
-  const wake = (v) => WD.wakeCommand({ instance: 'builder', role: 'builder', roleDir: s.base, session: 'a', pluginVersion: v }, 'x', [], 'auto', { installed: '0.99.1' });
+  const wake = (v, held = true) => WD.wakeCommand({ instance: 'builder', role: 'builder', roleDir: s.base, session: 'a', pluginVersion: v }, 'x', [], 'auto', { installed: '0.99.1', held });
   assert.equal(wake('0.99.2').mode, 'fresh');
+  assert.equal(wake('0.99.2', false).mode, 'resume', 'with no target a newer one goes on');
+  // the watchdog's own wake: the version it counts from, and whether the machine is held
+  const woken = () => { const all = []; const dir = s.dirs['acme/chief-of-staff'];
+    const said = require('./watchdog.js').wake(s.roots.acme, { stalls: [{ target: 'chief-of-staff', kind: 'x', key: 'x', due: true, line: 'x', plain: 'x' }], sessions: [{ instance: 'chief-of-staff', role: 'chief-of-staff', roleDir: dir, session: 'a', pluginVersion: '99.0.0' }] }, { env: s.env, home: s.base, live: [], now: '2026-12-25T10:00:00Z', dryRun: false, versionProblem: () => null, spawn: (bin, args) => { all.push(args); return null; } });
+    assert.equal(all.length, 1, JSON.stringify(said)); return all[0].includes('--resume') ? 'resume' : 'fresh'; };
+  assert.equal(woken(), 'resume');
   assert.notEqual(wake('0.99.1').mode, 'fresh');
   put(path.join(s.config, 'fail.json'), [s.dirs['garden/product-manager']]);
   s.back(); s.upgrade();
+  assert.equal(woken(), 'fresh');
   const of = () => require('./lib/product-view.js').installOf(s.roots.acme, { product_github: 'example/market' }, { readFile: (f) => fs.readFileSync(f, 'utf8'), configDir: s.config }).sha;
   assert.equal(of(), s.old);
 });

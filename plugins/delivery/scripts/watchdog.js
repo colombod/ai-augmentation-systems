@@ -266,11 +266,12 @@ function wake(root, res, { now, dryRun, env = process.env, live, spawn = spawnWa
   const limitProblem = freshAboveProblem(manifest);
   // the version this job runs is the installed one (the job runs the user's current plugin, 0.43.4)
   const installed = require('./lib/version-target.js').wanted(env, home);
+  const held = Boolean((require('./lib/version-target.js').readTarget(env, home) || {}).version);
   if (limitProblem) lines.push(`Warning: ${limitProblem}.`);
   for (const w of p.wakes) {
     const s = res.sessions.find((x) => x.instance === w.target) || null;
     const wm = wakeMode(manifest, s);
-    let c = wm.skip ? { skip: wm.skip } : WD.wakeCommand(s, w.prompt, open, wm.mode, { freshAbove: freshAboveOf(manifest), installed, prefix: manifest && manifest.team ? manifest.team.prefix : null, unit: s && s.roleDir ? require('./lib/team-revive.js').remoteControlUnitFor(s.roleDir, { home }) : null });
+    let c = wm.skip ? { skip: wm.skip } : WD.wakeCommand(s, w.prompt, open, wm.mode, { freshAbove: freshAboveOf(manifest), installed, held, prefix: manifest && manifest.team ? manifest.team.prefix : null, unit: s && s.roleDir ? require('./lib/team-revive.js').remoteControlUnitFor(s.roleDir, { home }) : null });
     // A wake that starts a process (a resume or a fresh session) never starts from a role folder on a different plugin
     // version than the team's newest, or with none installed (owner rule, 2026-12-21: mixed versions are never allowed);
     // a version that cannot be read holds it too. A message to a session already live starts nothing, so it goes on.
