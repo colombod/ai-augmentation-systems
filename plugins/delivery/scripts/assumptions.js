@@ -263,7 +263,7 @@ function ack(root, who, store, id, a, verifyRecord, now) {
   if (!res || res.type !== 'probe' || res.counts === false) return refuse(`${a.result} is not a counting result on ${id}.`, `Probe first: \`assumptions.js probe ${id} ...\`, then acknowledge that row.`);
   const owner = asm ? A.decisionOwner(asm, bead) : A.ownerOf(m.decision_owner);
   if (owner === 'owner') {
-    const v = a.record ? ownerRecord(root, a.record, verifyRecord, { about: { items: [bead.id || id] } }) : null;
+    const v = a.record ? ownerRecord(root, a.record, verifyRecord, { about: { items: [bead.id || id] }, citing: true }) : null;
     const why = !v ? "cite the owner's record (--record dec-...)" : !v.ok ? v.why : !A.scopedTo(v.head, id, asm ? asm.id : null) ? `${a.record} is not scoped to ${id}${asm ? ` or ${asm.id}` : ''}` : null;
     if (why) return refuse(`${id} decides scope, so its decision owner is the owner: ${why}.`, 'Message the Chief of Staff to put the result and its decision rule to the owner.');
   } else if (owner && owner !== who.roleId) return refuse(`${id}'s decision owner is the ${ROLE_WORD[owner]}, so the acknowledgement is theirs.`, `Message the ${ROLE_WORD[owner]} with ${a.result}; \`assumptions.js ack\` is theirs to run.`);

@@ -22,11 +22,11 @@ const commit = (root, change) => { const t = team(root); fs.writeFileSync(teamFi
 const words = (p, scope = {}, o = {}) => R.recordDecision({ projectRoot: p.root, cite: p.say(YES), quote: YES, statement: 'the promise changes', scope: { beads: [], labels: [], initiatives: [], ...scope }, by: COS, ...o }).id;
 
 // home serves the product 'example' (prefix ex). ownRecords: records the product's own Chief of Staff made before
-function two({ ownRecords = 0, served = true } = {}) {
+function two({ ownRecords = 0, ownScope = { beads: [ID] }, served = true } = {}) {
   const home = goalProject({ git: true });
   const product = goalProject({ git: true });
   const own = [];
-  for (let i = 0; i < ownRecords; i++) own.push(words(product, { beads: [ID] }));
+  for (let i = 0; i < ownRecords; i++) own.push(words(product, ownScope));
   fs.cpSync(path.join(makeProject(), '.delivery'), path.join(product.root, '.delivery'), { recursive: true });
   commit(home.root, (t) => ({ ...t, project: 'house', prefix: 'house' }));
   const roles = (t) => t.roles.map((r) => (r.id === 'chief-of-staff' && served ? { ...r, retired: true, served_by: home.root } : r));
@@ -117,6 +117,61 @@ test('an id both stores hold: this project\'s own record stands unless the other
   const third = words(t.product, { beads: [ID] });
   assert.equal(third, bad);
   assert.equal(t.says(third, undefined, (r, i) => (r === t.product.root ? { ok: false, error: 'revoked' } : R.verifyRecord(r, i))).ok, false);
+});
+
+// this project's own records 1 and 2 name another item; the serving project has number 1 too, and not 2
+test('a number both stores hold: a record cited now has to name the item, and a stored citation keeps its answer', async () => {
+  const t = two({ ownRecords: 2, ownScope: { beads: ['ex-old'] } });
+  const { root } = t.product;
+  const [both, alone] = t.own;
+  assert.equal(t.record({ beads: ['house-2d6'] }), both);
+  const cite = (id, items = [ID]) => C.ownerRecord(root, id, undefined, { about: { items }, citing: true });
+  const why = new RegExp(`^${both} of this project is not about ${ID}, and \\S+, whose Chief of Staff serves this project, has a record with that number too, .*Ask that Chief of Staff to record the owner's words about it with --scope bead:${ID}, and cite the id that gives`);
+  assert.match(cite(both).why, why);
+  assert.equal(cite(both, ['ex-old']).ok, true, 'it names the item');
+  assert.equal(cite(alone).ok, true, 'a number only this project has');
+  assert.equal(t.says(both).ok, true, 'stored');
+  assert.equal(C.recordChecker(root, undefined, { id: ID })(both), true, 'stored');
+  const fix = require('./lib/waves.js').contextFor(root, { bd: t.bd, team: team(root), beads: [], budget: { set: false } }).fixOf;
+  assert.equal(fix({ id: ID, title: 'change the promises of this story', labels: ['bug'], metadata: { fixes: both } }).ok, true, 'a stored fix link');
+
+  // the commands that cite one
+  const dm = { cwd: root, env: {}, bd: t.bd, who: t.who('delivery-lead') };
+  const says = new RegExp(why.source.slice(1));
+  assert.match(require('./evidence.js').main(['cut', ID, '--record', both, '--reason', 'x'], dm).out, says);
+  const ready = (...extra) => require('./ready.js').main([ID, '--record', ...extra], dm);
+  assert.match((await ready('--owner-record', both)).out, says, 'with nothing changed too');
+  assert.equal((await ready('--owner-record', alone)).code, 0);
+  t.bd.update(ID, { metadata: { ready_record: both } });
+  assert.equal((await ready('--owner-record', both)).code, 0, 'the record it already has');
+  t.bd.update(ID, { metadata: { ready_record: alone } });
+  fs.writeFileSync(path.join(root, '.delivery', 'stories', 'vault-0n9-3.md'), STORY.replace('with the card count', 'with the card count and the deck name'));
+  planCheck(root, t.bd.show(ID));
+  assert.match((await ready('--owner-record', both)).out, says);
+  assert.equal(t.bd.show(ID).metadata.ready_record, alone);
+  t.bd.update(ID, { metadata: { ...t.bd.show(ID).metadata, ready_record: both } });
+  t.bd.create({ id: 'ex-un-1', title: 'x', labels: ['bug'], metadata: { surface: 'S1', initiative: 'vault', criteria: ['A player drops a CSV and sees the import summary.'] } });
+  const plan = require('./reality-check.js').main(['plan', 'ex-un-1', '--owner-record', both], dm).out;
+  assert.match(plan, new RegExp(says.source.replaceAll(ID, 'ex-un-1')));
+  const spike = 'ex-spike-1';
+  t.bd.create({ id: spike, title: 'x', labels: ['spike'], metadata: { decision_owner: 'owner', decision_rule: 'x' } });
+  const row = require('./testing/gate-fixture.js').addRow(root, t.bd, spike, { type: 'probe', result: 'observed', observed: 'x', by: 'reality-checker', actor: 't@pc/reality-checker', at: '2026-10-13T09:00:00Z' });
+  const ack = require('./assumptions.js').main(['ack', spike, '--result', row.id, '--decision', 'x', '--record', both], { ...dm, who: t.who('product-manager') }).out;
+  assert.match(ack, new RegExp(says.source.replaceAll(ID, spike)));
+
+  // where the serving store cannot be read nobody can tell; what is stored keeps its answer there too
+  fs.renameSync(t.home.root, `${t.home.root}-away`);
+  assert.match(cite(alone).why, /is not about ex-vault-0n9-3, and whether \S+ has a record with that number too is not known: .* could not be read/);
+  assert.equal(cite(alone, ['ex-old']).ok, true);
+  assert.equal(t.says(alone).ok, true);
+});
+
+test('an id refused because both stores name the item: the same words recorded again, until the number is in one store', () => {
+  const t = two({ ownRecords: 3 });
+  const input = t.home.say(YES);
+  const again = () => R.recordDecision({ projectRoot: t.home.root, cite: input, quote: YES, statement: 'x', scope: { beads: [ID], labels: [], initiatives: [] }, by: COS }).id;
+  for (const id of t.own) { assert.equal(again(), id); assert.match(t.says(id).why, /the same input may be recorded more than once; where the next id is in both too, once more/); }
+  assert.equal(t.says(again()).ok, true);
 });
 
 test('items that cannot be told apart, a superseded record, another role\'s, a peer\'s message: refused', () => {

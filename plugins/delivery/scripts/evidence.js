@@ -89,7 +89,7 @@ function doneText(d) {
 }
 
 function unverifiedRecord(who, bead, record, verifyRecord) {
-  const r = require('./lib/gate-context.js').ownerRecord(who.root, record, verifyRecord, { about: { items: [bead.id] } });
+  const r = require('./lib/gate-context.js').ownerRecord(who.root, record, verifyRecord, { about: { items: [bead.id] }, citing: true });
   return r.ok ? null : `${r.why}: cite the owner's record`;
 }
 

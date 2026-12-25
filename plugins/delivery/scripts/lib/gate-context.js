@@ -143,7 +143,7 @@ function servingEntry(root, id) {
   let own; let home = null;
   try { own = p && require('./owner-stop.js').committedTeam(root); home = own && M.servingProject(own); } catch (err) { return null; }
   if (!home || path.resolve(home) === path.resolve(root)) return null;
-  const unread = (err) => ({ home, why: `the operator records of ${home}, whose Chief of Staff serves this project, could not be read (${String((err && err.message) || err).split('\n')[0].slice(0, 160)})` });
+  const unread = (err) => ({ home, unread: true, why: `the operator records of ${home}, whose Chief of Staff serves this project, could not be read (${String((err && err.message) || err).split('\n')[0].slice(0, 160)})` });
   try {
     if (!fs.existsSync(home)) return unread('it is not there');
     const team = loadManifest(home).team;
@@ -174,19 +174,29 @@ function aboutProblem({ home, raw, team, own }, id, about) {
   if (!own.prefix || own.prefix === team.prefix) return `${from} does not count here: both projects give their items the prefix ${own.prefix}, so it cannot say whose item it is about`;
   const foreign = items.find((i) => !i.startsWith(`${own.prefix}-`));
   if (foreign) return `${from} does not count here: ${foreign} does not carry this project's prefix (${own.prefix}-)`;
-  const lacks = items.filter((i) => !(scope.beads || []).includes(i));
-  return lacks.length ? `${from} is not about ${lacks.join(', ')}: its scope has to name it (record the owner's words again with --scope ${lacks.map((i) => `bead:${i}`).join(',')})` : null;
+  const lacks = unnamed(scope, items);
+  return lacks.length ? `${from} is not about ${lacks.join(', ')}: its scope has to name it (record the owner's words again with --scope ${beadScope(lacks)})` : null;
+}
+const unnamed = (scope, items) => items.filter((i) => !((scope && scope.beads) || []).includes(i));
+const beadScope = (items) => items.map((i) => `bead:${i}`).join(',');
+// A record of this project's own that is cited now, while the serving project's store has the id too (or cannot be read,
+// so that nobody can tell): only one that names the items is taken, for the number alone may be an old yes to something
+// else. e: servingRecord's answer. -> null, or why not
+function citedProblem(id, head, items, e) {
+  const lacks = e && !e.missing ? unnamed(head.scope, items) : [];
+  if (!lacks.length) return null;
+  return `${id} of this project is not about ${lacks.join(', ')}, and ${e.unread ? `whether ${e.home} has a record with that number too is not known: ${e.why}` : `${e.home}, whose Chief of Staff serves this project, has a record with that number too, so the number does not say which was meant`}. Ask that Chief of Staff to record the owner's words about it with --scope ${beadScope(lacks)}, and cite the id that gives`;
 }
 // The record of that Chief of Staff, verified in the store it is in and standing. -> null when no other project serves
 // this one, else ownersWords' answer with home, or { ok: false, home, why, missing? }. Without about (look-back.js, which
 // asks only whether a decision was made) what it is about is not asked.
 function servingRecord(root, id, verifyRecord, about = null) {
   const e = servingEntry(root, id);
-  if (!e || !e.raw) return e && { ok: false, home: e.home, missing: e.missing, why: e.why || `${id} is not in the operator records of ${e.home} either, whose Chief of Staff serves this project` };
+  if (!e || !e.raw) return e && { ok: false, home: e.home, missing: e.missing, unread: e.unread, why: e.why || `${id} is not in the operator records of ${e.home} either, whose Chief of Staff serves this project` };
   const not = (why) => ({ ok: false, home: e.home, why });
   const off = about && aboutProblem(e, id, about);
   const bad = off ? null : e.damaged();
-  if (off || bad) return not(off || bad.why);
+  if (off || bad) return { ...not(off || bad.why), unread: Boolean(bad) };
   let v;
   try { v = (verifyRecord || require('./operator-records.js').verifyRecord)(e.home, id); } catch (err) { v = null; }
   if (v && v.ok && (v.notes || []).some((n) => /revoked|superseded/.test(n))) return not(`${id} was revoked or superseded in the operator records of ${e.home}`);
@@ -210,7 +220,9 @@ function notHere(root, id) {
 // stop: read for an order to stop only, which holds on words no person is shown to have typed (stop_quote).
 // about: what the record is used for (aboutProblem). Given, a record that is not in this project's store is looked for
 // in that of the Chief of Staff who serves it; without it only this project's own store is read.
-function ownerRecord(root, id, verifyRecord, { stop = false, about = null } = {}) {
+// citing: the record is cited now, by the command that asks (citedProblem). A citation already stored is read without it:
+// it was taken when only this project's records counted, and it keeps its answer.
+function ownerRecord(root, id, verifyRecord, { stop = false, about = null, citing = false } = {}) {
   let v;
   try { v = (verifyRecord || require('./operator-records.js').verifyRecord)(root, id); } catch (err) { v = null; }
   const own = ownersWords(id, v, { stop });
@@ -218,7 +230,9 @@ function ownerRecord(root, id, verifyRecord, { stop = false, about = null } = {}
   if (own.ok) {
     if (about.not) return own;
     const other = servingRecord(root, id, verifyRecord, about);
-    return other && other.ok ? { ok: false, home: other.home, why: `${id} is a record of this project and another one in ${other.home}, and either could be meant: record the owner's words again, for an id that only one of them has` } : own;
+    if (other && other.ok) return { ok: false, home: other.home, why: `${id} is a record of this project and another one in ${other.home}, and either could be meant: record the owner's words again, for an id that only one of them has (the same input may be recorded more than once; where the next id is in both too, once more)` };
+    const why = citing && citedProblem(id, own.head, about.items || [], other);
+    return why ? { ok: false, home: other.home, why } : own;
   }
   if ((v && v.ok) || !notHere(root, id)) return own;
   const other = servingRecord(root, id, verifyRecord, about);

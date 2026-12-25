@@ -216,7 +216,7 @@ function plan(who, store, id, a, at, verifyRecord) {
     const pin = { criteria_hash: hash, ...(bm.criteria_hash === hash && bm.criteria_pinned_at ? {} : { criteria_pinned_at: at }) };
     if (a.owner_record !== undefined) {
       // the owner's record: a peer agent's message is never one (as ready.js re-records changed criteria)
-      const v = ownerRecord(who.root, a.owner_record, verifyRecord, { about: { items: [bead.id] } });
+      const v = ownerRecord(who.root, a.owner_record, verifyRecord, { about: { items: [bead.id] }, citing: true });
       if (!v.ok) return refuse(`${id}'s criteria are not re-pinned: ${v.why}`);
       store.update(id, { metadata: { ...bm, criteria_hash: hash, criteria_record: a.owner_record, criteria_restamped_at: at } });
       // new criteria need new evidence: an earlier verification no longer stands

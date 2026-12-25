@@ -342,10 +342,11 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
     const hash = G.storyHash(inp.story);
     const m = bead.metadata || {};
     const changed = m.ready_hash && m.ready_hash !== hash;
-    if (changed) {
+    // a record given with unchanged criteria is stored as theirs too, so it is checked as well
+    if (changed || (a.owner_record && a.owner_record !== m.ready_record)) {
       // the owner's record: a peer agent's message is never one (PR 54 review B-1)
-      const v = a.owner_record ? require('./lib/gate-context.js').ownerRecord(who.root, a.owner_record, verifyRecord, { about }) : null;
-      if (!v || !v.ok) return { code: 1, out: `ready.js: ${id}'s criteria changed since they were made ready (D1).\nRe-record with an owner record: ${cmdOf(who, `${id} --record --owner-record <dec-...>`)}${v ? ` (${v.why})` : ''}` };
+      const v = a.owner_record ? require('./lib/gate-context.js').ownerRecord(who.root, a.owner_record, verifyRecord, { about, citing: true }) : null;
+      if (!v || !v.ok) return { code: 1, out: !changed ? `ready.js: ${id} is not recorded: ${v.why}.\nCite a record of the owner's words about it, or none: ${cmdOf(who, `${id} --record`)}` : `ready.js: ${id}'s criteria changed since they were made ready (D1).\nRe-record with an owner record: ${cmdOf(who, `${id} --record --owner-record <dec-...>`)}${v ? ` (${v.why})` : ''}` };
     }
     // the assumptions ready was recorded on: a later refutation holds the story until ready is re-recorded
     const stamp = asm.links.length || m.ready_assumptions ? { ready_assumptions: [...new Set(asm.links.map((l) => l.a.id))] } : {};
