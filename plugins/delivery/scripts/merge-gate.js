@@ -184,7 +184,6 @@ function featureStep(pr, view, head, review, rows, { root, team, roleDir, repo, 
   const done = new Set([review, ...rows.filter((r) => r.type === 'review' && r.result === 'pass' && r.kind !== 'advisory' && G.shaMatch(r.head, head))].flatMap((r) => r.checked || []));
   const ids = [...new Set(need.checks.map((c) => c.id))];
   const missing = ids.filter((id) => !done.has(id));
-  const ownerRecord = (rid) => require('./lib/gate-context.js').ownerRecord(root, rid, verifyRecord);
   // every held row of these stories waits for the owner, its check passing or not: a test rewritten to
   // pass is no approval
   const held = heldOf(pr, rows, { root, bd, verifyRecord, affected: [...ids, ...need.unchecked] });
@@ -202,7 +201,9 @@ function featureStep(pr, view, head, review, rows, { root, team, roleDir, repo, 
   if (!need.unchecked.length && !unplaced.length) return known ? { warning: known } : {};
   // before merge is the acceptance: an affected feature still without a check is fenced in this pull
   // request, or the owner's record, cited by its story, waives it
-  const { waived } = ID.fences({ texts: storiesOn(rows, root, bd).texts, unfenced: [...need.unchecked, ...unplaced], ownerRecord });
+  const stories = storiesOn(rows, root, bd);
+  const ownerRecord = (rid) => require('./lib/gate-context.js').ownerRecord(root, rid, verifyRecord, { about: { items: stories.citing(rid) } });
+  const { waived } = ID.fences({ texts: stories.texts, unfenced: [...need.unchecked, ...unplaced], ownerRecord });
   const open = need.unchecked.filter((id) => !waived.includes(id));
   const loose = unplaced.filter((p) => !waived.includes(p));
   if (loose.length) {
@@ -220,7 +221,7 @@ function featureStep(pr, view, head, review, rows, { root, team, roleDir, repo, 
 // the approval, else { approved: [{ id, record, row }] }
 // affected: the features this pull request reaches, or null where that is not yet known
 function heldOf(pr, rows, { root, bd, verifyRecord, affected = null }) {
-  const { texts, notes } = storiesOn(rows, root, bd);
+  const { texts, notes, citing } = storiesOn(rows, root, bd);
   // a story that cannot be read may hold a regression: never taken as holding none
   if (notes.length) {
     return { refuse: { why: `PR ${pr}: whether a regression is held cannot be told. ${notes.join(' ')}`, fix: `Make the pull request's beads and story files readable, then check again: ${R.cmd('merge-gate.js', `check ${pr}`)}` } };
@@ -229,9 +230,8 @@ function heldOf(pr, rows, { root, bd, verifyRecord, affected = null }) {
     .filter((r) => (r.pr ? r.pr === String(pr) : affected === null || affected.includes(r.id)));
   // the verified record, with the owner's own messages it rests on
   const ownerWords = (rid) => {
-    let raw = null;
-    const verdict = require('./lib/gate-context.js').ownerRecord(root, rid, (r, i) => { raw = (verifyRecord || require('./lib/operator-records.js').verifyRecord)(r, i); return raw; });
-    return { ...verdict, inputs: verdict.ok ? (raw.chain || []).filter((h) => h && h.kind === 'input' && h.source === 'human').map((h) => String(h.text || '')) : [] };
+    const verdict = require('./lib/gate-context.js').ownerRecord(root, rid, verifyRecord, { about: { items: citing(rid) } });
+    return { ...verdict, inputs: verdict.ok ? verdict.inputs.map((h) => String(h.text || '')) : [] };
   };
   const at = [...new Set(held.map((r) => r.id))].map((id) => ({ id, ...HELD.standing(id, held, { pr, ownerRecord: ownerWords }) }));
   const short_ = at.filter((x) => x.state === 'incomplete');
@@ -276,22 +276,22 @@ function refreshProduct(roleDir) {
   if (at.status === 0 && git('merge-base', '--is-ancestor', 'HEAD', at.stdout.trim()).status === 0) git('checkout', '--quiet', '--no-overwrite-ignore', '--detach', at.stdout.trim());
 }
 
-// the story files of the beads the review request names: { texts, notes }
+// the story files of the beads the review request names: { texts, notes, citing(record) -> the beads whose story cites it }
 function storiesOn(rows, root, bd) {
   const req = R.lastRequest(rows) || {};
-  const texts = []; const notes = [];
+  const texts = []; const notes = []; const of = [];
   const ids = new Set([...(req.stories || []), ...(req.beads || [])]);
   const store = bd || (ids.size ? require('./lib/bd.js').makeBd({ cwd: root, timeoutMs: 10000 }) : null);
   let known = new Map();
   // several in one read: the role gate has 45 seconds for the whole merge
   if (ids.size > 1) { try { known = new Map(store.list({ all: true }).map((b) => [b.id, b])); } catch (err) { /* each by itself */ } }
   for (const id of ids) {
-    let file = null;
-    try { file = ((known.get(id) || store.show(id) || {}).metadata || {}).story_file; } catch (err) { notes.push(`Bead ${id} was not read.`); }
+    let file = null; let bead = {};
+    try { bead = known.get(id) || store.show(id) || {}; file = (bead.metadata || {}).story_file; } catch (err) { notes.push(`Bead ${id} was not read.`); }
     if (!file || path.basename(String(file)) !== String(file)) continue;
-    try { texts.push(fs.readFileSync(path.join(root, '.delivery', 'stories', String(file)), 'utf8')); } catch (err) { notes.push(`Story file ${file} was not read.`); }
+    try { texts.push(fs.readFileSync(path.join(root, '.delivery', 'stories', String(file)), 'utf8')); of.push(bead.id || id); } catch (err) { notes.push(`Story file ${file} was not read.`); }
   }
-  return { texts, notes };
+  return { texts, notes, citing: (rid) => of.filter((id, i) => texts[i].includes(rid)) };
 }
 
 function defaultPlanDrift(root) {

@@ -23,7 +23,8 @@ const FAMILY = ['spawn', 'spawnSync', 'execFile', 'execFileSync', 'exec', 'execS
 const PROCESS_ONLY = new Set(['spawn', 'spawnSync', 'execFile', 'execFileSync', 'fork']);
 // no capture groups: it is embedded in the alias patterns, whose groups it must not shift. require and
 // import() with any spacing, and the import ... from form
-const REQUIRE_CP = /\b(?:require|import)\s*\(\s*['"`](?:node:)?child_process['"`]\s*\)|\bfrom\s+['"](?:node:)?child_process['"]/;
+// lib/start-apart.js spawns as child_process does, so it counts as it in every layer.
+const REQUIRE_CP = /\b(?:require|import)\s*\(\s*['"`](?:(?:node:)?child_process|[^'"`]*\/start-apart\.js)['"`]\s*\)|\bfrom\s+['"](?:node:)?child_process['"]/;
 const CLAUDE_CMD = /(['"`])(?:[^'"`\s]*\/)?claude(?=[\s'"`])/;
 const SESSION_TEXT = new RegExp(`wake-run\\.js|remote-control|\\bDELIVERY_CLAUDE_BIN\\b|${CLAUDE_CMD.source}`);
 const SESSION_FLAGS = /(['"`])(?:-p|-c|--resume|--continue|--fork-session|remote-control)\1|wake-run\.js/;

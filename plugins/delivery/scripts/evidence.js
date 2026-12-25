@@ -88,8 +88,8 @@ function doneText(d) {
   return d.criteria.map((c) => `criterion ${c.n}: ${c.row ? `pass ${c.row}${c.note ? `, ${c.note}` : ''}` : c.waiver ? `waived ${c.waiver}` : c.why}`).join('\n') + (d.ok ? '\nall criteria verified: state-verified' : '');
 }
 
-function unverifiedRecord(who, record, verifyRecord) {
-  const r = require('./lib/gate-context.js').ownerRecord(who.root, record, verifyRecord);
+function unverifiedRecord(who, bead, record, verifyRecord) {
+  const r = require('./lib/gate-context.js').ownerRecord(who.root, record, verifyRecord, { about: { items: [bead.id] } });
   return r.ok ? null : `${r.why}: cite the owner's record`;
 }
 
@@ -111,7 +111,7 @@ function run(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyReco
   const found = require('./lib/bd.js').lookupBead(store, id);
   if (!found.bead) return refuse(require('./lib/bd.js').lookupProblem(id, found));
   const bead = found.bead;
-  const inp = { ...gateInputs(who.root, bead, { bd: store, team: who.team }), recordOk: recordChecker(who.root, verifyRecord) };
+  const inp = { ...gateInputs(who.root, bead, { bd: store, team: who.team }), recordOk: recordChecker(who.root, verifyRecord, bead) };
   const at = now || new Date().toISOString();
   const m = bead.metadata || {};
 
@@ -198,7 +198,7 @@ function run(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyReco
 
   if (cmd === 'cut') {
     if (!a.record || !a.reason) return { code: 2, out: 'evidence.js: a cut needs --record <dec-...> and --reason <why>' };
-    const bad = unverifiedRecord(who, a.record, verifyRecord);
+    const bad = unverifiedRecord(who, bead, a.record, verifyRecord);
     if (bad) return refuse(bad);
     const row = record(store, who.root, id, { type: 'cut', record: a.record, reason: a.reason, by, actor, at }, m.evidence_head);
     store.update(id, { addLabels: [G.STATE.cut], removeLabels: [G.STATE.verified] });
@@ -214,7 +214,7 @@ function run(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyReco
   if (cmd === 'waive') {
     if (['deployed', 'verified'].includes(G.stateOf(bead)) || bead.status === 'closed') return refuse(`criterion ${c.n} of ${id} is past its gate (D3); a waiver comes before the deploy. To stop the story: evidence.js cut ${id} --record <dec-...> --reason '<why>'`);
     if (!a.record || !a.risk) return { code: 2, out: 'evidence.js: a waiver needs --record <dec-...> and --risk <the risk accepted>' };
-    const bad = unverifiedRecord(who, a.record, verifyRecord);
+    const bad = unverifiedRecord(who, bead, a.record, verifyRecord);
     if (bad) return refuse(bad);
     const row = record(store, who.root, id, { type: 'waiver', criterion: c.n, criterion_hash: G.criterionHash(c), record: a.record, risk: a.risk, by, actor, at }, m.evidence_head);
     return { code: 0, out: `${row.id}: criterion ${c.n} waived under ${a.record}${headNote(row)}` };
@@ -240,7 +240,7 @@ function run(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyReco
   }
   if (!why && !G.shaMatch(a.sha, m.deployed_sha)) { why = `on ${a.sha}, not the deployed ${m.deployed_sha}`; gate = 'D3'; }
   // R-33: a criterion verified on the surface counts from the Reality Checker's run, or on the owner's record
-  if (a.record) { const bad = unverifiedRecord(who, a.record, verifyRecord); if (bad) return refuse(bad); }
+  if (a.record) { const bad = unverifiedRecord(who, bead, a.record, verifyRecord); if (bad) return refuse(bad); }
   if (!why && !via && !a.record && G.byRealityCheck(c, inp.surface)) { why = `criterion ${c.n} is verified by a reality check (R-33): reality-check.js plan ${id}, then the Reality Checker runs it; or cite the owner's record (--record dec-...)`; gate = 'R-33'; }
   const row = record(store, who.root, id, { type: 'row', criterion: c.n, criterion_hash: G.criterionHash(c), result: a.result, surface: a.surface, tuple: observed, sha: a.sha, run: a.run || null, by, actor, at, arm: why ? 'side' : 'main', ...(why ? { why } : {}), ...(a.record ? { record: a.record } : {}), ...(via ? { via: via.by, capture: via.capture, observed_version: via.observed_version, ...(via.step_hash ? { step_hash: via.step_hash } : {}), ...(via.overrides && via.overrides.length ? { dry_run_overrides: via.overrides } : {}) } : {}) }, m.evidence_head);
   if (why) return { ...refuse(`not verification of ${id} (${gate}): ${why}. Kept as side arm ${row.id}.`), row };
