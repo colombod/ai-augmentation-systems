@@ -420,6 +420,58 @@ test('setTarget keeps a copy of its own first: the marketplace can lose the comm
   assert.deepEqual(s.on(), s.all('0.99.2'));
 });
 
+// what a fetch could change in the marketplace's copy
+const copyState = (s) => [git(s.clone, 'for-each-ref'), git(s.clone, 'rev-parse', 'HEAD'), git(s.clone, 'status', '--porcelain'), fs.readFileSync(path.join(s.clone, '.git', 'shallow'), 'utf8'), git(s.clone, 'cat-file', '--batch-all-objects', '--batch-check'), fs.existsSync(path.join(s.clone, '.git', 'FETCH_HEAD'))];
+
+test('with no target the marketplace\'s copy is only read: a version kept, or a target refused, leaves its refs, depth and objects as they were', () => {
+  const s = machine();
+  s.back(); s.upgrade();
+  appendEntry(s.ledger, { type: 'close', id: 'bg-1' }); VT.endTarget();
+  // as Claude Code takes it anew: one commit deep, without the commit that is installed
+  fs.rmSync(s.clone, { recursive: true });
+  fs.rmSync(path.join(path.dirname(s.file), 'good.git'), { recursive: true });
+  git(s.base, 'clone', '-q', '--depth', '1', `file://${s.src}`, s.clone);
+  const before = copyState(s);
+  assert.match(run(s, '0.99.1', 0, 0), /A copy of version 0\.99\.1 is kept/);
+  assert.equal(store(s, 'rev-parse', `refs/good/${s.old}`), s.old);
+  assert.deepEqual(copyState(s), before);
+  assert.match(s.back(s.twin, '0.99.9', 'bg-2'), /holds version 0\.99\.1, not 0\.99\.9/);
+  assert.equal(VT.readTarget(), null);
+  assert.deepEqual(copyState(s), before);
+});
+
+test('an install made by hand or by a setup while the machine is held gets the version it is held on, and none when that is not known', () => {
+  const s = machine();
+  const PL = require('./plugin-local.js');
+  const dir = path.join(s.base, 'garden-team', 'builder');
+  put(path.join(dir, '.delivery-role.json'), { instance: 'builder', role: 'builder', project_root: s.roots.garden });
+  const at = () => (TV.folderInstall(TV.installs(s.config).entries || [], dir) || {}).version;
+  const said = [];
+  const byHand = (verb) => PL.main([verb, '--dir', dir], { env: s.env, cwd: dir, outside: true, bin: path.join(s.base, 'bin', 'claude'), identity: { kind: 'none' }, out: (l) => said.push(l), err: (l) => said.push(l) });
+  const bySetup = () => require('./start.js').installForFolder(dir, { env: s.env });
+  const gone = () => { const f = path.join(s.config, 'plugins', 'installed_plugins.json'); const j = json(f); for (const k of Object.keys(j.plugins)) j.plugins[k] = j.plugins[k].filter((e) => e.projectPath !== dir); put(f, j); };
+  const newest = () => { git(s.clone, 'fetch', '-q', '--depth', '1', 'origin', 'main'); git(s.clone, 'reset', '-q', '--hard', 'FETCH_HEAD'); };
+  assert.equal(byHand('install'), 0);
+  assert.equal(at(), '0.99.2', 'with no target, the newest');
+  assert.equal(s.back(), null);
+  // the copy still stands on the newest: no upgrade ran since the target was set
+  assert.equal(byHand('update'), 0, said.join());
+  assert.equal(at(), '0.99.1');
+  gone(); newest();
+  assert.equal(byHand('install'), 0);
+  assert.equal(at(), '0.99.1');
+  gone(); newest();
+  assert.deepEqual([bySetup().ok, at()], [true, '0.99.1']);
+  gone();
+  put(s.file, '{');
+  assert.notEqual(byHand('install'), 0);
+  assert.match(said.join(), /nothing is installed, because the file that says which version/);
+  const r = bySetup();
+  assert.equal(r.ok, false);
+  assert.match(r.out, /nothing is installed, because the file that says which version/);
+  assert.equal(at(), undefined);
+});
+
 test('the jobs of two projects write the record at the same time: no write fails, and both build one copy', async () => {
   const s = machine();
   const text = `const VT = require(${JSON.stringify(path.join(__dirname, 'lib', 'version-target.js'))}); const snap = { released: '0.99.2', products: [{ folders: [{ installed: '0.99.2' }] }] };
@@ -473,6 +525,16 @@ test('a job file somebody changed is said in the upgrade\'s own output, and oldT
   assert.match(r.out, /acme\/chief-of-staff: warning: the watchdog's job file is left as it is: /);
   put(path.join(s.roots.acme, '.delivery', 'bin', 'role-gate.js'), 'old');
   assert.equal(L.oldTexts(s.roots.acme).length, 2);
+  // one written while no version could be gone back to knows of a target and ignores every one
+  const launcher = path.join(s.roots.garden, L.LAUNCHER_REL);
+  const gate = path.join(s.roots.garden, '.delivery', 'bin', 'role-gate.js');
+  const files = [launcher, path.join(s.roots.garden, '.delivery', 'watchdog', 'job.js'), gate];
+  assert.deepEqual(L.oldTexts(s.roots.garden), []);
+  put(files[1], require('./watchdog.js').shimBody(s.roots.garden, PLUGIN, s.config));
+  const texts = files.map((f) => fs.readFileSync(f, 'utf8'));
+  assert.deepEqual(L.oldTexts(s.roots.garden), []);
+  files.forEach((f, i) => { assert.match(texts[i], /const FLOOR = "0\.65\.72"/); put(f, texts[i].replace(/const FLOOR = "0\.65\.72"/, 'const FLOOR = null')); });
+  assert.deepEqual(L.oldTexts(s.roots.garden), files);
 });
 
 test('a machine taken back: a resumed conversation, a restarted session, a wake and what is installed go by "different", not "lower"', () => {

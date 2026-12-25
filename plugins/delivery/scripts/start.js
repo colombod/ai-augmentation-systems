@@ -1093,7 +1093,10 @@ function installForFolder(roleDir, { env = process.env, exec } = {}) {
   const entries = (listed && listed.plugins && listed.plugins[PLUGIN_ID]) || [];
   if (entries.some((e) => e && e.scope === 'local' && e.projectPath && path.resolve(e.projectPath) === path.resolve(roleDir))) return { ok: true, out: `${PLUGIN_ID} already installed for this folder` };
   const bin = env.DELIVERY_CLAUDE_BIN || 'claude';
-  const r = (exec || run)(bin, ['plugin', 'install', PLUGIN_ID, '--scope', 'local'], { cwd: roleDir, env, timeout: 180000 });
+  // while the machine is held on a version, a new folder gets that one (lib/version-target.js)
+  const at = require('./lib/version-target.js').forInstall(claudeConfigDir(env), { env, home: env.HOME || os.homedir() });
+  if (at.why) return { ok: false, out: at.why };
+  const r = (exec || run)(bin, ['plugin', 'install', PLUGIN_ID, '--scope', 'local'], { cwd: roleDir, env: { ...env, ...at.env }, timeout: 180000 });
   return r.ok ? { ok: true, out: `${PLUGIN_ID} installed for this folder only (local scope)` } : { ok: false, out: `${bin} plugin install ${PLUGIN_ID} --scope local failed in ${roleDir}: ${String(r.err || r.out).split('\n')[0].slice(0, 300)}` };
 }
 

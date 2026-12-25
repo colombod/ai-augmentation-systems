@@ -127,10 +127,13 @@ function main(args, { run = spawnSync, env: given = process.env, bin = testBin(g
   if (se.refused) { err(se.refused); return 2; }
   const p = plan(args, cwd, se.env, { outside, retired });
   if (p.error) { err(p.error); return 2; }
+  // offline (upgrade-teams.js, while the machine is held on a version): it has put the marketplace's copy on that version
+  const VT = require('./lib/version-target.js');
+  const home = given.HOME || require('os').homedir();
+  const at = offline ? { env: VT.NO_TRANSPORT } : args[0] === 'uninstall' ? { env: {} } : VT.forInstall(require('./lib/team-revive.js').configDirOf(given, home), { env: given, home });
+  if (at.why) { err(`refused: ${at.why}`); return 1; }
   out(`running in ${p.cwd}: ${bin} ${p.argv.join(' ')}`);
-  // offline (upgrade-teams.js, while the machine is held on a version): both verbs first renew the marketplace's copy, which
-  // would put it back on the newest; with no transport git leaves it as it is, and what it holds is installed
-  const r = run(bin, p.argv, { cwd: p.cwd, stdio: 'inherit', timeout: 180000, ...(offline ? { env: { ...process.env, GIT_ALLOW_PROTOCOL: 'none' } } : {}) });
+  const r = run(bin, p.argv, { cwd: p.cwd, stdio: 'inherit', timeout: 180000, env: { ...process.env, ...at.env } });
   return r.status === 0 ? 0 : (r.status || 1);
 }
 

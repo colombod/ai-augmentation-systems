@@ -68,26 +68,25 @@ function copyOf(config) {
   if (!m || !real(m.clone).startsWith(real(path.join(config, 'plugins', 'marketplaces')) + path.sep)) throw new Error('the marketplace is not a copy that Claude Code keeps from a git repository');
   return m;
 }
-// brings a commit into the copy: from a version kept here, else from the network
-function bring(m, commit, host) {
-  let why = null;
-  for (const from of [keptIn(host), 'origin', null]) {
-    try { RR().git(m.clone, ['cat-file', '-e', `${commit}^{commit}`]); return; } catch (err) { if (!from) throw new Error(`commit ${commit.slice(0, 12)} could not be fetched (${why})`); }
-    try { RR().git(m.clone, ['fetch', '--quiet', '--depth=1', '--no-tags', '--no-write-fetch-head', from, commit], 120e3); } catch (err) { why = first(err); }
-  }
-}
-// keeps a commit in the store of kept versions, one bare repository of its own
+// Keeps a commit in the store of kept versions, one bare repository of its own: from the marketplace's copy when that has
+// it, else from where the copy came from. The copy is only read: a commit fetched into it would hide the ones before it
+// from the look at what changed on main (lib/release-record.js holds).
 function keep(m, commit, host) {
-  bring(m, commit, host);
   const to = keptIn(host);
+  const ref = `refs/good/${commit}`;
   if (!fs.existsSync(path.join(to, 'HEAD'))) { fs.mkdirSync(to, { recursive: true }); RR().git(to, ['init', '--quiet', '--bare']); }
-  RR().git(to, ['fetch', '--quiet', '--depth=1', '--no-tags', '--no-write-fetch-head', m.clone, `+${commit}:refs/good/${commit}`], 120e3);
+  try { RR().git(to, ['cat-file', '-e', `${ref}^{tree}`]); return; } catch (err) { /* not kept yet */ }
+  let why = null;
+  for (const from of [() => m.clone, () => RR().git(m.clone, ['config', '--get', 'remote.origin.url']).trim()]) {
+    try { RR().git(to, ['fetch', '--quiet', '--depth=1', '--no-tags', '--no-write-fetch-head', from(), `+${commit}:${ref}`], 120e3); return; } catch (err) { why = first(err); }
+  }
+  throw new Error(`commit ${commit.slice(0, 12)} could not be fetched (${why})`);
 }
 // The files of an installed copy that are not as the commit has them; with fix they are put back, and what still differs
 // is returned. Claude Code reuses a cached copy of a version without looking at it. Its own two marks are left out.
-function unlike(m, commit, dir, fix = false) {
+function unlike(m, commit, dir, host, fix = false) {
   const index = path.join(os.tmpdir(), `delivery-index-${process.pid}`);
-  const g = (...a) => RR().git(dir, [`--git-dir=${path.join(m.clone, '.git')}`, `--work-tree=${dir}`, '-c', 'core.fileMode=false', '-c', 'core.autocrlf=false', ...a], 60e3, { GIT_INDEX_FILE: index });
+  const g = (...a) => RR().git(dir, [`--git-dir=${keptIn(host)}`, `--work-tree=${dir}`, '-c', 'core.fileMode=false', '-c', 'core.autocrlf=false', ...a], 60e3, { GIT_INDEX_FILE: index });
   const look = () => [g('diff', '--name-only'), g('clean', '-ndx', '-e', '/.in_use', '-e', '/.orphaned_at')].join('\n').split('\n').filter(Boolean);
   try {
     g('read-tree', `${commit}:${m.src}`);
@@ -99,17 +98,17 @@ function unlike(m, commit, dir, fix = false) {
   } finally { fs.rmSync(index, { force: true }); }
 }
 
-// Why the target cannot be gone to, or null: its commit is here, holds that version, and no folder has the same version
-// from another commit (the installer would do nothing there). Changes no install.
+// Why the target cannot be gone to, or null: its commit is kept here, holds that version, and no folder has the same
+// version from another commit (the installer would do nothing there). Changes no install, and not the marketplace's copy.
 function problem(config, t, host) {
   if (!FLOOR) return NO_FLOOR;
   try {
     const m = copyOf(config);
-    bring(m, t.commit, host);
-    const v = JSON.parse(RR().git(m.clone, ['show', `${t.commit}:${m.src}/.claude-plugin/plugin.json`])).version;
+    locked(host, () => keep(m, t.commit, host));
+    const v = JSON.parse(RR().git(keptIn(host), ['show', `${t.commit}:${m.src}/.claude-plugin/plugin.json`])).version;
     if (v !== t.version) return `commit ${t.commit.slice(0, 12)} holds version ${v}, not ${t.version}`;
     const TV = require('./team-versions.js');
-    const other = (TV.installs(config).entries || []).find((e) => e.version === t.version && e.sha !== t.commit && fs.existsSync(e.installPath || '') && unlike(m, t.commit, e.installPath).length);
+    const other = (TV.installs(config).entries || []).find((e) => e.version === t.version && e.sha !== t.commit && fs.existsSync(e.installPath || '') && unlike(m, t.commit, e.installPath, host).length);
     return other ? `${other.projectPath} has ${t.version} from another commit (${(other.sha || 'not recorded').slice(0, 12)}), and the installer does not tell two commits of one version apart: that commit needs a version number of its own` : null;
   } catch (err) { return first(err); }
 }
@@ -120,12 +119,25 @@ function aim(config, t, host) {
   if (why) return why;
   try {
     const m = copyOf(config);
+    try { RR().git(m.clone, ['cat-file', '-e', `${t.commit}^{commit}`]); } catch (err) { RR().git(m.clone, ['fetch', '--quiet', '--depth=1', '--no-tags', '--no-write-fetch-head', keptIn(host), t.commit], 120e3); }
     if (RR().git(m.clone, ['rev-parse', 'HEAD']) !== t.commit || RR().git(m.clone, ['status', '--porcelain'])) RR().git(m.clone, ['reset', '--quiet', '--hard', t.commit]);
     const TV = require('./team-versions.js');
     const dir = path.join(config, 'plugins', 'cache', TV.MARKETPLACE, TV.PLUGIN, t.version);
-    const off = fs.existsSync(dir) ? unlike(m, t.commit, dir, true) : [];
+    const off = fs.existsSync(dir) ? unlike(m, t.commit, dir, host, true) : [];
     return off.length ? `the installed files differ from commit ${t.commit.slice(0, 12)} (${off.slice(0, 3).join(', ')})` : null;
   } catch (err) { return first(err); }
+}
+
+// Both of claude's install verbs first renew the marketplace's copy, which would put it back on the newest: with no
+// transport git leaves it as it is, and what it holds is installed.
+const NO_TRANSPORT = { GIT_ALLOW_PROTOCOL: 'none' };
+// Asked by an install outside the upgrade (plugin-local.js by hand, start.js): { env } to add to the installer's, with the
+// marketplace's copy put on the target while one holds, or { why } when nothing may be installed.
+function forInstall(config, host = {}) {
+  const t = readTarget(host.env, host.home);
+  if (!t || t.ignored) return { env: {} };
+  const why = t.bad || aim(config, t, host);
+  return why ? { why } : { env: NO_TRANSPORT };
 }
 
 // For break glass in the job: after its opening, which carries target: { commit, version }, is on the record. -> why not, or null
@@ -180,7 +192,7 @@ const passed = (config, { snap, failed, at }, host = {}) => locked(host, () => {
     try {
       const m = copyOf(config);
       keep(m, e.sha, host);
-      const off = unlike(m, e.sha, e.installPath);
+      const off = unlike(m, e.sha, e.installPath, host);
       if (off.length) throw new Error(`its installed files differ from commit ${e.sha.slice(0, 12)}: ${off.slice(0, 3).join(', ')}`);
       g = { version: v, commit: e.sha, src: m.src, since: at, ran: 0 };
       out.push(`A copy of version ${v} is kept: every folder is on it.`);
@@ -208,4 +220,4 @@ function lastGood(now, host = {}) {
     .sort((a, b) => TV.compareVersions(b.version, a.version)).find(has) || { none: `no version earlier than ${now} has run here for an hour without a failure, so there is none to go back to` };
 }
 
-module.exports = { FLOOR, SOURCE, readTarget, wanted, problem, aim, setTarget, endTarget, openPass, passed, lastGood };
+module.exports = { FLOOR, SOURCE, readTarget, wanted, problem, aim, NO_TRANSPORT, forInstall, setTarget, endTarget, openPass, passed, lastGood };

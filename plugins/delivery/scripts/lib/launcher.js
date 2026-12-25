@@ -60,9 +60,10 @@ function resolveInstalledRoot({ project, atInstall, configDir }) {
 }
 
 // The files of a project that find the plugin and do not know the version the machine is held on yet: written by an older
-// version, or changed by hand. A target is set only when there is none.
+// version, changed by hand, or written while no version could be gone back to (FLOOR = null ignores every target). A target
+// is set only when there is none.
 const oldTexts = (root) => [LAUNCHER_REL, path.join('.delivery', 'watchdog', 'job.js'), path.join('.delivery', 'bin', 'role-gate.js')].map((f) => path.join(root, f))
-  .filter((f) => { try { return !fs.readFileSync(f, 'utf8').includes('function readTarget('); } catch (err) { return err.code !== 'ENOENT'; } });
+  .filter((f) => { try { const text = fs.readFileSync(f, 'utf8'); return !text.includes('function readTarget(') || /const FLOOR = null;/.test(text); } catch (err) { return err.code !== 'ENOENT'; } });
 
 const RESOLVER = `${SOURCE}\n${resolveInstalledRoot}`;
 
