@@ -335,9 +335,12 @@ function questionText(field, value, { product = null } = {}) {
     approvals: `Set the approval policy to: ${v}?`,
   }[field];
 }
-const YES = new Set(['yes', 'y', 'ok', 'okay', 'do it', 'go', 'go ahead', 'confirmed', 'agreed', 'approve', 'approved']);
-// the whole input, ignoring case, spaces and closing punctuation
-const affirmative = (text) => YES.has(String(text || '').normalize('NFKC').toLowerCase().replace(/[\s.!]+$/u, '').replace(/^\s+/, '').replace(/\s+/g, ' '));
+const YES = ['yes', 'yep', 'y', 'okay', 'ok', 'do it', 'go ahead', 'go for it', 'go', 'confirmed', 'agreed', 'approved', 'approve'];
+// the first word of each yes in an answer that holds nothing else ("Yes, go ahead."), whatever its case and punctuation; else []
+const affirmative = (text) => {
+  const t = String(text || '').normalize('NFKC').toLowerCase().replace(/[\s.,!]+/g, ' ').trim();
+  return new RegExp(`^(?:(?:${YES.join('|')})(?: |$))+$`).test(t) ? t.match(new RegExp(`\\b(?:${YES.join('|')})\\b`, 'g')).map((p) => p.split(' ')[0]) : [];
+};
 
 // the quote of a record, for the CLI to ask the judge before set
 function recordQuote(root, record, verifyRecord) {

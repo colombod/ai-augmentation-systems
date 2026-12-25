@@ -65,3 +65,12 @@ test('a hooks value the entries cannot stand beside is named, with who corrects 
   assert.equal(RH.hooksProblem(undefined), null);
   assert.equal(RH.hooksProblem({ Notification: 'x' }), null, 'an event the role gate does not use');
 });
+
+test('a folder prepared by an earlier version gets the question box in its hook when it is prepared again, once', () => {
+  const old = RH.entries('/p');
+  old.PreToolUse[0].matcher = '^(?:Bash|Monitor|PowerShell|mcp__.*[Mm]erge.*)$';
+  const { hooks } = RH.withRoleHooks(old, '/p');
+  assert.equal(hooks.PreToolUse.length, 1);
+  const m = new RegExp(hooks.PreToolUse[0].matcher);
+  assert.deepEqual(['AskUserQuestion', 'Bash', 'Read', 'PushNotification'].map((x) => m.test(x)), [true, true, false, false]);
+});

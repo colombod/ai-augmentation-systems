@@ -274,7 +274,7 @@ function items(f) {
   const out = [...stallItems(f)];
   const W = require('./waves.js');
   for (const s of f.queue) out.push(item(1, 'owner-step', 'owner_steps', s.id, `give the owner today's batch (owner-queue.js list): ${s.what}`, s.what, t));
-  for (const q of f.questions) out.push(item(1, 'owner-question', 'owner_questions', q.id, `put the question to the owner once, with options: ${q.text}`, q.text, t));
+  for (const q of f.questions) out.push(item(1, 'owner-question', 'owner_questions', q.id, q.put_at ? `wait for the owner's answer, do not ask again (it is offered in a box once their next message is answered): ${q.text}` : `put the question to the owner once, with options: ${q.text}`, q.text, t));
   const AN = require('./andon.js');
   for (const s of f.andon.stops) {
     const what = s.unreadable ? `a stop on ${s.row} could not be read: check it (bd show ${s.bead})` : `the ${s.areaName || s.area} area is stopped on ${s.row}: ${s.a3 ? `finish A3 ${s.a3.id}` : 'open the A3'} and route the linked fix (a3.js, andon.js show)`;
@@ -288,7 +288,7 @@ function items(f) {
     else if (a.status === 'observed' && a.owner === 'owner') {
       // the owner decides: the Chief of Staff asks in the question box and records it; the Delivery
       // Manager, who can run assumptions.js ack, acknowledges citing that record (Copilot 800)
-      out.push(item(3, 'owner-decision', 'decide_spike', ref, `ask the owner to decide on the result of ${a.id} of ${u.slug} in a question box (operator.js ask), record the answer scoped to ${u.spike}, then send the record to the Delivery Manager`, u.plain[0], t, [ref, u.spike]));
+      out.push(item(3, 'owner-decision', 'decide_spike', ref, `ask the owner to decide on the result of ${a.id} of ${u.slug} in a question box (operator.js ask with --approves for the options that let the work go on), record the answer scoped to ${u.spike}, then send the record to the Delivery Manager`, u.plain[0], t, [ref, u.spike]));
       out.push(item(3, 'unknown', 'decide', ref, `once the Chief of Staff sends the owner's record: assumptions.js ack ${u.spike} --result ${a.evidence} --decision '<the owner's decision>' --record <dec-id>`, u.plain[0], t, [ref, u.spike]));
     } else if (a.status === 'observed') {
       const fn = a.owner === 'product-manager' ? 'decide_pm' : 'decide';

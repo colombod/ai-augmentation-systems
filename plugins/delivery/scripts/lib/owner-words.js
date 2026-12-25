@@ -54,7 +54,8 @@ const ASKS = 'Do you want the team to stop now?';
 const shorten = (text, n = 200) => { const t = String(text || '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n)}...` : t; };
 const stopBox = (text) => JSON.stringify({ questions: [{ question: `You wrote: "${shorten(text)}". ${ASKS}`, header: 'Stop', multiSelect: false,
   options: [{ label: 'Yes, stop the team now', description: 'Every role stops, and stays down until you say Yes to resume' }, { label: 'No, go on', description: 'Nothing is stopped' }] }] });
-const isStopBox = (question) => String(question || '').endsWith(ASKS);
+// its whole form, whatever the words in it, with or without the product's name before it
+const isStopBox = (question) => new RegExp(`^(?:[^:"\\n]{1,80}: )?You wrote: "[^]*"\\. ${ASKS.replace('?', '\\?')}$`).test(String(question || ''));
 const askFirst = (quote) => `Ask the owner now with AskUserQuestion and exactly this input, then record the answer with --statement 'stop' if it is Yes: ${stopBox(quote)}`;
 
 // The record of an order to stop: whoever's words are the owner's by the store's rules, and no proof that a person typed

@@ -102,7 +102,7 @@ test('Copilot 800: an owner-decided result: the Chief of Staff asks the owner in
   const its = DP.latest(h.root, DP.today()).items.filter((x) => x.section === 3);
   const ask = its.find((x) => x.role === COS);
   const ack = its.find((x) => x.role === 'delivery-lead');
-  assert.match(ask.action, /^ask the owner to decide on the result of A-8 of vault in a question box \(operator\.js ask\), record the answer scoped to ex-vault-spike-a-8, then send the record to the Delivery Manager/);
+  assert.match(ask.action, /^ask the owner to decide on the result of A-8 of vault in a question box \(operator\.js ask with --approves for the options that let the work go on\), record the answer scoped to ex-vault-spike-a-8, then send the record to the Delivery Manager/);
   assert.match(ack.action, new RegExp(`^once the Chief of Staff sends the owner's record: assumptions\\.js ack ex-vault-spike-a-8 --result ${ev} --decision '<the owner's decision>' --record <dec-id>`));
   // the reason: assumptions.js refuses the Chief of Staff's own acknowledgement
   const own = h.bash(COS, `${h.script('assumptions.js')} ack ex-vault-spike-a-8 --result ${ev} --decision x --record dec-x`);

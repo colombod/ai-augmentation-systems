@@ -14,12 +14,37 @@ const path = require('path');
 const CONTRACT = 'delivery.confirmation/1';
 const CONTRACT_RE = /^delivery\.confirmation\/(0|[1-9]\d*)$/;
 
+// What came with a tapped answer besides the option: { note } the words the owner added, or typed in place of an option,
+// and { closed: true } for a box that Claude Code closed after a time with nobody there (afkTimeoutMs; an answer of a
+// person never carries it). Empty when there is neither. A tap that has one of them authorises nothing by itself.
+function besides(result, question) {
+  const a = (result && result.annotations && result.annotations[question]) || {};
+  const note = [a.notes, result && result.response].filter((x) => typeof x === 'string' && x.trim()).join('\n');
+  return { ...(note ? { note } : {}), ...(result && result.afkTimeoutMs !== undefined && result.afkTimeoutMs !== null ? { closed: true } : {}) };
+}
+// why a stored tap does not count by itself, or null
+function unread(asked) {
+  if (!asked || typeof asked !== 'object') return null;
+  if (asked.closed) return 'the question box closed by itself, so the owner did not choose';
+  return asked.note ? `the owner added words to the answer ("${String(asked.note).replace(/\s+/g, ' ').slice(0, 200)}")` : null;
+}
+// the same for a tap an older version stored without its note: read again from the transcript, while that is here
+function unreadThere(root, asked) {
+  try {
+    const { native_ref: ref, transcript_ref: at } = asked.provenance;
+    const { rec } = recordsOf(findTranscript(root, at.file), [ref.result_uuid]).get(ref.result_uuid);
+    const q = rec.toolUseResult.questions[Number(/#q(\d+)$/.exec(asked.event_id)[1])];
+    return unread(scrubDeep(besides(rec.toolUseResult, q.question)));
+  } catch (err) { return null; }
+}
+const ASK_AGAIN = 'Ask the owner again in a question box, with what they added written into the question, and record that answer';
+
 // The Claude Code form of a /1 record, built by the transcript reader from the harness's AskUserQuestion
 // tool_use and its tool_result. question_id and scope stay null: the capture cannot know them.
-function claudeCode({ question, choices, multiSelect, answer, toolUseId, assistantUuid, resultUuid, index, askedAt, answeredAt, file, line }) {
+function claudeCode({ question, choices, multiSelect, answer, toolUseId, assistantUuid, resultUuid, index, askedAt, answeredAt, file, line, more = {} }) {
   return {
     contract: CONTRACT,
-    question, choices, multi_select: multiSelect === true, answer,
+    question, choices, multi_select: multiSelect === true, answer, ...more,
     question_id: null, scope: null,
     event_id: `claude:${resultUuid}#q${index}`,
     asked_at: askedAt || null, answered_at: answeredAt || null,
@@ -154,6 +179,8 @@ function claudeAdapter(root, input, asked) {
   if ((shown.multiSelect === true) !== asked.multi_select) return refused('its multi_select differs from the transcript\'s');
   const given = tur.answers[shown.question];
   if (!same(given, asked.answer)) return refused(`its answer differs from the transcript's (${JSON.stringify(given === undefined ? null : scrub(given))})`);
+  const why = unread(besides(tur, shown.question));
+  if (why) return refused(`${why}. ${ASK_AGAIN}`);
   if (asked.asked_at !== (ask.rec.timestamp || null) || asked.answered_at !== (res.rec.timestamp || null)) return refused('its asked_at or answered_at differs from the transcript\'s');
   if (input.session_id && res.rec.sessionId && input.session_id !== res.rec.sessionId) return refused(`its session ${input.session_id} is not the transcript's (${res.rec.sessionId})`);
   // the question as the owner saw it: the stored one has home folders, addresses and keys taken out
@@ -162,4 +189,4 @@ function claudeAdapter(root, input, asked) {
 
 const ADAPTERS = Object.freeze({ 'claude-code': claudeAdapter });
 
-module.exports = { CONTRACT, CONTRACT_RE, claudeCode, majorOf, fieldsOf, check, findTranscript, ADAPTERS };
+module.exports = { CONTRACT, CONTRACT_RE, besides, unread, unreadThere, ASK_AGAIN, claudeCode, majorOf, fieldsOf, check, findTranscript, ADAPTERS };

@@ -92,11 +92,11 @@ function saysIt(text, action, roles, projects) {
   return new RegExp(`^(?:(?:please|yes|ok|okay)[,.:]? )*break (?:the )?glass[:,.]? ${action} (?:the )?${any(roles)} (?:of|for|in) ${any(projects)}(?:,? (?:now|please))*[.!]?$`, 'i').test(String(text).trim());
 }
 const place = (root, d) => { const h = homeOf(d); return root.startsWith(`${h}/`) ? `~${root.slice(h.length)}` : root; };
+const HOW = { start: ', once, within the hour, past the limits on starts?', stop: ' now? It is cut off in what it does, and stays down until the hour ends.', restart: ', once, within the hour, past the limits on starts? It is cut off in what it does.' };
 function question({ action, team, instance, root, why }, d) {
-  const what = `Break glass: ${action} the ${title(instance)} (${instance}) of ${team.project} (${place(root, d)})`;
-  const how = { start: ', once, within the hour, past the limits on starts?', stop: ' now? It is cut off in what it does, and stays down until the hour ends.', restart: ', once, within the hour, past the limits on starts? It is cut off in what it does.' }[action];
-  return `${what}${how} The session's reason: ${why}`;
+  return `Break glass: ${action} the ${title(instance)} (${instance}) of ${team.project} (${place(root, d)})${HOW[action]} The session's reason: ${why}`;
 }
+const isBox = (text) => Object.keys(HOW).some((a) => String(text).startsWith(`Break glass: ${a} the `) && String(text).includes(`)${HOW[a]} The session's reason: `));
 
 // ---- the session ----
 const words = (p) => { const a = Array.isArray(p.argv) ? p.argv.map(String) : []; return a.length === 1 ? a[0].split(/\s+/) : a; };
@@ -183,7 +183,7 @@ function judge(r, d = {}) {
   const twin = roots.some((x) => x !== root && names(x, teamAt(x)).some((n) => own.includes(n)));
   const says = saysIt(last.text, r.action, namesOf(team, instance), own);
   const a = last.asked;
-  const tapped = Boolean(a) && a.question === box && a.answer === 'Yes' && !a.multi_select && String(a.choices) === 'Yes,No';
+  const tapped = Boolean(a) && !require('./confirmation.js').unread(a) && a.question === box && a.answer === 'Yes' && !a.multi_select && String(a.choices) === 'Yes,No';
   if (!says && !tapped) return ask("the owner's latest message in this chat is not these words");
   if (says && twin) return ask('two projects here have that name');
   if (says && (last.background || (background && last.how === 'mid_turn'))) return ask('this session runs in the background, and there the owner answers the box');
@@ -426,4 +426,4 @@ function toldSince(root, since, d = {}) {
   return openings(d).filter((o) => Date.parse(o.at) >= since && [o.project, M.servingProject(teamAt(o.project))].some((x) => x && real(x) === real(root))).map(told);
 }
 
-module.exports = { open, toldSince, teamAt, HOUR, IDLE, REQUESTS, ACTIONS, judge, serve, servingJob, sessionsFrom, sessionAt, openings, spent, append, stoppedUntil, sentence, saysIt, namesOf, question, put, told, at, hm, first, ledgerFile, q };
+module.exports = { open, toldSince, teamAt, HOUR, IDLE, REQUESTS, ACTIONS, judge, serve, servingJob, sessionsFrom, sessionAt, openings, spent, append, stoppedUntil, sentence, saysIt, namesOf, question, isBox, put, told, at, hm, first, ledgerFile, q };

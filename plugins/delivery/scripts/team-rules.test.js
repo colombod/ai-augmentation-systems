@@ -207,7 +207,7 @@ test('A6: optional roles promise only what exists', () => {
 });
 
 test('ruling 3: briefs and the decision skill teach only the day-one operator commands; the rest is in docs/operator-reference.md', () => {
-  const DAY_ONE = new Set(['pending', 'find', 'record', 'ack', 'ask', 'answer', 'verify']);
+  const DAY_ONE = new Set(['pending', 'find', 'record', 'ack', 'ask', 'put', 'answer', 'verify']);
   const texts = [['decision skill', SKILL], ['team-rules', RULES], ...ROLES.map((id) => [id, roleText(id)])];
   for (const [name, text] of texts) {
     for (const m of text.matchAll(/operator\.js ([a-z]+)/g)) assert.ok(DAY_ONE.has(m[1]), `${name} teaches operator.js ${m[1]}`);
