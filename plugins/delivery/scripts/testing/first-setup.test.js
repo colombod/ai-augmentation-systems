@@ -1,5 +1,7 @@
 // The first setup CI runs for each release (first-setup.sh) and the checker of its run
 // (first-setup-proof.js), with made-up tools served from a temporary folder.
+require('./role-env.js').clearRoleEnv();
+require('./own-tmp.js');
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
