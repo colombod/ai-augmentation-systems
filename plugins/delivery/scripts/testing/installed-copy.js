@@ -111,5 +111,8 @@ async function runInstalled(root = PLUGIN_ROOT, write = (s) => process.stdout.wr
 module.exports = { installedCopy, filesOf, skipDifferences, runInstalled };
 
 if (require.main === module) {
-  runInstalled(process.argv[2] ? path.resolve(process.argv[2]) : PLUGIN_ROOT).then((code) => { process.exitCode = code; });
+  // as a command it runs the suite, so only inside what run-tests.js sealed, or what the owner recorded as unsealed
+  const R = require('./run-tests.js');
+  const no = process.env.DELIVERY_UNSEALED_TEST_RUN ? null : R.sealProblem({ sealActive: process.env.DELIVERY_SEAL_ACTIVE }) || R.networkProblem();
+  if (no) { process.stderr.write(`installed-copy: refused: not a sealed run (${no}). Run run-tests.js --installed. Nothing was run.\n`); process.exitCode = 2; } else runInstalled(process.argv[2] ? path.resolve(process.argv[2]) : PLUGIN_ROOT).then((code) => { process.exitCode = code; });
 }

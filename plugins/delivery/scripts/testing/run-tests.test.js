@@ -773,4 +773,47 @@ test('installed copy: a run cut short prints no result line; --installed takes n
   assert.deepStrictEqual(splitArgs(['--installed']).command, [process.execPath, path.join(__dirname, 'installed-copy.js')]);
   assert.throws(() => splitArgs(['--installed', 'x.test.js']), /whole suite/);
   assert.throws(() => splitArgs(['--installed', '--', 'true']), /whole suite/);
+  assert.throws(() => splitArgs(['--installed', '--keep-network-for-review']), /whole suite/);
+  // it is the plugin's own suite, so it is held to the private network as the plain run is
+  const { ownSuite } = require('./run-tests.js');
+  assert.equal(ownSuite(splitArgs(['--installed'])), true);
+  assert.equal(ownSuite(splitArgs([])), true);
+  assert.equal(ownSuite(splitArgs(['--', 'npm test'])), false);
+});
+
+test('installed copy: run directly outside a sealed run it is refused and runs nothing', () => {
+  const { NODE_TEST_CONTEXT, DELIVERY_UNSEALED_TEST_RUN, ...env } = process.env;
+  const r = require('child_process').spawnSync(process.execPath, [path.join(__dirname, 'installed-copy.js')], { env: { ...env, DELIVERY_SEAL_ACTIVE: 'not-the-token' }, encoding: 'utf8', timeout: 30000 });
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /installed-copy: refused: not a sealed run/);
+  assert.equal(r.stdout, '');
+});
+
+test('installed copy: a test file that exits non-zero fails the run and is named, though its tests passed', () => {
+  const r = copyRun({ 'scripts/a.test.js': [...ONE, 'process.exitCode = 3;'], 'scripts/b.test.js': ONE });
+  assert.equal(r.status, 1, r.out);
+  assert.ok(r.lines.includes('installed-copy: test "scripts/a.test.js" "(the file)" failed'), r.out);
+  assert.match(r.result, /files=2 missing=0 failed=1 unlisted-skips=0/);
+});
+
+test('installed copy: the files are what the checkout holds or would add, and without a checkout all there is', () => {
+  const fs = require('fs');
+  const os = require('os');
+  const { execFileSync } = require('child_process');
+  const { filesOf } = require('./installed-copy.js');
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'list-'));
+  const root = path.join(repo, 'plugins', 'delivery');
+  const put = (f) => { fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true }); fs.writeFileSync(path.join(root, f), 'x\n'); };
+  for (const f of ['tracked.js', 'gone.js', '.delivery/kept.md', 'node_modules/dep.js']) put(f);
+  try {
+    assert.deepEqual(filesOf(root).sort(), ['.delivery/kept.md', 'gone.js', 'tracked.js']);
+    const git = (...a) => execFileSync('git', a, { cwd: repo, stdio: 'pipe' });
+    git('init', '-q');
+    fs.writeFileSync(path.join(repo, '.gitignore'), 'ignored.log\nnode_modules/\n');
+    git('add', '-A');
+    fs.rmSync(path.join(root, 'gone.js'));
+    put('new.js');
+    put('ignored.log');
+    assert.deepEqual(filesOf(root).sort(), ['.delivery/kept.md', 'new.js', 'tracked.js']);
+  } finally { fs.rmSync(repo, { recursive: true, force: true }); }
 });
