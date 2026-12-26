@@ -11,9 +11,9 @@
 //      features the change is known to reach (lib/feature-checks.js), when they are few. A failure ends the run here;
 //   2. the product's whole test command (lib/test-command.js), one at a time on this host (lib/run-queue.js), bounded by
 //      team.json test_timeout_minutes. What features the change reaches never leaves a test out of it.
-// A test that failed is run once more alone, by its file, where the product says how (team.json test_files_command and
-// test_files): passing then, it counts and is recorded as flaky. One that still fails and fails on main too is named and
-// does not block.
+// When a few tests failed and pass alone (by their files, where the product says how: team.json test_files_command and
+// test_files), the whole command runs a second time; only when that passes do they count as flaky. A test that fails on
+// main too blocks like any other: the Delivery Manager can allow the head.
 //
 // The result is recorded per merged tree (lib/checks.js), and the push gate reads it (hooks/scripts/gate-push.js):
 //   pass    the whole suite passed. A run that says it ran no test is no pass; one whose count cannot be read goes by its
@@ -28,7 +28,7 @@ const { spawnSync } = require('child_process');
 const RR = require('./review-run.js');
 const T = require('./lib/test-command.js');
 const K = require('./lib/checks.js');
-const { startOf } = require('./lib/run-queue.js');
+const { startOf, runnerLives, ticketLives } = require('./lib/run-queue.js');
 
 const USAGE = "usage: check.js run [<commit>] [--in <checkout>] | check.js show [--in <checkout>] | check.js allow <full head sha> --reason '<why>' [--in <checkout>]";
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -79,8 +79,12 @@ function workshop({ top, head, folder, team, env, spawn, platform }) {
   const logs = path.join(folder, 'log');
   fs.mkdirSync(parent, { recursive: true });
   fs.mkdirSync(logs, { recursive: true });
-  // what a killed run left, and old logs
-  for (const d of fs.readdirSync(parent)) { const [pid, start] = d.split('-'); if (startOf(Number(pid)) !== start) fs.rmSync(path.join(parent, d), { recursive: true, force: true }); }
+  // what a killed run left, once its tests have ended too, and old logs
+  for (const d of new Set(fs.readdirSync(parent).map((f) => f.replace(/\.runner$/, '')))) {
+    const [pid, start] = d.split('-');
+    const left = path.join(parent, d);
+    if (startOf(Number(pid)) !== start && !runnerLives(`${left}.runner`)) for (const f of [left, `${left}.runner`]) fs.rmSync(f, { recursive: true, force: true });
+  }
   for (const f of fs.readdirSync(logs)) if (Date.now() - fs.statSync(path.join(logs, f)).mtimeMs > LOG_DAYS * 86400e3) fs.rmSync(path.join(logs, f), { force: true });
   const dir = path.join(fs.realpathSync(parent), `${process.pid}-${startOf(process.pid)}`);
   const genv = { ...RR.cleanEnv(env), GIT_CEILING_DIRECTORIES: path.dirname(dir), GIT_TERMINAL_PROMPT: '0' };
@@ -91,7 +95,7 @@ function workshop({ top, head, folder, team, env, spawn, platform }) {
   // tooling that failed: a full disk is told apart, since then nothing that follows says anything
   const must = (what, r) => { if (r.status === 0) return text(r); if (!roomFor()) throw new Stop('cannot', 'the disk is full'); throw new Stop('refused', `${what}: ${firstLine(r.stderr || r.stdout || (r.error && r.error.message))}`); };
   let branch = null;
-  const w = { dir, base: null, branch, tree: null };
+  const w = { dir, runner: `${dir}.runner`, base: null, branch, tree: null };
   w.clone = () => {
     if (!roomFor()) throw new Stop('cannot', 'the disk is full');
     fs.rmSync(dir, { recursive: true, force: true });
@@ -123,7 +127,7 @@ function workshop({ top, head, folder, team, env, spawn, platform }) {
   };
   w.at = (commit) => { must('the clone could not be checked out', git('checkout', '--quiet', '--force', '--detach', commit)); must('the clone could not be cleaned', git('clean', '-ffdxq')); };
   const minutes = RR.minutesOf(team);
-  const c = { dir };
+  const c = { dir, runner: `${dir}.runner` };
   // { code, text, late, log } of one command in the clone, sealed; its output goes to a log of its own
   w.exec = (command, label) => {
     const log = path.join(logs, `${short(head)}.${label}.log`);
@@ -140,49 +144,50 @@ function workshop({ top, head, folder, team, env, spawn, platform }) {
     if (r.status !== 0) throw new Stop('cannot', `no sandbox can be made here: ${firstLine(r.stderr || (r.error && r.error.message) || `exit ${r.status}`)}`);
   };
   w.minutes = minutes;
-  w.done = () => fs.rmSync(dir, { recursive: true, force: true });
+  w.files = () => (git('ls-files', '-z').stdout || '').split('\0').filter(Boolean);
+  w.done = () => { for (const f of [dir, c.runner]) fs.rmSync(f, { recursive: true, force: true }); };
   return w;
 }
 
-// Runs one command on the merged tree and settles its failures: { ok, why, ran, failed, flaky, on_main, clock }.
+// Runs one command on the merged tree: { ok, why, ran, failed, flaky, clock, log }.
 // tests: it is the product's test command, so a run of no test is no pass.
-function settle(w, command, label, { team, tests = false, say }) {
+function once(w, command, label, { team, tests }) {
   const r = w.exec(command, label);
   const report = T.testsReported(r.text);
   const clock = ([...r.text.matchAll(/^ci: clock (\S+)$/gm)].pop() || [])[1] || 'now';
-  const out = { ok: r.code === 0, why: null, ran: report ? report.ran : null, failed: [], flaky: [], on_main: [], clock, log: r.log };
+  const out = { ok: r.code === 0, why: null, ran: report ? report.ran : null, failed: [], files: [], flaky: [], clock, log: r.log };
   if (r.late) return { ...out, ok: false, why: `stopped after ${w.minutes} minutes (team.json test_timeout_minutes)` };
   if (r.code === 0) {
     if (tests && report && report.ran <= 0) return { ...out, ok: false, why: 'no test ran' };
     return { ...out, why: tests && !report ? 'how many tests ran could not be read from its output' : null };
   }
+  const found = failuresIn(r.text, w.dir, T.namedTestsOf(team, w.dir).patterns || ['**/*']);
+  return { ...out, failed: found.map((f) => f.name), files: [...new Set(found.map((f) => f.file))], why: found.length ? `${found.length} failing` : `exit ${r.code}` };
+}
+
+// once, and again whole when a few tests failed: a run that failed says nothing of what came after the failure, so only a
+// second whole run that passes makes the first failures flaky ones. Where a failing file can be run alone and fails
+// there too, the second run is spared.
+function settle(w, command, label, { team, tests = false, say }) {
+  const first = once(w, command, label, { team, tests });
+  if (first.ok || !first.failed.length || first.failed.length > AGAIN) return first;
   const how = T.namedTestsOf(team, w.dir);
-  const patterns = how.patterns || ['**/*'];
-  const first = failuresIn(r.text, w.dir, patterns);
-  out.failed = first.map((f) => f.name);
-  out.why = first.length ? `${first.length} failing` : `exit ${r.code}`;
-  const files = [...new Set(first.map((f) => f.file))];
-  // only a run that came to its end names every test that failed, and only named files can be run alone
-  if (how.problem || !report || !files.length || files.includes(null) || files.length > AGAIN || T.runnerProblem(w.dir, how.command)) return out;
-  const alone = (file, as) => {
-    const x = w.exec(`${how.command} ${RR.fileWord(file)}`, as);
-    const n = T.testsReported(x.text, [file]);
-    if (x.code === 0 && n && n.ran > 0) return { passed: true, failed: [] };
-    return { passed: false, failed: failuresIn(x.text, w.dir, patterns).filter((f) => f.file === file) };
-  };
-  say(`${first.length} failed; running ${files.join(', ')} once more alone`);
-  const still = files.flatMap((file, i) => { const a = alone(file, `${label}-again-${i + 1}`); return a.passed ? [] : a.failed.length ? a.failed : first.filter((f) => f.file === file); });
-  out.flaky = first.filter((f) => !still.some((s) => s.name === f.name)).map((f) => f.name);
-  if (still.length) {
-    w.at(w.base);
-    const old = new Set([...new Set(still.map((f) => f.file))].filter((f) => fs.existsSync(path.join(w.dir, f))).flatMap((f, i) => alone(f, `${label}-main-${i + 1}`).failed.map((x) => x.name)));
-    w.at(w.merged);
-    out.on_main = still.filter((f) => old.has(f.name)).map((f) => f.name);
+  if (!how.problem && !first.files.includes(null) && !T.runnerProblem(w.dir, how.command)) {
+    say(`${first.failed.length} failed; running ${first.files.join(', ')} alone`);
+    if (first.files.some((f, i) => w.exec(`${how.command} ${RR.fileWord(f)}`, `${label}-alone-${i + 1}`).code !== 0)) return first;
   }
-  out.failed = still.filter((f) => !out.on_main.includes(f.name)).map((f) => f.name);
-  out.ok = !out.failed.length;
-  out.why = out.ok ? null : `${out.failed.length} failing`;
-  return out;
+  say(`${first.failed.join('; ')} failed; running all of it once more`);
+  w.at(w.merged);
+  const second = once(w, command, `${label}-again`, { team, tests });
+  return second.ok ? { ...second, flaky: first.failed } : second;
+}
+
+// The documents outside docs/ that the clone's test files name: what a push of documents alone would leave untested.
+function namedDocs(dir, files, patterns) {
+  const docs = files.filter((f) => T.DOC.test(f) && !/^docs\//i.test(f));
+  const isTest = (f) => (patterns ? T.isTestFile(f, patterns) : /(?:^|\/)(?:tests?|__tests__|spec)\/|(?:^|[._-])(?:test|spec)[._-]/i.test(f));
+  const text = docs.length ? files.filter((f) => isTest(f) && !T.DOC.test(f)).slice(0, 2000).map((f) => { try { return fs.readFileSync(path.join(dir, f), 'utf8'); } catch (err) { return ''; } }).join('\n') : '';
+  return docs.filter((f) => text.includes(path.posix.basename(f)));
 }
 
 function run(o, ctx) {
@@ -200,14 +205,13 @@ function run(o, ctx) {
   const headTree = ask('rev-parse', `${head}^{tree}`);
   const w = workshop({ top, head, folder, team, env, spawn, platform });
   const began = Date.now();
-  const rec = { head, head_tree: headTree, tree: null, base: null, command: null, clock: null, result: null, ran: null, failed: [], flaky: [], on_main: [], why: null, seconds: 0, quick_seconds: null, by, at: null };
+  const rec = { head, head_tree: headTree, tree: null, base: null, command: null, clock: null, result: null, ran: null, failed: [], flaky: [], why: null, seconds: 0, quick_seconds: null, by, at: null };
   const seconds = (since) => Math.round((Date.now() - since) / 1000);
   let turn = null;
   let waited = 0;
   const take = (s, label) => {
     rec.failed.push(...s.failed);
     rec.flaky.push(...s.flaky.filter((x) => !rec.flaky.includes(x)));
-    rec.on_main.push(...s.on_main.filter((x) => !rec.on_main.includes(x)));
     if (!s.ok) { say(`check: the output is in ${s.log}`); throw new Stop('fail', `${label}: ${s.why}`); }
   };
   try {
@@ -216,11 +220,17 @@ function run(o, ctx) {
     const t = T.testCommandOf(w.dir, team, { platform });
     if (t.problem) throw new Stop('cannot', `${t.problem}. ${T.FIX}`);
     rec.command = t.command;
-    const known = K.read(folder).filter((r) => r.tree === w.tree && r.command === t.command).pop();
+    const before = K.read(folder);
+    const known = before.filter((r) => r.tree === w.tree && r.command === t.command).pop();
     if (known && known.result === 'pass') {
-      if (known.head !== head) K.write(folder, { ...known, head, head_tree: headTree });
+      // the newest of all again: with another main these files may have failed since
+      K.write(folder, { ...known, head, head_tree: headTree, base: w.base, by, at: new Date().toISOString() });
       say(`check: pass: these same files, merged into ${w.branch} ${short(w.base)}, already passed at ${known.at}; nothing was run again.`);
       return 0;
+    }
+    if (!before.length && team && team.tested_docs === undefined) {
+      const docs = namedDocs(w.dir, w.files(), T.namedTestsOf(team, w.dir).patterns);
+      if (docs.length) say(`check: the tests name documents outside docs/ (${docs.slice(0, 5).join(', ')}${docs.length > 5 ? ` and ${docs.length - 5} more` : ''}), and a push of documents alone goes without a test run. If a test reads them, the Delivery Manager says so once: team-role.js set-tested-docs '<pattern>' --like ${docs[0]} (or none).`);
     }
     w.sandbox();
     let need = { none: true };
@@ -242,7 +252,7 @@ function run(o, ctx) {
     rec.quick_seconds = quick.size ? seconds(from) : null;
     if (quick.size) say(`check: the quick part passed in ${rec.quick_seconds}s; the whole suite follows.`);
     const asked = Date.now();
-    turn = queue.take(`the tests of ${path.basename(top)}${by ? ` for ${by}` : ''}`, { env, say: (l) => say(`check: ${l}`) });
+    try { turn = queue.take(`the tests of ${path.basename(top)}${by ? ` for ${by}` : ''}`, { env, runner: w.runner, say: (l) => say(`check: ${l}`) }); } catch (err) { throw new Stop('cannot', `the queue of test runs cannot be kept: ${firstLine(err.message)}`); }
     waited = Date.now() - asked;
     // the wait can be long: main as it is when the turn comes; the quick part left files in the clone
     if (!w.merge()) w.at(w.merged);
@@ -264,17 +274,17 @@ function run(o, ctx) {
   }
   Object.assign(rec, { tree: w.tree, base: w.base, seconds: Math.round((Date.now() - began - waited) / 1000), at: new Date().toISOString() });
   try { K.write(folder, rec); } catch (err) { say(`check: this result could not be recorded (${firstLine(err.message)}).`); }
-  if (rec.flaky.length) say(`check: failed once and passed alone (flaky): ${rec.flaky.join('; ')}`);
-  if (rec.on_main.length) say(`check: fails on ${w.branch} too, so it does not block: ${rec.on_main.join('; ')}`);
+  if (rec.flaky.length) say(`check: failed once and passed when all of it ran again (flaky): ${rec.flaky.join('; ')}`);
   if (rec.failed.length) say(`check: failing: ${rec.failed.slice(0, 20).join('; ')}${rec.failed.length > 20 ? ` and ${rec.failed.length - 20} more` : ''}`);
   say(`check: ${rec.result}: ${short(head)}${w.base ? ` merged into ${w.branch} ${short(w.base)}` : ''}, ${rec.ran === null ? '' : `${rec.ran} tests, `}${rec.seconds}s${rec.why ? `: ${rec.why}` : ''}`);
+  if (rec.failed.length) say(`check: if the cause is not this change (${w.branch} fails too, say), tell the Delivery Manager, who can let this head go: check.js allow ${head} --reason '<why>'`);
   return EXIT[rec.result];
 }
 
 function show({ say, folder, env }) {
   const Q = require('./lib/run-queue.js');
   let waiting = [];
-  try { waiting = fs.readdirSync(Q.dirOf(env)).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(fs.readFileSync(path.join(Q.dirOf(env), f), 'utf8'))).filter((t) => Q.startOf(t.pid) === t.start).sort((a, b) => a.at - b.at); } catch (err) { waiting = []; }
+  try { waiting = fs.readdirSync(Q.dirOf(env)).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(fs.readFileSync(path.join(Q.dirOf(env), f), 'utf8'))).filter(ticketLives).sort((a, b) => a.at - b.at); } catch (err) { waiting = []; }
   say(waiting.length ? 'Whole test runs on this machine, one at a time:' : 'No whole test run is waiting or running on this machine.');
   waiting.forEach((t, i) => say(`  ${i ? `place ${i + 1}` : 'running'}: ${t.what} (process ${t.pid}, asked at ${new Date(t.at).toISOString()})`));
   for (const r of K.read(folder).slice(-10)) say(`${r.result} ${short(r.head)} at ${r.at}${r.by ? ` by ${r.by}` : ''}: ${r.ran === null ? 'tests not counted' : `${r.ran} tests`}, ${r.seconds}s${r.flaky.length ? `, flaky: ${r.flaky.join('; ')}` : ''}${r.failed.length ? `, failing: ${r.failed.slice(0, 5).join('; ')}` : ''}${r.why ? ` (${r.why})` : ''}`);

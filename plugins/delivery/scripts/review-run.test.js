@@ -216,10 +216,19 @@ test('review-run test: a whole run takes its turn on this host and gives it back
   delete env.DELIVERY_SEAL_ACTIVE; delete env.DELIVERY_SEALED_RUN; delete env.DELIVERY_UNSEALED_TEST_RUN;
   main(['checkout', '7', first], { env, cwd: roleDir, roleDir, team, ...capture() });
   const order = [];
-  const spawn = (cmd, args, o) => (cmd === 'git' ? require('child_process').spawnSync(cmd, args, o) : (order.push('tests'), { status: 0 }));
+  let args = [];
+  const spawn = (cmd, a, o) => (cmd === 'git' ? require('child_process').spawnSync(cmd, a, o) : (order.push('tests'), args = a, { status: 0 }));
   const queue = { take: (what) => { order.push(what); return { release: () => order.push('released') }; } };
   main(['test', '7'], { env, cwd: roleDir, roleDir, team, spawn, queue, ...capture(), platform: 'linux' });
   assert.deepEqual(order, ['the review of pull request 7', 'tests', 'released']);
+  // the runner is told where to say that it runs, for whoever asks after this process was killed
+  assert.match(args.join(' '), /--runner-file=\S+pr-7\.runner /);
+  // a queue that cannot be kept is said, and the review goes on
+  order.length = 0;
+  const c = capture();
+  main(['test', '7'], { env, cwd: roleDir, roleDir, team, spawn, queue: { take: () => { throw new Error('EACCES: permission denied'); } }, ...c, platform: 'linux' });
+  assert.deepEqual(order, ['tests']);
+  assert.match(c.lines.join('\n'), /queue.*EACCES.*does not wait/);
   order.length = 0;
   main(['test', '7'], { env: { ...env, DELIVERY_SEAL_ACTIVE: 'x' }, cwd: roleDir, roleDir, team, spawn, queue, ...capture(), platform: 'linux' });
   assert.deepEqual(order, ['tests']);
@@ -652,6 +661,28 @@ test('set-named-tests writes both values after checking them against the product
   const team = JSON.parse(fs.readFileSync(file, 'utf8'));
   assert.deepEqual([team.test_files_command, team.test_files], ['pytest', ['tests/**/*_test.py', 'readme']]);
   assert.equal(G(project, 'status', '--porcelain', '--', '.delivery/team/team.json'), '');
+});
+
+test('set-tested-docs adds a pattern checked against a real document; none says that no test reads one', () => {
+  const { setTestedDocs } = require('./team-role.js');
+  const roles = [{ id: 'delivery-lead', brief: 'delivery/delivery-lead', host: 'pc', model: 'opus' }];
+  const project = repo({ '.delivery/team/team.json': JSON.stringify({ project: 'p', prefix: 'x', bd_host: 'pc', roles }), '.delivery/team/hosts.json': '{ "hosts": { "pc": { "kind": "pc", "bd": "native", "headless": false, "desktop_apps": true } } }' });
+  G(project, 'init', '-q', '-b', 'main'); G(project, 'config', 'user.name', 't'); G(project, 'config', 'user.email', 't@t'); G(project, 'add', '-A'); G(project, 'commit', '-qm', 'one');
+  const file = path.join(project, '.delivery', 'team', 'team.json');
+  const now = () => JSON.parse(fs.readFileSync(file, 'utf8')).tested_docs;
+  for (const [p, like, re] of [['', 'a.md', /pattern/], ['prompts/**', undefined, /like/], ['prompts/**', 'docs/a.md', /like.*does not match/], ['src/**', 'src/a.js', /like.*not a document/]]) {
+    const r = setTestedDocs(project, p, { like });
+    assert.equal(r.code, 1, p);
+    assert.match(r.out, re);
+  }
+  assert.equal(now(), undefined);
+  assert.equal(setTestedDocs(project, 'prompts/**', { like: 'prompts/a/b.md' }).code, 0);
+  const cli = require('child_process').spawnSync(process.execPath, [path.join(__dirname, 'team-role.js'), 'set-tested-docs', 'README.md', '--like', 'README.md', '--project', project], { cwd: project, encoding: 'utf8' });
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.deepEqual(now(), ['prompts/**', 'README.md']);
+  assert.match(setTestedDocs(project, 'README.md', { like: 'README.md' }).out, /nothing to change/);
+  assert.equal(setTestedDocs(project, 'none').code, 0);
+  assert.deepEqual(now(), []);
 });
 
 test('set-named-tests: an unknown or unreadable product is refused, and a change made while it is read is kept', () => {

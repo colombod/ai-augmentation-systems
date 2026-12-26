@@ -638,6 +638,13 @@ test('the network is kept only by the word on the command line, from review-run.
   assert.equal(R.splitArgs(['--', R.KEEP_NETWORK, 'npm', 'test']).keepNetwork, undefined);
   assert.equal(R.splitArgs(['--', `npm test ${R.KEEP_NETWORK}`]).keepNetwork, undefined);
   assert.throws(() => R.splitArgs([R.KEEP_NETWORK]), /goes with -- <command>/);
+  // the file a run says in that it runs is this runner's own word too, and never the sealed child's
+  assert.equal(R.splitArgs(['--runner-file=/s/r', '--', 'npm test']).runnerFile, '/s/r');
+  assert.throws(() => R.splitArgs(['--runner-file=/s/r']), /goes with -- <command>/);
+  const mark = path.join(fs.mkdtempSync(path.join(require('os').tmpdir(), 'mark-')), 'r');
+  const ran = require('child_process').spawnSync(process.execPath, [path.join(__dirname, 'run-tests.js'), `--runner-file=${mark}`, '--', 'true'], { encoding: 'utf8' });
+  assert.equal(ran.status, 0, ran.stderr);
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(mark, 'utf8'))), ['pid', 'start']);
   // review-run asking for another product's command: allowed
   assert.equal(R.keepNetworkProblem(['npm ci && npm test'], { parent: reviewRun }), null);
   assert.equal(R.keepNetworkProblem(['npm test'], { parent: fs.realpathSync(path.join(__dirname, '..', 'check.js')) }), null, 'a builder\'s own run before a push');

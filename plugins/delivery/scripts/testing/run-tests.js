@@ -77,6 +77,9 @@ function runNamed(files) {
 // review-run.js and check.js alone may ask for this, for another product's test command whose install step needs the
 // network. It is a word on this runner's own command line, before the --: no environment variable and no
 // product setting can turn it on, and a command after the -- that holds it is only that command's word.
+// where this process writes { pid, start } of itself, for whoever must know that it runs after the script that started
+// it was killed (lib/run-queue.js)
+const RUNNER_FILE = '--runner-file=';
 const KEEP_NETWORK = '--keep-network-for-review';
 // Another product's code, run for a review: it may write only to its own checkout and temporary space.
 // It sees the system's program directories read-only, an empty home and nothing else of the host, and the
@@ -92,9 +95,11 @@ function splitArgs(argv) {
   let clock = null;
   let command = null;
   let keepNetwork = false;
+  let runnerFile = null;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--') { command = argv.slice(i + 1); break; }
     if (argv[i] === KEEP_NETWORK) keepNetwork = true;
+    else if (argv[i].startsWith(RUNNER_FILE)) runnerFile = argv[i].slice(RUNNER_FILE.length);
     else if (argv[i].startsWith(ISOLATE)) isolate = argv[i].slice(ISOLATE.length);
     else if (argv[i].startsWith(READ_PATH)) read.push(argv[i].slice(READ_PATH.length));
     else if (argv[i] === '--clock') clock = argv[++i];
@@ -105,9 +110,10 @@ function splitArgs(argv) {
   if (command !== null && !command.length) throw new Error('-- needs the command to run after it');
   if (command !== null && rest.length) throw new Error(`only --clock goes before -- <command>; ${rest.join(' ')} is for node --test`);
   if (keepNetwork && command === null) throw new Error(`${KEEP_NETWORK} goes with -- <command>`);
+  if (runnerFile !== null && command === null) throw new Error(`${RUNNER_FILE}<file> goes with -- <command>`);
   if (isolate !== null && (command === null || !path.isAbsolute(isolate))) throw new Error(`${ISOLATE}<absolute checkout> goes with -- <command>`);
   if (read.length && isolate === null) throw new Error(`${READ_PATH} goes with ${ISOLATE}`);
-  const kept = { ...(keepNetwork ? { keepNetwork: true } : {}), ...(isolate !== null ? { isolate: { checkout: isolate, read } } : {}) };
+  const kept = { ...(runnerFile !== null ? { runnerFile } : {}), ...(keepNetwork ? { keepNetwork: true } : {}), ...(isolate !== null ? { isolate: { checkout: isolate, read } } : {}) };
   return command === null ? { clock, rest } : { clock, rest, command, ...kept };
 }
 
@@ -384,7 +390,8 @@ if (require.main === module && process.argv[2] === NAMED_FILES_ONLY) {
   // repositories in them each run, which filled a 39 GB disk over a day of runs. The suite gets a
   // temporary directory of its own, removed when it ends.
   const os = require('os');
-  const { clock, rest, command, keepNetwork, isolate } = splitArgs(process.argv.slice(2));
+  const { clock, rest, command, keepNetwork, isolate, runnerFile } = splitArgs(process.argv.slice(2));
+  if (runnerFile) fs.writeFileSync(runnerFile, JSON.stringify({ pid: process.pid, start: require('../lib/run-queue.js').startOf(process.pid) }));
   const cap = caps(process.env);
   const named = command ? [] : namedFiles(rest);
   const files = command || named.length ? [] : process.env.DELIVERY_TEST_FILES ? process.env.DELIVERY_TEST_FILES.split(path.delimiter) : testFiles(root);
@@ -434,7 +441,7 @@ if (require.main === module && process.argv[2] === NAMED_FILES_ONLY) {
       }
       // the sealed child is not review-run's child: the word stays out of its command line
       // nor are the isolation words: the sealed child is already inside what they ask for
-      const own = process.argv.slice(2).filter((a, i, all) => { const dash = all.indexOf('--'); return (dash >= 0 && i > dash) || !(a.startsWith(ISOLATE) || a.startsWith(READ_PATH)); });
+      const own = process.argv.slice(2).filter((a, i, all) => { const dash = all.indexOf('--'); return (dash >= 0 && i > dash) || !(a.startsWith(ISOLATE) || a.startsWith(READ_PATH) || a.startsWith(RUNNER_FILE)); });
       const at = own.indexOf(KEEP_NETWORK);
       if (keepNetwork) own.splice(at, 1);
       let sealedAs;

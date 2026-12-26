@@ -47,10 +47,29 @@ test('a later ticket never goes before an earlier one, also when the clock went 
   assert.throws(() => Q.take('second', { env, say() {}, sleep: () => { throw new Error('waits'); } }), /waits/);
 });
 
-test('a queue that cannot be kept is said and holds nobody up', () => {
+test('a queue that cannot be kept ends the wait at once with its reason, a lock left in it or not', { skip: process.getuid && process.getuid() === 0 && 'an administrator writes everywhere' }, () => {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'queue-')), 'f');
   fs.writeFileSync(file, '');
-  const said = [];
-  Q.take('me', { env: { XDG_STATE_HOME: file }, say: (l) => said.push(l), sleep: assert.fail }).release();
-  assert.match(said[0], /queue/);
+  assert.throws(() => Q.take('me', { env: { XDG_STATE_HOME: file }, say: assert.fail, sleep: () => assert.fail('it waited') }), /ENOTDIR|EEXIST/);
+  for (const lock of [false, true]) {
+    const env = stateEnv();
+    fs.mkdirSync(Q.dirOf(env), { recursive: true });
+    if (lock) fs.writeFileSync(path.join(Q.dirOf(env), '.lock'), '');
+    fs.chmodSync(Q.dirOf(env), 0o555);
+    try { assert.throws(() => Q.take('me', { env, say: assert.fail, sleep: () => assert.fail('it waited') }), /EACCES/); } finally { fs.chmodSync(Q.dirOf(env), 0o755); }
+  }
+});
+
+test('a killed run whose tests still run holds the turn until they end', () => {
+  const env = stateEnv();
+  const runner = path.join(Q.checksDir(env), 'r.runner');
+  ticket(env, 1000, { pid: 2 ** 22 + 7, start: '1', what: 'killed', runner });
+  const tests = spawn('sleep', ['60'], { stdio: 'ignore' });
+  try {
+    fs.writeFileSync(runner, JSON.stringify({ pid: tests.pid, start: Q.startOf(tests.pid) }));
+    let naps = 0;
+    const mine = Q.take('me', { env, say: () => {}, sleep: () => { naps += 1; fs.writeFileSync(runner, JSON.stringify({ pid: tests.pid, start: 'over' })); } });
+    assert.equal(naps, 1);
+    mine.release();
+  } finally { tests.kill('SIGKILL'); }
 });

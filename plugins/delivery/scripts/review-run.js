@@ -208,7 +208,7 @@ const isolated = (env, platform) => platform !== 'win32' && !(env.DELIVERY_SEAL_
 // the head's code runs elsewhere than Windows through the sealed runner (below)
 function shellOf(c, team, env, platform, command) {
   return platform === 'win32' ? { cmd: env.ComSpec || 'cmd.exe', args: ['/d', '/s', '/c', `"${command}"`] }
-    : { cmd: process.execPath, args: [path.join(__dirname, 'testing', 'run-tests.js'), `--isolate-review=${c.dir}`, ...readPaths(team, env).map((p) => `--read-path=${p}`), ...(keepsNetwork(command) ? ['--keep-network-for-review'] : []), '--', command] };
+    : { cmd: process.execPath, args: [path.join(__dirname, 'testing', 'run-tests.js'), `--isolate-review=${c.dir}`, ...(c.runner ? [`--runner-file=${c.runner}`] : []), ...readPaths(team, env).map((p) => `--read-path=${p}`), ...(keepsNetwork(command) ? ['--keep-network-for-review'] : []), '--', command] };
 }
 const headOf = (c, spawn, env) => {
   const at = spawn('git', ['-c', 'safe.bareRepository=explicit', `--git-dir=${path.join(c.dir, '.git')}`, 'rev-parse', 'HEAD'], { env: cleanEnv(env), encoding: 'utf8', timeout: 30e3, cwd: c.scratch });
@@ -277,7 +277,11 @@ function test(pr, names, ctx) {
   out(`review-run: ${t.command} (${t.source}) in review/pr-${pr} at ${sha}`);
   const clean = unchanged(c, spawn, env);
   // one whole run at a time on this host (lib/run-queue.js); a run inside a seal is part of the run that made it
-  const turn = isTestRun(env) ? { release() {} } : queue.take(`the review of pull request ${pr}`, { env, say: (l) => out(`review-run: ${l}`) });
+  let turn = { release() {} };
+  if (!isTestRun(env)) {
+    c.runner = path.join(c.scratch, `pr-${pr}.runner`);
+    try { turn = queue.take(`the review of pull request ${pr}`, { env, runner: c.runner, say: (l) => out(`review-run: ${l}`) }); } catch (e) { out(`review-run: the queue of test runs cannot be kept (${e.message.split('\n')[0]}), so this run does not wait for others`); }
+  }
   const started = Date.now();
   const minutes = minutesOf(team);
   const win = platform === 'win32';
