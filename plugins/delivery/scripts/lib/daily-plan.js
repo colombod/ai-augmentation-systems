@@ -572,7 +572,10 @@ function brief(f, { prev, limit = 12 } = {}) {
   const served = f.served || { held: [], unread: [] };
   const held = [...f.queue.filter((x) => x.refusal), ...served.held];
   for (const s of held.slice(0, 2)) waits.push(`your yes for: ${s.product ? `${s.product}: ` : ''}${s.what}${s.chat ? `, in ${s.chat}` : ''} (open ${require('./owner-queue.js').age(s.at, f.now)})`);
-  if (held.length > 2) waits.push(`${held.length - 2} more held for your yes`);
+  // the rest is a count, with each chat they wait in once
+  const rest = held.slice(2);
+  const inChats = [...new Set(rest.map((s) => s.chat || s.where).filter(Boolean))];
+  if (rest.length) waits.push(`${rest.length} more held for your yes${inChats.length ? `, in ${inChats.join(' and ')}` : ''}`);
   if (f.questions.length) waits.push(`${plural(f.questions.length, 'decision')} for you`);
   // a served product's queue that cannot be read is said on the same line, so no limit on lines drops it
   const unread = served.unread.length ? `; whether ${served.unread.join(', ')} holds a step for you could not be read` : '';
