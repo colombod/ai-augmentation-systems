@@ -52,3 +52,21 @@ jobs:
       # of the next month on every branch at once.
       - name: Run test suite in another month
         run: node plugins/delivery/scripts/testing/run-tests.js --clock "$(date -u -d '+45 days' +%Y-%m-%dT12:00:00Z)"
+
+  # What a machine installs is what was tested: the whole suite again, from a copy of the plugin's folder laid out
+  # as an install, with nothing above it. Its log ends with one "installed-copy: result" line.
+  installed:
+    name: installed copy of the plugin
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install bubblewrap
+        run: sudo apt-get update -q && sudo apt-get install -y -q bubblewrap
+
+      - name: Run test suite from an installed copy
+        run: node plugins/delivery/scripts/testing/run-tests.js --installed

@@ -388,12 +388,12 @@ function administratorsOwn(file, { stat = fs.statSync } = {}) {
 // Runs that git in the project root with an environment given here: none of the command's GIT_ variables (they
 // point git at another repository), its HOME or its PATH, and with replace refs off (`git replace <committed blob>
 // <edited blob>` made HEAD show the edited file with no commit). -> (root, args) => { status, stdout, stderr }
-function gitRunner(bin, { home = () => os.userInfo().homedir } = {}) {
+function gitRunner(bin, { home = () => os.userInfo().homedir, timeout = 10000 } = {}) {
   let h = null;
   try { h = home(); } catch (err) { h = null; }
   const env = { PATH: `${path.dirname(bin)}${path.delimiter}/usr/bin${path.delimiter}/bin`, LC_ALL: 'C', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', GIT_NO_REPLACE_OBJECTS: '1', ...(h ? { HOME: h } : {}) };
   return (root, args) => {
-    const r = require('child_process').spawnSync(bin, args, { cwd: root, encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'], env });
+    const r = require('child_process').spawnSync(bin, args, { cwd: root, encoding: 'utf8', timeout, stdio: ['ignore', 'pipe', 'pipe'], env });
     return { status: r.error ? null : r.status, stdout: String(r.stdout || ''), stderr: r.error ? String(r.error.message) : String(r.stderr || '') };
   };
 }

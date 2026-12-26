@@ -133,12 +133,14 @@ test('README "Install": the marketplace commands and what is needed', () => {
 // 04ho.2: an install for every project on the machine was shown with no word of its scope, and the owner
 // removed it (dec-chief-of-staff-000157). Every install line of the plugin names its scope in plain words,
 // and the one shown first, the recommended one, installs for one folder only.
-const ROOT_README = fs.readFileSync(path.join(PLUGIN_ROOT, '..', '..', 'README.md'), 'utf8');
+// The repository's own README is no part of the plugin: an installed copy has none, so only its own test reads it.
+const ROOT_README = path.join(PLUGIN_ROOT, '..', '..', 'README.md');
+const IN_REPOSITORY = { skip: !fs.existsSync(path.join(PLUGIN_ROOT, '..', '..', '.claude-plugin', 'marketplace.json')) && 'not a checkout of the repository' };
 const SCOPE_WORDS = /this folder only|for this folder|one folder|every project on this machine/i;
 // any spelling of the install: claude plugin install, plugin i, /plugin install, with or without @marketplace
 const installLines = (text) => text.split('\n').filter((l) => /plugin\s+(install|i)\s+(--\S+\s+)*delivery(@ai-augmentation-systems)?\b/.test(l));
-test('04ho.2: every install line in the READMEs and the quick start names its scope; the first installs for one folder', () => {
-  for (const [name, text] of [['README.md', README], ['../../README.md', ROOT_README], ['docs/quickstart.md', QUICKSTART]]) {
+function scopesNamed(docs) {
+  for (const [name, text] of docs) {
     const lines = installLines(text);
     assert.ok(lines.length, `${name} shows an install line`);
     for (const l of lines) assert.match(l, SCOPE_WORDS, `${name}: "${l.trim()}" names its scope`);
@@ -148,20 +150,33 @@ test('04ho.2: every install line in the READMEs and the quick start names its sc
     for (const l of lines.filter((x) => /--scope user|^\s*-?\s*`?\/plugin install/.test(x))) assert.match(l, /every project on this machine/i, `${name}: "${l.trim()}" says it is for every project`);
     for (const l of lines.filter((x) => /--scope project/.test(x))) assert.match(l, /shared with everyone who uses the folder/i, `${name}: "${l.trim()}" says project scope is shared`);
   }
-  // the owner's rule: per folder only, so no document offers an install for every project
-  const doc = (f) => fs.readFileSync(path.join(__dirname, '..', 'docs', f), 'utf8');
-  assert.doesNotMatch(doc('team-runtime-readme.md'), /--scope user|\/plugin install delivery/);
-  for (const [name, text] of [['README.md', README], ['../../README.md', ROOT_README], ['docs/quickstart.md', doc('quickstart.md')]]) {
+}
+const noneForEveryProject = (docs) => {
+  for (const [name, text] of docs) {
     assert.doesNotMatch(text, /--scope user|\/plugin install delivery|every project on this machine/i, `${name} offers no install for every project`);
     assert.match(text, /never installed for all projects/, `${name} says so`);
   }
+};
+test('04ho.2: every install line in the README and the quick start names its scope; the first installs for one folder', () => {
+  scopesNamed([['README.md', README], ['docs/quickstart.md', QUICKSTART]]);
+  // the owner's rule: per folder only, so no document offers an install for every project
+  const doc = (f) => fs.readFileSync(path.join(__dirname, '..', 'docs', f), 'utf8');
+  assert.doesNotMatch(doc('team-runtime-readme.md'), /--scope user|\/plugin install delivery/);
+  noneForEveryProject([['README.md', README], ['docs/quickstart.md', doc('quickstart.md')]]);
   // the start skill and start.js --check recommend the same
   assert.match(START_SKILL, /claude plugin install delivery@ai-augmentation-systems --scope local/);
   assert.doesNotMatch(START_SKILL, /--scope (project|user)/);
   assert.match(START_SKILL, /this folder only/i);
   assert.match(read('scripts', 'start.js'), /: `install it for this folder only: claude plugin install \$\{PLUGIN_ID\} --scope local/);
   // installing does record the plugin in Claude Code's settings: no line says it writes nothing there
-  for (const t of [README, ROOT_README]) assert.doesNotMatch(t, /writes nothing into your Claude settings/);
+  assert.doesNotMatch(README, /writes nothing into your Claude settings/);
+});
+
+test("04ho.2: the repository's README names the scope of every install line, the first for one folder", IN_REPOSITORY, () => {
+  const text = fs.readFileSync(ROOT_README, 'utf8');
+  scopesNamed([['../../README.md', text]]);
+  noneForEveryProject([['../../README.md', text]]);
+  assert.doesNotMatch(text, /writes nothing into your Claude settings/);
 });
 
 test('start.js: every flag the docs and the start skill name is one start.js accepts, and the check minimums match', () => {

@@ -2,6 +2,7 @@
 // that worked here, and install the newest one, which ends a hold. The words are judged, recorded and carried as for a
 // role (lib/break-glass.js); the held version itself is lib/version-target.js's, and the installs are the upgrade's.
 // The yes names the version that is gone to, and the job works out everything else in the question again.
+// Either begins a damaged record anew. Where the newest runs already, that alone is what the request for it asks and does.
 const fs = require('fs');
 const path = require('path');
 const BG = require('./break-glass.js');
@@ -31,7 +32,8 @@ const isMachine = (o) => Boolean(o.target);
 const GO = 'Break glass: go back to the delivery plugin of ';
 const NEWEST = 'Break glass: install the newest delivery plugin (';
 const REASON = " The session's reason: ";
-const isBox = (text) => [GO, NEWEST].some((x) => String(text).startsWith(x)) && String(text).includes(REASON);
+const RENEW = 'Break glass: begin the record of break glass anew? ';
+const isBox = (text) => [GO, NEWEST, RENEW].some((x) => String(text).startsWith(x)) && String(text).includes(REASON);
 const sentence = (action, version) => (action === 'go-back' ? `Break glass: go back to ${version}` : 'Break glass: install the newest version');
 function saysIt(text, action, version) {
   const what = action === 'go-back' ? `go back to (?:version )?${version.replace(/\./g, '\\.')}` : 'install the newest(?: (?:version|delivery plugin))?';
@@ -48,6 +50,7 @@ const REVIEWED = { true: 'Its last change was reviewed.', false: 'It is not on r
 function newestBox(n, hold, reviewed, r, mark) {
   return `${NEWEST}${n.version}) now?${hold ? ` This ends the hold on ${hold.version || 'an earlier version'}.` : ''} ${REVIEWED[reviewed]}${BG.noDate(mark)}${REASON}${BG.plainWhy(r.why)}`;
 }
+const renewBox = (r, mark) => `${RENEW}It is damaged, and until then no role can be started, stopped or restarted by break glass. No version changes. Stops that can still be read stay in force, the damaged record is kept, and nothing you said before counts any more.${BG.noDate(mark)}${REASON}${BG.plainWhy(r.why)}`;
 
 // ---- the judgement, in the session and again in the job ----
 // -> { ok, target, session, proof } | { refused } | { box, why } | { under: the opening already being done }
@@ -76,6 +79,7 @@ function judge(r, d = {}) {
   const { mark } = last(null);
   const undated = mark && BG.NO_DATE;
   let options;
+  let renews = false; // nothing to install, and a damaged record to begin anew
   try {
     // the same one, not over yet: how it goes is the answer, and no yes is used
     let doing = null;
@@ -100,16 +104,25 @@ function judge(r, d = {}) {
       if (!list.length) return { refused: `${r.version} is not kept here as an earlier version that worked. Kept: ${all.map((g) => g.version).join(', ')}` };
       options = list.map((g) => ({ mine: { session, target: { commit: g.commit, version: g.version }, from: now }, box: goBox(g, r, d, mark), undated, says: (text) => saysIt(text, r.action, g.version) }));
     } else {
-      let n;
-      try { n = VT.newest(configOf(d), host); } catch (err) { return { refused: err.market ? `${err.message}. The machine stays on ${runs(hold, d)}. ${NO_MARKET}` : `the newest version could not be fetched. The machine stays on ${runs(hold, d)}. Try again when the network is back` }; }
-      if (doing && doing.target.version === n.version) return { under: doing };
+      const now = runs(hold, d);
+      // a hold ends only with the newest version, never by losing the record it rests on
+      const may = Boolean(rec.damaged) && !hold && TV.validVersion(now);
+      let n = null;
+      try { n = VT.newest(configOf(d), host); } catch (err) { if (!may) return { refused: err.market ? `${err.message}. The machine stays on ${now}. ${NO_MARKET}` : `the newest version could not be fetched. The machine stays on ${now}. Try again when the network is back` }; }
+      if (n && doing && doing.target.version === n.version) return { under: doing };
       const on = hold ? [] : foldersOf(snapshot(d));
-      if (on.length && on.every((f) => f.installed && TV.compareVersions(f.installed, n.version) >= 0)) return { refused: `it runs the newest already (${n.version})` };
-      const reviewed = require('./release-record.js').reviewed({ roots: BG.projects(d), repo: n.repo, dir: n.dir, sha: n.commit });
-      options = [{ mine: { session, target: { commit: n.commit, version: n.version } }, box: newestBox(n, hold, reviewed, r, mark), undated, says: (text) => saysIt(text, r.action), boxOnly: !reviewed && 'the newest version is not on record as reviewed, and then the owner answers the box' }];
+      const level = !n || (on.length && on.every((f) => f.installed && TV.compareVersions(f.installed, n.version) >= 0));
+      if (level && !may) return { refused: `it runs the newest already (${n.version})` };
+      renews = Boolean(level);
+      const says = (text) => saysIt(text, r.action);
+      if (renews) options = [{ mine: { session, target: { version: now }, renews }, box: renewBox(r, mark), undated, says, boxOnly: 'the record of break glass is damaged, and then the owner answers the box' }];
+      else {
+        const reviewed = require('./release-record.js').reviewed({ roots: BG.projects(d), repo: n.repo, dir: n.dir, sha: n.commit });
+        options = [{ mine: { session, target: { commit: n.commit, version: n.version } }, box: newestBox(n, hold, reviewed, r, mark), undated, says, boxOnly: !reviewed && 'the newest version is not on record as reviewed, and then the owner answers the box' }];
+      }
     }
   } catch (err) { return { refused: BG.first(err) }; }
-  const j = BG.spoken(session, options, d, () => rows, (key) => last(key).since);
+  const j = BG.spoken(session, options, d, () => rows, (key) => (renews && rows.some((o) => o.words_key === key) ? Infinity : last(key).since)); // a yes that is on the damaged record was used
   if (j.refused || !j.target) return j;
   const why = r.action === 'go-back' ? VT.problem(configOf(d), j.target, host) : null;
   return why ? { refused: why.includes('marketplace that updates') ? `${why}. ${NO_MARKET}` : why } : j;
@@ -125,11 +138,16 @@ function renew(rec, d) {
   const aside = `${real}.damaged-${stamp}`;
   fs.rmSync(file, { force: true });
   const to = { ...d, ledger: file };
-  BG.append(to, { type: 'renewed', at: iso(BG.at(d)), was: path.basename(aside), why: rec.damaged });
+  BG.append(to, { type: 'renewed', at: iso(BG.at(d)), was: path.basename(aside), why: rec.broken });
   const bare = ({ hash, prev, tries, trying, last, how, done, closed, ...o }) => o;
+  const ids = new Set();
   for (const o of [...rec.list, ...rec.rest]) {
     if (o.action !== 'stop' || !(Date.parse(o.ends) > BG.at(d)) || typeof o.project !== 'string' || !BG.stoppedUntil(o.project, o.role, d)) continue;
-    BG.append(to, bare(o));
+    // each an opening of its own there, whatever became of its type and its id. carried: written here alone, and its words
+    // were used (lib/break-glass.js judge)
+    const id = typeof o.id === 'string' && !ids.has(o.id) ? o.id : `bg-${require('crypto').randomBytes(4).toString('hex')}`;
+    ids.add(id);
+    BG.append(to, { ...bare(o), type: 'open', id, carried: true });
     if (o.last) BG.append(to, bare(o.last));
   }
   return { file, to, swap: () => { fs.copyFileSync(real, aside); fs.renameSync(file, real); return () => { fs.copyFileSync(aside, `${real}.tmp`); fs.renameSync(`${real}.tmp`, real); }; } };
@@ -186,6 +204,21 @@ function begin(j, r, d) {
     return { ok: true, began: true, id: o.id, text: [began({ ...j, action: r.action, at: now }), fresh ? 'The record of break glass was damaged: a new one is begun, and the old one is kept beside it.' : '', why ? `One step after it is left (${why}); it changes nothing of this, and every pass goes on with the installs.` : ''].filter(Boolean).join(' ') };
   } finally { if (fresh) fs.rmSync(fresh.file, { force: true }); }
 }
+// The record alone, on the same words and under the same lock. Its end is written before it takes the damaged one's place,
+// so that there is no moment with the one and not the other. No install follows, and what the upgrade knows stays.
+const RENEWED = 'renewed';
+function renewed(j, r, d) {
+  let fresh = null;
+  try {
+    fresh = renew(BG.record(d), d);
+    const o = BG.open(j, r, fresh.to);
+    if (o.refused) return { ok: false, text: `Not done: ${o.refused}.` };
+    const text = `Done: the record of break glass is begun anew, ${BG.hm(BG.at(d))}. The damaged one is kept, and stops that can still be read stay in force. No version was changed. What the owner said before this counts no more.`;
+    BG.append(fresh.to, { type: 'done', id: o.id, try: o.try, at: iso(BG.at(d)), how: RENEWED, text });
+    fresh.swap();
+    return { ok: true, id: o.id, text };
+  } catch (err) { return { ok: false, text: 'Not done: a new record of break glass could not be written, and the damaged one stays as it was. Ask the host manager whether the disk of this machine is full.' }; } finally { if (fresh) fs.rmSync(fresh.file, { force: true }); }
+}
 function handle(r, d) {
   const AU = require('./auto-upgrade.js');
   const { env, home } = hostOf(d);
@@ -201,7 +234,7 @@ function handle(r, d) {
   try {
     // what the upgrade before it changed is read again
     j = judge(r, d);
-    return j.ok ? begin(j, r, d) : again(j);
+    return j.ok ? (j.renews ? renewed : begin)(j, r, d) : again(j);
   } catch (err) { return no(BG.first(err)); } finally { try { lock.release(); } catch (err) { /* it is over by itself in time */ } }
 }
 
@@ -290,7 +323,7 @@ function tell(d) {
     const save = () => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(`${file}.tmp`, JSON.stringify(s)); fs.renameSync(`${file}.tmp`, file); };
     const text = o.last && !o.trying ? o.last.text : began(o);
     if (!(s.id === o.id && s.text === text) && (current(d) || now - Date.parse(o.last ? o.last.at : o.at) < 24 * BG.HOUR)) {
-      send(`the version of the plugin on this machine: ${o.action}`, `Tell the owner now, in one line: ${s.id === o.id || !o.last || o.trying || undone(o) ? '' : `${began(o)} `}${text} It was asked for in ${o.session_role ? `the session of ${o.session_role}` : 'a session without a role'}, on the owner's words "${o.quote}". If the owner says they did not ask for it, tell the host manager.`);
+      send(o.how === RENEWED ? 'the record of break glass is begun anew' : `the version of the plugin on this machine: ${o.action}`, `Tell the owner now, in one line: ${s.id === o.id || o.how === RENEWED || !o.last || o.trying || undone(o) ? '' : `${began(o)} `}${text} It was asked for in ${o.session_role ? `the session of ${o.session_role}` : 'a session without a role'}, on the owner's words "${o.quote}". If the owner says they did not ask for it, tell the host manager.`);
       Object.assign(s, { id: o.id, text });
       save();
       out.push(`Break glass: ${to.chief} is told to pass it on to the owner.`);
@@ -318,6 +351,7 @@ function tell(d) {
 function told(o) {
   const v = o.target.version;
   const at_ = BG.hm(Date.parse(o.at));
+  if (o.how === RENEWED) return `began the damaged record of break glass anew at ${at_}`;
   if (undone(o) && !o.trying) return `tried to ${o.action === 'go-back' ? `go back to version ${v}` : `install the newest version, ${v},`} at ${at_}, and nothing was changed`;
   const how = o.done ? '' : o.last && !o.trying && !undone(o) ? ', and it is not done everywhere yet' : ', and how it ended is not recorded yet';
   return o.action === 'go-back' ? `${o.done ? 'went' : 'began to go'} back to version ${v} at ${at_}${how}` : `${o.done ? 'installed' : 'began to install'} the newest version, ${v}, at ${at_}${how}`;

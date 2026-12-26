@@ -165,9 +165,9 @@ function rolePass(root, o, { bd, now, team, rows, env = {}, live, caller, pulls 
 }
 
 // the sessions open on this host (`claude agents --json`), or null when that cannot be read
-function liveSessions(bin, env) {
+function liveSessions(bin, env, { timeout = 10000, killSignal } = {}) {
   try {
-    const out = require('child_process').execFileSync(bin, ['agents', '--json'], { env, encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'ignore'] });
+    const out = require('child_process').execFileSync(bin, ['agents', '--json'], { env, encoding: 'utf8', timeout, killSignal, stdio: ['ignore', 'pipe', 'ignore'] });
     const j = JSON.parse(out);
     return Array.isArray(j) ? j : null;
   } catch (err) { return null; }

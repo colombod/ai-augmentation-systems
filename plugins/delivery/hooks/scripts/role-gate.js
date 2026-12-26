@@ -14,7 +14,8 @@
 //     - a deploy the project named (team.json deploy_command) is not run while the owner's pause is in force, unless the
 //       call's description starts by saying it goes back or restarts (lib/deploy-command.js).
 //   role-gate.js stop   Stop: a message of the owner's that may ask for a stop is not passed over (passed-stop.js); an
-//                       answer a peer session asked for is sent (owed-reply.js). Each once.
+//                       answer a peer session asked for is sent (owed-reply.js); a message that sends
+//                       the owner to another session has its link (owner-link.js). Each once.
 // Which session runs it is read from the processes above it (scripts/lib/session-identity.js), never from the
 // command. Outside a role session it says nothing. It never judges kill, systemctl, settings, or the plugin's own
 // install or removal: the owner's stop path is not gated by any hook.
@@ -354,6 +355,9 @@ function goAhead(notes, who) {
   return lines.length ? JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: lines.join('\n') } }) : '';
 }
 
+// the stub ends this file 8 seconds after its start (scripts/lib/role-hook.js LIMIT_MS.stop), and what it found is lost:
+// the link check is over before that
+const STOP_MS = 6000;
 function stop(event, deps = {}) {
   try {
     if (!event || !event.transcript_path) return '';
@@ -362,7 +366,10 @@ function stop(event, deps = {}) {
     // the owner's words come before a peer's
     const reason = require('./passed-stop.js').passedStop(event, { mayStopTeam: lib('goal.js').STOP_WRITERS.includes(id.roleId) })
       || (event.stop_hook_active ? null : (require('./owed-reply.js').owedReply(event.transcript_path) || {}).reason);
-    return reason ? JSON.stringify({ decision: 'block', reason }) : '';
+    // last and within a time of its own, so the two before it stand; said together, since a turn comes back once
+    const link = event.stop_hook_active ? null : require('./owner-link.js').ownerLink(event, id, deps);
+    const all = [reason, link].filter(Boolean).join('\n\n');
+    return all ? JSON.stringify({ decision: 'block', reason: all }) : '';
   } catch (err) { return ''; }
 }
 
@@ -371,5 +378,5 @@ module.exports = { pre, stop, deployProblem, mergeProblem, closeProblem, claimPr
 if (require.main === module) {
   // a throw here is a non-zero exit, which the stub answers (the merge refused, anything else let through)
   const event = JSON.parse(fs.readFileSync(0, 'utf8'));
-  process.stdout.write(process.argv[2] === 'stop' ? stop(event) : pre(event));
+  process.stdout.write(process.argv[2] === 'stop' ? stop(event, { until: Date.now() - process.uptime() * 1000 + STOP_MS }) : pre(event));
 }

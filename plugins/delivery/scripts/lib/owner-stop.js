@@ -140,7 +140,7 @@ function committedTeam(root, deps = {}) {
     const SI = require('./session-identity.js');
     const bin = SI.trustedGit(process.env.PATH);
     if (!bin) throw new Error('there is no git here');
-    const out = SI.gitRunner(bin)(r, ['show', `HEAD:./${TEAM_FILE}`]);
+    const out = SI.gitRunner(bin, { timeout: deps.gitTimeoutMs })(r, ['show', `HEAD:./${TEAM_FILE}`]);
     if (out.status !== 0) throw new Error(out.stderr.trim() || 'git did not run');
     return out.stdout;
   });
