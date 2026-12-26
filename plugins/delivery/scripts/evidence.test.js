@@ -270,3 +270,50 @@ test('sprint line: a closed item that is merged and not installed still counts a
   const on = item('ex-b2', 'On', { status: 'closed', metadata: { deployed_sha: 'a1b2c3d4e5' } });
   assert.equal(SL.untold([waiting, on], undefined, (b) => b.id === 'ex-b2').text, 'Installed: On. Still to be installed: 1 of the sprint\'s 2 items.');
 });
+
+// Claude Code keeps the marketplace's copy at depth 1: after two merges it holds the newest commit alone
+test('sprint line: the earlier of two merges is read from a shallow copy, and a held machine is promised no time', () => {
+  const SL = require('./lib/sprint-line.js');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sprint-host-'));
+  const env = { HOME: home, XDG_CONFIG_HOME: path.join(home, '.config'), XDG_STATE_HOME: path.join(home, '.state'), CLAUDE_CONFIG_DIR: path.join(home, '.claude') };
+  const origin = path.join(home, 'origin');
+  const clone = path.join(home, 'clone');
+  const manifest = path.join(origin, 'plugins', 'delivery', '.claude-plugin', 'plugin.json');
+  fs.mkdirSync(path.dirname(manifest), { recursive: true });
+  const git = (dir, ...a) => { const r = spawnSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t.invalid', ...a], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+  git(origin, 'init', '-q');
+  const [first] = ['1.0.1', '1.0.2'].map((version) => {
+    fs.writeFileSync(manifest, JSON.stringify({ version }));
+    git(origin, 'add', '-A');
+    git(origin, 'commit', '-qm', version);
+    return git(origin, 'rev-parse', 'HEAD');
+  });
+  git(home, 'clone', '-q', '--depth', '1', require('url').pathToFileURL(origin).href, clone);
+  const root = makeProject({ checkScript: false });
+  const team = JSON.parse(fs.readFileSync(path.join(root, '.delivery', 'team', 'team.json'), 'utf8'));
+  team.project = path.basename(root); // its own name, so that no other test's folders are its
+  fs.writeFileSync(path.join(root, '.delivery', 'team', 'team.json'), JSON.stringify(team));
+  const dir = path.join(root, '..', `${team.project}-team`, 'delivery-lead');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, '.delivery-role.json'), JSON.stringify({ instance: 'delivery-lead', project_root: root }));
+  fs.mkdirSync(path.join(env.CLAUDE_CONFIG_DIR, 'plugins'), { recursive: true });
+  fs.writeFileSync(path.join(env.CLAUDE_CONFIG_DIR, 'plugins', 'known_marketplaces.json'), JSON.stringify({ 'ai-augmentation-systems': { source: { repo: 'colombod/ai-augmentation-systems' }, installLocation: clone } }));
+  fs.writeFileSync(path.join(env.CLAUDE_CONFIG_DIR, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'delivery@ai-augmentation-systems': [{ scope: 'local', projectPath: dir, version: '1.0.1' }] } }));
+  const check = () => SL.installedCheck(root, { product_github: 'colombod/ai-augmentation-systems' }, { env });
+  const earlier = item('ex-a1', 'Only', { metadata: { deployed_sha: first } });
+  assert.equal(check()(earlier), true);
+
+  const waiting = item('ex-b2', 'Next', { metadata: { deployed_sha: git(origin, 'rev-parse', 'HEAD') } });
+  assert.equal(check().held, undefined);
+  assert.match(SL.untold([waiting], waiting, check()).text, /^Merged, it installs by itself within the hour: Next\./);
+  const held = path.join(env.XDG_STATE_HOME, 'delivery', 'host-manager', 'target.json');
+  fs.mkdirSync(path.dirname(held), { recursive: true });
+  fs.writeFileSync(held, JSON.stringify({ version: '99.0.0', commit: first, opening: 'bg-1' }));
+  // named by no opening of break glass on record, so it holds nothing
+  assert.equal(check().held, undefined);
+  const row = { id: 'bg-1', type: 'open', action: 'go-back', words_key: 'k', target: { version: '99.0.0', commit: first }, prev: '0' };
+  const ledger = path.join(env.XDG_STATE_HOME, 'delivery', 'break-glass', 'ledger.ndjson');
+  fs.mkdirSync(path.dirname(ledger), { recursive: true });
+  fs.writeFileSync(ledger, `${JSON.stringify({ ...row, hash: require('./lib/chain.js').hashEntry('0', row) })}\n`);
+  assert.match(SL.untold([waiting], waiting, check()).text, /^Merged, not installed while this machine is held on version 99\.0\.0: Next\./);
+});

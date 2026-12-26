@@ -430,7 +430,8 @@ line that tells the Chief of Staff to pass it on word for word. A line printed a
 raised to the Delivery Manager by the watchdog. A Chief of Staff that serves a product from another project prints and
 marks its lines with `--project <product root>`. For this plugin's own product the recorded
 deploy is the merge, so a change is installed only once every role folder of every team this host lists has a version
-that holds it. Until then the line says it is merged and installs by itself within the hour, the sprint is not said to
+that holds it. Until then the line says it is merged and installs by itself within the hour (on a machine held on one
+version, that it is not installed while held), the sprint is not said to
 be finished, and the watchdog raises the installed line when the version is on. Other products go by their deploy
 record.
 

@@ -246,4 +246,4 @@ function tellInstalled({ config, roots, released, told, on, now, beadOf = readBe
   } catch (err) { return { told, lines: [`Release ${released} is installed, and its Delivery Manager could not be told (${String(err.message).split('\n')[0].slice(0, 160)}); the next look tries again.`] }; }
 }
 
-module.exports = { git, marketplace, reviewed, tellOutside, tellInstalled };
+module.exports = { git, marketplace, holds, reviewed, tellOutside, tellInstalled };

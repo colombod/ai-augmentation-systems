@@ -27,6 +27,8 @@ function nameOf(b, beads) {
   return s || 'a change with no plain name';
 }
 
+const FETCH_MS = 20e3; // one fetch into the marketplace's copy
+
 // Whether a deployed item of this project's sprints is installed: (bead) => boolean. A product other than this plugin's
 // goes by its deploy record. This plugin's is installed when the version that holds the change is installed (local scope)
 // on every prepared role folder of this team and of every team the host lists; what cannot be read is not installed.
@@ -54,16 +56,26 @@ function installedCheck(root, team, { env = process.env, home = env.HOME || os.h
     }
     return out;
   };
+  // the marketplace's copy is shallow (depth 1): it is deepened until it holds the commit, so that a change merged
+  // before the newest one is still read
   const versionOf = (b) => {
-    if (meta(b).deployed_version) return meta(b).deployed_version;
-    try { return JSON.parse(RR.git(market.clone, ['show', `${meta(b).deployed_sha}:${market.src}/.claude-plugin/plugin.json`])).version; } catch (err) { return null; } // not fetched yet
+    const { deployed_version: recorded, deployed_sha: sha } = meta(b);
+    if (recorded) return recorded;
+    try {
+      if (!RR.holds(market.clone, sha, () => FETCH_MS)) return null;
+      return JSON.parse(RR.git(market.clone, ['show', `${sha}:${market.src}/.claude-plugin/plugin.json`])).version;
+    } catch (err) { return null; } // not fetched, and not to be fetched now
   };
-  return (b) => {
+  const on = (b) => {
     if (!deployed(b)) return false;
     const want = versionOf(b);
     folders = folders || read();
     return Boolean(want) && folders.length > 0 && folders.every((v) => v && [0, 1].includes(TV.compareVersions(v, want)));
   };
+  // a machine held on one version gets no newer one by itself, so no time is promised there
+  const target = require('./version-target.js').readTarget(env, home);
+  if (target && !target.ignored) on.held = target.version || true;
+  return on;
 }
 
 // The untold lines of the sprints that are told of: the newest, the one of `about` (the item a step just recorded), and any
@@ -84,7 +96,8 @@ function untold(beads, about, on = deployed) {
     if (!fresh.length && !coming.length && !over) continue;
     const parts = [];
     const names = fresh.length ? `Installed: ${fresh.map((b) => nameOf(b, beads)).join('; ')}.` : null;
-    const merged = coming.length ? `Merged, it installs by itself within the hour: ${coming.map((b) => nameOf(b, beads)).join('; ')}.` : null;
+    const when = on.held ? `not installed while this machine is held on ${typeof on.held === 'string' ? `version ${on.held}` : 'one version'}` : 'it installs by itself within the hour';
+    const merged = coming.length ? `Merged, ${when}: ${coming.map((b) => nameOf(b, beads)).join('; ')}.` : null;
     const left = list.filter((b) => waits(b) || (!installed(b) && !finished(b))).length;
     const of = `the sprint's ${list.length} item${list.length === 1 ? '' : 's'}`;
     // the end comes first: after an earlier line that named the same changes, a line that starts with them reads as a repeat
