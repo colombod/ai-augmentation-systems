@@ -297,4 +297,4 @@ function allQueued(clause, steps) {
   return parts.length > 0 && parts.every((p) => inQueue(p, steps));
 }
 
-module.exports = { chatOf, chatText, withChats, words, allQueued, KINDS, DECISION_ABOUT, list, open, add, done, withdraw, needsTerminal, TERMINAL_MARK, age, batchLines, inQueue, stepProblem, dirOf, rows };
+module.exports = { chatOf, chatText, withChats, allQueued, KINDS, DECISION_ABOUT, list, open, add, done, withdraw, needsTerminal, TERMINAL_MARK, age, batchLines, inQueue, stepProblem, dirOf, rows };

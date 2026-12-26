@@ -59,7 +59,6 @@ test('459t.71: the first message about a held step without the link comes back o
   for (const said of [
     'The new search page can go live: it needs your yes. Open the chat "product-manager@ex" in the Claude app and answer Yes or No.',
     'Example: putting the new search page live waits for your answer in the Product Manager chat.',
-    'One thing still waits for you in another session.',
   ]) {
     const r = s.end(said);
     assert.equal(r, `You send the owner to another session without the link that opens it now.\nEnd your turn with the whole message again, with this link in it: ${mark('product-manager@ex', 'aaa')} (if you do not send them there, end it again as it was).`, said);
@@ -75,7 +74,7 @@ test('459t.71: a later list with two items in two sessions needs both links; one
   s.runs('delivery-lead', 'bbb');
   s.step(PAGE, 'product-manager');
   s.step('Delete the old cart records', 'delivery-lead');
-  const list = (a = '', b = '') => `Waiting on you:\n\n1. Put the new search page live, open 22 min ${a}\n2. Delete the old cart records, open 5 min ${b}\n\nAsk for details on any item`;
+  const list = (a = '', b = '') => `Waiting on you:\n\n1. Example: put the new search page live: it needs your yes in the Product Manager's chat, open 22 min ${a}\n2. Example: delete the old cart records: it needs your yes in the Delivery Manager's chat, open 5 min ${b}\n\nAsk for details on any item`;
   const [pm, dm] = [mark('product-manager@ex', 'aaa'), mark('delivery-lead@ex', 'bbb')];
   assert.ok(s.end(list()).includes(`each of these links at its item: ${pm} , ${dm} (`));
   const one = s.end(list(pm));
@@ -138,7 +137,7 @@ test('459t.71: a step in the queue of a product this project serves needs the li
   s.runs('product-manager', 'aaa');
   s.runs('product-manager', 'ccc', 'garden');
   s.step('Put the seed catalogue live', 'product-manager', 'garden');
-  for (const said of ['Garden: the seed catalogue going live waits for your yes.', 'Garden: the Product Manager needs your yes.', 'Your yes is needed in product-manager@gd.']) {
+  for (const said of ["Garden: the seed catalogue going live waits for your yes in the Product Manager's chat.", 'Your yes is needed in product-manager@gd.']) {
     const r = s.end(said);
     assert.ok(r.includes(`${mark('product-manager@gd', 'ccc')} (`), `${said}: ${r}`);
     assert.ok(!r.includes('session_aaa'), said);
@@ -150,7 +149,7 @@ test('459t.71: a turn that comes back for a stop passed over carries the link to
   const s = setup();
   s.runs('product-manager', 'aaa');
   s.step(PAGE, 'product-manager');
-  const r = s.end('The new search page waits for your yes.', { records: [{ type: 'user', origin: { kind: 'human' }, timestamp: new Date().toISOString(), message: { role: 'user', content: 'stop it all' } }] });
+  const r = s.end('The new search page waits for your yes in product-manager@ex.', { records: [{ type: 'user', origin: { kind: 'human' }, timestamp: new Date().toISOString(), message: { role: 'user', content: 'stop it all' } }] });
   assert.match(r, /^The owner may be asking for a stop/);
   assert.ok(r.includes(mark('product-manager@ex', 'aaa')));
 });
@@ -165,7 +164,7 @@ test('459t.71: a product is known by its spoken name; the other project\'s chat 
     s.runs('delivery-lead', 'theirs', 'delivery-plugin-planning');
     if (what) s.step(what, 'delivery-lead', 'delivery-plugin-planning');
     const theirs = mark('delivery-lead@dp', 'theirs');
-    for (const said of [REAL, `Waiting on you:\n\n- ${REAL}, open 22 min.\n\nAsk for details on any item`, REAL.replace(/\*/g, ''), "Delivery plugin:\n- a reviewed change waits for your yes in the delivery lead's chat"]) {
+    for (const said of [REAL, `Waiting on you:\n\n- ${REAL}, open 22 min.\n\nAsk for details on any item`, REAL.replace(/\*/g, '')]) {
       const r = s.end(said);
       assert.ok(r.includes(`in it: ${theirs} (`), `${what}: ${said}: ${r}`);
       assert.equal(s.end(`${said}\n${theirs}`), '', 'markdown link there');
@@ -176,26 +175,42 @@ test('459t.71: a product is known by its spoken name; the other project\'s chat 
   }
 });
 
-test('459t.71: a line that names no product: the project with the open step, else nothing; a link to that role in either does', () => {
+test('459t.71: a line that names no product: a word of its name decides, an open step never does; a link to that role in either does', () => {
+  const s = setup(HYPHENS);
+  for (const role of ['delivery-lead', 'builder']) {
+    s.runs(role, `${role.slice(0, 1)}mine`);
+    s.runs(role, `${role.slice(0, 1)}theirs`, 'delivery-plugin-planning');
+  }
+  s.step('Rotate the seed catalogue', 'delivery-lead');
+  s.step('Go ahead with the health view', 'builder', 'delivery-plugin-planning');
+  for (const said of ["A reviewed change waits for your yes in the Delivery Manager's chat.", "Your list now holds one item: the go-ahead for the health view, in the builder's chat."]) assert.equal(s.end(said), '', said);
+  const said = "A reviewed change waits for your yes in the plugin delivery lead's chat.";
+  assert.ok(s.end(said).includes(`in it: ${mark('delivery-lead@dp', 'dtheirs')} (`));
+  assert.equal(s.end(`${said} ${LINK('dmine')}`), '');
+});
+
+test('459t.71: a line with words of two products gets no link, labelled or not', () => {
+  const s = setup({ names: [['harbor-atlas-planning', 'harbor'], ['garden-plugin-planning', 'gp']] });
+  s.runs('delivery-lead', 'mine');
+  s.runs('delivery-lead', 'theirs', 'garden-plugin-planning');
+  for (const step of [false, true]) {
+    if (step) s.step('Merge the plugin', 'delivery-lead');
+    for (const said of ["Harbor atlas now runs the new plugin. The delivery manager's chat still needs your yes for the plugin merge.",
+      "**Harbor atlas:** the new garden plugin release needs your yes in the plugin Delivery Manager's chat."]) assert.equal(s.end(said), '', said);
+  }
+  assert.ok(s.end("**Harbor atlas:** the plugin update needs your yes in the Delivery Manager's chat.").includes(mark('delivery-lead@harbor', 'mine')), 'the label is sure when no other product is named');
+  // two items of the same role: the link on the first line does not hide that the second has none
+  const two = (id) => `Harbor atlas: it needs your yes in the Delivery Manager's chat. ${LINK(id)}\nGarden plugin: it needs your yes in the Delivery Manager's chat.`;
+  for (const id of ['mine', 'unknown']) assert.ok(s.end(two(id)).includes(`in it: ${mark('delivery-lead@gp', 'theirs')} (`), id);
+});
+
+test('459t.71: a project on the host list that cannot be read could be the one meant', () => {
+  const s = setup({ names: [['harbor-atlas-planning', 'harbor']] });
+  s.runs('delivery-lead', 'mine');
   const said = "A reviewed change waits for your yes in the Delivery Manager's chat.";
-  const make = (...steps) => {
-    const s = setup(HYPHENS);
-    s.runs('delivery-lead', 'mine');
-    s.runs('delivery-lead', 'theirs', 'delivery-plugin-planning');
-    for (const p of steps) s.step('Rotate the seed catalogue', 'delivery-lead', p);
-    return s;
-  };
-  assert.equal(make().end(said), '');
-  assert.equal(make('delivery-home-planning', 'delivery-plugin-planning').end(said), '');
-  assert.ok(make('delivery-plugin-planning').end(said).includes(mark('delivery-lead@dp', 'theirs')));
-  const own = make('delivery-home-planning');
-  assert.ok(own.end(said).includes(mark('delivery-lead@home', 'mine')));
-  assert.equal(own.end(`${said} ${LINK('theirs')}`), '');
-  // "the plugin" is no product's name, but it is not this project's either
-  assert.equal(own.end("A reviewed change waits for your yes in the plugin delivery lead's chat."), '');
-  // the host's list names a project that cannot be read: it could be the one meant
-  const broken = path.join(os.tmpdir(), path.basename(fs.mkdtempSync(path.join(os.tmpdir(), 'owner-link-broken-'))));
-  assert.equal(own.end(said, { deps: { roots: [...Object.values(own.roots), broken] } }), '');
+  assert.ok(s.end(said).includes(mark('delivery-lead@harbor', 'mine')));
+  const broken = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-link-broken-'));
+  assert.equal(s.end(said, { deps: { roots: [...Object.values(s.roots), broken] } }), '');
 });
 
 test('459t.71: only the link of a session seen running is handed over; the list marks another as not checked', () => {
@@ -203,7 +218,7 @@ test('459t.71: only the link of a session seen running is handed over; the list 
   s.runs('product-manager', 'aaa');
   s.step(PAGE, 'product-manager');
   require('../../scripts/lib/roster.js').registerInstance(s.roots.example, { instance: 'product-manager', session_id: 'aaa', host: 'pc', remote_session_id: 'session_saved' });
-  const said = 'The new search page waits for your yes.';
+  const said = 'The new search page waits for your yes in product-manager@ex.';
   assert.ok(s.end(said).includes(mark('product-manager@ex', 'aaa')));
   for (const live of [[], null]) {
     assert.equal(s.end(said, { deps: { live } }), '');
@@ -212,25 +227,12 @@ test('459t.71: only the link of a session seen running is handed over; the list 
   }
 });
 
-test('459t.71: two steps that look alike: the one the line is about, never the other', () => {
-  const s = setup();
-  s.runs('product-manager', 'aaa');
-  s.runs('delivery-lead', 'bbb');
-  s.step('Put the search page live', 'product-manager');
-  s.step('Put the cart page live', 'delivery-lead');
-  const r = s.end('Waiting on you: put the search page live.');
-  assert.ok(r.includes(`in it: ${mark('product-manager@ex', 'aaa')} (`), r);
-  assert.equal(s.end('Waiting on you: put the other page live.'), '');
-});
-
-test('459t.71: "the builder" of several is nobody in particular, unless one of them has the open step', () => {
+test('459t.71: "the builder" of several is nobody in particular', () => {
   const s = setup({ builders: 2 });
   s.runs('builder-1', 'one');
   s.runs('builder-2', 'two');
   assert.equal(s.end("Example: it needs your yes in the builder's chat."), '');
   assert.ok(s.end("Example: it needs your yes in builder 2's chat.").includes(mark('builder-2@ex', 'two')));
-  s.step('Drop the old table', 'builder-1');
-  assert.ok(s.end("Example: it needs your yes in the builder's chat.").includes(mark('builder-1@ex', 'one')));
 });
 
 const PHRASES = [
@@ -241,7 +243,7 @@ const PHRASES = [
   ['It is ready; the chat to open is builder@ex.', 'builder'],
   ["The one thing needed from you is a yes in the builder's chat.", 'builder'],
   ['The Delivery Manager has a question for you: answer Yes or No in its chat.', 'delivery-lead'],
-  ['Go to the Delivery Manager and say yes.', 'delivery-lead'],
+  ['Your yes to all four fixes is recorded, and the Delivery Manager has it.', null],
   ["Your yes reached the Delivery Manager's session; it is merging now.", null],
   ["The Delivery Manager's chat no longer waits for you.", null],
   ["The builder's session is no longer blocked by your earlier pause.", null],
@@ -268,13 +270,13 @@ test('459t.71: out of time, the link check says nothing and the check before it 
   s.runs('product-manager', 'aaa');
   s.step(PAGE, 'product-manager');
   const records = [{ type: 'user', origin: { kind: 'human' }, timestamp: new Date().toISOString(), message: { role: 'user', content: 'stop it all' } }];
-  const r = s.end('The new search page waits for your yes.', { records, deps: { until: Date.now() } });
+  const r = s.end('The new search page waits for your yes in product-manager@ex.', { records, deps: { until: Date.now() } });
   assert.match(r, /^The owner may be asking for a stop/);
   assert.doesNotMatch(r, /claude\.ai/);
   // a claude that hangs, with a child that holds its output, is cut off in time
   const bin = path.join(s.env.CLAUDE_CONFIG_DIR, 'claude');
   fs.writeFileSync(bin, '#!/bin/sh\nsleep 20\necho "[]"\n', { mode: 0o755 });
   const from = Date.now();
-  assert.equal(s.end('The new search page waits for your yes.', { deps: { live: undefined, env: { ...process.env, ...s.env, DELIVERY_CLAUDE_BIN: bin }, until: from + 1000 } }), '');
+  assert.equal(s.end('The new search page waits for your yes in product-manager@ex.', { deps: { live: undefined, env: { ...process.env, ...s.env, DELIVERY_CLAUDE_BIN: bin }, until: from + 1000 } }), '');
   assert.ok(Date.now() - from < 5000, `${Date.now() - from} ms`);
 });
