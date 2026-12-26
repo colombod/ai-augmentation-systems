@@ -127,6 +127,7 @@
         "plugins/delivery/scripts/lib/checks.js",
         "plugins/delivery/scripts/lib/run-queue.js",
         "plugins/delivery/scripts/testing/ci.js",
+        "plugins/delivery/scripts/testing/check-proof.js",
         "plugins/delivery/hooks/scripts/gate-push.js"
       ]
     },

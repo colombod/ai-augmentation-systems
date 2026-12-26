@@ -41,3 +41,22 @@ jobs:
       # the suite again with the clock 45 days ahead.
       - name: Run the tests
         run: node plugins/delivery/scripts/testing/ci.js --clock both
+
+  # check.js outside a seal, which the suite above cannot be: one run to a
+  # pass, one to a fail, and what the push gate says to each.
+  check-proof:
+    name: check.js on a clean machine
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install bubblewrap
+        run: sudo apt-get update -q && sudo apt-get install -y -q bubblewrap
+
+      - name: Prove a pass and a fail
+        run: node plugins/delivery/scripts/testing/check-proof.js

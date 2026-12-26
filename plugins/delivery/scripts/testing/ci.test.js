@@ -28,7 +28,16 @@ test('the workflow runs no test outside ci.js, and runs it with both clocks', { 
   const lines = runLines(fs.readFileSync(WORKFLOW, 'utf8'));
   const own = `node ${path.relative(ROOT, path.join(__dirname, 'ci.js')).split(path.sep).join('/')} --clock both`;
   assert.equal(lines.filter((l) => l === own).length, 1, lines.join('\n'));
-  for (const l of lines.filter((x) => x !== own)) assert.match(l, /^(?:sudo apt-get update -q && sudo apt-get install -y -q bubblewrap|git fetch [^&|;]*)$/, 'a step that installs or fetches; tests go in ci.js');
+  // a proof that needs a machine outside every seal, which the suite never has; no test of the plugin's own
+  const proof = own.replace('ci.js --clock both', 'check-proof.js');
+  assert.equal(lines.filter((l) => l === proof).length, 1, lines.join('\n'));
+  for (const l of lines.filter((x) => x !== own && x !== proof)) assert.match(l, /^(?:sudo apt-get update -q && sudo apt-get install -y -q bubblewrap|git fetch [^&|;]*)$/, 'a step that installs or fetches; tests go in ci.js');
+});
+
+test('check-proof.js, which the workflow runs on a clean machine, holds from inside a seal too, but for the isolation', () => {
+  const r = require('child_process').spawnSync(process.execPath, [path.join(__dirname, 'check-proof.js')], { encoding: 'utf8', timeout: 120000 });
+  assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+  assert.match(r.stdout, /check-proof: a pass is let through, a fail is refused/);
 });
 
 test('ci.js: the clock ahead alone by default, both on request, named files with the clock and no seal check', () => {
