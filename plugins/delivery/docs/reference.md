@@ -77,7 +77,7 @@ The `pr-reviewer` is the one lens with rules of its own. With one builder on the
 - **The Delivery Manager can let one head through**, with a reason: `check.js allow <full sha> --reason '<why>'`. It is recorded, listed by `check.js show`, and said at the push.
 - **It is the author's word on their own work**: neither the review nor the merge gate reads it. Both ask for all they asked for before.
 
-For this plugin, `scripts/testing/ci.js` holds what GitHub runs, and the workflow runs no test outside it: the seal check, then the suite with the clock as it is and again 45 days ahead (`--clock both`), and in another job from an installed copy (`--installed`). With no option it runs all of these one after the other, which is a builder's run: about 35 minutes on four cores. The seal cannot be checked from inside it, so `check.js` runs that part of the checkout's own `ci.js` first, outside the seal and within the same turn (it fails the head, unless it says that the machine can seal no run); a review's run leaves it out. Files named after it run once, with the clock ahead. GitHub tests on Node 24; a run on another version says so at its end, and its record keeps that. A third job, `scripts/testing/check-proof.js`, makes a throwaway product there and proves `check.js` and the push gate on it, once to a pass and once to a fail; the suite holds the same proof, but for the isolation, which cannot be made inside a seal. Set `test_command` to `node <the plugin's folder in its repository>/scripts/testing/ci.js` once every machine of the team runs 0.65.91 or later, since an older `review-run.js` does not know the file, and `test_timeout_minutes` to 90: the default of 60 leaves little room on a busy machine.
+For this plugin, `scripts/testing/ci.js` holds what GitHub runs, and the workflow runs no test outside it: the seal check, then the suite with the clock as it is and again 45 days ahead (`--clock both`), and in another job from an installed copy (`--installed`). With no option it runs all of these one after the other, which is a builder's run: about 35 minutes on four cores. The seal cannot be checked from inside it, so `check.js` runs that part of the checkout's own `ci.js` first, outside the seal and within the same turn (it fails the head, unless it says that the machine can seal no run); a review's run leaves it out. Files named after it run once, with the clock ahead. GitHub tests on Node 24; a run on another version says so at its end, and its record keeps that. A third job, `scripts/testing/check-proof.js`, makes a throwaway product there and proves `check.js` and the push gate on it, once to a pass and once to a fail; the suite holds the same proof, but for the isolation, which cannot be made inside a seal. Set `test_command` to `node <the plugin's folder in its repository>/scripts/testing/ci.js` once every machine of the team runs 0.65.92 or later, since an older `review-run.js` does not know the file, and `test_timeout_minutes` to 90: the default of 60 leaves little room on a busy machine.
 
 What nothing stops: the tests are the pull request's own code (and the reviewer may edit files in its clone), and they run with the role's access. None of this is a sandbox against a hostile pull request. Run the team where a role's credentials can do no more than its work needs.
 
@@ -440,7 +440,12 @@ what is untold. Nothing is printed for work outside a sprint or while the owner 
 the item's `sprint_line` metadata. A line that says the sprint is finished starts with that, and comes with a second
 line that tells the Chief of Staff to pass it on word for word. A line printed and not marked sent 30 minutes later is
 raised to the Delivery Manager by the watchdog. A Chief of Staff that serves a product from another project prints and
-marks its lines with `--project <product root>`.
+marks its lines with `--project <product root>`. For this plugin's own product the recorded
+deploy is the merge, so a change is installed only once every role folder of every team this host lists has a version
+that holds it. Until then the line says it is merged and installs by itself within the hour (on a machine held on one
+version, that it is not installed while held), the sprint is not said to
+be finished, and the watchdog raises the installed line when the version is on. Other products go by their deploy
+record.
 
 **States.** `evidence.js state <bead> merged --pr <n>` and `evidence.js state <bead> deployed --sha
 <sha> [--version <v>]` set `state-merged` and `state-deployed` (and `deployed_sha`, `deployed_at`, and

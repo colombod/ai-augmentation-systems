@@ -387,7 +387,7 @@ const typeOf = (b) => b.type || b.issue_type || null;
 // ---- the stalls ----
 // facts: { beads, ready, now, idleMinutes, stallHours, pause, openSteps, sessions, team, installed }
 // { paused?, stalls: [{ kind, key, bead?, target, line, plain, detail, prompt, due, scheduled?, wakeAt? }] }
-function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2, pause = { paused: false }, openSteps = [], sessions: list = [], team, installed = true, messages = [], handoffs = [], prs = [], reviews = [], woken = [], wakes = [], claimable = () => true, passes = () => false, starts = [], uncheckable = () => false, switchedOff = () => false } = {}) {
+function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2, pause = { paused: false }, openSteps = [], sessions: list = [], team, installed = true, messages = [], handoffs = [], prs = [], reviews = [], woken = [], wakes = [], claimable = () => true, passes = () => false, starts = [], uncheckable = () => false, switchedOff = () => false, sprintInstalled } = {}) {
   const t = ms(now || new Date().toISOString());
   if (pause && pause.paused) return { paused: pause.by || true, stalls: [] };
   const out = [];
@@ -456,9 +456,9 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
   }
   // the owner's line about a sprint, printed and never marked sent (lib/sprint-line.js)
   const SL = require('./sprint-line.js');
-  const owed = SL.unsent(beads.filter(Boolean), now || new Date().toISOString());
+  const owed = SL.unsent(beads.filter(Boolean), now || new Date().toISOString(), sprintInstalled);
   if (owed) {
-    out.push({ kind: 'sprint-line', key: `sprint-line:${[...owed.items, ...owed.ended.map((id) => `end-${id}`)].join(',')}`, bead: owed.marked[0].id, target: dm, due: true,
+    out.push({ kind: 'sprint-line', key: `sprint-line:${[...owed.items, ...owed.merged.map((id) => `merged-${id}`), ...owed.ended.map((id) => `end-${id}`)].join(',')}`, bead: owed.marked[0].id, target: dm, due: true,
       line: `Not sent: the owner's line about ${owed.ended.length ? 'the finished sprint' : 'the sprint'} is not marked sent.`,
       plain: 'The owner has not been told how the sprint goes; the Delivery Manager sends it.',
       detail: 'the sprint line was printed and is not marked sent',
@@ -1002,7 +1002,7 @@ function read(root, { bd, now, team, rows, installed, pause: given, ci, live, pu
     // asked only while the switch is off, so an idle check with it on reads nothing more
     const off = Goal.newWork(root).off;
     const switchedOff = (b) => { try { return off && refusals(b).some((f) => f.code === 'new-work-off'); } catch (err) { return false; } };
-    const res = stalls({ prs, uncheckable, claimable, passes, switchedOff, beads, ready, now, team, starts: reviveStarts(root), idleMinutes: Goal.value(root, 'idle_minutes'), stallHours: Goal.value(root, 'stall_hours'),
+    const res = stalls({ sprintInstalled: require('./sprint-line.js').installedCheck(root, team), prs, uncheckable, claimable, passes, switchedOff, beads, ready, now, team, starts: reviveStarts(root), idleMinutes: Goal.value(root, 'idle_minutes'), stallHours: Goal.value(root, 'stall_hours'),
       pause: withA3s(root, given || Goal.activePause(root, { beadOf, maxLookups: 4 })), openSteps: Q.open(root), sessions: list, installed: installed !== undefined ? installed : Boolean(installedJob(root)), messages: require('./inbox.js').pending(root), handoffs: require('./handoff.js').pending(root), reviews, wakes: logRows(root).filter((r) => r.type === 'wake').map((r) => ({ at: r.at, keys: r.keys || [] })), woken: logRows(root).filter((r) => r.type === 'wake').flatMap((r) => r.keys || []).filter((k) => /^review:/.test(String(k))) });
     // a verified pause silences the polling warnings too
     return { ...res, polls: res.paused ? [] : pollWarnings(list), sessions: list, ...(parts.length ? { unreadableParts: parts } : {}) };
