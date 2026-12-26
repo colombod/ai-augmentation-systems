@@ -59,6 +59,7 @@ const PROCESS_FILES = {
   'scripts/amplifier.js': 'the amplifier command line it hands a machine problem to',
   'scripts/catalogue.js': 'git, to read when a feature was added and last changed',
   'scripts/goal.js': 'operator.js ask, through node',
+  'scripts/testing/installed-copy.js': 'git, to list the files of the plugin folder and name the commit it copies; it starts no session',
   'scripts/testing/first-setup-proof.js': 'gh, to read the CI runs of the first setup and their logs',
   'scripts/testing/go-back-machine.js': 'git, for the made-up marketplace of the held version\'s tests',
   'scripts/testing/version-moves.js': 'git, curl, and the claude, upgrade-teams.js and job of the made-up machine CI moves from version to version',
