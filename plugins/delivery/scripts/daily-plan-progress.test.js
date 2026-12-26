@@ -264,6 +264,20 @@ test('459t.48: a briefing names a step held for a yes, with how long it is open'
   assert.ok(DP.brief(f, {}).includes('Waiting on you: 1 step only you can take, in one list; your yes for: Put the search page live, in the chat "builder-1@ex" in the Claude app, no link to it is known now (open 3 h).'));
 });
 
+test('459t.71: a briefing with more than two steps held for a yes gives the link of each chat the rest wait in, once', () => {
+  const root = makeProject();
+  const f = DP.facts(root, { bd: deps(root, []).bd, team: teamOf(root), budget: { set: false }, now: '2026-10-19T08:00:00Z', places: [] });
+  const link = (n) => `[builder-${n}@ex](https://claude.ai/code/session_EXAMPLE${n})`;
+  const step = (n, more = {}) => ({ product: 'garden', what: `Step ${n}`, at: '2026-10-19T05:00:00Z', chat: link(n), ...more });
+  const waits = (held) => DP.brief({ ...f, served: { held, unread: [] } }, {}).find((l) => l.startsWith('Waiting on you'));
+  const two = `Waiting on you: your yes for: garden: Step 1, in ${link(1)} (open 3 h); your yes for: garden: Step 2, in ${link(2)} (open 3 h)`;
+  assert.equal(waits([step(1), step(2)]), `${two}.`);
+  assert.equal(waits([step(1), step(2), step(3)]), `${two}; 1 more held for your yes, in ${link(3)}.`);
+  assert.equal(waits([step(1), step(2), step(3), step(3), step(4)]), `${two}; 3 more held for your yes, in ${link(3)} and ${link(4)}.`);
+  // a chat that cannot be read now: where the step was stored to wait
+  assert.equal(waits([step(1), step(2), step(3, { chat: undefined, where: 'the chat "builder-3@ex" in the Claude app' })]), `${two}; 1 more held for your yes, in the chat "builder-3@ex" in the Claude app.`);
+});
+
 test('459t.48: a briefing names a step a served product holds, with its product, and says when its queue cannot be read', async () => {
   const fs = require('fs');
   const root = makeProject();
