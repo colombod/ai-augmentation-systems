@@ -342,7 +342,9 @@ function check(root, pr, opts) {
   if (!g.ok) return { code: 1, out: [`merge-gate: refused: ${g.why}.`, g.fix, ...warn].join('\n'), gate: g };
   const via = g.view.unavailable ? ` (gh: ${g.view.unavailable}; head and CI from the record)` : '';
   return { code: 0, out: [`merge-gate: PR ${pr} passes at ${R.short(g.head)}: review ${g.review.id} by ${g.review.reviewer}, CI green${via}.`,
-    `Merge: ${mergeCmdFor(g.view)(pr, opts.repo, R.FULL_SHA.test(g.head) ? g.head : null)}, then ${R.cmd('merge-gate.js', `merged ${pr}`)}`, ...warn].join('\n'), gate: g };
+    'Two steps, each a Bash call of its own, because a permission covers the command it names:',
+    `1. Merge: ${mergeCmdFor(g.view)(pr, opts.repo, R.FULL_SHA.test(g.head) ? g.head : null)}`,
+    `2. Record it: ${R.cmd('merge-gate.js', `merged ${pr}`)}`, ...warn].join('\n'), gate: g };
 }
 
 // gh's options that take a value; anything else starting with - is a flag
@@ -561,7 +563,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, gh, now, who: 
   return { code: 0, out: [...out, ...plan].join('\n') };
 }
 
-module.exports = { main, gate, check, impactStep, productOf, ghPrCalls, mergeCommandProblem, handOver };
+module.exports = { main, gate, check, impactStep, productOf, mergeCmd, restMergeCmd, ghPrCalls, mergeCommandProblem, handOver };
 
 if (require.main === module) {
   let r;
