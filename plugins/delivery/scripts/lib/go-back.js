@@ -50,7 +50,7 @@ const REVIEWED = { true: 'Its last change was reviewed.', false: 'It is not on r
 function newestBox(n, hold, reviewed, r, mark) {
   return `${NEWEST}${n.version}) now?${hold ? ` This ends the hold on ${hold.version || 'an earlier version'}.` : ''} ${REVIEWED[reviewed]}${BG.noDate(mark)}${REASON}${BG.plainWhy(r.why)}`;
 }
-const renewBox = (r, mark) => `${RENEW}It is damaged, and until then no role can be started, stopped or restarted by break glass. No version changes. Stops still in force stay in force, the damaged record is kept, and nothing you said before counts any more.${BG.noDate(mark)}${REASON}${BG.plainWhy(r.why)}`;
+const renewBox = (r, mark) => `${RENEW}It is damaged, and until then no role can be started, stopped or restarted by break glass. No version changes. Stops that can still be read stay in force, the damaged record is kept, and nothing you said before counts any more.${BG.noDate(mark)}${REASON}${BG.plainWhy(r.why)}`;
 
 // ---- the judgement, in the session and again in the job ----
 // -> { ok, target, session, proof } | { refused } | { box, why } | { under: the opening already being done }
@@ -213,7 +213,7 @@ function renewed(j, r, d) {
     fresh = renew(BG.record(d), d);
     const o = BG.open(j, r, fresh.to);
     if (o.refused) return { ok: false, text: `Not done: ${o.refused}.` };
-    const text = `Done: the record of break glass is begun anew, ${BG.hm(BG.at(d))}. The damaged one is kept, and stops still in force stay in force. No version was changed. What the owner said before this counts no more.`;
+    const text = `Done: the record of break glass is begun anew, ${BG.hm(BG.at(d))}. The damaged one is kept, and stops that can still be read stay in force. No version was changed. What the owner said before this counts no more.`;
     BG.append(fresh.to, { type: 'done', id: o.id, try: o.try, at: iso(BG.at(d)), how: RENEWED, text });
     fresh.swap();
     return { ok: true, id: o.id, text };

@@ -685,7 +685,7 @@ test('after a damaged record is begun anew, no word from before it counts for a 
 // ---- a damaged record with nothing to move ----
 const NO_PATH = /[~\w.]*\/[\w.-]+\/|ndjson|\.json|ENOENT|ENOSPC|EACCES|prev|hash|at line|entry \d/;
 const plainly = (out) => { assert.doesNotMatch(out, NO_PATH); return out; };
-const RENEW = 'Break glass: begin the record of break glass anew? It is damaged, and until then no role can be started, stopped or restarted by break glass. No version changes. Stops still in force stay in force, the damaged record is kept, and nothing you said before counts any more. The session\'s reason: it is put right';
+const RENEW = 'Break glass: begin the record of break glass anew? It is damaged, and until then no role can be started, stopped or restarted by break glass. No version changes. Stops that can still be read stay in force, the damaged record is kept, and nothing you said before counts any more. The session\'s reason: it is put right';
 const dir = (m) => fs.readdirSync(path.dirname(m.s.ledger));
 // on the newest, with no version to go back to; a stop in force and one that is over, and a row that is none before them
 function broken(m = machine({ hours: 0 })) {
@@ -704,7 +704,7 @@ test('a damaged record and nothing to move: one tap begins it anew, a stop in fo
   assert.match(until, /the owner stopped it/);
   m.typed('Break glass: start the Product Manager of garden', {}, { ago: 3 * MIN });
   assert.match(plainly(role(m).out), /^Not done: the record of break glass is damaged\. The owner says "install the newest" and answers the question box to put that right\.$/);
-  assert.match(plainly(m.run(['status']).out), /^The record of break glass is damaged, .*The owner says "install the newest" to put that right/);
+  assert.match(plainly(m.run(['status']).out), /^The record of break glass is damaged, .*The owner says "install the newest" to put that right: .*; stops that can still be read stay in force\.$/);
   m.nothing(m.back(), /there is none to go back to/);
   // the sentence for the newest version does not name this, so it is not enough
   m.typed(NEWEST, {}, { ago: 2 * MIN });
@@ -718,7 +718,7 @@ test('a damaged record and nothing to move: one tap begins it anew, a stop in fo
   const calls = m.s.calls().length;
   const done = m.newest();
   assert.equal(done.code, 0, done.out);
-  assert.match(plainly(done.out), /^Done: the record of break glass is begun anew, \d\d:\d\d\. The damaged one is kept, and stops still in force stay in force\. No version was changed\. What the owner said before this counts no more\.$/);
+  assert.match(plainly(done.out), /^Done: the record of break glass is begun anew, \d\d:\d\d\. The damaged one is kept, and stops that can still be read stay in force\. No version was changed\. What the owner said before this counts no more\.$/);
   assert.deepEqual([m.s.on(), m.s.calls().slice(calls).filter((x) => !/^marketplace /.test(x)), fs.existsSync(m.s.file)], [m.s.all('0.99.2'), [], false]);
   assert.deepEqual(m.rows().map((x) => [x.type, x.action, x.how]), [['renewed', undefined, undefined], ['open', 'stop', undefined], ['open', 'newest', undefined], ['done', undefined, 'renewed']]);
   assert.deepEqual([BG.record(m.jobDeps()).damaged, held30(m)], [null, until]);
@@ -873,7 +873,7 @@ test('a hold is never lost with a damaged record: only the newest version ends i
   fs.renameSync(m.s.src, off);
   try { m.nothing(m.newest(), /could not be fetched/, '0.99.1'); } finally { fs.renameSync(off, m.s.src); }
   assert.equal(fs.readFileSync(m.s.ledger, 'utf8'), before);
-  assert.match(plainly(m.run(['status']).out), /^Held on 0\.99\.1 .*\n.*A Yes to installing the newest also begins a new record/);
+  assert.match(plainly(m.run(['status']).out), /^Held on 0\.99\.1 .*\n.*A Yes to installing the newest also begins a new record and keeps the damaged one; stops that can still be read stay in force\.$/);
 });
 
 test('with no hold the newest need not be known; a new record that cannot be put in place leaves the damaged one, and the yes', () => {
