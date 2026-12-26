@@ -173,10 +173,10 @@ test('Copilot: the single-host exemption counts every active host, cloud include
 
 // the fields the watchdog and the reviewer read from team.json: a value they cannot use is refused at
 // setup, both ways (the valid forms pass)
-test('validateManifest: permission_mode, test_command and wake_fresh_above_tokens', () => {
+test('validateManifest: permission_mode, test_command, wake_fresh_above_tokens and compact_at_tokens', () => {
   const { team, hosts } = loadManifest(scratchProject());
   const problems = (extra) => validateManifest({ ...team, ...extra }, hosts);
-  for (const ok of [{ permission_mode: 'auto' }, { permission_mode: 'default' }, { test_command: 'make ci' }, { tested_docs: ['docs/**'] }, { wake_fresh_above_tokens: 0 }, { wake_fresh_above_tokens: 150000 }]) {
+  for (const ok of [{ permission_mode: 'auto' }, { permission_mode: 'default' }, { test_command: 'make ci' }, { tested_docs: ['docs/**'] }, { wake_fresh_above_tokens: 0 }, { wake_fresh_above_tokens: 150000 }, { compact_at_tokens: 0 }, { compact_at_tokens: 180000 }]) {
     assert.deepEqual(problems(ok), [], JSON.stringify(ok));
   }
   for (const [bad, re] of [
@@ -187,6 +187,9 @@ test('validateManifest: permission_mode, test_command and wake_fresh_above_token
     [{ wake_fresh_above_tokens: '0' }, /"wake_fresh_above_tokens" must be a whole number/],
     [{ wake_fresh_above_tokens: 1.5 }, /"wake_fresh_above_tokens" must be a whole number/],
     [{ wake_fresh_above_tokens: -1 }, /"wake_fresh_above_tokens" must be a whole number/],
+    [{ compact_at_tokens: 179999 }, /"compact_at_tokens" must be a whole number of tokens, 180000 or more/],
+    [{ compact_at_tokens: '220000' }, /"compact_at_tokens" must be/],
+    [{ compact_at_tokens: 220000.5 }, /"compact_at_tokens" must be/],
   ]) assert.ok(problems(bad).some((p) => re.test(p)), JSON.stringify(bad));
 });
 
