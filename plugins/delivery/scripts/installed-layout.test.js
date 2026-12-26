@@ -11,18 +11,8 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
-const PLUGIN_ROOT = path.join(__dirname, '..');
+const { installedCopy } = require('./testing/installed-copy.js');
 const FILES = ['verify-run.test.js', 'reality-check.test.js'];
-// what the cache never holds: the tracked engineering records
-const SKIP = new Set(['.delivery', '.superpowers', 'node_modules', '.git']);
-
-function installedCopy() {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'installed-'));
-  const dest = path.join(base, '.claude', 'plugins', 'cache', 'ai-augmentation-systems', 'delivery', '0.0.1');
-  fs.cpSync(PLUGIN_ROOT, dest, { recursive: true, filter: (src) => !path.relative(PLUGIN_ROOT, src).split(path.sep).some((part) => SKIP.has(part)) });
-  return { base, dest };
-}
-
 test('8wz.6: verify-run and reality-check pass from an installed-layout copy of the plugin', () => {
   const { base, dest } = installedCopy();
   assert.ok(require('./lib/launcher.js').VERSIONED.test(dest), `the copy is laid out as an install: ${dest}`);

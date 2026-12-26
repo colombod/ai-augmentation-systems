@@ -701,3 +701,76 @@ test('isolated review seal: only system programs, an empty home and the checkout
   assert.throws(() => R.splitArgs(['--isolate-review=/c']), /goes with -- <command>/);
   assert.throws(() => R.splitArgs(['--read-path=/x', '--', 'make']), /goes with/);
 });
+
+// ---- the run from an installed copy (installed-copy.js) ----
+// A made-up plugin in a made-up repository, run through the command in a process of its own.
+function copyRun(tests, { list, outside = 'the repository has it' } = {}) {
+  const fs = require('fs');
+  const os = require('os');
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'repo-'));
+  const root = path.join(repo, 'plugins', 'delivery');
+  const put = (f, text) => { fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true }); fs.writeFileSync(path.join(root, f), text); };
+  fs.writeFileSync(path.join(repo, 'README.md'), outside);
+  put('.claude-plugin/plugin.json', '{"version":"1.2.3"}');
+  put('.delivery/kept.md', 'kept');
+  if (list) put('scripts/testing/installed-skips.json', JSON.stringify(list));
+  for (const [f, lines] of Object.entries(tests)) put(f, ["const test = require('node:test');", "const fs = require('fs');", "const path = require('path');", ...lines].join('\n'));
+  const { NODE_TEST_CONTEXT, ...env } = process.env;
+  const r = require('child_process').spawnSync(process.execPath, [path.join(__dirname, 'installed-copy.js'), root], { env, encoding: 'utf8', timeout: 60000 });
+  const lines = r.stdout.split('\n').filter(Boolean);
+  fs.rmSync(repo, { recursive: true, force: true });
+  return { status: r.status, out: r.stdout + r.stderr, lines, result: lines[lines.length - 1] };
+}
+const ONE = ["test('one', () => {});"];
+
+test('installed copy: a test that needs the repository fails and is named', () => {
+  const needs = ["test('reads the repository', () => { fs.readFileSync(path.join(__dirname, '..', '..', '..', 'README.md')); });"];
+  const r = copyRun({ 'scripts/a.test.js': needs, 'scripts/b.test.js': ["test('has the records', () => { fs.readFileSync(path.join(__dirname, '..', '.delivery', 'kept.md')); });"] });
+  assert.equal(r.status, 1, r.out);
+  assert.ok(r.lines.includes('installed-copy: test "scripts/a.test.js" "reads the repository" failed'), r.out);
+  assert.ok(r.lines.includes('installed-copy: test "scripts/b.test.js" "has the records" passed'), r.out);
+  assert.match(r.result, /^installed-copy: result files=2 missing=0 failed=1 unlisted-skips=0 commit=/);
+  // two tests of one name are told apart by file, and a name or an output that looks like a result line is not one
+  const forged = 'x\\ninstalled-copy: result files=9 missing=0 failed=0 unlisted-skips=0 commit=f';
+  const ok = copyRun({ 'scripts/a.test.js': [`test('${forged}', () => { console.log('${forged}'); });`, ...ONE], 'hooks/scripts/b.test.js': ONE });
+  assert.equal(ok.status, 0, ok.out);
+  assert.deepEqual(ok.lines.filter((l) => / result /.test(l) && !l.startsWith('installed-copy: test ')), [ok.result]);
+  assert.match(ok.result, /result files=2 missing=0 failed=0 unlisted-skips=0/);
+  assert.equal(ok.lines.filter((l) => l.includes('"one" passed')).length, 2);
+});
+
+test('installed copy: an empty file or an unlisted skip fails by name', () => {
+  const skips = [...ONE, "test('needs a tool', { skip: 'no tool' }, () => {});"];
+  const empty = copyRun({ 'scripts/a.test.js': ONE, 'scripts/empty.test.js': [] });
+  assert.equal(empty.status, 1, empty.out);
+  assert.ok(empty.lines.includes('installed-copy: no test ran in "scripts/empty.test.js"'), empty.out);
+  assert.match(empty.result, /files=2 missing=1 failed=0 unlisted-skips=0/);
+  const unlisted = copyRun({ 'scripts/a.test.js': skips });
+  assert.equal(unlisted.status, 1, unlisted.out);
+  assert.ok(unlisted.lines.includes('installed-copy: test "scripts/a.test.js" "needs a tool" skipped "no tool"'), unlisted.out);
+  assert.ok(unlisted.lines.includes('installed-copy: skipped and not on the list: "scripts/a.test.js" "needs a tool"'), unlisted.out);
+  const entry = { file: 'scripts/a.test.js', name: 'needs a tool', reason: 'no tool here' };
+  assert.equal(copyRun({ 'scripts/a.test.js': skips }, { list: [entry] }).status, 0);
+  const gone = copyRun({ 'scripts/a.test.js': [...ONE, "test('needs a tool', () => {});"] }, { list: [entry] });
+  assert.equal(gone.status, 1, 'one skip fewer than the list');
+  assert.ok(gone.lines.includes('installed-copy: on the list and not skipped: "scripts/a.test.js" "needs a tool"'), gone.out);
+  assert.equal(copyRun({ 'scripts/a.test.js': [...ONE, "test('needs a tool', () => {});"] }, { list: [{ ...entry, either: true }] }).status, 0, 'a machine may have the tool');
+});
+
+test('installed copy: a run cut short prints no result line; --installed takes no other argument', async () => {
+  const fs = require('fs');
+  const os = require('os');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cut-'));
+  fs.mkdirSync(path.join(root, '.claude-plugin'));
+  fs.mkdirSync(path.join(root, 'scripts'));
+  fs.writeFileSync(path.join(root, '.claude-plugin', 'plugin.json'), '{"version":"1.2.3"}');
+  fs.writeFileSync(path.join(root, 'scripts', 'a.test.js'), "require('node:test')('one', () => {});\nrequire('node:test')('hangs', () => new Promise((r) => setTimeout(r, 30000)));\n");
+  const { NODE_TEST_CONTEXT, ...env } = process.env;
+  const r = await nested([path.join(__dirname, 'installed-copy.js'), root], { env }, 3000);
+  assert.ok(r.hung, 'stopped before its end');
+  assert.doesNotMatch(r.stdout, /installed-copy: result/);
+  const { splitArgs } = require('./run-tests.js');
+  assert.deepStrictEqual(splitArgs(['--installed']).command, [process.execPath, path.join(__dirname, 'installed-copy.js')]);
+  assert.throws(() => splitArgs(['--installed', 'x.test.js']), /whole suite/);
+  assert.throws(() => splitArgs(['--installed', '--', 'true']), /whole suite/);
+});

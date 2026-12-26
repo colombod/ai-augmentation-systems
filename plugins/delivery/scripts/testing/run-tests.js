@@ -11,6 +11,7 @@
 // through the shell in the current directory, in the same seal with the same caps, guard, signal
 // handling and cleanup: a product's own test_command, whatever its language (Copilot on #117). One
 // word after -- is a shell line as written (`-- 'npm ci && npm test'`); several are quoted one by one.
+// `run-tests.js --installed` runs the suite from a copy laid out as an install (installed-copy.js), sealed the same way.
 const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -34,7 +35,8 @@ function testFiles(root) {
       else if (e.name.endsWith('.test.js')) files.push(p);
     }
   })(path.join(root, 'scripts'));
-  for (const e of fs.readdirSync(path.join(root, 'hooks', 'scripts'))) if (e.endsWith('.test.js')) files.push(path.join(root, 'hooks', 'scripts', e));
+  const hooks = path.join(root, 'hooks', 'scripts');
+  if (fs.existsSync(hooks)) for (const e of fs.readdirSync(hooks)) if (e.endsWith('.test.js')) files.push(path.join(hooks, e));
   // the role evaluation harness's own tests (evals/*.test.js; they call no model)
   const evals = path.join(root, 'evals');
   if (fs.existsSync(evals)) for (const e of fs.readdirSync(evals)) if (e.endsWith('.test.js')) files.push(path.join(evals, e));
@@ -92,14 +94,20 @@ function splitArgs(argv) {
   let clock = null;
   let command = null;
   let keepNetwork = false;
+  let installed = false;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--') { command = argv.slice(i + 1); break; }
     if (argv[i] === KEEP_NETWORK) keepNetwork = true;
+    else if (argv[i] === '--installed') installed = true;
     else if (argv[i].startsWith(ISOLATE)) isolate = argv[i].slice(ISOLATE.length);
     else if (argv[i].startsWith(READ_PATH)) read.push(argv[i].slice(READ_PATH.length));
     else if (argv[i] === '--clock') clock = argv[++i];
     else if (argv[i].startsWith('--clock=')) clock = argv[i].slice('--clock='.length);
     else rest.push(argv[i]);
+  }
+  if (installed) {
+    if (command !== null || rest.length) throw new Error('--installed runs the whole suite: no command and no other argument, but --clock');
+    command = [process.execPath, path.join(__dirname, 'installed-copy.js')];
   }
   if (clock !== null && !Number.isFinite(Date.parse(clock))) throw new Error(`--clock needs a date, got ${JSON.stringify(clock)}`);
   if (command !== null && !command.length) throw new Error('-- needs the command to run after it');
