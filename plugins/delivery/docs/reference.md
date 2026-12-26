@@ -1606,8 +1606,8 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   per session, so a fresh Chief of Staff is told to run `operator.js pending` first.
 - **Where a role session compacts.** A role's rules are loaded when its conversation starts and given again only when it is
   compacted. So every role session the plugin starts (a launch, a wake, a revive or restart, a role's unit) gets
-  `CLAUDE_CODE_AUTO_COMPACT_WINDOW` from `compact_at_tokens` (team.json, 220000 by default, 180000 or more, 0 to set
-  nothing) and compacts in place: the same session, and the owner's link to it, stay. Claude Code compacts about 33k
+  `CLAUDE_CODE_AUTO_COMPACT_WINDOW` from `compact_at_tokens` (team.json, 220000 by default, 180000 or more; 0 starts it
+  without the variable, an inherited one too, so Claude Code's own setting holds) and compacts in place: the same session, and the owner's link to it, stay. Claude Code compacts about 33k
   tokens below the window (220000 fires near 187k), and a Chief of Staff holds 88k to 95k right after a compaction, so
   a smaller window would compact again and again: hence the minimum. The variable goes before a user's
   `autoCompactWindow`, `/autocompact` and `--autocompact`, and a value in a settings file's `env` wins over it; one in

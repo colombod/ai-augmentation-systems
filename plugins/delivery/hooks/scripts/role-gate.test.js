@@ -730,7 +730,7 @@ test('459t.76: the prompt hook gives the Chief of Staff its core rules, another 
   h.run('chief-of-staff', 'prompt', ev);
   assert.deepEqual(s.said, [CORE_RULES]);
   assert.ok(CORE_RULES.split(/\s+/).length < 80, `${CORE_RULES.split(/\s+/).length} words`);
-  assert.match(CORE_RULES, /log the question that ends it as blocking\. Do not repeat yourself unasked; briefings and their reminders stay\.$/);
+  assert.match(CORE_RULES, /log and put the question that ends it\. Do not repeat yourself unasked; briefings and their reminders stay\.$/);
   const broken = seat();
   stubbed(broken, { gate: 'process.exit(2)' }).run('chief-of-staff', 'prompt', ev);
   assert.deepEqual(broken.said, []);
