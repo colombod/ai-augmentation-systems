@@ -462,7 +462,7 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
       line: `Not sent: the owner's line about ${owed.ended.length ? 'the finished sprint' : 'the sprint'} is not marked sent.`,
       plain: 'The owner has not been told how the sprint goes; the Delivery Manager sends it.',
       detail: 'the sprint line was printed and is not marked sent',
-      prompt: 'The line for the owner about the sprint is not marked sent. Run evidence.js sprint-line, send what it prints to the Chief of Staff, then run the told command it prints.' });
+      prompt: 'The line for the owner about the sprint is not marked sent. Run evidence.js sprint-line, which prints the line and its told command. If you already sent that line, run only the told command; else send it to the Chief of Staff first, then run it.' });
   }
   // A story merged or deployed waits on its evidence rows, which other roles record (the Delivery
   // Manager deploys, dispatches the reality check, records evidence): its builder has nothing to

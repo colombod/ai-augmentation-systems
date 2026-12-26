@@ -1,6 +1,7 @@
 // scripts/lib/sprint-line.js — what the owner is told about a running sprint: that a change of it is installed, and that it
 // is finished. A sprint is the items declared at one time (lib/look-back.js). What was said is kept on the items
-// (metadata.sprint_line): `due` once a message was printed, `installed` and `ended` once it was sent, so a message that
+// (metadata.sprint_line): `due` once a message was printed and `endDue` once it said the sprint is finished, `installed`
+// and `ended` once it was sent, so a message that
 // was not sent comes again. No timer: a message is printed by the step that records an install or a cut, or on request.
 const G = require('./gates.js');
 const LB = require('./look-back.js');
@@ -39,7 +40,7 @@ function untold(beads, about) {
     // the end comes first: after an earlier line that named the same changes, a line that starts with them reads as a repeat
     if (over) parts.push(`The sprint is finished: ${list.filter(installed).length} of its ${list.length} item${list.length === 1 ? '' : 's'} installed.`, names);
     else parts.push(names, left ? `Still to be installed: ${left} of ${of}.` : `Nothing of ${of} is left to install.`);
-    out.said.push(parts.filter(Boolean).join(' '));
+    out.said[over ? 'unshift' : 'push'](parts.filter(Boolean).join(' '));
     out.items.push(...fresh.map((b) => b.id));
     if (over) out.ended.push(list[0].id);
     out.marked.push(...(over ? list : fresh));
@@ -47,12 +48,21 @@ function untold(beads, about) {
   return out.said.length ? { ...out, text: out.said.join(' ') } : null;
 }
 
-// A line that was printed and is not marked sent UNSENT_MS later: -> untold(), or null. The watchdog raises it, since
-// after a sprint's last step nothing else would print it again.
+// A line not marked sent UNSENT_MS after it was printed: -> untold(), or null. The end of a sprint has its own time, and one
+// nothing printed counts from its last item finishing: after that step nothing else would print it. The watchdog raises it.
 const UNSENT_MS = 30 * 60000;
 function unsent(beads, at) {
   const m = untold(beads);
-  return m && m.marked.some((b) => line(b).due && Date.parse(at) - Date.parse(line(b).due) >= UNSENT_MS) ? m : null;
+  if (!m) return null;
+  const old = (t) => Date.parse(at) - Date.parse(t) >= UNSENT_MS;
+  const stamps = m.ended.map((id) => LB.stamp(beads.find((b) => b.id === id)));
+  const lateEnd = stamps.some((stamp) => {
+    const list = beads.filter((b) => LB.stamp(b) === stamp);
+    const printed = list.map((b) => line(b).endDue).find(Boolean);
+    return old(printed || list.map((b) => b.closed_at || b.updated_at).filter(Boolean).sort((x, y) => Date.parse(x) - Date.parse(y)).pop());
+  });
+  const lateItem = m.marked.some((b) => !stamps.includes(LB.stamp(b)) && line(b).due && old(line(b).due));
+  return lateEnd || lateItem ? m : null;
 }
 
 // What to print after a step, as lines; [] when there is nothing to tell. about: the item of that step, which must be of a
@@ -62,7 +72,11 @@ function message(root, store, { about, team, at, verifyRecord, address } = {}) {
   if (require('./goal.js').activePause(root, { verifyRecord, warn: false, maxLookups: 0 }).paused) return [];
   const m = untold(store.list({ all: true }), about);
   if (!m) return [];
-  for (const b of m.marked) if (!line(b).due) store.update(b.id, { metadata: { sprint_line: { ...line(b), due: at } } });
+  const ends = new Set(m.marked.filter((b) => m.ended.includes(b.id)).map(LB.stamp));
+  for (const b of m.marked) {
+    const next = { ...line(b), due: line(b).due || at, ...(ends.has(LB.stamp(b)) ? { endDue: line(b).endDue || at } : {}) };
+    if (next.due !== line(b).due || next.endDue !== line(b).endDue) store.update(b.id, { metadata: { sprint_line: next } });
+  }
   // the Chief of Staff of another project marks it from there, where --project is what names these items
   const M = require('./manifest.js');
   const product = M.servingProject(team) ? ['--project', require('./plugin-root.js').shellPath(root)] : [];

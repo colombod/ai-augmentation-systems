@@ -71,8 +71,29 @@ test('sprint line: one that is not marked sent is raised again to the Delivery M
   // the sprint ends and nothing prints it: the end is owed too
   w.run(...mark(w.run('sprint-line')));
   assert.deepEqual(raised(90), []);
-  w.bd.beads.get('ex-a1').status = 'closed';
-  assert.match(raised(90)[0].line, /finished sprint/);
+  assert.match(s.prompt, /already sent that line, run only the told command/);
+  // an end nothing printed counts from the last item finishing, not from when the install line was printed
+  Object.assign(w.bd.beads.get('ex-a1'), { status: 'closed', closed_at: new Date(Date.parse(FIRST) + 100 * 60000).toISOString() });
+  assert.deepEqual(raised(129), []);
+  assert.match(raised(130)[0].line, /finished sprint/);
+});
+
+test('sprint line: a printed end has its own time, and comes first in a joined message', () => {
+  const WD = require('./lib/watchdog.js');
+  const later = item('ex-b2', 'Later', { metadata: { declared_at: '2026-12-02T00:00:00Z' } });
+  const w = world([item('ex-a1', 'Earlier'), later]);
+  const team = JSON.parse(fs.readFileSync(path.join(w.root, '.delivery', 'team', 'team.json'), 'utf8'));
+  w.deploy('ex-b2');
+  w.run(...mark(w.run('sprint-line')));
+  w.deploy('ex-a1');
+  Object.assign(w.bd.beads.get('ex-b2'), { status: 'closed', closed_at: FIRST });
+  const printed = w.run('sprint-line', 'ex-b2');
+  assert.match(said(printed), /^The sprint is finished: 1 of its 1 item installed\. Installed: Earlier\./);
+  const at = Date.parse(w.bd.beads.get('ex-b2').metadata.sprint_line.endDue);
+  assert.ok(at > Date.parse(w.bd.beads.get('ex-b2').metadata.sprint_line.due));
+  const ends = (ms) => WD.stalls({ beads: w.bd.list({ all: true }).filter((b) => b.id === 'ex-b2'), team, now: new Date(at + ms).toISOString() }).stalls.filter((x) => x.kind === 'sprint-line');
+  assert.deepEqual(ends(30 * 60000 - 1), []);
+  assert.equal(ends(30 * 60000).length, 1);
 });
 
 test('sprint line: a finished sprint whose message was not sent is still told after the next one is declared', () => {
