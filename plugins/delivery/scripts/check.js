@@ -8,7 +8,7 @@
 // now, fetched first, in a clean clone of its own under <state>/delivery/checks/, sealed and shut in that clone as a
 // review's run is (review-run.js). In order:
 //   1. the quick part, which waits for nobody: the checks that .delivery/features.json marks "always", then those of the
-//      features the change is known to reach (lib/feature-checks.js). A failure ends the run here;
+//      features the change is known to reach (lib/feature-checks.js), when they are few. A failure ends the run here;
 //   2. the product's whole test command (lib/test-command.js), one at a time on this host (lib/run-queue.js), bounded by
 //      team.json test_timeout_minutes. What features the change reaches never leaves a test out of it.
 // A test that failed is run once more alone, by its file, where the product says how (team.json test_files_command and
@@ -38,6 +38,9 @@ const ROOM = 200 * 1024 * 1024;
 // more failing files than this is a broken change, not a test that fails now and then
 const AGAIN = 10;
 const LOG_DAYS = 14;
+// a change that reaches more features than this is not told sooner by their checks, one after the other and beside
+// whatever run holds the turn, than by the whole suite
+const FEW = 3;
 const short = (s) => String(s).slice(0, 12);
 const firstLine = (s) => String(s || '').trim().split('\n')[0].slice(0, 300);
 
@@ -224,7 +227,10 @@ function run(o, ctx) {
     try { need = require('./lib/feature-checks.js').required(w.dir, w.branch, head, { env: RR.cleanEnv(env), fetch: false }); } catch (err) { need = { error: firstLine(err.message) }; }
     if (need.error) say(`check: the quick part is left out: ${need.error}. The whole suite follows.`);
     const quick = new Map(); // command -> feature ids
-    for (const c of [...(need.always || []), ...(need.checks || []).filter((x) => need.reached.includes(x.id))]) quick.set(c.command, [...new Set([...(quick.get(c.command) || []), c.id])]);
+    const reached = (need.checks || []).filter((x) => need.reached.includes(x.id));
+    const many = new Set(reached.map((x) => x.id)).size > FEW;
+    if (many) say(`check: the change reaches ${need.reached.length} features, so the whole suite tests them, not a check for each first.`);
+    for (const c of [...(need.always || []), ...(many ? [] : reached)]) quick.set(c.command, [...new Set([...(quick.get(c.command) || []), c.id])]);
     const from = Date.now();
     let n = 0;
     for (const [command, ids] of quick) {

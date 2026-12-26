@@ -161,6 +161,16 @@ test('the checks that always run and those of the features the change reaches co
   assert.deepEqual(w.records().find((x) => x.result === 'fail').failed, ['rules']);
 });
 
+test('a change that reaches many features leaves their checks to the whole suite; the rules that always run still come first', () => {
+  const ids = ['a', 'b', 'c', 'd'];
+  const features = { features: [{ id: 'rules', always: true, check: 'true' }, ...ids.map((id) => ({ id, anchors: ['src/all.js'], check: 'exit 9' }))] };
+  const w = world({ 't/a.test.js': OK, 'src/all.js': '', '.delivery/features.json': JSON.stringify(features) });
+  w.commit(w.mine, { 'src/all.js': '// x\n' });
+  const r = w.go(['run']);
+  assert.equal(r.code, 0, r.said);
+  assert.match(r.said, /reaches 4 features.*\n.*rules: pass/);
+});
+
 test('only the Delivery Manager allows a head without a pass, with a reason, and it is listed', () => {
   const w = world();
   const head = w.commit(w.mine, { 'a.txt': 'a' });
