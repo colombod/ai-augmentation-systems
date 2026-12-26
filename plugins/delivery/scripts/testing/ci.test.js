@@ -46,16 +46,29 @@ test('check-proof.js, which the workflow runs on a clean machine, holds from ins
   assert.match(r.stdout, /check-proof: a pass is let through, a fail is refused/);
 });
 
-test('ci.js: the clock ahead alone by default, both on request, named files with the clock and no seal check', () => {
-  const now = new Date('2026-01-20T08:00:00Z');
-  const say = (argv, opts) => stepsOf(argv, { now, sealed: false, ...opts }).map((s) => s.args.map((a) => path.basename(a)).join(' '));
+const NOW = new Date('2026-01-20T08:00:00Z');
+const stepsFor = (argv, opts) => stepsOf(argv, { now: NOW, sealed: false, ...opts }).map((s) => s.args.map((a) => path.basename(a)).join(' '));
+
+test('ci.js: with no option all that GitHub runs, one after the other; named files once, with the clock ahead', () => {
+  const [seal, now, ahead, installed] = ['seal-check.js', 'run-tests.js', 'run-tests.js --clock 2026-03-06T12:00:00Z', 'run-tests.js --installed'];
   assert.equal(AHEAD_DAYS, 45);
-  assert.deepEqual(say([]), ['seal-check.js', 'run-tests.js --clock 2026-03-06T12:00:00Z']);
-  assert.deepEqual(say(['--clock', 'both']), ['seal-check.js', 'run-tests.js', 'run-tests.js --clock 2026-03-06T12:00:00Z']);
-  assert.deepEqual(say(['--clock', 'now'], { sealed: true }), ['run-tests.js'], 'a seal cannot be checked from inside one');
-  assert.deepEqual(say(['./a.test.js']), ['run-tests.js --clock 2026-03-06T12:00:00Z a.test.js']);
-  assert.deepEqual(say(['--installed']), ['run-tests.js --installed']);
-  for (const bad of [['--installed', './a.test.js'], ['--clock', 'later'], ['--clock'], ['--test-name-pattern', 'x']]) assert.throws(() => stepsOf(bad, { now }), /usage/);
+  assert.deepEqual(stepsFor([]), [seal, now, ahead, installed]);
+  assert.deepEqual(stepsFor([], { sealed: true }), [now, ahead, installed], 'a seal cannot be checked from inside one');
+  assert.deepEqual(stepsFor(['--outside'], { sealed: true }), [seal], 'what check.js runs before it seals the rest');
+  assert.deepEqual(stepsFor(['--clock', 'both']), [seal, now, ahead]);
+  assert.deepEqual(stepsFor(['--clock', 'now'], { sealed: true }), [now]);
+  assert.deepEqual(stepsFor(['./a.test.js']), [`${ahead} a.test.js`]);
+  assert.deepEqual(stepsFor(['--installed']), [installed]);
+  for (const bad of [['--installed', './a.test.js'], ['--outside', './a.test.js'], ['--clock', 'later'], ['--clock'], ['--test-name-pattern', 'x']]) assert.throws(() => stepsOf(bad, { now: NOW }), /usage/);
+});
+
+test('a builder\'s run leaves out no step of the workflow', { skip: !fs.existsSync(WORKFLOW) && 'an installed copy has no workflow' }, () => {
+  const lines = runLines(fs.readFileSync(WORKFLOW, 'utf8')).map((l) => /^node \S*\/ci\.js(.*)$/.exec(l)).filter(Boolean);
+  const github = lines.flatMap((m) => stepsFor(m[1].split(' ').filter(Boolean)));
+  assert.ok(github.length > 3, github.join('\n'));
+  assert.deepEqual([...new Set(github)].sort(), [...stepsFor([])].sort());
+  // sealed, as check.js runs it, with what it runs before that
+  assert.deepEqual([...stepsFor(['--outside']), ...stepsFor([], { sealed: true })], stepsFor([]));
 });
 
 test('ci.js: a run on another Node than GitHub\'s says so, one on the same says nothing', () => {

@@ -247,6 +247,53 @@ test('only the Delivery Manager allows a head without a pass, with a reason, and
   assert.match(w.go(['show']).said, new RegExp(`allowed.*${head.slice(0, 12)}.*the runner is broken`));
 });
 
+test('what a test command leaves to whoever makes its seal is run outside it first, within the turn: a failure is a fail, and it is said where it cannot be made', () => {
+  const ci = (over = {}) => {
+    const c = { outside: 0, suite: 0, say: 'ci: clock now\\n# tests 2\\nci: clock 2027-02-09T12:00:00Z\\n# tests 2', ...over };
+    return `const o = process.argv[2] === '--outside'; require('fs').appendFileSync(process.env.HOME + '/ran', (o ? 'outside' : 'suite') + ' '); console.log(o ? 'the seal leaks' : '${c.say}'); process.exit(o ? ${c.outside} : ${c.suite});\n`;
+  };
+  const FILE = 'p/scripts/testing/ci.js';
+  const w = world({ [FILE]: ci() }, { test_command: `node ${FILE}` });
+  const env = { ...w.env };
+  delete env.DELIVERY_SEAL_ACTIVE;
+  const order = [];
+  // a seal cannot be made inside this one: its command is run as it is
+  const spawn = (c, a, o) => (a.some((x) => String(x).startsWith('--isolate-review=')) ? spawnSync('sh', ['-c', a[a.indexOf('--') + 1]], o) : spawnSync(c, a, o));
+  const queue = { take: () => { order.push(ran()); return { release: () => order.push(ran()) }; } };
+  const ran = () => { try { return fs.readFileSync(path.join(w.base, 'ran'), 'utf8').trim(); } catch (err) { return ''; } };
+  const go = (over = {}) => { fs.rmSync(path.join(w.base, 'ran'), { force: true }); order.length = 0; return w.go(['run'], { env, spawn, queue, ...over }); };
+  const last = (head) => w.records().find((r) => r.head === head);
+  let head = w.commit(w.mine, { 'a.txt': 'a' });
+  let r = go();
+  assert.equal(r.code, 0, r.said);
+  assert.deepEqual(order, ['', 'outside suite']);
+  assert.deepEqual([last(head).result, last(head).ran, last(head).clock], ['pass', 4, 'now, 2027-02-09T12:00:00Z']);
+
+  head = w.commit(w.mine, { [FILE]: ci({ outside: 1 }) });
+  r = go();
+  assert.equal(r.code, 1, r.said);
+  assert.equal(ran(), 'outside', 'the suite is not begun');
+  assert.match(last(head).why, /outside its seal.*the seal leaks/);
+  head = w.commit(w.mine, { [FILE]: ci({ outside: 2 }) });
+  assert.equal(go().code, 3);
+  assert.deepEqual([last(head).result, /the seal leaks/.test(last(head).why)], ['cannot', true]);
+
+  // the installed copy names its failures its own way
+  const said = ['installed-copy: test "scripts/x.test.js" "it \\\\"works\\\\"" failed', 'installed-copy: test "scripts/x.test.js" "fine" passed', 'installed-copy: no test ran in "scripts/y.test.js"', 'installed-copy: skipped and not on the list: "a" "b"'].join('\\n');
+  head = w.commit(w.mine, { [FILE]: ci({ suite: 1, say: said }) });
+  assert.equal(go().code, 1);
+  assert.deepEqual(last(head).failed, ['it "works" (scripts/x.test.js, in the installed copy)', 'installed copy: no test ran in "scripts/y.test.js"', 'installed copy: skipped and not on the list: "a" "b"']);
+
+  // inside a seal it cannot be made, and an older ci.js, or a file of that name elsewhere, knows no such word
+  head = w.commit(w.mine, { [FILE]: ci() , 'b.txt': 'b' });
+  assert.equal(go({ env: { ...env, DELIVERY_SEAL_ACTIVE: 'x' } }).code, 0);
+  assert.equal(ran(), 'suite');
+  assert.match(last(head).why, /left out.*inside a seal/);
+  w.commit(w.mine, { [FILE]: ci().replace('--outside', '--other') });
+  assert.equal(go().code, 0);
+  assert.equal(ran(), 'suite');
+});
+
 test('usage: anything else is refused', () => {
   const w = world();
   for (const a of [[], ['go'], ['run', 'x', 'y'], ['run', '--fast'], ['allow']]) assert.equal(w.go(a).code, 2, a.join(' '));

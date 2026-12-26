@@ -10,7 +10,9 @@
 //   1. the quick part, which waits for nobody: the checks that .delivery/features.json marks "always", then those of the
 //      features the change is known to reach (lib/feature-checks.js), when they are few. A failure ends the run here;
 //   2. the product's whole test command (lib/test-command.js), one at a time on this host (lib/run-queue.js), bounded by
-//      team.json test_timeout_minutes. What features the change reaches never leaves a test out of it.
+//      team.json test_timeout_minutes. What features the change reaches never leaves a test out of it. This plugin's own
+//      command cannot check its seal from inside it, so that part (ci.js --outside) runs before it, in the same turn,
+//      with no seal: it is the author's own code, on the author's machine, as on GitHub's.
 // A failure is recorded at once. When a later run of the same merged files passes, its record names as flaky the tests that
 // failed before. A test that fails on main too blocks like any other: the Delivery Manager can allow the head.
 //
@@ -35,6 +37,8 @@ const EXIT = { pass: 0, fail: 1, cannot: 3 };
 // a run needs this much room for its clone and its log
 const ROOM = 200 * 1024 * 1024;
 const LOG_DAYS = 14;
+// what a test command leaves to whoever makes its seal takes a minute or two
+const OUTSIDE_MINUTES = 10;
 // a change that reaches more features than this is not told sooner by their checks, one after the other and beside
 // whatever run holds the turn, than by the whole suite
 const FEW = 3;
@@ -66,6 +70,8 @@ function failuresIn(text, dir, patterns) {
   const out = failingTests(plain).map((f) => ({ name: f.name, file: fileAt(f.location) }));
   for (const m of plain.matchAll(/^test at (.+:\d+:\d+)\n\S+ (.+?)(?: \([\d.]+m?s\))?$/gm)) out.push({ name: m[2], file: fileAt(m[1]) });
   for (const m of plain.matchAll(/^\s*(?:FAIL|FAILED|ERROR)\s+(\S+)/gm)) { const file = rel(m[1].split('::')[0]); if (file) out.push({ name: m[1], file }); }
+  // this plugin's suite run from an installed copy (testing/installed-copy.js)
+  for (const m of plain.matchAll(/^installed-copy: (?:test ("(?:[^"\\]|\\.)*") ("(?:[^"\\]|\\.)*") failed|((?:no test ran in|skipped and not on the list:|on the list and not skipped:) .+))$/gm)) out.push({ name: m[3] ? `installed copy: ${m[3]}` : `${JSON.parse(m[2])} (${JSON.parse(m[1])}, in the installed copy)`, file: null });
   const label = (f) => (f.file && !f.name.includes(f.file) ? `${f.name} (${f.file})` : f.name);
   return [...new Set(out.map(label))];
 }
@@ -133,6 +139,16 @@ function workshop({ top, head, folder, team, env, spawn, platform }) {
     if (r.status !== 0 && !late && !roomFor()) throw new Stop('cannot', 'the disk is full');
     return { code: late || r.status === null ? 1 : r.status, text: said, late, log };
   };
+  // the same of a script of the clone that has to run outside a seal
+  w.outside = (file) => {
+    const log = path.join(logs, `${short(head)}.outside.log`);
+    const { r, text: said } = RR.runKept(log, spawn, { cmd: process.execPath, args: [file, T.OUTSIDE] }, { cwd: dir, env: RR.sealedEnv(env, team), timeout: OUTSIDE_MINUTES * 60e3 }, () => {});
+    const late = Boolean(r.error && r.error.code === 'ETIMEDOUT');
+    if (r.status !== 0 && !late && !roomFor()) throw new Stop('cannot', 'the disk is full');
+    const why = late ? `stopped after ${OUTSIDE_MINUTES} minutes` : firstLine(said.trim().split('\n').pop()) || `exit ${r.status}`;
+    if (r.status === 2 && !late) throw new Stop('cannot', `the part of the tests that runs outside its seal cannot run here: ${why}`);
+    return { ok: r.status === 0, why, failed: [], log };
+  };
   // whether a sealed run can be made here at all, asked with a command that does nothing
   w.sandbox = () => {
     if (platform === 'win32') return;
@@ -150,7 +166,7 @@ function workshop({ top, head, folder, team, env, spawn, platform }) {
 function once(w, command, label, { team, tests }) {
   const r = w.exec(command, label);
   const report = T.testsReported(r.text);
-  const clock = ([...r.text.matchAll(/^ci: clock (\S+)$/gm)].pop() || [])[1] || 'now';
+  const clock = [...r.text.matchAll(/^ci: clock (\S+)$/gm)].map((m) => m[1]).join(', ') || 'now';
   const out = { ok: r.code === 0, why: null, ran: report ? report.ran : null, failed: [], clock, log: r.log };
   if (r.late) return { ...out, ok: false, why: `stopped after ${w.minutes} minutes (team.json test_timeout_minutes)` };
   if (r.code === 0) {
@@ -222,12 +238,16 @@ function run(o, ctx) {
     // the wait can be long: main as it is when the turn comes; the quick part left files in the clone
     if (!w.merge()) w.at(w.merged);
     say(`check: ${t.command} (${t.source}) on ${short(head)} merged into ${w.branch} ${short(w.base)}, for up to ${w.minutes} minutes`);
+    const outside = T.outsideOf(w.dir, t.command);
+    const left = outside && !RR.isolated(env, platform) ? 'the check of the seal is left out: this run is inside a seal already, or on Windows' : null;
+    if (left) say(`check: ${left}`);
+    else if (outside) { take(w.outside(outside), 'the part of the tests that runs outside its seal'); say('check: the part that runs outside its seal passed'); }
     const s = once(w, t.command, 'suite', { team, tests: true });
     rec.ran = s.ran;
     rec.clock = s.clock;
     take(s, 'the test command');
     rec.result = 'pass';
-    rec.why = s.why;
+    rec.why = s.why || left;
   } catch (err) {
     if (!(err instanceof Stop)) throw err;
     if (err.result === 'refused') { say(`check: stopped: ${err.message}. Nothing was recorded.`); return 2; }

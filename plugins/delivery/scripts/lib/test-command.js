@@ -77,6 +77,15 @@ const NAMED_FIX = `this product does not say how its named test files run ("test
 // them needs no setting.
 const NAMED_FLAG = '--run-named-files';
 const OWN_COMMAND = /^node\s+((?:[^\s'"=;&|<>$`()]*\/)?(?:run-tests|scripts\/testing\/ci)\.js)$/;
+// What this plugin's ci.js leaves to whoever makes its seal: its file in the clone, when that is the test command and it
+// knows the word (an older head does not), or null
+const OUTSIDE = '--outside';
+function outsideOf(dir, command) {
+  const own = OWN_COMMAND.exec(String(command).trim());
+  if (!own || !/\/ci\.js$/.test(own[1]) || /(?:^|\/)\.\.(?:\/|$)/.test(own[1]) || path.isAbsolute(own[1])) return null;
+  const file = path.join(dir, own[1]);
+  return (fileText(file) || '').includes(`'${OUTSIDE}'`) ? file : null;
+}
 // a command that names either runs only in a private network
 const OWN_RUNNER = /run-tests\.js|scripts\/testing\/ci\.js/;
 const OWN_PATH = /(?:^|\/)scripts\/testing\/run-tests\.js$/;
@@ -168,4 +177,4 @@ function testsReported(output, files = []) {
   return null;
 }
 
-module.exports = { testCommandOf, ECOSYSTEMS, FIX, namedTestsOf, DOC, isTestFile, testsReported, runnerProblem, NAMED_FIX, OWN_RUNNER };
+module.exports = { testCommandOf, OUTSIDE, outsideOf, ECOSYSTEMS, FIX, namedTestsOf, DOC, isTestFile, testsReported, runnerProblem, NAMED_FIX, OWN_RUNNER };
