@@ -92,6 +92,13 @@ test('a failing test, a run of no test, a timeout and a conflict with main are f
   assert.equal(slow.go(['run']).code, 1);
   assert.deepEqual([slow.records()[0].result, /stopped after/.test(slow.records()[0].why)], ['fail', true]);
 
+  // a pass of the same files names what kept the run from ending
+  const K2 = K.folderOf(slow.env, `dir:${slow.bare}`);
+  K.write(K2, { ...slow.records()[0], command: 'another' });
+  slow.who.team.test_command = 'true'; slow.who.team.test_timeout_minutes = 5;
+  assert.equal(slow.go(['run']).code, 0);
+  assert.match(slow.records()[0].flaky.join(), /stopped after/);
+
   const clash = world();
   const head = clash.commit(clash.mine, { 'README.md': 'mine\n' });
   clash.main({ 'README.md': 'theirs\n' });
@@ -145,6 +152,12 @@ test('where the tooling cannot run the record says cannot: no command, no sandbo
   const b = world();
   b.commit(b.mine, { 'a.txt': 'a' });
   const spawn = (c, a, o) => (c === 'git' ? spawnSync(c, a, o) : { status: 1, stdout: '', stderr: 'bwrap: No permissions to create a new namespace\n' });
+  // it never takes the place of a fail of the same files
+  const f = world();
+  f.commit(f.mine, { 't/b.test.js': BAD });
+  f.go(['run']);
+  assert.equal(f.go(['run'], { spawn }).code, 3);
+  assert.deepEqual([f.records().length, f.records()[0].result], [1, 'fail']);
   const r = b.go(['run'], { spawn });
   assert.equal(r.code, 3, r.said);
   assert.deepEqual([b.records()[0].result, /bwrap: No permissions/.test(b.records()[0].why)], ['cannot', true]);

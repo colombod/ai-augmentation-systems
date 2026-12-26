@@ -459,3 +459,29 @@ test('a checkout, reset or branch that leads to a commit that is tested or on ma
   assert.match(w.pre(PUSH) || '', /no passing test run/);
   assert.equal(w.pre(`git reset --hard HEAD~1 && ${PUSH}`), null);
 });
+
+test('a branch moved in one repository says nothing of the same name in another', () => {
+  const w = tested();
+  const plan = path.join(w.dir('builder-1'), 'project');
+  git(plan, 'commit', '-q', '--allow-empty', '-m', 'plan');
+  w.record(w.commit('src/a.js'));
+  const c = `git -C ${plan} checkout -b team/builder-1 && ${PUSH}`;
+  assert.equal(w.pre(c), null, 'tested');
+  assert.equal(w.told(c), null);
+  const bad = w.commit('src/b.js');
+  for (const x of [c, `git -C ${plan} branch -f team/builder-1 HEAD~1 && ${PUSH}`, `git -C ${plan} commit --allow-empty -m x && ${PUSH}`]) assert.match(w.pre(x) || '', new RegExp(`no passing test run of ${bad.slice(0, 12)}`), x);
+  // folders of one repository share their branches
+  git(w.p, 'worktree', 'add', '-q', '--detach', '../wt', 'origin/main');
+  assert.match(w.pre('git branch team/z origin/main && git -C ../wt reset --hard team/builder-1 && git -C ../wt branch -f team/z && git push origin team/z') || '', /no passing test run/);
+  // a commit that is named and cannot be read
+  assert.match(w.pre('git branch team/z origin/main && git push origin team/z~50:refs/heads/team/z') || '', /makes or moves the commit it pushes/);
+});
+
+test('a run that could not be made does not clear a head that failed', () => {
+  const w = tested();
+  w.record(w.commit('src/a.js'));
+  const two = w.commit('src/b.js');
+  w.record(two, { result: 'fail', failed: ['broken thing'], at: '2026-01-01T00:00:00Z' });
+  w.record(two, { result: 'cannot', why: 'the disk is full', tree: null });
+  assert.match(w.pre(PUSH) || '', /no passing test run.*broken thing/s);
+});

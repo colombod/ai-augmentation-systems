@@ -240,8 +240,9 @@ function run(o, ctx) {
   Object.assign(rec, { tree: w.tree, base: w.base, seconds: Math.round((Date.now() - began - waited) / 1000), at: new Date().toISOString() });
   // the same files failed before: these come and go
   const before = w.tree && K.read(folder).filter((r) => r.tree === w.tree).pop();
-  if (before) rec[rec.result === 'pass' ? 'flaky' : 'failed_before'] = [...new Set([...(before.failed_before || []), ...before.failed])];
-  try { K.write(folder, rec); } catch (err) { say(`check: this result could not be recorded (${firstLine(err.message)}).`); }
+  if (before) rec[rec.result === 'pass' ? 'flaky' : 'failed_before'] = [...new Set([...(before.failed_before || []), ...(before.failed.length || before.result !== 'fail' ? before.failed : [before.why])])];
+  // a run that could not be made says nothing against a fail
+  try { if (!(before && before.result === 'fail' && rec.result === 'cannot')) K.write(folder, rec); } catch (err) { say(`check: this result could not be recorded (${firstLine(err.message)}).`); }
   if (rec.flaky.length) say(`check: failed before on these same files (flaky): ${rec.flaky.join('; ')}`);
   if (rec.failed.length) say(`check: failing: ${rec.failed.slice(0, 20).join('; ')}${rec.failed.length > 20 ? ` and ${rec.failed.length - 20} more` : ''}`);
   say(`check: ${rec.result}: ${short(head)}${w.base ? ` merged into ${w.branch} ${short(w.base)}` : ''}, ${rec.ran === null ? '' : `${rec.ran} tests, `}${rec.seconds}s${rec.why ? `: ${rec.why}` : ''}`);

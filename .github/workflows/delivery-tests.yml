@@ -47,7 +47,7 @@ jobs:
   check-proof:
     name: check.js on a clean machine
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 5
     permissions:
       contents: read
     steps:

@@ -30,8 +30,11 @@ function put(file, value) {
 // a head that does not merge has no merged tree, and is kept under its own name
 const write = (folder, record) => put(path.join(folder, `${record.tree || `head-${record.head}`}.json`), record);
 // The newest record that speaks for a commit: of the same head, of one with the same files, or whose merged files are
-// this commit's own (main merged into the branch after the run).
-const find = (records, head, tree) => records.filter((r) => r.head === head || (tree && (r.head_tree === tree || r.tree === tree))).pop() || null;
+// this commit's own (main merged into the branch after the run). A run that could not be made speaks only where no other does.
+const find = (records, head, tree) => {
+  const all = records.filter((r) => r.head === head || (tree && (r.head_tree === tree || r.tree === tree)));
+  return all.filter((r) => r.result !== 'cannot').pop() || all.pop() || null;
+};
 
 const allowedFile = (folder, head) => path.join(folder, 'allowed', `${head}.json`);
 const allow = (folder, row) => put(allowedFile(folder, row.head), row);
