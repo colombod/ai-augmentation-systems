@@ -204,6 +204,18 @@ test('459t.71: a line with words of two products gets no link, labelled or not',
   for (const id of ['mine', 'unknown']) assert.ok(s.end(two(id)).includes(`in it: ${mark('delivery-lead@gp', 'theirs')} (`), id);
 });
 
+test('459t.71: an everyday word of a product\'s name chooses it only right before the role', () => {
+  const s = setup({ names: [['harbor-atlas-planning', 'harbor'], ['garden-check-planning', 'gc']] });
+  for (const role of ['product-manager', 'delivery-lead', 'builder']) {
+    s.runs(role, `${role[0]}mine`);
+    s.runs(role, `${role[0]}theirs`, 'garden-check-planning');
+  }
+  for (const said of ["The new garden date waits for your yes in the Product Manager's chat.", "The app health check still waits for your approval in the builder's session."]) assert.equal(s.end(said), '', said);
+  for (const said of ["The change waits for your yes in the garden's Delivery Manager's chat.", 'The change waits for your yes in the garden delivery lead\'s chat.']) {
+    assert.ok(s.end(said).includes(`in it: ${mark('delivery-lead@gc', 'dtheirs')} (`), said);
+  }
+});
+
 test('459t.71: a project on the host list that cannot be read could be the one meant', () => {
   const s = setup({ names: [['harbor-atlas-planning', 'harbor']] });
   s.runs('delivery-lead', 'mine');

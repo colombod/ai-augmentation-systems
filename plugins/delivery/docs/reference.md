@@ -140,7 +140,7 @@ session its role and keep it:
     `[role@project](https://claude.ai/code/...)` (`hooks/scripts/owner-link.js`). Looked for: the chat by its name (`delivery-lead@ex`) or its role ("the Delivery Manager's chat", "its own chat"), in
     a line that itself asks ("waits for your yes"), of this project or, for the Chief of Staff, of a product it serves. Each chat needs its own link. An item that names no chat is not caught. A
     wrong link is worse than none, so nothing is said when it is not sure which session is meant: when several projects have the role, the line has to name the product as it is said
-    ("Delivery plugin" for `delivery-plugin-planning`) or a word of its name, and, unless it is labelled with it, hold no word of another's. The owner queue is not read. Only the link of a session seen
+    ("Delivery plugin" for `delivery-plugin-planning`) or a word of its name right before the role, and, unless it is labelled with it, hold no word of another's. The owner queue is not read. Only the link of a session seen
     running now is handed over, and a message that has a link for that chat already is not returned, even when that link is an old one. A message to another agent (`SendMessage`), a report that
     does not speak to the owner as "you", a quoted line and what is over ("your yes reached ...") pass, as does anything that cannot be read. It reads English wording, so an unusual one can slip
     through. The whole check has 4 seconds and lists the open sessions only when a chat is found. A turn comes back once for all these checks together.

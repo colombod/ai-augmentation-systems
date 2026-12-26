@@ -122,17 +122,19 @@ function ownerLink(event, id, deps = {}) {
       const named = all.filter((p) => names(p, b));
       return label.length ? { named: label, sure: !named.some((p) => !label.includes(p)) } : { named, sure: false };
     };
-    // a word of a product's spoken name ("the plugin")
+    // a word of a product's spoken name ("the plugin") anywhere in the line: enough to rule another one out, not to choose
     const hints = (p, b) => spoken(p.team.project).pop().split('-').some((w) => w.length > 3 && re(`\\b${esc(w)}\\b`).test(b));
+    // the word right before the role ("the plugin's Delivery Manager") chooses
+    const beside = (p, raw, title) => Boolean(title) && spoken(p.team.project).pop().split('-').some((w) => w.length > 3 && re(`\\b${esc(w)}(?:['’]s)?\\s+${title}`).test(raw));
     // The one chat meant out of those a word could mean, or null. Where several projects have it, the line has to name the
-    // project, or a word of its name; and unless it is labelled, nothing in it may point to another one.
-    const pick = (l, given) => {
+    // project, or a word of its name right before the role; and unless it is labelled, nothing in it may point to another one.
+    const pick = (l, given, title) => {
       left();
       const b = bare(l.raw);
       const from = given.filter((c) => ours(c.p));
       const { named, sure } = about(b);
       if (unsure && !named.length) return null;
-      const pool = named.length ? from.filter((c) => named.includes(c.p)) : new Set(from.map((c) => c.p)).size > 1 ? from.filter((c) => hints(c.p, b)) : from;
+      const pool = named.length ? from.filter((c) => named.includes(c.p)) : new Set(from.map((c) => c.p)).size > 1 ? from.filter((c) => beside(c.p, l.raw, title)) : from;
       const contradicted = (p) => !sure && all.some((x) => x !== p && hints(x, b));
       return pool.length === 1 && !contradicted(pool[0].p) ? pool[0] : null;
     };
@@ -150,7 +152,7 @@ function ownerLink(event, id, deps = {}) {
       if (same.length) continue;
       // by the role, as whose chat it is; "its chat" is that of the only role the line names
       const said = titles.filter((t) => re(t.re).test(l.raw));
-      for (const t of said) if (asked.some((s) => re(`${t.re}(?:['’]s)?\\s+(?:own\\s+)?${CHAT}\\b`).test(s) || (said.length === 1 && ITS.test(s)))) item(l, pick(l, t.chats));
+      for (const t of said) if (asked.some((s) => re(`${t.re}(?:['’]s)?\\s+(?:own\\s+)?${CHAT}\\b`).test(s) || (said.length === 1 && ITS.test(s)))) item(l, pick(l, t.chats, t.re));
     }
     if (!items.length) return null;
 
