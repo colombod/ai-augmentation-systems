@@ -493,6 +493,8 @@ test('a floor that is not the one on main is this version\'s own number', (t) =>
   const file = path.join('plugins', 'delivery', TARGET).split(path.sep).join('/');
   const g = (...a) => spawnSync('git', a, { cwd: PLUGIN, encoding: 'utf8' });
   const read = (text) => (/^const FLOOR = (.*);$/m.exec(text) || [])[1];
+  // about the repository: an installed copy has no main to compare with
+  if (!fs.existsSync(path.join(PLUGIN, '..', '..', '.claude-plugin', 'marketplace.json'))) { t.skip('not a checkout of the repository'); return; }
   const main = g('rev-parse', '--verify', 'origin/main^{commit}');
   if (main.status !== 0) { assert.ok(!process.env.GITHUB_ACTIONS, `main cannot be read, and CI has to: ${main.stderr}`); t.skip('the main branch cannot be read here'); return; }
   const mine = read(fs.readFileSync(path.join(PLUGIN, TARGET), 'utf8'));
