@@ -8,7 +8,8 @@
 // Why a stub: a hook command that named one installed version would break at the next install, and a hook that breaks
 // must not hold up every command of every role session. The launcher (lib/launcher.js) cannot stand here: it exits 2
 // when it cannot find a script, and Claude Code reads exit 2 as "block the call". So <project>/.delivery/bin/role-gate.js
-//   - ends at once, with nothing said, for a command that names no merge, no push, no close and no claim (the common case);
+//   - ends at once, with nothing said, for a command that names no merge, no push, no close, no claim and no deploy command
+//     of the project's (the common case);
 //   - else finds the plugin installed now, as the launcher does, and runs its role-gate.js with a time limit;
 //   - ALWAYS exits 0. When the gate crashes, hangs or prints something else, a merge is refused (one line, and the
 //     command to run instead) and anything else goes ahead;
@@ -26,7 +27,7 @@ const MATCHER = '^(?:Bash|Monitor|PowerShell|AskUserQuestion|mcp__.*[Mm]erge.*)$
 const TIMEOUT = { pre: 60, stop: 15 };
 // characters: past what one shell word may hold on Linux (128 KiB), so no command a shell takes in one piece is cut off
 const MAX_TEXT = 131072;
-const LIMIT_MS = { merge: 45000, close: 20000, push: 20000, claim: 15000, question: 8000, stop: 8000 };
+const LIMIT_MS = { merge: 45000, close: 20000, push: 20000, claim: 15000, deploy: 15000, question: 8000, stop: 8000 };
 
 // These three are copied into the stub (toString): no name from outside them.
 const flat = (text) => String(text).replace(/\\\r?\n/g, '').replace(/['"\\]/g, '');
@@ -35,6 +36,20 @@ const gated = (t) => /\b(?:gh|curl|wget)\b/.test(t) && /merge|graphql|%[0-9a-f]{
   : /\bbd\b/.test(t) && /\b(?:close|closed|done|duplicate|supersede|resolve|state-verified)\b/.test(t) ? 'close'
   : /\bgit\b/.test(t) && /\bpush\b/.test(t) ? 'push'
   : /\bbd\b/.test(t) && (/--claim\b|\bassign\b/.test(t) || (/\bupdate\b/.test(t) && /--(?:status|assignee)\b|\s-\w{0,8}[as]/.test(t))) ? 'claim' : null;
+// The deploy commands team.json names (lib/deploy-command.js): a list, empty when none is, null when the file is there and
+// cannot be read. Copied into the stub, as mayDeploy is: they use its fs and path.
+const deployList = (project) => {
+  try {
+    const v = JSON.parse(fs.readFileSync(path.join(project, '.delivery', 'team', 'team.json'), 'utf8')).deploy_command;
+    if (v === undefined || v === 'merge' || v === 'none') return [];
+    return Array.isArray(v) && v.every((e) => e && typeof e.words === 'string') ? v : null;
+  } catch (err) { return err.code === 'ENOENT' ? [] : null; }
+};
+// whether the text may hold one, broad as gated is: the words' names in their order; the gate decides
+const mayDeploy = (t, list) => list.some((e) => {
+  let at = 0;
+  return e.words.trim().split(/\s+/).filter((w) => w !== 'npx').every((w) => { const n = w.slice(w.lastIndexOf('/') + 1); const k = t.indexOf(n, at); at = k + n.length; return k >= 0; });
+});
 // whether it plainly is a merge: what is refused when the gate itself fails, and in a text too long to be read. Every
 // repeat is bounded, so a long text costs what it is long.
 const plainMerge = (t) => /\bgh\b[^;&|\n]{0,300}?\spr\s{1,20}(?:(?:-R|--repo)[\s=]\S{1,200}\s{1,20}){0,3}merge\b|\/pulls\/[^\s/]{1,100}\/merge\b|mergePullRequest|enablePullRequestAutoMerge/i.test(t);
@@ -70,6 +85,8 @@ const MAX_TEXT = ${MAX_TEXT};
 ${RESOLVER}
 const flat = ${flat.toString()};
 const gated = ${gated.toString()};
+const deployList = ${deployList.toString()};
+const mayDeploy = ${mayDeploy.toString()};
 const plainMerge = ${plainMerge.toString()};
 const idsIn = ${idsIn.toString()};
 const deny = (why) => JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: why } });
@@ -87,7 +104,19 @@ function main(kind) {
   } else {
     const mcp = Boolean(ev && /^mcp__/.test(String(ev.tool_name)));
     const text = flat(ev ? (ev.tool_input && ev.tool_input.command) || '' : raw);
-    what = mcp ? 'merge' : gated(text);
+    const names = !mcp && text ? deployList(PROJECT) : [];
+    // an unreadable team.json lets a deploy pass: said once on record, however many commands follow
+    if (!names) {
+      try {
+        const root = resolveInstalledRoot({ project: PROJECT, atInstall: AT_INSTALL, configDir: process.env.CLAUDE_CONFIG_DIR || AT_CONFIG });
+        const W = require(path.join(root, 'scripts', 'lib', 'warnings.js'));
+        W.record(PROJECT, { kind: W.UNCHECKED, detail: "team.json cannot be read, so no deploy is checked against the owner's pause" });
+      } catch (err) { /* nothing to record it with */ }
+    }
+    // a chain may deploy and close a bead: the gate reads both, within the longer of the two limits
+    const deploy = Boolean(names) && mayDeploy(text, names);
+    const other = mcp ? 'merge' : gated(text);
+    what = other || (deploy ? 'deploy' : null);
     if (!what) return '';
     merge = mcp ? /merge_(?:pull|merge)_?request|auto_?merge/i.test(ev.tool_name) : plainMerge(text);
     if (text.length > MAX_TEXT) return merge ? deny('the merge is refused because the command is too long to be read (' + text.length + ' characters).\\nRun the merge as a command of its own.') : '';
@@ -187,4 +216,4 @@ function withRoleHooks(hooks, projectRoot) {
   return { hooks: Object.keys(out).length ? out : undefined };
 }
 
-module.exports = { idsIn, STUB_REL, MATCHER, TIMEOUT, LIMIT_MS, stubPath, stubBody, ensureStub, entries, withRoleHooks, hooksProblem, MAX_TEXT, gated, plainMerge, flat };
+module.exports = { deployList, mayDeploy, idsIn, STUB_REL, MATCHER, TIMEOUT, LIMIT_MS, stubPath, stubBody, ensureStub, entries, withRoleHooks, hooksProblem, MAX_TEXT, gated, plainMerge, flat };
