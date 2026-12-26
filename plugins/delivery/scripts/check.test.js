@@ -115,6 +115,7 @@ test('a test that fails once counts as flaky only after a second whole run that 
   w.commit(w.mine, { 't/b.test.js': once('once') });
   const r = w.go(['run']);
   assert.equal(r.code, 0, r.said);
+  assert.doesNotMatch(r.said, /alone/);
   assert.deepEqual([w.records()[0].result, w.records()[0].flaky, w.records()[0].failed, w.records()[0].ran], ['pass', ['once (t/b.test.js)'], [], 2]);
 
   // the unit tests stop the chain before the integration tests, which are broken
@@ -152,9 +153,13 @@ test('where the tooling cannot run the record says cannot: no command, no sandbo
 test('a queue that cannot be kept is the tooling\'s: cannot, with the reason, and no whole run', () => {
   const w = world();
   w.commit(w.mine, { 'a.txt': 'a' });
+  let limit = 0;
+  assert.equal(w.go(['run'], { queue: { take: (what, o) => { limit = o.limit; return { release() {} }; } } }).code, 0);
+  assert.equal(limit, 60 * 60e3, 'the ticket says how long the tests may take');
+  w.commit(w.mine, { 'a.txt': 'b' });
   const r = w.go(['run'], { queue: { take: () => { throw new Error('EACCES: permission denied'); } } });
   assert.equal(r.code, 3, r.said);
-  assert.deepEqual([w.records()[0].result, /queue.*EACCES/.test(w.records()[0].why)], ['cannot', true]);
+  assert.deepEqual([w.records()[1].result, /queue.*EACCES/.test(w.records()[1].why)], ['cannot', true]);
 });
 
 test('files that passed, failed with another main and are back count again, newest of all', () => {
@@ -182,20 +187,6 @@ test('the clone of a run that was killed stays while its tests still run, and go
   w.commit(w.mine, { 'a.txt': 'b' });
   assert.equal(w.go(['run']).code, 0);
   assert.deepEqual(fs.readdirSync(work), []);
-});
-
-test('the first check of a product whose tests read documents outside docs says how to name them, once', () => {
-  const files = { 't/a.test.js': "require('node:test')('reads', () => { require('fs').readFileSync('prompts/hello.md'); });\n", 'prompts/hello.md': 'x\n' };
-  const w = world(files);
-  w.commit(w.mine, { 'a.txt': 'a' });
-  assert.match(w.go(['run']).said, /hello\.md.*Delivery Manager.*team-role\.js set-tested-docs/);
-  w.commit(w.mine, { 'a.txt': 'b' });
-  assert.doesNotMatch(w.go(['run']).said, /set-tested-docs/);
-  for (const [f, team] of [[files, { ...TEAM, tested_docs: [] }], [{ 't/a.test.js': files['t/a.test.js'].replace('prompts', 'docs'), 'docs/hello.md': 'x\n' }, TEAM]]) {
-    const q = world(f, team);
-    q.commit(q.mine, { 'a.txt': 'a' });
-    assert.doesNotMatch(q.go(['run']).said, /set-tested-docs/);
-  }
 });
 
 test('the checks that always run and those of the features the change reaches come first, before the queue', () => {

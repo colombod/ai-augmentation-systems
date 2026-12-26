@@ -60,16 +60,22 @@ test('a queue that cannot be kept ends the wait at once with its reason, a lock 
   }
 });
 
-test('a killed run whose tests still run holds the turn until they end', () => {
+test('a killed run whose tests still run holds the turn until they end or their time is up', () => {
   const env = stateEnv();
   const runner = path.join(Q.checksDir(env), 'r.runner');
-  ticket(env, 1000, { pid: 2 ** 22 + 7, start: '1', what: 'killed', runner });
+  ticket(env, 1000, { pid: 2 ** 22 + 7, start: '1', what: 'killed', runner, limit: 60e3 });
   const tests = spawn('sleep', ['60'], { stdio: 'ignore' });
   try {
     fs.writeFileSync(runner, JSON.stringify({ pid: tests.pid, start: Q.startOf(tests.pid) }));
     let naps = 0;
-    const mine = Q.take('me', { env, say: () => {}, sleep: () => { naps += 1; fs.writeFileSync(runner, JSON.stringify({ pid: tests.pid, start: 'over' })); } });
+    const said = [];
+    Q.take('me', { env, say: (l) => said.push(l), sleep: () => { naps += 1; fs.writeFileSync(runner, JSON.stringify({ pid: tests.pid, start: 'over' })); } }).release();
     assert.equal(naps, 1);
-    mine.release();
+    assert.match(said.join(), new RegExp(`killed \\(process ${tests.pid},`), 'the process that holds the turn');
+    // tests that hang hold it no longer than the product gives them
+    ticket(env, 1000, { pid: 2 ** 22 + 7, start: '1', what: 'killed', runner, limit: 60e3 });
+    fs.writeFileSync(runner, JSON.stringify({ pid: tests.pid, start: Q.startOf(tests.pid) }));
+    fs.utimesSync(runner, new Date(), new Date(Date.now() - 61e3));
+    Q.take('me', { env, say: assert.fail, sleep: () => assert.fail('it waited') }).release();
   } finally { tests.kill('SIGKILL'); }
 });

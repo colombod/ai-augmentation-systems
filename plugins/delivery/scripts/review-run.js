@@ -280,7 +280,7 @@ function test(pr, names, ctx) {
   let turn = { release() {} };
   if (!isTestRun(env)) {
     c.runner = path.join(c.scratch, `pr-${pr}.runner`);
-    try { turn = queue.take(`the review of pull request ${pr}`, { env, runner: c.runner, say: (l) => out(`review-run: ${l}`) }); } catch (e) { out(`review-run: the queue of test runs cannot be kept (${e.message.split('\n')[0]}), so this run does not wait for others`); }
+    try { turn = queue.take(`the review of pull request ${pr}`, { env, runner: c.runner, limit: minutesOf(team) * 60e3, say: (l) => out(`review-run: ${l}`) }); } catch (e) { out(`review-run: the queue of test runs cannot be kept (${e.message.split('\n')[0]}), so this run does not wait for others`); }
   }
   const started = Date.now();
   const minutes = minutesOf(team);
@@ -353,6 +353,6 @@ function main(argv, { env = process.env, cwd = process.cwd(), team, roleDir, spa
   return cmd === 'checkout' ? checkout(pr, head, ctx) : test(pr, argv.slice(2), ctx);
 }
 
-module.exports = { main, runKept, shellOf, fileWord, minutesOf, keepsNetwork, cleanEnv, sealedEnv, readPaths, ROLE_VARS, productUrl, GIT_PINS: ['-c', 'safe.bareRepository=explicit', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'] };
+module.exports = { main, runKept, shellOf, minutesOf, keepsNetwork, cleanEnv, sealedEnv, readPaths, ROLE_VARS, productUrl, GIT_PINS: ['-c', 'safe.bareRepository=explicit', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'] };
 // exitCode, not exit: a run's kept output may still be on its way into a pipe
 if (require.main === module) process.exitCode = main(process.argv.slice(2));

@@ -11,9 +11,8 @@
 //      features the change is known to reach (lib/feature-checks.js), when they are few. A failure ends the run here;
 //   2. the product's whole test command (lib/test-command.js), one at a time on this host (lib/run-queue.js), bounded by
 //      team.json test_timeout_minutes. What features the change reaches never leaves a test out of it.
-// When a few tests failed and pass alone (by their files, where the product says how: team.json test_files_command and
-// test_files), the whole command runs a second time; only when that passes do they count as flaky. A test that fails on
-// main too blocks like any other: the Delivery Manager can allow the head.
+// When a few tests failed the whole command runs a second time; only when that passes do they count as flaky. A test that
+// fails on main too blocks like any other: the Delivery Manager can allow the head.
 //
 // The result is recorded per merged tree (lib/checks.js), and the push gate reads it (hooks/scripts/gate-push.js):
 //   pass    the whole suite passed. A run that says it ran no test is no pass; one whose count cannot be read goes by its
@@ -28,7 +27,7 @@ const { spawnSync } = require('child_process');
 const RR = require('./review-run.js');
 const T = require('./lib/test-command.js');
 const K = require('./lib/checks.js');
-const { startOf, runnerLives, ticketLives } = require('./lib/run-queue.js');
+const { startOf, runnerOf, holderOf } = require('./lib/run-queue.js');
 
 const USAGE = "usage: check.js run [<commit>] [--in <checkout>] | check.js show [--in <checkout>] | check.js allow <full head sha> --reason '<why>' [--in <checkout>]";
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -59,7 +58,7 @@ function argsOf(argv) {
   return ok ? o : null;
 }
 
-// The tests a runner's output names as failed: [{ name, file }], file from the clone's root, null where it is not told.
+// The tests a runner's output names as failed, each with its file from the clone's root where that is told.
 // Node (tap, or spec's closing list) gives each a place; jest, pytest and others name the file on a FAIL line.
 function failuresIn(text, dir, patterns) {
   const { failingTests } = require('./testing/run-tests.js');
@@ -70,7 +69,7 @@ function failuresIn(text, dir, patterns) {
   for (const m of plain.matchAll(/^test at (.+:\d+:\d+)\n\S+ (.+?)(?: \([\d.]+m?s\))?$/gm)) out.push({ name: m[2], file: fileAt(m[1]) });
   for (const m of plain.matchAll(/^\s*(?:FAIL|FAILED|ERROR)\s+(\S+)/gm)) { const file = rel(m[1].split('::')[0]); if (file) out.push({ name: m[1], file }); }
   const label = (f) => (f.file && !f.name.includes(f.file) ? `${f.name} (${f.file})` : f.name);
-  return [...new Map(out.map((f) => [label(f), { name: label(f), file: f.file }])).values()];
+  return [...new Set(out.map(label))];
 }
 
 // The clone a run works in, and what it does there
@@ -83,7 +82,7 @@ function workshop({ top, head, folder, team, env, spawn, platform }) {
   for (const d of new Set(fs.readdirSync(parent).map((f) => f.replace(/\.runner$/, '')))) {
     const [pid, start] = d.split('-');
     const left = path.join(parent, d);
-    if (startOf(Number(pid)) !== start && !runnerLives(`${left}.runner`)) for (const f of [left, `${left}.runner`]) fs.rmSync(f, { recursive: true, force: true });
+    if (startOf(Number(pid)) !== start && !runnerOf(`${left}.runner`, RR.minutesOf(team) * 60e3)) for (const f of [left, `${left}.runner`]) fs.rmSync(f, { recursive: true, force: true });
   }
   for (const f of fs.readdirSync(logs)) if (Date.now() - fs.statSync(path.join(logs, f)).mtimeMs > LOG_DAYS * 86400e3) fs.rmSync(path.join(logs, f), { force: true });
   const dir = path.join(fs.realpathSync(parent), `${process.pid}-${startOf(process.pid)}`);
@@ -144,7 +143,6 @@ function workshop({ top, head, folder, team, env, spawn, platform }) {
     if (r.status !== 0) throw new Stop('cannot', `no sandbox can be made here: ${firstLine(r.stderr || (r.error && r.error.message) || `exit ${r.status}`)}`);
   };
   w.minutes = minutes;
-  w.files = () => (git('ls-files', '-z').stdout || '').split('\0').filter(Boolean);
   w.done = () => { for (const f of [dir, c.runner]) fs.rmSync(f, { recursive: true, force: true }); };
   return w;
 }
@@ -155,39 +153,25 @@ function once(w, command, label, { team, tests }) {
   const r = w.exec(command, label);
   const report = T.testsReported(r.text);
   const clock = ([...r.text.matchAll(/^ci: clock (\S+)$/gm)].pop() || [])[1] || 'now';
-  const out = { ok: r.code === 0, why: null, ran: report ? report.ran : null, failed: [], files: [], flaky: [], clock, log: r.log };
+  const out = { ok: r.code === 0, why: null, ran: report ? report.ran : null, failed: [], flaky: [], clock, log: r.log };
   if (r.late) return { ...out, ok: false, why: `stopped after ${w.minutes} minutes (team.json test_timeout_minutes)` };
   if (r.code === 0) {
     if (tests && report && report.ran <= 0) return { ...out, ok: false, why: 'no test ran' };
     return { ...out, why: tests && !report ? 'how many tests ran could not be read from its output' : null };
   }
   const found = failuresIn(r.text, w.dir, T.namedTestsOf(team, w.dir).patterns || ['**/*']);
-  return { ...out, failed: found.map((f) => f.name), files: [...new Set(found.map((f) => f.file))], why: found.length ? `${found.length} failing` : `exit ${r.code}` };
+  return { ...out, failed: found, why: found.length ? `${found.length} failing` : `exit ${r.code}` };
 }
 
 // once, and again whole when a few tests failed: a run that failed says nothing of what came after the failure, so only a
-// second whole run that passes makes the first failures flaky ones. Where a failing file can be run alone and fails
-// there too, the second run is spared.
+// second whole run that passes makes the first failures flaky ones.
 function settle(w, command, label, { team, tests = false, say }) {
   const first = once(w, command, label, { team, tests });
   if (first.ok || !first.failed.length || first.failed.length > AGAIN) return first;
-  const how = T.namedTestsOf(team, w.dir);
-  if (!how.problem && !first.files.includes(null) && !T.runnerProblem(w.dir, how.command)) {
-    say(`${first.failed.length} failed; running ${first.files.join(', ')} alone`);
-    if (first.files.some((f, i) => w.exec(`${how.command} ${RR.fileWord(f)}`, `${label}-alone-${i + 1}`).code !== 0)) return first;
-  }
   say(`${first.failed.join('; ')} failed; running all of it once more`);
   w.at(w.merged);
   const second = once(w, command, `${label}-again`, { team, tests });
   return second.ok ? { ...second, flaky: first.failed } : second;
-}
-
-// The documents outside docs/ that the clone's test files name: what a push of documents alone would leave untested.
-function namedDocs(dir, files, patterns) {
-  const docs = files.filter((f) => T.DOC.test(f) && !/^docs\//i.test(f));
-  const isTest = (f) => (patterns ? T.isTestFile(f, patterns) : /(?:^|\/)(?:tests?|__tests__|spec)\/|(?:^|[._-])(?:test|spec)[._-]/i.test(f));
-  const text = docs.length ? files.filter((f) => isTest(f) && !T.DOC.test(f)).slice(0, 2000).map((f) => { try { return fs.readFileSync(path.join(dir, f), 'utf8'); } catch (err) { return ''; } }).join('\n') : '';
-  return docs.filter((f) => text.includes(path.posix.basename(f)));
 }
 
 function run(o, ctx) {
@@ -220,17 +204,12 @@ function run(o, ctx) {
     const t = T.testCommandOf(w.dir, team, { platform });
     if (t.problem) throw new Stop('cannot', `${t.problem}. ${T.FIX}`);
     rec.command = t.command;
-    const before = K.read(folder);
-    const known = before.filter((r) => r.tree === w.tree && r.command === t.command).pop();
+    const known = K.read(folder).filter((r) => r.tree === w.tree && r.command === t.command).pop();
     if (known && known.result === 'pass') {
       // the newest of all again: with another main these files may have failed since
       K.write(folder, { ...known, head, head_tree: headTree, base: w.base, by, at: new Date().toISOString() });
       say(`check: pass: these same files, merged into ${w.branch} ${short(w.base)}, already passed at ${known.at}; nothing was run again.`);
       return 0;
-    }
-    if (!before.length && team && team.tested_docs === undefined) {
-      const docs = namedDocs(w.dir, w.files(), T.namedTestsOf(team, w.dir).patterns);
-      if (docs.length) say(`check: the tests name documents outside docs/ (${docs.slice(0, 5).join(', ')}${docs.length > 5 ? ` and ${docs.length - 5} more` : ''}), and a push of documents alone goes without a test run. If a test reads them, the Delivery Manager says so once: team-role.js set-tested-docs '<pattern>' --like ${docs[0]} (or none).`);
     }
     w.sandbox();
     let need = { none: true };
@@ -252,7 +231,7 @@ function run(o, ctx) {
     rec.quick_seconds = quick.size ? seconds(from) : null;
     if (quick.size) say(`check: the quick part passed in ${rec.quick_seconds}s; the whole suite follows.`);
     const asked = Date.now();
-    try { turn = queue.take(`the tests of ${path.basename(top)}${by ? ` for ${by}` : ''}`, { env, runner: w.runner, say: (l) => say(`check: ${l}`) }); } catch (err) { throw new Stop('cannot', `the queue of test runs cannot be kept: ${firstLine(err.message)}`); }
+    try { turn = queue.take(`the tests of ${path.basename(top)}${by ? ` for ${by}` : ''}`, { env, runner: w.runner, limit: w.minutes * 60e3, say: (l) => say(`check: ${l}`) }); } catch (err) { throw new Stop('cannot', `the queue of test runs cannot be kept: ${firstLine(err.message)}`); }
     waited = Date.now() - asked;
     // the wait can be long: main as it is when the turn comes; the quick part left files in the clone
     if (!w.merge()) w.at(w.merged);
@@ -284,7 +263,7 @@ function run(o, ctx) {
 function show({ say, folder, env }) {
   const Q = require('./lib/run-queue.js');
   let waiting = [];
-  try { waiting = fs.readdirSync(Q.dirOf(env)).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(fs.readFileSync(path.join(Q.dirOf(env), f), 'utf8'))).filter(ticketLives).sort((a, b) => a.at - b.at); } catch (err) { waiting = []; }
+  try { waiting = fs.readdirSync(Q.dirOf(env)).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(fs.readFileSync(path.join(Q.dirOf(env), f), 'utf8'))).map((t) => ({ ...t, pid: holderOf(t) })).filter((t) => t.pid).sort((a, b) => a.at - b.at); } catch (err) { waiting = []; }
   say(waiting.length ? 'Whole test runs on this machine, one at a time:' : 'No whole test run is waiting or running on this machine.');
   waiting.forEach((t, i) => say(`  ${i ? `place ${i + 1}` : 'running'}: ${t.what} (process ${t.pid}, asked at ${new Date(t.at).toISOString()})`));
   for (const r of K.read(folder).slice(-10)) say(`${r.result} ${short(r.head)} at ${r.at}${r.by ? ` by ${r.by}` : ''}: ${r.ran === null ? 'tests not counted' : `${r.ran} tests`}, ${r.seconds}s${r.flaky.length ? `, flaky: ${r.flaky.join('; ')}` : ''}${r.failed.length ? `, failing: ${r.failed.slice(0, 5).join('; ')}` : ''}${r.why ? ` (${r.why})` : ''}`);
@@ -317,5 +296,5 @@ function main(argv, { env = process.env, cwd = process.cwd(), who, spawn = spawn
   return run(o, { env, spawn, say: out, team: me.team, by: me.instance || null, top: here, folder, queue, platform });
 }
 
-module.exports = { main, failuresIn };
+module.exports = { main };
 if (require.main === module) process.exitCode = main(process.argv.slice(2));

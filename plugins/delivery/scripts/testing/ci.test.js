@@ -29,6 +29,8 @@ test('the workflow runs no test outside ci.js, and runs it with both clocks', { 
   const own = `node ${path.relative(ROOT, path.join(__dirname, 'ci.js')).split(path.sep).join('/')} --clock both`;
   assert.equal(lines.filter((l) => l === own).length, 1, lines.join('\n'));
   // a proof that needs a machine outside every seal, which the suite never has; no test of the plugin's own
+  const yml = fs.readFileSync(WORKFLOW, 'utf8');
+  assert.match(yml.slice(yml.indexOf('\n  check-proof:')), /timeout-minutes: 2\n    permissions:\n      contents: read\n/);
   const proof = own.replace('ci.js --clock both', 'check-proof.js');
   assert.equal(lines.filter((l) => l === proof).length, 1, lines.join('\n'));
   for (const l of lines.filter((x) => x !== own && x !== proof)) assert.match(l, /^(?:sudo apt-get update -q && sudo apt-get install -y -q bubblewrap|git fetch [^&|;]*)$/, 'a step that installs or fetches; tests go in ci.js');

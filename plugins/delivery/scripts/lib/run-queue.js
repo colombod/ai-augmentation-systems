@@ -3,7 +3,8 @@
 // holding its process number and that process's start time; the oldest live one runs. A ticket whose process is gone, or
 // whose number another process has now, is removed by whoever looks next, so a run that was killed holds nobody up: but
 // only once its tests have ended too, which can go on without it. The runner of them (testing/run-tests.js) writes its
-// own number and start time into the file the ticket names as `runner`.
+// own number and start time into the file the ticket names as `runner`, and counts for as long as the product gives its
+// tests (`limit`): tests that hang after that hold nobody up.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -25,11 +26,13 @@ function startOf(pid) {
   try { process.kill(pid, 0); return 'running'; } catch (err) { return err.code === 'EPERM' ? 'running' : null; }
 }
 
-// whether the process a file names ({ pid, start }) is there still; for a ticket, or its runner
+// whether the process it names ({ pid, start }) is there still
 const lives = (t) => Boolean(t && Number.isInteger(t.pid) && t.start && startOf(t.pid) === t.start);
 const read = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (err) { return null; } };
-const runnerLives = (file) => Boolean(file) && lives(read(file));
-const ticketLives = (t) => lives(t) || Boolean(t && runnerLives(t.runner));
+// the live runner a file names, by its number, or null; it wrote the file when it began
+const runnerOf = (file, limit) => { const r = file ? read(file) : null; try { return lives(r) && Date.now() - fs.statSync(file).mtimeMs < limit ? r.pid : null; } catch (err) { return null; } };
+// the process that keeps a ticket alive, its own or its runner, or null
+const holderOf = (t) => (lives(t) ? t.pid : t ? runnerOf(t.runner, t.limit) : null);
 
 // the live tickets, oldest first; every other file is removed. Called with the queue's lock held.
 function live(dir) {
@@ -37,7 +40,8 @@ function live(dir) {
   for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.json'))) {
     const file = path.join(dir, f);
     const t = read(file);
-    if (ticketLives(t)) out.push({ ...t, file }); else fs.rmSync(file, { force: true });
+    const pid = holderOf(t);
+    if (pid) out.push({ ...t, pid, file }); else fs.rmSync(file, { force: true });
   }
   return out.sort((a, b) => a.at - b.at || a.pid - b.pid);
 }
@@ -46,11 +50,11 @@ const nap = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0,
 
 // Waits for this process's turn, saying its place and who holds it whenever that changes. Returns { release }. A queue
 // that cannot be kept (a folder that cannot be written, a full disk) throws with its reason, at once.
-// runner: the file the run's own runner will write itself into.
-function take(what, { env = process.env, say = console.log, sleep = nap, runner } = {}) {
+// runner: the file the run's own runner will write itself into; limit: how long the tests may take, in ms.
+function take(what, { env = process.env, say = console.log, sleep = nap, runner, limit } = {}) {
   const dir = dirOf(env);
   const lock = path.join(dir, '.lock');
-  const own = { pid: process.pid, start: startOf(process.pid), what, runner };
+  const own = { pid: process.pid, start: startOf(process.pid), what, runner, limit };
   let mine = null;
   const release = () => { if (mine) fs.rmSync(mine, { force: true }); };
   // null when another holds the lock just now
@@ -84,4 +88,4 @@ function take(what, { env = process.env, say = console.log, sleep = nap, runner 
   }
 }
 
-module.exports = { take, startOf, runnerLives, ticketLives, live, dirOf, checksDir };
+module.exports = { take, startOf, runnerOf, holderOf, live, dirOf, checksDir };
