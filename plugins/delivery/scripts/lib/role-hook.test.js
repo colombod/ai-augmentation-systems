@@ -20,6 +20,17 @@ test('the entries are added once beside hooks the user wrote, and only the role 
   for (const odd of ['x', [], { PreToolUse: 'x' }]) { const r = RH.withRoleHooks(odd, '/p/x'); assert.ok(r.problem); assert.deepEqual(r.hooks, odd, 'left as the user wrote it'); }
 });
 
+test('459t.76: the Chief of Staff\'s folder alone has a prompt hook, and it is taken out with the rest', () => {
+  const cos = RH.entries('/p/x', 'chief-of-staff');
+  assert.deepEqual(cos.UserPromptSubmit, [{ hooks: [{ type: 'command', command: 'node', args: [RH.stubPath('/p/x'), 'prompt'], timeout: RH.TIMEOUT.prompt }] }]);
+  assert.equal(RH.entries('/p/x', 'builder').UserPromptSubmit, undefined);
+  assert.equal(RH.entries('/p/x').UserPromptSubmit, undefined);
+  const once = RH.withRoleHooks(undefined, '/p/x', 'chief-of-staff');
+  assert.deepEqual(once.hooks, cos);
+  assert.deepEqual(RH.withRoleHooks(once.hooks, '/p/x', 'chief-of-staff').hooks, cos, 'again changes nothing');
+  assert.equal(RH.withRoleHooks(once.hooks, null).hooks, undefined);
+});
+
 test('the entries never ask Claude Code to block on a failing hook, and the stub always exits 0', () => {
   const all = Object.values(RH.entries('/p/x')).flat().flatMap((g) => g.hooks);
   assert.equal(all.length, 2);

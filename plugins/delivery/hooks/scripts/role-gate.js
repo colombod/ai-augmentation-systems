@@ -373,10 +373,19 @@ function stop(event, deps = {}) {
   } catch (err) { return ''; }
 }
 
-module.exports = { pre, stop, deployProblem, mergeProblem, closeProblem, claimProblem, isMerge, closeOf, moveOf };
+// the Chief of Staff's core rules, again with each prompt (role-context.js CORE_RULES)
+function prompt(event, deps = {}) {
+  try {
+    const id = deps.identity || lib('session-identity.js').identify();
+    if (id.kind !== 'role' || id.roleId !== 'chief-of-staff') return '';
+    return JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: require('./role-context.js').CORE_RULES } });
+  } catch (err) { return ''; }
+}
+
+module.exports = { prompt, pre, stop, deployProblem, mergeProblem, closeProblem, claimProblem, isMerge, closeOf, moveOf };
 
 if (require.main === module) {
   // a throw here is a non-zero exit, which the stub answers (the merge refused, anything else let through)
   const event = JSON.parse(fs.readFileSync(0, 'utf8'));
-  process.stdout.write(process.argv[2] === 'stop' ? stop(event, { until: Date.now() - process.uptime() * 1000 + STOP_MS }) : pre(event));
+  process.stdout.write(process.argv[2] === 'prompt' ? prompt(event) : process.argv[2] === 'stop' ? stop(event, { until: Date.now() - process.uptime() * 1000 + STOP_MS }) : pre(event));
 }

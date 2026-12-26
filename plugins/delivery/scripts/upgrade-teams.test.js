@@ -71,7 +71,7 @@ test('upgrade-teams: every folder on the host gets the role gate, one already on
   }
   const root = path.join(__dirname, '..');
   const r = go(h, [], fakeClaude(h), { prepare: () => ({ pluginRoot: root, prepareRole: require('./prepare-role.js').prepareRole }) });
-  for (const p of [h.acme, h.garden]) for (const d of Object.values(p.dirs)) assert.deepEqual(settings(d).hooks, RH.entries(p.root), `${d}: ${r.out}`);
+  for (const p of [h.acme, h.garden]) for (const d of Object.values(p.dirs)) assert.deepEqual(settings(d).hooks, RH.entries(p.root, path.basename(d)), `${d}: ${r.out}`);
 });
 
 test('upgrade-teams: every plugin command it runs is for one folder, with --scope local and no other scope; the caller\'s own folder goes last', () => {

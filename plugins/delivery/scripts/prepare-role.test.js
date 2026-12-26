@@ -326,6 +326,9 @@ test('the role gate is registered in the folder\'s own settings, beside the user
   const file = path.join(roleDir, '.claude', 'settings.local.json');
   const read = () => JSON.parse(fs.readFileSync(file, 'utf8'));
   assert.deepEqual(read().hooks, RH.entries(projectRoot));
+  const chief = path.join(go('chief-of-staff').roleDir, '.claude', 'settings.local.json');
+  assert.deepEqual(JSON.parse(fs.readFileSync(chief, 'utf8')).hooks, RH.entries(projectRoot, 'chief-of-staff'));
+  assert.ok(JSON.parse(fs.readFileSync(chief, 'utf8')).hooks.UserPromptSubmit, 'its core rules come with each prompt');
   assert.ok(fs.existsSync(read().hooks.PreToolUse[0].hooks[0].args[0]), 'the file the settings name is there');
   // a folder an older version prepared has no hooks key: the next prepare adds them, and keeps the user's own
   const mine = { matcher: 'Bash', hooks: [{ type: 'command', command: './mine.sh' }] };

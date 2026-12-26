@@ -719,3 +719,17 @@ test('deploy: the reference names no way round the check', () => {
   assert.match(bullet, /It reads the command as written; it prevents a mistake, not intent\./);
   assert.doesNotMatch(bullet, /Not seen|\$C|ssh|make target/);
 });
+
+test('459t.76: the prompt hook gives the Chief of Staff its core rules, another role and a plain session nothing, and a broken gate says nothing', () => {
+  const { CORE_RULES } = require('./role-context.js');
+  const ev = { hook_event_name: 'UserPromptSubmit', prompt: 'where are we?' };
+  const s = seat();
+  const h = stubbed(s);
+  for (const instance of ['builder-1', null]) h.run(instance, 'prompt', ev);
+  assert.deepEqual(s.said, []);
+  h.run('chief-of-staff', 'prompt', ev);
+  assert.deepEqual(s.said, [CORE_RULES]);
+  const broken = seat();
+  stubbed(broken, { gate: 'process.exit(2)' }).run('chief-of-staff', 'prompt', ev);
+  assert.deepEqual(broken.said, []);
+});

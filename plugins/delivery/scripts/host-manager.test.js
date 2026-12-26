@@ -1253,6 +1253,7 @@ test('run-session, which the unit runs, starts by team-revive\'s rules: a server
   assert.equal(calls[0].file, '/opt/bin/claude');
   assert.deepEqual(calls[0].argv, STAY_UP);
   assert.equal(calls[0].env.DELIVERY_ROLE, 'host-manager');
+  assert.equal(calls[0].env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, '150000', 'the unit\'s own session compacts in place too');
   assert.equal(rows().length, 1, 'each start is a row of the revive ledger, which outlives the unit\'s restarts');
   // a session recorded since and not yet tried: reattached
   const d = path.join(m.config, 'projects', R.projectKey(m.alpha.dir('host-manager')));
