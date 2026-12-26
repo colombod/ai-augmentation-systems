@@ -454,6 +454,16 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
       line: I.idleLine(idle).split('\n')[0], plain: `Nobody is working although work is ready (for ${span(idle.minutes)}); the Delivery Manager starts it first.`, detail: `ready work (${idle.ready.slice(0, 3).join(', ')}) and nothing in progress since ${idle.since || 'unknown'}`,
       prompt: `Nothing is in progress although ${idle.ready.length} item${idle.ready.length > 1 ? 's are' : ' is'} ready (${idle.ready.slice(0, 3).join(', ')}). Start the next one now: bd ready, then assign it to a builder.` });
   }
+  // the owner's line about a sprint, printed and never marked sent (lib/sprint-line.js)
+  const SL = require('./sprint-line.js');
+  const owed = SL.unsent(beads.filter(Boolean), now || new Date().toISOString());
+  if (owed) {
+    out.push({ kind: 'sprint-line', key: `sprint-line:${[...owed.items, ...owed.ended.map((id) => `end-${id}`)].join(',')}`, bead: owed.marked[0].id, target: dm, due: true,
+      line: `Not sent: the owner's line about ${owed.ended.length ? 'the finished sprint' : 'the sprint'} is not marked sent.`,
+      plain: 'The owner has not been told how the sprint goes; the Delivery Manager sends it.',
+      detail: 'the sprint line was printed and is not marked sent',
+      prompt: 'The line for the owner about the sprint is not marked sent. Run evidence.js sprint-line, which prints the line and its told command. If you already sent that line, run only the told command; else send it to the Chief of Staff first, then run it.' });
+  }
   // A story merged or deployed waits on its evidence rows, which other roles record (the Delivery
   // Manager deploys, dispatches the reality check, records evidence): its builder has nothing to
   // continue, and waking it every two hours spent its whole daily wake budget (dlv-2et). Such a story
@@ -847,7 +857,7 @@ function pollWarnings(list) {
     line: `Polling: ${s.instance} ran ${s.polls.length} gh polling loop${s.polls.length > 1 ? 's' : ''} every ${Math.min(...s.polls.map((p) => p.every))} s; use watch.js (at least every 4 min, with an exit and a time limit).` }));
 }
 
-const KIND = { idle: 'idle', quiet: 'stall', criteria: 'stall', p0: 'p0-unclaimed', limit: 'usage-limit', manager: 'stall', unclaimed: 'idle-role' };
+const KIND = { idle: 'idle', quiet: 'stall', criteria: 'stall', p0: 'p0-unclaimed', limit: 'usage-limit', manager: 'stall', unclaimed: 'idle-role', 'sprint-line': 'stall' };
 // no fixed instance: each host appends to its own ledger file, as team-status does (review on aaea37c)
 function recordAll(root, res, polls, { now, instance } = {}) {
   for (const s of res.stalls) {

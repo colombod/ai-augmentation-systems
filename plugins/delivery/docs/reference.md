@@ -425,7 +425,10 @@ sprint is finished. It names items by their plain name, holds no ids, and comes 
 Staff who serves the team. The Delivery Manager sends it and marks it with the `evidence.js told ...` command
 printed; until then it comes again. After closing an item with `bd close`, `evidence.js sprint-line <item>` prints
 what is untold. Nothing is printed for work outside a sprint or while the owner has the team paused. The mark is
-the item's `sprint_line` metadata.
+the item's `sprint_line` metadata. A line that says the sprint is finished starts with that, and comes with a second
+line that tells the Chief of Staff to pass it on word for word. A line printed and not marked sent 30 minutes later is
+raised to the Delivery Manager by the watchdog. A Chief of Staff that serves a product from another project prints and
+marks its lines with `--project <product root>`.
 
 **States.** `evidence.js state <bead> merged --pr <n>` and `evidence.js state <bead> deployed --sha
 <sha> [--version <v>]` set `state-merged` and `state-deployed` (and `deployed_sha`, `deployed_at`, and
@@ -1264,7 +1267,7 @@ The owner runs the enterprise; the Chief of Staff runs the team for the owner (R
   P0 bug and a security item. The owner can admit one more item with a record of theirs that names it (`operator.js
   record --scope bead:<id>`) and is newer than the switch; it admits that item only. The switch is not a pause: merges and
   checks go on, and the pause stands above it. Doubt keeps it off: an off counts whatever became of its record, an on only
-  while its record holds, and a goal sheet that cannot be read is off. `goal.js show` prints it as `new_work: off: the
+  while its record holds, and a goal sheet that cannot be read is off. A claim made while the tracker is too slow to say what holds the item is refused, and names the switch, unless the item itself or the owner's record shows that it goes on. `goal.js show` prints it as `new_work: off: the
   owner switched new work off on <time> (<record>); what is under way is finished`, or `new_work: on (default)`.
 - **The mechanical pause.** `goal.js pause --trigger andon:<ev-row-id>` (Delivery Manager, Chief of
   Staff, or the Reality Checker, whose `run-record` raises it on a counting fail) cites a failed check row that `evidence.js add` wrote (by the Delivery Manager or a Reality
