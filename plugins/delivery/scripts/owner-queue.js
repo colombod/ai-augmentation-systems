@@ -5,6 +5,7 @@
 //     [--bead <id>] [--about scope|money|irreversible --question q-...]   (decision steps)
 //   owner-queue.js add --kind consent --what '<the change>' --role <role> --refusal '<exact text>' [--record <dec-id>] --bead <id>
 //     a step Claude Code's permission check refused in that role's session: the plugin writes --where and --steps
+//     (a refusal by a deny rule of that role folder's own settings is never listed)
 //   owner-queue.js list [--all] [--json]      the daily batch: every open step with its exact steps
 //   owner-queue.js done <o-id>                after the owner says done; prints the read-back to run
 //   owner-queue.js withdraw <o-id> --reason '<why>'   a step no longer right; `list --all` keeps it

@@ -28,6 +28,11 @@ const A_RELAY = /\b(?:open|go to|switch to)\b[^.;]{0,40}\bsession\b|\bchat\s+["â
 // Claude Code's own permission check refusing a step in a session, in its words. It goes by what the owner said in that
 // session, so this one relay is the owner's step.
 const A_REFUSAL = /denied by the Claude Code auto mode classifier/i;
+// A deny rule of the role folder's own settings, in Claude Code's words: no yes lifts it, so it is nobody's owner
+// step. The tool is named, so an ordinary sentence that says something was denied is no match
+const A_DENY_RULE = /\b[Pp]ermission to use (?:Bash|PowerShell|Edit|Write|Read|NotebookEdit|WebFetch|WebSearch|Skill|Agent|Glob|Grep|mcp__[\w-]+)(?: with command\b[\s\S]*?)? has been denied\b/;
+const byDenyRule = (text) => A_DENY_RULE.test(String(text)) && !A_REFUSAL.test(String(text));
+const DENY_RULE_PROBLEM = 'that is a deny rule in a role folder\'s own settings, not a refusal by Claude Code\'s permission check: no yes of the owner lifts it, so ask them nothing. Message the Delivery Manager with the role and the rule that refused it: the step is another role\'s work';
 
 // a step that has the owner use a shell: an agent does that. Web pages named "terminal" or "claude.ai" pass, and so does
 // a secret step, whose value only the owner holds. Said (open, in, use a shell), as a command at a line start, or as the place
@@ -86,6 +91,7 @@ function stepProblem(s, { questionExists } = {}) {
   for (const k of ['what', 'where', 'steps']) if (!s[k] || !String(s[k]).trim()) return { problem: `--${k} is required: the owner gets the exact steps, not a summary` };
   // the destination counts too: "Approve the edit" in "the builder session" is a relay (Copilot round 5)
   const text = `${s.what} ${s.where} ${s.steps}`;
+  if (byDenyRule(text)) return { problem: DENY_RULE_PROBLEM, team: 'refused' };
   if (A_RELAY.test(text) || /\b(?:in|inside|into|on) (?:the )?(?:[\w-]+ ){0,4}(?:session|tab|pane)\b/i.test(String(s.where)) || /^\s*(?:the )?(?:[\w-]+ ){0,4}session\b/i.test(String(s.where))) return { problem: 'that is a relay into another session, not an owner step: that session does it itself. Only a step Claude Code\'s permission check refused there is listed: --kind consent with --role, --refusal "<its exact text>" and --bead', team: true };
   if (needsTerminal({ kind: s.kind, what: s.what, where: s.where, steps: s.steps })) return { problem: 'that has the owner run a command in a terminal: an agent runs it. What only they can do, say for a phone: the app or web page to open and what to tap or fill in there', team: 'refused' };
   if (A_SECRET.test(text)) return { problem: 'a step names where a secret goes, never the secret itself: take it out of the step (and rotate it if it was real)' };
@@ -100,6 +106,8 @@ function stepProblem(s, { questionExists } = {}) {
 // A step refused in a role's session: { problem } or the step with the where and steps the plugin writes itself
 function refusedStep(root, s, { env = process.env, verifyRecord, live } = {}) {
   const no = (problem) => ({ problem, team: 'refused' });
+  // first: nothing added to the command would make a deny rule's refusal a step
+  if (byDenyRule(s.refusal || '')) return no(DENY_RULE_PROBLEM);
   const missing = ['role', 'refusal', 'bead'].filter((k) => !String(s[k] || '').trim());
   if (missing.length) return no(`a step refused in a role's session needs ${missing.map((k) => `--${k}`).join(', ')}`);
   if (s.kind !== 'consent') return no('a step refused in a role\'s session is --kind consent');

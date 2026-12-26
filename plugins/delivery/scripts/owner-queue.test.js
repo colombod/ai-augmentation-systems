@@ -116,7 +116,7 @@ test('459t.48: without the refusal, the owner\'s yes and a live role the relay s
   no({ kind: 'account' }, /is --kind consent/);
   no({}, /leave out --where and --steps/, ['--where', 'the builder session']);
   no({}, /leave out --where and --steps/, ['--steps', 'type yes']);
-  no({ refusal: 'Permission to use Bash has been denied.' }, /not a refusal by Claude Code's permission check/);
+  no({ refusal: 'The command failed.' }, /not a refusal by Claude Code's permission check/);
   no({ role: 'builder-9' }, /not a live role of this project/);
   no({ record: 'dec-chief-of-staff-999999' }, /not the owner's yes: .*does not verify/);
   no({ record: s.record('no, do not put it live') }, /not the owner's yes: .*are a no/);
@@ -407,4 +407,41 @@ test('459t.48: a relay into a named chat is a relay too, and a web chat is not',
   assert.match(String(step('Claude app', 'answer Yes in chat builder-1@ex').problem), /relay/);
   for (const [where, steps] of [['the support chat on the provider site', 'ask to close the account'], ['the provider chat', `write from your address`], ['claude.ai chat', 'open a chat and sign in'],
     ['the provider site', `Use the chat ${['support', 'provider.net'].join('@')} links to`]]) assert.deepEqual(step(where, steps), {}, where);
+});
+
+// 459t.67: a deny rule in the role folder's own settings holds whatever the owner types
+const BY_RULE = 'Permission to use Bash with command gh pr merge 12 --squash has been denied.';
+
+test('459t.67: a refusal by the role folder\'s own deny rule is not listed, and the answer says what to do instead', () => {
+  const s = refusedSetup();
+  const says = /deny rule in a role folder's own settings.*no yes of the owner lifts it, so ask them nothing\. Message the Delivery Manager with the role and the rule that refused it: the step is another role's work\./;
+  const many = `Permission to use Bash with command cat > note.md <<'EOF'\ngh pr merge 12\nEOF has been denied.`;
+  for (const refusal of [BY_RULE, many, 'Permission to use Bash has been denied.', 'Permission to use mcp__computer-use__read_clipboard has been denied.']) {
+    for (const over of [{ refusal }, { refusal, record: null }, { refusal, role: null, bead: null }]) {
+      const r = s.add(over);
+      assert.equal(r.code, 1, r.out);
+      assert.match(r.out, says);
+      assert.doesNotMatch(r.out, /Queue it with exact steps|Message the Delivery Manager: the team does it/);
+    }
+  }
+  // written by hand as a step of its own, it is refused the same way
+  for (const [where, steps] of [['in the builder session', `Type yes. ${BY_RULE}`], ['the Claude app', `Say yes: it shows "${BY_RULE}"`]]) {
+    const r = s.add({ role: null, refusal: null, record: null }, ['--where', where, '--steps', steps]);
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, says);
+  }
+  assert.deepEqual(s.open(), []);
+});
+
+test('459t.67: the permission check\'s refusal and ordinary steps that say "denied" are still listed', () => {
+  const s = refusedSetup();
+  // the check's own refusal stays the owner's, also when its reason quotes the other one
+  const quoting = s.add({ refusal: `${REFUSAL} The last call said: ${BY_RULE}` });
+  assert.equal(quoting.code, 0, quoting.out);
+  assert.equal(s.open().length, 1);
+  const root = project();
+  for (const what of ['Sign in again: the store denied our last request', 'Allow the camera: permission to use it has been denied on the phone', 'Permission to use location has been denied, so allow it']) {
+    const r = run(root, 'chief-of-staff', ['add', '--kind', 'account', '--what', what, '--where', 'the Settings app on the phone', '--steps', 'Tap Privacy and allow the app']);
+    assert.equal(r.code, 0, `${what}: ${r.out}`);
+  }
 });

@@ -341,3 +341,21 @@ test('459t.48: the roles that run a held step take only the owner\'s typed yes, 
     assert.ok(roleText(id).includes('One held step at a time: ask the next only when the first is closed.'), id);
   }
 });
+
+test('459t.67: every role brief tells the two refusals apart, and asks the operator nothing about its folder\'s own deny rule', () => {
+  const rendered = renderAll();
+  assert.ok(rendered.length >= 7);
+  for (const { instance, text } of rendered) {
+    assert.ok(text.includes('`denied by the Claude Code auto mode classifier` is Claude Code\'s own check: the operator\'s yes in that chat can lift it'), instance);
+    assert.ok(text.includes('`Permission to use <tool> … has been denied` is a deny rule in your role folder\'s own settings: nobody\'s yes lifts it, so ask the operator nothing'), instance);
+    assert.ok(text.includes('Tell the Delivery Manager which rule refused what'), instance);
+  }
+});
+
+test('459t.67: the Reality Checker writes a capture that quotes a forbidden command with the Write tool', () => {
+  const team = JSON.parse(fs.readFileSync(path.join(MANIFEST_FIXTURE, 'team.json'), 'utf8'));
+  const hosts = JSON.parse(fs.readFileSync(path.join(MANIFEST_FIXTURE, 'hosts.json'), 'utf8'));
+  const role = { id: 'reality-checker', brief: 'delivery/reality-checker', host: expandInstances(team)[0].role.host, model: 'sonnet' };
+  const text = composeBrief({ team, hosts, instance: role.id, role, brief: loadRoleBrief(PLUGIN_ROOT, '/nonexistent', role.brief), rules: RULES });
+  assert.ok(text.includes('A capture or note that only quotes a forbidden command (a merge, a push) is written with the Write tool as a file in that directory, never through a Bash here-document'));
+});
