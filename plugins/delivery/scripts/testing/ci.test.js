@@ -5,7 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { stepsOf, AHEAD_DAYS } = require('./ci.js');
+const { stepsOf, nodeNote, AHEAD_DAYS, NODE_MAJOR } = require('./ci.js');
 
 const ROOT = path.join(__dirname, '..', '..', '..', '..');
 const WORKFLOW = path.join(ROOT, '.github', 'workflows', 'delivery-tests.yml');
@@ -30,6 +30,8 @@ test('the workflow runs no test outside ci.js, and runs it with both clocks', { 
   assert.equal(lines.filter((l) => l === own).length, 1, lines.join('\n'));
   const installed = own.replace('--clock both', '--installed');
   assert.equal(lines.filter((l) => l === installed).length, 1, lines.join('\n'));
+  const nodes = fs.readFileSync(WORKFLOW, 'utf8').match(/node-version: .*/g);
+  assert.deepEqual([...new Set(nodes)], [`node-version: '${NODE_MAJOR}'`], 'the Node ci.js names is the one GitHub runs');
   // a proof that needs a machine outside every seal, which the suite never has; no test of the plugin's own
   const yml = fs.readFileSync(WORKFLOW, 'utf8');
   assert.match(yml.slice(yml.indexOf('\n  check-proof:')), /timeout-minutes: 5\n    permissions:\n      contents: read\n/);
@@ -54,4 +56,9 @@ test('ci.js: the clock ahead alone by default, both on request, named files with
   assert.deepEqual(say(['./a.test.js']), ['run-tests.js --clock 2026-03-06T12:00:00Z a.test.js']);
   assert.deepEqual(say(['--installed']), ['run-tests.js --installed']);
   for (const bad of [['--installed', './a.test.js'], ['--clock', 'later'], ['--clock'], ['--test-name-pattern', 'x']]) assert.throws(() => stepsOf(bad, { now }), /usage/);
+});
+
+test('ci.js: a run on another Node than GitHub\'s says so, one on the same says nothing', () => {
+  assert.equal(nodeNote(`${NODE_MAJOR}.1.0`), '');
+  assert.match(nodeNote('22.23.3'), /Node 22\.23\.3 and GitHub tests on Node \d+: a pass here can still fail there/);
 });

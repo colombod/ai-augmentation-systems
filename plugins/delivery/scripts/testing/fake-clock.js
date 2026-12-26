@@ -29,7 +29,9 @@ if (process.env.TEST_CLOCK_OFFSET_MS && Number.isFinite(offset)) {
   const shift = (st) => {
     if (!st || typeof st.mtimeMs !== 'number') return st; // bigint stats are left as they are
     for (const t of TIMES) {
-      const ms = st[`${t}Ms`] + offset;
+      // Node 22 reads a time a hair low and Node 24 a hair high: within 2 microseconds of a whole millisecond is that millisecond
+      const read = st[`${t}Ms`] + offset;
+      const ms = Math.abs(read - Math.round(read)) < 0.002 ? Math.round(read) : read;
       Object.defineProperty(st, `${t}Ms`, { value: ms, writable: true, enumerable: true, configurable: true });
       Object.defineProperty(st, t, { value: new RealDate(ms), writable: true, enumerable: true, configurable: true });
     }
