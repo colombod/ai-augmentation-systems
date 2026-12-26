@@ -718,7 +718,7 @@ test('--launch starts every role on this host in its role directory, in auto mod
     assert.equal(call.parent, null, `${i} inherited the launching session's identity`);
     // a headless first turn waits for the background subagents it starts (claude stops them 10 min after the turn otherwise)
     assert.equal(call.bgWait, '0', i);
-    assert.equal(call.compact, '150000', `${i} compacts in place before its rules lie far behind`);
+    assert.equal(call.compact, '220000', `${i} compacts in place before its rules lie far behind`);
     assert.deepEqual(call.args.slice(0, -1), ['-p', '/delivery:team join', '--permission-mode', 'auto', '--name', `${i}@acme`, '--session-id'], 'the start names its session, so the id is known before it joins');
     assert.match(call.args.at(-1), /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
     assert.match(r.out, new RegExp(`${i}: started \\(pid \\d+\\), joining the team`));

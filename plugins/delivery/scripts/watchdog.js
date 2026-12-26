@@ -225,7 +225,7 @@ function startedMode(file) {
 function compactAtProblem(t) {
   const v = t && t.team ? t.team.compact_at_tokens : undefined;
   const F = require('./lib/fresh-session-env.js');
-  return v === undefined || F.validCompactAt(v) ? null : `team.json compact_at_tokens ${JSON.stringify(v).slice(0, 40)} is not 0 or a whole number of tokens from 100000; using ${F.COMPACT_AT}`;
+  return v === undefined || F.validCompactAt(v) ? null : `team.json compact_at_tokens ${JSON.stringify(v).slice(0, 40)} is not 0 or a whole number of tokens from ${F.COMPACT_MIN}; using ${F.COMPACT_AT}`;
 }
 
 // team.json wake_fresh_above_tokens: the context above which a wake starts a fresh session (0: never)

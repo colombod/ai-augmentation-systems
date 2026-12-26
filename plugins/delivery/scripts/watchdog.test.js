@@ -1068,8 +1068,8 @@ test('a wake starts a fresh session when the last turn carried more than the lim
   };
   const heavy = run({ tokens: 236000 });
   assert.equal(heavy.wake, 'fresh');
-  assert.equal(heavy.compact, '150000');
-  assert.equal(run({ tokens: 50000 }).compact, '150000', 'a resume too');
+  assert.equal(heavy.compact, '220000');
+  assert.equal(run({ tokens: 50000 }).compact, '220000', 'a resume too');
   // named like every role session, <instance>@<team> from the manifest's prefix (two teams on one host
   // never share a name), so peers reach it by name; its own beads, by its actor
   assert.deepEqual(heavy.args.slice(0, 5), ['--permission-mode', 'auto', '--name', `${COS}@ex`, '-p']);
@@ -1096,7 +1096,7 @@ test('a wake starts a fresh session when the last turn carried more than the lim
     assert.equal(spawn.list[0].wake, 'fresh');
   }
   // compact_at_tokens: the owner's value is used, and one that cannot be is said and the default used
-  for (const [value, want, warned] of [[200000, '200000', false], [0, undefined, false], [5000, '150000', true]]) {
+  for (const [value, want, warned] of [[200000, '200000', false], [0, undefined, false], [150000, '220000', true]]) {
     const h = harness({});
     const f = path.join(h.root, '.delivery', 'team', 'team.json');
     fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), compact_at_tokens: value }, null, 2));
@@ -1105,7 +1105,7 @@ test('a wake starts a fresh session when the last turn carried more than the lim
     const spawn = spawner();
     const out = at(h, t0, ['run'], { spawn, bd: memStore(h), live: [] });
     assert.equal(spawn.list[0].compact, want, String(value));
-    assert.equal(/Warning: team\.json compact_at_tokens 5000 is not .*; using 150000/.test(String(out.out || out)), warned, String(value));
+    assert.equal(/Warning: team\.json compact_at_tokens 150000 is not .*from 180000; using 220000/.test(String(out.out || out)), warned, String(value));
   }
   // an open, idle session gets no session started at all, fresh or forked: one live session per role
   // (hjx.1.6.17); the wake goes to it as a message instead

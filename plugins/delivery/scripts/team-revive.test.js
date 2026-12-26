@@ -77,7 +77,7 @@ test('a missing role session with work in flight is started on a new Remote Cont
   assert.equal(c.cwd, p.dir('builder'));
   // the new session answers as its own role, never as the session that started it
   assert.equal(c.env.DELIVERY_ROLE, 'builder');
-  assert.equal(c.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, '150000');
+  assert.equal(c.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, '220000');
   for (const k of ['BEADS_ACTOR', 'DELIVERY_ROLE_ID', 'CLAUDE_CODE_BRIDGE_OWNER_ORG_UUID', 'CLAUDE_CODE_SESSION_ACCESS_TOKEN', 'CLAUDE_CODE_SESSION_ID']) assert.equal(c.env[k], undefined, k);
   assert.match(c.logPath, /revive-builder-/);
   const rows = R.ledger(p.root);

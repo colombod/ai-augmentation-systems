@@ -218,8 +218,9 @@ function sessionStartText(input, pluginRoot, deps = {}) {
 }
 
 // The Chief of Staff's session is one conversation for weeks, so its rules, loaded at the start, come to lie far behind
-// what it is doing. These few go with each prompt. Each is also in roles/chief-of-staff.md; keep them under 80 words.
-const CORE_RULES = 'Your rules, again: answer the owner first, in plain short words, no record or bead ids. Never ask them for what an agent can do or a recorded decision already covers; look it up first. Say what a yes does in their words (install, merge, stop), with the link to its chat. When the same block or ask reaches them twice, put the question that ends it now. With nothing new, do not say the same again.';
+// what it is doing. These few go with each prompt (role-gate.js prompt). Each is also in roles/chief-of-staff.md; keep
+// them under 80 words.
+const CORE_RULES = 'Your rules, again. Answer the owner first, in plain short words, no record or bead ids. Never ask them for what an agent can do or a recorded decision covers; look it up first. Say what a yes does in their words (install, merge, stop), with the link to its chat. When the same block or ask reaches them twice, log the question that ends it as blocking. Do not repeat yourself unasked; briefings and their reminders stay.';
 
 function promptSubmitText(input, deps = {}) {
   const note = operatorCaptureNote(input, PLUGIN_ROOT, deps);
@@ -256,7 +257,6 @@ function promptSubmitText(input, deps = {}) {
     try { fs.writeFileSync(lastFile, claimText); } catch (err) { /* say it again next time */ }
   }
   if (note) lines.push(note);
-  if (require('../../scripts/lib/manifest.js').canonicalRoleId(valid.role.id) === 'chief-of-staff') lines.push(CORE_RULES);
   return lines.join('\n');
 }
 

@@ -6,7 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { findRoleMarker, composeForMarker, sessionStartText, promptSubmitText, CORE_RULES } = require('./role-context.js');
+const { findRoleMarker, composeForMarker, sessionStartText, promptSubmitText } = require('./role-context.js');
 const { expandInstances, loadManifest } = require('../../scripts/lib/manifest.js');
 const { prepareRole } = require('../../scripts/prepare-role.js');
 
@@ -84,21 +84,6 @@ test('promptSubmitText is one line with role and claim', () => {
   assert.ok(fs.existsSync(path.join(roleDir, '.delivery-turn')), 'prompt-submit marks the turn start');
   const idle = withRole('builder-2', () => promptSubmitText({ cwd: roleDir }, { claim: () => null }));
   assert.equal(idle, 'You are builder-2 (builder). Current claim: none (idle: take the next ready item now, or note Blocked: with the reason; Unblocked: lifts it).');
-});
-
-test('459t.76: the Chief of Staff is told its core rules again with each prompt, under 80 words; no other role, and nothing outside a role session', () => {
-  const rules = /^Your rules, again: /m;
-  const say = (instance, roleDir) => withRole(instance, () => promptSubmitText({ cwd: roleDir }, { claim: () => null }));
-  const cos = preparedRole('chief-of-staff');
-  for (const turn of [1, 2]) {
-    const text = say('chief-of-staff', cos.roleDir);
-    assert.match(text, rules, `prompt ${turn}`);
-    assert.equal(text.split('Your rules, again').length, 2, 'once');
-    assert.ok(CORE_RULES.split(/\s+/).length < 80, `${CORE_RULES.split(/\s+/).length} words`);
-    assert.ok(text.includes(CORE_RULES));
-  }
-  assert.doesNotMatch(say('builder-2', preparedRole('builder-2').roleDir), rules);
-  assert.doesNotMatch(say(undefined, cos.roleDir), rules);
 });
 
 test('compaction restates the role through SessionStart', () => {

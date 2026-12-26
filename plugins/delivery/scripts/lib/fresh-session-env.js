@@ -22,23 +22,17 @@ function withoutTestRunMark(env) {
 
 // A role session's rules are loaded at the start of its conversation and given again only when it is compacted, and a
 // session that runs for weeks in a large context window is compacted late. So every role session the plugin starts
-// compacts in place at this many tokens: the same session, and the owner's link to it, stay (459t.76).
-// team.json compact_at_tokens: 100000 or more replaces it, 0 leaves Claude Code's own setting. A value in the
-// environment is the user's and stays; COMPACT_SET holds what was set here, so a session that starts another one does
-// not hand its own value on as the user's.
-const COMPACT_AT = 150000;
-const COMPACT_VAR = 'CLAUDE_CODE_AUTO_COMPACT_WINDOW';
-const COMPACT_SET = 'DELIVERY_COMPACT_SET';
-const validCompactAt = (v) => v === 0 || (Number.isInteger(v) && v >= 100000);
+// gets this window and compacts in place: the same session, and the owner's link to it, stay (459t.76).
+// Claude Code compacts about 33k tokens BELOW the window (220000 fires near 187k), and a Chief of Staff holds 88-95k
+// right after a compaction: a smaller window would compact again and again, hence the minimum.
+// team.json compact_at_tokens: COMPACT_MIN or more replaces the default, 0 leaves the environment as it is.
+const COMPACT_AT = 220000;
+const COMPACT_MIN = 180000;
+const validCompactAt = (v) => v === 0 || (Number.isInteger(v) && v >= COMPACT_MIN);
 
 function compactEnv(env, team) {
-  const out = { ...env };
-  const theirs = out[COMPACT_VAR] !== undefined && out[COMPACT_VAR] !== out[COMPACT_SET];
-  delete out[COMPACT_SET];
-  if (theirs) return out;
-  delete out[COMPACT_VAR];
   const at = team && validCompactAt(team.compact_at_tokens) ? team.compact_at_tokens : COMPACT_AT;
-  return at ? { ...out, [COMPACT_VAR]: String(at), [COMPACT_SET]: String(at) } : out;
+  return at ? { ...env, CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(at) } : { ...env };
 }
 
-module.exports = { freshSessionEnv, withoutTestRunMark, compactEnv, validCompactAt, COMPACT_AT, PARENT_SESSION_VARS };
+module.exports = { freshSessionEnv, withoutTestRunMark, compactEnv, validCompactAt, COMPACT_AT, COMPACT_MIN, PARENT_SESSION_VARS };
