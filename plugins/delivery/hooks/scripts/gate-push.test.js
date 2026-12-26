@@ -420,12 +420,17 @@ test('untested code does not go as a document, a tag, a moved branch or a wildca
   assert.equal(w.pre('git push origin v1'), null);
   for (const c of ['git push origin v1:refs/heads/team/x', 'git push origin refs/tags/v1:refs/heads/team/x']) assert.match(w.pre(c) || '', /no passing test run/, c);
   // from a commit that passed, to one that did not
+  const bad = git(w.p, 'rev-parse', 'HEAD');
   git(w.p, 'branch', 'team/new'); git(w.p, 'push', '-q', 'origin', 'team/new:team/there');
   git(w.p, 'fetch', '-q');
   git(w.p, 'checkout', '-q', '-B', 'team/builder-1', 'origin/main');
   assert.equal(w.pre(PUSH), null);
   for (const c of [`git reset --hard team/new && ${PUSH}`, 'git checkout -b team/z team/new && git push origin HEAD', 'git checkout -B team/builder-1 team/new && git push origin HEAD', 'git switch -c team/z team/new && git push -u origin team/z', 'git switch --create=team/z team/new && git push origin team/z',
-    'git branch team/z team/new && git push origin team/z', 'git branch -f team/builder-1 team/new && git push origin team/builder-1', `git checkout --detach team/new && ${PUSH}`, 'git checkout team/there && git push origin HEAD:team/z', 'git checkout -t origin/team/there && git push origin HEAD:team/z', 'git worktree add ../wt -b team/z team/new && git -C ../wt push origin team/z']) assert.match(w.pre(c) || '', /makes or moves the commit it pushes/, c);
+    'git branch team/z team/new && git push origin team/z', 'git branch -f team/builder-1 team/new && git push origin team/builder-1', `git checkout --detach team/new && ${PUSH}`, 'git checkout team/there && git push origin HEAD:team/z', 'git checkout -t origin/team/there && git push origin HEAD:team/z', 'git worktree add ../wt -b team/z team/new && git -C ../wt push origin team/z',
+    'git update-ref refs/heads/team/z team/new && git push origin team/z', `git update-ref HEAD team/new && ${PUSH}`, 'git reset --hard team/new && git branch -m team/y && git push origin HEAD']) assert.match(w.pre(c) || '', new RegExp(`no passing test run of ${bad.slice(0, 12)}`), c);
+  // what the call puts there is not to be read beforehand
+  for (const c of ['git fetch origin team/there:team/z && git push origin team/z', 'git fetch origin +team/there:refs/heads/team/z; git push origin team/z:refs/heads/team/y', `git fetch && git reset --hard origin/team/there && ${PUSH}`, `git reset --hard $B && ${PUSH}`, 'git checkout $B && git push origin HEAD:team/z', `git update-ref --stdin < f && ${PUSH}`]) assert.match(w.pre(c) || '', /makes or moves the commit it pushes/, c);
+  assert.equal(w.pre('git push origin origin/main:refs/heads/team/z && git branch -f team/z team/new'), null, 'what comes after the push does not count');
   assert.equal(w.pre('git checkout -b team/z && git push origin HEAD'), null, 'no start point: where the folder stands');
   // several branches at once
   for (const c of ["git push origin 'refs/heads/team/*'", "git push origin 'refs/heads/*:refs/heads/team/all/*'"]) assert.match(w.pre(c) || '', /^this push sends every branch .* matches/, c);
@@ -441,4 +446,16 @@ test('a document with an accent in its name and an empty commit change nothing t
   w.commit('docs/caf\u00e9 r\u00e9sum\u00e9.md');
   assert.equal(w.pre('git push origin HEAD'), null);
   assert.equal(w.told('git push origin HEAD'), null);
+});
+
+test('a checkout, reset or branch that leads to a commit that is tested or on main holds nobody up', () => {
+  const w = tested();
+  const good = w.commit('src/a.js');
+  w.record(good);
+  for (const c of ['git checkout -b team/x origin/main && git push origin team/x', 'git fetch && git checkout -b team/x origin/main && git push -u origin HEAD', `git reset src/a.js; ${PUSH}`, `git reset HEAD src/a.js && ${PUSH}`, `git reset -- src/a.js && ${PUSH}`, `git reset --hard @ && ${PUSH}`, `git reset --hard && ${PUSH}`,
+    `git checkout HEAD && ${PUSH}`, `git checkout src/a.js && ${PUSH}`, `git checkout ${good} && ${PUSH}`, `git checkout --detach ${good} && ${PUSH}`, `git reset --hard ${good} && ${PUSH}`, `git checkout -B team/builder-1 && ${PUSH}`, `git branch team/z ${good} && git push origin team/z`, `git update-ref refs/heads/team/z ${good} && git push origin team/z`]) assert.equal(w.pre(c), null, c);
+  // the commit before it was never tested, and is judged as the one named
+  w.record(w.commit('src/b.js')); w.commit('src/c.js');
+  assert.match(w.pre(PUSH) || '', /no passing test run/);
+  assert.equal(w.pre(`git reset --hard HEAD~1 && ${PUSH}`), null);
 });

@@ -111,9 +111,10 @@ function placeOf(g, cds, cwd) {
 // ---- the branch a folder is on, as the command itself changes it ----
 // what the calls before a push did: the branch each folder was put on (null: none, '$': not known), and the folders
 // `git worktree add` makes, which are not there yet to be asked
-// moved: the branches a call puts on another commit than the one they are on now, or makes on one it names
+// moved: the commit each branch that a call made or moved is on then; at: the same for a folder on no branch it knows.
+// null where that commit cannot be read beforehand. lost: any branch may have moved
 // was: the branch each folder was on before its last checkout or switch here, for `git checkout -`
-const fresh = () => ({ on: new Map(), was: new Map(), made: new Set(), orphans: new Set(), trees: new Map(), moved: new Set() });
+const fresh = () => ({ on: new Map(), was: new Map(), made: new Set(), orphans: new Set(), trees: new Map(), moved: new Map(), at: new Map(), fetched: false, lost: false });
 const topOf = (dir) => (dir && fs.existsSync(dir) && git(dir, ['rev-parse', '--show-toplevel'])) || dir;
 const home = (state, dir) => { for (const [t, from] of state.trees) if (dir === t || (dir || '').startsWith(t + path.sep)) return { key: t, dir: from }; return { key: topOf(dir), dir }; };
 function branchAt(state, dir) {
@@ -123,10 +124,27 @@ function branchAt(state, dir) {
   return fs.existsSync(dir) ? git(dir, ['symbolic-ref', '--quiet', '--short', 'HEAD']) : null;
 }
 const withBranch = (w, state, shell) => w.replace(/\$\{__branch\}/g, (all) => { const b = branchAt(state, shell); return b && b !== '$' ? b : all; });
+// the commit a word stands for after the calls before this one, or null
+function commitOf(state, dir, word = 'HEAD') {
+  const h = home(state, dir);
+  const [, name, rest] = /^([^~^]*)(.*)$/s.exec(word.replace(/^refs\/heads\//, ''));
+  const on = branchAt(state, dir);
+  const own = ['HEAD', '@'].includes(name);
+  const onOne = on && on !== '$';
+  let v = own && !onOne ? state.at.get(h.key) : state.moved.get(own ? on : name);
+  if (v === null || !fs.existsSync(h.dir)) return null;
+  if (v === undefined) {
+    if ((own && on === '$') || (name.includes('@{') && (state.fetched || state.on.has(h.key)))) return null;
+    // what a fetch before it brings is not here yet; a newer main is main all the same
+    if (state.fetched && (name === 'FETCH_HEAD' || (name !== `origin/${state.main()}` && git(h.dir, ['rev-parse', '--verify', '--quiet', `refs/remotes/${name.replace(/^refs\/remotes\//, '')}`]) !== null))) return null;
+    v = own ? (onOne ? `refs/heads/${on}` : 'HEAD') : name;
+  }
+  return git(h.dir, ['rev-parse', '--verify', '--quiet', `${v}${rest}^{commit}`]);
+}
 // Follows one call. A branch it names counts when the call can only succeed: one that is there, or a new one that is
 // not. Anything else leaves the branch unknown, since the push may run although the call failed.
 function follow(state, g, cds, cwd) {
-  if (!['checkout', 'switch', 'branch', 'worktree'].includes(g.verb)) return;
+  if (!['checkout', 'switch', 'branch', 'worktree', 'reset', 'update-ref', 'fetch'].includes(g.verb)) return;
   const { shell, at } = placeOf(g, cds, cwd);
   if (at === null) return;
   const args = g.args.map((w) => withBranch(expand(w, shell), state, shell));
@@ -134,8 +152,33 @@ function follow(state, g, cds, cwd) {
   const has = (ref) => fs.existsSync(h.dir) && git(h.dir, ['rev-parse', '--verify', '--quiet', ref]) !== null;
   const isBranch = (b) => state.made.has(b) || has(`refs/heads/${b}`);
   const named = args.filter((w) => w === '-' || w[0] !== '-');
-  // other than where the folder stands
-  const other = (w) => w !== undefined && !['HEAD', '@'].includes(w);
+  const commit = (w) => commitOf(state, at, w);
+  const move = (v) => { const b = branchAt(state, at); if (b && b !== '$') state.moved.set(b, v); else state.at.set(h.key, v); };
+  if (g.verb === 'fetch') {
+    state.fetched = true;
+    for (const w of named.slice(1)) {
+      const to = (w.split(':')[1] || '').replace(/^refs\/heads\//, '');
+      if (/[*$`]/.test(to) && !to.startsWith('refs/')) state.lost = true; else if (to) state.moved.set(to, null);
+    }
+    return;
+  }
+  if (g.verb === 'update-ref') {
+    const [ref, to] = args.filter((w, i) => w[0] !== '-' && args[i - 1] !== '-m');
+    if (args.includes('--stdin') || UNREAD.test(ref || '')) state.lost = true;
+    else if (to === undefined || args.includes('-d')) return;
+    else if (ref === 'HEAD') move(commit(to));
+    else state.moved.set(ref.replace(/^refs\/heads\//, ''), commit(to));
+    return;
+  }
+  if (g.verb === 'reset') {
+    const end = args.indexOf('--');
+    const to = (end < 0 ? args : args.slice(0, end)).filter((w) => w[0] !== '-');
+    if (to.length !== 1 || (end >= 0 && end < args.length - 1)) return; // files, or where it is
+    const v = commit(to[0]);
+    if (v === null && fs.existsSync(path.resolve(at, to[0]))) return;
+    move(args.every((w) => w[0] !== '-' || /^(?:-q|--(?:quiet|soft|mixed|hard)?)$/.test(w)) ? v : null);
+    return;
+  }
   if (g.verb === 'worktree') {
     if (args[0] !== 'add') return;
     const b = args.findIndex((w) => /^-[a-z]*[bB]$/.test(w));
@@ -144,33 +187,38 @@ function follow(state, g, cds, cwd) {
     const dir = path.resolve(at, rest[0]);
     state.on.set(dir, UNREAD.test(args[b + 1] || '') ? '$' : b > 0 ? args[b + 1] : rest[1] === undefined ? path.basename(dir) : isBranch(rest[1]) ? rest[1] : null);
     state.trees.set(dir, h.dir);
-    if (b > 0 && (other(rest[1]) || has(`refs/heads/${args[b + 1]}`))) state.moved.add(args[b + 1]);
+    const name = b > 0 ? args[b + 1] : path.basename(dir);
+    if (b < 0 && rest[1] !== undefined) state.at.set(dir, commit(rest[1]));
+    else if (!isBranch(name) || (b > 0 && args[b].endsWith('B'))) state.moved.set(name, commit(rest[1]));
     return;
   }
   if (g.verb === 'branch') {
     if (args.some((w) => /^(?:-[a-z]*[mM]|--move)$/.test(w))) {
       const [a, b] = named;
+      if (a) state.moved.set(b || a, commit(b && a));
       if (b === undefined || a === branchAt(state, at) || UNREAD.test(a)) state.on.set(h.key, UNREAD.test(b === undefined ? a || '$' : a + b) ? '$' : b || a);
     } else if (named[0] && args.every((w) => w[0] !== '-' || /^(?:-[fcCtq]+|--(?:force|copy|quiet|track(?:=.*)?|no-track))$/.test(w))) {
-      const to = args.some((w) => /^(?:-[a-z]*[cC]|--copy)$/.test(w)) ? named[1] || named[0] : named[0];
+      const copy = args.some((w) => /^(?:-[a-z]*[cC]|--copy)$/.test(w));
+      const [to, from] = copy && named[1] ? [named[1], named[0]] : named;
+      if (!isBranch(to) || args.some((w) => /^(?:-[a-z]*[fC]|--force)/.test(w))) state.moved.set(to, commit(from));
       state.made.add(to);
-      if (other(named[1]) || has(`refs/heads/${to}`)) state.moved.add(to);
     }
     return;
   }
   const before = branchAt(state, at);
-  const put = (b) => { state.was.set(h.key, state.orphans.has(before) ? '$' : before); state.on.set(h.key, b); };
+  const was = commit();
+  const put = (b) => { state.was.set(h.key, state.orphans.has(before) ? '$' : before); state.on.set(h.key, b); state.at.delete(h.key); };
   const cut = args.indexOf('--');
   const make = args.findIndex((w) => /^(?:-[a-z]*[bBcC]|--create|--force-create|--orphan)$/.test(w.split('=')[0]));
   if (make >= 0 && (cut < 0 || make < cut)) {
     const name = args[make].includes('=') ? args[make].split('=')[1] : args[make + 1] || '$';
     const forced = /^(?:-[a-z]*[BC]$|--force-create)/.test(args[make]);
+    const [start] = args.filter((w, i) => (cut < 0 || i < cut) && (w === '-' || w[0] !== '-') && (args[make].includes('=') || i !== make + 1));
+    if (forced || !isBranch(name)) state.moved.set(name, /^--orphan/.test(args[make]) ? null : start === undefined ? was : commit(start));
     put(UNREAD.test(name) || (!forced && isBranch(name)) ? '$' : name);
     // git writes down no move for a branch with no commit yet, so the one before it is not the last one here
     if (/^--orphan/.test(args[make])) { state.was.set(h.key, '$'); state.orphans.add(name); }
     state.made.add(name);
-    const start = named.filter((w) => w !== name && (cut < 0 || args.indexOf(w) < cut))[0];
-    if (other(start) || (forced && name !== before && has(`refs/heads/${name}`))) state.moved.add(name);
     return;
   }
   const [name] = named;
@@ -186,7 +234,9 @@ function follow(state, g, cds, cwd) {
   };
   // the remotes that have a branch of that name, each written <remote>/<name>
   const remotes = () => (fs.existsSync(h.dir) ? (git(h.dir, ['remote']) || '').split('\n').filter(Boolean) : []);
-  if (args.some((w) => /^(?:-d|--detach)$/.test(w))) put(null);
+  const to = name === '-' ? null : commit(name);
+  if (args.some((w) => /^(?:-d|--detach)$/.test(w))) { put(null); state.at.set(h.key, to); }
+  else if (['HEAD', '@'].includes(name)) return;
   else if (name === '-') put(last());
   else if (args.some((w) => /^(?:-t|--track(?:=direct)?)$/.test(w))) {
     // makes the local branch the remote one is named for; it fails where that is there already
@@ -194,12 +244,12 @@ function follow(state, g, cds, cwd) {
     const b = r && has(`refs/remotes/${name}`) ? name.slice(r.length + 1) : null;
     // <remote>/HEAD stands for the default branch, and git makes no local branch of it: the folder stays where it was
     put(b && b !== 'HEAD' && !isBranch(b) ? b : '$');
-    if (b && b !== 'HEAD') { state.made.add(b); state.moved.add(b); }
+    if (b && b !== 'HEAD') { if (!isBranch(b)) state.moved.set(b, to); state.made.add(b); }
   } else if (isBranch(name)) put(name);
   else if (g.verb === 'checkout' && fs.existsSync(path.resolve(at, name))) return;
   // a branch exactly one remote has is made here under the same name, unless git is told not to guess
-  else if (!UNREAD.test(name) && !args.includes('--no-guess') && !has(name) && remotes().filter((r) => has(`refs/remotes/${r}/${name}`)).length === 1 && git(h.dir, ['config', '--type=bool', '--get', 'checkout.guess']) !== 'false') { put(name); state.made.add(name); state.moved.add(name); }
-  else put('$');
+  else if (!UNREAD.test(name) && !args.includes('--no-guess') && !has(name) && remotes().filter((r) => has(`refs/remotes/${r}/${name}`)).length === 1 && git(h.dir, ['config', '--type=bool', '--get', 'checkout.guess']) !== 'false') { state.moved.set(name, commit(`${remotes().find((r) => has(`refs/remotes/${r}/${name}`))}/${name}`)); put(name); state.made.add(name); }
+  else { put('$'); if (g.verb === 'checkout') state.at.set(h.key, to); }
 }
 
 // ---- which repository ----
@@ -264,17 +314,15 @@ function writes(ref, branches, current) {
   return UNREAD.test(dst) ? 'unread' : 'yes';
 }
 
-// git verbs that make a commit or put the branch on another, so that what a push after them sends is not there yet to be
-// asked about
+// git verbs that make a commit, so that what a push after them sends is not there yet to be asked about
 const MAKES = ['commit', 'merge', 'pull', 'rebase', 'cherry-pick', 'revert', 'am'];
-const makes = (g) => MAKES.includes(g.verb) || (g.verb === 'reset' && g.args.slice(0, g.args.includes('--') ? g.args.indexOf('--') : undefined).some((w) => w[0] !== '-' && w !== 'HEAD'));
 
 // null, or why a push in these calls is refused and what to do instead. pushes (a list): filled with what testsProblem
 // asks about, each push that may go to the product.
 function pushProblem(calls, who, { cwd, pushes = [] } = {}) {
   let known = null;
-  const state = fresh();
-  const made = new Set(); // the folders an earlier call makes a commit in, or moves the branch of
+  const state = { ...fresh(), main: () => (known = known || repositories(who)).branches[0] };
+  const made = new Set(); // the folders an earlier call makes a commit in
   until = Date.now() + ALL_MS;
   late = false;
   for (const words of calls) {
@@ -283,7 +331,11 @@ function pushProblem(calls, who, { cwd, pushes = [] } = {}) {
     const from = cwd || who.roleDir || process.cwd();
     const p = pushOf(g);
     if (!p) {
-      if (makes(g)) made.add(home(state, placeOf(g, words.cds, from).at).key);
+      if (MAKES.includes(g.verb)) {
+        const { at } = placeOf(g, words.cds, from);
+        made.add(home(state, at).key);
+        state.moved.set(branchAt(state, at), null);
+      }
       follow(state, g, words.cds, from);
       continue;
     }
@@ -301,9 +353,9 @@ function pushProblem(calls, who, { cwd, pushes = [] } = {}) {
     const refs = t.refs.filter((r, i) => r !== 'tag' && t.refs[i - 1] !== 'tag');
     if (!p.flags.has('delete')) {
       const h = home(state, at);
-      pushes.push({ keys: t.keys && t.keys.filter((k) => known.product.has(k) && !known.planning.has(k)), refs, current: t.current, dir: h.dir, globals, branch: known.branches[0], made: made.has(h.key), fresh: state.made, moved: state.moved,
-        // on a commit that is not known, by a checkout before it
-        off: state.on.has(h.key) && [null, '$'].includes(state.on.get(h.key)) });
+      pushes.push({ keys: t.keys && t.keys.filter((k) => known.product.has(k) && !known.planning.has(k)), refs, current: t.current, dir: h.dir, globals, branch: known.branches[0], made: made.has(h.key) || state.lost, moved: new Map(state.moved),
+        // the commit of a folder on no known branch; null when a call before took it there and it cannot be read
+        at: t.current && t.current !== '$' ? undefined : state.at.has(h.key) ? state.at.get(h.key) : state.on.has(h.key) ? null : undefined });
     }
     const hits = t.all ? ['yes'] : t.bare ? ['unread'] : refs.map((r) => writes(r, known.branches, t.current)).filter(Boolean);
     if (!hits.length) continue;
@@ -336,12 +388,14 @@ function testsProblem(pushes, who, { notes = [], env = process.env } = {}) {
       const dst = (cut < 0 ? r : r.slice(cut + 1)).replace(/^refs\/heads\//, '');
       if (!src || src[0] === '^' || /^refs\/tags\//.test(dst) || /^wip\/./.test(dst === 'HEAD' || dst === '@' ? p.current || '' : dst)) continue;
       if (!p.keys) { unchecked('the repository it goes to is not written out'); continue; }
-      const here = ['HEAD', '@', p.current].includes(src);
-      const name = String((here ? p.current : src) || '').replace(/^refs\/heads\//, '');
-      const made = p.made || (here && p.off) || p.moved.has(name);
-      if (!made && (UNREAD.test(src) || p.current === '$')) { unchecked('the commit it sends is not written out'); continue; }
+      const [, start, rest] = /^([^~^]*)(.*)$/s.exec(src);
+      const here = ['HEAD', '@', p.current].includes(start);
+      const name = String((here ? p.current : start) || '').replace(/^refs\/heads\//, '');
+      const known = here && p.at !== undefined ? p.at : p.moved.get(name); // the commit a call before this one put there
+      const made = p.made || known === null;
+      if (!made && !known && (UNREAD.test(src) || p.current === '$')) { unchecked('the commit it sends is not written out'); continue; }
       // a tag goes to the tags, unless a destination is written
-      if (cut < 0 && !here && ask('rev-parse', '--verify', '--quiet', `refs/heads/${src}`) === null && ask('rev-parse', '--verify', '--quiet', `refs/tags/${src}`) !== null) continue;
+      if (cut < 0 && !here && !p.moved.has(name) && ask('rev-parse', '--verify', '--quiet', `refs/heads/${src}`) === null && ask('rev-parse', '--verify', '--quiet', `refs/tags/${src}`) !== null) continue;
       const folders = [...new Set([...p.keys, originKey(p.dir)].filter(Boolean))].map((k) => K.folderOf(env, k)); // check.js files them under the origin
       const records = folders.flatMap((f) => K.read(f)).sort((a, b) => String(a.at).localeCompare(String(b.at)));
       const passes = records.some((x) => x.result === 'pass');
@@ -351,11 +405,9 @@ function testsProblem(pushes, who, { notes = [], env = process.env } = {}) {
         continue;
       }
       const read = (name) => (ask('log', '-1', '--format=%H %T', name, '--') || '').split(' ');
-      let [head, tree] = read(here && p.current && p.current !== '$' ? `refs/heads/${p.current}` : src);
-      // a branch this very command makes starts where the folder stands
-      if (!head && (here || p.fresh.has(src))) [head, tree] = read('HEAD');
+      const [head, tree] = read(known ? `${known}${rest}` : here && p.current && p.current !== '$' ? `refs/heads/${p.current}${rest}` : src);
       if (late) { unchecked('git did not answer in time'); continue; }
-      if (!head) continue; // no such commit: git itself refuses
+      if (!head && !made) continue; // no such commit: git itself refuses
       const main = `refs/remotes/origin/${p.branch}`;
       const from = ask('merge-base', main, head);
       if (from === head && !made) continue; // main has it already
@@ -372,7 +424,7 @@ function testsProblem(pushes, who, { notes = [], env = process.env } = {}) {
         const may = folders.map((f) => K.allowed(f, head)).find(Boolean);
         if (may) { notes.push({ tell: `${may.by} allowed ${short(head)} to be pushed without a passing test run: ${may.reason}` }); continue; }
       }
-      const cmd = `\`${scriptCommand('check.js', who.root)} run${made ? (p.moved.has(name) ? ` ${name}` : '') : head === ask('rev-parse', 'HEAD') ? '' : ` ${head}`} --in ${shellPath(p.dir)}\``;
+      const cmd = `\`${scriptCommand('check.js', who.root)} run${made ? (here ? '' : ` ${name}`) : head === ask('rev-parse', 'HEAD') ? '' : ` ${head}`} --in ${shellPath(p.dir)}\``;
       const how = `Run it in the background, since it takes minutes, and push when it says pass: ${cmd}`;
       if (late) { unchecked('git did not answer in time'); continue; }
       if (!passes) { notes.push({ tell: `no tests of ${made ? 'what this pushes' : short(head)} are on record. This push goes, since no test run of this product has passed on this host yet; after the first one, a push without a pass is refused. ${how}` }); continue; }
