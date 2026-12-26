@@ -518,7 +518,9 @@ again. For a step declared `installed` or `both`, a runner whose own copy is at 
 one records nothing and uses up no try: update and restart an older copy, or record the deploy again at what is
 live now (never at an older commit), and every criterion is checked again. "Installed" means this plugin only where
 the product checked is the one that makes it; for another product it reads `not known`. What cannot
-be told reads `not known`; rows from before read `where it ran: not recorded` and count as before.
+be told reads `not known`; rows from before read `where it ran: not recorded` and count as before. A row recorded by
+hand (no runner made it) says `recorded by hand on this machine (<host>)`, the host `team.json` names for whoever
+recorded it, which is not a claim about where the step ran; with no host named there it says that, and for whom.
 
 **Command-line surfaces.** A surface declared with `"command_line": true` (a CLI, a library, a service
 driven by commands) has no screen, so the Reality Checker checks it with

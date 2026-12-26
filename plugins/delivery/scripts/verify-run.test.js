@@ -1005,6 +1005,20 @@ test('where it ran: a failed result says it too, and neither is said', () => {
   assert.match(checkText(s), new RegExp(`criterion 1: \\S+ is a fail[^\\n]*\\[ran on this machine \\(${CHECKER_HOST}\\); what ran: neither the checkout nor the installed plugin; planned as neither\\]`));
 });
 
+test('where it ran: a row by hand with no host in team.json says why no machine is named', () => {
+  const s = ready();
+  const team = withChecker(s.root);
+  delete team.roles[team.roles.length - 1].host;
+  const capture = path.join(s.roleDir, 'project', '.delivery', 'evidence', 'artifacts', ID, 'hand.txt');
+  fs.mkdirSync(path.dirname(capture), { recursive: true });
+  fs.writeFileSync(capture, 'typed by hand\n');
+  const r = rc.main(['run-record', ID, '--criterion', '1', '--result', 'pass', '--artifact', capture, '--observed-version', s.prod.deployed], { cwd: s.root, env: {}, bd: s.bd, now: T.run, who: { root: s.root, team, instance: 'reality-checker', roleId: 'reality-checker', actor: 't@pc/reality-checker', roleDir: s.roleDir } });
+  assert.equal(r.code, 0, r.out);
+  const [row] = s.rows();
+  assert.equal(row.recorded_on, undefined);
+  assert.equal(require('./evidence.js').whereText(row), 'no machine declared: recorded by hand, and team.json names no host for reality-checker; what ran: not known; planned as not known');
+});
+
 test('where it ran: a result typed by hand keeps what was declared, and a file of commands declares it too', () => {
   const s = ready();
   const file = path.join(s.roleDir, 'from.json');
@@ -1014,10 +1028,20 @@ test('where it ran: a result typed by hand keeps what was declared, and a file o
   const capture = path.join(s.roleDir, 'project', '.delivery', 'evidence', 'artifacts', ID, 'hand.txt');
   fs.mkdirSync(path.dirname(capture), { recursive: true });
   fs.writeFileSync(capture, 'typed by hand\n');
-  const r = rc.main(['run-record', ID, '--criterion', '1', '--result', 'pass', '--artifact', capture, '--observed-version', s.prod.deployed], { cwd: s.root, env: {}, bd: s.bd, now: T.run, who: { root: s.root, team: loadManifest(s.root).team, instance: 'reality-checker', roleId: 'reality-checker', actor: 't@pc/reality-checker', roleDir: s.roleDir } });
+  const r = rc.main(['run-record', ID, '--criterion', '1', '--result', 'pass', '--artifact', capture, '--observed-version', s.prod.deployed], { cwd: s.root, env: {}, bd: s.bd, now: T.run, who: { root: s.root, team: withChecker(s.root), instance: 'reality-checker', roleId: 'reality-checker', actor: 't@pc/reality-checker', roleDir: s.roleDir } });
   assert.equal(r.code, 0, r.out);
   const [row] = s.rows();
   assert.deepEqual([row.machine, row.ran, row.planned_as], ['not known', 'not known', 'both']);
+  // the machine it was recorded on, which is not said to be where the step ran (459t.80)
+  assert.equal(row.recorded_on, CHECKER_HOST);
+  const { whereText } = require('./evidence.js');
+  assert.equal(whereText(row), `recorded by hand on this machine (${CHECKER_HOST}); what ran: not known; planned as both`);
+  assert.match(checkText(s), new RegExp(`\\[recorded by hand on this machine \\(${CHECKER_HOST}\\); what ran: not known`));
+  // the Delivery Manager's own add is by hand too
+  const team = withChecker(s.root);
+  team.roles = team.roles.map((x) => (x.id === 'delivery-lead' ? { ...x, host: 'deskbox' } : x));
+  require('./evidence.js').main(['add', ID, '--criterion', '2', '--result', 'fail', '--surface', row.surface, '--sha', s.prod.deployed], { cwd: s.root, env: {}, bd: s.bd, now: T.run, who: { root: s.root, team, instance: 'delivery-lead', roleId: 'delivery-lead', actor: 't@pc/delivery-lead' } });
+  assert.equal(s.rows()[1].recorded_on, 'deskbox');
   // the same file again with another command and no declaration: declared afresh
   fs.writeFileSync(file, JSON.stringify({ 1: { command: 'true', match: 'tool' } }));
   assert.equal(s.dm('refine', ID, '--from', file).code, 0);
