@@ -35,8 +35,10 @@ const envOf = (d) => d.env || process.env;
 // ---- the record: one chained file on the machine, outside every project ----
 // (d.ledger: the one being written to take a damaged one's place)
 const ledgerFile = (d) => d.ledger || path.join(HM.stateHome(envOf(d), homeOf(d)), 'delivery', 'break-glass', 'ledger.ndjson');
-// Every opening with what became of it, up to where the record is whole; damaged: why it is not whole to the end, and
-// rest: the rows that can still be read after that. A torn last line is what a crash leaves, and the next write sets it
+// what the owner reads of a damaged one, with the way out (lib/go-back.js renewed)
+const DAMAGED = 'the record of break glass is damaged. The owner says "install the newest" and answers the question box to put that right';
+// Every opening with what became of it, up to where the record is whole; damaged: that it is not whole to the end, broken:
+// where, and rest: the rows that can still be read after that. A torn last line is what a crash leaves, and the next write sets it
 // aside. Throws when the file cannot be read.
 function record(d) {
   const file = ledgerFile(d);
@@ -57,7 +59,7 @@ function record(d) {
     else if (o && r.type === 'close') o.closed = true;
   }
   const rest = lines.slice(v.count).flatMap((l) => { try { return [JSON.parse(l) || {}]; } catch (err) { return []; } });
-  return { list: [...all.values()], rest, renewed, damaged: !v.ok && v.count < lines.length - 1 ? `the record of break glass is damaged (${v.error}: ${file})` : null };
+  return { list: [...all.values()], rest, renewed, damaged: !v.ok && v.count < lines.length - 1 ? DAMAGED : null, broken: v.error || null };
 }
 function openings(d) {
   const r = record(d);
@@ -191,8 +193,11 @@ function judge(r, d = {}) {
   const twin = roots.some((x) => x !== root && names(x, teamAt(x)).some((n) => own.includes(n)));
   // words from before a damaged record was begun anew may have been used already: what it held is not all known
   let since = { since: 0, mark: null };
-  try { const { renewed } = record(d); if (renewed) since = latest([renewed], at(d)); } catch (err) { return { refused: first(err) }; }
-  return spoken(session, [{ mine, box: question({ ...r, ...mine, why: plainWhy(r.why), mark: since.mark }, d), says: (text) => saysIt(text, r.action, namesOf(team, instance), own), undated: since.mark && NO_DATE, boxOnly: twin && 'two projects here have that name' }], d, () => openings(d), (key) => (openings(d).some((o) => o.words_key === key) ? 0 : since.since));
+  let renewed;
+  try { const rec = record(d); if (rec.damaged) return { refused: rec.damaged }; renewed = rec.renewed; if (renewed) since = latest([renewed], at(d)); } catch (err) { return { refused: first(err) }; }
+  // a further try is one of an opening made in this record, not of a stop that was carried over into it
+  const again = (key) => openings(d).some((o) => o.words_key === key && !(renewed && Date.parse(o.at) <= Date.parse(renewed.at)));
+  return spoken(session, [{ mine, box: question({ ...r, ...mine, why: plainWhy(r.why), mark: since.mark }, d), says: (text) => saysIt(text, r.action, namesOf(team, instance), own), undated: since.mark && NO_DATE, boxOnly: twin && 'two projects here have that name' }], d, () => openings(d), (key) => (again(key) ? 0 : since.since));
 }
 const plainWhy = (why) => short(why.replace(/\s+/g, ' ').trim(), 200);
 // Whether the owner's latest message in the session is a yes to one of `options`: { mine, box: its question, says(text): the

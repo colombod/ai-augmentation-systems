@@ -3,7 +3,8 @@
 // machine changed, from any chat of theirs on this machine.
 //   break-glass.js start|stop|restart <role> --project <root> --why "<reason>"
 //   break-glass.js go-back [<version>] --why "<reason>"   every project to an earlier version that worked, and held there
-//   break-glass.js newest --why "<reason>"                every project to the newest version; ends a hold
+//   break-glass.js newest --why "<reason>"                every project to the newest version; ends a hold. A damaged record
+//                                                        is begun anew with it, also when the newest runs already
 //   break-glass.js status             what was opened in the last day
 //   break-glass.js close <id>         ends an opening before its hour (never what a stop holds down, nor a held version)
 // Run by the session the owner speaks to, from the installed plugin. With the owner's words in that chat it hands the
@@ -34,7 +35,7 @@ function status(d) {
   const now = BG.at(d);
   // no path and no raw error: the owner reads this
   try {
-    if (BG.record(d).damaged) { const held = GB.heldLine(d); return { code: 1, out: `${held ? `${held}\n` : ''}The record of break glass is damaged, so what was done is not listed. ${held ? 'That yes begins a new record and keeps the damaged one.' : 'Every role keeps running. Ask the host manager to look at it.'}` }; }
+    if (BG.record(d).damaged) { const held = GB.heldLine(d); return { code: 1, out: `${held ? `${held}\n` : ''}The record of break glass is damaged, so what was done is not listed. ${held ? 'A Yes to installing the newest also begins a new record and keeps the damaged one; stops still in force stay.' : 'Every role keeps running. The owner says "install the newest" to put that right: after a Yes in the question box a new record is begun and the damaged one is kept; stops still in force stay.'}` }; }
   } catch (err) { return { code: 1, out: 'The record of break glass cannot be read, so what was done is not known. Ask the host manager to look at it.' }; }
   const list = BG.openings(d).filter((o) => now - Date.parse(o.at) < 24 * BG.HOUR);
   // still being done: look again later
