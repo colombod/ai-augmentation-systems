@@ -49,9 +49,51 @@ test('sprint line: told once, and kept until it was sent', () => {
   w.bd.beads.get('ex-d4').status = 'closed';
   for (const id of ['ex-a1', 'ex-b2', 'ex-c3']) w.bd.beads.get(id).status = 'closed';
   const end = w.run('sprint-line', 'ex-d4');
-  assert.equal(said(end), 'Installed: Third. The sprint is finished: 3 of its 4 items installed.', end.out);
+  assert.equal(said(end), 'The sprint is finished: 3 of its 4 items installed. Installed: Third.', end.out);
+  assert.match(end.out, /send both lines[^\n]*\n {2}The sprint is finished:[^\n]*\n {2}\(For the Chief of Staff: this is new, not a repeat\. Pass the line above to the owner word for word\.\)/);
+  assert.doesNotMatch(both.out, /not a repeat|--project/);
   assert.equal(w.run(...mark(end)).code, 0);
   assert.equal(w.run('sprint-line', 'ex-d4').out, 'nothing to tell the owner');
+});
+
+test('sprint line: one that is not marked sent is raised again to the Delivery Manager', () => {
+  const WD = require('./lib/watchdog.js');
+  const w = world([item('ex-a1', 'Only')]);
+  w.deploy('ex-a1');
+  const { team } = JSON.parse(JSON.stringify({ team: JSON.parse(fs.readFileSync(path.join(w.root, '.delivery', 'team', 'team.json'), 'utf8')) }));
+  const raised = (minutes, extra = {}) => WD.stalls({ beads: w.bd.list({ all: true }), team, now: new Date(Date.parse(FIRST) + minutes * 60000).toISOString(), ...extra }).stalls.filter((s) => s.kind === 'sprint-line');
+  assert.deepEqual(raised(20), []);
+  const [s] = raised(40);
+  assert.equal(s.target, 'delivery-lead');
+  assert.equal(s.due, true);
+  assert.match(s.prompt, /sprint-line/);
+  assert.deepEqual(raised(40, { pause: { paused: true } }), []);
+  // the sprint ends and nothing prints it: the end is owed too
+  w.run(...mark(w.run('sprint-line')));
+  assert.deepEqual(raised(90), []);
+  assert.match(s.prompt, /already sent that line, run only the told command/);
+  // an end nothing printed counts from the last item finishing, not from when the install line was printed
+  Object.assign(w.bd.beads.get('ex-a1'), { status: 'closed', closed_at: new Date(Date.parse(FIRST) + 100 * 60000).toISOString() });
+  assert.deepEqual(raised(129), []);
+  assert.match(raised(130)[0].line, /finished sprint/);
+});
+
+test('sprint line: a printed end has its own time, and comes first in a joined message', () => {
+  const WD = require('./lib/watchdog.js');
+  const later = item('ex-b2', 'Later', { metadata: { declared_at: '2026-12-02T00:00:00Z' } });
+  const w = world([item('ex-a1', 'Earlier'), later]);
+  const team = JSON.parse(fs.readFileSync(path.join(w.root, '.delivery', 'team', 'team.json'), 'utf8'));
+  w.deploy('ex-b2');
+  w.run(...mark(w.run('sprint-line')));
+  w.deploy('ex-a1');
+  Object.assign(w.bd.beads.get('ex-b2'), { status: 'closed', closed_at: FIRST });
+  const printed = w.run('sprint-line', 'ex-b2');
+  assert.match(said(printed), /^The sprint is finished: 1 of its 1 item installed\. Installed: Earlier\./);
+  const at = Date.parse(w.bd.beads.get('ex-b2').metadata.sprint_line.endDue);
+  assert.ok(at > Date.parse(w.bd.beads.get('ex-b2').metadata.sprint_line.due));
+  const ends = (ms) => WD.stalls({ beads: w.bd.list({ all: true }).filter((b) => b.id === 'ex-b2'), team, now: new Date(at + ms).toISOString() }).stalls.filter((x) => x.kind === 'sprint-line');
+  assert.deepEqual(ends(30 * 60000 - 1), []);
+  assert.equal(ends(30 * 60000).length, 1);
 });
 
 test('sprint line: a finished sprint whose message was not sent is still told after the next one is declared', () => {
@@ -60,7 +102,7 @@ test('sprint line: a finished sprint whose message was not sent is still told af
   w.bd.beads.get('ex-a1').status = 'closed';
   assert.match(said(w.run('sprint-line', 'ex-a1')), /finished/);
   w.bd.beads.get('ex-n1').metadata.declared_at = '2026-12-02T00:00:00Z';
-  assert.equal(said(w.run('sprint-line')), 'Installed: First. The sprint is finished: 1 of its 1 item installed.');
+  assert.equal(said(w.run('sprint-line')), 'The sprint is finished: 1 of its 1 item installed. Installed: First.');
 });
 
 test('sprint line: none without a sprint, for work outside it, or while paused', () => {
@@ -111,4 +153,20 @@ test('sprint line: a team served from another project gets that Chief of Staff\'
   const live = [{ ...address[0], name: 'their-chief', cwd: path.join(home, '..', `${homeTeam.project}-team`, 'chief-of-staff') }];
   const r = evidence.main(['state', 'ex-a1', 'deployed', '--sha', SHA], { bd, who, live, roster: {} });
   assert.match(r.out, /send to "their-chief"/, r.out);
+  // that Chief of Staff marks it from their own project: the command names the product
+  const told = mark(r);
+  assert.deepEqual(told.slice(0, 3), ['told', 'ex-a1', '--project']);
+  const args = [...told.slice(0, 3), root];
+  const stores = { [home]: memBd([]), [root]: bd };
+  const chief = (roleId, ...argv) => evidence.main(argv, { storeFor: ({ cwd }) => stores[cwd], who: { root: home, team: homeTeam, roleId, instance: roleId, actor: `dev@pc/${roleId}`, roleDir: null } });
+  const without = chief('chief-of-staff', 'told', 'ex-a1');
+  assert.equal(without.code, 1);
+  assert.match(without.out, /add --project <its root>/);
+  assert.equal(chief('delivery-lead', ...args).code, 1, 'no other role reaches another project');
+  const stranger = chief('chief-of-staff', 'told', 'ex-a1', '--project', makeProject({ checkScript: false }));
+  assert.equal(stranger.code, 1);
+  assert.match(stranger.out, /is not a product/);
+  assert.equal(bd.beads.get('ex-a1').metadata.sprint_line.installed, undefined);
+  assert.equal(chief('chief-of-staff', ...args).code, 0);
+  assert.ok(bd.beads.get('ex-a1').metadata.sprint_line.installed);
 });
