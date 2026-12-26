@@ -451,3 +451,20 @@ test('459t.67: the permission check\'s refusal and ordinary steps that say "deni
     assert.equal(r.code, 0, `${what}: ${r.out}`);
   }
 });
+
+// 459t.71: the list gives the link to tap, of the session that runs when it is printed
+test('459t.71: list prints the current link as markdown, one for each session, and says when none is known', () => {
+  const t = refusedSetup();
+  const o = sessions(t, [{ sessionId: 'a1', pid: 41 }], { 41: { sessionId: 'a1', pid: 41, bridgeSessionId: 'session_first' } });
+  assert.equal(o.ok, true, o.error);
+  const cwd = path.join(t.root, '..', 'x-team', 'product-manager');
+  fs.writeFileSync(path.join(t.env.CLAUDE_CONFIG_DIR, 'sessions', '42.json'), JSON.stringify({ sessionId: 'b2', pid: 42, bridgeSessionId: 'session_second' }));
+  const list = (argv, live) => q.main(['list', ...argv], { who: { root: t.root, roleId: 'chief-of-staff', instance: 'chief-of-staff' }, env: t.env, deps: { live } }).out;
+  const now = [{ sessionId: 'b2', pid: 42, cwd, name: 'product-manager-8a' }];
+  const link = '[product-manager@x](https://claude.ai/code/session_second)';
+  assert.ok(list([], now).includes(`1. Put it live (${link}), open `), list([], now));
+  assert.ok(list(['--all'], now).includes(`Put it live (${link})`));
+  assert.equal(JSON.parse(list(['--json'], now))[0].chat, link);
+  assert.doesNotMatch(list([], now), /session_first/);
+  assert.match(list([], []), /1\. Put it live \(the chat "product-manager@x" in the Claude app, no link to it is known now\), open /);
+});

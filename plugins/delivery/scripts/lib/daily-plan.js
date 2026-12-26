@@ -236,7 +236,7 @@ const claimAdmission = (root, deps) => claimReader(root, deps).admits;
 // Everything the sheet, the plan and the brief read. deps: bd (lib/bd.js store), team, now, gh (for
 // pull requests), ci (the main build state), budget, verifyRecord. Throws a ReadError when bd, the owner
 // queue, the operator records or the review records cannot be read, so no view stands on a guess.
-function facts(root, { bd, team, now, gh, ci, budget, budgetOpts, verifyRecord, pending, places, live } = {}) {
+function facts(root, { bd, team, now, gh, ci, budget, budgetOpts, verifyRecord, pending, places, live, env = process.env } = {}) {
   const W = require('./waves.js');
   const A = require('./assumptions.js');
   const AN = require('./andon.js');
@@ -270,7 +270,8 @@ function facts(root, { bd, team, now, gh, ci, budget, budgetOpts, verifyRecord, 
     const hold = newWorkHold(root, { bd, team, all: stories, show: beadOf, regs, now, verifyRecord });
     for (const id of new Set([...openSpikes.map((b) => b.id), ...unknowns.map((u) => u.spike)])) if (hold(beadOf(id) || { id, labels: ['spike'] })) switched.add(id);
   }
-  const queue = must(() => Q.open(root), 'the owner queue');
+  // a step in a role's chat with the link to it as it is now; a test run that hands in no sessions reads none
+  const queue = Q.withChats(root, must(() => Q.open(root), 'the owner queue'), { env, live: live === undefined && require('./service-directory.js').isTestRun(env) ? null : live });
   // a question is waiting on the owner while it is open (pending() drops answered and withdrawn ones)
   // and the work it is about is not finished: once every bead in its scope is closed, the question is
   // stale and the owner is not asked it again (dec-chief-of-staff-000221: 8 of 10 "decisions" were stale)
@@ -570,7 +571,7 @@ function brief(f, { prev, limit = 12 } = {}) {
   // a step held for a yes is named, with how long it has been open
   const served = f.served || { held: [], unread: [] };
   const held = [...f.queue.filter((x) => x.refusal), ...served.held];
-  for (const s of held.slice(0, 2)) waits.push(`your yes for: ${s.product ? `${s.product}: ` : ''}${s.what} (open ${require('./owner-queue.js').age(s.at, f.now)})`);
+  for (const s of held.slice(0, 2)) waits.push(`your yes for: ${s.product ? `${s.product}: ` : ''}${s.what}${s.chat ? `, in ${s.chat}` : ''} (open ${require('./owner-queue.js').age(s.at, f.now)})`);
   if (held.length > 2) waits.push(`${held.length - 2} more held for your yes`);
   if (f.questions.length) waits.push(`${plural(f.questions.length, 'decision')} for you`);
   // a served product's queue that cannot be read is said on the same line, so no limit on lines drops it
@@ -645,7 +646,7 @@ function sheet(f, { verifyRecord } = {}) {
   for (const b of f.spikes) line('Blocking unknowns', `${b.title || 'A technical question'}: being checked`, [b.id]);
   for (const s of f.andon.stops) line('Blocking unknowns', AN.plainLines({ stops: [s], ci: {}, flaky: [], chains: [] })[0], [s.row, s.a3 && s.a3.id]);
   if (!out.some((x) => x.section === 'Blocking unknowns')) line('Blocking unknowns', 'none on the record', []);
-  for (const s of f.queue) line('Waiting on the owner', `${s.what} (${s.where})`, [s.id]);
+  for (const s of f.queue) line('Waiting on the owner', `${s.what} (${s.chat || s.where})`, [s.id]);
   for (const q of f.questions) line('Waiting on the owner', q.text, [q.id]);
   if (!out.some((x) => x.section === 'Waiting on the owner')) line('Waiting on the owner', 'nothing', []);
   return out;
