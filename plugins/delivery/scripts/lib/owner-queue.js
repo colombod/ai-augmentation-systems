@@ -28,6 +28,16 @@ const A_RELAY = /\b(?:open|go to|switch to)\b[^.;]{0,40}\bsession\b|\bchat\s+["â
 // Claude Code's own permission check refusing a step in a session, in its words. It goes by what the owner said in that
 // session, so this one relay is the owner's step.
 const A_REFUSAL = /denied by the Claude Code auto mode classifier/i;
+// A deny rule in the settings (usually the role folder's own), in Claude Code's words: no yes lifts it, so it is
+// nobody's owner step. The tool is named, so an ordinary sentence that says something was denied is no match
+const A_DENY_RULE = /\b[Pp]ermission to use (?:Bash|PowerShell|Edit|Write|Read|NotebookEdit|WebFetch|WebSearch|Skill|Agent|Glob|Grep|AskUserQuestion|PushNotification|SendUserFile|Monitor|mcp__[\w-]+)(?: with command\b[\s\S]*?)? has been denied\b|\bdirectory that is denied by your permission settings\b/;
+// either refusal may quote the other's words: the one that comes first is the refusal
+const byDenyRule = (text) => {
+  const rule = String(text).search(A_DENY_RULE);
+  const check = String(text).search(A_REFUSAL);
+  return rule >= 0 && (check < 0 || check > rule);
+};
+const DENY_RULE_PROBLEM = 'that is a deny rule in the settings (usually the role folder\'s own), not a refusal by Claude Code\'s permission check: no yes of the owner lifts it, so ask them nothing. Message the Delivery Manager with the role and the rule that refused it: the step is another role\'s work, or, when the command only stood quoted in a text, the role writes that text with its file tool';
 
 // a step that has the owner use a shell: an agent does that. Web pages named "terminal" or "claude.ai" pass, and so does
 // a secret step, whose value only the owner holds. Said (open, in, use a shell), as a command at a line start, or as the place
@@ -86,6 +96,7 @@ function stepProblem(s, { questionExists } = {}) {
   for (const k of ['what', 'where', 'steps']) if (!s[k] || !String(s[k]).trim()) return { problem: `--${k} is required: the owner gets the exact steps, not a summary` };
   // the destination counts too: "Approve the edit" in "the builder session" is a relay (Copilot round 5)
   const text = `${s.what} ${s.where} ${s.steps}`;
+  if (byDenyRule(text)) return { problem: DENY_RULE_PROBLEM, team: 'refused' };
   if (A_RELAY.test(text) || /\b(?:in|inside|into|on) (?:the )?(?:[\w-]+ ){0,4}(?:session|tab|pane)\b/i.test(String(s.where)) || /^\s*(?:the )?(?:[\w-]+ ){0,4}session\b/i.test(String(s.where))) return { problem: 'that is a relay into another session, not an owner step: that session does it itself. Only a step Claude Code\'s permission check refused there is listed: --kind consent with --role, --refusal "<its exact text>" and --bead', team: true };
   if (needsTerminal({ kind: s.kind, what: s.what, where: s.where, steps: s.steps })) return { problem: 'that has the owner run a command in a terminal: an agent runs it. What only they can do, say for a phone: the app or web page to open and what to tap or fill in there', team: 'refused' };
   if (A_SECRET.test(text)) return { problem: 'a step names where a secret goes, never the secret itself: take it out of the step (and rotate it if it was real)' };
@@ -97,9 +108,51 @@ function stepProblem(s, { questionExists } = {}) {
   return {};
 }
 
+// The chat of a role, with the link that opens it as it is now: { name, link ('' when none is known), current, ids,
+// away, host, seen, bridge }, or null when the role is not a live one of this project. The session as it runs now
+// (session-address.js's own reading), and the link: that session's Remote Control id (current: true), else the one claude
+// last recorded for the role's directory, else the roster's (current: false: it may be of a session that is gone). ids:
+// every id known for the chat. A role of another host is not read here.
+// live: the open sessions, null when they cannot be read, or a function that lists them
+function chatOf(root, role, { env = process.env, live, team = require('./manifest.js').loadManifest(root).team } = {}) {
+  const t = require('./inbox.js').resolveTarget(team, role);
+  if (t.unknown) return null;
+  const R = require('./team-revive.js');
+  const roster = require('./roster.js').readRoster(root).instances || {};
+  const e = roster[t.to] || {};
+  const host = require('./manifest.js').expandInstances(team).find((i) => i.instance === t.to).role.host;
+  const away = Boolean(host) && host !== R.hostOf(env);
+  const sessions = () => (typeof live === 'function' ? live() : live !== undefined ? live : require('../watchdog.js').liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env));
+  const seen = away ? {} : require('../session-address.js').resolve(root, team, t.to, { roster, live: sessions() });
+  const x = seen.chosen;
+  const files = x ? R.bridgeSessions(R.configDirOf(env)) : [];
+  // by session id; by pid only where one side names no session, so a leftover file of that pid is not taken
+  const bridge = x && (files.find((b) => x.sessionId && b.sessionId === x.sessionId) || files.find((b) => x.pid && b.pid === x.pid && !(b.sessionId && x.sessionId)));
+  const pointer = away ? null : R.pointerOf(R.configDirOf(env), e.role_dir || path.join(root, '..', `${team.project}-team`, t.to));
+  const ids = [bridge && bridge.bridgeSessionId, pointer && pointer.sessionId, e.remote_session_id].filter(Boolean).map(String);
+  const id = ids[0] || '';
+  const link = /^session_[A-Za-z0-9]+$/.test(id) ? `https://claude.ai/code/${id}` : '';
+  return { name: require('./session-name.js').sessionName(t.to, team.prefix), link, current: Boolean(bridge && link), ids, away, host, seen, bridge };
+}
+// a chat as the owner reads it: the link to tap, said when it is not the running session's, or that none is known
+const chatText = (c) => (c.link ? `[${c.name}](${c.link})${c.current ? '' : ', last known link, not checked'}` : `the chat "${c.name}" in the Claude app, no link to it is known now`);
+
+// The steps, each open one that waits in a role's chat with `chat`, that chat as it is now. The sessions are listed once,
+// and only when there is such a step; a chat that cannot be read leaves the step as it was stored.
+function withChats(root, steps, { env = process.env, live } = {}) {
+  let listed;
+  const once = () => (listed !== undefined ? listed : (listed = live !== undefined ? live : require('../watchdog.js').liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env)));
+  return steps.map((s) => {
+    if (!s.role || s.done_at || s.withdrawn_at) return s;
+    try { const c = chatOf(root, s.role, { env, live: once }); return c ? { ...s, chat: chatText(c) } : s; } catch (err) { return s; }
+  });
+}
+
 // A step refused in a role's session: { problem } or the step with the where and steps the plugin writes itself
 function refusedStep(root, s, { env = process.env, verifyRecord, live } = {}) {
   const no = (problem) => ({ problem, team: 'refused' });
+  // first: nothing added to the command would make a deny rule's refusal a step
+  if (byDenyRule(s.refusal || '')) return no(DENY_RULE_PROBLEM);
   const missing = ['role', 'refusal', 'bead'].filter((k) => !String(s[k] || '').trim());
   if (missing.length) return no(`a step refused in a role's session needs ${missing.map((k) => `--${k}`).join(', ')}`);
   if (s.kind !== 'consent') return no('a step refused in a role\'s session is --kind consent');
@@ -125,22 +178,8 @@ function refusedStep(root, s, { env = process.env, verifyRecord, live } = {}) {
   if (yes && G.unnamed(yes.head.scope, [s.bead]).length) return no(`--record is not the owner's yes to this change: ${s.record} is not about ${s.bead}, its scope does not name it: ask the owner about this change`);
   const said = yes && saidYes(yes);
   if (said && A_SECRET.test(said)) return no(`the words of ${s.record} hold a secret, which a step never does: ask the owner about this change`);
-  // the role's session as it runs now (session-address.js's own reading), and the link: that session's Remote Control id,
-  // else the one claude last recorded for the role's directory, else the roster's. A role of another host is not read here
-  const R = require('./team-revive.js');
-  const roster = require('./roster.js').readRoster(root).instances || {};
-  const e = roster[t.to] || {};
-  const host = require('./manifest.js').expandInstances(team).find((i) => i.instance === t.to).role.host;
-  const away = Boolean(host) && host !== R.hostOf(env);
-  const seen = away ? {} : require('../session-address.js').resolve(root, team, t.to, { roster, live: live !== undefined ? live : require('../watchdog.js').liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env) });
+  const { name, link, away, host, seen, bridge } = chatOf(root, t.to, { env, live, team });
   const x = seen.chosen;
-  const files = x ? R.bridgeSessions(R.configDirOf(env)) : [];
-  // by session id; by pid only where one side names no session, so a leftover file of that pid is not taken
-  const bridge = x && (files.find((b) => x.sessionId && b.sessionId === x.sessionId) || files.find((b) => x.pid && b.pid === x.pid && !(b.sessionId && x.sessionId)));
-  const pointer = away ? null : R.pointerOf(R.configDirOf(env), e.role_dir || path.join(root, '..', `${team.project}-team`, t.to));
-  const id = String((bridge && bridge.bridgeSessionId) || (pointer && pointer.sessionId) || e.remote_session_id || '');
-  const link = /^session_[A-Za-z0-9]+$/.test(id) ? `https://claude.ai/code/${id}` : '';
-  const name = require('./session-name.js').sessionName(t.to, team.prefix);
   const chat = `the chat "${name}" in the Claude app`;
   // the phone holds 200 characters, and what is on it is never cut. With a record, the words to write name the whole
   // change, the same in the step and on the phone; without one it asks about the change, naming the step's own product
@@ -218,7 +257,7 @@ function batchLines(steps, now) {
   const order = (s) => KINDS.indexOf(s.kind);
   const lines = [`${steps.length} thing${steps.length > 1 ? 's' : ''} only you can do today:`];
   [...steps].sort((a, b) => order(a) - order(b)).forEach((s, i) => {
-    lines.push(`${i + 1}. ${s.what} (${s.where}), open ${age(s.at, now)}${needsTerminal(s) ? TERMINAL_MARK : ''}`);
+    lines.push(`${i + 1}. ${s.what} (${s.chat || s.where}), open ${age(s.at, now)}${needsTerminal(s) ? TERMINAL_MARK : ''}`);
     lines.push(`   Steps: ${s.steps}`);
     if (s.expect) lines.push(`   You should see: ${s.expect}`);
   });
@@ -258,4 +297,4 @@ function allQueued(clause, steps) {
   return parts.length > 0 && parts.every((p) => inQueue(p, steps));
 }
 
-module.exports = { allQueued, KINDS, DECISION_ABOUT, list, open, add, done, withdraw, needsTerminal, TERMINAL_MARK, age, batchLines, inQueue, stepProblem, dirOf, rows };
+module.exports = { chatOf, chatText, withChats, allQueued, KINDS, DECISION_ABOUT, list, open, add, done, withdraw, needsTerminal, TERMINAL_MARK, age, batchLines, inQueue, stepProblem, dirOf, rows };
