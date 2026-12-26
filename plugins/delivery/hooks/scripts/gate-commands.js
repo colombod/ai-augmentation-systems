@@ -269,7 +269,8 @@ function expands(flat) {
 // the whole line, written as it runs (no other command, separator, comment, redirection, here-document, assignment,
 // wrapper, variable or substitution), or null. A call xargs or parallel feeds has
 // fed = true: it gets more words than are written here. A call after a cd has cds: the folders cd was given, in order,
-// '-' for one that is not written out (not listed with the words, so a call still compares as its words).
+// '-' for one that is not written out; one with GIT_ variables in front has env: those. Neither is listed with the words,
+// so a call still compares as its words.
 function readCalls(command, depth = 0, from = []) {
   if (depth > MAX_DEPTH) return { calls: [], unread: true };
   const { flat, subs, bodies, comment, unread: broken } = open(String(command == null ? '' : command));
@@ -314,6 +315,8 @@ function readCalls(command, depth = 0, from = []) {
     if (name === 'eval') { inner(words.slice(1).join(' ')); continue; }
     if (name === 'trap') { const t = words.slice(1).filter((w) => w !== '--'); if (t.length > 1 && !/^-/.test(t[0])) inner(t[0]); continue; }
     if (all.slice(0, Math.max(0, all.length - words.length)).some((w) => /^(?:xargs|parallel)$/.test(base(w)))) words.fed = true;
+    const before = all.slice(0, Math.max(0, all.length - words.length)).filter((w) => /^GIT_\w+=/.test(w));
+    if (before.length) Object.defineProperty(words, 'env', { value: before });
     calls.push(words);
     // tokens() keeps redirections and every word before the command, so it equals the call only where there is none
     if (only !== null && JSON.stringify(L.tokens(only)) === JSON.stringify(words)) lone = words;

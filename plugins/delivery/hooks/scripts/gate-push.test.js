@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { execFileSync } = require('child_process');
+const { execFileSync, spawnSync } = require('child_process');
 const S = path.join(__dirname, '..', '..', 'scripts');
 const { makeProject } = require(path.join(S, 'testing', 'gate-fixture.js'));
 const FP = require(path.join(S, 'testing', 'fake-procs.js'));
@@ -477,6 +477,38 @@ test('a branch moved in one repository says nothing of the same name in another'
   assert.match(w.pre('git branch team/z origin/main && git push origin team/z~50:refs/heads/team/z') || '', /makes or moves the commit it pushes/);
 });
 
+test('a tag in a variable is told the form that goes, and a branch made here follows what git lets it follow', () => {
+  const w = tested();
+  w.record(w.commit('src/a.js'));
+  for (const [c, form] of [['git push origin "v$V"', 'refs/tags/v$V'], ['git push origin "$V"', 'refs/tags/$V'], ['git push origin "$(cat VERSION)"', 'refs/tags/<tag>']]) {
+    const r = w.pre(c) || '';
+    assert.ok(r.endsWith(`For a tag: git push <remote> "${form}".`), `${c}: ${r}`);
+    assert.equal(r.split('\n').length, 2, c);
+  }
+  for (const c of ['git push origin "refs/tags/v$V"', 'git push origin tag "v$V"']) assert.equal(w.pre(c), null, c);
+  // a new branch that follows none goes under its own name; the remote it follows is the one a bare push takes
+  git(w.p, 'config', 'push.default', 'upstream');
+  assert.equal(w.pre('git checkout -b team/n && git push -u origin team/n'), null);
+  assert.match(w.pre('git checkout -b team/n origin/main && git push origin team/n') || '', /would update main/);
+  git(w.p, 'remote', 'add', 'two', w.productBare); git(w.p, 'fetch', '-q', 'two');
+  git(w.p, 'remote', 'set-url', 'origin', path.join(w.base, 'nowhere.git'));
+  assert.match(w.pre('git checkout -b team/n two/main && git push') || '', /would update main/);
+  const bad = w.commit('src/b.js');
+  assert.match(w.pre('git checkout -b team/n && git push -u two team/n') || '', new RegExp(`no passing test run of ${bad.slice(0, 12)}`));
+});
+
+test('a command that changes where git\'s pushes go before its own push waits until that is done, once this host has a pass', () => {
+  const w = tested();
+  const head = w.commit('src/a.js');
+  const cases = ['git config push.default upstream && git push', 'git config --add remote.origin.push HEAD:refs/heads/x; git push', 'git config set push.default current && git push', 'git remote set-url origin x && git push origin HEAD:team/x', 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=push.default GIT_CONFIG_VALUE_0=upstream git push', 'export GIT_CONFIG_COUNT=1; git push', 'env GIT_DIR=x git push'];
+  for (const c of cases) assert.equal(w.pre(c), null, `no pass on this host yet: ${c}`);
+  assert.match(w.told(cases[0]) || '', /Not checked/);
+  w.record(head);
+  for (const c of cases) assert.match(w.pre(c) || '', /^this command changes git's settings for its own push, .*\nMake the change first, on its own/, c);
+  for (const c of ['git config user.name x && git push', 'git config push.default && git push', 'git config --get remote.origin.url; git push', 'git remote -v && git push', 'GIT_TERMINAL_PROMPT=0 git push', 'git push && git config push.default upstream', 'git config push.default upstream && git push origin --delete team/x', 'git config push.default upstream && git push -n']) assert.equal(w.pre(c), null, c);
+  assert.equal(w.pre(cases[0], { at: 'project' }), null, 'the plan');
+});
+
 test('a run that could not be made does not clear a head that failed', () => {
   const w = tested();
   w.record(w.commit('src/a.js'));
@@ -531,6 +563,47 @@ test('a bare push and a named branch are judged by the commit and the branch git
   is('git push');
   git(w.p, 'checkout', '-q', '--detach');
   is('git push two');
+});
+
+test('where a push goes is where git itself says it goes, whatever is set', () => {
+  const w = tested();
+  // team/good is tested and follows main; team/bad, which is checked out, is not and follows a wip branch
+  git(w.p, 'push', '-q', 'origin', 'origin/main:refs/heads/wip/up'); git(w.p, 'fetch', '-q');
+  w.record(w.commit('src/a.js'));
+  git(w.p, 'branch', '-qm', 'team/good'); git(w.p, 'branch', '-q', '--set-upstream-to=origin/main');
+  git(w.p, 'checkout', '-qb', 'team/bad'); git(w.p, 'branch', '-q', '--set-upstream-to=origin/wip/up');
+  const bad = w.commit('src/b.js');
+  git(w.p, 'tag', 'v1'); git(w.p, 'config', 'core.hooksPath', '/dev/null');
+  const up = ['push.default', 'upstream'];
+  const to = (x) => ['remote.origin.push', x];
+  const SETTINGS = [[up], [up, ['branch.team/bad.merge', 'refs/heads/wip/two']], [up, ['branch.autosetupmerge', 'always']], [to('team/bad:refs/tags/tt')], [to('+refs/heads/team/bad:refs/heads/main')],
+    [to('refs/heads/team/*:refs/heads/wip/*')], [to('refs/tags/v1:refs/heads/team/t')]];
+  const COMMANDS = ['git push', 'git push origin team/bad', 'git push origin +team/bad', 'git push origin +team/good', 'git push origin v1',
+    'git branch -m team/n && git push origin team/n', 'git checkout -b team/n && git push -u origin team/n', 'git checkout -b team/n origin/wip/up && git reset --hard team/bad && git push origin team/n', 'git checkout team/good && git checkout -b team/n && git push -u origin team/n'];
+  const config = path.join(w.p, '.git', 'config');
+  const plain = fs.readFileSync(config, 'utf8');
+  const who = { root: w.root, team: JSON.parse(fs.readFileSync(w.teamFile, 'utf8')), roleDir: w.dir('builder-1'), instance: 'builder-1' };
+  const { pushProblem, testsProblem } = require('./gate-push.js');
+  const judged = (c) => { const pushes = []; return pushProblem(readCalls(c).calls, who, { cwd: w.p, pushes }) || testsProblem(pushes, who); };
+  const wrong = [];
+  let asked = 0;
+  for (const set of SETTINGS) {
+    fs.writeFileSync(config, plain);
+    for (const [k, v] of set) git(w.p, 'config', '--add', k, v);
+    for (const c of COMMANDS) {
+      // done for real up to the push, in a copy
+      let dir = w.p;
+      if (c.includes('&&')) { dir = path.join(w.base, 'copy'); fs.rmSync(dir, { recursive: true, force: true }); fs.cpSync(w.p, dir, { recursive: true }); }
+      const r = spawnSync('sh', ['-c', c.replace('git push', 'git push --dry-run --porcelain')], { cwd: dir, encoding: 'utf8' });
+      const sent = [...r.stdout.matchAll(/^[^=]\t(\S+):(\S+)\t/gm)];
+      if (!sent.length) continue; // git refuses it, or has nothing to send
+      asked += 1;
+      const held = sent.some(([, src, dst]) => dst === 'refs/heads/main' || (/^refs\/heads\/(?!wip\/)/.test(dst) && git(dir, 'rev-parse', `${src}^{commit}`) === bad));
+      if (Boolean(judged(c)) !== held) wrong.push(`${held ? 'let through' : 'refused'}: ${JSON.stringify(set)} ${c} (${sent.map((m) => `${m[1]}:${m[2]}`)})`);
+    }
+  }
+  assert.deepEqual(wrong, []);
+  assert.ok(asked > 40, `${asked} asked`);
 });
 
 test('a push whose commit, remote or folder is not written out is refused once this host has a pass, and says how to write it', () => {
