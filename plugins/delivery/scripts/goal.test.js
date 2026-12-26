@@ -874,6 +874,42 @@ test('new work off: the spike a held change waits for is held while nothing unde
   refused(w.claim('ex-vault-spike-a-8'), 'ex-vault-spike-a-8');
 });
 
+test('new work off: a tracker too slow for the hold admits no claim, and the refusal names the switch', () => {
+  const w = switchable({ 'ex-new': story('ex-new') });
+  const beads = {
+    'ex-new': story('ex-new'), 'ex-run': story('ex-run', { started_at: AGO(), notes: 'released: its role died' }),
+    'ex-p0': bug('ex-p0', {}, { priority: 0 }), 'ex-named': story('ex-named'),
+  };
+  w.names('ex-named', 'an earlier word on ex-named');
+  const slow = () => { throw Object.assign(new Error('spawnSync bd ETIMEDOUT'), { code: 'ETIMEDOUT' }); };
+  const show = (id) => beads[id] || null;
+  const team = JSON.parse(fs.readFileSync(path.join(w.root, '.delivery', 'team', 'team.json'), 'utf8'));
+  const ask = (id, { roleId = 'builder', bd = { show, list: slow } } = {}) => {
+    const notes = [];
+    const deny = require('./lib/claim-gate.js').claimProblem([{ kind: 'claim', ids: [id], to: null }], { root: w.root, team, instance: 'builder-2', roleId }, { bd, notes, sessions: [], ghRuns: () => ({ unavailable: 'no gh' }) });
+    return { deny, notes };
+  };
+  assert.equal(ask('ex-new').deny, null, 'with new work on, a slow tracker stops no claim');
+  assert.equal(ask('ex-new', { bd: { show: slow, list: slow } }).deny, null, 'nor one whose item does not read');
+  w.to('off');
+  const said = (deny, why) => {
+    assert.match(String(deny), why);
+    assert.deepEqual(reasonProblems(deny), [], deny);
+    assert.equal(deny.split('\n').length, 2, deny);
+  };
+  for (const id of ['ex-new', 'ex-named']) said(ask(id).deny, new RegExp(`^claim of ${id} refused: the owner switched new work off on [^ ]+ \\(dec-chief-of-staff-\\d+\\), and whether ${id} may start was not read \\(the tracker did not answer in time\\)\\.\\n`));
+  said(ask('ex-new', { roleId: 'delivery-lead' }).deny, /switch new work on: [^\n]*goal\.js[^\n]* show`\.$/);
+  said(ask('ex-new', { bd: { show: slow, list: slow } }).deny, /new work off[^\n]*was not read/);
+  said(ask('ex-new', { bd: { show, list: () => { throw new Error('bd is down'); } } }).deny, /\(bd is down\)/);
+  for (const id of ['ex-run', 'ex-p0']) {
+    const r = ask(id);
+    assert.equal(r.deny, null, `what the item alone shows as going on still does: ${id}`);
+    assert.equal(r.notes.length, 1, 'and it is said what was not checked');
+  }
+  w.names('ex-named', 'start ex-named now');
+  assert.equal(ask('ex-named').deny, null, 'the owner\'s word is read from the records');
+});
+
 // a product `home`'s Chief of Staff serves: its own is retired
 function served(home) {
   const t = goalProject();
