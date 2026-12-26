@@ -415,7 +415,10 @@ sprint is finished. It names items by their plain name, holds no ids, and comes 
 Staff who serves the team. The Delivery Manager sends it and marks it with the `evidence.js told ...` command
 printed; until then it comes again. After closing an item with `bd close`, `evidence.js sprint-line <item>` prints
 what is untold. Nothing is printed for work outside a sprint or while the owner has the team paused. The mark is
-the item's `sprint_line` metadata.
+the item's `sprint_line` metadata. A line that says the sprint is finished starts with that, and comes with a second
+line that tells the Chief of Staff to pass it on word for word. A line printed and not marked sent 30 minutes later is
+raised to the Delivery Manager by the watchdog. A Chief of Staff that serves a product from another project prints and
+marks its lines with `--project <product root>`.
 
 **States.** `evidence.js state <bead> merged --pr <n>` and `evidence.js state <bead> deployed --sha
 <sha> [--version <v>]` set `state-merged` and `state-deployed` (and `deployed_sha`, `deployed_at`, and

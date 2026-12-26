@@ -33,17 +33,26 @@ function untold(beads, about) {
     const over = list.every(finished) && list.some((b) => !line(b).ended);
     if (!fresh.length && !over) continue;
     const parts = [];
-    if (fresh.length) parts.push(`Installed: ${fresh.map((b) => nameOf(b, beads)).join('; ')}.`);
+    const names = fresh.length ? `Installed: ${fresh.map((b) => nameOf(b, beads)).join('; ')}.` : null;
     const left = list.filter((b) => !installed(b) && !finished(b)).length;
     const of = `the sprint's ${list.length} item${list.length === 1 ? '' : 's'}`;
-    if (over) parts.push(`The sprint is finished: ${list.filter(installed).length} of its ${list.length} item${list.length === 1 ? '' : 's'} installed.`);
-    else parts.push(left ? `Still to be installed: ${left} of ${of}.` : `Nothing of ${of} is left to install.`);
-    out.said.push(parts.join(' '));
+    // the end comes first: after an earlier line that named the same changes, a line that starts with them reads as a repeat
+    if (over) parts.push(`The sprint is finished: ${list.filter(installed).length} of its ${list.length} item${list.length === 1 ? '' : 's'} installed.`, names);
+    else parts.push(names, left ? `Still to be installed: ${left} of ${of}.` : `Nothing of ${of} is left to install.`);
+    out.said.push(parts.filter(Boolean).join(' '));
     out.items.push(...fresh.map((b) => b.id));
     if (over) out.ended.push(list[0].id);
     out.marked.push(...(over ? list : fresh));
   }
   return out.said.length ? { ...out, text: out.said.join(' ') } : null;
+}
+
+// A line that was printed and is not marked sent UNSENT_MS later: -> untold(), or null. The watchdog raises it, since
+// after a sprint's last step nothing else would print it again.
+const UNSENT_MS = 30 * 60000;
+function unsent(beads, at) {
+  const m = untold(beads);
+  return m && m.marked.some((b) => line(b).due && Date.parse(at) - Date.parse(line(b).due) >= UNSENT_MS) ? m : null;
 }
 
 // What to print after a step, as lines; [] when there is nothing to tell. about: the item of that step, which must be of a
@@ -54,8 +63,12 @@ function message(root, store, { about, team, at, verifyRecord, address } = {}) {
   const m = untold(store.list({ all: true }), about);
   if (!m) return [];
   for (const b of m.marked) if (!line(b).due) store.update(b.id, { metadata: { sprint_line: { ...line(b), due: at } } });
-  const mark = R.cmd('evidence.js', ['told', ...m.items, ...(m.ended.length ? ['--ended', m.ended.join(',')] : [])].join(' '), root);
-  return ['For the owner: send this line as it is to the Chief of Staff.', `  ${m.text}`, (address || chief)(root, team), `Once it is sent, and only then: ${mark}`];
+  // the Chief of Staff of another project marks it from there, where --project is what names these items
+  const M = require('./manifest.js');
+  const product = M.servingProject(team) ? ['--project', require('./plugin-root.js').shellPath(root)] : [];
+  const mark = R.cmd('evidence.js', ['told', ...m.items, ...(m.ended.length ? ['--ended', m.ended.join(',')] : []), ...product].join(' '), root);
+  const relay = '(For the Chief of Staff: this is new, not a repeat. Pass the line above to the owner word for word.)';
+  return [`For the owner: send ${m.ended.length ? 'both lines' : 'this line'} as ${m.ended.length ? 'they are' : 'it is'} to the Chief of Staff.`, `  ${m.text}`, ...(m.ended.length ? [`  ${relay}`] : []), (address || chief)(root, team), `Once it is sent, and only then: ${mark}`];
 }
 
 // the address of the Chief of Staff who serves the team, in this project or the one team.json names
@@ -77,4 +90,4 @@ function told(store, items, ended, at) {
   return { marked: [...marks.keys()] };
 }
 
-module.exports = { message, told, untold, chief, nameOf };
+module.exports = { message, told, untold, unsent, UNSENT_MS, chief, nameOf };

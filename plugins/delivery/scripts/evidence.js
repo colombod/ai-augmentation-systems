@@ -107,18 +107,27 @@ function citedRecord(who, bead, record, verifyRecord, store) {
 function main(argv, opts) {
   try { return run(argv, opts); } catch (err) { if (err.code === 'EVIDENCE_CHANGED') return refuse(err.message); throw err; }
 }
-function run(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyRecord, who: given, via, live, roster } = {}) {
+function run(argv, { cwd = process.cwd(), env = process.env, bd, storeFor, now, verifyRecord, who: given, via, live, roster } = {}) {
   const a = parse(argv);
   const [cmd, id, word] = a._;
   const sprint = cmd === 'sprint-line' || cmd === 'told';
   if (!cmd || (!id && !sprint)) return { code: 2, out: USAGE };
-  const who = given || whoAmI({ cwd, env, project: a.project });
+  let who = given || whoAmI({ cwd, env, project: a.project });
   if (!who.root) return { code: 2, out: 'evidence.js: no project found; pass --project <root>' };
+  // a role session's --project is not what who.root reads: the Chief of Staff names with it a product they serve, whose
+  // sprint lines they print and mark
+  const real = (p) => { const at = require('path').resolve(cwd, p); try { return require('fs').realpathSync(at); } catch (err) { return at; } };
+  if (sprint && a.project && real(a.project) !== real(who.root)) {
+    const asked = real(a.project);
+    const sv = who.roleId === 'chief-of-staff' ? require('./lib/owner-stop.js').servedBy(asked, who.root) : { why: 'only the Chief of Staff works on another project\'s sprint lines' };
+    if (!sv.ok) return refuse(`${asked} is not a product ${who.root} serves: ${sv.why}. Nothing is read or marked.`);
+    who = { ...who, root: asked, team: require('./lib/manifest.js').loadManifest(asked).team };
+  }
   // writes fail closed: the role comes from the session marker, and no marker means no write
   const reading = cmd === 'list' || cmd === 'check';
   const wp = reading ? null : writerProblem(who, cmd === 'add' ? EVIDENCE_WRITERS : sprint ? ['delivery-lead', 'chief-of-staff'] : ['delivery-lead']);
   if (wp) return refuse(wp);
-  const store = bd || require('./lib/bd.js').makeBd({ cwd: who.root });
+  const store = bd || (storeFor || require('./lib/bd.js').makeBd)({ cwd: who.root });
   const at = now || new Date().toISOString();
   const SL = require('./lib/sprint-line.js');
   // the line for the owner, after the step `about` belongs to; a fault in it never undoes what the step recorded
@@ -132,7 +141,8 @@ function run(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyReco
     const ended = a.ended ? a.ended.split(',').filter(Boolean) : [];
     if (!items.length && !ended.length) return { code: 2, out: USAGE };
     const r = SL.told(store, items, ended, at);
-    return r.unknown ? refuse(`nothing is marked: not an item of a sprint: ${r.unknown.join(', ')}`) : { code: 0, out: `marked as told: ${r.marked.join(', ')}` };
+    const hint = who.roleId === 'chief-of-staff' && !a.project ? '. For a product you serve, add --project <its root>' : '';
+    return r.unknown ? refuse(`nothing is marked: not an item of a sprint: ${r.unknown.join(', ')}${hint}`) : { code: 0, out: `marked as told: ${r.marked.join(', ')}` };
   }
   const found = id ? require('./lib/bd.js').lookupBead(store, id) : {};
   if (id && !found.bead) return refuse(require('./lib/bd.js').lookupProblem(id, found));
