@@ -10,8 +10,8 @@
 // The calls before the push are followed as far as they change its folder or its branch (cd, checkout, switch, branch -m,
 // worktree add); where one leaves the branch in doubt it counts as not written out.
 // A push that is none of these is then asked for its tests (testsProblem): product code goes when a run of it passed here.
-// Not seen: what gate-commands.js does not read, a git alias, a script file, a clone the same command makes, gh pr
-// checkout, and GitHub's own API.
+// Not seen: what gate-commands.js does not read, a git alias, a script file, a clone or a tag the same command makes,
+// gh pr checkout, and GitHub's own API.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');

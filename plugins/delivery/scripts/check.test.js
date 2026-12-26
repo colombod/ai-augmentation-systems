@@ -108,24 +108,24 @@ test('a runner whose count cannot be read passes on its exit code, and the recor
   assert.match(w.records()[0].why, /could not be read/);
 });
 
-test('a test that fails once counts as flaky only after a second whole run that passes; until then nothing says the rest ran', () => {
+test('a failure is recorded at once with the command to run again; a later pass of the same files names it as flaky', () => {
   const w = world();
-  // fails the first time it is run anywhere, by a mark outside the clone
-  const once = (name) => `require('node:test')('${name}', () => { const fs = require('fs'); const f = ${JSON.stringify(path.join(w.base, name))}; if (!fs.existsSync(f)) { fs.writeFileSync(f, ''); throw new Error('first time'); } });\n`;
-  w.commit(w.mine, { 't/b.test.js': once('once') });
+  // fails the first time it is run anywhere, by a count outside the clone
+  const body = `require('node:test')('first', () => { const fs = require('fs'); const f = ${JSON.stringify(path.join(w.base, 'count'))}; fs.appendFileSync(f, 'x'); if (fs.readFileSync(f, 'utf8') === 'x') throw new Error('now and then'); });\n`;
+  const head = w.commit(w.mine, { 't/b.test.js': body });
+  const no = w.go(['run']);
+  assert.equal(no.code, 1, no.said);
+  assert.equal(fs.readFileSync(path.join(w.base, 'count'), 'utf8').length, 1, 'run once, not again by itself');
+  assert.deepEqual([w.records()[0].result, w.records()[0].failed, w.records()[0].flaky], ['fail', ['first (t/b.test.js)'], []]);
+  assert.match(no.said, new RegExp(`failing: first \\(t/b\\.test\\.js\\)[^]*check\\.js run ${head} --in ${w.mine}`));
+  // a run that fails otherwise in between does not lose the first failure
+  const folder = K.folderOf(w.env, `dir:${w.bare}`);
+  K.write(folder, { ...w.records()[0], failed: ['second'], failed_before: w.records()[0].failed });
   const r = w.go(['run']);
   assert.equal(r.code, 0, r.said);
-  assert.doesNotMatch(r.said, /alone/);
-  assert.deepEqual([w.records()[0].result, w.records()[0].flaky, w.records()[0].failed, w.records()[0].ran], ['pass', ['once (t/b.test.js)'], [], 2]);
-
-  // the unit tests stop the chain before the integration tests, which are broken
-  const chain = { ...TEAM, test_command: 'node --test --test-reporter=tap unit/*.test.js && node --test --test-reporter=tap late/*.test.js' };
-  const u = world({ 'late/x.test.js': BAD }, chain);
-  u.commit(u.mine, { 'unit/a.test.js': once('chained') });
-  const no = u.go(['run']);
-  assert.equal(no.code, 1, no.said);
-  assert.equal(u.records()[0].result, 'fail');
-  assert.match(u.records()[0].failed.join(), /broken thing/);
+  assert.equal(w.records().length, 1);
+  assert.deepEqual([w.records()[0].result, w.records()[0].flaky, w.records()[0].failed], ['pass', ['first (t/b.test.js)', 'second'], []]);
+  assert.match(w.go(['show']).said, /flaky: first \(t\/b\.test\.js\); second/);
 });
 
 test('a failure that main has too blocks like any other, and the message names the way out', () => {

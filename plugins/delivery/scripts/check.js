@@ -11,8 +11,8 @@
 //      features the change is known to reach (lib/feature-checks.js), when they are few. A failure ends the run here;
 //   2. the product's whole test command (lib/test-command.js), one at a time on this host (lib/run-queue.js), bounded by
 //      team.json test_timeout_minutes. What features the change reaches never leaves a test out of it.
-// When a few tests failed the whole command runs a second time; only when that passes do they count as flaky. A test that
-// fails on main too blocks like any other: the Delivery Manager can allow the head.
+// A failure is recorded at once. When a later run of the same merged files passes, its record names as flaky the tests that
+// failed before. A test that fails on main too blocks like any other: the Delivery Manager can allow the head.
 //
 // The result is recorded per merged tree (lib/checks.js), and the push gate reads it (hooks/scripts/gate-push.js):
 //   pass    the whole suite passed. A run that says it ran no test is no pass; one whose count cannot be read goes by its
@@ -34,8 +34,6 @@ const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const EXIT = { pass: 0, fail: 1, cannot: 3 };
 // a run needs this much room for its clone and its log
 const ROOM = 200 * 1024 * 1024;
-// more failing files than this is a broken change, not a test that fails now and then
-const AGAIN = 10;
 const LOG_DAYS = 14;
 // a change that reaches more features than this is not told sooner by their checks, one after the other and beside
 // whatever run holds the turn, than by the whole suite
@@ -147,13 +145,13 @@ function workshop({ top, head, folder, team, env, spawn, platform }) {
   return w;
 }
 
-// Runs one command on the merged tree: { ok, why, ran, failed, flaky, clock, log }.
+// Runs one command on the merged tree: { ok, why, ran, failed, clock, log }.
 // tests: it is the product's test command, so a run of no test is no pass.
 function once(w, command, label, { team, tests }) {
   const r = w.exec(command, label);
   const report = T.testsReported(r.text);
   const clock = ([...r.text.matchAll(/^ci: clock (\S+)$/gm)].pop() || [])[1] || 'now';
-  const out = { ok: r.code === 0, why: null, ran: report ? report.ran : null, failed: [], flaky: [], clock, log: r.log };
+  const out = { ok: r.code === 0, why: null, ran: report ? report.ran : null, failed: [], clock, log: r.log };
   if (r.late) return { ...out, ok: false, why: `stopped after ${w.minutes} minutes (team.json test_timeout_minutes)` };
   if (r.code === 0) {
     if (tests && report && report.ran <= 0) return { ...out, ok: false, why: 'no test ran' };
@@ -161,17 +159,6 @@ function once(w, command, label, { team, tests }) {
   }
   const found = failuresIn(r.text, w.dir, T.namedTestsOf(team, w.dir).patterns || ['**/*']);
   return { ...out, failed: found, why: found.length ? `${found.length} failing` : `exit ${r.code}` };
-}
-
-// once, and again whole when a few tests failed: a run that failed says nothing of what came after the failure, so only a
-// second whole run that passes makes the first failures flaky ones.
-function settle(w, command, label, { team, tests = false, say }) {
-  const first = once(w, command, label, { team, tests });
-  if (first.ok || !first.failed.length || first.failed.length > AGAIN) return first;
-  say(`${first.failed.join('; ')} failed; running all of it once more`);
-  w.at(w.merged);
-  const second = once(w, command, `${label}-again`, { team, tests });
-  return second.ok ? { ...second, flaky: first.failed } : second;
 }
 
 function run(o, ctx) {
@@ -195,7 +182,6 @@ function run(o, ctx) {
   let waited = 0;
   const take = (s, label) => {
     rec.failed.push(...s.failed);
-    rec.flaky.push(...s.flaky.filter((x) => !rec.flaky.includes(x)));
     if (!s.ok) { say(`check: the output is in ${s.log}`); throw new Stop('fail', `${label}: ${s.why}`); }
   };
   try {
@@ -223,7 +209,7 @@ function run(o, ctx) {
     const from = Date.now();
     let n = 0;
     for (const [command, ids] of quick) {
-      const s = settle(w, command, `quick-${n += 1}`, { team, say: (l) => say(`check: ${l}`) });
+      const s = once(w, command, `quick-${n += 1}`, { team });
       say(`check: ${ids.join(', ')}: ${s.ok ? 'pass' : 'fail'}`);
       if (!s.ok && !s.failed.length) s.failed = ids;
       take(s, `the check of ${ids.join(', ')}`);
@@ -236,7 +222,7 @@ function run(o, ctx) {
     // the wait can be long: main as it is when the turn comes; the quick part left files in the clone
     if (!w.merge()) w.at(w.merged);
     say(`check: ${t.command} (${t.source}) on ${short(head)} merged into ${w.branch} ${short(w.base)}, for up to ${w.minutes} minutes`);
-    const s = settle(w, t.command, 'suite', { team, tests: true, say: (l) => say(`check: ${l}`) });
+    const s = once(w, t.command, 'suite', { team, tests: true });
     rec.ran = s.ran;
     rec.clock = s.clock;
     take(s, 'the test command');
@@ -252,10 +238,14 @@ function run(o, ctx) {
     w.done();
   }
   Object.assign(rec, { tree: w.tree, base: w.base, seconds: Math.round((Date.now() - began - waited) / 1000), at: new Date().toISOString() });
+  // the same files failed before: these come and go
+  const before = w.tree && K.read(folder).filter((r) => r.tree === w.tree).pop();
+  if (before) rec[rec.result === 'pass' ? 'flaky' : 'failed_before'] = [...new Set([...(before.failed_before || []), ...before.failed])];
   try { K.write(folder, rec); } catch (err) { say(`check: this result could not be recorded (${firstLine(err.message)}).`); }
-  if (rec.flaky.length) say(`check: failed once and passed when all of it ran again (flaky): ${rec.flaky.join('; ')}`);
+  if (rec.flaky.length) say(`check: failed before on these same files (flaky): ${rec.flaky.join('; ')}`);
   if (rec.failed.length) say(`check: failing: ${rec.failed.slice(0, 20).join('; ')}${rec.failed.length > 20 ? ` and ${rec.failed.length - 20} more` : ''}`);
   say(`check: ${rec.result}: ${short(head)}${w.base ? ` merged into ${w.branch} ${short(w.base)}` : ''}, ${rec.ran === null ? '' : `${rec.ran} tests, `}${rec.seconds}s${rec.why ? `: ${rec.why}` : ''}`);
+  if (rec.result === 'fail' && w.tree) say(`check: to run it again: node ${__filename} run ${head} --in ${top}`);
   if (rec.failed.length) say(`check: if the cause is not this change (${w.branch} fails too, say), tell the Delivery Manager, who can let this head go: check.js allow ${head} --reason '<why>'`);
   return EXIT[rec.result];
 }
