@@ -579,7 +579,7 @@ test('where a push goes is where git itself says it goes, whatever is set', () =
   const SETTINGS = [[up], [up, ['branch.team/bad.merge', 'refs/heads/wip/two']], [up, ['branch.autosetupmerge', 'always']], [to('team/bad:refs/tags/tt')], [to('+refs/heads/team/bad:refs/heads/main')],
     [to('refs/heads/team/*:refs/heads/wip/*')], [to('refs/tags/v1:refs/heads/team/t')]];
   const COMMANDS = ['git push', 'git push origin team/bad', 'git push origin +team/bad', 'git push origin +team/good', 'git push origin v1',
-    'git branch -m team/n && git push origin team/n', 'git checkout -b team/n && git push -u origin team/n', 'git checkout -b team/n origin/wip/up && git reset --hard team/bad && git push origin team/n', 'git checkout team/good && git checkout -b team/n && git push -u origin team/n'];
+    'git branch -u origin/wip/up && git push origin team/bad', 'git branch -m team/n && git push origin team/n', 'git checkout -b team/n && git push -u origin team/n', 'git checkout -b team/n origin/wip/up && git reset --hard team/bad && git push origin team/n', 'git checkout team/good && git checkout -b team/n && git push -u origin team/n'];
   const config = path.join(w.p, '.git', 'config');
   const plain = fs.readFileSync(config, 'utf8');
   const who = { root: w.root, team: JSON.parse(fs.readFileSync(w.teamFile, 'utf8')), roleDir: w.dir('builder-1'), instance: 'builder-1' };

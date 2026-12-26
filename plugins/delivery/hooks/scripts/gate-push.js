@@ -129,7 +129,7 @@ function branchAt(state, dir) {
 const withBranch = (w, state, shell) => w.replace(/\$\{__branch\}/g, (all) => { const b = branchAt(state, shell); return b && b !== '$' ? b : all; });
 // made, moved: the branches the calls made and moved in one repository. follows: what a branch follows since then, where
 // its settings do not say: { ref, remote }, {} for one not read here, auto where git sets that by itself unless told not to,
-// { start } the local branch it was made from, { like } what another branch follows, null for none
+// set where git branch -u did, { start } the local branch it was made from, { like } what another branch follows, null for none
 const noBranches = () => ({ made: new Set(), moved: new Map(), follows: new Map() });
 // those of the repository a folder belongs to: another one has its own of the same names
 function branchesOf(state, dir) {
@@ -225,7 +225,7 @@ function follow(state, g, cds, cwd) {
     const u = args.findIndex((w) => /^(?:-[a-z]*u|--set-upstream-to|--unset-upstream)$/.test(w.split('=')[0]));
     if (u >= 0) {
       const b = args.filter((w, i) => w[0] !== '-' && !(i === u + 1 && /^(?:-[a-z]*u|--set-upstream-to)$/.test(args[u])))[0] || branchAt(state, at);
-      repo.follows.set(b, args[u] === '--unset-upstream' ? null : ofRemote(args[u].includes('=') ? args[u].split('=')[1] : args[u + 1] || ''));
+      repo.follows.set(b, args[u] === '--unset-upstream' ? null : { set: true, ...ofRemote(args[u].includes('=') ? args[u].split('=')[1] : args[u + 1] || '') });
       return;
     }
     const alike = (to, from) => repo.follows.set(to, repo.follows.has(from) ? repo.follows.get(from) : { like: from });
@@ -332,6 +332,8 @@ function read(p, { dir, globals, current, repo = noBranches() }) {
       if (auto === 'inherit' && f.start) [b, f] = [f.start, repo.follows.has(f.start) ? {} : undefined];
       else f = auto === 'always' && f.start ? { ref: `refs/heads/${f.start}`, remote: '.' } : undefined;
     } else if (f && f.auto && (['false', 'inherit'].includes(auto) || (auto === 'simple' && f.ref && f.ref !== `refs/heads/${b}`))) f = undefined;
+    // git branch -u does not take away more than one merge line
+    if (f && f.set && [...cfg].some(([k, v]) => /^branch\..*\.merge$/.test(k) && v.length > 1)) f = {};
     if (f !== undefined) return f ? { ref: '$followed', remote: '$followed', ...f } : { ref: null };
     const all = cfg.get(`branch.${b}.merge`) || [];
     const remote = one(`branch.${b}.remote`);
