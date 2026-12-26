@@ -1,1 +1,50 @@
-[]
+[
+  {
+    "file": "scripts/compounding.test.js",
+    "name": "the real bd: a sprint of bugs with hand-linked story files is stopped at --record, answered with the printed command, passed and claimed",
+    "reason": "no bd on this machine",
+    "either": true
+  },
+  {
+    "file": "scripts/docs.test.js",
+    "name": "04ho.2: the repository's README names the scope of every install line, the first for one folder",
+    "reason": "not a checkout of the repository"
+  },
+  {
+    "file": "scripts/go-back.test.js",
+    "name": "a floor that is not the one on main is this version's own number",
+    "reason": "not a checkout of the repository"
+  },
+  {
+    "file": "scripts/lib/claim-gate.test.js",
+    "name": "the real bd: its own answers give the same refusals, and a claim that is let through is made",
+    "reason": "no bd on this machine",
+    "either": true
+  },
+  {
+    "file": "scripts/lib/never-runs.test.js",
+    "name": "never-runs: in this repository as it is, a change to evaluations and tests alone needs no higher version",
+    "reason": "not a checkout of the repository"
+  },
+  {
+    "file": "scripts/privacy.test.js",
+    "name": "decision-record: the committed files of this repository name no home folder or email address, and hold no key",
+    "reason": "not a checkout of the repository"
+  },
+  {
+    "file": "scripts/team-revive.test.js",
+    "name": "the argv matches the live `claude remote-control --help` on this host (DELIVERY_CLAUDE_HELP_LIVE=1 only)",
+    "reason": "asked for by DELIVERY_CLAUDE_HELP_LIVE=1, and needs claude",
+    "either": true
+  },
+  {
+    "file": "scripts/testing/first-setup.test.js",
+    "name": "first-setup: the job asks for no secret and no write access",
+    "reason": "not a checkout of the repository"
+  },
+  {
+    "file": "scripts/testing/version-moves.test.js",
+    "name": "version moves: the job asks for no secret and no write access, and runs for the files it covers",
+    "reason": "not a checkout of the repository"
+  }
+]
