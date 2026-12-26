@@ -212,6 +212,8 @@ async function keepNetworkCheck() {
     const scripts = path.join(dir, 'scripts');
     fs.mkdirSync(path.join(scripts, 'testing'), { recursive: true });
     for (const f of ['run-tests.js', 'sweep.js']) fs.copyFileSync(path.join(__dirname, f), path.join(scripts, 'testing', f));
+    fs.mkdirSync(path.join(scripts, 'lib'));
+    fs.copyFileSync(path.join(__dirname, '..', 'lib', 'test-command.js'), path.join(scripts, 'lib', 'test-command.js'));
     const probe = path.join(dir, 'probe.js');
     fs.writeFileSync(probe, `const c = require('net').connect(${port}, '127.0.0.1'); c.on('connect', () => { console.log('reached'); c.destroy(); }); c.on('error', (e) => console.log('refused ' + e.code));\n`);
     const line = `${process.execPath} ${probe}`;
