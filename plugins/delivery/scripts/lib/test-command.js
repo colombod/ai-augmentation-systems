@@ -112,6 +112,8 @@ function globToRegExp(glob) {
   const body = glob.replace(/\*\*\/|\*\*|\*|\?|[.+^${}()|[\]\\]/g, (m) => (m === '**/' ? '(?:[\\s\\S]*/)?' : m === '**' ? '[\\s\\S]*' : m === '*' ? '[^/]*' : m === '?' ? '[^/]' : `\\${m}`));
   return new RegExp(`^${body}$`);
 }
+// a document by its name: a change to these alone is pushed without a test run, but for those a test reads
+const DOC = /\.(?:md|markdown|rst|adoc)$/i;
 const isTestFile = (rel, patterns) => patterns.some((p) => globToRegExp(p).test(rel));
 
 // How many top-level entries of node's output (tap or spec) are a test file itself, by its name
@@ -166,4 +168,4 @@ function testsReported(output, files = []) {
   return null;
 }
 
-module.exports = { testCommandOf, ECOSYSTEMS, FIX, namedTestsOf, isTestFile, testsReported, runnerProblem, NAMED_FIX, OWN_RUNNER };
+module.exports = { testCommandOf, ECOSYSTEMS, FIX, namedTestsOf, DOC, isTestFile, testsReported, runnerProblem, NAMED_FIX, OWN_RUNNER };

@@ -339,6 +339,13 @@ test('the same files under another commit count, and a pass stands when only mai
   git(w.p, 'fetch', '-q');
   assert.equal(w.pre(PUSH), null);
   assert.match(w.told(PUSH) || '', /main has moved since/);
+  // the run saw a newer main than this checkout has: nothing moved since
+  const newer = git(w.p, 'rev-parse', 'origin/main');
+  w.record(one, { base: newer });
+  git(w.p, 'update-ref', 'refs/remotes/origin/main', `${newer}~1`);
+  assert.equal(w.told(PUSH), null);
+  git(w.p, 'update-ref', 'refs/remotes/origin/main', newer);
+  w.record(one);
   // main merged into the branch makes the very files that were tested
   git(w.p, 'merge', '-q', '--no-edit', 'origin/main');
   assert.match(w.pre(PUSH) || '', /no passing test run/);
@@ -367,7 +374,7 @@ test('a commit made by the command that pushes it cannot have been tested', () =
   const w = tested();
   w.record(w.commit('src/a.js'));
   assert.equal(w.pre(PUSH), null);
-  for (const c of [`git commit -am x && ${PUSH}`, `git merge origin/main && ${PUSH}`, `git add -A; git commit -m x; ${PUSH}`]) assert.match(w.pre(c) || '', /makes a commit and pushes it/, c);
+  for (const c of [`git commit -am x && ${PUSH}`, `git merge origin/main && ${PUSH}`, `git add -A; git commit -m x; ${PUSH}`]) assert.match(w.pre(c) || '', /makes or moves the commit it pushes/, c);
   for (const c of ['git commit -am x && git push origin HEAD:wip/x', `cd ../project && git commit --allow-empty -m x; cd ../product && ${PUSH}`, `git fetch && ${PUSH}`]) assert.equal(w.pre(c), null, c);
 });
 
@@ -385,4 +392,53 @@ test('where the tooling cannot run the push goes with a warning on record; a hea
   K.allow(w.folder, { head: three, reason: 'the runner is broken', by: 'delivery-lead', at: new Date().toISOString() });
   assert.equal(w.pre(PUSH), null);
   assert.match(w.told(PUSH) || '', /delivery-lead allowed.*the runner is broken/);
+});
+
+test('a pass is found whatever address the push goes by', () => {
+  const w = tested();
+  w.record(w.commit('src/a.js'));
+  const team = JSON.parse(fs.readFileSync(w.teamFile, 'utf8'));
+  fs.writeFileSync(w.teamFile, JSON.stringify({ ...team, product_github: 'example/example' }));
+  git(w.p, 'config', 'remote.origin.pushurl', 'git@github.com:example/example.git');
+  const elsewhere = K.folderOf(process.env, 'repo:example/example');
+  K.write(elsewhere, { head: 'f'.repeat(40), tree: 'f'.repeat(40), result: 'pass', failed: [], at: new Date().toISOString() });
+  assert.equal(w.pre(PUSH), null, 'another push address');
+  assert.equal(w.told(PUSH), null);
+  w.commit('src/b.js');
+  assert.match(w.pre(PUSH) || '', /no passing test run/);
+});
+
+test('untested code does not go as a document, a tag, a moved branch or a wildcard', () => {
+  const w = tested();
+  w.record(w.commit('src/a.js'));
+  git(w.p, 'push', '-q', 'origin', 'HEAD:main'); git(w.p, 'fetch', '-q');
+  // code taken away under a document's name
+  git(w.p, 'mv', 'src/a.js', 'notes.md'); git(w.p, 'commit', '-qm', 'renamed');
+  assert.match(w.pre(PUSH) || '', /no passing test run/, 'a rename is a removal of code');
+  // a tag as the source of a branch
+  git(w.p, 'tag', 'v1');
+  assert.equal(w.pre('git push origin v1'), null);
+  for (const c of ['git push origin v1:refs/heads/team/x', 'git push origin refs/tags/v1:refs/heads/team/x']) assert.match(w.pre(c) || '', /no passing test run/, c);
+  // from a commit that passed, to one that did not
+  git(w.p, 'branch', 'team/new'); git(w.p, 'push', '-q', 'origin', 'team/new:team/there');
+  git(w.p, 'fetch', '-q');
+  git(w.p, 'checkout', '-q', '-B', 'team/builder-1', 'origin/main');
+  assert.equal(w.pre(PUSH), null);
+  for (const c of [`git reset --hard team/new && ${PUSH}`, 'git checkout -b team/z team/new && git push origin HEAD', 'git checkout -B team/builder-1 team/new && git push origin HEAD', 'git switch -c team/z team/new && git push -u origin team/z', 'git switch --create=team/z team/new && git push origin team/z',
+    'git branch team/z team/new && git push origin team/z', 'git branch -f team/builder-1 team/new && git push origin team/builder-1', `git checkout --detach team/new && ${PUSH}`, 'git checkout team/there && git push origin HEAD:team/z', 'git checkout -t origin/team/there && git push origin HEAD:team/z', 'git worktree add ../wt -b team/z team/new && git -C ../wt push origin team/z']) assert.match(w.pre(c) || '', /makes or moves the commit it pushes/, c);
+  assert.equal(w.pre('git checkout -b team/z && git push origin HEAD'), null, 'no start point: where the folder stands');
+  // several branches at once
+  for (const c of ["git push origin 'refs/heads/team/*'", "git push origin 'refs/heads/*:refs/heads/team/all/*'"]) assert.match(w.pre(c) || '', /^this push sends every branch .* matches/, c);
+  for (const c of ["git push origin 'refs/heads/wip/*'", "git push origin 'refs/tags/*'"]) assert.equal(w.pre(c), null, c);
+});
+
+test('a document with an accent in its name and an empty commit change nothing that is tested', () => {
+  const w = tested();
+  w.record(w.commit('src/a.js'));
+  git(w.p, 'checkout', '-q', '-b', 'team/docs', 'origin/main');
+  git(w.p, 'commit', '-q', '--allow-empty', '-m', 'empty');
+  assert.equal(w.pre('git push origin HEAD'), null);
+  w.commit('docs/caf\u00e9 r\u00e9sum\u00e9.md');
+  assert.equal(w.pre('git push origin HEAD'), null);
+  assert.equal(w.told('git push origin HEAD'), null);
 });
