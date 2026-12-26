@@ -183,7 +183,7 @@ function productsOf(who, { building = {}, env }) {
 }
 
 // the steps the served products hold for a yes, each with its product, and the products whose queue cannot be read
-function servedHeld(who, roots) {
+function servedHeld(who, roots, { env, live }) {
   const path = require('path');
   const Q = require('./lib/owner-queue.js');
   const held = [];
@@ -194,7 +194,7 @@ function servedHeld(who, roots) {
       product = require('./lib/manifest.js').loadManifest(r).team.project;
       // the queue's reader takes a folder it cannot list as empty, so that is asked first
       try { require('fs').readdirSync(Q.dirOf(r)); } catch (err) { if (err.code !== 'ENOENT') throw err; }
-      held.push(...Q.open(r).filter((s) => s.refusal).map((s) => ({ ...s, product })));
+      held.push(...Q.withChats(r, Q.open(r).filter((s) => s.refusal), { env, live }).map((s) => ({ ...s, product })));
     } catch (err) { unread.push(product); }
   }
   return { held, unread };
@@ -249,7 +249,7 @@ function daily(cmd, who, { bd: givenBd, now, budget, budgetOpts, gh, ci, json, l
   const live = building && building.live !== undefined ? building.live : quietRun ? undefined : require('./watchdog.js').liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env);
   let f;
   // a record that cannot be read refuses the plan and the brief: no snapshot from a failed read (B2)
-  try { f = DP.facts(who.root, { bd, team: who.team, now, gh, ci, budget, budgetOpts, pending, live }); } catch (err) {
+  try { f = DP.facts(who.root, { bd, team: who.team, now, gh, ci, budget, budgetOpts, pending, live, env }); } catch (err) {
     if (!(err instanceof DP.ReadError)) throw err;
     return { code: 1, out: `plan.js: ${err.message}.\nCheck: \`${err.hint}\`` };
   }
@@ -268,7 +268,7 @@ function daily(cmd, who, { bd: givenBd, now, budget, budgetOpts, gh, ci, json, l
     // then the rest, the offer last.
     const prev = DP.previous(who.root, DP.today(now));
     if (limit === 1) return { code: 0, out: withGlass(DP.brief(f, { prev, limit: 1 })).join('\n') };
-    f.served = servedHeld(who, productsOf(who, { building: building || {}, env }).roots);
+    f.served = servedHeld(who, productsOf(who, { building: building || {}, env }).roots, { env, live });
     const say = buildingLine(who, { bd, now, building: building || {}, open: live, env });
     const lines = withGlass(DP.brief(f, { prev, limit: Math.max(2, limit - 1) }));
     if (limit === 2) return { code: 0, out: [lines[0], `${say} ${lines[lines.length - 1]}`].join('\n') };
