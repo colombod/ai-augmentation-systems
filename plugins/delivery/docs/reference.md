@@ -1255,7 +1255,7 @@ The owner runs the enterprise; the Chief of Staff runs the team for the owner (R
   P0 bug and a security item. The owner can admit one more item with a record of theirs that names it (`operator.js
   record --scope bead:<id>`) and is newer than the switch; it admits that item only. The switch is not a pause: merges and
   checks go on, and the pause stands above it. Doubt keeps it off: an off counts whatever became of its record, an on only
-  while its record holds, and a goal sheet that cannot be read is off. `goal.js show` prints it as `new_work: off: the
+  while its record holds, and a goal sheet that cannot be read is off. A claim made while the tracker is too slow to say what holds the item is refused, and names the switch, unless the item itself or the owner's record shows that it goes on. `goal.js show` prints it as `new_work: off: the
   owner switched new work off on <time> (<record>); what is under way is finished`, or `new_work: on (default)`.
 - **The mechanical pause.** `goal.js pause --trigger andon:<ev-row-id>` (Delivery Manager, Chief of
   Staff, or the Reality Checker, whose `run-record` raises it on a counting fail) cites a failed check row that `evidence.js add` wrote (by the Delivery Manager or a Reality
