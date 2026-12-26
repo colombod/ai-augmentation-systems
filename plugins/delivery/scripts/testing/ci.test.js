@@ -62,6 +62,15 @@ test('ci.js: with no option all that GitHub runs, one after the other; named fil
   for (const bad of [['--installed', './a.test.js'], ['--outside', './a.test.js'], ['--clock', 'later'], ['--clock'], ['--test-name-pattern', 'x']]) assert.throws(() => stepsOf(bad, { now: NOW }), /usage/);
 });
 
+test('ci.js --outside writes its process into the file it is given, which holds its turn while it runs', () => {
+  const file = path.join(fs.mkdtempSync(path.join(require('os').tmpdir(), 'ci-')), 'runner');
+  const r = require('child_process').spawnSync(process.execPath, [path.join(__dirname, 'ci.js'), '--outside', `--runner-file=${file}`], { encoding: 'utf8', timeout: 60000, env: { ...process.env, DELIVERY_SEAL_ACTIVE: process.env.DELIVERY_SEAL_ACTIVE || '1' } });
+  assert.equal(r.status, 2, r.stderr);
+  assert.match(r.stderr, /seal-check: run it outside a sealed run/);
+  const { pid, start } = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.deepEqual([pid, typeof start], [r.pid, 'string']);
+});
+
 test('a builder\'s run leaves out no step of the workflow', { skip: !fs.existsSync(WORKFLOW) && 'an installed copy has no workflow' }, () => {
   const lines = runLines(fs.readFileSync(WORKFLOW, 'utf8')).map((l) => /^node \S*\/ci\.js(.*)$/.exec(l)).filter(Boolean);
   const github = lines.flatMap((m) => stepsFor(m[1].split(' ').filter(Boolean)));

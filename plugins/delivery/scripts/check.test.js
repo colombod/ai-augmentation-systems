@@ -249,8 +249,8 @@ test('only the Delivery Manager allows a head without a pass, with a reason, and
 
 test('what a test command leaves to whoever makes its seal is run outside it first, within the turn: a failure is a fail, and it is said where it cannot be made', () => {
   const ci = (over = {}) => {
-    const c = { outside: 0, suite: 0, say: 'ci: clock now\\n# tests 2\\nci: clock 2027-02-09T12:00:00Z\\n# tests 2', ...over };
-    return `const o = process.argv[2] === '--outside'; require('fs').appendFileSync(process.env.HOME + '/ran', (o ? 'outside' : 'suite') + ' '); console.log(o ? 'the seal leaks' : '${c.say}'); process.exit(o ? ${c.outside} : ${c.suite});\n`;
+    const c = { outside: 0, suite: 0, leak: 'the seal leaks', say: 'ci: this is Node 1.0.0 and GitHub tests on Node 24: a pass here can still fail there.\\nci: clock now\\n# tests 2\\nci: clock 2027-02-09T12:00:00Z\\n# tests 2', ...over };
+    return `const o = process.argv[2] === '--outside'; require('fs').appendFileSync(process.env.HOME + '/ran', (o ? 'outside' : 'suite') + ' '); if (o) require('fs').writeFileSync(process.env.HOME + '/argv', process.argv[3]); console.log(o ? '${c.leak}' : '${c.say}'); process.exit(o ? ${c.outside} : ${c.suite});\n`;
   };
   const FILE = 'p/scripts/testing/ci.js';
   const w = world({ [FILE]: ci() }, { test_command: `node ${FILE}` });
@@ -267,6 +267,13 @@ test('what a test command leaves to whoever makes its seal is run outside it fir
   let r = go();
   assert.equal(r.code, 0, r.said);
   assert.deepEqual(order, ['', 'outside suite']);
+  // the queue finds this part's process where it looks for the runner's
+  assert.match(fs.readFileSync(path.join(w.base, 'argv'), 'utf8'), new RegExp(`^--runner-file=${K.folderOf(w.env, `dir:${w.bare}`)}/work/\\d+-\\d+\\.runner$`));
+  // another Node than GitHub's is said last, and stays on record
+  assert.match(r.said, /check: pass:.*\ncheck: this is Node 1\.0\.0 and GitHub tests on Node 24[^\n]*$/);
+  assert.match(last(head).note, /^this is Node 1\.0\.0/);
+  assert.match(w.go(['show']).said, /this is Node 1\.0\.0/);
+  assert.match(go().said, /already passed[^]*this is Node 1\.0\.0/);
   assert.deepEqual([last(head).result, last(head).ran, last(head).clock], ['pass', 4, 'now, 2027-02-09T12:00:00Z']);
 
   head = w.commit(w.mine, { [FILE]: ci({ outside: 1 }) });
@@ -275,8 +282,11 @@ test('what a test command leaves to whoever makes its seal is run outside it fir
   assert.equal(ran(), 'outside', 'the suite is not begun');
   assert.match(last(head).why, /outside its seal.*the seal leaks/);
   head = w.commit(w.mine, { [FILE]: ci({ outside: 2 }) });
+  assert.equal(go().code, 1, 'a word it does not know, or a crash, is the change');
+  assert.equal(last(head).result, 'fail');
+  head = w.commit(w.mine, { [FILE]: ci({ outside: 2, leak: 'seal-check: no tool: a run cannot be sealed on this host' }) });
   assert.equal(go().code, 3);
-  assert.deepEqual([last(head).result, /the seal leaks/.test(last(head).why)], ['cannot', true]);
+  assert.deepEqual([last(head).result, /cannot be sealed on this host/.test(last(head).why)], ['cannot', true]);
 
   // the installed copy names its failures its own way
   const said = ['installed-copy: test "scripts/x.test.js" "it \\\\"works\\\\"" failed', 'installed-copy: test "scripts/x.test.js" "fine" passed', 'installed-copy: no test ran in "scripts/y.test.js"', 'installed-copy: skipped and not on the list: "a" "b"'].join('\\n');

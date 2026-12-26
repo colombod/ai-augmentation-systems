@@ -12,7 +12,8 @@
 //   2. the product's whole test command (lib/test-command.js), one at a time on this host (lib/run-queue.js), bounded by
 //      team.json test_timeout_minutes. What features the change reaches never leaves a test out of it. This plugin's own
 //      command cannot check its seal from inside it, so that part (ci.js --outside) runs before it, in the same turn,
-//      with no seal: it is the author's own code, on the author's machine, as on GitHub's.
+//      with no seal: it is the author's own code, on the author's machine, as on GitHub's. It fails the head but where
+//      it says that this machine can seal no run.
 // A failure is recorded at once. When a later run of the same merged files passes, its record names as flaky the tests that
 // failed before. A test that fails on main too blocks like any other: the Delivery Manager can allow the head.
 //
@@ -39,6 +40,8 @@ const ROOM = 200 * 1024 * 1024;
 const LOG_DAYS = 14;
 // what a test command leaves to whoever makes its seal takes a minute or two
 const OUTSIDE_MINUTES = 10;
+// the seal check's own words for a machine where it can prove nothing (testing/seal-check.js)
+const NO_SEAL = /^seal-check: .*a run cannot be sealed on this host$/m;
 // a change that reaches more features than this is not told sooner by their checks, one after the other and beside
 // whatever run holds the turn, than by the whole suite
 const FEW = 3;
@@ -142,11 +145,11 @@ function workshop({ top, head, folder, team, env, spawn, platform }) {
   // the same of a script of the clone that has to run outside a seal
   w.outside = (file) => {
     const log = path.join(logs, `${short(head)}.outside.log`);
-    const { r, text: said } = RR.runKept(log, spawn, { cmd: process.execPath, args: [file, T.OUTSIDE] }, { cwd: dir, env: RR.sealedEnv(env, team), timeout: OUTSIDE_MINUTES * 60e3 }, () => {});
+    const { r, text: said } = RR.runKept(log, spawn, { cmd: process.execPath, args: [file, T.OUTSIDE, `--runner-file=${c.runner}`] }, { cwd: dir, env: RR.sealedEnv(env, team), timeout: OUTSIDE_MINUTES * 60e3 }, () => {});
     const late = Boolean(r.error && r.error.code === 'ETIMEDOUT');
     if (r.status !== 0 && !late && !roomFor()) throw new Stop('cannot', 'the disk is full');
     const why = late ? `stopped after ${OUTSIDE_MINUTES} minutes` : firstLine(said.trim().split('\n').pop()) || `exit ${r.status}`;
-    if (r.status === 2 && !late) throw new Stop('cannot', `the part of the tests that runs outside its seal cannot run here: ${why}`);
+    if (r.status === 2 && !late && NO_SEAL.test(said)) throw new Stop('cannot', `the part of the tests that runs outside its seal cannot run here: ${why}`);
     return { ok: r.status === 0, why, failed: [], log };
   };
   // whether a sealed run can be made here at all, asked with a command that does nothing
@@ -167,7 +170,8 @@ function once(w, command, label, { team, tests }) {
   const r = w.exec(command, label);
   const report = T.testsReported(r.text);
   const clock = [...r.text.matchAll(/^ci: clock (\S+)$/gm)].map((m) => m[1]).join(', ') || 'now';
-  const out = { ok: r.code === 0, why: null, ran: report ? report.ran : null, failed: [], clock, log: r.log };
+  const note = (/^ci: (this is Node .+)$/m.exec(r.text) || [])[1] || null;
+  const out = { ok: r.code === 0, note, why: null, ran: report ? report.ran : null, failed: [], clock, log: r.log };
   if (r.late) return { ...out, ok: false, why: `stopped after ${w.minutes} minutes (team.json test_timeout_minutes)` };
   if (r.code === 0) {
     if (tests && report && report.ran <= 0) return { ...out, ok: false, why: 'no test ran' };
@@ -192,7 +196,7 @@ function run(o, ctx) {
   const headTree = ask('rev-parse', `${head}^{tree}`);
   const w = workshop({ top, head, folder, team, env, spawn, platform });
   const began = Date.now();
-  const rec = { head, head_tree: headTree, tree: null, base: null, command: null, clock: null, result: null, ran: null, failed: [], flaky: [], why: null, seconds: 0, quick_seconds: null, by, at: null };
+  const rec = { head, head_tree: headTree, tree: null, base: null, command: null, clock: null, result: null, ran: null, failed: [], flaky: [], why: null, note: null, seconds: 0, quick_seconds: null, by, at: null };
   const seconds = (since) => Math.round((Date.now() - since) / 1000);
   let turn = null;
   let waited = 0;
@@ -211,6 +215,7 @@ function run(o, ctx) {
       // the newest of all again: with another main these files may have failed since
       K.write(folder, { ...known, head, head_tree: headTree, base: w.base, by, at: new Date().toISOString() });
       say(`check: pass: these same files, merged into ${w.branch} ${short(w.base)}, already passed at ${known.at}; nothing was run again.`);
+      if (known.note) say(`check: ${known.note}`);
       return 0;
     }
     w.sandbox();
@@ -245,6 +250,7 @@ function run(o, ctx) {
     const s = once(w, t.command, 'suite', { team, tests: true });
     rec.ran = s.ran;
     rec.clock = s.clock;
+    rec.note = s.note;
     take(s, 'the test command');
     rec.result = 'pass';
     rec.why = s.why || left;
@@ -268,6 +274,8 @@ function run(o, ctx) {
   say(`check: ${rec.result}: ${short(head)}${w.base ? ` merged into ${w.branch} ${short(w.base)}` : ''}, ${rec.ran === null ? '' : `${rec.ran} tests, `}${rec.seconds}s${rec.why ? `: ${rec.why}` : ''}`);
   if (rec.result === 'fail' && w.tree) say(`check: to run it again: node ${__filename} run ${head} --in ${top}`);
   if (rec.failed.length) say(`check: if the cause is not this change (${w.branch} fails too, say), tell the Delivery Manager, who can let this head go: check.js allow ${head} --reason '<why>'`);
+  // a pass on another Node than GitHub's: said last, where it is read
+  if (rec.note) say(`check: ${rec.note}`);
   return EXIT[rec.result];
 }
 
@@ -277,7 +285,7 @@ function show({ say, folder, env }) {
   try { waiting = fs.readdirSync(Q.dirOf(env)).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(fs.readFileSync(path.join(Q.dirOf(env), f), 'utf8'))).map((t) => ({ ...t, pid: holderOf(t) })).filter((t) => t.pid).sort((a, b) => a.at - b.at); } catch (err) { waiting = []; }
   say(waiting.length ? 'Whole test runs on this machine, one at a time:' : 'No whole test run is waiting or running on this machine.');
   waiting.forEach((t, i) => say(`  ${i ? `place ${i + 1}` : 'running'}: ${t.what} (process ${t.pid}, asked at ${new Date(t.at).toISOString()})`));
-  for (const r of K.read(folder).slice(-10)) say(`${r.result} ${short(r.head)} at ${r.at}${r.by ? ` by ${r.by}` : ''}: ${r.ran === null ? 'tests not counted' : `${r.ran} tests`}, ${r.seconds}s${r.flaky.length ? `, flaky: ${r.flaky.join('; ')}` : ''}${r.failed.length ? `, failing: ${r.failed.slice(0, 5).join('; ')}` : ''}${r.why ? ` (${r.why})` : ''}`);
+  for (const r of K.read(folder).slice(-10)) say(`${r.result} ${short(r.head)} at ${r.at}${r.by ? ` by ${r.by}` : ''}: ${r.ran === null ? 'tests not counted' : `${r.ran} tests`}, ${r.seconds}s${r.flaky.length ? `, flaky: ${r.flaky.join('; ')}` : ''}${r.failed.length ? `, failing: ${r.failed.slice(0, 5).join('; ')}` : ''}${r.why ? ` (${r.why})` : ''}${r.note ? ` (${r.note})` : ''}`);
   for (const a of K.allowedAll(folder)) say(`allowed without a pass: ${short(a.head)} by ${a.by} at ${a.at}: ${a.reason}`);
   return 0;
 }
