@@ -84,6 +84,7 @@ test('A: the Delivery Manager merges a reviewed head by either form; without the
 });
 
 const ALONE = /^merge of PR 478 not run: a merge is a Bash call of its own, because a permission covers the command it names\. Nothing in this call ran\.\nRun this alone, with no other command, redirect or variable: `([^`]+)`, then as a second, separate call `node [^`]*merge-gate\.js merged 478`/;
+const DROPPED = ' It squashes; add back any other option you need, with texts written out in single quotes.';
 const HANDED = `gh pr merge 478 -R example/example --match-head-commit ${H1} --squash`;
 const HANDED_REST = `gh api -X PUT repos/example/example/pulls/478/merge -f merge_method=squash -f sha=${H1}`;
 
@@ -97,8 +98,19 @@ test('A: a merge that is not the whole call is handed back as the command to run
     const r = s.pre('delivery-lead', c) || '';
     assert.equal((ALONE.exec(r) || [])[1], HANDED, `${c}\n${r}`);
     twoLines(r);
-    assert.equal(/Keep your --subject and --body/.test(r), /--(subject|body) /.test(c), c);
+    assert.ok(r.endsWith(DROPPED), `${c}\n${r}`);
   }
+  // dropped options, a URL for a target: the same command is handed back
+  for (const c of [`cd /x && ${MERGE.replace('--squash', '--rebase --delete-branch')}`, `gh pr ready 478 && gh pr merge https://github.com/example/example/pull/478 --match-head-commit ${H1}`]) {
+    const r = s.pre('delivery-lead', c) || '';
+    assert.equal((ALONE.exec(r) || [])[1], HANDED, `${c}\n${r}`);
+    assert.ok(r.endsWith(DROPPED), r);
+  }
+  // one pull request named twice is one step
+  const twice = s.pre('delivery-lead', `${MERGE} || ${REST}`) || '';
+  assert.equal((ALONE.exec(twice) || [])[1], HANDED, twice);
+  assert.equal(twice.match(/merge-gate\.js merged/g).length, 1, twice);
+  assert.doesNotMatch(twice, /478 and 478|after that/);
   for (const c of [`cd /x && ${REST}`, `${REST} 2>&1 | tail -5`]) assert.equal((ALONE.exec(s.pre('delivery-lead', c) || '') || [])[1], HANDED_REST, c);
   // what is handed back passes
   for (const c of [HANDED, HANDED_REST]) assert.equal(s.pre('delivery-lead', c), null, c);

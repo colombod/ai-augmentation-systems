@@ -68,9 +68,10 @@ function joinedProblem(merges, who, MG) {
     const c = MG.ghPrCalls(lineOf(words)).find((x) => x.sub === 'merge');
     return { pr: c.pr, merge: MG.mergeCmd(c.pr, product, c.head) };
   });
-  const run = steps.map(({ pr, merge }) => `${merge}, then as a second, separate call ${R.cmd('merge-gate.js', `merged ${pr}`, who.root)}`).join('; after that ');
-  const worded = merges.some((words) => words.some((w) => /^(?:--(?:subject|body)(?:=|$)|-[tb])/.test(w)));
-  return `merge of PR ${steps.map((s) => s.pr).join(' and ')} not run: a merge is a Bash call of its own, because a permission covers the command it names. Nothing in this call ran.\nRun this alone, with no other command, redirect or variable: ${run}${worded ? '. Keep your --subject and --body if you had them.' : ''}`;
+  // one step for each pull request, however many times the call names it (`gh pr merge … || gh api …/merge`)
+  const each = steps.filter((s, i) => steps.findIndex((x) => x.pr === s.pr) === i);
+  const run = each.map(({ pr, merge }) => `${merge}, then as a second, separate call ${R.cmd('merge-gate.js', `merged ${pr}`, who.root)}`).join('; after that ');
+  return `merge of PR ${each.map((s) => s.pr).join(' and ')} not run: a merge is a Bash call of its own, because a permission covers the command it names. Nothing in this call ran.\nRun this alone, with no other command, redirect or variable: ${run}. It squashes; add back any other option you need, with texts written out in single quotes.`;
 }
 
 // null, or why the merge is refused and what to do instead. lone (gate-commands.js readCalls): the call that is the whole
@@ -92,7 +93,8 @@ function mergeProblem(calls, who, { gh, verifyRecord, mcp = false, lone = null }
     // only the two forms the gate parses were checked: auto-merge, GraphQL, curl and the rest were not
     if (!isRestMerge(words) && !MG.ghPrCalls(line).some((c) => c.sub === 'merge')) return other;
   }
-  // last, so that a merge refused for anything else is told that; the permission names `gh pr merge` and `gh api`
+  // last, so that a merge refused for anything else is told that. The role's allow rule names `gh pr merge`; the merge
+  // through `gh api` has none (lane-groups.json, native_allow false), so that one may still be asked about when alone
   const named = lone && merges.length === 1 && merges[0] === lone && lone[0] === 'gh' && (isRestMerge(lone) ? lone[1] === 'api' : lone[1] === 'pr' && lone[2] === 'merge');
   return named ? null : joinedProblem(merges, who, MG);
 }
