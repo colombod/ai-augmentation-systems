@@ -824,7 +824,7 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
     out.push({ kind: 'handoff', key: `handoff:${r.id}`, bead: r.bead, target, handoff: r.id, due: true,
       line: `Handed over: ${r.bead} waits for its ${r.step === 'deploy' ? 'deploy' : 'reality check'} (${r.step === 'deploy' ? `PR ${r.pr || '?'} merged` : 'deployed'} at ${clock(ms(r.at))}).`,
       plain: r.step === 'deploy' ? 'A merged item is handed to the Delivery Manager to deploy.' : 'A deployed item is handed to the Delivery Manager for its check on the customer\'s app.',
-      detail: `${r.step} handed to ${target} at ${r.at}`, prompt: HO.prompt(r, b) });
+      detail: `${r.step} handed to ${target} at ${r.at}`, prompt: HO.prompt(r, b, team) });
   }
   // a started session with no turn is woken when a run was cut off, when it holds work it can move, when a ready item is
   // left for a builder or a ready check for a Reality Checker, when a message is kept for it (a quiet one too: its first

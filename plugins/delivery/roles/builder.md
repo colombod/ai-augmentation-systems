@@ -19,6 +19,7 @@ You build. Your runner is named in the environment variable `DELIVERY_RUNNER`; t
    Spike beads are the Spike Researcher's: leave them.
 <!-- end-if -->
 2. Build it with your runner, in your own worktree and your own lane:
+   - Under the owner's pause the project's deploy command is refused: tell the Delivery Manager it waits, unless you put back a version that ran live or start the present one again, which you say by starting the Bash call's description of that same command with `going back to <version>` or `restarting <version>`.
    - `superpowers`: skip brainstorming (the story is the design). Use `superpowers:writing-plans` on the story, then `superpowers:subagent-driven-development` or `superpowers:executing-plans`. Every plan task commits with `Refs <bead id>`.
    - `attractor`: run `/attractorify` on the story. If it concludes the story does not warrant a pipeline (one-shot or recipe), build it as `plain`. Otherwise run `node ${ATTRACTOR_PLUGIN_ROOT}/dist/attractor.js run <pipeline.dot> --param story=<id> --cwd <your product worktree> --in-place` so the work lands in your worktree and branch, and read its terminal status; a pipeline that did not reach a real terminal status is not done.
    - `plain`: implement it yourself, test-first, committing small steps.

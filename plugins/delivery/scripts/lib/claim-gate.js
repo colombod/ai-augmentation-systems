@@ -12,7 +12,8 @@
 // assign, release and close.
 // What cannot be read goes ahead (fail open), as a close does: a claim can be taken back, and bd hanging must not stop a
 // team. What was not checked goes into notes, which the role gate says and records. The pause is the exception, as for a
-// merge: it is read from a file, and a pause that is written and cannot be verified still holds.
+// merge: it is read from a file, and a pause that is written and cannot be verified still holds. So is the switch for new
+// work (lib/goal.js newWork): while it is off, a claim of an item that cannot be shown to go on is refused.
 const fs = require('fs');
 const G = require('./gates.js');
 
@@ -54,6 +55,21 @@ const PLAIN = {
   'reality-check-script': 'its reality check has no planned script', 'reality-check-command': 'the steps of its reality check name no command to run',
 };
 const plainOf = (f) => (typeof PLAIN[f.code] === 'function' ? PLAIN[f.code](f) : PLAIN[f.code]);
+
+// New work is off and the tracker did not say enough: the switch is read from a file, so the claim is refused unless the
+// item still shows that it goes on (lib/daily-plan.js newWorkHold; a read that fails there admits nothing). -> refusal | null
+function offUnread(id, bead, why, who, { store, verifyRecord, now, run }) {
+  const Goal = require('./goal.js');
+  const state = Goal.newWork(who.root, { verifyRecord });
+  if (!state.off) return null;
+  try {
+    if (bead && !require('./daily-plan.js').newWorkHold(who.root, { bd: store, team: who.team, now: new Date(now).toISOString(), verifyRecord })(bead)) return null;
+  } catch (err) { /* what cannot be read admits nothing */ }
+  const next = who.roleId === DM
+    ? (state.damaged ? `The goal sheet has to be put back first: ${run('look.js', '--answer')}` : `Claim it again once the tracker answers, or switch new work on: ${run('goal.js', 'show')}`)
+    : 'Claim it again once the tracker answers; if it is still refused, take other work and message the Delivery Manager';
+  return `claim of ${id} refused: ${clip(Goal.newWorkOffLine(state), 150)}, and whether ${id} may start was not read (${clip(why || 'the tracker did not answer in time', 60).replace(/[.\s]+$/, '')}).\n${next}.`;
+}
 
 // The manifest's staleness window; a configured 0 stays 0 (no claim is ever live).
 const staleHoursOf = (team) => { const v = team && team.budget ? team.budget.staleness_hours : undefined; return v ?? 2; };
@@ -110,7 +126,11 @@ function claimProblem(moves, who, { bd, verifyRecord, ghRuns, now = Date.now(), 
         if (paused === undefined) paused = require('./goal.js').mergePause(who.root, { verifyRecord });
         if (paused) return `claim of ${id} refused: ${paused}.\nStart nothing new until the owner resumes the work: ${run('goal.js', 'show')}.`;
       }
-      if (!bead) continue;
+      if (!bead) {
+        const off = kind === 'claim' && offUnread(id, null, (notes.find((n) => n.id === id) || {}).why, who, { store, verifyRecord, now, run });
+        if (off) return off;
+        continue;
+      }
       const live = !dm && holder && holder !== who.instance ? liveClaim(bead, { root: who.root, team: who.team, now, sessions }) : null;
       if (live) return `${kind} of ${id} refused: ${live.holder} has it in progress and is live (last move ${live.minutes} min ago).\n${kind === 'claim' ? 'Take other work' : 'Leave it as it is'}, or message the Delivery Manager, who releases and reassigns claims.${kind === 'claim' ? '' : ` ${ONE}`}`;
       if (kind !== 'claim') continue;
@@ -140,7 +160,12 @@ function claimProblem(moves, who, { bd, verifyRecord, ghRuns, now = Date.now(), 
         held = plan.refuses(bead, { taker, role: taker === who.instance ? who.roleId : G.roleOfActor(taker, instances) });
         ask = held.length ? null : plan.unasked(bead);
       } catch (err) { if (!store.missed) store.fail(err); }
-      if (store.missed) { notes.push({ id, unchecked: 'whether a stop, a red main, changed criteria or a missing answer holds it', why: store.why }); continue; } // a hold read from half the record may be none
+      if (store.missed) { // a hold read from half the record may be none
+        const off = offUnread(id, bead, store.why, who, { store, verifyRecord, now, run });
+        if (off) return off;
+        notes.push({ id, unchecked: 'whether a stop, a red main, changed criteria or a missing answer holds it', why: store.why });
+        continue;
+      }
       if (ciWhy !== undefined && !held.length) notes.push({ id, unchecked: 'whether the main build is red', why: ciWhy });
       if (past.unread) notes.push({ id, unchecked: 'whether the last sprint was looked back at', why: past.unread });
       const wait = held.length ? [] : LB.late(past, bead, past.fixOf);

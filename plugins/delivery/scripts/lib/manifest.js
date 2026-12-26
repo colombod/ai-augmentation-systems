@@ -145,6 +145,8 @@ function validateManifest(team, hosts) {
   if (team.wake_fresh_above_tokens !== undefined && !(Number.isInteger(team.wake_fresh_above_tokens) && team.wake_fresh_above_tokens >= 0)) problems.push('team.json: "wake_fresh_above_tokens" must be a whole number of tokens (0: never start a fresh session)');
   // the command that runs the product's tests from its checkout root (review-run.js), any language
   if (team.test_command !== undefined && (typeof team.test_command !== 'string' || !team.test_command.trim() || /[\r\n]/.test(team.test_command))) problems.push('team.json: "test_command" must be one line of shell, the command CI runs from the repository root');
+  // the words that make a command a deploy (lib/deploy-command.js), which the role gate holds under the owner's pause
+  if (team.deploy_command !== undefined && !require('./deploy-command.js').valid(team.deploy_command)) problems.push('team.json: "deploy_command" must be "merge", "none", or a list of { "words", "services"? } (team-role.js set-deploy)');
   if (team.test_timeout_minutes !== undefined && !(Number.isFinite(team.test_timeout_minutes) && team.test_timeout_minutes > 0)) problems.push('team.json: "test_timeout_minutes" must be a positive number');
   if (!Array.isArray(team.roles) || team.roles.length === 0) {
     problems.push('team.json: "roles" must be a non-empty array');
