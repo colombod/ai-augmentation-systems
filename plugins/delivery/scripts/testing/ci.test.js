@@ -1,0 +1,43 @@
+// scripts/testing/ci.test.js — GitHub runs this plugin's tests through ci.js alone, so what a builder ran before the push
+// is what GitHub runs after it.
+require('./role-env.js').clearRoleEnv();
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const { stepsOf, AHEAD_DAYS } = require('./ci.js');
+
+const ROOT = path.join(__dirname, '..', '..', '..', '..');
+const WORKFLOW = path.join(ROOT, '.github', 'workflows', 'delivery-tests.yml');
+
+// the commands of a workflow's run: steps, block scalars included
+function runLines(text) {
+  const out = [];
+  const lines = text.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^(\s*)(?:- )?run:\s*(.*)$/.exec(lines[i]);
+    if (!m) continue;
+    if (!/^[|>]/.test(m[2])) { out.push(m[2]); continue; }
+    while (i + 1 < lines.length && (/^\s*$/.test(lines[i + 1]) || /^\s*/.exec(lines[i + 1])[0].length > m[1].length)) out.push(lines[++i].trim());
+  }
+  return out.filter(Boolean);
+}
+
+test('the workflow runs no test outside ci.js, and runs it with both clocks', { skip: !fs.existsSync(WORKFLOW) && 'an installed copy has no workflow' }, () => {
+  assert.deepEqual(runLines('a:\n  - run: |\n      x\n      y\n  - name: z\n    run: w\n'), ['x', 'y', 'w']);
+  const lines = runLines(fs.readFileSync(WORKFLOW, 'utf8'));
+  const own = `node ${path.relative(ROOT, path.join(__dirname, 'ci.js')).split(path.sep).join('/')} --clock both`;
+  assert.equal(lines.filter((l) => l === own).length, 1, lines.join('\n'));
+  for (const l of lines.filter((x) => x !== own)) assert.match(l, /^(?:sudo apt-get update -q && sudo apt-get install -y -q bubblewrap|git fetch [^&|;]*)$/, 'a step that installs or fetches; tests go in ci.js');
+});
+
+test('ci.js: the clock ahead alone by default, both on request, named files with the clock and no seal check', () => {
+  const now = new Date('2026-01-20T08:00:00Z');
+  const say = (argv, opts) => stepsOf(argv, { now, sealed: false, ...opts }).map((s) => s.args.map((a) => path.basename(a)).join(' '));
+  assert.equal(AHEAD_DAYS, 45);
+  assert.deepEqual(say([]), ['seal-check.js', 'run-tests.js --clock 2026-03-06T12:00:00Z']);
+  assert.deepEqual(say(['--clock', 'both']), ['seal-check.js', 'run-tests.js', 'run-tests.js --clock 2026-03-06T12:00:00Z']);
+  assert.deepEqual(say(['--clock', 'now'], { sealed: true }), ['run-tests.js'], 'a seal cannot be checked from inside one');
+  assert.deepEqual(say(['./a.test.js']), ['run-tests.js --clock 2026-03-06T12:00:00Z a.test.js']);
+  for (const bad of [['--clock', 'later'], ['--clock'], ['--test-name-pattern', 'x']]) assert.throws(() => stepsOf(bad, { now }), /usage/);
+});

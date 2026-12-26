@@ -195,6 +195,7 @@ test('review-run asks to keep the network for a product command, says when it do
   const { keepsNetwork } = require('./review-run.js');
   assert.equal(keepsNetwork('npm ci && npm test'), true);
   assert.equal(keepsNetwork('node tools/scripts/testing/run-tests.js'), false);
+  assert.equal(keepsNetwork('node tools/scripts/testing/ci.js'), false);
   const { roleDir, team, first } = setup();
   main(['checkout', '7', first], { env: process.env, cwd: roleDir, roleDir, team, ...capture() });
   const runs = [];
@@ -207,6 +208,21 @@ test('review-run asks to keep the network for a product command, says when it do
   assert.equal(main(['test', '7'], { env: { ...process.env, DELIVERY_TEST_KEEP_NETWORK: '1' }, cwd: roleDir, roleDir, team: { ...team, keep_network: true, test_command: 'node x/run-tests.js' }, spawn, ...own, platform: 'linux' }), 0);
   assert.deepEqual(runs[1].slice(2), ['--', 'node x/run-tests.js']);
   assert.match(own.lines.join('\n'), /the network is not kept for this run: its command names this plugin's test runner/);
+});
+
+test('review-run test: a whole run takes its turn on this host and gives it back; named files and a run inside a seal take none', () => {
+  const { roleDir, team, first } = setup();
+  const env = { ...process.env };
+  delete env.DELIVERY_SEAL_ACTIVE; delete env.DELIVERY_SEALED_RUN; delete env.DELIVERY_UNSEALED_TEST_RUN;
+  main(['checkout', '7', first], { env, cwd: roleDir, roleDir, team, ...capture() });
+  const order = [];
+  const spawn = (cmd, args, o) => (cmd === 'git' ? require('child_process').spawnSync(cmd, args, o) : (order.push('tests'), { status: 0 }));
+  const queue = { take: (what) => { order.push(what); return { release: () => order.push('released') }; } };
+  main(['test', '7'], { env, cwd: roleDir, roleDir, team, spawn, queue, ...capture(), platform: 'linux' });
+  assert.deepEqual(order, ['the review of pull request 7', 'tests', 'released']);
+  order.length = 0;
+  main(['test', '7'], { env: { ...env, DELIVERY_SEAL_ACTIVE: 'x' }, cwd: roleDir, roleDir, team, spawn, queue, ...capture(), platform: 'linux' });
+  assert.deepEqual(order, ['tests']);
 });
 
 test('review-run test runs the check of every feature the head affects, the base\'s own check, and says which have none', () => {
@@ -579,6 +595,10 @@ test('named files: this plugin\'s own runner needs no setting; another file of i
   assert.deepEqual(namedTestsOf({ test_command: own }, d), { command: own, patterns: ['**/*.test.js'] });
   for (const t of [{ test_command: `${own} -- make test` }, { test_command: `npm ci && ${own}` }, { test_command: 'node tools/run-tests.js' }, { test_command: 'node gone/run-tests.js' },
     { test_command: own, test_files_command: own }, { test_command: own, test_files: ['a'] }, {}]) assert.ok(namedTestsOf(t, d).problem, JSON.stringify(t));
+  // ci.js takes named files as the runner beside it does, and keeps the clock it runs with
+  const ci = 'node p/scripts/testing/ci.js';
+  assert.deepEqual(namedTestsOf({ test_command: ci }, d), { command: ci, patterns: ['**/*.test.js'] });
+  for (const t of [{ test_command: 'node old/scripts/testing/ci.js && x' }, { test_command: 'node tools/ci.js' }]) assert.ok(namedTestsOf(t, d).problem, JSON.stringify(t));
   const gone = 'node q/scripts/testing/run-tests.js';
   assert.equal(namedTestsOf({ test_command: gone }, d).command, gone);
   assert.match(runnerProblem(d, gone), /cannot be read at this head/);
