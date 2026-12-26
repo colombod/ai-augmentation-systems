@@ -108,10 +108,11 @@ function stepProblem(s, { questionExists } = {}) {
   return {};
 }
 
-// The chat of a role, with the link that opens it as it is now: { name, link ('' when none is known), away, host, seen,
-// bridge }, or null when the role is not a live one of this project. The session as it runs now (session-address.js's own
-// reading), and the link: that session's Remote Control id, else the one claude last recorded for the role's directory,
-// else the roster's. A role of another host is not read here.
+// The chat of a role, with the link that opens it as it is now: { name, link ('' when none is known), current, ids,
+// away, host, seen, bridge }, or null when the role is not a live one of this project. The session as it runs now
+// (session-address.js's own reading), and the link: that session's Remote Control id (current: true), else the one claude
+// last recorded for the role's directory, else the roster's (current: false: it may be of a session that is gone). ids:
+// every id known for the chat. A role of another host is not read here.
 // live: the open sessions, null when they cannot be read, or a function that lists them
 function chatOf(root, role, { env = process.env, live, team = require('./manifest.js').loadManifest(root).team } = {}) {
   const t = require('./inbox.js').resolveTarget(team, role);
@@ -128,11 +129,13 @@ function chatOf(root, role, { env = process.env, live, team = require('./manifes
   // by session id; by pid only where one side names no session, so a leftover file of that pid is not taken
   const bridge = x && (files.find((b) => x.sessionId && b.sessionId === x.sessionId) || files.find((b) => x.pid && b.pid === x.pid && !(b.sessionId && x.sessionId)));
   const pointer = away ? null : R.pointerOf(R.configDirOf(env), e.role_dir || path.join(root, '..', `${team.project}-team`, t.to));
-  const id = String((bridge && bridge.bridgeSessionId) || (pointer && pointer.sessionId) || e.remote_session_id || '');
-  return { name: require('./session-name.js').sessionName(t.to, team.prefix), link: /^session_[A-Za-z0-9]+$/.test(id) ? `https://claude.ai/code/${id}` : '', away, host, seen, bridge };
+  const ids = [bridge && bridge.bridgeSessionId, pointer && pointer.sessionId, e.remote_session_id].filter(Boolean).map(String);
+  const id = ids[0] || '';
+  const link = /^session_[A-Za-z0-9]+$/.test(id) ? `https://claude.ai/code/${id}` : '';
+  return { name: require('./session-name.js').sessionName(t.to, team.prefix), link, current: Boolean(bridge && link), ids, away, host, seen, bridge };
 }
-// a chat as the owner reads it: the link to tap, or in plain words that none is known
-const chatText = (c) => (c.link ? `[${c.name}](${c.link})` : `the chat "${c.name}" in the Claude app, no link to it is known now`);
+// a chat as the owner reads it: the link to tap, said when it is not the running session's, or that none is known
+const chatText = (c) => (c.link ? `[${c.name}](${c.link})${c.current ? '' : ', last known link, not checked'}` : `the chat "${c.name}" in the Claude app, no link to it is known now`);
 
 // The steps, each open one that waits in a role's chat with `chat`, that chat as it is now. The sessions are listed once,
 // and only when there is such a step; a chat that cannot be read leaves the step as it was stored.

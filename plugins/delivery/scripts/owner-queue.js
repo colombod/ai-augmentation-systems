@@ -7,7 +7,7 @@
 //     a step Claude Code's permission check refused in that role's session: the plugin writes --where and --steps
 //     (a refusal by a deny rule in the settings, usually that role folder's own, is never listed)
 //   owner-queue.js list [--all] [--json]      the daily batch: every open step with its exact steps,
-//                                             and the link to the chat it waits in, as that chat is now
+//                                             and the link to the chat it waits in, looked up now
 //   owner-queue.js done <o-id>                after the owner says done; prints the read-back to run
 //   owner-queue.js withdraw <o-id> --reason '<why>'   a step no longer right; `list --all` keeps it
 //   [--project <root>] on each: a product this project serves (its team.json names it in served_by)
