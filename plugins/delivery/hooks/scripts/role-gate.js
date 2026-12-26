@@ -53,8 +53,30 @@ const isRead = (words) => {
 const NO_MERGE = /^gh(?: (?:-R|--repo)[ =]\S+)? pr(?: (?:-R|--repo)[ =]\S+)? merge(?: (?:-R|--repo)[ =]\S+| \d+| https:\/\/\S+)* (?:--help|-h|--disable-auto)(?: (?:-R|--repo)[ =]\S+| \d+)*$/;
 const isMerge = (words) => (base(words[0]) === 'gh' && !NO_MERGE.test(words.join(' ')) && require('./lane.js').mergeAttempt(lineOf(words)) && !isRead(words)) || isHttpMerge(words);
 
-// null, or why the merge is refused and what to do instead
-function mergeProblem(calls, who, { gh, verifyRecord, mcp = false } = {}) {
+// A merge the gate lets through that is not a call of its own: handed back as the command to run alone, then the record
+// step. Built from the number, repository and head the gate has just checked.
+function joinedProblem(merges, who, MG) {
+  const R = lib('reviews.js');
+  const L = require('./lane.js');
+  const product = lib('gh-pr.js').productRepoOf(who.team, { roleDir: who.roleDir });
+  const steps = merges.map((words) => {
+    if (isRestMerge(words)) {
+      const c = L.ghApiCall(words);
+      const pr = L.MERGE_ENDPOINT.exec(c.endpoint)[2];
+      return { pr, merge: MG.restMergeCmd(pr, product, c.fields.sha) };
+    }
+    const c = MG.ghPrCalls(lineOf(words)).find((x) => x.sub === 'merge');
+    return { pr: c.pr, merge: MG.mergeCmd(c.pr, product, c.head) };
+  });
+  // one step for each pull request, however many times the call names it (`gh pr merge … || gh api …/merge`)
+  const each = steps.filter((s, i) => steps.findIndex((x) => x.pr === s.pr) === i);
+  const run = each.map(({ pr, merge }) => `${merge}, then as a second, separate call ${R.cmd('merge-gate.js', `merged ${pr}`, who.root)}`).join('; after that ');
+  return `merge of PR ${each.map((s) => s.pr).join(' and ')} not run: a merge is a Bash call of its own, because a permission covers the command it names. Nothing in this call ran.\nRun this alone, with no other command, redirect or variable: ${run}. It squashes; add back any other option you need, with texts written out in single quotes.`;
+}
+
+// null, or why the merge is refused and what to do instead. lone (gate-commands.js readCalls): the call that is the whole
+// command line
+function mergeProblem(calls, who, { gh, verifyRecord, mcp = false, lone = null } = {}) {
   const merges = calls.filter(isMerge);
   if (!merges.length && !mcp) return null;
   const R = lib('reviews.js');
@@ -71,7 +93,10 @@ function mergeProblem(calls, who, { gh, verifyRecord, mcp = false } = {}) {
     // only the two forms the gate parses were checked: auto-merge, GraphQL, curl and the rest were not
     if (!isRestMerge(words) && !MG.ghPrCalls(line).some((c) => c.sub === 'merge')) return other;
   }
-  return null;
+  // last, so that a merge refused for anything else is told that. The role's allow rule names `gh pr merge`; the merge
+  // through `gh api` has none (lane-groups.json, native_allow false), so that one may still be asked about when alone
+  const named = lone && merges.length === 1 && merges[0] === lone && lone[0] === 'gh' && (isRestMerge(lone) ? lone[1] === 'api' : lone[1] === 'pr' && lone[2] === 'merge');
+  return named ? null : joinedProblem(merges, who, MG);
 }
 
 // ---- the deploy ----
@@ -259,7 +284,7 @@ function pre(event, deps = {}) {
   const mcp = MCP_MERGE.test(name);
   const command = mcp ? '' : require('./lane.js').shellCommandOf(name, (event && event.tool_input) || {});
   if (command === null) return '';
-  const { calls, unread: broken } = readCalls(command);
+  const { calls, unread: broken, lone } = readCalls(command);
   // a line whose quotes do not close is not run by a shell either; when it plainly holds a merge, it is not guessed at
   const RH = lib('role-hook.js');
   const lost = broken && !calls.some(isMerge) && RH.plainMerge(RH.flat(command));
@@ -300,7 +325,7 @@ function pre(event, deps = {}) {
   if (lost) return deny('this command names a merge and cannot be read: a quote, a bracket or a here-document in it does not close.\nRun the merge as a command of its own, as merge-gate.js check <pr> prints it.');
   if (merging) {
     let p;
-    try { p = mergeProblem(calls, who, { ...deps, mcp }); } catch (err) { p = unread(oneLine(err)); }
+    try { p = mergeProblem(calls, who, { ...deps, mcp, lone }); } catch (err) { p = unread(oneLine(err)); }
     if (p) return deny(p);
   }
   const notes = [];

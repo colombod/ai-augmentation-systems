@@ -83,6 +83,66 @@ test('A: the Delivery Manager merges a reviewed head by either form; without the
   }
 });
 
+const ALONE = /^merge of PR 478 not run: a merge is a Bash call of its own, because a permission covers the command it names\. Nothing in this call ran\.\nRun this alone, with no other command, redirect or variable: `([^`]+)`, then as a second, separate call `node [^`]*merge-gate\.js merged 478`/;
+const DROPPED = ' It squashes; add back any other option you need, with texts written out in single quotes.';
+const HANDED = `gh pr merge 478 -R example/example --match-head-commit ${H1} --squash`;
+const HANDED_REST = `gh api -X PUT repos/example/example/pulls/478/merge -f merge_method=squash -f sha=${H1}`;
+
+test('A: a merge that is not the whole call is handed back as the command to run alone, then the record step', () => {
+  const s = seat();
+  const joined = [`cd /x && ${MERGE}`, `${MERGE} && node merge-gate.js merged 478`, `${MERGE}; echo done`, `${MERGE} &`, `${MERGE} > merge.log`, `${MERGE} 2>&1`, `${MERGE}>/dev/null`,
+    `gh pr ready 478 && ${MERGE}`, `${MERGE} | tail -5`, `timeout 60 ${MERGE}`, `GH_TOKEN=x ${MERGE}`, `env ${MERGE}`, `bash -c '${MERGE}'`, `eval "${MERGE}"`, `(${MERGE})`,
+    `# merge it\n${MERGE}`, `${MERGE} # now`, `${MERGE} --subject "Import $TITLE"`, `${MERGE} --body "$(cat <<'X'\ntext\nX\n)"`, `${MERGE} <<'X'\ntext\nX`,
+    `/usr/bin/gh pr merge 478 -R example/example --match-head-commit ${H1} --squash`, `gh -R example/example pr merge 478 --match-head-commit ${H1} --squash`];
+  for (const c of joined) {
+    const r = s.pre('delivery-lead', c) || '';
+    assert.equal((ALONE.exec(r) || [])[1], HANDED, `${c}\n${r}`);
+    twoLines(r);
+    assert.ok(r.endsWith(DROPPED), `${c}\n${r}`);
+  }
+  // dropped options, a URL for a target: the same command is handed back
+  for (const c of [`cd /x && ${MERGE.replace('--squash', '--rebase --delete-branch')}`, `gh pr ready 478 && gh pr merge https://github.com/example/example/pull/478 --match-head-commit ${H1}`]) {
+    const r = s.pre('delivery-lead', c) || '';
+    assert.equal((ALONE.exec(r) || [])[1], HANDED, `${c}\n${r}`);
+    assert.ok(r.endsWith(DROPPED), r);
+  }
+  // one pull request named twice is one step
+  const twice = s.pre('delivery-lead', `${MERGE} || ${REST}`) || '';
+  assert.equal((ALONE.exec(twice) || [])[1], HANDED, twice);
+  assert.equal(twice.match(/merge-gate\.js merged/g).length, 1, twice);
+  assert.doesNotMatch(twice, /478 and 478|after that/);
+  for (const c of [`cd /x && ${REST}`, `${REST} 2>&1 | tail -5`]) assert.equal((ALONE.exec(s.pre('delivery-lead', c) || '') || [])[1], HANDED_REST, c);
+  // what is handed back passes
+  for (const c of [HANDED, HANDED_REST]) assert.equal(s.pre('delivery-lead', c), null, c);
+});
+
+test('A: a merge alone passes, a quoted subject and body with it', () => {
+  const s = seat();
+  for (const c of [MERGE, `${MERGE}\n`, `${MERGE} --subject 'Import a CSV' --body "two\nlines; a | and > here"`, `${MERGE} --body 'costs $5 (and a # sign)'`, REST]) assert.equal(s.pre('delivery-lead', c), null, c);
+});
+
+test('A: a joined merge the gate refuses gets the gate\'s own reason', () => {
+  const s = seat({ passed: false });
+  for (const c of [`cd /x && ${MERGE}`, `${REST} | tail -5`]) {
+    const r = s.pre('delivery-lead', c);
+    assert.match(r, /PR 478 has no independent review/, c);
+    assert.doesNotMatch(r, /call of its own/, c);
+  }
+});
+
+test('A: the commands merge-gate.js check prints are two steps, and each merge passes the hook', () => {
+  const MG = require('../../scripts/merge-gate.js');
+  for (const rest of [false, true]) {
+    const s = seat();
+    if (rest) s.pr.via = 'rest';
+    const out = MG.main(['check', '478'], { who: s.who('delivery-lead'), gh: s.gh, bd: s.bd }).out;
+    const steps = /\nTwo steps, each a Bash call of its own, because a permission covers the command it names:\n1\. Merge: `([^`\n]+)`\n2\. Record it: `[^`\n]*merge-gate\.js merged 478`/.exec(out);
+    assert.ok(steps, out);
+    assert.equal(steps[1], rest ? HANDED_REST : HANDED);
+    assert.equal(s.pre('delivery-lead', steps[1]), null, steps[1]);
+  }
+});
+
 test('A: a merge of another head than the reviewed one, or outside the gate, is refused', () => {
   const s = seat();
   assert.ok(s.pre('delivery-lead', MERGE.replace(H1, H2)));

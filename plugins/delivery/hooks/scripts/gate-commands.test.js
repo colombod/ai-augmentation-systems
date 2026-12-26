@@ -9,6 +9,14 @@ const M = 'gh pr merge 4 --squash';
 const merges = (c) => readCalls(c).calls.filter((w) => w.slice(0, 3).join(' ') === 'gh pr merge').length;
 const reads = (c, n) => { const r = readCalls(c); assert.equal(merges(c), n, c); assert.equal(r.unread, false, `unread: ${c}`); };
 
+test('lone is the call that is the whole line, written as it runs', () => {
+  const lone = (c) => readCalls(c).lone;
+  const words = ['gh', 'pr', 'merge', '4', '--squash'];
+  // a line continuation and a quoted program name change nothing the shell runs
+  for (const c of [M, `${M}\n`, 'gh pr merge 4 \\\n  --squash', '"gh" pr merge 4 --squash', "g'h' pr merge 4 --squash"]) assert.deepEqual(lone(c), words, c);
+  for (const c of [`${M} <<< yes`, `command ${M}`, `${M}\necho done`, `echo start\n${M}`]) assert.equal(lone(c), null, c);
+});
+
 test('a ${...} is one unit: a # or a quote in it hides nothing after it', () => {
   for (const c of [`echo \${v/ #/}; ${M}`, `echo "\${v:-it's}"; ${M}`, `echo "\${v%'}'}"; ${M}`, `echo \${v:-"a } b"} \${#v} \${a[@]#x} \${!p}; ${M}`, `x=\${v:-$(${M})}`]) reads(c, 1);
   assert.equal(readCalls('echo ${v').unread, true);
