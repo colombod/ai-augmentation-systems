@@ -285,8 +285,9 @@ function repositories({ root, team, roleDir }) {
   return { product: new Set(product.filter(Boolean)), planning: new Set([keyOf(root), originKey(root)].filter(Boolean)), branches: known.length ? known : ['main', 'master'] };
 }
 
-// Where the push goes and which refs it takes by itself: { keys: [key] | null when unread, refs, all, current }
-function read(p, { dir, globals, current }) {
+// Where the push goes and which refs it takes by itself, each as git maps it, <branch sent>:<branch written> where the
+// two can differ: { keys: [key] | null when unread, refs, all, current }. made: the branches a call before it makes
+function read(p, { dir, globals, current, made = new Set() }) {
   const lost = dir === null || globals.some((g) => UNREAD.test(g));
   const at = lost ? os.tmpdir() : dir;
   const ask = (...a) => (lost || !fs.existsSync(at) ? null : git(at, [...globals, ...a]));
@@ -300,14 +301,30 @@ function read(p, { dir, globals, current }) {
   if (urls) out.keys = urls.split('\n').map((u) => keyOf(u, at));
   else if (/[/:]|^\.\.?$/.test(name) && (!lost || path.isAbsolute(name) || /:/.test(name))) out.keys = [keyOf(name, at)];
   else if (!lost) out.keys = []; // no such remote here: git itself fails
+  const how = one('push.default');
+  const short = (b) => b.replace(/^(?:refs\/)?heads\//, '');
+  // a branch named alone goes where remote.<name>.push sends it, else, with push.default upstream, to the one it follows
+  const mapped = (ref) => {
+    const b = short(ref.replace(/^\+/, ''));
+    if (/^\^|:/.test(ref) || ['HEAD', '@'].includes(b)) return ref;
+    for (const m of cfg.get(`remote.${name}.push`) || []) {
+      const [from, to] = m.replace(/^\+/, '').split(':');
+      const [head, tail] = short(from).split('*');
+      if (to && (tail === undefined ? b === head : b.startsWith(head) && b.endsWith(tail) && b.length >= head.length + tail.length)) return `${ref}:${to.replace('*', tail === undefined ? '*' : b.slice(head.length, b.length - tail.length))}`;
+    }
+    if (how !== 'upstream' && how !== 'tracking') return ref;
+    const follows = one(`branch.${b}.merge`);
+    // one that is made here may follow the branch it is made from
+    return follows ? `${ref}:${follows}` : made.has(b) ? `${ref}:$followed` : ref;
+  };
+  if (p.refs.length && !p.flags.has('delete')) out.refs = p.refs.map((r, i) => (p.refs[i - 1] === 'tag' ? r : mapped(r)));
   if (p.refs.length || out.all || p.flags.has('tags')) return out;
   if (lost) return { ...out, bare: true };
-  const how = one('push.default');
   if (cfg.has(`remote.${name}.push`)) return { ...out, refs: cfg.get(`remote.${name}.push`) };
   if (one(`remote.${name}.mirror`) === 'true' || how === 'matching') return { ...out, all: true };
   if (how === 'nothing' || !current) return out;
   if (current === '$') return { ...out, bare: true };
-  return { ...out, refs: [((how === 'upstream' || how === 'tracking') && one(`branch.${current}.merge`)) || current] };
+  return { ...out, refs: [mapped(current)] };
 }
 
 // 'yes', 'unread' or null: whether one refspec writes a branch of that name
@@ -355,13 +372,15 @@ function pushProblem(calls, who, { cwd, pushes = [] } = {}) {
     p.refs = p.refs.map(plain);
     if (words.fed) p.refs.push('$fed'); // xargs adds refs that are not written here
     const t = read(p, { dir: at === null ? null : home(state, at).dir, globals,
-      current: globals.some((x) => x.startsWith('--git-dir')) && at !== null ? git(at, [...globals, 'symbolic-ref', '--quiet', '--short', 'HEAD']) : branchAt(state, at) });
+      current: globals.some((x) => x.startsWith('--git-dir')) && at !== null ? git(at, [...globals, 'symbolic-ref', '--quiet', '--short', 'HEAD']) : branchAt(state, at),
+      made: at === null ? undefined : branchesOf(state, home(state, at).dir).made });
     if (late) Object.assign(t, { keys: null, bare: t.bare || !p.refs.length }); // what git did not say in time is not known
     if (t.keys && !t.keys.some((k) => known.product.has(k) && !known.planning.has(k))) continue;
     const refs = t.refs.filter((r, i) => r !== 'tag' && t.refs[i - 1] !== 'tag');
     if (!p.flags.has('delete')) {
       const h = home(state, at);
-      pushes.push({ keys: t.keys && t.keys.filter((k) => known.product.has(k) && !known.planning.has(k)), refs, current: t.current, dir: h.dir, globals, branch: known.branches[0], made: made.has(h.key) || state.lost, moved: new Map(branchesOf(state, h.dir).moved),
+      const product = [...known.product].filter((k) => !known.planning.has(k));
+      pushes.push({ keys: t.keys && t.keys.filter((k) => product.includes(k)), product, plan: !t.keys && known.planning.has(originKey(h.dir)), lost: at === null || globals.some((x) => UNREAD.test(x)), refs, remote: p.remote, current: t.current, dir: h.dir, globals, branch: known.branches[0], made: made.has(h.key) || state.lost, moved: new Map(branchesOf(state, h.dir).moved),
         // the commit of a folder on no known branch; null when a call before took it there and it cannot be read
         at: t.current && t.current !== '$' ? undefined : state.at.has(h.key) ? state.at.get(h.key) : state.on.has(h.key) ? null : undefined });
     }
@@ -395,18 +414,25 @@ function testsProblem(pushes, who, { notes = [], env = process.env } = {}) {
       const src = cut < 0 ? r : r.slice(0, cut);
       const dst = (cut < 0 ? r : r.slice(cut + 1)).replace(/^refs\/heads\//, '');
       if (!src || src[0] === '^' || /^refs\/tags\//.test(dst) || /^wip\/./.test(dst === 'HEAD' || dst === '@' ? p.current || '' : dst)) continue;
-      if (!p.keys) { unchecked('the repository it goes to is not written out'); continue; }
       const [, start, rest] = /^([^~^]*)(.*)$/s.exec(src);
       const here = ['HEAD', '@', p.current].includes(start);
       const name = String((here ? p.current : start) || '').replace(/^refs\/heads\//, '');
       const known = here && p.at !== undefined ? p.at : p.moved.get(name); // the commit a call before this one put there
       let made = p.made || known === null;
-      if (!made && !known && (UNREAD.test(src) || p.current === '$')) { unchecked('the commit it sends is not written out'); continue; }
       // a tag goes to the tags, unless a destination is written
       if (cut < 0 && !here && !p.moved.has(name) && ask('rev-parse', '--verify', '--quiet', `refs/heads/${src}`) === null && ask('rev-parse', '--verify', '--quiet', `refs/tags/${src}`) !== null) continue;
-      const folders = [...new Set([...p.keys, originKey(p.dir)].filter(Boolean))].map((k) => K.folderOf(env, k)); // check.js files them under the origin
+      const folders = [...new Set([...(p.keys || p.product), originKey(p.dir)].filter(Boolean))].map((k) => K.folderOf(env, k)); // check.js files them under the origin
       const records = folders.flatMap((f) => K.read(f)).sort((a, b) => String(a.at).localeCompare(String(b.at)));
       const passes = records.some((x) => x.result === 'pass');
+      if (late) { unchecked('git did not answer in time'); continue; }
+      const to = UNREAD.test(dst) || ['HEAD', '@'].includes(dst) ? `team/${who.instance}` : dst;
+      const unread = (what, how) => `this push cannot be read: the ${what} is not written out, so whether it was tested is not known.\nWrite ${how} out, with no variable and no $(...): git ${p.lost ? '-C <folder> ' : ''}push ${p.keys && !UNREAD.test(p.remote || '') ? p.remote || 'origin' : '<remote>'} HEAD:${to}, or <full commit sha>:refs/heads/${to} for a commit that is not checked out.`;
+      if (!made && !known && (p.lost || UNREAD.test(src) || p.current === '$')) {
+        const what = p.lost ? 'folder it runs in' : 'commit it sends';
+        if (passes) return unread(what, p.lost ? 'the folder' : 'the branch or the commit');
+        unchecked(`the ${what} is not written out`);
+        continue;
+      }
       if (src.includes('*')) {
         if (passes) return `this push sends every branch that ${r} matches, and a test run is of one commit.\nPush your own branch by name: git push origin HEAD:team/${who.instance}.`;
         unchecked('it names no one commit');
@@ -434,10 +460,12 @@ function testsProblem(pushes, who, { notes = [], env = process.env } = {}) {
         if (may) { notes.push({ tell: `${may.by} allowed ${short(head)} to be pushed without a passing test run: ${may.reason}` }); continue; }
       }
       const cmd = `\`${scriptCommand('check.js', who.root)} run${made ? (here ? '' : ` ${name}`) : head === ask('rev-parse', 'HEAD') ? '' : ` ${head}`} --in ${shellPath(p.dir)}\``;
-      const how = `Run it in the background, since it takes minutes, and push when it says pass: ${cmd}`;
+      const how = `Run it in the background, since it takes as long as the whole suite, and push when it says pass: ${cmd}`;
       if (late) { unchecked('git did not answer in time'); continue; }
       if (!passes) { notes.push({ tell: `no tests of ${made ? 'what this pushes' : short(head)} are on record. This push goes, since no test run of this product has passed on this host yet; after the first one, a push without a pass is refused. ${how}` }); continue; }
       if (made) return `this command makes or moves the commit it pushes, so its tests are not known.\nDo that first, on its own. Then: ${how.replace(/^R/, 'r')}`;
+      if (!p.keys && p.plan) { unchecked('the repository it goes to is not written out, and it is sent from the plan\'s'); continue; }
+      if (!p.keys && !(v && v.result)) return unread('repository it goes to', 'the remote');
       if (v && v.result === 'cannot') { unchecked(`the tests could not run on this host (${String(v.why).split('\n')[0].slice(0, 160)})`); continue; }
       const failed = v && v.result === 'fail' ? ` Its last run failed: ${[...(v.failed || []).slice(0, 3), ...(v.failed && v.failed.length ? [] : [v.why])].join('; ')}.` : '';
       return `no passing test run of ${short(head)} is on record, and a pull request must not go red.${failed}\n${how}. If the tests cannot pass here for a reason that is not this change, tell the Delivery Manager, who can allow this head.`;

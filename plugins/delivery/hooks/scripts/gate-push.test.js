@@ -485,3 +485,76 @@ test('a run that could not be made does not clear a head that failed', () => {
   w.record(two, { result: 'cannot', why: 'the disk is full', tree: null });
   assert.match(w.pre(PUSH) || '', /no passing test run.*broken thing/s);
 });
+
+test('a bare push and a named branch are judged by the commit and the branch git itself takes', () => {
+  const w = tested();
+  w.record(w.commit('src/a.js'));
+  // origin has team/there at main; the branch checked out follows it and is ahead of it, untested
+  git(w.p, 'push', '-q', 'origin', 'origin/main:refs/heads/team/there'); git(w.p, 'fetch', '-q');
+  git(w.p, 'branch', '-q', 'team/there', 'origin/main');
+  git(w.p, 'branch', '-q', '--set-upstream-to=origin/team/there');
+  const bad = w.commit('src/b.js');
+  const is = (c, re = new RegExp(`no passing test run of ${bad.slice(0, 12)}`)) => assert.match(w.pre(c) || '', re, c);
+  // what git says it would send and where, against what the gate reads
+  const sent = (...a) => /^.\t(\S+)\t/m.exec(git(w.p, 'push', '--dry-run', '--porcelain', ...a))[1];
+  for (const how of ['upstream', 'tracking']) {
+    git(w.p, 'config', 'push.default', how);
+    assert.equal(sent(), 'refs/heads/team/builder-1:refs/heads/team/there');
+    for (const c of ['git push', 'git push origin', 'git push origin team/builder-1', 'git push origin HEAD']) is(c);
+  }
+  // the branch a push names goes to the one it follows, also when that is the default branch or a wip one
+  git(w.p, 'branch', '-q', '--set-upstream-to=origin/main');
+  assert.equal(sent('origin', 'team/builder-1'), 'refs/heads/team/builder-1:refs/heads/main');
+  for (const c of ['git push', 'git push origin team/builder-1', 'git push origin refs/heads/team/builder-1', 'git checkout -b team/n origin/main && git push']) is(c, /could update main|would update main/);
+  is('git push origin HEAD');
+  git(w.p, 'branch', '-q', 'wip/x'); git(w.p, 'branch', '-q', '--set-upstream-to=origin/main', 'wip/x');
+  is('git push origin wip/x', /would update main/);
+  assert.equal(w.pre('git push origin --delete team/builder-1'), null);
+  // the other ways git is told what a bare push sends
+  git(w.p, 'branch', '-q', '--set-upstream-to=origin/team/there');
+  for (const how of ['simple', 'current']) { git(w.p, 'config', 'push.default', how); for (const c of ['git push', 'git push origin', 'git push origin team/builder-1']) is(c); }
+  git(w.p, 'remote', 'add', 'two', w.productBare);
+  git(w.p, 'config', 'branch.team/builder-1.pushremote', 'two');
+  is('git push');
+  git(w.p, 'config', 'push.default', 'upstream');
+  is('git push'); is('git push two team/builder-1');
+  git(w.p, 'config', '--unset', 'push.default');
+  git(w.p, 'config', 'remote.two.push', 'refs/heads/team/builder-1:refs/heads/main');
+  is('git push two team/builder-1', /would update main/);
+  git(w.p, 'config', 'remote.two.push', 'refs/heads/team/builder-1:refs/heads/team/y');
+  assert.equal(sent('two', 'team/builder-1'), 'refs/heads/team/builder-1:refs/heads/team/y');
+  is('git push'); is('git push two team/builder-1');
+  git(w.p, 'config', 'remote.two.push', 'refs/heads/team/*:refs/tags/*');
+  assert.equal(sent('two', 'team/builder-1'), 'refs/heads/team/builder-1:refs/tags/builder-1');
+  assert.equal(w.pre('git push two team/builder-1'), null);
+  git(w.p, 'config', 'remote.two.push', 'HEAD:refs/heads/team/y');
+  is('git push');
+  git(w.p, 'checkout', '-q', '--detach');
+  is('git push two');
+});
+
+test('a push whose commit, remote or folder is not written out is refused once this host has a pass, and says how to write it', () => {
+  const w = tested();
+  const one = w.commit('src/a.js');
+  const cases = ['git push origin $SHA:team/x', 'git push origin $(git rev-parse HEAD):team/x', 'git push origin "$(git rev-parse HEAD)":refs/heads/team/x', 'git push origin `git rev-parse HEAD`:team/x', 'git push origin ${B}~1:team/x', 'git push $R HEAD:team/x', 'cd $DIR && git push origin HEAD:team/x', 'git -C $DIR push origin team/x'];
+  for (const c of cases) { assert.equal(w.pre(c), null, `no pass on this host yet: ${c}`); assert.match(w.told(c) || '', /Not checked|no tests of/, c); }
+  w.record(one);
+  assert.equal(w.pre('git push $R HEAD:team/x'), null, 'this commit has a pass wherever it goes');
+  const two = w.commit('src/b.js');
+  for (const c of cases) {
+    const r = w.pre(c) || '';
+    assert.match(r, /^this push cannot be read: the (?:commit it sends|repository it goes to|folder it runs in) is not written out/, c);
+    assert.match(r, /\nWrite .* out, with no variable and no \$\(\.\.\.\): git (?:-C <folder> )?push /, c);
+    assert.equal(r.split('\n').length, 2, c);
+  }
+  // written out, it is judged; what was free is free
+  assert.equal(w.pre(`git push origin ${one}:refs/heads/team/x`), null);
+  assert.match(w.pre(`git push origin ${two}:refs/heads/team/x`) || '', /no passing test run/);
+  for (const c of ['git push origin $SHA:wip/x', 'git push origin $SHA:refs/tags/v3', 'git push origin :team/x', 'git push origin --delete team/x', 'git push $R HEAD:wip/x']) assert.equal(w.pre(c), null, c);
+  assert.equal(w.pre('git push origin $SHA:team/x', { at: 'project' }), null, 'the plan');
+  const plan = path.join(w.dir('builder-1'), 'project');
+  fs.writeFileSync(path.join(plan, 'plan.json'), '{}'); git(plan, 'add', '-A'); git(plan, 'commit', '-qm', 'plan');
+  assert.equal(w.pre('git push $R HEAD:team/x', { at: 'project' }), null, 'a commit of the plan');
+  w.record(two, { result: 'cannot', why: 'no sandbox can be made here' });
+  assert.equal(w.pre('git push $R HEAD:team/x'), null);
+});
