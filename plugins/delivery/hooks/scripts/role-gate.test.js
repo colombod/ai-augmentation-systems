@@ -544,3 +544,178 @@ test('a box opens for any other role, outside a role session, and whenever the h
   assert.equal(b.run('chief-of-staff', 'pre', box(said(broken, 60))), null);
   assert.deepEqual(broken.said, [], 'nothing is said of it');
 });
+
+// ---- the deploy (lib/deploy-command.js) ----
+
+const D = require(path.join(S, 'lib', 'deploy-command.js'));
+const HOME = 'docker compose --project-directory /srv/x -f /srv/x/a.yml -f /srv/x/b.yml';
+const CHAIN = `docker tag x/capture:new x/capture:live && docker tag x/mcp:new x/mcp:live && ${HOME} up -d --no-deps --no-build capture mcp`;
+const RESTART = `cd /srv/x && GIT_SHA=620beb7 ${HOME} up -d --force-recreate capture`; // the same version, for approved settings
+const NAMED = [{ words: 'docker compose up', services: ['capture', 'mcp'] }, { words: 'vercel --prod' }, { words: './deploy.sh' }];
+const teamWith = (s, value) => {
+  const f = path.join(s.root, '.delivery', 'team', 'team.json');
+  fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), deploy_command: value }));
+};
+const deploys = (command) => D.deploysIn(command, NAMED).length > 0;
+const bash = (s, command, description, instance = 'builder-1') => s.pre(instance, command, { event: { tool_input: { command, description } } });
+
+test('deploy: what counts as the named command, and what does not', () => {
+  for (const c of [CHAIN, RESTART, `${HOME} up -d`, `timeout 600 ${HOME} up -d mcp`, `${CHAIN} && bd close ex-1`, `bash -c '${CHAIN}'`,
+    'npx --yes vercel@latest deploy --prod', 'vercel --prod', 'cd x && bash ./deploy.sh', 'docker compose up -d --wait-timeout 60']) assert.ok(deploys(c), c);
+  for (const c of ['docker compose -f test.yml up -d db redis', `${HOME} build capture`, `${HOME} up --dry-run -d capture`, `bd update ex-1 --append-notes "${CHAIN}"`,
+    `echo "${CHAIN}"`, 'DRY_RUN=1 ./deploy.sh', `cat > n.txt <<'X'\n${CHAIN}\nX`, 'vercel', 'docker ps',
+    'C="docker compose -f a.yml"; $C up -d capture']) assert.ok(!deploys(c), c); // the last: a known limit
+  assert.ok(!D.deploysIn(CHAIN, 'merge').length && !D.deploysIn(CHAIN, 'none').length && !D.deploysIn(CHAIN, undefined).length);
+});
+
+test('deploy: refused under the pause, goes ahead as a way back said in the description, and is recorded', () => {
+  const s = seat();
+  teamWith(s, NAMED);
+  assert.equal(bash(s, CHAIN, 'Deploy'), null, 'no pause');
+  s.pause('paused');
+  for (const d of [undefined, 'Deploy the fix', 'restarting the service']) {
+    const r = bash(s, CHAIN, d);
+    assert.match(r, /^no deploy now: the owner's pause is in force \(.+\)\.\nLeave what runs as it is and tell the Delivery Manager/, d);
+    assert.match(r, /the Bash call's DESCRIPTION starting with `going back to <that version>` or `restarting <that version>`/);
+  }
+  assert.doesNotMatch(bash(s, CHAIN, 'Deploy', 'delivery-lead'), /tell the Delivery Manager/);
+  assert.match(bash(s, `${CHAIN} && bd close ${BEAD}`, 'Deploy'), /no deploy now/, 'a chain that also closes a bead');
+  const W = require(path.join(S, 'lib', 'warnings.js'));
+  assert.equal(W.list(s.root).length, 0);
+  assert.match(bash(s, `${CHAIN} && bd close ${BEAD}`, 'restarting 620beb7'), /close of story/);
+  assert.equal(W.list(s.root).length, 0, 'a chain refused for its close puts no deploy on record');
+  assert.equal(bash(s, CHAIN, 'Going back to 620beb7 after the fault'), null);
+  assert.equal(bash(s, RESTART, 'restarting v1.4.2 for approved settings'), null);
+  assert.equal(W.uncheckedLines(s.root).length, 3);
+  assert.match(W.uncheckedLines(s.root)[0], /^Went ahead under the pause: 2 \(/);
+  assert.match(W.list(s.root)[0].detail, /^builder-1 ran a deploy \(docker compose up\) under the owner's pause, saying "Going back to 620beb7", at /);
+  assert.match(s.said.at(-1), /goes ahead under the owner's pause as "restarting v1\.4\.2"/);
+  assert.equal(bash(s, 'docker compose -f test.yml up -d db', 'Test stack'), null);
+  assert.equal(s.pre(null, CHAIN), null, 'the owner\'s own session');
+  const unread = { kind: 'role', projectRoot: s.root, instance: 'builder-1', roleId: 'builder', get team() { throw new Error('broken'); } };
+  assert.equal(s.pre('builder-1', CHAIN, { deps: { identity: unread } }), null, 'who cannot be read: it goes ahead');
+  assert.match(W.list(s.root).at(-1).detail, /went ahead unchecked, since broken: this deploy/);
+  for (const value of ['merge', 'none', undefined]) { teamWith(s, value); assert.equal(bash(s, CHAIN, 'Deploy'), null, String(value)); }
+});
+
+test('deploy: a pause that cannot be verified or read refuses too', () => {
+  const s = seat();
+  teamWith(s, NAMED);
+  const file = path.join(s.root, '.delivery', 'goal.json');
+  // a stopped area, a red main and "no new work" are not the owner's pause
+  const stops = [{ value: 'paused', trigger: 'ci:main' }, { value: 'paused', trigger: `andon:ev-${BEAD}-1` }];
+  fs.writeFileSync(file, JSON.stringify({ fields: { pause_triggers: stops, new_work: { value: 'off', record: 'dec-chief-of-staff-000009' } }, history: [] }));
+  assert.equal(bash(s, CHAIN), null);
+  fs.writeFileSync(file, JSON.stringify({ fields: { pause: { value: 'paused', record: 'dec-chief-of-staff-000009' } } }));
+  assert.match(bash(s, CHAIN), /no deploy now: a pause of the owner's is written and cannot be verified/);
+  fs.writeFileSync(file, '{ not json');
+  assert.match(bash(s, CHAIN), /no deploy now: the owner's pause cannot be read/);
+});
+
+test('deploy: through the stub; a broken gate or team.json lets it pass, on record', () => {
+  const s = seat();
+  teamWith(s, NAMED);
+  s.pause('paused');
+  assert.match(stubbed(s).bash('builder-1', CHAIN), /no deploy now/);
+  const h = stubbed(s, { gate: 'process.exit(2)' });
+  assert.equal(h.bash('builder-1', CHAIN), null);
+  assert.equal(h.bash('builder-1', `${CHAIN} && bd close ${BEAD}`), null);
+  assert.match(s.said[0], /The deploy goes ahead/);
+  assert.match(s.said[1], /The close goes ahead/);
+  const W = require(path.join(S, 'lib', 'warnings.js'));
+  assert.ok(W.list(s.root).some((w) => w.detail === 'builder-1 went ahead with a deploy: the role gate could not run (it stopped with an error)'));
+  const before = W.list(s.root).length;
+  fs.writeFileSync(path.join(s.root, '.delivery', 'team', 'team.json'), '{ not json');
+  const broken = stubbed(s);
+  for (const c of [CHAIN, 'npm test']) assert.equal(broken.bash('builder-1', c), null);
+  assert.deepEqual(W.list(s.root).slice(before).map((w) => w.detail), ["team.json cannot be read, so no deploy is checked against the owner's pause"]);
+  assert.ok(RH.LIMIT_MS.deploy < RH.TIMEOUT.pre * 1000);
+});
+
+test('deploy: not recorded as deployed until the command is named; the wake and set-deploy say how', () => {
+  const s = seat();
+  teamWith(s, undefined);
+  const evidence = require(path.join(S, 'evidence.js'));
+  const deployed = () => evidence.main(['state', BEAD, 'deployed', '--sha', H1], { bd: s.bd, who: { ...s.who('delivery-lead'), team: loadManifest(s.root).team } });
+  const r = deployed();
+  assert.equal(r.code, 1);
+  assert.match(r.out, /is not marked deployed: the project has not named its deploy command.*team-role\.js set-deploy '<words>' \[--services a,b\] --like.*--services where other services are started with the same words/);
+  const HO = require(path.join(S, 'lib', 'handoff.js'));
+  const row = { bead: BEAD, step: 'deploy', pr: '478' };
+  assert.match(HO.prompt(row, null, loadManifest(s.root).team), /^First name the project's deploy command.*set-deploy.*PR 478 is merged/s);
+  assert.match(HO.prompt(row, null, { deploy_command: 'none' }), /^PR 478 is merged/);
+  const W = require(path.join(S, 'lib', 'watchdog.js'));
+  const woken = W.stalls({ handoffs: [{ id: 'h-1', ...row, to: 'delivery-lead', at: '2026-12-01T00:00:00Z' }], beads: [{ ...storyBead(), metadata: { merged_at: '2026-12-01T00:00:00Z' } }], team: loadManifest(s.root).team, now: '2026-12-01T00:01:00Z' });
+  assert.match(woken.stalls.find((x) => x.kind === 'handoff').prompt, /^First name the project's deploy command/, 'the wake says it');
+  const TR = require(path.join(S, 'team-role.js'));
+  spawnSync('git', ['init', '-q'], { cwd: s.root });
+  for (const k of [['user.name', 't'], ['user.email', 't@example.com']]) spawnSync('git', ['config', ...k], { cwd: s.root });
+  const set = (words, like, services) => TR.setDeploy(s.root, words, { like, services });
+  assert.match(set('docker compose up', 'docker compose build').out, /words|does not match that command/);
+  assert.match(set('docker compose up', undefined).out, /give --like/);
+  assert.match(set('docker', 'docker compose up').out, /bare program name/);
+  assert.match(set('a\nb', 'a b').out, /on one line/);
+  assert.equal(set('docker compose up', CHAIN, 'capture,mcp').code, 0);
+  assert.equal(set('./deploy.sh', './deploy.sh now').code, 0);
+  assert.deepEqual(loadManifest(s.root).team.deploy_command, [{ words: 'docker compose up', services: ['capture', 'mcp'] }, { words: './deploy.sh' }]);
+  assert.equal(set('none').code, 0);
+  assert.doesNotMatch(deployed().out, /deploy command/);
+  teamWith(s, [{ services: [] }]);
+  const { team, hosts } = loadManifest(s.root);
+  assert.match(require(path.join(S, 'lib', 'manifest.js')).validateManifest(team, hosts).join(), /"deploy_command" must be/);
+});
+
+test('deploy: the way back starts the description, however the version is written', () => {
+  const s = seat();
+  teamWith(s, NAMED);
+  s.pause('paused');
+  for (const d of ['going back to 620beb7', 'Going back to commit 620beb7', 'going back to the image home-x:rollback-620beb7', 'Going back to 7', 'restarting `v1.4.2`', 'going back to "620beb7"', 'going back to <620beb7>', "restarting version '2.0'", '  Restarting build #41 for settings']) assert.equal(bash(s, CHAIN, d), null, d);
+  for (const d of ["Deploy with going back to 1.2.3's settings", 'Deploy 524492c; not going back to 620beb7', 'restarting the service', 'going back to <that version>']) assert.match(String(bash(s, CHAIN, d)), /^no deploy now/, d);
+  assert.match(bash(s, CHAIN, 'Deploy'), /DESCRIPTION starting with `going back to <that version>` or `restarting <that version>`, for example `going back to 620beb7`\.$/);
+  const t = Date.now();
+  for (const d of [`restarting ${'the '.repeat(100000)}`, `${' '.repeat(100000)}going back to x`, `going back to ${' '.repeat(100000)}`, `restarting ${'a'.repeat(100000)}`]) assert.ok(bash(s, CHAIN, d), d.slice(0, 20));
+  assert.ok(Date.now() - t < 3000, `${Date.now() - t} ms`);
+});
+
+test('deploy: a name just published counts at once, and the Delivery Manager is told to push it itself', () => {
+  const s = seat();
+  teamWith(s, undefined);
+  const git = (cwd, ...a) => { const r = spawnSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { encoding: 'utf8' }); assert.equal(r.status, 0, `${a.join(' ')}: ${r.stderr}`); return r.stdout; };
+  git(s.root, 'init', '-q', '-b', 'main');
+  git(s.root, 'add', '-A');
+  git(s.root, 'commit', '-q', '-m', 'project');
+  const origin = path.join(s.base, 'origin.git');
+  git(s.base, 'clone', '-q', '--bare', s.root, origin);
+  git(s.root, 'remote', 'add', 'origin', origin);
+  git(s.root, 'fetch', '-q', 'origin');
+  git(s.root, 'branch', '-q', '--set-upstream-to=origin/main');
+  const clone = path.join(s.dir('delivery-lead'), 'project');
+  git(s.base, 'clone', '-q', origin, clone);
+  for (const [k, v] of [['user.name', 't'], ['user.email', 't@example.com']]) git(clone, 'config', k, v);
+  const before = loadManifest(s.root).team;
+  require(path.join(S, 'lib', 'gate-context.js')).freshRoot(s.root); // a gate read it just now
+  const r = spawnSync(process.execPath, [path.join(S, 'team-role.js'), 'set-deploy', 'merge'], { cwd: s.dir('delivery-lead'), encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout.includes(`Publish it: git -C ${clone} push origin HEAD:main`), r.stdout);
+  assert.doesNotMatch(r.stdout, /message the Delivery Manager/);
+  git(clone, 'push', '-q', 'origin', 'HEAD:main');
+  const out = require(path.join(S, 'evidence.js')).main(['state', BEAD, 'deployed', '--sha', H1], { bd: s.bd, who: { ...s.who('delivery-lead'), team: before } }).out;
+  assert.doesNotMatch(out, /deploy command/);
+});
+
+test('deploy: a gate that takes too long lets the deploy pass, on record', () => {
+  const s = seat();
+  teamWith(s, NAMED);
+  s.pause('paused');
+  const h = stubbed(s, { gate: 'setTimeout(() => {}, 20000);' });
+  const stub = RH.stubPath(s.root);
+  fs.writeFileSync(stub, fs.readFileSync(stub, 'utf8').replace('"deploy":15000', '"deploy":300'));
+  assert.equal(h.bash('builder-1', CHAIN), null);
+  assert.deepEqual(require(path.join(S, 'lib', 'warnings.js')).list(s.root).map((w) => w.detail), ['builder-1 went ahead with a deploy: the role gate could not run (it took longer than 0.3 seconds)']);
+});
+
+test('deploy: the reference names no way round the check', () => {
+  const bullet = fs.readFileSync(path.join(PLUGIN, 'docs', 'reference.md'), 'utf8').split('\n').find((l) => l.startsWith('  - *Deploy.*'));
+  assert.match(bullet, /It reads the command as written; it prevents a mistake, not intent\./);
+  assert.doesNotMatch(bullet, /Not seen|\$C|ssh|make target/);
+});

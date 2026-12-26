@@ -104,9 +104,9 @@ function doneWhy(row, bead, beads = []) {
 const done = (row, bead, beads = []) => Boolean(doneWhy(row, bead, beads));
 
 // what the woken role is told, with the exact commands of the step
-function prompt(row, bead) {
+function prompt(row, bead, team) {
   const b = row.bead;
-  if (row.step === 'deploy') return `PR ${row.pr || '?'} is merged (${b}). Deploy it now and record it: evidence.js state ${b} deployed --sha <the live sha>; then dispatch its reality check (reality-check.js plan ${b}, and message the Reality Checker with the child's id) or record its evidence (evidence.js add ${b} ...).`;
+  if (row.step === 'deploy') return `${team && !team.deploy_command ? `First name the project's deploy command, or the deploy cannot be recorded: ${require('./deploy-command.js').how()}. ` : ''}PR ${row.pr || '?'} is merged (${b}). Deploy it now and record it: evidence.js state ${b} deployed --sha <the live sha>; then dispatch its reality check (reality-check.js plan ${b}, and message the Reality Checker with the child's id) or record its evidence (evidence.js add ${b} ...).`;
   const sha = (bead && bead.metadata && bead.metadata.deployed_sha) || row.sha;
   return `${b} is deployed${sha ? ` at ${String(sha).slice(0, 7)}` : ''}. Dispatch its reality check now (reality-check.js plan ${b}, then message the Reality Checker with the child's id), or record its evidence (evidence.js add ${b} --criterion <n> --result pass --surface <id> --sha ${sha || '<sha>'} --run <ref>).`;
 }

@@ -96,7 +96,7 @@ function recorded({ steps, status = 'open', edit = null, metadata = {}, before =
     metadata: { area: 'flag', wave: 1, story_file: 's.md', surface: 'S2', ready_hash: G.storyHash(G.parseStory(two('one', 'two'))), ...metadata } };
   fs.writeFileSync(store, JSON.stringify({ deps: [], issues: { [id]: bead } }));
   const bd = makeBd({ cwd: root, env: { ...process.env, PATH: `${FAKE}${path.delimiter}${process.env.PATH}`, BD_FAKE_STORE: store } });
-  const who = { root, team: null, roleId: 'delivery-lead', instance: 'delivery-lead', actor: 'dev@pc/delivery-lead', roleDir: null };
+  const who = { root, team: { deploy_command: 'merge' }, roleId: 'delivery-lead', instance: 'delivery-lead', actor: 'dev@pc/delivery-lead', roleDir: null };
   let t = Date.parse('2026-12-01T00:00:00Z');
   const run = (verb, ...argv) => evidence.main([verb, id, ...argv], { bd, who, now: new Date(t += 60000).toISOString(), verifyRecord: ownerVerify('dec-1') });
   const row = (result) => (n) => run('add', '--criterion', n, '--result', result, '--surface', 'S2', '--sha', SHA, '--run', 'x');
@@ -198,7 +198,7 @@ test('a bead cannot say of itself that it is proven', () => {
 test('evidence.js state merged records the pull request and its commit, and refuses without either', () => {
   const root = makeProject();
   const id = 'ex-vault-0n9-3';
-  const who = { root, team: null, roleId: 'delivery-lead', instance: 'delivery-lead', actor: 'dev@pc/delivery-lead', roleDir: null };
+  const who = { root, team: { deploy_command: 'merge' }, roleId: 'delivery-lead', instance: 'delivery-lead', actor: 'dev@pc/delivery-lead', roleDir: null };
   const bd = memBd([storyBead()]);
   const run = (...argv) => evidence.main(['state', id, 'merged', ...argv], { bd, who, now: '2026-12-23T04:00:00Z' });
   assert.equal(run().code, 2);

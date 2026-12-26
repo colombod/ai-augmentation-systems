@@ -12,6 +12,9 @@
 //   node team-role.js set-cap builders <n> --record <dec-id> [--project <root>] [--dry-run]
 //   node team-role.js set-named-tests --command <c> --files <pattern> [--files <p>] [--project <root>] [--dry-run]
 //     how review-run.js runs named test files: both values, each pattern checked against the product
+//   node team-role.js set-deploy '<words>' [--services a,b] --like '<a real deploy command>' [--project <root>] [--dry-run]
+//   node team-role.js set-deploy merge|none
+//     the words that make a command a deploy (lib/deploy-command.js), checked against that real command
 //
 // team.json is a work recipe: it is changed through a command that validates it, never by a free-form
 // edit (owner decision dec-chief-of-staff-000177), a rule every role keeps itself: nothing
@@ -56,7 +59,8 @@ const USAGE = 'usage: team-role.js add <role-id> [--host <name>] [--model opus|s
   + '       team-role.js remove <instance> [--project <root>] [--dry-run]\n'
   + '       team-role.js host add|change|remove <name> [--kind pc|ssh|cloud] [--bd native|wrapper|remote] [--headless true|false] [--desktop-apps true|false] [--project <root>] [--dry-run]\n'
   + '       team-role.js set-cap builders <n> --record <dec-id> [--project <root>] [--dry-run]\n'
-  + '       team-role.js set-named-tests --command <command> --files <pattern> [--files <pattern>] [--project <root>] [--dry-run]';
+  + '       team-role.js set-named-tests --command <command> --files <pattern> [--files <pattern>] [--project <root>] [--dry-run]\n'
+  + "       team-role.js set-deploy '<words>' [--services a,b] --like '<a real deploy command>' | merge | none [--project <root>] [--dry-run]";
 
 function shippedRole(id) {
   const file = path.join(PLUGIN_ROOT, 'roles', `${id}.md`);
@@ -79,6 +83,12 @@ function writeRoot(cwd, { project } = {}) {
   const rd = roleDirOf(cwd);
   if (rd) return { root: path.join(rd, 'project'), clone: true };
   return { root: findProjectRoot(cwd), clone: false };
+}
+
+// The role a role directory's marker names; null outside one.
+function markerRole(cwd) {
+  const rd = roleDirOf(cwd);
+  try { return rd ? JSON.parse(fs.readFileSync(path.join(rd, '.delivery-role.json'), 'utf8')).role : null; } catch (e) { return null; }
 }
 
 // The shared project a role session belongs to, from its marker; null outside one.
@@ -104,7 +114,7 @@ function instancesTable(team) {
 // Validate the changed manifest, then write and commit the one file changed (team.json, or hosts.json for
 // a host verb) alone: every verb ends here. `line` holds one line per change.
 const PAST = { add: 'added', set: 'set', change: 'changed', retire: 'retired', remove: 'removed', bring: 'brought' };
-function writeManifest(projectRoot, { team, hosts, rel = TEAM_REL }, { line, subject, branch, dryRun, clone, next }) {
+function writeManifest(projectRoot, { team, hosts, rel = TEAM_REL }, { line, subject, branch, dryRun, clone, next, direct }) {
   const file = path.basename(rel);
   const problems = validateManifest(JSON.parse(JSON.stringify(team)), hosts);
   if (problems.length) return { code: 1, out: `team-role: the change would make ${file} invalid:\n  ${problems.join('\n  ')}` };
@@ -121,8 +131,14 @@ function writeManifest(projectRoot, { team, hosts, rel = TEAM_REL }, { line, sub
   // takes the plugin out of the folder it had
   const then = next || (/^retire /m.test(line) ? 'its folder and records stay: once no session of it is open, upgrade-teams.js removes the plugin from that folder' : clone ? 'start.js prepares the role once it is there' : 'prepare its directory with start.js');
   const listing = next ? '' : rel === TEAM_REL ? `\n${instancesTable(team)}` : `\nhosts: ${Object.keys(hosts.hosts).join(', ')}`;
+  // the Delivery Manager is who merges, so it pushes the default branch itself, as it does the plan documents it lands
+  if (clone && direct) return { code: 0, out: `${done}; committed in your clone. Publish it: git -C ${projectRoot} push origin HEAD:${defaultBranch(projectRoot)} (bring the clone up to date first if the push is refused); ${then}.` };
   if (clone) return { code: 0, out: `${done}; committed in your clone. Publish it: git -C ${projectRoot} push origin HEAD:staffing/${branch}, then message the Delivery Manager to merge it into the default branch; ${then}.${listing}` };
   return { code: 0, out: `${done}; committed. ${then[0].toUpperCase()}${then.slice(1)}.${listing}` };
+}
+// the branch the clone's origin names as its own, else main
+function defaultBranch(root) {
+  try { return execFileSync('git', ['-C', root, 'rev-parse', '--abbrev-ref', 'origin/HEAD'], { encoding: 'utf8', stdio: 'pipe' }).trim().replace(/^origin\//, '') || 'main'; } catch (err) { return 'main'; }
 }
 const writeTeam = (projectRoot, next, hosts, o) => writeManifest(projectRoot, { team: next, hosts }, o);
 
@@ -414,10 +430,30 @@ function setNamedTests(projectRoot, command, patterns, { roleDir, dryRun, clone 
   });
 }
 
+// set-deploy: the words are added to the list, or replace the entry with the same words; merge and none replace it.
+function setDeploy(projectRoot, words, { services, like, dryRun, clone = false, direct = false } = {}) {
+  const w = String(words || '').trim();
+  const D = require('./lib/deploy-command.js');
+  const whole = w === 'merge' || w === 'none';
+  const list = String(services || '').split(',').map((s) => s.trim()).filter(Boolean);
+  if (!w || /[\r\n\0]/.test(w)) return refuse('words', "give the words that make a command a deploy, on one line, such as 'docker compose up'; or merge, or none");
+  const entry = { words: w.split(/\s+/).join(' '), ...(list.length ? { services: list } : {}) };
+  if (!whole) {
+    // one word is a whole script (./deploy.sh); a program's name alone would hold everything it does
+    if (!/\s/.test(w) && !/\/|\.(?:sh|js|py|ps1)$/.test(w)) return refuse('words', `"${w}" is a bare program name; add the words that make it a deploy`);
+    if (!like || !D.deploysIn(like, [entry]).length) return refuse('like', `"${entry.words}"${list.length ? ` with services ${list.join(', ')}` : ''} does not match ${like ? 'that command, so it would never be checked' : 'anything: give --like, a real deploy command of this project'}`);
+  }
+  const { team, hosts } = readTeam(projectRoot);
+  const next = whole ? w : [...(Array.isArray(team.deploy_command) ? team.deploy_command.filter((e) => e.words !== entry.words) : []), entry];
+  if (JSON.stringify(team.deploy_command) === JSON.stringify(next)) return { code: 1, out: 'team-role: the deploy command already is as asked; nothing to change' };
+  return writeTeam(projectRoot, { ...team, deploy_command: next }, hosts,
+    { line: `set deploy command to ${JSON.stringify(next)}`, subject: 'team: the deploy command', branch: 'deploy-command', dryRun, clone, direct, next: 'it is checked once it is in the shared project' });
+}
+
 // every write runs under the lock (two changes at once leave valid JSON holding both)
 const lockedFn = (fn) => (projectRoot, ...args) => locked(projectRoot, () => fn(projectRoot, ...args));
 module.exports = {
-  addRole: lockedFn(addRole), setCap: lockedFn(setCap), setNamedTests, changeInstance: lockedFn(changeInstance), removeInstance: lockedFn(removeInstance), hostVerb: lockedFn(hostVerb),
+  addRole: lockedFn(addRole), setCap: lockedFn(setCap), setNamedTests, setDeploy: lockedFn(setDeploy), changeInstance: lockedFn(changeInstance), removeInstance: lockedFn(removeInstance), hostVerb: lockedFn(hostVerb),
   shippedRole, writeRoot, roleDirOf, HOST_FIELDS,
 };
 
@@ -443,7 +479,8 @@ if (require.main === module) {
   const usable = (['add', 'change', 'remove'].includes(verb) && word(a1))
     || (verb === 'host' && ['add', 'change', 'remove'].includes(a1) && word(a2))
     || (verb === 'set-cap' && word(a1) && a2 !== undefined && !a2.startsWith('-'))
-    || verb === 'set-named-tests';
+    || verb === 'set-named-tests'
+    || (verb === 'set-deploy' && word(a1));
   const every = (k) => argv.flatMap((v, i) => (v === `--${k}` ? [argv[i + 1]] : []));
   if (!usable || (verb === 'set-named-tests' && !namedArgsOk(argv.slice(1)))) { process.stderr.write(`${USAGE}\n`); process.exit(2); }
   const { root, clone } = writeRoot(process.cwd(), { project: opt('project') });
@@ -456,6 +493,7 @@ if (require.main === module) {
       : verb === 'remove' ? E.removeInstance(root, a1, common)
         : verb === 'host' ? E.hostVerb(root, a1, a2, Object.fromEntries(Object.keys(HOST_FIELDS).map((k) => [k, opt(k.replace(/_/g, '-'))])), common)
           : verb === 'set-named-tests' ? E.setNamedTests(root, opt('command'), every('files'), { roleDir: roleDirOf(process.cwd()), ...common })
+          : verb === 'set-deploy' ? E.setDeploy(root, a1, { services: opt('services'), like: opt('like'), direct: markerRole(process.cwd()) === 'delivery-lead', ...common })
           : E.setCap(root, a1, a2, { record: opt('record'), recordRoot: clone ? markerProject(process.cwd()) : root, ...common });
   (r.code ? process.stderr : process.stdout).write(`${r.out}\n`);
   process.exit(r.code);
