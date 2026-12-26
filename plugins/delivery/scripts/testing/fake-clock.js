@@ -50,9 +50,10 @@ if (process.env.TEST_CLOCK_OFFSET_MS && Number.isFinite(offset)) {
     if (realP) fs.promises[name] = async function (...args) { return shift(await realP.apply(this, args)); };
   }
   // a time a test sets is on the shifted clock; the kernel stores the real one
-  const unshift = (t) => (t instanceof RealDate ? new RealDate(t.getTime() - offset)
-    : typeof t === 'number' ? t - offset / 1000
-    : typeof t === 'string' && Number.isFinite(Number(t)) ? Number(t) - offset / 1000 : t);
+  // (in whole microseconds, cut off: the half on top keeps a rounding error from costing a millisecond)
+  const back = (ms) => (ms - offset + 0.0005) / 1000;
+  const unshift = (t) => (t instanceof RealDate ? back(t.getTime())
+    : typeof t === 'number' || (typeof t === 'string' && Number.isFinite(Number(t))) ? back(Number(t) * 1000) : t);
   for (const name of ['utimesSync', 'lutimesSync', 'futimesSync']) {
     const real = fs[name];
     if (real) fs[name] = function (p, a, m) { return real.call(this, p, unshift(a), unshift(m)); };

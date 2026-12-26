@@ -172,6 +172,20 @@ test('run-tests: under --clock, node children share one moved clock that runs on
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+// a pass with a moved clock lost a millisecond of a file's time at some offsets, and failed at random
+test('run-tests: a file time set under a moved clock reads back to the same millisecond, as a number and as a date', () => {
+  const fs = require('fs');
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'rt-clock-'));
+  try {
+    const f = path.join(dir, 'f');
+    const script = `const fs=require('fs');fs.writeFileSync(${JSON.stringify(f)},'x');let off=0;
+      for(let i=0;i<1000;i++){const t=Date.parse('2026-11-20T11:59:00Z')+i;for(const v of [t/1000,new Date(t)]){fs.utimesSync(${JSON.stringify(f)},v,v);if(fs.statSync(${JSON.stringify(f)}).mtimeMs!==t)off++}}
+      console.log(off);`;
+    const r = require('child_process').spawnSync(process.execPath, ['--require', path.join(__dirname, 'fake-clock.js'), '-e', script], { env: { ...process.env, NODE_OPTIONS: '', TEST_CLOCK_OFFSET_MS: '3888000123' }, encoding: 'utf8' });
+    assert.equal(r.stdout.trim(), '0', r.stderr);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 // hjx (dec-chief-of-staff-000014): a run seals itself in a private, capped /tmp the kernel removes
 // when the run ends, even killed; seal-check.js proves the killed case from outside the suite (CI step).
 test('run-tests: the seal is a private /tmp tmpfs, capped, gone with its parent, nothing relocated', () => {
