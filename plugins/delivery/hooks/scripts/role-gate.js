@@ -5,7 +5,7 @@
 //     - a pull request is merged only by the Delivery Manager, never while the owner's pause is in force, and only
 //       when the merge gate passes for that pull request at that head (scripts/merge-gate.js);
 //     - the default branch of the product repository is not pushed to, by any role: it changes by a merge
-//       (gate-push.js);
+//       (gate-push.js), and product code is pushed only when its tests passed on this host (scripts/check.js);
 //     - a story bead is closed, or labelled state-verified, only when the evidence it needs exists
 //       (scripts/evidence.js done, what `evidence.js check` prints);
 //     - a bead is not claimed, or handed to somebody, while the owner's pause, a stop or an unready story holds it, and
@@ -25,7 +25,7 @@
 const fs = require('fs');
 const path = require('path');
 const { readCalls, lineOf, base } = require('./gate-commands.js');
-const { pushOf, pushProblem } = require('./gate-push.js');
+const { pushOf, pushProblem, testsProblem } = require('./gate-push.js');
 
 const SCRIPTS = path.join(__dirname, '..', '..', 'scripts');
 const lib = (name) => require(path.join(SCRIPTS, 'lib', name));
@@ -337,7 +337,8 @@ function pre(event, deps = {}) {
   }
   if (pushing) {
     let p = null;
-    try { p = pushProblem(calls, who, { cwd: event.cwd }); } catch (err) { p = broke('push', err); }
+    const pushes = [];
+    try { p = pushProblem(calls, who, { cwd: event.cwd, pushes }) || testsProblem(pushes, who, { notes }); } catch (err) { p = broke('push', err); }
     if (p) return deny(p);
   }
   // one reading of the tracker for both

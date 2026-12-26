@@ -9,6 +9,7 @@
 // refused push waits for one retry with the name written out, and an unreviewed change on the default branch has shipped.
 // The calls before the push are followed as far as they change its folder or its branch (cd, checkout, switch, branch -m,
 // worktree add); where one leaves the branch in doubt it counts as not written out.
+// A push that is none of these is then asked for its tests (testsProblem): product code goes when a run of it passed here.
 // Not seen: what gate-commands.js does not read, a git alias, a script file, a clone the same command makes, gh pr
 // checkout, and GitHub's own API.
 const fs = require('fs');
@@ -253,10 +254,15 @@ function writes(ref, branches, current) {
   return UNREAD.test(dst) ? 'unread' : 'yes';
 }
 
-// null, or why a push in these calls is refused and what to do instead
-function pushProblem(calls, who, { cwd } = {}) {
+// git verbs that make a commit, so that what a push after them sends is not there yet to be asked about
+const MAKES = ['commit', 'merge', 'pull', 'rebase', 'cherry-pick', 'revert', 'am'];
+
+// null, or why a push in these calls is refused and what to do instead. pushes (a list): filled with what testsProblem
+// asks about, each push that may go to the product.
+function pushProblem(calls, who, { cwd, pushes = [] } = {}) {
   let known = null;
   const state = fresh();
+  const made = new Set(); // the folders an earlier call makes a commit in
   until = Date.now() + ALL_MS;
   late = false;
   for (const words of calls) {
@@ -264,7 +270,11 @@ function pushProblem(calls, who, { cwd } = {}) {
     if (!g) continue;
     const from = cwd || who.roleDir || process.cwd();
     const p = pushOf(g);
-    if (!p) { follow(state, g, words.cds, from); continue; }
+    if (!p) {
+      if (MAKES.includes(g.verb)) made.add(home(state, placeOf(g, words.cds, from).at).key);
+      follow(state, g, words.cds, from);
+      continue;
+    }
     if (p.flags.has('dry-run')) continue;
     known = known || repositories(who);
     const { shell, at, globals } = placeOf(g, words.cds, from);
@@ -277,6 +287,10 @@ function pushProblem(calls, who, { cwd } = {}) {
     if (late) Object.assign(t, { keys: null, bare: t.bare || !p.refs.length }); // what git did not say in time is not known
     if (t.keys && !t.keys.some((k) => known.product.has(k) && !known.planning.has(k))) continue;
     const refs = t.refs.filter((r, i) => r !== 'tag' && t.refs[i - 1] !== 'tag');
+    if (!p.flags.has('delete')) {
+      const h = home(state, at);
+      pushes.push({ keys: t.keys && t.keys.filter((k) => known.product.has(k) && !known.planning.has(k)), refs, current: t.current, dir: h.dir, globals, branch: known.branches[0], made: made.has(h.key), fresh: state.made });
+    }
     const hits = t.all ? ['yes'] : t.bare ? ['unread'] : refs.map((r) => writes(r, known.branches, t.current)).filter(Boolean);
     if (!hits.length) continue;
     const own = `git push origin HEAD:team/${who.instance}`;
@@ -287,4 +301,68 @@ function pushProblem(calls, who, { cwd } = {}) {
   return null;
 }
 
-module.exports = { pushOf, pushProblem };
+// ---- whether what a push sends was tested (scripts/check.js) ----
+const DOC = /\.(?:md|markdown|rst|adoc)$/i;
+// null, or why the pushes pushProblem let through wait for a test run and the command that makes it. It reads the records
+// this host keeps (scripts/lib/checks.js) and git, inside the time pushProblem began with, and runs no test. notes
+// (role-gate.js goAhead): what is said and recorded of a push that goes without a pass.
+function testsProblem(pushes, who, { notes = [], env = process.env } = {}) {
+  const K = require('../../scripts/lib/checks.js');
+  const { scriptCommand } = require('../../scripts/lib/launcher.js');
+  const { shellPath } = require('../../scripts/lib/plugin-root.js');
+  const { isTestFile } = require('../../scripts/lib/test-command.js');
+  const short = (s) => String(s).slice(0, 12);
+  const unchecked = (why) => { notes.push({ id: 'this push', unchecked: 'whether its tests pass', why }); };
+  const testedDocs = Array.isArray((who.team || {}).tested_docs) ? who.team.tested_docs.filter((x) => typeof x === 'string') : [];
+  for (const p of pushes) {
+    const ask = (...a) => (p.dir && fs.existsSync(p.dir) ? git(p.dir, [...p.globals, ...a]) : null);
+    for (const ref of p.refs) {
+      const r = ref.replace(/^\+/, '');
+      const cut = r.lastIndexOf(':');
+      const src = cut < 0 ? r : r.slice(0, cut);
+      const dst = (cut < 0 ? r : r.slice(cut + 1)).replace(/^refs\/heads\//, '');
+      if (!src || src[0] === '^' || /^refs\/tags\//.test(dst) || /^wip\/./.test(dst === 'HEAD' || dst === '@' ? p.current || '' : dst)) continue;
+      if (!p.keys) { unchecked('the repository it goes to is not written out'); continue; }
+      if (UNREAD.test(src) || p.current === '$') { unchecked('the commit it sends is not written out'); continue; }
+      const here = ['HEAD', '@', p.current].includes(src);
+      if (!here && ask('rev-parse', '--verify', '--quiet', `refs/heads/${src}`) === null && ask('rev-parse', '--verify', '--quiet', `refs/tags/${src}`) !== null) continue;
+      const read = (name) => (ask('log', '-1', '--format=%H %T', name, '--') || '').split(' ');
+      let [head, tree] = read(here && p.current ? `refs/heads/${p.current}` : src);
+      // a branch this very command makes starts where the folder stands
+      if (!head && (here || p.fresh.has(src))) [head, tree] = read('HEAD');
+      if (late) { unchecked('git did not answer in time'); continue; }
+      if (!head) continue; // no such commit: git itself refuses
+      const main = `refs/remotes/origin/${p.branch}`;
+      const from = ask('merge-base', main, head);
+      if (from === head && !p.made) continue; // main has it already
+      const folders = p.keys.map((k) => K.folderOf(env, k));
+      const records = folders.flatMap((f) => K.read(f));
+      const v = K.find(records, head, tree);
+      if (!p.made) {
+        if (v && v.result === 'pass') {
+          const now = ask('rev-parse', '--verify', '--quiet', main);
+          if (v.base && now && now !== v.base) notes.push({ tell: `${short(head)} passed its tests merged into ${p.branch} at ${short(v.base)}; ${p.branch} has moved since, so GitHub tests it with a newer one.` });
+          continue;
+        }
+        const files = from ? ask('diff', '--name-only', from, head) : null;
+        if (files && files.split('\n').every((f) => DOC.test(f) && !isTestFile(f, testedDocs))) continue;
+        const may = folders.map((f) => K.allowed(f, head)).find(Boolean);
+        if (may) { notes.push({ tell: `${may.by} allowed ${short(head)} to be pushed without a passing test run: ${may.reason}` }); continue; }
+      }
+      const cmd = `\`${scriptCommand('check.js', who.root)} run${head === ask('rev-parse', 'HEAD') ? '' : ` ${head}`} --in ${shellPath(p.dir)}\``;
+      const how = `Run it in the background, since it takes minutes, and push when it says pass: ${cmd}`;
+      if (late) { unchecked('git did not answer in time'); continue; }
+      if (!records.some((x) => x.result === 'pass')) { notes.push({ tell: `no tests of ${p.made ? 'what this pushes' : short(head)} are on record. This push goes, since no test run of this product has passed on this host yet; after the first one, a push without a pass is refused. ${how}` }); continue; }
+      if (p.made) return `this command makes a commit and pushes it, so its tests have not run.\nCommit first, on its own. Then: ${how.replace(/^R/, 'r')}`;
+      if (v && v.result === 'cannot') { unchecked(`the tests could not run on this host (${String(v.why).split('\n')[0].slice(0, 160)})`); continue; }
+      const failed = v && v.result === 'fail' ? ` Its last run failed: ${[...(v.failed || []).slice(0, 3), ...(v.failed && v.failed.length ? [] : [v.why])].join('; ')}.` : '';
+      return `no passing test run of ${short(head)} is on record, and a pull request must not go red.${failed}\n${how}. If the tests cannot pass here for a reason that is not this change, tell the Delivery Manager, who can allow this head.`;
+    }
+  }
+  return null;
+}
+
+// the name a checkout's own repository goes by here, for the records of what was tested (scripts/check.js)
+const repositoryOf = (dir) => { until = Date.now() + ALL_MS; late = false; return originKey(dir) || keyOf(dir); };
+
+module.exports = { pushOf, pushProblem, testsProblem, repositoryOf };

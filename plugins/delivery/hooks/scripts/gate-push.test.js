@@ -15,6 +15,9 @@ const SI = require(path.join(S, 'lib', 'session-identity.js'));
 const RH = require(path.join(S, 'lib', 'role-hook.js'));
 const RG = require('./role-gate.js');
 const { readCalls } = require('./gate-commands.js');
+const K = require(path.join(S, 'lib', 'checks.js'));
+// the records of what was tested are read from here, never from the host's own
+process.env.XDG_STATE_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-push-state-'));
 
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 // a bare repository with one commit on main
@@ -53,10 +56,13 @@ function world({ github = false, planOrigin = true } = {}) {
     if (github) git(path.join(d, 'product'), 'remote', 'set-url', 'origin', 'git@github.com:Example/example.git');
     return d;
   };
-  const answer = (out) => (out ? JSON.parse(out).hookSpecificOutput.permissionDecisionReason : null);
+  const answer = (out) => (out ? JSON.parse(out).hookSpecificOutput.permissionDecisionReason || null : null);
   // what the gate says to a command run by that instance in its product clone (at: a folder below the role folder)
-  const pre = (command, { by = 'builder-1', at = 'product', identity } = {}) => answer(RG.pre({ tool_name: 'Bash', tool_input: { command }, cwd: path.join(dir(by), at) }, { identity: identity || SI.identify({ procs: FP.inSession(dir(by)) }) }));
-  return { base, root, dir, pre, productBare, planBare };
+  const said = (command, { by = 'builder-1', at = 'product', identity } = {}) => RG.pre({ tool_name: 'Bash', tool_input: { command }, cwd: path.join(dir(by), at) }, { identity: identity || SI.identify({ procs: FP.inSession(dir(by)) }) });
+  const pre = (...a) => answer(said(...a));
+  // what it tells the session when the push goes
+  const told = (...a) => { const out = said(...a); return out ? JSON.parse(out).hookSpecificOutput.additionalContext || null : null; };
+  return { base, root, dir, pre, told, productBare, planBare, teamFile };
 }
 
 const TO_MAIN = ['git push origin main', 'git push origin HEAD:main', 'git push origin +main', 'git push origin +HEAD:refs/heads/main', 'git push origin HEAD:heads/main', 'git push -f origin main', 'git push origin team/x main',
@@ -265,7 +271,7 @@ test('the stub hands a push to the gate, which reads the session from its proces
     const input = JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd: path.join(w.dir('builder-1'), at) });
     const r = FP.spawnInSession(w.dir('builder-1'), process.execPath, [RH.stubPath(w.root), 'pre'], { env: { PATH: `${first ? `${first}${path.delimiter}` : ''}${process.env.PATH}`, HOME: w.base, CLAUDE_CONFIG_DIR: config, TMPDIR: os.tmpdir() }, input, encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
-    return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason : null;
+    return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason || null : null;
   };
   assert.match(say('git push origin HEAD:main', 'product') || '', /would update main of the product repository/);
   assert.equal(say('git push origin HEAD:main', 'project'), null);
@@ -283,4 +289,100 @@ test('the reader says which folders cd was given before a call, and lists the wo
   const at = (c) => readCalls(c).calls.map((w) => w.cds || []);
   assert.deepEqual(at('cd a && x; (cd b; y); z; cd; w; cd - ; v').slice(0, 12).filter((x) => x.length), [['a'], ['a', 'b'], ['a'], ['a', '~'], ['a', '~', '-']]);
   assert.deepEqual(readCalls('cd a && (x; y)').calls, [['cd', 'a'], ['x'], ['y']]);
+});
+
+// ---- the tests before the push ----
+// a builder's clone on its own branch with one commit of product code; pass() records a run of a head
+function tested() {
+  const w = world();
+  const p = path.join(w.dir('builder-1'), 'product');
+  git(p, 'checkout', '-qb', 'team/builder-1');
+  const commit = (file, body = 'x\n') => { fs.mkdirSync(path.dirname(path.join(p, file)), { recursive: true }); fs.writeFileSync(path.join(p, file), body); git(p, 'add', '-A'); git(p, 'commit', '-qm', file); return git(p, 'rev-parse', 'HEAD'); };
+  const folder = K.folderOf(process.env, `dir:${w.productBare}`);
+  const record = (head, over = {}) => K.write(folder, { head, head_tree: git(p, 'rev-parse', `${head}^{tree}`), tree: `t${head.slice(1)}`, base: git(p, 'rev-parse', 'origin/main'), result: 'pass', failed: [], at: new Date().toISOString(), ...over });
+  return { ...w, p, commit, folder, record };
+}
+const PUSH = 'git push origin HEAD:team/builder-1';
+
+test('a push of product code whose head has no pass is refused with the command to run, once this host has a pass for the product', () => {
+  const w = tested();
+  const one = w.commit('src/a.js');
+  assert.equal(w.pre(PUSH), null, 'no pass on this host yet');
+  assert.match(w.told(PUSH) || '', /no tests of .* are on record.*check\.js run/s, 'it is told what is coming');
+  w.record(one);
+  assert.equal(w.pre(PUSH), null);
+  assert.equal(w.told(PUSH), null);
+  const two = w.commit('src/b.js');
+  for (const c of [PUSH, 'git push origin HEAD', 'git push', 'git push -u origin team/builder-1', 'git push origin HEAD:team/$NAME', `git push origin ${two}:refs/heads/team/x`]) {
+    const r = w.pre(c) || '';
+    assert.match(r, new RegExp(`^no passing test run of ${two.slice(0, 12)}`), c);
+    assert.match(r, new RegExp(`\`node [^\`]*check\\.js run --in ${w.p}\``), c);
+  }
+  // another commit than the one checked out is named
+  git(w.p, 'checkout', '-q', '--detach', one);
+  assert.match(w.pre('git push origin team/builder-1') || '', new RegExp(`check\\.js run ${two} --in`));
+  git(w.p, 'checkout', '-q', 'team/builder-1');
+  w.record(two, { result: 'fail', failed: ['broken thing (t/b.test.js)'] });
+  assert.match(w.pre(PUSH) || '', /failed.*broken thing/s);
+});
+
+test('the same files under another commit count, and a pass stands when only main moved, which is said', () => {
+  const w = tested();
+  const one = w.commit('src/a.js');
+  w.record(one);
+  git(w.p, 'commit', '-q', '--amend', '-m', 'better words');
+  assert.notEqual(git(w.p, 'rev-parse', 'HEAD'), one);
+  assert.equal(w.pre(PUSH), null);
+  assert.equal(w.told(PUSH), null);
+  const seed = path.join(w.base, 'product-repo-seed');
+  fs.writeFileSync(path.join(seed, 'later.txt'), 'x'); git(seed, 'add', '-A'); git(seed, 'commit', '-qm', 'later'); git(seed, 'push', '-q', 'origin', 'main');
+  git(w.p, 'fetch', '-q');
+  assert.equal(w.pre(PUSH), null);
+  assert.match(w.told(PUSH) || '', /main has moved since/);
+  // main merged into the branch makes the very files that were tested
+  git(w.p, 'merge', '-q', '--no-edit', 'origin/main');
+  assert.match(w.pre(PUSH) || '', /no passing test run/);
+  w.record(one, { tree: git(w.p, 'rev-parse', 'HEAD^{tree}') });
+  assert.equal(w.pre(PUSH), null);
+});
+
+test('what is free stays free: the plan, wip branches, deletes, tags, and documents the team does not test', () => {
+  const w = tested();
+  w.record(w.commit('src/a.js'));
+  const two = w.commit('src/b.js');
+  git(w.p, 'tag', 'v1');
+  for (const c of ['git push origin HEAD:wip/x', 'git push origin HEAD:refs/heads/wip/x', 'git push origin --delete team/x', 'git push origin :team/x', 'git push --tags', 'git push origin v1', 'git push origin HEAD:refs/tags/v2', 'git push --dry-run origin HEAD:team/x', 'git push origin origin/main:refs/heads/team/fresh']) assert.equal(w.pre(c), null, c);
+  assert.equal(w.pre('git push origin HEAD:team/builder-1', { at: 'project' }), null, 'the plan');
+  assert.ok(w.pre('git push origin HEAD:wip/x HEAD:team/x'), 'one of two is not free');
+  git(w.p, 'checkout', '-q', '-b', 'team/docs', 'origin/main');
+  w.commit('docs/a.md');
+  assert.equal(w.pre('git push origin HEAD'), null);
+  assert.equal(w.told('git push origin HEAD'), null);
+  fs.writeFileSync(w.teamFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(w.teamFile, 'utf8')), tested_docs: ['docs/**'] }));
+  assert.match(w.pre('git push origin HEAD') || '', /no passing test run/);
+  assert.ok(two);
+});
+
+test('a commit made by the command that pushes it cannot have been tested', () => {
+  const w = tested();
+  w.record(w.commit('src/a.js'));
+  assert.equal(w.pre(PUSH), null);
+  for (const c of [`git commit -am x && ${PUSH}`, `git merge origin/main && ${PUSH}`, `git add -A; git commit -m x; ${PUSH}`]) assert.match(w.pre(c) || '', /makes a commit and pushes it/, c);
+  for (const c of ['git commit -am x && git push origin HEAD:wip/x', `cd ../project && git commit --allow-empty -m x; cd ../product && ${PUSH}`, `git fetch && ${PUSH}`]) assert.equal(w.pre(c), null, c);
+});
+
+test('where the tooling cannot run the push goes with a warning on record; a head the Delivery Manager allowed goes and says so', () => {
+  const W = require(path.join(S, 'lib', 'warnings.js'));
+  const w = tested();
+  w.record(w.commit('src/a.js'));
+  const two = w.commit('src/b.js');
+  w.record(two, { result: 'cannot', why: 'no sandbox can be made here' });
+  assert.equal(w.pre(PUSH), null);
+  assert.match(w.told(PUSH) || '', /Not checked, since the tests could not run on this host \(no sandbox can be made here\)/);
+  assert.equal(W.list(w.root).filter((x) => x.kind === W.UNCHECKED).length, 1);
+  const three = w.commit('src/c.js');
+  assert.ok(w.pre(PUSH));
+  K.allow(w.folder, { head: three, reason: 'the runner is broken', by: 'delivery-lead', at: new Date().toISOString() });
+  assert.equal(w.pre(PUSH), null);
+  assert.match(w.told(PUSH) || '', /delivery-lead allowed.*the runner is broken/);
 });
