@@ -495,6 +495,15 @@ counting fail raises the andon (the mechanical pause below) with no owner step. 
 lists the open reality checks. The run's minutes cap is the checker's brief, not yet measured by the
 script.
 
+**Where a check ran.** Every new evidence row holds `machine`, `ran` and `planned_as`, and `evidence.js check`
+says them beside each result. A row written by `verify-run.js` names the checker's machine (the host name
+`team.json` gives that role) and what ran: `checkout of <commit>`, `installed <version>, commit <sha>`, both, or
+neither. Which of these the check is about is declared with the step, `reality-check.js refine ...
+--planned-as checkout|installed|both|neither` (`"planned_as"` in a `--from` file); a new command is declared
+again. For a step declared `installed` or `both`, a runner whose own copy is at another commit than the deployed
+one records nothing and uses up no try: record the deploy again, and every criterion is checked again. What cannot
+be told reads `not known`; rows from before read `where it ran: not recorded` and count as before.
+
 **Command-line surfaces.** A surface declared with `"command_line": true` (a CLI, a library, a service
 driven by commands) has no screen, so the Reality Checker checks it with
 `verify-run.js run <bead> --criterion <n>` (the Reality Checker's only: the script refuses every other role).
