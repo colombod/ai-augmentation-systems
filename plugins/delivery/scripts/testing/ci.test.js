@@ -28,12 +28,14 @@ test('the workflow runs no test outside ci.js, and runs it with both clocks', { 
   const lines = runLines(fs.readFileSync(WORKFLOW, 'utf8'));
   const own = `node ${path.relative(ROOT, path.join(__dirname, 'ci.js')).split(path.sep).join('/')} --clock both`;
   assert.equal(lines.filter((l) => l === own).length, 1, lines.join('\n'));
+  const installed = own.replace('--clock both', '--installed');
+  assert.equal(lines.filter((l) => l === installed).length, 1, lines.join('\n'));
   // a proof that needs a machine outside every seal, which the suite never has; no test of the plugin's own
   const yml = fs.readFileSync(WORKFLOW, 'utf8');
   assert.match(yml.slice(yml.indexOf('\n  check-proof:')), /timeout-minutes: 2\n    permissions:\n      contents: read\n/);
   const proof = own.replace('ci.js --clock both', 'check-proof.js');
   assert.equal(lines.filter((l) => l === proof).length, 1, lines.join('\n'));
-  for (const l of lines.filter((x) => x !== own && x !== proof)) assert.match(l, /^(?:sudo apt-get update -q && sudo apt-get install -y -q bubblewrap|git fetch [^&|;]*)$/, 'a step that installs or fetches; tests go in ci.js');
+  for (const l of lines.filter((x) => ![own, installed, proof].includes(x))) assert.match(l, /^(?:sudo apt-get update -q && sudo apt-get install -y -q bubblewrap|git fetch [^&|;]*)$/, 'a step that installs or fetches; tests go in ci.js');
 });
 
 test('check-proof.js, which the workflow runs on a clean machine, holds from inside a seal too, but for the isolation', () => {
@@ -50,5 +52,6 @@ test('ci.js: the clock ahead alone by default, both on request, named files with
   assert.deepEqual(say(['--clock', 'both']), ['seal-check.js', 'run-tests.js', 'run-tests.js --clock 2026-03-06T12:00:00Z']);
   assert.deepEqual(say(['--clock', 'now'], { sealed: true }), ['run-tests.js'], 'a seal cannot be checked from inside one');
   assert.deepEqual(say(['./a.test.js']), ['run-tests.js --clock 2026-03-06T12:00:00Z a.test.js']);
-  for (const bad of [['--clock', 'later'], ['--clock'], ['--test-name-pattern', 'x']]) assert.throws(() => stepsOf(bad, { now }), /usage/);
+  assert.deepEqual(say(['--installed']), ['run-tests.js --installed']);
+  for (const bad of [['--installed', './a.test.js'], ['--clock', 'later'], ['--clock'], ['--test-name-pattern', 'x']]) assert.throws(() => stepsOf(bad, { now }), /usage/);
 });

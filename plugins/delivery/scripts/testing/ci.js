@@ -7,16 +7,18 @@
 //            fails the day it is written, not on the 1st of the next month on every branch at once. The default, and
 //            what a builder's run uses: one pass, about ten minutes.
 //     now    the clock as it is. GitHub runs both.
+// ci.js --installed runs the suite from a copy laid out as an install instead (installed-copy.js), GitHub's other job.
 // The first step that fails ends it.
 const path = require('path');
 const { spawnSync } = require('child_process');
 
 const AHEAD_DAYS = 45;
-const USAGE = 'usage: ci.js [--clock ahead|now|both] [<test file>...]';
+const USAGE = 'usage: ci.js [--clock ahead|now|both] [<test file>...] | ci.js --installed';
 const at = (name) => path.join(__dirname, name);
 
 // [{ args, clock }]: what node is run with
 function stepsOf(argv, { now = new Date(), sealed = Boolean(process.env.DELIVERY_SEAL_ACTIVE) } = {}) {
+  if (argv.length === 1 && argv[0] === '--installed') return [{ args: [at('run-tests.js'), '--installed'] }];
   let which = 'ahead';
   const files = [];
   for (let i = 0; i < argv.length; i++) {

@@ -8,7 +8,7 @@
 //       with no story file has the criteria it states pinned (metadata.criteria_hash); after its deploy they
 //       change only under the owner's record (--owner-record), which voids the evidence recorded before it
 //   reality-check.js refine <bead> [--criterion <n> (--step <k> | --add-step) | --setup <k>]
-//       [--action ..] [--expect ..] [--command ..] [--match .. [--literal|--regex] [--sample ..]] [--as-role|--no-as-role] [--dry-run|--no-dry-run '<why>'] [--capture a,b] [--pass-rule ..] [--account <name>] [--read-on-screen ..]
+//       [--action ..] [--expect ..] [--command ..] [--match .. [--literal|--regex] [--sample ..]] [--as-role|--no-as-role] [--planned-as checkout|installed|both|neither] [--dry-run|--no-dry-run '<why>'] [--capture a,b] [--pass-rule ..] [--account <name>] [--read-on-screen ..]
 //       [--precondition <o-id>]   Delivery Manager: edit the shared script (the only way to change it). A match
 //       is literal text unless --regex makes it a pattern; one holding regex characters needs --literal or
 //       --regex; --sample is output it must be found in (lib/match-mode.js)
@@ -30,9 +30,13 @@ const MM = require('./lib/match-mode.js');
 const { tupleOf, TUPLE } = require('./lib/surface.js');
 const { whoAmI, gateInputs, writerProblem, ownerRecord, recordChecker, citedFrom, whose, EVIDENCE_WRITERS } = require('./lib/gate-context.js');
 
-const USAGE = 'usage: reality-check.js plan <bead> [--attempts <n>] [--minutes <n>] [--owner-record dec-...] | refine <bead> --from <file> [--unchecked <why>] | refine <bead> [--criterion <n> (--step <k>|--add-step) | --setup <k>] [--unchecked <why>] [--action ..] [--expect ..] [--command ..] [--match .. [--literal|--regex] [--sample ..]] [--as-role|--no-as-role] [--dry-run|--no-dry-run <why>] [--capture a,b] [--pass-rule ..] [--account <name>] [--read-on-screen ..] [--precondition <o-id>] | show <bead> | run-record <bead> --criterion <n> --result pass|fail --artifact <path> --observed-version <v> [--host h] [--app a] [--mode m] [--install-artifact x]\n  a --match is literal text by default (found with String.includes); one holding a regex character needs --literal (as written) or --regex (a pattern); --sample <output> refuses a match not found in it';
+const USAGE = 'usage: reality-check.js plan <bead> [--attempts <n>] [--minutes <n>] [--owner-record dec-...] | refine <bead> --from <file> [--unchecked <why>] | refine <bead> [--criterion <n> (--step <k>|--add-step) | --setup <k>] [--unchecked <why>] [--action ..] [--expect ..] [--command ..] [--match .. [--literal|--regex] [--sample ..]] [--as-role|--no-as-role] [--planned-as checkout|installed|both|neither] [--dry-run|--no-dry-run <why>] [--capture a,b] [--pass-rule ..] [--account <name>] [--read-on-screen ..] [--precondition <o-id>] | show <bead> | run-record <bead> --criterion <n> --result pass|fail --artifact <path> --observed-version <v> [--host h] [--app a] [--mode m] [--install-artifact x]\n  a --match is literal text by default (found with String.includes); one holding a regex character needs --literal (as written) or --regex (a pattern); --sample <output> refuses a match not found in it';
 const VALUE = ['--criterion', '--result', '--artifact', '--observed-version', '--attempts', '--minutes', '--project', '--host', '--app', '--mode', '--install-artifact',
-  '--step', '--setup', '--action', '--expect', '--command', '--match', '--sample', '--capture', '--pass-rule', '--account', '--read-on-screen', '--precondition', '--from', '--owner-record', '--unchecked', '--no-dry-run'];
+  '--step', '--setup', '--action', '--expect', '--command', '--match', '--sample', '--capture', '--pass-rule', '--account', '--read-on-screen', '--precondition', '--from', '--owner-record', '--unchecked', '--no-dry-run', '--planned-as'];
+// what a step's check is about, as the Delivery Manager declares it: a command's text does not tell which copy runs
+const PLANNED_AS = ['checkout', 'installed', 'both', 'neither'];
+// a new command is declared afresh
+const declareAfresh = (step, command) => { if (step.command !== command) delete step.planned_as; };
 // a test account is named, never given: anything that looks like a password or token is refused
 const SECRETISH = /pass(?:word|wd)?|secret|token|api[_-]?key|[:=]\S|\b[A-Za-z0-9+/_-]{24,}\b/i;
 const DEFAULT_CAP = { attempts: 2, minutes: 30 };
@@ -330,7 +334,7 @@ function citedElsewhere(root, hash, { bead, criterion, sha }) {
   return null;
 }
 
-function runRecord(who, store, id, a, { cwd, env, now, verifyRecord }) {
+function runRecord(who, store, id, a, { cwd, env, now, verifyRecord, where }) {
   const wp = writerProblem(who, EVIDENCE_WRITERS);
   if (wp) return refuse(wp);
   if (!a.criterion || !['pass', 'fail'].includes(a.result) || !a.artifact || !a.observed_version) return { code: 2, out: USAGE };
@@ -375,7 +379,9 @@ function runRecord(who, store, id, a, { cwd, env, now, verifyRecord }) {
   const argv = ['add', id, '--criterion', String(n), '--result', a.result, '--surface', script.surface.id, '--sha', m.deployed_sha, '--run', `${script.id}#${capture.path}`];
   // the tuple observed is the script's (what was set up), overridden by what the checker saw
   for (const k of TUPLE) { const v = a[k] !== undefined ? a[k] : script.surface[k]; if (v !== undefined) argv.push(`--${k.replace('_', '-')}`, v); }
-  const r = require('./evidence.js').main(argv, { cwd, env, bd: store, now, verifyRecord, who, via: { by: LABEL, capture, observed_version: seen, step_hash: stepHash(group), overrides } });
+  // where: what verify-run.js saw as it ran; a row typed by hand has only what was declared
+  const declared = (group.steps || []).map((x) => x.planned_as).find(Boolean);
+  const r = require('./evidence.js').main(argv, { cwd, env, bd: store, now, verifyRecord, who, via: { where: where || (declared ? { planned_as: declared } : undefined), by: LABEL, capture, observed_version: seen, step_hash: stepHash(group), overrides } });
   const out = [r.out.replace(/^evidence\.js: /, 'reality-check.js: ')];
   if (retry && r.row) {
     const w = W.record(who.root, { kind: 'reality-retry', rule: 'R-33', bead: id, detail: `criterion ${n} run again on ${String(m.deployed_sha).slice(0, 12)} after a fail, with no new deploy`, raisedBy: who.instance, instance: who.instance, now });
@@ -398,6 +404,7 @@ function refine(who, id, a, at, cwd, check = {}) {
   if (a.unchecked !== undefined && !String(a.unchecked).trim()) return refuse('--unchecked needs the reason the command is saved without its check');
   if (a.no_dry_run !== undefined && !reasonOk(a.no_dry_run)) return refuse(NO_REASON);
   if (a.no_dry_run !== undefined && a.dry_run) return refuse('--dry-run and --no-dry-run contradict each other: give one');
+  if (a.planned_as !== undefined && !PLANNED_AS.includes(a.planned_as)) return refuse(`--planned-as is ${PLANNED_AS.join(', ')}, not ${JSON.stringify(a.planned_as)}`);
   if (a.from !== undefined) return refineFrom(who, id, s, a, at, cwd, check);
   let touched = null;
   let matchLine = null;
@@ -411,9 +418,11 @@ function refine(who, id, a, at, cwd, check = {}) {
     if (a.command !== undefined) {
       const v = require('./lib/launcher.js').versionFree(a.command, who.root);
       if (v.problem) return v.problem;
+      declareAfresh(step, v.command);
       step.command = v.command;
       touched = step;
     }
+    if (a.planned_as !== undefined) step.planned_as = a.planned_as;
     // a match is literal text unless --regex says it is a pattern, and one holding regex characters is
     // refused until the refine says which (lib/match-mode.js); --sample proves it matches that output
     if (a.match !== undefined) {
@@ -514,9 +523,9 @@ const markUnchecked = (step, a, isFlagged) => { if (isFlagged && a.unchecked !==
 // as data. The whole file is checked before anything is written, so a bad entry changes nothing.
 // match_mode (literal or regex) says how match is read, as --literal and --regex do; sample, when given,
 // is output the match must be found in (lib/match-mode.js).
-const FROM_KEYS = new Set(['command', 'match', 'match_mode', 'sample', 'step', 'as_role', 'dry_run', 'dry_run_why']);
+const FROM_KEYS = new Set(['command', 'match', 'match_mode', 'sample', 'step', 'as_role', 'dry_run', 'dry_run_why', 'planned_as']);
 function refineFrom(who, id, s, a, at, cwd = process.cwd(), check = {}) {
-  const other = ['criterion', 'step', 'setup', 'add_step', 'command', 'match', 'regex', 'literal', 'sample', 'action', 'expect', 'as_role', 'dry_run', 'no_dry_run', 'capture', 'pass_rule', 'account', 'read_on_screen', 'precondition'].find((k) => a[k] !== undefined);
+  const other = ['criterion', 'step', 'setup', 'add_step', 'command', 'match', 'regex', 'literal', 'sample', 'action', 'expect', 'as_role', 'dry_run', 'no_dry_run', 'capture', 'pass_rule', 'account', 'read_on_screen', 'precondition', 'planned_as'].find((k) => a[k] !== undefined);
   if (other) return { code: 2, out: `reality-check.js: --from takes no other option (got --${other.replace(/_/g, '-')}); run that refine on its own` };
   let text;
   try { text = fs.readFileSync(path.resolve(cwd, a.from), 'utf8'); } catch (e) { return refuse(`cannot read ${a.from} (${e.code || e.message})`); }
@@ -542,6 +551,7 @@ function refineFrom(who, id, s, a, at, cwd = process.cwd(), check = {}) {
     if (e.dry_run !== undefined && typeof e.dry_run !== 'boolean') return refuse(`${a.from}: criterion ${n}: dry_run must be true or false`);
     if (e.dry_run === false && !reasonOk(e.dry_run_why)) return refuse(`${a.from}: criterion ${n}: ${NO_REASON.replace('--no-dry-run needs', 'dry_run false needs, in dry_run_why,')}`);
     if (e.dry_run !== false && e.dry_run_why !== undefined) return refuse(`${a.from}: criterion ${n}: dry_run_why goes with "dry_run": false`);
+    if (e.planned_as !== undefined && !PLANNED_AS.includes(e.planned_as)) return refuse(`${a.from}: criterion ${n}: planned_as is ${PLANNED_AS.join(', ')}, not ${JSON.stringify(e.planned_as)}`);
     const v = require('./lib/launcher.js').versionFree(e.command, who.root);
     if (v.problem) return refuse(`${a.from}: criterion ${n}: ${v.problem}`);
     e.command = v.command;
@@ -560,6 +570,8 @@ function refineFrom(who, id, s, a, at, cwd = process.cwd(), check = {}) {
   const CC = require('./lib/check-command.js');
   const dryLines = [];
   for (const { n, step, e } of plan) {
+    declareAfresh(step, e.command);
+    if (e.planned_as !== undefined) step.planned_as = e.planned_as;
     step.command = e.command;
     step.match = e.match;
     step.match_mode = e.match_mode;
@@ -579,7 +591,7 @@ function refineFrom(who, id, s, a, at, cwd = process.cwd(), check = {}) {
 // open reality-check beads, for /delivery:team
 const pending = (beads) => (beads || []).filter((b) => (b.labels || []).includes(LABEL) && b.status !== 'closed');
 
-function main(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyRecord, who: given, pluginRoot } = {}) {
+function main(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyRecord, who: given, pluginRoot, where } = {}) {
   const a = parse(argv);
   const [cmd, id] = a._;
   if (!['plan', 'refine', 'show', 'run-record'].includes(cmd) || !id) return { code: 2, out: USAGE };
@@ -593,7 +605,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyRec
   const at = now || new Date().toISOString();
   if (cmd === 'plan') return plan(who, store, id, a, at, verifyRecord);
   if (cmd === 'refine') return refine(who, id, a, at, cwd, pluginRoot ? { pluginRoot } : {});
-  return runRecord(who, store, id, a, { cwd, env, now: at, verifyRecord });
+  return runRecord(who, store, id, a, { cwd, env, now: at, verifyRecord, where });
 }
 
 module.exports = { main, stepHash, normCommand, buildScript, readScript, writeScript, dispatch, pending, scriptRel, artifactsRel, asRoleProblem, versionedSteps, DEFAULT_CAP, LABEL };

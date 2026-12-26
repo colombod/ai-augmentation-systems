@@ -11,6 +11,7 @@
 // through the shell in the current directory, in the same seal with the same caps, guard, signal
 // handling and cleanup: a product's own test_command, whatever its language (Copilot on #117). One
 // word after -- is a shell line as written (`-- 'npm ci && npm test'`); several are quoted one by one.
+// `run-tests.js --installed` runs the suite from a copy laid out as an install (installed-copy.js), sealed the same way.
 const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -34,7 +35,8 @@ function testFiles(root) {
       else if (e.name.endsWith('.test.js')) files.push(p);
     }
   })(path.join(root, 'scripts'));
-  for (const e of fs.readdirSync(path.join(root, 'hooks', 'scripts'))) if (e.endsWith('.test.js')) files.push(path.join(root, 'hooks', 'scripts', e));
+  const hooks = path.join(root, 'hooks', 'scripts');
+  if (fs.existsSync(hooks)) for (const e of fs.readdirSync(hooks)) if (e.endsWith('.test.js')) files.push(path.join(hooks, e));
   // the role evaluation harness's own tests (evals/*.test.js; they call no model)
   const evals = path.join(root, 'evals');
   if (fs.existsSync(evals)) for (const e of fs.readdirSync(evals)) if (e.endsWith('.test.js')) files.push(path.join(evals, e));
@@ -96,15 +98,21 @@ function splitArgs(argv) {
   let command = null;
   let keepNetwork = false;
   let runnerFile = null;
+  let installed = false;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--') { command = argv.slice(i + 1); break; }
     if (argv[i] === KEEP_NETWORK) keepNetwork = true;
     else if (argv[i].startsWith(RUNNER_FILE)) runnerFile = argv[i].slice(RUNNER_FILE.length);
+    else if (argv[i] === '--installed') installed = true;
     else if (argv[i].startsWith(ISOLATE)) isolate = argv[i].slice(ISOLATE.length);
     else if (argv[i].startsWith(READ_PATH)) read.push(argv[i].slice(READ_PATH.length));
     else if (argv[i] === '--clock') clock = argv[++i];
     else if (argv[i].startsWith('--clock=')) clock = argv[i].slice('--clock='.length);
     else rest.push(argv[i]);
+  }
+  if (installed) {
+    if (command !== null || rest.length || keepNetwork || isolate !== null || read.length) throw new Error('--installed runs the whole suite: no command and no other argument, but --clock');
+    command = [process.execPath, path.join(__dirname, 'installed-copy.js')];
   }
   if (clock !== null && !Number.isFinite(Date.parse(clock))) throw new Error(`--clock needs a date, got ${JSON.stringify(clock)}`);
   if (command !== null && !command.length) throw new Error('-- needs the command to run after it');
@@ -113,7 +121,7 @@ function splitArgs(argv) {
   if (runnerFile !== null && command === null) throw new Error(`${RUNNER_FILE}<file> goes with -- <command>`);
   if (isolate !== null && (command === null || !path.isAbsolute(isolate))) throw new Error(`${ISOLATE}<absolute checkout> goes with -- <command>`);
   if (read.length && isolate === null) throw new Error(`${READ_PATH} goes with ${ISOLATE}`);
-  const kept = { ...(runnerFile !== null ? { runnerFile } : {}), ...(keepNetwork ? { keepNetwork: true } : {}), ...(isolate !== null ? { isolate: { checkout: isolate, read } } : {}) };
+  const kept = { ...(runnerFile !== null ? { runnerFile } : {}), ...(installed ? { installed: true } : {}), ...(keepNetwork ? { keepNetwork: true } : {}), ...(isolate !== null ? { isolate: { checkout: isolate, read } } : {}) };
   return command === null ? { clock, rest } : { clock, rest, command, ...kept };
 }
 
@@ -135,6 +143,9 @@ function keepNetworkProblem(command, { parent = parentScript(), callers = ['revi
   return null;
 }
 
+// whether a run is this plugin's own suite: --installed runs it too, though as a command
+const ownSuite = ({ command, installed }) => !command || Boolean(installed);
+
 // the shell line a command runs as: one word as written, several quoted one by one
 const shellQuote = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${String(s).replace(/'/g, "'\\''")}'`);
 const shellLine = (command) => (command.length === 1 ? command[0] : command.map(shellQuote).join(' '));
@@ -149,7 +160,7 @@ function clockEnv(clock, env) {
   return { TEST_CLOCK_OFFSET_MS: String(Date.parse(clock) - realNow), NODE_OPTIONS: opts.includes(preload) ? opts : `${opts} ${preload}`.trim() };
 }
 
-module.exports = { cleanEnv, testFiles, splitArgs, clockEnv, shellLine, NAMED_FILES_ONLY };
+module.exports = { cleanEnv, testFiles, ownSuite, splitArgs, clockEnv, shellLine, NAMED_FILES_ONLY };
 
 // ---- the sealed run (hjx, dec-chief-of-staff-000014) ----
 // A run leaves nothing in the host's /tmp, whatever happens to it. The suite runs inside bubblewrap
@@ -390,7 +401,7 @@ if (require.main === module && process.argv[2] === NAMED_FILES_ONLY) {
   // repositories in them each run, which filled a 39 GB disk over a day of runs. The suite gets a
   // temporary directory of its own, removed when it ends.
   const os = require('os');
-  const { clock, rest, command, keepNetwork, isolate, runnerFile } = splitArgs(process.argv.slice(2));
+  const { clock, rest, command, installed, keepNetwork, isolate, runnerFile } = splitArgs(process.argv.slice(2));
   if (runnerFile) fs.writeFileSync(runnerFile, JSON.stringify({ pid: process.pid, start: require('../lib/run-queue.js').startOf(process.pid) }));
   const cap = caps(process.env);
   const named = command ? [] : namedFiles(rest);
@@ -462,7 +473,7 @@ if (require.main === module && process.argv[2] === NAMED_FILES_ONLY) {
   // this plugin's own suite never runs on the host's network, whatever path or command started it: in a seal
   // that kept the network for another product's command, it stops here. The run the owner recorded as
   // unsealed is the one named exception, and it carries the mark the directory client reads.
-  if (!command && (sealed || inSeal)) {
+  if (ownSuite({ command, installed }) && (sealed || inSeal)) {
     const net = networkProblem();
     if (net) refuse(`this plugin's test suite runs only in a private network, and ${net}`);
   }
