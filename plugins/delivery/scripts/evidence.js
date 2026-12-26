@@ -52,6 +52,8 @@ function done(bead, inp) {
   const d = G.doneCheck({ story: inp.checkStory, bead, rows: inp.rows, surface: inp.surface, noSurface: inp.noSurface, instances: inp.instances, recordOk: inp.recordOk, script: inp.checkScript });
   // beside a row that cites a record of the other project: which one (gate-context.js whose)
   const whose = (rowId) => { const r = rowId && inp.rows.find((x) => x.id === rowId); const w = r && r.record && inp.recordOk && inp.recordOk.whose ? inp.recordOk.whose(r.record) : ''; return w && `, ${r.record}${w}`; };
+  // the row a line rests on, passed or failed, says where it ran
+  for (const c of d.criteria) { const id = c.row || (/^(ev-\S+) is a /.exec(c.why || '') || [])[1]; const row = id && inp.rows.find((r) => r.id === id); if (row) c.where = whereText(row); }
   for (const x of [d, ...d.criteria]) { const w = whose(x.cut || x.row || x.waiver); if (w) x.whose = w; }
   return d;
 }
@@ -87,11 +89,17 @@ function syncVerified(store, bead, inp, { root, again = false } = {}) {
   return d;
 }
 
+// which machine a row ran on and what ran, in plain words; a row from before these were recorded says so
+function whereText(row) {
+  if (row.machine === undefined) return 'where it ran: not recorded';
+  return `${row.machine === 'not known' ? 'machine not known' : `ran on this machine (${row.machine})`}; what ran: ${row.ran}; planned as ${row.planned_as}`;
+}
+
 function doneText(d) {
   if (d.problem) return d.problem;
   if (d.cut) return `cut (${d.cut}${d.whose || ''}): closes without verification`;
   if (d.empty) return 'the story has no acceptance criteria';
-  return d.criteria.map((c) => `criterion ${c.n}: ${c.row ? `pass ${c.row}${c.note ? `, ${c.note}` : ''}` : c.waiver ? `waived ${c.waiver}` : c.why}${c.whose || ''}`).join('\n') + (d.ok ? '\nall criteria verified: state-verified' : '');
+  return d.criteria.map((c) => `criterion ${c.n}: ${c.row ? `pass ${c.row}${c.note ? `, ${c.note}` : ''}` : c.waiver ? `waived ${c.waiver}` : c.why}${c.whose || ''}${c.where ? ` [${c.where}]` : ''}`).join('\n') + (d.ok ? '\nall criteria verified: state-verified' : '');
 }
 
 // the owner's record a row is about to cite: { bad } or { whose }, with the project it was taken from kept on the item
@@ -289,14 +297,14 @@ function run(argv, { cwd = process.cwd(), env = process.env, bd, storeFor, now, 
   // R-33: a criterion verified on the surface counts from the Reality Checker's run, or on the owner's record
   if (a.record) { const { bad } = citedRecord(who, bead, a.record, verifyRecord, store); if (bad) return refuse(bad); }
   if (!why && !via && !a.record && G.byRealityCheck(c, inp.surface)) { why = `criterion ${c.n} is verified by a reality check (R-33): reality-check.js plan ${id}, then the Reality Checker runs it; or cite the owner's record (--record dec-...)`; gate = 'R-33'; }
-  const row = record(store, who.root, id, { type: 'row', criterion: c.n, criterion_hash: G.criterionHash(c), result: a.result, surface: a.surface, tuple: observed, sha: a.sha, run: a.run || null, by, actor, at, arm: why ? 'side' : 'main', ...(why ? { why } : {}), ...(a.record ? { record: a.record } : {}), ...(via ? { via: via.by, capture: via.capture, observed_version: via.observed_version, ...(via.step_hash ? { step_hash: via.step_hash } : {}), ...(via.overrides && via.overrides.length ? { dry_run_overrides: via.overrides } : {}) } : {}) }, m.evidence_head);
+  const row = record(store, who.root, id, { type: 'row', criterion: c.n, criterion_hash: G.criterionHash(c), result: a.result, surface: a.surface, tuple: observed, sha: a.sha, run: a.run || null, by, actor, at, arm: why ? 'side' : 'main', machine: 'not known', ran: 'not known', planned_as: 'not known', ...((via && via.where) || {}), ...(why ? { why } : {}), ...(a.record ? { record: a.record } : {}), ...(via ? { via: via.by, capture: via.capture, observed_version: via.observed_version, ...(via.step_hash ? { step_hash: via.step_hash } : {}), ...(via.overrides && via.overrides.length ? { dry_run_overrides: via.overrides } : {}) } : {}) }, m.evidence_head);
   if (why) return { ...refuse(`not verification of ${id} (${gate}): ${why}. Kept as side arm ${row.id}.`), row };
   const d = syncVerified(store, bead, { ...inp, rows: [...inp.rows, row] });
   const note = inp.noSurface ? '\nwarning: the story declares no customer surface, so the surface was not checked (R-09)' : '';
   return { code: 0, row, out: `${row.id}: criterion ${c.n} ${a.result} at ${a.sha}${note}${headNote(row)}\n${doneText(d)}` };
 }
 
-module.exports = { main, done };
+module.exports = { main, done, whereText };
 
 if (require.main === module) {
   let r;

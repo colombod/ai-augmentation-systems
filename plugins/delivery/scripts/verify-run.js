@@ -10,6 +10,10 @@
 // decides pass or fail itself (exit 0, and the step's `match` pattern found in stdout when it has one),
 // and records the row through reality-check.js run-record, so every refusal there applies: the deployed
 // sha, the run cap, a capture that backs one run. The agent running this never types a result.
+// Every row says which machine ran it and what ran: the checker's host as team.json records it, the checkout's commit,
+// and the version and commit of the plugin folder this runner uses. Which of the two the check is about is the Delivery
+// Manager's declaration (refine --planned-as). For a step about the installed plugin (installed, both), a runner on
+// another commit than the deployed one records nothing.
 // A step that is a dry run (declared, or by its flags: lib/check-command.js dryRun) is not run and not recorded as a
 // pass or a fail: the story bead gets one note that the criterion was not run and needs a real run.
 //
@@ -112,10 +116,39 @@ function stepEnv(env, who, step) {
 const CAPTURE_HEAD = 64 * 1024;
 const clip = (t) => (t.length > CAPTURE_MAX ? `${t.slice(0, CAPTURE_HEAD)}\n[truncated: ${t.length - CAPTURE_MAX} characters not kept here]\n${t.slice(CAPTURE_HEAD - CAPTURE_MAX)}` : t);
 
+// The version and commit of the plugin folder this runner uses, each 'not known' where nothing says it. The commit is
+// Claude Code's own record of that folder; git is not asked, since a folder that is no checkout would answer with a
+// repository around it.
+function installedCopy(pluginRoot, env) {
+  const TV = require('./lib/team-versions.js');
+  const real = (p) => { try { return fs.realpathSync(p); } catch (e) { return path.resolve(p); } };
+  const manifest = TV.readJson(path.join(pluginRoot, '.claude-plugin', 'plugin.json')).value;
+  const config = env.CLAUDE_CONFIG_DIR || path.join(env.HOME || os.homedir(), '.claude');
+  const mine = (TV.installs(config).entries || []).filter((e) => e.installPath && e.sha && real(e.installPath) === real(pluginRoot))
+    .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))[0];
+  return { version: (manifest && manifest.version) || 'not known', commit: mine ? mine.sha : 'not known' };
+}
+
+// the host name team.json records for the checker who runs this
+function machineOf(who) {
+  try {
+    const i = require('./lib/manifest.js').expandInstances(who.team).find((x) => x.instance === who.instance);
+    return (i && i.role.host) || 'not known';
+  } catch (e) { return 'not known'; }
+}
+
+// what ran, in the words a row keeps: only what the step was declared to be about, never a guess at it
+function whatRan(plannedAs, checkout, installed) {
+  const of = { checkout: `checkout of ${checkout}`, installed: `installed ${installed.version}, commit ${installed.commit}` };
+  if (plannedAs === 'both') return `${of.checkout}; ${of.installed}`;
+  if (plannedAs === 'neither') return 'neither the checkout nor the installed plugin';
+  return of[plannedAs] || 'not known';
+}
+
 // operator.js's refusal without a role (its code, and the message's words); either names the fix
 const NO_ROLE = /not_allowed|no valid role marker|role dropped/;
 
-function run(who, store, bead, a, { cwd, env, now, spawn, verifyRecord }) {
+function run(who, store, bead, a, { cwd, env, now, spawn, verifyRecord, pluginRoot }) {
   const wp = writerProblem(who, ['reality-checker']);
   if (wp) return refuse(wp.replace("the Delivery Manager's", "the Reality Checker's"));
   const n = Number(a.criterion);
@@ -164,6 +197,12 @@ function run(who, store, bead, a, { cwd, env, now, spawn, verifyRecord }) {
   const attempts = (script.cap && script.cap.attempts) || RC.DEFAULT_CAP.attempts;
   const spent = G.readEvidence(who.root, bead).filter((r) => r.type === 'row' && r.via === 'reality-check' && r.arm !== 'side' && Number(r.criterion) === n && G.shaMatch(r.sha, sha));
   if (spent.length >= attempts) return refuse(`criterion ${n} already has ${spent.length} run(s) on ${sha.slice(0, 12)}, the script's cap.\nStop and message the Delivery Manager: a new run needs a new deploy or a new script`);
+  const plannedAs = step.planned_as || 'not known';
+  const installed = installedCopy(pluginRoot, env);
+  // compared once, before the run: an update installed beside this folder while the check runs changes nothing here
+  if (['installed', 'both'].includes(plannedAs) && installed.commit !== 'not known' && !G.shaMatch(installed.commit, sha)) {
+    return refuse(`criterion ${n} step ${step.n} is about the installed plugin, and this runner's copy (${installed.version}) is at commit ${installed.commit}, not the deployed ${sha}. Nothing is recorded and no try is used.\nMessage the Delivery Manager to record the deploy again (evidence.js state ${bead} deployed --sha <the installed commit>); every criterion is then checked again.`);
+  }
   const co = checkoutDeployed({ roleDir: who.roleDir, team: who.team, sha, bead, env, spawn });
   if (co.problem) return refuse(co.problem);
   const started = Date.now();
@@ -192,8 +231,8 @@ function run(who, store, bead, a, { cwd, env, now, spawn, verifyRecord }) {
   const dir = path.join(base, '.delivery', 'evidence', 'artifacts', bead);
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `verify-c${n}-${sha.slice(0, 7)}-${Date.parse(now) || started}.txt`);
-  fs.writeFileSync(file, [`$ ${step.command}`, `sha: ${co.sha}`, `repo: ${co.url}`, `at: ${now}`, `criterion: ${n} step ${step.n}`, step.match ? MM.describe(step.match, mode) : 'match: none', `as role: ${step.as_role ? who.instance : 'no'}`, ...(allowed ? [`dry run: ${allowed}`] : []), `result: ${pass ? 'pass' : 'fail'} (${why})`, '', '--- stdout ---', clip(stdout), '--- stderr ---', clip(String(r.stderr || '')), `--- exit ${code === null ? 'signal' : code} after ${Math.round((Date.now() - started) / 1000)}s ---`, ''].join('\n'));
-  const rec = RC.main(['run-record', bead, '--criterion', String(n), '--result', pass ? 'pass' : 'fail', '--artifact', file, '--observed-version', co.sha], { cwd, env, bd: store, now, verifyRecord, who });
+  fs.writeFileSync(file, [`$ ${step.command}`, `sha: ${co.sha}`, `repo: ${co.url}`, `machine: ${machineOf(who)}`, `runner's plugin: ${installed.version}, commit ${installed.commit}`, `planned as: ${plannedAs}`, `at: ${now}`, `criterion: ${n} step ${step.n}`, step.match ? MM.describe(step.match, mode) : 'match: none', `as role: ${step.as_role ? who.instance : 'no'}`, ...(allowed ? [`dry run: ${allowed}`] : []), `result: ${pass ? 'pass' : 'fail'} (${why})`, '', '--- stdout ---', clip(stdout), '--- stderr ---', clip(String(r.stderr || '')), `--- exit ${code === null ? 'signal' : code} after ${Math.round((Date.now() - started) / 1000)}s ---`, ''].join('\n'));
+  const rec = RC.main(['run-record', bead, '--criterion', String(n), '--result', pass ? 'pass' : 'fail', '--artifact', file, '--observed-version', co.sha], { cwd, env, bd: store, now, verifyRecord, who, where: { machine: machineOf(who), ran: whatRan(plannedAs, co.sha, installed), planned_as: plannedAs } });
   return { code: rec.code, out: `verify-run.js: criterion ${n} of ${bead}: \`${step.command}\` in verify/${bead}-${sha.slice(0, 12)} at ${co.sha}: ${pass ? 'pass' : 'fail'} (${why})${allowed ? `\nthe step is ${allowed}` : ''}${hint}\n${rec.out}`, row: rec.row };
 }
 
@@ -262,7 +301,7 @@ function probe(who, store, id, a, { env, now, spawn }) {
   return { code: 0, file, out: `verify-run.js: ${rel} at ${step.commit.slice(0, 12)} on ${id}: ${why}${owner}\ncapture: ${file}\nNext: ${next}` };
 }
 
-function main(argv, { cwd = process.cwd(), env = process.env, bd, now, who: given, spawn = spawnSync, verifyRecord } = {}) {
+function main(argv, { cwd = process.cwd(), env = process.env, bd, now, who: given, spawn = spawnSync, verifyRecord, pluginRoot = PLUGIN_ROOT } = {}) {
   let a;
   try { a = parse(argv); } catch (err) { return { code: 2, out: `verify-run.js: ${err.message}\n${USAGE}` }; }
   const [cmd, id] = a._;
@@ -273,7 +312,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, now, who: give
   if (!who.root) return { code: 2, out: 'verify-run.js: no project found; run it from the role directory' };
   const store = bd || require('./lib/bd.js').makeBd({ cwd: who.root });
   if (cmd === 'probe') return probe(who, store, id, a, { env, now: now || new Date().toISOString(), spawn });
-  return run(who, store, id, a, { cwd, env, now: now || new Date().toISOString(), spawn, verifyRecord });
+  return run(who, store, id, a, { cwd, env, now: now || new Date().toISOString(), spawn, verifyRecord, pluginRoot });
 }
 
 module.exports = { main, checkoutDeployed };
