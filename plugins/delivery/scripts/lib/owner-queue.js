@@ -30,7 +30,7 @@ const A_RELAY = /\b(?:open|go to|switch to)\b[^.;]{0,40}\bsession\b|\bchat\s+["â
 const A_REFUSAL = /denied by the Claude Code auto mode classifier/i;
 // A deny rule in the settings (usually the role folder's own), in Claude Code's words: no yes lifts it, so it is
 // nobody's owner step. The tool is named, so an ordinary sentence that says something was denied is no match
-const A_DENY_RULE = /\b[Pp]ermission to use (?:Bash|PowerShell|Edit|Write|Read|NotebookEdit|WebFetch|WebSearch|Skill|Agent|Glob|Grep|AskUserQuestion|PushNotification|SendUserFile|Monitor|mcp__[\w-]+)(?: with command\b[\s\S]*?)? has been denied\b|\bdenied by your permission settings\b/;
+const A_DENY_RULE = /\b[Pp]ermission to use (?:Bash|PowerShell|Edit|Write|Read|NotebookEdit|WebFetch|WebSearch|Skill|Agent|Glob|Grep|AskUserQuestion|PushNotification|SendUserFile|Monitor|mcp__[\w-]+)(?: with command\b[\s\S]*?)? has been denied\b|\bdirectory that is denied by your permission settings\b/;
 // either refusal may quote the other's words: the one that comes first is the refusal
 const byDenyRule = (text) => {
   const rule = String(text).search(A_DENY_RULE);

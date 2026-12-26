@@ -193,10 +193,9 @@ function judge(r, d = {}) {
   const twin = roots.some((x) => x !== root && names(x, teamAt(x)).some((n) => own.includes(n)));
   // words from before a damaged record was begun anew may have been used already: what it held is not all known
   let since = { since: 0, mark: null };
-  let renewed;
-  try { const rec = record(d); if (rec.damaged) return { refused: rec.damaged }; renewed = rec.renewed; if (renewed) since = latest([renewed], at(d)); } catch (err) { return { refused: first(err) }; }
+  try { const { damaged, renewed } = record(d); if (damaged) return { refused: damaged }; if (renewed) since = latest([renewed], at(d)); } catch (err) { return { refused: first(err) }; }
   // a further try is one of an opening made in this record, not of a stop that was carried over into it
-  const again = (key) => openings(d).some((o) => o.words_key === key && !(renewed && Date.parse(o.at) <= Date.parse(renewed.at)));
+  const again = (key) => openings(d).some((o) => o.words_key === key && !o.carried);
   return spoken(session, [{ mine, box: question({ ...r, ...mine, why: plainWhy(r.why), mark: since.mark }, d), says: (text) => saysIt(text, r.action, namesOf(team, instance), own), undated: since.mark && NO_DATE, boxOnly: twin && 'two projects here have that name' }], d, () => openings(d), (key) => (again(key) ? 0 : since.since));
 }
 const plainWhy = (why) => short(why.replace(/\s+/g, ' ').trim(), 200);

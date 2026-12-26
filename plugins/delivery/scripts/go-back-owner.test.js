@@ -772,6 +772,69 @@ test('no older answer counts after the record was begun anew: not the yes itself
   assert.equal(m.newest().code, 0);
 });
 
+// the owner's stop on record, by a yes typed 8 minutes ago; alter: what is done to its row, as text. A row that is none
+// stands before it when the row itself stays whole
+const STOP = { action: 'stop', role: 'product-manager', pid: SESSION, why: 'x' };
+function stopped(m, alter) {
+  m.typed('Break glass: stop the Product Manager of garden', {}, { ago: 8 * MIN });
+  const words = fs.readFileSync(m.file, 'utf8');
+  const ask = { ...STOP, project: m.s.roots.garden };
+  const j = BG.judge(ask, m.jobDeps());
+  assert.equal(j.ok, true, JSON.stringify(j));
+  const o = BG.open(j, ask, m.jobDeps());
+  BG.append(m.jobDeps(), { type: 'done', id: o.id, try: 1, at: iso(m.t - 7 * MIN), how: 'done', before: 'running', after: 'down' });
+  const [row, end] = fs.readFileSync(m.s.ledger, 'utf8').trim().split('\n');
+  const bad = alter(row);
+  put(m.s.ledger, `${bad === row ? '{"not": "a row"}\n' : ''}${bad}\n${end}\n`);
+  assert.ok(BG.record(m.jobDeps()).damaged, bad);
+  return { row: JSON.parse(row), judge: () => { fs.writeFileSync(m.file, words); return BG.judge(ask, m.jobDeps()); } };
+}
+const renewIt = (m) => { m.tap(RENEW, { ago: 0 }); const r = m.newest(); assert.equal(r.code, 0, r.out); assert.match(r.out, /begun anew/); };
+
+test('a stop in force survives damage to any field of its own row, name or value, wherever it still says which role is stopped and until when', () => {
+  const m = machine({ hours: 0 });
+  const start = [m.t, fs.readFileSync(m.file, 'utf8')];
+  const reset = () => { [m.t] = start; fs.writeFileSync(m.file, start[1]); fs.rmSync(path.dirname(m.s.ledger), { recursive: true, force: true }); };
+  const { row } = stopped(m, (r) => r);
+  // without one of these four the row names no stop any more, before the renewal as after it
+  const names = ['action', 'role', 'project', 'ends'];
+  assert.ok(['type', 'id', 'at', 'words_key', 'hash', 'prev', ...names].every((k) => k in row));
+  for (const k of Object.keys(row)) {
+    for (const part of ['name', 'value']) {
+      reset();
+      stopped(m, (text) => {
+        const r = JSON.parse(text);
+        const v = typeof r[k] === 'string' ? `~${r[k].slice(1)}` : 7e9;
+        return JSON.stringify(Object.fromEntries(Object.entries(r).map(([x, y]) => (x !== k ? [x, y] : part === 'name' ? [`~${x.slice(1)}`, y] : [x, v]))));
+      });
+      const before = held30(m);
+      assert.equal(Boolean(before), !names.includes(k), `${k} ${part}`);
+      renewIt(m);
+      assert.equal(held30(m), before, `${k} ${part}`);
+      if (before) assert.equal(BG.openings(m.jobDeps()).filter((o) => o.action === 'stop').length, 1, `${k} ${part}`);
+    }
+  }
+});
+
+test('two stops whose rows have lost their ids are both carried over', () => {
+  const m = machine({ hours: 0 });
+  for (const role of ['chief-of-staff', 'product-manager']) BG.append(m.jobDeps(), { type: 'open', action: 'stop', role, project: m.s.roots.garden, at: iso(m.t - 20 * MIN), ends: iso(m.t + 30 * MIN) });
+  put(m.s.ledger, `{"not": "a row"}\n${fs.readFileSync(m.s.ledger, 'utf8')}`);
+  renewIt(m);
+  for (const role of ['chief-of-staff', 'product-manager']) assert.match(BG.stoppedUntil(m.s.roots.garden, role, m.jobDeps()), /the owner stopped it/, role);
+});
+
+test('the answer that was used for a stop carried over does not count again, whatever its date became', () => {
+  for (const at of ['~026-', '9026-', null]) {
+    const m = machine({ hours: 0 });
+    const s = stopped(m, (row) => (at ? row.replace(/"at":"\d{4}-/, `"at":"${at}`) : row));
+    renewIt(m);
+    assert.match(held30(m), /the owner stopped it/);
+    const j = s.judge();
+    assert.deepEqual([j.ok, j.why], [undefined, "the owner's words are older than what was last done on this machine"], String(at));
+  }
+});
+
 test('no role begins the record anew on its own word, and the job alone decides', () => {
   const m = broken();
   const before = fs.readFileSync(m.s.ledger, 'utf8');
@@ -861,7 +924,7 @@ test('what stands in the way is said in plain words, with what the machine stays
   put(m.s.ledger, '{"not": "a row"}\n{"nor": "this"}\n');
   const st = m.run(['status']);
   assert.equal(st.code, 1);
-  assert.match(plain(st.out), /^The record of break glass is damaged, so what was done is not listed\. .*The owner says "install the newest" to put that right/);
+  assert.match(plain(st.out), /^The record of break glass is damaged, so what was done is not listed\. The owner says "install the newest" to put that right/);
   put(m.s.file, { version: '0.99.1', commit: m.s.old, opening: 'bg-1' });
   assert.match(plain(m.run(['status']).out), /^Which version this machine is held on cannot be read, so nothing is installed\. The owner says "install the newest" to put that right\.\nThe record/);
 });

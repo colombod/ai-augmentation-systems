@@ -446,7 +446,7 @@ test('459t.67: the permission check\'s refusal and ordinary steps that say "deni
     assert.equal(run(s.root, 'chief-of-staff', ['done', s.open()[0].id]).code, 0);
   }
   const root = project();
-  for (const what of ['Sign in again: the store denied our last request', 'Allow the camera: permission to use it has been denied on the phone', 'Permission to use location has been denied, so allow it']) {
+  for (const what of ['Sign in again: the store denied our last request', 'Allow the camera: permission to use it has been denied on the phone', 'Permission to use location has been denied, so allow it', 'Allow the microphone: it is denied by your permission settings on the phone']) {
     const r = run(root, 'chief-of-staff', ['add', '--kind', 'account', '--what', what, '--where', 'the Settings app on the phone', '--steps', 'Tap Privacy and allow the app']);
     assert.equal(r.code, 0, `${what}: ${r.out}`);
   }

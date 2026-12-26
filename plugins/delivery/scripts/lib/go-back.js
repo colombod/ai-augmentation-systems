@@ -140,9 +140,14 @@ function renew(rec, d) {
   const to = { ...d, ledger: file };
   BG.append(to, { type: 'renewed', at: iso(BG.at(d)), was: path.basename(aside), why: rec.broken });
   const bare = ({ hash, prev, tries, trying, last, how, done, closed, ...o }) => o;
+  const ids = new Set();
   for (const o of [...rec.list, ...rec.rest]) {
     if (o.action !== 'stop' || !(Date.parse(o.ends) > BG.at(d)) || typeof o.project !== 'string' || !BG.stoppedUntil(o.project, o.role, d)) continue;
-    BG.append(to, bare(o));
+    // each an opening of its own there, whatever became of its type and its id. carried: written here alone, and its words
+    // were used (lib/break-glass.js judge)
+    const id = typeof o.id === 'string' && !ids.has(o.id) ? o.id : `bg-${require('crypto').randomBytes(4).toString('hex')}`;
+    ids.add(id);
+    BG.append(to, { ...bare(o), type: 'open', id, carried: true });
     if (o.last) BG.append(to, bare(o.last));
   }
   return { file, to, swap: () => { fs.copyFileSync(real, aside); fs.renameSync(file, real); return () => { fs.copyFileSync(aside, `${real}.tmp`); fs.renameSync(`${real}.tmp`, real); }; } };
