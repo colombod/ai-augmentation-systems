@@ -40,6 +40,8 @@
       "check": "node plugins/delivery/scripts/testing/run-tests.js --test-name-pattern '^evidence.js|^before check: '",
       "name": "Verified shipping: evidence rows, the invocation ledger, the status report",
       "anchors": [
+        "plugins/delivery/scripts/testing/installed-copy.js",
+        "plugins/delivery/scripts/testing/installed-skips.json",
         "plugins/delivery/skills/status/SKILL.md",
         "plugins/delivery/scripts/evidence.js",
         "plugins/delivery/scripts/lib/before-check.js",
