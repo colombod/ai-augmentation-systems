@@ -29,9 +29,13 @@ function git(cwd, ...args) {
 }
 
 // a product repository whose tool prints its version, with a second commit after the deployed one
-function product() {
+function product({ makesPlugin = true } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vr-product-'));
   git(dir, 'init', '-q', '-b', 'main');
+  if (makesPlugin) {
+    fs.mkdirSync(path.join(dir, 'plugins', 'delivery', '.claude-plugin'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'plugins', 'delivery', '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'delivery' }));
+  }
   fs.writeFileSync(path.join(dir, 'tool.sh'), 'echo "tool v1 imported 212 cards"\n');
   git(dir, 'add', '.');
   git(dir, 'commit', '-q', '-m', 'v1');
@@ -41,8 +45,8 @@ function product() {
   return { dir, deployed };
 }
 
-function setup() {
-  const prod = product();
+function setup(of) {
+  const prod = product(of);
   const root = makeProject({ story: CLI_STORY, surfaces: CLI_SURFACES });
   // the Reality Checker's folder, named for it (a stand-in session started there is that role's: rcSession below)
   const roleDir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'vr-role-')), 'reality-checker');
@@ -71,8 +75,8 @@ function opStep(s) {
 
 // planned and deployed: a command-line deploy needs a command on every step group first (7k3.1.1.1.6), so
 // each criterion gets a placeholder the test refines to what it runs
-function ready() {
-  const s = setup();
+function ready(of) {
+  const s = setup(of);
   assert.equal(s.dm('plan', ID).code, 0);
   for (const n of [1, 2]) assert.equal(s.refine(n, 'true').code, 0);
   const d = s.deploy();
@@ -902,4 +906,120 @@ test('8wz.4: a step refined at one installed version runs unchanged after the ne
   const r = runIt();
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stdout.trim(), 'probe 9.9.9');
+});
+
+// Claude Code's record of the folder the runner runs from: its version and the commit it was installed from
+function installedAt(commit, version = '0.0.7') {
+  const pluginRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'vr-plugin-'));
+  const config = fs.mkdtempSync(path.join(os.tmpdir(), 'vr-config-'));
+  fs.mkdirSync(path.join(pluginRoot, '.claude-plugin'));
+  fs.writeFileSync(path.join(pluginRoot, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'delivery', version }));
+  fs.mkdirSync(path.join(config, 'plugins'));
+  const record = (entries) => fs.writeFileSync(path.join(config, 'plugins', 'installed_plugins.json'),
+    JSON.stringify({ plugins: { 'delivery@ai-augmentation-systems': entries.map(([at, sha]) => ({ scope: 'local', projectPath: at, installPath: at, version, gitCommitSha: sha })) } }));
+  if (commit) record([[pluginRoot, commit]]);
+  return { pluginRoot, config, record, env: { CLAUDE_CONFIG_DIR: config } };
+}
+const checkText = (s) => evidence.main(['check', ID], { bd: s.bd, env: {}, who: { root: s.root, team: loadManifest(s.root).team, roleId: 'delivery-lead', instance: 'delivery-lead' } }).out;
+const CHECKER_HOST = 'buildbox';
+const withChecker = (root) => { const t = loadManifest(root).team; return { ...t, roles: [...t.roles, { id: 'reality-checker', brief: 'delivery/reality-checker', host: CHECKER_HOST, model: 'sonnet' }] }; };
+const runWith = (s, copy, n) => vr.main(['run', ID, '--criterion', String(n)], { cwd: s.root, env: copy.env, pluginRoot: copy.pluginRoot, bd: s.bd, now: T.run,
+  who: { root: s.root, team: { ...withChecker(s.root), product_url: s.prod.dir }, instance: 'reality-checker', roleId: 'reality-checker', actor: 't@pc/reality-checker', roleDir: s.roleDir } });
+const declare = (s, n, command, as) => assert.equal(s.dm('refine', ID, '--criterion', String(n), '--step', '1', '--command', command, '--planned-as', as).code, 0);
+
+test('where it ran: another installed version records nothing', () => {
+  const s = ready();
+  const other = 'f'.repeat(40);
+  for (const as of ['installed', 'both']) {
+    declare(s, 1, 'sh tool.sh', as);
+    const r = runWith(s, installedAt(other), 1);
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, new RegExp(`at commit ${other}, not the deployed ${s.prod.deployed}`));
+    assert.match(r.out, /record the deploy again[\s\S]*every criterion is then checked again/);
+    assert.deepEqual(s.rows(), []);
+  }
+  // the deployed one is recorded, and an update installed beside it while it runs changes nothing
+  const copy = installedAt(s.prod.deployed);
+  copy.record([[path.join(copy.config, 'newer'), other], [copy.pluginRoot, s.prod.deployed]]);
+  declare(s, 1, 'printf "%s" "$DELIVERY_PLUGIN_ROOT"', 'installed');
+  assert.equal(runWith(s, copy, 1).code, 0);
+  const [row] = s.rows();
+  assert.equal(row.ran, `installed 0.0.7, commit ${s.prod.deployed}`);
+  assert.equal(row.machine, CHECKER_HOST);
+  assert.equal(row.planned_as, 'installed');
+  assert.match(checkText(s), new RegExp(`criterion 1: pass \\S+ \\[ran on this machine \\(${CHECKER_HOST}\\); what ran: installed 0\\.0\\.7, commit ${s.prod.deployed}; planned as installed\\]`));
+  // a step about the checkout runs whatever the runner's own copy is
+  declare(s, 2, 'sh tool.sh', 'checkout');
+  assert.equal(runWith(s, installedAt(other), 2).code, 0);
+  assert.equal(s.rows()[1].ran, `checkout of ${s.prod.deployed}`);
+});
+
+test('where it ran: unknown is said, old rows still count', () => {
+  const s = ready();
+  // planned with no declaration, and with a commit nothing records
+  assert.equal(s.refine(1, 'sh tool.sh').code, 0);
+  assert.equal(runWith(s, installedAt(null), 1).code, 0);
+  assert.equal(s.rows()[0].ran, 'not known');
+  assert.equal(s.rows()[0].planned_as, 'not known');
+  assert.equal(s.rows()[0].machine, CHECKER_HOST);
+  declare(s, 2, 'sh tool.sh', 'both');
+  assert.equal(runWith(s, installedAt(null), 2).code, 0);
+  assert.equal(s.rows()[1].ran, `checkout of ${s.prod.deployed}; installed 0.0.7, commit not known`);
+  // a new command is declared again
+  assert.equal(s.refine(2, 'true').code, 0);
+  assert.equal(rc.readScript(s.root, ID).criteria[1].steps[0].planned_as, undefined);
+  const bad = s.dm('refine', ID, '--criterion', '2', '--step', '1', '--planned-as', 'clean');
+  assert.equal(bad.code, 1);
+  // a row from before these were recorded counts as it did
+  const before = checkText(s);
+  assert.match(before, /criterion 1: pass/);
+  const old = G.readEvidence(s.root, ID).map((r) => { const { machine, ran, planned_as, ...rest } = r; return rest; });
+  const where = require('./evidence.js').whereText;
+  assert.equal(where(old.find((r) => r.type === 'row')), 'where it ran: not recorded');
+  const d = G.doneCheck({ story: G.parseStory(CLI_STORY), bead: s.bd.show(ID), rows: old, surface: CLI_SURFACES.surfaces[0] });
+  assert.equal(d.ok, true, JSON.stringify(d.criteria));
+});
+
+test('where it ran: of another product the installed one is not known, and nothing is refused', () => {
+  const s = ready({ makesPlugin: false });
+  declare(s, 1, 'sh tool.sh', 'installed');
+  const r = runWith(s, installedAt('f'.repeat(40)), 1);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(s.rows()[0].ran, 'installed not known, commit not known');
+});
+
+test('where it ran: a refused older copy is never offered as the deploy', () => {
+  const s = ready();
+  declare(s, 1, 'sh tool.sh', 'installed');
+  const r = runWith(s, installedAt('f'.repeat(40)), 1);
+  assert.match(r.out, /update the plugin and restart the Reality Checker/);
+  assert.match(r.out, /Never record the deploy at an older commit/);
+  assert.doesNotMatch(r.out, /--sha/);
+});
+
+test('where it ran: a failed result says it too, and neither is said', () => {
+  const s = ready();
+  declare(s, 1, 'false', 'neither');
+  runWith(s, installedAt(null), 1);
+  assert.equal(s.rows()[0].ran, 'neither the checkout nor the installed plugin');
+  assert.match(checkText(s), new RegExp(`criterion 1: \\S+ is a fail[^\\n]*\\[ran on this machine \\(${CHECKER_HOST}\\); what ran: neither the checkout nor the installed plugin; planned as neither\\]`));
+});
+
+test('where it ran: a result typed by hand keeps what was declared, and a file of commands declares it too', () => {
+  const s = ready();
+  const file = path.join(s.roleDir, 'from.json');
+  fs.writeFileSync(file, JSON.stringify({ 1: { command: 'sh tool.sh', match: 'tool', planned_as: 'both' } }));
+  assert.equal(s.dm('refine', ID, '--from', file).code, 0);
+  assert.equal(rc.readScript(s.root, ID).criteria[0].steps[0].planned_as, 'both');
+  const capture = path.join(s.roleDir, 'project', '.delivery', 'evidence', 'artifacts', ID, 'hand.txt');
+  fs.mkdirSync(path.dirname(capture), { recursive: true });
+  fs.writeFileSync(capture, 'typed by hand\n');
+  const r = rc.main(['run-record', ID, '--criterion', '1', '--result', 'pass', '--artifact', capture, '--observed-version', s.prod.deployed], { cwd: s.root, env: {}, bd: s.bd, now: T.run, who: { root: s.root, team: loadManifest(s.root).team, instance: 'reality-checker', roleId: 'reality-checker', actor: 't@pc/reality-checker', roleDir: s.roleDir } });
+  assert.equal(r.code, 0, r.out);
+  const [row] = s.rows();
+  assert.deepEqual([row.machine, row.ran, row.planned_as], ['not known', 'not known', 'both']);
+  // the same file again with another command and no declaration: declared afresh
+  fs.writeFileSync(file, JSON.stringify({ 1: { command: 'true', match: 'tool' } }));
+  assert.equal(s.dm('refine', ID, '--from', file).code, 0);
+  assert.equal(rc.readScript(s.root, ID).criteria[0].steps[0].planned_as, undefined);
 });

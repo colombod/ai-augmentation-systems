@@ -13,8 +13,8 @@
 // A used file is then a possible user itself. The answer gives the file and line, so that whoever wrote the word knows
 // why a version is asked for. This file must not write that folder's name either.
 //
-// Not users: the documents people read, the records of the team and of CI, and the test runner, which names the
-// folder only to find the tests in it. What an agent follows (skills, commands, agents, roles, templates) is a user.
+// Not users: the documents people read, the records of the team and of CI, and the test runner with its run from an
+// installed copy and that run's skip list, which list and name test files only to run them. What an agent follows (skills, commands, agents, roles, templates) is a user.
 // The changed files come from git with a rename as a removal and an addition: GitHub's own list names a moved file
 // by its new path only, and gh shows at most 100.
 const { spawnSync } = require('child_process');
@@ -26,7 +26,7 @@ const PLUGIN = /^((?:.*\/)?plugins\/[^/]+)\/(.+)$/;
 const EVALUATION = /^eval[s]\//;
 const LIST = [EVALUATION, /^(?:scripts|hooks\/scripts)\/(?:[^/]+\/)*[^/]+\.test\.js$/];
 // told apart by place, inside a plugin or at the top of the repository: a Markdown file anywhere else is an instruction
-const NOT_A_USER = /^\.(?:delivery|superpowers|beads|github)\/|^docs\/.*\.(?:md|txt|html|svg)$|^[^/]+\.(?:md|txt)$|^(?:LICENSE|NOTICE)$|^scripts\/testing\/run-tests\.js$/;
+const NOT_A_USER = /^\.(?:delivery|superpowers|beads|github)\/|^docs\/.*\.(?:md|txt|html|svg)$|^[^/]+\.(?:md|txt)$|^(?:LICENSE|NOTICE)$|^scripts\/testing\/(?:run-tests\.js|installed-copy\.js|installed-skips\.json)$/;
 const MEDIA = /\.(?:png|jpe?g|gif|ico|webp|pdf|woff2?|ttf|otf|mp3|mp4)$/i;
 
 const split = (p) => { const m = PLUGIN.exec(String(p || '')); return m ? { dir: m[1], rel: m[2] } : null; };
