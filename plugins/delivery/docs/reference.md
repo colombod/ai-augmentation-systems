@@ -501,7 +501,9 @@ says them beside each result. A row written by `verify-run.js` names the checker
 neither. Which of these the check is about is declared with the step, `reality-check.js refine ...
 --planned-as checkout|installed|both|neither` (`"planned_as"` in a `--from` file); a new command is declared
 again. For a step declared `installed` or `both`, a runner whose own copy is at another commit than the deployed
-one records nothing and uses up no try: record the deploy again, and every criterion is checked again. What cannot
+one records nothing and uses up no try: update and restart an older copy, or record the deploy again at what is
+live now (never at an older commit), and every criterion is checked again. "Installed" means this plugin only where
+the product checked is the one that makes it; for another product it reads `not known`. What cannot
 be told reads `not known`; rows from before read `where it ran: not recorded` and count as before.
 
 **Command-line surfaces.** A surface declared with `"command_line": true` (a CLI, a library, a service

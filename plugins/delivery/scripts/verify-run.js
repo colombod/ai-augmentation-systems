@@ -129,6 +129,14 @@ function installedCopy(pluginRoot, env) {
   return { version: (manifest && manifest.version) || 'not known', commit: mine ? mine.sha : 'not known' };
 }
 
+// whether the checked out product is where this plugin is made: it holds the plugin's own manifest
+function buildsPlugin(dir, pluginRoot) {
+  const TV = require('./lib/team-versions.js');
+  const name = (d) => ((TV.readJson(path.join(d, '.claude-plugin', 'plugin.json')).value) || {}).name;
+  const mine = name(pluginRoot);
+  return Boolean(mine) && [dir, path.join(dir, 'plugins', mine)].some((d) => name(d) === mine);
+}
+
 // the host name team.json records for the checker who runs this
 function machineOf(who) {
   try {
@@ -197,14 +205,17 @@ function run(who, store, bead, a, { cwd, env, now, spawn, verifyRecord, pluginRo
   const attempts = (script.cap && script.cap.attempts) || RC.DEFAULT_CAP.attempts;
   const spent = G.readEvidence(who.root, bead).filter((r) => r.type === 'row' && r.via === 'reality-check' && r.arm !== 'side' && Number(r.criterion) === n && G.shaMatch(r.sha, sha));
   if (spent.length >= attempts) return refuse(`criterion ${n} already has ${spent.length} run(s) on ${sha.slice(0, 12)}, the script's cap.\nStop and message the Delivery Manager: a new run needs a new deploy or a new script`);
-  const plannedAs = step.planned_as || 'not known';
-  const installed = installedCopy(pluginRoot, env);
-  // compared once, before the run: an update installed beside this folder while the check runs changes nothing here
-  if (['installed', 'both'].includes(plannedAs) && installed.commit !== 'not known' && !G.shaMatch(installed.commit, sha)) {
-    return refuse(`criterion ${n} step ${step.n} is about the installed plugin, and this runner's copy (${installed.version}) is at commit ${installed.commit}, not the deployed ${sha}. Nothing is recorded and no try is used.\nMessage the Delivery Manager to record the deploy again (evidence.js state ${bead} deployed --sha <the installed commit>); every criterion is then checked again.`);
-  }
   const co = checkoutDeployed({ roleDir: who.roleDir, team: who.team, sha, bead, env, spawn });
   if (co.problem) return refuse(co.problem);
+  const plannedAs = step.planned_as || 'not known';
+  // "installed" is this plugin only where it is the product being checked: of another product's, the runner knows nothing
+  const own = buildsPlugin(co.dir, pluginRoot);
+  const installed = own ? installedCopy(pluginRoot, env) : { version: 'not known', commit: 'not known' };
+  const runner = installedCopy(pluginRoot, env);
+  // compared once, before the run: an update installed beside this folder while the check runs changes nothing here
+  if (['installed', 'both'].includes(plannedAs) && installed.commit !== 'not known' && !G.shaMatch(installed.commit, sha)) {
+    return refuse(`criterion ${n} step ${step.n} is about the installed plugin, and this runner's copy (${installed.version}) is at commit ${installed.commit}, not the deployed ${sha}. Nothing is recorded and no try is used.\nWhere this copy is older than the deploy: update the plugin and restart the Reality Checker, then run this again. Where a newer one is live than the deploy recorded: message the Delivery Manager to record the deploy again at what is live now; every criterion is then checked again. Never record the deploy at an older commit.`);
+  }
   const started = Date.now();
   const r = spawn('/bin/sh', ['-c', step.command], { cwd: co.dir, env: stepEnv(env, who, step), encoding: 'utf8', timeout: minutes * 60e3, maxBuffer: 16 * 1024 * 1024 });
   const timedOut = !!(r.error && r.error.code === 'ETIMEDOUT');
@@ -231,7 +242,7 @@ function run(who, store, bead, a, { cwd, env, now, spawn, verifyRecord, pluginRo
   const dir = path.join(base, '.delivery', 'evidence', 'artifacts', bead);
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `verify-c${n}-${sha.slice(0, 7)}-${Date.parse(now) || started}.txt`);
-  fs.writeFileSync(file, [`$ ${step.command}`, `sha: ${co.sha}`, `repo: ${co.url}`, `machine: ${machineOf(who)}`, `runner's plugin: ${installed.version}, commit ${installed.commit}`, `planned as: ${plannedAs}`, `at: ${now}`, `criterion: ${n} step ${step.n}`, step.match ? MM.describe(step.match, mode) : 'match: none', `as role: ${step.as_role ? who.instance : 'no'}`, ...(allowed ? [`dry run: ${allowed}`] : []), `result: ${pass ? 'pass' : 'fail'} (${why})`, '', '--- stdout ---', clip(stdout), '--- stderr ---', clip(String(r.stderr || '')), `--- exit ${code === null ? 'signal' : code} after ${Math.round((Date.now() - started) / 1000)}s ---`, ''].join('\n'));
+  fs.writeFileSync(file, [`$ ${step.command}`, `sha: ${co.sha}`, `repo: ${co.url}`, `machine: ${machineOf(who)}`, `runner's plugin: ${runner.version}, commit ${runner.commit}`, `planned as: ${plannedAs}`, `at: ${now}`, `criterion: ${n} step ${step.n}`, step.match ? MM.describe(step.match, mode) : 'match: none', `as role: ${step.as_role ? who.instance : 'no'}`, ...(allowed ? [`dry run: ${allowed}`] : []), `result: ${pass ? 'pass' : 'fail'} (${why})`, '', '--- stdout ---', clip(stdout), '--- stderr ---', clip(String(r.stderr || '')), `--- exit ${code === null ? 'signal' : code} after ${Math.round((Date.now() - started) / 1000)}s ---`, ''].join('\n'));
   const rec = RC.main(['run-record', bead, '--criterion', String(n), '--result', pass ? 'pass' : 'fail', '--artifact', file, '--observed-version', co.sha], { cwd, env, bd: store, now, verifyRecord, who, where: { machine: machineOf(who), ran: whatRan(plannedAs, co.sha, installed), planned_as: plannedAs } });
   return { code: rec.code, out: `verify-run.js: criterion ${n} of ${bead}: \`${step.command}\` in verify/${bead}-${sha.slice(0, 12)} at ${co.sha}: ${pass ? 'pass' : 'fail'} (${why})${allowed ? `\nthe step is ${allowed}` : ''}${hint}\n${rec.out}`, row: rec.row };
 }
