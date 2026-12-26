@@ -8,7 +8,7 @@
 //   evidence.js cut <bead> --record <dec-...> --reason '<why the story is not delivered>'
 //   evidence.js list <bead> | evidence.js check <bead>       read only
 //   evidence.js sprint-line [<item>]      the line the owner has not been told yet (lib/sprint-line.js); after closing an item
-//   evidence.js told [<item> ...] [--ended <item>,...]       that line was sent
+//   evidence.js told [<item> ...] [--merged <item>,...] [--ended <item>,...]   that line was sent
 // Rows go to <project>/.delivery/evidence/<bead>.ndjson: append-only and hash-chained, with the
 // writer's role (from the session marker), actor, time and the criterion's own hash. Writes need a
 // role session: rows by the Delivery Manager, or by a Reality Checker through reality-check.js run-record
@@ -21,8 +21,8 @@ const G = require('./lib/gates.js');
 const { tupleOf, sameTuple, describe, TUPLE } = require('./lib/surface.js');
 const { whoAmI, gateInputs, writerProblem, recordChecker, EVIDENCE_WRITERS } = require('./lib/gate-context.js');
 
-const USAGE = 'usage: evidence.js add <bead> --criterion <n> --result pass|fail --surface <id> --sha <sha> [--run <ref>] | state <bead> merged --pr <n> [--sha <sha>] | state <bead> deployed --sha <sha> [--version <v>] | waive <bead> --criterion <n> --record <dec-...> --risk <text> | cut <bead> --record <dec-...> --reason <text> | list <bead> | check <bead> | sprint-line [<item>] | told [<item> ...] [--ended <item>,...]';
-const VALUE = ['--criterion', '--result', '--surface', '--sha', '--run', '--pr', '--record', '--risk', '--reason', '--project', '--host', '--app', '--mode', '--install-artifact', '--version', '--ended'];
+const USAGE = 'usage: evidence.js add <bead> --criterion <n> --result pass|fail --surface <id> --sha <sha> [--run <ref>] | state <bead> merged --pr <n> [--sha <sha>] | state <bead> deployed --sha <sha> [--version <v>] | waive <bead> --criterion <n> --record <dec-...> --risk <text> | cut <bead> --record <dec-...> --reason <text> | list <bead> | check <bead> | sprint-line [<item>] | told [<item> ...] [--merged <item>,...] [--ended <item>,...]';
+const VALUE = ['--criterion', '--result', '--surface', '--sha', '--run', '--pr', '--record', '--risk', '--reason', '--project', '--host', '--app', '--mode', '--install-artifact', '--version', '--ended', '--merged'];
 
 function parse(argv) {
   const out = { _: [] };
@@ -141,14 +141,15 @@ function run(argv, { cwd = process.cwd(), env = process.env, bd, storeFor, now, 
   // the line for the owner, after the step `about` belongs to; a fault in it never undoes what the step recorded
   const sprintLine = (about) => {
     try {
-      return SL.message(who.root, store, { about, team: who.team, at, verifyRecord, ...(live === undefined ? {} : { address: (r, t) => SL.chief(r, t, { live, roster }) }) });
+      return SL.message(who.root, store, { about, team: who.team, at, verifyRecord, env, ...(live === undefined ? {} : { address: (r, t) => SL.chief(r, t, { live, roster }) }) });
     } catch (err) { return [`warning: the line for the owner about this sprint was not made (${String(err.message).split('\n')[0]}): ${require('./lib/reviews.js').cmd('evidence.js', 'sprint-line', who.root)}`]; }
   };
   if (cmd === 'told') {
     const items = a._.slice(1);
     const ended = a.ended ? a.ended.split(',').filter(Boolean) : [];
-    if (!items.length && !ended.length) return { code: 2, out: USAGE };
-    const r = SL.told(store, items, ended, at);
+    const merged = a.merged ? a.merged.split(',').filter(Boolean) : [];
+    if (!items.length && !ended.length && !merged.length) return { code: 2, out: USAGE };
+    const r = SL.told(store, items, ended, at, merged);
     const hint = who.roleId === 'chief-of-staff' && !a.project ? '. For a product you serve, add --project <its root>' : '';
     return r.unknown ? refuse(`nothing is marked: not an item of a sprint: ${r.unknown.join(', ')}${hint}`) : { code: 0, out: `marked as told: ${r.marked.join(', ')}` };
   }
