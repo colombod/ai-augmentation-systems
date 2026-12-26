@@ -58,7 +58,7 @@ function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief
   // ---- 1. the Delivery Manager's own waiting work ----
   const own = [];
   // no reality check can be planned of an item without criteria, so what is asked for is the criteria
-  const asks = (id, check) => (uncheckable(byId.get(id)) ? `it has no criteria, so no reality check can be planned: ask ${pm || 'the owner'} to write them ("Done when:" in its description)` : check);
+  const asks = (id, check) => (G.openUnder(byId.get(id), [...byId.values()]).length ? 'it is a group with open items under it, so it is not checked itself: record the merge or deploy on the item that shipped' : uncheckable(byId.get(id)) ? `it has no criteria, so no reality check can be planned: ask ${pm || 'the owner'} to write them ("Done when:" in its description)` : check);
   const known = new Set(sessions.map((s) => s.instance));
   for (const h of handoffs.filter((r) => r && (r.to === dm || !known.has(r.to)))) own.push({ kind: 'handoff', ref: h.bead, line: `${h.bead}: ${h.step === 'deploy' ? `PR ${h.pr || '?'} is merged; deploy it and record it` : `deployed; ${asks(h.bead, 'dispatch its reality check')}`}` });
   for (const m of messages.filter((x) => x && (x.to === dm || retired[x.to] === dm) && x.entries && x.entries.length)) own.push({ kind: 'message', ref: m.to, line: `${m.entries.length} message${m.entries.length > 1 ? 's' : ''} waiting for ${m.to === dm ? 'you' : `${m.to}, which is retired: you answer for it`}; read and act on them` });

@@ -167,6 +167,8 @@ function run(argv, { cwd = process.cwd(), env = process.env, bd, storeFor, now, 
   const actor = who.actor || who.instance;
 
   if (cmd === 'state') {
+    const under = ['merged', 'deployed'].includes(word) ? G.openUnder(bead, store.list({ all: true })) : [];
+    if (under.length) return refuse(`${id} is not marked ${word}: it is a group with open items under it (${under.join(', ')}). A merge or deploy is recorded on the item that shipped, not on its group: record it there.`);
     if (word === 'merged') {
       // merged_at: when this merge was recorded, so a deploy before it (a follow-up PR on a story already
       // deployed) is told from the deploy of this merge (lib/handoff.js, merge-gate.js handOver)

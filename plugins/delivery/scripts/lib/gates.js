@@ -208,6 +208,9 @@ function storySurface(story, bead, surfaces) {
 
 // A story bead: labelled story, or stamped by materialise (story_file). A label alone cannot be
 // removed to switch the gate off.
+// The open items under a group (an epic): [] for anything else. A merge or deploy is the item's that shipped, never its
+// group's, which no one check can answer for.
+const openUnder = (b, beads) => (b && (b.type || b.issue_type) === 'epic' ? beads.filter((x) => x.parent === b.id && !['closed', 'deferred'].includes(x.status)).map((x) => x.id) : []);
 const isStoryBead = (b) => Boolean(b && ((b.labels || []).includes('story') || (b.metadata && b.metadata.story_file)));
 // `bd create --parent` copies the parent's labels, `story` with them: a bead under a story that names no story file is work
 // under it, whatever its labels say. childAsRead: that bead without the label it only inherited, any other as it is.
@@ -563,5 +566,5 @@ function doneCheck({ story, bead, rows = [], surface, noSurface = false, instanc
 
 const initiativeOf = (bead) => { const m = /^([a-z0-9][a-z0-9-]*)\//.exec(String((bead && bead.metadata && bead.metadata.roadmap_ref) || '')); return m ? m[1] : null; };
 
-module.exports = { byRealityCheck, checkCovered, checkedAreas, checkScriptGap, checkScriptCommandless, parseStory, storyFromBead, beadCriteriaDrift, storyHash, criterionHash, storySurface, isStoryBead, isStoryChild, childAsRead, readyFindings, shippableState, scopeDrift, claimDivergence, stateOf, unrecorded, stateText, provenAt, stateCounts, unverifiedOver, areaOf,
+module.exports = { byRealityCheck, checkCovered, checkedAreas, checkScriptGap, checkScriptCommandless, parseStory, storyFromBead, beadCriteriaDrift, storyHash, criterionHash, storySurface, isStoryBead, isStoryChild, openUnder, childAsRead, readyFindings, shippableState, scopeDrift, claimDivergence, stateOf, unrecorded, stateText, provenAt, stateCounts, unverifiedOver, areaOf,
   readEvidence, readEvidenceChecked, headProblem, appendEvidence, evidenceFile, roleOfActor, authorsOf, shaMatch, rowProblem, waiversOf, doneCheck, initiativeOf, STATE, DEFAULT_MAX_UNVERIFIED };

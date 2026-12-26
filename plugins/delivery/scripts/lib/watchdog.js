@@ -474,7 +474,8 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
   // Manager, who writes criteria, is told instead, once a day while it lasts (plan()).
   const pm = (() => { try { const i = require('./manifest.js').expandInstances(team).find((x) => x.role.id === 'product-manager' && !x.role.retired); return i ? i.instance : dm; } catch (err) { return dm; } })();
   const noCriteria = (b) => {
-    if (out.some((s) => s.key === `criteria:${b.id}`)) return;
+    // a group marked before the mark was refused: no one check can answer for it, so no criteria are asked
+    if (out.some((s) => s.key === `criteria:${b.id}`) || require('./gates.js').openUnder(b, beads.filter(Boolean)).length) return;
     out.push({ kind: 'criteria', key: `criteria:${b.id}`, bead: b.id, target: pm, due: true,
       line: `Without criteria: ${b.id} is deployed and names nothing to check it against, so no reality check can be planned; ${pm} writes its criteria.`,
       plain: 'A deployed item does not say what it must do, so nobody can check it; the Product Manager writes that down.',

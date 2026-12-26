@@ -230,6 +230,20 @@ test('a deployed item without criteria is named to the Product Manager, and no r
   assert.deepEqual(r.stalls.filter((s) => s.bead === 'ex-bare').map((s) => s.kind), ['handoff']);
 });
 
+test('a group marked as deployed with open items under it is asked for no criteria', () => {
+  const group = held('ex-group', 'builder-1', { status: 'open', type: 'epic', labels: ['state-merged', 'state-deployed'], metadata: { deployed_sha: 'a'.repeat(40) } });
+  const under = held('ex-part', 'builder-1', { status: 'open', parent: 'ex-group' });
+  const h = team([group, under]);
+  HO.queue(h.root, { bead: 'ex-group', step: 'check', to: DM, sha: 'a'.repeat(40), at: iso(NOW - H) });
+  assert.deepEqual(check(h, []).stalls.filter((s) => s.bead === 'ex-group' && ['criteria', 'handoff'].includes(s.kind)), []);
+  const pass = RW.lines(RW.pass(RW.read(h.root, { bd: store(h), now: iso(NOW), live: [] }))).join('\n');
+  assert.doesNotMatch(pass, /ex-group.*criteria/);
+  assert.match(pass, /ex-group: deployed; it is a group with open items under it/);
+  // every item under it closed: it is a bead like any other again
+  h.setBead('ex-part', (b) => { b.status = 'closed'; });
+  assert.deepEqual(check(h, []).stalls.filter((s) => s.bead === 'ex-group').map((s) => s.kind), ['criteria']);
+});
+
 test('nobody is woken twice for the same work: a role that took its turn is told again only past the stall limit; one that took none sooner', () => {
   const h = team();
   const passes = (turn) => {
