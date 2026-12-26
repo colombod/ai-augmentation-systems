@@ -347,8 +347,9 @@ test('459t.67: every role brief tells the two refusals apart, and asks the opera
   assert.ok(rendered.length >= 7);
   for (const { instance, text } of rendered) {
     assert.ok(text.includes('`denied by the Claude Code auto mode classifier` is Claude Code\'s own check: the operator\'s yes in that chat can lift it'), instance);
-    assert.ok(text.includes('`Permission to use <tool> … has been denied` is a deny rule in your role folder\'s own settings: nobody\'s yes lifts it, so ask the operator nothing'), instance);
-    assert.ok(text.includes('Tell the Delivery Manager which rule refused what'), instance);
+    assert.ok(text.includes('`Permission to use <tool> … has been denied`, or `denied by your permission settings`, is a deny rule in the settings (usually your role folder\'s own): nobody\'s yes lifts it, so ask the operator nothing'), instance);
+    assert.ok(text.includes('A command that only stood quoted in a text you were saving (a note, a PR text) is no step for anyone: write that text with the Write tool. That holds for a text only, never for a command you mean to run.'), instance);
+    assert.ok(text.includes('Otherwise tell the Delivery Manager which rule refused what'), instance);
   }
 });
 

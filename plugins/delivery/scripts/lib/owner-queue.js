@@ -28,11 +28,16 @@ const A_RELAY = /\b(?:open|go to|switch to)\b[^.;]{0,40}\bsession\b|\bchat\s+["â
 // Claude Code's own permission check refusing a step in a session, in its words. It goes by what the owner said in that
 // session, so this one relay is the owner's step.
 const A_REFUSAL = /denied by the Claude Code auto mode classifier/i;
-// A deny rule of the role folder's own settings, in Claude Code's words: no yes lifts it, so it is nobody's owner
-// step. The tool is named, so an ordinary sentence that says something was denied is no match
-const A_DENY_RULE = /\b[Pp]ermission to use (?:Bash|PowerShell|Edit|Write|Read|NotebookEdit|WebFetch|WebSearch|Skill|Agent|Glob|Grep|mcp__[\w-]+)(?: with command\b[\s\S]*?)? has been denied\b/;
-const byDenyRule = (text) => A_DENY_RULE.test(String(text)) && !A_REFUSAL.test(String(text));
-const DENY_RULE_PROBLEM = 'that is a deny rule in a role folder\'s own settings, not a refusal by Claude Code\'s permission check: no yes of the owner lifts it, so ask them nothing. Message the Delivery Manager with the role and the rule that refused it: the step is another role\'s work';
+// A deny rule in the settings (usually the role folder's own), in Claude Code's words: no yes lifts it, so it is
+// nobody's owner step. The tool is named, so an ordinary sentence that says something was denied is no match
+const A_DENY_RULE = /\b[Pp]ermission to use (?:Bash|PowerShell|Edit|Write|Read|NotebookEdit|WebFetch|WebSearch|Skill|Agent|Glob|Grep|AskUserQuestion|PushNotification|SendUserFile|Monitor|mcp__[\w-]+)(?: with command\b[\s\S]*?)? has been denied\b|\bdenied by your permission settings\b/;
+// either refusal may quote the other's words: the one that comes first is the refusal
+const byDenyRule = (text) => {
+  const rule = String(text).search(A_DENY_RULE);
+  const check = String(text).search(A_REFUSAL);
+  return rule >= 0 && (check < 0 || check > rule);
+};
+const DENY_RULE_PROBLEM = 'that is a deny rule in the settings (usually the role folder\'s own), not a refusal by Claude Code\'s permission check: no yes of the owner lifts it, so ask them nothing. Message the Delivery Manager with the role and the rule that refused it: the step is another role\'s work, or, when the command only stood quoted in a text, the role writes that text with its file tool';
 
 // a step that has the owner use a shell: an agent does that. Web pages named "terminal" or "claude.ai" pass, and so does
 // a secret step, whose value only the owner holds. Said (open, in, use a shell), as a command at a line start, or as the place

@@ -414,9 +414,12 @@ const BY_RULE = 'Permission to use Bash with command gh pr merge 12 --squash has
 
 test('459t.67: a refusal by the role folder\'s own deny rule is not listed, and the answer says what to do instead', () => {
   const s = refusedSetup();
-  const says = /deny rule in a role folder's own settings.*no yes of the owner lifts it, so ask them nothing\. Message the Delivery Manager with the role and the rule that refused it: the step is another role's work\./;
+  const says = /deny rule in the settings \(usually the role folder's own\).*no yes of the owner lifts it, so ask them nothing\. Message the Delivery Manager with the role and the rule that refused it: the step is another role's work, or, when the command only stood quoted in a text, the role writes that text with its file tool\./;
   const many = `Permission to use Bash with command cat > note.md <<'EOF'\ngh pr merge 12\nEOF has been denied.`;
-  for (const refusal of [BY_RULE, many, 'Permission to use Bash has been denied.', 'Permission to use mcp__computer-use__read_clipboard has been denied.']) {
+  // its quoted command holds the check's words: the refusal that comes first is the one
+  const holding = `Permission to use Bash with command echo 'denied by the Claude Code auto mode classifier' has been denied.`;
+  const tools = ['AskUserQuestion', 'PushNotification', 'SendUserFile', 'Monitor'].map((t) => `Permission to use ${t} has been denied.`);
+  for (const refusal of [BY_RULE, many, holding, ...tools, 'File is in a directory that is denied by your permission settings.', 'Permission to use Bash has been denied.', 'Permission to use mcp__computer-use__read_clipboard has been denied.']) {
     for (const over of [{ refusal }, { refusal, record: null }, { refusal, role: null, bead: null }]) {
       const r = s.add(over);
       assert.equal(r.code, 1, r.out);
@@ -436,9 +439,12 @@ test('459t.67: a refusal by the role folder\'s own deny rule is not listed, and 
 test('459t.67: the permission check\'s refusal and ordinary steps that say "denied" are still listed', () => {
   const s = refusedSetup();
   // the check's own refusal stays the owner's, also when its reason quotes the other one
-  const quoting = s.add({ refusal: `${REFUSAL} The last call said: ${BY_RULE}` });
-  assert.equal(quoting.code, 0, quoting.out);
-  assert.equal(s.open().length, 1);
+  for (const quoted of [BY_RULE, 'File is in a directory that is denied by your permission settings.', 'Permission to use Monitor has been denied.']) {
+    const quoting = s.add({ refusal: `${REFUSAL} The last call said: ${quoted}` });
+    assert.equal(quoting.code, 0, quoting.out);
+    assert.equal(s.open().length, 1);
+    assert.equal(run(s.root, 'chief-of-staff', ['done', s.open()[0].id]).code, 0);
+  }
   const root = project();
   for (const what of ['Sign in again: the store denied our last request', 'Allow the camera: permission to use it has been denied on the phone', 'Permission to use location has been denied, so allow it']) {
     const r = run(root, 'chief-of-staff', ['add', '--kind', 'account', '--what', what, '--where', 'the Settings app on the phone', '--steps', 'Tap Privacy and allow the app']);
