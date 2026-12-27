@@ -310,9 +310,8 @@ function publish(root, id, cap) {
 // What a criterion's check runs and decides on: each step's command (whitespace runs read as one space),
 // its match and how the match is read, whether it runs as the role, in step order, and the pass rule,
 // hashed. Prose (action, expect) is left out: rewording it changes nothing that is run, so it must not
-// read as a changed check. run-record stamps it on each row, so a3.js close can tell whether the failed
-// criterion's check changed between a fail and a later pass on the same build (a3-reality-checker-28).
-// A row does not say which step failed, so the hash covers the criterion's steps. A step declared a dry run, or whose
+// read as a changed check. run-record stamps it on each row, so a gate can
+// tell that a step or its dry-run declaration changed since. A step declared a dry run, or whose
 // dry run was declared the check itself, adds that and the reason; any other step hashes as it always did.
 const normCommand = (c) => (c ? String(c).trim().replace(/\s+/g, ' ') : null);
 function stepHash(group) {
@@ -322,8 +321,9 @@ function stepHash(group) {
 }
 
 // What each step of a criterion runs and decides on, one by one: [step, hash], null for a step with no
-// command. run-record stamps it on each row beside step_hash, which also moves for a reworded pass rule
-// or an added step: a3.js close needs this to waive the merge of a check-only fix.
+// command. run-record stamps it on each row beside step_hash, so that a3.js close can tell whether the
+// failed criterion's check was refined between a fail and a later pass on the same build
+// (a3-reality-checker-28): step_hash also moves for a reworded pass rule or an added step.
 function runSteps(group) {
   return ((group && group.steps) || []).map((x) => [x.n, normCommand(x.command) ? crypto.createHash('sha256').update(JSON.stringify([normCommand(x.command), x.match || null, x.match_mode || null, x.as_role === true])).digest('hex').slice(0, 12) : null]);
 }

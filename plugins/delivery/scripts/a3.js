@@ -103,25 +103,12 @@ function andonProof(who, store, f, proof) {
 function checkWasAtFault(root, f, proof) {
   const pass = G.readEvidence(root, f.beadId).find((r) => r.id === proof);
   return Boolean(pass && pass.type === 'row' && pass.result === 'pass' && Number(pass.criterion) === Number(f.row.criterion) && pass.seq > f.row.seq
-    && G.shaMatch(pass.sha, f.row.sha) && !sameBuildProblem(root, f.row, pass, f.beadId) && runChanged(root, f.row, pass));
+    && G.shaMatch(pass.sha, f.row.sha) && !sameBuildProblem(root, f.row, pass, f.beadId));
 }
 
-// Whether a step both rows have now runs or matches something else: its command, match, match mode or
-// as_role. A reworded pass rule, an added step with no command or a step whose command was dropped is no
-// such change. A row from before run_steps is read from its capture, which names the command only.
-function runChanged(root, fail, pass) {
-  if (fail.run_steps && pass.run_steps) {
-    const before = new Map(fail.run_steps);
-    return pass.run_steps.some(([n, h]) => Boolean(h) && before.has(n) && before.get(n) !== h);
-  }
-  const a = capturedStep(root, fail); const b = capturedStep(root, pass);
-  const norm = require('./reality-check.js').normCommand;
-  return !a.why && !b.why && a.step === b.step && norm(a.command) !== norm(b.command);
-}
-
-// Why a pass on the build that failed does not prove a fix, or null when the failed criterion's own step
-// changed between the two rows (the check was at fault). The times are read as dates; a pass without one
-// proves nothing.
+// Why a pass on the build that failed does not prove a fix, or null when what a step of the failed
+// criterion runs or matches changed between the two rows (the check was at fault). The times are read as
+// dates; a pass without one proves nothing.
 function sameBuildProblem(root, fail, pass, bead) {
   const route = `(or, when the check script was at fault, refine criterion ${fail.criterion} with reality-check.js refine ${bead} and check it again on this build)`;
   const at = String(pass.sha).slice(0, 12);
@@ -133,16 +120,21 @@ function sameBuildProblem(root, fail, pass, bead) {
   return null;
 }
 
-// Whether the step of a criterion differs between two of its rows: { changed, from } or { why }. Rows that
-// run-record stamped carry step_hash. A row from before the stamp is read from its capture: verify-run
-// writes the command it ran and the criterion and step first, and the row pins the capture's bytes by
-// its sha256, so a capture changed since does not count. Both rows are read the same way, or not at all.
+// Whether a step both rows of a criterion have runs or matches something else: { changed, from } or
+// { why }. It is the step's command, match, match mode or as_role, from the run_steps run-record stamps.
+// A reworded pass rule, an added step with no command or a step whose command was dropped is no such
+// change. A row from before run_steps is read from its capture, which names one step and the command it
+// ran: verify-run writes them first, and the row pins the capture's bytes by its sha256, so a capture
+// changed since does not count. Both rows are read the same way, or not at all.
 function stepChange(root, a, b) {
-  if (a.step_hash && b.step_hash) return { changed: a.step_hash !== b.step_hash, from: 'step_hash' };
+  if (a.run_steps && b.run_steps) {
+    const before = new Map(a.run_steps);
+    return { changed: b.run_steps.some(([n, h]) => Boolean(h) && before.has(n) && before.get(n) !== h), from: 'run_steps' };
+  }
   const ca = capturedStep(root, a); const cb = capturedStep(root, b);
   if (ca.why || cb.why) return { why: ca.why || cb.why };
   const norm = require('./reality-check.js').normCommand;
-  return { changed: ca.step !== cb.step || norm(ca.command) !== norm(cb.command), from: 'capture' };
+  return { changed: ca.step === cb.step && norm(ca.command) !== norm(cb.command), from: 'capture' };
 }
 function capturedStep(root, row) {
   const cap = row.capture || {};
@@ -317,7 +309,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, now, who: give
   return { code: 2, out: USAGE };
 }
 
-module.exports = { main, stepChange, sameBuildProblem, runChanged };
+module.exports = { main, stepChange, sameBuildProblem };
 
 if (require.main === module) {
   let r;
