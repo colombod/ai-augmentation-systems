@@ -1038,7 +1038,9 @@ owner and is reviewed again; gates block only on authority or serious divergence
   override both, in the order they were posted (the time GitHub received each, not when it was last
   edited), one with no readable time counting before every dated one. Every comment and commit is
   read, past 100 too: `gh pr view` gives at most 100 of each, so at that cap they are read again,
-  page by page, through REST. A builder posts the line as a comment,
+  page by page, through REST. GitHub lists at most 250 commits of a pull request that way, the oldest, so a
+  line in a later commit message is not read: say it in a comment. A list that cannot be read is left
+  out, and the check goes by what was read. A builder posts the line as a comment,
   `gh pr comment <pr> --body 'Doc-impact: ...'`, since it cannot edit the description on every
   host; a comment or a description edit is not a new commit, so the review still counts, and the
   refusal names that command. A pull request created before the gate shipped (a fixed time in
