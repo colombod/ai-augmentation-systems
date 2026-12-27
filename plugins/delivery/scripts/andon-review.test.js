@@ -419,11 +419,11 @@ test('a same-build pass reads the step from the stamp, or from pinned captures, 
   const root = require('./testing/gate-fixture.js').makeProject();
   const A3 = require('./a3.js');
   const crypto = require('crypto');
-  const cap = (name, command, n = 2) => {
+  const cap = (name, command, n = 2, tail = 'match (literal): M\n') => {
     const rel = `artifacts/ex-b/${name}.txt`;
     const file = path.join(root, '.delivery', 'evidence', rel);
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, `$ ${command}\nsha: 05332eb8\nrepo: r\nat: x\ncriterion: ${n} step 1\nmatch (literal): M\n`);
+    fs.writeFileSync(file, `$ ${command}\nsha: 05332eb8\nrepo: r\nat: x\ncriterion: ${n} step 1\n${tail}`);
     return { path: rel, sha256: crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex').slice(0, 16) };
   };
   const row = (id, at, extra) => ({ id, criterion: 2, sha: '05332eb8', at, ...extra });
@@ -433,6 +433,22 @@ test('a same-build pass reads the step from the stamp, or from pinned captures, 
   assert.equal(A3.sameBuildProblem(root, fail, pass, 'ex-b'), null);
   const same = row('ev-b-7', '2026-12-18T15:10:00Z', { capture: cap('s', 'A=$(S) && R=$(node "$X/scripts/start.js" --migrate) && B=$(S) && echo M') });
   assert.match(A3.sameBuildProblem(root, fail, same, 'ex-b'), /with the same step for criterion 2/);
+  // only what was looked for was corrected: the capture's match line says so; what the command printed does not
+  const run = 'A=$(S) && R=$(node "$X/scripts/start.js" --migrate) && B=$(S) && echo M';
+  const looked = (name, tail) => row(`ev-b-${name}`, '2026-12-18T15:10:30Z', { capture: cap(name, run, 2, tail) });
+  assert.deepEqual(A3.stepChange(root, fail, looked('m', 'match (literal): N\nas role: no\n')), { changed: true, from: 'capture' });
+  assert.equal(A3.sameBuildProblem(root, fail, looked('n', 'match (literal): N\nas role: no\n'), 'ex-b'), null);
+  for (const tail of ['match (literal): M\nas role: no\nresult: pass\n', 'match (literal): M\nas role: builder-2\n\n--- stdout ---\nmatch (literal): N\n']) {
+    assert.match(A3.sameBuildProblem(root, fail, looked(`k${tail.length}`, tail), 'ex-b'), /with the same step for criterion 2/, tail);
+  }
+  // the line's older forms name the same match, and no mode to differ in
+  for (const tail of ['match: /M/\nresult: fail (x)\n', 'match (stored before modes, text or pattern): M\nas role: no\n']) {
+    assert.match(A3.sameBuildProblem(root, fail, looked(`o${tail.length}`, tail), 'ex-b'), /with the same step for criterion 2/, tail);
+  }
+  assert.equal(A3.stepChange(root, fail, looked('r', 'match (regex): /M/\nas role: no\n')).changed, true, 'the mode corrected');
+  assert.equal(A3.stepChange(root, fail, looked('z', 'match: none\nas role: no\n')).changed, true, 'the match dropped');
+  // a line the command printed is not the header's: with none in the header there is no match
+  assert.equal(A3.stepChange(root, fail, looked('y', 'as role: no\n\n--- stdout ---\nmatch (literal): M\n')).changed, true);
   // a capture changed since its row was written, or one for another criterion, is not read
   fs.appendFileSync(path.join(root, '.delivery', 'evidence', pass.capture.path), 'edited\n');
   assert.match(A3.sameBuildProblem(root, fail, pass, 'ex-b'), /does not match the sha256 its row recorded/);

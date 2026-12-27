@@ -1131,9 +1131,10 @@ asked to verify (R-22, R-23, R-24; D3).
     as the role. Rewording an action, an expect or the pass rule, adding a step with no command,
     dropping a command or refining another criterion is not such a change. `run-record` stamps each row
     with `run_steps`, a hash per step of only that. Rows from before the stamp are read from their
-    captures, which `verify-run.js` opens with the command it ran and the criterion and step, pinned by
+    captures, which `verify-run.js` opens with the command it ran, the criterion and step and the match, pinned by
     the row's `capture.sha256`: a capture changed since, or one whose path resolves outside
-    `.delivery/evidence/artifacts/`, is not read, and only a changed command of the same step counts.
+    `.delivery/evidence/artifacts/`, is not read, and only a changed command or match (or match mode,
+    where both captures name one) of the same step counts.
     The pass needs a time later than the failed row's, read as dates. Then the pass on that same build
     closes it, with the fix bead linked as above, merged or not;
   - for `ci:main`, any required workflow still red (every one that went red must be green again), or a
@@ -1308,6 +1309,22 @@ The owner runs the enterprise; the Chief of Staff runs the team for the owner (R
   checks go on, and the pause stands above it. Doubt keeps it off: an off counts whatever became of its record, an on only
   while its record holds, and a goal sheet that cannot be read is off. A claim made while the tracker is too slow to say what holds the item is refused, and names the switch, unless the item itself or the owner's record shows that it goes on. `goal.js show` prints it as `new_work: off: the
   owner switched new work off on <time> (<record>); what is under way is finished`, or `new_work: on (default)`.
+- **Reading the product's issues (`read_issues`).** Off until the owner says otherwise. The Chief of Staff runs
+  `goal.js ask read_issues on` (or `off`; `--project <served root>` for a product it serves), and only the owner's Yes
+  in the question box changes it. Doubt keeps it off: only the latest change counts, an on only while its record holds,
+  and a goal sheet that cannot be read reads nothing and says so. While on, the host's hourly look reads the open
+  issues of `team.json` `product_github` (every page, pull requests left out, no model call, nothing written on GitHub)
+  and sends the Product Manager (the Chief of Staff in a team without one) one message that wakes them when an issue is
+  new or its title, text or comments changed. At most three such messages go out per product and day (UTC). A message
+  names ten issues with a shortened, quoted title, then numbers, and counts the ones that do not fit; no body is in it.
+  An answer of GitHub's that is not whole marks nothing as told. `issues.js list` shows every open issue as waiting,
+  with its age, or with its outcome; `issues.js show <n>` shows one with its comments up to 12000 characters, every line
+  marked `outside>`; `issues.js triage <n> --outcome taken|joined|question|declined --reason '<why>' [--bead <id>]`
+  (the Product Manager only; `taken` and `joined` need an item that exists) keeps the judgement in
+  `.delivery/issues/judgements.ndjson`. A later edit or comment puts the issue back to waiting; labels do not. A
+  comment the team posts by hand does so too, once. `--outcome private` (a report of a security hole) takes no reason:
+  from then on the list and messages give its number only, it is judged as private only, and the Chief of Staff is told
+  the number.
 - **The mechanical pause.** `goal.js pause --trigger andon:<ev-row-id>` (Delivery Manager, Chief of
   Staff, or the Reality Checker, whose `run-record` raises it on a counting fail) cites a failed check row that `evidence.js add` wrote (by the Delivery Manager or a Reality
   Checker); the Delivery Manager may pause on a fail row it recorded itself. At pause time the bead's
@@ -1555,8 +1572,10 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
      the manager),
      `restart` (not running and not moving), `reassign` to a builder holding nothing, else `raise`.
      For the team: every free builder (a session of it open on this host, by its role directory or its
-     team's session name in `claude agents --json`; holding nothing in progress and no open item assigned to
-     it; not stopped on the usage limit) is paired with a ready, unassigned builder item of its own (a story,
+     team's session name in `claude agents --json`; holding nothing it can move: nothing in progress of its own
+     that it can go on with, and no ready item assigned to it (work that is shipped, waits for its review or
+     is on a noted blocker does not count, nor does an assigned item that waits on another bead or that a stop holds back);
+     fewer open pull requests than `budget.open_prs_per_builder` (2 unless set); not stopped on the usage limit) is paired with a ready, unassigned builder item of its own (a story,
      a bug or a security bead, never another role's reality check, phase review, drift item or spike, never
      an epic or a shipped item, and only what the plan would offer: nothing whose
      criteria changed since it was made ready, with an unknown surface or no planned reality-check script,
@@ -1655,14 +1674,15 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   plugin gets its wake as a message, as every role does. Nothing tells a conversation resumed any other way that the plugin moved
   and where its scripts are now; and a script path from another installed version of
   this plugin is to be run at the current plugin root (delivery-plugin-planning-8wz).
-- **Assigned work runs.** A role holding assigned or claimed work it can start (in progress, or open and ready) whose session has been quiet more than 10 minutes is woken to work it, message or not, never a busy, usage-limited or epic case. A wake for assigned work alone comes at least five minutes after the role's last wake, waits twice as long after each wake that carried the same bead (5, 10, 20 ... minutes); once its holder took a turn after such a wake it was told, and the next is 2 hours later, then 4, and has a day of its own: 12 such wakes (24 for the Delivery Manager), which never count toward the 48 that messages and handoffs have. Work its holder cannot move is not woken: a bead whose pull request waits for its review (any review state but changes asked or sent back), and an open bead queued behind another bead its holder has in progress. Past `stall_hours` a bead waiting for its review is the Delivery Manager's stall, not its builder's. Work an open owner-queue step names waits for the owner and is not woken. While main is red or its area is stopped, open work is woken only when the role gate would let its holder claim it (a repair); work already in progress is still woken. Past `stall_hours` the in-progress stall wakes it instead. Assigned wakes do not count toward the stall wakes' hourly gate, daily cap or per-stall backoff, and a stall wake that goes out carries the holder's assigned work with it (hjx.1).
+- **Assigned work runs.** A role holding assigned or claimed work it can start (in progress, or open and ready) whose session has been quiet more than 10 minutes is woken to work it, message or not, never a busy, usage-limited or epic case. A wake for assigned work alone comes at least five minutes after the role's last wake, waits twice as long after each wake that carried the same bead (5, 10, 20 ... minutes); once its holder took a turn after such a wake it was told, and the next is 2 hours later, then 4, and has a day of its own: 12 such wakes (24 for the Delivery Manager), which never count toward the 48 that messages and handoffs have. Work its holder cannot move is not woken: a bead whose pull request waits for its review (any review state but changes asked or sent back), and an open bead queued behind another bead its holder has in progress and can go on with (one that is shipped, waits for its review or is blocked queues nothing). Past `stall_hours` a bead waiting for its review is the Delivery Manager's stall, not its builder's. Work an open owner-queue step names waits for the owner and is not woken. While main is red or its area is stopped, open work is woken only when the role gate would let its holder claim it (a repair); work already in progress is still woken. Past `stall_hours` the in-progress stall wakes it instead. Assigned wakes do not count toward the stall wakes' hourly gate, daily cap or per-stall backoff, and a stall wake that goes out carries the holder's assigned work with it (hjx.1).
 - **Every wake gives the first turn.** A wake prompt names what woke the role, then gives the same
   first turn a session start gives (`scripts/lib/first-turn.js`): read your in-progress beads, then
   `bd ready`, then your messages; continue what you hold; holding nothing, take the next ready item or
   add a note that starts `Blocked:` (a later note that starts `Unblocked:` lifts it). A wake never names only its one stall (hjx.1.6.12).
 - **An idle builder takes the next ready item.** The idle stall above fires only when nothing at all is
   in progress. Each pass also finds every builder that holds nothing it can move (work waiting on its
-  evidence rows does not count) and whose session has been quiet more than 10 minutes, while a story,
+  evidence rows, on its review or on a noted blocker does not count; a pull request with changes asked or sent
+  back does) and has fewer open pull requests than `budget.open_prs_per_builder` (2 unless set) and whose session has been quiet more than 10 minutes, while a story,
   bug or security bead is ready, unassigned and claimable, and wakes it to claim that item, a
   different one for each idle builder. Fix work is offered first: a fix linked to a failed check or a
   stop (`metadata.fixes`, or the stop's recovery work), then security, then other bugs, then stories,

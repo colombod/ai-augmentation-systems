@@ -90,7 +90,7 @@
     },
     {
       "id": "standing-team-runtime",
-      "check": "node plugins/delivery/scripts/testing/run-tests.js plugins/delivery/scripts/daily-plan-progress.test.js plugins/delivery/scripts/merge-gate.test.js plugins/delivery/scripts/migrate-apply.test.js plugins/delivery/scripts/migrate.test.js plugins/delivery/scripts/owner-queue.test.js plugins/delivery/scripts/red-pr.test.js plugins/delivery/hooks/scripts/role-gate.test.js plugins/delivery/hooks/scripts/gate-commands.test.js plugins/delivery/hooks/scripts/owner-link.test.js",
+      "check": "node plugins/delivery/scripts/testing/run-tests.js plugins/delivery/scripts/daily-plan-progress.test.js plugins/delivery/scripts/issues.test.js plugins/delivery/scripts/merge-gate.test.js plugins/delivery/scripts/migrate-apply.test.js plugins/delivery/scripts/migrate.test.js plugins/delivery/scripts/owner-queue.test.js plugins/delivery/scripts/red-pr.test.js plugins/delivery/hooks/scripts/role-gate.test.js plugins/delivery/hooks/scripts/gate-commands.test.js plugins/delivery/hooks/scripts/owner-link.test.js",
       "name": "The standing team: role sessions, watchdog, host manager, automatic upgrade, revive",
       "anchors": [
         "plugins/delivery/roles/*.md",
@@ -108,6 +108,8 @@
         "plugins/delivery/scripts/lib/migrate-bodies.json",
         "plugins/delivery/scripts/prepare-role.js",
         "plugins/delivery/scripts/watchdog.js",
+        "plugins/delivery/scripts/issues.js",
+        "plugins/delivery/scripts/lib/issues.js",
         "plugins/delivery/scripts/lib/red-prs.js",
         "plugins/delivery/hooks/scripts/role-gate.js",
         "plugins/delivery/hooks/scripts/owner-link.js",

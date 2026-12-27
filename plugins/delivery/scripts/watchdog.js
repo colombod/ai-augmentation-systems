@@ -893,7 +893,8 @@ const teamHash = (root) => { try { return require('crypto').createHash('sha256')
 const STUCK = 3;
 function autoUpgrade(root, o) {
   const VT = require('./lib/version-target.js');
-  const RR = require('./lib/release-record.js'); // both read before the install, which may replace this plugin's folder
+  const RR = require('./lib/release-record.js');
+  const IS = require('./lib/issues.js'); // all read before the install, which may replace this plugin's folder
   const looked = {};
   const lines = upgradePass(root, o, looked);
   const { env, home, deps = {} } = o;
@@ -907,6 +908,12 @@ function autoUpgrade(root, o) {
     said = RR.tellOutside({ config: looked.config, env, home, roots: looked.roots(), file: path.join(require('./lib/host-manager.js').stateDir(env, home), 'outside-changes.json'), now: looked.at, ...(deps.gh ? { exec: deps.gh } : {}), ...(deps.clock ? { clock: deps.clock } : {}) });
     if (said.length) require('./lib/watchdog.js').log(root, { type: 'upgrade', result: 'compared', at: looked.at, lines: said.slice(0, 40) });
   } catch (err) { said = [`New changes on main were not compared with the review record (${String((err && err.message) || err).split('\n')[0].slice(0, 160)}); the next look tries again.`]; }
+  // the open issues of each product whose owner switched reading on (lib/issues.js)
+  try {
+    const got = IS.look({ roots: looked.roots(), stateFile: path.join(require('./lib/host-manager.js').stateDir(env, home), 'issues-told.json'), now: looked.at, ...(deps.gh ? { exec: deps.gh } : {}), ...(deps.clock ? { clock: deps.clock } : {}) });
+    if (got.length) require('./lib/watchdog.js').log(root, { type: 'upgrade', result: 'issues', at: looked.at, lines: got.slice(0, 40) });
+    said = [...said, ...got];
+  } catch (err) { said = [...said, `Open issues were not read (${String((err && err.message) || err).split('\n')[0].slice(0, 160)}); the next look tries again.`]; }
   return [...lines, ...said];
 }
 // looked: filled in when this pass made the hourly look (at, config, roots())
