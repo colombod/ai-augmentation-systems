@@ -98,11 +98,25 @@ function andonProof(who, store, f, proof) {
 }
 
 // The proof shows the check, not the product, was at fault: a pass of the failed criterion after the
-// failure, on the build that failed, with that criterion's own step changed (andonProof judges the rest)
+// failure, on the build that failed, with what one of that criterion's steps runs or matches changed
+// (andonProof judges the rest)
 function checkWasAtFault(root, f, proof) {
   const pass = G.readEvidence(root, f.beadId).find((r) => r.id === proof);
   return Boolean(pass && pass.type === 'row' && pass.result === 'pass' && Number(pass.criterion) === Number(f.row.criterion) && pass.seq > f.row.seq
-    && G.shaMatch(pass.sha, f.row.sha) && !sameBuildProblem(root, f.row, pass, f.beadId));
+    && G.shaMatch(pass.sha, f.row.sha) && !sameBuildProblem(root, f.row, pass, f.beadId) && runChanged(root, f.row, pass));
+}
+
+// Whether a step both rows have now runs or matches something else: its command, match, match mode or
+// as_role. A reworded pass rule, an added step with no command or a step whose command was dropped is no
+// such change. A row from before run_steps is read from its capture, which names the command only.
+function runChanged(root, fail, pass) {
+  if (fail.run_steps && pass.run_steps) {
+    const before = new Map(fail.run_steps);
+    return pass.run_steps.some(([n, h]) => Boolean(h) && before.has(n) && before.get(n) !== h);
+  }
+  const a = capturedStep(root, fail); const b = capturedStep(root, pass);
+  const norm = require('./reality-check.js').normCommand;
+  return !a.why && !b.why && a.step === b.step && norm(a.command) !== norm(b.command);
 }
 
 // Why a pass on the build that failed does not prove a fix, or null when the failed criterion's own step
@@ -303,7 +317,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, now, who: give
   return { code: 2, out: USAGE };
 }
 
-module.exports = { main, stepChange, sameBuildProblem };
+module.exports = { main, stepChange, sameBuildProblem, runChanged };
 
 if (require.main === module) {
   let r;

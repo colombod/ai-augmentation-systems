@@ -441,6 +441,19 @@ test('a same-build pass reads the step from the stamp, or from pinned captures, 
   for (const change of [{ command: 'node y.js' }, { match: 'N' }, { match_mode: 'regex' }, { as_role: true }]) assert.notEqual(RC.stepHash(g('node x.js')), RC.stepHash(g('node x.js', change)), JSON.stringify(change));
   assert.notEqual(RC.stepHash({ ...g('node x.js'), pass_rule: 'all' }), RC.stepHash(g('node x.js')), 'pass rule');
   assert.equal(A3.sameBuildProblem(root, fail, row('ev-b-11', '2026-12-18T15:20:00Z', { capture: cap('w', 'A=$(S)  &&  R=$(node "$X/scripts/start.js" --migrate) && B=$(S) &&   echo M') }), 'ex-b').includes('with the same step'), true, 'a capture differing in whitespace only');
+  // the merge is waived only for a change in what a step both rows have runs or matches
+  const steps = (...list) => RC.runSteps({ steps: list.map(([n, command, extra]) => ({ n, command, match: 'M', match_mode: 'literal', ...extra })) });
+  const ran = (run_steps) => A3.runChanged(root, { ...fail, run_steps: steps([1, 'node x.js'], [2, null]) }, { ...same, run_steps });
+  for (const change of [{ match: 'N' }, { match_mode: 'regex' }, { as_role: true }]) assert.equal(ran(steps([1, 'node x.js', change], [2, null])), true, JSON.stringify(change));
+  assert.equal(ran(steps([1, 'node y.js'], [2, null])), true, 'another command');
+  assert.equal(ran(steps([1, 'node x.js'], [2, 'node y.js'])), true, 'an existing step given a command');
+  assert.equal(ran(steps([1, 'node  x.js'], [2, null, { match: 'N' }])), false, 'nothing run changed');
+  assert.equal(ran(steps([1, null], [2, null])), false, 'the command dropped');
+  assert.equal(ran(steps([1, 'node x.js'], [2, null], [3, 'node z.js'])), false, 'a step added');
+  // rows with no run_steps are read from their captures; equal commands or no capture waive nothing
+  assert.equal(A3.runChanged(root, fail, row('ev-b-12', '2026-12-18T15:30:00Z', { capture: cap('r', 'node y.js') })), true);
+  assert.equal(A3.runChanged(root, fail, same), false);
+  assert.equal(A3.runChanged(root, fail, { id: 'ev-b-13', criterion: 2, step_hash: 'bbb' }), false);
   // a capture path outside the evidence artifacts is not read, however it is written
   fs.writeFileSync(path.join(root, 'outside.txt'), fs.readFileSync(path.join(root, '.delivery', 'evidence', pass.capture.path.replace('p.txt', 'o.txt'))));
   for (const p of ['../../outside.txt', path.join(root, 'outside.txt'), 'ex-b.ndjson']) {
@@ -476,6 +489,15 @@ test('a fix bead with no merge closes an A3 only when the pass is on the failed 
   const next = later.close(later.pass('v1.4.3'));
   assert.notEqual(next.code, 0, next.out);
   assert.match(next.out, /ex-guard is not merged yet/);
+  // the pass rule reworded, or a step with no command added: nothing an existing step runs changed
+  for (const edit of ["--pass-rule 'pass when the reply names a count'", "--add-step --action 'Look at the reply' --expect 'It names a count'"]) {
+    const t = failed().h;
+    const r = t.bash('delivery-lead', `${t.script('reality-check.js')} refine ${ID} --criterion 1 ${edit}`);
+    assert.equal(r.code, 0, r.out);
+    const kept = t.close(t.pass('v1.4.2'));
+    assert.notEqual(kept.code, 0, `${edit}: ${kept.out}`);
+    assert.match(kept.out, /ex-guard is not merged yet/, edit);
+  }
   const { h, a3 } = failed();
   h.refine();
   const done = h.close(h.pass('v1.4.2'));

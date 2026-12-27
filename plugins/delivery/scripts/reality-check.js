@@ -321,6 +321,13 @@ function stepHash(group) {
   return crypto.createHash('sha256').update(JSON.stringify([steps, (group && group.pass_rule) || null])).digest('hex').slice(0, 12);
 }
 
+// What each step of a criterion runs and decides on, one by one: [step, hash], null for a step with no
+// command. run-record stamps it on each row beside step_hash, which also moves for a reworded pass rule
+// or an added step: a3.js close needs this to waive the merge of a check-only fix.
+function runSteps(group) {
+  return ((group && group.steps) || []).map((x) => [x.n, normCommand(x.command) ? crypto.createHash('sha256').update(JSON.stringify([normCommand(x.command), x.match || null, x.match_mode || null, x.as_role === true])).digest('hex').slice(0, 12) : null]);
+}
+
 // A row elsewhere that already cites these bytes: another bead, another criterion, or another deploy.
 function citedElsewhere(root, hash, { bead, criterion, sha }) {
   let files = [];
@@ -381,7 +388,7 @@ function runRecord(who, store, id, a, { cwd, env, now, verifyRecord, where }) {
   for (const k of TUPLE) { const v = a[k] !== undefined ? a[k] : script.surface[k]; if (v !== undefined) argv.push(`--${k.replace('_', '-')}`, v); }
   // where: what verify-run.js saw as it ran; a row typed by hand has only what was declared
   const declared = (group.steps || []).map((x) => x.planned_as).find(Boolean);
-  const r = require('./evidence.js').main(argv, { cwd, env, bd: store, now, verifyRecord, who, via: { where: where || (declared ? { planned_as: declared } : undefined), by: LABEL, capture, observed_version: seen, step_hash: stepHash(group), overrides } });
+  const r = require('./evidence.js').main(argv, { cwd, env, bd: store, now, verifyRecord, who, via: { where: where || (declared ? { planned_as: declared } : undefined), by: LABEL, capture, observed_version: seen, step_hash: stepHash(group), run_steps: runSteps(group), overrides } });
   const out = [r.out.replace(/^evidence\.js: /, 'reality-check.js: ')];
   if (retry && r.row) {
     const w = W.record(who.root, { kind: 'reality-retry', rule: 'R-33', bead: id, detail: `criterion ${n} run again on ${String(m.deployed_sha).slice(0, 12)} after a fail, with no new deploy`, raisedBy: who.instance, instance: who.instance, now });
@@ -608,7 +615,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyRec
   return runRecord(who, store, id, a, { cwd, env, now: at, verifyRecord, where });
 }
 
-module.exports = { main, stepHash, normCommand, buildScript, readScript, writeScript, dispatch, pending, scriptRel, artifactsRel, asRoleProblem, versionedSteps, DEFAULT_CAP, LABEL };
+module.exports = { main, stepHash, runSteps, normCommand, buildScript, readScript, writeScript, dispatch, pending, scriptRel, artifactsRel, asRoleProblem, versionedSteps, DEFAULT_CAP, LABEL };
 
 if (require.main === module) {
   let r;

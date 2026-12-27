@@ -1118,9 +1118,13 @@ asked to verify (R-22, R-23, R-24; D3).
   - a section that is a placeholder (TBD, TODO, n/a, -), under eight words, or single letters only;
   - a fix bead that does not exist, is not linked to the failure (`fixes:` as above, or `a3: <id>`),
     or is not merged (its state label, or a merged review record that carried it). `a3:` may name
-    several A3s (`a3: <id>, <id>`), so that one fix settles each failure it answers. When the check was
-    at fault (the proof is a pass on the build that failed with that criterion's step refined, below),
-    the fix bead needs no merge, since there is no pull request, and the close row says `check_only`;
+    several A3s (`a3: <id>, <id>`), so that one fix settles each failure it answers. A check-only fix has
+    no pull request, so its fix bead needs no merge, and the close row says `check_only`. That holds
+    only when the proof is a pass on the build that failed, and what a step of that criterion already
+    ran or matched has changed: its command, match, match mode or whether it runs as the role. A
+    reworded pass rule, an added step with no command or a dropped command is not such a change.
+    `run-record` stamps `run_steps` on each row for this, a hash per step; rows without it are read
+    from their captures, which show a changed command only;
   - for a failed check, a proof that is not a counting pass (the done gate's row rule, so the
     criterion's current wording) on the sha deployed now, a later build than the one that failed.
     The criterion is read as the done gate reads it: from the story, or for a bead with no story file
@@ -1137,7 +1141,7 @@ asked to verify (R-22, R-23, R-24; D3).
     changed since, or one whose path resolves outside `.delivery/evidence/artifacts/`, is not read,
     and the commands are compared with whitespace read the same way. The pass needs a time later than the
     failed row's, read as dates. Then the pass on that same build closes it, with the fix bead linked as
-    above, merged or not;
+    above and merged, or unmerged under the check-only rule above;
   - for `ci:main`, any required workflow still red (every one that went red must be green again), or a
     proof that is not a green run of main newer than its workflow's last red run, read through gh
     (where gh cannot read CI, the Delivery Manager's `ci green --workflow <w>` row after that
