@@ -415,7 +415,7 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
     // a fix may name the failed story by its story id, as the claim check accepts (lib/andon.js s.story)
     const failedBead = beads.find((x) => x && x.id === failed);
     const story = String(((failedBead || {}).metadata || {}).story || '');
-    return Boolean(failed) && (b.id === failed || b.parent === failed || [row, failed].includes(link) || (Boolean(story) && link === story) || Boolean(s.a3 && m.a3 && String(m.a3) === s.a3));
+    return Boolean(failed) && (b.id === failed || b.parent === failed || [row, failed].includes(link) || (Boolean(story) && link === story) || Boolean(s.a3 && require('./andon.js').a3sOf(b).includes(s.a3)));
   });
   // held by a stop: not started yet, and nothing lets it start. passes(b): the claim check says it may
   const held = (b) => Boolean(b) && b.status !== 'in_progress' && inStop(b) && !recovering(b) && !passes(b);

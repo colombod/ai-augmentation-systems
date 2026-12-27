@@ -383,6 +383,15 @@ test('an A3 caused by the check script closes on the merged guard and a pass on 
   const refused = as.close(as.pass());
   assert.notEqual(refused.code, 0);
   assert.match(refused.out, route);
+  // the pass rule reworded, or a step with no command added: a merged fix does not make that a refine
+  for (const edit of ["--pass-rule 'pass when the reply names a count'", "--add-step --action 'Look at the reply' --expect 'It names a count'"]) {
+    const t = failed().h;
+    const r = t.bash('delivery-lead', `${t.script('reality-check.js')} refine ${ID} --criterion 1 ${edit}`);
+    assert.equal(r.code, 0, r.out);
+    const kept = t.close(t.pass());
+    assert.notEqual(kept.code, 0, `${edit}: ${kept.out}`);
+    assert.match(kept.out, route, edit);
+  }
   // only the prose of the failed criterion's step reworded: nothing that runs changed (rv-300-5)
   const prose = failed().h;
   prose.refine(1, "--action 'Drop the CSV in plain chat and read the reply' --expect 'The reply names the card count of the dropped file'");
@@ -429,9 +438,9 @@ test('a same-build pass reads the step from the stamp, or from pinned captures, 
   assert.match(A3.sameBuildProblem(root, fail, pass, 'ex-b'), /does not match the sha256 its row recorded/);
   const elsewhere = row('ev-b-8', '2026-12-18T15:11:00Z', { capture: cap('o', 'node x.js', 3) });
   assert.match(A3.sameBuildProblem(root, fail, elsewhere, 'ex-b'), /does not name the command it ran for criterion 2/);
-  // stamped rows compare their stamps; a stamp on one side only falls back to both captures
-  assert.deepEqual(A3.stepChange(root, { ...fail, step_hash: 'aaa' }, { ...same, step_hash: 'aaa' }), { changed: false, from: 'step_hash' });
-  assert.deepEqual(A3.stepChange(root, { ...fail, step_hash: 'aaa' }, { ...same, step_hash: 'bbb' }), { changed: true, from: 'step_hash' });
+  // a step_hash also moves for a pass rule or an added step, so it decides nothing: a row without
+  // run_steps is read from its capture
+  assert.deepEqual(A3.stepChange(root, { ...fail, step_hash: 'aaa' }, { ...same, step_hash: 'bbb' }), { changed: false, from: 'capture' });
   assert.match(A3.sameBuildProblem(root, fail, { id: 'ev-b-9', criterion: 2, sha: '05332eb8', at: '2026-12-18T15:12:00Z' }, 'ex-b'), /has no step stamp and no capture/);
   // only what runs counts: the command with its whitespace read as one space, never the prose
   const RC = require('./reality-check.js');
@@ -441,6 +450,20 @@ test('a same-build pass reads the step from the stamp, or from pinned captures, 
   for (const change of [{ command: 'node y.js' }, { match: 'N' }, { match_mode: 'regex' }, { as_role: true }]) assert.notEqual(RC.stepHash(g('node x.js')), RC.stepHash(g('node x.js', change)), JSON.stringify(change));
   assert.notEqual(RC.stepHash({ ...g('node x.js'), pass_rule: 'all' }), RC.stepHash(g('node x.js')), 'pass rule');
   assert.equal(A3.sameBuildProblem(root, fail, row('ev-b-11', '2026-12-18T15:20:00Z', { capture: cap('w', 'A=$(S)  &&  R=$(node "$X/scripts/start.js" --migrate) && B=$(S) &&   echo M') }), 'ex-b').includes('with the same step'), true, 'a capture differing in whitespace only');
+  // only a change in what a step both rows have runs or matches counts
+  const steps = (...list) => RC.runSteps({ steps: list.map(([n, command, extra]) => ({ n, command, match: 'M', match_mode: 'literal', ...extra })) });
+  const ran = (run_steps) => A3.stepChange(root, { ...fail, run_steps: steps([1, 'node x.js'], [2, null]) }, { ...same, run_steps });
+  for (const change of [{ match: 'N' }, { match_mode: 'regex' }, { as_role: true }]) assert.deepEqual(ran(steps([1, 'node x.js', change], [2, null])), { changed: true, from: 'run_steps' }, JSON.stringify(change));
+  assert.equal(ran(steps([1, 'node y.js'], [2, null])).changed, true, 'another command');
+  assert.equal(ran(steps([1, 'node x.js'], [2, 'node y.js'])).changed, true, 'an existing step given a command');
+  assert.equal(ran(steps([1, 'node  x.js'], [2, null, { match: 'N' }])).changed, false, 'nothing run changed');
+  assert.equal(ran(steps([1, null], [2, null])).changed, false, 'the command dropped');
+  assert.equal(ran(steps([1, 'node x.js'], [2, null], [3, 'node z.js'])).changed, false, 'a step added');
+  // captures of two different steps do not show that one of them changed
+  const second = { path: cap('t', 'node z.js').path };
+  fs.writeFileSync(path.join(root, '.delivery', 'evidence', second.path), '$ node z.js\nsha: 05332eb8\ncriterion: 2 step 2\n');
+  second.sha256 = crypto.createHash('sha256').update(fs.readFileSync(path.join(root, '.delivery', 'evidence', second.path))).digest('hex').slice(0, 16);
+  assert.equal(A3.stepChange(root, fail, row('ev-b-12', '2026-12-18T15:30:00Z', { capture: second })).changed, false);
   // a capture path outside the evidence artifacts is not read, however it is written
   fs.writeFileSync(path.join(root, 'outside.txt'), fs.readFileSync(path.join(root, '.delivery', 'evidence', pass.capture.path.replace('p.txt', 'o.txt'))));
   for (const p of ['../../outside.txt', path.join(root, 'outside.txt'), 'ex-b.ndjson']) {
@@ -451,4 +474,82 @@ test('a same-build pass reads the step from the stamp, or from pinned captures, 
   assert.match(A3.sameBuildProblem(root, fail, fresh, 'ex-b'), /has no time after the failed row ev-b-2/);
   assert.match(A3.sameBuildProblem(root, fail, { ...fresh, at: '2026-12-18T14:59:25.674+00:00' }, 'ex-b'), /has no time after the failed row/);
   assert.equal(A3.sameBuildProblem(root, fail, { ...fresh, at: '2026-12-18T16:00:00+01:00' }, 'ex-b'), null, '15:00Z, after the fail, written in another zone');
+});
+
+// a check-only fix has no pull request: a pass on a refined step is the proof that the check was at
+// fault, so its fix bead needs no merge. With the step as it was, or a proof on a later build, it does
+test('a fix bead with no merge closes an A3 only when the pass is on the failed build with the step refined', () => {
+  const failed = () => {
+    const h = intake();
+    const { a3 } = h.fail();
+    h.bash('delivery-lead', `bd create --id ex-guard --title 'The check reads the right log' --labels bug --metadata '{"a3":"${a3}"}'`);
+    h.close = (proof) => h.a3('delivery-lead', `close ${a3} --fix ex-guard --proof ${proof} ${SECTIONS}`);
+    h.refine = () => { const r = h.bash('delivery-lead', `${h.script('reality-check.js')} refine ${ID} --criterion 1 --step 1 --command 'node check-import.js' --match 'IMPORT-OK'`); assert.equal(r.code, 0, r.out); };
+    h.pass = (version) => evIdOf(h.run(1, 'pass', version).out);
+    return { h, a3 };
+  };
+  const as = failed().h;
+  const same = as.close(as.pass('v1.4.2'));
+  assert.notEqual(same.code, 0, same.out);
+  assert.match(same.out, /ex-guard is not merged yet/);
+  // a later build may hold a product fix, whatever was refined: the merge rule stays
+  const later = failed().h;
+  later.refine();
+  later.deploy('e5550000', 'v1.4.3');
+  const next = later.close(later.pass('v1.4.3'));
+  assert.notEqual(next.code, 0, next.out);
+  assert.match(next.out, /ex-guard is not merged yet/);
+  // the pass rule reworded, or a step with no command added: nothing an existing step runs changed
+  for (const edit of ["--pass-rule 'pass when the reply names a count'", "--add-step --action 'Look at the reply' --expect 'It names a count'"]) {
+    const t = failed().h;
+    const r = t.bash('delivery-lead', `${t.script('reality-check.js')} refine ${ID} --criterion 1 ${edit}`);
+    assert.equal(r.code, 0, r.out);
+    const kept = t.close(t.pass('v1.4.2'));
+    assert.notEqual(kept.code, 0, `${edit}: ${kept.out}`);
+    assert.match(kept.out, /ex-guard is not merged yet/, edit);
+  }
+  const { h, a3 } = failed();
+  h.refine();
+  const done = h.close(h.pass('v1.4.2'));
+  assert.equal(done.code, 0, done.out);
+  assert.match(done.out, /the check was at fault: same build, refined step, so no merge is needed/);
+  assert.equal(AN.a3s(h.root).find((x) => x.id === a3).closed.check_only, true);
+});
+
+test('one fix bead that names several A3s in a3: serves each of them', () => {
+  const h = intake();
+  const { ev, a3 } = h.fail();
+  h.bash('delivery-lead', `bd create --id ex-class --title 'Matches are literal' --labels bug --metadata '{"a3":"a3-delivery-lead-99, ${a3}"}'`);
+  h.merged('ex-class', 602);
+  h.deploy('e5550000', 'v1.4.3');
+  const done = h.a3('delivery-lead', `close ${a3} --fix ex-class --proof ${evIdOf(h.run(1, 'pass', 'v1.4.3').out)} ${SECTIONS}`);
+  assert.equal(done.code, 0, `${ev} ${done.out}`);
+
+  // the stops, the claim check and the status read the same list
+  const root = makeProject();
+  const beads = {};
+  const one = stopIn(root, 'ex-col-1', 'collection', beads);
+  const two = stopIn(root, 'ex-col-2', 'collection', beads);
+  AN.append(root, { type: 'a3-open', trigger: `andon:${one}`, at: '2026-10-17T22:00:00Z' }, 'delivery-lead');
+  AN.append(root, { type: 'a3-open', trigger: `andon:${two}`, at: '2026-10-17T22:01:00Z' }, 'delivery-lead');
+  const [first, second] = AN.a3s(root).map((x) => x.id);
+  const work = { id: 'ex-a3-work', labels: ['bug'], status: 'open', metadata: { area: 'collection', a3: `${first},${second}` } };
+  const beadOf = (id) => beads[id] || null;
+  assert.deepEqual(AN.claimFindings(work, { root, beadOf, ci: { red: false } }).filter((f) => f.level === 'block'), []);
+  const stops = AN.summary(root, { beadOf, ci: { red: false }, fixBeads: [work] }).stops;
+  assert.deepEqual(stops.map((s) => s.stage), ['a fix is planned', 'a fix is planned']);
+  // one symptom per A3 it names, each read by that record's class of defect
+  for (const [id, cls] of [[first, 'Matches read as patterns'], [second, 'Checks read the wrong log']]) {
+    fs.mkdirSync(path.dirname(path.join(root, AN.a3File(id))), { recursive: true });
+    fs.writeFileSync(path.join(root, AN.a3File(id)), `## Class of defect\n${cls}\n`);
+  }
+  assert.deepEqual(AN.symptomsOf(root, work), ['class matches read as patterns', 'class checks read the wrong log']);
+});
+
+test('the refusal for an unlinked fix keeps the A3s the bead already names', () => {
+  const h = intake();
+  const { a3 } = h.fail();
+  h.bash('delivery-lead', `bd create --id ex-else --title 'Another failure' --labels bug --metadata '{"a3":"a3-delivery-lead-99"}'`);
+  const r = h.a3('delivery-lead', `close ${a3} --fix ex-else --proof x ${SECTIONS}`);
+  assert.match(r.out, new RegExp(`bd update ex-else --metadata '\\{"a3":"a3-delivery-lead-99, ${a3}"\\}'`));
 });

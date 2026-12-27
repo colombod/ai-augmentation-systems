@@ -310,15 +310,22 @@ function publish(root, id, cap) {
 // What a criterion's check runs and decides on: each step's command (whitespace runs read as one space),
 // its match and how the match is read, whether it runs as the role, in step order, and the pass rule,
 // hashed. Prose (action, expect) is left out: rewording it changes nothing that is run, so it must not
-// read as a changed check. run-record stamps it on each row, so a3.js close can tell whether the failed
-// criterion's check changed between a fail and a later pass on the same build (a3-reality-checker-28).
-// A row does not say which step failed, so the hash covers the criterion's steps. A step declared a dry run, or whose
+// read as a changed check. run-record stamps it on each row, so a gate can
+// tell that a step or its dry-run declaration changed since. A step declared a dry run, or whose
 // dry run was declared the check itself, adds that and the reason; any other step hashes as it always did.
 const normCommand = (c) => (c ? String(c).trim().replace(/\s+/g, ' ') : null);
 function stepHash(group) {
   const CC = require('./lib/check-command.js');
   const steps = ((group && group.steps) || []).map((x) => [x.n, normCommand(x.command), x.match || null, x.match_mode || null, x.as_role === true, ...(CC.overrideOf(x) ? [['no-dry-run', CC.overrideOf(x).why]] : x.dry_run === true ? ['dry-run'] : [])]);
   return crypto.createHash('sha256').update(JSON.stringify([steps, (group && group.pass_rule) || null])).digest('hex').slice(0, 12);
+}
+
+// What each step of a criterion runs and decides on, one by one: [step, hash], null for a step with no
+// command. run-record stamps it on each row beside step_hash, so that a3.js close can tell whether the
+// failed criterion's check was refined between a fail and a later pass on the same build
+// (a3-reality-checker-28): step_hash also moves for a reworded pass rule or an added step.
+function runSteps(group) {
+  return ((group && group.steps) || []).map((x) => [x.n, normCommand(x.command) ? crypto.createHash('sha256').update(JSON.stringify([normCommand(x.command), x.match || null, x.match_mode || null, x.as_role === true])).digest('hex').slice(0, 12) : null]);
 }
 
 // A row elsewhere that already cites these bytes: another bead, another criterion, or another deploy.
@@ -381,7 +388,7 @@ function runRecord(who, store, id, a, { cwd, env, now, verifyRecord, where }) {
   for (const k of TUPLE) { const v = a[k] !== undefined ? a[k] : script.surface[k]; if (v !== undefined) argv.push(`--${k.replace('_', '-')}`, v); }
   // where: what verify-run.js saw as it ran; a row typed by hand has only what was declared
   const declared = (group.steps || []).map((x) => x.planned_as).find(Boolean);
-  const r = require('./evidence.js').main(argv, { cwd, env, bd: store, now, verifyRecord, who, via: { where: where || (declared ? { planned_as: declared } : undefined), by: LABEL, capture, observed_version: seen, step_hash: stepHash(group), overrides } });
+  const r = require('./evidence.js').main(argv, { cwd, env, bd: store, now, verifyRecord, who, via: { where: where || (declared ? { planned_as: declared } : undefined), by: LABEL, capture, observed_version: seen, step_hash: stepHash(group), run_steps: runSteps(group), overrides } });
   const out = [r.out.replace(/^evidence\.js: /, 'reality-check.js: ')];
   if (retry && r.row) {
     const w = W.record(who.root, { kind: 'reality-retry', rule: 'R-33', bead: id, detail: `criterion ${n} run again on ${String(m.deployed_sha).slice(0, 12)} after a fail, with no new deploy`, raisedBy: who.instance, instance: who.instance, now });
@@ -608,7 +615,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, now, verifyRec
   return runRecord(who, store, id, a, { cwd, env, now: at, verifyRecord, where });
 }
 
-module.exports = { main, stepHash, normCommand, buildScript, readScript, writeScript, dispatch, pending, scriptRel, artifactsRel, asRoleProblem, versionedSteps, DEFAULT_CAP, LABEL };
+module.exports = { main, stepHash, runSteps, normCommand, buildScript, readScript, writeScript, dispatch, pending, scriptRel, artifactsRel, asRoleProblem, versionedSteps, DEFAULT_CAP, LABEL };
 
 if (require.main === module) {
   let r;
