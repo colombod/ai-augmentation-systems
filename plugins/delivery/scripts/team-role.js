@@ -15,6 +15,9 @@
 //   node team-role.js set-deploy '<words>' [--services a,b] --like '<a real deploy command>' [--project <root>] [--dry-run]
 //   node team-role.js set-deploy merge|none
 //     the words that make a command a deploy (lib/deploy-command.js), checked against that real command
+//   node team-role.js set-tested-docs '<pattern>' --like <a document of the product> [--project <root>] [--dry-run]
+//   node team-role.js set-tested-docs none
+//     the documents the product's tests read, so that a change to one is pushed only after a test run (check.js)
 //
 // team.json is a work recipe: it is changed through a command that validates it, never by a free-form
 // edit (owner decision dec-chief-of-staff-000177), a rule every role keeps itself: nothing
@@ -60,7 +63,8 @@ const USAGE = 'usage: team-role.js add <role-id> [--host <name>] [--model opus|s
   + '       team-role.js host add|change|remove <name> [--kind pc|ssh|cloud] [--bd native|wrapper|remote] [--headless true|false] [--desktop-apps true|false] [--project <root>] [--dry-run]\n'
   + '       team-role.js set-cap builders <n> --record <dec-id> [--project <root>] [--dry-run]\n'
   + '       team-role.js set-named-tests --command <command> --files <pattern> [--files <pattern>] [--project <root>] [--dry-run]\n'
-  + "       team-role.js set-deploy '<words>' [--services a,b] --like '<a real deploy command>' | merge | none [--project <root>] [--dry-run]";
+  + "       team-role.js set-deploy '<words>' [--services a,b] --like '<a real deploy command>' | merge | none [--project <root>] [--dry-run]\n"
+  + "       team-role.js set-tested-docs '<pattern>' --like <a document of the product> | none [--project <root>] [--dry-run]";
 
 function shippedRole(id) {
   const file = path.join(PLUGIN_ROOT, 'roles', `${id}.md`);
@@ -450,10 +454,28 @@ function setDeploy(projectRoot, words, { services, like, dryRun, clone = false, 
     { line: `set deploy command to ${JSON.stringify(next)}`, subject: 'team: the deploy command', branch: 'deploy-command', dryRun, clone, direct, next: 'it is checked once it is in the shared project' });
 }
 
+// set-tested-docs: the pattern is added to the list; none empties it.
+function setTestedDocs(projectRoot, pattern, { like, dryRun, clone = false, direct = false } = {}) {
+  const p = String(pattern || '').trim();
+  const { DOC, isTestFile } = require('./lib/test-command.js');
+  if (!p || /[\r\n\0]/.test(p)) return refuse('pattern', 'give a pattern of the documents the product\'s tests read, from the repository\'s root, such as "prompts/**"; or none');
+  if (p !== 'none') {
+    if (!like) return refuse('like', 'give --like, a document of the product the pattern is meant for');
+    if (!DOC.test(like)) return refuse('like', `${like} is not a document (.md, .markdown, .rst, .adoc); every other file is tested before a push as it is`);
+    if (!isTestFile(like, [p])) return refuse('like', `"${p}" does not match ${like} ("**/" is any folders)`);
+  }
+  const { team, hosts } = readTeam(projectRoot);
+  const now = Array.isArray(team.tested_docs) ? team.tested_docs : null;
+  const next = p === 'none' ? [] : [...new Set([...(now || []), p])];
+  if (JSON.stringify(now) === JSON.stringify(next)) return { code: 1, out: 'team-role: the tested documents already are as asked; nothing to change' };
+  return writeTeam(projectRoot, { ...team, tested_docs: next }, hosts,
+    { line: `set the documents that tests read to ${JSON.stringify(next)}`, subject: 'team: the documents that tests read', branch: 'tested-docs', dryRun, clone, direct, next: 'the push gate reads it once it is in the shared project' });
+}
+
 // every write runs under the lock (two changes at once leave valid JSON holding both)
 const lockedFn = (fn) => (projectRoot, ...args) => locked(projectRoot, () => fn(projectRoot, ...args));
 module.exports = {
-  addRole: lockedFn(addRole), setCap: lockedFn(setCap), setNamedTests, setDeploy: lockedFn(setDeploy), changeInstance: lockedFn(changeInstance), removeInstance: lockedFn(removeInstance), hostVerb: lockedFn(hostVerb),
+  addRole: lockedFn(addRole), setCap: lockedFn(setCap), setNamedTests, setDeploy: lockedFn(setDeploy), setTestedDocs: lockedFn(setTestedDocs), changeInstance: lockedFn(changeInstance), removeInstance: lockedFn(removeInstance), hostVerb: lockedFn(hostVerb),
   shippedRole, writeRoot, roleDirOf, HOST_FIELDS,
 };
 
@@ -480,7 +502,7 @@ if (require.main === module) {
     || (verb === 'host' && ['add', 'change', 'remove'].includes(a1) && word(a2))
     || (verb === 'set-cap' && word(a1) && a2 !== undefined && !a2.startsWith('-'))
     || verb === 'set-named-tests'
-    || (verb === 'set-deploy' && word(a1));
+    || (['set-deploy', 'set-tested-docs'].includes(verb) && word(a1));
   const every = (k) => argv.flatMap((v, i) => (v === `--${k}` ? [argv[i + 1]] : []));
   if (!usable || (verb === 'set-named-tests' && !namedArgsOk(argv.slice(1)))) { process.stderr.write(`${USAGE}\n`); process.exit(2); }
   const { root, clone } = writeRoot(process.cwd(), { project: opt('project') });
@@ -494,6 +516,7 @@ if (require.main === module) {
         : verb === 'host' ? E.hostVerb(root, a1, a2, Object.fromEntries(Object.keys(HOST_FIELDS).map((k) => [k, opt(k.replace(/_/g, '-'))])), common)
           : verb === 'set-named-tests' ? E.setNamedTests(root, opt('command'), every('files'), { roleDir: roleDirOf(process.cwd()), ...common })
           : verb === 'set-deploy' ? E.setDeploy(root, a1, { services: opt('services'), like: opt('like'), direct: markerRole(process.cwd()) === 'delivery-lead', ...common })
+          : verb === 'set-tested-docs' ? E.setTestedDocs(root, a1, { like: opt('like'), direct: markerRole(process.cwd()) === 'delivery-lead', ...common })
           : E.setCap(root, a1, a2, { record: opt('record'), recordRoot: clone ? markerProject(process.cwd()) : root, ...common });
   (r.code ? process.stderr : process.stdout).write(`${r.out}\n`);
   process.exit(r.code);

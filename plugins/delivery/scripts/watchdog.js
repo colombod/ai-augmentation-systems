@@ -222,6 +222,12 @@ function startedMode(file) {
     return m && MODES.includes(m[1]) ? m[1] : null;
   } catch (err) { return null; }
 }
+function compactAtProblem(t) {
+  const v = t && t.team ? t.team.compact_at_tokens : undefined;
+  const F = require('./lib/fresh-session-env.js');
+  return v === undefined || F.validCompactAt(v) ? null : `team.json compact_at_tokens ${JSON.stringify(v).slice(0, 40)} is not 0 or a whole number of tokens from ${F.COMPACT_MIN}; using ${F.COMPACT_AT}`;
+}
+
 // team.json wake_fresh_above_tokens: the context above which a wake starts a fresh session (0: never)
 function freshAboveOf(t) {
   const v = t && t.team ? t.team.wake_fresh_above_tokens : undefined;
@@ -334,6 +340,8 @@ function wake(root, res, { now, dryRun, env = process.env, live, spawn = spawnWa
   const installed = require('./lib/version-target.js').wanted(env, home);
   const held = Boolean((require('./lib/version-target.js').readTarget(env, home) || {}).version);
   if (limitProblem) lines.push(`Warning: ${limitProblem}.`);
+  const compactProblem = compactAtProblem(manifest);
+  if (compactProblem) lines.push(`Warning: ${compactProblem}.`);
   for (const w of p.wakes) {
     const s = res.sessions.find((x) => x.instance === w.target) || null;
     const wm = wakeMode(manifest, s);
@@ -386,7 +394,7 @@ function wake(root, res, { now, dryRun, env = process.env, live, spawn = spawnWa
     // DELIVERY_WAKE_KICK: the supervisor kicks the next run when this wake ends (lib/kick.js)
     // a plain retry after a refused scope is taken only while the role still has no live session
     const stillMissing = () => { const l = require('./lib/one-session.js').liveOf(w.target, { roleDir: s.roleDir, live: liveSessions(bin, env), prefix: manifest && manifest.team ? manifest.team.prefix : null }); return l === null ? null : l.length === 0; };
-    const pid = spawn(bin, c.args, { cwd: s.roleDir, env: require('./lib/fresh-session-env.js').freshSessionEnv(env, { DELIVERY_ROLE: w.target, DELIVERY_WAKE: c.mode, DELIVERY_WAKE_ID: wakeId, DELIVERY_WAKE_KICK: KICK.dirOf(root), ...HEADLESS_WAIT }), logPath, stillMissing, ...(sdFetch ? { sdFetch } : {}) });
+    const pid = spawn(bin, c.args, { cwd: s.roleDir, env: require('./lib/fresh-session-env.js').freshSessionEnv(require('./lib/fresh-session-env.js').compactEnv(env, manifest && manifest.team), { DELIVERY_ROLE: w.target, DELIVERY_WAKE: c.mode, DELIVERY_WAKE_ID: wakeId, DELIVERY_WAKE_KICK: KICK.dirOf(root), ...HEADLESS_WAIT }), logPath, stillMissing, ...(sdFetch ? { sdFetch } : {}) });
     if (pid === null) {
       // nothing runs: no wake row, and its messages and handoffs stay waiting for the next pass
       lines.push(`Not woken: ${w.target}: its start ran nothing (systemd-run refused the scope; log ${path.relative(root, logPath)}); its messages stay waiting. ${w.lines[0]}`);

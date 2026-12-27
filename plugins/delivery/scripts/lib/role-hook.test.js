@@ -20,13 +20,24 @@ test('the entries are added once beside hooks the user wrote, and only the role 
   for (const odd of ['x', [], { PreToolUse: 'x' }]) { const r = RH.withRoleHooks(odd, '/p/x'); assert.ok(r.problem); assert.deepEqual(r.hooks, odd, 'left as the user wrote it'); }
 });
 
+test('459t.76: the Chief of Staff\'s folder alone has a prompt hook, and it is taken out with the rest', () => {
+  const cos = RH.entries('/p/x', 'chief-of-staff');
+  assert.deepEqual(cos.UserPromptSubmit, [{ hooks: [{ type: 'command', command: 'node', args: [RH.stubPath('/p/x'), 'prompt'], timeout: RH.TIMEOUT.prompt }] }]);
+  assert.equal(RH.entries('/p/x', 'builder').UserPromptSubmit, undefined);
+  assert.equal(RH.entries('/p/x').UserPromptSubmit, undefined);
+  const once = RH.withRoleHooks(undefined, '/p/x', 'chief-of-staff');
+  assert.deepEqual(once.hooks, cos);
+  assert.deepEqual(RH.withRoleHooks(once.hooks, '/p/x', 'chief-of-staff').hooks, cos, 'again changes nothing');
+  assert.equal(RH.withRoleHooks(once.hooks, null).hooks, undefined);
+});
+
 test('the entries never ask Claude Code to block on a failing hook, and the stub always exits 0', () => {
-  const all = Object.values(RH.entries('/p/x')).flat().flatMap((g) => g.hooks);
-  assert.equal(all.length, 2);
+  const all = Object.values(RH.entries('/p/x', 'chief-of-staff')).flat().flatMap((g) => g.hooks);
+  assert.equal(all.length, 3);
   for (const h of all) { assert.equal(h.onFailure, undefined); assert.ok(h.timeout > 0 && h.timeout <= 60); assert.equal(h.command, 'node'); }
   const exits = RH.stubBody('/p/x', '/plugin', null).match(/process\.exit\([^)]*\)|process\.exitCode[^;]*/g);
   assert.deepEqual(exits, ['process.exit(0)']);
-  for (const [k, ms] of Object.entries(RH.LIMIT_MS)) assert.ok(ms < RH.TIMEOUT[k === 'stop' ? 'stop' : 'pre'] * 1000, `${k}: the stub answers before Claude Code gives up on it`);
+  for (const [k, ms] of Object.entries(RH.LIMIT_MS)) assert.ok(ms < RH.TIMEOUT[k === 'stop' || k === 'prompt' ? k : 'pre'] * 1000, `${k}: the stub answers before Claude Code gives up on it`);
 });
 
 test('which commands the stub hands to the gate: every form that could merge or close, and not the ordinary ones', () => {

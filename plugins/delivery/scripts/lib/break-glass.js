@@ -25,6 +25,8 @@ const ACTORS = ['chief-of-staff', 'product-manager', 'host-manager'];
 const REQUESTS = path.join('.delivery', 'watchdog', 'break-glass');
 const IDLE = 'send it as a new message while this session is idle';
 const first = (e) => String((e && e.message) || e).trim().split('\n')[0].slice(0, 200);
+// room for a reason with two long folder names and the command that fixes it, which stands last
+const LINE = 1000;
 const short = (x, n) => (x.length <= n ? x : `${x.slice(0, n - 3).trimEnd()}...`);
 const real = (p) => { try { return fs.realpathSync(p); } catch (err) { return path.resolve(p); } };
 const at = (d) => (d.now ? Date.parse(d.now) : Date.now());
@@ -319,7 +321,7 @@ function act(action, { root, team, instance }, d) {
   if (!it || !Array.isArray(open_)) return { how: 'in_vain', done: false, why: 'the open sessions could not be read', lines: [] };
   const mine = sessions(open_);
   const before = look().is;
-  const end = (how, after, why, lines = []) => ({ how, done: ['done', 'unseen', 'was_down'].includes(how), why: why || null, lines: lines.map((l) => short(l, 400)).slice(0, 12), before, after });
+  const end = (how, after, why, lines = []) => ({ how, done: ['done', 'unseen', 'was_down'].includes(how), why: why || null, lines: lines.map((l) => short(l, LINE)).slice(0, 12), before, after });
 
   // the stop: { ok, now, why, lines }; ok only where nothing is left to say and the role is seen down
   const stop = () => {
@@ -387,7 +389,7 @@ function reply(action, j, o, r, now) {
   const again = over ? ' The hour of this yes is over.' : left > 0 ? ` The yes stays good until ${hm(ends)}, or until the owner's next message here, for ${left} more ${left === 1 ? 'try' : 'tries'}.` : ' That was the last try on this yes.';
   const why = `${r.why.charAt(0).toUpperCase()}${r.why.slice(1).replace(/\.$/, '')}`;
   const kept = action === 'stop' && !over ? ` It is still kept from being started or woken until ${hm(ends)}.` : '';
-  return `${lead}. ${short(why, 400)}.${kept}${again}`;
+  return `${lead}. ${short(why, LINE)}.${kept}${again}`;
 }
 
 function handle(r, d) {

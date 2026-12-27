@@ -322,7 +322,7 @@ test('B1: no role session runs the wake or the job, whatever the command puts in
 // ---- the wake is bounded (B2) ----
 // the beads the harness wrote, read without a bd process per run (the long replays run every 15 min for days)
 const memStore = (h) => { const b = Object.values(h.db().issues).map((x) => ({ ...x, type: x.type })); return { list: () => b, ready: () => b.filter((x) => x.status === 'open'), show: (id) => b.find((x) => x.id === id) || null }; };
-const spawner = () => { const list = []; const fn = (bin, args, o) => { list.push({ args, role: o.env.DELIVERY_ROLE, wake: o.env.DELIVERY_WAKE, bgWait: o.env.CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS }); return 999999999; }; fn.list = list; return fn; };
+const spawner = () => { const list = []; const fn = (bin, args, o) => { list.push({ args, role: o.env.DELIVERY_ROLE, wake: o.env.DELIVERY_WAKE, bgWait: o.env.CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS, compact: o.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW }); return 999999999; }; fn.list = list; return fn; };
 const every15 = (from, hours) => Array.from({ length: hours * 4 + 1 }, (_, i) => iso(Date.parse(from) + i * 15 * 60e3));
 
 test('B2: staggered P0s wake the Delivery Manager once an hour at most, whatever the number of stalls', () => {
@@ -1068,6 +1068,8 @@ test('a wake starts a fresh session when the last turn carried more than the lim
   };
   const heavy = run({ tokens: 236000 });
   assert.equal(heavy.wake, 'fresh');
+  assert.equal(heavy.compact, '220000');
+  assert.equal(run({ tokens: 50000 }).compact, '220000', 'a resume too');
   // named like every role session, <instance>@<team> from the manifest's prefix (two teams on one host
   // never share a name), so peers reach it by name; its own beads, by its actor
   assert.deepEqual(heavy.args.slice(0, 5), ['--permission-mode', 'auto', '--name', `${COS}@ex`, '-p']);
@@ -1092,6 +1094,18 @@ test('a wake starts a fresh session when the last turn carried more than the lim
     const out = at(h, t0, ['run'], { spawn, bd: memStore(h), live: [] });
     assert.match(String(out.out || out), /Warning: team\.json wake_fresh_above_tokens "0" is not a whole number of tokens; using 120000/);
     assert.equal(spawn.list[0].wake, 'fresh');
+  }
+  // compact_at_tokens: the owner's value is used, and one that cannot be is said and the default used
+  for (const [value, want, warned] of [[200000, '200000', false], [0, undefined, false], [150000, '220000', true]]) {
+    const h = harness({});
+    const f = path.join(h.root, '.delivery', 'team', 'team.json');
+    fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), compact_at_tokens: value }, null, 2));
+    session(h, COS, { seen: iso(Date.parse(t0) - 2 * H), rows: used(50000) });
+    IB.queue(h.root, { to: COS, from: DM, summary: 'x', message: 'y', at: t0 });
+    const spawn = spawner();
+    const out = at(h, t0, ['run'], { spawn, bd: memStore(h), live: [] });
+    assert.equal(spawn.list[0].compact, want, String(value));
+    assert.equal(/Warning: team\.json compact_at_tokens 150000 is not .*from 180000; using 220000/.test(String(out.out || out)), warned, String(value));
   }
   // an open, idle session gets no session started at all, fresh or forked: one live session per role
   // (hjx.1.6.17); the wake goes to it as a message instead

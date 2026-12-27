@@ -1235,6 +1235,18 @@ test('run-session drops a link only when its session never joined for longer tha
   assert.ok(starts([0, 25, 50, 75, 100, 40], false).kept.every(Boolean));
 });
 
+test('459t.76: with compact_at_tokens 0 the unit\'s session starts without a window it would have inherited', () => {
+  const m = machine({ alphaRoles: [{ id: 'chief-of-staff', host: 'pc' }, { id: 'host-manager', host: 'pc' }] });
+  const file = path.join(m.alpha.root, '.delivery', 'team', 'team.json');
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), compact_at_tokens: 0 }));
+  const envs = [];
+  const env = { DELIVERY_HOST: 'pc', PATH: '/usr/bin', USER: 'dev', CLAUDE_CONFIG_DIR: m.config, DELIVERY_ROLE: 'host-manager', CLAUDE_CODE_AUTO_COMPACT_WINDOW: '220000' };
+  const r = m.run(['run-session', '--project', m.alpha.root, '--instance', 'host-manager'], { env, who: { roleId: 'host-manager' }, execve: (bin, argv, e) => { envs.push(e); }, resolveBin: (b) => `/opt/bin/${b}`, now: T0 });
+  assert.equal(r.code, 0, r.out);
+  assert.equal(envs.length, 1);
+  assert.equal('CLAUDE_CODE_AUTO_COMPACT_WINDOW' in envs[0], false);
+});
+
 test('run-session, which the unit runs, starts by team-revive\'s rules: a server that stays up when nothing is recorded, a recorded session reattached once, and a server that stays up again once that session never joined or already ran', () => {
   const m = machine({ alphaRoles: [{ id: 'chief-of-staff', host: 'pc' }, { id: 'host-manager', host: 'pc' }] });
   const env = { DELIVERY_HOST: 'pc', PATH: '/usr/bin', USER: 'dev', CLAUDE_CONFIG_DIR: m.config, DELIVERY_ROLE: 'host-manager' };
@@ -1253,6 +1265,7 @@ test('run-session, which the unit runs, starts by team-revive\'s rules: a server
   assert.equal(calls[0].file, '/opt/bin/claude');
   assert.deepEqual(calls[0].argv, STAY_UP);
   assert.equal(calls[0].env.DELIVERY_ROLE, 'host-manager');
+  assert.equal(calls[0].env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, '220000', 'the unit\'s own session compacts in place too');
   assert.equal(rows().length, 1, 'each start is a row of the revive ledger, which outlives the unit\'s restarts');
   // a session recorded since and not yet tried: reattached
   const d = path.join(m.config, 'projects', R.projectKey(m.alpha.dir('host-manager')));

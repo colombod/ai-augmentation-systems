@@ -13,7 +13,7 @@ function withLock(lockFile, fn, { waitMs = 500, staleMs = 5000, strict = false }
     try { fd = fs.openSync(lockFile, 'wx'); } catch (err) {
       try { if (Date.now() - fs.statSync(lockFile).mtimeMs > staleMs) fs.unlinkSync(lockFile); } catch (e) { /* gone */ }
       if (Date.now() > until) {
-        if (strict) throw new Error(`${path.basename(lockFile)} is held by another writer; retry in a moment`);
+        if (strict) throw new Error(`${path.basename(lockFile)} is held by another writer; retry in a moment`, { cause: err });
         break;
       }
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
