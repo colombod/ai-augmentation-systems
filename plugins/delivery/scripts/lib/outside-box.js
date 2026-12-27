@@ -18,7 +18,7 @@ const MAX_AGE_MS = 24 * 3600e3;
 // A box puts the product's name before the question. A record outlives that name, so any words before it pass here; that
 // they are the name is read when the record is written (boxProblem).
 const sameWords = (asked, q) => { const [a, t] = [asked, q.text].map((x) => OQ.flat(scrub(x))); return a === t || a.endsWith(`: ${t}`); };
-// as in every box, the option that is recommended may say so
+// the same option, with or without the mark of the recommended one
 const plain = (label) => String(label).replace(/\s*\(recommended\)$/i, '');
 // refusals that would come again however often the owner is asked there
 const ROLE = 'its session is, or may be, a role session, which records its own answers';
@@ -27,12 +27,17 @@ const SUBAGENT = 'it stands in the conversation of a subagent, where the owner d
 const MISSING = 'its session was not found on this machine';
 const LASTING = [ROLE, SUBAGENT, NO_TIMES, MISSING];
 
-// The session's file, read once for each state it is in: { taps, cwds, sidechain, notByUser, boxes }
+// The session's file, read once for each state it is in: { taps, typed, cwds, sidechain, notByUser, boxes }
 const cache = new Map();
 function read(file) {
   const st = fs.statSync(file);
   const key = `${file}\0${st.size}\0${st.mtimeMs}`;
-  if (!cache.has(key)) cache.set(key, { taps: T.readHumanInputs(file).inputs.filter((i) => i.asked), ...T.ranIn(file) });
+  if (!cache.has(key)) {
+    const { inputs } = T.readHumanInputs(file);
+    // a person's messages, those typed in a background session included: they approve nothing, and may take a yes back
+    const typed = inputs.filter((i) => !i.asked && i.source === 'human' && (i.by_person || i.background || i.how === 'mid_turn'));
+    cache.set(key, { taps: inputs.filter((i) => i.asked), typed, ...T.ranIn(file) });
+  }
   return cache.get(key);
 }
 
@@ -40,6 +45,16 @@ function read(file) {
 const inputOf = (tap, now = new Date()) => ({ session_id: tap.session_id, ts: tap.timestamp, captured_at: now.toISOString(), text: scrub(tap.text), asked: scrubDeep(tap.asked), transcript_ref: tap.asked.provenance.transcript_ref });
 // the last tap on the question's words in that session, or null
 const latest = (file, q) => read(file).taps.filter((t) => sameWords(t.asked.question, q)).sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp)).pop() || null;
+
+// Whether words typed after the yes may take it back: a refusal, a "do not" or an order to stop, by the store's own readers
+// of such words, in the message or in one part of it. In doubt they do, and the owner is asked again.
+function takesBack(text) {
+  const R = require('./operator-records.js');
+  if (require('./owner-words.js').mayStop(text)) return true;
+  const whole = R.typedWords(text);
+  if (whole && (whole.no || R.hasNegation(R.normalizeWs(text), { before: false }))) return true;
+  return text.split(/[,;:.!?()\n]|\s[-–—]+\s/).some((part) => { const w = R.typedWords(part); return w && (w.no || w.order); });
+}
 
 // Whether the session is a role's: by the marker in a folder it ran in, by the roster, or by the name of a team's folder
 function ofARole(root, id, cwds) {
@@ -63,8 +78,7 @@ function boxProblem(root, shown, q, options, named) {
   if (named ? x.question !== want.question : !sameWords(x.question, q)) return scrub(x.question) === want.question ? 'the box showed a home folder, an address or a key that the logged question leaves out' : 'the box had other words than the logged question';
   if (named && x.header !== want.header) return 'the box had another heading than the printed one';
   // each option whole, so nothing beside its label and its description goes unread
-  const read1 = (o) => ({ ...o, label: plain(o.label) });
-  return isDeepStrictEqual(x.options.map(read1), want.options.map(read1)) ? null : 'the box had other options, or other words beside them, than the logged question';
+  return isDeepStrictEqual(x.options, want.options) ? null : 'the box had other options, or other words beside them, than the logged question';
 }
 
 // Why the stored answer is not the owner's to this logged question, or null: a clause the owner can read. options: the
@@ -81,16 +95,16 @@ function judge(root, input, q, { options, at, inputs = [], writing = false, tran
   if (C.majorOf(a) !== 1 || input.text !== a.answer || [input.transcript_ref, a.provenance.transcript_ref].some((r) => !r || r.file !== file)) return 'it is not an answer tapped in a question box of a session that can be named';
   if (!sameWords(a.question, q)) return 'the box had other words than the logged question';
   const flat = (s) => plain(OQ.flat(s));
-  const labels = [...new Set(options.map(flat))];
-  if (a.multi_select || !isDeepStrictEqual((a.choices || []).map(flat), labels)) return 'the box had other options than the logged question';
+  const labels = [...new Set(options.map(OQ.flat))];
+  if (a.multi_select || !isDeepStrictEqual((a.choices || []).map(OQ.flat), labels)) return 'the box had other options than the logged question';
   if (C.unread(a)) return C.unread(a);
-  if (!labels.includes(flat(a.answer))) return 'words were typed in place of an option, and only an option counts there';
+  if (!labels.includes(OQ.flat(a.answer))) return 'words were typed in place of an option, and only an option counts there';
   const said = Date.parse(input.ts);
   if (a.answered_at !== input.ts || !(Date.parse(a.asked_at) >= Date.parse(q.ts)) || !(said <= at)) return 'the box was not opened after the question was logged';
   if (at - said > MAX_AGE_MS) return 'the answer is more than 24 hours old';
   const s = transcript ? T.transcriptOf(input.session_id) : null;
   if (transcript && !s) return writing ? MISSING : "its session's file is not here any more and this copy never checked it";
-  const { taps, cwds, sidechain, notByUser, boxes } = s ? read(s) : { taps: [] };
+  const { taps, typed, cwds, sidechain, notByUser, boxes } = s ? read(s) : { taps: [] };
   if (s) {
     if (sidechain) return SUBAGENT;
     if (!cwds.length || ofARole(root, input.session_id, cwds)) return ROLE;
@@ -104,6 +118,9 @@ function judge(root, input, q, { options, at, inputs = [], writing = false, tran
     if (!(said >= Date.parse(born))) return 'it was copied from an earlier session';
     if (mine.source !== 'human' || !mine.by_person || notByUser.includes(uuid)) return 'nothing shows that a person tapped it';
     if (T.setAside(s, { after: uuid, until: at }).some((x) => sameWords(x, q))) return 'the owner closed the same box afterwards without an answer';
+    // by the file's order and by the time; a message without a time counts as later
+    const after = typed.filter((m) => m.line > mine.line && !(Date.parse(m.timestamp) < said) && !(Date.parse(m.timestamp) > at));
+    if (after.some((m) => takesBack(m.text))) return 'the owner wrote something there afterwards that may take the answer back';
   }
   // every answer to these words since the question was logged, there and in the team's own sessions
   const known = inputs.filter((i) => i.asked && i.by_person !== false && ['human', SOURCE].includes(i.source) && Date.parse(i.captured_at) <= at);

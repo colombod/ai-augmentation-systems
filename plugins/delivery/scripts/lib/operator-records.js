@@ -549,7 +549,15 @@ function validateCore(st, rec, view, mode) {
     const used = view.list.find((x) => x.kind === 'decision' && x.id !== rec.id && before(x, rec) && (x.cites || [])[0] === input.id) || tooEarly(view.answersByQ.get(d.r.id)).find((x) => settles(view, x));
     if (used) return no(`the question or the answer is already used in ${used.id}`);
     const why = OB.problem(st.root, input, d.r, { options: plainOptions(d.r), at: Date.parse(rec.ts), inputs: st.inputs(), writing: W, transcript: W || (by.machine === machineId() && !OB.wasRead(st.root, input)) });
-    return why ? no(why) : null;
+    if (why) return no(why);
+    // the owner's own later words on the same item or question, on record before this one. What is recorded after it does
+    // not touch it: a decision is taken back by its own record.
+    const things = (s) => ({ ...s, labels: ((s && s.labels) || []).map((l) => String(l).replace(/^(goal:[^=]+)=.*$/s, '$1')) });
+    const mine = things(scopeUnion([rec.scope, d.r.scope]));
+    const newer = view.list.find((x) => x.kind === 'decision' && !x.under && !x.test && x.id !== rec.id && before(x, rec)
+      && Date.parse((st.localInput((x.cites || [])[0]) || x).ts) > Date.parse(input.ts)
+      && ((x.answers || []).includes(d.r.id) || scopeIntersects(things(x.scope), mine)));
+    return newer ? no(`the owner decided on the same item again after this answer, in ${newer.id}`) : null;
   };
   // what one tap decided once is not used for something else
   const sameThing = (input) => {

@@ -741,14 +741,15 @@ const handlers = {
     if (!tap) refuse('no answer in a box with exactly these words was found there');
     const input = OB.inputOf(tap);
     const why = OB.problem(root, input, q, { options: q.options, at: Date.now(), inputs: log.listInputs(root), writing: true });
-    if (why) refuse(why, OB.LASTING.includes(why) ? '' : `. To ask again, withdraw ${q.id} and log the question anew`);
+    const anew = (w) => refuse(w, OB.LASTING.includes(w) ? '' : `. To ask again, withdraw ${q.id} and log the question anew`);
+    if (why) anew(why);
     log.recordInputs({ projectRoot: root, host: ctx.host, source: OB.SOURCE, inputs: [{ ...input, timestamp: input.ts, uuid: tap.uuid }] });
     const cited = log.listInputs(root, { source: OB.SOURCE }).find((e) => e.asked.event_id === input.asked.event_id);
     if (!cited) refuse('it is stored already as an answer given to a role');
     const scope = { ...q.scope, labels: [...q.scope.labels, ...(flags.goal === undefined ? [] : [goalLabel(flags.goal)])] };
     const said = { cite: cited.id, quote: cited.text, statement: `Asked "${OQ.flat(q.text)}" in the question box of a session outside the team, the owner chose "${OQ.flat(cited.text)}"` };
     let rec;
-    try { rec = R.recordDecision({ projectRoot: root, ...said, scope, by: ctx.by, answers: [q.id], refresh: ctx.refreshOnce, noLedger: true, onWarning: ctx.onWarning }); } catch (err) { if (err.why) refuse(err.why); throw err; }
+    try { rec = R.recordDecision({ projectRoot: root, ...said, scope, by: ctx.by, answers: [q.id], refresh: ctx.refreshOnce, noLedger: true, onWarning: ctx.onWarning }); } catch (err) { if (err.why) anew(err.why); throw err; }
     OB.noteRead(root, cited);
     const warnings = bdNotes(ctx, rec.scope.beads, `DECISION ${rec.id} (operator ${cited.id}): ${rec.statement}`);
     return afterWrite(ctx, rec, { warnings }, [`Send this id to the session that asked. In your next message to the owner: On record from your other session: "${OQ.flat(q.text)}" - "${OQ.flat(cited.text)}".`]);

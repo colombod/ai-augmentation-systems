@@ -258,6 +258,75 @@ test('a box closed after the yes takes it back; one closed before it does not', 
   assert.equal(R.verifyRecord(u.root, u.decisions()[0].id).ok, true);
 });
 
+test('words typed there after the yes that may take it back stop it; other words do not', () => {
+  const taken = /the owner wrote something there afterwards that may take the answer back/;
+  const now = Date.now();
+  const typed = (words, { tapAt = now - 20e3, at = now - 10e3, over = {}, stamp = {} } = {}) => {
+    const s = setup({ asked: HOUR }); const t = session(s, { stamp }); t.tap({ at: tapAt }); t.typed(words, over, at); return s;
+  };
+  for (const words of ['No, wait', 'stop', 'Please stop the export', 'Actually, don\u2019t', 'On second thought, wait', 'Thanks. Not yet.', 'Do not merge it', 'No more of this']) refusedBoth(typed(words), taken, words);
+  // in a background session typed words approve nothing, and a no still stops
+  refusedBoth(typed('No, wait', { stamp: { sessionKind: 'bg' } }), taken, 'a background session');
+  // sent while the session was busy
+  const busy = setup({ asked: HOUR }); const b = session(busy); b.tap({ at: now - 20e3 });
+  b.add({ type: 'attachment', attachment: { type: 'queued_command', prompt: 'No, wait', commandMode: 'prompt', origin: { kind: 'human' } } }, now - 10e3);
+  refusedBoth(busy, taken, 'sent while the session was busy');
+  const after = setup({ asked: HOUR }); const p = session(after); p.tap({ at: now - 20e3 });
+  p.typed('Go on with the next step.', { promptSource: 'sdk', turnOrigin: 'sdk' }, now - 15e3);
+  p.add({ type: 'attachment', attachment: { type: 'queued_command', prompt: 'No, wait', commandMode: 'prompt', origin: { kind: 'human' } } }, now - 10e3);
+  refusedBoth(after, taken, 'sent while a program\'s prompt was at work');
+  for (const words of ['Now make the heading blue.', 'No problem, thanks! What is next?', 'The page is slow. Never mind.']) {
+    const s = typed(words); const r = s.take(); assert.equal(r.status, 0, `${words}: ${r.err}`);
+  }
+  // before the yes, and not a person's
+  assert.equal(typed('No, wait', { at: now - 25e3 }).take().status, 0);
+  assert.equal(typed('No, wait', { over: { origin: { kind: 'peer' }, promptSource: undefined, turnOrigin: undefined } }).take().status, 0);
+  assert.equal(typed('No, wait', { over: { promptSource: 'sdk', turnOrigin: 'sdk' } }).take().status, 0);
+  // after the record: it stands, and is taken back in its own way
+  const s = setup(); const t = session(s).tap(); assert.equal(s.take().status, 0);
+  t.typed('No, wait', {}, Date.now() + 5);
+  fs.rmSync(path.join(log.opDir(s.root), 'cursors', `outside-${FROM}.json`));
+  assert.equal(R.verifyRecord(s.root, s.decisions()[0].id).ok, true);
+});
+
+test('a newer decision of the owner on the same item or question stops the yes; one that follows the record does not', () => {
+  const newer = /the owner decided on the same item again after this answer, in dec-chief-of-staff-/;
+  // the owner's words to the Chief of Staff, on record
+  const decide = (s, { at = Date.now(), scope = { beads: ['ex-1'] }, words = 'Leave the export as it is today', ...more } = {}) => {
+    const cos = session(s, { id: OTHER, cwd: s.cwd, dir: '-cos' }); cos.typed(words, {}, at);
+    log.syncTranscript({ projectRoot: s.root, transcriptPath: cos.file, sessionId: OTHER, instance: 'chief-of-staff', role: 'chief-of-staff', host: 'pc' });
+    const cite = log.listInputs(s.root, { source: 'human' }).find((i) => i.text === words).id;
+    return R.recordDecision({ projectRoot: s.root, cite, quote: words, statement: words, scope, by: BY, ...more });
+  };
+  const answered = (o = {}) => { const s = setup({ asked: HOUR, ...o }); session(s).tap({ at: Date.now() - 20e3 }); return s; };
+  const stopped = (s, name) => {
+    const n = s.decisions().length;
+    const r = s.take();
+    assert.equal(r.status, 1, name);
+    assert.match(r.err, newer, name);
+    assert.match(r.err, /To ask again, withdraw q-/, name);
+    assert.equal(s.decisions().length, n, name);
+    const v = byHand(s);
+    assert.deepEqual([v.ok, v.code], [false, 'outside_box'], name);
+    assert.match(v.error, newer, name);
+  };
+  const item = answered(); decide(item); stopped(item, 'the same item');
+  const label = answered(); label.q = label.logged({ now: Date.now() - HOUR / 2, scope: { labels: ['goal:idle_minutes=45'] } });
+  decide(label, { scope: { labels: ['goal:idle_minutes=30'] } }); stopped(label, 'the same setting, with another value');
+  const later = answered(); decide(later, { answers: [later.q], scope: { beads: ['ex-1'], labels: [R.NOT_YET] } }); stopped(later, 'the same question, left open');
+  const bare = answered(); bare.q = bare.logged({ now: Date.now() - HOUR / 2, scope: {} });
+  decide(bare, { answers: [bare.q], scope: { labels: [R.NOT_YET] } }); stopped(bare, 'the same question, which names no item');
+  // another item, and words older than the yes that were only recorded after it
+  const other = answered(); decide(other, { scope: { beads: ['ex-2'] } }); assert.equal(other.take().status, 0);
+  const old = answered(); decide(old, { at: Date.now() - 25e3 }); assert.equal(old.take().status, 0);
+  // what follows a good record leaves it as it is
+  const good1 = answered(); assert.equal(good1.take().status, 0);
+  const { id } = good1.decisions()[0];
+  decide(good1);
+  assert.equal(R.verifyRecord(good1.root, id).ok, true);
+  assert.deepEqual(R.viewProblems(good1.root), []);
+});
+
 test('the refusal says what to do next: ask there again, or put it to the owner yourself', () => {
   const old = setup(); session(old).tap({ answer: 'yes' });
   assert.match(old.take().err, /You will be asked once more/);
@@ -331,9 +400,16 @@ test('another question, changed words, changed options and a box for several opt
     const s = setup(); session(s).tap(o);
     refusedBoth(s, /the box had other options than the logged question/, name);
   }
-  // the mark on the recommended option is no change
-  const s = setup(); session(s).tap({ opts: [{ label: `${OPTIONS[0]} (Recommended)`, description: OPTIONS[0] }, ...labelled([OPTIONS[1]])], answer: `${OPTIONS[0]} (Recommended)` });
-  assert.equal(s.take().status, 0);
+  // the labels are the printed ones: a mark on an option counts only where the logged question has it
+  const mark = `${OPTIONS[0]} (Recommended)`;
+  const s = setup(); session(s).tap({ opts: [{ label: mark, description: OPTIONS[0] }, ...labelled([OPTIONS[1]])], answer: mark });
+  refusedBoth(s, /the box had other options than the logged question/, 'a mark that was not logged');
+  assert.throws(() => written(s), /the box had other options than the logged question/);
+  const t = setup({ options: [mark, OPTIONS[1]], approves: [mark] }); session(t).tap({ options: [mark, OPTIONS[1]], answer: mark });
+  const r = t.take(); assert.equal(r.status, 0, r.err);
+  assert.equal(GC.ownerRecord(t.root, t.decisions()[0].id, undefined, { about: { items: ['ex-1'] } }).ok, true);
+  const u = setup({ options: [mark, OPTIONS[1]], approves: [mark] }); session(u).tap();
+  refusedBoth(u, /the box had other options than the logged question/, 'a logged mark that was left out');
 });
 
 test('a refusal is recorded and is no yes; own words, a condition and a box that closed by itself are not taken', () => {
