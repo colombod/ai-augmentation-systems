@@ -281,7 +281,7 @@ function relations(map, cmp) {
 // ---- the commands (map.js) ----
 
 const NONE = (why) => `This product has no list of capabilities: ${why}.\nNothing can be said about what a change touches; this is not "nothing affected". `
-  + `Name what the product does under "capabilities" in ${F.REGISTER} (skills/map/SKILL.md says how).\n`;
+  + `Name what the product does under "capabilities" in ${F.REGISTER} (the skill /delivery:map says how).\n`;
 const few = (l, n, all) => (all || l.length <= n ? l.join(', ') : `${l.slice(0, n).join(', ')} and ${l.length - n} more (--all)`);
 
 // o: the options of map.js; paths: canonical paths and planned ones, when no diff is asked
