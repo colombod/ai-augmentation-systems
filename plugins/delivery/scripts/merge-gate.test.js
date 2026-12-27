@@ -209,11 +209,14 @@ test('the merge is refused until the review records the check of every affected 
   const story = path.join(h.root, '.delivery', 'stories', 'vault-0n9-3.md');
   const before = fs.readFileSync(story, 'utf8');
   fs.appendFileSync(story, '\n## Fences\n\n| Feature | Check | Covers |\n| - | - | - |\n| export | dec-chief-of-staff-50 | cannot be checked |\n');
-  const inProcess = (rec) => mergeGate.gate(h.root, '478', { gh: () => h.gh()[478], repo: 'example/example', team: loadManifest(h.root).team, roleDir: h.roleDir('delivery-lead'), planDrift: () => [], bd: { show: () => ({ metadata: { story_file: 'vault-0n9-3.md' } }) }, verifyRecord: require('./testing/gate-fixture.js').ownerSaid(rec, 'ship export without a check') });
+  const inProcess = (rec, marks = {}) => mergeGate.gate(h.root, '478', { gh: () => h.gh()[478], repo: 'example/example', team: loadManifest(h.root).team, roleDir: h.roleDir('delivery-lead'), planDrift: () => [], bd: { show: () => ({ metadata: { story_file: 'vault-0n9-3.md', ...marks } }) }, verifyRecord: require('./testing/gate-fixture.js').ownerSaid(rec, 'ship export without a check') });
   const waived = inProcess('dec-chief-of-staff-50');
   assert.equal(waived.ok, true, waived.why);
   assert.match(waived.warnings.map((w) => w.detail).join(), /the owner's record waives from a check.*export|waives from a check, so nothing tested them: export/);
   assert.match(inProcess('dec-chief-of-staff-99').why, /affects features with no check: export/);
+  // the marks on the story's item are read: a waiver taken from another project's records is asked of that one
+  const marked = inProcess('dec-chief-of-staff-50', { record_from: { 'dec-chief-of-staff-50': 'house' } });
+  assert.match(marked.why, /affects features with no check: export/);
   fs.writeFileSync(story, before);
   // fenced in the pull request itself: the new check is required too
   const fenced = branch('fenced', () => { put('src/import.js', 'process.title = 5;\n'); put('src/export.js', 'process.title = 6;\n'); register([['import', 'true'], ['export', 'true']]); });
@@ -283,7 +286,7 @@ test('merge-gate: a regression that cannot be fixed is held until the owner appr
   assert.equal(waiting.code, 1, waiting.out);
   assert.match(waiting.out, /PR 478 is held: import cannot be fixed \(blocker: the parser drops quotes; not shippable because: quoted fields are lost; impact: only the import screen; with or around: export to CSV first\) and waits for the owner's very explicit approval: no approval is recorded/);
   assert.match(h.merge('delivery-lead', `478 --match-head-commit ${sha}`).deny || '', /PR 478 is held/);
-  const gate = (said) => mergeGate.gate(h.root, '478', { gh: () => h.gh()[478], repo: 'example/example', team: loadManifest(h.root).team, roleDir: h.roleDir('delivery-lead'), planDrift: () => [], bd: { show: () => ({ metadata: { story_file: 'vault-0n9-3.md' } }) }, verifyRecord: require('./testing/gate-fixture.js').ownerSaid('dec-chief-of-staff-60', said) });
+  const gate = (said, marks = {}) => mergeGate.gate(h.root, '478', { gh: () => h.gh()[478], repo: 'example/example', team: loadManifest(h.root).team, roleDir: h.roleDir('delivery-lead'), planDrift: () => [], bd: { show: () => ({ metadata: { story_file: 'vault-0n9-3.md', ...marks } }) }, verifyRecord: require('./testing/gate-fixture.js').ownerSaid('dec-chief-of-staff-60', said) });
   hold(row('dec-chief-of-staff-99'));
   assert.match(gate('ship the import regression in PR 478').why, /dec-chief-of-staff-99 does not verify/);
   hold(row('dec-chief-of-staff-60'));
@@ -304,6 +307,8 @@ test('merge-gate: a regression that cannot be fixed is held until the owner appr
     assert.doesNotMatch(g.fix, /For the others/);
   }
   const approved = () => gate('I approve shipping the import regression in PR 478');
+  // the marks on the story's item are read here too
+  assert.match(gate('I approve shipping the import regression in PR 478', { record_from: { 'dec-chief-of-staff-60': 'house' } }).why, /dec-chief-of-staff-60 was taken from the records of the project house/);
   // CI runs the broken test too: before the approval the hold is shown, after it CI is red as ever
   const ci = (conclusion) => h.setPr(478, (p) => { p.statusCheckRollup = [{ __typename: 'CheckRun', name: 'tests', status: 'COMPLETED', conclusion }]; });
   ci('FAILURE');

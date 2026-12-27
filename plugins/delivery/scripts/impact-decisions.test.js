@@ -9,7 +9,7 @@ const ID = require('./lib/impact-decisions.js');
 
 const reach = { features: [{ id: 'billing', hops: 0 }, { id: 'tax', hops: 1 }] };
 const table = (...rows) => `## Impact decisions\n\n| Feature | Decision | Relation | Evidence |\n| - | - | - | - |\n${rows.join('\n')}\n\n## Next\n`;
-const ok = (rid) => ({ ok: /^dec-/.test(rid), why: `${rid} does not verify` });
+const ok = (rid) => ({ ok: /^dec-/.test(rid), why: `${rid} does not verify`, text: 'remove Billing, and tax' });
 const codes = (text, r = reach, extra = {}) => ID.check({ text, reach: r, root: os.tmpdir(), ownerRecord: ok, ...extra }).map((f) => `${f.level}:${f.code}`);
 
 test('impact: no table blocks a story that reaches features; unknown reach warns; nothing reached needs nothing', () => {
@@ -84,6 +84,8 @@ test('impact: evidence must resolve: accept needs file:line, decommission an own
   assert.deepEqual(codes(table('| billing | accept | none | looked fine |', '| tax | accept | none | a.js:1 |')), ['block:impact-evidence']);
   assert.deepEqual(codes(table('| billing | decommission | supersedes | dec-owner-1 |', '| tax | accept | none | a.js:1 |')), []);
   assert.deepEqual(codes(table('| billing | decommission | supersedes | the team agreed |', '| tax | accept | none | a.js:1 |')), ['block:impact-evidence']);
+  const other = ID.check({ text: table('| billing | decommission | supersedes | dec-owner-1 |', '| tax | accept | none | a.js:1 |'), reach, root: os.tmpdir(), ownerRecord: () => ({ ok: true, text: 'use the blue theme' }) });
+  assert.match(other.map((f) => f.detail).join(), /dec-owner-1 does not name billing in the owner's words/, 'a record about something else removes nothing');
   assert.deepEqual(codes(table('| billing | guard | extends | tests/missing.test.js |', '| tax | accept | none | a.js:1 |')), ['block:impact-evidence']);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'impact-'));
   fs.writeFileSync(path.join(root, 'bill.test.js'), '');

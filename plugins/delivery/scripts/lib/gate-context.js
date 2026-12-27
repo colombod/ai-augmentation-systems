@@ -320,6 +320,15 @@ const citedFrom = (bead, id, v) => ({ record_from: { ...(bead.metadata || {}).re
 // Which project's record was taken, for beside its id: a reader who looks the number up has to find the right one
 const whose = (v) => (!v || !v.ok ? '' : v.home ? ` (in the operator records of ${v.home}, whose Chief of Staff serves this project)` : v.alsoIn ? ` (this project's own record; ${v.alsoIn} has another with that number)` : '');
 
+// A record cited in a row of a story's tables, for the items that story belongs to. It is cited now, not stored, when an
+// item carries no mark for it and ready never saw it there (metadata ready_cited); an item made ready before that list
+// was kept has its rows read as stored.
+function tableRecord(root, id, verifyRecord, beads) {
+  const from = beads.map((b) => citedFrom(b).record_from[id]).find(Boolean) || null;
+  const newTo = (b) => { const m = b.metadata || {}; return m.ready_cited ? !m.ready_cited.includes(id) : !m.ready_hash; };
+  return ownerRecord(root, id, verifyRecord, { about: { items: beads.map((b) => b.id) }, from, citing: from ? null : beads.find(newTo) || null });
+}
+
 // recordOk(id) for the gates: a cut, waiver or reason must cite the owner's record, still verifying. bead: the item
 // the gate asks about, with its marks. recordOk.whose(id): whose(). recordOk.why(id): why it does not count.
 // recordOk.replacement(id): the record that replaced it since, in the project it was read from, the last where that was
@@ -384,4 +393,4 @@ function sessionMarker(cwd, env = process.env) {
   return own;
 }
 
-module.exports = { unnamed, sessionMarker, markerAt, freshRoot, whoAmI, outsideWho, identityError, IDENTITY_REFUSED, readStory, gateInputs, maxUnverified, writerProblem, recordChecker, cannotAdd, ownerRecord, servingRecord, takenBack, doneAt, citedFrom, whose, EVIDENCE_WRITERS };
+module.exports = { unnamed, sessionMarker, markerAt, freshRoot, whoAmI, outsideWho, identityError, IDENTITY_REFUSED, readStory, gateInputs, maxUnverified, writerProblem, recordChecker, cannotAdd, ownerRecord, tableRecord, servingRecord, takenBack, doneAt, citedFrom, whose, EVIDENCE_WRITERS };

@@ -530,3 +530,35 @@ test('every gate that asks for the owner\'s record says what it is about', () =>
   }
   assert.deepEqual(bare, []);
 });
+
+// number 1 is in both stores: this project's own is about another item, and both use words that name the feature
+test('a number both stores hold, cited newly in a story\'s table: it has to name the item; a row ready already saw keeps its answer', async () => {
+  const t = two({ ownRecords: 2, ownScope: { beads: ['ex-old'] } });
+  const { root } = t.product;
+  const [id, alone] = t.own;
+  assert.equal(t.record({ beads: ['house-2d6'] }), id);
+  const at = (metadata) => C.tableRecord(root, id, undefined, [{ id: ID, metadata }]);
+  const says = new RegExp(`^${id} of this project is not about ${ID}, and .*has a record with that number too`);
+  assert.match(at({}).why, says, 'never made ready');
+  assert.match(at({ ready_hash: 'x', ready_cited: [] }).why, says, 'a row added since');
+  assert.equal(at({ ready_hash: 'x', ready_cited: [id] }).ok, true, 'seen at ready');
+  assert.equal(at({ ready_hash: 'x' }).ok, true, 'made ready before the list was kept');
+  assert.equal(at({ record_from: { [id]: '.' } }).ok, true, 'marked');
+
+  // ready.js asks the rows the same way, and keeps what they cite on the item
+  const file = path.join(root, '.delivery', 'stories', 'vault-0n9-3.md');
+  const dm = { cwd: root, env: {}, bd: t.bd, who: t.who('delivery-lead') };
+  const ready = () => require('./ready.js').main([ID, '--record'], dm);
+  const rows = (rid) => {
+    fs.writeFileSync(file, `${STORY}\n## Files and modules\n\n| File | Change |\n| - | - |\n| \`src/a.js\` | add |\n\n## Impact decisions\n\n| Feature | Decision | Relation | Evidence |\n| - | - | - | - |\n| change | decommission | supersedes | ${rid} |\n`);
+    planCheck(root, t.bd.show(ID));
+  };
+  rows(id);
+  const refused = await ready();
+  assert.equal(refused.code, 1);
+  assert.match(refused.out, /change \(decommission\): \S+ of this project is not about ex-vault-0n9-3/);
+  rows(alone);
+  const done = await ready();
+  assert.equal(done.code, 0, done.out);
+  assert.deepEqual(t.bd.show(ID).metadata.ready_cited, [alone]);
+});
