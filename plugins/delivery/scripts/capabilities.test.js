@@ -218,12 +218,12 @@ test('rests on it: by function, one step, and by the whole file where the functi
   assert.deepEqual(rest((t) => t.replace('Math.round', 'Math.floor')).ids, ['pay', 'refund']);
   assert.deepEqual(rest((t) => t.replace('COIN = 1', 'COIN = 5')).ids, ['pay', 'refund']);
   // a comment changes no function; a name taken off the list, or standing for another, does
-  assert.deepEqual(rest((t) => t.replace('smallest', 'least')).ids, []);
+  assert.deepEqual(rest((t) => t.replace('smallest', 'least').replace('  return `£', '  // in pounds\n  return `£')).ids, []);
   assert.deepEqual(rest((t) => t.replace('round, show, total }', 'round, total }')).ids, ['report']);
   assert.deepEqual(rest((t) => t.replace('show, total }', 'show: round, total }')).ids, ['report']);
   assert.deepEqual(rest((t) => t.replace(/function show[\s\S]*?\n\}\n/, '').replace('show, ', '')).ids, ['report'], 'a function taken out');
   // a line that belongs to no declaration, or a file whose brackets do not come out even: the whole file
-  for (const odd of [(t) => t.replace('module.exports', 'round.exact = true;\nmodule.exports'), (t) => `${t}/* never closed\n`, (t) => t.replace('module.exports = { round, show, total };', 'module.exports = make();')]) {
+  for (const odd of [(t) => t.replace('module.exports', 'round.exact = true;\nmodule.exports'), (t) => `${t}/* never closed\n`, (t) => `${t}function later() {\n`, (t) => t.replace('module.exports = { round, show, total };', 'module.exports = make();')]) {
     const r = rest(odd);
     assert.deepEqual([r.ids, r.whole], [['pay', 'refund', 'report'], [MON]]);
     assert.ok(r.by.every((b) => b.names === null));
