@@ -23,6 +23,7 @@ class OperatorError extends Error {
 }
 
 const C = require('./confirmation.js');
+const OB = require('./outside-box.js');
 
 const PREFIX_KIND = { dec: 'decision', del: 'delegation', ans: 'answer', q: 'question', rev: 'revocation', rat: 'ratification', ack: 'ack', wd: 'withdrawal', rh: 'rehost' };
 const KIND_PREFIX = Object.fromEntries(Object.entries(PREFIX_KIND).map(([p, k]) => [k, p]));
@@ -507,7 +508,7 @@ function validateCore(st, rec, view, mode) {
     const ip = log.parseId(cid);
     if (hd.seq && hv.count < hd.seq) return { err: bad('cited_entry_missing', `host ${input.host} chain has ${hv.count} entries but ${rec.id} cited entry ${hd.seq}`) };
     if (ip && hd.seq && ip.seq !== hd.seq) return { err: bad('history_rewritten', `${cid} does not match the sequence recorded by ${rec.id}`) };
-    if (input.source !== 'human' && !(input.source === 'test' && rec.test === true)) return { err: bad('not_human', `input ${cid} is ${aWord(input.source)} message, not the operator's own words; only human inputs can be cited (operator.js pending lists them)`) };
+    if (!['human', OB.SOURCE].includes(input.source) && !(input.source === 'test' && rec.test === true)) return { err: bad('not_human', `input ${cid} is ${aWord(input.source)} message, not the operator's own words; only human inputs can be cited (operator.js pending lists them)`) };
     const qc = quoteCheck(input.text, rec.quote);
     if (!qc.ok) return { err: bad(qc.code, `${qc.message} (operator.js show ${cid} prints the operator's words)`) };
     if (!ownsInput(by, input)) return { err: bad('not_allowed', `only the chief of staff or the instance and session that captured ${cid} may record it; send the input id ${cid} to the chief of staff`) };
@@ -528,12 +529,27 @@ function validateCore(st, rec, view, mode) {
       if (!W || !only) return { err: bad('not_by_person', pp, only ? { stop: true } : {}) };
       st.warn(`stop_only: nothing shows that a person typed ${cid}, so this record orders the stop (goal.js stop) and nothing else`);
     }
+    const ob = input.source === OB.SOURCE ? outsideBox(input) : null;
+    if (ob) return { err: ob };
     const asked = stopOrder(rec) || rec.kind === 'revocation' ? null : input.asked;
     const why = C.unread(asked) || (W && asked ? C.unreadThere(st.root, asked) : null);
     if (why) return { err: bad('answer_unread', `${cid} does not count by itself: ${why}. ${C.ASK_AGAIN}`) };
     const more = W && asked && ['decision', 'delegation'].includes(rec.kind) ? sameThing(input) : null;
     if (more) return { err: more };
     return { input, qc };
+  };
+  // an answer tapped in a session outside the team (lib/outside-box.js): the Chief of Staff records it, once, as the
+  // decision on the logged question it was given to
+  const outsideBox = (input) => {
+    const no = (why) => bad('outside_box', `${input.id}, from a session outside the team, does not count: ${why}. Ask the owner again`, { why });
+    if (by.role !== 'chief-of-staff' || rec.kind !== 'decision') return no('only the chief of staff records it, as a decision');
+    if (!Array.isArray(rec.answers) || rec.answers.length !== 1) return no('it is not recorded for one logged question');
+    const d = dep(rec.answers[0], 'question');
+    if (d.err) return d.err;
+    const used = view.list.find((x) => x.kind === 'decision' && x.id !== rec.id && before(x, rec) && (x.cites || [])[0] === input.id) || tooEarly(view.answersByQ.get(d.r.id)).find((x) => settles(view, x));
+    if (used) return no(`the question or the answer is already used in ${used.id}`);
+    const why = OB.problem(st.root, input, d.r, { options: plainOptions(d.r), at: Date.parse(rec.ts), inputs: st.inputs(), transcript: W || (!OB.wasRead(st.root, input) && by.machine === machineId()) });
+    return why ? no(why) : null;
   };
   // what one tap decided once is not used for something else
   const sameThing = (input) => {
@@ -1300,7 +1316,7 @@ function commit(st, by, fields, ids = []) {
   const bad1 = validateRecord(st, cand, view, 'write');
   if (bad1) {
     if (bad1.code === 'not_found') throw st.missing('not_found', bad1.message);
-    throw new OperatorError(bad1.code, bad1.message);
+    throw Object.assign(new OperatorError(bad1.code, bad1.message), bad1.why ? { why: bad1.why } : {});
   }
   const stored = chain.appendEntry(file, (l) => {
     const lp2 = l ? parseRecordId(l.id) : null;
@@ -1466,6 +1482,7 @@ function ack(o) {
 // question. choicesOf gives the options as the owner reads them, and those that approve: the marked ones, or Yes where the
 // options are Yes and No; {} where neither tells.
 const APPROVES = ' [approves]';
+const plainOptions = (q) => (Array.isArray(q.options) ? q.options : []).map((x) => (x.endsWith(APPROVES) ? x.slice(0, -APPROVES.length) : x));
 const yesNo = (options) => Array.isArray(options) && [...options].sort().join('|') === 'No|Yes';
 function choicesOf(q, ...want) {
   const plain = yesNo(q && q.options);
@@ -1567,7 +1584,7 @@ function quarantine(o) {
     const cur = path.join(log.opDir(root), 'cursors');
     try {
       for (const f of fs.readdirSync(cur)) {
-        if (!f.endsWith('.json')) continue;
+        if (!f.endsWith('.json') || f.startsWith('outside-')) continue;
         const full = path.join(cur, f);
         if (f === `inputs-index-${log.safeHost(im[1])}.json`) { fs.unlinkSync(full); continue; }
         let j = null;
@@ -1633,6 +1650,8 @@ function verifyRecord(projectRoot, id, opts = {}) {
   // contract adds, and the native ids a provider wrote); only the chain links prev and hash stay out
   const inputHop = (input, rec, excerpt) => {
     const { prev, hash, ...stored } = input;
+    // an answer from outside the team counts as the owner's through the record that passed the rules, never alone
+    if (input.source === OB.SOURCE && rec && IXV.byId.has(rec.id)) Object.assign(stored, { source: 'human', outside: true });
     return { ...stored, kind: 'input', truncated: input.truncated || undefined,
       excerpt: excerpt || undefined, cited_by: rec ? rec.id : undefined };
   };

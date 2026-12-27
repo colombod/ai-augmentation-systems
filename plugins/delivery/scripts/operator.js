@@ -15,11 +15,12 @@ const log = require('./lib/operator-log.js');
 const R = require('./lib/operator-records.js');
 const OQ = require('./lib/open-questions.js');
 const C = require('./lib/confirmation.js');
+const OB = require('./lib/outside-box.js');
 
 class UsageError extends Error {}
 
 const BOOLEAN_FLAGS = new Set(['json', 'force', 'all', 'format-check', 'help', 'pending', 'adopt-remote']);
-const COMMANDS = ['publish', 'refresh', 'sync', 'record', 'delegate', 'decide', 'revoke', 'ack', 'ask', 'put', 'withdraw', 'answer', 'ratify',
+const COMMANDS = ['publish', 'refresh', 'sync', 'record', 'delegate', 'decide', 'revoke', 'ack', 'ask', 'put', 'outside-box', 'withdraw', 'answer', 'ratify',
   'find', 'ledger', 'pending', 'verify', 'show', 'problems', 'quarantine', 'repair', 'rehost'];
 
 const USAGE = `usage: operator.js <command> [options]   (all commands: --project <root> --json)
@@ -32,6 +33,7 @@ const USAGE = `usage: operator.js <command> [options]   (all commands: --project
   ack --pending --reason 'conversational'   every pending input of this session that may not answer an open question
   ask --text "<question>" --asker <instance> [--bead ID] [--options "A|B"] [--approves "A"] [--recommendation "<...>"] [--scope ...]
   put --question q-N | --text "<question>" [--options "A|B"] [--approves "A"] [--bead ID]   the question waits for the owner as text: logged once, one message for their phone
+  outside-box --question q-N [--from <session id>] [--goal <field>=<value>]   (chief of staff) what a session outside the team puts to the owner; with --from, record the answer tapped there
   withdraw --question q-N --reason "<...>"
   answer --cite dec-N[,del-M,...] --question "<...>" --answer "<...>" --confidence settled|inferred [--rationale "<...>"] [--scope ...] [--answers q-N] [--supersedes ID]
   ratify --cite in-N --quote "<...>" --target ans-N|del-N
@@ -704,6 +706,44 @@ const handlers = {
       'If it cannot be sent, or nothing confirms it, name the question in the next briefing.', ...warnings.map((w) => `warning: ${w}`)]);
   },
 
+  // a question a session outside the team asks the owner in its own box, and the answer tapped there (lib/outside-box.js)
+  'outside-box'(ctx, flags) {
+    need(flags, 'question');
+    requireWriter(ctx);
+    if (ctx.by.role !== 'chief-of-staff') throw new R.OperatorError('not_allowed', 'only the chief of staff records an answer given outside the team; send it the question id and the session id');
+    needNotDiverged(ctx);
+    syncCurrent(ctx, {}, null); // a tap on the same question in this session is known then
+    const root = ctx.projectRoot;
+    const q = R.pending(root, { refresh: ctx.refreshOnce, noLedger: true }).open_questions.find((x) => x.id === flags.question);
+    if (!q) throw new R.OperatorError('not_open', `${flags.question} is not open, so nothing is asked or recorded (operator.js ledger shows its status). A session that waits for it tells the owner there that it is settled already`);
+    const box = OQ.boxOf(root, [q]).input;
+    if (!box) throw new R.OperatorError('no_box', `${q.id} has no two to four different options, so it does not fit a question box: withdraw it and log it with --options`);
+    if (flags.from === undefined) {
+      const message = [`Ask the owner now with AskUserQuestion, exactly this input and nothing beside it: ${JSON.stringify(box)}`,
+        `Then send me "${q.id}" and your session id (echo $CLAUDE_CODE_SESSION_ID), whatever they chose. Only a tap on an option counts, for 24 hours. Act on it when I send you the record id. If I say it cannot be taken, tell the owner so there, plainly.`].join('\n');
+      return out(ctx, { ok: true, id: q.id, message }, ['Send this to the session that asks:', message]);
+    }
+    const refuse = (why, more = '') => { throw new R.OperatorError('outside_box', `${why}${more}\nSend this to that session: Tell the owner here: "Your answer to '${OQ.flat(q.text)}' is not on record: ${why}. You will be asked once more."`); };
+    const file = transcript.transcriptOf(flags.from);
+    if (!file) refuse('its session was not found on this machine', ` (--from takes the id of a session, never a path)`);
+    const tap = OB.latest(root, file, q);
+    if (!tap) refuse('no answer to this question was found in that session');
+    const input = OB.inputOf(tap);
+    const why = OB.problem(root, input, q, { options: q.options, at: Date.now(), inputs: log.listInputs(root) });
+    if (why) refuse(why, `. To ask again, withdraw ${q.id} and log the question anew`);
+    log.recordInputs({ projectRoot: root, host: ctx.host, source: OB.SOURCE, inputs: [{ ...input, timestamp: input.ts, uuid: tap.uuid }] });
+    const cited = log.listInputs(root, { source: OB.SOURCE }).find((e) => e.asked.event_id === input.asked.event_id);
+    if (!cited) refuse('it is stored already as an answer given to a role');
+    const scope = { ...q.scope, labels: [...q.scope.labels, ...(flags.goal === undefined ? [] : [goalLabel(flags.goal)])] };
+    const said = { cite: cited.id, quote: cited.text, statement: `Asked "${OQ.flat(q.text)}", the owner chose "${OQ.flat(cited.text)}"` };
+    const note = boxNote(ctx, { ...said, answers: q.id }, scope);
+    let rec;
+    try { rec = R.recordDecision({ projectRoot: root, ...said, scope, by: ctx.by, answers: [q.id], refresh: ctx.refreshOnce, noLedger: true, onWarning: ctx.onWarning }); } catch (err) { if (err.why) refuse(err.why); throw err; }
+    OB.noteRead(root, cited);
+    const warnings = [...(note.warning ? [note.warning] : []), ...bdNotes(ctx, rec.scope.beads, `DECISION ${rec.id} (operator ${cited.id}): ${rec.statement}`)];
+    return afterWrite(ctx, rec, { warnings }, [`Send this id to the session that asked. In your next message to the owner: On record from your other session: "${OQ.flat(q.text)}" - "${OQ.flat(cited.text)}".`]);
+  },
+
   withdraw(ctx, flags) {
     need(flags, 'question', 'reason');
     requireWriter(ctx);
@@ -839,7 +879,7 @@ const handlers = {
     const lines = [v.ok ? `VERIFIED ${id}` : `NOT VERIFIED ${id}: ${v.code}: ${v.error}`];
     for (const h of v.chain) {
       if (h.kind === 'input') {
-        lines.push(`  ${h.id}  input (${h.source}, host ${h.host}, session ${h.session_id || 'unknown'}, ${h.ts})`);
+        lines.push(`  ${h.id}  input (${h.source}, host ${h.host}, session ${h.session_id || 'unknown'}${h.outside ? ' outside the team, in its question box' : ''}, ${h.ts})`);
         if (h.excerpt) lines.push(`    cited in context: ${quoted(h.excerpt)}`);
       } else {
         const body = h.kind === 'answer' ? `${h.answer} [${h.confidence}]` : (h.statement || h.text || h.reason || '');

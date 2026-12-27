@@ -237,9 +237,10 @@ function setAside(file) {
 // or no such file exists; the newest where a session left one under two directories.
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9-]{7,63}$/;
 const ownSessionId = (env = process.env) => (SESSION_ID.test(env.CLAUDE_CODE_SESSION_ID || '') ? env.CLAUDE_CODE_SESSION_ID : null);
-function ownTranscript(env = process.env) {
-  const id = ownSessionId(env);
-  if (!id) return null;
+const ownTranscript = (env = process.env) => transcriptOf(ownSessionId(env), env);
+// the same for any session of this machine, by its id: never by a path
+function transcriptOf(id, env = process.env) {
+  if (!SESSION_ID.test(id || '')) return null;
   const projects = path.join(env.CLAUDE_CONFIG_DIR || path.join(require('os').homedir(), '.claude'), 'projects');
   const found = [];
   try {
@@ -249,6 +250,23 @@ function ownTranscript(env = process.env) {
     }
   } catch (err) { return null; }
   return found.length ? found.sort((a, b) => b.at - a.at)[0].file : null;
+}
+
+// Of a whole session: every directory it ran in, whether it is a subagent's, and the records whose permission Claude Code
+// says the user did not give.
+function ranIn(file) {
+  const cwds = new Set();
+  const notByUser = [];
+  let sidechain = false;
+  for (const l of fs.readFileSync(file, 'utf8').split('\n')) {
+    let rec;
+    try { rec = JSON.parse(l); } catch (err) { continue; }
+    if (!rec || typeof rec !== 'object') continue;
+    if (typeof rec.cwd === 'string' && rec.cwd) cwds.add(rec.cwd);
+    if (rec.isSidechain === true) sidechain = true;
+    if (rec.permissionDecision && !/^user/.test(rec.permissionDecision.source)) notByUser.push(rec.uuid);
+  }
+  return { cwds: [...cwds], sidechain, notByUser };
 }
 
 // Claude Code begins a resumed, continued or forked session's file with a copy of the earlier history,
@@ -426,4 +444,4 @@ function turnIn(file, size, maxBytes) {
   return out;
 }
 
-module.exports = { ownerHere, HERE_MS, setAside, ownSessionId, ownTranscript, startedAt, classifyRecord, readHumanInputs, formatStatus, currentTurn, WAKE_OPENING, RELAY_MARKER, TEST_MARKER, marked };
+module.exports = { ownerHere, HERE_MS, setAside, SESSION_ID, ownSessionId, ownTranscript, transcriptOf, ranIn, startedAt, classifyRecord, readHumanInputs, formatStatus, currentTurn, WAKE_OPENING, RELAY_MARKER, TEST_MARKER, marked };

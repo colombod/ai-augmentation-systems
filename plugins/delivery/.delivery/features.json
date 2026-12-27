@@ -71,11 +71,12 @@
     },
     {
       "id": "decision-record",
-      "check": "node plugins/delivery/scripts/testing/run-tests.js plugins/delivery/scripts/operator.test.js plugins/delivery/scripts/prepare-role.test.js plugins/delivery/scripts/privacy.test.js",
+      "check": "node plugins/delivery/scripts/testing/run-tests.js plugins/delivery/scripts/operator.test.js plugins/delivery/scripts/outside-box.test.js plugins/delivery/scripts/prepare-role.test.js plugins/delivery/scripts/privacy.test.js",
       "name": "Record an owner decision with the owner's exact words",
       "anchors": [
         "plugins/delivery/skills/decision/SKILL.md",
-        "plugins/delivery/scripts/operator.js"
+        "plugins/delivery/scripts/operator.js",
+        "plugins/delivery/scripts/lib/outside-box.js"
       ]
     },
     {

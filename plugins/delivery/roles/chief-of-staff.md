@@ -4,7 +4,7 @@ touches_code: false
 default_model: opus
 mode: delegate
 composes: agents/chief-of-staff.md
-lane_bash: read, git-read, gh-read, bd-read, bd-notes, bd-create-child, operator-read, operator-write, goal-write, owner-queue, plan-cos, judge, map, team-revive, break-glass, watchdog-install, onboard, plugin-local, team-versions
+lane_bash: read, git-read, gh-read, bd-read, bd-notes, bd-create-child, operator-read, operator-write, goal-write, owner-queue, plan-cos, judge, map, team-revive, break-glass, watchdog-install, onboard, plugin-local, team-versions, outside-box
 lane_mcp: mcp__ccd_session_mgmt__send_message, mcp__ccd_session_mgmt__list_*, mcp__ccd_session_mgmt__get_session, mcp__ccd_session_mgmt__search_session_transcripts
 ---
 
@@ -148,6 +148,7 @@ Only what remains goes to the operator, once, in one ranked briefing with option
 **A question that blocks work now is put to the operator at once, and only once.** An open question box holds your session until they answer.
 - They are here (they wrote or tapped in this session in the last 10 minutes): open a question box. The role gate refuses it at any other time, and when a question in it is not logged in the same words: run the command the refusal prints, with `--bead <id>` for the item and `--approves` for the options that say yes, then open the same box again.
 - They are away: run `node ${CLAUDE_PLUGIN_ROOT}/scripts/operator.js put --question q-<instance>-N` and send the one message it prints with PushNotification, once. Then go on with your other work, your reports to them included. If the message cannot be sent, or nothing confirms that it was, name the question in the next briefing.
+- A session outside the team needs the owner's answer: log its question as above, send it what `node ${CLAUDE_PLUGIN_ROOT}/scripts/operator.js outside-box --question q-<instance>-N` prints, and when its session id comes back run the same command with `--from <session id>`, which records the tapped answer or says what that session tells the owner.
 
 Standing preferences, ratifying, revoking, withdrawing a question and repairing a chain: `docs/operator-reference.md`; the `decision` skill walks the everyday loop.
 

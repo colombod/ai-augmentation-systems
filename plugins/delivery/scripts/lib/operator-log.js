@@ -298,7 +298,8 @@ function appendLocked(projectRoot, host, inputs, idx, { sessionId, instance, rol
 // `asked` (the Codex port writes its own records under the contract): kept whole, its provider never
 // rewritten, and one provider event (event_id) stored once. inputs: [{ text, asked, timestamp,
 // session_id, ext_id?, uuid?, transcript_ref? }]. Returns { added }. The writer answers for a person having given them.
-function recordInputs({ projectRoot, host: h, inputs, instance, role, now: at }) {
+// source: for answers that are not the owner's own messages to the team (lib/outside-box.js).
+function recordInputs({ projectRoot, host: h, inputs, instance, role, now: at, source = null }) {
   const host = safeHost(h);
   const now = at ? new Date(at) : new Date();
   ensureGitignore(projectRoot);
@@ -310,7 +311,7 @@ function recordInputs({ projectRoot, host: h, inputs, instance, role, now: at })
   fs.mkdirSync(hostDir(projectRoot, host), { recursive: true });
   chain.withLock(path.join(hostDir(projectRoot, host), '.host.lock'), () => {
     const idx = loadIndex(projectRoot, host);
-    added = appendLocked(projectRoot, host, ok.map((i) => ({ ...i, by_person: true, source: transcript.marked('human', i.text), ext_id: i.ext_id || i.asked.event_id })), idx, { sessionId: null, instance, role, now, transcriptPath: null });
+    added = appendLocked(projectRoot, host, ok.map((i) => ({ ...i, by_person: true, source: source || transcript.marked('human', i.text), ext_id: i.ext_id || i.asked.event_id })), idx, { sessionId: null, instance, role, now, transcriptPath: null });
     if (added || idx.dirty) writeJsonAtomic(idx.file, { format: INDEX_FORMAT, last_id: idx.last_id, map: Object.fromEntries(idx.map) });
   });
   return { added };

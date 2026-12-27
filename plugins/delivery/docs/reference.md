@@ -2880,6 +2880,12 @@ out. That record orders the stop and nothing else: its statement is `stop`, it t
 before 0.65.35 stay valid, and so does every record made on words that counted when they were stored. Bring every machine of a team onto the new version within a day; what the owner says
 to an older one later is asked again.
 
+**An answer from a session outside the team.** An option the owner taps in the question box of such a session on the same
+machine counts, and words typed there do not: the Chief of Staff logs the question first, `operator.js outside-box
+--question <q-id>` prints the box that session shows word for word, and the same command with `--from <session id>`
+records the answer once, within 24 hours, or prints what that session tells the owner when it cannot be taken; two
+answers that differ are asked again.
+
 **Test inputs.** During a check the Reality Checker never asks the operator for an input; it types a
 test input into the role session, one that opens with the fixed marker `[reality-check test input]`
 (after any leading whitespace; quoted elsewhere in a message it changes nothing). In a message from
