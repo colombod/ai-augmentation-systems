@@ -220,7 +220,7 @@ function featureStep(pr, view, head, review, rows, { root, team, roleDir, repo, 
   // before merge is the acceptance: an affected feature still without a check is fenced in this pull
   // request, or the owner's record, cited by its story, waives it
   const stories = storiesOn(rows, root, bd);
-  const ownerRecord = (rid) => require('./lib/gate-context.js').ownerRecord(root, rid, verifyRecord, { about: { items: stories.citing(rid) } });
+  const ownerRecord = (rid) => require('./lib/gate-context.js').tableRecord(root, rid, verifyRecord, stories.citing(rid));
   const { waived } = ID.fences({ texts: stories.texts, unfenced: [...need.unchecked, ...unplaced], ownerRecord });
   const open = need.unchecked.filter((id) => !waived.includes(id));
   const loose = unplaced.filter((p) => !waived.includes(p));
@@ -243,7 +243,7 @@ function heldOf(pr, rows, { root, bd, verifyRecord, affected = null }) {
   // what an outside pull request says it is about: a regression held there for this pull request holds it
   const said = storiesOn(rows, root, bd, { beads: (R.lastRequest(rows) || {}).refs });
   const notes = [...own.notes, ...said.notes];
-  const citing = (rid) => [...new Set([...own.citing(rid), ...said.citing(rid)])];
+  const citing = (rid) => [...new Map([...own.citing(rid), ...said.citing(rid)].map((b) => [b.id, b])).values()];
   // a story that cannot be read may hold a regression: never taken as holding none
   if (notes.length) {
     return { refuse: { why: `PR ${pr}: whether a regression is held cannot be told. ${notes.join(' ')}`, fix: `Make the pull request's beads and story files readable, then check again: ${R.cmd('merge-gate.js', `check ${pr}`)}` } };
@@ -253,7 +253,7 @@ function heldOf(pr, rows, { root, bd, verifyRecord, affected = null }) {
     .concat(said.texts.flatMap((t) => HELD.parseHeld(t)).filter((r) => r.pr === String(pr)));
   // the verified record, with the owner's own messages it rests on
   const ownerWords = (rid) => {
-    const verdict = require('./lib/gate-context.js').ownerRecord(root, rid, verifyRecord, { about: { items: citing(rid) } });
+    const verdict = require('./lib/gate-context.js').tableRecord(root, rid, verifyRecord, citing(rid));
     return { ...verdict, inputs: verdict.ok ? verdict.inputs.map((h) => String(h.text || '')) : [] };
   };
   const at = [...new Set(held.map((r) => r.id))].map((id) => ({ id, ...HELD.standing(id, held, { pr, ownerRecord: ownerWords }) }));
@@ -311,7 +311,7 @@ function refreshProduct(roleDir) {
   if (at.status === 0 && git('merge-base', '--is-ancestor', 'HEAD', at.stdout.trim()).status === 0) git('checkout', '--quiet', '--no-overwrite-ignore', '--detach', at.stdout.trim());
 }
 
-// the story files of the beads the review request names: { texts, notes, citing(record) -> the beads whose story cites it }
+// the story files of the beads the review request names: { texts, notes, citing(record) -> the beads, as read, whose story cites it }
 function storiesOn(rows, root, bd, req = R.lastRequest(rows) || {}) {
   const texts = []; const notes = []; const of = [];
   const ids = new Set([...(req.stories || []), ...(req.beads || [])]);
@@ -323,9 +323,9 @@ function storiesOn(rows, root, bd, req = R.lastRequest(rows) || {}) {
     let file = null; let bead = {};
     try { bead = known.get(id) || store.show(id) || {}; file = (bead.metadata || {}).story_file; } catch (err) { notes.push(`Bead ${id} was not read.`); }
     if (!file || path.basename(String(file)) !== String(file)) continue;
-    try { texts.push(fs.readFileSync(path.join(root, '.delivery', 'stories', String(file)), 'utf8')); of.push(bead.id || id); } catch (err) { notes.push(`Story file ${file} was not read.`); }
+    try { texts.push(fs.readFileSync(path.join(root, '.delivery', 'stories', String(file)), 'utf8')); of.push({ ...bead, id: bead.id || id }); } catch (err) { notes.push(`Story file ${file} was not read.`); }
   }
-  return { texts, notes, citing: (rid) => of.filter((id, i) => texts[i].includes(rid)) };
+  return { texts, notes, citing: (rid) => of.filter((b, i) => texts[i].includes(rid)) };
 }
 
 function defaultPlanDrift(root) {

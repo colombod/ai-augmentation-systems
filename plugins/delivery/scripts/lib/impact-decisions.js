@@ -48,6 +48,12 @@ function parseTable(text, known = []) {
   return rows;
 }
 
+// the owner's own words must name the feature: another decision of theirs waives or removes nothing
+function namedBy(verdict, record, id) {
+  if (!verdict.ok || String(verdict.text || '').toLowerCase().includes(String(id).toLowerCase())) return verdict;
+  return { ok: false, why: `${record} does not name ${id} in the owner's words` };
+}
+
 function evidenceProblem(row, { root, storyText, ownerRecord }) {
   const ev = row.evidence.replace(/`/g, '').trim();
   if (!ev) return 'no evidence';
@@ -56,7 +62,7 @@ function evidenceProblem(row, { root, storyText, ownerRecord }) {
     const dec = /\bdec-[\w.-]+/.exec(ev);
     if (!dec) return 'a decommission needs the owner\'s record (dec-...)';
     const v = ownerRecord ? ownerRecord(dec[0]) : { ok: false, why: 'no verifier' };
-    return v.ok ? null : v.why;
+    return row.ids.map((id) => namedBy(v, dec[0], id)).find((x) => !x.ok)?.why || null;
   }
   // guard: a property id, or a test path that exists or that this story names
   const ids = (() => { try { return JSON.parse(fs.readFileSync(path.join(root, '.delivery', 'properties.json'), 'utf8')); } catch (err) { return null; } })();
@@ -94,8 +100,7 @@ function fences({ texts, unfenced, ownerRecord }) {
     const mine = rows.filter((r) => r.ids.includes(id));
     const record = mine.map((r) => /^(dec-[\w.-]+)$/.exec(r.check)).find(Boolean);
     let verdict = record && ownerRecord ? ownerRecord(record[1]) : null;
-    // the owner's own words must name what they waive: another decision of theirs waives nothing
-    if (verdict && verdict.ok && !String(verdict.text || '').toLowerCase().includes(String(id).toLowerCase())) verdict = { ok: false, why: `${record[1]} does not name ${id} in the owner's words` };
+    if (verdict) verdict = namedBy(verdict, record[1], id);
     if (verdict && verdict.ok) { waived.push(id); continue; }
     const planned = mine.find((r) => r.check && !/^dec-/.test(r.check) && !/^(?:-|none|n\/a|tbd|todo)$/i.test(r.check) && r.covers);
     if (planned) continue;
