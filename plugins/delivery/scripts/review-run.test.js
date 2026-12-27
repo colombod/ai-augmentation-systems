@@ -180,7 +180,7 @@ test('review-run: refuses anything but its two forms; a missing clone or product
   main(['checkout', '8', G(bare.src, 'rev-parse', 'HEAD')], { env: process.env, cwd: bare.roleDir, roleDir: bare.roleDir, team: bare.team, ...capture() });
   const n = capture();
   assert.equal(main(['test', '8'], { env: process.env, cwd: bare.roleDir, roleDir: bare.roleDir, team: bare.team, ...n }), 2);
-  assert.match(n.lines.join('\n'), /no test setup found[\s\S]*"test_command" in \.delivery\/team\/team\.json/);
+  assert.match(n.lines.join('\n'), /no test setup found[\s\S]*team-role\.js set-test-command '<command>'/);
 });
 
 // rv-220 (3): the review runner clears a role's variables by prefix, as the sealed runner does, so the
@@ -728,4 +728,86 @@ test('named files: a one-test file whose test never ran is not a passed break, a
     const c = n.run(['test', '7', 't/one.test.js'], { spawn: (cmd, args, o) => (cmd === process.execPath ? stopped : inSh(cmd, args, o)) });
     assert.match(c.lines[c.lines.length - 1], /stopped after 60 minutes, so it shows nothing/);
   }
+});
+
+// ---- set-test-command ----
+const HOSTS = '{ "hosts": { "pc": { "kind": "pc", "bd": "native", "headless": false, "desktop_apps": true } } }';
+function ownCommand(more = {}) {
+  const product = repo({ 'scripts/ci.js': '', 'gradlew': '', 'pkg/tests/run.sh': '' });
+  const team = { project: 'p', prefix: 'x', bd_host: 'pc', product_url: product, roles: [{ id: 'delivery-lead', brief: 'delivery/delivery-lead', host: 'pc', model: 'opus' }, { id: 'builder', brief: 'delivery/builder', host: 'pc', model: 'sonnet' }], ...more };
+  const project = repo({ '.delivery/team/team.json': JSON.stringify(team), '.delivery/team/hosts.json': HOSTS });
+  for (const d of [product, project]) { G(d, 'init', '-q', '-b', 'main'); G(d, 'config', 'user.name', 't'); G(d, 'config', 'user.email', 't@t'); G(d, 'add', '-A'); G(d, 'commit', '-qm', 'one'); }
+  const file = path.join(project, '.delivery', 'team', 'team.json');
+  const set = (args, { cwd = project, at = ['--project', project] } = {}) => { const r = require('child_process').spawnSync(process.execPath, [path.join(__dirname, 'team-role.js'), 'set-test-command', ...args, ...at], { cwd, encoding: 'utf8' }); return { code: r.status, said: `${r.stdout}${r.stderr}`.trim() }; };
+  return { product, project, file, team, set, now: () => { const t = JSON.parse(fs.readFileSync(file, 'utf8')); return [t.test_command, t.test_timeout_minutes]; } };
+}
+
+test('set-test-command writes the command and the time limit after checking both, says old and new, and commits who set it', () => {
+  const w = ownCommand({ test_command: 'make test' });
+  const dry = w.set(['node scripts/ci.js', '--timeout-minutes', '90', '--dry-run']);
+  assert.deepEqual([dry.code, w.now()], [0, ['make test', undefined]], dry.said);
+  assert.match(dry.said, /^team-role: would set the test command from "make test" to "node scripts\/ci\.js"\nteam-role: would set the time limit of a test run from 60 \(the default\) to 90 minutes$/);
+  const r = w.set(['node scripts/ci.js', '--timeout-minutes', '90']);
+  assert.deepEqual([r.code, w.now()], [0, ['node scripts/ci.js', 90]], r.said);
+  assert.match(r.said, /set the test command from "make test" to "node scripts\/ci\.js"/);
+  assert.equal(G(w.project, 'status', '--porcelain', '--', '.delivery/team/team.json'), '');
+  const log = G(w.project, 'log', '-1', '--format=%B');
+  assert.match(log, /^team: the test command \(team-role\.js\)\n\nset the test command from "make test" to "node scripts\/ci\.js"\nset the time limit of a test run from 60 \(the default\) to 90 minutes\nBy a session outside every role/);
+  // the time limit alone
+  const t = w.set(['--timeout-minutes', '45']);
+  assert.deepEqual([t.code, w.now()], [0, ['node scripts/ci.js', 45]], t.said);
+  assert.doesNotMatch(t.said, /test command/);
+  assert.match(w.set(['node scripts/ci.js']).said, /nothing to change/);
+  for (const c of ['./gradlew check', 'npm ci && node_modules/.bin/jest', 'cd pkg && CI=1 bash tests/run.sh --all', 'node --test "scripts/*.js"', 'npm ci && npm test', 'bash -c "x/y.sh && z"']) assert.equal(w.set([c, '--dry-run']).code, 0, c);
+});
+
+test('set-test-command: a bad value changes nothing and says why', () => {
+  const w = ownCommand({ test_command: 'make test', test_timeout_minutes: 60 });
+  const before = fs.readFileSync(w.file, 'utf8');
+  for (const [a, re] of [[['node scripts/gone.js'], /command: scripts\/gone\.js is not in the product's main branch/], [['cd pkg && bash scripts/ci.js'], /pkg\/scripts\/ci\.js is not in/], [['./mvnw test'], /mvnw is not in/],
+    [['npm test\nrm x'], /command: give the one line/], [['<command>'], /command: give the one line/], [['  '], /command: give the one line/],
+    ...['0', '-5', '1.5', 'x', ''].map((n) => [['node scripts/ci.js', '--timeout-minutes', n], /timeout-minutes: .*whole number of minutes/])]) {
+    const r = w.set(a);
+    assert.equal(r.code, 1, `${a.join(' ')}: ${r.said}`);
+    assert.match(r.said, re);
+  }
+  for (const a of [[], ['node', 'scripts/ci.js'], ['node scripts/ci.js', '--force'], ['--timeout-minutes', '5', '--timeout-minutes', '6']]) { const r = w.set(a); assert.equal(r.code, 2, r.said); assert.match(r.said, /^usage:/); }
+  assert.equal(fs.readFileSync(w.file, 'utf8'), before);
+  // a product nobody can read checks nothing, so nothing is written
+  const gone = ownCommand({ product_url: '/nowhere/at-all' });
+  assert.match(gone.set(['node scripts/ci.js']).said, /command: the product could not be read/);
+  assert.equal(gone.set(['--timeout-minutes', '5']).code, 0, 'the time limit needs no product');
+});
+
+test('set-test-command: the Delivery Manager publishes it to the main branch, another role through the Delivery Manager', () => {
+  const w = ownCommand();
+  for (const [role, re] of [['delivery-lead', /push origin HEAD:main /], ['builder', /push origin HEAD:staffing\/test-command, then message the Delivery Manager/]]) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stc-role-'));
+    fs.writeFileSync(path.join(dir, '.delivery-role.json'), JSON.stringify({ role, instance: role, project_root: w.project }));
+    G(dir, 'clone', '-q', w.project, 'project');
+    for (const [k, v] of [['user.name', 't'], ['user.email', 't@t']]) G(path.join(dir, 'project'), 'config', k, v);
+    const r = w.set(['node scripts/ci.js'], { cwd: dir, at: [] });
+    assert.equal(r.code, 0, r.said);
+    assert.match(r.said, re);
+    assert.match(G(path.join(dir, 'project'), 'log', '-1', '--format=%b'), new RegExp(`from "none set" to "node scripts/ci.js"\nBy ${role}`));
+    assert.deepEqual(w.now(), [undefined, undefined], 'the shared project is not written');
+  }
+});
+
+test('a review says when the test command was last changed, and from what, however it was changed', () => {
+  const w = ownCommand();
+  const roleDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stc-review-'));
+  fs.writeFileSync(path.join(roleDir, '.delivery-role.json'), JSON.stringify({ role: 'delivery-lead', instance: 'delivery-lead', project_root: w.project }));
+  const head = G(w.product, 'rev-parse', 'HEAD');
+  const review = () => { const c = capture(); const team = JSON.parse(fs.readFileSync(w.file, 'utf8')); main(['checkout', '7', head], { env: process.env, cwd: roleDir, roleDir, team, ...capture() }); main(['test', '7'], { env: process.env, cwd: roleDir, roleDir, team, ...c }); return c.lines; };
+  const write = (t) => { fs.writeFileSync(w.file, JSON.stringify({ ...JSON.parse(fs.readFileSync(w.file, 'utf8')), ...t }, null, 2)); G(w.project, 'commit', '-qam', 'by hand'); };
+  write({ test_command: 'exit 0' });
+  write({ test_command: 'true' });
+  write({ project: 'renamed', test_files: ['x'] });
+  const said = review();
+  assert.match(said[0], /^review-run: true \(team\.json test_command\)/);
+  assert.match(said[1], /^review-run: the test command was last changed on \d{4}-\d\d-\d\d \(commit [0-9a-f]+ of the plan's repository\): from "exit 0" to "true"$/);
+  const plain = ownCommand({ test_command: 'true' });
+  fs.writeFileSync(path.join(roleDir, '.delivery-role.json'), JSON.stringify({ project_root: plain.project }));
+  assert.doesNotMatch(review().join('\n'), /last changed/, 'never changed since the team began');
 });

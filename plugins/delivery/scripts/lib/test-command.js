@@ -2,8 +2,8 @@
 //
 // The reviewer (and anyone checking a head) must run the product's own tests, whatever the product is
 // written in. The lane cannot know every toolchain's runner, so it does not try: it lets the reviewer
-// run review-run.js, which runs this command. The owner states it once in team.json as `test_command`
-// (a shell command, run from the checkout's root); without it, it is read from the repository's own
+// run review-run.js, which runs this command. The Delivery Manager, or the owner, sets it once as `test_command` in team.json
+// (team-role.js set-test-command; a shell command, run from the checkout's root); without it, it is read from the repository's own
 // build files. Several candidates and no `make test` is refused with the candidates named, never
 // guessed: running the wrong suite and reporting it green is worse than asking once.
 const fs = require('fs');
@@ -63,7 +63,24 @@ function testCommandOf(dir, team, { platform = process.platform } = {}) {
   return { problem: 'no test setup found in the repository root' };
 }
 
-const FIX = 'Set it once: "test_command" in .delivery/team/team.json, the command CI runs from the repository root on a fresh clone, install step included (for example "dotnet test", "./gradlew check", "npm ci && npm test", "make test")';
+const FIX = 'Set it once (the Delivery Manager or the owner): team-role.js set-test-command \'<command>\', the one CI runs from the repository root on a fresh clone, install step included (for example "dotnet test", "./gradlew check", "npm ci && npm test", "make test")';
+
+// The files of the repository a test command names as what it runs: a program given by its path, and the file an
+// interpreter is given. Not what an install or a build makes first, nor what only the shell can work out.
+const MADE = /(?:^|\/)(?:node_modules|vendor|\.?venv|build|target|dist|out)\//;
+function scriptsIn(command) {
+  const out = [];
+  let dir = '';
+  for (const step of command.split(/&&|\|\||[;|]/)) {
+    const words = (step.match(/"[^"]*"|'[^']*'|\S+/g) || []).map((w) => w.replace(/^(["'])(.*)\1$/, '$2'));
+    while (/^\w+=/.test(words[0] || '')) words.shift();
+    const [program = '', ...rest] = words;
+    if (program === 'cd') { dir = path.posix.join(dir, rest[0] || ''); continue; }
+    const file = program.includes('/') ? program : /^(?:node|bun|bash|sh|python3?|ruby|perl)$/.test(program) && !rest.some((w) => /^(?:-[a-z]*[cepm]|--eval|--print)$/.test(w)) ? rest.find((w) => !w.startsWith('-')) : null;
+    if (file && /[./]/.test(file) && !/["'$~`]/.test(file) && !path.isAbsolute(file) && !path.isAbsolute(dir) && !MADE.test(file)) out.push(path.posix.join(dir, file));
+  }
+  return out;
+}
 
 // A reviewer's narrower run (review-run.js test <pr> <file>...). The owner states, beside test_command,
 // how named files run (team.json test_files_command: install step included, the names added at its end)
@@ -177,4 +194,4 @@ function testsReported(output, files = []) {
   return null;
 }
 
-module.exports = { testCommandOf, OUTSIDE, outsideOf, ECOSYSTEMS, FIX, namedTestsOf, DOC, isTestFile, testsReported, runnerProblem, NAMED_FIX, OWN_RUNNER };
+module.exports = { testCommandOf, scriptsIn, OUTSIDE, outsideOf, ECOSYSTEMS, FIX, namedTestsOf, DOC, isTestFile, testsReported, runnerProblem, NAMED_FIX, OWN_RUNNER };

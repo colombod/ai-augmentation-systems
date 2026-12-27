@@ -148,7 +148,7 @@ test('where the tooling cannot run the record says cannot: no command, no sandbo
   const w = world({}, {});
   w.commit(w.mine, { 'a.txt': 'a' });
   assert.equal(w.go(['run']).code, 3);
-  assert.deepEqual([w.records()[0].result, /test_command/.test(w.records()[0].why)], ['cannot', true]);
+  assert.deepEqual([w.records()[0].result, /set-test-command/.test(w.records()[0].why)], ['cannot', true]);
   const b = world();
   b.commit(b.mine, { 'a.txt': 'a' });
   const spawn = (c, a, o) => (c === 'git' ? spawnSync(c, a, o) : { status: 1, stdout: '', stderr: 'bwrap: No permissions to create a new namespace\n' });

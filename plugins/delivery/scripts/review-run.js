@@ -264,6 +264,23 @@ function namedTest(pr, c, names, { team, env, spawn, out, err, platform, emit })
   return code;
 }
 
+// The last change of team.json's test_command in the plan's repository, whoever made it and however, as a line for the
+// review, or null. Without history to read there is none.
+function commandChanged(roleDir) {
+  try {
+    const { project_root: root } = JSON.parse(fs.readFileSync(path.join(roleDir, '.delivery-role.json'), 'utf8'));
+    const git = (...a) => { const r = spawnSync('git', ['-C', root, ...a], { env: cleanEnv(process.env), encoding: 'utf8', timeout: 5000, maxBuffer: 16 * 1024 * 1024 }); return r.status === 0 ? r.stdout : null; };
+    const file = '.delivery/team/team.json';
+    const at = (commit) => { const t = git('show', `${commit}:./${file}`); return t === null ? null : JSON.parse(t).test_command || 'none set'; };
+    for (const l of (git('log', '-20', '-G"test_command"', '--format=%h %cs', '--', file) || '').split('\n').filter(Boolean)) {
+      const [commit, day] = l.split(' ');
+      const [was, now] = [at(`${commit}^`), at(commit)];
+      if (was !== null && was !== now) return `the test command was last changed on ${day} (commit ${commit} of the plan's repository): from ${JSON.stringify(was)} to ${JSON.stringify(now)}`;
+    }
+  } catch (e) { /* no history */ }
+  return null;
+}
+
 function test(pr, names, ctx) {
   const { roleDir, team, env, spawn, out, err, platform, emit, queue } = ctx;
   const c = cloneDir(roleDir, pr, { mustExist: true });
@@ -275,6 +292,8 @@ function test(pr, names, ctx) {
   // it was, and the review must quote what it actually ran
   const sha = headOf(c, spawn, env);
   out(`review-run: ${t.command} (${t.source}) in review/pr-${pr} at ${sha}`);
+  const changed = commandChanged(roleDir);
+  if (changed) out(`review-run: ${changed}`);
   const clean = unchanged(c, spawn, env);
   // one whole run at a time on this host (lib/run-queue.js); a run inside a seal is part of the run that made it
   let turn = { release() {} };
