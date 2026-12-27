@@ -206,8 +206,9 @@ function ownerHere(file, { now = Date.now(), ms = HERE_MS } = {}) {
 
 // The questions the owner set aside in this session, as put: a box they closed without answering, or an answer that
 // begins "not now" or "later". A box a rule or a program refused, or a message closed, was not set aside.
+// after: only what follows the record with this uuid; until: only what is dated up to this time.
 const LATER = /^\W*(?:not now|later)\b/i;
-function setAside(file) {
+function setAside(file, { after = null, until = Infinity } = {}) {
   let text;
   try { text = fs.readFileSync(file, 'utf8'); } catch (err) { return []; }
   const asks = new Map();
@@ -216,6 +217,7 @@ function setAside(file) {
     if (!l.includes('AskUserQuestion') && !l.includes('tool_result')) continue;
     let rec;
     try { rec = JSON.parse(l); } catch (err) { continue; }
+    if (rec && Date.parse(rec.timestamp) > until) continue;
     for (const b of rec && rec.message && Array.isArray(rec.message.content) ? rec.message.content : []) {
       if (b && b.type === 'tool_use' && b.name === 'AskUserQuestion' && b.input && Array.isArray(b.input.questions)) asks.set(b.id, b.input.questions.map((q) => q && q.question).filter((q) => typeof q === 'string'));
       if (!b || b.type !== 'tool_result' || !asks.has(b.tool_use_id)) continue;
@@ -227,6 +229,7 @@ function setAside(file) {
         if (closed || later || ['dismissed', 'skipped'].includes(((box.annotations || {})[q] || {}).unanswered)) out.add(q);
       }
     }
+    if (after && rec && rec.uuid === after) out.clear();
   }
   return [...out];
 }
@@ -252,11 +255,12 @@ function transcriptOf(id, env = process.env) {
   return found.length ? found.sort((a, b) => b.at - a.at)[0].file : null;
 }
 
-// Of a whole session: every directory it ran in, whether it is a subagent's, and the records whose permission Claude Code
-// says the user did not give.
+// Of a whole session: every directory it ran in, whether it is a subagent's, the records whose permission Claude Code says
+// the user did not give, and the questions of each box, as it was asked (by tool_use id) and as it was answered (by uuid).
 function ranIn(file) {
   const cwds = new Set();
   const notByUser = [];
+  const boxes = new Map();
   let sidechain = false;
   for (const l of fs.readFileSync(file, 'utf8').split('\n')) {
     let rec;
@@ -265,8 +269,10 @@ function ranIn(file) {
     if (typeof rec.cwd === 'string' && rec.cwd) cwds.add(rec.cwd);
     if (rec.isSidechain === true) sidechain = true;
     if (rec.permissionDecision && !/^user/.test(rec.permissionDecision.source)) notByUser.push(rec.uuid);
+    for (const b of rec.message && Array.isArray(rec.message.content) ? rec.message.content : []) if (b && b.type === 'tool_use' && b.name === 'AskUserQuestion' && b.input) boxes.set(b.id, b.input.questions);
+    if (rec.toolUseResult && rec.toolUseResult.questions) boxes.set(rec.uuid, rec.toolUseResult.questions);
   }
-  return { cwds: [...cwds], sidechain, notByUser };
+  return { cwds: [...cwds], sidechain, notByUser, boxes };
 }
 
 // Claude Code begins a resumed, continued or forked session's file with a copy of the earlier history,

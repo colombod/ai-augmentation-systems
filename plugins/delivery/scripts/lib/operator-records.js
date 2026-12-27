@@ -548,7 +548,8 @@ function validateCore(st, rec, view, mode) {
     if (d.err) return d.err;
     const used = view.list.find((x) => x.kind === 'decision' && x.id !== rec.id && before(x, rec) && (x.cites || [])[0] === input.id) || tooEarly(view.answersByQ.get(d.r.id)).find((x) => settles(view, x));
     if (used) return no(`the question or the answer is already used in ${used.id}`);
-    const why = OB.problem(st.root, input, d.r, { options: plainOptions(d.r), at: Date.parse(rec.ts), inputs: st.inputs(), transcript: W || (!OB.wasRead(st.root, input) && by.machine === machineId()) });
+    const why = OB.problem(st.root, input, d.r, { options: plainOptions(d.r), at: Date.parse(rec.ts), inputs: st.inputs(), writing: W,
+      ...(W ? {} : { transcript: by.machine === machineId() && !OB.wasRead(st.root, input) && Boolean(require('./transcript.js').transcriptOf(input.session_id)) }) });
     return why ? no(why) : null;
   };
   // what one tap decided once is not used for something else
@@ -1651,7 +1652,7 @@ function verifyRecord(projectRoot, id, opts = {}) {
   const inputHop = (input, rec, excerpt) => {
     const { prev, hash, ...stored } = input;
     // an answer from outside the team counts as the owner's through the record that passed the rules, never alone
-    if (input.source === OB.SOURCE && rec && IXV.byId.has(rec.id)) Object.assign(stored, { source: 'human', outside: true });
+    if (input.source === OB.SOURCE && rec && IXV.byId.has(rec.id)) Object.assign(stored, { source: 'human' });
     return { ...stored, kind: 'input', truncated: input.truncated || undefined,
       excerpt: excerpt || undefined, cited_by: rec ? rec.id : undefined };
   };

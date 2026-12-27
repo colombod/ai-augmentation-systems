@@ -27,7 +27,8 @@ const BY = { instance: 'chief-of-staff', role: 'chief-of-staff', session_id: 'se
 const recordsFile = (root) => path.join(log.opDir(root), 'records', 'chief-of-staff.ndjson');
 
 // a project with its Chief of Staff, the logged question, and Claude Code's folder with the outside session's file
-function setup({ options = OPTIONS, approves = [OPTIONS[0]], text = Q, asked = 0 } = {}) {
+function setup({ options = OPTIONS, text = Q, asked = 0, by = BY, recommendation, ...more } = {}) {
+  const approves = 'approves' in more ? more.approves : [OPTIONS[0]];
   const root = mk('outside-proj-');
   fs.mkdirSync(path.join(root, '.delivery', 'team'), { recursive: true });
   for (const f of ['team.json', 'hosts.json']) fs.copyFileSync(path.join(__dirname, 'testing', 'manifest', f), path.join(root, '.delivery', 'team', f));
@@ -40,7 +41,7 @@ function setup({ options = OPTIONS, approves = [OPTIONS[0]], text = Q, asked = 0
   const config = mk('outside-config-');
   process.env.CLAUDE_CONFIG_DIR = config;
   const s = { root, cos, config, cwd: mk('outside-plain-') };
-  s.logged = (o = {}) => R.recordQuestion({ projectRoot: root, text, options, approves, asker: { instance: 'chief-of-staff' }, scope: { beads: ['ex-1'] }, by: BY, now: Date.now() - asked, ...o }).id;
+  s.logged = (o = {}) => R.recordQuestion({ projectRoot: root, text, options, approves, recommendation, asker: { instance: 'chief-of-staff' }, scope: { beads: ['ex-1'] }, by, now: Date.now() - asked, ...o }).id;
   s.q = s.logged();
   s.op = (...args) => {
     const r = spawnInSession(cos, 'node', [path.join(__dirname, 'operator.js'), ...args, '--project', root], { env: { ...process.env, PATH: `${path.join(__dirname, 'testing')}${path.delimiter}${process.env.PATH}`, BD_FAKE_STORE: path.join(config, 'bd.json') } });
@@ -52,6 +53,7 @@ function setup({ options = OPTIONS, approves = [OPTIONS[0]], text = Q, asked = 0
 }
 
 // The records Claude Code writes of a session, in its shape, with the fields it stamps on each
+const labelled = (options) => options.map((label) => ({ label, description: label }));
 function session(s, { id = FROM, cwd = s.cwd, first = {}, stamp = {}, dir = '-plain' } = {}) {
   const file = path.join(s.config, 'projects', dir, `${id}.jsonl`);
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -61,8 +63,8 @@ function session(s, { id = FROM, cwd = s.cwd, first = {}, stamp = {}, dir = '-pl
     fs.appendFileSync(file, `${JSON.stringify({ parentUuid: t.n > 1 ? `${id}-u${t.n - 1}` : null, isSidechain: false, uuid: `${id}-u${t.n}`, timestamp: new Date(at).toISOString(), userType: 'external', entrypoint: 'cli', cwd, sessionId: id, version: '2.1.357', ...stamp, ...rec })}\n`);
   };
   t.typed = (content, over = {}, at) => t.add({ type: 'user', origin: { kind: 'human' }, promptSource: 'typed', turnOrigin: 'human', promptId: `${id}-p${t.n}`, message: { role: 'user', content }, ...over }, at);
-  t.tap = ({ question = `example: ${Q}`, answer = OPTIONS[0], options = OPTIONS, multiSelect = false, at = Date.now(), more = {}, over = {} } = {}) => {
-    const questions = [{ question, header: 'example', multiSelect, options: options.map((label) => ({ label, description: label })) }];
+  t.tap = ({ question = `example: ${Q}`, answer = OPTIONS[0], options = OPTIONS, opts = labelled(options), beside = [], multiSelect = false, at = Date.now(), more = {}, over = {} } = {}) => {
+    const questions = [{ question, header: 'example', multiSelect, options: opts }, ...beside];
     t.add({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: `toolu_${id}${t.n}`, name: 'AskUserQuestion', input: { questions } }] } }, at);
     t.add({ type: 'user', promptId: `${id}-p`, sourceToolAssistantUUID: `${id}-u${t.n}`, permissionDecision: { decision: 'accept', source: 'user_temporary', grantScope: 'once', reasonCode: 'unknown' },
       toolUseResult: { questions, answers: { [question]: answer }, ...more }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `toolu_${id}${t.n - 1}`, content: `The user answered: "${question}"="${answer}".` }] }, ...over }, at);
@@ -71,17 +73,34 @@ function session(s, { id = FROM, cwd = s.cwd, first = {}, stamp = {}, dir = '-pl
   t.typed('Please look at the export.', first, Date.now());
   return t;
 }
+// the owner closes a box without an answer
+const dismiss = (t, question = `example: ${Q}`, at = Date.now()) => {
+  t.add({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: `toolu_x${t.n}`, name: 'AskUserQuestion', input: { questions: [{ question, multiSelect: false, options: labelled(OPTIONS) }] } }] } }, at);
+  t.add({ type: 'user', toolDenialKind: 'user-rejected', toolUseResult: 'User rejected tool use', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `toolu_x${t.n - 1}`, is_error: true, content: 'rejected' }] } }, at);
+  return t;
+};
 const good = (o) => { const s = setup(o); session(s).tap(); return s; };
 
 // A record that did not come from the command: the input stored and the decision appended by hand. -> verify's answer
-function byHand(s, { tap, input = {}, rec = {}, at = Date.now(), q = s.q } = {}) {
+function byHand(s, { tap, input = {}, rec = {}, at = Date.now(), q = s.q, by = { ...BY, machine: R.machineId() }, store } = {}) {
   const t = tap || T.readHumanInputs(T.transcriptOf(FROM)).inputs.filter((i) => i.asked).pop();
   const i = { ...OB.inputOf(t), ...input };
   log.recordInputs({ projectRoot: s.root, host: 'pc', source: OB.SOURCE, inputs: [{ ...i, timestamp: i.ts, uuid: t.uuid }] });
   const e = log.listInputs(s.root).find((x) => x.asked && x.asked.event_id === i.asked.event_id);
+  if (store) { // an entry of another shape, straight into the log
+    const dir = path.join(log.opDir(s.root), 'inputs', 'pc');
+    chain.appendEntry(path.join(dir, fs.readdirSync(dir).pop()), (last) => { const { prev, hash, ...x } = e; return { ...store(x), id: `in-pc-${String(log.parseId(last.id).seq + 1).padStart(6, '0')}` }; });
+    Object.assign(e, log.listInputs(s.root).pop());
+  }
   const stored = chain.appendEntry(recordsFile(s.root), (last) => ({ id: `dec-chief-of-staff-${String(Number(last.id.split('-').pop()) + 1).padStart(6, '0')}`, kind: 'decision', statement: 'The owner agreed', quote: e.text, cites: [e.id],
-    cites_head: [{ id: e.id, host: e.host, seq: log.parseId(e.id).seq, hash: e.hash }], scope: { beads: ['ex-1'], labels: [], initiatives: [] }, supersedes: null, answers: [q], by: { ...BY, machine: R.machineId() }, ts: new Date(at).toISOString(), ...rec }));
+    cites_head: [{ id: e.id, host: e.host, seq: log.parseId(e.id).seq, hash: e.hash }], scope: { beads: ['ex-1'], labels: [], initiatives: [] }, supersedes: null, answers: [q], by, ts: new Date(at).toISOString(), ...rec }));
   return R.verifyRecord(s.root, stored.id);
+}
+// the same answer through the writer every record goes through, without the command
+function written(s, tap = T.readHumanInputs(T.transcriptOf(FROM)).inputs.filter((i) => i.asked).pop()) {
+  const i = OB.inputOf(tap);
+  log.recordInputs({ projectRoot: s.root, host: 'pc', source: OB.SOURCE, inputs: [{ ...i, timestamp: i.ts, uuid: tap.uuid }] });
+  return R.recordDecision({ projectRoot: s.root, cite: log.listInputs(s.root, { source: OB.SOURCE }).pop().id, quote: i.text, statement: 'The owner agreed', scope: { beads: ['ex-1'] }, by: BY, answers: [s.q] });
 }
 // refused by the command, which says what the session tells the owner, and by the validator
 function refusedBoth(s, why, name, hand = {}) {
@@ -101,8 +120,8 @@ test('the tapped answer is recorded as the owner\'s decision, once, and the ques
   assert.equal(ask.status, 0, ask.err);
   const box = JSON.parse(/nothing beside it: (.*)$/m.exec(ask.out)[1]).questions[0];
   assert.deepEqual([box.question, box.options.map((o) => o.label), box.multiSelect], [`example: ${Q}`, OPTIONS, false]);
-  assert.match(ask.out, new RegExp(`send me "${s.q}" and your session id`));
-  assert.match(ask.out, /If I say it cannot be taken, tell the owner so there/);
+  assert.match(ask.out, new RegExp(`send "${s.q}" and your session id .* to the Chief of Staff of example with SendMessage, at the address that .*session-address\\.js chief-of-staff --project .* prints`));
+  assert.match(ask.out, /If they say it cannot be taken, tell the owner so there/);
   session(s).tap({ question: box.question, options: box.options.map((o) => o.label) });
   const r = s.take();
   assert.equal(r.status, 0, r.err);
@@ -110,9 +129,9 @@ test('the tapped answer is recorded as the owner\'s decision, once, and the ques
   const [d] = s.decisions();
   assert.deepEqual([d.answers, d.scope.beads, d.quote], [[s.q], ['ex-1'], OPTIONS[0]]);
   assert.equal(R.pending(s.root).open_questions.length, 0, 'not asked again');
-  assert.match(s.op('verify', d.id).out, /VERIFIED[\s\S]*outside the team, in its question box/);
+  assert.match(s.op('verify', d.id).out, /VERIFIED[\s\S]*in the question box of a session outside the team/);
   // neither again, nor for another question with the same words
-  assert.match(s.take().err, /is not open/);
+  assert.match(s.take().err, /is answered[\s\S]*settled already/);
   s.q = s.logged({ scope: { beads: ['ex-2'] } });
   assert.equal(s.take().status, 1);
   assert.equal(s.decisions().length, 1);
@@ -133,10 +152,129 @@ test('every gate that reads records takes it, also when the session\'s file is g
   fs.rmSync(T.transcriptOf(FROM));
   holds('the file is gone');
   fs.rmSync(path.join(log.opDir(s.root), 'cursors', `outside-${FROM}.json`));
-  assert.match(R.verifyRecord(s.root, id).error, /its session is not on this machine/, 'nothing here shows it');
-  const real = os.hostname;
-  os.hostname = () => 'another-machine';
-  try { holds('read on another machine'); } finally { os.hostname = real; }
+  holds('a second checkout on this machine');
+  // a team whose Chief of Staff works on another machine: what is on this one says nothing of that session
+  const far = { ...BY, host: 'laptop', machine: 'b'.repeat(12) };
+  const t = setup({ by: far });
+  session(t).tap();
+  const v = byHand(t, { by: far });
+  assert.equal(v.ok, true, v.error);
+  fs.writeFileSync(T.transcriptOf(FROM), '{}\n');
+  assert.equal(R.verifyRecord(t.root, v.id).ok, true, 'a file of the same name here is another one');
+});
+
+test('a record keeps counting when the product gets another name', () => {
+  const s = good();
+  assert.equal(s.take().status, 0);
+  const { id } = s.decisions()[0];
+  const f = path.join(s.root, '.delivery', 'team', 'team.json');
+  fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), project: 'renamed' }));
+  assert.equal(R.verifyRecord(s.root, id).ok, true);
+  fs.rmSync(path.join(log.opDir(s.root), 'cursors', `outside-${FROM}.json`));
+  assert.equal(R.verifyRecord(s.root, id).ok, true, 'also when the file is read again');
+});
+
+test('a malformed answer or a file that cannot be read costs that record alone', () => {
+  const s = good();
+  assert.equal(s.take().status, 0);
+  const { id } = s.decisions()[0];
+  const tap = T.readHumanInputs(T.transcriptOf(FROM)).inputs.pop();
+  const bad = (n, asked) => {
+    s.q = s.logged({ scope: { beads: [`ex-${n}`] }, text: `Another one, ${n}?` });
+    const v = byHand(s, { store: (e) => ({ ...e, asked, ext_id: `bad-${n}`, uuid: `bad-${n}` }), rec: { scope: { beads: [`ex-${n}`], labels: [], initiatives: [] } } });
+    assert.deepEqual([v.ok, v.code], [false, 'outside_box'], JSON.stringify(v));
+  };
+  bad(2, null);
+  bad(3, { contract: 'delivery.confirmation/1', answer: OPTIONS[0], question: 5 });
+  bad(4, { ...tap.asked, choices: 7 });
+  bad(5, { ...tap.asked, question: { a: 1 } });
+  const u = good(); const file = T.transcriptOf(FROM); const mine = T.readHumanInputs(file).inputs.pop();
+  fs.rmSync(file); fs.mkdirSync(file);
+  assert.match(u.take().err, /the answer or the session's file could not be read/);
+  assert.match(byHand(u, { tap: mine }).error, /could not be read/);
+  process.env.CLAUDE_CONFIG_DIR = s.config;
+  assert.equal(R.verifyRecord(s.root, id).ok, true);
+  const p = s.op('pending');
+  assert.equal(p.status, 1, p.out + p.err);
+  assert.match(p.out, /is excluded: outside_box/);
+});
+
+test('the box is the one that was printed: descriptions, spaces, one question, and nothing filled in', () => {
+  const s = () => setup({ recommendation: OPTIONS[0] });
+  const opts = [{ label: OPTIONS[0], description: 'Recommended' }, { label: OPTIONS[1], description: OPTIONS[1] }];
+  const ok = s(); session(ok).tap({ opts });
+  assert.equal(ok.take().status, 0);
+  const other = /the box had other options, or other words beside them, than the logged question/;
+  for (const [name, o] of [
+    ['a description', { opts: [{ ...opts[0], description: 'Only after the tests are green, and only for May' }, opts[1]] }],
+    ['a preview', { opts: [{ ...opts[0], preview: 'only for May' }, opts[1]] }],
+    ['outer spaces', { opts: [{ ...opts[0], label: `${OPTIONS[0]} ` }, opts[1]], answer: `${OPTIONS[0]} ` }],
+  ]) { const x = s(); session(x).tap(o); refusedBoth(x, other, name); }
+  const two = s(); session(two).tap({ opts, beside: [{ question: 'And only for May?', multiSelect: false, options: labelled(['Yes', 'No']) }] });
+  refusedBoth(two, /the box held more than the logged question/, 'a second question');
+  // what the box showed counts, also where it was changed on its way to the owner
+  const changed = s(); session(changed).tap({ opts, over: { toolUseResult: { questions: [{ question: `example: ${Q}`, multiSelect: false, options: labelled(OPTIONS) }], answers: { [`example: ${Q}`]: OPTIONS[0] } } } });
+  refusedBoth(changed, other, 'changed on its way');
+  const asked = s(); session(asked).tap({ opts: labelled(OPTIONS), over: { toolUseResult: { questions: [{ question: `example: ${Q}`, multiSelect: false, options: opts }], answers: { [`example: ${Q}`]: OPTIONS[0] } } } });
+  refusedBoth(asked, other, 'asked in other words');
+  // logged with an option that has spaces inside: the printed one counts
+  const spaced = setup({ options: ['Yes,  include them', OPTIONS[1]], approves: ['Yes,  include them'] }); session(spaced).tap();
+  assert.equal(spaced.take().status, 0);
+  // the records leave out an address: the printed box has the mark in its place, and only that box counts
+  const mail = ['jo', 'acme-shop.com'].join('@');
+  const printed = setup({ text: 'Write to <email> now?' }); session(printed).tap({ question: 'example: Write to <email> now?' });
+  assert.equal(printed.take().status, 0);
+  const filled = setup({ text: 'Write to <email> now?' }); session(filled).tap({ question: `example: Write to ${mail} now?` });
+  const r = filled.take();
+  assert.equal(r.status, 1);
+  assert.match(r.err, /the box showed a home folder, an address or a key that the logged question leaves out/);
+  assert.ok(!r.err.includes(mail));
+  // and the words before the question are the product's name
+  const before = s(); session(before).tap({ question: `Only for May: ${Q}`, opts });
+  assert.throws(() => written(before), /the box had other words than the logged question/);
+});
+
+test('a box closed after the yes takes it back; one closed before it does not', () => {
+  const s = setup(); dismiss(session(s).tap());
+  refusedBoth(s, /closed the same box afterwards without an answer/, 'closed after');
+  const t = setup(); dismiss(session(t)).tap();
+  assert.equal(t.take().status, 0);
+  // closed after it was on record: the record stands
+  const u = setup(); const x = session(u).tap(); assert.equal(u.take().status, 0);
+  dismiss(x);
+  fs.rmSync(path.join(log.opDir(u.root), 'cursors', `outside-${FROM}.json`));
+  assert.equal(R.verifyRecord(u.root, u.decisions()[0].id).ok, true);
+});
+
+test('the refusal says what to do next: ask there again, or put it to the owner yourself', () => {
+  const old = setup(); session(old).tap({ answer: 'yes' });
+  assert.match(old.take().err, /You will be asked once more/);
+  for (const o of [{ cwd: '/srv/shop-team/builder-1' }, { stamp: { isSidechain: true } }]) {
+    const x = setup(); session(x, o).tap();
+    const r = x.take().err;
+    assert.doesNotMatch(r, /once more|log the question anew/);
+    assert.match(r, /put q-chief-of-staff-\d+ to the owner yourself/);
+    assert.match(r, /The Chief of Staff will ask you/);
+  }
+  const real = T.startedAt;
+  T.startedAt = () => null;
+  try {
+    const none = good();
+    assert.throws(() => written(none), (e) => OB.LASTING.includes(e.why) && /does not keep when a file was made/.test(e.why));
+  } finally { T.startedAt = real; }
+});
+
+test('a question that is not open is named for what it is, and one with no approving option is not put', () => {
+  const s = good();
+  R.withdraw({ projectRoot: s.root, question: s.q, reason: 'not needed', by: BY });
+  const w = s.take().err;
+  assert.match(w, /is withdrawn[\s\S]*no answer is needed/);
+  assert.doesNotMatch(w, /settled/);
+  const u = s.op('outside-box', '--question', 'q-chief-of-staff-000099').err;
+  assert.match(u, /is not a logged question/);
+  assert.doesNotMatch(u, /settled/);
+  const n = setup({ approves: undefined });
+  assert.match(n.op('outside-box', '--question', n.q).err, /does not say which options approve/);
 });
 
 test('a goal field and the outage drill take it too', () => {
@@ -152,7 +290,7 @@ test('a goal field and the outage drill take it too', () => {
   const drill = 'May the drill cut the network and restart this host tonight?';
   const o = setup({ text: drill, options: ['Yes', 'No'], approves: ['Yes'] });
   o.q = o.logged({ text: drill, scope: { labels: ['outage-drill:pc'] } });
-  session(o).tap({ question: `example: ${drill}`, options: ['Yes', 'No'], answer: 'Yes' });
+  session(o).tap({ question: drill, options: ['Yes', 'No'], answer: 'Yes' });
   assert.equal(o.take().status, 0);
   const c = require('./outage-drill.js').consent(o.root, o.decisions()[0].id, undefined, 'pc');
   assert.equal(c.ok, true, c.why);
@@ -182,7 +320,7 @@ test('another question, changed words, changed options and a box for several opt
     refusedBoth(s, /the box had other options than the logged question/, name);
   }
   // the mark on the recommended option is no change
-  const s = setup(); session(s).tap({ options: [`${OPTIONS[0]} (Recommended)`, OPTIONS[1]], answer: `${OPTIONS[0]} (Recommended)` });
+  const s = setup(); session(s).tap({ opts: [{ label: `${OPTIONS[0]} (Recommended)`, description: OPTIONS[0] }, ...labelled([OPTIONS[1]])], answer: `${OPTIONS[0]} (Recommended)` });
   assert.equal(s.take().status, 0);
 });
 
@@ -244,7 +382,7 @@ test('a role\'s session, a subagent\'s and one of another machine do not count',
   assert.match(deep.take().err, /its session was not found on this machine/);
   const away = good(); const file = T.transcriptOf(FROM); const tap = T.readHumanInputs(file).inputs.pop(); fs.rmSync(file);
   assert.match(away.take().err, /its session was not found on this machine/);
-  assert.match(byHand(away, { tap }).error, /its session is not on this machine/);
+  assert.throws(() => written(away, tap), /its session is not on this machine/);
 });
 
 test('one answer is used once: not in a second record, for a second question, or as another kind of record', () => {
@@ -282,7 +420,7 @@ test('two answers to the question: the same one counts, different ones are asked
 test('only a session id names the session, and only the Chief of Staff records', () => {
   const s = good();
   const file = T.transcriptOf(FROM);
-  for (const p of [file, `../-plain/${FROM}`, path.basename(file)]) assert.match(s.take(p).err, /its session was not found on this machine \(--from takes the id of a session, never a path\)/, p);
+  for (const p of [file, `../-plain/${FROM}`, path.basename(file)]) assert.match(s.take(p).err, /its session was not found on this machine[\s\S]*--from takes the id of a session, never a path/, p);
   const tap = T.readHumanInputs(file).inputs.pop();
   assert.match(byHand(s, { tap, input: { session_id: `../-plain/${FROM}` } }).error, /a session that can be named/);
   const pm = good();
