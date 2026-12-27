@@ -305,9 +305,13 @@ function run(argv, { cwd = process.cwd(), env = process.env, bd, storeFor, now, 
   if (!why && !via && !a.record && G.byRealityCheck(c, inp.surface)) { why = `criterion ${c.n} is verified by a reality check (R-33): reality-check.js plan ${id}, then the Reality Checker runs it; or cite the owner's record (--record dec-...)`; gate = 'R-33'; }
   const row = record(store, who.root, id, { type: 'row', criterion: c.n, criterion_hash: G.criterionHash(c), result: a.result, surface: a.surface, tuple: observed, sha: a.sha, run: a.run || null, by, actor, at, arm: why ? 'side' : 'main', machine: 'not known', ran: 'not known', planned_as: 'not known', ...((via && via.where) || {}), ...(via && via.where && via.where.machine !== undefined ? {} : G.recordedOn(who)), ...(why ? { why } : {}), ...(a.record ? { record: a.record } : {}), ...(via ? { via: via.by, capture: via.capture, observed_version: via.observed_version, ...(via.step_hash ? { step_hash: via.step_hash } : {}), ...(via.run_steps ? { run_steps: via.run_steps } : {}), ...(via.overrides && via.overrides.length ? { dry_run_overrides: via.overrides } : {}) } : {}) }, m.evidence_head);
   if (why) return { ...refuse(`not verification of ${id} (${gate}): ${why}. Kept as side arm ${row.id}.`), row };
-  const d = syncVerified(store, bead, { ...inp, rows: [...inp.rows, row] });
+  // the row is on disk by now: a bd that fails here is a warning, never an error in place of what was recorded
+  let said;
+  try { said = doneText(syncVerified(store, bead, { ...inp, rows: [...inp.rows, row] })); } catch (err) {
+    said = `warning: ${row.id} is written, but the verified label of ${id} was not updated (${require('./lib/bd.js').readError(err)}): once bd answers, the Delivery Manager records the deploy again (evidence.js state ${id} deployed --sha ${m.deployed_sha})`;
+  }
   const note = inp.noSurface ? '\nwarning: the story declares no customer surface, so the surface was not checked (R-09)' : '';
-  return { code: 0, row, out: `${row.id}: criterion ${c.n} ${a.result} at ${a.sha}${note}${headNote(row)}\n${doneText(d)}` };
+  return { code: 0, row, out: `${row.id}: criterion ${c.n} ${a.result} at ${a.sha}${note}${headNote(row)}\n${said}` };
 }
 
 module.exports = { main, done, whereText };
