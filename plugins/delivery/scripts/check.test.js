@@ -330,6 +330,9 @@ test('the version is read from the workflow that runs the tests: a value, a list
   assert.deepEqual(of('        node:\n          - 22\n          - 24\n      - with:\n          node-version: ${{ matrix.node }}'), [24, 22]);
   fs.writeFileSync(path.join(dir, '.nvmrc'), 'v24.3.0\n');
   assert.deepEqual(of('      - with:\n          node-version-file: .nvmrc'), [24]);
+  for (const v of ['{ node-version: 24 }', '{ cache: npm, node-version: "24" }', '{node-version: [24]}']) assert.deepEqual(of(`      - with: ${v}`), [24], v);
+  assert.deepEqual(of('        matrix: { os: [a, b], node: [22, 24] }\n      - with: { node-version: ${{ matrix.node }} }'), [24, 22]);
+  assert.deepEqual(of('    strategy: { matrix: { node: [22, 24] } }\n      - with:\n          node-version: ${{ matrix.node }}'), [24, 22]);
   for (const none of ['', '      - with:\n          node-version: lts/*', '      # node-version: 24']) assert.deepEqual(of(none), [], none);
   // the workflow that runs the test command, not another plugin's beside it
   put({ 'a.yml': onPulls('      - with:\n          node-version: 24'), 'b.yml': onPulls('      - with:\n          node-version: 22').replace('node --whoami', 'node other.js') });
@@ -387,4 +390,18 @@ test('where GitHub tests on several versions the run says which it was made on; 
   plain.commit(plain.mine, { 'a.txt': 'a' });
   plain.go(['run'], { spawn: (c, a, o) => (a[0] === '-p' ? assert.fail('a Node was looked for') : spawnSync(c, a, o)) });
   assert.deepEqual([plain.records()[0].node, plain.records()[0].note], [null, null]);
+});
+
+test('a Node is asked for its version without the options of the session; no whole home folder is shown to the sealed run', () => {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'home-')));
+  const home = path.join(base, 'link');
+  fs.mkdirSync(path.join(base, 'real'));
+  fs.symlinkSync(path.join(base, 'real'), home);
+  fakeNode(path.join(base, 'real'), '98.0.0');
+  const asked = [];
+  const spawn = (c, a, o) => { asked.push(o.env.NODE_OPTIONS); return spawnSync(c, a, o); };
+  const env = { HOME: home, NODE_OPTIONS: '--require ./gone.js', PATH: `${path.join(home, 'bin')}${path.delimiter}${process.env.PATH}` };
+  const got = TN.pick([98], { env, cwd: base, spawn });
+  assert.deepEqual([got.same, got.show, asked], [true, path.join(base, 'real', 'bin'), [undefined]]);
+  assert.equal(got.env.NODE_OPTIONS, env.NODE_OPTIONS);
 });

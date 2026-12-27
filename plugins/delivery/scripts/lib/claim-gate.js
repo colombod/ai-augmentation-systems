@@ -7,8 +7,8 @@
 //          red main, a story not ready or changed since, an assumption that is refuted or not yet observed. The waves,
 //          budget and new-area findings are the plan's alone, and so is a child naming a criterion its story lacks.
 //          What a stop lets go on (a repair, work in progress that changes hands) is said there too;
-//   red    a claim of the session's own while a pull request of theirs is red (lib/red-prs.js), but for a repair, the beads
-//          a red pull request names and what the session holds already. The Delivery Manager hands work to anybody;
+//   red    a claim or start by which the session itself takes work while a pull request of theirs is red (lib/red-prs.js), but for a repair, the beads
+//          a red pull request names and what the session holds already. The Delivery Manager's own commands are not held;
 //   live   any claim, release or close of a bead another instance has in progress, while that claim is live (liveClaim).
 // Not refused: a claim that changes nothing (the holder's own, again); under live, the Delivery Manager, whose brief is to
 // assign, release and close.
@@ -112,6 +112,7 @@ const ME = Symbol('the session itself');
 // notes: gets { id, unchecked: what was not checked, why: null for want of time } or { id, tell: a line for whoever claims it }.
 function claimProblem(moves, who, { bd, verifyRecord, ghRuns, now = Date.now(), started = Date.now(), sessions, chained = false, notes = [], store: given, readReds } = {}) {
   const run = (script, args) => require('./reviews.js').cmd(script, args, who.root);
+  const { norm } = require('./reviews.js');
   const LB = require('./look-back.js');
   const deadline = started + BUDGET_MS;
   const store = given || require('./bd.js').timedBd(bd || require('./bd.js').makeBd({ cwd: who.root, timeoutMs: CALL_MS }), deadline);
@@ -177,16 +178,17 @@ function claimProblem(moves, who, { bd, verifyRecord, ghRuns, now = Date.now(), 
       const wait = held.length ? [] : LB.late(past, bead, past.fixOf);
       if (wait.length) notes.push({ id, tell: `${dm ? '' : 'Go on, and send this to the Delivery Manager: '}${LB.holdText(wait, who.root)}` });
       if (ask) notes.push({ id, tell: `${id} has no story file and does not say why it is worth doing now. ${dm ? 'Supply it' : 'Go on, and send the Delivery Manager the command that supplies it'}: ${run('ready.js', ask.replace(/^ready\.js /, ''))}` });
-      if (!held.length && !dm && target === who.instance) {
+      // whoever would have it, as for the holds above, in any spelling
+      if (!held.length && !dm && norm(target || instanceOf(bead.assignee) || who.instance) === norm(who.instance)) {
         if (!reds) {
           const left = deadline - Date.now();
           // a GitHub that just gave no answer about the main build is not asked again
-          try { reds = ciWhy !== undefined ? { prs: [], why: ciWhy } : left > 500 ? (readReds || require('./red-prs.js').read)(who.root, { team: who.team, roleDir: who.roleDir, beadOf: (x) => store.show(x), timeoutMs: Math.min(CALL_MS, left) }) : { prs: [], unavailable: 'no time left' }; } catch (err) { reds = { prs: [], unavailable: String(err.message).split('\n')[0] }; }
+          try { reds = ciWhy !== undefined ? { prs: [], why: ciWhy } : left > 500 ? (readReds || require('./red-prs.js').read)(who.root, { team: who.team, roleDir: who.roleDir, beads: store.list({ all: true }), timeoutMs: Math.min(CALL_MS, left) }) : { prs: [], unavailable: 'no time left' }; } catch (err) { reds = { prs: [], unavailable: String(err.message).split('\n')[0] }; }
         }
         if (reds.unavailable) reds.why = noAnswer(reds.unavailable);
         if (reds.why !== undefined) notes.push({ id, unchecked: 'whether a pull request of yours is red', why: reds.why });
         const own = reds.prs.find((r) => r.owner === who.instance);
-        if (own && !reds.prs.some((r) => r.beads.includes(id)) && !plan.goesOn(bead, who.instance)) return `claim of ${id} refused: your pull request ${own.pr} ${require('./red-prs.js').how(own)}, and it comes before new work.\n${own.state === 'red' ? `Fix it first (\`gh pr checks ${own.pr}\` names the runs)` : 'Wait for its checks'}: green or closed, it holds nothing. If you cannot fix it, message the Delivery Manager, who can hand it to somebody else.`;
+        if (own && !reds.prs.some((r) => r.beads.includes(id)) && !plan.goesOn(bead, who.instance)) return `claim of ${id} refused: your pull request ${own.pr} ${require('./red-prs.js').how(own, 1)}, and it comes before new work.\n${own.state === 'red' ? `Fix it first (\`gh pr checks ${own.pr}\` names the runs)` : 'Wait for its checks'}: green or closed, it holds nothing. If you cannot fix it, message the Delivery Manager, who can hand it to somebody else.`;
       }
       if (!held.length) continue;
       // changed criteria leave the check script behind too: name the change, not what follows from it

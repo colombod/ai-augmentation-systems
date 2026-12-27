@@ -206,8 +206,9 @@ function claimReader(root, { bd, team, now, stories, beadOf, ctx, ci, verifyReco
   const blocking = (list) => list.filter((x) => x.level === 'block');
   const off = newWorkHold(root, { bd, team, all, show, fixOf: c.fixOf, regs, now, verifyRecord });
   // what its taker holds already, blocked, or what is under a story it has in progress
-  const ownWork = (b, up, taker) => Boolean(taker) && ((b.status === 'blocked' && instanceOf(b) === taker)
-    || (!G.isStoryBead(b) && up.some((x) => G.isStoryBead(x) && x.status === 'in_progress' && instanceOf(x) === taker)));
+  const same = (b, taker) => require('./reviews.js').norm(instanceOf(b)) === require('./reviews.js').norm(taker);
+  const ownWork = (b, up, taker) => Boolean(taker) && ((b.status === 'blocked' && same(b, taker))
+    || (!G.isStoryBead(b) && up.some((x) => G.isStoryBead(x) && x.status === 'in_progress' && same(x, taker))));
   // whether it goes on though its taker has a red pull request (lib/claim-gate.js): that, and any repair with what is under it
   const goesOn = (asked, taker) => {
     const up = above(asked);

@@ -2,11 +2,12 @@
 // GitHub by the watchdog's pass, which wakes that role (lib/watchdog.js), by the Delivery Manager's pass
 // (lib/role-watch.js) and by the claim gate (lib/claim-gate.js), which holds its new claims.
 //
-// Red: a check of the newest head ended as failed, any check, as the merge gate counts them. One still running, cancelled
-// or skipped is not, and of one check run twice on a head the later counts. A pull request the watchdog told somebody
-// about stays theirs while a newer head is tested ("waiting"), until its checks are green or it is closed.
-// Whose: the instance whose team/<instance> branch it is, unless a bead it names is with another one now (handed over).
-// Nobody's when neither is on the roster, or it is the Delivery Manager's: that goes to them, and holds nobody. One from a
+// Counted by lib/reviews.js ciOf, as the merge gate counts: every run on the newest head. Red: one of them ended as
+// failed. One that ended without a result (cancelled, out of date, waiting for a person) holds nobody and is only told of
+// (stopped). A pull request the watchdog told somebody about stays theirs while a newer head is tested ("waiting"), until
+// its checks are green or it is closed.
+// Whose: whoever holds the bead it names, else the instance whose team/<instance> branch it is. Held by the Delivery
+// Manager, or by a name that is not on the roster, it holds nobody's claims and goes to the Delivery Manager. One from a
 // fork is not the team's.
 // Where GitHub gives no answer nothing is red, and the caller says that it was not read.
 const { spawnSync } = require('child_process');
@@ -23,24 +24,18 @@ function list(repo, { cwd, timeoutMs = 8000 } = {}) {
   return { unavailable: 'gh gave no list of pull requests' };
 }
 
-// the last run of each check
-function newest(rollup) {
-  const by = new Map();
-  for (const c of Array.isArray(rollup) ? rollup : []) {
-    const key = c.context ? `status ${c.context}` : `${c.workflowName || ''}/${c.name}`;
-    const had = by.get(key);
-    if (!had || String(c.startedAt || '') >= String(had.startedAt || '')) by.set(key, c);
-  }
-  return [...by.values()];
-}
 const failed = (c) => { const said = String(c.conclusion || c.state || '').toLowerCase(); return said === 'error' || require('./andon.js').FAILED.has(said); };
-// a check's name is written by the pull request's own code: one short line, with nothing that reads as more
-const plain = (s) => String(s).replace(/[^\p{L}\p{N} .,:;()[\]/_+@#-]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+// a check's or a branch's name is written by the pull request's own code: one short line, with no quotes to end the ones
+// it is given in
+const plain = (s) => String(s).replace(/[^\p{L}\p{N} .,:;()[\]/_+@#-]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 60).trim();
+const BEAD_MAX = 64;
+const BEADS_MAX = 10;
 
-// { prs: [{ pr, head, state: 'red' | 'waiting', names, branch, beads, owner }], green: [pr], unavailable }
-// beadOf: id -> bead or null. green: those told about before whose checks have all passed since. ask (tests): the list
-function read(root, { team, roleDir, beadOf = () => null, timeoutMs, list: ask = list } = {}) {
-  const none = { prs: [], green: [] };
+// { prs: [{ pr, head, state: 'red' | 'waiting', names, branch, beads, owner }], stopped: [the same], green: [pr], unavailable }
+// beads: the tracker's, all of them; what a pull request names beside them is not repeated. green: those told about before
+// whose checks have all passed since. ask (tests): the list
+function read(root, { team, roleDir, beads = [], timeoutMs, list: ask = list } = {}) {
+  const none = { prs: [], stopped: [], green: [] };
   const repo = require('./gh-pr.js').productRepoOf(team, { roleDir });
   if (!repo) return none; // no product on GitHub, so no pull request
   const got = ask(repo, { cwd: root, timeoutMs });
@@ -48,32 +43,35 @@ function read(root, { team, roleDir, beadOf = () => null, timeoutMs, list: ask =
   const R = require('./reviews.js');
   let instances = [];
   try { instances = require('./manifest.js').expandInstances(team).filter((i) => !i.role.retired && i.role.id !== 'delivery-lead').map((i) => i.instance); } catch (err) { instances = []; }
-  const known = (i) => (instances.includes(i) ? i : null);
+  const known = (i) => instances.find((x) => R.norm(x) === i) || null;
   // the last word on each pull request in the wake log: told, or green since
-  const told = new Map();
+  const told = new Set();
   for (const r of require('./watchdog.js').logRows(root)) {
     if (r.type === 'red-over') told.delete(String(r.pr));
-    else if (r.type === 'wake') for (const k of r.keys || []) { const m = /^red:(\d+):/.exec(String(k)); if (m) told.set(m[1], true); }
+    else if (r.type === 'wake') for (const k of r.keys || []) { const m = /^red:(\d+):/.exec(String(k)); if (m) told.add(m[1]); }
   }
-  const out = { prs: [], green: [] };
+  const byId = new Map(beads.map((b) => [b.id, b]));
+  const out = none;
   for (const p of got.filter((x) => x && x.number && !x.isCrossRepository)) {
-    const checks = newest(p.statusCheckRollup);
-    const names = [...new Set(R.ciOf(checks.filter(failed)).names.map(plain))];
-    const now = R.ciOf(checks).state;
-    if (!names.length) {
-      if (!told.has(String(p.number)) || now === 'none') continue;
-      if (now === 'green') { out.green.push(p.number); continue; }
-    }
-    const beads = R.refsOf(p.body);
-    const holders = beads.map((id) => { let b = null; try { b = beadOf(id); } catch (err) { b = null; } return b && b.status !== 'closed' && b.assignee ? known(R.norm(b.assignee)) : null; }).filter(Boolean);
-    const author = known(R.branchOwner(p.headRefName));
-    out.prs.push({ pr: p.number, head: p.headRefOid, state: names.length ? 'red' : 'waiting', names, branch: plain(p.headRefName), beads, owner: !holders.length || holders.includes(author) ? author : holders[0] });
+    const checks = Array.isArray(p.statusCheckRollup) ? p.statusCheckRollup : [];
+    const ci = R.ciOf(checks);
+    const fails = R.ciOf(checks.filter(failed)).names;
+    const before = told.has(String(p.number));
+    if (ci.state === 'green' && before) out.green.push(p.number);
+    if (ci.state === 'none' || ci.state === 'green' || (ci.state === 'pending' && !before)) continue;
+    const named = R.refsOf(p.body).filter((id) => id.length <= BEAD_MAX && byId.has(id)).slice(0, BEADS_MAX);
+    const holders = named.map((id) => byId.get(id)).filter((b) => b.status !== 'closed' && b.assignee).map((b) => R.norm(b.assignee));
+    const author = R.norm(R.branchOwner(p.headRefName));
+    const row = { pr: p.number, head: p.headRefOid, state: ci.state === 'pending' ? 'waiting' : 'red', names: [...new Set((fails.length ? fails : ci.names).map(plain))], branch: plain(p.headRefName), beads: named,
+      owner: !holders.length || holders.includes(author) ? known(author) : holders.map(known).find(Boolean) || null };
+    (ci.state === 'red' && !fails.length ? out.stopped : out.prs).push(row);
   }
   return out;
 }
 
-const some = (names) => `${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`;
-// "is red (unit, lint)", for a line about it
-const how = (p) => (p.state === 'red' ? `is red (${some(p.names)})` : 'was red and its newest head is not green yet');
+// names from GitHub, in quotes; most: how many of them
+const some = (names, most = 3) => `the names are GitHub's: ${names.slice(0, most).map((n) => `"${n}"`).join(', ')}${names.length > most ? ` and ${names.length - most} more` : ''}`;
+// "is red (the names are GitHub's: "unit", "lint")", for a line about it
+const how = (p, most) => (p.state === 'red' ? `is red (${some(p.names, most)})` : 'was red and its newest head is not green yet');
 
-module.exports = { read, how };
+module.exports = { read, how, some };

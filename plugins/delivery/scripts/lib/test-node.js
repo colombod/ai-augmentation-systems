@@ -26,8 +26,13 @@ function valuesOf(lines, key) {
   });
   return out.map((v) => v.replace(/["']/g, '').trim()).filter(Boolean);
 }
+// `with: { node-version: 24 }` as the lines it stands for
+function opened(line) {
+  const m = /^(\s*)((?:-\s+)?(?:["']?[\w-]+["']?\s*:\s*)?)\{(?!\{)(.*)\}\s*$/.exec(line);
+  return m ? [`${m[1]}${m[2]}`, ...m[3].split(/,(?![^[]*\])(?![^{]*\})/).flatMap((x) => opened(`${m[1]}  ${x.trim()}`))] : [line];
+}
 function majorsIn(dir, text) {
-  const lines = text.split('\n').map((l) => l.replace(/(^|\s)#.*$/, '').trimEnd()).filter(Boolean);
+  const lines = text.split('\n').map((l) => l.replace(/(^|\s)#.*$/, '').trimEnd()).filter(Boolean).flatMap(opened);
   const said = valuesOf(lines, 'node-version').flatMap((v) => { const m = /\$\{\{\s*matrix\.([\w-]+)\s*\}\}/.exec(v); return m ? valuesOf(lines, m[1]) : [v]; });
   for (const f of valuesOf(lines, 'node-version-file')) if (/(?:^|\/)\.(?:nvmrc|node-version)$/.test(f) && !f.split('/').includes('..')) said.push(read(path.join(dir, f)).trim());
   return said.map((v) => Number((VERSION.exec(v) || [])[1])).filter(Boolean);
@@ -59,8 +64,10 @@ function places(env) {
 // cwd: a folder with no settings of the product's in it, where a version manager's stand-in for node reads none
 function pick(wanted, { env, cwd, spawn, platform = process.platform }) {
   if (!wanted.length) return null;
+  const bare = { ...env };
+  delete bare.NODE_OPTIONS; // what it preloads may not be there, and a Node that cannot start says no version
   const ask = (node) => {
-    const r = spawn(node, ['-p', 'JSON.stringify([process.versions.node, process.execPath])'], { cwd, env, encoding: 'utf8', timeout: 10e3 });
+    const r = spawn(node, ['-p', 'JSON.stringify([process.versions.node, process.execPath])'], { cwd, env: bare, encoding: 'utf8', timeout: 10e3 });
     try { const [version, file] = JSON.parse(r.stdout); return { version, bin: path.dirname(fs.realpathSync(file)) }; } catch (err) { return null; }
   };
   const major = (n) => Number(String(n.version).split('.')[0]);
@@ -85,7 +92,8 @@ function pick(wanted, { env, cwd, spawn, platform = process.platform }) {
   const rest = wanted.filter((v) => v !== major(found));
   // the whole install, since npm lies beside bin; never a home folder or what holds programs of every kind
   const up = path.dirname(found.bin);
-  const home = env.HOME || os.homedir();
+  let home = env.HOME || os.homedir();
+  try { home = fs.realpathSync(home); } catch (err) { /* as it is written */ }
   const whole = path.basename(found.bin) === 'bin' && !`${home}/`.startsWith(`${up === '/' ? '' : up}/`) && up !== path.join(home, '.local');
   return { ran: found.version, github: wanted, same: true, bin: found.bin, note: rest.length ? `GitHub also tests on Node ${list(rest)}; this run was made on Node ${found.version} alone.` : null,
     env: { ...env, PATH: `${found.bin}${path.delimiter}${env.PATH || ''}` }, show: whole ? up : found.bin };
