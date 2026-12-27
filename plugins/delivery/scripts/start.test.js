@@ -671,7 +671,7 @@ test('start: a publish refused with HTTP 403 names the network policy and where 
 // record is written beside its name and renamed into place, so it appears whole: waitFor reads a file
 // as soon as it exists, and a record written in place was read half written ("Unexpected end of JSON
 // input", hjx.1.6.8.4)
-const RECORD_WRITE = 'const fs = require("fs"); const f = process.argv[1]; fs.writeFileSync(f + ".part", JSON.stringify({ cwd: process.cwd(), role: process.env.DELIVERY_ROLE, parent: process.env.CLAUDE_CODE_SESSION_ID || process.env.CLAUDE_CODE_REMOTE_SESSION_ID || process.env.CLAUDECODE || null, bgWait: process.env.CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS || null, args: process.argv.slice(2) })); fs.renameSync(f + ".part", f)';
+const RECORD_WRITE = 'const fs = require("fs"); const f = process.argv[1]; fs.writeFileSync(f + ".part", JSON.stringify({ cwd: process.cwd(), role: process.env.DELIVERY_ROLE, parent: process.env.CLAUDE_CODE_SESSION_ID || process.env.CLAUDE_CODE_REMOTE_SESSION_ID || process.env.CLAUDECODE || null, bgWait: process.env.CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS || null, compact: process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW || null, args: process.argv.slice(2) })); fs.renameSync(f + ".part", f)';
 function recordingClaude() {
   const dir = mk('start-launch-rec-');
   const bin = path.join(dir, 'claude-rec');
@@ -718,6 +718,7 @@ test('--launch starts every role on this host in its role directory, in auto mod
     assert.equal(call.parent, null, `${i} inherited the launching session's identity`);
     // a headless first turn waits for the background subagents it starts (claude stops them 10 min after the turn otherwise)
     assert.equal(call.bgWait, '0', i);
+    assert.equal(call.compact, '220000', `${i} compacts in place before its rules lie far behind`);
     assert.deepEqual(call.args.slice(0, -1), ['-p', '/delivery:team join', '--permission-mode', 'auto', '--name', `${i}@acme`, '--session-id'], 'the start names its session, so the id is known before it joins');
     assert.match(call.args.at(-1), /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
     assert.match(r.out, new RegExp(`${i}: started \\(pid \\d+\\), joining the team`));

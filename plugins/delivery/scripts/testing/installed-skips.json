@@ -38,6 +38,16 @@
     "either": true
   },
   {
+    "file": "scripts/testing/ci.test.js",
+    "name": "the workflow runs no test outside ci.js, and runs it with both clocks",
+    "reason": "an installed copy has no workflow"
+  },
+  {
+    "file": "scripts/testing/ci.test.js",
+    "name": "a builder's run leaves out no step of the workflow",
+    "reason": "an installed copy has no workflow"
+  },
+  {
     "file": "scripts/testing/first-setup.test.js",
     "name": "first-setup: the job asks for no secret and no write access",
     "reason": "not a checkout of the repository"

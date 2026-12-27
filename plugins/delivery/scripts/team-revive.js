@@ -240,8 +240,9 @@ function gather(root, team, { env = process.env, now, bd, live, prs, alive, host
 // role, actor and Remote Control bridge variables would make the new session answer as it), and the
 // role it serves; its role directory's settings set the rest at its start, as for every role session.
 const CALLER_VARS = ['DELIVERY_ROLE_ID', 'DELIVERY_ROLE_DIR', 'DELIVERY_PROJECT_ROOT', 'DELIVERY_RUNNER', 'DELIVERY_MODE', 'DELIVERY_LARGE_MODEL', 'DELIVERY_WAKE', 'DELIVERY_WAKE_ID', 'DELIVERY_WAKE_KICK', 'BEADS_ACTOR'];
-function startEnv(env, instance) {
-  const out = require('./lib/fresh-session-env.js').freshSessionEnv(env, {});
+function startEnv(env, instance, team) {
+  const F = require('./lib/fresh-session-env.js');
+  const out = F.compactEnv(F.freshSessionEnv(env, {}), team);
   for (const k of CALLER_VARS) delete out[k];
   for (const k of Object.keys(out)) if (/^CLAUDE_CODE_(BRIDGE_|SESSION_ACCESS_TOKEN|ENVIRONMENT_KIND|WORKER_EPOCH|RESUME_INTERRUPTED_TURN)/.test(k)) delete out[k];
   return { ...out, DELIVERY_ROLE: instance };
@@ -436,7 +437,7 @@ function restartStale(root, f, a, { env, bin, spawn, stop, relist, systemdRun = 
     let pid;
     // a restarted session gets its own scope too, as a start does
     const cmd = require('./lib/role-scope.js').roleCommand(bin, st.args, { instance: i.instance, at, systemdRun });
-    try { pid = spawn(cmd.bin, cmd.args, { cwd: i.roleDir, env: startEnv(env, i.instance), logPath }); } catch (err) {
+    try { pid = spawn(cmd.bin, cmd.args, { cwd: i.roleDir, env: startEnv(env, i.instance, f.team), logPath }); } catch (err) {
       // its server is already stopped: the row says so, the caps count it, and the next pass starts the missing session
       R.record(root, { type: 'restart-failed', at, instance: i.instance, server: st.server, stopped: st.server, from: st.version, to: st.installed, error: err.message, ...lost, ...forced });
       out[i.instance] = { why: `its Remote Control server stopped, and the new one did not start: ${err.message}`, stopped: true };
@@ -583,7 +584,7 @@ function revivePass(root, team, { start = false, dryRun = false, env = process.e
       }
       const logPath = path.join(root, WD.REL, 'logs', `revive-${i.instance}-${at.replace(/[:.]/g, '-')}.log`);
       const cmd = require('./lib/role-scope.js').roleCommand(bin, i.args, { instance: i.instance, at, systemdRun: sdRun });
-      const pid = spawn(cmd.bin, cmd.args, { cwd: i.roleDir, env: startEnv(env, i.instance), logPath });
+      const pid = spawn(cmd.bin, cmd.args, { cwd: i.roleDir, env: startEnv(env, i.instance, f.team), logPath });
       R.record(root, { type: 'start', at, instance: i.instance, pid, args: i.args, session_id: i.remoteId, mode: i.mode, log: path.relative(root, logPath), ...(cmd.unit ? { unit: cmd.unit } : {}) });
       if (cmd.unit) registerScope(root, cmd.unit, deps.sdFetch, at);
       started[i.instance] = { pid, log: path.relative(root, logPath), at, args: i.args, roleDir: i.roleDir, ...(cmd.unit ? { unit: cmd.unit } : {}) };
@@ -614,7 +615,7 @@ function revivePass(root, team, { start = false, dryRun = false, env = process.e
       if (plainWhy) { started[n].fallbackHeld = plainWhy; R.record(root, { type: 'held', held: 'role-unit', at: new Date().toISOString(), instance: n, why: plainWhy, fallback_from: was.unit }); continue; }
       const at = new Date().toISOString();
       const logPath = path.join(root, WD.REL, 'logs', `revive-${n}-${at.replace(/[:.]/g, '-')}.log`);
-      const pid = spawn(bin, was.args, { cwd: was.roleDir, env: startEnv(env, n), logPath });
+      const pid = spawn(bin, was.args, { cwd: was.roleDir, env: startEnv(env, n, f.team), logPath });
       R.record(root, { type: 'start', at, instance: n, pid, args: was.args, session_id: (a.missing.find((x) => x.instance === n) || {}).remoteId || null, log: path.relative(root, logPath), fallback_from: was.unit });
       started[n] = { pid, log: path.relative(root, logPath), at, args: was.args, roleDir: was.roleDir, fallbackFrom: was.unit };
       failStarts([n]);

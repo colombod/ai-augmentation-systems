@@ -441,6 +441,22 @@ test('13: the owner\'s pause holds a start and a restart, also when it cannot be
   works(m, m.ask());
 });
 
+test('a refusal on a machine with long folder names still ends with the command that fixes it', () => {
+  const was = process.env.TMPDIR;
+  const long = path.join(fs.mkdtempSync(path.join(require('os').tmpdir(), 'bg-long-')), 'x'.repeat(150));
+  fs.mkdirSync(long);
+  process.env.TMPDIR = long;
+  try {
+    const m = machine();
+    require('./testing/installs.js').writeInstalls(m.config, [m.garden.dirs.builder], '0.65.1');
+    m.typed(SAY);
+    assert.match(m.ask().out, /fix: node \S+upgrade-teams\.js/);
+  } finally {
+    if (was === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = was;
+    fs.rmSync(path.dirname(long), { recursive: true, force: true });
+  }
+});
+
 test('what a start asks holds as on every day: version, running already, twice, sessions unread, the machine\'s limit, a foreign unit', () => {
   const cases = {
     'an old plugin': [(m) => require('./testing/installs.js').writeInstalls(m.config, [m.garden.dirs.builder], '0.65.1'), /has the delivery plugin 0\.65\.1 while the team's release is 0\.65\.19[^]*upgrade-teams\.js/],

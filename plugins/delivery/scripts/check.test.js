@@ -1,0 +1,310 @@
+// scripts/check.test.js — the author's own run before a push: the head merged into the main of now, in a clean clone, with
+// what it found on record. Real git and the sealed runner; state, home and product are temporary folders.
+require('./testing/role-env.js').clearRoleEnv();
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync, execFileSync } = require('child_process');
+const check = require('./check.js');
+const K = require('./lib/checks.js');
+
+const git = (cwd, ...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...a], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const OK = "require('node:test')('fine', () => {});\n";
+const BAD = "require('node:test')('broken thing', () => { throw new Error('no'); });\n";
+const TEAM = { test_command: 'node --test --test-reporter=tap', test_files_command: 'node --test --test-reporter=tap', test_files: ['**/*.test.js'] };
+
+function world(files = { 't/a.test.js': OK }, team = TEAM) {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'check-')));
+  const bare = path.join(base, 'shop.git');
+  const seed = path.join(base, 'seed');
+  const mine = path.join(base, 'mine');
+  git(base, 'init', '-q', '--bare', '-b', 'main', bare);
+  git(base, 'clone', '-q', bare, seed);
+  git(seed, 'checkout', '-q', '-B', 'main');
+  const put = (dir, set) => { for (const [f, body] of Object.entries(set)) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), body); } };
+  const commit = (dir, set, what = 'x') => { put(dir, set); git(dir, 'add', '-A'); git(dir, 'commit', '-qm', what); return git(dir, 'rev-parse', 'HEAD'); };
+  const main = (set) => { const sha = commit(seed, set); git(seed, 'push', '-q', 'origin', 'main'); return sha; };
+  main({ 'README.md': 'x\n', ...files });
+  git(base, 'clone', '-q', bare, mine);
+  git(mine, 'checkout', '-qb', 'team/builder-1');
+  const env = { ...process.env, HOME: base, XDG_STATE_HOME: path.join(base, 'state') };
+  const lines = [];
+  const say = (l) => lines.push(String(l));
+  const who = { root: base, roleDir: null, instance: 'builder-1', roleId: 'builder', team };
+  const go = (argv, over = {}) => { lines.length = 0; const code = check.main(argv, { env, cwd: mine, who, out: say, err: say, ...over }); return { code, said: lines.join('\n') }; };
+  const records = () => K.read(K.folderOf(env, `dir:${bare}`));
+  return { base, bare, seed, mine, env, who, put, commit, main, go, records, team };
+}
+
+test('a head is tested merged into the main of now, and the record says what ran', () => {
+  const w = world();
+  const head = w.commit(w.mine, { 't/b.test.js': "require('node:test')('sees main', () => { require('fs').readFileSync('late.txt'); });\n" });
+  // main moves after the branch was cut, and nobody fetched it here
+  const base = w.main({ 'late.txt': 'x' });
+  const r = w.go(['run']);
+  assert.equal(r.code, 0, r.said);
+  const [rec, ...more] = w.records();
+  assert.equal(more.length, 0);
+  assert.deepEqual([rec.result, rec.head, rec.base, rec.command, rec.ran, rec.failed, rec.by, rec.clock], ['pass', head, base, TEAM.test_command, 2, [], 'builder-1', 'now']);
+  git(w.seed, 'fetch', '-q', w.mine, head);
+  assert.equal(rec.tree, git(w.seed, 'merge-tree', '--write-tree', base, head));
+  assert.ok(Date.parse(rec.at) && rec.seconds >= 0);
+  assert.deepEqual(fs.readdirSync(path.join(K.folderOf(w.env, `dir:${w.bare}`), 'work')), [], 'the clone is gone');
+  assert.equal(git(w.mine, 'status', '--porcelain'), '');
+  // the same merged tree is not run again
+  const again = w.go(['run'], { spawn: (c, a, o) => (c === 'git' ? spawnSync(c, a, o) : assert.fail('it ran again')) });
+  assert.equal(again.code, 0, again.said);
+  assert.match(again.said, /already passed/);
+  assert.match(w.go(['show']).said, new RegExp(`pass.*${head.slice(0, 12)}`));
+});
+
+test('uncommitted changes are refused, a new file included; another commit can be named', () => {
+  const w = world();
+  const head = w.commit(w.mine, { 'a.txt': 'a' });
+  w.put(w.mine, { 'new.test.js': BAD });
+  const r = w.go(['run']);
+  assert.equal(r.code, 2);
+  assert.match(r.said, /not committed.*new\.test\.js/s);
+  assert.equal(w.records().length, 0);
+  w.put(w.mine, { 'a.txt': 'b' });
+  w.commit(w.mine, {}, 'later');
+  assert.equal(w.go(['run', head]).code, 0);
+  assert.equal(w.records()[0].head, head);
+});
+
+test('a failing test, a run of no test, a timeout and a conflict with main are fails', () => {
+  const w = world();
+  w.commit(w.mine, { 't/b.test.js': BAD });
+  const r = w.go(['run']);
+  assert.equal(r.code, 1);
+  assert.match(r.said, /broken thing/);
+  assert.deepEqual([w.records()[0].result, w.records()[0].failed], ['fail', ['broken thing (t/b.test.js)']]);
+
+  const none = world({}, { test_command: 'echo "# tests 0"' });
+  none.commit(none.mine, { 'a.txt': 'a' });
+  assert.equal(none.go(['run']).code, 1);
+  assert.match(none.records()[0].why, /no test ran/);
+
+  const slow = world({}, { test_command: 'sleep 30', test_timeout_minutes: 0.02 });
+  slow.commit(slow.mine, { 'a.txt': 'a' });
+  assert.equal(slow.go(['run']).code, 1);
+  assert.deepEqual([slow.records()[0].result, /stopped after/.test(slow.records()[0].why)], ['fail', true]);
+
+  // a pass of the same files names what kept the run from ending
+  const K2 = K.folderOf(slow.env, `dir:${slow.bare}`);
+  K.write(K2, { ...slow.records()[0], command: 'another' });
+  slow.who.team.test_command = 'true'; slow.who.team.test_timeout_minutes = 5;
+  assert.equal(slow.go(['run']).code, 0);
+  assert.match(slow.records()[0].flaky.join(), /stopped after/);
+
+  const clash = world();
+  const head = clash.commit(clash.mine, { 'README.md': 'mine\n' });
+  clash.main({ 'README.md': 'theirs\n' });
+  assert.equal(clash.go(['run']).code, 1);
+  assert.deepEqual([clash.records()[0].head, clash.records()[0].result], [head, 'fail']);
+  assert.match(clash.records()[0].why, /conflict.*README\.md/);
+});
+
+test('a runner whose count cannot be read passes on its exit code, and the record says so', () => {
+  const w = world({}, { test_command: 'echo fine' });
+  w.commit(w.mine, { 'a.txt': 'a' });
+  assert.equal(w.go(['run']).code, 0);
+  assert.deepEqual([w.records()[0].result, w.records()[0].ran], ['pass', null]);
+  assert.match(w.records()[0].why, /could not be read/);
+});
+
+test('a failure is recorded at once with the command to run again; a later pass of the same files names it as flaky', () => {
+  const w = world();
+  // fails the first time it is run anywhere, by a count outside the clone
+  const body = `require('node:test')('first', () => { const fs = require('fs'); const f = ${JSON.stringify(path.join(w.base, 'count'))}; fs.appendFileSync(f, 'x'); if (fs.readFileSync(f, 'utf8') === 'x') throw new Error('now and then'); });\n`;
+  const head = w.commit(w.mine, { 't/b.test.js': body });
+  const no = w.go(['run']);
+  assert.equal(no.code, 1, no.said);
+  assert.equal(fs.readFileSync(path.join(w.base, 'count'), 'utf8').length, 1, 'run once, not again by itself');
+  assert.deepEqual([w.records()[0].result, w.records()[0].failed, w.records()[0].flaky], ['fail', ['first (t/b.test.js)'], []]);
+  assert.match(no.said, new RegExp(`failing: first \\(t/b\\.test\\.js\\)[^]*check\\.js run ${head} --in ${w.mine}`));
+  // a run that fails otherwise in between does not lose the first failure
+  const folder = K.folderOf(w.env, `dir:${w.bare}`);
+  K.write(folder, { ...w.records()[0], failed: ['second'], failed_before: w.records()[0].failed });
+  const r = w.go(['run']);
+  assert.equal(r.code, 0, r.said);
+  assert.equal(w.records().length, 1);
+  assert.deepEqual([w.records()[0].result, w.records()[0].flaky, w.records()[0].failed], ['pass', ['first (t/b.test.js)', 'second'], []]);
+  assert.match(w.go(['show']).said, /flaky: first \(t\/b\.test\.js\); second/);
+});
+
+test('a failure that main has too blocks like any other, and the message names the way out', () => {
+  const w = world({ 't/a.test.js': OK, 't/old.test.js': BAD });
+  const head = w.commit(w.mine, { 'a.txt': 'a' });
+  const r = w.go(['run']);
+  assert.equal(r.code, 1, r.said);
+  assert.deepEqual(w.records()[0].failed, ['broken thing (t/old.test.js)']);
+  assert.match(r.said, new RegExp(`not this change.*Delivery Manager.*check\\.js allow ${head} --reason`));
+});
+
+test('where the tooling cannot run the record says cannot: no command, no sandbox', () => {
+  const w = world({}, {});
+  w.commit(w.mine, { 'a.txt': 'a' });
+  assert.equal(w.go(['run']).code, 3);
+  assert.deepEqual([w.records()[0].result, /test_command/.test(w.records()[0].why)], ['cannot', true]);
+  const b = world();
+  b.commit(b.mine, { 'a.txt': 'a' });
+  const spawn = (c, a, o) => (c === 'git' ? spawnSync(c, a, o) : { status: 1, stdout: '', stderr: 'bwrap: No permissions to create a new namespace\n' });
+  // it never takes the place of a fail of the same files
+  const f = world();
+  f.commit(f.mine, { 't/b.test.js': BAD });
+  f.go(['run']);
+  assert.equal(f.go(['run'], { spawn }).code, 3);
+  assert.deepEqual([f.records().length, f.records()[0].result], [1, 'fail']);
+  const r = b.go(['run'], { spawn });
+  assert.equal(r.code, 3, r.said);
+  assert.deepEqual([b.records()[0].result, /bwrap: No permissions/.test(b.records()[0].why)], ['cannot', true]);
+});
+
+test('a queue that cannot be kept is the tooling\'s: cannot, with the reason, and no whole run', () => {
+  const w = world();
+  w.commit(w.mine, { 'a.txt': 'a' });
+  let limit = 0;
+  assert.equal(w.go(['run'], { queue: { take: (what, o) => { limit = o.limit; return { release() {} }; } } }).code, 0);
+  assert.equal(limit, 60 * 60e3, 'the ticket says how long the tests may take');
+  w.commit(w.mine, { 'a.txt': 'b' });
+  const r = w.go(['run'], { queue: { take: () => { throw new Error('EACCES: permission denied'); } } });
+  assert.equal(r.code, 3, r.said);
+  assert.deepEqual([w.records()[1].result, /queue.*EACCES/.test(w.records()[1].why)], ['cannot', true]);
+});
+
+test('files that passed, failed with another main and are back count again, newest of all', () => {
+  const w = world();
+  const head = w.commit(w.mine, { 't/b.test.js': "require('node:test')('main is fine', () => { if (require('fs').existsSync('broken.txt')) throw new Error('no'); });\n" });
+  assert.equal(w.go(['run']).code, 0);
+  w.main({ 'broken.txt': 'x' });
+  assert.equal(w.go(['run']).code, 1);
+  git(w.seed, 'revert', '--no-edit', 'HEAD'); git(w.seed, 'push', '-q', 'origin', 'main');
+  assert.equal(w.go(['run']).code, 0);
+  assert.equal(K.find(w.records(), head).result, 'pass');
+});
+
+test('the clone of a run that was killed stays while its tests still run, and goes after', () => {
+  const w = world();
+  w.commit(w.mine, { 'a.txt': 'a' });
+  const work = path.join(K.folderOf(w.env, `dir:${w.bare}`), 'work');
+  const left = path.join(work, '4194311-1');
+  fs.mkdirSync(left, { recursive: true });
+  const { startOf } = require('./lib/run-queue.js');
+  fs.writeFileSync(`${left}.runner`, JSON.stringify({ pid: process.pid, start: startOf(process.pid) }));
+  assert.equal(w.go(['run']).code, 0);
+  assert.ok(fs.existsSync(left));
+  fs.writeFileSync(`${left}.runner`, JSON.stringify({ pid: process.pid, start: 'another' }));
+  w.commit(w.mine, { 'a.txt': 'b' });
+  assert.equal(w.go(['run']).code, 0);
+  assert.deepEqual(fs.readdirSync(work), []);
+});
+
+test('the checks that always run and those of the features the change reaches come first, before the queue', () => {
+  const features = { features: [
+    { id: 'rules', always: true, check: 'test ! -f forbidden.txt' },
+    { id: 'pay', anchors: ['src/pay.js'], check: 'test -f src/pay.js' },
+    { id: 'idle', anchors: ['src/idle.js'], check: 'exit 9' }] };
+  const w = world({ 't/a.test.js': OK, 'src/pay.js': '', 'src/idle.js': '', '.delivery/features.json': JSON.stringify(features) });
+  w.commit(w.mine, { 'src/pay.js': '// x\n' });
+  const order = [];
+  const queue = { take: () => { order.push('queue'); return { release: () => order.push('released') }; } };
+  const seen = (r) => [r.said.indexOf('rules'), r.said.indexOf('pay'), r.said.indexOf('idle')];
+  const r = w.go(['run'], { queue });
+  assert.equal(r.code, 0, r.said);
+  assert.ok(seen(r)[0] >= 0 && seen(r)[1] > seen(r)[0] && seen(r)[2] === -1, r.said);
+  assert.deepEqual(order, ['queue', 'released']);
+  w.commit(w.mine, { 'forbidden.txt': 'x' });
+  order.length = 0;
+  const no = w.go(['run'], { queue });
+  assert.equal(no.code, 1);
+  assert.deepEqual(order, [], 'it failed before it asked for a turn');
+  assert.deepEqual(w.records().find((x) => x.result === 'fail').failed, ['rules']);
+});
+
+test('a change that reaches many features leaves their checks to the whole suite; the rules that always run still come first', () => {
+  const ids = ['a', 'b', 'c', 'd'];
+  const features = { features: [{ id: 'rules', always: true, check: 'true' }, ...ids.map((id) => ({ id, anchors: ['src/all.js'], check: 'exit 9' }))] };
+  const w = world({ 't/a.test.js': OK, 'src/all.js': '', '.delivery/features.json': JSON.stringify(features) });
+  w.commit(w.mine, { 'src/all.js': '// x\n' });
+  const r = w.go(['run']);
+  assert.equal(r.code, 0, r.said);
+  assert.match(r.said, /reaches 4 features.*\n.*rules: pass/);
+});
+
+test('only the Delivery Manager allows a head without a pass, with a reason, and it is listed', () => {
+  const w = world();
+  const head = w.commit(w.mine, { 'a.txt': 'a' });
+  const dm = { ...w.who, instance: 'delivery-lead', roleId: 'delivery-lead' };
+  assert.equal(w.go(['allow', head, '--reason', 'the runner is broken']).code, 2);
+  assert.equal(w.go(['allow', head], { who: dm }).code, 2, 'no reason');
+  assert.equal(w.go(['allow', head.slice(0, 9), '--reason', 'x'], { who: dm }).code, 2, 'not a full sha');
+  assert.equal(K.allowed(K.folderOf(w.env, `dir:${w.bare}`), head), null);
+  assert.equal(w.go(['allow', head, '--reason', 'the runner is broken'], { who: dm }).code, 0);
+  assert.equal(K.allowed(K.folderOf(w.env, `dir:${w.bare}`), head).reason, 'the runner is broken');
+  assert.match(w.go(['show']).said, new RegExp(`allowed.*${head.slice(0, 12)}.*the runner is broken`));
+});
+
+test('what a test command leaves to whoever makes its seal is run outside it first, within the turn: a failure is a fail, and it is said where it cannot be made', () => {
+  const ci = (over = {}) => {
+    const c = { outside: 0, suite: 0, leak: 'the seal leaks', say: 'ci: this is Node 1.0.0 and GitHub tests on Node 24: a pass here can still fail there.\\nci: clock now\\n# tests 2\\nci: clock 2027-02-09T12:00:00Z\\n# tests 2', ...over };
+    return `const o = process.argv[2] === '--outside'; require('fs').appendFileSync(process.env.HOME + '/ran', (o ? 'outside' : 'suite') + ' '); if (o) require('fs').writeFileSync(process.env.HOME + '/argv', process.argv[3]); console.log(o ? '${c.leak}' : '${c.say}'); process.exit(o ? ${c.outside} : ${c.suite});\n`;
+  };
+  const FILE = 'p/scripts/testing/ci.js';
+  const w = world({ [FILE]: ci() }, { test_command: `node ${FILE}` });
+  const env = { ...w.env };
+  delete env.DELIVERY_SEAL_ACTIVE;
+  const order = [];
+  // a seal cannot be made inside this one: its command is run as it is
+  const spawn = (c, a, o) => (a.some((x) => String(x).startsWith('--isolate-review=')) ? spawnSync('sh', ['-c', a[a.indexOf('--') + 1]], o) : spawnSync(c, a, o));
+  const queue = { take: () => { order.push(ran()); return { release: () => order.push(ran()) }; } };
+  const ran = () => { try { return fs.readFileSync(path.join(w.base, 'ran'), 'utf8').trim(); } catch (err) { return ''; } };
+  const go = (over = {}) => { fs.rmSync(path.join(w.base, 'ran'), { force: true }); order.length = 0; return w.go(['run'], { env, spawn, queue, ...over }); };
+  const last = (head) => w.records().find((r) => r.head === head);
+  let head = w.commit(w.mine, { 'a.txt': 'a' });
+  let r = go();
+  assert.equal(r.code, 0, r.said);
+  assert.deepEqual(order, ['', 'outside suite']);
+  // the queue finds this part's process where it looks for the runner's
+  assert.match(fs.readFileSync(path.join(w.base, 'argv'), 'utf8'), new RegExp(`^--runner-file=${K.folderOf(w.env, `dir:${w.bare}`)}/work/\\d+-\\d+\\.runner$`));
+  // another Node than GitHub's is said last, and stays on record
+  assert.match(r.said, /check: pass:.*\ncheck: this is Node 1\.0\.0 and GitHub tests on Node 24[^\n]*$/);
+  assert.match(last(head).note, /^this is Node 1\.0\.0/);
+  assert.match(w.go(['show']).said, /this is Node 1\.0\.0/);
+  assert.match(go().said, /already passed[^]*this is Node 1\.0\.0/);
+  assert.deepEqual([last(head).result, last(head).ran, last(head).clock], ['pass', 4, 'now, 2027-02-09T12:00:00Z']);
+
+  head = w.commit(w.mine, { [FILE]: ci({ outside: 1 }) });
+  r = go();
+  assert.equal(r.code, 1, r.said);
+  assert.equal(ran(), 'outside', 'the suite is not begun');
+  assert.match(last(head).why, /outside its seal.*the seal leaks/);
+  head = w.commit(w.mine, { [FILE]: ci({ outside: 2 }) });
+  assert.equal(go().code, 1, 'a word it does not know, or a crash, is the change');
+  assert.equal(last(head).result, 'fail');
+  head = w.commit(w.mine, { [FILE]: ci({ outside: 2, leak: 'seal-check: no tool: a run cannot be sealed on this host' }) });
+  assert.equal(go().code, 3);
+  assert.deepEqual([last(head).result, /cannot be sealed on this host/.test(last(head).why)], ['cannot', true]);
+
+  // the installed copy names its failures its own way
+  const said = ['installed-copy: test "scripts/x.test.js" "it \\\\"works\\\\"" failed', 'installed-copy: test "scripts/x.test.js" "fine" passed', 'installed-copy: no test ran in "scripts/y.test.js"', 'installed-copy: skipped and not on the list: "a" "b"'].join('\\n');
+  head = w.commit(w.mine, { [FILE]: ci({ suite: 1, say: said }) });
+  assert.equal(go().code, 1);
+  assert.deepEqual(last(head).failed, ['it "works" (scripts/x.test.js, in the installed copy)', 'installed copy: no test ran in "scripts/y.test.js"', 'installed copy: skipped and not on the list: "a" "b"']);
+
+  // inside a seal it cannot be made, and an older ci.js, or a file of that name elsewhere, knows no such word
+  head = w.commit(w.mine, { [FILE]: ci() , 'b.txt': 'b' });
+  assert.equal(go({ env: { ...env, DELIVERY_SEAL_ACTIVE: 'x' } }).code, 0);
+  assert.equal(ran(), 'suite');
+  assert.match(last(head).why, /left out.*inside a seal/);
+  w.commit(w.mine, { [FILE]: ci().replace('--outside', '--other') });
+  assert.equal(go().code, 0);
+  assert.equal(ran(), 'suite');
+});
+
+test('usage: anything else is refused', () => {
+  const w = world();
+  for (const a of [[], ['go'], ['run', 'x', 'y'], ['run', '--fast'], ['allow']]) assert.equal(w.go(a).code, 2, a.join(' '));
+});

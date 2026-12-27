@@ -17,7 +17,7 @@
 //   capped /tmp the OS destroys) everywhere but Windows, and isolated: it writes only to the clone and
 //   temporary space, sees an empty home directory and gets no credential variable (team.json
 //   review_read_paths and review_keep_env name what a toolchain needs). No runner options: they can point it
-//   outside the clone, and the whole suite is what a review quotes.
+//   outside the clone, and the whole suite is what a review quotes. It waits for its turn (lib/run-queue.js).
 // test <pr> <file>...: the named test files alone, for a second look after a deliberate break, by
 //   team.json test_files_command and test_files, in the same clone and seal. Refused until a whole run
 //   has finished on the checked-out head, started while the clone held no change; a break is reported as
@@ -27,7 +27,9 @@
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { testCommandOf, FIX, namedTestsOf, isTestFile, testsReported, runnerProblem } = require('./lib/test-command.js');
+const { testCommandOf, FIX, namedTestsOf, isTestFile, testsReported, runnerProblem, OWN_RUNNER } = require('./lib/test-command.js');
+
+const { isTestRun } = require('./lib/service-directory.js');
 
 // by prefix, as the sealed runner clears them (hjx.1.1.3): a role session sets more of them over time
 const ROLE_VARS = /^(DELIVERY_|BEADS_|BD_)/;
@@ -135,7 +137,7 @@ function checkout(pr, head, { roleDir, team, env, spawn, out, err }) {
 // Another product's test command may install its dependencies, so its seal keeps the network. A line that
 // names this plugin's runner does not ask for it. That is a convenience: however this plugin's suite is
 // started, the runner itself refuses to run it in a seal that kept the network.
-const keepsNetwork = (command) => !/run-tests\.js/.test(command);
+const keepsNetwork = (command) => !OWN_RUNNER.test(command);
 
 // git on the clone, pinned to it
 function gitIn(c, spawn, env, args) {
@@ -150,6 +152,7 @@ function unchanged(c, spawn, env) {
 
 // What was run on a head, in review/pr-<n>.runs.json: { sha, whole, counts: { named command line that
 // passed on the unchanged head: how many tests ran, or null when the output did not say } }
+const logFile = (c, pr) => path.join(c.scratch, `pr-${pr}.log`);
 const recordFile = (c, pr) => path.join(c.scratch, `pr-${pr}.runs.json`);
 function readRecord(c, pr, sha) {
   let r = null;
@@ -164,8 +167,7 @@ function writeRecord(c, pr, record) {
 
 // The head's code writes to a file outside the clone, printed once it ends and read for what it ran.
 // { r, text }
-function runKept(c, pr, spawn, shell, options, emit) {
-  const log = path.join(c.scratch, `pr-${pr}.log`);
+function runKept(log, spawn, shell, options, emit) {
   fs.rmSync(log, { recursive: true, force: true });
   const fd = fs.openSync(log, 'wx');
   let r;
@@ -206,7 +208,7 @@ const isolated = (env, platform) => platform !== 'win32' && !(env.DELIVERY_SEAL_
 // the head's code runs elsewhere than Windows through the sealed runner (below)
 function shellOf(c, team, env, platform, command) {
   return platform === 'win32' ? { cmd: env.ComSpec || 'cmd.exe', args: ['/d', '/s', '/c', `"${command}"`] }
-    : { cmd: process.execPath, args: [path.join(__dirname, 'testing', 'run-tests.js'), `--isolate-review=${c.dir}`, ...readPaths(team, env).map((p) => `--read-path=${p}`), ...(keepsNetwork(command) ? ['--keep-network-for-review'] : []), '--', command] };
+    : { cmd: process.execPath, args: [path.join(__dirname, 'testing', 'run-tests.js'), `--isolate-review=${c.dir}`, ...(c.runner ? [`--runner-file=${c.runner}`] : []), ...readPaths(team, env).map((p) => `--read-path=${p}`), ...(keepsNetwork(command) ? ['--keep-network-for-review'] : []), '--', command] };
 }
 const headOf = (c, spawn, env) => {
   const at = spawn('git', ['-c', 'safe.bareRepository=explicit', `--git-dir=${path.join(c.dir, '.git')}`, 'rev-parse', 'HEAD'], { env: cleanEnv(env), encoding: 'utf8', timeout: 30e3, cwd: c.scratch });
@@ -230,7 +232,7 @@ function namedTest(pr, c, names, { team, env, spawn, out, err, platform, emit })
   out(`review-run: ${NAMED}: ${command} in review/pr-${pr} at ${sha}, ${clean ? 'the unchanged head' : 'with changes in the clone'}`);
   const started = Date.now();
   const minutes = minutesOf(team);
-  const { r, text } = runKept(c, pr, spawn, shellOf(c, team, env, platform, command), { cwd: c.dir, env: sealedEnv(env, team), timeout: minutes * 60e3 }, emit);
+  const { r, text } = runKept(logFile(c, pr), spawn, shellOf(c, team, env, platform, command), { cwd: c.dir, env: sealedEnv(env, team), timeout: minutes * 60e3 }, emit);
   const timedOut = Boolean(r.error && r.error.code === 'ETIMEDOUT');
   const report = testsReported(text, found.files);
   let code = timedOut || r.status === null ? 1 : r.status;
@@ -263,7 +265,7 @@ function namedTest(pr, c, names, { team, env, spawn, out, err, platform, emit })
 }
 
 function test(pr, names, ctx) {
-  const { roleDir, team, env, spawn, out, err, platform, emit } = ctx;
+  const { roleDir, team, env, spawn, out, err, platform, emit, queue } = ctx;
   const c = cloneDir(roleDir, pr, { mustExist: true });
   if (c.problem) { err(`review-run: refused: ${c.problem}.`); return 2; }
   if (names.length) return namedTest(pr, c, names, ctx);
@@ -274,6 +276,12 @@ function test(pr, names, ctx) {
   const sha = headOf(c, spawn, env);
   out(`review-run: ${t.command} (${t.source}) in review/pr-${pr} at ${sha}`);
   const clean = unchanged(c, spawn, env);
+  // one whole run at a time on this host (lib/run-queue.js); a run inside a seal is part of the run that made it
+  let turn = { release() {} };
+  if (!isTestRun(env)) {
+    c.runner = path.join(c.scratch, `pr-${pr}.runner`);
+    try { turn = queue.take(`the review of pull request ${pr}`, { env, runner: c.runner, limit: minutesOf(team) * 60e3, say: (l) => out(`review-run: ${l}`) }); } catch (e) { out(`review-run: the queue of test runs cannot be kept (${e.message.split('\n')[0]}), so this run does not wait for others`); }
+  }
   const started = Date.now();
   const minutes = minutesOf(team);
   const win = platform === 'win32';
@@ -288,7 +296,9 @@ function test(pr, names, ctx) {
   const testEnv = sealedEnv(env, team);
   const shell = shellFor(t.command);
   // windowsVerbatimArguments: cmd.exe does not read Node's \" escaping (node's own shell: true sets it)
-  const { r, text } = runKept(c, pr, spawn, shell, { cwd: c.dir, env: testEnv, timeout: minutes * 60e3, windowsVerbatimArguments: win }, emit);
+  let kept;
+  try { kept = runKept(logFile(c, pr), spawn, shell, { cwd: c.dir, env: testEnv, timeout: minutes * 60e3, windowsVerbatimArguments: win }, emit); } finally { turn.release(); }
+  const { r, text } = kept;
   // the record a named run asks for, written after the run and only for one shut in the clone: code that
   // ran outside that could have written one itself, so none is kept after it
   const report = testsReported(text);
@@ -333,16 +343,16 @@ function featureChecks(need, run, out) {
   return failed.size ? 1 : 0;
 }
 
-function main(argv, { env = process.env, cwd = process.cwd(), team, roleDir, spawn = spawnSync, out = console.log, err = console.error, emit = (s) => process.stdout.write(s), platform = process.platform, procs } = {}) {
+function main(argv, { env = process.env, cwd = process.cwd(), team, roleDir, spawn = spawnSync, out = console.log, err = console.error, emit = (s) => process.stdout.write(s), platform = process.platform, procs, queue = require('./lib/run-queue.js') } = {}) {
   const [cmd, pr, head, ...rest] = argv;
   const ok = (cmd === 'checkout' && PR.test(pr || '') && SHA.test(head || '') && !rest.length) || (cmd === 'test' && PR.test(pr || ''));
   if (!ok) { err(USAGE); return 2; }
   const role = roleOf({ cwd, roleDir, team, env, procs });
   if (!role.roleDir) { err('review-run: refused: no role session runs this command (its role folder is not known), so the scratch area (review/) is not known.'); return 2; }
-  const ctx = { ...role, env, spawn, out, err, emit, platform };
+  const ctx = { ...role, env, spawn, out, err, emit, platform, queue };
   return cmd === 'checkout' ? checkout(pr, head, ctx) : test(pr, argv.slice(2), ctx);
 }
 
-module.exports = { main, keepsNetwork, cleanEnv, sealedEnv, readPaths, ROLE_VARS, productUrl, GIT_PINS: ['-c', 'safe.bareRepository=explicit', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'] };
+module.exports = { main, runKept, shellOf, minutesOf, isolated, keepsNetwork, cleanEnv, sealedEnv, readPaths, ROLE_VARS, productUrl, GIT_PINS: ['-c', 'safe.bareRepository=explicit', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'] };
 // exitCode, not exit: a run's kept output may still be on its way into a pipe
 if (require.main === module) process.exitCode = main(process.argv.slice(2));

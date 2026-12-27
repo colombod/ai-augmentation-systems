@@ -3,7 +3,9 @@
 // declared feature names its check in the product's own register (.delivery/features.json):
 //   { "id": "checkout", "anchors": ["src/checkout/**"], "check": "npm run test:checkout" }
 // any command, any language, run from the repository root. The reviewer runs the affected ones
-// (review-run.js test) and the merge gate refuses until the review records them passing.
+// (review-run.js test) and the merge gate refuses until the review records them passing. A feature may say
+// "always": true beside its check: a rule over the whole repository, which any change can break. check.js runs
+// those before a push, whatever changed; the review and the merge gate go by what the change reaches, as before.
 const { spawnSync } = require('child_process');
 const F = require('./features.js');
 
@@ -26,18 +28,19 @@ function declaredChecks(dir, ref, env) {
   const tree = git('ls-tree', '-r', '--full-tree', '--name-only', ref);
   if (tree.status !== 0) return { checks: {}, registers: [] };
   const registers = tree.stdout.split('\n').filter(isRegister);
-  const checks = {}; let unreadable; let declares = false;
+  const checks = {}; let unreadable; let declares = false; const always = new Set();
   for (const file of registers) {
     let list;
     try { list = JSON.parse(git('show', `${ref}:${file}`).stdout).features || []; if (!Array.isArray(list)) throw new Error('not a list'); } catch (err) { unreadable = file; continue; }
     for (const x of list) {
       if (x && x.id) declares = true;
       if (!x || !x.id || typeof x.check !== 'string' || !x.check.trim()) continue;
+      if (x.always === true) always.add(x.id);
       if (!checks[x.id]) checks[x.id] = [];
       if (!checks[x.id].includes(x.check.trim())) checks[x.id].push(x.check.trim());
     }
   }
-  return { checks, registers, declares, ...(unreadable ? { unreadable } : {}) };
+  return { checks, registers, declares, always, ...(unreadable ? { unreadable } : {}) };
 }
 
 // one reach from several sides
@@ -107,7 +110,7 @@ function affectedAt(dir, ref, paths, hit, accounted) {
 
 // The checks a pull request must pass: { none } when the product declares no feature; { error, declared }
 // when it cannot be told; else { checks: [{ id, command }], unchecked: [ids], all: why or null, notRun:
-// { ids, why } or null }. The check the base declares is the one run, so a change cannot weaken its own. Where
+// { ids, why } or null, always: [ids that run whatever changed], reached: [ids the change is known to reach] }. The check the base declares is the one run, so a change cannot weaken its own. Where
 // what a change affects cannot be told (a file no feature accounts for, an edited register), every check is
 // required. A plugin's evaluations that no installed copy uses (lib/never-runs.js) affect no feature, as tests do.
 function required(dir, base, head, opts = {}) {
@@ -146,7 +149,7 @@ function required(dir, base, head, opts = {}) {
   const unplaced = unknown.filter((p) => !gone.has(p) && !isRegister(p) && C.langOf(p) !== 'conf' && !ASSET.test(p));
   const idle = Object.keys(checks).filter((id) => !wanted.includes(id));
   const notRun = idle.length ? { ids: idle, why: `no changed file reaches ${idle.length === 1 ? 'it' : 'them'} (${paths.slice(0, 5).join(', ')}${paths.length > 5 ? ` and ${paths.length - 5} more` : ''})` } : null;
-  return { checks: wanted.filter((id) => checks[id]).flatMap((id) => checks[id].map((command) => ({ id, command }))), unchecked: [...hit].filter((id) => !checks[id]), unplaced, all, notRun };
+  return { checks: wanted.filter((id) => checks[id]).flatMap((id) => checks[id].map((command) => ({ id, command }))), unchecked: [...hit].filter((id) => !checks[id]), unplaced, all, notRun, always: [...new Set(sides.flatMap((x) => [...x.always]))].flatMap((id) => checks[id].map((command) => ({ id, command }))), reached: [...hit] };
 }
 
 module.exports = { declaredChecks, union, start, changedBetween, reachBetween, required };

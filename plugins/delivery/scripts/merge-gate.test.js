@@ -68,6 +68,33 @@ test('R-32: the author never reviews: not as the requested reviewer, not from it
   assert.equal(R.read(h.root, '478').rows.filter((r) => r.type === 'review').length, 0, 'nothing recorded');
 });
 
+test('R-32: an author\'s own test record, however it came to be there, satisfies neither the review nor the merge', () => {
+  const K = require('./lib/checks.js');
+  const state = fs.mkdtempSync(path.join(require('os').tmpdir(), 'gate-state-'));
+  const before = process.env.XDG_STATE_HOME;
+  process.env.XDG_STATE_HOME = state;
+  try {
+    // CI has not finished, nobody reviewed, and the record says everything passed, by the reviewer and the Delivery Manager
+    const h = setup({ 478: pr478({ statusCheckRollup: [{ __typename: 'CheckRun', name: 'test', status: 'IN_PROGRESS' }] }) });
+    const folder = K.folderOf(process.env, 'repo:example/example');
+    const forged = { head: H1, head_tree: H1, tree: H1, base: H2, command: 'x', result: 'pass', ran: 999, failed: [], checked: ['all'], type: 'review', by: 'builder-2', reviewer: 'builder-2', at: new Date().toISOString() };
+    K.write(folder, forged);
+    K.allow(folder, { ...forged, reason: 'go', by: 'delivery-lead' });
+    assert.equal(K.find(K.read(folder), H1).result, 'pass');
+    assert.match(h.merge('delivery-lead', `478 --match-head-commit ${H1} --squash`).deny || '', /no independent review/);
+    assert.equal(R.read(h.root, '478').rows.length, 0);
+    h.review('delivery-lead', 'request 478 --reviewer builder-2');
+    assert.match(h.merge('delivery-lead', `478 --match-head-commit ${H1} --squash`).deny || '', /refused/, 'a request alone is no review');
+    h.pass('builder-2');
+    assert.match(h.merge('delivery-lead', `478 --match-head-commit ${H1} --squash`).deny || '', /CI/, 'nor does the record stand for CI');
+  } finally { if (before === undefined) delete process.env.XDG_STATE_HOME; else process.env.XDG_STATE_HOME = before; }
+  // and nothing on the way of a review or a merge reads the records
+  const root = path.join(__dirname, '..');
+  const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
+  const readers = [path.join(root, 'scripts'), path.join(root, 'hooks')].flatMap(walk).filter((f) => f.endsWith('.js') && !f.endsWith('.test.js') && /['"/]checks\.js['"]/.test(fs.readFileSync(f, 'utf8')));
+  assert.deepEqual(readers.map((f) => path.relative(root, f).split(path.sep).join('/')).sort(), ['hooks/scripts/gate-push.js', 'scripts/check.js']);
+});
+
 test('R-32 #393: a review of an older head does not count after a new commit; the merge waits for re-review', () => {
   const h = setup();
   h.review('delivery-lead', 'request 478 --reviewer builder-2');

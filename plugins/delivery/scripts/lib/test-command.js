@@ -73,9 +73,21 @@ const FIX = 'Set it once: "test_command" in .delivery/team/team.json, the comman
 const SETTER = path.join(__dirname, '..', 'team-role.js');
 const NAMED_FIX = `this product does not say how its named test files run ("test_files_command" and "test_files" in team.json). The Delivery Manager sets both with this one command, not the reviewer:\n  node ${/\s/.test(SETTER) ? `"${SETTER}"` : SETTER} set-named-tests --command '<command that runs named test files, install step included>' --files '<pattern of the test files>'\nA language with no test files to name keeps the whole suite: review-run.js test <pr>\n`;
 
-// This plugin's own runner takes named files. A test command that is exactly it needs no setting.
+// This plugin's own runner takes named files, and so does ci.js, which runs it. A test command that is exactly one of
+// them needs no setting.
 const NAMED_FLAG = '--run-named-files';
-const OWN_COMMAND = /^node\s+((?:[^\s'"=;&|<>$`()]*\/)?run-tests\.js)$/;
+const OWN_COMMAND = /^node\s+((?:[^\s'"=;&|<>$`()]*\/)?(?:run-tests|scripts\/testing\/ci)\.js)$/;
+// What this plugin's ci.js leaves to whoever makes its seal: its file in the clone, when that is the test command and it
+// knows the word (an older head does not), or null
+const OUTSIDE = '--outside';
+function outsideOf(dir, command) {
+  const own = OWN_COMMAND.exec(String(command).trim());
+  if (!own || !/\/ci\.js$/.test(own[1]) || /(?:^|\/)\.\.(?:\/|$)/.test(own[1]) || path.isAbsolute(own[1])) return null;
+  const file = path.join(dir, own[1]);
+  return (fileText(file) || '').includes(`'${OUTSIDE}'`) ? file : null;
+}
+// a command that names either runs only in a private network
+const OWN_RUNNER = /run-tests\.js|scripts\/testing\/ci\.js/;
 const OWN_PATH = /(?:^|\/)scripts\/testing\/run-tests\.js$/;
 const fileText = (file) => { try { return fs.statSync(file).isFile() ? fs.readFileSync(file, 'utf8') : null; } catch (err) { return null; } };
 // Why the runner a named command starts at this head cannot be given file names, or null. Another product's
@@ -98,9 +110,9 @@ function namedTestsOf(team, dir) {
   const suite = team && typeof team.test_command === 'string' ? team.test_command.trim() : '';
   const own = !command && !patterns.length && dir ? OWN_COMMAND.exec(suite) : null;
   if (own) {
-    const text = fileText(path.resolve(dir, own[1]));
+    const text = fileText(path.join(path.dirname(path.resolve(dir, own[1])), 'run-tests.js'));
     // unreadable at the plugin's own place: runnerProblem says so
-    if (text === null ? OWN_PATH.test(own[1]) : text.includes(NAMED_FLAG)) return { command: suite, patterns: require('../testing/run-tests.js').NAMED_PATTERNS };
+    if (text === null ? OWN_PATH.test(own[1].replace(/ci\.js$/, 'run-tests.js')) : text.includes(NAMED_FLAG)) return { command: suite, patterns: require('../testing/run-tests.js').NAMED_PATTERNS };
   }
   return { problem: NAMED_FIX };
 }
@@ -109,6 +121,8 @@ function globToRegExp(glob) {
   const body = glob.replace(/\*\*\/|\*\*|\*|\?|[.+^${}()|[\]\\]/g, (m) => (m === '**/' ? '(?:[\\s\\S]*/)?' : m === '**' ? '[\\s\\S]*' : m === '*' ? '[^/]*' : m === '?' ? '[^/]' : `\\${m}`));
   return new RegExp(`^${body}$`);
 }
+// a document by its name: a change to these alone is pushed without a test run, but for those a test reads
+const DOC = /\.(?:md|markdown|rst|adoc)$/i;
 const isTestFile = (rel, patterns) => patterns.some((p) => globToRegExp(p).test(rel));
 
 // How many top-level entries of node's output (tap or spec) are a test file itself, by its name
@@ -163,4 +177,4 @@ function testsReported(output, files = []) {
   return null;
 }
 
-module.exports = { testCommandOf, ECOSYSTEMS, FIX, namedTestsOf, isTestFile, testsReported, runnerProblem, NAMED_FIX };
+module.exports = { testCommandOf, OUTSIDE, outsideOf, ECOSYSTEMS, FIX, namedTestsOf, DOC, isTestFile, testsReported, runnerProblem, NAMED_FIX, OWN_RUNNER };

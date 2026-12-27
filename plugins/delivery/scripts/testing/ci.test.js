@@ -1,0 +1,86 @@
+// scripts/testing/ci.test.js — GitHub runs this plugin's tests through ci.js alone, so what a builder ran before the push
+// is what GitHub runs after it.
+require('./role-env.js').clearRoleEnv();
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const { stepsOf, nodeNote, AHEAD_DAYS, NODE_MAJOR } = require('./ci.js');
+
+const ROOT = path.join(__dirname, '..', '..', '..', '..');
+const WORKFLOW = path.join(ROOT, '.github', 'workflows', 'delivery-tests.yml');
+
+// the commands of a workflow's run: steps, block scalars included
+function runLines(text) {
+  const out = [];
+  const lines = text.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^(\s*)(?:- )?run:\s*(.*)$/.exec(lines[i]);
+    if (!m) continue;
+    if (!/^[|>]/.test(m[2])) { out.push(m[2]); continue; }
+    while (i + 1 < lines.length && (/^\s*$/.test(lines[i + 1]) || /^\s*/.exec(lines[i + 1])[0].length > m[1].length)) out.push(lines[++i].trim());
+  }
+  return out.filter(Boolean);
+}
+
+test('the workflow runs no test outside ci.js, and runs it with both clocks', { skip: !fs.existsSync(WORKFLOW) && 'an installed copy has no workflow' }, () => {
+  assert.deepEqual(runLines('a:\n  - run: |\n      x\n      y\n  - name: z\n    run: w\n'), ['x', 'y', 'w']);
+  const lines = runLines(fs.readFileSync(WORKFLOW, 'utf8'));
+  const own = `node ${path.relative(ROOT, path.join(__dirname, 'ci.js')).split(path.sep).join('/')} --clock both`;
+  assert.equal(lines.filter((l) => l === own).length, 1, lines.join('\n'));
+  const installed = own.replace('--clock both', '--installed');
+  assert.equal(lines.filter((l) => l === installed).length, 1, lines.join('\n'));
+  const nodes = fs.readFileSync(WORKFLOW, 'utf8').match(/node-version: .*/g);
+  assert.deepEqual([...new Set(nodes)], [`node-version: '${NODE_MAJOR}'`], 'the Node ci.js names is the one GitHub runs');
+  // a proof that needs a machine outside every seal, which the suite never has; no test of the plugin's own
+  const yml = fs.readFileSync(WORKFLOW, 'utf8');
+  assert.match(yml.slice(yml.indexOf('\n  check-proof:')), /timeout-minutes: 5\n    permissions:\n      contents: read\n/);
+  const proof = own.replace('ci.js --clock both', 'check-proof.js');
+  assert.equal(lines.filter((l) => l === proof).length, 1, lines.join('\n'));
+  for (const l of lines.filter((x) => ![own, installed, proof].includes(x))) assert.match(l, /^(?:sudo apt-get update -q && sudo apt-get install -y -q bubblewrap|git fetch [^&|;]*)$/, 'a step that installs or fetches; tests go in ci.js');
+});
+
+test('check-proof.js, which the workflow runs on a clean machine, holds from inside a seal too, but for the isolation', () => {
+  const r = require('child_process').spawnSync(process.execPath, [path.join(__dirname, 'check-proof.js')], { encoding: 'utf8', timeout: 120000 });
+  assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+  assert.match(r.stdout, /check-proof: a pass is let through, a fail is refused/);
+});
+
+const NOW = new Date('2026-01-20T08:00:00Z');
+const stepsFor = (argv, opts) => stepsOf(argv, { now: NOW, sealed: false, ...opts }).map((s) => s.args.map((a) => path.basename(a)).join(' '));
+
+test('ci.js: with no option all that GitHub runs, one after the other; named files once, with the clock ahead', () => {
+  const [seal, now, ahead, installed] = ['seal-check.js', 'run-tests.js', 'run-tests.js --clock 2026-03-06T12:00:00Z', 'run-tests.js --installed'];
+  assert.equal(AHEAD_DAYS, 45);
+  assert.deepEqual(stepsFor([]), [seal, now, ahead, installed]);
+  assert.deepEqual(stepsFor([], { sealed: true }), [now, ahead, installed], 'a seal cannot be checked from inside one');
+  assert.deepEqual(stepsFor(['--outside'], { sealed: true }), [seal], 'what check.js runs before it seals the rest');
+  assert.deepEqual(stepsFor(['--clock', 'both']), [seal, now, ahead]);
+  assert.deepEqual(stepsFor(['--clock', 'now'], { sealed: true }), [now]);
+  assert.deepEqual(stepsFor(['./a.test.js']), [`${ahead} a.test.js`]);
+  assert.deepEqual(stepsFor(['--installed']), [installed]);
+  for (const bad of [['--installed', './a.test.js'], ['--outside', './a.test.js'], ['--clock', 'later'], ['--clock'], ['--test-name-pattern', 'x']]) assert.throws(() => stepsOf(bad, { now: NOW }), /usage/);
+});
+
+test('ci.js --outside writes its process into the file it is given, which holds its turn while it runs', () => {
+  const file = path.join(fs.mkdtempSync(path.join(require('os').tmpdir(), 'ci-')), 'runner');
+  const r = require('child_process').spawnSync(process.execPath, [path.join(__dirname, 'ci.js'), '--outside', `--runner-file=${file}`], { encoding: 'utf8', timeout: 60000, env: { ...process.env, DELIVERY_SEAL_ACTIVE: process.env.DELIVERY_SEAL_ACTIVE || '1' } });
+  assert.equal(r.status, 2, r.stderr);
+  assert.match(r.stderr, /seal-check: run it outside a sealed run/);
+  const { pid, start } = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.deepEqual([pid, typeof start], [r.pid, 'string']);
+});
+
+test('a builder\'s run leaves out no step of the workflow', { skip: !fs.existsSync(WORKFLOW) && 'an installed copy has no workflow' }, () => {
+  const lines = runLines(fs.readFileSync(WORKFLOW, 'utf8')).map((l) => /^node \S*\/ci\.js(.*)$/.exec(l)).filter(Boolean);
+  const github = lines.flatMap((m) => stepsFor(m[1].split(' ').filter(Boolean)));
+  assert.ok(github.length > 3, github.join('\n'));
+  assert.deepEqual([...new Set(github)].sort(), [...stepsFor([])].sort());
+  // sealed, as check.js runs it, with what it runs before that
+  assert.deepEqual([...stepsFor(['--outside']), ...stepsFor([], { sealed: true })], stepsFor([]));
+});
+
+test('ci.js: a run on another Node than GitHub\'s says so, one on the same says nothing', () => {
+  assert.equal(nodeNote(`${NODE_MAJOR}.1.0`), '');
+  assert.match(nodeNote('22.23.3'), /Node 22\.23\.3 and GitHub tests on Node \d+: a pass here can still fail there/);
+});
