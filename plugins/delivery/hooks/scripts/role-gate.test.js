@@ -732,9 +732,17 @@ test('deploy: not recorded as deployed until the command is named; the wake and 
   const set = (words, like, services) => TR.setDeploy(s.root, words, { like, services });
   assert.match(set('docker compose up', 'docker compose build').out, /words|does not match that command/);
   assert.match(set('docker compose up', undefined).out, /give --like/);
-  assert.match(set('docker compose up', 'sh -c "$s"').out, /does not match that command.*--like 'docker compose up'/s);
-  assert.match(set('docker compose up', 'docker compose up db', 'capture').out, /--like 'docker compose up capture'/);
-  assert.match(set('sh -c "$s"', 'sh -c "$s"').out, /does not match that command.*sh -c "\$s" <script>/s);
+  // --like is the line the project types: a line without the words asks for other words, and the words are never offered back
+  const other = set('docker compose up', 'make up', 'capture').out;
+  assert.match(other, /^team-role: like: --like is the line the project really types.*does not hold the words.*change the words/s);
+  assert.doesNotMatch(other, /--like '|sh -c/);
+  assert.doesNotMatch(set('docker compose up', 'docker compose build').out, /--like '|sh -c/);
+  assert.match(set('docker compose up', 'docker compose up db', 'capture').out, /only services other than capture/);
+  const piped = set('sh scripts/update.sh', 'git show origin/main:scripts/update.sh | sh').out;
+  assert.match(piped, /names scripts\/update\.sh, in a form the gate cannot read.*sh -c "\$s" scripts\/update\.sh/s);
+  assert.doesNotMatch(piped, /--like '/);
+  const fetched = 'bash -c "$s" scripts/update.sh';
+  assert.match(set(fetched, fetched).out, /the words are the script's name: give 'scripts\/update\.sh' as the words/);
   assert.match(set('docker', 'docker compose up').out, /bare program name/);
   assert.match(set('a\nb', 'a b').out, /on one line/);
   assert.equal(set('docker compose up', CHAIN, 'capture,mcp').code, 0);

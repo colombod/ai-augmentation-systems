@@ -38,10 +38,26 @@ function deploysIn(command, list) {
   const calls = [...read.calls, ...read.handed].filter((words) => !dryRun({ command: lineOf(words) }));
   return list.filter((e) => calls.some((words) => matches(words, e)));
 }
+// why --like, the line the project types to deploy, does not show that the words are held, for set-deploy to say. It
+// never gives the words back as a line to pass: that would pass and leave the real deploy unheld.
+function unmatched(entry, like) {
+  const { readCalls } = require('../../hooks/scripts/gate-commands.js');
+  const [fetched] = readCalls(entry.words).handed;
+  if (fetched) return `the words are the script's name: give '${fetched[0]}' as the words, and as --like the line the project really types`;
+  const start = '--like is the line the project really types to deploy.';
+  if (!like) return `${start} None was given, so give --like`;
+  const never = `${start} "${entry.words}" does not match it, so it would never be checked:`;
+  if (entry.services && deploysIn(like, [{ words: entry.words }]).length) return `${never} it starts only services other than ${entry.services.join(', ')}, so change --services`;
+  const [first, ...rest] = program(entry.words.split(/\s+/));
+  const held = (w) => new RegExp(`(^|[^\\w.-])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\w.-])`).test(like);
+  if (![name(first), ...rest].every(held)) return `${never} that line does not hold the words, so change the words to ones it holds`;
+  if (/\.sh$/.test(first)) return `${never} it names ${first}, in a form the gate cannot read. Where the script's text is fetched first, the gate reads s=$(<the fetch>) && sh -c "$s" ${first}; a text piped or redirected into a shell is not read`;
+  return `${never} the gate cannot read that line as a run of them (a dry run, a command only printed, or a program or word held in a variable)`;
+}
 // whether team.json's value is one of the forms above
 const valid = (v) => v === 'merge' || v === 'none' || (Array.isArray(v) && v.length > 0 && v.every((e) => e && typeof e.words === 'string' && e.words.trim() && !/[\r\n]/.test(e.words)
   && (e.services === undefined || (Array.isArray(e.services) && e.services.length > 0 && e.services.every((s) => typeof s === 'string' && s)))));
 // how a role names it, for the texts that ask for it
 const how = (root) => `${require('./reviews.js').cmd('team-role.js', "set-deploy '<words>' [--services a,b] --like '<a real deploy command>'", root)} (--services where other services are started with the same words; \`set-deploy merge\` when merging is the deploy, \`set-deploy none\` when there is none)`;
 
-module.exports = { deploysIn, valid, how };
+module.exports = { deploysIn, unmatched, valid, how };
