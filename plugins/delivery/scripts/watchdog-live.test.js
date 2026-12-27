@@ -239,6 +239,12 @@ test('a group marked as deployed with open items under it is asked for no criter
   const pass = RW.lines(RW.pass(RW.read(h.root, { bd: store(h), now: iso(NOW), live: [] }))).join('\n');
   assert.doesNotMatch(pass, /ex-group.*criteria/);
   assert.match(pass, /ex-group: deployed; it is a group with open items under it/);
+  // nor is a deploy asked for, handed over or quiet for days
+  h.setBead('ex-group', (b) => { b.status = 'in_progress'; b.labels = ['state-merged']; b.metadata = {}; });
+  HO.queue(h.root, { bead: 'ex-group', step: 'deploy', to: DM, pr: '3', sha: 'a'.repeat(40), at: iso(NOW - H) });
+  assert.deepEqual(check(h, []).stalls.filter((s) => s.bead === 'ex-group' && ['quiet', 'handoff'].includes(s.kind)), []);
+  assert.doesNotMatch(RW.lines(RW.pass(RW.read(h.root, { bd: store(h), now: iso(NOW), live: [] }))).join('\n'), /ex-group.*deploy it and record it/);
+  h.setBead('ex-group', (b) => { b.status = 'open'; b.labels = ['state-merged', 'state-deployed']; b.metadata = { deployed_sha: 'a'.repeat(40) }; });
   // every item under it closed: it is a bead like any other again
   h.setBead('ex-part', (b) => { b.status = 'closed'; });
   assert.deepEqual(check(h, []).stalls.filter((s) => s.bead === 'ex-group').map((s) => s.kind), ['criteria']);

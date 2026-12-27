@@ -206,11 +206,12 @@ function storySurface(story, bead, surfaces) {
   return surfaces.length === 1 ? { id: surfaces[0].id, surface: surfaces[0] } : { id: null, surface: null };
 }
 
-// A story bead: labelled story, or stamped by materialise (story_file). A label alone cannot be
-// removed to switch the gate off.
 // The open items under a group (an epic): [] for anything else. A merge or deploy is the item's that shipped, never its
 // group's, which no one check can answer for.
 const openUnder = (b, beads) => (b && (b.type || b.issue_type) === 'epic' ? beads.filter((x) => x.parent === b.id && !['closed', 'deferred'].includes(x.status)).map((x) => x.id) : []);
+
+// A story bead: labelled story, or stamped by materialise (story_file). A label alone cannot be
+// removed to switch the gate off.
 const isStoryBead = (b) => Boolean(b && ((b.labels || []).includes('story') || (b.metadata && b.metadata.story_file)));
 // `bd create --parent` copies the parent's labels, `story` with them: a bead under a story that names no story file is work
 // under it, whatever its labels say. childAsRead: that bead without the label it only inherited, any other as it is.

@@ -448,6 +448,22 @@ function parse(argv) {
   return out;
 }
 
+// The beads of a request that take the merge and its deploy handoff: its stories, except a group with open items under
+// it, for which the request's own beads under it stand (a request records their parent). With none of them under it,
+// the group stays in the list and the mark says why it is refused.
+function shippedBy(req, store) {
+  const listed = req ? (req.stories || req.beads || []) : [];
+  const read = (id) => { try { return store.show(id); } catch (err) { return null; } };
+  let all = null;
+  return [...new Set(listed.flatMap((id) => {
+    const b = read(id);
+    if (!b || (b.type || b.issue_type) !== 'epic') return [id];
+    all = all || store.list({ all: true });
+    const mine = G.openUnder(b, all).length ? (req.beads || []).filter((x) => (read(x) || {}).parent === id) : [];
+    return mine.length ? mine : [id];
+  }))];
+}
+
 // state-merged on each story the merge carried whose author is the pull request's owner; retry-safe:
 // a story already marked for this pull request is skipped, a failed update is reported for a retry
 function markMerged(pr, req, who, { cwd, env, bd, now }) {
@@ -455,7 +471,7 @@ function markMerged(pr, req, who, { cwd, env, bd, now }) {
   const store = bd || require('./lib/bd.js').makeBd({ cwd: who.root, timeoutMs: 10000 });
   const lines = [];
   let failed = false;
-  for (const id of req ? (req.stories || req.beads || []) : []) {
+  for (const id of shippedBy(req, store)) {
     let b = null;
     try { b = store.show(id); } catch (err) { b = null; }
     if (!b) { lines.push(`${id}: not marked merged (bd cannot read it)`); failed = true; continue; }
@@ -474,7 +490,7 @@ function handOver(pr, req, who, { bd, now, head }) {
   const HO = require('./lib/handoff.js');
   const store = bd || require('./lib/bd.js').makeBd({ cwd: who.root, timeoutMs: 10000 });
   const lines = [];
-  for (const id of req ? (req.stories || req.beads || []) : []) {
+  for (const id of shippedBy(req, store)) {
     let b = null;
     try { b = store.show(id); } catch (err) { b = null; }
     if (!b || b.status === 'closed' || !G.stateOf(b) || G.stateOf(b) === 'cut') continue;

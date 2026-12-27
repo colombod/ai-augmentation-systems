@@ -454,7 +454,9 @@ follows the rows, set when every criterion counts and removed when they no longe
 re-recorded criterion). Status words in the briefs come from these states and the `ev-` ids, never
 from a session's say-so; closed is not verified, so team status counts closed stories by their states.
 A merge or deploy is not recorded on a group (an epic) with open items under it: it is refused and names them, since
-the mark belongs on the item that shipped. A group marked before this is asked for no criteria and no check.
+the mark belongs on the item that shipped. A review request for an item under a group names the group, and
+`merge-gate.js merged` marks and hands over the request's items under it instead. A group marked before this is asked
+for no criteria, no deploy and no check.
 
 A label counts only with its record, because `bd` copies a parent's labels onto a new child and anyone
 can add one by hand: `state-merged` with the pull request and its commit (`merged_pr`, `merged_sha`; a
