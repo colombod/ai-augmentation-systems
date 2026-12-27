@@ -2890,7 +2890,7 @@ machine counts, and words typed there do not: the Chief of Staff logs the questi
 --question <q-id>` prints the box that session shows word for word, and the same command with `--from <session id>`
 records the answer once, within 24 hours, or prints what that session tells the owner when it cannot be taken; two
 answers that differ are asked again. So is a yes that the owner may have taken back before it was recorded, in words typed
-there afterwards (a refusal, an order to stop) or in a newer decision on the same item. For a record made on another
+there afterwards (a refusal, an order to stop, a condition) or in a newer decision on the same item. For a record made on another
 machine only what is stored is checked. Where Claude Code has removed the session's file, the record counts only in the
 copy of the project that checked the file when it recorded the answer; in any other copy on that machine the owner is
 asked again.

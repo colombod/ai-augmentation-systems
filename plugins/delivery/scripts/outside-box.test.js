@@ -260,26 +260,32 @@ test('a box closed after the yes takes it back; one closed before it does not', 
 
 test('words typed there after the yes that may take it back stop it; other words do not', () => {
   const taken = /the owner wrote something there afterwards that may take the answer back/;
-  const now = Date.now();
-  const typed = (words, { tapAt = now - 20e3, at = now - 10e3, over = {}, stamp = {} } = {}) => {
-    const s = setup({ asked: HOUR }); const t = session(s, { stamp }); t.tap({ at: tapAt }); t.typed(words, over, at); return s;
+  // each case by the clock of its own start: the session's file is made then, and an answer much older than it is a copy
+  const typed = (words, { ago = 10e3, over = {}, stamp = {} } = {}) => {
+    const now = Date.now(); const s = setup({ asked: HOUR }); const t = session(s, { stamp }); t.tap({ at: now - 20e3 }); t.typed(words, over, now - ago); return s;
   };
   for (const words of ['No, wait', 'stop', 'Please stop the export', 'Actually, don\u2019t', 'On second thought, wait', 'Thanks. Not yet.', 'Do not merge it', 'No more of this']) refusedBoth(typed(words), taken, words);
   // in a background session typed words approve nothing, and a no still stops
   refusedBoth(typed('No, wait', { stamp: { sessionKind: 'bg' } }), taken, 'a background session');
   // sent while the session was busy
+  let now = Date.now();
   const busy = setup({ asked: HOUR }); const b = session(busy); b.tap({ at: now - 20e3 });
   b.add({ type: 'attachment', attachment: { type: 'queued_command', prompt: 'No, wait', commandMode: 'prompt', origin: { kind: 'human' } } }, now - 10e3);
   refusedBoth(busy, taken, 'sent while the session was busy');
+  now = Date.now();
   const after = setup({ asked: HOUR }); const p = session(after); p.tap({ at: now - 20e3 });
   p.typed('Go on with the next step.', { promptSource: 'sdk', turnOrigin: 'sdk' }, now - 15e3);
   p.add({ type: 'attachment', attachment: { type: 'queued_command', prompt: 'No, wait', commandMode: 'prompt', origin: { kind: 'human' } } }, now - 10e3);
   refusedBoth(after, taken, 'sent while a program\'s prompt was at work');
-  for (const words of ['Now make the heading blue.', 'No problem, thanks! What is next?', 'The page is slow. Never mind.']) {
+  // a condition or a limit set afterwards, and plain words that take it back
+  for (const words of ['only if the tests are green', 'Only for May', 'ok, but not before Monday', 'Merge it, as long as the tests are green', 'After the tests are green', 'Do it only for May', 'Only when it is green, ok?', 'Merge it once the tests are green',
+    'never mind', 'Forget it', 'I changed my mind', 'I take that back', 'Oh, undo that please', 'Sorry, wrong button', 'I pressed the wrong button']) refusedBoth(typed(words), taken, words);
+  for (const words of ['Now make the heading blue.', 'No problem, thanks! What is next?', 'What is the state now?', 'Any updates?', 'Which tests failed?', 'The new version is installed', 'When is it done?', 'Can you check if the page loads?',
+    'Let me know when it is live', 'The page shows the wrong button colour', 'I only see two orders', 'Show me the page once more', 'Never mind the colour of the logo']) {
     const s = typed(words); const r = s.take(); assert.equal(r.status, 0, `${words}: ${r.err}`);
   }
   // before the yes, and not a person's
-  assert.equal(typed('No, wait', { at: now - 25e3 }).take().status, 0);
+  assert.equal(typed('No, wait', { ago: 25e3 }).take().status, 0);
   assert.equal(typed('No, wait', { over: { origin: { kind: 'peer' }, promptSource: undefined, turnOrigin: undefined } }).take().status, 0);
   assert.equal(typed('No, wait', { over: { promptSource: 'sdk', turnOrigin: 'sdk' } }).take().status, 0);
   // after the record: it stands, and is taken back in its own way
