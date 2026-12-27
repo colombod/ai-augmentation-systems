@@ -109,7 +109,11 @@ test('team-role add: from a role directory it commits in the role\'s clone, not 
 // rv-129 finding 1: the command line's exit status is the contract scripts and sessions read, so an
 // unknown role must fail as a process, not only as a returned code
 const CLI = path.join(__dirname, 'team-role.js');
-const cli = (root, ...args) => spawnSync(process.execPath, [CLI, ...args, '--project', root], { encoding: 'utf8' });
+// a lower builder count reads the tracker and GitHub: the fakes, each over a store beside the project
+const TESTING = path.join(__dirname, 'testing');
+const fakeStore = (root, name) => `${root}-${name}.json`;
+const fakes = (root) => ({ ...process.env, PATH: `${TESTING}${path.delimiter}${process.env.PATH}`, BD_FAKE_STORE: fakeStore(root, 'bd'), GH_FAKE_STORE: fakeStore(root, 'gh') });
+const cli = (root, ...args) => spawnSync(process.execPath, [CLI, ...args, '--project', root], { encoding: 'utf8', env: fakes(root) });
 test('team-role add: an unknown role fails with exit 1 and says why on stderr', () => {
   const p = project();
   assert.equal(addRole(p.root, 'astronaut').code, 1);
@@ -340,6 +344,65 @@ test('team-role add builder --count: keeps every live instance name, old count-o
   assert.ok(bad(['builder', 'helper-2'], 2).some((x) => /invalid "instances"/.test(x)));
   assert.ok(bad(['builder', 'builder-2'], 3).some((x) => /count 3 but 2 instances/.test(x)));
   assert.deepEqual(bad(['builder', 'builder-2'], 2), []);
+});
+
+// 8l1.2.3: claims and pull requests are keyed by the instance's name, so one that holds either is not retired
+test('team-role add builder --count: a lower count refuses while a builder it would retire holds a live claim or an open PR', () => {
+  const p = project();
+  rewrite(p, (t) => ({ ...t, product_github: 'o/product', budget: { ...t.budget, builders_cap: 3 }, roles: t.roles.map((r) => (r.id === 'builder' ? (({ count, ...rest }) => ({ ...rest, instances: ['builder', 'builder-2', 'builder-3'] }))(r) : r)) }));
+  const head = p.git('rev-parse', 'HEAD');
+  const bead = (id, instance, updated, status = 'in_progress') => [id, { id, title: id, status, assignee: `u@pc/${instance}`, updated_at: new Date(updated).toISOString() }];
+  const tracker = (...rows) => fs.writeFileSync(fakeStore(p.root, 'bd'), JSON.stringify({ issues: Object.fromEntries(rows), deps: [] }));
+  const github = (prs) => fs.writeFileSync(fakeStore(p.root, 'gh'), JSON.stringify({ repo: 'o/product', prs }));
+  const now = Date.now();
+  const refused = (why, ...args) => {
+    const r = cli(p.root, 'add', 'builder', '--count', '1', ...args);
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stderr, why);
+    assert.equal(p.git('rev-parse', 'HEAD'), head, 'nothing is committed');
+    assert.equal(p.git('status', '--porcelain').trim(), '');
+    return r.stderr;
+  };
+
+  tracker(bead('x-1', 'builder-2', now));
+  github({});
+  refused(/builder-2 has x-1 in progress\. /);
+  refused(/builder-2 has x-1 in progress\. /, '--dry-run');
+
+  tracker();
+  github({ 7: { headRefName: 'team/builder-3' } });
+  refused(/builder-3 has pull request 7 open\. /);
+
+  tracker(bead('x-1', 'builder-2', now), bead('x-2', 'builder-3', now));
+  github({ 7: { headRefName: 'team/builder-3' } });
+  refused(/builder-2 has x-1 in progress; builder-3 has x-2 in progress, pull request 7 open\. /);
+
+  // what cannot be read may hold either
+  fs.rmSync(fakeStore(p.root, 'gh'));
+  refused(/whether builder-2, builder-3 still holds work was not read \(gh pr list/);
+  github({});
+  fs.writeFileSync(fakeStore(p.root, 'bd'), 'not json');
+  refused(/whether builder-2, builder-3 still holds work was not read \(bd list/);
+
+  // a role session's clone has no tracker of its own: the claims are the shared project's
+  const roleDir = fs.mkdtempSync(path.join(os.tmpdir(), 'team-role-staffing-'));
+  fs.writeFileSync(path.join(roleDir, '.delivery-role.json'), JSON.stringify({ role: 'staffing', instance: 'staffing', project_root: p.root }));
+  execFileSync('git', ['clone', '-q', p.root, path.join(roleDir, 'project')], { stdio: 'pipe' });
+  fs.mkdirSync(path.join(p.root, '.beads'));
+  fs.writeFileSync(path.join(p.root, '.beads', 'fake-store.json'), JSON.stringify({ issues: Object.fromEntries([bead('x-3', 'builder-3', now)]), deps: [] }));
+  const env = { ...fakes(p.root), BD_FAKE_STORE: 'beads-dir' };
+  delete env.BEADS_DIR;
+  const seated = spawnSync(process.execPath, [CLI, 'add', 'builder', '--count', '1'], { cwd: roleDir, env, encoding: 'utf8' });
+  assert.equal(seated.status, 1, seated.stdout);
+  assert.match(seated.stderr, /builder-3 has x-3 in progress\. /);
+  fs.rmSync(path.join(p.root, '.beads'), { recursive: true });
+
+  // the builder that stays may hold anything; a dead claim, a closed bead and a merged PR hold nobody
+  tracker(bead('x-1', 'builder', now), bead('x-2', 'builder-2', now - 3 * 3600e3), bead('x-3', 'builder-3', now, 'closed'));
+  github({ 7: { headRefName: 'team/builder' }, 8: { headRefName: 'team/builder-3', state: 'MERGED' } });
+  const r = cli(p.root, 'add', 'builder', '--count', '1');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /retired builder-2, builder-3: reassign its claims/);
 });
 
 // 8l1.2.2 done-when 2: count 1->2 on a manifest whose builder is a live session keeps that session on
