@@ -268,8 +268,9 @@ function expands(flat) {
 // -> { calls: [[word, ...], ...], unread, lone }: quotes and redirections taken out. lone is the one of the calls that is
 // the whole line, written as it runs (no other command, separator, comment, redirection, here-document, assignment,
 // wrapper, variable or substitution), or null. A call xargs or parallel feeds has
-// fed = true: it gets more words than are written here. A call after a cd has cds: the folders cd was given, in order,
-// '-' for one that is not written out (not listed with the words, so a call still compares as its words).
+// fed = true: it gets more words than are written here. A call after a cd has cds: the folders cd (or env -C) was given, in order,
+// '-' for one that is not written out; one with GIT_ variables in front has env: those. Neither is listed with the words,
+// so a call still compares as its words.
 function readCalls(command, depth = 0, from = []) {
   if (depth > MAX_DEPTH) return { calls: [], unread: true };
   const { flat, subs, bodies, comment, unread: broken } = open(String(command == null ? '' : command));
@@ -277,7 +278,7 @@ function readCalls(command, depth = 0, from = []) {
   let unread = broken;
   let cds = from;
   const shells = [];
-  const inner = (script) => { const r = readCalls(script, depth + 1, cds); calls.push(...r.calls); if (r.unread) unread = true; };
+  const inner = (script, at = cds) => { const r = readCalls(script, depth + 1, at); calls.push(...r.calls); if (r.unread) unread = true; };
   // what a shell with no script of its own reads: what its pipeline printed so far. When the pipeline holds a group or
   // a loop, which of the texts reaches it is not followed: all of them so far count.
   const every = [];
@@ -303,17 +304,22 @@ function readCalls(command, depth = 0, from = []) {
     if (words[0] === OUT) { cds = shells.pop() || cds; continue; }
     const name = base(words[0]);
     if (/^(?:cd|pushd|popd)$/.test(words[0])) cds = [...cds, words[0] === 'popd' ? '-' : words.slice(1).filter((w) => w === '-' || w[0] !== '-')[0] || '~'];
-    else if (cds.length) Object.defineProperty(words, 'cds', { value: cds });
+    // the folder env runs its command in counts as one more cd, for that command alone
+    const lead = all.slice(0, Math.max(0, all.length - words.length));
+    const at = lead.some((w) => base(w) === 'env') ? lead.reduce((to, w, i) => { const m = /^(?:-C|--chdir(?:=|$))(.*)$/.exec(w); return m ? [...to, m[1] || lead[i + 1]] : to; }, cds) : cds;
+    if (at.length && !/^(?:cd|pushd|popd)$/.test(words[0])) Object.defineProperty(words, 'cds', { value: at });
     if (L.SHELLS.has(name)) {
       const { script, file } = shellArgs(words);
-      if (script !== undefined) inner(script);
+      if (script !== undefined) inner(script, at);
       else if (file) calls.push(words); // a script file: the call, not its text
       else for (const p of own || new Set(grouped ? every : piped)) inner(p);
       continue;
     }
     if (name === 'eval') { inner(words.slice(1).join(' ')); continue; }
     if (name === 'trap') { const t = words.slice(1).filter((w) => w !== '--'); if (t.length > 1 && !/^-/.test(t[0])) inner(t[0]); continue; }
-    if (all.slice(0, Math.max(0, all.length - words.length)).some((w) => /^(?:xargs|parallel)$/.test(base(w)))) words.fed = true;
+    if (lead.some((w) => /^(?:xargs|parallel)$/.test(base(w)))) words.fed = true;
+    const before = lead.filter((w) => /^GIT_\w+=/.test(w));
+    if (before.length) Object.defineProperty(words, 'env', { value: before });
     calls.push(words);
     // tokens() keeps redirections and every word before the command, so it equals the call only where there is none
     if (only !== null && JSON.stringify(L.tokens(only)) === JSON.stringify(words)) lone = words;

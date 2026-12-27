@@ -468,7 +468,7 @@ function prepareRole({ projectRoot, instance, teamDir, pluginRoot, productRepo, 
   // cannot be written the gate's entries are taken out and the folder works as one without them.
   const RH = require('./lib/role-hook.js');
   const stubProblem = RH.ensureStub(projectRoot, pluginRoot);
-  const gateHooks = RH.withRoleHooks(settings.hooks, stubProblem ? null : projectRoot);
+  const gateHooks = RH.withRoleHooks(settings.hooks, stubProblem ? null : projectRoot, canonicalRoleId(role.id));
   if (stubProblem || gateHooks.problem) files.push(`warning: the role gate is not registered: ${stubProblem || gateHooks.problem}`);
   if (gateHooks.hooks === undefined) delete settings.hooks; else settings.hooks = gateHooks.hooks;
   fs.writeFileSync(settingsFile, `${JSON.stringify(settings, null, 2)}\n`);
@@ -535,7 +535,7 @@ function wantedSettings({ projectRoot, instance, pluginRoot, roleDir }) {
   return {
     allow,
     enabledPlugins: { 'delivery@ai-augmentation-systems': true },
-    hooks: require('./lib/role-hook.js').entries(projectRoot),
+    hooks: require('./lib/role-hook.js').entries(projectRoot, canonicalRoleId(found.role.id)),
     defaultMode: mode === 'default' || mode === 'manual' ? undefined : mode,
     env: {
       DELIVERY_ROLE: found.instance, DELIVERY_ROLE_ID: role.id, DELIVERY_HOST: role.host, DELIVERY_PROJECT_ROOT: projectRoot, DELIVERY_ROLE_DIR: roleDir,

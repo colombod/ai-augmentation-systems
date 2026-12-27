@@ -1,6 +1,6 @@
 // hooks/scripts/role-context.js — a role session's marker, and the text the role retention hooks printed.
-// Those hooks are gone: no session is given sessionStartText or promptSubmitText. In use: the marker reads and
-// bdOptionsFor. Everything here must be safe to call from a session with no role: it returns '' then.
+// Those hooks are gone: no session is given sessionStartText or promptSubmitText. In use: the marker reads,
+// bdOptionsFor and CORE_RULES (role-gate.js prompt). Everything here must be safe to call from a session with no role: it returns '' then.
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
@@ -217,6 +217,11 @@ function sessionStartText(input, pluginRoot, deps = {}) {
   return `${moved}${prefix}${short}${claimTail(claim)}${note ? `\n${note}\n` : ''}`;
 }
 
+// The Chief of Staff's session is one conversation for weeks, so its rules, loaded at the start, come to lie far behind
+// what it is doing. These few go with each prompt (role-gate.js prompt). Each is also in roles/chief-of-staff.md; keep
+// them under 80 words.
+const CORE_RULES = 'Your rules, again. Answer the owner first, in plain short words, no record or bead ids. Never ask them for what an agent can do or a recorded decision covers; look it up first. Say what a yes does in their words (install, merge, stop), with the link to its chat. When the same block or ask reaches them twice, log and put the question that ends it. Do not repeat yourself unasked; briefings and their reminders stay.';
+
 function promptSubmitText(input, deps = {}) {
   const note = operatorCaptureNote(input, PLUGIN_ROOT, deps);
   const found = findRoleMarker(input.cwd);
@@ -263,4 +268,4 @@ const MESSAGE_REMINDER = '.delivery-message-reminder';
 const LAST_CLAIM = '.delivery-last-claim';
 
 module.exports = {
-  damagedMarker, CLAIM_REMINDER, JUDGE_REMINDER, MESSAGE_REMINDER, operatorCaptureNote, readHookInput, findRoleMarker, validMarker, actorOf, bdOptionsFor, composeForMarker, currentClaim, sessionStartText, promptSubmitText, shortBrief };
+  damagedMarker, CLAIM_REMINDER, JUDGE_REMINDER, MESSAGE_REMINDER, operatorCaptureNote, readHookInput, findRoleMarker, validMarker, actorOf, bdOptionsFor, composeForMarker, currentClaim, sessionStartText, promptSubmitText, CORE_RULES, shortBrief };

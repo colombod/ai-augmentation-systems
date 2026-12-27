@@ -1070,7 +1070,7 @@ function runSession(root, o, { env = process.env, home = os.homedir(), hostname,
   R.record(root, { type: row, at: now || new Date().toISOString(), instance: hm.instance, pid: process.pid, session_id: a.sessionId, args: a.args, ...(a.dropped ? { dropped: a.dropped, why: a.why } : {}) });
   if (note) process.stderr.write(`${note}\n`);
   // the unit's WorkingDirectory is the role directory, which execve keeps
-  ex(file, [path.basename(bin), ...a.args], env);
+  ex(file, [path.basename(bin), ...a.args], require('./lib/fresh-session-env.js').compactEnv(env, team));
   return { code: 0, out: note };
 }
 

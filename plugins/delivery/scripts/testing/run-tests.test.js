@@ -172,6 +172,20 @@ test('run-tests: under --clock, node children share one moved clock that runs on
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+// a pass with a moved clock lost a millisecond of a file's time at some offsets, and failed at random
+test('run-tests: a file time set under a moved clock reads back to the same millisecond, as a number and as a date', () => {
+  const fs = require('fs');
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'rt-clock-'));
+  try {
+    const f = path.join(dir, 'f');
+    const script = `const fs=require('fs');fs.writeFileSync(${JSON.stringify(f)},'x');let off=0;
+      for(let i=0;i<1000;i++){const t=Date.parse('2026-11-20T11:59:00Z')+i;for(const v of [t/1000,new Date(t)]){fs.utimesSync(${JSON.stringify(f)},v,v);if(fs.statSync(${JSON.stringify(f)}).mtimeMs!==t)off++}}
+      console.log(off);`;
+    const r = require('child_process').spawnSync(process.execPath, ['--require', path.join(__dirname, 'fake-clock.js'), '-e', script], { env: { ...process.env, NODE_OPTIONS: '', TEST_CLOCK_OFFSET_MS: '3888000123' }, encoding: 'utf8' });
+    assert.equal(r.stdout.trim(), '0', r.stderr);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 // hjx (dec-chief-of-staff-000014): a run seals itself in a private, capped /tmp the kernel removes
 // when the run ends, even killed; seal-check.js proves the killed case from outside the suite (CI step).
 test('run-tests: the seal is a private /tmp tmpfs, capped, gone with its parent, nothing relocated', () => {
@@ -638,12 +652,20 @@ test('the network is kept only by the word on the command line, from review-run.
   assert.equal(R.splitArgs(['--', R.KEEP_NETWORK, 'npm', 'test']).keepNetwork, undefined);
   assert.equal(R.splitArgs(['--', `npm test ${R.KEEP_NETWORK}`]).keepNetwork, undefined);
   assert.throws(() => R.splitArgs([R.KEEP_NETWORK]), /goes with -- <command>/);
+  // the file a run says in that it runs is this runner's own word too, and never the sealed child's
+  assert.equal(R.splitArgs(['--runner-file=/s/r', '--', 'npm test']).runnerFile, '/s/r');
+  assert.throws(() => R.splitArgs(['--runner-file=/s/r']), /goes with -- <command>/);
+  const mark = path.join(fs.mkdtempSync(path.join(require('os').tmpdir(), 'mark-')), 'r');
+  const ran = require('child_process').spawnSync(process.execPath, [path.join(__dirname, 'run-tests.js'), `--runner-file=${mark}`, '--', 'true'], { encoding: 'utf8' });
+  assert.equal(ran.status, 0, ran.stderr);
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(mark, 'utf8'))), ['pid', 'start']);
   // review-run asking for another product's command: allowed
   assert.equal(R.keepNetworkProblem(['npm ci && npm test'], { parent: reviewRun }), null);
+  assert.equal(R.keepNetworkProblem(['npm test'], { parent: fs.realpathSync(path.join(__dirname, '..', 'check.js')) }), null, 'a builder\'s own run before a push');
   // anyone else, or nobody known: refused
   for (const parent of [null, '/usr/bin/make', path.join(__dirname, 'seal-check.js'), `${reviewRun}.copy`]) assert.match(R.keepNetworkProblem(['npm test'], { parent }), /review-run\.js's alone/, String(parent));
   // this plugin's runner stays isolated, even from review-run
-  for (const c of [['node tools/scripts/testing/run-tests.js'], ['sh', '-c', 'node run-tests.js']]) assert.match(R.keepNetworkProblem(c, { parent: reviewRun }), /stays off the network/);
+  for (const c of [['node tools/scripts/testing/run-tests.js'], ['sh', '-c', 'node run-tests.js'], ['node tools/scripts/testing/ci.js']]) assert.match(R.keepNetworkProblem(c, { parent: reviewRun }), /stays off the network/);
   // no setting reaches it: the seal's argv is private unless the caller passes the option
   for (const v of ['DELIVERY_TEST_KEEP_NETWORK', 'DELIVERY_KEEP_NETWORK', 'KEEP_NETWORK']) {
     process.env[v] = '1';

@@ -24,17 +24,17 @@ const STUB_REL = path.join('.delivery', 'bin', 'role-gate.js');
 const MATCHER = '^(?:Bash|Monitor|PowerShell|AskUserQuestion|mcp__.*[Mm]erge.*)$';
 // seconds, Claude Code's own limit on the stub; the stub's limits on the gate are shorter, so it answers first.
 // Only a command that names a merge, a push, a close or a claim ever takes more than the stub's own start.
-const TIMEOUT = { pre: 60, stop: 15 };
+const TIMEOUT = { pre: 60, stop: 15, prompt: 10 };
 // characters: past what one shell word may hold on Linux (128 KiB), so no command a shell takes in one piece is cut off
 const MAX_TEXT = 131072;
-const LIMIT_MS = { merge: 45000, close: 20000, push: 20000, claim: 15000, deploy: 15000, question: 8000, stop: 8000 };
+const LIMIT_MS = { merge: 45000, close: 20000, push: 20000, claim: 15000, deploy: 15000, question: 8000, stop: 8000, prompt: 5000 };
 
 // These three are copied into the stub (toString): no name from outside them.
 const flat = (text) => String(text).replace(/\\\r?\n/g, '').replace(/['"\\]/g, '');
 // whether the gate has to read the command at all: broad, since a miss here is a gate not run
 const gated = (t) => /\b(?:gh|curl|wget)\b/.test(t) && /merge|graphql|%[0-9a-f]{2}/i.test(t) ? 'merge'
   : /\bbd\b/.test(t) && /\b(?:close|closed|done|duplicate|supersede|resolve|state-verified)\b/.test(t) ? 'close'
-  : /\bgit\b/.test(t) && /\bpush\b/.test(t) ? 'push'
+  : /\bgit\b/.test(t) && /\b(?:push|send-pack)\b/.test(t) ? 'push'
   : /\bbd\b/.test(t) && (/--claim\b|\bassign\b/.test(t) || (/\bupdate\b/.test(t) && /--(?:status|assignee)\b|\s-\w{0,8}[as]/.test(t))) ? 'claim' : null;
 // The deploy commands team.json names (lib/deploy-command.js): a list, empty when none is, null when the file is there and
 // cannot be read. Copied into the stub, as mayDeploy is: they use its fs and path.
@@ -99,6 +99,8 @@ function main(kind) {
   if (kind === 'stop') {
     if (!ev || ev.stop_hook_active) return '';
     what = 'stop';
+  } else if (kind === 'prompt') {
+    what = 'prompt';
   } else if (ev && ev.tool_name === 'AskUserQuestion') {
     what = 'question';
   } else {
@@ -121,7 +123,7 @@ function main(kind) {
     merge = mcp ? /merge_(?:pull|merge)_?request|auto_?merge/i.test(ev.tool_name) : plainMerge(text);
     if (text.length > MAX_TEXT) return merge ? deny('the merge is refused because the command is too long to be read (' + text.length + ' characters).\\nRun the merge as a command of its own.') : '';
   }
-  const failed = (why) => (merge ? deny('the merge is refused because the merge gate could not run (' + why + ').\\nRun: node ' + path.join(PROJECT, '.delivery', 'bin', 'delivery.js') + ' merge-gate.js check <pr>, then the merge command it prints.') : kind === 'stop' || what === 'question' ? '' : unchecked(why));
+  const failed = (why) => (merge ? deny('the merge is refused because the merge gate could not run (' + why + ').\\nRun: node ' + path.join(PROJECT, '.delivery', 'bin', 'delivery.js') + ' merge-gate.js check <pr>, then the merge command it prints.') : kind !== 'pre' || what === 'question' ? '' : unchecked(why));
   // A gate that was started and failed: the session is told, and the plan and the team status show it (lib/warnings.js
   // uncheckedLines). Nothing is said at a turn's end, for a command too long to be read that is no merge, and where no
   // plugin or an older one with no gate is installed.
@@ -180,10 +182,10 @@ function ensureStub(projectRoot, pluginRoot, configDir) {
   } catch (err) { return `cannot write the role gate's stub (${err && err.message ? err.message : err})`; }
 }
 
-// the settings entries: { PreToolUse: [...], Stop: [...] }
-function entries(projectRoot) {
+// the settings entries: { PreToolUse: [...], Stop: [...] }, and the Chief of Staff's UserPromptSubmit (its core rules)
+function entries(projectRoot, roleId) {
   const hook = (kind) => ({ type: 'command', command: 'node', args: [stubPath(projectRoot), kind], timeout: TIMEOUT[kind] });
-  return { PreToolUse: [{ matcher: MATCHER, hooks: [hook('pre')] }], Stop: [{ hooks: [hook('stop')] }] };
+  return { PreToolUse: [{ matcher: MATCHER, hooks: [hook('pre')] }], Stop: [{ hooks: [hook('stop')] }], ...(roleId === 'chief-of-staff' ? { UserPromptSubmit: [{ hooks: [hook('prompt')] }] } : {}) };
 }
 
 // what in a settings object's hooks the gate cannot be added beside, or null. Such a value is the user's: it is left as
@@ -191,7 +193,7 @@ function entries(projectRoot) {
 function hooksProblem(hooks) {
   if (hooks === undefined) return null;
   if (!hooks || typeof hooks !== 'object' || Array.isArray(hooks)) return 'the "hooks" value in .claude/settings.local.json is not an object; correct or delete it, then prepare the folder again';
-  const event = Object.keys(entries('/')).find((k) => hooks[k] !== undefined && !Array.isArray(hooks[k]));
+  const event = Object.keys(entries('/', 'chief-of-staff')).find((k) => hooks[k] !== undefined && !Array.isArray(hooks[k]));
   return event ? `"hooks.${event}" in .claude/settings.local.json is not a list; correct or delete it, then prepare the folder again` : null;
 }
 
@@ -199,7 +201,7 @@ const isOurs = (h) => Boolean(h && Array.isArray(h.args) && /[\\/]\.delivery[\\/
 // A settings object's hooks with the role gate's entries as this version writes them, once each; every hook that is
 // not the role gate's stays as it is. projectRoot null: the role gate's entries are taken out.
 // -> { hooks (undefined when none is left), problem? }
-function withRoleHooks(hooks, projectRoot) {
+function withRoleHooks(hooks, projectRoot, roleId) {
   const problem = projectRoot || !hooks || typeof hooks !== 'object' || Array.isArray(hooks) ? hooksProblem(hooks) : null;
   if (problem) return { hooks, problem };
   const out = {};
@@ -209,7 +211,7 @@ function withRoleHooks(hooks, projectRoot) {
     if (kept.length) out[event] = kept;
   }
   if (projectRoot) {
-    for (const [event, groups] of Object.entries(entries(projectRoot))) {
+    for (const [event, groups] of Object.entries(entries(projectRoot, roleId))) {
       out[event] = [...(out[event] || []), ...groups];
     }
   }

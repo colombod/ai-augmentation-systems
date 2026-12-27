@@ -76,9 +76,12 @@ function runNamed(files) {
 }
 
 // --clock <iso> is the runner's own; the rest pass through to `node --test`, or after -- are a command
-// review-run.js alone may ask for this, for another product's test command whose install step needs the
+// review-run.js and check.js alone may ask for this, for another product's test command whose install step needs the
 // network. It is a word on this runner's own command line, before the --: no environment variable and no
 // product setting can turn it on, and a command after the -- that holds it is only that command's word.
+// where this process writes { pid, start } of itself, for whoever must know that it runs after the script that started
+// it was killed (lib/run-queue.js)
+const RUNNER_FILE = '--runner-file=';
 const KEEP_NETWORK = '--keep-network-for-review';
 // Another product's code, run for a review: it may write only to its own checkout and temporary space.
 // It sees the system's program directories read-only, an empty home and nothing else of the host, and the
@@ -94,10 +97,12 @@ function splitArgs(argv) {
   let clock = null;
   let command = null;
   let keepNetwork = false;
+  let runnerFile = null;
   let installed = false;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--') { command = argv.slice(i + 1); break; }
     if (argv[i] === KEEP_NETWORK) keepNetwork = true;
+    else if (argv[i].startsWith(RUNNER_FILE)) runnerFile = argv[i].slice(RUNNER_FILE.length);
     else if (argv[i] === '--installed') installed = true;
     else if (argv[i].startsWith(ISOLATE)) isolate = argv[i].slice(ISOLATE.length);
     else if (argv[i].startsWith(READ_PATH)) read.push(argv[i].slice(READ_PATH.length));
@@ -113,9 +118,10 @@ function splitArgs(argv) {
   if (command !== null && !command.length) throw new Error('-- needs the command to run after it');
   if (command !== null && rest.length) throw new Error(`only --clock goes before -- <command>; ${rest.join(' ')} is for node --test`);
   if (keepNetwork && command === null) throw new Error(`${KEEP_NETWORK} goes with -- <command>`);
+  if (runnerFile !== null && command === null) throw new Error(`${RUNNER_FILE}<file> goes with -- <command>`);
   if (isolate !== null && (command === null || !path.isAbsolute(isolate))) throw new Error(`${ISOLATE}<absolute checkout> goes with -- <command>`);
   if (read.length && isolate === null) throw new Error(`${READ_PATH} goes with ${ISOLATE}`);
-  const kept = { ...(installed ? { installed: true } : {}), ...(keepNetwork ? { keepNetwork: true } : {}), ...(isolate !== null ? { isolate: { checkout: isolate, read } } : {}) };
+  const kept = { ...(runnerFile !== null ? { runnerFile } : {}), ...(installed ? { installed: true } : {}), ...(keepNetwork ? { keepNetwork: true } : {}), ...(isolate !== null ? { isolate: { checkout: isolate, read } } : {}) };
   return command === null ? { clock, rest } : { clock, rest, command, ...kept };
 }
 
@@ -127,14 +133,13 @@ function parentScript(ppid = process.ppid) {
   } catch (e) { return null; }
 }
 // null when this run may keep the host's network, else why not: its parent is this plugin's own
-// review-run.js, and the command does not name this runner. A guard against a mistake, not a boundary: a
+// review-run.js or check.js, and the command does not name this runner. A guard against a mistake, not a boundary: a
 // process on the host that could fake its parent already has the network. What keeps this plugin's suite
 // off the host is networkProblem below, which the suite itself checks wherever it was started from.
-function keepNetworkProblem(command, { parent = parentScript(), reviewRun = path.join(__dirname, '..', 'review-run.js') } = {}) {
-  let own = null;
-  try { own = fs.realpathSync(reviewRun); } catch (e) { own = null; }
-  if (!own || parent !== own) return `${KEEP_NETWORK} is review-run.js's alone`;
-  if (/run-tests\.js/.test(shellLine(command))) return `${KEEP_NETWORK} is refused for this plugin's own test runner, whose suite stays off the network`;
+function keepNetworkProblem(command, { parent = parentScript(), callers = ['review-run.js', 'check.js'].map((f) => path.join(__dirname, '..', f)) } = {}) {
+  const own = callers.map((f) => { try { return fs.realpathSync(f); } catch (e) { return null; } }).filter(Boolean);
+  if (!own.includes(parent)) return `${KEEP_NETWORK} is review-run.js's alone, and check.js's`;
+  if (require('../lib/test-command.js').OWN_RUNNER.test(shellLine(command))) return `${KEEP_NETWORK} is refused for this plugin's own test runner, whose suite stays off the network`;
   return null;
 }
 
@@ -396,7 +401,8 @@ if (require.main === module && process.argv[2] === NAMED_FILES_ONLY) {
   // repositories in them each run, which filled a 39 GB disk over a day of runs. The suite gets a
   // temporary directory of its own, removed when it ends.
   const os = require('os');
-  const { clock, rest, command, installed, keepNetwork, isolate } = splitArgs(process.argv.slice(2));
+  const { clock, rest, command, installed, keepNetwork, isolate, runnerFile } = splitArgs(process.argv.slice(2));
+  if (runnerFile) fs.writeFileSync(runnerFile, JSON.stringify({ pid: process.pid, start: require('../lib/run-queue.js').startOf(process.pid) }));
   const cap = caps(process.env);
   const named = command ? [] : namedFiles(rest);
   const files = command || named.length ? [] : process.env.DELIVERY_TEST_FILES ? process.env.DELIVERY_TEST_FILES.split(path.delimiter) : testFiles(root);
@@ -442,11 +448,11 @@ if (require.main === module && process.argv[2] === NAMED_FILES_ONLY) {
       if (keepNetwork) {
         const no = keepNetworkProblem(command);
         if (no) refuse(no);
-        process.stderr.write('run-tests: the network is KEPT for this run: review-run.js asked for it, for a product test command that is not this plugin\'s runner\n');
+        process.stderr.write('run-tests: the network is KEPT for this run: review-run.js or check.js asked for it, for a product test command that is not this plugin\'s runner\n');
       }
       // the sealed child is not review-run's child: the word stays out of its command line
       // nor are the isolation words: the sealed child is already inside what they ask for
-      const own = process.argv.slice(2).filter((a, i, all) => { const dash = all.indexOf('--'); return (dash >= 0 && i > dash) || !(a.startsWith(ISOLATE) || a.startsWith(READ_PATH)); });
+      const own = process.argv.slice(2).filter((a, i, all) => { const dash = all.indexOf('--'); return (dash >= 0 && i > dash) || !(a.startsWith(ISOLATE) || a.startsWith(READ_PATH) || a.startsWith(RUNNER_FILE)); });
       const at = own.indexOf(KEEP_NETWORK);
       if (keepNetwork) own.splice(at, 1);
       let sealedAs;

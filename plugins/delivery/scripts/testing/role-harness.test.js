@@ -48,7 +48,7 @@ test('shell commands: what each layer refuses, and the same words where they are
 // that is lost stops the session until somebody answers; one too many lets a command by without a question.
 test('the scripts each role runs without a prompt: the allow rules prepare-role.js writes, no fewer and no more', () => {
   const READ = ['team-status', 'look', 'team-join register', 'products', 'warnings list', 'surface check show', 'evidence list check', 'goal show sheet', 'owner-queue list', 'reality-check show', 'wave show', 'plan budget select', 'usage show',
-    'assumptions list', 'review list show', 'merge-gate check', 'a3 show list', 'andon show', 'watchdog check pass', 'session-address', 'building', 'operator verify show pending sync ledger find problems refresh'];
+    'assumptions list', 'review list show', 'merge-gate check', 'check show', 'a3 show list', 'andon show', 'watchdog check pass', 'session-address', 'building', 'operator verify show pending sync ledger find problems refresh'];
   const WRITE = 'operator record delegate decide revoke ack ask withdraw answer ratify rehost quarantine repair publish';
   const JUDGE = 'judge ask questions stats';
   const GOAL = 'goal ask set pause stop';
@@ -61,7 +61,7 @@ test('the scripts each role runs without a prompt: the allow rules prepare-role.
     'chief-of-staff': [...READ, WRITE, JUDGE, GOAL, ...MAP, GH, ...HOST, GLASS, 'owner-queue add done withdraw', 'plan today brief routed', 'review look-back', 'start', 'plugin-local install update'],
     'product-manager': [...READ, WRITE, JUDGE, GOAL, ...MAP, ASSUME, 'ready', GLASS, 'review record', 'a3 new close', 'andon flaky'],
     'delivery-lead': [...READ, WRITE, JUDGE, GOAL, ...MAP, GH, ASSUME, 'materialise', 'warnings ack', 'ready', 'evidence add state waive cut', 'reality-check plan refine', 'wave plan close', 'review request record ci send-back look-back',
-      'merge-gate merged', 'a3 new close', 'andon ci flaky ack'],
+      'merge-gate merged', 'check allow', 'a3 new close', 'andon ci flaky ack'],
     staffing: [...READ, WRITE, JUDGE, ...MAP, 'team-role add set-cap change remove host', 'prepare-role', 'andon flaky'],
     'progress-observer': [...READ, WRITE, JUDGE, ...MAP, GH, 'andon flaky'],
     'reality-checker': [...READ, JUDGE, ...MAP, GH, 'reality-check run-record', 'verify-run run probe', 'assumptions probe', 'a3 new', 'andon flaky', 'outage-drill plan run stop'],
