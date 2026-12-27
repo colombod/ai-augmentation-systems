@@ -349,7 +349,12 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
   const reach = storyReach(productRepo(who), storyText);
   const impact = ID.share(reach);
   const about = { items: [bead.id] };
-  const ownerRecord = (rid) => require('./lib/gate-context.js').ownerRecord(who.root, rid, verifyRecord, { about });
+  const inTables = new Map(); // the records the story's rows cite, with their answers: kept on the item at --record
+  const ownerRecord = (rid) => {
+    const v = require('./lib/gate-context.js').tableRecord(who.root, rid, verifyRecord, [bead]);
+    if (v.ok) inTables.set(rid, v);
+    return v;
+  };
   findings.push(...ID.check({ text: storyText, reach, root: who.root, ownerRecord }), ...impact.findings, ...fenceFindings(productRepo(who), reach, storyText, ownerRecord));
   const extra = impact.line ? { impact: impact.line } : {};
   // why it is worth doing now, asked once: at the first record of an open item, the step every item with a story passes
@@ -385,7 +390,10 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
     // what the owner's permission waits for counts as recorded on too, linked or not, until it is retired
     const waits = (BC.permitOf(bead) || { waits: [] }).waits.filter((w) => !retired(w));
     const stamp = asm.links.length || waits.length || m.ready_assumptions ? { ready_assumptions: [...new Set([...asm.links.map((l) => l.a.id), ...waits])] } : {};
-    store.update(id, { metadata: { ...m, ready_hash: hash, ready_at: now || new Date().toISOString(), ...(a.owner_record ? { ready_record: a.owner_record } : {}), ...(v && v.from ? citedFrom(bead, a.owner_record, v) : {}), ...(early && early.from ? citedFrom({ metadata: { ...m, ...(v && v.from ? citedFrom(bead, a.owner_record, v) : {}) } }, early.permit.record, early) : {}), ...stamp } });
+    const marks = [...inTables, ...(v ? [[a.owner_record, v]] : []), ...(early && early.from ? [[early.permit.record, early]] : [])]
+      .reduce((b, [rid, verdict]) => (verdict.from ? { metadata: citedFrom(b, rid, verdict) } : b), bead);
+    const cited = [...new Set([...(m.ready_cited || []), ...inTables.keys()])];
+    store.update(id, { metadata: { ...m, ready_cited: cited, ...(marks === bead ? {} : marks.metadata), ready_hash: hash, ready_at: now || new Date().toISOString(), ...(a.owner_record ? { ready_record: a.owner_record } : {}), ...stamp } });
     // new agreed criteria need new evidence: an earlier verification no longer stands
     if (changed && (bead.labels || []).includes(G.STATE.verified)) store.update(id, { removeLabels: [G.STATE.verified] });
     // what is still wrong stays in the ledger; what was fixed is resolved
