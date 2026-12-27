@@ -46,7 +46,7 @@ const beadOfKey = (k) => { const m = /^(assigned|quiet|evidence):([^:]+)/.exec(S
 // drift item, a spike) nor an epic
 const BUILDER_LABELS = ['story', 'bug', 'security'];
 const OTHER_LANES = ['reality-check', 'phase-review', 'drift', 'spike'];
-function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief-of-staff', cap, builders = [], beads = [], ready = [], sessions = [], wakes = [], prs = [], handoffs = [], messages = [], stallHours = 2, alive = () => false, caps = W.capsOf, live, prefix = null, claimable = () => true, mayTake = () => true, claimProblem = null, openSteps = [], retired = {}, roster = null, unread = [], uncheckable = () => false, pm = null, reds = [], goesOn = () => false } = {}) {
+function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief-of-staff', cap, builders = [], beads = [], ready = [], sessions = [], wakes = [], prs = [], handoffs = [], messages = [], stallHours = 2, alive = () => false, caps = W.capsOf, live, prefix = null, claimable = () => true, mayTake = () => true, claimProblem = null, openSteps = [], pause = null, passes = () => false, prLimit = 2, retired = {}, roster = null, unread = [], uncheckable = () => false, pm = null, reds = [], goesOn = () => false } = {}) {
   const t = ms(now || new Date().toISOString());
   const byId = new Map(beads.filter(Boolean).map((b) => [b.id, b]));
   const G = require('./gates.js');
@@ -90,7 +90,7 @@ function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief
     // held work that waits on the Delivery Manager (a review, a merge, a deploy or a check) is not the holder's to move
     // blocked work is nobody's to move: it is never restarted or reassigned (the watchdog reports it)
     const active = held.filter((b) => !blocked(b));
-    const onDm = active.filter((b) => shipped(b) || (openPrOf(b.id) && openPrOf(b.id).state !== 'sent-back'));
+    const onDm = active.filter((b) => shipped(b) || (openPrOf(b.id) && !['changes', 'sent-back'].includes(openPrOf(b.id).state)));
     const movable = active.filter((b) => !onDm.includes(b));
     // what the role gate would let another builder have: the pass names no reassignment that is then refused
     const giving = (list) => list.filter((b) => { try { return mayTake(b); } catch (err) { return true; } }).map((b) => b.id);
@@ -129,9 +129,11 @@ function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief
   const top = (ids) => ids.map((id) => byId.get(id)).filter(Boolean).some((b) => Number(b.priority) === 0);
   // busy: holding work in progress that is its own to move (not shipped, under review or blocked), or assigned a
   // ready item it has not claimed yet (rv-203: an assigned, unclaimed builder read as free got the next item every pass)
+  // and that no stop holds back
+  const { held: stopHeld } = W.stopHolds(pause, beads, passes);
   const busy = new Set(instances.filter((x) => x.movable.length || x.sentBack.length).map((x) => x.instance));
   const readyIds = new Set(ready.filter(Boolean).map((b) => b.id));
-  for (const b of beads.filter((x) => x && x.assignee && x.status === 'open' && typeOf(x) !== 'epic' && readyIds.has(x.id) && !shipped(x) && !blocked(x))) busy.add(instanceOf(b.assignee));
+  for (const b of beads.filter((x) => x && x.assignee && x.status === 'open' && typeOf(x) !== 'epic' && readyIds.has(x.id) && !shipped(x) && !blocked(x) && !stopHeld(x))) busy.add(instanceOf(b.assignee));
   // live: a session of it is open on this host (lib/one-session.js liveOf, by its role directory or its
   // team's session name), not only a roster entry; an unreadable session list makes no builder free
   const OS = require('./one-session.js');
@@ -146,7 +148,7 @@ function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief
   // a free builder is a live one holding nothing and not stopped on the usage limit: work assigned to a
   // builder with no session would only wait for it
   // one with a red pull request comes after the others, and only for what may start before that is green (lib/red-prs.js)
-  const idle = builders.filter((i) => !busy.has(i) && isLive(i) && !(sessions.find((s) => s.instance === i) || {}).limit);
+  const idle = builders.filter((i) => !busy.has(i) && isLive(i) && !W.atPrLimit(prs, i, prLimit) && !(sessions.find((s) => s.instance === i) || {}).limit);
   const isRed = (i) => reds.some((r) => r.owner === i);
   const free = [...idle.filter((i) => !isRed(i)), ...idle.filter(isRed)];
   const mayHave = (b, i) => !require('./red-prs.js').stopsStart(b, i, reds, goesOn);
@@ -246,7 +248,7 @@ function prsOf(root) {
     const { rows, problem } = R.read(root, pr);
     const req = R.lastRequest(rows);
     const sent = [...rows].reverse().find((r) => r.type === 'sent-back') || null;
-    return { pr: Number(pr), state: problem ? 'damaged' : R.stateOf(rows, null), beads: (req && req.beads) || [], sentBackAt: sent && sent.at, sentHead: (sent && sent.head) || (req && req.head) || null, note: sent && sent.note };
+    return { pr: Number(pr), state: problem ? 'damaged' : R.stateOf(rows, null), beads: (req && req.beads) || [], sentBackAt: sent && sent.at, sentHead: (sent && sent.head) || (req && req.head) || null, note: sent && sent.note, owners: W.ownersOf(rows, req) };
   });
 }
 
@@ -305,12 +307,14 @@ function read(root, { bd, now, team, rows, live, pulls, reds } = {}) {
     let mayTake = () => true;
     let goesOn = () => false;
     let claimProblem = null;
+    let passes = () => false;
     // the items in hand: a bd process for each made one pass take minutes
     const byId = new Map(beads.map((b) => [b.id, b]));
-    try { const r = require('./daily-plan.js').claimReader(root, { bd, team: t, now, beadOf: (id) => byId.get(id) || bd.show(id) || null }); claimable = r.admits; mayTake = (b) => !r.refuses(b, { role: 'builder' }).length; goesOn = (b, taker) => { try { return r.goesOn(b, taker); } catch (err) { return false; } }; } catch (err) { claimProblem = String(err.message).split('\n')[0]; }
+    try { const r = require('./daily-plan.js').claimReader(root, { bd, team: t, now, beadOf: (id) => byId.get(id) || bd.show(id) || null }); claimable = r.admits; mayTake = (b) => !r.refuses(b, { role: 'builder' }).length; goesOn = (b, taker) => { try { return r.goesOn(b, taker); } catch (err) { return false; } }; passes = (b) => { try { return !r.refuses(b, { taker: instanceOf(b.assignee), role: 'builder' }).length; } catch (err) { return false; } }; } catch (err) { claimProblem = String(err.message).split('\n')[0]; }
     // each retired instance and the live role of this team that answers for it, or null (lib/inbox.js standIn)
     const retired = Object.fromEntries(expanded.filter((i) => i.role.retired).map((i) => [i.instance, (require('./inbox.js').standIn(t, i.instance) || {}).to || null]));
-    return { reds: red.prs, retired, roster, now, dm, staffing, chief, cap, builders, beads, ready, sessions, wakes: W.logRows(root).filter((r) => r.type === 'wake'), prs, unread, uncheckable, pm,
+    const pause = W.withA3s(root, require('./goal.js').activePause(root, { beadOf: (id) => byId.get(id) || bd.show(id) || null, maxLookups: 4 }));
+    return { pause, passes, prLimit: W.prLimitOf(t), reds: red.prs, retired, roster, now, dm, staffing, chief, cap, builders, beads, ready, sessions, wakes: W.logRows(root).filter((r) => r.type === 'wake'), prs, unread, uncheckable, pm,
       handoffs: require('./handoff.js').pending(root), messages: require('./inbox.js').pending(root), stallHours: require('./goal.js').value(root, 'stall_hours'), alive: (pid, since) => W.pidAlive(pid, { since, now }),
       live, prefix: t.prefix || null, claimable, mayTake, goesOn, claimProblem, openSteps: require('./owner-queue.js').open(root) };
   } catch (err) { return { unreadable: String(err.message).split('\n')[0] }; }

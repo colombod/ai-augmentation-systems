@@ -3715,3 +3715,46 @@ test('459t.85: a builder holding only deployed and blocked items is offered the 
   const queued = mine('ex-queued', 'open');
   assert.deepEqual(offered([deployed, blockedOne, queued], [queued, next]), busy);
 });
+
+// rv-388: the offer and the pass agree on a sent-back review, on the open pull request limit and on a stop
+const rv388 = () => {
+  const RW = require('./lib/role-watch.js');
+  const at = bwNow;
+  const mine = (id, status, extra = {}) => ({ id, status, priority: 1, labels: ['story'], metadata: {}, assignee: `dev@pc/${B2}`, created_at: iso(at - 9 * H), updated_at: iso(at - 3 * H), ...extra });
+  const next = mine('ex-next', 'open', { assignee: '' });
+  const pr = (n, bead, state = 'waiting') => ({ pr: n, state, beads: [bead], owners: [B2] });
+  const offered = (held, { reviews = [], ...more } = {}) => {
+    const ready = [...held.filter((b) => b.status === 'open'), next];
+    const beads = [...held.filter((b) => b.status !== 'open'), ...ready];
+    const wd = WD.stalls({ now: iso(at), beads, ready, sessions: bwQuiet(), reviews, ...more }).stalls.filter((x) => x.kind === 'unclaimed' && x.target === B2).map((x) => x.bead);
+    const team = RW.pass({ now: iso(at), builders: [B2], beads, ready, prs: reviews, sessions: bwQuiet(), ...more }).team;
+    return { wd, dm: team && team.kind === 'assign' ? team.pairs.map((p) => p.bead) : [] };
+  };
+  return { mine, pr, offered, free: { wd: ['ex-next'], dm: ['ex-next'] }, none: { wd: [], dm: [] } };
+};
+
+test('459t.85: a held item whose pull request has changes asked or was sent back keeps its builder busy', () => {
+  const { mine, pr, offered, free, none } = rv388();
+  const held = [mine('ex-rev', 'in_progress')];
+  for (const state of ['changes', 'sent-back']) assert.deepEqual(offered(held, { reviews: [pr('9', 'ex-rev', state)] }), none, state);
+  assert.deepEqual(offered(held, { reviews: [pr('9', 'ex-rev')] }), free);
+});
+
+test('459t.85: a builder at the team\'s limit of open pull requests is offered nothing', () => {
+  const { mine, pr, offered, free, none } = rv388();
+  const held = [mine('ex-a', 'in_progress'), mine('ex-b', 'in_progress')];
+  const two = [pr('8', 'ex-a'), pr('9', 'ex-b')];
+  assert.deepEqual(offered(held, { reviews: two }), none);
+  assert.deepEqual(offered([held[0]], { reviews: [two[0]] }), free, 'one open is under the limit');
+  assert.deepEqual(offered(held, { reviews: [two[0], { ...two[1], owners: ['builder'] }] }), free, 'another builder\'s does not count');
+});
+
+test('459t.85: an assigned item that a stop holds back frees its builder, in the offer and in the pass', () => {
+  const { mine, offered, free, none } = rv388();
+  const held = [mine('ex-held', 'open', { metadata: { area: 'import' } })];
+  const pause = { paused: false, stops: [{ trigger: 'andon:ev-ex-fail-1', area: 'import' }] };
+  assert.deepEqual(offered(held, { pause }), free);
+  // the other direction: with no stop, or where the claim check lets it start, it is the builder's next
+  assert.deepEqual(offered(held), none);
+  assert.deepEqual(offered(held, { pause, passes: () => true }), none);
+});

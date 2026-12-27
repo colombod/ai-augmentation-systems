@@ -1557,8 +1557,8 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
      For the team: every free builder (a session of it open on this host, by its role directory or its
      team's session name in `claude agents --json`; holding nothing it can move: nothing in progress of its own
      that it can go on with, and no ready item assigned to it (work that is shipped, waits for its review or
-     is on a noted blocker does not count, nor does an assigned item that waits on another bead); not stopped on
-     the usage limit) is paired with a ready, unassigned builder item of its own (a story,
+     is on a noted blocker does not count, nor does an assigned item that waits on another bead or that a stop holds back);
+     fewer open pull requests than `budget.open_prs_per_builder` (2 unless set); not stopped on the usage limit) is paired with a ready, unassigned builder item of its own (a story,
      a bug or a security bead, never another role's reality check, phase review, drift item or spike, never
      an epic or a shipped item, and only what the plan would offer: nothing whose
      criteria changed since it was made ready, with an unknown surface or no planned reality-check script,
@@ -1664,7 +1664,8 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   add a note that starts `Blocked:` (a later note that starts `Unblocked:` lifts it). A wake never names only its one stall (hjx.1.6.12).
 - **An idle builder takes the next ready item.** The idle stall above fires only when nothing at all is
   in progress. Each pass also finds every builder that holds nothing it can move (work waiting on its
-  evidence rows, on its review or on a noted blocker does not count) and whose session has been quiet more than 10 minutes, while a story,
+  evidence rows, on its review or on a noted blocker does not count; a pull request with changes asked or sent
+  back does) and has fewer open pull requests than `budget.open_prs_per_builder` (2 unless set) and whose session has been quiet more than 10 minutes, while a story,
   bug or security bead is ready, unassigned and claimable, and wakes it to claim that item, a
   different one for each idle builder. Fix work is offered first: a fix linked to a failed check or a
   stop (`metadata.fixes`, or the stop's recovery work), then security, then other bugs, then stories,

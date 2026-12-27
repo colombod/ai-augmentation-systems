@@ -730,3 +730,16 @@ test('hjx.1.6.12.1: --record names every assigned bead, not only the first', () 
   const r = RW.record(h.root, RW.pass(facts12({ now, ready, builders: four, sessions: fourLive(now), wakes: nightWakes(now) })), { bd, actor: 'dev@pc/delivery-lead' });
   assert.ok(r.noted.includes('ex-a') && r.noted.includes('ex-b'), r.noted.join(', '));
 });
+
+test('459t.85: read then pass: the open pull requests and their owners come from the review records, and the limit from the team', () => {
+  const R = require('./lib/reviews.js');
+  const root = GF.makeProject();
+  for (const [pr, bead] of [['8', 'ex-a'], ['9', 'ex-b']]) R.append(root, pr, { type: 'request', head: pr.repeat(40).slice(0, 40), owner: 'builder', reviewer: 'pr-reviewer', beads: [bead], at: NOW12 }, 'delivery-lead');
+  const store = GF.memBd([]);
+  const f = RW.read(root, { bd: { ...store, ready: () => [] }, now: NOW12, live: undefined, pulls: new Map([[8, null], [9, null]]) });
+  assert.equal(f.unreadable, undefined, f.unreadable);
+  assert.deepEqual(f.prs.map((p) => [p.pr, p.owners]), [[8, ['builder']], [9, ['builder']]]);
+  assert.equal(f.prLimit, 2);
+  assert.equal(typeof f.passes, 'function');
+  assert.ok(f.pause);
+});

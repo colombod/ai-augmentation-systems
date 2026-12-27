@@ -390,17 +390,9 @@ const typeOf = (b) => b.type || b.issue_type || null;
 // ---- the stalls ----
 // facts: { beads, ready, now, idleMinutes, stallHours, pause, openSteps, sessions, team, installed }
 // { paused?, stalls: [{ kind, key, bead?, target, line, plain, detail, prompt, due, scheduled?, wakeAt? }] }
-function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2, pause = { paused: false }, openSteps = [], sessions: list = [], team, installed = true, messages = [], handoffs = [], prs = [], reviews = [], woken = [], wakes = [], claimable = () => true, passes = () => false, starts = [], uncheckable = () => false, switchedOff = () => false, sprintInstalled, reds = [], redStopped = [], goesOn = () => false, checkCommand = 'check.js run' } = {}) {
-  const t = ms(now || new Date().toISOString());
-  if (pause && pause.paused) return { paused: pause.by || true, stalls: [] };
-  const out = [];
-  const dm = dmOf(list, team);
-  // the instances retired in team.json: no session of theirs runs again, so what they still hold is told to the
-  // Delivery Manager at once, not after stall_hours, and not only once it is in progress
-  let gone = new Set();
-  try { gone = new Set(team ? require('./manifest.js').expandInstances(team).filter((i) => i.role.retired).map((i) => i.instance) : []); } catch (err) { gone = new Set(); }
-  const retiredHolder = (b) => { const a = String((b && b.assignee) || ''); const i = a.includes('/') ? a.split('/').pop() : a; return gone.has(i) ? i : null; };
-  const waiting = new Set(openSteps.map((s) => s && s.bead).filter(Boolean));
+// What the stops of a pause hold back, for the watchdog's offer and the Delivery Manager's pass alike
+// (lib/role-watch.js). passes(b): the claim check says it may start.
+function stopHolds(pause, beads = [], passes = () => false) {
   const G = require('./gates.js');
   const stopped = new Set(((pause && pause.stops) || []).map((s) => s.area).filter(Boolean));
   const inStop = (b) => stopped.size > 0 && stopped.has(G.areaOf(b));
@@ -419,6 +411,33 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
   });
   // held by a stop: not started yet, and nothing lets it start. passes(b): the claim check says it may
   const held = (b) => Boolean(b) && b.status !== 'in_progress' && inStop(b) && !recovering(b) && !passes(b);
+  return { inStop, recovering, held };
+}
+
+// who a review record's pull request belongs to: the owners of its last send-back, else its last request
+function ownersOf(rows, req) {
+  const R = require('./reviews.js');
+  const sb = [...rows].reverse().find((r) => r.type === 'sent-back') || null;
+  const owners = sb && sb.owners && sb.owners.length ? sb.owners : req ? (req.owner ? [req.owner] : (req.authors || [])) : [];
+  return [...new Set(owners.map(R.norm))];
+}
+// a builder with this many open pull requests is offered nothing more (review.js warns past the same limit)
+const prLimitOf = (team) => { const v = team && team.budget && team.budget.open_prs_per_builder; return Number.isInteger(v) && v > 0 ? v : 2; };
+const atPrLimit = (prs, instance, limit) => prs.filter((p) => !p.unread && p.state !== 'merged' && (p.owners || []).includes(instance)).length >= limit;
+
+function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2, pause = { paused: false }, openSteps = [], sessions: list = [], team, installed = true, messages = [], handoffs = [], prs = [], reviews = [], woken = [], wakes = [], claimable = () => true, passes = () => false, starts = [], uncheckable = () => false, switchedOff = () => false, sprintInstalled, reds = [], redStopped = [], goesOn = () => false, checkCommand = 'check.js run' } = {}) {
+  const t = ms(now || new Date().toISOString());
+  if (pause && pause.paused) return { paused: pause.by || true, stalls: [] };
+  const out = [];
+  const dm = dmOf(list, team);
+  // the instances retired in team.json: no session of theirs runs again, so what they still hold is told to the
+  // Delivery Manager at once, not after stall_hours, and not only once it is in progress
+  let gone = new Set();
+  try { gone = new Set(team ? require('./manifest.js').expandInstances(team).filter((i) => i.role.retired).map((i) => i.instance) : []); } catch (err) { gone = new Set(); }
+  const retiredHolder = (b) => { const a = String((b && b.assignee) || ''); const i = a.includes('/') ? a.split('/').pop() : a; return gone.has(i) ? i : null; };
+  const waiting = new Set(openSteps.map((s) => s && s.bead).filter(Boolean));
+  const G = require('./gates.js');
+  const { inStop, recovering, held } = stopHolds(pause, beads, passes);
   // a red pull request: a handover to its author, once for each head, and to whoever has it since (the key). One of
   // a role with no session here is only named: its own host tells it.
   const redTold = [];
@@ -636,8 +655,9 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
     for (let i = 0; i < offer.length;) { if (redStops(offer[i], h)) { i += 1; continue; } const [b] = offer.splice(i, 1); if (claimable(b)) return b; }
     return null;
   };
+  const full = (h) => atPrLimit(reviews, h.instance, prLimitOf(team));
   for (const h of list.filter((s) => s && s.role === 'builder')) {
-    if (h.unread || limited.has(h.instance) || (h.waitUntil && h.waitUntil > t) || holdsWork(h)) continue;
+    if (h.unread || limited.has(h.instance) || (h.waitUntil && h.waitUntil > t) || holdsWork(h) || full(h)) continue;
     const quiet = (t - (Number.isFinite(h.lastActive) ? h.lastActive : -Infinity)) / 60000;
     if (!(quiet > ASSIGNED_IDLE_MIN)) continue;
     const b = nextOffer(h);
@@ -872,7 +892,7 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
   // not holdsWork for a Reality Checker: that counts a check it cannot move, and what it can move is asked first (waitsFor)
   const checks = (ready || []).filter((b) => b && b.status === 'open' && !b.assignee && hasLabel(b, 'reality-check') && !blocked(b) && !held(b));
   const offered = (h) => {
-    if (h.role === 'builder' && !holdsWork(h) && nextOffer(h)) return true;
+    if (h.role === 'builder' && !holdsWork(h) && !full(h) && nextOffer(h)) return true;
     if (h.role === 'reality-checker') while (checks.length) if (claimable(checks.shift(), 'reality-checker')) return true;
     return false;
   };
@@ -938,8 +958,7 @@ function reviewFacts(root) {
       if (problem || !rows.length) return null;
       const req = R.lastRequest(rows);
       const sb = [...rows].reverse().find((r) => r.type === 'sent-back') || null;
-      const owners = sb && sb.owners && sb.owners.length ? sb.owners : req ? (req.owner ? [req.owner] : (req.authors || [])) : [];
-      return { pr: String(pr), state: R.stateOf(rows, null), beads: (req && req.beads) || [], owners: [...new Set(owners.map(R.norm))], sentHead: (sb && sb.head) || (req && req.head) || null, sentBack: sb ? { id: sb.id, at: sb.at, reason: sb.reason || null, note: sb.note || null } : null };
+      return { pr: String(pr), state: R.stateOf(rows, null), beads: (req && req.beads) || [], owners: ownersOf(rows, req), sentHead: (sb && sb.head) || (req && req.head) || null, sentBack: sb ? { id: sb.id, at: sb.at, reason: sb.reason || null, note: sb.note || null } : null };
     }).filter(Boolean);
   } catch (err) { return []; }
 }
@@ -1423,4 +1442,4 @@ function wakeArgs(s, prompt, live, { prefix = null } = {}) {
   return { mode: 'resume', args: ['--resume', s.session, '-p', prompt] };
 }
 
-module.exports = { backgroundRuns, runRows, UNMOVED_TIMES, unmovedLine, openOnly, unreadLines, asksOwner, MESSAGE_CHARS, PROMPT_BYTES, shorten, FINISH_WINDOW_MS, overdueWakes, stopWake, finishStops, chiefOf, KILL_GRACE_MS, START_SLACK_MS, procReads, reviveStarts, START_SETTLE_MIN, START_FRESH_H, MANAGER_STEP, managerPrs, MANAGER_DAILY_CAP, MANAGER_MESSAGE_DAILY_CAP, ASSIGNED_DAILY_CAP, MANAGER_ASSIGNED_DAILY_CAP, reviewFacts, capsOf, ASSIGNED_IDLE_MIN, WAKE_OPENING, wakePrompt, withA3s, FRESH_ABOVE, contextOf, MESSAGE_EVERY_MS, MESSAGE_DAILY_CAP, WAKE_TIMEOUT_H, REL, P0_HOURS, WAKE_EVERY_MS, DAILY_CAP, RESET_GRACE_MIN, MIN_POLL_S, LOG_MAX_BYTES, tailRows, limitOf, waitingUntil, tightPolls, pollEvery, sessions, stalls, pollWarnings, recordAll, read, plan, wakeCommand, log, logRows, rotate, ensureDir, installedJob, installedFile, pidAlive, clock, span };
+module.exports = { stopHolds, ownersOf, prLimitOf, atPrLimit, backgroundRuns, runRows, UNMOVED_TIMES, unmovedLine, openOnly, unreadLines, asksOwner, MESSAGE_CHARS, PROMPT_BYTES, shorten, FINISH_WINDOW_MS, overdueWakes, stopWake, finishStops, chiefOf, KILL_GRACE_MS, START_SLACK_MS, procReads, reviveStarts, START_SETTLE_MIN, START_FRESH_H, MANAGER_STEP, managerPrs, MANAGER_DAILY_CAP, MANAGER_MESSAGE_DAILY_CAP, ASSIGNED_DAILY_CAP, MANAGER_ASSIGNED_DAILY_CAP, reviewFacts, capsOf, ASSIGNED_IDLE_MIN, WAKE_OPENING, wakePrompt, withA3s, FRESH_ABOVE, contextOf, MESSAGE_EVERY_MS, MESSAGE_DAILY_CAP, WAKE_TIMEOUT_H, REL, P0_HOURS, WAKE_EVERY_MS, DAILY_CAP, RESET_GRACE_MIN, MIN_POLL_S, LOG_MAX_BYTES, tailRows, limitOf, waitingUntil, tightPolls, pollEvery, sessions, stalls, pollWarnings, recordAll, read, plan, wakeCommand, log, logRows, rotate, ensureDir, installedJob, installedFile, pidAlive, clock, span };
