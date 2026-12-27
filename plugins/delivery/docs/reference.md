@@ -1131,9 +1131,10 @@ asked to verify (R-22, R-23, R-24; D3).
     as the role. Rewording an action, an expect or the pass rule, adding a step with no command,
     dropping a command or refining another criterion is not such a change. `run-record` stamps each row
     with `run_steps`, a hash per step of only that. Rows from before the stamp are read from their
-    captures, which `verify-run.js` opens with the command it ran and the criterion and step, pinned by
+    captures, which `verify-run.js` opens with the command it ran, the criterion and step and the match, pinned by
     the row's `capture.sha256`: a capture changed since, or one whose path resolves outside
-    `.delivery/evidence/artifacts/`, is not read, and only a changed command of the same step counts.
+    `.delivery/evidence/artifacts/`, is not read, and only a changed command or match (or match mode,
+    where both captures name one) of the same step counts.
     The pass needs a time later than the failed row's, read as dates. Then the pass on that same build
     closes it, with the fix bead linked as above, merged or not;
   - for `ci:main`, any required workflow still red (every one that went red must be green again), or a
