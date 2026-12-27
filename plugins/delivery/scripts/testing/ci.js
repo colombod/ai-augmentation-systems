@@ -3,11 +3,12 @@
 // that a builder's run before a push is the same (the delivery-tests workflow calls this and runs no test itself).
 //   the seal check, where this is not already inside a seal (from inside one it cannot be made);
 //   the whole suite through run-tests.js with the clock as it is (now);
-//   the whole suite again 45 days from now (ahead), so always in another month: a test that writes the current month into
-//     a path or a fixture fails the day it is written, not on the 1st of the next month on every branch at once;
-//   the whole suite from a copy laid out as an install (installed-copy.js).
-// With no option it is all of them, one after the other, about 35 minutes on four cores: a builder's run. GitHub shares
-// them between two jobs, --clock both and --installed. Files that are named run once, with the clock ahead.
+//   the whole suite again from a copy laid out as an install (installed-copy.js) and 45 days from now (ahead), so always in
+//     another month: a test that writes the current month into a path or a fixture fails the day it is written, not on the
+//     1st of the next month on every branch at once. One run for both: the few tests a copy leaves out read the repository
+//     and no date (installed-skips.json).
+// With no option it is all of them, one after the other, about 24 minutes on four cores: a builder's run. GitHub shares
+// them between two jobs, --clock now and --installed. Files that are named run once, with the clock ahead.
 // ci.js --outside runs only what has to be outside a seal: check.js, which seals the rest, runs that first. With
 // --runner-file=<file> it writes itself there as run-tests.js does, so that its turn is held while it runs
 // (lib/run-queue.js).
@@ -26,10 +27,11 @@ const at = (name) => path.join(__dirname, name);
 // [{ args, clock }]: what node is run with
 function stepsOf(argv, { now = new Date(), sealed = Boolean(process.env.DELIVERY_SEAL_ACTIVE) } = {}) {
   const outside = [{ args: [at('seal-check.js')], timeout: OUTSIDE_MS }];
-  const installed = [{ args: [at('run-tests.js'), '--installed'] }];
-  if (argv.length === 1 && argv[0] === '--installed') return installed;
   if (argv[0] === '--outside' && argv.slice(1).every((a, i) => !i && a.startsWith(RUNNER_FILE))) return outside;
-  let which = argv.length ? 'ahead' : 'both';
+  const ahead = `${new Date(now.getTime() + AHEAD_DAYS * 86400e3).toISOString().slice(0, 10)}T12:00:00Z`;
+  const installed = [{ clock: ahead, args: [at('run-tests.js'), '--installed', '--clock', ahead] }];
+  if (argv.length === 1 && argv[0] === '--installed') return installed;
+  let which = argv.length ? 'ahead' : 'now';
   const files = [];
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--clock') which = argv[++i];
@@ -37,7 +39,6 @@ function stepsOf(argv, { now = new Date(), sealed = Boolean(process.env.DELIVERY
     else files.push(argv[i]);
   }
   if (!['ahead', 'now', 'both'].includes(which)) throw new Error(USAGE);
-  const ahead = `${new Date(now.getTime() + AHEAD_DAYS * 86400e3).toISOString().slice(0, 10)}T12:00:00Z`;
   const run = (clock) => ({ clock, args: [at('run-tests.js'), ...(clock === 'now' ? [] : ['--clock', clock]), ...files] });
   return [
     ...(files.length || sealed ? [] : outside),
