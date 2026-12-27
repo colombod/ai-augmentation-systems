@@ -732,17 +732,20 @@ test('deploy: not recorded as deployed until the command is named; the wake and 
   const set = (words, like, services) => TR.setDeploy(s.root, words, { like, services });
   assert.match(set('docker compose up', 'docker compose build').out, /words|does not match that command/);
   assert.match(set('docker compose up', undefined).out, /give --like/);
-  // --like is the line the project types: a line without the words asks for other words, and the words are never offered back
-  const other = set('docker compose up', 'make up', 'capture').out;
-  assert.match(other, /^team-role: like: --like is the line the project really types.*does not hold the words.*change the words/s);
-  assert.doesNotMatch(other, /--like '|sh -c/);
-  assert.doesNotMatch(set('docker compose up', 'docker compose build').out, /--like '|sh -c/);
+  // one message for a line that does not match: no cause is guessed and nothing it prints passes when given back
+  const NO = /^team-role: like: The words do not match that line, so a deploy typed that way would not be checked\. --like is the line the project really types \(not a dry run\)/;
+  const printed = (out) => [...out.matchAll(/`([^`]+)`|"([^"]+)"|'([^']+)'/g)].map((m) => m[1] || m[2] || m[3]);
+  const script = 'sh scripts/update.sh --apply';
+  for (const like of ['make up', 'git show origin/main:scripts/update.sh | sh', `${script} --dry-run`, 'sh --apply scripts/update.sh']) {
+    const out = set(script, like).out;
+    assert.match(out, NO, like);
+    for (const back of printed(out)) assert.match(set(script, back).out, NO, back);
+  }
   assert.match(set('docker compose up', 'docker compose up db', 'capture').out, /only services other than capture/);
-  const piped = set('sh scripts/update.sh', 'git show origin/main:scripts/update.sh | sh').out;
-  assert.match(piped, /names scripts\/update\.sh, in a form the gate cannot read.*sh -c "\$s" scripts\/update\.sh/s);
-  assert.doesNotMatch(piped, /--like '/);
   const fetched = 'bash -c "$s" scripts/update.sh';
-  assert.match(set(fetched, fetched).out, /the words are the script's name: give 'scripts\/update\.sh' as the words/);
+  const own = set(fetched, fetched).out;
+  assert.match(own, /the words are the script's name: give 'scripts\/update\.sh' as the words/);
+  for (const back of printed(own)) assert.equal(set(fetched, back).code, 1, back);
   assert.match(set('docker', 'docker compose up').out, /bare program name/);
   assert.match(set('a\nb', 'a b').out, /on one line/);
   assert.equal(set('docker compose up', CHAIN, 'capture,mcp').code, 0);

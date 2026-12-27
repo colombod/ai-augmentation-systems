@@ -38,21 +38,15 @@ function deploysIn(command, list) {
   const calls = [...read.calls, ...read.handed].filter((words) => !dryRun({ command: lineOf(words) }));
   return list.filter((e) => calls.some((words) => matches(words, e)));
 }
-// why --like, the line the project types to deploy, does not show that the words are held, for set-deploy to say. It
-// never gives the words back as a line to pass: that would pass and leave the real deploy unheld.
+// why --like does not show that the words are held, for set-deploy to say: only what is certain, with no cause guessed
+// and no line that passes when given back, which would leave the real deploy unheld
 function unmatched(entry, like) {
   const { readCalls } = require('../../hooks/scripts/gate-commands.js');
   const [fetched] = readCalls(entry.words).handed;
   if (fetched) return `the words are the script's name: give '${fetched[0]}' as the words, and as --like the line the project really types`;
-  const start = '--like is the line the project really types to deploy.';
-  if (!like) return `${start} None was given, so give --like`;
-  const never = `${start} "${entry.words}" does not match it, so it would never be checked:`;
-  if (entry.services && deploysIn(like, [{ words: entry.words }]).length) return `${never} it starts only services other than ${entry.services.join(', ')}, so change --services`;
-  const [first, ...rest] = program(entry.words.split(/\s+/));
-  const held = (w) => new RegExp(`(^|[^\\w.-])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\w.-])`).test(like);
-  if (![name(first), ...rest].every(held)) return `${never} that line does not hold the words, so change the words to ones it holds`;
-  if (/\.sh$/.test(first)) return `${never} it names ${first}, in a form the gate cannot read. Where the script's text is fetched first, the gate reads s=$(<the fetch>) && sh -c "$s" ${first}; a text piped or redirected into a shell is not read`;
-  return `${never} the gate cannot read that line as a run of them (a dry run, a command only printed, or a program or word held in a variable)`;
+  if (!like) return 'no --like was given: give --like, the line the project really types to deploy';
+  if (entry.services && deploysIn(like, [{ words: entry.words }]).length) return `that line starts only services other than ${entry.services.join(', ')}, so it would not be checked: change --services`;
+  return 'The words do not match that line, so a deploy typed that way would not be checked. --like is the line the project really types (not a dry run); give as words the program or script it runs and the words that follow, in the order they stand. If it still does not match, type the deploy as a plain command, `sh <script> <arguments>`, and name the script.';
 }
 // whether team.json's value is one of the forms above
 const valid = (v) => v === 'merge' || v === 'none' || (Array.isArray(v) && v.length > 0 && v.every((e) => e && typeof e.words === 'string' && e.words.trim() && !/[\r\n]/.test(e.words)
