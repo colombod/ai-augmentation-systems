@@ -532,7 +532,9 @@ again. For a step declared `installed` or `both`, a runner whose own copy is at 
 one records nothing and uses up no try: update and restart an older copy, or record the deploy again at what is
 live now (never at an older commit), and every criterion is checked again. "Installed" means this plugin only where
 the product checked is the one that makes it; for another product it reads `not known`. What cannot
-be told reads `not known`; rows from before read `where it ran: not recorded` and count as before.
+be told reads `not known`; rows from before read `where it ran: not recorded` and count as before. A row recorded by
+hand (no runner made it) says `recorded by hand on this machine (<host>)`, the host `team.json` names for whoever
+recorded it, which is not a claim about where the step ran; with no host named there it says that, and for whom.
 
 **Command-line surfaces.** A surface declared with `"command_line": true` (a CLI, a library, a service
 driven by commands) has no screen, so the Reality Checker checks it with
@@ -827,7 +829,9 @@ divergence, otherwise warn (R-14, R-15, R-16, R-18; D4).
   Rules the roles keep, which nothing refuses: only the Delivery Manager removes the `spike` label, and no one, the
   Delivery Manager included, deletes a spike while an open story rests on its assumption.
 - **What observes an assumption.** `assumptions.js probe <spike> --host <where> --observed '<what was
-  seen>' --artifact <capture>` appends a probe row to the spike's evidence chain. An `external-host`
+  seen>' --artifact <capture>` appends a probe row to the spike's evidence chain. A probe row is typed by hand, so it also names the
+  machine it was recorded on (the host `team.json` gives that role), or why none is named; `probe`, `observe`,
+  `refute` and `list` say it. An `external-host`
   assumption is observed only by the Reality Checker's probe in the real host (the script refuses another role), never
   through a twin. Other kinds may also be probed locally by a builder holding the spike or the Spike
   Researcher. `assumptions.js observe|refute <A-n> --evidence <ev-id>` (Product or Delivery Manager,

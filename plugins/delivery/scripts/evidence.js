@@ -92,7 +92,10 @@ function syncVerified(store, bead, inp, { root, again = false } = {}) {
 // which machine a row ran on and what ran, in plain words; a row from before these were recorded says so
 function whereText(row) {
   if (row.machine === undefined) return 'where it ran: not recorded';
-  return `${row.machine === 'not known' ? 'machine not known' : `ran on this machine (${row.machine})`}; what ran: ${row.ran}; planned as ${row.planned_as}`;
+  const rest = `what ran: ${row.ran}; planned as ${row.planned_as}`;
+  const byHand = G.byHandText(row);
+  if (byHand) return `${byHand}; ${rest}`;
+  return `${row.machine === 'not known' ? 'machine not known' : `ran on this machine (${row.machine})`}; ${rest}`;
 }
 
 function doneText(d) {
@@ -298,7 +301,7 @@ function run(argv, { cwd = process.cwd(), env = process.env, bd, storeFor, now, 
   // R-33: a criterion verified on the surface counts from the Reality Checker's run, or on the owner's record
   if (a.record) { const { bad } = citedRecord(who, bead, a.record, verifyRecord, store); if (bad) return refuse(bad); }
   if (!why && !via && !a.record && G.byRealityCheck(c, inp.surface)) { why = `criterion ${c.n} is verified by a reality check (R-33): reality-check.js plan ${id}, then the Reality Checker runs it; or cite the owner's record (--record dec-...)`; gate = 'R-33'; }
-  const row = record(store, who.root, id, { type: 'row', criterion: c.n, criterion_hash: G.criterionHash(c), result: a.result, surface: a.surface, tuple: observed, sha: a.sha, run: a.run || null, by, actor, at, arm: why ? 'side' : 'main', machine: 'not known', ran: 'not known', planned_as: 'not known', ...((via && via.where) || {}), ...(why ? { why } : {}), ...(a.record ? { record: a.record } : {}), ...(via ? { via: via.by, capture: via.capture, observed_version: via.observed_version, ...(via.step_hash ? { step_hash: via.step_hash } : {}), ...(via.overrides && via.overrides.length ? { dry_run_overrides: via.overrides } : {}) } : {}) }, m.evidence_head);
+  const row = record(store, who.root, id, { type: 'row', criterion: c.n, criterion_hash: G.criterionHash(c), result: a.result, surface: a.surface, tuple: observed, sha: a.sha, run: a.run || null, by, actor, at, arm: why ? 'side' : 'main', machine: 'not known', ran: 'not known', planned_as: 'not known', ...((via && via.where) || {}), ...(via && via.where && via.where.machine !== undefined ? {} : G.recordedOn(who)), ...(why ? { why } : {}), ...(a.record ? { record: a.record } : {}), ...(via ? { via: via.by, capture: via.capture, observed_version: via.observed_version, ...(via.step_hash ? { step_hash: via.step_hash } : {}), ...(via.overrides && via.overrides.length ? { dry_run_overrides: via.overrides } : {}) } : {}) }, m.evidence_head);
   if (why) return { ...refuse(`not verification of ${id} (${gate}): ${why}. Kept as side arm ${row.id}.`), row };
   const d = syncVerified(store, bead, { ...inp, rows: [...inp.rows, row] });
   const note = inp.noSurface ? '\nwarning: the story declares no customer surface, so the surface was not checked (R-09)' : '';
