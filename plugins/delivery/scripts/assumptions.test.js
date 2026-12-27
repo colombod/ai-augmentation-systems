@@ -696,3 +696,21 @@ test('before check: the recorded merges are the commits a revert may take back',
   assert.deepEqual(BC.mergedCommits(root), ['a'.repeat(40)]);
 });
 
+
+test('a probe row is recorded by hand: it names the machine team.json gives the recorder, or says why not (459t.80)', () => {
+  const t = setup([A8()]);
+  const host = 'buildbox';
+  t.team.roles = [...t.team.roles.filter((r) => r.id !== 'reality-checker'), { id: 'reality-checker', host }];
+  const p = observeAndAck(t);
+  assert.equal(p.row.recorded_on, host);
+  assert.match(p.out, new RegExp(`recorded by hand on this machine \\(${host}\\)`));
+  assert.match(t.run('product-manager', ['list']).out, new RegExp(`evidence ${p.row.id}, recorded by hand on this machine \\(${host}\\); owner`));
+  assert.match(t.run('product-manager', ['observe', 'A-8', '--evidence', p.row.id]).out, new RegExp(`observed \\(${p.row.id}, recorded by hand on this machine \\(${host}\\)\\)`));
+
+  delete t.team.roles.find((r) => r.id === 'reality-checker').host;
+  const q = t.rcProbe('a second look');
+  assert.equal(q.row.recorded_on, undefined);
+  assert.equal(q.row.no_machine, 'recorded by hand, and team.json names no host for reality-checker');
+  assert.match(q.out, /no machine declared: recorded by hand, and team\.json names no host for reality-checker/);
+  assert.match(t.run('product-manager', ['refute', 'A-8', '--evidence', q.row.id]).out, /refuted \(ev-\S+, no machine declared: /);
+});
