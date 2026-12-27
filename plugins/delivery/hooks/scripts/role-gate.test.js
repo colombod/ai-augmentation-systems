@@ -628,6 +628,25 @@ test('deploy: what counts as the named command, and what does not', () => {
   assert.ok(!D.deploysIn(CHAIN, 'merge').length && !D.deploysIn(CHAIN, 'none').length && !D.deploysIn(CHAIN, undefined).length);
 });
 
+test('deploy: a named script handed to a shell -c whose text cannot be read is that deploy', () => {
+  const list = [{ words: 'sh scripts/update.sh' }, { words: './deploy.sh' }];
+  const hit = (c) => D.deploysIn(c, list).map((e) => e.words).join();
+  for (const c of ['s=$(git show origin/main:scripts/update.sh) && sh -c "$s" scripts/update.sh', 'sh -c "$s" scripts/update.sh --apply',
+    'bash -ec "${s}" ./scripts/update.sh', 'timeout 600 dash -c "$(cat /tmp/x)" scripts/update.sh', 'zsh -c -- "$s" update.sh',
+    'cd x && bash -lc \'sh -c "$s" scripts/update.sh\'']) assert.equal(hit(c), 'sh scripts/update.sh', c);
+  for (const c of ['sh -c "$x"', 'sh -c "$x" sh ./deploy.sh', 'sh -c "$x" other.sh scripts/update.sh', 'sh -c \'echo ok\' scripts/update.sh',
+    'sh -c "cat $x" ./deploy.sh', 'sh -c "$s" scripts/update.sh --dry-run', 'sh -n -c "$s" scripts/update.sh', 'DRY_RUN=1 sh -c "$s" scripts/update.sh',
+    'eval "$s" scripts/update.sh']) assert.equal(hit(c), '', c);
+  assert.equal(hit('sh -c \'./deploy.sh now\' x'), './deploy.sh', 'text that can be read is read');
+  const s = seat();
+  teamWith(s, list);
+  s.pause('paused');
+  const line = 's=$(git show origin/main:scripts/update.sh) && sh -c "$s" scripts/update.sh';
+  assert.match(bash(s, line, 'Install'), /^no deploy now: the owner's pause is in force/);
+  assert.match(stubbed(s).bash('builder-1', line), /no deploy now/);
+  assert.equal(bash(s, 'sh -c "$x"', 'Run it'), null);
+});
+
 test('deploy: refused under the pause, goes ahead as a way back said in the description, and is recorded', () => {
   const s = seat();
   teamWith(s, NAMED);
@@ -713,6 +732,9 @@ test('deploy: not recorded as deployed until the command is named; the wake and 
   const set = (words, like, services) => TR.setDeploy(s.root, words, { like, services });
   assert.match(set('docker compose up', 'docker compose build').out, /words|does not match that command/);
   assert.match(set('docker compose up', undefined).out, /give --like/);
+  assert.match(set('docker compose up', 'sh -c "$s"').out, /does not match that command.*--like 'docker compose up'/s);
+  assert.match(set('docker compose up', 'docker compose up db', 'capture').out, /--like 'docker compose up capture'/);
+  assert.match(set('sh -c "$s"', 'sh -c "$s"').out, /does not match that command.*sh -c "\$s" <script>/s);
   assert.match(set('docker', 'docker compose up').out, /bare program name/);
   assert.match(set('a\nb', 'a b').out, /on one line/);
   assert.equal(set('docker compose up', CHAIN, 'capture,mcp').code, 0);

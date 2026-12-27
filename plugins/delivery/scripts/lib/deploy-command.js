@@ -2,7 +2,8 @@
 // command line holds one. The value is a list of { words, services? }, or "merge" (merging is the deploy, and the merge
 // gate holds it) or "none". The role gate asks before a deploy whether the owner's pause holds (hooks/scripts/role-gate.js).
 // A match: a call whose program has the first word's name and whose other words follow in order, whatever stands between.
-// npx <program> is read as the program, a shell running a script as the script; a dry run is no deploy. With services
+// npx <program> is read as the program, a shell running a script as the script, and so is the name after a
+// shell -c whose text is not written out (sh -c "$s" scripts/update.sh); a dry run is no deploy. With services
 // named, a call that names other ones only is no deploy. It reads the command as written: it prevents a mistake, not intent.
 const path = require('path');
 
@@ -33,7 +34,8 @@ function deploysIn(command, list) {
   const { readCalls, lineOf } = require('../../hooks/scripts/gate-commands.js');
   const { dryRun } = require('./check-command.js');
   if (/^dry/i.test(dryRun({ command }) || '')) return []; // DRY_RUN=1 in front
-  const calls = readCalls(command).calls.filter((words) => !dryRun({ command: lineOf(words) }));
+  const read = readCalls(command);
+  const calls = [...read.calls, ...read.handed].filter((words) => !dryRun({ command: lineOf(words) }));
   return list.filter((e) => calls.some((words) => matches(words, e)));
 }
 // whether team.json's value is one of the forms above
