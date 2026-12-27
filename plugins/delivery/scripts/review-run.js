@@ -264,21 +264,48 @@ function namedTest(pr, c, names, { team, env, spawn, out, err, platform, emit })
   return code;
 }
 
-// The last change of team.json's test_command in the plan's repository, whoever made it and however, as a line for the
-// review, or null. Without history to read there is none.
-function commandChanged(roleDir) {
+// What the plan's repository says of the last change of team.json's test_command, as a line for the review: the value this
+// run uses against each committed one, newest first along the main line, to the first that differs, however it came there.
+// null: never changed. A history that ends before a different value and may be cut short, or cannot be read, tells nothing.
+const VERSIONS = 200; // read in one git call
+const HISTORY_MS = 10e3;
+function commandChanged(roleDir, team) {
+  const valueOf = (t) => (t && typeof t.test_command === 'string' && t.test_command.trim()) || 'none set';
+  // a control or direction character is shown by its number
+  const show = (v) => JSON.stringify(v).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (x) => [...Array(x.length)].map((_, k) => `\\u${x.charCodeAt(k).toString(16).padStart(4, '0')}`).join(''));
+  const now = valueOf(team);
+  const unknown = `the test command is ${show(now)}, and whether it was changed cannot be told: the history of the plan's repository is cut short or was not read`;
   try {
     const { project_root: root } = JSON.parse(fs.readFileSync(path.join(roleDir, '.delivery-role.json'), 'utf8'));
-    const git = (...a) => { const r = spawnSync('git', ['-C', root, ...a], { env: cleanEnv(process.env), encoding: 'utf8', timeout: 5000, maxBuffer: 16 * 1024 * 1024 }); return r.status === 0 ? r.stdout : null; };
+    const until = Date.now() + HISTORY_MS;
+    const git = (args, input) => {
+      const r = spawnSync('git', ['-C', root, ...args], { env: cleanEnv(process.env), input, timeout: Math.max(1, until - Date.now()), maxBuffer: 256 * 1024 * 1024 });
+      if (r.error || r.status !== 0) throw new Error('git gave no answer');
+      return r.stdout;
+    };
     const file = '.delivery/team/team.json';
-    const at = (commit) => { const t = git('show', `${commit}:./${file}`); return t === null ? null : JSON.parse(t).test_command || 'none set'; };
-    for (const l of (git('log', '-20', '-G"test_command"', '--format=%h %cs', '--', file) || '').split('\n').filter(Boolean)) {
-      const [commit, day] = l.split(' ');
-      const [was, now] = [at(`${commit}^`), at(commit)];
-      if (was !== null && was !== now) return `the test command was last changed on ${day} (commit ${commit} of the plan's repository): from ${JSON.stringify(was)} to ${JSON.stringify(now)}`;
+    const commits = git(['log', '--first-parent', '--format=%h %cs', '--', file]).toString().split('\n').filter((l) => /^[0-9a-f]+ \S+$/.test(l)).map((l) => l.split(' '));
+    let since = null; // the oldest commit that has today's command
+    for (let i = 0; i < commits.length; i += VERSIONS) {
+      const some = commits.slice(i, i + VERSIONS);
+      const text = git(['cat-file', '--batch'], some.map(([c]) => `${c}:./${file}\n`).join(''));
+      let at = 0;
+      for (const commit of some) {
+        const end = text.indexOf(10, at);
+        const size = /^\S+ blob (\d+)$/.exec(text.toString('utf8', at, end));
+        at = end + 1;
+        if (!size) continue; // not there in that commit
+        const body = text.toString('utf8', at, at + Number(size[1]));
+        at += Number(size[1]) + 1;
+        let was;
+        try { was = valueOf(JSON.parse(body)); } catch (e) { continue; } // nobody could read that one
+        if (was === now) { since = commit; continue; }
+        return since ? `the test command was last changed on ${since[1]} (commit ${since[0]} of the plan's repository): from ${show(was)} to ${show(now)}`
+          : `the test command was changed and that change is not committed in the plan's repository: from ${show(was)} to ${show(now)}`;
+      }
     }
-  } catch (e) { /* no history */ }
-  return null;
+    return since && git(['rev-parse', '--is-shallow-repository']).toString().trim() === 'false' ? null : unknown;
+  } catch (e) { return unknown; }
 }
 
 function test(pr, names, ctx) {
@@ -292,7 +319,7 @@ function test(pr, names, ctx) {
   // it was, and the review must quote what it actually ran
   const sha = headOf(c, spawn, env);
   out(`review-run: ${t.command} (${t.source}) in review/pr-${pr} at ${sha}`);
-  const changed = commandChanged(roleDir);
+  const changed = commandChanged(roleDir, team);
   if (changed) out(`review-run: ${changed}`);
   const clean = unchanged(c, spawn, env);
   // one whole run at a time on this host (lib/run-queue.js); a run inside a seal is part of the run that made it

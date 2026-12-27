@@ -88,7 +88,8 @@ function scriptsIn(command) {
 // choose tests by file, and a command that ignored the names would run everything under their label.
 // A command ready to fill in: the values are checked before they are written (team-role.js).
 const SETTER = path.join(__dirname, '..', 'team-role.js');
-const NAMED_FIX = `this product does not say how its named test files run ("test_files_command" and "test_files" in team.json). The Delivery Manager sets both with this one command, not the reviewer:\n  node ${/\s/.test(SETTER) ? `"${SETTER}"` : SETTER} set-named-tests --command '<command that runs named test files, install step included>' --files '<pattern of the test files>'\nA language with no test files to name keeps the whole suite: review-run.js test <pr>\n`;
+const NAMED_HOW = `node ${/\s/.test(SETTER) ? `"${SETTER}"` : SETTER} set-named-tests --command '<command that runs named test files, install step included>' --files '<pattern of the test files>'`;
+const NAMED_FIX = `this product does not say how its named test files run ("test_files_command" and "test_files" in team.json). The Delivery Manager sets both with this one command, not the reviewer:\n  ${NAMED_HOW}\nA language with no test files to name keeps the whole suite: review-run.js test <pr>\n`;
 
 // This plugin's own runner takes named files, and so does ci.js, which runs it. A test command that is exactly one of
 // them needs no setting.
@@ -133,6 +134,13 @@ function namedTestsOf(team, dir) {
   }
   return { problem: NAMED_FIX };
 }
+// whether a reviewer can name test files for this team: it is set, or the command is this plugin's own, with the runner that
+// takes names beside it (files: the product's)
+const takesNames = (team, files) => {
+  if (team.test_files_command && team.test_files) return true;
+  const own = OWN_COMMAND.exec(String(team.test_command).trim());
+  return Boolean(own) && !team.test_files_command && !team.test_files && files.includes(path.posix.normalize(path.posix.join(path.posix.dirname(own[1]), 'run-tests.js')));
+};
 // "**/" is any number of folders, "*" and "?" stay inside one
 function globToRegExp(glob) {
   const body = glob.replace(/\*\*\/|\*\*|\*|\?|[.+^${}()|[\]\\]/g, (m) => (m === '**/' ? '(?:[\\s\\S]*/)?' : m === '**' ? '[\\s\\S]*' : m === '*' ? '[^/]*' : m === '?' ? '[^/]' : `\\${m}`));
@@ -194,4 +202,4 @@ function testsReported(output, files = []) {
   return null;
 }
 
-module.exports = { testCommandOf, scriptsIn, OUTSIDE, outsideOf, ECOSYSTEMS, FIX, namedTestsOf, DOC, isTestFile, testsReported, runnerProblem, NAMED_FIX, OWN_RUNNER };
+module.exports = { testCommandOf, scriptsIn, OUTSIDE, outsideOf, ECOSYSTEMS, FIX, namedTestsOf, takesNames, NAMED_HOW, DOC, isTestFile, testsReported, runnerProblem, NAMED_FIX, OWN_RUNNER };

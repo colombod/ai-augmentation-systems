@@ -92,10 +92,19 @@ function writeRoot(cwd, { project } = {}) {
   return { root: findProjectRoot(cwd), clone: false };
 }
 
-// The role a role directory's marker names, or another field of it; null outside one.
-function markerRole(cwd, field = 'role') {
+// The role a role directory's marker names; null outside one.
+function markerRole(cwd) {
   const rd = roleDirOf(cwd);
-  try { return rd ? JSON.parse(fs.readFileSync(path.join(rd, '.delivery-role.json'), 'utf8'))[field] : null; } catch (e) { return null; }
+  try { return rd ? JSON.parse(fs.readFileSync(path.join(rd, '.delivery-role.json'), 'utf8')).role : null; } catch (e) { return null; }
+}
+
+// The role session that runs this command, read from the processes above it, else the role folder it is started in:
+// { dir, role, instance }, or null
+function seatOf(cwd) {
+  try { const id = require('./lib/session-identity.js').identify(); if (id.kind === 'role') return { dir: id.roleDir, role: id.roleId, instance: id.instance }; } catch (e) { /* the folder says it */ }
+  const dir = roleDirOf(cwd);
+  if (!dir) return null;
+  try { const m = JSON.parse(fs.readFileSync(path.join(dir, '.delivery-role.json'), 'utf8')); return { dir, role: m.role, instance: m.instance }; } catch (e) { return { dir }; }
 }
 
 // The shared project a role session belongs to, from its marker; null outside one.
@@ -127,12 +136,15 @@ function writeManifest(projectRoot, { team, hosts, rel = TEAM_REL }, { line, sub
   if (problems.length) return { code: 1, out: `team-role: the change would make ${file} invalid:\n  ${problems.join('\n  ')}` };
   if (dryRun) return { code: 0, out: line.split('\n').map((l) => `team-role: would ${l}`).join('\n') };
   const done = line.split('\n').map((l) => `team-role: ${l.replace(/^(\w+)/, (v) => PAST[v] || v)}`).join('\n');
+  const was = fs.readFileSync(path.join(projectRoot, rel));
   fs.writeFileSync(path.join(projectRoot, rel), `${JSON.stringify(rel === TEAM_REL ? team : hosts, null, 2)}\n`);
   try {
     execFileSync('git', ['-C', projectRoot, 'add', '--', rel], { stdio: 'pipe' });
     execFileSync('git', ['-C', projectRoot, 'commit', '-q', '-m', `${subject} (team-role.js)`, ...(body ? ['-m', body] : []), '--', rel], { stdio: 'pipe' });
   } catch (err) {
-    return { code: 1, out: `${done}, but the commit failed: ${String(err.stderr || err.message).trim().slice(0, 300)}` };
+    fs.writeFileSync(path.join(projectRoot, rel), was);
+    try { execFileSync('git', ['-C', projectRoot, 'reset', '-q', '--', rel], { stdio: 'pipe' }); } catch (e) { /* the file itself is as it was */ }
+    return { code: 1, out: `team-role: nothing was changed, since the commit failed: ${String(err.stderr || err.message).trim().slice(0, 300)}` };
   }
   // a retired role has no folder to prepare: a session of it still open is ended by whoever may, and the upgrade then
   // takes the plugin out of the folder it had
@@ -439,19 +451,24 @@ function setNamedTests(projectRoot, command, patterns, { roleDir, dryRun, clone 
 
 // set-test-command: the command, its time limit, or both. What it was is written in the commit, with who changed it, since
 // a review and a push stand on it; the next review says so too (review-run.js).
+const COMMAND_MAX = 500;
+const MINUTES_MAX = 1440; // a day
 function setTestCommand(projectRoot, command, { minutes, by, roleDir, dryRun, clone = false, direct = false, listFiles = productFiles } = {}) {
   const c = command === undefined ? undefined : String(command).trim();
-  if (c !== undefined && (!c || /[\r\n\0]/.test(c) || /^<.*>$/.test(c))) return refuse('command', 'give the one line that runs the whole suite from the repository\'s root on a fresh clone, install step included, such as "npm ci && npm test"');
-  if (minutes !== undefined && !(/^\d+$/.test(minutes) && Number(minutes) > 0)) return refuse('timeout-minutes', `"${minutes}" is not a whole number of minutes above 0`);
+  if (c !== undefined && (!c || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(c) || /^<.*>$/.test(c))) return refuse('command', 'give the one line, without control or hidden characters, that runs the whole suite from the repository\'s root on a fresh clone, install step included, such as "npm ci && npm test"');
+  if (c !== undefined && c.length > COMMAND_MAX) return refuse('command', `it has ${c.length} characters, at most ${COMMAND_MAX} characters are taken: put the steps in a script of the product and name that`);
+  if (minutes !== undefined && !(/^\d+$/.test(minutes) && Number(minutes) >= 1 && Number(minutes) <= MINUTES_MAX)) return refuse('timeout-minutes', `"${minutes}" is not a whole number of minutes from 1 to ${MINUTES_MAX}`);
   const urlOf = (team) => require('./review-run.js').productUrl(team, roleDir || projectRoot);
-  const { scriptsIn, isTestFile } = require('./lib/test-command.js');
+  const { scriptsIn, isTestFile, takesNames, NAMED_HOW } = require('./lib/test-command.js');
   const scripts = c === undefined ? [] : scriptsIn(c);
   const url = scripts.length ? urlOf(readTeam(projectRoot).team) : null;
+  let files = [];
   if (scripts.length) {
     if (!url) return refuse('command', 'the product repository is not known, so the script it names cannot be checked: set "product_url" in team.json (start.js --product-repo)');
     const product = listFiles(url);
     if (product.problem) return refuse('command', `the product could not be read to check the script it names (${product.problem})`);
-    const gone = scripts.find((p) => !product.files.some((f) => f === p || f.startsWith(`${p.replace(/\/$/, '')}/`) || isTestFile(f, [p])));
+    files = product.files;
+    const gone = scripts.find((p) => !files.some((f) => f === p || f.startsWith(`${p.replace(/\/$/, '')}/`) || isTestFile(f, [p])));
     if (gone) return refuse('command', `${gone} is not in the product's main branch`);
   }
   return locked(projectRoot, () => {
@@ -461,8 +478,11 @@ function setTestCommand(projectRoot, command, { minutes, by, roleDir, dryRun, cl
     const line = [next.test_command === team.test_command ? null : `set the test command from ${JSON.stringify(team.test_command || 'none set')} to ${JSON.stringify(c)}`,
       next.test_timeout_minutes === team.test_timeout_minutes ? null : `set the time limit of a test run from ${team.test_timeout_minutes || '60 (the default)'} to ${next.test_timeout_minutes} minutes`].filter(Boolean).join('\n');
     if (!line) return { code: 1, out: 'team-role: the test command and its time limit already are as asked; nothing to change' };
-    return writeTeam(projectRoot, next, hosts,
+    const r = writeTeam(projectRoot, next, hosts,
       { line, subject: 'team: the test command', body: `${line}\nBy ${by || 'a session outside every role'}`, branch: 'test-command', dryRun, clone, direct, next: 'builders and reviewers run it once it is in the shared project' });
+    // a reviewer who breaks a line runs the test files it touches alone
+    if (r.code === 0 && !dryRun && c !== undefined && !takesNames(next, files)) r.out += `\nteam-role: a reviewer cannot run single test files yet, since this command does not say how. Set that too:\n  ${NAMED_HOW}`;
+    return r;
   });
 }
 
@@ -539,7 +559,11 @@ if (require.main === module) {
     || (['set-deploy', 'set-tested-docs'].includes(verb) && word(a1));
   const every = (k) => argv.flatMap((v, i) => (v === `--${k}` ? [argv[i + 1]] : []));
   if (!usable || (verb === 'set-named-tests' && !namedArgsOk(argv.slice(1)))) { process.stderr.write(`${USAGE}\n`); process.exit(2); }
-  const { root, clone } = writeRoot(process.cwd(), { project: opt('project') });
+  // the test command stands under every review, so only the Delivery Manager's session may write it to a project it names;
+  // any other role's goes through its clone
+  const seat = verb === 'set-test-command' ? seatOf(process.cwd()) : null;
+  const own = seat && seat.role !== 'delivery-lead';
+  const { root, clone } = own ? { root: path.join(seat.dir, 'project'), clone: true } : writeRoot(process.cwd(), { project: opt('project') });
   if (!root || !fs.existsSync(path.join(root, TEAM_REL))) { process.stderr.write(`team-role: no team.json found${clone ? ` in your clone (${root}); prepare-role makes it` : '; pass --project <root>'}\n`); process.exit(1); }
   const dryRun = argv.includes('--dry-run');
   const E = module.exports;
@@ -549,7 +573,7 @@ if (require.main === module) {
       : verb === 'remove' ? E.removeInstance(root, a1, common)
         : verb === 'host' ? E.hostVerb(root, a1, a2, Object.fromEntries(Object.keys(HOST_FIELDS).map((k) => [k, opt(k.replace(/_/g, '-'))])), common)
           : verb === 'set-named-tests' ? E.setNamedTests(root, opt('command'), every('files'), { roleDir: roleDirOf(process.cwd()), ...common })
-          : verb === 'set-test-command' ? E.setTestCommand(root, testArgs.length < argv.length - 1 ? a1 : undefined, { minutes: opt('timeout-minutes'), by: markerRole(process.cwd(), 'instance'), roleDir: roleDirOf(process.cwd()), direct: markerRole(process.cwd()) === 'delivery-lead', ...common })
+          : verb === 'set-test-command' ? E.setTestCommand(root, testArgs.length < argv.length - 1 ? a1 : undefined, { minutes: opt('timeout-minutes'), by: seat && seat.instance, roleDir: seat && seat.dir, direct: Boolean(seat && !own), ...common })
           : verb === 'set-deploy' ? E.setDeploy(root, a1, { services: opt('services'), like: opt('like'), direct: markerRole(process.cwd()) === 'delivery-lead', ...common })
           : verb === 'set-tested-docs' ? E.setTestedDocs(root, a1, { like: opt('like'), direct: markerRole(process.cwd()) === 'delivery-lead', ...common })
           : E.setCap(root, a1, a2, { record: opt('record'), recordRoot: clone ? markerProject(process.cwd()) : root, ...common });

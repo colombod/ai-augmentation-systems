@@ -733,7 +733,7 @@ test('named files: a one-test file whose test never ran is not a passed break, a
 // ---- set-test-command ----
 const HOSTS = '{ "hosts": { "pc": { "kind": "pc", "bd": "native", "headless": false, "desktop_apps": true } } }';
 function ownCommand(more = {}) {
-  const product = repo({ 'scripts/ci.js': '', 'gradlew': '', 'pkg/tests/run.sh': '' });
+  const product = repo({ Makefile: 'test:\n\ttrue\n', 'scripts/ci.js': '', 'gradlew': '', 'pkg/tests/run.sh': '' });
   const team = { project: 'p', prefix: 'x', bd_host: 'pc', product_url: product, roles: [{ id: 'delivery-lead', brief: 'delivery/delivery-lead', host: 'pc', model: 'opus' }, { id: 'builder', brief: 'delivery/builder', host: 'pc', model: 'sonnet' }], ...more };
   const project = repo({ '.delivery/team/team.json': JSON.stringify(team), '.delivery/team/hosts.json': HOSTS });
   for (const d of [product, project]) { G(d, 'init', '-q', '-b', 'main'); G(d, 'config', 'user.name', 't'); G(d, 'config', 'user.email', 't@t'); G(d, 'add', '-A'); G(d, 'commit', '-qm', 'one'); }
@@ -766,7 +766,8 @@ test('set-test-command: a bad value changes nothing and says why', () => {
   const before = fs.readFileSync(w.file, 'utf8');
   for (const [a, re] of [[['node scripts/gone.js'], /command: scripts\/gone\.js is not in the product's main branch/], [['cd pkg && bash scripts/ci.js'], /pkg\/scripts\/ci\.js is not in/], [['./mvnw test'], /mvnw is not in/],
     [['npm test\nrm x'], /command: give the one line/], [['<command>'], /command: give the one line/], [['  '], /command: give the one line/],
-    ...['0', '-5', '1.5', 'x', ''].map((n) => [['node scripts/ci.js', '--timeout-minutes', n], /timeout-minutes: .*whole number of minutes/])]) {
+    [[`true ${'x'.repeat(500)}`], /command: .*at most 500 characters/], ...['\u202e', '\u2066', '\u0007', '\u200b', '\t', '\u2028'].map((x) => [[`npm ${x}test`], /command: give the one line/]),
+    ...['0', '-5', '1.5', 'x', '', '1441'].map((n) => [['node scripts/ci.js', '--timeout-minutes', n], /timeout-minutes: .*whole number of minutes from 1 to 1440/])]) {
     const r = w.set(a);
     assert.equal(r.code, 1, `${a.join(' ')}: ${r.said}`);
     assert.match(r.said, re);
@@ -794,20 +795,125 @@ test('set-test-command: the Delivery Manager publishes it to the main branch, an
   }
 });
 
-test('a review says when the test command was last changed, and from what, however it was changed', () => {
-  const w = ownCommand();
+// the line a review of the team's product says of its test command, or undefined
+function reviewer(w) {
   const roleDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stc-review-'));
-  fs.writeFileSync(path.join(roleDir, '.delivery-role.json'), JSON.stringify({ role: 'delivery-lead', instance: 'delivery-lead', project_root: w.project }));
   const head = G(w.product, 'rev-parse', 'HEAD');
-  const review = () => { const c = capture(); const team = JSON.parse(fs.readFileSync(w.file, 'utf8')); main(['checkout', '7', head], { env: process.env, cwd: roleDir, roleDir, team, ...capture() }); main(['test', '7'], { env: process.env, cwd: roleDir, roleDir, team, ...c }); return c.lines; };
-  const write = (t) => { fs.writeFileSync(w.file, JSON.stringify({ ...JSON.parse(fs.readFileSync(w.file, 'utf8')), ...t }, null, 2)); G(w.project, 'commit', '-qam', 'by hand'); };
-  write({ test_command: 'exit 0' });
-  write({ test_command: 'true' });
-  write({ project: 'renamed', test_files: ['x'] });
-  const said = review();
-  assert.match(said[0], /^review-run: true \(team\.json test_command\)/);
-  assert.match(said[1], /^review-run: the test command was last changed on \d{4}-\d\d-\d\d \(commit [0-9a-f]+ of the plan's repository\): from "exit 0" to "true"$/);
-  const plain = ownCommand({ test_command: 'true' });
-  fs.writeFileSync(path.join(roleDir, '.delivery-role.json'), JSON.stringify({ project_root: plain.project }));
-  assert.doesNotMatch(review().join('\n'), /last changed/, 'never changed since the team began');
+  let first = true;
+  return (project = w.project) => {
+    fs.writeFileSync(path.join(roleDir, '.delivery-role.json'), JSON.stringify({ role: 'delivery-lead', instance: 'delivery-lead', project_root: project }));
+    const team = JSON.parse(fs.readFileSync(path.join(project, '.delivery', 'team', 'team.json'), 'utf8'));
+    const o = { env: process.env, cwd: roleDir, roleDir, team };
+    if (first) main(['checkout', '7', head], { ...o, ...capture() });
+    first = false;
+    const c = capture();
+    main(['test', '7'], { ...o, ...c });
+    assert.match(c.lines[0], /^review-run: .* in review\/pr-7 at /);
+    return c.lines.find((l, n) => { const about = l.startsWith('review-run: the test command'); if (about) assert.equal(n, 1); return about; });
+  };
+}
+const LAST = 'review-run: the test command was last changed on DAY \\(commit HASH of the plan\'s repository\\): from "exit 0" to "true"'.replace('DAY', '\\d{4}-\\d\\d-\\d\\d');
+function historied() {
+  const w = ownCommand({ test_command: 'exit 0' });
+  w.edit = (t, indent = 2) => fs.writeFileSync(w.file, JSON.stringify({ ...JSON.parse(fs.readFileSync(w.file, 'utf8')), ...t }, null, indent));
+  w.commit = () => { G(w.project, 'commit', '-qam', 'by hand'); return G(w.project, 'rev-parse', '--short', 'HEAD'); };
+  w.is = (at, said) => assert.match(said || 'nothing said', new RegExp(`^${LAST.replace('HASH', at)}$`));
+  return w;
+}
+
+test('a review says when the test command was last changed, and from what, whichever way it was changed', () => {
+  const w = historied();
+  const said = reviewer(w);
+  assert.equal(said(), undefined, 'never changed since the team began');
+  w.edit({ test_command: 'true' });
+  assert.equal(said(), 'review-run: the test command was changed and that change is not committed in the plan\'s repository: from "exit 0" to "true"');
+  const at = w.commit();
+  w.is(at, said());
+  w.edit({ test_command: 'true ' });
+  w.commit();
+  w.is(at, said());
+  for (let i = 0; i < 21; i++) { w.edit({}, i % 2 ? 2 : 4); w.commit(); }
+  w.is(at, said());
+  w.edit({ test_command: undefined });
+  assert.match(said(), /from "true" to "none set"$/);
+});
+
+test('a review tells of a test command changed after a team.json nobody could read, and in a merge', () => {
+  const w = historied();
+  const good = fs.readFileSync(w.file, 'utf8');
+  fs.writeFileSync(w.file, '{ "test_command": "true", ');
+  w.commit();
+  fs.writeFileSync(w.file, good);
+  w.edit({ test_command: 'true' });
+  w.is(w.commit(), reviewer(w)());
+  const m = historied();
+  G(m.project, 'checkout', '-q', '-b', 'side');
+  fs.writeFileSync(path.join(m.project, 'other'), ''); G(m.project, 'add', '-A'); m.commit();
+  G(m.project, 'checkout', '-q', 'main');
+  G(m.project, 'merge', '-q', '--no-ff', '--no-commit', 'side');
+  m.edit({ test_command: 'true' });
+  m.is(m.commit(), reviewer(m)());
+});
+
+test('a review says that the last change of the test command cannot be told where the history is cut short or not there', () => {
+  const w = historied();
+  w.edit({ test_command: 'true' });
+  w.commit();
+  w.edit({}, 4);
+  w.commit();
+  const short = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'stc-short-')), 'project');
+  G(w.project, 'clone', '-q', '--depth', '1', `file://${w.project}`, short);
+  const said = reviewer(w);
+  assert.match(said(short) || '', /^review-run: the test command is "true", and whether it was changed cannot be told/);
+  fs.rmSync(path.join(short, '.git'), { recursive: true });
+  assert.match(said(short) || '', /cannot be told/);
+});
+
+test('a review finds a change of the test command far back, and shows no character that turns a line round', () => {
+  const w = historied();
+  w.edit({ test_command: 'true # \u202egnihton' });
+  const at = w.commit();
+  const text = [fs.readFileSync(w.file, 'utf8'), `${fs.readFileSync(w.file, 'utf8')}\n`];
+  // fast: one import of many commits
+  const stream = Array.from({ length: 450 }, (x, i) => `commit refs/heads/main\ncommitter t <t@t> ${1700000000 + i} +0000\ndata 1\nx\n${i ? '' : `from ${G(w.project, 'rev-parse', 'HEAD')}\n`}M 100644 inline .delivery/team/team.json\ndata ${Buffer.byteLength(text[i % 2])}\n${text[i % 2]}\n`).join('');
+  require('child_process').execFileSync('git', ['-C', w.project, 'fast-import', '--quiet'], { input: stream });
+  G(w.project, 'reset', '-q', '--hard', 'main');
+  assert.match(reviewer(w)() || '', new RegExp(`commit ${at} .*to "true # \\\\u202egnihton"$`));
+});
+
+test('set-test-command: a role that is not the Delivery Manager writes its own clone, also when it names the shared project', () => {
+  const w = ownCommand();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stc-role-'));
+  fs.writeFileSync(path.join(dir, '.delivery-role.json'), JSON.stringify({ role: 'builder', instance: 'builder', project_root: w.project }));
+  G(dir, 'clone', '-q', w.project, 'project');
+  for (const [k, v] of [['user.name', 't'], ['user.email', 't@t']]) G(path.join(dir, 'project'), 'config', k, v);
+  const head = G(w.project, 'rev-parse', 'HEAD');
+  const r = w.set(['node scripts/ci.js'], { cwd: dir });
+  assert.equal(r.code, 0, r.said);
+  assert.match(r.said, /committed in your clone.*staffing\/test-command, then message the Delivery Manager/);
+  assert.deepEqual([w.now(), G(w.project, 'rev-parse', 'HEAD')], [[undefined, undefined], head]);
+});
+
+test('a team.json change whose commit is refused leaves the file as it was, and nothing staged', () => {
+  const w = ownCommand();
+  const before = fs.readFileSync(w.file, 'utf8');
+  fs.writeFileSync(path.join(w.project, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\necho no commits today >&2\nexit 1\n', { mode: 0o755 });
+  const r = w.set(['node scripts/ci.js']);
+  assert.equal(r.code, 1);
+  assert.match(r.said, /^team-role: nothing was changed, since the commit failed: no commits today$/);
+  assert.deepEqual([fs.readFileSync(w.file, 'utf8'), G(w.project, 'status', '--porcelain')], [before, '']);
+});
+
+test('set-test-command says how a reviewer names test files, unless that is set or the command takes them itself', () => {
+  const follow = /team-role\.js set-named-tests --command '<command that runs named test files, install step included>' --files '<pattern of the test files>'/;
+  const w = ownCommand();
+  assert.match(w.set(['node scripts/ci.js']).said, follow);
+  assert.doesNotMatch(w.set(['--timeout-minutes', '45']).said, follow);
+  assert.doesNotMatch(ownCommand({ test_files_command: 'x', test_files: ['y'] }).set(['node scripts/ci.js']).said, follow);
+  fs.mkdirSync(path.join(w.product, 'p', 'scripts', 'testing'), { recursive: true });
+  for (const f of ['ci.js', 'run-tests.js']) fs.writeFileSync(path.join(w.product, 'p', 'scripts', 'testing', f), '');
+  G(w.product, 'add', '-A'); G(w.product, 'commit', '-qm', 'runner');
+  const own = w.set(['node p/scripts/testing/ci.js']);
+  assert.equal(own.code, 0, own.said);
+  assert.doesNotMatch(own.said, follow);
 });
