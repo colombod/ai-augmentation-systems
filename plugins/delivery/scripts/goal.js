@@ -73,7 +73,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, now, who: given, v
     if (!sv.ok) return { code: 1, out: `goal.js: refused: ${asked} is not a product ${who.root} serves: ${sv.why}.\nNothing was asked or written.` };
   }
   const P = resuming ? ` --project ${require('./lib/plugin-root.js').shellPath(asked)}` : '';
-  if (other && !resuming && ['ask', 'set', 'pause'].includes(cmd)) return { code: 1, out: `goal.js: refused: ${cmd} changes this project's own goal sheet (${who.root}), not ${asked}'s; nothing was changed.\nWhat reaches a product you serve: \`goal.js show --project <root>\`, \`goal.js sheet --project <root>\`, \`goal.js stop --owner-record <dec-id> --project <root>\` and, to resume it, \`goal.js ask pause off --project <root>\`, to skip its look back, \`goal.js ask look_back skip --project <root>\`, or to stop or start its new work, \`goal.js ask new_work off|on --project <root>\`` };
+  if (other && !resuming && ['ask', 'set', 'pause'].includes(cmd)) return { code: 1, out: `goal.js: refused: ${cmd} changes this project's own goal sheet (${who.root}), not ${asked}'s; nothing was changed.\nWhat reaches a product you serve: \`goal.js show --project <root>\`, \`goal.js sheet --project <root>\`, \`goal.js stop --owner-record <dec-id> --project <root>\` and, to resume it, \`goal.js ask pause off --project <root>\`, to skip its look back, \`goal.js ask look_back skip --project <root>\`, to stop or start its new work, \`goal.js ask new_work off|on --project <root>\` or the reading of its issues, \`goal.js ask read_issues off|on --project <root>\`` };
   if (cmd === 'show') {
     if (a.json) {
       const g = Goal.read(who.root);

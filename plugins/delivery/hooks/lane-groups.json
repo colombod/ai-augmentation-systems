@@ -158,6 +158,9 @@
   "team-write": [
     { "first": "node", "arg_prefix": "${CLAUDE_PLUGIN_ROOT}/scripts/team-role.js", "sub": ["add", "set-cap", "change", "remove", "host"] }
   ],
+  "issues": [
+    { "first": "node", "arg_prefix": "${CLAUDE_PLUGIN_ROOT}/scripts/issues.js", "sub": ["list", "show", "triage"] }
+  ],
   "map": [
     { "first": "node", "arg_prefix": "${CLAUDE_PLUGIN_ROOT}/scripts/map.js", "sub": ["features", "impact", "blind"] },
     { "first": "node", "arg_prefix": "${CLAUDE_PLUGIN_ROOT}/scripts/plan-sync.js", "sub": ["check", "apply"] }

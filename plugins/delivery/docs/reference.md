@@ -1308,6 +1308,22 @@ The owner runs the enterprise; the Chief of Staff runs the team for the owner (R
   checks go on, and the pause stands above it. Doubt keeps it off: an off counts whatever became of its record, an on only
   while its record holds, and a goal sheet that cannot be read is off. A claim made while the tracker is too slow to say what holds the item is refused, and names the switch, unless the item itself or the owner's record shows that it goes on. `goal.js show` prints it as `new_work: off: the
   owner switched new work off on <time> (<record>); what is under way is finished`, or `new_work: on (default)`.
+- **Reading the product's issues (`read_issues`).** Off until the owner says otherwise. The Chief of Staff runs
+  `goal.js ask read_issues on` (or `off`; `--project <served root>` for a product it serves), and only the owner's Yes
+  in the question box changes it. Doubt keeps it off: only the latest change counts, an on only while its record holds,
+  and a goal sheet that cannot be read reads nothing and says so. While on, the host's hourly look reads the open
+  issues of `team.json` `product_github` (every page, pull requests left out, no model call, nothing written on GitHub)
+  and sends the Product Manager (the Chief of Staff in a team without one) one message that wakes them when an issue is
+  new or its title, text or comments changed. At most three such messages go out per product and day (UTC). A message
+  names ten issues with a shortened, quoted title, then numbers, and counts the ones that do not fit; no body is in it.
+  An answer of GitHub's that is not whole marks nothing as told. `issues.js list` shows every open issue as waiting,
+  with its age, or with its outcome; `issues.js show <n>` shows one with its comments up to 12000 characters, every line
+  marked `outside>`; `issues.js triage <n> --outcome taken|joined|question|declined --reason '<why>' [--bead <id>]`
+  (the Product Manager only; `taken` and `joined` need an item that exists) keeps the judgement in
+  `.delivery/issues/judgements.ndjson`. A later edit or comment puts the issue back to waiting; labels do not. A
+  comment the team posts by hand does so too, once. `--outcome private` (a report of a security hole) takes no reason:
+  from then on the list and messages give its number only, it is judged as private only, and the Chief of Staff is told
+  the number.
 - **The mechanical pause.** `goal.js pause --trigger andon:<ev-row-id>` (Delivery Manager, Chief of
   Staff, or the Reality Checker, whose `run-record` raises it on a counting fail) cites a failed check row that `evidence.js add` wrote (by the Delivery Manager or a Reality
   Checker); the Delivery Manager may pause on a fail row it recorded itself. At pause time the bead's
