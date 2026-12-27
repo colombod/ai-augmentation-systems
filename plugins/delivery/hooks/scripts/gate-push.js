@@ -540,6 +540,8 @@ function testsProblem(pushes, who, { notes = [], env = process.env } = {}) {
       const v = K.find(records, head, tree);
       if (!made) {
         if (v && v.result === 'pass') {
+          // not refused: a team whose machine has no such Node would push nothing. Said at every push instead
+          if (v.node && !v.node.same) notes.push({ tell: `${short(head)} passed its tests, but ${v.note}` });
           const now = ask('rev-parse', '--verify', '--quiet', main);
           if (v.base && now && now !== v.base && ask('merge-base', v.base, now) === v.base) notes.push({ tell: `${short(head)} passed its tests merged into ${p.branch} at ${short(v.base)}; ${p.branch} has moved since, so GitHub tests it with a newer one.` });
           continue;

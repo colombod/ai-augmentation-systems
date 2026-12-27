@@ -92,14 +92,16 @@ function roleContext(cwd, env, { procs, identity, writes = false } = {}) {
 // A read of the record that fails is tried once more in the same pass, and the second try waits longer: a slow
 // tracker fails a second try with the same limit for the same reason (hjx.1.6.25)
 const READ_MS = [10000, 30000];
-function check(root, { bd, storeFor, now, team, rows, record = true, live, pulls }) {
+function check(root, { bd, storeFor, now, team, rows, record = true, live, pulls, reds }) {
   const open = storeFor || ((timeoutMs) => bd || require('./lib/bd.js').makeBd({ cwd: root, timeoutMs }));
   let res;
   for (const ms of READ_MS) {
-    res = WD.read(root, { bd: open(ms), now, team, rows, live, pulls });
+    res = WD.read(root, { bd: open(ms), now, team, rows, live, pulls, reds });
     if (!res.unreadable) break;
   }
   if (record && !res.unreadable) WD.recordAll(root, res, res.polls, { now });
+  // a red pull request somebody was told of is green: a later head of it that is still tested holds nobody (lib/red-prs.js)
+  if (record && !res.unreadable) for (const pr of res.redOver || []) WD.log(root, { type: 'red-over', at: now || new Date().toISOString(), pr });
   // a handed-over step the record shows taken is closed here, with no wake (lib/handoff.js); a file
   // another writer holds is left for the next pass, which closes it then: the pass itself goes on
   if (record && !res.unreadable && res.handoffsDone && res.handoffsDone.length) {
@@ -130,7 +132,7 @@ function checkLines(res) {
   // quiet is a failure: a pass that read nothing cannot say the team is fine, or that nothing has stalled
   if (res.unreadable) return [`Watchdog: the record could not be read after a second try (${res.unreadable}), so the team's state is unknown: whether anything is waiting cannot be said. Check: bd where`, ...(res.told ? [res.told] : [])];
   if (res.paused) return [`Paused by the owner (${res.paused === true ? 'a verified pause' : res.paused}): no stall is raised and nobody is woken.`];
-  const lines = res.stalls.map((s) => s.line);
+  const lines = [...(res.redTold || []), ...res.stalls].map((s) => s.line);
   lines.push(...res.polls.map((p) => p.line));
   // a part of the record that could not be read is said, so the pass never reads as "work is moving" (bqj)
   lines.push(...WD.unreadLines(res));
@@ -143,12 +145,12 @@ function checkLines(res) {
 
 // The Delivery Manager's pass: read-only unless --record, which keeps the pass row and notes each
 // action on the bead it names. Unreadable data is a line that says so, never a healthy team.
-function rolePass(root, o, { bd, now, team, rows, env = {}, live, caller, pulls }) {
+function rolePass(root, o, { bd, now, team, rows, env = {}, live, caller, pulls, reds }) {
   const RW = require('./lib/role-watch.js');
   const store = bd || require('./lib/bd.js').makeBd({ cwd: root, timeoutMs: 10000 });
   // the sessions open on this host decide which builders are live (lib/one-session.js liveOf)
   const open = live !== undefined ? live : liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env);
-  const facts = RW.read(root, { bd: store, now, team, rows, live: open, pulls });
+  const facts = RW.read(root, { bd: store, now, team, rows, live: open, pulls, reds });
   // the record notes, assigns and messages as the manager: a role session of another instance only reads
   // the pass (nothing else refuses it)
   // caller: the instance of the role session that runs this, read from the processes above it (main); the
@@ -1222,7 +1224,7 @@ function disagreement(id, cwd, env) {
 }
 
 // procs (tests): the processes above this command (scripts/testing/fake-procs.js); the real ones when left out.
-function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, rows, live, spawn, deliver, platform = process.platform, home: givenHome, exec, has, sweep, lockWaitMs, revive, hostUnit, sleep, stopWake, kill: killFn, autoUp, upgradeDeps, user, glass, pulls, storeFor } = {}) {
+function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, rows, live, spawn, deliver, platform = process.platform, home: givenHome, exec, has, sweep, lockWaitMs, revive, hostUnit, sleep, stopWake, kill: killFn, autoUp, upgradeDeps, user, glass, pulls, reds, storeFor } = {}) {
   let o;
   try { o = parse(argv); } catch (err) { return { code: 2, out: `watchdog.js: ${err.message}\n${USAGE}` }; }
   const [cmd] = o._;
@@ -1304,7 +1306,10 @@ function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, ro
     }
   }
   if (!root) return { code: 2, out: 'watchdog.js: no project found; pass --project <root>' };
-  if (cmd === 'pass') return rolePass(root, o, { bd, now, team: who.team, rows, env, live, pulls, ...(id && id.kind === 'role' ? { caller: id.instance } : {}) });
+  // GitHub is asked for the red pull requests once in a run, however many passes its kicks make
+  let redSeen = null;
+  const askReds = (q) => redSeen || (redSeen = (reds || ((x) => require('./lib/red-prs.js').read(root, x)))(q));
+  if (cmd === 'pass') return rolePass(root, o, { bd, now, team: who.team, rows, env, live, pulls, reds: askReds, ...(id && id.kind === 'role' ? { caller: id.instance } : {}) });
   if (cmd === 'install') return withNotes(install(root, o, { platform, home, env: jobEnv, exec, has, sdFetch: (hostUnit || {}).sdFetch, ...(live !== undefined ? { live } : {}), ...(user ? { user } : {}) }));
   if (cmd === 'uninstall') return withNotes(uninstall(root, { platform, home, env: jobEnv, exec, has }));
   const go = ({ first = true } = {}) => {
@@ -1322,7 +1327,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, procs, now, bd, ro
     const asked = {}; // machine: a request about the whole machine was begun, and this pass makes its installs
     if (cmd === 'run' && !o.dryRun) { try { glassed = require('./lib/break-glass.js').serve(who.root, { env, home, now, live, exec, sleep, procs, asked, ...glass }); } catch (err) { glassed = [`Break glass: not served (${String(err && err.message || err).split('\n')[0].slice(0, 200)})`]; } }
     const open = live !== undefined ? live : liveSessions(env.DELIVERY_CLAUDE_BIN || 'claude', env);
-    const res = check(who.root, { bd, storeFor, now, team: who.team, rows, record: !(cmd === 'wake' && o.dryRun), live: open, pulls });
+    const res = check(who.root, { bd, storeFor, now, team: who.team, rows, record: !(cmd === 'wake' && o.dryRun), live: open, pulls, reds: askReds });
     // looking (check, a dry run) tells nobody and changes no count
     if (cmd !== 'check' && !o.dryRun && first) res.told = tellUnread(who.root, res, { team: who.team, now, env, live: open, ...(deliver ? { deliver } : {}) });
     // messages kept for a retired role another project answers for (lib/inbox.js forwardServed): handed on by the

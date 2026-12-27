@@ -264,10 +264,22 @@ function heldOf(pr, rows, { root, bd, verifyRecord, affected = null }) {
   }
   const waiting = at.filter((x) => x.state === 'waiting');
   if (waiting.length) {
-    return { refuse: { why: `PR ${pr} is held: ${waiting.map((x) => `${x.id} cannot be fixed (${HELD.facts(x.row)}) and waits for the owner's very explicit approval: ${x.why}`).join('; ')}`,
+    return { waiting: true, refuse: { why: `PR ${pr} is held: ${waiting.map((x) => `${x.id} cannot be fixed (${HELD.facts(x.row)}) and waits for the owner's very explicit approval: ${x.why}`).join('; ')}`,
       fix: `Mark the story blocked and have the Chief of Staff put these facts to the owner, to discuss whether to proceed. It goes on only when the owner sends, as a message of its own, ${waiting.map((x) => `"${HELD.sentence(x.id, pr)}"`).join(' and ')}, and that record is in the row's Approval cell; then its tests are updated in this pull request, so it merges green. Otherwise it is not shipped. Only a regression that is fixed has its row removed.` } };
   }
   return { approved: at.filter((x) => x.state === 'approved') };
+}
+
+// The passing review of this head when the pull request is red on purpose: its checks failed, that review matched each
+// failure to a held regression (agents/pr-reviewer.md), and the owner has yet to approve it. Else null, also when that
+// cannot be told. For lib/red-prs.js; beads: the tracker's
+function heldReview(root, pr, { head, ci, team, repo, beads, verifyRecord }) {
+  try {
+    const { rows, problem } = R.read(root, pr);
+    const v = R.evaluate(pr, rows, { head, ci, botsCount: botsCountOf(team), problem, repo });
+    if (!v.review || v.ok) return null;
+    return heldOf(pr, rows, { root, bd: { list: () => beads, show: (id) => beads.find((b) => b.id === id) || null }, verifyRecord }).waiting ? v.review : null;
+  } catch (err) { return null; }
 }
 
 const shipping = (pr, approved) => `PR ${pr} ships a known regression the owner approved: ${approved.map((x) => `${x.id} (${x.record}; ${HELD.facts(x.row)})`).join('; ')}`;
@@ -448,6 +460,22 @@ function parse(argv) {
   return out;
 }
 
+// The beads of a request that take the merge and its deploy handoff: its stories, except a group with open items under
+// it, for which the request's own beads under it stand (a request records their parent). With none of them under it,
+// the group stays in the list and the mark says why it is refused.
+function shippedBy(req, store) {
+  const listed = req ? (req.stories || req.beads || []) : [];
+  const read = (id) => { try { return store.show(id); } catch (err) { return null; } };
+  let all = null;
+  return [...new Set(listed.flatMap((id) => {
+    const b = read(id);
+    if (!b || (b.type || b.issue_type) !== 'epic') return [id];
+    all = all || store.list({ all: true });
+    const mine = G.openUnder(b, all).length ? (req.beads || []).filter((x) => (read(x) || {}).parent === id) : [];
+    return mine.length ? mine : [id];
+  }))];
+}
+
 // state-merged on each story the merge carried whose author is the pull request's owner; retry-safe:
 // a story already marked for this pull request is skipped, a failed update is reported for a retry
 function markMerged(pr, req, who, { cwd, env, bd, now }) {
@@ -455,7 +483,7 @@ function markMerged(pr, req, who, { cwd, env, bd, now }) {
   const store = bd || require('./lib/bd.js').makeBd({ cwd: who.root, timeoutMs: 10000 });
   const lines = [];
   let failed = false;
-  for (const id of req ? (req.stories || req.beads || []) : []) {
+  for (const id of shippedBy(req, store)) {
     let b = null;
     try { b = store.show(id); } catch (err) { b = null; }
     if (!b) { lines.push(`${id}: not marked merged (bd cannot read it)`); failed = true; continue; }
@@ -474,7 +502,7 @@ function handOver(pr, req, who, { bd, now, head }) {
   const HO = require('./lib/handoff.js');
   const store = bd || require('./lib/bd.js').makeBd({ cwd: who.root, timeoutMs: 10000 });
   const lines = [];
-  for (const id of req ? (req.stories || req.beads || []) : []) {
+  for (const id of shippedBy(req, store)) {
     let b = null;
     try { b = store.show(id); } catch (err) { b = null; }
     if (!b || b.status === 'closed' || !G.stateOf(b) || G.stateOf(b) === 'cut') continue;
@@ -563,7 +591,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, gh, now, who: 
   return { code: 0, out: [...out, ...plan].join('\n') };
 }
 
-module.exports = { main, gate, check, impactStep, productOf, mergeCmd, restMergeCmd, ghPrCalls, mergeCommandProblem, handOver };
+module.exports = { main, gate, heldReview, check, impactStep, productOf, mergeCmd, restMergeCmd, ghPrCalls, mergeCommandProblem, handOver };
 
 if (require.main === module) {
   let r;

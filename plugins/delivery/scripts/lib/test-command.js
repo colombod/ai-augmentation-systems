@@ -2,8 +2,8 @@
 //
 // The reviewer (and anyone checking a head) must run the product's own tests, whatever the product is
 // written in. The lane cannot know every toolchain's runner, so it does not try: it lets the reviewer
-// run review-run.js, which runs this command. The owner states it once in team.json as `test_command`
-// (a shell command, run from the checkout's root); without it, it is read from the repository's own
+// run review-run.js, which runs this command. The Delivery Manager, or the owner, sets it once as `test_command` in team.json
+// (team-role.js set-test-command; a shell command, run from the checkout's root); without it, it is read from the repository's own
 // build files. Several candidates and no `make test` is refused with the candidates named, never
 // guessed: running the wrong suite and reporting it green is worse than asking once.
 const fs = require('fs');
@@ -63,7 +63,104 @@ function testCommandOf(dir, team, { platform = process.platform } = {}) {
   return { problem: 'no test setup found in the repository root' };
 }
 
-const FIX = 'Set it once: "test_command" in .delivery/team/team.json, the command CI runs from the repository root on a fresh clone, install step included (for example "dotnet test", "./gradlew check", "npm ci && npm test", "make test")';
+const FIX = 'Set it once (the Delivery Manager or the owner): team-role.js set-test-command \'<command>\', the one CI runs from the repository root on a fresh clone, install step included (for example "dotnet test", "./gradlew check", "npm ci && npm test", "make test")';
+
+// The files of the repository a test command names as what it runs: a program given by its path, and the file an
+// interpreter is given. Not what an install or a build makes first, nor what only the shell can work out.
+const MADE = /(?:^|\/)(?:node_modules|vendor|\.?venv|build|target|dist|out)\//;
+function scriptsIn(command) {
+  const out = [];
+  let dir = '';
+  for (const step of command.split(/&&|\|\||[;|]/)) {
+    const words = (step.match(/"[^"]*"|'[^']*'|\S+/g) || []).map((w) => w.replace(/^(["'])(.*)\1$/, '$2'));
+    while (/^\w+=/.test(words[0] || '')) words.shift();
+    const [program = '', ...rest] = words;
+    if (program === 'cd') { dir = path.posix.join(dir, rest[0] || ''); continue; }
+    const file = program.includes('/') ? program : /^(?:node|bun|bash|sh|python3?|ruby|perl)$/.test(program) && !rest.some((w) => /^(?:-[a-z]*[cepm]|--eval|--print)$/.test(w)) ? rest.find((w) => !w.startsWith('-')) : null;
+    if (file && /[./]/.test(file) && !/["'$~`]/.test(file) && !path.isAbsolute(file) && !path.isAbsolute(dir) && !MADE.test(file)) out.push(path.posix.join(dir, file));
+  }
+  return out;
+}
+
+// Whether a command, by what is written in it, ends without an error whatever happens before: its last part is `true` or
+// `echo`, say, also in a shell it starts (sh -c). Only plain forms are told; for the rest a run says when it saw no test
+// count (NO_COUNT). What cannot be taken apart here is not called one.
+const NO_COUNT = 'no test count was seen in its output, so only the exit code decided';
+const PART = /\s+|#.*|(?:\d*|&)(?:>>?|<)&?\s*(?:"[^"]*"|'[^']*'|[^\s;&|()'"])+|(&&|\|\||\|&|[;&|()])|((?:"(?:\\.|[^"\\])*"|'[^']*'|\\.|\$\([^()]*\)|[^\s;&|()<>'"\\])+)/gy;
+const unquoted = (w) => w.replace(/"((?:\\.|[^"\\])*)"|'([^']*)'|\\(.)/g, (m, d, s, c) => (d !== undefined ? d.replace(/\\(["\\$`])/g, '$1') : s !== undefined ? s : c));
+function cannotFail(command, { errexit = false, pipefail = false } = {}) {
+  const parts = [];
+  for (PART.lastIndex = 0; PART.lastIndex < command.length;) {
+    const m = PART.exec(command);
+    if (!m) return false;
+    if (m[1] || m[2]) parts.push(m[1] ? { op: m[1] } : { word: m[2] });
+  }
+  const at = (...ops) => parts.length > 0 && ops.includes(parts[0].op);
+  const ENDS = { '(': ')', '{': '}' };
+  // of each piece: ok, it cannot end with an error; stops, nothing after it runs; bad, it may stop everything with an error
+  const simple = (before) => {
+    const open = at('(') ? '(' : parts[0] && parts[0].word === '{' ? '{' : null;
+    if (open) {
+      parts.shift();
+      const kept = { errexit, pipefail };
+      const r = list(ENDS[open]);
+      const end = parts.shift();
+      if (!end || (end.op || end.word) !== ENDS[open]) throw new Error('not closed');
+      if (open === '{') return r;
+      ({ errexit, pipefail } = kept);
+      return { ok: r.ok && !r.bad, stops: false, bad: false };
+    }
+    const words = [];
+    while (parts.length && parts[0].word) words.push(unquoted(parts.shift().word));
+    if (!words.length || at('(')) throw new Error('no command');
+    while (/^\w+=/.test(words[0] || '')) words.shift();
+    const [program = '', ...rest] = words;
+    if (/^(?:!|\[\[|if|then|elif|else|fi|for|while|until|do|done|case|esac|select|function|trap|exec|eval|source|\.|return|kill)$/.test(program)) throw new Error('not taken apart');
+    if (program === 'exit') { const ok = !rest.length || rest[0] === '$?' ? before : rest[0] === '0'; return { ok, stops: true, bad: !ok }; }
+    if (program === 'set') { const s = shellSet(rest); errexit = errexit || s.errexit; pipefail = pipefail || s.pipefail; }
+    if (/^(?:\/(?:usr\/)?bin\/)?(?:ba|da|z|k)?sh$/.test(program)) { const s = shellSet(rest); return { ok: s.command !== null && cannotFail(s.command, s), stops: false, bad: false }; }
+    return { ok: /^(?::|(?:\/(?:usr\/)?bin\/)?(?:true|echo|printf))$/.test(program), stops: false, bad: false };
+  };
+  const pipe = (before) => {
+    let r = simple(before);
+    while (at('|', '|&')) { parts.shift(); const next = simple(true); r = { ok: next.ok && (r.ok || !pipefail), stops: false, bad: false }; }
+    return r;
+  };
+  const chain = (before) => {
+    let r = pipe(before);
+    while (at('&&', '||')) {
+      const and = parts.shift().op === '&&';
+      const next = pipe(and ? r.ok : false);
+      if (!r.stops) r = { ok: and ? r.ok && next.ok : r.ok || next.ok, stops: and ? r.ok && next.stops : false, bad: r.bad || (next.bad && (and || !r.ok)) };
+    }
+    return r;
+  };
+  const list = (end) => {
+    let r = { ok: true, stops: false, bad: false };
+    const over = () => !parts.length || at(')') || (end === '}' && parts[0].word === end);
+    while (!over()) {
+      const next = chain(r.ok);
+      const apart = at('&');
+      if (at(';', '&')) parts.shift(); else if (!over()) throw new Error('not taken apart');
+      if (!r.stops) r = apart ? { ok: true, stops: false, bad: r.bad } : { ok: next.ok, stops: next.stops, bad: r.bad || next.bad || (errexit && !next.ok) };
+    }
+    return r;
+  };
+  try { const r = list(); return !parts.length && r.ok && !r.bad; } catch (err) { return false; }
+}
+// what the words after `sh` or `set` switch on, and the command given with -c
+function shellSet(words) {
+  const s = { errexit: false, pipefail: false, command: null };
+  for (let i = 0, c = false; i < words.length; i++) {
+    const w = words[i];
+    if (!/^[-+]/.test(w)) { if (c) s.command = w; break; }
+    if (w.startsWith('--')) continue;
+    if (w.startsWith('-') && w.includes('e')) s.errexit = true;
+    if (w.includes('c')) c = true;
+    if (/^[-+]\w*o$/.test(w)) { i += 1; if (w.startsWith('-') && ['errexit', 'pipefail'].includes(words[i])) s[words[i]] = true; }
+  }
+  return s;
+}
 
 // A reviewer's narrower run (review-run.js test <pr> <file>...). The owner states, beside test_command,
 // how named files run (team.json test_files_command: install step included, the names added at its end)
@@ -71,7 +168,8 @@ const FIX = 'Set it once: "test_command" in .delivery/team/team.json, the comman
 // choose tests by file, and a command that ignored the names would run everything under their label.
 // A command ready to fill in: the values are checked before they are written (team-role.js).
 const SETTER = path.join(__dirname, '..', 'team-role.js');
-const NAMED_FIX = `this product does not say how its named test files run ("test_files_command" and "test_files" in team.json). The Delivery Manager sets both with this one command, not the reviewer:\n  node ${/\s/.test(SETTER) ? `"${SETTER}"` : SETTER} set-named-tests --command '<command that runs named test files, install step included>' --files '<pattern of the test files>'\nA language with no test files to name keeps the whole suite: review-run.js test <pr>\n`;
+const NAMED_HOW = `node ${/\s/.test(SETTER) ? `"${SETTER}"` : SETTER} set-named-tests --command '<command that runs named test files, install step included>' --files '<pattern of the test files>'`;
+const NAMED_FIX = `this product does not say how its named test files run ("test_files_command" and "test_files" in team.json). The Delivery Manager sets both with this one command, not the reviewer:\n  ${NAMED_HOW}\nA language with no test files to name keeps the whole suite: review-run.js test <pr>\n`;
 
 // This plugin's own runner takes named files, and so does ci.js, which runs it. A test command that is exactly one of
 // them needs no setting.
@@ -116,6 +214,13 @@ function namedTestsOf(team, dir) {
   }
   return { problem: NAMED_FIX };
 }
+// whether a reviewer can name test files for this team: it is set, or the command is this plugin's own, with the runner that
+// takes names beside it (files: the product's)
+const takesNames = (team, files) => {
+  if (team.test_files_command && team.test_files) return true;
+  const own = OWN_COMMAND.exec(String(team.test_command).trim());
+  return Boolean(own) && !team.test_files_command && !team.test_files && files.includes(path.posix.normalize(path.posix.join(path.posix.dirname(own[1]), 'run-tests.js')));
+};
 // "**/" is any number of folders, "*" and "?" stay inside one
 function globToRegExp(glob) {
   const body = glob.replace(/\*\*\/|\*\*|\*|\?|[.+^${}()|[\]\\]/g, (m) => (m === '**/' ? '(?:[\\s\\S]*/)?' : m === '**' ? '[\\s\\S]*' : m === '*' ? '[^/]*' : m === '?' ? '[^/]' : `\\${m}`));
@@ -177,4 +282,4 @@ function testsReported(output, files = []) {
   return null;
 }
 
-module.exports = { testCommandOf, OUTSIDE, outsideOf, ECOSYSTEMS, FIX, namedTestsOf, DOC, isTestFile, testsReported, runnerProblem, NAMED_FIX, OWN_RUNNER };
+module.exports = { testCommandOf, cannotFail, NO_COUNT, scriptsIn, OUTSIDE, outsideOf, ECOSYSTEMS, FIX, namedTestsOf, takesNames, NAMED_HOW, DOC, isTestFile, testsReported, runnerProblem, NAMED_FIX, OWN_RUNNER };

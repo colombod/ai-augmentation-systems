@@ -317,3 +317,17 @@ test('sprint line: the earlier of two merges is read from a shallow copy, and a 
   fs.writeFileSync(ledger, `${JSON.stringify({ ...row, hash: require('./lib/chain.js').hashEntry('0', row) })}\n`);
   assert.match(SL.untold([waiting], waiting, check()).text, /^Merged, not installed while this machine is held on version 99\.0\.0: Next\./);
 });
+
+test('a merge or deploy on a group with open items under it is refused and names them', () => {
+  const group = item('ex-g', null, { type: 'epic' });
+  const w = world([group, item('ex-g.1', 'One', { parent: 'ex-g' }), item('ex-g.2', 'Two', { parent: 'ex-g', status: 'closed' }), item('ex-s1', 'Story'), item('ex-s1.1', 'Its check', { parent: 'ex-s1' })]);
+  for (const r of [w.deploy('ex-g'), w.run('state', 'ex-g', 'merged', '--pr', '3', '--sha', SHA)]) {
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /is a group with open items under it \(ex-g\.1\)/);
+  }
+  assert.deepEqual(w.bd.beads.get('ex-g').labels, []);
+  // an item that is no group is marked with its own children open
+  assert.equal(w.deploy('ex-s1').code, 0);
+  w.bd.beads.get('ex-g.1').status = 'closed';
+  assert.equal(w.deploy('ex-g').code, 0);
+});

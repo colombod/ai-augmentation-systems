@@ -1,14 +1,28 @@
 require('./role-env.js').clearRoleEnv();
 const test = require('node:test');
 const assert = require('node:assert');
+const fs = require('fs');
 const path = require('path');
-const { cleanEnv, testFiles } = require('./run-tests.js');
+const { cleanEnv, suiteEnv, testFiles } = require('./run-tests.js');
 
 // A role session's variables make the hooks under test act as that role; the runner must drop them
 // and nothing else (PATH, HOME and the rest are what the tests need).
 test('run-tests: clears the role and beads variables, keeps the rest', () => {
   const env = cleanEnv({ PATH: '/bin', HOME: '/h', DELIVERY_ROLE: 'x', DELIVERY_ROLE_DIR: '/r', BEADS_DIR: '/b', BEADS_ACTOR: 'a', BD_ACTOR: 'a', BD_NON_INTERACTIVE: '1', CLAUDE_PLUGIN_ROOT: '/p' });
   assert.deepStrictEqual(env, { PATH: '/bin', HOME: '/h', CLAUDE_PLUGIN_ROOT: '/p' });
+});
+
+// GitHub's machines set NVM_DIR: a test of the search for a Node looked there, passed here and failed there
+test('run-tests: the suite is given named variables and no other, whatever the machine sets; another command keeps its own', async () => {
+  assert.deepStrictEqual(suiteEnv({ PATH: '/bin', HOME: '/h', LC_ALL: 'C', GITHUB_ACTIONS: 'true', NVM_DIR: '/n', CI: 'true', DELIVERY_ROLE: 'x', XDG_CONFIG_HOME: '/x', ANY_NEW: 'z' }), { PATH: '/bin', HOME: '/h', LC_ALL: 'C', GITHUB_ACTIONS: 'true' });
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'vars-'));
+  const file = path.join(dir, 'vars.test.js');
+  fs.writeFileSync(file, "require('node:test')('t', () => { console.log('nvm=' + process.env.NVM_DIR); });\n");
+  const env = { ...process.env, NVM_DIR: '/n' };
+  delete env.NODE_TEST_CONTEXT;
+  const runner = path.join(__dirname, 'run-tests.js');
+  assert.match((await nested([runner, file], { env })).stdout, /nvm=undefined/);
+  assert.match((await nested([runner, '--', 'echo "nvm=$NVM_DIR"'], { env })).stdout, /nvm=\/n/);
 });
 
 test('run-tests: finds the suite CI ran (scripts/**, hooks/scripts), itself included', () => {

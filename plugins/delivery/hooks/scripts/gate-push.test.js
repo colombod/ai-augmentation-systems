@@ -326,6 +326,20 @@ test('a push of product code whose head has no pass is refused with the command 
   assert.match(w.pre(PUSH) || '', /failed.*broken thing/s);
 });
 
+test('a pass made on another Node than GitHub\'s lets the push go, and that is said each time; one made on GitHub\'s says nothing', () => {
+  const w = tested();
+  w.record(w.commit('src/b.js'));
+  const one = w.commit('src/a.js');
+  const note = 'this run was made on Node 22.1.0 and GitHub tests on Node 24, so the result there can differ. Put a Node 24 in place.';
+  w.record(one, { node: { ran: '22.1.0', github: [24], same: false }, note });
+  assert.equal(w.pre(PUSH), null);
+  for (let i = 0; i < 2; i++) assert.match(w.told(PUSH) || '', new RegExp(`${one.slice(0, 12)} passed its tests, but ${note}`));
+  w.record(one, { node: { ran: '24.1.0', github: [24], same: true } });
+  assert.equal(w.told(PUSH), null);
+  w.record(one, { result: 'fail', failed: ['x'], node: { ran: '22.1.0', github: [24], same: false }, note });
+  assert.match(w.pre(PUSH) || '', /^no passing test run/);
+});
+
 test('the same files under another commit count, and a pass stands when only main moved, which is said', () => {
   const w = tested();
   const one = w.commit('src/a.js');

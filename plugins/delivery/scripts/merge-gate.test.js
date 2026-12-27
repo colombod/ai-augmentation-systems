@@ -950,3 +950,22 @@ test('a contributor\'s own comment on their pull request counts through gh pr vi
   h.setPr(478, (p) => { p.comments[0].author = { login: 'someone-else' }; });
   assert.match(h.gate('delivery-lead', 'check 478').out, /refused: PR 478: it changes what users see/);
 });
+
+test('a merge for a bug under a group with open items marks and hands over the bug, not the group', () => {
+  const meta = { authors: [{ actor: 'dev@pc/builder-1', role: 'builder' }] };
+  const item = (id, over) => storyBead({ id, assignee: 'dev@pc/builder-1', labels: [], ...over });
+  const h = harness({
+    beads: { 'ex-g': item('ex-g', { type: 'epic', metadata: {} }), 'ex-g.1': item('ex-g.1', { parent: 'ex-g', metadata: meta }), 'ex-g.2': item('ex-g.2', { parent: 'ex-g', metadata: meta }) },
+    prs: { 478: pr478({ body: 'Imports a dropped CSV.\n\nRefs ex-g.1\nDoc-impact: none (a test fixture)' }) },
+  });
+  const run = (script, args) => h.bash('delivery-lead', `${h.script(script)} ${args}`);
+  assert.equal(run('review.js', 'request 478 --reviewer builder-2').code, 0);
+  assert.equal(h.bash('builder-2', `${h.script('review.js')} record 478 --head ${H1} --result pass --summary 'ok'`).code, 0);
+  assert.deepEqual(R.read(h.root, '478').rows[0].stories, ['ex-g'], 'the request names the group');
+  assert.equal(h.bash('delivery-lead', `gh pr merge 478 -R example/example --match-head-commit ${H1} --squash`).deny, null);
+  const done = run('merge-gate.js', 'merged 478');
+  assert.match(done.out, /ex-g\.1: merged \(478\)/);
+  assert.ok(h.db().issues['ex-g.1'].labels.includes('state-merged'), done.out);
+  assert.deepEqual(h.db().issues['ex-g'].labels, []);
+  assert.deepEqual(require('./lib/handoff.js').pending(h.root).map((r) => r.bead), ['ex-g.1']);
+});
