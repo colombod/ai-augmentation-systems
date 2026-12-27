@@ -27,17 +27,12 @@ const SUBAGENT = 'it stands in the conversation of a subagent, where the owner d
 const MISSING = 'its session was not found on this machine';
 const LASTING = [ROLE, SUBAGENT, NO_TIMES, MISSING];
 
-// The session's file, read once for each state it is in: { taps, typed, cwds, sidechain, notByUser, boxes }
+// The session's file, read once for each state it is in: { taps, signs, cwds, sidechain, notByUser, boxes }
 const cache = new Map();
 function read(file) {
   const st = fs.statSync(file);
   const key = `${file}\0${st.size}\0${st.mtimeMs}`;
-  if (!cache.has(key)) {
-    const { inputs } = T.readHumanInputs(file);
-    // a person's messages, those typed in a background session included: they approve nothing, and may take a yes back
-    const typed = inputs.filter((i) => !i.asked && i.source === 'human' && (i.by_person || i.background || i.how === 'mid_turn'));
-    cache.set(key, { taps: inputs.filter((i) => i.asked), typed, ...T.ranIn(file) });
-  }
+  if (!cache.has(key)) cache.set(key, { taps: T.readHumanInputs(file).inputs.filter((i) => i.asked), signs: T.ownerSigns(file), ...T.ranIn(file) });
   return cache.get(key);
 }
 
@@ -45,33 +40,6 @@ function read(file) {
 const inputOf = (tap, now = new Date()) => ({ session_id: tap.session_id, ts: tap.timestamp, captured_at: now.toISOString(), text: scrub(tap.text), asked: scrubDeep(tap.asked), transcript_ref: tap.asked.provenance.transcript_ref });
 // the last tap on the question's words in that session, or null
 const latest = (file, q) => read(file).taps.filter((t) => sameWords(t.asked.question, q)).sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp)).pop() || null;
-
-// Whether words typed after the yes may take it back or tie it to something: a refusal, a "do not", an order to stop or a
-// condition, by the store's own readers of such words, in the message or in one part of it. In doubt they do, and the owner
-// is asked again.
-// The two lists are for this one place. The shared readers take "never mind" for no refusal on purpose, and "only for" and
-// "not before" for part of a goal the owner sets ("approval only for production"), so there they would refuse good records.
-const BACK = /^(?:(?:oh|ok|okay|actually|sorry|oops|please|well|and|but|so|i) )*(?:never ?mind(?: (?:it|that|this))?|forget (?:about )?(?:it|that|this)|(?:undo|revert) (?:it|that|this)|(?:(?:that was|hit|pressed|tapped|clicked|chose|picked) )?(?:the )?wrong (?:button|option|answer|choice|one))(?: (?:please|sorry|then|for now))?$|\bchanged my mind\b|\btake (?:it|that|this|my (?:yes|answer)) back\b/;
-const LIMITS = /^(?:(?:ok|okay|yes|and|but) )*only\b|\bonly (?:if|when|for|after|once|from|until)\b|\bnot (?:before|until)\b|\bonce (?!more\b|again\b)\w/;
-const TELL_ME = /^(?:please )?(?:let me know|tell me)\b/;
-function takesBack(text) {
-  const R = require('./operator-records.js');
-  const { CONDITIONAL } = require('./goal.js');
-  if (require('./owner-words.js').mayStop(text)) return true;
-  const whole = R.typedWords(text);
-  if (whole && (whole.no || R.hasNegation(R.normalizeWs(text), { before: false }))) return true;
-  return (text.match(/[^.!?\n]+[.!?]*/g) || []).some((sentence) => {
-    const asks = /\?\s*$/.test(sentence);
-    const parts = sentence.split(/[,;:.!?()]|\s[-–—]+\s/).map((p) => R.normalizeWs(p).trim()).filter(Boolean);
-    // a question sets no condition ("When is it done?"), and neither does the wish to be told
-    if (!asks && !(parts.length === 1 && TELL_ME.test(parts[0])) && CONDITIONAL.test(sentence)) return true;
-    return parts.some((part) => {
-      const w = R.typedWords(part);
-      // read as what follows the yes: "yes, after the tests are green"
-      return (w && (w.no || w.order)) || (!asks && R.typedWords(`yes, ${part}`, { answered: true })) || BACK.test(part) || LIMITS.test(part);
-    });
-  });
-}
 
 // Whether the session is a role's: by the marker in a folder it ran in, by the roster, or by the name of a team's folder
 function ofARole(root, id, cwds) {
@@ -121,7 +89,7 @@ function judge(root, input, q, { options, at, inputs = [], writing = false, tran
   if (at - said > MAX_AGE_MS) return 'the answer is more than 24 hours old';
   const s = transcript ? T.transcriptOf(input.session_id) : null;
   if (transcript && !s) return writing ? MISSING : "its session's file is not here any more and this copy never checked it";
-  const { taps, typed, cwds, sidechain, notByUser, boxes } = s ? read(s) : { taps: [] };
+  const { taps, signs, cwds, sidechain, notByUser, boxes } = s ? read(s) : { taps: [] };
   if (s) {
     if (sidechain) return SUBAGENT;
     if (!cwds.length || ofARole(root, input.session_id, cwds)) return ROLE;
@@ -134,10 +102,8 @@ function judge(root, input, q, { options, at, inputs = [], writing = false, tran
     if (!born) return NO_TIMES;
     if (!(said >= Date.parse(born))) return 'it was copied from an earlier session';
     if (mine.source !== 'human' || !mine.by_person || notByUser.includes(uuid)) return 'nothing shows that a person tapped it';
-    if (T.setAside(s, { after: uuid, until: at }).some((x) => sameWords(x, q))) return 'the owner closed the same box afterwards without an answer';
-    // by the file's order and by the time; a message without a time counts as later
-    const after = typed.filter((m) => m.line > mine.line && !(Date.parse(m.timestamp) < said) && !(Date.parse(m.timestamp) > at));
-    if (after.some((m) => takesBack(m.text))) return 'the owner wrote something there afterwards that may take the answer back or set a condition';
+    // whatever it says: what they meant is not read here, they are asked again. A sign without a time counts as later.
+    if (signs.some((x) => x.line > mine.line && !(x.at < said) && !(x.at > at) && !(x.read <= at))) return 'something was said or done there after the answer';
   }
   // every answer to these words since the question was logged, there and in the team's own sessions
   const known = inputs.filter((i) => i.asked && i.by_person !== false && ['human', SOURCE].includes(i.source) && Date.parse(i.captured_at) <= at);

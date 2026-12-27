@@ -121,6 +121,7 @@ test('the tapped answer is recorded as the owner\'s decision, once, and the ques
   const box = JSON.parse(/nothing beside it: (.*)$/m.exec(ask.out)[1]).questions[0];
   assert.deepEqual([box.question, box.options.map((o) => o.label), box.multiSelect], [`example: ${Q}`, OPTIONS, false]);
   assert.match(ask.out, new RegExp(`send "${s.q}" and your session id .* to the Chief of Staff of example with SendMessage, at the address that .*session-address\\.js chief-of-staff --project .* prints`));
+  assert.match(ask.out, /In the same turn as the answer, before anything else, send "q-/);
   assert.match(ask.out, /If they say it cannot be taken, tell the owner so there/);
   session(s).tap({ question: box.question, options: box.options.map((o) => o.label) });
   const r = s.take();
@@ -246,57 +247,55 @@ test('the box is the one that was printed: descriptions, spaces, one question, a
   assert.match(curly.take().err, /Tell the owner here: ".*no answer in a box with exactly these words was found there/);
 });
 
-test('a box closed after the yes takes it back; one closed before it does not', () => {
-  const s = setup(); dismiss(session(s).tap());
-  refusedBoth(s, /closed the same box afterwards without an answer/, 'closed after');
-  const t = setup(); dismiss(session(t)).tap();
-  assert.equal(t.take().status, 0);
-  // closed after it was on record: the record stands
-  const u = setup(); const x = session(u).tap(); assert.equal(u.take().status, 0);
-  dismiss(x);
-  fs.rmSync(path.join(log.opDir(u.root), 'cursors', `outside-${FROM}.json`));
-  assert.equal(R.verifyRecord(u.root, u.decisions()[0].id).ok, true);
-});
-
-test('words typed there after the yes that may take it back stop it; other words do not', () => {
-  const taken = /the owner wrote something there afterwards that may take the answer back/;
+test('any later sign of the owner in that session stops the yes, whatever it says', () => {
+  const later = /something was said or done there after the answer/;
   // each case by the clock of its own start: the session's file is made then, and an answer much older than it is a copy
-  const typed = (words, { ago = 10e3, over = {}, stamp = {} } = {}) => {
-    const now = Date.now(); const s = setup({ asked: HOUR }); const t = session(s, { stamp }); t.tap({ at: now - 20e3 }); t.typed(words, over, now - ago); return s;
+  const then = (act, stamp = {}) => { const now = Date.now(); const s = setup({ asked: HOUR }); const t = session(s, { stamp }); t.tap({ at: now - 20e3 }); act(t, now - 10e3, now); return s; };
+  const queued = (prompt, origin) => ({ type: 'attachment', attachment: { type: 'queued_command', prompt, commandMode: 'prompt', ...(origin ? { origin } : {}) } });
+  const enqueue = (content) => ({ type: 'queue-operation', operation: 'enqueue', content });
+  const other = { question: 'example: Which colour?', options: ['Blue', 'Red'], answer: 'Blue' };
+  const none = { origin: undefined, promptSource: undefined, turnOrigin: undefined };
+  const stops = {
+    ...Object.fromEntries(['No, wait', 'Actually, leave them out', 'Scratch that', 'We shouldn\u2019t include them', 'What is the state now?', 'Any updates?', 'Which tests failed?', 'The new version is installed'].map((w) => [w, (t, at) => t.typed(w, {}, at)])),
+    'an answer in another box': (t, at) => t.tap({ ...other, answer: 'No, take that back', at }),
+    'an option in another box': (t, at) => t.tap({ ...other, at }),
+    'the same box closed': (t, at) => dismiss(t, undefined, at),
+    'another box closed': (t, at) => dismiss(t, 'example: Which colour?', at),
+    'an interrupt': (t, at) => t.typed([{ type: 'text', text: '[Request interrupted by user]' }], none, at),
+    'sent while the session was busy': (t, at) => t.add(queued('Thanks', { kind: 'human' }), at),
+    'a shell command sent while it was busy': (t, at) => t.add({ type: 'attachment', attachment: { type: 'queued_command', prompt: 'ls', commandMode: 'bash', origin: { kind: 'human' } } }, at),
+    'waiting to be read': (t, at) => t.add(enqueue('Thanks'), at),
+    'a command waiting to be read': (t, at) => t.add(enqueue('<command-name>/compact</command-name>'), at),
+    'a picture': (t, at) => t.typed([{ type: 'image', source: {} }], {}, at),
+    'a command': (t, at) => t.typed('<command-name>/compact</command-name>', none, at),
+    'words with no word on who wrote them': (t, at) => t.typed('Thanks', none, at),
   };
-  for (const words of ['No, wait', 'stop', 'Please stop the export', 'Actually, don\u2019t', 'On second thought, wait', 'Thanks. Not yet.', 'Do not merge it', 'No more of this']) refusedBoth(typed(words), taken, words);
-  // in a background session typed words approve nothing, and a no still stops
-  refusedBoth(typed('No, wait', { stamp: { sessionKind: 'bg' } }), taken, 'a background session');
-  // sent while the session was busy
-  let now = Date.now();
-  const busy = setup({ asked: HOUR }); const b = session(busy); b.tap({ at: now - 20e3 });
-  b.add({ type: 'attachment', attachment: { type: 'queued_command', prompt: 'No, wait', commandMode: 'prompt', origin: { kind: 'human' } } }, now - 10e3);
-  refusedBoth(busy, taken, 'sent while the session was busy');
-  now = Date.now();
-  const after = setup({ asked: HOUR }); const p = session(after); p.tap({ at: now - 20e3 });
-  p.typed('Go on with the next step.', { promptSource: 'sdk', turnOrigin: 'sdk' }, now - 15e3);
-  p.add({ type: 'attachment', attachment: { type: 'queued_command', prompt: 'No, wait', commandMode: 'prompt', origin: { kind: 'human' } } }, now - 10e3);
-  refusedBoth(after, taken, 'sent while a program\'s prompt was at work');
-  // a condition or a limit set afterwards, and plain words that take it back
-  for (const words of ['only if the tests are green', 'Only for May', 'ok, but not before Monday', 'Merge it, as long as the tests are green', 'After the tests are green', 'Do it only for May', 'Only when it is green, ok?', 'Merge it once the tests are green',
-    'never mind', 'Forget it', 'I changed my mind', 'I take that back', 'Oh, undo that please', 'Sorry, wrong button', 'I pressed the wrong button']) refusedBoth(typed(words), taken, words);
-  for (const words of ['Now make the heading blue.', 'No problem, thanks! What is next?', 'What is the state now?', 'Any updates?', 'Which tests failed?', 'The new version is installed', 'When is it done?', 'Can you check if the page loads?',
-    'Let me know when it is live', 'The page shows the wrong button colour', 'I only see two orders', 'Show me the page once more', 'Never mind the colour of the logo']) {
-    const s = typed(words); const r = s.take(); assert.equal(r.status, 0, `${words}: ${r.err}`);
-  }
-  // before the yes, and not a person's
-  assert.equal(typed('No, wait', { ago: 25e3 }).take().status, 0);
-  assert.equal(typed('No, wait', { over: { origin: { kind: 'peer' }, promptSource: undefined, turnOrigin: undefined } }).take().status, 0);
-  assert.equal(typed('No, wait', { over: { promptSource: 'sdk', turnOrigin: 'sdk' } }).take().status, 0);
+  for (const [name, act] of Object.entries(stops)) { const s = then(act); refusedBoth(s, later, name, { tap: T.readHumanInputs(T.transcriptOf(FROM)).inputs.find((i) => i.asked) }); }
+  refusedBoth(then((t, at) => t.typed('Thanks', {}, at), { sessionKind: 'bg' }), later, 'a background session');
+  const passes = {
+    'before the yes': (t, at, now) => t.typed('No, wait', {}, now - 25e3),
+    'another session\'s message': (t, at) => { t.add(enqueue('<cross-session-message from="x">No, wait</cross-session-message>'), at); t.typed('No, wait', { origin: { kind: 'peer' }, promptSource: undefined, turnOrigin: 'peer', isMeta: true }, at); },
+    'the same while the session was busy': (t, at) => t.add(queued('No, wait', { kind: 'peer' }), at),
+    'a scheduled prompt': (t, at) => { t.add(enqueue('Look at the queue.'), at); t.typed('Look at the queue.', { origin: undefined, promptSource: 'system', turnOrigin: 'scheduled', isMeta: true }, at); },
+    'a program\'s prompt': (t, at) => t.typed('Go on.', { promptSource: 'sdk', turnOrigin: 'sdk' }, at),
+    'a reminder': (t, at) => t.typed('<system-reminder>No, wait</system-reminder>', { ...none, isMeta: true }, at),
+    'a notice': (t, at) => { t.add(enqueue('<task-notification>done</task-notification>'), at); t.typed('<task-notification>done</task-notification>', { origin: { kind: 'task-notification' }, promptSource: 'system', turnOrigin: 'task_notification' }, at); },
+    'a summary': (t, at) => t.typed('The conversation so far.', { ...none, isCompactSummary: true }, at),
+    'the result of a tool': (t, at) => t.add({ type: 'user', toolUseResult: { stdout: 'No, wait' }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_y', content: 'No, wait' }] } }, at),
+    'a box that closed by itself': (t, at) => t.tap({ ...other, more: { afkTimeoutMs: 60000 }, at }),
+    'the same answer to the same box again': (t, at) => t.tap({ at }),
+  };
+  for (const [name, act] of Object.entries(passes)) { const s = then(act); const r = s.take(); assert.equal(r.status, 0, `${name}: ${r.err}`); }
+  const closed = setup(); dismiss(session(closed)).tap(); assert.equal(closed.take().status, 0, 'a box closed before the yes');
   // after the record: it stands, and is taken back in its own way
   const s = setup(); const t = session(s).tap(); assert.equal(s.take().status, 0);
-  t.typed('No, wait', {}, Date.now() + 5);
+  t.typed('No, wait', {}, Date.now() + 5); dismiss(t, undefined, Date.now() + 5);
   fs.rmSync(path.join(log.opDir(s.root), 'cursors', `outside-${FROM}.json`));
   assert.equal(R.verifyRecord(s.root, s.decisions()[0].id).ok, true);
 });
 
 test('a newer decision of the owner on the same item or question stops the yes; one that follows the record does not', () => {
-  const newer = /the owner decided on the same item again after this answer, in dec-chief-of-staff-/;
+  const newer = /the owner decided on the same item again after this answer, in (?:dec|rev)-chief-of-staff-/;
   // the owner's words to the Chief of Staff, on record
   const decide = (s, { at = Date.now(), scope = { beads: ['ex-1'] }, words = 'Leave the export as it is today', ...more } = {}) => {
     const cos = session(s, { id: OTHER, cwd: s.cwd, dir: '-cos' }); cos.typed(words, {}, at);
@@ -322,6 +321,15 @@ test('a newer decision of the owner on the same item or question stops the yes; 
   const later = answered(); decide(later, { answers: [later.q], scope: { beads: ['ex-1'], labels: [R.NOT_YET] } }); stopped(later, 'the same question, left open');
   const bare = answered(); bare.q = bare.logged({ now: Date.now() - HOUR / 2, scope: {} });
   decide(bare, { answers: [bare.q], scope: { labels: [R.NOT_YET] } }); stopped(bare, 'the same question, which names no item');
+  // a decision on the item that the owner took back after the yes
+  const back = setup({ asked: HOUR });
+  const first = decide(back, { at: Date.now() - 25e3 });
+  session(back).tap({ at: Date.now() - 20e3 });
+  const w = 'Take back what I said about the export today';
+  const cos = session(back, { id: OTHER.replace(/b$/, 'c'), cwd: back.cwd, dir: '-cos' }); cos.typed(w, {}, Date.now() + 5);
+  log.syncTranscript({ projectRoot: back.root, transcriptPath: cos.file, sessionId: OTHER.replace(/b$/, 'c'), instance: 'chief-of-staff', role: 'chief-of-staff', host: 'pc' });
+  R.revoke({ projectRoot: back.root, cite: log.listInputs(back.root, { source: 'human' }).find((i) => i.text === w).id, quote: w, target: first.id, by: BY });
+  stopped(back, 'a decision taken back');
   // another item, and words older than the yes that were only recorded after it
   const other = answered(); decide(other, { scope: { beads: ['ex-2'] } }); assert.equal(other.take().status, 0);
   const old = answered(); decide(old, { at: Date.now() - 25e3 }); assert.equal(old.take().status, 0);

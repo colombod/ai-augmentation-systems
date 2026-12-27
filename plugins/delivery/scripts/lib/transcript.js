@@ -177,6 +177,8 @@ function wordless(rec) {
   if (((a || rec).origin || {}).kind !== 'human') return null;
   return { source: isBackgroundStartPrompt(rec) ? 'tool' : 'human', timestamp: (a && a.timestamp) || rec.timestamp || null };
 }
+// stamped human, with no word on how it came: not told apart from the owner's, unless a program is named
+const namedProgram = (rec) => fromProgram(rec) && (rec.promptSource !== undefined || rec.turnOrigin === 'sdk' || rec.turnOrigin === 'host_synthetic' || rec.hostSaysNotTyped === true);
 function ownerHere(file, { now = Date.now(), ms = HERE_MS } = {}) {
   let lines;
   try { lines = fs.readFileSync(file, 'utf8').split('\n'); } catch (err) { return null; }
@@ -196,8 +198,7 @@ function ownerHere(file, { now = Date.now(), ms = HERE_MS } = {}) {
     const tap = rec.type === 'user' && rec.toolUseResult;
     if (tap && Array.isArray(tap.questions) && tap.answers && Object.keys(tap.answers).length && !C.besides(tap).closed) return true;
     if (!c || rec.isMeta === true || rec.isCompactSummary === true) continue;
-    // stamped human, with no word on how it came: not told apart from the owner's, unless a program is named
-    const program = fromProgram(rec) && (rec.promptSource !== undefined || rec.turnOrigin === 'sdk' || rec.turnOrigin === 'host_synthetic' || rec.hostSaysNotTyped === true);
+    const program = namedProgram(rec);
     if ((c.source === 'human' && !program) || (c.source === 'system' && markedByPromptBox(rec))) return true;
     if (c.source === 'unknown') unclear = true;
   }
@@ -206,9 +207,10 @@ function ownerHere(file, { now = Date.now(), ms = HERE_MS } = {}) {
 
 // The questions the owner set aside in this session, as put: a box they closed without answering, or an answer that
 // begins "not now" or "later". A box a rule or a program refused, or a message closed, was not set aside.
-// after: only what follows the record with this uuid; until: only what is dated up to this time.
 const LATER = /^\W*(?:not now|later)\b/i;
-function setAside(file, { after = null, until = Infinity } = {}) {
+// a box closed, or a tool refused, by the owner
+const turnedDown = (rec) => ['user-rejected', 'interrupted'].includes(rec.toolDenialKind) || (typeof rec.toolUseResult === 'string' && /^(?:User rejected tool use|(?:Error: )?Denied by user)$/.test(rec.toolUseResult.trim()));
+function setAside(file) {
   let text;
   try { text = fs.readFileSync(file, 'utf8'); } catch (err) { return []; }
   const asks = new Map();
@@ -217,21 +219,59 @@ function setAside(file, { after = null, until = Infinity } = {}) {
     if (!l.includes('AskUserQuestion') && !l.includes('tool_result')) continue;
     let rec;
     try { rec = JSON.parse(l); } catch (err) { continue; }
-    if (rec && Date.parse(rec.timestamp) > until) continue;
     for (const b of rec && rec.message && Array.isArray(rec.message.content) ? rec.message.content : []) {
       if (b && b.type === 'tool_use' && b.name === 'AskUserQuestion' && b.input && Array.isArray(b.input.questions)) asks.set(b.id, b.input.questions.map((q) => q && q.question).filter((q) => typeof q === 'string'));
       if (!b || b.type !== 'tool_result' || !asks.has(b.tool_use_id)) continue;
       const r = rec.toolUseResult;
-      const closed = ['user-rejected', 'interrupted'].includes(rec.toolDenialKind) || (typeof r === 'string' && /^(?:User rejected tool use|(?:Error: )?Denied by user)$/.test(r.trim()));
+      const closed = turnedDown(rec);
       const box = r && typeof r === 'object' ? r : {};
       for (const q of asks.get(b.tool_use_id)) {
         const later = LATER.test(String((box.answers || {})[q] || box.response || ''));
         if (closed || later || ['dismissed', 'skipped'].includes(((box.annotations || {})[q] || {}).unanswered)) out.add(q);
       }
     }
-    if (after && rec && rec.uuid === after) out.clear();
   }
   return [...out];
+}
+
+// Whether a record is a sign of the owner: words, a picture or a command of theirs, a box they answered or closed, a tool
+// they refused, an interrupt. What cannot be told apart from theirs is one. What Claude Code says is another session's, a
+// program's, a scheduled prompt, a reminder, a notice or its own summary is none, and neither is the result of a tool.
+function isOwnersSign(rec) {
+  if (rec.type !== 'user' && rec.type !== 'attachment') return false;
+  if (rec.type === 'user' && (turnedDown(rec) || (rec.toolUseResult && Array.isArray(rec.toolUseResult.questions)))) return !C.besides(rec.toolUseResult).closed;
+  if (rec.isCompactSummary === true || namedProgram(rec)) return false;
+  const c = classifyRecord(rec) || wordless(rec);
+  if (!c) return false;
+  if (c.source === 'human') return true;
+  if (c.source === 'unknown') return rec.type === 'attachment' ? rec.attachment.commandMode === 'prompt' : [undefined, 'human'].includes(rec.turnOrigin);
+  // a slash command or a shell command they typed
+  if (c.source !== 'system') return false;
+  return rec.type === 'attachment' ? Boolean(c.origin && c.origin.kind === 'human' && rec.attachment.commandMode !== 'prompt') : /^\s*<command-/.test(c.text) && [undefined, 'human'].includes(rec.turnOrigin);
+}
+// Every sign of the owner in a session: [{ line, at (ms, NaN where undated), read }]. A message that waits while the session
+// is busy stands in Claude Code's queue first, with no word on whose it is: it is one until it is read (read, in ms), and
+// then the record it became tells.
+const QUEUED_BY_OTHERS = ['<system-reminder>', '<task-notification', '<cross-session-message', '<agent-message'];
+function ownerSigns(file) {
+  const signs = [];
+  const waiting = [];
+  fs.readFileSync(file, 'utf8').split('\n').forEach((l, i) => {
+    let rec;
+    try { rec = JSON.parse(l); } catch (err) { return; }
+    if (!rec || typeof rec !== 'object') return;
+    if (rec.type === 'queue-operation' && rec.operation === 'enqueue') {
+      const text = String(rec.content || '').trim();
+      if (QUEUED_BY_OTHERS.some((p) => text.startsWith(p)) || isRelay(text)) return;
+      const sign = { line: i + 1, at: Date.parse(rec.timestamp), read: Infinity, text };
+      signs.push(sign); waiting.push(sign);
+      return;
+    }
+    const c = classifyRecord(rec);
+    if (c) for (const w of waiting) if (w.text && w.read === Infinity && c.text.includes(w.text)) w.read = Date.parse(rec.timestamp);
+    if (isOwnersSign(rec)) signs.push({ line: i + 1, at: Date.parse((c && c.timestamp) || rec.timestamp), read: Infinity });
+  });
+  return signs;
 }
 
 // Where this session's own transcript is. No hook is registered to hand it over, and none is needed:
@@ -450,4 +490,4 @@ function turnIn(file, size, maxBytes) {
   return out;
 }
 
-module.exports = { ownerHere, HERE_MS, setAside, SESSION_ID, ownSessionId, ownTranscript, transcriptOf, ranIn, startedAt, classifyRecord, readHumanInputs, formatStatus, currentTurn, WAKE_OPENING, RELAY_MARKER, TEST_MARKER, marked };
+module.exports = { ownerHere, HERE_MS, setAside, ownerSigns, SESSION_ID, ownSessionId, ownTranscript, transcriptOf, ranIn, startedAt, classifyRecord, readHumanInputs, formatStatus, currentTurn, WAKE_OPENING, RELAY_MARKER, TEST_MARKER, marked };

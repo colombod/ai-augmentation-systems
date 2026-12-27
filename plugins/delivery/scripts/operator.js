@@ -725,8 +725,8 @@ const handlers = {
     if (!box) throw new R.OperatorError('no_box', `${q.id} has no two to four different options, so it does not fit a question box: withdraw it and log it with --options`);
     if (flags.from === undefined) {
       const message = [`Ask the owner now with AskUserQuestion, exactly this input and nothing beside it: ${JSON.stringify(box)}`,
-        `Then send "${q.id}" and your session id (echo $CLAUDE_CODE_SESSION_ID), whatever they chose, to the Chief of Staff of ${productName(root)} with SendMessage, at the address that ${require('./lib/launcher.js').scriptCommand('session-address.js', root)} ${ctx.by.instance} --project ${require('./lib/plugin-root.js').shellPath(root)} prints.`,
-        'Only a tap on an option counts, for 24 hours. Act on it when the Chief of Staff sends you the record id. If they say it cannot be taken, tell the owner so there, plainly.'].join('\n');
+        `In the same turn as the answer, before anything else, send "${q.id}" and your session id (echo $CLAUDE_CODE_SESSION_ID), whatever they chose, to the Chief of Staff of ${productName(root)} with SendMessage, at the address that ${require('./lib/launcher.js').scriptCommand('session-address.js', root)} ${ctx.by.instance} --project ${require('./lib/plugin-root.js').shellPath(root)} prints.`,
+        'Only a tap on an option counts, for 24 hours, and only while nothing else is said here before it is on record. Act on it when the Chief of Staff sends you the record id. If they say it cannot be taken, tell the owner so there, plainly.'].join('\n');
       return out(ctx, { ok: true, id: q.id, message }, ['Send this to the session that asks:', message]);
     }
     const refuse = (why, more = '') => {
