@@ -2892,10 +2892,11 @@ records the answer once, within 24 hours, or prints what that session tells the 
 answers that differ are asked again. The owner is also asked again when, between the answer and its record, they did
 anything else in that session, whatever it says: a message, another box answered or closed, an interrupt, or something
 Claude Code does not say who wrote. The same answer to the same box again counts. Messages of other sessions, scheduled
-prompts, reminders, notices and tool results change nothing. The same holds when, in that time, the owner decided
-something on the same bead, label or initiative, or took such a decision back. For a record made on another machine only
-what is stored is checked. Where Claude Code has removed the session's file, the record counts only in the copy of the
-project that checked the file when it recorded the answer; in any other copy on that machine the owner is asked again.
+prompts, reminders, notices and tool results change nothing. They are asked again, too, when in that time they decided
+something on the same bead, label or initiative, or took such a decision back; a decision that names only the
+initiative is not read as one about each of its items. For a record made on another machine only what is stored is
+checked. Where Claude Code has removed the session's file, the record counts only in the copy of the project that
+checked the file when it recorded the answer; in any other copy on that machine the owner is asked again.
 
 **Test inputs.** During a check the Reality Checker never asks the operator for an input; it types a
 test input into the role session, one that opens with the fixed marker `[reality-check test input]`

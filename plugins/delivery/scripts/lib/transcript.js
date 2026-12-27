@@ -240,7 +240,7 @@ function setAside(file) {
 function isOwnersSign(rec) {
   if (rec.type !== 'user' && rec.type !== 'attachment') return false;
   if (rec.type === 'user' && (turnedDown(rec) || (rec.toolUseResult && Array.isArray(rec.toolUseResult.questions)))) return !C.besides(rec.toolUseResult).closed;
-  if (rec.isCompactSummary === true || namedProgram(rec)) return false;
+  if (rec.isCompactSummary === true || (namedProgram(rec) && rec.turnOrigin !== 'human')) return false;
   const c = classifyRecord(rec) || wordless(rec);
   if (!c) return false;
   if (c.source === 'human') return true;
@@ -250,10 +250,11 @@ function isOwnersSign(rec) {
   return rec.type === 'attachment' ? Boolean(c.origin && c.origin.kind === 'human' && rec.attachment.commandMode !== 'prompt') : /^\s*<command-/.test(c.text) && [undefined, 'human'].includes(rec.turnOrigin);
 }
 // Every sign of the owner in a session: [{ line, at (ms, NaN where undated), read }]. A message that waits while the session
-// is busy stands in Claude Code's queue first, with no word on whose it is: it is one until it is read (read, in ms), and
-// then the record it became tells.
+// is busy stands in Claude Code's queue first, with no word on whose it is: it is one, unless a scheduled prompt or a notice
+// with the same text shows later what it was (read: when, in ms). Each of those speaks for one that waited.
 const QUEUED_BY_OTHERS = ['<system-reminder>', '<task-notification', '<cross-session-message', '<agent-message'];
 function ownerSigns(file) {
+  const flat = (s) => String(s).replace(/\s+/g, ' ').trim();
   const signs = [];
   const waiting = [];
   fs.readFileSync(file, 'utf8').split('\n').forEach((l, i) => {
@@ -263,12 +264,14 @@ function ownerSigns(file) {
     if (rec.type === 'queue-operation' && rec.operation === 'enqueue') {
       const text = String(rec.content || '').trim();
       if (QUEUED_BY_OTHERS.some((p) => text.startsWith(p)) || isRelay(text)) return;
-      const sign = { line: i + 1, at: Date.parse(rec.timestamp), read: Infinity, text };
+      const sign = { line: i + 1, at: Date.parse(rec.timestamp), read: Infinity, text: flat(text) };
       signs.push(sign); waiting.push(sign);
       return;
     }
     const c = classifyRecord(rec);
-    if (c) for (const w of waiting) if (w.text && w.read === Infinity && c.text.includes(w.text)) w.read = Date.parse(rec.timestamp);
+    const notice = c && c.source === 'system' && (rec.promptSource === 'system' || Boolean(c.origin && c.origin.kind && c.origin.kind !== 'human'));
+    const was = notice && waiting.find((w) => w.read === Infinity && w.text && w.text === flat(c.text));
+    if (was) was.read = Date.parse(rec.timestamp);
     if (isOwnersSign(rec)) signs.push({ line: i + 1, at: Date.parse((c && c.timestamp) || rec.timestamp), read: Infinity });
   });
   return signs;

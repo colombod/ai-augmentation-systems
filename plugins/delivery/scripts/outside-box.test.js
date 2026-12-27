@@ -253,6 +253,7 @@ test('any later sign of the owner in that session stops the yes, whatever it say
   const then = (act, stamp = {}) => { const now = Date.now(); const s = setup({ asked: HOUR }); const t = session(s, { stamp }); t.tap({ at: now - 20e3 }); act(t, now - 10e3, now); return s; };
   const queued = (prompt, origin) => ({ type: 'attachment', attachment: { type: 'queued_command', prompt, commandMode: 'prompt', ...(origin ? { origin } : {}) } });
   const enqueue = (content) => ({ type: 'queue-operation', operation: 'enqueue', content });
+  const scheduled = (t, words, at) => t.typed(words, { origin: undefined, promptSource: 'system', turnOrigin: 'scheduled', isMeta: true }, at);
   const other = { question: 'example: Which colour?', options: ['Blue', 'Red'], answer: 'Blue' };
   const none = { origin: undefined, promptSource: undefined, turnOrigin: undefined };
   const stops = {
@@ -265,6 +266,11 @@ test('any later sign of the owner in that session stops the yes, whatever it say
     'sent while the session was busy': (t, at) => t.add(queued('Thanks', { kind: 'human' }), at),
     'a shell command sent while it was busy': (t, at) => t.add({ type: 'attachment', attachment: { type: 'queued_command', prompt: 'ls', commandMode: 'bash', origin: { kind: 'human' } } }, at),
     'waiting to be read': (t, at) => t.add(enqueue('Thanks'), at),
+    'waiting, while another session writes a word that holds it': (t, at) => { t.add(enqueue('no'), at); t.add(queued('nothing', { kind: 'peer' }), at); },
+    'waiting, while another session writes the same': (t, at) => { t.add(enqueue('no'), at); t.typed('no', { origin: { kind: 'peer' }, promptSource: undefined, turnOrigin: 'peer', isMeta: true }, at); },
+    'waiting, while a longer scheduled prompt is read': (t, at) => { t.add(enqueue('no'), at); scheduled(t, 'Is there nothing to do?', at); },
+    'two that wait with the same words, one of them read as a scheduled prompt': (t, at) => { t.add(enqueue('Go on'), at); t.add(enqueue('Go on'), at); scheduled(t, 'Go on', at); },
+    'marked as a person\'s, though a program handed it over': (t, at) => t.typed('Thanks', { promptSource: 'sdk' }, at),
     'a command waiting to be read': (t, at) => t.add(enqueue('<command-name>/compact</command-name>'), at),
     'a picture': (t, at) => t.typed([{ type: 'image', source: {} }], {}, at),
     'a command': (t, at) => t.typed('<command-name>/compact</command-name>', none, at),
@@ -276,8 +282,18 @@ test('any later sign of the owner in that session stops the yes, whatever it say
     'before the yes': (t, at, now) => t.typed('No, wait', {}, now - 25e3),
     'another session\'s message': (t, at) => { t.add(enqueue('<cross-session-message from="x">No, wait</cross-session-message>'), at); t.typed('No, wait', { origin: { kind: 'peer' }, promptSource: undefined, turnOrigin: 'peer', isMeta: true }, at); },
     'the same while the session was busy': (t, at) => t.add(queued('No, wait', { kind: 'peer' }), at),
-    'a scheduled prompt': (t, at) => { t.add(enqueue('Look at the queue.'), at); t.typed('Look at the queue.', { origin: undefined, promptSource: 'system', turnOrigin: 'scheduled', isMeta: true }, at); },
+    'a scheduled prompt': (t, at) => { t.add(enqueue('Look at the queue.\n  Then go on.'), at); scheduled(t, 'Look at the queue. Then go on.', at); },
+    'two scheduled prompts with the same words': (t, at) => { for (let i = 0; i < 2; i++) t.add(enqueue('Go on'), at); for (let i = 0; i < 2; i++) scheduled(t, 'Go on', at); },
     'a program\'s prompt': (t, at) => t.typed('Go on.', { promptSource: 'sdk', turnOrigin: 'sdk' }, at),
+    // what Claude Code writes by itself after an answered box and the message that follows it, in the order seen
+    'its own records of the turn': (t, at) => {
+      for (const type of ['api-request', 'data-flow-records', 'last-prompt', 'custom-title', 'agent-name', 'mode', 'permission-mode', 'session-owner', 'file-history-snapshot', 'pr-link']) t.add({ type }, at);
+      for (const type of ['date', 'hook_additional_context', 'silent_turn_reminder', 'task_reminder', 'environment', 'edited_text_file']) t.add({ type: 'attachment', attachment: { type, content: 'No, wait' } }, at);
+      t.add({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'No, wait' }, { type: 'tool_use', id: 'toolu_z', name: 'SendMessage', input: {} }] } }, at);
+      t.add({ type: 'user', turnOrigin: 'human', toolUseResult: { success: true }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_z', content: 'sent' }] } }, at);
+      for (const operation of ['dequeue', 'remove']) t.add({ type: 'queue-operation', operation }, at);
+      for (const subtype of ['stop_hook_summary', 'turn_duration', 'informational', 'compact_boundary']) t.add({ type: 'system', subtype, content: 'No, wait' }, at);
+    },
     'a reminder': (t, at) => t.typed('<system-reminder>No, wait</system-reminder>', { ...none, isMeta: true }, at),
     'a notice': (t, at) => { t.add(enqueue('<task-notification>done</task-notification>'), at); t.typed('<task-notification>done</task-notification>', { origin: { kind: 'task-notification' }, promptSource: 'system', turnOrigin: 'task_notification' }, at); },
     'a summary': (t, at) => t.typed('The conversation so far.', { ...none, isCompactSummary: true }, at),
@@ -287,6 +303,7 @@ test('any later sign of the owner in that session stops the yes, whatever it say
   };
   for (const [name, act] of Object.entries(passes)) { const s = then(act); const r = s.take(); assert.equal(r.status, 0, `${name}: ${r.err}`); }
   const closed = setup(); dismiss(session(closed)).tap(); assert.equal(closed.take().status, 0, 'a box closed before the yes');
+  const bg = then(passes['its own records of the turn'], { sessionKind: 'bg' }); assert.equal(bg.take().status, 0, 'its own records in a background session');
   // after the record: it stands, and is taken back in its own way
   const s = setup(); const t = session(s).tap(); assert.equal(s.take().status, 0);
   t.typed('No, wait', {}, Date.now() + 5); dismiss(t, undefined, Date.now() + 5);
