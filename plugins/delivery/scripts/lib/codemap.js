@@ -169,6 +169,9 @@ function resolve(from, ref, ctx) {
     if (!spec.startsWith('.')) return [];
     const base = norm(path.posix.join(dir, spec));
     for (const e of JS_EXTS) if (exists(base + e)) return [base + e];
+    // TypeScript names the file it compiles to: './x.js' stands for x.ts. Only for a caller that asks (tsSources)
+    const ts = ctx.tsSources && /^(.*)\.([cm]?)js(x?)$/.exec(base);
+    if (ts) for (const e of [`.${ts[2]}ts`, '.tsx']) if (exists(ts[1] + e)) return [ts[1] + e];
     return [];
   }
   if (lang === 'py' && ref.kind !== 'mention') {
@@ -212,8 +215,22 @@ function resolve(from, ref, ctx) {
   return [];
 }
 
-// The code map at one commit: { sha, files, analysed, blind, edges: Map(from -> [{ to, line, kind }]), texts }
-function buildMap(repo, ref = 'HEAD') {
+// The register's lists by capability (lib/capabilities.js) name nearly every file of the product. They say whose a file
+// is; they tie nothing to it. Counted as ties, whatever names the register would reach the whole product.
+const CAPABILITY_KEYS = ['draft', 'root', 'capabilities', 'shared', 'proving', 'none'];
+function withoutCapabilities(p, text, refs) {
+  if (!/(?:^|\/)\.delivery\/features\.json$/.test(p)) return refs;
+  let rest;
+  try { rest = JSON.parse(text); } catch (err) { return refs; }
+  if (!rest || !rest.capabilities) return refs;
+  for (const k of CAPABILITY_KEYS) delete rest[k];
+  const kept = JSON.stringify(rest);
+  return refs.filter((r) => kept.includes(r.spec));
+}
+
+// The code map at one commit: { sha, files, analysed, blind, edges: Map(from -> [{ to, line, kind }]), texts, resolve }
+// tsSources: also find x.ts for an import of './x.js'. The gates read the map without it, and their answers stand.
+function buildMap(repo, ref = 'HEAD', { tsSources = false } = {}) {
   const sha = resolveCommit(repo, ref);
   const all = listFiles(repo, sha);
   const files = new Set(all);
@@ -224,12 +241,12 @@ function buildMap(repo, ref = 'HEAD') {
   const goMod = all.includes('go.mod') ? readFiles(repo, sha, ['go.mod'])['go.mod'] : null;
   const goModule = goMod ? ((/^module\s+(\S+)/m.exec(goMod) || [])[1] || null) : null;
   const pyRoots = [...dirs].filter((d) => files.has(`${d}/pyproject.toml`) || files.has(`${d}/setup.py`)).map((d) => `${d}/src`);
-  const ctx = { files, dirs, pluginRoots, goModule, pyRoots };
+  const ctx = { files, dirs, pluginRoots, goModule, pyRoots, tsSources };
   const edges = new Map();
   for (const [p, text] of Object.entries(texts)) {
     const seen = new Set();
     const out = [];
-    for (const ref of references(p, text, langOf(p))) {
+    for (const ref of withoutCapabilities(p, text, references(p, text, langOf(p)))) {
       for (const to of resolve(p, ref, ctx)) {
         if (to === p || seen.has(to)) continue;
         seen.add(to);
@@ -241,7 +258,7 @@ function buildMap(repo, ref = 'HEAD') {
   const analysed = Object.keys(texts);
   // an empty file is analysed (it references nothing), not blind
   const blind = all.filter((f) => !Object.prototype.hasOwnProperty.call(texts, f));
-  return { sha, files: all, analysed, blind, edges, texts, pluginRoots };
+  return { sha, files: all, analysed, blind, edges, texts, pluginRoots, resolve: (from, ref) => resolve(from, ref, ctx) };
 }
 
 // everything a set of start files reaches: Map(file -> { hops, via: prevFile, line, kind })
@@ -277,4 +294,4 @@ function chainTo(reached, file) {
   return out;
 }
 
-module.exports = { resolveCommit, listFiles, readFiles, buildMap, reach, chainTo, langOf, references };
+module.exports = { git, resolveCommit, listFiles, readFiles, buildMap, reach, chainTo, langOf, references };
