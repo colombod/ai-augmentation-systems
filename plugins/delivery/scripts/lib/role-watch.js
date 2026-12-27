@@ -127,10 +127,11 @@ function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief
 
   // ---- 3. one action for each failing instance, and the team's ----
   const top = (ids) => ids.map((id) => byId.get(id)).filter(Boolean).some((b) => Number(b.priority) === 0);
-  // busy: holding work in progress, or assigned an open item it has not claimed yet (rv-203: an
-  // assigned, unclaimed builder read as free got the next item every pass)
-  const busy = new Set(instances.map((x) => x.instance));
-  for (const b of beads.filter((x) => x && x.assignee && x.status === 'open' && typeOf(x) !== 'epic' && !blocked(x))) busy.add(instanceOf(b.assignee));
+  // busy: holding work in progress that is its own to move (not shipped, under review or blocked), or assigned a
+  // ready item it has not claimed yet (rv-203: an assigned, unclaimed builder read as free got the next item every pass)
+  const busy = new Set(instances.filter((x) => x.movable.length || x.sentBack.length).map((x) => x.instance));
+  const readyIds = new Set(ready.filter(Boolean).map((b) => b.id));
+  for (const b of beads.filter((x) => x && x.assignee && x.status === 'open' && typeOf(x) !== 'epic' && readyIds.has(x.id) && !shipped(x) && !blocked(x))) busy.add(instanceOf(b.assignee));
   // live: a session of it is open on this host (lib/one-session.js liveOf, by its role directory or its
   // team's session name), not only a roster entry; an unreadable session list makes no builder free
   const OS = require('./one-session.js');
@@ -189,7 +190,7 @@ function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief
   let team = null;
   if (pairs.length) {
     team = { kind: 'assign', bead: pairs[0].bead, to: pairs[0].to, pairs,
-      why: `${pairs.map((x) => `${x.bead} to ${x.to}`).join(', ')}: ready, and ${pairs.length === 1 ? 'that builder holds' : 'those builders hold'} no work`,
+      why: `${pairs.map((x) => `${x.bead} to ${x.to}`).join(', ')}: ready, and ${pairs.length === 1 ? 'that builder holds' : 'those builders hold'} no work they can move`,
       command: `${pairs.map((x) => `bd update ${x.bead} --assignee <actor>/${x.to}`).join('; ')}, then message each (--record does both)` };
   }
   // a builder whose only failure is work waiting on the manager is not stuck: that wait is the manager's,

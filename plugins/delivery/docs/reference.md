@@ -1554,8 +1554,10 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
      the manager),
      `restart` (not running and not moving), `reassign` to a builder holding nothing, else `raise`.
      For the team: every free builder (a session of it open on this host, by its role directory or its
-     team's session name in `claude agents --json`; holding nothing in progress and no open item assigned to
-     it; not stopped on the usage limit) is paired with a ready, unassigned builder item of its own (a story,
+     team's session name in `claude agents --json`; holding nothing it can move: nothing in progress of its own
+     that it can go on with, and no ready item assigned to it (work that is shipped, waits for its review or
+     is on a noted blocker does not count, nor does an assigned item that waits on another bead); not stopped on
+     the usage limit) is paired with a ready, unassigned builder item of its own (a story,
      a bug or a security bead, never another role's reality check, phase review, drift item or spike, never
      an epic or a shipped item, and only what the plan would offer: nothing whose
      criteria changed since it was made ready, with an unknown surface or no planned reality-check script,
@@ -1654,14 +1656,14 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   plugin gets its wake as a message, as every role does. Nothing tells a conversation resumed any other way that the plugin moved
   and where its scripts are now; and a script path from another installed version of
   this plugin is to be run at the current plugin root (delivery-plugin-planning-8wz).
-- **Assigned work runs.** A role holding assigned or claimed work it can start (in progress, or open and ready) whose session has been quiet more than 10 minutes is woken to work it, message or not, never a busy, usage-limited or epic case. A wake for assigned work alone comes at least five minutes after the role's last wake, waits twice as long after each wake that carried the same bead (5, 10, 20 ... minutes); once its holder took a turn after such a wake it was told, and the next is 2 hours later, then 4, and has a day of its own: 12 such wakes (24 for the Delivery Manager), which never count toward the 48 that messages and handoffs have. Work its holder cannot move is not woken: a bead whose pull request waits for its review (any review state but changes asked or sent back), and an open bead queued behind another bead its holder has in progress. Past `stall_hours` a bead waiting for its review is the Delivery Manager's stall, not its builder's. Work an open owner-queue step names waits for the owner and is not woken. While main is red or its area is stopped, open work is woken only when the role gate would let its holder claim it (a repair); work already in progress is still woken. Past `stall_hours` the in-progress stall wakes it instead. Assigned wakes do not count toward the stall wakes' hourly gate, daily cap or per-stall backoff, and a stall wake that goes out carries the holder's assigned work with it (hjx.1).
+- **Assigned work runs.** A role holding assigned or claimed work it can start (in progress, or open and ready) whose session has been quiet more than 10 minutes is woken to work it, message or not, never a busy, usage-limited or epic case. A wake for assigned work alone comes at least five minutes after the role's last wake, waits twice as long after each wake that carried the same bead (5, 10, 20 ... minutes); once its holder took a turn after such a wake it was told, and the next is 2 hours later, then 4, and has a day of its own: 12 such wakes (24 for the Delivery Manager), which never count toward the 48 that messages and handoffs have. Work its holder cannot move is not woken: a bead whose pull request waits for its review (any review state but changes asked or sent back), and an open bead queued behind another bead its holder has in progress and can go on with (one that is shipped, waits for its review or is blocked queues nothing). Past `stall_hours` a bead waiting for its review is the Delivery Manager's stall, not its builder's. Work an open owner-queue step names waits for the owner and is not woken. While main is red or its area is stopped, open work is woken only when the role gate would let its holder claim it (a repair); work already in progress is still woken. Past `stall_hours` the in-progress stall wakes it instead. Assigned wakes do not count toward the stall wakes' hourly gate, daily cap or per-stall backoff, and a stall wake that goes out carries the holder's assigned work with it (hjx.1).
 - **Every wake gives the first turn.** A wake prompt names what woke the role, then gives the same
   first turn a session start gives (`scripts/lib/first-turn.js`): read your in-progress beads, then
   `bd ready`, then your messages; continue what you hold; holding nothing, take the next ready item or
   add a note that starts `Blocked:` (a later note that starts `Unblocked:` lifts it). A wake never names only its one stall (hjx.1.6.12).
 - **An idle builder takes the next ready item.** The idle stall above fires only when nothing at all is
   in progress. Each pass also finds every builder that holds nothing it can move (work waiting on its
-  evidence rows does not count) and whose session has been quiet more than 10 minutes, while a story,
+  evidence rows, on its review or on a noted blocker does not count) and whose session has been quiet more than 10 minutes, while a story,
   bug or security bead is ready, unassigned and claimable, and wakes it to claim that item, a
   different one for each idle builder. Fix work is offered first: a fix linked to a failed check or a
   stop (`metadata.fixes`, or the stop's recovery work), then security, then other bugs, then stories,

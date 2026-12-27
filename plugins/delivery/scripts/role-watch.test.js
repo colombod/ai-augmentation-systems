@@ -324,7 +324,8 @@ test('watchdog.js pass runs in a role session, reads the roster and the wake log
 });
 
 // review waits are the manager's, not the holder's: builders whose only failure is held work waiting on
-// the manager are not stuck, so no builder is added for them
+// the manager are not stuck, so no builder is added for them; holding nothing they can move, one of them is
+// offered the ready item
 test('TR-6: builders that only wait on review are not stuck: no builder is added', () => {
   const now = '2026-11-03T02:00:00Z';
   const quiet = '2026-11-02T22:30:00Z';
@@ -340,7 +341,8 @@ test('TR-6: builders that only wait on review are not stuck: no builder is added
     assert.equal(of(res, i).quietOnly, true, i);
     assert.equal(of(res, i).action.kind, 'note-block', i);
   }
-  assert.equal(res.team, null);
+  assert.equal(res.team.kind, 'assign');
+  assert.deepEqual(res.team.pairs.map((p) => [p.bead, p.to]), [['ex-p0', 'builder-1']]);
 });
 
 // at budget.builders_cap the roster command refuses: the pass asks the Chief of Staff once instead
@@ -502,7 +504,7 @@ test('hjx.1.6.12.1: a builder assigned an item it has not claimed is busy; the n
   assert.deepEqual(RW.record(h.root, pass(at1, first), { bd, actor: 'dev@pc/delivery-lead' }).team, 'assign');
   // the second pass reads the store as it now is: ex-a and ex-b are assigned (open, not claimed), and ex-c is new
   bd.create && bd.create({ id: 'ex-c', title: 'c', priority: 1, labels: ['story'] });
-  const ready2 = [...bd.list({ all: true }).filter((b) => b.status === 'open' && !b.assignee && (b.labels || []).includes('story')), item('ex-c', 1)].filter((b, i, a) => a.findIndex((x) => x.id === b.id) === i);
+  const ready2 = [...bd.list({ all: true }).filter((b) => b.status === 'open' && (b.labels || []).includes('story')), item('ex-c', 1)].filter((b, i, a) => a.findIndex((x) => x.id === b.id) === i);
   const res = pass('2026-11-03T02:16:00Z', ready2);
   assert.equal(res.team, null, `builder-3 and builder-4 hold their assigned items: ${JSON.stringify(res.team)}`);
   // the other direction: a builder whose assigned item is closed is free again

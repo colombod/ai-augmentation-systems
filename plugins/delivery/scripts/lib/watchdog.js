@@ -550,7 +550,9 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
     const w = lastWakeOf(b.id);
     return Number.isFinite(w) && a >= w && a - w <= WAKE_TIMEOUT_H * 3600e3 ? -Infinity : a;
   };
-  const busyWith = (b, h) => b.status === 'open' && beads.some((x) => x && x.id !== b.id && x.status === 'in_progress' && !waitingEvidence(x) && typeOf(x) !== 'epic' && (holderOf(x, list) || {}).instance === h.instance);
+  // its holder can do nothing with it now: it waits for a deploy or a check, for its review, or on a noted blocker
+  const waits = (x) => waitingEvidence(x) || reviewing(x) || blocked(x);
+  const busyWith = (b, h) => b.status === 'open' && beads.some((x) => x && x.id !== b.id && x.status === 'in_progress' && !waits(x) && typeOf(x) !== 'epic' && (holderOf(x, list) || {}).instance === h.instance);
   const assigned = beads.filter((x) => x && x.assignee && !held(x) && !waiting.has(x.id) && !waitingEvidence(x) && typeOf(x) !== 'epic'
     && (x.status === 'in_progress' || (x.status === 'open' && readySet.has(x.id))));
   const movable = (b, h) => !(reviewing(b) || busyWith(b, h) || blocked(b));
@@ -613,12 +615,12 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
   }
   // hjx.1.6.12 criterion 4: idle with ready work is a stall within one pass. The idle rule above
   // (lib/idle.js) fires only when nothing at all is in progress, so a builder idle beside ready stories
-  // went unseen while any other bead moved. A builder holding nothing it can move (work waiting on its
-  // evidence rows is the other roles' to move), quiet past the assigned gap, is woken to claim a ready
+  // went unseen while any other bead moved. A builder holding nothing it can move (waits() above: that
+  // work is another's to move), quiet past the assigned gap, is woken to claim a ready
   // story no one holds. Each idle builder is offered a different story, so two never race for one; the
   // wake is paced like assigned work (handover() below), and recorded as a warning the Delivery Manager sees.
-  const holdsWork = (h) => beads.some((x) => x && typeOf(x) !== 'epic' && !waitingEvidence(x)
-    && (x.status === 'in_progress' || (x.status === 'open' && readySet.has(x.id) && !blocked(x))) && (holderOf(x, list) || {}).instance === h.instance);
+  const holdsWork = (h) => beads.some((x) => x && typeOf(x) !== 'epic' && !waits(x)
+    && (x.status === 'in_progress' || (x.status === 'open' && readySet.has(x.id) && !held(x))) && (holderOf(x, list) || {}).instance === h.instance);
   // what a builder may be offered: a story, or a fix (a bug or security bead). Fix work goes first (rv-190):
   // a fix linked to a failed check or a stop (metadata.fixes, or a stop's recovery work), then security,
   // then any other bug, then stories, each in bd ready's own order
@@ -641,10 +643,10 @@ function stalls({ beads = [], ready = [], now, idleMinutes = 30, stallHours = 2,
     const b = nextOffer(h);
     if (!b) continue;
     out.push({ kind: 'unclaimed', key: `unclaimed:${h.instance}:${b.id}`, bead: b.id, target: h.instance, due: true,
-      line: `Idle with ready work: ${h.instance} holds nothing and has been quiet for ${span(quiet)} while ${b.id} is ready.`,
+      line: `Idle with ready work: ${h.instance} holds nothing it can move and has been quiet for ${span(quiet)} while ${b.id} is ready.`,
       plain: 'A builder with nothing to do is started on the next ready item.',
-      detail: `${h.instance} holds nothing; ready ${hasLabel(b, 'story') ? 'story' : 'fix'} ${b.id}; session quiet since ${Number.isFinite(h.lastActive) ? new Date(h.lastActive).toISOString() : 'unknown'}`,
-      prompt: `You hold nothing and ${b.id} is ready${b.title ? ` (${b.title})` : ''}. Claim it now: bd update ${b.id} --claim, then ${hasLabel(b, 'story') ? 'read its story file and build it' : 'fix it test-first'}; if another builder claimed it first, take the next one from bd ready.` });
+      detail: `${h.instance} holds nothing it can move; ready ${hasLabel(b, 'story') ? 'story' : 'fix'} ${b.id}; session quiet since ${Number.isFinite(h.lastActive) ? new Date(h.lastActive).toISOString() : 'unknown'}`,
+      prompt: `You hold nothing you can move and ${b.id} is ready${b.title ? ` (${b.title})` : ''}. Claim it now: bd update ${b.id} --claim, then ${hasLabel(b, 'story') ? 'read its story file and build it' : 'fix it test-first'}; if another builder claimed it first, take the next one from bd ready.` });
   }
   // work held by a retired instance. Work that waits on the Delivery Manager anyway (its evidence, its review) or on a
   // noted blocker is told to it by those rules

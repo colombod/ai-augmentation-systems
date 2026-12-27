@@ -1833,16 +1833,19 @@ const plan6 = (rows, stalls, now) => {
   return WD.plan({ stalls }, { root: where, now, alive: () => false });
 };
 
-test('6z5: assigned work waiting on its review, or queued behind its holder\'s own work in progress, does not wake the holder', () => {
+test('6z5: assigned work waiting on its review, or queued behind its holder\'s own work in progress, does not wake the holder for it', () => {
   const now = Date.parse('2026-11-03T02:00:00Z');
   const mine = (id, status, extra = {}) => ({ id, status, assignee: `dev@pc/${B2}`, updated_at: iso(now - 30 * 60e3), ...extra });
   const prog = mine('ex-review', 'in_progress');
   const queued = mine('ex-next', 'open');
   const sessions = [sess6(B2, now - 30 * 60e3), sess6(DM, now - 30 * 60e3)];
   const st = (reviews, beads = [prog, queued]) => WD.stalls({ now: iso(now), beads, ready: [queued], sessions, reviews });
-  // its PR waits for review (any state but changes or sent back): neither bead wakes it
-  for (const state of ['waiting', 'passed', 'ready', 'stale', 'failing']) assert.deepEqual(assigned6(st([{ pr: '151', state, beads: ['ex-review'], owners: [B2] }])), [], state);
-  // the other direction: changes asked, or sent back, it is the builder's again; the queued bead still waits behind it
+  // its PR waits for review (any state but changes or sent back): that bead does not wake it, and the queued one,
+  // which it can move now, does
+  for (const state of ['waiting', 'passed', 'ready', 'stale', 'failing']) assert.deepEqual(assigned6(st([{ pr: '151', state, beads: ['ex-review'], owners: [B2] }])), ['ex-next'], state);
+  // the same behind a bead on a noted blocker
+  assert.deepEqual(assigned6(st([], [{ ...prog, notes: 'Blocked: waits on a sign-in.' }, queued])), ['ex-next']);
+  // the other direction: changes asked, or sent back, it is the builder's again; the queued bead waits behind it
   for (const state of ['changes', 'sent-back']) assert.deepEqual(assigned6(st([{ pr: '151', state, beads: ['ex-review'], owners: [B2] }])), ['ex-review'], state);
   // no review record: the in-progress bead wakes it, the queued one waits behind it
   assert.deepEqual(assigned6(st([])), ['ex-review']);
@@ -1933,14 +1936,14 @@ test('6z5: a night of watchdog passes over blocked work wakes the builder for no
   const end = Date.parse('2026-11-03T07:49:00Z');
   const where = dir6();
   const mine = (id, status, labels = []) => ({ id, status, assignee: `dev@pc/${B2}`, labels, metadata: labels.length ? { merged_pr: '1', merged_sha: 'd478aa11', deployed_sha: 'd478aa11' } : {}, updated_at: iso(start - 5 * 60e3), created_at: iso(start - 5 * H) });
-  // as on the night: two beads waiting on their review, two merged waiting on evidence, one queued behind them
-  const beads = [mine('ex-4', 'in_progress'), mine('ex-8-2', 'in_progress'), mine('ex-2ys', 'in_progress', ['state-merged']), mine('ex-0ba', 'in_progress', ['state-deployed']), mine('ex-5', 'open')];
+  // as on the night: two beads waiting on their review, two merged waiting on evidence
+  const beads = [mine('ex-4', 'in_progress'), mine('ex-8-2', 'in_progress'), mine('ex-2ys', 'in_progress', ['state-merged']), mine('ex-0ba', 'in_progress', ['state-deployed'])];
   const reviews = [{ pr: '150', state: 'waiting', beads: ['ex-4'], owners: [B2] }, { pr: '151', state: 'waiting', beads: ['ex-8-2'], owners: [B2] }];
   let active = start - 60 * 60e3;
   let builderWakes = 0;
   const pass = (t, extra = {}) => {
     const sessions = [sess6(B2, active), sess6(DM, t - 5 * 60e3)];
-    const st = WD.stalls({ now: iso(t), beads, ready: [beads[4]], sessions, reviews, stallHours: 2, ...extra });
+    const st = WD.stalls({ now: iso(t), beads, ready: [], sessions, reviews, stallHours: 2, ...extra });
     const p = WD.plan(st, { root: where, now: iso(t), alive: () => false });
     for (const w of p.wakes) {
       WD.log(where, { type: 'wake', instance: w.target, pid: 7, at: iso(t), keys: w.keys });
@@ -1950,7 +1953,7 @@ test('6z5: a night of watchdog passes over blocked work wakes the builder for no
     return p;
   };
   for (let t = start; t <= end; t += 16 * 60e3) pass(t);
-  assert.ok(builderWakes <= 2, `at most a few assigned wakes overnight (${builderWakes})`);
+  assert.equal(builderWakes, 0, `no wake overnight (${builderWakes})`);
   // the morning: PR 151 is sent back and a message waits; both reach the builder in the next pass, even
   // after the 48 wakes for assigned work alone that spent the day before this change
   for (let i = 0; i < 48; i++) WD.log(where, { type: 'wake', instance: B2, pid: 7, at: iso(end - (i + 1) * 13 * 60e3), keys: ['assigned:ex-old'] });
@@ -3490,9 +3493,8 @@ test('blocked-wake c2: the role pass neither restarts nor reassigns blocked work
   assert.equal(shipped(BW_NOTES.dated), 0);
   const p0 = (notes) => bwBead('ready', { id: 'ex-p0', notes });
   const team = (notes, heldFor = 5 * H) => { const top = p0(notes); return (pass([{ ...held(BW_NOTES.dated), updated_at: iso(bwNow - heldFor) }, top], { ready: [top] }).team || {}).kind || null; };
-  assert.equal(team(''), 'add-builder', 'a builder holding only blocked work is still stuck for a top-priority item');
-  assert.equal(team('', 10 * 60e3), null, 'not for a blocker noted ten minutes ago: stall_hours pass first, as for any stuck work');
-  assert.equal(team('', 2.1 * H), 'add-builder');
+  assert.equal(team(''), 'assign', 'a builder holding only blocked work is free for a top-priority item');
+  assert.equal(team('', 10 * 60e3), 'assign', 'from the pass after the blocker is noted: it can move nothing it holds');
   assert.equal(team(BW_NOTES.dated), null);
 });
 
@@ -3686,3 +3688,30 @@ test('unread record: kept for a Chief of Staff that is not running, a pass start
   assert.deepEqual(IB.pending(other.h.root).map((p) => p.to), [DM]);
 });
 
+
+// a builder whose items all wait for others is free: in the watchdog's offer and in the manager's pass alike
+test('459t.85: a builder holding only deployed and blocked items is offered the next ready one in one pass; one with an item it can move is not', () => {
+  const RW = require('./lib/role-watch.js');
+  const at = bwNow;
+  const mine = (id, status, extra = {}) => ({ id, status, priority: 1, labels: ['story'], metadata: {}, assignee: `dev@pc/${B2}`, created_at: iso(at - 9 * H), updated_at: iso(at - 14 * H), ...extra });
+  const deployed = mine('ex-live', 'in_progress', { labels: ['story', 'state-deployed'], metadata: { merged_pr: '7', merged_sha: 'd478aa11', deployed_sha: 'd478aa11' } });
+  const blockedOne = mine('ex-owner', 'in_progress', { notes: BW_NOTES.dated });
+  const next = mine('ex-next', 'open', { assignee: '' });
+  const review = { pr: '9', state: 'waiting', beads: ['ex-rev'], owners: [B2] };
+  const offered = (held, ready = [next], reviews = []) => {
+    const beads = [...held, ...ready.filter((b) => !held.includes(b))];
+    const wd = WD.stalls({ now: iso(at), beads, ready, sessions: bwQuiet(), reviews, stallHours: 2 }).stalls.filter((x) => x.kind === 'unclaimed' && x.target === B2).map((x) => x.bead);
+    const team = RW.pass({ now: iso(at), builders: [B2], beads, ready, prs: reviews, sessions: bwQuiet() }).team;
+    return { wd, dm: team && team.kind === 'assign' ? team.pairs.map((p) => p.bead) : [] };
+  };
+  const free = { wd: ['ex-next'], dm: ['ex-next'] };
+  assert.deepEqual(offered([deployed, blockedOne]), free);
+  assert.deepEqual(offered([mine('ex-rev', 'in_progress')], [next], [review]), free);
+  // an item assigned to it that waits on another bead (open, not in bd ready) is not one it can move
+  assert.deepEqual(offered([deployed, mine('ex-dep', 'open')]), free);
+  // the other direction: work in progress, and an assigned item that is ready, are its own to move
+  const busy = { wd: [], dm: [] };
+  assert.deepEqual(offered([deployed, blockedOne, mine('ex-building', 'in_progress', { updated_at: iso(at - 60e3) })]), busy);
+  const queued = mine('ex-queued', 'open');
+  assert.deepEqual(offered([deployed, blockedOne, queued], [queued, next]), busy);
+});

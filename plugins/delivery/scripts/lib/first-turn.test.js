@@ -173,7 +173,7 @@ test('each builder holding nothing and quiet past the assigned gap is woken for 
   const s = unclaimed({ beads: ready, ready, sessions: [bld('builder', 30), bld('builder-2', 45)] });
   assert.deepEqual(s.map((x) => [x.target, x.bead]), [['builder', 'ex-1'], ['builder-2', 'ex-2']], 'one item each, never the same one');
   assert.equal(s[0].key, 'unclaimed:builder:ex-1');
-  assert.match(s[0].prompt, /You hold nothing and ex-1 is ready.*bd update ex-1 --claim/);
+  assert.match(s[0].prompt, /You hold nothing you can move and ex-1 is ready.*bd update ex-1 --claim/);
 });
 
 test('no idle-builder wake for a builder with work, a quiet spell under the gap, a limit, or a non-builder role', () => {
@@ -213,7 +213,7 @@ test('an idle-builder wake waits the assigned gap after the last wake, and is re
     WD.recordAll(root, st, [], { now: iso(NOW) });
     const rows = require('./warnings.js').list(root).filter((w) => w.kind === 'idle-role');
     assert.equal(rows.length, 1, JSON.stringify(require('./warnings.js').list(root)));
-    assert.match(rows[0].detail, /builder holds nothing.*ex-1/);
+    assert.match(rows[0].detail, /builder holds nothing it can move.*ex-1/);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
