@@ -731,17 +731,17 @@ const handlers = {
     }
     const refuse = (why, more = '') => {
       const lasts = OB.LASTING.includes(why);
-      const next = lasts ? `. It would be the same each time, so put ${q.id} to the owner yourself` : more;
+      const next = `${more}${lasts ? `. It would be the same each time, so put ${q.id} to the owner yourself` : ''}`;
       throw new R.OperatorError('outside_box', `${why}${next}\nSend this to that session: Tell the owner here: "Your answer to '${OQ.flat(q.text)}' is not on record: ${why}. ${lasts ? 'The Chief of Staff will ask you' : 'You will be asked once more'}."`);
     };
     const file = transcript.transcriptOf(flags.from);
-    if (!file) refuse('its session was not found on this machine', `. --from takes the id of a session, never a path; where the session runs on another machine, put ${q.id} to the owner yourself`);
+    if (!file) refuse(OB.MISSING, '. --from takes the id of a session, never a path: if the id was wrong, run this again with the right one and send nothing yet');
     let tap;
     try { tap = OB.latest(file, q); } catch (err) { refuse(OB.UNREAD); }
     if (!tap) refuse('no answer to this question was found in that session');
     const input = OB.inputOf(tap);
     const why = OB.problem(root, input, q, { options: q.options, at: Date.now(), inputs: log.listInputs(root), writing: true });
-    if (why) refuse(why, `. To ask again, withdraw ${q.id} and log the question anew`);
+    if (why) refuse(why, OB.LASTING.includes(why) ? '' : `. To ask again, withdraw ${q.id} and log the question anew`);
     log.recordInputs({ projectRoot: root, host: ctx.host, source: OB.SOURCE, inputs: [{ ...input, timestamp: input.ts, uuid: tap.uuid }] });
     const cited = log.listInputs(root, { source: OB.SOURCE }).find((e) => e.asked.event_id === input.asked.event_id);
     if (!cited) refuse('it is stored already as an answer given to a role');

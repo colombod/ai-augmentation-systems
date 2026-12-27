@@ -2885,8 +2885,9 @@ to an older one later is asked again.
 machine counts, and words typed there do not: the Chief of Staff logs the question first, `operator.js outside-box
 --question <q-id>` prints the box that session shows word for word, and the same command with `--from <session id>`
 records the answer once, within 24 hours, or prints what that session tells the owner when it cannot be taken; two
-answers that differ are asked again. Where the session's file is
-gone, or the record was made on another machine, the stored answer alone is checked.
+answers that differ are asked again. For a record made on another machine the stored answer alone is checked. Where
+Claude Code has removed the session's file, the record counts only in the copy of the project that checked the file when
+it recorded the answer; in any other copy on that machine the owner is asked again.
 
 **Test inputs.** During a check the Reality Checker never asks the operator for an input; it types a
 test input into the role session, one that opens with the fixed marker `[reality-check test input]`

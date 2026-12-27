@@ -152,7 +152,11 @@ test('every gate that reads records takes it, also when the session\'s file is g
   fs.rmSync(T.transcriptOf(FROM));
   holds('the file is gone');
   fs.rmSync(path.join(log.opDir(s.root), 'cursors', `outside-${FROM}.json`));
-  holds('a second checkout on this machine');
+  // a copy on this machine that never checked the session's file cannot check it now
+  const gone = R.verifyRecord(s.root, id);
+  assert.deepEqual([gone.ok, gone.code], [false, 'outside_box']);
+  assert.match(gone.error, /its session's file is not here any more and this copy never checked it\. Ask the owner again/);
+  assert.equal(GC.recordChecker(s.root, undefined, bead)(id), false);
   // a team whose Chief of Staff works on another machine: what is on this one says nothing of that session
   const far = { ...BY, host: 'laptop', machine: 'b'.repeat(12) };
   const t = setup({ by: far });
@@ -381,8 +385,10 @@ test('a role\'s session, a subagent\'s and one of another machine do not count',
   const deep = setup(); session(deep, { dir: path.join('-plain', OTHER, 'subagents') }).tap();
   assert.match(deep.take().err, /its session was not found on this machine/);
   const away = good(); const file = T.transcriptOf(FROM); const tap = T.readHumanInputs(file).inputs.pop(); fs.rmSync(file);
-  assert.match(away.take().err, /its session was not found on this machine/);
-  assert.throws(() => written(away, tap), /its session is not on this machine/);
+  const lost = away.take().err;
+  assert.match(lost, /its session was not found on this machine[\s\S]*put q-chief-of-staff-\d+ to the owner yourself[\s\S]*The Chief of Staff will ask you/);
+  assert.doesNotMatch(lost, /once more/);
+  assert.throws(() => written(away, tap), /its session was not found on this machine/);
 });
 
 test('one answer is used once: not in a second record, for a second question, or as another kind of record', () => {

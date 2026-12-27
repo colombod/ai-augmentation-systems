@@ -548,8 +548,7 @@ function validateCore(st, rec, view, mode) {
     if (d.err) return d.err;
     const used = view.list.find((x) => x.kind === 'decision' && x.id !== rec.id && before(x, rec) && (x.cites || [])[0] === input.id) || tooEarly(view.answersByQ.get(d.r.id)).find((x) => settles(view, x));
     if (used) return no(`the question or the answer is already used in ${used.id}`);
-    const why = OB.problem(st.root, input, d.r, { options: plainOptions(d.r), at: Date.parse(rec.ts), inputs: st.inputs(), writing: W,
-      ...(W ? {} : { transcript: by.machine === machineId() && !OB.wasRead(st.root, input) && Boolean(require('./transcript.js').transcriptOf(input.session_id)) }) });
+    const why = OB.problem(st.root, input, d.r, { options: plainOptions(d.r), at: Date.parse(rec.ts), inputs: st.inputs(), writing: W, transcript: W || (by.machine === machineId() && !OB.wasRead(st.root, input)) });
     return why ? no(why) : null;
   };
   // what one tap decided once is not used for something else

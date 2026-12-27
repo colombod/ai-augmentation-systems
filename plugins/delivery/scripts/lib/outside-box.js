@@ -24,7 +24,8 @@ const plain = (label) => String(label).replace(/\s*\(recommended\)$/i, '');
 const ROLE = 'its session is, or may be, a role session, which records its own answers';
 const NO_TIMES = 'this machine does not keep when a file was made, so an answer copied from an earlier session cannot be told';
 const SUBAGENT = 'it stands in the conversation of a subagent, where the owner does not speak';
-const LASTING = [ROLE, SUBAGENT, NO_TIMES];
+const MISSING = 'its session was not found on this machine';
+const LASTING = [ROLE, SUBAGENT, NO_TIMES, MISSING];
 
 // The session's file, read once for each state it is in: { taps, cwds, sidechain, notByUser, boxes }
 const cache = new Map();
@@ -86,7 +87,7 @@ function judge(root, input, q, { options, at, inputs = [], writing = false, tran
   if (a.answered_at !== input.ts || !(Date.parse(a.asked_at) >= Date.parse(q.ts)) || !(said <= at)) return 'the box was not opened after the question was logged';
   if (at - said > MAX_AGE_MS) return 'the answer is more than 24 hours old';
   const s = transcript ? T.transcriptOf(input.session_id) : null;
-  if (transcript && !s) return 'its session is not on this machine';
+  if (transcript && !s) return writing ? MISSING : "its session's file is not here any more and this copy never checked it";
   const { taps, cwds, sidechain, notByUser, boxes } = s ? read(s) : { taps: [] };
   if (s) {
     if (sidechain) return SUBAGENT;
@@ -123,4 +124,4 @@ function noteRead(root, input) {
   fs.renameSync(`${f}.${process.pid}.tmp`, f);
 }
 
-module.exports = { SOURCE, LASTING, UNREAD, inputOf, latest, problem, wasRead, noteRead };
+module.exports = { SOURCE, LASTING, MISSING, UNREAD, inputOf, latest, problem, wasRead, noteRead };
