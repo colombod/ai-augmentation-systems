@@ -39,7 +39,7 @@
   },
   {
     "file": "scripts/testing/ci.test.js",
-    "name": "the workflow runs no test outside ci.js, and runs it with both clocks",
+    "name": "the workflow runs no test outside ci.js, and runs it now and as an installed copy",
     "reason": "an installed copy has no workflow"
   },
   {

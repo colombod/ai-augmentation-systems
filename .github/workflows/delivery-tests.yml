@@ -37,10 +37,10 @@ jobs:
       # No package.json, no dependencies -- every test uses only Node
       # builtins. Everything this workflow tests is in ci.js, which a
       # builder's check.js runs before the push too: add a test there,
-      # never as a step here (ci.test.js). The seal check, the suite, and
-      # the suite again with the clock 45 days ahead.
+      # never as a step here (ci.test.js). The seal check and the suite; the job
+      # below runs the suite again, with the clock 45 days ahead.
       - name: Run the tests
-        run: node plugins/delivery/scripts/testing/ci.js --clock both
+        run: node plugins/delivery/scripts/testing/ci.js --clock now
 
   # check.js outside a seal, which the suite above cannot be: one run to a
   # pass, one to a fail, and what the push gate says to each.
@@ -64,7 +64,7 @@ jobs:
         run: node plugins/delivery/scripts/testing/check-proof.js
 
   # What a machine installs is what was tested: the whole suite again, from a copy of the plugin's folder laid out
-  # as an install, with nothing above it. Its log ends with one "installed-copy: result" line.
+  # as an install, with nothing above it, and with the clock 45 days ahead. Its log ends with one "installed-copy: result" line.
   installed:
     name: installed copy of the plugin
     runs-on: ubuntu-latest
