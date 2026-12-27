@@ -23,19 +23,19 @@ function runLines(text) {
   return out.filter(Boolean);
 }
 
-test('the workflow runs no test outside ci.js, and runs it with both clocks', { skip: !fs.existsSync(WORKFLOW) && 'an installed copy has no workflow' }, () => {
+test('the workflow runs no test outside ci.js, and runs it now and as an installed copy', { skip: !fs.existsSync(WORKFLOW) && 'an installed copy has no workflow' }, () => {
   assert.deepEqual(runLines('a:\n  - run: |\n      x\n      y\n  - name: z\n    run: w\n'), ['x', 'y', 'w']);
   const lines = runLines(fs.readFileSync(WORKFLOW, 'utf8'));
-  const own = `node ${path.relative(ROOT, path.join(__dirname, 'ci.js')).split(path.sep).join('/')} --clock both`;
+  const own = `node ${path.relative(ROOT, path.join(__dirname, 'ci.js')).split(path.sep).join('/')} --clock now`;
   assert.equal(lines.filter((l) => l === own).length, 1, lines.join('\n'));
-  const installed = own.replace('--clock both', '--installed');
+  const installed = own.replace('--clock now', '--installed');
   assert.equal(lines.filter((l) => l === installed).length, 1, lines.join('\n'));
   const nodes = fs.readFileSync(WORKFLOW, 'utf8').match(/node-version: .*/g);
   assert.deepEqual([...new Set(nodes)], [`node-version: '${NODE_MAJOR}'`], 'the Node ci.js names is the one GitHub runs');
   // a proof that needs a machine outside every seal, which the suite never has; no test of the plugin's own
   const yml = fs.readFileSync(WORKFLOW, 'utf8');
   assert.match(yml.slice(yml.indexOf('\n  check-proof:')), /timeout-minutes: 5\n    permissions:\n      contents: read\n/);
-  const proof = own.replace('ci.js --clock both', 'check-proof.js');
+  const proof = own.replace('ci.js --clock now', 'check-proof.js');
   assert.equal(lines.filter((l) => l === proof).length, 1, lines.join('\n'));
   for (const l of lines.filter((x) => ![own, installed, proof].includes(x))) assert.match(l, /^(?:sudo apt-get update -q && sudo apt-get install -y -q bubblewrap|git fetch [^&|;]*)$/, 'a step that installs or fetches; tests go in ci.js');
 });
@@ -50,10 +50,10 @@ const NOW = new Date('2026-01-20T08:00:00Z');
 const stepsFor = (argv, opts) => stepsOf(argv, { now: NOW, sealed: false, ...opts }).map((s) => s.args.map((a) => path.basename(a)).join(' '));
 
 test('ci.js: with no option all that GitHub runs, one after the other; named files once, with the clock ahead', () => {
-  const [seal, now, ahead, installed] = ['seal-check.js', 'run-tests.js', 'run-tests.js --clock 2026-03-06T12:00:00Z', 'run-tests.js --installed'];
+  const [seal, now, ahead, installed] = ['seal-check.js', 'run-tests.js', 'run-tests.js --clock 2026-03-06T12:00:00Z', 'run-tests.js --installed --clock 2026-03-06T12:00:00Z'];
   assert.equal(AHEAD_DAYS, 45);
-  assert.deepEqual(stepsFor([]), [seal, now, ahead, installed]);
-  assert.deepEqual(stepsFor([], { sealed: true }), [now, ahead, installed], 'a seal cannot be checked from inside one');
+  assert.deepEqual(stepsFor([]), [seal, now, installed]);
+  assert.deepEqual(stepsFor([], { sealed: true }), [now, installed], 'a seal cannot be checked from inside one');
   assert.deepEqual(stepsFor(['--outside'], { sealed: true }), [seal], 'what check.js runs before it seals the rest');
   assert.deepEqual(stepsFor(['--clock', 'both']), [seal, now, ahead]);
   assert.deepEqual(stepsFor(['--clock', 'now'], { sealed: true }), [now]);
@@ -74,7 +74,7 @@ test('ci.js --outside writes its process into the file it is given, which holds 
 test('a builder\'s run leaves out no step of the workflow', { skip: !fs.existsSync(WORKFLOW) && 'an installed copy has no workflow' }, () => {
   const lines = runLines(fs.readFileSync(WORKFLOW, 'utf8')).map((l) => /^node \S*\/ci\.js(.*)$/.exec(l)).filter(Boolean);
   const github = lines.flatMap((m) => stepsFor(m[1].split(' ').filter(Boolean)));
-  assert.ok(github.length > 3, github.join('\n'));
+  assert.ok(github.length > 2, github.join('\n'));
   assert.deepEqual([...new Set(github)].sort(), [...stepsFor([])].sort());
   // sealed, as check.js runs it, with what it runs before that
   assert.deepEqual([...stepsFor(['--outside']), ...stepsFor([], { sealed: true })], stepsFor([]));
