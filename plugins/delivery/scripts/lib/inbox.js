@@ -80,7 +80,7 @@ function resolveTarget(team, name, host) {
   if (parsed.prefix !== null && !SN.samePrefix(parsed.prefix, team && team.prefix)) return { unknown: true, names };
   const want = M.canonicalRoleId(parsed.instance);
   if (want === 'steward') {
-    const s = active.find((i) => i.role && i.role.steward && (!host || i.role.host === host));
+    const s = active.find((i) => i.role && i.role.steward === true && (!host || i.role.host === host));
     return s ? { to: s.instance, via: 'steward' } : { unknown: true, names };
   }
   return names.includes(want) ? { to: want, via: null } : { unknown: true, names };

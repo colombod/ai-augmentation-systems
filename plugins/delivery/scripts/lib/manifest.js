@@ -207,7 +207,7 @@ function validateManifest(team, hosts) {
         if (why) problems.push(`team.json: role "${role.id}" permission rule ${p.allow} is refused: ${why}`);
       }
     }
-    if (role.steward) stewards.add(role.host);
+    if (role.steward === true) stewards.add(role.host);
   }
   // an instance id names one session, its branch and its records: never two in the whole team
   const owners = new Map();
