@@ -24,6 +24,12 @@ function cleanEnv(from) {
   return env;
 }
 
+// This plugin's own suite gets the variables named here and no other, so that a run here and GitHub's see the same: its
+// machines set NVM_DIR, a developer's machine sets others, and a test that inherited one passed here and failed there.
+// GITHUB_ACTIONS stays: what may be skipped where there is no main branch must run there. A variable a test needs, it sets.
+const SUITE_VARS = /^(?:PATH|HOME|USER|LOGNAME|SHELL|LANG|LANGUAGE|LC_[A-Z_]+|TERM|TZ|NODE_OPTIONS|TEST_CLOCK_OFFSET_MS|GITHUB_ACTIONS)$/;
+const suiteEnv = (from) => Object.fromEntries(Object.entries(from).filter(([k]) => SUITE_VARS.test(k)));
+
 // every scripts/**/*.test.js and hooks/scripts/*.test.js, the set CI ran before this runner existed, and evals/*.test.js
 function testFiles(root) {
   const files = [];
@@ -160,7 +166,7 @@ function clockEnv(clock, env) {
   return { TEST_CLOCK_OFFSET_MS: String(Date.parse(clock) - realNow), NODE_OPTIONS: opts.includes(preload) ? opts : `${opts} ${preload}`.trim() };
 }
 
-module.exports = { cleanEnv, testFiles, ownSuite, splitArgs, clockEnv, shellLine, NAMED_FILES_ONLY };
+module.exports = { cleanEnv, suiteEnv, testFiles, ownSuite, splitArgs, clockEnv, shellLine, NAMED_FILES_ONLY };
 
 // ---- the sealed run (hjx, dec-chief-of-staff-000014) ----
 // A run leaves nothing in the host's /tmp, whatever happens to it. The suite runs inside bubblewrap
@@ -505,7 +511,7 @@ if (require.main === module && process.argv[2] === NAMED_FILES_ONLY) {
   };
   const { spawn } = require('child_process');
   // the runs nested in a seal record into a registry inside it, gone with it, never the user's own
-  const env = { ...cleanEnv(process.env), ...clockEnv(clock, process.env), TMPDIR: tmp, TMP: tmp, TEMP: tmp, ...(sealed || inSeal ? { DELIVERY_TMP_REGISTRY: registry } : {}), ...(token ? { DELIVERY_SEAL_ACTIVE: token } : {}), ...runMark({ sealed, inSeal }) };
+  const env = { ...(ownSuite({ command, installed }) ? suiteEnv : cleanEnv)(process.env), ...clockEnv(clock, process.env), TMPDIR: tmp, TMP: tmp, TEMP: tmp, ...(sealed || inSeal ? { DELIVERY_TMP_REGISTRY: registry } : {}), ...(token ? { DELIVERY_SEAL_ACTIVE: token } : {}), ...runMark({ sealed, inSeal }) };
   // 3k4.1.2.2.1: a capture cut short named no failing test. The suite also reports as TAP into a file
   // of the run's own (the terminal keeps the reporter it would get), and the runner closes with every
   // failing test read from it. A caller that picks its own reporters keeps them as they are.

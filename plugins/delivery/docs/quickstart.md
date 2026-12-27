@@ -178,7 +178,7 @@ delivery start: <project-root>
     builder: already prepared
 ```
 
-With a product checkout, `start.js` also names the command that runs its tests (`product tests: ...`). Each pull request's reviewer runs that command, so it works for a product in any language: it is read from the repository's build files (`dotnet test`, `cargo test`, `go test ./...`, `./gradlew test`, `mix test`, `npm test` and others), or from `"test_command"` in `.delivery/team/team.json` when you set it. Set it when `start.js` says it is not known, or when CI runs something else (`"test_command": "make ci"`).
+With a product checkout, `start.js` also names the command that runs its tests (`product tests: ...`). Each pull request's reviewer runs that command, so it works for a product in any language: it is read from the repository's build files (`dotnet test`, `cargo test`, `go test ./...`, `./gradlew test`, `mix test`, `npm test` and others), or from `"test_command"` in `.delivery/team/team.json` when it is set. The Delivery Manager sets it, or you do, when `start.js` says it is not known or when CI runs something else: `team-role.js set-test-command 'make ci'`.
 
 When `bd` is missing, `start.js` still prepares the roles and says how to finish, but ends with exit code 1 and starts no session, because the team has no work tracker yet: install `bd` ([Setting up beads](#setting-up-beads)), then run `start.js` again: it sets up beads and re-prepares each role that lacks `BEADS_DIR`. Onboarding a product on the owner's record writes nothing without `bd`: it is refused, naming the fix. The steps below are what `start.js` does, for doing them by hand.
 
