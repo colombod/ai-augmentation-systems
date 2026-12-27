@@ -138,6 +138,7 @@ session its role and keep it:
   - *Claim.* A bead is not claimed, set `in_progress` or given to somebody while something holds it (`scripts/lib/claim-gate.js`; the holds are the ones the plan reads, so the two agree):
     - the owner's pause, for every role and every bead, and when the pause is written and cannot be read. What a session already holds goes on. Way through: the owner resumes.
     - a stopped area, for a bead that names it or builds there, and a red main, for what builds the product (a story, what is under one, a `bug` or `security` bead); a story whose criteria changed since ready, whose surface is unknown or whose reality check has no planned script; an assumption that is refuted, not yet observed or not acknowledged. A stop holds starts: work in progress goes on and may change hands, and so do its holder's own blocked bead and what is under a story its taker has in progress. Not held: any repair, whichever failure it repairs (a valid `fixes:` or `finding:`, an `a3:` naming an open A3, and what is under them; the failed story's own work in its area), a design change the Product Manager takes, `spike`, `docs`, `phase-review` and `drift` beads, beads already merged or beyond, and a check of shipped work the Reality Checker takes. Way through: the command that lifts the hold, which the refusal gives the Delivery Manager.
+    - a red pull request of the claiming session's own ("A red pull request is its author's first work", under the watchdog), asked of GitHub at the claim. Not held: any repair, the beads a red pull request names, the session's own blocked beads and what is under a story it has in progress, and anything the Delivery Manager assigns. Way through: green checks, the pull request closed, or its bead handed to somebody else. When GitHub gives no answer the claim goes ahead, and that is said.
     - another instance's live claim, which is not released or closed either: live while the holder moved within `budget.staleness_hours`, or its session waits in `watch.js` or on a usage limit. Where the holder's transcript is on this host, it and the time the work was started are read; elsewhere the bead's last update is, and `bd` names no author, so a note somebody else wrote counts as a move. Release a dead claim with its note in one command: `bd update <id> --append-notes "<why>" --status open`. The Delivery Manager may do all three.
 
     `bd create --parent` copies the parent's labels, `story` with them: a bead under a story that names no `story_file` is read as work under it, here, at its close and in the plan.
@@ -1683,11 +1684,23 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   another run's lock. A new message or handoff waits only for a wake of its role that is still running
   (whose end kicks the next run); the five-minute gap holds assigned work alone, and no daily cap holds
   a handoff or a send-back (a message stops at 48 wakes a day, not counting wakes for assigned work
-  alone). A pull request sent back to its author (`review.js send-back`) wakes the author once, as a
+  alone). A pull request whose checks failed wakes its author the same way (below). A pull request sent back to its author (`review.js send-back`) wakes the author once, as a
   handoff, while the send-back is its last review record. A session open and busy in a terminal is not woken;
   its handover waits for the next pass. A systemd job installed earlier gets its path unit from its own
   next run; a launchd job gets `QueueDirectories` when reinstalled. cron cannot watch a directory, so
   there a kick waits for the next pass, as `install` says.
+- **A red pull request is its author's first work.** Each pass asks GitHub once (`gh pr list`, 8 seconds at most,
+  `lib/red-prs.js`) for the product's open pull requests and their checks. Red means that a check of the newest head ended
+  as failed, any check, as the merge gate counts them; one that still runs, was cancelled or was skipped is not, and of a
+  check run twice the later run counts. The author is woken once per head, with the pull request, the failed checks and
+  what to do: read the log, reproduce, fix, run `check.js`, push once. The wake is a handover: it goes at once, never into
+  a turn that is running, and counts in the day's 48; the owner's pause holds it. Until the newest head is green or the pull
+  request is closed, it stands first in every other wake of theirs, the role gate refuses their new claims (under
+  *Claim*), and neither the watchdog nor the Delivery Manager's pass offers them new work. The author is the
+  `team/<instance>` branch's, or whoever holds the bead the pull request names (`Refs <bead>`) once it was handed over: to
+  free an author, the Delivery Manager assigns that bead to somebody else, or the pull request is closed. One whose author
+  is not on the roster goes to the Delivery Manager and holds nobody, and one from a fork is left out. Where GitHub gives
+  no answer, or only through REST, nobody is woken or held for one, and the pass says so.
 - **The wake's limits.** At most one wake per session an hour whatever the stalls; at most 6 a day per
   session, 24 for the Delivery Manager (`delivery-lead`), which assigns, reviews and merges for every
   other role (its handovers likewise go up to 96 a day, against 48 for other roles); each stall waits

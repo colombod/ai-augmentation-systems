@@ -74,6 +74,7 @@ const PROCESS_FILES = {
   'scripts/lib/follow-main.js': 'git, to bring a checkout up to date with its origin',
   'scripts/lib/gate-context.js': 'git, to find the project root',
   'scripts/lib/gh-pr.js': 'gh, to read pull requests',
+  'scripts/lib/red-prs.js': 'gh, to read the open pull requests and their checks',
   'scripts/lib/launcher.js': 'the installed plugin script it launches, through node',
   'scripts/lib/role-hook.js': 'inside the stub it writes: the installed role gate (hooks/scripts/role-gate.js), through node, with a time limit',
   'scripts/lib/migrate-apply.js': 'git, to read a role clone\'s and the project\'s origin address (a read); it starts no session',

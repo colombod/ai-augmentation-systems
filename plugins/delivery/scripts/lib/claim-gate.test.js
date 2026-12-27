@@ -493,10 +493,11 @@ test('what could not be read is named: the rest of the tracker, GitHub alone, or
   const G1 = storyBead({ status: 'open', assignee: '', metadata: { ready_hash: G.storyHash(G.parseStory(STORY)) } });
   const good = memBd([G1, { id: 'ex-vault-ph1', labels: ['roadmap'] }]);
   const down = () => { throw new Error('bd is down'); };
-  const notes = (kind, bd, unavailable = 'no gh') => { const n = []; assert.equal(CG.claimProblem([{ kind, ids: [ID], to: CG.ME }], who, { bd, notes: n, sessions: [], ghRuns: () => ({ unavailable }) }), null); return n; };
-  assert.deepEqual(notes('claim', good), [{ id: ID, unchecked: 'whether the main build is red', why: 'GitHub gave no answer (no gh)' }]);
+  const notes = (kind, bd, unavailable = 'no gh') => { const n = []; assert.equal(CG.claimProblem([{ kind, ids: [ID], to: CG.ME }], who, { bd, notes: n, sessions: [], ghRuns: () => ({ unavailable }), readReds: () => ({ prs: [] }) }), null); return n; };
+  const github = (why) => ['whether the main build is red', 'whether a pull request of yours is red'].map((unchecked) => ({ id: ID, unchecked, why }));
+  assert.deepEqual(notes('claim', good), github('GitHub gave no answer (no gh)'));
   assert.deepEqual(notes('claim', { ...good, list: down }), [{ id: ID, unchecked: 'whether a stop, a red main, changed criteria or a missing answer holds it', why: 'bd is down' }]);
-  assert.deepEqual(notes('claim', good, 'spawnSync gh ETIMEDOUT'), [{ id: ID, unchecked: 'whether the main build is red', why: null }]);
+  assert.deepEqual(notes('claim', good, 'spawnSync gh ETIMEDOUT'), github(null));
   assert.deepEqual(notes('release', { show: down, list: down }), [{ id: ID, unchecked: 'whether another session has it', why: 'bd is down' }]);
   const late = () => { throw Object.assign(new Error('spawnSync bd ETIMEDOUT'), { code: 'ETIMEDOUT' }); };
   assert.equal(notes('release', { show: late, list: late })[0].why, null);
@@ -508,7 +509,7 @@ test('GitHub that refuses at once is said in the same line as one that is slow, 
   const h = harness({ runs: [], beads: { 'ex-1': { id: 'ex-1', type: 'bug' } } });
   const f = path.join(h.root, 'gh-store.json');
   fs.rmSync(f);
-  assert.match(h.bash('builder-1', 'bd update ex-1 --claim', { run: false }).told || '', /^Not checked, since GitHub gave no answer \([^\n]+\): ex-1: whether the main build is red\. It goes ahead, and the Delivery Manager's plan lists it\.$/);
+  assert.match(h.bash('builder-1', 'bd update ex-1 --claim', { run: false }).told || '', /^Not checked, since GitHub gave no answer \([^\n]+\): ex-1: whether the main build is red; ex-1: whether a pull request of yours is red\. It goes ahead, and the Delivery Manager's plan lists it\.$/);
   fs.writeFileSync(h.store, '{ broken');
   const told = h.bash('builder-1', 'bd update ex-1 --claim', { run: false }).told;
   assert.match(told, /^Not checked, since [^\n]*(?:JSON|SyntaxError)[^\n]*: ex-1: whether another session has it/);

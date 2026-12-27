@@ -205,6 +205,15 @@ function claimReader(root, { bd, team, now, stories, beadOf, ctx, ci, verifyReco
   const instanceOf = (x) => String((x && x.assignee) || '').split('/').pop();
   const blocking = (list) => list.filter((x) => x.level === 'block');
   const off = newWorkHold(root, { bd, team, all, show, fixOf: c.fixOf, regs, now, verifyRecord });
+  // what its taker holds already, blocked, or what is under a story it has in progress
+  const ownWork = (b, up, taker) => Boolean(taker) && ((b.status === 'blocked' && instanceOf(b) === taker)
+    || (!G.isStoryBead(b) && up.some((x) => G.isStoryBead(x) && x.status === 'in_progress' && instanceOf(x) === taker)));
+  // whether it goes on though its taker has a red pull request (lib/claim-gate.js): that, and any repair with what is under it
+  const goesOn = (asked, taker) => {
+    const up = above(asked);
+    const b = G.childAsRead(asked, asked.parent ? show(asked.parent) : null);
+    return ownWork(b, up, taker) || AN.passesStops(b, c.fixOf(b), open || (open = AN.openA3s(root))) || (!G.isStoryBead(b) && up.some(isRepair));
+  };
   const holds = (asked, { taker = null, role = null } = {}) => {
     if (G.stateOf(asked)) return [];
     // the owner's switch holds every kind of item; what follows is for the ones that build
@@ -216,8 +225,7 @@ function claimReader(root, { bd, team, now, stories, beadOf, ctx, ci, verifyReco
     const b = G.childAsRead(asked, asked.parent ? show(asked.parent) : null);
     const story = G.isStoryBead(b);
     if (role === 'product-manager' && !story && !W.FIX_LABELS.some((l) => (b.labels || []).includes(l))) return switched;
-    const started = b.status === 'in_progress' || Boolean(taker) && ((b.status === 'blocked' && instanceOf(b) === taker)
-      || (!story && up.some((x) => G.isStoryBead(x) && x.status === 'in_progress' && instanceOf(x) === taker)));
+    const started = b.status === 'in_progress' || ownWork(b, up, taker);
     const parent = story ? up[0] || null : up.find((x) => G.isStoryBead(x)) || up[0] || null;
     const stopsOf = (x) => blocking(AN.claimFindings(x, { root, parent, fix: c.fixOf(x), stories: all, beadOf: show, team, now, ci: ciState(), prover }));
     const stops = started || (!story && up.some(isRepair)) ? [] : stopsOf(b);
@@ -229,7 +237,7 @@ function claimReader(root, { bd, team, now, stories, beadOf, ctx, ci, verifyReco
       ...(c.gateBlocks ? c.gateBlocks(b).filter((f) => !started || f.code !== 'answers-missing') : [])])];
   };
   const refuses = (b, o) => holds(b, o).filter((f) => !PLAN_ONLY.has(f.code));
-  return { holds, refuses, unasked: (b) => (c.unasked ? c.unasked(b) : null), admits: (b, taken = []) => Boolean(b) && !holds(b).length && !waveBlocks(b, taken).length };
+  return { holds, refuses, goesOn, unasked: (b) => (c.unasked ? c.unasked(b) : null), admits: (b, taken = []) => Boolean(b) && !holds(b).length && !waveBlocks(b, taken).length };
 }
 const claimAdmission = (root, deps) => claimReader(root, deps).admits;
 

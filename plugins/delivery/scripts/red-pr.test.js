@@ -1,0 +1,211 @@
+// scripts/red-pr.test.js — a pull request whose checks failed is its author's first work (lib/red-prs.js): the watchdog
+// wakes them once per head, each later wake starts with it, and they claim nothing new until its newest head is green.
+require('./testing/role-env.js').clearRoleEnv();
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const RP = require('./lib/red-prs.js');
+const WD = require('./lib/watchdog.js');
+const RW = require('./lib/role-watch.js');
+const RO = require('./lib/roster.js');
+const M = require('./lib/manifest.js');
+const watchdog = require('./watchdog.js');
+const { reasonProblems } = require('./lib/short-reason.js');
+const { transcriptAt } = require('./testing/transcript-at.js');
+const { harness } = require('./testing/role-harness.js');
+
+const DM = 'delivery-lead';
+const NOW = Date.now();
+const iso = (t) => new Date(t).toISOString();
+const [A, B, C] = ['a', 'b', 'c'].map((x) => x.repeat(40));
+process.env.CLAUDE_CONFIG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-cfg-'));
+
+const run = (name, conclusion, more = {}) => ({ __typename: 'CheckRun', name, workflowName: 'tests', status: conclusion ? 'COMPLETED' : 'IN_PROGRESS', conclusion: conclusion || '', startedAt: iso(NOW - 3600e3), ...more });
+const pr = (rollup, more = {}) => ({ state: 'OPEN', headRefOid: A, headRefName: 'team/builder-1', isCrossRepository: false, body: 'Refs ex-1', statusCheckRollup: rollup, ...more });
+const RED = [run('unit', 'FAILURE'), run('lint', 'SUCCESS')];
+const bead = (id, more = {}) => ({ id, status: 'open', labels: ['bug'], metadata: { area: 'collection' }, ...more });
+const mine = (id, who = 'builder-1', more = {}) => bead(id, { status: 'in_progress', assignee: `dev@pc/${who}`, updated_at: iso(NOW), created_at: iso(NOW), ...more });
+
+function world(prs, beads = [mine('ex-1'), bead('ex-new')]) {
+  const h = harness({ prs, beads: Object.fromEntries(beads.map((b) => [b.id, b])) });
+  for (const i of [DM, 'builder-1', 'builder-2']) RO.registerInstance(h.root, { instance: i, session_id: `s-${i}`, host: 'pc', model: 'sonnet', role_dir: h.roleDir(i), now: iso(NOW) });
+  h.team = M.loadManifest(h.root).team;
+  h.store = () => { const b = Object.values(h.db().issues); return { list: () => b, ready: () => b.filter((x) => x.status === 'open'), show: (id) => b.find((x) => x.id === id) || null, update: () => {} }; };
+  // as gh answers on this machine
+  h.list = () => Object.entries(h.gh()).filter(([, p]) => p.state === 'OPEN').map(([n, p]) => ({ number: Number(n), ...p }));
+  h.reds = (list = h.list) => RP.read(h.root, { team: h.team, list, beadOf: h.store().show });
+  h.pass = (more = {}) => WD.read(h.root, { bd: h.store(), now: iso(NOW), live: [], installed: true, team: h.team, pulls: new Map(), reds: (o) => RP.read(h.root, { ...o, list: h.list }), ...more });
+  h.wakes = (res, at = NOW) => WD.plan(res, { root: h.root, now: iso(at), alive: () => false }).wakes;
+  h.told = (w, at = NOW) => WD.log(h.root, { type: 'wake', at: iso(at), instance: w.target, keys: w.keys, pid: 0 });
+  return h;
+}
+const red = (r) => r.stalls.filter((s) => s.kind === 'red');
+
+test('only a finished, failed check of the newest head counts; a run made again takes the place of the first', () => {
+  const h = world({ 1: pr(RED) });
+  const names = (rollup) => { h.setPr(1, (p) => { p.statusCheckRollup = rollup; }); return h.reds().prs.map((p) => p.names); };
+  assert.deepEqual(names(RED), [['unit']]);
+  assert.deepEqual(names([run('unit', 'FAILURE'), run('slow', null)]), [['unit']], 'a check still running does not hide one that failed');
+  assert.deepEqual(names([{ __typename: 'StatusContext', context: 'preview', state: 'FAILURE' }]), [['preview']]);
+  for (const c of ['CANCELLED', 'SKIPPED', 'NEUTRAL', 'STALE', 'SUCCESS', null]) assert.deepEqual(names([run('unit', c)]), [], String(c));
+  assert.deepEqual(names([]), []);
+  assert.deepEqual(names([run('unit', 'SUCCESS', { startedAt: iso(NOW) }), run('unit', 'FAILURE')]), [], 'run again and passed');
+  assert.deepEqual(names([run('unit', 'FAILURE'), run('unit', null, { startedAt: iso(NOW) })]), [], 'run again and not finished');
+  assert.deepEqual(names([run('un\u0007it\n`x`' + 'y'.repeat(300), 'FAILURE')])[0].map((n) => [n.length <= 80, /[\n`\u0007]/.test(n)]), [[true, false]], 'a name is given in one short line');
+});
+
+test('whose it is: the branch\'s, or whoever holds the bead it names once that was handed over; else nobody\'s', () => {
+  const h = world({ 1: pr(RED) }, [mine('ex-1'), bead('ex-new')]);
+  const owner = () => h.reds().prs.map((p) => p.owner);
+  assert.deepEqual(owner(), ['builder-1']);
+  h.setBead('ex-1', (b) => { b.assignee = 'dev@pc/builder-2'; });
+  assert.deepEqual(owner(), ['builder-2']);
+  h.setBead('ex-1', (b) => { b.status = 'closed'; });
+  assert.deepEqual(owner(), ['builder-1']);
+  h.setPr(1, (p) => { p.headRefName = 'fix/typo'; });
+  assert.deepEqual(owner(), [null]);
+  h.setBead('ex-1', (b) => { b.status = 'in_progress'; });
+  assert.deepEqual(owner(), ['builder-2'], 'a branch of any name: who holds its bead');
+  h.setBead('ex-1', (b) => { b.assignee = `dev@pc/${DM}`; });
+  assert.deepEqual(owner(), [null], 'the Delivery Manager is never held');
+  h.setPr(1, (p) => { p.headRefName = 'team/builder-9'; });
+  assert.deepEqual(owner(), [null], 'not on the roster');
+  h.setPr(1, (p) => { p.headRefName = 'team/builder-1'; p.isCrossRepository = true; });
+  assert.deepEqual(owner(), [], 'a fork\'s is not the team\'s, whatever its branch is called');
+});
+
+test('the pass wakes the author once per head, with the pull request, the failed checks and what to do', () => {
+  const h = world({ 12: pr(RED) });
+  const [w, ...more] = h.wakes(h.pass());
+  assert.deepEqual([w.target, w.keys, more.length], ['builder-1', [`red:12:${A}:builder-1`], 0]);
+  assert.match(w.prompt, /pull request 12 .*unit.*gh run view.*[Rr]eproduce.*check\.js.*push once/s);
+  assert.doesNotMatch(w.prompt, /lint/);
+  h.told(w);
+  const r = h.pass();
+  assert.deepEqual([red(r), h.wakes(r)], [[], []], 'not again each pass');
+  assert.match(watchdog.checkLines(r).join('\n'), /^Red: PR 12 .*builder-1/m);
+  h.setPr(12, (p) => { p.headRefOid = B; });
+  assert.deepEqual(h.wakes(h.pass()).map((x) => x.keys), [[`red:12:${B}:builder-1`]], 'a new head that fails is new');
+  // handed to another: that one is told
+  h.told(h.wakes(h.pass())[0]);
+  h.setBead('ex-1', (b) => { b.assignee = 'dev@pc/builder-2'; });
+  assert.deepEqual(h.wakes(h.pass()).map((x) => x.target), ['builder-2']);
+});
+
+test('it stands first in whatever else wakes the author, until the newest head is green or the pull request is closed', () => {
+  const h = world({ 12: pr(RED) });
+  const IN = require('./lib/inbox.js');
+  let n = 0;
+  const wake = () => { IN.queue(h.root, { to: 'builder-1', from: DM, summary: 'x', message: `message ${n += 1}`, at: iso(NOW) }); return h.wakes(h.pass()).find((w) => w.target === 'builder-1'); };
+  const first = wake();
+  assert.ok(first.prompt.indexOf('pull request 12') < first.prompt.indexOf('message 1'), first.prompt);
+  h.told(first); for (const d of first.delivers) IN.markDelivered(h.root, d.to, d.upTo);
+  const next = wake();
+  assert.deepEqual(next.keys.filter((k) => k.startsWith('red:')), []);
+  assert.ok(next.prompt.indexOf('ull request 12') > 0 && next.prompt.indexOf('ull request 12') < next.prompt.indexOf('message 2'), next.prompt);
+  // the fix is pushed and its checks still run
+  h.setPr(12, (p) => { p.headRefOid = B; p.statusCheckRollup = [run('unit', null)]; });
+  assert.match(wake().prompt, /ull request 12 .*not green yet/);
+  h.setPr(12, (p) => { p.statusCheckRollup = [run('unit', 'SUCCESS')]; });
+  assert.doesNotMatch(wake().prompt, /ull request 12/);
+  h.setPr(12, (p) => { p.statusCheckRollup = RED; p.state = 'CLOSED'; });
+  assert.doesNotMatch(wake().prompt, /ull request 12/);
+});
+
+test('once green, a later head that is still being tested holds nobody again', () => {
+  const h = world({ 12: pr(RED) });
+  h.told(h.wakes(h.pass())[0]);
+  h.setPr(12, (p) => { p.headRefOid = B; p.statusCheckRollup = [run('unit', null)]; });
+  assert.deepEqual(h.reds().prs.map((p) => p.state), ['waiting']);
+  h.setPr(12, (p) => { p.statusCheckRollup = [run('unit', 'SUCCESS')]; });
+  const pass = (more) => watchdog.main(['check', '--project', h.root], { cwd: h.root, env: { ...process.env }, bd: h.store(), now: iso(NOW), live: [], pulls: new Map(), reds: (o) => RP.read(h.root, { ...o, list: h.list }), ...more });
+  assert.equal(pass().code, 0);
+  h.setPr(12, (p) => { p.headRefOid = C; p.statusCheckRollup = [run('unit', null)]; });
+  assert.deepEqual(h.reds().prs, []);
+});
+
+test('one with no author on the roster goes to the Delivery Manager and holds nobody', () => {
+  const h = world({ 12: pr(RED, { headRefName: 'fix/typo', body: '' }) });
+  const [w] = h.wakes(h.pass());
+  assert.equal(w.target, DM);
+  assert.match(w.prompt, /12, branch fix\/typo.*unit.*Refs <bead>.*hand it to a role.*close it/s);
+  assert.equal(h.bash('builder-1', 'bd update ex-new --claim', { run: false }).deny, null);
+});
+
+test('the pause and the day\'s wakes hold it back; GitHub that gives no answer is said and nobody is woken', () => {
+  const h = world({ 12: pr(RED) });
+  let asked = 0;
+  const p = h.pass({ pause: { paused: true, by: 'x' }, reds: () => { asked += 1; return { prs: [] }; } });
+  assert.deepEqual([p.stalls, asked], [[], 0], 'nor is GitHub asked');
+  for (let i = 0; i < WD.MESSAGE_DAILY_CAP; i++) h.told({ target: 'builder-1', keys: [`message:builder-1:${i}`] }, NOW - 3600e3);
+  const plan = WD.plan(h.pass(), { root: h.root, now: iso(NOW), alive: () => false });
+  assert.deepEqual([plan.wakes, plan.held.map((x) => x.target)], [[], ['builder-1']]);
+  const g = world({ 12: pr(RED) });
+  const r = g.pass({ reds: (o) => RP.read(g.root, { ...o, list: () => ({ unavailable: 'no answer' }) }) });
+  assert.deepEqual(red(r), []);
+  assert.match(watchdog.checkLines(r).join('\n'), /^Unreadable: which open pull requests have failed checks \(no answer\), so nobody is held for one/m);
+  // a team with no product on GitHub is not asked about one
+  assert.deepEqual(RP.read(g.root, { team: { ...g.team, product_github: undefined }, list: () => assert.fail('asked') }), { prs: [], green: [] });
+});
+
+test('GitHub is asked once in a run, in one call', () => {
+  const h = world({ 1: pr(RED), 2: pr(RED, { headRefOid: B }) });
+  const log = path.join(h.root, 'gh-calls');
+  const was = { ...process.env };
+  Object.assign(process.env, { PATH: `${path.join(__dirname, 'testing')}${path.delimiter}${process.env.PATH}`, GH_FAKE_STORE: path.join(h.root, 'gh-store.json'), GH_FAKE_LOG: log });
+  try {
+    const r = watchdog.main(['check', '--project', h.root], { cwd: h.root, env: process.env, bd: h.store(), now: iso(NOW), live: [], pulls: new Map() });
+    assert.match(r.out, /PR 1 .*\n.*PR 2 /);
+    assert.equal(fs.readFileSync(log, 'utf8').split('\n').filter((l) => l.includes('statusCheckRollup')).length, 1);
+  } finally { process.env = was; }
+});
+
+test('an author with a red pull request is not started on new work, nor given it by the Delivery Manager\'s pass', () => {
+  const quiet = { updated_at: iso(NOW - 3600e3), created_at: iso(NOW - 3600e3) };
+  const h = world({ 12: pr(RED, { body: '' }) }, [bead('ex-new', quiet), bead('ex-given', { ...quiet, assignee: 'dev@pc/builder-1' })]);
+  for (const i of [DM, 'builder-1', 'builder-2']) RO.registerInstance(h.root, { instance: i, session_id: `s-${i}`, host: 'pc', model: 'sonnet', role_dir: h.roleDir(i), now: iso(NOW - 3600e3) });
+  const kinds = (r) => r.stalls.filter((s) => ['assigned', 'unclaimed'].includes(s.kind)).map((s) => `${s.target} ${s.bead}`);
+  for (const i of ['builder-1', 'builder-2']) transcriptAt(process.env.CLAUDE_CONFIG_DIR, h.roleDir(i), `s-${i}`, NOW - 3600e3, { rows: [{ type: 'assistant', timestamp: iso(NOW - 3600e3), message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }] } }] });
+  const live = ['builder-1', 'builder-2'].map((i) => ({ sessionId: `s-${i}`, cwd: h.roleDir(i), status: 'idle', startedAt: NOW - 3600e3, pid: 1 }));
+  assert.deepEqual(kinds(h.pass({ live })), ['builder-2 ex-new']);
+  const given = () => ((RW.pass(RW.read(h.root, { bd: h.store(), now: iso(NOW), live, team: h.team, pulls: new Map(), reds: (o) => RP.read(h.root, { ...o, list: h.list }) })).team || {}).pairs || []).map((p) => p.to);
+  h.setBead('ex-given', (b) => { b.status = 'closed'; });
+  assert.deepEqual(given(), ['builder-2']);
+  h.setPr(12, (p) => { p.statusCheckRollup = [run('unit', 'SUCCESS')]; });
+  assert.deepEqual(given(), ['builder-1']);
+});
+
+test('the claim gate: nothing new until it is green; what is held, repairs, the bead it names and another role go on', () => {
+  const h = world({ 12: pr(RED) }, [mine('ex-1'), bead('ex-new'), mine('ex-story', 'builder-1', { labels: ['story'], metadata: { surface: 'S1', area: 'collection' } }), bead('ex-kid', { labels: [], parent: 'ex-story' }),
+    bead('ex-stuck', { status: 'blocked', assignee: 'dev@pc/builder-1' }), bead('ex-ship', { status: 'closed', labels: ['story', 'state-merged', 'state-deployed'], metadata: { merged_pr: '1', merged_sha: 'd4', deployed_sha: 'd4', area: 'collection' } }), bead('ex-fix', { metadata: { fixes: 'ex-ship', area: 'collection' } })]);
+  const ask = (who, c) => h.bash(who, c, { run: false });
+  const no = ask('builder-1', 'bd update ex-new --claim').deny;
+  assert.match(no || '', /^role gate: claim of ex-new refused: your pull request 12 is red \(unit\)[^\n]*\n.*message the Delivery Manager/);
+  assert.deepEqual(reasonProblems(no.replace(/^role gate: /, '')), [], no);
+  for (const c of ['bd update ex-1 --claim', 'bd update ex-1 --status open', 'bd update ex-kid --claim', 'bd update ex-stuck --claim', 'bd update ex-fix --claim']) assert.equal(ask('builder-1', c).deny, null, c);
+  h.setBead('ex-1', (b) => { b.status = 'open'; b.assignee = ''; });
+  assert.equal(ask('builder-1', 'bd update ex-1 --claim').deny, null, 'the bead it names');
+  h.setBead('ex-1', (b) => { b.status = 'in_progress'; b.assignee = 'dev@pc/builder-1'; });
+  assert.equal(ask('builder-2', 'bd update ex-new --claim').deny, null);
+  assert.equal(ask(DM, 'bd update ex-new --assignee dev@pc/builder-2').deny, null);
+  // handed over: the first goes on, the second has it
+  assert.equal(h.bash(DM, 'bd update ex-1 --assignee dev@pc/builder-2').deny, null);
+  assert.equal(ask('builder-1', 'bd update ex-new --claim').deny, null);
+  assert.match(ask('builder-2', 'bd update ex-new --claim').deny || '', /pull request 12 is red/);
+  h.setPr(12, (p) => { p.statusCheckRollup = [run('unit', 'SUCCESS')]; });
+  assert.equal(ask('builder-2', 'bd update ex-new --claim').deny, null, 'green lifts it at once');
+});
+
+test('the claim gate: while the fix is still being tested the hold stands; when GitHub gives no answer nothing is held and that is said', () => {
+  const h = world({ 12: pr(RED) });
+  h.told(h.wakes(h.pass())[0]);
+  h.setPr(12, (p) => { p.headRefOid = B; p.statusCheckRollup = [run('unit', null)]; });
+  const ask = () => h.bash('builder-1', 'bd update ex-new --claim', { run: false });
+  assert.match(ask().deny || '', /pull request 12 was red and its newest head is not green yet/);
+  fs.rmSync(path.join(h.root, 'gh-store.json'));
+  const r = ask();
+  assert.equal(r.deny, null);
+  assert.match(r.told, /Not checked, since GitHub gave no answer .*whether a pull request of yours is red/);
+});
