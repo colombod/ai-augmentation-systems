@@ -63,8 +63,8 @@ function session(s, { id = FROM, cwd = s.cwd, first = {}, stamp = {}, dir = '-pl
     fs.appendFileSync(file, `${JSON.stringify({ parentUuid: t.n > 1 ? `${id}-u${t.n - 1}` : null, isSidechain: false, uuid: `${id}-u${t.n}`, timestamp: new Date(at).toISOString(), userType: 'external', entrypoint: 'cli', cwd, sessionId: id, version: '2.1.357', ...stamp, ...rec })}\n`);
   };
   t.typed = (content, over = {}, at) => t.add({ type: 'user', origin: { kind: 'human' }, promptSource: 'typed', turnOrigin: 'human', promptId: `${id}-p${t.n}`, message: { role: 'user', content }, ...over }, at);
-  t.tap = ({ question = `example: ${Q}`, answer = OPTIONS[0], options = OPTIONS, opts = labelled(options), beside = [], multiSelect = false, at = Date.now(), more = {}, over = {} } = {}) => {
-    const questions = [{ question, header: 'example', multiSelect, options: opts }, ...beside];
+  t.tap = ({ question = `example: ${Q}`, answer = OPTIONS[0], options = OPTIONS, header = 'example', opts = labelled(options), beside = [], multiSelect = false, at = Date.now(), more = {}, over = {} } = {}) => {
+    const questions = [{ question, header, multiSelect, options: opts }, ...beside];
     t.add({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: `toolu_${id}${t.n}`, name: 'AskUserQuestion', input: { questions } }] } }, at);
     t.add({ type: 'user', promptId: `${id}-p`, sourceToolAssistantUUID: `${id}-u${t.n}`, permissionDecision: { decision: 'accept', source: 'user_temporary', grantScope: 'once', reasonCode: 'unknown' },
       toolUseResult: { questions, answers: { [question]: answer }, ...more }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `toolu_${id}${t.n - 1}`, content: `The user answered: "${question}"="${answer}".` }] }, ...over }, at);
@@ -155,6 +155,7 @@ test('every gate that reads records takes it, also when the session\'s file is g
   // a copy on this machine that never checked the session's file cannot check it now
   const gone = R.verifyRecord(s.root, id);
   assert.deepEqual([gone.ok, gone.code], [false, 'outside_box']);
+  assert.equal(OB.wasRead(s.root, { session_id: FROM }), false, 'no note, and an answer without a hash');
   assert.match(gone.error, /its session's file is not here any more and this copy never checked it\. Ask the owner again/);
   assert.equal(GC.recordChecker(s.root, undefined, bead)(id), false);
   // a team whose Chief of Staff works on another machine: what is on this one says nothing of that session
@@ -217,9 +218,9 @@ test('the box is the one that was printed: descriptions, spaces, one question, a
   const two = s(); session(two).tap({ opts, beside: [{ question: 'And only for May?', multiSelect: false, options: labelled(['Yes', 'No']) }] });
   refusedBoth(two, /the box held more than the logged question/, 'a second question');
   // what the box showed counts, also where it was changed on its way to the owner
-  const changed = s(); session(changed).tap({ opts, over: { toolUseResult: { questions: [{ question: `example: ${Q}`, multiSelect: false, options: labelled(OPTIONS) }], answers: { [`example: ${Q}`]: OPTIONS[0] } } } });
+  const changed = s(); session(changed).tap({ opts, over: { toolUseResult: { questions: [{ question: `example: ${Q}`, header: 'example', multiSelect: false, options: labelled(OPTIONS) }], answers: { [`example: ${Q}`]: OPTIONS[0] } } } });
   refusedBoth(changed, other, 'changed on its way');
-  const asked = s(); session(asked).tap({ opts: labelled(OPTIONS), over: { toolUseResult: { questions: [{ question: `example: ${Q}`, multiSelect: false, options: opts }], answers: { [`example: ${Q}`]: OPTIONS[0] } } } });
+  const asked = s(); session(asked).tap({ opts: labelled(OPTIONS), over: { toolUseResult: { questions: [{ question: `example: ${Q}`, header: 'example', multiSelect: false, options: opts }], answers: { [`example: ${Q}`]: OPTIONS[0] } } } });
   refusedBoth(asked, other, 'asked in other words');
   // logged with an option that has spaces inside: the printed one counts
   const spaced = setup({ options: ['Yes,  include them', OPTIONS[1]], approves: ['Yes,  include them'] }); session(spaced).tap();
@@ -236,6 +237,13 @@ test('the box is the one that was printed: descriptions, spaces, one question, a
   // and the words before the question are the product's name
   const before = s(); session(before).tap({ question: `Only for May: ${Q}`, opts });
   assert.throws(() => written(before), /the box had other words than the logged question/);
+  // so is the heading
+  const head = s(); session(head).tap({ header: 'Only for May', opts });
+  assert.throws(() => written(head), /the box had another heading than the printed one/);
+  assert.match(head.take().err, /Tell the owner here: ".*the box had another heading than the printed one/);
+  // slightly other words are named as that, to the owner too
+  const curly = setup({ text: "Use the owner's list?" }); session(curly).tap({ question: 'example: Use the owner\u2019s list?' });
+  assert.match(curly.take().err, /Tell the owner here: ".*no answer in a box with exactly these words was found there/);
 });
 
 test('a box closed after the yes takes it back; one closed before it does not', () => {
@@ -305,7 +313,7 @@ test('a session\'s message that the owner agreed is no record, and neither is a 
   const t = session(s);
   t.typed('Yes, include them');
   t.add({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: `The owner agreed: ${OPTIONS[0]}` }] } });
-  assert.match(s.take().err, /no answer to this question was found in that session/);
+  assert.match(s.take().err, /no answer in a box with exactly these words was found there/);
   const tap = { session_id: FROM, uuid: 'made#q0', timestamp: new Date().toISOString(), text: OPTIONS[0], asked: { contract: 'delivery.confirmation/1', question: Q, choices: OPTIONS, multi_select: false, answer: OPTIONS[0], question_id: null, scope: null, event_id: 'claude:made#q0',
     asked_at: new Date().toISOString(), answered_at: null, provenance: { provider: 'claude-code', mechanism: 'AskUserQuestion', native_ref: {}, transcript_ref: { file: `${FROM}.jsonl`, line: 3 } } } };
   tap.asked.answered_at = tap.timestamp;
@@ -316,7 +324,7 @@ test('a session\'s message that the owner agreed is no record, and neither is a 
 test('another question, changed words, changed options and a box for several options are refused', () => {
   for (const [name, o] of [['another question', { question: 'Should we ship it?' }], ['changed words', { question: `example: ${Q.replace('cancelled', 'all')}` }]]) {
     const s = setup(); session(s).tap(o);
-    assert.match(s.take().err, /no answer to this question was found/, name);
+    assert.match(s.take().err, /no answer in a box with exactly these words was found there/, name);
     assert.match(byHand(s).error, /the box had other words than the logged question/, name);
   }
   for (const [name, o] of [['one more', { options: [...OPTIONS, 'Later'] }], ['reworded', { options: [OPTIONS[0], 'No'] }], ['another order', { options: [...OPTIONS].reverse() }], ['several', { multiSelect: true }]]) {
@@ -386,7 +394,7 @@ test('a role\'s session, a subagent\'s and one of another machine do not count',
   assert.match(deep.take().err, /its session was not found on this machine/);
   const away = good(); const file = T.transcriptOf(FROM); const tap = T.readHumanInputs(file).inputs.pop(); fs.rmSync(file);
   const lost = away.take().err;
-  assert.match(lost, /its session was not found on this machine[\s\S]*put q-chief-of-staff-\d+ to the owner yourself[\s\S]*The Chief of Staff will ask you/);
+  assert.match(lost, /its session was not found on this machine[\s\S]*If the id is right, it would be the same each time, so put q-chief-of-staff-\d+ to the owner yourself[\s\S]*The Chief of Staff will ask you/);
   assert.doesNotMatch(lost, /once more/);
   assert.throws(() => written(away, tap), /its session was not found on this machine/);
 });

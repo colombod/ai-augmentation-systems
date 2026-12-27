@@ -2708,7 +2708,7 @@ Either must be the owner's latest message in that chat and less than an hour old
 
   Where `CLAUDE_CONFIG_DIR` or `XDG_STATE_HOME` is set, use that folder instead of `~/.claude` or `~/.local/state`. If `good.json` is not there, look in `~/.local/state`.
   A version before 0.65.81 does not know the owner's stop on new work, so its teams start new work again: if the stop is on, pause the work first.
-  A version without `operator.js outside-box` does not take an answer recorded from a session outside the team and shows its question as open. If it is answered again there, both records count once the newer version is back: where they differ, take the older one back (`operator.js revoke`).
+  A version without `operator.js outside-box` does not take an answer recorded from a session outside the team and shows its question as open: do not withdraw that question there. If it is answered again there, both records count once the newer version is back: where they differ, take the older one back (`operator.js revoke`).
 
   1. Read the versions that worked, each with its commit: `cat ~/.local/state/delivery/host-manager/good.json`
   2. List every folder with its own install, the role folders and any project folder:

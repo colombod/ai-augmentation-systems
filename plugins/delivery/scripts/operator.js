@@ -731,14 +731,14 @@ const handlers = {
     }
     const refuse = (why, more = '') => {
       const lasts = OB.LASTING.includes(why);
-      const next = `${more}${lasts ? `. It would be the same each time, so put ${q.id} to the owner yourself` : ''}`;
+      const next = `${more}${lasts ? `. ${why === OB.MISSING ? 'If the id is right, it' : 'It'} would be the same each time, so put ${q.id} to the owner yourself` : ''}`;
       throw new R.OperatorError('outside_box', `${why}${next}\nSend this to that session: Tell the owner here: "Your answer to '${OQ.flat(q.text)}' is not on record: ${why}. ${lasts ? 'The Chief of Staff will ask you' : 'You will be asked once more'}."`);
     };
     const file = transcript.transcriptOf(flags.from);
     if (!file) refuse(OB.MISSING, '. --from takes the id of a session, never a path: if the id was wrong, run this again with the right one and send nothing yet');
     let tap;
     try { tap = OB.latest(file, q); } catch (err) { refuse(OB.UNREAD); }
-    if (!tap) refuse('no answer to this question was found in that session');
+    if (!tap) refuse('no answer in a box with exactly these words was found there');
     const input = OB.inputOf(tap);
     const why = OB.problem(root, input, q, { options: q.options, at: Date.now(), inputs: log.listInputs(root), writing: true });
     if (why) refuse(why, OB.LASTING.includes(why) ? '' : `. To ask again, withdraw ${q.id} and log the question anew`);

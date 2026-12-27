@@ -52,7 +52,8 @@ function ofARole(root, id, cwds) {
   return cwds.some((cwd) => require('./session-identity.js').markerAt(cwd) || inside(cwd) || /[^\\/]-team[\\/][^\\/]/.test(cwd));
 }
 
-// The box the owner saw against the one operator.js outside-box prints, both word for word. named: with the product's name.
+// The box the owner saw against the one operator.js outside-box prints, both word for word. named: with the product's name, before
+// the question and as the heading.
 function boxProblem(root, shown, q, options, named) {
   const box = OQ.boxOf(root, [{ ...q, options }]).input;
   if (!box) return 'the logged question does not fit a question box';
@@ -60,6 +61,7 @@ function boxProblem(root, shown, q, options, named) {
   const [want] = box.questions;
   const [x] = shown;
   if (named ? x.question !== want.question : !sameWords(x.question, q)) return scrub(x.question) === want.question ? 'the box showed a home folder, an address or a key that the logged question leaves out' : 'the box had other words than the logged question';
+  if (named && x.header !== want.header) return 'the box had another heading than the printed one';
   // each option whole, so nothing beside its label and its description goes unread
   const read1 = (o) => ({ ...o, label: plain(o.label) });
   return isDeepStrictEqual(x.options.map(read1), want.options.map(read1)) ? null : 'the box had other options, or other words beside them, than the logged question';
@@ -115,7 +117,10 @@ function judge(root, input, q, { options, at, inputs = [], writing = false, tran
 // their form, so that the record still counts when Claude Code has removed the file.
 const noteFile = (root, id) => path.join(require('./operator-log.js').opDir(root), 'cursors', `outside-${id}.json`);
 const noteOf = (root, id) => { try { return JSON.parse(fs.readFileSync(noteFile(root, id), 'utf8')) || {}; } catch (err) { return {}; } };
-const wasRead = (root, input) => T.SESSION_ID.test(input.session_id) && [].concat(noteOf(root, input.session_id).read).includes(input.hash);
+function wasRead(root, input) {
+  const { read: hashes } = T.SESSION_ID.test(input.session_id) ? noteOf(root, input.session_id) : {};
+  return Array.isArray(hashes) && hashes.includes(input.hash);
+}
 function noteRead(root, input) {
   const f = noteFile(root, input.session_id);
   const read0 = noteOf(root, input.session_id).read || [];
