@@ -111,6 +111,9 @@ function mergedBead(root, bead) {
   return R.listPrs(root).some((p) => R.read(root, p).rows.some((r) => r.type === 'merged' && (r.beads || []).includes(bead.id)));
 }
 
+// the A3s a bead's `a3:` field names: one fix may serve several failures (a3: <id>, <id>)
+const a3sOf = (bead) => String(((bead && bead.metadata) || {}).a3 || '').split(/[\s,]+/).filter(Boolean);
+
 // Every A3 with its close folded in: { id, trigger, area, at, by, closed: row|null }
 function a3s(root, rows = read(root).rows) {
   const out = new Map();
@@ -251,7 +254,7 @@ function symptomsOf(root, bead) {
   const out = [];
   const link = String(m.fixes || m.finding || '').replace(/\s+#.*$/, '').trim();
   if (link) out.push(`fixes ${link}`);
-  if (m.a3) { const c = classOf(root, String(m.a3)); if (c) out.push(`class ${c}`); }
+  for (const id of a3sOf(bead)) { const c = classOf(root, id); if (c) out.push(`class ${c}`); }
   return out;
 }
 
@@ -331,7 +334,7 @@ function checksShipped(asked, beadOf = () => null) {
 // What passes every stop that came from a failure (a stopped area, a red main, a flaky test), whichever failure it repairs:
 // a valid fix (fixLink) and the work of an open A3. With one stop holding the fix of another, two at once left no way out.
 // The owner's own stop is another thing (lib/goal.js mergePause, for the whole project): no repair passes it.
-const passesStops = (bead, fix, open) => Boolean((fix && fix.ok) || ((bead.metadata || {}).a3 && open.has(String(bead.metadata.a3))));
+const passesStops = (bead, fix, open) => Boolean((fix && fix.ok) || a3sOf(bead).some((id) => open.has(id)));
 
 // What a red main holds: what builds the product. A story, work at any depth under one, a bug or security bead. Strategy
 // work, a chore and a drill change no product code.
@@ -409,7 +412,7 @@ function claimFindings(bead, { root, parent = null, fix = { ok: false }, stories
 function stageOf(root, stop, fixBeads) {
   const R = require('./reviews.js');
   const link = (b) => String(((b && b.metadata) || {}).fixes || '').replace(/\s+#.*$/, '').trim();
-  const fixes = fixBeads.filter((b) => [stop.row, stop.bead, stop.story].includes(link(b)) || (stop.a3 && String((b.metadata || {}).a3 || '') === stop.a3.id));
+  const fixes = fixBeads.filter((b) => [stop.row, stop.bead, stop.story].includes(link(b)) || (stop.a3 && a3sOf(b).includes(stop.a3.id)));
   if (!fixes.length) return stop.a3 ? 'the cause is being written up' : 'the cause is being looked into';
   const ids = new Set(fixes.map((b) => b.id));
   const prs = R.listPrs(root).map((p) => R.read(root, p).rows).filter((rows) => rows.some((r) => r.type === 'request' && (r.beads || []).some((b) => ids.has(b))));
@@ -448,4 +451,4 @@ function plainLines(s) {
   return out;
 }
 
-module.exports = { MIN_WORDS, weakSections, mergedBead, REL, SECTIONS, read, append, a3File, a3s, openA3For, closedA3For, sectionsOf, missingSections, classOf, areaStops, ciState, redFromRuns, runsArgs, ghRuns, flakyOpen, symptomsOf, chains, fixChain, checksShipped, openA3s, passesStops, buildsProduct, ciRedBlock, claimFindings, summary, plainLines, FLAKY_HOURS, CHAIN_HOURS, FAILED };
+module.exports = { a3sOf, MIN_WORDS, weakSections, mergedBead, REL, SECTIONS, read, append, a3File, a3s, openA3For, closedA3For, sectionsOf, missingSections, classOf, areaStops, ciState, redFromRuns, runsArgs, ghRuns, flakyOpen, symptomsOf, chains, fixChain, checksShipped, openA3s, passesStops, buildsProduct, ciRedBlock, claimFindings, summary, plainLines, FLAKY_HOURS, CHAIN_HOURS, FAILED };
