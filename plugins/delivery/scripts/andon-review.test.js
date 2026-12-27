@@ -452,3 +452,72 @@ test('a same-build pass reads the step from the stamp, or from pinned captures, 
   assert.match(A3.sameBuildProblem(root, fail, { ...fresh, at: '2026-12-18T14:59:25.674+00:00' }, 'ex-b'), /has no time after the failed row/);
   assert.equal(A3.sameBuildProblem(root, fail, { ...fresh, at: '2026-12-18T16:00:00+01:00' }, 'ex-b'), null, '15:00Z, after the fail, written in another zone');
 });
+
+// a check-only fix has no pull request: a pass on a refined step is the proof that the check was at
+// fault, so its fix bead needs no merge. With the step as it was, or a proof on a later build, it does
+test('a fix bead with no merge closes an A3 only when the pass is on the failed build with the step refined', () => {
+  const failed = () => {
+    const h = intake();
+    const { a3 } = h.fail();
+    h.bash('delivery-lead', `bd create --id ex-guard --title 'The check reads the right log' --labels bug --metadata '{"a3":"${a3}"}'`);
+    h.close = (proof) => h.a3('delivery-lead', `close ${a3} --fix ex-guard --proof ${proof} ${SECTIONS}`);
+    h.refine = () => { const r = h.bash('delivery-lead', `${h.script('reality-check.js')} refine ${ID} --criterion 1 --step 1 --command 'node check-import.js' --match 'IMPORT-OK'`); assert.equal(r.code, 0, r.out); };
+    h.pass = (version) => evIdOf(h.run(1, 'pass', version).out);
+    return { h, a3 };
+  };
+  const as = failed().h;
+  const same = as.close(as.pass('v1.4.2'));
+  assert.notEqual(same.code, 0, same.out);
+  assert.match(same.out, /ex-guard is not merged yet/);
+  // a later build may hold a product fix, whatever was refined: the merge rule stays
+  const later = failed().h;
+  later.refine();
+  later.deploy('e5550000', 'v1.4.3');
+  const next = later.close(later.pass('v1.4.3'));
+  assert.notEqual(next.code, 0, next.out);
+  assert.match(next.out, /ex-guard is not merged yet/);
+  const { h, a3 } = failed();
+  h.refine();
+  const done = h.close(h.pass('v1.4.2'));
+  assert.equal(done.code, 0, done.out);
+  assert.match(done.out, /the check was at fault: same build, refined step, so no merge is needed/);
+  assert.equal(AN.a3s(h.root).find((x) => x.id === a3).closed.check_only, true);
+});
+
+test('one fix bead that names several A3s in a3: serves each of them', () => {
+  const h = intake();
+  const { ev, a3 } = h.fail();
+  h.bash('delivery-lead', `bd create --id ex-class --title 'Matches are literal' --labels bug --metadata '{"a3":"a3-delivery-lead-99, ${a3}"}'`);
+  h.merged('ex-class', 602);
+  h.deploy('e5550000', 'v1.4.3');
+  const done = h.a3('delivery-lead', `close ${a3} --fix ex-class --proof ${evIdOf(h.run(1, 'pass', 'v1.4.3').out)} ${SECTIONS}`);
+  assert.equal(done.code, 0, `${ev} ${done.out}`);
+
+  // the stops, the claim check and the status read the same list
+  const root = makeProject();
+  const beads = {};
+  const one = stopIn(root, 'ex-col-1', 'collection', beads);
+  const two = stopIn(root, 'ex-col-2', 'collection', beads);
+  AN.append(root, { type: 'a3-open', trigger: `andon:${one}`, at: '2026-10-17T22:00:00Z' }, 'delivery-lead');
+  AN.append(root, { type: 'a3-open', trigger: `andon:${two}`, at: '2026-10-17T22:01:00Z' }, 'delivery-lead');
+  const [first, second] = AN.a3s(root).map((x) => x.id);
+  const work = { id: 'ex-a3-work', labels: ['bug'], status: 'open', metadata: { area: 'collection', a3: `${first},${second}` } };
+  const beadOf = (id) => beads[id] || null;
+  assert.deepEqual(AN.claimFindings(work, { root, beadOf, ci: { red: false } }).filter((f) => f.level === 'block'), []);
+  const stops = AN.summary(root, { beadOf, ci: { red: false }, fixBeads: [work] }).stops;
+  assert.deepEqual(stops.map((s) => s.stage), ['a fix is planned', 'a fix is planned']);
+  // one symptom per A3 it names, each read by that record's class of defect
+  for (const [id, cls] of [[first, 'Matches read as patterns'], [second, 'Checks read the wrong log']]) {
+    fs.mkdirSync(path.dirname(path.join(root, AN.a3File(id))), { recursive: true });
+    fs.writeFileSync(path.join(root, AN.a3File(id)), `## Class of defect\n${cls}\n`);
+  }
+  assert.deepEqual(AN.symptomsOf(root, work), ['class matches read as patterns', 'class checks read the wrong log']);
+});
+
+test('the refusal for an unlinked fix keeps the A3s the bead already names', () => {
+  const h = intake();
+  const { a3 } = h.fail();
+  h.bash('delivery-lead', `bd create --id ex-else --title 'Another failure' --labels bug --metadata '{"a3":"a3-delivery-lead-99"}'`);
+  const r = h.a3('delivery-lead', `close ${a3} --fix ex-else --proof x ${SECTIONS}`);
+  assert.match(r.out, new RegExp(`bd update ex-else --metadata '\\{"a3":"a3-delivery-lead-99, ${a3}"\\}'`));
+});

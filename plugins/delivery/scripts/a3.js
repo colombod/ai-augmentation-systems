@@ -97,6 +97,14 @@ function andonProof(who, store, f, proof) {
   return why ? [why, again] : null;
 }
 
+// The proof shows the check, not the product, was at fault: a pass of the failed criterion after the
+// failure, on the build that failed, with that criterion's own step changed (andonProof judges the rest)
+function checkWasAtFault(root, f, proof) {
+  const pass = G.readEvidence(root, f.beadId).find((r) => r.id === proof);
+  return Boolean(pass && pass.type === 'row' && pass.result === 'pass' && Number(pass.criterion) === Number(f.row.criterion) && pass.seq > f.row.seq
+    && G.shaMatch(pass.sha, f.row.sha) && !sameBuildProblem(root, f.row, pass, f.beadId));
+}
+
 // Why a pass on the build that failed does not prove a fix, or null when the failed criterion's own step
 // changed between the two rows (the check was at fault). The times are read as dates; a pass without one
 // proves nothing.
@@ -273,6 +281,8 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, now, who: give
     if (f && f.why) return refuse(f.why);
     // the fix beads exist, are linked to this failure, and are merged
     const links = f ? [f.row.id, f.beadId, f.bead && String((f.bead.metadata || {}).story || '')].filter(Boolean) : [];
+    // a check that was at fault is put right by refining it: there is no pull request to merge
+    const checkOnly = Boolean(f) && checkWasAtFault(who.root, f, a.proof);
     for (const b of a.fix) {
       const found = require('./lib/bd.js').lookupBead(store(), b);
       if (found.error) return refuse(require('./lib/bd.js').lookupProblem(b, found));
@@ -280,14 +290,15 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, now, who: give
       const bead = found.bead;
       const m = bead.metadata || {};
       const fixes = String(m.fixes || '').replace(/\s+#.*$/, '').trim();
-      if (!links.includes(fixes) && String(m.a3 || '') !== id) return refuse(`${b} is not linked to this failure (${links.length ? `fixes: ${[...new Set(links)].join(', ').replace(/, ([^,]*)$/, ' or $1')}, or ` : ''}a3: ${id})`, `The Delivery Manager links it: bd update ${b} --metadata '{"a3":"${id}"}'`);
-      if (!A.mergedBead(who.root, bead)) return refuse(`${b} is not merged yet`, `Merge its pull request first (merge-gate.js merged <pr>), then close ${id}`);
+      const named = A.a3sOf(bead);
+      if (!links.includes(fixes) && !named.includes(id)) return refuse(`${b} is not linked to this failure (${links.length ? `fixes: ${[...new Set(links)].join(', ').replace(/, ([^,]*)$/, ' or $1')}, or ` : ''}a3: ${id})`, `The Delivery Manager links it: bd update ${b} --metadata '{"a3":"${[...named, id].join(', ')}"}'`);
+      if (!checkOnly && !A.mergedBead(who.root, bead)) return refuse(`${b} is not merged yet`, `Merge its pull request first (merge-gate.js merged <pr>), then close ${id}`);
     }
     const proofWhy = f ? andonProof(who, store, f, a.proof) : x.trigger === 'ci:main' ? ciProof(who, rows, a.proof, gh) : flakyProof(who, rows, x.trigger.slice(6), a.proof, gh);
     if (proofWhy) return refuse(proofWhy[0], proofWhy[1]);
     fs.writeFileSync(fileOf(who.root, id), text.replace(/^(---[\s\S]*?\n)(---)/, `$1closed: ${at}\n$2`));
-    const row = A.append(who.root, { type: 'a3-close', a3: id, fixes: a.fix, proof: a.proof, hash: sha12(text), by: who.roleId, actor: who.actor || who.instance, at }, who.instance);
-    return { code: 0, row, out: `${id}: closed (${row.id}); fixes ${a.fix.join(', ')}, proved by ${a.proof}. The stop on ${x.trigger} lifts once nothing else holds it.` };
+    const row = A.append(who.root, { type: 'a3-close', a3: id, fixes: a.fix, proof: a.proof, ...(checkOnly ? { check_only: true } : {}), hash: sha12(text), by: who.roleId, actor: who.actor || who.instance, at }, who.instance);
+    return { code: 0, row, out: `${id}: closed (${row.id}); fixes ${a.fix.join(', ')}, proved by ${a.proof}${checkOnly ? ' (the check was at fault: same build, refined step, so no merge is needed)' : ''}. The stop on ${x.trigger} lifts once nothing else holds it.` };
   }
   return { code: 2, out: USAGE };
 }

@@ -1111,7 +1111,10 @@ asked to verify (R-22, R-23, R-24; D3).
   <ref>` refuses:
   - a section that is a placeholder (TBD, TODO, n/a, -), under eight words, or single letters only;
   - a fix bead that does not exist, is not linked to the failure (`fixes:` as above, or `a3: <id>`),
-    or is not merged (its state label, or a merged review record that carried it);
+    or is not merged (its state label, or a merged review record that carried it). `a3:` may name
+    several A3s (`a3: <id>, <id>`), so that one fix settles each failure it answers. When the check was
+    at fault (the proof is a pass on the build that failed with that criterion's step refined, below),
+    the fix bead needs no merge, since there is no pull request, and the close row says `check_only`;
   - for a failed check, a proof that is not a counting pass (the done gate's row rule, so the
     criterion's current wording) on the sha deployed now, a later build than the one that failed.
     The criterion is read as the done gate reads it: from the story, or for a bead with no story file
@@ -1127,8 +1130,8 @@ asked to verify (R-22, R-23, R-24; D3).
     the command it ran and the criterion and step, pinned by the row's `capture.sha256`: a capture
     changed since, or one whose path resolves outside `.delivery/evidence/artifacts/`, is not read,
     and the commands are compared with whitespace read the same way. The pass needs a time later than the
-    failed row's, read as dates. Then the pass on that same build closes it, with the fix bead (the
-    guard against that kind of script fault) linked and merged as above;
+    failed row's, read as dates. Then the pass on that same build closes it, with the fix bead linked as
+    above, merged or not;
   - for `ci:main`, any required workflow still red (every one that went red must be green again), or a
     proof that is not a green run of main newer than its workflow's last red run, read through gh
     (where gh cannot read CI, the Delivery Manager's `ci green --workflow <w>` row after that
