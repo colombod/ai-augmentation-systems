@@ -1040,10 +1040,21 @@ function read(root, { bd, now, team, rows, installed, pause: given, ci, live, pu
     const red = (reds && !pause.paused && reds({ team, beads, roleDir: (list.find((s) => s.roleDir) || {}).roleDir })) || { prs: [], stopped: [], green: [] };
     if (red.unavailable) parts.push(`which open pull requests have failed checks (${red.unavailable}), so nobody is held for one`);
     const res = stalls({ reds: red.prs, redStopped: red.stopped, goesOn, checkCommand: `${require('./launcher.js').scriptCommand('check.js', root)} run`, sprintInstalled: require('./sprint-line.js').installedCheck(root, team), prs, uncheckable, claimable, passes, switchedOff, beads, ready, now, team, starts: reviveStarts(root), idleMinutes: Goal.value(root, 'idle_minutes'), stallHours: Goal.value(root, 'stall_hours'),
-      pause, openSteps: Q.open(root), sessions: list, installed: installed !== undefined ? installed : Boolean(installedJob(root)), messages: require('./inbox.js').pending(root), handoffs: require('./handoff.js').pending(root), reviews, wakes: logRows(root).filter((r) => r.type === 'wake').map((r) => ({ at: r.at, keys: r.keys || [] })), woken: logRows(root).filter((r) => r.type === 'wake').flatMap((r) => r.keys || []).filter((k) => /^(?:review|red|rerun):/.test(String(k))) });
+      pause, openSteps: Q.open(root), sessions: list, installed: installed !== undefined ? installed : Boolean(installedJob(root)), messages: require('./inbox.js').pending(root), handoffs: require('./handoff.js').pending(root), reviews, wakes: logRows(root).filter((r) => r.type === 'wake').map((r) => ({ at: r.at, keys: r.keys || [] })), woken: wokenOf(logRows(root)) });
     // a verified pause silences the polling warnings too
     return { ...res, polls: res.paused ? [] : pollWarnings(list), sessions: list, redOver: red.green, ...(parts.length ? { unreadableParts: parts } : {}) };
   } catch (err) { return { stalls: [], polls: [], sessions: [], unreadable: String(err.message).split('\n')[0] }; }
+}
+
+// the keys of what is told once, as the log has it now: a red pull request that was green since, or held for the owner's
+// approval, is told anew when a check of the same head fails after that
+function wokenOf(rows) {
+  let keys = [];
+  for (const r of rows) {
+    if (r.type === 'wake') keys.push(...(r.keys || []).map(String).filter((k) => /^(?:review|red|rerun):/.test(k)));
+    else if (r.type === 'red-over') keys = keys.filter((k) => !k.startsWith(`red:${r.pr}:`));
+  }
+  return keys;
 }
 
 // The pull requests the review records show waiting on the Delivery Manager, read without gh: { pr,

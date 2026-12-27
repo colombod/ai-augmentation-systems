@@ -115,6 +115,7 @@ function cannotFail(command, { errexit = false, pipefail = false } = {}) {
     if (!words.length || at('(')) throw new Error('no command');
     while (/^\w+=/.test(words[0] || '')) words.shift();
     const [program = '', ...rest] = words;
+    if (/^(?:!|\[\[|if|then|elif|else|fi|for|while|until|do|done|case|esac|select|function|trap|exec|eval|source|\.|return|kill)$/.test(program)) throw new Error('not taken apart');
     if (program === 'exit') { const ok = !rest.length || rest[0] === '$?' ? before : rest[0] === '0'; return { ok, stops: true, bad: !ok }; }
     if (program === 'set') { const s = shellSet(rest); errexit = errexit || s.errexit; pipefail = pipefail || s.pipefail; }
     if (/^(?:\/(?:usr\/)?bin\/)?(?:ba|da|z|k)?sh$/.test(program)) { const s = shellSet(rest); return { ok: s.command !== null && cannotFail(s.command, s), stops: false, bad: false }; }

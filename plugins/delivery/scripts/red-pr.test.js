@@ -293,6 +293,24 @@ test('a held pull request with a failed check its review did not see still count
   assert.deepEqual(h.mine(), ['builder-1 unit'], 'one whose time is not known was not seen');
 });
 
+test('a check that fails after the review of a held head is told to its author, once, though an earlier failure of that head was', () => {
+  const h = heldPr();
+  // a pass as the job makes it: what it told and what is green since go in the log
+  const told = () => {
+    const r = h.pass();
+    const wakes = red(r).length ? h.wakes(r) : [];
+    wakes.forEach((w) => h.told(w));
+    r.redOver.forEach((n) => WD.log(h.root, { type: 'red-over', at: iso(NOW), pr: n }));
+    return wakes.map((w) => (/"(?:unit|build)"/.exec(w.prompt) || [])[0]).filter(Boolean); // not the wakes about anything else
+  };
+  h.request();
+  assert.deepEqual([told(), told()], [['"unit"'], []]);
+  h.review('pass');
+  assert.deepEqual(told(), []);
+  h.checks(h.fails('unit', NOW - 5400e3), h.fails('build', NOW - 60e3));
+  assert.deepEqual([told(), told()], [['"build"'], []], 'once');
+});
+
 test('it counts as red like any other once approved, sent back, at a new head, or when what is held cannot be read', () => {
   const cases = {
     'no row holds it': (h) => h.hold('| other (PR 99) | a | b | c | d | |'),

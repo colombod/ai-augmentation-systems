@@ -1705,7 +1705,8 @@ requests every 90 seconds until GitHub's rate limit failed a deploy.
   repair (one that fixes a red main, say), or a bead a red pull request names. The Delivery Manager's pass gives a repair to a
   free builder with no red pull request first. **One held for the owner's approval is red on purpose** ("## Held
   regressions" of its story): from its passing review on, the checks that had failed by then hold nobody and wake nobody.
-  A check that fails after that review counts as ever. Every failed check counts before that review, once the owner has
+  A check that fails after that review, a
+  rerun of the held one too, counts as ever and is told anew. Every failed check counts before that review, once the owner has
   approved (its tests are then updated), and where the review record or the story cannot be read; the Delivery Manager can
   free the author then, as below. A check that ended without a result (cancelled, out of date, waiting for a person) holds nobody:
   the author is told once to run it again. The author is whoever holds the bead the pull request names (`Refs <bead>`);
