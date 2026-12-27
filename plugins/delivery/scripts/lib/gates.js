@@ -206,6 +206,10 @@ function storySurface(story, bead, surfaces) {
   return surfaces.length === 1 ? { id: surfaces[0].id, surface: surfaces[0] } : { id: null, surface: null };
 }
 
+// The open items under a group (an epic): [] for anything else. A merge or deploy is the item's that shipped, never its
+// group's, which no one check can answer for.
+const openUnder = (b, beads) => (b && (b.type || b.issue_type) === 'epic' ? beads.filter((x) => x.parent === b.id && !['closed', 'deferred'].includes(x.status)).map((x) => x.id) : []);
+
 // A story bead: labelled story, or stamped by materialise (story_file). A label alone cannot be
 // removed to switch the gate off.
 const isStoryBead = (b) => Boolean(b && ((b.labels || []).includes('story') || (b.metadata && b.metadata.story_file)));
@@ -572,5 +576,5 @@ function recordedOn(who) {
 }
 const byHandText = (row) => (row.recorded_on ? `recorded by hand on this machine (${row.recorded_on})` : row.no_machine ? `no machine declared: ${row.no_machine}` : null);
 
-module.exports = { recordedOn, byHandText, byRealityCheck, checkCovered, checkedAreas, checkScriptGap, checkScriptCommandless, parseStory, storyFromBead, beadCriteriaDrift, storyHash, criterionHash, storySurface, isStoryBead, isStoryChild, childAsRead, readyFindings, shippableState, scopeDrift, claimDivergence, stateOf, unrecorded, stateText, provenAt, stateCounts, unverifiedOver, areaOf,
+module.exports = { recordedOn, byHandText, byRealityCheck, checkCovered, checkedAreas, checkScriptGap, checkScriptCommandless, parseStory, storyFromBead, beadCriteriaDrift, storyHash, criterionHash, storySurface, isStoryBead, isStoryChild, openUnder, childAsRead, readyFindings, shippableState, scopeDrift, claimDivergence, stateOf, unrecorded, stateText, provenAt, stateCounts, unverifiedOver, areaOf,
   readEvidence, readEvidenceChecked, headProblem, appendEvidence, evidenceFile, roleOfActor, authorsOf, shaMatch, rowProblem, waiversOf, doneCheck, initiativeOf, STATE, DEFAULT_MAX_UNVERIFIED };
