@@ -1,0 +1,578 @@
+// scripts/product-map.test.js — the product map (lib/owner-map.js, product-map.js): the page that says what a product
+// does for its owner, whose state, day and proof the tool keeps from the items' own marks and no other word of it.
+// Run with: node scripts/testing/run-tests.js scripts/product-map.test.js
+require('./testing/role-env.js').clearRoleEnv();
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { execFileSync } = require('child_process');
+const G = require('./lib/gates.js');
+const E = require('./evidence.js');
+const PS = require('./lib/plan-sync.js');
+const DP = require('./lib/daily-plan.js');
+const M = require('./lib/owner-map.js');
+const cli = require('./product-map.js');
+const { makeProject, planCheck, storyBead, shipped, memBd } = require('./testing/gate-fixture.js');
+
+const PAGE = path.join('.delivery', 'product-map.md');
+const OLD = path.join('.delivery', 'initiatives', 'vault', 'feature-map.md');
+const NOW = '2026-10-20T10:00:00Z';
+const git = (dir, ...a) => execFileSync('git', ['-C', dir, '-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
+
+const HEAD = '| Area | Feature | State | Since | Proof | Note | PRD |';
+const RULE = '|---|---|---|---|---|---|---|';
+const row = (feature, state, since, proof, items, note = '') => `| shelf | ${feature} | ${state} | ${since} | ${proof} | ${note} | F1 |${items ? ` <!-- items: ${items} -->` : ''}`;
+// a page the tool has already run on once
+const page = (...rows) => ['# What the shop does', '', 'True as of 2026-10-01. <!-- product-map -->', '', 'Words of the Product Manager.', '', HEAD, RULE, ...rows, '', '## Later', '', '| Area | Feature | How far | PRD |', '|---|---|---|---|', '| shelf | Lend a title | after ex-planned | F9 |', ''].join('\n');
+
+// A project with an origin, the fixture's story and surface, and a tracker that reads `proven` as lib/bd.js does.
+function world({ rows, text, at = PAGE, beads = [storyBead({ id: 'ex-a' })] } = {}) {
+  const root = makeProject();
+  for (const b of beads) if (b.metadata.story_file) planCheck(root, b);
+  const team = JSON.parse(fs.readFileSync(path.join(root, '.delivery', 'team', 'team.json'), 'utf8'));
+  team.deploy_command = 'make deploy';
+  fs.writeFileSync(path.join(root, '.delivery', 'team', 'team.json'), JSON.stringify(team));
+  fs.mkdirSync(path.dirname(path.join(root, at)), { recursive: true });
+  fs.writeFileSync(path.join(root, at), text || page(...(rows || [row('Import a collection', 'planned', '', '', 'ex-a')])));
+  const origin = tmp('pm-origin-');
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin]);
+  git(root, 'init', '-q', '-b', 'main');
+  git(root, 'config', 'user.email', 't@t'); git(root, 'config', 'user.name', 't');
+  git(root, 'add', '-A'); git(root, 'commit', '-q', '-m', 'plan');
+  git(root, 'remote', 'add', 'origin', origin); git(root, 'push', '-q', '-u', 'origin', 'main');
+  const mem = memBd(beads);
+  const bd = { ...mem, list: (o) => mem.list(o).map((b) => ((b.labels || []).includes('state-verified') ? { ...b, proven: G.provenAt(root, b) } : b)) };
+  return { root, origin, bd, mem, team };
+}
+const onMain = (w, rel = PAGE) => { try { return execFileSync('git', ['--git-dir', w.origin, 'show', `main:${rel}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch (err) { return null; } };
+const commits = (w) => Number(execFileSync('git', ['--git-dir', w.origin, 'rev-list', '--count', 'main'], { encoding: 'utf8' }).trim());
+// a change somebody else pushes to the project's main
+function elsewhere(w, change, rel = PAGE) {
+  const d = tmp('pm-other-');
+  execFileSync('git', ['clone', '-q', w.origin, d]);
+  fs.writeFileSync(path.join(d, rel), change(fs.readFileSync(path.join(d, rel), 'utf8')));
+  git(d, 'commit', '-q', '-am', 'by hand'); git(d, 'push', '-q', 'origin', 'main');
+}
+const cells = (text, feature) => text.split('\n').find((l) => l.includes(`| ${feature} |`)).split(/(?<!\\)\|/).map((c) => c.trim());
+const shows = (w, feature = 'Import a collection') => { const c = cells(onMain(w), feature); return { state: c[3], since: c[4], proof: c[5], note: c[6] }; };
+const run = (w, over = {}) => M.update(w.root, { bd: w.bd, team: w.team, now: NOW, ...over });
+const set = (w, id, metadata, ...states) => {
+  const b = w.mem.beads.get(id);
+  b.labels = [...new Set([...b.labels, ...states.map((s) => `state-${s}`)])];
+  b.metadata = { ...b.metadata, ...metadata };
+};
+const mergedAt = (at) => ({ merged_pr: '7', merged_sha: 'abcdef1', merged_at: at });
+const deployedAt = (at) => ({ deployed_sha: 'abcdef1', deployed_at: at });
+const item = (id, ...states) => shipped(storyBead({ id, metadata: { story_file: undefined } }), ...states);
+
+const who = (w) => ({ root: w.root, team: w.team, roleId: 'delivery-lead', instance: 'delivery-lead', actor: 'dev@pc/delivery-lead', roleDir: null });
+const evidence = (w, at, ...argv) => E.main(argv, { cwd: w.root, env: process.env, bd: w.bd, who: who(w), now: at });
+const owners = (root, id) => ({ ok: true, notes: [], chain: [{ kind: 'record', id, quote: 'yes', scope: { beads: ['ex-a'], labels: [], initiatives: [] } }, { kind: 'input', source: 'human', text: 'yes' }] });
+const addPass = (w, at, n) => E.main(['add', 'ex-a', '--criterion', String(n), '--result', 'pass', '--surface', 'S1', '--sha', 'abcdef1', '--record', 'dec-delivery-lead-000001'], { cwd: w.root, env: process.env, bd: w.bd, who: who(w), now: at, verifyRecord: owners });
+const criteriaOf = (w) => G.parseStory(fs.readFileSync(path.join(w.root, '.delivery', 'stories', 'vault-0n9-3.md'), 'utf8')).criteria;
+
+test('product map: a row follows its item from merged to live to checked', () => {
+  const w = world();
+  const total = criteriaOf(w).length;
+  // the merge: the item is marked, then the plan is brought up to date, as merge-gate.js merged does
+  assert.equal(evidence(w, '2026-10-12T09:00:00Z', 'state', 'ex-a', 'merged', '--pr', '7', '--sha', 'abcdef1').code, 0);
+  const sync = PS.apply(w.root, { beads: w.bd.list({ all: true }), team: w.team, now: '2026-10-12T09:00:00Z', source: { error: 'no product here' } });
+  assert.match(sync.lines.join('\n'), /product map: brought up to date/);
+  assert.deepEqual(shows(w), { state: 'merged', since: '2026-10-12', proof: `ex-a, 0 of ${total} criteria`, note: '' });
+  const deployed = evidence(w, '2026-10-13T09:00:00Z', 'state', 'ex-a', 'deployed', '--sha', 'abcdef1');
+  assert.equal(deployed.code, 0, deployed.out);
+  assert.deepEqual(shows(w), { state: 'live', since: '2026-10-13', proof: `ex-a, 0 of ${total} criteria`, note: '' });
+  for (let n = 1; n <= total; n++) assert.equal(addPass(w, `2026-10-1${4 + (n === total ? 1 : 0)}T09:00:00Z`, criteriaOf(w)[n - 1].n).code, 0);
+  assert.deepEqual(shows(w), { state: 'checked', since: '2026-10-15', proof: `ex-a, ${total} of ${total} criteria`, note: '' });
+  assert.match(onMain(w), /^# What the shop does\n\nTrue as of 2026-10-15\. <!-- product-map -->\n/);
+  // the folder follows what was written, and nothing is left behind in it
+  assert.equal(fs.readFileSync(path.join(w.root, PAGE), 'utf8'), onMain(w));
+  assert.equal(git(w.root, 'rev-list', '--count', 'origin/main..HEAD'), '0');
+  assert.deepEqual(PS.drift(w.root, {}).filter((d) => /product-map/.test(d.detail)), []);
+});
+
+test('product map: a row goes back, and a later release takes no check away', () => {
+  const rows = [row('One', 'planned', '', '', 'ex-a'), row('Two', 'planned', '', '', 'ex-a, ex-b'), row('Three', 'planned', '', '', 'ex-a')];
+  const w = world({ rows, beads: [item('ex-a', 'merged', 'deployed', 'verified'), item('ex-b', 'merged', 'deployed'), item('ex-z', 'merged')] });
+  // a verified label whose rows are on another host stands on the recorded head
+  set(w, 'ex-a', { ...mergedAt('2026-10-10T08:00:00Z'), ...deployedAt('2026-10-11T08:00:00Z'), evidence_head: { seq: 1, hash: 'x' } });
+  set(w, 'ex-b', deployedAt('2026-10-12T08:00:00Z'));
+  assert.equal(run(w).ok, true);
+  assert.equal(shows(w, 'One').state, 'checked');
+  assert.equal(shows(w, 'Two').state, 'live', 'two deployed items, one verified');
+  assert.equal(shows(w, 'Three').state, 'checked', 'an item named in two rows: both follow it');
+  const before = onMain(w);
+  // a release marked on another item changes nothing here
+  set(w, 'ex-z', deployedAt('2026-10-19T08:00:00Z'), 'deployed');
+  run(w);
+  assert.equal(onMain(w), before);
+  // the pass stops counting: back to live
+  w.mem.beads.get('ex-a').labels = w.mem.beads.get('ex-a').labels.filter((l) => l !== 'state-verified');
+  run(w);
+  assert.deepEqual([shows(w, 'One').state, shows(w, 'One').since], ['live', '2026-10-11']);
+  // merged again after its deploy: the state stays and the change is said to wait
+  set(w, 'ex-a', mergedAt('2026-10-18T08:00:00Z'), 'verified');
+  run(w);
+  assert.equal(shows(w, 'One').state, 'checked');
+  assert.match(shows(w, 'One').proof, /a change waits to be installed$/);
+  // after its deploy: live; after its check: checked
+  set(w, 'ex-a', { deployed_sha: 'bbbbbbb', deployed_at: '2026-10-19T08:00:00Z' });
+  w.mem.beads.get('ex-a').labels = w.mem.beads.get('ex-a').labels.filter((l) => l !== 'state-verified');
+  run(w);
+  assert.deepEqual([shows(w, 'One').state, /waits/.test(shows(w, 'One').proof)], ['live', false]);
+  set(w, 'ex-a', {}, 'verified');
+  run(w);
+  assert.equal(shows(w, 'One').state, 'checked');
+  // a second item merged only, beside a verified one
+  set(w, 'ex-b', {}, 'verified');
+  set(w, 'ex-b', { evidence_head: { seq: 1, hash: 'y' } });
+  w.mem.beads.get('ex-b').metadata.deployed_sha = undefined;
+  w.mem.beads.get('ex-b').labels = w.mem.beads.get('ex-b').labels.filter((l) => !['state-deployed', 'state-verified'].includes(l));
+  run(w);
+  assert.equal(shows(w, 'Two').state, 'checked');
+  assert.match(shows(w, 'Two').proof, /ex-b.*; a change waits to be installed$/);
+  // a cut item is not counted; open again, the state follows the marks
+  set(w, 'ex-b', {}, 'cut');
+  run(w);
+  assert.equal(/ex-b|waits/.test(shows(w, 'Two').proof), false);
+  w.mem.beads.get('ex-a').status = 'open';
+  const same = onMain(w);
+  run(w);
+  assert.equal(onMain(w), same);
+});
+
+// a page written by hand, all of it invented: no line of the tool's own, no Note column, no comments
+const HAND = [
+  '# The tool shed, for whoever owns it', '',
+  'Each line below is one job the shed does. The list made from code lives in `.delivery/feature-map.md`.', '',
+  '**Third column:**', '- **checked**: somebody tried it.', '- **live**: switched on.', '',
+  'The counter screen runs build 9f8e7d (looked on a Tuesday).', '',
+  '## On the shelves', '',
+  '| Area | Feature | State | Since | Proof | PRD |', '|---|---|---|---|---|---|',
+  '| rack | Each tool has a peg | before the team | 2026-09-01 | nothing written down | F1 |',
+  '| rack | No tool is booked out twice | live | 2026-10-10 | ex-a: tried at the counter on a busy morning | F1 |',
+  '| rack | A label may read `saw \\| large` | checked | 2026-10-02 | ex-b, 3 of 3, using a box of dummy tags; one tag had faded | F2 |',
+  '| desk | A borrower signs with one tap | merged | 2026-10-03 | ex-c, PR 12; the counter tablet lacks it so far | F3 |',
+  '| desk | An overdue drill shows in red | checked | 2026-10-04 | ex-d: eyeballed twice, nothing on file | F3 |',
+  '| desk | Past loans stay readable | before the team | before autumn | nothing written down; compare ex-a | F4 |',
+  '',
+  'Ladders are counted too, though no item covers them.', '',
+  '## Later', '',
+  '| Area | Feature | How far | PRD |', '|---|---|---|---|',
+  '| desk | Nudge a slow borrower | once ex-e is in use | F9 |',
+  '',
+].join('\n');
+const handBeads = () => [item('ex-a', 'merged', 'deployed'), item('ex-b', 'merged', 'deployed', 'verified'), item('ex-c', 'merged'), item('ex-d', 'merged', 'deployed'), item('ex-e', 'merged'), item('ex-f')];
+const handWorld = (text = HAND) => {
+  const w = world({ text, at: OLD, beads: handBeads() });
+  set(w, 'ex-a', deployedAt('2026-10-10T08:00:00Z'));
+  set(w, 'ex-b', { evidence_head: { seq: 1, hash: 'x' } });
+  return w;
+};
+const words = (s) => s.replace(/<!--[\s\S]*?-->/g, ' ').split(/[^A-Za-z0-9`.'-]+/).map((x) => x.replace(/^\.+|\.+$/g, '')).filter(Boolean);
+const lost = (before, after) => { const have = words(after); return words(before).filter((x) => { const i = have.indexOf(x); if (i < 0) return true; have.splice(i, 1); return false; }); };
+const around = (text) => text.split('\n').filter((l) => !l.startsWith('|') && !l.startsWith('True as of') && l.trim()).join('\n');
+
+test('product map: every word outside its own cells stands', () => {
+  const w = handWorld();
+  const states = (t) => t.split('\n').filter((l) => /^\| (rack|desk) \|/.test(l)).map((l) => l.split(/(?<!\\)\|/)[3].trim());
+  assert.equal(run(w).ok, true);
+  const first = onMain(w);
+  // moved once, with a line in its place
+  assert.match(onMain(w, OLD), /^This page moved to `\.delivery\/product-map\.md`\.\n$/);
+  assert.deepEqual(states(first), states(HAND), 'the first run changes no state');
+  // no word of the Product Manager is lost; the counts are the tool's own
+  assert.deepEqual(lost(HAND, first).filter((x) => !['3', 'of'].includes(x)), []);
+  assert.equal(around(first), around(HAND));
+  assert.equal(cells(first, 'No tool is booked out twice')[6], 'tried at the counter on a busy morning');
+  assert.equal(cells(first, 'A label may read `saw \\| large`')[6], 'using a box of dummy tags; one tag had faded');
+  assert.equal(cells(first, 'A borrower signs with one tap')[6], 'PR 12; the counter tablet lacks it so far');
+  assert.equal(cells(first, 'No tool is booked out twice')[5], 'ex-a');
+  // "before the team", a named item or not, and the planned table are as they were
+  for (const l of HAND.split('\n').filter((x) => x.includes('before the team'))) {
+    const c = l.split('|');
+    assert.ok(first.includes([...c.slice(0, 6), ' ', ...c.slice(6)].join('|')), l);
+  }
+  assert.ok(first.includes('| desk | Nudge a slow borrower | once ex-e is in use | F9 |'));
+  assert.match(first, /<!-- items: ex-a; m=/);
+  // the Product Manager edits the same row on main between the read and the write: both stand
+  set(w, 'ex-c', deployedAt('2026-10-19T08:00:00Z'), 'deployed');
+  let once = true;
+  const r = run(w, { beforeWrite: () => { if (once) { once = false; elsewhere(w, (t) => t.replace('A borrower signs with one tap', 'A borrower signs with a nod').replace('lacks it so far |', 'gets it on Friday |')); } } });
+  assert.equal(r.ok, true, r.why);
+  assert.deepEqual([shows(w, 'A borrower signs with a nod').state, /gets it on Friday/.test(onMain(w))], ['live', true]);
+  assert.equal(git(w.root, 'rev-list', '--count', 'origin/main..HEAD'), '0', 'no commit is left in the project folder');
+  assert.deepEqual(PS.drift(w.root, {}).filter((d) => d.kind === 'unpushed' || /product-map/.test(d.detail)), []);
+  // a change not committed there is not overwritten, and is named
+  const file = path.join(w.root, PAGE);
+  fs.appendFileSync(file, '\nA line being written.\n');
+  const main = onMain(w);
+  const held = run(w);
+  assert.deepEqual([held.ok, /not committed/.test(held.why), /product-map\.md/.test(held.why)], [false, true, true]);
+  assert.equal(onMain(w), main);
+  assert.match(fs.readFileSync(file, 'utf8'), /A line being written/);
+  git(w.root, 'checkout', '-q', '--', PAGE);
+  // the job runs twice at once: one change, one commit
+  set(w, 'ex-e', deployedAt('2026-10-19T09:00:00Z'), 'deployed');
+  set(w, 'ex-a', { ...mergedAt('2026-10-19T09:00:00Z'), ...deployedAt('2026-10-18T09:00:00Z') });
+  const n = commits(w);
+  let again = true;
+  run(w, { beforeWrite: () => { if (again) { again = false; run(w); } } });
+  assert.equal(commits(w), n + 1);
+});
+
+test('product map: what needs the Product Manager is named, never changed', () => {
+  const beads = handBeads();
+  const w = handWorld();
+  run(w);
+  const rowsOf = (t) => t.split('\n').filter((l) => l.startsWith('|')).length;
+  const rows = rowsOf(onMain(w));
+  const look = () => cli.main(['check'], { bd: w.bd, who: { ...who(w), roleId: 'product-manager' }, now: NOW });
+  let c = look();
+  assert.equal(c.code, 1);
+  // shipped and in no row of the first table, one named only in a planned row; an item with no mark is not shipped
+  assert.match(c.out, /ex-e .*no row/);
+  assert.doesNotMatch(c.out, /ex-f|ex-a .*no row/);
+  // the row the records disagree with: the page says checked, the records say live
+  assert.match(c.out, /An overdue drill shows in red.*page says checked, the records say live/);
+  assert.match(c.out, /text around the tables/);
+  const left = cells(onMain(w), 'An overdue drill shows in red').join('|');
+  run(w);
+  assert.equal(cells(onMain(w), 'An overdue drill shows in red').join('|'), left, 'left alone until settled');
+  // a note beside a changed state is asked for until it is read again
+  set(w, 'ex-c', deployedAt('2026-10-19T08:00:00Z'), 'deployed');
+  run(w);
+  assert.match(look().out, /A borrower signs with one tap.*Note.*tablet lacks it/);
+  elsewhere(w, (t) => t.replace('PR 12; the counter tablet lacks it so far', 'used once'));
+  git(w.root, 'pull', '-q', '--ff-only');
+  run(w);
+  assert.doesNotMatch(look().out, /A borrower signs/);
+  // none, settle
+  const pm = (...argv) => cli.main(argv, { bd: w.bd, who: { ...who(w), roleId: 'product-manager' }, now: NOW });
+  assert.equal(cli.main(['settle', 'ex-d'], { bd: w.bd, who: who(w), now: NOW }).code, 1, 'the Product Manager settles, no other role');
+  assert.equal(pm('none', 'ex-e', '--why', 'tidying inside').code, 0);
+  assert.equal(pm('settle', 'ex-d').code, 0);
+  assert.equal(shows(w, 'An overdue drill shows in red').state, 'live');
+  assert.equal(pm('settle', 'text').code, 0);
+  c = look();
+  assert.deepEqual([c.code, c.out], [0, 'product map: nothing needs the Product Manager.']);
+  // ex-d's note now stands beside a state that changes again: named, and settled by the item
+  set(w, 'ex-d', { evidence_head: { seq: 1, hash: 'z' } }, 'verified');
+  run(w);
+  assert.match(look().out, /An overdue drill shows in red.*Note/);
+  pm('settle', 'ex-d');
+  assert.equal(look().code, 0);
+  assert.equal(rowsOf(onMain(w)), rows, 'no row is added');
+  // no page, and two pages
+  const none = world();
+  fs.rmSync(path.join(none.root, PAGE)); git(none.root, 'commit', '-q', '-am', 'gone'); git(none.root, 'push', '-q');
+  assert.equal(run(none).ok, true);
+  assert.match(cli.main(['check'], { bd: none.bd, who: who(none) }).out, /there is no page/);
+  const two = handWorld();
+  fs.mkdirSync(path.join(two.root, '.delivery', 'initiatives', 'other'), { recursive: true });
+  fs.writeFileSync(path.join(two.root, '.delivery', 'initiatives', 'other', 'feature-map.md'), HAND);
+  git(two.root, 'add', '-A'); git(two.root, 'commit', '-q', '-m', 'two'); git(two.root, 'push', '-q');
+  const n = commits(two);
+  const r = run(two);
+  assert.equal(r.ok, false);
+  assert.match(r.why, /initiatives\/other\/feature-map\.md.*initiatives\/vault\/feature-map\.md/);
+  assert.equal(commits(two), n);
+});
+
+test('product map: what cannot be read changes nothing and stops nothing', () => {
+  const fresh = (rows) => {
+    const w = world({ rows });
+    set(w, 'ex-a', mergedAt('2026-10-12T09:00:00Z'), 'merged');
+    return w;
+  };
+  const untouched = (w, over, why) => {
+    const before = [onMain(w), commits(w)];
+    const r = run(w, over);
+    assert.equal(r.ok, false);
+    assert.match(r.why, why);
+    assert.deepEqual([onMain(w), commits(w)], before);
+    const brief = DP.brief(DP.facts(w.root, { bd: w.bd, team: w.team, now: NOW, gh: () => '[]', places: [], live: [] }), {});
+    assert.match([].concat(brief.lines || brief).join('\n'), /could not be brought up to date; it is true as of 2026-10-01/);
+  };
+  // the tracker is slow, or fails
+  const slow = fresh();
+  untouched(slow, { bd: { list: () => { throw Object.assign(new Error('spawnSync bd ETIMEDOUT'), { code: 'ETIMEDOUT' }); } } }, /did not answer/);
+  untouched(slow, { bd: { list: () => { const end = Date.now() + 1600; while (Date.now() < end); return []; } }, limitMs: 1500 }, /time/);
+  // and it is made good by the next run, which takes the line away
+  assert.equal(run(slow).ok, true);
+  assert.equal(M.failed(slow.root), null);
+  // a row with a missing cell
+  const torn = fresh([row('Import a collection', 'planned', '', '', 'ex-a'), '| shelf | Half a row | live |']);
+  untouched(torn, {}, /damaged/);
+  // the push is refused
+  const shut = fresh();
+  const hook = path.join(shut.origin, 'hooks', 'pre-receive');
+  fs.writeFileSync(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  untouched(shut, {}, /push refused/);
+  assert.equal(git(shut.root, 'rev-list', '--count', 'origin/main..HEAD'), '0');
+  // main moves at each of three tries
+  const busy = fresh();
+  let k = 0;
+  const before = commits(busy);
+  const r = run(busy, { beforeWrite: () => elsewhere(busy, (t) => t.replace('Words', `Words ${++k}`)) });
+  assert.deepEqual([r.ok, k, commits(busy)], [false, 3, before + 3]);
+  assert.match(r.why, /three tries/);
+  // the merge, the deploy and the check end as they would have, and so does the next merge
+  const w = world();
+  const dead = { ...w.bd, list: (o) => { if (o && o.all && dead.off) throw new Error('bd did not answer (timed out)'); return w.bd.list(o); }, off: false };
+  assert.equal(evidence(w, NOW, 'state', 'ex-a', 'merged', '--pr', '7', '--sha', 'abcdef1').code, 0);
+  const sync = PS.apply(w.root, { beads: null, team: w.team, now: NOW, source: { error: 'no product here' } });
+  assert.match(sync.lines.join('\n'), /product map: not brought up to date/);
+  assert.equal(sync.problems.some((p) => /product map/.test(p)), false, 'the page is no problem of the merge');
+  fs.writeFileSync(hook.replace(shut.origin, w.origin), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  const deployed = evidence(w, NOW, 'state', 'ex-a', 'deployed', '--sha', 'abcdef1');
+  assert.equal(deployed.code, 0);
+  assert.match(deployed.out, /^ex-a: deployed at abcdef1, not verified/);
+  assert.match(deployed.out, /product map: not brought up to date \(push refused/);
+  assert.deepEqual(PS.drift(w.root, {}).filter((d) => d.kind === 'unpushed' || /product-map/.test(d.detail)), []);
+});
+
+test('product map: the page made from the code is the Code map', () => {
+  assert.match(PS.featureMapMd({ sha: 'a'.repeat(40), at: NOW, features: [], planned: [], history: [], analysed: 0, blind: 0 }), /^# Code map\n/);
+});
+
+const PM = (w) => ({ ...who(w), roleId: 'product-manager' });
+const command = (w, ...argv) => cli.main(argv, { bd: w.bd, who: PM(w), now: NOW });
+const marked = (w, id, ...states) => set(w, id, { ...mergedAt('2026-10-09T08:00:00Z'), ...(states.includes('deployed') ? deployedAt('2026-10-11T08:00:00Z') : {}) }, ...states);
+const unlabel = (w, id, ...states) => { const b = w.mem.beads.get(id); b.labels = b.labels.filter((l) => !states.some((s) => l === `state-${s}`)); };
+const one = (cellsOf, beads = [storyBead({ id: 'ex-a' })]) => world({ rows: [row(...cellsOf)], beads });
+// a page with no line of the tool's own, so the run that follows is the first one
+const unrun = (...rows) => page(...rows).replace('True as of 2026-10-01. <!-- product-map -->\n\n', '');
+
+test('product map: a True as of line written by hand is kept, and the run is still the first', () => {
+  const w = handWorld(HAND.replace('## On the shelves', 'True as of 2026-09-30. Counted by hand.\n\n## On the shelves'));
+  assert.equal(run(w).ok, true);
+  assert.match(onMain(w), /\nTrue as of 2026-09-30\. Counted by hand\.\n/);
+  assert.match(onMain(w), /\nTrue as of 2026-10-20\. <!-- product-map/);
+  assert.equal(shows(w, 'An overdue drill shows in red').state, 'checked', 'the first run changes no state');
+});
+
+test('product map: Proof words that sit inside the Note are still moved there whole', () => {
+  const w = one(['Lend', 'merged', '', 'ex-a: on the shelf', 'ex-a', 'not seen on the shelf']);
+  marked(w, 'ex-a', 'merged');
+  run(w);
+  assert.equal(shows(w, 'Lend').note, 'not seen on the shelf; on the shelf');
+  elsewhere(w, (t) => t.replace('ex-a, 0 of 2 criteria', 'ex-a: on the shelf'));
+  git(w.root, 'pull', '-q', '--ff-only');
+  run(w);
+  assert.equal(shows(w, 'Lend').note, 'not seen on the shelf; on the shelf', 'the very same entry is not written twice');
+});
+
+test('product map: a day written by hand is named and kept, and what stands beside it survives', () => {
+  const said = '2026-10-02 (counter only; the annex from the 5th)';
+  const w = handWorld(HAND.replace('| live | 2026-10-10 |', `| live | ${said} |`).replace('| merged | 2026-10-03 |', '| merged | 2026-10-03 |'));
+  run(w);
+  const since = () => shows(w, 'No tool is booked out twice').since;
+  assert.equal(since(), said);
+  assert.equal(shows(w, 'A borrower signs with one tap').since, '2026-10-03', 'no day in the records: Since stays');
+  assert.match(command(w, 'check').out, /No tool is booked out twice.*Since says 2026-10-02.*records say 2026-10-10/);
+  run(w);
+  assert.equal(since(), said);
+  // the records move on: the new day, and the old words are in the Note
+  set(w, 'ex-a', { deployed_sha: 'bbbbbbb', deployed_at: '2026-10-19T08:00:00Z' });
+  run(w);
+  assert.equal(since(), '2026-10-19');
+  assert.ok(shows(w, 'No tool is booked out twice').note.includes(said));
+});
+
+test('product map: a row comes down at once, whatever mark another item lacks', () => {
+  const beads = () => [item('ex-a', 'merged', 'deployed', 'verified'), item('ex-q')];
+  const w = one(['Both', 'checked', '', '', 'ex-a, ex-q'], beads());
+  marked(w, 'ex-a', 'deployed');
+  set(w, 'ex-a', { evidence_head: { seq: 1, hash: 'x' } });
+  // labelled merged, with no record: no mark
+  set(w, 'ex-q', {}, 'merged');
+  run(w);
+  assert.equal(shows(w, 'Both').state, 'checked', 'the row is left while nothing says less');
+  unlabel(w, 'ex-a', 'verified');
+  run(w);
+  assert.equal(shows(w, 'Both').state, 'live');
+  set(w, 'ex-a', {}, 'verified');
+  run(w);
+  assert.equal(shows(w, 'Both').state, 'live', 'an item with no mark stops the row from going up');
+  assert.match(command(w, 'check').out, /"Both": no mark on ex-q/);
+  // merged_at with no merged_sha reads as merged
+  set(w, 'ex-q', { merged_pr: '8', merged_at: '2026-10-12T08:00:00Z' });
+  run(w);
+  assert.equal(shows(w, 'Both').state, 'checked');
+});
+
+test('product map: a row whose items are all cut says cut, and check names it', () => {
+  const w = one(['Gone', 'checked', '2026-10-02', 'ex-a, 2 of 2 criteria', 'ex-a']);
+  set(w, 'ex-a', {}, 'cut');
+  run(w);
+  assert.deepEqual([shows(w, 'Gone').state, shows(w, 'Gone').since, shows(w, 'Gone').proof], ['cut', '2026-10-02', 'ex-a']);
+  assert.match(command(w, 'check').out, /"Gone": every item of this row is cut/);
+});
+
+test('product map: a count that cannot be made on this machine is not made up', () => {
+  const w = one(['Far', 'checked', '2026-10-02', '', 'ex-a']);
+  marked(w, 'ex-a', 'deployed');
+  // the rows are on another machine: the item records their head
+  set(w, 'ex-a', { evidence_head: { seq: 2, hash: 'x' } });
+  run(w);
+  assert.equal(shows(w, 'Far').proof, 'ex-a, count not on this machine');
+  set(w, 'ex-a', {}, 'verified');
+  run(w);
+  assert.equal(shows(w, 'Far').proof, 'ex-a, count not on this machine', 'a waiver there cannot be read here');
+  // a count made where the rows were stands while the marks are the same
+  elsewhere(w, (t) => t.replace('count not on this machine', '1 of 2 criteria, 1 waived'));
+  git(w.root, 'pull', '-q', '--ff-only');
+  run(w);
+  assert.equal(shows(w, 'Far').proof, 'ex-a, 1 of 2 criteria, 1 waived');
+  set(w, 'ex-a', { deployed_at: '2026-10-19T08:00:00Z' });
+  run(w);
+  assert.equal(shows(w, 'Far').proof, 'ex-a, count not on this machine');
+});
+
+test('product map: a row before the team is not changed, however that is written', () => {
+  const rows = [row('Old', '**before the team**', '2026-09-01', 'ex-a: by eye', 'ex-a'), row('Older', 'before the team (no checks)', '2026-09-02', 'ex-a: by ear', 'ex-a')];
+  const w = world({ rows });
+  marked(w, 'ex-a', 'deployed');
+  run(w);
+  for (const r of rows) assert.ok(onMain(w).includes(r), r);
+});
+
+test('product map: settle before the first apply settles, or says why not', () => {
+  const fresh = () => handWorld();
+  const w = fresh();
+  assert.match(command(w, 'settle', 'ex-d').out, /ex-d is settled/);
+  assert.equal(shows(w, 'An overdue drill shows in red').state, 'live');
+  assert.doesNotMatch(command(w, 'check').out, /An overdue drill/);
+  const nothing = fresh();
+  const r = command(nothing, 'settle', 'ex-c');
+  assert.deepEqual([r.code, /nothing waits to be settled for ex-c/.test(r.out), onMain(nothing)], [1, true, null]);
+  const gap = one(['Both', 'checked', '', '', 'ex-a, ex-q'], [item('ex-a', 'merged', 'deployed', 'verified'), item('ex-q')]);
+  set(gap, 'ex-a', { evidence_head: { seq: 1, hash: 'x' } });
+  assert.match(command(gap, 'settle', 'ex-a').out, /no mark on ex-q/);
+});
+
+test('product map: a second run with nothing changed writes nothing, from the first run of a page written by hand', () => {
+  const w = handWorld();
+  run(w);
+  const first = [onMain(w), commits(w)];
+  assert.equal(run(w).changed, undefined);
+  assert.deepEqual([onMain(w), commits(w)], first);
+});
+
+test('product map: a listed row is left alone, and let go once page and records agree', () => {
+  const w = handWorld();
+  run(w);
+  elsewhere(w, (t) => t.replace('| ex-d |', '| ex-d, looked at again |'));
+  git(w.root, 'pull', '-q', '--ff-only');
+  const line = () => onMain(w).split('\n').find((l) => l.includes('overdue drill'));
+  const before = line();
+  set(w, 'ex-d', deployedAt('2026-10-12T08:00:00Z'));
+  run(w);
+  assert.equal(line(), before);
+  set(w, 'ex-d', { evidence_head: { seq: 1, hash: 'd' } }, 'verified');
+  run(w);
+  assert.doesNotMatch(line(), /differs/);
+  assert.doesNotMatch(command(w, 'check').out, /overdue drill.*page says/);
+});
+
+test('product map: with no remote, a commit that fails leaves the page and the index as they were', () => {
+  const w = one(['Lend', 'planned', '', '', 'ex-a']);
+  marked(w, 'ex-a', 'merged');
+  git(w.root, 'remote', 'remove', 'origin');
+  const hook = path.join(w.root, '.git', 'hooks', 'pre-commit');
+  fs.writeFileSync(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  const before = fs.readFileSync(path.join(w.root, PAGE), 'utf8');
+  const r = run(w);
+  assert.deepEqual([r.ok, /git commit failed/.test(r.why)], [false, true]);
+  assert.equal(fs.readFileSync(path.join(w.root, PAGE), 'utf8'), before);
+  assert.equal(git(w.root, 'status', '--porcelain', '--', '.delivery/product-map.md'), '');
+  fs.rmSync(hook);
+  assert.equal(run(w).changed, true);
+});
+
+test('product map: check reads the page on main', () => {
+  const w = one(['Lend', 'merged', '', '', 'ex-a'], [storyBead({ id: 'ex-a' }), item('ex-b', 'merged')]);
+  marked(w, 'ex-a', 'merged');
+  assert.match(command(w, 'check').out, /ex-b .*no row/);
+  elsewhere(w, (t) => t.replace('items: ex-a', 'items: ex-a, ex-b'));
+  assert.doesNotMatch(command(w, 'check').out, /ex-b .*no row/);
+});
+
+test('product map: the time limit holds the tracker and a push that hangs', () => {
+  const w = one(['Lend', 'planned', '', '', 'ex-a']);
+  marked(w, 'ex-a', 'merged');
+  const given = [];
+  const bd = { ...w.bd, setTimeout: (ms) => given.push(ms) };
+  const hook = path.join(w.origin, 'hooks', 'pre-receive');
+  fs.writeFileSync(hook, '#!/bin/sh\nsleep 6\n', { mode: 0o755 });
+  const start = Date.now();
+  const r = run(w, { bd, limitMs: 2000 });
+  assert.deepEqual([r.ok, /ran out of time/.test(r.why), Date.now() - start < 5000], [false, true, true], r.why);
+  assert.ok(given.length === 1 && given[0] > 0 && given[0] <= 2000, String(given));
+  fs.rmSync(hook);
+  run(w, { bd });
+  assert.equal(given[1], 10000, 'the tracker never has more than ten of the twenty seconds');
+});
+
+test('product map: a cut and a waiver that change the verified mark change the page', () => {
+  const w = world();
+  marked(w, 'ex-a', 'merged', 'deployed');
+  for (const c of criteriaOf(w)) addPass(w, '2026-10-14T09:00:00Z', c.n);
+  run(w);
+  assert.equal(shows(w).state, 'checked');
+  const cut = E.main(['cut', 'ex-a', '--record', 'dec-delivery-lead-000001', '--reason', 'dropped'], { cwd: w.root, env: process.env, bd: w.bd, who: who(w), now: NOW, verifyRecord: owners });
+  assert.equal(cut.code, 0, cut.out);
+  assert.equal(shows(w).state, 'cut');
+  // a waiver given before the deploy, replaced by a later record of the owner's: the waiver under that one verifies
+  const v = world();
+  let replaced = false;
+  const verifyRecord = (root, id) => ({ ...owners(root, id), notes: replaced && id.endsWith('1') ? [`${id} was superseded by dec-delivery-lead-000002`] : [] });
+  const say = (at, ...argv) => { const r = E.main(argv, { cwd: v.root, env: process.env, bd: v.bd, who: who(v), now: at, verifyRecord }); assert.equal(r.code, 0, r.out + ' <= ' + argv.join(' ')); };
+  set(v, 'ex-a', mergedAt('2026-10-09T08:00:00Z'), 'merged');
+  for (const c of criteriaOf(v)) say('2026-10-10T08:00:00Z', 'waive', 'ex-a', '--criterion', String(c.n), '--record', 'dec-delivery-lead-000001', '--risk', 'small');
+  replaced = true;
+  say('2026-10-11T08:00:00Z', 'state', 'ex-a', 'deployed', '--sha', 'abcdef1');
+  assert.equal(shows(v).state, 'live');
+  for (const c of criteriaOf(v)) say('2026-10-12T08:00:00Z', 'waive', 'ex-a', '--criterion', String(c.n), '--record', 'dec-delivery-lead-000002', '--risk', 'small');
+  assert.equal(shows(v).state, 'checked');
+});
+
+test('product map: a page not pushed is not written over, and where nothing is published nothing is written', () => {
+  const w = one(['Lend', 'planned', '', '', 'ex-a']);
+  marked(w, 'ex-a', 'merged');
+  const main = onMain(w);
+  assert.equal(run(w, { env: { ...process.env, DELIVERY_NO_PUBLISH: '1' } }).ok, true);
+  assert.equal(onMain(w), main);
+  assert.equal(fs.readFileSync(path.join(w.root, PAGE), 'utf8'), main);
+  fs.appendFileSync(path.join(w.root, PAGE), '\nA line not yet sent.\n');
+  git(w.root, 'commit', '-q', '-am', 'mine');
+  const r = run(w);
+  assert.deepEqual([r.ok, /not pushed/.test(r.why), onMain(w)], [false, true, main]);
+});
+
+test('product map: the same deploy recorded again keeps its day', () => {
+  const w = world();
+  set(w, 'ex-a', mergedAt('2026-10-09T08:00:00Z'), 'merged');
+  evidence(w, '2026-10-11T08:00:00Z', 'state', 'ex-a', 'deployed', '--sha', 'abcdef1');
+  const before = onMain(w).replace(/True as of \S+/, '');
+  assert.equal(evidence(w, '2026-10-18T08:00:00Z', 'state', 'ex-a', 'deployed', '--sha', 'abcdef1').code, 0);
+  assert.equal(shows(w).since, '2026-10-11');
+  assert.equal(onMain(w).replace(/True as of \S+/, ''), before);
+});
+
+test('product map: a page with CRLF keeps its line ends, and a refused push says why', () => {
+  const w = handWorld(HAND.replace(/\n/g, '\r\n'));
+  run(w);
+  const text = onMain(w);
+  assert.equal(text.split('\n').filter((l, i, all) => i < all.length - 1 && !l.endsWith('\r')).length, 0);
+  assert.ok(onMain(w, OLD).endsWith('\r\n'));
+  assert.equal(run(w).changed, undefined);
+  fs.writeFileSync(path.join(w.origin, 'hooks', 'pre-receive'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  set(w, 'ex-c', deployedAt('2026-10-19T08:00:00Z'), 'deployed');
+  const r = run(w);
+  assert.match(r.why, /push refused: \[remote rejected\] pre-receive hook declined/);
+});

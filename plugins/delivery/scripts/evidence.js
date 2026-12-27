@@ -86,7 +86,8 @@ function syncVerified(store, bead, inp, { root, again = false } = {}) {
   const d = done(bead, inp);
   if (d.ok && !d.cut && !has) store.update(bead.id, { addLabels: [G.STATE.verified] });
   if (!d.ok && has) store.update(bead.id, { removeLabels: [G.STATE.verified] });
-  return d;
+  // marked: the verified mark was set or taken away just now
+  return { ...d, marked: (d.ok && !d.cut && !has) || (!d.ok && has) };
 }
 
 // which machine a row ran on and what ran, in plain words; a row from before these were recorded says so
@@ -168,6 +169,8 @@ function run(argv, { cwd = process.cwd(), env = process.env, bd, storeFor, now, 
 
   const by = who.roleId;
   const actor = who.actor || who.instance;
+  // the page for the owner follows a deploy mark and a changed verified mark; it never changes how the command ends
+  const mapped = () => { const M = require('./lib/owner-map.js'); return M.said(M.update(who.root, { bd, team: who.team, env, now: at, verifyRecord })); };
 
   if (cmd === 'state') {
     const under = ['merged', 'deployed'].includes(word) ? G.openUnder(bead, store.list({ all: true })) : [];
@@ -248,7 +251,7 @@ function run(argv, { cwd = process.cwd(), env = process.env, bd, storeFor, now, 
       // a bead checked on a surface with no story to plan from (a bug or a fix): no script can be planned
       // for it, so nothing would ever run its check; say so rather than pass in silence (7k3.1.1)
       if (!d.ok && !inp.checkStory && inp.surface) checks.push(`warning: ${id} names surface ${inp.surface.id} but has no readable story file and states no criteria of its own (a "Done when:" paragraph in its description), so no reality-check script can be planned for it and its check on the customer's app cannot run. Give it a story file (story_file), or check it by hand with evidence.js add`);
-      return { code: 0, out: [`${id}: deployed at ${meta.deployed_sha}, ${d.ok ? 'verified' : 'not verified'}${handed}`, ...checks, ...sprintLine(back.bead)].join('\n') };
+      return { code: 0, out: [`${id}: deployed at ${meta.deployed_sha}, ${d.ok ? 'verified' : 'not verified'}${handed}`, ...checks, ...sprintLine(back.bead), ...mapped()].join('\n') };
     }
     return badFlag(`state must be merged or deployed (${got(word)})`);
   }
@@ -259,7 +262,7 @@ function run(argv, { cwd = process.cwd(), env = process.env, bd, storeFor, now, 
     if (cited.bad) return refuse(cited.bad);
     const row = record(store, who.root, id, { type: 'cut', record: a.record, reason: a.reason, by, actor, at }, m.evidence_head);
     store.update(id, { addLabels: [G.STATE.cut], removeLabels: [G.STATE.verified] });
-    const said = sprintLine(require('./lib/bd.js').lookupBead(store, id).bead || bead);
+    const said = [...sprintLine(require('./lib/bd.js').lookupBead(store, id).bead || bead), ...((bead.labels || []).includes(G.STATE.verified) ? mapped() : [])];
     return { code: 0, out: [`${row.id}: ${id} cut under ${a.record}${cited.whose}; it may close without verification${headNote(row)}`, ...said].join('\n') };
   }
 
@@ -277,8 +280,8 @@ function run(argv, { cwd = process.cwd(), env = process.env, bd, storeFor, now, 
     const cited = citedRecord(who, bead, a.record, verifyRecord, store);
     if (cited.bad) return refuse(cited.bad);
     const row = record(store, who.root, id, { type: 'waiver', criterion: c.n, criterion_hash: G.criterionHash(c), record: a.record, risk: a.risk, by, actor, at }, m.evidence_head);
-    if (late) syncVerified(store, bead, { ...inp, rows: [...inp.rows, row] });
-    return { code: 0, out: `${row.id}: criterion ${c.n} waived under ${a.record}${cited.whose}${headNote(row)}` };
+    const d = late ? syncVerified(store, bead, { ...inp, rows: [...inp.rows, row] }) : {};
+    return { code: 0, out: [`${row.id}: criterion ${c.n} waived under ${a.record}${cited.whose}${headNote(row)}`, ...(d.marked ? mapped() : [])].join('\n') };
   }
 
   if (cmd !== 'add') return { code: 2, out: USAGE };
@@ -307,7 +310,7 @@ function run(argv, { cwd = process.cwd(), env = process.env, bd, storeFor, now, 
   if (why) return { ...refuse(`not verification of ${id} (${gate}): ${why}. Kept as side arm ${row.id}.`), row };
   const d = syncVerified(store, bead, { ...inp, rows: [...inp.rows, row] });
   const note = inp.noSurface ? '\nwarning: the story declares no customer surface, so the surface was not checked (R-09)' : '';
-  return { code: 0, row, out: `${row.id}: criterion ${c.n} ${a.result} at ${a.sha}${note}${headNote(row)}\n${doneText(d)}` };
+  return { code: 0, row, out: [`${row.id}: criterion ${c.n} ${a.result} at ${a.sha}${note}${headNote(row)}\n${doneText(d)}`, ...(d.marked ? mapped() : [])].join('\n') };
 }
 
 module.exports = { main, done, whereText };
