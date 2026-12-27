@@ -34,7 +34,7 @@ const flat = (text) => String(text).replace(/\\\r?\n/g, '').replace(/['"\\]/g, '
 // whether the gate has to read the command at all: broad, since a miss here is a gate not run
 const gated = (t) => /\b(?:gh|curl|wget)\b/.test(t) && /merge|graphql|%[0-9a-f]{2}/i.test(t) ? 'merge'
   : /\bbd\b/.test(t) && /\b(?:close|closed|done|duplicate|supersede|resolve|state-verified)\b/.test(t) ? 'close'
-  : /\bgit\b/.test(t) && /\bpush\b/.test(t) ? 'push'
+  : /\bgit\b/.test(t) && /\b(?:push|send-pack)\b/.test(t) ? 'push'
   : /\bbd\b/.test(t) && (/--claim\b|\bassign\b/.test(t) || (/\bupdate\b/.test(t) && /--(?:status|assignee)\b|\s-\w{0,8}[as]/.test(t))) ? 'claim' : null;
 // The deploy commands team.json names (lib/deploy-command.js): a list, empty when none is, null when the file is there and
 // cannot be read. Copied into the stub, as mayDeploy is: they use its fs and path.

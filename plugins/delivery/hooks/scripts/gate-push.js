@@ -60,10 +60,12 @@ function gitOf(words) {
   return { globals: words.slice(1, i), verb: words[i], args: words.slice(i + 1).flatMap(braces) };
 }
 
-// { remote, refs, flags: Set } of a `git push`, or null for any other call
+// { remote, refs, flags: Set } of a `git push`, or null for any other call. git send-pack, which it runs itself, is read the
+// same (pack), but no setting maps its refs, and with none it sends every branch both sides have
 function pushOf(call) {
   const g = Array.isArray(call) ? gitOf(call) : call;
-  if (!g || g.verb !== 'push') return null;
+  if (!g || !['push', 'send-pack'].includes(g.verb)) return null;
+  const pack = g.verb === 'send-pack';
   const words = g.args;
   const flags = new Set();
   const rest = [];
@@ -87,7 +89,9 @@ function pushOf(call) {
     } else rest.push(w);
   }
   const [remote = repo, ...refs] = rest;
-  return { remote, refs, flags };
+  if (!pack) return { remote, refs, flags };
+  const named = flags.has('stdin') ? [...refs, '$stdin:$stdin'] : refs.map((r) => (/^\+?[^:]+$/.test(r) && !/^\+?(?:HEAD|@)$/.test(r) ? `${r}:${r.replace(/^\+/, '')}` : r));
+  return { remote, refs: named, flags: named.length ? flags : flags.add('all'), pack };
 }
 
 // the folder a call runs in, after the cd calls before it and git's own -C; null when it cannot be read
@@ -158,7 +162,7 @@ function commitOf(state, dir, word = 'HEAD') {
 // Follows one call. A branch it names counts when the call can only succeed: one that is there, or a new one that is
 // not. Anything else leaves the branch unknown, since the push may run although the call failed.
 function follow(state, g, cds, cwd) {
-  if (!['checkout', 'switch', 'branch', 'worktree', 'reset', 'update-ref', 'fetch'].includes(g.verb)) return;
+  if (!['checkout', 'switch', 'branch', 'worktree', 'reset', 'update-ref', 'symbolic-ref', 'fetch'].includes(g.verb)) return;
   const { shell, at } = placeOf(g, cds, cwd);
   if (at === null) return;
   const args = g.args.map((w) => withBranch(expand(w, shell), state, shell));
@@ -197,6 +201,14 @@ function follow(state, g, cds, cwd) {
     else if (to === undefined || args.includes('-d')) return;
     else if (ref === 'HEAD') move(commit(to));
     else repo.moved.set(ref.replace(/^refs\/heads\//, ''), commit(to));
+    return;
+  }
+  if (g.verb === 'symbolic-ref') {
+    const [ref, to] = args.filter((w, i) => w[0] !== '-' && args[i - 1] !== '-m');
+    if (UNREAD.test(ref || '')) state.lost = true;
+    else if (to === undefined) return; // it only says where it is
+    else if (ref !== 'HEAD') repo.moved.set(ref.replace(/^refs\/heads\//, ''), commit(to));
+    else { state.was.set(h.key, '$'); state.at.delete(h.key); state.on.set(h.key, UNREAD.test(to) || !/^refs\/heads\//.test(to) ? '$' : to.slice(11)); }
     return;
   }
   if (g.verb === 'reset') {
@@ -448,7 +460,8 @@ function pushProblem(calls, who, { cwd, pushes = [] } = {}) {
     }
     if (t.keys && !t.keys.some((k) => known.product.has(k) && !known.planning.has(k))) continue;
     const refs = t.refs.filter((r, i) => r !== 'tag' && t.refs[i - 1] !== 'tag');
-    if (!p.flags.has('delete')) {
+    if (p.pack) pushes.push({ pack: true, product });
+    else if (!p.flags.has('delete')) {
       const h = home(state, at);
       pushes.push({ keys: t.keys && t.keys.filter((k) => product.includes(k)), product, plan: !t.keys && known.planning.has(originKey(h.dir)), lost: at === null || globals.some((x) => UNREAD.test(x)), refs, words: p.refs, remote: p.remote, current: t.current, dir: h.dir, globals, branch: known.branches[0], made: made.has(h.key) || state.lost, moved: new Map(branchesOf(state, h.dir).moved),
         // the commit of a folder on no known branch; null when a call before took it there and it cannot be read
@@ -481,9 +494,9 @@ function testsProblem(pushes, who, { notes = [], env = process.env } = {}) {
   const testedDocs = Array.isArray((who.team || {}).tested_docs) ? who.team.tested_docs.filter((x) => typeof x === 'string') : [];
   for (const p of pushes) {
     const ask = (...a) => (p.dir && fs.existsSync(p.dir) ? git(p.dir, [...p.globals, ...a]) : null);
-    if (p.settings) {
-      if (p.product.map((k) => K.folderOf(env, k)).some((f) => K.read(f).some((x) => x.result === 'pass'))) return 'this command changes git\'s settings for its own push, so which commit goes where is not known.\nMake the change first, on its own, with no GIT_ variable in front of the push. Then push.';
-      unchecked('the command changes git\'s settings for its own push');
+    if (p.settings || p.pack) {
+      if (p.product.map((k) => K.folderOf(env, k)).some((f) => K.read(f).some((x) => x.result === 'pass'))) return p.pack ? 'git send-pack sends commits past what is read of a push, so whether they were tested is not known.\nUse git push <remote> HEAD:<branch>.' : 'this command changes git\'s settings for its own push, so which commit goes where is not known.\nMake the change first, on its own, with no GIT_ variable in front of the push. Then push.';
+      unchecked(p.pack ? 'it is a git send-pack' : 'the command changes git\'s settings for its own push');
       continue;
     }
     for (const ref of p.refs) {

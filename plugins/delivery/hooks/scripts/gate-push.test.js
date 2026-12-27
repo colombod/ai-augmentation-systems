@@ -509,6 +509,31 @@ test('a command that changes where git\'s pushes go before its own push waits un
   assert.equal(w.pre(cases[0], { at: 'project' }), null, 'the plan');
 });
 
+test('a folder given to env, a HEAD moved by symbolic-ref and git send-pack are no way past the gate', () => {
+  const w = tested();
+  const one = w.commit('src/a.js');
+  git(w.p, 'worktree', 'add', '-q', '-b', 'work', '../wt');
+  const wt = path.join(w.dir('builder-1'), 'wt');
+  fs.writeFileSync(path.join(wt, 'b.js'), 'x\n'); git(wt, 'add', '-A'); git(wt, 'commit', '-qm', 'b');
+  const bad = git(wt, 'rev-parse', 'HEAD');
+  const PACK = 'git send-pack origin work:refs/heads/team/x';
+  assert.equal(w.pre(PACK), null, 'no pass on this host yet');
+  w.record(one);
+  const is = (c, re) => assert.match(w.pre(c) || '', re, c);
+  const no = new RegExp(`no passing test run of ${bad.slice(0, 12)}`);
+  const to = 'git push origin HEAD:team/x';
+  for (const c of [`env -C ../wt ${to}`, `env -C${wt} ${to}`, `env A=1 --chdir=../wt ${to}`, `env --chdir ../wt bash -c '${to}'`, `cd .. && env -C wt ${to}`, `git symbolic-ref HEAD refs/heads/work && ${to}`, `git symbolic-ref -m why HEAD refs/heads/work && ${to}`, 'git symbolic-ref refs/heads/z refs/heads/work && git push origin z:team/x']) is(c, no);
+  is(`env -C "$D" ${to}`, /the folder it runs in is not written out/);
+  is(`git symbolic-ref HEAD "$B" && ${to}`, /makes or moves the commit it pushes/);
+  is('git symbolic-ref HEAD refs/heads/main && git push origin HEAD', /would update main/);
+  for (const c of [`env -C . ${to}`, `(env -C ../wt git status); ${to}`, `git symbolic-ref HEAD && ${to}`, `git symbolic-ref --short HEAD; ${to}`, 'env -C ../project git push origin HEAD:team/x']) assert.equal(w.pre(c), null, c);
+  for (const c of [PACK, `git send-pack ${w.productBare} HEAD:refs/heads/team/x`, 'git send-pack "$R" HEAD:refs/heads/team/x', `env -C ../wt ${PACK}`]) is(c, /^git send-pack .*\n.*git push <remote> HEAD:<branch>/);
+  for (const c of ['git send-pack origin HEAD:refs/heads/main', 'git send-pack origin main', `git send-pack --force ${w.productBare} work:main`, 'git send-pack --all origin', 'git send-pack origin']) is(c, /would update main/);
+  is('echo HEAD:refs/heads/main | git send-pack --stdin origin', /could update main/);
+  for (const c of [`git send-pack ${w.planBare} HEAD:refs/heads/main`, 'git send-pack --dry-run origin work:refs/heads/team/x']) assert.equal(w.pre(c), null, c);
+  assert.equal(RH.gated(RH.flat(PACK)), 'push');
+});
+
 test('a run that could not be made does not clear a head that failed', () => {
   const w = tested();
   w.record(w.commit('src/a.js'));
