@@ -315,7 +315,7 @@
       "area": "work",
       "name": "Work goes in short sprints: the scope is fixed at the start, and each is looked back on before the next",
       "anchors": [
-        "plugins/delivery/skills/sprint/**",
+        "plugins/delivery/skills/sprint/SKILL.md",
         "plugins/delivery/skills/sprint-review/**",
         "plugins/delivery/templates/sprint.md",
         "plugins/delivery/templates/sprint-review.md",
@@ -334,7 +334,8 @@
       "area": "work",
       "name": "A sprint can be packed so that another coding tool can build it",
       "anchors": [
-        "plugins/delivery/skills/sprint/**",
+        "plugins/delivery/skills/sprint/SKILL.md",
+        "plugins/delivery/skills/sprint/references/runners.md",
         "plugins/delivery/skills/handoff/**"
       ],
       "tests": []
