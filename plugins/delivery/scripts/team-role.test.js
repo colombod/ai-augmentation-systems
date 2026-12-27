@@ -405,6 +405,50 @@ test('team-role add builder --count: a lower count refuses while a builder it wo
   assert.match(r.stdout, /retired builder-2, builder-3: reassign its claims/);
 });
 
+// 8l1.2.4: the same holds for the two other ways to retire a builder
+test('team-role remove and change --retired true: refuse a builder that holds a live claim or an open PR', () => {
+  const p = project();
+  rewrite(p, (t) => ({ ...t, product_github: 'o/product', budget: { ...t.budget, builders_cap: 3 }, roles: t.roles.map((r) => (r.id === 'builder' ? (({ count, ...rest }) => ({ ...rest, instances: ['builder', 'builder-2', 'builder-3'] }))(r) : r)) }));
+  const head = p.git('rev-parse', 'HEAD');
+  const tracker = (issues) => fs.writeFileSync(fakeStore(p.root, 'bd'), JSON.stringify({ issues, deps: [] }));
+  tracker({ 'x-1': { id: 'x-1', title: 'x-1', status: 'in_progress', assignee: 'u@pc/builder-2', updated_at: new Date().toISOString() } });
+  fs.writeFileSync(fakeStore(p.root, 'gh'), JSON.stringify({ repo: 'o/product', prs: { 7: { headRefName: 'team/builder-3' } } }));
+  for (const [args, why] of [
+    [['remove', 'builder-2'], /builder-2 has x-1 in progress\. /],
+    [['remove', 'builder-3', '--dry-run'], /builder-3 has pull request 7 open\. /],
+    [['change', 'builder-2', '--retired', 'true'], /builder-2 has x-1 in progress\. /],
+  ]) {
+    const r = cli(p.root, ...args);
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stderr, why);
+    assert.equal(p.git('rev-parse', 'HEAD'), head, 'nothing is committed');
+    assert.equal(p.git('status', '--porcelain').trim(), '');
+  }
+  // a change that retires nobody is not held up, and the builder that holds nothing can go
+  for (const args of [['change', 'builder-2', '--model', 'haiku'], ['remove', 'builder']]) {
+    const r = cli(p.root, ...args, '--dry-run');
+    assert.equal(r.status, 0, `${args.join(' ')}: ${r.stderr}`);
+  }
+  assert.match(cli(p.root, 'change', 'builder-2', '--retired', 'false').stderr, /already is as asked/);
+
+  // a role session's clone has no tracker of its own: the claims are the shared project's
+  const roleDir = fs.mkdtempSync(path.join(os.tmpdir(), 'team-role-staffing-'));
+  fs.writeFileSync(path.join(roleDir, '.delivery-role.json'), JSON.stringify({ role: 'staffing', instance: 'staffing', project_root: p.root }));
+  execFileSync('git', ['clone', '-q', p.root, path.join(roleDir, 'project')], { stdio: 'pipe' });
+  fs.mkdirSync(path.join(p.root, '.beads'));
+  fs.writeFileSync(path.join(p.root, '.beads', 'fake-store.json'), fs.readFileSync(fakeStore(p.root, 'bd')));
+  const env = { ...fakes(p.root), BD_FAKE_STORE: 'beads-dir' };
+  delete env.BEADS_DIR;
+  const seated = spawnSync(process.execPath, [CLI, 'remove', 'builder-2'], { cwd: roleDir, env, encoding: 'utf8' });
+  assert.equal(seated.status, 1, seated.stdout);
+  assert.match(seated.stderr, /builder-2 has x-1 in progress\. /);
+  fs.rmSync(path.join(p.root, '.beads'), { recursive: true });
+
+  tracker({});
+  const r = cli(p.root, 'remove', 'builder-2');
+  assert.equal(r.status, 0, r.stderr);
+});
+
 // 8l1.2.2 done-when 2: count 1->2 on a manifest whose builder is a live session keeps that session on
 // the team: team status reads it live under its own name, nothing extra, and only builder-2 to start
 test('team-role add builder --count 2: a live builder stays live under its name, builder-2 is the one to start', () => {
