@@ -308,3 +308,83 @@ test('usage: anything else is refused', () => {
   const w = world();
   for (const a of [[], ['go'], ['run', 'x', 'y'], ['run', '--fast'], ['allow']]) assert.equal(w.go(a).code, 2, a.join(' '));
 });
+
+// ---- the Node the run is made on (lib/test-node.js) ----
+const TN = require('./lib/test-node.js');
+const onPulls = (steps) => `on:\n  pull_request:\njobs:\n  t:\n    steps:\n${steps}\n      - run: node --whoami\n`;
+// a Node of any version, as far as the run can tell: it says its version, and which one ran the tests
+function fakeNode(dir, version) {
+  fs.mkdirSync(path.join(dir, 'bin'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'bin', 'node'), `#!/bin/sh\n[ "$1" = -p ] && echo '["${version}","${path.join(dir, 'bin', 'node')}"]' || echo "tests on ${version}"\n`, { mode: 0o755 });
+}
+
+test('the version is read from the workflow that runs the tests: a value, a list, a matrix, a .nvmrc; else none', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wf-'));
+  const at = path.join(dir, '.github', 'workflows');
+  fs.mkdirSync(at, { recursive: true });
+  const put = (files) => { fs.rmSync(at, { recursive: true }); fs.mkdirSync(at); for (const [f, t] of Object.entries(files)) fs.writeFileSync(path.join(at, f), t); };
+  const of = (steps, command = 'npm ci && node --whoami') => { put({ 'a.yml': onPulls(steps) }); return TN.wantedOf(dir, command); };
+  for (const v of ["'24'", '24', '"24.x"', 'v24.1.0', '24 # as deployed']) assert.deepEqual(of(`      - with:\n          node-version: ${v}`), [24], v);
+  assert.deepEqual(of('      - with:\n          node-version: [20, 22]'), [22, 20]);
+  assert.deepEqual(of('        node: [22, "24"]\n      - with:\n          node-version: ${{ matrix.node }}'), [24, 22]);
+  assert.deepEqual(of('        node:\n          - 22\n          - 24\n      - with:\n          node-version: ${{ matrix.node }}'), [24, 22]);
+  fs.writeFileSync(path.join(dir, '.nvmrc'), 'v24.3.0\n');
+  assert.deepEqual(of('      - with:\n          node-version-file: .nvmrc'), [24]);
+  for (const none of ['', '      - with:\n          node-version: lts/*', '      # node-version: 24']) assert.deepEqual(of(none), [], none);
+  // the workflow that runs the test command, not another plugin's beside it
+  put({ 'a.yml': onPulls('      - with:\n          node-version: 24'), 'b.yml': onPulls('      - with:\n          node-version: 22').replace('node --whoami', 'node other.js') });
+  assert.deepEqual([TN.wantedOf(dir, 'node --whoami'), TN.wantedOf(dir, 'npm test')], [[24], [24, 22]]);
+  assert.deepEqual(TN.wantedOf(dir, 'cargo test'), [], 'no Node product');
+});
+
+test('the tests run on the Node GitHub names: the first in PATH, the plugin\'s own folder, then a version manager\'s', () => {
+  const w = world({ '.github/workflows/t.yml': onPulls('      - with:\n          node-version: 98') }, { test_command: 'node --whoami' });
+  const folder = K.folderOf(w.env, `dir:${w.bare}`);
+  const ranOn = (over) => { w.commit(w.mine, { 'a.txt': String(Math.random()) }); const r = w.go(['run'], over); assert.equal(r.code, 0, r.said); const rec = w.records().pop(); return [fs.readFileSync(path.join(folder, 'log', `${rec.head.slice(0, 12)}.suite.log`), 'utf8').trim().split('\n').pop(), rec.node, rec.note]; };
+  const own = path.join(w.base, 'state', 'delivery', 'node');
+  fakeNode(path.join(w.base, '.nvm', 'versions', 'node', 'v98.1.0'), '98.1.0');
+  assert.deepEqual(ranOn(), ['tests on 98.1.0', { ran: '98.1.0', github: [98], same: true }, null]);
+  fakeNode(path.join(own, 'node-v98.2.0-linux-x64'), '98.2.0');
+  fakeNode(path.join(own, 'node-v98.10.0-linux-x64'), '98.10.0');
+  fakeNode(path.join(own, 'node-v98.11.0-linux-x64'), '97.0.0'); // not what its folder says
+  fakeNode(path.join(own, 'node-v99.0.0-linux-x64'), '99.0.0');
+  assert.equal(ranOn()[0], 'tests on 98.10.0');
+  const first = path.join(w.base, 'first');
+  fakeNode(first, '98.0.1');
+  assert.equal(ranOn({ env: { ...w.env, PATH: `${path.join(first, 'bin')}${path.delimiter}${w.env.PATH}` } })[0], 'tests on 98.0.1');
+});
+
+test('with no such Node the run is made on the one there is, and says so; once there is one, a pass on another does not stand in for it', () => {
+  const w = world({ 't/a.test.js': OK, '.github/workflows/t.yml': onPulls('      - with:\n          node-version: 98') });
+  w.commit(w.mine, { 'a.txt': 'a' });
+  const r = w.go(['run']);
+  assert.equal(r.code, 0, r.said);
+  const [rec] = w.records();
+  assert.deepEqual([rec.result, rec.node], ['pass', { ran: process.versions.node, github: [98], same: false }]);
+  const said = r.said.split('\n').pop();
+  assert.match(said, new RegExp(`made on Node ${process.versions.node} and GitHub tests on Node 98, so the result there can differ\\. Put a Node 98 .* in ${w.base}/state/delivery/node`));
+  assert.match(w.go(['show']).said, /GitHub tests on Node 98/);
+  assert.match(w.go(['run']).said, /already passed[^]*GitHub tests on Node 98/);
+  w.team.test_command = 'node --whoami';
+  K.write(K.folderOf(w.env, `dir:${w.bare}`), { ...rec, command: 'node --whoami' });
+  fakeNode(path.join(w.base, 'state', 'delivery', 'node', 'v98.0.0'), '98.0.0');
+  const again = w.go(['run']);
+  assert.doesNotMatch(again.said, /already passed|can differ/);
+  assert.equal(w.records()[0].node.same, true);
+  // what failed on the other version alone does not come and go
+  K.write(K.folderOf(w.env, `dir:${w.bare}`), { ...rec, result: 'fail', failed: ['broken there'] });
+  assert.equal(w.go(['run']).code, 0);
+  assert.deepEqual(w.records()[0].flaky, []);
+});
+
+test('where GitHub tests on several versions the run says which it was made on; a product that names none is run as before', () => {
+  const w = world({ '.github/workflows/t.yml': onPulls('      - with:\n          node-version: [97, 98]') }, { test_command: 'node --whoami' });
+  fakeNode(path.join(w.base, '.nvm', 'versions', 'node', 'v97.0.0'), '97.0.0');
+  w.commit(w.mine, { 'a.txt': 'a' });
+  assert.match(w.go(['run']).said, /check: GitHub also tests on Node 98; this run was made on Node 97\.0\.0 alone\.$/);
+  assert.equal(w.records()[0].node.same, true);
+  const plain = world();
+  plain.commit(plain.mine, { 'a.txt': 'a' });
+  plain.go(['run'], { spawn: (c, a, o) => (a[0] === '-p' ? assert.fail('a Node was looked for') : spawnSync(c, a, o)) });
+  assert.deepEqual([plain.records()[0].node, plain.records()[0].note], [null, null]);
+});

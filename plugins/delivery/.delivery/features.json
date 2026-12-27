@@ -128,6 +128,7 @@
       "anchors": [
         "plugins/delivery/scripts/check.js",
         "plugins/delivery/scripts/lib/checks.js",
+        "plugins/delivery/scripts/lib/test-node.js",
         "plugins/delivery/scripts/lib/run-queue.js",
         "plugins/delivery/scripts/testing/ci.js",
         "plugins/delivery/scripts/testing/check-proof.js",
