@@ -1117,24 +1117,25 @@ asked to verify (R-22, R-23, R-24; D3).
   <ref>` refuses:
   - a section that is a placeholder (TBD, TODO, n/a, -), under eight words, or single letters only;
   - a fix bead that does not exist, is not linked to the failure (`fixes:` as above, or `a3: <id>`),
-    or is not merged (its state label, or a merged review record that carried it);
+    or is not merged (its state label, or a merged review record that carried it). `a3:` may name
+    several A3s (`a3: <id>, <id>`), so that one fix settles each failure it answers. A check-only fix has
+    no pull request, so when the proof is a pass on the build that failed (below) the fix bead needs no
+    merge, and the close row says `check_only`;
   - for a failed check, a proof that is not a counting pass (the done gate's row rule, so the
     criterion's current wording) on the sha deployed now, a later build than the one that failed.
     The criterion is read as the done gate reads it: from the story, or for a bead with no story file
     (a bug, a fix) from the criteria it states itself, pinned at deploy; a pinned list changed since
     then is refused. A pass on the build that failed is refused too, unless the check itself was at
-    fault: the failed criterion's own step changed between the failed row and the pass (a refine of
-    another criterion does not count). `run-record` stamps each row with `step_hash`, a hash of only
-    what the criterion's check runs and decides on: each step's command (whitespace runs read as one
-    space), match, match mode and whether it runs as the role, in step order, and the pass rule.
-    Rewording an action or expect, or spacing a command differently, changes nothing that runs and
-    does not count. A row does not say which step failed, so the hash covers all of the criterion's
-    steps. Rows from before the stamp are read from their captures, which `verify-run.js` opens with
-    the command it ran and the criterion and step, pinned by the row's `capture.sha256`: a capture
-    changed since, or one whose path resolves outside `.delivery/evidence/artifacts/`, is not read,
-    and the commands are compared with whitespace read the same way. The pass needs a time later than the
-    failed row's, read as dates. Then the pass on that same build closes it, with the fix bead (the
-    guard against that kind of script fault) linked and merged as above;
+    fault: what a step of the failed criterion already ran or matched changed between the failed row
+    and the pass, its command (whitespace runs read as one space), match, match mode or whether it runs
+    as the role. Rewording an action, an expect or the pass rule, adding a step with no command,
+    dropping a command or refining another criterion is not such a change. `run-record` stamps each row
+    with `run_steps`, a hash per step of only that. Rows from before the stamp are read from their
+    captures, which `verify-run.js` opens with the command it ran and the criterion and step, pinned by
+    the row's `capture.sha256`: a capture changed since, or one whose path resolves outside
+    `.delivery/evidence/artifacts/`, is not read, and only a changed command of the same step counts.
+    The pass needs a time later than the failed row's, read as dates. Then the pass on that same build
+    closes it, with the fix bead linked as above, merged or not;
   - for `ci:main`, any required workflow still red (every one that went red must be green again), or a
     proof that is not a green run of main newer than its workflow's last red run, read through gh
     (where gh cannot read CI, the Delivery Manager's `ci green --workflow <w>` row after that
@@ -2892,7 +2893,8 @@ records the answer once, within 24 hours, or prints what that session tells the 
 answers that differ are asked again. The owner is also asked again when, between the answer and its record, they did
 anything else in that session, whatever it says: a message, another box answered or closed, an interrupt, or something
 Claude Code does not say who wrote. The same answer to the same box again counts. Messages of other sessions, scheduled
-prompts, reminders, notices and tool results change nothing. They are asked again, too, when in that time they decided
+prompts, reminders, notices and tool results change nothing where Claude Code marks them as such; an unmarked one can
+cost one more question, never a wrong yes. They are asked again, too, when in that time they decided
 something on the same bead, label or initiative, or took such a decision back; a decision that names only the
 initiative is not read as one about each of its items. For a record made on another machine only what is stored is
 checked. Where Claude Code has removed the session's file, the record counts only in the copy of the project that

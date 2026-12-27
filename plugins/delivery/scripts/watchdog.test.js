@@ -1385,12 +1385,12 @@ test('Copilot #86: in a stopped area the recovery work\'s handoff still wakes; u
   const now = Date.parse('2026-10-30T12:00:00Z');
   const sessions = [{ instance: DM, role: DM, session: 's-dm', roleDir: os.tmpdir(), lastActive: now - 10 * 60e3 }];
   const area = (id, meta = {}) => ({ id, status: 'in_progress', labels: ['story', 'state-merged'], metadata: { area: 'import', merged_pr: '1', merged_sha: 'd478aa11', ...meta } });
-  const beads = [area('ex-fail', { story: 'vault-0n9-3' }), area('ex-fix', { fixes: 'ex-fail' }), { ...area('ex-a3work', { a3: 'a3-1' }), status: 'open' }, { ...area('ex-other'), status: 'open' }, { ...area('ex-other-a3', { a3: 'a3-9' }), status: 'open' }, area('ex-started'), area('ex-fix-by-story', { fixes: 'vault-0n9-3 # the import story' })];
+  const beads = [area('ex-fail', { story: 'vault-0n9-3' }), area('ex-fix', { fixes: 'ex-fail' }), { ...area('ex-a3work', { a3: 'a3-1' }), status: 'open' }, { ...area('ex-other'), status: 'open' }, { ...area('ex-other-a3', { a3: 'a3-9' }), status: 'open' }, area('ex-started'), area('ex-fix-by-story', { fixes: 'vault-0n9-3 # the import story' }), { ...area('ex-two-a3s', { a3: 'a3-9, a3-1' }), status: 'open' }];
   const handoffs = beads.map((b, i) => ({ id: `h-${i}`, at: new Date(now - 60e3).toISOString(), bead: b.id, step: 'deploy', to: DM, pr: String(500 + i) }));
   const pause = { paused: false, stops: [{ trigger: 'andon:ev-ex-fail-1', area: require('./lib/gates.js').areaOf(beads[0]), a3: 'a3-1' }] };
   const r = WD.stalls({ beads, now: iso(now), sessions, handoffs, pause });
   // the stop's own A3 work goes on; work tagged with another A3 is held like any other (Copilot round 2)
-  assert.deepEqual(r.stalls.filter((s) => s.kind === 'handoff').map((s) => s.bead).sort(), ['ex-a3work', 'ex-fail', 'ex-fix', 'ex-fix-by-story', 'ex-started'], 'work in progress goes on, and a fix naming the failed story by its story id is recovery too');
+  assert.deepEqual(r.stalls.filter((s) => s.kind === 'handoff').map((s) => s.bead).sort(), ['ex-a3work', 'ex-fail', 'ex-fix', 'ex-fix-by-story', 'ex-started', 'ex-two-a3s'], 'work in progress goes on, and a fix naming the failed story by its story id is recovery too');
   const noA3 = WD.stalls({ beads, now: iso(now), sessions, handoffs, pause: { paused: false, stops: [{ ...pause.stops[0], a3: null }] } });
   assert.deepEqual(noA3.stalls.filter((s) => s.kind === 'handoff').map((s) => s.bead).sort(), ['ex-fail', 'ex-fix', 'ex-fix-by-story', 'ex-started'], 'a stop with no open A3 lets no A3 work through');
 });
@@ -1411,12 +1411,12 @@ test('Copilot #86: the watchdog reads each stop\'s open A3 from the andon record
   fs.mkdirSync(path.join(root, '.delivery', 'evidence'), { recursive: true });
   fs.writeFileSync(path.join(root, '.delivery', 'evidence', 'ex-fail.ndjson'), `${JSON.stringify({ seq: 1, prev: 'start', id: 'ev-ex-fail-1', type: 'row', criterion: 1, result: 'fail', via: 'reality-check', by: 'reality-checker' })}\n`);
   assert.equal(require('./lib/goal.js').pauseOnTrigger({ root, who: { roleId: 'delivery-lead', instance: DM }, trigger, now: '2026-10-30T12:00:00Z' }).ok, true);
-  const beads = [bead('ex-mine', id), bead('ex-theirs', 'a3-elsewhere'), bead('ex-begun', 'a3-elsewhere', 'in_progress')];
-  for (const b of beads) HO.queue(root, { bead: b.id, step: 'deploy', to: DM, pr: b.id === 'ex-mine' ? '1' : '2', at: '2026-10-30T12:00:00Z' });
+  const beads = [bead('ex-mine', id), bead('ex-theirs', 'a3-elsewhere'), bead('ex-begun', 'a3-elsewhere', 'in_progress'), bead('ex-both', `a3-elsewhere, ${id}`)];
+  for (const b of beads) HO.queue(root, { bead: b.id, step: 'deploy', to: DM, pr: { 'ex-mine': '1', 'ex-both': '3' }[b.id] || '2', at: '2026-10-30T12:00:00Z' });
   const bd = { list: () => [...beads, failed], ready: () => [], show: (x) => [...beads, failed].find((b) => b.id === x) || null };
   const res = WD.read(root, { bd, now: '2026-10-30T12:10:00Z', pause: { paused: false, stops: [{ trigger, area: 'import' }] } });
   assert.equal(res.unreadable, undefined, res.unreadable);
-  assert.deepEqual(res.stalls.filter((s) => s.kind === 'handoff').map((s) => s.bead), ['ex-mine', 'ex-begun']);
+  assert.deepEqual(res.stalls.filter((s) => s.kind === 'handoff').map((s) => s.bead), ['ex-mine', 'ex-begun', 'ex-both'], 'a bead that names several A3s serves each');
 });
 
 test('a read with many stopped areas and many open beads asks bd for no bead it already has, and for a missing one once', () => {
