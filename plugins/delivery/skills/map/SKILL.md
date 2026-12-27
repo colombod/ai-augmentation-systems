@@ -1,6 +1,6 @@
 ---
-description: The feature map. Before code, show what a product ships (its features, derived from the code and declared by the team) and what a change reaches from the feature's point of view — the blast radius of a story, a list of files or a commit range, with the chain of files and file:line evidence for every step, the hubs it touches and what the map cannot see. Use when writing or sizing a story, before a refactor or a removal, when a change broke something unexpected, or when asked "what does this touch".
-argument-hint: "[features | impact <paths> | impact --story <file> | impact --diff <base> [<head>] | blind]"
+description: The feature map. Before code, show what a product ships (its features, derived from the code and declared by the team) and what a change reaches from the feature's point of view — the blast radius of a story, a list of files or a commit range, with the chain of files and file:line evidence for every step, the hubs it touches and what the map cannot see. Also the list of capabilities (what the product does, in the owner's words) and which of them a change touches. Use when writing or sizing a story, before a refactor or a removal, when a change broke something unexpected, or when asked "what does this touch".
+argument-hint: "[capabilities | impact --by-capability ... | relations | features | impact <paths> | impact --story <file> | impact --diff <base> [<head>] | blind]"
 ---
 
 # The feature map
@@ -51,6 +51,43 @@ register, because naming what the product ships is a product decision.
   files only it reaches (deletable with it) and the files other features reach too (retire the surface,
   keep the code), with those features named.
 - Add `--repo <dir>` for another repository and `--json` for the machine-readable answer.
+
+## By capability
+
+`features` and `impact` above answer by file and by any number of steps. In a product whose files all lead to each
+other, that names the same features for every change. The map by capability answers another way. It is information:
+no gate reads it, and it does not replace the blast radius a story needs.
+
+**A capability** is one thing the owner can do or rely on, in their words. The team lists them in the same register,
+beside `features`; paths are patterns from the repository's root:
+
+```json
+{ "draft": "not confirmed yet",
+  "capabilities": [{ "id": "checkout", "area": "buy", "name": "You pay for a basket", "anchors": ["src/checkout/**"], "tests": ["test/checkout*"] }],
+  "shared": { "anchors": ["src/config.js"], "tests": [] },
+  "proving": { "anchors": ["test/helpers/**"], "tests": [] },
+  "none": ["README.md", "package-lock.json", ".delivery/**"] }
+```
+
+`shared` is ground no single capability owns, `proving` is how the product itself is tested, `none` changes no
+capability (documents, version files). Two capabilities may claim one file: both are then named. `draft` stays until the
+Product Manager has confirmed the words with the owner; every answer repeats it. `root` names the folder the list
+accounts for, when that is not the folder that holds `.delivery/`.
+
+- `node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js capabilities` — the list, the tests of each, files nobody claims, patterns
+  that match nothing, listed tests that use none of their capability's files. With `--check` it exits 1 on a file nobody
+  claims, a pattern that matches nothing or a mistake in the list.
+- `node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js impact --by-capability <path>...` (or `--story`, `--diff`) — six tiers, in
+  order, each with its files: capabilities changed; only their tests changed; named by the changed words of a shared
+  brief; shared ground changed, and what rests on the change; the proving tools changed; not seen.
+- `node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js relations` — which capability rests on which.
+- `--all` prints every file, `--json` the whole answer, `--register <file>` reads the list from that file and not from
+  the commit.
+
+Reading it: **rests on** is one step, never followed further: a capability's own code uses the changed functions, or
+the changed file as a whole where the function cannot be told. "At least" before the count means that some changed file
+belongs to nobody. Quote **Not seen** with the rest: it says what the answer does not cover. "This product has no list
+of capabilities" means that nothing can be said, never that nothing is affected: write the list first.
 
 ## Reading the answer
 

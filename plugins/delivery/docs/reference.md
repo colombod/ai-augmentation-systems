@@ -929,11 +929,57 @@ product, so keeping them current is enforced, not remembered.
 - **Only forward.** Statuses only advance. A story marked done whose bead was reopened is reported, never
   rewritten: reopening is a decision someone looks at.
 
+### The map by capability
+
+`map.js features` and `impact` count a file as a feature and follow every tie any number of steps. Where a product's code
+is one knot, every change then reaches the same features. The map by capability answers from a list the team declares.
+**It is information: no gate, review or story check reads it, and the `features` key drives them as before.**
+
+- **The list** stands in `.delivery/features.json`, beside `features`, and changes only with the code, in a reviewed pull
+  request. Every pattern is a path from the repository's root, `*` within a folder and `**` across folders.
+
+  | Key | What it holds |
+  | :-- | :-- |
+  | `capabilities` | one entry for each thing the owner can do or rely on: `id`, `area`, `name` (their words), `anchors` (its own files), `tests` |
+  | `shared` | `anchors` and `tests` of ground that no single capability owns |
+  | `proving` | `anchors` and `tests` of how the product itself is tested |
+  | `none` | documents and version files: they change no capability |
+  | `draft` | why the list is not confirmed; every answer repeats it |
+  | `root` | the folder the list accounts for; without it, the folder that holds `.delivery/` |
+
+  A file two capabilities claim names both. A test file inside a capability's own folder counts as its test. State and
+  proof are not kept here: they are read from the records.
+- **`map.js capabilities`** lists them with their files and tests, then the files nobody claims, the patterns that match
+  nothing, the listed tests that use none of their capability's files, and the files of several capabilities. `--check`
+  exits 1 on a file nobody claims, a pattern that matches nothing or a mistake in the list.
+- **`map.js impact --by-capability`** takes paths, `--story <file>` or `--diff <base> [<head>]` and answers in this order,
+  each with its files:
+  1. **Changed**: a file the capability owns.
+  2. **Only its tests changed.**
+  3. **Named by a brief**: the changed words of a shared document name its script or skill. A long line names only what
+     changed in it.
+  4. **Shared ground changed**, and **what rests on the change**: the capabilities whose own code uses the changed
+     functions. One step, never followed further. JavaScript and TypeScript are read by function; where the function
+     cannot be told, and in any other language, whoever uses the file is named and "whole file" is said.
+  5. **The proving tools changed**: the whole suite is asked.
+  6. **Not seen**, always: files nobody claims (the count above is then "at least"), briefs that name no command, files
+     whose functions cannot be told, shared files that use the change, and what is never read: sessions, hooks and scripts
+     started by a string, and what a changed prompt makes an agent do.
+
+  A diff is read with the list at its base, so that a change cannot take a file out of its own answer; what the change adds
+  is read with the list at its head. The answer names both commits.
+- **`map.js relations`** says which capability rests on which, one step, and how many use each shared file.
+- **A product without the list** is told so, and the command exits 1. It never answers that nothing is affected.
+- `--register <file>` reads the list from a file and not from the commit, for an old commit or a product with none.
+  `--all` prints every file and `--json` the whole answer. TypeScript's `./x.js` is found as `x.ts` in these three
+  commands only.
+
 ### The product map: what the product does, for its owner
 
 `.delivery/product-map.md` is one page per product, in the Product Manager's words. Its first table has Area, Feature,
 State, Since, Proof, Note and PRD; a row is one thing the customer can do, and a hidden comment at its end names its
-items: `<!-- items: a, b -->`. (`.delivery/feature-map.md` is the **Code map**, made from the code at each merge.)
+items: `<!-- items: a, b -->`. Entries after the items (`<!-- items: a, b; key=value -->`) are kept as written, and `cap`
+is reserved for the row's capability. (`.delivery/feature-map.md` is the **Code map**, made from the code at each merge.)
 
 - **State** comes from the marks on the row's own items; cut items do not count. **checked**: at least one is deployed
   and every deployed one is verified; **live**: one of the deployed is not verified; **merged**: none is deployed. Where
@@ -3269,7 +3315,7 @@ independently and `/delivery:realign` folds what it taught into the plan.
 | `/delivery:status` | any time | Gates, open findings, drift, evidence grounding |
 | `/delivery:help` | any time | What a part of this plugin is, whether what you see is normal, and the one thing to do next; read only |
 | `/delivery:start`, `/delivery:team`, `/delivery:decision` | team | Start a team; status and join; the operator-decision loop |
-| `/delivery:map` | any time | The feature map: what the product ships (derived and declared features) and the blast radius of a story, files or a commit range from the feature's side, with file:line evidence, hubs and blind spots (`scripts/map.js`) |
+| `/delivery:map` | any time | The feature map: what the product ships (derived and declared features) and the blast radius of a story, files or a commit range from the feature's side, with file:line evidence, hubs and blind spots; and the capabilities the team lists, with which of them a change touches (`scripts/map.js`) |
 | `/delivery:catalogue` | any time | Review the whole feature catalogue to decide what is still worth keeping: what each feature shares, features tied by name, when it was added and last changed; features with no link found come first. Links come from text patterns; nothing is retired |
 | `/delivery:amplifier` | any time | On a machine with Microsoft Amplifier: hand a host problem (work-tracker, its Dolt server, services) to one `amplifier run` call first; every session there starts with a one-line reminder, and `start.js --check` shows Amplifier and the work-tracker's doctor |
 
