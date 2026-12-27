@@ -186,6 +186,26 @@ test('run-tests: under --clock, node children share one moved clock that runs on
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+// an installed copy run under a checkout's moved clock preloads both copies of the helper, and moved the clock twice
+test('run-tests: two copies of the clock helper move the clock once', () => {
+  const fs = require('fs');
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'rt-clock-'));
+  try {
+    const copy = path.join(dir, 'fake-clock.js');
+    fs.copyFileSync(path.join(__dirname, 'fake-clock.js'), copy);
+    const DAY = 86400e3;
+    const run = (args) => {
+      const r = require('child_process').spawnSync(process.execPath, [...args, '-e', 'process.stdout.write(String(Date.now()))'], { env: { ...process.env, NODE_OPTIONS: '', TEST_CLOCK_OFFSET_MS: String(100 * DAY) }, encoding: 'utf8' });
+      assert.equal(r.status, 0, r.stderr);
+      return Number(r.stdout);
+    };
+    const once = run(['--require', path.join(__dirname, 'fake-clock.js')]);
+    const twice = run(['--require', path.join(__dirname, 'fake-clock.js'), '--require', copy]);
+    assert.ok(Math.abs(twice - once) < DAY, `moved once more: ${(twice - once) / DAY} days`);
+    assert.ok(once - run([]) > 99 * DAY, 'the helper moves the clock at all');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 // a pass with a moved clock lost a millisecond of a file's time at some offsets, and failed at random
 test('run-tests: a file time set under a moved clock reads back to the same millisecond, as a number and as a date', () => {
   const fs = require('fs');
