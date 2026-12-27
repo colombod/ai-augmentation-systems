@@ -95,7 +95,7 @@ function list(root, a, store, verifyRecord) {
   const reg = A.loadRegister(root, slug);
   if (a.flags.has('json')) return { code: 0, out: JSON.stringify({ initiative: slug, rows: reg.rows.map(({ line, ...r }) => r), problems: reg.problems }, null, 2) };
   const links = (cs) => cs.map((c) => (c.ns.length ? c.ns.map((n) => `${c.story}#${n}`).join(' ') : c.story)).join(' ');
-  const out = reg.rows.map((r) => `${r.id} ${r.kind} ${r.status}: ${r.statement} (on ${links(r.criteria) || 'nothing'}${r.retired.length ? `; retired from ${links(r.retired)}` : ''}; evidence ${r.evidence || '-'}; owner ${A.OWNER_WORD[r.owner] || '-'})`);
+  const out = reg.rows.map((r) => `${r.id} ${r.kind} ${r.status}: ${r.statement} (on ${links(r.criteria) || 'nothing'}${r.retired.length ? `; retired from ${links(r.retired)}` : ''}; evidence ${r.evidence || '-'}${whereOf(root, r.evidence)}; owner ${A.OWNER_WORD[r.owner] || '-'})`);
   for (const p of reg.problems) out.push(`warning: ${p}`);
   return { code: 0, out: out.join('\n') || `no assumptions in ${path.relative(root, A.fileOf(root, slug))}` };
 }
@@ -123,6 +123,13 @@ function appendRow(root, store, id, row) {
   const full = G.appendEvidence(root, id, row, { recorded: held.evidence_head });
   store.update(id, { metadata: { ...held, evidence_head: full.head } });
   return full;
+}
+// where a probe row was recorded, said wherever the row is read; a row from before this was kept says so
+const recordedWhere = (row) => G.byHandText(row) || 'where it was recorded: not kept';
+function whereOf(root, evId) {
+  const m = /^ev-(.+)-\d+$/.exec(evId || '');
+  const row = m ? G.readEvidence(root, m[1]).find((r) => r.id === evId) : null;
+  return row ? `, ${recordedWhere(row)}` : '';
 }
 const isSpike = (bead) => Boolean(bead && ((bead.labels || []).includes('spike') || (bead.metadata && bead.metadata.assumption)));
 
@@ -152,14 +159,14 @@ function probe(root, who, store, id, a, now) {
     artifact_sha: crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex').slice(0, 12), via: twin ? 'twin' : 'host',
     ...(twin ? { recording: rel(twin.file), ...(twin.why ? {} : { recording_sha256: twin.rec.sha256, recorded_by: twin.rec.recorded_by, recorded_at: twin.rec.recorded_at, recorded_from: twin.rec.source }) } : {}),
     counts: !(twin && twin.why), ...(twin && twin.why ? { why: twin.why } : {}),
-    by: who.roleId, actor: who.actor || who.instance, at: now || new Date().toISOString() };
+    by: who.roleId, actor: who.actor || who.instance, at: now || new Date().toISOString(), ...G.recordedOn(who) };
   const full = appendRow(root, store, id, row);
   if (twin && twin.why) {
     W.record(root, { kind: 'twin-unrecorded', rule: 'R-18', bead: id, detail: `${full.id} ran on a twin: ${twin.why}; it counts as an assumption, not evidence`, raisedBy: who.instance, instance: who.instance, now });
-    return { code: 0, row: full, out: `${full.id}: recorded, but it does not count: ${twin.why} (R-18).\nProbe the real host, or rebuild the twin from a recording: \`assumptions.js probe ${id} ... --twin <recording>\`` };
+    return { code: 0, row: full, out: `${full.id}: recorded, but it does not count: ${twin.why} (R-18); ${recordedWhere(full)}.\nProbe the real host, or rebuild the twin from a recording: \`assumptions.js probe ${id} ... --twin <recording>\`` };
   }
   const next = asm ? `assumptions.js observe|refute ${asm.id} --evidence ${full.id}` : `assumptions.js ack ${id} --result ${full.id} --decision '<decision>' (the decision owner)`;
-  return { code: 0, row: full, out: `${full.id}: probe recorded on ${a.host}. Next: ${next}` };
+  return { code: 0, row: full, out: `${full.id}: probe recorded on ${a.host}, ${recordedWhere(full)}. Next: ${next}` };
 }
 
 function loadRow(root, a, aId) {
@@ -190,12 +197,12 @@ function settle(root, who, store, verb, aId, a) {
   const status = verb === 'observe' ? 'observed' : 'refuted';
   fs.writeFileSync(file, A.writeRow(text, reg, { ...row, status, evidence: a.evidence }));
   const spike = ev.bead.id;
-  if (status === 'observed') return { code: 0, out: `${aId} observed (${a.evidence}). Its decision owner (${A.OWNER_WORD[A.decisionOwner(row, ev.bead)] || 'DM or PM'}) acknowledges the result before a dependent story starts: assumptions.js ack ${spike} --result ${a.evidence} --decision '<decision>'` };
+  if (status === 'observed') return { code: 0, out: `${aId} observed (${a.evidence}, ${recordedWhere(ev.row)}). Its decision owner (${A.OWNER_WORD[A.decisionOwner(row, ev.bead)] || 'DM or PM'}) acknowledges the result before a dependent story starts: assumptions.js ack ${spike} --result ${a.evidence} --decision '<decision>'` };
   const prefix = (who.team && who.team.prefix) || spike.slice(0, Math.max(0, spike.indexOf(`-${slug}-`)));
   const stories = row.criteria.map((c) => `${prefix}-${c.story}`);
   for (const s of stories) W.record(root, { kind: 'assumption-refuted', rule: 'R-15', bead: s, detail: `${aId} refuted by ${a.evidence}: ${row.statement}. Change the design, then re-record ready`, raisedBy: who.instance, instance: who.instance });
-  if (row.kind !== 'external-host') return { code: 0, out: `${aId} refuted (${a.evidence}): a warning on ${stories.join(', ')}; change the design, then re-record ready.` };
-  return { code: 0, out: `${aId} refuted (${a.evidence}): andon on ${stories.join(', ')}; their area takes fixes only.\nThe Product Manager changes the design (architecture and this register), then the Delivery Manager re-records ready: ready.js <story> --record` };
+  if (row.kind !== 'external-host') return { code: 0, out: `${aId} refuted (${a.evidence}, ${recordedWhere(ev.row)}): a warning on ${stories.join(', ')}; change the design, then re-record ready.` };
+  return { code: 0, out: `${aId} refuted (${a.evidence}, ${recordedWhere(ev.row)}): andon on ${stories.join(', ')}; their area takes fixes only.\nThe Product Manager changes the design (architecture and this register), then the Delivery Manager re-records ready: ready.js <story> --record` };
 }
 
 function reopen(root, who, store, aId, a, now) {

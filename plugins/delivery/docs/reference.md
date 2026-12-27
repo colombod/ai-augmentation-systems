@@ -827,7 +827,9 @@ divergence, otherwise warn (R-14, R-15, R-16, R-18; D4).
   Rules the roles keep, which nothing refuses: only the Delivery Manager removes the `spike` label, and no one, the
   Delivery Manager included, deletes a spike while an open story rests on its assumption.
 - **What observes an assumption.** `assumptions.js probe <spike> --host <where> --observed '<what was
-  seen>' --artifact <capture>` appends a probe row to the spike's evidence chain. An `external-host`
+  seen>' --artifact <capture>` appends a probe row to the spike's evidence chain. A probe row is typed by hand, so it also names the
+  machine it was recorded on (the host `team.json` gives that role), or why none is named; `probe`, `observe`,
+  `refute` and `list` say it. An `external-host`
   assumption is observed only by the Reality Checker's probe in the real host (the script refuses another role), never
   through a twin. Other kinds may also be probed locally by a builder holding the spike or the Spike
   Researcher. `assumptions.js observe|refute <A-n> --evidence <ev-id>` (Product or Delivery Manager,
