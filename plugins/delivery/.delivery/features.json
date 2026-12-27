@@ -152,6 +152,7 @@
     }
   ],
   "draft": "judged by the Product Manager, not confirmed by the owner; written 2026-12-27 at product main 1b8798c, with the files added since",
+  "root": "plugins/delivery/",
   "capabilities": [
     {
       "id": "brief",
