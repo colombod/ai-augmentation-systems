@@ -459,7 +459,8 @@ function setTestCommand(projectRoot, command, { minutes, by, roleDir, dryRun, cl
   if (c !== undefined && c.length > COMMAND_MAX) return refuse('command', `it has ${c.length} characters, at most ${COMMAND_MAX} characters are taken: put the steps in a script of the product and name that`);
   if (minutes !== undefined && !(/^\d+$/.test(minutes) && Number(minutes) >= 1 && Number(minutes) <= MINUTES_MAX)) return refuse('timeout-minutes', `"${minutes}" is not a whole number of minutes from 1 to ${MINUTES_MAX}`);
   const urlOf = (team) => require('./review-run.js').productUrl(team, roleDir || projectRoot);
-  const { scriptsIn, isTestFile, takesNames, NAMED_HOW } = require('./lib/test-command.js');
+  const { scriptsIn, isTestFile, takesNames, cannotFail, NAMED_HOW } = require('./lib/test-command.js');
+  if (c !== undefined && cannotFail(c)) return refuse('command', 'it ends well whatever its tests do, so every run would pass. Give one that ends with an error when a test fails, such as "npm ci && npm test"');
   const scripts = c === undefined ? [] : scriptsIn(c);
   const url = scripts.length ? urlOf(readTeam(projectRoot).team) : null;
   let files = [];

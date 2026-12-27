@@ -180,14 +180,14 @@ function once(w, command, label, { team, tests }) {
   if (r.late) return { ...out, ok: false, why: `stopped after ${w.minutes} minutes (team.json test_timeout_minutes)` };
   if (r.code === 0) {
     if (tests && report && report.ran <= 0) return { ...out, ok: false, why: 'no test ran' };
-    return { ...out, why: tests && !report ? 'how many tests ran could not be read from its output' : null };
+    return { ...out, why: tests && !report ? T.NO_COUNT : null };
   }
   const found = failuresIn(r.text, w.dir, T.namedTestsOf(team, w.dir).patterns || ['**/*']);
   return { ...out, failed: found, why: found.length ? `${found.length} failing` : `exit ${r.code}` };
 }
 
 function run(o, ctx) {
-  const { env, spawn, say, team, by, top, folder, queue, platform } = ctx;
+  const { env, spawn, say, root, team, by, top, folder, queue, platform } = ctx;
   const ask = (...a) => { const r = spawn('git', a, { cwd: top, env: RR.cleanEnv(env), encoding: 'utf8', timeout: 60e3 }); return r.status === 0 ? String(r.stdout || '').trimEnd() : null; };
   const refuse = (why) => { say(`check: refused: ${why}. Nothing was run.`); return 2; };
   const tip = ask('rev-parse', '--verify', '--quiet', 'HEAD^{commit}');
@@ -215,6 +215,7 @@ function run(o, ctx) {
     const t = T.testCommandOf(w.dir, team, { platform });
     if (t.problem) throw new Stop('cannot', `${t.problem}. ${T.FIX}`);
     rec.command = t.command;
+    for (const l of RR.settingsChanged(root, team)) say(`check: ${l}`);
     const node = require('./lib/test-node.js').pick(require('./lib/test-node.js').wantedOf(w.dir, t.command), { env, cwd: folder, spawn, platform });
     if (node) {
       w.on(node);
@@ -228,7 +229,7 @@ function run(o, ctx) {
       // the newest of all again: with another main these files may have failed since
       K.write(folder, { ...known, head, head_tree: headTree, base: w.base, by, at: new Date().toISOString() });
       say(`check: pass: these same files, merged into ${w.branch} ${short(w.base)}, already passed at ${known.at}; nothing was run again.`);
-      if (known.note) say(`check: ${known.note}`);
+      for (const l of [known.why, known.note].filter(Boolean)) say(`check: ${l}`);
       return 0;
     }
     w.sandbox();
@@ -266,7 +267,7 @@ function run(o, ctx) {
     rec.note = rec.note || s.note;
     take(s, 'the test command');
     rec.result = 'pass';
-    rec.why = s.why || left;
+    rec.why = [s.why, left].filter(Boolean).join('; ') || null;
   } catch (err) {
     if (!(err instanceof Stop)) throw err;
     if (err.result === 'refused') { say(`check: stopped: ${err.message}. Nothing was recorded.`); return 2; }
@@ -326,7 +327,7 @@ function main(argv, { env = process.env, cwd = process.cwd(), who, spawn = spawn
     out(`check: ${short(row.head)} may be pushed without a pass: ${row.reason}. It is on record (check.js show); its review and its merge need all they needed before.`);
     return 0;
   }
-  return run(o, { env, spawn, say: out, team: me.team, by: me.instance || null, top: here, folder, queue, platform });
+  return run(o, { env, spawn, say: out, root: me.root, team: me.team, by: me.instance || null, top: here, folder, queue, platform });
 }
 
 module.exports = { main };

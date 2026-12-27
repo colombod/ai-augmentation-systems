@@ -187,8 +187,8 @@ function claimProblem(moves, who, { bd, verifyRecord, ghRuns, now = Date.now(), 
         }
         if (reds.unavailable) reds.why = noAnswer(reds.unavailable);
         if (reds.why !== undefined) notes.push({ id, unchecked: 'whether a pull request of yours is red', why: reds.why });
-        const own = reds.prs.find((r) => r.owner === who.instance);
-        if (own && !reds.prs.some((r) => r.beads.includes(id)) && !plan.goesOn(bead, who.instance)) return `claim of ${id} refused: your pull request ${own.pr} ${require('./red-prs.js').how(own, 1)}, and it comes before new work.\n${own.state === 'red' ? `Fix it first (\`gh pr checks ${own.pr}\` names the runs)` : 'Wait for its checks'}: green or closed, it holds nothing. If you cannot fix it, message the Delivery Manager, who can hand it to somebody else.`;
+        const own = require('./red-prs.js').stopsStart(bead, who.instance, reds.prs, plan.goesOn);
+        if (own) return `claim of ${id} refused: your pull request ${own.pr} ${require('./red-prs.js').how(own, 1)}, and it comes before new work.\n${own.state === 'red' ? `Fix it first (\`gh pr checks ${own.pr}\` names the runs)` : 'Wait for its checks'}: green or closed, it holds nothing. If you cannot fix it, message the Delivery Manager, who can hand it to somebody else.`;
       }
       if (!held.length) continue;
       // changed criteria leave the check script behind too: name the change, not what follows from it

@@ -110,9 +110,34 @@ test('a failing test, a run of no test, a timeout and a conflict with main are f
 test('a runner whose count cannot be read passes on its exit code, and the record says so', () => {
   const w = world({}, { test_command: 'echo fine' });
   w.commit(w.mine, { 'a.txt': 'a' });
-  assert.equal(w.go(['run']).code, 0);
+  const first = w.go(['run']);
+  assert.equal(first.code, 0);
   assert.deepEqual([w.records()[0].result, w.records()[0].ran], ['pass', null]);
-  assert.match(w.records()[0].why, /could not be read/);
+  const seen = /no test count was seen in its output, so only the exit code decided/;
+  assert.match(w.records()[0].why, seen);
+  assert.match(first.said.split('\n').pop(), seen);
+  assert.match(w.go(['show']).said, seen);
+  assert.match(w.go(['run']).said, /already passed[^]*no test count was seen/);
+});
+
+test('a run says which settings of the team\'s test runs were last changed, as a review does, also when nothing is run again', () => {
+  const w = world(undefined, { ...TEAM });
+  const plan = path.join(w.base, 'plan');
+  const set = (t) => w.put(plan, { '.delivery/team/team.json': JSON.stringify({ ...TEAM, ...t }) });
+  set({ test_command: 'true' });
+  git(plan, 'init', '-q', '-b', 'main'); git(plan, 'add', '-A'); git(plan, 'commit', '-qm', 'one');
+  set({});
+  git(plan, 'commit', '-qam', 'two');
+  set({ test_timeout_minutes: 7 });
+  w.who.root = plan;
+  Object.assign(w.team, { test_timeout_minutes: 7 });
+  w.commit(w.mine, { 'a.txt': 'a' });
+  for (const re of [/^check: the test command was last changed on \S+ \(commit [0-9a-f]+ of the plan's repository\): from "true" to "node --test --test-reporter=tap"\ncheck: the time limit of a test run \(test_timeout_minutes\) was changed and that change is not committed in the plan's repository: from "none set" to 7$/m, /already passed/]) {
+    const r = w.go(['run']);
+    assert.equal(r.code, 0, r.said);
+    assert.match(r.said, re);
+    assert.equal(r.said.split('\n').filter((l) => / changed /.test(l)).length, 2, r.said);
+  }
 });
 
 test('a failure is recorded at once with the command to run again; a later pass of the same files names it as flaky', () => {

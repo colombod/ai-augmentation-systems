@@ -780,6 +780,23 @@ test('set-test-command: a bad value changes nothing and says why', () => {
   assert.equal(gone.set(['--timeout-minutes', '5']).code, 0, 'the time limit needs no product');
 });
 
+test('set-test-command refuses a command that cannot fail, and none that can', () => {
+  const { cannotFail } = require('./lib/test-command.js');
+  const never = ['true', ':', '/bin/true', 'exit 0', 'exit', 'echo tests pass', "printf 'ok\\n'", 'npm test || true', 'npm test || :', 'npm test ||true', 'npm test; true', 'npm test;:', 'npm test; exit 0', 'exit 0; npm test', 'npm test || exit 0',
+    'npm test; echo done', 'npm ci && npm test || echo failed', 'npm test 2>&1 | echo x', 'npm test > log 2>&1 || true', 'npm test || true # as CI has it', 'npm test; true;', 'npm test &', '(npm test || true)', '{ npm test; true; }', 'true && true', 'CI=1 true',
+    'bash -c true', "sh -c 'npm test || true'", 'bash -c "npm test; exit 0"', 'npm ci; bash -lc "npm test || :"', '/bin/sh -c ":"', '(exit 3) || true'];
+  const can = ['npm test', 'npm ci && npm test', 'npm test && echo ok', 'true && npm test', 'echo start; npm test', 'npm test | tee log', 'npm test # || true', "npm test -- '|| true'", 'npm test -- "; true"', 'exit 1', 'npm test; exit $?', 'npm test ; exit', 'npm test || exit', 'npm test || exit 1 || true', 'npm test; code=$?; echo done; exit $code', 'npm test || exit 1; true',
+    'set -e; npm test; echo done', 'bash -ec "npm test; echo done"', "bash -eo pipefail -c 'npm test | echo x'", 'bash -c "x/y.sh && z"', 'node --test "scripts/*.js"', 'cd pkg && CI=1 bash tests/run.sh --all', 'make test 2>&1', 'npm test || npm run retry', 'npm test || (cat log; false)', 'if npm test; then echo ok; else exit 1; fi',
+    'npm test & wait $!', 'echo.sh', './true.sh', 'sh true', 'npm test "', '(npm test'];
+  assert.deepEqual([never.filter((c) => !cannotFail(c)), can.filter(cannotFail)], [[], []]);
+  const w = ownCommand({ test_command: 'make test' });
+  for (const c of ['npm test || true', "bash -c 'exit 0'"]) {
+    const r = w.set([c]);
+    assert.deepEqual([r.code, w.now()], [1, ['make test', undefined]], c);
+    assert.match(r.said, /command: .*ends well whatever its tests do/);
+  }
+});
+
 test('set-test-command: the Delivery Manager publishes it to the main branch, another role through the Delivery Manager', () => {
   const w = ownCommand();
   for (const [role, re] of [['delivery-lead', /push origin HEAD:main /], ['builder', /push origin HEAD:staffing\/test-command, then message the Delivery Manager/]]) {
@@ -800,7 +817,8 @@ function reviewer(w) {
   const roleDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stc-review-'));
   const head = G(w.product, 'rev-parse', 'HEAD');
   let first = true;
-  return (project = w.project) => {
+  let lines = [];
+  const said = (project = w.project) => {
     fs.writeFileSync(path.join(roleDir, '.delivery-role.json'), JSON.stringify({ role: 'delivery-lead', instance: 'delivery-lead', project_root: project }));
     const team = JSON.parse(fs.readFileSync(path.join(project, '.delivery', 'team', 'team.json'), 'utf8'));
     const o = { env: process.env, cwd: roleDir, roleDir, team };
@@ -808,9 +826,11 @@ function reviewer(w) {
     first = false;
     const c = capture();
     main(['test', '7'], { ...o, ...c });
-    assert.match(c.lines[0], /^review-run: .* in review\/pr-7 at /);
+    lines = c.lines;
+    assert.match(lines[0], /^review-run: .* in review\/pr-7 at /);
     return c.lines.find((l, n) => { const about = l.startsWith('review-run: the test command'); if (about) assert.equal(n, 1); return about; });
   };
+  return Object.assign(said, { all: () => lines });
 }
 const LAST = 'review-run: the test command was last changed on DAY \\(commit HASH of the plan\'s repository\\): from "exit 0" to "true"'.replace('DAY', '\\d{4}-\\d\\d-\\d\\d');
 function historied() {
@@ -836,6 +856,38 @@ test('a review says when the test command was last changed, and from what, which
   w.is(at, said());
   w.edit({ test_command: undefined });
   assert.match(said(), /from "true" to "none set"$/);
+});
+
+test('a review says it of every setting that decides what it runs, one line each, and nothing of one never changed', () => {
+  const w = historied();
+  const said = reviewer(w);
+  w.edit({ test_timeout_minutes: 5, test_files: ['a/*.js'], note: 'x' });
+  const at = w.commit();
+  w.edit({ test_files_command: 'node --test', review_read_paths: ['~/x'], review_keep_env: [], test_command: 'true' });
+  const day = G(w.project, 'log', '-1', '--format=%cs');
+  const past = `last changed on ${day} (commit ${at} of the plan's repository)`;
+  const now = "changed and that change is not committed in the plan's repository";
+  said();
+  assert.deepEqual(said.all().filter((l) => / changed /.test(l)), [
+    `the test command was ${now}: from "exit 0" to "true"`,
+    `the time limit of a test run (test_timeout_minutes) was ${past}: from "none set" to 5`,
+    `the list of test files (test_files) was ${past}: from "none set" to ["a/*.js"]`,
+    `the command for named test files (test_files_command) was ${now}: from "none set" to "node --test"`,
+    `the list of folders a test run may read (review_read_paths) was ${now}: from "none set" to ["~/x"]`,
+  ].map((l) => `review-run: ${l}`));
+  w.edit({ review_keep_env: ['TOKEN'] });
+  said();
+  assert.match(said.all().join('\n'), /^review-run: the list of variables a test run keeps \(review_keep_env\) was changed .*: from "none set" to \["TOKEN"\]$/m);
+});
+
+test('a run that ends well with no test count in its output says that only the exit code decided, before its exit line', () => {
+  const w = ownCommand({ test_command: 'make test' });
+  const said = reviewer(w);
+  said();
+  const at = said.all().findIndex((l) => l === 'review-run: no test count was seen in its output, so only the exit code decided');
+  assert.ok(at > 0, said.all().join('\n'));
+  assert.match(said.all()[at + 1], /^review-run: exit 0 after/);
+  for (const c of ['node -e "console.log(\'# tests 3\')"', 'exit 3']) { fs.writeFileSync(w.file, JSON.stringify({ ...w.team, test_command: c })); said(); assert.doesNotMatch(said.all().join('\n'), /no test count/, c); }
 });
 
 test('a review tells of a test command changed after a team.json nobody could read, and in a merge', () => {
@@ -865,6 +917,7 @@ test('a review says that the last change of the test command cannot be told wher
   G(w.project, 'clone', '-q', '--depth', '1', `file://${w.project}`, short);
   const said = reviewer(w);
   assert.match(said(short) || '', /^review-run: the test command is "true", and whether it was changed cannot be told/);
+  assert.match(said.all()[2], /^review-run: whether these were changed cannot be told either: the time limit of a test run \(test_timeout_minutes\), .*review_keep_env/);
   fs.rmSync(path.join(short, '.git'), { recursive: true });
   assert.match(said(short) || '', /cannot be told/);
 });
@@ -883,7 +936,9 @@ test('a review finds a change of the test command far back, and shows no charact
 
 test('set-test-command: a role that is not the Delivery Manager writes its own clone, also when it names the shared project', () => {
   const w = ownCommand();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stc-role-'));
+  // the folder this team keeps its builder in
+  const dir = path.join(path.dirname(w.project), `${w.team.project}-team`, 'builder');
+  fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, '.delivery-role.json'), JSON.stringify({ role: 'builder', instance: 'builder', project_root: w.project }));
   G(dir, 'clone', '-q', w.project, 'project');
   for (const [k, v] of [['user.name', 't'], ['user.email', 't@t']]) G(path.join(dir, 'project'), 'config', k, v);
@@ -892,6 +947,8 @@ test('set-test-command: a role that is not the Delivery Manager writes its own c
   assert.equal(r.code, 0, r.said);
   assert.match(r.said, /committed in your clone.*staffing\/test-command, then message the Delivery Manager/);
   assert.deepEqual([w.now(), G(w.project, 'rev-parse', 'HEAD')], [[undefined, undefined], head]);
+  // nor is it what that role's own runs use before it is merged, wherever they are started (check.js reads it here)
+  for (const cwd of [dir, path.join(dir, 'project')]) assert.equal(require('./lib/gate-context.js').whoAmI({ cwd, procs: require('./testing/fake-procs.js').inSession(dir, { cmdCwd: cwd }), env: { DELIVERY_NO_FRESH_ROOT: '1' }, project: path.join(dir, 'project') }).team.test_command, undefined, cwd);
 });
 
 test('a team.json change whose commit is refused leaves the file as it was, and nothing staged', () => {

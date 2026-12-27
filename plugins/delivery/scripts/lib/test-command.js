@@ -82,6 +82,85 @@ function scriptsIn(command) {
   return out;
 }
 
+// Whether a command, by what is written in it, ends without an error whatever happens before: its last part is `true` or
+// `echo`, say, also in a shell it starts (sh -c). Only plain forms are told; for the rest a run says when it saw no test
+// count (NO_COUNT). What cannot be taken apart here is not called one.
+const NO_COUNT = 'no test count was seen in its output, so only the exit code decided';
+const PART = /\s+|#.*|(?:\d*|&)(?:>>?|<)&?\s*(?:"[^"]*"|'[^']*'|[^\s;&|()'"])+|(&&|\|\||\|&|[;&|()])|((?:"(?:\\.|[^"\\])*"|'[^']*'|\\.|\$\([^()]*\)|[^\s;&|()<>'"\\])+)/gy;
+const unquoted = (w) => w.replace(/"((?:\\.|[^"\\])*)"|'([^']*)'|\\(.)/g, (m, d, s, c) => (d !== undefined ? d.replace(/\\(["\\$`])/g, '$1') : s !== undefined ? s : c));
+function cannotFail(command, { errexit = false, pipefail = false } = {}) {
+  const parts = [];
+  for (PART.lastIndex = 0; PART.lastIndex < command.length;) {
+    const m = PART.exec(command);
+    if (!m) return false;
+    if (m[1] || m[2]) parts.push(m[1] ? { op: m[1] } : { word: m[2] });
+  }
+  const at = (...ops) => parts.length > 0 && ops.includes(parts[0].op);
+  const ENDS = { '(': ')', '{': '}' };
+  // of each piece: ok, it cannot end with an error; stops, nothing after it runs; bad, it may stop everything with an error
+  const simple = (before) => {
+    const open = at('(') ? '(' : parts[0] && parts[0].word === '{' ? '{' : null;
+    if (open) {
+      parts.shift();
+      const kept = { errexit, pipefail };
+      const r = list(ENDS[open]);
+      const end = parts.shift();
+      if (!end || (end.op || end.word) !== ENDS[open]) throw new Error('not closed');
+      if (open === '{') return r;
+      ({ errexit, pipefail } = kept);
+      return { ok: r.ok && !r.bad, stops: false, bad: false };
+    }
+    const words = [];
+    while (parts.length && parts[0].word) words.push(unquoted(parts.shift().word));
+    if (!words.length || at('(')) throw new Error('no command');
+    while (/^\w+=/.test(words[0] || '')) words.shift();
+    const [program = '', ...rest] = words;
+    if (program === 'exit') { const ok = !rest.length || rest[0] === '$?' ? before : rest[0] === '0'; return { ok, stops: true, bad: !ok }; }
+    if (program === 'set') { const s = shellSet(rest); errexit = errexit || s.errexit; pipefail = pipefail || s.pipefail; }
+    if (/^(?:\/(?:usr\/)?bin\/)?(?:ba|da|z|k)?sh$/.test(program)) { const s = shellSet(rest); return { ok: s.command !== null && cannotFail(s.command, s), stops: false, bad: false }; }
+    return { ok: /^(?::|(?:\/(?:usr\/)?bin\/)?(?:true|echo|printf))$/.test(program), stops: false, bad: false };
+  };
+  const pipe = (before) => {
+    let r = simple(before);
+    while (at('|', '|&')) { parts.shift(); const next = simple(true); r = { ok: next.ok && (r.ok || !pipefail), stops: false, bad: false }; }
+    return r;
+  };
+  const chain = (before) => {
+    let r = pipe(before);
+    while (at('&&', '||')) {
+      const and = parts.shift().op === '&&';
+      const next = pipe(and ? r.ok : false);
+      if (!r.stops) r = { ok: and ? r.ok && next.ok : r.ok || next.ok, stops: and ? r.ok && next.stops : false, bad: r.bad || (next.bad && (and || !r.ok)) };
+    }
+    return r;
+  };
+  const list = (end) => {
+    let r = { ok: true, stops: false, bad: false };
+    const over = () => !parts.length || at(')') || (end === '}' && parts[0].word === end);
+    while (!over()) {
+      const next = chain(r.ok);
+      const apart = at('&');
+      if (at(';', '&')) parts.shift(); else if (!over()) throw new Error('not taken apart');
+      if (!r.stops) r = apart ? { ok: true, stops: false, bad: r.bad } : { ok: next.ok, stops: next.stops, bad: r.bad || next.bad || (errexit && !next.ok) };
+    }
+    return r;
+  };
+  try { const r = list(); return !parts.length && r.ok && !r.bad; } catch (err) { return false; }
+}
+// what the words after `sh` or `set` switch on, and the command given with -c
+function shellSet(words) {
+  const s = { errexit: false, pipefail: false, command: null };
+  for (let i = 0, c = false; i < words.length; i++) {
+    const w = words[i];
+    if (!/^[-+]/.test(w)) { if (c) s.command = w; break; }
+    if (w.startsWith('--')) continue;
+    if (w.startsWith('-') && w.includes('e')) s.errexit = true;
+    if (w.includes('c')) c = true;
+    if (/^[-+]\w*o$/.test(w)) { i += 1; if (w.startsWith('-') && ['errexit', 'pipefail'].includes(words[i])) s[words[i]] = true; }
+  }
+  return s;
+}
+
 // A reviewer's narrower run (review-run.js test <pr> <file>...). The owner states, beside test_command,
 // how named files run (team.json test_files_command: install step included, the names added at its end)
 // and which files are tests (team.json test_files: patterns). Neither is guessed: many runners do not
@@ -202,4 +281,4 @@ function testsReported(output, files = []) {
   return null;
 }
 
-module.exports = { testCommandOf, scriptsIn, OUTSIDE, outsideOf, ECOSYSTEMS, FIX, namedTestsOf, takesNames, NAMED_HOW, DOC, isTestFile, testsReported, runnerProblem, NAMED_FIX, OWN_RUNNER };
+module.exports = { testCommandOf, cannotFail, NO_COUNT, scriptsIn, OUTSIDE, outsideOf, ECOSYSTEMS, FIX, namedTestsOf, takesNames, NAMED_HOW, DOC, isTestFile, testsReported, runnerProblem, NAMED_FIX, OWN_RUNNER };

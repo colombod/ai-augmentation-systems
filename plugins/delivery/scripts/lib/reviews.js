@@ -216,7 +216,7 @@ function evaluate(pr, allRows, { head, ci, mergeable, botsCount = false, problem
   }
   if (!ciState) return { ok: false, why: `no CI result for ${short(head)}${ci ? ' (the pull request reports no checks)' : ' (gh could not read the checks)'}`, fix: `Record the run: ${cmd('review.js', `ci ${pr} --head ${head} --result pass|fail --run <run id or URL>`)}` };
   if (ciState.state === 'pending') return { ok: false, why: `CI is still running on ${short(head)} (${ciState.names.slice(0, 3).join(', ')})`, fix: `Wait for it: \`gh pr checks ${pr}${R_} --watch\`, then ${cmd('merge-gate.js', `check ${pr}`)}` };
-  if (ciState.state !== 'green') return { ok: false, why: `CI is red on ${short(head)} (${ciState.names.slice(0, 3).join(', ')})`, fix: `Send it back to its owner: ${sendBack('ci')}; after the fix, ask for review again` };
+  if (ciState.state !== 'green') return { ok: false, review: pass, why: `CI is red on ${short(head)} (${ciState.names.slice(0, 3).join(', ')})`, fix: `Send it back to its owner: ${sendBack('ci')}; after the fix, ask for review again` };
   return { ok: true, review: pass, ci: ciState };
 }
 const short = (s) => String(s || '').slice(0, 12);

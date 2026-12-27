@@ -188,6 +188,135 @@ test('an author with a red pull request is not started on new work, nor given it
   assert.deepEqual(given(), ['builder-1']);
 });
 
+// every builder idle, each with a red pull request that names no bead
+function allRed(beads) {
+  const quiet = { updated_at: iso(NOW - 3600e3), created_at: iso(NOW - 3600e3) };
+  const h = world({ 12: pr(RED, { body: '' }), 13: pr(RED, { body: '', headRefOid: B, headRefName: 'team/builder-2' }) }, [
+    bead('ex-ship', { status: 'closed', labels: ['story', 'state-merged', 'state-deployed'], metadata: { merged_pr: '1', merged_sha: 'd4', deployed_sha: 'd4', area: 'collection' } }), ...beads.map((b) => ({ ...quiet, ...b }))]);
+  const who = ['builder-1', 'builder-2'];
+  for (const i of [DM, ...who]) RO.registerInstance(h.root, { instance: i, session_id: `s-${i}`, host: 'pc', model: 'sonnet', role_dir: h.roleDir(i), now: iso(NOW - 3600e3) });
+  for (const i of who) transcriptAt(process.env.CLAUDE_CONFIG_DIR, h.roleDir(i), `s-${i}`, NOW - 3600e3, { rows: [{ type: 'assistant', timestamp: iso(NOW - 3600e3), message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }] } }] });
+  const live = who.map((i) => ({ sessionId: `s-${i}`, cwd: h.roleDir(i), status: 'idle', startedAt: NOW - 3600e3, pid: 1 }));
+  h.breakMain = () => h.setRuns([{ databaseId: 1, workflowName: 'tests', headSha: C, status: 'completed', conclusion: 'failure', event: 'push', createdAt: iso(NOW - 3600e3), updatedAt: iso(NOW - 3600e3), url: 'u' }]);
+  // with this machine's gh
+  const asked = (f) => { const was = { ...process.env }; Object.assign(process.env, { PATH: `${path.join(__dirname, 'testing')}${path.delimiter}${process.env.PATH}`, GH_FAKE_STORE: path.join(h.root, 'gh-store.json') }); try { return f(); } finally { process.env = was; } };
+  h.offers = () => asked(() => h.pass({ live }).stalls.filter((s) => ['assigned', 'unclaimed'].includes(s.kind)).map((s) => `${s.target} ${s.kind} ${s.bead}`).sort());
+  h.rolePass = () => asked(() => RW.pass(RW.read(h.root, { bd: h.store(), now: iso(NOW), live, team: h.team, pulls: new Map(), reds: (o) => RP.read(h.root, { ...o, list: h.list }) })));
+  h.pairs = () => ((h.rolePass().team || {}).pairs || []).map((p) => `${p.to} ${p.bead}`);
+  h.claims = (who_, id) => h.bash(who_, `bd update ${id} --claim`, { run: false }).deny === null;
+  return h;
+}
+const repair = (id, more = {}) => bead(id, { metadata: { fixes: 'ex-ship', area: 'collection' }, ...more });
+
+test('every builder has a red pull request: the repair is still offered to one of them, ordinary work to nobody, as the claim gate has it', () => {
+  // the ordinary one stands first in the list
+  const h = allRed([bead('ex-new', { priority: 0 }), repair('ex-fix', { priority: 1 })]);
+  for (const main of ['whole', 'broken']) {
+    if (main === 'broken') h.breakMain();
+    assert.deepEqual([h.claims('builder-1', 'ex-fix'), h.claims('builder-1', 'ex-new')], [true, false], main);
+    assert.deepEqual(h.offers(), ['builder-1 unclaimed ex-fix'], main);
+    assert.deepEqual(h.pairs(), ['builder-1 ex-fix'], main);
+  }
+  // one with no red pull request comes first for it, and an ordinary item goes to that one alone
+  h.setRuns([]);
+  h.setPr(12, (p) => { p.statusCheckRollup = [run('unit', 'SUCCESS')]; });
+  assert.deepEqual(h.pairs(), ['builder-1 ex-new', 'builder-2 ex-fix']);
+});
+
+test('main is broken and every builder has a red pull request: one a repair is assigned to is woken for it, not for ordinary work', () => {
+  const h = allRed([bead('ex-given', { assignee: 'dev@pc/builder-1' }), repair('ex-fix', { assignee: 'dev@pc/builder-2' })]);
+  assert.deepEqual(h.offers(), ['builder-2 assigned ex-fix']);
+  h.breakMain();
+  assert.deepEqual(h.offers(), ['builder-2 assigned ex-fix']);
+});
+
+test('the wake about a red pull request says that a repair may still be claimed', () => {
+  const h = world({ 12: pr(RED) });
+  assert.match(h.wakes(h.pass())[0].prompt, /claim nothing new but a repair/);
+});
+
+test('work of a builder that runs no more goes to one with a red pull request only when it is a repair', () => {
+  for (const [b, kind] of [[repair, 'reassign'], [bead, 'release']]) {
+    const h = allRed([b('ex-left', { status: 'in_progress', assignee: 'dev@pc/builder-9' })]);
+    const facts = RW.read(h.root, { bd: h.store(), now: iso(NOW), live: undefined, team: h.team, pulls: new Map(), reds: (o) => RP.read(h.root, { ...o, list: h.list }) });
+    const a = RW.pass({ ...facts, retired: { 'builder-9': DM } }).instances.find((x) => x.instance === 'builder-9').action;
+    assert.deepEqual([a.kind, a.to], [kind, kind === 'reassign' ? 'builder-1' : undefined]);
+  }
+});
+
+// pull request 12 fails the tests of a regression its story holds; reviewed as passing an hour after they ended
+function heldPr() {
+  const quiet = { updated_at: iso(NOW - 3600e3), created_at: iso(NOW - 3600e3) };
+  const h = allRed([mine('ex-1', 'builder-1', { ...quiet, labels: ['story'], metadata: { area: 'collection', story_file: 'held.md' } }), bead('ex-new', quiet)]);
+  const story = path.join(h.root, '.delivery', 'stories', 'held.md');
+  fs.mkdirSync(path.dirname(story), { recursive: true });
+  h.hold = (row) => fs.writeFileSync(story, `# A story\n\n## Held regressions\n\n| Feature | Blocker | Why not shippable | Impact across the product | With or around it | Approval |\n| - | - | - | - | - | - |\n${row}\n`);
+  h.hold('| import (PR 12) | the parser drops quotes | quoted fields are lost | the import screen | export first | |');
+  const R = require('./lib/reviews.js');
+  const row = (more, at) => R.append(h.root, 12, { repo: require('./lib/gh-pr.js').productRepoOf(h.team, { roleDir: h.roleDir(DM) }), head: A, at: iso(at), ...more }, DM);
+  h.request = () => row({ type: 'request', reviewer: 'dev@pc/builder-2', beads: ['ex-1'], stories: ['ex-1'] }, NOW - 5400e3);
+  h.review = (result, at = NOW - 1800e3) => row({ type: 'review', kind: 'independent', reviewer: 'dev@pc/builder-2', result, summary: 'x' }, at);
+  h.fails = (name, endedAt) => run(name, 'FAILURE', { completedAt: endedAt ? iso(endedAt) : undefined });
+  h.checks = (...list) => h.setPr(12, (p) => { p.body = 'Refs ex-1'; p.statusCheckRollup = [...list, run('lint', 'SUCCESS')]; });
+  h.checks(h.fails('unit', NOW - 5400e3));
+  h.setPr(13, (p) => { p.state = 'CLOSED'; });
+  h.mine = () => h.reds().prs.map((p) => `${p.owner} ${p.names}`);
+  return h;
+}
+
+test('a pull request held for the owner\'s approval is red on purpose: its author is neither held nor woken for it', () => {
+  const h = heldPr();
+  h.request();
+  assert.deepEqual(h.mine(), ['builder-1 unit'], 'nobody has reviewed it yet');
+  assert.equal(h.claims('builder-1', 'ex-new'), false);
+  h.review('pass');
+  assert.deepEqual([h.mine(), h.reds().stopped], [[], []]);
+  assert.equal(h.claims('builder-1', 'ex-new'), true);
+  assert.deepEqual(red(h.pass()), []);
+  // its story waits as blocked; the author is free for other work
+  h.setBead('ex-1', (b) => { b.status = 'blocked'; });
+  assert.deepEqual(h.offers(), ['builder-1 unclaimed ex-new']);
+  assert.ok(h.pairs().includes('builder-1 ex-new') || h.pairs().includes('builder-2 ex-new'));
+  // builder-2 has a red one of their own, so only the author can have it
+  h.setPr(13, (p) => { p.state = 'OPEN'; });
+  assert.deepEqual(h.pairs(), ['builder-1 ex-new']);
+});
+
+test('a held pull request with a failed check its review did not see still counts as red, with that check alone', () => {
+  const h = heldPr();
+  h.request(); h.review('pass');
+  h.checks(h.fails('unit', NOW - 5400e3), h.fails('build', NOW - 60e3));
+  assert.deepEqual(h.mine(), ['builder-1 build']);
+  assert.equal(h.claims('builder-1', 'ex-new'), false);
+  assert.match(h.wakes(h.pass())[0].prompt, /"build"/);
+  h.checks(h.fails('unit', null));
+  assert.deepEqual(h.mine(), ['builder-1 unit'], 'one whose time is not known was not seen');
+});
+
+test('it counts as red like any other once approved, sent back, at a new head, or when what is held cannot be read', () => {
+  const cases = {
+    'no row holds it': (h) => h.hold('| other (PR 99) | a | b | c | d | |'),
+    'its row lacks a fact': (h) => h.hold('| import (PR 12) | the parser drops quotes | | | | |'),
+    'the review asked for changes': (h) => h.review('changes', NOW - 60e3),
+    'a new head': (h) => h.setPr(12, (p) => { p.headRefOid = B; }),
+    'the story cannot be read': (h) => fs.rmSync(path.join(h.root, '.delivery', 'stories', 'held.md')),
+    'the review record cannot be read': (h) => fs.appendFileSync(require('./lib/reviews.js').fileOf(h.root, 12, DM), 'torn\n'),
+  };
+  for (const [name, change] of Object.entries(cases)) {
+    const h = heldPr();
+    h.request(); h.review('pass');
+    assert.deepEqual(h.mine(), [], name);
+    change(h);
+    assert.deepEqual(h.mine(), ['builder-1 unit'], name);
+  }
+  // approved: its tests are updated in this pull request, which is the author's work
+  const h = heldPr();
+  h.request(); h.review('pass');
+  h.hold('| import (PR 12) | the parser drops quotes | quoted fields are lost | the import screen | export first | dec-chief-of-staff-60 |');
+  const read = (said) => RP.read(h.root, { team: h.team, list: h.list, beads: h.store().list(), verifyRecord: require('./testing/gate-fixture.js').ownerSaid('dec-chief-of-staff-60', said) }).prs.map((p) => p.owner);
+  assert.deepEqual([read('ship it'), read('I approve shipping the import regression in PR 12')], [[], ['builder-1']]);
+});
+
 test('the claim gate: nothing new until it is green; what is held, repairs, the bead it names and another role go on', () => {
   const h = world({ 12: pr(RED) }, [mine('ex-1'), bead('ex-new'), mine('ex-story', 'builder-1', { labels: ['story'], metadata: { surface: 'S1', area: 'collection' } }), bead('ex-kid', { labels: [], parent: 'ex-story' }),
     bead('ex-stuck', { status: 'blocked', assignee: 'dev@pc/Builder-1' }), bead('ex-given', { assignee: 'dev@pc/builder-1' }), bead('ex-ship', { status: 'closed', labels: ['story', 'state-merged', 'state-deployed'], metadata: { merged_pr: '1', merged_sha: 'd4', deployed_sha: 'd4', area: 'collection' } }), bead('ex-fix', { metadata: { fixes: 'ex-ship', area: 'collection' } })]);
