@@ -27,7 +27,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { testCommandOf, FIX, namedTestsOf, isTestFile, testsReported, runnerProblem, OWN_RUNNER } = require('./lib/test-command.js');
+const { testCommandOf, FIX, namedTestsOf, isTestFile, testsReported, runnerProblem, OWN_RUNNER, NO_COUNT } = require('./lib/test-command.js');
 
 const { isTestRun } = require('./lib/service-directory.js');
 
@@ -264,6 +264,60 @@ function namedTest(pr, c, names, { team, env, spawn, out, err, platform, emit })
   return code;
 }
 
+// What the plan's repository says of the last change of each team.json setting that decides what a run does, as lines for the
+// review and for check.js: the value this run uses against each committed one, newest first along the main line, to the
+// first that differs, however it came there. No line for one never changed. A history that ends before a different value
+// and may be cut short, or cannot be read, tells nothing, and that is said.
+const SETTINGS = [['test_command', 'the test command'], ['test_timeout_minutes', 'the time limit of a test run'], ['test_files', 'the list of test files'], ['test_files_command', 'the command for named test files'],
+  ['review_read_paths', 'the list of folders a test run may read'], ['review_keep_env', 'the list of variables a test run keeps']]
+  .map(([key, name], i) => ({ key, name: i ? `${name} (${key})` : name }));
+const VERSIONS = 200; // read in one git call
+const HISTORY_MS = 10e3;
+function settingsChanged(root, team) {
+  const valueOf = (t, key) => { const v = t && typeof t[key] === 'string' ? t[key].trim() : t && t[key]; return v && !(Array.isArray(v) && !v.length) ? v : 'none set'; };
+  // a control or direction character is shown by its number
+  const show = (v) => JSON.stringify(v).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (x) => [...Array(x.length)].map((_, k) => `\\u${x.charCodeAt(k).toString(16).padStart(4, '0')}`).join(''));
+  // since: the oldest commit that has today's value
+  const all = SETTINGS.map((s) => ({ ...s, now: show(valueOf(team, s.key)), since: null, line: null }));
+  const open = () => all.filter((s) => !s.line);
+  let whole = false;
+  try {
+    const until = Date.now() + HISTORY_MS;
+    const git = (args, input) => {
+      const r = spawnSync('git', ['-C', root, ...args], { env: cleanEnv(process.env), input, timeout: Math.max(1, until - Date.now()), maxBuffer: 256 * 1024 * 1024 });
+      if (r.error || r.status !== 0) throw new Error('git gave no answer');
+      return r.stdout;
+    };
+    const file = '.delivery/team/team.json';
+    const commits = git(['log', '--first-parent', '--format=%h %cs', '--', file]).toString().split('\n').filter((l) => /^[0-9a-f]+ \S+$/.test(l)).map((l) => l.split(' '));
+    for (let i = 0; i < commits.length && open().length; i += VERSIONS) {
+      const some = commits.slice(i, i + VERSIONS);
+      const text = git(['cat-file', '--batch'], some.map(([c]) => `${c}:./${file}\n`).join(''));
+      let at = 0;
+      for (const commit of some) {
+        const end = text.indexOf(10, at);
+        const size = /^\S+ blob (\d+)$/.exec(text.toString('utf8', at, end));
+        at = end + 1;
+        if (!size) continue; // not there in that commit
+        const body = text.toString('utf8', at, at + Number(size[1]));
+        at += Number(size[1]) + 1;
+        let then;
+        try { then = JSON.parse(body); } catch (e) { continue; } // nobody could read that one
+        for (const s of open()) {
+          const was = show(valueOf(then, s.key));
+          if (was === s.now) s.since = commit;
+          else s.line = `${s.name} was ${s.since ? `last changed on ${s.since[1]} (commit ${s.since[0]} of the plan's repository)` : 'changed and that change is not committed in the plan\'s repository'}: from ${was} to ${s.now}`;
+        }
+      }
+    }
+    whole = open().every((s) => s.since) && git(['rev-parse', '--is-shallow-repository']).toString().trim() === 'false';
+  } catch (e) { whole = false; }
+  const untold = whole ? [] : open();
+  const why = 'the history of the plan\'s repository is cut short or was not read';
+  if (untold[0] === all[0]) untold.shift().line = `${all[0].name} is ${all[0].now}, and whether it was changed cannot be told: ${why}`;
+  return [...all.filter((s) => s.line).map((s) => s.line), ...(untold.length ? [`whether these were changed cannot be told${all[0].line && all[0].line.includes('cannot be told') ? ' either' : ''}: ${untold.map((s) => s.name).join(', ')} (${why})`] : [])];
+}
+
 function test(pr, names, ctx) {
   const { roleDir, team, env, spawn, out, err, platform, emit, queue } = ctx;
   const c = cloneDir(roleDir, pr, { mustExist: true });
@@ -275,6 +329,9 @@ function test(pr, names, ctx) {
   // it was, and the review must quote what it actually ran
   const sha = headOf(c, spawn, env);
   out(`review-run: ${t.command} (${t.source}) in review/pr-${pr} at ${sha}`);
+  let planRoot = null;
+  try { planRoot = JSON.parse(fs.readFileSync(path.join(roleDir, '.delivery-role.json'), 'utf8')).project_root; } catch (e) { /* said as history not read */ }
+  for (const l of settingsChanged(planRoot, team)) out(`review-run: ${l}`);
   const clean = unchanged(c, spawn, env);
   // one whole run at a time on this host (lib/run-queue.js); a run inside a seal is part of the run that made it
   let turn = { release() {} };
@@ -307,6 +364,7 @@ function test(pr, names, ctx) {
   const secs = Math.round((Date.now() - started) / 1000);
   if (r.error && r.error.code === 'ETIMEDOUT') { out(`review-run: stopped after ${minutes} minutes (team.json test_timeout_minutes)`); return 1; }
   const code = r.status === null ? 1 : r.status;
+  if (code === 0 && !report) out(`review-run: ${NO_COUNT}`);
   out(`review-run: exit ${code} after ${secs}s`);
   const checks = featureChecks(plan, (command) => {
     const run = shellFor(command);
@@ -353,6 +411,6 @@ function main(argv, { env = process.env, cwd = process.cwd(), team, roleDir, spa
   return cmd === 'checkout' ? checkout(pr, head, ctx) : test(pr, argv.slice(2), ctx);
 }
 
-module.exports = { main, runKept, shellOf, minutesOf, isolated, keepsNetwork, cleanEnv, sealedEnv, readPaths, ROLE_VARS, productUrl, GIT_PINS: ['-c', 'safe.bareRepository=explicit', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'] };
+module.exports = { main, settingsChanged, runKept, shellOf, minutesOf, isolated, keepsNetwork, cleanEnv, sealedEnv, readPaths, ROLE_VARS, productUrl, GIT_PINS: ['-c', 'safe.bareRepository=explicit', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'] };
 // exitCode, not exit: a run's kept output may still be on its way into a pipe
 if (require.main === module) process.exitCode = main(process.argv.slice(2));

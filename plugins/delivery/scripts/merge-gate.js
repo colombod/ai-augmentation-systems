@@ -264,10 +264,22 @@ function heldOf(pr, rows, { root, bd, verifyRecord, affected = null }) {
   }
   const waiting = at.filter((x) => x.state === 'waiting');
   if (waiting.length) {
-    return { refuse: { why: `PR ${pr} is held: ${waiting.map((x) => `${x.id} cannot be fixed (${HELD.facts(x.row)}) and waits for the owner's very explicit approval: ${x.why}`).join('; ')}`,
+    return { waiting: true, refuse: { why: `PR ${pr} is held: ${waiting.map((x) => `${x.id} cannot be fixed (${HELD.facts(x.row)}) and waits for the owner's very explicit approval: ${x.why}`).join('; ')}`,
       fix: `Mark the story blocked and have the Chief of Staff put these facts to the owner, to discuss whether to proceed. It goes on only when the owner sends, as a message of its own, ${waiting.map((x) => `"${HELD.sentence(x.id, pr)}"`).join(' and ')}, and that record is in the row's Approval cell; then its tests are updated in this pull request, so it merges green. Otherwise it is not shipped. Only a regression that is fixed has its row removed.` } };
   }
   return { approved: at.filter((x) => x.state === 'approved') };
+}
+
+// The passing review of this head when the pull request is red on purpose: its checks failed, that review matched each
+// failure to a held regression (agents/pr-reviewer.md), and the owner has yet to approve it. Else null, also when that
+// cannot be told. For lib/red-prs.js; beads: the tracker's
+function heldReview(root, pr, { head, ci, team, repo, beads, verifyRecord }) {
+  try {
+    const { rows, problem } = R.read(root, pr);
+    const v = R.evaluate(pr, rows, { head, ci, botsCount: botsCountOf(team), problem, repo });
+    if (!v.review || v.ok) return null;
+    return heldOf(pr, rows, { root, bd: { list: () => beads, show: (id) => beads.find((b) => b.id === id) || null }, verifyRecord }).waiting ? v.review : null;
+  } catch (err) { return null; }
 }
 
 const shipping = (pr, approved) => `PR ${pr} ships a known regression the owner approved: ${approved.map((x) => `${x.id} (${x.record}; ${HELD.facts(x.row)})`).join('; ')}`;
@@ -579,7 +591,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, gh, now, who: 
   return { code: 0, out: [...out, ...plan].join('\n') };
 }
 
-module.exports = { main, gate, check, impactStep, productOf, mergeCmd, restMergeCmd, ghPrCalls, mergeCommandProblem, handOver };
+module.exports = { main, gate, heldReview, check, impactStep, productOf, mergeCmd, restMergeCmd, ghPrCalls, mergeCommandProblem, handOver };
 
 if (require.main === module) {
   let r;

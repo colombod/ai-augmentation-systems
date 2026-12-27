@@ -7,6 +7,8 @@
 //          red main, a story not ready or changed since, an assumption that is refuted or not yet observed. The waves,
 //          budget and new-area findings are the plan's alone, and so is a child naming a criterion its story lacks.
 //          What a stop lets go on (a repair, work in progress that changes hands) is said there too;
+//   red    a claim or start by which the session itself takes work while a pull request of theirs is red (lib/red-prs.js), but for a repair, the beads
+//          a red pull request names and what the session holds already. The Delivery Manager's own commands are not held;
 //   live   any claim, release or close of a bead another instance has in progress, while that claim is live (liveClaim).
 // Not refused: a claim that changes nothing (the holder's own, again); under live, the Delivery Manager, whose brief is to
 // assign, release and close.
@@ -98,6 +100,9 @@ function liveClaim(bead, { root, team, now = Date.now(), sessions } = {}) {
   return s.waitUntil > now || resets > now ? live(Math.max(moved, past(bead.updated_at), 0)) : null;
 }
 
+// why GitHub was not read, for a note: null for want of time
+const noAnswer = (why) => (/no time left|ETIMEDOUT/.test(why) ? null : `GitHub gave no answer (${why.replace(/[.\s]+$/, '')})`);
+
 // a note of one's own may be the last move: written first, it holds the release up for the whole window
 const ONE = 'Of a dead claim, write the note in the release itself: bd update <id> --append-notes "<why>" --status open.';
 const ME = Symbol('the session itself');
@@ -105,8 +110,9 @@ const ME = Symbol('the session itself');
 // the session's own, null when it names none. who: lib/gate-context.js whoAmI. null, or the refusal: what holds it, then what to do
 // instead (R-46). chained: the line runs more than the moves, so the way through may stand in it already, not yet run.
 // notes: gets { id, unchecked: what was not checked, why: null for want of time } or { id, tell: a line for whoever claims it }.
-function claimProblem(moves, who, { bd, verifyRecord, ghRuns, now = Date.now(), started = Date.now(), sessions, chained = false, notes = [], store: given } = {}) {
+function claimProblem(moves, who, { bd, verifyRecord, ghRuns, now = Date.now(), started = Date.now(), sessions, chained = false, notes = [], store: given, readReds } = {}) {
   const run = (script, args) => require('./reviews.js').cmd(script, args, who.root);
+  const { norm } = require('./reviews.js');
   const LB = require('./look-back.js');
   const deadline = started + BUDGET_MS;
   const store = given || require('./bd.js').timedBd(bd || require('./bd.js').makeBd({ cwd: who.root, timeoutMs: CALL_MS }), deadline);
@@ -114,6 +120,7 @@ function claimProblem(moves, who, { bd, verifyRecord, ghRuns, now = Date.now(), 
   let paused;
   let plan = null;
   let past = {}; // what waits for a look back
+  let reds = null; // the red pull requests, asked once
   let ciWhy; // why GitHub gave no answer, null for want of time
   if (moves.some((m) => m.kind === 'claim') || new Set(moves.flatMap((m) => m.ids)).size > 4) store.preload();
   for (const { kind, ids, to } of moves) {
@@ -144,7 +151,7 @@ function claimProblem(moves, who, { bd, verifyRecord, ghRuns, now = Date.now(), 
           const gh = (...a) => {
             const left = deadline - Date.now();
             const r = ghRuns ? ghRuns(...a) : left > 500 ? AN.ghRuns(...a, { cwd: who.root, timeoutMs: Math.min(CALL_MS, left) }) : { unavailable: 'no time left' };
-            if (r.unavailable) ciWhy = /no time left|ETIMEDOUT/.test(r.unavailable) ? null : `GitHub gave no answer (${r.unavailable.replace(/[.\s]+$/, '')})`;
+            if (r.unavailable) ciWhy = noAnswer(r.unavailable);
             return r;
           };
           // no budget reading: it decides nothing here, and it reads every transcript
@@ -171,6 +178,18 @@ function claimProblem(moves, who, { bd, verifyRecord, ghRuns, now = Date.now(), 
       const wait = held.length ? [] : LB.late(past, bead, past.fixOf);
       if (wait.length) notes.push({ id, tell: `${dm ? '' : 'Go on, and send this to the Delivery Manager: '}${LB.holdText(wait, who.root)}` });
       if (ask) notes.push({ id, tell: `${id} has no story file and does not say why it is worth doing now. ${dm ? 'Supply it' : 'Go on, and send the Delivery Manager the command that supplies it'}: ${run('ready.js', ask.replace(/^ready\.js /, ''))}` });
+      // whoever would have it, as for the holds above, in any spelling
+      if (!held.length && !dm && norm(target || instanceOf(bead.assignee) || who.instance) === norm(who.instance)) {
+        if (!reds) {
+          const left = deadline - Date.now();
+          // a GitHub that just gave no answer about the main build is not asked again
+          try { reds = ciWhy !== undefined ? { prs: [], why: ciWhy } : left > 500 ? (readReds || require('./red-prs.js').read)(who.root, { team: who.team, roleDir: who.roleDir, beads: store.list({ all: true }), timeoutMs: Math.min(CALL_MS, left) }) : { prs: [], unavailable: 'no time left' }; } catch (err) { reds = { prs: [], unavailable: String(err.message).split('\n')[0] }; }
+        }
+        if (reds.unavailable) reds.why = noAnswer(reds.unavailable);
+        if (reds.why !== undefined) notes.push({ id, unchecked: 'whether a pull request of yours is red', why: reds.why });
+        const own = require('./red-prs.js').stopsStart(bead, who.instance, reds.prs, plan.goesOn);
+        if (own) return `claim of ${id} refused: your pull request ${own.pr} ${require('./red-prs.js').how(own, 1)}, and it comes before new work.\n${own.state === 'red' ? `Fix it first (\`gh pr checks ${own.pr}\` names the runs)` : 'Wait for its checks'}: green or closed, it holds nothing. If you cannot fix it, message the Delivery Manager, who can hand it to somebody else.`;
+      }
       if (!held.length) continue;
       // changed criteria leave the check script behind too: name the change, not what follows from it
       const f = held.find((x) => !x.code.startsWith('reality-check-')) || held[0];

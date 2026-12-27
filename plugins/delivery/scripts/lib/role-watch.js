@@ -40,12 +40,13 @@ const beadOfKey = (k) => { const m = /^(assigned|quiet|evidence):([^:]+)/.exec(S
 // prs: [{ pr, state, beads, sentBackAt, note }], handoffs, messages, stallHours, alive, cap (budget.builders_cap), chief,
 // live (`claude agents --json` rows, null when unreadable, undefined to judge by the roster alone), prefix
 // (the team's, for its session names), claimable (bead) => boolean: the claim check (daily-plan claimAdmission),
-// mayTake (bead) => boolean: whether another builder may take it over, as the role gate answers the reassignment }
+// mayTake (bead) => boolean: whether another builder may take it over, as the role gate answers the reassignment,
+// goesOn (bead, taker) => boolean: whether it may take this bead though it has a red pull request }
 // the items a builder takes: stories and fixes; never another role's (a reality check, a phase review, a
 // drift item, a spike) nor an epic
 const BUILDER_LABELS = ['story', 'bug', 'security'];
 const OTHER_LANES = ['reality-check', 'phase-review', 'drift', 'spike'];
-function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief-of-staff', cap, builders = [], beads = [], ready = [], sessions = [], wakes = [], prs = [], handoffs = [], messages = [], stallHours = 2, alive = () => false, caps = W.capsOf, live, prefix = null, claimable = () => true, mayTake = () => true, claimProblem = null, openSteps = [], retired = {}, roster = null, unread = [], uncheckable = () => false, pm = null } = {}) {
+function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief-of-staff', cap, builders = [], beads = [], ready = [], sessions = [], wakes = [], prs = [], handoffs = [], messages = [], stallHours = 2, alive = () => false, caps = W.capsOf, live, prefix = null, claimable = () => true, mayTake = () => true, claimProblem = null, openSteps = [], retired = {}, roster = null, unread = [], uncheckable = () => false, pm = null, reds = [], goesOn = () => false } = {}) {
   const t = ms(now || new Date().toISOString());
   const byId = new Map(beads.filter(Boolean).map((b) => [b.id, b]));
   const G = require('./gates.js');
@@ -64,6 +65,7 @@ function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief
   const known = new Set(sessions.map((s) => s.instance));
   for (const h of handoffs.filter((r) => r && (r.to === dm || !known.has(r.to)))) own.push({ kind: 'handoff', ref: h.bead, line: `${h.bead}: ${h.step === 'deploy' ? `PR ${h.pr || '?'} is merged; ${groupLine(h.bead) || 'deploy it and record it'}` : `deployed; ${asks(h.bead, 'dispatch its reality check')}`}` });
   for (const m of messages.filter((x) => x && (x.to === dm || retired[x.to] === dm) && x.entries && x.entries.length)) own.push({ kind: 'message', ref: m.to, line: `${m.entries.length} message${m.entries.length > 1 ? 's' : ''} waiting for ${m.to === dm ? 'you' : `${m.to}, which is retired: you answer for it`}; read and act on them` });
+  for (const r of reds.filter((x) => !x.owner)) own.push({ kind: 'red', ref: `PR ${r.pr}`, line: `PR ${r.pr} (branch "${r.branch}") ${require('./red-prs.js').how(r)} and no role that could mend it has it: hand it to a role, close it or settle why the check fails` });
   for (const p of prs.filter((x) => PR_DM[x.state])) own.push({ kind: 'pr', ref: `PR ${p.pr}`, line: `PR ${p.pr} (${(p.beads || []).join(', ') || 'no bead'}) is ${p.state}${p.held ? ` and held, not to be merged: ${p.held}. Send that check to the role that runs it` : `: ${PR_DM[p.state]}`}` });
   for (const b of beads.filter((x) => x && x.status === 'in_progress' && shipped(x) && !blocked(x)).filter((x) => !own.some((o) => o.ref === x.id))) own.push({ kind: 'evidence', ref: b.id, line: `${b.id} is ${G.stateOf(b)}: ${G.stateOf(b) === 'merged' ? groupLine(b.id) || 'deploy it and record it' : asks(b.id, 'dispatch its reality check or record its evidence')}` });
 
@@ -142,11 +144,16 @@ function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief
   };
   // a free builder is a live one holding nothing and not stopped on the usage limit: work assigned to a
   // builder with no session would only wait for it
-  const free = builders.filter((i) => !busy.has(i) && isLive(i) && !(sessions.find((s) => s.instance === i) || {}).limit);
+  // one with a red pull request comes after the others, and only for what may start before that is green (lib/red-prs.js)
+  const idle = builders.filter((i) => !busy.has(i) && isLive(i) && !(sessions.find((s) => s.instance === i) || {}).limit);
+  const isRed = (i) => reds.some((r) => r.owner === i);
+  const free = [...idle.filter((i) => !isRed(i)), ...idle.filter(isRed)];
+  const mayHave = (b, i) => !require('./red-prs.js').stopsStart(b, i, reds, goesOn);
   // each reassign target is taken from the free builders before the next action and before the team's
   // pairs, so no builder is told two items in one pass (rv-203)
   for (const x of instances.filter((y) => y.fails.length)) {
-    x.action = actionOf(x, { free, top, dm });
+    const give = (x.retired ? x.giveAll : x.give).map((id) => byId.get(id));
+    x.action = actionOf(x, { free: free.filter((i) => (give.length ? give.every((b) => mayHave(b, i)) : !isRed(i))), top, dm });
     if (x.action && x.action.to && free.includes(x.action.to)) free.splice(free.indexOf(x.action.to), 1);
   }
   // the claim check, asked once per item: an item it cannot read is reported by name and not offered,
@@ -171,13 +178,16 @@ function pass({ now, dm = 'delivery-lead', staffing = 'staffing', chief = 'chief
   // each pair is admitted with the ones before it counted as started, so the pass never gives out more than the
   // budget lets start
   const given = [];
+  const pairs = [];
   for (const b of offer) {
-    if (given.length >= free.length) break;
-    if (!given.length || admits(b, given)) given.push(b);
+    if (!free.length) break;
+    const k = free.findIndex((i) => mayHave(b, i));
+    if (k < 0 || (given.length && !admits(b, given))) continue;
+    given.push(b);
+    pairs.push({ bead: b.id, to: free.splice(k, 1)[0], priority: prio(b) });
   }
   let team = null;
-  if (given.length && free.length) {
-    const pairs = given.map((b, k) => ({ bead: b.id, to: free[k], priority: prio(b) }));
+  if (pairs.length) {
     team = { kind: 'assign', bead: pairs[0].bead, to: pairs[0].to, pairs,
       why: `${pairs.map((x) => `${x.bead} to ${x.to}`).join(', ')}: ready, and ${pairs.length === 1 ? 'that builder holds' : 'those builders hold'} no work`,
       command: `${pairs.map((x) => `bd update ${x.bead} --assignee <actor>/${x.to}`).join('; ')}, then message each (--record does both)` };
@@ -267,7 +277,7 @@ function rosterByHand(root, expanded) {
 }
 
 // facts from the project's record, or { unreadable } with what could not be read
-function read(root, { bd, now, team, rows, live, pulls } = {}) {
+function read(root, { bd, now, team, rows, live, pulls, reds } = {}) {
   try {
     const M = require('./manifest.js');
     const t = team || M.loadManifest(root).team;
@@ -287,18 +297,21 @@ function read(root, { bd, now, team, rows, live, pulls } = {}) {
     const unread = [];
     const open = W.openOnly({ prs: prsOf(root) }, { root, team: t, beads, pulls, parts: unread, sessions }).prs;
     const prs = require('./before-check.js').markHeld(root, open, { bd, team: t });
+    const red = (reds && !require('./goal.js').activePause(root, { warn: false }).paused && reds({ team: t, beads, roleDir: (sessions.find((s) => s.roleDir) || {}).roleDir })) || { prs: [] };
+    if (red.unavailable) unread.push(`which open pull requests have failed checks (${red.unavailable})`);
     // the claim check the plan uses: an item it refuses is never offered; one it cannot read offers nothing
     let claimable = () => false;
     let mayTake = () => true;
+    let goesOn = () => false;
     let claimProblem = null;
     // the items in hand: a bd process for each made one pass take minutes
     const byId = new Map(beads.map((b) => [b.id, b]));
-    try { const r = require('./daily-plan.js').claimReader(root, { bd, team: t, now, beadOf: (id) => byId.get(id) || bd.show(id) || null }); claimable = r.admits; mayTake = (b) => !r.refuses(b, { role: 'builder' }).length; } catch (err) { claimProblem = String(err.message).split('\n')[0]; }
+    try { const r = require('./daily-plan.js').claimReader(root, { bd, team: t, now, beadOf: (id) => byId.get(id) || bd.show(id) || null }); claimable = r.admits; mayTake = (b) => !r.refuses(b, { role: 'builder' }).length; goesOn = (b, taker) => { try { return r.goesOn(b, taker); } catch (err) { return false; } }; } catch (err) { claimProblem = String(err.message).split('\n')[0]; }
     // each retired instance and the live role of this team that answers for it, or null (lib/inbox.js standIn)
     const retired = Object.fromEntries(expanded.filter((i) => i.role.retired).map((i) => [i.instance, (require('./inbox.js').standIn(t, i.instance) || {}).to || null]));
-    return { retired, roster, now, dm, staffing, chief, cap, builders, beads, ready, sessions, wakes: W.logRows(root).filter((r) => r.type === 'wake'), prs, unread, uncheckable, pm,
+    return { reds: red.prs, retired, roster, now, dm, staffing, chief, cap, builders, beads, ready, sessions, wakes: W.logRows(root).filter((r) => r.type === 'wake'), prs, unread, uncheckable, pm,
       handoffs: require('./handoff.js').pending(root), messages: require('./inbox.js').pending(root), stallHours: require('./goal.js').value(root, 'stall_hours'), alive: (pid, since) => W.pidAlive(pid, { since, now }),
-      live, prefix: t.prefix || null, claimable, mayTake, claimProblem, openSteps: require('./owner-queue.js').open(root) };
+      live, prefix: t.prefix || null, claimable, mayTake, goesOn, claimProblem, openSteps: require('./owner-queue.js').open(root) };
   } catch (err) { return { unreadable: String(err.message).split('\n')[0] }; }
 }
 

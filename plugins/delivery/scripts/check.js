@@ -14,6 +14,8 @@
 //      command cannot check its seal from inside it, so that part (ci.js --outside) runs before it, in the same turn,
 //      with no seal: it is the author's own code, on the author's machine, as on GitHub's. It fails the head but where
 //      it says that this machine can seal no run.
+// Where the product's GitHub workflow names a Node version, the run is made on that one when this machine has it
+// (lib/test-node.js); else on the Node there is, and the record and every line about it say so.
 // A failure is recorded at once. When a later run of the same merged files passes, its record names as flaky the tests that
 // failed before. A test that fails on main too blocks like any other: the Delivery Manager can allow the head.
 //
@@ -80,7 +82,8 @@ function failuresIn(text, dir, patterns) {
 }
 
 // The clone a run works in, and what it does there
-function workshop({ top, head, folder, team, env, spawn, platform }) {
+function workshop({ top, head, folder, team: given, env: outer, spawn, platform }) {
+  let [team, env] = [given, outer];
   const parent = path.join(folder, 'work');
   const logs = path.join(folder, 'log');
   fs.mkdirSync(parent, { recursive: true });
@@ -131,6 +134,8 @@ function workshop({ top, head, folder, team, env, spawn, platform }) {
     w.tree = must('the merge could not be read', git('rev-parse', 'HEAD^{tree}'));
     return true;
   };
+  // the runs from here on have this Node first in PATH, and its folder in their seal
+  w.on = (node) => { env = node.env; if (node.show) { w.node = path.join(node.bin, 'node'); team = { ...team, review_read_paths: [...(Array.isArray(team && team.review_read_paths) ? team.review_read_paths : []), node.show] }; } };
   w.at = (commit) => { must('the clone could not be checked out', git('checkout', '--quiet', '--force', '--detach', commit)); must('the clone could not be cleaned', git('clean', '-ffdxq')); };
   const minutes = RR.minutesOf(team);
   const c = { dir, runner: `${dir}.runner` };
@@ -145,7 +150,7 @@ function workshop({ top, head, folder, team, env, spawn, platform }) {
   // the same of a script of the clone that has to run outside a seal
   w.outside = (file) => {
     const log = path.join(logs, `${short(head)}.outside.log`);
-    const { r, text: said } = RR.runKept(log, spawn, { cmd: process.execPath, args: [file, T.OUTSIDE, `--runner-file=${c.runner}`] }, { cwd: dir, env: RR.sealedEnv(env, team), timeout: OUTSIDE_MINUTES * 60e3 }, () => {});
+    const { r, text: said } = RR.runKept(log, spawn, { cmd: w.node || process.execPath, args: [file, T.OUTSIDE, `--runner-file=${c.runner}`] }, { cwd: dir, env: RR.sealedEnv(env, team), timeout: OUTSIDE_MINUTES * 60e3 }, () => {});
     const late = Boolean(r.error && r.error.code === 'ETIMEDOUT');
     if (r.status !== 0 && !late && !roomFor()) throw new Stop('cannot', 'the disk is full');
     const why = late ? `stopped after ${OUTSIDE_MINUTES} minutes` : firstLine(said.trim().split('\n').pop()) || `exit ${r.status}`;
@@ -175,14 +180,14 @@ function once(w, command, label, { team, tests }) {
   if (r.late) return { ...out, ok: false, why: `stopped after ${w.minutes} minutes (team.json test_timeout_minutes)` };
   if (r.code === 0) {
     if (tests && report && report.ran <= 0) return { ...out, ok: false, why: 'no test ran' };
-    return { ...out, why: tests && !report ? 'how many tests ran could not be read from its output' : null };
+    return { ...out, why: tests && !report ? T.NO_COUNT : null };
   }
   const found = failuresIn(r.text, w.dir, T.namedTestsOf(team, w.dir).patterns || ['**/*']);
   return { ...out, failed: found, why: found.length ? `${found.length} failing` : `exit ${r.code}` };
 }
 
 function run(o, ctx) {
-  const { env, spawn, say, team, by, top, folder, queue, platform } = ctx;
+  const { env, spawn, say, root, team, by, top, folder, queue, platform } = ctx;
   const ask = (...a) => { const r = spawn('git', a, { cwd: top, env: RR.cleanEnv(env), encoding: 'utf8', timeout: 60e3 }); return r.status === 0 ? String(r.stdout || '').trimEnd() : null; };
   const refuse = (why) => { say(`check: refused: ${why}. Nothing was run.`); return 2; };
   const tip = ask('rev-parse', '--verify', '--quiet', 'HEAD^{commit}');
@@ -196,7 +201,7 @@ function run(o, ctx) {
   const headTree = ask('rev-parse', `${head}^{tree}`);
   const w = workshop({ top, head, folder, team, env, spawn, platform });
   const began = Date.now();
-  const rec = { head, head_tree: headTree, tree: null, base: null, command: null, clock: null, result: null, ran: null, failed: [], flaky: [], why: null, note: null, seconds: 0, quick_seconds: null, by, at: null };
+  const rec = { head, head_tree: headTree, tree: null, base: null, command: null, clock: null, result: null, ran: null, failed: [], flaky: [], why: null, node: null, note: null, seconds: 0, quick_seconds: null, by, at: null };
   const seconds = (since) => Math.round((Date.now() - since) / 1000);
   let turn = null;
   let waited = 0;
@@ -210,12 +215,21 @@ function run(o, ctx) {
     const t = T.testCommandOf(w.dir, team, { platform });
     if (t.problem) throw new Stop('cannot', `${t.problem}. ${T.FIX}`);
     rec.command = t.command;
+    for (const l of RR.settingsChanged(root, team)) say(`check: ${l}`);
+    const node = require('./lib/test-node.js').pick(require('./lib/test-node.js').wantedOf(w.dir, t.command), { env, cwd: folder, spawn, platform });
+    if (node) {
+      w.on(node);
+      rec.node = { ran: node.ran, github: node.github, same: node.same };
+      rec.note = node.note;
+    }
     const known = K.read(folder).filter((r) => r.tree === w.tree && r.command === t.command).pop();
-    if (known && known.result === 'pass') {
+    // a pass on another Node does not stand in for the run that can be made on GitHub's now
+    const better = known && rec.node && rec.node.same && (known.node ? !known.node.same : known.note);
+    if (known && known.result === 'pass' && !better) {
       // the newest of all again: with another main these files may have failed since
       K.write(folder, { ...known, head, head_tree: headTree, base: w.base, by, at: new Date().toISOString() });
       say(`check: pass: these same files, merged into ${w.branch} ${short(w.base)}, already passed at ${known.at}; nothing was run again.`);
-      if (known.note) say(`check: ${known.note}`);
+      for (const l of [known.why, known.note].filter(Boolean)) say(`check: ${l}`);
       return 0;
     }
     w.sandbox();
@@ -250,10 +264,10 @@ function run(o, ctx) {
     const s = once(w, t.command, 'suite', { team, tests: true });
     rec.ran = s.ran;
     rec.clock = s.clock;
-    rec.note = s.note;
+    rec.note = rec.note || s.note;
     take(s, 'the test command');
     rec.result = 'pass';
-    rec.why = s.why || left;
+    rec.why = [s.why, left].filter(Boolean).join('; ') || null;
   } catch (err) {
     if (!(err instanceof Stop)) throw err;
     if (err.result === 'refused') { say(`check: stopped: ${err.message}. Nothing was recorded.`); return 2; }
@@ -266,7 +280,8 @@ function run(o, ctx) {
   Object.assign(rec, { tree: w.tree, base: w.base, seconds: Math.round((Date.now() - began - waited) / 1000), at: new Date().toISOString() });
   // the same files failed before: these come and go
   const before = w.tree && K.read(folder).filter((r) => r.tree === w.tree).pop();
-  if (before) rec[rec.result === 'pass' ? 'flaky' : 'failed_before'] = [...new Set([...(before.failed_before || []), ...(before.failed.length || before.result !== 'fail' ? before.failed : [before.why])])];
+  // but for what failed on another Node than this run's
+  if (before && !(rec.node && before.node && rec.node.same !== before.node.same)) rec[rec.result === 'pass' ? 'flaky' : 'failed_before'] = [...new Set([...(before.failed_before || []), ...(before.failed.length || before.result !== 'fail' ? before.failed : [before.why])])];
   // a run that could not be made says nothing against a fail
   try { if (!(before && before.result === 'fail' && rec.result === 'cannot')) K.write(folder, rec); } catch (err) { say(`check: this result could not be recorded (${firstLine(err.message)}).`); }
   if (rec.flaky.length) say(`check: failed before on these same files (flaky): ${rec.flaky.join('; ')}`);
@@ -312,7 +327,7 @@ function main(argv, { env = process.env, cwd = process.cwd(), who, spawn = spawn
     out(`check: ${short(row.head)} may be pushed without a pass: ${row.reason}. It is on record (check.js show); its review and its merge need all they needed before.`);
     return 0;
   }
-  return run(o, { env, spawn, say: out, team: me.team, by: me.instance || null, top: here, folder, queue, platform });
+  return run(o, { env, spawn, say: out, root: me.root, team: me.team, by: me.instance || null, top: here, folder, queue, platform });
 }
 
 module.exports = { main };

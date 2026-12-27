@@ -178,7 +178,7 @@ test('--dry-run prints the plan and writes nothing', () => {
   assert.match(r.out, /would run bd init --prefix acme/);
   assert.match(r.out, /builder: would prepare \(sonnet, product worktree on team\/builder\)/);
   // an empty product has no test setup: said at start, with the one-line fix
-  assert.match(r.out, /product tests: not known: no test setup found in the repository root\.\n {4}Set it once: "test_command" in \.delivery\/team\/team\.json/);
+  assert.match(r.out, /product tests: not known: no test setup found in the repository root\.\n {4}Set it once \(the Delivery Manager or the owner\): team-role\.js set-test-command '<command>'/);
   assert.deepEqual(fs.readdirSync(base), []);
 });
 
