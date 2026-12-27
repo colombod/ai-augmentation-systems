@@ -12,6 +12,15 @@
 //   map.js retire <feature-id> [--repo <dir>] [--at <ref>] [--json]
 //       what retiring a feature frees: the files only it reaches (deletable with it) and the files other
 //       features reach too (retire the surface, keep the code); never a verdict on use or a deletion
+//   map.js capabilities [--check] [--repo <dir>] [--at <ref>] [--all] [--json]
+//       what the product does, by the capabilities its register declares: the files and tests of each, the
+//       files nobody claims, patterns that match nothing, listed tests that use none of their capability's
+//       files. --check exits 1 on a file nobody claims, a pattern that matches nothing or a list that is wrong
+//   map.js impact --by-capability (<path>... | --diff <base> [<head>] | --story <file>) [--all] [--json]
+//       what a change touches, by capability, in six tiers, ending with what was not seen (lib/capabilities.js)
+//   map.js relations [--repo <dir>] [--at <ref>] [--all] [--json]   which capability rests on which, one step
+//       These three are information: no gate reads them. --register <file> reads the list from that file and not
+//       from the commit, for a product or an old commit that has none of its own.
 // Every answer names the 40-hex commit it was computed at. Exit codes: 0 done; 1 refused; 2 usage.
 const fs = require('fs');
 const path = require('path');
@@ -26,11 +35,18 @@ function parse(argv) {
     else if (a === '--at') o.at = argv[++i];
     else if (a === '--json') o.json = true;
     else if (a === '--all') o.all = true;
+    else if (a === '--by-capability') o.byCapability = true;
+    else if (a === '--check') o.check = true;
+    else if (a === '--register') { o.register = argv[++i]; if (!o.register || o.register.startsWith('--')) throw new Error('--register needs a file'); }
     else if (a === '--story') o.story = argv[++i];
     else if (a === '--diff') { o.diff = [argv[++i]]; if (argv[i + 1] && !argv[i + 1].startsWith('--')) o.diff.push(argv[++i]); }
     else if (a.startsWith('--')) throw new Error(`unknown option ${a}`);
     else o.paths.push(a);
   }
+  o.capability = ['capabilities', 'relations'].includes(o.cmd) || (o.cmd === 'impact' && Boolean(o.byCapability));
+  if (o.byCapability && o.cmd !== 'impact') throw new Error('--by-capability goes with impact');
+  if (o.check && o.cmd !== 'capabilities') throw new Error('--check goes with capabilities');
+  if (o.register && !o.capability) throw new Error('--register goes with capabilities, relations and impact --by-capability');
   return o;
 }
 
@@ -50,11 +66,15 @@ function storyPaths(text) {
 function main(argv, { write = (s) => process.stdout.write(s) } = {}) {
   let o;
   try { o = parse(argv); } catch (err) { write(`map.js: ${err.message}\n`); return 2; }
-  if (!['features', 'impact', 'blind', 'retire'].includes(o.cmd)) {
-    write('usage: map.js features|impact|blind|retire [--repo <dir>] [--at <ref>] [--json] ...\n');
+  if (!['features', 'impact', 'blind', 'retire', 'capabilities', 'relations'].includes(o.cmd)) {
+    write('usage: map.js features|impact|blind|retire|capabilities|relations [--repo <dir>] [--at <ref>] [--json] ...\n');
     return 2;
   }
   const repo = path.resolve(o.repo);
+  if (o.capability) {
+    const readText = (f) => { try { return fs.readFileSync(path.resolve(f), 'utf8'); } catch (err) { throw new Error(`cannot read ${f}`); } };
+    return require('./lib/capabilities.js').main(o, repo, write, { storyPaths, readText });
+  }
   let map;
   try {
     const base = o.diff ? o.diff[0] : o.at;

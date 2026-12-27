@@ -1,0 +1,315 @@
+// scripts/capabilities.test.js — the map by capability (lib/capabilities.js, lib/code-names.js, map.js capabilities,
+// impact --by-capability, relations), on a made-up shop: what the product does, what a change touches of it, in order,
+// and always what was not seen. Run with: node scripts/testing/run-tests.js scripts/capabilities.test.js
+require('./testing/role-env.js').clearRoleEnv();
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { execFileSync } = require('child_process');
+const M = require('./map.js');
+const C = require('./lib/codemap.js');
+const F = require('./lib/features.js');
+const N = require('./lib/code-names.js');
+
+// spelled so that this repository's own link check skips the made-up shop's code
+const REQ = ['req', 'uire'].join('');
+const REG = 'shop/.delivery/features.json';
+
+const CAPS = () => ({
+  features: [{ id: 'old', name: 'Old', anchors: ['shop/src/pay/pay.js'] }],
+  draft: 'not confirmed yet',
+  capabilities: [
+    { id: 'pay', area: 'buy', name: 'You pay for a basket', anchors: ['shop/src/pay/**', 'shop/src/both.js'], tests: ['shop/test/pay.test.js'] },
+    { id: 'refund', area: 'buy', name: 'You get your money back', anchors: ['shop/src/refund.js', 'shop/src/both.js'], tests: ['shop/test/refund.test.js'] },
+    { id: 'report', area: 'run', name: 'You see what was sold', anchors: ['shop/src/report.js', 'shop/skills/report/**'], tests: ['shop/test/report.test.js'] },
+    { id: 'print', area: 'run', name: 'You print a receipt', anchors: ['shop/src/print.js'], tests: ['shop/test/print.test.js'] },
+  ],
+  shared: { anchors: ['shop/src/lib/**', 'shop/roles/clerk.md'], tests: ['shop/test/money.test.js'] },
+  proving: { anchors: ['shop/test/run-all.js'], tests: [] },
+  none: ['shop/.claude-plugin/plugin.json', 'shop/README.md', 'shop/.delivery/**'],
+});
+const MONEY = [`const R = ${REQ}('./rates.js');`, '// the smallest coin', 'const COIN = 1;', '', 'function round(x) {', '  return Math.round(x / COIN) * COIN;', '}',
+  '', 'function show(x) {', '  return `£${x}`;', '}', '', 'function total(xs) {', '  return round(xs.reduce((a, b) => a + b, 0));', '}', '', 'module.exports = { round, show, total };', ''].join('\n');
+const FILES = () => ({
+  'shop/.claude-plugin/plugin.json': '{"name":"shop"}',
+  [REG]: JSON.stringify(CAPS(), null, 2),
+  'shop/README.md': '# Shop\n',
+  'shop/src/lib/money.js': MONEY,
+  'shop/src/lib/rates.js': 'module.exports = { vat: 20 };\n',
+  'shop/src/lib/log.js': `const { show } = ${REQ}('./money.js');\nmodule.exports = { log: (x) => show(x) };\n`,
+  'shop/src/pay/pay.js': `const M = ${REQ}('../lib/money.js');\nmodule.exports = { pay: (xs) => M.total(xs) };\n`,
+  'shop/src/both.js': 'module.exports = { x: 1 };\n',
+  'shop/src/refund.js': `const { round } = ${REQ}('./lib/money.js');\nmodule.exports = { refund: (x) => -round(x) };\n`,
+  'shop/src/report.js': `const { show } = ${REQ}('./lib/money.js');\nconst P = ${REQ}('./pay/pay.js');\nmodule.exports = { report: () => show(P.pay([1])) };\n`,
+  'shop/src/print.js': `const L = ${REQ}('./lib/log.js');\nmodule.exports = { print: () => L.log(1) };\n`,
+  'shop/skills/report/SKILL.md': '# Report\nRun `node ${CLAUDE_PLUGIN_ROOT}/src/report.js`.\n',
+  'shop/roles/clerk.md': '# Clerk\nYou may run `src/pay/pay.js` and `src/refund.js` and nothing else, on every day of the week.\n',
+  'shop/test/pay.test.js': `${REQ}('../src/pay/pay.js');\n`,
+  'shop/test/refund.test.js': `${REQ}('../src/refund.js');\n${REQ}('../src/pay/pay.js');\n`,
+  'shop/test/report.test.js': `${REQ}('../src/report.js');\n`,
+  'shop/test/print.test.js': "const run = (f) => f; run('print.js');\n",
+  'shop/test/money.test.js': `${REQ}('../src/lib/money.js');\n`,
+  'shop/test/run-all.js': '',
+  'elsewhere/notes.js': '',
+});
+
+function repo(files = FILES()) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cap-fx-'));
+  const g = (...a) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { cwd: dir, encoding: 'utf8' }).trim();
+  g('init', '-q', '-b', 'main');
+  // a null body removes the file; a function edits what is there
+  const commit = (change) => {
+    for (const [p, body] of Object.entries(change)) {
+      const f = path.join(dir, p);
+      if (body === null) { fs.rmSync(f); continue; }
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, typeof body === 'function' ? body(fs.readFileSync(f, 'utf8')) : body);
+    }
+    g('add', '-A'); g('commit', '-q', '--allow-empty', '-m', 'x');
+    return g('rev-parse', 'HEAD');
+  };
+  const base = commit(files);
+  return { dir, g, base, commit };
+}
+const run = (dir, ...args) => { let out = ''; const code = M.main([...args, '--repo', dir], { write: (s) => { out += s; } }); return { code, out }; };
+const json = (dir, ...args) => JSON.parse(run(dir, ...args, '--json').out);
+const touch = (fx, change) => { const head = fx.commit(change); return { head, ...json(fx.dir, 'impact', '--by-capability', '--diff', fx.base, head) }; };
+const ids = (l) => l.map((x) => x.id);
+const withReg = (f) => { const r = CAPS(); f(r); return JSON.stringify(r, null, 2); };
+
+test('capabilities: what the product does, its files and tests, and everything the list leaves out', () => {
+  const fx = repo();
+  const s = json(fx.dir, 'capabilities');
+  assert.equal(s.sha, fx.base, 'the commit is named');
+  assert.equal(s.draft, 'not confirmed yet');
+  assert.deepEqual(s.capabilities.map((c) => [c.id, c.files.length, c.tests.length]), [['pay', 2, 1], ['refund', 2, 1], ['report', 2, 1], ['print', 1, 1]]);
+  assert.deepEqual(s.several, [{ file: 'shop/src/both.js', capabilities: ['pay', 'refund'] }]);
+  assert.deepEqual([s.unclaimed, s.dead, s.problems, s.ok], [[], [], [], true]);
+  assert.equal(s.counts.outside, 1, 'a file beside the product is not the list\'s to claim');
+  // a test another capability lists uses this one's file; a test that only names a script uses it
+  assert.deepEqual(s.capabilities[0].otherTests, ['shop/test/refund.test.js']);
+  assert.deepEqual(s.capabilities.flatMap((c) => c.idleTests), []);
+  assert.equal(run(fx.dir, 'capabilities', '--check').code, 0);
+  assert.match(run(fx.dir, 'capabilities').out, /DRAFT: not confirmed yet/);
+
+  fx.commit({ 'shop/src/new.js': '', 'shop/test/print.test.js': '// nothing of the printer\n' });
+  let bad = run(fx.dir, 'capabilities', '--check');
+  assert.equal(bad.code, 1);
+  assert.match(bad.out, /Files nobody claims \(1\):\n {2}shop\/src\/new\.js/);
+  assert.match(bad.out, /Listed tests that use none of their capability's files \(1\):\n {2}print: shop\/test\/print\.test\.js/);
+  assert.equal(run(fx.dir, 'capabilities').code, 0, 'without --check it is information');
+  // a file that moves leaves a pattern that matches nothing
+  fx.commit({ 'shop/src/new.js': null, 'shop/src/refund.js': null });
+  bad = run(fx.dir, 'capabilities', '--check');
+  assert.deepEqual([bad.code, /Patterns that match nothing \(1\):\n {2}refund: shop\/src\/refund\.js/.test(bad.out), /nobody claims \(0\)/.test(bad.out)], [1, true, true]);
+  // the list itself
+  const fy = repo({ ...FILES(), [REG]: withReg((r) => { r.capabilities.push({ id: 'pay', name: 'again', anchors: ['shop/src/**'] }, { name: 'no id' }, { id: 'odd', name: 'Odd', anchors: 'shop/src/print.js', tests: { a: 1 } }); }) });
+  const p = json(fy.dir, 'capabilities').problems;
+  assert.deepEqual([p.length, run(fy.dir, 'capabilities', '--check').code], [3, 1]);
+  assert.match(p.join('\n'), /two capabilities are called pay[\s\S]*no id[\s\S]*odd: tests is not a list/);
+});
+
+test('a product without a list is told so, never that nothing is affected', () => {
+  const without = JSON.stringify({ features: CAPS().features });
+  for (const [reg, why] of [[without, /names no capabilities/], [JSON.stringify({ capabilities: [] }), /names no capabilities/], [null, /there is no \.delivery\/features\.json/], ['{', /cannot be read/]]) {
+    const files = FILES(); if (reg === null) delete files[REG]; else files[REG] = reg;
+    const fx = repo(files);
+    fx.commit({ 'shop/src/refund.js': 'x\n' });
+    for (const args of [['capabilities'], ['relations'], ['impact', '--by-capability', 'shop/src/refund.js'], ['impact', '--by-capability', '--diff', fx.base]]) {
+      const r = run(fx.dir, ...args);
+      assert.equal(r.code, 1, args.join(' '));
+      assert.match(r.out, why);
+      assert.match(r.out, /no list of capabilities[\s\S]*not "nothing affected"/);
+      assert.equal(json(fx.dir, ...args).error, 'no-capabilities');
+    }
+  }
+  // the first change that brings the list is read with it, and says so
+  const fx = repo({ ...FILES(), [REG]: without });
+  const r = touch(fx, { [REG]: JSON.stringify(CAPS()), 'shop/src/refund.js': (t) => t.replace('-round', '- round') });
+  assert.deepEqual([ids(r.changed), /the base has none/.test(r.register)], [['refund'], true]);
+  // a list from outside the commit
+  const list = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cap-reg-')), 'list.json');
+  fs.writeFileSync(list, JSON.stringify({ ...CAPS(), root: 'shop/' }));
+  const o = json(fx.dir, 'impact', '--by-capability', 'src/print.js', '--at', fx.base, '--register', list);
+  assert.deepEqual([ids(o.changed), o.register], [['print'], list]);
+  assert.match(run(fx.dir, 'capabilities', '--register', `${list}.gone`).out, /cannot read/);
+});
+
+test('impact by capability: six tiers in order, each with its files, and at the end what was not seen', () => {
+  const fx = repo();
+  const head = fx.commit({
+    'shop/src/pay/pay.js': (t) => t.replace('M.total(xs)', 'M.total(xs) + 0'),
+    'shop/test/pay.test.js': (t) => `${t}//\n`,
+    'shop/test/print.test.js': (t) => `${t}//\n`,
+    'shop/roles/clerk.md': (t) => t.replace('src/refund.js', 'src/refund.js now'),
+    'shop/src/lib/rates.js': 'module.exports = { vat: 21 };\n',
+    'shop/test/run-all.js': '//\n',
+    'shop/src/lost.js': '',
+    'shop/README.md': '# The shop\n',
+    'elsewhere/notes.js': '//\n',
+  });
+  const args = ['impact', '--by-capability', '--diff', fx.base, head];
+  const { code, out } = run(fx.dir, ...args);
+  assert.equal(code, 0);
+  assert.match(out, new RegExp(`^Impact by capability at ${head} against ${fx.base}: at least 1 of 4 capabilities changed, by 9 files\n`));
+  const heads = ['1. Changed (1)', '2. Only its tests changed (1)', '3. Named by the changed words of a shared brief', '4. Shared ground changed (1)', 'Rests on what changed, one step, not followed further (1)', '5. The proving tools changed (1)', '6. Not seen'];
+  assert.deepEqual(heads.map((h) => out.indexOf(h)), heads.map((h) => out.indexOf(h)).filter((i) => i >= 0).sort((a, b) => a - b), out);
+  assert.match(out.trimEnd().split('\n').pop(), /never read: sessions, hooks, services/);
+  const r = json(fx.dir, ...args);
+  assert.deepEqual(r.changed, [{ id: 'pay', name: 'You pay for a basket', files: ['shop/src/pay/pay.js'], tests: ['shop/test/pay.test.js'] }]);
+  assert.deepEqual([ids(r.testsChanged), r.shared, r.proving, r.notSeen.unclaimed, r.notSeen.documents, r.notSeen.outside], [['print'], ['shop/src/lib/rates.js'], ['shop/test/run-all.js'], ['shop/src/lost.js'], ['shop/README.md'], ['elsewhere/notes.js']]);
+  assert.deepEqual([r.tests.whole, r.tests.files.length], [true, 5], 'the proving tools changed: the whole suite');
+  // no changed file is left out of the answer
+  for (const f of C.git(fx.dir, ['diff', '--name-only', fx.base, head]).trim().split('\n')) assert.ok(out.includes(f), `${f} is nowhere in the answer`);
+  // every tier is printed, also when it is empty, and asked from a folder inside the repository the answer is the same
+  const none = run(fx.dir, 'impact', '--by-capability', '--diff', head, head).out;
+  assert.match(none, /0 of 4[\s\S]*1\. Changed \(0\): none[\s\S]*5\. The proving tools changed \(0\): none[\s\S]*6\. Not seen\n {3}files nobody claims: 0\n[\s\S]*never read/);
+  assert.equal(run(path.join(fx.dir, 'shop', 'src'), ...args).out, out);
+});
+
+test('impact by capability: whose a file is, when it goes, is shared by two, or is no behaviour at all', () => {
+  // a file of two capabilities names both; documents, the version and the list name none
+  assert.deepEqual(ids(touch(repo(), { 'shop/src/both.js': '//\n' }).changed), ['pay', 'refund']);
+  const quiet = touch(repo(), { 'shop/README.md': 'pay.js\n', 'shop/.claude-plugin/plugin.json': '{"name":"shop","version":"2"}' });
+  assert.deepEqual([quiet.changed, quiet.testsChanged, quiet.named, quiet.restsOn, quiet.atLeast, quiet.notSeen.documents.length, quiet.tests.files], [[], [], [], [], false, 2, []]);
+  // tests alone are not a change of behaviour
+  const t = touch(repo(), { 'shop/test/refund.test.js': '//\n' });
+  assert.deepEqual([ids(t.changed), ids(t.testsChanged), t.tests.files], [[], ['refund'], ['shop/test/refund.test.js']]);
+  // a deleted file counts where it stood, also when the change takes it off the list, and who used it is named
+  const gone = touch(repo(), { 'shop/src/pay/pay.js': null, [REG]: withReg((r) => { r.capabilities.shift(); }) });
+  assert.deepEqual([ids(gone.changed), ids(gone.restsOn), gone.notSeen.unclaimed], [['pay'], ['report'], []]);
+  // a change cannot take a file out of its own answer
+  const hidden = touch(repo(), { 'shop/src/refund.js': '//\n', [REG]: withReg((r) => { r.capabilities[1].anchors = ['shop/src/both.js']; r.none.push('shop/src/refund.js'); }) });
+  assert.deepEqual(ids(hidden.changed), ['refund']);
+  // a new file is claimed by the list that comes with it; a new file nobody claims makes the count a least one
+  const added = touch(repo(), { 'shop/src/gift.js': '', 'shop/src/x.js': '', [REG]: withReg((r) => { r.capabilities.push({ id: 'gift', name: 'You give a card', anchors: ['shop/src/gift.js'] }); }) });
+  assert.deepEqual([ids(added.changed), added.atLeast, added.notSeen.unclaimed, added.capabilities], [['gift'], true, ['shop/src/x.js'], 5]);
+  // a test beside the code is the capability's test
+  const beside = touch(repo(), { 'shop/src/pay/card.test.js': '' });
+  assert.deepEqual([ids(beside.changed), ids(beside.testsChanged)], [[], ['pay']]);
+});
+
+test('impact by capability of paths and of a story: files not written yet, and paths that fit several', () => {
+  const fx = repo();
+  const story = path.join(fx.dir, 'story.md');
+  fs.writeFileSync(story, '# S\n\n## Files and modules\n\n| File | Action |\n|---|---|\n| `src/refund.js` | change |\n| `shop/src/pay/card.js` | create |\n| `shop/src/tax.js` | create |\n| `shop/src/print.js` | read only |\n');
+  const r = json(fx.dir, 'impact', '--by-capability', '--story', story);
+  assert.deepEqual([r.base, ids(r.changed), r.notSeen.planned, r.notSeen.unclaimed], [null, ['pay', 'refund'], ['shop/src/pay/card.js', 'shop/src/tax.js'], ['shop/src/tax.js']]);
+  const p = json(fx.dir, 'impact', '--by-capability', './src/lib/money.js', 'shop/roles/clerk.md');
+  assert.deepEqual([p.shared, ids(p.restsOn)], [['shop/src/lib/money.js'], ['pay', 'refund', 'report']], 'no diff: by file');
+  assert.deepEqual([p.notSeen.readWhole, p.notSeen.briefsNamingNothing], [['shop/src/lib/money.js'], ['shop/roles/clerk.md']]);
+  fx.commit({ 'elsewhere/src/refund.js': '' });
+  assert.deepEqual(json(fx.dir, 'impact', '--by-capability', 'src/refund.js').notSeen.ambiguous, [{ path: 'src/refund.js', candidates: ['elsewhere/src/refund.js', 'shop/src/refund.js'] }]);
+  for (const bad of [['impact', '--by-capability'], ['features', '--by-capability'], ['impact', '--check', 'x'], ['blind', '--register', 'x'], ['capabilities', '--register']]) assert.equal(run(fx.dir, ...bad).code, 2, bad.join(' '));
+  assert.equal(run(fx.dir, 'impact', '--by-capability', '--diff', 'nowhere').code, 1);
+});
+
+test('rests on it: by function, one step, and by the whole file where the function cannot be told', () => {
+  const MON = 'shop/src/lib/money.js';
+  const rest = (change, files = FILES()) => { const r = touch(repo(files), { [MON]: change }); return { ids: ids(r.restsOn), by: r.restsOn.flatMap((x) => x.by), whole: r.notSeen.readWhole, users: r.notSeen.sharedUsers }; };
+  // show changed: report uses it, pay (total) and refund (round) do not; print uses it through the log, which is said
+  const show = rest((t) => t.replace('£', '€'));
+  assert.deepEqual(show.ids, ['report']);
+  assert.deepEqual(show.by, [{ file: MON, names: ['show'], user: 'shop/src/report.js', line: 1 }]);
+  assert.deepEqual([show.whole, show.users], [[], ['shop/src/lib/log.js']]);
+  // round changed: total calls it, so pay rests on it too; a constant reaches both the same way
+  assert.deepEqual(rest((t) => t.replace('Math.round', 'Math.floor')).ids, ['pay', 'refund']);
+  assert.deepEqual(rest((t) => t.replace('COIN = 1', 'COIN = 5')).ids, ['pay', 'refund']);
+  // a comment changes no function; a name taken off the list, or standing for another, does
+  assert.deepEqual(rest((t) => t.replace('smallest', 'least')).ids, []);
+  assert.deepEqual(rest((t) => t.replace('round, show, total }', 'round, total }')).ids, ['report']);
+  assert.deepEqual(rest((t) => t.replace('show, total }', 'show: round, total }')).ids, ['report']);
+  assert.deepEqual(rest((t) => t.replace(/function show[\s\S]*?\n\}\n/, '').replace('show, ', '')).ids, ['report'], 'a function taken out');
+  // a line that belongs to no declaration, or a file whose brackets do not come out even: the whole file
+  for (const odd of [(t) => t.replace('module.exports', 'round.exact = true;\nmodule.exports'), (t) => `${t}/* never closed\n`, (t) => t.replace('module.exports = { round, show, total };', 'module.exports = make();')]) {
+    const r = rest(odd);
+    assert.deepEqual([r.ids, r.whole], [['pay', 'refund', 'report'], [MON]]);
+    assert.ok(r.by.every((b) => b.names === null));
+  }
+  // a user that passes the module on whole, reads it by a name made at run time, or takes a name not seen in the list
+  for (const use of ['f(M)', 'M[k]', '({ ...M })', 'M.later()', '{ const x = M; }']) assert.deepEqual(rest((t) => t.replace('£', '€'), { ...FILES(), 'shop/src/pay/pay.js': `const M = ${REQ}('../lib/money.js');\nM.total; ${use};\n` }).ids, ['pay', 'report'], use);
+  // the file's own users are capabilities, not their tests
+  assert.equal(show.by.some((b) => /test/.test(b.user)), false);
+  // the tests of what rests on it are asked, and those of the shared ground
+  assert.deepEqual(touch(repo(), { [MON]: (t) => t.replace('£', '€') }).tests.files, ['shop/test/money.test.js', 'shop/test/report.test.js']);
+});
+
+test('a shared brief names only the commands and skills its changed words hold', () => {
+  const brief = (f) => { const r = touch(repo(), { 'shop/roles/clerk.md': f }); return [r.named.map((x) => [x.id, x.by[0].words]), r.notSeen.briefsNamingNothing.length, ids(r.changed)]; };
+  // one long line names pay.js and refund.js; the word changed beside them is neither
+  assert.deepEqual(brief((t) => t.replace('every day', 'any day')), [[], 1, []]);
+  assert.deepEqual(brief((t) => t.replace('`src/refund.js`', '`src/print.js`')), [[['refund', ['src/refund.js']], ['print', ['src/print.js']]], 0, []]);
+  assert.deepEqual(brief((t) => t.replace('nothing else', '/shop:report')), [[['report', ['/shop:report']]], 0, []]);
+  // a longer name that ends the same is another file
+  assert.deepEqual(brief((t) => t.replace('nothing else', 'reprint.js')), [[], 1, []]);
+  // removed whole, every word of it changed
+  assert.deepEqual(brief(null)[0].map((x) => x[0]), ['pay', 'refund']);
+});
+
+const TS = () => ({
+  '.delivery/features.json': JSON.stringify({ features: [{ id: 'app', name: 'App', anchors: ['src/app.ts'] }], capabilities: [
+    { id: 'app', name: 'You see the rooms', anchors: ['src/app.ts'], tests: ['test/app.test.ts'] },
+    { id: 'rooms', name: 'Rooms are kept', anchors: ['src/rooms.ts', 'src/view.tsx'], tests: ['test/rooms.test.ts'] },
+    { id: 'store', name: 'Kept on disk', anchors: ['src/store.ts'] }], none: ['.delivery/**'] }),
+  'src/app.ts': "import { list, type Room } from './rooms.js';\nimport V from './view.js';\nexport const app = (r: Room) => [list(r), V];\n",
+  'src/rooms.ts': "import * as S from './store.js';\nexport interface Room { name: string }\nexport function list(r: Room) {\n  return S.read()! / 2;\n}\nexport function drop() {\n  return 1;\n}\n",
+  'src/view.tsx': 'export default function View() {\n  return 1;\n}\n',
+  'src/store.ts': 'export const read = () => 4;\nexport const write = () => 5;\n',
+  'test/app.test.ts': "import { list } from '../src/rooms.js';\n",
+  'test/rooms.test.ts': "import { list } from '../src/rooms.js';\n",
+});
+
+test('TypeScript: ./x.js stands for x.ts, here and in no gate', () => {
+  const fx = repo(TS());
+  const s = json(fx.dir, 'capabilities');
+  assert.deepEqual(s.capabilities.map((c) => [c.id, c.idleTests, c.otherTests]), [['app', ['test/app.test.ts'], []], ['rooms', [], ['test/app.test.ts']], ['store', [], []]]);
+  const rest = (change) => touch(repo(TS()), change).restsOn.flatMap((x) => x.by.map((b) => [x.id, b.names]));
+  assert.deepEqual(rest({ 'src/rooms.ts': (t) => t.replace('/ 2', '/ 3') }), [['app', ['list']]]);
+  assert.deepEqual(rest({ 'src/rooms.ts': (t) => t.replace('return 1', 'return 2') }), []);
+  assert.deepEqual(rest({ 'src/rooms.ts': (t) => t.replace('name: string', 'name: number') }), [['app', ['list', 'Room']]]);
+  assert.deepEqual(rest({ 'src/view.tsx': (t) => t.replace('1', '2') }), [['app', ['default']]]);
+  assert.deepEqual([rest({ 'src/store.ts': (t) => t.replace('4', '6') }), rest({ 'src/store.ts': (t) => t.replace('5', '6') })], [[['rooms', ['read']]], []]);
+  // the map the gates read, and the old answer, see what they saw
+  assert.deepEqual([...C.buildMap(fx.dir, 'HEAD').edges].filter(([f]) => f.startsWith('src/')).flatMap(([, e]) => e), []);
+  assert.deepEqual(json(fx.dir, 'impact', 'src/rooms.ts').reached, []);
+});
+
+test('the list changes no answer the gates read', () => {
+  // a workflow names the register, which now names nearly every file
+  const wf = { '.github/workflows/ci.yml': 'name: ci\non: push\nenv:\n  LIST: shop/.delivery/features.json\n' };
+  const old = JSON.stringify({ features: CAPS().features }, null, 2);
+  const answers = [old, JSON.stringify(CAPS(), null, 2)].map((reg) => {
+    const map = C.buildMap(repo({ ...FILES(), ...wf, [REG]: reg }).dir, 'HEAD');
+    const feats = F.featuresOf(map);
+    return map.files.map((f) => F.impact(map, feats, [f]).reached.map((x) => [x.id, x.hops, x.via]));
+  });
+  assert.deepEqual(answers[1], answers[0]);
+  assert.ok(answers[0].flat().some((x) => x[0] === 'ci:ci' && x[1] === 2), 'the old key is still a tie');
+});
+
+test('relations: which capability rests on which, one step, with file and line', () => {
+  const fx = repo();
+  const r = json(fx.dir, 'relations');
+  assert.deepEqual(r.ties, [{ id: 'report', on: 'pay', by: [{ from: 'shop/src/report.js', line: 2, to: 'shop/src/pay/pay.js', kind: 'require' }] }]);
+  assert.deepEqual([r.sha, r.mutual, r.shared.map((x) => [x.file, x.capabilities])], [fx.base, [], [['shop/src/lib/money.js', ['pay', 'refund', 'report']], ['shop/src/lib/log.js', ['print']]]]);
+  fx.commit({ 'shop/src/pay/pay.js': (t) => `${t}${REQ}('../report.js');\n` });
+  const { out } = run(fx.dir, 'relations');
+  assert.match(out, /report rests on pay\n[\s\S]*On each other: pay and report\n[\s\S]*Not seen: never read/);
+});
+
+test('reading the shape of code: strings, templates and expressions hide nothing and invent nothing', () => {
+  const src = ['#!/usr/bin/env node', "const a = /[/'\"`]/.test('x') ? 4 / 2 : `\nfunction no() {}\n${b('}')}`;", 'function b(x) { return /}/ && x; }', '/*', 'function no2() {}', '*/',
+    'const { c, d: e } = b, f = 2;', 'class G { m() { return this.b; } }', "'use strict';", 'if (require.main === module) { b(); }', 'module.exports = { a, bee: b, G, m(x) { return f; } };', ''].join('\n');
+  const an = N.analyse(src);
+  assert.deepEqual(an.regions.map((r) => [r.kind, r.names.join()]), [['decl', 'a'], ['decl', 'b'], ['decl', 'c,d,e,f'], ['decl', 'G'], ['none', ''], ['none', ''], ['exports', '']]);
+  assert.deepEqual([...an.exports.keys()], ['a', 'bee', 'G', 'm']);
+  assert.equal(N.mask(src).code.length, src.length);
+  // a change of b reaches a (it calls b inside a template), bee and m through c, d, e, f; not G, whose `this.b` is a property
+  const line = src.split('\n').findIndex((l) => l.startsWith('function b')) + 1;
+  assert.deepEqual([...N.changedNames(src, src, { before: [[line, line]], after: [] }).names], ['a', 'bee', 'm']);
+  const code = `// ${REQ}('./m.js').no\nconst x = ${REQ}('./m.js').yes;\nconst { p, q: z } = ${REQ}('./m.js');\n`;
+  assert.deepEqual([...N.usedNames(code, (s) => s === './m.js')], ['yes', 'p', 'q']);
+  assert.equal(N.usedNames(`${REQ}('./other.js');`, (s) => s === './m.js'), null);
+});
