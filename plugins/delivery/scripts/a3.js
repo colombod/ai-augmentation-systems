@@ -124,8 +124,8 @@ function sameBuildProblem(root, fail, pass, bead) {
 // { why }. It is the step's command, match, match mode or as_role, from the run_steps run-record stamps.
 // A reworded pass rule, an added step with no command or a step whose command was dropped is no such
 // change. A row from before run_steps is read from its capture, which names one step and the command it
-// ran: verify-run writes them first, and the row pins the capture's bytes by its sha256, so a capture
-// changed since does not count. Both rows are read the same way, or not at all.
+// ran and what it looked for: verify-run writes them first, and the row pins the capture's bytes by its
+// sha256, so a capture changed since does not count. Both rows are read the same way, or not at all.
 function stepChange(root, a, b) {
   if (a.run_steps && b.run_steps) {
     const before = new Map(a.run_steps);
@@ -134,7 +134,19 @@ function stepChange(root, a, b) {
   const ca = capturedStep(root, a); const cb = capturedStep(root, b);
   if (ca.why || cb.why) return { why: ca.why || cb.why };
   const norm = require('./reality-check.js').normCommand;
-  return { changed: ca.step === cb.step && norm(ca.command) !== norm(cb.command), from: 'capture' };
+  return { changed: ca.step === cb.step && (norm(ca.command) !== norm(cb.command) || ca.match !== cb.match || Boolean(ca.mode && cb.mode && ca.mode !== cb.mode)), from: 'capture' };
+}
+// The match in a capture's header, which verify-run writes under the criterion line: { match, mode }, mode
+// null where the capture names none (the two older forms of the line). What the command printed follows
+// the header and is never read.
+function capturedMatch(fromCriterion) {
+  const header = fromCriterion.split('\n--- stdout ---')[0];
+  const line = /\n(match[ :][\s\S]*?)(?=\nas role: |\ndry run: |\nresult: |$)/.exec(header);
+  const text = line ? line[1].trimEnd() : 'match: none';
+  const m = /^match(?: \((regex|literal)\): | \(stored before modes, text or pattern\): |: )([\s\S]*)$/.exec(text);
+  if (!m || text === 'match: none') return { match: null, mode: null };
+  const slashed = m[1] === 'regex' || text.startsWith('match: ');
+  return { match: slashed ? m[2].replace(/^\/([\s\S]*)\/$/, '$1') : m[2], mode: m[1] || null };
 }
 function capturedStep(root, row) {
   const cap = row.capture || {};
@@ -152,7 +164,7 @@ function capturedStep(root, row) {
   const cmd = /^\$ ([\s\S]*?)\nsha: /.exec(text);
   const step = /^criterion: (\d+) step (\d+)$/m.exec(text);
   if (!cmd || !step || Number(step[1]) !== Number(row.criterion)) return { why: `the capture of ${row.id} does not name the command it ran for criterion ${row.criterion}` };
-  return { command: cmd[1], step: Number(step[2]) };
+  return { command: cmd[1], step: Number(step[2]), ...capturedMatch(text.slice(step.index)) };
 }
 
 // the runs gh lists for the product's main: { runs, repo, branch } or { unavailable }
