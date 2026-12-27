@@ -498,7 +498,7 @@ function setDeploy(projectRoot, words, { services, like, dryRun, clone = false, 
   if (!whole) {
     // one word is a whole script (./deploy.sh); a program's name alone would hold everything it does
     if (!/\s/.test(w) && !/\/|\.(?:sh|js|py|ps1)$/.test(w)) return refuse('words', `"${w}" is a bare program name; add the words that make it a deploy`);
-    if (!like || !D.deploysIn(like, [entry]).length) return refuse('like', `"${entry.words}"${list.length ? ` with services ${list.join(', ')}` : ''} does not match ${like ? 'that command, so it would never be checked' : 'anything: give --like, a real deploy command of this project'}`);
+    if (!like || !D.deploysIn(like, [entry]).length) return refuse('like', D.unmatched(entry, like));
   }
   const { team, hosts } = readTeam(projectRoot);
   const next = whole ? w : [...(Array.isArray(team.deploy_command) ? team.deploy_command.filter((e) => e.words !== entry.words) : []), entry];

@@ -2,7 +2,8 @@
 // command line holds one. The value is a list of { words, services? }, or "merge" (merging is the deploy, and the merge
 // gate holds it) or "none". The role gate asks before a deploy whether the owner's pause holds (hooks/scripts/role-gate.js).
 // A match: a call whose program has the first word's name and whose other words follow in order, whatever stands between.
-// npx <program> is read as the program, a shell running a script as the script; a dry run is no deploy. With services
+// npx <program> is read as the program, a shell running a script as the script, and so is the name after a
+// shell -c whose text is not written out (sh -c "$s" scripts/update.sh); a dry run is no deploy. With services
 // named, a call that names other ones only is no deploy. It reads the command as written: it prevents a mistake, not intent.
 const path = require('path');
 
@@ -33,8 +34,19 @@ function deploysIn(command, list) {
   const { readCalls, lineOf } = require('../../hooks/scripts/gate-commands.js');
   const { dryRun } = require('./check-command.js');
   if (/^dry/i.test(dryRun({ command }) || '')) return []; // DRY_RUN=1 in front
-  const calls = readCalls(command).calls.filter((words) => !dryRun({ command: lineOf(words) }));
+  const read = readCalls(command);
+  const calls = [...read.calls, ...read.handed].filter((words) => !dryRun({ command: lineOf(words) }));
   return list.filter((e) => calls.some((words) => matches(words, e)));
+}
+// why --like does not show that the words are held, for set-deploy to say: only what is certain, with no cause guessed
+// and no line that passes when given back, which would leave the real deploy unheld
+function unmatched(entry, like) {
+  const { readCalls } = require('../../hooks/scripts/gate-commands.js');
+  const [fetched] = readCalls(entry.words).handed;
+  if (fetched) return `the words are the script's name: give '${fetched[0]}' as the words, and as --like the line the project really types`;
+  if (!like) return 'no --like was given: give --like, the line the project really types to deploy';
+  if (entry.services && deploysIn(like, [{ words: entry.words }]).length) return `that line starts only services other than ${entry.services.join(', ')}, so it would not be checked: change --services`;
+  return 'The words do not match that line, so a deploy typed that way would not be checked. --like is the line the project really types (not a dry run); give as words the program or script it runs and the words that follow, in the order they stand. If it still does not match, type the deploy as a plain command, `sh <script> <arguments>`, and name the script.';
 }
 // whether team.json's value is one of the forms above
 const valid = (v) => v === 'merge' || v === 'none' || (Array.isArray(v) && v.length > 0 && v.every((e) => e && typeof e.words === 'string' && e.words.trim() && !/[\r\n]/.test(e.words)
@@ -42,4 +54,4 @@ const valid = (v) => v === 'merge' || v === 'none' || (Array.isArray(v) && v.len
 // how a role names it, for the texts that ask for it
 const how = (root) => `${require('./reviews.js').cmd('team-role.js', "set-deploy '<words>' [--services a,b] --like '<a real deploy command>'", root)} (--services where other services are started with the same words; \`set-deploy merge\` when merging is the deploy, \`set-deploy none\` when there is none)`;
 
-module.exports = { deploysIn, valid, how };
+module.exports = { deploysIn, unmatched, valid, how };

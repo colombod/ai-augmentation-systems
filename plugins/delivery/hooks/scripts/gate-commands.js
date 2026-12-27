@@ -234,20 +234,24 @@ const HERE_WORD = new RegExp(`<<${HERE}(\\d+)`, 'g');
 // `--assignee ""` means.
 const KEEP = '\u0001';
 const grammar = (words) => L.stripGrammar(words.map((w) => (w === '' || (/[)}]$/.test(w) && !/^[)}]+$/.test(w)) ? w + KEEP : w))).map((w) => (w.endsWith(KEEP) ? w.slice(0, -1) : w));
-// what a shell call runs: { script } for -c, { file } for a script file, neither when it reads its input (-s too)
+// a -c text that is nothing but variables and substitutions: what it runs is not written in the line
+const UNWRITTEN = /^(?:\s*\$(?:\{\w+\}|\w+|[@*]))+\s*$/;
+// what a shell call runs: { script, rest: the words after it, noexec: -n } for -c, { file } for a script file, neither when it reads its input (-s too)
 function shellArgs(words) {
   let i = 1;
   let c = false;
   let input = false;
+  let noexec = false;
   for (; i < words.length && /^[-+]./.test(words[i]); i++) {
     const w = words[i];
     if (w === '--') { i++; break; }
     if (w.startsWith('--')) { if (/^--(?:rcfile|init-file)$/.test(w)) i++; continue; }
     if (w[0] === '-' && w.includes('c')) c = true;
     if (w[0] === '-' && w.includes('s')) input = true;
+    if (w[0] === '-' && w.includes('n')) noexec = true;
     if (/[oO]$/.test(w)) i++;
   }
-  if (c) return { script: words[i] === undefined ? '' : words[i] };
+  if (c) return { script: words[i] === undefined ? '' : words[i], rest: words.slice(i + 1), noexec };
   return { file: !input && words[i] !== undefined && words[i] !== '-' };
 }
 
@@ -265,20 +269,23 @@ function expands(flat) {
   return false;
 }
 
-// -> { calls: [[word, ...], ...], unread, lone }: quotes and redirections taken out. lone is the one of the calls that is
+// -> { calls: [[word, ...], ...], handed, unread, lone }: handed is, for each sh, bash, dash or zsh -c whose text is
+// not written out, the words after it: the name the text is given (often the script it was read from) and its arguments.
+// They are no calls; only the deploy check reads them. In the rest: quotes and redirections taken out. lone is the one of the calls that is
 // the whole line, written as it runs (no other command, separator, comment, redirection, here-document, assignment,
 // wrapper, variable or substitution), or null. A call xargs or parallel feeds has
 // fed = true: it gets more words than are written here. A call after a cd has cds: the folders cd (or env -C) was given, in order,
 // '-' for one that is not written out; one with GIT_ variables in front has env: those. Neither is listed with the words,
 // so a call still compares as its words.
 function readCalls(command, depth = 0, from = []) {
-  if (depth > MAX_DEPTH) return { calls: [], unread: true };
+  if (depth > MAX_DEPTH) return { calls: [], handed: [], unread: true };
   const { flat, subs, bodies, comment, unread: broken } = open(String(command == null ? '' : command));
   const calls = [];
+  const handed = [];
   let unread = broken;
   let cds = from;
   const shells = [];
-  const inner = (script, at = cds) => { const r = readCalls(script, depth + 1, at); calls.push(...r.calls); if (r.unread) unread = true; };
+  const inner = (script, at = cds) => { const r = readCalls(script, depth + 1, at); calls.push(...r.calls); handed.push(...r.handed); if (r.unread) unread = true; };
   // what a shell with no script of its own reads: what its pipeline printed so far. When the pipeline holds a group or
   // a loop, which of the texts reaches it is not followed: all of them so far count.
   const every = [];
@@ -309,7 +316,9 @@ function readCalls(command, depth = 0, from = []) {
     const at = lead.some((w) => base(w) === 'env') ? lead.reduce((to, w, i) => { const m = /^(?:-C|--chdir(?:=|$))(.*)$/.exec(w); return m ? [...to, m[1] || lead[i + 1]] : to; }, cds) : cds;
     if (at.length && !/^(?:cd|pushd|popd)$/.test(words[0])) Object.defineProperty(words, 'cds', { value: at });
     if (L.SHELLS.has(name)) {
-      const { script, file } = shellArgs(words);
+      const { script, file, rest, noexec } = shellArgs(words);
+      // a shell's name there only stands in for one (sh -c "$x" sh <args>)
+      if (script !== undefined && /^(?:ba|z|da)?sh$/.test(name) && !noexec && UNWRITTEN.test(script) && rest.length && !L.SHELLS.has(base(rest[0]))) handed.push(rest);
       if (script !== undefined) inner(script, at);
       else if (file) calls.push(words); // a script file: the call, not its text
       else for (const p of own || new Set(grouped ? every : piped)) inner(p);
@@ -325,7 +334,7 @@ function readCalls(command, depth = 0, from = []) {
     if (only !== null && JSON.stringify(L.tokens(only)) === JSON.stringify(words)) lone = words;
   }
   for (const sub of subs) inner(sub);
-  return { calls, unread, lone };
+  return { calls, handed, unread, lone };
 }
 const simpleCalls = (command) => readCalls(command).calls;
 
