@@ -9,9 +9,13 @@
 // NODE_OPTIONS carries the preload into every node child process the tests spawn. File times are
 // shifted the same way (the kernel stamps them with the real clock), or every lock, cache and
 // staleness check would see each file it just wrote as months old.
+// Loaded a second time from another path (an installed copy's own, under a checkout's run) it does nothing: the clock
+// moves once.
 'use strict';
 const offset = Number(process.env.TEST_CLOCK_OFFSET_MS);
-if (process.env.TEST_CLOCK_OFFSET_MS && Number.isFinite(offset)) {
+const MOVED = Symbol.for('delivery.test-clock');
+if (process.env.TEST_CLOCK_OFFSET_MS && Number.isFinite(offset) && !globalThis[MOVED]) {
+  Object.defineProperty(globalThis, MOVED, { value: true });
   const RealDate = Date;
   class FakeDate extends RealDate {
     constructor(...args) {
