@@ -980,7 +980,8 @@ nothing and does not bring the project folder up to date first.
     story carries an id, a requirement that none of them carries is not proven; where none does, all of them stand for all
     the story names, unless each of them names another requirement in its words and not this one;
   - no criterion denies it: one that says of an id "is not built here", "is not touched", "stays out of scope" or "comes in
-    another story" keeps that id from proven, where the story or item names it. What a thing never does ("`FR-1` never
+    another story" keeps that id from proven, where the story or item names it. That holds inside the code marks it ends
+    with too (`` `FR-1 not built` ``), and for the ids in them where its own words deny and name none. What a thing never does ("`FR-1` never
     loses a card") is no denial;
   - the item names the story's own file (`story_file`), is closed, and has no later change merged and not deployed. An item
     opened again after its check is not proven, and a merge or deploy time without its zone counts as not recorded;
@@ -1018,7 +1019,8 @@ nothing and does not bring the project folder up to date first.
   or around it, is not followed: it is listed, and the requirement is never proven. So is a line that begins with an id the
   plan does not list; two lines that begin with the same words and then another number or letter, with no mark ("Goal 1",
   "Goal 2"; "**A**", "**B**"); and a later line or row, anywhere in the plan, that begins with the requirement's id and goes
-  on with a number or a lettered mark. So are two marks in a row inside one
+  on with a number or a lettered mark; and two rows of a table that hold the id as a whole cell while another column counts on
+  (`| 1 | F1 | ... |`, `| 2 | F1 | ... |`). So are two marks in a row inside one
   text, a row of the table with no id, and what counts after the list line or the table, or under a heading beside or below
   it. A line of prose that happens to begin with a number is told the same way: move the line break.
 - **Points named after the fact: `covers:`.** `covers: [F13.1=1, F13.2=2+3]` in a story's frontmatter names the numbers of
@@ -1047,7 +1049,9 @@ nothing and does not bring the project folder up to date first.
   the tracker could not be read, and nothing is said of any requirement.
 - **`--items <file>`** reads the tracker's items from the saved output of `bd list --all --limit 0 --json`.
 - **What it cannot know**, said at the end of each run: that a check tests the right thing; whether a story that names a
-  requirement or a point builds all that its words ask; requirements, and points, written only as prose or plain bullets;
+  requirement or a point builds all that its words ask; requirements written only as prose, and points that carry no
+  number or letter or whose numbers stand unmarked inside a sentence; a denial in an unusual wording, since it is read from
+  a list of phrases;
   work from before the tracker kept records.
 
 ### Review records and the merge gate

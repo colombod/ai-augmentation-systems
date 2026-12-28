@@ -380,6 +380,7 @@ test('trace check: nothing to put right', () => {
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /2 requirements: 1 started, 1 nothing;/);
   assert.match(r.out, /What this cannot know:\n {2}- that a check tests the right thing/);
+  assert.match(r.out, /or whose numbers stand unmarked inside a sentence\n {2}- every wording of a denial/);
 });
 
 test('trace check: a story that names a requirement which is not there is refused; a superseded one is only told', () => {
@@ -1017,4 +1018,29 @@ test('trace: what the notes of an open epic mention is written in passing, and n
   assert.equal(answer, 'proven');
   assert.match(out, /written in passing, not named, in item ex-e/);
   for (const over of [{ description: 'After FR-1.' }, { title: 'FR-1 and more' }, { acceptance_criteria: '1. FR-1 is seen.' }, { issue_type: 'task', notes: 'FR-1 came up today.' }, { status: 'in_progress', issue_type: 'bug', notes: 'FR-1 came up.' }]) assert.equal(at(over)[0], 'in part', JSON.stringify(over));
+});
+
+test('trace: a denial inside the closing code marks, or in the words before them, counts against the ids in them', () => {
+  const at = (x, more = {}) => { const w = checked({ prd: '### F1. Capture\n1. one\n2. two\n', stories: { 'vault-01': covering(more.covers || 'phase_note: x', { criteria: ['One is seen. `F1.1`', x], requirements: more.requirements || '[F1.1, F1.2]' }) } }); return [req(w, 'vault/F1'), run(w, 'check')]; };
+  for (const x of ['Two. `F1.2 not built`', 'Two. `F1.2 out of scope`', 'Two. `F1-2, not here`', 'Two. `not F1.2`', 'Two. `F1.1`, `F1.2 later`', 'Two is not built here. `F1.2`', "Two isn't built. `F1.2 failure path`", 'It opens. Two is out of scope. `F1.2`', 'Two comes in another story. `F1.2`', 'As F1.1 shows. Two is not built here. `F1.2`', 'Two is not built here (F1.2).', 'Two is not built here. F1.2.']) {
+    const [r] = at(x);
+    assert.notEqual(r.answer, 'proven', x);
+    assert.notEqual(r.points[1].answer, 'proven', x);
+    assert.match(r.doubts.join(), /criterion 2 of story vault-01 says that F1\.2 is not built there/, x);
+    const [, check] = at(x, { covers: 'covers: [F1.1=1, F1.2=2]', requirements: '[F1]' });
+    assert.equal(check.code, 1, x);
+    assert.match(check.out, /F1\.2 is not built there/, x);
+  }
+  for (const x of ['Two is seen. `F1.2 failure path`', 'Two is seen. `F1.2`', 'A sensor that is quiet is not shown as wrong. `F1.2`', 'The card is never lost. `F1.2, F1.1`', 'FR-9 is not built here. `F1.2`']) assert.equal(at(x)[0].answer, 'proven', x);
+});
+
+test('trace: rows of a later table that hold one listed id as a whole cell, and count beside it, are a doubt on it', () => {
+  const at = (rows, head = '| N | F | Text |\n|--|--|--|\n') => Object.fromEntries(reqs(`### F1. A\nWords.\n\n### F2. B\n\n## Criteria\n\n${head}${rows.join('\n')}\n`).reqs.map((r) => [r.id, r.again || null]));
+  for (const [a, b] of [['1', '2'], ['a', 'b'], ['AC-1', 'AC-2'], ['A', 'B'], ['i', 'ii'], ['(1)', '(2)'], ['**1.**', '**2.**'], ['Goal 1', 'Goal 2'], ['1. one', '2. two'], ['AC1: x', 'AC2: y']]) {
+    for (const id of ['F1', '`F1`', '**F1**', 'f-1', '[F1](#a)']) assert.deepEqual(at([`| ${a} | ${id} | one |`, `| ${b} | ${id} | two |`]), { F1: 10, F2: null }, `${a} ${id}`);
+    assert.equal(at([`| one | ${a} | F1 |`, `| two | ${b} | F1 |`]).F1, 10);
+  }
+  assert.equal(at(['| 1 | F1 | one |', '| 2 | F1 | two |'], '').F1, 8);
+  for (const rows of [['| 1 | F1 | one |', '| 2 | F2 | two |'], ['| 1 | F1 | one |', '| 2 | F2 | two |', '| 6 | F1 | six |'], ['| 1 | F1 | one |', '| 1 | F1 | two |'], ['| 1 | F1 is seen | one |', "| 2 | F1's threshold | two |"], ['| x | F1 | one |', '| y z | F1 | two |'], ['| 2 rooms | F1 | one |', '| 3 rooms | F1 | two |'], ['| 1 | F1 | one |'], ['| 1 | F1 | one |', '| Goal 2 | F1 | two |']]) assert.equal(at(rows).F1, null, rows.join());
+  assert.equal(reqs('### F1. A\nWords.\n\n## Out of scope\n\n| N | F |\n|--|--|\n| 1 | F1 |\n| 2 | F1 |\n').reqs[0].again, undefined);
 });

@@ -142,15 +142,15 @@ function linesOf(text) {
 }
 
 // Each table of a document: { head: [lower-cased cells], rows: [{ n, cells, not }] }. Rows after a blank line that have no
-// head of their own belong to the table above them.
+// head of their own belong to the table above them; `headless` on the list: rows with no table above them.
 function tablesOf(lines) {
-  const out = [];
+  const out = Object.assign([], { headless: [] });
   const isRow = (l) => Boolean(l) && l.line.trim().startsWith('|');
   const isRule = (l) => Boolean(l) && /^\s*\|?[\s:|-]+\|?\s*$/.test(l.line) && l.line.includes('-') && l.line.includes('|');
   for (let i = 0; i < lines.length; i++) {
     if (!isRow(lines[i])) continue;
     let t = null;
-    if (isRule(lines[i + 1])) { t = { head: splitCells(lines[i].line).map((c) => bare(c).toLowerCase()), at: lines[i].n, rows: [] }; out.push(t); i += 2; } else { t = out[out.length - 1]; if (!t || !t.near) t = { head: [], rows: [] }; }
+    if (isRule(lines[i + 1])) { t = { head: splitCells(lines[i].line).map((c) => bare(c).toLowerCase()), at: lines[i].n, rows: [] }; out.push(t); i += 2; } else { t = out[out.length - 1]; if (!t || !t.near) { t = { head: [], rows: [] }; out.headless.push(t); } }
     for (; isRow(lines[i]); i++) t.rows.push({ ...lines[i], cells: splitCells(lines[i].line) });
     let j = i; while (lines[j] && !lines[j].line.trim()) j++;
     out.forEach((x) => { x.near = false; });
@@ -169,16 +169,19 @@ const POINT = /^(\s*)(?:[-*]\s+)?\(?(\d{1,2}|[a-z])[.)]\s+(\S.*)$/;
 const rankOf = (m) => (/\d/.test(m) ? +m : m.charCodeAt(0) - 96);
 const marksIn = (text) => uniq([...String(text).matchAll(/(?:^|[\s(>|*])(\d{1,2}|[A-Za-z]|[ivxIVX]{2,4})\)|(?:^|[\s>|*;])(\d{1,2})\.\s+(?=\S)/g)].map((m) => m[1] || m[2]));
 const ROMAN = ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix', 'x', 'xi', 'xii'];
+// what may follow a mark: "1" -> 2, "b" -> c, "i" -> j or ii
+const next = (m) => { if (/^\d+$/.test(m)) return [String(+m + 1)]; const at = ROMAN.indexOf(m.toLowerCase()); const up = m === m.toUpperCase(); return [m.slice(0, -1) + String.fromCharCode(m.charCodeAt(m.length - 1) + 1), ...(at >= 0 ? [up ? String(ROMAN[at + 1]).toUpperCase() : ROMAN[at + 1]] : [])]; };
 // two marks that follow one another, in one text and in their order: "(b) ... (c)", "1/ ... 2/", "(1a) ... (1b)", "ii: ... iii:"
 function listed(text) {
   const seen = [...plainOf(text).matchAll(/(?<![^\s([{>|;,/])(\d{1,3}[a-z]?|[A-Za-z]|[ivx]{2,5}|[IVX]{2,5})(?:[)\]}]|[.:/](?=\s|$)|\s\p{Pd}(?=\s))/gu)].map((m) => m[1]);
-  const next = (m) => { if (/^\d+$/.test(m)) return [String(+m + 1)]; const at = ROMAN.indexOf(m.toLowerCase()); const up = m === m.toUpperCase(); return [m.slice(0, -1) + String.fromCharCode(m.charCodeAt(m.length - 1) + 1), ...(at >= 0 ? [up ? String(ROMAN[at + 1]).toUpperCase() : ROMAN[at + 1]] : [])]; };
   return seen.some((m, i) => next(m).some((x) => seen.indexOf(x, i) >= 0));
 }
 const MARK = '(?:[)\\]}>:|]|[.\\p{Pd}/=](?=\\s|$))';
 const NUMBERED = new RegExp(`^(?:\\d|(?:\\p{L}|[ivx]{2,6}|[IVX]{2,6})\\s*${MARK})`, 'u');
 const WORDED = new RegExp(`^(?:[A-Za-z]{1,12}[\\s\\p{Pd}_.#]{0,3}\\d+[a-z]?(?:[.-]\\w+)*\\s*(?:${MARK}|$)|(?:step|point|part|criterion|case|item|number|no|rule|phase|stage|condition|requirement)\\b[\\s.#]{0,3}(?:\\d|[a-z]\\b))`, 'iu');
 const undress = (text) => String(text).replace(/^[^\p{L}\p{N}]*(?:\[[ xX]\])?[^\p{L}\p{N}]*/u, '');
+// a cell that counts: "1", "b)", "AC-2", "Goal 3", "2. words"
+const COUNT = /^((?:\p{L}+[\s\p{Pd}_.#]{1,3}){0,2}?|\p{L}{1,12})(\d+\p{L}?|\p{L}|[ivx]{2,5}|[IVX]{2,5})(?:[^\p{L}\p{N}]*$|\s*[)\]:]|\.\s)/u;
 const IDS = speller(['[A-Z]{1,5}']);
 const likeIds = (text) => IDS.all(text).map((x) => x.id);
 // Whether a line under a requirement begins with something that counts. ids: the requirement's own, and those of the plan
@@ -427,6 +430,26 @@ function readPlan(all, prefixes, names) {
       if (told.has(key)) continue;
       told.add(key);
       unread.push({ id: raw.trim(), key, line: l.n, text: bare(l.was).replace(/^[-+#|>\s]+/, '').slice(0, 200), why: l.not ? 'an id in what is not done, that no requirement of this plan has' : begins(id) ? 'a line begins with an id, and is in no form a requirement is read in' : 'an id that is no requirement this plan lists, and no point of one that is followed' });
+    }
+  }
+  // Rows of one table that hold the same listed id as a whole cell, where another column of them counts on from one to
+  // another (rows 1 and 6 of a table of questions are no points): "| 1 | F1 | ... |"
+  // and "| 2 | F1 | ... |".
+  const tables = tablesOf(seen);
+  for (const t of [...tables, ...tables.headless]) {
+    const rows = new Map();
+    for (const r of t.rows) for (const [i, cell] of r.not ? [] : r.cells.entries()) {
+      const text = undress(plainOf(cell.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1'))).replace(/[^\p{L}\p{N}]+$/u, '');
+      const [x] = net.all(text);
+      if (x && !x.point && x.at === 0 && x.raw.trim().length === text.length && reqs.has(canon(x.base))) rows.set(canon(x.base), [...(rows.get(canon(x.base)) || []), { ...r, i }]);
+    }
+    for (const [key, of] of rows) {
+      const columns = new Map(); // column and the words before the count -> the counts
+      for (const r of of) r.cells.forEach((cell, i) => {
+        const m = i === r.i ? null : COUNT.exec(undress(plainOf(cell)));
+        if (m) { const k = `${i} ${m[1].toLowerCase().replace(/[^\p{L}]+/gu, ' ').trim()}`; columns.set(k, (columns.get(k) || new Set()).add(m[2].toLowerCase())); }
+      });
+      if ([...columns.values()].some((c) => [...c].some((m) => next(m).some((x) => c.has(x))))) reqs.get(key).again = reqs.get(key).again || of[0].n;
     }
   }
   if (lines.unclosed) unread.push({ id: null, line: lines.unclosed, text: '', why: 'a code block that is never closed: nothing after this line is read' });

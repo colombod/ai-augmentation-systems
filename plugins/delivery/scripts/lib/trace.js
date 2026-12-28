@@ -28,7 +28,8 @@ const FAR = { 'no record': 0, started: 0, merged: 1, live: 2, proven: 3 };
 const LIMITS = [
   'that a check tests the right thing: a pass row says the story\'s criteria held, not that they are what the requirement asks',
   'whether a story that names a requirement, or a point of one, builds all that its words ask',
-  'requirements written only as prose with no id, and points of a requirement that carry no number or letter, as in prose or plain bullets',
+  'requirements written only as prose with no id, and points of a requirement that carry no number or letter, or whose numbers stand unmarked inside a sentence',
+  'every wording of a denial: that something is not built here is read from a list of phrases, and an unusual wording can pass',
   'work done before the tracker kept merges, deploys and checks: at most "no record", and "nothing" where no story or item tells of it',
 ];
 
@@ -46,16 +47,23 @@ const LEFT = 'unchanged|untouched|unaffected|excluded|omitted|skipped|deferred|p
 const AFTER = new RegExp(`\\b(?:not|cannot|${LEFT})\\b|n['’]t\\b`, 'i');
 const BEFORE = new RegExp(`\\b(?:not|cannot|never|nothing|neither|nor|none|without|except|instead of|${LEFT})\\b|n['’]t\\b`, 'i');
 const DENIED = new RegExp(`^(?:(?:is|are|was|were|will|has|have|been|stays?|remains?|be|still|for|now)\\s+)*(?:not\\b(?!-)|never\\s+(?:built|done|covered|touched|part|in|for)\\b|nothing\\b|none\\b|no\\s*(?:$|[.;,)]|(?:part|point|piece|work|proof)\\b)|${LEFT})`, 'i');
-// and after a colon or a dash, wherever they stand: "F1: the page, not built here"
-const PLAINLY = /\b(?:not|never)\s+(?:yet\s+)?(?:built|covered|included|implemented|touched|in scope|part of)\b|\bout of scope\b/i;
+// and after a colon or a dash, wherever they stand: "F1: the page, not built here"; also in a sentence that names no id,
+// for the ids the criterion ends with: "The page is not built here. `F1`"
+const PLAINLY = /(?:\b(?:not|never)|n['’]t|\bnothing (?:of (?:it|this) )?is)\s+(?:(?:yet|be|been|being)\s+)*(?:built|covered|included|implemented|delivered|finished|touched|in scope|part of|in this (?:story|item|sprint|release)|(?:\w+\s+)?here)\b|\bout of scope\b|\b(?:deferred|postponed)\b|\b(?:in|to|for) (?:an?other|a later|the next) (?:story|item|sprint|release)\b/i;
+// the code marks a criterion ends with, after its last sentence
+const ENDS = /[.!?)"”]\s*((?:`[^`]+`[,\s]*)+)\.?\s*$/;
 const NAMED = `(?:[a-z0-9][a-z0-9-]*/)?${SPAN}`;
 const RUN = new RegExp(`${NAMED}(?:\\s*(?:,|/|&|and|or|nor)\\s*${NAMED})*`, 'g');
 // the parts of a criterion that name an id and deny it, each as the ids it names; text: with its ids as the plan writes them
 function denials(text) {
   const out = [];
-  // ids in code marks after the last sentence say which one the criterion is for
-  const whole = plainOf(String(text).replace(/([.!?)"”])\s*(?:`[^`]+`[,\s]*)+\.?\s*$/, '$1'));
-  for (const part of whole.split(/(?<=[.;!?])\s+|\n/)) {
+  // ids in code marks after the last sentence say which one the criterion is for: each mark is read by itself
+  const end = ENDS.exec(text);
+  const sentences = plainOf(end ? String(text).slice(0, end.index + 1) : text).split(/(?<=[.;!?])\s+|\n/);
+  const marks = end ? [...end[1].matchAll(/`([^`]+)`/g)].map((m) => plainOf(m[1])) : [];
+  const alone = sentences.filter((x) => new RegExp(`^\\W*${RUN.source}\\W*$`).test(x)); // a sentence of ids alone
+  if (sentences.some((x) => PLAINLY.test(x) && !idsIn(x).length)) for (const x of [...marks, ...alone]) out.push(...(x.match(RUN) || []));
+  for (const part of [...sentences, ...marks]) {
     const runs = [...part.matchAll(RUN)];
     runs.forEach((m, i) => {
       const next = runs[i + 1];
@@ -67,7 +75,7 @@ function denials(text) {
       const denied = mark ? DENIED.test(said) || DENIED.test(after.replace(/^\s*\([^)]*\)[^\p{L}]*/u, '')) || PLAINLY.test(said) : DENIED.test(said) || AFTER.test(after.split(/[:(]|\s\p{Pd}\s/u)[0]);
       const clause = before.split(/[,(—–]|\s-\s/).pop();
       const cited = /(?:\(|\b(?:per|as|see))\s*$/i.test(before);
-      if (denied || (!cited && (BEFORE.test(clause) || /\bno\s+$/i.test(clause)))) out.push(m[0]);
+      if (denied || (!cited && (BEFORE.test(clause) || /\bno\s+$/i.test(clause))) || (cited && PLAINLY.test(before))) out.push(m[0]);
     });
   }
   return out;
@@ -101,7 +109,7 @@ function tagsOf(text) {
   }
   const tags = NOT_ABOUT.test(rest) ? out : [];
   // each code mark at its end that begins with ids: `FR-1`, `FR-1, FR-2`, `FR-1 failure path`
-  const end = /[.!?)"”]\s*((?:`[^`]+`[,\s]*)+)\.?\s*$/.exec(text);
+  const end = ENDS.exec(text);
   for (const [, mark] of end ? end[1].matchAll(/`([^`]+)`/g) : []) for (const part of mark.split(/\s*,\s*/)) {
     const m = new RegExp(`^${QUALIFIED}`).exec(part);
     if (m) tags.push(...idsIn(m[2]).map((id) => ({ init: m[1] || null, id })));
