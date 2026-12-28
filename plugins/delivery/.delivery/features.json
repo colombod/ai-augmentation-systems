@@ -549,6 +549,19 @@
       ]
     },
     {
+      "id": "plan-to-proof",
+      "area": "work",
+      "name": "You can see, for every requirement in a plan, whether it is proven, and what is missing",
+      "anchors": [
+        "plugins/delivery/scripts/trace.js",
+        "plugins/delivery/scripts/lib/trace.js",
+        "plugins/delivery/scripts/lib/trace-plan.js"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/trace.test.js"
+      ]
+    },
+    {
       "id": "stop-the-line",
       "area": "work",
       "name": "When something fails, the work it touches stops until the cause is written down",
