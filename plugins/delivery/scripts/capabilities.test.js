@@ -156,9 +156,9 @@ test('impact by capability: the certain, the possible and what was not seen, in 
   const args = ['impact', '--by-capability', '--diff', fx.base, head];
   const { code, out } = run(fx.dir, ...args);
   assert.equal(code, 0);
-  assert.match(out, new RegExp(`^Impact by capability at ${head} against ${fx.base}: at least 1 of 4 capabilities changed, 1 more may rest on it, 0 more share data or a file with it, by 9 files\n`));
+  assert.match(out, new RegExp(`^Impact by capability at ${head} against ${fx.base}: at least 1 of 4 capabilities changed, 1 more may rest on it, 0 more share data with it, by 9 files\n`));
   assert.match(out, /\nCERTAIN: [^\n]*"Changed" says that its own code was edited, whether that was meant for it or not, and not that it behaves differently\n1\. Changed/);
-  const heads = ['CERTAIN:', '1. Changed (1)', '2. Only its tests changed (1)', '3. Named by the changed words of a shared brief', '4. Shared ground changed (1)', '5. The proving tools changed (1)', 'POSSIBLE:', '6. Uses it, one step (1)', '7. Uses it through shared ground, not followed further (0): none', '8. Shares data with it, no call between them (0): none', '9. In the same file, not changed itself (0): none', '10. Not seen'];
+  const heads = ['CERTAIN:', '1. Changed (1)', '2. Only its tests changed (1)', '3. Named by the changed words of a shared brief', '4. Shared ground changed (1)', '5. The proving tools changed (1)', 'POSSIBLE:', '6. Uses it, one step (1)', '7. Uses it through shared ground, not followed further (0): none', '8. Shares data with it, no call between them (0): none', 'NO ANSWER:', '9. In the same file, no tie found (0): none', '10. Not seen'];
   const at = heads.map((h) => out.indexOf(h));
   assert.ok(at.every((x, i) => x >= 0 && (!i || x > at[i - 1])), out);
   // it closes with what it never reads, how often it was right, and that an empty answer is no all-clear
@@ -175,7 +175,7 @@ test('impact by capability: the certain, the possible and what was not seen, in 
   for (const f of C.git(fx.dir, ['diff', '--name-only', fx.base, head]).trim().split('\n')) assert.ok(out.includes(f), `${f} is nowhere in the answer`);
   // every tier is printed, also when it is empty, and asked from a folder inside the repository the answer is the same
   const none = run(fx.dir, 'impact', '--by-capability', '--diff', head, head).out;
-  assert.match(none, /0 of 4[\s\S]*1\. Changed \(0\): none[\s\S]*5\. The proving tools changed \(0\): none[\s\S]*6\. Uses it, one step \(0\): none[\s\S]*8\. Shares data with it[^\n]*\(0\): none\n9\. In the same file[^\n]*\(0\): none\n[\s\S]*10\. Not seen\n {3}files nobody claims: 0\n[\s\S]*never read/);
+  assert.match(none, /0 of 4[\s\S]*1\. Changed \(0\): none[\s\S]*5\. The proving tools changed \(0\): none[\s\S]*6\. Uses it, one step \(0\): none[\s\S]*8\. Shares data with it[^\n]*\(0\): none\nNO ANSWER: [^\n]*\n9\. In the same file[^\n]*\(0\): none\n[\s\S]*10\. Not seen\n {3}files nobody claims: 0\n[\s\S]*never read/);
   assert.equal(run(path.join(fx.dir, 'shop', 'src'), ...args).out, out);
 });
 
@@ -826,7 +826,7 @@ test('shares data: who reads what the changed functions write, by the name and b
   assert.deepEqual([w.s, w.r.notSeen.wideData], [[], ['table baskets (5 capabilities)']]);
   // printed with the name and both places, after what uses it and before the rest of the file
   const fx = repo(DATA()); const head = fx.commit({ [NOTE]: (t) => t.replace('VALUES (1)', 'VALUES (2)') });
-  assert.match(run(fx.dir, 'impact', '--by-capability', '--diff', fx.base, head).out, /7\. Uses it through[^\n]*\n8\. Shares data with it, no call between them \(1\)\n {3}count: count\n {6}table baskets: shop\/src\/pay\/note\.js:23 \(row\) writes, shop\/src\/count\.js:2 \(count\) reads\n9\. /);
+  assert.match(run(fx.dir, 'impact', '--by-capability', '--diff', fx.base, head).out, /7\. Uses it through[^\n]*\n8\. Shares data with it, no call between them \(1\)\n {3}count: count\n {6}table baskets: shop\/src\/pay\/note\.js:23 \(row\) writes, shop\/src\/count\.js:2 \(count\) reads\nNO ANSWER: [^\n]*\n9\. /);
 });
 
 // three more readers of the table of baskets: with a claim on each, five capabilities of nine use it, over the limit
@@ -846,7 +846,7 @@ test('widely shared data: a claim that takes a name over the limit leaves a line
   const over = diffOf(DATA(READERS(), claimed), { [NOTE]: writes });
   assert.deepEqual([over.j.sharesData, over.j.restsOn, over.j.widelyShared], [[], [], [BASKETS]], 'in --json the full list; it is no tie');
   assert.ok(over.out.includes(`${WIDE_TITLE} (1 written by the change)\n   table baskets: used by 5 capabilities (--all names them)\n`), over.out);
-  assert.match(over.out, /: 1 of 9 capabilities changed, 0 more may rest on it, 0 more share data or a file with it,/);
+  assert.match(over.out, /: 1 of 9 capabilities changed, 0 more may rest on it, 0 more share data with it,/);
   assert.match(over.out, /6\. Uses it, one step \(0\): none\n[\s\S]*8\. Shares data with it, no call between them \(0\): none\n/);
   assert.ok(run(over.fx.dir, ...over.args, '--all').out.includes('   table baskets: used by 5 capabilities: pay, sums, when, graph, count\n'));
 });
@@ -982,6 +982,12 @@ test('in the same file: what a changed dispatcher runs, and what a run goes on t
   assert.deepEqual(go(STUB("return run(path.join(root, 'hooks', 'gate.js'));"), (t) => t.replace('run(', 'run(1, '), gate, GATE)[0].filter((x) => x[0] === 'refund'), [['refund', [['starts', 'stub', 'shut']]]]);
   assert.deepEqual(go(STUB("return run('see gate.js for this');"), (t) => t.replace('run(', 'run(1, '), gate, GATE)[0], []);
   assert.deepEqual(start("return run(path.join(root, 'hooks', 'gate.js'));"), [], 'no such program here');
+  // it is no answer to who may be affected: a heading of its own, in no count, and in --json under its own key
+  const own = { ...FILES(), [T]: MAIN, [REG]: withReg((x) => { x.capabilities[0].anchors.push(T); claim('back', 'slip')(x); }) };
+  const fx = repo(own); const h = fx.commit({ [T]: (t) => t.replace('return x;', 'return x || 0;') }); const { out } = run(fx.dir, 'impact', '--by-capability', '--diff', fx.base, h);
+  assert.match(out, /: 1 of 4 capabilities changed, 0 more may rest on it, 0 more share data with it, by 1 file\n/);
+  assert.match(out, /\n8\. [^\n]*\(0\): none\nNO ANSWER: [^\n]*in no count above[^\n]*\n9\. In the same file, no tie found \(1\)\n {3}refund: /);
+  assert.match(run(fx.dir, 'impact', '--by-capability', 'src/till.js').out, /, at most 0 more use one of these files or share data with it,/);
   // the lowest tier: who is named by a call is not named again
   const both = go(MAIN.replace('return x - 1', 'return take(x)'), (t) => t.replace('return x;', 'return x || 0;'), claim('back'))[1];
   assert.deepEqual([ids(both.restsOn), both.sameFile], [['refund'], []]);

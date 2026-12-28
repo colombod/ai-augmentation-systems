@@ -1039,9 +1039,11 @@ is one knot, every change then reaches the same features. The map by capability 
        field and a kind count where their own line changed; `+=`, `||=`, `++` and the like write a field as `=` does. For a
        statement outside any function, only the file, folder or table it writes counts, where one of its own lines changed. A name that more than eight capabilities hold, or half of all,
        ties nobody: it is told apart, as widely shared data (below). JavaScript and TypeScript only.
-    9. **In the same file**, not changed itself and the weakest sign: what a changed `main` or dispatcher runs, what a
+  - **No answer**, and in no count of the first line:
+    9. **In the same file, no tie found**: not changed itself, and nothing says that it is affected (`sameFile` in `--json`;
+       its tests are still among the tests named). What a changed `main` or dispatcher runs, what a
        program it starts by a path holds, the tools that share a server's changed part, and what `main` runs after the
-       changed function.
+       changed function. On 20 merges read by hand, 13 of the 14 given were not affected.
   - **Widely shared data**, which is no tie: no capability is counted or listed for it. First the names that the change
     writes, a line each with how many capabilities use it (`widelyShared` in `--json`). Then one closing line for the
     other names that the changed capabilities use, of which no write was found in what changed (`widelyUsed`): a write

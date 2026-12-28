@@ -766,8 +766,8 @@ const beside = (b) => `${at(b.file, b.line, b.fn)} ${WHY[b.why]} ${at(b.user, b.
 function impactText(r, all) {
   const n = r.changed.length; const may = r.mayBeChanged || []; const plan = Boolean(r.mayBeChanged); const only = plan && !r.base;
   const many = `${r.files} file${r.files === 1 ? '' : 's'}`; const least = r.atLeast ? 'at least ' : '';
-  let t = plan ? `Impact by capability at ${r.sha}${r.base ? ` against ${r.base}` : ''}, of ${r.basis}: ${only ? '' : `${least}${n} of ${r.capabilities} capabilities changed, `}${only ? least : ''}${may.length}${only ? ` of ${r.capabilities} capabilities` : ' more'} may be changed, at most ${r.restsOn.length + r.sharesData.length + r.sameFile.length} more use one of these files or share data with it, by ${many}\n${listLine(r)}`
-    : `Impact by capability at ${r.sha}${r.base ? ` against ${r.base}` : ''}: ${least}${n} of ${r.capabilities} capabilities changed, ${r.restsOn.length} more may rest on it, ${r.sharesData.length + r.sameFile.length} more share data or a file with it, by ${many}\n${listLine(r)}`;
+  let t = plan ? `Impact by capability at ${r.sha}${r.base ? ` against ${r.base}` : ''}, of ${r.basis}: ${only ? '' : `${least}${n} of ${r.capabilities} capabilities changed, `}${only ? least : ''}${may.length}${only ? ` of ${r.capabilities} capabilities` : ' more'} may be changed, at most ${r.restsOn.length + r.sharesData.length} more use one of these files or share data with it, by ${many}\n${listLine(r)}`
+    : `Impact by capability at ${r.sha}${r.base ? ` against ${r.base}` : ''}: ${least}${n} of ${r.capabilities} capabilities changed, ${r.restsOn.length} more may rest on it, ${r.sharesData.length} more share data with it, by ${many}\n${listLine(r)}`;
   const tier = (title, l, each) => { t += `${title} (${l.length})${l.length ? '' : ': none'}\n`; for (const x of l) t += each(x); };
   const cap = (x, lines) => `   ${x.id}: ${x.name}\n${lines.map((y) => `      ${y}\n`).join('')}`;
   const cut = (l, k) => (all || l.length <= k ? l : [...l.slice(0, k), `and ${l.length - k} more (--all)`]);
@@ -795,7 +795,8 @@ function impactText(r, all) {
   tier('6. Uses it, one step', r.restsOn.filter((x) => x.straight), (x) => cap(x, cut(x.by.map(tie), 3)));
   tier('7. Uses it through shared ground, not followed further', r.restsOn.filter((x) => !x.straight), (x) => cap(x, cut(x.by.map(tie), 3)));
   tier('8. Shares data with it, no call between them', r.sharesData, (x) => cap(x, cut(x.by.map(shared), 3)));
-  tier('9. In the same file, not changed itself', r.sameFile, (x) => cap(x, cut(x.by.map(beside), 3)));
+  t += 'NO ANSWER: in no count above. It only stands in a file with what changed; nothing says that it is affected\n';
+  tier('9. In the same file, no tie found', r.sameFile, (x) => cap(x, cut(x.by.map(beside), 3)));
   t += widelyOfChange(r.widelyShared, r.widelyUsed, only, all);
   t += `Tests of all these: ${r.tests.whole ? `the whole suite (${r.tests.of} test files), as the proving tools ${only ? 'are named' : 'changed'}` : `${r.tests.files.length} of ${r.tests.of} test files`}\n`;
   const s = r.notSeen;

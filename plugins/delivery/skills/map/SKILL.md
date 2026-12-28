@@ -111,8 +111,8 @@ accounts for, when that is not the folder that holds `.delivery/`.
   not, which does not say that they behave differently), what a role may run (leave for a
   command this change makes; any other change of that list is a change of the lane rule), only their tests changed, named by
   the changed words of a shared brief, shared ground, the proving tools. Then what is **possible**, because it uses what
-  was edited: straight, or through shared ground; because it reads data that the change writes, with the shared name; or
-  because it stands in the same file as a changed dispatcher. Then widely shared data, which too many capabilities use for
+  was edited: straight, or through shared ground; or because it reads data that the change writes, with the shared name.
+  Then, as **no answer** and in no count, what only stands in the same file as a changed dispatcher. Then widely shared data, which too many capabilities use for
   it to tie anybody: a line for each name the change writes, and one closing line for the others that the changed
   capabilities use, of which no write was found in what changed; `--all` lists all with who uses them. Then what was not seen. Of a story or a list of files
   nothing is certain, as it names files and not lines: read "may be changed" and "at most" as they stand, and never tell
@@ -129,7 +129,7 @@ accounts for, when that is not the folder that holds `.delivery/`.
   is read, `--register <file>` reads the list from that file instead.
 
 Reading it: a **possible** one is a question, not a finding. Read the named line and say whether the change alters what
-that code relies on; many will not. **Shares data** and **in the same file** are weaker signs than a use. It is one step,
+that code relies on; many will not. **Shares data** is a weaker sign than a use, and **in the same file** is none: tell nobody from it that something is affected. It is one step,
 by function where that can be told, else by the whole file. The numbers known are of an earlier version; this version is not yet measured.
 That one, on merges it was not tuned on, found about 97 in 100 of
 what a change altered and about 4 in 5 of what it could break one step away, and about 4 in 10 of its names for this
