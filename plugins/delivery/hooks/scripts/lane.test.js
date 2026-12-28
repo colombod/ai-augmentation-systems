@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { loadPolicy, splitCommand, classifySegment, pathAllowed, decideLane } = require('./lane.js');
+const { loadPolicy, splitCommand, classifySegment, pathAllowed, decideLane, laneAllowRules } = require('./lane.js');
 
 const PLUGIN_ROOT = path.join(__dirname, '..', '..');
 const GROUPS = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'hooks', 'lane-groups.json'), 'utf8'));
@@ -30,6 +30,14 @@ test('splitCommand splits on operators outside quotes and keeps env assignments'
   assert.deepEqual(splitCommand('echo "a && b"; ls'), ['echo "a && b"', 'ls']);
   assert.deepEqual(splitCommand('FOO=1 bd prime'), ['FOO=1 bd prime']);
   assert.deepEqual(splitCommand('env FOO=1 bd prime'), ['env FOO=1 bd prime']);
+});
+
+test('whoever may ask what a change reaches may ask it by capability too, and change nothing with it', () => {
+  const M = `node ${PLUGIN_ROOT}/scripts/map.js`;
+  for (const sub of ['features', 'impact', 'capabilities', 'relations', 'blind']) assert.ok(classifySegment(`${M} ${sub} --json`, GROUPS, ctx()).includes('map'), sub);
+  assert.ok(!classifySegment(`${M} anything-else`, GROUPS, ctx()).includes('map'));
+  const rules = laneAllowRules(loadPolicy({ pluginRoot: PLUGIN_ROOT, projectRoot: '/nonexistent', briefRef: 'delivery/product-manager' }), GROUPS, PLUGIN_ROOT);
+  for (const sub of ['impact', 'capabilities', 'relations']) assert.ok(rules.some((r) => r.includes(`scripts/map.js ${sub}`)), sub);
 });
 
 test('classifySegment matches groups by first token, subcommand and flags', () => {
@@ -1008,7 +1016,8 @@ test('1a acceptance group: every role reads warnings, surfaces, ready checks and
   const s = (f) => `${PLUGIN_ROOT}/scripts/${f}`;
   const allow = (role, command) => decideLane({ toolName: 'Bash', toolInput: { command }, policy: POLICIES[role], ...ctx() }).allow;
   for (const role of [COS, PM, PO, DL]) {
-    for (const command of [`node ${s('warnings.js')} list --open`, `node ${s('surface.js')} check vault`, `node ${s('ready.js')} ex-1`, `node ${s('evidence.js')} list ex-1`]) assert.equal(allow(role, command), true, `${role}: ${command}`);
+    for (const command of [`node ${s('warnings.js')} list --open`, `node ${s('surface.js')} check vault`, `node ${s('ready.js')} ex-1`, `node ${s('evidence.js')} list ex-1`,
+      `node ${s('trace.js')} requirements --initiative vault --json`, `node ${s('trace.js')} check`]) assert.equal(allow(role, command), true, `${role}: ${command}`);
   }
   for (const command of [`node ${s('warnings.js')} ack w-x-1 --reason ok`, `node ${s('ready.js')} ex-1 --record`, `node ${s('evidence.js')} add ex-1 --criterion 1 --result pass --surface S1 --sha d1`, `node ${s('evidence.js')} state ex-1 deployed --sha d1`, `node ${s('evidence.js')} cut ex-1 --record dec-x-1 --reason r`]) {
     assert.equal(allow(DL, command), true, command);
@@ -1018,6 +1027,12 @@ test('1a acceptance group: every role reads warnings, surfaces, ready checks and
   const { laneAllowRules } = require('./lane.js');
   assert.ok(!laneAllowRules(POLICIES[COS], GROUPS, PLUGIN_ROOT).some((r) => r.includes('ready.js')));
   assert.ok(laneAllowRules(POLICIES[COS], GROUPS, PLUGIN_ROOT).some((r) => r.includes('evidence.js check')));
+});
+
+test('lane: trace.js is read by the two commands it has; any other word is not approved', () => {
+  const groups = (command) => classifySegment(command, GROUPS, ctx());
+  assert.ok(groups(`node ${PLUGIN_ROOT}/scripts/trace.js check`).includes('read'));
+  for (const command of [`node ${PLUGIN_ROOT}/scripts/trace.js`, `node ${PLUGIN_ROOT}/scripts/trace.js write`, `node ${PLUGIN_ROOT}/scripts/trace.js.bak check`]) assert.ok(!groups(command).includes('read'), command);
 });
 
 test('nativeApproval approves nothing for a non-Bash tool, an any lane or the reviewer lane', () => {

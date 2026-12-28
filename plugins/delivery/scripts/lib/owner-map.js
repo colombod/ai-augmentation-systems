@@ -139,18 +139,22 @@ function addToNote(row, i, entry) {
 const marksOf = (b) => { const m = b.metadata || {}; return hash([G.stateOf(b), m.merged_at, m.merged_sha, m.deployed_at, m.deployed_sha, m.evidence_head && m.evidence_head.hash].join(' ')); };
 
 // How one item stands: its criteria, how many count, and the time of the last counted pass row. unknown: the rows that
-// would say are not on this machine (or do not match their record), so neither a count nor a waiver can be told.
+// would say are not on this machine (or do not match their record), so neither a count nor a waiver can be told. rows:
+// the pass rows that count; why: what the first criterion without one lacks (lib/trace.js names both).
 function proofOf(root, bead, { team, verifyRecord }) {
   try {
     const C = require('./gate-context.js');
     const inp = { ...C.gateInputs(root, bead, { team }), recordOk: C.recordChecker(root, verifyRecord, bead) };
     const total = inp.checkStory ? inp.checkStory.criteria.length : 0;
     // a head with no file here, or a file that does not match it
-    if (inp.evidenceProblem) return { total, unknown: true, at: null };
-    const counted = require('../evidence.js').done(bead, inp).criteria.filter((c) => c.row || c.waiver);
+    if (inp.evidenceProblem) return { total, unknown: true, at: null, rows: [], why: inp.evidenceProblem };
+    const d = require('../evidence.js').done(bead, inp);
+    const counted = d.criteria.filter((c) => c.row || c.waiver);
+    const short = d.criteria.find((c) => !c.row && !c.waiver);
     const waived = counted.filter((c) => c.waiver).length;
-    return { total, passed: counted.length - waived, waived, at: newest(counted.map((c) => (inp.rows.find((r) => r.id === c.row) || {}).at)) };
-  } catch (err) { return { total: 0, unknown: true, at: null }; }
+    return { total, passed: counted.length - waived, waived, at: newest(counted.map((c) => (inp.rows.find((r) => r.id === c.row) || {}).at)),
+      rows: counted.filter((c) => c.row).map((c) => ({ criterion: c.n, id: c.row })), waivers: counted.filter((c) => c.waiver).map((c) => c.n), why: d.problem || (short ? `criterion ${short.n}: ${short.why}` : null) };
+  } catch (err) { return { total: 0, unknown: true, at: null, rows: [], why: oneLine(err) }; }
 }
 
 // What the records say of a row's items -> { state, since, proof, waits, marks, unread }. An item with no mark is in
@@ -531,4 +535,4 @@ function look(root, o = {}) {
   } catch (err) { return { why: oneLine(err) }; }
 }
 
-module.exports = { update, look, said, failed, PAGE, NOTHING };
+module.exports = { update, look, said, failed, proofOf, PAGE, NOTHING };

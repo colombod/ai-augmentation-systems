@@ -1,6 +1,6 @@
 ---
-description: The feature map. Before code, show what a product ships (its features, derived from the code and declared by the team) and what a change reaches from the feature's point of view — the blast radius of a story, a list of files or a commit range, with the chain of files and file:line evidence for every step, the hubs it touches and what the map cannot see. Use when writing or sizing a story, before a refactor or a removal, when a change broke something unexpected, or when asked "what does this touch".
-argument-hint: "[features | impact <paths> | impact --story <file> | impact --diff <base> [<head>] | blind]"
+description: The feature map. Before code, show what a product ships (its features, derived from the code and declared by the team) and what a change reaches from the feature's point of view — the blast radius of a story, a list of files or a commit range, with the chain of files and file:line evidence for every step, the hubs it touches and what the map cannot see. Also the list of capabilities (what the product does, in the owner's words) and which of them a change touches. Use when writing or sizing a story, before a refactor or a removal, when a change broke something unexpected, or when asked "what does this touch".
+argument-hint: "[capabilities | impact --by-capability ... | relations | features | impact <paths> | impact --story <file> | impact --diff <base> [<head>] | blind]"
 ---
 
 # The feature map
@@ -52,6 +52,60 @@ register, because naming what the product ships is a product decision.
   keep the code), with those features named.
 - Add `--repo <dir>` for another repository and `--json` for the machine-readable answer.
 
+## By capability
+
+`features` and `impact` above answer by file and by any number of steps. In a product whose files all lead to each
+other, that names the same features for every change. The map by capability answers another way. It is information:
+no gate reads it, and it does not replace the blast radius a story needs.
+
+**A capability** is one thing the owner can do or rely on, in their words. The team lists them in the same register,
+beside `features`, which stays: the ready gate and the feature checks read that key, and where the file exists they
+expect it. Paths are patterns from the repository's root:
+
+```json
+{ "features": [{ "id": "checkout", "name": "Checkout", "anchors": ["src/checkout/**"] }],
+  "draft": "not confirmed yet",
+  "capabilities": [{ "id": "checkout", "area": "buy", "name": "You pay for a basket", "anchors": ["src/checkout/**"], "tests": ["test/checkout*"] }],
+  "shared": { "anchors": ["src/config.js"], "tests": [] },
+  "proving": { "anchors": ["test/helpers/**"], "tests": [] },
+  "none": ["README.md", "package-lock.json", ".delivery/**"] }
+```
+
+`shared` is ground no single capability owns, `proving` is how the product itself is tested, `none` changes no
+capability (documents, version files). Two capabilities may claim one file: both are then named. Where one file carries
+several, claim functions: `"src/shop.js#offer, main:refund"` (a function, `Class.method`, a tool by its registered name,
+or a command or helper inside a long function; `*` for any part). A function somebody names is theirs alone, the rest of
+the file is whose the whole file is. `draft` stays until the
+Product Manager has confirmed the words with the owner; every answer repeats it. `root` names the folder the list
+accounts for, when that is not the folder that holds `.delivery/`.
+
+- `node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js capabilities` — the list, the tests of each, files nobody claims, patterns
+  that match nothing, listed tests that use none of their capability's files, and, for information, code where nothing
+  we can read names the file or its folder today, with the limits of the search. With `--check` it exits 1 on a file nobody
+  claims, a pattern that matches nothing or a mistake in the list.
+- `node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js impact --by-capability <path>...` (or `--story`, `--diff`) — first what is
+  **certain**, because the change edits it: capabilities changed (with the functions), only their tests changed, named by
+  the changed words of a shared brief, shared ground, the proving tools. Then what is **possible**, because it uses what
+  was edited: straight, or through shared ground; because it reads data that the change writes, with the shared name; or
+  because it stands in the same file as a changed dispatcher. Then what was not seen.
+- `node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js relations` — which capability rests on which.
+- `node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js retire --by-capability <capability-id>` — what would have no user left if it
+  were taken out: its own files and tests where nothing we can read names the file or its folder, those that are named or
+  perhaps loaded and must be checked before deleting, shared code with no user we can read but it, what is still used and
+  by whom (file and line), what it shares, and which capabilities would break. It deletes nothing and advises no
+  deletion: any file may still be loaded in ways it cannot read.
+- `--all` prints every file, `--json` the whole answer, `--register <file>` reads the list from that file and not from
+  the commit.
+
+Reading it: a **possible** one is a question, not a finding. Read the named line and say whether the change alters what
+that code relies on; many will not. **Shares data** and **in the same file** are weaker signs than a use. It is one step,
+by function where that can be told, else by the whole file. On merges it was not tuned on it found about 97 in 100 of
+what a change altered and about 4 in 5 of what it could break one step away, and about 4 in 10 of its names for this
+plugin were beyond what a careful reader found. So never say that nothing is affected because it names nothing. "At least" before the count means that some changed file
+belongs to nobody. Quote **Not seen** with the rest: it says what the answer does not cover, and who names a
+changed file or may load it without being told whether it uses it: look at those lines. "This product has no list
+of capabilities" means that nothing can be said, never that nothing is affected: write the list first.
+
 ## Reading the answer
 
 - Each reached feature has its shortest chain, from the feature's file to the changed file, one
@@ -71,12 +125,16 @@ register, because naming what the product ships is a product decision.
 
 - `/delivery:stories` step 3a: every story carries its blast radius before it is ready.
 - Retiring a feature (from MJ's Market Fit and Worth Using):
-  1. `map.js retire <id>` for what it would free. Exclusive files go with it; shared files stay.
+  1. `map.js retire --by-capability <capability-id>` for what would be left without a user. A file where nothing names
+     it or its folder may still be loaded in ways the tool cannot read: look at it too. Each file under "check each before
+     deleting" is looked at first, at the lines it names; what is still used, and
+     shared files, stay until the named user changes. In a product without a list of capabilities,
+     `map.js retire <feature-id>` answers by file.
   2. Evidence of non-use comes from the product's own logs, never from the map: the feature's users no
      longer return to it over two checks. No logs means instrument the feature first and decide later.
   3. The decision is the owner's and irreversible: put it to them once, with the retire output and
      the evidence, and record it (`/delivery:decision`). Then a story of kind retire deletes the
-     exclusive files and the shared surface, and its blast radius (`impact --story`) is empty of
+     files so checked and the shared surface, and its blast radius (`impact --story`) is empty of
      features it does not name.
 - After a break: `impact --diff <bad commit>^ <bad commit>` shows what the change reached, to check
   whether the map would have predicted it.

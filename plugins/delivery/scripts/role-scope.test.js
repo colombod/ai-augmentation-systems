@@ -85,6 +85,7 @@ const PROCESS_FILES = {
   'scripts/lib/publish-records.js': 'git, to publish records',
   'hooks/scripts/gate-push.js': 'git, to read where a push goes',
   'scripts/lib/role-scope.js': 'the role-session start itself: systemd-run, or the plain start',
+  'scripts/lib/trace.js': 'git, to name the commit the plans were read at and the plan files changed since; it starts no session',
   'scripts/lib/start-apart.js': 'starts the one command role-scope.js or team-revive.js gives it, as nobody\'s child',
   'scripts/lib/issues.js': 'gh, to read the issues of a product repository; it starts no session',
   'scripts/lib/release-record.js': 'git and gh, to read which changes a release holds; it starts no session',

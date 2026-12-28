@@ -52,11 +52,14 @@
     {
       "id": "feature-map",
       "name": "Feature trail and map to code: features, impact, blind spots, retire",
-      "check": "node plugins/delivery/scripts/testing/run-tests.js plugins/delivery/scripts/catalogue.test.js plugins/delivery/scripts/compounding.test.js plugins/delivery/scripts/gates-cli.test.js plugins/delivery/scripts/impact-decisions.test.js plugins/delivery/scripts/judge.test.js plugins/delivery/scripts/lib/doc-impact.test.js plugins/delivery/scripts/lib/judge.test.js plugins/delivery/scripts/map.test.js plugins/delivery/scripts/merge-gate.test.js plugins/delivery/scripts/plan-sync.test.js plugins/delivery/scripts/product-map.test.js",
+      "check": "node plugins/delivery/scripts/testing/run-tests.js plugins/delivery/scripts/catalogue.test.js plugins/delivery/scripts/compounding.test.js plugins/delivery/scripts/gates-cli.test.js plugins/delivery/scripts/impact-decisions.test.js plugins/delivery/scripts/judge.test.js plugins/delivery/scripts/lib/doc-impact.test.js plugins/delivery/scripts/lib/judge.test.js plugins/delivery/scripts/map.test.js plugins/delivery/scripts/merge-gate.test.js plugins/delivery/scripts/plan-sync.test.js plugins/delivery/scripts/product-map.test.js plugins/delivery/scripts/trace.test.js",
       "anchors": [
         "plugins/delivery/skills/map/SKILL.md",
         "plugins/delivery/scripts/product-map.js",
         "plugins/delivery/scripts/lib/owner-map.js",
+        "plugins/delivery/scripts/trace.js",
+        "plugins/delivery/scripts/lib/trace.js",
+        "plugins/delivery/scripts/lib/trace-plan.js",
         "plugins/delivery/scripts/map.js",
         "plugins/delivery/scripts/plan-sync.js",
         "plugins/delivery/skills/catalogue/SKILL.md",
@@ -147,5 +150,1131 @@
       "name": "Rules over the whole repository, which any change can break",
       "anchors": []
     }
+  ],
+  "draft": "judged by the Product Manager, not confirmed by the owner; written 2026-12-27 at product main 1b8798c, with the files added since",
+  "root": "plugins/delivery/",
+  "capabilities": [
+    {
+      "id": "brief",
+      "area": "plan",
+      "name": "You say what you want, and get one page back: the problem, who has it, what is known and what is not",
+      "anchors": [
+        "plugins/delivery/skills/brief/**",
+        "plugins/delivery/templates/brief.md",
+        "plugins/delivery/templates/findings.md",
+        "plugins/delivery/agents/product-owner.md",
+        "plugins/delivery/agents/business-analyst.md",
+        "plugins/delivery/agents/feature-critic.md"
+      ],
+      "tests": []
+    },
+    {
+      "id": "research-and-personas",
+      "area": "plan",
+      "name": "The plan is tried on research and on simulated users before anything is built; what a simulated user says is marked as simulated",
+      "anchors": [
+        "plugins/delivery/skills/research/**",
+        "plugins/delivery/skills/interview/**",
+        "plugins/delivery/skills/personas/**",
+        "plugins/delivery/skills/simulate/**",
+        "plugins/delivery/templates/research.md",
+        "plugins/delivery/templates/interview.md",
+        "plugins/delivery/templates/persona.md",
+        "plugins/delivery/templates/simulation.md",
+        "plugins/delivery/agents/user-researcher.md",
+        "plugins/delivery/agents/persona-simulator.md"
+      ],
+      "tests": []
+    },
+    {
+      "id": "prd-and-storyboard",
+      "area": "plan",
+      "name": "You get a written description of what will be built, what comes first, and a storyboard that waits for your approval",
+      "anchors": [
+        "plugins/delivery/skills/prd/**",
+        "plugins/delivery/skills/prioritize/**",
+        "plugins/delivery/templates/prd.md",
+        "plugins/delivery/templates/prioritization.md",
+        "plugins/delivery/templates/storyboard.md"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/shape-methods.test.js"
+      ]
+    },
+    {
+      "id": "design-and-architecture",
+      "area": "plan",
+      "name": "How it will look and how it will be built is written down, with the reasons, before code",
+      "anchors": [
+        "plugins/delivery/skills/design/**",
+        "plugins/delivery/skills/architecture/**",
+        "plugins/delivery/templates/design-system.md",
+        "plugins/delivery/templates/architecture.md",
+        "plugins/delivery/templates/adr.md",
+        "plugins/delivery/agents/design-lead.md",
+        "plugins/delivery/agents/solution-architect.md"
+      ],
+      "tests": []
+    },
+    {
+      "id": "roadmap-and-stories",
+      "area": "plan",
+      "name": "The work is cut into phases and small stories, and each story says how it will be checked",
+      "anchors": [
+        "plugins/delivery/skills/roadmap/**",
+        "plugins/delivery/skills/stories/**",
+        "plugins/delivery/templates/roadmap.md",
+        "plugins/delivery/templates/story.md",
+        "plugins/delivery/agents/program-manager.md",
+        "plugins/delivery/agents/qa-strategist.md",
+        "plugins/delivery/scripts/lib/plan-docs.js"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/lib/plan-docs.test.js"
+      ]
+    },
+    {
+      "id": "challenge",
+      "area": "plan",
+      "name": "Any plan document can be attacked by independent critics before you rely on it",
+      "anchors": [
+        "plugins/delivery/skills/challenge/**"
+      ],
+      "tests": []
+    },
+    {
+      "id": "realign",
+      "area": "plan",
+      "name": "After a sprint, the plan is changed to fit what was learned",
+      "anchors": [
+        "plugins/delivery/skills/realign/**"
+      ],
+      "tests": []
+    },
+    {
+      "id": "glossary",
+      "area": "plan",
+      "name": "One word for one thing, the same in every document of a product",
+      "anchors": [
+        "plugins/delivery/skills/glossary/**",
+        "plugins/delivery/templates/glossary.md",
+        "plugins/delivery/templates/writing-standard.md"
+      ],
+      "tests": []
+    },
+    {
+      "id": "status-and-ledger",
+      "area": "plan",
+      "name": "You can ask where a product stands: which planning steps were really done, and what is still open",
+      "anchors": [
+        "plugins/delivery/scripts/team-status.js",
+        "plugins/delivery/skills/status/**",
+        "plugins/delivery/hooks/scripts/record-invocation.js",
+        "plugins/delivery/hooks/hooks.json",
+        "plugins/delivery/scripts/team-status.js#operatorStatus, gateStatus, reviewStatus, idleStatus, andonStatus"
+      ],
+      "tests": [
+        "plugins/delivery/hooks/scripts/record-invocation.test.js",
+        "plugins/delivery/hooks/scripts/hooks-none.test.js"
+      ]
+    },
+    {
+      "id": "assumptions-and-spikes",
+      "area": "plan",
+      "name": "What the plan takes for granted is written down, and the risky parts are tried out before anything is built on them",
+      "anchors": [
+        "plugins/delivery/scripts/assumptions.js",
+        "plugins/delivery/scripts/lib/assumptions.js",
+        "plugins/delivery/templates/assumptions.md",
+        "plugins/delivery/roles/spike-researcher.md",
+        "plugins/delivery/hooks/scripts/lane.js#REGISTER_*, registerHit",
+        "plugins/delivery/hooks/scripts/bd-guard.js#spikeDelete, spikeUnlabel",
+        "plugins/delivery/scripts/materialise.js#registerRows",
+        "plugins/delivery/scripts/ready.js#main, main:asm, main:record, main:findings, beforeCheck"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/assumptions.test.js",
+        "plugins/delivery/scripts/assumptions-lane.test.js"
+      ]
+    },
+    {
+      "id": "plan-and-work-in-step",
+      "area": "work",
+      "name": "The plan, the list of work and what has shipped are kept in step for you",
+      "anchors": [
+        "plugins/delivery/skills/materialise/**",
+        "plugins/delivery/scripts/materialise.js",
+        "plugins/delivery/scripts/lib/plan-graph.js",
+        "plugins/delivery/scripts/plan-sync.js",
+        "plugins/delivery/scripts/lib/plan-sync.js",
+        "plugins/delivery/scripts/lib/publish-records.js",
+        "plugins/delivery/scripts/lib/push-hook.js",
+        "plugins/delivery/scripts/merge-gate.js#defaultPlanSync, defaultPlanDrift",
+        "plugins/delivery/scripts/materialise.js#registerRows, surfaceIds, planChecks, writeDenylist",
+        "plugins/delivery/scripts/lib/plan-sync.js#featureMap, featureMapMd, productSource"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/materialise.test.js",
+        "plugins/delivery/scripts/lib/plan-graph.test.js",
+        "plugins/delivery/scripts/plan-sync.test.js",
+        "plugins/delivery/scripts/push-hook.test.js"
+      ]
+    },
+    {
+      "id": "sprints",
+      "area": "work",
+      "name": "Work goes in short sprints: the scope is fixed at the start, and each is looked back on before the next",
+      "anchors": [
+        "plugins/delivery/skills/sprint/SKILL.md",
+        "plugins/delivery/skills/sprint-review/**",
+        "plugins/delivery/templates/sprint.md",
+        "plugins/delivery/templates/sprint-review.md",
+        "plugins/delivery/references/usefulness.md",
+        "plugins/delivery/scripts/lib/look-back.js",
+        "plugins/delivery/scripts/lib/lessons.js",
+        "plugins/delivery/scripts/lib/sprint-line.js",
+        "plugins/delivery/scripts/lib/watchdog.js#stalls:owed, stalls:SL",
+        "plugins/delivery/scripts/ready.js#sprintItems, main, main:asm, main:record, main:findings",
+        "plugins/delivery/scripts/review.js#main:look-back",
+        "plugins/delivery/scripts/lib/impact-decisions.js#sprint"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/look-back.test.js",
+        "plugins/delivery/scripts/usefulness.test.js"
+      ]
+    },
+    {
+      "id": "hand-to-another-builder",
+      "area": "work",
+      "name": "A sprint can be packed so that another coding tool can build it",
+      "anchors": [
+        "plugins/delivery/skills/sprint/SKILL.md",
+        "plugins/delivery/skills/sprint/references/runners.md",
+        "plugins/delivery/skills/handoff/**"
+      ],
+      "tests": []
+    },
+    {
+      "id": "ready-gate",
+      "area": "work",
+      "name": "A story is started only when it says what changes, where the customer will see it and what it may break",
+      "anchors": [
+        "plugins/delivery/scripts/ready.js",
+        "plugins/delivery/scripts/surface.js",
+        "plugins/delivery/scripts/lib/surface.js",
+        "plugins/delivery/scripts/lib/impact-decisions.js",
+        "plugins/delivery/scripts/lib/held.js",
+        "plugins/delivery/templates/surface.json",
+        "plugins/delivery/hooks/scripts/bd-guard.js#gateChecks*, budgeted, CLAIMING",
+        "plugins/delivery/hooks/scripts/role-gate.js#claimProblem, moveOf*",
+        "plugins/delivery/scripts/materialise.js#surfaceIds",
+        "plugins/delivery/scripts/ready.js#sprintItems, main, main:asm, main:record, main:findings, beforeCheck, reachOf, storyReach, fenceFindings, shippedFeatures, reachLines",
+        "plugins/delivery/scripts/lib/gates.js#readyFindings, scopeDrift, beadCriteriaDrift, claimDivergence, storySurface, filesOf",
+        "plugins/delivery/scripts/lib/claim-gate.js#claimProblem, claimFix, liveClaim",
+        "plugins/delivery/scripts/lib/impact-decisions.js#sprint, parseFences, fences, widened",
+        "plugins/delivery/scripts/lib/feature-checks.js#declaredChecks"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/impact-decisions.test.js",
+        "plugins/delivery/scripts/gates-cli.test.js",
+        "plugins/delivery/scripts/served-approvals.test.js"
+      ]
+    },
+    {
+      "id": "next-work",
+      "area": "work",
+      "name": "The team takes next what it can still finish and what builds on work already proven",
+      "anchors": [
+        "plugins/delivery/scripts/plan.js",
+        "plugins/delivery/scripts/wave.js",
+        "plugins/delivery/scripts/lib/waves.js",
+        "plugins/delivery/scripts/lib/compounding.js",
+        "plugins/delivery/scripts/lib/budget.js",
+        "plugins/delivery/scripts/lib/watchdog.js#stalls:nextOffer, stalls:offer, stalls:rankOf, stalls:isFix, stalls:full, stalls:holdsWork, stalls:readySet, prLimitOf, atPrLimit",
+        "plugins/delivery/scripts/lib/role-watch.js#pass:mayHave, pass:offer, pass:admits, pass:pairs, pass:given, pass:prio, pass:groupLine, pass:free, pass:p0",
+        "plugins/delivery/scripts/lib/daily-plan.js#claimReader*, claimAdmission, newWorkHold*, claimReader:ownWork, claimReader:goesOn",
+        "plugins/delivery/scripts/team-status.js#idleStatus",
+        "plugins/delivery/hooks/scripts/bd-guard.js#gateChecks*, budgeted, CLAIMING",
+        "plugins/delivery/hooks/scripts/role-gate.js#claimProblem, moveOf*",
+        "plugins/delivery/hooks/scripts/role-context.js#currentClaim, claimTail",
+        "plugins/delivery/scripts/plan.js#budgetLines, main:budget",
+        "plugins/delivery/scripts/lib/andon.js#passesStops, claimFindings, buildsProduct, checksShipped",
+        "plugins/delivery/scripts/lib/gates.js#unverifiedOver, checkedAreas",
+        "plugins/delivery/scripts/lib/claim-gate.js#claimProblem, claimFix, liveClaim",
+        "plugins/delivery/scripts/lib/budget.js#state, period, table",
+        "plugins/delivery/scripts/lib/usage.js#tokensSince",
+        "plugins/delivery/scripts/lib/idle.js#newOnly, idleState"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/waves.test.js",
+        "plugins/delivery/scripts/compounding.test.js",
+        "plugins/delivery/scripts/fix-links.test.js",
+        "plugins/delivery/scripts/lib/budget.test.js"
+      ]
+    },
+    {
+      "id": "tests-before-push",
+      "area": "work",
+      "name": "A role sends a change off only after its tests passed on this machine",
+      "anchors": [
+        "plugins/delivery/scripts/check.js",
+        "plugins/delivery/scripts/lib/checks.js",
+        "plugins/delivery/scripts/lib/test-node.js",
+        "plugins/delivery/scripts/lib/run-queue.js",
+        "plugins/delivery/scripts/lib/test-command.js",
+        "plugins/delivery/hooks/scripts/gate-push.js",
+        "plugins/delivery/scripts/testing/check-proof.js",
+        "plugins/delivery/scripts/start.js#sealRow",
+        "plugins/delivery/hooks/scripts/lane.js#testsReason, unsealedTestText, TEST_FILE, SEALED_FORM",
+        "plugins/delivery/hooks/scripts/gate-push.js#pushProblem, writes",
+        "plugins/delivery/scripts/team-role.js#setTestCommand"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/check.test.js",
+        "plugins/delivery/scripts/lib/run-queue.test.js",
+        "plugins/delivery/hooks/scripts/gate-push.test.js"
+      ]
+    },
+    {
+      "id": "independent-review",
+      "area": "work",
+      "name": "Every change is reviewed by someone who did not write it, on a clean copy, with the tests run again",
+      "anchors": [
+        "plugins/delivery/agents/pr-reviewer.md",
+        "plugins/delivery/scripts/review.js",
+        "plugins/delivery/scripts/review-run.js",
+        "plugins/delivery/scripts/lib/reviews.js",
+        "plugins/delivery/scripts/lib/gh-pr.js",
+        "plugins/delivery/scripts/lib/watchdog.js#reviewFacts, ownersOf, openOnly, stalls:reviewing",
+        "plugins/delivery/scripts/team-status.js#reviewStatus",
+        "plugins/delivery/hooks/scripts/lane.js#reviewDirs, prReviewDirs, reviewRunSegment, REVIEWS_*, REVIEW_WRITERS, PR_REVIEWS_*, REVIEWER_*, reviewerPolicy, nativeApproval",
+        "plugins/delivery/hooks/scripts/bd-guard.js#builderOf",
+        "plugins/delivery/scripts/merge-gate.js#heldReview",
+        "plugins/delivery/scripts/team-role.js#setNamedTests",
+        "plugins/delivery/scripts/review.js#main, main:request, reviewerBrief, list, openPrsWarning, flagProblem, parse, main:ci, checksNotRun, holdsAny",
+        "plugins/delivery/scripts/review-run.js#featureChecks, checkPlan",
+        "plugins/delivery/scripts/lib/reviews.js#evaluate, ciOf"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/review-run.test.js",
+        "plugins/delivery/scripts/review-binding.test.js",
+        "plugins/delivery/scripts/review-publish.test.js",
+        "plugins/delivery/scripts/review-sendback-kick.test.js"
+      ]
+    },
+    {
+      "id": "change-from-outside",
+      "area": "work",
+      "name": "A change made outside the team is noticed and reviewed before it is let in",
+      "anchors": [
+        "plugins/delivery/scripts/review.js#refsOfOutside, main, main:request, reviewerBrief, list, openPrsWarning, flagProblem, parse"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/review-binding.test.js"
+      ]
+    },
+    {
+      "id": "merge-gate",
+      "area": "work",
+      "name": "A change goes in only with a passing review, passing tests and its documentation",
+      "anchors": [
+        "plugins/delivery/scripts/merge-gate.js",
+        "plugins/delivery/scripts/lib/version-gate.js",
+        "plugins/delivery/scripts/lib/doc-impact.js",
+        "plugins/delivery/scripts/lib/never-runs.js",
+        "plugins/delivery/scripts/lib/watchdog.js#managerPrs, MANAGER_STEP",
+        "plugins/delivery/hooks/scripts/lane.js#mergeAttempt, closeAttempt, foreignTeamPush, ghApiCall, prOpenCall, MERGE_REASON, MERGE_ENDPOINT, MERGER, CLOSE_REASON, PR_OPEN_*, passRecordAttempt",
+        "plugins/delivery/hooks/scripts/gate-push.js#pushProblem, writes",
+        "plugins/delivery/hooks/scripts/role-gate.js#isRestMerge, isHttpMerge, isMerge, MCP_MERGE, NO_MERGE, joinedProblem, mergeProblem",
+        "plugins/delivery/scripts/merge-gate.js#impactStep, featureStep, heldOf, heldReview, pausedCheck, markMerged, shippedBy, handOver, defaultPlanSync, defaultPlanDrift, versionStep, mergeCommandProblem, restMergeProblem, ghPrCalls",
+        "plugins/delivery/scripts/team-role.js#setTestedDocs",
+        "plugins/delivery/scripts/review.js#main:ci",
+        "plugins/delivery/scripts/lib/reviews.js#evaluate, ciOf",
+        "plugins/delivery/scripts/lib/impact-decisions.js#widened",
+        "plugins/delivery/scripts/lib/before-check.js#mergeHold, markHeld, isRevert",
+        "plugins/delivery/scripts/lib/feature-checks.js#required, affectedAt"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/merge-gate.test.js",
+        "plugins/delivery/scripts/lib/version-gate.test.js",
+        "plugins/delivery/scripts/lib/doc-impact.test.js",
+        "plugins/delivery/scripts/lib/never-runs.test.js"
+      ]
+    },
+    {
+      "id": "done-needs-evidence",
+      "area": "work",
+      "name": "\"Merged\", \"live\" and \"checked\" are three different words, and each needs its proof",
+      "anchors": [
+        "plugins/delivery/scripts/evidence.js",
+        "plugins/delivery/hooks/scripts/bd-guard.js",
+        "plugins/delivery/scripts/lib/deploy-command.js",
+        "plugins/delivery/scripts/team-status.js#gateStatus",
+        "plugins/delivery/hooks/scripts/lane.js#evidenceDirs, evidenceLedgerHit, evidenceShellWrite, EVIDENCE_*, ARTIFACTS_TEXT",
+        "plugins/delivery/hooks/scripts/bd-guard.js#gateChecks*, budgeted, CLAIMING, fixFieldWrite, FIX_LABEL, FIX_FIELDS, builderOf, heldByOther, structural*, decideBd, GATE_FIELDS, PROTECTED_LABEL, gateFieldWrite*",
+        "plugins/delivery/hooks/scripts/role-gate.js#closeOf*, closeProblem, CLOSE_MS",
+        "plugins/delivery/hooks/scripts/message-checks.js#evidenceReads, unbackedClaim",
+        "plugins/delivery/scripts/merge-gate.js#markMerged, shippedBy",
+        "plugins/delivery/scripts/team-role.js#setDeploy",
+        "plugins/delivery/scripts/lib/gates.js#readEvidenceChecked, headProblem, appendEvidence, authorsOf, shaMatch, rowProblem, waiversOf, doneCheck, recordedOn, provenAt, closedWith, roleOfActor, unrecorded, RECORDED",
+        "plugins/delivery/scripts/lib/handoff.js#doneWhy, done"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/evidence.test.js",
+        "plugins/delivery/scripts/state-record.test.js",
+        "plugins/delivery/hooks/scripts/bd-guard.test.js"
+      ]
+    },
+    {
+      "id": "reality-check",
+      "area": "work",
+      "name": "What was shipped is checked again, as installed, by someone who did not build it",
+      "anchors": [
+        "plugins/delivery/scripts/reality-check.js",
+        "plugins/delivery/scripts/verify-run.js",
+        "plugins/delivery/scripts/lib/check-command.js",
+        "plugins/delivery/scripts/lib/match-mode.js",
+        "plugins/delivery/templates/reality-check.json",
+        "plugins/delivery/roles/reality-checker.md",
+        "plugins/delivery/scripts/lib/watchdog.js#stalls:waitingEvidence, stalls:noCriteria",
+        "plugins/delivery/scripts/merge-gate.js#handOver",
+        "plugins/delivery/scripts/materialise.js#planChecks",
+        "plugins/delivery/scripts/lib/gates.js#checkScriptCommandless"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/reality-check.test.js",
+        "plugins/delivery/scripts/verify-run.test.js",
+        "plugins/delivery/scripts/verify-run-probe.test.js",
+        "plugins/delivery/scripts/refine-dry-run.test.js"
+      ]
+    },
+    {
+      "id": "plan-to-proof",
+      "area": "work",
+      "name": "You can see, for every requirement in a plan, whether it is proven, and what is missing",
+      "anchors": [
+        "plugins/delivery/scripts/trace.js",
+        "plugins/delivery/scripts/lib/trace.js",
+        "plugins/delivery/scripts/lib/trace-plan.js"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/trace.test.js"
+      ]
+    },
+    {
+      "id": "stop-the-line",
+      "area": "work",
+      "name": "When something fails, the work it touches stops until the cause is written down",
+      "anchors": [
+        "plugins/delivery/scripts/andon.js",
+        "plugins/delivery/scripts/a3.js",
+        "plugins/delivery/scripts/lib/andon.js",
+        "plugins/delivery/templates/a3.md",
+        "plugins/delivery/scripts/lib/watchdog.js#stopHolds, withA3s, stalls:inStop",
+        "plugins/delivery/scripts/team-status.js#andonStatus",
+        "plugins/delivery/hooks/scripts/lane.js#andonDirs, ANDON_*",
+        "plugins/delivery/hooks/scripts/bd-guard.js#fixFieldWrite, FIX_LABEL, FIX_FIELDS",
+        "plugins/delivery/scripts/lib/goal.js#andonState, beadOfTrigger",
+        "plugins/delivery/scripts/lib/andon.js#closedA3For, passesStops, claimFindings, buildsProduct, checksShipped"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/andon.test.js",
+        "plugins/delivery/scripts/andon-review.test.js",
+        "plugins/delivery/scripts/flow.test.js",
+        "plugins/delivery/scripts/restart-after-weeks.test.js"
+      ]
+    },
+    {
+      "id": "feature-map",
+      "area": "work",
+      "name": "You can see a product's features and which of them a change reaches",
+      "anchors": [
+        "plugins/delivery/skills/map/**",
+        "plugins/delivery/scripts/map.js",
+        "plugins/delivery/scripts/product-map.js",
+        "plugins/delivery/scripts/verify-property.js",
+        "plugins/delivery/scripts/lib/codemap.js",
+        "plugins/delivery/scripts/lib/features.js",
+        "plugins/delivery/scripts/lib/capabilities.js",
+        "plugins/delivery/scripts/lib/code-names.js",
+        "plugins/delivery/scripts/lib/services.js",
+        "plugins/delivery/scripts/lib/capability-retire.js",
+        "plugins/delivery/scripts/lib/capability-ties.js",
+        "plugins/delivery/scripts/lib/named-by.js",
+        "plugins/delivery/scripts/lib/code-uses.js",
+        "plugins/delivery/scripts/lib/data-names.js",
+        "plugins/delivery/scripts/lib/owner-map.js",
+        "plugins/delivery/scripts/lib/feature-checks.js",
+        "plugins/delivery/scripts/lib/retire-property.js",
+        "plugins/delivery/scripts/merge-gate.js#impactStep, featureStep",
+        "plugins/delivery/scripts/ready.js#reachOf, storyReach, fenceFindings, shippedFeatures, reachLines",
+        "plugins/delivery/scripts/review.js#checksNotRun",
+        "plugins/delivery/scripts/review-run.js#featureChecks, checkPlan",
+        "plugins/delivery/scripts/lib/impact-decisions.js#parseFences, fences",
+        "plugins/delivery/scripts/lib/plan-sync.js#featureMap, featureMapMd, productSource",
+        "plugins/delivery/scripts/lib/feature-checks.js#required, affectedAt, declaredChecks"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/map.test.js",
+        "plugins/delivery/scripts/capabilities.test.js",
+        "plugins/delivery/scripts/product-map.test.js",
+        "plugins/delivery/scripts/retire-property.test.js",
+        "plugins/delivery/scripts/verify-property.test.js"
+      ]
+    },
+    {
+      "id": "what-to-drop",
+      "area": "work",
+      "name": "You can go through everything a product does and decide what to keep and what to drop",
+      "anchors": [
+        "plugins/delivery/skills/catalogue/**",
+        "plugins/delivery/scripts/catalogue.js"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/catalogue.test.js"
+      ]
+    },
+    {
+      "id": "product-issues",
+      "area": "work",
+      "name": "What people report on a product's GitHub page is read and judged for you, once you switch it on",
+      "anchors": [
+        "plugins/delivery/scripts/issues.js",
+        "plugins/delivery/scripts/lib/issues.js",
+        "plugins/delivery/scripts/lib/goal.js#readIssues"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/issues.test.js"
+      ]
+    },
+    {
+      "id": "decisions-on-record",
+      "area": "owner",
+      "name": "What you decide is kept in your exact words and can be checked later",
+      "anchors": [
+        "plugins/delivery/skills/decision/**",
+        "plugins/delivery/scripts/operator.js",
+        "plugins/delivery/scripts/lib/operator-records.js",
+        "plugins/delivery/scripts/lib/operator-store.js",
+        "plugins/delivery/scripts/lib/operator-log.js",
+        "plugins/delivery/scripts/lib/confirmation.js",
+        "plugins/delivery/scripts/lib/chain.js",
+        "plugins/delivery/hooks/scripts/operator-capture.js",
+        "plugins/delivery/docs/operator-reference.md",
+        "plugins/delivery/scripts/operator.js#handlers:ask, handlers:put, handlers:withdraw, handlers:pending, servingQuestions, boxLines, otherWords",
+        "plugins/delivery/scripts/lib/operator-records.js#recordQuestion, withdraw, questionStatus, pending, askedIn, boxQuestion, answersOf, choicesOf, recordAnswer",
+        "plugins/delivery/scripts/lib/operator-log.js#personCheck, beforeContract",
+        "plugins/delivery/scripts/team-status.js#operatorStatus",
+        "plugins/delivery/hooks/scripts/lane.js#operatorDirs, operatorShellWrite, OPERATOR_*, STORE_REL, STORE_SEGMENT, underOperator",
+        "plugins/delivery/hooks/scripts/relay-guard.js#unrecordedReason, integrityReason, formatUnrecognised, inputCheck, operatorChecks",
+        "plugins/delivery/hooks/scripts/role-context.js#operatorCaptureNote",
+        "plugins/delivery/scripts/lib/transcript.js#readHumanInputs, setAside, turnedDown, speakers, isRelay, isTestInput, markedByPromptBox",
+        "plugins/delivery/scripts/lib/owner-words.js#ownerWords"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/operator.test.js",
+        "plugins/delivery/scripts/lib/operator-records.test.js",
+        "plugins/delivery/scripts/lib/operator-store.test.js",
+        "plugins/delivery/scripts/lib/operator-log.test.js",
+        "plugins/delivery/scripts/lib/operator-resume.test.js",
+        "plugins/delivery/scripts/lib/confirmation.test.js",
+        "plugins/delivery/scripts/lib/chain.test.js",
+        "plugins/delivery/scripts/lib/tapped-answer.test.js",
+        "plugins/delivery/hooks/scripts/operator-capture.test.js"
+      ]
+    },
+    {
+      "id": "answer-from-another-chat",
+      "area": "owner",
+      "name": "An answer you tap in another chat counts, so you need not give it twice",
+      "anchors": [
+        "plugins/delivery/scripts/lib/outside-box.js",
+        "plugins/delivery/scripts/operator.js#handlers:outside-box",
+        "plugins/delivery/scripts/lib/transcript.js#ranIn, ownerSigns, transcriptOf"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/outside-box.test.js",
+        "plugins/delivery/scripts/lib/tapped-answer.test.js"
+      ]
+    },
+    {
+      "id": "asked-only-what-only-you-can-decide",
+      "area": "owner",
+      "name": "You are asked only what no agent can do or decide, with the exact steps and a link to the right chat",
+      "anchors": [
+        "plugins/delivery/scripts/owner-queue.js",
+        "plugins/delivery/scripts/lib/owner-queue.js",
+        "plugins/delivery/scripts/lib/open-questions.js",
+        "plugins/delivery/scripts/lib/owner-words.js",
+        "plugins/delivery/hooks/scripts/relay-guard.js",
+        "plugins/delivery/hooks/scripts/owner-link.js",
+        "plugins/delivery/hooks/scripts/owed-reply.js",
+        "plugins/delivery/scripts/lib/daily-plan.js#ownerQuestions",
+        "plugins/delivery/scripts/operator.js#handlers:ask, handlers:put, handlers:withdraw, handlers:pending, servingQuestions, boxLines, otherWords",
+        "plugins/delivery/scripts/lib/operator-records.js#recordQuestion, withdraw, questionStatus, pending, askedIn, boxQuestion, answersOf, choicesOf, recordAnswer",
+        "plugins/delivery/scripts/lib/operator-log.js#personCheck, beforeContract",
+        "plugins/delivery/hooks/scripts/relay-guard.js#relayReason, peerRelayReason",
+        "plugins/delivery/hooks/scripts/role-gate.js#question, prompt, stop, STOP_MS",
+        "plugins/delivery/hooks/scripts/role-context.js#CORE_RULES*",
+        "plugins/delivery/hooks/scripts/message-checks.js#ownerImperatives",
+        "plugins/delivery/scripts/lib/compose-brief.js#shortBrief",
+        "plugins/delivery/scripts/lib/transcript.js#ownerHere, wordless, isOwnersSign, currentTurn, turnIn",
+        "plugins/delivery/hooks/scripts/turn.js#composeStop, relayBudgetSpent, LIMITS",
+        "plugins/delivery/scripts/lib/owner-words.js#mayStop, STOP_ALL, STOP_MAX_AGE_MIN, clearNo, stopBox, isStopBox, stopRecordFor, ownerWords, ONBOARD, onboardRecordFor",
+        "plugins/delivery/scripts/lib/owner-queue.js#chatOf, chatText, withChats"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/owner-queue.test.js",
+        "plugins/delivery/hooks/scripts/relay-guard.test.js",
+        "plugins/delivery/hooks/scripts/owner-link.test.js",
+        "plugins/delivery/hooks/scripts/owed-reply.test.js"
+      ]
+    },
+    {
+      "id": "plain-short-messages",
+      "area": "owner",
+      "name": "You are written to in short, plain words",
+      "anchors": [
+        "plugins/delivery/hooks/scripts/message-checks.js",
+        "plugins/delivery/scripts/lib/short-reason.js",
+        "plugins/delivery/hooks/scripts/relay-guard.js#relayReason, peerRelayReason",
+        "plugins/delivery/hooks/scripts/role-gate.js#prompt",
+        "plugins/delivery/hooks/scripts/role-context.js#CORE_RULES*",
+        "plugins/delivery/hooks/scripts/message-checks.js#ownerImperatives, evidenceReads, unbackedClaim, briefTexts",
+        "plugins/delivery/scripts/lib/compose-brief.js#shortBrief",
+        "plugins/delivery/scripts/lib/transcript.js#currentTurn, turnIn",
+        "plugins/delivery/hooks/scripts/turn.js#composeStop, relayBudgetSpent, LIMITS"
+      ],
+      "tests": [
+        "plugins/delivery/hooks/scripts/message-checks.test.js",
+        "plugins/delivery/hooks/scripts/reasons.test.js"
+      ]
+    },
+    {
+      "id": "private-data-kept-out",
+      "area": "owner",
+      "name": "Personal data and keys are kept out of what the team records",
+      "anchors": [
+        "plugins/delivery/scripts/lib/pii.js",
+        "plugins/delivery/scripts/materialise.js#writeDenylist",
+        "plugins/delivery/scripts/lib/judge.js#secretKind, redact, filterState, loadDenylist, stringsOf"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/privacy.test.js"
+      ]
+    },
+    {
+      "id": "pause-and-stop",
+      "area": "owner",
+      "name": "You say stop or pause, and the team starts, merges and releases nothing until you say go on",
+      "anchors": [
+        "plugins/delivery/scripts/lib/owner-stop.js",
+        "plugins/delivery/hooks/scripts/passed-stop.js",
+        "plugins/delivery/hooks/scripts/role-gate.js#deployProblem, GOING_BACK, stop, STOP_MS",
+        "plugins/delivery/scripts/merge-gate.js#pausedCheck",
+        "plugins/delivery/scripts/goal.js#main:pause",
+        "plugins/delivery/scripts/lib/goal.js#pauseOnTrigger, triggerState, TRIGGER_WRITERS, newerStop, newerStopThan, activePause, mergePause, stopStands, stopOnOwnerWords, stopProblem, resumeProblem, resumeServed, AGAINST, HELD_RE, STOP_WRITERS, andonState, beadOfTrigger, commitOnce, SERVED, isServed, FIELDS, commit, set, questionText, recordProblem, affirmative, recordQuote, read, writable, write, parseValue, quoteProblem, recordedGoal, bindingOf",
+        "plugins/delivery/scripts/lib/andon.js#closedA3For",
+        "plugins/delivery/scripts/lib/owner-words.js#mayStop, STOP_ALL, STOP_MAX_AGE_MIN, clearNo, stopBox, isStopBox, stopRecordFor"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/goal-stop.test.js",
+        "plugins/delivery/hooks/scripts/passed-stop.test.js"
+      ]
+    },
+    {
+      "id": "stop-new-work-only",
+      "area": "owner",
+      "name": "You can stop new work only: what is under way is finished, nothing new is started",
+      "anchors": [
+        "plugins/delivery/scripts/goal.js",
+        "plugins/delivery/scripts/lib/goal.js",
+        "plugins/delivery/scripts/lib/daily-plan.js#newWorkHold*",
+        "plugins/delivery/scripts/lib/goal.js#newWork, newWorkOffLine, offHolds, commitOnce, SERVED, isServed, FIELDS, commit, set, questionText, recordProblem, affirmative, recordQuote, read, writable, write, parseValue, quoteProblem, recordedGoal, bindingOf",
+        "plugins/delivery/scripts/lib/claim-gate.js#offUnread"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/goal.test.js"
+      ]
+    },
+    {
+      "id": "build-now-release-later",
+      "area": "owner",
+      "name": "You can say \"build it now, release it later\", and it waits for your word",
+      "anchors": [
+        "plugins/delivery/scripts/lib/before-check.js",
+        "plugins/delivery/scripts/merge-gate.js#heldOf",
+        "plugins/delivery/scripts/ready.js#beforeCheck",
+        "plugins/delivery/scripts/review.js#holdsAny",
+        "plugins/delivery/scripts/lib/before-check.js#mergeHold, markHeld, isRevert"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/assumptions.test.js"
+      ]
+    },
+    {
+      "id": "limits-on-your-word",
+      "area": "owner",
+      "name": "What the team may work on and may spend changes only on your word",
+      "anchors": [
+        "plugins/delivery/scripts/goal.js",
+        "plugins/delivery/scripts/lib/goal.js",
+        "plugins/delivery/hooks/scripts/lane.js#goalFiles, goalShellWrite, GOAL_*, isGoalFile",
+        "plugins/delivery/scripts/team-role.js#setCap, capRecordProblem, capProblem",
+        "plugins/delivery/scripts/lib/goal.js#commitOnce, SERVED, isServed, FIELDS, commit, set, questionText, recordProblem, affirmative, recordQuote, read, writable, write, parseValue, quoteProblem, recordedGoal, bindingOf",
+        "plugins/delivery/scripts/lib/budget.js#state, period, table"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/goal.test.js"
+      ]
+    },
+    {
+      "id": "what-it-costs",
+      "area": "owner",
+      "name": "You can see what the team has used",
+      "anchors": [
+        "plugins/delivery/scripts/usage.js",
+        "plugins/delivery/scripts/lib/usage.js",
+        "plugins/delivery/hooks/scripts/lane.js#usageDirs, usageShellWrite, USAGE_*",
+        "plugins/delivery/scripts/plan.js#budgetLines, main:budget",
+        "plugins/delivery/scripts/lib/usage.js#tokensSince"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/lib/usage.test.js"
+      ]
+    },
+    {
+      "id": "daily-briefing",
+      "area": "owner",
+      "name": "Once a day you are told what moved, what waits for you and what is at risk",
+      "anchors": [
+        "plugins/delivery/scripts/lib/daily-plan.js",
+        "plugins/delivery/scripts/lib/daily-plan.js#ownerQuestions",
+        "plugins/delivery/hooks/scripts/message-checks.js#briefTexts",
+        "plugins/delivery/scripts/plan.js#daily, daily:*, productsOf, servedHeld, buildingLine, glassLine",
+        "plugins/delivery/scripts/goal.js#main:sheet"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/daily-plan.test.js",
+        "plugins/delivery/scripts/daily-plan-progress.test.js",
+        "plugins/delivery/scripts/daily-plan-review.test.js"
+      ]
+    },
+    {
+      "id": "what-is-being-built",
+      "area": "owner",
+      "name": "You can ask what is being built right now, for every product you have",
+      "anchors": [
+        "plugins/delivery/scripts/building.js",
+        "plugins/delivery/scripts/products.js",
+        "plugins/delivery/scripts/lib/product-view.js"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/building.test.js",
+        "plugins/delivery/scripts/products.test.js"
+      ]
+    },
+    {
+      "id": "one-chief-for-all-products",
+      "area": "owner",
+      "name": "One Chief of Staff can serve several products, so you have one place to talk to",
+      "anchors": [
+        "plugins/delivery/scripts/products.js",
+        "plugins/delivery/scripts/lib/manifest.js#servingProject",
+        "plugins/delivery/scripts/lib/inbox.js#forwardServed"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/products.test.js"
+      ]
+    },
+    {
+      "id": "reach-any-chat-from-the-phone",
+      "area": "owner",
+      "name": "You can open a role's chat, or start a new session, from your phone",
+      "anchors": [
+        "plugins/delivery/scripts/lib/front-door.js",
+        "plugins/delivery/scripts/watchdog.js#ensureFrontDoor",
+        "plugins/delivery/scripts/host-manager.js#installFrontDoor, main:install-front-door",
+        "plugins/delivery/scripts/lib/owner-queue.js#chatOf, chatText, withChats"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/lib/front-door.test.js"
+      ]
+    },
+    {
+      "id": "what-is-wrong",
+      "area": "owner",
+      "name": "You can ask what is wrong with a team, what holds it and what would put it right",
+      "anchors": [
+        "plugins/delivery/skills/help/**",
+        "plugins/delivery/scripts/look.js",
+        "plugins/delivery/scripts/lib/look.js",
+        "plugins/delivery/scripts/lib/look-parts.js"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/look.test.js",
+        "plugins/delivery/scripts/look-help.test.js"
+      ]
+    },
+    {
+      "id": "break-glass",
+      "area": "owner",
+      "name": "When the Chief of Staff does not answer, you can have one role started, stopped or restarted from another chat",
+      "anchors": [
+        "plugins/delivery/scripts/break-glass.js",
+        "plugins/delivery/scripts/lib/break-glass.js"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/break-glass.test.js"
+      ]
+    },
+    {
+      "id": "go-back",
+      "area": "owner",
+      "name": "You can put every team on the machine back on the last version that worked, and it stays there until you say",
+      "anchors": [
+        "plugins/delivery/scripts/lib/go-back.js",
+        "plugins/delivery/scripts/lib/version-target.js",
+        "plugins/delivery/scripts/testing/go-back-machine.js"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/go-back.test.js",
+        "plugins/delivery/scripts/go-back-owner.test.js"
+      ]
+    },
+    {
+      "id": "team-setup",
+      "area": "team",
+      "name": "One command sets up a team for a project",
+      "anchors": [
+        "plugins/delivery/skills/start/**",
+        "plugins/delivery/skills/team/**",
+        "plugins/delivery/skills/join/**",
+        "plugins/delivery/scripts/start.js",
+        "plugins/delivery/scripts/prepare-role.js",
+        "plugins/delivery/scripts/team-join.js",
+        "plugins/delivery/scripts/lib/compose-brief.js",
+        "plugins/delivery/scripts/lib/role-hook.js",
+        "plugins/delivery/scripts/lib/fresh-session-env.js",
+        "plugins/delivery/scripts/lib/first-turn.js",
+        "plugins/delivery/templates/team.json",
+        "plugins/delivery/templates/hosts.json",
+        "plugins/delivery/templates/team-rules.md",
+        "plugins/delivery/docs/team-example.md",
+        "plugins/delivery/docs/team-runtime-readme.md",
+        "plugins/delivery/scripts/testing/first-setup.sh",
+        "plugins/delivery/scripts/testing/first-setup-pins.txt",
+        "plugins/delivery/scripts/testing/first-setup-proof.js",
+        "plugins/delivery/scripts/plugin-local.js",
+        "plugins/delivery/scripts/lib/launcher.js",
+        "plugins/delivery/scripts/lib/plugin-root.js",
+        "plugins/delivery/scripts/start.js#installRoleUnit, keepTeamAlive, roleUnitRows, serviceLimitRows, sealRow",
+        "plugins/delivery/scripts/team-status.js#bdReachable, markerModel, manifestRev, servedBy",
+        "plugins/delivery/scripts/team-role.js#writeManifest, readTeam, withEntries",
+        "plugins/delivery/scripts/prepare-role.js#wantedSettings, callerProblem, callerOf",
+        "plugins/delivery/scripts/lib/role-hook.js#stubBody, ensureStub, withRoleHooks, hooksProblem, idsIn, deployList",
+        "plugins/delivery/scripts/lib/compose-brief.js#shortBrief",
+        "plugins/delivery/scripts/lib/owner-words.js#ONBOARD, onboardRecordFor"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/start.test.js",
+        "plugins/delivery/scripts/prepare-role.test.js",
+        "plugins/delivery/scripts/team-join.test.js",
+        "plugins/delivery/scripts/team-status.test.js",
+        "plugins/delivery/scripts/team-rules.test.js",
+        "plugins/delivery/scripts/lib/compose-brief.test.js",
+        "plugins/delivery/scripts/lib/role-hook.test.js",
+        "plugins/delivery/scripts/lib/fresh-session-env.test.js",
+        "plugins/delivery/scripts/lib/first-turn.test.js",
+        "plugins/delivery/scripts/testing/first-setup.test.js",
+        "plugins/delivery/scripts/plugin-local.test.js",
+        "plugins/delivery/scripts/lib/launcher.test.js"
+      ]
+    },
+    {
+      "id": "change-the-team",
+      "area": "team",
+      "name": "You can add, change or retire a role, choose its model, and bring your own experts",
+      "anchors": [
+        "plugins/delivery/scripts/team-role.js",
+        "plugins/delivery/scripts/lib/experts.js",
+        "plugins/delivery/roles/staffing.md",
+        "plugins/delivery/scripts/lib/role-watch.js#rosterByHand",
+        "plugins/delivery/hooks/scripts/lane.js#MANIFEST_*, manifestFiles",
+        "plugins/delivery/scripts/team-role.js#hostVerb*, setCap, capRecordProblem, capProblem, writeManifest, readTeam, withEntries",
+        "plugins/delivery/scripts/lib/inbox.js#standIn, retiredWord"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/team-role.test.js",
+        "plugins/delivery/scripts/experts.test.js",
+        "plugins/delivery/scripts/retired-roles.test.js"
+      ]
+    },
+    {
+      "id": "roles-keep-to-their-lane",
+      "area": "team",
+      "name": "Each role is held to its own job: a builder does not approve or merge its own work",
+      "anchors": [
+        "plugins/delivery/hooks/scripts/lane.js",
+        "plugins/delivery/hooks/scripts/role-gate.js",
+        "plugins/delivery/hooks/scripts/gate-commands.js",
+        "plugins/delivery/hooks/scripts/role-context.js",
+        "plugins/delivery/hooks/scripts/turn.js",
+        "plugins/delivery/hooks/lane-groups.json",
+        "plugins/delivery/scripts/lib/claim-gate.js",
+        "plugins/delivery/hooks/scripts/lane.js#mergeAttempt, closeAttempt, foreignTeamPush, ghApiCall, prOpenCall, MERGE_REASON, MERGE_ENDPOINT, MERGER, CLOSE_REASON, PR_OPEN_*, passRecordAttempt, goalFiles, goalShellWrite, GOAL_*, isGoalFile, operatorDirs, operatorShellWrite, OPERATOR_*, STORE_REL, STORE_SEGMENT, underOperator, evidenceDirs, evidenceLedgerHit, evidenceShellWrite, EVIDENCE_*, ARTIFACTS_TEXT, reviewDirs, prReviewDirs, reviewRunSegment, REVIEWS_*, REVIEW_WRITERS, PR_REVIEWS_*, REVIEWER_*, reviewerPolicy, nativeApproval, testsReason, unsealedTestText, TEST_FILE, SEALED_FORM, andonDirs, ANDON_*, usageDirs, usageShellWrite, USAGE_*, namesWatchdog, isShim, refusedRun, WATCHDOG_*, RESUME_REASON, RESUME_FLAGS, watchdogAction, drillFile, drillServiceCommand, DRILL_*, systemdRunCommand, systemManagerRun, hostRefusal, unitRead, powerCommand, HOST_*, POWER_*, UNIT_READ_*, operands, MANIFEST_*, manifestFiles, REGISTER_*, registerHit",
+        "plugins/delivery/hooks/scripts/bd-guard.js#heldByOther, structural*, decideBd, GATE_FIELDS, PROTECTED_LABEL, gateFieldWrite*",
+        "plugins/delivery/hooks/scripts/role-gate.js#isRestMerge, isHttpMerge, isMerge, MCP_MERGE, NO_MERGE, joinedProblem, mergeProblem, deployProblem, GOING_BACK, closeOf*, closeProblem, CLOSE_MS, claimProblem, moveOf*, question, stop, STOP_MS",
+        "plugins/delivery/hooks/scripts/role-context.js#CORE_RULES*, currentClaim, claimTail, operatorCaptureNote, sessionStartText:moved",
+        "plugins/delivery/scripts/merge-gate.js#mergeCommandProblem, restMergeProblem, ghPrCalls",
+        "plugins/delivery/scripts/prepare-role.js#wantedSettings, callerProblem, callerOf",
+        "plugins/delivery/scripts/lib/claim-gate.js#claimProblem, claimFix, liveClaim",
+        "plugins/delivery/scripts/lib/role-hook.js#stubBody, ensureStub, withRoleHooks, hooksProblem, idsIn, deployList",
+        "plugins/delivery/scripts/lib/manifest.js#permissionRuleProblem, RULE_WRAPPERS, RULE_WRAPPER_SUBCOMMANDS",
+        "plugins/delivery/hooks/scripts/turn.js#composeStop, relayBudgetSpent, LIMITS"
+      ],
+      "tests": [
+        "plugins/delivery/hooks/scripts/lane.test.js",
+        "plugins/delivery/hooks/scripts/role-gate.test.js",
+        "plugins/delivery/hooks/scripts/gate-commands.test.js",
+        "plugins/delivery/hooks/scripts/role-context.test.js",
+        "plugins/delivery/hooks/scripts/turn.test.js",
+        "plugins/delivery/scripts/lib/claim-gate.test.js",
+        "plugins/delivery/scripts/role-scope.test.js"
+      ]
+    },
+    {
+      "id": "stalled-work-is-woken",
+      "area": "team",
+      "name": "A role that stalls, or has work waiting, is woken without you",
+      "anchors": [
+        "plugins/delivery/scripts/watchdog.js",
+        "plugins/delivery/scripts/watch.js",
+        "plugins/delivery/scripts/lib/watchdog.js",
+        "plugins/delivery/scripts/lib/watch.js",
+        "plugins/delivery/scripts/lib/idle.js",
+        "plugins/delivery/scripts/lib/handoff.js",
+        "plugins/delivery/scripts/lib/kick.js",
+        "plugins/delivery/scripts/lib/wake-run.js",
+        "plugins/delivery/scripts/lib/session-message.js",
+        "plugins/delivery/scripts/lib/inbox.js",
+        "plugins/delivery/scripts/lib/role-watch.js",
+        "plugins/delivery/scripts/testing/blocked-wake-demo.js",
+        "plugins/delivery/roles/progress-observer.md",
+        "plugins/delivery/scripts/lib/red-prs.js",
+        "plugins/delivery/scripts/lib/watchdog.js#stalls:nextOffer, stalls:offer, stalls:rankOf, stalls:isFix, stalls:full, stalls:holdsWork, stalls:readySet, prLimitOf, atPrLimit, stalls:redTold, stalls:redStops, stopHolds, withA3s, stalls:inStop, reviewFacts, ownersOf, openOnly, stalls:reviewing, managerPrs, MANAGER_STEP, stalls:owed, stalls:SL, stalls:waitingEvidence, stalls:noCriteria, reviveStarts, stalls:cutOf, stalls:turnedOf, stalls:newestStart, stalls:offered, stalls:waitsFor, stalls:idleStarts",
+        "plugins/delivery/scripts/lib/role-watch.js#pass:mayHave, pass:offer, pass:admits, pass:pairs, pass:given, pass:prio, pass:groupLine, pass:free, pass:p0, rosterByHand",
+        "plugins/delivery/scripts/lib/daily-plan.js#claimReader:ownWork, claimReader:goesOn",
+        "plugins/delivery/hooks/scripts/lane.js#namesWatchdog, isShim, refusedRun, WATCHDOG_*, RESUME_REASON, RESUME_FLAGS, watchdogAction",
+        "plugins/delivery/scripts/lib/inbox.js#forwardServed, standIn, retiredWord",
+        "plugins/delivery/scripts/lib/idle.js#newOnly, idleState",
+        "plugins/delivery/scripts/lib/handoff.js#doneWhy, done"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/watchdog.test.js",
+        "plugins/delivery/scripts/watchdog-kick.test.js",
+        "plugins/delivery/scripts/watchdog-live.test.js",
+        "plugins/delivery/scripts/watch.test.js",
+        "plugins/delivery/scripts/role-watch.test.js",
+        "plugins/delivery/scripts/lib/idle.test.js",
+        "plugins/delivery/scripts/lib/wake-stop.test.js",
+        "plugins/delivery/scripts/lib/pid-alive.test.js",
+        "plugins/delivery/scripts/red-pr.test.js"
+      ]
+    },
+    {
+      "id": "team-comes-back",
+      "area": "team",
+      "name": "After the machine restarts, the team comes back by itself",
+      "anchors": [
+        "plugins/delivery/scripts/team-revive.js",
+        "plugins/delivery/scripts/session-address.js",
+        "plugins/delivery/scripts/lib/team-revive.js",
+        "plugins/delivery/scripts/lib/service-directory.js",
+        "plugins/delivery/scripts/lib/service-limits.js",
+        "plugins/delivery/scripts/lib/role-scope.js",
+        "plugins/delivery/scripts/lib/start-apart.js",
+        "plugins/delivery/scripts/lib/one-session.js",
+        "plugins/delivery/scripts/lib/session-name.js",
+        "plugins/delivery/scripts/outage-drill.js",
+        "plugins/delivery/scripts/lib/outage-drill.js",
+        "plugins/delivery/scripts/lib/watchdog.js#reviveStarts, stalls:cutOf, stalls:turnedOf, stalls:newestStart, stalls:offered, stalls:waitsFor, stalls:idleStarts",
+        "plugins/delivery/scripts/watchdog.js#defaultRevive, directoryPass",
+        "plugins/delivery/scripts/start.js#installRoleUnit, keepTeamAlive, roleUnitRows, serviceLimitRows",
+        "plugins/delivery/hooks/scripts/lane.js#drillFile, drillServiceCommand, DRILL_*, systemdRunCommand, systemManagerRun",
+        "plugins/delivery/scripts/host-manager.js#installRole, roleUnitFiles, roleTarget, runSession, staleReplace, restart, confirmAll",
+        "plugins/delivery/scripts/team-revive.js#restartStale, loadedInstalled",
+        "plugins/delivery/scripts/lib/team-revive.js#staleOf, moves"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/team-revive.test.js",
+        "plugins/delivery/scripts/session-address.test.js",
+        "plugins/delivery/scripts/lib/service-directory.test.js",
+        "plugins/delivery/scripts/lib/service-limits.test.js",
+        "plugins/delivery/scripts/lib/start-apart.test.js",
+        "plugins/delivery/scripts/lib/one-session.test.js",
+        "plugins/delivery/scripts/lib/session-name.test.js",
+        "plugins/delivery/scripts/outage-drill.test.js"
+      ]
+    },
+    {
+      "id": "one-manager-per-machine",
+      "area": "team",
+      "name": "One role per machine keeps its teams within what the machine can carry",
+      "anchors": [
+        "plugins/delivery/scripts/host-manager.js",
+        "plugins/delivery/scripts/lib/host-manager.js",
+        "plugins/delivery/scripts/lib/host-capacity.js",
+        "plugins/delivery/roles/host-manager.md",
+        "plugins/delivery/scripts/watchdog.js#hostManagerSetup, ensureHostManager, startHostManager",
+        "plugins/delivery/hooks/scripts/lane.js#hostRefusal, unitRead, powerCommand, HOST_*, POWER_*, UNIT_READ_*, operands",
+        "plugins/delivery/scripts/host-manager.js#installRole, roleUnitFiles, roleTarget, runSession, staleReplace, restart, confirmAll",
+        "plugins/delivery/scripts/team-role.js#hostVerb*"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/host-manager.test.js",
+        "plugins/delivery/scripts/lib/host-capacity.test.js"
+      ]
+    },
+    {
+      "id": "teams-on-one-version",
+      "area": "team",
+      "name": "Every team on a machine is brought to the newest release by itself and told what changed",
+      "anchors": [
+        "plugins/delivery/scripts/upgrade-teams.js",
+        "plugins/delivery/scripts/versions.js",
+        "plugins/delivery/scripts/lib/team-versions.js",
+        "plugins/delivery/scripts/lib/auto-upgrade.js",
+        "plugins/delivery/scripts/lib/release-record.js",
+        "plugins/delivery/scripts/lib/plugin-version.js",
+        "plugins/delivery/scripts/lib/follow-main.js",
+        "plugins/delivery/scripts/lib/migrate.js",
+        "plugins/delivery/scripts/lib/migrate-apply.js",
+        "plugins/delivery/scripts/lib/migrate-proof.js",
+        "plugins/delivery/scripts/lib/migrate-bodies.json",
+        "plugins/delivery/scripts/testing/version-moves.js",
+        "plugins/delivery/templates/version-history.md",
+        "plugins/delivery/scripts/watchdog.js#autoUpgrade, upgradePass",
+        "plugins/delivery/scripts/start.js#migrateSetup, migrateApply",
+        "plugins/delivery/hooks/scripts/role-context.js#sessionStartText:moved",
+        "plugins/delivery/scripts/merge-gate.js#versionStep",
+        "plugins/delivery/scripts/team-revive.js#restartStale, loadedInstalled",
+        "plugins/delivery/scripts/lib/team-revive.js#staleOf, moves"
+      ],
+      "tests": [
+        "plugins/delivery/scripts/upgrade-teams.test.js",
+        "plugins/delivery/scripts/versions.test.js",
+        "plugins/delivery/scripts/team-versions.test.js",
+        "plugins/delivery/scripts/migrate.test.js",
+        "plugins/delivery/scripts/migrate-apply.test.js",
+        "plugins/delivery/scripts/lib/release-record.test.js",
+        "plugins/delivery/scripts/lib/plugin-version.test.js",
+        "plugins/delivery/scripts/lib/follow-main.test.js",
+        "plugins/delivery/scripts/testing/version-moves.test.js"
+      ]
+    }
+  ],
+  "shared": {
+    "anchors": [
+      "plugins/delivery/scripts/lib/bd.js",
+      "plugins/delivery/scripts/lib/manifest.js",
+      "plugins/delivery/scripts/lib/gates.js",
+      "plugins/delivery/scripts/lib/gate-context.js",
+      "plugins/delivery/scripts/lib/lock.js",
+      "plugins/delivery/scripts/lib/timed.js",
+      "plugins/delivery/scripts/lib/roster.js",
+      "plugins/delivery/scripts/lib/session-identity.js",
+      "plugins/delivery/scripts/lib/transcript.js",
+      "plugins/delivery/scripts/lib/warnings.js",
+      "plugins/delivery/scripts/warnings.js",
+      "plugins/delivery/roles/builder.md",
+      "plugins/delivery/roles/product-manager.md",
+      "plugins/delivery/roles/tech-writer.md",
+      "plugins/delivery/roles/chief-of-staff.md",
+      "plugins/delivery/roles/delivery-lead.md",
+      "plugins/delivery/agents/chief-of-staff.md",
+      "plugins/delivery/agents/delivery-lead.md",
+      "plugins/delivery/references/conventions.md",
+      "plugins/delivery/scripts/judge.js",
+      "plugins/delivery/scripts/judge-smoke.js",
+      "plugins/delivery/scripts/lib/judge.js",
+      "plugins/delivery/judge/**",
+      "plugins/delivery/skills/amplifier/**",
+      "plugins/delivery/scripts/amplifier.js",
+      "plugins/delivery/scripts/lib/amplifier.js"
+    ],
+    "tests": [
+      "plugins/delivery/scripts/lib/bd.test.js",
+      "plugins/delivery/scripts/lib/manifest.test.js",
+      "plugins/delivery/scripts/lib/gates.test.js",
+      "plugins/delivery/scripts/lib/gate-context.test.js",
+      "plugins/delivery/scripts/lib/timed.test.js",
+      "plugins/delivery/scripts/lib/roster.test.js",
+      "plugins/delivery/scripts/lib/session-identity.test.js",
+      "plugins/delivery/scripts/lib/transcript.test.js",
+      "plugins/delivery/scripts/bead-read.test.js",
+      "plugins/delivery/scripts/session-callers.test.js",
+      "plugins/delivery/scripts/judge.test.js",
+      "plugins/delivery/scripts/lib/judge.test.js",
+      "plugins/delivery/scripts/lib/amplifier.test.js"
+    ],
+    "note": "The judge is a means other entries use. The Amplifier helper is optional, for machines that have Microsoft Amplifier, and no promise of the product."
+  },
+  "proving": {
+    "anchors": [
+      "plugins/delivery/scripts/testing/run-tests.js",
+      "plugins/delivery/scripts/testing/ci.js",
+      "plugins/delivery/scripts/testing/seal-check.js",
+      "plugins/delivery/scripts/testing/sweep.js",
+      "plugins/delivery/scripts/testing/fake-*.js",
+      "plugins/delivery/scripts/testing/installed-copy.js",
+      "plugins/delivery/scripts/testing/installed-skips.json",
+      "plugins/delivery/scripts/testing/installs.js",
+      "plugins/delivery/scripts/testing/own-tmp.js",
+      "plugins/delivery/scripts/testing/owner-session.js",
+      "plugins/delivery/scripts/testing/permission-rules.js",
+      "plugins/delivery/scripts/testing/role-env.js",
+      "plugins/delivery/scripts/testing/role-harness.js",
+      "plugins/delivery/scripts/testing/role-spawns.js",
+      "plugins/delivery/scripts/testing/seated-team.js",
+      "plugins/delivery/scripts/testing/transcript-at.js",
+      "plugins/delivery/scripts/testing/versions-fixture.js",
+      "plugins/delivery/scripts/testing/gate-fixture.js",
+      "plugins/delivery/scripts/testing/goal-fixture.js",
+      "plugins/delivery/scripts/testing/bd",
+      "plugins/delivery/scripts/testing/gh",
+      "plugins/delivery/scripts/testing/bin/**",
+      "plugins/delivery/scripts/testing/confirmation-v0/**",
+      "plugins/delivery/scripts/testing/manifest/**",
+      "plugins/delivery/scripts/testing/old-unit-bodies.json",
+      "plugins/delivery/evals/**",
+      ".github/workflows/delivery-*.yml",
+      "plugins/delivery/proofs/**"
+    ],
+    "tests": [
+      "plugins/delivery/scripts/testing/run-tests.test.js",
+      "plugins/delivery/scripts/testing/ci.test.js",
+      "plugins/delivery/scripts/testing/sweep.test.js",
+      "plugins/delivery/scripts/testing/role-env.test.js",
+      "plugins/delivery/scripts/testing/clock-guard.test.js",
+      "plugins/delivery/scripts/docs.test.js",
+      "plugins/delivery/scripts/skills.test.js",
+      "plugins/delivery/scripts/script-exports.test.js",
+      "plugins/delivery/scripts/self-contained.test.js",
+      "plugins/delivery/scripts/installed-layout.test.js",
+      "plugins/delivery/scripts/testing/role-harness.test.js",
+      "plugins/delivery/scripts/testing/permission-rules.test.js"
+    ]
+  },
+  "none": [
+    "plugins/delivery/.claude-plugin/plugin.json",
+    "plugins/delivery/README.md",
+    "plugins/delivery/AGENTS.md",
+    "plugins/delivery/NOTICE",
+    "plugins/delivery/docs/reference.md",
+    "plugins/delivery/docs/quickstart.md",
+    "plugins/delivery/.delivery/**",
+    "plugins/delivery/.superpowers/**",
+    ".claude-plugin/marketplace.json"
   ]
 }
