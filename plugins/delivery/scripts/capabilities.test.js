@@ -136,7 +136,7 @@ test('a product without a list is told so, never that nothing is affected', () =
   const list = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cap-reg-')), 'list.json');
   fs.writeFileSync(list, JSON.stringify({ ...CAPS(), root: 'shop/' }));
   const o = json(fx.dir, 'impact', '--by-capability', 'src/print.js', '--at', fx.base, '--register', list);
-  assert.deepEqual([ids(o.changed), o.register], [['print'], list]);
+  assert.deepEqual([ids(o.mayBeChanged), o.register], [['print'], list]);
   assert.match(run(fx.dir, 'capabilities', '--register', `${list}.gone`).out, /cannot read/);
 });
 
@@ -204,7 +204,7 @@ test('impact by capability of paths and of a story: files not written yet, and p
   const story = path.join(fx.dir, 'story.md');
   fs.writeFileSync(story, '# S\n\n## Files and modules\n\n| File | Action |\n|---|---|\n| `src/refund.js` | change |\n| `shop/src/pay/card.js` | create |\n| `shop/src/tax.js` | create |\n| `shop/src/print.js` | read only |\n');
   const r = json(fx.dir, 'impact', '--by-capability', '--story', story);
-  assert.deepEqual([r.base, ids(r.changed), r.notSeen.planned, r.notSeen.unclaimed], [null, ['pay', 'refund'], ['shop/src/pay/card.js', 'shop/src/tax.js'], ['shop/src/tax.js']]);
+  assert.deepEqual([r.base, r.changed, ids(r.mayBeChanged), r.notSeen.planned, r.notSeen.unclaimed], [null, [], ['pay', 'refund'], ['shop/src/pay/card.js', 'shop/src/tax.js'], ['shop/src/tax.js']]);
   const p = json(fx.dir, 'impact', '--by-capability', './src/lib/money.js', 'shop/roles/clerk.md');
   assert.deepEqual([p.shared, ids(p.restsOn)], [['shop/src/lib/money.js'], ['pay', 'refund', 'report', 'print']], 'no diff: by file');
   assert.deepEqual([p.notSeen.readWhole, p.notSeen.briefsNamingNothing], [['shop/src/lib/money.js'], ['shop/roles/clerk.md']]);
@@ -212,6 +212,35 @@ test('impact by capability of paths and of a story: files not written yet, and p
   assert.deepEqual(json(fx.dir, 'impact', '--by-capability', 'src/refund.js').notSeen.ambiguous, [{ path: 'src/refund.js', candidates: ['elsewhere/src/refund.js', 'shop/src/refund.js'] }]);
   for (const bad of [['impact', '--by-capability'], ['features', '--by-capability'], ['impact', '--check', 'x'], ['blind', '--register', 'x'], ['capabilities', '--register']]) assert.equal(run(fx.dir, ...bad).code, 2, bad.join(' '));
   assert.equal(run(fx.dir, 'impact', '--by-capability', '--diff', 'nowhere').code, 1);
+});
+
+test('a story names files and not lines: nothing is said to be certain, and what it names more closely is told first', () => {
+  const T = 'shop/src/till.js';
+  const fx = repo({ ...FILES(), [T]: `const { show } = ${REQ}('./lib/money.js');\nfunction take(x) {\n  return show(x);\n}\nfunction back(x) {\n  return x;\n}\nfunction slip(x) {\n  return x;\n}\nmodule.exports = { take, back, slip };\n`,
+    'shop/src/print.js': `const T = ${REQ}('./till.js');\nmodule.exports = { print: () => T.slip(1) };\n`,
+    [REG]: withReg((r) => { r.capabilities[0].anchors.push(`${T}#take`); r.capabilities[1].anchors.push(`${T}#back`); r.capabilities[2].anchors.push(T); }) });
+  const story = path.join(fx.dir, 'story.md');
+  const of = (cell, words = 'change', head = '') => { fs.writeFileSync(story, `---\nid: s\n${head}---\n# S\n\nIt touches \`refund\`.\n\n## Files and modules\n\n| File | Action |\n|---|---|\n| \`${cell}\` | ${words} |\n`); return ['impact', '--by-capability', '--story', story]; };
+  const all = json(fx.dir, ...of(T));
+  assert.deepEqual([all.changed, all.mayBeChanged.map((x) => [x.id, x.saidBy.id, x.saidBy.names]), ids(all.restsOn)], [[], [['pay', false, []], ['refund', false, []], ['report', false, []]], ['print']], 'a bare id in the text is no mark');
+  const { out } = run(fx.dir, ...of(T));
+  assert.match(out, /^Impact by capability at [0-9a-f]{40}, of a story, which names files and not lines: 3 of 4 capabilities may be changed, at most 1 more use/);
+  assert.match(out, /NOT CERTAIN: a plan names files, not lines[\s\S]*1\. May be changed: it has a part in one of these files \(3\)\n[\s\S]*\(a file of several, not told whose part will change\)[\s\S]*AT MOST: [\s\S]*Counted by whole files[\s\S]*not measured/);
+  assert.doesNotMatch(out, /CERTAIN: what|1\. Changed|^POSSIBLE/m);
+  // a function in the words of the row, but not one that stays; an id at the head, or as cap=
+  const said = (...a) => json(fx.dir, ...of(...a)).mayBeChanged.map((x) => [x.id, x.saidBy.id, x.saidBy.names]);
+  assert.deepEqual(said(T, 'modify: `take()` gives more. `back` stays as it is'), [['pay', false, ['take']], ['refund', false, []], ['report', false, []]]);
+  for (const [w, h] of [['change', 'capabilities: [refund]\n'], ['change <!-- cap=refund -->', '']]) assert.deepEqual(said(T, w, h).map((x) => x[1]), [false, true, false]);
+  assert.match(run(fx.dir, ...of(T, 'modify: `take`', 'capability: refund\n')).out, /1\. May be changed, and named there by its id or by a function of its part \(2\)\n {3}pay: [^\n]*\n {6}named there: take\n[\s\S]*refund: [^\n]*\n {6}the story names it by its id\n[\s\S]*1a\. May be changed: it has a part in one of these files \(1\)\n {3}report/);
+  // functions named with the file narrow all of it, also who uses it; a name it has not, or the file named whole too, does not
+  const by = (...a) => { const r = json(fx.dir, ...of(...a)); return [ids(r.mayBeChanged), ids(r.restsOn)]; };
+  assert.deepEqual([by(`${T}#take`), by(`${T}#slip`), by(`${T}#nothing`), by(T, 'change |\n| `src/till.js#take` | change')], [[['pay'], []], [['report'], ['print']], [['pay', 'refund', 'report'], ['print']], [['pay', 'refund', 'report'], ['print']]]);
+  assert.deepEqual(json(fx.dir, 'impact', '--by-capability', `${T}#take, back`).mayBeChanged.map((x) => [x.id, x.functions[T]]), [['pay', ['take']], ['refund', ['back']]]);
+  // beside a diff, what the diff edits is certain and the rest is not
+  const head = fx.commit({ 'shop/src/refund.js': (t) => t.replace('-round', '- round') });
+  const both = ['impact', '--by-capability', T, '--diff', fx.base, head]; const r = json(fx.dir, ...both);
+  assert.deepEqual([r.changed.map((x) => [x.id, x.files, x.onlyNamed]), ids(r.mayBeChanged)], [[['refund', ['shop/src/refund.js', T], [T]]], ['pay', 'report']]);
+  assert.match(run(fx.dir, ...both).out, /1 of 4 capabilities changed, 2 more may be changed[\s\S]*CERTAIN: what the change itself edits\n1\. Changed \(1\)[\s\S]*till\.js \(named, not in the diff\)[\s\S]*NOT CERTAIN[\s\S]*1a\. May be changed: it has a part in one of these files \(2\)/);
 });
 
 test('rests on it: by function, one step, and by the whole file where the function cannot be told', () => {

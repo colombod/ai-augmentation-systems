@@ -110,7 +110,9 @@ accounts for, when that is not the folder that holds `.delivery/`.
   **certain**, because the change edits it: capabilities changed (with the functions), only their tests changed, named by
   the changed words of a shared brief, shared ground, the proving tools. Then what is **possible**, because it uses what
   was edited: straight, or through shared ground; because it reads data that the change writes, with the shared name; or
-  because it stands in the same file as a changed dispatcher. Then what was not seen.
+  because it stands in the same file as a changed dispatcher. Then what was not seen. Of a story or a list of files
+  nothing is certain, as it names files and not lines: read "may be changed" and "at most" as they stand, and never tell
+  them as what will change. `capabilities: <id>, ...` at a story's head, or `file.js#fn` for a path, says it more closely.
 - `node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js relations` — which capability rests on which.
 - `node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js retire --by-capability <capability-id>` — what would have no user left if it
   were taken out: its own files and tests where nothing we can read names the file or its folder, those that are named or

@@ -1036,6 +1036,13 @@ is one knot, every change then reaches the same features. The map by capability 
     (more than 3,000 parts), mistakes in the list, and what is never read: programs started by a string, what a changed prompt makes an agent do, and data under a name made at run
     time.
 
+  **A story or a list of files names files, not lines**, so nothing in the answer is certain, and it says so: each
+  capability with a part in one of the files is listed as "may be changed", and who uses any part of them as "at most",
+  counted by whole files. Those the story names itself come first: by an id in a line `capabilities: a, b` at its head or
+  as `cap=<id>`, or by a function of theirs in the row of the file (not where the row says that it stays or is only used).
+  A path written `scripts/x.js#fn, other` counts only those functions, and who uses them. Beside a `--diff`, what the diff
+  edits stays certain. How often such an answer is right was not measured.
+
   A proving tool that the product also loads, starts or names at run time names those users under 6 or 7, besides asking for
   the whole suite.
 
