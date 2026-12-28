@@ -40,8 +40,8 @@
 //
 // The builders are one entry with the list of its instances (lib/manifest.js instanceNames). `add builder
 // --count <n>` sets how many run without renaming a live instance: the existing names stay, new ones take
-// the next free builder-<k>, and a lower count retires the newest. It refuses a count above
-// budget.builders_cap, naming the cap. The cap is the
+// the next free builder-<k>, and a lower count retires the newest. It refuses a count above budget.builders_cap,
+// naming the cap. No verb retires a builder that holds a live claim or an open pull request (busyProblem). The cap is the
 // owner's to raise: `set-cap builders <n>` takes a decision record and writes the cap only when that
 // record verifies as the owner's own decision (lib/gate-context.js ownerRecord), not taken back or replaced.
 //
@@ -214,7 +214,7 @@ function capProblem(team, n) {
   return refuse('builders_cap', `${n} builders is above builders_cap ${cap}; the owner raises it: team-role.js set-cap builders ${n} --record <dec-id>`);
 }
 
-function addRole(projectRoot, rawId, { host, model, count, brief, instance, dryRun, clone = false } = {}) {
+function addRole(projectRoot, rawId, { host, model, count, brief, instance, dryRun, clone = false, recordRoot } = {}) {
   // delivery-manager is typed for delivery-lead wherever a role id is typed (lib/manifest.js)
   const id = canonicalRoleId(rawId);
   const { team, hosts, roles } = readTeam(projectRoot);
@@ -226,7 +226,7 @@ function addRole(projectRoot, rawId, { host, model, count, brief, instance, dryR
     const known = fs.readdirSync(path.join(PLUGIN_ROOT, 'roles')).map((f) => f.replace(/\.md$/, '')).join(', ');
     return { code: 1, out: `team-role: ${id} is not a role this plugin ships (${known}); a role with a project brief: team-role.js add ${id} --brief project/<name>` };
   }
-  if (count !== undefined) return setBuilderCount(projectRoot, id, count, { team, hosts, roles, host, model, role, dryRun, clone });
+  if (count !== undefined) return setBuilderCount(projectRoot, id, count, { team, hosts, roles, host, model, role, dryRun, clone, recordRoot });
   if (idsInUse(roles).has(id)) return refuse('id', `${takenWhy(team, id)}${id === 'builder' ? '; more builders: team-role.js add builder --instance builder-<n>, or --count <n>' : ''}`);
   if (!/^[a-z0-9][a-z0-9-]*$/.test(id)) return refuse('id', `"${id}" must match ^[a-z0-9][a-z0-9-]*$`);
   if (!(model || role.model)) return refuse('model', `missing: ${brief} declares no default_model; pass --model ${[...MODELS].join('|')}`);
@@ -256,7 +256,7 @@ function addInstance(projectRoot, id, inst, { team, hosts, roles, model, dryRun,
 
 // change <instance>: its model, and whether it is retired, on the instance itself; host and brief on its
 // role entry, so for every instance of it.
-function changeInstance(projectRoot, inst, { model, host, brief, retired, dryRun, clone = false } = {}) {
+function changeInstance(projectRoot, inst, { model, host, brief, retired, dryRun, clone = false, recordRoot } = {}) {
   const { team, hosts, roles } = readTeam(projectRoot);
   const bad = modelProblem(model) || hostProblem(hosts, host) || briefProblem(projectRoot, brief);
   if (bad) return bad;
@@ -267,6 +267,8 @@ function changeInstance(projectRoot, inst, { model, host, brief, retired, dryRun
   const role = roles[at];
   const now = expandInstances({ roles: [role] }).find((i) => i.instance === inst).role;
   const want = retired === undefined ? undefined : String(retired) === 'true';
+  const busy = want && role.id === 'builder' && !isRetiredId(team, inst) ? busyProblem(recordRoot || projectRoot, team, [inst]) : null;
+  if (busy) return busy;
   const plain = !Array.isArray(role.instances) && instanceNames(role).length === 1;
   const all = plain ? '' : ` (every instance of ${role.id})`;
   const lines = [];
@@ -297,9 +299,9 @@ function changeInstance(projectRoot, inst, { model, host, brief, retired, dryRun
 }
 
 // remove <instance>: retire it; nothing is deleted.
-function removeInstance(projectRoot, inst, { dryRun, clone = false } = {}) {
+function removeInstance(projectRoot, inst, { dryRun, clone = false, recordRoot } = {}) {
   if (isRetiredId(readTeam(projectRoot).team, inst)) return { code: 1, out: `team-role: ${inst} is already retired; it stays in team.json so its records verify` };
-  return changeInstance(projectRoot, inst, { retired: 'true', dryRun, clone });
+  return changeInstance(projectRoot, inst, { retired: 'true', dryRun, clone, recordRoot });
 }
 
 // hosts.json: the fields every host has, and the values each takes
@@ -340,8 +342,35 @@ function hostVerb(projectRoot, verb, name, fields = {}, { dryRun, clone = false 
   return writeManifest(projectRoot, { team, hosts: next, rel: HOSTS_REL }, { line, subject: `team: ${verb} host ${name}`, branch: `host-${verb}-${name}`, dryRun, clone });
 }
 
+// Why the builders in `names` may not be retired (by a lower count, remove or change --retired true), or null. A builder's claims and pull requests are keyed by its name and only
+// it can go on with them, so one that has a claim still live (lib/claim-gate.js liveClaim) or an open pull request from
+// its team/<instance> branch stays; a dead claim is left to be reassigned. What cannot be read may hold either, so it
+// refuses too. A team that names no product repository has no pull requests to read.
+const PR_LIMIT = 200; // team-revive.js openPrs asks for no more: a list this long may be cut short
+function busyProblem(root, team, names) {
+  const no = (why) => ({ code: 1, out: `team-role: nothing was changed: ${why}` });
+  const unread = (why) => no(`whether ${names.join(', ')} still holds work was not read (${why.split('\n')[0].slice(0, 200)}). Run it again once that answers.`);
+  let beads;
+  try { beads = require('./lib/bd.js').makeBd({ cwd: root }).list({ all: true }); } catch (err) { return unread(err.message); }
+  let prs = [];
+  if (require('./lib/gh-pr.js').productRepoOf(team)) {
+    prs = require('./team-revive.js').openPrs(team, process.env);
+    if (!Array.isArray(prs)) return unread(prs.unreadable);
+    if (prs.length >= PR_LIMIT) return unread(`GitHub listed ${prs.length} open pull requests, its limit, so more may be open`);
+  }
+  const { liveClaim } = require('./lib/claim-gate.js');
+  const held = [];
+  for (const name of names) {
+    // only this builder's own beads are asked about, since each question reads the sessions
+    const has = beads.filter((b) => String(b.assignee || '').split('/').pop() === name && liveClaim(b, { root, team })).map((b) => `${b.id} in progress`);
+    has.push(...prs.filter((p) => p.headRefName === `team/${name}`).map((p) => `pull request ${p.number} open`));
+    if (has.length) held.push(`${name} has ${has.join(', ')}`);
+  }
+  return held.length ? no(`${held.join('; ')}. That work is keyed by the builder's name, so before it is retired the work has to be finished, or released or reassigned by the Delivery Manager.`) : null;
+}
+
 // add builder --count <n>: how many builders run, within budget.builders_cap
-function setBuilderCount(projectRoot, id, rawCount, { team, hosts, roles, host, model, role, dryRun, clone }) {
+function setBuilderCount(projectRoot, id, rawCount, { team, hosts, roles, host, model, role, dryRun, clone, recordRoot }) {
   if (id !== 'builder') return { code: 1, out: `team-role: --count is for the builders only (team-role.js add builder --count <n>), not ${id}` };
   const n = countArg(rawCount);
   if (n === null) return { code: 1, out: `team-role: --count must be a whole number from 1, not ${rawCount}` };
@@ -358,6 +387,8 @@ function setBuilderCount(projectRoot, id, rawCount, { team, hosts, roles, host, 
     const entries = entriesOf(roles[at]);
     const live = entries.filter((e) => !e.retired);
     if (live.length === n) return { code: 1, out: `team-role: the team already has ${n} builder${n === 1 ? '' : 's'} (${live.map((e) => e.id).join(', ')})` };
+    const busy = live.length > n ? busyProblem(recordRoot || projectRoot, team, live.slice(n).map((e) => e.id)) : null;
+    if (busy) return busy;
     for (const e of live.slice(n)) { e.retired = true; retiredNow.push(e.id); }
     for (let k = 2, need = n - live.length; need > 0; k++) if (!entries.some((e) => e.id === `${id}-${k}`)) { entries.push({ id: `${id}-${k}` }); need--; }
     const entry = withEntries(roles[at], entries);
@@ -569,15 +600,17 @@ if (require.main === module) {
   const dryRun = argv.includes('--dry-run');
   const E = module.exports;
   const common = { dryRun, clone };
-  const r = verb === 'add' ? E.addRole(root, a1, { host: opt('host'), model: opt('model'), brief: opt('brief'), instance: opt('instance'), count: opt('count'), ...common })
-    : verb === 'change' ? E.changeInstance(root, a1, { host: opt('host'), model: opt('model'), brief: opt('brief'), retired: opt('retired'), ...common })
-      : verb === 'remove' ? E.removeInstance(root, a1, common)
+  // where the claims are: a role's clone has no tracker of its own
+  const recordRoot = clone ? markerProject(process.cwd()) : root;
+  const r = verb === 'add' ? E.addRole(root, a1, { host: opt('host'), model: opt('model'), brief: opt('brief'), instance: opt('instance'), count: opt('count'), recordRoot, ...common })
+    : verb === 'change' ? E.changeInstance(root, a1, { host: opt('host'), model: opt('model'), brief: opt('brief'), retired: opt('retired'), recordRoot, ...common })
+      : verb === 'remove' ? E.removeInstance(root, a1, { recordRoot, ...common })
         : verb === 'host' ? E.hostVerb(root, a1, a2, Object.fromEntries(Object.keys(HOST_FIELDS).map((k) => [k, opt(k.replace(/_/g, '-'))])), common)
           : verb === 'set-named-tests' ? E.setNamedTests(root, opt('command'), every('files'), { roleDir: roleDirOf(process.cwd()), ...common })
           : verb === 'set-test-command' ? E.setTestCommand(root, testArgs.length < argv.length - 1 ? a1 : undefined, { minutes: opt('timeout-minutes'), by: seat && seat.instance, roleDir: seat && seat.dir, direct: Boolean(seat && !own), ...common })
           : verb === 'set-deploy' ? E.setDeploy(root, a1, { services: opt('services'), like: opt('like'), direct: markerRole(process.cwd()) === 'delivery-lead', ...common })
           : verb === 'set-tested-docs' ? E.setTestedDocs(root, a1, { like: opt('like'), direct: markerRole(process.cwd()) === 'delivery-lead', ...common })
-          : E.setCap(root, a1, a2, { record: opt('record'), recordRoot: clone ? markerProject(process.cwd()) : root, ...common });
+          : E.setCap(root, a1, a2, { record: opt('record'), recordRoot, ...common });
   (r.code ? process.stderr : process.stdout).write(`${r.out}\n`);
   process.exit(r.code);
 }

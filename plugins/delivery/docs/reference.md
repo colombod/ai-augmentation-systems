@@ -28,7 +28,7 @@ the commands) and they stay up.
 | Product Manager | `product-manager` | opus | DEFINE and CONTRACT documents (brief to roadmap), realign and pivots |
 | Delivery Manager | `delivery-lead` | sonnet | NAVIGATE: stories, materialise, sprints, phase reviews, bead structure; independent review requests, acceptance and merging pull requests |
 | Builder | `builder` (`builder-2`, ... when counted) | sonnet | product code, in its own worktree of the product repo; opens the pull request, never merges |
-| Staffing (optional, `full`) | `staffing` | sonnet | the roster: `team.json` and project briefs; adds a role the plugin ships with `scripts/team-role.js add <role-id>` (`delivery-manager` is read as `delivery-lead`), which validates the manifest, places the role on the host most active roles run on, and commits it in Staffing's own clone; `add builder --count <n>` sets the number of builders within `budget.builders_cap` without renaming a live builder (the entry's `instances` list keeps every existing name and adds `builder-2`, `builder-3`, ...; a smaller count drops the newest and names them), and `set-cap builders <n> --record <dec-id>` raises that cap only on an owner decision record that verifies; Staffing pushes it to a `staffing/` branch and the Delivery Manager merges it |
+| Staffing (optional, `full`) | `staffing` | sonnet | the roster: `team.json` and project briefs; adds a role the plugin ships with `scripts/team-role.js add <role-id>` (`delivery-manager` is read as `delivery-lead`), which validates the manifest, places the role on the host most active roles run on, and commits it in Staffing's own clone; `add builder --count <n>` sets the number of builders within `budget.builders_cap` without renaming a live builder (the entry's `instances` list keeps every existing name and adds `builder-2`, `builder-3`, ...; a smaller count retires the newest and names them, and is refused, naming the builder, while one of those has a claim that is still live or an open pull request from its `team/<instance>` branch, or while the tracker or GitHub cannot be read; `remove` and `change --retired true` refuse to retire such a builder too), and `set-cap builders <n> --record <dec-id>` raises that cap only on an owner decision record that verifies; Staffing pushes it to a `staffing/` branch and the Delivery Manager merges it |
 | Progress Observer (optional, `full`) | `progress-observer` | haiku | the record stays true: re-checks merged/deployed/verified claims, liveness, stale claims |
 | Spike Researcher (optional, `full`) | `spike-researcher` | sonnet | answers `spike` beads from the architecture |
 | Reality Checker (optional, `full`) | `reality-checker` | sonnet | runs reality-check scripts on the real customer surface with browser control or computer use; writes evidence rows and captures only. On by default when a declared surface is not scriptable |
@@ -1066,7 +1066,10 @@ owner and is reviewed again; gates block only on authority or serious divergence
   override both, in the order they were posted (the time GitHub received each, not when it was last
   edited), one with no readable time counting before every dated one. Every comment and commit is
   read, past 100 too: `gh pr view` gives at most 100 of each, so at that cap they are read again,
-  page by page, through REST. A builder posts the line as a comment,
+  page by page, through REST. GitHub lists at most 250 commits of a pull request that way, the oldest, so a
+  line in a later commit message is not read: say it in a comment. Where that second
+  read of a list fails, the oldest 100 that `gh pr view` gave are kept; where gh reads through REST
+  alone, a list that cannot be read is left out. Either way the check goes by what was read. A builder posts the line as a comment,
   `gh pr comment <pr> --body 'Doc-impact: ...'`, since it cannot edit the description on every
   host; a comment or a description edit is not a new commit, so the review still counts, and the
   refusal names that command. A pull request created before the gate shipped (a fixed time in

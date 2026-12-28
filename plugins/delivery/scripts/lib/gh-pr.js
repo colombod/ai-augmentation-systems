@@ -86,7 +86,8 @@ const UP = (x) => String(x || '').toUpperCase();
 
 // The fields viewPr's callers read, in `gh pr view --json` shape, from the REST endpoints.
 // every page of a list endpoint (rv-201: GitHub returns the oldest first, so one page of 100 dropped the
-// newest lines); null when any page cannot be read, so the caller leaves the list out and the gate refuses
+// newest lines), as far as GitHub lists: of a pull request's commits, 250. null when any page cannot be
+// read, so the caller leaves the list out
 function allPages(endpoint, o) {
   const out = [];
   for (let page = 1; page <= 30; page++) {
@@ -172,8 +173,9 @@ function viewPrRest(pr, { repo, cwd, timeoutMs = 6000 } = {}) {
     title: pull.title || '',
     createdAt: pull.created_at || null,
     author: { login: (pull.user && pull.user.login) || null },
-    // the doc-impact line can be said in a comment or a commit message (lib/doc-impact.js); one page of
-    // each, and a page that cannot be read leaves only the description, so the gate refuses, never passes
+    // the doc-impact line can be said in a comment or a commit message (lib/doc-impact.js); a list with a
+    // page that cannot be read is left out, and the gate decides on what was read (the description and the
+    // other list), which can pass on a line that the unread list would have overridden
     ...restExtras(base, pr, o),
     via: 'rest',
   };

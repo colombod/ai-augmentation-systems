@@ -333,3 +333,17 @@ test('host-manager.js: the lingering line names the account this process runs as
   HMS.lingerLine((cmd, args) => { own.push(args[1]); return 'Linger=yes\n'; }, { USER: 'someone-else' });
   assert.deepEqual(own, [os.userInfo().username]);
 });
+
+// 3k4.1.2.3.2: prepare-role.js once took its caller from DELIVERY_ROLE, which the command sets: unset, blank or
+// naming Staffing, a role could prepare another role's folder
+test('prepare-role.js: a role that is no steward stays itself whatever its command does to the role variables', () => {
+  const t = seatedTeam('example');
+  const PR = require('./prepare-role.js');
+  const own = t.dir('spike-researcher');
+  const unset = { ...NO_FRESH };
+  for (const [form, env] of [['env -u', unset], ['VAR=', BLANK], ['another role', claimsOf(t, 'staffing')]]) {
+    const procs = inSession(own, { cmdCwd: t.root });
+    assert.equal(PR.callerOf({ procs, cwd: t.root, env }).caller.instance, 'spike-researcher', form);
+    assert.throws(() => from(t.root, () => PR.prepareRole({ projectRoot: t.root, instance: 'builder-1', pluginRoot: path.join(__dirname, '..'), user: 'dev', procs, env })), /role spike-researcher may not prepare builder-1/, form);
+  }
+});

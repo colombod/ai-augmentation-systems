@@ -108,11 +108,12 @@ function repairsShipped(root, bead, { read, store }) {
 
 // What holds the merge of work on these beads: each bead and everything above it. A repair of shipped work is not
 // held by what is above it, only by what it waits for itself. -> { holds, cannot } (cannot: why it could not be told, which refuses too)
+// The tracker is read once (lib/bd.js oneReading): a bd call for each bead and each parent outlasted the merge hook's limit.
 function mergeHold(root, ids, { bd, team, verifyRecord, regs } = {}) {
   const none = { holds: [], cannot: null };
   if (!ids || !ids.length) return none;
   const B = require('./bd.js');
-  const store = bd || B.makeBd({ cwd: root, timeoutMs: 10000 });
+  const store = B.oneReading(bd || B.makeBd({ cwd: root, timeoutMs: 10000 }));
   const R = regs || A.registers(root, { bd: store, verifyRecord });
   const read = (id) => {
     const found = B.lookupBead(store, id);

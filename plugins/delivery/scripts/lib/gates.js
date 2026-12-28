@@ -186,7 +186,7 @@ function beadCriteriaDrift(checkStory, bead, checkScript, rows = [], recordOk = 
 // The pin's time: the owner's re-pin, else the first stamp, else (a pin from before the stamp had a time)
 // the deploy.
 const pinnedAt = (m) => m.criteria_restamped_at || m.criteria_pinned_at || m.deployed_at || '';
-const storyFileReplacesPin = (m, recordOk) => Boolean(m.ready_record && m.ready_at && recordOk(m.ready_record) && String(m.ready_at) >= String(pinnedAt(m)));
+const storyFileReplacesPin = (m, recordOk) => Boolean(m.ready_record && m.ready_at && recordOk(m.ready_record) && String(m.ready_record_at || m.ready_at) >= String(pinnedAt(m)));
 
 const normText = (t) => String(t || '').replace(/\s+/g, ' ').trim();
 // One criterion's own hash: evidence and waivers bind to it, so a reworded or reordered criterion

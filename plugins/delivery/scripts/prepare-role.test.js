@@ -764,6 +764,20 @@ test('team-runtime-10: a builder that is not a steward may not prepare', () => {
   assert.throws(() => prepareRole({ projectRoot, instance: 'reality-checker', teamDir, pluginRoot: PLUGIN_ROOT, user: 'tester', identity: asRole('builder-1') }), /role builder-1 may not prepare reality-checker/);
 });
 
+// the manifest may hold anything: only the boolean true lets a role prepare as its host's steward
+test('team-runtime-10: a steward written as "true", "false" or 1 may not prepare', () => {
+  for (const steward of ['true', 'false', 1]) {
+    const projectRoot = scratchProjectRepo();
+    teamWith(projectRoot, (team) => {
+      for (const r of team.roles) if (r.id === 'builder') r.steward = steward;
+      team.roles.find((r) => r.id === 'staffing').steward = true; // pc still has a steward
+    });
+    const teamDir = fs.mkdtempSync(path.join(os.tmpdir(), 'team-'));
+    assert.throws(() => prepareRole({ projectRoot, instance: 'reality-checker', teamDir, pluginRoot: PLUGIN_ROOT, user: 'tester', identity: asRole('builder-1') }), /role builder-1 may not prepare reality-checker/, `steward ${JSON.stringify(steward)}`);
+    assert.ok(!fs.existsSync(path.join(teamDir, 'reality-checker')));
+  }
+});
+
 test('team-runtime-10: from a role session --user cannot change the saved actor', () => {
   const projectRoot = scratchProjectRepo();
   teamWith(projectRoot);
