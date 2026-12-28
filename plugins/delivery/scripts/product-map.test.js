@@ -45,7 +45,7 @@ function world({ rows, text, at = PAGE, beads = [storyBead({ id: 'ex-a' })] } = 
   git(root, 'remote', 'add', 'origin', origin); git(root, 'push', '-q', '-u', 'origin', 'main');
   const mem = memBd(beads);
   const bd = { ...mem, list: (o) => mem.list(o).map((b) => ((b.labels || []).includes('state-verified') ? { ...b, proven: G.provenAt(root, b) } : b)) };
-  return { root, origin, bd, mem, team };
+  return { root, origin, bd, mem, team: { ...team, product_github: 'acme/shop' } };
 }
 const onMain = (w, rel = PAGE) => { try { return execFileSync('git', ['--git-dir', w.origin, 'show', `main:${rel}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch (err) { return null; } };
 const commits = (w) => Number(execFileSync('git', ['--git-dir', w.origin, 'rev-list', '--count', 'main'], { encoding: 'utf8' }).trim());
@@ -64,7 +64,22 @@ const set = (w, id, metadata, ...states) => {
   b.labels = [...new Set([...b.labels, ...states.map((s) => `state-${s}`)])];
   b.metadata = { ...b.metadata, ...metadata };
 };
-const mergedAt = (at) => ({ merged_pr: '7', merged_sha: 'abcdef1', merged_at: at });
+// what is installed on this machine: a clone of the product, of which the first change is installed and the second is not
+const RELEASE = (() => {
+  const dir = tmp('pm-claude-');
+  const clone = path.join(dir, 'clone');
+  execFileSync('git', ['init', '-q', '-b', 'main', clone]);
+  const change = (title) => { git(clone, 'commit', '-q', '--allow-empty', '-m', title); return git(clone, 'rev-parse', 'HEAD'); };
+  const has = change('the shop: lending (#6)');
+  const sha = change('the shop: a release (#5)');
+  const lacks = change('the shop: search (#7)');
+  fs.mkdirSync(path.join(dir, 'plugins'));
+  fs.writeFileSync(path.join(dir, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'shop@market': [{ scope: 'user', version: '1.0.0', gitCommitSha: sha }] } }));
+  fs.writeFileSync(path.join(dir, 'plugins', 'known_marketplaces.json'), JSON.stringify({ market: { source: { repo: 'acme/shop' }, installLocation: clone } }));
+  process.env.CLAUDE_CONFIG_DIR = dir;
+  return { has, lacks };
+})();
+const mergedAt = (at) => ({ merged_pr: '7', merged_sha: RELEASE.lacks, merged_at: at });
 const deployedAt = (at) => ({ deployed_sha: 'abcdef1', deployed_at: at });
 const item = (id, ...states) => shipped(storyBead({ id, metadata: { story_file: undefined } }), ...states);
 
@@ -128,7 +143,7 @@ test('product map: a row goes back, and a later release takes no check away', ()
   assert.equal(shows(w, 'One').state, 'checked');
   // a second item merged only, beside a verified one
   set(w, 'ex-b', {}, 'verified');
-  set(w, 'ex-b', { evidence_head: { seq: 1, hash: 'y' } });
+  set(w, 'ex-b', { merged_sha: RELEASE.lacks, evidence_head: { seq: 1, hash: 'y' } });
   w.mem.beads.get('ex-b').metadata.deployed_sha = undefined;
   w.mem.beads.get('ex-b').labels = w.mem.beads.get('ex-b').labels.filter((l) => !['state-deployed', 'state-verified'].includes(l));
   run(w);
@@ -701,20 +716,22 @@ test('product map: a row\'s cap mark, with items or without, is left as written'
 const ask = (words, items, asked = '', note = '', where = '') => `| shelf | ${words} | ${where} | ${asked} | ${note} |${items === null ? '' : ` <!-- items: ${items}${/src=/.test(items) ? '' : '; src=dec-owner-000001'} -->`}`;
 const withAsks = (asks, ...rows) => page(...rows).replace('## Later', () => ['## You asked, not working yet', '', '| Area | What you asked for | Where it stands | Asked | Note |', '|---|---|---|---|---|', ...asks, '', '## Later'].join('\n'));
 const bare = (id, over = {}) => ({ id, title: `Item ${id}`, status: 'open', labels: [], metadata: {}, created_at: '2026-10-08T08:00:00Z', ...over });
+// what the records are about: 1 to 5 every item a test has, 6 ex-a alone, 7 nothing
+const w0 = { items: [], about: (n) => (n === 6 ? ['ex-a'] : n === 7 ? [] : w0.items) };
 // the owner's words behind the asks: 1 has no day, 2 was said on 1 September, 3 on 5 September; -000009 is a teammate's
-const ownerWords = (root, id) => { const n = Number((/^dec-owner-0*(\d+)$/.exec(id) || [])[1]); return n && n < 10 ? { ok: true, notes: [], chain: [{ kind: 'record', id, quote: 'yes', scope: { beads: [], labels: [], initiatives: [] } }, { kind: 'input', source: n === 9 ? 'teammate' : 'human', text: 'yes', ...({ 2: { ts: '2026-09-01T08:00:00Z' }, 3: { ts: '2026-09-05T08:00:00Z' } }[n] || {}) }] } : { ok: false, error: 'not found' }; };
-const asksWorld = (asks, beads, ...rows) => Object.assign(world({ text: withAsks(asks, ...(rows.length ? rows : [row('Old', 'before the team', '2026-09-01', '', '')])), beads }), { words: ownerWords });
+const ownerWords = (root, id) => { const n = Number((/^dec-owner-0*(\d+)$/.exec(id) || [])[1]); return n && n < 10 ? { ok: true, notes: [], chain: [{ kind: 'record', id, quote: 'yes', scope: { beads: w0.about(n), labels: [], initiatives: [] } }, { kind: 'input', source: n === 9 ? 'teammate' : 'human', text: 'yes', ...({ 2: { ts: '2026-09-01T08:00:00Z' }, 3: { ts: '2026-09-05T08:00:00Z' } }[n] || {}) }] } : { ok: false, error: 'not found' }; };
+const asksWorld = (asks, beads, ...rows) => (w0.items = beads.map((b) => b.id)) && Object.assign(world({ text: withAsks(asks, ...(rows.length ? rows : [row('Old', 'before the team', '2026-09-01', '', '')])), beads }), { words: ownerWords });
 const stands = (w, words) => { const c = cells(onMain(w), words); return { where: c[3], asked: c[4], note: c[5] }; };
 const pull = (w) => git(w.root, 'pull', '-q', '--ff-only');
 // a pass as the reality check records it: the row, and its output, which begins with the command it ran
-function pass(w, id, n, { day = '2026-10-15', command = `shop show ${id}`, by = 'reality-checker', sha = 'abcdef1', capture = true, type = 'row' } = {}) {
+function pass(w, id, n, { day = '2026-10-15', command = `shop show ${id}`, by = 'reality-checker', sha = 'abcdef1', capture = true, type = 'row', more = {} } = {}) {
   const b = w.mem.beads.get(id);
   const rel = `artifacts/${id}/c${n}-${day}.txt`;
   const file = path.join(w.root, '.delivery', 'evidence', rel);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   if (capture) fs.writeFileSync(file, `${command ? `$ ${command}\n` : ''}seen\n`);
   const c = G.storyFromBead(b).criteria[n - 1];
-  const full = G.appendEvidence(w.root, id, { type, criterion: n, criterion_hash: G.criterionHash(c), result: 'pass', sha, by, actor: `dev@pc/${by}`, at: `${day}T08:00:00Z`, arm: 'main', via: 'reality-check', ...(capture ? { capture: { path: rel } } : {}) });
+  const full = G.appendEvidence(w.root, id, { type, criterion: n, criterion_hash: G.criterionHash(c), result: 'pass', sha, by, actor: `dev@pc/${by}`, at: `${day}T08:00:00Z`, arm: 'main', via: 'reality-check', tuple: { app: 'the shop command: shop show' }, ...(capture ? { capture: { path: rel } } : {}), ...more });
   b.metadata.evidence_head = full.head;
 }
 // live, with one criterion that passed on what is installed, looked at in the product
@@ -760,13 +777,13 @@ test('product map: where each thing you asked for stands is the tool\'s, from th
   set(w, 'ex-h', mergedAt('2026-10-19T08:00:00Z'), 'merged');
   run(w);
   assert.deepEqual([stands(w, 'Lend to a friend').where.split('.')[0], stands(w, 'Lend to a friend').note], ['merged', 'nearly there']);
-  assert.match(stands(w, 'Sing').where, /^merged\./, 'work that began is no longer put off by a plan');
+  assert.match(stands(w, 'Sing').where, /^merged; put off by the team, in the plan opera\. /, 'both are said');
 });
 
 test('product map: an ask leaves only with proof that it works, and a row taken out before is named', () => {
   const w = asksWorld([ask('Lend to a friend', 'ex-a'), ask('Search by smell', 'ex-b')], [bare('ex-a'), bare('ex-b')]);
   run(w);
-  assert.match(onMain(w), /^True as of 2026-10-20\. <!-- product-map --> <!-- asked: ex-a, ex-b -->$/m);
+  assert.match(onMain(w), /^True as of 2026-10-20\. <!-- product-map --> <!-- asked: ex-a=dec-owner-000001, ex-b=dec-owner-000001 -->$/m);
   // the whole part goes, with its heading
   const whole = onMain(w);
   elsewhere(w, (t) => t.replace(/## You asked[\s\S]*?(?=## Later)/, ''));
@@ -800,7 +817,7 @@ test('product map: an ask leaves only with proof that it works, and a row taken 
   pull(w);
   run(w);
   assert.equal(command(w, 'check').code, 0);
-  assert.match(onMain(w), /<!-- product-map --> <!-- asked: ex-b -->/);
+  assert.match(onMain(w), /<!-- product-map --> <!-- asked: ex-b=dec-owner-000001 -->/);
   // the proof is lost after the row was moved up: the main row says so, and the ask is not brought back by itself
   unlabel(w, 'ex-a', 'verified');
   run(w);
@@ -884,7 +901,7 @@ test('product map: a row is judged with every piece it had, also after it is gon
   verify(w, 'ex-a'); verify(w, 'ex-b');
   run(w);
   assert.match(stands(w, 'Lend to a friend').where, /^in part\. Item a: live, criterion 1 passed; item p: /);
-  assert.match(onMain(w), /<!-- asked: ex-a\+ex-p, ex-b\+ex-q -->/);
+  assert.match(onMain(w), /<!-- asked: ex-a\+ex-p=dec-owner-000001, ex-b\+ex-q=dec-owner-000001 -->/);
   const prev = planOf(w, '2026-10-19T08:00:00Z');
   // one row deleted, one moved up without the piece that is not built
   drop(w, 'Lend to a friend');
@@ -994,7 +1011,7 @@ test('briefing: an ask that is gone from the page and from the tool\'s own list 
   run(w);
   const first = planOf(w, '2026-10-19T08:00:00Z');
   drop(w, 'Lend to a friend');
-  elsewhere(w, (t) => t.replace('asked: ex-a, ex-b', 'asked: ex-b'));
+  elsewhere(w, (t) => t.replace('asked: ex-a=dec-owner-000001, ex-b', 'asked: ex-b'));
   pull(w);
   assert.match(askedLine(briefing(w, first)), /: 2\. Search by smell \(.*\)\. Gone from the page with no proof: Lend to a friend\./);
   const second = planOf(w, NOW);
@@ -1026,7 +1043,7 @@ test('briefing: a damaged plan row never takes the briefing with it', () => {
   assert.deepEqual(Object.keys(planOf(w, NOW).asks), ['ex-a']);
 });
 
-test('product map: a piece taken out of a row that stays is named, and the row does not work without it', () => {
+test('product map: a piece taken out of a row that stays is named, and leaves only proven or cut on the owner\'s record', () => {
   const w = asksWorld([ask('Lend to a friend', 'ex-a, ex-p, ex-q')], [bare('ex-a'), bare('ex-p'), bare('ex-q')]);
   verify(w, 'ex-a');
   run(w);
@@ -1034,73 +1051,58 @@ test('product map: a piece taken out of a row that stays is named, and the row d
   pull(w);
   const c = () => command(w, 'check').out;
   for (let i = 0; i < 2; i++) {
-    assert.match(c(), /"Lend to a friend": ex-p was taken out of its row and is not proven: put it back, or, .* settle ex-p/);
+    assert.match(c(), /"Lend to a friend": ex-p was taken out of its row and is not proven: put it back; it leaves only with its own proof/);
     assert.match(c(), /ex-q was taken out of its row/);
     assert.match(askedLine(briefing(w)), /: 1\. Lend to a friend/);
     run(w);
     assert.match(stands(w, 'Lend to a friend').where, /^in part\. Item a: live, criterion 1 passed; item p: /);
   }
-  // one is cut, on a record; the other is settled by the Product Manager, and by no other role
+  // nobody settles a piece away
+  const no = command(w, 'settle', 'ex-q');
+  assert.deepEqual([no.code, /leaves it only with its own proof or cut on the owner's record/.test(no.out)], [1, true], no.out);
+  assert.match(c(), /ex-q was taken out/);
+  // the label alone is no reason; the owner's record is
   set(w, 'ex-p', {}, 'cut');
-  assert.match(c(), /ex-p was taken out/, 'the label alone is no reason');
-  const said = (root, id) => ({ ...owners(root, id), chain: [{ kind: 'record', id, quote: 'yes', scope: { beads: ['ex-p'], labels: [], initiatives: [] } }, { kind: 'input', source: 'human', text: 'yes' }] });
-  const cut = E.main(['cut', 'ex-p', '--record', 'dec-delivery-lead-000001', '--reason', 'dropped'], { cwd: w.root, env: process.env, bd: w.bd, who: who(w), now: NOW, verifyRecord: said });
+  assert.match(c(), /ex-p was taken out/);
+  const cut = E.main(['cut', 'ex-p', '--record', 'dec-owner-000002', '--reason', 'dropped'], { cwd: w.root, env: process.env, bd: w.bd, who: who(w), now: NOW, verifyRecord: w.words });
   assert.equal(cut.code, 0, cut.out);
   assert.doesNotMatch(c(), /ex-p was taken out/);
+  verify(w, 'ex-q');
+  assert.doesNotMatch(c(), /was taken out/);
   run(w);
-  assert.match(stands(w, 'Lend to a friend').where, /^in part\. Item a: live, criterion 1 passed; item p: /);
-  assert.equal(cli.main(['settle', 'ex-q'], { bd: w.bd, who: who(w), now: NOW }).code, 1);
-  assert.equal(command(w, 'settle', 'ex-q').code, 0);
   assert.match(stands(w, 'Lend to a friend').where, /^works/);
-  assert.match(onMain(w), /<!-- asked: ex-a\+ex-p; settled: ex-q -->/);
-  // cut by the label alone: not proven, and no reason either
-  const rows = path.join(w.root, '.delivery', 'evidence');
-  fs.renameSync(rows, `${rows}-off`);
-  const head = w.mem.beads.get('ex-p').metadata.evidence_head;
-  delete w.mem.beads.get('ex-p').metadata.evidence_head;
-  run(w);
-  assert.match(stands(w, 'Lend to a friend').where, /item p: cut, and no record says why/);
-  w.mem.beads.get('ex-p').metadata.evidence_head = head;
-  fs.renameSync(`${rows}-off`, rows);
-  // the cut taken back counts again; a settled piece put back is a piece again
+  // the cut taken back counts again
   unlabel(w, 'ex-p', 'cut');
   run(w);
-  assert.match(stands(w, 'Lend to a friend').where, /^in part\. Item a: live, criterion 1 passed; item p: /);
-  elsewhere(w, (t) => t.replace('items: ex-a;', 'items: ex-a, ex-p, ex-q;'));
-  pull(w);
-  run(w);
-  assert.match(onMain(w), /<!-- asked: ex-a\+ex-p\+ex-q -->/);
-  assert.doesNotMatch(c(), /was taken out/);
-  // proven, a piece may go without a word
-  fs.rmSync(rows, { recursive: true });
-  verify(w, 'ex-a'); verify(w, 'ex-p'); verify(w, 'ex-q');
-  elsewhere(w, (t) => t.replace('items: ex-a, ex-p, ex-q;', 'items: ex-a;'));
-  pull(w);
-  assert.doesNotMatch(c(), /was taken out/);
-  assert.match(c(), /ex-a and every piece are proven: move the row up/);
+  assert.match(stands(w, 'Lend to a friend').where, /^in part/);
 });
 
-test('product map: a row pointed at the right item is settled by the old one', () => {
-  const w = asksWorld([ask('Lend to a friend', 'ex-a'), ask('Search by smell', 'ex-c')], [bare('ex-a'), bare('ex-b'), bare('ex-c')]);
+test('product map: settle puts right only two mistakes: the same ask in another row, or one the owner never asked for', () => {
+  const w = asksWorld([ask('Lend to a friend', 'ex-a, ex-p; src=dec-owner-000002'), ask('Search by smell', 'ex-c'), ask('Never asked', 'ex-n; src='), ask('A teammate', 'ex-t; src=dec-owner-000009'), ask('From an issue', 'ex-i; src=issue-4; read=2026-10-12')], ['a', 'b', 'c', 'n', 't', 'i', 'p'].map((x) => bare(`ex-${x}`)));
   run(w);
   const prev = planOf(w, '2026-10-19T08:00:00Z');
-  elsewhere(w, (t) => t.replace('items: ex-a;', 'items: ex-b;'));
+  // the row now names the right item; the old one is refused alone, and with a row that rests on another source
+  elsewhere(w, (t) => t.replace('items: ex-a, ex-p;', 'items: ex-b;'));
   pull(w);
   run(w);
-  assert.match(command(w, 'check').out, /ex-a Item ex-a: its row was taken out .*put it back, or, when the row now names the right item or this was no ask, product-map\.js settle ex-a/);
-  assert.match(askedLine(briefing(w, prev)), /: 3\./);
-  assert.equal(command(w, 'settle', 'ex-a').code, 0);
-  assert.equal(command(w, 'check').code, 0);
-  assert.match(onMain(w), /<!-- asked: ex-c, ex-b; settled: ex-a -->|<!-- asked: ex-b, ex-c; settled: ex-a -->/);
-  const l = askedLine(briefing(w, prev));
-  assert.match(l, /: 2\. /);
-  assert.doesNotMatch(l, /Gone|taken off/);
-  assert.match(command(w, 'settle', 'ex-a').out, /nothing waits|no row/, 'once is enough');
-  // an ask settled away with its words is said once, and not carried on
-  drop(w, 'Search by smell');
-  assert.equal(command(w, 'settle', 'ex-c').code, 0);
-  assert.match(askedLine(briefing(w, prev)), /: 1\. .*Changed: Search by smell \(taken off the list by the Product Manager\)\.$/);
-  assert.deepEqual(Object.keys(planOf(w, NOW).asks), ['ex-b']);
+  assert.match(command(w, 'check').out, /ex-a Item ex-a: its row was taken out .*settle ex-a --row <that row's item>/);
+  const refused = (...argv) => { const r = command(w, 'settle', ...argv); assert.equal(r.code, 1, r.out); return r.out; };
+  assert.match(refused('ex-a'), /ex-a rests on dec-owner-000002: it leaves only with proof/);
+  assert.match(refused('ex-a', '--row', 'ex-c'), /the row of ex-c does not rest on the source ex-a had/);
+  assert.match(refused('ex-a', '--row', 'ex-x'), /no row of the asks has ex-x first/);
+  assert.equal(cli.main(['settle', 'ex-a', '--row', 'ex-b'], { bd: w.bd, who: who(w), now: NOW, verifyRecord: w.words }).code, 1, 'the Product Manager\'s alone');
+  assert.equal(command(w, 'settle', 'ex-a', '--row', 'ex-b').code, 0);
+  assert.doesNotMatch(command(w, 'check').out, /ex-a Item ex-a/);
+  assert.match(command(w, 'check').out, /"Lend to a friend": ex-p was taken out of its row/, 'its pieces are the ask\'s in its new row');
+  assert.doesNotMatch(askedLine(briefing(w, prev)), /Gone|taken off/);
+  // an ask with words behind it stays; one with none goes
+  for (const x of ['Search by smell', 'Never asked', 'A teammate', 'From an issue']) drop(w, x);
+  refused('ex-c');
+  refused('ex-i');
+  assert.equal(command(w, 'settle', 'ex-n').code, 0);
+  assert.equal(command(w, 'settle', 'ex-t').code, 0);
+  assert.match(command(w, 'check').out, /ex-c Item ex-c: its row was taken out/);
+  assert.match(askedLine(briefing(w, prev)), /Never asked \(taken off the list by the Product Manager\)/);
 });
 
 test('product map: settling a row of what the owner has does not settle the ask of the same item', () => {
@@ -1115,22 +1117,23 @@ test('product map: settling a row of what the owner has does not settle the ask 
   const c = command(w, 'check').out;
   assert.doesNotMatch(c, /beside the Note/);
   assert.match(c, /ex-a Item ex-a: its row was taken out/);
-  command(w, 'settle', 'ex-a');
-  assert.equal(command(w, 'check').code, 0);
+  assert.match(command(w, 'settle', 'ex-a').out, /it leaves only with proof/);
 });
 
 // ---- the Product Manager's standard for the part ----
 
 test('product map: a row names the owner\'s words behind it, and check says which do not hold', () => {
-  const rows = [ask('None', 'ex-a; src='), ask('Mine', 'ex-b; src=dec-owner-000002'), ask('Not there', 'ex-c; src=dec-owner-000077'), ask('A teammate', 'ex-d; src=dec-owner-000009'), ask('Opened', 'ex-e; src=issue-21', '2026-08-08'), ask('A plan', 'ex-f; src=opera'), ask('Both', 'ex-g; src=dec-owner-000003+dec-owner-000002')];
-  const w = asksWorld(rows, 'abcdefg'.split('').map((x) => bare(`ex-${x}`)));
+  const rows = [ask('None', 'ex-a; src='), ask('Mine', 'ex-b; src=dec-owner-000002'), ask('Not there', 'ex-c; src=dec-owner-000077'), ask('A teammate', 'ex-d; src=dec-owner-000009'), ask('Opened', 'ex-e; src=issue-21; read=2026-10-19', '2026-08-08'), ask('Unread', 'ex-h; src=issue-22'), ask('To come', 'ex-i; src=issue-23; read=2027-01-01'), ask('A plan', 'ex-f; src=opera'), ask('Both', 'ex-g; src=dec-owner-000003+dec-owner-000002')];
+  const w = asksWorld(rows, 'abcdefghi'.split('').map((x) => bare(`ex-${x}`)));
   run(w);
   const c = command(w, 'check').out;
   assert.match(c, /"None": its row names none of the owner's words behind it: .*with none it is no ask, and belongs under what is planned/);
   assert.match(c, /"Not there": its source dec-owner-000077 does not hold \(.*not found/);
   assert.match(c, /"A teammate": its source dec-owner-000009 does not hold \(.*rests on a teammate message/);
   assert.match(c, /"A plan": its source opera does not hold/);
-  assert.match(c, /"Opened": its source issue-21 is as written: whether that issue exists and who opened it was not checked/);
+  assert.match(c, /"Opened": its source issue-21 is as written: somebody read it on 2026-10-19/);
+  for (const [x, n] of [['Unread', 22], ['To come', 23]]) assert.match(c, new RegExp(`"${x}": nobody has said that they read issue-${n}: look that it exists and was opened from the owner's account`));
+  assert.match(askedLine(briefing(w)), /: 9\./, 'they stand and are counted');
   assert.doesNotMatch(c, /"(?:Mine|Both)"/);
   // the day of the words is the day of the ask, the earliest of them, and needs no "as written"
   assert.deepEqual(['Mine', 'Both', 'Opened', 'None'].map((x) => stands(w, x).asked), ['2026-09-01', '2026-09-01', '2026-08-08 (as written)', '2026-10-08']);
@@ -1151,7 +1154,7 @@ test('product map: a source in records that cannot be read is said to be not che
 });
 
 test('product map: an ask with no item says so with its day, is counted, and stays the same ask when it gets one', () => {
-  const w = asksWorld([ask('Hand it over', '; src=issue-21; later=issue-21', '2026-08-08'), ask('Take it along', '; src=dec-owner-000002; later=dec-owner-000003'), ask('Lend to a friend', 'ex-a'), ask('Search by smell', 'ex-b')], [bare('ex-a'), bare('ex-b'), bare('ex-c')]);
+  const w = asksWorld([ask('Hand it over', '; src=issue-21; later=issue-21; read=2026-10-19', '2026-08-08'), ask('Take it along', '; src=dec-owner-000002; later=dec-owner-000003'), ask('Lend to a friend', 'ex-a'), ask('Search by smell', 'ex-b')], [bare('ex-a'), bare('ex-b'), bare('ex-c')]);
   run(w);
   assert.deepEqual([stands(w, 'Hand it over').where, stands(w, 'Hand it over').asked], ['no item yet; not started; put off in the ask itself (issue 21, as written)', '2026-08-08 (as written)']);
   assert.deepEqual([stands(w, 'Take it along').where, stands(w, 'Take it along').asked], ['no item yet; not started; put off by you, on your word of 2026-09-05 (dec-owner-000003)', '2026-09-01']);
@@ -1172,12 +1175,11 @@ test('product map: an ask with no item says so with its day, is counted, and sta
   const mark = /(ask-[0-9a-f]{8}) an ask that had no item: its row was taken out/.exec(command(w, 'check').out);
   assert.ok(mark);
   assert.match(askedLine(briefing(w, prev)), /: 4\. .*Gone from the page with no proof: Hand it over\./);
-  assert.equal(command(w, 'settle', mark[1]).code, 0);
-  assert.equal(command(w, 'check').code, 0);
+  assert.equal(command(w, 'settle', mark[1]).code, 1);
 });
 
 test('product map: put off says by whom', () => {
-  const w = asksWorld([ask('One', 'ex-a'), ask('Two', 'ex-b; later=dec-owner-000002'), ask('Three', 'ex-c; later=dec-owner-000009'), ask('Four', 'ex-d; later=issue-7')], [bare('ex-a', { status: 'deferred' }), bare('ex-b', { status: 'deferred' }), bare('ex-c', { status: 'deferred' }), bare('ex-d')]);
+  const w = asksWorld([ask('One', 'ex-a'), ask('Two', 'ex-b; later=dec-owner-000002'), ask('Three', 'ex-c; later=dec-owner-000009'), ask('Four', 'ex-d; later=issue-7; read=2026-10-19')], [bare('ex-a', { status: 'deferred' }), bare('ex-b', { status: 'deferred' }), bare('ex-c', { status: 'deferred' }), bare('ex-d')]);
   run(w);
   assert.deepEqual(['One', 'Two', 'Three', 'Four'].map((x) => stands(w, x).where), ['not started; put off by the team', 'not started; put off by you, on your word of 2026-09-01 (dec-owner-000002)', 'not started; put off by the team (dec-owner-000009 is no word of yours that holds)', 'not started; put off in issue 7, as written']);
   assert.match(command(w, 'check').out, /"Three": dec-owner-000009 is no word of the owner's that holds/);
@@ -1216,15 +1218,15 @@ test('product map: an ask leaves only on passes that show what a customer sees, 
   assert.match(where('mark'), /^works/);
   assert.match(where('tests'), /^live but not seen working\. Item tests: live, criterion 1 passed only in a test run$/);
   assert.match(where('piped'), /passed only in a test run$/);
-  assert.match(where('mixed'), /looked at or only tested$/);
-  assert.match(where('untold'), /^live but not seen working\. .*criterion 1 passed, and the record does not say whether it was looked at or only tested$/);
-  assert.match(where('lost'), /looked at or only tested$/);
+  assert.match(where('mixed'), /whether the product was looked at$/);
+  assert.match(where('untold'), /^live but not seen working\. .*criterion 1 passed, and the record does not say whether the product was looked at$/);
+  assert.match(where('lost'), /whether the product was looked at$/);
   for (const k of ['builder', 'version']) assert.match(where(k), /^live but not seen working\. .*criterion 1 passed, but not so that it counts$/, k);
   assert.match(where('none'), /^live but not seen working\. .*names nothing to check it by$/);
   const c = command(w, 'check').out;
   assert.match(c, /"ex-seen": .*every piece are proven: move the row up .*switched on, which no record says/);
-  assert.match(c, /what the passes of ex-untold lack to count: ev-ex-untold-1 has an output that does not begin with its command, and no planned check of criterion 1/);
-  assert.match(c, /ex-mixed lack to count: ev-ex-mixed-1 ran tests and other checks in one command, and does not say which of them showed criterion 1/);
+  assert.match(c, /what the passes of ex-untold lack to count: ev-ex-untold-1 has an output that does not begin with its command/);
+  assert.match(c, /ex-mixed lack to count: ev-ex-mixed-1 ran tests and a look at the product, and does not say which of them showed criterion 1/);
   assert.match(c, /what the passes of ex-lost lack to count: ev-ex-lost-1 has no output on record/);
   assert.match(c, /what the passes of ex-builder lack to count: criterion 1: .*recorded by the author|ex-builder.*not a reality check/);
   assert.equal(c.match(/move the row up/g).length, 2);
@@ -1233,13 +1235,12 @@ test('product map: an ask leaves only on passes that show what a customer sees, 
 test('product map: the planned check says how a pass was looked at, before its output does', () => {
   const RC = require('./reality-check.js');
   const w = asksWorld(['ex-a', 'ex-b', 'ex-c'].map((id) => ask(id, id)), ['ex-a', 'ex-b', 'ex-c'].map((id) => bare(id)));
-  const plan = (id, steps) => {
+  const plan = (id, steps, over = {}) => {
     live(w, id);
     const group = { criterion: 1, criterion_hash: G.criterionHash(G.storyFromBead(w.mem.beads.get(id)).criteria[0]), steps };
     fs.mkdirSync(path.join(w.root, '.delivery', 'reality-checks'), { recursive: true });
     fs.writeFileSync(path.join(w.root, '.delivery', 'reality-checks', `${id}.json`), JSON.stringify({ criteria: [group] }));
-    pass(w, id, 1, { command: '' });
-    return RC.stepHash(group);
+    pass(w, id, 1, { command: '', more: { step_hash: RC.stepHash(group), ...over } });
   };
   plan('ex-a', [{ n: 1, action: 'open the shop and look' }]);
   plan('ex-b', [{ n: 1, action: 'run', command: 'node --test shop.js' }]);
@@ -1247,7 +1248,7 @@ test('product map: the planned check says how a pass was looked at, before its o
   run(w);
   assert.match(stands(w, 'ex-a').where, /^works/);
   assert.match(stands(w, 'ex-b').where, /passed only in a test run$/);
-  assert.match(stands(w, 'ex-c').where, /^works/);
+  assert.match(stands(w, 'ex-c').where, /whether the product was looked at$/, 'a test run beside a look: which of them showed it is not said');
 });
 
 test('product map: an ask that works does not fall back on a machine without its proof', () => {
@@ -1264,7 +1265,7 @@ test('product map: an ask that works does not fall back on a machine without its
 });
 
 test('product map: the owner\'s own word takes an ask back, and nobody else\'s does', () => {
-  const w = asksWorld([ask('One', 'ex-a; dropped=dec-owner-000002'), ask('Two', '; src=dec-owner-000001; dropped=dec-owner-000002', '2026-08-01'), ask('Three', 'ex-c; dropped=dec-owner-000009')], [bare('ex-a'), bare('ex-c')]);
+  const w = asksWorld([ask('One', 'ex-a; dropped=dec-owner-000002'), ask('Two', 'ex-b; dropped=dec-owner-000002'), ask('Three', 'ex-c; dropped=dec-owner-000009')], [bare('ex-a'), bare('ex-b'), bare('ex-c')]);
   run(w);
   for (const x of ['One', 'Two']) assert.equal(stands(w, x).where, 'left out by you, on your word of 2026-09-01 (dec-owner-000002)');
   assert.equal(stands(w, 'Three').where, 'not started');
@@ -1313,4 +1314,160 @@ test('product map: a pass on a place that is described otherwise since is said t
   run(w);
   assert.match(stands(w, 'One front').where, /^in part; closed, and not all of it proven\. .*item c\.1: live, criterion 1 passed, but where it was checked is described otherwise since, so that it no longer counts$/);
   assert.match(command(w, 'check').out, /what the passes of ex-c\.1 lack to count: criterion 1 passed on S1 as surface\.json described it then/);
+});
+
+// ---- what the second review and the Product Manager's second look found ----
+
+const world1 = (items, rows) => asksWorld(rows, items);
+
+test('product map: a change waits only when the installed version lacks it, for a row of either part', () => {
+  const ids = ['ex-in', 'ex-out', 'ex-title', 'ex-lost'];
+  const w = world1(ids.map((id) => bare(id)), ids.map((id) => ask(id, id)));
+  elsewhere(w, (t) => t.replace('| shelf | Old |', () => `${ids.map((id) => row(`Has ${id}`, 'planned', '', '', id)).join('\n')}\n| shelf | Old |`));
+  pull(w);
+  for (const id of ids) { live(w, id, '2026-10-12'); pass(w, id, 1, { day: '2026-10-12' }); set(w, id, { merged_at: '2026-10-18T08:00:00Z' }); }
+  set(w, 'ex-in', { merged_sha: RELEASE.has });
+  // no commit on record: the clone's one change with the pull request in its title
+  set(w, 'ex-title', { merged_sha: undefined, merged_pr: '6' });
+  set(w, 'ex-lost', { merged_sha: 'fffffff' });
+  run(w);
+  const both = (id) => [shows(w, `Has ${id}`).proof, stands(w, id).where];
+  for (const id of ['ex-in', 'ex-title']) {
+    assert.doesNotMatch(both(id).join(' '), /waits|no install is on record/, id);
+    assert.match(both(id)[1], /^live but not seen working\. .*its last change came after what its passes checked$/, 'and its passes are of the version before');
+  }
+  assert.match(both('ex-out')[0], /; a change waits to be installed$/);
+  assert.match(both('ex-out')[1], /^live, and a change waits to be installed\./);
+  assert.match(both('ex-lost')[0], /; no install is on record since its last change$/);
+  assert.match(both('ex-lost')[1], /^live, and no install is on record since its last change\./);
+  const before = onMain(w);
+  assert.equal(run(w).changed, undefined);
+  assert.equal(onMain(w), before);
+});
+
+test('product map: an item with work under it is never not started', () => {
+  const w = world1([bare('ex-a', { started_at: '2026-10-09T08:00:00Z' }), bare('ex-a.10'), bare('ex-a.10.1'), bare('ex-a.10.1.2'), bare('ex-a.10.1.3', { parent: 'ex-a.10.1' }), bare('ex-b'), bare('ex-b.1'), bare('ex-b.1.1', { started_at: '2026-10-09T08:00:00Z' })], [ask('Comes back', 'ex-a, ex-a.10'), ask('Counts', 'ex-b')]);
+  marked(w, 'ex-a.10.1', 'merged', 'deployed'); verify(w, 'ex-a.10.1.2'); marked(w, 'ex-a.10.1.3', 'merged');
+  run(w);
+  assert.equal(stands(w, 'Comes back').where, 'in part. Item a: started, names nothing to check it by; item a.10: started, names nothing to check it by, under it a.10.1.2 marked verified, a.10.1 live, a.10.1.3 merged');
+  assert.equal(stands(w, 'Counts').where, 'started');
+});
+
+test('product map: reading a file is no look at the product, reading what it printed is', () => {
+  const w = world1(['ex-f', 'ex-p', 'ex-g'].map((id) => bare(id)), ['ex-f', 'ex-p', 'ex-g'].map((id) => ask(id, id)));
+  const how = { 'ex-f': 'grep -c lend roles/shop.md; cat team.json', 'ex-p': 'out=$(shop show); echo "$out" | grep lend', 'ex-g': 'git show HEAD:README.md | grep lend' };
+  for (const id in how) { live(w, id); pass(w, id, 1, { command: how[id] }); }
+  run(w);
+  assert.match(stands(w, 'ex-p').where, /^works/);
+  for (const id of ['ex-f', 'ex-g']) assert.match(stands(w, id).where, /^live but not seen working\. .*criterion 1 passed only by reading a file$/);
+  const c = command(w, 'check');
+  assert.equal(c.code, 1);
+  assert.match(c.out, /"ex-f": criterion 1 of ex-f passed only by reading a file, which is no look at the product/);
+});
+
+test('product map: passes recorded by hand do not make an ask work', () => {
+  const w = world1([storyBead({ id: 'ex-a', created_at: '2026-10-08T08:00:00Z' })], [ask('Lend to a friend', 'ex-a')]);
+  planCheck(w.root, w.mem.beads.get('ex-a'));
+  set(w, 'ex-a', { ...mergedAt('2026-10-12T08:00:00Z'), ...deployedAt('2026-10-13T08:00:00Z') }, 'merged', 'deployed');
+  for (const { n } of criteriaOf(w)) assert.equal(addPass(w, '2026-10-14T09:00:00Z', n).code, 0);
+  run(w, { verifyRecord: (root, id) => (id === 'dec-delivery-lead-000001' ? owners(root, id) : ownerWords(root, id)) });
+  assert.match(stands(w, 'Lend to a friend').where, /^live but not seen working\. .*the record does not say whether the product was looked at$/);
+});
+
+test('product map: a test run under any name is no look, nor is a command nobody knows', () => {
+  const tests = ['make test', './gradlew test', 'npm t', 'npm run test:unit', 'git log --oneline -1; npm test', 'tox', 'mvn test', 'ctest', 'bazel test //...', 'bundle exec rake test', 'timeout 60 npx jest', 'go test ./...'];
+  const unknown = ['bash scripts/all.sh', './run-everything', 'make', 'node -e "1"', 'docker run shop'];
+  const all = [...tests.map((x) => [x, /passed only in a test run$/]), ['bash scripts/test.sh', /passed only in a test run$/], ...unknown.map((x) => [x, /does not say whether the product was looked at$/])];
+  const w = world1(all.map((x, i) => bare(`ex-${i}`)), all.map((x, i) => ask(`Wish ${i}`, `ex-${i}`)));
+  all.forEach(([command], i) => { live(w, `ex-${i}`); pass(w, `ex-${i}`, 1, { command }); });
+  run(w);
+  all.forEach(([command, says], i) => assert.match(stands(w, `Wish ${i}`).where, says, command));
+});
+
+test('product map: a planned check whose first step is no test does not make its test run a look', () => {
+  const RC = require('./reality-check.js');
+  const w = world1([bare('ex-a')], [ask('Lend to a friend', 'ex-a')]);
+  live(w, 'ex-a');
+  const group = { criterion: 1, criterion_hash: G.criterionHash(G.storyFromBead(w.mem.beads.get('ex-a')).criteria[0]), steps: [{ n: 1, command: 'git log --oneline -1' }, { n: 2, command: 'npm test' }] };
+  fs.mkdirSync(path.join(w.root, '.delivery', 'reality-checks'), { recursive: true });
+  fs.writeFileSync(path.join(w.root, '.delivery', 'reality-checks', 'ex-a.json'), JSON.stringify({ criteria: [group] }));
+  pass(w, 'ex-a', 1, { command: '', more: { step_hash: RC.stepHash(group) } });
+  run(w);
+  assert.match(stands(w, 'Lend to a friend').where, /passed only in a test run$/);
+});
+
+test('product map: the owner\'s words count only for the ask they are about', () => {
+  // 6 is about ex-a alone, 7 about nothing
+  const w = world1([bare('ex-a'), bare('ex-b'), bare('ex-c'), bare('ex-d')], [ask('One', 'ex-a; src=dec-owner-000006'), ask('Two', 'ex-b; src=dec-owner-000006'), ask('Three', 'ex-c; src=dec-owner-000002; dropped=dec-owner-000002'), ask('Four', '; src=dec-owner-000001; dropped=dec-owner-000003', '2026-08-01'), ask('Five', 'ex-d; dropped=dec-owner-000006; later=dec-owner-000007')]);
+  run(w);
+  const c = command(w, 'check').out;
+  assert.doesNotMatch(c, /"One"/);
+  assert.match(c, /"Two": its source dec-owner-000006 does not name it: it is the owner's word about ex-a, and does not name ex-b/);
+  for (const [x, why] of [['Three', 'it is the word it was asked with'], ['Four', 'the ask has no item'], ['Five', 'does not name ex-d']]) {
+    assert.doesNotMatch(stands(w, x).where, /left out/, x);
+    assert.match(c, new RegExp(`"${x}": dec-owner-\\d+ does not take it back \\(.*${why}`));
+  }
+  assert.match(stands(w, 'Five').where, /put off by the team \(dec-owner-000007 is your word about something else\)/);
+  assert.match(askedLine(briefing(w)), /: 5\./);
+  drop(w, 'Four');
+  assert.match(command(w, 'check').out, /an ask that had no item: its row was taken out/);
+});
+
+test('product map: a piece cut with no record, or on one that is not here, is still a piece', () => {
+  const w = world1([bare('ex-a'), bare('ex-p')], [ask('Lend to a friend', 'ex-a, ex-p')]);
+  verify(w, 'ex-a');
+  set(w, 'ex-p', { evidence_head: { seq: 1, hash: 'gone' } }, 'cut');
+  run(w);
+  assert.equal(stands(w, 'Lend to a friend').where, 'in part. Item a: live, criterion 1 passed; item p: cut, and the record of it could not be read here');
+});
+
+test('product map: an ask put off is said to be, also when there is work on it', () => {
+  const w = world1([bare('ex-a')], [ask('Lend to a friend', 'ex-a; later=dec-owner-000002')]);
+  live(w, 'ex-a');
+  run(w);
+  assert.match(stands(w, 'Lend to a friend').where, /^live but not seen working; put off by you, on your word of 2026-09-01 \(dec-owner-000002\)\. Item a: /);
+});
+
+test('product map: what stands under a heading below what is planned is planned too', () => {
+  const w = world1([bare('ex-a'), bare('ex-b')], [ask('Lend to a friend', 'ex-a'), ask('Count', 'ex-b')]);
+  elsewhere(w, (t) => `${t}\n## What is planned\n\n### Shelves\n\n| Area | Feature | Where it stands |\n|---|---|---|\n| shelf | Lend to a friend | next | <!-- items: ex-a -->\n\n## Notes\n\n| a | b |\n|---|---|\n| Count | x |\n`);
+  pull(w);
+  const c = command(w, 'check').out;
+  assert.match(c, /"Lend to a friend": it stands under what is planned too/);
+  assert.doesNotMatch(c, /"Count": it stands/);
+});
+
+test('product map: the day of an ask is the owner\'s, and an older item is named', () => {
+  const w = world1([bare('ex-a', { created_at: '2026-08-20T08:00:00Z' }), bare('ex-b', { created_at: '2026-08-20T08:00:00Z' })], [ask('Lend to a friend', 'ex-a; src=dec-owner-000003+dec-owner-000002'), ask('Count', 'ex-b; src=dec-owner-000002', '2026-08-15')]);
+  run(w);
+  assert.equal(stands(w, 'Lend to a friend').asked, '2026-09-01');
+  const c = command(w, 'check').out;
+  assert.match(c, /"Lend to a friend": ex-a was made on 2026-08-20, before the owner's words of 2026-09-01: look for earlier words/);
+  assert.doesNotMatch(c, /"Count": ex-b was made/, 'an earlier day is written there');
+});
+
+test('product map: a clone that does not reach back never says that a change is missing, and a role folder\'s clone is asked', () => {
+  const w = world1([bare('ex-a')], [ask('Lend to a friend', 'ex-a')]);
+  live(w, 'ex-a', '2026-10-12');
+  set(w, 'ex-a', { merged_at: '2026-10-18T08:00:00Z', merged_sha: RELEASE.has });
+  const whole = path.join(process.env.CLAUDE_CONFIG_DIR, 'clone');
+  const dir = tmp('pm-shallow-');
+  const clone = path.join(dir, 'clone');
+  // the change is there, and not tied to the installed one by what the clone holds
+  execFileSync('git', ['clone', '-q', '--depth', '2', `file://${whole}`, clone]);
+  git(clone, 'fetch', '-q', '--depth', '1', 'origin', RELEASE.has);
+  fs.mkdirSync(path.join(dir, 'plugins'));
+  for (const f of ['installed_plugins.json', 'known_marketplaces.json']) fs.writeFileSync(path.join(dir, 'plugins', f), fs.readFileSync(path.join(process.env.CLAUDE_CONFIG_DIR, 'plugins', f), 'utf8').replace(JSON.stringify(whole), JSON.stringify(clone)));
+  const env = { ...process.env, CLAUDE_CONFIG_DIR: dir };
+  run(w, { env });
+  assert.match(stands(w, 'Lend to a friend').where, /^live, and no install is on record since its last change/);
+  const role = path.join(w.root, '..', `${w.team.project}-team`, 'builder-1');
+  fs.mkdirSync(role, { recursive: true });
+  try {
+    fs.writeFileSync(path.join(role, '.delivery-role.json'), JSON.stringify({ instance: 'builder-1', project_root: w.root }));
+    execFileSync('git', ['clone', '-q', whole, path.join(role, 'product')]);
+    git(path.join(role, 'product'), 'config', 'remote.origin.url', 'https://github.com/acme/shop');
+    run(w, { env });
+    assert.match(stands(w, 'Lend to a friend').where, /^live but not seen working\. .*its last change came after what its passes checked$/);
+  } finally { fs.rmSync(path.dirname(role), { recursive: true, force: true }); }
 });

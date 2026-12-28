@@ -565,7 +565,7 @@ function asksIn(plan) {
 // that: those the page still knows of, and those only the plan row does).
 function asksSince(a, before) {
   const { LEFT } = require('./owner-map.js');
-  const off = [...before].filter(([id, x]) => x.state !== 'works' && x.state !== LEFT && !a.rows.some((r) => r.id === id || r.was === id || r.words === x.words) && !a.removed.some((r) => r.id === id)).map(([id, x]) => ({ id, ...x, dropped: a.settled.includes(id), leaves: a.leaves(x.items.filter((i) => !a.settled.includes(i))) }));
+  const off = [...before].filter(([id, x]) => x.state !== 'works' && x.state !== LEFT && !a.rows.some((r) => r.id === id || r.was === id || r.words === x.words) && !a.removed.some((r) => r.id === id)).map(([id, x]) => ({ id, ...x, dropped: a.settled.includes(id), leaves: a.leaves(x.items) }));
   return { dropped: off.filter((x) => x.dropped), up: off.filter((x) => !x.dropped && x.leaves), gone: [...a.removed.map((r) => ({ ...r, words: (before.get(r.id) || r).words })), ...off.filter((x) => !x.dropped && !x.leaves)] };
 }
 

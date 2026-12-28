@@ -4,12 +4,14 @@
 //   product-map.js apply                        bring State, Since and Proof up to date, as a merge and a deploy do
 //   product-map.js none <item> --why '<reason>'  the item changes nothing a customer sees: not asked about again
 //   product-map.js settle <item> | text         the records' state from then on for the item's rows, whose Note has
-//                                               been read, or that it is no ask or no part of one; `text`: the text around the tables has been read
+//                                               been read; `text`: the text around the tables has been read
+//   product-map.js settle <item> [--row <item>]  an ask whose row is gone was a mistake: the same ask stands in the row of
+//                                               the other item, on the same source, or the owner never asked for it
 // none and settle are the Product Manager's.
 const M = require('./lib/owner-map.js');
 const { whoAmI } = require('./lib/gate-context.js');
 
-const USAGE = "usage: product-map.js check | apply | none <item> --why '<reason>' | settle <item>|text [--project <root>]";
+const USAGE = "usage: product-map.js check | apply | none <item> --why '<reason>' | settle <item> [--row <item>]|text [--project <root>]";
 
 // one line for each ask to settle ("You asked, not working yet")
 const SRC = '; src=dec-..., or ; src=issue-<n> for a public issue the owner opened';
@@ -25,7 +27,10 @@ const ASK = {
   'no plan': (x) => `${x.later}, which it is put off by, was not found here: name the plan's folder or the owner's decision`,
   'not your word': (x) => `${x.later} is no word of the owner's that holds (${x.why}): name the record that is, or the plan's folder`,
   'not dropped': (x) => `${x.later} does not take it back (${x.why || 'only a record of the owner\'s words does'}): it stays among the asks`,
-  piece: (x) => `${x.id} was taken out of its row and is not proven: put it back, or, when it is no part of this ask, product-map.js settle ${x.id}`,
+  piece: (x) => `${x.id} was taken out of its row and is not proven: put it back; it leaves only with its own proof, or cut on the owner's record (evidence.js cut)`,
+  'source elsewhere': (x) => `its source ${x.name} does not name it: ${x.why}`,
+  'unread issue': (x) => `nobody has said that they read ${x.name}: look that it exists and was opened from the owner's account, and add the day to the row's comment (; read=YYYY-MM-DD)`,
+  file: (x) => `${x.criteria} of ${x.id} passed only by reading a file, which is no look at the product: have it checked where the owner would see it; where the text itself is what was asked for, the row stays, and that is for you to settle with the owner`,
   day: (x) => `${x.odd ? `Asked says "${x.odd}"` : 'what stood under Asked is in the Note'}: write the day as YYYY-MM-DD, not after the owner's words or its item and not to come${x.id ? `, or product-map.js settle ${x.id}` : ''}`,
   'no day': () => 'nothing says when it was asked: write the day under Asked as YYYY-MM-DD',
   'label on a piece': (x) => `${x.id} is a piece of it and carries the label ${M.LABEL}: that is for the ask's own item, the first in the row's comment`,
@@ -33,14 +38,16 @@ const ASK = {
 const LINE = {
   heading: (x) => `the part for what was asked stands under ${x.title ? `"${x.title}"` : 'no heading'}: make it exactly "## ${M.ASKS}"`,
   split: (x) => `${M.ASKS}: line ${x.line} goes on with the table after an empty line: take the empty line out`,
-  removed: (x) => `${x.id} ${x.words}: its row was taken out of "${M.ASKS}" with no proof that it works: put it back, or, when the row now names the right item or this was no ask, product-map.js settle ${x.id}`,
+  removed: (x) => `${x.id} ${x.words}: its row was taken out of "${M.ASKS}" with no proof that it works: put it back; where the same ask stands in another row, product-map.js settle ${x.id} --row <that row's item>; where it never had the owner's words behind it, product-map.js settle ${x.id}`,
   'no row': (x) => `${x.id} ${x.words}: it carries the label ${M.LABEL} and no row of "${M.ASKS}" names it first: give it a row`,
 };
 const askLine = (x) => (LINE[x.kind] ? LINE[x.kind](x) : `${M.ASKS}: "${x.words}": ${ASK[x.kind](x)}`);
 // what check adds and nobody has to settle: what it could not look at
 const NOTE = {
   unread: (x) => `"${x.words}": ${x.name} was not checked: ${x.why}`,
-  issue: (x) => `"${x.words}": its source ${x.name} is as written: whether that issue exists and who opened it was not checked, since no record here says`,
+  issue: (x) => `"${x.words}": its source ${x.name} is as written: somebody read it on ${x.on}, and no record here says more`,
+  about: (x) => `"${x.words}": it has no item, so whether its source ${x.name}, which is about ${x.about.join(', ') || 'no item'}, is about it was not checked`,
+  older: (x) => `"${x.words}": ${x.id} was made on ${x.made}, before the owner's words of ${x.on}: look for earlier words`,
   'no item': (x) => `"${x.words}": it has no item yet`,
   proof: (x) => `"${x.words}": what the passes of ${x.id} lack to count: ${x.missing.join('; ')}`,
   blind: () => `an ask that never got an item or a row cannot be found by this check: it sees the rows of the page and the items labelled ${M.LABEL}, and no more`,
@@ -64,6 +71,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, who: given, no
   const flag = (name) => { const i = args.indexOf(name); return i >= 0 ? args.splice(i, 2)[1] : undefined; };
   const project = flag('--project');
   const why = flag('--why');
+  const into = flag('--row');
   const [cmd, id] = args;
   const takes = { check: 1, apply: 1, none: 2, settle: 2 }[cmd];
   if (args.length !== takes || (cmd === 'none' && !String(why || '').trim())) return { code: 2, out: USAGE };
@@ -88,7 +96,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, who: given, no
     store.update(id, { metadata: { ...(found.bead.metadata || {}), [M.NOTHING]: why.trim() } });
     return { code: 0, out: lines([`${id} is marked as nothing a customer sees.`]) };
   }
-  const r = M.update(who.root, { ...o, ...(cmd === 'settle' ? { settle: id } : {}) });
+  const r = M.update(who.root, { ...o, ...(cmd === 'settle' ? { settle: id, into } : {}) });
   if (r.none) return noPage;
   if (!r.ok) return r.unknown ? no(r.why) : { code: 1, out: M.said(r).join('\n') };
   if (cmd === 'settle') return { code: 0, out: lines([`${id} is settled.`]) };

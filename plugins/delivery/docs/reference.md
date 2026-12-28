@@ -1107,7 +1107,7 @@ names the row's capability in the list beside the page (The map by capability). 
   | Area | What you asked for | Where it stands | Asked | Note |
   |---|---|---|---|---|
   | shelf | I can lend a title to a friend |  |  |  | <!-- items: shop-12, shop-14; src=dec-chief-of-staff-000012 -->
-  | shelf | I can take my shelf to another shop |  | 2026-08-08 | until lending works | <!-- items: ; src=issue-21; later=issue-21 -->
+  | shelf | I can take my shelf to another shop |  | 2026-08-08 | until lending works | <!-- items: ; src=issue-21; read=2026-12-28; later=issue-21 -->
   ```
 
   - *The heading* is to be exactly this one. One that says the same in other signs, capitals, level or emphasis, or with a
@@ -1116,8 +1116,10 @@ names the row's capability in the list beside the page (The map by capability). 
   - *The source.* A row belongs here only with the owner's own words behind it, named in its comment: `src=dec-...` (more than one
     with `+`), or `src=issue-<n>` for a public issue the owner opened. `check` names a row with none and says that it belongs
     under what is planned. A record is read as every gate reads one: in this project's store, else that of the project whose
-    Chief of Staff serves it, and it counts only when it rests on the owner's own words. One in records that cannot be read here
-    is said to be not checked. An issue is taken as written: no record of the project says that it is there or who opened it.
+    Chief of Staff serves it. It counts only when it rests on the owner's own words and its scope names the ask's own item; `check` names one that does not. Where the ask has no item
+    there is nothing to compare, and `check` says what the record is about. One in records that cannot be read here
+    is said to be not checked. For an issue somebody has to look that it exists and was opened from the owner's account, and write the day
+    they did: `; read=YYYY-MM-DD`. Until then the row stands and is counted, and `check` names it; after it the page still says "as written", since no record of the project tells of the issue.
     Whether the words say what the row says is the Product Manager's to look at.
   - *The ask's item* is the first one in the comment, and every ask has its own; items after it are pieces of its work. An ask with
     none says "no item yet", and is counted like any other; the tool knows it by a mark it writes in the comment (`ask=`), so that it stays the same ask once it has its item.
@@ -1127,30 +1129,31 @@ names the row's capability in the list beside the page (The map by capability). 
   - *Where it stands* is the tool's, for the row as a whole: not started, started, merged, live but not seen working, "in part" when some of
     it is live or proven and some is not, closed, or works, and "a change waits to be installed" beside it. After it comes the reason, item by item: which criteria
     passed, which passed only in a test run, which have no pass, and what names nothing to check it by. Where the row names the ask's item
-    alone and nothing is proven on that, the items under it in the tracker are told too. Other words written there go to the Note.
+    alone and nothing is proven on that, the items under it in the tracker are told too; an item with no mark of its own tells the marks of what stands under it, and is "started" when any of that is. Other words written there go to the Note.
   - *Put off* says by whom. `; later=<x>` in the comment names the owner's record, the plan (its folder under `.delivery/initiatives/`), or an issue: "put off by you" only on a record of
-    the owner's that holds; "in the ask itself" when it is the row's own source; else, and for an item deferred with nothing named, "put off by the team". `check` looks whether that plan or record is there, not what it says.
-  - *Left out by you* is an ask the owner took back: its item was cut on their record (`evidence.js cut`), or the comment names the record as `; dropped=dec-...`. It
+    the owner's that holds; "in the ask itself" when it is the row's own source; else, and for an item deferred with nothing named, "put off by the team". It is said beside whatever work there is. `check` looks whether that plan or record is there, not what it says.
+  - *Left out by you* is an ask the owner took back: its item was cut on their record (`evidence.js cut`), or the comment names the record as `; dropped=dec-...`. The record's scope has to name that item, and it is not the one the ask came with; an ask with no item cannot be taken back so. It
     is no longer counted, and its row may go. A cut or a `dropped` on any other word leaves the ask where it was, and `check` names it.
-  - *Asked* is the day of the owner's words, from the source; with none that gives a day, the day the item was made. An earlier day written there by hand (YYYY-MM-DD) stands;
+  - *Asked* is the day of the owner's words, from the source, the earliest where there are several (`check` names an item older than that, since there may be earlier words); with none that gives a day, the day the item was made. An earlier day written there by hand (YYYY-MM-DD) stands;
     nothing checks it, so the page and the briefing say "as written". Anything else written there,
     a later day too, goes to the Note as it was, and `check` names it until a day is written or `settle <item>`. Where there is no day to put instead
     it stays where it is.
   - *A row is to leave* only when three things hold. (a) Every criterion of the ask's item and of every piece has a pass that counts by the done gate's rules: on the installed version, by
     someone who did not build it. A waiver is no pass, and an item with no criteria cannot leave. (b) The check looked at the product: a run of a test file does not count. (c) No change of it waits to be
-    installed. Merged, live, closed, put off or a closed piece never takes a row out. The tool takes none out; it says "works", and `check` asks for the row to be moved up.
-  - *How a pass was checked* is not on its evidence row. It is read from the planned check it ran on, else from the command its output begins with, else from the planned check of
-    the same criterion. One command that runs tests and other checks does not say which showed it. Where none of this can tell, the pass does not count here and `check` says what is missing. A command that only reads a file counts as a look.
+    installed: the change an item last merged is looked for in the version this machine has installed (its install record and the clone beside it). "No install is on record since its last change" where that cannot be told, which keeps the row too. Passes from before that change do not count. Merged, live, closed, put off or a closed piece never takes a row out. The tool takes none out; it says "works", and `check` asks for the row to be moved up.
+  - *How a pass was checked* is not said on its evidence row, so it is read from what the row shows it ran: the planned check whose steps it carries the hash of, or the command its
+    output begins with. Only what is known to look at the product counts: an address or a service asked, a program of the installed plugin, a program that the surface it ran on names, or a planned step
+    without a command, looked at by the reality checker with its output kept. "Passed only in a test run", "passed only by reading a file" and "the record does not say whether the product was looked at" do not count: the last is a pass recorded by hand, a command nobody
+    knows, or tests and a look in one check. `check` says what is missing. Reading what the product printed in the same check is part of the look. Where a text is itself what was asked for, the row stays and `check` names it.
     Whether a thing has still to be switched on is on no record: `check` asks the Product Manager to look before moving the row.
-  - *In one place only.* `check` names an ask that stands under a heading with "planned" as well, by its items or by the same words.
+  - *In one place only.* `check` names an ask that stands under a heading with "planned" or one below it as well, by its items or by the same words.
   - *A row taken out before that* is named by `check`, and the briefing goes on counting it. For this the tool keeps the asks
     it has seen, each with all items of its row, in a hidden list on its own "True as of" line, and judges the row as last
     seen. A row that came and went between two runs of the tool is not seen. One taken out of that list too is still named by
     the briefing, from the last plan, but not by `check`.
-  - *A piece taken out of a row that stays* is named too, and the row is judged with it: it does not say "works" while a piece
-    last seen in it is unproven. A piece that was cut on a record (`evidence.js cut`) no longer counts.
-  - *Settled.* When a piece is no part of the ask, or a row was pointed at the right item and the old one stood for no ask,
-    `settle <item>` (the Product Manager's) takes that item off the list. The tool keeps it as settled on the same hidden line,
+  - *A piece taken out of a row that stays* is named too, and the row is judged with it. It leaves only with its own proof, or cut on the owner's record (`evidence.js cut`); nothing settles it away.
+  - *Settled.* An ask whose row is gone may be settled for two mistakes only, by the Product Manager. The same ask stands in another row: `settle <item> --row <that row's item>`, refused unless both
+    rest on the same source; the pieces go with it. Or no words of the owner's were ever behind it: `settle <item>`, refused where a source holds. The tool keeps the sources of each ask and what was settled on the same hidden line,
     and an ask settled away with its words is said once in the briefing. Where the same item also has a row of
     what the owner has to settle, that is settled first and the ask at the next `settle`.
   - *The briefing* says it each time while the part has rows: how many, the oldest three with their age, those gone from the page
