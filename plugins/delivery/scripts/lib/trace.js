@@ -18,7 +18,7 @@ const { listValue } = require('./plan-docs.js');
 const { parseFrontmatter } = require('./compose-brief.js');
 const { proofOf } = require('./owner-map.js');
 
-const { idsIn, leading, whole, canon, prefixOf, byText, byId, uniq, bare, ONE, SPAN, OTHER } = P;
+const { idsIn, leading, whole, canon, speller, plainOf, prefixOf, byText, byId, uniq, bare, ONE, SPAN, OTHER } = P;
 const INITIATIVES = '.delivery/initiatives';
 const STORIES = '.delivery/stories';
 const ANSWERS = ['proven', 'in part', 'live', 'merged', 'started', 'no record', 'nothing', 'dropped', 'not read'];
@@ -42,15 +42,19 @@ const low = (v) => String(v === undefined || v === null ? '' : v).trim().toLower
 
 function namesIn(dir) { try { return fs.readdirSync(dir).sort(byText); } catch (err) { if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return []; throw err; } }
 const readIf = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch (err) { if (err.code === 'ENOENT') return null; throw err; } };
-// every .md file under a folder, by its path from there
-function filesUnder(root, dir) {
-  return namesIn(path.join(root, dir)).flatMap((n) => { const rel = `${dir}/${n}`; return fs.statSync(path.join(root, rel)).isDirectory() ? filesUnder(root, rel) : n.endsWith('.md') ? [rel] : []; });
+// whether a path is a folder; null where it is a link that leads nowhere
+const isFolder = (file) => { try { return fs.statSync(file).isDirectory(); } catch (err) { if (['ENOENT', 'ELOOP', 'ENOTDIR'].includes(err.code)) return null; throw err; } };
+// every .md file under a folder, by its path from there; broken: told of each link that leads nowhere
+function filesUnder(root, dir, broken) {
+  return namesIn(path.join(root, dir)).flatMap((n) => { const rel = `${dir}/${n}`; const folder = isFolder(path.join(root, rel)); if (folder === null) broken(rel); return folder ? filesUnder(root, rel, broken) : folder === false && n.endsWith('.md') ? [rel] : []; });
 }
+// a time counts as recorded only with its zone: without one it is another moment on another machine
+const timeOf = (v) => (/T\d\d:\d\d.*(?:Z|[+-]\d\d:?\d\d)$/i.test(String(v || '').trim()) ? Date.parse(String(v).trim()) : NaN);
 
 // ---------- what a story names ----------
 
 const QUALIFIED = `[\`*]*(?:([a-z0-9][a-z0-9-]*)/)?(${SPAN})`;
-// the ids a criterion carries: those it begins with, and those in code marks at its end -> [{ init, id }], init null for
+// the ids a criterion carries: those it begins with, and those that code marks at its end begin with -> [{ init, id }], init null for
 // the story's own initiative
 function tagsOf(text) {
   const out = [];
@@ -62,23 +66,27 @@ function tagsOf(text) {
     rest = rest.slice(m[0].length);
   }
   const tags = NOT_ABOUT.test(rest) ? out : [];
-  const one = `\`(?:[a-z0-9][a-z0-9-]*/)?(?:${ONE})\``;
-  const end = new RegExp(`[.!?)]\\s*((?:${one}[,\\s]*)+)\\.?$`).exec(text);
-  if (end) for (const [, init, id] of end[1].matchAll(new RegExp(`\`(?:([a-z0-9][a-z0-9-]*)/)?(${ONE})\``, 'g'))) tags.push({ init: init || null, id });
+  // each code mark at its end that begins with ids: `FR-1`, `FR-1, FR-2`, `FR-1 failure path`
+  const end = /[.!?)"”]\s*((?:`[^`]+`[,\s]*)+)\.?\s*$/.exec(text);
+  for (const [, mark] of end ? end[1].matchAll(/`([^`]+)`/g) : []) for (const part of mark.split(/\s*,\s*/)) {
+    const m = new RegExp(`^${QUALIFIED}`).exec(part);
+    if (m) tags.push(...idsIn(m[2]).map((id) => ({ init: m[1] || null, id })));
+  }
   return tags;
 }
 
 // { field: [{ init, id }] of what the story says it builds, odd: [what stands there and is not read], loose: the ids
-//   those look like, criteria: [{ n, tags }], told: the field says all the story names, asked: its criteria's words, text:
-//   its words without code, comments, quotations and what it leaves out }
+//   those look like, criteria: [{ n, text, tags }], told: the field says all the story names, hashed: it says so in the one
+//   form the gates' hash of the story covers (gates.js storyHash), asked: its criteria's words, text: its words without
+//   code, comments, quotations and what it leaves out, covers: [{ init, point, criteria, said }], hash: storyHash's }
 function namedBy(text) {
   const raw = String(text).replace(/^<!--[\s\S]*?-->\s*/, '');
   const { meta, body } = parseFrontmatter(raw);
   const front = raw.slice(0, raw.length - body.length).split(/\r?\n/);
-  const at = front.findIndex((l) => /^requirements:/i.test(l));
+  const at = front.findIndex((l) => /^\s*requirements\s*:/i.test(l));
   let values = [];
   if (at >= 0) {
-    let value = front[at].replace(/^requirements:/i, '');
+    let value = front[at].replace(/^\s*requirements\s*:/i, '');
     // a list left open on its line goes on below it
     for (let i = at + 1; /^\s*\[[^\]]*$/.test(value) && i < front.length && !/^(?:---|[A-Za-z0-9_-]+:)/.test(front[i]); i++) value += ` ${front[i].trim()}`;
     values = listValue(value);
@@ -94,15 +102,29 @@ function namedBy(text) {
     const ids = whole(id) && !OTHER.test(bare(id)) ? idsIn(id) : null;
     if (ids && !ids.odd) field.push(...ids.map((x) => ({ init: init ? init.toLowerCase() : null, id: x }))); else odd.push(v);
   }
-  const criteria = G.parseStory(raw).criteria.map((c) => ({ n: c.n, text: c.text, tags: tagsOf(c.text) }));
-  return { meta, field, odd, loose: odd.flatMap((v) => [...idsIn(v), ...P.likeIds(v)]), criteria, told: !odd.length && (at >= 0 || inBody.length > 0), asked: criteria.map((c) => c.text).join('\n'), text: lines.map((l) => l.line).join('\n') };
+  const parsed = G.parseStory(raw);
+  const criteria = parsed.criteria.map((c) => ({ n: c.n, text: c.text, tags: tagsOf(c.text) }));
+  const hashed = JSON.stringify(values) === JSON.stringify(listValue(meta.requirements));
+  const covers = coversOf(meta, front);
+  return { meta, field, odd, loose: odd.flatMap((v) => [...idsIn(v), ...P.likeIds(v)]), criteria, told: !odd.length && (at >= 0 || inBody.length > 0), hashed, covers, hash: G.storyHash(parsed), asked: criteria.map((c) => c.text).join('\n'), text: [meta.title || '', ...lines.map((l) => l.line)].join('\n') };
+}
+
+// `covers: [F13.1=1, F13.2=2+3]`: the criteria that stand for each point, named after the work was agreed. Only this file
+// reads it. -> [{ init, point, criteria: [n], said }], point null where it is not read
+function coversOf(meta, front) {
+  const values = listValue(meta.covers);
+  if (!values.length && front.some((l, i) => /^\s*covers\s*:/i.test(l) && (!/^covers:/.test(l) || /^\s*-\s/.test(front[i + 1] || '')))) return [{ init: null, point: null, criteria: [], said: 'the field, which is not one line "covers: [...]"' }];
+  return values.map((said) => {
+    const m = new RegExp(`^(?:([a-z0-9][a-z0-9-]*)/)?(${ONE})\\s*=\\s*(\\d{1,3}(?:\\s*\\+\\s*\\d{1,3})*)$`).exec(said);
+    return m ? { init: m[1] || null, point: m[2], criteria: uniq(m[3].split('+').map(Number)), said } : { init: null, point: null, criteria: [], said };
+  });
 }
 
 // Every story, with the folder it came from. The gates read a story from .delivery/stories alone (gate-context.js
 // readStory), so one from anywhere else is `aside`: what it names is told, and proves nothing.
-function storiesOf(root, initiatives, read) {
+function storiesOf(root, initiatives, read, broken) {
   const out = [];
-  for (const file of [...filesUnder(root, STORIES), ...initiatives.flatMap((i) => filesUnder(root, `${INITIATIVES}/${i}/stories`))]) {
+  for (const file of [...filesUnder(root, STORIES, broken), ...initiatives.flatMap((i) => filesUnder(root, `${INITIATIVES}/${i}/stories`, broken))]) {
     const name = path.basename(file);
     if (/^(?:readme|index)\.md$/i.test(name)) continue;
     const s = namedBy(read(file));
@@ -136,9 +158,9 @@ function pieceOf(root, bead, ctx) {
   if (state === 'deployed') return { ...p, far: 'live', missing: `item ${bead.id} is live and not marked checked${c.why ? ` (${c.why})` : ''}` };
   if (c.unknown || !c.passed || c.passed + c.waived !== c.total) return { ...p, far: 'live', missing: `item ${bead.id} is marked checked, and no pass rows here count for it: ${c.why || (c.waived ? 'every criterion was waived' : 'it states no criteria')}` };
   // checked once, and not as it stands now
-  const [merged, deployed] = [Date.parse(m.merged_at), Date.parse(m.deployed_at)];
+  const [merged, deployed] = [timeOf(m.merged_at), timeOf(m.deployed_at)];
   p.since = low(bead.status) !== 'closed' ? `item ${bead.id} is checked and is not closed: it is not finished, or was opened again after its check`
-    : !(merged <= deployed) ? (merged > deployed ? `a later change of item ${bead.id} is merged and not deployed` : `item ${bead.id} is checked, and when it was merged and deployed is not recorded, so whether its last change is live is not known`) : null;
+    : !(merged <= deployed) ? (merged > deployed ? `a later change of item ${bead.id} is merged and not deployed` : `item ${bead.id} is checked, and when it was merged and deployed is not recorded with a time and its zone, so whether its last change is live is not known`) : null;
   return { ...p, far: 'proven' };
 }
 
@@ -146,7 +168,7 @@ function pieceOf(root, bead, ctx) {
 // under and the criteria that carry each; why: what keeps the whole piece from proving anything.
 function forRequirement(base, carried, who, why = []) {
   const criteria = uniq(carried.flatMap((c) => c.criteria)).sort((a, b) => a - b);
-  const p = { ...base, points: carried.filter((c) => c.point).map((c) => c.point), at: {} };
+  const p = { ...base, points: carried.filter((c) => c.point).map((c) => c.point), ...(carried.some((c) => c.covers) ? { covers: carried.filter((c) => c.covers).map((c) => c.point) } : {}), at: {} };
   delete p.since;
   if (base.proof) {
     const rows = base.proof.rows.filter((r) => criteria.includes(r.criterion));
@@ -185,30 +207,30 @@ function commitOf(root) {
 // scripts and the owner's records come into an answer only through that.
 function trace(root, { beads, team = null, verifyRecord, initiative = null } = {}) {
   if (!Array.isArray(beads)) throw new Error('the tracker did not answer, so nothing is said of any requirement');
-  const all = namesIn(path.join(root, INITIATIVES)).filter((d) => fs.statSync(path.join(root, INITIATIVES, d)).isDirectory());
+  const lost = [];
+  const broken = (file) => lost.push({ initiative: null, file, why: 'a link that leads nowhere, so it is not read' });
+  const all = namesIn(path.join(root, INITIATIVES)).filter((d) => { const is = isFolder(path.join(root, INITIATIVES, d)); if (is === null) broken(`${INITIATIVES}/${d}`); return is; });
   if (initiative && !all.includes(initiative)) throw new Error(`no initiative ${initiative} (there are: ${all.join(', ') || 'none'})`);
   const texts = [all];
   const read = (file) => { const text = readIf(path.join(root, file)); texts.push([file, text]); return text; };
-  const notRead = []; const problems = []; const plans = new Map();
+  const notRead = lost; const problems = []; const plans = new Map();
   for (const name of all) {
     const file = `${INITIATIVES}/${name}/prd.md`;
     // a plan in more than one file: only prd.md is read
-    for (const f of filesUnder(root, `${INITIATIVES}/${name}`)) if (f !== file && /(?:^|\/)prd(?:[-/.]|$)/i.test(f.slice(INITIATIVES.length + name.length + 2))) { texts.push(f); notRead.push({ initiative: name, file: f, why: 'a plan file that is not read: requirements are read from the initiative\'s own prd.md' }); }
+    for (const f of filesUnder(root, `${INITIATIVES}/${name}`, broken)) if (f !== file && /(?:^|\/)prd(?:[-/.]|$)/i.test(f.slice(INITIATIVES.length + name.length + 2))) { texts.push(f); notRead.push({ initiative: name, file: f, why: 'a plan file that is not read: requirements are read from the initiative\'s own prd.md' }); }
     const text = read(file);
     if (text === null) { notRead.push({ initiative: name, file: `${INITIATIVES}/${name}`, why: 'the initiative has no prd.md, so it has no requirements to follow' }); continue; }
-    const p = { file, ...P.requirementsOf(text), dropped: new Map() };
-    // a line that begins with an id and is not read stands in the list too, as not read
-    const lost = p.unread.filter((u) => u.id);
-    p.reqs = [...p.reqs, ...lost.map((u) => ({ id: u.id, text: u.text, line: u.line, points: [], lost: u.why }))].sort((a, b) => byId(a.id, b.id) || a.line - b.line);
+    const p = { file, ...P.requirementsOf(text, { names: all.filter((n) => n !== name) }), dropped: new Map() };
     p.ids = new Set(p.reqs.map((r) => r.id));
-    p.prefixes = new Set(['FR', 'NFR', ...p.reqs.filter((r) => !r.lost).map((r) => prefixOf(r.id))]);
+    p.told = new Map(p.unread.filter((u) => u.key).map((u) => [u.key, u]));
+    p.spell = speller(p.prefixes);
     p.pointOf = new Map(p.reqs.flatMap((q) => q.points.map((x) => [x.id, q.id])));
     p.spelled = new Map([...p.pointOf.keys(), ...p.ids].map((id) => [canon(id), id]));
-    if (p.reqs.length === lost.length) notRead.push({ initiative: name, file, why: 'no requirement in a form that is read (a table with the columns ID and Requirement, a list line "- FR-1 — text", a heading "### F1. Title")' });
+    if (!p.reqs.length) notRead.push({ initiative: name, file, why: 'no requirement in a form that is read (a table with the columns ID and Requirement, a list line "- FR-1 — text", a heading "### F1. Title")' });
     p.unread.forEach((u) => notRead.push({ initiative: name, file: `${file}:${u.line}`, ...(u.id ? { ids: [u.id] } : {}), why: u.why }));
     const kinds = Object.keys(p.others).sort(byText);
     if (kinds.length) notRead.push({ initiative: name, file, why: `lines that begin with the id of something else than a requirement (scenarios, questions, decisions and the like), and are no requirements: ${kinds.map((k) => `${k} ${p.others[k]}`).join(', ')}` });
-    for (const q of p.reqs.filter((x) => x.again)) notRead.push({ initiative: name, file: `${file}:${q.again}`, ids: [q.id], why: `points under ${q.id} that are not followed (a second list, one inside another, or a form that is not read): ${q.id} is never called proven` });
+    for (const q of p.reqs.filter((x) => x.again)) notRead.push({ initiative: name, file: `${file}:${q.again}`, ids: [q.id], why: `points under ${q.id} that are not followed (a second list, one inside another, or a line that begins with a number, a letter or an id and is no point that is followed): ${q.id} is never called proven` });
     for (const q of p.reqs.filter((x) => x.also)) problems.push({ kind: 'duplicate', initiative: name, id: q.id, text: `${name}/${q.id} is defined more than once in ${file} (lines ${[q, ...q.also].map((x) => x.line).join(', ')}): "${[q, ...q.also].map((x) => x.text.slice(0, 60)).join('" and "')}"` });
     for (const doc of ['prd.md', 'prioritization.md', 'roadmap.md']) {
       const d = doc === 'prd.md' ? text : read(`${INITIATIVES}/${name}/${doc}`);
@@ -223,7 +245,8 @@ function trace(root, { beads, team = null, verifyRecord, initiative = null } = {
     plans.set(name, p);
   }
 
-  // "initiative/id" -> { stories, items, gone, cut, unclear, passing, maybe }. unclear: named in a form that is not read;
+  // "initiative/id" -> { stories, items, gone, cut, unclear, passing, maybe }. passing: [{ who, state }], state the word for
+  // a story or item that is not finished; unclear: named in a form that is not read;
   // maybe: named by something that does not say whose requirement it is
   const claims = new Map();
   const empty = () => ({ stories: [], items: [], gone: [], cut: [], unclear: [], passing: [], maybe: [] });
@@ -241,9 +264,25 @@ function trace(root, { beads, team = null, verifyRecord, initiative = null } = {
   // the same, for an id in another spelling: { id as the plan writes it, key }
   const likeOf = (init, id) => { const p = plans.get(init); const real = p && p.spelled.get(canon(id)); return real ? { id: real, key: keyOf(init, real) } : null; };
   const whose = (id) => [...plans.keys()].filter((n) => keyOf(n, id));
+  // Every requirement a text names, in any spelling its plan uses: "other/FR-1" is that initiative's, any other id is of
+  // `init`; with no `init`, of the one plan that has it, or of several -> [{ id, key }], key a list where there are several
+  const heads = new RegExp(`(?<![\\w-])(${[...plans.keys()].join('|') || '(?!)'})/`, 'g');
+  const of = (n, text) => uniq(idsIn(plans.get(n).spell.text(text)).map((id) => (nameOf(n, id) ? id : (likeOf(n, id) || {}).id)).filter(Boolean));
+  const mentions = (init, said) => {
+    const text = plainOf(said); const out = [];
+    const rest = text.replace(heads, (m, n) => `\u0001${n}/`).split('\u0001').map((x, i) => {
+      const m = i && new RegExp(`^(${[...plans.keys()].join('|')})/(\\S+)`).exec(x);
+      if (!m) return x;
+      of(m[1], m[2]).forEach((id) => out.push({ id, keys: [keyOf(m[1], id)] }));
+      return ` ${x.slice(m[0].length)}`;
+    }).join('');
+    if (plans.has(init)) of(init, rest).forEach((id) => out.push({ id, keys: [keyOf(init, id)] }));
+    else if (!init) for (const id of uniq([...plans.keys()].flatMap((n) => of(n, rest)))) out.push({ id, keys: whose(id).map((n) => keyOf(n, id)) });
+    return out;
+  };
 
   // ---- the stories
-  const stories = storiesOf(root, all, read);
+  const stories = storiesOf(root, all, read, broken);
   const items = new Map(beads.map((b) => [low(b.id), b]));
   const sorted = [...beads].sort((x, y) => byText(x.id, y.id));
   const twin = new Map(); // a story file -> why it is not known which story it is
@@ -280,6 +319,10 @@ function trace(root, { beads, team = null, verifyRecord, initiative = null } = {
     problems.push({ kind: 'shared item', initiative: s.initiative, story: s.file, item: b.id, text: `${s.file} names item ${b.id}, which carries another story, ${other.file}: an item proves only its own story` });
   }
 
+  // a story is finished when each item that carries it is closed, or, where none does, when it says it is done
+  const finished = (s) => { const on = (carriedBy.get(s) || []).map((x) => x.bead); return on.length ? on.every((b) => low(b.status) === 'closed') : s.status === 'done'; };
+  // why the scope an item was made ready with is not the one its story states now: then what the story names was not agreed
+  const unagreed = (s, b) => { const made = (b.metadata || {}).ready_hash; return !made ? `item ${b.id} has no record of the scope it was made ready with, so whether that named it is not known` : made !== s.hash ? `story ${s.id} is not as it was when item ${b.id} was made ready` : null; };
   for (const s of stories) {
     s.carries = new Map(); // key -> [{ point, id, criteria }]
     const over = s.status === 'superseded';
@@ -302,39 +345,76 @@ function trace(root, { beads, team = null, verifyRecord, initiative = null } = {
       const like = likeOf(init, f.id);
       if (like) { notRead.push({ kind: 'label', initiative: s.initiative, file: s.file, ids: [f.id], why: `it names ${f.id}, which is not read: the plan writes ${like.id}` }); doubt(like.key, `it writes ${f.id}`); continue; }
       const p = plans.get(init);
+      const told = p && p.told.get(canon(f.id));
+      if (told) { notRead.push({ kind: 'label', initiative: s.initiative, file: s.file, ids: [f.id], why: `it names ${f.id}, which ${p.file}:${told.line} writes in a form that is not read` }); continue; }
       const known = (p ? p.prefixes : new Set(['FR', 'NFR'])).has(prefixOf(f.id));
       const why = p ? `${p.file} has no such ${p.ids.has(f.id.replace(/\.\w+$/, '')) ? 'point' : 'requirement'}` : `the initiative ${init} has no plan with requirements`;
       if (known && !over && !cut) problems.push({ kind: 'missing', initiative: s.initiative, id: f.id, story: s.file, text: `${s.file} names ${init}/${f.id}, and ${why}` });
       else notRead.push({ ...(known ? {} : { kind: 'label' }), initiative: s.initiative, file: s.file, ids: [f.id], why: `it names ${f.id}, and ${why}${over ? ' (the story is superseded)' : ''}` });
     }
     for (const id of s.initiative ? s.loose : []) { const like = likeOf(s.initiative, id); if (like) doubt(like.key, `its requirements field writes ${s.odd.join(', ')}`); }
-    // A criterion that begins or ends with an id stands for it, where the field names it. A story none of whose criteria
-    // carries one stands with all of them for all it names.
+    if (field.length && !s.hashed && !over && !cut) problems.push({ kind: 'not covered', initiative: s.initiative, story: s.file, ids: uniq(field.map((f) => f.key)), text: `${s.file} names ${uniq(field.map((f) => f.id)).join(', ')} in a form that the story's agreed scope does not cover, so it proves none of them: write one line, requirements: [${uniq(field.map((f) => (f.init ? `${f.init}/${f.id}` : f.id))).join(', ')}]` });
+    // A criterion that begins or ends with ids proves those alone. A story none of whose criteria carries one stands with
+    // all of them for all it names. An id in another spelling is carried too: as the requirement, and as a point only
+    // where the story names that point itself.
     const names = (key) => field.some((f) => f.key === key);
-    const tags = s.criteria.flatMap((c) => c.tags.map((t) => ({ n: c.n, ...(nameOf(t.init || s.initiative, t.id) || { key: null }), id: t.id })));
-    const tagged = tags.some((t) => t.key && names(t.key));
+    const own = plans.get(s.initiative);
+    const tags = s.criteria.flatMap((c) => {
+      const plainly = c.tags.map((t) => `${t.init || ''}/${t.id}`);
+      return (own ? tagsOf(own.spell.text(c.text)) : c.tags).map((t) => {
+        const init = t.init || s.initiative; const p = plans.get(init);
+        const like = nameOf(init, t.id) ? { id: t.id, key: keyOf(init, t.id) } : likeOf(init, t.id);
+        const name = like ? nameOf(init, like.id) : null;
+        const odd = Boolean(like) && (like.id !== t.id || !plainly.includes(`${t.init || ''}/${t.id}`));
+        if (!name && !t.init && !(p ? p.prefixes : new Set(['FR', 'NFR'])).has(prefixOf(t.id))) return null;
+        return { n: c.n, key: name ? name.key : null, at: name ? name.point : null, point: name && (!odd || field.some((f) => f.point === name.point)) ? name.point : null, id: t.id };
+      }).filter(Boolean);
+    });
+    const tagged = tags.length > 0;
+    // a criterion that carries none and names one somewhere in its words: it is about that one, and proves no other alone
+    const about = new Map(s.criteria.filter((c) => !tags.some((t) => t.n === c.n) && !(leading(c.text, /^/).length && !leading(c.text, NOT_ABOUT).length)).map((c) => [c.n, mentions(s.initiative, c.text)]).filter(([, on]) => on.length));
+    const every = (key, point) => (s.criteria.some((c) => !about.has(c.n) || about.get(c.n).some((x) => x.keys.includes(key) && (!point || [point, key.split('/')[1]].includes(x.id)))) ? s.criteria.map((c) => c.n) : []);
     for (const t of tags) {
       if (!t.key || names(t.key)) continue;
       doubt(t.key, `criterion ${t.n} carries ${t.id}, and its requirements field does not name it`);
     }
+    // the points named in `covers`, each with its criteria, where the scope that was agreed holds them
+    const covered = new Map(); // point key -> [criteria]
+    const carrying = (carriedBy.get(s) || []).filter((x) => G.stateOf(x.bead) !== 'cut');
+    const agreed = carrying.length > 0 && carrying.every((x) => !unagreed(s, x.bead));
+    for (const c of over || cut ? [] : s.covers) {
+      const refuse = (why) => problems.push({ kind: 'covers', initiative: s.initiative, story: s.file, text: `${s.file} says covers: ${c.said}, and ${why}, so that is not counted` });
+      const name = c.point && nameOf(c.init || s.initiative, c.point);
+      const none = c.criteria.filter((n) => !s.criteria.some((x) => x.n === n));
+      const against = c.criteria.filter((n) => { const on = tags.filter((t) => t.n === n); const same = (about.get(n) || []).filter((x) => name && x.keys.includes(name.key) && x.id !== name.key.split('/')[1]); return on.length ? !on.some((t) => name && t.key === name.key && (!t.at || t.at === name.point)) : same.length > 0 && !same.some((x) => x.id === name.point); });
+      if (!c.point) refuse('it is not read: write a point and its criteria, F1.2=3 or F1.2=3+4');
+      else if (!name || !name.point) refuse(`the plan has no such point`);
+      else if (none.length) refuse(`the story has no criterion ${none.join(', ')}`);
+      else if (!s.hashed || !field.some((f) => f.key === name.key && (!f.point || f.point === name.point))) refuse(`its line "requirements: [...]" does not name ${name.key.split('/')[1]}`);
+      else if (against.length) refuse(`criterion ${against.join(', ')} carries another id`);
+      else if (!agreed) notRead.push({ initiative: s.initiative, file: s.file, ids: [c.point], why: `its covers names ${c.point}, and ${carrying.length ? unagreed(s, carrying.find((x) => unagreed(s, x.bead)).bead) : 'no item carries the story'}, so that is not counted` });
+      else covered.set(`${name.key} ${name.point}`, uniq([...(covered.get(`${name.key} ${name.point}`) || []), ...c.criteria]));
+    }
     for (const key of uniq(field.map((f) => f.key))) {
-      const own = field.filter((f) => f.key === key);
-      const bareName = own.find((f) => !f.point);
+      const mine = field.filter((f) => f.key === key);
+      const bareName = mine.find((f) => !f.point);
+      const said = (id) => covered.get(`${key} ${id}`) || [];
       const of = tags.filter((t) => t.key === key);
-      const points = uniq([...own, ...(bareName ? of : [])].map((x) => x.point).filter(Boolean)).sort(byText);
-      const every = s.criteria.map((c) => c.n);
-      s.carries.set(key, [...points.map((id) => ({ point: id, id, criteria: tagged ? uniq(of.filter((t) => t.point === id).map((t) => t.n)) : every })),
-        ...(bareName ? [{ point: null, id: bareName.id, criteria: tagged ? uniq(of.map((t) => t.n)) : every }] : [])]);
+      const points = uniq([...mine.map((x) => x.point), ...(bareName ? of.map((x) => x.point) : []), ...[...covered.keys()].filter((k) => k.startsWith(`${key} `)).map((k) => k.slice(key.length + 1))].filter(Boolean)).sort(byText);
+      // a point named in `covers` stands on those criteria, and on every other that carries it
+      s.carries.set(key, [...points.map((id) => ({ point: id, id, ...(said(id).length ? { covers: true } : {}), criteria: said(id).length ? uniq([...said(id), ...of.filter((t) => t.at === id).map((t) => t.n)]) : tagged ? uniq(of.filter((t) => t.point === id).map((t) => t.n)) : every(key, id) })),
+        ...(bareName ? [{ point: null, id: bareName.id, criteria: tagged ? uniq(of.map((t) => t.n)) : every(key) }] : [])]);
       const c = slot(key);
       if (over) c.gone.push(s); else if (cut) c.cut.push(`story ${s.id} is ${s.status}`); else if (how) doubt(key, how); else c.stories.push(s);
     }
-    if (over || cut || !s.initiative) continue;
-    // elsewhere in its text: in passing, where the field says what the story names; else a name that is not read
-    const criteria = new Set(s.told && s.field.length ? [] : idsIn(s.asked));
-    for (const id of idsIn(s.text)) {
-      const key = keyOf(s.initiative, id);
-      if (!key || s.carries.has(key) || slot(key).unclear.some((u) => u.file === s.file)) continue;
-      if (s.told && !criteria.has(id)) slot(key).passing.push(s.file); else doubt(key);
+    if (!s.initiative) continue;
+    // Elsewhere in its text: in passing, where the field says what the story names or the story does not stand; else a name
+    // that is not read. In passing is said on the requirement's lines, and is a doubt while the story is not finished.
+    const asks = new Set(over || cut || (s.told && s.field.length) ? [] : mentions(s.initiative, s.asked).flatMap((x) => x.keys));
+    const state = cut ? s.status : over || finished(s) ? null : 'not finished';
+    for (const key of uniq(mentions(s.initiative, s.text).flatMap((x) => x.keys))) {
+      if (s.carries.has(key) || slot(key).unclear.some((u) => u.file === s.file)) continue;
+      if (over || cut || (s.told && !asks.has(key))) slot(key).passing.push({ who: s.file, state }); else doubt(key);
     }
   }
 
@@ -347,12 +427,13 @@ function trace(root, { beads, team = null, verifyRecord, initiative = null } = {
   };
   const direct = new Map(); // item id -> Map key -> [{ point, id, criteria }]
   for (const b of sorted) {
-    if ((b.metadata || {}).reality_check_for || G.stateOf(b) === 'cut') continue;
+    const off = (b.metadata || {}).reality_check_for || G.stateOf(b) === 'cut'; // no work of its own
+    const state = G.stateOf(b) === 'cut' ? 'cut' : low(b.status) === 'closed' ? null : 'open';
     const s = linked.get(b.id);
     const standing = s && s.status !== 'superseded' ? s : null;
-    const words = [b.title, b.description, b.notes].filter(Boolean).join('\n');
+    const words = [b.title, b.description, b.design, b.acceptance_criteria, b.notes].filter(Boolean).join('\n');
     const init = (standing && standing.initiative) || initiativeOf(b);
-    const own = (b.metadata || {}).story_file ? null : G.storyFromBead(b);
+    const own = off || (b.metadata || {}).story_file ? null : G.storyFromBead(b);
     const mine = new Map();
     for (const c of own && init && !standing ? own.criteria : []) for (const id of c.text.split(/;\s+|\.\s+(?=[A-Z])/).flatMap((x) => leading(x.replace(/^and\s+/, ''), NOT_ABOUT))) {
       const name = nameOf(init, id);
@@ -364,18 +445,18 @@ function trace(root, { beads, team = null, verifyRecord, initiative = null } = {
     direct.set(b.id, mine);
     for (const key of mine.keys()) slot(key).items.push(b);
     // its title, its criteria, and "criteria FR-1..FR-4", ask for a requirement in a form that is not read; the rest is in passing
-    const asked = new Set(idsIn([b.title, ...(G.storyFromBead(b) || { criteria: [] }).criteria.map((c) => c.text), ...(words.match(ASKS) || [])].join('\n')));
-    for (const id of idsIn(words)) {
-      const where = init ? [init] : whose(id);
-      if (!init && where.length > 1) {
-        if (!asked.has(id)) continue;
-        notRead.push({ initiative: null, file: `item ${b.id}`, ids: [id], why: `it writes ${id} and names no initiative; ${where.join(', ')} each have one` });
-        for (const n of where) slot(keyOf(n, id)).maybe.push(`item ${b.id}`);
+    const asked = new Set(off ? [] : mentions(init, [b.title, ...(G.storyFromBead(b) || { criteria: [] }).criteria.map((c) => c.text), ...(words.match(ASKS) || [])].join('\n')).map((x) => x.keys.join()));
+    for (const { id, keys } of mentions(init, words)) {
+      const asks = asked.has(keys.join());
+      if (keys.length > 1) {
+        if (!asks && !state) continue;
+        notRead.push({ initiative: null, file: `item ${b.id}`, ids: [id], why: `it writes ${id} and names no initiative; ${keys.map((k) => k.split('/')[0]).join(', ')} each have one` });
+        for (const key of keys) slot(key).maybe.push(`item ${b.id}`);
         continue;
       }
-      const key = where.length === 1 ? keyOf(where[0], id) : null;
-      if (!key || mine.has(key) || (standing && standing.carries.has(key))) continue;
-      if (asked.has(id)) slot(key).unclear.push({ file: `item ${b.id}` }); else slot(key).passing.push(`item ${b.id}`);
+      const [key] = keys;
+      if (mine.has(key) || (standing && standing.carries.has(key))) continue;
+      if (asks) slot(key).unclear.push({ file: `item ${b.id}` }); else slot(key).passing.push({ who: `item ${b.id}`, state });
     }
   }
 
@@ -395,7 +476,7 @@ function trace(root, { beads, team = null, verifyRecord, initiative = null } = {
     for (const s of c.stories) {
       const carried = s.carries.get(key);
       const about = { story: s.id, file: s.file, shares: sharedBy(s.carries, key) };
-      const mine = (carriedBy.get(s) || []).map(({ bead, why }) => ({ ...about, ...early(s, forRequirement(piece(bead), carried, `story ${s.id}`, [why, twin.get(s.file)])) }));
+      const mine = (carriedBy.get(s) || []).map(({ bead, why }) => ({ ...about, ...early(s, forRequirement(piece(bead), carried, `story ${s.id}`, [why, twin.get(s.file), why ? null : unagreed(s, bead), s.hashed ? null : `story ${s.id} names it in a form that its agreed scope does not cover (only one line, requirements: [...], is)`])) }));
       if (!mine.length) {
         const far = s.status === 'done' ? 'no record' : 'started';
         out.push({ ...about, item: null, points: carried.filter((x) => x.point).map((x) => x.point), at: Object.fromEntries(carried.map((x) => [x.point, far])), far, merge: null, deploy: null, proof: null, missing: shares.get(s) || `no item carries story ${s.id}${s.status === 'done' ? ', which says it is done' : ''}` });
@@ -428,6 +509,7 @@ function trace(root, { beads, team = null, verifyRecord, initiative = null } = {
         ...c.gone.filter((s) => !replaced(s)).map((s) => `story ${s.id} names it and is superseded${s.by.length ? `, and no story that replaced it (${s.by.join(', ')}) names it` : ', with no story in its place'}`),
         ...(unclear.length ? [`named by ${unclear.join(', ')}, not in a form that is read`] : []),
         ...(c.maybe.length ? [`named by ${uniq(c.maybe).sort(byText).join(', ')}, which does not say whose requirement it is`] : []),
+        ...uniq(c.passing.filter((x) => x.state).map((x) => `its id stands in the text of ${x.who}, which is ${x.state}`)).sort(byText),
         ...(r.again ? [`points under it (line ${r.again}) are not read`] : []),
         ...(r.also ? [`it is defined ${r.also.length + 1} times, and which one the work is for is not known`] : []),
       ];
@@ -454,13 +536,12 @@ function trace(root, { beads, team = null, verifyRecord, initiative = null } = {
       if (!answer && unclear.length) { answer = 'not read'; missing = doubts.join('; '); }
       if (!answer && r.delivered) { answer = 'no record'; missing = ['the plan\'s heading says it is delivered, and no story that stands names it', ...doubts].join('; '); }
       if (!answer) { answer = 'nothing'; missing = c.gone.length || c.cut.length || cut.length ? ['no story that stands names it', ...doubts].join('; ') : ['no story names it', ...doubts].join('; '); }
-      if (r.lost) { answer = 'not read'; missing = r.lost; }
       // shared pass rows where the shared piece has some, else shared criteria that nothing has passed yet
       const shared = (list) => uniq(list.flatMap((x) => x.shares)).sort((a, b) => byText(a.split('/')[0], b.split('/')[0]) || byId(a.split('/')[1], b.split('/')[1]));
       const rows = (x) => Boolean(x.proof && x.proof.rows.length);
       const sharesProof = shared(pieces.filter(rows));
       const sharesCriteria = shared(pieces.filter((x) => !rows(x))).filter((k) => !sharesProof.includes(k));
-      return { key, id: r.id, text: r.text, at: `${p.file}:${r.line}`, answer, missing, pieces: pieces.map(({ at, ...x }) => x), ...(said ? { dropped: said } : {}), ...(points ? { points } : {}), ...(doubts.length ? { doubts } : {}), ...(r.also ? { also: r.also.map((x) => ({ text: x.text, at: `${p.file}:${x.line}` })) } : {}), ...(sharesProof.length ? { sharesProof } : {}), ...(sharesCriteria.length ? { sharesCriteria } : {}), ...(c.passing.length ? { mentioned: uniq(c.passing).sort(byText) } : {}) };
+      return { key, id: r.id, text: r.text, at: `${p.file}:${r.line}`, answer, missing, pieces: pieces.map(({ at, ...x }) => x), ...(said ? { dropped: said } : {}), ...(points ? { points } : {}), ...(doubts.length ? { doubts } : {}), ...(r.also ? { also: r.also.map((x) => ({ text: x.text, at: `${p.file}:${x.line}` })) } : {}), ...(r.second ? { second: r.second.map((x) => ({ text: x.text, at: `${p.file}:${x.line}` })) } : {}), ...(sharesProof.length ? { sharesProof } : {}), ...(sharesCriteria.length ? { sharesCriteria } : {}), ...(c.passing.length ? { mentioned: uniq(c.passing.map((x) => x.who)).sort(byText) } : {}) };
     });
     // F1b beside F1 is a requirement of its own, and by its id a part of F1
     for (const r of requirements.filter((x) => x.answer === 'proven')) {
