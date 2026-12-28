@@ -929,11 +929,127 @@ product, so keeping them current is enforced, not remembered.
 - **Only forward.** Statuses only advance. A story marked done whose bead was reopened is reported, never
   rewritten: reopening is a decision someone looks at.
 
+### The map by capability
+
+`map.js features` and `impact` count a file as a feature and follow every tie any number of steps. Where a product's code
+is one knot, every change then reaches the same features. The map by capability answers from a list the team declares.
+**It is information: no gate, review or story check reads it, and the `features` key drives them as before.**
+
+- **The list** stands in `.delivery/features.json`, beside `features`, and changes only with the code, in a reviewed pull
+  request. Every pattern is a path from the repository's root, `*` within a folder and `**` across folders.
+
+  | Key | What it holds |
+  | :-- | :-- |
+  | `capabilities` | one entry for each thing the owner can do or rely on: `id`, `area`, `name` (their words), `anchors` (its own files), `tests` |
+  | `shared` | `anchors` and `tests` of ground that no single capability owns |
+  | `proving` | `anchors` and `tests` of how the product itself is tested |
+  | `none` | documents and version files: they change no capability |
+  | `draft` | why the list is not confirmed; every answer repeats it |
+  | `root` | the folder the list accounts for; without it, the folder that holds `.delivery/` |
+
+  A file two capabilities claim names both. In a file that carries several, a claim may name functions: `src/shop.js#offer,
+  main:refund`. The name is a top-level function or variable, `Class.method`, a tool by the name it is registered with, or
+  `function:part` for a command, a named helper of a long function or a function in a table of them; `*` stands for any
+  part. A function somebody names belongs to those who name it, the rest of the file to who claims the whole file, or to
+  the shared ground. JavaScript and TypeScript only. A test file inside a capability's own folder counts as its test. State and
+  proof are not kept here: they are read from the records.
+- **`map.js capabilities`** lists them with their files and tests, then the files nobody claims, the patterns that match
+  nothing, the listed tests that use none of their capability's files, the files of several capabilities, and,
+  for information, code files where nothing we can read names the file or its folder, and exported functions that nothing
+  we can read uses or names, by the search described under `retire` below, with its limits printed beside them. A file on
+  that list may still be loaded in ways the tool cannot read: it is no advice to delete. `--check`
+  exits 1 on a file or a rest of a file nobody claims, a file or function pattern that matches nothing, or a mistake in
+  the list; never on a file or function that nothing names.
+- **`map.js impact --by-capability`** takes paths, `--story <file>` or `--diff <base> [<head>]` and answers in this order,
+  each with its files:
+  - **Certain**, the change edits it:
+    1. **Changed**: a file or a function the capability owns, with the functions named. "A file of several, not told whose
+       part" is said where the function cannot be told. A change of comments or layout alone changes nothing, and is
+       listed. Where git shows no line of a change, the file's mode or its first line (`#!`) changed, the whole file
+       counts. The answer is read from the two commits: no attribute of the working tree and no git setting alters it.
+    2. **Only its tests changed.**
+    3. **Named by a brief**: the changed words of a shared document name its script or skill. A long line names only what
+       changed in it.
+    4. **Shared ground changed.**
+    5. **The proving tools changed**: the whole suite is asked.
+  - **Possible**, it was not edited but uses what was, so it may behave differently; each has the file, the line and the
+    function to read:
+    6. **Uses it, one step**: in another file or in the same one. A changed private function counts as a change of the
+       functions of its file that call it. In any language but JavaScript and TypeScript, and where the function cannot be
+       told, the whole file counts. A changed compose file names what runs in each service, and a script that starts
+       services what runs in those. Changed code that runs when its file is loaded reaches every file that is seen to
+       load it: a statement outside any function, a function that such a statement calls or hands over, and one that
+       is called, or handed over, where a variable at the top is given the result of a call (`const x = make()`), not
+       where that call stands inside an object or an array. That is one call away and no further: what such a function
+       calls in turn is not followed. `X.y = f` and `X.on(…, f)` at the top of a file count as X using f. Not seen: that an
+       exported object or array is filled by a changed function, and that an event passed by a name in a string reaches
+       who listens for it. A page, a prompt or a data file reaches the code that opens it by a path that says which. An index file of the same capability that only passes a function on is looked through.
+    7. **Uses it through shared ground**: a shared function uses what changed, and the capability uses that function. Not
+       followed further.
+    8. **Shares data with it**, with no call between them: a changed function writes what a function of the capability
+       reads, told by the name both hold, with file and line on each side. The names are tables and series of a query, the
+       `kind` or `type` of a record, fields written with an underscore, data files, and folders under a dot folder. A
+       field and a kind count where their own line changed. A name that more than eight capabilities hold, or half of all,
+       ties nobody: it is counted under "not seen". JavaScript and TypeScript only.
+    9. **In the same file**, not changed itself and the weakest sign: what a changed `main` or dispatcher runs, what a
+       program it starts by a path holds, the tools that share a server's changed part, and what `main` runs after the
+       changed function.
+  - 10. **Not seen**, always: files nobody claims (the count above is then "at least"), briefs that name no command, files
+    whose functions cannot be told, services whose program cannot be read, data too many capabilities name, who names a
+    changed file or may load it and is no tie above (an import by an alias or by the name of the package it stands in, a page's
+    script, a word, its folder), "not told whether it uses it", with file and line, and once for the answer who may load
+    a changed file by a path made at run time, files too large to read by function
+    (more than 3,000 parts), mistakes in the list, and what is never read: programs started by a string, what a changed prompt makes an agent do, and data under a name made at run
+    time.
+
+  A proving tool that the product also loads, starts or names at run time names those users under 6 or 7, besides asking for
+  the whole suite.
+
+  **How far to trust it.** Measured on merges of two products that it was not tuned on, against a careful reading by hand:
+
+  | | This plugin | A second product | Both |
+  | :-- | :-- | :-- | :-- |
+  | What a change altered, found | 20 of 20 | 14 of 15 | 34 of 35, about 97 in 100 |
+  | What it could break one step away, found | 42 of 55 | 16 of 18 | 58 of 73, about 4 in 5 |
+  | Named, and beyond what the reader found | 44 of 116, about 4 in 10 | 9 of 46, about 2 in 10 | 53 of 162 |
+
+  In this plugin, one step away, it found 29 of 36 ties by a call, 4 of 8 by shared data, 6 of 8 in the same file and 3 of
+  3 through a service. So about one in five of what a change could break is not named, and an answer that names nothing
+  never means that nothing is affected. The command ends with these numbers.
+
+  A diff is read with the list at its base, so that a change cannot take a file out of its own answer; what the change adds
+  is read with the list at its head. The answer names both commits.
+- **`map.js relations`** says which capability rests on which, one step, and how many use each shared file.
+- **`map.js retire --by-capability <id>`** says what would have no user left without a capability, at a named commit: its
+  own files and tests where nothing we can read names the file or its folder; its own files with no user found that are
+  named, whose folder is named, or that may be loaded, each to be checked before deleting; its own files that are still used, with
+  each user's file and line; functions on shared ground with no user we can read but its code; the files it shares, which
+  stay; the capabilities that would break; and what was not seen. It deletes nothing and does not say whether people
+  still use the feature.
+  - **The search**, one and the same for `retire` and `capabilities`, reads every file at the commit, also those no rule
+    reads. One rule: a file is to be checked first whenever any file names it, with or without its ending, or names a folder
+    it stands in, in a text or a pattern (`src/rep/*.js`, `src/rep/z-${k}.js`, `cd rep`). Only a path that goes on to
+    something that stands in that folder at the commit names that and not the folder. A common word that is also such a name counts. So does
+    a file that lies where files are loaded by their place: a short list (a workflow, a skill, a page of a web framework,
+    `*.d.ts`, a TypeScript file under a `tsconfig.json`, `__mocks__`, migrations, a framework's commands), and no more
+    than that. So does a program somebody may start by hand, a file whose language uses it with no name we can read, one
+    that a path put together at run time is seen to reach, and a test of something that stays. What uses a file that must
+    stay keeps that file too.
+  - A function on shared ground is listed only where no other text holds its name, but for files that load it by that name,
+    and where its own file does not read its exports by a computed name.
+  - So the first list is nearly always empty. That is the intent: somebody may delete on it, and a file on it may still be
+    loaded in ways this cannot read. The second list gives the reason, with file and line, to look at.
+- **A product without the list** is told so, and the command exits 1. It never answers that nothing is affected.
+- `--register <file>` reads the list from a file and not from the commit, for an old commit or a product with none.
+  `--all` prints every file and `--json` the whole answer. TypeScript's `./x.js` is found as `x.ts` in these four
+  commands only.
+
 ### The product map: what the product does, for its owner
 
 `.delivery/product-map.md` is one page per product, in the Product Manager's words. Its first table has Area, Feature,
 State, Since, Proof, Note and PRD; a row is one thing the customer can do, and a hidden comment at its end names its
-items: `<!-- items: a, b -->`. (`.delivery/feature-map.md` is the **Code map**, made from the code at each merge.)
+items: `<!-- items: a, b -->`. Entries after the items (`<!-- items: a, b; key=value -->`) are kept as written, and `cap`
+is reserved for the row's capability. (`.delivery/feature-map.md` is the **Code map**, made from the code at each merge.)
 
 - **State** comes from the marks on the row's own items; cut items do not count. **checked**: at least one is deployed
   and every deployed one is verified; **live**: one of the deployed is not verified; **merged**: none is deployed. Where
@@ -956,6 +1072,104 @@ items: `<!-- items: a, b -->`. (`.delivery/feature-map.md` is the **Code map**, 
   beside a changed state, the text around the tables after the first run. `apply` brings the page up to date by hand.
   `none <item> --why '<reason>'` records that an item changes nothing a customer sees, and `settle <item>` or
   `settle text` that a row or the text is settled; these two are the Product Manager's. With no page nothing is written.
+
+### From requirement to proof: `trace.js`
+
+`node scripts/trace.js requirements [--initiative <name>] [--json]` gives every requirement of every plan one answer, read
+only from the plans, the stories, the tracker's marks and the evidence rows. No model, no clock, no network; it writes
+nothing and does not bring the project folder up to date first.
+
+- **The same heads, the same output.** The first line names the commit read and how many plan and story files changed since,
+  with two digests. *Plans and stories* covers the text of every plan and story file read. *Records* covers every item as
+  the tracker gave it, whole, and for each item that carries a requirement what the evidence rules said of it: the pass
+  rows and waivers that count and why others do not. The evidence rows, surface file, team file, check scripts and owner's
+  records come into an answer only through that, so a change in one of them that changes an answer changes the digest. The
+  same version of the plugin with the same first line gives the same output.
+- **What is followed.** Requirement -> story -> item -> merge -> deploy -> pass rows that count. Ids repeat across
+  initiatives, so a requirement is `<initiative>/<id>`. Each line names the links it was read from, or the one missing.
+  The chain does not pass through the list of capabilities: the files and tests a capability is tied to are not read here.
+- **Proven** means that every piece of work that names the requirement is checked now. All of this has to hold, and in any
+  doubt it is not proven and the line says why ("not proven while: ..."):
+  - the story names it in one line, `requirements: [...]`, the form that the agreed scope covers (the hash taken when the
+    item was made ready), and the story is still as it was then. A name in any other form is read and shown, never proven;
+  - each criterion that carries the id has a pass row that counts, there is at least one, and none of them was waived. A
+    criterion that carries ids proves those alone, `other/FR-1` for the other initiative alone. Where any criterion of the
+    story carries an id, a requirement that none of them carries is not proven; where none does, all of them stand for all
+    the story names, unless each of them names another requirement in its words and not this one;
+  - no criterion denies it: one that says of an id "is not built here", "is not touched", "stays out of scope" or "comes in
+    another story" keeps that id from proven, where the story or item names it. That holds inside the code marks it ends
+    with too (`` `FR-1 not built` ``), and for the ids in them where its own words deny and name none. What a thing never does ("`FR-1` never
+    loses a card") is no denial;
+  - the item names the story's own file (`story_file`), is closed, and has no later change merged and not deployed. An item
+    opened again after its check is not proven, and a merge or deploy time without its zone counts as not recorded;
+  - where the plan writes the requirement in points, each is named and proven, and none is in a form that is not followed;
+  - nothing else names it that is unfinished, cut, in a form that is not read, without an id or without an initiative. That
+    holds for a mere mention too: an item that is open or cut, or a story that is not finished or cut, with the id anywhere
+    in its text. A mention in finished work, or only in the notes of an open epic, is shown ("written in passing") and is
+    no doubt. A
+    superseded story counts for nothing where the story that replaced it names the requirement, and is a doubt otherwise;
+  - the plan defines it once, and any `F1b` beside an `F1` is proven too.
+- **The other answers.** **in part**: some of its points are proven, or all the work that names it is while one of the
+  doubts above stands. **live**: every piece is deployed. **merged**: at least one piece is merged. **started**: a story or
+  item names it and nothing is merged. **no record**: built by what is written, with no merge to show for it: a story
+  marked done, a story superseded with a reason that begins "Shipped", "Delivered", "Released" or "Already built", an item
+  with a pull request number and no merge, or a heading of the plan that ends in "— delivered" or "— shipped" (a remark in
+  brackets or after a comma may follow) and no story. **nothing**: no
+  story names it, or only superseded and cut ones; it does not say that the thing is not built. **dropped**: a section of
+  the plan whose whole title is out of scope, non-goals, not doing, won't do or dropped has a line that begins with the id,
+  or a row for it, with the owner's record where the table asks for one, and nothing of it is merged. **not read**: the
+  plan, a story or an item writes it in a form that is not read.
+- **What defines a requirement** in an initiative's `prd.md`: a row of a table with a column ID and a column Requirement, a
+  list line ``- `FR-1` — text`` (bold, numbered or with a checkbox too), or a heading `### F1. Title`. The id may be in
+  another spelling there (`fr-1`, `FR 1`). A second text of the same id is shown as "also written as".
+- **No id of a plan vanishes.** Any other id of a prefix the plan uses, and any other line that begins with an id, wherever
+  it stands and however it is spelled, is told once under "Not read", with its file and line, where it is neither a
+  requirement of the list nor a point that is followed. So is a list line or heading that begins with a word like an id and
+  a colon or dash, in any case (`Req-7:`, `FR-IMPORT:`), and one that a heading holds before a colon (`Feature F7:`).
+  Those are not in the totals. Lines that begin with the id of a
+  scenario, question, decision or the like are counted there by kind. Text in code blocks and comments is not read.
+- **Points.** A requirement whose text is a numbered or lettered list from 1 or a, or has "(a) ... (b) ..." in its words, has
+  one point for each: `F13.1`, `F13.2`, `FR-4.a`. A part written `**F24a. ...**` under `F24` has the points `F24a.1`,
+  `F24a.2`, or is the point `F24a` where it has none of its own. A story names them, `requirements: [F13.1, F13.2]` or
+  `[F13.1-3]`; the id alone, `[F13]`, covers no point in particular. Any other line under it that begins with a number, a
+  letter with a mark, a word with a number and a mark ("Step 1:", "AC1:") or its id with a point, whatever stands before it
+  or around it, is not followed: it is listed, and the requirement is never proven. So is a line that begins with an id the
+  plan does not list; two lines that begin with the same words and then another number or letter, with no mark ("Goal 1",
+  "Goal 2"; "**A**", "**B**"); and a later line or row, anywhere in the plan, that begins with the requirement's id and goes
+  on with a number or a lettered mark; and two rows of a table that hold the id as a whole cell while another column counts on
+  (`| 1 | F1 | ... |`, `| 2 | F1 | ... |`). So are two marks in a row inside one
+  text, a row of the table with no id, and what counts after the list line or the table, or under a heading beside or below
+  it. A line of prose that happens to begin with a number is told the same way: move the line break.
+- **Points named after the fact: `covers:`.** `covers: [F13.1=1, F13.2=2+3]` in a story's frontmatter names the numbers of
+  the criteria that stand for each point. Only the trace reads it: the gates, the agreed scope and the pass rows are as they
+  were, so it can be added to a story that is already checked. An entry counts where the story's line `requirements: [...]`
+  names the requirement, the story is as it was when it was made ready, each criterion exists, and none of them carries
+  another id, is only about other requirements or points, or denies an id; each has to have its own pass, with no waiver, as has every other criterion that carries the point. The line
+  says "points named in covers". `trace.js check` refuses an entry that does not hold. In a superseded or cut story it
+  names nothing.
+- **How a story names it: the `requirements:` field** of its frontmatter, `[FR-1, FR-4]`; `other/FR-1` is a requirement of
+  another initiative, and of that one alone; spans (`FR-1–FR-4`) are written out. Also read, and never proven: the field as
+  a list with one id to a line, or over several lines, or as `Requirements:`, and, where the frontmatter has no such field
+  at all, a line "Requirements: FR-1" of the body. A criterion carries the ids it begins with, or ends with in code marks
+  (`` `FR-1, FR-2` ``, `` `FR-1 failure path` ``), and only those the field names count. An item with no story names a
+  requirement where one of its own criteria begins with the id ("Done when: FR-1 ..."). An id in another spelling (`fr-1`, `FR-02`) is
+  named as not read. Status values and the ids of stories and items are compared without regard to case.
+- **Which stories.** Those in `.delivery/stories`, where the gates read them. A story in an initiative's own `stories`
+  folder is named under "Not read" and proves nothing. A link that leads nowhere is told and skipped.
+- **Shared proof.** Requirements that stand on the same pass rows say "shares its proof with TR-2, TR-3"; before a pass,
+  "shares criteria not yet passed with ...". It is information and changes no answer.
+- **`trace.js check`** exits 1 when a story that stands names a requirement, or a point of one, that is not there; a plan
+  defines an id twice; two stories have one id or one file name; a story names an item that carries another story; a
+  story names its requirements in a form that the agreed scope does not cover; an entry of `covers:` does not hold; or an
+  item is closed as done for requirements while it has no proof. It also names each story that puts an item's id or another
+  label in `requirements:`, from which nothing is followed; that, and everything else, is information. Exit 2: the plans or
+  the tracker could not be read, and nothing is said of any requirement.
+- **`--items <file>`** reads the tracker's items from the saved output of `bd list --all --limit 0 --json`.
+- **What it cannot know**, said at the end of each run: that a check tests the right thing; whether a story that names a
+  requirement or a point builds all that its words ask; requirements written only as prose, and points that carry no
+  number or letter or whose numbers stand unmarked inside a sentence; a denial in an unusual wording, since it is read from
+  a list of phrases;
+  work from before the tracker kept records.
 
 ### Review records and the merge gate
 
@@ -3172,7 +3386,7 @@ independently and `/delivery:realign` folds what it taught into the plan.
 | `/delivery:status` | any time | Gates, open findings, drift, evidence grounding |
 | `/delivery:help` | any time | What a part of this plugin is, whether what you see is normal, and the one thing to do next; read only |
 | `/delivery:start`, `/delivery:team`, `/delivery:decision` | team | Start a team; status and join; the operator-decision loop |
-| `/delivery:map` | any time | The feature map: what the product ships (derived and declared features) and the blast radius of a story, files or a commit range from the feature's side, with file:line evidence, hubs and blind spots (`scripts/map.js`) |
+| `/delivery:map` | any time | The feature map: what the product ships (derived and declared features) and the blast radius of a story, files or a commit range from the feature's side, with file:line evidence, hubs and blind spots; and the capabilities the team lists, with which of them a change touches (`scripts/map.js`) |
 | `/delivery:catalogue` | any time | Review the whole feature catalogue to decide what is still worth keeping: what each feature shares, features tied by name, when it was added and last changed; features with no link found come first. Links come from text patterns; nothing is retired |
 | `/delivery:amplifier` | any time | On a machine with Microsoft Amplifier: hand a host problem (work-tracker, its Dolt server, services) to one `amplifier run` call first; every session there starts with a one-line reminder, and `start.js --check` shows Amplifier and the work-tracker's doctor |
 

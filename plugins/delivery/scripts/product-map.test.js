@@ -176,6 +176,24 @@ const words = (s) => s.replace(/<!--[\s\S]*?-->/g, ' ').split(/[^A-Za-z0-9`.'-]+
 const lost = (before, after) => { const have = words(after); return words(before).filter((x) => { const i = have.indexOf(x); if (i < 0) return true; have.splice(i, 1); return false; }); };
 const around = (text) => text.split('\n').filter((l) => !l.startsWith('|') && !l.startsWith('True as of') && l.trim()).join('\n');
 
+test('product map: every word outside its own cells stands: an entry after the items in a row\'s comment, cap=<id> among them', () => {
+  // the page keeps its own mark of the items it judged ("m=<hash>") last in the same comment
+  const entry = (t, feature) => ((/<!--.*-->/.exec(t.split('\n').find((l) => l.includes(`| ${feature} |`))) || [])[0] || '').replace(/; m=[0-9a-f]+ -->$/, ' -->');
+  const w = world({ rows: [row('Import a collection', 'planned', '', '', 'ex-a; cap=import-a-list'), `${row('Kept by hand', 'before the team', '2026-09-01', 'none recorded')} <!-- items: ; cap=by-hand -->`] });
+  const total = criteriaOf(w).length;
+  const kept = (state) => {
+    assert.equal(shows(w).state, state);
+    assert.deepEqual([entry(onMain(w), 'Import a collection'), entry(onMain(w), 'Kept by hand')], ['<!-- items: ex-a; cap=import-a-list -->', '<!-- items: ; cap=by-hand -->'], state);
+  };
+  assert.equal(evidence(w, '2026-10-12T09:00:00Z', 'state', 'ex-a', 'merged', '--pr', '7', '--sha', 'abcdef1').code, 0);
+  assert.equal(run(w).ok, true);
+  kept('merged');
+  assert.equal(evidence(w, '2026-10-13T09:00:00Z', 'state', 'ex-a', 'deployed', '--sha', 'abcdef1').code, 0);
+  kept('live');
+  for (let n = 1; n <= total; n++) assert.equal(addPass(w, '2026-10-14T09:00:00Z', criteriaOf(w)[n - 1].n).code, 0);
+  kept('checked');
+});
+
 test('product map: every word outside its own cells stands', () => {
   const w = handWorld();
   const states = (t) => t.split('\n').filter((l) => /^\| (rack|desk) \|/.test(l)).map((l) => l.split(/(?<!\\)\|/)[3].trim());

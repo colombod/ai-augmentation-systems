@@ -47,12 +47,12 @@ test('shell commands: what each layer refuses, and the same words where they are
 // The allow rules spare a role a prompt for its own scripts (hooks/lane-groups.json through each brief's lane_bash). One
 // that is lost stops the session until somebody answers; one too many lets a command by without a question.
 test('the scripts each role runs without a prompt: the allow rules prepare-role.js writes, no fewer and no more', () => {
-  const READ = ['team-status', 'look', 'team-join register', 'products', 'warnings list', 'surface check show', 'evidence list check', 'goal show sheet', 'owner-queue list', 'reality-check show', 'wave show', 'plan budget select', 'usage show',
+  const READ = ['team-status', 'look', 'team-join register', 'products', 'warnings list', 'surface check show', 'evidence list check', 'trace requirements check', 'goal show sheet', 'owner-queue list', 'reality-check show', 'wave show', 'plan budget select', 'usage show',
     'assumptions list', 'review list show', 'merge-gate check', 'check show', 'a3 show list', 'andon show', 'watchdog check pass', 'session-address', 'building', 'operator verify show pending sync ledger find problems refresh'];
   const WRITE = 'operator record delegate decide revoke ack ask withdraw answer ratify rehost quarantine repair publish';
   const JUDGE = 'judge ask questions stats';
   const GOAL = 'goal ask set pause stop';
-  const MAP = ['map features impact blind', 'plan-sync check apply', 'product-map check apply'];
+  const MAP = ['map features impact capabilities relations blind', 'plan-sync check apply', 'product-map check apply'];
   const GH = 'watch gh until';
   const HOST = ['team-revive check start', 'watchdog install uninstall', 'versions', 'upgrade-teams'];
   const GLASS = 'break-glass start stop restart go-back newest status close';
