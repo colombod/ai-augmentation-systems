@@ -52,11 +52,13 @@
     {
       "id": "feature-map",
       "name": "Feature trail and map to code: features, impact, blind spots, retire",
-      "check": "node plugins/delivery/scripts/testing/run-tests.js plugins/delivery/scripts/catalogue.test.js plugins/delivery/scripts/compounding.test.js plugins/delivery/scripts/gates-cli.test.js plugins/delivery/scripts/impact-decisions.test.js plugins/delivery/scripts/judge.test.js plugins/delivery/scripts/lib/doc-impact.test.js plugins/delivery/scripts/lib/judge.test.js plugins/delivery/scripts/map.test.js plugins/delivery/scripts/merge-gate.test.js plugins/delivery/scripts/plan-sync.test.js plugins/delivery/scripts/product-map.test.js",
+      "check": "node plugins/delivery/scripts/testing/run-tests.js plugins/delivery/scripts/catalogue.test.js plugins/delivery/scripts/compounding.test.js plugins/delivery/scripts/gates-cli.test.js plugins/delivery/scripts/impact-decisions.test.js plugins/delivery/scripts/judge.test.js plugins/delivery/scripts/lib/doc-impact.test.js plugins/delivery/scripts/lib/judge.test.js plugins/delivery/scripts/map.test.js plugins/delivery/scripts/merge-gate.test.js plugins/delivery/scripts/plan-sync.test.js plugins/delivery/scripts/product-map.test.js plugins/delivery/scripts/trace.test.js",
       "anchors": [
         "plugins/delivery/skills/map/SKILL.md",
         "plugins/delivery/scripts/product-map.js",
         "plugins/delivery/scripts/lib/owner-map.js",
+        "plugins/delivery/scripts/trace.js",
+        "plugins/delivery/scripts/lib/trace.js",
         "plugins/delivery/scripts/map.js",
         "plugins/delivery/scripts/plan-sync.js",
         "plugins/delivery/skills/catalogue/SKILL.md",
