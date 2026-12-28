@@ -643,6 +643,8 @@ test('an orphan is nothing that may be loaded by a name made at run time, by its
   // a path put together in full is a use, and says so; a plain call named join or resolve is none
   const full = orphan({ 'src/rep/data.csv': 'a\n', 'src/app.js': `const path = ${REQ}('path');\nmodule.exports = (root) => path.join(root, 'rep', 'data.csv');\n` }, 'src/rep/data.csv');
   assert.deepEqual([full.in, full.by], ['stillUsed', ['src/app.js:2']]);
+  const pieces = orphan({ 'src/rep/data.csv': 'a\n', 'src/app.js': `const path = ${REQ}('path');\nmodule.exports = () => path.join(__dirname, 'rep', 'data' + '.csv');\n` }, 'src/rep/data.csv');
+  assert.deepEqual([pieces.in, pieces.by], ['stillUsed', ['src/app.js:2']], 'no word of the text is its whole name');
   assert.equal(orphan({ [R1]: RUN, 'src/rep/more.js': 'const f = (a, x) => new Promise((resolve) => resolve(a.join(x)));\nmodule.exports = { f };\n' }).in, 'orphans');
   const plain = json(repo(SMALL({ 'src/other/zzz.js': RUN, 'src/other/more.js': 'const f = (a, x) => new Promise((resolve) => resolve(a.join(x)));\nmodule.exports = { f };\n' })).dir, 'capabilities').orphans;
   assert.equal(plain.files.includes('src/other/zzz.js'), true);
@@ -702,10 +704,22 @@ test('a change is read from the two commits: no attribute, setting or variable o
   for (const [k, v] of [['diff.renames', 'copies'], ['diff.orderFile', path.join(fx.dir, '.git', 'order')], ['diff.interHunkContext', '20'], ['diff.noprefix', 'true'], ['diff.external', 'true'], ['diff.algorithm', 'patience'], ['color.ui', 'always']]) { fx.g('config', k, v); assert.equal(ask(), plain, k); }
   const kept = process.env.GIT_DIFF_OPTS; process.env.GIT_DIFF_OPTS = '--unified=9';
   try { assert.equal(ask(), plain, 'GIT_DIFF_OPTS'); } finally { if (kept === undefined) delete process.env.GIT_DIFF_OPTS; else process.env.GIT_DIFF_OPTS = kept; }
+  // the same where the lines a setting adds or moves would name other functions
+  const three = (n) => `function one() {\n  return ${n};\n}\nfunction mid() {\n  return 0;\n}\nfunction last() {\n  return ${n};\n}\n`;
+  const few = 'function few() {\n  const p = 1;\n  const q = 2;\n  const r = 3;\n  return p + q + r;\n}\n'; const same = `function same() {\n${'  hit();\n'.repeat(20)}}\n`;
+  const list = 'module.exports = { one, mid, last, few, same };\n';
+  const near = repo(PAIR({ [A1]: three(1) + few + same + list })); const then = near.commit({ [A1]: three(2) + same + few + list });
+  const names = () => json(near.dir, 'impact', '--by-capability', '--diff', near.base, then).changed[0].functions[A1];
+  assert.deepEqual(names(), ['one', 'last', 'few']);
+  for (const [k, v] of [['diff.interHunkContext', '20'], ['diff.algorithm', 'patience']]) { near.g('config', k, v); assert.deepEqual(names(), ['one', 'last', 'few'], k); near.g('config', '--unset', k); }
+  process.env.GIT_DIFF_OPTS = '--unified=9';
+  try { assert.deepEqual(names(), ['one', 'last', 'few'], 'GIT_DIFF_OPTS'); } finally { if (kept === undefined) delete process.env.GIT_DIFF_OPTS; else process.env.GIT_DIFF_OPTS = kept; }
   // names a pattern of git would read as more than themselves
   const odd = { 'src/a/[ab].js': 'const f = () => 1;\nmodule.exports = { f };\n', 'src/a/a*.js': 'const f = () => 1;\nmodule.exports = { f };\n', 'src/a/q"é.js': 'const f = () => 1;\nmodule.exports = { f };\n' };
   const o = touch(repo(PAIR(odd)), { ...Object.fromEntries(Object.keys(odd).map((f) => [f, (t) => t.replace('=> 1', '=> 2')])), [A1]: (t) => t.replace('return 2', 'return 3') });
   assert.deepEqual(o.changed[0].functions, { 'src/a/[ab].js': ['f'], 'src/a/a*.js': ['f'], 'src/a/q"é.js': ['f'], [A1]: ['g'] });
+  const magic = ':(x).js'; const reg = { capabilities: [{ id: 'a', name: 'A', anchors: ['src/a/**', '*.js'] }, { id: 'b', name: 'B', anchors: ['src/b/**'] }] };
+  assert.deepEqual(touch(repo(PAIR({ [magic]: 'const f = () => 1;\nmodule.exports = { f };\n' }, reg)), { [magic]: (t) => t.replace('=> 1', '=> 2') }).changed[0].functions, { [magic]: ['f'] });
 });
 
 test('only comments changed is said only where it is so', () => {
@@ -713,8 +727,16 @@ test('only comments changed is said only where it is so', () => {
   // the mode, the program that runs it, and an order to a build that stands in a comment: the whole file counts
   const fx = repo(PAIR()); fs.chmodSync(path.join(fx.dir, A1), 0o755);
   assert.deepEqual(tell(touch(fx, {})), whole, 'the mode');
+  const too = repo(PAIR()); fs.chmodSync(path.join(too.dir, A1), 0o755);
+  assert.deepEqual(tell(touch(too, { [A1]: (t) => `// a note\n${t}` })), whole, 'the mode, and a comment');
   assert.deepEqual(tell(touch(repo(PAIR({ [A1]: `#!/usr/bin/env node\n${PAIR()[A1]}` })), { [A1]: (t) => t.replace('env node', 'env -S node --flag') })), whole, 'the first line');
   assert.deepEqual(tell(touch(repo(PAIR()), { [A1]: (t) => `/** @jsx h */\n${t}` })), whole, 'an order to a build');
+  // a git that shows no line of a file that did change
+  const blind = repo(PAIR({ '.gitattributes': '*.js -diff\n' })); const at = blind.commit({ [A1]: nine }); const bin = path.join(blind.dir, '.git', 'bin'); fs.mkdirSync(bin);
+  const real = process.env.PATH.split(path.delimiter).map((d) => path.join(d, 'git')).find((f) => fs.existsSync(f));
+  fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\nfor a do\n  shift\n  [ "$a" = --text ] || set -- "$@" "$a"\ndone\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  const PATH = process.env.PATH; process.env.PATH = bin + path.delimiter + PATH;
+  try { assert.deepEqual(tell(json(blind.dir, 'impact', '--by-capability', '--diff', blind.base, at)), whole, 'no line shown'); } finally { process.env.PATH = PATH; }
   // an empty line inside a template is a part of the text; between functions it is none
   const T = { [A1]: 'const f = `\nx\n`;\nmodule.exports = { f };\n' };
   assert.deepEqual(tell(touch(repo(PAIR(T)), { [A1]: (t) => t.replace('\nx', '\n\nx') })), [['a'], ['b'], [], []]);
