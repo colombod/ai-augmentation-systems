@@ -1006,7 +1006,9 @@ is one knot, every change then reaches the same features. The map by capability 
       lane rule under 1 only if something else of the rule changed, and names nothing that rests on the list. Where nothing
       else of the rule changed, the changed tests of the rule stand here and not under 2. Leave taken away or moved, a
       condition changed, every subcommand allowed, or leave for a command that already existed is a change of the rule,
-      and so is any doubt: a program that held the word before, one that does not hold it now, or a new program that is an old one renamed.
+      and so is any doubt: a program that held the word before, one that does not hold it now, a new program that is an old
+      one renamed, or a word that stands in the program beside a command it had (`case 'record': case 'rec':`), as it may be
+      another name for that command.
     2. **Only its tests changed.**
     3. **Named by a brief, or by a row of what a role may run**: the changed words of a shared document name its script
        or skill. A long line names only what changed in it. The capability whose script a changed row of
