@@ -979,9 +979,11 @@ is one knot, every change then reaches the same features. The map by capability 
        told, the whole file counts. A changed compose file names what runs in each service, and a script that starts
        services what runs in those. Changed code that runs when its file is loaded reaches every file that is seen to
        load it: a statement outside any function, a function that such a statement calls or hands over, and one that
-       the first value of a variable is made with. That is one call away and no further: what such a function calls in
-       turn is not followed. `X.y = f` and `X.on(…, f)` at the top of a file count as X using f. A page, a prompt or a data file reaches the code that opens it by a path that says
-       which. An index file of the same capability that only passes a function on is looked through.
+       is called, or handed over, where a variable at the top is given the result of a call (`const x = make()`), not
+       where that call stands inside an object or an array. That is one call away and no further: what such a function
+       calls in turn is not followed. `X.y = f` and `X.on(…, f)` at the top of a file count as X using f. Not seen: that an
+       exported object or array is filled by a changed function, and that an event passed by a name in a string reaches
+       who listens for it. A page, a prompt or a data file reaches the code that opens it by a path that says which. An index file of the same capability that only passes a function on is looked through.
     7. **Uses it through shared ground**: a shared function uses what changed, and the capability uses that function. Not
        followed further.
     8. **Shares data with it**, with no call between them: a changed function writes what a function of the capability
@@ -994,8 +996,9 @@ is one knot, every change then reaches the same features. The map by capability 
        changed function.
   - 10. **Not seen**, always: files nobody claims (the count above is then "at least"), briefs that name no command, files
     whose functions cannot be told, services whose program cannot be read, data too many capabilities name, who names a
-    changed file or may load it and is no tie above (an import by an alias or a package's name, a page's script, a path made
-    at run time, a word, its folder), "not told whether it uses it", with file and line, files too large to read by function
+    changed file or may load it and is no tie above (an import by an alias or by the name of the package it stands in, a page's
+    script, a word, its folder), "not told whether it uses it", with file and line, and once for the answer who may load
+    a changed file by a path made at run time, files too large to read by function
     (more than 3,000 parts), mistakes in the list, and what is never read: programs started by a string, what a changed prompt makes an agent do, and data under a name made at run
     time.
 
@@ -1025,7 +1028,8 @@ is one knot, every change then reaches the same features. The map by capability 
   still use the feature.
   - **The search**, one and the same for `retire` and `capabilities`, reads every file at the commit, also those no rule
     reads. One rule: a file is to be checked first whenever any file names it, with or without its ending, or names a folder
-    it stands in, in a text or a pattern (`src/rep/*.js`, `cd rep`). A common word that is also such a name counts. So does
+    it stands in, in a text or a pattern (`src/rep/*.js`, `src/rep/z-${k}.js`, `cd rep`). Only a path that goes on to
+    something that stands in that folder at the commit names that and not the folder. A common word that is also such a name counts. So does
     a file that lies where files are loaded by their place: a short list (a workflow, a skill, a page of a web framework,
     `*.d.ts`, a TypeScript file under a `tsconfig.json`, `__mocks__`, migrations, a framework's commands), and no more
     than that. So does a program somebody may start by hand, a file whose language uses it with no name we can read, one
