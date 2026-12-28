@@ -143,4 +143,18 @@ test('evidence add keeps its row and warns when bd fails after the row is on dis
   assert.equal(again.code, 0, again.out);
   assert.doesNotMatch(again.out, /not recorded/);
   assert.equal(G.headProblem(G.readEvidenceChecked(root, BEAD), good.show(BEAD)), null);
+  // every write failing: the head's and then the label's, on a bead that is not yet labelled
+  good.update(BEAD, { removeLabels: [G.STATE.verified] });
+  const count = G.readEvidence(root, BEAD).length;
+  const none = second({ ...good, update: (id) => { throw new Error(`bd update ${id}: Error: database is locked`); } });
+  assert.equal(none.code, 0, none.out);
+  assert.equal(G.readEvidence(root, BEAD).length, count + 1);
+  assert.match(none.out, /its evidence_head is not recorded/);
+  assert.match(none.out, /the verified label of ex-vault-0n9-3 was not updated/);
+  // the read after the row fails: the bead answers until a row has been added, then no more
+  const held = G.readEvidence(root, BEAD).length;
+  const blind = second({ ...good, show: (id) => { if (G.readEvidence(root, BEAD).length > held) throw new Error(`bd show ${id} --json: Error: database is locked`); return good.show(id); } });
+  assert.equal(blind.code, 0, blind.out);
+  assert.equal(G.readEvidence(root, BEAD).length, held + 1);
+  assert.match(blind.out, /is written, but bead ex-vault-0n9-3 could not be read: .*so its evidence_head is not recorded/);
 });
