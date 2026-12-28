@@ -955,10 +955,11 @@ is one knot, every change then reaches the same features. The map by capability 
   proof are not kept here: they are read from the records.
 - **`map.js capabilities`** lists them with their files and tests, then the files nobody claims, the patterns that match
   nothing, the listed tests that use none of their capability's files, the files of several capabilities, and,
-  for information, orphans: code files and exported functions that nothing we can read uses or names, by the search
-  described under `retire` below, with its limits printed beside them. `--check`
+  for information, code files where nothing we can read names the file or its folder, and exported functions that nothing
+  we can read uses or names, by the search described under `retire` below, with its limits printed beside them. A file on
+  that list may still be loaded in ways the tool cannot read: it is no advice to delete. `--check`
   exits 1 on a file or a rest of a file nobody claims, a file or function pattern that matches nothing, or a mistake in
-  the list; never on an orphan.
+  the list; never on a file or function that nothing names.
 - **`map.js impact --by-capability`** takes paths, `--story <file>` or `--diff <base> [<head>]` and answers in this order,
   each with its files:
   - **Certain**, the change edits it:
@@ -976,8 +977,10 @@ is one knot, every change then reaches the same features. The map by capability 
     6. **Uses it, one step**: in another file or in the same one. A changed private function counts as a change of the
        functions of its file that call it. In any language but JavaScript and TypeScript, and where the function cannot be
        told, the whole file counts. A changed compose file names what runs in each service, and a script that starts
-       services what runs in those. Changed code that runs when its file is loaded, outside any function, reaches
-       everything that loads the file. A page, a prompt or a data file reaches the code that opens it by a path that says
+       services what runs in those. Changed code that runs when its file is loaded reaches every file that is seen to
+       load it: a statement outside any function, a function that such a statement calls or hands over, and one that
+       the first value of a variable is made with. That is one call away and no further: what such a function calls in
+       turn is not followed. `X.y = f` and `X.on(…, f)` at the top of a file count as X using f. A page, a prompt or a data file reaches the code that opens it by a path that says
        which. An index file of the same capability that only passes a function on is looked through.
     7. **Uses it through shared ground**: a shared function uses what changed, and the capability uses that function. Not
        followed further.
@@ -990,8 +993,9 @@ is one knot, every change then reaches the same features. The map by capability 
        program it starts by a path holds, the tools that share a server's changed part, and what `main` runs after the
        changed function.
   - 10. **Not seen**, always: files nobody claims (the count above is then "at least"), briefs that name no command, files
-    whose functions cannot be told, services whose program cannot be read, data too many capabilities name, files no rule
-    reads that name a changed file, code that only names a changed page or data file, files too large to read by function
+    whose functions cannot be told, services whose program cannot be read, data too many capabilities name, who names a
+    changed file or may load it and is no tie above (an import by an alias or a package's name, a page's script, a path made
+    at run time, a word, its folder), "not told whether it uses it", with file and line, files too large to read by function
     (more than 3,000 parts), mistakes in the list, and what is never read: programs started by a string, what a changed prompt makes an agent do, and data under a name made at run
     time.
 
@@ -1014,19 +1018,23 @@ is one knot, every change then reaches the same features. The map by capability 
   is read with the list at its head. The answer names both commits.
 - **`map.js relations`** says which capability rests on which, one step, and how many use each shared file.
 - **`map.js retire --by-capability <id>`** says what would have no user left without a capability, at a named commit: its
-  own files and tests that nothing we can read names (orphans, candidates to delete with it); its own files with no user
-  found that are named or perhaps loaded, each to be checked before deleting; its own files that are still used, with
+  own files and tests where nothing we can read names the file or its folder; its own files with no user found that are
+  named, whose folder is named, or that may be loaded, each to be checked before deleting; its own files that are still used, with
   each user's file and line; functions on shared ground with no user we can read but its code; the files it shares, which
   stay; the capabilities that would break; and what was not seen. It deletes nothing and does not say whether people
   still use the feature.
   - **The search**, one and the same for `retire` and `capabilities`, reads every file at the commit, also those no rule
-    reads, for the file's name with and without its ending (a skill: its folder). A common word that is also a file's name
-    counts as naming it. A file is no orphan either when the product puts a path together at run time that may lead to it
-    (then every file of that folder "may be loaded"), when a program loads it by its place (a workflow, a skill, a page of
-    a web framework), when it is a program somebody may start by hand, when its language uses a file with no name we can
-    read, or when it tests something that stays. What uses a file that must stay keeps that file too.
-  - So the first list is short, and in a product that puts many paths together it is often empty. That is the intent:
-    somebody may delete on it. The second list gives the reason, with file and line, to look at.
+    reads. One rule: a file is to be checked first whenever any file names it, with or without its ending, or names a folder
+    it stands in, in a text or a pattern (`src/rep/*.js`, `cd rep`). A common word that is also such a name counts. So does
+    a file that lies where files are loaded by their place: a short list (a workflow, a skill, a page of a web framework,
+    `*.d.ts`, a TypeScript file under a `tsconfig.json`, `__mocks__`, migrations, a framework's commands), and no more
+    than that. So does a program somebody may start by hand, a file whose language uses it with no name we can read, one
+    that a path put together at run time is seen to reach, and a test of something that stays. What uses a file that must
+    stay keeps that file too.
+  - A function on shared ground is listed only where no other text holds its name, but for files that load it by that name,
+    and where its own file does not read its exports by a computed name.
+  - So the first list is nearly always empty. That is the intent: somebody may delete on it, and a file on it may still be
+    loaded in ways this cannot read. The second list gives the reason, with file and line, to look at.
 - **A product without the list** is told so, and the command exits 1. It never answers that nothing is affected.
 - `--register <file>` reads the list from a file and not from the commit, for an old commit or a product with none.
   `--all` prints every file and `--json` the whole answer. TypeScript's `./x.js` is found as `x.ts` in these four
