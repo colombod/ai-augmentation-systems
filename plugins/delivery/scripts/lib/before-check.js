@@ -150,9 +150,11 @@ function mergedCommits(root) {
 
 // Whether the pull request only takes a merged pull request back: its tree is exactly the base with the commit it
 // names ("This reverts commit <sha>") undone, to the byte, and that commit is one of `merged` (mergedCommits). A
-// merged commit that itself removed all of an earlier one of those, or restored an earlier state, brings work in
-// when undone and is not one, whatever its message says and whatever else it changed. Anything that cannot be read
-// is not a revert.
+// merged commit that itself took one of those back, or restored an earlier state, brings work in when undone and is
+// not one, whatever its message says. Anything that cannot be read is not a revert.
+// A back-out is told two ways: undoing the earlier commit gives exactly its tree, or all that the earlier commit
+// changed is gone after it though it changed more. The second is not told where it also edited one of the three
+// lines beside a changed one, or wrote a new value (a version number) where the earlier commit had written one.
 function isRevert(dir, base, head, merged = []) {
   if (!dir) return false;
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'revert-index-'));
@@ -181,13 +183,16 @@ function isRevert(dir, base, head, merged = []) {
     if (/revert|reapply/i.test(out(['log', '-1', '--format=%B', named]))) return false;
     const tree = out(['rev-parse', `${named}^{tree}`]);
     if (out(['log', '-n', '1000', '--format=%T', `${named}^`]).split('\n').includes(tree)) return false;
-    // named removed all that an earlier merged commit changed: it was there before named, is gone after it, and can
-    // be put back. Other changes of named, in other files or elsewhere in the same ones, do not hide that.
-    const touched = new Set(paths(named).split('\n'));
+    // each way finds what the other cannot: a twin of the removed lines elsewhere in the file lets the patch still be
+    // undone after an exact back-out, and other changes keep a back-out's tree from being the exact one
+    const touched = paths(named);
+    const all = new Set(touched.split('\n'));
     const applies = (diff, onto, ...how) => git(['read-tree', onto]).status === 0 && git(['apply', '--cached', '--check', '--whitespace=nowarn', ...how], diff).status === 0;
     const takenBack = (s) => {
-      const mine = paths(s).split('\n').filter(Boolean);
-      if (s === named || !mine.length || !mine.every((p) => touched.has(p)) || !before(s, `${named}^`)) return false;
+      const mine = paths(s);
+      if (s === named || !mine || !before(s, `${named}^`)) return false;
+      if (mine === touched && undone(s, `${named}^`) === tree) return true;
+      if (!mine.split('\n').every((p) => all.has(p))) return false;
       const diff = patch(s);
       return Boolean(diff) && applies(diff, `${named}^`, '-R') && !applies(diff, named, '-R') && applies(diff, named);
     };

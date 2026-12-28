@@ -880,7 +880,8 @@ divergence, otherwise warn (R-14, R-15, R-16, R-18; D4).
   Product Manager retires the assumption and ready is recorded again on the changed design. A register
   with a damaged row refuses as one that cannot be read. Not held: the exact revert of one recorded merged
   pull request (its message says "This reverts commit <sha>"; taking back a revert, or a merged change that
-  removed all of an earlier one, is not one), and, for what is
+  removed all of an earlier one, is not one; a removal that also edited a line beside those, or wrote a new
+  version number over the earlier one, is not recognised), and, for what is
   above it, a bug linked to a shipped story or a failed check on one. The day's plan, the
   Delivery Manager's pass and the automatic job name the check a held pull request waits for, and never
   ask for its merge.
