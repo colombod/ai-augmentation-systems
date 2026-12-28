@@ -646,6 +646,7 @@ test('one rule: a file is to be checked where any file of the commit names a fol
   // its own folder handed over whole, by the index beside it that stays; a path from there to one file is none
   const beside = (t) => { const x = left({ [R1]: RUN, 'src/rep/index.js': `${t}\n`, 'src/app.js': `${REQ}('./rep/index.js');\n` }); return [x.in, x.today, x.by[0]]; };
   for (const t of ['all(__dirname);', 'all({ dirname: __dirname });', `for (const f of ${REQ}('fs').readdirSync(__dirname)) go(f);`, 'const at = __dirname;\nwalk(at);']) assert.deepEqual(beside(t), ['check', false, 'src/rep/index.js:1'], t);
+  assert.equal(left({ [R1]: RUN, 'start.js': 'walk(__dirname);\n' }).by[0], 'start.js:1', 'the root holds every file');
   assert.deepEqual(beside(`const path = ${REQ}('path');\nmodule.exports = [path.join(__dirname, 'x.csv'), path.dirname(__dirname)];`), ['unnamed', true, undefined]);
   // by its place: a short list
   for (const [f, text] of [['src/rep/all.d.ts', 'declare const X: number;\n'], ['src/rep/__mocks__/zzz.js', RUN], ['src/rep/management/commands/zzz.py', 'x = 1\n'], ['src/rep/migrations/zzz.py', 'x = 1\n']]) assert.match(left({ [f]: text }, f).how, /its framework loads it by its place/, f);
