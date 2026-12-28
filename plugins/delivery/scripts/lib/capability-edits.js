@@ -4,7 +4,7 @@
 // not either: that is a line to edit. A plan, a story, a review or the glossary (W.isRecord) is told once, as a mention.
 //
 // A name is taken as this file's where its path says so, where no other file has that name, or where it stands in a list of
-// its neighbours (`handoff` beside `glossary` and `join`, three skills). Else it is a word that may be another thing:
+// its neighbours (`bread` beside `milk` and `eggs`, three skills). Else it is a word that may be another thing:
 // counted and said beside the file, and not told as a user.
 const path = require('path');
 const C = require('./codemap.js');
