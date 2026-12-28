@@ -5,13 +5,13 @@
 //   product-map.js none <item> --why '<reason>'  the item changes nothing a customer sees: not asked about again
 //   product-map.js settle <item> | text         the records' state from then on for the item's rows, whose Note has
 //                                               been read; `text`: the text around the tables has been read
-//   product-map.js settle <item> [--row <item>]  an ask whose row is gone was a mistake: the same ask stands in the row of
-//                                               the other item, on the same source, or the owner never asked for it
+//   product-map.js settle <item>                an ask whose row is gone was a mistake: no words of the owner's were ever
+//                                               behind it
 // none and settle are the Product Manager's.
 const M = require('./lib/owner-map.js');
 const { whoAmI } = require('./lib/gate-context.js');
 
-const USAGE = "usage: product-map.js check | apply | none <item> --why '<reason>' | settle <item> [--row <item>]|text [--project <root>]";
+const USAGE = "usage: product-map.js check | apply | none <item> --why '<reason>' | settle <item>|text [--project <root>]";
 
 // one line for each ask to settle ("You asked, not working yet")
 const SRC = '; src=dec-..., or ; src=issue-<n> for a public issue the owner opened';
@@ -38,7 +38,7 @@ const ASK = {
 const LINE = {
   heading: (x) => `the part for what was asked stands under ${x.title ? `"${x.title}"` : 'no heading'}: make it exactly "## ${M.ASKS}"`,
   split: (x) => `${M.ASKS}: line ${x.line} goes on with the table after an empty line: take the empty line out`,
-  removed: (x) => `${x.id} ${x.words}: its row was taken out of "${M.ASKS}" with no proof that it works: put it back; where the same ask stands in another row, product-map.js settle ${x.id} --row <that row's item>; where it never had the owner's words behind it, product-map.js settle ${x.id}`,
+  removed: (x) => `${x.id} ${x.words}: its row was taken out of "${M.ASKS}" with no proof that it works: put it back; it leaves only with its proof, or on the owner's own record about it; where it never had the owner's words behind it, product-map.js settle ${x.id}`,
   'no row': (x) => `${x.id} ${x.words}: it carries the label ${M.LABEL} and no row of "${M.ASKS}" names it first: give it a row`,
 };
 const askLine = (x) => (LINE[x.kind] ? LINE[x.kind](x) : `${M.ASKS}: "${x.words}": ${ASK[x.kind](x)}`);
@@ -72,7 +72,6 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, who: given, no
   const flag = (name) => { const i = args.indexOf(name); return i >= 0 ? args.splice(i, 2)[1] : undefined; };
   const project = flag('--project');
   const why = flag('--why');
-  const into = flag('--row');
   const [cmd, id] = args;
   const takes = { check: 1, apply: 1, none: 2, settle: 2 }[cmd];
   if (args.length !== takes || (cmd === 'none' && !String(why || '').trim())) return { code: 2, out: USAGE };
@@ -97,7 +96,7 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, who: given, no
     store.update(id, { metadata: { ...(found.bead.metadata || {}), [M.NOTHING]: why.trim() } });
     return { code: 0, out: lines([`${id} is marked as nothing a customer sees.`]) };
   }
-  const r = M.update(who.root, { ...o, ...(cmd === 'settle' ? { settle: id, into } : {}) });
+  const r = M.update(who.root, { ...o, ...(cmd === 'settle' ? { settle: id } : {}) });
   if (r.none) return noPage;
   if (!r.ok) return r.unknown ? no(r.why) : { code: 1, out: M.said(r).join('\n') };
   if (cmd === 'settle') return { code: 0, out: lines([`${id} is settled.`]) };

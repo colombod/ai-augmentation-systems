@@ -565,20 +565,21 @@ function asksIn(plan) {
 // that: those the page still knows of, and those only the plan row does).
 function asksSince(a, before) {
   const { LEFT } = require('./owner-map.js');
-  const off = [...before].filter(([id, x]) => x.state !== 'works' && x.state !== LEFT && !a.rows.some((r) => r.id === id || r.was === id || r.words === x.words) && !a.removed.some((r) => r.id === id)).map(([id, x]) => ({ id, ...x, dropped: a.settled.includes(id), leaves: a.leaves(x.items) }));
+  const off = [...before].filter(([id, x]) => x.state !== 'works' && x.state !== LEFT && !a.rows.some((r) => r.id === id || r.was === id || r.words === x.words) && !a.removed.some((r) => r.id === id)).map(([id, x]) => ({ id, ...x, dropped: a.settled.includes(id), leaves: a.leaves(x.items, x.src) }));
   return { dropped: off.filter((x) => x.dropped), up: off.filter((x) => !x.dropped && x.leaves), gone: [...a.removed.map((r) => ({ ...r, words: (before.get(r.id) || r).words })), ...off.filter((x) => !x.dropped && !x.leaves)] };
 }
 
 // What today's row keeps of them. One gone without proof is carried on, and so is the whole list while it cannot be read or
 // the page is gone, so that the next briefing still says it.
 const GONE = 'gone from the page';
+const source = (r) => (r.src && r.src.length ? { src: r.src } : {});
 function asksKept(root, f, at) {
   const before = asksIn(latest(root, today(at)) || previous(root, today(at))).asks;
   const kept = (list) => (list.length ? { asks: Object.fromEntries(list) } : {});
   try {
     if (!f.asks || f.asks.unread || !f.asks.page) return kept([...before]);
     const { gone } = asksSince(f.asks, before);
-    return kept([...f.asks.rows.filter((r) => r.id).map((r) => [r.id, { state: r.state, words: r.words, items: r.items }]), ...gone.map((r) => [r.id, { state: GONE, words: r.words, items: r.items }])]);
+    return kept([...f.asks.rows.filter((r) => r.id).map((r) => [r.id, { state: r.state, words: r.words, items: r.items, ...source(r) }]), ...gone.map((r) => [r.id, { state: GONE, words: r.words, items: r.items, ...source(r) }])]);
   } catch (err) { return kept([...before]); }
 }
 
