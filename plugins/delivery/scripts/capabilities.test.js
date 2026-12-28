@@ -568,7 +568,7 @@ test('in the same file: what a changed dispatcher runs, and what a run goes on t
 
 // ---- what somebody may delete on, or be told is safe: found by an independent review, one case for each way ----
 
-// a report nobody uses, and everything that may use it without a require('./report.js')
+// a report nobody uses, and everything that may use it without loading it by its path
 const RUN = 'function run() {\n  return 1;\n}\nmodule.exports = { run };\n';
 const SMALL = (files, more = {}) => ({
   'src/app.js': 'go();\n', ...files,
@@ -607,6 +607,7 @@ test('an orphan is a file that nothing we can read names, in any file of the com
   for (const [file, text] of [['agents/user-guide.md', 'Start the user-guide agent.\n'], ['agents/user-guide.md', 'Start `shop:user-guide`.\n'], ['roles/till-clerk.md', "const ROLES = ['till-clerk'];\n"]]) assert.notEqual(orphan({ [file]: '# x\n', 'src/other/n.md': text }, file).in, 'orphans', text);
   // a longer word that holds the name is another name
   assert.equal(orphan({ [R1]: RUN, 'src/other/n.md': 'a reporter, my-report and report-all\n' }).in, 'orphans');
+  assert.equal(orphan({ 'src/rep/tax.old.js': RUN, 'src/other/n.md': 'the tax.older rule\n' }, 'src/rep/tax.old.js').in, 'orphans');
   // what no search can open is said, and the limits stand beside the list
   const fx = repo(SMALL({ [R1]: RUN }));
   fx.g('update-index', '--add', '--cacheinfo', `160000,${fx.base},vendor/other`); fx.g('commit', '-q', '-m', 'x');
@@ -623,6 +624,7 @@ test('an orphan is nothing that may be loaded by a name made at run time, by its
     'an import': 'export const go = (n) => import(`./rep/${n}.js`);\n',
     'all of a folder': `const fs = ${REQ}('fs');\nmodule.exports = () => fs.readdirSync(__dirname + '/rep');\n`,
     'a folder kept in a constant': `const fs = ${REQ}('fs');\nconst P = ${REQ}('path');\nconst DIR = P.join(__dirname, 'rep');\nmodule.exports = () => fs.readdirSync(DIR);\n`,
+    'a constant that alone tells the folder': `const fs = ${REQ}('fs');\nconst DIR = __dirname + '/rep';\nmodule.exports = () => fs.readdirSync(DIR);\n`,
     'a joined path with a root': `const path = ${REQ}('path');\nmodule.exports = (root, n) => path.join(root, 'src', 'rep', n);\n`,
     'a folder named in full, for somebody to walk': `const { join } = ${REQ}('path');\nmodule.exports = (walk) => walk(join(__dirname, 'rep'));\n`,
   };
@@ -642,6 +644,8 @@ test('an orphan is nothing that may be loaded by a name made at run time, by its
   const full = orphan({ 'src/rep/data.csv': 'a\n', 'src/app.js': `const path = ${REQ}('path');\nmodule.exports = (root) => path.join(root, 'rep', 'data.csv');\n` }, 'src/rep/data.csv');
   assert.deepEqual([full.in, full.by], ['stillUsed', ['src/app.js:2']]);
   assert.equal(orphan({ [R1]: RUN, 'src/rep/more.js': 'const f = (a, x) => new Promise((resolve) => resolve(a.join(x)));\nmodule.exports = { f };\n' }).in, 'orphans');
+  const plain = json(repo(SMALL({ 'src/other/zzz.js': RUN, 'src/other/more.js': 'const f = (a, x) => new Promise((resolve) => resolve(a.join(x)));\nmodule.exports = { f };\n' })).dir, 'capabilities').orphans;
+  assert.equal(plain.files.includes('src/other/zzz.js'), true);
   // by its place, by hand, or with no name at all
   for (const [file, text, more, how] of [['skills/tell/SKILL.md', '# T\n', {}, /by its place/], ['src/rep/next.config.js', 'module.exports = {};\n', {}, /by its place/], ['src/rep/pages/zzz.js', RUN, { 'package.json': '{"dependencies":{"next":"1"}}' }, /its framework loads it/],
     ['src/rep/zzz.mjs', '#!/usr/bin/env node\nconsole.log(1);\n', {}, /start it by hand/], ['src/rep/zzz.js', 'console.log(process.argv);\n', {}, /start it by hand/], ['src/rep/zzz.go', 'package rep\n', {}, /no name we read/]]) {
