@@ -437,6 +437,11 @@ test('taking a capability out: what is left without a user, what is still used a
   // a file that is loaded by a name in a string is still used
   const q = json(repo({ ...files, 'shop/src/refund.js': `const lib = (n) => ${REQ}('./' + n);\nmodule.exports = { r: () => lib('print.js') };\n` }).dir, 'retire', '--by-capability', 'print');
   assert.deepEqual(q.stillUsed.map((x) => [x.file, x.users.map((u) => [u.file, u.line, u.kind])]), [['shop/src/print.js', [['shop/src/refund.js', 2, 'name']]]]);
+  // a TypeScript program is started under the name it is built to
+  const ts = repo({ '.delivery/features.json': JSON.stringify({ capabilities: [{ id: 'web', name: 'Web', anchors: ['src/web/main.ts'] }, { id: 'ops', name: 'Runs', anchors: ['compose.yaml'] }], none: ['.delivery/**'] }),
+    'src/web/main.ts': 'export {};\n', 'compose.yaml': 'services:\n  web:\n    command: ["node", "dist/web/main.js"]\n' }).dir;
+  assert.deepEqual(json(ts, 'retire', '--by-capability', 'web').stillUsed.map((x) => [x.file, x.users.map((u) => `${u.file}:${u.line}`)]), [['src/web/main.ts', ['compose.yaml:3']]]);
+  assert.deepEqual(json(ts, 'capabilities').orphans.files, []);
   // a method is used by whoever calls it on an object of that file
   const c = json(repo({ '.delivery/features.json': JSON.stringify({ capabilities: [{ id: 'keep', name: 'Kept', anchors: ['src/store.ts#Store.read'] }, { id: 'see', name: 'Seen', anchors: ['src/store.ts', 'src/see.ts'] }], none: ['.delivery/**'] }),
     'src/store.ts': 'export class Store {\n  read() {\n    return 1;\n  }\n}\n', 'src/see.ts': "import { type Store } from './store.js';\nexport function see(s: Store) {\n  return s.read();\n}\n" }).dir, 'retire', '--by-capability', 'keep');

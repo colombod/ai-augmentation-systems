@@ -8,6 +8,9 @@ const N = require('./code-names.js');
 
 const uniq = (l) => [...new Set(l)];
 const isCode = (p) => ['js', 'py', 'go', 'rs', 'c', 'rb', 'php', 'sh', 'jvm'].includes(C.langOf(p));
+const literal = (s) => s.replace(/[.$*+?^{}()|[\]\\]/g, '\\$&');
+// what a compose file or a script calls a TypeScript file: the program it is built to (src/web/main.ts -> web/main.js)
+const builtAs = (f) => (/^[^/]+\/.*\.[cm]?tsx?$/.test(f) ? f.replace(/^[^/]+\//, '').replace(/\.([cm]?)tsx?$/, '.$1js') : null);
 const topOf = (u) => (u && u.parent ? topOf(u.parent) : u);
 
 function retire(map, cmp, id) {
@@ -40,10 +43,15 @@ function retire(map, cmp, id) {
   const about = (f) => {
     const l = uses.filter((x) => x.to === f && x.from !== f && !going(x.from, x.unit));
     // a file that holds this one's name in quotes and does not load it: it may run or load it by that name
-    const b = path.posix.basename(f); const quoted = new RegExp(`['"\`/]${b.replace(/[.$*+?^{}()|[\]\\]/g, '\\$&')}['"\`]`);
+    const b = path.posix.basename(f); const quoted = new RegExp(`['"\`/]${literal(b)}['"\`]`);
     for (const [g, t] of Object.entries(map.texts)) if (g !== f && isCode(g) && !goingFiles.has(g) && t.includes(b) && !uses.some((x) => x.to === f && x.from === g)) {
       const i = t.split('\n').findIndex((y) => quoted.test(y)); const an = i >= 0 && look(g); const unit = an ? N.unitAt(an, i + 1) : null;
       if (i >= 0 && !going(g, unit)) l.push({ from: g, unit: null, to: f, target: null, line: i + 1, kind: 'name' });
+    }
+    const built = builtAs(f); const runs = built && new RegExp(`/${literal(built)}(?![\\w.-])`);
+    if (built) for (const [g, t] of Object.entries(map.texts)) if (!goingFiles.has(g) && t.includes(built) && !l.some((x) => x.from === g) && !uses.some((x) => x.to === f && x.from === g)) {
+      const i = t.split('\n').findIndex((y) => runs.test(y));
+      if (i >= 0) l.push({ from: g, unit: null, to: f, target: null, line: i + 1, kind: 'mention' });
     }
     const quiet = (x) => place.get(x.from).kind === 'none';
     return { file: f, users: dedupe(l.filter((x) => !quiet(x)).map(say)), documents: dedupe(l.filter(quiet).map(say)) };
@@ -91,9 +99,9 @@ function orphans(map, cmp) {
   const texts = Object.entries(map.texts).filter(([f]) => !lists.includes(f));
   const isTest = (f) => ['test', 'shared-test', 'proving-test'].includes(place.get(f).kind);
   const judged = map.files.filter((f) => isCode(f) && !isTest(f) && !/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(f) && !['outside', 'none'].includes(place.get(f).kind));
-  const says = (word) => new RegExp(`(?<![\\w$-])${word.replace(/[.$*+?^{}()|[\]\\]/g, '\\$&')}(?![\\w$-])`);
+  const says = (word) => new RegExp(`(?<![\\w$-])${literal(word)}(?![\\w$-])`);
   const used = new Set(uses.filter((x) => x.from !== x.to && !lists.includes(x.from)).map((x) => x.to));
-  const holds = new Map(judged.map((f) => { const b = path.posix.basename(f); const re = says(b); return [f, texts.filter(([g, t]) => g !== f && t.includes(b) && re.test(t)).map(([g]) => g)]; }));
+  const holds = new Map(judged.map((f) => { const b = path.posix.basename(f); const re = says(b); const built = builtAs(f); return [f, texts.filter(([g, t]) => g !== f && ((t.includes(b) && re.test(t)) || (built && t.includes(`/${built}`)))).map(([g]) => g)]; }));
   const files = judged.filter((f) => !used.has(f) && !holds.get(f).length);
   const targets = new Set(uses.filter((x) => x.target && !(x.from === x.to && topOf(x.unit) === topOf(x.target))).map((x) => `${x.to}\0${topOf(x.target).name}`));
   // a file that takes the whole module may use any of it
