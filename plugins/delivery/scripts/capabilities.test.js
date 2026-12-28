@@ -486,27 +486,28 @@ test('taking a capability out: what is left without a user, what is still used a
     'shop/README.md': '# Shop\nSee `src/print.js`.\n' };
   const fx = repo(files);
   const p = json(fx.dir, 'retire', '--by-capability', 'print');
-  assert.deepEqual([p.sha, p.stillUsed, p.restsOn], [fx.base, [], []]);
-  // a document names print.js: it is one to check, and its test, which tests what stays, with it
-  assert.deepEqual([p.unnamed, p.check.map((x) => [x.file, x.test, x.by[0].file, x.by[0].line])], [[], [['shop/src/print.js', false, 'shop/README.md', 2], ['shop/test/print.test.js', true, 'shop/src/print.js', null]]]);
+  assert.deepEqual([p.sha, p.held, p.restsOn], [fx.base, [], []]);
+  // a document names print.js: a line to edit, and print.js goes with its test
+  const goes = (x) => x.goes.map((g) => [g.file, g.test, g.named]);
+  assert.deepEqual([goes(p), p.edits.filter((e) => e.kind !== 'list')], [[['shop/src/print.js', false, ['shop/README.md:2']], ['shop/test/print.test.js', true, []]], [{ file: 'shop/README.md', kind: 'text', places: [{ line: 2, end: 2, why: ['names print.js'] }] }]]);
   // ink and, behind it, mix are used by nothing else; paper is not its: nobody uses it with or without print
-  assert.deepEqual(p.ground, [], 'print.js may stay, and keeps its ink');
-  const quiet = json(repo({ ...files, 'shop/README.md': '# Shop\n' }).dir, 'retire', '--by-capability', 'print');
-  assert.deepEqual([quiet.unnamed, quiet.check], [[{ file: 'shop/src/print.js', test: false }, { file: 'shop/test/print.test.js', test: true }], []]);
-  assert.deepEqual(quiet.ground.map((x) => [x.file, x.functions.map((u) => `${u.name}:${u.line}`), x.whole]), [['shop/src/lib/log.js', ['(all)'], true], ['shop/src/lib/ink.js', ['mix:1', 'ink:5'], false]].filter((x) => x[1][0] !== '(all)'));
+  const ground = [['shop/src/lib/ink.js', ['mix:1', 'ink:5'], false]];
+  assert.deepEqual(p.ground.map((x) => [x.file, x.functions.map((u) => `${u.name}:${u.line}`), x.whole]), ground);
+  assert.deepEqual(goes(json(repo({ ...files, 'shop/README.md': '# Shop\n' }).dir, 'retire', '--by-capability', 'print')), [['shop/src/print.js', false, []], ['shop/test/print.test.js', true, []]]);
   // pay is used by report, and by a test of refund; card, which pay uses, stays with it; both.js is shared
   const y = json(fx.dir, 'retire', '--by-capability', 'pay');
-  assert.deepEqual(y.stillUsed.map((x) => [x.file, x.users.map((u) => [u.file, u.line, Boolean(u.stays)])]), [['shop/src/pay/card.js', [['shop/src/pay/pay.js', 2, true]]], ['shop/src/pay/pay.js', [['shop/roles/clerk.md', 2, false], ['shop/src/report.js', 2, false], ['shop/test/refund.test.js', 2, false]]]].map(([f, u]) => [f, u]));
-  assert.deepEqual([y.shared.map((x) => [x.file, x.with]), ids(y.restsOn)], [[['shop/src/both.js', ['refund']]], ['report']]);
+  // report runs it, so it stays, with the card it loads and its own test; the text and the test that name it are lines to edit
+  assert.deepEqual(y.held.map((x) => [x.file, x.users.map((u) => [u.file, u.line, Boolean(u.stays)]), x.named]), [['shop/src/pay/card.js', [['shop/src/pay/pay.js', 2, true]], []], ['shop/src/pay/pay.js', [['shop/src/report.js', 2, false]], ['shop/test/refund.test.js:2', 'shop/roles/clerk.md:2']], ['shop/test/pay.test.js', [], []]]);
+  assert.deepEqual([y.goes, y.shared.map((x) => [x.file, x.with]), ids(y.restsOn)], [[], [['shop/src/both.js', ['refund']]], ['report']]);
   const { out } = run(fx.dir, 'retire', '--by-capability', 'pay');
-  assert.match(out, /^Taking out pay at [0-9a-f]{40}: You pay[\s\S]*3\. Only its own, but still used \(2\)\n[\s\S]*<- [^\n]*shop\/src\/report\.js:2[\s\S]*7\. Not seen\n[\s\S]*never read: sessions[\s\S]*Nothing is deleted/);
+  assert.match(out, /^Taking out pay at [0-9a-f]{40}: You pay[\s\S]*\nA\. Goes[^\n]*\(0\): none\n[\s\S]*\nB\. Only with these edits[\s\S]*its own entry\n[\s\S]*\nC\. Breaks if it goes, one step \(1\)\n {3}report: shop\/src\/report\.js:2 -> shop\/src\/pay\/pay\.js\n {3}So these stay until that code is changed \(3\)\n[\s\S]*to edit too, should it go: shop\/test\/refund\.test\.js:2, shop\/roles\/clerk\.md:2\n[\s\S]*\nD\. Told once[^\n]*none\nE\. Not seen\n[\s\S]*never read: sessions[\s\S]*Nothing is deleted[\s\S]*the owner's decision/);
   // a file that is loaded by a name in a string is still used
   const q = json(repo({ ...files, 'shop/src/refund.js': `const lib = (n) => ${REQ}('./' + n);\nmodule.exports = { r: () => lib('print.js') };\n` }).dir, 'retire', '--by-capability', 'print');
-  assert.deepEqual(q.stillUsed.map((x) => [x.file, x.users.map((u) => [u.file, u.line, u.kind])]), [['shop/src/print.js', [['shop/src/refund.js', 2, 'name']]]]);
+  assert.deepEqual(q.held.map((x) => [x.file, x.users.map((u) => [u.file, u.line, u.kind])]), [['shop/src/print.js', [['shop/src/refund.js', 2, 'name']]], ['shop/test/print.test.js', []]]);
   // a TypeScript program is started under the name it is built to
   const ts = repo({ '.delivery/features.json': JSON.stringify({ capabilities: [{ id: 'web', name: 'Web', anchors: ['src/web/main.ts'] }, { id: 'ops', name: 'Runs', anchors: ['compose.yaml'] }], none: ['.delivery/**'] }),
     'src/web/main.ts': 'export {};\n', 'compose.yaml': 'services:\n  web:\n    command: ["node", "dist/web/main.js"]\n' }).dir;
-  assert.deepEqual(json(ts, 'retire', '--by-capability', 'web').stillUsed.map((x) => [x.file, x.users.map((u) => `${u.file}:${u.line}`)]), [['src/web/main.ts', ['compose.yaml:3']]]);
+  assert.deepEqual(json(ts, 'retire', '--by-capability', 'web').held.map((x) => [x.file, x.users.map((u) => `${u.file}:${u.line}`)]), [['src/web/main.ts', ['compose.yaml:3']]]);
   assert.deepEqual(json(ts, 'capabilities').unnamed.files, []);
   // a method is used by whoever calls it on an object of that file
   const c = json(repo({ '.delivery/features.json': JSON.stringify({ capabilities: [{ id: 'keep', name: 'Kept', anchors: ['src/store.ts#Store.read'] }, { id: 'see', name: 'Seen', anchors: ['src/store.ts', 'src/see.ts'] }], none: ['.delivery/**'] }),
@@ -517,6 +518,61 @@ test('taking a capability out: what is left without a user, what is still used a
   assert.deepEqual([o.shared.map((x) => [x.file, x.functions]), ids(o.restsOn)], [[['shop/src/till.js', ['offer', 'main:offer']], ['shop/src/web.js', ['a']]], []]);
   // an unknown one, none, and a product without a list
   assert.deepEqual([run(fx.dir, 'retire', '--by-capability', 'gone').code, run(fx.dir, 'retire', '--by-capability').code, json(repo({ 'a.js': '' }).dir, 'retire', '--by-capability', 'x').error], [1, 2, 'no-capabilities']);
+});
+
+// a hand-over written as two texts, one of them in the folder of a skill that stays; and everything that speaks of it
+const HAND = (more = {}) => ({
+  '.claude-plugin/plugin.json': '{"name":"shop","version":"1.0.0"}',
+  'skills/pass/SKILL.md': '---\nname: pass\n---\n# Pass\nWhat `/shop:sprint --baker` packs. See ../sprint/references/bakers.md.\n',
+  'skills/sprint/references/bakers.md': '# Bakers\n`/shop:sprint --baker` packs for them.\n',
+  'skills/sprint/SKILL.md': '# Sprint\nPlan it.\n\n## Pack for another (`--baker`)\n\nRead references/bakers.md first.\n\nThen pack.\n\n## Close\nDone.\n',
+  'skills/glossary/SKILL.md': '# Words\n', 'skills/join/SKILL.md': '# Join\nWe pass it on.\n',
+  'docs/guide.md': '# Guide\n\n| skill | what |\n|---|---|\n| `/shop:pass` | packs |\n| `/shop:join` | joins |\n\nWe pass a baker the bread.\n',
+  'scripts/skills.test.js': "const NAMES = ['glossary', 'join', 'pass'];\ncheck(NAMES, () => {\n  const text = read('skills/sprint/references/bakers.md');\n  check(text);\n});\n",
+  'scripts/start.js': "const args = { '--baker': 1 };\nfunction pass(x) {\n  return x;\n}\nmodule.exports = { pass, args };\n",
+  '.delivery/glossary.md': '- pass: `/shop:pass` hands over\n',
+  '.delivery/initiatives/ovens/architecture.md': '| file | what |\n|---|---|\n| `skills/pass/SKILL.md` | extended with ovens |\n| `skills/join/SKILL.md` | read only |\n',
+  '.delivery/initiatives/ovens/stories/1.md': '---\nid: 1\nepic: ovens\nstatus: ready\n---\nAdd to `/shop:pass`.\n',
+  '.delivery/reviews/a.md': 'We read skills/pass/SKILL.md.\n',
+  '.delivery/features.json': JSON.stringify({ capabilities: [{ id: 'hand', name: 'Another baker can bake it', anchors: ['skills/pass/**', 'skills/sprint/references/bakers.md', 'skills/sprint/SKILL.md'] }, { id: 'plan', name: 'You plan', anchors: ['skills/sprint/SKILL.md', 'skills/glossary/**', 'skills/join/**', 'scripts/start.js'] }], shared: { anchors: ['docs/**'] }, proving: { anchors: ['scripts/skills.test.js'] }, none: ['.delivery/**', '.claude-plugin/**'] }, null, 2), ...more });
+
+test('taking a capability out: what only names a file is a line to edit, with its place, and holds nothing', () => {
+  const fx = repo(HAND()); const r = json(fx.dir, 'retire', '--by-capability', 'hand');
+  assert.deepEqual([r.goes.map((x) => x.file), r.held, r.restsOn], [['skills/pass/SKILL.md', 'skills/sprint/references/bakers.md'], [], []]);
+  const at = Object.fromEntries(r.edits.map((e) => [e.file, [e.kind, ...e.places.map((p) => `${p.line}-${p.end}`)]]));
+  // the option only what goes tells about, to the end of its section; a name in a list of its neighbours; what a test reads
+  assert.deepEqual(at['skills/sprint/SKILL.md'], ['shared', '4-8']);
+  assert.deepEqual([at['docs/guide.md'], at['scripts/skills.test.js']], [['text', '5-5'], ['test', '1-1', '3-4']]);
+  assert.deepEqual([at['.delivery/features.json'][0], Object.keys(at).length], ['list', 4]);
+  const entry = HAND()['.delivery/features.json'].split('\n'); const [a, b] = at['.delivery/features.json'][1].split('-').map(Number);
+  assert.match(entry.slice(a - 1, b).join('\n'), /^\s*\{\s*"id": "hand"[\s\S]*\},?$/, 'its own entry in the list');
+  // the same word that means another thing is counted, and named by no line
+  const { out } = run(fx.dir, 'retire', '--by-capability', 'hand');
+  assert.doesNotMatch(out.slice(out.indexOf('\nB.')), /scripts\/start\.js|skills\/join/);
+  assert.match(out, /its name or its folder's stands as a word in \d+ more, which may be another thing \(--all names them\)|not told whether it means this file/);
+  // running code that opens the text, or loads it by a list, holds it
+  const open = (text) => json(repo(HAND({ 'scripts/start.js': text })).dir, 'retire', '--by-capability', 'hand').held.map((x) => `${x.file} <- ${x.users[0].file}:${x.users[0].line}`);
+  assert.deepEqual(open(`const fs = ${REQ}('fs');\nconst path = ${REQ}('path');\nmodule.exports = () => fs.readFileSync(path.join(__dirname, '../skills/pass/SKILL.md'));\n`), ['skills/pass/SKILL.md <- scripts/start.js:3']);
+  assert.deepEqual(open("// see skills/pass/SKILL.md\nmodule.exports = {};\n"), [], 'a comment is no use');
+});
+
+test('documents about the product use nothing: told once, and an open plan that changes what goes stands out', () => {
+  const fx = repo(HAND()); const r = json(fx.dir, 'retire', '--by-capability', 'hand');
+  assert.deepEqual([...new Set(r.records.map((x) => x.file))].sort(), ['.delivery/glossary.md', '.delivery/initiatives/ovens/architecture.md', '.delivery/initiatives/ovens/stories/1.md', '.delivery/reviews/a.md']);
+  assert.deepEqual(r.open.map((o) => [o.plan, `${o.file}:${o.line}`, o.of, o.open, o.stories]), [['ovens', '.delivery/initiatives/ovens/architecture.md:3', 'skills/pass/SKILL.md', 1, 1]]);
+  const { out } = run(fx.dir, 'retire', '--by-capability', 'hand');
+  assert.match(out, /\nD\. Told once, not as users: [^\n]*\(4\): [^\n]*\n {3}STILL OPEN: the plan ovens \(1 of its 1 stories not finished\) means to change skills\/pass\/SKILL\.md/);
+  assert.match(run(fx.dir, 'retire', '--by-capability', 'hand', '--all').out, /\n {3}\.delivery\/reviews\/a\.md:1\n/);
+  // a plan whose stories are all finished is not open
+  const done = json(repo(HAND({ '.delivery/initiatives/ovens/stories/1.md': '---\nid: 1\nepic: ovens\nstatus: done\n---\n' })).dir, 'retire', '--by-capability', 'hand');
+  assert.deepEqual(done.open, []);
+  // and in the other answers: a review that names a file keeps nothing off the list of what nobody names, rests on nothing and may use nothing
+  const lone = { 'src/lone.js': 'exports.x = () => 1;\n', '.delivery/reviews/b.md': 'We read src/lone.js.\n', '.delivery/features.json': JSON.stringify({ capabilities: [{ id: 'a', name: 'A', anchors: ['src/lone.js'] }], none: ['.delivery/**'] }) };
+  const all = json(repo(lone).dir, 'capabilities').unnamed;
+  assert.deepEqual([all.files, all.check], [['src/lone.js'], []]);
+  // the same text outside the product's papers is somebody who names it
+  assert.deepEqual(json(repo({ ...lone, '.delivery/reviews/b.md': '', 'NOTES.md': 'Run src/lone.js.\n' }).dir, 'capabilities').unnamed.files, []);
+  assert.deepEqual(json(repo(lone).dir, 'relations').relations || [], []);
 });
 
 test('code that no code, no test and no text uses or names today, as information', () => {
@@ -635,13 +691,15 @@ const R1 = 'src/rep/report.js';
 const left = (files, file = R1) => {
   const { dir } = repo(SMALL(files));
   const r = json(dir, 'retire', '--by-capability', 'rep'); const all = json(dir, 'capabilities').unnamed;
-  const of = (k) => r[k].filter((x) => x.file === file)[0];
-  return { in: ['unnamed', 'check', 'stillUsed'].filter(of).join(), today: all.files.includes(file), fns: all.functions.filter((x) => x.file === file).map((x) => x.name), by: ((of('check') || {}).by || (of('stillUsed') || {}).users || []).map((x) => `${x.file}:${x.line}`), how: ((of('check') || {}).by || []).map((x) => x.how).join('; '), r, dir };
+  // three answers for a file: running code of what stays holds it; it goes, and something names it or may load it; it goes
+  const held = r.held.find((x) => x.file === file); const goes = r.goes.find((x) => x.file === file);
+  const says = goes ? [...goes.named.map((x) => [x, 'names it']), ...goes.perhaps.map((x) => [`${x.file}:${x.line}`, x.how]), ...(goes.note ? [[`${file}:null`, goes.note]] : [])] : [];
+  return { in: held ? 'held' : !goes ? '' : says.length ? 'check' : 'alone', today: all.files.includes(file), fns: all.functions.filter((x) => x.file === file).map((x) => x.name), by: held ? held.users.map((x) => `${x.file}:${x.line}`) : says.map(([at]) => at), how: says.map(([, how]) => how).join('; '), r, dir };
 };
 
 test('the first list holds a file only where nothing we can read names it, in any file of the commit, and both commands agree', () => {
   const alone = left({ [R1]: RUN });
-  assert.deepEqual([alone.in, alone.today], ['unnamed', true], 'nobody at all');
+  assert.deepEqual([alone.in, alone.today], ['alone', true], 'nobody at all');
   const named = {
     'a script with no ending': { 'ops/tool': '#!/bin/sh\nexec node "$(dirname "$0")/../src/rep/report.js"\n' },
     'a hook of git': { '.husky/pre-commit': 'node src/rep/report.js\n' },
@@ -658,24 +716,24 @@ test('the first list holds a file only where nothing we can read names it, in an
   };
   for (const [what, files] of Object.entries(named)) {
     const x = left({ [R1]: RUN, ...files });
-    assert.deepEqual([x.in === 'unnamed', x.today, x.fns], [false, false, []], what);
+    assert.deepEqual([x.in === 'alone', x.today, x.fns], [false, false, []], what);
     assert.match(x.by[0], new RegExp(`^${Object.keys(files)[0].replace(/[.\\]/g, '\\$&')}:\\d+$`), `${what}: the file and the line`);
   }
   // an agent by its bare name, a role by an id in a list, a skill by its folder
-  for (const [file, text] of [['agents/user-guide.md', 'Start the user-guide agent.\n'], ['agents/user-guide.md', 'Start `shop:user-guide`.\n'], ['roles/till-clerk.md', "const ROLES = ['till-clerk'];\n"]]) assert.notEqual(left({ [file]: '# x\n', 'src/other/n.md': text }, file).in, 'unnamed', text);
-  // after a sign written as an escape; and in a file of bytes, where a short name is chance
-  for (const text of ['{"run":"set -e\\nreport.js"}', '{"u":"https://x.example/?f=src%2Frep%2Freport.js"}']) { const x = left({ [R1]: RUN, 'ops/a.json': text }); assert.deepEqual([x.in, x.by], ['stillUsed', ['ops/a.json:1']], text); }
-  assert.deepEqual(['src/rep/zeta.js', 'src/rep/zet.js'].map((f) => left({ [f]: RUN, 'ops/a.bin': `\0\u0001 ${path.basename(f, '.js')} \0` }, f).in), ['unnamed', 'unnamed']);
+  for (const [file, text] of [['agents/user-guide.md', 'Start the user-guide agent.\n'], ['agents/user-guide.md', 'Start `shop:user-guide`.\n'], ['roles/till-clerk.md', "const ROLES = ['till-clerk'];\n"]]) assert.notEqual(left({ [file]: '# x\n', 'src/other/n.md': text }, file).in, 'alone', text);
+  // after a sign written as an escape, a command in a list starts it, and an address only names it; and in a file of bytes a short name is chance
+  for (const [text, where] of [['{"run":"set -e\\nreport.js"}', 'held'], ['{"u":"https://x.example/?f=src%2Frep%2Freport.js"}', 'check']]) { const x = left({ [R1]: RUN, 'ops/a.json': text }); assert.deepEqual([x.in, x.by], [where, ['ops/a.json:1']], text); }
+  assert.deepEqual(['src/rep/zeta.js', 'src/rep/zet.js'].map((f) => left({ [f]: RUN, 'ops/a.bin': `\0\u0001 ${path.basename(f, '.js')} \0` }, f).in), ['alone', 'alone']);
   assert.equal(left({ [R1]: RUN, 'ops/a.bin': '\0\u0001 report \0' }).in, 'check');
   // a longer word that holds the name is another name
-  assert.equal(left({ [R1]: RUN, 'src/other/n.md': 'a reporter, my-report and report-all\n' }).in, 'unnamed');
-  assert.equal(left({ 'src/rep/tax.old.js': RUN, 'src/other/n.md': 'the tax.older rule\n' }, 'src/rep/tax.old.js').in, 'unnamed');
+  assert.equal(left({ [R1]: RUN, 'src/other/n.md': 'a reporter, my-report and report-all\n' }).in, 'alone');
+  assert.equal(left({ 'src/rep/tax.old.js': RUN, 'src/other/n.md': 'the tax.older rule\n' }, 'src/rep/tax.old.js').in, 'alone');
   // what no search can open is said, and the limits stand beside the list
   const fx = repo(SMALL({ [R1]: RUN }));
   fx.g('update-index', '--add', '--cacheinfo', `160000,${fx.base},vendor/other`); fx.g('commit', '-q', '-m', 'x');
-  assert.match(run(fx.dir, 'capabilities').out, /today nothing we can read names it or its folder \(searched by name: every file at the commit, but 1 that cannot be searched \(vendor\/other\); not other repositories[^\n]*\)\n[^\n]*deletes nothing[^\n]*\n {2}files \(2\):\n {4}src\/app\.js\n {4}src\/rep\/report\.js\n/);
+  assert.match(run(fx.dir, 'capabilities').out, /today nothing we can read names it or its folder \(searched by name: every file at the commit, but 1 that cannot be searched \(vendor\/other\); plans, stories, reviews and the glossary are about the product and use nothing; not other repositories[^\n]*\)\n[^\n]*deletes nothing[^\n]*\n {2}files \(2\):\n {4}src\/app\.js\n {4}src\/rep\/report\.js\n/);
   const { out } = run(fx.dir, 'retire', '--by-capability', 'rep');
-  assert.match(out, /1\. Only its own, and nothing we can read names it or its folder \(1\)\n {3}src\/rep\/report\.js\n {3}A file may still be loaded in ways this cannot read\. This deletes nothing[^\n]*\n2\. [^\n]*check each before deleting \(0\): none\n[\s\S]*but 1 that cannot be searched/);
+  assert.match(out, /\nA\. Goes: [^\n]* \(1\)\n {3}src\/rep\/report\.js, nothing we can read names it\n {3}A file may still be loaded in ways this cannot read\. This deletes nothing[^\n]*\nB\. [\s\S]*but 1 that cannot be searched/);
   assert.doesNotMatch(out + run(fx.dir, 'capabilities').out, /nothing (?:else )?uses|orphan|candidate/);
 });
 
@@ -690,22 +748,22 @@ test('one rule: a file is to be checked where any file of the commit names a fol
   }
   // the path of one other thing in the folder, or a longer word, does not name the folder
   const one = { [R1]: RUN, 'src/rep/data.csv': 'a\n', 'src/rep/z.js': RUN };
-  for (const t of ['src/rep/data.csv', 'src/rep/data', 'src/rep/data.csv.', 'a-rep', 'reps']) assert.equal(left({ ...one, 'jobs.json': `{"load":["${t}"]}` }).in, 'unnamed', t);
+  for (const t of ['src/rep/data.csv', 'src/rep/data', 'src/rep/data.csv.', 'a-rep', 'reps']) assert.equal(left({ ...one, 'jobs.json': `{"load":["${t}"]}` }).in, 'alone', t);
   // a path that goes on to the start of a name, or to nothing that stands there, names the folder
   for (const [f, t] of [['jobs.json', '"src/rep/unit-*.js"'], ['jobs.json', '"src/rep/z*.js"'], ['ops/run.sh', 'node src/rep/repor?.js'], ['.github/workflows/a.yml', 'run: for f in src/rep/0*.sql; do x $f; done'], ['web/A.vue', '<script>load(`src/rep/z-${k}.js`)</script>'], ['src/other/n.js', "load('src/rep/z' + k + '.js');"], ['jobs.json', '"src/rep/gone.js"'], ['jobs.json', '"rep/gone.js"']]) {
     const x = left({ ...one, [f]: `${t}\n` }); assert.deepEqual([x.in, x.today, x.by[0]], ['check', false, `${f}:1`], t); assert.match(x.how, /names its folder rep/, t);
   }
   // of two folders with one name, the one given with its parent that has no such thing is named, and not the other
   const twin = (t) => left({ [R1]: RUN, 'src/other/rep/z.js': RUN, 'jobs.json': `"${t}"\n` }).in;
-  assert.deepEqual([twin('src/rep/z.js'), twin('src/other/rep/z.js')], ['check', 'unnamed']);
+  assert.deepEqual([twin('src/rep/z.js'), twin('src/other/rep/z.js')], ['check', 'alone']);
   // its own folder handed over whole, by the index beside it that stays; a path from there to one file is none
   const beside = (t) => { const x = left({ [R1]: RUN, 'src/rep/index.js': `${t}\n`, 'src/app.js': `${REQ}('./rep/index.js');\n` }); return [x.in, x.today, x.by[0]]; };
   for (const t of ['all(__dirname);', 'all({ dirname: __dirname });', `for (const f of ${REQ}('fs').readdirSync(__dirname)) go(f);`, 'const at = __dirname;\nwalk(at);']) assert.deepEqual(beside(t), ['check', false, 'src/rep/index.js:1'], t);
   assert.equal(left({ [R1]: RUN, 'start.js': 'walk(__dirname);\n' }).by[0], 'start.js:1', 'the root holds every file');
-  assert.deepEqual(beside(`const path = ${REQ}('path');\nmodule.exports = [path.join(__dirname, 'x.csv'), path.dirname(__dirname)];`), ['unnamed', true, undefined]);
+  assert.deepEqual(beside(`const path = ${REQ}('path');\nmodule.exports = [path.join(__dirname, 'x.csv'), path.dirname(__dirname)];`), ['alone', true, undefined]);
   // by its place: a short list
   for (const [f, text] of [['src/rep/all.d.ts', 'declare const X: number;\n'], ['src/rep/__mocks__/zzz.js', RUN], ['src/rep/management/commands/zzz.py', 'x = 1\n'], ['src/rep/migrations/zzz.py', 'x = 1\n']]) assert.match(left({ [f]: text }, f).how, /its framework loads it by its place/, f);
-  assert.deepEqual([{}, { 'tsconfig.json': '{}' }].map((more) => left({ 'src/rep/zzz.ts': 'interface Window { x: number }\n', ...more }, 'src/rep/zzz.ts').in), ['unnamed', 'check']);
+  assert.deepEqual([{}, { 'tsconfig.json': '{}' }].map((more) => left({ 'src/rep/zzz.ts': 'interface Window { x: number }\n', ...more }, 'src/rep/zzz.ts').in), ['alone', 'check']);
 });
 
 test('the first list holds nothing that may be loaded by a name made at run time, by its place, or by hand', () => {
@@ -723,12 +781,13 @@ test('the first list holds nothing that may be loaded by a name made at run time
     const x = left({ [R1]: RUN, 'src/app.js': text });
     assert.deepEqual([x.in, x.today, x.by[0].split(':')[0]], ['check', false, 'src/app.js'], what);
     assert.match(x.how, /may load it by a name made at run time/, what);
+    assert.match(run(x.dir, 'retire', '--by-capability', 'rep').out, /\n {6}check first: src\/app\.js:\d+ may load any file of its folder/, what);
   }
   assert.equal(left({ 'src/rep/job.py': 'x = 1\n', 'src/other/a.py': 'import importlib\ndef go(n):\n  return importlib.import_module("src.rep." + n)\n' }, 'src/rep/job.py').in, 'check');
   assert.equal(left({ 'src/rep/job.sh': 'x=1\n', 'ops/run.sh': 'for n in a b; do\n  bash src/rep/$n.sh\ndone\n' }, 'src/rep/job.sh').by[0], 'ops/run.sh:2');
   // a name of which nothing can be told: the folder of the file that loads it, and no other
   const blind = `module.exports = (n) => ${REQ}(n);\n`;
-  assert.deepEqual([left({ 'src/rep/a.js': RUN, 'src/other/x.js': blind }, 'src/rep/a.js').in, left({ 'src/other/deep/x.js': blind, [R1]: RUN }).in], ['unnamed', 'unnamed']);
+  assert.deepEqual([left({ 'src/rep/a.js': RUN, 'src/other/x.js': blind }, 'src/rep/a.js').in, left({ 'src/other/deep/x.js': blind, [R1]: RUN }).in], ['alone', 'alone']);
   const near = json(repo(SMALL({ 'src/other/x.js': blind, 'src/other/zzz.js': RUN })).dir, 'capabilities').unnamed;
   assert.deepEqual([near.files.includes('src/other/zzz.js'), near.check.some((x) => x.file === 'src/other/zzz.js')], [false, true]);
   // what a test loads so is no part of the product; a variable that is given a value again is no constant
@@ -738,10 +797,10 @@ test('the first list holds nothing that may be loaded by a name made at run time
   assert.deepEqual([at({ 'src/other/w.js': walk('') }), at({ 'src/other/w.js': walk('if (process.env.P) at = process.env.P;\n') })], [true, false]);
   // a path put together in full is a use, and says so; a plain call named join or resolve is none
   const full = left({ 'src/rep/data.csv': 'a\n', 'src/app.js': `const path = ${REQ}('path');\nmodule.exports = (root) => path.join(root, 'rep', 'data.csv');\n` }, 'src/rep/data.csv');
-  assert.deepEqual([full.in, full.by], ['stillUsed', ['src/app.js:2']]);
+  assert.deepEqual([full.in, full.by], ['held', ['src/app.js:2']]);
   const pieces = left({ 'src/rep/data.csv': 'a\n', 'src/app.js': `const path = ${REQ}('path');\nmodule.exports = () => path.join(__dirname, 'rep', 'data' + '.csv');\n` }, 'src/rep/data.csv');
-  assert.deepEqual([pieces.in, pieces.by], ['stillUsed', ['src/app.js:2']], 'no word of the text is its whole name');
-  assert.equal(left({ [R1]: RUN, 'src/rep/more.js': 'const f = (a, x) => new Promise((resolve) => resolve(a.join(x)));\nmodule.exports = { f };\n' }).in, 'unnamed');
+  assert.deepEqual([pieces.in, pieces.by], ['held', ['src/app.js:2']], 'no word of the text is its whole name');
+  assert.equal(left({ [R1]: RUN, 'src/rep/more.js': 'const f = (a, x) => new Promise((resolve) => resolve(a.join(x)));\nmodule.exports = { f };\n' }).in, 'alone');
   const plain = json(repo(SMALL({ 'src/other/zzz.js': RUN, 'src/other/more.js': 'const f = (a, x) => new Promise((resolve) => resolve(a.join(x)));\nmodule.exports = { f };\n' })).dir, 'capabilities').unnamed;
   assert.equal(plain.files.includes('src/other/zzz.js'), true);
   // by its place, by hand, or with no name at all
@@ -757,11 +816,11 @@ test('what stays keeps what it uses, and a function is not listed where its file
   for (const parts of [['src/both.js#one'], ['src/both.js#one', 'src/both.js#run']]) {
     const list = JSON.parse(SMALL(both)['.delivery/features.json']); list.capabilities[2].anchors = []; list.capabilities[0].anchors.push(...parts);
     const x = json(repo({ ...SMALL(both), '.delivery/features.json': JSON.stringify(list) }).dir, 'retire', '--by-capability', 'rep');
-    assert.deepEqual([x.unnamed, x.stillUsed.map((y) => [y.file, y.users.map((u) => `${u.file}:${u.line}`)])], [[], [[R1, ['src/both.js:1']]]], parts.join());
+    assert.deepEqual([x.goes, x.held.map((y) => [y.file, y.users.map((u) => `${u.file}:${u.line}`)])], [[], [[R1, ['src/both.js:1']]]], parts.join());
   }
-  // a file only named somewhere may stay, with the helper it loads; and its test
-  const y = left({ 'src/rep/main.js': `${REQ}('./helper.js').go();\n`, 'src/rep/helper.js': 'exports.go = () => 1;\n', 'src/rep/helper.test.js': `${REQ}('./helper.js');\n`, 'README.md': 'See main.js.\n' }, 'src/rep/helper.js');
-  assert.deepEqual([y.in, y.by, y.r.check.map((z) => z.file)], ['stillUsed', ['src/rep/main.js:1'], ['src/rep/main.js', 'src/rep/helper.test.js']]);
+  // a text that only names a file holds nothing: it goes with the helper it loads. Code that runs it holds both, and the test
+  const chain = (more) => { const y = left({ 'src/rep/main.js': `${REQ}('./helper.js').go();\n`, 'src/rep/helper.js': 'exports.go = () => 1;\n', 'src/rep/helper.test.js': `${REQ}('./helper.js');\n`, ...more }, 'src/rep/helper.js'); return [y.in, y.by, y.r.goes.length, y.r.held.length]; };
+  assert.deepEqual([chain({ 'README.md': 'See main.js.\n' }), chain({ 'src/app.js': `${REQ}('./rep/main.js');\n` })], [['alone', [], 3, 0], ['held', ['src/rep/main.js:1'], 0, 3]]);
   // functions: started by a command, taken whole, named anywhere; and one that is truly alone
   const two = 'function one() {\n  return 1;\n}\nfunction lonely() {\n  return 2;\n}\nmodule.exports = { one, lonely };\n';
   const fns = (files) => left({ [R1]: two, ...files }).fns;

@@ -986,7 +986,7 @@ is one knot, every change then reaches the same features. The map by capability 
 - **`map.js capabilities`** lists them with their files and tests, then the files nobody claims, the patterns that match
   nothing, the listed tests that use none of their capability's files, the files of several capabilities, and,
   for information, code files where nothing we can read names the file or its folder, and exported functions that nothing
-  we can read uses or names, by the search described under `retire` below, with its limits printed beside them. A file on
+  we can read uses or names, by the search described below, with its limits printed beside them. A file on
   that list may still be loaded in ways the tool cannot read: it is no advice to delete. `--check`
   exits 1 on a file or a rest of a file nobody claims, a file or function pattern that matches nothing, or a mistake in
   the list; never on a file or function that nothing names.
@@ -1061,25 +1061,38 @@ is one knot, every change then reaches the same features. The map by capability 
   A diff is read with the list at its base, so that a change cannot take a file out of its own answer; what the change adds
   is read with the list at its head. The answer names both commits.
 - **`map.js relations`** says which capability rests on which, one step, and how many use each shared file.
-- **`map.js retire --by-capability <id>`** says what would have no user left without a capability, at a named commit: its
-  own files and tests where nothing we can read names the file or its folder; its own files with no user found that are
-  named, whose folder is named, or that may be loaded, each to be checked before deleting; its own files that are still used, with
-  each user's file and line; functions on shared ground with no user we can read but its code; the files it shares, which
-  stay; the capabilities that would break; and what was not seen. It deletes nothing and does not say whether people
-  still use the feature.
-  - **The search**, one and the same for `retire` and `capabilities`, reads every file at the commit, also those no rule
-    reads. One rule: a file is to be checked first whenever any file names it, with or without its ending, or names a folder
-    it stands in, in a text or a pattern (`src/rep/*.js`, `src/rep/z-${k}.js`, `cd rep`). Only a path that goes on to
-    something that stands in that folder at the commit names that and not the folder. A common word that is also such a name counts. So does
-    a file that lies where files are loaded by their place: a short list (a workflow, a skill, a page of a web framework,
-    `*.d.ts`, a TypeScript file under a `tsconfig.json`, `__mocks__`, migrations, a framework's commands), and no more
-    than that. So does a program somebody may start by hand, a file whose language uses it with no name we can read, one
-    that a path put together at run time is seen to reach, and a test of something that stays. What uses a file that must
-    stay keeps that file too.
+- **`map.js retire --by-capability <id>`** says what taking a capability out comes to, at a named commit. One rule: a file
+  is held only by **running code of something that stays**. Its own files and tests do not hold it, and neither does a
+  text, a test or a list that only names it: each of those is a line to edit. It answers in five parts:
+  - **A. Goes.** Its files and tests that no such code is seen to use, and functions on shared ground that only they use.
+    Beside each file stands what to look at before deleting: that something loads it by its place, that somebody may start
+    it by hand, the code that may load any file of its folder by a name made at run time, and how often its name
+    stands as a word that may be another thing. `--all` names those.
+  - **B. Only with these edits.** Each file and line that names what goes: its section in a file it shares, the option of a
+    command that only it tells about, a text, a test, a comment, a list, and its own entry in the list of capabilities.
+  - **C. Breaks if it goes.** The capabilities whose code uses it, with file and line, one step; then its files and
+    functions that stay until that code is changed, with the lines to edit should they go too.
+  - **D. Told once, not as users.** Plans, stories, reviews and the glossary that name it, counted. A plan that still has
+    unfinished stories and says in a table of files that it changes one of these stands out by name.
+  - **E. Not seen.** What the search does not cover, and lines that tell of the capability with no name to find.
+
+  A name counts as this file's where its path says so, where no other file has that name, or where it stands in a list of
+  its neighbours. It deletes nothing and does not say whether people still use the feature. A file under A may still be
+  loaded in ways this cannot read, and taking it out is the owner's decision.
+- **Documents about the product use nothing**, in all four commands: a plan, a story, a review, a decision, the
+  glossary, the change log, by the folder or the name they have (`.delivery/`, `docs/plans/` and the like). One that the list
+  gives to a capability is part of the product and counts.
+- **The search by name** behind `retire`, and behind the code that `capabilities` says nothing names, reads every file at the
+  commit, also those no rule reads.
+  - `capabilities` leaves a file off that list whenever anything but such a document names it, with or without its
+    ending, or names a folder it stands in, in a text or a pattern (`src/rep/*.js`, `src/rep/z-${k}.js`, `cd rep`). Only a
+    path that goes on to something that stands in that folder at the commit names that and not the folder. A common word
+    that is also such a name counts. So does a file that lies where files are loaded by their place: a short list (a
+    workflow, a skill, a page of a web framework, `*.d.ts`, a TypeScript file under a `tsconfig.json`, `__mocks__`,
+    migrations, a framework's commands), and no more than that. So does a program somebody may start by hand, a file whose
+    language uses it with no name we can read, and one that a path put together at run time is seen to reach.
   - A function on shared ground is listed only where no other text holds its name, but for files that load it by that name,
     and where its own file does not read its exports by a computed name.
-  - So the first list is nearly always empty. That is the intent: somebody may delete on it, and a file on it may still be
-    loaded in ways this cannot read. The second list gives the reason, with file and line, to look at.
 - **A product without the list** is told so, and the command exits 1. It never answers that nothing is affected.
 - `--register <file>` reads the list from that file and not from the commit or the project, for an old commit or a
   draft. It is read as the product's form, with its own names.

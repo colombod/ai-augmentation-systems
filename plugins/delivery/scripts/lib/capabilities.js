@@ -422,7 +422,7 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
   // is told; of the words that may be chance and of its folder's name, the first and how many. What may load by a name
   // made at run time is told once for the answer, with the changed files it may load
   const inString = (map, x) => { if (C.langOf(x.file) !== 'js' || map.texts[x.file] === undefined) return true; const m = (map === base ? lookBase : lookHead).mask(x.file); return !m.ok || m.code[x.index] === '\u0001'; };
-  const idle = (f) => { const x = where(f); return isTest(f) || x.kind === 'none' || (!x.owners.length && C.langOf(f) === 'doc') || x.kind.endsWith('test') || (x.owners.length > 0 && x.owners.every((o) => changed.has(o))); };
+  const idle = (f) => { const x = where(f); return isTest(f) || (W.isRecord(f) && !['own', 'shared'].includes(x.kind)) || x.kind === 'none' || (!x.owners.length && C.langOf(f) === 'doc') || x.kind.endsWith('test') || (x.owners.length > 0 && x.owners.every((o) => changed.has(o))); };
   const mayUse = []; const mayLoad = new Map();
   const unsure = (map, l) => {
     if (!l.length) return;
@@ -536,7 +536,7 @@ function relations(map, cmp) {
     });
   };
   for (const [from, es] of map.edges) {
-    if (isTest(from) || !place.get(from).owners.length) continue;
+    if (isTest(from) || !place.get(from).owners.length || (W.isRecord(from) && !place.get(from).whole.length)) continue;
     for (const e of es) {
       // a command a prompt or a settings file names is a tie; a document it names is not
       if (e.kind === 'mention' && !isCode(e.to)) continue;
@@ -605,7 +605,7 @@ function main(o, repo, write, { storyPaths, readText, cwd = process.cwd(), env =
     }
     if (o.cmd === 'retire') {
       const R = require('./capability-retire.js');
-      const r = R.retire(head, h, o.paths[0]);
+      const r = R.retire(head, h, o.paths[0], { register: outside ? null : readRegister(head).path });
       if (r.error) { write(say(r) || `map.js: refused: ${r.error}\n`); return 1; }
       write(say({ register: h.where, ...r, always: STANDING }) || R.text(r, { list: listLine(h), all: o.all, few, always: STANDING }));
       return 0;

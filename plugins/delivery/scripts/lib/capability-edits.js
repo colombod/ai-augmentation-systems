@@ -1,0 +1,214 @@
+// scripts/lib/capability-edits.js — who holds a file of a capability that is taken out, and which lines would have to be
+// edited, for lib/capability-retire.js. The rule is the Product Manager's: a use holds a file only when it is running code
+// of something that stays. The capability's own files and tests do not, and a text or a test that only names the file does
+// not either: that is a line to edit. A plan, a story, a review or the glossary (W.isRecord) is told once, as a mention.
+//
+// A name is taken as this file's where its path says so, where no other file has that name, or where it stands in a list of
+// its neighbours (`handoff` beside `glossary` and `join`, three skills). Else it is a word that may be another thing:
+// counted and said beside the file, and not told as a user.
+const path = require('path');
+const C = require('./codemap.js');
+const N = require('./code-names.js');
+const S = require('./services.js');
+const W = require('./named-by.js');
+
+const uniq = (l) => [...new Set(l)];
+const isDoc = (f) => (C.langOf(f) === 'doc' && !/\.html?$/i.test(f)) || /\.adoc$/i.test(f); // a web page runs what it loads
+const TEST_NAME = /\.(?:test|spec)\.[cm]?[jt]sx?$|(^|\/)(?:test_[^/]*|[^/]*_test)\.\w+$/;
+// a settings file that some program runs commands from; any other JSON is a list, read by code that is judged itself
+const RUN_LIST = /(^|\/)(?:package\.json|hooks\.json|settings(?:\.local)?\.json|\.mcp\.json|\.claude-plugin\/[^/]*\.json|(?:tasks|launch|crontab|vercel)\.json)$/;
+// a file whose own name says nothing: it is called by its folder, as a skill is
+const FOLDERS = /^(?:SKILL\.md|README(?:\.\w+)?|index\.\w+|__init__\.py|__main__\.py|mod\.rs)$/;
+const esc = (s) => s.replace(/[.$*+?^{}()|[\]\\]/g, '\\$&');
+
+// What stays and runs: code, a script, a compose or a unit file, a page of a framework, anything no rule here reads. A
+// text, a test and a list kept as JSON do not run by themselves
+const runs = (map, f, isTest) => !isTest(f) && !TEST_NAME.test(f) && !isDoc(f) && !W.isRegister(f) && (!/\.jsonc?$/.test(f) || RUN_LIST.test(f)) && !/\.(?:csv|svg|png|jpe?g|gif|ico|lock|snap)$/i.test(f);
+
+// the unbroken path around text[a, b): { run, at }, without what a variable stands for
+function pathAt(text, a, b) {
+  let i = a; let k = b; const ok = /[\w@.\/-]/;
+  while (i > 0 && ok.test(text[i - 1])) i--;
+  while (k < text.length && ok.test(text[k])) k++;
+  return text.slice(i, k).replace(/[./]+$/, '');
+}
+
+// Tells of one place where a file's name stands whether it means the file: 'path' or 'name' where it does, null where the word may
+// be another thing, false where it is another file
+function meaning(map) {
+  const bases = new Map(); const ends = new Map(); const kids = new Map(); const put = (m, k, v) => { if (!m.has(k)) m.set(k, new Set()); m.get(k).add(v); };
+  const forms = (f) => { const l = [f]; const e = path.posix.extname(f); if (e && path.posix.basename(f) !== e) l.push(f.slice(0, -e.length)); if (/^\.[cm]?tsx?$/.test(e)) l.push(f.slice(0, -e.length) + e.replace('t', 'j').replace('x', '')); if (FOLDERS.test(path.posix.basename(f))) l.push(path.posix.dirname(f)); return l; };
+  for (const f of map.files) {
+    for (const g of forms(f)) { put(bases, path.posix.basename(g), f); put(ends, g, f); }
+    const p = f.split('/'); for (let i = 1; i < p.length; i++) put(kids, p.slice(0, i).join('/'), p[i].replace(/(?!^)\.\w+$/, ''));
+  }
+  const tails = (run) => { const last = path.posix.basename(run); return [...(bases.get(last) || [])].filter((f) => forms(f).some((g) => g === run || g.endsWith(`/${run}`))); };
+  const plugins = map.pluginRoots.map((r) => { try { return [r, JSON.parse(map.texts[path.posix.join(r, '.claude-plugin/plugin.json')]).name]; } catch (err) { return [r, null]; } });
+  return (f, x) => {
+    const text = W.textOf(map, x.file); const base = path.posix.basename(f); const folder = FOLDERS.test(base);
+    const called = folder ? path.posix.dirname(f) : f; const word = path.posix.basename(called).replace(folder ? /$^/ : /(?!^)\.\w+$/, '');
+    const run = pathAt(text, x.index, x.index + word.length); const whole = x.whole && !folder;
+    if (run.includes('/')) {
+      if (/^\.\.?\//.test(run)) { const to = ends.get(path.posix.join(path.posix.dirname(x.file), run)); if (to) return to.has(f) ? 'path' : false; }
+      const tail = run.replace(/^(?:\.{0,2}\/)+/, '');
+      if (tail.includes('/')) { const to = tails(tail); if (to.length) return to.includes(f) ? 'path' : false; if (!whole) return null; }
+    }
+    // a skill, an agent or a command of a plugin, by the plugin's name: /shop:report
+    const before = /([\w-]+):$/.exec(text.slice(Math.max(0, x.index - 60), x.index));
+    if (before) for (const [r, name] of plugins) if (name === before[1] && !/[\w-]/.test(text[x.index + word.length] || '') && (r === '' || f.startsWith(`${r}/`)) && /^(?:skills\/[^/]+\/SKILL\.md|(?:agents|commands)\/.*\.md)$/.test(f.slice(r ? r.length + 1 : 0))) return 'name';
+    if (whole) return (bases.get(path.posix.basename(f)) || new Set([f])).size === 1 ? 'name' : 'several';
+    // a word on its own, marked as a name, beside two of its neighbours marked so too
+    const marked = (w) => new RegExp(`(?:(['"\`])${esc(w)}\\1|(?<=[{,]\\s*)${esc(w)}(?=\\s*:))`);
+    const from = text.lastIndexOf('\n', x.index) + 1; const to = text.indexOf('\n', x.index); const line = text.slice(from, to < 0 ? undefined : to).slice(0, 4000);
+    if (!marked(word).test(line)) return null;
+    if (/[a-z0-9][-_][a-z0-9]|[a-z][A-Z]/.test(word)) return 'name'; // no common word is written so
+    const near = [...(kids.get(path.posix.dirname(called)) || [])].filter((w) => w !== word && w.length > 2 && marked(w).test(line));
+    return near.length > 1 || (/\.jsonc?$/.test(x.file) && !W.isRecord(x.file) && new RegExp(`["']${esc(word)}["']`).test(line)) ? 'name' : null;
+  };
+}
+
+// Where a name stands in code: 'comment', 'path' (a string that is nothing but a path, or a command that starts it),
+// 'words' (a string that tells of it) or 'code'
+function standing(map, look, file, index) {
+  if (C.langOf(file) !== 'js' || map.texts[file] === undefined) {
+    const text = W.textOf(map, file); const line = text.slice(text.lastIndexOf('\n', index) + 1, index);
+    return /^\s*(?:#(?!!)|\/\/|\*|--|<!--)/.test(line) ? 'comment' : 'code';
+  }
+  const text = map.texts[file]; const { code, ok } = look.mask(file); if (!ok) return 'code';
+  if (code[index] !== '\u0001') return /\s/.test(code[index]) ? 'comment' : 'code';
+  let a = index; let b = index; while (code[a - 1] === '\u0001') a--; while (code[b] === '\u0001') b++;
+  const s = text.slice(a, b);
+  return !/\s/.test(s.trim()) || /(?:^|[\s"'`;&|(])(?:node|bun|deno|bash|sh|zsh|python3?|ruby|php|exec|source|npx)\s+(?:-\S+\s+)*\S*$/.test(s.slice(0, index - a)) || (/^\S*\s/.test(text.slice(index, b)) && /^[\w@./-]*$/.test(s.slice(0, index - a))) ? 'path' : 'words';
+}
+
+// whether the string that holds a name at text[index] is that name alone, with or without its ending: lib('print')
+function quoted(text, index, base) {
+  let a = index; while (/[\w@./-]/.test(text[a - 1] || '')) a--;
+  const m = /^(['"`])([\w@./-]*)\1/.exec(text.slice(a - 1, a + 300)); if (!m) return false;
+  const said = path.posix.basename(m[2]); return said === base || said === base.replace(/(?!^)\.\w+$/, '');
+}
+
+// whether a name in any other JSON is there to be started: "run": "node report.js"
+function isCommand(map, file, index) {
+  if (!/\.jsonc?$/.test(file) || RUN_LIST.test(file) || W.isRecord(file) || W.isRegister(file)) return false;
+  const text = W.textOf(map, file); const line = text.slice(text.lastIndexOf('\n', index) + 1, index);
+  return /"(?:run|command|cmd|exec|script|entrypoint)"\s*:\s*\[?[^{}[\]]*$/i.test(line) || /(?:^|[\s"&|;(])(?:node|bun|deno|bash|sh|python3?|ruby|php)\s+[\w@./-]*$/.test(line);
+}
+
+// ---- the lines to edit ----
+
+// the lines of a test, or of any code, that go on using what line n gives a name to: const x = read('it.md')
+function follows(lines, n) {
+  const m = /^(\s*)(?:const|let|var)\s+([\w$]+)\s*=/.exec(lines[n - 1] || ''); if (!m) return [];
+  const out = []; const uses = new RegExp(`(?<![\\w$.])${m[2].replace(/\$/g, '\\$')}(?![\\w$])`);
+  if (!m[1]) return [];
+  for (let k = n; k < lines.length; k++) { const l = lines[k]; if (l.trim() && l.search(/\S/) < m[1].length) break; if (uses.test(l)) out.push(k + 1); }
+  return out;
+}
+const heading = (l) => { const m = /^(#{1,6})\s/.exec(l || ''); return m ? m[1].length : 0; };
+// the last line of the section a heading opens
+function sectionEnd(lines, n) {
+  const d = heading(lines[n - 1]); let k = n; while (k < lines.length && !(heading(lines[k]) && heading(lines[k]) <= d)) k++;
+  while (k > n && !lines[k - 1].trim()) k--;
+  return k;
+}
+const NEAR = 8; // in one section of a text, lines this close are one place to edit
+// [{ line, end, why }] in order, with places that touch, or stand near one another in a text, as one
+function places(lines, l, doc) {
+  const out = [];
+  for (const x of [...l].sort((a, b) => a.line - b.line || b.end - a.end)) {
+    const p = out[out.length - 1];
+    const apart = p && x.line > p.end + 1 && (!doc || x.line - p.end > NEAR || lines.slice(p.end - 1, x.line).some((t) => heading(t) || t.startsWith('|')));
+    if (!p || apart) out.push({ line: x.line, end: x.end, why: [x.why] }); else { p.end = Math.max(p.end, x.end); if (!p.why.includes(x.why)) p.why.push(x.why); }
+  }
+  return out;
+}
+
+// The options of a command that stays which only what goes tells about: `sprint --runner` in a text that goes, where the skill
+// `sprint` is a file it shares. [{ word, option, file }]
+function optionsOf(map, gone, shared) {
+  const out = []; const text = gone.filter(isDoc).map((f) => map.texts[f] || '').join('\n');
+  for (const f of shared.filter(isDoc)) {
+    const base = path.posix.basename(f); const word = FOLDERS.test(base) ? path.posix.basename(path.posix.dirname(f)) : base.replace(/\.\w+$/, '');
+    for (const o of uniq([...text.matchAll(new RegExp(`(?<![\\w-])${esc(word)}[\`"' ]+(--[a-z][\\w-]*)`, 'g'))].map((m) => m[1]))) if (new RegExp(`${esc(o)}(?![\\w-])`).test(map.texts[f] || '')) out.push({ word, option: o, file: f });
+  }
+  return out;
+}
+
+// Every place to edit: [{ file, places: [{ line, end, why }], kind: 'shared' | 'list' | 'test' | 'code' | 'text' }]
+//   named: [{ file, line, of }] what names a file that goes; gone: Set of those files; shared: files the capability has
+//   a part in, which stay; parts: [{ file, line, end, name }] functions of its own in such files; counts(f): whether a
+//   text may be edited, as a record may not
+function edits({ map, id, isTest, named, gone, shared, parts, counts, register }) {
+  const by = new Map(); const put = (file, line, end, why) => { if (!by.has(file)) by.set(file, []); by.get(file).push({ line, end, why }); };
+  const linesOf = (f) => (by.lines = by.lines || new Map()).get(f) || by.lines.set(f, W.textOf(map, f).split('\n')).get(f);
+  const short = (f) => (FOLDERS.test(path.posix.basename(f)) ? path.posix.join(path.posix.basename(path.posix.dirname(f)), path.posix.basename(f)) : path.posix.basename(f));
+  for (const { file, line, of } of named) {
+    const l = linesOf(file); const whole = isDoc(file) && shared.includes(file) && heading(l[line - 1]);
+    put(file, line, whole ? sectionEnd(l, line) : line, `names ${short(of)}`);
+    if (!isDoc(file)) for (const n of follows(l, line)) put(file, n, n, `uses what line ${line} reads`);
+  }
+  for (const { word, option, file: at } of optionsOf(map, [...gone], shared)) {
+    const has = new RegExp(`${esc(option)}(?![\\w-])`); const called = new RegExp(`(?:[\\w-]+:${esc(word)}(?![\\w-])|(?<![\\w-])${esc(word)}[\`"' ]+${esc(option)}(?![\\w-]))`);
+    for (const f of map.files) if (isDoc(f) && !gone.has(f) && (f === at || counts(f)) && has.test(map.texts[f] || '')) linesOf(f).forEach((t, i) => {
+      if (has.test(t) && (f === at || called.test(t))) put(f, i + 1, f === at && heading(t) ? sectionEnd(linesOf(f), i + 1) : i + 1, `${word} ${option}`);
+    });
+  }
+  for (const p of parts) put(p.file, p.line, p.end, `its own part: ${p.name}`);
+  for (const f of map.files.filter((x) => W.isRegister(x) && x === register)) {
+    const { own, more } = inList(map.texts[f] || '', id, map, gone);
+    if (own) put(f, own[0], own[1], 'its own entry');
+    for (const n of more) if (!own || n < own[0] || n > own[1]) put(f, n, n, 'names what goes');
+  }
+  const kind = (f) => (W.isRegister(f) ? 'list' : isTest(f) || TEST_NAME.test(f) ? 'test' : shared.includes(f) ? 'shared' : isDoc(f) || /\.jsonc?$/.test(f) ? 'text' : 'code');
+  const order = ['shared', 'code', 'test', 'text', 'list'];
+  return [...by].map(([file, l]) => ({ file, kind: kind(file), places: places(linesOf(file), l, isDoc(file)) })).sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || (a.file < b.file ? -1 : 1));
+}
+
+// In the list itself: the lines of the capability's entry, and the other lines whose text matches only what goes, or
+// names a file that goes among others
+function inList(text, id, map, gone) {
+  const lines = text.split('\n'); const from = text.search(/"capabilities"\s*:/); const at = from < 0 ? -1 : text.slice(from).search(new RegExp(`"id"\\s*:\\s*"${esc(id)}"`));
+  let own = null;
+  if (at >= 0) {
+    const m = N.mask(text).code; let d = 0; let a = from + at; let b = a;
+    for (; a >= 0; a--) if (m[a] === '}') d++; else if (m[a] === '{' && !d--) break;
+    for (d = 0; b < m.length; b++) if (m[b] === '{') d++; else if (m[b] === '}' && !d--) break;
+    own = [W.lineIn(text, a), W.lineIn(text, b)];
+  }
+  const { globRe } = require('./features.js'); const more = [];
+  lines.forEach((l, i) => {
+    for (const [, s] of l.matchAll(/"((?:[^"\\]|\\.)*)"/g)) {
+      const g = s.split('#')[0]; if (!g.includes('/')) continue;
+      const hit = /\s/.test(g) ? null : g.includes('*') ? map.files.filter((f) => globRe(g).test(f)) : gone.has(g) ? [g] : [];
+      if (hit ? hit.length && hit.every((f) => gone.has(f)) : [...gone].some((f) => new RegExp(`(?<![\\w./-])${esc(f)}(?![\\w/-])`).test(s))) { more.push(i + 1); break; }
+    }
+  });
+  return { own, more };
+}
+
+// ---- the plans that are still open ----
+
+const DONE = /^(?:done|verified|deployed|merged|shipped|released|live|closed|complete[d]?|cut|cancell?ed|superseded|rejected|abandoned|retired|dropped|removed)$/i;
+const CHANGES = /\b(?:extend\w*|modif\w*|chang\w*|add\w*|rewrit\w*|edit\w*|updat\w*|creat\w*|renam\w*|mov\w*)\b/i;
+const LEAVES = /\b(?:untouched|unchanged|read(?:-only| only)?|reference|see)\b/i;
+// The plans and stories that are not finished and say in a table of files that they change one that goes:
+// [{ plan, file, line, of, open, stories }]. records: [{ file, line, of }]
+function openPlans(map, records) {
+  const field = (f, k) => { const m = new RegExp(`^${k}:[ \\t]*["']?([\\w-]+)`, 'm').exec(map.texts[f] || ''); return m ? m[1] : null; };
+  const stories = map.files.filter((f) => /(^|\/)stories\/[^/]+\.md$/.test(f) && W.isRecord(f));
+  const out = new Map();
+  for (const { file, line, of } of records) {
+    const row = W.textOf(map, file).split('\n')[line - 1] || ''; const cells = row.split('|').map((x) => x.trim()); if (!row.trim().startsWith('|') || cells.length < 4) continue;
+    const says = cells.slice(2).join(' '); const word = path.posix.basename(FOLDERS.test(path.posix.basename(of)) ? path.posix.dirname(of) : of);
+    if (!cells[1].includes(word) || !CHANGES.test(says) || (LEAVES.test(says) && says.search(LEAVES) < says.search(CHANGES))) continue;
+    const plan = (/(?:^|\/)initiatives\/([^/]+)\//.exec(file) || [])[1] || field(file, 'epic') || path.posix.basename(file).replace(/\.\w+$/, '');
+    const its = stories.filter((f) => field(f, 'epic') === plan); const left = its.filter((f) => !DONE.test(field(f, 'status') || '') && !field(f, 'superseded_by'));
+    const own = /^(?:>\s*)?\**status:?\**:?[ \t]*["']?([\w-]+)/im.exec(map.texts[file] || '');
+    if (its.length ? !left.length : own && DONE.test(own[1])) continue;
+    const k = `${plan}\0${of}`; if (!out.has(k)) out.set(k, { plan, file, line, of, stories: its.length, open: left.length });
+  }
+  return [...out.values()];
+}
+
+module.exports = { runs, meaning, standing, quoted, isCommand, edits, openPlans, isDoc, TEST_NAME };

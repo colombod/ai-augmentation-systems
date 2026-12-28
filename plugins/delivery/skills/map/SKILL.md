@@ -114,11 +114,11 @@ accounts for, when that is not the folder that holds `.delivery/`.
   nothing is certain, as it names files and not lines: read "may be changed" and "at most" as they stand, and never tell
   them as what will change. `capabilities: <id>, ...` at a story's head, or `file.js#fn` for a path, says it more closely.
 - `node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js relations` — which capability rests on which.
-- `node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js retire --by-capability <capability-id>` — what would have no user left if it
-  were taken out: its own files and tests where nothing we can read names the file or its folder, those that are named or
-  perhaps loaded and must be checked before deleting, shared code with no user we can read but it, what is still used and
-  by whom (file and line), what it shares, and which capabilities would break. It deletes nothing and advises no
-  deletion: any file may still be loaded in ways it cannot read.
+- `node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js retire --by-capability <capability-id>` — what taking it out comes to. Only
+  running code of something that stays holds a file. A: what goes. B: the lines to edit, by file and line, in texts, tests
+  and lists that only name it. C: which capabilities break, and the files that stay until that code is changed. D: plans,
+  stories and reviews that name it, counted once, with a plan still open that changes it standing out. E: what was not
+  seen. It deletes nothing and advises no deletion: any file may still be loaded in ways it cannot read.
 - `--all` prints every file, `--json` the whole answer, `--project <root>` names the project whose list beside the page
   is read, `--register <file>` reads the list from that file instead.
 
@@ -150,16 +150,15 @@ of capabilities" means that nothing can be said, never that nothing is affected:
 
 - `/delivery:stories` step 3a: every story carries its blast radius before it is ready.
 - Retiring a feature (from MJ's Market Fit and Worth Using):
-  1. `map.js retire --by-capability <capability-id>` for what would be left without a user. A file where nothing names
-     it or its folder may still be loaded in ways the tool cannot read: look at it too. Each file under "check each before
-     deleting" is looked at first, at the lines it names; what is still used, and
-     shared files, stay until the named user changes. In a product without a list of capabilities,
+  1. `map.js retire --by-capability <capability-id>`. Under A, look first at each line marked "check first", and at a
+     program somebody may start by hand. Make every edit under B. What C names stays until the code it names is changed. An
+     open plan under D is closed or changed with it. In a product without a list of capabilities,
      `map.js retire <feature-id>` answers by file.
   2. Evidence of non-use comes from the product's own logs, never from the map: the feature's users no
      longer return to it over two checks. No logs means instrument the feature first and decide later.
   3. The decision is the owner's and irreversible: put it to them once, with the retire output and
      the evidence, and record it (`/delivery:decision`). Then a story of kind retire deletes the
-     files so checked and the shared surface, and its blast radius (`impact --story`) is empty of
+     files so checked, makes the edits, and its blast radius (`impact --story`) is empty of
      features it does not name.
 - After a break: `impact --diff <bad commit>^ <bad commit>` shows what the change reached, to check
   whether the map would have predicted it.
