@@ -95,6 +95,39 @@ function isCommand(map, file, index) {
   return /"(?:run|command|cmd|exec|script|entrypoint)"\s*:\s*\[?[^{}[\]]*$/i.test(line) || /(?:^|[\s"&|;(])(?:node|bun|deno|bash|sh|python3?|ruby|php)\s+[\w@./-]*$/.test(line);
 }
 
+// The files that the head of a text names (between its first two ---): a role's `composes: agents/x.md`, an agent's
+// `skills: a, b`, a hook's command. Programs read these and open the file: Map(file -> [{ file, line }])
+const NOT_FILES = /^(?:name|description|argument-hint|allowed-tools|tools|disallowedTools)$/;
+function headed(map) {
+  const out = new Map(); const has = new Set(map.files);
+  for (const f of map.files) {
+    const t = map.texts[f]; if (!isDoc(f) || !t || !/^---\r?\n/.test(t) || W.isRecord(f)) continue;
+    const lines = t.split(/\r?\n/); const end = lines.indexOf('---', 1); let k = null;
+    const roots = [path.posix.dirname(f), ...map.pluginRoots.filter((r) => r === '' || f.startsWith(`${r}/`)), ''];
+    for (let i = 1; i < end; i++) {
+      const m = /^([\w-]+):(.*)$/.exec(lines[i]); if (m) k = m[1]; if (!k || NOT_FILES.test(k)) continue;
+      for (const w of (m ? m[2] : lines[i]).replaceAll('${CLAUDE_PLUGIN_ROOT}/', '').split(/[\s,'"`()[\]{}]+/)) {
+        const word = w.replace(/^\.\//, ''); if (!word) continue;
+        const l = word.includes('/') || /\.\w+$/.test(word) ? roots.map((r) => path.posix.join(r, word)) : /^skills?$/.test(k) ? roots.map((r) => path.posix.join(r, 'skills', word.replace(/^.*:/, ''), 'SKILL.md')) : /^agents?$/.test(k) ? roots.map((r) => path.posix.join(r, 'agents', `${word.replace(/^.*:/, '')}.md`)) : [];
+        const to = l.find((g) => has.has(g) && g !== f); if (to) { if (!out.has(to)) out.set(to, []); out.get(to).push({ file: f, line: i + 1 }); }
+      }
+    }
+  }
+  return out;
+}
+
+// A text an agent works from: a role, an agent, a skill, a command, and what they send it to
+const isPrompt = (f) => isDoc(f) && !W.isRecord(f) && (/(^|\/)(?:roles|agents|skills|commands|references)\//.test(f) || /(^|\/)(?:CLAUDE|AGENTS)(?:\.local)?\.md$/.test(f));
+// whether line n of such a text sends the agent to file f, and to do what: 'run', 'start' or 'read'; null where it does not
+function tells(map, file, n, f) {
+  if (!isPrompt(file)) return null;
+  const line = W.textOf(map, file).split('\n')[n - 1] || ''; const base = path.posix.basename(f);
+  if (/(^|\/)skills\/[^/]+\/SKILL\.md$/.test(f)) return new RegExp(`(?:/|[\\w-]+:|skill[^.]{0,20}[\`'"*]*)${esc(path.posix.basename(path.posix.dirname(f)))}(?![\\w-])|(?<![\\w-])${esc(path.posix.basename(path.posix.dirname(f)))}[\`'"*]* skill`, 'i').test(line) ? 'run' : null;
+  if (/(^|\/)agents\/[^/]+\.md$/.test(f)) return 'start';
+  if (!isDoc(f) && C.langOf(f)) return new RegExp(`(?:\\bnode\\b|\\brun\\b|\`|/)[^\`]*${esc(base)}`, 'i').test(line) ? 'run' : null;
+  return isDoc(f) ? 'read' : null;
+}
+
 // ---- the lines to edit ----
 
 // the lines of a test, or of any code, that go on using what line n gives a name to: const x = read('it.md')
@@ -145,7 +178,7 @@ function edits({ map, id, isTest, named, gone, shared, parts, counts, register }
   const short = (f) => (FOLDERS.test(path.posix.basename(f)) ? path.posix.join(path.posix.basename(path.posix.dirname(f)), path.posix.basename(f)) : path.posix.basename(f));
   for (const { file, line, of } of named) {
     const l = linesOf(file); const whole = isDoc(file) && shared.includes(file) && heading(l[line - 1]);
-    put(file, line, whole ? sectionEnd(l, line) : line, `names ${short(of)}`);
+    put(file, line, whole ? sectionEnd(l, line) : line, tells(map, file, line, of) ? `tells an agent to ${tells(map, file, line, of)} ${short(of)}: with this line gone, nobody is told to` : `names ${short(of)}`);
     if (!isDoc(file)) for (const n of follows(l, line)) put(file, n, n, `uses what line ${line} reads`);
   }
   for (const { word, option, file: at } of optionsOf(map, [...gone], shared)) {
@@ -160,8 +193,8 @@ function edits({ map, id, isTest, named, gone, shared, parts, counts, register }
     if (own) put(f, own[0], own[1], 'its own entry');
     for (const n of more) if (!own || n < own[0] || n > own[1]) put(f, n, n, 'names what goes');
   }
-  const kind = (f) => (W.isRegister(f) ? 'list' : isTest(f) || TEST_NAME.test(f) ? 'test' : shared.includes(f) ? 'shared' : isDoc(f) || /\.jsonc?$/.test(f) ? 'text' : 'code');
-  const order = ['shared', 'code', 'test', 'text', 'list'];
+  const kind = (f) => (W.isRegister(f) ? 'list' : isTest(f) || TEST_NAME.test(f) ? 'test' : shared.includes(f) ? 'shared' : isPrompt(f) ? 'prompt' : isDoc(f) || /\.jsonc?$/.test(f) ? 'text' : 'code');
+  const order = ['shared', 'code', 'test', 'prompt', 'text', 'list'];
   return [...by].map(([file, l]) => ({ file, kind: kind(file), places: places(linesOf(file), l, isDoc(file)) })).sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || (a.file < b.file ? -1 : 1));
 }
 
@@ -211,4 +244,4 @@ function openPlans(map, records) {
   return [...out.values()];
 }
 
-module.exports = { runs, meaning, standing, quoted, isCommand, edits, openPlans, isDoc, TEST_NAME };
+module.exports = { runs, meaning, standing, quoted, isCommand, headed, tells, edits, openPlans, isDoc, TEST_NAME };

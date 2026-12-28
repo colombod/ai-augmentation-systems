@@ -163,7 +163,7 @@ test('impact by capability: the certain, the possible and what was not seen, in 
   // it closes with what it never reads, how often it was right, and that an empty answer is no all-clear
   const [never, measured, nothing] = out.trimEnd().split('\n').slice(-3);
   assert.match(never, /never read: sessions, hooks and programs/);
-  assert.match(measured, /not tuned on.*34 of 35.*58 of 73.*44 of 116/);
+  assert.match(measured, /not tuned on.*34 of 35.*59 of 73.*44 of 117/);
   assert.match(nothing, /names nothing never means that nothing is affected/);
   const r = json(fx.dir, ...args);
   assert.deepEqual(r.changed, [{ id: 'pay', name: 'You pay for a basket', files: ['shop/src/pay/pay.js'], functions: {}, unsure: [], tests: ['shop/test/pay.test.js'] }]);
@@ -291,30 +291,32 @@ test('a shared brief names only the commands and skills its changed words hold',
   assert.deepEqual(brief(null)[0].map((x) => x[0]), ['pay', 'refund']);
 });
 
-test('a row of a list that one capability owns is the wiring of whose script it names, and the list itself of nobody else', () => {
-  const LIST = 'shop/hooks/may.json';
-  const row = (f, more) => ({ first: 'node', script: `src/${f}`, ...more });
-  const files = (reg = () => {}) => ({ ...FILES(), [LIST]: JSON.stringify({ all: [{ first: 'ls' }, row('refund.js', { sub: ['list'], none: ['--now'] })], clerk: [row('print.js')] }, null, 1),
-    'shop/src/gate.js': `const fs = ${REQ}('fs');\nconst path = ${REQ}('path');\nfunction gate() {\n  return fs.readFileSync(path.join(__dirname, '..', 'hooks', 'may.json'));\n}\nmodule.exports = { gate };\n`,
-    [REG]: withReg((r) => { r.capabilities.push({ id: 'gate', name: 'Each keeps to what it may do', anchors: [LIST, 'shop/src/gate.js'] }); reg(r); }) });
-  const go = (change, reg) => { const r = touch(repo(files(reg)), { [LIST]: (t) => { const j = JSON.parse(t); const x = change(j); return typeof x === 'string' ? x : JSON.stringify(j); } }); return [ids(r.changed), r.named.map((x) => [x.id, x.by[0].words, x.by[0].of]), ids(r.restsOn)]; };
+test('every change of the commands a role may run changes the lane rule, says in words what it gave, and names whose command it is', () => {
+  const LIST = 'shop/hooks/lane-groups.json';
+  const row = (f, more) => ({ first: 'node', arg_prefix: `src/${f}`, ...more });
+  const files = (at = LIST) => ({ ...FILES(), [at]: JSON.stringify({ all: [{ first: 'ls' }, row('refund.js', { sub: ['list'], flags_none: ['--now'] })], clerk: [row('print.js')] }, null, 1),
+    'shop/src/gate.js': 'module.exports = {};\n', [REG]: withReg((r) => { r.capabilities.push({ id: 'gate', name: 'Each keeps to what it may do', anchors: [at, 'shop/src/gate.js'] }); }) });
+  const go = (change) => { const r = touch(repo(files()), { [LIST]: (t) => { const j = JSON.parse(t); const x = change(j); return typeof x === 'string' ? x : JSON.stringify(j); } }); assert.deepEqual(ids(r.changed), ['gate']); return [r.changed[0].grants, r.named.map((x) => [x.id, x.by[0].words, x.by[0].of])]; };
   const wired = (id, f) => [id, [`src/${f}`], ['gate']];
-  // a row more, a group more, a word more in a row, a row gone: the command's own; who reads the list is told
-  assert.deepEqual(go((j) => { j.clerk.push(row('report.js')); }), [[], [wired('report', 'report.js')], ['gate']]);
-  assert.deepEqual(go((j) => { j.boss = [row('report.js'), row('refund.js')]; }), [[], [wired('refund', 'refund.js'), wired('report', 'report.js')], ['gate']]);
-  assert.deepEqual(go((j) => { j.all[1].sub.push('show'); }), [[], [wired('refund', 'refund.js')], ['gate']]);
-  assert.deepEqual(go((j) => { j.clerk.pop(); }), [[], [wired('print', 'print.js')], ['gate']]);
-  // a guard taken off a row, or a value altered, is the rule's too; a row of nobody's script, or another order, is the rule's alone
-  assert.deepEqual(go((j) => { j.all[1].none = []; }), [['gate'], [wired('refund', 'refund.js')], []]);
-  assert.deepEqual(go((j) => { delete j.all[1].none; }), [['gate'], [wired('refund', 'refund.js')], []]);
-  assert.deepEqual(go((j) => { j.all[0].first = 'rm'; }), [['gate'], [], []]);
-  assert.deepEqual(go((j) => { j.clerk.push({ first: 'rm' }, row('report.js')); }), [['gate'], [wired('report', 'report.js')], []]);
-  assert.deepEqual(go((j) => { j.all.reverse(); }), [['gate'], [], []]);
-  assert.deepEqual(go((j) => { j.clerk.push(row('gate.js')); }), [['gate'], [], []], 'a row about its own script');
-  // what is no JSON any more counts whole
-  assert.deepEqual(go(() => '{'), [['gate'], [], []]);
-  const fx = repo(files()); const head = fx.commit({ [LIST]: (t) => t.replace('"script": "src/print.js"', '"script": "src/print.js", "sub": ["x"]') });
-  assert.match(run(fx.dir, 'impact', '--by-capability', '--diff', fx.base, head).out, /1\. Changed \(0\): none\n[\s\S]*3\. Named by the changed words of a shared brief, or by a changed row of a list \(1\)\n {3}print: You print a receipt\n {6}shop\/hooks\/may\.json \(a list of gate\): src\/print\.js\n/);
+  assert.deepEqual(go((j) => { j.clerk.push(row('report.js')); }), [['clerk: report.js (every subcommand) added'], [wired('report', 'report.js')]]);
+  assert.deepEqual(go((j) => { j.boss = [row('report.js', { sub: ['x', 'y'] })]; }), [['boss: report.js x, y added'], [wired('report', 'report.js')]]);
+  assert.deepEqual(go((j) => { j.all.push(j.clerk.pop()); }), [['all: print.js (every subcommand) moved here from clerk'], [wired('print', 'print.js')]]);
+  assert.deepEqual(go((j) => { j.clerk.pop(); }), [['clerk: print.js (every subcommand) removed'], [wired('print', 'print.js')]]);
+  assert.deepEqual(go((j) => { j.all[1].sub = ['show']; }), [['all: refund.js show added', 'all: refund.js list removed'], [wired('refund', 'refund.js')]]);
+  assert.deepEqual(go((j) => { delete j.all[1].sub; }), [['all: refund.js every subcommand added (was list)'], [wired('refund', 'refund.js')]]);
+  assert.deepEqual(go((j) => { delete j.all[1].flags_none; }), [['all: refund.js its conditions changed (flags_none)'], [wired('refund', 'refund.js')]]);
+  // of nobody's script, about its own, in another order, laid out anew, or no list of commands any more: the rule's still
+  assert.deepEqual(go((j) => { j.clerk.push({ first: 'git', sub: ['push'] }); }), [['clerk: git push added'], []]);
+  assert.deepEqual(go((j) => { j.clerk.push(row('gate.js')); }), [['clerk: gate.js (every subcommand) added'], []]);
+  assert.deepEqual(go((j) => { j.all.reverse(); }), [['all: its commands put in another order'], []]);
+  assert.deepEqual(go((j) => { j.none = []; }), [['none: the group, with no command in it, added'], []]);
+  assert.match(go((j) => JSON.stringify(j, null, 4))[0][0], /only the layout/);
+  assert.match(go(() => '{')[0][0], /cannot be read/);
+  const fx = repo(files()); const head = fx.commit({ [LIST]: (t) => t.replace('"arg_prefix": "src/print.js"', '"arg_prefix": "src/print.js", "sub": ["x"]') });
+  assert.match(run(fx.dir, 'impact', '--by-capability', '--diff', fx.base, head).out, /1\. Changed \(1\)\n {3}gate: [^\n]*\n {6}shop\/hooks\/lane-groups\.json\n {6}what a role may run changed: clerk: print\.js every subcommand removed but x\n[\s\S]*3\. Named by [^\n]*what a role may run \(1\)\n {3}print: You print a receipt\n {6}shop\/hooks\/lane-groups\.json \(what a role may run, of gate\): src\/print\.js\n/);
+  // any other list kept as JSON is its owner's alone, as any file
+  const other = touch(repo(files('shop/hooks/may.json')), { 'shop/hooks/may.json': (t) => t.replace('print.js', 'report.js') });
+  assert.deepEqual([ids(other.changed), other.changed[0].grants, other.named], [['gate'], undefined, []]);
 });
 
 const TS = () => ({
@@ -555,6 +557,20 @@ test('taking a capability out: what only names a file is a line to edit, with it
   const open = (text) => json(repo(HAND({ 'scripts/start.js': text })).dir, 'retire', '--by-capability', 'hand').held.map((x) => `${x.file} <- ${x.users[0].file}:${x.users[0].line}`);
   assert.deepEqual(open(`const fs = ${REQ}('fs');\nconst path = ${REQ}('path');\nmodule.exports = () => fs.readFileSync(path.join(__dirname, '../skills/pass/SKILL.md'));\n`), ['skills/pass/SKILL.md <- scripts/start.js:3']);
   assert.deepEqual(open("// see skills/pass/SKILL.md\nmodule.exports = {};\n"), [], 'a comment is no use');
+});
+
+test('taking a capability out: what the head of a text names is opened by a program, and a line that sends an agent somewhere says so', () => {
+  const small = (files) => json(repo({ '.claude-plugin/plugin.json': '{"name":"shop","version":"1.0.0"}', 'agents/baker.md': '---\nname: baker\n---\nBake.\n', 'skills/pay/SKILL.md': '# Pay\n', 'scripts/oven.js': 'exports.x = 1;\n', ...files,
+    '.delivery/features.json': JSON.stringify({ capabilities: [{ id: 'bake', name: 'Bread', anchors: ['agents/baker.md', 'scripts/oven.js', 'skills/pay/**'] }, { id: 'team', name: 'A team', anchors: ['roles/**', 'skills/sell/**', 'docs/**'] }], none: ['.delivery/**', '.claude-plugin/**'] }) }).dir, 'retire', '--by-capability', 'bake');
+  const held = (files) => { const r = small(files); return [r.held.map((x) => `${x.file} <- ${x.users[0].file}:${x.users[0].line}`), ids(r.restsOn)]; };
+  assert.deepEqual(held({ 'roles/chief.md': '---\nid: chief\ncomposes: agents/baker.md\n---\nLead.\n' }), [['agents/baker.md <- roles/chief.md:3'], ['team']]);
+  assert.deepEqual(held({ 'skills/sell/SKILL.md': '---\nname: sell\nagent: baker\nskills:\n  - pay\nhooks:\n  command: node ${CLAUDE_PLUGIN_ROOT}/scripts/oven.js\n---\nSell.\n' }), [['agents/baker.md <- skills/sell/SKILL.md:3', 'scripts/oven.js <- skills/sell/SKILL.md:7', 'skills/pay/SKILL.md <- skills/sell/SKILL.md:5'], ['team']]);
+  // what the head only says, and the same line in the body, hold nothing
+  assert.deepEqual(held({ 'roles/chief.md': '---\nid: chief\ndescription: works like agents/baker.md\n---\ncomposes: agents/baker.md\n' }), [[], []]);
+  // an agent is sent to it, or a document tells of it
+  const r = small({ 'roles/chief.md': 'Each day run `node scripts/oven.js bake`.\n\n| a | b |\n| `/shop:pay` | then |\n', 'docs/a.md': 'Run `node scripts/oven.js`.\n' });
+  assert.deepEqual(r.edits.filter((e) => e.kind !== 'list').map((e) => [e.file, e.kind, e.places.map((p) => p.why[0])]), [['roles/chief.md', 'prompt', ['tells an agent to run oven.js: with this line gone, nobody is told to', 'tells an agent to run pay/SKILL.md: with this line gone, nobody is told to']], ['docs/a.md', 'text', ['names oven.js']]]);
+  assert.deepEqual(r.goes.map((g) => [g.file, g.agents]), [['agents/baker.md', []], ['scripts/oven.js', ['roles/chief.md:1']], ['skills/pay/SKILL.md', ['roles/chief.md:4']]]);
 });
 
 test('documents about the product use nothing: told once, and an open plan that changes what goes stands out', () => {
@@ -826,6 +842,10 @@ test('what stays keeps what it uses, and a function is not listed where its file
   const own = (more) => left({ [R1]: RUN, 'src/app.js': `const fs = ${REQ}('fs');\nconst path = ${REQ}('path');\nfs.readFileSync(path.join(__dirname, 'rep/hooks.json'));\n${REQ}('./rep/say.js');\n`, 'src/rep/hooks.json': '{}\n', 'src/rep/say.js': '', ...more });
   const started = own({ 'src/rep/hooks.json': '{"hooks":[{"command":"node src/rep/report.js"}]}\n' }); const says = own({ 'src/rep/say.js': "module.exports = { say: () => cmd('report.js') };\n" });
   assert.deepEqual([started.in, started.by, says.in, says.by[0]], ['held', ['src/rep/hooks.json:1'], 'check', 'src/rep/say.js:1']);
+  // a function only it has, in a file it shares, that somebody else's function calls: it stays, with all it uses in turn
+  const deep = { [R1]: `${REQ}('./more.js').run();\nmodule.exports = { run: () => 1 };\n`, 'src/rep/more.js': RUN, 'src/both.js': `function one() {\n  return two();\n}\nfunction two() {\n  return ${REQ}('./rep/report.js').run();\n}\nfunction main(x) {\n  return x ? one() : 0;\n}\nmodule.exports = { main };\n` };
+  const stays = (main) => { const list = JSON.parse(SMALL(deep)['.delivery/features.json']); list.capabilities[2].anchors = []; list.capabilities[0].anchors.push('src/both.js#one, two'); const x = json(repo({ ...SMALL(deep), 'src/both.js': deep['src/both.js'].replace('one() : 0', main), '.delivery/features.json': JSON.stringify(list) }).dir, 'retire', '--by-capability', 'rep'); return [x.goes.map((y) => y.file), x.held.map((y) => y.file), x.heldParts.map((y) => y.name).sort(), ids(x.restsOn)]; };
+  assert.deepEqual([stays('one() : 0'), stays('1 : 0')], [[[], ['src/rep/more.js', R1], ['one', 'two'], ['app']], [['src/rep/more.js', R1], [], [], []]]);
   // functions: started by a command, taken whole, named anywhere; and one that is truly alone
   const two = 'function one() {\n  return 1;\n}\nfunction lonely() {\n  return 2;\n}\nmodule.exports = { one, lonely };\n';
   const fns = (files) => left({ [R1]: two, ...files }).fns;

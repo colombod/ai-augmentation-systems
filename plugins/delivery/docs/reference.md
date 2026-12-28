@@ -998,12 +998,12 @@ is one knot, every change then reaches the same features. The map by capability 
        listed. Where git shows no line of a change, the file's mode or its first line (`#!`) changed, the whole file
        counts. The answer is read from the two commits: no attribute of the working tree and no git setting alters it.
     2. **Only its tests changed.**
-    3. **Named by a brief, or by a row of a list**: the changed words of a shared document name its script or skill. A long
-       line names only what changed in it. The same for a list kept as JSON that one capability owns, as the lists of
-       commands each role may run: a row that is added, taken out whole or given more is the wiring of the capability
-       whose script it names, and does not count as a change of the list's owner, whose code that reads the list is then
-       named under 6. A row that loses something or is altered counts for both, and one that names no other capability's
-       script for the owner alone.
+    3. **Named by a brief, or by a row of what a role may run**: the changed words of a shared document name its script
+       or skill. A long line names only what changed in it. Every change of `hooks/lane-groups.json` changes what a role may
+       run, so its owner is always under 1, with each change in words: "what a role may run changed: `<group>`:
+       `<script>` `<subcommands>` added", "removed" or "moved here from" another group. The capability whose script the row
+       names is named here, as its wiring changed. So a grant for somebody's command reads apart from a change of the
+       code that holds the roles to it, where a file and its functions are named.
     4. **Shared ground changed.**
     5. **The proving tools changed**: the whole suite is asked.
   - **Possible**, it was not edited but uses what was, so it may behave differently; each has the file, the line and the
@@ -1051,10 +1051,10 @@ is one knot, every change then reaches the same features. The map by capability 
   | | This plugin | A second product | Both |
   | :-- | :-- | :-- | :-- |
   | What a change altered, found | 20 of 20 | 14 of 15 | 34 of 35, about 97 in 100 |
-  | What it could break one step away, found | 42 of 55 | 16 of 18 | 58 of 73, about 4 in 5 |
-  | Named, and beyond what the reader found | 44 of 116, about 4 in 10 | 9 of 46, about 2 in 10 | 53 of 162 |
+  | What it could break one step away, found | 43 of 55 | 16 of 18 | 59 of 73, about 4 in 5 |
+  | Named, and beyond what the reader found | 44 of 117, about 4 in 10 | 9 of 46, about 2 in 10 | 53 of 163 |
 
-  In this plugin, one step away, it found 29 of 36 ties by a call, 4 of 8 by shared data, 6 of 8 in the same file and 3 of
+  In this plugin, one step away, it found 29 of 36 ties by a call, 5 of 8 by shared data, 6 of 8 in the same file and 3 of
   3 through a service. So about one in five of what a change could break is not named, and an answer that names nothing
   never means that nothing is affected. The command ends with these numbers.
 
@@ -1063,13 +1063,15 @@ is one knot, every change then reaches the same features. The map by capability 
 - **`map.js relations`** says which capability rests on which, one step, and how many use each shared file.
 - **`map.js retire --by-capability <id>`** says what taking a capability out comes to, at a named commit. One rule: a file
   is held only by **running code of something that stays**. Its own files and tests do not hold it, and neither does a
-  text, a test or a list that only names it: each of those is a line to edit. It answers in five parts:
+  text, a test or a list that only names it: each of those is a line to edit. The head of a role, an agent or a skill is
+  read by a program, so a file it names there (`composes: agents/x.md`) is held. It answers in five parts:
   - **A. Goes.** Its files and tests that no such code is seen to use, and functions on shared ground that only they use.
     Beside each file stands what to look at before deleting: that something loads it by its place, that somebody may start
     it by hand, the code that may load any file of its folder by a name made at run time, and how often its name
     stands as a word that may be another thing. `--all` names those.
   - **B. Only with these edits.** Each file and line that names what goes: its section in a file it shares, the option of a
     command that only it tells about, a text, a test, a comment, a list, and its own entry in the list of capabilities.
+    A line of a role, an agent or a skill that sends an agent to it says so: with that line gone, nobody is told to use it.
   - **C. Breaks if it goes.** The capabilities whose code uses it, with file and line, one step; then its files and
     functions that stay until that code is changed, with the lines to edit should they go too.
   - **D. Told once, not as users.** Plans, stories, reviews and the glossary that name it, counted. A plan that still has

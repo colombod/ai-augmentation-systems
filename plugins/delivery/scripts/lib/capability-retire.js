@@ -78,7 +78,7 @@ function holder(map, place, look, uses, files) {
   const isTest = (g) => TESTS.includes(place(g).kind) || TEST_NAME.test(g); const record = recordOf(place);
   const into = new Map(); for (const x of uses) if (x.from !== x.to && x.kind !== 'mention') { if (!into.has(x.to)) into.set(x.to, []); into.get(x.to).push(x); }
   const edges = new Map(); for (const [from, es] of map.edges) for (const e of es) if (e.kind !== 'mention') { if (!edges.has(e.to)) edges.set(e.to, []); edges.get(e.to).push({ from, ...e }); }
-  const named = W.namers(map, files); const reach = W.reachers(map, look); const means = E.meaning(map);
+  const named = W.namers(map, files); const reach = W.reachers(map, look); const means = E.meaning(map); const heads = E.headed(map);
   const unitOf = (g, line) => (look(g) ? N.unitAt(look(g), line) : null); const runs = (g) => E.runs(map, g, isTest) && !record(g);
   // each place that names a file is read once, whatever is asked of it
   const kept = new Map();
@@ -90,6 +90,8 @@ function holder(map, place, look, uses, files) {
     const s = seenOf(f); const holds = []; const only = []; const perhaps = new Map(); const records = [];
     const use = (x, sure) => { if (W.isRegister(x.from) || goes(x.from, x.unit)) return; if (!sure && !runs(x.from)) { only.push({ file: x.from, line: x.line, at: x.edge || x.line }); return; } if (!holds.some((y) => y.from === x.from && (y.line === x.line || !x.unit))) holds.push(x); };
     for (const x of into.get(f) || []) use(x);
+    // a program reads the head of a role, an agent or a skill, and opens what it names there
+    for (const x of heads.get(f) || []) if (!record(x.file)) use({ from: x.file, unit: null, to: f, target: null, line: x.line, kind: 'head' }, true);
     // a file that loads it as a whole needs it to stand, whichever function reads what it brings in
     for (const e of edges.get(f) || []) { const unit = unitOf(e.from, e.line); if (!holds.some((x) => x.from === e.from)) use({ from: e.from, unit: unit && !unit.imports ? unit : null, to: f, target: null, line: e.line, kind: e.kind }); }
     for (const x of s.reach.exact) if (!holds.some((y) => y.from === x.from)) use({ from: x.from, unit: unitOf(x.from, x.line), to: f, target: null, line: x.line, kind: 'path' });
@@ -126,10 +128,11 @@ function retire(map, cmp, id, { register = null } = {}) {
   // what goes with it: its files but those that running code of what stays uses, the functions only it claims in other
   // files, and then what only those use
   const stay = new Set(); // its own files that are held: these keep what they use themselves
+  const kept = new Set(); // "file\0function": its own functions in files it shares that are held: so do these
   let ground = new Set(); // "file\0function" of shared ground
   const key = (f, u) => `${f}\0${topOf(u).name}`;
   // a line at the top of a file that stays, which brings something in, goes on being run whoever used what it brings
-  const going = (f, u) => (its.has(f) ? !stay.has(f) : u && !u.imports ? (u.names.length > 0 && only(place.get(f).of(u))) || ground.has(key(f, u)) : false);
+  const going = (f, u) => (its.has(f) ? !stay.has(f) : u && !u.imports && !kept.has(key(f, u)) ? (u.names.length > 0 && only(place.get(f).of(u))) || ground.has(key(f, u)) : false);
   const code = uses.filter((x) => x.kind !== 'mention' && !isTest(x.from));
   const into = new Map();
   for (const x of code) { if (!into.has(x.to)) into.set(x.to, []); into.get(x.to).push(x); }
@@ -153,8 +156,10 @@ function retire(map, cmp, id, { register = null } = {}) {
   const triedBy = (t) => { const to = new Set((map.edges.get(t) || []).map((e) => e.to)); const said = new Set((map.texts[t] || '').match(/[\w.-]+\.\w+/g) || []); return [...own].filter((f) => to.has(f) || said.has(path.posix.basename(f))); };
   const tries = new Map(tests.map((t) => [t, triedBy(t)]));
   let all;
-  for (let size = -1; size !== stay.size;) {
-    size = stay.size; spread();
+  const itsPart = (x) => Boolean(x.target && x.target.names.length && !x.target.imports) && !its.has(x.to) && only(place.get(x.to).of(x.target)) && !(x.from === x.to && !x.unit);
+  for (let size = -1; size !== stay.size + kept.size;) {
+    size = stay.size + kept.size; spread();
+    for (const x of code) if (itsPart(x) && !going(x.from, x.unit)) kept.add(key(x.to, x.target));
     all = [...its].map((f) => ({ file: f, ...ask(f, going) }));
     for (const x of all) if (x.holds.length) stay.add(x.file);
     // the test of a file that stays goes on being needed
@@ -182,7 +187,7 @@ function retire(map, cmp, id, { register = null } = {}) {
   const why = new Map(all.map((x) => [x.file, x]));
   return {
     sha: map.sha, draft: cmp.draft, id, name: cmp.caps.find((c) => c.id === id).name,
-    goes: [...its].filter((f) => gone.has(f)).map((f) => ({ file: f, test: !own.has(f), named: uniq(why.get(f).named.map((y) => `${y.file}:${y.at}`)), perhaps: why.get(f).perhaps, note: loadedBy(f) })),
+    goes: [...its].filter((f) => gone.has(f)).map((f) => ({ file: f, test: !own.has(f), named: uniq(why.get(f).named.map((y) => `${y.file}:${y.at}`)), agents: uniq(why.get(f).named.filter((y) => E.tells(map, y.file, y.at, f)).map((y) => `${y.file}:${y.at}`)), perhaps: why.get(f).perhaps, note: loadedBy(f) })),
     ground: free.map(({ f, units }) => ({ file: f, functions: units.filter((u) => ground.has(key(f, u))).map((u) => ({ name: u.name, line: u.start })), whole: units.length > 0 && units.every((u) => ground.has(key(f, u))) })).filter((x) => x.functions.length),
     edits,
     restsOn: cmp.caps.filter((c) => breaks.has(c.id)).map((c) => ({ id: c.id, name: c.name, by: [...new Map(breaks.get(c.id).map((x) => [`${x.file}:${x.line}:${x.to}`, x])).values()] })),
@@ -241,16 +246,16 @@ const limits = (s, few, all) => `searched by name: every file at the commit${s.u
 // said beside every such list
 const STILL = 'A file may still be loaded in ways this cannot read. This deletes nothing and is no advice to delete.';
 function text(r, { list, all, few, always }) {
-  const at = (u) => `${u.file}:${u.line}${u.fn ? ` (${u.fn})` : ''}${u.kind === 'name' ? ', by its name alone' : u.kind === 'path' ? ', by a path it puts together' : ''}${u.stays ? ', which stays' : ''}`;
-  let t = `Taking out ${r.id} at ${r.sha}: ${r.name}\n${list}A file is held only by running code of something that stays. Not by its own files and tests, and not by a text or a test that only names it: those are lines to edit.\n`;
+  const at = (u) => `${u.file}:${u.line}${u.fn ? ` (${u.fn})` : ''}${u.kind === 'name' ? ', by its name alone' : u.kind === 'path' ? ', by a path it puts together' : u.kind === 'head' ? ', in its head, which a program reads' : ''}${u.stays ? ', which stays' : ''}`;
+  let t = `Taking out ${r.id} at ${r.sha}: ${r.name}\n${list}A file is held only by running code of something that stays. Not by its own files and tests, and not by a text or a test that only names it: those are lines to edit. A text that tells an agent to run or read it is such a line too, and is marked in B: with that line gone, nobody is told to.\n`;
   const part = (title, l, f) => { t += `${title} (${l.length})${l.length ? '' : ': none'}\n${l.map((x) => `   ${f(x)}\n`).join('')}`; };
   const maybe = (every) => { const near = every.filter((x) => x.near); const first = near.length ? `check first: ${few(near.map((x) => `${x.file}:${x.line}`), FEW, all)} may load any file of its folder by a name made at run time` : ''; const l = every.filter((x) => !x.near); return [first, l.length ? rest(l) : ''].filter(Boolean).join('\n      '); };
   const rest = (l) => { const n = l.filter((x) => x.loads).length; const words = l.length - n; const only = l.length <= FEW || all; const says = (x) => `${x.file}:${x.line} ${x.how}`;
     return only ? `not told whether it means this file: ${few(l.map(says), FEW, all)}` : [...(n ? [`${n} file${n === 1 ? '' : 's'} of code put a path together at run time that could be this one`] : []), ...(words ? [`its name or its folder's stands as a word in ${words} more, which may be another thing`] : [])].join('; ') + ' (--all names them)'; };
-  part('A. Goes: no running code of anything that stays is seen to use it', r.goes, (x) => `${x.file}${x.test ? ' (its test)' : ''}${x.named.length ? ', with the edits in B' : x.perhaps.length ? '' : ', nothing we can read names it'}${x.note ? `\n      ${x.note}` : ''}${x.perhaps.length ? `\n      ${maybe(x.perhaps)}` : ''}`);
+  part('A. Goes: no running code of anything that stays is seen to use it', r.goes, (x) => `${x.file}${x.test ? ' (its test)' : ''}${x.named.length ? ', with the edits in B' : x.perhaps.length ? '' : ', nothing we can read names it'}${x.note ? `\n      ${x.note}` : ''}${x.agents.length ? `\n      agents are told to use it: ${few(x.agents, FEW, all)}` : ''}${x.perhaps.length ? `\n      ${maybe(x.perhaps)}` : ''}`);
   t += `   ${STILL}\n`;
   if (r.ground.length) part('   And on shared ground, with no user we can read but what goes: check each before deleting', r.ground, (x) => `${x.file}${x.whole ? ' (all of it)' : ''}: ${few(x.functions.map((u) => `${u.name}:${u.line}`), 8, all)}`);
-  const KIND = { own: 'one of its own, which stays: see C', shared: 'a file it shares, which stays', code: 'code that only names it', test: 'a test of something that stays', text: 'a text or a list', list: 'the list of capabilities' };
+  const KIND = { own: 'one of its own, which stays: see C', shared: 'a file it shares, which stays', code: 'code that only names it', test: 'a test of something that stays', prompt: 'a text an agent works from', text: 'a text or a list', list: 'the list of capabilities' };
   const lines = (p) => `${p.line}${p.end > p.line ? `-${p.end}` : ''} ${p.why.join(', ')}`;
   part('B. Only with these edits; each file stays', r.edits, (x) => `${x.file} (${KIND[x.kind]})\n${x.places.map((p) => `      ${lines(p)}`).join('\n')}`);
   const bare = [...r.shared.filter((x) => ![...r.edits, ...r.heldParts].some((e) => e.file === x.file)).map((x) => x.file), ...r.sharedTests.filter((f) => !r.edits.some((e) => e.file === f))];

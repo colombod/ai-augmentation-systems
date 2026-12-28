@@ -27,7 +27,7 @@ const U = require('./code-uses.js');
 const S = require('./services.js');
 const T = require('./capability-ties.js');
 const W = require('./named-by.js');
-const J = require('./json-entries.js');
+const J = require('./lane-grants.js');
 
 // a test by its place or its name, in the languages the map reads
 const isTest = (f) => /(^|\/)(tests?|__tests__)\//.test(f) || /(^|\/)(test_[^/]*\.py|[^/]*_test\.(?:py|go)|conftest\.py)$|\.(test|spec)\.[cm]?[jt]sx?$/.test(f);
@@ -220,7 +220,7 @@ function namedIn(text, map, where) {
 
 const STANDING = 'never read: sessions, hooks and programs started by a command in a text or a string; what a changed prompt makes an agent do; data one part writes and another reads where the name is made at run time or the language is not JavaScript or TypeScript; programs started by a path made at run time; other repositories';
 // how often it was right, on merges it was not tuned on (docs/reference.md, The map by capability)
-const MEASURED = ['measured on merges of two products it was not tuned on, against a careful reading by hand: it found about 97 in 100 of what a change altered (34 of 35) and about 4 in 5 of what it could break one step away (58 of 73); about 4 in 10 of the names it gave for the delivery plugin were beyond what the reader found (44 of 116), 2 in 10 for the other product (9 of 46)',
+const MEASURED = ['measured on merges of two products it was not tuned on, against a careful reading by hand: it found about 97 in 100 of what a change altered (34 of 35) and about 4 in 5 of what it could break one step away (59 of 73); about 4 in 10 of the names it gave for the delivery plugin were beyond what the reader found (44 of 117), 2 in 10 for the other product (9 of 46)',
   'an answer that names nothing never means that nothing is affected'];
 
 // What a change touches. The register is read at the base for what stood there, so that a change cannot take a file out
@@ -285,21 +285,12 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
     return x;
   };
 
-  // A list kept as JSON that one capability owns, whose changed entries each came, went or only gained: whose program each
-  // names. { hits: Map(id -> [words]), alone: every changed entry is another capability's, so the list's owner is not
-  // changed }; null for any other file
-  const rowsOf = (p, pl) => {
-    if (!/\.json$/.test(p) || !both(p) || modes.has(p) || !pl.whole.length) return null;
-    const programs = (t) => new Set(scriptNames(t).map((x) => x.replace(/^(?:\.{0,2}\/)+/, '')));
-    const l = J.entries(base.texts[p], head.texts[p], (a, b) => { const x = programs(a); return [...programs(b)].some((y) => x.has(y)); });
-    if (!l || !l.length) return null;
-    const hits = new Map(); let alone = true;
-    for (const e of l) {
-      const by = namedIn(e.text, head, where);
-      if (!e.whole || !by.size || pl.whole.some((o) => by.has(o))) alone = false;
-      for (const [o, words] of by) if (!pl.whole.includes(o)) hits.set(o, uniq([...(hits.get(o) || []), ...words]));
-    }
-    return { hits, alone };
+  // The list of the commands a role may run: what the change gives or takes, in words, and whose program each row names,
+  // Map(id -> [words]). null for any other file, and for one that came or went whole
+  const grantsOf = (p, pl) => {
+    if (!J.isGrants(p) || !both(p) || !pl.whole.length) return null;
+    const l = J.grants(base.texts[p], head.texts[p]); const by = namedIn(l.map((x) => x.row).join('\n'), head, where);
+    return { says: l.map((x) => x.says), by };
   };
 
   // everyone who uses what changed in a file, one step. cu: its changed functions, or null for the whole file
@@ -368,11 +359,10 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
       if (!hit.size) r.briefs.push(p);
       continue;
     }
-    const rows = s === 'M' ? rowsOf(p, pl) : null;
-    if (rows) for (const [o, w] of rows.hits) put(named, o, { file: p, words: w, of: pl.whole });
+    // every change of that list changes what a role may run: its owner is changed, and the command a row names is wired anew
+    const grants = s === 'M' ? grantsOf(p, pl) : null;
+    if (grants) for (const [o, w] of grants.by) if (!pl.whole.includes(o)) put(named, o, { file: p, words: w, of: pl.whole });
     const map = s === 'D' ? base : head; const look = map === base ? lookBase : lookHead;
-    // who reads the list gets the new row, its owner's code among them
-    if (rows && rows.alone) { followUsers(map, look, p, null, (o) => rows.hits.has(o), new Set([p]), null); continue; }
     const cu = unitsOf(p);
     if (nothing(cu)) { r.comments.push(p); continue; }
     if (!cu && s !== 'A' && s !== 'planned' && !isProse(p)) r.whole.push(p);
@@ -392,7 +382,7 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
     if (ground) r.shared.push(p);
     // a function the story names in the row of the file, and whose part it is
     const says = new Map(); if (plan.has(p) && look(p)) for (const u of look(p).units) for (const n of (plan.get(p).says || []).filter((x) => u.names.includes(x))) for (const o of pl.of(u)) says.set(o, uniq([...(says.get(o) || []), n]));
-    for (const [o, fns] of mine) put(changed, o, { file: p, fns: [...fns], unsure: !fns.size && mine.size > 1, says: says.get(o) || (plan.has(p) ? [...fns] : []) });
+    for (const [o, fns] of mine) put(changed, o, { file: p, fns: [...fns], unsure: !fns.size && mine.size > 1, says: says.get(o) || (plan.has(p) ? [...fns] : []), ...(grants ? { grants: grants.says } : {}) });
     const own = (o) => mine.has(o);
     if (isProse(p)) { followUsers(map, look, p, null, own, new Set([p]), null); continue; }
 
@@ -464,7 +454,7 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
   const direct = new Set(changed.keys());
   // edited for certain where one file of it is in the diff; what only a story or a list of files names may be changed
   const edited = (l) => l.some((x) => !plan.has(x.file));
-  const row = (l) => ({ files: l.map((x) => x.file), functions: Object.fromEntries(l.filter((x) => x.fns.length).map((x) => [x.file, x.fns])), unsure: l.filter((x) => x.unsure).map((x) => x.file) });
+  const row = (l) => ({ files: l.map((x) => x.file), functions: Object.fromEntries(l.filter((x) => x.fns.length).map((x) => [x.file, x.fns])), unsure: l.filter((x) => x.unsure).map((x) => x.file), ...(l.some((x) => x.grants) ? { grants: l.flatMap((x) => x.grants || []) } : {}) });
   const those = (want) => sorted(new Map([...changed].filter(([, l]) => edited(l) === want)), (l) => ({ ...row(l), ...(edited(l) && l.some((x) => plan.has(x.file)) ? { onlyNamed: l.filter((x) => plan.has(x.file)).map((x) => x.file) } : {}), ...(want ? {} : { saidBy: { id: false, names: uniq(l.flatMap((x) => x.says)) } }) })).map((x) => ({ ...x, tests: tested.get(x.id) || [] }));
   const out = {
     changed: those(true),
@@ -701,7 +691,7 @@ function impactText(r, all) {
   const cap = (x, lines) => `   ${x.id}: ${x.name}\n${lines.map((y) => `      ${y}\n`).join('')}`;
   const cut = (l, k) => (all || l.length <= k ? l : [...l.slice(0, k), `and ${l.length - k} more (--all)`]);
   const file = (x, f) => `${f}${x.onlyNamed && x.onlyNamed.includes(f) ? ' (named, not in the diff)' : ''}${x.functions[f] ? ` (${few(x.functions[f], 4, all)})` : x.unsure.includes(f) ? (x.saidBy ? ' (a file of several, not told whose part will change)' : ' (a file of several, not told whose part changed)') : ''}`;
-  const parts = (x) => cap(x, [...(x.saidBy && x.saidBy.id ? ['the story names it by its id'] : []), ...(x.saidBy && x.saidBy.names.length ? [`named there: ${few(x.saidBy.names, 6, all)}`] : []), ...cut(x.files.map((f) => file(x, f)), 6), ...(x.tests.length ? [`and its tests: ${few(x.tests, 6, all)}`] : [])]);
+  const parts = (x) => cap(x, [...(x.saidBy && x.saidBy.id ? ['the story names it by its id'] : []), ...(x.saidBy && x.saidBy.names.length ? [`named there: ${few(x.saidBy.names, 6, all)}`] : []), ...cut(x.files.map((f) => file(x, f)), 6), ...(x.grants ? cut(x.grants.map((g) => `what a role may run changed: ${g}`), 6) : []), ...(x.tests.length ? [`and its tests: ${few(x.tests, 6, all)}`] : [])]);
   const word = only ? 'named' : 'changed';
   if (!only) { t += 'CERTAIN: what the change itself edits\n'; tier('1. Changed', r.changed, parts); }
   if (plan) {
@@ -711,7 +701,7 @@ function impactText(r, all) {
     tier(`1${said.length ? only ? 'a' : 'b' : only ? '' : 'a'}. May be changed: it has a part in one of these files`, rest, parts);
   }
   tier(`2. Only its tests ${only ? 'are ' : ''}${word}`, r.testsChanged, (x) => cap(x, [few(x.files, 6, all)]));
-  tier('3. Named by the changed words of a shared brief, or by a changed row of a list', r.named, (x) => cap(x, x.by.map((b) => `${b.file}${b.of ? ` (a list of ${b.of.join(', ')})` : ''}: ${b.words.join(', ')}`)));
+  tier('3. Named by the changed words of a shared brief, or by a changed row of what a role may run', r.named, (x) => cap(x, x.by.map((b) => `${b.file}${b.of ? ` (what a role may run, of ${b.of.join(', ')})` : ''}: ${b.words.join(', ')}`)));
   tier(`4. Shared ground ${word}`, [...r.shared, ...r.sharedTests], (x) => `   ${x}\n`);
   tier(`5. The proving tools ${word}`, r.proving, (x) => `   ${x}\n`);
   t += plan ? 'AT MOST: it uses some part of a file above and may behave differently if that part is the one that changes. Counted by whole files, so more is named here than a change will touch\n'
