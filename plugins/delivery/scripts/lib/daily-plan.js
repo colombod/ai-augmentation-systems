@@ -325,12 +325,12 @@ function facts(root, { bd, team, now, gh, ci, budget, budgetOpts, verifyRecord, 
   const unreadableStalls = watch && (watch.unreadable || (watch.unreadableParts || []).join('; '));
   // the free session places per host (team-runtime-27): a list, or read here; never throws
   const hostPlaces = Array.isArray(places) ? places : safe(() => require('./host-capacity.js').teamPlaces(team), []);
-  return { root, now, team, places: hostPlaces, stalls: (watch && watch.stalls) || [], stalls_paused: (watch && watch.paused) || null, stalls_unreadable: unreadableStalls || null, restarts, stories, fixes: fixBeads.filter((b) => !known.has(b.id)), titles, spikes: openSpikes, checks, andon, unknowns, queue, questions, map_failed: safe(() => require('./owner-map.js').failed(root), null), asks: asksRead(root, { bd, team, verifyRecord }), budget: ctx.budget, areas: W.areas(stories), next, known, prs, held, storyOf: ctx.storyOf, checked, newWork, switched };
+  return { root, now, team, places: hostPlaces, stalls: (watch && watch.stalls) || [], stalls_paused: (watch && watch.paused) || null, stalls_unreadable: unreadableStalls || null, restarts, stories, fixes: fixBeads.filter((b) => !known.has(b.id)), titles, spikes: openSpikes, checks, andon, unknowns, queue, questions, map_failed: safe(() => require('./owner-map.js').failed(root), null), asks: asksRead(root, { bd, team, verifyRecord, now }), budget: ctx.budget, areas: W.areas(stories), next, known, prs, held, storyOf: ctx.storyOf, checked, newWork, switched };
 }
 
-// what the owner asked for and does not have (lib/owner-map.js); null where the page has no such part
-function asksRead(root, { bd, team, verifyRecord }) {
-  try { return require('./owner-map.js').asksNow(root, () => bd.list({ all: true }) || [], { team, verifyRecord }); } catch (err) { return { unread: true }; }
+// what the owner asked for and does not have (lib/owner-map.js)
+function asksRead(root, { bd, team, verifyRecord, now }) {
+  try { return require('./owner-map.js').asksNow(root, () => bd.list({ all: true }) || [], { team, verifyRecord, now }); } catch (err) { return { unread: true }; }
 }
 
 // ---- the plan for the day ----
@@ -448,7 +448,7 @@ function previous(root, date) {
 
 function record(root, f, { by, now } = {}) {
   const at = now || new Date().toISOString();
-  return append(root, today(at), { type: 'plan', at, by: by || null, items: items(f), states: snapshot(f.stories, f.fixes), tracks: ['story', 'fix'], ...(f.asks && f.asks.rows ? { asks: Object.fromEntries(f.asks.rows.filter((r) => r.id).map((r) => [r.id, { state: r.state, words: r.words }])) } : {}) });
+  return append(root, today(at), { type: 'plan', at, by: by || null, items: items(f), states: snapshot(f.stories, f.fixes), tracks: ['story', 'fix'], ...asksKept(root, f, at) });
 }
 
 // ---- routing: which plan items a message carries, and to whom ----
@@ -551,30 +551,68 @@ function shipped(f, prev) {
   return out.sort((a, b) => b.reached - a.reached);
 }
 
-// What was asked and does not work yet, on one line: how many, the oldest three with their age, and what changed since
-// the last plan. Said for as long as the page has the part, also when nothing changed.
+// What a plan row holds of the asks: { asks: Map(id -> { state, words, items }), odd }. odd: it holds something that is not
+// what this writes, so that what changed since cannot be told.
+function asksIn(plan) {
+  const kept = plan && plan.asks;
+  if (kept === undefined || kept === null) return { asks: new Map(), odd: false, none: true };
+  const all = typeof kept === 'object' && !Array.isArray(kept) ? Object.entries(kept) : [];
+  const good = all.filter(([, x]) => x && typeof x.state === 'string' && typeof x.words === 'string' && Array.isArray(x.items) && x.items.length && x.items.every((i) => typeof i === 'string'));
+  return { asks: new Map(good), odd: typeof kept !== 'object' || Array.isArray(kept) || good.length < all.length };
+}
+
+// The asks against an earlier plan row: up (moved off the part, and their whole row works) and gone (off the page without
+// that: those the page still knows of, and those only the plan row does).
+function asksSince(a, before) {
+  const off = [...before].filter(([id, x]) => x.state !== 'works' && !a.rows.some((r) => r.id === id || r.words === x.words) && !a.removed.some((r) => r.id === id)).map(([id, x]) => ({ id, ...x, works: a.works(x.items) }));
+  return { up: off.filter((x) => x.works), gone: [...a.removed.map((r) => ({ ...r, words: (before.get(r.id) || r).words })), ...off.filter((x) => !x.works)] };
+}
+
+// What today's row keeps of them. One gone without proof is carried on, and so is the whole list while it cannot be read or
+// the page is gone, so that the next briefing still says it.
+const GONE = 'gone from the page';
+function asksKept(root, f, at) {
+  const before = asksIn(latest(root, today(at)) || previous(root, today(at))).asks;
+  const kept = (list) => (list.length ? { asks: Object.fromEntries(list) } : {});
+  try {
+    if (!f.asks || f.asks.unread || !f.asks.page) return kept([...before]);
+    const { gone } = asksSince(f.asks, before);
+    return kept([...f.asks.rows.filter((r) => r.id).map((r) => [r.id, { state: r.state, words: r.words, items: r.items }]), ...gone.map((r) => [r.id, { state: GONE, words: r.words, items: r.items }])]);
+  } catch (err) { return kept([...before]); }
+}
+
+// What was asked and does not work yet, on one line: how many, the oldest three with their age, what is gone from the page
+// without proof, and what changed since the last plan. Said for as long as there is any, also when nothing changed.
 const OLDEST = 3;
 function asksLine(f, prev) {
   const { ASKS } = require('./owner-map.js');
+  try { return asksText(f, asksIn(prev), ASKS); } catch (err) { return `${ASKS}: the list could not be read.`; }
+}
+function asksText(f, { asks: before, odd, none }, ASKS) {
   const a = f.asks;
-  if (!a) return null;
-  if (a.unread) return `${ASKS}: the list could not be read.`;
-  const before = prev && prev.asks;
+  const untold = odd ? ' What changed since the last briefing cannot be told: its record is damaged.' : '';
+  if (!a || a.unread) return a ? `${ASKS}: the list could not be read.` : null;
+  if (!a.page) {
+    const n = [...before.values()].filter((x) => x.state !== 'works').length;
+    return n ? `${ASKS}: the page that says it is gone; it held ${n} at the last briefing.${untold}` : odd ? `${ASKS}: the page that says it is gone.${untold}` : null;
+  }
   const open = a.rows.filter((r) => !r.works);
+  const { up, gone } = asksSince(a, before);
   const words = (r) => r.words.replace(/[*_`]/g, '').replace(/[.\s]+$/, '');
+  const few = (list) => `${list.slice(0, OLDEST).join('; ')}${list.length > OLDEST ? `; and ${list.length - OLDEST} more` : ''}`;
   const how = (r) => r.state.replace(/; /g, ', ');
-  const age = (r) => { const n = Math.round((Date.parse(today(f.now)) - Date.parse(r.day)) / DAY); return n > 0 ? `asked ${plural(n, 'day')} ago` : 'asked today'; };
+  const age = (r) => { const n = Math.round((Date.parse(today(f.now)) - Date.parse(r.day)) / DAY); return `${n > 0 ? `asked ${plural(n, 'day')} ago` : 'asked today'}${r.written ? ', as written' : ''}`; };
   const oldest = [...open].sort((x, y) => String(x.day || '9').localeCompare(String(y.day || '9'))).slice(0, OLDEST);
-  const changed = a.rows.filter((r) => before && r.id in before && before[r.id].state !== r.state).map((r) => `${words(r)} (${r.works ? 'works now' : `now ${how(r)}`})`);
+  const changed = a.rows.filter((r) => before.has(r.id) && before.get(r.id).state !== r.state).map((r) => `${words(r)} (${r.works ? 'works now' : `now ${how(r)}`})`);
   // a row moved up since then, with its proof, is said once here
-  const up = Object.entries(before || {}).filter(([id, x]) => x.state !== 'works' && !a.rows.some((r) => r.id === id) && a.worksNow(id)).map(([, x]) => `${words(x)} (works now)`);
-  const moves = [...up, ...changed];
-  if (!a.rows.length && !a.removed.length && !moves.length) return null;
-  const parts = [`${ASKS}: ${open.length || 'nothing'}${a.removed.length ? `, and ${a.removed.length} more taken off the page with no proof` : ''}.`];
+  const moves = [...up.map((x) => `${words(x)} (works now)`), ...changed];
+  if (!a.rows.length && !gone.length && !moves.length && !odd) return null;
+  const parts = [`${ASKS}: ${open.length + gone.length || 'nothing'}.`];
   if (oldest.length) parts.push(`${open.length > oldest.length ? 'The oldest: ' : ''}${oldest.map((r) => `${words(r)} (${[r.day ? age(r) : '', r.state === 'not known' ? 'where it stands is not known' : how(r)].filter(Boolean).join(', ')})`).join('; ')}.`);
-  if (moves.length) parts.push(`Changed: ${moves.slice(0, OLDEST).join('; ')}${moves.length > OLDEST ? `; and ${moves.length - OLDEST} more` : ''}.`);
-  else if (before && open.length) parts.push('None of them changed since the last briefing.');
-  return parts.join(' ');
+  if (gone.length) parts.push(`Gone from the page with no proof: ${few(gone.map(words))}.`);
+  if (moves.length) parts.push(`Changed: ${few(moves)}.`);
+  else if (!none && !odd && open.length) parts.push('None of them changed since the last briefing.');
+  return parts.join(' ') + untold;
 }
 
 function brief(f, { prev, limit = 12 } = {}) {

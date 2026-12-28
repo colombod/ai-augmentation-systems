@@ -719,8 +719,8 @@ test('product map: where each thing you asked for stands is the tool\'s, from th
   assert.equal(run(w).ok, true);
   const all = (x) => [x.where, x.asked, x.note];
   assert.deepEqual(all(stands(w, 'Lend to a friend')), ['not started', '2026-10-08', 'nearly there'], 'a state typed by hand goes to the Note');
-  assert.deepEqual(all(stands(w, 'Search by smell')), ['started', '2026-09-01', ''], 'an earlier day written by hand stands');
-  assert.deepEqual(all(stands(w, 'Count the shelves')), ['merged', '2026-10-08', ''], 'a later one does not');
+  assert.deepEqual(all(stands(w, 'Search by smell')), ['started', '2026-09-01 (as written)', ''], 'an earlier day written by hand stands');
+  assert.deepEqual(all(stands(w, 'Count the shelves')), ['merged', '2026-10-08', '2026-10-30'], 'a later one goes to the Note');
   assert.deepEqual(all(stands(w, 'Print a label')), ['live but not seen working', '2026-10-08', 'last summer']);
   assert.equal(stands(w, 'Scan a spine').where, 'in part live but not seen working', 'a checked piece is not the ask');
   assert.equal(stands(w, 'Sort by colour').where, 'closed without proof');
@@ -737,7 +737,7 @@ test('product map: where each thing you asked for stands is the tool\'s, from th
   assert.match(c, /"Fly": ex-nowhere is not in the tracker/);
   assert.match(c, /"Ring a bell": ex-g is put off and nothing says why/);
   assert.match(c, /"Sing": opera, which it is put off by, was not found/);
-  assert.doesNotMatch(c, /ex-c|ex-d |ex-e1/, 'shipped and among the asks: not asked for as a row of what the owner has');
+  assert.doesNotMatch(c, /(?:ex-c|ex-d|ex-e1) .*shipped/, 'shipped and among the asks: not asked for as a row of what the owner has');
   // the plan is there, and the state follows the item without a word to the Note
   fs.mkdirSync(path.join(w.root, '.delivery', 'initiatives', 'opera'), { recursive: true });
   assert.doesNotMatch(command(w, 'check').out, /"Sing"/);
@@ -763,7 +763,7 @@ test('product map: an ask leaves only with proof that it works, and a row taken 
     assert.match(c.out, /ex-b Item ex-b: its row was taken out/);
     run(w);
   }
-  assert.match(askedLine(briefing(w)), /^You asked, not working yet: nothing, and 2 more taken off the page with no proof\.$/);
+  assert.match(askedLine(briefing(w)), /^You asked, not working yet: 2\. Gone from the page with no proof: Item ex-a; Item ex-b\.$/);
   elsewhere(w, () => whole);
   pull(w);
   // closed, then live and closed: it stays; verified: it works, and is to be moved up
@@ -820,7 +820,7 @@ test('briefing: what you asked for and do not have is said each time, with its a
   const w = asksWorld(asks, [bare('ex-a'), bare('ex-b'), bare('ex-c', { status: 'deferred' }), bare('ex-d')]);
   run(w);
   const first = briefing(w);
-  assert.equal(askedLine(first), 'You asked, not working yet: 4. The oldest: Lend to a friend (asked 50 days ago, not started); Print a label (asked 20 days ago, not started); Count the shelves (asked 19 days ago, put off).');
+  assert.equal(askedLine(first), 'You asked, not working yet: 4. The oldest: Lend to a friend (asked 50 days ago, as written, not started); Print a label (asked 20 days ago, as written, not started); Count the shelves (asked 19 days ago, as written, put off).');
   assert.equal(first.indexOf(askedLine(first)), 1, 'right after what shipped');
   const plan = (at) => DP.record(w.root, DP.facts(w.root, { bd: w.bd, team: w.team, now: at, gh: () => '[]', places: [], live: [] }), { by: 'cos', now: at });
   const prev = plan('2026-10-19T08:00:00Z');
@@ -840,12 +840,161 @@ test('briefing: what you asked for and do not have is said each time, with its a
   pull(w);
   assert.match(askedLine(briefing(w, prev)), /: 3\. .*Changed: Print a label \(works now\); Search by smell \(now merged\)\.$/);
   // a row that went without proof is never said to work
-  const odd = { ...prev, asks: { ...prev.asks, 'ex-gone': { state: 'not known', words: 'Fly' } } };
-  assert.doesNotMatch(askedLine(briefing(w, odd)), /Fly/);
+  const odd = { ...prev, asks: { ...prev.asks, 'ex-gone': { state: 'not known', words: 'Fly', items: ['ex-gone'] } } };
+  assert.match(askedLine(briefing(w, odd)), /: 4\. .*Gone from the page with no proof: Fly\. Changed: Print/);
   // a page without the part, and a plan row of such a project, are as before
   const none = world();
   assert.equal(askedLine(briefing(none)), undefined);
   const f = DP.facts(none.root, { bd: none.bd, team: none.team, now: NOW, gh: () => '[]', places: [], live: [] });
-  assert.equal(f.asks, null);
+  assert.deepEqual([f.asks.page, f.asks.rows, f.asks.removed], [true, [], []]);
   assert.equal('asks' in DP.record(none.root, f, { by: 'cos', now: NOW }), false);
+});
+
+const planOf = (w, at) => DP.record(w.root, DP.facts(w.root, { bd: w.bd, team: w.team, now: at, gh: () => '[]', places: [], live: [] }), { by: 'cos', now: at });
+const drop = (w, words) => { elsewhere(w, (t) => t.split('\n').filter((l) => !l.includes(`| ${words} |`)).join('\n')); pull(w); };
+
+test('product map: a row is judged with every piece it had, also after it is gone', () => {
+  const w = asksWorld([ask('Lend to a friend', 'ex-a, ex-p'), ask('Search by smell', 'ex-b, ex-q')], [bare('ex-a'), bare('ex-p'), bare('ex-b'), bare('ex-q')]);
+  verify(w, 'ex-a'); verify(w, 'ex-b');
+  run(w);
+  assert.equal(stands(w, 'Lend to a friend').where, 'in part live but not seen working');
+  assert.match(onMain(w), /<!-- asked: ex-a\+ex-p, ex-b\+ex-q -->/);
+  const prev = planOf(w, '2026-10-19T08:00:00Z');
+  // one row deleted, one moved up without the piece that is not built
+  drop(w, 'Lend to a friend');
+  elsewhere(w, (t) => t.split('\n').filter((l) => !l.includes('| Search by smell |')).join('\n').replace('| shelf | Old |', `${row('Search by smell', 'checked', '', '', 'ex-b')}\n| shelf | Old |`));
+  pull(w);
+  for (let i = 0; i < 2; i++) {
+    const c = command(w, 'check').out;
+    assert.match(c, /ex-a Item ex-a: its row was taken out/);
+    assert.match(c, /ex-b Item ex-b: its row was taken out/);
+    assert.equal(askedLine(briefing(w, prev)), 'You asked, not working yet: 2. Gone from the page with no proof: Lend to a friend; Search by smell.');
+    run(w);
+  }
+  // the pieces work too: both have left with their proof
+  verify(w, 'ex-p'); verify(w, 'ex-q');
+  assert.doesNotMatch(command(w, 'check').out, /taken out/);
+  assert.match(askedLine(briefing(w, prev)), /: nothing\. Changed: Lend to a friend \(works now\); Search by smell \(works now\)\.$/);
+  run(w);
+  assert.doesNotMatch(onMain(w), /<!-- asked/);
+});
+
+test('product map: nothing works while a change of it waits to be installed', () => {
+  const w = asksWorld([ask('Lend to a friend', 'ex-a, ex-p'), ask('Search by smell', 'ex-b')], [bare('ex-a'), bare('ex-p'), bare('ex-b')]);
+  verify(w, 'ex-a'); verify(w, 'ex-p'); verify(w, 'ex-b');
+  run(w);
+  assert.match(stands(w, 'Lend to a friend').where, /^works/);
+  // a piece merged beside a verified ask, and an ask merged again after its check
+  unlabel(w, 'ex-p', 'deployed', 'verified');
+  set(w, 'ex-p', mergedAt('2026-10-18T08:00:00Z'));
+  set(w, 'ex-b', mergedAt('2026-10-18T08:00:00Z'));
+  run(w);
+  for (const x of ['Lend to a friend', 'Search by smell']) assert.equal(stands(w, x).where, 'live, and a change waits to be installed');
+  drop(w, 'Search by smell');
+  assert.match(command(w, 'check').out, /ex-b Item ex-b: its row was taken out/);
+  verify(w, 'ex-p', '2026-10-19');
+  run(w);
+  assert.match(stands(w, 'Lend to a friend').where, /^works/);
+});
+
+test('product map: what is written as the day of an ask is never lost, and only a real day counts', () => {
+  const written = ['2026-08-31 (on the call)', '31 August 2026', 'before 2026-09-01', 'since May 2026', '2026-09', '2026-10-30', '2027-01-01', '2026-02-30'];
+  const w = asksWorld([...written.map((x, i) => ask(`Wish ${i}`, `ex-${i}`, x)), ask('Plain', 'ex-ok', '2026-08-31'), ask('Same day', 'ex-same', '2026-10-08'), ask('Dance', null, 'last May')], [...written.map((x, i) => bare(`ex-${i}`)), bare('ex-ok'), bare('ex-same')]);
+  for (const x of written) assert.ok(command(w, 'check').out.includes(`Asked says "${x}"`), x);
+  run(w);
+  run(w);
+  written.forEach((x, i) => assert.deepEqual([stands(w, `Wish ${i}`).asked, stands(w, `Wish ${i}`).note], ['2026-10-08', x]));
+  assert.equal(stands(w, 'Plain').asked, '2026-08-31 (as written)');
+  assert.deepEqual([stands(w, 'Same day').asked, stands(w, 'Same day').note], ['2026-10-08', '']);
+  assert.equal(stands(w, 'Dance').asked, 'last May', 'with no item to take a day from, it stays');
+  // still named, until a day is written or it is settled
+  let c = command(w, 'check').out;
+  assert.match(c, /"Wish 0": what stood under Asked is in the Note/);
+  assert.doesNotMatch(c, /"(?:Plain|Same day)"/);
+  assert.equal(command(w, 'settle', 'ex-0').code, 0);
+  elsewhere(w, (t) => t.replace('| 2026-10-08 | 31 August 2026 |', '| 2026-08-31 | 31 August 2026 |'));
+  pull(w);
+  run(w);
+  c = command(w, 'check').out;
+  assert.doesNotMatch(c, /"Wish [01]"/);
+  assert.match(c, /"Wish 2"/);
+  assert.equal(stands(w, 'Wish 1').asked, '2026-08-31 (as written)');
+});
+
+test('product map: the part is read under any heading that says the same, and check asks for the exact one', () => {
+  const heads = ['## You asked — not working yet', '## You asked, not working yet:', '## You asked, not working yet (3)', '## **You asked, not working yet**', '# You asked, not working yet', '### YOU ASKED, NOT WORKING YET', '**You asked, not working yet**', '## You asked for, but not yet working', '## Wishes'];
+  for (const h of heads) {
+    const w = asksWorld([ask('Lend to a friend', 'ex-a')], [bare('ex-a')]);
+    elsewhere(w, (t) => t.replace('## You asked, not working yet', () => h));
+    pull(w);
+    assert.equal(run(w).ok, true, h);
+    assert.equal(stands(w, 'Lend to a friend').where, 'not started', h);
+    assert.ok(command(w, 'check').out.includes(`stands under "${h}": make it exactly "## You asked, not working yet"`), h);
+    assert.match(askedLine(briefing(w)), /: 1\. Lend to a friend/, h);
+  }
+  // a heading about something else is none
+  const w = asksWorld([], [bare('ex-a')]);
+  elsewhere(w, (t) => t.replace(/## You asked, not working yet[\s\S]*?(?=## Later)/, '## You asked, and it works\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n'));
+  pull(w);
+  assert.equal(run(w).ok, true);
+  assert.equal(askedLine(briefing(w)), undefined);
+});
+
+test('product map: every row under the heading is read, also after an empty line and in a second table', () => {
+  const w = asksWorld([ask('Lend to a friend', 'ex-a'), '', ask('Search by smell', 'ex-b'), '', 'Some words.', '', '| What you asked for | Asked | Where it stands | Note |', '|---|---|---|---|', '| Ring a bell |  |  |  | <!-- items: ex-c -->'], [bare('ex-a'), bare('ex-b'), bare('ex-c')]);
+  assert.equal(run(w).ok, true);
+  assert.equal(stands(w, 'Search by smell').where, 'not started');
+  assert.match(onMain(w), /\| Ring a bell \| 2026-10-08 \| not started \|/);
+  assert.match(askedLine(briefing(w)), /: 3\./);
+  const c = command(w, 'check').out;
+  assert.equal(c.match(/goes on with the table after an empty line/g).length, 1);
+});
+
+test('product map: a cut taken back leaves nothing of itself on the ask', () => {
+  const w = asksWorld([ask('Lend to a friend', 'ex-a')], [storyBead({ id: 'ex-a', status: 'open' })]);
+  w.mem.beads.get('ex-a').started_at = undefined;
+  assert.equal(E.main(['cut', 'ex-a', '--record', 'dec-delivery-lead-000001', '--reason', 'dropped'], { cwd: w.root, env: process.env, bd: w.bd, who: who(w), now: NOW, verifyRecord: owners }).code, 0);
+  run(w);
+  assert.equal(stands(w, 'Lend to a friend').where, 'left out on dec-delivery-lead-000001');
+  unlabel(w, 'ex-a', 'cut');
+  run(w);
+  assert.equal(stands(w, 'Lend to a friend').where, 'not started');
+  assert.doesNotMatch(onMain(w), /dec-delivery-lead-000001/);
+});
+
+test('briefing: an ask that is gone from the page and from the tool\'s own list is still named, also the day after', () => {
+  const w = asksWorld([ask('Lend to a friend', 'ex-a'), ask('Search by smell', 'ex-b')], [bare('ex-a'), bare('ex-b')]);
+  run(w);
+  const first = planOf(w, '2026-10-19T08:00:00Z');
+  drop(w, 'Lend to a friend');
+  elsewhere(w, (t) => t.replace('asked: ex-a, ex-b', 'asked: ex-b'));
+  pull(w);
+  assert.match(askedLine(briefing(w, first)), /: 2\. Search by smell \(.*\)\. Gone from the page with no proof: Lend to a friend\./);
+  const second = planOf(w, NOW);
+  assert.match(askedLine(briefing(w, second, undefined, '2026-10-21T08:00:00Z')), /Gone from the page with no proof: Lend to a friend\./);
+  // the same ask under another item is not gone
+  elsewhere(w, (t) => t.replace('Search by smell |', 'Lend to a friend |'));
+  pull(w);
+  assert.doesNotMatch(askedLine(briefing(w, first)), /Lend to a friend\.|: Lend to a friend;/);
+  // the whole page: said, and still said the day after
+  fs.rmSync(path.join(w.root, PAGE)); git(w.root, 'commit', '-q', '-am', 'gone'); git(w.root, 'push', '-q');
+  const said = 'You asked, not working yet: the page that says it is gone; it held 2 at the last briefing.';
+  assert.equal(askedLine(briefing(w, first)), said);
+  const third = planOf(w, '2026-10-21T08:00:00Z');
+  assert.equal(askedLine(briefing(w, third, undefined, '2026-10-22T08:00:00Z')), said);
+  // no page ever: nothing to say
+  assert.equal(askedLine(briefing(w)), undefined);
+});
+
+test('briefing: a damaged plan row never takes the briefing with it', () => {
+  const w = asksWorld([ask('Lend to a friend', 'ex-a')], [bare('ex-a')]);
+  run(w);
+  for (const asks of ['x', 7, [], { 'ex-a': null }, { 'ex-a': 'y' }, { 'ex-a': { state: 1 } }, { 'ex-a': { state: 'started', words: 'Lend', items: [null] } }]) {
+    const l = askedLine(briefing(w, { at: '2026-10-19T08:00:00Z', states: {}, asks }));
+    assert.match(l, /: 1\. Lend to a friend .*cannot be told: its record is damaged\.$/, JSON.stringify(asks));
+    assert.doesNotMatch(l, /None of them changed|Changed:/);
+  }
+  fs.mkdirSync(path.join(w.root, '.delivery', 'plans'), { recursive: true });
+  fs.writeFileSync(path.join(w.root, '.delivery', 'plans', '2026-10-19.ndjson'), '{"type":"plan","at":"2026-10-19T08:00:00Z","asks":"x"}\n');
+  assert.deepEqual(Object.keys(planOf(w, NOW).asks), ['ex-a']);
 });

@@ -1109,22 +1109,28 @@ names the row's capability in the list beside the page (The map by capability). 
   | shelf | I can lend a title to a friend |  |  |  | <!-- items: shop-12 -->
   ```
 
+  - *The heading* is to be exactly this one. One that says the same in other signs, capitals, level or emphasis, or with a
+    count, is read all the same, as is a table with the first two of these columns anywhere on the page, and `check` asks for the exact
+    heading. Every table up to the next heading is read; rows after an empty line are read too, and named.
   - *The ask's item* is the first one in the comment, and every ask has its own; items after it are pieces of its work. No
     label or type in the tracker marks an ask: the rows of this part are the list, so an ask nobody gave a row is not found.
-  - *Where it stands* is the tool's, from the items' marks: not started, started, merged, live but not seen working ("in
-    part" when an item of the row has no mark yet), put off, left out, closed without proof, or works. Other words written there go to the Note.
+  - *Where it stands* is the tool's, from the items' marks: not started, started, merged, live but not seen working, live with a
+    change that waits to be installed ("in part" when an item of the row has no mark yet), put off, left out, closed without proof, or works. Other words written there go to the Note.
   - *Put off* is an item deferred in the tracker, or one nobody began whose comment says `; later=<x>`; *left out* is an item that was cut.
     `later` names the plan (its folder under `.delivery/initiatives/`) or the owner's decision (`dec-...`) that did it, and
-    the row says so; for a cut item the tool fills it in from the cut. `check` looks whether that plan or decision exists, not what it says.
-  - *Asked* is the day the item was made. A day written there by hand stands when it is earlier: an ask is often older than
-    its item. Nothing checks that day.
-  - *A row is to leave* only when it works: the ask's own item is verified and the row is "checked" by the rule above, with
-    no item unmarked. The tool takes no row out; it says "works", and `check` asks for the row to be moved up.
-  - *A row taken out before that* is named by `check`, and counted in the briefing. For this the tool keeps the asks it
-    has seen in a hidden list on its own "True as of" line. A row that came and went between two runs of the tool is not
-    seen, nor is one whose id was taken out of that list too.
-  - *The briefing* says it each time while the part has rows: how many, the oldest three with their age, and what changed
-    since the last plan. It covers the project's own page, not those of the products it serves. Nothing here holds a merge, a
+    the row says so; for a cut item the tool reads the decision from the cut, for as long as it is cut. `check` looks whether that plan or decision exists, not what it says.
+  - *Asked* is the day the item was made. An earlier day written there by hand (YYYY-MM-DD) stands, since an ask is often
+    older than its item; nothing checks it, so the page and the briefing say "as written". Anything else written there,
+    a later day too, goes to the Note as it was, and `check` names it until a day is written or `settle <item>`. In a row with
+    no item it stays where it is.
+  - *A row is to leave* only when it works: the ask's own item is verified, the row is "checked" by the rule above, no item
+    of it is unmarked and no change of it waits to be installed. The tool takes no row out; it says "works", and `check` asks for the row to be moved up.
+  - *A row taken out before that* is named by `check`, and the briefing goes on counting it. For this the tool keeps the asks
+    it has seen, each with all items of its row, in a hidden list on its own "True as of" line, and judges the row as last
+    seen. A row that came and went between two runs of the tool is not seen. One taken out of that list too is still named by
+    the briefing, from the last plan, but not by `check`. An item taken out of a row that stays is not named.
+  - *The briefing* says it each time while the part has rows: how many, the oldest three with their age, those gone from the page
+    with no proof, and what changed since the last plan. When the page itself is gone it says so, and how many it held. It covers the project's own page, not those of the products it serves. Nothing here holds a merge, a
     deploy or a check.
 - **Commands** (`node scripts/product-map.js`): `check` (reads main's page, writes nothing) names what the Product Manager
   has to settle: an ask with no item of its own, one put off or left out with no plan or decision on record, one that works

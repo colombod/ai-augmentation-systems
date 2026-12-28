@@ -21,7 +21,12 @@ const ASK = {
   'no record': (x) => `${x.id} is ${x.how} and nothing says why: add the plan or the owner's decision to the row's comment (; later=<plan or dec-...>)`,
   'not found': (x) => `${x.later}, which it is ${x.how} by, was not found here: name the plan's folder or the owner's decision`,
 };
-const askLine = (x) => (x.kind === 'removed' ? `${x.id} ${x.words}: its row was taken out of "${M.ASKS}" with no proof that it works: put it back` : `${M.ASKS}: "${x.words}": ${ASK[x.kind](x)}`);
+const LINE = {
+  heading: (x) => `the part for what was asked stands under ${x.title ? `"${x.title}"` : 'no heading'}: make it exactly "## ${M.ASKS}"`,
+  split: (x) => `${M.ASKS}: line ${x.line} goes on with the table after an empty line: take the empty line out`,
+  day: (x) => `${M.ASKS}: "${x.words}": ${x.odd ? `Asked says "${x.odd}"` : 'what stood under Asked is in the Note'}: write the day as YYYY-MM-DD, not after its item's and not to come${x.id ? `, or product-map.js settle ${x.id}` : ''}`,
+};
+const askLine = (x) => (LINE[x.kind] ? LINE[x.kind](x) : x.kind === 'removed' ? `${x.id} ${x.words}: its row was taken out of "${M.ASKS}" with no proof that it works: put it back` : `${M.ASKS}: "${x.words}": ${ASK[x.kind](x)}`);
 
 const said = (n) => [
   ...n.asks.map(askLine),

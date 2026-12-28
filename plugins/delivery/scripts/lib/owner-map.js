@@ -12,7 +12,9 @@
 //
 // A part headed "You asked, not working yet" holds what the owner asked for and does not have, a row for each with the
 // ask's own item first in its comment. The tool writes where each stands and the day it was asked, takes no row out, and
-// keeps the asks it has seen on its own line ("asked: a, b"), so that a row taken out without proof is named.
+// keeps the asks it has seen on its own line, each with the pieces of its row ("asked: a+piece, b"), so that a row taken
+// out without proof is named. In a row's comment "w" is the hash of what the tool wrote as its state, "d" the day it
+// wrote, "cut" the record its item was cut under, and "day" says that what was written as its day was none.
 //
 // The page is read at the newest main of the project's repository and written there in one step, without the project
 // folder: a push that loses the race is worked out again from the new page. No commit is ever left in the folder.
@@ -54,6 +56,7 @@ const WORDS = /[A-Za-z0-9](?:[A-Za-z0-9_-]|\.(?=[A-Za-z0-9]))*/g;
 // the part for what was asked and does not work yet, its columns, and the tool's list of the asks that stood in it
 const ASKS = 'You asked, not working yet';
 const ASKS_HEAD = new RegExp(`^#{2,6}\\s+${ASKS}\\s*$`);
+const ASKS_LIKE = /^(?:what )?you asked(?: for)?(?: and| but)?(?: is| are| it is)? not (?:yet )?working(?: yet)?$/;
 const ASKS_COLS = ['what you asked for', 'where it stands', 'asked', 'note'];
 const ASKED = /[ \t]*<!--\s*asked:\s*([^>]*?)\s*-->/;
 const split = (line) => line.split(/(?<!\\)\|/);
@@ -75,32 +78,71 @@ function parse(text) {
 // { col, rows } of the table whose header is at `head`
 function tableAt(lines, head) {
   const names = headOf(lines[head]);
-  const col = Object.fromEntries(names.map((n, i) => [n, i + 1]));
   const rows = [];
   // a table ends at an empty line or a heading
   for (let at = head + 2; at < lines.length && lines[at].trim() && !lines[at].startsWith('#'); at++) {
-    const parts = split(lines[at]);
-    const whole = !parts[0].trim() && parts.length === names.length + 2 && !parts[parts.length - 1].replace(/<!--[\s\S]*?-->/g, '').trim();
-    if (!whole) throw new Error(`the page is damaged: line ${at + 1} has not the ${names.length} cells of its table`);
-    const m = COMMENT.exec(lines[at]);
-    const [ids = '', ...flags] = m ? m[1].split(';').map((x) => x.trim()) : [];
-    rows.push({ at, parts, items: ids.split(',').map((x) => x.trim()).filter(Boolean), flags: Object.fromEntries(flags.filter(Boolean).map((f) => f.split('='))) });
+    rows.push(rowAt(lines, at, names));
   }
-  return { col, rows };
+  return { col: colOf(names), rows };
+}
+const colOf = (names) => Object.fromEntries(names.map((n, i) => [n, i + 1]));
+function rowAt(lines, at, names) {
+  const parts = split(lines[at]);
+  const whole = !parts[0].trim() && parts.length === names.length + 2 && !parts[parts.length - 1].replace(/<!--[\s\S]*?-->/g, '').trim();
+  if (!whole) throw new Error(`the page is damaged: line ${at + 1} has not the ${names.length} cells of its table`);
+  const m = COMMENT.exec(lines[at]);
+  const [ids = '', ...flags] = m ? m[1].split(';').map((x) => x.trim()) : [];
+  return { at, parts, items: ids.split(',').map((x) => x.trim()).filter(Boolean), flags: Object.fromEntries(flags.filter(Boolean).map((f) => f.split('='))) };
 }
 
-// The part for what was asked: { col, rows }, or null where the page has none
+const isTitle = (l) => /^#{1,6}(?:\s|$)/.test(l);
+// a line's words alone: no case, sign, emphasis, comment or number
+const wordsOf = (l) => l.replace(/<!--[\s\S]*?-->/g, ' ').toLowerCase().replace(/[^a-z]+/g, ' ').trim();
+const isAsksTable = (lines, i) => /^\s*\|/.test(lines[i]) && isRule(lines[i + 1]) && ASKS_COLS.slice(0, 2).every((c) => headOf(lines[i]).includes(c));
+
+// The part for what was asked: { rows, odd, split }, or null where the page has none. It is read under a heading that says
+// about the same words, however written, and wherever a table has its columns: odd holds such a heading that is not the
+// exact one, split the lines where rows go on after an empty line. Every table up to the next heading is read.
 function asksPart(lines) {
-  const at = lines.findIndex((l) => ASKS_HEAD.test(l));
-  if (at < 0) return null;
-  const next = lines.findIndex((l, i) => i > at && l.startsWith('#'));
-  const head = lines.findIndex((l, i) => i > at && (next < 0 || i < next) && /^\s*\|/.test(l) && isRule(lines[i + 1]));
-  if (head < 0) return { col: {}, rows: [] };
-  const lacks = ASKS_COLS.filter((c) => !headOf(lines[head]).includes(c));
-  if (lacks.length) throw new Error(`the page is damaged: the table under "${ASKS}" has no column ${lacks.map((c) => `"${c}"`).join(', ')}`);
-  return tableAt(lines, head);
+  let from = lines.map((l, i) => i).filter((i) => isTitle(lines[i]) && ASKS_LIKE.test(wordsOf(lines[i])));
+  // a line of its own that is no heading, only where there is none
+  if (!from.length) from = lines.map((l, i) => i).filter((i) => !/^\s*(?:[|>#+-]|\*\s|\d+[.)])/.test(lines[i]) && ASKS_LIKE.test(wordsOf(lines[i]))).slice(0, 1);
+  const end = (at) => { const n = lines.findIndex((l, i) => i > at && isTitle(l)); return n < 0 ? lines.length : n; };
+  const parts = from.map((at) => ({ at, end: end(at) }));
+  for (let i = 0; i < lines.length; i++) if (isAsksTable(lines, i) && !parts.some((p) => p.at <= i && i < p.end)) parts.push({ at: i, end: end(i) });
+  if (!parts.length) return null;
+  const out = { rows: [], odd: [], split: [] };
+  for (const p of parts) {
+    if (!ASKS_HEAD.test(lines[p.at])) {
+      const title = isTitle(lines[p.at]) || !lines[p.at].trim().startsWith('|') ? p.at : lines.findLastIndex((l, i) => i < p.at && isTitle(l));
+      out.odd.push(title < 0 ? '' : lines[title].trim());
+    }
+    let names = null;
+    let inside = false;
+    for (let i = p.at; i < p.end; i++) {
+      if (!lines[i].trim()) { inside = false; continue; }
+      const piped = /^\s*\|/.test(lines[i]);
+      if (!piped && !inside) continue;
+      if (!inside && isRule(lines[i + 1])) {
+        names = headOf(lines[i]);
+        const lacks = ASKS_COLS.filter((c) => !names.includes(c));
+        if (lacks.length) throw new Error(`the page is damaged: the table under "${ASKS}" has no column ${lacks.map((c) => `"${c}"`).join(', ')}`);
+        i += 1;
+      } else {
+        if (!names) throw new Error(`the page is damaged: line ${i + 1} is a row of no table`);
+        if (!inside) out.split.push(i + 1);
+        out.rows.push({ ...rowAt(lines, i, names), col: colOf(names) });
+      }
+      inside = true;
+    }
+  }
+  return out;
 }
-const askedOn = (lines) => [...new Set(lines.filter((l) => AS_OF.test(l)).flatMap((l) => (ASKED.exec(l) || ['', ''])[1].split(',')).map((x) => x.trim()).filter(Boolean))];
+// the asks the tool has seen: id -> the items of its row
+const askedOn = (lines) => {
+  const said = lines.filter((l) => AS_OF.test(l)).flatMap((l) => (ASKED.exec(l) || ['', ''])[1].split(',')).map((x) => x.split('+').map((y) => y.trim()).filter(Boolean)).filter((x) => x.length);
+  return new Map(said.map((items) => [items[0], items]));
+};
 
 const get = (row, i) => (i ? row.parts[i].replace(/<!--[\s\S]*?-->/g, '').trim() : '');
 function put(row, i, value) {
@@ -260,24 +302,28 @@ function cutUnder(root, bead, team) {
   } catch (err) { return { unread: true }; }
 }
 
-// How one ask stands -> { state, where, works, later }. It works only as a row of what the owner has is "checked", with
-// no item left out of that, and with the ask's own item, the first, among those checked. state: where, without the
-// plan or decision it names.
+const NO_ITEM = 'not known: no item';
+const NO_BEAD = 'not known: its item is not in the tracker';
+
+// How one ask stands -> { state, where, works, later, cut }. It works only as a row of what the owner has is "checked",
+// with no item left out of that, no change that waits to be installed, and the ask's own item, the first, among those
+// checked. state: where, without the plan or decision it names.
 function standingOf(row, byId, ctx) {
   const ask = byId.get(row.items[0]);
-  const none = (why) => ({ state: 'not known', where: `not known: ${why}`, works: false });
-  if (!row.items.length) return none('no item');
-  if (!ask) return none('its item is not in the tracker');
+  if (!ask) return { state: 'not known', where: row.items.length ? NO_BEAD : NO_ITEM, works: false };
   const own = G.stateOf(ask);
   const r = stateOfRow(row.items, byId, '', () => false, ctx);
   if (own === 'cut') {
-    const { later, unread } = row.flags.later ? row.flags : cutUnder(ctx.root, ask, ctx.team);
-    return { state: 'left out', where: later ? `left out ${byWhat(later)}` : `left out, ${unread ? 'on a record that is not on this machine' : 'and no record says why'}`, works: false, later };
+    const read = cutUnder(ctx.root, ask, ctx.team);
+    // what was read once stands where this machine cannot read it
+    const cut = read.later || row.flags.cut;
+    const later = cut || row.flags.later;
+    return { state: 'left out', cut, where: later ? `left out ${byWhat(later)}` : `left out, ${read.unread ? 'on a record that is not on this machine' : 'and no record says why'}`, works: false, later };
   }
-  if (own === 'verified' && r.state === 'checked' && !r.unread.length) return { state: 'works', where: `works${r.since ? `, seen on ${r.since}` : ''}`, works: true };
+  if (own === 'verified' && r.state === 'checked' && !r.unread.length && !r.waits) return { state: 'works', where: `works${r.since ? `, seen on ${r.since}` : ''}`, works: true };
   const closed = ask.status === 'closed';
   const begun = !closed && row.items.map((id) => byId.get(id)).some((b) => b && (b.started_at || b.status === 'in_progress'));
-  const far = r.state && r.state !== 'cut' ? `${r.unread.length ? 'in part ' : ''}${r.state === 'merged' ? 'merged' : 'live but not seen working'}` : begun ? 'started' : '';
+  const far = r.state && r.state !== 'cut' ? `${r.unread.length ? 'in part ' : ''}${r.state === 'merged' ? 'merged' : r.waits ? 'live, and a change waits to be installed' : 'live but not seen working'}` : begun ? 'started' : '';
   const said = (end, more = '') => { const state = [far, end].filter(Boolean).join('; '); return { state, where: `${state}${more}`, works: false }; };
   if (closed) return said('closed without proof');
   const { later } = row.flags;
@@ -286,39 +332,51 @@ function standingOf(row, byId, ctx) {
   return said(far ? '' : 'not started');
 }
 
-// the day it was asked: the one written in the row where it is earlier than the item, else the day the item was made
-function askedDay(cell, ask) {
+// The day it was asked -> { day, written, odd }. One written by hand stands where it is a day, not after the item's own and
+// not to come (written); else it is the day the item was made. odd: what stands there and is no such day.
+function askedDay(row, ask, today) {
+  const cell = get(row, row.col.asked);
   const made = day(ask && ask.created_at);
-  const written = /^\d{4}-\d{2}-\d{2}$/.test(plain(cell)) ? day(plain(cell)) : null;
-  return written && (!made || written < made) ? written : made;
+  if (!cell || (row.flags.d && cell === row.flags.d)) return { day: made || row.flags.d || null };
+  const said = (/^(\d{4}-\d{2}-\d{2})(?: \(as written\))?$/.exec(plain(cell)) || [])[1];
+  // a day the calendar has not (30 February) reads back as another
+  if (said && day(said) === said) {
+    if (said === made) return { day: made };
+    if (said <= today && (!made || said < made)) return { day: said, written: true };
+  }
+  return { day: made, odd: cell };
 }
 
-// Every ask of the page: { part, rows: [{ row, words, id, day, ...standingOf }], removed, seen }, or null where the page
-// neither has the part nor had it. removed: asks whose row is gone without proof; seen: the tool's list from now on.
+// Every ask of the page: { part, rows: [{ row, words, id, items, day, written, odd, ...standingOf }], removed, seen }, or
+// null where the page neither has the part nor had it. removed: [{ id, items }], asks whose row is gone and whose whole row,
+// as last seen, is not proven; seen: the tool's list from now on.
 function asksOf(lines, byId, ctx) {
   const part = asksPart(lines);
   const before = askedOn(lines);
-  if (!part && !before.length) return null;
-  const rows = (part ? part.rows : []).map((row) => ({ row, id: row.items[0] || null, words: get(row, part.col['what you asked for']).replace(/\\\|/g, '|'), day: askedDay(get(row, part.col.asked), byId.get(row.items[0])), ...standingOf(row, byId, ctx) }));
-  const here = rows.filter((r) => byId.has(r.id)).map((r) => r.id);
-  const removed = before.filter((id) => !rows.some((r) => r.id === id) && !standingOf({ items: [id], flags: {} }, byId, ctx).works);
-  return { part, rows, removed, seen: [...new Set([...before.filter((id) => here.includes(id) || removed.includes(id)), ...here])] };
+  if (!part && !before.size) return null;
+  const today = day(ctx.now || new Date());
+  const rows = (part ? part.rows : []).map((row) => ({ row, id: row.items[0] || null, items: row.items, words: get(row, row.col['what you asked for']).replace(/\\\|/g, '|'), ...askedDay(row, byId.get(row.items[0]), today), ...standingOf(row, byId, ctx) }));
+  const removed = [...before.values()].filter(([id]) => !rows.some((r) => r.id === id)).filter((items) => !standingOf({ items, flags: {} }, byId, ctx).works).map((items) => ({ id: items[0], items }));
+  const seen = new Map(removed.map((x) => [x.id, x.items]));
+  for (const r of rows) if (byId.has(r.id) || before.has(r.id)) seen.set(r.id, [...new Set([...(seen.get(r.id) || []), ...r.items])]);
+  return { part, rows, removed, seen: [...seen.values()].map((items) => items.join('+')) };
 }
 
 // Writes where each ask stands and its day. Words written there by hand go to the Note.
 function writeAsks(asks, lines) {
-  for (const { row, where, day: on, later } of asks.rows) {
-    const { col } = asks.part;
+  for (const { row, where, cut, day: on, written, odd } of asks.rows) {
+    const { col } = row;
     const cell = get(row, col['where it stands']);
-    if (cell && cell !== where && row.flags.w !== hash(cell) && !cell.startsWith('not known: ')) addToNote(row, col.note, cell);
+    if (cell && cell !== where && row.flags.w !== hash(cell) && ![NO_ITEM, NO_BEAD].includes(cell)) addToNote(row, col.note, cell);
     put(row, col['where it stands'], where);
     row.flags.w = hash(where);
-    // kept, so that a machine without the item's rows says the same
-    if (later) row.flags.later = later;
-    const said = get(row, col.asked);
-    if (on && said !== on) {
-      if (said && !day(plain(said))) addToNote(row, col.note, said);
+    if (cut) row.flags.cut = cut; else delete row.flags.cut;
+    if (written) { put(row, col.asked, `${on} (as written)`); delete row.flags.d; delete row.flags.day; }
+    // with no item to take a day from, what is written there stays until there is one
+    else if (on) {
+      if (odd) { addToNote(row, col.note, odd); row.flags.day = undefined; }
       put(row, col.asked, on);
+      row.flags.d = on;
     }
     lines[row.at] = lineOf(row);
   }
@@ -327,6 +385,10 @@ function writeAsks(asks, lines) {
 // What the Product Manager has to settle of them
 function asksNamed(asks, root, byId, inMain) {
   const out = [];
+  if (asks.part) {
+    for (const title of asks.part.odd) out.push({ kind: 'heading', title });
+    for (const line of asks.part.split) out.push({ kind: 'split', line });
+  }
   for (const r of asks.rows) {
     const later = r.state.endsWith('put off') || r.state === 'left out' ? r.later : null;
     const kind = !r.id ? 'no item' : !byId.has(r.id) ? 'not in the tracker'
@@ -334,21 +396,24 @@ function asksNamed(asks, root, byId, inMain) {
         : r.works ? (inMain.has(r.id) ? 'in both' : 'works')
           : /no record says why$/.test(r.where) ? 'no record' : later && !onRecord(root, later) ? 'not found' : null;
     if (kind) out.push({ kind, words: r.words, id: r.id, how: r.state === 'left out' ? r.state : 'put off', later });
+    if (r.odd || 'day' in r.row.flags) out.push({ kind: 'day', words: r.words, id: r.id, odd: r.odd });
   }
-  return [...out, ...asks.removed.map((id) => ({ kind: 'removed', id, words: (byId.get(id) || {}).title || '' }))];
+  return [...out, ...asks.removed.map(({ id }) => ({ kind: 'removed', id, words: (byId.get(id) || {}).title || '' }))];
 }
 
-// What the briefing says of them, from the page as it stands here: null, or { rows: [{ id, words, day, state, works }],
-// removed, worksNow(id) }: whether an ask no row names works. beads: called only where the page has asks. Throws where
-// they cannot be read.
-function asksNow(root, beads, { team, verifyRecord } = {}) {
-  const [page] = localPages(root);
+// What the briefing says of them, from the page as it stands here: { page, rows: [{ id, items, words, day, written, state,
+// works }], removed: [{ id, items, words }], works(items) }. page: whether there is one; works: whether a row of these items
+// would leave. beads: called only where something is asked of them. Throws where they cannot be read.
+function asksNow(root, beads, { team, verifyRecord, now } = {}) {
+  const pages = localPages(root);
+  const page = pages.includes(PAGE) ? PAGE : pages[0];
   const lines = page ? read(root, page).split('\n') : [];
-  if (!lines.some((l) => ASKS_HEAD.test(l)) && !askedOn(lines).length) return null;
-  const byId = new Map(beads().map((b) => [b.id, b]));
-  const ctx = { root, team, verifyRecord };
-  const asks = asksOf(lines, byId, ctx);
-  return { rows: asks.rows.map(({ id, words, day: on, state, works }) => ({ id, words, day: on, state, works })), removed: asks.removed, worksNow: (id) => standingOf({ items: [id], flags: {} }, byId, ctx).works };
+  let known = null;
+  const byId = () => known || (known = new Map(beads().map((b) => [b.id, b])));
+  const ctx = { root, team, verifyRecord, now };
+  const asks = asksPart(lines) || askedOn(lines).size ? asksOf(lines, byId(), ctx) : { rows: [], removed: [] };
+  return { page: Boolean(page), rows: asks.rows.map(({ id, items, words, day: on, written, state, works }) => ({ id, items, words, day: on, written, state, works })),
+    removed: asks.removed.map((x) => ({ ...x, words: (byId().get(x.id) || {}).title || x.id })), works: (items) => standingOf({ items, flags: {} }, byId(), ctx).works };
 }
 
 // The page worked out from the records -> { text, named, settled, why }. Writes nothing.
@@ -360,7 +425,7 @@ function compute(root, text, beads, { team, verifyRecord, now = new Date().toISO
   const first = asOfAt < 0;
   const askedAround = first ? null : AS_OF.exec(p.lines[asOfAt])[1];
   addNote(p);
-  const asks = asksOf(p.lines, byId, { root, team, verifyRecord });
+  const asks = asksOf(p.lines, byId, { root, team, verifyRecord, now });
   const named = { unnamed: [], differs: [], since: [], notes: [], unread: [], cut: [], asks: [], around: false };
   let settled = false;
   let why = null;
@@ -432,9 +497,14 @@ function compute(root, text, beads, { team, verifyRecord, now = new Date().toISO
     if (stateWord(get(row, p.col.state)) === 'cut') named.cut.push({ feature: get(row, p.col.feature), items: row.items });
   }
   const inRows = new Set(p.rows.flatMap((r) => r.items));
-  if (asks) { writeAsks(asks, p.lines); named.asks = asksNamed(asks, root, byId, inRows); }
+  if (asks) {
+    // what stood as its day has been read
+    for (const { id, row } of asks.rows) if (id && id === settle && 'day' in row.flags) { delete row.flags.day; settled = true; }
+    writeAsks(asks, p.lines);
+    named.asks = asksNamed(asks, root, byId, inRows);
+  }
   // what stands among the asks is no row of what the owner has yet
-  const asked = new Set(asks ? [...asks.rows.flatMap((r) => (r.works ? [r.id] : r.row.items)), ...asks.removed] : []);
+  const asked = new Set(asks ? [...asks.rows.flatMap((r) => (r.works ? [r.id] : r.items)), ...asks.removed.flatMap((r) => r.items)] : []);
   named.unnamed = beads.filter((b) => ['merged', 'deployed', 'verified'].includes(G.stateOf(b)) && !inRows.has(b.id) && !asked.has(b.id) && !(b.metadata || {})[NOTHING]).map((b) => ({ id: b.id, title: b.title || '' }));
   const around = aroundOf(p.lines);
   if (settle === 'text') settled = first || askedAround === around;
