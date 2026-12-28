@@ -164,6 +164,7 @@ test('impact by capability: the certain, the possible and what was not seen, in 
   const [never, measured, nothing] = out.trimEnd().split('\n').slice(-3);
   assert.match(never, /never read: sessions, hooks and programs/);
   assert.match(measured, /not tuned on.*34 of 35.*59 of 73.*44 of 117/);
+  assert.match(measured, /^\s*these numbers are of an earlier version; this version is not yet measured\./);
   assert.match(nothing, /names nothing never means that nothing is affected/);
   const r = json(fx.dir, ...args);
   assert.deepEqual(r.changed, [{ id: 'pay', name: 'You pay for a basket', files: ['shop/src/pay/pay.js'], functions: {}, unsure: [], tests: ['shop/test/pay.test.js'] }]);
@@ -807,13 +808,13 @@ const diffOf = (files, change) => { const fx = repo(files); const head = fx.comm
 
 test('widely shared data: a claim that takes a name over the limit leaves a line, with the name and the count, not silence', () => {
   const under = diffOf(DATA(READERS()), { [NOTE]: writes });
-  assert.deepEqual([ids(under.j.sharesData), under.j.widelyShared], [['count'], []]);
+  assert.deepEqual([ids(under.j.sharesData), under.j.widelyShared, under.j.widelyUsed], [['count'], [], []]);
   assert.ok(!under.out.includes(WIDE_TITLE), 'nothing is said where no data is widely shared');
   assert.match(under.out, /data the change writes that too many capabilities name to tell who reads it: 0\n/);
 
   const over = diffOf(DATA(READERS(), claimed), { [NOTE]: writes });
   assert.deepEqual([over.j.sharesData, over.j.restsOn, over.j.widelyShared], [[], [], [BASKETS]], 'in --json the full list; it is no tie');
-  assert.ok(over.out.includes(`${WIDE_TITLE} (1)\n   table baskets: used by 5 capabilities (--all names them)\n`), over.out);
+  assert.ok(over.out.includes(`${WIDE_TITLE} (1 written by the change)\n   table baskets: used by 5 capabilities (--all names them)\n`), over.out);
   assert.match(over.out, /: 1 of 9 capabilities changed, 0 more may rest on it, 0 more share data or a file with it,/);
   assert.match(over.out, /6\. Uses it, one step \(0\): none\n[\s\S]*8\. Shares data with it, no call between them \(0\): none\n/);
   assert.ok(run(over.fx.dir, ...over.args, '--all').out.includes('   table baskets: used by 5 capabilities: pay, sums, when, graph, count\n'));
@@ -821,16 +822,36 @@ test('widely shared data: a claim that takes a name over the limit leaves a line
 
 test('widely shared data: the line stands wherever a touched capability uses the data, and in every form', () => {
   const fx = repo(DATA(READERS(), claimed));
-  // the change edits a reader only
+  // the change edits a reader only: no write of the name is in what changed
   const head = fx.commit({ 'shop/src/count.js': (t) => t.replace('SELECT id', 'SELECT  id') });
-  assert.deepEqual(json(fx.dir, 'impact', '--by-capability', '--diff', fx.base, head).widelyShared, [BASKETS]);
-  // a list of files, and a story: the capability may be changed
-  assert.deepEqual(json(fx.dir, 'impact', '--by-capability', 'src/count.js').widelyShared, [BASKETS]);
+  const j = json(fx.dir, 'impact', '--by-capability', '--diff', fx.base, head);
+  assert.deepEqual([j.widelyShared, j.widelyUsed], [[], [BASKETS]]);
+  assert.ok(run(fx.dir, 'impact', '--by-capability', '--diff', fx.base, head).out.includes(`${WIDE_TITLE} (0 written by the change)\n   1 that the changed capabilities use; no write of it was found in what changed (--all lists it)\n`));
+  // a list of files, and a story: the capability may be changed, and it is the files named that were looked at
   const story = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cap-story-')), 's.md');
   fs.writeFileSync(story, '## Files and modules\n\n| File | Action |\n| :-- | :-- |\n| `src/count.js` | modify |\n');
-  assert.deepEqual(json(fx.dir, 'impact', '--by-capability', '--story', story).widelyShared, [BASKETS]);
+  for (const args of [['src/count.js'], ['--story', story]]) {
+    assert.deepEqual(json(fx.dir, 'impact', '--by-capability', ...args).widelyUsed, [BASKETS]);
+    assert.ok(run(fx.dir, 'impact', '--by-capability', ...args).out.includes('   1 that the capabilities which may be changed use; no write of it was found in the files named (--all lists it)\n'));
+  }
   // a capability that does not use it is told nothing of it
-  assert.deepEqual(json(fx.dir, 'impact', '--by-capability', 'src/print.js').widelyShared, []);
+  const none = json(fx.dir, 'impact', '--by-capability', 'src/print.js');
+  assert.deepEqual([none.widelyShared, none.widelyUsed], [[], []]);
+  assert.ok(!run(fx.dir, 'impact', '--by-capability', 'src/print.js').out.includes(WIDE_TITLE));
+});
+
+// two names over the limit: the change writes the table, and the owner of the writer also writes a kind of record that
+// the change leaves as it was
+const TWO = () => Object.fromEntries([...Object.entries(READERS()).map(([f, t]) => [f, t.replace("return db.all", "db.rows.filter((r) => r.kind === 'sale');\n  return db.all")]), ['shop/src/d-read.js', "function d(rows) {\n  return rows.filter((r) => r.kind === 'sale');\n}\nmodule.exports = { d };\n"]]);
+const both = (r) => { claimed(r); r.capabilities.find((x) => x.id === 'look').anchors.push('shop/src/d-read.js'); };
+const KIND = { name: 'kind sale', capabilities: ['pay', 'sums', 'when', 'look', 'graph'] };
+
+test('widely shared data: what the change writes has its own lines, the rest one closing line, and --all keeps them apart', () => {
+  const { fx, args, j, out } = diffOf(DATA(TWO(), both), { [NOTE]: writes });
+  assert.deepEqual([j.widelyShared, j.widelyUsed], [[BASKETS], [KIND]]);
+  assert.ok(out.includes(`${WIDE_TITLE} (1 written by the change)\n   table baskets: used by 5 capabilities (--all names them)\n   and 1 more that the changed capabilities use; no write of it was found in what changed (--all lists it)\nTests of all these`), out);
+  assert.ok(!out.includes('kind sale'));
+  assert.ok(run(fx.dir, ...args, '--all').out.includes(`${WIDE_TITLE} (1 written by the change)\n   table baskets: used by 5 capabilities: pay, sums, when, graph, count\n   and 1 more that the changed capabilities use; no write of it was found in what changed:\n      kind sale: used by 5 capabilities: pay, sums, when, look, graph\n`));
 });
 
 test('widely shared data in relations: named with its count, all who use it on request, and no tie', () => {

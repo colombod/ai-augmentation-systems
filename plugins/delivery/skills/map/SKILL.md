@@ -112,7 +112,8 @@ accounts for, when that is not the folder that holds `.delivery/`.
   the changed words of a shared brief, shared ground, the proving tools. Then what is **possible**, because it uses what
   was edited: straight, or through shared ground; because it reads data that the change writes, with the shared name; or
   because it stands in the same file as a changed dispatcher. Then widely shared data, which too many capabilities use for
-  it to tie anybody: a line for each name, with `--all` naming who uses it. Then what was not seen. Of a story or a list of files
+  it to tie anybody: a line for each name the change writes, and one closing line for the others that the changed
+  capabilities use, of which no write was found in what changed; `--all` lists all with who uses them. Then what was not seen. Of a story or a list of files
   nothing is certain, as it names files and not lines: read "may be changed" and "at most" as they stand, and never tell
   them as what will change. `capabilities: <id>, ...` at a story's head, or `file.js#fn` for a path, says it more closely.
 - `node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js relations` — which capability rests on which, and the widely shared data.
@@ -128,7 +129,8 @@ accounts for, when that is not the folder that holds `.delivery/`.
 
 Reading it: a **possible** one is a question, not a finding. Read the named line and say whether the change alters what
 that code relies on; many will not. **Shares data** and **in the same file** are weaker signs than a use. It is one step,
-by function where that can be told, else by the whole file. On merges it was not tuned on it found about 97 in 100 of
+by function where that can be told, else by the whole file. The numbers known are of an earlier version; this version is not yet measured.
+That one, on merges it was not tuned on, found about 97 in 100 of
 what a change altered and about 4 in 5 of what it could break one step away, and about 4 in 10 of its names for this
 plugin were beyond what a careful reader found. So never say that nothing is affected because it names nothing. "At least" before the count means that some changed file
 belongs to nobody. A line of **widely shared data** is no tie and no all-clear: check whether the change alters what that data holds.

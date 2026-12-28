@@ -248,7 +248,7 @@ function namedIn(text, map, where) {
 const NOT_FOUND = 'not found by the tool: a tie through data or settings that no code names, and a tie through a file that is loaded while none of the edited functions is used';
 const STANDING = 'never read: sessions, hooks and programs started by a command in a text or a string; what a changed prompt makes an agent do; data one part writes and another reads where the name is made at run time or the language is not JavaScript or TypeScript; programs started by a path made at run time; other repositories';
 // how often it was right, on merges it was not tuned on (docs/reference.md, The map by capability)
-const MEASURED = ['measured on merges of two products it was not tuned on, against a careful reading by hand: it found about 97 in 100 of what a change altered (34 of 35) and about 4 in 5 of what it could break one step away (59 of 73); about 4 in 10 of the names it gave for the delivery plugin were beyond what the reader found (44 of 117), 2 in 10 for the other product (9 of 46)',
+const MEASURED = ['these numbers are of an earlier version; this version is not yet measured. That one, on merges of two products it was not tuned on, against a careful reading by hand: it found about 97 in 100 of what a change altered (34 of 35) and about 4 in 5 of what it could break one step away (59 of 73); about 4 in 10 of the names it gave for the delivery plugin were beyond what the reader found (44 of 117), 2 in 10 for the other product (9 of 46)',
   'an answer that names nothing never means that nothing is affected'];
 
 // What a change touches. The register is read at the base for what stood there, so that a change cannot take a file out
@@ -493,10 +493,11 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
   const order = [...caps.keys()];
   const sorted = (m, f) => [...m].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])).map(([id, v]) => one(id, f(v)));
   const direct = new Set(changed.keys());
-  // data too widely used to tie anybody: what the change writes, and what a capability it touches writes or reads
-  const widelyShared = ties.widely((x) => r.wide.has(x.name) || x.capabilities.some((id) => direct.has(id)))
+  // data too widely used to tie anybody: what the change writes, and apart from it what else a capability it touches uses
+  const wide = ties.widely((x) => r.wide.has(x.name) || x.capabilities.some((id) => direct.has(id)))
     .map((x) => ({ name: x.name, capabilities: order.filter((id) => x.capabilities.includes(id)) }));
-  const written = widelyShared.filter((x) => r.wide.has(x.name)).map((x) => `${x.name} (${x.capabilities.length} capabilities)`);
+  const widelyShared = wide.filter((x) => r.wide.has(x.name)); const widelyUsed = wide.filter((x) => !r.wide.has(x.name));
+  const written = widelyShared.map((x) => `${x.name} (${x.capabilities.length} capabilities)`);
   // edited for certain where one file of it is in the diff; what only a story or a list of files names may be changed
   const edited = (l) => l.some((x) => !plan.has(x.file));
   const row = (l) => ({ files: l.map((x) => x.file), functions: Object.fromEntries(l.filter((x) => x.fns.length).map((x) => [x.file, x.fns])), unsure: l.filter((x) => x.unsure).map((x) => x.file), ...(l.some((x) => x.grants) ? { grants: l.flatMap((x) => x.grants || []) } : {}) });
@@ -515,6 +516,7 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
     sharesData: sorted(new Map([...shares].filter(([id]) => !direct.has(id) && !rests.has(id))), (by) => ({ by })),
     sameFile: sorted(new Map([...sames].filter(([id]) => !direct.has(id) && !rests.has(id) && !shares.has(id))), (by) => ({ by })),
     widelyShared,
+    widelyUsed,
     capabilities: caps.size,
     atLeast: r.unclaimed.length > 0,
     notSeen: {
@@ -706,7 +708,15 @@ function idsIn(text, all) {
 }
 
 // data too widely used to tie anybody, a line for each name
-const widelyText = (title, l, all) => (l.length ? `${title} (${l.length})\n${l.map((x) => `   ${x.name}: used by ${x.capabilities.length} capabilities${all ? `: ${x.capabilities.join(', ')}` : ' (--all names them)'}\n`).join('')}` : '');
+const widelyLines = (l, all, pad) => l.map((x) => `${pad}${x.name}: used by ${x.capabilities.length} capabilities${all ? `: ${x.capabilities.join(', ')}` : ' (--all names them)'}\n`).join('');
+// of a change: what it writes, line by line; the rest in one closing line, which says no more than that no write of it was
+// found in what was looked at. only: a story or a list of files, where that is the files named
+function widelyOfChange(written, used, only, all) {
+  if (!written.length && !used.length) return '';
+  const k = used.length;
+  const rest = k ? `   ${written.length ? `and ${k} more` : k} that the ${only ? 'capabilities which may be changed' : 'changed capabilities'} use; no write of ${k === 1 ? 'it' : 'them'} was found in ${only ? 'the files named' : 'what changed'}${all ? `:\n${widelyLines(used, all, '      ')}` : ` (--all lists ${k === 1 ? 'it' : 'them'})\n`}` : '';
+  return `Widely shared data, which ties nobody and is in no count above (${written.length} written by ${only ? 'the files named' : 'the change'})\n${widelyLines(written, all, '   ')}${rest}`;
+}
 
 const listLine = (x) => `List: ${x.register || x.where}${x.draft ? `\nThe list is a DRAFT: ${x.draft}` : ''}\n${offMainText(x.offMain)}`;
 
@@ -777,7 +787,7 @@ function impactText(r, all) {
   tier('7. Uses it through shared ground, not followed further', r.restsOn.filter((x) => !x.straight), (x) => cap(x, cut(x.by.map(tie), 3)));
   tier('8. Shares data with it, no call between them', r.sharesData, (x) => cap(x, cut(x.by.map(shared), 3)));
   tier('9. In the same file, not changed itself', r.sameFile, (x) => cap(x, cut(x.by.map(beside), 3)));
-  t += widelyText('Widely shared data, which ties nobody and is in no count above', r.widelyShared, all);
+  t += widelyOfChange(r.widelyShared, r.widelyUsed, only, all);
   t += `Tests of all these: ${r.tests.whole ? `the whole suite (${r.tests.of} test files), as the proving tools ${only ? 'are named' : 'changed'}` : `${r.tests.files.length} of ${r.tests.of} test files`}\n`;
   const s = r.notSeen;
   t += '10. Not seen\n';
@@ -816,7 +826,7 @@ function relationsText(r, h, all) {
   t += `On each other: ${r.mutual.map((m) => m.join(' and ')).join('; ') || 'none'}\n`;
   t += `No tie either way: ${r.capabilities.filter((c) => !c.restsOn.length && !c.under.length).map((c) => c.id).join(', ') || 'none'}\n`;
   t += `Shared ground, by how many capabilities use it directly: ${r.shared.map((x) => `${x.file} (${x.capabilities.length})`).join(', ') || 'none'}\n`;
-  t += widelyText('Widely shared data, which ties nobody', r.widelyShared, all);
+  if (r.widelyShared.length) t += `Widely shared data, which ties nobody (${r.widelyShared.length})\n${widelyLines(r.widelyShared, all, '   ')}`;
   t += `Not seen: ${STANDING}\n`;
   return t;
 }

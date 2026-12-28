@@ -1035,10 +1035,12 @@ is one knot, every change then reaches the same features. The map by capability 
     9. **In the same file**, not changed itself and the weakest sign: what a changed `main` or dispatcher runs, what a
        program it starts by a path holds, the tools that share a server's changed part, and what `main` runs after the
        changed function.
-  - **Widely shared data**, a line for each name, where a capability that the change touches writes or reads it, or
-    the change writes it: the name and how many capabilities use it, with all of them under `--all` (in `--json` always,
-    `widelyShared`). It is no tie: none of these capabilities is counted or listed for it. A list that grows can push a
-    name over the limit; the line then stands where ties stood.
+  - **Widely shared data**, which is no tie: no capability is counted or listed for it. First the names that the change
+    writes, a line each with how many capabilities use it (`widelyShared` in `--json`). Then one closing line for the
+    other names that the changed capabilities use, of which no write was found in what changed (`widelyUsed`): a write
+    under a name built at run time is not seen, so this does not say that the change only reads them. `--all` lists both
+    groups, each name with its capabilities. A list that grows can push a name over the limit; it then stands here
+    where ties stood.
   - 10. **Not seen**, always: files nobody claims (the count above is then "at least"), briefs that name no command, files
     whose functions cannot be told, services whose program cannot be read, data too many capabilities name, who names a
     changed file or may load it and is no tie above (an import by an alias or by the name of the package it stands in, a page's
@@ -1058,7 +1060,7 @@ is one knot, every change then reaches the same features. The map by capability 
   A proving tool that the product also loads, starts or names at run time names those users under 6 or 7, besides asking for
   the whole suite.
 
-  **How far to trust it.** Measured on merges of two products that it was not tuned on, against a careful reading by hand:
+  **How far to trust it.** These numbers are of an earlier version; this version is not yet measured. Measured on merges of two products that it was not tuned on, against a careful reading by hand:
 
   | | This plugin | A second product | Both |
   | :-- | :-- | :-- | :-- |
