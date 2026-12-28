@@ -12,7 +12,7 @@ const path = require('path');
 const MAX_BYTES = 1024 * 1024;
 
 function git(repo, args, opts = {}) {
-  const r = spawnSync('git', args, { cwd: repo, encoding: opts.encoding === null ? null : 'utf8', input: opts.input, maxBuffer: 512 * 1024 * 1024 });
+  const r = spawnSync('git', args, { cwd: repo, encoding: opts.encoding === null ? null : 'utf8', input: opts.input, env: opts.env, maxBuffer: 512 * 1024 * 1024 });
   if (r.error) throw new Error(`git ${args[0]}: ${r.error.message}`);
   if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${String(r.stderr || '').trim().split('\n')[0]}`);
   return r.stdout;
@@ -52,6 +52,30 @@ function readFiles(repo, sha, paths) {
   return files;
 }
 
+// The files no rule reads, as text all the same, for a search by name: { texts, left }. left are those that cannot be
+// searched either: another repository's commit, and what is too large to hold
+const MAX_SEARCH = 64 * 1024 * 1024;
+function readUnread(repo, sha, paths) {
+  const want = new Set(paths); const todo = []; const texts = {}; const left = [];
+  for (const x of paths.length ? String(git(repo, ['ls-tree', '-r', '-z', '-l', '--full-tree', sha])).split('\0') : []) {
+    const m = /^\d+ (\w+) (\w+) +(\d+|-)\t([\s\S]*)$/.exec(x);
+    if (!m || !want.has(m[4])) continue;
+    if (m[1] === 'blob' && Number(m[3]) <= MAX_SEARCH) todo.push({ path: m[4], oid: m[2], size: Number(m[3]) }); else left.push(m[4]);
+  }
+  while (todo.length) {
+    const some = []; let size = 0;
+    while (todo.length && (!some.length || size + todo[0].size <= MAX_SEARCH)) { size += todo[0].size; some.push(todo.shift()); }
+    const out = git(repo, ['cat-file', '--batch'], { input: `${some.map((x) => x.oid).join('\n')}\n`, encoding: null });
+    let i = 0;
+    for (const x of some) {
+      i = out.indexOf(10, i) + 1;
+      const body = out.slice(i, i + x.size); i += x.size + 1;
+      texts[x.path] = body.toString(body[0] === 0xff && body[1] === 0xfe ? 'utf16le' : body.includes(0) ? 'latin1' : 'utf8');
+    }
+  }
+  return { texts, left };
+}
+
 const EXT = (p) => path.posix.extname(p).toLowerCase();
 const LANG = {
   js: ['.js', '.mjs', '.cjs', '.jsx', '.ts', '.tsx', '.mts', '.cts'],
@@ -66,21 +90,36 @@ const LANG = {
   doc: ['.md', '.mdx', '.markdown', '.txt', '.rst', '.html', '.htm'],
   conf: ['.json', '.yaml', '.yml', '.toml', '.ini', '.cfg'],
 };
+const LANG_OF = new Map(Object.entries(LANG).flatMap(([k, exts]) => exts.map((e) => [e, k])));
 const langOf = (p) => {
-  const e = EXT(p);
-  for (const [k, exts] of Object.entries(LANG)) if (exts.includes(e)) return k;
+  const k = LANG_OF.get(EXT(p));
+  if (k) return k;
   const base = path.posix.basename(p);
   if (['Makefile', 'Dockerfile', 'Justfile', 'Rakefile', 'Gemfile'].includes(base)) return 'conf';
   return null;
 };
 
 const CODE_EXT = /\.(?:js|mjs|cjs|jsx|ts|tsx|py|go|rs|rb|php|java|kt|scala|c|cc|cpp|h|hpp|sh|bash)$/i;
-const lineOf = (text, index) => text.slice(0, index).split('\n').length;
+// the line of a place in a text: asked in order, each part of the text is counted once
+function lineCounter(text) {
+  let at = 0; let line = 1;
+  return (index) => {
+    if (index < at) { at = 0; line = 1; }
+    for (let k = text.indexOf('\n', at); k >= 0 && k < index; k = text.indexOf('\n', k + 1)) line++;
+    at = Math.max(at, index);
+    return line;
+  };
+}
+// no path is this long. The mention rule tries every place of an unbroken run against the rest of it, so one long run
+// (an image in a document, a key) took minutes: such a run is read as blank
+const LONG_RUN = /[A-Za-z0-9_.@/-]{1025,}/g;
+const longLine = (text) => { for (let a = 0, b; a < text.length; a = b + 1) { b = text.indexOf('\n', a); if (b < 0) b = text.length; if (b - a > 1024) return true; } return false; };
 
 // raw references in a file: [{ spec, line, kind }]
 function references(p, text, lang) {
   const refs = [];
-  const add = (re, kind, group = 1) => { let m; while ((m = re.exec(text))) refs.push({ spec: m[group], line: lineOf(text, m.index), kind }); };
+  const lineOf = lineCounter(text);
+  const add = (re, kind, group = 1) => { let m; while ((m = re.exec(text))) refs.push({ spec: m[group], line: lineOf(m.index), kind }); };
   if (lang === 'js') {
     add(/\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g, 'require');
     add(/\bimport\s+(?:[^'";]*?\s+from\s+)?['"]([^'"]+)['"]/g, 'import');
@@ -91,14 +130,14 @@ function references(p, text, lang) {
     const re = /\b\w+\.(?:join|resolve)\(\s*__dirname\s*((?:,\s*['"][^'"]+['"]\s*)+)\)/g;
     while ((m = re.exec(text))) {
       const parts = [...m[1].matchAll(/['"]([^'"]+)['"]/g)].map((x) => x[1]);
-      refs.push({ spec: `./${parts.join('/')}`, line: lineOf(text, m.index), kind: 'path' });
+      refs.push({ spec: `./${parts.join('/')}`, line: lineOf(m.index), kind: 'path' });
     }
   } else if (lang === 'py') {
     // `from pkg import mod` may import a submodule: try pkg.mod for each name, then pkg itself
     let fm;
     const fre = /^[ \t]*from[ \t]+(\.*[\w.]*)[ \t]+import[ \t]+(?:\(([^)]*)\)|([\w*, \t]+))/gm;
     while ((fm = fre.exec(text))) {
-      const line = lineOf(text, fm.index);
+      const line = lineOf(fm.index);
       const mod = fm[1];
       for (const n of (fm[2] || fm[3] || '').split(',').map((x) => x.trim().split(/\s+as\s+/)[0]).filter((x) => /^\w+$/.test(x))) {
         refs.push({ spec: /\.$/.test(mod) ? `${mod}${n}` : `${mod}.${n}`, line, kind: 'from' });
@@ -108,7 +147,7 @@ function references(p, text, lang) {
     add(/^\s*import\s+([\w.]+)/gm, 'import');
   } else if (lang === 'go') {
     const blocks = [...text.matchAll(/\bimport\s*\(([\s\S]*?)\)/g)];
-    for (const b of blocks) for (const m of b[1].matchAll(/"([^"]+)"/g)) refs.push({ spec: m[1], line: lineOf(text, b.index + m.index), kind: 'import' });
+    for (const b of blocks) for (const m of b[1].matchAll(/"([^"]+)"/g)) refs.push({ spec: m[1], line: lineOf(b.index + m.index), kind: 'import' });
     add(/\bimport\s+(?:\w+\s+)?"([^"]+)"/g, 'import');
   } else if (lang === 'rs') {
     add(/^\s*(?:pub\s+)?mod\s+(\w+)\s*;/gm, 'mod');
@@ -127,7 +166,8 @@ function references(p, text, lang) {
     const re = /(?:\$\{CLAUDE_PLUGIN_ROOT\}\/)?(?:\.{1,2}\/)?[A-Za-z0-9_@-][A-Za-z0-9_.@/-]*\/[A-Za-z0-9_.@-]+\.[A-Za-z0-9]+|\]\(([^)\s#]+)/g;
     let m;
     const code = lang === 'js' || lang === 'py';
-    while ((m = re.exec(text))) {
+    const short = longLine(text) ? text.replace(LONG_RUN, (x) => ' '.repeat(x.length)) : text;
+    while ((m = re.exec(short))) {
       const spec = m[1] || m[0];
       // In code, a path in a string or comment is a dependency only when it runs a script (`node x.js`,
       // `python x.py`), uses the plugin root, or names a non-code file the code serves or reads (a
@@ -135,7 +175,7 @@ function references(p, text, lang) {
       // Vault it made every route reach tests/test_workflows.py.
       if (code && !spec.includes('${CLAUDE_PLUGIN_ROOT}') && CODE_EXT.test(spec)
         && !/\b(?:node|python3?|bash|sh|deno|bun|ruby|php)\s+["']?$/.test(text.slice(Math.max(0, m.index - 12), m.index))) continue;
-      refs.push({ spec, line: lineOf(text, m.index), kind: 'mention' });
+      refs.push({ spec, line: lineOf(m.index), kind: 'mention' });
     }
   }
   return refs;
@@ -228,15 +268,31 @@ function withoutCapabilities(p, text, refs) {
   return refs.filter((r) => kept.includes(r.spec));
 }
 
-// The code map at one commit: { sha, files, analysed, blind, edges: Map(from -> [{ to, line, kind }]), texts, resolve }
+// what a file refers to, kept by its text: two commits of one repository share nearly every file
+const kept = new Map();
+function referencesOf(p, text) {
+  const k = kept.get(p);
+  if (k && k.text === text) return k.refs;
+  const refs = withoutCapabilities(p, text, references(p, text, langOf(p)));
+  kept.set(p, { text, refs });
+  return refs;
+}
+
+// The code map at one commit: { sha, files, analysed, blind, edges: Map(from -> [{ to, line, kind }]), texts, resolve,
+// unread() }: unread reads the blind ones too, when asked, for a search by name (lib/named-by.js)
+// near(sha): { map, changed }, a map of another commit and the paths that differ: the rest is not read again
 // tsSources: also find x.ts for an import of './x.js'. The gates read the map without it, and their answers stand.
-function buildMap(repo, ref = 'HEAD', { tsSources = false } = {}) {
+function buildMap(repo, ref = 'HEAD', { tsSources = false, near = null } = {}) {
   const sha = resolveCommit(repo, ref);
   const all = listFiles(repo, sha);
   const files = new Set(all);
   const dirs = new Set(all.map((f) => path.posix.dirname(f)));
   const analysable = all.filter((f) => langOf(f));
-  const texts = readFiles(repo, sha, analysable);
+  const like = near && near(sha);
+  const same = (f) => like && !like.changed.has(f) && like.map.texts[f] !== undefined;
+  const read = readFiles(repo, sha, analysable.filter((f) => !same(f)));
+  const texts = near ? {} : read;
+  if (near) for (const f of analysable) { const t = same(f) ? like.map.texts[f] : read[f]; if (t !== undefined) texts[f] = t; }
   const pluginRoots = all.filter((f) => f === '.claude-plugin/plugin.json' || f.endsWith('/.claude-plugin/plugin.json')).map((f) => f.replace(/\/?\.claude-plugin\/plugin\.json$/, ''));
   const goMod = all.includes('go.mod') ? readFiles(repo, sha, ['go.mod'])['go.mod'] : null;
   const goModule = goMod ? ((/^module\s+(\S+)/m.exec(goMod) || [])[1] || null) : null;
@@ -246,7 +302,7 @@ function buildMap(repo, ref = 'HEAD', { tsSources = false } = {}) {
   for (const [p, text] of Object.entries(texts)) {
     const seen = new Set();
     const out = [];
-    for (const ref of withoutCapabilities(p, text, references(p, text, langOf(p)))) {
+    for (const ref of referencesOf(p, text)) {
       for (const to of resolve(p, ref, ctx)) {
         if (to === p || seen.has(to)) continue;
         seen.add(to);
@@ -258,7 +314,8 @@ function buildMap(repo, ref = 'HEAD', { tsSources = false } = {}) {
   const analysed = Object.keys(texts);
   // an empty file is analysed (it references nothing), not blind
   const blind = all.filter((f) => !Object.prototype.hasOwnProperty.call(texts, f));
-  return { sha, files: all, analysed, blind, edges, texts, pluginRoots, resolve: (from, ref) => resolve(from, ref, ctx) };
+  let unread = null;
+  return { sha, files: all, analysed, blind, edges, texts, pluginRoots, resolve: (from, ref) => resolve(from, ref, ctx), unread: () => unread || (unread = readUnread(repo, sha, blind)) };
 }
 
 // everything a set of start files reaches: Map(file -> { hops, via: prevFile, line, kind })

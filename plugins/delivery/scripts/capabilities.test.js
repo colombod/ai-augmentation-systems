@@ -429,15 +429,19 @@ test('taking a capability out: what is left without a user, what is still used a
   const fx = repo(files);
   const p = json(fx.dir, 'retire', '--by-capability', 'print');
   assert.deepEqual([p.sha, p.stillUsed, p.restsOn], [fx.base, [], []]);
-  assert.deepEqual(p.orphans.map((x) => [x.file, x.test, x.documents.map((d) => `${d.file}:${d.line}`)]), [['shop/src/print.js', false, ['shop/README.md:2']], ['shop/test/print.test.js', true, []]]);
+  // a document names print.js: it is no orphan but one to check, and its test, which tests what stays, with it
+  assert.deepEqual([p.orphans, p.check.map((x) => [x.file, x.test, x.by[0].file, x.by[0].line])], [[], [['shop/src/print.js', false, 'shop/README.md', 2], ['shop/test/print.test.js', true, 'shop/src/print.js', null]]]);
   // ink and, behind it, mix are used by nothing else; paper is not its: nobody uses it with or without print
-  assert.deepEqual(p.ground.map((x) => [x.file, x.functions.map((u) => `${u.name}:${u.line}`), x.whole]), [['shop/src/lib/log.js', ['(all)'], true], ['shop/src/lib/ink.js', ['mix:1', 'ink:5'], false]].filter((x) => x[1][0] !== '(all)'));
+  assert.deepEqual(p.ground, [], 'print.js may stay, and keeps its ink');
+  const quiet = json(repo({ ...files, 'shop/README.md': '# Shop\n' }).dir, 'retire', '--by-capability', 'print');
+  assert.deepEqual([quiet.orphans, quiet.check], [[{ file: 'shop/src/print.js', test: false }, { file: 'shop/test/print.test.js', test: true }], []]);
+  assert.deepEqual(quiet.ground.map((x) => [x.file, x.functions.map((u) => `${u.name}:${u.line}`), x.whole]), [['shop/src/lib/log.js', ['(all)'], true], ['shop/src/lib/ink.js', ['mix:1', 'ink:5'], false]].filter((x) => x[1][0] !== '(all)'));
   // pay is used by report, and by a test of refund; card, which pay uses, stays with it; both.js is shared
   const y = json(fx.dir, 'retire', '--by-capability', 'pay');
   assert.deepEqual(y.stillUsed.map((x) => [x.file, x.users.map((u) => [u.file, u.line, Boolean(u.stays)])]), [['shop/src/pay/card.js', [['shop/src/pay/pay.js', 2, true]]], ['shop/src/pay/pay.js', [['shop/roles/clerk.md', 2, false], ['shop/src/report.js', 2, false], ['shop/test/refund.test.js', 2, false]]]].map(([f, u]) => [f, u]));
   assert.deepEqual([y.shared.map((x) => [x.file, x.with]), ids(y.restsOn)], [[['shop/src/both.js', ['refund']]], ['report']]);
   const { out } = run(fx.dir, 'retire', '--by-capability', 'pay');
-  assert.match(out, /^Taking out pay at [0-9a-f]{40}: You pay[\s\S]*2\. Only its own, but still used \(2\)\n[\s\S]*<- [^\n]*shop\/src\/report\.js:2[\s\S]*6\. Not seen\n[\s\S]*never read: sessions[\s\S]*Nothing is deleted/);
+  assert.match(out, /^Taking out pay at [0-9a-f]{40}: You pay[\s\S]*3\. Only its own, but still used \(2\)\n[\s\S]*<- [^\n]*shop\/src\/report\.js:2[\s\S]*7\. Not seen\n[\s\S]*never read: sessions[\s\S]*Nothing is deleted/);
   // a file that is loaded by a name in a string is still used
   const q = json(repo({ ...files, 'shop/src/refund.js': `const lib = (n) => ${REQ}('./' + n);\nmodule.exports = { r: () => lib('print.js') };\n` }).dir, 'retire', '--by-capability', 'print');
   assert.deepEqual(q.stillUsed.map((x) => [x.file, x.users.map((u) => [u.file, u.line, u.kind])]), [['shop/src/print.js', [['shop/src/refund.js', 2, 'name']]]]);
@@ -560,4 +564,237 @@ test('in the same file: what a changed dispatcher runs, and what a run goes on t
   // the lowest tier: who is named by a call is not named again
   const both = go(MAIN.replace('return x - 1', 'return take(x)'), (t) => t.replace('return x;', 'return x || 0;'), claim('back'))[1];
   assert.deepEqual([ids(both.restsOn), both.sameFile], [['refund'], []]);
+});
+
+// ---- what somebody may delete on, or be told is safe: found by an independent review, one case for each way ----
+
+// a report nobody uses, and everything that may use it without a require('./report.js')
+const RUN = 'function run() {\n  return 1;\n}\nmodule.exports = { run };\n';
+const SMALL = (files, more = {}) => ({
+  'src/app.js': 'go();\n', ...files,
+  '.delivery/features.json': JSON.stringify({ capabilities: [{ id: 'rep', name: 'You get a report', anchors: ['src/rep/**', 'agents/**', 'roles/**', 'skills/**'] }, { id: 'app', name: 'It runs', anchors: ['src/app.js', 'src/other/**', 'src/both.js', 'ops/**', 'web/**', '*.json', '*.html', '.husky/**', '.github/**', 'Procfile', 'Dockerfile*'] }, { id: 'both', name: 'A part', anchors: ['src/both.js#one'] }], shared: { anchors: ['lib/**'] }, none: ['.delivery/**', 'README.md', 'vendor/**'], ...more }) });
+const R1 = 'src/rep/report.js';
+const orphan = (files, file = R1) => {
+  const { dir } = repo(SMALL(files));
+  const r = json(dir, 'retire', '--by-capability', 'rep'); const all = json(dir, 'capabilities').orphans;
+  const of = (k) => r[k].filter((x) => x.file === file)[0];
+  return { in: ['orphans', 'check', 'stillUsed'].filter(of).join(), today: all.files.includes(file), fns: all.functions.filter((x) => x.file === file).map((x) => x.name), by: ((of('check') || {}).by || (of('stillUsed') || {}).users || []).map((x) => `${x.file}:${x.line}`), how: ((of('check') || {}).by || []).map((x) => x.how).join('; '), r, dir };
+};
+
+test('an orphan is a file that nothing we can read names, in any file of the commit, and both commands agree', () => {
+  const alone = orphan({ [R1]: RUN });
+  assert.deepEqual([alone.in, alone.today], ['orphans', true], 'nobody at all');
+  const named = {
+    'a script with no ending': { 'ops/tool': '#!/bin/sh\nexec node "$(dirname "$0")/../src/rep/report.js"\n' },
+    'a hook of git': { '.husky/pre-commit': 'node src/rep/report.js\n' },
+    'a unit file': { 'ops/a.service': '[Service]\nExecStart=/usr/bin/node /opt/app/src/rep/report.js\n' },
+    'a page of another framework': { 'src/other/A.vue': "<script>\nimport { run } from '../rep/report'\n</script>\n" },
+    'a script of the package, from its folder': { 'package.json': '{"scripts":{"report":"cd src/rep && node report.js"}}' },
+    'the main of the package, without the ending': { 'package.json': '{"main":"./src/rep/report"}' },
+    'a workflow in a folder': { '.github/workflows/a.yml': 'on: push\njobs:\n  a:\n    steps:\n      - run: node report.js\n        working-directory: src/rep\n' },
+    'a web page': { 'index.html': '<script src="report.js"></script>' },
+    'a list of handlers': { 'routes.json': '{"handlers":["report"]}' },
+    'a file larger than the map reads': { 'src/other/big.js': `${REQ}('../rep/report.js');\n${'// pad\n'.repeat(160000)}` },
+    'a text of two bytes a letter': { 'ops/run.ps1': Buffer.from('\ufeffnode src/rep/report.js\r\n', 'utf16le') },
+    'a document that changes nothing': { 'README.md': 'Run `node src/rep/report.js`.\n' },
+  };
+  for (const [what, files] of Object.entries(named)) {
+    const x = orphan({ [R1]: RUN, ...files });
+    assert.deepEqual([x.in === 'orphans', x.today, x.fns], [false, false, []], what);
+    assert.match(x.by[0], new RegExp(`^${Object.keys(files)[0].replace(/[.\\]/g, '\\$&')}:\\d+$`), `${what}: the file and the line`);
+  }
+  // an agent by its bare name, a role by an id in a list, a skill by its folder
+  for (const [file, text] of [['agents/user-guide.md', 'Start the user-guide agent.\n'], ['agents/user-guide.md', 'Start `shop:user-guide`.\n'], ['roles/till-clerk.md', "const ROLES = ['till-clerk'];\n"]]) assert.notEqual(orphan({ [file]: '# x\n', 'src/other/n.md': text }, file).in, 'orphans', text);
+  // a longer word that holds the name is another name
+  assert.equal(orphan({ [R1]: RUN, 'src/other/n.md': 'a reporter, my-report and report-all\n' }).in, 'orphans');
+  // what no search can open is said, and the limits stand beside the list
+  const fx = repo(SMALL({ [R1]: RUN }));
+  fx.g('update-index', '--add', '--cacheinfo', `160000,${fx.base},vendor/other`); fx.g('commit', '-q', '-m', 'x');
+  assert.match(run(fx.dir, 'capabilities').out, /orphans today: nothing we can read uses or names them \(searched by name: every file at the commit, but 1 that cannot be searched \(vendor\/other\); not other repositories[^\n]*\)\n {2}files \(2\):\n {4}src\/app\.js\n {4}src\/rep\/report\.js\n/);
+  const { out } = run(fx.dir, 'retire', '--by-capability', 'rep');
+  assert.match(out, /1\. Only its own, and nothing we can read names them: orphans[^\n]* \(1\)\n {3}src\/rep\/report\.js\n2\. [^\n]*check each before deleting \(0\): none\n[\s\S]*but 1 that cannot be searched/);
+  assert.doesNotMatch(out, /nothing (?:else )?uses/);
+});
+
+test('an orphan is nothing that may be loaded by a name made at run time, by its place, or by hand', () => {
+  const loads = {
+    'a folder and a name': `module.exports = (n) => ${REQ}('./rep/' + n).go();\n`,
+    'a template': `module.exports = (n) => ${REQ}(\`./rep/\${n}.js\`).go();\n`,
+    'an import': 'export const go = (n) => import(`./rep/${n}.js`);\n',
+    'all of a folder': `const fs = ${REQ}('fs');\nmodule.exports = () => fs.readdirSync(__dirname + '/rep');\n`,
+    'a folder kept in a constant': `const fs = ${REQ}('fs');\nconst P = ${REQ}('path');\nconst DIR = P.join(__dirname, 'rep');\nmodule.exports = () => fs.readdirSync(DIR);\n`,
+    'a joined path with a root': `const path = ${REQ}('path');\nmodule.exports = (root, n) => path.join(root, 'src', 'rep', n);\n`,
+    'a folder named in full, for somebody to walk': `const { join } = ${REQ}('path');\nmodule.exports = (walk) => walk(join(__dirname, 'rep'));\n`,
+  };
+  for (const [what, text] of Object.entries(loads)) {
+    const x = orphan({ [R1]: RUN, 'src/app.js': text });
+    assert.deepEqual([x.in, x.today, x.by[0].split(':')[0]], ['check', false, 'src/app.js'], what);
+    assert.match(x.how, /may load it by a name made at run time/, what);
+  }
+  assert.equal(orphan({ 'src/rep/job.py': 'x = 1\n', 'src/other/a.py': 'import importlib\ndef go(n):\n  return importlib.import_module("src.rep." + n)\n' }, 'src/rep/job.py').in, 'check');
+  assert.equal(orphan({ 'src/rep/job.sh': 'x=1\n', 'ops/run.sh': 'for n in a b; do\n  bash src/rep/$n.sh\ndone\n' }, 'src/rep/job.sh').by[0], 'ops/run.sh:2');
+  // a name of which nothing can be told: the folder of the file that loads it, and no other
+  const blind = `module.exports = (n) => ${REQ}(n);\n`;
+  assert.deepEqual([orphan({ 'src/rep/a.js': RUN, 'src/other/x.js': blind }, 'src/rep/a.js').in, orphan({ 'src/other/deep/x.js': blind, [R1]: RUN }).in], ['orphans', 'orphans']);
+  const near = json(repo(SMALL({ 'src/other/x.js': blind, 'src/other/zzz.js': RUN })).dir, 'capabilities').orphans;
+  assert.deepEqual([near.files.includes('src/other/zzz.js'), near.check.some((x) => x.file === 'src/other/zzz.js')], [false, true]);
+  // a path put together in full is a use, and says so; a plain call named join or resolve is none
+  const full = orphan({ 'src/rep/data.csv': 'a\n', 'src/app.js': `const path = ${REQ}('path');\nmodule.exports = (root) => path.join(root, 'rep', 'data.csv');\n` }, 'src/rep/data.csv');
+  assert.deepEqual([full.in, full.by], ['stillUsed', ['src/app.js:2']]);
+  assert.equal(orphan({ [R1]: RUN, 'src/rep/more.js': 'const f = (a, x) => new Promise((resolve) => resolve(a.join(x)));\nmodule.exports = { f };\n' }).in, 'orphans');
+  // by its place, by hand, or with no name at all
+  for (const [file, text, more, how] of [['skills/tell/SKILL.md', '# T\n', {}, /by its place/], ['src/rep/next.config.js', 'module.exports = {};\n', {}, /by its place/], ['src/rep/pages/zzz.js', RUN, { 'package.json': '{"dependencies":{"next":"1"}}' }, /its framework loads it/],
+    ['src/rep/zzz.mjs', '#!/usr/bin/env node\nconsole.log(1);\n', {}, /start it by hand/], ['src/rep/zzz.js', 'console.log(process.argv);\n', {}, /start it by hand/], ['src/rep/zzz.go', 'package rep\n', {}, /no name we read/]]) {
+    const x = orphan({ [file]: text, ...more }, file); assert.deepEqual([x.in, x.today], ['check', false], file); assert.match(x.how, how, file);
+  }
+});
+
+test('what stays keeps what it uses, and a function is no orphan where its file is started or taken whole', () => {
+  // a shared file stays, and so does what a line at its top brings in, though only the part that goes reads it
+  const both = { [R1]: RUN, 'src/both.js': `const { run } = ${REQ}('./rep/report.js');\nfunction one() {\n  return run();\n}\nfunction two() {\n  return 2;\n}\nmodule.exports = { one, two };\n`, 'src/app.js': `${REQ}('./both.js').two();\n` };
+  const list = JSON.parse(SMALL(both)['.delivery/features.json']); list.capabilities[2].anchors = []; list.capabilities[0].anchors.push('src/both.js#one');
+  const x = json(repo({ ...SMALL(both), '.delivery/features.json': JSON.stringify(list) }).dir, 'retire', '--by-capability', 'rep');
+  assert.deepEqual([x.orphans, x.stillUsed.map((y) => [y.file, y.users.map((u) => `${u.file}:${u.line}`)])], [[], [[R1, ['src/both.js:1']]]]);
+  // a file only named somewhere may stay, with the helper it loads; and its test
+  const y = orphan({ 'src/rep/main.js': `${REQ}('./helper.js').go();\n`, 'src/rep/helper.js': 'exports.go = () => 1;\n', 'src/rep/helper.test.js': `${REQ}('./helper.js');\n`, 'README.md': 'See main.js.\n' }, 'src/rep/helper.js');
+  assert.deepEqual([y.in, y.by, y.r.check.map((z) => z.file)], ['stillUsed', ['src/rep/main.js:1'], ['src/rep/main.js', 'src/rep/helper.test.js']]);
+  // functions: started by a command, taken whole, named anywhere; and one that is truly alone
+  const two = 'function one() {\n  return 1;\n}\nfunction lonely() {\n  return 2;\n}\nmodule.exports = { one, lonely };\n';
+  const fns = (files) => orphan({ [R1]: two, ...files }).fns;
+  assert.deepEqual(fns({ 'src/app.js': `const { one } = ${REQ}('./rep/report.js');\none();\n` }), ['lonely']);
+  assert.deepEqual(fns({ 'src/app.js': `const { one } = ${REQ}('./rep/report.js');\none();\n`, 'package.json': '{"scripts":{"r":"node src/rep/report.js"}}' }), [], 'started by the package');
+  assert.deepEqual(fns({ 'src/app.js': `const R = ${REQ}('./rep/report.js');\nR.one();\nmodule.exports = (n) => R[n]();\n` }), [], 'taken whole');
+  assert.deepEqual(fns({ 'src/app.js': `const { one } = ${REQ}('./rep/report.js');\none();\n`, 'ops/list': 'lonely\n' }), [], 'named in a file no rule reads');
+  // on shared ground the same: not where the file may be loaded by a name made at run time
+  const ground = (more) => orphan({ [R1]: `const { ink } = ${REQ}('../../lib/ink.js');\nink();\n`, 'lib/ink.js': 'function ink() {\n  return 1;\n}\nmodule.exports = { ink };\n', ...more }).r.ground.map((g) => g.file);
+  assert.deepEqual([ground({}), ground({ 'src/app.js': `module.exports = (n) => ${REQ}('../lib/' + n);\n` }), ground({ 'src/other/m.js': 'module.exports = (m) => m.ink();\n' })], [['lib/ink.js'], [], []]);
+});
+
+// two capabilities, one that uses the other's function
+const PAIR = (more = {}, reg = {}) => ({
+  'src/a/a.js': 'function f() {\n  return 1;\n}\nfunction g() {\n  return 2;\n}\nmodule.exports = { f, g };\n',
+  'src/b/b.js': `const { f } = ${REQ}('../a/a.js');\nfunction use() {\n  return f();\n}\nmodule.exports = { use };\n`,
+  '.delivery/features.json': JSON.stringify({ capabilities: [{ id: 'a', name: 'A', anchors: ['src/a/**'] }, { id: 'b', name: 'B', anchors: ['src/b/**'] }], shared: { anchors: ['lib/**'] }, none: ['.delivery/**', '.gitattributes'], ...reg }), ...more });
+const A1 = 'src/a/a.js';
+const nine = (t) => t.replace('return 1', 'return 9');
+const tell = (r) => [ids(r.changed), ids(r.restsOn), r.notSeen.commentsOnly, r.notSeen.readWhole];
+
+test('a change is read from the two commits: no attribute, setting or variable of the machine hides it', () => {
+  const want = [['a'], ['b'], [], []];
+  assert.deepEqual(tell(touch(repo(PAIR()), { [A1]: nine })), want);
+  for (const mark of ['*.js -diff\n', '*.js binary\n', '*.js diff=odd\n']) {
+    assert.deepEqual(tell(touch(repo(PAIR({ '.gitattributes': mark })), { [A1]: nine })), want, `${mark} in the commit`);
+    const fx = repo(PAIR()); const head = fx.commit({ [A1]: nine }); fs.writeFileSync(path.join(fx.dir, '.gitattributes'), mark);
+    fx.g('config', 'diff.odd.textconv', 'true'); fx.g('config', 'diff.odd.command', 'true');
+    assert.deepEqual(tell(json(fx.dir, 'impact', '--by-capability', '--diff', fx.base, head)), want, `${mark} in the working tree`);
+  }
+  // the order, the renames, the context and the prefix a machine is set to
+  const fx = repo(PAIR()); const text = fs.readFileSync(path.join(fx.dir, A1), 'utf8');
+  const head = fx.commit({ [A1]: null, 'src/a/z.js': nine(text), 'src/b/b.js': (t) => t.replace('a.js', 'z.js') });
+  const ask = () => run(fx.dir, 'impact', '--by-capability', '--diff', fx.base, head, '--all').out;
+  const plain = ask();
+  assert.ok(plain.includes(A1) && plain.includes('src/a/z.js'), 'a moved file stands in the answer under both names');
+  fs.writeFileSync(path.join(fx.dir, '.git', 'order'), 'src/b/*\nsrc/a/z.js\n');
+  for (const [k, v] of [['diff.renames', 'copies'], ['diff.orderFile', path.join(fx.dir, '.git', 'order')], ['diff.interHunkContext', '20'], ['diff.noprefix', 'true'], ['diff.external', 'true'], ['diff.algorithm', 'patience'], ['color.ui', 'always']]) { fx.g('config', k, v); assert.equal(ask(), plain, k); }
+  const kept = process.env.GIT_DIFF_OPTS; process.env.GIT_DIFF_OPTS = '--unified=9';
+  try { assert.equal(ask(), plain, 'GIT_DIFF_OPTS'); } finally { if (kept === undefined) delete process.env.GIT_DIFF_OPTS; else process.env.GIT_DIFF_OPTS = kept; }
+  // names a pattern of git would read as more than themselves
+  const odd = { 'src/a/[ab].js': 'const f = () => 1;\nmodule.exports = { f };\n', 'src/a/a*.js': 'const f = () => 1;\nmodule.exports = { f };\n', 'src/a/q"é.js': 'const f = () => 1;\nmodule.exports = { f };\n' };
+  const o = touch(repo(PAIR(odd)), { ...Object.fromEntries(Object.keys(odd).map((f) => [f, (t) => t.replace('=> 1', '=> 2')])), [A1]: (t) => t.replace('return 2', 'return 3') });
+  assert.deepEqual(o.changed[0].functions, { 'src/a/[ab].js': ['f'], 'src/a/a*.js': ['f'], 'src/a/q"é.js': ['f'], [A1]: ['g'] });
+});
+
+test('only comments changed is said only where it is so', () => {
+  const whole = [['a'], ['b'], [], [A1]];
+  // the mode, the program that runs it, and an order to a build that stands in a comment: the whole file counts
+  const fx = repo(PAIR()); fs.chmodSync(path.join(fx.dir, A1), 0o755);
+  assert.deepEqual(tell(touch(fx, {})), whole, 'the mode');
+  assert.deepEqual(tell(touch(repo(PAIR({ [A1]: `#!/usr/bin/env node\n${PAIR()[A1]}` })), { [A1]: (t) => t.replace('env node', 'env -S node --flag') })), whole, 'the first line');
+  assert.deepEqual(tell(touch(repo(PAIR()), { [A1]: (t) => `/** @jsx h */\n${t}` })), whole, 'an order to a build');
+  // an empty line inside a template is a part of the text; between functions it is none
+  const T = { [A1]: 'const f = `\nx\n`;\nmodule.exports = { f };\n' };
+  assert.deepEqual(tell(touch(repo(PAIR(T)), { [A1]: (t) => t.replace('\nx', '\n\nx') })), [['a'], ['b'], [], []]);
+  assert.deepEqual(tell(touch(repo(PAIR()), { [A1]: (t) => t.replace('\nfunction g', '\n\nfunction g') })), [[], [], [A1], []]);
+  // what is written out in the list of exports itself
+  for (const [a, b, use] of [['exports.f = 1;\n', 'exports.f = 2;\n', PAIR()['src/b/b.js']], ['export default 1;\n', 'export default 2;\n', "import f from '../a/a.js';\nexport const use = () => f;\n"]]) assert.deepEqual(tell(touch(repo(PAIR({ [A1]: a, 'src/b/b.js': use })), { [A1]: b })), [['a'], ['b'], [], []], a);
+  // what is passed on whole, once it changes, may be any name
+  for (const [a, b, l] of [["module.exports = { ...X('./p') };\n", "module.exports = { ...X('./q') };\n", []], ["export * from './p';\n", "export * from './q';\n", [A1]]]) assert.deepEqual(tell(touch(repo(PAIR({ [A1]: a.replace('X', REQ) })), { [A1]: b.replace('X', REQ) })), [['a'], ['b'], [], l], a);
+});
+
+test('changed code that runs when its file is loaded reaches everything that loads the file', () => {
+  const add = (tail) => PAIR({ [A1]: `${PAIR()[A1]}${tail}` });
+  const go = (tail, change, more = {}) => tell(touch(repo({ ...add(tail), ...more }), { [A1]: change })).slice(0, 2);
+  assert.deepEqual(go("process.on('exit', () => {\n  done(1);\n});\n", (t) => t.replace('done(1)', 'done(2)')), [['a'], ['b']]);
+  assert.deepEqual(go('if (process.env.X) {\n  process.exit(1);\n}\n', (t) => t.replace('exit(1)', 'exit(2)')), [['a'], ['b']]);
+  assert.deepEqual(go('', (t) => `'use strict';\n${t}`), [['a'], ['b']]);
+  assert.deepEqual(go('', (t) => `import './effects.js';\n${t}`), [['a'], ['b']]);
+  assert.deepEqual(go('tick(1);\n', (t) => t.replace('tick(1)', 'tick(2)'), { 'src/b/b.js': `${REQ}('../a/a.js');\n` }), [['a'], ['b']], 'loaded for its effects alone');
+  // a property set on a function is told by that function, and what runs only when the file is started by nobody who loads it
+  assert.deepEqual(go('g.kind = 1;\n', (t) => t.replace('kind = 1', 'kind = 2')), [['a'], []]);
+  assert.deepEqual(go(`if (${REQ}.main === module) {\n  g(1);\n}\n`, (t) => t.replace('g(1)', 'g(2)')), [['a'], []]);
+});
+
+test('a page, a prompt or a data file reaches the code that opens it; what only names it, and what is not read, is told', () => {
+  const read = (file, line) => { const r = touch(repo(PAIR({ [file]: 'x: 1\n', 'src/b/b.js': `const fs = ${REQ}('fs');\nconst path = ${REQ}('path');\n${line}\n` })), { [file]: 'x: 2\n' }); return [ids(r.changed), r.restsOn.map((x) => [x.id, x.by[0].user, x.by[0].fn]), r.notSeen.textNamed.map((x) => `${x.file}:${x.line} ${x.names}`)]; };
+  const open = (e) => `function open(root) {\n  return ${e};\n}\nmodule.exports = { open };`;
+  for (const [file, e] of [['src/a/conf.json', "fs.readFileSync('src/a/conf.json')"], ['src/a/p.md', "fs.readFileSync(path.join(__dirname, '../a/p.md'))"], ['src/a/p.html', "fs.readFileSync(path.join(root, 'src', 'a', 'p.html'))"], ['src/a/list.yaml', "path.join(root, `src/a`, 'list.yaml')"]]) assert.deepEqual(read(file, open(e)), [['a'], [['b', 'src/b/b.js', 'open']], []], e);
+  assert.deepEqual(read('src/a/p.md', open("'see p.md for this'")), [['a'], [], ['src/b/b.js:4 src/a/p.md']], 'named, and not told whether it reads it');
+  assert.deepEqual(read('src/a/p.md', `// see p.md\n${open('1')}`), [['a'], [], []], 'a comment');
+  // a file no rule reads, or too large to: with whose it is
+  const users = (more) => touch(repo(PAIR({ 'src/b/b.js': '', ...more })), { [A1]: nine }).notSeen.unreadUsers.map((x) => [x.file, x.line, x.names, x.owners]);
+  assert.deepEqual(users({ 'src/b/V.vue': "<script>\nimport { f } from '../a/a.js'\n</script>\n" }), [['src/b/V.vue', 2, A1, ['b']]]);
+  assert.deepEqual(users({ 'src/b/big.js': `${REQ}('../a/a.js');\n${'// pad\n'.repeat(160000)}` }), [['src/b/big.js', 1, A1, ['b']]]);
+  const fx = repo(PAIR({ 'src/b/b.js': '', 'src/b/V.vue': "import '../a/a.js'\n" })); const h = fx.commit({ [A1]: nine });
+  assert.match(run(fx.dir, 'impact', '--by-capability', '--diff', fx.base, h).out, /files not read that may use it: 1 \(src\/b\/V\.vue:1 of b names src\/a\/a\.js\)/);
+  // gone, it is asked where it stood
+  assert.equal(touch(repo(PAIR({ 'src/b/V.vue': "import '../a/a.js'\n" })), { [A1]: null }).notSeen.unreadUsers.length, 1);
+  // an index of the same owner that only passes it on is looked through, by name where it can be told
+  for (const index of [`module.exports = { ...${REQ}('./a.js') };\n`, `const { f, g } = ${REQ}('./a.js');\nmodule.exports = { f, g };\n`, `const A = ${REQ}('./a.js');\nmodule.exports = { f: A.f, g: A.g };\n`, `const A = ${REQ}('./a.js');\nconst h = 1;\nmodule.exports = { ...A, h };\n`, "export * from './a.js';\n"]) {
+    const files = PAIR({ 'src/a/index.js': index, 'src/b/b.js': PAIR()['src/b/b.js'].replace('a.js', 'index.js') });
+    assert.deepEqual([nine, (t) => t.replace('return 2', 'return 3')].map((c) => ids(touch(repo(files), { [A1]: c }).restsOn)), [['b'], []], index);
+  }
+});
+
+test('a list or a history that cannot be read is said to be so', () => {
+  const reg = PAIR()['.delivery/features.json'];
+  const bad = touch(repo(PAIR({ '.delivery/features.json': '{ "capabilities": [' })), { [A1]: nine, '.delivery/features.json': reg });
+  assert.match(bad.register, /the base's is malformed: \.delivery\/features\.json at [0-9a-f]{40} cannot be read/);
+  // a broken list at the head is refused, though the base has a good one
+  const fx = repo(PAIR()); const head = fx.commit({ [A1]: nine, '.delivery/features.json': '{' });
+  const r = run(fx.dir, 'impact', '--by-capability', '--diff', fx.base, head);
+  assert.deepEqual([r.code, /refused[\s\S]*cannot be read[\s\S]*not "nothing affected"/.test(r.out)], [1, true]);
+  assert.deepEqual(ids(touch(repo(PAIR()), { [A1]: nine, '.delivery/features.json': null }).changed), ['a'], 'taken away, the one at the base answers');
+  assert.match(touch(repo(PAIR({}, { shared: { anchors: [4] } })), { [A1]: nine }).notSeen.problems.join(), /shared: anchors is not a list/);
+  // another list in the repository is named
+  const two = touch(repo(PAIR({ 'zoo/.delivery/features.json': reg })), { [A1]: nine });
+  assert.deepEqual(two.notSeen.registers, ['zoo/.delivery/features.json']);
+  // a copy with a part of the history
+  const part = `${fx.dir}-part`; execFileSync('git', ['clone', '-q', '--depth', '1', `file://${fx.dir}`, part]);
+  assert.match(run(part, 'impact', '--by-capability', '--diff', 'HEAD~1').out, /refused: there is no commit HEAD~1 here; [^\n]*shallow clone/);
+  assert.match(run(fx.dir, 'impact', '--by-capability', '--diff', 'nowhere').out, /refused: there is no commit nowhere here\n/);
+  // relations stand in the same order on every machine
+  const names = ['ä', 'z', 'Z', 'ö', 'a'];
+  const sorted = json(repo(PAIR({ [A1]: names.map((n) => `${REQ}('../../lib/${n}.js');\n`).join(''), ...Object.fromEntries(names.map((n) => [`lib/${n}.js`, RUN])) })).dir, 'relations').shared.map((x) => x.file);
+  assert.deepEqual(sorted, ['Z', 'a', 'z', 'ä', 'ö'].map((n) => `lib/${n}.js`));
+});
+
+test('ordinary input that once took minutes: a bundle, one unbroken word, a change of many files', () => {
+  const quick = (what, ms, f) => { const t = process.cpuUsage(); f(); const { user } = process.cpuUsage(t); assert.ok(user / 1000 < ms, `${what}: ${Math.round(user / 1000)} ms of ${ms}`); };
+  // read by function up to a size, and beyond it whole, which is said; a bundle inside one function is one part
+  const bundle = (n) => `${Array.from({ length: n }, (_, i) => `var v${i} = function (a, b) { return a + b + ${i}; };`).join('\n')}\nmodule.exports = { v1 };\n`;
+  quick('a bundle', 5000, () => { assert.equal(N.analyse(bundle(2900)).units.length, 2901); assert.ok(N.analyse(`const L = (function () {\n${bundle(12000).replace('module.exports =', 'return')}})();\n`)); });
+  const why = {}; assert.deepEqual([N.analyse(bundle(3100), why), why.large], [null, true]);
+  quick('one line of many', 3000, () => N.analyse(`const q = 1;${Array.from({ length: 12000 }, (_, i) => `var a${i}=${i};`).join('')}`));
+  const big = repo(PAIR({ [A1]: bundle(3100), 'src/b/b.js': `${REQ}('../a/a.js').v1();\n` }));
+  assert.deepEqual([json(big.dir, 'capabilities').tooLarge, tell(touch(big, { [A1]: (t) => t.replace('+ 7;', '+ 8;') }))], [[A1], [['a'], ['b'], [], [A1]]]);
+  // one word of 200 KB in a shared brief; the names around it are still found
+  const fx = repo(); const word = 'ab12'.repeat(50000);
+  quick('a long word', 5000, () => { const r = touch(fx, { 'shop/roles/clerk.md': (t) => `${t}See src/report.js\n${word}\nand src/print.js\n` }); assert.deepEqual(r.named.map((x) => [x.id, x.by[0].words]), [['report', ['src/report.js']], ['print', ['src/print.js']]]); });
+  quick('a long word in code', 5000, () => assert.deepEqual(C.references('a.md', `see lib/a.js\n${word}/${word}\nand lib/b.js`, 'doc').map((x) => [x.spec, x.line]), [['lib/a.js', 1], ['lib/b.js', 3]]));
+  // git is asked once for the lines of all changed files
+  const many = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`src/a/m${i}.js`, `const f${i} = () => 1;\nmodule.exports = { f${i} };\n`]));
+  const fy = repo(PAIR(many)); const head = fy.commit(Object.fromEntries(Object.keys(many).map((f) => [f, (t) => t.replace('=> 1', '=> 2')])));
+  const git = C.git; let diffs = 0;
+  C.git = (dir, args, o) => { if (args.includes('diff')) diffs++; return git(dir, args, o); };
+  try { const r = json(fy.dir, 'impact', '--by-capability', '--diff', fy.base, head); assert.deepEqual([Object.keys(r.changed[0].functions).length, diffs], [60, 2]); } finally { C.git = git; }
 });

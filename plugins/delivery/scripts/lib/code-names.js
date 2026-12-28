@@ -14,45 +14,57 @@ const REGEX_AFTER = /(?:^|(?<![\w$)\]])!|[(,=:[&|?{};+\-*%<>~^]|\b(?:return|type
 const IN_STRING = '\u0001';
 
 // The text at the same length with comments blanked and the insides of strings, templates and regular expressions
-// replaced by a mark; the bracket depth at each line's start; ok is false where the brackets do not come out even
-// (JSX, a misread regular expression): nothing is then told from this file.
+// replaced by a mark; the bracket depth at each line's start, and the lines that start inside a template; ok is false
+// where the brackets do not come out even (JSX, a misread regular expression): nothing is then told from this file.
+const PLAIN = /[^\n'"`/()[\]{}]+/y;
+const IN_TEMPLATE = /[^\\`$\n]+/y;
 function mask(text) {
-  const out = text.split('');
-  const fill = (a, b, c) => { for (let k = a; k < b && k < out.length; k++) if (out[k] !== '\n') out[k] = c; };
+  const out = [];
+  const fill = (a, b, c) => { out.push(text.slice(a, b).replace(/[^\n]/g, c)); };
   const stack = [];
-  const depth = [0];
+  const depth = [0]; const within = new Set();
   const PAIR = { ')': '(', ']': '[', '}': '{' };
   let ok = true;
-  let last = ''; // the last few characters of code read, for telling a regular expression from a division
+  // the end of the code read so far, for telling a regular expression from a division
+  let last = '';
+  const read = (s) => { last = (last + (s.length > 60 ? `${s.trimEnd().slice(-60)} ` : s)).slice(-60); };
+  const before = () => last.replace(/([^\w$\s])\s+/g, '$1').replace(/\s+/g, ' ').trimEnd();
   let i = text.startsWith('#!') ? (text.indexOf('\n') < 0 ? text.length : text.indexOf('\n')) : 0;
   fill(0, i, ' ');
   while (i < text.length) {
     const c = text[i];
-    if (c === '\n') { depth.push(stack.length); i++; continue; }
+    if (c === '\n') { depth.push(stack.length); if (stack[stack.length - 1] === '`') within.add(depth.length - 1); out.push(c); i++; continue; }
     if (stack[stack.length - 1] === '`') {
-      if (c === '\\') { fill(i, i + 2, IN_STRING); if (text[i + 1] === '\n') depth.push(stack.length); i += 2; continue; }
-      if (c === '`') { stack.pop(); last = ')'; i++; continue; }
-      if (c === '$' && text[i + 1] === '{') { stack.push('${'); last = '{'; i += 2; continue; }
-      fill(i, i + 1, IN_STRING); i++; continue;
+      if (c === '\\') { fill(i, i + 2, IN_STRING); if (text[i + 1] === '\n') { depth.push(stack.length); within.add(depth.length - 1); } i += 2; continue; }
+      if (c === '`') { stack.pop(); last = ')'; out.push(c); i++; continue; }
+      if (c === '$' && text[i + 1] === '{') { stack.push('${'); last = '{'; out.push('${'); i += 2; continue; }
+      if (c === '$') { fill(i, i + 1, IN_STRING); i++; continue; }
+      IN_TEMPLATE.lastIndex = i; const e = i + IN_TEMPLATE.exec(text)[0].length;
+      fill(i, e, IN_STRING); i = e; continue;
     }
     if (c === '/' && text[i + 1] === '/') { let e = text.indexOf('\n', i); if (e < 0) e = text.length; fill(i, e, ' '); i = e; continue; }
     if (c === '/' && text[i + 1] === '*') {
       const at = text.indexOf('*/', i + 2);
       if (at < 0) { ok = false; break; }
-      for (let k = i; k < at; k++) if (text[k] === '\n') depth.push(stack.length);
+      for (let k = text.indexOf('\n', i); k >= 0 && k < at; k = text.indexOf('\n', k + 1)) depth.push(stack.length);
       fill(i, at + 2, ' '); i = at + 2; continue;
     }
     if (c === '"' || c === "'") {
       let e = i + 1;
       while (e < text.length && text[e] !== c && text[e] !== '\n') { if (text[e] === '\\') { if (text[e + 1] === '\n') depth.push(stack.length); e++; } e++; }
       if (text[e] !== c) { ok = false; break; }
-      fill(i + 1, e, IN_STRING); last = ')'; i = e + 1; continue;
+      out.push(c); fill(i + 1, e, IN_STRING); out.push(c); last = ')'; i = e + 1; continue;
     }
-    if (c === '/' && REGEX_AFTER.test(last)) {
+    // a word and a space before a slash: `return /x/` is read by the word
+    if (c === '/' && REGEX_AFTER.test(before())) {
       let e = i + 1; let set = false;
       while (e < text.length && text[e] !== '\n' && (set || text[e] !== '/')) { if (text[e] === '\\') e++; else if (text[e] === '[') set = true; else if (text[e] === ']') set = false; e++; }
       if (text[e] !== '/') { ok = false; break; }
-      fill(i + 1, e, IN_STRING); last = ')'; i = e + 1; continue;
+      out.push(c); fill(i + 1, e, IN_STRING); out.push(c); last = ')'; i = e + 1; continue;
+    }
+    PLAIN.lastIndex = i; const run = PLAIN.exec(text);
+    if (run) {
+      read(run[0]); out.push(run[0]); i += run[0].length; continue;
     }
     if (c === '`') stack.push('`');
     else if (c === '(' || c === '[' || c === '{') stack.push(c);
@@ -60,12 +72,10 @@ function mask(text) {
       const open = stack.pop();
       if (open !== PAIR[c] && !(c === '}' && open === '${')) { ok = false; break; }
     }
-    if (!/\s/.test(c)) last = (last + c).slice(-12); else if (/[\w$]$/.test(last)) last = `${last} `.slice(-12);
-    // a word and a space before a slash: `return /x/` is read by the word
-    if (/ $/.test(last) && text[i + 1] === '/') last = last.trimEnd();
-    i++;
+    read(c); out.push(c); i++;
   }
-  return { code: out.join(''), depth, ok: ok && !stack.length };
+  if (!ok) out.push(text.slice(i));
+  return { code: out.join(''), depth, within, ok: ok && !stack.length };
 }
 
 // the words a piece of code reads: not a property's name (x.run), but exports.run and ...run count
@@ -99,9 +109,13 @@ const DECL = /^(export\s+)?(default\s+)?(?:declare\s+)?(?:abstract\s+)?(?:async\
 const VARS = /^(export\s+)?(?:const|let|var)\s+(?!enum\b)/;
 const MAIN = /^if\s*\(\s*require\.main\s*===\s*module\s*\)/;
 
+// more parts than this and a file is not read by function: it is a bundle, and no part of it is one somebody named
+const MOST = 3000;
+
 // The top-level statements of a file and what it exports, or null where they cannot be read:
 // { regions: [{ start, end, kind: 'decl' | 'none' | 'exports' | 'other', names, words }], exports: Map(name -> { words, raw }), blank(line) }
-function analyse(text) {
+// why.large is set where it is too large to read by function
+function analyse(text, why = {}) {
   const m = mask(text);
   if (!m.ok) return null;
   const lines = m.code.split('\n');
@@ -109,7 +123,9 @@ function analyse(text) {
   const starts = [];
   lines.forEach((l, i) => { if (m.depth[i] === 0 && /^[^\s.?:+|&=,)\]}*/<>-]/.test(l)) starts.push(i); });
   const regions = []; const exported = new Map();
-  const add = (name, a, b) => exported.set(name, { words: wordsOf(m.code.slice(a, b)), raw: text.slice(a, b).replace(/\s+/g, ' ').trim() });
+  if (starts.length > MOST) { why.large = true; return null; }
+  let one = null;
+  const add = (name, a, b) => { if (!one || one.a !== a || one.b !== b) one = { a, b, x: { decl: DECL.test(m.code.slice(a, a + 200)) || VARS.test(m.code.slice(a, a + 200)), words: wordsOf(m.code.slice(a, b)), raw: text.slice(a, b).replace(/\s+/g, ' ').trim() } }; exported.set(name, one.x); };
   for (let s = 0; s < starts.length; s++) {
     const a = at[starts[s]]; const b = s + 1 < starts.length ? at[starts[s + 1]] : m.code.length;
     const code = m.code.slice(a, b);
@@ -134,13 +150,18 @@ function analyse(text) {
     else if ((x = VARS.exec(code))) {
       r.kind = 'decl';
       // every binding of the statement, and of others on its line; a pattern's words all count
+      const vars = []; let d = 0; let k = 0;
       for (const v of code.matchAll(/(?:^|[;\n]\s*)(?:export\s+)?(?:const|let|var)\s+/g)) {
-        if (v.index && code.slice(0, v.index).split('').reduce((d, c) => d + ('([{'.includes(c) ? 1 : ')]}'.includes(c) ? -1 : 0), 0)) continue;
-        for (const [p, q] of parts(code, v.index + v[0].length, code.length)) {
+        for (; k < v.index; k++) if ('([{'.includes(code[k])) d++; else if (')]}'.includes(code[k])) d--;
+        if (!d) vars.push([v.index, v.index + v[0].length]);
+      }
+      for (const [n0, [, from]] of vars.entries()) {
+        for (const [p, q] of parts(code, from, n0 + 1 < vars.length ? vars[n0 + 1][0] : code.length)) {
           const one = code.slice(p, q); const n = /^\s*([\w$]+)/.exec(one);
           if (n) r.names.push(n[1]); else if (/^\s*[{[]/.test(one)) r.names.push(...wordsOf(one.slice(0, closing(one, one.search(/[{[]/)) + 1)));
         }
       }
+      if (r.names.length > MOST) { why.large = true; return null; }
       if (x[1]) for (const n of r.names) add(n, a, b);
     } else if (/^import\b(?!\s*\()/.test(code)) { r.kind = 'decl'; r.names = [...r.words].filter((w) => !['import', 'from', 'as', 'type'].includes(w)); }
     else if ((x = /^export\s*(?:type\s*)?\{/.exec(code))) {
@@ -150,9 +171,10 @@ function analyse(text) {
     else if (/^export\s*\*/.test(code)) { r.kind = 'exports'; add(null, a, b); }
     else if (MAIN.test(code) || /^(['"])\u0001*\1\s*;?\s*$/.test(code)) r.kind = 'none'; // a script's own start; 'use strict'
   }
-  // a comment or an empty line changes no function
-  const an = { regions, exports: exported, blank: (n) => !(lines[n - 1] || '').trim(), code: m.code, text, lines, at, depth: m.depth };
+  // a comment or an empty line changes no function; an empty line inside a template is a part of it
+  const an = { regions, exports: exported, blank: (n) => !(lines[n - 1] || '').trim() && !m.within.has(n - 1), code: m.code, text, lines, at, depth: m.depth };
   an.units = unitsOf(an);
+  if (an.units.length > MOST) { why.large = true; return null; }
   return an;
 }
 
@@ -186,8 +208,12 @@ function importsOf(code, raw) {
 function unitsOf(an) {
   const out = [];
   const unit = (name, names, start, end, holes, parent, kind) => {
-    const code = []; const raw = [];
-    for (let n = start; n <= end; n++) if (!holes.some(([a, b]) => n >= a && n <= b)) { code.push(an.lines[n - 1]); raw.push(an.text.slice(an.at[n - 1], an.at[n] - 1)); }
+    const code = []; const raw = []; let h = 0; // the holes stand in order
+    for (let n = start; n <= end; n++) {
+      while (h < holes.length && holes[h][1] < n) h++;
+      if (h < holes.length && n >= holes[h][0]) continue;
+      code.push(an.lines[n - 1]); raw.push(an.text.slice(an.at[n - 1], an.at[n] - 1));
+    }
     const body = code.join('\n');
     const props = new Set([...body.matchAll(/\??\.\s*(#?[A-Za-z_$][\w$]*)/g)].map((x) => x[1]));
     const u = { name, names, start, end, code: body, words: wordsOf(body), props, parent, kind, imports: kind === 'decl' ? importsOf(body, raw.join('\n')) : null };
@@ -236,7 +262,14 @@ function unitsOf(an) {
   return out;
 }
 
-const unitAt = (an, n) => { let best = null; for (const u of an.units) if (u.start <= n && u.end >= n && (!best || u.end - u.start < best.end - best.start)) best = u; return best; };
+// the innermost unit of each line, laid out once: the widest first, and of two as wide the first one last
+function unitAt(an, n) {
+  if (!an.byLine) {
+    an.byLine = [];
+    for (const [u] of an.units.map((x, k) => [x, k]).sort((x, y) => (y[0].end - y[0].start) - (x[0].end - x[0].start) || y[1] - x[1])) for (let k = u.start; k <= u.end; k++) an.byLine[k] = u;
+  }
+  return an.byLine[n] || null;
+}
 
 // the line of a place in the text
 const lineAt = (an, i) => { let a = 0; let b = an.at.length - 1; while (a < b) { const m = (a + b + 1) >> 1; if (an.at[m] <= i) a = m; else b = m - 1; } return a + 1; };
@@ -255,11 +288,9 @@ function inFile(an) {
 function callsInFile(an, u) {
   if (u.calls) return u.calls;
   const names = inFile(an); const out = new Set();
-  const near = (u.parent || u).inside || [];
-  for (const w of u.words) {
-    const l = near.filter((x) => x.plain.includes(w));
-    for (const x of l.length ? l : names.get(w) || []) if (x !== u) out.add(x);
-  }
+  const home = u.parent || u;
+  if (!home.near) { home.near = new Map(); for (const x of home.inside || []) for (const w of new Set(x.plain)) { if (!home.near.has(w)) home.near.set(w, []); home.near.get(w).push(x); } }
+  for (const w of u.words) for (const x of home.near.get(w) || names.get(w) || []) if (x !== u) out.add(x);
   for (const m of u.code.matchAll(/(?:\bthis\s*\.\s*(#?[\w$]+)|(#[A-Za-z_$][\w$]*))/g)) for (const x of an.members.get(m[1] || m[2]) || []) if (x !== u) out.add(x);
   u.calls = out;
   return out;
@@ -271,11 +302,23 @@ const readersOf = (an, u) => { const by = u.kind === 'decl' && u.end - u.start <
 // so for a tool registered by its name, which is called by that name
 const standsFor = (u) => (['local', 'command', 'part'].includes(u.kind) && !u.several ? u.parent : null);
 
+// a comment that a build reads as an order: it is no mere comment
+const ORDER = /@jsx|\bwebpack[A-Z]\w*\s*:|@vite-|[@#]__PURE__|[@#]\s*source\w+=/;
+// Whether a unit runs when its file is loaded, and not by a name somebody uses: a loose statement, a directive, a file
+// brought in for its effects. A property set on something the file declares is told by that name
+const runsAtLoad = (an, u) => {
+  if (u.kind === 'none') return !MAIN.test(u.code);
+  if (u.kind === 'decl') return !u.names.length && !u.parent;
+  if (u.kind !== 'other') return false;
+  const x = /^([\w$]+)(?:\s*\.\s*[\w$]+)+\s*=(?!=)\s*(?:async\s*)?(function\b|\(?[\w$\s,]*\)?\s*=>)?/.exec(u.code);
+  return !(x && inFile(an).has(x[1]) && (x[2] || !/[([`]/.test(u.code)));
+};
+
 // the units of one side that a diff touched; a loose statement counts for the declarations it names; null: cannot be told
 function touched(an, ranges) {
   const hit = new Set();
   for (const [a, b] of ranges) for (let n = a; n <= b; n++) {
-    if (an.blank(n)) continue;
+    if (an.blank(n)) { if (ORDER.test(an.text.slice(an.at[n - 1], an.at[n]))) return null; continue; }
     const u = unitAt(an, n);
     if (!u) return null;
     hit.add(u);
@@ -297,17 +340,18 @@ function growth(an, from) {
 const importsIn = (an) => new Map(an.units.flatMap((u) => (u.imports ? [...u.imports] : [])));
 
 // What a change of one file changed: { units (those whose own code changed), reached (they and the units of the file
-// that use them), exported (the exported names that stand for any of these), known (all exported names) }; null when it
-// cannot be told. No unit: only comments changed. A name brought in from elsewhere than before counts as changed; one
+// that use them), exported (the exported names that stand for any of these), known (all exported names), load (something
+// that runs when the file is loaded changed: whoever loads it) }; null when it cannot be told. No unit: only comments changed. A name brought in from elsewhere than before counts as changed; one
 // that only came or went does not, as the code that uses it is changed itself.
 function changedUnits(A, B, ranges) {
   if (!A || !B) return null;
-  const units = new Map(); const reached = new Map(); const exported = new Set(); const side = new Map();
+  const units = new Map(); const reached = new Map(); const exported = new Set(); const side = new Map(); let load = false;
   const from = [importsIn(A), importsIn(B)];
   const moved = new Set([...from[0]].filter(([n, x]) => from[1].has(n) && from[1].get(n) !== x).map(([n]) => n));
   for (const [an, rs] of [[A, ranges.before], [B, ranges.after]]) {
     const hit = touched(an, rs);
     if (!hit) return null;
+    if ([...hit].some((u) => runsAtLoad(an, u))) load = true;
     const seeds = new Set([...hit].filter((u) => !u.imports));
     if (moved.size) for (const u of an.units) if (!u.imports && [...u.words].some((w) => moved.has(w))) seeds.add(u);
     const all = growth(an, seeds);
@@ -320,9 +364,9 @@ function changedUnits(A, B, ranges) {
     const x = A.exports.get(n); const y = B.exports.get(n);
     if (n === null && (!x || !y || x.raw !== y.raw)) return null; // what is passed on whole (...x, export *)
     if (n !== null && (!x || !y)) exported.add(n);
-    else if (n !== null && x.raw !== y.raw && !/^(?:export|module\.exports|exports)\b/.test(x.raw)) exported.add(n);
+    else if (n !== null && x.raw !== y.raw && !(x.decl && y.decl)) exported.add(n);
   }
-  return { units: [...units.values()], reached: [...reached.values()], side, exported, known: new Set([...A.exports.keys(), ...B.exports.keys()].filter((n) => n !== null)) };
+  return { units: [...units.values()], reached: [...reached.values()], side, exported, load, known: new Set([...A.exports.keys(), ...B.exports.keys()].filter((n) => n !== null)) };
 }
 
 // the exported names that stand for any of these units. A member of a class is reached through whoever holds the object,
@@ -349,12 +393,17 @@ function reachOf(an, from) {
 const behind = (an, name) => { const e = an.exports.get(name); return e ? [...new Set([...e.words].flatMap((w) => inFile(an).get(w) || []))] : []; };
 
 const IMPORTS = /\b(import|export)\b([^'";()]*?)(?:\bfrom\s*)?['"]([^'"]+)['"]/g;
+// what a file brings in, read once: [the calls, the statements], each a match that stands in code
+function loadsOf(an) {
+  const real = (i) => an.code[i] === an.text[i] && /\S/.test(an.text[i]);
+  if (!an.loads) an.loads = [/\b(require|import)\s*\(\s*['"]([^'"]+)['"]\s*\)/g, IMPORTS].map((re) => [...an.text.matchAll(re)].filter((x) => real(x.index)));
+  return an.loads;
+}
 // Which units of a file use which names of the module that `isIt(spec)` recognises: Map(unit -> Set of names, or null
 // where it cannot be told). Null in place of the map: the file cannot be read at all, or is tied some other way.
 function usersIn(an, isIt) {
   if (!an) return null;
   const out = new Map(); let found = false;
-  const real = (i) => an.code[i] === an.text[i] && /\S/.test(an.text[i]);
   const put = (u, name) => { if (name === null) out.set(u, null); else if (out.get(u) !== null) { if (!out.has(u)) out.set(u, new Set()); out.get(u).add(name); } };
   const lineOf = (i) => lineAt(an, i);
   // a name bound to an export, or to the whole module (as === null), read in the units it can be seen from
@@ -375,8 +424,8 @@ function usersIn(an, isIt) {
       }
     }
   };
-  for (const x of an.text.matchAll(/\b(require|import)\s*\(\s*['"]([^'"]+)['"]\s*\)/g)) {
-    if (!real(x.index) || !isIt(x[2])) continue;
+  for (const x of loadsOf(an)[0]) {
+    if (!isIt(x[2])) continue;
     found = true;
     const home = unitAt(an, lineOf(x.index)); if (!home) continue;
     const end = x.index + x[0].length; const next = an.code.slice(end, end + 200);
@@ -392,8 +441,8 @@ function usersIn(an, isIt) {
       for (const p of bind[1].slice(1, -1).split(',')) { const k = /^\s*([\w$]+)(?:\s*:\s*([\w$]+))?/.exec(p); if (k) bound(k[2] || k[1], k[1], home, top); }
     } else bound(bind[1], null, home, top);
   }
-  for (const x of an.text.matchAll(IMPORTS)) {
-    if (!real(x.index) || !isIt(x[3])) continue;
+  for (const x of loadsOf(an)[1]) {
+    if (!isIt(x[3])) continue;
     found = true;
     const home = unitAt(an, lineOf(x.index)); if (!home) continue;
     const clause = x[2].replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, '').replace(/^\s*type\b(?!\s*(?:,|from\b))/, '').trim();

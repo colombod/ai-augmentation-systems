@@ -20,6 +20,8 @@ const isFunction = (u) => /=>|\bfunction\b/.test(u.code);
 // x: { head, look, where, isTest, capabilities (how many) }; where(file) is its place in the list (lib/capabilities.js)
 function ties({ head, look, where, isTest, capabilities }) {
   const mine = head.files.filter((f) => C.langOf(f) === 'js' && !isTest(f) && !where(f).kind.startsWith('proving'));
+  const isMine = new Set(mine); const bases = new Map(); for (const f of head.files) { const b = path.posix.basename(f); bases.set(b, (bases.get(b) || 0) + 1); }
+  let starts = null; // the programs of the product: files with a main that starts when they are run
   const widest = Math.min(WIDEST, Math.ceil(capabilities / 2) - 1 || 1);
   const idOf = (file, u) => `${file}\0${u.name}`;
   const put = (m, k, v) => { if (!m.has(k)) m.set(k, []); m.get(k).push(v); };
@@ -34,7 +36,7 @@ function ties({ head, look, where, isTest, capabilities }) {
     const files = mine.filter(look); const known = D.vocabulary(files.map(look));
     const add = (file, unit, x) => { put(byName, x.key, { ...x, file, unit, owners: where(file).of(unit) }); put(byUnit, idOf(file, unit), x); };
     for (const f of files) for (const [unit, l] of D.namesOf(look(f), known)) for (const x of l) add(f, unit, x);
-    for (const u of U.allUses(head, look)) if (u.unit && u.target && !u.unit.imports && files.includes(u.from)) put(calls, idOf(u.to, u.target), u);
+    for (const u of U.allUses(head, look, isMine)) if (u.unit && u.target && !u.unit.imports) put(calls, idOf(u.to, u.target), u);
     let now = new Map(byUnit);
     for (let k = 0; k < STEPS && now.size; k++) {
       const next = new Map();
@@ -80,7 +82,7 @@ function ties({ head, look, where, isTest, capabilities }) {
   // joined: only as a part of a path being put together, join(root, 'hooks', 'gate.js')
   const namers = (an, p, joined) => {
     const out = new Map(); const base = path.posix.basename(p);
-    if (!an || head.files.filter((f) => path.posix.basename(f) === base).length > 1) return out;
+    if (!an || bases.get(base) > 1 || !(an.text.includes(base) || an.text.includes(base.replace(/\./g, '\\.')))) return out;
     for (const m of an.text.matchAll(new RegExp(`(?<![\\w-])${base.replace(/[.+*?^${}()|[\]\\]/g, '\\\\?$&')}(?![\\w-])`, 'g'))) {
       if (an.code[m.index] !== '\u0001') continue;
       if (joined && !/\b(?:join|resolve)\([^;\n]*,\s*['"]$/.test(an.text.slice(an.text.lastIndexOf('\n', m.index) + 1, m.index))) continue;
@@ -100,7 +102,8 @@ function ties({ head, look, where, isTest, capabilities }) {
     const now = new Set(cu.units.map((u) => u.name));
     const add = (why, from, u, file = p) => { if (u.names.length && !u.imports && !(file === p && now.has(u.name))) for (const o of file === p ? ownersOf(u) : where(file).of(u)) tie(o, { why, file: p, fn: from.name, line: from.start, user: file, userFn: u.name, userLine: u.start }); };
     const program = !an.exports.size || an.units.some((u) => u.name === 'main');
-    const programs = head.files.filter((f) => f !== p && mine.includes(f) && head.texts[p].includes(path.posix.basename(f)) && look(f) && look(f).units.some((u) => u.kind === 'none' && /\bmain\b/.test(u.code)));
+    if (!starts) starts = mine.filter((f) => look(f) && look(f).units.some((u) => u.kind === 'none' && /\bmain\b/.test(u.code)));
+    const programs = starts.filter((f) => f !== p && head.texts[p].includes(path.posix.basename(f)));
     for (const u of an.units) if (u.names.length && now.has(u.name)) {
       const parts = (u.inside || []).filter((x) => ['entry', 'command'].includes(x.kind)); const called = [...N.callsInFile(an, u)];
       if (u.name === 'main') for (const x of [...called, ...parts]) add('runs', u, x);

@@ -4,10 +4,18 @@
 const C = require('./codemap.js');
 const N = require('./code-names.js');
 
-// the units of a file, read once
+// the units of a file, read once for a map; .large holds the files too large to read by function
+const readers = new WeakMap();
 function reader(map) {
+  if (readers.has(map)) return readers.get(map);
   const seen = new Map();
-  return (f) => { if (!seen.has(f)) seen.set(f, C.langOf(f) === 'js' && map.texts[f] !== undefined ? N.analyse(map.texts[f]) : null); return seen.get(f); };
+  const look = (f) => {
+    if (!seen.has(f)) { const why = {}; seen.set(f, C.langOf(f) === 'js' && map.texts[f] !== undefined ? N.analyse(map.texts[f], why) : null); if (why.large) look.large.add(f); }
+    return seen.get(f);
+  };
+  look.large = new Set();
+  readers.set(map, look);
+  return look;
 }
 
 // Which functions of `from` use `to`: [{ unit (null: cannot be told), names: Set or null (not told by name) }]. A script
@@ -29,9 +37,11 @@ const callersOf = (an, method) => an.units.filter((u) => !u.imports && new RegEx
 
 // Every use in the product: [{ from, unit, to, target, line, kind }]. unit: the function that uses; target: the function
 // used; null for either where it is the whole file. Inside one file from and to are the same.
-function allUses(map, look) {
+// only: the uses by these files
+function allUses(map, look, only = null) {
   const out = [];
   for (const [from, es] of map.edges) {
+    if (only && !only.has(from)) continue;
     const an = look(from);
     if (an) for (const unit of an.units) if (unit.kind !== 'exports') for (const target of N.callsInFile(an, unit)) out.push({ from, unit, to: from, target, line: unit.start, kind: 'same file' });
     for (const e of es) {
