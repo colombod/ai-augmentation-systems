@@ -1098,7 +1098,12 @@ is one knot, every change then reaches the same features. The map by capability 
   - A function on shared ground is listed only where no other text holds its name, but for files that load it by that name,
     and where its own file does not read its exports by a computed name.
 - **A product without the list** is told so, and the command exits 1. It never answers that nothing is affected.
-- `--register <file>` reads the list from that file and not from the commit or the project, for an old commit or a
+- **Where the product folder stands.** Where the commit read is not the tip of the product's main branch, one line says how
+  many commits it is behind or ahead, or that it is not on main (`offMain` in `--json`): a checkout left on an old branch
+  makes a right list look wrong. Main is `origin`'s as last fetched, else the local one; nothing is fetched. It is
+  not said at the tip, where no main is known, or for a diff whose head is named, and it changes no exit code.
+- `--register <file>` refuses the form a project keeps beside its page, which has no names, and says to use `--project`.
+  Else it reads the list from that file and not from the commit or the project, for an old commit or a
   draft. It is read as the product's form, with its own names.
   `--all` prints every file and `--json` the whole answer. TypeScript's `./x.js` is found as `x.ts` in these four
   commands only.

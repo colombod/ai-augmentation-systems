@@ -55,6 +55,32 @@ function parseRegister(text, where) {
   return { reg, where, root: isText(reg.root) ? reg.root : '' };
 }
 
+// The form a project keeps beside its page has no names (lib/capability-project.js): given to --register it is told once
+// what to give instead, or null for the product's own form
+function projectForm(reg, file) {
+  if (reg.capabilities.some((c) => c && isText(c.name))) return null;
+  const { LIST } = require('./capability-project.js'); const at = file.split(path.sep).join('/');
+  const folder = at === LIST ? '.' : at.endsWith(`/${LIST}`) ? file.slice(0, -LIST.length - 1) || '/' : '<the project\'s folder>';
+  return `${file} names none of its capabilities: it is the form a project keeps beside its page, where the names come from the page. --register reads the product's own form. Use --project ${folder}, or neither from a folder of that project`;
+}
+
+// Where the commit read stands against the main branch, as this folder last fetched it: { commit, main, behind, ahead, here },
+// the two counts null where they cannot be told; null at the tip of main, or where no main is known. Nothing is fetched
+function offMain(repo, sha) {
+  const git = (...args) => { try { return String(C.git(repo, args)).trim(); } catch (err) { return ''; } };
+  const main = [git('symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'), 'refs/remotes/origin/main', 'refs/remotes/origin/master', 'refs/heads/main', 'refs/heads/master'].find((x) => x && git('rev-parse', '--verify', '--quiet', `${x}^{commit}`));
+  const tip = main && git('rev-parse', '--verify', '--quiet', `${main}^{commit}`); if (!tip || tip === sha) return null;
+  const known = git('rev-parse', '--is-shallow-repository') === 'false' && git('merge-base', tip, sha);
+  const n = known ? git('rev-list', '--left-right', '--count', `${tip}...${sha}`).split(/\s+/).map(Number) : [];
+  return { commit: sha, main: main.replace(/^refs\/(?:remotes|heads)\//, ''), behind: n.length === 2 ? n[0] : null, ahead: n.length === 2 ? n[1] : null, here: git('rev-parse', 'HEAD') === sha };
+}
+function offMainText(x) {
+  if (!x) return '';
+  const n = (k, way) => (k ? [`${k} commit${k === 1 ? '' : 's'} ${way}`] : []);
+  const far = x.behind === null ? `not on ${x.main}` : `${[...n(x.behind, 'behind'), ...n(x.ahead, 'ahead of')].join(' and ')} ${x.main}`;
+  return `${x.here ? 'The product folder stands at' : 'The commit read is'} ${x.commit.slice(0, 12)}, ${far}${x.main.startsWith('origin/') ? ' as last fetched' : ''}: what looks wrong in the list may only be that\n`;
+}
+
 // who a path belongs to
 function compile({ reg, root }) {
   const problems = [];
@@ -570,8 +596,14 @@ function main(o, repo, write, { storyPaths, readText, cwd = process.cwd(), env =
     return { ...cmp, where: r.where, others: r.others || [] };
   };
   try {
-    if (o.register) outside = parseRegister(readText(o.register), o.register);
+    if (o.register) {
+      outside = parseRegister(readText(o.register), o.register);
+      const why = outside.reg && projectForm(outside.reg, o.register);
+      if (why) { write(say({ error: 'project-form', why }) || `map.js: refused: ${why}\n`); return 1; }
+    }
     const head = load(o.diff ? o.diff[1] || o.at : o.at);
+    // a head somebody named for a diff is a commit of their choice, not where the folder happens to stand
+    const off = o.diff && o.diff[1] ? null : offMain(repo, head.sha); const field = off ? { offMain: off } : {};
     let changes = []; let base = null;
     if (o.diff) base = load(o.diff[0], { near: (sha) => { changes = changesOf(repo, sha, head.sha); return { map: head, changed: new Set(changes.map((x) => x.path)) }; } });
     // the product's own list comes first, at either commit; the project's beside the page is for a product with none
@@ -584,23 +616,24 @@ function main(o, repo, write, { storyPaths, readText, cwd = process.cwd(), env =
       else if (o.project && own.every((r) => r.missing && !r.broken)) outside = { missing: `${own[0].missing}, and the project named has no ${P.LIST}` };
     }
     const h = registerAt(head); const b = base ? registerAt(base) : null;
-    if (h.broken || (h.missing && (!b || b.missing))) { write(say({ sha: head.sha, error: 'no-capabilities', why: h.missing }) || `map.js: refused: ${NONE(h.missing)}`); return 1; }
+    if (h.broken || (h.missing && (!b || b.missing))) { write(say({ sha: head.sha, error: 'no-capabilities', why: h.missing, ...field }) || `map.js: refused: ${NONE(h.missing)}${offMainText(off)}`); return 1; }
+    h.offMain = off;
 
     if (o.cmd !== 'impact') h.where += notRead;
     if (o.cmd === 'capabilities') {
       const s = { ...survey(head, h), ...(outside && outside.rowsWithoutEntry ? { rowsWithoutEntry: outside.rowsWithoutEntry } : {}), unnamed: require('./capability-retire.js').unnamed(head, h), tooLarge: [...U.reader(head).large].sort() };
       const bad = s.unclaimed.length + s.dead.length + s.problems.length > 0;
-      write(say({ register: h.where, ...s, ok: !bad }) || surveyText(s, h, o.all));
+      write(say({ register: h.where, ...field, ...s, ok: !bad }) || surveyText(s, h, o.all));
       return o.check && bad ? 1 : 0;
     }
     if (o.cmd === 'retire') {
       const R = require('./capability-retire.js');
       const r = R.retire(head, h, o.paths[0], { register: outside ? null : readRegister(head).path });
       if (r.error) { write(say(r) || `map.js: refused: ${r.error}\n`); return 1; }
-      write(say({ register: h.where, ...r, always: STANDING }) || R.text(r, { list: listLine(h), all: o.all, few, always: STANDING }));
+      write(say({ register: h.where, ...field, ...r, always: STANDING }) || R.text(r, { list: listLine(h), all: o.all, few, always: STANDING }));
       return 0;
     }
-    if (o.cmd === 'relations') { const r = relations(head, h); write(say({ register: h.where, ...r }) || relationsText(r, h, o.all)); return 0; }
+    if (o.cmd === 'relations') { const r = relations(head, h); write(say({ register: h.where, ...field, ...r }) || relationsText(r, h, o.all)); return 0; }
 
     const ambiguous = [];
     const listed = new Set(changes.map((x) => x.path));
@@ -622,7 +655,7 @@ function main(o, repo, write, { storyPaths, readText, cwd = process.cwd(), env =
     const at = { head: h.missing ? null : h, base: b && !b.missing ? b : null };
     const r = impact({ repo, head, base, changes, at, ambiguous, every: o.all, ids });
     const from = !base || outside ? (h.where || b.where) : at.base && at.head ? `${b.where}, and for what the change adds at ${head.sha}` : at.base ? `${b.where}; the head has none (${h.missing})` : `${h.where}; ${b.broken ? `the base's is malformed: ${b.missing}` : 'the base has none'}`;
-    const full = { sha: head.sha, base: base ? base.sha : null, register: from + notRead, draft: (at.head || at.base).draft, files: changes.length, ...(r.mayBeChanged ? { basis: `${o.story ? 'a story' : 'a list of files'}, which names files and not lines` } : {}), ...r };
+    const full = { sha: head.sha, base: base ? base.sha : null, register: from + notRead, ...field, draft: (at.head || at.base).draft, files: changes.length, ...(r.mayBeChanged ? { basis: `${o.story ? 'a story' : 'a list of files'}, which names files and not lines` } : {}), ...r };
     write(say(full) || impactText(full, o.all));
     return 0;
   } catch (err) { write(`map.js: refused: ${err.message}\n`); return 1; }
@@ -646,7 +679,7 @@ function idsIn(text, all) {
   return uniq(all).filter((id) => words.has(id));
 }
 
-const listLine = (x) => `List: ${x.register || x.where}${x.draft ? `\nThe list is a DRAFT: ${x.draft}` : ''}\n`;
+const listLine = (x) => `List: ${x.register || x.where}${x.draft ? `\nThe list is a DRAFT: ${x.draft}` : ''}\n${offMainText(x.offMain)}`;
 
 function surveyText(s, h, all) {
   let t = `What the product does at ${s.sha}: ${s.capabilities.length} capabilities\n${listLine(h)}`;

@@ -1106,6 +1106,41 @@ const from = (cwd, ...args) => { let out = ''; const code = M.main(args, { write
 const theirs = (w, ...args) => from(w.project.dir, ...args, '--repo', w.fx.dir);
 const theirsJson = (w, ...args) => JSON.parse(theirs(w, ...args, '--json').out);
 
+test('the form a project keeps beside its page, given to --register, is told once with what to give instead', () => {
+  const w = beside(); const file = path.join(w.project.dir, '.delivery/capabilities.json');
+  for (const args of [['capabilities'], ['capabilities', '--check'], ['relations'], ['impact', '--by-capability', 'shop/src/print.js'], ['retire', '--by-capability', 'print']]) {
+    const x = from(w.fx.dir, ...args, '--register', file, '--repo', w.fx.dir);
+    assert.deepEqual([x.code, x.out.trimEnd().split('\n').length, x.out.includes(`Use --project ${w.project.dir}, or neither`), /has no name/.test(x.out)], [1, 1, true, false], args.join(' '));
+  }
+  assert.equal(JSON.parse(from(w.fx.dir, 'capabilities', '--register', file, '--repo', w.fx.dir, '--json').out).error, 'project-form');
+  // one name left out of the product's own form is a mistake in it, as before
+  const own = path.join(w.fx.dir, 'own.json'); const r = CAPS(); delete r.capabilities[0].name; fs.writeFileSync(own, JSON.stringify(r));
+  assert.deepEqual(JSON.parse(from(w.fx.dir, 'capabilities', '--register', own, '--repo', w.fx.dir, '--json').out).problems, ['pay has no name']);
+});
+
+test('a commit that is not the tip of main is told in one line, with how far off it is, and no exit code changes', () => {
+  const fx = repo(); const LINE = /^(?:The product folder stands|The commit read is)[^\n]*$/m;
+  const line = (...args) => { const m = LINE.exec(run(fx.dir, ...args).out); return m && m[0]; };
+  const at = (sha, far) => `${sha.slice(0, 12)}, ${far}: what looks wrong in the list may only be that`;
+  assert.deepEqual([line('capabilities'), json(fx.dir, 'capabilities').offMain], [null, undefined], 'at the tip');
+  const code = run(fx.dir, 'capabilities', '--check').code;
+  fx.commit({ 'shop/src/print.js': (t) => `${t}\n` }); const tip = fx.commit({ 'shop/src/print.js': (t) => `${t}\n` });
+  assert.equal(line('capabilities', '--at', fx.base), `The commit read is ${at(fx.base, '2 commits behind main')}`);
+  fx.g('checkout', '-q', '-b', 'old', fx.base);
+  for (const args of [['capabilities'], ['relations'], ['impact', '--by-capability', 'shop/src/print.js'], ['retire', '--by-capability', 'print']]) assert.equal(line(...args), `The product folder stands at ${at(fx.base, '2 commits behind main')}`, args[0]);
+  assert.deepEqual([run(fx.dir, 'capabilities', '--check').code, json(fx.dir, 'capabilities').offMain], [code, { commit: fx.base, main: 'main', behind: 2, ahead: 0, here: true }]);
+  assert.equal(line('impact', '--by-capability', '--diff', fx.base, fx.base), null, 'a head somebody named');
+  // a commit of its own; the remote's main before the local one; the list missing at an old commit; no main known
+  const own = fx.commit({ 'shop/src/print.js': (t) => `${t}\n\n` });
+  assert.equal(line('capabilities'), `The product folder stands at ${at(own, '2 commits behind and 1 commit ahead of main')}`);
+  fx.g('update-ref', 'refs/remotes/origin/main', own); assert.equal(line('capabilities'), null);
+  fx.g('update-ref', 'refs/remotes/origin/main', tip); assert.match(line('capabilities'), /1 commit ahead of origin\/main as last fetched:/);
+  const none = fx.commit({ [REG]: null }); const x = run(fx.dir, 'capabilities');
+  assert.deepEqual([x.code, x.out.includes(`stands at ${none.slice(0, 12)}, 2 commits behind and 2 commits ahead of origin/main`)], [1, true]);
+  fx.g('checkout', '-q', '--orphan', 'alone'); fx.commit({ 'a.js': '' }); assert.match(run(fx.dir, 'capabilities').out, /, not on origin\/main as last fetched:/);
+  fx.g('update-ref', '-d', 'refs/remotes/origin/main'); fx.g('branch', '-D', 'main'); assert.doesNotMatch(run(fx.dir, 'capabilities').out, /stands at/);
+});
+
 test('a list beside the page is read by default, and each name is the words of its rows', () => {
   const w = beside();
   const s = theirsJson(w, 'capabilities');
