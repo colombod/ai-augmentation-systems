@@ -911,7 +911,7 @@ test('trace: covers counts only while the story is as it was made ready, on the 
 // ---------- what a criterion denies, and lines that may be points ----------
 
 const NOT_HERE = ['F1.2 is not built here.', 'F1-2 stays out of scope.', 'F1.2 is not touched.', '`F1-2` — not part of this story.', 'F1.2: later.', 'F1.2 (not yet)', 'The page of F1.2 is not shown yet.', 'Nothing of F1.2 is built.', 'F1.1 is seen, F1.2 is left for another story.', 'Without F1.2.', 'F1.2 — the second one, out of scope.', "F1.2 isn't in this one."];
-const HERE = ['F1.2 never shows an old one.', '`F1-2` — no wait is longer than a minute without a note.', 'F1.2 (two is seen, never silent)', 'F1.2: a card that is not known is shown.', 'Nothing is lost. `F1-2`', '`F1-2` — "not-yet" is shown as a word.'];
+const HERE = ['F1.2 never shows an old one.', '`F1-2` — no wait is longer than a minute without a note.', 'F1.2 (two is seen, never silent)', 'F1.2: a card that is not known is shown.', 'Nothing is lost. `F1-2`', '`F1-2` — "not-yet" is shown as a word.', 'It says "nothing is lost." `F1-2`'];
 
 test('trace check: covers is refused on a criterion that denies an id, or is only about others', () => {
   const said = (criteria, covers = 'covers: [F1.1=1, F1.2=2]') => { const w = checked({ prd: POINTED, stories: { 'vault-01': covering(covers, { criteria }) } }); const c = run(w, 'check'); return [c.code, c.out, req(w, 'vault/F1').points.map((x) => x.answer)]; };
@@ -939,6 +939,10 @@ test('trace: a criterion that denies an id the field names keeps that id from pr
     assert.match(out, /criterion 2 of story vault-01 says that F1\.2 is not built there/, x);
   }
   for (const x of HERE) assert.equal(at(['`F1.1` — one is seen.', x])[0].points[1].answer, 'proven', x);
+  // it is a doubt on the requirement, and the id beside it in the sentence keeps its own proof
+  const [beside] = at(['F1.1 is seen, not F1.2.', 'F1.2 is seen.']);
+  assert.deepEqual(beside.points.map((x) => x.answer), ['proven', 'live', 'no story']);
+  assert.match(beside.doubts.join(), /criterion 1 of story vault-01 says that F1\.2 is not built there/);
   // the whole requirement, and one the field does not name
   const plain = (x) => answers(checked({ stories: { 'vault-01': story('vault-01', '[FR-1]', { criteria: ['A player sees it.', x] }) } }))['FR-1'];
   assert.deepEqual([plain('FR-1 is not finished here.'), plain('FR-2 is not touched.'), plain('FR-1 never loses a card.')], ['live', 'proven', 'proven']);
@@ -948,16 +952,21 @@ test('trace: a criterion that denies an id the field names keeps that id from pr
   assert.notEqual(own('is not built here.').answer, 'proven');
   const both = own('(1) a player sees it; (2) is not finished here.');
   assert.notEqual(both.answer, 'proven');
+  const parts = world({ prd: POINTED, items: [{ ...loose('ex-a', 'Do it.', { metadata: { initiative: 'vault' } }, ...DONE) }] });
+  parts.mem.beads.get('ex-a').metadata.criteria = ['F1.1 is seen.', 'F1.1 is not finished here.', 'F1.2 is seen.'];
+  prove(parts, 'ex-a');
+  assert.deepEqual(req(parts, 'vault/F1').points.map((x) => x.answer), ['live', 'proven', 'no story']);
   assert.match(both.doubts.join(), /criterion 2 of item ex-a says that FR-1 is not built there/);
 });
 
 test('trace: covers of a story that is superseded or cut names nothing', () => {
-  const at = (over) => { const w = world({ prd: POINTED, stories: { 'vault-01': covering('covers: [F1.1=1]', over) }, items: [item('vault-01', ...DONE)] }); prove(w, 'ex-vault-01'); return [req(w, 'vault/F1'), w]; };
+  const at = (over) => { const w = world({ prd: POINTED, stories: { 'vault-01': covering(`covers: [F1.1=1${over.status ? ', F1.9=1' : ''}]`, over) }, items: [item('vault-01', ...DONE)] }); prove(w, 'ex-vault-01'); return [req(w, 'vault/F1'), w]; };
   assert.equal(at({})[0].points[0].answer, 'proven');
   for (const [r, w] of [at({ status: 'superseded' }), at({ status: 'dropped' })]) {
     assert.equal(r.points[0].answer, 'no story');
     assert.ok(!r.pieces.some((p) => p.covers && p.covers.length));
     assert.doesNotMatch(unread(w), /covers/);
+    assert.equal(run(w, 'check').code, 0);
   }
 });
 
@@ -965,6 +974,9 @@ test('trace: a line under a requirement that begins with an id the plan does not
   const again = (text, id = 'F1') => reqs(text).reqs.find((r) => r.id === id).again || null;
   for (const x of ['- F9 one', '- US-1 one', 'AC1: one', 'F2: b', '- Req-7: one', '- FR-IMPORT: one', '- A1 one', '| AC-1 | one |']) assert.ok(again(`### F1. A\nWords.\n\n${x}\n`), x);
   for (const x of ['- F2 one', '- F2: one', 'As F9 does', '- see F9']) assert.equal(again(`### F1. A\nWords.\n\n${x}\n\n### F2. B\n`), null, x);
+  for (const x of ['F1 c: one', 'words<br>F1 c: one', '```\nF1 c: one\n```']) assert.ok(again(`### F1. A\nWords.\n\n${x}\n`), x);
+  assert.equal(again('### F1. A\nWords.\n\nF2: b\n\n### F2. B\n'), null);
+  assert.ok(again('### F1. A\n\n**F1a. x**\n1. one\n   - AC1 z\n2. two\n'));
   // under the point of a requirement, and not under the next one
   assert.deepEqual(['F1', 'F2'].map((id) => Boolean(again('### F1. A\n1. one\n   - AC1 x\n2. two\n\n### F2. B\n', id))), [true, false]);
 });
