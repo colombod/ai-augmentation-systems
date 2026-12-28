@@ -408,7 +408,7 @@ function setBuilderCount(projectRoot, id, rawCount, { team, hosts, roles, host, 
 
 
 // Why `record` cannot raise the cap, or null: it must verify, stand, and be the owner's own decision.
-function capRecordProblem(root, record, verifyRecord, raises) {
+function capRecordProblem(root, record, verifyRecord, n, raises) {
   if (!/^dec-/.test(String(record || ''))) return 'the cap changes only on an owner decision record: --record <dec-id>';
   const verify = verifyRecord || require('./lib/operator-records.js').verifyRecord;
   let v = null; // what this project's own store says
@@ -418,14 +418,23 @@ function capRecordProblem(root, record, verifyRecord, raises) {
   }
   if (!owner.ok) return owner.why;
   if (owner.head.kind !== 'decision') return `${record} is not an owner decision`;
-  // The authority is the owner's input (ownerRecord); this only checks the decision is about the builders,
-  // so an unrelated decision (say, on how team.json is edited) cannot raise the cap. The scope label is the
-  // precise form; a decision whose words name the builders also counts, as dec-chief-of-staff-000215 does.
+  // The authority is the owner's input (ownerRecord), never the statement the recording agent wrote. The
+  // record has to be about the builders, so an unrelated decision (say, on how team.json is edited) cannot
+  // raise the cap, and a raise has to be to the number decided: the scope label `budget:builders_cap=<n>`
+  // is the precise form, and owner's words that name the number also count.
   const labels = (owner.head.scope && owner.head.scope.labels) || [];
-  const words = [owner.head.statement, owner.text].filter(Boolean).join(' ');
-  if (!labels.includes('budget:builders_cap') && !/\bbuilders?\b/i.test(words)) return `${record} is not about the builders (no budget:builders_cap scope, and its words do not name builders)`;
-  return raises ? require('./lib/gate-context.js').cannotAdd(record, owner) : null;
+  const scoped = labels.filter((l) => /^budget:builders_cap(=|$)/.test(l));
+  if (!scoped.length && !/\bbuilders?\b/i.test(owner.text)) return `${record} is not about the builders (no budget:builders_cap scope, and the owner's words do not name builders)`;
+  if (!raises) return null;
+  const never = require('./lib/gate-context.js').cannotAdd(record, owner);
+  if (never) return never;
+  const numbers = scoped.filter((l) => l.includes('=')).map((l) => l.slice(l.indexOf('=') + 1));
+  if (numbers.length ? numbers.includes(String(n)) : namesNumber(owner.quote || owner.text, n)) return null;
+  return `${record} does not decide on ${n} builders (${numbers.length ? `its scope names ${numbers.join(', ')}` : `the owner's words do not name ${n}`}): record the owner's decision with --scope label:budget:builders_cap=${n}`;
 }
+
+const NUMBER_WORDS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+const namesNumber = (words, n) => new RegExp(`(?<![\\w.-])(${[n, NUMBER_WORDS[n - 1]].filter(Boolean).join('|')})(?![\\w-]|\\.\\d)`, 'i').test(words);
 
 // recordRoot: where the operator records live. In a role session that is the shared project the role
 // marker names, not the role's clone: the clone holds team.json but not the operator store.
@@ -434,7 +443,7 @@ function setCap(projectRoot, what, rawN, { record, verifyRecord, recordRoot, dry
   const n = countArg(rawN);
   if (n === null) return { code: 1, out: `team-role: the cap must be a whole number from 1, not ${rawN}` };
   const { team, hosts } = readTeam(projectRoot);
-  const why = capRecordProblem(recordRoot || projectRoot, record, verifyRecord, n > (capOf(team) ?? Infinity));
+  const why = capRecordProblem(recordRoot || projectRoot, record, verifyRecord, n, n > (capOf(team) ?? Infinity));
   if (why) return { code: 1, out: `team-role: builders_cap stays as it is: ${why}` };
   if (capOf(team) === n) return { code: 1, out: `team-role: builders_cap is already ${n}` };
   return writeTeam(projectRoot, { ...team, budget: { ...(team.budget || {}), builders_cap: n } }, hosts,
