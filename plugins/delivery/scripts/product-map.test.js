@@ -1471,3 +1471,25 @@ test('product map: a clone that does not reach back never says that a change is 
     assert.match(stands(w, 'Lend to a friend').where, /^live but not seen working\. .*its last change came after what its passes checked$/);
   } finally { fs.rmSync(path.dirname(role), { recursive: true, force: true }); }
 });
+
+test('product map: a pass that only read a file is to be settled only when nothing else keeps the row', () => {
+  const w = world1([bare('ex-a'), bare('ex-p')], [ask('Lend to a friend', 'ex-a, ex-p')]);
+  live(w, 'ex-a', '2026-10-15', ['one', 'two']);
+  pass(w, 'ex-a', 1, { command: 'grep lend shop.md' });
+  const told = (why) => { const c = command(w, 'check'); assert.equal(c.code, 0, `${why}: ${c.out}`); assert.match(c.out, /what the passes of ex-a lack to count: criterion 1 passed only by reading a file/, why); };
+  told('another criterion and a piece are unproven');
+  pass(w, 'ex-a', 2);
+  told('a piece is unproven');
+  live(w, 'ex-p'); pass(w, 'ex-p', 1, { command: 'npm test' });
+  told('the piece passed only in a test run');
+  pass(w, 'ex-p', 1);
+  set(w, 'ex-p', { merged_at: '2026-10-18T08:00:00Z' });
+  told('a change waits to be installed');
+  set(w, 'ex-p', { merged_at: '2026-10-15T06:00:00Z' });
+  const c = command(w, 'check');
+  assert.equal(c.code, 1);
+  assert.match(c.out, /criterion 1 of ex-a passed only by reading a file, which is no look at the product: have it checked/);
+  assert.doesNotMatch(c.out, /lack to count/);
+  pass(w, 'ex-a', 1);
+  assert.match(command(w, 'check').out, /move the row up/);
+});

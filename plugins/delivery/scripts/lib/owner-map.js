@@ -802,7 +802,17 @@ function asksNamed(asks, lines, byId, inMain, ctx) {
     for (const piece of r.out) out.push({ kind: 'piece', words, id: piece });
     if (r.odd || 'day' in r.row.flags) out.push({ kind: 'day', words, id: r.id, odd: r.odd });
     else if (!r.day && !r.dropped) say('no day');
-    if (!r.works) for (const x of [...r.items, ...(r.told || [])]) { const f = factsOf(x, byId, ctx); if (f.files.length) out.push({ kind: 'file', words, id: x, criteria: criteria(f.files) }); if (f.missing.length) notes.push({ kind: 'proof', words, id: x, missing: f.missing }); }
+    if (!r.works) {
+      // a pass that only read a file is to be settled once it alone keeps the row; until then it is told with the rest
+      const last = r.items.map((x) => factsOf(x, byId, ctx)).filter((f, i) => i === 0 || !f.cutOn)
+        .every((f) => ['deployed', 'verified'].includes(f.st) && f.total > 0 && f.seen.length + f.files.length === f.total && !f.later && !f.waits);
+      for (const x of [...r.items, ...(r.told || [])]) {
+        const f = factsOf(x, byId, ctx);
+        if (f.files.length && last) out.push({ kind: 'file', words, id: x, criteria: criteria(f.files) });
+        const missing = [...f.missing, ...(f.files.length && !last ? [`${criteria(f.files)} passed only by reading a file, which is no look at the product`] : [])];
+        if (missing.length) notes.push({ kind: 'proof', words, id: x, missing });
+      }
+    }
   }
   for (const { id } of asks ? asks.removed : []) out.push({ kind: 'removed', id, words: (byId.get(id) || {}).title || 'an ask that had no item' });
   // a labelled item with no row; one that is proven and stands in what the owner has, or was taken back, needs none

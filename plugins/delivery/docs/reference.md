@@ -1144,7 +1144,7 @@ names the row's capability in the list beside the page (The map by capability). 
   - *How a pass was checked* is not said on its evidence row, so it is read from what the row shows it ran: the planned check whose steps it carries the hash of, or the command its
     output begins with. Only what is known to look at the product counts: an address or a service asked, a program of the installed plugin, a program that the surface it ran on names, or a planned step
     without a command, looked at by the reality checker with its output kept. "Passed only in a test run", "passed only by reading a file" and "the record does not say whether the product was looked at" do not count: the last is a pass recorded by hand, a command nobody
-    knows, or tests and a look in one check. `check` says what is missing. Reading what the product printed in the same check is part of the look. Where a text is itself what was asked for, the row stays and `check` names it.
+    knows, or tests and a look in one check. `check` says what is missing. Reading what the product printed in the same check is part of the look. A pass that only read a file is the Product Manager's to settle once nothing else keeps the row; until then `check` only tells it. Where a text is itself what was asked for, the row stays.
     Whether a thing has still to be switched on is on no record: `check` asks the Product Manager to look before moving the row.
   - *In one place only.* `check` names an ask that stands under a heading with "planned" or one below it as well, by its items or by the same words.
   - *A row taken out before that* is named by `check`, and the briefing goes on counting it. For this the tool keeps the asks
