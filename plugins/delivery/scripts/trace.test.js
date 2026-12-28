@@ -10,6 +10,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const G = require('./lib/gates.js');
 const E = require('./evidence.js');
+const R = require('./lib/reviews.js');
 const T = require('./lib/trace.js');
 const cli = require('./trace.js');
 const { makeProject, planCheck, storyBead, shipped, memBd } = require('./testing/gate-fixture.js');
@@ -58,6 +59,8 @@ function world({ prd = PLAN, stories = {}, items, files = {} } = {}) {
     planCheck(root, b);
     ready(root, b);
   }
+  // who built each, as the review request of its pull request took it down
+  for (const pr of new Set(beads.map((b) => b.metadata.merged_pr).filter(Boolean))) R.append(root, pr, { type: 'request', owner: 'builder-1', reviewer: 'reviewer-1', authors: ['dev@pc/builder-1'], beads: beads.filter((b) => b.metadata.merged_pr === pr).map((b) => b.id), at: AT.merged_at }, 'delivery-lead');
   const mem = memBd(beads);
   const bd = { ...mem, list: (o) => mem.list(o).map((b) => ((b.labels || []).includes('state-verified') ? { ...b, proven: G.provenAt(root, b) } : b)) };
   const team = JSON.parse(fs.readFileSync(path.join(root, '.delivery', 'team', 'team.json'), 'utf8'));
@@ -1125,6 +1128,8 @@ test('trace: as a check step, with the role dropped, both commands answer for th
   assert.match(cli.main(['check', '--project', w.root], { ...step, env: { DELIVERY_NO_FRESH_ROOT: '1' } }).out, /was not used: a role session reads its own project/);
   const sandbox = tree([{ comm: 'node', cwd }, { comm: 'bash', cwd }, { comm: 'bwrap' }], { sandbox: true });
   assert.throws(() => cli.main(['check', '--project', w.root], { ...step, procs: sandbox, env: { DELIVERY_NO_FRESH_ROOT: '1' } }), (err) => err.code === 'DELIVERY_IDENTITY_REFUSED');
+  // the mark opens nothing where the refusal is another one: a sandbox around the command, with the mark set
+  assert.throws(() => cli.main(['check', '--project', w.root], { ...step, procs: sandbox }), (err) => err.code === 'DELIVERY_IDENTITY_REFUSED' && !err.dropped);
   // the identity a writer reads is refused as it was
   assert.throws(() => require('./lib/gate-context.js').whoAmI({ cwd, env: step.env, procs, project: w.root }), (err) => err.code === 'DELIVERY_IDENTITY_REFUSED');
 });
@@ -1143,12 +1148,12 @@ test('trace: the answer where no story names a requirement is about the records,
 // ---------- the asks: items that stories name as what they come from ----------
 
 const ASK = { status: 'closed', metadata: { roadmap_ref: undefined, evidence_head: undefined } };
-const ask = (over = {}, ...states) => loose('ex-9', 'The owner asks for a list.', { title: 'A list', parent: null, ...ASK, ...over }, ...states);
-const asking = ({ field = '[9]', a = ask(), more = [], items = [], ...over } = {}) => checked({ stories: { 'vault-01': story('vault-01', field, over) }, items: [item('vault-01', ...DONE), a, ...items], ...more });
-const askOf = (w, id = 'ex-9') => traced(w).asks.find((x) => x.id === id);
+const ask = (over = {}, ...states) => loose('ex-9za', 'The owner asks for a list.', { title: 'A list', parent: null, ...ASK, ...over }, ...states);
+const asking = ({ field = '[9za]', a = ask(), more = [], items = [], ...over } = {}) => checked({ stories: { 'vault-01': story('vault-01', field, over) }, items: [item('vault-01', ...DONE), a, ...items], ...more });
+const askOf = (w, id = 'ex-9za') => traced(w).asks.find((x) => x.id === id);
 
 test('trace: a story that names an item is listed under it with an answer, and is no wrong id', () => {
-  for (const field of ['[9]', '[ex-9]', '[EX-9]', '[`ex-9`]']) {
+  for (const field of ['[9za]', '[ex-9za]', '[EX-9ZA]', '[`ex-9za`]']) {
     const w = asking({ field });
     const a = askOf(w);
     assert.deepEqual([a.answer, a.missing, a.text, a.stories], ['proven', null, 'A list', [{ story: 'vault-01', file: '.delivery/stories/vault-01.md', answer: 'proven' }]], field);
@@ -1157,33 +1162,33 @@ test('trace: a story that names an item is listed under it with an answer, and i
     assert.equal(c.code, 0, c.out);
     assert.doesNotMatch(c.out, /no requirement id|names no requirement and no item/);
     assert.match(c.out, /1 asks kept on items \(1 proven\), named by 1 stories \(1 proven\)/);
-    assert.match(lines(w), /\n {2}ex-9 {2}proven {2}A list {2}\[item, closed\]\n {4}proven: story vault-01 -> item ex-vault-01 -> merge/);
+    assert.match(lines(w), /\n {2}ex-9za {2}proven {2}A list {2}\[item, closed\]\n {4}proven: story vault-01 -> item ex-vault-01 -> merge/);
     // it says nothing of any requirement, and they say nothing of it
     assert.deepEqual(answers(w), { 'FR-1': 'no story names it', 'FR-2': 'no story names it' });
   }
-  const far = (...states) => { const v = world({ stories: { 'vault-01': story('vault-01', '[9]') }, items: [item('vault-01', ...states), ask()] }); return askOf(v).stories[0].answer; };
+  const far = (...states) => { const v = world({ stories: { 'vault-01': story('vault-01', '[9za]') }, items: [item('vault-01', ...states), ask()] }); return askOf(v).stories[0].answer; };
   assert.deepEqual([far(), far('merged'), far('merged', 'deployed')], ['started', 'merged', 'live']);
-  const none = world({ stories: { 'vault-01': story('vault-01', '[9]', { status: 'done' }) }, items: [ask()] });
+  const none = world({ stories: { 'vault-01': story('vault-01', '[9za]', { status: 'done' }) }, items: [ask()] });
   assert.equal(askOf(none).answer, 'no record');
 });
 
 test('trace: an ask is proven only when its item is done with all under it, and no story of it is short', () => {
   const doubt = (o, why, answer = 'in part') => { const w = asking(o); assert.equal(askOf(w).answer, answer, String(why)); assert.match(askOf(w).missing, why); assert.match(lines(w), why); };
-  doubt({ a: ask({ status: 'open' }) }, /item ex-9 itself is open/);
-  doubt({ a: ask({ status: 'closed' }, 'cut') }, /item ex-9 itself is cut/);
-  doubt({ a: ask({ description: 'Done when: (1) a list is seen; (2) it is sorted.' }) }, /item ex-9 states 2 criteria of its own, and no story says which of them it meets/);
-  doubt({ a: ask({}, 'merged', 'deployed') }, /item ex-9 has work of its own that is not proven/);
-  doubt({ items: [loose('ex-9.1', 'x', { parent: 'ex-9' })] }, /items under it are not finished: ex-9\.1/);
-  doubt({ items: [loose('ex-9.1', 'x', { parent: 'ex-9', status: 'closed' }), loose('ex-9.1.1', 'x', { parent: 'ex-9.1' })] }, /not finished: ex-9\.1\.1/);
-  doubt({ field: '[9-R2]', a: ask({ description: 'The list:\n1. is seen\n2. is sorted\n' }) }, /stories name only parts of it \(R2\)/);
-  doubt({ criteria: ['A player sees a list; ex-9 is not built here.'] }, /criterion 1 of story vault-01 says that ex-9 is not built there/, 'live');
+  doubt({ a: ask({ status: 'open' }) }, /item ex-9za itself is open/);
+  doubt({ a: ask({ status: 'closed' }, 'cut') }, /item ex-9za itself is cut/);
+  doubt({ a: ask({ description: 'Done when: (1) a list is seen; (2) it is sorted.' }) }, /item ex-9za states 2 criteria of its own, and no story says which of them it meets/);
+  doubt({ a: ask({}, 'merged', 'deployed') }, /item ex-9za has work of its own that is not proven/);
+  doubt({ items: [loose('ex-9za.1', 'x', { parent: 'ex-9za' })] }, /items under it are not finished: ex-9za\.1/);
+  doubt({ items: [loose('ex-9za.1', 'x', { parent: 'ex-9za', status: 'closed' }), loose('ex-9za.1.1', 'x', { parent: 'ex-9za.1' })] }, /not finished: ex-9za\.1\.1/);
+  doubt({ field: '[9za-R2]', a: ask({ description: 'The list:\n1. is seen\n2. is sorted\n' }) }, /stories name only parts of it \(R2\)/);
+  doubt({ criteria: ['A player sees a list; ex-9za is not built here.'] }, /criterion 1 of story vault-01 says that ex-9za is not built there/, 'live');
   // a second story that is not finished, cut or replaced
-  const second = (text, over) => { const w = checked({ stories: { 'vault-01': story('vault-01', '[9]'), 'vault-02': text }, items: [item('vault-01', ...DONE), ask(), ...(over || [])] }); return [askOf(w).answer, askOf(w).stories.map((s) => s.answer)]; };
-  assert.deepEqual(second(story('vault-02', '[9]')), ['merged', ['proven', 'started']]);
-  assert.deepEqual(second(story('vault-02', '[9]', { status: 'cut' })), ['in part', ['proven', 'dropped']]);
-  assert.deepEqual(second(story('vault-02', '[9]', { status: 'superseded' })), ['in part', ['proven', 'dropped']]);
-  assert.deepEqual(second(story('vault-02', '[9]'), [item('vault-02', 'cut')]), ['in part', ['proven', 'dropped']]);
-  assert.deepEqual(second(story('vault-02', '[9]').replace('id: vault-02\n', '')), ['in part', ['proven', 'not read']]);
+  const second = (text, over) => { const w = checked({ stories: { 'vault-01': story('vault-01', '[9za]'), 'vault-02': text }, items: [item('vault-01', ...DONE), ask(), ...(over || [])] }); return [askOf(w).answer, askOf(w).stories.map((s) => s.answer)]; };
+  assert.deepEqual(second(story('vault-02', '[9za]')), ['merged', ['proven', 'started']]);
+  assert.deepEqual(second(story('vault-02', '[9za]', { status: 'cut' })), ['in part', ['proven', 'dropped']]);
+  assert.deepEqual(second(story('vault-02', '[9za]', { status: 'superseded' })), ['in part', ['proven', 'dropped']]);
+  assert.deepEqual(second(story('vault-02', '[9za]'), [item('vault-02', 'cut')]), ['in part', ['proven', 'dropped']]);
+  assert.deepEqual(second(story('vault-02', '[9za]').replace('id: vault-02\n', '')), ['in part', ['proven', 'not read']]);
 });
 
 test('trace: an ask is held to what a requirement is held to: the agreed scope, a pass on each criterion, the story file', () => {
@@ -1200,9 +1205,9 @@ test('trace: an ask is held to what a requirement is held to: the agreed scope, 
   assert.equal(askOf(w).answer, 'live');
   b.status = 'closed';
   assert.equal(askOf(w).answer, 'proven');
-  const list = checked({ stories: { 'vault-01': story('vault-01', '', { field: 'requirements:\n  - ex-9\n' }) }, items: [item('vault-01', ...DONE), ask()] });
+  const list = checked({ stories: { 'vault-01': story('vault-01', '', { field: 'requirements:\n  - ex-9za\n' }) }, items: [item('vault-01', ...DONE), ask()] });
   assert.match(askOf(list).missing, /in a form that its agreed scope does not cover/);
-  const part = world({ stories: { 'vault-01': story('vault-01', '[9]', { criteria: ['One is seen.', 'Two is seen.'] }) }, items: [item('vault-01', 'merged'), ask()] });
+  const part = world({ stories: { 'vault-01': story('vault-01', '[9za]', { criteria: ['One is seen.', 'Two is seen.'] }) }, items: [item('vault-01', 'merged'), ask()] });
   waive(part, 'ex-vault-01', [1], [2]);
   assert.match(askOf(part).missing, /criterion 1 of story vault-01 was waived/);
   // the item that holds the ask may be the one that carries the story
@@ -1219,24 +1224,42 @@ test('trace: an ask is held to what a requirement is held to: the agreed scope, 
 });
 
 test('trace: what stands beside an ask is read as before, and what names no one item is told', () => {
-  const both = asking({ field: '[FR-1, 9]' });
+  const both = asking({ field: '[FR-1, 9za]' });
   assert.deepEqual([answers(both)['FR-1'], askOf(both).answer], ['proven', 'proven']);
   const told = (field, a) => { const w = asking({ field, ...(a || {}) }); return [traced(w).asks.length, unread(w)]; };
-  for (const [field, why, a] of [['[bug-fix]', /requirements: bug-fix \(no requirement id\)/], ['[9-R7]', /requirements: 9-R7 \(no requirement id: item ex-9 has nothing numbered 7\)/], ['[9]', /requirements: 9 \(no requirement id: the end of the ids of 2 items\)/, { items: [loose('ey-9', 'x')] }], ['[x-9-R2]', /requirements: x-9-R2 \(no requirement id\)/]]) {
+  for (const [field, why, a] of [['[bug-fix]', /requirements: bug-fix \(no requirement id\)/], ['[9za-R7]', /requirements: 9za-R7 \(no requirement id: item ex-9za has nothing numbered 7\)/], ['[9za]', /requirements: 9za \(no requirement id: the end of the ids of 2 items\)/, { items: [loose('ey-9za', 'x')] }], ['[x-9za-R2]', /requirements: x-9za-R2 \(no requirement id\)/]]) {
     const [n, out] = told(field, a);
     assert.equal(n, 0, field);
     assert.match(out, why);
   }
-  const mixed = asking({ field: '[9, bug-fix]' });
+  const mixed = asking({ field: '[9za, bug-fix]' });
   assert.equal(askOf(mixed).answer, 'proven');
   assert.match(unread(mixed), /requirements: bug-fix \(no requirement id\)/);
   // two asks on one story, and one initiative at a time
-  const two = asking({ field: '[9, ex-8]', items: [ask({ id: 'ex-8' })] });
-  assert.deepEqual(traced(two).asks.map((x) => [x.id, x.answer, x.pieces[0].shares]), [['ex-8', 'proven', ['ex-9']], ['ex-9', 'proven', ['ex-8']]]);
+  const two = asking({ field: '[9za, ex-8]', items: [ask({ id: 'ex-8' })] });
+  assert.deepEqual(traced(two).asks.map((x) => [x.id, x.answer, x.pieces[0].shares]), [['ex-8', 'proven', ['ex-9za']], ['ex-9za', 'proven', ['ex-8']]]);
   assert.equal(traced(two).asksTotals.stories.all, 1);
   const other = asking({ more: { files: { '.delivery/initiatives/other/prd.md': PLAN } } });
   assert.equal(traced(other, '--initiative', 'vault').asks.length, 1);
   assert.equal(traced(other, '--initiative', 'other').asks.length, 0);
+});
+
+test('trace: a word or a number that an item\'s id only ends with names no item', () => {
+  const named = (field, id, more = []) => { const w = asking({ field, a: ask({ id }), items: more }); return [traced(w).asks.map((x) => x.id), unread(w)]; };
+  for (const [field, id] of [['export', 'ex-data-export'], ['export', 'ex-export'], ['v2', 'ex-v2'], ['7', 'ex-a-7'], ['702', 'ex-702'], ['data-export', 'ex-data-export'], ['ph9', 'ex-team-ph9'], ['9za', 'ex-team-9za'], ['2-R1', 'ex-a-2']]) {
+    const [asks, out] = named(`[${field}]`, id);
+    assert.deepEqual(asks, [], field);
+    assert.match(out, new RegExp(`requirements: ${field} \\(no requirement id: ${field.replace('-R1', '')} is only how the id of item ${id} ends; if that item is meant, write its whole id\\)`));
+    assert.deepEqual(named(`[${id}]`, id)[0], [id]);
+  }
+  // the tracker's own form of a short id, with the levels under it
+  for (const id of ['9za', '459t.28', 'hjx.1.6', '702.1']) assert.deepEqual(named(`[${id}]`, `ex-${id}`)[0], [`ex-${id}`]);
+  // a prefix of several words, and one id from another tracker among them
+  const long = [loose('my-app-1ab', 'x'), loose('my-app-2ab', 'x'), loose('my-app-3ab', 'x')];
+  const w = checked({ stories: { 'vault-01': story('vault-01', '[9za]') }, items: [item('vault-01', ...DONE), ...long, ask({ id: 'my-app-9za' })] });
+  assert.deepEqual(traced(w).asks.map((x) => x.id), ['my-app-9za']);
+  // a tracker whose ids are in capitals
+  assert.deepEqual(named('[EX-9]', 'ex-9')[0], ['ex-9']);
 });
 
 // ---------- an item that writes ids and names no plan ----------
@@ -1275,7 +1298,7 @@ test('trace: a dated note that extends the done-when of an item names the requir
   assert.deepEqual(answers(w), { 'FR-1': 'proven', 'FR-2': 'live' });
   const r = req(w, 'vault/FR-2');
   assert.deepEqual([r.pieces[0].note, r.pieces[0].merge.pr, r.pieces[0].proof.rows, r.mentioned], [{ at: '2026-10-09', by: 'delivery-lead' }, '7', [], undefined]);
-  assert.equal(r.missing, 'the done-when of item ex-a was extended to FR-2 by a note, and no check of the item was made on it');
+  assert.equal(r.missing, 'the done-when of item ex-a was extended to FR-2 by a note, and no check of the item was made on it: it counts as far as that item is, and a story or a tie on another item does not clear that');
   assert.match(lines(w), /FR-2 {2}live .*\n {4}live: its done-when was extended to it by a note of 2026-10-09 \(delivery-lead\) -> item ex-a -> merge abcdef1 \(PR 7\) -> live at abcdef1 -> missing: the done-when/);
   assert.equal(run(w, 'check').code, 0);
   assert.equal(answers(at(SAID, {}, ['merged']))['FR-2'], 'merged');
@@ -1300,13 +1323,19 @@ test('trace: a dated note that extends the done-when of an item names the requir
   // beside work that proves it, it is one more piece that is not checked
   const two = checked({ stories: { 'vault-01': story('vault-01', '[FR-2]') }, items: [item('vault-01', ...DONE), loose('ex-a', 'Done when: FR-1 a player sees the count.', { notes: SAID, metadata: { initiative: 'vault' } }, ...DONE)] });
   assert.equal(answers(two)['FR-2'], 'live');
+  // so does one that is open and not merged, and a tie on the finished item does not clear it
+  const open = checked({ stories: { 'vault-01': story('vault-01', '[FR-2]') }, items: [item('vault-01', ...DONE), loose('ex-a', 'Done when: FR-1 a player sees the count.', { notes: SAID, metadata: { initiative: 'vault' } })] });
+  assert.equal(answers(open)['FR-2'], 'merged');
+  assert.equal(tie(open, 'vault/FR-2').code, 0);
+  assert.equal(answers(open)['FR-2'], 'merged');
+  assert.match(lines(open), /it counts as far as that item is, and a story or a tie on another item does not clear that/);
 });
 
 // ---------- finished work tied to a requirement afterwards ----------
 
 const WHEN = '2026-10-13T08:00:00Z';
 const evidence = (w, role, ...argv) => E.main(argv, { cwd: w.root, env: process.env, bd: w.bd, who: { root: w.root, team: w.team, roleId: role, instance: role, actor: `dev@pc/${role}`, roleDir: null }, now: WHEN, verifyRecord: owners });
-const tie = (w, requirement, criterion = '1', { role = 'product-manager', id = 'ex-vault-01', more = [] } = {}) => evidence(w, role, 'tie', id, '--requirement', requirement, '--criterion', criterion, ...more);
+const tie = (w, requirement, criterion = '1', { role = 'product-manager', id = 'ex-vault-01', more = [] } = {}) => evidence(w, role, 'tie', id, '--requirement', requirement, '--criterion', criterion, ...(more.includes('--reason') ? [] : ['--reason', 'the same list']), ...more);
 const finished = (over = {}, o = {}) => checked({ stories: { 'vault-01': story('vault-01', '[FR-1]', over) }, ...o });
 // a row put into the evidence of an item past the command, chain and recorded head and all
 const { addRow } = require('./testing/gate-fixture.js');
@@ -1314,7 +1343,7 @@ const forge = (w, row, id = 'ex-vault-01') => {
   const criteria = G.parseStory(fs.readFileSync(path.join(w.root, '.delivery/stories/vault-01.md'), 'utf8')).criteria;
   const c = finished(); assert.equal(tie(c, 'vault/FR-2').code, 0);
   const { words } = G.readEvidence(c.root, 'ex-vault-01').pop();
-  return addRow(w.root, w.mem, id, { type: 'tie', requirement: 'vault/FR-2', criteria: [{ n: 1, hash: G.criterionHash(criteria[0]) }], words, reason: null, by: 'product-manager', actor: 'dev@pc/product-manager', at: WHEN, ...row });
+  return addRow(w.root, w.mem, id, { type: 'tie', requirement: 'vault/FR-2', criteria: [{ n: 1, hash: G.criterionHash(criteria[0]) }], words, reason: 'the same list', by: 'product-manager', actor: 'dev@pc/product-manager', at: WHEN, ...row });
 };
 
 test('trace: finished work is tied to a requirement with no change to its story, and the tie says who made it', () => {
@@ -1329,8 +1358,9 @@ test('trace: finished work is tied to a requirement with no change to its story,
   assert.deepEqual([fs.readFileSync(file, 'utf8'), w.mem.beads.get('ex-vault-01').metadata.ready_hash], [was, hash]);
   assert.deepEqual(answers(w), { 'FR-1': 'proven', 'FR-2': 'proven' });
   const [p] = req(w, 'vault/FR-2').pieces;
-  assert.deepEqual(p.tie, { row: 'ev-ex-vault-01-2', by: 'dev@pc/product-manager', role: 'product-manager', at: WHEN, criteria: [1], reason: 'the same list is sorted', builder: false });
-  assert.match(lines(w), /FR-2 {2}proven .*\n {4}proven: tied to it afterwards by dev@pc\/product-manager on 2026-10-13 \(criteria 1; "the same list is sorted"\) -> story vault-01 -> item ex-vault-01 -> merge .* -> proof ev-ex-vault-01-1 \(1 of 1 criteria\)\n {4}shares its proof with FR-1\n/);
+  assert.deepEqual(p.tie, { row: 'ev-ex-vault-01-2', by: 'dev@pc/product-manager', role: 'product-manager', at: WHEN, criteria: [1], words: [{ n: 1, text: 'A player drops a file and sees how many cards came in.' }], reason: 'the same list is sorted', builder: false });
+  assert.match(lines(w), /FR-2 {2}proven .*\n {4}proven: tied to it afterwards by dev@pc\/product-manager on 2026-10-13 \(criteria 1; "the same list is sorted"\) -> story vault-01 -> item ex-vault-01 -> merge .* -> proof ev-ex-vault-01-1 \(1 of 1 criteria\)\n {6}criterion 1 says: "A player drops a file and sees how many cards came in\."\n {4}shares its proof with FR-1\n/);
+  assert.match(r.out, /criterion 1 says: "A player drops a file and sees how many cards came in\."\nTake it back with evidence\.js untie/);
   assert.deepEqual(req(w, 'vault/FR-1').sharesProof, ['vault/FR-2']);
   assert.notEqual(traced(w).records, digest);
   // the gates read the item as they did
@@ -1413,6 +1443,105 @@ test('trace: a tie by the one who built the work is shown as that, and proves no
   assert.equal(req(w, 'vault/FR-2').answer, 'proven');
 });
 
+test('trace: who built the work is read from the record of its review, and not from who the item is assigned to now', () => {
+  const w = finished();
+  const b = w.mem.beads.get('ex-vault-01');
+  // reassigned to somebody else after the product manager built it: the request of its pull request still says so
+  b.assignee = 'dev@pc/product-manager';
+  R.append(w.root, '7', { type: 'request', owner: 'product-manager', authors: ['dev@pc/product-manager'], beads: ['ex-vault-01'], at: AT.merged_at }, 'delivery-lead');
+  assert.equal(tie(w, 'vault/FR-2').code, 0);
+  assert.equal(req(w, 'vault/FR-2').answer, 'live');
+  b.assignee = 'dev@pc/builder-1';
+  assert.equal(req(w, 'vault/FR-2').answer, 'live');
+  assert.match(req(w, 'vault/FR-2').missing, /made by dev@pc\/product-manager, who built item ex-vault-01/);
+  // no record of who built it, one of another pull request, one that names other items, or a chain that was edited
+  const dir = (v) => path.join(v.root, '.delivery/reviews/prs/7');
+  const again = (row) => (v) => { fs.rmSync(dir(v), { recursive: true }); R.append(v.root, row.pr || '7', { type: 'request', owner: 'builder-1', authors: [], beads: ['ex-vault-01'], at: AT.merged_at, ...row }, 'delivery-lead'); };
+  for (const act of [(v) => fs.rmSync(dir(v), { recursive: true }), again({ pr: '8' }), again({ beads: ['ex-vault-02'] }), again({ owner: null }), (v) => fs.appendFileSync(path.join(dir(v), 'delivery-lead.ndjson'), '{}\n')]) {
+    const v = finished(); act(v);
+    const r = tie(v, 'vault/FR-2');
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /Who built ex-vault-01 is not recorded, so this goes no further than live/);
+    assert.equal(req(v, 'vault/FR-1').answer, 'proven');
+    assert.equal(req(v, 'vault/FR-2').answer, 'live');
+    assert.match(req(v, 'vault/FR-2').missing, /who built item ex-vault-01 is not recorded .*, so whether dev@pc\/product-manager did is not known/);
+    // the gate's own stamp on the item says it too
+    v.mem.beads.get('ex-vault-01').metadata.authors = [{ actor: 'dev@pc/builder-1', role: 'builder' }];
+    assert.equal(req(v, 'vault/FR-2').answer, 'proven');
+  }
+});
+
+test('trace: a tie does not outlive what the plan writes under the requirement', () => {
+  const table = (cell, prio = 'must') => `| ID | Requirement | Scenario | Priority |\n|--|--|--|--|\n| F1 | Export | ${cell} | ${prio} |\n| F2 | Print | on paper | must |\n`;
+  const cases = [
+    ['a line under the heading', '### F1. Export\nA player exports a collection.\n', '### F1. Export\nA player exports a collection as PDF, signed, and by email.\n'],
+    ['a second paragraph', '### F1. Export\nA player exports.\n', '### F1. Export\nA player exports.\n\nThe export is also encrypted.\n'],
+    ['one more bullet', '### F1. Export\n- as CSV\n', '### F1. Export\n- as CSV\n- as PDF\n'],
+    ['another cell of its row', table('a CSV file'), table('a signed PDF by email')],
+    ['its priority', table('a CSV file', 'could'), table('a CSV file')],
+    ['a lower heading', '### F1. Export\nAs CSV.\n', '### F1. Export\nAs CSV.\n\n#### Format\n\nSigned.\n'],
+    ['a part of it', '### F1. Export\n**F1a. File.** as CSV\n', '### F1. Export\n**F1a. File.** as CSV\nand signed\n'],
+    ['under a list line', '- `F1` — Export\n  as CSV\n', '- `F1` — Export\n  as PDF\n'],
+    ['beside a list line', '- `F1` — Export\n\nAs CSV.\n', '- `F1` — Export\n\nAs PDF.\n'],
+    ['a code block', '### F1. Export\n```\ncsv\n```\n', '### F1. Export\n```\npdf\n```\n'],
+  ];
+  const text = (body, more = '') => `# PRD\n\n## Functional requirements\n\n${body}\n### F9. Base\nx\n${more}`;
+  for (const [what, was, is] of cases) {
+    const w = checked({ prd: text(was), stories: { 'vault-01': story('vault-01', '[F9]') } });
+    const r = tie(w, what === 'a part of it' ? 'vault/F1a' : 'vault/F1');
+    assert.equal(r.code, 0, `${what}: ${r.out}`);
+    const plan = (x) => put(w.root, '.delivery/initiatives/vault/prd.md', x);
+    const before = req(w, 'vault/F1').answer;
+    assert.ok(['proven', 'in part'].includes(before), `${what}: ${before}`);
+    // a change elsewhere in the plan changes nothing
+    plan(text(was, 'More of the base.\n\n## Notes\n\nA note.\n'));
+    assert.equal(req(w, 'vault/F1').answer, before, what);
+    plan(text(is));
+    assert.equal(req(w, 'vault/F1').answer, 'no story names it', what);
+    assert.match(unread(w), /tied it to vault\/F1a?, and the plan has other words for F1a? since/, what);
+    plan(text(was));
+    assert.equal(req(w, 'vault/F1').answer, before, what);
+  }
+});
+
+test('trace: a tie the tracker did not take leaves the evidence as it was', () => {
+  const same = (w, act, why) => {
+    const file = G.evidenceFile(w.root, 'ex-vault-01');
+    const [text, real] = [fs.readFileSync(file, 'utf8'), { ...w.bd }];
+    act(w.bd);
+    const r = tie(w, 'vault/FR-2');
+    Object.assign(w.bd, real);
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, why);
+    assert.doesNotMatch(r.out, /evidence\.js add/);
+    return [text, fs.readFileSync(file, 'utf8')];
+  };
+  const w = finished();
+  const [was, is] = same(w, (bd) => { bd.update = () => { throw new Error('database is locked'); }; }, /nothing is changed for ex-vault-01: the tracker did not take it: database is locked\. Run the same command again/);
+  assert.equal(is, was);
+  assert.deepEqual(answers(w), { 'FR-1': 'proven', 'FR-2': 'no story names it' });
+  // it answered no more: what it holds is not known, so the row stays and that is said
+  const u = finished();
+  const [a, b] = same(u, (bd) => { bd.update = () => { bd.show = () => { throw new Error('gone'); }; throw new Error('gone'); }; }, /whether the tracker recorded it is not known .*run evidence\.js check ex-vault-01/);
+  assert.ok(b.length > a.length);
+  // taken although it answered with an error
+  const t = finished(); const { update } = t.bd;
+  t.bd.update = (...x) => { update(...x); throw new Error('late'); };
+  assert.equal(tie(t, 'vault/FR-2').code, 0);
+  assert.equal(answers(t)['FR-2'], 'proven');
+});
+
+test('trace: a tie is made in the session\'s own project alone, and a --project for another is refused', () => {
+  const w = finished(); const other = finished();
+  for (const cmd of [(p) => tie(w, 'vault/FR-2', '1', { more: ['--project', p] }), (p) => evidence(w, 'product-manager', 'untie', 'ex-vault-01', '--requirement', 'vault/FR-2', '--reason', 'x', '--project', p)]) {
+    const r = cmd(other.root);
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /--project .* was not used, and nothing is written: a role session ties work in its own project alone/);
+  }
+  assert.equal(G.readEvidence(w.root, 'ex-vault-01').length, 1);
+  assert.equal(tie(w, 'vault/FR-2', '1', { more: ['--project', w.root] }).code, 0);
+});
+
 test('trace: a tie that does not hold is refused where it is made', () => {
   const files = { '.delivery/initiatives/other/prd.md': PLAN };
   const no = (w, why, ...a) => { const n = G.readEvidence(w.root, 'ex-vault-01').length; const r = tie(w, ...a); assert.equal(r.code, 1, r.out); assert.match(r.out, why); assert.equal(G.readEvidence(w.root, 'ex-vault-01').length, n); };
@@ -1422,6 +1551,8 @@ test('trace: a tie that does not hold is refused where it is made', () => {
   no(w, /item ex-vault-01 belongs to the initiative vault/, 'other/FR-1');
   no(w, /story vault-01 has no criterion 4/, 'vault/FR-2', '1,4');
   no(w, /made, or taken back, by the Product Manager or the Delivery Manager/, 'vault/FR-2', '1', { role: 'builder' });
+  const silent = evidence(w, 'product-manager', 'tie', 'ex-vault-01', '--requirement', 'vault/FR-2', '--criterion', '1');
+  assert.deepEqual([silent.code, /tie needs --reason/.test(silent.out)], [2, true]);
   for (const [requirement, criterion] of [['FR-2', '1'], ['vault/FR-2', 'one'], ['vault/FR-2', '']]) assert.equal(tie(w, requirement, criterion).code, 2);
   for (const [why, criteria, more] of [[/criterion 1 carries another id/, ['`FR-1` — a player sees it.']], [/criterion 1 carries another id/, ['A player sees what FR-1 asks.']], [/criterion 1 of story vault-01 says that FR-2 is not built there/, ['FR-2 is not built here.']], [/criterion 2 of story vault-01 says that FR-2 is not built there/, ['A player sees it.', 'FR-2 is not built here.']], [/story vault-01 says that FR-2 is out of its scope/, ['A player sees it.'], '\n## Out of scope\n\n- FR-2, the sorting\n']]) no(finished({ criteria, more }), why, 'vault/FR-2');
   const open = finished(); open.mem.beads.get('ex-vault-01').status = 'in_progress';
@@ -1447,7 +1578,7 @@ test('trace: a forged tie counts for nothing, and says why', () => {
   // who made it
   for (const row of [{ by: 'builder', actor: 'dev@pc/builder-1' }, { by: 'product-manager', actor: 'dev@pc/builder-1' }, { by: undefined, actor: undefined }, { actor: '' }]) { const w = finished(); forge(w, row); never(w, /who made it is not known to be the Product Manager or the Delivery Manager/); }
   // words of a criterion or of the plan that are not those it was made on
-  for (const [row, why] of [[{ criteria: [{ n: 1, hash: 'x' }] }, /criterion 1 of story vault-01 has other words since/], [{ criteria: [{ n: 1 }] }, /has other words since/], [{ words: undefined }, /the plan has other words for FR-2 since/], [{ criteria: 'all' }, /it names no criterion/], [{ criteria: [{ n: 3, hash: 'x' }] }, /has no criterion 3/]]) { const w = finished(); forge(w, row); never(w, why); }
+  for (const [row, why] of [[{ criteria: [{ n: 1, hash: 'x' }] }, /criterion 1 of story vault-01 has other words since/], [{ criteria: [{ n: 1 }] }, /has other words since/], [{ words: undefined }, /the plan has other words for FR-2 since/], [{ criteria: 'all' }, /it names no criterion/], [{ reason: null }, /it gives no reason/], [{ criteria: [{ n: 3, hash: 'x' }] }, /has no criterion 3/]]) { const w = finished(); forge(w, row); never(w, why); }
   const plans = finished(); assert.equal(tie(plans, 'vault/FR-2').code, 0);
   put(plans.root, '.delivery/initiatives/vault/prd.md', plan(['FR-2', 'A player lends a collection']));
   never(plans, /the plan has other words for FR-2 since/);

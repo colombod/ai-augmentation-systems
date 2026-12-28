@@ -1111,8 +1111,9 @@ only from the plans, the stories, the tracker's marks and the evidence rows. No 
 nothing and does not bring the project folder up to date first. A role session reads its own project: `--project` there
 reaches only a product that project serves (`served_by` in the product's committed team.json). Any other is refused with
 the reason, exit 2, and nothing is said of any requirement (`--json` then holds `project_not_used` alone), so that no answer
-about one folder is taken for an answer about another. A check step (`DELIVERY_ROLE_DROPPED=1`) acts for no role: there
-both commands answer for the folder that `--project` names, which they need, and still write nothing; `evidence.js tie` is
+about one folder is taken for an answer about another. That is all it is for: it keeps nobody from reading another
+project's files. A check step (`DELIVERY_ROLE_DROPPED=1`) acts for no role and reads whatever project it names with
+`--project`, served or not; it has to name one. Both commands are read-only there as everywhere, and `evidence.js tie` is
 refused there like every writer.
 
 - **The same heads, the same output.** The first line names the commit read and how many plan and story files changed since,
@@ -1189,13 +1190,19 @@ refused there like every writer.
   names nothing.
 - **A done-when that a note extended.** An item with no story, whose notes hold a line that begins with a day and
   `delivery-lead:` or `product-manager:` and has the sentence "Done-when is now FR-1..FR-4 plus FR-6", names those of its own
-  initiative; the last such line stands. It counts as far as the item is merged and deployed, and never as proven: the
-  note's writer is not verified, and the item was checked on the criteria it states. The line has to stand in its place: not
+  initiative; the last such line stands. It counts as far as that item is, and never as proven: the
+  note's writer is not verified, and the item was checked on the criteria it states. It is one more piece of work, so it
+  holds the requirement back too: beside a story that proves it, an item that is live leaves it at live, and one that is
+  open and not merged at merged. A story or a tie on another item does not clear that; a tie on that item itself, once it
+  is finished, or a later such note without the id does. The line has to stand in its place: not
   after the merge or the close, by its day and by the lines before it. A note that only mentions an id, also "Added FR-6", is
   written in passing.
 - **What a story comes from may be an ask.** Where no plan says what the owner asked, the story names the item that holds
-  the ask in its `requirements:` line, by the item's id or the end of it that no other item has: `[proj-12]` or `[12]`.
-  `12-R2` is what that item's text numbers 2. Such a story is listed under that item, after the plans, with how far it is
+  the ask in its `requirements:` line, by the item's id, `[proj-459t.2]`, or by its short id, `[459t.2]`. A short id is all
+  that stands after the project's prefix, that no other item's id ends with, in the form the tracker makes: three to eight
+  letters and digits, with a number for each level under it. One of letters alone or digits alone, with no level under it
+  (`fweg`, `702`), may be any word or number and names nothing: write the whole id. The note under "Not read" says which.
+  `459t.2-R2` is what that item's text numbers 2. Such a story is listed under that item, after the plans, with how far it is
   in the words above; for one story **dropped** means that it, or its item, is cut or superseded. An ask is held to what a
   requirement is held to, and every criterion of the story counts. It is proven only when besides the item of the ask is
   closed and not cut, everything under it is closed, work of its own is proven too, and stories do not name only parts of
@@ -1206,16 +1213,24 @@ refused there like every writer.
   of the agreed scope. `node scripts/evidence.js tie <item> --requirement vault/FR-2 --criterion 1,3 --reason '...'` says
   that the item met it, by the criteria that show so. The Product Manager or the Delivery Manager makes a tie; `untie` with a
   reason takes it back. It is a row in the item's evidence file, chained like the pass rows, with who made it, when, and the
-  words of the criteria and of the requirement at that time. The story, the agreed scope, the pass rows and the gates are as
-  they were. The output says "tied to it afterwards by ...".
+  words of the criteria and of all the plan writes under the requirement at that time. The story, the agreed scope, the pass
+  rows and the gates are as they were. The reason has to be given. The output says "tied to it afterwards by ...", when, and
+  the reason, and prints the words of each criterion the tie stands on (`tie.words` in `--json`): **a wrong tie passes every
+  check here**, so read those words against the requirement. It is made in the session's own project alone: `--project` for
+  another is refused, a product it serves included.
   - A tie is one more piece of work that names the requirement, no further than the item's own merge, deploy and pass rows
     show. It is proven only where the item is closed, its story is as it was made ready, and each criterion named, and each
     other that carries the id, has its own pass and no waiver. All else that keeps a requirement from proven still does.
     Points are tied one by one (`vault/F13.2`).
-  - One made by somebody who built the item is shown as theirs and proves nothing.
+  - One made by somebody who built the item is shown as theirs and proves nothing. Who built it is read from the review
+    requests that name the item (the owner of the pull request and the authors taken down then) and the authors stamped on
+    it; whoever it is assigned to now is only added to them. Where neither a request of the pull request it was merged by nor
+    a stamp says who built it, the tie goes no further than live.
   - It is refused, and does not count when found, where: the item is not finished, is cut, only checks another or belongs to
     another initiative; its story is superseded or cut, puts the id out of its scope or has a criterion that denies it; a
-    criterion named is not there or carries another id; the plan or the criterion has other words since; who made it is not
+    criterion named is not there or carries another id; the criterion has other words since, or
+    anything the plan writes under the requirement has (from its heading or list line to the next one, or its whole table
+    row); it gives no reason; who made it is not
     known to hold one of the two roles; or the evidence file is not as `evidence.js` wrote it. It is then told under "Not read", and keeps the
     requirement from proven till it is taken back.
   - The evidence file stays on the machine that wrote it: ties are made there, and are not seen on another.

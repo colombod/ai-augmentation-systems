@@ -15,20 +15,21 @@
 const fs = require('fs');
 const path = require('path');
 const T = require('./lib/trace.js');
-const { whoAmI, outsideWho, IDENTITY_REFUSED } = require('./lib/gate-context.js');
-const { DROPPED } = require('./lib/session-identity.js');
+const { whoAmI, outsideWho } = require('./lib/gate-context.js');
 
 const USAGE = 'usage: trace.js requirements | check [--initiative <name>] [--json] [--project <root>] [--items <file>]';
 
 const totals = (t) => T.ANSWERS.filter((a) => t[a]).map((a) => `${t[a]} ${a}`).join(', ') || 'none';
 const short = (sha) => String(sha).slice(0, 12);
-const tieText = (t) => `tied to it afterwards by ${t.by}${t.builder ? ', who built it,' : ''} on ${String(t.at).slice(0, 10)} (criteria ${t.criteria.join(', ')}${t.reason ? `; "${t.reason}"` : ''})`;
+const tieText = (t) => `tied to it afterwards by ${t.by}${t.builder ? ', who built it,' : ''} on ${String(t.at).slice(0, 10)} (criteria ${t.criteria.join(', ')}; "${t.reason}")`;
 function pieceText(p) {
   const out = [p.tie ? tieText(p.tie) : null, p.note ? `its done-when was extended to it by a note of ${p.note.at} (${p.note.by})` : null, p.story ? `story ${p.story}${p.points.length ? ` (${p.points.join(', ')}${p.covers ? '; points named in covers' : ''})` : ''}` : null, p.item ? `item ${p.item}` : null].filter(Boolean);
   if (p.merge) out.push(p.merge.commit ? `merge ${short(p.merge.commit)}${p.merge.pr ? ` (PR ${p.merge.pr})` : ''}` : `merged${p.merge.pr ? ` in PR ${p.merge.pr}` : ''}, its commit not recorded`);
   if (p.deploy) out.push(`live at ${short(p.deploy.commit)}`);
   if (p.far === 'proven') out.push(`proof ${p.proof.rows.join(', ')} (${p.proof.passed} of ${p.proof.total} criteria${p.proof.waived ? `, ${p.proof.waived} waived` : ''})`);
-  return `    ${p.far}: ${out.join(' -> ')}${p.missing ? ` -> missing: ${p.missing}` : ''}`;
+  // what the criteria of a tie say, to be read against the requirement above it
+  const words = p.tie ? p.tie.words.map((c) => `\n      criterion ${c.n} says: "${c.text}"`).join('') : '';
+  return `    ${p.far}: ${out.join(' -> ')}${p.missing ? ` -> missing: ${p.missing}` : ''}${words}`;
 }
 function requirementText(r) {
   const out = [`  ${r.id}  ${r.answer}  ${r.text.length > 110 ? `${r.text.slice(0, 107)}...` : r.text}  [${r.at.split('/').pop()}]`];
@@ -67,12 +68,13 @@ const labelled = (t) => (labels(t).length ? [`Stories whose requirements field n
 const cannot = (t) => ['What this cannot know:', ...t.limits.map((l) => `  - ${l}`)];
 
 // Who asks. A check step (verify-run.js) runs under a role session with its role dropped, so it acts for no role and
-// whoAmI refuses it. Both commands only read, so there, and nowhere else that whoAmI refuses, they read as from outside any
-// role session, as watchdog.js check does. The project has to be named: the step stands in a checkout of the product.
+// whoAmI refuses it. Both commands only read, so on that refusal, and on no other that whoAmI makes, they read as from
+// outside any role session, as watchdog.js check does: any project the step names. The project has to be named: the step
+// stands in a checkout of the product.
 function asker({ cwd, env, project, procs }) {
   const o = { cwd, env: { ...env, DELIVERY_NO_FRESH_ROOT: '1' }, project };
   try { return whoAmI({ ...o, procs }); } catch (err) {
-    if (err.code !== IDENTITY_REFUSED || env[DROPPED] !== '1') throw err;
+    if (!err.dropped) throw err;
     if (!project) return { root: null, step: true };
     return outsideWho(o);
   }

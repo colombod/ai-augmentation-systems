@@ -289,7 +289,7 @@ const single = (text) => { const m = LEAD.exec(String(text).replace(/^[\s`*_]+/,
 // "name/FR-1" are not this plan's.
 // -> { reqs: [{ id, text, line, points: [{ id, text, line }], again?, also?: [{ text, line }], second?: [{ text, line }],
 //      delivered?, wrap? }], parts: Map part id -> its requirement, unread: [{ id, line, why, text }], others: { prefix: lines },
-//      prefixes: Set }
+//      prefixes: Set, blocks: Map id -> all the words the plan writes under it }
 function requirementsOf(text, { names = [] } = {}) {
   const lines = linesOf(text);
   const first = readPlan(lines, new Set(['FR', 'NFR']), names);
@@ -318,12 +318,13 @@ function readPlan(all, prefixes, names) {
     const rows = [];
     rowOf.set(t.at, rows);
     for (const r of t.rows) {
+      const own = r.was || r.line;
       const id = spelled(bare(r.cells[idAt]));
       used.add(r.n); rowOf.set(r.n, rows);
       const rest = r.cells.filter((c, i) => i !== idAt && i !== textAt);
-      const more = { n: r.n, line: '', heading: null, more: true };
+      const more = { n: r.n, line: '', was: own, heading: null, more: true };
       if (r.not) used.delete(r.n);
-      else if (new RegExp(`^(?:${BASE})$`).test(id)) rows.push(forms.table[forms.table.push({ id, text: bare(r.cells[textAt]), line: r.n, words: r.cells[textAt] || '', lines: rest.some((c) => listed(c) || /^\W*(?:\d{1,2}|[A-Za-z])[.):]\s/.test(plainOf(c))) ? [more] : [] }) - 1]);
+      else if (new RegExp(`^(?:${BASE})$`).test(id)) rows.push(forms.table[forms.table.push({ id, text: bare(r.cells[textAt]), line: r.n, own, words: r.cells[textAt] || '', lines: rest.some((c) => listed(c) || /^\W*(?:\d{1,2}|[A-Za-z])[.):]\s/.test(plainOf(c))) ? [more] : [] }) - 1]);
       else {
         // a row with no id, or a number for one, goes on with the requirement above it
         if (rows.length) rows[rows.length - 1].lines.push(more);
@@ -340,7 +341,7 @@ function readPlan(all, prefixes, names) {
     const x = sp.first(undress(plainOf(words)));
     const rest = x && undress(plainOf(words)).slice(x.raw.length);
     if (!x || x.point || !(l.heading !== null ? /^(?!['’])/ : /^\s*(?:\([^)]*\)\s*)?(?:[:.]|\p{Pd}\s|[\])"]+\s*(?::|\p{Pd}\s))/u).test(rest)) return null;
-    const q = { id: x.base, text: bare(undress(rest)), line: l.n, words: rest, lines: [] };
+    const q = { id: x.base, text: bare(undress(rest)), line: l.n, own: l.was, words: rest, lines: [] };
     forms.loose.push(q);
     return q;
   };
@@ -348,7 +349,7 @@ function readPlan(all, prefixes, names) {
     if (l.heading !== null) {
       level = l.level;
       const m = single(l.heading) && HEADING.exec(l.heading);
-      if (m && !OTHER.test(m[1]) && !l.not) { after = []; under = { id: m[1], text: bare(m[2]), line: l.n, level: l.level, words: m[2], lines: [], parts: [], delivered: DELIVERED.test(l.heading) }; forms.heading.push(under); used.add(l.n); continue; }
+      if (m && !OTHER.test(m[1]) && !l.not) { after = []; under = { id: m[1], text: bare(m[2]), line: l.n, own: l.was, level: l.level, words: m[2], lines: [], parts: [], delivered: DELIVERED.test(l.heading) }; forms.heading.push(under); used.add(l.n); continue; }
       if (l.level <= floor) after = [];
       if (under && l.level < under.level) under = null; else if (under) under.lines.push(l.level === under.level || under.past ? { ...l, apart: true } : l);
       if (under && l.level === under.level) under.past = true; // another section beside it: what counts there is not followed
@@ -363,7 +364,7 @@ function readPlan(all, prefixes, names) {
       const part = !l.code && new RegExp(`^\\*\\*(${under.id}[a-z])\\b[.:]?\\s*([^*]*)`).exec(l.line);
       if (part) { under.parts.push({ id: part[1], text: bare(part[2]), line: l.n, lines: [{ ...l, line: l.line.slice(part[0].length).replace(/^\*+/, '') }] }); parts.set(part[1], under.id); used.add(l.n); } else if (!under.past) (under.parts[under.parts.length - 1] || under).lines.push(l); else if (!l.not && !ASIDE.test(bare(l.section))) under.lines.push({ ...l, apart: true });
     }
-    if (starts) { after = [{ id, text: bare(b[3]), line: l.n, words: b[3], lines: [], open: true }]; floor = Math.max(level, 1); forms.list.push(after[0]); used.add(l.n); continue; }
+    if (starts) { after = [{ id, text: bare(b[3]), line: l.n, own: l.was, words: b[3], lines: [], open: true }]; floor = Math.max(level, 1); forms.list.push(after[0]); used.add(l.n); continue; }
     if (rowOf.has(l.n)) { if (after !== rowOf.get(l.n)) { after = rowOf.get(l.n); floor = Math.max(level, 1); } continue; }
     if (!l.line.trim()) continue;
     const [entry] = after;
@@ -380,6 +381,7 @@ function readPlan(all, prefixes, names) {
   const isReq = (id, itself) => ids.has(canon(id)) || (!itself && uses.has(prefixOf(id)));
   const read = new Set(uses);
   const reqs = new Map(); // by the key of the id
+  const blocks = new Map(); // id -> all the plan writes under it, for a tie to hold on to
   const same = (a, b) => [a, b].map((x) => x.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()).reduce((x, y) => x === y);
   for (const [form, list] of [['table', forms.table], ['heading', forms.heading], ['list', forms.list], ['loose', forms.loose]]) {
     const inForm = new Set();
@@ -399,6 +401,7 @@ function readPlan(all, prefixes, names) {
         if (q.delivered) kept.delivered = true;
       }
       inForm.add((kept || q).id);
+      if (form !== 'loose' || q.text) blocks.set((kept || q).id, bare(`${blocks.get((kept || q).id) || ''} ${blockOf(form, q)}`));
     }
   }
   // Every id of a prefix this plan uses, wherever it stands and however it is written, and every line that begins with an
@@ -466,7 +469,14 @@ function readPlan(all, prefixes, names) {
   }
   for (const q of list) if (q.again && datedUnderText(seen, q.again)) q.wrap = true;
   if (lines.unclosed) unread.push({ id: null, line: lines.unclosed, text: '', why: 'a code block that is never closed: nothing after this line is read' });
-  return { reqs: list.sort((a, b) => byId(a.id, b.id)), parts, unread: unread.sort((a, b) => a.line - b.line || byId(String(a.key || a.id), String(b.key || b.id))), others, prefixes: read };
+  return { reqs: list.sort((a, b) => byId(a.id, b.id)), parts, unread: unread.sort((a, b) => a.line - b.line || byId(String(a.key || a.id), String(b.key || b.id))), others, prefixes: read, blocks };
+}
+// Everything a definition says: a heading's lines down to the next requirement or section beside it, its parts and lower
+// headings with them; a table's whole row; a list line with all that follows it, to the next one or the next heading.
+function blockOf(form, q) {
+  const lines = form === 'loose' ? [] : [...q.lines, ...(q.parts || []).flatMap((x) => x.lines)];
+  const end = lines.findIndex((l) => l.apart && (form !== 'list' || l.heading !== null));
+  return [q.own, ...(end < 0 ? lines : lines.filter((l, i) => !l.apart || i < end)).map((l) => l.was || l.line)].join('\n');
 }
 
 // What the plan itself says is not done: a line of such a section that begins with the ids, or a table row whose first

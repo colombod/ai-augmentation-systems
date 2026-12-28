@@ -15,7 +15,7 @@ supersedes: []          # story IDs this replaces, if any
 superseded_by: []       # story IDs that replace this, if any
 superseded_reason:      # one line — WHY the design changed, not just what replaced it
 phase: <roadmap phase>
-requirements: [FR-1]    # on this one line: the requirements of the plan this story builds, by id; one written in points by its points, [FR-2.1, FR-2.2]; another initiative's as other/FR-1; for an ask no plan states, the id of the item that holds it
+requirements: [FR-1]    # on this one line: the requirements of the plan this story builds, by id; one written in points by its points, [FR-2.1, FR-2.2]; another initiative's as other/FR-1; for an ask no plan states, the whole id of the item that holds it
 # covers: [FR-2.1=1, FR-2.2=2+3]  # for a story already made ready that names only [FR-2]: the criteria, by number, that stand for each point; read by trace.js alone
 depends_on: []
 size: S

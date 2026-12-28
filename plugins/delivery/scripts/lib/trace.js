@@ -16,6 +16,7 @@ const crypto = require('crypto');
 const { spawnSync } = require('child_process');
 const G = require('./gates.js');
 const P = require('./trace-plan.js');
+const R = require('./reviews.js');
 const { listValue } = require('./plan-docs.js');
 const { parseFrontmatter } = require('./compose-brief.js');
 const { proofOf } = require('./owner-map.js');
@@ -36,7 +37,7 @@ const LIMITS = [
   'requirements written only as prose with no id, and points of a requirement that carry no number or letter, or whose numbers stand unmarked inside a sentence',
   'every wording of a denial: that something is not built here is read from a list of phrases, and an unusual wording can pass',
   `work done before the tracker kept merges, deploys and checks: at most "no record", and "${UNNAMED}" where none tells of it: neither says that the thing is not built`,
-  'whether a tie made after the fact is right: it says who made it, and that the criteria it names passed',
+  'whether a tie made after the fact is right: it says who made it and why, with the words of the criteria it names, and that those passed: read them against the requirement',
   'whether the stories that name an ask build all that its item asks, and a tie or a pass row whose evidence file is on another machine',
   'the list of capabilities: the chain goes from a requirement to its stories, items, merges and pass rows, and does not pass through the files and tests a capability is tied to',
 ];
@@ -247,6 +248,22 @@ function forRequirement(base, carried, who, why = []) {
   return missing.length ? { ...p, far: 'live', missing: missing.join('; ') } : p;
 }
 
+// ---------- the short id of an item ----------
+
+// What the tracker puts after the project's prefix: three to eight letters and digits, and a number for each level under
+// it (459t, 0y8, hjx.1.6). Letters alone or digits alone may be any word or number, so those need the number under them.
+function shortId(id) {
+  const [, head, under] = /^([a-z0-9]{3,8})((?:\.\d+)*)$/.exec(id) || [];
+  return Boolean(head) && (Boolean(under) || (/[a-z]/.test(head) && /\d/.test(head)));
+}
+// the project's prefix: the words that every id begins with, or, where some came from elsewhere, that most do; '' for none
+function prefixIn(ids) {
+  const counts = new Map();
+  for (const id of ids) { const parts = id.split('-'); for (let n = 1; n < parts.length; n++) { const p = parts.slice(0, n).join('-'); counts.set(p, (counts.get(p) || 0) + 1); } }
+  const of = (enough) => [...counts].filter(([, n]) => enough(n)).map(([p]) => p).sort((a, b) => b.length - a.length)[0];
+  return of((n) => n === ids.length) || of((n) => n > ids.length / 2) || '';
+}
+
 // ---------- finished work tied to a requirement afterwards ----------
 
 // A tie is a row of the item's evidence file, written by `evidence.js tie`: { type: 'tie', requirement: 'initiative/id',
@@ -261,8 +278,33 @@ function tiesOf(root, bead) {
   const problem = ties.length ? G.headProblem(file, bead) : null;
   return { ties: problem ? [] : ties, problem };
 }
-// the words of a requirement, or of one point of it: a tie holds while the plan says what it said then
-const wordsHash = (q, point) => crypto.createHash('sha1').update(JSON.stringify([bare(q.text), point ? bare((q.points.find((x) => x.id === point) || {}).text) : null])).digest('hex').slice(0, 12);
+// All the plan writes under a requirement (trace-plan.js blockOf), and which point of it: a tie holds while the plan says
+// what it said then. A line added, taken away or changed anywhere under it is another requirement.
+const wordsHash = (plan, q, point) => crypto.createHash('sha1').update(JSON.stringify([plan.blocks.get(q.id) || bare(q.text), point ? [point, bare((q.points.find((x) => x.id === point) || {}).text)] : null])).digest('hex').slice(0, 12);
+
+// Who built an item, as recorded when its work was reviewed: the owner of each pull request that a review request names it
+// for, and the authors that request took down (reviews.js, chained rows), with those stamped on the item. The item's
+// assignee, which anyone may change afterwards, only adds a name. known: the pull request it was last merged by has such a
+// request, or the item has stamped authors; else nobody can say that whoever ties it did not build it.
+function buildersOf(root, instances) {
+  let byItem = null;
+  const load = () => {
+    byItem = new Map();
+    for (const pr of R.listPrs(root)) for (const row of R.read(root, pr).rows) {
+      const who = row.type === 'request' ? [row.owner, ...(row.origin === 'outside' && !row.owner ? [] : Array.isArray(row.authors) ? row.authors : [])].filter(Boolean) : [];
+      if (who.length) for (const id of Array.isArray(row.beads) ? row.beads : []) byItem.set(low(id), [...(byItem.get(low(id)) || []), { pr, who }]);
+    }
+  };
+  return (bead) => {
+    if (!byItem) load();
+    const m = bead.metadata || {};
+    const on = byItem.get(low(bead.id)) || [];
+    const stamped = G.authorsOf(bead, instances);
+    const [, pr] = /(\d+)\/?$/.exec(String(m.merged_pr || '')) || [];
+    const actors = uniq([...stamped.actors, ...on.flatMap((x) => x.who)]);
+    return { actors, roles: uniq([...stamped.roles, ...actors.map((a) => G.roleOfActor(R.norm(a), instances)).filter(Boolean)]), known: on.some((x) => x.pr === pr) || (Array.isArray(m.authors) && m.authors.some((a) => a && a.actor)) };
+  };
+}
 
 // ---------- a done-when that a note extended ----------
 
@@ -396,9 +438,17 @@ function trace(root, { beads, team = null, verifyRecord, initiative = null, tie 
   const items = new Map(beads.map((b) => [low(b.id), b]));
   const evidence = new Set(namesIn(path.join(root, '.delivery', 'evidence')));
   const sorted = [...beads].sort((x, y) => byText(x.id, y.id));
-  // the item an entry of a story's field names: by its id, or by the end of it that one item alone has; "<item>-R2" is what
-  // that item's text numbers 2 -> { bead, point } or { why }
-  const itemOf = (id) => { const hit = items.get(id); const ends = hit ? [hit] : beads.filter((b) => low(b.id).endsWith(`-${id}`)); return ends.length === 1 ? { bead: ends[0], point: null } : ends.length ? { why: `the end of the ids of ${ends.length} items` } : null; };
+  // the item an entry of a story's field names: by its id, or by its short id (shortId) where the whole id is the project's
+  // prefix and that, and no other item ends so; "<item>-R2" is what that item's text numbers 2 -> { bead, point } or { why }.
+  // A word or a number that an item's id happens to end with names nothing.
+  const prefix = prefixIn(beads.map((b) => low(b.id)));
+  const itemOf = (id) => {
+    if (items.has(id)) return { bead: items.get(id), point: null };
+    const ends = beads.filter((b) => low(b.id).endsWith(`-${id}`));
+    if (ends.length > 1) return { why: `the end of the ids of ${ends.length} items` };
+    if (!ends.length) return null;
+    return shortId(id) && prefix && low(ends[0].id) === `${prefix}-${id}` ? { bead: ends[0], point: null } : { why: `${id} is only how the id of item ${ends[0].id} ends; if that item is meant, write its whole id` };
+  };
   const askOf = (said) => {
     const id = low(bare(said));
     if (!id) return {};
@@ -645,6 +695,7 @@ function trace(root, { beads, team = null, verifyRecord, initiative = null, tie 
   // ---- the ties: finished work, and the requirement it is said to meet
   const tiedOn = new Map(); // item id -> [{ key, criteria }], those that count
   const instances = (() => { try { return team ? expandInstances(team) : []; } catch (err) { return []; } })();
+  const builders = buildersOf(root, instances);
   // Why a tie does not count, or null; why: what else keeps the work it names from proving anything
   const judge = (b, row, fresh = false) => {
     const [init, id] = String(row.requirement || '').split('/');
@@ -658,7 +709,7 @@ function trace(root, { beads, team = null, verifyRecord, initiative = null, tie 
     const said = Array.isArray(row.criteria) ? row.criteria.filter((c) => c && Number.isInteger(c.n)) : [];
     const ns = uniq(said.map((c) => c.n)).sort((x, y) => x - y);
     const at = (n) => criteria.find((c) => c.n === n);
-    const words = wordsHash(q, name.point);
+    const words = wordsHash(plans.get(init), q, name.point);
     const full = fresh ? { ...row, words, criteria: ns.map((n) => ({ n, hash: at(n) ? G.criterionHash(at(n)) : null })) } : { ...row, criteria: said };
     const home = (s && s.initiative) || initiativeOf(b);
     const none = ns.filter((n) => !at(n));
@@ -676,6 +727,7 @@ function trace(root, { beads, team = null, verifyRecord, initiative = null, tie 
                 : s && (s.status === 'superseded' || CUT.includes(s.status)) ? `story ${s.id} is ${s.status}`
                   : home !== init ? `item ${b.id} belongs to ${home ? `the initiative ${home}` : 'no initiative'}`
                     : !criteria.length ? `item ${b.id} states no criteria`
+                      : !String(row.reason || '').trim() ? 'it gives no reason'
                       : !ns.length ? 'it names no criterion'
                         : none.length ? `${who} has no criterion ${none.join(', ')}`
                           : other.length ? `criterion ${other.join(', ')} of ${who} has other words since`
@@ -685,12 +737,14 @@ function trace(root, { beads, team = null, verifyRecord, initiative = null, tie 
                                   : contrary(read, ns, name);
     if (no) return { no, name, full };
     const x = s && (carriedBy.get(s) || []).find((y) => y.bead === b);
-    const authors = G.authorsOf(b, instances);
-    const builder = authors.actors.includes(row.actor) || authors.roles.includes(row.by);
+    const authors = builders(b);
+    const builder = R.isAuthor(authors.actors, row.actor) || authors.roles.includes(row.by);
+    const unsure = !builder && !authors.known;
     // with the criteria named, every other that carries the id or is about it
     const all = [...read.tags.filter((t) => t.key === name.key && (!name.point || t.at === name.point)).map((t) => t.n), ...[...read.about].filter(([, on]) => on.some((y) => y.keys.includes(name.key) && (!name.point || y.id === name.point))).map(([n]) => n)];
-    return { no: null, name, full, criteria: uniq([...ns, ...all]).sort((y, z) => y - z), who, builder, story: s,
-      why: [builder ? `the tie was made by ${row.actor}, who built item ${b.id}: somebody else has to say it` : null, x && x.why, s && twin.get(s.file), s && m.story_file ? unagreed(s, b) : null] };
+    const stands = uniq([...ns, ...all]).sort((y, z) => y - z);
+    return { no: null, name, full, criteria: stands, said: stands.map((n) => ({ n, text: bare(at(n).text) })), who, builder, unsure, story: s,
+      why: [builder ? `the tie was made by ${row.actor}, who built item ${b.id}: somebody else has to say it` : unsure ? `who built item ${b.id} is not recorded (no review request of the pull request it was merged by names it), so whether ${row.actor} did is not known` : null, x && x.why, s && twin.get(s.file), s && m.story_file ? unagreed(s, b) : null] };
   };
   const tieRows = [];
   for (const b of sorted) {
@@ -737,15 +791,15 @@ function trace(root, { beads, team = null, verifyRecord, initiative = null, tie 
     const out = all.filter((x) => x.far !== 'cut');
     for (const b of c.items) { const m = direct.get(b.id); out.push({ story: null, file: null, shares: sharedBy(m, key, [b.id]), ...forRequirement(piece(b), m.get(key), `item ${b.id}`) }); }
     for (const { bead: b, note, name, id } of c.noted.filter((x) => !c.ties.some((y) => y.bead === x.bead))) {
-      const why = `the done-when of item ${b.id} was extended to ${id} by a note, and no check of the item was made on it`;
+      const why = `the done-when of item ${b.id} was extended to ${id} by a note, and no check of the item was made on it: it counts as far as that item is, and a story or a tie on another item does not clear that`;
       const p = forRequirement(piece(b), [{ point: name.point, id, criteria: [] }], `item ${b.id}`);
       out.push({ story: null, file: null, shares: [], ...p, missing: piece(b).far === 'proven' ? [piece(b).since, why].filter(Boolean).join('; ') : `${p.missing}; ${why}`, note: { at: note.at, by: note.by } });
     }
-    for (const { bead: b, row, name, criteria, who, why, builder, story: s } of c.ties) {
+    for (const { bead: b, row, name, criteria, said, who, why, builder, story: s } of c.ties) {
       const p = forRequirement(piece(b), [{ point: name.point, id: String(row.requirement).split('/')[1], criteria }], who, why);
       // finished, and no merge shows it
       if (p.far === 'started') { p.far = 'no record'; p.at = Object.fromEntries(Object.keys(p.at).map((k) => [k, 'no record'])); p.missing += ', and it is closed as done'; }
-      out.push({ story: s ? s.id : null, file: s ? s.file : null, shares: sharedBy(s ? s.carries : direct.get(b.id), key, [b.id], criteria), ...p, tie: { row: row.id, by: row.actor, role: row.by, at: row.at, criteria, reason: row.reason || null, builder } });
+      out.push({ story: s ? s.id : null, file: s ? s.file : null, shares: sharedBy(s ? s.carries : direct.get(b.id), key, [b.id], criteria), ...p, tie: { row: row.id, by: row.actor, role: row.by, at: row.at, criteria, words: said, reason: row.reason, builder } });
     }
     return { pieces: out, cut };
   };
@@ -878,7 +932,7 @@ function trace(root, { beads, team = null, verifyRecord, initiative = null, tie 
   const mine = (x) => !initiative || x.initiative === initiative;
   const line = (x) => [x.initiative || '~', x.file || '', x.text || '', x.why || ''].join('\u0000');
   const told = (list) => [...new Map(list.filter(mine).map((x) => [line(x) + (x.ids || []).join(), x])).entries()].sort((a, b) => byText(a[0], b[0])).map(([, x]) => x);
-  const tied = tie && (() => { const j = judge(items.get(low(tie.item)), tie.row, true); return { why: j.no, row: j.full, builder: Boolean(j.builder), key: j.name && j.name.key }; })();
+  const tied = tie && (() => { const j = judge(items.get(low(tie.item)), tie.row, true); return { why: j.no, row: j.full, builder: Boolean(j.builder), unsure: Boolean(j.unsure), said: j.said || [], key: j.name && j.name.key }; })();
   const records = hashOf([...sorted.map((b) => ({ ...b, labels: [...(b.labels || [])].sort(byText) })), ...proofs, ...tieRows]);
   return { ...commitOf(root), texts: hashOf(texts), records, stories: { from: STORIES, read: here.length }, initiatives: result, asks, asksTotals, ...(tied ? { tied } : {}), totals: count(result.flatMap((i) => i.requirements)), problems: told(problems), notRead: told(notRead), limits: LIMITS };
 }
