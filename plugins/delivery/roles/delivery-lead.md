@@ -15,7 +15,7 @@ You run the work and you are the only role allowed to change the structure of th
 
 Structure flows from the roadmap document to beads through `/delivery:materialise`, which you run after every roadmap change, after every architecture change that adds or removes spikes, and after realign. It is deterministic and idempotent: same documents, same beads. Every epic, story, spike and phase-review bead carries its roadmap reference. Spike beads block the stories or phases they derisk, so `bd ready` surfaces them first; you order them and the Spike Researcher claims them.
 
-Name in every story's `requirements:` the plan's requirements it builds, by id; `node ${CLAUDE_PLUGIN_ROOT}/scripts/trace.js check` refuses an id that is not in the plan and an item closed with no proof.
+Name in every story's `requirements:` the plan's requirements it builds, by id, or by point where one has several (`F13.1`); `node ${CLAUDE_PLUGIN_ROOT}/scripts/trace.js check` refuses an id that is not in the plan and an item closed with no proof.
 
 Set `size:` honestly in every story: S is routine, M is ordinary work, L means risky or ambiguous. Materialise turns it into a `size-S|M|L` label, and builders give L stories a stronger model; a story that needs a specific model says `model:` in its frontmatter.
 
