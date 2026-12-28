@@ -74,7 +74,7 @@ const aims = (f, to) => { const at = path.posix.dirname(f); const any = `zz-any$
 //   holds: running code of what stays, for certain or by its name in a string; named: a text, a test, a comment;
 //   perhaps: the word alone, which may be another thing, its folder's name, and code that may load it at run time
 function holder(map, place, look, uses, files) {
-  const mine = (g) => files.includes(g); // one of its own that stays, and only names another: that line is edited
+  const mine = (g) => files.includes(g) && C.langOf(g) === 'js'; // code of its own that stays, and only says the name of another: that line is edited
   const isTest = (g) => TESTS.includes(place(g).kind) || TEST_NAME.test(g); const record = recordOf(place);
   const into = new Map(); for (const x of uses) if (x.from !== x.to && x.kind !== 'mention') { if (!into.has(x.to)) into.set(x.to, []); into.get(x.to).push(x); }
   const edges = new Map(); for (const [from, es] of map.edges) for (const e of es) if (e.kind !== 'mention') { if (!edges.has(e.to)) edges.set(e.to, []); edges.get(e.to).push({ from, ...e }); }
@@ -164,12 +164,12 @@ function retire(map, cmp, id, { register = null } = {}) {
   const shared = map.files.filter((f) => place.get(f).owners.length > 1 && place.get(f).owners.includes(id)); const part = map.files.filter((f) => place.get(f).ground && only(place.get(f).owners));
   const mineIn = (f) => (look(f) ? look(f).units.filter((u) => u.names.length && !u.imports && only(place.get(f).of(u))) : []);
   // who breaks: a function of somebody else's that uses one only this capability has, or that holds a file of it
-  const breaks = new Map(); const needed = new Set();
+  const breaks = new Map(); const needed = new Map();
   const broken = (x, to) => { for (const o of say(x).owners) if (o !== id) { if (!breaks.has(o)) breaks.set(o, []); breaks.get(o).push({ ...say(x), to }); } };
   for (const x of code) {
     const mine = x.target && x.target.names.length ? only(place.get(x.to).of(x.target)) : only(place.get(x.to).owners);
     if (!mine || (x.from === x.to && !x.unit) || going(x.from, x.unit)) continue;
-    if (x.target) needed.add(`${x.to}\0${x.target.name}`);
+    if (x.target) { const k = `${x.to}\0${x.target.name}`; if (!needed.has(k)) needed.set(k, []); if (!x.target.imports) needed.get(k).push(x); }
     broken(x, x.to);
   }
   for (const x of all) for (const y of x.holds) if (!breaks.size || ![...breaks.values()].flat().some((z) => z.file === y.from && z.to === x.file)) broken(y, x.file);
@@ -187,7 +187,7 @@ function retire(map, cmp, id, { register = null } = {}) {
     edits,
     restsOn: cmp.caps.filter((c) => breaks.has(c.id)).map((c) => ({ id: c.id, name: c.name, by: [...new Map(breaks.get(c.id).map((x) => [`${x.file}:${x.line}:${x.to}`, x])).values()] })),
     held: [...its].filter((f) => stay.has(f)).map((f) => ({ file: f, test: !own.has(f), users: dedupe(why.get(f).holds.map(say)), named: uniq(why.get(f).named.filter((y) => !its.has(y.file)).map((y) => `${y.file}:${y.at}`)), ...(why.get(f).holds.length ? {} : { tests: tries.get(f).filter((g) => stay.has(g)) }) })),
-    heldParts: [...needed].map((k) => k.split('\0')).filter(([f]) => !its.has(f)).map(([file, name]) => ({ file, name, users: dedupe([...breaks.values()].flat().filter((x) => x.to === file && x.uses === name).map(({ to, ...x }) => x)) })),
+    heldParts: [...needed].map(([k, l]) => [...k.split('\0'), l]).filter(([f, , l]) => !its.has(f) && l.length).map(([file, name, l]) => ({ file, name, users: dedupe(l.map(say)) })),
     shared: [...shared, ...part].map((f) => ({ file: f, with: place.get(f).owners.filter((o) => o !== id), functions: uniq(mineIn(f).map((u) => u.name)) })),
     sharedTests: map.files.filter((f) => place.get(f).testOf.length > 1 && place.get(f).testOf.includes(id)),
     records, open: E.openPlans(map, records),
@@ -256,7 +256,7 @@ function text(r, { list, all, few, always }) {
   const bare = [...r.shared.filter((x) => ![...r.edits, ...r.heldParts].some((e) => e.file === x.file)).map((x) => x.file), ...r.sharedTests.filter((f) => !r.edits.some((e) => e.file === f))];
   if (bare.length) t += `   Shared too, and which lines are its own is not told: ${few(bare, 6, all)}\n`;
   part('C. Breaks if it goes, one step', r.restsOn, (x) => `${x.id}: ${few(uniq(x.by.map((b) => `${at(b)} -> ${b.to}${b.uses ? ` (${b.uses})` : ''}`)), 3, all)}`);
-  if (r.held.length + r.heldParts.length) part('   So these stay until that code is changed', [...r.held, ...r.heldParts], (x) => ((x.name ? `${x.name} in ${x.file}${x.users.length ? ` <- ${few(uniq(x.users.map(at)), 3, all)}` : ''}` : x.users.length ? `${x.file}${x.test ? ' (its test)' : ''} <- ${few(uniq(x.users.map(at)), 3, all)}` : `${x.file} (its test), which tests ${few(x.tests, 3, all)}`) + (x.named && x.named.length ? `\n      to edit too, should it go: ${few(x.named, FEW, all)}` : '')));
+  if (r.held.length + r.heldParts.length) part('   So these stay until that code is changed', [...r.held, ...r.heldParts], (x) => ((x.name ? `${x.name} in ${x.file} <- ${few(uniq(x.users.map(at)), 3, all)}` : x.users.length ? `${x.file}${x.test ? ' (its test)' : ''} <- ${few(uniq(x.users.map(at)), 3, all)}` : `${x.file} (its test), which tests ${few(x.tests, 3, all)}`) + (x.named && x.named.length ? `\n      to edit too, should it go: ${few(x.named, FEW, all)}` : '')));
   const by = new Map(); for (const x of r.records) { const k = (/(?:^|\/)(stories|reviews|initiatives|decisions|sprints|personas|interviews|simulations|plans|specs|glossary)(?:\/|\.)/.exec(x.file) || [])[1] || 'other papers'; by.set(k, new Set([...(by.get(k) || []), x.file])); }
   t += `D. Told once, not as users: documents about the product that name it (${new Set(r.records.map((x) => x.file)).size})${r.records.length ? `: ${[...by].map(([k, l]) => `${k} ${l.size}`).join(', ')}${all ? '' : ' (--all names them)'}` : ': none'}\n`;
   if (all) for (const f of uniq(r.records.map((x) => x.file))) t += `   ${f}:${uniq(r.records.filter((x) => x.file === f).map((x) => x.line)).join(', ')}\n`;

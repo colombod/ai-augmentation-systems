@@ -11,8 +11,9 @@ const isRegister = (f) => /(^|\/)\.delivery\/(features|capabilities)\.json$/.tes
 // tells what was meant or done, and uses nothing. Settings beside them (JSON, YAML) are none of these. Ask it only of a
 // file the list does not give to a capability: a product may ship such a page
 const PAPER = /\.(?:md|markdown|txt|rst|adoc|html?|ndjson|jsonl|log)$/i;
-const isRecord = (f) => PAPER.test(f) && !/(^|\/)(?:templates|skills|agents|roles|commands)\//.test(f.replace(/^.*\/\.(?:delivery|superpowers)\//, ''))
-  && (/(^|\/)\.(?:delivery|superpowers)\//.test(f) || /(^|\/)docs?\/(?:.*\/)?(?:plans|specs|stories|reviews|sprints|initiatives|decisions|adrs?|rfcs?|retrospectives|postmortems)\//.test(f) || /(^|\/)(?:(?:CHANGELOG|HISTORY|glossary)\.\w+|[\w.-]*(?:retrospective|postmortem)[\w.-]*)$/i.test(f));
+const SPIKE = /(^|\/)\.delivery\/initiatives\/(?:.*\/)?spikes\//; // code written once to find something out
+const isRecord = (f) => SPIKE.test(f) || (PAPER.test(f) && !/(^|\/)(?:templates|skills|agents|roles|commands)\//.test(f.replace(/^.*\/\.(?:delivery|superpowers)\//, ''))
+  && (/(^|\/)\.(?:delivery|superpowers)\//.test(f) || /(^|\/)docs?\/(?:.*\/)?(?:plans|specs|stories|reviews|sprints|initiatives|decisions|adrs?|rfcs?|retrospectives|postmortems)\//.test(f) || /(^|\/)(?:(?:CHANGELOG|HISTORY|glossary)\.\w+|[\w.-]*(?:retrospective|postmortem)[\w.-]*)$/i.test(f)));
 const lineIn = (text, i) => { let n = 1; for (let k = text.indexOf('\n'); k >= 0 && k < i; k = text.indexOf('\n', k + 1)) n++; return n; };
 
 // ---- by name ----

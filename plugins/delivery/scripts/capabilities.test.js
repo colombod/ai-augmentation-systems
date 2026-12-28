@@ -534,6 +534,7 @@ const HAND = (more = {}) => ({
   '.delivery/initiatives/ovens/architecture.md': '| file | what |\n|---|---|\n| `skills/pass/SKILL.md` | extended with ovens |\n| `skills/join/SKILL.md` | read only |\n',
   '.delivery/initiatives/ovens/stories/1.md': '---\nid: 1\nepic: ovens\nstatus: ready\n---\nAdd to `/shop:pass`.\n',
   '.delivery/reviews/a.md': 'We read skills/pass/SKILL.md.\n',
+  '.delivery/initiatives/ovens/spikes/try.js': "read('skills/pass/SKILL.md');\n",
   '.delivery/features.json': JSON.stringify({ capabilities: [{ id: 'hand', name: 'Another baker can bake it', anchors: ['skills/pass/**', 'skills/sprint/references/bakers.md', 'skills/sprint/SKILL.md'] }, { id: 'plan', name: 'You plan', anchors: ['skills/sprint/SKILL.md', 'skills/glossary/**', 'skills/join/**', 'scripts/start.js'] }], shared: { anchors: ['docs/**'] }, proving: { anchors: ['scripts/skills.test.js'] }, none: ['.delivery/**', '.claude-plugin/**'] }, null, 2), ...more });
 
 test('taking a capability out: what only names a file is a line to edit, with its place, and holds nothing', () => {
@@ -558,10 +559,10 @@ test('taking a capability out: what only names a file is a line to edit, with it
 
 test('documents about the product use nothing: told once, and an open plan that changes what goes stands out', () => {
   const fx = repo(HAND()); const r = json(fx.dir, 'retire', '--by-capability', 'hand');
-  assert.deepEqual([...new Set(r.records.map((x) => x.file))].sort(), ['.delivery/glossary.md', '.delivery/initiatives/ovens/architecture.md', '.delivery/initiatives/ovens/stories/1.md', '.delivery/reviews/a.md']);
+  assert.deepEqual([...new Set(r.records.map((x) => x.file))].sort(), ['.delivery/glossary.md', '.delivery/initiatives/ovens/architecture.md', '.delivery/initiatives/ovens/spikes/try.js', '.delivery/initiatives/ovens/stories/1.md', '.delivery/reviews/a.md']);
   assert.deepEqual(r.open.map((o) => [o.plan, `${o.file}:${o.line}`, o.of, o.open, o.stories]), [['ovens', '.delivery/initiatives/ovens/architecture.md:3', 'skills/pass/SKILL.md', 1, 1]]);
   const { out } = run(fx.dir, 'retire', '--by-capability', 'hand');
-  assert.match(out, /\nD\. Told once, not as users: [^\n]*\(4\): [^\n]*\n {3}STILL OPEN: the plan ovens \(1 of its 1 stories not finished\) means to change skills\/pass\/SKILL\.md/);
+  assert.match(out, /\nD\. Told once, not as users: [^\n]*\(5\): [^\n]*\n {3}STILL OPEN: the plan ovens \(1 of its 1 stories not finished\) means to change skills\/pass\/SKILL\.md/);
   assert.match(run(fx.dir, 'retire', '--by-capability', 'hand', '--all').out, /\n {3}\.delivery\/reviews\/a\.md:1\n/);
   // a plan whose stories are all finished is not open
   const done = json(repo(HAND({ '.delivery/initiatives/ovens/stories/1.md': '---\nid: 1\nepic: ovens\nstatus: done\n---\n' })).dir, 'retire', '--by-capability', 'hand');
@@ -821,6 +822,10 @@ test('what stays keeps what it uses, and a function is not listed where its file
   // a text that only names a file holds nothing: it goes with the helper it loads. Code that runs it holds both, and the test
   const chain = (more) => { const y = left({ 'src/rep/main.js': `${REQ}('./helper.js').go();\n`, 'src/rep/helper.js': 'exports.go = () => 1;\n', 'src/rep/helper.test.js': `${REQ}('./helper.js');\n`, ...more }, 'src/rep/helper.js'); return [y.in, y.by, y.r.goes.length, y.r.held.length]; };
   assert.deepEqual([chain({ 'README.md': 'See main.js.\n' }), chain({ 'src/app.js': `${REQ}('./rep/main.js');\n` })], [['alone', [], 3, 0], ['held', ['src/rep/main.js:1'], 0, 3]]);
+  // a list of its own that stays and starts a program of its own holds it; a message of its own that says a name does not
+  const own = (more) => left({ [R1]: RUN, 'src/app.js': `const fs = ${REQ}('fs');\nconst path = ${REQ}('path');\nfs.readFileSync(path.join(__dirname, 'rep/hooks.json'));\n${REQ}('./rep/say.js');\n`, 'src/rep/hooks.json': '{}\n', 'src/rep/say.js': '', ...more });
+  const started = own({ 'src/rep/hooks.json': '{"hooks":[{"command":"node src/rep/report.js"}]}\n' }); const says = own({ 'src/rep/say.js': "module.exports = { say: () => cmd('report.js') };\n" });
+  assert.deepEqual([started.in, started.by, says.in, says.by[0]], ['held', ['src/rep/hooks.json:1'], 'check', 'src/rep/say.js:1']);
   // functions: started by a command, taken whole, named anywhere; and one that is truly alone
   const two = 'function one() {\n  return 1;\n}\nfunction lonely() {\n  return 2;\n}\nmodule.exports = { one, lonely };\n';
   const fns = (files) => left({ [R1]: two, ...files }).fns;
