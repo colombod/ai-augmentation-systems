@@ -4,8 +4,10 @@
 //
 // The chain: requirement (a plan's prd.md) -> story (its `requirements:` field) -> item (metadata.story_file) -> merge ->
 // deploy -> pass rows that count (evidence.js, as owner-map.js proofOf counts them). A requirement is as far as the piece
-// of it that is least far: one checked story of three does not prove it. What names a requirement in a form that is not
-// read is listed as not read, and the requirement is then "not read", never "nothing".
+// of it that is least far: one checked story of three does not prove it. One the plan writes in several points is proven
+// only when each point is named by a story and proven; a story that names it with no point covers none in particular.
+// What names a requirement in a form that is not read is listed as not read, and the requirement is then "not read",
+// never "nothing".
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -17,22 +19,24 @@ const { proofOf } = require('./owner-map.js');
 
 const INITIATIVES = '.delivery/initiatives';
 const STORIES = '.delivery/stories';
-const ANSWERS = ['proven', 'live', 'merged', 'started', 'nothing', 'dropped', 'not read'];
+const ANSWERS = ['proven', 'in part', 'live', 'merged', 'started', 'no record', 'nothing', 'dropped', 'not read'];
 // how far one piece of work is
-const FAR = { started: 0, merged: 1, live: 2, proven: 3 };
+const FAR = { 'no record': 0, started: 0, merged: 1, live: 2, proven: 3 };
 
 const LIMITS = [
   'that a check tests the right thing: a pass row says the story\'s criteria held, not that they are what the requirement asks',
-  'whether the stories that name a requirement cover all of it: a story names the requirement, not which part of it it builds',
-  'requirements written only as prose, with no id of their own',
-  'work done before the tracker kept merges, deploys and checks: it has no record, so it is never shown as delivered',
+  'whether a story that names a requirement, or a point of one, builds all that its words ask',
+  'requirements written only as prose with no id, and points of a requirement that carry no number or letter',
+  'work done before the tracker kept merges, deploys and checks: at most "no record", and "nothing" where no story or item tells of it',
 ];
 
 // ---------- requirement ids ----------
 
-const ONE = '[A-Z]{1,5}-[A-Z]?\\d+[a-z]?|F\\d+[a-z]?';
-// one id, "FR-1–FR-4", "FR-1..4" or "FR-1/2/3"
-const SPAN = `[\`*]*\\b(?:${ONE})\\b[\`*]*(?:(?:\\s?–\\s?|\\.\\.\\.?|-|\\s(?:to|through)\\s)[\`*]*(?:${ONE})\\b[\`*]*|(?:–|\\.\\.\\.?)[\`*]*\\d+\\b[\`*]*|(?:/\\d+\\b)+)?`;
+const BASE = '[A-Z]{1,5}-[A-Z]?\\d+[a-z]?|F\\d+[a-z]?';
+// an id, or one point of it: FR-1, FR-1.2, FR-1.b
+const ONE = `(?:${BASE})(?:\\.(?:\\d+|[a-z])(?![\\w.]?\\w))?`;
+// one id, "FR-1–FR-4", "FR-1..4", "FR-1/2/3" or "FR-1.2-4"
+const SPAN = `[\`*]*\\b(?:${ONE})\\b[\`*]*(?:(?:\\s?–\\s?|\\.\\.\\.?|-|\\s(?:to|through)\\s)[\`*]*(?:${ONE})\\b[\`*]*|(?:–|\\.\\.\\.?)[\`*]*\\d+\\b[\`*]*|(?<=\\.\\d+)-\\d+\\b|(?:/\\d+\\b)+)?`;
 const LEAD = new RegExp(`^(?:${SPAN})(?:\\s*(?:,|/|&|and)\\s*(?:${SPAN}))*`);
 // ids of other things in a plan: scenarios, questions, assumptions, decisions, personas, defects, milestones, spikes
 const OTHER = /^(?:S|OQ|Q|A|ADR|P|D|U|J|M|H|E|SP)-/;
@@ -45,12 +49,12 @@ function idsIn(text) {
     const s = hit.replace(/[`*]/g, '');
     const ids = s.match(new RegExp(`\\b(?:${ONE})\\b`, 'g'));
     const first = ids[0];
-    const [, stem, n] = /^(.*?)(\d+)[a-z]?$/.exec(first);
+    const [, stem, n] = /^(.*?)(\d+)[a-z]?$/.exec(first) || [null, null, null];
     out.push(first);
     const rest = s.slice(first.length);
-    if (rest.startsWith('/')) out.push(...rest.slice(1).split('/').map((x) => stem + x));
+    if (stem === null) { if (ids[1]) out.push(ids[1]); } else if (rest.startsWith('/')) out.push(...rest.slice(1).split('/').map((x) => stem + x));
     else if (rest) {
-      const end = ids[1] ? /^(.*?)(\d+)[a-z]?$/.exec(ids[1]) : [null, stem, /\d+/.exec(rest)[0]];
+      const end = ids[1] ? /^(.*?)(\d+)[a-z]?$/.exec(ids[1]) || [null, null, 0] : [null, stem, /\d+/.exec(rest)[0]];
       if (end[1] === stem && +end[2] > +n && +end[2] - +n < 200) for (let i = +n + 1; i < +end[2]; i++) out.push(stem + i);
       out.push(ids[1] || stem + end[2]);
     }
@@ -65,6 +69,8 @@ function leading(text, after) {
 }
 const whole = (text) => { const m = LEAD.exec(String(text).trim()); return Boolean(m) && m[0].length === String(text).trim().length; };
 
+// how the reason of a superseded story begins where the work was already there
+const SHIPPED = /^\W*(?:already\s+(?:shipped|delivered|released|built)|shipped|delivered|released)\b/i;
 // words that say an item is about the requirements after them
 const ASKS = new RegExp(`\\b(?:criteri(?:on|a)|requirements?)\\b:?\\s+${SPAN}(?:\\s*(?:,|/|&|and)\\s*${SPAN})*`, 'gi');
 
@@ -108,35 +114,69 @@ function tablesOf(lines) {
   return out;
 }
 
+// The points a requirement's own words are written in: lines numbered or lettered in order ("1. ", "b) ", "(c) "), else
+// "(a) ... (b) ..." or "1) ... 2) ..." in its text. A second list that begins again under the same requirement, and one
+// numbered i, ii, are not followed, and `again` is the line that says so: such a requirement is never called proven.
+const POINT = /^\s*(?:[-*]\s+)?\(?(\d{1,2}|[a-z])[.)]\s+(\S.*)$/;
+const ROMAN = /(?:^|[\s(>])ii[.)]\s/;
+const rankOf = (m) => (/\d/.test(m) ? +m : m.charCodeAt(0) - 96);
+function addPoint(at, l) {
+  const m = POINT.exec(l.line);
+  if (!m) return;
+  const last = at.points[at.points.length - 1];
+  const kind = /\d/.test(m[1]);
+  if (last ? kind !== last.number : !kind && m[1] !== 'a') return;
+  if (last && rankOf(m[1]) <= last.rank) { at.again = at.again || l.n; return; }
+  at.points.push({ id: `${at.id}.${m[1]}`, text: bare(m[2]), line: l.n, number: kind, rank: rankOf(m[1]) });
+}
+function inlinePoints(id, text, line) {
+  const marks = uniq([...String(text).matchAll(/(?:^|[\s(>])(\d{1,2}|[a-z])\)|(?:^|>)\s*(\d{1,2})\.\s/g)].map((m) => m[1] || m[2]));
+  return ['1 2', 'a b'].includes(marks.slice(0, 2).join(' ')) ? marks.map((m) => ({ id: `${id}.${m}`, text: '', line })) : [];
+}
+// a requirement's points, those of its parts ("**F1a. ...**") in place of the parts
+function pointsOf(q) {
+  const own = q.points.length ? q.points : inlinePoints(q.id, q.words, q.line);
+  const parts = (q.parts || []).flatMap((x) => { const mine = x.points.length ? x.points : inlinePoints(x.id, x.words, x.line); return mine.length > 1 ? mine : [{ id: x.id, text: x.text, line: x.line }]; });
+  return [...own, ...parts].map(({ id, text, line }) => ({ id, text, line }));
+}
+
 // The requirements a prd.md defines, in the three forms plans use:
 //   a table whose first two columns are ID and Requirement; a list line "- `FR-1` — text"; a heading "### F1. Title"
-// -> { reqs: [{ id, text, line, points? }], twice: [{ id, lines }], parts: [{ id, of, line }], unread: [{ line, why }] }
+// -> { reqs: [{ id, text, line, points: [{ id, text, line }], again? }], twice: [{ id, lines }],
+//      parts: Map part id -> its requirement, unread: [{ line, why }] }
 function requirementsOf(text) {
   const lines = linesOf(text);
   const forms = { table: [], heading: [], list: [] };
-  const parts = []; const unread = [];
+  const parts = new Map(); const unread = [];
   for (const t of tablesOf(lines)) {
     if (!/^(?:id|#|fr|nfr|requirement id)$/.test(t.head[0]) || !/^requirements?$/.test(t.head[1] || '')) continue;
     for (const r of t.rows) {
       const id = bare(r.cells[0]);
-      if (new RegExp(`^(?:${ONE})$`).test(id)) forms.table.push({ id, text: bare(r.cells[1]), line: r.n });
+      if (new RegExp(`^(?:${BASE})$`).test(id)) forms.table.push({ id, text: bare(r.cells[1]), line: r.n, words: r.cells[1], points: [] });
       else unread.push({ line: r.n, why: `a row of a requirements table whose first cell is no requirement id: "${id.slice(0, 40)}"` });
     }
   }
-  let under = null;
+  let under = null; // the requirement whose heading stands above, with its level
+  let entry = null; // the list line above, while its indented lines last
   for (const l of lines) {
     if (l.heading !== null) {
-      const m = new RegExp(`^[\`*]*(${ONE})[\`*]*\\s*(?:[.:]|—|–)\\s*(.*)$`).exec(l.heading);
-      under = m && !OTHER.test(m[1]) && !l.not ? { id: m[1], text: bare(m[2]), line: l.n, points: 0 } : null;
-      if (under) forms.heading.push(under);
+      entry = null;
+      const level = /^#+/.exec(l.line)[0].length;
+      const m = new RegExp(`^[\`*]*(${BASE})[\`*]*\\s*(?:[.:]|—|–)\\s*(.*)$`).exec(l.heading);
+      if (m && !OTHER.test(m[1]) && !l.not) { under = { id: m[1], text: bare(m[2]), line: l.n, level, words: m[2], points: [], parts: [] }; forms.heading.push(under); } else if (under && level <= under.level) under = null;
       continue;
     }
-    if (under && /^\d+[.)]\s/.test(l.line)) under.points += 1;
-    const part = under && new RegExp(`^\\*\\*(${under.id}[a-z])\\b`).exec(l.line);
-    if (part) parts.push({ id: part[1], of: under.id, line: l.n });
+    if (under) {
+      const part = new RegExp(`^\\*\\*(${under.id}[a-z])\\b[.:]?\\s*([^*]*)`).exec(l.line);
+      if (part) { under.parts.push({ id: part[1], text: bare(part[2]), line: l.n, words: '', points: [] }); parts.set(part[1], under.id); }
+      const at = under.parts[under.parts.length - 1] || under;
+      at.words += `\n${l.line}`;
+      addPoint(at, l);
+    }
+    if (entry && /^\s+\S/.test(l.line)) { entry.words += `\n${l.line}`; addPoint(entry, l); } else if (l.line.trim()) entry = null;
     if (l.not || /assumption|open question|spike/i.test(l.section)) continue;
-    const b = new RegExp(`^\\s*[-*]\\s+[\`*]*(${ONE})[\`*]*\\s*(?:—|–|-|:)\\s+(.*)$`).exec(l.line);
-    if (b && !OTHER.test(b[1])) forms.list.push({ id: b[1], text: bare(b[2]), line: l.n });
+    const b = new RegExp(`^\\s*[-*]\\s+[\`*]*(${BASE})[\`*]*\\s*(?:—|–|-|:)\\s+(.*)$`).exec(l.line);
+    if (b && !OTHER.test(b[1])) { entry = { id: b[1], text: bare(b[2]), line: l.n, words: b[2], points: [] }; forms.list.push(entry); }
   }
   // The table is the list of requirements where a plan has one, and scenarios repeat its ids. Twice is twice in one form.
   const reqs = new Map(); const twice = [];
@@ -145,7 +185,14 @@ function requirementsOf(text) {
     for (const r of list) seen.set(r.id, [...(seen.get(r.id) || []), r]);
     for (const [id, all] of seen) {
       if (all.length > 1) twice.push({ id, lines: all.map((r) => r.line) });
-      if (!reqs.has(id)) reqs.set(id, all[0]);
+      for (const q of all) {
+        const points = pointsOf(q);
+        const again = q.again || (q.parts || []).map((x) => x.again).find(Boolean) || ([q, ...(q.parts || [])].some((x) => ROMAN.test(x.words)) ? q.line : null);
+        const kept = reqs.get(id) || reqs.set(id, { id, text: q.text, line: q.line, points: [] }).get(id);
+        // where the plan writes it twice, the form that has the more points says what they are
+        if (points.length > kept.points.length) kept.points = points;
+        if (again) kept.again = again;
+      }
     }
   }
   return { reqs: [...reqs.values()].sort((a, b) => byId(a.id, b.id)), twice, parts, unread };
@@ -197,15 +244,18 @@ function namedBy(text) {
     else odd.push(v);
   }
   const tags = []; const asked = [];
+  const carried = new Map(); // criterion -> the ids it carries
   for (const c of G.parseStory(raw).criteria) {
     asked.push(c.text);
+    const from = tags.length;
     tags.push(...leading(c.text, /^(?!['’])/));
     const end = new RegExp(`[.!?)]\\s*((?:\`(?:${ONE})\`[,\\s]*)+)\\.?$`).exec(c.text);
     if (end) tags.push(...idsIn(end[1]));
+    carried.set(c.n, tags.slice(from));
   }
   let out = false;
   const kept = body.split('\n').filter((l) => { if (/^##\s/.test(l)) out = NOT_DOING.test(l); return !out; }).join('\n');
-  return { meta, field: uniq(field), tags: uniq(tags), odd, told: !odd.length && (values.length > 0 || String(meta.requirements || '').startsWith('[')), asked: asked.join('\n'), text: kept };
+  return { meta, field: uniq(field), tags: uniq(tags), carried, odd, told: !odd.length && (values.length > 0 || String(meta.requirements || '').startsWith('[')), asked: asked.join('\n'), text: kept };
 }
 
 function storiesOf(root, initiatives, unread) {
@@ -239,10 +289,12 @@ function pieceOf(root, bead, ctx) {
   if (state === 'cut') return { ...p, far: 'cut' };
   if (m.merged_sha || m.merged_pr || m.merged_at) p.merge = { commit: m.merged_sha || null, pr: m.merged_pr ? String(m.merged_pr) : null };
   if (m.deployed_sha) p.deploy = { commit: m.deployed_sha };
+  const pr = m.merged_pr || (bead.status === 'closed' && m.pr);
+  if (!state && pr) return { ...p, far: 'no record', missing: `item ${bead.id} names pull request ${pr} and has no merge recorded${G.unrecorded(bead) ? ` (${G.unrecorded(bead)})` : ''}` };
   if (!state) return { ...p, far: 'started', missing: `item ${bead.id} has no merge recorded${G.unrecorded(bead) ? ` (${G.unrecorded(bead)})` : ''}` };
   if (state === 'merged') return { ...p, far: 'merged', missing: `item ${bead.id} is merged and has no deploy recorded` };
   const c = proofOf(root, bead, ctx);
-  p.proof = { rows: c.rows, passed: c.passed || 0, waived: c.waived || 0, total: c.total };
+  p.proof = { rows: c.rows.map((x) => x.id), passed: c.passed || 0, waived: c.waived || 0, total: c.total };
   if (state === 'deployed') return { ...p, far: 'live', missing: `item ${bead.id} is live and not marked checked${c.why ? ` (${c.why})` : ''}` };
   if (c.unknown || !c.passed || c.passed + c.waived !== c.total) return { ...p, far: 'live', missing: `item ${bead.id} is marked checked, and no pass rows here count for it: ${c.why || (c.waived ? 'every criterion was waived' : 'it states no criteria')}` };
   if (Date.parse(m.merged_at) > Date.parse(m.deployed_at)) p.waits = 'a later change of this item is merged and not deployed';
@@ -282,16 +334,19 @@ function trace(root, { beads, team = null, verifyRecord, initiative = null } = {
     const p = { file, ...requirementsOf(text), dropped: new Map() };
     p.ids = new Set(p.reqs.map((r) => r.id));
     p.prefixes = new Set(['FR', 'NFR', ...p.reqs.map((r) => prefixOf(r.id))]);
-    p.partOf = new Map(p.parts.filter((x) => !p.ids.has(x.id)).map((x) => [x.id, x.of]));
+    p.pointOf = new Map(p.reqs.flatMap((q) => q.points.map((x) => [x.id, q.id])));
     if (!p.reqs.length) notRead.push({ initiative: name, file, why: 'no requirement in a form that is read (a table ID | Requirement, a list line "- FR-1 — text", a heading "### F1. Title")' });
     p.unread.forEach((u) => notRead.push({ initiative: name, file: `${file}:${u.line}`, why: u.why }));
-    for (const x of p.parts) notRead.push({ initiative: name, file: `${file}:${x.line}`, ids: [x.id], why: `${x.id} is a part inside ${x.of} and is followed as ${x.of}` });
+    for (const q of p.reqs.filter((x) => x.again)) notRead.push({ initiative: name, file: `${file}:${q.again}`, ids: [q.id], why: `a list of points under ${q.id} that is not followed (a second one, or one numbered i, ii): ${q.id} is never called proven` });
     for (const t of p.twice) problems.push({ kind: 'duplicate', initiative: name, id: t.id, text: `${name}/${t.id} is defined more than once in ${file} (lines ${t.lines.join(', ')})` });
     for (const doc of ['prd.md', 'prioritization.md', 'roadmap.md']) {
       const d = readIf(path.join(root, INITIATIVES, name, doc));
       if (d === null) continue;
       const got = droppedOf(`${INITIATIVES}/${name}/${doc}`, d);
-      for (const [id, at] of got.dropped) if (!p.dropped.has(id)) p.dropped.set(id, at);
+      for (const [id, at] of got.dropped) {
+        if (!p.dropped.has(id)) p.dropped.set(id, at);
+        if (p.pointOf.has(id) && !p.ids.has(id)) notRead.push({ initiative: name, file: at, ids: [id], why: 'the plan leaves out one point; the requirement keeps it, and is in part until the plan takes the point away' });
+      }
       for (const u of got.unread) { const ids = u.ids.filter((i) => p.ids.has(i)); if (ids.length) notRead.push({ initiative: name, file: `${INITIATIVES}/${name}/${doc}:${u.line}`, ids, why: u.why }); }
     }
     plans.set(name, p);
@@ -299,8 +354,24 @@ function trace(root, { beads, team = null, verifyRecord, initiative = null } = {
 
   const claims = new Map(); // "initiative/id" -> { stories, items, gone, unclear, passing }
   const slot = (key) => claims.get(key) || claims.set(key, { stories: [], items: [], gone: [], unclear: [], passing: [] }).get(key);
-  // a name as written -> its key, or null where that plan has no such requirement
-  const keyOf = (init, id) => { const p = plans.get(init); const real = p && (p.ids.has(id) ? id : p.partOf.get(id)); return real ? `${init}/${real}` : null; };
+  // a name as written -> { key, point }, or null where that plan has no such requirement or point. point: null for a
+  // name that says no point; a part that has points of its own says none of them.
+  const nameOf = (init, id) => {
+    const p = plans.get(init);
+    if (!p) return null;
+    if (p.ids.has(id)) return { key: `${init}/${id}`, point: null };
+    if (p.pointOf.has(id)) return { key: `${init}/${p.pointOf.get(id)}`, point: id };
+    return p.parts.has(id) && p.ids.has(p.parts.get(id)) ? { key: `${init}/${p.parts.get(id)}`, point: null } : null;
+  };
+  const keyOf = (init, id) => (nameOf(init, id) || { key: null }).key;
+  const by = new Map(); // "story file or item id" -> { key: { points, criteria that carry it } }
+  const criteriaOf = new Map(); // story file -> the numbers of its criteria (an item's names all come from its criteria)
+  const note = (who, { key, point }, criterion) => {
+    const mine = by.get(who) || by.set(who, {}).get(who);
+    const e = mine[key] = mine[key] || { points: [], criteria: [] };
+    if (point && !e.points.includes(point)) e.points.push(point);
+    if (criterion && !e.criteria.includes(criterion)) e.criteria.push(criterion);
+  };
 
   const stories = storiesOf(root, all, notRead);
   const items = new Map(beads.map((b) => [b.id, b]));
@@ -316,21 +387,26 @@ function trace(root, { beads, team = null, verifyRecord, initiative = null } = {
   for (const s of stories) {
     if (!byStory.has(s) && s.bead && items.has(s.bead)) { byStory.set(s, [items.get(s.bead)]); if (!linked.has(s.bead)) linked.set(s.bead, s); }
     const over = s.status === 'superseded';
-    if (s.odd.length) notRead.push({ initiative: s.initiative, file: s.file, why: `requirements: ${s.odd.join(', ')} (no requirement id${s.odd.some((o) => items.has(o) || beads.some((b) => b.id.endsWith(`-${o}`))) ? ': the id of an item' : ''})` });
+    if (s.odd.length) notRead.push({ kind: 'label', initiative: s.initiative, file: s.file, why: `requirements: ${s.odd.join(', ')} (no requirement id${s.odd.some((o) => items.has(o) || beads.some((b) => b.id.endsWith(`-${o}`))) ? ': the id of an item' : ''})` });
     if (!s.initiative) { if (s.field.length) notRead.push({ initiative: null, file: s.file, ids: s.field, why: 'its epic names no initiative, so whose requirements these are is not known' }); continue; }
     s.keys = [];
     for (const [as, given] of [['field', s.field], ['tags', s.tags]]) for (const v of given) {
       const [init, id] = v.includes('/') ? v.split('/') : [s.initiative, v];
-      const key = keyOf(init, id);
+      const name = nameOf(init, id);
+      const key = name && name.key;
+      if (key && as === 'field') note(s.file, name);
       if (key) { if (!s.keys.includes(key)) { s.keys.push(key); slot(key)[over ? 'gone' : 'stories'].push(s); } continue; }
       const p = plans.get(init);
       const known = (p ? p.prefixes : new Set(['FR', 'NFR'])).has(prefixOf(id));
       // a criterion may begin with an id of something else
       if (as === 'tags' && !known) continue;
-      const why = p ? `${p.file} has no such requirement` : `the initiative ${init} has no plan with requirements`;
-      if (known && !over) { if (!problems.some((x) => x.kind === 'missing' && x.story === s.file && x.id === id)) problems.push({ kind: 'missing', initiative: s.initiative, id, story: s.file, text: `${s.file} names ${init}/${id}, and ${why}` }); } else notRead.push({ initiative: s.initiative, file: s.file, ids: [id], why: `it names ${id}, and ${why}${over ? ' (the story is superseded)' : ''}` });
+      const pointed = p && p.ids.has(id.replace(/\.\w+$/, ''));
+      const why = p ? `${p.file} has no such ${pointed ? 'point' : 'requirement'}` : `the initiative ${init} has no plan with requirements`;
+      if (known && !over) { if (!problems.some((x) => x.kind === 'missing' && x.story === s.file && x.id === id)) problems.push({ kind: 'missing', initiative: s.initiative, id, story: s.file, text: `${s.file} names ${init}/${id}, and ${why}` }); } else notRead.push({ ...(over ? {} : { kind: 'label' }), initiative: s.initiative, file: s.file, ids: [id], why: `it names ${id}, and ${why}${over ? ' (the story is superseded)' : ''}` });
     }
     if (over) continue;
+    criteriaOf.set(s.file, [...s.carried.keys()]);
+    for (const [n, ids] of s.carried) for (const id of ids) { const name = nameOf(s.initiative, id); if (name) note(s.file, name, n); }
     // elsewhere in its text: in passing, where the field says what the story names; else a name that is not read
     const criteria = new Set(s.field.length ? [] : idsIn(s.asked));
     for (const id of idsIn(s.text)) { const key = keyOf(s.initiative, id); if (key && !s.keys.includes(key)) slot(key)[s.told && !criteria.has(id) ? 'passing' : 'unclear'].push(s.file); }
@@ -351,10 +427,14 @@ function trace(root, { beads, team = null, verifyRecord, initiative = null } = {
     const own = G.storyFromBead(b);
     // its criteria, and "criteria FR-1..FR-4", stand for a requirement in a form that is not read; the rest is in passing
     const asked = new Set(idsIn([...(own ? own.criteria.map((c) => c.text) : []), ...(words.match(ASKS) || [])].join('\n')));
-    const heads = own && init ? uniq(own.criteria.flatMap((c) => c.text.split(/;\s+|\.\s+(?=[A-Z])/).flatMap((x) => leading(x.replace(/^and\s+/, ''), /^(?!['’])/)))) : [];
-    for (const id of heads) { const key = keyOf(init, id); if (key) { slot(key).items.push(b); direct.set(b.id, [...(direct.get(b.id) || []), key]); } }
+    for (const c of own && init ? own.criteria : []) for (const id of c.text.split(/;\s+|\.\s+(?=[A-Z])/).flatMap((x) => leading(x.replace(/^and\s+/, ''), /^(?!['’])/))) {
+      const name = nameOf(init, id);
+      if (!name) continue;
+      note(b.id, name, c.n);
+      if (!(direct.get(b.id) || []).includes(name.key)) { slot(name.key).items.push(b); direct.set(b.id, [...(direct.get(b.id) || []), name.key]); }
+    }
     for (const id of idsIn(words)) {
-      const where = init ? [init] : [...plans.keys()].filter((n) => plans.get(n).ids.has(id));
+      const where = init ? [init] : [...plans.keys()].filter((n) => keyOf(n, id));
       if (!init && where.length > 1 && asked.has(id)) { notRead.push({ initiative: null, file: `item ${b.id}`, ids: [id], why: `it writes ${id} and names no initiative; ${where.join(', ')} each have one` }); continue; }
       const key = where.length === 1 ? keyOf(where[0], id) : null;
       if (key && !(direct.get(b.id) || []).includes(key)) slot(key)[asked.has(id) ? 'unclear' : 'passing'].push(`item ${b.id}`);
@@ -364,14 +444,26 @@ function trace(root, { beads, team = null, verifyRecord, initiative = null } = {
   const ctx = { team, verifyRecord };
   const seen = new Map();
   const piece = (b) => seen.get(b.id) || seen.set(b.id, pieceOf(root, b, ctx)).get(b.id);
-  const piecesOf = (c) => {
+  // The other requirements that stand on the same criteria, and so on the same pass rows. One that no criterion carries
+  // stands on the criteria that carry no id, or on all of them where each carries one.
+  const sharedBy = (who, key) => {
+    const mine = by.get(who);
+    const every = criteriaOf.get(who) || [];
+    const free = every.filter((n) => !Object.values(mine).some((e) => e.criteria.includes(n)));
+    const on = (k) => (mine[k].criteria.length ? mine[k].criteria : free.length ? free : every);
+    return Object.keys(mine).filter((k) => k !== key && on(k).some((n) => on(key).includes(n)));
+  };
+  // a story that says it was done, and whose merge no record shows
+  const early = (s, x) => (s.status === 'done' && x.far === 'started' ? { ...x, far: 'no record', missing: `${x.missing}, and story ${s.id} says it is done` } : x);
+  const piecesOf = (c, key) => {
     const out = []; const cut = [];
     for (const s of c.stories) {
-      const mine = (byStory.get(s) || []).map((b) => ({ story: s.id, file: s.file, ...piece(b) }));
-      if (!mine.length) out.push({ story: s.id, file: s.file, item: null, far: 'started', merge: null, deploy: null, proof: null, missing: `no item carries story ${s.id}${s.status === 'done' ? ', which says it is done' : ''}` });
+      const about = { points: by.get(s.file)[key].points, shares: sharedBy(s.file, key) };
+      const mine = (byStory.get(s) || []).map((b) => ({ story: s.id, file: s.file, ...about, ...early(s, piece(b)) }));
+      if (!mine.length) out.push({ story: s.id, file: s.file, ...about, item: null, far: s.status === 'done' ? 'no record' : 'started', merge: null, deploy: null, proof: null, missing: `no item carries story ${s.id}${s.status === 'done' ? ', which says it is done' : ''}` });
       else { cut.push(...mine.filter((x) => x.far === 'cut')); out.push(...mine.filter((x) => x.far !== 'cut')); }
     }
-    for (const b of c.items) out.push({ story: null, file: null, ...piece(b) });
+    for (const b of c.items) out.push({ story: null, file: null, points: by.get(b.id)[key].points, shares: sharedBy(b.id, key), ...piece(b) });
     return { pieces: out, cut };
   };
 
@@ -382,21 +474,44 @@ function trace(root, { beads, team = null, verifyRecord, initiative = null } = {
     const requirements = p.reqs.map((r) => {
       const key = `${name}/${r.id}`;
       const c = claims.get(key) || { stories: [], items: [], gone: [], unclear: [], passing: [] };
-      const { pieces, cut } = piecesOf(c);
+      const { pieces, cut } = piecesOf(c, key);
       const far = pieces.map((x) => FAR[x.far]);
       const said = p.dropped.get(r.id) || null;
+      // the points, where there are several: each with what names it and how far that is
+      const points = r.points.length > 1 ? r.points.map((x) => {
+        const on = pieces.filter((y) => y.points.includes(x.id));
+        return { ...x, answer: !on.length ? 'no story' : on.reduce((a, y) => (FAR[y.far] < FAR[a] ? y.far : a), 'proven') };
+      }) : null;
       let answer; let missing = null;
       if (pieces.length) {
         const [least, most] = [Math.min(...far), Math.max(...far)];
-        answer = least >= FAR.live ? ANSWERS[3 - least] : most >= FAR.merged ? 'merged' : 'started';
-        missing = answer === 'proven' ? null : pieces.filter((x) => x.missing).map((x) => x.missing).join('; ');
+        const open = pieces.filter((x) => x.missing).map((x) => x.missing);
+        if (least === FAR.proven) answer = (!points || points.every((x) => x.answer === 'proven')) && !r.again ? 'proven' : 'in part';
+        else if (points && points.some((x) => x.answer === 'proven')) answer = 'in part';
+        else answer = least >= FAR.live ? 'live' : most >= FAR.merged ? 'merged' : pieces.some((x) => x.far === 'no record') ? 'no record' : 'started';
+        if (points && answer !== 'proven') {
+          const none = points.filter((x) => x.answer === 'no story').map((x) => x.id);
+          const vague = pieces.filter((x) => !x.points.length).map((x) => x.story || x.item);
+          if (none.length) open.push(`points with no story: ${none.join(', ')}${vague.length ? ` (${uniq(vague).join(', ')} ${uniq(vague).length > 1 ? 'name' : 'names'} ${r.id} and no point of it)` : ''}`);
+        }
+        if (r.again && answer === 'in part') open.push(`a list of points under it (line ${r.again}) is not followed`);
+        missing = answer === 'proven' ? null : open.join('; ');
       }
       if (said && (!answer || answer === 'started')) { answer = 'dropped'; missing = null; }
+      // superseded as shipped earlier, or an item of a superseded story with a pull request: built, and no record says how
+      const before = [...c.gone.filter((s) => SHIPPED.test(String(s.meta.superseded_reason || ''))).map((s) => `story ${s.id} is superseded as shipped earlier`),
+        ...c.gone.flatMap((s) => (byStory.get(s) || []).filter((b) => (b.metadata || {}).merged_pr && G.stateOf(b) !== 'cut').map((b) => `item ${b.id} of superseded story ${s.id} names pull request ${b.metadata.merged_pr}`))];
+      if (before.length && (!answer || answer === 'started')) { missing = [missing, ...before].filter(Boolean).join('; '); answer = 'no record'; }
       const lost = [...c.gone.map((s) => `story ${s.id} names it and is superseded`), ...cut.map((x) => `item ${x.item} of story ${x.story} is cut`)];
       if (!answer && c.unclear.length) { answer = 'not read'; missing = `named by ${uniq(c.unclear).sort(byText).join(', ')}, not in a form that is read`; }
       if (!answer) { answer = 'nothing'; missing = 'no story names it'; }
       if (lost.length && ['nothing', 'not read'].includes(answer)) missing = [answer === 'nothing' ? 'no story that stands names it' : missing, ...lost].join('; ');
-      return { key, id: r.id, text: r.text, at: `${p.file}:${r.line}`, answer, missing, pieces, ...(said ? { dropped: said } : {}), ...(r.points > 1 ? { points: r.points } : {}), ...(c.passing.length ? { mentioned: uniq(c.passing).sort(byText) } : {}) };
+      // shared pass rows where the shared piece has some, else shared criteria that nothing has passed yet
+      const shared = (list) => uniq(list.flatMap((x) => x.shares)).sort((a, b) => byText(a.split('/')[0], b.split('/')[0]) || byId(a.split('/')[1], b.split('/')[1]));
+      const rows = (x) => Boolean(x.proof && x.proof.rows.length);
+      const sharesProof = shared(pieces.filter(rows));
+      const sharesCriteria = shared(pieces.filter((x) => !rows(x))).filter((k) => !sharesProof.includes(k));
+      return { key, id: r.id, text: r.text, at: `${p.file}:${r.line}`, answer, missing, pieces, ...(said ? { dropped: said } : {}), ...(points ? { points } : {}), ...(r.again ? { again: r.again } : {}), ...(sharesProof.length ? { sharesProof } : {}), ...(sharesCriteria.length ? { sharesCriteria } : {}), ...(c.passing.length ? { mentioned: uniq(c.passing).sort(byText) } : {}) };
     });
     result.push({ name, plan: p.file, requirements, totals: count(requirements) });
   }
@@ -415,9 +530,7 @@ function trace(root, { beads, team = null, verifyRecord, initiative = null } = {
   return { ...commitOf(root), records: digest(root, beads), initiatives: result, totals: count(result.flatMap((i) => i.requirements)), problems: sorted(problems), notRead: sorted(notRead), limits: LIMITS };
 }
 
-const count = (reqs) => ({ all: reqs.length, ...Object.fromEntries(ANSWERS.map((a) => [a, reqs.filter((r) => r.answer === a).length])),
-  // proven, of a requirement the plan writes in several points: no record says that the stories cover them all
-  provenInPoints: reqs.filter((r) => r.answer === 'proven' && r.points).length });
+const count = (reqs) => ({ all: reqs.length, ...Object.fromEntries(ANSWERS.map((a) => [a, reqs.filter((r) => r.answer === a).length])) });
 
 // The link from a merge to the capability its files belong to, for whoever has such a list. lookup({ item, commit, pr })
 // answers the names of the capabilities, or nothing where it does not know. -> the trace with `capabilities` on each

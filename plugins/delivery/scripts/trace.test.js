@@ -126,10 +126,10 @@ test('trace: merged, and started, each with the link that is missing', () => {
   assert.match(req(w, 'vault/FR-2').missing, /no merge recorded \(labelled merged, no record\)/);
 });
 
-test('trace: a story with no item is started, whatever its own status says', () => {
-  const w = world({ stories: { 'vault-01': story('vault-01', '[FR-1]', { status: 'done' }) }, items: [] });
+test('trace: a story with no item is started', () => {
+  const w = world({ stories: { 'vault-01': story('vault-01', '[FR-1]') }, items: [] });
   assert.equal(req(w, 'vault/FR-1').answer, 'started');
-  assert.equal(req(w, 'vault/FR-1').missing, 'no item carries story vault-01, which says it is done');
+  assert.equal(req(w, 'vault/FR-1').missing, 'no item carries story vault-01');
 });
 
 test('trace: nothing, where no story names it, or only one that is superseded or cut', () => {
@@ -164,12 +164,138 @@ test('trace: a requirement is as far as its least piece', () => {
   assert.equal(answers(w)['FR-1'], 'live');
 });
 
-test('trace: proven of a requirement written in several points says that their cover is not recorded', () => {
-  const w = world({ prd: '### F1. Capture\n1. one\n2. two\n\n### F2. Sort\n1. one\n', stories: { 'vault-01': story('vault-01', '[F1, F2]') }, items: [item('vault-01', 'merged', 'deployed')] });
+// ---------- the points of a requirement ----------
+
+const POINTED = '### F1. Capture\n1. one\n2. two\n3. three\n\n### F2. Sort\n1. one\n';
+const DONE = ['merged', 'deployed'];
+
+test('trace: a bare id of a requirement written in several points is in part, however well it is proven', () => {
+  const w = world({ prd: POINTED, stories: { 'vault-01': story('vault-01', '[F1, F2]') }, items: [item('vault-01', ...DONE)] });
   prove(w, 'ex-vault-01');
+  assert.deepEqual(answers(w), { F1: 'in part', F2: 'proven' });
+  const r = req(w, 'vault/F1');
+  assert.deepEqual(r.points.map((x) => [x.id, x.text, x.line, x.answer]), [['F1.1', 'one', 2, 'no story'], ['F1.2', 'two', 3, 'no story'], ['F1.3', 'three', 4, 'no story']]);
+  assert.equal(r.missing, 'points with no story: F1.1, F1.2, F1.3 (vault-01 names F1 and no point of it)');
+  assert.equal(req(w, 'vault/F2').points, undefined);
   const { out } = run(w, 'requirements');
-  assert.match(out, /Overall: 2 requirements: 2 proven \(1 written in several points, and whether the stories cover them all is not recorded\)/);
-  assert.match(out, /F1 {2}proven .*\n.*\n {4}the plan lists 2 points under it/);
+  assert.match(out, /Overall: 2 requirements: 1 proven, 1 in part\n/);
+  assert.match(out, /F1 {2}in part .*\n {4}proven: story vault-01 -> .*\n {4}points with no story: F1\.1, F1\.2, F1\.3\n/);
+});
+
+test('trace: proven only when each point is named and proven; till then in part, with what is left', () => {
+  const stories = { 'vault-01': story('vault-01', '[F1.1, F1.2]'), 'vault-02': story('vault-02', '[F1]') };
+  const w = world({ prd: POINTED, stories, items: [item('vault-01', ...DONE), item('vault-02')] });
+  assert.equal(answers(w).F1, 'merged');
+  prove(w, 'ex-vault-01');
+  assert.equal(answers(w).F1, 'in part');
+  assert.match(run(w, 'requirements').out, /story vault-01 \(F1\.1, F1\.2\) -> .*\n.*\n {4}points: F1\.1 proven, F1\.2 proven\n {4}points with no story: F1\.3\n/);
+  put(w.root, '.delivery/stories/vault-02.md', story('vault-02', '[F1.2, F1.3]'));
+  assert.deepEqual(req(w, 'vault/F1').points.map((x) => x.answer), ['proven', 'started', 'started']);
+  assert.equal(req(w, 'vault/F1').missing, 'item ex-vault-02 has no merge recorded');
+  const all = world({ prd: POINTED, stories: { 'vault-01': story('vault-01', '[F1.1-3]') }, items: [item('vault-01', ...DONE)] });
+  prove(all, 'ex-vault-01');
+  assert.equal(req(all, 'vault/F1').answer, 'proven');
+  assert.equal(req(all, 'vault/F1').missing, null);
+});
+
+test('trace: a criterion names a point too, and a point that is not in the plan is refused', () => {
+  const w = world({ prd: POINTED, stories: { 'vault-01': story('vault-01', '[F1]', { criteria: ['`F1.2` — two is seen.'] }), 'vault-02': story('vault-02', '[F1.9]') } });
+  assert.deepEqual(req(w, 'vault/F1').points.map((x) => x.answer), ['no story', 'started', 'no story']);
+  const r = run(w, 'check');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /vault-02\.md names vault\/F1\.9, and .*prd\.md has no such point/);
+});
+
+test('trace: the forms points are written in', () => {
+  const ids = (text) => T.requirementsOf(text).reqs.map((r) => [r.id, ...r.points.map((x) => x.id)].join(' '));
+  assert.deepEqual(ids('### F1. A\na) one\nb) two\n'), ['F1 F1.a F1.b']);
+  assert.deepEqual(ids('### F1. A\n(1) one\n(2) two\n'), ['F1 F1.1 F1.2']);
+  assert.deepEqual(ids('### F1. A\nIt does (a) one, and (b) two.\n'), ['F1 F1.a F1.b']);
+  assert.deepEqual(ids('- `TR-1` — it does 1) one and 2) two\n- `TR-2` — it does this:\n  1. one\n  2. two\n- `TR-3` — see (b)\n'), ['TR-1 TR-1.1 TR-1.2', 'TR-2 TR-2.1 TR-2.2', 'TR-3']);
+  assert.deepEqual(ids(PLAN.replace('A player sorts a collection', '1. by name<br>2. by age')), ['FR-1', 'FR-2 FR-2.1 FR-2.2']);
+  assert.deepEqual(ids('## F1. A\n### How\n1. one\n2. two\n## Later\n3. three\n'), ['F1 F1.1 F1.2']);
+  // a part stands in for itself, or for the points it has
+  assert.deepEqual(ids('### F1. A\n\n**F1a. First.**\n1. one\n2. two\n\n**F1b. Second.** Words.\n'), ['F1 F1a.1 F1a.2 F1b']);
+});
+
+test('trace: a part that has points says none of them; a part that has none is a point', () => {
+  const w = world({ prd: '### F1. A\n\n**F1a. First.**\n1. one\n2. two\n\n**F1b. Second.** Words.\n', stories: { 'vault-01': story('vault-01', '[F1a, F1b]') }, items: [item('vault-01', ...DONE)] });
+  prove(w, 'ex-vault-01');
+  assert.deepEqual([req(w, 'vault/F1').answer, ...req(w, 'vault/F1').points.map((x) => x.answer)], ['in part', 'no story', 'no story', 'proven']);
+});
+
+test('trace: a list of points that is not followed keeps its requirement from proven', () => {
+  for (const prd of ['### F1. A\n1. one\n2. two\n\nAnd:\n1. three\n', '### F1. A\ni. one\nii. two\n', '- `F1` — it does (i) one and (ii) two\n', '### F1. A\n\n**F1a. B.** (i) one, (ii) two\n']) {
+    const w = world({ prd, stories: { 'vault-01': story('vault-01', prd.includes('three') ? '[F1.1, F1.2]' : '[F1]') }, items: [item('vault-01', ...DONE)] });
+    prove(w, 'ex-vault-01');
+    assert.equal(req(w, 'vault/F1').answer, 'in part', prd);
+    assert.match(req(w, 'vault/F1').missing, /a list of points under it \(line \d\) is not followed/);
+    assert.match(unread(w), /a list of points under F1 that is not followed/);
+    assert.match(run(w, 'requirements').out, /a list of points under it is not followed \(line \d\), so it is never called proven/);
+  }
+});
+
+test('trace: a point the plan leaves out does not drop its requirement, and is told', () => {
+  const w = world({ prd: `${POINTED}\n## Out of scope\n\n- F1.3: later\n` });
+  assert.equal(answers(w).F1, 'nothing');
+  assert.match(unread(w), /the plan leaves out one point/);
+});
+
+// ---------- one proof for several requirements ----------
+
+test('trace: requirements that stand on the same pass rows say so, and others do not', () => {
+  const prd = plan(['FR-2', 'Sort'], ['FR-3', 'Print'], ['FR-4', 'Lend']);
+  const criteria = ['`FR-1`, `FR-2` — a player sees both.', '`FR-3` — a player prints.', 'A player lends.'];
+  const w = world({ prd, stories: { 'vault-01': story('vault-01', '[FR-1, FR-2, FR-3, FR-4]', { criteria }) }, items: [item('vault-01', ...DONE)] });
+  const shares = (k) => traced(w).initiatives[0].requirements.map((r) => (r[k] || []).join());
+  assert.deepEqual([shares('sharesProof'), shares('sharesCriteria')], [['', '', '', ''], ['vault/FR-2', 'vault/FR-1', '', '']]);
+  assert.match(run(w, 'requirements').out, /shares criteria not yet passed with FR-2\n/);
+  prove(w, 'ex-vault-01');
+  assert.deepEqual([shares('sharesProof'), shares('sharesCriteria')], [['vault/FR-2', 'vault/FR-1', '', ''], ['', '', '', '']]);
+  assert.match(run(w, 'requirements').out, /FR-1 {2}proven .*\n.*\n {4}shares its proof with FR-2\n/);
+});
+
+test('trace: names that no criterion carries share them all; proof of another story is not shared', () => {
+  const stories = { 'vault-01': story('vault-01', '[FR-1]'), 'vault-02': story('vault-02', '[FR-1, FR-2]') };
+  const w = world({ stories, items: [item('vault-01', ...DONE), item('vault-02')] });
+  prove(w, 'ex-vault-01');
+  const r = req(w, 'vault/FR-1');
+  assert.deepEqual([r.sharesProof, r.sharesCriteria], [undefined, ['vault/FR-2']]);
+  // where each criterion carries an id, the one that none carries stands on all of them
+  const all = world({ stories: { 'vault-01': story('vault-01', '[FR-1, FR-2]', { criteria: ['`FR-1` — a player sees it.'] }) } });
+  assert.deepEqual(req(all, 'vault/FR-2').sharesCriteria, ['vault/FR-1']);
+});
+
+test('trace: an item with no story shares by its own criteria', () => {
+  const init = { metadata: { initiative: 'vault', evidence_head: undefined } };
+  const w = world({ items: [loose('ex-1', 'Done when: FR-1, FR-2 a player sees both.', init, 'merged')] });
+  assert.deepEqual(req(w, 'vault/FR-1').sharesCriteria, ['vault/FR-2']);
+});
+
+// ---------- built, and no record of it ----------
+
+test('trace: no record, where a story says it was done or shipped earlier, or an item names a pull request with no merge', () => {
+  const said = (id, reason) => story('x', `[${id}]`, { status: 'superseded', more: '' }).replace('id: x', `id: vault-${id.slice(3)}`).replace('size: M', `size: M\nsuperseded_reason: ${reason}`);
+  const stories = {
+    'vault-1': story('vault-1', '[FR-1]', { status: 'done' }),
+    'vault-2': said('FR-2', '"Shipped before the tracker existed: see the notes"'),
+    'vault-3': said('FR-3', 'Not built as a story, shipped never'),
+    'vault-4': story('vault-4', '[FR-4]'),
+    'vault-5': said('FR-5', 'Another design'),
+    'vault-6': story('vault-6', '[FR-6]'),
+    'vault-7': story('vault-7', '[FR-7]', { status: 'done' }),
+  };
+  const pr = (id, more, status = 'open') => { const b = item(id); return { ...b, status, metadata: { ...b.metadata, ...more } }; };
+  const items = [pr('vault-4', { merged_pr: '12' }), pr('vault-5', { merged_pr: '13' }), pr('vault-6', { pr: '14' }), pr('vault-7', {})];
+  const w = world({ prd: plan(...[2, 3, 4, 5, 6, 7].map((n) => [`FR-${n}`, `Thing ${n}`])), stories, items });
+  assert.deepEqual(answers(w), { 'FR-1': 'no record', 'FR-2': 'no record', 'FR-3': 'nothing', 'FR-4': 'no record', 'FR-5': 'no record', 'FR-6': 'started', 'FR-7': 'no record' });
+  assert.equal(req(w, 'vault/FR-1').missing, 'no item carries story vault-1, which says it is done');
+  assert.equal(req(w, 'vault/FR-2').missing, 'story vault-2 is superseded as shipped earlier');
+  assert.match(req(w, 'vault/FR-4').missing, /item ex-vault-4 names pull request 12 and has no merge recorded/);
+  assert.match(req(w, 'vault/FR-5').missing, /item ex-vault-5 of superseded story vault-5 names pull request 13/);
+  assert.match(req(w, 'vault/FR-7').missing, /has no merge recorded, and story vault-7 says it is done/);
+  w.mem.beads.get('ex-vault-6').status = 'closed';
+  assert.equal(answers(w)['FR-6'], 'no record');
 });
 
 // ---------- the forms ----------
@@ -178,8 +304,8 @@ test('trace: the three forms a plan defines a requirement in, and nothing else',
   const list = T.requirementsOf('# P\n\n- `TR-1` — starts again\n  by itself\n- `S-1` — a scenario\n\n```\n- `TR-8` — an example\n```\n\n## Assumptions\n\n- `TR-9` — not one\n');
   assert.deepEqual(list.reqs.map((r) => [r.id, r.line]), [['TR-1', 3]]);
   const heads = T.requirementsOf('### F1. Capture\n1. one\n2. two\n\n**F1a. A part.**\n\n### F12. Later\n\n### S-1: a scenario\n');
-  assert.deepEqual(heads.reqs.map((r) => [r.id, r.text, r.points]), [['F1', 'Capture', 2], ['F12', 'Later', 0]]);
-  assert.deepEqual(heads.parts, [{ id: 'F1a', of: 'F1', line: 5 }]);
+  assert.deepEqual(heads.reqs.map((r) => [r.id, r.text, r.points.length]), [['F1', 'Capture', 3], ['F12', 'Later', 0]]);
+  assert.deepEqual([...heads.parts], [['F1a', 'F1']]);
   // a table of checks repeats the ids of the table of requirements, and so do the scenarios
   const both = T.requirementsOf(`${PLAN}\n| ID | Check |\n| :-- | :-- |\n| FR-1 | test |\n\n- \`FR-1\` — said again\n`);
   assert.deepEqual([both.reqs.map((r) => r.id), both.twice], [['FR-1', 'FR-2'], []]);
@@ -188,6 +314,7 @@ test('trace: the three forms a plan defines a requirement in, and nothing else',
 
 test('trace: spans of ids are written out', () => {
   assert.deepEqual(T.idsIn('`FR-1`–`FR-3`, FR-5..7 and FR-9/10, F2; not XFR or FR'), ['FR-1', 'FR-2', 'FR-3', 'FR-5', 'FR-6', 'FR-7', 'FR-9', 'FR-10', 'F2']);
+  assert.deepEqual(T.idsIn('F13.1-3, FR-2.b, `F24a.2`. F3.\nF4.x9 F5.1–F5.2'), ['F13.1', 'F13.2', 'F13.3', 'FR-2.b', 'F24a.2', 'F3', 'F4', 'F5.1', 'F5.2']);
 });
 
 test('trace: every form a story names its requirements in', () => {
@@ -257,6 +384,15 @@ test('trace check: a story that names a requirement which is not there is refuse
   put(w.root, '.delivery/stories/vault-01.md', story('vault-01', '[FR-1]'));
   fs.rmSync(path.join(w.root, '.delivery/initiatives/vault/prd.md'));
   assert.match(run(w, 'check').out, /names vault\/FR-1, and the initiative vault has no plan with requirements/);
+});
+
+test('trace check: a story that puts an item\'s id or another label in requirements is named, and that alone refuses nothing', () => {
+  const w = world({ stories: { 'vault-01': story('vault-01', '[9]'), 'vault-02': story('vault-02', '[bug-fix, FR-1]'), 'vault-03': story('vault-03', '[ZZ-4]'), 'vault-04': story('vault-04', '[FR-2]') }, items: [loose('ex-9', 'x', {})] });
+  const r = run(w, 'check');
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /Stories whose requirements field names no requirement \(3\).*\n {2}\S*vault-01\.md: requirements: 9 \(no requirement id: the id of an item\)\n {2}\S*vault-02\.md: requirements: bug-fix \(no requirement id\)\n {2}\S*vault-03\.md: it names ZZ-4, /);
+  assert.deepEqual(JSON.parse(run(w, 'check', '--json').out).labels.map((l) => l.file.split('/').pop()), ['vault-01.md', 'vault-02.md', 'vault-03.md']);
+  assert.doesNotMatch(run(world({ stories: { 'vault-01': story('vault-01', '[FR-1]') } }), 'check').out, /names no requirement/);
 });
 
 test('trace check: an id defined twice inside one plan is refused', () => {

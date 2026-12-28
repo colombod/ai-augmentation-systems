@@ -966,13 +966,24 @@ since and a digest of the records: the same three give the same output.
 
 - **What is followed.** Requirement -> story -> item -> merge -> deploy -> pass rows that count. Ids repeat across
   initiatives, so a requirement is `<initiative>/<id>`. Each line names the links it was read from, or the one missing.
-- **The answers.** **proven**: every piece of work that names it is checked, with pass rows that count here. **live**:
-  every piece is deployed. Where the plan writes a requirement in several numbered points, a proven one says so, for a
-  story does not record which points it covers. **merged**: at least one piece is merged. **started**: a story or item names it and nothing is
-  merged. **nothing**: no story that stands names it; superseded stories and cut items do not count. **dropped**: the
-  plan's own section of what is not done (out of scope, non-goals, "not doing") has a line that begins with the id, or a
-  row for it, with the owner's record where the table asks for one, and nothing of it is merged. **not read**: something
-  names it in a form that is not read.
+- **The answers.** **proven**: every piece of work that names it is checked, with pass rows that count here, and where the
+  plan writes it in several points, each point is named and proven. **in part**: some of its points are proven, or all the
+  work that names it is, while the stories do not say which points; the points with no story are listed. **live**: every
+  piece is deployed. **merged**: at least one piece is merged. **started**: a story or item names it and nothing is merged.
+  **no record**: built by what the records say, with no merge to show for it: a story marked done, a story superseded with a
+  reason that begins "Shipped", "Delivered", "Released" or "Already built", or an item with a pull request number and no
+  merge. **nothing**: no story that stands names it; superseded stories and cut items do not count. **dropped**: the plan's
+  own section of what is not done (out of scope, non-goals, "not doing") has a line that begins with the id, or a row for
+  it, with the owner's record where the table asks for one, and nothing of it is merged. **not read**: something names it in
+  a form that is not read.
+- **Points.** A requirement whose text is a numbered or lettered list, or has "(a) ... (b) ..." in its words, has one point
+  for each: `F13.1`, `F13.2`, `FR-4.a`. A part written `**F24a. ...**` under `F24` has the points `F24a.1`, `F24a.2`, or is
+  the point `F24a` where it has none of its own. A story names them, `requirements: [F13.1, F13.2]` or `[F13.1-3]`; the id
+  alone, `[F13]`, covers no point in particular, so it never makes such a requirement proven. A second list that begins again
+  under the same requirement, or one numbered i, ii, is not followed: it is listed, and the requirement is never proven.
+- **Shared proof.** Requirements that stand on the same pass rows say "shares its proof with TR-2, TR-3"; before a pass,
+  "shares criteria not yet passed with ...". A criterion that begins or ends with an id stands for that one; the ids no
+  criterion carries stand on the criteria with no id, or on all of them. It is information and changes no answer.
 - **What defines a requirement** in an initiative's `prd.md`: a row of a table whose first columns are ID and Requirement,
   a list line ``- `FR-1` — text``, or a heading `### F1. Title`.
 - **How a story names it: the `requirements:` field** of its frontmatter, `[FR-1, FR-4]`; `other/FR-1` is a requirement of
@@ -981,11 +992,14 @@ since and a digest of the records: the same three give the same output.
   an item with no story, its own criteria that begin with an id ("Done when: FR-1 ..."). Anything else is listed under
   "Not read" with its file.
 - **`trace.js check`** exits 1 when a story that stands names a requirement that is not there, a plan defines an id twice,
-  or an item is closed as done for requirements while it has no proof. Everything else is information. Exit 2: the plans or
-  the tracker could not be read, and nothing is said of any requirement.
+  or an item is closed as done for requirements while it has no proof. A requirement's point that is not there counts as one
+  that is not there. It also names each story that puts an item's id or another label in `requirements:`, from which nothing
+  is followed; that, and everything else, is information. Exit 2: the plans or the tracker could not be read, and nothing is
+  said of any requirement.
 - **`--items <file>`** reads the tracker's items from the saved output of `bd list --all --limit 0 --json`.
-- **What it cannot know**, said at the end of each run: that a check tests the right thing; whether the stories that name a
-  requirement cover all of it; requirements written only as prose; work from before the tracker kept records.
+- **What it cannot know**, said at the end of each run: that a check tests the right thing; whether a story that names a
+  requirement or a point builds all that its words ask; requirements, and points, written only as prose; work from before the
+  tracker kept records.
 - `lib/trace.js` `withCapabilities(trace, lookup)` adds to each merged piece the capabilities that a lookup, handed in by
   the caller, gives for `{ item, commit, pr }`. Nothing in the plugin calls it yet.
 

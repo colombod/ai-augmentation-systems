@@ -11,11 +11,10 @@ const { whoAmI } = require('./lib/gate-context.js');
 
 const USAGE = 'usage: trace.js requirements | check [--initiative <name>] [--json] [--project <root>] [--items <file>]';
 
-const inPoints = (n) => (n ? ` (${n} written in several points, and whether the stories cover them all is not recorded)` : '');
-const totals = (t) => T.ANSWERS.filter((a) => t[a]).map((a) => `${t[a]} ${a}${a === 'proven' ? inPoints(t.provenInPoints) : ''}`).join(', ') || 'none';
+const totals = (t) => T.ANSWERS.filter((a) => t[a]).map((a) => `${t[a]} ${a}`).join(', ') || 'none';
 const short = (sha) => String(sha).slice(0, 12);
 function pieceText(p) {
-  const out = [p.story ? `story ${p.story}` : null, p.item ? `item ${p.item}` : null].filter(Boolean);
+  const out = [p.story ? `story ${p.story}${p.points.length ? ` (${p.points.join(', ')})` : ''}` : null, p.item ? `item ${p.item}` : null].filter(Boolean);
   if (p.merge) out.push(p.merge.commit ? `merge ${short(p.merge.commit)}${p.merge.pr ? ` (PR ${p.merge.pr})` : ''}` : `merged${p.merge.pr ? ` in PR ${p.merge.pr}` : ''}, its commit not recorded`);
   if (p.deploy) out.push(`live at ${short(p.deploy.commit)}`);
   if (p.far === 'proven') out.push(`proof ${p.proof.rows.join(', ')} (${p.proof.passed} of ${p.proof.total} criteria${p.proof.waived ? `, ${p.proof.waived} waived` : ''})`);
@@ -26,12 +25,23 @@ function requirementText(r) {
   if (r.dropped) out.push(`    the plan says it is not done: ${r.dropped}`);
   if (!r.pieces.length && r.missing) out.push(`    missing: ${r.missing}`);
   out.push(...r.pieces.map(pieceText));
-  if (r.points && r.answer === 'proven') out.push(`    the plan lists ${r.points} points under it; which of them the stories cover is not recorded`);
+  if (r.points) {
+    const none = r.points.filter((p) => p.answer === 'no story');
+    if (none.length < r.points.length) out.push(`    points: ${r.points.filter((p) => p.answer !== 'no story').map((p) => `${p.id} ${p.answer}`).join(', ')}`);
+    if (none.length && r.pieces.length) out.push(`    points with no story: ${none.map((p) => p.id).join(', ')}`);
+  }
+  if (r.again && r.pieces.length) out.push(`    a list of points under it is not followed (line ${r.again}), so it is never called proven`);
+  const names = (keys) => keys.map((k) => (k.startsWith(`${r.key.split('/')[0]}/`) ? k.split('/')[1] : k)).join(', ');
+  if (r.sharesProof) out.push(`    shares its proof with ${names(r.sharesProof)}`);
+  if (r.sharesCriteria) out.push(`    shares criteria not yet passed with ${names(r.sharesCriteria)}`);
   if (r.mentioned && !r.pieces.length) out.push(`    written in passing, not named, in ${r.mentioned.map((m) => m.split('/').pop()).join(', ')}`);
   return out;
 }
 const where = (t) => `read at ${t.commit ? `commit ${short(t.commit)}` : 'no commit'}${t.changed.length ? `, with ${t.changed.length} plan and story files changed since` : ''}; records ${t.records}`;
 const notRead = (t) => (t.notRead.length ? [`Not read (${t.notRead.length}):`, ...t.notRead.map((n) => `  ${n.file}: ${n.why}${n.ids ? ` [${n.ids.join(', ')}]` : ''}`), ''] : []);
+// stories whose requirements field holds the id of an item, or another label
+const labels = (t) => t.notRead.filter((n) => n.kind === 'label');
+const labelled = (t) => (labels(t).length ? [`Stories whose requirements field names no requirement (${labels(t).length}), so nothing is followed from them:`, ...labels(t).map((n) => `  ${n.file}: ${n.why}`), ''] : []);
 const cannot = (t) => ['What this cannot know:', ...t.limits.map((l) => `  - ${l}`)];
 
 function main(argv, { cwd = process.cwd(), env = process.env, bd, who: given, verifyRecord } = {}) {
@@ -57,8 +67,8 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, who: given, ve
   try { beads = store.list({ all: true }); } catch (err) { return { code: 2, out: `trace.js: the tracker did not answer, so nothing is said of any requirement: ${B.readError(err)}` }; }
   const t = T.trace(who.root, { beads, team: who.team, verifyRecord, initiative: opts.initiative });
   const code = cmd === 'check' && t.problems.length ? 1 : 0;
-  if (json) return { code, out: JSON.stringify(cmd === 'check' ? { commit: t.commit, changed: t.changed, records: t.records, problems: t.problems, totals: t.totals, notRead: t.notRead, limits: t.limits } : t, null, 2) };
-  if (cmd === 'check') return { code, out: [t.problems.length ? `${t.problems.length} to put right:` : 'Every requirement a story names is there once, and no item is closed without proof.', ...t.problems.map((p) => `  ${p.text}`), '', `${t.totals.all} requirements: ${totals(t.totals)}; ${where(t)}`, '', ...notRead(t), ...cannot(t)].join('\n') };
+  if (json) return { code, out: JSON.stringify(cmd === 'check' ? { commit: t.commit, changed: t.changed, records: t.records, problems: t.problems, labels: labels(t), totals: t.totals, notRead: t.notRead, limits: t.limits } : t, null, 2) };
+  if (cmd === 'check') return { code, out: [t.problems.length ? `${t.problems.length} to put right:` : 'Every requirement a story names is there once, and no item is closed without proof.', ...t.problems.map((p) => `  ${p.text}`), '', `${t.totals.all} requirements: ${totals(t.totals)}; ${where(t)}`, '', ...labelled(t), ...notRead({ notRead: t.notRead.filter((n) => n.kind !== 'label') }), ...cannot(t)].join('\n') };
   const out = [`Requirements of the plans, ${where(t)}`, ''];
   for (const i of t.initiatives) out.push(`${i.name}: ${i.totals.all} requirements: ${totals(i.totals)}`, ...i.requirements.flatMap(requirementText), '');
   out.push(`Overall: ${t.totals.all} requirements: ${totals(t.totals)}`, '', ...notRead(t), ...cannot(t));
