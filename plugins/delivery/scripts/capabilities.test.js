@@ -797,6 +797,73 @@ test('shares data: who reads what the changed functions write, by the name and b
   assert.match(run(fx.dir, 'impact', '--by-capability', '--diff', fx.base, head).out, /7\. Uses it through[^\n]*\n8\. Shares data with it, no call between them \(1\)\n {3}count: count\n {6}table baskets: shop\/src\/pay\/note\.js:23 \(row\) writes, shop\/src\/count\.js:2 \(count\) reads\n9\. /);
 });
 
+// three more readers of the table of baskets: with a claim on each, five capabilities of nine use it, over the limit
+const READERS = () => Object.fromEntries(['a', 'b', 'c'].map((n) => [`shop/src/${n}-read.js`, `function ${n}(db) {\n  return db.all('SELECT id FROM baskets');\n}\nmodule.exports = { ${n} };\n`]));
+const claimed = (r) => { for (const [n, id] of [['a', 'sums'], ['b', 'when'], ['c', 'graph']]) r.capabilities.find((x) => x.id === id).anchors.push(`shop/src/${n}-read.js`); };
+const BASKETS = { name: 'table baskets', capabilities: ['pay', 'sums', 'when', 'graph', 'count'] };
+const WIDE_TITLE = 'Widely shared data, which ties nobody and is in no count above';
+const writes = (t) => t.replace('VALUES (1)', 'VALUES (2)');
+const diffOf = (files, change) => { const fx = repo(files); const head = fx.commit(change); const args = ['impact', '--by-capability', '--diff', fx.base, head]; return { fx, args, j: json(fx.dir, ...args), out: run(fx.dir, ...args).out }; };
+
+test('widely shared data: a claim that takes a name over the limit leaves a line, with the name and the count, not silence', () => {
+  const under = diffOf(DATA(READERS()), { [NOTE]: writes });
+  assert.deepEqual([ids(under.j.sharesData), under.j.widelyShared], [['count'], []]);
+  assert.ok(!under.out.includes(WIDE_TITLE), 'nothing is said where no data is widely shared');
+  assert.match(under.out, /data the change writes that too many capabilities name to tell who reads it: 0\n/);
+
+  const over = diffOf(DATA(READERS(), claimed), { [NOTE]: writes });
+  assert.deepEqual([over.j.sharesData, over.j.restsOn, over.j.widelyShared], [[], [], [BASKETS]], 'in --json the full list; it is no tie');
+  assert.ok(over.out.includes(`${WIDE_TITLE} (1)\n   table baskets: used by 5 capabilities (--all names them)\n`), over.out);
+  assert.match(over.out, /: 1 of 9 capabilities changed, 0 more may rest on it, 0 more share data or a file with it,/);
+  assert.match(over.out, /6\. Uses it, one step \(0\): none\n[\s\S]*8\. Shares data with it, no call between them \(0\): none\n/);
+  assert.ok(run(over.fx.dir, ...over.args, '--all').out.includes('   table baskets: used by 5 capabilities: pay, sums, when, graph, count\n'));
+});
+
+test('widely shared data: the line stands wherever a touched capability uses the data, and in every form', () => {
+  const fx = repo(DATA(READERS(), claimed));
+  // the change edits a reader only
+  const head = fx.commit({ 'shop/src/count.js': (t) => t.replace('SELECT id', 'SELECT  id') });
+  assert.deepEqual(json(fx.dir, 'impact', '--by-capability', '--diff', fx.base, head).widelyShared, [BASKETS]);
+  // a list of files, and a story: the capability may be changed
+  assert.deepEqual(json(fx.dir, 'impact', '--by-capability', 'src/count.js').widelyShared, [BASKETS]);
+  const story = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cap-story-')), 's.md');
+  fs.writeFileSync(story, '## Files and modules\n\n| File | Action |\n| :-- | :-- |\n| `src/count.js` | modify |\n');
+  assert.deepEqual(json(fx.dir, 'impact', '--by-capability', '--story', story).widelyShared, [BASKETS]);
+  // a capability that does not use it is told nothing of it
+  assert.deepEqual(json(fx.dir, 'impact', '--by-capability', 'src/print.js').widelyShared, []);
+});
+
+test('widely shared data in relations: named with its count, all who use it on request, and no tie', () => {
+  const fx = repo(DATA(READERS(), claimed));
+  const r = json(fx.dir, 'relations');
+  assert.deepEqual(r.widelyShared, [BASKETS]);
+  const plain = json(repo(DATA(READERS())).dir, 'relations');
+  assert.deepEqual([plain.widelyShared, r.ties], [[], plain.ties]);
+  assert.ok(run(fx.dir, 'relations').out.includes('Widely shared data, which ties nobody (1)\n   table baskets: used by 5 capabilities (--all names them)\n'));
+  assert.ok(run(fx.dir, 'relations', '--all').out.includes('   table baskets: used by 5 capabilities: pay, sums, when, graph, count\n'));
+  assert.doesNotMatch(run(repo().dir, 'relations').out, /Widely shared data/);
+});
+
+test('impact by capability says which ties the tool does not find', () => {
+  const fx = repo();
+  const { out } = run(fx.dir, 'impact', '--by-capability', 'src/refund.js');
+  assert.match(out, /not found by the tool: a tie through data or settings that no code names, and a tie through a file that is loaded while none of the edited functions is used\n/);
+});
+
+test("this plugin's own list: a function claimed for one capability more stays with the one that had it", () => {
+  const root = path.join(__dirname, '..');
+  const reg = JSON.parse(fs.readFileSync(path.join(root, '.delivery', 'features.json'), 'utf8'));
+  const cmp = require('./lib/capabilities.js').compile({ reg, root: 'plugins/delivery/' });
+  for (const [file, fns, owners] of [
+    ['scripts/plan.js', ['productsOf', 'buildingLine'], ['daily-briefing', 'what-is-being-built']],
+    ['scripts/lib/role-watch.js', ['prsOf', 'read'], ['next-work', 'stalled-work-is-woken']],
+    ['scripts/lib/release-record.js', ['tellOutside'], ['change-from-outside', 'teams-on-one-version']],
+  ]) for (const fn of fns) {
+    assert.match(fs.readFileSync(path.join(root, file), 'utf8'), new RegExp(`^(?:async )?function ${fn}\\(`, 'm'), `${file} has ${fn}`);
+    assert.deepEqual(cmp.place(`plugins/delivery/${file}`).of({ names: [fn] }).sort(), owners, `${file}#${fn}`);
+  }
+});
+
 test('a proving tool that the product uses at run time: its users rest on it, and the whole suite is asked as before', () => {
   const RUN = 'shop/test/run-all.js';
   const files = () => ({ ...FILES(), [RUN]: 'function all() {\n  return 1;\n}\nfunction one() {\n  return 2;\n}\nmodule.exports = { all, one };\n', 'shop/test/other.js': `${REQ}('./run-all.js').all();\n`,

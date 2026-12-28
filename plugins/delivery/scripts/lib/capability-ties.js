@@ -10,7 +10,7 @@ const D = require('./data-names.js');
 const N = require('./code-names.js');
 const U = require('./code-uses.js');
 
-// a name of data that more capabilities use than this ties nobody to anybody: it is counted under "not seen"
+// a name of data that more capabilities use than this ties nobody to anybody: it is told in a line of its own, never in silence
 const WIDEST = 8;
 const STEPS = 5; // how often a path is handed on before somebody opens it
 const word = (w) => new RegExp(`(?<![\\w$.])${w.replace(/\$/g, '\\$')}(?![\\w$])`);
@@ -53,6 +53,10 @@ function ties({ head, look, where, isTest, capabilities }) {
     return read;
   };
 
+  const usersOf = (key) => [...new Set((data().byName.get(key) || []).flatMap((x) => x.owners))];
+  // The names too widely used to tie anybody, of those `want` asks for: [{ name, capabilities: who uses it }]
+  const widely = (want = () => true) => [...data().byName.keys()].sort().map((name) => ({ name, capabilities: usersOf(name) })).filter((x) => x.capabilities.length > widest && want(x));
+
   // The capabilities that read what the changed functions of file p write: calls tie(owner, how) for each, and returns
   // the names too widely used to tell. sides: [[units of the file, whether a line of it changed], ...]; cu: its changed
   // functions. A field or a kind of record counts where its own line changed; a file, a folder or a table where the
@@ -66,8 +70,8 @@ function ties({ head, look, where, isTest, capabilities }) {
     }
     for (const u of cu.reached) if (u.names.length) for (const x of byUnit.get(idOf(p, u)) || []) if (isStore(x.key) && x.dir !== 'read') say(u, x);
     for (const [key, from] of said) {
-      const l = byName.get(key) || []; const users = new Set(l.flatMap((x) => x.owners)).size;
-      if (users > widest) { wide.push(`${key} (${users} capabilities)`); continue; }
+      const l = byName.get(key) || [];
+      if (usersOf(key).length > widest) { wide.push(key); continue; }
       const file = /^(?:file|folder) /.test(key);
       for (const x of l) {
         if (file ? x.dir !== 'read' : x.dir === 'write') continue;
@@ -124,7 +128,7 @@ function ties({ head, look, where, isTest, capabilities }) {
     if (first >= 0) for (const x of steps.slice(first + 1)) if (isFunction(x)) add('then', steps[first], x);
   };
 
-  return { shares, sameFile, namers, files: mine };
+  return { shares, sameFile, namers, widely, files: mine };
 }
 
 module.exports = { ties, WIDEST };

@@ -111,10 +111,11 @@ accounts for, when that is not the folder that holds `.delivery/`.
   command this change makes; any other change of that list is a change of the lane rule), only their tests changed, named by
   the changed words of a shared brief, shared ground, the proving tools. Then what is **possible**, because it uses what
   was edited: straight, or through shared ground; because it reads data that the change writes, with the shared name; or
-  because it stands in the same file as a changed dispatcher. Then what was not seen. Of a story or a list of files
+  because it stands in the same file as a changed dispatcher. Then widely shared data, which too many capabilities use for
+  it to tie anybody: a line for each name, with `--all` naming who uses it. Then what was not seen. Of a story or a list of files
   nothing is certain, as it names files and not lines: read "may be changed" and "at most" as they stand, and never tell
   them as what will change. `capabilities: <id>, ...` at a story's head, or `file.js#fn` for a path, says it more closely.
-- `node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js relations` — which capability rests on which.
+- `node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js relations` — which capability rests on which, and the widely shared data.
 - `node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js retire --by-capability <capability-id>` — what taking it out comes to. Only
   running code of something that stays holds a file. A: what goes. B: the lines to edit, by file and line, in texts, tests
   and lists that only name it; one that tells an agent to run it is marked so, as with it gone nobody is told to. Its tests
@@ -130,7 +131,9 @@ that code relies on; many will not. **Shares data** and **in the same file** are
 by function where that can be told, else by the whole file. On merges it was not tuned on it found about 97 in 100 of
 what a change altered and about 4 in 5 of what it could break one step away, and about 4 in 10 of its names for this
 plugin were beyond what a careful reader found. So never say that nothing is affected because it names nothing. "At least" before the count means that some changed file
-belongs to nobody. Quote **Not seen** with the rest: it says what the answer does not cover, and who names a
+belongs to nobody. A line of **widely shared data** is no tie and no all-clear: check whether the change alters what that data holds.
+The tool does not find a tie through data or settings that no code names, nor one through a file that is loaded while
+none of the edited functions is used. Quote **Not seen** with the rest: it says what the answer does not cover, and who names a
 changed file or may load it without being told whether it uses it: look at those lines. "This product has no list
 of capabilities" means that nothing can be said, never that nothing is affected: write the list first.
 

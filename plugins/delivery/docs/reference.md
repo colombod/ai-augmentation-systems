@@ -1031,17 +1031,22 @@ is one knot, every change then reaches the same features. The map by capability 
        reads, told by the name both hold, with file and line on each side. The names are tables and series of a query, the
        `kind` or `type` of a record, fields written with an underscore, data files, and folders under a dot folder. A
        field and a kind count where their own line changed. A name that more than eight capabilities hold, or half of all,
-       ties nobody: it is counted under "not seen". JavaScript and TypeScript only.
+       ties nobody: it is told apart, as widely shared data (below). JavaScript and TypeScript only.
     9. **In the same file**, not changed itself and the weakest sign: what a changed `main` or dispatcher runs, what a
        program it starts by a path holds, the tools that share a server's changed part, and what `main` runs after the
        changed function.
+  - **Widely shared data**, a line for each name, where a capability that the change touches writes or reads it, or
+    the change writes it: the name and how many capabilities use it, with all of them under `--all` (in `--json` always,
+    `widelyShared`). It is no tie: none of these capabilities is counted or listed for it. A list that grows can push a
+    name over the limit; the line then stands where ties stood.
   - 10. **Not seen**, always: files nobody claims (the count above is then "at least"), briefs that name no command, files
     whose functions cannot be told, services whose program cannot be read, data too many capabilities name, who names a
     changed file or may load it and is no tie above (an import by an alias or by the name of the package it stands in, a page's
     script, a word, its folder), "not told whether it uses it", with file and line, and once for the answer who may load
     a changed file by a path made at run time, files too large to read by function
     (more than 3,000 parts), mistakes in the list, and what is never read: programs started by a string, what a changed prompt makes an agent do, and data under a name made at run
-    time.
+    time. The answer also says that it does not find a tie through data or settings that no code names, nor one through
+    a file that is loaded while none of the edited functions is used.
 
   **A story or a list of files names files, not lines**, so nothing in the answer is certain, and it says so: each
   capability with a part in one of the files is listed as "may be changed", and who uses any part of them as "at most",
@@ -1067,7 +1072,8 @@ is one knot, every change then reaches the same features. The map by capability 
 
   A diff is read with the list at its base, so that a change cannot take a file out of its own answer; what the change adds
   is read with the list at its head. The answer names both commits.
-- **`map.js relations`** says which capability rests on which, one step, and how many use each shared file.
+- **`map.js relations`** says which capability rests on which, one step, and how many use each shared file. It names the
+  widely shared data too, a line each, with all who use it under `--all`.
 - **`map.js retire --by-capability <id>`** says what taking a capability out comes to, at a named commit. One rule: a file
   is held only by **running code of something that stays**. Its own files and tests do not hold it, and neither does a
   text, a test or a list that only names it: each of those is a line to edit. In a file of settings (JSON, YAML, TOML) a

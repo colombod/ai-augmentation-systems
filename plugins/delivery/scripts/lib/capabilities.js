@@ -244,6 +244,8 @@ function namedIn(text, map, where) {
   return out;
 }
 
+// the two kinds of tie that are known to be missed, said with every answer about a change
+const NOT_FOUND = 'not found by the tool: a tie through data or settings that no code names, and a tie through a file that is loaded while none of the edited functions is used';
 const STANDING = 'never read: sessions, hooks and programs started by a command in a text or a string; what a changed prompt makes an agent do; data one part writes and another reads where the name is made at run time or the language is not JavaScript or TypeScript; programs started by a path made at run time; other repositories';
 // how often it was right, on merges it was not tuned on (docs/reference.md, The map by capability)
 const MEASURED = ['measured on merges of two products it was not tuned on, against a careful reading by hand: it found about 97 in 100 of what a change altered (34 of 35) and about 4 in 5 of what it could break one step away (59 of 73); about 4 in 10 of the names it gave for the delivery plugin were beyond what the reader found (44 of 117), 2 in 10 for the other product (9 of 46)',
@@ -491,6 +493,10 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
   const order = [...caps.keys()];
   const sorted = (m, f) => [...m].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])).map(([id, v]) => one(id, f(v)));
   const direct = new Set(changed.keys());
+  // data too widely used to tie anybody: what the change writes, and what a capability it touches writes or reads
+  const widelyShared = ties.widely((x) => r.wide.has(x.name) || x.capabilities.some((id) => direct.has(id)))
+    .map((x) => ({ name: x.name, capabilities: order.filter((id) => x.capabilities.includes(id)) }));
+  const written = widelyShared.filter((x) => r.wide.has(x.name)).map((x) => `${x.name} (${x.capabilities.length} capabilities)`);
   // edited for certain where one file of it is in the diff; what only a story or a list of files names may be changed
   const edited = (l) => l.some((x) => !plan.has(x.file));
   const row = (l) => ({ files: l.map((x) => x.file), functions: Object.fromEntries(l.filter((x) => x.fns.length).map((x) => [x.file, x.fns])), unsure: l.filter((x) => x.unsure).map((x) => x.file), ...(l.some((x) => x.grants) ? { grants: l.flatMap((x) => x.grants || []) } : {}) });
@@ -508,14 +514,15 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
     restsOn: sorted(new Map([...rests].filter(([id]) => !direct.has(id))), (by) => ({ straight: by.some((x) => !x.through), by: [...by.filter((x) => !x.through), ...by.filter((x) => x.through)] })),
     sharesData: sorted(new Map([...shares].filter(([id]) => !direct.has(id) && !rests.has(id))), (by) => ({ by })),
     sameFile: sorted(new Map([...sames].filter(([id]) => !direct.has(id) && !rests.has(id) && !shares.has(id))), (by) => ({ by })),
+    widelyShared,
     capabilities: caps.size,
     atLeast: r.unclaimed.length > 0,
     notSeen: {
-      unclaimed: r.unclaimed, briefsNamingNothing: r.briefs, readWhole: r.whole, services: r.services, wideData: [...r.wide].sort(), mayUse, mayLoad: [...mayLoad.values()].sort((a, b) => a.blind - b.blind || (b.owners.length > 0) - (a.owners.length > 0)).map(({ blind, paths, ...x }) => ({ ...x, paths: every ? paths : paths.slice(0, 1), ...(every || paths.length < 2 ? {} : { others: paths.length - 1 }) })), unsearched: head.unread().left, tooLarge: [...lookHead.large].sort(), sharedUsers: [...r.sharedUsers].filter((f) => !r.shared.includes(f)).sort(),
+      unclaimed: r.unclaimed, briefsNamingNothing: r.briefs, readWhole: r.whole, services: r.services, wideData: written, mayUse, mayLoad: [...mayLoad.values()].sort((a, b) => a.blind - b.blind || (b.owners.length > 0) - (a.owners.length > 0)).map(({ blind, paths, ...x }) => ({ ...x, paths: every ? paths : paths.slice(0, 1), ...(every || paths.length < 2 ? {} : { others: paths.length - 1 }) })), unsearched: head.unread().left, tooLarge: [...lookHead.large].sort(), sharedUsers: [...r.sharedUsers].filter((f) => !r.shared.includes(f)).sort(),
       commentsOnly: r.comments, documents: r.none, planned: r.planned, ambiguous, outside: r.outside,
       problems: [...new Set(Object.values(at).filter(Boolean).flatMap((x) => x.problems))],
       registers: [...new Set(Object.values(at).filter(Boolean).flatMap((x) => x.others || []))],
-      always: STANDING, measured: MEASURED,
+      notFound: NOT_FOUND, always: STANDING, measured: MEASURED,
     },
   };
   // the tests of every tier; the proving tools changed: all of them
@@ -580,7 +587,10 @@ function relations(map, cmp) {
     }
   }
   const all = [...ties].map(([k, by]) => { const [id, on] = k.split('\0'); return { id, on, by }; });
+  const widelyShared = T.ties({ head: map, look, where: (f) => place.get(f), isTest, capabilities: cmp.caps.length }).widely()
+    .map((x) => ({ name: x.name, capabilities: cmp.caps.map((c) => c.id).filter((id) => x.capabilities.includes(id)) }));
   return {
+    widelyShared,
     sha: map.sha, draft: cmp.draft, capabilities: cmp.caps.map((c) => ({ id: c.id, name: c.name, restsOn: all.filter((t) => t.id === c.id).map((t) => t.on), under: all.filter((t) => t.on === c.id).map((t) => t.id) })),
     ties: all,
     mutual: all.filter((t) => t.id < t.on && ties.has(`${t.on}\0${t.id}`)).map((t) => [t.id, t.on]),
@@ -695,6 +705,9 @@ function idsIn(text, all) {
   return uniq(all).filter((id) => words.has(id));
 }
 
+// data too widely used to tie anybody, a line for each name
+const widelyText = (title, l, all) => (l.length ? `${title} (${l.length})\n${l.map((x) => `   ${x.name}: used by ${x.capabilities.length} capabilities${all ? `: ${x.capabilities.join(', ')}` : ' (--all names them)'}\n`).join('')}` : '');
+
 const listLine = (x) => `List: ${x.register || x.where}${x.draft ? `\nThe list is a DRAFT: ${x.draft}` : ''}\n${offMainText(x.offMain)}`;
 
 function surveyText(s, h, all) {
@@ -764,6 +777,7 @@ function impactText(r, all) {
   tier('7. Uses it through shared ground, not followed further', r.restsOn.filter((x) => !x.straight), (x) => cap(x, cut(x.by.map(tie), 3)));
   tier('8. Shares data with it, no call between them', r.sharesData, (x) => cap(x, cut(x.by.map(shared), 3)));
   tier('9. In the same file, not changed itself', r.sameFile, (x) => cap(x, cut(x.by.map(beside), 3)));
+  t += widelyText('Widely shared data, which ties nobody and is in no count above', r.widelyShared, all);
   t += `Tests of all these: ${r.tests.whole ? `the whole suite (${r.tests.of} test files), as the proving tools ${only ? 'are named' : 'changed'}` : `${r.tests.files.length} of ${r.tests.of} test files`}\n`;
   const s = r.notSeen;
   t += '10. Not seen\n';
@@ -772,7 +786,8 @@ function impactText(r, all) {
   line('changed shared briefs that name no command, so what they change is not known', s.briefsNamingNothing);
   line('files whose changed functions cannot be told, taken whole', s.readWhole);
   line('what runs in the services a changed file declares or starts', s.services);
-  line('data the change writes that too many capabilities name to tell who reads it', s.wideData);
+  // where there is such data, it has its own lines above
+  if (!s.wideData.length) line('data the change writes that too many capabilities name to tell who reads it', s.wideData);
   line('shared files that use what changed, followed one step', s.sharedUsers);
   line('files where only comments or layout changed', s.commentsOnly);
   line('files that cannot be searched for a name', s.unsearched);
@@ -787,7 +802,7 @@ function impactText(r, all) {
   if (s.problems.length) line('wrong in the list itself', s.problems);
   if (s.registers.length) line('other registers in this repository, not read', s.registers);
   if (plan) t += '   an answer for a plan was not measured: what follows is of merges, by their changed lines\n';
-  t += [s.always, ...s.measured].map((x) => `   ${x}\n`).join('');
+  t += [s.notFound, s.always, ...s.measured].map((x) => `   ${x}\n`).join('');
   return t;
 }
 
@@ -801,6 +816,7 @@ function relationsText(r, h, all) {
   t += `On each other: ${r.mutual.map((m) => m.join(' and ')).join('; ') || 'none'}\n`;
   t += `No tie either way: ${r.capabilities.filter((c) => !c.restsOn.length && !c.under.length).map((c) => c.id).join(', ') || 'none'}\n`;
   t += `Shared ground, by how many capabilities use it directly: ${r.shared.map((x) => `${x.file} (${x.capabilities.length})`).join(', ') || 'none'}\n`;
+  t += widelyText('Widely shared data, which ties nobody', r.widelyShared, all);
   t += `Not seen: ${STANDING}\n`;
   return t;
 }
