@@ -255,6 +255,18 @@ function pointsOf(q, isReq) {
   return { ...out, points: out.points.map(({ id, text, line }) => ({ id, text, line })) };
 }
 
+// A held line that begins with a date, right under a line of text, may only be the rest of that sentence. The text alone
+// cannot tell that from a point, so the line stays held and the note about it (lib/trace.js) says how to clear it.
+const MONTH = '(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)';
+const DAY = '(?:3[01]|[12]\\d|0?[1-9])';
+const DATED = new RegExp(`^\\s*${DAY}(?:\\s?[–-]\\s?${DAY})?\\s+${MONTH}(?![\\p{L}\\p{N}])`, 'u');
+function datedUnderText(lines, n) {
+  const at = lines.findIndex((l) => l.n === n);
+  const [above, l] = [lines[at - 1], lines[at]];
+  const text = (x) => Boolean(x) && !x.code && x.heading === null && x.line.trim() !== '' && !x.line.trim().startsWith('|');
+  return text(l) && text(above) && above.n === n - 1 && DATED.test(l.line);
+}
+
 // ---------- the requirements ----------
 
 const LIST = '^\\s*(?:[-*+]|\\d+[.)])\\s+(?:\\[[ xX]\\]\\s+)?';
@@ -276,8 +288,8 @@ const single = (text) => { const m = LEAD.exec(String(text).replace(/^[\s`*_]+/,
 // Requirement; a list line "- `FR-1` — text"; a heading "### F1. Title". names: the other initiatives, whose ids written
 // "name/FR-1" are not this plan's.
 // -> { reqs: [{ id, text, line, points: [{ id, text, line }], again?, also?: [{ text, line }], second?: [{ text, line }],
-//      delivered? }], parts: Map part id -> its requirement, unread: [{ id, line, why, text }], others: { prefix: lines },
-//      prefixes: Set }
+//      delivered?, wrap? }], parts: Map part id -> its requirement, unread: [{ id, line, why, text }], others: { prefix: lines },
+//      prefixes: Set, blocks: Map id -> all the words the plan writes under it }
 function requirementsOf(text, { names = [] } = {}) {
   const lines = linesOf(text);
   const first = readPlan(lines, new Set(['FR', 'NFR']), names);
@@ -306,12 +318,13 @@ function readPlan(all, prefixes, names) {
     const rows = [];
     rowOf.set(t.at, rows);
     for (const r of t.rows) {
+      const own = r.was || r.line;
       const id = spelled(bare(r.cells[idAt]));
       used.add(r.n); rowOf.set(r.n, rows);
       const rest = r.cells.filter((c, i) => i !== idAt && i !== textAt);
-      const more = { n: r.n, line: '', heading: null, more: true };
+      const more = { n: r.n, line: '', was: own, heading: null, more: true };
       if (r.not) used.delete(r.n);
-      else if (new RegExp(`^(?:${BASE})$`).test(id)) rows.push(forms.table[forms.table.push({ id, text: bare(r.cells[textAt]), line: r.n, words: r.cells[textAt] || '', lines: rest.some((c) => listed(c) || /^\W*(?:\d{1,2}|[A-Za-z])[.):]\s/.test(plainOf(c))) ? [more] : [] }) - 1]);
+      else if (new RegExp(`^(?:${BASE})$`).test(id)) rows.push(forms.table[forms.table.push({ id, text: bare(r.cells[textAt]), line: r.n, own, words: r.cells[textAt] || '', lines: rest.some((c) => listed(c) || /^\W*(?:\d{1,2}|[A-Za-z])[.):]\s/.test(plainOf(c))) ? [more] : [] }) - 1]);
       else {
         // a row with no id, or a number for one, goes on with the requirement above it
         if (rows.length) rows[rows.length - 1].lines.push(more);
@@ -368,6 +381,8 @@ function readPlan(all, prefixes, names) {
   const isReq = (id, itself) => ids.has(canon(id)) || (!itself && uses.has(prefixOf(id)));
   const read = new Set(uses);
   const reqs = new Map(); // by the key of the id
+  const starts = new Set([...forms.list.map((q) => q.line), ...rowOf.keys()]); // the lines another definition begins on
+  const blocks = new Map(); // id -> all the plan writes under it, for a tie to hold on to
   const same = (a, b) => [a, b].map((x) => x.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()).reduce((x, y) => x === y);
   for (const [form, list] of [['table', forms.table], ['heading', forms.heading], ['list', forms.list], ['loose', forms.loose]]) {
     const inForm = new Set();
@@ -387,6 +402,7 @@ function readPlan(all, prefixes, names) {
         if (q.delivered) kept.delivered = true;
       }
       inForm.add((kept || q).id);
+      if (form !== 'loose' || q.text) blocks.set((kept || q).id, bare(`${blocks.get((kept || q).id) || ''} ${blockOf(form, q, all, starts)}`));
     }
   }
   // Every id of a prefix this plan uses, wherever it stands and however it is written, and every line that begins with an
@@ -452,8 +468,23 @@ function readPlan(all, prefixes, names) {
       if ([...columns.values()].some((c) => [...c].some((m) => next(m).some((x) => c.has(x))))) reqs.get(key).again = reqs.get(key).again || of[0].n;
     }
   }
+  for (const q of list) if (q.again && datedUnderText(seen, q.again)) q.wrap = true;
   if (lines.unclosed) unread.push({ id: null, line: lines.unclosed, text: '', why: 'a code block that is never closed: nothing after this line is read' });
-  return { reqs: list.sort((a, b) => byId(a.id, b.id)), parts, unread: unread.sort((a, b) => a.line - b.line || byId(String(a.key || a.id), String(b.key || b.id))), others, prefixes: read };
+  return { reqs: list.sort((a, b) => byId(a.id, b.id)), parts, unread: unread.sort((a, b) => a.line - b.line || byId(String(a.key || a.id), String(b.key || b.id))), others, prefixes: read, blocks };
+}
+// Everything a definition says, by the lines of the plan as they stand and not by how they are read, since a line under it
+// may read as a requirement of its own ("- AC-1: as CSV"): from a heading to the next one of its level or a higher one; from
+// a list line to the next definition that is not indented under it, or the next heading; a table's whole row, with the
+// rows that go on with it; a paragraph to its end.
+function blockOf(form, q, all, starts) {
+  if (form === 'table') return [q.own, ...q.lines.filter((l) => !l.apart).map((l) => l.was)].join('\n');
+  const at = all.findIndex((l) => l.n === q.line);
+  const indent = (l) => /^\s*/.exec(l.line)[0].replace(/\t/g, '    ').length;
+  const ends = (l) => !l.code && (form === 'heading' ? l.heading !== null && l.level <= q.level
+    : l.heading !== null || (form === 'list' ? starts.has(l.n) && indent(l) <= indent(all[at]) : !l.line.trim()));
+  const rest = all.slice(at + 1);
+  const end = rest.findIndex(ends);
+  return [all[at], ...(end < 0 ? rest : rest.slice(0, end))].map((l) => l.line).join('\n');
 }
 
 // What the plan itself says is not done: a line of such a section that begins with the ids, or a table row whose first

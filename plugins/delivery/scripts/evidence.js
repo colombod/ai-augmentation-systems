@@ -6,6 +6,9 @@
 //   evidence.js state <bead> merged --pr <n> [--sha <its commit, where no merge is recorded>] | deployed --sha <sha> [--version <what the surface shows>]
 //   evidence.js waive <bead> --criterion <n> --record <dec-...> --risk '<risk accepted>'
 //   evidence.js cut <bead> --record <dec-...> --reason '<why the story is not delivered>'
+//   evidence.js tie <bead> --requirement <initiative/id> --criterion <n[,n]> --reason '<why>'   finished work met a requirement
+//               its story does not name: said afterwards, read by trace.js alone; no story, scope or check changes
+//   evidence.js untie <bead> --requirement <initiative/id> --reason '<why>'                      takes that back
 //   evidence.js list <bead> | evidence.js check <bead>       read only
 //   evidence.js sprint-line [<item>]      the line the owner has not been told yet (lib/sprint-line.js); after closing an item
 //   evidence.js told [<item> ...] [--merged <item>,...] [--ended <item>,...]   that line was sent
@@ -13,7 +16,7 @@
 // writer's role (from the session marker), actor, time and the criterion's own hash. Writes need a
 // role session: rows by the Delivery Manager, or by a Reality Checker through reality-check.js run-record
 // (which checks the version on screen and the capture first), never by an author of the story;
-// states, waivers and cuts by the Delivery Manager. A row whose surface or observed tuple
+// states, waivers and cuts by the Delivery Manager; ties by the Product Manager or the Delivery Manager. A row whose surface or observed tuple
 // (--host/--app/--mode override the declared one) differs from the story's is kept as a side arm (D2);
 // one on another sha than the deployed one is a side arm (D3). When every criterion has a counting row
 // the bead gets state-verified. Exit codes: 0 done; 1 refused; 2 usage.
@@ -21,8 +24,8 @@ const G = require('./lib/gates.js');
 const { tupleOf, sameTuple, describe, TUPLE } = require('./lib/surface.js');
 const { whoAmI, gateInputs, writerProblem, recordChecker, EVIDENCE_WRITERS } = require('./lib/gate-context.js');
 
-const USAGE = 'usage: evidence.js add <bead> --criterion <n> --result pass|fail --surface <id> --sha <sha> [--run <ref>] | state <bead> merged --pr <n> [--sha <sha>] | state <bead> deployed --sha <sha> [--version <v>] | waive <bead> --criterion <n> --record <dec-...> --risk <text> | cut <bead> --record <dec-...> --reason <text> | list <bead> | check <bead> | sprint-line [<item>] | told [<item> ...] [--merged <item>,...] [--ended <item>,...]';
-const VALUE = ['--criterion', '--result', '--surface', '--sha', '--run', '--pr', '--record', '--risk', '--reason', '--project', '--host', '--app', '--mode', '--install-artifact', '--version', '--ended', '--merged'];
+const USAGE = 'usage: evidence.js add <bead> --criterion <n> --result pass|fail --surface <id> --sha <sha> [--run <ref>] | state <bead> merged --pr <n> [--sha <sha>] | state <bead> deployed --sha <sha> [--version <v>] | waive <bead> --criterion <n> --record <dec-...> --risk <text> | cut <bead> --record <dec-...> --reason <text> | tie <bead> --requirement <initiative/id> --criterion <n[,n]> --reason <text> | untie <bead> --requirement <initiative/id> --reason <text> | list <bead> | check <bead> | sprint-line [<item>] | told [<item> ...] [--merged <item>,...] [--ended <item>,...]';
+const VALUE = ['--criterion', '--result', '--surface', '--sha', '--run', '--pr', '--record', '--risk', '--reason', '--project', '--host', '--app', '--mode', '--install-artifact', '--version', '--ended', '--merged', '--requirement'];
 
 function parse(argv) {
   const out = { _: [] };
@@ -72,6 +75,33 @@ function record(store, root, id, row, recorded) {
   store.update(id, { metadata: { ...(fresh.bead.metadata || {}), evidence_head: full.head } });
   return full;
 }
+// The same for a tie. Where the tracker did not take the new head, the row is taken out again, so that the pass rows beside
+// it go on counting: { full } or { undone: why }. unsure: whether the tracker took it cannot be read, so the row stays.
+function recordTie(store, root, id, row, recorded) {
+  const B = require('./lib/bd.js');
+  const fs = require('fs');
+  const full = G.appendEvidence(root, id, row, { recorded });
+  const undo = (why) => {
+    const file = G.evidenceFile(root, id);
+    const line = `${JSON.stringify(full)}\n`;
+    return require('./lib/lock.js').withLock(`${file}.lock`, () => {
+      const text = fs.readFileSync(file, 'utf8');
+      if (!text.endsWith(line)) return { full, unsure: why };
+      if (text === line) fs.rmSync(file); else fs.truncateSync(file, Buffer.byteLength(text) - Buffer.byteLength(line));
+      return { undone: why };
+    }, { strict: true, waitMs: 2000 });
+  };
+  const fresh = B.lookupBead(store, id);
+  if (!fresh.bead) return undo(B.lookupProblem(id, fresh));
+  try { store.update(id, { metadata: { ...(fresh.bead.metadata || {}), evidence_head: full.head } }); } catch (err) {
+    const why = `the tracker did not take it: ${String(err.message).split('\n')[0]}`;
+    const back = B.lookupBead(store, id);
+    if (!back.bead) return { full, unsure: why };
+    const head = (back.bead.metadata || {}).evidence_head;
+    if (!head || head.hash !== full.head.hash) return undo(why);
+  }
+  return { full };
+}
 const headNote = (row) => (row.headProblem ? `\n${row.headProblem}` : '');
 
 // state-verified follows the rows: set when every criterion counts, removed when they no longer do
@@ -115,6 +145,40 @@ function citedRecord(who, bead, record, verifyRecord, store) {
   return { whose: C.whose(r) };
 }
 
+// Finished work tied to a requirement of a plan that its story does not name, or taken back. The row says who made it and
+// when; lib/trace.js alone reads it, and judges it here before it is written as it does at each reading after.
+function tie(cmd, a, { who, store, bead, inp, by, actor, at, verifyRecord }) {
+  const T = require('./lib/trace.js');
+  const id = bead.id;
+  const reason = T.oneLine(a.reason);
+  const requirement = String(a.requirement || '').trim();
+  if (!/^[a-z0-9][a-z0-9-]*\/\S+$/.test(requirement)) return badFlag(`--requirement must name a requirement, or one point of it, with its initiative, as vault/FR-1 or vault/F1.2 (${got(a.requirement)})`);
+  // a row beside a file that is on another machine, or was changed, would leave its rows without their proof
+  if (inp.evidenceProblem) return refuse(`nothing is added to the evidence of ${id}: ${inp.evidenceProblem}. Do it on the machine that holds the file.`);
+  // a label with no evidence behind it would get a recorded head from this row, which other machines take for the check
+  if ((bead.labels || []).includes(G.STATE.verified) && !(bead.metadata || {}).evidence_head) return refuse(`${id} is labelled verified and has no evidence: settle that first (evidence.js check ${id}).`);
+  const add = (row) => recordTie(store, who.root, id, { ...row, by, actor, at }, (bead.metadata || {}).evidence_head);
+  const failed = (r) => (r.undone ? refuse(`nothing is changed for ${id}: ${r.undone}. Run the same command again once the tracker answers.`)
+    : r.unsure ? refuse(`${r.full.id} is in the evidence file of ${id}, and whether the tracker recorded it is not known (${r.unsure}). Once the tracker answers, run evidence.js check ${id}: where it says that the file does not end at the recorded row, message the Delivery Manager; till then nothing of that file counts.`) : null);
+  if (cmd === 'untie') {
+    if (!reason) return badFlag("untie needs --reason '<why the tie is wrong>'");
+    if (!T.tiesOf(who.root, bead).ties.some((r) => r.requirement === requirement)) return refuse(`${id} is not tied to ${requirement}.`);
+    const r = add({ type: 'untie', requirement, reason });
+    return failed(r) || { code: 0, out: `${r.full.id}: ${id} is no longer tied to ${requirement}` };
+  }
+  if (!/^\d{1,3}(?:\s*[,+]\s*\d{1,3})*$/.test(String(a.criterion || '').trim())) return badFlag(`--criterion must name the criteria of ${id} that show the requirement is met, by number, as 1 or 1,3 (${got(a.criterion)})`);
+  if (!reason) return badFlag("tie needs --reason '<how those criteria show that the requirement is met>': it stands beside the tie wherever that is shown");
+  const criteria = String(a.criterion).split(/[,+]/).map((n) => ({ n: Number(n) }));
+  const { tied } = T.trace(who.root, { beads: store.list({ all: true }), team: who.team, verifyRecord, tie: { item: id, row: { requirement, criteria, reason, by, actor } } });
+  if (tied.why) return refuse(`${id} is not tied to ${requirement}: ${tied.why}.`);
+  const r = add({ type: 'tie', requirement, criteria: tied.row.criteria, words: tied.row.words, reason });
+  if (failed(r)) return failed(r);
+  const row = r.full;
+  return { code: 0, out: [`${row.id}: ${id} is tied to ${requirement} by criteria ${row.criteria.map((c) => c.n).join(', ')}, as said by ${actor}. The scope of its story is as it was. trace.js requirements shows it.`,
+    ...tied.said.map((c) => `  criterion ${c.n} says: "${c.text}"`), `Take it back with evidence.js untie where those words do not say what ${requirement} asks.`,
+    ...(tied.builder ? [`You built ${id}, so this is shown as the builder's and proves nothing until somebody else ties it.`] : []), ...(tied.unsure ? [`Who built ${id} is not recorded, so this goes no further than live.`] : [])].join('\n') };
+}
+
 // via: { by: 'reality-check', capture, observed_version, step_hash, run_steps, overrides } when reality-check.js run-record writes the row
 function main(argv, opts) {
   try { return run(argv, opts); } catch (err) { if (err.code === 'EVIDENCE_CHANGED') return refuse(err.message); throw err; }
@@ -137,7 +201,11 @@ function run(argv, { cwd = process.cwd(), env = process.env, bd, storeFor, now, 
   }
   // writes fail closed: the role comes from the session marker, and no marker means no write
   const reading = cmd === 'list' || cmd === 'check';
-  const wp = reading ? null : writerProblem(who, cmd === 'add' ? EVIDENCE_WRITERS : sprint ? ['delivery-lead', 'chief-of-staff'] : ['delivery-lead']);
+  const tying = cmd === 'tie' || cmd === 'untie';
+  if (tying && who.roleId && !require('./lib/trace.js').TIERS.includes(who.roleId)) return refuse(`a tie is made, or taken back, by the Product Manager or the Delivery Manager (this session is ${who.roleId}); message the Product Manager.`);
+  // a role session acts on its own project: a tie meant for the one it named is not written here in its place
+  if (tying && who.roleId && a.project && real(a.project) !== real(who.root)) return refuse(`--project ${a.project} was not used, and nothing is written: a role session ties work in its own project alone (${who.root}), not in a product that project serves. A role of that product makes the tie there.`);
+  const wp = reading ? null : tying && who.roleId ? null : writerProblem(who, cmd === 'add' ? EVIDENCE_WRITERS : sprint ? ['delivery-lead', 'chief-of-staff'] : ['delivery-lead']);
   if (wp) return refuse(wp);
   const store = bd || (storeFor || require('./lib/bd.js').makeBd)({ cwd: who.root });
   const at = now || new Date().toISOString();
@@ -169,6 +237,7 @@ function run(argv, { cwd = process.cwd(), env = process.env, bd, storeFor, now, 
 
   const by = who.roleId;
   const actor = who.actor || who.instance;
+  if (tying) return tie(cmd, a, { who, store, bead, inp, by, actor, at, verifyRecord });
   // the page for the owner follows a deploy mark and a changed verified mark; it never changes how the command ends
   const mapped = () => { const M = require('./lib/owner-map.js'); return M.said(M.update(who.root, { bd, team: who.team, env, now: at, verifyRecord })); };
 
@@ -186,7 +255,10 @@ function run(argv, { cwd = process.cwd(), env = process.env, bd, storeFor, now, 
       const sha = a.sha || row.merge_commit || row.head;
       if (!sha) return refuse(`${id} is not marked merged: no merge of pull request ${n} is recorded, so its commit is not known. Record the merge (merge-gate.js merged ${n}), or name the commit it put on the base (--sha <commit>).`);
       const again = String(m.merged_pr || '') === String(a.pr) && m.merged_at;
-      store.update(id, { addLabels: [G.STATE.merged], metadata: { ...m, merged_pr: a.pr, merged_sha: sha, merged_at: again ? m.merged_at : at } });
+      // the pull requests it was merged by before this one: who built them counts too (lib/trace.js buildersOf)
+      const last = String(m.merged_pr || '');
+      const before = last && (/(\d+)\/?$/.exec(last) || [])[1] !== n ? { merged_before: [...new Set([...(Array.isArray(m.merged_before) ? m.merged_before : []), last])] } : {};
+      store.update(id, { addLabels: [G.STATE.merged], metadata: { ...m, ...before, merged_pr: a.pr, merged_sha: sha, merged_at: again ? m.merged_at : at } });
       return { code: 0, out: `${id}: merged (${a.pr}), not verified` };
     }
     if (word === 'deployed' && !SHA.test(a.sha || '')) return SHA_FLAG(a.sha);

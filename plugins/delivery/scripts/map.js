@@ -24,8 +24,10 @@
 //       what would have no user left that we can read, what is named or perhaps loaded and must be
 //       checked first, what is still used and by whom, what it shares, and which capabilities would break (lib/capability-retire.js). It deletes nothing
 //   map.js relations [--repo <dir>] [--at <ref>] [--all] [--json]   which capability rests on which, one step
-//       These four are information: no gate reads them. --register <file> reads the list from that file and not
-//       from the commit, for a product or an old commit that has none of its own.
+//       These four are information: no gate reads them. The list is the product's own, in its .delivery/features.json
+//       at the commit; where it has none, the project's .delivery/capabilities.json beside the page, whose names are the
+//       page's rows (lib/capability-project.js): the project of --project <root>, else the role session's or the one
+//       this folder is in. --register <file> reads the list from that file instead of either.
 // Every answer names the 40-hex commit it was computed at. Exit codes: 0 done; 1 refused; 2 usage.
 const fs = require('fs');
 const path = require('path');
@@ -43,6 +45,7 @@ function parse(argv) {
     else if (a === '--by-capability') o.byCapability = true;
     else if (a === '--check') o.check = true;
     else if (a === '--register') { o.register = argv[++i]; if (!o.register || o.register.startsWith('--')) throw new Error('--register needs a file'); }
+    else if (a === '--project') { o.project = argv[++i]; if (!o.project || o.project.startsWith('--')) throw new Error('--project needs a folder'); }
     else if (a === '--story') o.story = argv[++i];
     else if (a === '--diff') { o.diff = [argv[++i]]; if (argv[i + 1] && !argv[i + 1].startsWith('--')) o.diff.push(argv[++i]); }
     else if (a.startsWith('--')) throw new Error(`unknown option ${a}`);
@@ -53,6 +56,8 @@ function parse(argv) {
   if (o.byCapability && o.cmd === 'retire' && o.paths.length !== 1) throw new Error('retire --by-capability needs one capability id (map.js capabilities lists them)');
   if (o.check && o.cmd !== 'capabilities') throw new Error('--check goes with capabilities');
   if (o.register && !o.capability) throw new Error('--register goes with capabilities, relations, impact --by-capability and retire --by-capability');
+  if (o.project && !o.capability) throw new Error('--project goes with capabilities, relations, impact --by-capability and retire --by-capability');
+  if (o.project && o.register) throw new Error('--register and --project each name a list: give one');
   return o;
 }
 
@@ -69,7 +74,7 @@ function storyPaths(text) {
     .map((m) => m[1]).filter((p) => !p.includes('...'));
 }
 
-function main(argv, { write = (s) => process.stdout.write(s) } = {}) {
+function main(argv, { write = (s) => process.stdout.write(s), cwd = process.cwd(), env = process.env } = {}) {
   let o;
   try { o = parse(argv); } catch (err) { write(`map.js: ${err.message}\n`); return 2; }
   if (!['features', 'impact', 'blind', 'retire', 'capabilities', 'relations'].includes(o.cmd)) {
@@ -79,7 +84,7 @@ function main(argv, { write = (s) => process.stdout.write(s) } = {}) {
   const repo = path.resolve(o.repo);
   if (o.capability) {
     const readText = (f) => { try { return fs.readFileSync(path.resolve(f), 'utf8'); } catch (err) { throw new Error(`cannot read ${f}`); } };
-    return require('./lib/capabilities.js').main(o, repo, write, { storyPaths, readText });
+    return require('./lib/capabilities.js').main(o, repo, write, { storyPaths, readText, cwd, env });
   }
   let map;
   try {

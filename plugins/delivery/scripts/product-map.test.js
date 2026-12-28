@@ -686,3 +686,13 @@ test('product map: an item and its count that Proof names are not lost beside a 
   run(stray.w);
   assert.deepEqual([shows(stray.w, 'Lend').proof, shows(stray.w, 'Lend').note], ['ex-a', 'ex-zz, 1 of 1; ex-b, 3 of 3']);
 });
+
+test('product map: a row\'s cap mark, with items or without, is left as written', () => {
+  const marked = [row('Import a collection', 'planned', '', '', 'ex-a; cap=import'), `${row('Lend a title', 'before the team', '', '', '')} <!-- items: ; cap=lend+share -->`, `${row('List the shelves', 'planned', '', '', '')} <!-- items: ; cap=list -->`];
+  const w = world({ rows: marked });
+  set(w, 'ex-a', mergedAt('2026-10-19T09:00:00Z'), 'merged');
+  assert.equal(run(w).ok, true);
+  assert.match(onMain(w), /<!-- items: ex-a; cap=import; m=\w+ -->/);
+  for (const line of marked.slice(1)) assert.ok(onMain(w).split('\n').includes(line), line);
+  assert.deepEqual(M.rowsOf(onMain(w)).map((r) => [r.feature, r.items, r.caps]), [['Import a collection', ['ex-a'], ['import']], ['Lend a title', [], ['lend', 'share']], ['List the shelves', [], ['list']]]);
+});
