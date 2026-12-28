@@ -205,7 +205,6 @@ function compute(root, text, beads, { team, verifyRecord, now = new Date().toISO
   const p = parse(text);
   const eol = p.lines[p.head].endsWith('\r') ? '\r' : '';
   const byId = new Map(beads.map((b) => [b.id, b]));
-  const known = new Set(byId.keys());
   const asOfAt = p.lines.findIndex((l) => AS_OF.test(l));
   const first = asOfAt < 0;
   const askedAround = first ? null : AS_OF.exec(p.lines[asOfAt])[1];
@@ -218,16 +217,16 @@ function compute(root, text, beads, { team, verifyRecord, now = new Date().toISO
     if (/^before the team\b/.test(plain(state))) continue;
     const page = stateWord(state);
     const feature = get(row, p.col.feature);
-    if (first && !row.items.length) {
-      const ids = (s) => (s.match(WORDS) || []).filter((w) => known.has(w));
-      const inProof = ids(get(row, p.col.proof));
-      row.items = [...new Set(inProof.length ? inProof : ids(row.parts.join(' ')))];
+    // the first run: the items the row's comment names, then any other the Proof names; with neither, any the row names
+    if (first) {
+      const ids = (s) => (s.match(WORDS) || []).filter((w) => byId.has(w));
+      row.items = [...new Set([...row.items, ...ids(get(row, p.col.proof))])];
+      if (!row.items.length) row.items = [...new Set(ids(row.parts.join(' ')))];
     }
     if (!row.items.length) continue;
-    row.items.forEach((id) => known.add(id));
     const settling = row.items.includes(settle);
     const waiting = get(row, p.col.proof).includes(WAITS);
-    const { kept, rest } = proofParts(get(row, p.col.proof), known);
+    const { kept, rest } = proofParts(get(row, p.col.proof), new Set(row.items));
     const old = (row.flags.m || '').split('+');
     const r = stateOfRow(row.items, byId, kept, (i) => first || old[i] === marksOf(byId.get(row.items[i])), { root, team, verifyRecord });
     if (r.unread.length) named.unread.push({ feature, items: r.unread });

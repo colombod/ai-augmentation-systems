@@ -647,3 +647,24 @@ test('product map: the whole run has twenty seconds', () => {
   const late = took(20001);
   assert.deepEqual([late.ok, /ran out of time/.test(late.why)], [false, true], late.why);
 });
+
+test('product map: an item and its count that Proof names are not lost beside a comment that names fewer', () => {
+  const beads = () => [item('ex-a', 'merged', 'deployed'), item('ex-b', 'merged', 'deployed')];
+  const first = (proof, named) => {
+    const w = world({ text: unrun(row('Lend', 'live', '', proof, named)), beads: beads() });
+    run(w);
+    return { items: /<!-- items: ([^;]*?)(?:;| -->)/.exec(onMain(w))[1], ...shows(w, 'Lend'), w };
+  };
+  const fewer = first('ex-a, 2 of 2', 'ex-b');
+  assert.deepEqual([fewer.items, fewer.proof, fewer.note], ['ex-b, ex-a', 'ex-b; ex-a, 2 of 2 criteria', '']);
+  const both = first('ex-a, 2 of 2; ex-b', 'ex-a');
+  assert.deepEqual([both.items, both.proof, both.note], ['ex-a, ex-b', 'ex-a, 2 of 2 criteria; ex-b', '']);
+  // no item of the tracker: its words and its count are the Product Manager's
+  const stray = first('ex-a; ex-zz, 1 of 1', 'ex-a');
+  assert.deepEqual([stray.items, stray.proof, stray.note], ['ex-a', 'ex-a', 'ex-zz, 1 of 1']);
+  // on a later run the comment alone says what the items are, and another item written into Proof goes to the Note
+  elsewhere(stray.w, (t) => t.replace('| ex-a |', '| ex-a; ex-b, 3 of 3 |'));
+  git(stray.w.root, 'pull', '-q', '--ff-only');
+  run(stray.w);
+  assert.deepEqual([shows(stray.w, 'Lend').proof, shows(stray.w, 'Lend').note], ['ex-a', 'ex-zz, 1 of 1; ex-b, 3 of 3']);
+});
