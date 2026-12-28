@@ -88,8 +88,15 @@ function quoted(text, index, base) {
   const said = path.posix.basename(m[2]); return said === base || said === base.replace(/(?!^)\.\w+$/, '');
 }
 
-// whether line n of code starts a program: spawn(...), execFile(...), run('node', ...)
-const starts = (map, file, n) => /(?<![\w$])(?:\w*spawn\w*|exec\w*|fork|run\w*)\s*\(|\bprocess\.execPath\b|(['"])node\1/i.test((map.texts[file] || '').split('\n')[n - 1] || '');
+// whether a name at text[index], on line n of code, may be started there: a program is started (spawn(...), execFile(...),
+// run('node', ...)) on a line near it, or the name is kept in a variable or a field, from where it may be
+const STARTS = /(?<![\w$])(?:\w*spawn\w*|exec\w*|fork|run\w*)\s*\(|\bprocess\.execPath\b|(['"])node\1/i;
+const starts = (map, file, n, index) => {
+  const text = map.texts[file] || ''; if (STARTS.test(text.split('\n').slice(Math.max(0, n - 5), n + 4).join('\n'))) return true;
+  // what stands before the string, without a join(...) it is an argument of and the entries of a list before it
+  const before = text.slice(text.lastIndexOf('\n', index) + 1, index).replace(/['"`][\w@./-]*$/, '').replace(/[\w$.]*(?:join|resolve)\((?:[^()]|\([^()]*\))*$/, '').replace(/(?:['"`][^'"`]*['"`]\s*,\s*)+$/, '');
+  return /(?:(?<![=!<>])=|=>|:|\[)\s*$/.test(before);
+};
 
 // whether a name in any other JSON is there to be started: "run": "node report.js"
 function isCommand(map, file, index) {

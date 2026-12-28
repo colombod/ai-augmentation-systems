@@ -1072,6 +1072,8 @@ is one knot, every change then reaches the same features. The map by capability 
   - **B. Only with these edits.** Each file and line that names what goes: its section in a file it shares, the option of a
     command that only it tells about, a text, a test, a comment, a list, and its own entry in the list of capabilities.
     A line of a role, an agent or a skill that sends an agent to it says so: with that line gone, nobody is told to use it.
+    Its tests that also load or name a file that stays, or of which it is not told what they test, are listed apart here:
+    they are kept, with the lines about what goes. A test stands under A only when everything it tests goes.
   - **C. Breaks if it goes.** The capabilities whose code uses it, with file and line, one step; then its files and
     functions that stay until that code is changed, with the lines to edit should they go too.
   - **D. Told once, not as users.** Plans, stories, reviews and the glossary that name it, counted. A plan that still has

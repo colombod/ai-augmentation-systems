@@ -499,13 +499,14 @@ test('taking a capability out: what is left without a user, what is still used a
   // pay is used by report, and by a test of refund; card, which pay uses, stays with it; both.js is shared
   const y = json(fx.dir, 'retire', '--by-capability', 'pay');
   // report runs it, so it stays, with the card it loads and its own test; the text and the test that name it are lines to edit
-  assert.deepEqual(y.held.map((x) => [x.file, x.users.map((u) => [u.file, u.line, Boolean(u.stays)]), x.named]), [['shop/src/pay/card.js', [['shop/src/pay/pay.js', 2, true]], []], ['shop/src/pay/pay.js', [['shop/src/report.js', 2, false]], ['shop/test/refund.test.js:2', 'shop/roles/clerk.md:2']], ['shop/test/pay.test.js', [], []]]);
+  assert.deepEqual(y.held.map((x) => [x.file, x.users.map((u) => [u.file, u.line, Boolean(u.stays)]), x.named]), [['shop/src/pay/card.js', [['shop/src/pay/pay.js', 2, true]], []], ['shop/src/pay/pay.js', [['shop/src/report.js', 2, false]], ['shop/test/refund.test.js:2', 'shop/roles/clerk.md:2']]]);
+  assert.deepEqual(y.keptTests.map((x) => [x.file, x.tests]), [['shop/test/pay.test.js', ['shop/src/pay/pay.js']]]);
   assert.deepEqual([y.goes, y.shared.map((x) => [x.file, x.with]), ids(y.restsOn)], [[], [['shop/src/both.js', ['refund']]], ['report']]);
   const { out } = run(fx.dir, 'retire', '--by-capability', 'pay');
-  assert.match(out, /^Taking out pay at [0-9a-f]{40}: You pay[\s\S]*\nA\. Goes[^\n]*\(0\): none\n[\s\S]*\nB\. Only with these edits[\s\S]*its own entry\n[\s\S]*\nC\. Breaks if it goes, one step \(1\)\n {3}report: shop\/src\/report\.js:2 -> shop\/src\/pay\/pay\.js\n {3}So these stay until that code is changed \(3\)\n[\s\S]*to edit too, should it go: shop\/test\/refund\.test\.js:2, shop\/roles\/clerk\.md:2\n[\s\S]*\nD\. Told once[^\n]*none\nE\. Not seen\n[\s\S]*never read: sessions[\s\S]*Nothing is deleted[\s\S]*the owner's decision/);
+  assert.match(out, /^Taking out pay at [0-9a-f]{40}: You pay[\s\S]*\nA\. Goes[^\n]*\(0\): none\n[\s\S]*\nB\. Only with these edits[\s\S]*its own entry\n[\s\S]*\nC\. Breaks if it goes, one step \(1\)\n {3}report: shop\/src\/report\.js:2 -> shop\/src\/pay\/pay\.js\n {3}So these stay until that code is changed \(2\)\n[\s\S]*to edit too, should it go: shop\/test\/refund\.test\.js:2, shop\/roles\/clerk\.md:2\nD\. Told once[^\n]*none\nE\. Not seen\n[\s\S]*never read: sessions[\s\S]*Nothing is deleted[\s\S]*the owner's decision/);
   // a file that is loaded by a name in a string is still used
   const q = json(repo({ ...files, 'shop/src/refund.js': `const lib = (n) => ${REQ}('./' + n);\nmodule.exports = { r: () => lib('print.js') };\n` }).dir, 'retire', '--by-capability', 'print');
-  assert.deepEqual(q.held.map((x) => [x.file, x.users.map((u) => [u.file, u.line, u.kind])]), [['shop/src/print.js', [['shop/src/refund.js', 2, 'name']]], ['shop/test/print.test.js', []]]);
+  assert.deepEqual(q.held.map((x) => [x.file, x.users.map((u) => [u.file, u.line, u.kind])]), [['shop/src/print.js', [['shop/src/refund.js', 2, 'name']]]]);
   // a TypeScript program is started under the name it is built to
   const ts = repo({ '.delivery/features.json': JSON.stringify({ capabilities: [{ id: 'web', name: 'Web', anchors: ['src/web/main.ts'] }, { id: 'ops', name: 'Runs', anchors: ['compose.yaml'] }], none: ['.delivery/**'] }),
     'src/web/main.ts': 'export {};\n', 'compose.yaml': 'services:\n  web:\n    command: ["node", "dist/web/main.js"]\n' }).dir;
@@ -557,6 +558,20 @@ test('taking a capability out: what only names a file is a line to edit, with it
   const open = (text) => json(repo(HAND({ 'scripts/start.js': text })).dir, 'retire', '--by-capability', 'hand').held.map((x) => `${x.file} <- ${x.users[0].file}:${x.users[0].line}`);
   assert.deepEqual(open(`const fs = ${REQ}('fs');\nconst path = ${REQ}('path');\nmodule.exports = () => fs.readFileSync(path.join(__dirname, '../skills/pass/SKILL.md'));\n`), ['skills/pass/SKILL.md <- scripts/start.js:3']);
   assert.deepEqual(open("// see skills/pass/SKILL.md\nmodule.exports = {};\n"), [], 'a comment is no use');
+});
+
+test('taking a capability out: a test goes only when all it tests goes, and else stays, with the lines about what goes', () => {
+  const T1 = 'src/rep/a.test.js'; const both = 'function first() {\n  return 1;\n}\nfunction two() {\n  return 2;\n}\nmodule.exports = { first, two };\n';
+  const go = (test, more = {}) => { const { r, dir } = left({ [R1]: RUN, 'src/both.js': both, 'src/app.js': `${REQ}('./both.js').two();\n`, [T1]: test, ...more, '.delivery/features.json': JSON.stringify({ capabilities: [{ id: 'rep', name: 'You get a report', anchors: ['src/rep/report.js', 'src/both.js#first'], tests: [T1] }, { id: 'app', name: 'It runs', anchors: ['src/app.js', 'src/both.js'] }], shared: { anchors: ['lib/**'] }, proving: { anchors: ['tools/**'] }, none: ['.delivery/**', 'README.md'] }) }); return { goes: r.goes.map((x) => x.file), kept: r.keptTests, b: r.edits.map((x) => x.file), dir }; };
+  // all it tests goes; a tool it is proved with, and a file a comment names, are not what it tests
+  for (const t of [`${REQ}('./report.js');\n`, "read('src/rep/report.js');\n", `${REQ}('./report.js');\n${REQ}('../../tools/fake.js');\n// as src/both.js does\n`]) { const x = go(t, { 'tools/fake.js': '' }); assert.deepEqual([x.goes, x.kept], [[R1, T1], []], t); }
+  // one that also loads, reads or names a file that stays: apart, with the lines about what goes, and no comment or text among them
+  const x = go(`const { first, two } = ${REQ}('../both.js');\nconst R = ${REQ}('./report.js');\n// the first of them\ncheck('first', () => two());\nfirst();\n`);
+  assert.deepEqual([x.goes, x.kept.map((k) => [k.file, k.tests, k.places.map((p) => [p.line, p.why[0]])]), x.b.includes(T1)], [[R1], [[T1, ['src/both.js'], [[1, 'uses first, which goes'], [2, 'names report.js'], [5, 'uses first, which goes']]]], false]);
+  assert.match(run(x.dir, 'retire', '--by-capability', 'rep').out, /\n {3}Tests code that stays: keeps, with these edits \(1\)\n {3}src\/rep\/a\.test\.js, which tests src\/both\.js\n {6}1, 5 uses first, which goes\n {6}2 names report\.js\n/);
+  for (const t of ["read('src/both.js');\n", "read(path.join(root, 'src', 'both.js'));\n", `${REQ}('../app.js');\n${REQ}('./report.js');\n`]) assert.deepEqual([go(t).goes, go(t).kept.map((k) => k.file)], [[R1], [T1]], t);
+  // one that is not told to test anything is not offered either
+  const none = go('check(1);\n'); assert.deepEqual([none.goes, none.kept[0].tests], [[R1], []]);
 });
 
 test('taking a capability out: what the head of a text names is opened by a program, and a line that sends an agent somewhere says so', () => {
@@ -836,11 +851,12 @@ test('what stays keeps what it uses, and a function is not listed where its file
     assert.deepEqual([x.goes, x.held.map((y) => [y.file, y.users.map((u) => `${u.file}:${u.line}`)])], [[], [[R1, ['src/both.js:1']]]], parts.join());
   }
   // a text that only names a file holds nothing: it goes with the helper it loads. Code that runs it holds both, and the test
-  const chain = (more) => { const y = left({ 'src/rep/main.js': `${REQ}('./helper.js').go();\n`, 'src/rep/helper.js': 'exports.go = () => 1;\n', 'src/rep/helper.test.js': `${REQ}('./helper.js');\n`, ...more }, 'src/rep/helper.js'); return [y.in, y.by, y.r.goes.length, y.r.held.length]; };
+  const chain = (more) => { const y = left({ 'src/rep/main.js': `${REQ}('./helper.js').go();\n`, 'src/rep/helper.js': 'exports.go = () => 1;\n', 'src/rep/helper.test.js': `${REQ}('./helper.js');\n`, ...more }, 'src/rep/helper.js'); return [y.in, y.by, y.r.goes.length, y.r.held.length + y.r.keptTests.length]; };
   assert.deepEqual([chain({ 'README.md': 'See main.js.\n' }), chain({ 'src/app.js': `${REQ}('./rep/main.js');\n` })], [['alone', [], 3, 0], ['held', ['src/rep/main.js:1'], 0, 3]]);
   // a list of its own that stays and starts a program of its own holds it; a message of its own that says a name does not
   const own = (more) => left({ [R1]: RUN, 'src/app.js': `const fs = ${REQ}('fs');\nconst path = ${REQ}('path');\nfs.readFileSync(path.join(__dirname, 'rep/hooks.json'));\n${REQ}('./rep/say.js');\n`, 'src/rep/hooks.json': '{}\n', 'src/rep/say.js': '', ...more });
   const started = own({ 'src/rep/hooks.json': '{"hooks":[{"command":"node src/rep/report.js"}]}\n' }); const says = own({ 'src/rep/say.js': "module.exports = { say: () => cmd('report.js') };\n" });
+  for (const t of ["const X = 'report.js';\nmodule.exports = { go: () => begin(X) };\n", "const all = ['x.js', 'report.js'];\nmodule.exports = { all };\n", "module.exports = { go: (at) => {\n  const l = [];\n  l.push('report.js');\n  return spawnSync(at, l);\n} };\n"]) assert.equal(own({ 'src/rep/say.js': t }).in, 'held', t);
   const runs = own({ 'src/rep/say.js': "module.exports = { go: (at) => run('node', [at, 'report.js']) };\n" });
   assert.deepEqual([started.in, started.by, says.in, says.by[0], runs.in, runs.by], ['held', ['src/rep/hooks.json:1'], 'check', 'src/rep/say.js:1', 'held', ['src/rep/say.js:1']]);
   // a function only it has, in a file it shares, that somebody else's function calls: it stays, with all it uses in turn

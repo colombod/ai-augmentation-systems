@@ -116,7 +116,8 @@ accounts for, when that is not the folder that holds `.delivery/`.
 - `node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js relations` — which capability rests on which.
 - `node ${CLAUDE_PLUGIN_ROOT}/scripts/map.js retire --by-capability <capability-id>` — what taking it out comes to. Only
   running code of something that stays holds a file. A: what goes. B: the lines to edit, by file and line, in texts, tests
-  and lists that only name it; one that tells an agent to run it is marked so, as with it gone nobody is told to. C: which capabilities break, and the files that stay until that code is changed. D: plans,
+  and lists that only name it; one that tells an agent to run it is marked so, as with it gone nobody is told to. Its tests
+  of code that stays are apart there: keep them, with the edits shown. C: which capabilities break, and the files that stay until that code is changed. D: plans,
   stories and reviews that name it, counted once, with a plan still open that changes it standing out. E: what was not
   seen. It deletes nothing and advises no deletion: any file may still be loaded in ways it cannot read.
 - `--all` prints every file, `--json` the whole answer, `--project <root>` names the project whose list beside the page
