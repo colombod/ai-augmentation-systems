@@ -262,6 +262,32 @@ test('a shared brief names only the commands and skills its changed words hold',
   assert.deepEqual(brief(null)[0].map((x) => x[0]), ['pay', 'refund']);
 });
 
+test('a row of a list that one capability owns is the wiring of whose script it names, and the list itself of nobody else', () => {
+  const LIST = 'shop/hooks/may.json';
+  const row = (f, more) => ({ first: 'node', script: `src/${f}`, ...more });
+  const files = (reg = () => {}) => ({ ...FILES(), [LIST]: JSON.stringify({ all: [{ first: 'ls' }, row('refund.js', { sub: ['list'], none: ['--now'] })], clerk: [row('print.js')] }, null, 1),
+    'shop/src/gate.js': `const fs = ${REQ}('fs');\nconst path = ${REQ}('path');\nfunction gate() {\n  return fs.readFileSync(path.join(__dirname, '..', 'hooks', 'may.json'));\n}\nmodule.exports = { gate };\n`,
+    [REG]: withReg((r) => { r.capabilities.push({ id: 'gate', name: 'Each keeps to what it may do', anchors: [LIST, 'shop/src/gate.js'] }); reg(r); }) });
+  const go = (change, reg) => { const r = touch(repo(files(reg)), { [LIST]: (t) => { const j = JSON.parse(t); const x = change(j); return typeof x === 'string' ? x : JSON.stringify(j); } }); return [ids(r.changed), r.named.map((x) => [x.id, x.by[0].words, x.by[0].of]), ids(r.restsOn)]; };
+  const wired = (id, f) => [id, [`src/${f}`], ['gate']];
+  // a row more, a group more, a word more in a row, a row gone: the command's own; who reads the list is told
+  assert.deepEqual(go((j) => { j.clerk.push(row('report.js')); }), [[], [wired('report', 'report.js')], ['gate']]);
+  assert.deepEqual(go((j) => { j.boss = [row('report.js'), row('refund.js')]; }), [[], [wired('refund', 'refund.js'), wired('report', 'report.js')], ['gate']]);
+  assert.deepEqual(go((j) => { j.all[1].sub.push('show'); }), [[], [wired('refund', 'refund.js')], ['gate']]);
+  assert.deepEqual(go((j) => { j.clerk.pop(); }), [[], [wired('print', 'print.js')], ['gate']]);
+  // a guard taken off a row, or a value altered, is the rule's too; a row of nobody's script, or another order, is the rule's alone
+  assert.deepEqual(go((j) => { j.all[1].none = []; }), [['gate'], [wired('refund', 'refund.js')], []]);
+  assert.deepEqual(go((j) => { delete j.all[1].none; }), [['gate'], [wired('refund', 'refund.js')], []]);
+  assert.deepEqual(go((j) => { j.all[0].first = 'rm'; }), [['gate'], [], []]);
+  assert.deepEqual(go((j) => { j.clerk.push({ first: 'rm' }, row('report.js')); }), [['gate'], [wired('report', 'report.js')], []]);
+  assert.deepEqual(go((j) => { j.all.reverse(); }), [['gate'], [], []]);
+  assert.deepEqual(go((j) => { j.clerk.push(row('gate.js')); }), [['gate'], [], []], 'a row about its own script');
+  // what is no JSON any more counts whole
+  assert.deepEqual(go(() => '{'), [['gate'], [], []]);
+  const fx = repo(files()); const head = fx.commit({ [LIST]: (t) => t.replace('"script": "src/print.js"', '"script": "src/print.js", "sub": ["x"]') });
+  assert.match(run(fx.dir, 'impact', '--by-capability', '--diff', fx.base, head).out, /1\. Changed \(0\): none\n[\s\S]*3\. Named by the changed words of a shared brief, or by a changed row of a list \(1\)\n {3}print: You print a receipt\n {6}shop\/hooks\/may\.json \(a list of gate\): src\/print\.js\n/);
+});
+
 const TS = () => ({
   '.delivery/features.json': JSON.stringify({ features: [{ id: 'app', name: 'App', anchors: ['src/app.ts'] }], capabilities: [
     { id: 'app', name: 'You see the rooms', anchors: ['src/app.ts'], tests: ['test/app.test.ts'] },

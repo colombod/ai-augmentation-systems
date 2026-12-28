@@ -998,8 +998,12 @@ is one knot, every change then reaches the same features. The map by capability 
        listed. Where git shows no line of a change, the file's mode or its first line (`#!`) changed, the whole file
        counts. The answer is read from the two commits: no attribute of the working tree and no git setting alters it.
     2. **Only its tests changed.**
-    3. **Named by a brief**: the changed words of a shared document name its script or skill. A long line names only what
-       changed in it.
+    3. **Named by a brief, or by a row of a list**: the changed words of a shared document name its script or skill. A long
+       line names only what changed in it. The same for a list kept as JSON that one capability owns, as the lists of
+       commands each role may run: a row that is added, taken out whole or given more is the wiring of the capability
+       whose script it names, and does not count as a change of the list's owner, whose code that reads the list is then
+       named under 6. A row that loses something or is altered counts for both, and one that names no other capability's
+       script for the owner alone.
     4. **Shared ground changed.**
     5. **The proving tools changed**: the whole suite is asked.
   - **Possible**, it was not edited but uses what was, so it may behave differently; each has the file, the line and the

@@ -27,6 +27,7 @@ const U = require('./code-uses.js');
 const S = require('./services.js');
 const T = require('./capability-ties.js');
 const W = require('./named-by.js');
+const J = require('./json-entries.js');
 
 // a test by its place or its name, in the languages the map reads
 const isTest = (f) => /(^|\/)(tests?|__tests__)\//.test(f) || /(^|\/)(test_[^/]*\.py|[^/]*_test\.(?:py|go)|conftest\.py)$|\.(test|spec)\.[cm]?[jt]sx?$/.test(f);
@@ -280,6 +281,23 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
     return x;
   };
 
+  // A list kept as JSON that one capability owns, whose changed entries each came, went or only gained: whose program each
+  // names. { hits: Map(id -> [words]), alone: every changed entry is another capability's, so the list's owner is not
+  // changed }; null for any other file
+  const rowsOf = (p, pl) => {
+    if (!/\.json$/.test(p) || !both(p) || modes.has(p) || !pl.whole.length) return null;
+    const programs = (t) => new Set(scriptNames(t).map((x) => x.replace(/^(?:\.{0,2}\/)+/, '')));
+    const l = J.entries(base.texts[p], head.texts[p], (a, b) => { const x = programs(a); return [...programs(b)].some((y) => x.has(y)); });
+    if (!l || !l.length) return null;
+    const hits = new Map(); let alone = true;
+    for (const e of l) {
+      const by = namedIn(e.text, head, where);
+      if (!e.whole || !by.size || pl.whole.some((o) => by.has(o))) alone = false;
+      for (const [o, words] of by) if (!pl.whole.includes(o)) hits.set(o, uniq([...(hits.get(o) || []), ...words]));
+    }
+    return { hits, alone };
+  };
+
   // everyone who uses what changed in a file, one step. cu: its changed functions, or null for the whole file
   const followUsers = (map, look, p, cu, own, seen, through, proving) => {
     for (const e of (map === base ? usersBefore : users).get(p) || []) {
@@ -346,7 +364,11 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
       if (!hit.size) r.briefs.push(p);
       continue;
     }
+    const rows = s === 'M' ? rowsOf(p, pl) : null;
+    if (rows) for (const [o, w] of rows.hits) put(named, o, { file: p, words: w, of: pl.whole });
     const map = s === 'D' ? base : head; const look = map === base ? lookBase : lookHead;
+    // who reads the list gets the new row, its owner's code among them
+    if (rows && rows.alone) { followUsers(map, look, p, null, (o) => rows.hits.has(o), new Set([p]), null); continue; }
     const cu = unitsOf(p);
     if (nothing(cu)) { r.comments.push(p); continue; }
     if (!cu && s !== 'A' && s !== 'planned' && !isProse(p)) r.whole.push(p);
@@ -644,7 +666,7 @@ function impactText(r, all) {
   t += 'CERTAIN: what the change itself edits\n';
   tier('1. Changed', r.changed, (x) => cap(x, [...cut(x.files.map((f) => file(x, f)), 6), ...(x.tests.length ? [`and its tests: ${few(x.tests, 6, all)}`] : [])]));
   tier('2. Only its tests changed', r.testsChanged, (x) => cap(x, [few(x.files, 6, all)]));
-  tier('3. Named by the changed words of a shared brief', r.named, (x) => cap(x, x.by.map((b) => `${b.file}: ${b.words.join(', ')}`)));
+  tier('3. Named by the changed words of a shared brief, or by a changed row of a list', r.named, (x) => cap(x, x.by.map((b) => `${b.file}${b.of ? ` (a list of ${b.of.join(', ')})` : ''}: ${b.words.join(', ')}`)));
   tier('4. Shared ground changed', [...r.shared, ...r.sharedTests], (x) => `   ${x}\n`);
   tier('5. The proving tools changed', r.proving, (x) => `   ${x}\n`);
   t += 'POSSIBLE: not edited, but it uses what changed and may behave differently; read each\n';
