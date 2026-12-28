@@ -882,3 +882,34 @@ test('R-07: the owner queue refuses paraphrases that ask the owner to check the 
   assert.match(step('secret', 'Set the API key', 'export API_KEY=sk-live-4f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c').problem, /never the secret itself/);
   assert.match(step('signin', 'Sign in', 'use password: hunter2hunter2').problem, /never the secret itself/);
 });
+
+test('7k3.1.1.1.5.1: a plain ready.js --record does not make an owner record from before the pin count as after it', async () => {
+  const t = unstamped();
+  assert.equal(t.plan('ex-un-1', [], T.plan).code, 0);
+  assert.equal(t.deploy('ex-un-1').code, 0);
+  // made ready under the owner's record before the pin, then given the shorter story
+  t.store.update('ex-un-1', { metadata: { ...t.store.show('ex-un-1').metadata, story_file: 'vault-0n9-3.md', roadmap_ref: 'vault/roadmap.md@abc1234 phase 1', ready_record: 'dec-chief-of-staff-76', ready_at: '2026-10-13T07:00:00Z' } });
+  // ready.js asks for a step group per criterion of the story, so the script gets them
+  const file = path.join(t.root, rc.scriptRel('ex-un-1'));
+  const script = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const story = G.parseStory(fs.readFileSync(path.join(t.root, '.delivery', 'stories', 'vault-0n9-3.md'), 'utf8'));
+  script.criteria.push(...story.criteria.map((c, i) => ({ ...script.criteria[i], criterion_hash: G.criterionHash(c) })));
+  fs.writeFileSync(file, JSON.stringify(script));
+  const verifyRecord = require('./testing/gate-fixture.js').ownerVerify('dec-chief-of-staff-76', 'dec-chief-of-staff-77');
+  const check = (at) => evidence.main(['check', 'ex-un-1'], { cwd: t.root, env: {}, bd: t.store, now: at, verifyRecord, who: whoFor(t.root, 'delivery-lead') }).out;
+  const ready = (argv, at) => require('./ready.js').main(['ex-un-1', '--record', ...argv], { cwd: t.root, env: {}, bd: t.store, now: at, verifyRecord, who: whoFor(t.root, 'delivery-lead') });
+  const HELD = /not made ready under the owner's record after the pin/;
+  // twice plain, and once citing the same old record again: each moves ready_at, none is a new record
+  for (const [argv, at] of [[[], '2026-10-13T11:00:00Z'], [[], '2026-10-13T11:10:00Z'], [['--owner-record', 'dec-chief-of-staff-76'], '2026-10-13T11:20:00Z']]) {
+    const r = await ready(argv, at);
+    assert.equal(r.code, 0, r.out);
+    assert.equal(t.store.show('ex-un-1').metadata.ready_at, at);
+    assert.match(check(at), HELD, `${argv.join(' ')} at ${at}`);
+  }
+  // the other direction: a new owner record after the pin, and a plain re-record after it keeps it
+  for (const [argv, at] of [[['--owner-record', 'dec-chief-of-staff-77'], '2026-10-13T11:30:00Z'], [[], '2026-10-13T11:40:00Z']]) {
+    const r = await ready(argv, at);
+    assert.equal(r.code, 0, r.out);
+    assert.doesNotMatch(check(at), HELD, `${argv.join(' ')} at ${at}`);
+  }
+});

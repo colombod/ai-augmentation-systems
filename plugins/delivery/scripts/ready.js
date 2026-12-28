@@ -393,7 +393,11 @@ async function main(argv, { cwd = process.cwd(), env = process.env, bd, now, ver
     const marks = [...inTables, ...(v ? [[a.owner_record, v]] : []), ...(early && early.from ? [[early.permit.record, early]] : [])]
       .reduce((b, [rid, verdict]) => (verdict.from ? { metadata: citedFrom(b, rid, verdict) } : b), bead);
     const cited = [...new Set([...(m.ready_cited || []), ...inTables.keys()])];
-    store.update(id, { metadata: { ...m, ready_cited: cited, ...(marks === bead ? {} : marks.metadata), ready_hash: hash, ready_at: now || new Date().toISOString(), ...(a.owner_record ? { ready_record: a.owner_record } : {}), ...stamp } });
+    // when the owner's record was given, which is what a pin is compared with: a plain re-record keeps the old
+    // record but moves ready_at, and must not make an old record read as newer than the pin
+    const at = now || new Date().toISOString();
+    const recordAt = v ? at : m.ready_record && (m.ready_record_at || m.ready_at);
+    store.update(id, { metadata: { ...m, ready_cited: cited, ...(marks === bead ? {} : marks.metadata), ready_hash: hash, ready_at: at, ...(a.owner_record ? { ready_record: a.owner_record } : {}), ...(recordAt ? { ready_record_at: recordAt } : {}), ...stamp } });
     // new agreed criteria need new evidence: an earlier verification no longer stands
     if (changed && (bead.labels || []).includes(G.STATE.verified)) store.update(id, { removeLabels: [G.STATE.verified] });
     // what is still wrong stays in the ledger; what was fixed is resolved

@@ -16,8 +16,10 @@ const LINE = /^[ \t>*-]*doc[- ]?impact[ \t]*:[ \t]*(.*)$/im;
 const NONE = /^none\b[\s:,.;()–—-]*(.*)$/i;
 // 8l1.4.1: a builder cannot edit a pull request's description (gh pr edit fails on this host, and the
 // lane refuses body files and gh api writes), but gh pr comment works and leaves the reviewed head as
-// it was, so the fix names the comment first; the description or a commit message counts too.
-const fixFor = (pr) => `Add one line saying the doc impact as a comment on the pull request: gh pr comment ${pr || '<pr>'} --body 'Doc-impact: <the docs this pull request updates>' (and update them in it), or gh pr comment ${pr || '<pr>'} --body 'Doc-impact: none (<why users see no change>)'; a comment adds no commit, so a passing review still counts. The description or a commit message counts too`;
+// it was, so the fix names the comment first; the description or a commit message counts only until a
+// comment carries a line (latestLine), and the text says so: a commit pushed after that clears nothing.
+const OUTRANKS = 'once a comment carries the line, only a newer comment changes it';
+const fixFor = (pr) => `Add one line saying the doc impact as a comment on the pull request: gh pr comment ${pr || '<pr>'} --body 'Doc-impact: <the docs this pull request updates>' (and update them in it), or gh pr comment ${pr || '<pr>'} --body 'Doc-impact: none (<why users see no change>)'; a comment adds no commit, so a passing review still counts. The description or a commit message counts too, but ${OUTRANKS}`;
 
 // rv-201: the product repository is public, so anyone can comment on a pull request. A comment counts
 // only from the pull request's author (every role session posts as the owner's account) or from someone
@@ -81,7 +83,7 @@ function check(view, { pr, unused } = {}) {
     return { ok: true };
   }
   if (!said) return { ok: false, why: 'its doc-impact line is empty', fix: FIX };
-  if (!visible.some(isDoc)) return { ok: false, why: `its doc-impact line names docs ("${said.slice(0, 80)}") but changes no doc file`, fix: 'Update those docs in this pull request, or say `Doc-impact: none (<why users see no change>)`' };
+  if (!visible.some(isDoc)) return { ok: false, why: `its doc-impact line names docs ("${said.slice(0, 80)}") but changes no doc file`, fix: `Update those docs in this pull request, or say \`Doc-impact: none (<why users see no change>)\`; ${OUTRANKS}` };
   return { ok: true };
 }
 

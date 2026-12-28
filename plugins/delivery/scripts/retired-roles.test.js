@@ -86,12 +86,18 @@ function host() {
 const teamOf = (t) => JSON.parse(fs.readFileSync(path.join(t.root, '.delivery', 'team', 'team.json'), 'utf8'));
 // the change itself: the roster tool for each role, then the Chief of Staff's entry, committed
 function makeSmall(h) {
+  // the roster tool retires no builder that holds work, so the work a retired one is left with (an older
+  // plugin, a hand edit) is put back after
+  const store = path.join(h.garden.root, '.beads', 'fake-store.json');
+  const held = fs.readFileSync(store, 'utf8');
+  fs.writeFileSync(store, JSON.stringify({ issues: {}, deps: [] }));
   for (const i of ['staffing', 'spike-researcher', 'builder-2']) {
     const r = h.run(h.garden, null, 'team-role.js', 'change', i, '--retired', 'true');
     assert.equal(r.code, 0, r.out);
     assert.match(r.out, /once no session of it is open, upgrade-teams\.js removes the plugin from that folder/);
     assert.doesNotMatch(r.out, /[Pp]repare/);
   }
+  fs.writeFileSync(store, held);
   const team = teamOf(h.garden);
   Object.assign(team.roles.find((r) => r.id === COS), { retired: true, served_by: h.acme.root });
   fs.writeFileSync(path.join(h.garden.root, '.delivery', 'team', 'team.json'), JSON.stringify(team, null, 2));

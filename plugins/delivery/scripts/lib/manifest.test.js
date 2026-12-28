@@ -255,3 +255,16 @@ test('served_by on a role is the absolute path of a project; any other shape is 
   // a manifest without it is unchanged
   assert.deepEqual(validateManifest(team, hosts), []);
 });
+
+test('steward is the boolean true and nothing else: the manifest and a message to "steward" agree with prepare-role (3k4.1.2.3.2)', () => {
+  const root = scratchProject();
+  const { team, hosts } = loadManifest(root);
+  const { resolveTarget } = require('./inbox.js');
+  assert.equal(resolveTarget(team, 'steward', 'pc').via, 'steward', 'the boolean is a steward');
+  for (const written of ['true', 'false', 'yes', 1]) {
+    for (const r of team.roles) if (r.steward !== undefined) r.steward = written;
+    const why = `steward: ${JSON.stringify(written)}`;
+    assert.ok(validateManifest(team, hosts).some((p) => p.includes('no steward for host "pc"')), why);
+    assert.equal(resolveTarget(team, 'steward', 'pc').unknown, true, why);
+  }
+});

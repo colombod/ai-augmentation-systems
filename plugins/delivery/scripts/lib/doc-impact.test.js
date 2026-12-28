@@ -153,3 +153,14 @@ test('the refusal names the comment a builder can post, with the pull request nu
   assert.match(r.fix, /a comment adds no commit, so a passing review still counts/);
   assert.match(D.check(pr(['src/import.js'], 'Refs ex-1')).fix, /gh pr comment <pr> --body/, 'no number known: a placeholder');
 });
+
+// 8l1.4.1.1: a builder following the refusal pushed a commit that cleared nothing
+test('each refusal says that a comment, once it carries the line, is changed only by a newer comment', () => {
+  const said = /once a comment carries the line, only a newer comment changes it/;
+  const view = { ...pr(['src/import.js'], 'Refs ex-1'), comments: [{ body: 'Doc-impact: README', authorAssociation: 'OWNER', createdAt: '2026-12-01T00:00:00Z' }], commits: [{ messageHeadline: 'x', messageBody: 'Doc-impact: none (a parser change)' }] };
+  const r = D.check(view);
+  assert.equal(r.ok, false, 'a commit message does not override the comment');
+  assert.match(r.why, /names docs \("README"\) but changes no doc file/);
+  assert.match(r.fix, said);
+  assert.match(D.check(pr(['src/import.js'], 'Refs ex-1')).fix, said);
+});
