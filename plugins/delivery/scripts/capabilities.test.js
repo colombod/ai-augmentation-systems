@@ -834,7 +834,7 @@ test('a page, a prompt or a data file reaches the code that opens it; what only 
   assert.deepEqual([told(touch(repo(PAIR()), { [A1]: nine })), page({ 'src/a/own.js': "x('../a/a.js');\n", 'src/b/b.test.js': "x('../a/a.js');\n", 'README.md': 'src/a/a.js\n' })], [[], []]);
   assert.deepEqual([page({ 'src/b/b.js': PAIR()['src/b/b.js'].replaceAll('f }', 'g }').replace('f()', 'g()') }), page({ 'zoo/x.test.js': "x('../src/a/a.js');\n", 'src/b/b.js': '' })], [[], []], 'one that loads it and uses another function of it; a test nobody claims');
   // code that cannot be read by its shape is searched all the same, and of two names in one file the fuller one is told
-  assert.deepEqual(page({ 'src/b/b.jsx': "import { f } from '@/a/a';\nexport default () => <p>it's {f()}</p>;\n" }), ['src/a/a.js <- src/b/b.jsx:1 names it without its ending']);
+  assert.deepEqual(page({ 'src/b/b.jsx': "export const A = () => <p>it's</p>;\nexport const B = lazy(() => import('@/a/a'));\n" }), ['src/a/a.js <- src/b/b.jsx:2 names it without its ending']);
   assert.deepEqual(page({ 'src/b/V.vue': "<!-- x/a -->\n<script src='../a/a.js'></script>\n" }), ['src/a/a.js <- src/b/V.vue:2 names it']);
   const fy = repo(PAIR({ 'src/b/b.js': "walk('src/');\n", 'src/b/c.js': "walk('src/');\n" })); const hy = fy.commit({ [A1]: nine });
   assert.deepEqual(told(json(fy.dir, 'impact', '--by-capability', '--diff', fy.base, hy, '--all')), ['src/a/a.js <- src/b/b.js:1 names its folder src', 'src/a/a.js <- src/b/c.js:1 names its folder src']);
