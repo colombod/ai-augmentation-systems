@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { loadPolicy, splitCommand, classifySegment, pathAllowed, decideLane } = require('./lane.js');
+const { loadPolicy, splitCommand, classifySegment, pathAllowed, decideLane, laneAllowRules } = require('./lane.js');
 
 const PLUGIN_ROOT = path.join(__dirname, '..', '..');
 const GROUPS = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'hooks', 'lane-groups.json'), 'utf8'));
@@ -30,6 +30,14 @@ test('splitCommand splits on operators outside quotes and keeps env assignments'
   assert.deepEqual(splitCommand('echo "a && b"; ls'), ['echo "a && b"', 'ls']);
   assert.deepEqual(splitCommand('FOO=1 bd prime'), ['FOO=1 bd prime']);
   assert.deepEqual(splitCommand('env FOO=1 bd prime'), ['env FOO=1 bd prime']);
+});
+
+test('whoever may ask what a change reaches may ask it by capability too, and change nothing with it', () => {
+  const M = `node ${PLUGIN_ROOT}/scripts/map.js`;
+  for (const sub of ['features', 'impact', 'capabilities', 'relations', 'blind']) assert.ok(classifySegment(`${M} ${sub} --json`, GROUPS, ctx()).includes('map'), sub);
+  assert.ok(!classifySegment(`${M} anything-else`, GROUPS, ctx()).includes('map'));
+  const rules = laneAllowRules(loadPolicy({ pluginRoot: PLUGIN_ROOT, projectRoot: '/nonexistent', briefRef: 'delivery/product-manager' }), GROUPS, PLUGIN_ROOT);
+  for (const sub of ['impact', 'capabilities', 'relations']) assert.ok(rules.some((r) => r.includes(`scripts/map.js ${sub}`)), sub);
 });
 
 test('classifySegment matches groups by first token, subcommand and flags', () => {
