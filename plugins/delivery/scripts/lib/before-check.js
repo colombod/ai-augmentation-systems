@@ -150,8 +150,9 @@ function mergedCommits(root) {
 
 // Whether the pull request only takes a merged pull request back: its tree is exactly the base with the commit it
 // names ("This reverts commit <sha>") undone, to the byte, and that commit is one of `merged` (mergedCommits). A
-// merged commit that itself took one of those back, or restored an earlier state, brings work in when undone and is
-// not one, whatever its message says. Anything that cannot be read is not a revert.
+// merged commit that itself removed all of an earlier one of those, or restored an earlier state, brings work in
+// when undone and is not one, whatever its message says and whatever else it changed. Anything that cannot be read
+// is not a revert.
 function isRevert(dir, base, head, merged = []) {
   if (!dir) return false;
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'revert-index-'));
@@ -160,10 +161,15 @@ function isRevert(dir, base, head, merged = []) {
   const out = (args) => { const r = git(args); return r.status === 0 ? String(r.stdout).trim() : ''; };
   const before = (a, b) => git(['merge-base', '--is-ancestor', a, b]).status === 0;
   const paths = (c) => out(['diff', '--name-only', '--no-renames', `${c}^`, c]);
+  // what commit c changed, or null
+  const patch = (c) => {
+    const d = git(['diff', '--binary', '--full-index', '--no-renames', '--no-ext-diff', '--no-textconv', '--no-color', `${c}^`, c]);
+    return d.status === 0 ? d.stdout : null;
+  };
   // the tree of `onto` with commit c undone, or '' where it does not undo cleanly
   const undone = (c, onto) => {
-    const diff = git(['diff', '--binary', '--full-index', '--no-renames', '--no-ext-diff', '--no-textconv', '--no-color', `${c}^`, c]);
-    if (diff.status !== 0 || git(['read-tree', onto]).status !== 0 || git(['apply', '--cached', '-R', '--whitespace=nowarn'], diff.stdout).status !== 0) return '';
+    const diff = patch(c);
+    if (!diff || git(['read-tree', onto]).status !== 0 || git(['apply', '--cached', '-R', '--whitespace=nowarn'], diff).status !== 0) return '';
     return out(['write-tree']);
   };
   try {
@@ -175,8 +181,17 @@ function isRevert(dir, base, head, merged = []) {
     if (/revert|reapply/i.test(out(['log', '-1', '--format=%B', named]))) return false;
     const tree = out(['rev-parse', `${named}^{tree}`]);
     if (out(['log', '-n', '1000', '--format=%T', `${named}^`]).split('\n').includes(tree)) return false;
-    const touched = paths(named);
-    if (shas.some((s) => s !== named && paths(s) === touched && before(s, `${named}^`) && undone(s, `${named}^`) === tree)) return false;
+    // named removed all that an earlier merged commit changed: it was there before named, is gone after it, and can
+    // be put back. Other changes of named, in other files or elsewhere in the same ones, do not hide that.
+    const touched = new Set(paths(named).split('\n'));
+    const applies = (diff, onto, ...how) => git(['read-tree', onto]).status === 0 && git(['apply', '--cached', '--check', '--whitespace=nowarn', ...how], diff).status === 0;
+    const takenBack = (s) => {
+      const mine = paths(s).split('\n').filter(Boolean);
+      if (s === named || !mine.length || !mine.every((p) => touched.has(p)) || !before(s, `${named}^`)) return false;
+      const diff = patch(s);
+      return Boolean(diff) && applies(diff, `${named}^`, '-R') && !applies(diff, named, '-R') && applies(diff, named);
+    };
+    if (shas.some(takenBack)) return false;
     const result = undone(named, at.from);
     return Boolean(result) && result === out(['rev-parse', `${head}^{tree}`]);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
