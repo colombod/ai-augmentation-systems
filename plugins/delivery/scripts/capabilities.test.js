@@ -383,7 +383,13 @@ test('any other change of what a role may run is a change of the lane rule, in d
   assert.deepEqual(rule('a second word', (j) => { j.boss.push(runs('till.js', 'record count')); }, COUNT)[1], []);
   assert.deepEqual(laned({ [LANES]: lanes((j) => { j.boss.push(runs('till.js', 'count all')); }), [DRAWER]: verbs('show', 'record', 'count', 'all') }).leave, ['till.js count all for boss: till']);
   // another name for a command that was there
-  for (const more of ["const ALIAS = { rec: 'record' };\n", "const ALIAS = { 'rec': 'record' };\n", "const NAMES = { record: 'rec' };\n", "const real = cmd === 'rec' ? 'record' : cmd;\n", "let c = cmd;\nif (cmd === 'rec') c = 'record';\n"]) assert.deepEqual(rule(more, (j) => { j.boss.push(runs('till.js', 'rec')); }, { [DRAWER]: (t) => `${t}${more}` })[1], []);
+  for (const more of ["const ALIAS = { rec: 'record' };\n", "const ALIAS = { 'rec': 'record' };\n", "const NAMES = { record: 'rec' };\n", "const real = cmd === 'rec' ? 'record' : cmd;\n", "let c = cmd;\nif (cmd === 'rec') c = 'record';\n", "let c = cmd;\nif (cmd === 'rec') {\n  c = 'record';\n}\n",
+    "switch (cmd) { case 'record': case 'rec': go(); }\n", "switch (cmd) {\n  case 'rec': // short\n  case 'record':\n    go();\n}\n", "switch (cmd) {\n  case 'rec':\n  default: go();\n}\n",
+    "if (cmd === 'record' || cmd === 'rec') go();\n", "if (cmd === 'record'\n  || cmd === 'rec') go();\n", "if (['record', 'rec'].includes(cmd)) go();\n", "const SAVE = [\n  'record',\n  'rec',\n];\n", "if (!['show', 'record', 'rec'].includes(cmd)) stop();\n",
+    "const go = { record: save, rec: save };\n", "if (/^(?:record|rec)$/.test(cmd)) go();\n"]) assert.deepEqual(rule(more, (j) => { j.boss.push(runs('till.js', 'rec')); }, { [DRAWER]: (t) => `${t}${more}` })[1], []);
+  // and one that is only beside others in the list of all that is not refused, or beside another new one, is new
+  const LISTED = "if (!['show', 'record', 'sum', 'count'].includes(cmd)) stop();\nconst far = ['sum', 'count'].includes(cmd) || (['show'].includes(cmd) && all);\nswitch (cmd) {\n  case 'record': go(); break;\n  case 'sum':\n  case 'count': add(); break;\n}\n";
+  assert.deepEqual(laned({ [LANES]: lanes((j) => { j.boss.push(runs('till.js', 'sum', 'count')); }), [DRAWER]: (t) => `${t}${LISTED}` }).leave, ['till.js sum, count for boss: till']);
   // it was there before by another way: a group had leave for it, a file the program loads answers to it, a comment shows it run, the program had another name
   assert.deepEqual(rule('given before', (j) => { j.boss.push(runs('till.js', 'count')); }, COUNT, { [LANES]: `${JSON.stringify({ clerk: [runs('till.js', 'count')], boss: [] })}\n` })[1], []);
   assert.deepEqual(rule('answered elsewhere', (j) => { j.boss.push(runs('till.js', 'count')); }, { [DRAWER]: `${REQ}('./verbs.js');\n${verbs('count')}` }, { [DRAWER]: `${REQ}('./verbs.js');\n`, 'shop/src/verbs.js': 'module.exports = { count: () => 1 };\n' })[1], []);
@@ -691,6 +697,10 @@ test('a word in a manifest holds no file: a keyword, a description or any bare w
 test('a file that only a keyword, a text, a test or the capability itself names goes with it', () => {
   for (const f of ['NOTICE', 'LICENSE', 'docs/COPYING', '.gitignore', 'CODEOWNERS']) { const r = taken({ [f]: 'Used in: skills/bread, templates/bread.md and scripts/till.js.\n' }); assert.deepEqual(r.held, [], f); if (f !== '.gitignore') assert.ok(r.edits.some((e) => e.file === f && e.kind === 'text'), `${f} is a text to edit`); }
   assert.deepEqual(heldOf({ Procfile: 'web: node scripts/till.js\n' }), { 'scripts/till.js': ['Procfile:1'] }, 'and one that runs is none');
+  // with an ending of code it is code, whatever it is called
+  for (const f of ['src/license.js', 'src/licenses.ts', 'src/LICENSE.js', 'src/notice.mjs']) assert.deepEqual(heldOf({ [f]: `${REQ}('../scripts/till.js');\n` }), { 'scripts/till.js': [`${f}:1`] }, f);
+  assert.deepEqual(heldOf({ 'src/license_check.py': "import subprocess\nsubprocess.run(['node', 'scripts/till.js'])\n" }), { 'scripts/till.js': ['src/license_check.py:2'] });
+  assert.deepEqual(heldOf({ 'site/license': '#!/bin/sh\nnode scripts/till.js\n' }), { 'scripts/till.js': ['site/license:2'] });
   // the folder of a path in pieces is that folder, and not a text of the same name
   const more = { '.claude-plugin/plugin.json': '{"name": "shop", "keywords": ["milk", "bread"]}', 'README.md': 'See bread.md.\n', 'scripts/till.js': `const p = ${REQ}('path');\nconst F = p.join(__dirname, '..', 'skills', 'bread', 'SKILL.md');\n${REQ}('fs').readFileSync(F);\nconsole.log(process.argv.length);\n`, 'scripts/x.test.js': "read('templates/bread.md');\n" };
   assert.deepEqual(heldOf(more), {});

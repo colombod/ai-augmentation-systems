@@ -77,7 +77,7 @@ function grants(before, after, isNew = () => false) {
 //   the program, as it stands now, handles the word: a name in its code, or a string of its own;
 //   before, no group allowed it by name, and the program was not there or its text did not hold the first word outside a
 //   comment, nor a comment that shows it run; nor did a file it loads have it as a string of its own or a key;
-//   the word is not only another name for a command the program had;
+//   a program that was there answers to the word by itself, and nowhere beside a command it had (byItself);
 //   a program that is new is no old one under another name: less than half of its lines stood in one file beside it.
 // list: the file; base, head: maps; changed(path): is it in the diff; loads(path): the files it loaded before;
 // mask(map, path): its code without comments and strings, or null
@@ -98,17 +98,46 @@ function newCommands({ list, base, head, changed, loads, mask }) {
     }
     return renamed.get(f);
   };
-  // whether the program knows the word only as another name of a command it had: { rec: 'record' }, cmd === 'rec' ? 'record'
-  const alias = (f, w) => {
-    if (base.texts[f] === undefined) return false;
-    const t = spoken(head, f); const was = spoken(base, f); const q = w.replace(/[.$*+?^{}()|[\]\\]/g, '\\$&');
-    const all = [...t.matchAll(new RegExp(`(['"\`])${q}\\1|(?<![\\w$.'"\`-])${q}(?=\\s*:)`, 'g'))];
-    const old = (x) => Boolean(x) && x !== w && word(x).test(was);
-    return all.length > 0 && all.every((m) => {
-      const to = /^\s*(?::|\?|\)\s*\{?\s*(?:return\b|[\w$.]+\s*=(?!=)))\s*(['"`])([\w-]+)\1/.exec(t.slice(m.index + m[0].length, m.index + m[0].length + 120));
-      const from = /(?:(['"`])([\w-]+)\1|(?<![\w$.])([\w$]+))\s*:\s*$/.exec(t.slice(Math.max(0, m.index - 80), m.index));
-      return old(to && to[2]) || old(from && (from[2] || from[3]));
-    });
+  // the commands a program had: what a group had leave for, what a text of its own shows it run with, and the words it
+  // compares with, lists or has a case for
+  const had = (f, prefix) => {
+    const t = spoken(base, f); const name = path.basename(f).replace(/\./g, '\\.');
+    return new Set([...Object.values(old).flat().filter((x) => x.arg_prefix === prefix).flatMap((x) => (subs(x) || []).map((y) => String(y).split(' ')[0])),
+      ...[...base.texts[f].matchAll(new RegExp(`${name}["'\`]?\\s+([a-z][\\w-]*)`, 'g'))].map((m) => m[1]),
+      ...[...t.matchAll(/(?:\bcase\s+|[!=]==?\s*)(['"`])([\w-]+)\1/g)].map((m) => m[2]),
+      ...[...t.matchAll(/\[([^[\]]*)\]\s*\.includes\(/g)].flatMap((m) => [...m[1].matchAll(/(['"`])([\w-]+)\1/g)].map((x) => x[2]))]);
+  };
+  // the bracket that holds t[i]: [where it opens, where it closes], or null. Strings are few and short here: a bracket
+  // inside one is not told from another, and leaves the place in doubt
+  const within = (t, i) => {
+    const pair = { ')': '(', ']': '[', '}': '{' }; let a = i - 1; let b = i;
+    for (let d = 0; a >= 0; a--) if (/[)\]}]/.test(t[a])) d++; else if (/[([{]/.test(t[a]) && !d--) break;
+    for (let d = 0; b < t.length; b++) if (/[([{]/.test(t[b])) d++; else if (/[)\]}]/.test(t[b]) && !d--) break;
+    return a >= 0 && b < t.length && pair[t[b]] === t[a] ? [a, b] : null;
+  };
+  // Whether the program answers to the word by itself, and nowhere beside a command it had, which it may only be another
+  // name of. Each place that holds the word, as a string or a key, is read with what it stands in: its list; else its line up to
+  // the end of the statement, the brackets around it and the case labels it falls through to or from. A list of what is
+  // refused (![...].includes(x)) tells nothing of either. In doubt, false
+  const byItself = (f, w, prefix) => {
+    const t = spoken(head, f); const olds = had(f, prefix); olds.delete(w);
+    const beside = (s) => [...s.matchAll(/(['"`])([\w-]+)\1|(?<![\w$.'"`-])([\w$]+)(?=\s*:)/g)].some((m) => olds.has(m[2] || m[3]));
+    let alone = 0;
+    for (const m of t.matchAll(new RegExp(`(['"\`])${w.replace(/\W/g, '\\$&')}\\1|(?<![\\w$.'"\`-])${w.replace(/\W/g, '\\$&')}(?=\\s*:)`, 'g'))) {
+      const at = m.index; const end = at + m[0].length; const box = within(t, at); const list = box && t[box[0]] === '[' && !/[\w$)\]]\s*$/.test(t.slice(Math.max(0, box[0] - 20), box[0]));
+      if (list) {
+        if (!beside(t.slice(box[0], box[1]))) alone++;
+        else if (!(/!\s*$/.test(t.slice(Math.max(0, box[0] - 5), box[0])) && /^\]\s*\.includes\(/.test(t.slice(box[1], box[1] + 30)))) return false;
+        continue;
+      }
+      const stop = [t.indexOf('\n', end), t.indexOf(';', end)].map((x) => (x < 0 ? t.length : x));
+      const line = t.slice(t.lastIndexOf('\n', at) + 1, Math.max(...stop));
+      const LABEL = '(?:case\\s+(?:[^:\\n]|\\n(?!\\s*case))*?|default)\\s*:\\s*';
+      const labels = `${(new RegExp(`(?:${LABEL})*case\\s+$`).exec(t.slice(Math.max(0, at - 2000), at)) || [''])[0]}${(new RegExp(`^\\s*:\\s*((?:${LABEL})*)`).exec(t.slice(end, end + 2000)) || ['', ''])[1]}`;
+      if (beside(line) || (box && t[box[0]] === '(' && beside(t.slice(box[0], box[1]))) || (/\bcase\s+$/.test(t.slice(0, at).slice(-20)) && (beside(labels) || /\bdefault\b/.test(labels)))) return false;
+      alone++;
+    }
+    return alone > 0;
   };
   return (r, sub) => {
     if (typeof sub !== 'string' || !sub.trim() || typeof r.arg_prefix !== 'string' || r.first !== 'node') return false; // "*" allows every command
@@ -116,11 +145,11 @@ function newCommands({ list, base, head, changed, loads, mask }) {
     if (!changed(f) || head.texts[f] === undefined) return false;
     if (Object.values(old).flat().some((x) => x.arg_prefix === r.arg_prefix && (subs(x) || []).includes(sub))) return false;
     const words = sub.trim().split(/\s+/); const [w] = words; // a new second word after an old command is that command's
-    if (!words.every((x) => handles(head, f, x)) || alias(f, w)) return false;
+    if (!words.every((x) => handles(head, f, x))) return false;
     if (base.texts[f] === undefined) return !wasAnother(f);
     const t = spoken(base, f);
     const shown = (w) => new RegExp(`${path.basename(f).replace(/\./g, '\\.')}["'\`]?\\s+${w.replace(/[.$*+?^{}()|[\]\\]/g, '\\$&')}(?![\\w-])`).test(base.texts[f]);
-    return !word(w).test(t) && !shown(w) && !loads(f).some((g) => base.texts[g] !== undefined && (literal(base.texts[g], w) || new RegExp(`(?<![\\w.-])${w.replace(/\W/g, '\\$&')}\\s*:`).test(mask(base, g) || '')));
+    return byItself(f, w, r.arg_prefix) && !word(w).test(t) && !shown(w) && !loads(f).some((g) => base.texts[g] !== undefined && (literal(base.texts[g], w) || new RegExp(`(?<![\\w.-])${w.replace(/\W/g, '\\$&')}\\s*:`).test(mask(base, g) || '')));
   };
 }
 
