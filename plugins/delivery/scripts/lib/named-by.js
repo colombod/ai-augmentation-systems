@@ -12,7 +12,7 @@ const isRegister = (f) => /(^|\/)\.delivery\/(features|capabilities)\.json$/.tes
 // can load or run a file, so none of them is one, whatever its name or folder: a page history.html, a changelog.js, code in
 // a folder of reviews, a spike. A log of a run (ndjson, jsonl, log) is one only among the product's own papers. Ask it only
 // of a file the list does not give to a capability: a product may ship such a text
-const PROSE = /\.(?:md|markdown|txt|rst|adoc|html?)$/i;
+const PROSE = /\.(?:md|markdown|txt|rst|adoc)$/i;
 const OWN_PAPERS = /(^|\/)\.(?:delivery|superpowers)\//;
 const PAPERS = /(^|\/)docs?\/(?:.*\/)?(?:plans|specs|stories|reviews|sprints|initiatives|decisions|adrs?|rfcs?|retrospectives|postmortems)\//;
 const HISTORY = /(^|\/)(?:(?:CHANGELOG|HISTORY|glossary)\.\w+|[\w.-]*(?:retrospective|postmortem)[\w.-]*)$/i;
