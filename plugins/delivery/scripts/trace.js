@@ -11,7 +11,8 @@ const { whoAmI } = require('./lib/gate-context.js');
 
 const USAGE = 'usage: trace.js requirements | check [--initiative <name>] [--json] [--project <root>] [--items <file>]';
 
-const totals = (t) => T.ANSWERS.filter((a) => t[a]).map((a) => `${t[a]} ${a}`).join(', ') || 'none';
+const inPoints = (n) => (n ? ` (${n} written in several points, and whether the stories cover them all is not recorded)` : '');
+const totals = (t) => T.ANSWERS.filter((a) => t[a]).map((a) => `${t[a]} ${a}${a === 'proven' ? inPoints(t.provenInPoints) : ''}`).join(', ') || 'none';
 const short = (sha) => String(sha).slice(0, 12);
 function pieceText(p) {
   const out = [p.story ? `story ${p.story}` : null, p.item ? `item ${p.item}` : null].filter(Boolean);

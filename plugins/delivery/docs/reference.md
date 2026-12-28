@@ -967,7 +967,8 @@ since and a digest of the records: the same three give the same output.
 - **What is followed.** Requirement -> story -> item -> merge -> deploy -> pass rows that count. Ids repeat across
   initiatives, so a requirement is `<initiative>/<id>`. Each line names the links it was read from, or the one missing.
 - **The answers.** **proven**: every piece of work that names it is checked, with pass rows that count here. **live**:
-  every piece is deployed. **merged**: at least one piece is merged. **started**: a story or item names it and nothing is
+  every piece is deployed. Where the plan writes a requirement in several numbered points, a proven one says so, for a
+  story does not record which points it covers. **merged**: at least one piece is merged. **started**: a story or item names it and nothing is
   merged. **nothing**: no story that stands names it; superseded stories and cut items do not count. **dropped**: the
   plan's own section of what is not done (out of scope, non-goals, "not doing") has a line that begins with the id, or a
   row for it, with the owner's record where the table asks for one, and nothing of it is merged. **not read**: something

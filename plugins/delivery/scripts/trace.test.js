@@ -164,6 +164,14 @@ test('trace: a requirement is as far as its least piece', () => {
   assert.equal(answers(w)['FR-1'], 'live');
 });
 
+test('trace: proven of a requirement written in several points says that their cover is not recorded', () => {
+  const w = world({ prd: '### F1. Capture\n1. one\n2. two\n\n### F2. Sort\n1. one\n', stories: { 'vault-01': story('vault-01', '[F1, F2]') }, items: [item('vault-01', 'merged', 'deployed')] });
+  prove(w, 'ex-vault-01');
+  const { out } = run(w, 'requirements');
+  assert.match(out, /Overall: 2 requirements: 2 proven \(1 written in several points, and whether the stories cover them all is not recorded\)/);
+  assert.match(out, /F1 {2}proven .*\n.*\n {4}the plan lists 2 points under it/);
+});
+
 // ---------- the forms ----------
 
 test('trace: the three forms a plan defines a requirement in, and nothing else', () => {

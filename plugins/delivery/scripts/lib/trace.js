@@ -415,7 +415,9 @@ function trace(root, { beads, team = null, verifyRecord, initiative = null } = {
   return { ...commitOf(root), records: digest(root, beads), initiatives: result, totals: count(result.flatMap((i) => i.requirements)), problems: sorted(problems), notRead: sorted(notRead), limits: LIMITS };
 }
 
-const count = (reqs) => ({ all: reqs.length, ...Object.fromEntries(ANSWERS.map((a) => [a, reqs.filter((r) => r.answer === a).length])) });
+const count = (reqs) => ({ all: reqs.length, ...Object.fromEntries(ANSWERS.map((a) => [a, reqs.filter((r) => r.answer === a).length])),
+  // proven, of a requirement the plan writes in several points: no record says that the stories cover them all
+  provenInPoints: reqs.filter((r) => r.answer === 'proven' && r.points).length });
 
 // The link from a merge to the capability its files belong to, for whoever has such a list. lookup({ item, commit, pr })
 // answers the names of the capabilities, or nothing where it does not know. -> the trace with `capabilities` on each
