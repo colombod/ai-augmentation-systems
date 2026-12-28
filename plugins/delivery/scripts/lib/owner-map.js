@@ -24,6 +24,7 @@ const PAGE = '.delivery/product-map.md';
 const INITIATIVES = '.delivery/initiatives';
 const FAILED = path.join('.delivery', 'cache', 'product-map-failed');
 const LIMIT_MS = 20000;
+const LOOK_MS = 3000;
 const TRIES = 3;
 const WAITS = 'a change waits to be installed';
 const UNCOUNTED = 'count not on this machine';
@@ -40,8 +41,11 @@ const moved = (to, eol) => `This page moved to \`${to}\`.${eol}\n`;
 // ---------- the page as text ----------
 
 const COMMENT = /<!--\s*items:\s*([^>]*?)\s*-->/;
-// the tool's own line, known by its mark
-const AS_OF = /^True as of \d{4}-\d{2}-\d{2}\. <!-- product-map(?:; read-around=([0-9a-f]+))? -->\r?$/;
+// the tool's own line, known by its mark wherever that stands on it; anything else there is the Product Manager's
+const AS_OF = /<!--\s*product-map(?:;\s*read-around=([0-9a-f]+))?\s*-->/;
+const DATED = /True as of \d{4}-\d{2}-\d{2}\./;
+// the state a State cell begins with; what stands behind it was written by hand
+const STATE_WORD = /^[*_`\s]*(checked|live|merged|planned|cut)\b[*_`]*/i;
 const WORDS = /[A-Za-z0-9](?:[A-Za-z0-9_-]|\.(?=[A-Za-z0-9]))*/g;
 const split = (line) => line.split(/(?<!\\)\|/);
 const isRule = (l) => /^\s*\|[\s:|-]+\|\s*$/.test(l || '');
@@ -178,6 +182,15 @@ function stateOfRow(items, byId, had, same, ctx) {
   return { state, since: day(since), proof: [...proofs.map((p) => p.text), ...unread].join('; '), waits, marks, unread };
 }
 
+const stateWord = (cell) => { const m = STATE_WORD.exec(cell); return m ? m[1].toLowerCase() : plain(cell); };
+// The state. Words added by hand in the cell go to the Note.
+function writeState(row, col, state) {
+  const cell = get(row, col.state);
+  const m = STATE_WORD.exec(cell);
+  addToNote(row, col.note, m ? cell.slice(m[0].length).replace(/^[\s,;:.–—-]+/, '') : cell);
+  put(row, col.state, state);
+}
+
 // The day, where the records have one. Words beside the old one go to the Note.
 function writeSince(row, col, since) {
   const cell = get(row, col.since);
@@ -202,8 +215,8 @@ function compute(root, text, beads, { team, verifyRecord, now = new Date().toISO
   let why = null;
   for (const row of p.rows) {
     const state = get(row, p.col.state);
-    const page = plain(state);
-    if (/^before the team\b/.test(page)) continue;
+    if (/^before the team\b/.test(plain(state))) continue;
+    const page = stateWord(state);
     const feature = get(row, p.col.feature);
     if (first && !row.items.length) {
       const ids = (s) => (s.match(WORDS) || []).filter((w) => known.has(w));
@@ -221,7 +234,9 @@ function compute(root, text, beads, { team, verifyRecord, now = new Date().toISO
     // an item with no mark can stop a row from going up, never from coming down
     const moves = Boolean(r.state) && (!r.unread.length || (RANK[r.state] || 0) < (RANK[page] || 0));
     if (settling) {
-      if (moves && ('differs' in row.flags || 'since' in row.flags || (first && page !== r.state))) settled = true;
+      const cell = get(row, p.col.since);
+      const dayDiffers = Boolean(cell && r.since) && !plain(cell).startsWith(r.since);
+      if (moves && ('differs' in row.flags || 'since' in row.flags || (first && (page !== r.state || dayDiffers)))) settled = true;
       if ('read' in row.flags) settled = true;
       if (moves) { delete row.flags.differs; delete row.flags.since; } else why = `there is no mark on ${r.unread.join(', ')}, so there is nothing to settle to`;
       delete row.flags.read;
@@ -254,7 +269,7 @@ function compute(root, text, beads, { team, verifyRecord, now = new Date().toISO
         if ('since' in row.flags) named.since.push({ feature, items: row.items, page: cell, records: r.since });
         else writeSince(row, p.col, r.since);
       }
-      if (changes) put(row, p.col.state, r.state);
+      if (changes) writeState(row, p.col, r.state);
       put(row, p.col.proof, r.waits ? `${r.proof}; ${WAITS}` : r.proof);
       const note = get(row, p.col.note);
       if (changes && state && note && !settling && !first) row.flags.read = hash(note);
@@ -263,18 +278,31 @@ function compute(root, text, beads, { team, verifyRecord, now = new Date().toISO
   }
   for (const row of p.rows) {
     p.lines[row.at] = lineOf(row);
-    if (plain(get(row, p.col.state)) === 'cut') named.cut.push({ feature: get(row, p.col.feature), items: row.items });
+    if (stateWord(get(row, p.col.state)) === 'cut') named.cut.push({ feature: get(row, p.col.feature), items: row.items });
   }
   const inRows = new Set(p.rows.flatMap((r) => r.items));
   named.unnamed = beads.filter((b) => ['merged', 'deployed', 'verified'].includes(G.stateOf(b)) && !inRows.has(b.id) && !(b.metadata || {})[NOTHING]).map((b) => ({ id: b.id, title: b.title || '' }));
   const around = aroundOf(p.lines);
   if (settle === 'text') settled = first || askedAround === around;
   named.around = settle !== 'text' && (first || askedAround === around);
-  const asOf = `True as of ${day(now)}. <!-- product-map${named.around ? `; read-around=${around}` : ''} -->${eol}`;
-  if (!first) p.lines[asOfAt] = asOf;
-  else {
+  const dated = `True as of ${day(now)}.`;
+  const mark = `<!-- product-map${named.around ? `; read-around=${around}` : ''} -->`;
+  if (!first) {
+    // one such line: the tool's part of any further one goes, and what else it holds stays
+    for (let i = p.lines.length - 1; i > asOfAt; i--) {
+      if (!AS_OF.test(p.lines[i])) continue;
+      const rest = p.lines[i].replace(AS_OF, '').replace(DATED, '');
+      if (rest.trim()) p.lines[i] = rest.replace(/^[ \t]+/, '');
+      // a line of its own goes, with the empty line above it
+      else if (p.lines[i - 1].trim()) p.lines.splice(i, 1);
+      else { p.lines.splice(i - 1, 2); i--; }
+    }
+    const line = p.lines[asOfAt];
+    p.lines[asOfAt] = DATED.test(line) ? line.replace(DATED, dated).replace(AS_OF, mark) : line.replace(AS_OF, `${dated} ${mark}`);
+  } else {
     const title = p.lines.findIndex((l) => l.startsWith('# '));
-    p.lines.splice(title + 1, 0, ...(title < 0 ? [asOf, eol] : [eol, asOf]));
+    const own = `${dated} ${mark}${eol}`;
+    p.lines.splice(title + 1, 0, ...(title < 0 ? [own, eol] : [eol, own]));
   }
   if (settle && !settled && !why) why = settle !== 'text' && !inRows.has(settle) ? `no row of what the owner has names ${settle}` : `nothing waits to be settled for ${settle}`;
   return { text: p.lines.join('\n'), named, settled, why };
@@ -282,10 +310,11 @@ function compute(root, text, beads, { team, verifyRecord, now = new Date().toISO
 
 // ---------- the project's repository ----------
 
-function repoOf(root, env, deadline) {
-  const left = () => { const ms = deadline - Date.now(); if (ms <= 0) throw new Error('it ran out of time'); return ms; };
-  const git = (args, { input, extra } = {}) => {
-    const r = spawnSync('git', ['-C', root, ...args], { encoding: 'utf8', input, timeout: Math.min(8000, left()), maxBuffer: 64 * 1024 * 1024, env: { ...env, ...extra, GIT_TERMINAL_PROMPT: '0' }, detached: true });
+function repoOf(root, env, limitMs, clock = Date.now) {
+  const deadline = clock() + limitMs;
+  const left = () => { const ms = deadline - clock(); if (ms <= 0) throw new Error('it ran out of time'); return ms; };
+  const git = (args, { input, extra, ms } = {}) => {
+    const r = spawnSync('git', ['-C', root, ...args], { encoding: 'utf8', input, timeout: ms || Math.min(8000, left()), maxBuffer: 64 * 1024 * 1024, env: { ...env, ...extra, GIT_TERMINAL_PROMPT: '0' }, detached: true });
     // its own process group, so an ssh or a hook that git left behind when it was stopped is stopped too
     if (r.error && r.pid) { try { process.kill(-r.pid, 'SIGKILL'); } catch (err) { /* all gone */ } }
     return r;
@@ -346,10 +375,16 @@ function pushCommit(repo, base, branch, files) {
       repo.ok(['update-index', '--add', '--cacheinfo', `100644,${blob},${rel}`], { extra });
     }
     const commit = repo.ok(['commit-tree', repo.ok(['write-tree'], { extra }), '-p', base, '-m', 'product map: brought up to date']);
-    const r = repo.git(['push', '--quiet', 'origin', `${commit}:refs/heads/${branch}`]);
+    // the push leaves time to look at the remote again
+    const r = repo.git(['push', '--quiet', 'origin', `${commit}:refs/heads/${branch}`], { ms: Math.max(1000, Math.min(8000, repo.left() - LOOK_MS)) });
     if (r.status === 0) return { pushed: true };
-    if (r.error && r.error.code === 'ETIMEDOUT') throw new Error('git push ran out of time');
-    return { pushed: false, why: refusal(r.stderr) };
+    const late = Boolean(r.error && r.error.code === 'ETIMEDOUT');
+    // a push that did not answer may have been taken all the same: the remote says which
+    const seen = repo.git(['fetch', '--quiet', '--no-tags', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { ms: LOOK_MS });
+    if (seen.status === 0 && repo.git(['merge-base', '--is-ancestor', commit, `refs/remotes/origin/${branch}`], { ms: LOOK_MS }).status === 0) return { pushed: true };
+    if (!late) return { pushed: false, why: refusal(r.stderr) };
+    if (seen.status === 0) throw new Error('git push ran out of time, and the remote does not have the page');
+    throw Object.assign(new Error('git push ran out of time, and the remote could not be read again'), { unsure: true });
   } finally { try { fs.unlinkSync(index); } catch (err) { /* none */ } }
 }
 
@@ -415,7 +450,7 @@ function step(root, o) {
   const env = o.env || process.env;
   // where nothing is published, nothing is written
   if (env.DELIVERY_NO_PUBLISH === '1' || !localPages(root).length) return { ok: true, none: true };
-  const repo = repoOf(root, env, Date.now() + (o.limitMs || LIMIT_MS));
+  const repo = repoOf(root, env, o.limitMs || LIMIT_MS, o.clock);
   const branch = branchOf(repo);
   let beads = null;
   let refused = null;
@@ -466,27 +501,27 @@ function mark(root, why) {
 function failed(root) {
   if (!fs.existsSync(path.join(root, FAILED))) return null;
   const line = localPages(root).flatMap((f) => (read(root, f) || '').split('\n')).find((l) => AS_OF.test(l));
-  return { asOf: line ? /\d{4}-\d{2}-\d{2}/.exec(line)[0] : null };
+  return { asOf: (/\d{4}-\d{2}-\d{2}/.exec((line && DATED.exec(line) || [''])[0]) || [null])[0] };
 }
 
 // Bring the page up to date. Never throws. { ok, none?, changed?, named?, why?, unknown? }
 function update(root, o = {}) {
   let r;
-  try { r = step(root, o); } catch (err) { r = { ok: false, why: oneLine(err) }; }
+  try { r = step(root, o); } catch (err) { r = { ok: false, why: oneLine(err), ...(err.unsure ? { unsure: true } : {}) }; }
   if (!r.unknown) mark(root, r.ok ? null : r.why);
   return r;
 }
 
 // What a merge, a deploy or a check adds to its own answer
 function said(r) {
-  if (!r.ok) return [`product map: not brought up to date (${r.why}); the page is as it was`];
+  if (!r.ok) return [`product map: not brought up to date (${r.why}); ${r.unsure ? 'whether the page was written is not known' : 'the page is as it was'}`];
   return r.changed ? ['product map: brought up to date'] : [];
 }
 
 // What the Product Manager has to settle, read from main's page; writes nothing.
 function look(root, o = {}) {
   try {
-    const repo = repoOf(root, o.env || process.env, Date.now() + LIMIT_MS);
+    const repo = repoOf(root, o.env || process.env, LIMIT_MS, o.clock);
     const branch = branchOf(repo);
     const { files, textOf } = reading(root, repo, branch);
     const pages = pagesAmong(files, textOf);

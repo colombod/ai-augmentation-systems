@@ -576,3 +576,74 @@ test('product map: a page with CRLF keeps its line ends, and a refused push says
   const r = run(w);
   assert.match(r.why, /push refused: \[remote rejected\] pre-receive hook declined/);
 });
+
+test('product map: the tool knows its own line whatever follows it, and keeps one', () => {
+  const own = /<!-- product-map[^>]*-->/g;
+  for (const tail of [' ', '  \t', ' counted by hand']) {
+    const w = one(['Lend', 'merged', '', '', 'ex-a']);
+    marked(w, 'ex-a', 'merged', 'deployed');
+    elsewhere(w, (t) => t.replace('<!-- product-map -->', `<!-- product-map -->${tail}`));
+    git(w.root, 'pull', '-q', '--ff-only');
+    run(w);
+    assert.equal(onMain(w).match(own).length, 1, JSON.stringify(tail));
+    assert.ok(onMain(w).includes(`True as of 2026-10-20. <!-- product-map -->${tail}\n`), JSON.stringify(tail));
+    assert.equal(shows(w, 'Lend').state, 'live', 'the row is not taken for a first run');
+  }
+  // two such lines: one stays, and no word of the other is lost
+  const w = one(['Lend', 'merged', '', '', 'ex-a']);
+  marked(w, 'ex-a', 'merged');
+  elsewhere(w, (t) => t.replace('Words of', 'True as of 2026-09-01. <!-- product-map -->\n\nTrue as of 2026-09-02. <!-- product-map --> by hand\n\nWords of'));
+  git(w.root, 'pull', '-q', '--ff-only');
+  run(w);
+  assert.equal(onMain(w).match(own).length, 1);
+  assert.ok(onMain(w).includes('True as of 2026-10-20. <!-- product-map -->\n\nby hand\n\nWords of the Product Manager.'), onMain(w));
+});
+
+test('product map: settle before the first apply settles a day that alone differs', () => {
+  const w = handWorld(HAND.replace('| live | 2026-10-10 |', '| live | 2026-10-05 |'));
+  const r = command(w, 'settle', 'ex-a');
+  assert.equal(r.code, 0, r.out);
+  assert.equal(shows(w, 'No tool is booked out twice').since, '2026-10-10');
+});
+
+test('product map: a push that ran out of time is told as the remote has it', () => {
+  const w = one(['Lend', 'planned', '', '', 'ex-a']);
+  marked(w, 'ex-a', 'merged');
+  // the remote takes the page and then does not answer in time
+  fs.writeFileSync(path.join(w.origin, 'hooks', 'post-receive'), '#!/bin/sh\nsleep 6\n', { mode: 0o755 });
+  const r = run(w, { limitMs: 5000 });
+  assert.deepEqual([r.ok, r.changed, shows(w, 'Lend').state], [true, true, 'merged'], r.why);
+  assert.deepEqual(M.said({ ok: false, why: 'x', unsure: true }), ['product map: not brought up to date (x); whether the page was written is not known']);
+});
+
+test('product map: words added by hand in a State cell are kept', () => {
+  const w = one(['Lend', 'live, rye only', '', '', 'ex-a']);
+  marked(w, 'ex-a', 'merged', 'deployed');
+  run(w);
+  assert.equal(shows(w, 'Lend').state, 'live, rye only', 'the cell stands while its state does');
+  set(w, 'ex-a', { evidence_head: { seq: 1, hash: 'x' } }, 'verified');
+  run(w);
+  assert.deepEqual([shows(w, 'Lend').state, shows(w, 'Lend').note], ['checked', 'rye only']);
+  // settled by the Product Manager, a listed row keeps them too
+  const v = handWorld(HAND.replace('| checked | 2026-10-04 |', '| checked (rye) | 2026-10-04 |'));
+  command(v, 'settle', 'ex-d');
+  assert.equal(shows(v, 'An overdue drill shows in red').state, 'live');
+  assert.match(shows(v, 'An overdue drill shows in red').note, /\(rye\)/);
+  // and such a cell comes down at once, like the bare word, whatever another item lacks
+  const g = one(['Both', 'checked (rye)', '', '', 'ex-a, ex-q'], [item('ex-a', 'merged', 'deployed'), item('ex-q')]);
+  run(g);
+  assert.deepEqual([shows(g, 'Both').state, shows(g, 'Both').note], ['live', '(rye)']);
+});
+
+test('product map: the whole run has twenty seconds', () => {
+  // a clock the tracker moves on by as long as it takes to answer
+  const took = (ms) => {
+    const w = one(['Lend', 'planned', '', '', 'ex-a']);
+    marked(w, 'ex-a', 'merged');
+    let at = 0;
+    return run(w, { clock: () => at, bd: { list: (o) => { at += ms; return w.bd.list(o); } } });
+  };
+  assert.equal(took(19000).changed, true);
+  const late = took(20001);
+  assert.deepEqual([late.ok, /ran out of time/.test(late.why)], [false, true], late.why);
+});
