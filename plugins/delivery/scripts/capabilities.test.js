@@ -813,6 +813,10 @@ test('shares data: who reads what the changed functions write, by the name and b
   for (const op of ['+= x;', '-= x;', '*= x;', '/= x;', '%= x;', '**= x;', '||= x;', '&&= x;', '??= x;', '|= x;', '&= x;', '^= x;', '<<= x;', '>>= x;', '>>>= x;', '++;', '--;']) assert.deepEqual(sets(op), [['when', [['field sent_at', 'add', 'when']]]], op);
   assert.deepEqual(sets('++r.sent_at;'), [['when', [['field sent_at', 'add', 'when']]]]);
   for (const op of ['== x;', '=== x;', '!= x;', '!== x;', '<= x;', '>= x;', '&& x;', '|| x;', '+ x;']) assert.deepEqual(sets(op), [], op);
+  // taken out of a record by name it is read, whatever it is called from there on, and no write
+  const takes = (line) => go((t) => t.replace('  x;', `  ${line}`), { [NOTE]: 'function add(r, x) {\n  x;\n  return JSON.stringify(r);\n}\nmodule.exports = { add };\n' }).s;
+  for (const line of ['const { sent_at: at } = r;', 'const { b, sent_at: at = 1 } = r;', 'const { meta: { sent_at: at } } = r;', '({ sent_at: x } = r);', 'for (const { sent_at: at } of r) x(at);', 'x(({ sent_at: at }) => at);', 'x(({ sent_at: at }, k) => at + k);', 'function f({ sent_at: at }) { return at; }']) assert.deepEqual(takes(line), [], line);
+  for (const line of ['x = { sent_at: 1 };', 'x = { meta: { sent_at: 1 } };', 'x({ sent_at: 1 });', 'if (x({ sent_at: 1 })) { x(); }', 'const y = ({ sent_at: 1 });', 'function f(o = { sent_at: 1 }) { return o; }', 'const { b = { sent_at: 1 } } = r;']) assert.deepEqual(takes(line), [['when', [['field sent_at', 'add', 'when']]]], line);
   // a statement outside any function writes too, where its own lines changed
   const loose = { [NOTE]: `const fs = ${REQ}('fs');\nconst path = ${REQ}('path');\nconst BOOK = path.join('.shop', 'book');\nfs.appendFileSync(BOOK, 'a');\nconsole.log('b');\n` };
   assert.deepEqual([go((t) => t.replace("'a'", "'c'"), loose).s, go((t) => t.replace("'b'", "'c'"), loose).s], [[['look', [['folder .shop/book', null, 'look', 'open']]]], []]);

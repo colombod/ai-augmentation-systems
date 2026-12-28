@@ -15,6 +15,23 @@ const PRIMITIVE = /^(?:string|number|boolean|object|function|array|undefined|nul
 const STORES = /\b(?:\w*[wW]rite\w*|append\w*|update\w*|insert\w*|save\w*|record\w*|store\w*|put\w*|stringify|metadata|run)\b/;
 const KIND_KEY = 'type|kind|event|measurement|table|collection|topic|bucket|queue';
 
+// Whether the name before this colon is taken out of a record: { name: x } = record, for ({ name: x } of ...), or in the
+// brackets of a function. That reads the field; in { name: x } anywhere else it is written
+function takenOut(code, i) {
+  for (let from = i; ;) {
+    let d = 0; let a = from - 1;
+    for (; a >= 0; a--) if (')]}'.includes(code[a])) d++; else if ('([{'.includes(code[a]) && !d--) break;
+    if (a < 0 || code[a] !== '{') return false;
+    let b = a; for (d = 0; b < code.length; b++) if ('([{'.includes(code[b])) d++; else if (')]}'.includes(code[b]) && !--d) break;
+    const before = code.slice(Math.max(0, a - 60), a); const after = code.slice(b + 1, b + 200);
+    if (/=\s*$/.test(before)) return false; // a value of its own
+    if (/^\s*(?:=(?![=>])|of\b)/.test(after)) return true;
+    if (/[(,]\s*$/.test(before) && /^\s*(?:=\s*\{\s*\}\s*)?(?:,[^()]*)?\)\s*(?:=>|\{)/.test(after)) return true;
+    if (!/:\s*$/.test(before)) return false;
+    from = a; // { meta: { name: x } } = record
+  }
+}
+
 // Every place one file names data: [{ key, line, dir, quoted }]. key is 'field ready_hash', 'kind settle'...; dir is
 // 'write', 'read' or null where it cannot be told; quoted: only a word in quotes, which counts once it is known elsewhere
 function scan(an) {
@@ -47,7 +64,7 @@ function scan(an) {
     else if (/\bPoint\(\s*$/.test(before)) put('table', s, m.index, 'write');
     else put('table', s, m.index, 'by unit', true);
   }
-  for (const m of code.matchAll(/(?<![\w$])([a-z][a-z0-9]*(?:_[a-z0-9]+)+)(?![\w$])(\s*(?::|(?:\*\*|\|\||&&|\?\?|<<|>>>?|[-+*/%&|^])?=(?![=>])|\+\+|--))?/g)) put('field', m[1], m.index, m[2] || /(?:\+\+|--)[\w$.]*$/.test(code.slice(Math.max(0, m.index - 60), m.index)) ? 'write' : 'read'); // += and ++ write too
+  for (const m of code.matchAll(/(?<![\w$])([a-z][a-z0-9]*(?:_[a-z0-9]+)+)(?![\w$])(\s*(?::|(?:\*\*|\|\||&&|\?\?|<<|>>>?|[-+*/%&|^])?=(?![=>])|\+\+|--))?/g)) put('field', m[1], m.index, (m[2] && !(m[2].trim() === ':' && takenOut(code, m.index))) || /(?:\+\+|--)[\w$.]*$/.test(code.slice(Math.max(0, m.index - 60), m.index)) ? 'write' : 'read'); // += and ++ write too
   return out;
 }
 

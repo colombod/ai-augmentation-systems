@@ -1036,7 +1036,8 @@ is one knot, every change then reaches the same features. The map by capability 
     8. **Shares data with it**, with no call between them: a changed function writes what a function of the capability
        reads, told by the name both hold, with file and line on each side. The names are tables and series of a query, the
        `kind` or `type` of a record, fields written with an underscore, data files, and folders under a dot folder. A
-       field and a kind count where their own line changed; `+=`, `||=`, `++` and the like write a field as `=` does. For a
+       field and a kind count where their own line changed; `+=`, `||=`, `++` and the like write a field as `=` does,
+       and taking one out of a record (`const { sent_at: at } = row`) reads it. For a
        statement outside any function, only the file, folder or table it writes counts, where one of its own lines changed. A name that more than eight capabilities hold, or half of all,
        ties nobody: it is told apart, as widely shared data (below). JavaScript and TypeScript only.
   - **No answer**, and in no count of the first line:
