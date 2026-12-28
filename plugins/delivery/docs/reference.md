@@ -935,8 +935,8 @@ product, so keeping them current is enforced, not remembered.
 is one knot, every change then reaches the same features. The map by capability answers from a list the team declares.
 **It is information: no gate, review or story check reads it, and the `features` key drives them as before.**
 
-- **The list** stands in `.delivery/features.json`, beside `features`, and changes only with the code, in a reviewed pull
-  request. Every pattern is a path from the repository's root, `*` within a folder and `**` across folders.
+- **The list** stands in the product's `.delivery/features.json`, beside `features`, and changes with the code, in a
+  reviewed pull request, or beside the page in the project repository (next item). Every pattern is a path from the repository's root, `*` within a folder and `**` across folders.
 
   | Key | What it holds |
   | :-- | :-- |
@@ -953,6 +953,30 @@ is one knot, every change then reaches the same features. The map by capability 
   part. A function somebody names belongs to those who name it, the rest of the file to who claims the whole file, or to
   the shared ground. JavaScript and TypeScript only. A test file inside a capability's own folder counts as its test. State and
   proof are not kept here: they are read from the records.
+- **The list beside the page**, for a product whose repository may not carry the plan's words: the project repository's
+  `.delivery/capabilities.json`, next to `.delivery/product-map.md`. It holds no name. An entry has an `id`, `anchors`,
+  `tests` and, to tie it to the page, `items`; the other keys are those of the table, and paths are from the product
+  repository's root. A row is an entry's where the row's comment says `cap=<id>`
+  (`<!-- items: a, b; cap=checkout -->`, two capabilities as `cap=checkout+refund`) or names one of the entry's `items`.
+  A row with no item (`before the team`) is tied by `cap` alone: `<!-- items: ; cap=checkout -->`, which
+  `product-map.js` leaves as written. What the capability is called is the Feature cell of its rows, in page order, joined
+  with `; `, and its area that of the first; both are read at each run. The Product Manager writes the file.
+  - **Which list is read**, first that applies: `--register <file>`; the product's own `capabilities` in
+    `.delivery/features.json` (at the head or, for a diff, at the base); the project's `.delivery/capabilities.json`.
+    A product with its own list is answered as before, and where the project has a file too the answer says that it is
+    not read.
+  - **Which project**: `--project <root>`; else, as `product-map.js` and `trace.js` find it, the role session's, or the
+    one the folder is in. The product is `--repo`, else the folder: run from a role's product checkout, or name both. Where
+    `team.json`'s `product_github` and the repository's own `origin` name two GitHub repositories, the project's list is
+    not read, and the answer says why.
+  - The project folder is read as it stands, with nothing fetched. The answer names the project's commit, and says when
+    the list or the page has changes not committed. The same two commits give the same answer. A diff reads the one list
+    for both of its sides.
+  - **What is reported.** An entry whose row is not on the page, an item of an entry that no row names, and a `name` or
+    `area` written in the file are wrong in the list: `capabilities` names them and `--check` exits 1, as for a pattern
+    that matches nothing. A row of the page with no entry is listed by `capabilities`, also under `--check`, and does not
+    fail it: a row may be planned, or its code may be in another repository. A row whose state is `cut` is not listed. A
+    page that is missing or damaged, or a list that cannot be read, refuses the command.
 - **`map.js capabilities`** lists them with their files and tests, then the files nobody claims, the patterns that match
   nothing, the listed tests that use none of their capability's files, the files of several capabilities, and,
   for information, code files where nothing we can read names the file or its folder, and exported functions that nothing
@@ -1040,7 +1064,8 @@ is one knot, every change then reaches the same features. The map by capability 
   - So the first list is nearly always empty. That is the intent: somebody may delete on it, and a file on it may still be
     loaded in ways this cannot read. The second list gives the reason, with file and line, to look at.
 - **A product without the list** is told so, and the command exits 1. It never answers that nothing is affected.
-- `--register <file>` reads the list from a file and not from the commit, for an old commit or a product with none.
+- `--register <file>` reads the list from that file and not from the commit or the project, for an old commit or a
+  draft. It is read as the product's form, with its own names.
   `--all` prints every file and `--json` the whole answer. TypeScript's `./x.js` is found as `x.ts` in these four
   commands only.
 
@@ -1048,8 +1073,8 @@ is one knot, every change then reaches the same features. The map by capability 
 
 `.delivery/product-map.md` is one page per product, in the Product Manager's words. Its first table has Area, Feature,
 State, Since, Proof, Note and PRD; a row is one thing the customer can do, and a hidden comment at its end names its
-items: `<!-- items: a, b -->`. Entries after the items (`<!-- items: a, b; key=value -->`) are kept as written, and `cap`
-is reserved for the row's capability. (`.delivery/feature-map.md` is the **Code map**, made from the code at each merge.)
+items: `<!-- items: a, b -->`. Entries after the items (`<!-- items: a, b; key=value -->`) are kept as written; `cap`
+names the row's capability in the list beside the page (The map by capability). (`.delivery/feature-map.md` is the **Code map**, made from the code at each merge.)
 
 - **State** comes from the marks on the row's own items; cut items do not count. **checked**: at least one is deployed
   and every deployed one is verified; **live**: one of the deployed is not verified; **merged**: none is deployed. Where

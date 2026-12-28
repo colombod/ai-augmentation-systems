@@ -6,7 +6,7 @@
 const path = require('path');
 const C = require('./codemap.js');
 
-const isRegister = (f) => /(^|\/)\.delivery\/features\.json$/.test(f);
+const isRegister = (f) => /(^|\/)\.delivery\/(features|capabilities)\.json$/.test(f);
 const lineIn = (text, i) => { let n = 1; for (let k = text.indexOf('\n'); k >= 0 && k < i; k = text.indexOf('\n', k + 1)) n++; return n; };
 
 // ---- by name ----

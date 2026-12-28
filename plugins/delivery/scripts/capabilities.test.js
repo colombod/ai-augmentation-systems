@@ -920,3 +920,106 @@ test('ordinary input that once took minutes: a bundle, one unbroken word, a chan
   C.git = (dir, args, o) => { if (args.includes('diff')) diffs++; return git(dir, args, o); };
   try { const r = json(fy.dir, 'impact', '--by-capability', '--diff', fy.base, head); assert.deepEqual([Object.keys(r.changed[0].functions).length, diffs], [60, 2]); } finally { C.git = git; }
 });
+
+// ---- a list kept in the project, beside the page ----
+
+const PAGE_HEAD = ['# What the shop does', '', 'True as of 2026-10-01. <!-- product-map -->', '', '| Area | Feature | State | Since | Proof | Note | PRD |', '|---|---|---|---|---|---|---|'];
+const ROWS = [
+  '| buy | A basket is paid for | live | | | | F1 | <!-- items: shop-1 -->',
+  '| buy | Money comes back | before the team | | | | F1 | <!-- items: ; cap=refund -->',
+  '| run | What was sold is shown \\| listed | live | | | | F2 | <!-- items: shop-3 -->',
+  '| run | A receipt is printed | live | | | | F2 | <!-- items: shop-4; cap=print -->',
+  '| run | Receipts are kept | planned | | | | F2 |',
+  '| run | Gift cards | cut | | | | F2 | <!-- items: shop-9 -->',
+];
+const page = (rows = ROWS) => [...PAGE_HEAD, ...rows, '', '## Later', ''].join('\n');
+const TIES = { pay: { items: ['shop-1'] }, refund: {}, report: { items: ['shop-3'] }, print: {} };
+const theirList = (f) => {
+  const r = { ...CAPS(), root: 'shop/' }; delete r.features; r.none = r.none.filter((g) => !g.includes('.delivery'));
+  r.capabilities = r.capabilities.map(({ id, anchors, tests }) => ({ id, ...TIES[id], anchors, tests }));
+  if (f) f(r);
+  return JSON.stringify(r, null, 2);
+};
+// a project repository with its list and page, and the shop with no list of its own
+function beside({ list = theirList(), text = page(), team = {} } = {}) {
+  const project = repo({ '.delivery/team/team.json': JSON.stringify({ project: 'shop-planning', roles: [], ...team }), '.delivery/product-map.md': text, ...(list === null ? {} : { '.delivery/capabilities.json': list }) });
+  const files = FILES(); delete files[REG];
+  return { project, fx: repo(files) };
+}
+const from = (cwd, ...args) => { let out = ''; const code = M.main(args, { write: (s) => { out += s; }, cwd }); return { code, out }; };
+const theirs = (w, ...args) => from(w.project.dir, ...args, '--repo', w.fx.dir);
+const theirsJson = (w, ...args) => JSON.parse(theirs(w, ...args, '--json').out);
+
+test('a list beside the page is read by default, and each name is the words of its rows', () => {
+  const w = beside();
+  const s = theirsJson(w, 'capabilities');
+  assert.deepEqual(s.capabilities.map((c) => [c.id, c.area, c.name, c.files.length]), [['pay', 'buy', 'A basket is paid for', 2], ['refund', 'buy', 'Money comes back', 2], ['report', 'run', 'What was sold is shown | listed', 2], ['print', 'run', 'A receipt is printed', 1]]);
+  assert.equal(s.register, `the project's .delivery/capabilities.json at project commit ${w.project.base}, names from the rows of .delivery/product-map.md`);
+  assert.equal(s.draft, 'not confirmed yet');
+  // a row with no entry is told and fails nothing; one whose items are all cut is not told
+  assert.deepEqual([s.problems, s.ok, s.rowsWithoutEntry.map((r) => r.feature)], [[], true, ['Receipts are kept']]);
+  const said = theirs(w, 'capabilities', '--check');
+  assert.equal(said.code, 0);
+  assert.match(said.out, /DRAFT: not confirmed yet/);
+  assert.match(said.out, /Rows of the page with no entry in the list \(1\):\n {2}line 11: Receipts are kept \(no item: tie it with cap=<id>/);
+  // named from outside the project, and the same from --project; the words are read at each run
+  assert.equal(from(w.fx.dir, 'capabilities', '--project', w.project.dir, '--repo', w.fx.dir).out, theirs(w, 'capabilities').out);
+  w.project.commit({ '.delivery/product-map.md': (t) => t.replace('Money comes back', 'You are refunded') });
+  assert.equal(theirsJson(w, 'capabilities').capabilities[1].name, 'You are refunded');
+  // impact, relations and retire name them the same way
+  const head = w.fx.commit({ 'shop/src/refund.js': (t) => t.replace('-round', '- round') });
+  const args = ['impact', '--by-capability', '--diff', w.fx.base, head];
+  const r = theirsJson(w, ...args);
+  assert.deepEqual([r.changed.map((c) => [c.id, c.name]), r.notSeen.problems], [[['refund', 'You are refunded']], []]);
+  assert.match(r.register, /^the project's \.delivery\/capabilities\.json/);
+  assert.equal(theirs(w, ...args).out, theirs(w, ...args).out, 'the same commits give the same answer');
+  assert.match(theirs(w, 'relations').out, /List: the project's \.delivery\/capabilities\.json at project commit/);
+  assert.match(theirs(w, 'retire', '--by-capability', 'print').out, /: A receipt is printed\nList: the project's/);
+  // a change not yet committed in the project is read, and said
+  fs.appendFileSync(path.join(w.project.dir, '.delivery/product-map.md'), 'more\n');
+  assert.match(theirsJson(w, 'capabilities').register, /, with changes not committed, names from/);
+});
+
+test('beside the page: an entry with no row, a row with no entry, several rows, and what cannot be read', () => {
+  const w = beside({ list: theirList((r) => { r.capabilities[0].items = ['shop-1', 'shop-404']; delete r.capabilities[2].items; r.capabilities[2].name = 'Mine'; r.capabilities[3].items = ['shop-3']; }) });
+  const s = theirsJson(w, 'capabilities');
+  assert.deepEqual(s.problems, [
+    'pay: no row of the page names the item shop-404',
+    'report: its row is not on the page: no row is marked cap=report, and the entry names no item',
+    'report: name and area are not written here, they are the page\'s: take them out',
+  ]);
+  assert.deepEqual([s.capabilities[2].name, s.capabilities[3].name], ['report', 'What was sold is shown | listed; A receipt is printed']);
+  assert.deepEqual(s.rowsWithoutEntry.map((r) => r.feature), ['Receipts are kept']);
+  assert.deepEqual([theirs(w, 'capabilities', '--check').code, theirs(w, 'capabilities').code, s.ok], [1, 0, false]);
+
+  for (const [change, why] of [[{ list: '{' }, /capabilities\.json cannot be read/], [{ list: '{"capabilities":[]}' }, /names no capabilities/], [{ text: '# no table\n' }, /the page is damaged/]]) {
+    const r = theirs(beside(change), 'capabilities');
+    assert.equal(r.code, 1);
+    assert.match(r.out, why);
+    assert.match(r.out, /not "nothing affected"/);
+  }
+  const none = beside({ list: null });
+  assert.match(theirs(none, 'capabilities').out, /there is no \.delivery\/features\.json/);
+  assert.match(from(none.fx.dir, 'capabilities', '--project', none.project.dir, '--repo', none.fx.dir).out, /the project named has no \.delivery\/capabilities\.json/);
+  // the list of one product is not put on another
+  const other = beside({ team: { product_github: 'someone/shop' } });
+  other.fx.g('remote', 'add', 'origin', 'https://github.com/someone/else.git');
+  assert.match(theirs(other, 'capabilities').out, /is not read: the project's product is someone\/shop and this repository is someone\/else/);
+  for (const args of [['features', '--project', 'x'], ['capabilities', '--project', 'x', '--register', 'y'], ['capabilities', '--project']]) assert.equal(from(other.fx.dir, ...args).code, 2);
+});
+
+test('a product with its own list is answered as before, whatever the project has', () => {
+  const w = beside();
+  const fx = repo();
+  const head = fx.commit({ 'shop/src/refund.js': (t) => t.replace('-round', '- round') });
+  const note = '; the project\'s .delivery/capabilities.json is not read: the product\'s own list comes first';
+  const bare = beside({ list: null }).project.dir;
+  for (const args of [['capabilities'], ['relations'], ['impact', '--by-capability', '--diff', fx.base, head], ['retire', '--by-capability', 'print']]) {
+    const alone = from(bare, ...args, '--repo', fx.dir);
+    const beside_ = from(w.project.dir, ...args, '--repo', fx.dir);
+    assert.ok(beside_.out.includes(note), args[0]);
+    assert.equal(beside_.out.replace(note, ''), alone.out, args.join(' '));
+    assert.equal(beside_.code, alone.code);
+  }
+  assert.doesNotMatch(from(w.project.dir, 'capabilities', '--repo', fx.dir).out, /Rows of the page/);
+});

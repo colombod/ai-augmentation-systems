@@ -596,6 +596,7 @@
         "plugins/delivery/scripts/lib/codemap.js",
         "plugins/delivery/scripts/lib/features.js",
         "plugins/delivery/scripts/lib/capabilities.js",
+        "plugins/delivery/scripts/lib/capability-project.js",
         "plugins/delivery/scripts/lib/code-names.js",
         "plugins/delivery/scripts/lib/services.js",
         "plugins/delivery/scripts/lib/capability-retire.js",
