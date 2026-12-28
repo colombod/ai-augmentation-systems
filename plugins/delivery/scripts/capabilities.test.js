@@ -928,32 +928,37 @@ test('a proving tool that the product uses at run time: its users rest on it, an
   assert.deepEqual(go((t) => `// runs all\n${t}`)[2], [], 'a comment changes nobody');
 });
 
-test('an edit that only gives a name out, or no longer, changes nobody and nothing rests on it', () => {
-  // both.js belongs to two capabilities, one by a function; a third uses the file
-  const T = 'shop/src/both.js'; const BODY = 'function a(x) {\n  return x;\n}\nfunction b(x) {\n  return x + 1;\n}\nconst K = 5;\n';
-  const go = (before, after, file = T) => { const r = touch(repo({ ...FILES(), [T]: before, [file]: before, 'shop/src/report.js': `const B = ${REQ}('./both.js');\nmodule.exports = { report: () => B.a(1), all: () => B };\n`, 'shop/src/print.js': "import { a } from './both.mjs';\nexport function print() {\n  return a(1);\n}\n",
-    [REG]: withReg((x) => { x.capabilities[0].anchors.push('shop/src/both.mjs'); x.capabilities[1].anchors[1] += '#b'; x.capabilities[1].anchors.push('shop/src/both.mjs#b'); }) }), { [file]: after }); return [ids(r.changed), ids(r.restsOn), r.notSeen.exportsOnly, r]; };
-  const LIST = (l) => `${BODY}module.exports = { ${l} };\n`; const DOTS = (...l) => BODY + l.map((n) => `exports.${n};\n`).join(''); const ES = (l) => `${BODY}export { ${l} };\n`; const X = 'shop/src/both.mjs';
-  for (const [what, before, after, file] of [
-    ['added', LIST('a'), LIST('a, b')], ['removed', LIST('a, b'), LIST('a')], ['another order', LIST('a, b, K'), LIST('K, a, b')], ['a line each', LIST('a'), LIST('\n  b,\n  a,\n')], ['by another name', LIST('a'), LIST('a, bee: b')], ['written out', LIST('a'), LIST('a: a')],
-    ['exports.x added', DOTS('a = a'), DOTS('a = a', 'b = b')], ['exports.x removed', DOTS('a = a', 'b = b'), DOTS('a = a')], ['exports.x in another order', DOTS('a = a', 'b = b'), DOTS('b = b', 'a = a')], ['from the one way to the other', LIST('a'), DOTS('a = a', 'b = b')],
-    ['export { x } added', ES('a'), ES('a, b as bee'), X], ['export { x } removed', ES('a, b'), ES('a'), X], ['export { x } in another order', ES('a, b'), ES('b, a'), X],
-    ['the word export added', ES('a'), ES('a').replace('function b', 'export function b'), X], ['the word export removed', ES('a').replace('const K', 'export const K'), ES('a'), X], ['from the word to the list', BODY.replace('function a', 'export function a'), ES('a'), X],
-  ]) assert.deepEqual(go(before, after, file).slice(0, 3), [[], [], [file || T]], what);
-  assert.match(run(repo().dir, 'impact', '--by-capability', 'src/both.js').out, /files where only the names they export changed, which by itself changes no capability: 0\n/);
+test('an edit that only adds a name to the exports changes nobody; any other of them is an ordinary edit', () => {
+  // both.js belongs to two capabilities, one by a function; two others use the file
+  const T = 'shop/src/both.js'; const X = 'shop/src/both.mjs'; const BODY = 'function a(x) {\n  return x;\n}\nfunction b(x) {\n  return x + 1;\n}\nconst K = 5;\n';
+  const USE = `const B = ${REQ}('./both.js');\nfunction report() {\n  return B.a(1);\n}\nmodule.exports = { report };\n`;
+  const go = (before, after, { file = T, use = USE, more = {} } = {}) => { const r = touch(repo({ ...FILES(), [T]: before, [file]: before, 'shop/src/report.js': use, 'shop/src/print.js': "import { a } from './both.mjs';\nexport function print() {\n  return a(1);\n}\n",
+    [REG]: withReg((x) => { x.capabilities[0].anchors.push(X); x.capabilities[0].tests.push('shop/src/both.test.js'); x.capabilities[1].anchors[1] += '#b'; x.capabilities[1].anchors.push(`${X}#b`); x.none.push('shop/src/index.js'); }), 'shop/src/both.test.js': '', ...more }), { [file]: after }); return { changed: ids(r.changed), rests: ids(r.restsOn), adds: r.notSeen.exportsOnly, tests: r.tests.files }; };
+  const LIST = (l, body = BODY) => `${body}module.exports = { ${l} };\n`; const DOTS = (...l) => BODY + l.map((n) => `exports.${n};\n`).join(''); const ES = (l) => `${BODY}export { ${l} };\n`; const es = { file: X };
+  for (const [what, before, after, o] of [
+    ['added', LIST('a'), LIST('a, b')], ['added first, a line each', LIST('a'), LIST('\n  b,\n  a,\n')], ['by another name', LIST('a'), LIST('a, bee: b')], ['beside a value', LIST('a, n: 1'), LIST('a, b, n: 1')],
+    ['exports.x', DOTS('a = a'), DOTS('a = a', 'b = b')], ['export { x }', ES('a'), ES('a, b as bee'), es],
+  ]) assert.deepEqual(go(before, after, o), { changed: [], rests: [], adds: [(o || {}).file || T], tests: [] }, what);
+  for (const [before, after, o] of [[LIST('a, b, K'), LIST('K, a, b')], [DOTS('a = a', 'b = b'), DOTS('b = b', 'a = a')], [ES('a, b'), ES('b, a'), es]]) assert.deepEqual(go(before, after, o), { changed: [], rests: [], adds: [], tests: [] }, 'in another order');
 
-  // whoever still asks for a name that left is cut off: that is told, and still nobody is changed
-  assert.deepEqual(go(LIST('a, b'), LIST('b')).slice(0, 3), [[], ['report'], [T]]);
-  assert.deepEqual(go(ES('a, b'), ES('b'), X).slice(0, 3), [[], ['print'], [X]]);
-  // what it gives out is new or edited in the same change: that function counts, for whoever claims it, and nobody else
-  const NEW = LIST('a').replace('const K', 'function c(x) {\n  return x;\n}\nconst K').replace('{ a }', '{ a, c }');
-  assert.deepEqual(go(LIST('a'), NEW).slice(0, 2), [['pay'], ['report']]);
-  assert.deepEqual(go(LIST('a'), LIST('a, b').replace('x + 1', 'x + 2')).slice(0, 2), [['refund'], ['report']], 'report hands the whole file on');
-  assert.deepEqual(go(LIST('a, b'), LIST('b').replace('return x;', 'return -x;'))[0], ['pay']);
-  assert.deepEqual(go(ES('a'), ES('a').replace('function a(x) {\n  return x;', 'export function a(x) {\n  return -x;').replace('export { a };\n', ''), X).slice(0, 2), [['pay'], ['print']]);
-  // an entry with something of its own, or one that stands for something else, is no mere name
-  for (const l of ['a, c: () => 1', 'a, c: 7', 'a, c: true', 'a, c() { return 1; }', 'a: b']) assert.ok(go(LIST('a'), LIST(l))[0].length, l);
-  assert.ok(go(DOTS('a = a'), DOTS('a = a', 'c = () => 1'))[0].length);
+  // a name taken off: whose the file is, who uses it in any way, and the tests of both
+  const gone = (use, more) => go(LIST('a, b'), LIST('b'), { use, more }); const R = `const B = ${REQ}('./both.js');\n`; const END = 'module.exports = { report };\n';
+  for (const [use, more] of [[USE], [`${R}function report() {\n  return B['a']();\n}\n${END}`], [`${R}function report(k) {\n  return B[k]();\n}\n${END}`], [`${R}function call(m) {\n  return m.a();\n}\nfunction report() {\n  return call(B);\n}\n${END}`]]) {
+    const r = gone(use, more); assert.deepEqual([r.changed, r.rests], [['pay', 'refund'], ['report']], use); assert.ok(r.tests.includes('shop/src/both.test.js') && r.tests.includes('shop/test/report.test.js'));
+  }
+  // and whatever else is no mere addition, or is not told
+  const FROM = (l) => ({ ...es, more: { 'shop/src/x.mjs': 'export const a = 1;\n', 'shop/src/y.mjs': 'export const a = 2;\n' }, l });
+  for (const [what, before, after, o] of [
+    ['the other name', LIST('a, x: a'), LIST('a, x: b')], ['a value', LIST('a'), LIST('a, c: 7')], ['a function', LIST('a'), LIST('a, c: () => 1')], ['a word that is none of the file', LIST('a'), LIST('a, c: true')], ['a property', LIST('a'), LIST('a, c: K.x')], ['one way for the other', LIST('a'), DOTS('a = a', 'b = b')],
+    ['a whole one moved', LIST('...K, a'), LIST('a, ...K')], ['beside a whole one', LIST('...K, a'), LIST('...K, a, b')], ['an entry with a value moved', LIST('a, n: a()'), LIST('n: a(), a')], ['wrapped', DOTS('a = a'), DOTS('a = a.bind(null)')], ['a name with a meaning', LIST('a'), LIST('a, then: b')],
+    ['another source', "export { a } from './x.mjs';\n", "export { a } from './y.mjs';\n", FROM()], ['another source beside an edit', `${BODY}export { a } from './x.mjs';\n`, `${BODY.replace('K = 5', 'K = 6')}export { a } from './y.mjs';\n`, FROM()], ['another source beside another name', `${BODY}export { a } from './x.mjs';\n`, `${BODY}export { a } from './y.mjs';\nexport { b };\n`, FROM()], ['a whole one moved beside another name', LIST('...K, a, b'), LIST('a, ...K')], ['a type for a value', ES('a'), `${BODY}export type { a };\n`, es], ['another default', `${BODY}export default a;\n`, `${BODY}export default b;\n`, es],
+  ]) { const r = go(before, after, o); assert.ok(r.changed.includes('pay') && !r.adds.length, `${what}: ${JSON.stringify(r)}`); }
+  assert.deepEqual(go("export { a } from './x.mjs';\n", "export { a } from './y.mjs';\n", FROM()).rests, ['print']);
+
+  // what is new or edited counts, for whoever claims it, also where a name was added beside it
+  assert.deepEqual(go(LIST('a'), LIST('a, c', BODY.replace('const K', 'function c(x) {\n  return x;\n}\nconst K'))).changed, ['pay']);
+  assert.deepEqual(go(LIST('a'), LIST('a, b', BODY.replace('x + 1', 'x + 2'))).changed, ['refund']);
+  assert.match(run(repo().dir, 'impact', '--by-capability', 'src/both.js').out, /files whose exports only gained names, which by itself changes no capability: 0\n/);
 });
 
 test('in the same file: what a changed dispatcher runs, and what a run goes on to', () => {

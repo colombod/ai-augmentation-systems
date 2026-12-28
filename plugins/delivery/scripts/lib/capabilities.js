@@ -298,8 +298,6 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
   const told = new Map();
   const unitsOf = (p) => { if (!told.has(p)) told.set(p, plan.has(p) ? (plan.get(p).fns || []).length ? N.namedUnits(lookHead(p), (n) => plan.get(p).fns.some((g) => nameRe(g).test(n))) : null : both(p) && C.langOf(p) === 'js' && !modes.has(p) && shebang(base.texts[p]) === shebang(head.texts[p]) && changedLines(patches.get(p)) ? N.changedUnits(lookBase(p), lookHead(p), linesOf(p)) : null); return told.get(p); };
   const nothing = (cu) => cu && !cu.units.length && !cu.exported.size && !cu.load;
-  // only names came to what a file gives out, or left it: no capability is changed, and of others only who still asks for one that left
-  const onlyNames = (cu) => cu && cu.names && !cu.units.length && !cu.load && [...cu.exported].every((n) => cu.gone.has(n));
   const briefs = base ? patchesOf(repo, base.sha, head.sha, changes.filter((x) => where(x.path).kind === 'shared' && isProse(x.path)).map((x) => x.path), WORDS) : new Map();
 
   // what a file that uses the changed one, p, gives out of it; one that passes all of it on (...x, export *) gives what
@@ -342,13 +340,7 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
         if (!cu || cu.load) { hit(unit, null); continue; }
         // a script run by its path is run through main, where it has one
         if (run) { if (!cu.main || cu.reached.some((x) => !x.names.length || x.names[0].split(':')[0] === 'main')) hit(unit, null); continue; }
-        if (names === null) {
-          // it holds the whole file: of names that only left, those it still asks for by .name
-          const left = cu.gone || new Set();
-          if ([...cu.exported].some((n) => !left.has(n))) hit(unit, null);
-          else { const l = [...left].filter((n) => unit && new RegExp(`\\.\\s*${n.replace(/\$/g, '\\$')}(?![\\w$])`).test(unit.code)); if (l.length) hit(unit, l); }
-          continue;
-        }
+        if (names === null) { if (cu.exported.size) hit(unit, null); continue; }
         const l = [...names].filter((n) => cu.exported.has(n) || (!cu.known.has(n) && cu.exported.size)); if (l.length) hit(unit, l);
       }
       if (cu && cu.load && !hits.size) hit(null, null);
@@ -410,8 +402,7 @@ function impact({ repo, head, base = null, changes, at, ambiguous = [], every = 
     if (grants) for (const [o, w] of grants.by) if (!pl.whole.includes(o)) put(named, o, { file: p, words: w, of: pl.whole });
     const map = s === 'D' ? base : head; const look = map === base ? lookBase : lookHead;
     const cu = unitsOf(p);
-    if (onlyNames(cu)) { r.names.push(p); if (cu.gone.size) followUsers(map, look, p, cu, () => false, new Set([p]), null); continue; }
-    if (nothing(cu)) { r.comments.push(p); continue; }
+    if (nothing(cu)) { (cu.added ? r.names : r.comments).push(p); continue; }
     if (!cu && s !== 'A' && s !== 'planned' && !isProse(p)) r.whole.push(p);
     // whose the changed functions are. One the change adds, and the list at the base does not name, is the head's to claim
     const fresh = cu && at.head && at.base && !plan.has(p) ? new Set(cu.units.filter((u) => u.names.length && !lookBase(p).units.some((x) => x.name === u.name)).map((u) => u.name)) : new Set();
@@ -810,7 +801,7 @@ function impactText(r, all) {
   if (!s.wideData.length) line('data the change writes that too many capabilities name to tell who reads it', s.wideData);
   line('shared files that use what changed, followed one step', s.sharedUsers);
   line('files where only comments or layout changed', s.commentsOnly);
-  line('files where only the names they export changed, which by itself changes no capability', s.exportsOnly);
+  line('files whose exports only gained names, which by itself changes no capability', s.exportsOnly);
   line('files that cannot be searched for a name', s.unsearched);
   const says = (x) => `${x.file}:${x.line}${x.owners.length ? ` of ${few(x.owners, 3, all)}` : ''} ${x.how}${x.others ? `, and so do ${x.others} more` : ''}`;
   t += `   names it or may load it; not told whether it uses it (tests and documents left out): ${new Set(s.mayUse.flatMap((m) => m.paths || [m.path])).size} of the changed files\n${cut(s.mayUse.map((m) => `${m.path}${m.paths ? ` and ${m.paths.length - 1} more of its package` : ''} <- ${few(m.by.map(says), 5, all)}`), 12).map((x) => `      ${x}\n`).join('')}`;
