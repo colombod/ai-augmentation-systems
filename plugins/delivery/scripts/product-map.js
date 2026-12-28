@@ -32,6 +32,7 @@ const ASK = {
   'unread issue': (x) => `nobody has said that they read ${x.name}: look that it exists and was opened from the owner's account, and add the day to the row's comment (; read=YYYY-MM-DD)`,
   file: (x) => `${x.criteria} of ${x.id} passed only by reading a file, which is no look at the product: have it checked where the owner would see it; where the text itself is what was asked for, the row stays, and that is for you to settle with the owner`,
   tests: (x) => `${x.criteria} of ${x.id} passed only in a test run, which is no look at the product: have it checked where the owner would see it`,
+  untold: (x) => `of ${x.id}, ${x.missing.join('; ')}: have it checked where the owner would see it, by a command that asks the product, with its output kept`,
   'has it too': (x) => `it stands in what the owner has too (${x.features.map((f) => `"${f}"`).join(', ')}), and is not proven: leave it in one of the two, here until it is`,
   day: (x) => `${x.odd ? `Asked says "${x.odd}"` : 'what stood under Asked is in the Note'}: write the day as YYYY-MM-DD, not after the owner's words or its item and not to come${x.id ? `, or product-map.js settle ${x.id}` : ''}`,
   'no day': () => 'nothing says when it was asked: write the day under Asked as YYYY-MM-DD',

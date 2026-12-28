@@ -499,7 +499,7 @@ function cutUnder(root, bead, team) {
   } catch (err) { return { unread: true }; }
 }
 
-// How a counted pass was checked -> { kind: 'seen' | 'tests' | 'files' } or { kind: 'untold', missing }. Read from the output
+// How a counted pass was checked -> { kind: 'seen' | 'tests' | 'files' } or { kind: 'untold', missing, away }, away: its output is not on this machine. Read from the output
 // that was kept, which begins with the command (lib/how-checked.js), against the surface on the row. A planned step with no command
 // never counts: nothing kept says what was looked at. Where the output is not here, the planned check whose steps the row carries
 // the hash of tells a test run or the reading of a file, and no look.
@@ -514,9 +514,11 @@ function howChecked(root, bead, row) {
   if (planned && !planned.length) return no('ran a planned check with no command, so nothing tells what was looked at');
   const text = read(root, path.join('.delivery', 'evidence', row.capture.path));
   const kept = text === null ? null : H.outputOf(text);
-  if (!kept && !planned) return no(text === null ? 'has its output not on this machine' : 'has an output that does not begin with its command');
+  const away = { ...no('has its output not on this machine'), away: true };
+  if (!kept && !planned) return text === null ? away : no('has an output that does not begin with its command');
   if (kept && planned && !planned.includes(kept.command)) return no('has an output of another command than the planned one');
   const how = H.howChecked(kept ? kept.command : planned.join('\n'), kept ? kept.printed : null, row.tuple);
+  if (how.kind === 'untold' && text === null) return away;
   return how.kind === 'untold' ? no(`${how.why}, and nothing tells whether it looked at the product`) : how;
 }
 
@@ -532,7 +534,7 @@ function factsOf(id, byId, ctx) {
   const all = ctx.facts || (ctx.facts = new Map());
   if (all.has(id)) return all.get(id);
   const bead = byId.get(id);
-  const f = { id, bead, st: bead ? G.stateOf(bead) : null, seen: [], tests: [], files: [], untold: [], waived: [], failed: [], moved: [], odd: [], none: [], missing: [], total: 0 };
+  const f = { id, bead, st: bead ? G.stateOf(bead) : null, seen: [], tests: [], files: [], untold: [], away: [], waived: [], failed: [], moved: [], odd: [], none: [], missing: [], total: 0 };
   all.set(id, f);
   if (!bead) return f;
   if (f.st === 'cut') {
@@ -550,6 +552,7 @@ function factsOf(id, byId, ctx) {
       const how = howChecked(ctx.root, bead, p.evidence.find((r) => r.id === c.row));
       f[how.kind].push(c.n);
       if (how.missing) f.missing.push(how.missing);
+      if (how.away) f.away.push(c.n);
     } else if (/, the latest run on the deployed sha$| is a (?!pass)\S+$/.test(c.why || '')) f.failed.push(c.n);
     else if (/^no pass row/.test(c.why || '')) f.none.push(c.n);
     // the same place in other words: the gate compares the words
@@ -899,14 +902,17 @@ function asksNamed(asks, lines, byId, main, ctx) {
     if (r.odd || 'day' in r.row.flags) out.push({ kind: 'day', words, id: r.id, odd: r.odd });
     else if (!r.day && !r.dropped) say('no day');
     if (!r.works) {
-      // passes that only read a file or ran tests are to be settled once they alone keep the row; until then a file is told with the rest
+      // passes that are no look, or of which nothing tells, are to be settled once they alone keep the row; until then they are
+      // told. One whose output is only not on this machine may be a look, so nothing is asked while there is one
       const last = r.items.map((x) => factsOf(x, byId, ctx)).filter((f, i) => i === 0 || !cutHolds(f, r.sources, ctx))
-        .every((f) => ['deployed', 'verified'].includes(f.st) && f.total > 0 && f.seen.length + f.files.length + f.tests.length === f.total && !f.later && !f.waits);
+        .every((f) => ['deployed', 'verified'].includes(f.st) && f.total > 0 && f.seen.length + f.files.length + f.tests.length + f.untold.length === f.total && !f.away.length && !f.later && !f.waits);
       for (const x of [...r.items, ...(r.told || [])]) {
         const f = factsOf(x, byId, ctx);
         if (f.files.length && last) out.push({ kind: 'file', words, id: x, criteria: criteria(f.files) });
         if (f.tests.length && last) out.push({ kind: 'tests', words, id: x, criteria: criteria(f.tests) });
-        const missing = [...f.missing, ...(f.files.length && !last ? [`${criteria(f.files)} passed only by reading a file, which is no look at the product`] : [])];
+        const alone = last && r.items.includes(x);
+        if (alone && f.untold.length) out.push({ kind: 'untold', words, id: x, missing: f.missing });
+        const missing = [...(alone ? [] : f.missing), ...(f.files.length && !last ? [`${criteria(f.files)} passed only by reading a file, which is no look at the product`] : [])];
         if (missing.length) notes.push({ kind: 'proof', words, id: x, missing });
       }
     }

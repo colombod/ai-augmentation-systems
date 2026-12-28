@@ -1320,9 +1320,9 @@ test('product map: an ask leaves only on passes that show what a customer sees, 
   assert.match(where('none'), /^live but not seen working\. .*names nothing to check it by$/);
   const c = command(w, 'check').out;
   assert.match(c, /"ex-seen": .*every piece are proven: move the row up .*switched on, which no record says/);
-  assert.match(c, /what the passes of ex-untold lack to count: ev-ex-untold-1 has an output that does not begin with its command/);
-  assert.match(c, /ex-mixed lack to count: ev-ex-mixed-1 ran tests and something else, and nothing tells whether it looked at the product/);
-  assert.match(c, /what the passes of ex-lost lack to count: ev-ex-lost-1 has no output on record/);
+  assert.match(c, /of ex-untold, ev-ex-untold-1 has an output that does not begin with its command/);
+  assert.match(c, /of ex-mixed, ev-ex-mixed-1 ran tests and something else, and nothing tells whether it looked at the product/);
+  assert.match(c, /of ex-lost, ev-ex-lost-1 has no output on record/);
   assert.match(c, /what the passes of ex-builder lack to count: criterion 1: .*recorded by the author|ex-builder.*not a reality check/);
   assert.equal(c.match(/move the row up/g).length, 2);
 });
@@ -1581,9 +1581,7 @@ test('product map: a pass that only read a file is to be settled only when nothi
   told('another criterion and a piece are unproven');
   pass(w, 'ex-a', 2);
   told('a piece is unproven');
-  live(w, 'ex-p'); pass(w, 'ex-p', 1, { command: 'some-program' });
-  told('nothing tells how the piece was looked at');
-  pass(w, 'ex-p', 1);
+  live(w, 'ex-p'); pass(w, 'ex-p', 1);
   set(w, 'ex-p', { merged_at: '2026-10-18T08:00:00Z' });
   told('a change waits to be installed');
   set(w, 'ex-p', { merged_at: '2026-10-15T06:00:00Z' });
@@ -1817,4 +1815,56 @@ test('product map: a planned check is no work under an item, what hangs under it
   run(w);
   assert.equal(stands(w, 'Lend').where, 'started. Item a: started, names nothing to check it by, under it fix started, a.1 closed');
   assert.equal(stands(w, 'Count').where, 'not started');
+});
+
+// ---- passes of which nothing tells ----
+const LACKS = /"Lend to a friend": of ex-a, ev-ex-a-\d+ ran "some-program", and nothing tells whether it looked at the product: have it checked/;
+
+test('product map: a pass of which nothing tells is to be settled once it alone keeps the row', () => {
+  const w = world1([bare('ex-a')], [ask('Lend to a friend', 'ex-a')]);
+  live(w, 'ex-a');
+  pass(w, 'ex-a', 1, { command: 'some-program' });
+  run(w);
+  const row = stands(w, 'Lend to a friend').where;
+  assert.match(row, NOTHING_TELLS);
+  const c = command(w, 'check');
+  assert.equal(c.code, 1);
+  assert.match(c.out, LACKS);
+  assert.doesNotMatch(c.out, /lack to count/, 'said once');
+  // one that never had an output is no matter of this machine
+  const v = world1([bare('ex-a')], [ask('Lend to a friend', 'ex-a')]);
+  live(v, 'ex-a'); pass(v, 'ex-a', 1, { capture: false });
+  assert.equal(command(v, 'check').code, 1);
+  assert.match(command(v, 'check').out, /of ex-a, ev-ex-a-\d+ has no output on record: have it checked/);
+});
+
+test('product map: a pass of which nothing tells is only told while another part is unproven', () => {
+  const w = world1([bare('ex-a'), bare('ex-p')], [ask('Lend to a friend', 'ex-a, ex-p')]);
+  live(w, 'ex-a', '2026-10-15', ['one', 'two']);
+  pass(w, 'ex-a', 1, { command: 'some-program' });
+  const told = (why) => { const c = command(w, 'check'); assert.equal(c.code, 0, `${why}: ${c.out}`); assert.match(c.out, /what the passes of ex-a lack to count: ev-ex-a-\d+ ran "some-program"/, why); };
+  told('a criterion has no pass');
+  pass(w, 'ex-a', 2);
+  told('a piece is unproven');
+  verify(w, 'ex-p');
+  const c = command(w, 'check');
+  assert.equal(c.code, 1);
+  assert.match(c.out, LACKS);
+});
+
+test('product map: a pass whose output is not on this machine is only told, also with a planned check', () => {
+  const RC = require('./reality-check.js');
+  const w = world1([bare('ex-a')], [ask('Lend to a friend', 'ex-a')]);
+  live(w, 'ex-a');
+  const told = (why) => { const c = command(w, 'check'); assert.equal(c.code, 0, `${why}: ${c.out}`); assert.match(c.out, /what the passes of ex-a lack to count: ev-ex-a-\d+ has its output not on this machine/, why); };
+  const gone = () => fs.rmSync(path.join(w.root, '.delivery', 'evidence', 'artifacts'), { recursive: true });
+  pass(w, 'ex-a', 1);
+  gone();
+  told('no planned check');
+  const group = { criterion: 1, criterion_hash: G.criterionHash(G.storyFromBead(w.mem.beads.get('ex-a')).criteria[0]), steps: [{ n: 1, command: 'shop show' }] };
+  fs.mkdirSync(path.join(w.root, '.delivery', 'reality-checks'), { recursive: true });
+  fs.writeFileSync(path.join(w.root, '.delivery', 'reality-checks', 'ex-a.json'), JSON.stringify({ criteria: [group] }));
+  pass(w, 'ex-a', 1, { more: { step_hash: RC.stepHash(group) } });
+  gone();
+  told('with a planned check');
 });
