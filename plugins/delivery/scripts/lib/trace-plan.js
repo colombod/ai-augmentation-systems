@@ -255,6 +255,18 @@ function pointsOf(q, isReq) {
   return { ...out, points: out.points.map(({ id, text, line }) => ({ id, text, line })) };
 }
 
+// A held line that begins with a date, right under a line of text, may only be the rest of that sentence. The text alone
+// cannot tell that from a point, so the line stays held and the note about it (lib/trace.js) says how to clear it.
+const MONTH = '(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)';
+const DAY = '(?:3[01]|[12]\\d|0?[1-9])';
+const DATED = new RegExp(`^\\s*${DAY}(?:\\s?[–-]\\s?${DAY})?\\s+${MONTH}(?![\\p{L}\\p{N}])`, 'u');
+function datedUnderText(lines, n) {
+  const at = lines.findIndex((l) => l.n === n);
+  const [above, l] = [lines[at - 1], lines[at]];
+  const text = (x) => Boolean(x) && !x.code && x.heading === null && x.line.trim() !== '' && !x.line.trim().startsWith('|');
+  return text(l) && text(above) && above.n === n - 1 && DATED.test(l.line);
+}
+
 // ---------- the requirements ----------
 
 const LIST = '^\\s*(?:[-*+]|\\d+[.)])\\s+(?:\\[[ xX]\\]\\s+)?';
@@ -276,7 +288,7 @@ const single = (text) => { const m = LEAD.exec(String(text).replace(/^[\s`*_]+/,
 // Requirement; a list line "- `FR-1` — text"; a heading "### F1. Title". names: the other initiatives, whose ids written
 // "name/FR-1" are not this plan's.
 // -> { reqs: [{ id, text, line, points: [{ id, text, line }], again?, also?: [{ text, line }], second?: [{ text, line }],
-//      delivered? }], parts: Map part id -> its requirement, unread: [{ id, line, why, text }], others: { prefix: lines },
+//      delivered?, wrap? }], parts: Map part id -> its requirement, unread: [{ id, line, why, text }], others: { prefix: lines },
 //      prefixes: Set }
 function requirementsOf(text, { names = [] } = {}) {
   const lines = linesOf(text);
@@ -452,6 +464,7 @@ function readPlan(all, prefixes, names) {
       if ([...columns.values()].some((c) => [...c].some((m) => next(m).some((x) => c.has(x))))) reqs.get(key).again = reqs.get(key).again || of[0].n;
     }
   }
+  for (const q of list) if (q.again && datedUnderText(seen, q.again)) q.wrap = true;
   if (lines.unclosed) unread.push({ id: null, line: lines.unclosed, text: '', why: 'a code block that is never closed: nothing after this line is read' });
   return { reqs: list.sort((a, b) => byId(a.id, b.id)), parts, unread: unread.sort((a, b) => a.line - b.line || byId(String(a.key || a.id), String(b.key || b.id))), others, prefixes: read };
 }

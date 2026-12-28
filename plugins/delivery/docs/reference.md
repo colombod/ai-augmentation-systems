@@ -1105,7 +1105,9 @@ names the row's capability in the list beside the page (The map by capability). 
 
 `node scripts/trace.js requirements [--initiative <name>] [--json]` gives every requirement of every plan one answer, read
 only from the plans, the stories, the tracker's marks and the evidence rows. No model, no clock, no network; it writes
-nothing and does not bring the project folder up to date first.
+nothing and does not bring the project folder up to date first. A role session reads its own project: `--project` there
+reaches only a product that project serves (`served_by` in the product's committed team.json), and naming any other
+prints first that it was not used and which project was read (`project_not_used` in `--json`), with the exit code unchanged.
 
 - **The same heads, the same output.** The first line names the commit read and how many plan and story files changed since,
   with two digests. *Plans and stories* covers the text of every plan and story file read. *Records* covers every item as
@@ -1167,7 +1169,9 @@ nothing and does not bring the project folder up to date first.
   on with a number or a lettered mark; and two rows of a table that hold the id as a whole cell while another column counts on
   (`| 1 | F1 | ... |`, `| 2 | F1 | ... |`). So are two marks in a row inside one
   text, a row of the table with no id, and what counts after the list line or the table, or under a heading beside or below
-  it. A line of prose that happens to begin with a number is told the same way: move the line break.
+  it. A line of prose that happens to begin with a number is told the same way: move the line break. No wrapped line is
+  excused, since the text alone cannot tell it from a point; where such a line begins with a day or days and a month and
+  stands right under a line of text, the note under "Not read" says to join the two if it is only the rest of that sentence.
 - **Points named after the fact: `covers:`.** `covers: [F13.1=1, F13.2=2+3]` in a story's frontmatter names the numbers of
   the criteria that stand for each point. Only the trace reads it: the gates, the agreed scope and the pass rows are as they
   were, so it can be added to a story that is already checked. An entry counts where the story's line `requirements: [...]`

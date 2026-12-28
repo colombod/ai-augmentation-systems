@@ -6,9 +6,11 @@
 //                                                          or item, a story names its requirements in a form the
 //                                                          agreed scope does not cover, an entry of its `covers:` does
 //                                                          not hold, or an item is closed with no proof
-// Options: --project <root>; --items <file>, the output of `bd list --all --limit 0 --json` in place of asking the tracker.
+// Options: --project <root> (a role session reads only its own project and the products that one serves, and says so when
+// --project names another); --items <file>, the output of `bd list --all --limit 0 --json` in place of asking the tracker.
 // Read only: nothing is written and nothing is fetched. Exit 2: the plans or the tracker could not be read.
 const fs = require('fs');
+const path = require('path');
 const T = require('./lib/trace.js');
 const { whoAmI } = require('./lib/gate-context.js');
 
@@ -49,7 +51,22 @@ const labels = (t) => t.notRead.filter((n) => n.kind === 'label');
 const labelled = (t) => (labels(t).length ? [`Stories whose requirements field names no requirement (${labels(t).length}), so nothing is followed from them:`, ...labels(t).map((n) => `  ${n.file}: ${n.why}`), ''] : []);
 const cannot = (t) => ['What this cannot know:', ...t.limits.map((l) => `  - ${l}`)];
 
-function main(argv, { cwd = process.cwd(), env = process.env, bd, who: given, verifyRecord } = {}) {
+// A role session's project is read from the session, so whoAmI drops a --project. The one asked is read where it is a
+// product that project serves, as goal.js show and owner-queue.js do; else the answer says that it was not used.
+// -> { who, unused?: { given, read, why } }
+function projectAsked(who, given, cwd, deps) {
+  if (!who.roleId || !given) return { who };
+  const real = (p) => { const at = path.resolve(cwd, p); try { return fs.realpathSync(at); } catch (err) { return at; } };
+  const asked = real(given);
+  if (asked === real(who.root)) return { who };
+  const sv = require('./lib/owner-stop.js').servedBy(asked, who.root, deps);
+  if (!sv.ok) return { who, unused: { given, read: who.root, why: sv.why } };
+  let team = null;
+  try { team = require('./lib/manifest.js').loadManifest(asked).team; } catch (err) { team = null; }
+  return { who: { ...who, root: asked, team } };
+}
+
+function main(argv, { cwd = process.cwd(), env = process.env, bd, who: given, verifyRecord, servedDeps = {} } = {}) {
   const args = argv.slice();
   const usage = { code: 2, out: USAGE };
   const opts = {};
@@ -64,8 +81,16 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, who: given, ve
   const [cmd] = args;
   if (args.length !== 1 || !['requirements', 'check'].includes(cmd)) return usage;
   // the project folder as it stands: it is not brought up to date first, which would write and use the network
-  const who = given || whoAmI({ cwd, env: { ...env, DELIVERY_NO_FRESH_ROOT: '1' }, project: opts.project });
-  if (!who.root) return { code: 2, out: 'trace.js: no project found; pass --project <root>' };
+  const session = given || whoAmI({ cwd, env: { ...env, DELIVERY_NO_FRESH_ROOT: '1' }, project: opts.project });
+  if (!session.root) return { code: 2, out: 'trace.js: no project found; pass --project <root>' };
+  const { who, unused } = projectAsked(session, opts.project, cwd, servedDeps);
+  const r = answer({ cmd, json, opts, who, bd, verifyRecord, unused });
+  // an error is text with --json too, so it is said there as well; an answer in JSON carries project_not_used
+  if (!unused || (json && r.code !== 2)) return r;
+  return { code: r.code, out: `--project ${unused.given} was not used: a role session reads its own project and the products it serves (${unused.why}).\nRead instead: ${unused.read}\n\n${r.out}` };
+}
+
+function answer({ cmd, json, opts, who, bd, verifyRecord, unused }) {
   const B = require('./lib/bd.js');
   let saved = null;
   if (opts.items) {
@@ -80,7 +105,8 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, who: given, ve
   try { beads = store.list({ all: true }); } catch (err) { return { code: 2, out: `trace.js: the tracker did not answer, so nothing is said of any requirement: ${B.readError(err)}` }; }
   const t = T.trace(who.root, { beads, team: who.team, verifyRecord, initiative: opts.initiative });
   const code = cmd === 'check' && t.problems.length ? 1 : 0;
-  if (json) return { code, out: JSON.stringify(cmd === 'check' ? { commit: t.commit, changed: t.changed, texts: t.texts, records: t.records, stories: t.stories, problems: t.problems, labels: labels(t), totals: t.totals, notRead: t.notRead, limits: t.limits } : t, null, 2) };
+  const told = unused ? { project_not_used: unused } : {};
+  if (json) return { code, out: JSON.stringify({ ...told, ...(cmd === 'check' ? { commit: t.commit, changed: t.changed, texts: t.texts, records: t.records, stories: t.stories, problems: t.problems, labels: labels(t), totals: t.totals, notRead: t.notRead, limits: t.limits } : t) }, null, 2) };
   if (cmd === 'check') return { code, out: [t.problems.length ? `${t.problems.length} to put right:` : 'Every requirement and point a story names is there once, each story has its own id, file name and item, and no item is closed without proof.', ...t.problems.map((p) => `  ${p.text}`), '', `${t.totals.all} requirements: ${totals(t.totals)}; ${where(t)}`, '', ...labelled(t), ...notRead({ notRead: t.notRead.filter((n) => n.kind !== 'label') }), ...cannot(t)].join('\n') };
   const out = [`Requirements of the plans, ${where(t)}`, ''];
   for (const i of t.initiatives) out.push(`${i.name}: ${i.totals.all} requirements: ${totals(i.totals)}`, ...i.requirements.flatMap(requirementText), '');

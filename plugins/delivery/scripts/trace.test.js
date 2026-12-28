@@ -1044,3 +1044,64 @@ test('trace: rows of a later table that hold one listed id as a whole cell, and 
   for (const rows of [['| 1 | F1 | one |', '| 2 | F2 | two |'], ['| 1 | F1 | one |', '| 2 | F2 | two |', '| 6 | F1 | six |'], ['| 1 | F1 | one |', '| 1 | F1 | two |'], ['| 1 | F1 is seen | one |', "| 2 | F1's threshold | two |"], ['| x | F1 | one |', '| y z | F1 | two |'], ['| 2 rooms | F1 | one |', '| 3 rooms | F1 | two |'], ['| 1 | F1 | one |'], ['| 1 | F1 | one |', '| Goal 2 | F1 | two |']]) assert.equal(at(rows).F1, null, rows.join());
   assert.equal(reqs('### F1. A\nWords.\n\n## Out of scope\n\n| N | F |\n|--|--|\n| 1 | F1 |\n| 2 | F1 |\n').reqs[0].again, undefined);
 });
+
+// ---------- a line that begins with a date or a range ----------
+
+// Each reads like a wrapped line, or is numbered by ranges or dates, and each is or may be a point. The text alone cannot
+// separate the two, so none is excused.
+test('trace: a line that begins with a date or a range is held, however much it reads like the rest of a sentence', () => {
+  const long = 'The desk has to do each of the following before the spring opening of it';
+  const desk = (body) => `### F1. Desk\n${body}\n`;
+  for (const prd of [
+    desk(`${long}\n1-1 clerks sign in with their card\n1-2 clerks sign out and the screen is wiped\n1-3 managers can sign any clerk out`),
+    desk('The move to the new catalogue has to happen in these steps, on these dates\n2027-01-04 the old catalogue is made read only\n2027-02-01 loans are written to the new one\n2027-03-01 the old catalogue is deleted'),
+    desk(`${long}\n1–2 clerks can be signed in at one desk at once`),
+    desk(`${long},\n3-4 retries happen before a send is marked failed`),
+    desk('Clerks sign in at the desk with their card, and in addition to that,\n10-15 minutes of idle time signs the clerk out'),
+    desk('The move to the new catalogue is done when the steps below have all happened\n5 Jan - cutover of the loans desk'),
+    desk('The move to the new catalogue is done when the steps below have all happened\n5 Jan. Cutover of the loans desk'),
+    desk('1. Clerks sign in at the desk with a staff card and then they see\n   2-3 open loans are warned about before sign out\n2. Clerks sign out'),
+    desk('1. Clerks sign in at the desk with a staff card, and the desk keeps\n   a record of each sign in with its time and card\n2-3 reminders are sent before a loan is overdue'),
+    desk('The desk prints a receipt for every loan that is recorded at the counter,\n31 Mar old paper cards are destroyed by the librarian in charge'),
+    desk('Every clerk who holds a current staff card is able to sign in\n1 Mar the old shared password is switched off at every desk'),
+    desk('Scenario: a clerk closes the desk at the end of the day and leaves it\nThe till is counted and the figure is written into the day book by hand\n1 Jan balances are carried into the new year with no manual step'),
+    '## Requirements\n\n- F1: the desk prints a receipt for each loan that it records, and\n  1 Mar the old receipt printer is removed from every desk\n',
+    desk('**F1a. Readers.** Readers are moved to the new catalogue in the way, and\n1 Mar the old reader cards stop working at every desk\n\n**F1b. Loans.** Loans are moved to the new catalogue in the way, and\n1 Apr the old loan register is deleted and backups kept'),
+  ]) {
+    const points = reqs(prd).reqs[0].points.map((p) => p.id);
+    const w = checked({ prd, stories: { 'vault-01': story('vault-01', `[${points.join(', ') || 'F1'}]`) } });
+    assert.equal(answers(w).F1, 'in part', prd);
+    assert.match(req(w, 'vault/F1').missing, /are not read/, prd);
+  }
+});
+
+test('trace: a held date line right under a line of text is told with the way to clear it', () => {
+  const above = 'Scenario: a librarian compares the loans of early spring and sees';
+  const note = (body) => unread(checked({ prd: `### F1. Desk\n${body}\n`, stories: { 'vault-01': story('vault-01', '[F1]') } }));
+  assert.ok(note(`${above}\n4–5 Mar as closed days.`).endsWith('prd.md:3: points under F1 that are not followed (a second list, one inside another, or a line that begins with a number, a letter or an id and is no point that is followed): F1 is never called proven. Line 3 begins with a date, right under a line of text: if it is only a wrapped line of the sentence above, join it to line 2 (move the line break), and it no longer counts'));
+  assert.equal(note(`${above} 4–5 Mar as closed days.`), '');
+  // after a blank line or a heading, in a table or code, or with no date, there is no sentence to join it to
+  for (const body of [`${above}\n\n4 Mar as closed.`, '4 Mar as closed.', `${above}\n4 loans are shown.`, `${above}\n\`\`\`\n7. a\n\`\`\``, `| a | b |\n4 Mar as closed.`]) assert.doesNotMatch(note(body), /wrapped line/, body);
+});
+
+test('trace: a role session says when --project was not used, and reads a product it serves', () => {
+  const own = world({ stories: { 'vault-01': story('vault-01', '[FR-1]') } });
+  const other = world({ prd: '### F1. Another\n' });
+  const who = { root: own.root, team: own.team, roleId: 'product-manager' };
+  const ran = (servedBy, ...argv) => cli.main([...argv, '--project', other.root], { bd: own.bd, who, verifyRecord: owners, servedDeps: { gitShow: () => JSON.stringify({ roles: [{ id: 'chief-of-staff', retired: true, served_by: servedBy }] }) } });
+  const r = ran('/nowhere', 'requirements');
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(r.out.split('\n').slice(0, 2), [`--project ${other.root} was not used: a role session reads its own project and the products it serves (its Chief of Staff is served by /nowhere, not by ${own.root}).`, `Read instead: ${own.root}`]);
+  assert.match(r.out, /FR-1 {2}/);
+  for (const cmd of ['requirements', 'check']) assert.equal(JSON.parse(ran('/nowhere', cmd, '--json').out).project_not_used.read, own.root);
+  // an error says it too, with --json
+  const bad = ran('/nowhere', 'check', '--json', '--items', path.join(own.root, 'none.json'));
+  assert.equal(bad.code, 2);
+  assert.match(bad.out, /^--project \S+ was not used: .*\nRead instead: .*\n\ntrace\.js: /);
+  const served = ran(own.root, 'requirements');
+  assert.doesNotMatch(served.out, /was not used/);
+  assert.match(served.out, /F1 {2}nothing/);
+  // its own project, and outside a role session, nothing is said
+  assert.doesNotMatch(cli.main(['requirements', '--project', own.root], { bd: own.bd, who, verifyRecord: owners }).out, /was not used/);
+  assert.doesNotMatch(cli.main(['requirements', '--project', other.root], { bd: other.bd, who: { root: other.root, team: other.team }, verifyRecord: owners }).out, /was not used/);
+});
