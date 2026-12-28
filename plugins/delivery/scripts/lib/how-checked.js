@@ -149,6 +149,13 @@ const FILE_HOST = /(?:^|\.)(?:githubusercontent\.com|github\.com|github\.io|gitl
 const FILE_PATH = /\/(?:raw|blob)\/|\.(?:md|rst|adoc|txt)$/i;
 
 const named = (x, app) => x.length > 1 && new RegExp(`(?:^|[^\\w.-])${esc(x)}(?![\\w-]|\\.\\w)`).test(app);
+// A program is named where the description gives a command, not by any word of it: in backticks, after "run" or "$", as a path, as
+// the whole of it, or first in the list after a colon ("the shop command: shop show, shop buy").
+function programsOf(app) {
+  const list = (/:(?!\/\/|\d)([^]*)/.exec(app) || ['', ''])[1].split(/[,;|(]|\s(?:and|or)\s/);
+  const first = [...list, ...[...app.matchAll(/`([^`]+)`|\brun\s+(\S+)|\$\s+(\S+)/g)].map((m) => m[1] || m[2] || m[3]), ...(app.match(/(?:^|\s)[.~]?\/[\w./~-]+/g) || []), ...(/\s/.test(app.trim()) ? [] : [app])];
+  return new Set(first.map((x) => base(x.trim().split(/\s/)[0].replace(/^`|[`.,;:)]+$/g, ''))).filter(Boolean));
+}
 function hostsOf(surface) {
   const app = String(surface.app || '');
   const all = [...String(surface.host || '').split(/[\s,;()]+/), ...(app.match(/https?:\/\/[^\s"'<>),;]+/g) || []), ...(app.match(/[\w.-]+:\d{2,5}\b/g) || [])];
@@ -187,7 +194,7 @@ function asksSurface(call, surface) {
   if (name === 'curl' || name === 'wget') return text[0] === name && asksAddress(name, text.slice(1), surface);
   // a script, by the name of its file; a program started from its source or as a module, where the surface says so whole
   let at = 1;
-  let own = !NEVER.has(name) && !/\$/.test(name) && named(name, app);
+  let own = !NEVER.has(name) && !/\$/.test(name) && (programsOf(app).has(name) || (/\.\w+$/.test(name) && named(name, app)));
   if (SCRIPTS.has(name)) { own = /^[^-$][^$]*\.\w+$/.test(base(text[1])) && !text[1].startsWith('-') && named(base(text[1]), app); at = 2; }
   if (!own && ((/^python[\d.]*$/.test(name) && text[1] === '-m') || (['go', 'cargo', 'deno', 'dotnet'].includes(name) && text[1] === 'run'))) { at = name === 'cargo' || name === 'dotnet' ? 2 : 3; own = text.length >= at && named(text.slice(0, at).join(' '), app); }
   return own && !isProbe(text.slice(at).filter((x) => x !== '--'));
@@ -250,7 +257,10 @@ function outputOf(text) {
 const FAILED = [/^(?:curl|wget|timeout): /, /^(?:\S*\/)?(?:sh|bash|dash|zsh): .*not found$/, /^% Total\b/, /^Dload\s/, /^\d+ .*--:--/,
   /^\* (?:Trying |connect to |Closing connection|Host .* was resolved|IPv[46]: |Immediate connect)/i];
 // one such line anywhere is enough, whatever else was printed: strict on purpose
-const BROKE = /connection refused|failed to connect|could not resolve|command not found|no such file or directory|permission denied|cannot find module/i;
+const BROKE = /connection refused|failed to connect|could not resolve|command not found|no such file or directory|permission denied|cannot find module|(?:^|[\s\d])curl: \(\d+\)|^\s*wget: /im;
+// what curl -v says of the exchange, beside what came back
+const VERBOSE = /\bcurl(?=\s)[^|;&\n]*?\s(?:-[a-zA-Z]*v[a-zA-Z]*|--verbose)(?=\s|$)/;
+const EXCHANGE = /^(?:[*>{}]|\d.*\d:\d\d:\d\d|\d.*\d\* )/;
 
 // -> { kind: 'seen' | 'tests' | 'files' } or { kind: 'untold', why }. printed: what the command printed, null when not kept.
 function howChecked(command, printed, surface, all = printed) {
@@ -261,7 +271,7 @@ function howChecked(command, printed, surface, all = printed) {
   const own = p && lookIn(p.out, surface || {});
   if (!own) return { kind: 'untold', why: `ran "${String(command).split('\n')[0].slice(0, 80)}"` };
   if (BROKE.test(all || '')) return { kind: 'untold', why: 'could not run or reach something' };
-  const kept = String(printed || '').split('\n').map((l) => l.trim()).filter((l) => l && !own.some((x) => x.test(l)) && !FAILED.some((x) => x.test(l)));
+  const kept = String(printed || '').split(/[\r\n]+/).map((l) => l.trim()).filter((l) => l && !(VERBOSE.test(command) && EXCHANGE.test(l)) && !own.some((x) => x.test(l)) && !FAILED.some((x) => x.test(l)));
   return kept.length ? { kind: 'seen' } : { kind: 'untold', why: 'kept nothing that the product printed' };
 }
 

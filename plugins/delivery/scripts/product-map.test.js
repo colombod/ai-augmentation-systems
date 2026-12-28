@@ -1924,3 +1924,29 @@ test('product map: a piece cut on the asking words is named, as the ask itself i
   assert.match(c.out, /"Lend to a friend": ex-p is cut on dec-owner-000002, which takes nothing away \(it is the word it was asked with\): cut it on another word/);
   assert.doesNotMatch(c.out, /ex-q/);
 });
+
+// ---- what the sixth review found ----
+
+test('product map: a request that got no answer is no look, however much curl says of it', () => {
+  const said = (...end) => ['  % Total    % Received % Xferd  Average Speed   Time    Time     Time  Current', '  0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0*   Trying 127.0.0.1:80...', '* Connected to localhost (127.0.0.1) port 80', '> GET /x HTTP/1.1', '> Host: localhost', '* Request completely sent off', ...end].join('\n');
+  const V = 'curl -v -m 2 http://localhost/x 2>&1';
+  const none = [
+    [V, said('  0     0    0     0    0     0      0      0 --:--:--  0:00:02 --:--:--     0* Operation timed out after 2003 milliseconds with 0 bytes received', '* closing connection #0', 'curl: (28) Operation timed out after 2003 milliseconds with 0 bytes received')],
+    [V, said('* Empty reply from server', '* closing connection #0', 'curl: (52) Empty reply from server')], [V, said('* Recv failure: Connection reset by peer', 'curl: (56) Recv failure: Connection reset by peer')],
+    ['curl -sS http://localhost/x 2>&1', 'half a shelf\ncurl: (56) Recv failure: Connection reset by peer'], ['wget -qO- http://localhost/x 2>&1', 'half a shelf\nwget: error getting response'],
+    // its own words alone, with the last line cut off
+    [V, said('  0     0    0     0    0     0      0      0 --:--:--  0:00:02 --:--:--     0* Operation timed out')], ['curl -sv http://localhost/x 2>&1 | head -4', '* Connected to localhost\n> GET /x HTTP/1.1\n{ [5 bytes data]\n} [7 bytes data]'],
+  ];
+  const all = [...none, [V, said('< HTTP/1.1 200 OK', '<', '{ [16 bytes data]', 'lent to a friend')], ['shop show', '* lent to a friend']];
+  const w = world1(all.map((x, i) => bare(`ex-${i}`)), all.map((x, i) => ask(`Wish ${i}`, `ex-${i}`)));
+  all.forEach(([command, printed], i) => { live(w, `ex-${i}`); pass(w, `ex-${i}`, 1, { command, more: { tuple: SHOP } }); fs.writeFileSync(path.join(w.root, '.delivery', 'evidence', `artifacts/ex-${i}/c1-2026-10-15.txt`), `$ ${command}\n${printed}\n`); });
+  run(w);
+  all.forEach(([, printed], i) => assert.match(stands(w, `Wish ${i}`).where, i < none.length ? NOTHING_TELLS : /^works/, printed));
+});
+
+test('product map: a word of the surface\'s description is no program, a command it gives is', () => {
+  for (const [app, command, look] of [['the web app at http://localhost', 'app --x', false], ['the shop page on the phone: opened by hand', 'page show', false], ['the kiln, run `kiln status`', 'kiln status', true], ['the shop commands: shop show, till list and shelf count', 'till list', true], ['the shop commands: shop show, till list and shelf count', 'shelf count', true], ['installed as /usr/bin/kiln here', 'kiln status', true], ['kiln', 'kiln status', true]]) {
+    const [[, where]] = commandsSay([command], { app });
+    assert.match(where, look ? /^works/ : NOTHING_TELLS, `${app} / ${command}`);
+  }
+});
