@@ -1799,7 +1799,9 @@ test('product map: a pass that only ran tests is to be settled once it alone kee
 
 test('product map: what a program says when it could not run or reach the product is no look', () => {
   const cases = [['curl -sS http://localhost/x 2>&1', 'curl: (7) Failed to connect to localhost port 80 after 0 ms: Could not connect to server'], ['shop show 2>&1', 'sh: 1: shop: not found'], ['shop show 2>&1', 'bash: line 1: shop: command not found'], ['shop show 2>&1', 'cat: /tmp/shelf: No such file or directory'], ['wget -qO- http://localhost/ 2>&1', 'failed: Connection refused.'],
-    ['node scripts/latest.js 2>&1', "node:internal/modules/cjs/loader:1210\n  throw err;\n  ^\n\nError: Cannot find module '/x/scripts/latest.js'\n    at node:internal/main:1\n  code: 'MODULE_NOT_FOUND'\n}\n\nNode.js v24.1.0"], ['shop show 2>&1; echo "exit=$?"', 'shop: Connection refused\nexit=1']];
+    ['node scripts/latest.js 2>&1', "node:internal/modules/cjs/loader:1210\n  throw err;\n  ^\n\nError: Cannot find module '/x/scripts/latest.js'\n    at node:internal/main:1\n  code: 'MODULE_NOT_FOUND'\n}\n\nNode.js v24.1.0"], ['shop show 2>&1; echo "exit=$?"', 'shop: Connection refused\nexit=1'],
+    ['curl -v http://localhost/x 2>&1', '  % Total    % Received % Xferd\n  0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0*   Trying 127.0.0.1:1...\n* connect to 127.0.0.1 port 1 failed: Connection refused\n* closing connection #0\ncurl: (7) Failed to connect'],
+    ['shop show 2>&1', 'zsh: command not found: kiln'], ['wget -nv -O- http://localhost/x 2>&1', 'http://localhost/x:\nfailed: Connection refused.'], ['shop show 2>&1', 'one shelf\nCould not resolve host: till'], ['shop show 2>&1', 'one shelf\nmkdir: Permission Denied']];
   const w = world1([...cases.map((x, i) => bare(`ex-${i}`)), bare('ex-ok')], [...cases.map((x, i) => ask(`Wish ${i}`, `ex-${i}`)), ask('Seen', 'ex-ok')]);
   const kept = (id, command, printed) => { live(w, id); pass(w, id, 1, { command, more: { tuple: SHOP } }); fs.writeFileSync(path.join(w.root, '.delivery', 'evidence', `artifacts/${id}/c1-2026-10-15.txt`), `$ ${command}\n${printed}\n`); };
   cases.forEach(([command, printed], i) => kept(`ex-${i}`, command, printed));
@@ -1867,4 +1869,58 @@ test('product map: a pass whose output is not on this machine is only told, also
   pass(w, 'ex-a', 1, { more: { step_hash: RC.stepHash(group) } });
   gone();
   told('with a planned check');
+});
+
+// ---- what the fifth review found ----
+
+// records of the owner's: { id: [quote, the item, { id of the message, question, statement }] }
+const recorded = (said) => (root, id) => {
+  if (!said[id]) return { ok: false, error: 'not found' };
+  const [quote, item, { input = `in-${id}`, question, statement } = {}] = said[id];
+  return { ok: true, notes: [], chain: [{ kind: 'record', id, quote, ...(statement ? { statement } : {}), ...(question ? { answers: [question[0]], answers_questions: [{ id: question[0], text: question[1] }] } : {}), scope: { beads: [item], labels: [], initiatives: [] } }, { kind: 'input', id: input, source: 'human', text: quote, cited_by: id, ts: '2026-09-01T08:00:00Z' }] };
+};
+const cutOn = (w, id, record) => set(w, id, { evidence_head: G.appendEvidence(w.root, id, { type: 'cut', record, reason: 'x', at: NOW, by: 'delivery-lead', actor: 'dev@pc/delivery-lead' }).head }, 'cut');
+
+test('product map: the asking sentence with other signs, or a piece of it, cuts nothing either', () => {
+  const BOOKS = 'I want to lend books to my neighbours';
+  const seconds = [`${BOOKS}.`, 'lend books to my neighbours', `Yes: ${BOOKS.toUpperCase()}!`, 'i want to  lend books, to my neighbours'];
+  const said = { 'dec-owner-000100': ['do not lend anything to anybody any more', 'ex-real'] };
+  const ids = seconds.map((x, i) => `ex-${i}`);
+  ids.forEach((id, i) => { said[`dec-owner-00020${i}`] = [BOOKS, id]; said[`dec-owner-00030${i}`] = [seconds[i], id]; });
+  said['dec-owner-000209'] = [BOOKS, 'ex-real'];
+  const w = world1([...ids, 'ex-real'].map((id) => bare(id)), [...ids.map((id, i) => ask(`Wish ${i}`, `${id}; src=dec-owner-00020${i}`)), ask('Real', 'ex-real; src=dec-owner-000209')]);
+  w.words = recorded(said);
+  ids.forEach((id, i) => cutOn(w, id, `dec-owner-00030${i}`));
+  cutOn(w, 'ex-real', 'dec-owner-000100');
+  run(w);
+  const c = command(w, 'check').out;
+  seconds.forEach((x, i) => {
+    assert.match(stands(w, `Wish ${i}`).where, /cut, and not on your word/, x);
+    assert.match(c, new RegExp(`"Wish ${i}": dec-owner-00030${i} is no word of the owner's that holds \\(it holds the same words as dec-owner-00020${i}`), x);
+  });
+  assert.match(stands(w, 'Real').where, /^left out by you/);
+});
+
+test('product map: a short answer is the asking word only where it was given to the same thing', () => {
+  const build = ['q-1', 'build it?']; const dropIt = ['q-2', 'drop it?'];
+  const pairs = [[{ question: build }, { question: dropIt }, true], [{}, {}, true], [{ statement: 'Build it' }, { statement: 'Drop it' }, true], [{ question: build }, { question: build }, false], [{ input: 'in-pc-1' }, { input: 'in-pc-1' }, false], [{ statement: 'Build it' }, { statement: 'build it.' }, false]];
+  const said = {};
+  pairs.forEach(([a, b], i) => { said[`dec-owner-00010${i}`] = ['yes', `ex-${i}`, a]; said[`dec-owner-00020${i}`] = [i % 2 ? 'Yes.' : 'yes', `ex-${i}`, b]; });
+  const w = world1(pairs.map((x, i) => bare(`ex-${i}`)), pairs.map((x, i) => ask(`Wish ${i}`, `ex-${i}; src=dec-owner-00010${i}`)));
+  w.words = recorded(said);
+  pairs.forEach((x, i) => cutOn(w, `ex-${i}`, `dec-owner-00020${i}`));
+  run(w);
+  pairs.forEach(([, , real], i) => assert.match(stands(w, `Wish ${i}`).where, real ? /^left out by you/ : /cut, and not on your word/, JSON.stringify(pairs[i])));
+});
+
+test('product map: a piece cut on the asking words is named, as the ask itself is', () => {
+  const w = world1([bare('ex-a'), bare('ex-p'), bare('ex-q')], [ask('Lend to a friend', 'ex-a, ex-p, ex-q; src=dec-owner-000002')]);
+  cutOn(w, 'ex-p', 'dec-owner-000002');
+  cutOn(w, 'ex-q', 'dec-owner-000003');
+  run(w);
+  assert.match(stands(w, 'Lend to a friend').where, /item p: cut, on the word it was asked with/);
+  const c = command(w, 'check');
+  assert.equal(c.code, 1);
+  assert.match(c.out, /"Lend to a friend": ex-p is cut on dec-owner-000002, which takes nothing away \(it is the word it was asked with\): cut it on another word/);
+  assert.doesNotMatch(c.out, /ex-q/);
 });

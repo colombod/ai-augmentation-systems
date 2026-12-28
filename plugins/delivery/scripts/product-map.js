@@ -28,6 +28,7 @@ const ASK = {
   'not your word': (x) => `${x.later} is no word of the owner's that holds (${x.why}): name the record that is, or the plan's folder`,
   'not dropped': (x) => `${x.later} does not take it back (${x.why || 'only a record of the owner\'s words does'}): it stays among the asks`,
   piece: (x) => `${x.id} was taken out of its row and is not proven: put it back; it leaves only with its own proof, or cut on the owner's record (evidence.js cut)`,
+  'cut piece': (x) => `${x.id} is cut on ${x.later}, which takes nothing away (${x.why}): cut it on another word of the owner's about it, or open it again`,
   'source elsewhere': (x) => `its source ${x.name} does not name it: ${x.why}`,
   'unread issue': (x) => `nobody has said that they read ${x.name}: look that it exists and was opened from the owner's account, and add the day to the row's comment (; read=YYYY-MM-DD)`,
   file: (x) => `${x.criteria} of ${x.id} passed only by reading a file, which is no look at the product: have it checked where the owner would see it; where the text itself is what was asked for, the row stays, and that is for you to settle with the owner`,

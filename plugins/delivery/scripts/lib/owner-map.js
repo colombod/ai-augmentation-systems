@@ -433,6 +433,25 @@ function wordOf(name, item, ctx) {
   if (!words.has(key)) words.set(key, { name, ...wordRead(name, item, ctx) });
   return words.get(key);
 }
+// what the words of a record were said to: the owner's messages it cites, the question they answer (the logged one, or the one in the
+// box they tapped), and only where there is no question what the record says of itself
+function saidIn(r, given) {
+  const inputs = r.inputs || [];
+  const head = r.head || given || {};
+  const asked = [...(head.answers_questions || []).flatMap((q) => [q.id, q.text]), ...(head.answers || []), ...inputs.map((x) => x.asked && x.asked.question)].map(bareWords).filter(Boolean);
+  return new Set([...inputs.map((x) => bareWords(x.id)), ...(asked.length ? asked : [bareWords(head.statement)])].filter(Boolean));
+}
+const bareWords = (t) => (typeof t === 'string' ? t.toLowerCase().normalize('NFKC').replace(/['’]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim() : '');
+// Whether two records hold the same words of the owner's, whatever their signs and capitals: one is the other or a piece of it. A long
+// sentence says so by itself; short words ("yes") only where they were said to the same thing, since "yes" to another question is another word.
+const LONG = 6;
+const PIECE = 4;
+function sameSaying(a, b) {
+  const [short, long] = [bareWords(a.quote), bareWords(b.quote)].sort((x, y) => x.length - y.length);
+  if (!short || !` ${long} `.includes(` ${short} `)) return false;
+  const n = (t) => t.split(' ').length;
+  return (n(long) >= LONG && n(short) >= PIECE) || [...(a.said || [])].some((x) => (b.said || new Set()).has(x));
+}
 const flatWords = (t) => String(t || '').replace(/\s+/g, ' ').trim();
 function wordRead(name, item, ctx) {
   if (ISSUE.test(name)) return { kind: 'issue' };
@@ -444,11 +463,11 @@ function wordRead(name, item, ctx) {
     let head = null;
     const r = require('./gate-context.js').ownerRecord(ctx.root, name, (...a) => { const v = verify(...a); if (a[1] === name) head = ((v && v.chain) || [])[0]; return v; }, { about: { items: item ? [item] : [] } });
     const quote = flatWords((r.head && r.head.quote) || (head && head.quote));
-    if (!r.ok) return { quote, kind: r.unread || /could not be read/.test(r.why || '') ? 'unread' : / is not about |counts only for an item it names/.test(r.why || '') ? 'elsewhere' : 'not owner', why: String(r.why || 'it does not verify').split('\n')[0].slice(0, 400) };
+    if (!r.ok) return { quote, said: saidIn(r, head), kind: r.unread || /could not be read/.test(r.why || '') ? 'unread' : / is not about |counts only for an item it names/.test(r.why || '') ? 'elsewhere' : 'not owner', why: String(r.why || 'it does not verify').split('\n')[0].slice(0, 400) };
     const about = ((r.head && r.head.scope) || {}).beads || [];
     const said = day([...(r.inputs || []).map((x) => x.ts), r.head && r.head.ts].filter((t) => day(t)).sort()[0]);
-    if (item && !about.includes(item)) return { kind: 'elsewhere', about, day: said, quote, why: `it is the owner's word about ${about.join(', ') || 'no item'}, and does not name ${item}: record the words again with --scope bead:${item}` };
-    return { kind: 'owner', about, day: said, quote };
+    if (item && !about.includes(item)) return { kind: 'elsewhere', about, day: said, quote, said: saidIn(r, head), why: `it is the owner's word about ${about.join(', ') || 'no item'}, and does not name ${item}: record the words again with --scope bead:${item}` };
+    return { kind: 'owner', about, day: said, quote, said: saidIn(r, head) };
   } catch (err) { return { kind: 'unread', why: oneLine(err) }; }
 }
 // the record behind an ask, for the row that names it. One recorded for another item counts too where the title or the
@@ -482,8 +501,8 @@ const askedWith = (row) => row.sources || sourcesOf(row);
 // whether a record is a word the ask came with -> why, or null: one of its sources, or a second record of the same words
 function askedBy(name, item, sources, ctx) {
   if (sources.includes(name)) return 'it is the word it was asked with';
-  const { quote } = wordOf(name, item, ctx);
-  const same = quote && sources.find((x) => RECORD.test(x) && wordOf(x, item, ctx).quote === quote);
+  const w = wordOf(name, item, ctx);
+  const same = sources.find((x) => RECORD.test(x) && sameSaying(w, wordOf(x, item, ctx)));
   return same ? `it holds the same words as ${same}, which it was asked with` : null;
 }
 const issueText = (name) => `issue ${ISSUE.exec(name)[1]}, as written`;
@@ -517,7 +536,7 @@ function howChecked(root, bead, row) {
   const away = { ...no('has its output not on this machine'), away: true };
   if (!kept && !planned) return text === null ? away : no('has an output that does not begin with its command');
   if (kept && planned && !planned.includes(kept.command)) return no('has an output of another command than the planned one');
-  const how = H.howChecked(kept ? kept.command : planned.join('\n'), kept ? kept.printed : null, row.tuple);
+  const how = H.howChecked(kept ? kept.command : planned.join('\n'), kept ? kept.printed : null, row.tuple, kept ? kept.all : null);
   if (how.kind === 'untold' && text === null) return away;
   return how.kind === 'untold' ? no(`${how.why}, and nothing tells whether it looked at the product`) : how;
 }
@@ -899,6 +918,11 @@ function asksNamed(asks, lines, byId, main, ctx) {
       else say('not dropped', { later: w.name, why: w.why });
     }
     for (const piece of r.out) out.push({ kind: 'piece', words, id: piece });
+    // a piece still in the row that was cut on the words the ask came with, as for the ask itself
+    for (const x of items.slice(1)) {
+      const f = factsOf(x, byId, ctx);
+      if (f.st === 'cut' && f.cutOn && !cutHolds(f, r.sources, ctx)) out.push({ kind: 'cut piece', words, id: x, later: f.cutBy, why: askedBy(f.cutBy, x, r.sources, ctx) });
+    }
     if (r.odd || 'day' in r.row.flags) out.push({ kind: 'day', words, id: r.id, odd: r.odd });
     else if (!r.day && !r.dropped) say('no day');
     if (!r.works) {
