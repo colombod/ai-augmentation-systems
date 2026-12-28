@@ -4,7 +4,8 @@
 //
 // The page has a table of what the owner has (Area, Feature, State, Since, Proof, Note, PRD) and a row's hidden comment
 // names its items: <!-- items: a, b -->. The tool writes State, Since, Proof and the "True as of" line under the title;
-// it adds no row, moves none, and changes no other byte. What the Product Manager has still to settle is kept in the
+// it adds no row and changes no other byte. The one row it moves is a planned one: a row of the second table (Area,
+// Feature, "Where it stands") whose items are all built goes, once, to the first table, with every word it held. What the Product Manager has still to settle is kept in the
 // same comments: "differs" (the first run found the page and the records apart, the row is left alone), "since=<day>"
 // (the same for the day alone), "read=<hash>" (the Note stood beside a state that changed) and, on the tool's own
 // "True as of" line, "read-around=<hash>" (the text around the tables, asked once). "m=<hash>" is the items' marks the
@@ -69,6 +70,8 @@ const headOf = (line) => split(line.trim()).slice(1, -1).map((c) => c.trim().toL
 const isHead = (line) => /^\s*\|/.test(line) && ['feature', 'state', 'since', 'proof'].every((h) => headOf(line).includes(h));
 // the line of the first table's header, or -1: what makes a file a page
 const headAt = (lines) => lines.findIndex((l, i) => isHead(l) && isRule(lines[i + 1]));
+const isPlanned = (line) => /^\s*\|/.test(line) && ['feature', 'where it stands'].every((h) => headOf(line).includes(h));
+const plannedAt = (lines) => lines.findIndex((l, i) => isPlanned(l) && !isHead(l) && isRule(lines[i + 1]));
 
 // { lines, head, col, rows: [{ at, parts, items, flags }] } — parts: the line split at its unescaped pipes, so that
 // joining them gives the line back. Throws on a damaged table: nothing of such a page is written.
@@ -79,15 +82,14 @@ function parse(text) {
   return { lines, head, ...tableAt(lines, head) };
 }
 
-// { col, rows } of the table whose header is at `head`
+// { col, names, rows, end } of the table whose header is at `head`; end: the line after its last row
 function tableAt(lines, head) {
   const names = headOf(lines[head]);
   const rows = [];
   // a table ends at an empty line or a heading
-  for (let at = head + 2; at < lines.length && lines[at].trim() && !lines[at].startsWith('#'); at++) {
-    rows.push(rowAt(lines, at, names));
-  }
-  return { col: colOf(names), rows };
+  let at = head + 2;
+  for (; at < lines.length && lines[at].trim() && !lines[at].startsWith('#'); at++) rows.push(rowAt(lines, at, names));
+  return { col: colOf(names), names, rows, end: at };
 }
 const colOf = (names) => Object.fromEntries(names.map((n, i) => [n, i + 1]));
 function rowAt(lines, at, names) {
@@ -207,6 +209,79 @@ const plain = (s) => String(s).replace(/[*_`]/g, '').trim().toLowerCase();
 function addToNote(row, i, entry) {
   const note = get(row, i);
   if (entry && !`; ${note}; `.includes(`; ${entry}; `)) put(row, i, note ? `${note}; ${entry}` : entry);
+}
+
+// ---------- planned rows ----------
+
+// an item as the page counts it
+const WORD_OF = { verified: 'checked', deployed: 'live', merged: 'merged', cut: 'cut' };
+const itemState = (bead) => (bead && WORD_OF[G.stateOf(bead)]) || 'open';
+
+// The planned table, or { damaged } when it cannot be read; null without one.
+function plannedOf(lines) {
+  const head = plannedAt(lines);
+  if (head < 0) return null;
+  try { return tableAt(lines, head); } catch (err) { return { damaged: oneLine(err) }; }
+}
+
+// Move each planned row whose items are all built to the first table -> { p, stays, items, damaged }. p: the page
+// parsed again; stays: the built rows that could not move, and why; items: every item a planned row still names.
+function movePlanned(p, byId) {
+  const stays = [];
+  let damaged = null;
+  for (;;) {
+    const planned = plannedOf(p.lines);
+    if (!planned || planned.damaged) { damaged = planned && planned.damaged; break; }
+    stays.length = 0;
+    let moving = null;
+    for (const row of planned.rows) {
+      if (!row.items.length) continue;
+      const feature = get(row, planned.col.feature);
+      const states = row.items.map((id) => itemState(byId.get(id)));
+      const counted = states.filter((s) => s !== 'cut');
+      if (counted.includes('open')) continue;
+      if (!counted.length) { stays.push({ feature, items: row.items, why: 'cut' }); continue; }
+      const lost = planned.names.filter((n) => n !== 'where it stands' && !p.col[n] && get(row, planned.col[n]));
+      if (lost.length) { stays.push({ feature, items: row.items, why: 'column', lost }); continue; }
+      if (p.rows.some((r) => plain(get(r, p.col.feature)) === plain(feature))) { stays.push({ feature, items: row.items, why: 'same' }); continue; }
+      moving = { row, planned };
+      break;
+    }
+    if (!moving) break;
+    const { row } = moving;
+    const cells = p.names.map((n) => (!['state', 'since', 'proof'].includes(n) && moving.planned.col[n] ? row.parts[moving.planned.col[n]] : ' '));
+    const made = { parts: [row.parts[0], ...cells, row.parts[row.parts.length - 1]], items: row.items, flags: { ...row.flags } };
+    const was = get(row, moving.planned.col['where it stands']);
+    addToNote(made, p.col.note, was && `was planned: ${was}`);
+    // its Note is new beside its State, so it is asked to be read, as any Note beside a changed state
+    if (get(made, p.col.note)) made.flags.read = hash(get(made, p.col.note));
+    const area = plain(get(made, p.col.area || 0));
+    const like = area ? p.rows.filter((r) => plain(get(r, p.col.area)) === area).pop() : null;
+    const to = like ? like.at + 1 : p.end;
+    const lines = p.lines.filter((l, i) => i !== row.at);
+    lines.splice(to - (row.at < to ? 1 : 0), 0, lineOf(made));
+    p = parse(lines.join('\n'));
+  }
+  const left = plannedOf(p.lines);
+  return { p, stays, damaged, items: left && !left.damaged ? left.rows.flatMap((r) => r.items) : [] };
+}
+
+// The rows of both tables that name items, as the page in the project folder has them, for the briefing:
+// [{ feature, state, since, items: { <id>: <state> } }]; a planned row's state is 'planned'. null: no page to read.
+// `list` gives every item of the tracker, and is asked only where there is a page.
+function pageRows(root, list) {
+  const pages = localPages(root);
+  if (pages.length !== 1) return null;
+  const p = parse(read(root, pages[0]));
+  const byId = new Map(list().map((b) => [b.id, b]));
+  const planned = plannedOf(p.lines);
+  const of = (table, stateIn) => table.rows.filter((r) => r.items.length).map((r) => ({
+    feature: get(r, table.col.feature).replace(/\\\|/g, '|'),
+    state: stateIn(r),
+    since: (/^\d{4}-\d{2}-\d{2}/.exec(plain(get(r, table.col.since))) || [null])[0],
+    items: Object.fromEntries(r.items.map((id) => [id, itemState(byId.get(id))])),
+  }));
+  return [...of(p, (r) => stateWord(get(r, p.col.state))), ...(planned && !planned.damaged ? of(planned, () => 'planned') : [])];
 }
 
 // The rows of what the owner has, in the page's words: what a list of capabilities in the project is tied to
@@ -844,18 +919,20 @@ function asksNow(root, beads, { team, verifyRecord, now } = {}) {
 
 // The page worked out from the records -> { text, named, settled, why }. Writes nothing.
 function compute(root, text, beads, { team, verifyRecord, now = new Date().toISOString(), settle = null, env } = {}) {
-  const p = parse(text);
+  let p = parse(text);
   const eol = p.lines[p.head].endsWith('\r') ? '\r' : '';
   const byId = new Map(beads.map((b) => [b.id, b]));
+  addNote(p);
+  const planned = movePlanned(parse(p.lines.join('\n')), byId);
+  p = planned.p;
   const asOfAt = p.lines.findIndex((l) => AS_OF.test(l));
   const first = asOfAt < 0;
   const askedAround = first ? null : AS_OF.exec(p.lines[asOfAt])[1];
-  addNote(p);
   // where the same item has something else to settle, that comes first, and the asks at the next settle
   const other = settle && (p.rows.some((r) => r.items.includes(settle) && (first || ['differs', 'since', 'read'].some((k) => k in r.flags))));
   const ctx = { root, team, verifyRecord, now, env, settle: other ? null : settle };
   const asks = asksOf(p.lines, byId, ctx);
-  const named = { unnamed: [], differs: [], since: [], notes: [], unread: [], cut: [], asks: [], askNotes: [], around: false };
+  const named = { unnamed: [], differs: [], since: [], notes: [], unread: [], cut: [], planned: planned.stays, damaged: planned.damaged, asks: [], askNotes: [], around: false };
   let settled = false;
   let why = null;
   for (const row of p.rows) {
@@ -936,7 +1013,9 @@ function compute(root, text, beads, { team, verifyRecord, now = new Date().toISO
   ({ out: named.asks, notes: named.askNotes } = asksNamed(asks, p.lines, byId, inRows, ctx));
   // what stands among the asks is no row of what the owner has yet
   const asked = new Set(asks ? [...asks.rows.flatMap((r) => (r.works ? [r.id] : r.items)), ...asks.removed.flatMap((r) => r.items)] : []);
-  named.unnamed = beads.filter((b) => ['merged', 'deployed', 'verified'].includes(G.stateOf(b)) && !inRows.has(b.id) && !asked.has(b.id) && !(b.metadata || {})[NOTHING]).map((b) => ({ id: b.id, title: b.title || '' }));
+  // a planned row's items are on the page too, built or not
+  const onPage = new Set([...inRows, ...planned.items]);
+  named.unnamed = beads.filter((b) => ['merged', 'deployed', 'verified'].includes(G.stateOf(b)) && !onPage.has(b.id) && !asked.has(b.id) && !(b.metadata || {})[NOTHING]).map((b) => ({ id: b.id, title: b.title || '' }));
   const around = aroundOf(p.lines);
   if (settle === 'text') settled = first || askedAround === around;
   named.around = settle !== 'text' && (first || askedAround === around);
@@ -1187,4 +1266,4 @@ function look(root, o = {}) {
   } catch (err) { return { why: oneLine(err) }; }
 }
 
-module.exports = { update, look, said, failed, proofOf, rowsOf, asksNow, ASKS, LEFT, LABEL, PAGE, NOTHING };
+module.exports = { update, look, said, failed, proofOf, pageRows, rowsOf, asksNow, ASKS, LEFT, LABEL, PAGE, NOTHING };

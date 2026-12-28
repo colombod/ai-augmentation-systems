@@ -58,6 +58,8 @@ const noteLine = (x) => `${M.ASKS}: ${NOTE[x.kind](x)}.`;
 const said = (n) => [
   ...n.asks.map(askLine),
   ...n.unnamed.map((b) => `${b.id} ${b.title}: shipped, and no row of what the owner has names it: add it to a row's <!-- items: --> comment, or product-map.js none ${b.id} --why '<reason>'`),
+  ...n.planned.map((x) => `"${x.feature}" (planned): ${{ cut: 'every item of this row is cut', same: 'it is built, but what the owner has holds a row with the same Feature', column: `it is built, but the first table has no ${(x.lost || []).join(', ')} column for its words` }[x.why]} (${x.items.join(', ')})`),
+  ...(n.damaged ? [`no planned row is moved: ${n.damaged}`] : []),
   ...n.cut.map((x) => `"${x.feature}": every item of this row is cut (${x.items.join(', ')}): take the row out, or name what stands in its place`),
   ...n.since.map((d) => `"${d.feature}": Since says ${d.page}, the records say ${d.records} (${d.items.join(', ')}): left as it is until product-map.js settle ${d.items[0]}`),
   ...n.differs.map((d) => `"${d.feature}": the page says ${d.page}, the records say ${d.records} (${d.items.join(', ')}): the row is left alone until product-map.js settle ${d.items[0]}`),
