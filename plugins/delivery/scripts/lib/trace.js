@@ -227,7 +227,8 @@ function trace(root, { beads, team = null, verifyRecord, initiative = null } = {
     p.pointOf = new Map(p.reqs.flatMap((q) => q.points.map((x) => [x.id, q.id])));
     p.spelled = new Map([...p.pointOf.keys(), ...p.ids].map((id) => [canon(id), id]));
     if (!p.reqs.length) notRead.push({ initiative: name, file, why: 'no requirement in a form that is read (a table with the columns ID and Requirement, a list line "- FR-1 — text", a heading "### F1. Title")' });
-    p.unread.forEach((u) => notRead.push({ initiative: name, file: `${file}:${u.line}`, ...(u.id ? { ids: [u.id] } : {}), why: u.why }));
+    // the ids of one line together
+    for (const u of p.unread) { const same = notRead.find((x) => u.id && x.ids && x.file === `${file}:${u.line}` && x.why === u.why); if (same) same.ids.push(u.id); else notRead.push({ initiative: name, file: `${file}:${u.line}`, ...(u.id ? { ids: [u.id] } : {}), why: u.why }); }
     const kinds = Object.keys(p.others).sort(byText);
     if (kinds.length) notRead.push({ initiative: name, file, why: `lines that begin with the id of something else than a requirement (scenarios, questions, decisions and the like), and are no requirements: ${kinds.map((k) => `${k} ${p.others[k]}`).join(', ')}` });
     for (const q of p.reqs.filter((x) => x.again)) notRead.push({ initiative: name, file: `${file}:${q.again}`, ids: [q.id], why: `points under ${q.id} that are not followed (a second list, one inside another, or a line that begins with a number, a letter or an id and is no point that is followed): ${q.id} is never called proven` });

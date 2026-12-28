@@ -825,9 +825,9 @@ test('trace: an id of a prefix the plan uses, however and wherever it is written
     // no id of this plan's, or one it lists
     ['As FR-1, fr 1 and F-1 say', ''], ['if 7 or off 7', ''], ['XFR-7, MP4, UTF-8', ''], ['`x`\n```\nFR-7\n```\n<!-- FR-8 -->', ''], ['As S-7 and OQ-3', '']]) assert.equal(told(text), want, text);
   assert.equal(told('As other/FR-7 and FR-8', { names: ['other'] }), 'FR-8:4');
-  const w = world({ prd: PLAN.replace('# PRD: vault', '# PRD: vault, as FR-8 says') });
+  const w = world({ prd: PLAN.replace('# PRD: vault', '# PRD: vault, as FR-8 and FR-10 to FR-12 say') });
   assert.equal(traced(w).totals.all, 2);
-  assert.match(lines(w), /Not read \(\d+\):\n(?:.*\n)* {2}\S*vault\/prd\.md:1: an id that is no requirement this plan lists, and no point of one that is followed \[FR-8\]/);
+  assert.match(lines(w), /Not read \(\d+\):\n(?:.*\n)* {2}\S*vault\/prd\.md:1: an id that is no requirement this plan lists, and no point of one that is followed \[FR-8, FR-10, FR-11, FR-12\]/);
 });
 
 test('trace: a second text of an id is shown, and the same text is not', () => {
