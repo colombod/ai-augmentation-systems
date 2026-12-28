@@ -809,7 +809,7 @@ const bare = (id, over = {}) => ({ id, title: `Item ${id}`, status: 'open', labe
 // what the records are about: 1 to 5 every item a test has, 6 ex-a alone, 7 nothing
 const w0 = { items: [], about: (n) => (n === 6 ? ['ex-a'] : n === 7 ? [] : w0.items) };
 // the owner's words behind the asks: 1 has no day, 2 was said on 1 September, 3 on 5 September; -000009 is a teammate's
-const ownerWords = (root, id) => { const n = Number((/^dec-owner-0*(\d+)$/.exec(id) || [])[1]); return n && n < 10 ? { ok: true, notes: [], chain: [{ kind: 'record', id, quote: 'yes', scope: { beads: w0.about(n), labels: [], initiatives: [] } }, { kind: 'input', source: n === 9 ? 'teammate' : 'human', text: 'yes', ...({ 2: { ts: '2026-09-01T08:00:00Z' }, 3: { ts: '2026-09-05T08:00:00Z' } }[n] || {}) }] } : { ok: false, error: 'not found' }; };
+const ownerWords = (root, id) => { const n = Number((/^dec-owner-0*(\d+)$/.exec(id) || [])[1]); return n && n < 10 ? { ok: true, notes: [], chain: [{ kind: 'record', id, quote: `yes, number ${n}`, scope: { beads: w0.about(n), labels: [], initiatives: [] } }, { kind: 'input', source: n === 9 ? 'teammate' : 'human', text: 'yes', ...({ 2: { ts: '2026-09-01T08:00:00Z' }, 3: { ts: '2026-09-05T08:00:00Z' } }[n] || {}) }] } : { ok: false, error: 'not found' }; };
 const asksWorld = (asks, beads, ...rows) => (w0.items = beads.map((b) => b.id)) && Object.assign(world({ text: withAsks(asks, ...(rows.length ? rows : [row('Old', 'before the team', '2026-09-01', '', '')])), beads }), { words: ownerWords });
 const stands = (w, words) => { const c = cells(onMain(w), words); return { where: c[3], asked: c[4], note: c[5] }; };
 const pull = (w) => git(w.root, 'pull', '-q', '--ff-only');
@@ -1581,8 +1581,8 @@ test('product map: a pass that only read a file is to be settled only when nothi
   told('another criterion and a piece are unproven');
   pass(w, 'ex-a', 2);
   told('a piece is unproven');
-  live(w, 'ex-p'); pass(w, 'ex-p', 1, { command: 'npm test' });
-  told('the piece passed only in a test run');
+  live(w, 'ex-p'); pass(w, 'ex-p', 1, { command: 'some-program' });
+  told('nothing tells how the piece was looked at');
   pass(w, 'ex-p', 1);
   set(w, 'ex-p', { merged_at: '2026-10-18T08:00:00Z' });
   told('a change waits to be installed');
@@ -1719,17 +1719,20 @@ test('product map: the record an ask came with cuts neither the ask nor a piece 
   assert.match(askedLine(briefing(w, prev)), /Gone from the page with no proof: Lend to a friend/);
 });
 
-test('product map: an item with anything under it is started, and says where each of them stands', () => {
-  const w = world1([bare('ex-a'), bare('ex-a.1', { status: 'closed' }), bare('ex-b'), bare('ex-b.1', { status: 'blocked' }), bare('ex-c'), bare('ex-c.1'), bare('ex-c.1.1', { status: 'in_progress' }), bare('ex-d'), bare('ex-d.1'), bare('ex-d.2', { status: 'deferred' }), bare('ex-e'), ...Array.from({ length: 9 }, (x, i) => bare(`ex-e.${i + 1}`))],
-    'abcde'.split('').map((x) => ask(x, `ex-${x}`)));
+test('product map: an item is started once anything under it is, and always says where each of them stands', () => {
+  const w = world1([bare('ex-a'), bare('ex-a.1', { status: 'closed' }), bare('ex-b'), bare('ex-b.1', { status: 'blocked' }), bare('ex-c'), bare('ex-c.1'), bare('ex-c.1.1', { status: 'in_progress' }), bare('ex-d'), bare('ex-d.1'), bare('ex-d.2', { status: 'deferred' }), bare('ex-e'), ...Array.from({ length: 9 }, (x, i) => bare(`ex-e.${i + 1}`)), bare('ex-f'), bare('ex-f.1', { labels: ['state-cut'] }), bare('ex-g'), bare('ex-g.1'), bare('ex-g.1.1')],
+    'abcdefg'.split('').map((x) => ask(x, `ex-${x}`)));
   run(w);
   const says = (x) => stands(w, x).where;
   const none = (x) => `started. Item ${x}: started, names nothing to check it by, under it `;
+  const not = (x) => none(x).replace(/started/g, 'not started');
   assert.equal(says('a'), `${none('a')}a.1 closed`);
   assert.equal(says('b'), `${none('b')}b.1 blocked`);
   assert.equal(says('c'), `${none('c')}c.1 and c.1.1 started`);
-  assert.equal(says('d'), `${none('d')}d.2 put off, d.1 not started`);
-  assert.equal(says('e'), `${none('e')}9 not started`);
+  assert.equal(says('d'), `${not('d')}d.2 put off, d.1 not started`);
+  assert.equal(says('e'), `${not('e')}9 not started`);
+  assert.equal(says('f'), `${not('f').replace(', under it ', '; ')}item f.1: cut, and no word of yours says so`);
+  assert.equal(says('g'), `${not('g')}g.1 and g.1.1 not started`);
 });
 
 test('product map: a planned row that is built moves up, and the ask of the same item stays until it is proven', () => {
@@ -1743,7 +1746,75 @@ test('product map: a planned row that is built moves up, and the ask of the same
   assert.match(onMain(w), /\| shelf \| Smells \| next \|/);
   assert.match(askedLine(briefing(w)), /: 1\. Lend to a friend/);
   const c = command(w, 'check').out;
+  assert.match(c, /"Lend to a friend": it stands in what the owner has too \("Lending"\), and is not proven: leave it in one of the two/);
   assert.doesNotMatch(c, /stands under what is planned too|move the row up|take it out/);
+  verify(w, 'ex-a');
+  assert.doesNotMatch(command(w, 'check').out, /what the owner has too/, 'proven, it is asked to be taken out here');
   const plan = planOf(w, '2026-10-19T08:00:00Z');
   assert.deepEqual([Object.keys(plan.asks), plan.page.map((r) => r.state)], [['ex-a'], ['live', 'planned']], 'the plan row keeps both');
+});
+
+// ---- what the fourth review found ----
+
+test('product map: a second record of the asking words cuts or takes back nothing', () => {
+  const said = { 'dec-owner-000040': ['I want to lend a title to a friend', 'ex-a'], 'dec-owner-000041': ['I want to  lend a title\nto a friend', 'ex-a'], 'dec-owner-000050': ['I want to lend a title to a friend', 'ex-z'], 'dec-owner-000051': ['I want to lend a title to a friend', 'ex-b'], 'dec-owner-000052': ['I want to lend a title to a friend', 'ex-c'], 'dec-owner-000060': ['no more lending, leave it out', 'ex-d'] };
+  const w = world1([storyBead({ id: 'ex-a' }), bare('ex-b', { description: LEND }), bare('ex-c', { description: LEND }), bare('ex-d', { description: LEND }), bare('ex-p')],
+    [ask('Two records', 'ex-a; src=dec-owner-000040'), ask('By its words', 'ex-b; src=dec-owner-000050'), ask('Dropped', 'ex-c; src=dec-owner-000050; dropped=dec-owner-000052'), ask('Real', 'ex-d; src=dec-owner-000050; dropped=dec-owner-000060')]);
+  w.words = (root, id) => (said[id] ? { ok: true, notes: [], chain: [{ kind: 'record', id, quote: said[id][0], scope: { beads: [said[id][1]], labels: [], initiatives: [] } }, { kind: 'input', source: 'human', text: said[id][0], ts: '2026-09-01T08:00:00Z' }] } : { ok: false, error: 'not found' });
+  run(w);
+  for (const [id, record] of [['ex-a', 'dec-owner-000041'], ['ex-b', 'dec-owner-000051']]) set(w, id, { evidence_head: G.appendEvidence(w.root, id, { type: 'cut', record, reason: 'x', at: NOW, by: 'delivery-lead', actor: 'dev@pc/delivery-lead' }).head }, 'cut');
+  run(w);
+  const c = command(w, 'check').out;
+  for (const x of ['Two records', 'By its words']) {
+    assert.match(stands(w, x).where, /cut, and not on your word/, x);
+    assert.match(c, new RegExp(`"${x}": dec-owner-0000[45]1 is no word of the owner's that holds \\(it holds the same words as dec-owner-0000[45]0, which it was asked with\\)`));
+  }
+  assert.doesNotMatch(stands(w, 'Dropped').where, /left out/);
+  assert.match(c, /"Dropped": dec-owner-000052 does not take it back \(it holds the same words as dec-owner-000050/);
+  assert.match(stands(w, 'Real').where, /^left out by you/);
+  assert.match(askedLine(briefing(w)), /: 3\./);
+});
+
+test('product map: a quote that says nothing by itself does not count by its words', () => {
+  const few = ['yes go ahead', 'please do it', 'do it for me', '. . . . . . .', '- - - - - - -', '- - - - - - - - - - - - - - - - - -', 'I want to do it now', 'extraordinarily comprehensive bookkeeping'];
+  const w = world1(few.map((description, i) => bare(`ex-${i}`, { description: `He said: ${description}` })), few.map((x, i) => ask(`Wish ${i}`, `ex-${i}; src=dec-owner-00000${i + 1}`)));
+  w.words = quoted(Object.fromEntries(few.map((x, i) => [`dec-owner-00000${i + 1}`, x])));
+  run(w);
+  const c = command(w, 'check').out;
+  few.forEach((x, i) => assert.match(c, new RegExp(`"Wish ${i}": its source dec-owner-00000${i + 1} does not name it`), x));
+});
+
+test('product map: a pass that only ran tests is to be settled once it alone keeps the row', () => {
+  const w = world1([bare('ex-a')], [ask('Lend to a friend', 'ex-a')]);
+  live(w, 'ex-a', '2026-10-15', ['one', 'two', 'three']);
+  pass(w, 'ex-a', 1, { command: 'npm test' });
+  pass(w, 'ex-a', 2, { command: 'cat shop.md' });
+  assert.equal(command(w, 'check').code, 0, 'a criterion has no pass');
+  pass(w, 'ex-a', 3);
+  const c = command(w, 'check');
+  assert.equal(c.code, 1);
+  assert.match(c.out, /criterion 1 of ex-a passed only in a test run, which is no look at the product: have it checked/);
+  assert.match(c.out, /criterion 2 of ex-a passed only by reading a file/);
+  pass(w, 'ex-a', 1); pass(w, 'ex-a', 2);
+  assert.match(command(w, 'check').out, /move the row up/);
+});
+
+test('product map: what a program says when it could not run or reach the product is no look', () => {
+  const cases = [['curl -sS http://localhost/x 2>&1', 'curl: (7) Failed to connect to localhost port 80 after 0 ms: Could not connect to server'], ['shop show 2>&1', 'sh: 1: shop: not found'], ['shop show 2>&1', 'bash: line 1: shop: command not found'], ['shop show 2>&1', 'cat: /tmp/shelf: No such file or directory'], ['wget -qO- http://localhost/ 2>&1', 'failed: Connection refused.'],
+    ['node scripts/latest.js 2>&1', "node:internal/modules/cjs/loader:1210\n  throw err;\n  ^\n\nError: Cannot find module '/x/scripts/latest.js'\n    at node:internal/main:1\n  code: 'MODULE_NOT_FOUND'\n}\n\nNode.js v24.1.0"], ['shop show 2>&1; echo "exit=$?"', 'shop: Connection refused\nexit=1']];
+  const w = world1([...cases.map((x, i) => bare(`ex-${i}`)), bare('ex-ok')], [...cases.map((x, i) => ask(`Wish ${i}`, `ex-${i}`)), ask('Seen', 'ex-ok')]);
+  const kept = (id, command, printed) => { live(w, id); pass(w, id, 1, { command, more: { tuple: SHOP } }); fs.writeFileSync(path.join(w.root, '.delivery', 'evidence', `artifacts/${id}/c1-2026-10-15.txt`), `$ ${command}\n${printed}\n`); };
+  cases.forEach(([command, printed], i) => kept(`ex-${i}`, command, printed));
+  kept('ex-ok', 'shop show 2>&1', 'the smell shelf: not found\nlent to a friend');
+  run(w);
+  cases.forEach(([, printed], i) => assert.match(stands(w, `Wish ${i}`).where, NOTHING_TELLS, printed));
+  assert.match(stands(w, 'Seen').where, /^works/);
+});
+
+test('product map: a planned check is no work under an item, what hangs under it is', () => {
+  const labels = ['reality-check'];
+  const w = world1([bare('ex-a'), bare('ex-a.1', { status: 'closed' }), bare('ex-rc', { parent: 'ex-a', labels, status: 'closed' }), bare('ex-fix', { parent: 'ex-rc', status: 'in_progress' }), bare('ex-b'), bare('ex-rd', { parent: 'ex-b', labels, status: 'closed' })], [ask('Lend', 'ex-a'), ask('Count', 'ex-b')]);
+  run(w);
+  assert.equal(stands(w, 'Lend').where, 'started. Item a: started, names nothing to check it by, under it fix started, a.1 closed');
+  assert.equal(stands(w, 'Count').where, 'not started');
 });

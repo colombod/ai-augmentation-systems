@@ -246,6 +246,11 @@ function outputOf(text) {
   return { command: (line < 0 ? text : text.slice(0, line)).slice(2).trim(), printed: line < 0 ? '' : text.slice(line + 1) };
 }
 
+// what a program that could not run or reach the product says of itself: a line of it is nothing the product printed
+const FAILED = [/^(?:curl|wget|timeout): /, /: command not found$/, /^(?:\S*\/)?(?:sh|bash|dash|zsh): .*not found$/, /\bNo such file or directory\b/i, /\bconnection refused\b/i, /: Permission denied$/, /^% Total\b/, /^Dload\s/, /^\d+ .*--:--/,
+  /^\* (?:Trying |connect to |Failed to connect|Closing connection|Host .* was resolved|IPv[46]: |Immediate connect)/];
+const NO_SCRIPT = /^node:internal\/modules\/[^]*?Cannot find module[^]*?^Node\.js v[\d.]+$/gm;
+
 // -> { kind: 'seen' | 'tests' | 'files' } or { kind: 'untold', why }. printed: what the command printed, null when not kept.
 function howChecked(command, printed, surface) {
   const kind = looseKind(command);
@@ -254,8 +259,8 @@ function howChecked(command, printed, surface) {
   const p = parts(String(command));
   const own = p && lookIn(p.out, surface || {});
   if (!own) return { kind: 'untold', why: `ran "${String(command).split('\n')[0].slice(0, 80)}"` };
-  const kept = String(printed || '').split('\n').map((l) => l.trim()).filter((l) => l && !own.some((x) => x.test(l)));
-  return kept.length ? { kind: 'seen' } : { kind: 'untold', why: 'kept nothing of what the product printed' };
+  const kept = String(printed || '').replace(NO_SCRIPT, '').split('\n').map((l) => l.trim()).filter((l) => l && !own.some((x) => x.test(l)) && !FAILED.some((x) => x.test(l)));
+  return kept.length ? { kind: 'seen' } : { kind: 'untold', why: 'kept nothing that the product printed' };
 }
 
 module.exports = { howChecked, outputOf };

@@ -433,6 +433,7 @@ function wordOf(name, item, ctx) {
   if (!words.has(key)) words.set(key, { name, ...wordRead(name, item, ctx) });
   return words.get(key);
 }
+const flatWords = (t) => String(t || '').replace(/\s+/g, ' ').trim();
 function wordRead(name, item, ctx) {
   if (ISSUE.test(name)) return { kind: 'issue' };
   if (!RECORD.test(name)) return { kind: fs.existsSync(path.join(ctx.root, INITIATIVES, name.split('/')[0])) ? 'plan' : 'no plan' };
@@ -440,12 +441,14 @@ function wordRead(name, item, ctx) {
     const R = require('./operator-records.js');
     const stores = ctx.stores || (ctx.stores = new Map());
     const verify = ctx.verifyRecord || ((root, id) => { if (!stores.has(root)) stores.set(root, R.makeStore(root)); return R.verifyRecord(root, id, { store: stores.get(root) }); });
-    const r = require('./gate-context.js').ownerRecord(ctx.root, name, verify, { about: { items: item ? [item] : [] } });
-    if (!r.ok) return { kind: r.unread || /could not be read/.test(r.why || '') ? 'unread' : / is not about |counts only for an item it names/.test(r.why || '') ? 'elsewhere' : 'not owner', why: String(r.why || 'it does not verify').split('\n')[0].slice(0, 400) };
+    let head = null;
+    const r = require('./gate-context.js').ownerRecord(ctx.root, name, (...a) => { const v = verify(...a); if (a[1] === name) head = ((v && v.chain) || [])[0]; return v; }, { about: { items: item ? [item] : [] } });
+    const quote = flatWords((r.head && r.head.quote) || (head && head.quote));
+    if (!r.ok) return { quote, kind: r.unread || /could not be read/.test(r.why || '') ? 'unread' : / is not about |counts only for an item it names/.test(r.why || '') ? 'elsewhere' : 'not owner', why: String(r.why || 'it does not verify').split('\n')[0].slice(0, 400) };
     const about = ((r.head && r.head.scope) || {}).beads || [];
     const said = day([...(r.inputs || []).map((x) => x.ts), r.head && r.head.ts].filter((t) => day(t)).sort()[0]);
-    if (item && !about.includes(item)) return { kind: 'elsewhere', about, day: said, quote: (r.head && r.head.quote) || '', why: `it is the owner's word about ${about.join(', ') || 'no item'}, and does not name ${item}: record the words again with --scope bead:${item}` };
-    return { kind: 'owner', about, day: said };
+    if (item && !about.includes(item)) return { kind: 'elsewhere', about, day: said, quote, why: `it is the owner's word about ${about.join(', ') || 'no item'}, and does not name ${item}: record the words again with --scope bead:${item}` };
+    return { kind: 'owner', about, day: said, quote };
   } catch (err) { return { kind: 'unread', why: oneLine(err) }; }
 }
 // the record behind an ask, for the row that names it. One recorded for another item counts too where the title or the
@@ -455,9 +458,8 @@ function sourceFor(name, row, ctx) {
   const w = wordOf(name, row.items[0], ctx);
   const bead = ctx.byId && ctx.byId.get(row.items[0]);
   if (w.kind !== 'elsewhere' || !bead) return w;
-  const flat = (t) => String(t || '').replace(/\s+/g, ' ').trim();
-  const quote = flat(w.quote);
-  if (quote.length < 12 || quote.split(' ').length < 3) return w;
+  const { quote } = w;
+  if (quote.length < 30 || quote.split(' ').filter((x) => /\p{L}/u.test(x)).length < 6) return w;
   const holds = (text) => {
     for (let i = text.indexOf(quote); i >= 0; i = text.indexOf(quote, i + 1)) {
       const inWord = (a, b) => /[\p{L}\p{N}]/u.test(a || '') && /[\p{L}\p{N}]/u.test(b || '');
@@ -465,7 +467,7 @@ function sourceFor(name, row, ctx) {
     }
     return false;
   };
-  return [bead.title, bead.description].some((t) => holds(flat(t))) ? { ...w, kind: 'owner', byWords: true } : w;
+  return [bead.title, bead.description].some((t) => holds(flatWords(t))) ? { ...w, kind: 'owner', byWords: true } : w;
 }
 // the record that puts an ask off. With no item, it counts when it is about what the ask's source is about.
 function wordFor(name, row, ctx) {
@@ -477,7 +479,13 @@ function wordFor(name, row, ctx) {
 const sourcesOf = (row) => String(row.flags.src || '').split('+').map((x) => x.trim()).filter(Boolean);
 // every source the ask was ever seen with (asksOf), else those of its row
 const askedWith = (row) => row.sources || sourcesOf(row);
-const SAME = 'it is the word it was asked with';
+// whether a record is a word the ask came with -> why, or null: one of its sources, or a second record of the same words
+function askedBy(name, item, sources, ctx) {
+  if (sources.includes(name)) return 'it is the word it was asked with';
+  const { quote } = wordOf(name, item, ctx);
+  const same = quote && sources.find((x) => RECORD.test(x) && wordOf(x, item, ctx).quote === quote);
+  return same ? `it holds the same words as ${same}, which it was asked with` : null;
+}
 const issueText = (name) => `issue ${ISSUE.exec(name)[1]}, as written`;
 // the day somebody read that the issue exists and was opened from the owner's account, or null
 const readOn = (row, ctx) => { const d = row.flags.read; return d && day(d) === d && d <= day(ctx.now || new Date()) ? d : null; };
@@ -557,13 +565,18 @@ function factsOf(id, byId, ctx) {
   return f;
 }
 // cut on the owner's word about this item, which is not a word the ask came with: that one asked for it
-const cutHolds = (f, sources) => Boolean(f.cutOn) && !sources.includes(f.cutBy);
+const cutHolds = (f, sources, ctx) => Boolean(f.cutOn) && !askedBy(f.cutBy, f.id, sources, ctx);
 // the items the tracker holds under one, by parent or by id: one level down, or all the way
 function under(id, byId, ctx, deep = false) {
   if (!ctx.kids) {
     ctx.kids = new Map();
+    // a planned check is no work: what hangs under it counts as under what it checks
+    const isCheck = (b) => Boolean(b && ((b.labels || []).includes('reality-check') || (b.metadata || {}).reality_check_for));
+    const above = (b) => b.parent || b.id.replace(/\.[^.]*$/, '');
     for (const b of byId.values()) {
-      const up = b.parent || b.id.replace(/\.[^.]*$/, '');
+      if (isCheck(b)) continue;
+      let up = above(b);
+      for (let i = 0; i < 9 && isCheck(byId.get(up)) && above(byId.get(up)) !== up; i++) up = above(byId.get(up));
       if (up !== b.id) ctx.kids.set(up, [...(ctx.kids.get(up) || []), b.id]);
     }
   }
@@ -573,31 +586,33 @@ function under(id, byId, ctx, deep = false) {
 }
 const isBegun = (b) => Boolean(b && (b.started_at || b.status === 'in_progress'));
 // where each item under one stands, by its mark or else its status, those in `skip` and what is under them left out of the text:
-// { any: whether there is one at all, up: whether one is merged or further, text }
+// { begun: whether anything under it is, up: whether one is merged or further, text }
 const STANDS = ['marked verified', 'live', 'merged', 'started', 'blocked', 'put off', 'not started', 'closed', 'cut'];
 function workUnder(id, byId, ctx, skip = []) {
   const below = under(id, byId, ctx, true);
   const not = new Set(skip.filter((x) => below.includes(x)).flatMap((x) => [x, ...under(x, byId, ctx, true)]));
+  // neither cut nor merely there; a mark, closed and blocked say that it was taken up
+  const begun = (x) => { const b = byId.get(x); const st = G.stateOf(b); return st !== 'cut' && Boolean(st || isBegun(b) || ['closed', 'blocked'].includes(b.status)); };
   const stands = (x) => {
     const b = byId.get(x);
     const mark = { verified: 'marked verified', deployed: 'live', merged: 'merged', cut: 'cut' }[G.stateOf(b)];
-    return mark || { closed: 'closed', blocked: 'blocked', deferred: 'put off' }[b.status] || (isBegun(b) || under(x, byId, ctx).length ? 'started' : 'not started');
+    return mark || { closed: 'closed', blocked: 'blocked', deferred: 'put off' }[b.status] || (isBegun(b) || under(x, byId, ctx, true).some(begun) ? 'started' : 'not started');
   };
   const all = below.filter((x) => !not.has(x)).map((x) => ({ id: x, word: stands(x) }));
   const by = STANDS.map((word) => [all.filter((x) => x.word === word).map((x) => x.id), word]).filter(([ids]) => ids.length);
-  return { any: below.length > 0, up: all.some((x) => STANDS.indexOf(x.word) < 3),
+  return { begun: below.some(begun), up: all.some((x) => STANDS.indexOf(x.word) < 3),
     text: all.length ? `under it ${by.map(([ids, word]) => `${all.length > UNDER_MOST ? ids.length : list(ids.map(shortId))} ${word}`).join(', ')}` : '' };
 }
 const isUp = (f) => ['merged', 'deployed', 'verified'].includes(f.st);
 
 // One item's part of the reason, in words
-function reasonOf(f, below, first, sources = []) {
+function reasonOf(f, below, first, sources, ctx) {
   const name = `item ${shortId(f.id)}`;
   if (!f.bead) return `${name}: not in the tracker`;
-  if (f.st === 'cut') return `${name}: ${cutHolds(f, sources) ? 'cut on a record' : f.cutOn ? 'cut, on the word it was asked with' : f.cutUnread ? 'cut, and the record of it could not be read here' : 'cut, and no word of yours says so'}`;
+  if (f.st === 'cut') return `${name}: ${cutHolds(f, sources, ctx) ? 'cut on a record' : f.cutOn ? 'cut, on the word it was asked with' : f.cutUnread ? 'cut, and the record of it could not be read here' : 'cut, and no word of yours says so'}`;
   const out = [];
   if (f.st) out.push(f.st === 'merged' ? 'merged' : 'live');
-  else if (!f.seen.length && !f.tests.length && f.bead.status !== 'closed') out.push(isBegun(f.bead) || below.any ? 'started' : f.bead.status === 'open' ? 'not started' : '');
+  else if (!f.seen.length && !f.tests.length && f.bead.status !== 'closed') out.push(isBegun(f.bead) || below.begun ? 'started' : f.bead.status === 'open' ? 'not started' : '');
   if (f.bead.status === 'closed' && !first) out.push('closed');
   if (f.bead.status === 'deferred' && !first) out.push('put off by the team');
   const passed = [[f.seen, 'passed'], [f.tests, 'passed only in a test run'], [f.files, 'passed only by reading a file'], [f.untold, 'passed, and nothing tells whether it looked at the product'], [f.waived, 'waived, which is no pass'], [f.moved, 'passed, but where it was checked is described otherwise since, so that it no longer counts'], [f.odd, 'passed, but not so that it counts'], [f.failed, 'failed']].filter(([ns]) => ns.length);
@@ -629,12 +644,14 @@ function dropWord(row, ctx) {
   const name = row.flags.dropped;
   const w = wordOf(name, row.items[0], ctx);
   if (w.kind === 'owner' && !row.items.length) return { ...w, kind: 'elsewhere', why: 'the ask has no item, so no record can name it: give it one, and cut that on the owner\'s record' };
-  return w.kind === 'owner' && askedWith(row).includes(name) ? { ...w, kind: 'elsewhere', why: SAME } : w;
+  const why = w.kind === 'owner' && askedBy(name, row.items[0], askedWith(row), ctx);
+  return why ? { ...w, kind: 'elsewhere', why } : w;
 }
 // the word the ask's own item was cut on, which is not the one it was asked with either
 function cutWord(name, row, ctx) {
   const w = wordOf(name, row.items[0], ctx);
-  return w.kind === 'owner' && askedWith(row).includes(name) ? { ...w, kind: 'elsewhere', why: SAME } : w;
+  const why = w.kind === 'owner' && askedBy(name, row.items[0], askedWith(row), ctx);
+  return why ? { ...w, kind: 'elsewhere', why } : w;
 }
 
 // How one ask stands -> { state, where, works, dropped, later, cut, ok }. It works only when every item of its row is proven
@@ -665,7 +682,7 @@ function standingOf(row, byId, ctx) {
   }
   const sources = askedWith(row);
   const items = row.items.map((id) => factsOf(id, byId, ctx));
-  const count = items.filter((f, i) => i === 0 || f.st !== 'cut' || !cutHolds(f, sources));
+  const count = items.filter((f, i) => i === 0 || f.st !== 'cut' || !cutHolds(f, sources, ctx));
   const below = new Map(items.map((f) => [f.id, workUnder(f.id, byId, ctx, row.items)]));
   const r = stateOfRow(row.items, byId, '', () => false, ctx);
   const ok = hash(r.marks.join('+'));
@@ -685,11 +702,11 @@ function standingOf(row, byId, ctx) {
   const part = any && (upUnder && !count.every(isUp) || kids.some(isUp) || count.some((f) => f.seen.length) || new Set(count.map(level)).size > 1);
   const allSeen = count.every((f) => f.looked);
   const closed = ask.status === 'closed';
-  const begun = !closed && items.some((f) => isBegun(f.bead) || below.get(f.id).any);
+  const begun = !closed && items.some((f) => isBegun(f.bead) || below.get(f.id).begun);
   const base = !any ? (begun ? 'started' : '') : part && !allSeen ? 'in part' : level(count[0]) === 1 ? 'merged' : r.waits ? 'live' : 'live but not seen working';
   const far = r.waits && base && base !== 'merged' ? `${base}, and ${r.waits}` : base;
   const reason = any || items.length > 1 || items.some((f) => f.tests.length || f.files.length || f.untold.length || f.odd.length || f.moved.length || below.get(f.id).text)
-    ? [...items.map((f, i) => reasonOf(f, told.length ? { ...below.get(f.id), text: rest } : below.get(f.id), i === 0, sources)), ...told.map((f) => reasonOf(f, below.get(f.id), false, sources))].join('; ') : '';
+    ? [...items.map((f, i) => reasonOf(f, told.length ? { ...below.get(f.id), text: rest } : below.get(f.id), i === 0, sources, ctx)), ...told.map((f) => reasonOf(f, below.get(f.id), false, sources, ctx))].join('; ') : '';
   const why = reason ? `. ${reason[0].toUpperCase()}${reason.slice(1)}` : '';
   if (own === 'cut') return { ...end([far, 'cut, and not on your word'], why), cut, later: cut };
   if (closed) return end([far, far ? 'closed, and not all of it proven' : 'closed without proof'], why);
@@ -753,7 +770,7 @@ function asksOf(lines, byId, ctx) {
     const kept = left(id);
     const sources = allSources(id);
     // cut on a record is a reason; the label alone is none
-    const out = kept.filter((x) => !(G.stateOf(byId.get(x)) === 'cut' && cutHolds(factsOf(x, byId, ctx), sources)));
+    const out = kept.filter((x) => !(G.stateOf(byId.get(x)) === 'cut' && cutHolds(factsOf(x, byId, ctx), sources, ctx)));
     const items = [...row.items, ...kept];
     const how = standingOf({ ...row, items, sources }, byId, ctx);
     return { row, id, was: row.flags.ask || null, items, sources, out, words: get(row, row.col['what you asked for']).replace(/\\\|/g, '|'), ...askedDay(row, byId.get(row.items[0]), today, ctx), ...how };
@@ -828,7 +845,7 @@ function plannedRows(lines) {
 const LABEL = 'owner-ask';
 
 // What the Product Manager has to settle of them, and notes: what the tool could not look at, which nobody can settle here
-function asksNamed(asks, lines, byId, inMain, ctx) {
+function asksNamed(asks, lines, byId, main, ctx) {
   const out = [];
   const notes = [];
   const rows = asks ? asks.rows : [];
@@ -836,6 +853,7 @@ function asksNamed(asks, lines, byId, inMain, ctx) {
     for (const title of asks.part.odd) out.push({ kind: 'heading', title });
     for (const line of asks.part.split) out.push({ kind: 'split', line });
   }
+  const inMain = new Set(main.flatMap((m) => m.items));
   const planned = rows.length ? plannedRows(lines) : [];
   for (const r of rows) {
     const { words, id } = r;
@@ -857,6 +875,9 @@ function asksNamed(asks, lines, byId, inMain, ctx) {
     if (made && r.day && !r.written && made < r.day) notes.push({ kind: 'older', words, id, made, on: r.day });
     const both = planned.filter((p) => p.items.some((x) => items.includes(x)) || p.cells.includes(sameWords(words)));
     if (both.length) say('planned', { lines: both.map((p) => p.line) });
+    // its own item: a piece may well be something the owner has
+    const has = r.works || r.dropped ? [] : main.filter((m) => m.items.includes(id) || sameWords(m.feature) === sameWords(words));
+    if (has.length) say('has it too', { features: has.map((m) => m.feature) });
     if (!items.length) notes.push({ kind: 'no item', words });
     else if (!byId.has(id)) say('not in the tracker');
     else if (rows.some((x) => x !== r && x.id === id)) say('shared');
@@ -878,12 +899,13 @@ function asksNamed(asks, lines, byId, inMain, ctx) {
     if (r.odd || 'day' in r.row.flags) out.push({ kind: 'day', words, id: r.id, odd: r.odd });
     else if (!r.day && !r.dropped) say('no day');
     if (!r.works) {
-      // a pass that only read a file is to be settled once it alone keeps the row; until then it is told with the rest
-      const last = r.items.map((x) => factsOf(x, byId, ctx)).filter((f, i) => i === 0 || !cutHolds(f, r.sources))
-        .every((f) => ['deployed', 'verified'].includes(f.st) && f.total > 0 && f.seen.length + f.files.length === f.total && !f.later && !f.waits);
+      // passes that only read a file or ran tests are to be settled once they alone keep the row; until then a file is told with the rest
+      const last = r.items.map((x) => factsOf(x, byId, ctx)).filter((f, i) => i === 0 || !cutHolds(f, r.sources, ctx))
+        .every((f) => ['deployed', 'verified'].includes(f.st) && f.total > 0 && f.seen.length + f.files.length + f.tests.length === f.total && !f.later && !f.waits);
       for (const x of [...r.items, ...(r.told || [])]) {
         const f = factsOf(x, byId, ctx);
         if (f.files.length && last) out.push({ kind: 'file', words, id: x, criteria: criteria(f.files) });
+        if (f.tests.length && last) out.push({ kind: 'tests', words, id: x, criteria: criteria(f.tests) });
         const missing = [...f.missing, ...(f.files.length && !last ? [`${criteria(f.files)} passed only by reading a file, which is no look at the product`] : [])];
         if (missing.length) notes.push({ kind: 'proof', words, id: x, missing });
       }
@@ -1010,7 +1032,7 @@ function compute(root, text, beads, { team, verifyRecord, now = new Date().toISO
     for (const { id, row } of asks.rows) if (id && id === settle && 'day' in row.flags) { delete row.flags.day; settled = true; }
     writeAsks(asks, p.lines);
   }
-  ({ out: named.asks, notes: named.askNotes } = asksNamed(asks, p.lines, byId, inRows, ctx));
+  ({ out: named.asks, notes: named.askNotes } = asksNamed(asks, p.lines, byId, p.rows.map((r) => ({ items: r.items, feature: get(r, p.col.feature).replace(/\\\|/g, '|') })), ctx));
   // what stands among the asks is no row of what the owner has yet
   const asked = new Set(asks ? [...asks.rows.flatMap((r) => (r.works ? [r.id] : r.items)), ...asks.removed.flatMap((r) => r.items)] : []);
   // a planned row's items are on the page too, built or not
