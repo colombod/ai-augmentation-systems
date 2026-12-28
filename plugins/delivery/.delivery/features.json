@@ -59,6 +59,7 @@
         "plugins/delivery/scripts/lib/owner-map.js",
         "plugins/delivery/scripts/trace.js",
         "plugins/delivery/scripts/lib/trace.js",
+        "plugins/delivery/scripts/lib/trace-plan.js",
         "plugins/delivery/scripts/map.js",
         "plugins/delivery/scripts/plan-sync.js",
         "plugins/delivery/skills/catalogue/SKILL.md",

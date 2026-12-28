@@ -2,7 +2,8 @@
 // scripts/trace.js — every requirement of the product's plans, followed to its proof or shown as not built (lib/trace.js).
 //   trace.js requirements [--initiative <name>] [--json]   one answer for each requirement, with the links it was read from
 //   trace.js check [--initiative <name>] [--json]          exit 1 when a story names a requirement that is not there, a
-//                                                          plan defines an id twice, or an item is closed with no proof
+//                                                          plan defines an id twice, two stories have one id, file name
+//                                                          or item, or an item is closed with no proof
 // Options: --project <root>; --items <file>, the output of `bd list --all --limit 0 --json` in place of asking the tracker.
 // Read only: nothing is written and nothing is fetched. Exit 2: the plans or the tracker could not be read.
 const fs = require('fs');
@@ -18,7 +19,7 @@ function pieceText(p) {
   if (p.merge) out.push(p.merge.commit ? `merge ${short(p.merge.commit)}${p.merge.pr ? ` (PR ${p.merge.pr})` : ''}` : `merged${p.merge.pr ? ` in PR ${p.merge.pr}` : ''}, its commit not recorded`);
   if (p.deploy) out.push(`live at ${short(p.deploy.commit)}`);
   if (p.far === 'proven') out.push(`proof ${p.proof.rows.join(', ')} (${p.proof.passed} of ${p.proof.total} criteria${p.proof.waived ? `, ${p.proof.waived} waived` : ''})`);
-  return `    ${p.far}: ${out.join(' -> ')}${p.missing ? ` -> missing: ${p.missing}` : ''}${p.waits ? `; ${p.waits}` : ''}`;
+  return `    ${p.far}: ${out.join(' -> ')}${p.missing ? ` -> missing: ${p.missing}` : ''}`;
 }
 function requirementText(r) {
   const out = [`  ${r.id}  ${r.answer}  ${r.text.length > 110 ? `${r.text.slice(0, 107)}...` : r.text}  [${r.at.split('/').pop()}]`];
@@ -30,14 +31,15 @@ function requirementText(r) {
     if (none.length < r.points.length) out.push(`    points: ${r.points.filter((p) => p.answer !== 'no story').map((p) => `${p.id} ${p.answer}`).join(', ')}`);
     if (none.length && r.pieces.length) out.push(`    points with no story: ${none.map((p) => p.id).join(', ')}`);
   }
-  if (r.again && r.pieces.length) out.push(`    a list of points under it is not followed (line ${r.again}), so it is never called proven`);
+  for (const a of r.also || []) out.push(`    also defined as: ${a.text}  [${a.at.split('/').pop()}]`);
+  if (r.pieces.length) for (const d of r.doubts || []) out.push(`    not proven while: ${d}`);
   const names = (keys) => keys.map((k) => (k.startsWith(`${r.key.split('/')[0]}/`) ? k.split('/')[1] : k)).join(', ');
   if (r.sharesProof) out.push(`    shares its proof with ${names(r.sharesProof)}`);
   if (r.sharesCriteria) out.push(`    shares criteria not yet passed with ${names(r.sharesCriteria)}`);
   if (r.mentioned && !r.pieces.length) out.push(`    written in passing, not named, in ${r.mentioned.map((m) => m.split('/').pop()).join(', ')}`);
   return out;
 }
-const where = (t) => `read at ${t.commit ? `commit ${short(t.commit)}` : 'no commit'}${t.changed.length ? `, with ${t.changed.length} plan and story files changed since` : ''}; records ${t.records}`;
+const where = (t) => `read at ${t.commit ? `commit ${short(t.commit)}` : 'no commit'}${t.changed.length ? `, with ${t.changed.length} plan and story files changed since` : ''}; plans and stories ${t.texts}, records ${t.records}; ${t.stories.read} stories read from ${t.stories.from}`;
 const notRead = (t) => (t.notRead.length ? [`Not read (${t.notRead.length}):`, ...t.notRead.map((n) => `  ${n.file}: ${n.why}${n.ids ? ` [${n.ids.join(', ')}]` : ''}`), ''] : []);
 // stories whose requirements field holds the id of an item, or another label
 const labels = (t) => t.notRead.filter((n) => n.kind === 'label');
@@ -62,13 +64,21 @@ function main(argv, { cwd = process.cwd(), env = process.env, bd, who: given, ve
   const who = given || whoAmI({ cwd, env: { ...env, DELIVERY_NO_FRESH_ROOT: '1' }, project: opts.project });
   if (!who.root) return { code: 2, out: 'trace.js: no project found; pass --project <root>' };
   const B = require('./lib/bd.js');
-  const store = bd || B.makeBd({ cwd: who.root, ...(opts.items ? { run: () => fs.readFileSync(opts.items, 'utf8') } : {}) });
+  let saved = null;
+  if (opts.items) {
+    // what is wrong with the file is said without a word of what is in it
+    try { saved = fs.readFileSync(opts.items, 'utf8'); } catch (err) { return { code: 2, out: `trace.js: the file given with --items cannot be read (${err.code || 'no reason given'}), so nothing is said of any requirement` }; }
+    let list = null;
+    try { list = JSON.parse(saved); } catch (err) { list = null; }
+    if (!Array.isArray(list) || !list.every((b) => b && typeof b.id === 'string')) return { code: 2, out: 'trace.js: the file given with --items is not a list of items as `bd list --json` writes it, so nothing is said of any requirement' };
+  }
+  const store = bd || B.makeBd({ cwd: who.root, ...(opts.items ? { run: () => saved } : {}) });
   let beads;
   try { beads = store.list({ all: true }); } catch (err) { return { code: 2, out: `trace.js: the tracker did not answer, so nothing is said of any requirement: ${B.readError(err)}` }; }
   const t = T.trace(who.root, { beads, team: who.team, verifyRecord, initiative: opts.initiative });
   const code = cmd === 'check' && t.problems.length ? 1 : 0;
-  if (json) return { code, out: JSON.stringify(cmd === 'check' ? { commit: t.commit, changed: t.changed, records: t.records, problems: t.problems, labels: labels(t), totals: t.totals, notRead: t.notRead, limits: t.limits } : t, null, 2) };
-  if (cmd === 'check') return { code, out: [t.problems.length ? `${t.problems.length} to put right:` : 'Every requirement a story names is there once, and no item is closed without proof.', ...t.problems.map((p) => `  ${p.text}`), '', `${t.totals.all} requirements: ${totals(t.totals)}; ${where(t)}`, '', ...labelled(t), ...notRead({ notRead: t.notRead.filter((n) => n.kind !== 'label') }), ...cannot(t)].join('\n') };
+  if (json) return { code, out: JSON.stringify(cmd === 'check' ? { commit: t.commit, changed: t.changed, texts: t.texts, records: t.records, stories: t.stories, problems: t.problems, labels: labels(t), totals: t.totals, notRead: t.notRead, limits: t.limits } : t, null, 2) };
+  if (cmd === 'check') return { code, out: [t.problems.length ? `${t.problems.length} to put right:` : 'Every requirement a story names is there once, each story has its own id, file name and item, and no item is closed without proof.', ...t.problems.map((p) => `  ${p.text}`), '', `${t.totals.all} requirements: ${totals(t.totals)}; ${where(t)}`, '', ...labelled(t), ...notRead({ notRead: t.notRead.filter((n) => n.kind !== 'label') }), ...cannot(t)].join('\n') };
   const out = [`Requirements of the plans, ${where(t)}`, ''];
   for (const i of t.initiatives) out.push(`${i.name}: ${i.totals.all} requirements: ${totals(i.totals)}`, ...i.requirements.flatMap(requirementText), '');
   out.push(`Overall: ${t.totals.all} requirements: ${totals(t.totals)}`, '', ...notRead(t), ...cannot(t));

@@ -153,7 +153,7 @@ function proofOf(root, bead, { team, verifyRecord }) {
     const short = d.criteria.find((c) => !c.row && !c.waiver);
     const waived = counted.filter((c) => c.waiver).length;
     return { total, passed: counted.length - waived, waived, at: newest(counted.map((c) => (inp.rows.find((r) => r.id === c.row) || {}).at)),
-      rows: counted.filter((c) => c.row).map((c) => ({ criterion: c.n, id: c.row })), why: d.problem || (short ? `criterion ${short.n}: ${short.why}` : null) };
+      rows: counted.filter((c) => c.row).map((c) => ({ criterion: c.n, id: c.row })), waivers: counted.filter((c) => c.waiver).map((c) => c.n), why: d.problem || (short ? `criterion ${short.n}: ${short.why}` : null) };
   } catch (err) { return { total: 0, unknown: true, at: null, rows: [], why: oneLine(err) }; }
 }
 
