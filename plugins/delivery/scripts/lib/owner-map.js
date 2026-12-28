@@ -12,8 +12,8 @@
 //
 // A part headed "You asked, not working yet" holds what the owner asked for and does not have, a row for each with the
 // ask's own item first in its comment. The tool writes where each stands and the day it was asked, takes no row out, and
-// keeps the asks it has seen on its own line, each with the pieces of its row ("asked: a+piece, b"), so that a row taken
-// out without proof is named. In a row's comment "w" is the hash of what the tool wrote as its state, "d" the day it
+// keeps the asks it has seen on its own line, each with the pieces of its row ("asked: a+piece, b"), so that a row or a
+// piece taken out without proof is named, and after them what the Product Manager settled as no part of it ("settled: c"). In a row's comment "w" is the hash of what the tool wrote as its state, "d" the day it
 // wrote, "cut" the record its item was cut under, and "day" says that what was written as its day was none.
 //
 // The page is read at the newest main of the project's repository and written there in one step, without the project
@@ -138,11 +138,14 @@ function asksPart(lines) {
   }
   return out;
 }
-// the asks the tool has seen: id -> the items of its row
+// the tool's list -> { seen: Map(id -> the items of its row), settled: [item] }
 const askedOn = (lines) => {
-  const said = lines.filter((l) => AS_OF.test(l)).flatMap((l) => (ASKED.exec(l) || ['', ''])[1].split(',')).map((x) => x.split('+').map((y) => y.trim()).filter(Boolean)).filter((x) => x.length);
-  return new Map(said.map((items) => [items[0], items]));
+  const lists = lines.filter((l) => AS_OF.test(l)).map((l) => (ASKED.exec(l) || ['', ''])[1].split(/;\s*settled:/));
+  const ids = (text, by) => String(text || '').split(by).map((x) => x.trim()).filter(Boolean);
+  const seen = lists.flatMap(([asked]) => ids(asked, ',')).map((x) => ids(x, '+')).filter((x) => x.length);
+  return { seen: new Map(seen.map((items) => [items[0], items])), settled: [...new Set(lists.flatMap(([, settled]) => ids(settled, ',')))] };
 };
+const everAsked = (lines) => { const { seen, settled } = askedOn(lines); return Boolean(seen.size || settled.length); };
 
 const get = (row, i) => (i ? row.parts[i].replace(/<!--[\s\S]*?-->/g, '').trim() : '');
 function put(row, i, value) {
@@ -347,19 +350,41 @@ function askedDay(row, ask, today) {
   return { day: made, odd: cell };
 }
 
-// Every ask of the page: { part, rows: [{ row, words, id, items, day, written, odd, ...standingOf }], removed, seen }, or
-// null where the page neither has the part nor had it. removed: [{ id, items }], asks whose row is gone and whose whole row,
-// as last seen, is not proven; seen: the tool's list from now on.
+// Every ask of the page: { part, rows: [{ row, words, id, items, out, day, written, odd, ...standingOf }], removed, seen,
+// settled, cleared }, or null where the page neither has the part nor had it. A row is judged with every item it had when
+// last seen: out are those taken out of it and neither proven, cut nor settled. removed: [{ id, items }], asks whose row is
+// gone and whose whole row, as last seen, is not proven; seen and settled: the tool's list from now on. ctx.settle: an item
+// the Product Manager says is no part of this; cleared: it was one of these.
 function asksOf(lines, byId, ctx) {
   const part = asksPart(lines);
-  const before = askedOn(lines);
-  if (!part && !before.size) return null;
+  const { seen: before, settled } = askedOn(lines);
+  if (!part && !before.size && !settled.length) return null;
   const today = day(ctx.now || new Date());
-  const rows = (part ? part.rows : []).map((row) => ({ row, id: row.items[0] || null, items: row.items, words: get(row, row.col['what you asked for']).replace(/\\\|/g, '|'), ...askedDay(row, byId.get(row.items[0]), today), ...standingOf(row, byId, ctx) }));
-  const removed = [...before.values()].filter(([id]) => !rows.some((r) => r.id === id)).filter((items) => !standingOf({ items, flags: {} }, byId, ctx).works).map((items) => ({ id: items[0], items }));
+  const works = (items) => standingOf({ items, flags: {} }, byId, ctx).works;
+  const found = part ? part.rows : [];
+  const named = new Set(found.flatMap((row) => row.items));
+  const itemsOf = (id) => found.filter((row) => row.items[0] === id).flatMap((row) => row.items);
+  // taken out of a row that stays, and not proven since
+  const left = (id) => (before.get(id) || []).filter((x) => !itemsOf(id).includes(x) && !works([x]));
+  const gone = [...before.values()].filter(([id]) => !itemsOf(id).length && !works(before.get(id)));
+  const cleared = Boolean(ctx.settle) && (gone.some(([id]) => id === ctx.settle) || [...before.keys()].some((id) => itemsOf(id).length && left(id).includes(ctx.settle)));
+  const no = new Set([...settled, ...(cleared ? [ctx.settle] : [])].filter((x) => !named.has(x)));
+  const rows = found.map((row) => {
+    const id = row.items[0] || null;
+    const kept = id ? left(id).filter((x) => !no.has(x)) : [];
+    const items = [...row.items, ...kept];
+    // cut on a record is a reason; the label alone is none
+    const cutHere = (x) => { if (G.stateOf(byId.get(x)) !== 'cut') return false; const c = cutUnder(ctx.root, byId.get(x), ctx.team); return Boolean(c.later || c.unread); };
+    const out = kept.filter((x) => !cutHere(x));
+    const how = standingOf({ items, flags: row.flags }, byId, ctx);
+    if (how.works && out.length) Object.assign(how, { works: false, state: 'live but not seen working', where: 'live but not seen working' });
+    return { row, id, items, out, words: get(row, row.col['what you asked for']).replace(/\\\|/g, '|'), ...askedDay(row, byId.get(id), today), ...how };
+  });
+  const removed = gone.filter(([id]) => !no.has(id)).map((items) => ({ id: items[0], items }));
   const seen = new Map(removed.map((x) => [x.id, x.items]));
-  for (const r of rows) if (byId.has(r.id) || before.has(r.id)) seen.set(r.id, [...new Set([...(seen.get(r.id) || []), ...r.items])]);
-  return { part, rows, removed, seen: [...seen.values()].map((items) => items.join('+')) };
+  // an id that never was an item is not kept: it is a slip of the pen
+  for (const r of rows) if (byId.has(r.id) || before.has(r.id)) seen.set(r.id, [...new Set([...(seen.get(r.id) || []), ...r.items.filter((x) => byId.has(x) || (before.get(r.id) || []).includes(x))])]);
+  return { part, rows, removed, seen: [...seen.values()].map((items) => items.join('+')), settled: [...no], cleared };
 }
 
 // Writes where each ask stands and its day. Words written there by hand go to the Note.
@@ -396,13 +421,14 @@ function asksNamed(asks, root, byId, inMain) {
         : r.works ? (inMain.has(r.id) ? 'in both' : 'works')
           : /no record says why$/.test(r.where) ? 'no record' : later && !onRecord(root, later) ? 'not found' : null;
     if (kind) out.push({ kind, words: r.words, id: r.id, how: r.state === 'left out' ? r.state : 'put off', later });
+    for (const piece of r.out) out.push({ kind: 'piece', words: r.words, id: piece });
     if (r.odd || 'day' in r.row.flags) out.push({ kind: 'day', words: r.words, id: r.id, odd: r.odd });
   }
   return [...out, ...asks.removed.map(({ id }) => ({ kind: 'removed', id, words: (byId.get(id) || {}).title || '' }))];
 }
 
 // What the briefing says of them, from the page as it stands here: { page, rows: [{ id, items, words, day, written, state,
-// works }], removed: [{ id, items, words }], works(items) }. page: whether there is one; works: whether a row of these items
+// works }], removed: [{ id, items, words }], settled, works(items) }. page: whether there is one; works: whether a row of these items
 // would leave. beads: called only where something is asked of them. Throws where they cannot be read.
 function asksNow(root, beads, { team, verifyRecord, now } = {}) {
   const pages = localPages(root);
@@ -411,9 +437,9 @@ function asksNow(root, beads, { team, verifyRecord, now } = {}) {
   let known = null;
   const byId = () => known || (known = new Map(beads().map((b) => [b.id, b])));
   const ctx = { root, team, verifyRecord, now };
-  const asks = asksPart(lines) || askedOn(lines).size ? asksOf(lines, byId(), ctx) : { rows: [], removed: [] };
+  const asks = asksPart(lines) || everAsked(lines) ? asksOf(lines, byId(), ctx) : { rows: [], removed: [], settled: [] };
   return { page: Boolean(page), rows: asks.rows.map(({ id, items, words, day: on, written, state, works }) => ({ id, items, words, day: on, written, state, works })),
-    removed: asks.removed.map((x) => ({ ...x, words: (byId().get(x.id) || {}).title || x.id })), works: (items) => standingOf({ items, flags: {} }, byId(), ctx).works };
+    removed: asks.removed.map((x) => ({ ...x, words: (byId().get(x.id) || {}).title || x.id })), settled: asks.settled, works: (items) => standingOf({ items, flags: {} }, byId(), ctx).works };
 }
 
 // The page worked out from the records -> { text, named, settled, why }. Writes nothing.
@@ -425,7 +451,9 @@ function compute(root, text, beads, { team, verifyRecord, now = new Date().toISO
   const first = asOfAt < 0;
   const askedAround = first ? null : AS_OF.exec(p.lines[asOfAt])[1];
   addNote(p);
-  const asks = asksOf(p.lines, byId, { root, team, verifyRecord, now });
+  // where the same item has something else to settle, that comes first, and the asks at the next settle
+  const other = settle && (p.rows.some((r) => r.items.includes(settle) && (first || ['differs', 'since', 'read'].some((k) => k in r.flags))));
+  const asks = asksOf(p.lines, byId, { root, team, verifyRecord, now, settle: other ? null : settle });
   const named = { unnamed: [], differs: [], since: [], notes: [], unread: [], cut: [], asks: [], around: false };
   let settled = false;
   let why = null;
@@ -498,6 +526,7 @@ function compute(root, text, beads, { team, verifyRecord, now = new Date().toISO
   }
   const inRows = new Set(p.rows.flatMap((r) => r.items));
   if (asks) {
+    if (asks.cleared) settled = true;
     // what stood as its day has been read
     for (const { id, row } of asks.rows) if (id && id === settle && 'day' in row.flags) { delete row.flags.day; settled = true; }
     writeAsks(asks, p.lines);
@@ -510,7 +539,7 @@ function compute(root, text, beads, { team, verifyRecord, now = new Date().toISO
   if (settle === 'text') settled = first || askedAround === around;
   named.around = settle !== 'text' && (first || askedAround === around);
   const dated = `True as of ${day(now)}.`;
-  const mark = `<!-- product-map${named.around ? `; read-around=${around}` : ''} -->${asks && asks.seen.length ? ` <!-- asked: ${asks.seen.join(', ')} -->` : ''}`;
+  const mark = `<!-- product-map${named.around ? `; read-around=${around}` : ''} -->${asks && (asks.seen.length || asks.settled.length) ? ` <!-- asked: ${asks.seen.join(', ')}${asks.settled.length ? `; settled: ${asks.settled.join(', ')}` : ''} -->` : ''}`;
   if (!first) {
     // one such line: the tool's part of any further one goes, and what else it holds stays
     for (let i = p.lines.length - 1; i > asOfAt; i--) {

@@ -998,3 +998,96 @@ test('briefing: a damaged plan row never takes the briefing with it', () => {
   fs.writeFileSync(path.join(w.root, '.delivery', 'plans', '2026-10-19.ndjson'), '{"type":"plan","at":"2026-10-19T08:00:00Z","asks":"x"}\n');
   assert.deepEqual(Object.keys(planOf(w, NOW).asks), ['ex-a']);
 });
+
+test('product map: a piece taken out of a row that stays is named, and the row does not work without it', () => {
+  const w = asksWorld([ask('Lend to a friend', 'ex-a, ex-p, ex-q')], [bare('ex-a'), bare('ex-p'), bare('ex-q')]);
+  verify(w, 'ex-a');
+  run(w);
+  elsewhere(w, (t) => t.replace('items: ex-a, ex-p, ex-q', 'items: ex-a'));
+  pull(w);
+  const c = () => command(w, 'check').out;
+  for (let i = 0; i < 2; i++) {
+    assert.match(c(), /"Lend to a friend": ex-p was taken out of its row and is not proven: put it back, or, .* settle ex-p/);
+    assert.match(c(), /ex-q was taken out of its row/);
+    assert.match(askedLine(briefing(w)), /: 1\. Lend to a friend/);
+    run(w);
+    assert.equal(stands(w, 'Lend to a friend').where, 'in part live but not seen working');
+  }
+  // one is cut, on a record; the other is settled by the Product Manager, and by no other role
+  set(w, 'ex-p', {}, 'cut');
+  assert.match(c(), /ex-p was taken out/, 'the label alone is no reason');
+  const said = (root, id) => ({ ...owners(root, id), chain: [{ kind: 'record', id, quote: 'yes', scope: { beads: ['ex-p'], labels: [], initiatives: [] } }, { kind: 'input', source: 'human', text: 'yes' }] });
+  const cut = E.main(['cut', 'ex-p', '--record', 'dec-delivery-lead-000001', '--reason', 'dropped'], { cwd: w.root, env: process.env, bd: w.bd, who: who(w), now: NOW, verifyRecord: said });
+  assert.equal(cut.code, 0, cut.out);
+  assert.doesNotMatch(c(), /ex-p was taken out/);
+  run(w);
+  assert.equal(stands(w, 'Lend to a friend').where, 'in part live but not seen working');
+  assert.equal(cli.main(['settle', 'ex-q'], { bd: w.bd, who: who(w), now: NOW }).code, 1);
+  assert.equal(command(w, 'settle', 'ex-q').code, 0);
+  assert.match(stands(w, 'Lend to a friend').where, /^works/);
+  assert.match(onMain(w), /<!-- asked: ex-a\+ex-p; settled: ex-q -->/);
+  // cut by the label alone: not proven, and no reason either
+  const rows = path.join(w.root, '.delivery', 'evidence');
+  fs.renameSync(rows, `${rows}-off`);
+  const head = w.mem.beads.get('ex-p').metadata.evidence_head;
+  delete w.mem.beads.get('ex-p').metadata.evidence_head;
+  run(w);
+  assert.equal(stands(w, 'Lend to a friend').where, 'live but not seen working');
+  w.mem.beads.get('ex-p').metadata.evidence_head = head;
+  fs.renameSync(`${rows}-off`, rows);
+  // the cut taken back counts again; a settled piece put back is a piece again
+  unlabel(w, 'ex-p', 'cut');
+  run(w);
+  assert.equal(stands(w, 'Lend to a friend').where, 'in part live but not seen working');
+  elsewhere(w, (t) => t.replace('items: ex-a;', 'items: ex-a, ex-p, ex-q;'));
+  pull(w);
+  run(w);
+  assert.match(onMain(w), /<!-- asked: ex-a\+ex-p\+ex-q -->/);
+  assert.doesNotMatch(c(), /was taken out/);
+  // proven, a piece may go without a word
+  fs.rmSync(rows, { recursive: true });
+  verify(w, 'ex-p'); verify(w, 'ex-q');
+  elsewhere(w, (t) => t.replace('items: ex-a, ex-p, ex-q;', 'items: ex-a;'));
+  pull(w);
+  assert.doesNotMatch(c(), /was taken out/);
+  assert.match(c(), /ex-a is checked: move the row up/);
+});
+
+test('product map: a row pointed at the right item is settled by the old one', () => {
+  const w = asksWorld([ask('Lend to a friend', 'ex-a'), ask('Search by smell', 'ex-c')], [bare('ex-a'), bare('ex-b'), bare('ex-c')]);
+  run(w);
+  const prev = planOf(w, '2026-10-19T08:00:00Z');
+  elsewhere(w, (t) => t.replace('items: ex-a;', 'items: ex-b;'));
+  pull(w);
+  run(w);
+  assert.match(command(w, 'check').out, /ex-a Item ex-a: its row was taken out .*put it back, or, when the row now names the right item or this was no ask, product-map\.js settle ex-a/);
+  assert.match(askedLine(briefing(w, prev)), /: 3\./);
+  assert.equal(command(w, 'settle', 'ex-a').code, 0);
+  assert.equal(command(w, 'check').code, 0);
+  assert.match(onMain(w), /<!-- asked: ex-c, ex-b; settled: ex-a -->|<!-- asked: ex-b, ex-c; settled: ex-a -->/);
+  const l = askedLine(briefing(w, prev));
+  assert.match(l, /: 2\. /);
+  assert.doesNotMatch(l, /Gone|taken off/);
+  assert.match(command(w, 'settle', 'ex-a').out, /nothing waits|no row/, 'once is enough');
+  // an ask settled away with its words is said once, and not carried on
+  drop(w, 'Search by smell');
+  assert.equal(command(w, 'settle', 'ex-c').code, 0);
+  assert.match(askedLine(briefing(w, prev)), /: 1\. .*Changed: Search by smell \(taken off the list by the Product Manager\)\.$/);
+  assert.deepEqual(Object.keys(planOf(w, NOW).asks), ['ex-b']);
+});
+
+test('product map: settling a row of what the owner has does not settle the ask of the same item', () => {
+  const w = asksWorld([ask('Lend to a friend', 'ex-a, ex-p')], [bare('ex-a'), bare('ex-p')], row('Lend', 'merged', '', '', 'ex-a', 'only by hand'));
+  set(w, 'ex-a', mergedAt('2026-10-12T08:00:00Z'), 'merged');
+  run(w);
+  drop(w, 'Lend to a friend');
+  set(w, 'ex-a', deployedAt('2026-10-13T08:00:00Z'), 'deployed');
+  run(w);
+  assert.match(command(w, 'check').out, /"Lend": its state changed beside the Note/);
+  command(w, 'settle', 'ex-a');
+  const c = command(w, 'check').out;
+  assert.doesNotMatch(c, /beside the Note/);
+  assert.match(c, /ex-a Item ex-a: its row was taken out/);
+  command(w, 'settle', 'ex-a');
+  assert.equal(command(w, 'check').code, 0);
+});

@@ -4,7 +4,7 @@
 //   product-map.js apply                        bring State, Since and Proof up to date, as a merge and a deploy do
 //   product-map.js none <item> --why '<reason>'  the item changes nothing a customer sees: not asked about again
 //   product-map.js settle <item> | text         the records' state from then on for the item's rows, whose Note has
-//                                               been read; `text`: the text around the tables has been read
+//                                               been read, or that it is no ask or no part of one; `text`: the text around the tables has been read
 // none and settle are the Product Manager's.
 const M = require('./lib/owner-map.js');
 const { whoAmI } = require('./lib/gate-context.js');
@@ -24,9 +24,10 @@ const ASK = {
 const LINE = {
   heading: (x) => `the part for what was asked stands under ${x.title ? `"${x.title}"` : 'no heading'}: make it exactly "## ${M.ASKS}"`,
   split: (x) => `${M.ASKS}: line ${x.line} goes on with the table after an empty line: take the empty line out`,
+  piece: (x) => `${M.ASKS}: "${x.words}": ${x.id} was taken out of its row and is not proven: put it back, or, when it is no part of this ask, product-map.js settle ${x.id}`,
   day: (x) => `${M.ASKS}: "${x.words}": ${x.odd ? `Asked says "${x.odd}"` : 'what stood under Asked is in the Note'}: write the day as YYYY-MM-DD, not after its item's and not to come${x.id ? `, or product-map.js settle ${x.id}` : ''}`,
 };
-const askLine = (x) => (LINE[x.kind] ? LINE[x.kind](x) : x.kind === 'removed' ? `${x.id} ${x.words}: its row was taken out of "${M.ASKS}" with no proof that it works: put it back` : `${M.ASKS}: "${x.words}": ${ASK[x.kind](x)}`);
+const askLine = (x) => (LINE[x.kind] ? LINE[x.kind](x) : x.kind === 'removed' ? `${x.id} ${x.words}: its row was taken out of "${M.ASKS}" with no proof that it works: put it back, or, when the row now names the right item or this was no ask, product-map.js settle ${x.id}` : `${M.ASKS}: "${x.words}": ${ASK[x.kind](x)}`);
 
 const said = (n) => [
   ...n.asks.map(askLine),

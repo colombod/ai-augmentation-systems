@@ -561,11 +561,11 @@ function asksIn(plan) {
   return { asks: new Map(good), odd: typeof kept !== 'object' || Array.isArray(kept) || good.length < all.length };
 }
 
-// The asks against an earlier plan row: up (moved off the part, and their whole row works) and gone (off the page without
+// The asks against an earlier plan row: dropped (settled by the Product Manager as no ask), up (moved off the part, and their whole row works) and gone (off the page without
 // that: those the page still knows of, and those only the plan row does).
 function asksSince(a, before) {
-  const off = [...before].filter(([id, x]) => x.state !== 'works' && !a.rows.some((r) => r.id === id || r.words === x.words) && !a.removed.some((r) => r.id === id)).map(([id, x]) => ({ id, ...x, works: a.works(x.items) }));
-  return { up: off.filter((x) => x.works), gone: [...a.removed.map((r) => ({ ...r, words: (before.get(r.id) || r).words })), ...off.filter((x) => !x.works)] };
+  const off = [...before].filter(([id, x]) => x.state !== 'works' && !a.rows.some((r) => r.id === id || r.words === x.words) && !a.removed.some((r) => r.id === id)).map(([id, x]) => ({ id, ...x, dropped: a.settled.includes(id), works: a.works(x.items.filter((i) => !a.settled.includes(i))) }));
+  return { dropped: off.filter((x) => x.dropped), up: off.filter((x) => !x.dropped && x.works), gone: [...a.removed.map((r) => ({ ...r, words: (before.get(r.id) || r).words })), ...off.filter((x) => !x.dropped && !x.works)] };
 }
 
 // What today's row keeps of them. One gone without proof is carried on, and so is the whole list while it cannot be read or
@@ -597,7 +597,7 @@ function asksText(f, { asks: before, odd, none }, ASKS) {
     return n ? `${ASKS}: the page that says it is gone; it held ${n} at the last briefing.${untold}` : odd ? `${ASKS}: the page that says it is gone.${untold}` : null;
   }
   const open = a.rows.filter((r) => !r.works);
-  const { up, gone } = asksSince(a, before);
+  const { up, gone, dropped } = asksSince(a, before);
   const words = (r) => r.words.replace(/[*_`]/g, '').replace(/[.\s]+$/, '');
   const few = (list) => `${list.slice(0, OLDEST).join('; ')}${list.length > OLDEST ? `; and ${list.length - OLDEST} more` : ''}`;
   const how = (r) => r.state.replace(/; /g, ', ');
@@ -605,7 +605,7 @@ function asksText(f, { asks: before, odd, none }, ASKS) {
   const oldest = [...open].sort((x, y) => String(x.day || '9').localeCompare(String(y.day || '9'))).slice(0, OLDEST);
   const changed = a.rows.filter((r) => before.has(r.id) && before.get(r.id).state !== r.state).map((r) => `${words(r)} (${r.works ? 'works now' : `now ${how(r)}`})`);
   // a row moved up since then, with its proof, is said once here
-  const moves = [...up.map((x) => `${words(x)} (works now)`), ...changed];
+  const moves = [...up.map((x) => `${words(x)} (works now)`), ...changed, ...dropped.map((x) => `${words(x)} (taken off the list by the Product Manager)`)];
   if (!a.rows.length && !gone.length && !moves.length && !odd) return null;
   const parts = [`${ASKS}: ${open.length + gone.length || 'nothing'}.`];
   if (oldest.length) parts.push(`${open.length > oldest.length ? 'The oldest: ' : ''}${oldest.map((r) => `${words(r)} (${[r.day ? age(r) : '', r.state === 'not known' ? 'where it stands is not known' : how(r)].filter(Boolean).join(', ')})`).join('; ')}.`);

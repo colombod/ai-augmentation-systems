@@ -1128,13 +1128,19 @@ names the row's capability in the list beside the page (The map by capability). 
   - *A row taken out before that* is named by `check`, and the briefing goes on counting it. For this the tool keeps the asks
     it has seen, each with all items of its row, in a hidden list on its own "True as of" line, and judges the row as last
     seen. A row that came and went between two runs of the tool is not seen. One taken out of that list too is still named by
-    the briefing, from the last plan, but not by `check`. An item taken out of a row that stays is not named.
+    the briefing, from the last plan, but not by `check`.
+  - *A piece taken out of a row that stays* is named too, and the row is judged with it: it does not say "works" while a piece
+    last seen in it is unproven. A piece that was cut on a record (`evidence.js cut`) no longer counts.
+  - *Settled.* When a piece is no part of the ask, or a row was pointed at the right item and the old one stood for no ask,
+    `settle <item>` (the Product Manager's) takes that item off the list. The tool keeps it as settled on the same hidden line,
+    and an ask settled away with its words is said once in the briefing. Where the same item also has a row of
+    what the owner has to settle, that is settled first and the ask at the next `settle`.
   - *The briefing* says it each time while the part has rows: how many, the oldest three with their age, those gone from the page
     with no proof, and what changed since the last plan. When the page itself is gone it says so, and how many it held. It covers the project's own page, not those of the products it serves. Nothing here holds a merge, a
     deploy or a check.
 - **Commands** (`node scripts/product-map.js`): `check` (reads main's page, writes nothing) names what the Product Manager
   has to settle: an ask with no item of its own, one put off or left out with no plan or decision on record, one that works
-  and is still among the asks, one whose row is gone; a shipped item no row names, a row that differs or has an unmarked item, a row that says "cut", a Note
+  and is still among the asks, one whose row is gone, a piece taken out of a row; a shipped item no row names, a row that differs or has an unmarked item, a row that says "cut", a Note
   beside a changed state, the text around the tables after the first run. `apply` brings the page up to date by hand.
   `none <item> --why '<reason>'` records that an item changes nothing a customer sees, and `settle <item>` or
   `settle text` that a row or the text is settled; these two are the Product Manager's. With no page nothing is written.
