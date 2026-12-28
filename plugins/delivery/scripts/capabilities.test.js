@@ -697,6 +697,11 @@ test('a word in a manifest holds no file: a keyword, a description or any bare w
 test('a file that only a keyword, a text, a test or the capability itself names goes with it', () => {
   for (const f of ['NOTICE', 'LICENSE', 'docs/COPYING', '.gitignore', 'CODEOWNERS']) { const r = taken({ [f]: 'Used in: skills/bread, templates/bread.md and scripts/till.js.\n' }); assert.deepEqual(r.held, [], f); if (f !== '.gitignore') assert.ok(r.edits.some((e) => e.file === f && e.kind === 'text'), `${f} is a text to edit`); }
   assert.deepEqual(heldOf({ Procfile: 'web: node scripts/till.js\n' }), { 'scripts/till.js': ['Procfile:1'] }, 'and one that runs is none');
+  // a .txt that builds, installs or lists is no prose: what it names stays, and so in doubt; a sentence holds nothing
+  const T = 'scripts/till.js'; const by = (f, text) => heldOf({ [f]: text })[T];
+  for (const [f, text, line] of [['CMakeLists.txt', 'project(x C)\nadd_executable(x\n  src/main.c\n  scripts/till.js)\n', 4], ['web/CMakeLists.txt', 'set(ALL the good files till.js)\n', 1], ['requirements.txt', 'a==1\n-e scripts/till.js\n', 2], ['requirements-dev.txt', '-r scripts/till.js\n', 1], ['dev-constraints.txt', 'scripts/till.js\n', 1],
+    ['sources.txt', 'scripts/oven.js\nscripts/till.js\n', 2], ['sources.txt', '- ./scripts/till.js\n', 1], ['build.txt', 'add_executable(the whole shop\n scripts/till.js)\n', 2], ['flags.txt', '-r scripts/till.js for the shop only\n', 1], ['steps.txt', 'node scripts/till.js now and then\n', 1], ['x.txt', 'See scripts/till.js\n', 1]]) assert.deepEqual(by(f, text), [`${f}:${line}`], `${f}: ${text}`);
+  for (const [f, text] of [['notes.txt', 'We wrote scripts/till.js last week.\n'], ['README.txt', 'The till is (see the file scripts/till.js) old.\n'], ['CMakeLists.txt', '# scripts/till.js\n'], ['.delivery/plans/p.txt', 'scripts/till.js\n']]) assert.equal(by(f, text), undefined, `${f}: ${text}`);
   // with an ending of code it is code, whatever it is called
   for (const f of ['src/license.js', 'src/licenses.ts', 'src/LICENSE.js', 'src/notice.mjs']) assert.deepEqual(heldOf({ [f]: `${REQ}('../scripts/till.js');\n` }), { 'scripts/till.js': [`${f}:1`] }, f);
   assert.deepEqual(heldOf({ 'src/license_check.py': "import subprocess\nsubprocess.run(['node', 'scripts/till.js'])\n" }), { 'scripts/till.js': ['src/license_check.py:2'] });

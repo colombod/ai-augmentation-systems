@@ -17,7 +17,9 @@ const uniq = (l) => [...new Set(l)];
 // a text whose name has no ending, in capitals: NOTICE and LICENSE by the list the feature checks keep, and others of that
 // kind. With an ending the ending says what it is: license.js is code
 const isNotice = (f) => /(^|\/)[A-Z][A-Z\d_-]*$/.test(f) && (ASSET.test(f) || /(^|\/)(?:README|CHANGELOG|HISTORY|COPYING|COPYRIGHT|LICENCE|AUTHORS|CONTRIBUTORS|MAINTAINERS|CONTRIBUTING|CODEOWNERS|CREDITS|THANKS|INSTALL|NEWS|TODO|VERSION)$/.test(f));
-const isDoc = (f) => isNotice(f) || (C.langOf(f) === 'doc' && !/\.(?:html?|mdx)$/i.test(f)) || /\.adoc$/i.test(f); // a web page runs what it loads
+// a file that builds or installs the product, though it ends as a text does
+const isBuild = (f) => /(^|\/)(?:CMakeLists|(?:[\w.-]*[-_.])?(?:requirements|constraints)(?:[-_.][\w.-]*)?)\.txt$/i.test(f);
+const isDoc = (f) => !isBuild(f) && (isNotice(f) || (C.langOf(f) === 'doc' && !/\.(?:html?|mdx)$/i.test(f)) || /\.adoc$/i.test(f)); // a web page runs what it loads
 const TEST_NAME = /\.(?:test|spec)\.[cm]?[jt]sx?$|(^|\/)(?:test_[^/]*|[^/]*_test)\.\w+$/;
 // a settings file that some program runs commands from; any other JSON is a list, read by code that is judged itself
 const RUN_LIST = /(^|\/)(?:package\.json|hooks\.json|settings(?:\.local)?\.json|\.mcp\.json|\.claude-plugin\/[^/]*\.json|(?:tasks|launch|crontab|vercel)\.json)$/;
@@ -30,7 +32,7 @@ const isAsset = (f) => ASSET.test(path.posix.extname(f) ? `x${path.posix.extname
 
 // What stays and runs: code, a script, a compose or a unit file, a page of a framework, anything no rule here reads. A
 // text, a test, a log and a list kept as JSON do not run by themselves
-const runs = (map, f, isTest) => !isTest(f) && !TEST_NAME.test(f) && !isDoc(f) && !W.isRegister(f) && (!/\.jsonc?$/.test(f) || RUN_LIST.test(f)) && !isAsset(f) && !/\.(?:jsonl|snap)$/i.test(f);
+const runs = (map, f, isTest) => !isTest(f) && !TEST_NAME.test(f) && !isDoc(f) && !W.isRegister(f) && (!/\.jsonc?$/.test(f) || RUN_LIST.test(f)) && (isBuild(f) || !isAsset(f)) && !/\.(?:jsonl|snap)$/i.test(f);
 
 // the unbroken path around text[a, b): { run, at }, without what a variable stands for
 function pathAt(text, a, b) {
@@ -141,6 +143,18 @@ const starts = (map, file, n, index) => {
   const before = text.slice(text.lastIndexOf('\n', index) + 1, index).replace(/['"`][\w@./-]*$/, '').replace(/[\w$.]*(?:join|resolve)\((?:[^()]|\([^()]*\))*$/, '').replace(/(?:['"`][^'"`]*['"`]\s*,\s*)+$/, '');
   return /(?:(?<![=!<>])=|=>|:|\[)\s*$/.test(before);
 };
+
+// Whether a name in any other .txt may be there for a program, as a list of sources is: a path or a name with its ending
+// that no sentence stands around. A sentence has two words of its own on the line, outside the brackets of a call and
+// after no command or option. In doubt it is there for a program
+function isListed(map, file, x) {
+  if (!/\.txt$/i.test(file) || isBuild(file) || !x.whole) return false;
+  const text = W.textOf(map, file); const from = text.lastIndexOf('\n', x.index - 1) + 1; const to = text.indexOf('\n', x.index); const line = text.slice(from, to < 0 ? undefined : to);
+  if (/^\s*(?:#|\/\/)/.test(line)) return false;
+  if (/^\s*(?:\$\s+)?(?:-{1,2}[a-z]|(?:node|bun|deno|bash|sh|python3?|ruby|php|cc|gcc|clang|g\+\+|make|include|source)\s)/i.test(line)) return true;
+  if (/(?:^|[^\w])[\w.]+\([^()]*$/.test(text.slice(Math.max(0, x.index - 4000), x.index)) && /^[^()]*\)/.test(text.slice(x.index, x.index + 4000))) return true;
+  return line.split(/\s+/).filter((w) => /^[("'`]*\p{L}[\p{L}'’-]*[)"'`.,:;!?]*$/u.test(w)).length < 2;
+}
 
 // whether a name in any other JSON is there to be started: "run": "node report.js"
 function isCommand(map, file, index) {
@@ -327,4 +341,4 @@ function openPlans(map, records) {
   return [...out.values()];
 }
 
-module.exports = { runs, usedBySettings, naming, meaning, standing, quoted, isCommand, starts, headed, tells, edits, openPlans, isDoc, TEST_NAME };
+module.exports = { runs, usedBySettings, naming, meaning, standing, quoted, isCommand, isListed, starts, headed, tells, edits, openPlans, isDoc, TEST_NAME };

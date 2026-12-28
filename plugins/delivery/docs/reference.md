@@ -1074,7 +1074,8 @@ is one knot, every change then reaches the same features. The map by capability 
   is held only by **running code of something that stays**. Its own files and tests do not hold it, and neither does a
   text, a test or a list that only names it: each of those is a line to edit. In a file of settings (JSON, YAML, TOML) a
   path, a name with its ending, a command, or a key that calls by name (`"skills": ["x"]`) is a use. A keyword, a name, a
-  description or any other bare word is not. The head of a role, an agent or a skill is
+  description or any other bare word is not. A `.txt` that builds or installs (`CMakeLists.txt`, `requirements.txt`) counts as
+  code, and in any other a path or a name with its ending is a use unless it stands in a sentence. The head of a role, an agent or a skill is
   read by a program, so a file it names there (`composes: agents/x.md`) is held. It answers in five parts:
   - **A. Goes.** Its files and tests that no such code is seen to use, and functions on shared ground that only they use.
     Beside each file stands what to look at before deleting: that something loads it by its place, that somebody may start
